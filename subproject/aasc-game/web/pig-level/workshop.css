@@ -86,3 +86,58 @@
     .editor-properties { grid-template-columns: minmax(0, 1fr); }
     .editor-toolbar label { max-width: 100%; }
 }
+
+/* 创作直接接管主画布；只有工具、网格和模式导航接收指针，其余区域交给 canvas。 */
+body.workshop-active { overflow: hidden; }
+body.workshop-active .scene-3d { display: block; z-index: 3; }
+body.workshop-active .app { visibility: hidden; pointer-events: none; }
+.workshop-layer { position: fixed; inset: 0; z-index: 5; pointer-events: none; font-family: system-ui, sans-serif; }
+.workshop-layer[hidden], .workshop-modebar[hidden] { display: none; }
+.workshop-modebar { position: fixed; inset: 12px 12px auto; z-index: 6; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 10px 12px; pointer-events: auto; max-width: none; border-radius: 16px; background: #fff7e7ed; }
+.workshop-modebar strong { margin-right: auto; font-size: 15px; white-space: nowrap; }
+.workshop-modebar button { padding: 7px 10px; font-size: 13px; }
+#workshopModeStatus { font-size: 12px; color: #7a5837; overflow-wrap: anywhere; }
+#workshopModeStatus:empty { display: none; }
+.floating-panel { position: absolute; pointer-events: auto; padding: 14px; margin: 0; border-radius: 16px; background: #fff7e7ed; overscroll-behavior: contain; }
+.floating-panel header { margin-bottom: 10px; }
+.floating-panel h2 { font-size: 19px; }
+.editor-panel { top: 84px; left: 12px; bottom: 16px; width: 310px; max-height: none; }
+.editor-panel .editor-toolbar { gap: 8px; }
+.editor-panel .editor-toolbar label { white-space: nowrap; }
+.editor-panel .editor-toolbar label:first-child { flex: 1 1 100%; }
+.editor-panel #mapTitle { width: 100%; }
+.editor-panel .editor-properties { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.editor-panel .editor-properties label { display: grid; gap: 4px; align-content: start; }
+.editor-panel .editor-properties input, .editor-panel .editor-properties select { width: 100%; }
+.editor-selection-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.editor-panel footer { display: flex; flex-wrap: wrap; gap: 6px; }
+.editor-panel button { padding: 7px 9px; font-size: 12px; }
+.editor-layer .editor-scene, .editor-layer .editor-grid-scroll { position: absolute; inset: 84px 12px 16px 340px; width: auto; height: auto; max-height: none; }
+.editor-layer .editor-scene { background: transparent; border-radius: 0; overflow: visible; pointer-events: none; }
+.editor-layer .editor-grid-scroll { pointer-events: auto; border-radius: 16px; }
+.editor-layer .editor-scene [data-scene-status] { left: 0; right: 0; bottom: 0; }
+.debug-layer .debug-viewport { position: absolute; inset: 0; min-height: 0; border-radius: 0; background: transparent; }
+.debug-panel { z-index: 1; left: 12px; bottom: 12px; width: min(680px, calc(100vw - 24px)); max-height: min(40dvh, 300px); }
+.debug-panel header small { display: none; }
+.debug-panel header h2 { font-size: 16px; margin: 0; }
+.debug-panel header { margin-bottom: 6px; }
+.debug-panel .debug-toolbar { gap: 6px; margin-bottom: 0; }
+.debug-panel .workshop-message { margin: 5px 0 0; font-size: 11px; }
+.debug-panel button { padding: 6px 9px; font-size: 12px; }
+.debug-layer .debug-labels span { padding: 82px 12px 12px; box-sizing: border-box; }
+.debug-layer .debug-labels span:nth-child(n+3) { padding-top: 12px; }
+body.workshop-tools-collapsed .floating-panel { display: none; }
+body.workshop-tools-collapsed .editor-layer .editor-scene,
+body.workshop-tools-collapsed .editor-layer .editor-grid-scroll { inset: 84px 12px 16px; }
+@media (max-width: 600px) and (min-height: 500px) {
+    .editor-panel { inset: auto 12px 12px; width: auto; height: 38dvh; max-width: none; }
+    .editor-layer .editor-scene, .editor-layer .editor-grid-scroll { inset: 116px 12px calc(38dvh + 28px); }
+    body.workshop-tools-collapsed .editor-layer .editor-scene,
+    body.workshop-tools-collapsed .editor-layer .editor-grid-scroll { inset: 116px 12px 16px; }
+}
+@media (max-width: 600px) and (max-height: 499px) {
+    .editor-panel { top: 100px; width: 260px; }
+    .editor-layer .editor-scene, .editor-layer .editor-grid-scroll { inset: 100px 12px 12px 284px; }
+    body.workshop-tools-collapsed .editor-layer .editor-scene,
+    body.workshop-tools-collapsed .editor-layer .editor-grid-scroll { inset: 100px 12px 12px; }
+}

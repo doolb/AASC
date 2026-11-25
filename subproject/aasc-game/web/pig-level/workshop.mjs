@@ -1,29 +1,35 @@
-import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261125m';
-import { mapUrl } from './share-codec.mjs?v=20261125m';
+import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261125n';
+import { mapUrl } from './share-codec.mjs?v=20261125n';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
 
-export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBusy }) {
-    const dialog = document.createElement('dialog');
-    dialog.id = 'mapEditor';
-    dialog.className = 'workshop-dialog editor-dialog';
-    dialog.innerHTML = `<header><div><small>牧场创作工坊</small><h2>编辑自己的关卡</h2></div><button data-action="close" aria-label="关闭编辑器">✕</button></header>
+export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBusy, sceneHost, getGameSurface }) {
+    // 场景仍在主 canvas，section 仅承载可折叠的浮动工具，不进入浏览器模态顶层。
+    const dialog = document.createElement('section');
+    dialog.id = 'mapEditor'; dialog.className = 'workshop-layer editor-layer'; dialog.hidden = true;
+    dialog.innerHTML = `<div class="workshop-dialog floating-panel editor-panel"><header><div><small>牧场创作工坊</small><h2>编辑自己的关卡</h2></div><button data-action="close" aria-label="返回游戏">✕</button></header>
     <div class="editor-toolbar"><label>名称 <input id="mapTitle" maxlength="60"></label><label>列 <input id="mapColumns" type="number" min="2" max="32"></label><label>行 <input id="mapRows" type="number" min="2" max="32"></label><button data-action="resize">调整尺寸</button></div>
-    <div class="editor-body"><aside><div class="editor-properties"><label>朝向 <select id="mapDirection"></select></label><label>长度 <input id="mapLength" type="number" min="1" max="32" value="2"></label><label>宽度 <input id="mapWidth" type="number" min="1" max="32" value="1"></label><label>解锁数 / 碰撞数 / 秒数 <input id="mapCount" type="number" min="1" max="3600" value="3"></label></div>
-    <button data-action="update">更新选中物件</button><button data-action="remove">删除选中物件</button><p>点动物选中，再点空格移动。切换工具后点击格子放置。铁笼可覆盖动物，尺寸使用长、宽；小象可设置宽度。</p></aside>
-    <div class="editor-stage"><div class="editor-view-toolbar"><label>工具 <select id="mapTool"><option value="select">选择 / 移动</option><option value="select-cage">选择 / 移动铁笼</option><option value="erase">橡皮擦</option></select></label><button data-action="view">网格视图</button><button data-action="camera" aria-pressed="false">转动视角</button><button data-action="camera-reset">复位视角</button></div>
-    <div id="editorScene" class="editor-scene"><p data-scene-status role="status">正在载入 3D 场景…</p></div>
-    <div id="editorGridScroll" class="editor-grid-scroll" hidden><div id="editorGrid" class="editor-grid" role="group" aria-label="地图编辑格子"></div></div><p id="editorGesture" class="workshop-message">点击编辑，拖动平移；右键旋转，滚轮缩放。手机双指平移/缩放，开启“转动视角”可单指旋转。</p></div></div>
+    <div class="editor-view-toolbar"><label>工具 <select id="mapTool"><option value="select">选择 / 移动</option><option value="select-cage">选择 / 移动铁笼</option><option value="erase">橡皮擦</option></select></label><button data-action="view">网格视图</button><button data-action="camera" aria-pressed="false">转动视角</button><button data-action="camera-reset">复位视角</button></div>
+    <div class="editor-properties"><label>朝向 <select id="mapDirection"></select></label><label>长度 <input id="mapLength" type="number" min="1" max="32" value="2"></label><label>宽度 <input id="mapWidth" type="number" min="1" max="32" value="1"></label><label>解锁数 / 碰撞数 / 秒数 <input id="mapCount" type="number" min="1" max="3600" value="3"></label></div>
+    <div class="editor-selection-actions"><button data-action="update">更新选中物件</button><button data-action="remove">删除选中物件</button></div>
+    <p id="editorGesture" class="workshop-message">点模型选中，再点空格移动。拖动平移，右键旋转，滚轮或双指缩放。</p>
     <p id="editorMessage" class="workshop-message" role="status"></p><footer><button data-action="undo">撤销</button><button data-action="clear">新建空地图</button><button data-action="current">载入当前关卡</button><button data-action="save">保存草稿</button><button data-action="restore">恢复草稿</button><button data-action="play" class="accent">试玩</button><button data-action="share" class="accent">压缩链接分享</button></footer>
-    <div id="sharePanel" hidden><label>分享链接 <textarea id="shareUrl" readonly rows="3"></textarea></label><p id="shareInfo"></p><button data-action="copy">复制链接</button></div>`;
-    document.body.append(dialog);
+    <div id="sharePanel" hidden><label>分享链接 <textarea id="shareUrl" readonly rows="3"></textarea></label><p id="shareInfo"></p><button data-action="copy">复制链接</button></div></div>
+    <div id="editorScene" class="editor-scene"><p data-scene-status role="status">正在载入 3D 场景…</p></div>
+    <div id="editorGridScroll" class="workshop-dialog editor-grid-scroll" hidden><div id="editorGrid" class="editor-grid" role="group" aria-label="地图编辑格子"></div></div>`;
+    const modeBar = document.createElement('nav');
+    modeBar.id = 'workshopModeBar'; modeBar.className = 'workshop-dialog workshop-modebar'; modeBar.hidden = true;
+    modeBar.setAttribute('aria-label', '创作模式');
+    modeBar.innerHTML = `<strong id="workshopModeName">地图编辑</strong><button data-mode="tools" aria-expanded="true">收起工具</button><button data-mode="editor">编辑地图</button><button data-mode="debug">四格环境</button><button data-mode="exit">返回游戏</button><span id="workshopModeStatus" role="status"></span>`;
+    document.body.append(dialog, modeBar);
     const $ = id => dialog.querySelector(`#${id}`);
     for (const [kind, values] of Object.entries(SUBJECTS)) $('mapTool').add(new Option(`${values[0]} ${values[1]}`, kind));
     DIRECTIONS.forEach(dir => $('mapDirection').add(new Option(ARROWS[dir], dir)));
     let draft = null, selected = null;
     const history = [];
     let editorView = null, viewMode = '3d', cameraMode = false, loadGeneration = 0, disposed = false;
+    let activeMode = null, modeGeneration = 0, canvasSession = null, surface = null, debugWindow = null;
     function releaseView() { loadGeneration++; editorView?.dispose(); editorView = null; }
     async function setView(mode) {
         releaseView(); viewMode = mode;
@@ -31,18 +37,20 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         dialog.querySelector('[data-action="view"]').textContent = mode === '3d' ? '网格视图' : '3D 场景';
         for (const name of ['camera', 'camera-reset']) dialog.querySelector(`[data-action="${name}"]`).hidden = mode !== '3d';
         $('editorGesture').hidden = mode !== '3d';
-        if (mode !== '3d' || !dialog.open || disposed) return;
+        if (mode !== '3d' || activeMode !== 'editor' || disposed) return;
         const generation = loadGeneration;
         $('editorScene').querySelector('[data-scene-status]').textContent = '正在载入 3D 场景…';
         try {
-            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261125m');
-            if (disposed || generation !== loadGeneration || !dialog.open || viewMode !== '3d') return;
-            const instance = createEditorView({ host: $('editorScene'), level: draft, onActivate: editCell, getPreview: previewCell,
+            const currentSurface = await ensureSurface(modeGeneration);
+            if (!currentSurface) return;
+            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261125n');
+            if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') return;
+            const instance = createEditorView({ host: $('editorScene'), surface: currentSurface, level: draft, onActivate: editCell, getPreview: previewCell,
                 getTool: () => $('mapTool').value, getCameraMode: () => cameraMode });
-            if (disposed || generation !== loadGeneration || !dialog.open || viewMode !== '3d') { instance.dispose(); return; }
+            if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') { instance.dispose(); return; }
             editorView = instance; editorView.setMap(draft, selected);
         } catch (error) {
-            if (generation !== loadGeneration || !dialog.open || disposed) return;
+            if (generation !== loadGeneration || activeMode !== 'editor' || disposed) return;
             await setView('grid'); message(`3D 场景暂不可用，已切换网格编辑：${error.message}`, true);
         }
     }
@@ -175,7 +183,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     }
 
     const actions = {
-        close: () => dialog.close(),
+        close: closeMode,
         view: () => setView(viewMode === '3d' ? 'grid' : '3d'),
         camera: () => { cameraMode = !cameraMode; dialog.querySelector('[data-action="camera"]').setAttribute('aria-pressed', String(cameraMode)); },
         'camera-reset': () => editorView?.resetCamera(),
@@ -225,32 +233,81 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     });
     $('mapTitle').addEventListener('input', () => { if (draft) draft.title = $('mapTitle').value; $('sharePanel').hidden = true; });
     for (const input of dialog.querySelectorAll('.editor-properties input, .editor-properties select')) input.addEventListener('input', () => editorView?.refreshPreview());
-    dialog.addEventListener('close', () => { releaseView(); onBusy('editor', false); });
 
     const menu = document.createElement('dialog');
     menu.id = 'workshopMenu'; menu.className = 'workshop-dialog menu-dialog';
     menu.innerHTML = `<header><h2>关卡与创作</h2><button data-menu="close" aria-label="关闭设置">✕</button></header><p id="campaignLabel"></p><button id="campaignToggle" data-menu="campaign">切换关卡版本</button><button data-menu="editor">地图编辑器</button><button data-menu="debug">四格环境调试</button><p class="workshop-message" id="menuMessage"></p>`;
     document.body.append(menu);
     menu.addEventListener('close', () => onBusy('menu', false));
-    let debugWindow = null;
+    // 模式切换先作废迟到加载与旧场景，再归还画布；不允许两个场景同时持有渲染器。
+    function clearMode() {
+        modeGeneration++; releaseView(); debugWindow?.dispose(); debugWindow = null;
+        dialog.hidden = true; surface?.release(); surface = null;
+    }
+    function closeMode() {
+        clearMode(); activeMode = null; modeBar.hidden = true;
+        document.body.classList.remove('workshop-active', 'workshop-tools-collapsed');
+        const tools = modeBar.querySelector('[data-mode="tools"]');
+        tools.textContent = '收起工具'; tools.setAttribute('aria-expanded', 'true');
+        delete document.body.dataset.workshopMode; onBusy('workshop', false);
+    }
+    function beginMode(next) {
+        clearMode(); activeMode = next;
+        document.body.classList.add('workshop-active'); document.body.dataset.workshopMode = next;
+        modeBar.hidden = false; onBusy('workshop', true);
+        modeBar.querySelector('#workshopModeName').textContent = next === 'editor' ? '地图编辑' : '四格环境';
+        modeBar.querySelector('#workshopModeStatus').textContent = '正在载入…';
+        for (const button of modeBar.querySelectorAll('[data-mode="editor"],[data-mode="debug"]')) button.setAttribute('aria-pressed', String(button.dataset.mode === next));
+        return modeGeneration;
+    }
+    async function ensureSurface(generation) {
+        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261125n');
+        if (disposed || generation !== modeGeneration || !activeMode) return null;
+        canvasSession ??= createCanvasSession({ host: sceneHost, getGameSurface });
+        surface ??= canvasSession.acquire(activeMode);
+        return surface;
+    }
     async function debug() {
-        onBusy('debug', true);
+        if (disposed || activeMode === 'debug') return;
+        const generation = beginMode('debug');
         try {
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261125m');
-            debugWindow = await openEnvironmentDebug(getLevel(), () => { debugWindow = null; onBusy('debug', false); });
+            const currentSurface = await ensureSurface(generation);
+            if (!currentSurface) return;
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261125n');
+            if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
+            debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
+            modeBar.querySelector('#workshopModeStatus').textContent = '';
         } catch (error) {
-            onBusy('debug', false);
-            openMenu(); menu.querySelector('#menuMessage').textContent = `环境调试打开失败：${error.message}`;
+            if (generation !== modeGeneration || disposed) return;
+            surface?.release(); surface = null;
+            modeBar.querySelector('#workshopModeStatus').textContent = `四格环境暂不可用：${error.message}`;
         }
     }
-    function openEditor() {
-        if (dialog.open) return;
+    async function openEditor() {
+        if (disposed || activeMode === 'editor') return;
         try {
             draft ??= normalizeLevel({ ...getLevel(), title: getLevel().title || `第 ${getLevel().id} 关改编` }, { allowEmpty: true });
-            render(); message('选择工具后点击格子开始创作。分享前请先试玩确认关卡有解。');
-            dialog.showModal(); onBusy('editor', true); setView(viewMode);
-        } catch (error) { openMenu(); menu.querySelector('#menuMessage').textContent = error.message; }
+            beginMode('editor'); dialog.hidden = false; render();
+            message('选择工具后点击场景开始创作。可收起工具查看完整地图。');
+            await setView(viewMode);
+            if (activeMode === 'editor') modeBar.querySelector('#workshopModeStatus').textContent = '';
+        } catch (error) { closeMode(); openMenu(); menu.querySelector('#menuMessage').textContent = error.message; }
     }
+    modeBar.addEventListener('click', event => {
+        const action = event.target.closest('[data-mode]')?.dataset.mode;
+        const handlers = { editor: openEditor, debug, exit: closeMode, tools() {
+            const collapsed = document.body.classList.toggle('workshop-tools-collapsed');
+            const button = modeBar.querySelector('[data-mode="tools"]');
+            button.textContent = collapsed ? '展开工具' : '收起工具'; button.setAttribute('aria-expanded', String(!collapsed));
+        } };
+        handlers[action]?.();
+    });
+    const onEscape = event => {
+        if (event.key !== 'Escape' || !activeMode || menu.open) return;
+        event.preventDefault(); closeMode();
+    };
+    document.addEventListener('keydown', onEscape);
+    window.__pigWorkshop = { getState: () => ({ mode: activeMode, canvas: canvasSession?.getState().canvas, owner: canvasSession?.getState().owner, ready: Boolean(editorView || debugWindow) }) };
     function openMenu() {
         menu.querySelector('#campaignLabel').textContent = `当前关卡版本：${getCampaign() === 'original' ? '原版' : '新版'}`;
         menu.querySelector('#campaignToggle').textContent = `切换到${getCampaign() === 'original' ? '新版' : '原版'}关卡`;
@@ -264,5 +321,5 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         const handlers = { campaign: onCampaign, editor: openEditor, debug, close() {} };
         handlers[action]?.();
     });
-    return { openEditor, openMenu, openDebug: debug, getDraft: () => structuredClone(draft), dispose: () => { disposed = true; releaseView(); debugWindow?.dispose(); dialog.remove(); menu.remove(); } };
+    return { openEditor, openMenu, openDebug: debug, getDraft: () => structuredClone(draft), dispose: () => { if (disposed) return; closeMode(); disposed = true; canvasSession?.dispose(); document.removeEventListener('keydown', onEscape); dialog.remove(); modeBar.remove(); menu.remove(); delete window.__pigWorkshop; } };
 }

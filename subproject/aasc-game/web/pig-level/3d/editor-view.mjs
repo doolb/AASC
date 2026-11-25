@@ -1,15 +1,16 @@
 // 编辑场景只展示草稿：复用游戏模型与环境，但不启动通关、开笼、逃出和倒计时规则。
 import * as THREE from '../vendor/three.module.min.js';
-import { createTextureLibrary } from './textures.mjs?v=20261125m';
-import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261125m';
-import { createScenery } from './scenery.mjs?v=20261125m';
-import { createGrass } from './grass.mjs?v=20261125m';
-import { createEnvironment } from './environment.mjs?v=20261125m';
-import { isSoftwareWebGL } from './post.mjs?v=20261125m';
-import { entityCells } from '../level-data.mjs?v=20261125m';
+import { createTextureLibrary } from './textures.mjs?v=20261125n';
+import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261125n';
+import { createScenery } from './scenery.mjs?v=20261125n';
+import { createGrass } from './grass.mjs?v=20261125n';
+import { createEnvironment } from './environment.mjs?v=20261125n';
+import { isSoftwareWebGL } from './post.mjs?v=20261125n';
+import { entityCells } from '../level-data.mjs?v=20261125n';
 
-export function createEditorView({ host, level: initialLevel, onActivate, getPreview, getTool, getCameraMode, onReady }) {
-    let renderer, textures, models, environment, scenery, grass, observer;
+export function createEditorView({ host, surface, level: initialLevel, onActivate, getPreview, getTool, getCameraMode, onReady }) {
+    const renderer = surface.renderer;
+    let textures, models, environment, scenery, grass, observer;
     let level = null, selection = null, scene = new THREE.Scene(), disposed = false, frameId = 0;
     let yaw = 0, pitch = 1.0, zoom = 1, panX = 0, panZ = 0, width = 1, height = 1;
     let previousTime = performance.now(), elapsed = 0, ready = false, hover = null, preview = null;
@@ -34,12 +35,16 @@ export function createEditorView({ host, level: initialLevel, onActivate, getPre
         modelCache.clear(); models?.dispose(); disposeWorld(); textures?.dispose();
         grid?.geometry.dispose(); grid?.material.dispose(); tileGeometry.dispose(); Object.values(tileMaterials).forEach(material => material.dispose());
         for (const group of [selectedGroup, hoverGroup]) group.children.forEach(mesh => mesh.dispose());
-        renderer?.dispose(); renderer?.forceContextLoss(); renderer?.domElement.remove();
         if (window.__pigEditor3d?.host === host) delete window.__pigEditor3d;
     }
     function poseCamera() {
         camera.aspect = width / height;
-        const distance = Math.max(level.rows + 2, (level.columns + 2) / camera.aspect) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.sin(pitch)) * zoom;
+        const safe = host.getBoundingClientRect(), canvas = renderer.domElement.getBoundingClientRect();
+        const safeW = Math.max(80, safe.width), safeH = Math.max(80, safe.height);
+        const cx = safe.left - canvas.left + safe.width / 2, cy = safe.top - canvas.top + safe.height / 2;
+        // 全屏绘制场景，但将地图中心和取景范围对齐工具面板外的可用区域。
+        camera.setViewOffset(width, height, width / 2 - cx, height / 2 - cy, width, height);
+        const distance = Math.max((level.rows + 2) * height / safeH, (level.columns + 2) * width / safeW / camera.aspect) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.sin(pitch)) * zoom;
         camera.position.set(panX + Math.sin(yaw) * Math.cos(pitch) * distance, Math.sin(pitch) * distance, panZ + Math.cos(yaw) * Math.cos(pitch) * distance);
         camera.lookAt(panX, 0, panZ); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     }
@@ -151,13 +156,12 @@ export function createEditorView({ host, level: initialLevel, onActivate, getPre
         const r = renderer.domElement.getBoundingClientRect(); return { x: r.left + (v.x + 1) * r.width / 2, y: r.top + (1 - v.y) * r.height / 2 };
     }
     try {
-        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-        renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.04;
         renderer.setPixelRatio(isSoftwareWebGL(renderer) ? .85 : Math.min(devicePixelRatio || 1, 1.5));
-        const canvas = renderer.domElement; canvas.style.touchAction = 'none'; canvas.setAttribute('aria-label', '三维地图编辑场景'); host.prepend(canvas);
+        renderer.shadowMap.enabled = false;
+        const canvas = renderer.domElement;
         textures = createTextureLibrary('low'); setMap(initialLevel);
-        const resize = () => { width = Math.max(2, host.clientWidth); height = Math.max(2, host.clientHeight); renderer.setSize(width, height, false); poseCamera(); };
-        observer = new ResizeObserver(resize); observer.observe(host); resize();
+        const resize = () => { width = Math.max(2, surface.host.clientWidth); height = Math.max(2, surface.host.clientHeight); renderer.setSize(width, height, false); renderer.setViewport(0, 0, width, height); poseCamera(); };
+        observer = new ResizeObserver(resize); observer.observe(host); observer.observe(surface.host); resize();
         const movePan = (dx, dy) => {
             const factor = Math.max(level.rows, level.columns) * zoom / Math.max(180, height) * 1.8;
             panX -= (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * factor;

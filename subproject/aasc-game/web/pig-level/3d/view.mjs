@@ -1,15 +1,15 @@
 // 主控 3D 视图：渲染调度、左键/单指平移、右键/双指旋转与捏合缩放、手绘场景、草地交互、丰富角色动画、卡通全息 UI 与音效。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125m';
-import { createTextureLibrary } from './textures.mjs?v=20261125m';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125m';
-import { createScenery } from './scenery.mjs?v=20261125m';
-import { createGrass } from './grass.mjs?v=20261125m';
-import { createParticles } from './particles.mjs?v=20261125m';
-import { createEnvironment } from './environment.mjs?v=20261125m';
-import { createHoloUI } from './holo-ui.mjs?v=20261125m';
-import { createAudioSystem } from './audio.mjs?v=20261125m';
-import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125m';
+import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125n';
+import { createTextureLibrary } from './textures.mjs?v=20261125n';
+import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125n';
+import { createScenery } from './scenery.mjs?v=20261125n';
+import { createGrass } from './grass.mjs?v=20261125n';
+import { createParticles } from './particles.mjs?v=20261125n';
+import { createEnvironment } from './environment.mjs?v=20261125n';
+import { createHoloUI } from './holo-ui.mjs?v=20261125n';
+import { createAudioSystem } from './audio.mjs?v=20261125n';
+import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125n';
 
 const SEASON_STORE_KEY = 'pig3d.manualEnv';
 
@@ -27,6 +27,7 @@ function readStoredEnv(levelId) {
 
 export async function createView3D({ container, level, levels, onPick, onAction }) {
     let externallyPaused = false;
+    let surfaceBorrowed = false;
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
     if (!renderer.getContext()) throw new Error('WebGL 上下文不可用');
 
@@ -149,6 +150,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     }
 
     function fitCamera() {
+        if (surfaceBorrowed) return;
         viewW = Math.max(1, container.clientWidth || window.innerWidth);
         viewH = Math.max(1, container.clientHeight || window.innerHeight);
         camera.aspect = viewW / viewH;
@@ -868,6 +870,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     };
 
     const onWheel = e => {
+        if (externallyPaused || surfaceBorrowed) return;
         e.preventDefault();
         const rect = domEl.getBoundingClientRect();
         if (holoUI.handleWheel(e.deltaY, e.clientX - rect.left, e.clientY - rect.top)) return;
@@ -931,7 +934,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         } else {
             rafId = requestAnimationFrame(frame);
         }
-        if (document.hidden || (externallyPaused && window.__pig3d?.ready)) { lastClock = now; return; }
+        if (surfaceBorrowed || document.hidden || (externallyPaused && window.__pig3d?.ready)) { lastClock = now; return; }
         const dt = Math.min(0.1, Math.max(0.001, (now - lastClock) / 1000));
         lastClock = now;
         elapsedTotal += dt;
@@ -1246,6 +1249,9 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             if (SEASONS.includes(s) && WEATHERS.includes(w)) applySeasonWeather(s, w, false);
         },
         getCameraState: () => ({ yaw: targetYaw, pitch: targetPitch, zoom: targetZoom, panX: targetPan.x, panZ: targetPan.y }),
+        getRenderState: () => ({ borrowed: surfaceBorrowed, viewport: renderer.getViewport(new THREE.Vector4()).toArray(),
+            scissorTest: renderer.getScissorTest(), autoClear: renderer.autoClear, pixelRatio: renderer.getPixelRatio(),
+            target: renderer.getRenderTarget()?.uuid || null, shadow: renderer.shadowMap.enabled }),
         getGroundAtScreen(clientX, clientY) {
             const pt = pickGround(clientX, clientY);
             return pt ? { x: pt.x, z: pt.z } : null;
@@ -1279,6 +1285,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     };
 
     return {
+        getSurface: () => ({ renderer, setBorrowed(value) { surfaceBorrowed = value; if (!value) fitCamera(); lastClock = performance.now(); } }),
         sync,
         animateExit,
         shake,

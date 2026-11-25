@@ -1,7 +1,7 @@
-import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261125m';
-import { decodeMap } from './share-codec.mjs?v=20261125m';
-import { createWorkshop } from './workshop.mjs?v=20261125m';
-import { showLevelIntro } from './intro.mjs?v=20261125m';
+import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261125n';
+import { decodeMap } from './share-codec.mjs?v=20261125n';
+import { createWorkshop } from './workshop.mjs?v=20261125n';
+import { showLevelIntro } from './intro.mjs?v=20261125n';
 
 const SUPPORTED_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68', '69', '70', '71', '72', '73', '74', '75', '76', '77', '78', '79', '80', '81', '82', '83', '84', '85', '86', '87', '88', '89', '90', '91', '94', '95', '97', '98', '99', '100', '101', '102', '103', '104', '112', '113', '114', '115', '116', '117', '118'];
 const $ = id => document.getElementById(id);
@@ -378,6 +378,8 @@ function render() {
 }
 
 function goLevel(id, extra = {}) {
+    workshop?.dispose();
+    workshop = null;
     view3d?.dispose();
     view3d = null;
     const url = new URL(location.href);
@@ -413,7 +415,7 @@ async function start() {
 
         if (customLevel) level = decodeMap(shared);
         else {
-            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261125m`);
+            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261125n`);
             if (!response.ok) throw new Error('关卡数据加载失败');
             level = await response.json();
             savePreference('pig3d.campaign', campaign);
@@ -444,51 +446,48 @@ async function start() {
             const saved = readPreference(`pig3d.level.${nextCampaign}`, customLevel ? '1' : id);
             goLevel(SUPPORTED_LEVELS.includes(saved) ? saved : '1', { campaign: nextCampaign });
         }
-        workshop = createWorkshop({ getLevel: () => level, getCampaign: () => campaign, onCampaign: switchCampaign, onPlay: url => location.assign(url), onBusy: setBusy });
-        $('workshopButton').addEventListener('click', () => workshop.openMenu());
 
         // 默认启用 3D 模式；URL 含 ?view=2d 或 WebGL 不可用时回退原 2D 视图。
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const probe = document.createElement('canvas');
-                const hasGl = Boolean(probe.getContext('webgl2') || probe.getContext('webgl'));
-                if (hasGl) {
-                    const mod = await import('./3d/view.mjs?v=20261125m');
-                    const actionHandlers = {
-                        next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },
-                        previous: () => { if (!ui.previous.disabled) undo(); },
-                        undo: () => { if (!ui.undo.disabled) undo(); },
-                        reset: () => seek(0),
-                        seek: target => { if (level.steps.length) seek(Math.max(0, Math.min(level.steps.length, Number(target) || 0))); },
-                        hint: () => { if (!ui.hint.disabled) { ui.hint.checked = !ui.hint.checked; render(); } },
-                        level: nextId => { if (SUPPORTED_LEVELS.includes(String(nextId))) goLevel(String(nextId)); },
-                        prevLevel: () => { if (pos > 0) goLevel(SUPPORTED_LEVELS[pos - 1]); },
-                        nextLevel: () => { if (!customLevel && pos < SUPPORTED_LEVELS.length - 1) goLevel(SUPPORTED_LEVELS[pos + 1]); },
-                        campaign: switchCampaign,
-                        editor: () => workshop.openEditor(),
-                        debug: () => workshop.openDebug(),
-                        toggle2dControls: () => toggle2dControls(),
-                        view2d: () => goLevel(customLevel ? null : id, { view: '2d' })
-                    };
-                    view3d = await mod.createView3D({
-                        container: ui.scene3d,
-                        level,
-                        levels: SUPPORTED_LEVELS,
-                        onPick: apply,
-                        onAction: (name, payload) => actionHandlers[name]?.(payload)
-                    });
-                    document.body.classList.add('mode-3d');
-                    try {
-                        show2dControls = localStorage.getItem('pig3d.show2dControls') === '1';
-                        document.body.classList.toggle('show-2d-controls', show2dControls);
-                    } catch (_) {}
-                }
+                const mod = await import('./3d/view.mjs?v=20261125n');
+                const actionHandlers = {
+                    next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },
+                    previous: () => { if (!ui.previous.disabled) undo(); },
+                    undo: () => { if (!ui.undo.disabled) undo(); },
+                    reset: () => seek(0),
+                    seek: target => { if (level.steps.length) seek(Math.max(0, Math.min(level.steps.length, Number(target) || 0))); },
+                    hint: () => { if (!ui.hint.disabled) { ui.hint.checked = !ui.hint.checked; render(); } },
+                    level: nextId => { if (SUPPORTED_LEVELS.includes(String(nextId))) goLevel(String(nextId)); },
+                    prevLevel: () => { if (pos > 0) goLevel(SUPPORTED_LEVELS[pos - 1]); },
+                    nextLevel: () => { if (!customLevel && pos < SUPPORTED_LEVELS.length - 1) goLevel(SUPPORTED_LEVELS[pos + 1]); },
+                    campaign: switchCampaign,
+                    editor: () => workshop.openEditor(),
+                    debug: () => workshop.openDebug(),
+                    toggle2dControls: () => toggle2dControls(),
+                    view2d: () => goLevel(customLevel ? null : id, { view: '2d' })
+                };
+                view3d = await mod.createView3D({
+                    container: ui.scene3d,
+                    level,
+                    levels: SUPPORTED_LEVELS,
+                    onPick: apply,
+                    onAction: (name, payload) => actionHandlers[name]?.(payload)
+                });
+                document.body.classList.add('mode-3d');
+                try {
+                    show2dControls = localStorage.getItem('pig3d.show2dControls') === '1';
+                    document.body.classList.toggle('show-2d-controls', show2dControls);
+                } catch (_) {}
             } catch (error) {
                 console.warn('3D 视图初始化失败，已自动回退 2D 模式', error);
                 view3d = null;
             }
         }
+
+        workshop = createWorkshop({ getLevel: () => level, getCampaign: () => campaign, onCampaign: switchCampaign, onPlay: url => location.assign(url), onBusy: setBusy, sceneHost: ui.scene3d, getGameSurface: () => view3d?.getSurface() });
+        $('workshopButton').addEventListener('click', () => workshop.openMenu());
 
         ui.slider.addEventListener('input', event => seek(Number(event.target.value)));
         ui.previous.addEventListener('click', undo);

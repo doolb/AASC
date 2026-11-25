@@ -1,4 +1,4 @@
-import { SUBJECTS } from './level-data.mjs?v=20261125m';
+import { SUBJECTS } from './level-data.mjs?v=20261125n';
 
 // 文字和出现时机均来自当前 JSON；只在玩家确认当前卡片后记为已读，刷新未读卡片仍会提示。
 export function showLevelIntro(level, campaign, onBusy) {
@@ -23,7 +23,7 @@ export function showLevelIntro(level, campaign, onBusy) {
         $('introContinue').textContent = index < queue.length - 1 ? '知道了，下一条' : '知道了，开始吧';
         if (!SUBJECTS[card.subject]) return;
         try {
-            const { createIntroPreview } = await import('./3d/intro-preview.mjs?v=20261125m');
+            const { createIntroPreview } = await import('./3d/intro-preview.mjs?v=20261125n');
             if (version !== currentVersion || !dialog.open) return;
             preview = createIntroPreview($('introPreview'), card.subject);
         } catch (error) { console.warn('介绍模型不可用，保留图示', error); }

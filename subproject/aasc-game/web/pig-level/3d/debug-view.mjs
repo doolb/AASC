@@ -1,27 +1,28 @@
 // 四格使用一个 WebGL 上下文和相同相机；各场景只固定不同时段，避免四份独立游戏的时间与输入漂移。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS } from './presets.mjs?v=20261125m';
-import { createTextureLibrary } from './textures.mjs?v=20261125m';
-import { createModelFactory, entityCells, gridToWorldCenter } from './models.mjs?v=20261125m';
-import { createEnvironment } from './environment.mjs?v=20261125m';
-import { createScenery } from './scenery.mjs?v=20261125m';
-import { createGrass } from './grass.mjs?v=20261125m';
-import { createParticles } from './particles.mjs?v=20261125m';
-import { isSoftwareWebGL } from './post.mjs?v=20261125m';
-import { showcaseLevel } from '../level-data.mjs?v=20261125m';
+import { SEASONS, WEATHERS } from './presets.mjs?v=20261125n';
+import { createTextureLibrary } from './textures.mjs?v=20261125n';
+import { createModelFactory, entityCells, gridToWorldCenter } from './models.mjs?v=20261125n';
+import { createEnvironment } from './environment.mjs?v=20261125n';
+import { createScenery } from './scenery.mjs?v=20261125n';
+import { createGrass } from './grass.mjs?v=20261125n';
+import { createParticles } from './particles.mjs?v=20261125n';
+import { isSoftwareWebGL } from './post.mjs?v=20261125n';
+import { showcaseLevel } from '../level-data.mjs?v=20261125n';
 
 const TIMES = ['morning', 'noon', 'evening', 'night'];
 const TIME_NAMES = ['早 · 日出', '中 · 正午', '晚 · 夕阳', '夜 · 月光'];
 
-export async function openEnvironmentDebug(currentLevel, onClose) {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'workshop-dialog debug-dialog'; dialog.id = 'environmentDebug';
-    dialog.innerHTML = `<header><div><small>同一地图 · 同一相机</small><h2>四格环境对照</h2></div><button id="debugClose" aria-label="关闭环境调试">✕</button></header>
+export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
+    const dialog = document.createElement('section');
+    dialog.className = 'workshop-layer debug-layer'; dialog.id = 'environmentDebug';
+    dialog.innerHTML = `<div class="workshop-dialog floating-panel debug-panel"><header><div><small>同一地图 · 同一相机</small><h2>四格环境对照</h2></div><button id="debugClose" aria-label="关闭环境调试">✕</button></header>
     <div class="debug-toolbar"><div id="debugSeasons" role="group" aria-label="季节"></div><div id="debugWeathers" role="group" aria-label="天气"></div><label>地图 <select id="debugMap"><option value="showcase">全部动物与道具</option><option value="current">当前关卡</option></select></label><button id="debugReset">复位相机</button></div>
-    <div id="debugViewport" class="debug-viewport"><div class="debug-labels"></div></div><p class="workshop-message">拖动旋转，右键拖动平移，滚轮或双指缩放；四格同步。样板中的小鸭与倒计时保持展示。</p>`;
+    <p class="workshop-message">拖动旋转，右键平移，滚轮或双指缩放；四格同步。</p></div><div id="debugViewport" class="debug-viewport"><div class="debug-labels"></div></div>`;
     document.body.append(dialog);
     const $ = id => dialog.querySelector(`#${id}`);
-    let renderer = null, textures = null, cells = [], frameId = 0, disposed = false;
+    const renderer = surface.renderer;
+    let textures = null, cells = [], frameId = 0, disposed = false;
     let season = 'spring', weather = 'sunny', level = showcaseLevel();
     let yaw = 0, pitch = 0.91, zoom = 1, panX = 0, panZ = 0;
     let elapsed = 0, previousTime = performance.now();
@@ -42,22 +43,17 @@ export async function openEnvironmentDebug(currentLevel, onClose) {
         if (disposed) return;
         disposed = true; cancelAnimationFrame(frameId);
         listeners.forEach(remove => remove()); observer?.disconnect();
-        disposeCells(); textures?.dispose(); renderer?.dispose(); renderer?.forceContextLoss();
+        disposeCells(); textures?.dispose();
         if (window.__pigDebug?.dialog === dialog) delete window.__pigDebug;
-        dialog.remove(); onClose();
+        dialog.remove();
     }
     let observer = null;
     try {
-        dialog.showModal();
-        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.04;
         const software = isSoftwareWebGL(renderer);
         const tier = software ? 'low' : 'medium';
         renderer.setPixelRatio(software ? 0.6 : Math.min(devicePixelRatio || 1, 1.5));
         renderer.shadowMap.enabled = !software; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.domElement.style.touchAction = 'none';
-        host.prepend(renderer.domElement);
         textures = createTextureLibrary(tier);
         function build() {
             disposeCells();
@@ -89,7 +85,7 @@ export async function openEnvironmentDebug(currentLevel, onClose) {
             }
         }
         function resize() {
-            width = Math.max(2, Math.floor(host.clientWidth)); height = Math.max(2, Math.floor(host.clientHeight));
+            width = Math.max(2, Math.floor(surface.host.clientWidth)); height = Math.max(2, Math.floor(surface.host.clientHeight));
             renderer.setSize(width, height, false);
         }
         function applyPreset() {
@@ -103,8 +99,7 @@ export async function openEnvironmentDebug(currentLevel, onClose) {
         });
         addButtons('debugSeasons', SEASONS, ['春', '夏', '秋', '冬'], 'season', value => { season = value; });
         addButtons('debugWeathers', WEATHERS, ['晴', '阴', '雨'], 'weather', value => { weather = value; });
-        listen($('debugClose'), 'click', () => dialog.close());
-        listen(dialog, 'close', dispose);
+        listen($('debugClose'), 'click', onClose);
         listen($('debugMap'), 'change', () => { level = $('debugMap').value === 'current' ? structuredClone(currentLevel) : showcaseLevel(); build(); });
         listen($('debugReset'), 'click', () => { yaw = 0; pitch = 0.91; zoom = 1; panX = 0; panZ = 0; });
         const canvas = renderer.domElement;
@@ -129,7 +124,7 @@ export async function openEnvironmentDebug(currentLevel, onClose) {
         });
         for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(canvas, name, event => pointerPositions.delete(event.pointerId));
         listen(canvas, 'wheel', event => { event.preventDefault(); zoom = THREE.MathUtils.clamp(zoom + event.deltaY * 0.001, 0.55, 2); }, { passive: false });
-        observer = new ResizeObserver(resize); observer.observe(host);
+        observer = new ResizeObserver(resize); observer.observe(surface.host);
         build(); resize(); applyPreset();
         function frame(now) {
             if (disposed) return;
@@ -152,8 +147,9 @@ export async function openEnvironmentDebug(currentLevel, onClose) {
                 const state = { exitCount: 0, remainingScissors: level.pigs.filter(p => p.kind === 'scissors').length };
                 for (const { actor, pig } of cell.actors) cell.models.updateActorAccessory(actor, pig, state, elapsed);
                 cell.particles.update(dt, elapsed, preset, halfH);
-                const x = (i % 2) * halfW, y = i < 2 ? height - halfH : 0;
-                renderer.setViewport(x, y, halfW, halfH); renderer.setScissor(x, y, halfW, halfH);
+                const x = (i % 2) * halfW, y = i < 2 ? halfH : 0;
+                const w = i % 2 ? width - halfW : halfW, h = i < 2 ? height - halfH : halfH;
+                renderer.setViewport(x, y, w, h); renderer.setScissor(x, y, w, h);
                 renderer.render(cell.scene, camera);
             }
             window.__pigDebug.ready = true;

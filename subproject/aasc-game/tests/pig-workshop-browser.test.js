@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 
-test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂停和四格环境', { timeout: 240000 }, async t => {
+test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂停和四格环境', { timeout: 420000 }, async t => {
     if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
     let puppeteer;
     try { puppeteer = require('puppeteer-core'); } catch (_) { t.skip('需要 puppeteer-core'); return; }
@@ -26,7 +26,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
             while (await page.$('#levelIntro[open]')) await page.click('#introContinue');
             await page.waitForFunction(() => !window.__pigGame.getState().paused);
         }
-        async function action(name) { await page.click(`#mapEditor [data-action="${name}"]`); }
+        async function action(name) { await page.$eval(`#mapEditor [data-action="${name}"]`, el => el.scrollIntoView({ block: 'nearest' })); await page.click(`#mapEditor [data-action="${name}"]`); }
         async function field(id, value) { await page.$eval(`#${id}`, (element, next) => { element.value = next; element.dispatchEvent(new Event('input', { bubbles: true })); }, String(value)); }
         async function cell(x, y) { await page.click(`#editorGrid [data-x="${x}"][data-y="${y}"]`); }
         async function assertDialogFits(selector) {
@@ -37,6 +37,11 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
             });
             assert.ok(dimensions.left >= 0 && dimensions.right <= dimensions.width && dimensions.top >= 0 && dimensions.bottom <= dimensions.height, JSON.stringify(dimensions));
             assert.ok(dimensions.overflow <= 1, `${selector} 不应横向超框：${JSON.stringify(dimensions)}`);
+            const panel = await page.$(`${selector} .floating-panel`);
+            if (panel) {
+                const bounds = await panel.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: innerWidth, height: innerHeight, overflow: el.scrollWidth - el.clientWidth }; });
+                assert.ok(bounds.left >= 0 && bounds.right <= bounds.width && bounds.top >= 0 && bounds.bottom <= bounds.height && bounds.overflow <= 1, `浮动面板不超框：${JSON.stringify(bounds)}`);
+            }
         }
 
         await visit('?level=2&view=2d');
@@ -85,7 +90,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
             await assertDialogFits('#mapEditor');
             await page.$eval('#mapEditor [data-action="share"]', el => el.scrollIntoView({ block: 'nearest' }));
             assert.equal(await page.$eval('#mapEditor [data-action="share"]', el => {
-                const r = el.getBoundingClientRect(), d = el.closest('dialog').getBoundingClientRect();
+                const r = el.getBoundingClientRect(), d = el.closest('.floating-panel').getBoundingClientRect();
                 return r.left >= d.left && r.right <= d.right && r.top >= d.top && r.bottom <= d.bottom;
             }), true, '窄屏与矮横屏可滚动到分享按钮');
         }
@@ -143,7 +148,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         // 对实际 GPU 帧做像素比较：在两个尺寸间往返后，固定时刻的 UI 应与首次绘制完全相同。
         const textureRegression = await page.evaluate(async () => {
             const THREE = await import('./vendor/three.module.min.js');
-            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261125m');
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261125n');
             const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
             const ui = createHoloUI({ levels: ['1', '2'], levelId: '1' });
             try {
@@ -188,11 +193,35 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
             assert.ok(point, `${name} 应可点击`);
             await page.mouse.click(point.x, point.y);
         }
+        await page.evaluate(() => { window.__gameCanvas = document.querySelector('#scene3d canvas'); });
+        const gameCamera = await page.evaluate(() => window.__pig3d.getCameraState());
+        const gameRender = await page.evaluate(() => window.__pig3d.getRenderState());
+        const gameState = await page.evaluate(() => window.__pigGame.getState().state);
         await holo('settings-toggle'); await holo('map-editor');
-        await page.waitForSelector('#mapEditor[open]');
+        await page.waitForSelector('#mapEditor:not([hidden])');
         assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), true);
-        await page.click('#mapEditor [data-action="close"]');
-        await page.waitForFunction(() => !window.__pigGame.getState().paused);
+        await page.waitForFunction(() => window.__pigEditor3d?.ready, { timeout: 90000 });
+        assert.equal(await page.evaluate(() => document.querySelector('#scene3d canvas') === window.__gameCanvas), true, '编辑直接使用主游戏 canvas');
+        assert.equal(await page.$eval('#mapEditor', el => el.tagName), 'SECTION');
+        assert.equal(await page.evaluate(() => window.__pig3d.getRenderState().borrowed), true);
+        await page.mouse.move(850, 350); await page.mouse.wheel({ deltaY: -100 });
+        await page.waitForFunction(() => window.__pigEditor3d.getState().camera.zoom < 1);
+        assert.deepEqual(await page.evaluate(() => window.__pig3d.getCameraState()), gameCamera, '编辑缩放不能改变游戏相机');
+        await page.click('#workshopModeBar [data-mode="debug"]');
+        await page.waitForFunction(() => window.__pigDebug?.ready, { timeout: 90000 });
+        assert.equal(await page.evaluate(() => document.querySelector('#scene3d canvas') === window.__gameCanvas), true, '四格直接使用同一主 canvas');
+        assert.equal(await page.$eval('#environmentDebug', el => el.tagName), 'SECTION');
+        assert.equal(await page.evaluate(() => Boolean(window.__pigEditor3d)), false, '模式互斥');
+        await page.mouse.move(800, 300); await page.mouse.wheel({ deltaY: -100 });
+        await page.waitForFunction(() => window.__pigDebug.getState().camera.zoom < 1);
+        await page.screenshot({ path: '/tmp/pig-workshop-shared-quad.png' });
+        await page.click('#workshopModeBar [data-mode="exit"]');
+        await page.waitForFunction(() => !window.__pigGame.getState().paused && !window.__pig3d.getRenderState().borrowed);
+        assert.deepEqual(await page.evaluate(() => window.__pig3d.getCameraState()), gameCamera);
+        assert.deepEqual(await page.evaluate(() => window.__pigGame.getState().state), gameState, '编辑与四格不改变主游戏状态');
+        assert.deepEqual(await page.evaluate(() => window.__pig3d.getRenderState()), gameRender, '归还画布恢复渲染状态');
+        assert.equal(await page.evaluate(() => document.querySelectorAll('#scene3d canvas').length), 1);
+        await page.screenshot({ path: '/tmp/pig-workshop-return-game.png' });
         await holo('settings-toggle');
         for (const viewport of [{ width: 1280, height: 720 }, { width: 1100, height: 850 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }, { width: 540, height: 479 }, { width: 844, height: 390 }]) {
             await page.setViewport(viewport);
