@@ -1,3 +1,8 @@
+- ✅ [2026-11-25] 将第 1～117 关重构后的关卡 JSON（`level-1.json`～`level-117.json`，连同 `level-118.json` 共 108 个关卡文件）同步发布至外网 `https://c.aasc.us/mnt/game/pig-game/`
+  - 目标路径：`c.aasc.us:/home/as/a/game/pig-game/`；上传全部 108 个 `web/pig-level/level-*.json` 文件，远端 SSH 全量 108 个关卡 JSON 文件 SHA-256 核验一致，并确认公网 HTTPS（`level-{1,40,48,59,82,117}.json`）返回状态码 `200` 且 SHA-256 与本地逐字节一致。
+- ✅ [2026-11-25] 将第 1～117 关全部重构为非原版关卡变体（整体翻转 + 局部角色位置/朝向微调 + 完整重放校验）
+  - `scripts/transform-pig-levels.js`、`web/pig-level/level-{1..117}.json`（共 107 个现存关卡，保留 `level-118.json` 原样）：先确定性应用整体棋盘同构翻转（`flipH` 40 关、`flipV` 36 关、`flipHV` 31 关），再搜索并通过 `engine.mjs` 完整推演重算 `steps`，在保持原有难度、步数、滑停/碰撞/铁笼/计数锁/炸弹/小鸭/大象机关与 `verifyPlan` 100% 通过前提下，为每关微调 `3~5` 个角色的位置 `(x, y)` 与朝向 `direction`（累计微调 `578` 处，每关至少 `3` 处），并在 `evidence.variant` 与 `evidence.tweakedPigs` 留痕。
+  - `docs/spec/pig-game-3d.md`、`docs/task/20261124_场景丰富草地时变与462表盘.md`、`tests/pig-level-web.test.js`：补充第 1～117 关变体标记及微调数量校验断言，`test:pig-web`（`119 / 119`）、`test:pig-animation`（`1 / 1`）、`test:pig-3d`（`5 / 5`）全部通过。
 - ✅ [2026-11-25] 将最新网页版 `web/pig-level/`（`?v=20261125j`，含夜晚小猪亮面微暗柔和化、全场景物件向月光照亮及晴/阴/雨月光强弱分级）同步发布至外网 `https://c.aasc.us/mnt/game/pig-game/`
   - 目标路径：`c.aasc.us:/home/as/a/game/pig-game/`；增量上传 HTML/MJS 共 9 个变更文件（`index.html`、`app.mjs`、`3d/{environment,grass,holo-ui,models,scenery,textures,view}.mjs`），并核验全量 22 个核心网页/3D 脚本/SVG 皮肤/入口关卡资源在公网 HTTPS 状态码 `200` 与 SHA-256 与本地逐字节一致。
 - ✅ [2026-11-25] 夜晚小猪亮面微暗柔和化、全场景物件向月光照亮与晴/阴/雨月光亮度分级（`?v=20261125j`）

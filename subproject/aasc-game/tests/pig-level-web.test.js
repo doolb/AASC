@@ -12,6 +12,10 @@ for (const levelId of supportedLevels) {
         const data = JSON.parse(fs.readFileSync(path.join(__dirname, `../web/pig-level/level-${levelId}.json`), 'utf8'));
         const { verifyPlan } = await engine;
         assert.equal(verifyPlan(data), true);
+        if (levelId >= 1 && levelId <= 117) {
+            assert.ok(['flipH', 'flipV', 'flipHV', 'flipDiag'].includes(data.evidence?.variant), `第${levelId}关应包含非原版翻转变体`);
+            assert.ok(Array.isArray(data.evidence?.tweakedPigs) && data.evidence.tweakedPigs.length >= 2, `第${levelId}关应至少微调 2 个角色位置/朝向`);
+        }
         if (data.evidence) {
             const expectedStatus = data.steps && data.steps.length > 0 ? 'victory_verified' : 'deadlock_verified';
             assert.equal(data.evidence.status, expectedStatus);

@@ -3,7 +3,7 @@
 ## 1. 入口、视图切换与回退（app.mjs）
 ```
 start():
-    加载关卡 JSON（默认第 1 关，可通过 `?level=` 切换 1..118）、verifyPlan(level) 校验步骤（不变）
+    加载关卡 JSON（1..117 关已通过 scripts/transform-pig-levels.js 应用全局翻转与局部角色位置/朝向微调变体，第 118 关保留；默认第 1 关，可通过 `?level=` 切换 1..118）、verifyPlan(level) 校验步骤（不变）
     view3d := null
     use3D := URL 参数 view != '2d' 且 WebGL 可用
     若 use3D:
