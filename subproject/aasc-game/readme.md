@@ -22,7 +22,7 @@ ANDROID_HOME=/opt/android-sdk npm run build:apk
 
 ## 猪了个猪网页与地图创作
 
-独立静态网页提供原版与新版两套关卡，也可以自行编辑地图并通过压缩 URL 分享：
+独立静态网页提供原版与新版两套关卡，也可以在 3D 牧场里编辑地图、切换网格视图，并通过压缩 URL 分享：
 
 ```sh
 npm run start:pig-level

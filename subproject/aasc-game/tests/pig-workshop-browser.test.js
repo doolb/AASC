@@ -64,6 +64,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await page.waitForFunction(() => window.__pigGame?.getState().campaign === 'variant' && window.__pigGame.getState().level.id === 2);
 
         await page.click('#workshopButton'); await page.click('[data-menu="editor"]');
+        await action('view');
         await action('clear'); await field('mapColumns', 8); await field('mapRows', 6); await action('resize');
         await page.select('#mapTool', 'normal'); await page.select('#mapDirection', 'west'); await cell(0, 0);
         await cell(1, 0);
@@ -142,7 +143,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         // 对实际 GPU 帧做像素比较：在两个尺寸间往返后，固定时刻的 UI 应与首次绘制完全相同。
         const textureRegression = await page.evaluate(async () => {
             const THREE = await import('./vendor/three.module.min.js');
-            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261125l');
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261125m');
             const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
             const ui = createHoloUI({ levels: ['1', '2'], levelId: '1' });
             try {
