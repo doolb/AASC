@@ -159,5 +159,14 @@
         ]
       }
     ]
-  }
+  },
+  "intro": [
+    {
+      "key": "meet-normal",
+      "title": "认识小猪",
+      "text": "点击动物，它会沿朝向前进；遇到阻挡停下，通向边缘时离开地图。",
+      "subject": "normal",
+      "once": true
+    }
+  ]
 }

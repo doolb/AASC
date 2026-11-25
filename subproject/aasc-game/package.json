@@ -30,6 +30,8 @@
     "build:web": "esbuild client.js --bundle --platform=browser --minify --outfile=app/src/main/assets/app.js",
     "build:apk": "npm run build:web && gradle :app:assembleDebug --offline --no-daemon",
     "start:pig-level": "node scripts/serve-pig-level.js",
+    "prepare:pig-campaigns": "node scripts/prepare-pig-campaigns.mjs",
+    "test:pig-workshop": "node --test tests/pig-workshop.test.js tests/pig-workshop-browser.test.js",
     "test:pig-web": "node --test tests/pig-level-web.test.js",
     "test:pig-animation": "node --test tests/pig-level-animation.test.js",
     "test:pig-3d": "node --test tests/pig-level-3d.test.js",

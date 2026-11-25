@@ -1,7 +1,7 @@
 // 3D 卡通浮动 UI：高饱和圆角描边卡片、3D 浮漂与视差、居中无限滑动关卡选择、精确包围盒拾取。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261125j';
-import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261125j';
+import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261125k';
+import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261125k';
 
 // 时钟圆盘环形配置表：外圈 24h 时段（唯一三角指针指示，无遮字）、中环 120° 晴阴雨、内环 90° 四季
 const DIAL_SIZE = 180;
@@ -234,7 +234,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         const img = new Image();
         img.onload = () => resolve(true);
         img.onerror = () => resolve(false);
-        img.src = `./assets/ui/${name}.svg?v=20261125j`;
+        img.src = `./assets/ui/${name}.svg?v=20261125k`;
         svgImgCache.set(name, img);
     }))).then(results => {
         if (!results.some(Boolean)) return;
@@ -457,6 +457,9 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
     const btnCamReset = createPanel({ name: 'cam-reset', w: 152, h: 32, z: 9, theme: 'cream', action: 'camReset', text: '⌖ 复位视角', fontSize: 13 });
     const btnToggle2d = createPanel({ name: 'toggle-2d-controls', w: 152, h: 32, z: 9, theme: 'cream', action: 'toggle2dControls', text: '☰ 2D控件', fontSize: 13 });
     const btnView2d = createPanel({ name: 'view-2d', w: 152, h: 32, z: 9, theme: 'cream', action: 'view2d', text: '回2D原版', fontSize: 13 });
+    const btnCampaign = createPanel({ name: 'campaign-toggle', w: 152, h: 30, z: 9, theme: 'coral', action: 'campaign', text: '新版 ⇄ 原版', fontSize: 12 });
+    const btnDebug = createPanel({ name: 'environment-debug', w: 152, h: 30, z: 9, theme: 'sky', action: 'debug', text: '四格环境', fontSize: 12 });
+    const btnEditor = createPanel({ name: 'map-editor', w: 152, h: 30, z: 9, theme: 'green', action: 'editor', text: '地图编辑', fontSize: 12 });
 
     // 居中平滑滑动关卡选择器（有边界不循环）
     const pickerBg = createPanel({ name: 'pickerBg', w: 300, h: 256, z: 8, theme: 'card', action: 'pickerScroll', text: '' });
@@ -489,7 +492,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
     const guideBanner = createPanel({ name: 'guide-banner', w: 252, h: 34, z: 6, theme: 'gold', action: null, text: '', fontSize: 13 });
     guideBanner.setVisible(false);
 
-    const allSettingsWidgets = [settingsBg, settingsTitle, settingsClose, clockDial, ...qualityBtns, btnMusic, btnSfx, btnTime, btnCamReset, btnToggle2d, btnView2d];
+    const allSettingsWidgets = [settingsBg, settingsTitle, settingsClose, clockDial, ...qualityBtns, btnMusic, btnSfx, btnTime, btnCamReset, btnToggle2d, btnView2d, btnCampaign, btnDebug, btnEditor];
     const allPickerWidgets = [pickerBg, pickerTitle, pickerClose, pickerPrev, pickerNext, ...pickerCells];
     const allModalWidgets = [modalBg, modalBtn1, modalBtn2];
 
@@ -704,7 +707,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         // 居中自适应环境弹窗：桌面端竖排使用 462×462 大号表盘，移动端与矮横屏等比缩放不溢出
         const shortWide = w >= 540 && h < 480;
         const setW = shortWide ? Math.min(760, w - 20) : Math.min(540, w - 16);
-        const setH = shortWide ? Math.min(366, h - 16) : Math.min(696, h - 20);
+        const setH = shortWide ? Math.min(366, h - 16) : Math.min(732, h - 20);
         const setCx = w / 2, setCy = h / 2;
         settingsBg.setSize(setW, setH);
         settingsBg.setPos(setCx, setCy);
@@ -742,8 +745,9 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
             btnCamReset.setPos(colX + halfGap, setCy - 24);
             btnToggle2d.setPos(colX - halfGap, setCy - 68);
             btnView2d.setPos(colX + halfGap, setCy - 68);
+            [btnCampaign, btnDebug, btnEditor].forEach((b, i) => { b.setSize((colW - 12) / 3, 28); b.setPos(colX + (i - 1) * ((colW - 12) / 3 + 6), setCy - 112); });
         } else {
-            const dialSize = Math.min(462, setW - 24, setH - 216);
+            const dialSize = Math.max(80, Math.min(462, setW - 24, setH - 238));
             const dialCy = setCy + setH / 2 - 46 - dialSize / 2;
             const dialBot = dialCy - dialSize / 2;
             const qW = Math.floor((setW - 44) / 4);
@@ -762,6 +766,8 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
             btnCamReset.setPos(setCx + halfGap, dialBot - 94);
             btnToggle2d.setPos(setCx - halfGap, dialBot - 130);
             btnView2d.setPos(setCx + halfGap, dialBot - 130);
+            const toolW = (setW - 40) / 3;
+            [btnCampaign, btnDebug, btnEditor].forEach((b, i) => { b.setSize(toolW, 30); b.setPos(setCx + (i - 1) * (toolW + 6), dialBot - 166); });
         }
         lastDialDrawKey = '';
         drawClockDial();
@@ -958,8 +964,9 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         }
         const pos = levels.indexOf(String(lastUi.levelId));
         btnPrevLevel.uniforms.uDisabled.value = pos <= 0 ? 1 : 0;
-        btnNextLevel.uniforms.uDisabled.value = pos >= levels.length - 1 ? 1 : 0;
-        btnLevelBadge.drawText(`第 ${lastUi.levelId} 关 ▾`, lastUi.freeMode ? '自由试玩' : '');
+        btnNextLevel.uniforms.uDisabled.value = lastUi.customLevel || pos >= levels.length - 1 ? 1 : 0;
+        btnLevelBadge.drawText(lastUi.customLevel ? `${lastUi.levelTitle || '自定义地图'} ▾` : `第 ${lastUi.levelId} 关 ▾`, lastUi.customLevel ? '自定义关卡' : `${lastUi.campaign === 'original' ? '原版' : '新版'}${lastUi.freeMode ? ' · 自由试玩' : ''}`);
+        btnCampaign.drawText(`切换${lastUi.campaign === 'original' ? '新版' : '原版'}`);
         pillRemain.drawText(`剩余 ${lastUi.remaining} 只`);
         pillMech.drawText(lastUi.ropeText || '点击小猪滑出棋盘');
         lblStatus.drawText(lastUi.statusText || lastUi.stepText, '', null, lastUi.statusKind === 'warn' ? 'danger' : 'cream');
@@ -1130,7 +1137,9 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
             music() { onAudioToggle('music'); },
             sfx() { onAudioToggle('sfx'); },
             timeCycle() { onTimeToggle(); },
-            camReset() { onCamReset(); }
+            camReset() { onCamReset(); },
+            editor() { settingsOpen = false; layout(); onAction('editor'); },
+            debug() { settingsOpen = false; layout(); onAction('debug'); }
         };
         if (actionMap[action]) actionMap[action]();
         else if (action && action !== 'pickerScroll' && action !== 'settingsModal') onAction(action, payload);

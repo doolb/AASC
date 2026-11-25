@@ -1,15 +1,15 @@
 // 主控 3D 视图：渲染调度、左键/单指平移、右键/双指旋转与捏合缩放、手绘场景、草地交互、丰富角色动画、卡通全息 UI 与音效。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125j';
-import { createTextureLibrary } from './textures.mjs?v=20261125j';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125j';
-import { createScenery } from './scenery.mjs?v=20261125j';
-import { createGrass } from './grass.mjs?v=20261125j';
-import { createParticles } from './particles.mjs?v=20261125j';
-import { createEnvironment } from './environment.mjs?v=20261125j';
-import { createHoloUI } from './holo-ui.mjs?v=20261125j';
-import { createAudioSystem } from './audio.mjs?v=20261125j';
-import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125j';
+import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125k';
+import { createTextureLibrary } from './textures.mjs?v=20261125k';
+import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125k';
+import { createScenery } from './scenery.mjs?v=20261125k';
+import { createGrass } from './grass.mjs?v=20261125k';
+import { createParticles } from './particles.mjs?v=20261125k';
+import { createEnvironment } from './environment.mjs?v=20261125k';
+import { createHoloUI } from './holo-ui.mjs?v=20261125k';
+import { createAudioSystem } from './audio.mjs?v=20261125k';
+import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125k';
 
 const SEASON_STORE_KEY = 'pig3d.manualEnv';
 
@@ -26,6 +26,7 @@ function readStoredEnv(levelId) {
 }
 
 export async function createView3D({ container, level, levels, onPick, onAction }) {
+    let externallyPaused = false;
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
     if (!renderer.getContext()) throw new Error('WebGL 上下文不可用');
 
@@ -705,6 +706,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     };
 
     const onPointerDown = e => {
+        if (externallyPaused) return;
         audio.unlock();
         yawVel = 0;
         lastSpinAt = 0;
@@ -745,6 +747,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     };
 
     const onPointerMove = e => {
+        if (externallyPaused) return;
         const rect = domEl.getBoundingClientRect();
         const x = e.clientX - rect.left, y = e.clientY - rect.top;
         if (activePointers.has(e.pointerId)) activePointers.set(e.pointerId, { x, y });
@@ -815,6 +818,9 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     };
 
     const onPointerUp = e => {
+        // 全局监听只处理在主画布按下的指针；DOM 编辑器/调试窗口的抬手不能触发底层游戏或全息按钮。
+        if (!activePointers.has(e.pointerId)) return;
+        if (externallyPaused) { activePointers.delete(e.pointerId); return; }
         const rect = domEl.getBoundingClientRect();
         const x = e.clientX - rect.left, y = e.clientY - rect.top;
         activePointers.delete(e.pointerId);
@@ -883,7 +889,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         resizeTimers.push(setTimeout(fitCamera, 120), setTimeout(fitCamera, 320));
     };
     const onVisibility = () => {
-        audio.setPaused(document.hidden);
+        audio.setPaused(document.hidden || externallyPaused);
         if (!document.hidden) {
             lastClock = performance.now();
             post.resetFpsMonitor();
@@ -925,7 +931,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         } else {
             rafId = requestAnimationFrame(frame);
         }
-        if (document.hidden) { lastClock = now; return; }
+        if (document.hidden || (externallyPaused && window.__pig3d?.ready)) { lastClock = now; return; }
         const dt = Math.min(0.1, Math.max(0.001, (now - lastClock) / 1000));
         lastClock = now;
         elapsedTotal += dt;
@@ -1277,6 +1283,19 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         shake,
         cancelAnimations,
         resetCamera,
+        setPaused(value) {
+            externallyPaused = Boolean(value);
+            if (externallyPaused) {
+                activePointers.clear();
+                pointerConsumedByUi = false;
+                rightRotating = false;
+                prevPinch = null;
+                yawVel = 0;
+            }
+            audio.setPaused(document.hidden || externallyPaused);
+            lastClock = performance.now();
+            post.resetFpsMonitor();
+        },
         setHoloVisible: v => holoUI.setVisible(v),
         toggleMusic: () => {
             audio.setMusicEnabled(!audio.isMusicEnabled());

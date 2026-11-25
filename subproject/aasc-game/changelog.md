@@ -1,3 +1,13 @@
+### 猪了个猪双关卡、环境对照与地图创作
+
+- ✅ [2026-11-25] 同时保留原版与新版关卡，增加 JSON 开场介绍、四格环境调试、地图编辑和压缩 URL 分享（`?v=20261125k`）
+  - `web/pig-level/original/level-*.json`、`scripts/prepare-pig-campaigns.mjs`：从 `08189fa9^` 恢复 108 个原版关卡，现有 108 个新版布局继续保留；设置按钮切换两套并分别记住关号，URL 支持 `campaign=original/variant`。118 关两套保持相同布局。
+  - 两套 `level-*.json`、`intro.mjs`、`3d/intro-preview.mjs`：`intro` 声明第 2 关难度提升与每种动物/机关首次介绍，文字直接来自 JSON，展示实际模型，按套记忆已读；介绍期间暂停输入与炸弹计时。
+  - `3d/debug-view.mjs`：单 renderer、四场景共享相机，同地图固定早/中/晚/夜，统一切换四季和晴阴雨；可查看全部动物/机关样板或当前地图，样板保留小鸭、计时炸弹和闭合机关。关闭释放资源并恢复主游戏。
+  - `level-data.mjs`、`workshop.mjs`、`share-codec.mjs`、`workshop.css`：地图尺寸/动物/机关编辑、选择移动、参数设置、80 步撤销、本地草稿、试玩；分享采用紧凑数组 + 有界 LZW + Base64URL，放入 `#map=1.…`，导入检查占格、参数、版本、字典及解压预算。400 只地图 JSON 32135 字节压缩为 3273 字符，双动物本地分享链接 162 字符；手工地图是否有解需试玩确认。
+  - `app.mjs`、`index.html`、`3d/{view,holo-ui}.mjs`、`scripts/serve-pig-level.js`：接入 2D/3D 设置、手机版面、资源版本与静态白名单；修复仅 fragment 变化时未加载新地图，以及弹窗抬手事件穿透到底层 3D 输入的问题。独立静态网页更新，本轮未部署公网，未生成 Offline 产物。
+  - 自测：`test:pig-web` 119/119、`test:pig-animation` 1/1、`test:pig-3d` 5/5、`test:pig-workshop` 6/6，共 131 项通过；包含两套 216 份关卡重放与编辑器导入、101 次压缩往返、截断/超限拒绝、浏览器编辑/分享/计时暂停、四格场景、桌面/手机 3D 设置入口及既有动画回归。手工验证剪贴板不可用时完整链接选中回退；原有 3D 动画用例调整合成帧和短动画观测时机，保留全部行为断言。
+
 - ✅ [2026-11-25] 将第 1～117 关重构后的关卡 JSON（`level-1.json`～`level-117.json`，连同 `level-118.json` 共 108 个关卡文件）同步发布至外网 `https://c.aasc.us/mnt/game/pig-game/`
   - 目标路径：`c.aasc.us:/home/as/a/game/pig-game/`；上传全部 108 个 `web/pig-level/level-*.json` 文件，远端 SSH 全量 108 个关卡 JSON 文件 SHA-256 核验一致，并确认公网 HTTPS（`level-{1,40,48,59,82,117}.json`）返回状态码 `200` 且 SHA-256 与本地逐字节一致。
 - ✅ [2026-11-25] 将第 1～117 关全部重构为非原版关卡变体（整体翻转 + 局部角色位置/朝向微调 + 完整重放校验）

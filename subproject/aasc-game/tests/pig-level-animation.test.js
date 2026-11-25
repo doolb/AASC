@@ -20,6 +20,7 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         });
         browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
         const page = await browser.newPage();
+        await require('./pig-intro-fixture.cjs')(page);
         await page.setViewport({ width: 390, height: 844 });
         await page.goto(`http://127.0.0.1:${port}/?level=48&view=2d`, { waitUntil: 'networkidle0' });
         await page.waitForSelector('.pig');

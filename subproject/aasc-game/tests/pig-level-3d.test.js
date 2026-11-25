@@ -158,6 +158,7 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         if (!session) { t.skip('需要 DISPLAY=:0 与 /usr/bin/chromium'); return; }
         const { browser } = session;
         page = await browser.newPage();
+        await require('./pig-intro-fixture.cjs')(page);
         await page.bringToFront();
         const errors = [];
         const warns = [];
@@ -188,7 +189,9 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         await page.mouse.down({ button: 'right' });
         await page.mouse.move(680, 340, { steps: 6 });
         await page.mouse.up({ button: 'right' });
-        await new Promise(r => setTimeout(r, 200));
+        // 留出惯性衰减时间并捕获实际合成帧后再取坐标，兼容 X11 后台/低帧率下不连续的动画帧。
+        await new Promise(r => setTimeout(r, 700));
+        await page.screenshot({ path: '/tmp/pig-first-guide.png' });
         const lv1Rot = await page.evaluate(() => ({
             pig: window.__pig3d.screenOf(1),
             hand: window.__pig3d.getGuideHandScreen(),
@@ -457,6 +460,7 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
             assert.ok(metrics.actors > 0);
         }
         const mobPage = await browser.newPage();
+        await require('./pig-intro-fixture.cjs')(mobPage);
         try {
             await mobPage.setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1');
             await mobPage.evaluateOnNewDocument(() => {
@@ -585,19 +589,33 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         await new Promise(r => setTimeout(r, 2300));
         const tAfter = await page.evaluate(() => window.__pig3d.getTimerSeconds(24));
         assert.ok(tBefore <= 80 && tBefore >= 75 && tAfter < tBefore, `第 113 关计时炸弹应实时倒计时 (${tBefore} -> ${tAfter})`);
+        // 后续使用全息按钮前收起 DOM 控件，确保鼠标确实落在主画布，避免依赖旧的全局抬手穿透。
+        if (await page.evaluate(() => document.body.classList.contains('show-2d-controls'))) await page.keyboard.press('c');
         // 6. 验证第 63 关鸭子通路打开后触发 3D 逃出移动动画（第 3 步起即有小鸭逃出）
         await page.goto(`http://127.0.0.1:${port}/?level=63`, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => Boolean(window.__pig3d && window.__pig3d.ready), { timeout: 45000 });
+        // 在浏览器帧内观察短动画，避免远程调用往返耗时超过动画时长而漏掉已经播放的过程。
+        await page.evaluate(() => {
+            window.__duckAnimationProbe = { saw: false, frame: 0 };
+            const probe = () => {
+                const result = window.__duckAnimationProbe;
+                result.saw = result.saw || window.__pig3d.getDuckExitTweenCount() > 0;
+                result.frame = requestAnimationFrame(probe);
+            };
+            probe();
+        });
         let duckTweenSaw = false;
         for (let i = 0; i < 6; i++) {
             const btn = await page.evaluate(() => window.__pig3d.holoButton('next'));
             assert.ok(btn, '第 63 关下一步全息按钮应可定位');
             await page.mouse.click(btn.x, btn.y);
-            if (await page.evaluate(() => window.__pig3d.getDuckExitTweenCount() > 0)) {
+            await page.waitForFunction(step => document.querySelector('#progressText').textContent.startsWith(`${step} /`), {}, i + 1);
+            if (await page.evaluate(() => window.__duckAnimationProbe.saw || window.__pig3d.getDuckExitTweenCount() > 0)) {
                 duckTweenSaw = true;
                 break;
             }
         }
+        await page.evaluate(() => cancelAnimationFrame(window.__duckAnimationProbe.frame));
         assert.equal(duckTweenSaw, true, '第 63 关小鸭通路打通时应触发逃出移动动画');
 
         // 7. 验证 ?tier=low 花降档与 0 报错

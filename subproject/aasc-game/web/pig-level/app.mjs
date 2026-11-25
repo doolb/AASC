@@ -1,4 +1,7 @@
-import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261125j';
+import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261125k';
+import { decodeMap } from './share-codec.mjs?v=20261125k';
+import { createWorkshop } from './workshop.mjs?v=20261125k';
+import { showLevelIntro } from './intro.mjs?v=20261125k';
 
 const SUPPORTED_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68', '69', '70', '71', '72', '73', '74', '75', '76', '77', '78', '79', '80', '81', '82', '83', '84', '85', '86', '87', '88', '89', '90', '91', '94', '95', '97', '98', '99', '100', '101', '102', '103', '104', '112', '113', '114', '115', '116', '117', '118'];
 const $ = id => document.getElementById(id);
@@ -14,6 +17,27 @@ let activeAnimation = null;
 let animationVersion = 0;
 let view3d = null;
 let show2dControls = false;
+let campaign = 'variant';
+let customLevel = false;
+let workshop = null;
+const activeOverlays = new Set();
+
+// 两个分享地图之间仅 fragment 不同，浏览器不会自动重载；显式重新初始化，避免试玩仍显示上一张地图。
+window.addEventListener('hashchange', () => location.reload());
+
+function setBusy(name, open) {
+    if (open) activeOverlays.add(name);
+    else activeOverlays.delete(name);
+    view3d?.setPaused(activeOverlays.size > 0);
+}
+
+function readPreference(key, fallback) {
+    try { return localStorage.getItem(key) || fallback; } catch (_) { return fallback; }
+}
+
+function savePreference(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (_) {}
+}
 
 // 离场时先保留棋盘上的小猪，根据方向移动到棋盘外并淡出；结束后才提交游戏状态。
 async function animateExit(id) {
@@ -68,7 +92,7 @@ function shakeBlockedPig(id, message) {
 
 // 同一套可逆状态用于自由操作、回放和撤回，动画期间不重复提交动作。
 async function apply(id) {
-    if (moving) return;
+    if (moving || activeOverlays.size) return;
     const hasSteps = level.steps.length > 0;
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
     // 第 1 关新手引导前两步期间禁止点击引导目标之外的其它小猪，保持引导流程清晰
@@ -324,6 +348,9 @@ function render() {
             hintId: hasSteps && ui.hint.checked && expected ? expected.id : null,
             ui: {
                 levelId: String(level.id),
+                levelTitle: customLevel ? level.title : '',
+                campaign,
+                customLevel,
                 remaining,
                 ropeText: ui.rope.textContent,
                 stepText: ui.step.textContent,
@@ -354,7 +381,7 @@ function goLevel(id, extra = {}) {
     view3d?.dispose();
     view3d = null;
     const url = new URL(location.href);
-    url.searchParams.set('level', id);
+    if (id !== null) { url.hash = ''; url.searchParams.set('level', id); }
     for (const [k, v] of Object.entries(extra)) {
         if (v === null) url.searchParams.delete(k);
         else url.searchParams.set(k, v);
@@ -372,26 +399,36 @@ function toggle2dControls() {
 async function start() {
     try {
         const params = new URLSearchParams(location.search);
-        const id = params.get('level') || '1';
-        if (!SUPPORTED_LEVELS.includes(id)) throw new Error(`暂时只有第 ${SUPPORTED_LEVELS.join('、')} 关`);
-        const pos = SUPPORTED_LEVELS.indexOf(id);
+        const selectedCampaign = params.get('campaign') || readPreference('pig3d.campaign', 'variant');
+        campaign = selectedCampaign === 'original' ? 'original' : 'variant';
+        const shared = new URLSearchParams(location.hash.slice(1)).get('map');
+        customLevel = shared !== null;
+        const id = customLevel ? '0' : params.get('level') || readPreference(`pig3d.level.${campaign}`, '1');
+        if (!customLevel && !SUPPORTED_LEVELS.includes(id)) throw new Error(`暂时只有第 ${SUPPORTED_LEVELS.join('、')} 关`);
+        const pos = customLevel ? -1 : SUPPORTED_LEVELS.indexOf(id);
         ui.prevLevel.disabled = pos <= 0;
-        ui.nextLevel.disabled = pos >= SUPPORTED_LEVELS.length - 1;
+        ui.nextLevel.disabled = customLevel || pos >= SUPPORTED_LEVELS.length - 1;
         ui.prevLevel.addEventListener('click', () => { if (pos > 0) goLevel(SUPPORTED_LEVELS[pos - 1]); });
-        ui.nextLevel.addEventListener('click', () => { if (pos < SUPPORTED_LEVELS.length - 1) goLevel(SUPPORTED_LEVELS[pos + 1]); });
+        ui.nextLevel.addEventListener('click', () => { if (!customLevel && pos < SUPPORTED_LEVELS.length - 1) goLevel(SUPPORTED_LEVELS[pos + 1]); });
 
-        const response = await fetch(`./level-${id}.json`);
-        if (!response.ok) throw new Error('关卡数据加载失败');
-        level = await response.json();
+        if (customLevel) level = decodeMap(shared);
+        else {
+            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261125k`);
+            if (!response.ok) throw new Error('关卡数据加载失败');
+            level = await response.json();
+            savePreference('pig3d.campaign', campaign);
+            savePreference(`pig3d.level.${campaign}`, id);
+        }
         level.steps = level.steps || [];
         verifyPlan(level);
         ui.board.style.aspectRatio = `${level.columns} / ${level.rows}`;
         ui.board.style.setProperty('--cols', level.columns);
         ui.board.style.setProperty('--rows', level.rows);
-        $('levelNumber').textContent = id;
+        $('levelNumber').textContent = customLevel ? '自定义' : id;
         $('levelSelect').value = id;
         $('levelSelect').addEventListener('change', event => goLevel(event.target.value));
-        document.title = `猪了个猪 · 第 ${id} 关`;
+        document.title = customLevel ? `${level.title} · 猪了个猪` : `猪了个猪 · ${campaign === 'original' ? '原版' : '新版'}第 ${id} 关`;
+        $('campaignName').textContent = customLevel ? level.title : `${campaign === 'original' ? '原版' : '新版'}关卡`;
         const rules = [];
         if (level.pigs.some(p => p.kind === 'spring')) rules.push('弹簧猪遇阻会弹回原位');
         if (level.pigs.some(p => p.kind === 'bomb')) rules.push('数字炸弹碰撞减一，归零爆炸');
@@ -402,6 +439,13 @@ async function start() {
         $('ruleText').textContent = rules.length ? `${rules.join('；')}。支持撤回与重开。` : '小猪沿朝向滑到阻挡前或离开棋盘；点击、撤回和步骤回放使用同一套规则。';
         state = createState(level);
         cursor = level.steps.length ? 0 : null;
+        function switchCampaign() {
+            const nextCampaign = campaign === 'original' ? 'variant' : 'original';
+            const saved = readPreference(`pig3d.level.${nextCampaign}`, customLevel ? '1' : id);
+            goLevel(SUPPORTED_LEVELS.includes(saved) ? saved : '1', { campaign: nextCampaign });
+        }
+        workshop = createWorkshop({ getLevel: () => level, getCampaign: () => campaign, onCampaign: switchCampaign, onPlay: url => location.assign(url), onBusy: setBusy });
+        $('workshopButton').addEventListener('click', () => workshop.openMenu());
 
         // 默认启用 3D 模式；URL 含 ?view=2d 或 WebGL 不可用时回退原 2D 视图。
         const want2d = params.get('view') === '2d';
@@ -410,7 +454,7 @@ async function start() {
                 const probe = document.createElement('canvas');
                 const hasGl = Boolean(probe.getContext('webgl2') || probe.getContext('webgl'));
                 if (hasGl) {
-                    const mod = await import('./3d/view.mjs?v=20261125j');
+                    const mod = await import('./3d/view.mjs?v=20261125k');
                     const actionHandlers = {
                         next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },
                         previous: () => { if (!ui.previous.disabled) undo(); },
@@ -420,9 +464,12 @@ async function start() {
                         hint: () => { if (!ui.hint.disabled) { ui.hint.checked = !ui.hint.checked; render(); } },
                         level: nextId => { if (SUPPORTED_LEVELS.includes(String(nextId))) goLevel(String(nextId)); },
                         prevLevel: () => { if (pos > 0) goLevel(SUPPORTED_LEVELS[pos - 1]); },
-                        nextLevel: () => { if (pos < SUPPORTED_LEVELS.length - 1) goLevel(SUPPORTED_LEVELS[pos + 1]); },
+                        nextLevel: () => { if (!customLevel && pos < SUPPORTED_LEVELS.length - 1) goLevel(SUPPORTED_LEVELS[pos + 1]); },
+                        campaign: switchCampaign,
+                        editor: () => workshop.openEditor(),
+                        debug: () => workshop.openDebug(),
                         toggle2dControls: () => toggle2dControls(),
-                        view2d: () => goLevel(id, { view: '2d' })
+                        view2d: () => goLevel(customLevel ? null : id, { view: '2d' })
                     };
                     view3d = await mod.createView3D({
                         container: ui.scene3d,
@@ -453,7 +500,7 @@ async function start() {
         $('failureReset').addEventListener('click', () => seek(0));
         $('failureUndo').addEventListener('click', undo);
         document.addEventListener('keydown', event => {
-            if (event.target?.tagName === 'SELECT' || event.target?.tagName === 'INPUT') return;
+            if (activeOverlays.size || ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(event.target?.tagName)) return;
             if (event.key === 'ArrowRight' && !ui.next.disabled) ui.next.click();
             else if (event.key === 'ArrowLeft' && !ui.previous.disabled) ui.previous.click();
             else if ((event.key === 'z' || event.key === 'Z') && !ui.undo.disabled) undo();
@@ -465,7 +512,7 @@ async function start() {
         });
         // 计时炸弹每秒实时倒计时；归零时引爆失败，支持撤回恢复
         const timerInterval = setInterval(() => {
-            if (!level || !state || state.failed || moving || document.hidden) return;
+            if (!level || !state || state.failed || moving || document.hidden || activeOverlays.size) return;
             const remainingPigs = state.pigs.some(p => !p.gone);
             if (!remainingPigs && !state.ducks.length) return;
             const timers = state.pigs.filter(p => !p.gone && p.kind === 'timer_bomb');
@@ -484,6 +531,8 @@ async function start() {
         }, 1000);
         window.addEventListener('beforeunload', () => clearInterval(timerInterval));
         render();
+        showLevelIntro(level, customLevel ? 'custom' : campaign, setBusy);
+        window.__pigGame = { getState: () => ({ level: structuredClone(level), state: cloneState(state), campaign, customLevel, paused: activeOverlays.size > 0 }) };
     } catch (error) {
         ui.status.textContent = error.message;
         ui.board.setAttribute('aria-label', '关卡加载失败');

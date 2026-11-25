@@ -23,4 +23,5 @@
 - `web/pig-level/app.mjs`、`index.html`、`style.css`、`scripts/serve-pig-level.js`：3D 默认入口、计时炸弹每秒实时倒计时与归零引爆（支持撤回保底恢复 15s）、简洁 2D 控件切换、`?view=2d` 回退与静态资源白名单。
 
 ## 状态
+- 双关卡、JSON 开场介绍、四格环境对照和地图编辑/压缩分享的增量方案见 [关卡创作与环境对照](pig-game-workshop.md)。
 - ✅ 阶段 1～4 全部完成，本地与公网 `https://c.aasc.us/mnt/game/pig-game/` 已验收发布。
