@@ -17,7 +17,9 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         const page = await browser.newPage();
         await page.setViewport({ width: 1100, height: 850 });
         const errors = [];
+        const graphicsErrors = [];
         page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => { if (/GL_INVALID|texSubImage|texStorage|immutable texture/i.test(message.text())) graphicsErrors.push(message.text()); });
         const origin = `http://127.0.0.1:${port}/`;
         async function visit(query) { await page.goto(origin + query, { waitUntil: 'networkidle0' }); await page.waitForFunction(() => Boolean(window.__pigGame)); }
         async function dismissIntro() {
@@ -27,14 +29,28 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         async function action(name) { await page.click(`#mapEditor [data-action="${name}"]`); }
         async function field(id, value) { await page.$eval(`#${id}`, (element, next) => { element.value = next; element.dispatchEvent(new Event('input', { bubbles: true })); }, String(value)); }
         async function cell(x, y) { await page.click(`#editorGrid [data-x="${x}"][data-y="${y}"]`); }
+        async function assertDialogFits(selector) {
+            const dimensions = await page.$eval(selector, dialog => {
+                const r = dialog.getBoundingClientRect();
+                return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                    width: innerWidth, height: innerHeight, overflow: dialog.scrollWidth - dialog.clientWidth };
+            });
+            assert.ok(dimensions.left >= 0 && dimensions.right <= dimensions.width && dimensions.top >= 0 && dimensions.bottom <= dimensions.height, JSON.stringify(dimensions));
+            assert.ok(dimensions.overflow <= 1, `${selector} 不应横向超框：${JSON.stringify(dimensions)}`);
+        }
 
         await visit('?level=2&view=2d');
         assert.equal(await page.$eval('#introTitle', el => el.textContent), '难度提升！');
+        await page.setViewport({ width: 320, height: 568 });
+        await assertDialogFits('#levelIntro');
+        await page.setViewport({ width: 1100, height: 850 });
         assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), true);
         await page.keyboard.press('ArrowRight');
         assert.match(await page.$eval('#progressText', el => el.textContent), /^0 /);
         await dismissIntro();
-        await page.reload({ waitUntil: 'networkidle0' });
+        const reloaded = await page.reload({ waitUntil: 'networkidle0' });
+        assert.equal(reloaded.status(), 200, '刷新应取得完整游戏页面');
+        await page.waitForFunction(() => Boolean(window.__pigGame));
         assert.equal(await page.$('#levelIntro'), null, '已确认介绍不重复');
         await page.click('#workshopButton'); await page.click('#campaignToggle');
         await page.waitForFunction(() => window.__pigGame?.getState().campaign === 'original');
@@ -61,8 +77,17 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         assert.equal(await page.$eval('#mapTitle', el => el.value), '玩家春日地图');
         await page.screenshot({ path: '/tmp/pig-workshop-editor.png' });
         await page.setViewport({ width: 390, height: 844 });
-        assert.equal(await page.$eval('#mapEditor', el => el.getBoundingClientRect().width <= innerWidth), true);
+        await assertDialogFits('#mapEditor');
         await page.screenshot({ path: '/tmp/pig-workshop-editor-mobile.png' });
+        for (const viewport of [{ width: 320, height: 568 }, { width: 568, height: 320 }]) {
+            await page.setViewport(viewport);
+            await assertDialogFits('#mapEditor');
+            await page.$eval('#mapEditor [data-action="share"]', el => el.scrollIntoView({ block: 'nearest' }));
+            assert.equal(await page.$eval('#mapEditor [data-action="share"]', el => {
+                const r = el.getBoundingClientRect(), d = el.closest('dialog').getBoundingClientRect();
+                return r.left >= d.left && r.right <= d.right && r.top >= d.top && r.bottom <= d.bottom;
+            }), true, '窄屏与矮横屏可滚动到分享按钮');
+        }
         await page.setViewport({ width: 1100, height: 850 });
         await action('share');
         const shared = await page.$eval('#shareUrl', el => el.value);
@@ -104,9 +129,48 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await page.select('#debugMap', 'current');
         await page.waitForFunction(() => window.__pigDebug.getState().actorCounts.every(count => count === 1));
         await page.setViewport({ width: 390, height: 844 });
-        assert.equal(await page.$eval('#environmentDebug', el => el.getBoundingClientRect().width <= innerWidth), true);
+        for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }]) {
+            await page.setViewport(viewport);
+            await assertDialogFits('#environmentDebug');
+            assert.ok(await page.$eval('#debugViewport', el => el.clientHeight) >= 200, '矮横屏保留四格场景高度');
+            await page.$eval('#debugReset', el => el.scrollIntoView({ block: 'nearest' }));
+        }
+        await page.$eval('#debugClose', el => el.scrollIntoView({ block: 'nearest' }));
         await page.click('#debugClose'); await page.waitForFunction(() => !window.__pigDebug);
         assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), false);
+
+        // 对实际 GPU 帧做像素比较：在两个尺寸间往返后，固定时刻的 UI 应与首次绘制完全相同。
+        const textureRegression = await page.evaluate(async () => {
+            const THREE = await import('./vendor/three.module.min.js');
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261125l');
+            const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+            const ui = createHoloUI({ levels: ['1', '2'], levelId: '1' });
+            try {
+                await ui.ready;
+                ui.resize(390, 844);
+                const button = ui.getButtonScreen('settings-toggle');
+                ui.handlePointerUp(button.x, button.y);
+                const render = (w, h) => {
+                    renderer.setSize(w, h, false); ui.resize(w, h); ui.update(1, 0); ui.update(1, 0);
+                    renderer.clear(); ui.render(renderer);
+                    const gl = renderer.getContext(), pixels = new Uint8Array(w * h * 4);
+                    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                    return pixels;
+                };
+                const before = render(390, 844);
+                render(568, 320); render(1280, 720);
+                const after = render(390, 844);
+                let different = 0, visible = 0;
+                for (let i = 0; i < before.length; i += 4) {
+                    if (before[i] || before[i + 1] || before[i + 2]) visible++;
+                    if (before[i] !== after[i] || before[i + 1] !== after[i + 1] || before[i + 2] !== after[i + 2] || before[i + 3] !== after[i + 3]) different++;
+                }
+                return { different, visible, error: renderer.getContext().getError() };
+            } finally { ui.dispose(); renderer.dispose(); renderer.forceContextLoss(); }
+        });
+        assert.ok(textureRegression.visible > 10000, '真实 UI 帧应有足够的可见像素');
+        assert.equal(textureRegression.error, 0, '尺寸变化不应导致 GPU 上传错误');
+        assert.equal(textureRegression.different, 0, '多次横竖屏切换后 UI 像素恢复一致，没有残留或错位图块');
 
         await page.setViewport({ width: 1100, height: 850 });
         await visit('?level=1');
@@ -128,8 +192,42 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), true);
         await page.click('#mapEditor [data-action="close"]');
         await page.waitForFunction(() => !window.__pigGame.getState().paused);
+        await holo('settings-toggle');
+        for (const viewport of [{ width: 1280, height: 720 }, { width: 1100, height: 850 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }, { width: 540, height: 479 }, { width: 844, height: 390 }]) {
+            await page.setViewport(viewport);
+            await page.waitForFunction(() => {
+                const p = window.__pig3d.getSettingsBounds().panel;
+                return Math.abs(p.x + p.w / 2 - innerWidth / 2) < 1 && Math.abs(p.y + p.h / 2 - innerHeight / 2) < 3;
+            });
+            // 视口尺寸和 GPU 合成分开完成，等待稳定帧再检查悬停和截图，避免捕获切换中的画面。
+            await new Promise(resolve => setTimeout(resolve, 360));
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            const inspect = async () => {
+                const bounds = await page.evaluate(() => window.__pig3d.getSettingsBounds());
+                const inside = (a, b) => a.x >= b.x - .1 && a.y >= b.y - .1 && a.x + a.w <= b.x + b.w + .1 && a.y + a.h <= b.y + b.h + .1;
+                assert.ok(inside(bounds.panel, { x: 0, y: 0, w: viewport.width, h: viewport.height }), '面板完整位于视口内');
+                for (const widget of bounds.widgets) assert.ok(inside(widget, bounds.safe), `${viewport.width}×${viewport.height} ${widget.name} 必须位于内框：${JSON.stringify(bounds)}`);
+                for (const widget of bounds.widgets.filter(w => w.name.startsWith('quality-'))) assert.ok(widget.baseW >= 46, '画质按钮应保留文字可读宽度');
+                for (const [i, a] of bounds.widgets.entries()) for (const b of bounds.widgets.slice(i + 1)) {
+                    assert.ok(a.x + a.w <= b.x + .1 || b.x + b.w <= a.x + .1 || a.y + a.h <= b.y + .1 || b.y + b.h <= a.y + .1, `${a.name} 与 ${b.name} 不应覆盖`);
+                }
+                const ribbon = { x: bounds.panel.x + bounds.panel.w * .2, y: bounds.panel.y + bounds.panel.h * .01, w: bounds.panel.w * .6, h: bounds.panel.h * .08 };
+                assert.ok(inside(bounds.title, ribbon), '标题位于丝带内');
+            };
+            await inspect();
+            await page.mouse.move(1, 1);
+            const hover = await page.evaluate(() => window.__pig3d.holoButton('music'));
+            await page.mouse.move(hover.x, hover.y);
+            await page.waitForFunction(() => { const b = window.__pig3d.getSettingsBounds().widgets.find(w => w.name === 'music'); return b.w > b.baseW * 1.03; });
+            await inspect();
+            if (viewport.width === 1280 || viewport.width === 568) await page.screenshot({ path: `/tmp/pig-settings-fixed-${viewport.width}.png` });
+        }
+        await holo('settings-close');
         await page.setViewport({ width: 390, height: 844 });
-        await page.waitForFunction(() => window.__pig3d.getClockDialSize().w < 390);
+        await page.waitForFunction(() => {
+            const p = window.__pig3d.getSettingsBounds().panel;
+            return Math.abs(p.x + p.w / 2 - 195) < 1 && Math.abs(p.y + p.h / 2 - 422) < 3;
+        });
         await holo('settings-toggle');
         await page.waitForFunction(() => Boolean(window.__pig3d.holoButton('campaign-toggle')));
         const controls = await page.evaluate(() => ['campaign-toggle', 'environment-debug', 'map-editor'].map(name => window.__pig3d.holoButton(name)));
@@ -139,5 +237,6 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await page.waitForFunction(() => window.__pigGame?.getState().campaign === 'original');
         await dismissIntro();
         assert.deepEqual(errors, [], `无页面异常：${errors.join(', ')}`);
+        assert.deepEqual(graphicsErrors, [], `无 GPU 纹理尺寸错误：${graphicsErrors.join(', ')}`);
     } finally { await browser?.close(); server.kill(); }
 });

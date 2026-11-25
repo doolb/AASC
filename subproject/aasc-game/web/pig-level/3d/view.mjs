@@ -1,15 +1,15 @@
 // 主控 3D 视图：渲染调度、左键/单指平移、右键/双指旋转与捏合缩放、手绘场景、草地交互、丰富角色动画、卡通全息 UI 与音效。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125k';
-import { createTextureLibrary } from './textures.mjs?v=20261125k';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125k';
-import { createScenery } from './scenery.mjs?v=20261125k';
-import { createGrass } from './grass.mjs?v=20261125k';
-import { createParticles } from './particles.mjs?v=20261125k';
-import { createEnvironment } from './environment.mjs?v=20261125k';
-import { createHoloUI } from './holo-ui.mjs?v=20261125k';
-import { createAudioSystem } from './audio.mjs?v=20261125k';
-import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125k';
+import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125l';
+import { createTextureLibrary } from './textures.mjs?v=20261125l';
+import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125l';
+import { createScenery } from './scenery.mjs?v=20261125l';
+import { createGrass } from './grass.mjs?v=20261125l';
+import { createParticles } from './particles.mjs?v=20261125l';
+import { createEnvironment } from './environment.mjs?v=20261125l';
+import { createHoloUI } from './holo-ui.mjs?v=20261125l';
+import { createAudioSystem } from './audio.mjs?v=20261125l';
+import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125l';
 
 const SEASON_STORE_KEY = 'pig3d.manualEnv';
 
@@ -1240,6 +1240,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             const rect = domEl.getBoundingClientRect();
             return { x: rect.left + pos.x, y: rect.top + pos.y };
         },
+        getSettingsBounds: () => holoUI.getSettingsBounds(),
         hasModalBackdrop: () => holoUI.hasModalBackdrop(),
         setSeasonWeather(s, w) {
             if (SEASONS.includes(s) && WEATHERS.includes(w)) applySeasonWeather(s, w, false);

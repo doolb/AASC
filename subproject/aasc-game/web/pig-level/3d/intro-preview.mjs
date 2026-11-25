@@ -1,11 +1,11 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { createTextureLibrary } from './textures.mjs?v=20261125k';
-import { createModelFactory } from './models.mjs?v=20261125k';
+import { createTextureLibrary } from './textures.mjs?v=20261125l';
+import { createModelFactory } from './models.mjs?v=20261125l';
 
 // 引导复用实际游戏模型，让玩家在进入关卡前认出新动物或机关。
 export function createIntroPreview(container, subject) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); renderer.setSize(240, 160);
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); renderer.setSize(240, 160, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const textures = createTextureLibrary('low'), models = createModelFactory(textures);
     const scene = new THREE.Scene();

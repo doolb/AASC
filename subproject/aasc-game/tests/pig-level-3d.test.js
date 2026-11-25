@@ -149,6 +149,8 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
     const server = spawn(process.execPath, ['scripts/serve-pig-level.js'], { env: { ...process.env, PIG_LEVEL_PORT: String(port) }, stdio: 'pipe' });
     let session = null;
     let page = null;
+    const errors = [];
+    const warns = [];
     try {
         await new Promise((resolve, reject) => {
             server.stdout.once('data', resolve);
@@ -160,8 +162,6 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         page = await browser.newPage();
         await require('./pig-intro-fixture.cjs')(page);
         await page.bringToFront();
-        const errors = [];
-        const warns = [];
         page.on('pageerror', err => errors.push(err.message));
         page.on('console', msg => {
             if (msg.type() === 'error') errors.push(msg.text());
@@ -436,10 +436,11 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
             `冬季草叶应同步地面雪色与24h雪面半球反光 (ground=${envState.grass.groundColor}, bounce=${envState.grass.hemiGroundColor})`);
         assert.equal(envState.uiSkin, 'winterRain:night', '全息 UI 配色应跟随冬雨和夜间状态自动切换');
         await page.evaluate(() => window.__pig3d.setSeasonWeather('spring', 'sunny'));
-        await page.waitForFunction(() => window.__pig3d.preset.season === 'spring' && window.__pig3d.preset.weather === 'sunny' && window.__pig3d.getPigLightState().moonFactor > 0.9, { timeout: 5000 });
+        // 天气亮度按渲染帧渐变，GPU 忙于换肤和纹理重建时允许更长的实际等待时间，保留亮度阈值。
+        await page.waitForFunction(() => window.__pig3d.preset.season === 'spring' && window.__pig3d.preset.weather === 'sunny' && window.__pig3d.getPigLightState().moonFactor > 0.9, { timeout: 15000 });
         const sunnyMoonFactor = await page.evaluate(() => window.__pig3d.getPigLightState().moonFactor);
         await page.evaluate(() => window.__pig3d.setSeasonWeather('spring', 'rain'));
-        await page.waitForFunction(() => window.__pig3d.preset.weather === 'rain' && window.__pig3d.getPigLightState().moonFactor < 0.5, { timeout: 5000 });
+        await page.waitForFunction(() => window.__pig3d.preset.weather === 'rain' && window.__pig3d.getPigLightState().moonFactor < 0.5, { timeout: 15000 });
         const rainMoonFactor = await page.evaluate(() => window.__pig3d.getPigLightState().moonFactor);
         assert.ok(sunnyMoonFactor > rainMoonFactor + 0.4,
             `夜晚月光亮度应随晴(${sunnyMoonFactor.toFixed(2)})到雨(${rainMoonFactor.toFixed(2)})显著变化`);
@@ -649,6 +650,10 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         assert.equal(await page.evaluate(() => window.__pig3d.hasModalBackdrop()), false, '重开后结算全屏遮罩应关闭');
 
         assert.deepEqual(errors, [], `不应有页面或控制台错误: ${errors.join('; ')}`);
+    } catch (error) {
+        // 初始化或渐变超时时保留浏览器错误，区分渲染资源问题和交互断言失败。
+        t.diagnostic(JSON.stringify({ url: page?.url(), errors, warnings: warns.slice(-8) }));
+        throw error;
     } finally {
         if (page) await page.close().catch(() => {});
         if (session) {

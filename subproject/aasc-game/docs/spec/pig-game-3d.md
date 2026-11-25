@@ -201,7 +201,7 @@ createHoloUI({ renderer, levels, levelId, onAction }):
         - 顶部全息条: 标题、第 N 关、上/下一关、展开式关卡网格/滑动选择、自由试玩徽章（矮按钮自适应双行字距，防止压字）、剩余与机制计数胶囊
         - 底部全息条: 步骤标题、提示开关、状态提示、上一步/下一步、可拖动全息进度条、撤回、重开
         - 全息 UI 天气/季节/昼夜联动换肤 (`WEATHER_UI_THEMES`): 顶部/底部 HUD、居中弹窗 SVG 羊皮纸底色、木纹按钮、关卡选择器与表盘配色随 `weather`（晴暖阳 / 阴冷雾 / 雨水蓝 / 冬雪霜蓝）与 `timeSlot === 'night'`（柔冷夜韵）自动同步重绘
-        - 居中环境设置弹窗 (`settingsBg`, `z = 8..9`): 点击 `⚙ 环境` 打开时配合全屏半透明遮罩居中弹出（点击遮罩外缘或右上角 `✕` 关闭按钮 `settings-close` 收起，并阻断穿透点击与滚轮缩放）；优先加载 `web/pig-level/assets/ui/*.svg`（`panel-parchment.svg`、`btn-close.svg`、`dial-pointer.svg`、`center-knob.svg`、`btn-pill.svg`）矢量皮肤动态着色绘制，桌面端采用大号居中卡片（约 540×696，时钟表盘放大至 `462×462`），手机竖屏与矮横屏按视口自适应饱满撑开：
+        - 居中环境设置弹窗 (`settingsBg`, `z = 8..9`): 点击 `⚙ 环境` 打开时配合全屏半透明遮罩居中弹出（点击遮罩外缘或右上角 `✕` 关闭按钮 `settings-close` 收起，并阻断穿透点击与滚轮缩放）；优先加载 `web/pig-level/assets/ui/*.svg`（`panel-parchment.svg`、`btn-close.svg`、`dial-pointer.svg`、`center-knob.svg`、`btn-pill.svg`）矢量皮肤动态着色绘制，设置面板保留原有 SVG 画风，依据 `ui-layout` 先计算纸张内框安全区与丝带位置，再分配表盘及按钮；桌面矮屏/手机横屏左右分栏，竖屏纵向排列，时钟表盘上限 `462×462` 且随可用空间等比缩小，按钮预留悬停空间：
             * 单指针无遮挡同心时钟圆盘 (`clock-dial`): 支持通用 `N` 等分扇区（`step = 2π / ring.items.length`）：外环 24h 时段（4 等分 早/中/晚/夜 位于细刻度外环，仅此 1 根 `dial-pointer.svg` 三角指针绕外圈旋转指示，完全不压汉字）；中环天气（3 等分 120° 晴/阴/雨，无指针，天蓝扇区高亮）；内环季节（4 等分 90° 春/夏/秋/冬，无指针，嫩绿扇区高亮）；圆心 `center-knob.svg` 金扣切换天光流动/锁定，同时映射 `season-*` / `weather-*` / `time-*` 屏幕坐标供测试点选
             * 其余控件: 画质(自动/高/中/低)、天光流动开关(流/定)、音乐/音效开关、视角复位(V)、简洁 2D 控件开关(C)、切回 2D 版
         - 关卡滑动选择面板: 内置圆角列表凹槽底板 + `PICK_ROWS_VISIBLE + 1` 行缓冲平滑滑动，配合 `uClipRect` 与 6px 渐隐遮罩严格裁剪上下出界格子，命中拾取同步限制在列表可视遮罩内

@@ -1,14 +1,14 @@
 // 四格使用一个 WebGL 上下文和相同相机；各场景只固定不同时段，避免四份独立游戏的时间与输入漂移。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS } from './presets.mjs?v=20261125k';
-import { createTextureLibrary } from './textures.mjs?v=20261125k';
-import { createModelFactory, entityCells, gridToWorldCenter } from './models.mjs?v=20261125k';
-import { createEnvironment } from './environment.mjs?v=20261125k';
-import { createScenery } from './scenery.mjs?v=20261125k';
-import { createGrass } from './grass.mjs?v=20261125k';
-import { createParticles } from './particles.mjs?v=20261125k';
-import { isSoftwareWebGL } from './post.mjs?v=20261125k';
-import { showcaseLevel } from '../level-data.mjs?v=20261125k';
+import { SEASONS, WEATHERS } from './presets.mjs?v=20261125l';
+import { createTextureLibrary } from './textures.mjs?v=20261125l';
+import { createModelFactory, entityCells, gridToWorldCenter } from './models.mjs?v=20261125l';
+import { createEnvironment } from './environment.mjs?v=20261125l';
+import { createScenery } from './scenery.mjs?v=20261125l';
+import { createGrass } from './grass.mjs?v=20261125l';
+import { createParticles } from './particles.mjs?v=20261125l';
+import { isSoftwareWebGL } from './post.mjs?v=20261125l';
+import { showcaseLevel } from '../level-data.mjs?v=20261125l';
 
 const TIMES = ['morning', 'noon', 'evening', 'night'];
 const TIME_NAMES = ['早 · 日出', '中 · 正午', '晚 · 夕阳', '夜 · 月光'];

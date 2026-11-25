@@ -1,15 +1,20 @@
 /* 创作与调试作为真正的模态窗口，覆盖 2D 和 3D，窄屏允许工具与地图分别滚动。 */
 .workshop-dialog { box-sizing: border-box; border: 2px solid #bd965c; border-radius: 22px; padding: 22px; color: #463722; background: #fff7e7; box-shadow: 0 24px 90px #1d190e66; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); font-family: system-ui, sans-serif; }
 .workshop-dialog::backdrop { background: #18251dd1; backdrop-filter: blur(5px); }
-.workshop-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.workshop-dialog { overflow: auto; overflow-wrap: anywhere; }
+.workshop-dialog :where(header > div, label, aside, footer, .editor-properties, .editor-grid-scroll) { min-width: 0; }
+.workshop-dialog header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; background: inherit; }
+.workshop-dialog header > button { flex: 0 0 auto; }
 .workshop-dialog h2 { margin: 4px 0 8px; font-size: 24px; }
 .workshop-dialog small { color: #91744b; letter-spacing: 1px; }
 .workshop-dialog button { border: 1px solid #c3aa7b; border-radius: 11px; padding: 9px 14px; background: #f8e9c9; color: #493a27; cursor: pointer; font-size: 14px; font-family: inherit; }
 .workshop-dialog button:hover { background: #ebd6a8; }
+.workshop-dialog button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .workshop-dialog button:disabled { opacity: .45; cursor: default; }
 .workshop-dialog .accent, .workshop-dialog [aria-pressed="true"] { background: #42785b; color: white; border-color: #376249; }
 .workshop-dialog input, .workshop-dialog select, .workshop-dialog textarea { box-sizing: border-box; border: 1px solid #c2b398; background: #fffdf8; color: #463722; border-radius: 8px; padding: 8px; font: inherit; min-width: 0; }
 .workshop-dialog label { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.workshop-dialog label > :is(input, select) { max-width: 100%; flex-shrink: 1; }
 .workshop-message { font-size: 13px; line-height: 1.65; color: #6d674f; min-height: 1.7em; }
 .workshop-message.error { color: #a33131; }
 .menu-dialog { width: 380px; }
@@ -18,7 +23,7 @@
 .intro-dialog p { line-height: 1.9; font-size: 16px; }
 .intro-dialog > button { width: 100%; margin-top: 12px; }
 .intro-preview { height: 160px; display: grid; place-items: center; font-size: 76px; background: radial-gradient(ellipse, #e7f0d7 0%, transparent 68%); }
-.intro-preview canvas { width: 240px; height: 160px; }
+.intro-preview canvas { width: min(240px, 100%); height: auto; max-height: 160px; }
 .editor-dialog { width: 1080px; }
 .editor-toolbar, .debug-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .editor-toolbar input[type="number"] { width: 65px; }
@@ -39,12 +44,14 @@
 #sharePanel label { display: block; }
 #shareUrl { display: block; width: 100%; margin-top: 7px; font-size: 12px; overflow-wrap: anywhere; }
 #shareInfo { font-size: 12px; }
-.debug-dialog { width: 1500px; height: calc(100dvh - 24px); display: none; overflow: hidden; }
+.debug-dialog { width: 1500px; height: calc(100dvh - 24px); display: none; }
 .debug-dialog[open] { display: flex; flex-direction: column; }
 .debug-dialog header { flex: 0 0 auto; }
 .debug-toolbar { flex: 0 0 auto; }
-.debug-toolbar > div { display: flex; gap: 4px; }
-.debug-viewport { position: relative; min-height: 0; flex: 1; background: #293626; border-radius: 14px; overflow: hidden; }
+.debug-toolbar > div { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.debug-toolbar label { flex-wrap: wrap; }
+.debug-viewport { position: relative; min-height: 200px; flex: 1 0 200px; background: #293626; border-radius: 14px; overflow: hidden; }
+.debug-dialog > .workshop-message { flex: 0 0 auto; margin-top: 10px; }
 .debug-viewport > canvas { width: 100%; height: 100%; display: block; }
 .debug-labels { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; pointer-events: none; }
 .debug-labels span { border: 1px solid #fff6; padding: 10px; color: #fff; font-size: 14px; text-shadow: 0 1px 4px #000; }
@@ -52,12 +59,18 @@
     .workshop-dialog { padding: 14px; border-radius: 16px; }
     .workshop-dialog h2 { font-size: 20px; }
     .editor-body { grid-template-columns: 1fr; gap: 10px; }
-    .editor-body aside { grid-template-columns: 1fr 1fr; align-items: start; gap: 8px; }
+    .editor-body aside { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 8px; }
     .editor-body aside > label, .editor-properties, .editor-body aside p { grid-column: 1 / -1; }
-    .editor-properties { grid-template-columns: 1fr 1fr; }
+    .editor-properties { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .editor-properties label { align-content: start; }
     .editor-grid-scroll { max-height: 39dvh; }
     .editor-toolbar input[maxlength] { width: 150px; }
     .debug-toolbar { gap: 6px; }
     .debug-toolbar button { padding: 6px 10px; }
     .debug-labels span { font-size: 12px; padding: 5px; }
+}
+/* 极窄屏上的参数改为单列，避免长标签挤占数字输入框；地图仍在自己的容器内滚动。 */
+@media (max-width: 360px) {
+    .editor-properties { grid-template-columns: minmax(0, 1fr); }
+    .editor-toolbar label { max-width: 100%; }
 }

@@ -1,7 +1,8 @@
 // 3D 卡通浮动 UI：高饱和圆角描边卡片、3D 浮漂与视差、居中无限滑动关卡选择、精确包围盒拾取。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261125k';
-import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261125k';
+import { settingsLayout, fitLabel } from './ui-layout.mjs?v=20261125l';
+import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261125l';
+import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261125l';
 
 // 时钟圆盘环形配置表：外圈 24h 时段（唯一三角指针指示，无遮字）、中环 120° 晴阴雨、内环 90° 四季
 const DIAL_SIZE = 180;
@@ -230,11 +231,11 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
     }
 
     // 启动时仅一次性并行预加载 5 个静态 SVG 矢量皮肤（切换天气或首次打开弹窗时零异步重建）
-    Promise.all(SVG_UI_NAMES.map(name => new Promise(resolve => {
+    const skinsReady = Promise.all(SVG_UI_NAMES.map(name => new Promise(resolve => {
         const img = new Image();
         img.onload = () => resolve(true);
         img.onerror = () => resolve(false);
-        img.src = `./assets/ui/${name}.svg?v=20261125k`;
+        img.src = `./assets/ui/${name}.svg?v=20261125l`;
         svgImgCache.set(name, img);
     }))).then(results => {
         if (!results.some(Boolean)) return;
@@ -247,17 +248,22 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         }
     });
 
+    function createTextTexture(canvas) {
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        return tex;
+    }
+
     function makeTextCanvas(w, h) {
         const scale = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 2)));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(32, Math.round(w * scale));
         canvas.height = Math.max(24, Math.round(h * scale));
         const ctx = canvas.getContext('2d');
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.generateMipmaps = false;
+        const tex = createTextTexture(canvas);
         disposables.push(tex);
         return { canvas, ctx, tex, scale };
     }
@@ -347,7 +353,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
 
         const widget = {
             name, mesh, uniforms, textObj, w, h, baseW: w, baseH: h, theme,
-            lastKey: '', text, subtext, fontSize, align, visible: true,
+            lastKey: '', lastTheme: theme, text, subtext, fontSize, align, visible: true,
             setSize(nw, nh) {
                 if (this.w === nw && this.h === nh) return;
                 this.w = nw; this.h = nh;
@@ -369,17 +375,26 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
                 mesh.visible = v;
             },
             drawText(nextText, nextSub = '', extraDraw = null, forceTheme = null) {
+                this.text = nextText;
+                this.subtext = nextSub;
                 const useTheme = forceTheme || this.theme;
+                this.lastTheme = useTheme;
                 const isAct = uniforms.uActive.value > 0.5 ? 1 : 0;
                 const skin = getUiSkinKey();
                 const key = `${nextText}|${nextSub}|${this.w}x${this.h}|${useTheme}|${isAct}|${skin}`;
                 if (key === this.lastKey && !extraDraw) return;
                 this.lastKey = key;
-                const { canvas, ctx, tex, scale } = this.textObj;
+                const { canvas, ctx, scale } = this.textObj;
                 const tw = Math.max(32, Math.round(this.w * scale));
                 const th = Math.max(24, Math.round(this.h * scale));
                 if (canvas.width !== tw || canvas.height !== th) {
+                    // WebGL 纹理存储尺寸固定，调整画布后必须新建纹理，不能把新尺寸上传进旧存储。
+                    const previous = this.textObj.tex;
+                    previous.dispose();
                     canvas.width = tw; canvas.height = th;
+                    this.textObj.tex = createTextTexture(canvas);
+                    uniforms.uTextMap.value = this.textObj.tex;
+                    disposables[disposables.indexOf(previous)] = this.textObj.tex;
                 }
                 ctx.clearRect(0, 0, tw, th);
                 ctx.save();
@@ -392,32 +407,33 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
                     ctx.textBaseline = 'middle';
                     ctx.textAlign = this.align;
                     const tx = this.align === 'left' ? 14 : this.align === 'right' ? this.w - 14 : this.w / 2;
-                    const maxW = this.w - 18;
+                    const maxW = Math.max(1, this.w - (this.align === 'center' ? 20 : 28));
                     if (nextSub) {
                         const isCompactBox = this.h <= 34;
                         const mainSize = isCompactBox ? Math.max(11, this.fontSize - 2) : this.fontSize;
                         const subSize = isCompactBox ? Math.max(9, this.fontSize - 5) : Math.max(11, this.fontSize - 3);
                         const mainY = isCompactBox ? this.h * 0.33 : this.h * 0.36;
                         const subY = isCompactBox ? this.h * 0.74 : this.h * 0.72;
-                        ctx.font = `800 ${mainSize}px system-ui, "Noto Sans SC", sans-serif`;
+                        const mainText = fitLabel(ctx, nextText, maxW, mainSize, this.h * 0.38);
                         ctx.lineWidth = 3.2; ctx.strokeStyle = t.textStroke;
-                        ctx.strokeText(nextText, tx, mainY, maxW);
+                        ctx.strokeText(mainText, tx, mainY);
                         ctx.fillStyle = t.fg;
-                        ctx.fillText(nextText, tx, mainY, maxW);
-                        ctx.font = `700 ${subSize}px system-ui, "Noto Sans SC", sans-serif`;
+                        ctx.fillText(mainText, tx, mainY);
+                        const subText = fitLabel(ctx, nextSub, maxW, subSize, this.h * 0.3, 700);
                         ctx.fillStyle = useTheme === 'card' ? '#8c5634' : '#fff7e0';
-                        ctx.fillText(nextSub, tx, subY, maxW);
+                        ctx.fillText(subText, tx, subY);
                     } else {
+                        const label = fitLabel(ctx, nextText, maxW, this.fontSize, this.h - 10);
                         if (t.fg === '#ffffff') {
                             ctx.lineWidth = 3.2; ctx.strokeStyle = t.textStroke;
-                            ctx.strokeText(nextText, tx, this.h / 2 - 1, maxW);
+                            ctx.strokeText(label, tx, this.h / 2 - 1);
                         }
                         ctx.fillStyle = t.fg;
-                        ctx.fillText(nextText, tx, this.h / 2 - 1, maxW);
+                        ctx.fillText(label, tx, this.h / 2 - 1);
                     }
                 }
                 ctx.restore();
-                tex.needsUpdate = true;
+                this.textObj.tex.needsUpdate = true;
             }
         };
         if (text || theme === 'card') widget.drawText(text, subtext);
@@ -498,6 +514,17 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
 
     const byName = new Map(widgets.map(w => [w.name, w]));
     hitTargets.sort((a, b) => (b.userData.z || 0) - (a.userData.z || 0));
+
+    function drawSettingsTitle() {
+        settingsTitle.drawText('⚙ 环境与时间设置', '', (ctx, tw, th) => {
+            if (!getSvgImage('panel-parchment')) drawCartoonBox(ctx, tw, th, 'gold');
+            const label = fitLabel(ctx, '⚙ 环境与时间设置', tw - 8, 14, th - 2);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#4f2c08';
+            ctx.fillText(label, tw / 2, th / 2);
+        });
+    }
 
     function drawClockDial(livePhase = null) {
         const phase = Number.isFinite(livePhase) ? livePhase : (Number.isFinite(lastUi.dayPhase) ? lastUi.dayPhase : 0.16);
@@ -649,6 +676,8 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         return { kind: 'sector', ring, val: ring.items[idx] };
     }
 
+    let settingsSafe = null;
+
     function layout() {
         const w = viewW, h = viewH;
         uiCam.left = 0; uiCam.right = w;
@@ -704,71 +733,25 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         lblProgress.setSize(Math.max(80, botW - sideBtnW * 2 - 28), 24); lblProgress.setPos(botCx, bRow3);
         btnReset.setSize(sideBtnW, 24); btnReset.setPos(botCx + botW / 2 - 10 - sideBtnW / 2, bRow3);
 
-        // 居中自适应环境弹窗：桌面端竖排使用 462×462 大号表盘，移动端与矮横屏等比缩放不溢出
-        const shortWide = w >= 540 && h < 480;
-        const setW = shortWide ? Math.min(760, w - 20) : Math.min(540, w - 16);
-        const setH = shortWide ? Math.min(366, h - 16) : Math.min(732, h - 20);
-        const setCx = w / 2, setCy = h / 2;
-        settingsBg.setSize(setW, setH);
-        settingsBg.setPos(setCx, setCy);
+        // 以羊皮纸的实际内框为布局基准，标题贴合丝带，控件保留描边与悬停放大所需的空隙。
+        const settings = settingsLayout(w, h);
+        settingsSafe = settings.safe;
+        const place = (widget, rect) => {
+            widget.setSize(rect.w, rect.h);
+            widget.setPos(rect.x + rect.w / 2, h - rect.y - rect.h / 2);
+        };
+        place(settingsBg, settings.panel);
         settingsBg.drawText('', '');
-        settingsTitle.setSize(setW - 120, 28);
-        settingsTitle.setPos(setCx, setCy + setH / 2 - 24);
-        settingsTitle.drawText('⚙ 环境与时间设置', '', (ctx, tw, th) => {
-            if (!getSvgImage('panel-parchment')) drawCartoonBox(ctx, tw, th, 'gold');
-            ctx.font = '800 14px system-ui, "Noto Sans SC", sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#4f2c08';
-            ctx.fillText('⚙ 环境与时间设置', tw / 2, th / 2);
-        });
-        settingsClose.setSize(34, 34);
-        settingsClose.setPos(setCx + setW / 2 - 24, setCy + setH / 2 - 24);
+        place(settingsTitle, settings.title);
+        drawSettingsTitle();
+        place(settingsClose, settings.close);
         settingsClose.drawText('✕', '');
-        if (shortWide) {
-            const dialSize = Math.min(462, setH - 54, Math.floor(setW * 0.45));
-            const colX = setCx + setW * 0.24;
-            const colW = setW * 0.44;
-            const qW = Math.floor((colW - 12) / 4);
-            const pairW = Math.floor((colW - 8) / 2);
-            clockDial.setSize(dialSize, dialSize);
-            clockDial.setPos(setCx - setW * 0.24, setCy - 18);
-            qualityBtns.forEach((b, i) => {
-                b.setSize(qW, 28);
-                b.setPos(colX + (i - 1.5) * (qW + 4), setCy + 64);
-            });
-            [btnMusic, btnSfx, btnTime, btnCamReset, btnToggle2d, btnView2d].forEach(b => b.setSize(pairW, 28));
-            const halfGap = (pairW + 8) / 2;
-            btnMusic.setPos(colX - halfGap, setCy + 20);
-            btnSfx.setPos(colX + halfGap, setCy + 20);
-            btnTime.setPos(colX - halfGap, setCy - 24);
-            btnCamReset.setPos(colX + halfGap, setCy - 24);
-            btnToggle2d.setPos(colX - halfGap, setCy - 68);
-            btnView2d.setPos(colX + halfGap, setCy - 68);
-            [btnCampaign, btnDebug, btnEditor].forEach((b, i) => { b.setSize((colW - 12) / 3, 28); b.setPos(colX + (i - 1) * ((colW - 12) / 3 + 6), setCy - 112); });
-        } else {
-            const dialSize = Math.max(80, Math.min(462, setW - 24, setH - 238));
-            const dialCy = setCy + setH / 2 - 46 - dialSize / 2;
-            const dialBot = dialCy - dialSize / 2;
-            const qW = Math.floor((setW - 44) / 4);
-            const pairW = Math.floor((setW - 34) / 2);
-            clockDial.setSize(dialSize, dialSize);
-            clockDial.setPos(setCx, dialCy);
-            qualityBtns.forEach((b, i) => {
-                b.setSize(qW, 30);
-                b.setPos(setCx + (i - 1.5) * (qW + 4), dialBot - 22);
-            });
-            [btnMusic, btnSfx, btnTime, btnCamReset, btnToggle2d, btnView2d].forEach(b => b.setSize(pairW, 30));
-            const halfGap = (pairW + 10) / 2;
-            btnMusic.setPos(setCx - halfGap, dialBot - 58);
-            btnSfx.setPos(setCx + halfGap, dialBot - 58);
-            btnTime.setPos(setCx - halfGap, dialBot - 94);
-            btnCamReset.setPos(setCx + halfGap, dialBot - 94);
-            btnToggle2d.setPos(setCx - halfGap, dialBot - 130);
-            btnView2d.setPos(setCx + halfGap, dialBot - 130);
-            const toolW = (setW - 40) / 3;
-            [btnCampaign, btnDebug, btnEditor].forEach((b, i) => { b.setSize(toolW, 30); b.setPos(setCx + (i - 1) * (toolW + 6), dialBot - 166); });
-        }
+        place(clockDial, settings.dial);
+        settings.controls.forEach(rect => {
+            const widget = byName.get(rect.name);
+            place(widget, rect);
+            widget.drawText(widget.text, widget.subtext, null, widget.lastTheme);
+        });
         lastDialDrawKey = '';
         drawClockDial();
         allSettingsWidgets.forEach(wg => wg.setVisible(settingsOpen));
@@ -819,6 +802,8 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         guideBanner.setSize(gW, 34);
         guideBanner.setPos(gCx, gCy);
         guideBanner.setVisible(Boolean(lastUi.guideText) && !levelPickerOpen && !settingsOpen && !lastUi.won && !lastUi.failed);
+        // HUD 静态按钮也要在尺寸改变时重绘，避免横竖屏间仅拉伸旧文字纹理。
+        [btnPrevLevel, btnNextLevel, btnSettings, btnPrevStep, btnNextStep, btnUndo, btnReset].forEach(widget => widget.drawText(widget.text, widget.subtext, null, widget.lastTheme));
     }
 
     let lastPickerBgKey = '';
@@ -945,14 +930,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
             lastSyncedSkinKey = skinNow;
             for (const wg of [topBg, bottomBg, btnPrevLevel, btnNextLevel, btnSettings, btnPrevStep, btnNextStep, btnUndo, btnReset, settingsBg, settingsTitle, settingsClose, btnCamReset, btnView2d, pickerBg]) {
                 if (wg === settingsTitle) {
-                    wg.drawText('⚙ 环境与时间设置', '', (ctx, tw, th) => {
-                        if (!getSvgImage('panel-parchment')) drawCartoonBox(ctx, tw, th, 'gold');
-                        ctx.font = '800 14px system-ui, "Noto Sans SC", sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.textBaseline = 'middle';
-                        ctx.fillStyle = '#4f2c08';
-                        ctx.fillText('⚙ 环境与时间设置', tw / 2, th / 2);
-                    });
+                    drawSettingsTitle();
                 } else if (wg === pickerBg) {
                     lastPickerBgKey = '';
                     drawPickerCard(pickerBg.w, pickerBg.h);
@@ -1224,6 +1202,17 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         return { x: wg.mesh.position.x, y: viewH - wg.mesh.position.y };
     }
 
+    // 返回实际网格尺寸而非按钮中心，便于自测发现边缘裁切和悬停放大后的重叠。
+    function getSettingsBounds() {
+        const bounds = widget => ({ name: widget.name,
+            x: widget.mesh.position.x - widget.mesh.scale.x / 2,
+            y: viewH - widget.mesh.position.y - root.position.y - widget.mesh.scale.y / 2,
+            w: widget.mesh.scale.x, h: widget.mesh.scale.y, baseW: widget.w });
+        return { panel: bounds(settingsBg), safe: { ...settingsSafe, y: settingsSafe.y - root.position.y },
+            title: bounds(settingsTitle), close: bounds(settingsClose),
+            widgets: allSettingsWidgets.filter(wg => ![settingsBg, settingsTitle, settingsClose].includes(wg)).map(bounds) };
+    }
+
     function getSafeMargins() {
         const compact = viewW < 520 || viewH < 520;
         const landscape = viewW > viewH && viewW >= 560;
@@ -1239,6 +1228,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
     resize(window.innerWidth || 1280, window.innerHeight || 720);
 
     return {
+        ready: skinsReady,
         sync,
         resize,
         update,
@@ -1248,6 +1238,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         handlePointerUp,
         handleWheel,
         getButtonScreen,
+        getSettingsBounds,
         getSafeMargins,
         getUiSkinKey,
         getClockDialSize: () => ({ w: clockDial.w, h: clockDial.h }),

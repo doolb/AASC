@@ -1,5 +1,5 @@
-import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261125k';
-import { mapUrl } from './share-codec.mjs?v=20261125k';
+import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261125l';
+import { mapUrl } from './share-codec.mjs?v=20261125l';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
@@ -182,7 +182,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     async function debug() {
         onBusy('debug', true);
         try {
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261125k');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261125l');
             debugWindow = await openEnvironmentDebug(getLevel(), () => { debugWindow = null; onBusy('debug', false); });
         } catch (error) {
             onBusy('debug', false);
