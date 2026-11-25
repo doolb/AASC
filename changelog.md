@@ -1,5 +1,7 @@
 ### 工程目录与文档规范
 
+- ✅ [2026-11-25] 将 ok-script、ok-end-field 和 ok-wuthering-waves 研究检出放入根目录 `tmp/`；确认既有 `.gitignore` 的 `/tmp/` 规则生效，LFS 大文件保留指针。
+
 - ✅ [2026-11-25] 明确游戏日常执行记录规则：执行结果仅保存在对应 goal 且只保留当周，长期目标与流程保留；更新 `AGENTS.md`、`docs/rules.md` 和对应设计、伪代码。
 
 - ✅ [2026-11-21] 将仅属于 `3rd/` 与 `subproject/` 的文档迁出根目录 `docs/`，归位至各自子目录 `docs/`
