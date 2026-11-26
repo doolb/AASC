@@ -5,7 +5,7 @@
 ```text
 已有生命周期 = IStreamerPlugin.Start / Stop + PluginRuntime 独立域 + PluginManager 串行锁
 已有查询 = GET /plugins → Bearer 认证 → 权威状态
-已有安全边界 = HTTP 仅回环；远端 HTTPS；插件可信；管理默认关闭
+已有安全边界 = HTTP 默认仅回环；局域网 HTTP 显式开启；HTTPS 保留；插件可信；管理默认关闭
 ```
 
 ## 新增定义

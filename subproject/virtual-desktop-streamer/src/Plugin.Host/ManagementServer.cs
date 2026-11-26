@@ -39,7 +39,7 @@ namespace Aasc.Streamer.Plugin.Host
             if (!config.Enabled) throw new ArgumentException("管理服务尚未启用");
             this.config = config;
             this.manager = manager;
-            listener.Prefixes.Add(config.Prefix);
+            foreach (string prefix in config.GetPrefixes()) listener.Prefixes.Add(prefix);
         }
 
         public void Start()

@@ -44,6 +44,20 @@ try
         Reject(() => new HostConfig { Enabled = true, Prefix = prefix, TokenSha256 = config.TokenSha256 }.Validate(), "不安全监听拒绝：" + prefix);
     new HostConfig { Enabled = true, Prefix = "https://192.168.1.39:38890/", TokenSha256 = config.TokenSha256 }.Validate();
     Check(true, "显式 HTTPS 配置接受");
+    foreach (string host in new[] { "10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.1.101" })
+    {
+        HostConfig lan = new HostConfig { Enabled = true, Prefix = "http://" + host + ":38890/", AllowLanHttp = true, TokenSha256 = config.TokenSha256 };
+        Check(lan.GetPrefixes().SequenceEqual(new[] { lan.Prefix, "http://127.0.0.1:38890/" }), "显式局域网 HTTP 接受并保留本机入口：" + host);
+    }
+    foreach (string host in new[] { "172.15.255.255", "172.32.0.1", "192.169.0.1", "8.8.8.8", "localhost", "example.com", "0.0.0.0", "+", "[::]", "[::ffff:192.168.1.101]" })
+        Reject(() => new HostConfig { Enabled = true, Prefix = "http://" + host + ":38890/", AllowLanHttp = true, TokenSha256 = config.TokenSha256 }.Validate(), "局域网开关不放行公网、域名或通配：" + host);
+    foreach (string prefix in new[] { "http://127.0.0.1:38890/", "http://[::1]:38890/", "https://example.com:38890/" })
+        Check(new HostConfig { Enabled = true, Prefix = prefix, TokenSha256 = config.TokenSha256 }.GetPrefixes().SequenceEqual(new[] { prefix }), "旧回环和 HTTPS 监听清单保持：" + prefix);
+    string legacyConfig = Path.Combine(root, "legacy-host.json");
+    File.WriteAllText(legacyConfig, "{\"enabled\":true,\"prefix\":\"http://127.0.0.1:38890/\",\"tokenSha256\":\"" + config.TokenSha256 + "\",\"maxUploadBytes\":16777216}");
+    HostConfig legacy = Storage.Read<HostConfig>(legacyConfig);
+    legacy.Validate();
+    Check(!legacy.AllowLanHttp, "旧配置缺少 allowLanHttp 时默认关闭");
     byte[] dll = File.ReadAllBytes(Assembly.GetExecutingAssembly().Location);
     string hash = Storage.Hash(dll);
     string storage = Path.Combine(root, "manager");

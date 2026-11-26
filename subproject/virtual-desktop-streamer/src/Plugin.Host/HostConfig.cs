@@ -11,6 +11,7 @@ namespace Aasc.Streamer.Plugin.Host
     {
         [DataMember(Name = "enabled")] public bool Enabled { get; set; }
         [DataMember(Name = "prefix")] public string Prefix { get; set; } = "http://127.0.0.1:38890/";
+        [DataMember(Name = "allowLanHttp")] public bool AllowLanHttp { get; set; }
         [DataMember(Name = "tokenSha256")] public string TokenSha256 { get; set; } = "";
         [DataMember(Name = "maxUploadBytes")] public int MaxUploadBytes { get; set; } = 16 * 1024 * 1024;
 
@@ -24,11 +25,31 @@ namespace Aasc.Streamer.Plugin.Host
             if (!Uri.TryCreate(Prefix, UriKind.Absolute, out Uri? uri) || uri.AbsolutePath != "/" ||
                 uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 || !Prefix.EndsWith("/", StringComparison.Ordinal))
                 throw new ArgumentException("监听地址必须为显式主机、端口和根路径");
-            bool loopback = IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address) && IPAddress.IsLoopback(address);
-            if (uri.Scheme != "https" && !(uri.Scheme == "http" && loopback))
-                throw new ArgumentException("远程管理必须使用 HTTPS；明文 HTTP 只允许回环 IP");
+            bool explicitIp = IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address);
+            bool loopback = explicitIp && IPAddress.IsLoopback(address!);
+            bool lanHttp = AllowLanHttp && explicitIp && IsPrivateIPv4(address!);
+            if (uri.Scheme != "https" && !(uri.Scheme == "http" && (loopback || lanHttp)))
+                throw new ArgumentException("HTTP 仅允许回环 IP，或显式开启 allowLanHttp 的私有 IPv4 地址");
             if (uri.Host == "*" || uri.Host == "+" || uri.Host == "0.0.0.0" || uri.Host.Trim('[', ']') == "::")
                 throw new ArgumentException("不允许通配或所有网卡监听");
+        }
+
+        public string[] GetPrefixes()
+        {
+            Validate();
+            Uri uri = new Uri(Prefix);
+            // 局域网入口启用后仍保留旧的本机地址，已有浏览器和本地工具无需迁移。
+            if (uri.Scheme == "http" && IPAddress.TryParse(uri.Host, out IPAddress? address) && IsPrivateIPv4(address))
+                return new[] { Prefix, "http://127.0.0.1:" + uri.Port + "/" };
+            return new[] { Prefix };
+        }
+
+        private static bool IsPrivateIPv4(IPAddress address)
+        {
+            byte[] bytes = address.GetAddressBytes();
+            return bytes.Length == 4 && (bytes[0] == 10 ||
+                (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                (bytes[0] == 192 && bytes[1] == 168));
         }
 
         public bool Authenticate(string? authorization)

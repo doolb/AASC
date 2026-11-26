@@ -13,6 +13,7 @@ async function main() {
   const config = {
     enabled: false,
     prefix: 'http://127.0.0.1:38890/',
+    allowLanHttp: false,
     tokenSha256: crypto.createHash('sha256').update(token).digest('hex'),
     maxUploadBytes: 16 * 1024 * 1024
   };

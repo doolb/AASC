@@ -2,6 +2,8 @@
     [string]$InstallDirectory = 'C:\Program Files\Virtual Desktop Streamer',
     [string]$PluginHome = (Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'),
     [Parameter(Mandatory = $true)][string]$ReportPath,
+    [string]$ListenerPrefix,
+    [switch]$AllowLanHttp,
     [switch]$OpenBrowser
 )
 $ErrorActionPreference = 'Stop'
@@ -11,6 +13,8 @@ $backup = $null
 $changed = $false
 $started = $null
 $entries = @()
+$createdFirewallRule = $null
+$firewallRuleName = $null
 
 function Stop-Target {
     foreach ($process in @(Get-Process -Name 'VirtualDesktop.Streamer' -ErrorAction SilentlyContinue)) {
@@ -43,7 +47,6 @@ try {
     $token = $null
     if (Test-Path -LiteralPath $configPath) {
         $config = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
-        if ($config.prefix -ne 'http://127.0.0.1:38890/') { throw 'Existing listener configuration differs; preserve it and configure manually' }
         $token = [IO.File]::ReadAllText($tokenPath).Trim()
     } else {
         if (Test-Path -LiteralPath $tokenPath) { throw 'An existing token has no matching configuration' }
@@ -59,6 +62,38 @@ try {
     if ($config.tokenSha256 -and $config.tokenSha256 -ne $tokenHash) { throw 'Existing token hash does not match' }
     $config.tokenSha256 = $tokenHash
     $config.enabled = $true
+    if ($ListenerPrefix) { $config.prefix = $ListenerPrefix }
+    $allowHttp = [bool]$config.allowLanHttp
+    if ($PSBoundParameters.ContainsKey('AllowLanHttp')) { $allowHttp = [bool]$AllowLanHttp }
+    $config | Add-Member -NotePropertyName 'allowLanHttp' -NotePropertyValue $allowHttp -Force
+    # 与宿主共用同一个校验器，部署脚本不另写一套地址许可规则。
+    # 从已构建的字节加载校验类型，兼容共享目录部署；不更改 PowerShell 的远程程序集加载策略。
+    $validationAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($sources[0].Source))
+    $validation = [Activator]::CreateInstance($validationAssembly.GetType('Aasc.Streamer.Plugin.Host.HostConfig', $true))
+    $validation.Enabled = $true
+    $validation.Prefix = $config.prefix
+    $validation.AllowLanHttp = $allowHttp
+    $validation.TokenSha256 = $tokenHash
+    $validation.MaxUploadBytes = $config.maxUploadBytes
+    $prefixes = @($validation.GetPrefixes())
+    $listenUri = [Uri]$config.prefix
+    if ($prefixes.Count -gt 1) {
+        # 只开放本机实际拥有的局域网地址，不改其他应用或全局防火墙策略。
+        $null = Get-NetIPAddress -IPAddress $listenUri.Host -AddressFamily IPv4 -ErrorAction Stop
+        $firewallRuleName = 'AASC-Streamer-Plugin-HTTP-' + $listenUri.Host.Replace('.', '-') + '-' + $listenUri.Port
+        $existingRule = Get-NetFirewallRule -Name $firewallRuleName -ErrorAction SilentlyContinue
+        if ($existingRule) {
+            $addressFilter = $existingRule | Get-NetFirewallAddressFilter
+            $portFilter = $existingRule | Get-NetFirewallPortFilter
+            if ($existingRule.Enabled.ToString() -ne 'True' -or $existingRule.Direction.ToString() -ne 'Inbound' -or
+                $existingRule.Action.ToString() -ne 'Allow' -or $existingRule.Profile.ToString() -ne 'Any' -or
+                @($addressFilter.LocalAddress).Count -ne 1 -or $addressFilter.LocalAddress -ne $listenUri.Host -or
+                @($addressFilter.RemoteAddress).Count -ne 1 -or $addressFilter.RemoteAddress -ne 'LocalSubnet' -or
+                $portFilter.Protocol -notin @('TCP', '6') -or $portFilter.LocalPort -ne $listenUri.Port.ToString()) {
+                throw 'Existing named firewall rule differs; refusing to overwrite it'
+            }
+        }
+    }
     $enabled = @()
     if (Test-Path -LiteralPath $statePath) { $enabled = @(([IO.File]::ReadAllText($statePath) | ConvertFrom-Json).enabled) }
     $enabled = @(@($enabled) + @('plugin-dashboard') | Sort-Object -Unique)
@@ -101,6 +136,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot protect management token' }
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json), $utf8)
     [IO.File]::WriteAllText($statePath, (@{ enabled = @($enabled) } | ConvertTo-Json), $utf8)
+    if ($firewallRuleName -and -not $existingRule) {
+        New-NetFirewallRule -Name $firewallRuleName -DisplayName $firewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $listenUri.Host -LocalPort $listenUri.Port -RemoteAddress LocalSubnet -Profile Any | Out-Null
+        $createdFirewallRule = $firewallRuleName
+    }
     $started = Start-Process -FilePath $exe -WorkingDirectory $InstallDirectory -PassThru
     $headers = @{ Authorization = 'Bearer ' + $token }
     $status = $null
@@ -115,12 +154,21 @@ try {
     if ($dashboard.Count -ne 1 -or -not $dashboard[0].installed -or -not $dashboard[0].enabled -or -not $dashboard[0].running -or $dashboard[0].error) { throw 'Dashboard plugin is not healthy' }
     $page = Invoke-WebRequest ($config.prefix + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
     if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'plugin.list') { throw 'Dashboard HTML did not load' }
+    if ($prefixes.Count -gt 1) {
+        $localPage = Invoke-WebRequest ($prefixes[1] + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
+        if ($localPage.StatusCode -ne 200) { throw 'Original loopback page is unavailable' }
+    }
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exeHash) { throw 'Streamer EXE changed unexpectedly' }
     if ($OpenBrowser) { Start-Process $config.prefix }
-    [pscustomobject]@{ passed = $true; processId = $started.Id; url = $config.prefix; plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $exeHash; pageStatus = $page.StatusCode } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    [pscustomobject]@{ passed = $true; processId = $started.Id; url = $config.prefix; prefixes = $prefixes; allowLanHttp = $allowHttp; firewallRule = $firewallRuleName; firewallRemoteAddress = $(if ($firewallRuleName) { 'LocalSubnet' } else { $null }); plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $exeHash; pageStatus = $page.StatusCode } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 } catch {
     $message = $_.Exception.Message
     $rollback = 'not-needed'
+    $firewallRollback = 'not-needed'
+    if ($createdFirewallRule) {
+        try { Remove-NetFirewallRule -Name $createdFirewallRule; $firewallRollback = 'new-rule-removed' }
+        catch { $firewallRollback = 'remove-error: ' + $_.Exception.Message }
+    }
     if ($changed) {
         try {
             Stop-Target
@@ -132,7 +180,7 @@ try {
             $rollback = 'previous-files-restored'
         } catch { $rollback = 'restore-error: ' + $_.Exception.Message }
     }
-    [pscustomobject]@{ passed = $false; error = $message; backup = $backup; rollback = $rollback } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    [pscustomobject]@{ passed = $false; error = $message; backup = $backup; rollback = $rollback; firewallRollback = $firewallRollback } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
     throw
 } finally {
     $token = $null

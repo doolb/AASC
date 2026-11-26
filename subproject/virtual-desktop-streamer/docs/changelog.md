@@ -2,6 +2,13 @@
 
 ### Streamer 扩展
 
+- ✅ [2026-11-26] 按用户确认开放局域网 HTTP 管理，允许局域网所有设备访问。
+  - `HostConfig.cs` 新增默认关闭的 `allowLanHttp`，显式私有 IPv4 HTTP 开放后保留同端口回环入口；`ManagementServer.cs` 注册两条前缀，原认证和 HTTPS 行为保留。
+  - 更新 `init-config.cjs`、`install-dashboard-windows.ps1`、npm 入口及 `test-lan.cjs`；部署保留配置/令牌、共用 HostConfig 校验、兼容共享目录 DLL 字节加载、创建目标 IP/端口的 LocalSubnet 防火墙规则并支持失败回滚。
+  - 构建与 FrameworkSmoke 编译通过；74 项检查、原浏览器回归、Windows 真实插件域、配置预检、实际启动失败回滚和重复部署通过。39 直接访问 `http://192.168.1.101:38890/` 页面 200，未认证/错误令牌 401，认证查询 200，浏览器登录/状态/自动刷新/退出通过；测试临时令牌文件已删除。
+  - Windows 实际规则为目标 192.168.1.101/TCP38890、来源 LocalSubnet、Profile Any；原 `127.0.0.1:38890` 入口保持可用，原 EXE 未改动，没有 Linux 中转。
+  - C 盘零空间曾阻断测试，已将本任务创建的原版 EXE 备份迁到 D 盘并保留旧路径链接，迁移前后原版 SHA-256 不变，释放约 25 MiB；只清理本工程过期影子副本，其他用户文件未动。详情记录在局域网 design/task。
+  - 同步 README/design/spec/task/todo/usage，完成项移出 todo；凭据、二进制与部署临时文件不提交。
 - ✅ [2026-11-26] 管理网页作为独立插件实现，并部署到 192.168.1.101。
   - SDK 新增可选 `IPluginWebProvider` / `PluginWebPage`，Host 新增跨 AppDomain 网页转发与 `/web/{id}/` 命名空间，生命周期旧接口不变，停用后撤销页面。新增 `plugins/PluginDashboard`，根入口跳转管理页。
   - `PluginManager` 增加 `installed`，网页认证后分别显示已安装/已启用/实际运行/错误，每三秒刷新，断线清空过期状态；令牌只保存在页面内存，数据和管理 API 继续认证。网页响应限制类型/体积并设置安全头。

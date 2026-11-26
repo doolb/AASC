@@ -43,7 +43,7 @@ npm run init -- '/私有路径/vd-plugin-data'
 
 设置进程环境变量 `VD_PLUGIN_HOME` 指向该目录，将 `host.json` 的 `enabled` 改为 `true`，再启动修改副本。未设置环境变量时使用 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`。配置在启动时读取，修改后重启。
 
-默认地址 `http://127.0.0.1:38890/`。远程必须显式 HTTPS 主机，管理员另行配置 Windows 证书绑定、URL ACL 和防火墙。拒绝远程明文 HTTP、通配主机和所有网卡监听。本工程没有向 AASC 主服务增加 HTTP 配置接口。
+默认地址 `http://127.0.0.1:38890/`，`allowLanHttp` 默认 false。局域网 HTTP 需显式开启该选项，并将 prefix 配置为私有 IPv4 地址，例如 `http://192.168.1.101:38890/`；同时保留同端口的 127.0.0.1 入口。HTTP 私网范围为 10/8、172.16/12、192.168/16，拒绝域名、公网、通配和所有网卡 HTTP 绑定。HTTPS 保留原有显式主机规则，证书绑定与 URL ACL 由管理员配置。本工程没有向 AASC 主服务增加 HTTP 配置接口。
 
 Windows PowerShell 管理示例：
 
@@ -70,15 +70,25 @@ Invoke-RestMethod "$base/plugins/diagnostics/disable" -Method Post -Headers $hea
 
 启动后在 **Windows 本机浏览器**打开 `http://127.0.0.1:38890/`，自动跳转 `/web/plugin-dashboard/`。输入私有目录的 `admin-token.txt` 内容登录，每三秒查看 `id / installed / enabled / running / error`。网页仅提供状态查看，启停和上传仍使用原 API。网页本身也显示为运行插件，停用后其入口返回 404；重新启用或重启恢复后重新可用。根入口不可用时仍可通过认证 API 恢复插件。
 
-页面没有内置令牌，不在 URL、浏览器存储或日志保存令牌；刷新页面后重新登录，断线时清空过期状态。公开页面只包含静态登录资源，插件状态必须认证才能读取。远程访问仍需已有的 HTTPS 配置。
+页面没有内置令牌，不在 URL、浏览器存储或日志保存令牌；刷新页面后重新登录，断线时清空过期状态。公开页面只包含静态登录资源，插件状态必须认证才能读取。可以显式启用局域网 HTTP，或使用 HTTPS。
 
 对已验收的 `plugin-host-v3` 安装，可在 Windows 子工程目录执行：
 
 ```powershell
 npm run install:dashboard:windows -- -ReportPath "D:\TEMP\dashboard-install.json" -OpenBrowser
+# 开放局域网 HTTP，Windows 防火墙允许本地子网所有设备访问：
+npm run install:dashboard:windows -- -ReportPath "D:\TEMP\dashboard-lan.json" -ListenerPrefix "http://192.168.1.101:38890/" -AllowLanHttp
 ```
 
-脚本仅接受已验收补丁 EXE 哈希，备份 Host/SDK、网页插件与配置，保留原 EXE，不覆盖其他插件。创建或复用本机私有令牌，启用回环管理和网页插件，重启验证页面及认证状态；失败恢复旧文件并重新打开程序。已有非默认监听配置或令牌不匹配时停止，不擅自替换。报告不包含令牌。
+脚本仅接受已验收补丁 EXE 哈希，备份 Host/SDK、网页插件与配置，保留原 EXE，不覆盖其他插件。创建或复用私有令牌，保留未显式指定的监听配置，重启验证页面及认证状态。局域网 HTTP 模式会检查网卡拥有目标 IP，并为目标 IP/端口建立 `LocalSubnet` 入站防火墙规则，覆盖所有网络配置文件；已有同名规则不匹配时停止。失败移除本次新建规则、恢复旧文件并重新打开程序。令牌不匹配时停止，报告不包含令牌。
+
+其他设备访问 `http://192.168.1.101:38890/` 后，使用 Windows 私有目录中的令牌登录。从另一台装有本工程及 Chromium 测试依赖的机器验证直连：
+
+```sh
+npm run test:lan -- http://192.168.1.101:38890/ /私有路径/admin-token.txt
+```
+
+测试读取指定私有令牌文件到内存，验证页面、认证边界、实际插件状态与浏览器自动刷新，不打印令牌。实际跨机验收时使用预先建立的 0600 临时文件，并在结束后删除。
 
 其他插件可额外实现 `IPluginWebProvider.GetPage(relativePath)`，返回可序列化的 `PluginWebPage` 或 null。路由固定在 `/web/{插件ID}/`，只接受公开静态 GET 资源，媒体类型限 HTML/CSS/JavaScript、UTF-8 最大 1 MiB。不得返回用户数据；敏感数据需认证 API。Host 统一设置安全响应头，域卸载后撤销路由。旧 `IStreamerPlugin` 生命周期接口保持不变。
 
