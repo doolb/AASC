@@ -2,6 +2,13 @@
 
 ### Streamer 扩展
 
+- ✅ [2026-11-26] 修复补丁导致的 Windows 初始化崩溃，并在 192.168.1.101 重新部署打开。
+  - 修改 `tools/StreamerPatch/PatchEngine.cs`、csproj，新增 `TokenPreservingWriter.cs`：dnlib 4.5.0 PreserveAll、末尾追加引导类型；旧补丁移动 142843 个原方法 token，新方案校验 441289 行原元数据、129702 个未改动方法体及嵌入资源。
+  - `tests/HostTests/Program.cs` 新增编号位移故障用例及真实 EXE 元数据检查，49 项通过，重复生成 EXE 哈希一致。新产物 `artifacts/plugin-host-v3/VirtualDesktop.Streamer.exe` SHA-256 `ac9ca19e31675cf60ada1bb9bc69692127ebc3f293e740e4b7d17393a2b2fda9`。
+  - Windows 实际 AppDomain 自测及新程序启动通过；新增 `scripts/test-streamer-windows.ps1` 和 npm 入口，在真实进程内验收认证上传、实际插件 Start/Stop、权威状态及日志。脚本兼容 Windows PowerShell 5.1，结束后关闭临时监听、禁用测试配置并正常打开程序。
+  - 部署目录 `C:\Program Files\Virtual Desktop Streamer`；原 EXE 保留在 `aasc-backup-20261126-101949-7ba35069`，哈希与输入一致。旧 `plugin-host-v2` 已确认不可运行，不再部署；未宣称旧客户端音视频和控制已回归。
+  - 官方来源 dnSpyEx 6.6.0 Framework ZIP 经 SHA-256 核验，安装到 `D:\AASC-Tools\dnSpyEx-6.6.0\dnSpy.exe` 并打开，通过 remote-gamepad 远程操作；下载包、截图、临时脚本、报告及调试数据不提交 Git。
+  - 同步 README/design/spec/task/todo，完成项从 todo 移除。
 - ✅ [2026-11-26] 完成基于现有 EXE 的可编译插件基础及受版本限制补丁工程。
   - 新增 `package.json`、`Directory.Build.props`、`src/Plugin.Sdk`、`src/Plugin.Host`、`tools/StreamerPatch`、`examples/DiagnosticPlugin`、配置初始化和自测脚本；生产 DLL 为 net471，工具与 Linux 测试为 net10。
   - 补丁只接受已检查 SHA-256/1.34.19.0，保留原件及文件名，在原启动入口初始化成功后注入一次异常保护反射引导，避免提前退出路径启动插件；重新检查原指令、分支、异常区域及输入哈希，输出哈希清单。重复构建 EXE 哈希一致。

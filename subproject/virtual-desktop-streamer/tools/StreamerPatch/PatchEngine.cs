@@ -30,7 +30,7 @@ public static class PatchEngine
             strongName = assembly.Name.HasPublicKey,
             startup = startup.FullName,
             originalInstructions = startup.Body.Instructions.Count,
-            patched = startup.DeclaringType.Methods.Any(method => method.Name == HookName)
+            patched = assembly.MainModule.GetTypes().Any(type => type.Methods.Any(method => method.Name == HookName))
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
 
@@ -65,9 +65,6 @@ public static class PatchEngine
         if (anchors.Length != 1) throw new InvalidDataException("正常启动初始化锚点不唯一");
         string[] before = Fingerprints(startup.Body.Instructions);
         string[] originalHandlers = HandlerFingerprints(startup);
-        MethodDefinition hook = CreateHook(assembly.MainModule);
-        startup.DeclaringType.Methods.Add(hook);
-        startup.Body.GetILProcessor().InsertAfter(anchors[0], Instruction.Create(OpCodes.Call, hook));
 
         // 先写到本工具独占创建的临时目录，全部验证后再改名为最终目录；不清理用户路径。
         string parent = Path.GetDirectoryName(output)!;
@@ -77,7 +74,9 @@ public static class PatchEngine
         try
         {
             string patched = Path.Combine(staging, "VirtualDesktop.Streamer.exe");
-            assembly.Write(patched);
+            TokenPreservingWriter.Write(input, patched, startup.MetadataToken.ToUInt32());
+            long preservedRows = TokenPreservingWriter.ValidateMetadata(input, patched);
+            int unchangedMethods;
             File.Copy(host, Path.Combine(staging, HostName));
             File.Copy(sdk, Path.Combine(staging, SdkName));
             using (AssemblyDefinition check = AssemblyDefinition.ReadAssembly(patched))
@@ -89,16 +88,18 @@ public static class PatchEngine
                     !Fingerprints(entry.Body.Instructions.Where(instruction => !IsHookCall(instruction))).SequenceEqual(before) ||
                     !HandlerFingerprints(entry).SequenceEqual(originalHandlers))
                     throw new InvalidDataException("补丁后的启动入口与预期不一致");
-                MethodDefinition injected = entry.DeclaringType.Methods.Single(method => method.Name == HookName);
+                MethodDefinition injected = check.MainModule.GetType(TokenPreservingWriter.BridgeType).Methods.Single(method => method.Name == HookName);
                 if (injected.Body.ExceptionHandlers.Count != 1 || injected.Body.ExceptionHandlers[0].CatchType.FullName != "System.Exception")
                     throw new InvalidDataException("引导方法缺少异常保护");
                 if (check.MainModule.AssemblyReferences.Any(reference => reference.Name == "System.Private.CoreLib"))
                     throw new InvalidDataException("补丁意外引用了 .NET Core 运行库");
+                unchangedMethods = ValidateOriginalContent(assembly.MainModule, check.MainModule, startup.MetadataToken);
             }
             if (Hash(input) != ExpectedHash) throw new IOException("输入原件在处理期间发生变化");
             File.WriteAllText(Path.Combine(staging, "patch-manifest.json"), JsonSerializer.Serialize(new
             {
-                patchVersion = 1, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
+                patchVersion = 2, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
+                preservedMetadataRows = preservedRows, unchangedMethodBodies = unchangedMethods,
                 hostSha256 = Hash(Path.Combine(staging, HostName)), sdkSha256 = Hash(Path.Combine(staging, SdkName)),
                 startup = startup.FullName, originalInstructions = before.Length, startupAnchorToken = "0x06000460",
                 createdUtc = DateTimeOffset.UtcNow,
@@ -140,6 +141,31 @@ public static class PatchEngine
                     method.Parameters.Count == 0 && method.ReturnType.FullName == "System.Void")) throw new InvalidDataException("宿主 Start 签名不匹配");
             }
         }
+    }
+
+    private static int ValidateOriginalContent(ModuleDefinition original, ModuleDefinition modified, MetadataToken startup)
+    {
+        int checkedMethods = 0;
+        foreach (TypeDefinition type in original.GetTypes())
+        foreach (MethodDefinition method in type.Methods)
+        {
+            if (!method.HasBody || method.MetadataToken == startup) continue;
+            MethodDefinition copy = modified.LookupToken(method.MetadataToken) as MethodDefinition ?? throw new InvalidDataException("原方法 token 丢失");
+            if (!copy.HasBody || !Fingerprints(method.Body.Instructions).SequenceEqual(Fingerprints(copy.Body.Instructions)) ||
+                !HandlerFingerprints(method).SequenceEqual(HandlerFingerprints(copy)))
+                throw new InvalidDataException("原方法体发生变化：" + method.MetadataToken);
+            checkedMethods++;
+        }
+        if (original.Resources.Count != modified.Resources.Count) throw new InvalidDataException("资源数量变化");
+        for (int index = 0; index < original.Resources.Count; index++)
+        {
+            Resource before = original.Resources[index];
+            Resource after = modified.Resources[index];
+            if (before.Name != after.Name || before.Attributes != after.Attributes || before.ResourceType != after.ResourceType ||
+                before is EmbeddedResource embedded && (after is not EmbeddedResource changed || !embedded.GetResourceData().SequenceEqual(changed.GetResourceData())))
+                throw new InvalidDataException("原资源发生变化：" + before.Name);
+        }
+        return checkedMethods;
     }
 
     private static MethodDefinition FindStartup(AssemblyDefinition assembly)
@@ -191,48 +217,4 @@ public static class PatchEngine
         }
     }
 
-    private static MethodDefinition CreateHook(ModuleDefinition module)
-    {
-        // 引用显式绑定原程序的 mscorlib，不能导入运行补丁器的 .NET 10 类型引用。
-        IMetadataScope core = module.TypeSystem.CoreLibrary;
-        TypeReference Core(string ns, string name) => new TypeReference(ns, name, module, core);
-        TypeReference assembly = Core("System.Reflection", "Assembly");
-        TypeReference type = Core("System", "Type");
-        TypeReference info = Core("System.Reflection", "MethodInfo");
-        TypeReference methodBase = Core("System.Reflection", "MethodBase");
-        TypeReference path = Core("System.IO", "Path");
-        MethodReference Method(TypeReference owner, string name, TypeReference returns, bool instance, params TypeReference[] parameters)
-        {
-            MethodReference method = new MethodReference(name, returns, owner) { HasThis = instance };
-            foreach (TypeReference parameter in parameters) method.Parameters.Add(new ParameterDefinition(parameter));
-            return method;
-        }
-        MethodDefinition hook = new MethodDefinition(HookName, MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, module.TypeSystem.Void);
-        ILProcessor il = hook.Body.GetILProcessor();
-        Instruction start = Instruction.Create(OpCodes.Nop);
-        Instruction handler = Instruction.Create(OpCodes.Pop);
-        Instruction end = Instruction.Create(OpCodes.Ret);
-        il.Append(start);
-        il.Emit(OpCodes.Call, Method(assembly, "GetExecutingAssembly", assembly, false));
-        il.Emit(OpCodes.Callvirt, Method(assembly, "get_Location", module.TypeSystem.String, true));
-        il.Emit(OpCodes.Call, Method(path, "GetDirectoryName", module.TypeSystem.String, false, module.TypeSystem.String));
-        il.Emit(OpCodes.Ldstr, HostName);
-        il.Emit(OpCodes.Call, Method(path, "Combine", module.TypeSystem.String, false, module.TypeSystem.String, module.TypeSystem.String));
-        il.Emit(OpCodes.Call, Method(assembly, "LoadFrom", assembly, false, module.TypeSystem.String));
-        il.Emit(OpCodes.Ldstr, "Aasc.Streamer.Plugin.Host.PluginBootstrap");
-        il.Emit(OpCodes.Callvirt, Method(assembly, "GetType", type, true, module.TypeSystem.String));
-        il.Emit(OpCodes.Ldstr, "Start");
-        il.Emit(OpCodes.Callvirt, Method(type, "GetMethod", info, true, module.TypeSystem.String));
-        il.Emit(OpCodes.Ldnull);
-        il.Emit(OpCodes.Ldnull);
-        il.Emit(OpCodes.Callvirt, Method(methodBase, "Invoke", module.TypeSystem.Object, true, module.TypeSystem.Object, new ArrayType(module.TypeSystem.Object)));
-        il.Emit(OpCodes.Pop);
-        il.Emit(OpCodes.Leave, end);
-        il.Append(handler);
-        il.Emit(OpCodes.Leave, end);
-        il.Append(end);
-        hook.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
-        { TryStart = start, TryEnd = handler, HandlerStart = handler, HandlerEnd = end, CatchType = Core("System", "Exception") });
-        return hook;
-    }
 }

@@ -4,6 +4,10 @@
 
 厂商完整反编译工程仍无法普通编译；本工程直接补丁原始 IL。厂商二进制、反编译文件和产物只保存在被 Git 忽略的 `artifacts/`。
 
+旧 `artifacts/plugin-host-v2` 产物在 Windows 初始化时崩溃，不能部署。当前补丁器已增加原元数据表、方法体及嵌入资源保护，使用新的输出目录重新生成。
+
+2026-11-26 已在 `192.168.1.101` 部署并验证本机 `artifacts/plugin-host-v3`：窗口持续运行，实际进程的认证上传、插件真实域启停和生命周期记录通过。旧客户端音视频与输入仍需单独回归。
+
 ## 构建与修改副本
 
 需要 Node.js/npm 和 .NET SDK 10。宿主、SDK、示例使用 .NET Framework 4.7.1；引用程序集通过 NuGet 还原，补丁工具及 Linux 自测使用 .NET 10。在本子工程目录执行：
@@ -15,7 +19,11 @@ npm run inspect -- '/你的/原始/VirtualDesktop.Streamer.exe'
 npm run patch -- '/你的/原始/VirtualDesktop.Streamer.exe' src/Plugin.Host/bin/Release/net471 artifacts/my-plugin-build
 ```
 
-只接受 SHA-256 `8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51`，同时核对程序集名称、版本和启动入口。拒绝已有输出目录、重复修改副本、符号链接及不兼容的宿主。生成：
+只接受 SHA-256 `8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51`，同时核对程序集名称、版本和启动入口。拒绝已有输出目录、重复修改副本、符号链接及不兼容的宿主。
+
+写出使用 dnlib 4.5.0 的元数据保留模式，引导类型追加至末尾；逐列检查原元数据的 RID、身份字段和堆偏移（方法 RVA 可变），并检查原方法体和嵌入资源。保护检查失败时拒绝生成最终目录。
+
+生成：
 
 - `VirtualDesktop.Streamer.exe`：保持原程序要求的文件名。
 - `Aasc.Streamer.Plugin.Host.dll`、`Aasc.Streamer.Plugin.Sdk.dll`。
@@ -63,9 +71,13 @@ npm test -- '/你的/原始/VirtualDesktop.Streamer.exe'
 npm run research:protocol -- '/你的/原始/VirtualDesktop.Streamer.exe'
 # 只在 Windows 上运行真实 Framework AppDomain 和示例插件：
 npm run test:windows
+# Windows 上验证已经部署的 Streamer 实际进程：
+npm run test:streamer:windows -- -StreamerPath "C:\Program Files\Virtual Desktop Streamer\VirtualDesktop.Streamer.exe" -PluginPath "examples\DiagnosticPlugin\bin\Release\net471\Aasc.Streamer.Example.Diagnostics.dll" -ReportPath "artifacts\streamer-windows-test.json"
 ```
 
-Linux 自测使用真实 HTTP 接口覆盖认证、上传和持久化，生命周期使用替身。真实 EXE 自测验证输入保护和入口补丁。Windows 自测验证实际域加载、Start/Stop、重启恢复和停用后替换 DLL；仍需人工验证修改 Streamer 的启动、旧客户端连接、视频、音频和控制。
+Linux 自测使用真实 HTTP 接口覆盖认证、上传和持久化，生命周期使用替身；真实 EXE 自测校验元数据、方法体、资源、输入保护及重复构建。Windows `test:windows` 验证独立实际域；`test:streamer:windows` 临时关闭指定实例，以随机令牌和随机回环端口启动测试实例，实际上传/启用/停用示例，finally 关闭监听、禁用测试配置、恢复原进程环境并正常打开程序。报告不保存令牌。脚本以 UTF-8 BOM 保存以兼容 Windows PowerShell 5.1。
+
+本次已通过 Windows 启动及管理进程内测试；尚未验证旧客户端连接、视频、音频和控制。调试机已部署 [dnSpyEx 6.6.0 Framework 便携版](https://github.com/dnSpyEx/dnSpy/releases/tag/v6.6.0) 到 `D:\AASC-Tools\dnSpyEx-6.6.0\dnSpy.exe`，通过已有 remote-gamepad 操作。
 
 见 [协议研究](docs/design/no-video-protocol.md)、[伪代码](docs/spec/plugin-host.md)、[待办](docs/todo.md)。SDK 当前只提供生命周期和数据目录，没有主域采集器桥接 API。
 

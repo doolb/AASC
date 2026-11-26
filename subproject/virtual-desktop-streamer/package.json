@@ -8,6 +8,7 @@
     "inspect": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- inspect",
     "research:protocol": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- protocol",
     "test:windows": "node scripts/test-framework.cjs",
+    "test:streamer:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-streamer-windows.ps1",
     "init": "node scripts/init-config.cjs",
     "export": "sh scripts/export.sh",
     "build:export": "sh scripts/build-export.sh"

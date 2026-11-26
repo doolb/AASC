@@ -142,17 +142,26 @@ try
     string hostDirectory = Path.GetFullPath("src/Plugin.Host/bin/Release/net471");
     Reject(() => PatchEngine.Patch(wrong, hostDirectory, Path.Combine(root, "bad-patch")), "补丁拒绝未知输入哈希");
     Check(!Directory.Exists(Path.Combine(root, "bad-patch")), "拒绝后不产生输出");
-    using (AssemblyDefinition probe = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition("HookProbe", new Version(1, 0)), "HookProbe", ModuleKind.Dll))
+    using (dnlib.DotNet.ModuleDefUser probe = new dnlib.DotNet.ModuleDefUser("HookProbe") { Kind = dnlib.DotNet.ModuleKind.Dll })
     {
-        TypeDefinition probeType = new TypeDefinition("Test", "Probe", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, probe.MainModule.TypeSystem.Object);
-        probe.MainModule.Types.Add(probeType);
-        Mono.Cecil.MethodDefinition hook = (Mono.Cecil.MethodDefinition)typeof(PatchEngine).GetMethod("CreateHook", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { probe.MainModule })!;
-        hook.Attributes = Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static;
-        probeType.Methods.Add(hook);
+        dnlib.DotNet.AssemblyDefUser assembly = new dnlib.DotNet.AssemblyDefUser("HookProbe", new Version(1, 0));
+        assembly.Modules.Add(probe);
+        dnlib.DotNet.TypeDefUser probeType = new dnlib.DotNet.TypeDefUser("Test", "Probe", probe.CorLibTypes.Object.TypeDefOrRef)
+            { Attributes = dnlib.DotNet.TypeAttributes.Public | dnlib.DotNet.TypeAttributes.Class };
+        probe.Types.Add(probeType);
+        probeType.Methods.Add(TokenPreservingWriter.CreateHook(probe));
         string probeFile = Path.Combine(root, "probe.dll");
         probe.Write(probeFile);
         Assembly.LoadFile(probeFile).GetType("Test.Probe")!.GetMethod(PatchEngine.HookName)!.Invoke(null, null);
         Check(true, "实际执行引导 IL：宿主缺失时捕获异常并返回");
+        dnlib.DotNet.MethodDefUser shifted = new dnlib.DotNet.MethodDefUser("RenumberProbe", dnlib.DotNet.MethodSig.CreateStatic(probe.CorLibTypes.Void),
+            dnlib.DotNet.MethodImplAttributes.IL, dnlib.DotNet.MethodAttributes.Public | dnlib.DotNet.MethodAttributes.Static)
+            { Body = new dnlib.DotNet.Emit.CilBody() };
+        shifted.Body.Instructions.Add(dnlib.DotNet.Emit.Instruction.Create(dnlib.DotNet.Emit.OpCodes.Ret));
+        probeType.Methods.Insert(0, shifted);
+        string shiftedFile = Path.Combine(root, "shifted-probe.dll");
+        probe.Write(shiftedFile);
+        Reject(() => TokenPreservingWriter.ValidateMetadata(probeFile, shiftedFile), "元数据审计拒绝原方法编号位移");
     }
     if (args.Length == 1)
     {
@@ -161,6 +170,7 @@ try
         string patched = Path.Combine(root, "patched");
         PatchEngine.Patch(source, hostDirectory, patched);
         Check(PatchEngine.Hash(source) == before, "真实 EXE 输入原件哈希不变");
+        Check(TokenPreservingWriter.ValidateMetadata(source, Path.Combine(patched, "VirtualDesktop.Streamer.exe")) > 144197, "全量原元数据身份字段及堆偏移保持不变");
         string repeated = Path.Combine(root, "repeated");
         PatchEngine.Patch(source, hostDirectory, repeated);
         Check(PatchEngine.Hash(Path.Combine(patched, "VirtualDesktop.Streamer.exe")) == PatchEngine.Hash(Path.Combine(repeated, "VirtualDesktop.Streamer.exe")), "相同输入重复生成的 EXE 哈希一致");
