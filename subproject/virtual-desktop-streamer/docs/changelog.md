@@ -2,6 +2,10 @@
 
 ### Streamer 扩展
 
+- ✅ [2026-11-26] 完成音频控制连接现状与 remote-gamepad 插件化可行性核查。
+  - 原生 Streamer 无视频模式仍未实现；四通道及媒体启动依赖见既有 IL 研究。当前 SDK 只提供生命周期、数据目录和静态网页，尚无原生媒体桥接。
+  - 检查 remote-gamepad 音频/控制/键鼠及 net6.0 目标、本地 NAudio/ViGEm 的 netstandard2.0 资产；提出首版音频/键鼠/手柄插件与独立端口、依赖隔离、旧协议兼容和认证边界。
+  - 新增待确认 design/spec/task、更新索引和 todo；本轮只写方案文档，没有实现或部署音频控制插件，也未覆盖 remote-gamepad 工作区用户改动。
 - ✅ [2026-11-26] 按用户确认开放局域网 HTTP 管理，允许局域网所有设备访问。
   - `HostConfig.cs` 新增默认关闭的 `allowLanHttp`，显式私有 IPv4 HTTP 开放后保留同端口回环入口；`ManagementServer.cs` 注册两条前缀，原认证和 HTTPS 行为保留。
   - 更新 `init-config.cjs`、`install-dashboard-windows.ps1`、npm 入口及 `test-lan.cjs`；部署保留配置/令牌、共用 HostConfig 校验、兼容共享目录 DLL 字节加载、创建目标 IP/端口的 LocalSubnet 防火墙规则并支持失败回滚。
