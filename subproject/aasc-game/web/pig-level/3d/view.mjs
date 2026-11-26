@@ -1,15 +1,15 @@
 // 主控 3D 视图：渲染调度、左键/单指平移、右键/双指旋转与捏合缩放、手绘场景、草地交互、丰富角色动画、卡通全息 UI 与音效。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261125n';
-import { createTextureLibrary } from './textures.mjs?v=20261125n';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261125n';
-import { createScenery } from './scenery.mjs?v=20261125n';
-import { createGrass } from './grass.mjs?v=20261125n';
-import { createParticles } from './particles.mjs?v=20261125n';
-import { createEnvironment } from './environment.mjs?v=20261125n';
-import { createHoloUI } from './holo-ui.mjs?v=20261125n';
-import { createAudioSystem } from './audio.mjs?v=20261125n';
-import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261125n';
+import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126a';
+import { createTextureLibrary } from './textures.mjs?v=20261126a';
+import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261126a';
+import { createScenery } from './scenery.mjs?v=20261126a';
+import { createGrass } from './grass.mjs?v=20261126a';
+import { createParticles } from './particles.mjs?v=20261126a';
+import { createEnvironment } from './environment.mjs?v=20261126a';
+import { createHoloUI } from './holo-ui.mjs?v=20261126a';
+import { createAudioSystem } from './audio.mjs?v=20261126a';
+import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126a';
 
 const SEASON_STORE_KEY = 'pig3d.manualEnv';
 
@@ -296,6 +296,11 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             resetCamera();
         }
     });
+
+    // 启动封面等待皮肤资源和一次完整绘制；暂停状态也允许完成这一帧。
+    let assetsReady = false, resolveReady;
+    const firstFrame = new Promise(resolve => { resolveReady = resolve; });
+    const ready = (async () => { await holoUI.ready; assetsReady = true; await firstFrame; })();
 
     function resetVisualPose(actor) {
         actor.visual.position.set(0, 0, 0);
@@ -1186,7 +1191,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
 
         post.renderScene(scene, camera);
         holoUI.render(renderer);
-        window.__pig3d.ready = true;
+        if (assetsReady && !window.__pig3d.ready) { window.__pig3d.ready = true; resolveReady(); }
     }
 
     rafId = requestAnimationFrame(frame);
@@ -1285,6 +1290,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     };
 
     return {
+        ready,
         getSurface: () => ({ renderer, setBorrowed(value) { surfaceBorrowed = value; if (!value) fitCamera(); lastClock = performance.now(); } }),
         sync,
         animateExit,

@@ -1,0 +1,66 @@
+# 迷途猪启动与继续存档伪代码
+
+用户已确认方案与菜单名称，已先维护本节再完成实施，并通过配套自测。加载期间不写关号或覆盖继续记录，真正进入游戏后才保存。
+
+## 已有声明
+
+- app：createState、cloneState、render、apply、undo、seek、goLevel、setBusy、activeOverlays。
+- 主视图：createView3D、ready、共享 canvas；创作：createWorkshop、openEditor、草稿、本地恢复与模式退出。
+- 偏好：pig3d.campaign、pig3d.level.套名；关卡 JSON、版本 1 分享链接与 intro 已读记录。
+
+## 新增定义
+
+```text
+GameName = 迷途猪
+MenuLabels = { newGame: 开启旅途, resume: 继续旅途, editor: 迷途工坊 }
+Startup = { phase: loading/ready/entering/game/editor/error, target, milestones, error }
+LaunchTarget = { source: explicitLink/checkpoint/newGame/editor, campaign, levelId, customMap }
+Checkpoint = { version, levelIdentity, campaign, levelId, customMap, committedState, cursor, savedAt }
+CommittedState = { pigs: [编号, x, y, 已离场, 炸弹计数, 倒计时], ducks, failed }
+LaunchIntent = { targetUrl, action, expiresAt, consumed }
+LoadingArtwork = { sourceAsset, optimizedAsset, desktopPosition, portraitPosition, decoded }
+EditorEntry = { origin: menu/game, preferDraft, emptyIfMissing, returnTarget }
+```
+
+## 操作流程
+
+```text
+初始 HTML → 关键隐藏规则屏蔽游戏与 2D 控件 → 立即显示迷途猪加载封面 → Startup.phase = loading
+启动 → setBusy(startup, true) → 解析指定链接、继续存档和旧关号偏好 → 读取目标关卡并校验
+背景图解码、数据读取、模块/皮肤准备、实际首帧完成 → 更新对应里程碑
+需要的资源均已就绪 → Startup.phase = ready → 显示新建游戏/继续/编辑三个按钮
+按钮可用性 → 无存档且无明确链接目标时禁用继续；加载中禁用全部入口
+
+点击新建游戏 → 选择当前关卡套的第 1 关 → 创建初始状态 → 显示主游戏 → 解除 startup 暂停 → 按 JSON 显示开场介绍
+点击继续 → 明确链接目标优先 → 否则选择已校验继续存档 → 旧版仅关号记录回退该关起点
+    地图布局与存档兼容 → 恢复已提交棋盘与参考游标 → 显示游戏 → 解除暂停 → 按 JSON 判断介绍
+    存档损坏或布局不兼容 → 不向引擎注入坏状态 → 页面内提示并允许重新开始
+点击编辑 → 仍禁止游戏规则与介绍 → 优先恢复草稿，否则新建空地图 → 隐藏封面 → 进入主 canvas 编辑
+    从菜单进入编辑再退出 → 恢复菜单及 startup 暂停；从游戏进入编辑再退出 → 恢复游戏
+
+成功提交移动/撤回/重开/关卡切换/计时变化 → 保存版本化已提交状态 → 不记录过渡动画
+    布局身份由规范化初始地图生成；恢复只接受原动物编号与允许的可变字段，检查整数/占格/鸭子子集/机关范围，离场数与剩余剪刀由状态重新推导
+    恢复棋盘与步骤游标，不持久化关闭前的撤回栈；当前会话的撤回功能保持不变
+    记录有长度上限，存储异常不阻断游玩；相同状态不重复写入
+指定分享地图 → 优先显示该地图目标 → 不覆盖普通关卡的套/关号记录
+内部跳关或点击试玩 → 写入绑定目标 URL、短时有效的一次性 LaunchIntent → 页面跳转
+    试玩地址与当前分享地址完全一致 → 显式重载，确保不变地图也重新开始，并消费进入意图
+新页面匹配且消费 Intent → 完成加载后执行已选动作，不重复等待菜单
+    内部进入意图使用新布局起点；普通刷新或继续入口才尝试恢复匹配的棋盘记录
+普通首次访问或手动刷新 → 无可消费 Intent → 仍停在开始菜单
+
+加载失败 → Startup.phase = error → 在加载封面显示错误和重试 → 保持游戏隐藏与暂停
+WebGL 不可用或显式 2D 模式 → 使用既有降级能力 → 仍先显示同一开始菜单
+存储不可用 → 不阻断新建/编辑/链接游玩 → 继续按实际可用记录确定状态
+```
+
+## 验证边界
+
+- 延迟 CSS、模块、关卡与图片响应，验证第一帧不出现 2D 棋盘或操作栏，未就绪按钮不可点击。
+- 新建/继续/编辑分别进入正确目标；存档往返恢复动物、鸭子、锁、笼、炸弹和步骤游标，菜单期间计时不推进；损坏/旧版/不兼容存档安全回退。
+- 指定关号与分享链接优先于旧存档；内部切关/试玩不重复菜单，手动刷新仍先菜单。
+- 编辑草稿恢复、空地图、退出回菜单，与原有游戏内编辑退出回游戏的路径均验证。
+- 320/390 竖屏、568 矮横屏、桌面无超框；图像主体和标题/按钮可读，原有 3D 风格与共享 canvas 行为保持。
+- 无 WebGL、无存储、加载失败与重试覆盖；完整关卡/创作/3D 回归配套调整初始菜单交互，不跳过关键断言。
+
+实现映射：入口与暂停在 `app.mjs`，阶段/菜单/进入意图在 `startup.mjs`，记录校验在 `progress.mjs`，草稿/返回目标在 `workshop.mjs`，皮肤后首帧就绪在 `3d/view.mjs`。自测入口为 `npm run test:pig-startup`，并配合原有五组猪关卡回归，共 136 项通过。

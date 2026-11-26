@@ -471,6 +471,10 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
             await mobPage.bringToFront();
             await mobPage.goto(`http://127.0.0.1:${port}/?level=48`, { waitUntil: 'domcontentloaded' });
             await mobPage.waitForFunction(() => Boolean(window.__pig3d && window.__pig3d.ready), { timeout: 45000 });
+            // 新页面会继续桌面页刚保存的棋盘；手势场景明确重开本关，随后仍验证第一步真实点击。
+            await mobPage.evaluate(() => document.activeElement?.blur());
+            await mobPage.keyboard.press('r');
+            await mobPage.waitForFunction(() => window.__pigGame.getState().cursor === 0);
             const mobMetrics = await mobPage.evaluate(() => {
                 const cv = document.querySelector('#scene3d canvas');
                 return {

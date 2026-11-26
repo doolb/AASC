@@ -1,10 +1,10 @@
-import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261125n';
-import { mapUrl } from './share-codec.mjs?v=20261125n';
+import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126a';
+import { mapUrl } from './share-codec.mjs?v=20261126a';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
 
-export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBusy, sceneHost, getGameSurface }) {
+export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBusy, sceneHost, getGameSurface, onExit, getReturnLabel = () => '返回游戏' }) {
     // 场景仍在主 canvas，section 仅承载可折叠的浮动工具，不进入浏览器模态顶层。
     const dialog = document.createElement('section');
     dialog.id = 'mapEditor'; dialog.className = 'workshop-layer editor-layer'; dialog.hidden = true;
@@ -43,7 +43,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(modeGeneration);
             if (!currentSurface) return;
-            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261125n');
+            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261126a');
             if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') return;
             const instance = createEditorView({ host: $('editorScene'), surface: currentSurface, level: draft, onActivate: editCell, getPreview: previewCell,
                 getTool: () => $('mapTool').value, getCameraMode: () => cameraMode });
@@ -244,24 +244,28 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         modeGeneration++; releaseView(); debugWindow?.dispose(); debugWindow = null;
         dialog.hidden = true; surface?.release(); surface = null;
     }
-    function closeMode() {
+    function closeMode({ silent = false } = {}) {
+        const hadMode = Boolean(activeMode);
         clearMode(); activeMode = null; modeBar.hidden = true;
         document.body.classList.remove('workshop-active', 'workshop-tools-collapsed');
         const tools = modeBar.querySelector('[data-mode="tools"]');
         tools.textContent = '收起工具'; tools.setAttribute('aria-expanded', 'true');
         delete document.body.dataset.workshopMode; onBusy('workshop', false);
+        if (hadMode && !silent) onExit?.();
     }
     function beginMode(next) {
         clearMode(); activeMode = next;
         document.body.classList.add('workshop-active'); document.body.dataset.workshopMode = next;
         modeBar.hidden = false; onBusy('workshop', true);
+        modeBar.querySelector('[data-mode="exit"]').textContent = getReturnLabel();
+        dialog.querySelector('[data-action="close"]').setAttribute('aria-label', getReturnLabel());
         modeBar.querySelector('#workshopModeName').textContent = next === 'editor' ? '地图编辑' : '四格环境';
         modeBar.querySelector('#workshopModeStatus').textContent = '正在载入…';
         for (const button of modeBar.querySelectorAll('[data-mode="editor"],[data-mode="debug"]')) button.setAttribute('aria-pressed', String(button.dataset.mode === next));
         return modeGeneration;
     }
     async function ensureSurface(generation) {
-        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261125n');
+        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261126a');
         if (disposed || generation !== modeGeneration || !activeMode) return null;
         canvasSession ??= createCanvasSession({ host: sceneHost, getGameSurface });
         surface ??= canvasSession.acquire(activeMode);
@@ -273,7 +277,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(generation);
             if (!currentSurface) return;
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261125n');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126a');
             if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
             debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
             modeBar.querySelector('#workshopModeStatus').textContent = '';
@@ -283,12 +287,18 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
             modeBar.querySelector('#workshopModeStatus').textContent = `四格环境暂不可用：${error.message}`;
         }
     }
-    async function openEditor() {
+    async function openEditor({ preferDraft = false, emptyIfMissing = false } = {}) {
         if (disposed || activeMode === 'editor') return;
         try {
+            let draftProblem = '';
+            if (!draft && preferDraft) {
+                try { const saved = localStorage.getItem(DRAFT_KEY); if (saved) draft = normalizeLevel(JSON.parse(saved), { allowEmpty: true }); }
+                catch (_) { draftProblem = '草稿暂时无法恢复，已打开空地图。'; }
+            }
+            if (!draft && emptyIfMissing) draft = normalizeLevel({ columns: 8, rows: 8, title: '我的迷途地图', pigs: [], ducks: [], cages: [] }, { allowEmpty: true });
             draft ??= normalizeLevel({ ...getLevel(), title: getLevel().title || `第 ${getLevel().id} 关改编` }, { allowEmpty: true });
             beginMode('editor'); dialog.hidden = false; render();
-            message('选择工具后点击场景开始创作。可收起工具查看完整地图。');
+            message(draftProblem || '选择工具后点击场景开始创作。可收起工具查看完整地图。');
             await setView(viewMode);
             if (activeMode === 'editor') modeBar.querySelector('#workshopModeStatus').textContent = '';
         } catch (error) { closeMode(); openMenu(); menu.querySelector('#menuMessage').textContent = error.message; }
@@ -321,5 +331,5 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         const handlers = { campaign: onCampaign, editor: openEditor, debug, close() {} };
         handlers[action]?.();
     });
-    return { openEditor, openMenu, openDebug: debug, getDraft: () => structuredClone(draft), dispose: () => { if (disposed) return; closeMode(); disposed = true; canvasSession?.dispose(); document.removeEventListener('keydown', onEscape); dialog.remove(); modeBar.remove(); menu.remove(); delete window.__pigWorkshop; } };
+    return { openEditor, openMenu, openDebug: debug, getDraft: () => structuredClone(draft), dispose: () => { if (disposed) return; closeMode({ silent: true }); disposed = true; canvasSession?.dispose(); document.removeEventListener('keydown', onEscape); dialog.remove(); modeBar.remove(); menu.remove(); delete window.__pigWorkshop; } };
 }

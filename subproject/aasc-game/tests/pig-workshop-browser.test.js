@@ -15,6 +15,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await new Promise((resolve, reject) => { server.stdout.once('data', resolve); server.once('error', reject); server.once('exit', code => reject(new Error(`服务退出 ${code}`))); });
         browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
         const page = await browser.newPage();
+        require('./pig-startup-fixture.cjs')(page);
         await page.setViewport({ width: 1100, height: 850 });
         const errors = [];
         const graphicsErrors = [];
@@ -148,7 +149,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         // 对实际 GPU 帧做像素比较：在两个尺寸间往返后，固定时刻的 UI 应与首次绘制完全相同。
         const textureRegression = await page.evaluate(async () => {
             const THREE = await import('./vendor/three.module.min.js');
-            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261125n');
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261126a');
             const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
             const ui = createHoloUI({ levels: ['1', '2'], levelId: '1' });
             try {

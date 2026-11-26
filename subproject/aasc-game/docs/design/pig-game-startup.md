@@ -1,0 +1,52 @@
+# 迷途猪命名、加载画面与开始菜单
+
+## 需求与边界
+
+- 用户要求将网页游戏名改为“迷途猪”，绘制 loading 图；打开先显示加载画面，资源就绪后显示“新建游戏”“继续”“编辑”三个按钮，点击后进入游戏或编辑，不在启动期间露出旧 2D 棋盘和操作栏。
+- 保留当前牧场画风、卡通按钮、主 canvas、原版/新版关卡、四格模式、编辑草稿和版本 1 压缩地图链接；原有 URL 路径与存储键保持兼容。历史原游戏取证文档不作为网页品牌改名的对象。
+- 状态：用户已确认完整方案和三个名称，启动逻辑已完成，136 项自测及桌面/手机视口画面检查通过；尚未对外部署。
+
+## 交互方案（已确认）
+
+- 菜单名称（2026-11-26，用户已确认）：新建游戏 → “开启旅途”，继续 → “继续旅途”，编辑 → “迷途工坊”。三个标签均为四字，前两项直接表达开始/继续，编辑入口呼应游戏品牌与创作工坊；功能语义与下方流程不变。
+
+- 首帧即显示加载图与“迷途猪”，以 HTML/CSS 保证主游戏与 2D 控件在加载 CSS/脚本前不会闪出；资源加载阶段禁用菜单按钮。加载状态按实际阶段更新，不使用假进度。
+- 游戏资源与首帧准备完成后，在同一张背景上显示三个按钮，保持既有奶油色、木色和绿色按钮风格。名称、进度和按钮为可访问的 HTML，不烘焙进位图；桌面与手机采用适配布局。
+- “新建游戏”：从当前所选原版/新版的第 1 关开始；不删除另一套关卡记录或编辑草稿。
+- “继续”：恢复上次关卡和已提交的棋盘状态；已有旧版记录仅含关号时兼容恢复该关起点。既无存档也无指定目标时按钮禁用。URL 明确指定关卡或分享地图时，继续优先进入该链接目标，不以个人存档替换目标。
+- “编辑”：优先恢复已有草稿，无草稿则新建空地图，进入现有主 canvas 编辑模式；从开始菜单进入编辑后退出返回菜单。正常游戏内打开编辑仍退出回到游戏。
+- 选择前暂停游戏输入、计时炸弹及音频，开场介绍延迟到真正开始游玩后显示；编辑入口不触发关卡介绍。分享地图、关卡内切换与试玩使用明确的进入意图，避免每次跳关都重新停在开始菜单；首次访问和手动刷新仍先经过加载与菜单。同一分享地图不作修改而再次试玩，也必须重新初始化，不能停留在编辑模式。
+- 继续存档按版本和地图布局校验，拒绝损坏或不兼容的棋盘数据并提供可恢复路径；加载失败在启动画面显示错误和重试，不露出未准备好的棋盘。禁用 WebGL 或显式 2D 入口也先经过同一菜单。
+
+## 需求评审
+
+- 主等级 L6（游戏品牌、启动显示、菜单入口与存档契约），次等级 L5（加载→就绪→选择→进入的状态流转），建议下放至 L4。
+- 强证据：改名为迷途猪、绘制 loading 图、提供新建/继续/编辑按钮；中证据：加载完成后显示按钮、点击才进入。主等级权重 9、流程权重 4，邻层一致系数 0.9，置信度 9/13×0.9=0.62。
+- 清晰度 24/25、证据 20/20、完备度 18/20、风险 18/20、L4 可落地 15/15，共 95 分；方案可开发，已按 AGENTS.md 告知方案并获得用户确认。
+- 下放动作：声明启动状态、资源里程碑、一次性进入意图和继续存档，再串联启动隐藏、加载、按钮选择、状态恢复及失败回退。
+- 风险：首帧闪出旧 UI、菜单期间计时、旧存档损坏、链接目标被存档覆盖、内部跳关重复弹菜单、图片拖慢首屏。分别以关键隐藏样式、统一 busy 状态、版本/布局校验、链接优先级、消费一次的进入意图和资产压缩/预加载验证控制。
+
+## Loading 图片资产
+
+- 工具：内置 `image_gen.imagegen`，单张新生成，非 CLI；未使用 API key。
+- 已保存：`web/pig-level/assets/startup/mitu-pig-loading-v1.png`；保留生成原件；网页使用同尺寸 WebP（150508 字节，约 147 KiB），由 ffmpeg 仅做格式编码，已更新白名单与预加载。此处只保存插画，游戏名与按钮由代码绘制。
+- 已检查：主体为牧场中的粉色小猪与曲折小路，木栅栏、花草、远处农舍与暖色天空延续既有画风；无文字、水印或烘焙 UI；中央主体适合手机裁切，上下留出标题与按钮区域。
+
+编码命令（在子工程根目录执行）：
+
+```sh
+ffmpeg -i web/pig-level/assets/startup/mitu-pig-loading-v1.png -c:v libwebp -quality 85 -compression_level 6 web/pig-level/assets/startup/mitu-pig-loading-v1.webp
+```
+
+### 最终生成提示词
+
+```text
+Use case: stylized-concept. Asset type: loading-screen and main-menu background illustration for the cozy browser puzzle game 迷途猪. Primary request: draw polished original key art matching an existing hand-painted low-poly 3D pasture puzzle game: a charming plump pale-pink pig with short legs, rounded snout, floppy triangular ears and a small curly tail, pausing at a gently winding path among rustic wooden pasture fences, suggesting it is finding its way home. Scene/backdrop: lush soft green meadow, rounded leafy trees, small white daisies, weathered brown timber fences and warm distant rolling hills. Style/medium: storybook gouache colors translated into soft rounded low-poly 3D forms, subtle painted textures, warm golden daylight, gentle ambient shadows, inviting playful mood, consistent with a handmade farm puzzle game. Composition/framing: wide landscape 16:9 artwork, hero pig near the central 45 percent horizontally and middle 48 percent vertically, keep the pig and key path readable within a central portrait crop for phones. Upper quarter is calm airy light sky and soft distant foliage with generous uncluttered space for an HTML game title; bottom quarter is visually quiet meadow for loading progress and three HTML menu buttons. Let the winding path and fence guide the eye toward the pig. Preserve clear silhouettes and depth, restrained detail, professional game splash art. Constraints: illustration only, no lettering, no logo, no watermark, no baked-in UI, no buttons or loading bar, no humans, no photorealism. Opaque background.
+```
+
+## 完成状态
+
+- 已实现加载封面、三个入口、已提交棋盘恢复、旧关号兼容、链接优先、内部一次性进入、菜单暂停、编辑草稿/空图与返回目标、加载错误重试及 WebGL/存储降级。
+- 六组脚本共 136 项通过：启动 4、规则 119、工坊 6、三维编辑 1、三维场景 5、动画 1。两套共 216 关的每个参考步骤均执行存档恢复校验。
+- 页面在外部 CSS/模块延迟期间不显示旧 2D 界面；320/390 竖屏、568×320 横屏和桌面入口控件不超框，实际截图已检查。
+- 恢复棋盘与参考游标，关闭前的撤回栈不跨刷新持久化；手机为 Chromium 设备/视口模拟，真实 Android/iOS 验收不在本次结果内。未部署公网。

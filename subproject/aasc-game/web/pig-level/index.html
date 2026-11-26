@@ -4,17 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5efe3">
-<title>猪了个猪 · 第 1 关</title>
+<title>迷途猪 · 第 1 关</title>
+<style>
+/* 首个 HTML 响应即遮住游戏，外部样式或模块迟到时也不闪出二维界面。 */
+body.startup-active > .app,body.startup-active > #scene3d{visibility:hidden!important}
+.startup-screen{position:fixed;inset:0;z-index:100;background:#d8e3ad}
+.startup-screen[hidden],[hidden]{display:none}
+.startup-art{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;object-position:45% 50%}
+</style>
+<link rel="preload" as="image" href="./assets/startup/mitu-pig-loading-v1.webp">
+<link rel="stylesheet" href="./startup.css?v=20261126a">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="./style.css?v=20261125n">
-<link rel="stylesheet" href="./workshop.css?v=20261125n">
+<link rel="stylesheet" href="./style.css?v=20261126a">
+<link rel="stylesheet" href="./workshop.css?v=20261126a">
 </head>
-<body>
+<body class="startup-active">
+<section id="startupScreen" class="startup-screen" data-phase="loading" aria-label="迷途猪开始菜单">
+    <img class="startup-art" src="./assets/startup/mitu-pig-loading-v1.webp" alt="" fetchpriority="high">
+    <h1 class="startup-brand">迷途猪</h1>
+    <div class="startup-bottom">
+        <p id="startupMessage" class="startup-message" role="status">正在准备牧场…</p>
+        <progress id="startupProgress" max="4" value="0" aria-label="加载进度"></progress>
+        <nav id="startupMenu" class="startup-menu" aria-label="选择旅途" hidden>
+            <button id="startupNew" type="button" data-start="new" disabled>开启旅途</button>
+            <button id="startupContinue" type="button" data-start="resume" disabled>继续旅途</button>
+            <button id="startupEditor" type="button" data-start="editor" disabled>迷途工坊</button>
+        </nav>
+        <button id="startupRetry" type="button" hidden onclick="location.reload()">重新加载</button>
+    </div>
+</section>
 <div id="scene3d" class="scene-3d" aria-hidden="true"></div>
 <main class="app">
     <header class="topbar">
         <div>
-            <span class="eyebrow">猪了个猪 · <span id="campaignName">新版关卡</span></span>
+            <span class="eyebrow">迷途猪 · <span id="campaignName">新版关卡</span></span>
             <h1>第 <span id="levelNumber">1</span> 关 <span id="modeBadge" class="mode-badge" hidden>自由试玩</span></h1>
         </div>
         <div class="top-actions">
@@ -45,6 +68,6 @@
     </section>
     <p class="footnote" id="ruleText">点击前方没有阻挡的小猪，按朝向滑出棋盘。</p>
 </main>
-<script type="module" src="./app.mjs?v=20261125n"></script>
+<script type="module" src="./app.mjs?v=20261126a" onerror="document.getElementById('startupScreen').dataset.phase='error';document.getElementById('startupMessage').textContent='牧场资源加载失败，请重新加载。';document.getElementById('startupProgress').hidden=true;document.getElementById('startupRetry').hidden=false"></script>
 </body>
 </html>

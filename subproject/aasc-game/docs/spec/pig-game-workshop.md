@@ -1,5 +1,7 @@
 # 猪了个猪双关卡、环境对照与地图创作伪代码
 
+网页品牌现为“迷途猪”。加载封面、三入口、继续棋盘与编辑返回规则见 [启动设计](../design/pig-game-startup.md) 和 [启动伪代码](../spec/pig-game-startup.md)；本文件其余历史标题沿用原游戏标识。
+
 ## 主画布模式与浮动 UI
 
 用户已确认。创作控制器维护模式、加载代次与画布会话；两个场景均只借用 renderer，退出时释放局部资源。
@@ -8,12 +10,15 @@
 已有声明：主视图 renderer/canvas、setPaused、编辑草稿、四格场景、加载代次
 新增定义：
     CanvasSession = { canvas, renderer, owner: game/editor/debug, savedRenderState, generation }
+    EditorEntry = { preferDraft, emptyIfMissing, returnLabel, onExit, silentDispose }
     FloatingTools = { mode, collapsed, controls, safeArea, message }
     RenderState = { target, viewport, scissor, scissorEnabled, autoClear, shadow, pixelRatio, colorSettings }
 
 操作流程：
     进入编辑或四格 → 递增代次 → 暂停主游戏输入/规则/动画 → 隐藏游戏 HUD → 保存渲染器状态 → 转交主画布所有权
     主游戏已有 3D canvas → 直接注入同一个 renderer/canvas；2D 入口 → 按需建立统一创作画布并记住退出目标
+    菜单编辑入口 → 草稿或 8×8 空图；退出触发 onExit 回到菜单；游戏入口仍按当前关卡创建草稿并返回游戏
+    导航 dispose → 静默清理，不调用返回菜单回调
     编辑 → 主画布渲染编辑场景 → 页面浮动工具/属性/草稿/分享控件 → 指针仅交给编辑场景
     四格 → 同一主画布启用四个 viewport/scissor → 固定早中晚夜 → 页面浮动季节/天气/地图/复位控件
     浮动面板内的点击/拖动/滚轮 → 仅操作面板，不触发地图；收起面板 → 保留模式、展开与退出入口

@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { createTextureLibrary } from './textures.mjs?v=20261125n';
-import { createModelFactory } from './models.mjs?v=20261125n';
+import { createTextureLibrary } from './textures.mjs?v=20261126a';
+import { createModelFactory } from './models.mjs?v=20261126a';
 
 // 引导复用实际游戏模型，让玩家在进入关卡前认出新动物或机关。
 export function createIntroPreview(container, subject) {

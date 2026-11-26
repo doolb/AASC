@@ -1,0 +1,31 @@
+/* 插画保持无文字，名称、加载阶段和入口独立排版，手机裁切保留中央小猪。 */
+.startup-screen { position: fixed; inset: 0; z-index: 100; overflow: auto; background: #d8e3ad; color: #4f3522; font-family: system-ui, sans-serif; }
+.startup-screen[hidden] { display: none; }
+.startup-art { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 45% 50%; pointer-events: none; }
+.startup-screen::after { content: ''; position: fixed; inset: 0; background: linear-gradient(#ffeec42b 0%, transparent 35%, transparent 60%, #3b4d2a50 100%); pointer-events: none; }
+.startup-brand { display: block; position: absolute; z-index: 1; top: clamp(28px, 8vh, 90px); left: 16px; right: 16px; margin: 0; text-align: center; color: #fff1c8; font-size: clamp(60px, 9vw, 112px); font-weight: 950; letter-spacing: .12em; text-indent: .12em; line-height: 1.2; -webkit-text-stroke: 2px #8b572e; paint-order: stroke fill; text-shadow: 0 5px 0 #9f6737, 0 9px 18px #67432370; }
+.startup-bottom { position: absolute; z-index: 1; bottom: max(28px, env(safe-area-inset-bottom)); left: 20px; right: 20px; display: grid; justify-items: center; gap: 12px; }
+.startup-message { max-width: min(620px, 100%); margin: 0; padding: 8px 16px; border-radius: 12px; background: #fff7e7ed; font-size: 14px; text-align: center; overflow-wrap: anywhere; }
+.startup-menu { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; max-width: 100%; }
+.startup-menu[hidden] { display: none; }
+.startup-screen button { box-sizing: border-box; min-height: 52px; min-width: 170px; max-width: 100%; padding: 12px 25px; border: 2px solid #9e713e; border-radius: 16px; background: #ffedc7; box-shadow: 0 4px 0 #80552f; color: #523a25; font: 800 19px system-ui, sans-serif; letter-spacing: .08em; cursor: pointer; }
+.startup-screen button:first-child { background: #477d59; color: #fff6da; border-color: #305d3e; box-shadow: 0 4px 0 #294d34; }
+.startup-screen button:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); }
+.startup-screen button:focus-visible { outline: 3px solid #fff9d9; outline-offset: 5px; }
+.startup-screen button:disabled { opacity: .55; cursor: default; }
+.startup-screen progress { width: min(340px, 100%); height: 18px; accent-color: #4c8058; }
+body.startup-active > .app, body.startup-active > #scene3d { visibility: hidden !important; }
+body.startup-active { overflow: hidden; }
+@media (max-width: 600px) and (min-height: 500px) {
+    .startup-brand { top: max(38px, 7dvh); font-size: clamp(60px, 19vw, 88px); }
+    .startup-menu { display: grid; width: min(240px, 100%); gap: 10px; }
+    .startup-screen button { width: 100%; min-height: 47px; padding: 9px 20px; font-size: 18px; }
+    .startup-bottom { bottom: max(24px, env(safe-area-inset-bottom)); }
+    .startup-message { font-size: 12px; padding: 6px 12px; }
+}
+@media (max-height: 499px) {
+    .startup-brand { top: 12px; font-size: 52px; }
+    .startup-bottom { bottom: 14px; gap: 8px; }
+    .startup-menu { gap: 8px; }
+    .startup-screen button { min-width: 130px; min-height: 42px; padding: 7px 14px; font-size: 16px; }
+}
