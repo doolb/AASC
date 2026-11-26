@@ -1,82 +1,86 @@
+@font-face { font-family: 'Mitu Rounded'; src: url('./assets/ui/mitu-rounded-700-v1.woff2') format('woff2'); font-weight: 400 800; font-display: swap; }
+@font-face { font-family: 'Mitu Rounded'; src: url('./assets/ui/mitu-rounded-900-v1.woff2') format('woff2'); font-weight: 900; font-display: swap; }
 /* 全站共用水彩纸面与新拟态结构；程序主题只提交配色/纹理，不改变布局。 */
 :root {
-    --neo-surface: #edf0eb;
-    --neo-inset: #e5eae3;
-    --neo-text: #263b33;
-    --neo-heading: #31513e;
-    --neo-muted: #53665b;
-    --neo-accent: #416b57;
+    --neo-surface: #fff2df;
+    --neo-control-surface: #ffe9db;
+    --neo-control-ink: #8b414c;
+    --neo-inset: #ffe9db;
+    --neo-text: #365735;
+    --neo-heading: #365735;
+    --neo-muted: #79404c;
+    --neo-accent: #b9546d;
     --neo-selected: #dde8df;
     --neo-danger: #963e37;
     --neo-shadow: 7px 7px 17px #b9c2b880, -7px -7px 17px #ffffffd9;
     --neo-control-shadow: 3px 3px 7px #bcc6bb, -3px -3px 7px #ffffff;
     --neo-inset-shadow: inset 3px 3px 7px #bcc6bb99, inset -3px -3px 7px #ffffff;
-    --neo-on-accent: #fff;
+    --neo-on-accent: #fff4da;
     --neo-hover: #f4f6f1;
     --neo-accent-hover: #365d48;
     --neo-border: #b5c1b5;
     --neo-edge: #ffffffa6;
     --neo-radius: 22px;
     color: var(--neo-text);
-    background: var(--neo-surface);
+    background-color: var(--neo-surface);
 }
-body { background: var(--neo-surface); color: var(--neo-text); }
+body { background-color: var(--neo-surface); color: var(--neo-text); }
 body:not(.mode-3d) .app { background-color: var(--neo-surface); }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) { font-family: system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', sans-serif; color: var(--neo-text); }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) { font-family: 'Mitu Rounded', 'PingFang SC', system-ui, sans-serif; color: var(--neo-text); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig), .game-pause-button {
     box-sizing: border-box; min-height: 44px; max-width: 100%; padding: 9px 12px; border: 1px solid var(--neo-edge);
-    border-radius: 13px; background: var(--neo-surface); color: var(--neo-text); box-shadow: var(--neo-control-shadow);
-    font: 600 16px/1.4 system-ui, sans-serif; letter-spacing: .015em; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+    border-radius: 999px; background-color: var(--neo-control-surface, var(--neo-surface)); color: var(--neo-control-ink, var(--neo-text)); box-shadow: var(--neo-control-shadow);
+    font: 700 18px/1.4 'Mitu Rounded', system-ui, sans-serif; letter-spacing: .015em; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
     transition: box-shadow .16s ease;
 }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):hover:not(:disabled), .game-pause-button:hover:not(:disabled) { background: var(--neo-hover); transform: none; filter: none; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):hover:not(:disabled), .game-pause-button:hover:not(:disabled) { background-color: var(--neo-hover); transform: none; filter: none; }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):active:not(:disabled), .game-pause-button:active:not(:disabled) { box-shadow: var(--neo-inset-shadow); transform: none; }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):disabled, .game-pause-button:disabled { opacity: .5; cursor: default; box-shadow: none; border-color: var(--neo-border); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(button, input, select, textarea):focus-visible, .game-pause-button:focus-visible { outline: 3px solid var(--neo-accent); outline-offset: 3px; }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]), .startup-menu button:first-child {
-    color: var(--neo-on-accent); background: var(--neo-accent); border-color: var(--neo-accent); box-shadow: var(--neo-control-shadow);
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:is(.neo-primary, .accent), .startup-menu button:first-child {
+    color: var(--neo-on-accent); background-color: var(--neo-accent); border-color: var(--neo-accent); box-shadow: var(--neo-control-shadow);
 }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]):hover:not(:disabled), .startup-menu button:first-child:hover:not(:disabled) { background: var(--neo-accent-hover); color: var(--neo-on-accent); }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:is(.neo-primary, .accent):hover:not(:disabled), .startup-menu button:first-child:hover:not(:disabled) { background-color: var(--neo-accent-hover); color: var(--neo-on-accent); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(input:not([type="range"]):not([type="checkbox"]), select, textarea) {
-    min-height: 44px; min-width: 0; border: 1px solid var(--neo-border); border-radius: 12px; padding: 9px 10px;
-    background-color: var(--neo-inset); box-shadow: var(--neo-inset-shadow); color: var(--neo-text); font: 400 16px/1.5 system-ui, sans-serif;
+    min-height: 44px; min-width: 0; border: 1px solid var(--neo-border); border-radius: 999px; padding: 10px 16px;
+    background-color: var(--neo-inset); box-shadow: var(--neo-inset-shadow); color: var(--neo-control-ink); font: 700 18px/1.5 'Mitu Rounded', system-ui, sans-serif;
 }
 input[type="range"], progress, .startup-screen progress { accent-color: var(--neo-accent); }
 .switch-label, .progress-labels { color: var(--neo-muted); }
-.app .step-button.primary, .app .win-card button:last-child { background: var(--neo-accent); color: var(--neo-on-accent); border-color: var(--neo-accent); }
-.app .step-button.primary:hover:not(:disabled), .app .win-card button:last-child:hover:not(:disabled) { background: var(--neo-accent-hover); color: var(--neo-on-accent); }
+.app .step-button.primary, .app .win-card button:last-child { background-color: var(--neo-accent); color: var(--neo-on-accent); border-color: var(--neo-accent); }
+.app .step-button.primary:hover:not(:disabled), .app .win-card button:last-child:hover:not(:disabled) { background-color: var(--neo-accent-hover); color: var(--neo-on-accent); }
 .neo-surface, .neo-dialog, .workshop-dialog, .floating-panel, .editor-object-hud, .workshop-modebar,
-.game-card, .controls, .startup-message, .guide-banner { background: var(--neo-surface); color: var(--neo-text); border: 1px solid var(--neo-edge); border-radius: var(--neo-radius); box-shadow: var(--neo-shadow); backdrop-filter: none; }
+.game-card, .controls, .startup-message, .guide-banner { background-color: var(--neo-surface); color: var(--neo-text); border: 1px solid var(--neo-edge); border-radius: var(--neo-radius); box-shadow: var(--neo-shadow); backdrop-filter: none; }
 .workshop-dialog :is(small, .workshop-message), .eyebrow, .level-picker, .game-meta, .footnote { color: var(--neo-muted); }
 .workshop-message.error, .hud-status[data-kind="warn"] { color: var(--neo-danger); }
 .workshop-dialog::backdrop, .neo-dialog::backdrop { background: #20382f70; backdrop-filter: none; }
 .workshop-dialog input, .workshop-dialog select, .workshop-dialog textarea { max-width: 100%; }
-.startup-brand { left: 50%; right: auto; width: max-content; max-width: calc(100% - 32px); transform: translateX(-50%); padding: 12px 24px; color: var(--neo-text); background: var(--neo-surface); border-radius: 24px; box-shadow: var(--neo-shadow); font-size: clamp(44px, 7vw, 80px); font-weight: 800; letter-spacing: .08em; -webkit-text-stroke: 0; text-shadow: none; }
+.startup-brand { left: 50%; right: auto; width: max-content; max-width: calc(100% - 32px); transform: translateX(-50%); padding: 12px 24px; color: var(--neo-text); background-color: var(--neo-surface); border-radius: 24px; box-shadow: var(--neo-shadow); font-size: clamp(44px, 7vw, 80px); font-weight: 800; letter-spacing: .08em; -webkit-text-stroke: 0; text-shadow: none; }
 .startup-screen button { min-width: 168px; min-height: 52px; font-size: 17px; }
-.startup-screen { background: var(--neo-surface); }
+.startup-screen { background-color: var(--neo-surface); }
 .startup-screen::after { background: linear-gradient(transparent 55%, #233c3540); }
 .startup-message { font-size: 14px; }
-.intro-preview { background: var(--neo-inset); border-radius: 16px; box-shadow: var(--neo-inset-shadow); }
-.editor-scene [data-scene-status] { background: var(--neo-surface); color: var(--neo-muted); box-shadow: var(--neo-control-shadow); }
-.editor-grid-scroll { background: var(--neo-inset); box-shadow: var(--neo-inset-shadow); }
+.intro-preview { background-color: var(--neo-inset); border-radius: 16px; box-shadow: var(--neo-inset-shadow); }
+.editor-scene [data-scene-status] { background-color: var(--neo-surface); color: var(--neo-muted); box-shadow: var(--neo-control-shadow); }
+.editor-grid-scroll { background-color: var(--neo-inset); box-shadow: var(--neo-inset-shadow); }
 .editor-grid { grid-template-columns: repeat(var(--map-cols), minmax(44px, 1fr)); }
 .editor-grid .map-cell { min-width: 44px; height: 44px; }
-.editor-grid .selected { background: var(--neo-selected); outline: 2px solid var(--neo-accent); outline-offset: -2px; box-shadow: var(--neo-inset-shadow); }
+.editor-grid .selected { background-color: var(--neo-selected); outline: 2px solid var(--neo-accent); outline-offset: -2px; box-shadow: var(--neo-inset-shadow); }
 .debug-labels span { color: var(--neo-text); text-shadow: none; }
-.debug-labels b { display: inline-block; padding: 8px 12px; background: var(--neo-surface); color: var(--neo-text); border-radius: 12px; box-shadow: var(--neo-control-shadow); font-size: 14px; font-weight: 600; }
+.debug-labels b { display: inline-block; padding: 8px 12px; background-color: var(--neo-surface); color: var(--neo-text); border-radius: 12px; box-shadow: var(--neo-control-shadow); font-size: 14px; font-weight: 600; }
 .workshop-dialog header { background-blend-mode: inherit; }
-.switch-label input:checked + .switch { background: var(--neo-accent); }
+.switch-label input:checked + .switch { background-color: var(--neo-accent); }
 .switch-label input:focus-visible + .switch { outline-color: var(--neo-accent); }
-.status { color: var(--neo-text); background: var(--neo-inset); border-radius: 13px; box-shadow: var(--neo-inset-shadow); }
-.status.is-warn { color: var(--neo-danger); background: var(--neo-inset); }
-.status.is-ok { color: var(--neo-heading); background: var(--neo-inset); }
-.win-card { color: var(--neo-text); background: var(--neo-surface); border: 1px solid var(--neo-edge); box-shadow: var(--neo-shadow); }
+.status { color: var(--neo-text); background-color: var(--neo-inset); border-radius: 13px; box-shadow: var(--neo-inset-shadow); }
+.status.is-warn { color: var(--neo-danger); background-color: var(--neo-inset); }
+.status.is-ok { color: var(--neo-heading); background-color: var(--neo-inset); }
+.win-card { color: var(--neo-text); background-color: var(--neo-surface); border: 1px solid var(--neo-edge); box-shadow: var(--neo-shadow); }
 .win-card p { color: var(--neo-muted); }
 .win { background: #20382f70; backdrop-filter: none; }
 .win-icon { color: var(--neo-accent); }
 .app button.game-pause-button { width: 88px; min-height: 48px; }
-.meta-pill, .mode-badge { background: var(--neo-inset); color: var(--neo-text); border: 0; box-shadow: var(--neo-inset-shadow); }
-body.mode-3d.show-2d-controls :is(.topbar, .controls, .footnote) { background: var(--neo-surface); backdrop-filter: none; box-shadow: var(--neo-shadow); }
+.meta-pill, .mode-badge { background-color: var(--neo-inset); color: var(--neo-text); border: 0; box-shadow: var(--neo-inset-shadow); }
+body.mode-3d.show-2d-controls :is(.topbar, .controls, .footnote) { background-color: var(--neo-surface); backdrop-filter: none; box-shadow: var(--neo-shadow); }
 
 /* HUD 是画布的兄弟节点，只有可见面板接收输入，场景空白仍可点击与拖动。 */
 .game-hud { position: absolute; inset: 0; z-index: 4; pointer-events: none; --hud-side-width: min(360px, 34vw); }
@@ -112,7 +116,7 @@ body.workshop-active .game-hud { display: none !important; }
 .hud-clock-summary { display: grid; justify-items: center; gap: 10px; padding: 2px; min-width: 0; }
 .hud-clock-summary strong { font-size: 20px; color: var(--neo-heading); }
 .hud-clock-summary p { font-size: 14px; line-height: 1.5; color: var(--neo-muted); text-align: center; }
-.environment-dial { width: min(100%, 300px); aspect-ratio: 1; position: relative; border-radius: 50%; background: var(--neo-inset); box-shadow: var(--neo-inset-shadow); isolation: isolate; }
+.environment-dial { width: min(100%, 300px); aspect-ratio: 1; position: relative; border-radius: 50%; background-color: var(--neo-inset); box-shadow: var(--neo-inset-shadow); isolation: isolate; }
 .game-hud .environment-dial .dial-sector { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border-radius: 50%; border: 0; box-shadow: none; }
 .dial-label { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; width: 30px; height: 30px; font-size: 18px; line-height: 1; font-weight: 650; pointer-events: none; }
 .game-hud .environment-dial .dial-sector:hover:not(:disabled) { background-color: var(--neo-selected); color: var(--neo-heading); }
@@ -123,7 +127,7 @@ body.workshop-active .game-hud { display: none !important; }
 .environment-dial::after { content: ''; position: absolute; inset: 11.3%; border: 1px solid var(--neo-border); border-radius: 50%; pointer-events: none; z-index: 2; }
 .environment-dial::before { content: ''; position: absolute; inset: 26%; border: 1px solid var(--neo-border); border-radius: 50%; pointer-events: none; z-index: 2; }
 .dial-marker { position: absolute; inset: 0; transform: rotate(var(--clock-angle, 0deg)); pointer-events: none; z-index: 3; }
-.dial-marker i { position: absolute; top: 10%; left: calc(50% - 7px); width: 14px; height: 14px; background: var(--neo-text); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dial-marker i { position: absolute; top: 10%; left: calc(50% - 7px); width: 14px; height: 14px; background-color: var(--neo-text); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .game-hud .environment-dial .dial-center { position: absolute; z-index: 4; width: 44px; height: 44px; min-height: 44px; left: calc(50% - 22px); top: calc(50% - 22px); padding: 0; border-radius: 50%; font-size: 16px; }
 [data-ui="pickerBg"] { width: 430px; }
 .hud-level-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 9px; max-height: min(45dvh, 310px); overflow: auto; overscroll-behavior: contain; }
@@ -164,21 +168,29 @@ body.workshop-active .game-hud { display: none !important; }
     :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(button, input, dialog) { transition: none !important; animation: none !important; scroll-behavior: auto; }
 }
 
-/* 纸纤维柔光叠色，有色洗染按透明度直接着纸，保留水渍边界与双色颜料。 */
+/* Canvas 材质保留有机湿边与纤维，图像由本地程序缓存生成；纯色底在资源失败时仍可读。 */
 :is(.neo-surface, .neo-dialog, .workshop-dialog, .floating-panel, .editor-object-hud, .workshop-modebar,
 .game-card, .controls, .startup-message, .startup-brand, .guide-banner, .debug-labels b,
-.editor-scene [data-scene-status]), body:not(.mode-3d) .app,
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig), .game-pause-button {
-    background-image: var(--paper-texture, none), var(--watercolor-texture, none);
-    background-size: 96px 96px, 100% 100%;
-    background-repeat: repeat, no-repeat;
-    background-blend-mode: soft-light, normal;
+.editor-scene [data-scene-status]), body:not(.mode-3d) .app {
+    background-image: linear-gradient(var(--neo-weather-wash), var(--neo-weather-wash)), linear-gradient(var(--neo-paper-veil), var(--neo-paper-veil)), var(--watercolor-texture, none);
+    background-size: 100% 100%, 100% 100%, 100% 100%;
+    background-position: center, center, var(--neo-paper-position); background-repeat: no-repeat;
 }
-/* 强调动作使用深浅自适应文字；仅叠纸纹，避免浅色颜料削弱强调色对比。 */
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]),
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig), .game-pause-button {
+    background-image: linear-gradient(var(--neo-control-veil), var(--neo-control-veil)), var(--control-texture, none);
+    background-size: 100% 100%, 100% 100%; background-position: center, var(--neo-control-position); background-repeat: no-repeat;
+}
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:is(.neo-primary, .accent),
 .startup-menu button:first-child, .app .step-button.primary, .app .win-card button:last-child {
-    background-image: var(--paper-texture, none);
-    color: var(--neo-on-accent);
+    background-color: var(--neo-accent); color: var(--neo-on-accent);
+    background-image: linear-gradient(var(--neo-primary-veil), var(--neo-primary-veil)), var(--primary-texture, none);
+    background-size: 100% 100%, 100% 100%; background-position: center, var(--neo-primary-position); background-repeat: no-repeat;
+    font-size: 22px; font-weight: 900; border-radius: 999px;
+}
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button[aria-pressed="true"]:not(.neo-primary):not(.dial-sector),
+:is(.app, .game-hud) button[aria-current="step"] {
+    background-color: var(--neo-selected); color: var(--neo-control-ink); box-shadow: var(--neo-inset-shadow);
+    outline: 2px solid var(--neo-accent); outline-offset: -3px;
 }
 
 /* 四格内相同的控件样板各自继承局部环境，空白区域继续操作主场景。 */
@@ -192,10 +204,10 @@ body.workshop-active .game-hud { display: none !important; }
 .sample-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .sample-toggle { position: relative; display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; font-size: 12px; }
 .sample-toggle input { position: absolute; width: 100%; height: 100%; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.sample-toggle i { width: 38px; height: 24px; border-radius: 16px; background: var(--neo-inset); border: 1px solid var(--neo-border); box-shadow: var(--neo-inset-shadow); }
-.sample-toggle i::after { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: var(--neo-text); }
-.sample-toggle input:checked + i { background: var(--neo-accent); }
-.sample-toggle input:checked + i::after { transform: translateX(14px); background: var(--neo-on-accent); }
+.sample-toggle i { width: 38px; height: 24px; border-radius: 16px; background-color: var(--neo-inset); border: 1px solid var(--neo-border); box-shadow: var(--neo-inset-shadow); }
+.sample-toggle i::after { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background-color: var(--neo-text); }
+.sample-toggle input:checked + i { background-color: var(--neo-accent); }
+.sample-toggle input:checked + i::after { transform: translateX(14px); background-color: var(--neo-on-accent); }
 .sample-toggle input:focus-visible + i { outline: 3px solid var(--neo-accent); outline-offset: 3px; }
 .debug-ui-sample .sample-field { display: grid; gap: 5px; margin-top: 8px; }
 .sample-field input { width: 100%; }
@@ -217,8 +229,8 @@ body.workshop-active .game-hud { display: none !important; }
 .workshop-modebar strong { color: var(--neo-heading); font-size: 18px; }
 .app :is(.mode-badge, .meta-pill) { color: var(--neo-muted); font-size: 14px; }
 /* 矮竖屏无法同时容纳放大后的文字与棋盘，主页面滚动而不把棋盘挤成零高度。 */
-@media (orientation: portrait) and (max-height: 700px) {
-    body:not(.mode-3d) .app { grid-template-rows: auto auto minmax(300px, 1fr) auto auto; overflow-y: auto; overscroll-behavior: contain; }
+@media (orientation: portrait) {
+    body:not(.mode-3d) .app { grid-template-rows: auto auto minmax(330px, 1fr) auto auto; overflow-y: auto; overscroll-behavior: contain; }
 }
 @media (min-width: 1000px) {
     .debug-panel { width: min(330px, calc(50vw - 250px)); }
@@ -228,3 +240,135 @@ body.workshop-active .game-hud { display: none !important; }
     .sample-actions { gap: 6px; }
     .sample-toggle { gap: 4px; }
 }
+
+/* 原图的字号层次与厚纸胶囊，全站统一使用相同字体和材质。 */
+:root { --neo-radius: 28px; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) { font-family: 'Mitu Rounded', 'PingFang SC', system-ui, sans-serif; font-weight: 700; }
+:is(.app, .workshop-dialog) h2, .hud-dialog h2 { font-size: 30px; font-weight: 900; line-height: 1.3; }
+.startup-brand { font-size: clamp(56px, 9vw, 96px); font-weight: 900; color: var(--neo-heading); padding: 14px 30px; border-radius: 36px; }
+.startup-screen button { min-height: 60px; font-size: 24px; font-weight: 900; padding: 12px 28px; }
+.startup-message { font-size: 16px; }
+.hud-level-title { margin: 0 0 10px; color: var(--neo-heading); font-size: 44px; font-weight: 900; line-height: 1.15; overflow-wrap: anywhere; }
+.hud-navigation { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hud-top, .hud-bottom { padding: 16px; }
+.game-hud .hud-pause, .app button.game-pause-button { width: 112px; min-height: 54px !important; font-size: 22px; font-weight: 900; border-radius: 999px; }
+.hud-meta { margin-top: 10px; }
+.hud-settings-column legend { font-size: 16px; }
+.hud-clock-summary strong { font-size: 24px; }
+.hud-clock-summary p { margin: 2px 0 0; }
+.hud-status { font-size: 18px; }
+.hud-clock-summary { padding-bottom: 36px; }
+/* 外圈是相互独立的浅彩扇区，细亮纸边与柔和下投影形成原图的三层厚度。 */
+.environment-dial { container-type: inline-size; background-color: var(--neo-dial-a); border: 2px solid #fff7e4d9; box-shadow: 0 8px 12px #5149643d, inset 0 2px 3px #fffdf0; overflow: visible; }
+:is(.game-hud, .reference-specimen) .environment-dial .dial-sector {
+    position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border-radius: 50%; border: 0; box-shadow: none;
+    color: var(--neo-dial-ink); background-color: var(--dial-fill); background-image: linear-gradient(var(--dial-wash), var(--dial-wash)), var(--control-texture, none);
+    background-size: 100% 100%, 100% 100%; background-position: center, var(--neo-control-position); background-repeat: no-repeat;
+}
+.dial-sector { --dial-fill: var(--neo-dial-a); --dial-wash: color-mix(in srgb, var(--dial-fill) 65%, transparent); }
+.dial-sector[data-pigment="1"] { --dial-fill: var(--neo-dial-b); }
+.dial-sector[data-pigment="2"] { --dial-fill: var(--neo-dial-c); }
+.dial-sector[data-pigment="3"] { --dial-fill: var(--neo-dial-d); }
+.dial-sector[data-ring="weather"] { --dial-fill: #cce4d7; }
+.dial-sector[data-ring="weather"][data-pigment="1"] { --dial-fill: #d5e4dd; }
+.dial-sector[data-ring="weather"][data-pigment="2"] { --dial-fill: #dce9cd; }
+.dial-sector[data-ring="season"] { --dial-fill: #f8e4d9; color: #8d4652 !important; }
+.dial-sector[data-ring="season"][data-pigment="1"] { --dial-fill: #f6ebd8; color: #65553e !important; }
+.dial-sector[data-ring="season"][data-pigment="2"] { --dial-fill: #f5e3d3; color: #875344 !important; }
+.dial-sector[data-ring="season"][data-pigment="3"] { --dial-fill: #e8e5dc; color: #615b52 !important; }
+.dial-label { width: 42px; height: 42px; font-family: 'Mitu Rounded', sans-serif; font-size: clamp(14px, 11cqw, 34px); font-weight: 900; }
+.dial-sector[data-ring="weather"] .dial-label { font-size: clamp(14px, 9cqw, 28px); }
+.dial-sector[data-ring="season"] .dial-label { font-size: clamp(14px, 9cqw, 28px); }
+:is(.game-hud, .reference-specimen) .environment-dial .dial-sector:is(:hover, [aria-pressed="true"]):not(:disabled) { background-color: var(--dial-fill); color: var(--neo-dial-ink); filter: brightness(1.025); }
+.dial-sector[aria-pressed="true"] .dial-label { text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.environment-dial::after { inset: 17%; border: 2px solid #fffbedc9; box-shadow: 0 3px 7px #66756c38; }
+.environment-dial::before { inset: 31%; border: 2px solid #fffbedc9; box-shadow: 0 3px 5px #66756c38; }
+.dial-marker i { top: -5px; width: 22px; height: 24px; left: calc(50% - 11px); background-color: var(--neo-control-ink); filter: drop-shadow(0 1px 1px #fff8ed); }
+.game-hud .environment-dial .dial-center { top: calc(100% + 8px); left: calc(50% - 22px); font-size: 16px; min-height: 32px; height: 32px; width: 44px; border-radius: 999px; }
+/* 四格小样板用流式网格，避免大字号在小窗中相互覆盖。 */
+.debug-ui-sample { width: min(320px, calc(100% - 20px)); container-type: inline-size; padding: 16px; border-radius: 24px; }
+.reference-specimen { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 12px; align-content: start; }
+.reference-caption { grid-column: 1 / -1; color: var(--neo-muted); font-size: 18px; font-weight: 900; margin: 0; }
+.reference-specimen .reference-title { grid-column: 1; margin: 0; font-size: 34px; font-weight: 900; color: var(--neo-heading); line-height: 1.2; align-self: end; }
+.reference-specimen .reference-pause { grid-column: 1; font-size: 20px !important; align-self: start; }
+.reference-dial { grid-column: 2; grid-row: 2 / 4; width: 130px; height: 130px; }
+.reference-specimen .sample-field { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 0; font-size: 16px; }
+.reference-specimen .sample-field input { width: 100%; font-size: 18px; box-sizing: border-box; }
+.reference-specimen .sample-toggle { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 12px; font-size: 18px; }
+.reference-specimen .sample-toggle input { left: auto; width: 76px; }
+.reference-specimen .sample-toggle i { width: 76px; height: 42px; border-radius: 30px; background: #bdd2bd; border: 1px solid #7aaf84; box-shadow: inset 0 2px 4px #4d7c5559, 0 2px 4px #4b65584d; }
+.reference-specimen .sample-toggle i::after { width: 34px; height: 34px; margin: 3px; background: #fff3dd; box-shadow: 0 2px 4px #4c6b5666, inset 0 2px 2px #fffff4; }
+.reference-specimen .sample-toggle input:checked + i { background: #70b392; }
+.reference-specimen .sample-toggle input:checked + i::after { transform: translateX(34px); background: #fff3dd; }
+.reference-specimen .sample-actions { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); gap: 12px; }
+.reference-specimen .sample-actions button { font-size: 20px !important; font-weight: 900; min-height: 54px; padding: 9px 12px !important; }
+.reference-specimen .sample-file { grid-column: 1 / -1; margin: 0; font-size: 14px; }
+.reference-specimen .sample-status { grid-column: 1 / -1; margin: 0; color: var(--neo-muted); font-size: 14px; }
+/* 原图对照固定单格 724×543，保持真实 DOM 与实际素材，不把效果图烘焙成按钮。 */
+.reference-specimen.reference-full { display: block; box-sizing: border-box; width: 724px; height: 543px; border: 0; border-radius: 0; padding: 0; overflow: hidden; box-shadow: none; }
+.reference-full .reference-caption { position: absolute; left: 60px; top: 12px; font-size: 36px; letter-spacing: .08em; }
+.reference-full .reference-title { position: absolute; left: 52px; top: 76px; font-size: 90px; letter-spacing: .08em; }
+.reference-full .reference-pause { position: absolute; left: 96px; top: 200px; width: 184px; height: 68px; font-size: 38px !important; padding: 0 !important; }
+.reference-full .reference-dial { position: absolute; top: 16px; right: 68px; width: 300px; height: 300px; }
+.workshop-dialog.reference-specimen.reference-full .sample-field { position: absolute; left: 48px; top: 335px; width: 352px; height: 60px; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; font-size: 30px; }
+.workshop-dialog.reference-specimen.reference-full .sample-field input { min-height: 56px; font-size: 30px; padding: 4px 22px; }
+.workshop-dialog.reference-specimen.reference-full .sample-toggle { position: absolute; left: 444px; top: 340px; width: 220px; height: 46px; font-size: 30px; }
+.reference-full .sample-toggle i { flex: none; width: 84px; }
+.reference-full .sample-toggle input:checked + i::after { transform: translateX(42px); }
+.reference-full .sample-actions { position: absolute; left: 54px; top: 414px; width: 626px; height: 84px; grid-template-columns: 220px 380px; gap: 26px; }
+.reference-full .sample-actions button { font-size: 40px !important; min-height: 84px; }
+.reference-full :is(.sample-file, .sample-status) { display: none; }
+@container (max-width: 255px) {
+    .reference-specimen:not(.reference-full) { grid-template-columns: minmax(0, 1fr); }
+    .reference-specimen:not(.reference-full) .reference-title { grid-column: 1; font-size: 30px; }
+    .reference-specimen:not(.reference-full) .reference-pause { grid-column: 1; }
+    .reference-specimen:not(.reference-full) .reference-dial { grid-column: 1; grid-row: auto; justify-self: center; }
+    .reference-specimen:not(.reference-full) .sample-field { grid-template-columns: minmax(0, 1fr); }
+    .reference-specimen:not(.reference-full) .sample-actions { grid-template-columns: minmax(0, 1fr); }
+    .reference-specimen:not(.reference-full) .sample-toggle { font-size: 16px; flex-wrap: wrap; }
+}
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 899px) {
+    .hud-navigation { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .hud-top, .hud-bottom { padding: 10px; }
+    .hud-level-title { font-size: 36px; }
+}
+@media (max-width: 359px) {
+    .hud-top, .hud-bottom { padding: 12px; }
+    .hud-level-title { font-size: 40px; }
+}
+
+.reference-full .sample-field > span { white-space: nowrap; }
+
+.hud-clock-summary { padding-bottom: 2px; }
+.game-hud .hud-clock-summary .dial-flow { width: 80px; min-height: 44px; font-size: 18px; }
+.dial-marker i { top: -15px; height: 22px; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.reference-full .reference-caption { color: var(--neo-label); }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(input:not([type="range"]):not([type="checkbox"]), select, textarea) {
+    background-image: linear-gradient(var(--neo-control-veil), var(--neo-control-veil)), var(--control-texture, none);
+    background-size: 100% 100%, 100% 100%; background-position: center, var(--neo-control-position); background-repeat: no-repeat;
+}
+.hud-navigation button, .hud-actions button { font-size: 18px !important; }
+.app h1 { font-size: 40px; font-weight: 900; }
+.switch-label input:checked + .switch { background: #70b392; box-shadow: inset 0 2px 4px #4d7c5559; }
+.debug-sample-cell { container-type: inline-size; }
+.reference-specimen.debug-ui-sample { position: absolute; }
+@container (max-width: 255px) {
+    .reference-specimen:not(.reference-full) .reference-dial { width: min(130px, 100%); height: auto; }
+}
+
+/* 矮横屏保留触区与字号，以面板内部滚动容纳信息，上下浮层不互相压住。 */
+@media (orientation: landscape) and (min-width: 560px) and (max-height: 450px) {
+    .hud-top, .hud-bottom { padding: 8px; max-height: calc(50dvh - 20px); overflow-y: auto; overscroll-behavior: contain; }
+    .hud-level-title { font-size: 32px; margin-bottom: 6px; }
+    .hud-meta { margin-top: 6px; }
+    .game-hud .hud-navigation button, .game-hud .hud-actions button { font-size: 16px !important; }
+    .hud-status { font-size: 16px; min-height: 2.5em; max-height: 2.5em; margin-bottom: 8px; }
+}
+/* 自定义关卡长标题保留大字，通过标题内部滚动访问，避免把暂停与底部操作挤出画面。 */
+.hud-level-title { max-height: 2.3em; overflow-y: auto; overscroll-behavior: contain; }
+
+/* 透明原生开关始终锚定标签，跟随 app 内部滚动，避免静态定位把根页面撑高。 */
+.switch-label { position: relative; min-height: 44px; }
+.switch-label input { inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+
+.app .step-button { flex: 0 0 44px; width: 44px; min-height: 44px; padding: 4px; }

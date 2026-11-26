@@ -1,5 +1,6 @@
 // 四格使用一个 WebGL 上下文和相同相机；各场景只固定不同时段，避免四份独立游戏的时间与输入漂移。
-import { acquireUiTheme, paintLocalTheme } from '../ui-theme.mjs?v=20261126g';
+import { createReferenceSample, syncReferenceSample } from '../ui-components.mjs?v=20261126i';
+import { acquireUiTheme, paintLocalTheme } from '../ui-theme.mjs?v=20261126i';
 import * as THREE from '../vendor/three.module.min.js';
 import { SEASONS, WEATHERS } from './presets.mjs?v=20261126c';
 import { createTextureLibrary } from './textures.mjs?v=20261126c';
@@ -39,14 +40,9 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
     samples.id = 'debugUiSamples'; samples.className = 'debug-ui-samples';
     const fragment = document.createDocumentFragment();
     for (const [index, time] of TIMES.entries()) {
-        const cell = document.createElement('section'), card = document.createElement('article');
-        cell.className = 'debug-sample-cell'; card.className = 'workshop-dialog debug-ui-sample'; card.dataset.time = time;
+        const cell = document.createElement('section'), card = createReferenceSample(TIME_NAMES[index]);
+        cell.className = 'debug-sample-cell'; card.classList.add('debug-ui-sample'); card.dataset.time = time;
         card.setAttribute('aria-label', TIME_NAMES[index] + ' UI 样板');
-        card.innerHTML = `<h3>界面样板</h3><p class="sample-copy">迷途猪 · 文字预览</p>
-            <div class="sample-actions"><button type="button" data-sample-button aria-pressed="false">按钮</button><label class="sample-toggle"><input type="checkbox" role="switch" aria-label="${TIME_NAMES[index]}开关" checked><i aria-hidden="true"></i>开关</label></div>
-            <label class="sample-field"><small>输入框</small><input type="text" value="迷途猪" maxlength="40" aria-label="${TIME_NAMES[index]}输入框"></label>
-            <div class="sample-file"><button type="button" data-sample-file-button>选择文件</button><output data-sample-filename>未选择文件</output><input type="file" hidden aria-label="${TIME_NAMES[index]}文件选择"></div>
-            <p class="sample-status" role="status">仅演示界面，不影响地图</p>`;
         cell.append(card); fragment.append(cell);
     }
     samples.append(fragment); host.append(samples);
@@ -108,7 +104,10 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
         function applyPreset() {
             theme.update({ season, weather, timeSlot: 'noon' });
             labels.querySelectorAll('b').forEach((badge, i) => paintLocalTheme(badge, { season, weather, timeSlot: TIMES[i] }));
-            samples.querySelectorAll('.debug-ui-sample').forEach(card => paintLocalTheme(card, { season, weather, timeSlot: card.dataset.time }));
+            samples.querySelectorAll('.debug-ui-sample').forEach(card => {
+                const env = { season, weather, timeSlot: card.dataset.time };
+                paintLocalTheme(card, env); syncReferenceSample(card, env);
+            });
             for (const cell of cells) cell.environment.setPreset(season, weather, { cage: false }, true);
             for (const button of dialog.querySelectorAll('[data-season]')) button.setAttribute('aria-pressed', String(button.dataset.season === season));
             for (const button of dialog.querySelectorAll('[data-weather]')) button.setAttribute('aria-pressed', String(button.dataset.weather === weather));
@@ -129,6 +128,13 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
                 const pressed = button.getAttribute('aria-pressed') !== 'true'; button.setAttribute('aria-pressed', String(pressed));
                 card.querySelector('.sample-status').textContent = pressed ? '按钮已选中' : '按钮已复位';
             }
+            if (event.target.closest('[data-sample-pause]')) {
+                const paused = card.dataset.samplePaused !== 'true'; card.dataset.samplePaused = String(paused);
+                event.target.textContent = paused ? '继续' : '暂停'; card.querySelector('.sample-status').textContent = paused ? '样板已暂停' : '样板继续';
+            }
+            if (event.target.closest('[data-sample-back]')) card.querySelector('.sample-status').textContent = '返回操作示例';
+            const sector = event.target.closest('[data-sample-dial]');
+            if (sector) card.querySelector('.sample-status').textContent = sector.getAttribute('aria-label') + ' · 跟随上方环境设置';
             if (event.target.closest('[data-sample-file-button]')) card.querySelector('[type="file"]').click();
         });
         listen(samples, 'change', event => {
@@ -146,7 +152,7 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
             const blocked = [panel, bar].filter(el => el && el.getClientRects().length).map(el => el.getBoundingClientRect());
             for (const cell of samples.children) {
                 const area = cell.getBoundingClientRect(), card = cell.firstElementChild;
-                const width = Math.min(220, area.width - 20), left = area.right - width - 10;
+                const width = Math.min(320, area.width - 20), left = area.right - width - 10;
                 let top = area.top + 10, bottom = area.bottom - 10;
                 for (const rect of blocked) {
                     if (rect.right <= left || rect.left >= area.right - 10) continue;

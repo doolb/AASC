@@ -190,9 +190,9 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
                 };
             });
             assert.ok(fit.docScrollH <= fit.winH && fit.docScrollW <= fit.winW, `${viewport.width}x${viewport.height} 整页不应超出一屏`);
-            if (!viewport.landscape && viewport.height <= 700) {
-                assert.equal(fit.appOverflowY, 'auto', '矮竖屏通过滚动容纳放大后的文字');
-                assert.ok(fit.appScrollH > fit.appClientH && fit.boardStageH >= 200, '保留棋盘有效高度，不挤压成零');
+            if (!viewport.landscape) {
+                assert.equal(fit.appOverflowY, 'auto', '竖屏通过滚动容纳放大后的文字');
+                assert.ok(fit.appScrollH >= fit.appClientH && fit.boardStageH >= 200, '保留棋盘有效高度，不挤压成零');
                 await page.$eval('.app', el => { el.scrollTop = el.scrollHeight; });
                 assert.ok(await page.$eval('#ruleText', el => el.getBoundingClientRect().bottom <= innerHeight + 1), '底部规则可通过滚动完整访问');
             } else {

@@ -351,7 +351,7 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         assert.ok(winterBtn && rainBtn && morningBtn && noonBtn && eveningBtn && nightBtn && setCloseBtn, '居中环境弹窗时钟扇区与关闭按钮均应可定位');
         const dialSize = await page.evaluate(() => window.__pig3d.getClockDialSize());
         assert.ok(dialSize.w >= 250 && Math.abs(dialSize.w - dialSize.h) < 1, `环境时钟应为可操作大圆盘 (${JSON.stringify(dialSize)})`);
-        assert.ok(Math.abs(eveningBtn.y - morningBtn.y) > 200, '早晚位于圆盘相对两侧');
+        assert.ok(Math.abs(eveningBtn.x - morningBtn.x) > 200, '早晚位于圆盘相对两侧');
         const parseHexRgb = hex => {
             const clean = String(hex || '#ffffff').replace('#', '');
             return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
@@ -475,6 +475,12 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
             await mobPage.evaluate(() => document.activeElement?.blur());
             await mobPage.keyboard.press('r');
             await mobPage.waitForFunction(() => window.__pigGame.getState().cursor === 0);
+            // 新字体与 HUD 内容更新后的 ResizeObserver 在绘制前校正相机；先等待布局约束真正收敛。
+            await mobPage.evaluate(() => document.fonts.ready);
+            await mobPage.waitForFunction(() => {
+                const b = window.__pig3d.getBoardScreenBounds(), m = b.margins;
+                return b.widthRatio <= .99 && b.heightRatio <= .99 && b.top >= m.top - 2 && b.bottom <= innerHeight - m.bottom + 2;
+            });
             const mobMetrics = await mobPage.evaluate(() => {
                 const cv = document.querySelector('#scene3d canvas');
                 return {
@@ -489,7 +495,9 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
             assert.ok(['high', 'medium'].includes(mobMetrics.tier), `高分手机端不应被像素数降档为 low，当前: ${mobMetrics.tier}`);
             assert.ok(mobMetrics.cw >= mobMetrics.iw * 1.75, `移动端 2x HiDPI 渲染画布应保持高分辨率 (${mobMetrics.cw} vs ${mobMetrics.iw}×${mobMetrics.dpr})`);
             assert.equal(mobMetrics.grass, mobMetrics.tier === 'high' ? 8000 : mobMetrics.tier === 'medium' ? 4000 : 2000, `手机端草叶数应为 8000 / 4000 / 2000 (当前 tier=${mobMetrics.tier}, grass=${mobMetrics.grass})`);
-            assert.ok(mobMetrics.fit.widthRatio >= 0.88 && mobMetrics.fit.heightRatio <= 0.99, `竖屏默认镜头应贴紧宽边填满 (${JSON.stringify(mobMetrics.fit)})`);
+            // 大字号 HUD 可能先约束高度；棋盘应填满当前约束边，同时完整避开实际操作区。
+            assert.ok(Math.max(mobMetrics.fit.widthRatio, mobMetrics.fit.heightRatio) >= .9 && mobMetrics.fit.widthRatio <= .99 && mobMetrics.fit.heightRatio <= .99, `竖屏默认镜头应填满可用区的约束边 (${JSON.stringify(mobMetrics.fit)})`);
+            assert.ok(mobMetrics.fit.left >= mobMetrics.fit.margins.left - 2 && mobMetrics.fit.right <= mobMetrics.iw - mobMetrics.fit.margins.right + 2 && mobMetrics.fit.top >= mobMetrics.fit.margins.top - 2 && mobMetrics.fit.bottom <= 844 - mobMetrics.fit.margins.bottom + 2, '完整棋盘应避开 HUD 与暂停');
 
             // 验证移动端单指平移、双指无极 Z 轴旋转（不手动改俯仰 + 惯性滑行）及高度自动计算俯仰
             const mobGesture = await mobPage.evaluate(async () => {

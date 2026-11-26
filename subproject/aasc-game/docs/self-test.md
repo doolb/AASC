@@ -1,5 +1,15 @@
 # 自测记录
 
+## 2026-11-26 迷途猪参考 UI 与纯代码水彩
+
+- 137 项相关唯一检查通过：`npm run test:pig-web` 119；`npm run test:pig-ui` 6 + 新增 HUD 布局定向 1，共 UI 7；`npm run test:pig-3d` 5；`npm run test:pig-editor-hud` 5；`npm run test:pig-animation` 1。
+- 同尺寸真实 DOM 与原图对照：90px 关卡标题、40px 动作、30px 标签/输入、184×68 暂停、300px 三圈时钟；圆润字体加载与失败、原生可编辑输入、四格状态独立。实际图见 `design/assets/mitu-ui-reference-dom-v2.png`。
+- 48 环境实际 Canvas 纸面像素：正文最低 4.572、浅控件 4.902、大号粗体主动作 3.195；576 相位语义色通过，144 次真实选中扇区悬停最低 5.017。
+- 确认无外部水彩图片请求；固定种子驱逐重建相同、八组上限、48 相位复用、Canvas 不可用纯色回退。一次 CPU 抽样 14 组累计约 14.67 秒，缓存不重复生成；无新增可见 canvas。
+- 真实 3D 点击/手势/设置、四格相机隔离与恢复、编辑物件旋转/替换/铁笼尺寸、草稿/分享兼容、暂停与原生焦点通过；320/360/390 竖屏、568/844 矮横屏、桌面边界/滚动/棋盘比例/镜头避让通过。
+- 修复放大 UI 后 2D 棋盘高度、四格定位/小屏时钟及透明 checkbox 逃出滚动裁切；相机断言等待字体和 ResizeObserver 布局收敛，并同时验证完整避让与宽/高约束边填满。
+- 证据：`/home/as/.cache/pig-reference-code-i/`；更早的材质探索和失败记录保留于相邻 `pig-reference-ui-i`。本轮未修改玩法规则或构建 APK。
+
 2026-11-12：`npm run test` 2/2 通过，覆盖二维码生成识别、实际房间服务 HTTP 和 WebSocket、两玩家加入、尺寸设置、非法落子、五连获胜、断线重连、房主服务重启恢复、Chromium 加载页面、邀请二维码识别和通过二维码图片加入。`npm run build:apk` 调试构建成功；真实 Android 设备 Wi-Fi、扫描、后台生命周期仍需单独验收。
 
 2026-11-12：新增内网中转后 `npm run test` 4/4 通过：验证中转房主身份、跨房间隔离及伪造快照拒绝、两个真实 Chromium 页面建房落子、房主刷新和关闭后恢复，原 APK 服务与扫码测试继续通过。其后补充双方实际落子验证，`node --test tests/relay.test.js` 2/2 通过；包含新网页的 `npm run build:apk` 调试构建成功，真实 Android 双设备测试未执行。

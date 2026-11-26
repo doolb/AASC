@@ -1,9 +1,9 @@
-import { acquireUiTheme } from './ui-theme.mjs?v=20261126g';
+import { acquireUiTheme } from './ui-theme.mjs?v=20261126i';
 import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126c';
 import { mapUrl } from './share-codec.mjs?v=20261126c';
 
 import { planEditorAction, selectionCells, cellBounds } from './editor-actions.mjs?v=20261126c';
-import { createEditorHud } from './editor-hud.mjs?v=20261126g';
+import { createEditorHud } from './editor-hud.mjs?v=20261126i';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
@@ -307,7 +307,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(generation);
             if (!currentSurface) return;
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126g');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126i');
             if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
             debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
             modeBar.querySelector('#workshopModeStatus').textContent = '';

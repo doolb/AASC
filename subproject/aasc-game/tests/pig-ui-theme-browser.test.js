@@ -24,7 +24,7 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         async function holo(name) { const p = await page.evaluate(key => window.__pig3d.holoButton(key), name); assert.ok(p, name); await page.mouse.click(p.x, p.y); }
         await page.goto('http://127.0.0.1:' + port + '/?level=2');
         await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready', { timeout: 90000 });
-        assert.equal(await surface('#startupContinue'), await themed('#startupContinue')); assert.equal(await surface('#startupNew'), await themed('#startupNew', '--neo-accent'));
+        assert.equal(await surface('#startupContinue'), await themed('#startupContinue', '--neo-control-surface')); assert.equal(await surface('#startupNew'), await themed('#startupNew', '--neo-accent'));
         await page.screenshot({ path: '/tmp/mitu-watercolor-startup.png' });
         await page.click('#startupContinue');
         while (await page.$('#levelIntro[open]')) { assert.equal(await surface('#levelIntro'), await themed('#levelIntro')); await page.click('#introContinue'); }
@@ -74,7 +74,7 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         }
         // 实际环境接口驱动 48 组组合；全站 DOM 变量跟随，纹理只因季节/天气改变。
         const matrix = await page.evaluate(async () => {
-            const theme = await import('./ui-theme.mjs?v=20261126g');
+            const theme = await import('./ui-theme.mjs?v=20261126i');
             const rows = [];
             for (const season of ['spring', 'summer', 'autumn', 'winter']) for (const weather of ['sunny', 'cloudy', 'rain']) {
                 window.__pig3d.setSeasonWeather(season, weather);
@@ -159,16 +159,31 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         await page.click('[data-mode="tools"]'); await wait(150);
         await page.screenshot({ path: '/tmp/mitu-watercolor-debug-ui.png' });
         await page.click('[data-mode="exit"]'); await page.waitForFunction(() => !window.__pigWorkshop.getState().mode);
-        const restoredTheme = await page.evaluate(async () => (await import('./ui-theme.mjs?v=20261126g')).getThemeState());
+        const restoredTheme = await page.evaluate(async () => (await import('./ui-theme.mjs?v=20261126i')).getThemeState());
         assert.equal(restoredTheme.overrides, 0); assert.equal(restoredTheme.key, restoredTheme.baseKey);
         assert.equal(await page.$$eval('.game-hud', nodes => nodes.length), 1);
         assert.equal(await page.$eval('.game-hud', el => el.hidden), false);
         assert.equal(await page.$$eval('#scene3d canvas', nodes => nodes.length), 1);
+        assert.deepEqual(errors, []);
+    } finally { await browser?.close(); server.kill('SIGTERM'); }
+});
+
+// 二维布局独立检查，避免一次小屏样式回归必须重跑全部软件 3D 场景。
+test('二维后备大字号、竖屏暂停与棋盘最小空间', { timeout:90000 }, async t=>{
+    if(!existsSync('/usr/bin/chromium')) {t.skip('需要 Chromium');return;}
+    const port=26400+Math.floor(Math.random()*200),errors=[];
+    const server=spawn(process.execPath,['scripts/serve-pig-level.js'],{env:{...process.env,PIG_LEVEL_PORT:String(port)},stdio:'pipe'});let browser;
+    try {
+        await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});
+        browser=await require('puppeteer-core').launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+        const page=await browser.newPage();page.on('pageerror',e=>errors.push(e.message));
+        const surface=selector=>page.$eval(selector,el=>getComputedStyle(el).backgroundColor);
+        const themed=(selector,token='--neo-surface')=>page.$eval(selector,(el,name)=>{const value=getComputedStyle(el).getPropertyValue(name).trim();return 'rgb('+value.slice(1).match(/../g).map(v=>parseInt(v,16)).join(', ')+')';},token);
         await page.goto('http://127.0.0.1:' + port + '/?level=2&view=2d');
         await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready', { timeout: 90000 });
         await page.click('#startupContinue');
-        assert.equal(await surface('.game-card'), await themed('.game-card')); assert.equal(await surface('#resetButton'), await themed('#resetButton'));
-        assert.equal(await surface('#pauseButton'), await themed('#pauseButton'));
+        assert.equal(await surface('.game-card'), await themed('.game-card')); assert.equal(await surface('#resetButton'), await themed('#resetButton', '--neo-control-surface'));
+        assert.equal(await surface('#pauseButton'), await themed('#pauseButton', '--neo-control-surface'));
         for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }]) {
             await page.setViewport(viewport);
             assert.ok(await page.$eval('.app', el => el.scrollWidth <= el.clientWidth + 1));
@@ -183,6 +198,6 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         }
         await page.setViewport({ width: 390, height: 844 });
         await page.screenshot({ path: '/tmp/mitu-watercolor-2d-mobile.png' });
-        assert.deepEqual(errors, []);
-    } finally { await browser?.close(); server.kill('SIGTERM'); }
+        assert.deepEqual(errors,[]);
+    } finally {await browser?.close();server.kill('SIGTERM');}
 });
