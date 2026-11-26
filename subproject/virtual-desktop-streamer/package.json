@@ -2,19 +2,25 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
-    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release",
+    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release",
     "test": "dotnet run --project tests/HostTests/HostTests.csproj -c Release --",
     "test:web": "node scripts/test-dashboard.cjs",
     "test:lan": "node scripts/test-lan.cjs",
     "test:web:streamer:windows": "node scripts/test-dashboard-windows.cjs",
     "install:dashboard:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-dashboard-windows.ps1",
+    "install:media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-dashboard-windows.ps1 -RequireMedia -BackupRoot D:/AASC-Tools/StreamerBackups",
     "patch": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch",
+    "patch:media": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch-media",
     "inspect": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- inspect",
     "research:protocol": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- protocol",
+    "research:media": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- media",
+    "research:input-service": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- input-service",
     "test:windows": "node scripts/test-framework.cjs",
     "test:streamer:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-streamer-windows.ps1",
+    "test:media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-media-windows.ps1",
     "init": "node scripts/init-config.cjs",
     "export": "sh scripts/export.sh",
-    "build:export": "sh scripts/build-export.sh"
+    "build:export": "sh scripts/build-export.sh",
+    "test:media:web": "node scripts/test-media-web.cjs"
   }
 }

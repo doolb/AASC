@@ -45,6 +45,8 @@ internal static class DashboardChecks
             check(response.IsSuccessStatusCode && html.Contains("插件运行状态") && response.Content.Headers.ContentType!.MediaType == "text/html", "未登录可读取静态登录页面");
             check(response.Headers.CacheControl!.NoStore && response.Headers.GetValues("X-Frame-Options").Single() == "DENY" &&
                 response.Headers.GetValues("Content-Security-Policy").Single().Contains("connect-src 'self'"), "页面安全响应头");
+            string policy = response.Headers.GetValues("Content-Security-Policy").Single();
+            check(policy.Contains("connect-src 'self' ws://127.0.0.1:*;") && !policy.Contains("ws://*:"), "插件网页允许同机独立媒体端口，禁止任意主机连接");
         }
         using (HttpResponseMessage response = await client.GetAsync("plugins")) check(response.StatusCode == HttpStatusCode.Unauthorized, "公开页面不放行数据接口");
         using (HttpResponseMessage response = await client.GetAsync("/web/plugin-dashboard/plugins")) check(response.StatusCode == HttpStatusCode.NotFound, "网页命名空间不暴露其他 API");

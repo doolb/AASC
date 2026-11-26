@@ -34,7 +34,7 @@ public static class PatchEngine
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    public static void Patch(string input, string hostDirectory, string output)
+    public static void Patch(string input, string hostDirectory, string output, bool mediaHooks = false)
     {
         input = Path.GetFullPath(input);
         output = Path.GetFullPath(output);
@@ -74,7 +74,7 @@ public static class PatchEngine
         try
         {
             string patched = Path.Combine(staging, "VirtualDesktop.Streamer.exe");
-            TokenPreservingWriter.Write(input, patched, startup.MetadataToken.ToUInt32());
+            TokenPreservingWriter.Write(input, patched, startup.MetadataToken.ToUInt32(), mediaHooks);
             long preservedRows = TokenPreservingWriter.ValidateMetadata(input, patched);
             int unchangedMethods;
             File.Copy(host, Path.Combine(staging, HostName));
@@ -93,18 +93,18 @@ public static class PatchEngine
                     throw new InvalidDataException("引导方法缺少异常保护");
                 if (check.MainModule.AssemblyReferences.Any(reference => reference.Name == "System.Private.CoreLib"))
                     throw new InvalidDataException("补丁意外引用了 .NET Core 运行库");
-                unchangedMethods = ValidateOriginalContent(assembly.MainModule, check.MainModule, startup.MetadataToken);
+                unchangedMethods = ValidateOriginalContent(assembly.MainModule, check.MainModule, startup.MetadataToken, mediaHooks);
             }
             if (Hash(input) != ExpectedHash) throw new IOException("输入原件在处理期间发生变化");
             File.WriteAllText(Path.Combine(staging, "patch-manifest.json"), JsonSerializer.Serialize(new
             {
-                patchVersion = 2, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
+                patchVersion = mediaHooks ? 3 : 2, mediaHooks, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
                 preservedMetadataRows = preservedRows, unchangedMethodBodies = unchangedMethods,
                 hostSha256 = Hash(Path.Combine(staging, HostName)), sdkSha256 = Hash(Path.Combine(staging, SdkName)),
                 startup = startup.FullName, originalInstructions = before.Length, startupAnchorToken = "0x06000460",
                 createdUtc = DateTimeOffset.UtcNow,
                 windowsRuntimeValidated = false,
-                note = "仅改变插件引导；原 EXE 签名在修改副本上不再有效；需配套原安装目录资源及 Windows 回归。"
+                note = "插件引导及可选的版本限定媒体桥接；原 EXE 签名在修改副本上不再有效；需配套原安装目录资源及 Windows 回归。"
             }, new JsonSerializerOptions { WriteIndented = true }));
             Directory.Move(staging, output);
             Console.WriteLine("独立修改副本已生成：" + output);
@@ -143,7 +143,7 @@ public static class PatchEngine
         }
     }
 
-    private static int ValidateOriginalContent(ModuleDefinition original, ModuleDefinition modified, MetadataToken startup)
+    private static int ValidateOriginalContent(ModuleDefinition original, ModuleDefinition modified, MetadataToken startup, bool mediaHooks)
     {
         int checkedMethods = 0;
         foreach (TypeDefinition type in original.GetTypes())
@@ -151,10 +151,12 @@ public static class PatchEngine
         {
             if (!method.HasBody || method.MetadataToken == startup) continue;
             MethodDefinition copy = modified.LookupToken(method.MetadataToken) as MethodDefinition ?? throw new InvalidDataException("原方法 token 丢失");
-            if (!copy.HasBody || !Fingerprints(method.Body.Instructions).SequenceEqual(Fingerprints(copy.Body.Instructions)) ||
-                !HandlerFingerprints(method).SequenceEqual(HandlerFingerprints(copy)))
+            bool hooked = mediaHooks && MediaHooks.ModifiedTokens.Contains(method.MetadataToken.ToUInt32());
+            Instruction[] originalCode = hooked ? MediaHooks.OriginalInstructions(copy) : copy.Body.Instructions.ToArray();
+            if (!copy.HasBody || !Fingerprints(method.Body.Instructions, hooked).SequenceEqual(Fingerprints(originalCode, hooked)) ||
+                !HandlerFingerprints(method).SequenceEqual(HandlerFingerprints(copy, originalCode)))
                 throw new InvalidDataException("原方法体发生变化：" + method.MetadataToken);
-            checkedMethods++;
+            if (!hooked) checkedMethods++;
         }
         if (original.Resources.Count != modified.Resources.Count) throw new InvalidDataException("资源数量变化");
         for (int index = 0; index < original.Resources.Count; index++)
@@ -178,12 +180,12 @@ public static class PatchEngine
         return methods[0];
     }
 
-    private static string[] Fingerprints(IEnumerable<Instruction> instructions)
+    private static string[] Fingerprints(IEnumerable<Instruction> instructions, bool normalizeBranches = false)
     {
         Instruction[] sequence = instructions.ToArray();
         Dictionary<Instruction, int> indices = sequence.Select((instruction, index) => (instruction, index))
             .ToDictionary(item => item.instruction, item => item.index);
-        return sequence.Select(instruction => instruction.OpCode.Code + "|" + (instruction.Operand switch
+        return sequence.Select(instruction => (normalizeBranches && instruction.Operand is Instruction ? instruction.OpCode.Code.ToString().Replace("_S", "") : instruction.OpCode.Code.ToString()) + "|" + (instruction.Operand switch
         {
             Instruction target => indices[target].ToString(),
             Instruction[] targets => string.Join(",", targets.Select(target => indices[target])),
@@ -195,9 +197,9 @@ public static class PatchEngine
     private static bool IsHookCall(Instruction instruction) => instruction.OpCode == OpCodes.Call &&
         instruction.Operand is MethodReference target && target.Name == HookName;
 
-    private static string[] HandlerFingerprints(MethodDefinition method)
+    private static string[] HandlerFingerprints(MethodDefinition method, Instruction[]? originalCode = null)
     {
-        Instruction[] sequence = method.Body.Instructions.Where(instruction => !IsHookCall(instruction)).ToArray();
+        Instruction[] sequence = (originalCode ?? method.Body.Instructions.ToArray()).Where(instruction => !IsHookCall(instruction)).ToArray();
         Dictionary<Instruction, int> indices = sequence.Select((instruction, index) => (instruction, index))
             .ToDictionary(item => item.instruction, item => item.index);
         int Index(Instruction? instruction) => instruction == null ? -1 : indices[instruction];

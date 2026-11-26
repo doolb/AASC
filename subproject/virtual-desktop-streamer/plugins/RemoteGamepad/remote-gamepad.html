@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>宿主音频与控制</title>
+<style>body{font:16px system-ui;max-width:780px;margin:40px auto;padding:0 20px;color:#e8edf5;background:#151b26}input,button{font:inherit;padding:10px;margin:5px;border-radius:6px}input{max-width:100%;box-sizing:border-box}#pad{height:240px;background:#263246;border:1px solid #53647f;border-radius:10px;display:grid;place-items:center;touch-action:none}p{line-height:1.7}#status{white-space:pre-wrap;color:#c6d7ee}fieldset{margin-top:24px;border:1px solid #53647f;border-radius:10px}.buttons{display:flex;flex-wrap:wrap;justify-content:center}.buttons button{min-width:54px;touch-action:none;user-select:none}.buttons button.pressed{background:#80baff}#sticks{display:flex;gap:24px;justify-content:center;flex-wrap:wrap}.stick{width:140px;height:140px;border-radius:50%;background:#263246;border:1px solid #53647f;position:relative;touch-action:none;display:grid;place-items:center;user-select:none}.thumb{width:42px;height:42px;border-radius:50%;background:#80baff88;position:absolute;pointer-events:none}.triggers{display:flex;flex-wrap:wrap;justify-content:space-around}.triggers label{display:grid;text-align:center}</style>
+<h1>宿主音频与控制</h1><p>通过 Streamer 插件连接，不需要视频会话。输入管理令牌后连接。</p>
+<label>插件端口 <input id="port" type="number" min="1024" max="65535" value="38960"></label><br>
+<label>令牌 <input id="token" type="password" autocomplete="off"></label>
+<button id="connect">连接</button><button id="disconnect" disabled>断开</button><button id="audio" disabled>播放系统音频</button>
+<p id="status" role="status">未连接</p>
+<label><input id="keyboard" type="checkbox">将键盘发送到宿主（离开网页会释放按键）</label>
+<div id="pad" tabindex="0">鼠标控制区域</div>
+<button id="left">左键单击</button><button id="right">右键单击</button>
+<fieldset id="gamepad" disabled><legend>虚拟手柄</legend>
+<div class="buttons"><button data-button="1">↑</button><button data-button="2">↓</button><button data-button="4">←</button><button data-button="8">→</button><button data-button="4096">A</button><button data-button="8192">B</button><button data-button="16384">X</button><button data-button="32768">Y</button></div>
+<div class="buttons"><button data-button="256">LB</button><button data-button="512">RB</button><button data-button="32">Back</button><button data-button="16">Start</button><button data-button="64">L3</button><button data-button="128">R3</button></div>
+<div id="sticks"><div class="stick" id="leftStick">左摇杆<span class="thumb"></span></div><div class="stick" id="rightStick">右摇杆<span class="thumb"></span></div></div>
+<div class="triggers"><label>LT<input id="leftTrigger" type="range" min="0" max="255" value="0"></label><label>RT<input id="rightTrigger" type="range" min="0" max="255" value="0"></label></div>
+</fieldset>
+<script>
+(() => {
+  const byId = (id) => document.getElementById(id);
+  let socket = null;
+  let audioContext = null;
+  let nextAudio = 0;
+  let ready = false;
+  let ping = null;
+  const gamepad = {buttons:0,leftTrigger:0,rightTrigger:0,leftX:0,leftY:0,rightX:0,rightY:0};
+  const status = (text) => { byId('status').textContent = text; };
+  const send = (message) => { if (ready && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
+  const input = (kind, extra = {}) => send({type:'input.send', kind, ...extra});
+  const sendGamepad = () => input('Gamepad',gamepad);
+  const release = () => {
+    for (const key of Object.keys(gamepad)) gamepad[key] = 0;
+    document.querySelectorAll('[data-button]').forEach((button) => button.classList.remove('pressed'));
+    document.querySelectorAll('.thumb').forEach((thumb) => { thumb.style.transform = ''; });
+    byId('leftTrigger').value = 0; byId('rightTrigger').value = 0;
+    send({type:'input.release'});
+  };
+  const close = async () => {
+    release(); ready = false;
+    clearInterval(ping); ping = null;
+    if (socket) socket.close();
+    socket = null;
+    if (audioContext) await audioContext.close();
+    audioContext = null;
+    byId('connect').disabled = false; byId('disconnect').disabled = true; byId('audio').disabled = true; byId('gamepad').disabled = true;
+  };
+  byId('connect').addEventListener('click', () => {
+    const port = Number(byId('port').value);
+    const token = byId('token').value;
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || !token) { status('请输入有效端口和令牌'); return; }
+    byId('connect').disabled = true;
+    const current = new WebSocket(`ws://${location.hostname}:${port}/session`);
+    socket = current; current.binaryType = 'arraybuffer';
+    current.addEventListener('open', () => { current.send(JSON.stringify({type:'session.authenticate',token})); byId('token').value = ''; });
+    current.addEventListener('message', (event) => {
+      if (current !== socket) return;
+      if (typeof event.data === 'string') {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'session.ready') {
+            ready = true; byId('disconnect').disabled = false; byId('audio').disabled = !message.audio; byId('gamepad').disabled = !message.gamepad;
+            ping = setInterval(() => send({type:'session.ping'}),5000);
+            status('已认证连接。音频与控制由宿主提供。');
+          }
+          if (message.type === 'audio.ready') status(`音频已启动：${message.sampleRate} Hz / ${message.channels} 声道 / ${message.bitsPerSample} bit`);
+          if (message.type === 'session.error') status(`连接失败：${message.error}`);
+        } catch { status('收到无效响应'); }
+        return;
+      }
+      if (!audioContext) return;
+      const pcm = new DataView(event.data);
+      const frames = pcm.byteLength / 4;
+      const buffer = audioContext.createBuffer(2, frames, 48000);
+      for (let channel = 0; channel < 2; channel++) {
+        const data = buffer.getChannelData(channel);
+        for (let index = 0; index < frames; index++) data[index] = pcm.getInt16(index * 4 + channel * 2, true) / 32768;
+      }
+      if (nextAudio < audioContext.currentTime || nextAudio > audioContext.currentTime + 0.35) nextAudio = audioContext.currentTime + 0.04;
+      const source = audioContext.createBufferSource(); source.buffer = buffer; source.connect(audioContext.destination); source.start(nextAudio); nextAudio += frames / 48000;
+    });
+    current.addEventListener('error', () => status('无法连接插件端口'));
+    current.addEventListener('close', async () => { if (current === socket) { await close(); status('连接已断开，输入已释放'); } });
+  });
+  byId('disconnect').addEventListener('click', async () => { await close(); status('已断开'); });
+  byId('audio').addEventListener('click', async () => {
+    try { audioContext = new AudioContext({sampleRate:48000}); await audioContext.resume(); send({type:'audio.start'}); byId('audio').disabled = true; }
+    catch { status('浏览器无法启动音频播放'); }
+  });
+  const pad = byId('pad');
+  let lastMove = 0;
+  pad.addEventListener('pointermove', (event) => {
+    if (performance.now() - lastMove < 25) return;
+    lastMove = performance.now();
+    const bounds = pad.getBoundingClientRect();
+    input('MouseMove', {x:Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)), y:Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))});
+  });
+  pad.addEventListener('contextmenu', (event) => event.preventDefault());
+  const click = (code) => { input('MouseDown',{code}); setTimeout(() => input('MouseUp',{code}),80); };
+  byId('left').addEventListener('click', () => click(1)); byId('right').addEventListener('click', () => click(2));
+  pad.addEventListener('wheel', (event) => { event.preventDefault(); input('Scroll',{x:0,y:Math.sign(-event.deltaY)*15}); },{passive:false});
+  for (const [eventName,kind] of [['keydown','KeyDown'],['keyup','KeyUp']]) document.addEventListener(eventName, (event) => {
+    if (!ready || !byId('keyboard').checked || event.target instanceof HTMLInputElement) return;
+    if (event.keyCode < 1 || event.keyCode > 254) return;
+    event.preventDefault(); input(kind,{code:event.keyCode});
+  });
+  byId('keyboard').addEventListener('change', release);
+  window.addEventListener('blur',release); window.addEventListener('pagehide',release);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+  document.querySelectorAll('[data-button]').forEach((button) => {
+    const bit = Number(button.dataset.button);
+    button.addEventListener('pointerdown', (event) => { event.preventDefault(); button.setPointerCapture(event.pointerId); gamepad.buttons |= bit; button.classList.add('pressed'); sendGamepad(); });
+    for (const name of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(name, () => { gamepad.buttons &= ~bit; button.classList.remove('pressed'); sendGamepad(); });
+  });
+  for (const side of ['left','right']) {
+    const stick = byId(`${side}Stick`);
+    let pointer = null;
+    let last = 0;
+    const move = (event) => {
+      const bounds = stick.getBoundingClientRect();
+      let x = (event.clientX - bounds.left - bounds.width/2) / (bounds.width/2);
+      let y = (event.clientY - bounds.top - bounds.height/2) / (bounds.height/2);
+      const length = Math.max(1,Math.hypot(x,y)); x /= length; y /= length;
+      gamepad[`${side}X`] = Math.round(x*32767); gamepad[`${side}Y`] = Math.round(-y*32767);
+      stick.querySelector('.thumb').style.transform = `translate(${x*45}px,${y*45}px)`;
+      sendGamepad();
+    };
+    stick.addEventListener('pointerdown', (event) => { event.preventDefault(); pointer = event.pointerId; stick.setPointerCapture(pointer); move(event); });
+    stick.addEventListener('pointermove', (event) => { if (pointer !== event.pointerId || performance.now()-last < 25) return; last = performance.now(); move(event); });
+    for (const name of ['pointerup','pointercancel','lostpointercapture']) stick.addEventListener(name, () => { pointer = null; gamepad[`${side}X`] = 0; gamepad[`${side}Y`] = 0; stick.querySelector('.thumb').style.transform = ''; sendGamepad(); });
+    const trigger = byId(`${side}Trigger`);
+    trigger.addEventListener('input', () => { gamepad[`${side}Trigger`] = Number(trigger.value); sendGamepad(); });
+    for (const name of ['pointerup','pointercancel']) trigger.addEventListener(name, () => { trigger.value = 0; gamepad[`${side}Trigger`] = 0; sendGamepad(); });
+  }
+})();
+</script></html>

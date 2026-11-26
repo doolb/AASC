@@ -13,3 +13,5 @@ Host 保留认证、权威状态 API 和路由；SDK 新增可选网页能力，
 2026-11-26 已完成以上实现与验收：Linux 55 项共享逻辑/HTTP 检查及 Chromium 交互检查通过；Windows Framework 真实域检查通过，部署后使用现有 Vivaldi 验证实际进程的网页登录、状态、自动刷新和退出。修复 Framework 直接写受限认证响应头导致未登录返回 500 的问题，现未登录/错误令牌返回 Bearer 401。已启用 192.168.1.101 本机 38890 回环管理，原 EXE 哈希保持不变；管理插件当前 installed/enabled/running 均为 true，网页入口已打开。
 
 后续同日按用户确认开放 [局域网 HTTP 管理](lan-management.md)，`http://192.168.1.101:38890/` 与原本机入口同时可用，认证保持；从 39 的直接 HTTP 与浏览器验收通过。
+
+媒体插件页面复用同一路由时，`GetPage` 仍返回基础 `text/html`，由 Host 加字符集。Host 的 CSP 允许当前绑定主机地址的独立 WebSocket 端口，以支持 38960 音频/控制，媒体会话继续单独认证；不放开其他主机来源。见[媒体设计](remote-gamepad-plugin.md)。

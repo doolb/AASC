@@ -2,6 +2,17 @@
 
 ### Streamer 扩展
 
+- ✅ [2026-11-26] 实现并在 192.168.1.101 部署宿主音频/控制插件，支持无视频网页连接。
+  - 新增 `Plugin.Sdk/IHostMediaServices.cs`、`Plugin.Host/HostMediaHub.cs`、`NativeMediaBackend.cs` 与 `plugins/RemoteGamepad`；跨真实 AppDomain 的认证/音频/输入会话复用原厂 LoopbackCapture、命名管道及共享状态，无独立 remote-gamepad 服务端依赖。
+  - 新增版本限定 `MediaHooks.cs`/`MediaReport.cs`、`patch:media` 与研究命令。保护 441289 行原元数据、129700 个未修改方法体及资源；媒体补丁 EXE 为 `0441d46b021abe730291d3e603e88c075a6635017a5be7e3c6f5ccfb58c4e23a`，原件及备份摘要不变。原四通道保留，首版与插件媒体互斥。
+  - 修复本地 WCF 绑定、端点就绪重试、键盘实际大小 25、外层状态偏移 8 和主屏鼠标像素单位；临时固定样本探针已移除。修复认证错误响应被 Abort 丢弃、管理网页 ContentType 被拒绝和跨端口 CSP 问题。
+  - `RemoteGamepad` 在 HTTP/WS 38960 提供令牌认证、PCM16LE/48000/双声道、键鼠和虚拟手柄，网页支持按钮/双摇杆/扳机、失焦释放及 WebAudio 播放；有界音频队列、会话/帧/超时限制及单控制租约。38890 管理网页仍显示两个正式插件，局域网 LocalSubnet 可直连；没有 Linux 中转。
+  - 安装脚本增加媒体清单校验、D 盘备份、媒体端口规则、实际文件摘要回执及回滚；新增 Windows 媒体和 Chromium 自测脚本与 npm 入口。保留现有令牌、其他插件和用户工作区改动。
+  - 构建及 FrameworkSmoke 编译 0 warning/0 error；含真实原件的 112 项检查通过，最后一轮无原件快速检查 101 项及管理页 Chromium 回归通过；Windows 安装脚本解析与缺少媒体目录时无副作用拒绝通过。Windows 真域代理/DTO/PCM/管理路由/卸载释放通过。
+  - Windows 实际程序键盘、鼠标、全部 XInput 字段、断线松键及系统回环 PCM 通过：49920 字节、峰值 3599。39 的 Chromium 直连管理路由验证认证/WebAudio/控制/失焦/断开/手机布局通过，收到 59520 字节并调度 20 帧。
+  - 最终 EXE/Host/SDK/插件及原件备份摘要核对通过，Streamer PID 1968 运行，测试断开后原厂输入 Server 已退出；已打开媒体网页。完整 VR 客户端兼容/原生切换及多设备恢复仍需补测，震动、旧 remote-gamepad TCP、物理手柄采集和插件视频未实现，相关后续保留 todo。
+  - 同步 README、usage、design/spec 索引与正文、实施 task 和 todo；临时测试凭据和一次性任务插件已移除，原厂二进制、报告及截图不提交。
+
 - ✅ [2026-11-26] 补充宿主音频/输入复用的静态核查，调整音频控制插件待确认方案。
   - 定位 `LoopbackCapture` 与原输入服务/共享内存；当前 SDK 无相关 API，采集启动仍耦合完整连接，隔离插件域需要主域能力代理，单纯开放端口不足。
   - 同步 `design/remote-gamepad-plugin.md`、对应 spec/task 和 todo：优先宿主复用，独立 WASAPI/ViGEm 为备选；记录格式适配、缓冲复制、设备恢复、会话资源归属及必要版本限定补丁。

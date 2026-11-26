@@ -1,21 +1,55 @@
-# 音频控制插件伪代码草案（尚未实现）
+# 宿主音频与控制插件伪代码
 
 ```text
-已有声明 = 插件 Start/Stop、管理认证 API、独立 AppDomain、remote-gamepad AudioServer/ControlServer/KeyboardServer 与协议帧
-已有约束 = 原生 Streamer 四通道与媒体生命周期耦合；remote-gamepad net6.0；Host net471；现有维护服务端口必须保留
-新增定义 = 主域宿主能力桥接、可版本化音频格式与输入 DTO、RemoteGamepadPlugin、Framework 兼容网络收发、音频/控制状态、显式局域网旧协议兼容配置
-进入实施 = 用户确认首版为音频/键鼠/手柄及现有客户端兼容 → 先更新正式接口与自测 spec → 再写源代码
-插件安装 = 校验插件及依赖清单 → 专属目录部署 → 只解析本插件允许的依赖 → 不替换 Host/SDK/厂商程序集
-宿主桥接 = 原程序主 AppDomain 创建能力代理 → PluginRuntime 传递跨域接口 → 插件仅访问代理与 DTO，不向插件域重新加载厂商 EXE 以寻找运行中静态对象
-能力准备 = 按原 EXE 版本定位音频与输入入口 → 解耦完整连接和视频启动依赖 → 校验独立会话、线程及原厂服务的资源归属 → 暴露实际可用能力；未验证能力不可宣称可用
-插件启用 = 校验宿主桥接能力/端口及兼容配置 → 创建取消信号与服务 → 监听成功才报告已运行
-控制连接 = 识别协议握手并按模式认证 → 解析与规范化输入 DTO → 宿主桥接调用已有输入路径 → 按已验证能力回传反馈 → 超时/断开统一释放本会话输入
-音频连接 = 接收握手并按模式认证 → 申请宿主音频会话 → 获取并返回准确格式 → 捕获回调在厂商复用缓冲前复制音频 → 有界非阻塞队列交付插件 → 适配客户端帧格式并发送 → 拥塞丢旧帧 → 断开释放订阅
-共享资源 = 宿主管理原生与插件使用者 → 按归属释放音频与输入 → 不伪造原生完整连接状态，不因插件断开停止原生会话或改坏系统默认音频设备
-回退方案 = 仅在宿主能力桥接实证不可用时评估迁移独立 WASAPI/ViGEm；另行明确范围，不默认复制整套 remote-gamepad 服务
-视频边界 = 首版不创建插件屏幕采集、编码和画面传输；原厂完整会话保持既有逻辑
-插件停用 = 取消全部监听和会话 → 宿主释放本插件键鼠/手柄状态 → 释放音频订阅及本插件资源 → 等待清理完成 → 卸载插件域
-服务异常 = 清理相关资源 → 记录可供查询的错误状态 → 禁止虚假 running 状态
-网页阶段 = 确认浏览器客户端契约 → 扩展认证流式传输能力；不能把当前静态网页接口当作媒体接口
-自测 = Framework 构建/真实跨域桥接 → 无原生客户端时独立音频与控制 → 音频实际格式及播放/各类输入/可用反馈 → 原生与插件并用及断线资源归属 → 启停释放与设备恢复 → 端口隔离 → 无插件视频采集或流量
+构建 = SDK/Host/插件生产目标 net471；Linux 协议自测 net10；插件只引用 SDK
+补丁输入 = 校验原件 SHA-256、1.34.19.0、MVID、启动锚点 → 拒绝未知文件/已有输出/重解析点
+补丁输出 = 在独占暂存目录写独立 EXE 和 Host/SDK → 追加引导及可选媒体委托桥 → 全量原元数据/原方法/资源审计 → 写摘要清单 → 原子改名为最终新目录；不修改输入原件
+媒体挂钩 = 0x060001C3 前缀判断传输对象：非空进入原回调，空调用独立 PCM 代理后返回；0x06000467 前缀撤销插件租约后进入原媒体循环；新增委托包装捕获异常
+宿主启动 = 读取现有 HostConfig → 创建 NativeMediaBackend 和 HostMediaHub → PluginRuntime 工厂持有主域 Hub → 恢复插件和管理入口
+能力定位 = 只接受已审计 EXE 身份与追加桥接类型 → 按 token 解析厂商字段及接口 → 缺少挂钩报告 media_patch_required；原生完整会话活动时报告 native_session_active
+插件域 = 每插件创建 MarshalByRef 主域服务 → 通过可序列化 PluginContext 传入隔离域 → 插件调用 SDK 代理；不在插件域重新加载厂商 EXE
+宿主接口 = IHostMediaServices：GetCapabilities、Authenticate、OpenSession；IHostMediaSession：StartAudio、ReadAudio、StopAudio、SendInput、ReleaseInput、Close
+配额 = 每插件最多四会话，全局最多十六；关闭会话后回收名额；插件停用后服务代理拒绝新会话
+```
+
+```text
+开始音频 = 检查无原生会话 → 首订阅通过原 IServiceManager.Connect 申请本 PID 服务 → 创建空传输的原 LoopbackCapture → 等待原 IWaveSource 就绪 → 校验实际 PCM16LE/48000/双声道 → 回传格式
+采集回调 = 从原 IWaveSource 读取最多 4096 字节一块 → 校验长度与双声道帧对齐 → 厂商缓冲复用前复制 → 为各已订阅会话入队；队列超过十二帧时丢最旧帧
+读取音频 = 每次等待 0..500 毫秒 → 已关闭/未订阅/能力撤销时拒绝 → 返回一帧或 null；跨域序列化得到插件自己的副本
+停止音频 = 撤销该订阅并唤醒等待 → 其他订阅仍存在则保留后端 → 最后一个订阅结束则调用原 Dispose、等待捕获线程退出、IAudioService 恢复默认输出设备 → 无输入租约时归还本 PID 的原服务连接
+原生开始 = 媒体原循环调用 IServiceManager.Connect 之前，关闭插件音频并释放输入 → 继续原程序；不与同 PID 的完整原生会话共享服务引用计数
+```
+
+```text
+输入申请 = 校验 DTO/范围及单一控制租约 → IServiceManager.Connect → 检查原厂 Server EXE 摘要 → 原 IInputInjection.Connect(false)、UseGamepadEmulation(true) → 打开 VirtualDesktop.InputInjection 共享记录
+本地管道 = 使用原程序集契约及 net.pipe://localhost/VirtualDesktop/{契约名}，NetNamedPipeSecurityMode.None；仅对 EndpointNotFound 每 250 毫秒重建通道重试，最多二十次且五秒预算；其他错误立即返回
+布局 = 对字段声明类型运行 sizeof 和 ldflda 地址差 → 计算外层状态偏移、状态大小、键盘八槽/鼠标/手柄/控制标志/模型偏移 → 检查边界与键盘槽格式；不依赖混淆字段名称、ClassSize 或声明顺序
+共享记录 = 状态块实际偏移 8、状态大小 104、键盘大小 25；始终只写/清零 stateOffset 开始的状态范围，不覆盖外层反馈和服务状态
+键盘 = VK 1..254 → MapVirtualKey 模式 4 → 维护最多八个按下扫描码 → 按实际三字节槽偏移编码快照 → 写入状态块
+鼠标 = 0..1 坐标乘当前主显示器像素尺寸 → 写绝对鼠标模式/活动标志及像素位置；按钮 1/2/3 映射左/右/中；滚轮通过原 InjectScrollInput
+手柄 = 校验按钮 0..65535、扳机 0..255、四轴 -32768..32767 → 原 Xbox360 模型与连接标志 → 写全量快照
+输入释放 = 仅拥有者可释放 → 清零状态块 → 原 ReleaseInput 和 Disconnect → 释放映射与通道 → 归还空闲服务连接；清理异常不覆盖最初业务错误
+会话关闭 = 先标记关闭并唤醒读取 → 停止自己的音频 → finally 释放自己的输入和会话名额
+插件卸载 = 先撤销所属全部主域会话 → 插件取消监听/会话并等待清理 → 原 AppDomain 卸载；卸载失败保留错误以便重试
+```
+
+```text
+插件启动 = 读取 data/remote-gamepad/remote-gamepad.json 的 port（默认 38960） → 校验 1024..65535 → 使用宿主显式主机地址及回环监听 HTTP/WebSocket → 监听失败则启用失败
+网页入口 = 独立端口 GET / 或管理路由 /web/remote-gamepad/ → 公开静态网页；GetPage 返回 text/html，Host 添加 UTF-8 → CSP 允许当前绑定主机的 WebSocket 端口，禁止任意其他主机
+WebSocket = GET /session；拒绝 URL 查询参数；最多十二工作连接，JSON 最大 4096 字节
+认证 = 五秒内首条 {type:session.authenticate,token} → 主域验证现有 Bearer 令牌 → 清除帧中令牌 → 失败回 session.error/unauthorized 并有界关闭；成功才 OpenSession 并发送 session.ready 能力
+音频消息 = audio.start → StartAudio → audio.ready 包含 sampleRate/channels/bitsPerSample → 异步发送二进制 PCM；慢发送超过两秒取消并关闭
+输入消息 = input.send + kind/规范字段 → 主域校验并注入 → input.accepted；input.release → 释放所属输入
+保活 = session.ping → session.pong；十五秒无控制消息则关闭；网页每五秒发送 ping
+非法消息 = 未知 type/kind、超长、二进制请求、无效 JSON 或字段范围 → 受控错误并关闭；不记录认证帧或令牌
+网页播放 = 用户点击后创建 AudioContext → PCM 双声道转浮点 → 按时间调度 AudioBufferSource；超前超过 350 毫秒或落后时重设到当前时间加 40 毫秒
+网页输入 = 鼠标区域、可选键盘、虚拟手柄按钮/双摇杆/扳机 → input.send；松开触点归零；失焦/隐藏/断线发送释放；令牌只在连接内存中使用、不持久化
+插件停用 = 取消全部连接、关闭监听、等待工作线程退出；主域已先撤销该插件资源
+媒体部署 = 校验 EXE/Host/SDK 清单摘要 → 备份本次精确目标到指定 D 盘 → 停程序、复制并验摘要、保留令牌及其他启用项 → 启动验证两插件/页面/防火墙 → 回执实际文件摘要；失败精确回滚
+媒体 npm 入口 = RequireMedia 标记要求显式传入 MediaDirectory；缺少时在读取安装文件或停止程序前拒绝，避免参数重复或误执行仅管理 DLL 更新
+```
+
+```text
+自测层级 = Linux 假后端验证队列/引用计数/租约/失败清理 + 真实 HTTP/WebSocket → 原 EXE 全量补丁审计 → Windows Framework 实际透明代理/跨域值/卸载 → Windows 实际宿主键鼠/XInput/断线/有声 PCM → 39 的真实 Chromium 跨端口/WebAudio/网页输入/失焦/手机布局
+边界 = 不创建插件视频对象；原四通道保持；原生完整客户端切换尚需实机回归；震动能力 false；旧 remote-gamepad TCP、物理手柄浏览器采集、多显示器选择和长时性能暂未实现/验收
 ```

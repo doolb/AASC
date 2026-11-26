@@ -35,3 +35,7 @@ Windows 认证失败 = 通过 Response.AddHeader 设置 Bearer 挑战头 → 返
 安装 = 备份现有宿主 DLL 和配置 → 关闭指定 Streamer → 更新 SDK / Host / 网页插件 → 显式启用管理插件和回环管理 → 启动校验 → 失败恢复备份
 自测 = 真 HTTP 认证与资源隔离 + 浏览器登录/刷新/退出/XSS + Framework 真实域网页跨域返回/停用/恢复 + Windows 实际进程验证
 ```
+
+```text
+媒体静态页 = GetPage 只返回基础媒体类型 → Host 允许列表验证并加 UTF-8 → CSP connect-src 保留 self，额外允许 ws://当前绑定主机:* → 媒体端口独立认证；禁止任意主机通配
+```

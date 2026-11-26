@@ -34,6 +34,7 @@ void Reject(Action action, string name)
 try
 {
     await DashboardChecks.RunAsync(root, Check);
+    await MediaChecks.RunAsync(root, Check);
     string token = new string('a', 64);
     HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
     config.Validate();
@@ -195,6 +196,14 @@ try
         string repeated = Path.Combine(root, "repeated");
         PatchEngine.Patch(source, hostDirectory, repeated);
         Check(PatchEngine.Hash(Path.Combine(patched, "VirtualDesktop.Streamer.exe")) == PatchEngine.Hash(Path.Combine(repeated, "VirtualDesktop.Streamer.exe")), "相同输入重复生成的 EXE 哈希一致");
+        string mediaPatched = Path.Combine(root, "media-patched");
+        PatchEngine.Patch(source, hostDirectory, mediaPatched, true);
+        Check(TokenPreservingWriter.ValidateMetadata(source, Path.Combine(mediaPatched, "VirtualDesktop.Streamer.exe")) > 441000, "媒体补丁完整保留原元数据编号、堆偏移和成员区间");
+        using (AssemblyDefinition mediaAssembly = AssemblyDefinition.ReadAssembly(Path.Combine(mediaPatched, "VirtualDesktop.Streamer.exe")))
+        {
+            Check(mediaAssembly.MainModule.GetType(MediaHooks.TypeName).Methods.All(method => method.Body.ExceptionHandlers.Count == 1), "媒体跨域回调均有异常保护");
+            Check(!mediaAssembly.MainModule.AssemblyReferences.Any(reference => reference.Name == "Aasc.Streamer.Plugin.Host"), "媒体桥接通过委托连接，不硬引用宿主");
+        }
         using (AssemblyDefinition result = AssemblyDefinition.ReadAssembly(Path.Combine(patched, "VirtualDesktop.Streamer.exe")))
         {
             Mono.Cecil.MethodDefinition startup = result.MainModule.GetType("VirtualDesktop.Streamer.App").Methods.Single(method => method.Name == "OnStartup");

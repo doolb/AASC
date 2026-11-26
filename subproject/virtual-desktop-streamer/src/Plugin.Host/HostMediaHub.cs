@@ -1,0 +1,253 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Aasc.Streamer.Plugin.Sdk;
+
+namespace Aasc.Streamer.Plugin.Host
+{
+    /// <summary>主域后端边界；真实后端只调用已有厂商能力，测试后端验证租约和队列。</summary>
+    public interface IHostMediaBackend : IDisposable
+    {
+        event Action? Revoked;
+        HostMediaCapabilities GetCapabilities();
+        void StartAudio(Action<byte[], int, int> publish);
+        void StopAudio();
+        void SendInput(HostInputCommand command);
+        void ReleaseInput();
+    }
+
+    public sealed class HostMediaHub : IDisposable
+    {
+        private readonly object gate = new object();
+        private readonly object audioGate = new object();
+        private readonly object inputGate = new object();
+        private readonly IHostMediaBackend backend;
+        private readonly HostConfig config;
+        private readonly HashSet<HostMediaSession> sessions = new HashSet<HostMediaSession>();
+        private HostMediaSession? inputOwner;
+        private bool disposed;
+
+        public HostMediaHub(IHostMediaBackend backend, HostConfig config) { this.backend = backend; this.config = config; backend.Revoked += Revoke; }
+        public HostPluginMediaServices CreateServices() => new HostPluginMediaServices(this);
+        internal HostMediaCapabilities GetCapabilities()
+        {
+            HostMediaCapabilities result = backend.GetCapabilities();
+            result.ListenAddress = new Uri(config.Prefix).Host;
+            return result;
+        }
+        internal bool Authenticate(string value) => config.Authenticate(value);
+        internal void CheckAudio() { if (!backend.GetCapabilities().Audio) throw new InvalidOperationException("宿主音频已不可用"); }
+        internal HostMediaSession Open()
+        {
+            lock (gate)
+            {
+                if (disposed) throw new ObjectDisposedException(nameof(HostMediaHub));
+                if (sessions.Count >= 16) throw new InvalidOperationException("宿主会话数量已达上限");
+                HostMediaSession session = new HostMediaSession(this);
+                sessions.Add(session);
+                return session;
+            }
+        }
+        internal void StartAudio(HostMediaSession session)
+        {
+            lock (audioGate)
+            {
+                session.CheckOpen();
+                if (!backend.GetCapabilities().Audio) throw new InvalidOperationException("宿主音频当前不可用");
+                if (session.AudioEnabled) return;
+                bool first;
+                lock (gate) first = !sessions.Any(value => value.AudioEnabled);
+                session.SetAudio(true);
+                try { if (first) backend.StartAudio(Publish); }
+                catch { session.SetAudio(false); throw; }
+            }
+        }
+        internal void StopAudio(HostMediaSession session)
+        {
+            lock (audioGate)
+            {
+                if (!session.AudioEnabled) return;
+                session.SetAudio(false);
+                bool last;
+                lock (gate) last = !sessions.Any(value => value.AudioEnabled);
+                if (last) backend.StopAudio();
+            }
+        }
+        private void Publish(byte[] buffer, int offset, int count)
+        {
+            if (count <= 0) return;
+            if (offset < 0 || count > 65536 || offset > buffer.Length - count || count % 4 != 0)
+                throw new ArgumentException("宿主音频帧不符合 PCM16 双声道契约");
+            // 厂商缓冲会复用；只复制一次，后续各插件域通过序列化得到自己的副本。
+            byte[] copy = new byte[count];
+            Buffer.BlockCopy(buffer, offset, copy, 0, count);
+            HostMediaSession[] recipients;
+            lock (gate) recipients = sessions.ToArray();
+            foreach (HostMediaSession recipient in recipients) recipient.Enqueue(copy);
+        }
+        internal void Input(HostMediaSession session, HostInputCommand command)
+        {
+            ValidateInput(command);
+            lock (inputGate)
+            {
+                session.CheckOpen();
+                if (command.Kind == HostInputKind.ReleaseAll) { ReleaseInput(session); return; }
+                if (inputOwner != null && inputOwner != session) throw new InvalidOperationException("已有其他控制会话");
+                inputOwner = session;
+                try { backend.SendInput(command); }
+                catch
+                {
+                    try { backend.ReleaseInput(); } catch (Exception) { }
+                    finally { inputOwner = null; }
+                    throw;
+                }
+            }
+        }
+        internal void ReleaseInput(HostMediaSession session)
+        {
+            lock (inputGate)
+            {
+                if (inputOwner != session) return;
+                try { backend.ReleaseInput(); }
+                finally { inputOwner = null; }
+            }
+        }
+        internal void Close(HostMediaSession session)
+        {
+            // 先撤销使用资格；音频等待线程被唤醒，域异常卸载也不会遗留输入租约。
+            session.MarkClosed();
+            try { StopAudio(session); }
+            finally { try { ReleaseInput(session); } finally { lock (gate) sessions.Remove(session); } }
+        }
+        private void Revoke()
+        {
+            try
+            {
+                lock (audioGate)
+                {
+                    HostMediaSession[] remaining;
+                    lock (gate) remaining = sessions.ToArray();
+                    foreach (HostMediaSession session in remaining) session.SetAudio(false);
+                    backend.StopAudio();
+                }
+            }
+            finally { lock (inputGate) { try { backend.ReleaseInput(); } finally { inputOwner = null; } } }
+        }
+        public static void ValidateInput(HostInputCommand command)
+        {
+            if (command == null || !Enum.IsDefined(typeof(HostInputKind), command.Kind)) throw new ArgumentException("未知输入类型");
+            switch (command.Kind)
+            {
+                case HostInputKind.KeyDown:
+                case HostInputKind.KeyUp:
+                    if (command.Code < 1 || command.Code > 254) throw new ArgumentException("键码超出范围");
+                    break;
+                case HostInputKind.MouseDown:
+                case HostInputKind.MouseUp:
+                    if (command.Code < 1 || command.Code > 3) throw new ArgumentException("鼠标按钮超出范围");
+                    break;
+                case HostInputKind.MouseMove:
+                    if (float.IsNaN(command.X) || float.IsInfinity(command.X) || float.IsNaN(command.Y) || float.IsInfinity(command.Y) || command.X < 0 || command.X > 1 || command.Y < 0 || command.Y > 1)
+                        throw new ArgumentException("鼠标坐标必须为 0 至 1");
+                    break;
+                case HostInputKind.Scroll:
+                    if (Math.Abs((double)command.X) > 1200 || Math.Abs((double)command.Y) > 1200 || float.IsNaN(command.X) || float.IsNaN(command.Y)) throw new ArgumentException("滚轮增量超出范围");
+                    break;
+                case HostInputKind.Gamepad:
+                    if (command.Buttons < 0 || command.Buttons > 65535 || command.LeftTrigger < 0 || command.LeftTrigger > 255 || command.RightTrigger < 0 || command.RightTrigger > 255 ||
+                        new[] { command.LeftX, command.LeftY, command.RightX, command.RightY }.Any(value => value < -32768 || value > 32767)) throw new ArgumentException("手柄状态超出范围");
+                    break;
+            }
+        }
+        public void Dispose()
+        {
+            HostMediaSession[] remaining;
+            lock (gate) { if (disposed) return; disposed = true; remaining = sessions.ToArray(); }
+            foreach (HostMediaSession session in remaining) try { session.Close(); } catch (Exception) { }
+            backend.Revoked -= Revoke;
+            backend.Dispose();
+        }
+    }
+
+    /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IDisposable
+    {
+        private readonly object gate = new object();
+        private readonly HostMediaHub hub;
+        private readonly List<HostMediaSession> sessions = new List<HostMediaSession>();
+        private bool disposed;
+        public HostPluginMediaServices(HostMediaHub hub) { this.hub = hub; }
+#if NETFRAMEWORK
+        public override object InitializeLifetimeService() => null!;
+#endif
+        public HostMediaCapabilities GetCapabilities() { lock (gate) { CheckOpen(); return hub.GetCapabilities(); } }
+        public bool Authenticate(string authorization) { lock (gate) { CheckOpen(); return hub.Authenticate(authorization); } }
+        public IHostMediaSession OpenSession()
+        {
+            lock (gate)
+            {
+                CheckOpen();
+                sessions.RemoveAll(value => value.Closed);
+                if (sessions.Count >= 4) throw new InvalidOperationException("插件会话数量已达上限");
+                HostMediaSession session = hub.Open();
+                sessions.Add(session);
+                return session;
+            }
+        }
+        private void CheckOpen() { if (disposed) throw new ObjectDisposedException(nameof(HostPluginMediaServices)); }
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                disposed = true;
+                foreach (HostMediaSession session in sessions) try { session.Close(); } catch (Exception) { }
+                sessions.Clear();
+            }
+        }
+    }
+
+    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession
+    {
+        private readonly object gate = new object();
+        private readonly Queue<byte[]> audio = new Queue<byte[]>();
+        private readonly HostMediaHub hub;
+        public bool Closed { get; private set; }
+        public bool AudioEnabled { get; private set; }
+        public HostMediaSession(HostMediaHub hub) { this.hub = hub; }
+#if NETFRAMEWORK
+        public override object InitializeLifetimeService() => null!;
+#endif
+        internal void CheckOpen() { lock (gate) if (Closed) throw new ObjectDisposedException(nameof(HostMediaSession)); }
+        internal void MarkClosed() { lock (gate) { Closed = true; Monitor.PulseAll(gate); } }
+        internal void SetAudio(bool enabled) { lock (gate) { AudioEnabled = enabled; audio.Clear(); Monitor.PulseAll(gate); } }
+        internal void Enqueue(byte[] frame)
+        {
+            lock (gate)
+            {
+                if (Closed || !AudioEnabled) return;
+                while (audio.Count >= 12) audio.Dequeue();
+                audio.Enqueue(frame);
+                Monitor.PulseAll(gate);
+            }
+        }
+        public HostAudioFormat StartAudio() { hub.StartAudio(this); return new HostAudioFormat(); }
+        public byte[]? ReadAudio(int timeoutMilliseconds)
+        {
+            if (timeoutMilliseconds < 0 || timeoutMilliseconds > 500) throw new ArgumentException("音频等待必须在 0 至 500 毫秒");
+            lock (gate)
+            {
+                CheckOpen();
+                hub.CheckAudio();
+                if (!AudioEnabled) throw new InvalidOperationException("音频尚未订阅");
+                if (audio.Count == 0) Monitor.Wait(gate, timeoutMilliseconds);
+                return audio.Count > 0 ? audio.Dequeue() : null;
+            }
+        }
+        public void StopAudio() => hub.StopAudio(this);
+        public void SendInput(HostInputCommand command) => hub.Input(this, command);
+        public void ReleaseInput() => hub.ReleaseInput(this);
+        public void Close() => hub.Close(this);
+    }
+}

@@ -1,12 +1,12 @@
 # Virtual Desktop Streamer 插件扩展
 
-以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证上传、启用、停用、重启恢复及插件提供的状态网页。**浏览器原生音视频、无视频连接尚未实现；本轮没有 Linux 中转。**
+以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证插件管理、状态网页，以及复用宿主的无视频音频/键鼠/手柄网页插件。浏览器视频尚未实现，没有 Linux 中转。
 
 厂商完整反编译工程仍无法普通编译；本工程直接补丁原始 IL。厂商二进制、反编译文件和产物只保存在被 Git 忽略的 `artifacts/`。
 
 旧 `artifacts/plugin-host-v2` 产物在 Windows 初始化时崩溃，不能部署。当前补丁器已增加原元数据表、方法体及嵌入资源保护，使用新的输出目录重新生成。
 
-2026-11-26 已在 `192.168.1.101` 部署并验证本机 `artifacts/plugin-host-v3`：窗口持续运行，实际进程的认证上传、插件真实域启停和生命周期记录通过。旧客户端音视频与输入仍需单独回归。
+2026-11-26 已在 `192.168.1.101` 部署并验证本机 `artifacts/plugin-host-v3`：窗口持续运行，实际进程的认证上传、插件真实域启停和生命周期记录通过。现已升级为下述媒体补丁；旧客户端完整媒体仍需单独回归。
 
 ## 构建与修改副本
 
@@ -91,6 +91,33 @@ npm run test:lan -- http://192.168.1.101:38890/ /私有路径/admin-token.txt
 测试读取指定私有令牌文件到内存，验证页面、认证边界、实际插件状态与浏览器自动刷新，不打印令牌。实际跨机验收时使用预先建立的 0600 临时文件，并在结束后删除。
 
 其他插件可额外实现 `IPluginWebProvider.GetPage(relativePath)`，返回可序列化的 `PluginWebPage` 或 null。路由固定在 `/web/{插件ID}/`，只接受公开静态 GET 资源，媒体类型限 HTML/CSS/JavaScript、UTF-8 最大 1 MiB。不得返回用户数据；敏感数据需认证 API。Host 统一设置安全响应头，域卸载后撤销路由。旧 `IStreamerPlugin` 生命周期接口保持不变。
+
+## 无视频音频与控制插件
+
+已在 192.168.1.101 部署 `plugins/RemoteGamepad`，直接打开 **http://192.168.1.101:38960/**，输入现有管理令牌连接，点击“播放系统音频”。网页提供鼠标区域、可选键盘和虚拟手柄。也可访问管理路由 `http://192.168.1.101:38890/web/remote-gamepad/`。管理状态入口仍为 38890，当前 `plugin-dashboard` 与 `remote-gamepad` 都已启用。
+
+插件通过主域 SDK 代理复用原厂采集和输入服务，不依赖独立 remote-gamepad 服务端。首次连接先认证，音频为 PCM16LE / 48000 Hz / 双声道；断线、失焦和停用释放输入。端口从私有目录 `data/remote-gamepad/remote-gamepad.json` 读取，默认 38960，修改后停用/重启插件；未新增 HTTP 配置接口。管理令牌仍位于 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer\admin-token.txt`，此页不内置或持久化令牌。
+
+需要 `patch-media` 生成的版本限定 EXE，普通启动补丁不足以提供媒体接口。仅使用已审计的原厂输入 Server 版本；未知版本拒绝注入。生成与 Windows 部署示例：
+
+```sh
+npm run patch:media -- '/你的/原始/VirtualDesktop.Streamer.exe' src/Plugin.Host/bin/Release/net471 artifacts/my-media-build
+```
+
+```powershell
+npm run install:media:windows -- -MediaDirectory artifacts/my-media-build -ReportPath D:/AASC-Tools/media-install.json
+npm run test:media:windows -- -ReportPath D:/AASC-Tools/media-test.json
+```
+
+部署脚本校验补丁目录 EXE/Host/SDK 摘要，备份精确替换文件到 D 盘、保留原件和令牌、启动并验证两个网页；失败回滚。源码和产物配套使用，修改 Host/SDK 后重新生成全新补丁目录。测试脚本会短暂移动鼠标、注入 F13/F14 和虚拟手柄，并播放短促低幅度音频，请保持 Windows 桌面空闲。
+
+在另一台已安装 Chromium 测试依赖的设备执行网页验收（主机需有音频播放，或配合 Windows 音频自测）：
+
+```sh
+npm run test:media:web -- http://192.168.1.101:38890/web/remote-gamepad/ /私有路径/admin-token.txt
+```
+
+实际键鼠、全部 XInput 字段、断线释放、系统音频、真实插件域及 39 到 101 的网页媒体验证均通过。首版与原生完整媒体互斥；原生会话开始时回收插件资源。原生完整 VR 客户端尚待回归。震动、旧 remote-gamepad TCP 客户端、浏览器物理手柄采集、多显示器选择与插件视频尚未实现。见[设计](docs/design/remote-gamepad-plugin.md)及[实施结果](docs/task/20261126_宿主音频控制插件.md)。
 
 ## 验证与研究
 

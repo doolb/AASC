@@ -12,6 +12,7 @@ namespace Aasc.Streamer.Plugin.Host
         private static readonly object gate = new object();
         private static PluginManager? manager;
         private static ManagementServer? server;
+        private static HostMediaHub? media;
         private static bool stopped;
 
         public static void Start()
@@ -39,7 +40,8 @@ namespace Aasc.Streamer.Plugin.Host
                     string configPath = Path.Combine(root, "host.json");
                     HostConfig config = File.Exists(configPath) ? Storage.Read<HostConfig>(configPath) : new HostConfig();
                     config.Validate();
-                    manager = new PluginManager(root);
+                    media = new HostMediaHub(new NativeMediaBackend(), config);
+                    manager = new PluginManager(root, () => new PluginRuntime(media));
                     manager.Restore();
                     if (!config.Enabled) return;
                     server = new ManagementServer(config, manager);
@@ -50,6 +52,8 @@ namespace Aasc.Streamer.Plugin.Host
                     Trace.TraceError("插件宿主初始化失败：{0}", ex.GetType().Name);
                     server?.Dispose();
                     manager?.Dispose();
+                    media?.Dispose();
+                    media = null;
                     server = null;
                     manager = null;
                 }
@@ -63,6 +67,8 @@ namespace Aasc.Streamer.Plugin.Host
                 stopped = true;
                 server?.Dispose();
                 manager?.Dispose();
+                media?.Dispose();
+                media = null;
                 server = null;
                 manager = null;
             }

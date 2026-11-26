@@ -15,5 +15,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public string Id { get; set; } = "";
         public string DataDirectory { get; set; } = "";
         public int ApiVersion { get; set; } = 1;
+        /// <summary>新增能力为可选；旧插件仍可只使用生命周期与数据目录。</summary>
+        public IHostMediaServices? HostMedia { get; set; }
     }
 }

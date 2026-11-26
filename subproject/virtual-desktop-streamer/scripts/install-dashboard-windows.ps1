@@ -4,6 +4,9 @@
     [Parameter(Mandatory = $true)][string]$ReportPath,
     [string]$ListenerPrefix,
     [switch]$AllowLanHttp,
+    [string]$MediaDirectory,
+    [switch]$RequireMedia,
+    [string]$BackupRoot,
     [switch]$OpenBrowser
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,8 @@ $started = $null
 $entries = @()
 $createdFirewallRule = $null
 $firewallRuleName = $null
+$mediaCreatedFirewallRule = $null
+$mediaFirewallRuleName = $null
 
 function Stop-Target {
     foreach ($process in @(Get-Process -Name 'VirtualDesktop.Streamer' -ErrorAction SilentlyContinue)) {
@@ -28,9 +33,21 @@ function Stop-Target {
 }
 
 try {
-    # 仅更新已经验收的补丁副本旁的 DLL，不重新改写 EXE。
+    if ($RequireMedia -and -not $MediaDirectory) { throw 'MediaDirectory is required for media installation' }
+    # 默认只更新 DLL；媒体升级必须提供经过版本校验的独立补丁产物。
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($exeHash -ne 'ac9ca19e31675cf60ada1bb9bc69692127ebc3f293e740e4b7d17393a2b2fda9') { throw 'Streamer EXE is not the verified patched version' }
+    $mediaExe = $null
+    $mediaHash = $null
+    if ($MediaDirectory) {
+        $mediaExe = Join-Path $MediaDirectory 'VirtualDesktop.Streamer.exe'
+        $manifest = [IO.File]::ReadAllText((Join-Path $MediaDirectory 'patch-manifest.json')) | ConvertFrom-Json
+        $mediaHash = (Get-FileHash -LiteralPath $mediaExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($manifest.patchVersion -ne 3 -or -not $manifest.mediaHooks -or $manifest.inputSha256 -ne '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51' -or $manifest.outputSha256 -ne $mediaHash) { throw 'Invalid media patch manifest' }
+        foreach ($component in @(@{ Name='Aasc.Streamer.Plugin.Host.dll'; Hash=$manifest.hostSha256 }, @{ Name='Aasc.Streamer.Plugin.Sdk.dll'; Hash=$manifest.sdkSha256 })) {
+            if ((Get-FileHash -LiteralPath (Join-Path $MediaDirectory $component.Name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $component.Hash) { throw ('Media bundle component hash mismatch: ' + $component.Name) }
+        }
+    }
+    if ($exeHash -ne 'ac9ca19e31675cf60ada1bb9bc69692127ebc3f293e740e4b7d17393a2b2fda9' -and $exeHash -ne $mediaHash) { throw 'Streamer EXE is not an accepted patched version' }
     $defaultHome = Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'
     $configuredHome = [Environment]::GetEnvironmentVariable('VD_PLUGIN_HOME')
     if ($configuredHome -and [IO.Path]::GetFullPath($configuredHome) -ne [IO.Path]::GetFullPath($PluginHome)) { throw 'VD_PLUGIN_HOME differs from installation target' }
@@ -40,6 +57,14 @@ try {
         @{ Source = (Join-Path $project 'src\Plugin.Sdk\bin\Release\net471\Aasc.Streamer.Plugin.Sdk.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Sdk.dll') },
         @{ Source = (Join-Path $project 'plugins\PluginDashboard\bin\Release\net471\Aasc.Streamer.Plugin.Dashboard.dll'); Target = (Join-Path $PluginHome 'plugins\plugin-dashboard.dll') }
     )
+    if ($mediaExe) {
+        $sources[0].Source = Join-Path $MediaDirectory 'Aasc.Streamer.Plugin.Host.dll'
+        $sources[1].Source = Join-Path $MediaDirectory 'Aasc.Streamer.Plugin.Sdk.dll'
+        $sources += @(
+            @{ Source = $mediaExe; Target = $exe },
+            @{ Source = (Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'); Target = (Join-Path $PluginHome 'plugins\remote-gamepad.dll') }
+        )
+    }
     foreach ($entry in $sources) { $entry.Hash = (Get-FileHash -LiteralPath $entry.Source -Algorithm SHA256).Hash }
     $configPath = Join-Path $PluginHome 'host.json'
     $tokenPath = Join-Path $PluginHome 'admin-token.txt'
@@ -97,9 +122,29 @@ try {
     $enabled = @()
     if (Test-Path -LiteralPath $statePath) { $enabled = @(([IO.File]::ReadAllText($statePath) | ConvertFrom-Json).enabled) }
     $enabled = @(@($enabled) + @('plugin-dashboard') | Sort-Object -Unique)
+    $mediaConfigPath = $null
+    $mediaPort = 38960
+    if ($mediaExe) {
+        $enabled = @(@($enabled) + @('remote-gamepad') | Sort-Object -Unique)
+        $mediaConfigPath = Join-Path $PluginHome 'data\remote-gamepad\remote-gamepad.json'
+        if (Test-Path -LiteralPath $mediaConfigPath) { $mediaPort = ([IO.File]::ReadAllText($mediaConfigPath) | ConvertFrom-Json).port }
+        if ($mediaPort -lt 1024 -or $mediaPort -gt 65535 -or $mediaPort -eq $listenUri.Port) { throw 'Invalid media port' }
+        if ($prefixes.Count -gt 1) {
+            $mediaFirewallRuleName = 'AASC-Streamer-Plugin-Media-' + $listenUri.Host.Replace('.', '-') + '-' + $mediaPort
+            $mediaExistingRule = Get-NetFirewallRule -Name $mediaFirewallRuleName -ErrorAction SilentlyContinue
+            if ($mediaExistingRule) {
+                $addressFilter = $mediaExistingRule | Get-NetFirewallAddressFilter
+                $portFilter = $mediaExistingRule | Get-NetFirewallPortFilter
+                if ($mediaExistingRule.Enabled.ToString() -ne 'True' -or $mediaExistingRule.Direction.ToString() -ne 'Inbound' -or $mediaExistingRule.Action.ToString() -ne 'Allow' -or $mediaExistingRule.Profile.ToString() -ne 'Any' -or
+                    @($addressFilter.LocalAddress).Count -ne 1 -or $addressFilter.LocalAddress -ne $listenUri.Host -or @($addressFilter.RemoteAddress).Count -ne 1 -or $addressFilter.RemoteAddress -ne 'LocalSubnet' -or
+                    $portFilter.Protocol -notin @('TCP','6') -or $portFilter.LocalPort -ne $mediaPort.ToString()) { throw 'Existing media firewall rule differs' }
+            }
+        }
+    }
 
     # 拒绝路径重解析点，避免部署或回滚跟随链接写入其他位置。
     $targets = @($sources | ForEach-Object { $_.Target }) + @($configPath, $tokenPath, $statePath)
+    if ($mediaConfigPath) { $targets += $mediaConfigPath }
     foreach ($path in $targets) {
         $ancestor = [IO.Path]::GetFullPath($path)
         while ($ancestor) {
@@ -107,7 +152,9 @@ try {
             $ancestor = [IO.Path]::GetDirectoryName($ancestor)
         }
     }
-    $backup = Join-Path $InstallDirectory ('aasc-dashboard-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $backupParent = $InstallDirectory
+    if ($BackupRoot) { $backupParent = $BackupRoot; New-Item -ItemType Directory -Path $backupParent -Force | Out-Null }
+    $backup = Join-Path $backupParent ('aasc-dashboard-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $backup | Out-Null
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     & icacls.exe $backup '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
@@ -136,9 +183,17 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot protect management token' }
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json), $utf8)
     [IO.File]::WriteAllText($statePath, (@{ enabled = @($enabled) } | ConvertTo-Json), $utf8)
+    if ($mediaConfigPath -and -not (Test-Path -LiteralPath $mediaConfigPath)) {
+        New-Item -ItemType Directory -Path (Split-Path $mediaConfigPath -Parent) -Force | Out-Null
+        [IO.File]::WriteAllText($mediaConfigPath, (@{ port = $mediaPort } | ConvertTo-Json), $utf8)
+    }
     if ($firewallRuleName -and -not $existingRule) {
         New-NetFirewallRule -Name $firewallRuleName -DisplayName $firewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $listenUri.Host -LocalPort $listenUri.Port -RemoteAddress LocalSubnet -Profile Any | Out-Null
         $createdFirewallRule = $firewallRuleName
+    }
+    if ($mediaFirewallRuleName -and -not $mediaExistingRule) {
+        New-NetFirewallRule -Name $mediaFirewallRuleName -DisplayName $mediaFirewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $listenUri.Host -LocalPort $mediaPort -RemoteAddress LocalSubnet -Profile Any | Out-Null
+        $mediaCreatedFirewallRule = $mediaFirewallRuleName
     }
     $started = Start-Process -FilePath $exe -WorkingDirectory $InstallDirectory -PassThru
     $headers = @{ Authorization = 'Bearer ' + $token }
@@ -152,15 +207,25 @@ try {
     }
     $dashboard = @($status.plugins | Where-Object { $_.id -eq 'plugin-dashboard' })
     if ($dashboard.Count -ne 1 -or -not $dashboard[0].installed -or -not $dashboard[0].enabled -or -not $dashboard[0].running -or $dashboard[0].error) { throw 'Dashboard plugin is not healthy' }
+    if ($mediaExe) {
+        $mediaPlugin = @($status.plugins | Where-Object { $_.id -eq 'remote-gamepad' })
+        if ($mediaPlugin.Count -ne 1 -or -not $mediaPlugin[0].running -or -not $mediaPlugin[0].enabled -or $mediaPlugin[0].error) { throw 'Media plugin is not healthy' }
+        $mediaPage = Invoke-WebRequest ('http://' + $listenUri.Host + ':' + $mediaPort + '/') -UseBasicParsing -TimeoutSec 5
+        if ($mediaPage.StatusCode -ne 200 -or $mediaPage.Content -notmatch 'session.authenticate') { throw 'Media plugin page is unavailable' }
+    }
     $page = Invoke-WebRequest ($config.prefix + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
     if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'plugin.list') { throw 'Dashboard HTML did not load' }
     if ($prefixes.Count -gt 1) {
         $localPage = Invoke-WebRequest ($prefixes[1] + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
         if ($localPage.StatusCode -ne 200) { throw 'Original loopback page is unavailable' }
     }
-    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exeHash) { throw 'Streamer EXE changed unexpectedly' }
+    $expectedExeHash = $exeHash
+    if ($mediaHash) { $expectedExeHash = $mediaHash }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedExeHash) { throw 'Streamer EXE hash mismatch' }
+    # 回执绑定实际部署的文件，便于区分脚本启动与新版本真正加载。
+    $deployedFiles = @($sources | ForEach-Object { @{ name=[IO.Path]::GetFileName($_.Target); sha256=(Get-FileHash -LiteralPath $_.Target -Algorithm SHA256).Hash.ToLowerInvariant() } })
     if ($OpenBrowser) { Start-Process $config.prefix }
-    [pscustomobject]@{ passed = $true; processId = $started.Id; url = $config.prefix; prefixes = $prefixes; allowLanHttp = $allowHttp; firewallRule = $firewallRuleName; firewallRemoteAddress = $(if ($firewallRuleName) { 'LocalSubnet' } else { $null }); plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $exeHash; pageStatus = $page.StatusCode } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    [pscustomobject]@{ passed = $true; files = $deployedFiles; processId = $started.Id; url = $config.prefix; prefixes = $prefixes; allowLanHttp = $allowHttp; firewallRule = $firewallRuleName; firewallRemoteAddress = $(if ($firewallRuleName) { 'LocalSubnet' } else { $null }); plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $expectedExeHash; pageStatus = $page.StatusCode; mediaPort = $(if ($mediaExe) { $mediaPort } else { $null }); mediaFirewallRule = $mediaFirewallRuleName } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 } catch {
     $message = $_.Exception.Message
     $rollback = 'not-needed'
@@ -169,6 +234,7 @@ try {
         try { Remove-NetFirewallRule -Name $createdFirewallRule; $firewallRollback = 'new-rule-removed' }
         catch { $firewallRollback = 'remove-error: ' + $_.Exception.Message }
     }
+    if ($mediaCreatedFirewallRule) { try { Remove-NetFirewallRule -Name $mediaCreatedFirewallRule } catch { $firewallRollback = 'media-remove-error: ' + $_.Exception.Message } }
     if ($changed) {
         try {
             Stop-Target
