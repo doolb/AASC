@@ -1,6 +1,6 @@
 import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126c';
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
-import { createWorkshop } from './workshop.mjs?v=20261126c';
+import { createWorkshop } from './workshop.mjs?v=20261126e';
 import { showLevelIntro } from './intro.mjs?v=20261126c';
 import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126c';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
@@ -92,6 +92,7 @@ function enterGame() {
     saveProgress();
     assistance.touch(); lastTick = performance.now();
     startup.dismiss('game'); setBusy('startup', false);
+    render();
     showLevelIntro(level, customLevel ? 'custom' : campaign, setBusy);
 }
 
@@ -439,6 +440,7 @@ function render() {
                 levelTitle: customLevel ? level.title : '',
                 campaign,
                 customLevel,
+                playing,
                 remaining,
                 ropeText: ui.rope.textContent,
                 stepText: ui.step.textContent,
@@ -556,7 +558,7 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261126c');
+                const mod = await import('./3d/view.mjs?v=20261126e');
                 const actionHandlers = {
                     pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },
@@ -619,7 +621,9 @@ async function start() {
             if (!editable && !event.repeat && ['p', 'escape'].includes(event.key.toLowerCase())) {
                 if (gameDialogs.getMode() === 'pause' || canRunGame()) { event.preventDefault(); togglePause(); return; }
             }
-            if (activeOverlays.size || ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(event.target?.tagName)) return;
+            if (activeOverlays.size || view3d?.hasOverlay() || document.querySelector('dialog[open]')) return;
+            const hudButton = event.target?.tagName === 'BUTTON' && event.target.closest('.game-hud');
+            if (!hudButton && ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(event.target?.tagName)) return;
             if (event.key === 'ArrowRight' && !ui.next.disabled) ui.next.click();
             else if (event.key === 'ArrowLeft' && !ui.previous.disabled) ui.previous.click();
             else if ((event.key === 'z' || event.key === 'Z') && !ui.undo.disabled) undo();

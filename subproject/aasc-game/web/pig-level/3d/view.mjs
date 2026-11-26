@@ -7,7 +7,7 @@ import { createScenery } from './scenery.mjs?v=20261126c';
 import { createGrass } from './grass.mjs?v=20261126c';
 import { createParticles } from './particles.mjs?v=20261126c';
 import { createEnvironment } from './environment.mjs?v=20261126c';
-import { createHoloUI } from './holo-ui.mjs?v=20261126c';
+import { createHoloUI } from './holo-ui.mjs?v=20261126e';
 import { createAudioSystem } from './audio.mjs?v=20261126c';
 import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126c';
 
@@ -247,6 +247,8 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     }
 
     const holoUI = createHoloUI({
+        host: container,
+        onLayout: fitCamera,
         levels,
         levelId: level.id,
         onAction: (name, payload) => {
@@ -1291,7 +1293,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
 
     return {
         ready,
-        getSurface: () => ({ renderer, setBorrowed(value) { surfaceBorrowed = value; if (!value) fitCamera(); lastClock = performance.now(); } }),
+        getSurface: () => ({ renderer, setBorrowed(value) { surfaceBorrowed = value; holoUI.setVisible(!value); if (!value) fitCamera(); lastClock = performance.now(); } }),
         sync,
         animateExit,
         shake,

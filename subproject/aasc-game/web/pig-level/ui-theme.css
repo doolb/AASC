@@ -1,0 +1,145 @@
+/* 全站操作界面只使用这一组实色材质；世界、动物和地图占格仍保留玩法颜色。 */
+:root {
+    --neo-surface: #edf0eb;
+    --neo-inset: #e5eae3;
+    --neo-text: #263b33;
+    --neo-muted: #53665b;
+    --neo-accent: #416b57;
+    --neo-selected: #dde8df;
+    --neo-danger: #963e37;
+    --neo-shadow: 7px 7px 17px #b9c2b880, -7px -7px 17px #ffffffd9;
+    --neo-control-shadow: 3px 3px 7px #bcc6bb, -3px -3px 7px #ffffff;
+    --neo-inset-shadow: inset 3px 3px 7px #bcc6bb99, inset -3px -3px 7px #ffffff;
+    --neo-radius: 22px;
+    color: var(--neo-text);
+    background: var(--neo-surface);
+}
+body { background: var(--neo-surface); color: var(--neo-text); }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) { font-family: system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', sans-serif; color: var(--neo-text); }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig), .game-pause-button {
+    box-sizing: border-box; min-height: 44px; max-width: 100%; padding: 9px 12px; border: 1px solid #ffffff80;
+    border-radius: 13px; background: var(--neo-surface); color: var(--neo-text); box-shadow: var(--neo-control-shadow);
+    font: 600 14px/1.35 system-ui, sans-serif; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+    transition: background-color .16s ease, box-shadow .16s ease, color .16s ease;
+}
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):hover:not(:disabled), .game-pause-button:hover:not(:disabled) { background: #f4f6f1; transform: none; filter: none; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):active:not(:disabled), .game-pause-button:active:not(:disabled) { box-shadow: var(--neo-inset-shadow); transform: none; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):disabled, .game-pause-button:disabled { opacity: .5; cursor: default; box-shadow: none; border-color: #c8d0c5; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(button, input, select, textarea):focus-visible, .game-pause-button:focus-visible { outline: 3px solid var(--neo-accent); outline-offset: 3px; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]), .startup-menu button:first-child {
+    color: #fff; background: var(--neo-accent); border-color: #355943; box-shadow: 3px 3px 8px #bbc5b9, -3px -3px 8px #fff;
+}
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]):hover:not(:disabled), .startup-menu button:first-child:hover:not(:disabled) { background: #365d48; color: #fff; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(input:not([type="range"]):not([type="checkbox"]), select, textarea) {
+    min-height: 44px; min-width: 0; border: 1px solid #b5c1b5; border-radius: 12px; padding: 9px 10px;
+    background-color: var(--neo-inset); box-shadow: var(--neo-inset-shadow); color: var(--neo-text); font: 400 14px/1.4 system-ui, sans-serif;
+}
+input[type="range"], progress, .startup-screen progress { accent-color: var(--neo-accent); }
+.switch-label, .progress-labels { color: var(--neo-muted); }
+.app .step-button.primary, .app .win-card button:last-child { background: var(--neo-accent); color: #fff; border-color: #355943; }
+.app .step-button.primary:hover:not(:disabled), .app .win-card button:last-child:hover:not(:disabled) { background: #365d48; color: #fff; }
+.neo-surface, .neo-dialog, .workshop-dialog, .floating-panel, .editor-object-hud, .workshop-modebar,
+.game-card, .controls, .startup-message, .guide-banner { background: var(--neo-surface); color: var(--neo-text); border: 1px solid #ffffffa6; border-radius: var(--neo-radius); box-shadow: var(--neo-shadow); backdrop-filter: none; }
+.workshop-dialog :is(small, .workshop-message), .eyebrow, .level-picker, .game-meta, .footnote { color: var(--neo-muted); }
+.workshop-message.error, .hud-status[data-kind="warn"] { color: var(--neo-danger); }
+.workshop-dialog::backdrop, .neo-dialog::backdrop { background: #20382f70; backdrop-filter: none; }
+.workshop-dialog input, .workshop-dialog select, .workshop-dialog textarea { max-width: 100%; }
+.startup-brand { left: 50%; right: auto; width: max-content; max-width: calc(100% - 32px); transform: translateX(-50%); padding: 12px 24px; color: var(--neo-text); background: var(--neo-surface); border-radius: 24px; box-shadow: var(--neo-shadow); font-size: clamp(44px, 7vw, 80px); font-weight: 800; letter-spacing: .08em; -webkit-text-stroke: 0; text-shadow: none; }
+.startup-screen button { min-width: 168px; min-height: 52px; font-size: 17px; }
+.startup-screen { background: var(--neo-surface); }
+.startup-screen::after { background: linear-gradient(transparent 55%, #233c3540); }
+.startup-message { font-size: 14px; }
+.intro-preview { background: var(--neo-inset); border-radius: 16px; box-shadow: var(--neo-inset-shadow); }
+.editor-scene [data-scene-status] { background: var(--neo-surface); color: var(--neo-muted); box-shadow: var(--neo-control-shadow); }
+.editor-grid-scroll { background: var(--neo-inset); box-shadow: var(--neo-inset-shadow); }
+.editor-grid { grid-template-columns: repeat(var(--map-cols), minmax(44px, 1fr)); }
+.editor-grid .map-cell { min-width: 44px; height: 44px; }
+.editor-grid .selected { background: var(--neo-selected); outline: 2px solid var(--neo-accent); outline-offset: -2px; box-shadow: var(--neo-inset-shadow); }
+.debug-labels span { color: var(--neo-text); text-shadow: none; }
+.debug-labels b { display: inline-block; padding: 8px 12px; background: var(--neo-surface); border-radius: 12px; box-shadow: var(--neo-control-shadow); font-size: 14px; font-weight: 600; }
+.switch-label input:checked + .switch { background: var(--neo-accent); }
+.switch-label input:focus-visible + .switch { outline-color: var(--neo-accent); }
+.status { color: var(--neo-text); background: var(--neo-inset); border-radius: 13px; box-shadow: var(--neo-inset-shadow); }
+.status.is-warn { color: var(--neo-danger); background: #f2e8e4; }
+.status.is-ok { color: var(--neo-accent); background: var(--neo-selected); }
+.win-card { color: var(--neo-text); background: var(--neo-surface); border: 1px solid #fff; box-shadow: var(--neo-shadow); }
+.win-card p { color: var(--neo-muted); }
+.win { background: #20382f70; backdrop-filter: none; }
+.win-icon { color: var(--neo-accent); }
+.game-pause-button { width: 88px; min-height: 48px; }
+.meta-pill, .mode-badge { background: var(--neo-inset); color: var(--neo-text); border: 0; box-shadow: var(--neo-inset-shadow); }
+body.mode-3d.show-2d-controls :is(.topbar, .controls, .footnote) { background: var(--neo-surface); backdrop-filter: none; box-shadow: var(--neo-shadow); }
+
+/* HUD 是画布的兄弟节点，只有可见面板接收输入，场景空白仍可点击与拖动。 */
+.game-hud { position: absolute; inset: 0; z-index: 4; pointer-events: none; --hud-side-width: min(360px, 34vw); }
+.game-hud[hidden], .game-hud [hidden] { display: none !important; }
+body.workshop-active .game-hud { display: none !important; }
+.game-hud :is(button, input, .neo-surface, dialog) { pointer-events: auto; }
+.hud-pause { position: absolute; left: calc(12px + var(--game-safe-left)); top: calc(12px + var(--game-safe-top)); width: 88px; min-height: 48px !important; }
+.hud-top, .hud-bottom { position: absolute; right: calc(12px + var(--game-safe-right)); width: var(--hud-side-width); padding: 12px; }
+.hud-top { top: calc(12px + var(--game-safe-top)); }
+.hud-navigation { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px 52px; gap: 7px; align-items: stretch; }
+.hud-navigation button { padding: 7px 3px !important; font-size: 13px !important; }
+.hud-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; margin-top: 10px; font-size: 12px; line-height: 1.5; }
+.hud-meta > span:last-child { max-height: 3em; overflow: auto; text-align: right; overflow-wrap: anywhere; color: var(--neo-muted); }
+.hud-bottom { bottom: calc(12px + var(--game-safe-bottom)); }
+.hud-status { font-size: 13px; line-height: 1.45; min-height: 2.9em; max-height: 2.9em; overflow: auto; margin: 0 0 10px; overflow-wrap: anywhere; }
+.hud-actions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.hud-actions button { padding: 7px 3px !important; font-size: 12px !important; }
+.hud-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; align-items: center; margin-top: 8px; font-size: 12px; }
+.hud-progress input { width: 100%; min-width: 0; height: 36px; accent-color: var(--neo-accent); }
+.hud-guide { position: absolute; left: 16px; bottom: calc(16px + var(--game-safe-bottom)); max-width: calc(100% - var(--hud-side-width) - 52px); padding: 10px 16px; font-size: 14px; line-height: 1.5; margin: 0; pointer-events: none; }
+.neo-dialog { box-sizing: border-box; max-width: calc(100vw - 24px - var(--game-safe-left) - var(--game-safe-right)); max-height: calc(100dvh - 24px - var(--game-safe-top) - var(--game-safe-bottom)); padding: 20px; overflow: hidden; }
+.hud-dialog { width: 720px; }
+.hud-dialog > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; margin-bottom: 18px; }
+.hud-dialog h2 { font-size: 20px; line-height: 1.4; margin: 0; text-align: center; overflow-wrap: anywhere; }
+.hud-dialog .neo-close { min-width: 56px; }
+.hud-settings-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; max-height: calc(100dvh - 140px - var(--game-safe-top) - var(--game-safe-bottom)); overflow: auto; padding: 7px; overscroll-behavior: contain; }
+.hud-settings-column { min-width: 0; display: grid; gap: 14px; align-content: start; }
+.hud-settings-column fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.hud-settings-column legend { color: var(--neo-muted); font-size: 13px; margin-bottom: 9px; }
+.hud-segments { display: grid; grid-template-columns: repeat(var(--segment-count), minmax(0, 1fr)); gap: 8px; }
+.hud-segments button { font-size: 13px !important; padding: 8px 4px !important; }
+.hud-clock-summary { display: flex; align-items: center; gap: 18px; padding: 4px; min-width: 0; }
+.hud-clock-summary strong { font-size: 16px; }
+.hud-clock-summary p { font-size: 13px; line-height: 1.5; margin: 8px 0 0; color: var(--neo-muted); }
+.neo-clock { flex: 0 0 84px; width: 84px; height: 84px; position: relative; border-radius: 50%; background: var(--neo-inset); box-shadow: var(--neo-inset-shadow); }
+.neo-clock-hand { position: absolute; left: calc(50% - 2px); top: 14px; width: 4px; height: 28px; background: var(--neo-accent); border-radius: 4px; transform-origin: center bottom; transform: rotate(var(--clock-angle, 60deg)); }
+.neo-clock-center { position: absolute; width: 10px; height: 10px; left: calc(50% - 5px); top: calc(50% - 5px); background: var(--neo-accent); border-radius: 50%; }
+[data-ui="pickerBg"] { width: 430px; }
+.hud-level-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 9px; max-height: min(45dvh, 310px); overflow: auto; overscroll-behavior: contain; }
+.hud-picker-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; }
+[data-ui="modalBg"] { width: 410px; }
+[data-ui="modalBg"] > header { grid-template-columns: 1fr; }
+[data-ui="modalBg"] > p { font-size: 15px; line-height: 1.8; text-align: center; margin: 22px 0; }
+[data-ui="modalBg"] .game-dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .game-hud { --hud-side-width: calc(100% - 24px - var(--game-safe-left) - var(--game-safe-right)); }
+    .hud-top { top: calc(76px + var(--game-safe-top)); }
+    .hud-bottom { bottom: calc(12px + var(--game-safe-bottom)); }
+    .hud-guide { left: calc(12px + var(--game-safe-left)); right: calc(12px + var(--game-safe-right)); bottom: calc(190px + var(--game-safe-bottom)); max-width: none; padding: 9px 12px; font-size: 13px; }
+}
+@media (max-width: 699px) {
+    .neo-dialog { padding: 16px; border-radius: 20px; }
+    .hud-settings-content { grid-template-columns: 1fr; gap: 20px; max-height: calc(100dvh - 125px - var(--game-safe-top) - var(--game-safe-bottom)); }
+    .hud-clock-summary { display: none; }
+    .hud-settings-column { gap: 16px; }
+    .hud-dialog h2 { font-size: 18px; }
+}
+/* 备用二维页面的横屏右栏可内部滚动，44px 控件不会挤出屏幕；暂停所需留白只留在左侧棋盘。 */
+@media (orientation: landscape) and (min-width: 560px) {
+    body:not(.mode-3d) .app { padding-top: 12px; }
+    body:not(.mode-3d) .app .game-card { padding-top: 70px; }
+    body:not(.mode-3d) .app .controls { overflow: auto; overscroll-behavior: contain; justify-content: flex-start; }
+}
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 899px) {
+    .game-hud { --hud-side-width: 248px; }
+    .hud-top, .hud-bottom { padding: 10px; }
+    .hud-navigation { grid-template-columns: 38px minmax(0, 1fr) 38px 42px; gap: 5px; }
+    .hud-navigation button, .hud-actions button { font-size: 12px !important; }
+    .hud-dialog { width: min(700px, calc(100vw - 24px)); }
+    .hud-settings-content { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(button, input, dialog) { transition: none !important; animation: none !important; scroll-behavior: auto; }
+}

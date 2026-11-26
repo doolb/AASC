@@ -350,8 +350,8 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         assert.ok(setTitlePos && Math.abs(setTitlePos.x - halfW) < 80, '环境设置弹窗应居中显示');
         assert.ok(winterBtn && rainBtn && morningBtn && noonBtn && eveningBtn && nightBtn && setCloseBtn, '居中环境弹窗时钟扇区与关闭按钮均应可定位');
         const dialSize = await page.evaluate(() => window.__pig3d.getClockDialSize());
-        assert.deepEqual(dialSize, { w: 462, h: 462 }, `桌面端时钟表盘应放大至 462×462 (实际 ${dialSize?.w}×${dialSize?.h})`);
-        assert.ok(Math.abs(eveningBtn.y - morningBtn.y) > 350, `462px 表盘早晚按钮间距应等比放大 (${Math.abs(eveningBtn.y - morningBtn.y).toFixed(1)}px)`);
+        assert.deepEqual(dialSize, { w: 84, h: 84 }, `新拟态时间概览为 84×84 (实际 ${dialSize?.w}×${dialSize?.h})`);
+        assert.ok(Math.abs(eveningBtn.x - morningBtn.x) > 100, `时段原生按钮应横向清晰分隔 (${Math.abs(eveningBtn.y - morningBtn.y).toFixed(1)}px)`);
         const parseHexRgb = hex => {
             const clean = String(hex || '#ffffff').replace('#', '');
             return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
@@ -434,7 +434,7 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         const snowBounceRgb = parseHexRgb(envState.grass.hemiGroundColor);
         assert.ok(snowGroundRgb[2] > 180 && snowBounceRgb[2] > snowBounceRgb[0] && snowBounceRgb[2] > 110,
             `冬季草叶应同步地面雪色与24h雪面半球反光 (ground=${envState.grass.groundColor}, bounce=${envState.grass.hemiGroundColor})`);
-        assert.equal(envState.uiSkin, 'winterRain:night', '全息 UI 配色应跟随冬雨和夜间状态自动切换');
+        assert.equal(envState.uiSkin, 'soft-neumorphism', '场景季节天气变化时界面仍统一为新拟态主题');
         await page.evaluate(() => window.__pig3d.setSeasonWeather('spring', 'sunny'));
         // 天气亮度按渲染帧渐变，GPU 忙于换肤和纹理重建时允许更长的实际等待时间，保留亮度阈值。
         await page.waitForFunction(() => window.__pig3d.preset.season === 'spring' && window.__pig3d.preset.weather === 'sunny' && window.__pig3d.getPigLightState().moonFactor > 0.9, { timeout: 15000 });

@@ -26,7 +26,7 @@ start():
             记录降级原因并保持 2D 模式
     绑定 DOM 控件事件、键盘快捷键（←/→ 步进、Z 撤回、R 重置、H 提示、M 静音、V 视角复位、C 切换简洁 2D 控件）
     render()
-    主视图 ready := await HUD 皮肤加载结果 + 皮肤就绪后的实际绘制
+    主视图 ready := await HUD DOM 就绪 + 场景首次实际绘制
     启动菜单/暂停期间允许完成首帧，随后停止环境与音频推进
     启动控制器根据 ready 决定显示菜单或执行已消费的内部进入意图
 
@@ -198,23 +198,18 @@ createEnvironment(scene, textures, tier):
     getShadowData / getCurrent / update(dt): 更新云漂移、时间推进、天气过渡插值、雨天随机闪电闪白（触发回调播放雷声）
 ```
 
-## 9. 3D 全息浮动 UI（3d/holo-ui.mjs）
-```
-createHoloUI({ renderer, levels, levelId, onAction }):
-    独立正交/低透视 UI 场景（或 HUD 叠加渲染层），保持清晰中文文本与独立拾取
-    卡通着色器(uSelfRect + uClipRect): 支持 UI 像素坐标区域裁剪遮罩与上下边缘柔滑渐隐（默认全屏不裁切）
-    浮动与呼吸: 面板保持正交屏幕平行（取消 `root.rotation.y` 倾斜，避免移动端旋转视角或 `mediump` GPU 裁剪/精度问题导致 UI 消失；关闭视口裁剪 `frustumCulled = false`、`uiCam` 纵深 `[-1000, 1000]`、安全默认 `uClipRect` `[-32000, 32000]`），保留柔和上下呼吸漂浮（reduced-motion 时关闭）
-    竖屏 / 横屏自适应布局（根据 viewport aspect 动态重排面板锚点，绝不遮挡中心棋盘安全区）:
-        - 顶部全息条: 标题、第 N 关、上/下一关、展开式关卡网格/滑动选择、自由试玩徽章（矮按钮自适应双行字距，防止压字）、剩余与机制计数胶囊
-        - 底部全息条: 步骤标题、提示开关、状态提示、上一步/下一步、可拖动全息进度条、撤回、重开
-        - 全息 UI 天气/季节/昼夜联动换肤 (`WEATHER_UI_THEMES`): 顶部/底部 HUD、居中弹窗 SVG 羊皮纸底色、木纹按钮、关卡选择器与表盘配色随 `weather`（晴暖阳 / 阴冷雾 / 雨水蓝 / 冬雪霜蓝）与 `timeSlot === 'night'`（柔冷夜韵）自动同步重绘
-        - 居中环境设置弹窗 (`settingsBg`, `z = 8..9`): 点击 `⚙ 环境` 打开时配合全屏半透明遮罩居中弹出（点击遮罩外缘或右上角 `✕` 关闭按钮 `settings-close` 收起，并阻断穿透点击与滚轮缩放）；优先加载 `web/pig-level/assets/ui/*.svg`（`panel-parchment.svg`、`btn-close.svg`、`dial-pointer.svg`、`center-knob.svg`、`btn-pill.svg`）矢量皮肤动态着色绘制，设置面板保留原有 SVG 画风，依据 `ui-layout` 先计算纸张内框安全区与丝带位置，再分配表盘及按钮；桌面矮屏/手机横屏左右分栏，竖屏纵向排列，时钟表盘上限 `462×462` 且随可用空间等比缩小，按钮预留悬停空间：
-            * 单指针无遮挡同心时钟圆盘 (`clock-dial`): 支持通用 `N` 等分扇区（`step = 2π / ring.items.length`）：外环 24h 时段（4 等分 早/中/晚/夜 位于细刻度外环，仅此 1 根 `dial-pointer.svg` 三角指针绕外圈旋转指示，完全不压汉字）；中环天气（3 等分 120° 晴/阴/雨，无指针，天蓝扇区高亮）；内环季节（4 等分 90° 春/夏/秋/冬，无指针，嫩绿扇区高亮）；圆心 `center-knob.svg` 金扣切换天光流动/锁定，同时映射 `season-*` / `weather-*` / `time-*` 屏幕坐标供测试点选
-            * 其余控件: 画质(自动/高/中/低)、天光流动开关(流/定)、音乐/音效开关、视角复位(V)、简洁 2D 控件开关(C)、切回 2D 版
-        - 关卡滑动选择面板: 内置圆角列表凹槽底板 + `PICK_ROWS_VISIBLE + 1` 行缓冲平滑滑动，配合 `uClipRect` 与 6px 渐隐遮罩严格裁剪上下出界格子，命中拾取同步限制在列表可视遮罩内
-        - 结算全息浮窗: 全屏半透明暖深褐遮罩 `modalBackdrop`（#2b140c, opacity 0.56, renderOrder 111）覆盖底层棋盘与背景 HUD 并拦截穿透点击与滚轮，居中弹窗自适应宽度与 188px 高度，主副标题排布于上半区（0.25/0.46），两个按钮排布于下半区（y=h/2-48）留出 > 28px 安全间距绝不与文字重叠
-        - 新手引导标语条 `guide-banner`: 无点击拦截（不加入 hitTargets）的金黄描边悬浮提示条，在第 1 关初始前两步或遇到阻挡时显示（如“👆 点击高亮小猪向前移动”），带柔和呼吸缩放并在完成引导/打开弹窗时自动隐藏
-    输入: pointerdown/move/up 射线拾取全息按钮、进度条滑块与居中平滑关卡列表（强惯性平滑拖动 `pow(0.24, dt)`，禁用 `pickerBg`/`card` 底板 hover 变色与缩放）；暴露 getButtonScreen(name) 供自动化测试点击
+## 9. 统一新拟态屏幕 UI（3d/holo-ui.mjs）
+
+```text
+createHoloUI 的历史名称保留，当前实现 → 原生 DOM 浮层，不创建 UI WebGL 场景
+    ui-theme.css → 统一实色表面、主色、凸起/内凹材质与焦点状态
+    sync → 状态差异更新文字/禁用/选中/进度/结果；update → 仅设置开启时节流更新时钟概览
+    设置/选关/结果 → 原生 dialog 与内部滚动；按钮/滑条 → 既有动作回调
+    render → 不再额外 GPU 绘制；场景输入仅消费模态遮挡，不做第二套控件射线拾取
+    resize/ResizeObserver → 实际 DOM 边界及安全边距 → 视图重新取景
+    getButtonScreen/getSettingsBounds 等诊断 → 返回真实 DOM 几何
+    画布借用 → 显式隐藏 DOM HUD；归还 → 恢复；dispose → 断开观察器/监听并移除浮层
+完整变量与流程 → spec/pig-game-unified-ui.md
 ```
 
 ## 10. 程序音乐与音效（3d/audio.mjs）
@@ -256,7 +251,7 @@ createView3D({ container, level, levels, onPick, onAction }):
         - 二分搜索最优距离 [6..64] 并反推精确居中偏移
     轨道阻尼控制: 左键/单指按下拖拽平移（无论落点在地面还是小猪身上均正常平移视角，松手超拖动阈值不误触发点击离场）、PC 右键拖拽 360° 无极旋转与俯仰（全局捕获拦截 contextmenu 弹窗，围绕按下时鼠标地面射线交点旋转与轻量惯性自转，最大角速度 2.6 rad/s + 8.5/s 指数阻尼）、PC 滚轮缩放以鼠标下地面交点为焦心锁点、移动端双指只控制垂直轴（`yaw`/转盘 Z 轴）360° 无极旋转（融合双指拧转角变化与纯平行横向滑动，带轻量甩手惯性）+ 双指捏合缩放且实时以两指比例中心对应地面点为锚点，缩放/滚轮高度通过 autoPitchForZoom(zoom) 自动计算俯仰角（0.58~1.24 rad）；每帧按当前渲染姿态实时反解 `panOffset`（范围 `[-28, 28]`）消除旋转/缩放插值中途的弦线漂移；双指先后抬指同步剩余坐标防止视角跳变且保留甩手惯性；取消双击地面复位，仅保留 V 键与全息复位按钮按最短角差平滑回正
     输入分发:
-        - pointerdown/move/up: 优先交由 holoUI 精确包围盒拾取、居中平滑关卡列表拖动与进度条拖动；未命中 UI 时若移动距离 <= 8px 且非右键旋转视为点击：
+        - pointerdown/move/up: DOM 控件自行处理原生点击/滚动/滑条，画布事件先检查 holoUI 模态遮挡；未命中 UI 时若移动距离 <= 8px 且非右键旋转视为点击：
           优先对在场非离场动物真实 3D 躯体网格做射线检测（失败再查包围盒）-> onPick(id) + 哼哼音效
           其次对 10 棵季节树做射线拾取 pickTree() -> scenery.shakeTree + particles.burstTree + grass.stamp(tree.x, tree.z, 1.35, 0.95) + 沙沙音效
           否则命中地面 -> grass.stamp(pt.x, pt.z, 1.1, 1.0) + particles.burstGrass(pt.x, pt.z, season)（点击才飞溅雪花/草屑）+ 草地沙沙声

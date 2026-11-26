@@ -32,7 +32,7 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
     let width = 1, height = 1;
     const host = $('debugViewport');
     const labels = dialog.querySelector('.debug-labels');
-    TIME_NAMES.forEach(text => { const label = document.createElement('span'); label.textContent = text; labels.append(label); });
+    TIME_NAMES.forEach(text => { const label = document.createElement('span'), badge = document.createElement('b'); badge.textContent = text; label.append(badge); labels.append(label); });
     const listeners = [];
     function listen(element, type, fn, options) { element.addEventListener(type, fn, options); listeners.push(() => element.removeEventListener(type, fn, options)); }
     function disposeCells() {

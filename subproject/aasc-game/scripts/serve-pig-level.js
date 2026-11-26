@@ -11,6 +11,7 @@ const uiSvgFiles = ['panel-parchment', 'btn-close', 'dial-pointer', 'center-knob
 const types = new Map([
     ['/index.html', 'text/html'],
     ['/style.css', 'text/css'],
+    ['/ui-theme.css', 'text/css'],
     ['/workshop.css', 'text/css'],
     ['/startup.css', 'text/css'],
     ['/assets/startup/mitu-pig-loading-v1.webp', 'image/webp'],

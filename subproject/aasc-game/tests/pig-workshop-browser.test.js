@@ -146,38 +146,33 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await page.click('#debugClose'); await page.waitForFunction(() => !window.__pigDebug);
         assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), false);
 
-        // 对实际 GPU 帧做像素比较：在两个尺寸间往返后，固定时刻的 UI 应与首次绘制完全相同。
-        const textureRegression = await page.evaluate(async () => {
-            const THREE = await import('./vendor/three.module.min.js');
-            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261126c');
-            const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
-            const ui = createHoloUI({ levels: ['1', '2'], levelId: '1' });
+        // HUD 已改为原生 DOM：验证交互与释放，不再用 GPU 像素断言网页控件。
+        const domRegression = await page.evaluate(async () => {
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261126e');
+            const baseline = document.querySelectorAll('.game-hud').length, canvases = document.querySelectorAll('canvas').length;
+            const calls = [];
+            const ui = createHoloUI({ levels: ['1', '2'], levelId: '1', onAction: (name, value) => calls.push([name, value ?? null]) });
+            const root = Array.from(document.querySelectorAll('.game-hud')).at(-1);
             try {
-                await ui.ready;
-                ui.resize(390, 844);
-                const button = ui.getButtonScreen('settings-toggle');
-                ui.handlePointerUp(button.x, button.y);
-                const render = (w, h) => {
-                    renderer.setSize(w, h, false); ui.resize(w, h); ui.update(1, 0); ui.update(1, 0);
-                    renderer.clear(); ui.render(renderer);
-                    const gl = renderer.getContext(), pixels = new Uint8Array(w * h * 4);
-                    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-                    return pixels;
-                };
-                const before = render(390, 844);
-                render(568, 320); render(1280, 720);
-                const after = render(390, 844);
-                let different = 0, visible = 0;
-                for (let i = 0; i < before.length; i += 4) {
-                    if (before[i] || before[i + 1] || before[i + 2]) visible++;
-                    if (before[i] !== after[i] || before[i + 1] !== after[i + 1] || before[i + 2] !== after[i + 2] || before[i + 3] !== after[i + 3]) different++;
-                }
-                return { different, visible, error: renderer.getContext().getError() };
-            } finally { ui.dispose(); renderer.dispose(); renderer.forceContextLoss(); }
+                await ui.ready; ui.sync({ totalSteps: 6, cursor: 0, remaining: 2 });
+                root.querySelector('[data-ui="pause"]').click();
+                const slider = root.querySelector('[data-ui="slider"]'); slider.value = '2'; slider.dispatchEvent(new Event('input', { bubbles: true }));
+                root.querySelector('[data-ui="settings-toggle"]').click();
+                const opened = root.querySelector('[data-ui="settingsBg"]').open;
+                const surface = getComputedStyle(root.querySelector('[data-ui="settingsBg"]')).backgroundColor;
+                ui.setVisible(false);
+                return { calls, opened, surface, canvasDelta: document.querySelectorAll('canvas').length - canvases,
+                    hidden: root.hidden, closed: !root.querySelector('[data-ui="settingsBg"]').open, baseline };
+            } finally {
+                ui.dispose();
+                window.hudLifecycleClean = document.querySelectorAll('.game-hud').length === baseline;
+            }
         });
-        assert.ok(textureRegression.visible > 10000, '真实 UI 帧应有足够的可见像素');
-        assert.equal(textureRegression.error, 0, '尺寸变化不应导致 GPU 上传错误');
-        assert.equal(textureRegression.different, 0, '多次横竖屏切换后 UI 像素恢复一致，没有残留或错位图块');
+        assert.equal(domRegression.opened, true);
+        assert.deepEqual(domRegression.calls, [['pause', null], ['seek', 2]]);
+        assert.equal(domRegression.surface, 'rgb(237, 240, 235)');
+        assert.equal(domRegression.canvasDelta, 0, 'HUD 不创建 UI canvas 或额外 renderer');
+        assert.ok(domRegression.hidden && domRegression.closed && await page.evaluate(() => window.hudLifecycleClean));
 
         await page.setViewport({ width: 1100, height: 850 });
         await visit('?level=1');
@@ -242,24 +237,23 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
                 for (const [i, a] of bounds.widgets.entries()) for (const b of bounds.widgets.slice(i + 1)) {
                     assert.ok(a.x + a.w <= b.x + .1 || b.x + b.w <= a.x + .1 || a.y + a.h <= b.y + .1 || b.y + b.h <= a.y + .1, `${a.name} 与 ${b.name} 不应覆盖`);
                 }
-                const ribbon = { x: bounds.panel.x + bounds.panel.w * .2, y: bounds.panel.y + bounds.panel.h * .01, w: bounds.panel.w * .6, h: bounds.panel.h * .08 };
-                assert.ok(inside(bounds.title, ribbon), '标题位于丝带内');
+                assert.ok(inside(bounds.title, bounds.panel), '标题位于原生设置面板内');
             };
             await inspect();
             await page.mouse.move(1, 1);
             const hover = await page.evaluate(() => window.__pig3d.holoButton('music'));
             await page.mouse.move(hover.x, hover.y);
-            await page.waitForFunction(() => { const b = window.__pig3d.getSettingsBounds().widgets.find(w => w.name === 'music'); return b.w > b.baseW * 1.03; });
+            await page.waitForFunction(() => { const b = window.__pig3d.getSettingsBounds().widgets.find(w => w.name === 'music'); return b.w === b.baseW; });
             await inspect();
             if (viewport.width === 1280 || viewport.width === 568) await page.screenshot({ path: `/tmp/pig-settings-fixed-${viewport.width}.png` });
         }
         await holo('settings-close');
         await page.setViewport({ width: 390, height: 844 });
+        await holo('settings-toggle');
         await page.waitForFunction(() => {
             const p = window.__pig3d.getSettingsBounds().panel;
             return Math.abs(p.x + p.w / 2 - 195) < 1 && Math.abs(p.y + p.h / 2 - 422) < 3;
         });
-        await holo('settings-toggle');
         await page.waitForFunction(() => Boolean(window.__pig3d.holoButton('campaign-toggle')));
         const controls = await page.evaluate(() => ['campaign-toggle', 'environment-debug', 'map-editor'].map(name => window.__pig3d.holoButton(name)));
         assert.ok(controls.every(point => point && point.x >= 0 && point.x < 390 && point.y >= 0 && point.y < 844), JSON.stringify(controls));
