@@ -8,6 +8,13 @@ const SEASONS = {
 const WEATHER = { sunny: ['#fff0c4', .12, 1], cloudy: ['#c6cadc', .28, .7], rain: ['#9bbdc9', .34, .48] };
 const TIMES = ['morning', 'noon', 'evening', 'night'];
 const LIGHT = ['#f7d5bf', '#fff4da', '#d6a7c1', '#252e51'];
+// 墨色带有季节色相；次级文字用另一支彩墨，而非把正文简单降低透明度。
+const INKS = {
+    spring: ['#173f2e', '#344a60', '#e6efc9', '#d6eee9'],
+    summer: ['#123e54', '#354a68', '#cfeff0', '#e0e6ff'],
+    autumn: ['#57301e', '#603b51', '#ffe0bc', '#f5dce6'],
+    winter: ['#303253', '#354c64', '#e7e0ff', '#d6ebfb']
+};
 const DEFAULT = { season: 'spring', weather: 'sunny', timeSlot: 'noon', dayPhase: .25 };
 const clamp = (x, low = 0, high = 1) => Math.max(low, Math.min(high, x));
 const rgb = value => value.match(/[a-f\d]{2}/gi).map(n => parseInt(n, 16));
@@ -34,22 +41,23 @@ export function resolveTheme(input) {
     const paper = mix(rgb(season[0]), rgb(weather[0]), weather[1]);
     const moonPaper = mix(rgb('#252e46'), rgb(weather[0]), weather[1] * .3);
     let surface = mix(mix(paper, light, .22), moonPaper, night * .88);
-    const ink = night > .55 ? '#fff9ee' : '#172b32';
+    const inks = INKS[env.season], dark = night > .55;
+    const ink = hex(mix(rgb(inks[dark ? 2 : 0]), rgb(dark ? '#d9e8fa' : '#244452'), WEATHER[env.weather][1] * .2));
     // 交界时段也要预留颜料与纸纹的对比余量，避免中灰表面配深浅字都不够清晰。
-    for (let i = 0; i < 24 && contrast(ink, hex(surface)) < 8.5; i++) surface = mix(surface, rgb(night > .55 ? '#182037' : '#fff8ec'), .08);
-    const muted = hex(mix(rgb(ink), surface, night > .55 ? .04 : .12));
+    for (let i = 0; i < 40 && contrast(ink, hex(surface)) < (dark ? 11 : 8.5); i++) surface = mix(surface, rgb(dark ? '#151b30' : '#fff8ec'), .08);
+    const muted = hex(mix(rgb(inks[dark ? 3 : 1]), rgb(ink), .4));
     let accent = mix(rgb(season[3]), rgb('#bdd5e6'), night * .9);
-    const onAccent = contrast('#ffffff', hex(accent)) > contrast('#152733', hex(accent)) ? '#ffffff' : '#152733';
-    for (let i = 0; i < 24 && contrast(onAccent, hex(accent)) < 7; i++) accent = mix(accent, rgb(onAccent === '#ffffff' ? '#152733' : '#ffffff'), .08);
-    let danger = rgb(night > .55 ? '#ffc2ba' : '#822b36');
+    const onAccent = contrast('#fff3d1', hex(accent)) > contrast('#243748', hex(accent)) ? '#fff3d1' : '#243748';
+    for (let i = 0; i < 24 && contrast(onAccent, hex(accent)) < 7; i++) accent = mix(accent, rgb(onAccent === '#fff3d1' ? '#1a3341' : '#fff8e8'), .08);
+    let danger = rgb(night > .55 ? '#ffe8d9' : '#822b36');
     for (let i = 0; i < 32 && contrast(hex(danger), hex(surface)) < 8; i++) danger = mix(danger, rgb(ink), .15);
     const shadow = hex(mix(surface, rgb('#182238'), .26)), highlight = hex(mix(surface, rgb('#ffffff'), .18));
     const tokens = {
         '--neo-surface': hex(surface), '--neo-inset': hex(mix(surface, rgb('#1c2b3b'), .045)),
-        '--neo-text': ink, '--neo-muted': muted, '--neo-accent': hex(accent), '--neo-on-accent': onAccent,
+        '--neo-text': ink, '--neo-muted': muted, '--neo-heading': hex(mix(rgb(ink), rgb(muted), .18)), '--neo-accent': hex(accent), '--neo-on-accent': onAccent,
         '--neo-selected': hex(mix(surface, accent, .16)), '--neo-danger': hex(danger),
-        '--neo-hover': hex(mix(surface, rgb(ink === '#fff9ee' ? '#ffffff' : '#fff7e6'), .09)),
-        '--neo-accent-hover': hex(mix(accent, rgb(onAccent === '#ffffff' ? '#000000' : '#ffffff'), .09)),
+        '--neo-hover': hex(mix(surface, rgb(dark ? '#dce4f0' : '#fff7e6'), .09)),
+        '--neo-accent-hover': hex(mix(accent, rgb(onAccent === '#fff3d1' ? '#142d3a' : '#fff8e8'), .09)),
         '--neo-border': hex(mix(surface, rgb(ink), .22)), '--neo-edge': hex(mix(surface, rgb('#ffffff'), .36)),
         '--neo-shadow': `7px 7px 17px ${shadow}66, -7px -7px 17px ${highlight}66`,
         '--neo-control-shadow': `3px 3px 7px ${shadow}70, -3px -3px 7px ${highlight}80`,
@@ -77,29 +85,39 @@ function paper() {
     context.fillStyle = '#808080'; context.fillRect(0, 0, 192, 192);
     // 参考折纸纸样的细短纤维，稀疏低反差，而不是逐像素黑白噪点。
     for (let i = 0; i < 3120; i++) {
-        context.fillStyle = i % 2 ? 'rgba(255,251,229,.14)' : 'rgba(51,39,27,.08)';
-        context.fillRect(random() * 192, random() * 192, 1 + random() * 2, .65);
+        context.fillStyle = i % 2 ? 'rgba(255,251,229,.25)' : 'rgba(51,39,27,.14)';
+        context.fillRect(random() * 192, random() * 192, 1 + random() * 3, .7 + random() * .5);
     }
     paperTexture = `url("${element.toDataURL()}")`; return paperTexture;
 }
 function pigment(key) {
     if (textures.has(key)) { const value = textures.get(key); textures.delete(key); textures.set(key, value); return value; }
-    const started = performance.now(), [, weather] = key.split(':'), random = randomFor(key);
+    const started = performance.now(), [season, weather] = key.split(':'), random = randomFor(key);
     const { element, context: ctx } = canvas(256, 256);
-    // 洗染只包含低频渐变，半分辨率生成即可保留纸样走势，减少首次切换的栅格与编码成本。
-    ctx.scale(.5, .5);
-    // 沿用 web/gami/scene.mjs 的 paperTexture 洗染方法；中性调制图可随昼夜复用。
-    ctx.fillStyle = '#606060'; ctx.fillRect(0, 0, 512, 512);
-    const wetness = { sunny: 1, cloudy: 1.08, rain: 1.22 }[weather];
-    for (let i = 0; i < 170; i++) {
-        const x = random() * 550 - 20, y = random() * 550 - 20, radius = (12 + random() * 110) * wetness;
-        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
-        const ink = i % 3 ? '255,249,222' : '30,45,43', strength = weather === 'cloudy' ? .8 : 1;
-        gradient.addColorStop(0, `rgba(${ink},${.09 * strength})`);
-        gradient.addColorStop(.82, `rgba(${ink},${.04 * strength})`);
-        gradient.addColorStop(1, `rgba(${ink},0)`);
-        ctx.fillStyle = gradient; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    // 对照生图参考，用连续湿润场形成大块松散洗染；不勾闭合轮廓，避免像迷彩或等高线。
+    const wetness = { sunny: .95, cloudy: 1.08, rain: 1.25 }[weather];
+    const palette = [rgb(SEASONS[season][1]), mix(rgb(SEASONS[season][2]), rgb(WEATHER[weather][0]), weather === 'sunny' ? .04 : .24)];
+    const grid = Float32Array.from({ length: 32 * 32 }, () => random());
+    const ease = value => { const t = clamp(value); return t * t * (3 - 2 * t); };
+    const noise = (x, y) => {
+        const ix = Math.floor(x), iy = Math.floor(y), tx = ease(x - ix), ty = ease(y - iy);
+        const sample = (dx, dy) => grid[((iy + dy) & 31) * 32 + ((ix + dx) & 31)];
+        const a = sample(0, 0) * (1 - tx) + sample(1, 0) * tx;
+        const b = sample(0, 1) * (1 - tx) + sample(1, 1) * tx;
+        return a * (1 - ty) + b * ty;
+    };
+    const pixels = ctx.createImageData(256, 256), scale = 2.8 / wetness;
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+        const u = x / 255, v = y / 255, ripple = noise(u * 9 + 5, v * 9 + 11);
+        const wet = noise(u * scale + .25 * ripple, v * scale + .2 * ripple) + (ripple - .5) * .11;
+        const coverage = ease((wet - .38) / .18), edge = Math.exp(-Math.abs(wet - .42) * 50) * .07;
+        const blend = ease((noise(u * 2.4 + 13, v * 2.4 + 19) - .35) / .3);
+        const color = mix(palette[0], palette[1], blend), tooth = .78 + .22 * (noise(u * 37, v * 37) * .6 + random() * .4);
+        const quiet = .72 + .28 * Math.min(1, Math.hypot(u - .5, v - .5) * 2);
+        const alpha = Math.min(72, Math.round((coverage * .32 + edge) * quiet * tooth * 255)), offset = (y * 256 + x) * 4;
+        pixels.data[offset] = color[0]; pixels.data[offset + 1] = color[1]; pixels.data[offset + 2] = color[2]; pixels.data[offset + 3] = alpha;
     }
+    ctx.putImageData(pixels, 0, 0);
     const image = `url("${element.toDataURL()}")`; textures.set(key, image);
     if (textures.size > 8) textures.delete(textures.keys().next().value);
     generated++; generationMs += performance.now() - started; return image;

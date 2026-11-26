@@ -53,6 +53,7 @@ export function createEditorHud({ parent, onAction, onDeselect }) {
         el.style.setProperty('--hud-top', `${top}px`);
         el.style.setProperty('--hud-bottom', `${bottom}px`);
         const { width: w, height: h } = el.getBoundingClientRect();
+        el.style.setProperty('--object-hud-height', `${h}px`);
         const clamp = (v, min, max) => Math.max(min, Math.min(v, Math.max(min, max)));
         const candidates = [[next.x - w / 2, next.y - h - 28], [next.x - w / 2, next.y + 28], [next.x + 36, next.y - h / 2], [next.x - w - 36, next.y - h / 2]];
         const overlap = (x, y) => !panel?.width ? 0 : Math.max(0, Math.min(x + w, panel.right) - Math.max(x, panel.left)) * Math.max(0, Math.min(y + h, panel.bottom) - Math.max(y, panel.top));
@@ -61,7 +62,9 @@ export function createEditorHud({ parent, onAction, onDeselect }) {
             const coversAnchor = next.x >= x && next.x <= x + w && next.y >= y && next.y <= y + h;
             return { x, y, score: overlap(x, y) * 1000 + (coversAnchor ? 100000 : 0) + Math.hypot(x + w / 2 - next.x, y + h / 2 - next.y) };
         }).sort((a, b) => a.score - b.score);
-        el.style.left = `${Math.round(options[0].x)}px`; el.style.top = `${Math.round(options[0].y)}px`;
+        // 这里只提交期望位置，CSS 再按当前视口限制边界，覆盖 ResizeObserver 尚未送达的换屏瞬间。
+        el.style.setProperty('--object-hud-x', `${Math.round(options[0].x)}px`);
+        el.style.setProperty('--object-hud-y', `${Math.round(options[0].y)}px`);
     }
     function reportError(error) {
         find('[data-hud-message]').textContent = error.message; find('[data-hud-message]').classList.add('error'); dirty = true;

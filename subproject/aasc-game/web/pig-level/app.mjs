@@ -1,7 +1,7 @@
-import { initializeUiTheme } from './ui-theme.mjs?v=20261126f';
+import { initializeUiTheme } from './ui-theme.mjs?v=20261126g';
 import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126c';
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
-import { createWorkshop } from './workshop.mjs?v=20261126f';
+import { createWorkshop } from './workshop.mjs?v=20261126g';
 import { showLevelIntro } from './intro.mjs?v=20261126c';
 import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126c';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
@@ -561,7 +561,7 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261126f');
+                const mod = await import('./3d/view.mjs?v=20261126g');
                 const actionHandlers = {
                     pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },

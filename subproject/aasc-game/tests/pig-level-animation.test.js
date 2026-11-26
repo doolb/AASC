@@ -162,6 +162,7 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
             { width: 1280, height: 720, landscape: true }
         ]) {
             await page.setViewport({ width: viewport.width, height: viewport.height });
+            await page.$eval('.app', el => { el.scrollTop = 0; });
             const fit = await page.evaluate(() => {
                 const app = document.querySelector('.app');
                 const card = document.querySelector('.game-card');
@@ -179,6 +180,8 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
                     winW: window.innerWidth,
                     appScrollH: app.scrollHeight,
                     appClientH: app.clientHeight,
+                    appOverflowY: getComputedStyle(app).overflowY,
+                    boardStageH: document.querySelector('.board-stage').getBoundingClientRect().height,
                     boardRatio: boardRect.width / boardRect.height,
                     cardRight: cardRect.right,
                     controlsLeft: controlsRect.left,
@@ -187,7 +190,14 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
                 };
             });
             assert.ok(fit.docScrollH <= fit.winH && fit.docScrollW <= fit.winW, `${viewport.width}x${viewport.height} 整页不应超出一屏`);
-            assert.ok(fit.appScrollH <= fit.appClientH + 1 && fit.footnoteBottom <= fit.winH + 1, `${viewport.width}x${viewport.height} 内容区不应内部裁切溢出`);
+            if (!viewport.landscape && viewport.height <= 700) {
+                assert.equal(fit.appOverflowY, 'auto', '矮竖屏通过滚动容纳放大后的文字');
+                assert.ok(fit.appScrollH > fit.appClientH && fit.boardStageH >= 200, '保留棋盘有效高度，不挤压成零');
+                await page.$eval('.app', el => { el.scrollTop = el.scrollHeight; });
+                assert.ok(await page.$eval('#ruleText', el => el.getBoundingClientRect().bottom <= innerHeight + 1), '底部规则可通过滚动完整访问');
+            } else {
+                assert.ok(fit.appScrollH <= fit.appClientH + 1 && fit.footnoteBottom <= fit.winH + 1, `${viewport.width}x${viewport.height} 内容区不应内部裁切溢出`);
+            }
             assert.ok(Math.abs(fit.boardRatio - 12 / 17) < 0.02, `${viewport.width}x${viewport.height} 棋盘应保持 12:17 等比缩放`);
             if (viewport.landscape) assert.ok(fit.controlsLeft >= fit.cardRight - 2, `${viewport.width}x${viewport.height} 横屏应为左棋盘右控制双栏`);
         }

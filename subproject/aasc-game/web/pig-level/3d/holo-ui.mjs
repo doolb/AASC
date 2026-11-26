@@ -1,5 +1,5 @@
 // 游戏界面统一使用原生 DOM，新拟态材质由 ui-theme.css 提供；主画布只负责游戏世界。
-import { setGameTheme } from '../ui-theme.mjs?v=20261126f';
+import { setGameTheme } from '../ui-theme.mjs?v=20261126g';
 import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126c';
 import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126c';
 
@@ -9,8 +9,7 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     root.className = 'game-hud'; root.dataset.uiTheme = 'soft-neumorphism';
     root.setAttribute('aria-label', '游戏操作');
     root.innerHTML = [
-        '<button data-ui="pause" class="hud-pause">⏸ 暂停</button>',
-        '<section class="hud-top neo-surface"><div class="hud-navigation"></div><div class="hud-meta"><span data-ui="remain"></span><span data-ui="mech"></span></div></section>',
+        '<div class="hud-header-stack"><section class="hud-top neo-surface"><div class="hud-navigation"></div><div class="hud-meta"><span data-ui="remain"></span><span data-ui="mech"></span></div></section><button data-ui="pause" class="hud-pause">⏸ 暂停</button></div>',
         '<section class="hud-bottom neo-surface"><p data-ui="status" class="hud-status" role="status"></p><div class="hud-actions"></div><div class="hud-progress"><input data-ui="slider" type="range" min="0" value="0" aria-label="参考步骤进度"><span data-ui="progress"></span></div></section>',
         '<p data-ui="guide-banner" class="hud-guide neo-surface" role="status" hidden></p>'
     ].join('');
@@ -74,17 +73,39 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     const environment = document.createElement('div'), system = document.createElement('div');
     environment.className = system.className = 'hud-settings-column'; content.append(environment, system);
     const clock = document.createElement('div'); clock.className = 'hud-clock-summary';
-    clock.innerHTML = '<div data-ui="clock-dial" class="neo-clock" aria-hidden="true"><span class="neo-clock-hand"></span><span class="neo-clock-center"></span></div><div><strong data-ui="clock-label"></strong><p>选择你喜欢的牧场环境</p></div>';
+    clock.innerHTML = '<div data-ui="clock-dial" class="environment-dial" role="group" aria-label="环境时钟：外圈时段，中圈天气，内圈季节"><div class="dial-marker" aria-hidden="true"><i></i></div></div><strong data-ui="clock-label"></strong><p>外圈时段 · 中圈天气 · 内圈季节</p>';
     environment.append(clock); clock.querySelectorAll('[data-ui]').forEach(register);
+    const dial = byName.get('clock-dial');
+    const rings = [
+        { prefix: 'time', title: '时段', values: TIME_SLOTS, labels: TIME_LABELS, inner: 118, outer: 150, action: onTimeSlot },
+        { prefix: 'weather', title: '天气', values: WEATHERS, labels: WEATHER_LABELS, inner: 74, outer: 116, action: value => onEnvChange('weather', value) },
+        { prefix: 'season', title: '季节', values: SEASONS, labels: SEASON_LABELS, inner: 24, outer: 72, action: value => onEnvChange('season', value) }
+    ];
+    // 扇区是真实原生按钮，裁切路径同时约束绘制和鼠标命中；汉字保持正向，不随圆盘旋转。
+    for (const ring of rings) ring.values.forEach((value, index) => {
+        const angle = index * Math.PI * 2 / ring.values.length, half = Math.PI / ring.values.length;
+        const points = [];
+        for (const [radius, direction] of [[ring.outer, 1], [ring.inner, -1]]) {
+            for (let step = 0; step <= 24; step++) {
+                const a = angle + direction * (-half + step / 24 * half * 2);
+                points.push(`${50 + Math.sin(a) * radius / 3}% ${50 - Math.cos(a) * radius / 3}%`);
+            }
+        }
+        const el = button(ring.prefix + '-' + value, '', () => ring.action(value), dial, 'dial-sector');
+        el.setAttribute('aria-label', ring.title + '：' + ring.labels[value]);
+        el.style.clipPath = `polygon(${points.join(',')})`;
+        const label = document.createElement('span'); label.className = 'dial-label'; label.textContent = ring.labels[value];
+        const radius = (ring.inner + ring.outer) / 2;
+        label.style.left = (50 + Math.sin(angle) * radius / 3) + '%';
+        label.style.top = (50 - Math.cos(angle) * radius / 3) + '%'; el.append(label);
+    });
+    button('clock-cycle', '流', onTimeToggle, dial, 'dial-center').setAttribute('aria-label', '切换天光流动');
     function group(label, items, parent) {
         const field = document.createElement('fieldset'), legend = document.createElement('legend'), row = document.createElement('div');
         legend.textContent = label; row.className = 'hud-segments'; row.style.setProperty('--segment-count', items.length);
         field.append(legend, row); parent.append(field);
         for (const [name, caption, fn] of items) button(name, caption, fn, row);
     }
-    group('时段', TIME_SLOTS.map(slot => ['time-' + slot, TIME_LABELS[slot], () => onTimeSlot(slot)]), environment);
-    group('四季', SEASONS.map(season => ['season-' + season, SEASON_LABELS[season], () => onEnvChange('season', season)]), environment);
-    group('天气', WEATHERS.map(weather => ['weather-' + weather, WEATHER_LABELS[weather], () => onEnvChange('weather', weather)]), environment);
     group('画质', [['auto', '自动'], ['high', '高'], ['medium', '中'], ['low', '低']].map(([q, label]) => ['quality-' + q, label, () => onQualityChange(q)]), system);
     group('声音', [['music', '音乐', () => onAudioToggle('music')], ['sfx', '音效', () => onAudioToggle('sfx')]], system);
     group('时间与视角', [['time-cycle', '天光流动', () => onTimeToggle()], ['cam-reset', '复位视角', () => onCamReset()]], system);
@@ -139,8 +160,10 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         for (const [name, value] of [['music', s.music], ['sfx', s.sfx], ['time-cycle', s.timeCycle], ['toggle-2d-controls', s.show2dControls]]) pressed(name, value);
         text('music', '音乐 · ' + (s.music ? '开' : '关')); text('sfx', '音效 · ' + (s.sfx ? '开' : '关'));
         text('time-cycle', s.timeCycle ? '天光流动' : '固定时段');
+        pressed('clock-cycle', s.timeCycle); text('clock-cycle', s.timeCycle ? '流' : '定');
         text('campaign-toggle', '切换' + (s.campaign === 'original' ? '新版' : '原版'));
-        text('clock-label', (SEASON_LABELS[s.season] || '') + ' · ' + (TIME_LABELS[s.timeSlot] || ''));
+        text('clock-label', (SEASON_LABELS[s.season] || '') + ' · ' + (WEATHER_LABELS[s.weather] || '') + ' · ' + (TIME_LABELS[s.timeSlot] || ''));
+        dial.style.setProperty('--clock-angle', ((Number.isFinite(s.dayPhase) ? s.dayPhase : TIME_SLOTS.indexOf(s.timeSlot) / 4) * 360) + 'deg');
         for (let i = 0; i < levels.length; i++) {
             const el = byName.get('pick-' + i), active = String(levels[i]) === String(s.levelId);
             const value = active ? 'step' : 'false'; if (el.getAttribute('aria-current') !== value) el.setAttribute('aria-current', value);
@@ -162,8 +185,8 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
             lastUi.dayPhase = phase;
             lastUi.timeSlot = TIME_SLOTS[Math.floor((((phase + .125) % 1 + 1) % 1) * 4)];
             if (settingsOpen) {
+                text('clock-label', (SEASON_LABELS[lastUi.season] || '') + ' · ' + (WEATHER_LABELS[lastUi.weather] || '') + ' · ' + TIME_LABELS[lastUi.timeSlot]);
                 for (const slot of TIME_SLOTS) pressed('time-' + slot, slot === lastUi.timeSlot);
-                text('clock-label', (SEASON_LABELS[lastUi.season] || '') + ' · ' + TIME_LABELS[lastUi.timeSlot]);
             }
             setGameTheme({ season: lastUi.season, weather: lastUi.weather, dayPhase: phase });
         }
@@ -174,7 +197,8 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     }
     function resize(width, height) { viewWidth = width || innerWidth; viewHeight = height || innerHeight; }
     function rect(el) {
-        const r = el.getBoundingClientRect(), parent = host.getBoundingClientRect();
+        const target = el.classList.contains('dial-sector') ? el.querySelector('.dial-label') : el;
+        const r = target.getBoundingClientRect(), parent = host.getBoundingClientRect();
         return { name: el.dataset.ui, x: r.left - parent.left, y: r.top - parent.top, w: r.width, h: r.height, baseW: r.width };
     }
     function isVisible(el) { return visible && el && !el.closest('[hidden]') && (!el.closest('dialog') || el.closest('dialog').open) && el.getClientRects().length > 0; }
@@ -192,13 +216,13 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         return { panel, safe, title: rect(byName.get('settings-title')), close: rect(byName.get('settings-close')), widgets };
     }
     function getSafeMargins() {
-        const size = host.getBoundingClientRect(), top = rect(root.querySelector('.hud-top')), bottom = rect(root.querySelector('.hud-bottom'));
+        const size = host.getBoundingClientRect(), top = rect(root.querySelector('.hud-top')), pause = rect(byName.get('pause')), bottom = rect(root.querySelector('.hud-bottom'));
         const width = size.width || viewWidth, height = size.height || viewHeight;
         const landscape = width > height && width >= 560;
         const side = width < 900 ? 248 : Math.min(360, width * .34);
         const styles = getComputedStyle(document.documentElement), inset = edge => parseFloat(styles.getPropertyValue('--game-safe-' + edge)) || 0;
         return landscape ? { top: 72 + inset('top'), bottom: 16 + inset('bottom'), left: 16 + inset('left'), right: Math.max(top.w || side, bottom.w || side) + 28 + inset('right') }
-            : { top: top.h ? top.y + top.h + 12 : 190 + inset('top'), bottom: bottom.h ? height - bottom.y + 12 : 190 + inset('bottom'), left: 16 + inset('left'), right: 16 + inset('right') };
+            : { top: top.h ? Math.max(top.y + top.h, pause.y + pause.h) + 12 : 190 + inset('top'), bottom: bottom.h ? height - bottom.y + 12 : 190 + inset('bottom'), left: 16 + inset('left'), right: 16 + inset('right') };
     }
     // DOM 面板处理自身原生事件；场景事件仅需消费模态背景，不再做第二套射线拾取。
     const consumeOverlay = () => settingsOpen || levelPickerOpen || resultOpen;

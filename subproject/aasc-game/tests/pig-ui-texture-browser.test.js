@@ -15,7 +15,7 @@ test('水彩纹理像素可读、确定性缓存、模式所有权与无画布�
         await page.goto('http://127.0.0.1:' + port + '/?level=2&view=2d');
         await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready');
         const result = await page.evaluate(async () => {
-            const theme = await import('./ui-theme.mjs?v=20261126f'), root = document.documentElement;
+            const theme = await import('./ui-theme.mjs?v=20261126g'), root = document.documentElement;
             const css = key => getComputedStyle(root).getPropertyValue(key).trim();
             const image = async key => { const img = new Image(); img.src = css(key).slice(5, -2); await img.decode(); return img; };
             const c = document.createElement('canvas'); c.width = 512; c.height = 384; const ctx = c.getContext('2d');
@@ -32,10 +32,10 @@ test('水彩纹理像素可读、确定性缓存、模式所有权与无画布�
                 const paint = await image('--watercolor-texture');
                 for (const timeSlot of ['morning', 'noon', 'evening', 'night']) {
                     theme.setGameTheme({ season, weather, timeSlot });
-                    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.fillStyle = css('--neo-surface'); ctx.fillRect(0, 0, 512, 384); ctx.globalCompositeOperation = 'soft-light'; ctx.drawImage(paint, 0, 0, 512, 384);
-                    ctx.fillStyle = ctx.createPattern(paperTile, 'repeat'); ctx.fillRect(0, 0, 512, 384);
+                    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.fillStyle = css('--neo-surface'); ctx.fillRect(0, 0, 512, 384); ctx.drawImage(paint, 0, 0, 512, 384);
+                    ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = ctx.createPattern(paperTile, 'repeat'); ctx.fillRect(0, 0, 512, 384);
                     const pixels = ctx.getImageData(0, 0, 512, 384).data;
-                    for (const key of ['--neo-text', '--neo-muted', '--neo-danger']) {
+                    for (const key of ['--neo-text', '--neo-muted', '--neo-heading', '--neo-danger']) {
                         const a = lum(ink(css(key)));
                         for (let p = 0; p < pixels.length; p += 116) {
                             const b = lum([pixels[p], pixels[p + 1], pixels[p + 2]]);

@@ -132,6 +132,15 @@ body.workshop-tools-collapsed .editor-layer .editor-grid-scroll { inset: 84px 12
 /* 选中工具条独立于可收起的主工具；保留按钮焦点，窄屏列表和矮屏面板可内部滚动。 */
 .editor-object-hud { position: fixed; z-index: 8; width: 292px; max-width: calc(100vw - 24px - var(--game-safe-left, 0px) - var(--game-safe-right, 0px)); max-height: calc(100dvh - var(--hud-top, 90px) - var(--hud-bottom, 12px)); padding: 10px; pointer-events: auto; background: #fff7e7f5; border-radius: 16px; overscroll-behavior: contain; }
 .editor-object-hud[hidden], .editor-object-hud [hidden] { display: none; }
+.editor-object-hud {
+    --object-hud-width: min(292px, calc(100vw - 24px - var(--game-safe-left, 0px) - var(--game-safe-right, 0px)));
+    --object-hud-min-top: max(calc(12px + var(--game-safe-top, 0px)), var(--hud-top, 90px));
+    --object-hud-bottom: max(calc(12px + var(--game-safe-bottom, 0px)), var(--hud-bottom, 12px));
+    width: var(--object-hud-width);
+    left: clamp(calc(12px + var(--game-safe-left, 0px)), var(--object-hud-x, 12px), calc(100vw - 12px - var(--game-safe-right, 0px) - var(--object-hud-width)));
+    top: clamp(var(--object-hud-min-top), var(--object-hud-y, 90px), calc(100dvh - var(--object-hud-bottom) - var(--object-hud-height, 116px)));
+    max-height: calc(100dvh - var(--object-hud-min-top) - var(--object-hud-bottom));
+}
 .editor-object-hud header { position: static; margin-bottom: 6px; gap: 6px; }
 .editor-object-hud header strong { font-size: 14px; }
 .editor-object-hud button { min-height: 44px; padding: 7px 9px; font-size: 13px; }

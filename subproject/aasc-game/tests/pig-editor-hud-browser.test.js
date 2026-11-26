@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('真实物件 HUD、替换撤销、笼子尺寸、网格与左上暂停多视口', { timeout: 300000 }, async t => {
+test('真实物件 HUD、替换撤销、笼子尺寸、网格与独立暂停多视口', { timeout: 300000 }, async t => {
     if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
     const port = 24100 + Math.floor(Math.random() * 300), errors = [];
     const server = spawn(process.execPath, ['scripts/serve-pig-level.js'], { env: { ...process.env, PIG_LEVEL_PORT: String(port) }, stdio: 'pipe' });
@@ -93,8 +93,12 @@ test('真实物件 HUD、替换撤销、笼子尺寸、网格与左上暂停多�
         await page.click('[data-mode="exit"]'); await ready();
         assert.equal(await page.evaluate(() => window.__pigGame.getState().dialog), null);
         await page.click('#startupNew'); await page.waitForFunction(() => window.__pigGame.getState().playing);
-        const pause = await page.$eval('#pauseButton', el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, height: r.height }; });
-        assert.ok(pause.x < 30 && pause.y < 30 && pause.height >= 48);
+        await page.waitForFunction(() => document.querySelector('#pauseButton').getBoundingClientRect().height >= 48);
+        const pauseLayout = await page.evaluate(() => {
+            const r = document.querySelector('#pauseButton').getBoundingClientRect();
+            return { x: r.x, y: r.y, height: r.height, levelBottom: document.querySelector('.topbar').getBoundingClientRect().bottom, classes: document.body.className, viewport: [innerWidth, innerHeight] };
+        });
+        assert.ok(pauseLayout.x < 30 && pauseLayout.y >= pauseLayout.levelBottom && pauseLayout.height >= 48, '竖屏暂停位于关卡信息下方 ' + JSON.stringify(pauseLayout));
         await page.click('#pauseButton'); await page.waitForFunction(() => window.__pigGame.getState().dialog === 'pause');
         await page.keyboard.press('p');
         await page.goto(origin + '?level=1'); await ready(); await page.click('#startupContinue');
@@ -102,7 +106,8 @@ test('真实物件 HUD、替换撤销、笼子尺寸、网格与左上暂停多�
         for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }, { width: 1280, height: 800 }]) {
             await page.setViewport(viewport); await wait(300);
             const point = await page.evaluate(() => window.__pig3d.holoButton('pause'));
-            assert.ok(point.x < 100 && point.y < 65, JSON.stringify(point));
+            const infoBottom = await page.$eval('.hud-top', el => el.getBoundingClientRect().bottom);
+            assert.ok(point.x < 100 && (viewport.width < viewport.height ? point.y >= infoBottom + 24 : point.y < 65), JSON.stringify(point));
             // 点击中心外 20px 处，证明新的纵向触区明显大于旧版 24px 高的小按钮。
             await page.mouse.click(point.x + 30, point.y + 20);
             await page.waitForFunction(() => window.__pigGame.getState().dialog === 'pause');

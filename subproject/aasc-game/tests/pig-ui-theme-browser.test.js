@@ -53,6 +53,15 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         assert.equal(await surface('[data-ui="settingsBg"]'), await themed('[data-ui="settingsBg"]'));
         for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }]) {
             await page.setViewport(viewport); await wait(150);
+            const layout = await page.evaluate(() => {
+                const top = document.querySelector('.hud-top').getBoundingClientRect(), pause = document.querySelector('.hud-pause').getBoundingClientRect();
+                return { bottom: top.bottom, pauseTop: pause.top, pauseHeight: pause.height,
+                    fonts: [...document.querySelectorAll('.hud-navigation button,.hud-actions button')].map(el => parseFloat(getComputedStyle(el).fontSize)),
+                    rings: document.querySelectorAll('.environment-dial .dial-sector').length };
+            });
+            assert.equal(layout.rings, 11, '时段、天气、季节恢复三圈可操作扇区');
+            assert.ok(layout.fonts.every(size => size >= 16), '主操作至少 16px');
+            if (viewport.width < viewport.height) assert.ok(layout.pauseTop >= layout.bottom + 8 && layout.pauseHeight >= 48, '竖屏暂停位于关卡信息下方');
             const geometry = await page.$eval('[data-ui="settingsBg"]', el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, overflow: el.scrollWidth - el.clientWidth }; });
             assert.ok(geometry.x >= 0 && geometry.y >= 0 && geometry.right <= viewport.width + 1 && geometry.bottom <= viewport.height + 1 && geometry.overflow <= 1, JSON.stringify(geometry));
             for (const name of ['season-winter', 'weather-rain', 'time-night', 'quality-low', 'music', 'cam-reset']) {
@@ -65,7 +74,7 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         }
         // 实际环境接口驱动 48 组组合；全站 DOM 变量跟随，纹理只因季节/天气改变。
         const matrix = await page.evaluate(async () => {
-            const theme = await import('./ui-theme.mjs?v=20261126f');
+            const theme = await import('./ui-theme.mjs?v=20261126g');
             const rows = [];
             for (const season of ['spring', 'summer', 'autumn', 'winter']) for (const weather of ['sunny', 'cloudy', 'rain']) {
                 window.__pig3d.setSeasonWeather(season, weather);
@@ -150,7 +159,7 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         await page.click('[data-mode="tools"]'); await wait(150);
         await page.screenshot({ path: '/tmp/mitu-watercolor-debug-ui.png' });
         await page.click('[data-mode="exit"]'); await page.waitForFunction(() => !window.__pigWorkshop.getState().mode);
-        const restoredTheme = await page.evaluate(async () => (await import('./ui-theme.mjs?v=20261126f')).getThemeState());
+        const restoredTheme = await page.evaluate(async () => (await import('./ui-theme.mjs?v=20261126g')).getThemeState());
         assert.equal(restoredTheme.overrides, 0); assert.equal(restoredTheme.key, restoredTheme.baseKey);
         assert.equal(await page.$$eval('.game-hud', nodes => nodes.length), 1);
         assert.equal(await page.$eval('.game-hud', el => el.hidden), false);
@@ -163,6 +172,13 @@ test('统一新拟态覆盖全部界面，原生焦点、滚动、场景隔离�
         for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }]) {
             await page.setViewport(viewport);
             assert.ok(await page.$eval('.app', el => el.scrollWidth <= el.clientWidth + 1));
+            if (viewport.width < viewport.height) {
+                assert.ok(await page.evaluate(() => document.querySelector('#pauseButton').getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom), '2D 竖屏暂停在关卡信息之后');
+                assert.ok(await page.$eval('.board-stage', el => el.getBoundingClientRect().height >= 200), '字号放大后棋盘仍有有效高度');
+                if (viewport.height <= 700) {
+                    assert.ok(await page.$eval('.app', el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'), '矮竖屏通过滚动访问全部操作');
+                }
+            }
             if (viewport.width === 568) assert.equal(await page.$eval('.controls', el => getComputedStyle(el).overflowY), 'auto');
         }
         await page.setViewport({ width: 390, height: 844 });

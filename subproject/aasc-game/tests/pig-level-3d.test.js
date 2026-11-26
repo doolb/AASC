@@ -350,8 +350,8 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         assert.ok(setTitlePos && Math.abs(setTitlePos.x - halfW) < 80, '环境设置弹窗应居中显示');
         assert.ok(winterBtn && rainBtn && morningBtn && noonBtn && eveningBtn && nightBtn && setCloseBtn, '居中环境弹窗时钟扇区与关闭按钮均应可定位');
         const dialSize = await page.evaluate(() => window.__pig3d.getClockDialSize());
-        assert.deepEqual(dialSize, { w: 84, h: 84 }, `新拟态时间概览为 84×84 (实际 ${dialSize?.w}×${dialSize?.h})`);
-        assert.ok(Math.abs(eveningBtn.x - morningBtn.x) > 100, `时段原生按钮应横向清晰分隔 (${Math.abs(eveningBtn.y - morningBtn.y).toFixed(1)}px)`);
+        assert.ok(dialSize.w >= 250 && Math.abs(dialSize.w - dialSize.h) < 1, `环境时钟应为可操作大圆盘 (${JSON.stringify(dialSize)})`);
+        assert.ok(Math.abs(eveningBtn.y - morningBtn.y) > 200, '早晚位于圆盘相对两侧');
         const parseHexRgb = hex => {
             const clean = String(hex || '#ffffff').replace('#', '');
             return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
