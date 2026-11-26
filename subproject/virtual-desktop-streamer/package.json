@@ -1,0 +1,15 @@
+{
+  "name": "aasc-virtual-desktop-streamer",
+  "private": true,
+  "scripts": {
+    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release",
+    "test": "dotnet run --project tests/HostTests/HostTests.csproj -c Release --",
+    "patch": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch",
+    "inspect": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- inspect",
+    "research:protocol": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- protocol",
+    "test:windows": "node scripts/test-framework.cjs",
+    "init": "node scripts/init-config.cjs",
+    "export": "sh scripts/export.sh",
+    "build:export": "sh scripts/build-export.sh"
+  }
+}

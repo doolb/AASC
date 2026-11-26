@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net471</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/Plugin.Host/Plugin.Host.csproj" /></ItemGroup>
+</Project>

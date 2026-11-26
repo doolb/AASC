@@ -1,0 +1,202 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using Aasc.Streamer.Plugin.Host;
+using Aasc.Streamer.Plugin.Sdk;
+using Mono.Cecil;
+using StreamerPatch;
+
+string root = Path.Combine(Path.GetTempPath(), "aasc-streamer-test-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+int passed = 0;
+void Check(bool condition, string name)
+{
+    if (!condition) throw new Exception("失败：" + name);
+    passed++;
+    Console.WriteLine("通过：" + name);
+}
+void Reject(Action action, string name)
+{
+    bool rejected = false;
+    try { action(); } catch (Exception) { rejected = true; }
+    Check(rejected, name);
+}
+
+try
+{
+    string token = new string('a', 64);
+    HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
+    config.Validate();
+    Check(config.Authenticate("Bearer " + token), "正确令牌认证");
+    Check(!config.Authenticate("Bearer " + new string('b', 64)), "错误令牌拒绝");
+    Check(!config.Authenticate(null) && !config.Authenticate("Bearer " + new string('a', 1000)), "缺失及超长令牌拒绝");
+    foreach (string prefix in new[] { "http://192.168.1.39:38890/", "http://localhost:38890/", "https://0.0.0.0:38890/", "https://+:38890/", "https://example.com:38890/?token=x" })
+        Reject(() => new HostConfig { Enabled = true, Prefix = prefix, TokenSha256 = config.TokenSha256 }.Validate(), "不安全监听拒绝：" + prefix);
+    new HostConfig { Enabled = true, Prefix = "https://192.168.1.39:38890/", TokenSha256 = config.TokenSha256 }.Validate();
+    Check(true, "显式 HTTPS 配置接受");
+    byte[] dll = File.ReadAllBytes(Assembly.GetExecutingAssembly().Location);
+    string hash = Storage.Hash(dll);
+    string storage = Path.Combine(root, "manager");
+    FakeRuntime runtime = new FakeRuntime();
+    using (PluginManager manager = new PluginManager(storage, () => runtime))
+    {
+        Reject(() => manager.Upload("../escape", dll, hash, dll.Length), "路径穿越拒绝");
+        Reject(() => manager.Upload("test", dll, new string('0', 64), dll.Length), "哈希不匹配拒绝");
+        Reject(() => manager.Upload("test", dll, hash, 1), "超限文件拒绝");
+        Reject(() => manager.Upload("test", new byte[] { 1, 2 }, Storage.Hash(new byte[] { 1, 2 }), 10), "非托管 DLL 拒绝");
+        manager.Upload("test", dll, hash, dll.Length);
+        manager.Enable("test");
+        manager.Enable("test");
+        Check(runtime.Starts == 1 && manager.List().Single().Running && manager.List().Single().Enabled, "启用幂等及权威状态");
+        Check(Storage.Read<PluginState>(Path.Combine(storage, "enabled.json")).Enabled.SequenceEqual(new[] { "test" }), "启用状态持久化");
+        Reject(() => manager.Upload("test", dll, hash, dll.Length), "运行中插件禁止覆盖");
+    }
+    Check(runtime.Stops == 1, "退出时释放运行实例且保留启用清单");
+    FakeRuntime restored = new FakeRuntime();
+    using (PluginManager manager = new PluginManager(storage, () => restored))
+    {
+        manager.Restore();
+        manager.Restore();
+        Check(restored.Starts == 1 && manager.List().Single().Running, "重启恢复幂等");
+        manager.Disable("test");
+        Check(restored.Stops == 1 && !manager.List().Single().Enabled && !manager.List().Single().Running, "停用并持久化清单");
+    }
+    using (PluginManager manager = new PluginManager(storage, () => new FakeRuntime()))
+    {
+        manager.Restore();
+        Check(!manager.List().Single().Running, "停用状态跨重启保留");
+    }
+    FakeRuntime broken = new FakeRuntime { ThrowStart = true };
+    using (PluginManager manager = new PluginManager(storage, () => broken))
+    {
+        Reject(() => manager.Enable("test"), "插件 Start 异常返回失败");
+        Check(broken.Stops == 1 && !manager.List().Single().Enabled && !manager.List().Single().Running, "启动失败释放实例且不持久化启用");
+    }
+    FakeRuntime sticky = new FakeRuntime { ThrowStop = true };
+    using (PluginManager manager = new PluginManager(storage, () => sticky))
+    {
+        manager.Enable("test");
+        Reject(() => manager.Disable("test"), "卸载失败返回错误");
+        Check(manager.List().Single().Running && !manager.List().Single().Enabled && manager.List().Single().Error == "unload_failed", "卸载失败保留运行引用和错误状态");
+        Reject(() => manager.Enable("test"), "清理失败的实例禁止重复启用");
+        sticky.ThrowStop = false;
+        manager.Disable("test");
+        Check(!manager.List().Single().Running, "可以重试停用失败实例");
+    }
+    string rollback = Path.Combine(root, "rollback");
+    FakeRuntime rolledBack = new FakeRuntime();
+    using (PluginManager manager = new PluginManager(rollback, () => rolledBack))
+    {
+        manager.Upload("test", dll, hash, dll.Length);
+        Directory.CreateDirectory(Path.Combine(rollback, "enabled.json"));
+        Reject(() => manager.Enable("test"), "持久化失败返回错误");
+        Check(rolledBack.Stops == 1 && !manager.List().Single().Running, "持久化失败回滚运行实例");
+    }
+    if (!OperatingSystem.IsWindows())
+    {
+        string link = Path.Combine(storage, "plugins", "linked.dll");
+        File.CreateSymbolicLink(link, Assembly.GetExecutingAssembly().Location);
+        using PluginManager manager = new PluginManager(storage, () => new FakeRuntime());
+        Reject(() => manager.Upload("linked", dll, hash, dll.Length), "上传拒绝符号链接");
+    }
+
+    // 使用实际 HTTP 请求覆盖认证、上传和管理流程；只替换生产的 AppDomain 生命周期。
+    TcpListener reservation = new TcpListener(IPAddress.Loopback, 0);
+    reservation.Start();
+    int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+    reservation.Stop();
+    config.Prefix = "http://127.0.0.1:" + port + "/";
+    using (PluginManager manager = new PluginManager(Path.Combine(root, "http"), () => new FakeRuntime()))
+    using (ManagementServer server = new ManagementServer(config, manager))
+    using (HttpClient client = new HttpClient { BaseAddress = new Uri(config.Prefix), Timeout = TimeSpan.FromSeconds(10) })
+    {
+        server.Start();
+        using (HttpResponseMessage response = await client.GetAsync("plugins")) Check(response.StatusCode == HttpStatusCode.Unauthorized, "HTTP 未认证请求 401");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using (HttpResponseMessage response = await client.GetAsync("plugins")) Check(response.IsSuccessStatusCode, "HTTP 认证查询");
+        async Task<HttpResponseMessage> Upload(string expected)
+        {
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, "plugins/example");
+            request.Headers.Add("X-Content-SHA256", expected);
+            request.Content = new ByteArrayContent(dll);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            return await client.SendAsync(request);
+        }
+        using (HttpResponseMessage response = await Upload(new string('0', 64))) Check(response.StatusCode == HttpStatusCode.BadRequest, "HTTP 错误哈希 400");
+        using (HttpResponseMessage response = await Upload(hash)) Check(response.IsSuccessStatusCode, "HTTP 上传托管插件");
+        using (HttpResponseMessage response = await client.PostAsync("plugins/example/enable", new StringContent("{\"type\":\"wrong\"}"))) Check(response.StatusCode == HttpStatusCode.BadRequest, "HTTP type 校验");
+        using (HttpResponseMessage response = await client.PostAsync("plugins/example/enable", new StringContent("{\"type\":\"plugin.enable\"}")))
+        {
+            using JsonDocument state = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Check(response.IsSuccessStatusCode && state.RootElement.GetProperty("plugins")[0].GetProperty("running").GetBoolean(), "HTTP 启用返回权威运行状态");
+        }
+        using (HttpResponseMessage response = await Upload(hash)) Check(response.StatusCode == HttpStatusCode.Conflict, "HTTP 启用中覆盖 409");
+        using (HttpResponseMessage response = await client.PostAsync("plugins/example/disable", new StringContent("{\"type\":\"plugin.disable\"}"))) Check(response.IsSuccessStatusCode && !manager.List().Single().Running, "HTTP 停用");
+    }
+
+    string wrong = Path.Combine(root, "wrong.exe");
+    File.WriteAllBytes(wrong, dll);
+    string hostDirectory = Path.GetFullPath("src/Plugin.Host/bin/Release/net471");
+    Reject(() => PatchEngine.Patch(wrong, hostDirectory, Path.Combine(root, "bad-patch")), "补丁拒绝未知输入哈希");
+    Check(!Directory.Exists(Path.Combine(root, "bad-patch")), "拒绝后不产生输出");
+    using (AssemblyDefinition probe = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition("HookProbe", new Version(1, 0)), "HookProbe", ModuleKind.Dll))
+    {
+        TypeDefinition probeType = new TypeDefinition("Test", "Probe", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, probe.MainModule.TypeSystem.Object);
+        probe.MainModule.Types.Add(probeType);
+        Mono.Cecil.MethodDefinition hook = (Mono.Cecil.MethodDefinition)typeof(PatchEngine).GetMethod("CreateHook", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { probe.MainModule })!;
+        hook.Attributes = Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static;
+        probeType.Methods.Add(hook);
+        string probeFile = Path.Combine(root, "probe.dll");
+        probe.Write(probeFile);
+        Assembly.LoadFile(probeFile).GetType("Test.Probe")!.GetMethod(PatchEngine.HookName)!.Invoke(null, null);
+        Check(true, "实际执行引导 IL：宿主缺失时捕获异常并返回");
+    }
+    if (args.Length == 1)
+    {
+        string source = Path.GetFullPath(args[0]);
+        string before = PatchEngine.Hash(source);
+        string patched = Path.Combine(root, "patched");
+        PatchEngine.Patch(source, hostDirectory, patched);
+        Check(PatchEngine.Hash(source) == before, "真实 EXE 输入原件哈希不变");
+        string repeated = Path.Combine(root, "repeated");
+        PatchEngine.Patch(source, hostDirectory, repeated);
+        Check(PatchEngine.Hash(Path.Combine(patched, "VirtualDesktop.Streamer.exe")) == PatchEngine.Hash(Path.Combine(repeated, "VirtualDesktop.Streamer.exe")), "相同输入重复生成的 EXE 哈希一致");
+        using (AssemblyDefinition result = AssemblyDefinition.ReadAssembly(Path.Combine(patched, "VirtualDesktop.Streamer.exe")))
+        {
+            Mono.Cecil.MethodDefinition startup = result.MainModule.GetType("VirtualDesktop.Streamer.App").Methods.Single(method => method.Name == "OnStartup");
+            Mono.Cecil.Cil.Instruction hookCall = startup.Body.Instructions.Single(instruction => instruction.Operand is MethodReference method && method.Name == PatchEngine.HookName);
+            Check(hookCall.Previous.Operand is MethodReference anchor && anchor.DeclaringType.FullName == "VirtualDesktop.Streamer.StreamerManager", "真实 EXE 正常初始化成功后接入宿主，提前退出路径不启动插件");
+            Check(!result.MainModule.AssemblyReferences.Any(reference => reference.Name == "Aasc.Streamer.Plugin.Host"), "宿主使用延迟反射加载");
+        }
+        Reject(() => PatchEngine.Patch(source, hostDirectory, patched), "补丁拒绝已有输出目录");
+        Reject(() => PatchEngine.Patch(Path.Combine(patched, "VirtualDesktop.Streamer.exe"), hostDirectory, Path.Combine(root, "twice")), "补丁拒绝重复修改副本");
+        Reject(() => PatchEngine.Patch(source, "src/Plugin.Host/bin/Release/net10.0", Path.Combine(root, "wrong-host")), "补丁拒绝不兼容的 .NET 10 宿主");
+    }
+    else Console.WriteLine("未指定原始 EXE：跳过真实二进制补丁；可用 npm test -- <EXE> 补测。");
+    Console.WriteLine("共通过 " + passed + " 项检查；生产 AppDomain 和 Windows Streamer 行为仍需实机验证。");
+    return 0;
+}
+catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+finally { Directory.Delete(root, true); }
+
+sealed class FakeRuntime : IPluginRuntime
+{
+    public int Starts;
+    public int Stops;
+    public bool ThrowStart;
+    public bool ThrowStop;
+    public void Start(string path, PluginContext context)
+    {
+        Starts++;
+        if (ThrowStart) throw new InvalidOperationException("模拟插件错误");
+        if (context.ApiVersion != 1 || !Directory.Exists(context.DataDirectory)) throw new Exception("插件上下文无效");
+    }
+    public void Dispose()
+    {
+        Stops++;
+        if (ThrowStop) throw new InvalidOperationException("模拟卸载失败");
+    }
+}

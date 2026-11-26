@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net471</TargetFramework>
+    <AssemblyName>Aasc.Streamer.Example.Diagnostics</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" /></ItemGroup>
+</Project>

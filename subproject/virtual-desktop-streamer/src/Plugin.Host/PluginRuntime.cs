@@ -1,0 +1,75 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Aasc.Streamer.Plugin.Sdk;
+
+namespace Aasc.Streamer.Plugin.Host
+{
+    public interface IPluginRuntime : IDisposable
+    {
+        void Start(string assemblyPath, PluginContext context);
+    }
+
+    public sealed class PluginRuntime : IPluginRuntime
+    {
+#if NETFRAMEWORK
+        private AppDomain? domain;
+        public void Start(string assemblyPath, PluginContext context)
+        {
+            AppDomainSetup setup = new AppDomainSetup
+            {
+                ApplicationBase = Path.GetDirectoryName(typeof(PluginRuntime).Assembly.Location),
+                ShadowCopyFiles = "true"
+            };
+            domain = AppDomain.CreateDomain("Aasc.Streamer.Plugin." + context.Id, null, setup);
+            PluginDomain runner = (PluginDomain)domain.CreateInstanceAndUnwrap(
+                typeof(PluginDomain).Assembly.FullName, typeof(PluginDomain).FullName);
+            runner.Start(assemblyPath, context);
+        }
+        public void Dispose()
+        {
+            if (domain == null) return;
+            try
+            {
+                PluginDomain runner = (PluginDomain)domain.GetData("runner");
+                runner?.Stop();
+            }
+            catch (Exception ex) { Trace.TraceError("插件 Stop 失败：{0}", ex.GetType().Name); }
+            finally
+            {
+                // Stop 失败仍卸载；卸载失败则保留引用，允许以后再次停用。
+                AppDomain.Unload(domain);
+                domain = null;
+            }
+        }
+#else
+        // .NET 10 只用于 Linux 自测共享逻辑；生产生命周期必须在 Framework 上验证。
+        public void Start(string assemblyPath, PluginContext context) => throw new PlatformNotSupportedException("插件域要求 Windows .NET Framework 4.7.1");
+        public void Dispose() { }
+#endif
+    }
+
+#if NETFRAMEWORK
+    public sealed class PluginDomain : MarshalByRefObject
+    {
+        private IStreamerPlugin? plugin;
+        public override object InitializeLifetimeService() => null!;
+
+        public void Start(string assemblyPath, PluginContext context)
+        {
+            AppDomain.CurrentDomain.SetData("runner", this);
+            Assembly assembly = Assembly.LoadFrom(assemblyPath);
+            Type[] implementations = assembly.GetExportedTypes().Where(type =>
+                typeof(IStreamerPlugin).IsAssignableFrom(type) && !type.IsAbstract && !type.IsInterface &&
+                type.GetConstructor(Type.EmptyTypes) != null).ToArray();
+            if (implementations.Length != 1) throw new InvalidDataException("DLL 必须包含唯一可公开构造的插件实现");
+            plugin = (IStreamerPlugin)Activator.CreateInstance(implementations[0]);
+            plugin.Start(context);
+        }
+
+        public void Stop() => plugin?.Stop();
+    }
+#endif
+}
