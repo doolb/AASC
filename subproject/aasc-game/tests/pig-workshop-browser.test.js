@@ -148,7 +148,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
 
         // HUD 已改为原生 DOM：验证交互与释放，不再用 GPU 像素断言网页控件。
         const domRegression = await page.evaluate(async () => {
-            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261126e');
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261126f');
             const baseline = document.querySelectorAll('.game-hud').length, canvases = document.querySelectorAll('canvas').length;
             const calls = [];
             const ui = createHoloUI({ levels: ['1', '2'], levelId: '1', onAction: (name, value) => calls.push([name, value ?? null]) });
@@ -159,9 +159,11 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
                 const slider = root.querySelector('[data-ui="slider"]'); slider.value = '2'; slider.dispatchEvent(new Event('input', { bubbles: true }));
                 root.querySelector('[data-ui="settings-toggle"]').click();
                 const opened = root.querySelector('[data-ui="settingsBg"]').open;
-                const surface = getComputedStyle(root.querySelector('[data-ui="settingsBg"]')).backgroundColor;
+                const style = getComputedStyle(root.querySelector('[data-ui="settingsBg"]'));
+                const surface = style.backgroundColor;
+                const expected = 'rgb(' + style.getPropertyValue('--neo-surface').trim().slice(1).match(/../g).map(v => parseInt(v, 16)).join(', ') + ')';
                 ui.setVisible(false);
-                return { calls, opened, surface, canvasDelta: document.querySelectorAll('canvas').length - canvases,
+                return { calls, opened, surface, expected, canvasDelta: document.querySelectorAll('canvas').length - canvases,
                     hidden: root.hidden, closed: !root.querySelector('[data-ui="settingsBg"]').open, baseline };
             } finally {
                 ui.dispose();
@@ -170,7 +172,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         });
         assert.equal(domRegression.opened, true);
         assert.deepEqual(domRegression.calls, [['pause', null], ['seek', 2]]);
-        assert.equal(domRegression.surface, 'rgb(237, 240, 235)');
+        assert.equal(domRegression.surface, domRegression.expected);
         assert.equal(domRegression.canvasDelta, 0, 'HUD 不创建 UI canvas 或额外 renderer');
         assert.ok(domRegression.hidden && domRegression.closed && await page.evaluate(() => window.hudLifecycleClean));
 

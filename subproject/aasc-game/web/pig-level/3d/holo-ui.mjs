@@ -1,4 +1,5 @@
 // 游戏界面统一使用原生 DOM，新拟态材质由 ui-theme.css 提供；主画布只负责游戏世界。
+import { setGameTheme } from '../ui-theme.mjs?v=20261126f';
 import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126c';
 import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126c';
 
@@ -19,6 +20,7 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         progressText: '0 / 0', hasSteps: true, cursor: 0, totalSteps: 0, hintChecked: true, hintDisabled: false,
         canPrev: false, canNext: false, canUndo: false, won: false, failed: false, season: 'spring',
         weather: 'sunny', timeSlot: 'morning', quality: 'auto', timeCycle: true, music: true, sfx: true };
+    let themeStamp = -1;
     let dayStamp = '', returnFocus = null, lastResultKey = '', viewWidth = innerWidth, viewHeight = innerHeight;
     const register = el => { if (el.dataset.ui) byName.set(el.dataset.ui, el); return el; };
     root.querySelectorAll('[data-ui]').forEach(register);
@@ -117,6 +119,7 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     function sync(ui) {
         lastUi = { ...lastUi, ...ui };
         const s = lastUi, ended = s.won || s.failed;
+        setGameTheme({ season: s.season, weather: s.weather, timeSlot: s.timeSlot, dayPhase: s.dayPhase });
         root.hidden = !visible || s.playing === false;
         if (root.hidden) { for (const dialog of [settings, picker, result]) closeDialog(dialog, false); lastResultKey = ''; }
         text('level-picker', s.customLevel ? s.levelTitle || '自定义地图' : '第 ' + s.levelId + ' 关 · ' + (s.campaign === 'original' ? '原版' : '新版'));
@@ -153,6 +156,17 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         }
     }
     function update(_dt, _time, _yaw, phase) {
+        const nextStamp = Math.floor(_time * 4);
+        if (Number.isFinite(phase) && nextStamp !== themeStamp) {
+            themeStamp = nextStamp;
+            lastUi.dayPhase = phase;
+            lastUi.timeSlot = TIME_SLOTS[Math.floor((((phase + .125) % 1 + 1) % 1) * 4)];
+            if (settingsOpen) {
+                for (const slot of TIME_SLOTS) pressed('time-' + slot, slot === lastUi.timeSlot);
+                text('clock-label', (SEASON_LABELS[lastUi.season] || '') + ' · ' + TIME_LABELS[lastUi.timeSlot]);
+            }
+            setGameTheme({ season: lastUi.season, weather: lastUi.weather, dayPhase: phase });
+        }
         if (!settingsOpen || !Number.isFinite(phase)) return;
         const stamp = String(Math.floor(phase * 1440));
         if (stamp === dayStamp) return; dayStamp = stamp;

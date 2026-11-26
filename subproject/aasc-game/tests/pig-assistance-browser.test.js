@@ -50,10 +50,19 @@ async function fixture(t, run) {
 test('普通关卡参考提示开关、仍符合路线、二维三维与强制教学的真实 15 秒提示', { timeout: 300000 }, async t => fixture(t, async f => {
     const { page, visit, playing, get, helper } = f;
     async function waitForAutoHint() {
-        const start = performance.now();
-        await page.waitForFunction(() => window.__pigGame.getAssistance().hintId !== null, { timeout: 20000, polling: 100 });
+        // 软件渲染下，多次跨进程读取可消耗数秒；用真实空白点击重置并在页面内同步记录起点。
+        const start = await page.evaluate(() => {
+            document.getElementById(document.body.classList.contains('mode-3d') ? 'scene3d' : 'board').click();
+            return { time: performance.now(), idle: window.__pigGame.getAssistance().idle };
+        });
+        assert.equal(start.idle, 0, '空白点击应重新开始空闲计时');
+        const observed = await page.waitForFunction(time => {
+            const info = window.__pigGame.getAssistance();
+            return info.hintId !== null && { elapsed: performance.now() - time, idle: info.idle };
+        }, { timeout: 20000, polling: 100 }, start.time);
+        const timing = await observed.jsonValue(); await observed.dispose();
         const info = await helper();
-        assert.ok(performance.now() - start >= 14000, '普通关卡也必须真实等待空闲阈值');
+        assert.ok(timing.elapsed >= 14000 && timing.idle >= 15000, '普通关卡也必须真实等待空闲阈值：' + JSON.stringify(timing));
         assert.ok(info.idle >= 15000 && info.analysis.directExits.includes(info.hintId));
         assert.match(info.message, /直接离场/);
         return info;

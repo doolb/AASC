@@ -1,4 +1,4 @@
-/* 全站操作界面只使用这一组实色材质；世界、动物和地图占格仍保留玩法颜色。 */
+/* 全站共用水彩纸面与新拟态结构；程序主题只提交配色/纹理，不改变布局。 */
 :root {
     --neo-surface: #edf0eb;
     --neo-inset: #e5eae3;
@@ -10,6 +10,11 @@
     --neo-shadow: 7px 7px 17px #b9c2b880, -7px -7px 17px #ffffffd9;
     --neo-control-shadow: 3px 3px 7px #bcc6bb, -3px -3px 7px #ffffff;
     --neo-inset-shadow: inset 3px 3px 7px #bcc6bb99, inset -3px -3px 7px #ffffff;
+    --neo-on-accent: #fff;
+    --neo-hover: #f4f6f1;
+    --neo-accent-hover: #365d48;
+    --neo-border: #b5c1b5;
+    --neo-edge: #ffffffa6;
     --neo-radius: 22px;
     color: var(--neo-text);
     background: var(--neo-surface);
@@ -17,29 +22,29 @@
 body { background: var(--neo-surface); color: var(--neo-text); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) { font-family: system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', sans-serif; color: var(--neo-text); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig), .game-pause-button {
-    box-sizing: border-box; min-height: 44px; max-width: 100%; padding: 9px 12px; border: 1px solid #ffffff80;
+    box-sizing: border-box; min-height: 44px; max-width: 100%; padding: 9px 12px; border: 1px solid var(--neo-edge);
     border-radius: 13px; background: var(--neo-surface); color: var(--neo-text); box-shadow: var(--neo-control-shadow);
     font: 600 14px/1.35 system-ui, sans-serif; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
-    transition: background-color .16s ease, box-shadow .16s ease, color .16s ease;
+    transition: box-shadow .16s ease;
 }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):hover:not(:disabled), .game-pause-button:hover:not(:disabled) { background: #f4f6f1; transform: none; filter: none; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):hover:not(:disabled), .game-pause-button:hover:not(:disabled) { background: var(--neo-hover); transform: none; filter: none; }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):active:not(:disabled), .game-pause-button:active:not(:disabled) { box-shadow: var(--neo-inset-shadow); transform: none; }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):disabled, .game-pause-button:disabled { opacity: .5; cursor: default; box-shadow: none; border-color: #c8d0c5; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig):disabled, .game-pause-button:disabled { opacity: .5; cursor: default; box-shadow: none; border-color: var(--neo-border); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(button, input, select, textarea):focus-visible, .game-pause-button:focus-visible { outline: 3px solid var(--neo-accent); outline-offset: 3px; }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]), .startup-menu button:first-child {
-    color: #fff; background: var(--neo-accent); border-color: #355943; box-shadow: 3px 3px 8px #bbc5b9, -3px -3px 8px #fff;
+    color: var(--neo-on-accent); background: var(--neo-accent); border-color: var(--neo-accent); box-shadow: var(--neo-control-shadow);
 }
-:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]):hover:not(:disabled), .startup-menu button:first-child:hover:not(:disabled) { background: #365d48; color: #fff; }
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]):hover:not(:disabled), .startup-menu button:first-child:hover:not(:disabled) { background: var(--neo-accent-hover); color: var(--neo-on-accent); }
 :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(input:not([type="range"]):not([type="checkbox"]), select, textarea) {
-    min-height: 44px; min-width: 0; border: 1px solid #b5c1b5; border-radius: 12px; padding: 9px 10px;
+    min-height: 44px; min-width: 0; border: 1px solid var(--neo-border); border-radius: 12px; padding: 9px 10px;
     background-color: var(--neo-inset); box-shadow: var(--neo-inset-shadow); color: var(--neo-text); font: 400 14px/1.4 system-ui, sans-serif;
 }
 input[type="range"], progress, .startup-screen progress { accent-color: var(--neo-accent); }
 .switch-label, .progress-labels { color: var(--neo-muted); }
-.app .step-button.primary, .app .win-card button:last-child { background: var(--neo-accent); color: #fff; border-color: #355943; }
-.app .step-button.primary:hover:not(:disabled), .app .win-card button:last-child:hover:not(:disabled) { background: #365d48; color: #fff; }
+.app .step-button.primary, .app .win-card button:last-child { background: var(--neo-accent); color: var(--neo-on-accent); border-color: var(--neo-accent); }
+.app .step-button.primary:hover:not(:disabled), .app .win-card button:last-child:hover:not(:disabled) { background: var(--neo-accent-hover); color: var(--neo-on-accent); }
 .neo-surface, .neo-dialog, .workshop-dialog, .floating-panel, .editor-object-hud, .workshop-modebar,
-.game-card, .controls, .startup-message, .guide-banner { background: var(--neo-surface); color: var(--neo-text); border: 1px solid #ffffffa6; border-radius: var(--neo-radius); box-shadow: var(--neo-shadow); backdrop-filter: none; }
+.game-card, .controls, .startup-message, .guide-banner { background: var(--neo-surface); color: var(--neo-text); border: 1px solid var(--neo-edge); border-radius: var(--neo-radius); box-shadow: var(--neo-shadow); backdrop-filter: none; }
 .workshop-dialog :is(small, .workshop-message), .eyebrow, .level-picker, .game-meta, .footnote { color: var(--neo-muted); }
 .workshop-message.error, .hud-status[data-kind="warn"] { color: var(--neo-danger); }
 .workshop-dialog::backdrop, .neo-dialog::backdrop { background: #20382f70; backdrop-filter: none; }
@@ -56,13 +61,14 @@ input[type="range"], progress, .startup-screen progress { accent-color: var(--ne
 .editor-grid .map-cell { min-width: 44px; height: 44px; }
 .editor-grid .selected { background: var(--neo-selected); outline: 2px solid var(--neo-accent); outline-offset: -2px; box-shadow: var(--neo-inset-shadow); }
 .debug-labels span { color: var(--neo-text); text-shadow: none; }
-.debug-labels b { display: inline-block; padding: 8px 12px; background: var(--neo-surface); border-radius: 12px; box-shadow: var(--neo-control-shadow); font-size: 14px; font-weight: 600; }
+.debug-labels b { display: inline-block; padding: 8px 12px; background: var(--neo-surface); color: var(--neo-text); border-radius: 12px; box-shadow: var(--neo-control-shadow); font-size: 14px; font-weight: 600; }
+.workshop-dialog header { background-blend-mode: inherit; }
 .switch-label input:checked + .switch { background: var(--neo-accent); }
 .switch-label input:focus-visible + .switch { outline-color: var(--neo-accent); }
 .status { color: var(--neo-text); background: var(--neo-inset); border-radius: 13px; box-shadow: var(--neo-inset-shadow); }
-.status.is-warn { color: var(--neo-danger); background: #f2e8e4; }
+.status.is-warn { color: var(--neo-danger); background: var(--neo-inset); }
 .status.is-ok { color: var(--neo-accent); background: var(--neo-selected); }
-.win-card { color: var(--neo-text); background: var(--neo-surface); border: 1px solid #fff; box-shadow: var(--neo-shadow); }
+.win-card { color: var(--neo-text); background: var(--neo-surface); border: 1px solid var(--neo-edge); box-shadow: var(--neo-shadow); }
 .win-card p { color: var(--neo-muted); }
 .win { background: #20382f70; backdrop-filter: none; }
 .win-icon { color: var(--neo-accent); }
@@ -142,4 +148,51 @@ body.workshop-active .game-hud { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
     :is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(button, input, dialog) { transition: none !important; animation: none !important; scroll-behavior: auto; }
+}
+
+/* 背景图层没有额外 DOM，不接收事件；低浓度颜料位于纸面下，避免盖住正文。 */
+:is(.neo-surface, .neo-dialog, .workshop-dialog, .floating-panel, .editor-object-hud, .workshop-modebar,
+.game-card, .controls, .startup-message, .startup-brand, .guide-banner, .debug-labels b,
+.editor-scene [data-scene-status]), body:not(.mode-3d) .app,
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) button:not(.pig), .game-pause-button {
+    background-image: var(--paper-texture, none), var(--watercolor-texture, none);
+    background-size: 96px 96px, 100% 100%;
+    background-repeat: repeat, no-repeat;
+    background-blend-mode: soft-light, soft-light;
+}
+/* 强调动作使用深浅自适应文字；仅叠纸纹，避免浅色颜料削弱强调色对比。 */
+:is(.app, .startup-screen, .workshop-dialog, .game-hud) :is(.neo-primary, .accent, button[aria-pressed="true"], button[aria-current="step"]),
+.startup-menu button:first-child, .app .step-button.primary, .app .win-card button:last-child {
+    background-image: var(--paper-texture, none);
+    color: var(--neo-on-accent);
+}
+
+/* 四格内相同的控件样板各自继承局部环境，空白区域继续操作主场景。 */
+.debug-ui-samples { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; pointer-events: none; }
+.debug-ui-samples[hidden] { display: none; }
+.debug-sample-cell { min-width: 0; min-height: 0; position: relative; }
+.debug-ui-sample { --sample-edge: clamp(10px, var(--sample-top, 10px), calc(100% - 58px)); position: absolute; right: 10px; top: var(--sample-edge); width: min(220px, calc(100% - 20px)); max-width: none; max-height: min(var(--sample-max-height, 999px), calc(100% - var(--sample-edge) - 10px)); overflow: auto; overscroll-behavior: contain; padding: 12px; border-radius: 17px; pointer-events: auto; scrollbar-width: thin; }
+.debug-ui-sample h3 { margin: 0; font-size: 14px; line-height: 1.4; }
+.debug-ui-sample .sample-copy, .debug-ui-sample .sample-status { margin: 5px 0 9px; font-size: 12px; line-height: 1.5; color: var(--neo-muted); overflow-wrap: anywhere; }
+.debug-ui-sample .sample-status { margin: 8px 0 0; }
+.sample-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.sample-toggle { position: relative; display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; font-size: 12px; }
+.sample-toggle input { position: absolute; width: 100%; height: 100%; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.sample-toggle i { width: 38px; height: 24px; border-radius: 16px; background: var(--neo-inset); border: 1px solid var(--neo-border); box-shadow: var(--neo-inset-shadow); }
+.sample-toggle i::after { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 50%; background: var(--neo-text); }
+.sample-toggle input:checked + i { background: var(--neo-accent); }
+.sample-toggle input:checked + i::after { transform: translateX(14px); background: var(--neo-on-accent); }
+.sample-toggle input:focus-visible + i { outline: 3px solid var(--neo-accent); outline-offset: 3px; }
+.debug-ui-sample .sample-field { display: grid; gap: 5px; margin-top: 8px; }
+.sample-field input { width: 100%; }
+.sample-file { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 9px; min-width: 0; }
+.sample-file output { font-size: 11px; line-height: 1.5; color: var(--neo-muted); overflow-wrap: anywhere; min-width: 0; }
+.debug-ui-sample button { padding: 8px !important; font-size: 12px !important; }
+@media (min-width: 1000px) {
+    .debug-panel { width: min(330px, calc(50vw - 250px)); }
+}
+@media (max-width: 599px) {
+    .debug-ui-sample { padding: 9px; border-radius: 13px; }
+    .sample-actions { gap: 6px; }
+    .sample-toggle { gap: 4px; }
 }

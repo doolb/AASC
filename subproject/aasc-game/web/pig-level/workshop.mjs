@@ -1,3 +1,4 @@
+import { acquireUiTheme } from './ui-theme.mjs?v=20261126f';
 import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126c';
 import { mapUrl } from './share-codec.mjs?v=20261126c';
 
@@ -32,6 +33,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     let draft = null, selected = null;
     const history = [];
     let editorView = null, viewMode = '3d', cameraMode = false, loadGeneration = 0, disposed = false;
+    let editorTheme = null;
     let activeMode = null, modeGeneration = 0, canvasSession = null, surface = null, debugWindow = null;
     const objectHud = createEditorHud({ parent: dialog, onAction: applyQuickAction, onDeselect: () => { selected = null; render(); } });
     function syncHud() {
@@ -269,6 +271,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     function clearMode() {
         modeGeneration++; releaseView(); selected = null; debugWindow?.dispose(); debugWindow = null;
         dialog.hidden = true; surface?.release(); surface = null;
+        editorTheme?.release(); editorTheme = null;
     }
     function closeMode({ silent = false } = {}) {
         const hadMode = Boolean(activeMode);
@@ -281,6 +284,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     }
     function beginMode(next) {
         clearMode(); activeMode = next;
+        if (next === 'editor') editorTheme = acquireUiTheme({ season: 'spring', weather: 'sunny', timeSlot: 'noon' });
         document.body.classList.add('workshop-active'); document.body.dataset.workshopMode = next;
         modeBar.hidden = false; onBusy('workshop', true);
         modeBar.querySelector('[data-mode="exit"]').textContent = getReturnLabel();
@@ -303,7 +307,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(generation);
             if (!currentSurface) return;
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126e');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126f');
             if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
             debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
             modeBar.querySelector('#workshopModeStatus').textContent = '';

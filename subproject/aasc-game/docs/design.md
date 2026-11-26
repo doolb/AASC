@@ -1,6 +1,6 @@
 # 设计索引
 
-- [迷途猪统一柔和新拟态 UI](design/pig-game-unified-ui.md)
+- [迷途猪水彩新拟态 UI 与环境样板](design/pig-game-unified-ui.md)
 
 - [局域网五子棋](design/game.md)
 - [猪了个猪（取证中）](design/pig-game.md)

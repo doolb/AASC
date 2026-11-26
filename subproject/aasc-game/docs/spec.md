@@ -1,6 +1,6 @@
 # 实现规格索引
 
-- [迷途猪统一新拟态 UI 伪代码](spec/pig-game-unified-ui.md)
+- [迷途猪水彩新拟态 UI 与环境样板伪代码](spec/pig-game-unified-ui.md)
 
 - [局域网五子棋伪代码](spec/game.md)
 - [猪了个猪取证伪代码（未实现）](spec/pig-game.md)

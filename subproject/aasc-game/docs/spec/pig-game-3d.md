@@ -202,7 +202,8 @@ createEnvironment(scene, textures, tier):
 
 ```text
 createHoloUI 的历史名称保留，当前实现 → 原生 DOM 浮层，不创建 UI WebGL 场景
-    ui-theme.css → 统一实色表面、主色、凸起/内凹材质与焦点状态
+    ui-theme.mjs + ui-theme.css → 程序水彩纸纹与环境配色，统一凸起/内凹材质与焦点状态
+    sync/update → 季节天气与受控频率昼夜采样 → 游戏基础主题；创作覆盖退出恢复，四格标签/样板使用局部时段主题
     sync → 状态差异更新文字/禁用/选中/进度/结果；update → 仅设置开启时节流更新时钟概览
     设置/选关/结果 → 原生 dialog 与内部滚动；按钮/滑条 → 既有动作回调
     render → 不再额外 GPU 绘制；场景输入仅消费模态遮挡，不做第二套控件射线拾取

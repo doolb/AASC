@@ -1,4 +1,5 @@
 // 四格使用一个 WebGL 上下文和相同相机；各场景只固定不同时段，避免四份独立游戏的时间与输入漂移。
+import { acquireUiTheme, paintLocalTheme } from '../ui-theme.mjs?v=20261126f';
 import * as THREE from '../vendor/three.module.min.js';
 import { SEASONS, WEATHERS } from './presets.mjs?v=20261126c';
 import { createTextureLibrary } from './textures.mjs?v=20261126c';
@@ -17,13 +18,14 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
     const dialog = document.createElement('section');
     dialog.className = 'workshop-layer debug-layer'; dialog.id = 'environmentDebug';
     dialog.innerHTML = `<div class="workshop-dialog floating-panel debug-panel"><header><div><small>同一地图 · 同一相机</small><h2>四格环境对照</h2></div><button id="debugClose" aria-label="关闭环境调试">✕</button></header>
-    <div class="debug-toolbar"><div id="debugSeasons" role="group" aria-label="季节"></div><div id="debugWeathers" role="group" aria-label="天气"></div><label>地图 <select id="debugMap"><option value="showcase">全部动物与道具</option><option value="current">当前关卡</option></select></label><button id="debugReset">复位相机</button></div>
+    <div class="debug-toolbar"><div id="debugSeasons" role="group" aria-label="季节"></div><div id="debugWeathers" role="group" aria-label="天气"></div><label>地图 <select id="debugMap"><option value="showcase">全部动物与道具</option><option value="current">当前关卡</option></select></label><button id="debugReset">复位相机</button><button id="debugUiToggle" aria-pressed="true" aria-controls="debugUiSamples">隐藏 UI 样板</button></div>
     <p class="workshop-message">拖动旋转，右键平移，滚轮或双指缩放；四格同步。</p></div><div id="debugViewport" class="debug-viewport"><div class="debug-labels"></div></div>`;
     document.body.append(dialog);
     const $ = id => dialog.querySelector(`#${id}`);
     const renderer = surface.renderer;
     let textures = null, cells = [], frameId = 0, disposed = false;
     let season = 'spring', weather = 'sunny', level = showcaseLevel();
+    const theme = acquireUiTheme({ season, weather, timeSlot: 'noon' });
     let yaw = 0, pitch = 0.91, zoom = 1, panX = 0, panZ = 0;
     let elapsed = 0, previousTime = performance.now();
     const camera = new THREE.PerspectiveCamera(40, 1, 0.4, 240);
@@ -33,6 +35,21 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
     const host = $('debugViewport');
     const labels = dialog.querySelector('.debug-labels');
     TIME_NAMES.forEach(text => { const label = document.createElement('span'), badge = document.createElement('b'); badge.textContent = text; label.append(badge); labels.append(label); });
+    const samples = document.createElement('div');
+    samples.id = 'debugUiSamples'; samples.className = 'debug-ui-samples';
+    const fragment = document.createDocumentFragment();
+    for (const [index, time] of TIMES.entries()) {
+        const cell = document.createElement('section'), card = document.createElement('article');
+        cell.className = 'debug-sample-cell'; card.className = 'workshop-dialog debug-ui-sample'; card.dataset.time = time;
+        card.setAttribute('aria-label', TIME_NAMES[index] + ' UI 样板');
+        card.innerHTML = `<h3>界面样板</h3><p class="sample-copy">迷途猪 · 文字预览</p>
+            <div class="sample-actions"><button type="button" data-sample-button aria-pressed="false">按钮</button><label class="sample-toggle"><input type="checkbox" role="switch" aria-label="${TIME_NAMES[index]}开关" checked><i aria-hidden="true"></i>开关</label></div>
+            <label class="sample-field"><small>输入框</small><input type="text" value="迷途猪" maxlength="40" aria-label="${TIME_NAMES[index]}输入框"></label>
+            <div class="sample-file"><button type="button" data-sample-file-button>选择文件</button><output data-sample-filename>未选择文件</output><input type="file" hidden aria-label="${TIME_NAMES[index]}文件选择"></div>
+            <p class="sample-status" role="status">仅演示界面，不影响地图</p>`;
+        cell.append(card); fragment.append(cell);
+    }
+    samples.append(fragment); host.append(samples);
     const listeners = [];
     function listen(element, type, fn, options) { element.addEventListener(type, fn, options); listeners.push(() => element.removeEventListener(type, fn, options)); }
     function disposeCells() {
@@ -42,12 +59,12 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
     function dispose() {
         if (disposed) return;
         disposed = true; cancelAnimationFrame(frameId);
-        listeners.forEach(remove => remove()); observer?.disconnect();
+        listeners.forEach(remove => remove()); observer?.disconnect(); uiObserver?.disconnect(); modeObserver?.disconnect();
         disposeCells(); textures?.dispose();
         if (window.__pigDebug?.dialog === dialog) delete window.__pigDebug;
-        dialog.remove();
+        theme.release(); dialog.remove();
     }
-    let observer = null;
+    let observer = null, uiObserver = null, modeObserver = null;
     try {
         const software = isSoftwareWebGL(renderer);
         const tier = software ? 'low' : 'medium';
@@ -89,6 +106,9 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
             renderer.setSize(width, height, false);
         }
         function applyPreset() {
+            theme.update({ season, weather, timeSlot: 'noon' });
+            labels.querySelectorAll('b').forEach((badge, i) => paintLocalTheme(badge, { season, weather, timeSlot: TIMES[i] }));
+            samples.querySelectorAll('.debug-ui-sample').forEach(card => paintLocalTheme(card, { season, weather, timeSlot: card.dataset.time }));
             for (const cell of cells) cell.environment.setPreset(season, weather, { cage: false }, true);
             for (const button of dialog.querySelectorAll('[data-season]')) button.setAttribute('aria-pressed', String(button.dataset.season === season));
             for (const button of dialog.querySelectorAll('[data-weather]')) button.setAttribute('aria-pressed', String(button.dataset.weather === weather));
@@ -99,6 +119,48 @@ export function openEnvironmentDebug({ currentLevel, surface, onClose }) {
         });
         addButtons('debugSeasons', SEASONS, ['春', '夏', '秋', '冬'], 'season', value => { season = value; });
         addButtons('debugWeathers', WEATHERS, ['晴', '阴', '雨'], 'weather', value => { weather = value; });
+        // 样板拥有独立的原生交互状态；不读取文件内容、不上传，也不触发游戏或相机动作。
+        for (const event of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'dblclick']) listen(samples, event, e => e.stopPropagation());
+        listen(samples, 'click', event => {
+            event.stopPropagation();
+            const card = event.target.closest('.debug-ui-sample'); if (!card) return;
+            const button = event.target.closest('[data-sample-button]');
+            if (button) {
+                const pressed = button.getAttribute('aria-pressed') !== 'true'; button.setAttribute('aria-pressed', String(pressed));
+                card.querySelector('.sample-status').textContent = pressed ? '按钮已选中' : '按钮已复位';
+            }
+            if (event.target.closest('[data-sample-file-button]')) card.querySelector('[type="file"]').click();
+        });
+        listen(samples, 'change', event => {
+            const card = event.target.closest('.debug-ui-sample'); if (!card) return;
+            if (event.target.type === 'file') card.querySelector('[data-sample-filename]').textContent = event.target.files[0]?.name || '未选择文件';
+            if (event.target.type === 'checkbox') card.querySelector('.sample-status').textContent = event.target.checked ? '开关已开启' : '开关已关闭';
+        });
+        listen($('debugUiToggle'), 'click', () => {
+            samples.hidden = !samples.hidden; $('debugUiToggle').setAttribute('aria-pressed', String(!samples.hidden));
+            $('debugUiToggle').textContent = samples.hidden ? '显示 UI 样板' : '隐藏 UI 样板'; fitSamples();
+        });
+        function fitSamples() {
+            if (disposed || samples.hidden) return;
+            const panel = dialog.querySelector('.debug-panel'), bar = document.querySelector('#workshopModeBar');
+            const blocked = [panel, bar].filter(el => el && el.getClientRects().length).map(el => el.getBoundingClientRect());
+            for (const cell of samples.children) {
+                const area = cell.getBoundingClientRect(), card = cell.firstElementChild;
+                const width = Math.min(220, area.width - 20), left = area.right - width - 10;
+                let top = area.top + 10, bottom = area.bottom - 10;
+                for (const rect of blocked) {
+                    if (rect.right <= left || rect.left >= area.right - 10) continue;
+                    if (rect.top <= area.top + 20 && rect.bottom > top) top = Math.min(bottom - 48, rect.bottom + 8);
+                    if (rect.top > area.top + 20 && rect.top < bottom) bottom = Math.max(top + 48, rect.top - 8);
+                }
+                card.style.setProperty('--sample-top', Math.max(10, top - area.top) + 'px');
+                card.style.setProperty('--sample-max-height', Math.max(48, bottom - top) + 'px');
+            }
+        }
+        uiObserver = new ResizeObserver(fitSamples); uiObserver.observe(host); uiObserver.observe(dialog.querySelector('.debug-panel'));
+        listen(window, 'resize', fitSamples);
+        const modeBar = document.querySelector('#workshopModeBar'); if (modeBar) uiObserver.observe(modeBar);
+        modeObserver = new MutationObserver(fitSamples); modeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
         listen($('debugClose'), 'click', onClose);
         listen($('debugMap'), 'change', () => { level = $('debugMap').value === 'current' ? structuredClone(currentLevel) : showcaseLevel(); build(); });
         listen($('debugReset'), 'click', () => { yaw = 0; pitch = 0.91; zoom = 1; panX = 0; panZ = 0; });

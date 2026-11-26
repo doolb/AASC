@@ -50,7 +50,7 @@
     "test:pig-startup": "node --test --test-concurrency=1 tests/pig-startup.test.js tests/pig-startup-browser.test.js",
     "test:pig-assistance": "node --test --test-concurrency=1 tests/pig-assistance.test.js tests/pig-assistance-browser.test.js",
     "test:pig-editor-hud": "node --test --test-concurrency=1 tests/pig-editor-hud.test.js tests/pig-editor-hud-browser.test.js",
-    "test:pig-ui": "node --test --test-concurrency=1 tests/pig-ui-theme-browser.test.js"
+    "test:pig-ui": "node --test --test-concurrency=1 tests/pig-ui-theme.test.js tests/pig-ui-theme-browser.test.js tests/pig-ui-texture-browser.test.js"
   },
   "dependencies": {
     "esbuild": "^0.28.2",

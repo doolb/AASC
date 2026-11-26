@@ -1,11 +1,14 @@
+import { initializeUiTheme } from './ui-theme.mjs?v=20261126f';
 import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126c';
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
-import { createWorkshop } from './workshop.mjs?v=20261126e';
+import { createWorkshop } from './workshop.mjs?v=20261126f';
 import { showLevelIntro } from './intro.mjs?v=20261126c';
 import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126c';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
 import { createAssistance } from './assistance.mjs?v=20261126c';
 import { createGameDialogs } from './game-dialogs.mjs?v=20261126c';
+
+initializeUiTheme();
 
 const SUPPORTED_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68', '69', '70', '71', '72', '73', '74', '75', '76', '77', '78', '79', '80', '81', '82', '83', '84', '85', '86', '87', '88', '89', '90', '91', '94', '95', '97', '98', '99', '100', '101', '102', '103', '104', '112', '113', '114', '115', '116', '117', '118'];
 const $ = id => document.getElementById(id);
@@ -558,7 +561,7 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261126e');
+                const mod = await import('./3d/view.mjs?v=20261126f');
                 const actionHandlers = {
                     pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },

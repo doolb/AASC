@@ -7,7 +7,7 @@ import { createScenery } from './scenery.mjs?v=20261126c';
 import { createGrass } from './grass.mjs?v=20261126c';
 import { createParticles } from './particles.mjs?v=20261126c';
 import { createEnvironment } from './environment.mjs?v=20261126c';
-import { createHoloUI } from './holo-ui.mjs?v=20261126e';
+import { createHoloUI } from './holo-ui.mjs?v=20261126f';
 import { createAudioSystem } from './audio.mjs?v=20261126c';
 import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126c';
 
