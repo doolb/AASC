@@ -1,5 +1,8 @@
-import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126b';
-import { mapUrl } from './share-codec.mjs?v=20261126b';
+import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126c';
+import { mapUrl } from './share-codec.mjs?v=20261126c';
+
+import { planEditorAction, selectionCells, cellBounds } from './editor-actions.mjs?v=20261126c';
+import { createEditorHud } from './editor-hud.mjs?v=20261126c';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
@@ -30,23 +33,40 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     const history = [];
     let editorView = null, viewMode = '3d', cameraMode = false, loadGeneration = 0, disposed = false;
     let activeMode = null, modeGeneration = 0, canvasSession = null, surface = null, debugWindow = null;
-    function releaseView() { loadGeneration++; editorView?.dispose(); editorView = null; }
+    const objectHud = createEditorHud({ parent: dialog, onAction: applyQuickAction, onDeselect: () => { selected = null; render(); } });
+    function syncHud() {
+        objectHud.sync(draft, selected, activeMode === 'editor');
+        if (!selected) return;
+        if (viewMode === '3d') { objectHud.position(editorView?.getSelectionScreen()); return; }
+        const cells = selectionCells(draft, selected);
+        if (!cells.length) return;
+        const b = cellBounds(cells), cell = $('editorGrid').querySelector(`[data-x="${b.x}"][data-y="${b.y}"]`);
+        if (cell) { const r = cell.getBoundingClientRect(); objectHud.position({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); }
+    }
+    function applyQuickAction(action) {
+        const plan = planEditorAction(draft, selected, action);
+        if (plan.changed) { commit(plan.candidate, plan.nextSelection); syncSelectionFields(); }
+    }
+    $('editorGridScroll').addEventListener('scroll', syncHud, { passive: true });
+    window.addEventListener('resize', syncHud);
+    function releaseView() { objectHud.hide(); loadGeneration++; editorView?.dispose(); editorView = null; }
     async function setView(mode) {
         releaseView(); viewMode = mode;
         $('editorScene').hidden = mode !== '3d'; $('editorGridScroll').hidden = mode !== 'grid';
         dialog.querySelector('[data-action="view"]').textContent = mode === '3d' ? '网格视图' : '3D 场景';
         for (const name of ['camera', 'camera-reset']) dialog.querySelector(`[data-action="${name}"]`).hidden = mode !== '3d';
         $('editorGesture').hidden = mode !== '3d';
+        syncHud();
         if (mode !== '3d' || activeMode !== 'editor' || disposed) return;
         const generation = loadGeneration;
         $('editorScene').querySelector('[data-scene-status]').textContent = '正在载入 3D 场景…';
         try {
             const currentSurface = await ensureSurface(modeGeneration);
             if (!currentSurface) return;
-            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261126b');
+            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261126c');
             if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') return;
             const instance = createEditorView({ host: $('editorScene'), surface: currentSurface, level: draft, onActivate: editCell, getPreview: previewCell,
-                getTool: () => $('mapTool').value, getCameraMode: () => cameraMode });
+                getTool: () => $('mapTool').value, getCameraMode: () => cameraMode, onSelectionAnchor: anchor => objectHud.position(anchor) });
             if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') { instance.dispose(); return; }
             editorView = instance; editorView.setMap(draft, selected);
         } catch (error) {
@@ -83,6 +103,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         }
         grid.replaceChildren(fragment);
         editorView?.setMap(draft, selected);
+        syncHud();
         dialog.querySelector('[data-action="undo"]').disabled = !history.length;
     }
 
@@ -102,19 +123,23 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
 
     function select(entity) {
         selected = { type: entity.type, index: entity.index };
+        syncSelectionFields();
+        render(); message('已选中。使用物件旁的快捷工具，或点空格移动。');
+    }
+    function syncSelectionFields() {
         const item = getSelected();
-        if (entity.type === 'pig') {
+        if (!item) return;
+        if (selected.type === 'pig') {
             $('mapDirection').value = item.direction;
             $('mapLength').value = item.length;
             $('mapWidth').value = item.width || 1;
             $('mapCount').value = item.unlockAfter || item.bombCount || item.timerSeconds || 3;
         }
-        if (entity.type === 'cage') {
+        if (selected.type === 'cage') {
             $('mapCount').value = item.unlockAfter;
             $('mapLength').value = Math.max(...item.cells.map(c => c[0])) - Math.min(...item.cells.map(c => c[0])) + 1;
             $('mapWidth').value = Math.max(...item.cells.map(c => c[1])) - Math.min(...item.cells.map(c => c[1])) + 1;
         }
-        render(); message('已选中。点击空格移动，或修改参数后点“更新选中物件”。');
     }
 
     function cageAt(x, y, props) {
@@ -131,6 +156,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     // 预览和提交共用编辑计划，避免绿色落点提示与实际地图校验不一致。
     function planEdit(x, y, modelHit = null) {
         const tool = $('mapTool').value, props = values();
+        if (['select', 'select-cage'].includes(tool) && modelHit) return { selection: { type: modelHit.type, index: modelHit.index }, cells: modelHit.cells, message: '点击选中物件' };
         if (['select', 'select-cage', 'erase'].includes(tool) && modelHit) [x, y] = modelHit.cells[0];
         const pigIndex = draft.pigs.findIndex(pig => entityCells(pig).some(cell => cell[0] === x && cell[1] === y));
         const duckIndex = draft.ducks.findIndex(cell => cell[0] === x && cell[1] === y);
@@ -241,7 +267,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
     menu.addEventListener('close', () => onBusy('menu', false));
     // 模式切换先作废迟到加载与旧场景，再归还画布；不允许两个场景同时持有渲染器。
     function clearMode() {
-        modeGeneration++; releaseView(); debugWindow?.dispose(); debugWindow = null;
+        modeGeneration++; releaseView(); selected = null; debugWindow?.dispose(); debugWindow = null;
         dialog.hidden = true; surface?.release(); surface = null;
     }
     function closeMode({ silent = false } = {}) {
@@ -265,7 +291,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         return modeGeneration;
     }
     async function ensureSurface(generation) {
-        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261126b');
+        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261126c');
         if (disposed || generation !== modeGeneration || !activeMode) return null;
         canvasSession ??= createCanvasSession({ host: sceneHost, getGameSurface });
         surface ??= canvasSession.acquire(activeMode);
@@ -277,7 +303,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(generation);
             if (!currentSurface) return;
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126b');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126c');
             if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
             debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
             modeBar.querySelector('#workshopModeStatus').textContent = '';
@@ -317,7 +343,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         event.preventDefault(); closeMode();
     };
     document.addEventListener('keydown', onEscape);
-    window.__pigWorkshop = { getState: () => ({ mode: activeMode, canvas: canvasSession?.getState().canvas, owner: canvasSession?.getState().owner, ready: Boolean(editorView || debugWindow) }) };
+    window.__pigWorkshop = { getState: () => ({ level: draft && structuredClone(draft), selection: selected && { ...selected }, historyLength: history.length, mode: activeMode, canvas: canvasSession?.getState().canvas, owner: canvasSession?.getState().owner, ready: Boolean(editorView || debugWindow) }) };
     function openMenu() {
         menu.querySelector('#campaignLabel').textContent = `当前关卡版本：${getCampaign() === 'original' ? '原版' : '新版'}`;
         menu.querySelector('#campaignToggle').textContent = `切换到${getCampaign() === 'original' ? '新版' : '原版'}关卡`;
@@ -331,5 +357,5 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         const handlers = { campaign: onCampaign, editor: openEditor, debug, close() {} };
         handlers[action]?.();
     });
-    return { openEditor, openMenu, openDebug: debug, getDraft: () => structuredClone(draft), dispose: () => { if (disposed) return; closeMode({ silent: true }); disposed = true; canvasSession?.dispose(); document.removeEventListener('keydown', onEscape); dialog.remove(); modeBar.remove(); menu.remove(); delete window.__pigWorkshop; } };
+    return { openEditor, openMenu, openDebug: debug, getDraft: () => structuredClone(draft), dispose: () => { if (disposed) return; closeMode({ silent: true }); disposed = true; canvasSession?.dispose(); objectHud.dispose(); window.removeEventListener('resize', syncHud); document.removeEventListener('keydown', onEscape); dialog.remove(); modeBar.remove(); menu.remove(); delete window.__pigWorkshop; } };
 }

@@ -1,15 +1,15 @@
 // 主控 3D 视图：渲染调度、左键/单指平移、右键/双指旋转与捏合缩放、手绘场景、草地交互、丰富角色动画、卡通全息 UI 与音效。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126b';
-import { createTextureLibrary } from './textures.mjs?v=20261126b';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261126b';
-import { createScenery } from './scenery.mjs?v=20261126b';
-import { createGrass } from './grass.mjs?v=20261126b';
-import { createParticles } from './particles.mjs?v=20261126b';
-import { createEnvironment } from './environment.mjs?v=20261126b';
-import { createHoloUI } from './holo-ui.mjs?v=20261126b';
-import { createAudioSystem } from './audio.mjs?v=20261126b';
-import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126b';
+import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126c';
+import { createTextureLibrary } from './textures.mjs?v=20261126c';
+import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261126c';
+import { createScenery } from './scenery.mjs?v=20261126c';
+import { createGrass } from './grass.mjs?v=20261126c';
+import { createParticles } from './particles.mjs?v=20261126c';
+import { createEnvironment } from './environment.mjs?v=20261126c';
+import { createHoloUI } from './holo-ui.mjs?v=20261126c';
+import { createAudioSystem } from './audio.mjs?v=20261126c';
+import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126c';
 
 const SEASON_STORE_KEY = 'pig3d.manualEnv';
 

@@ -1,14 +1,14 @@
 // 编辑场景只展示草稿：复用游戏模型与环境，但不启动通关、开笼、逃出和倒计时规则。
 import * as THREE from '../vendor/three.module.min.js';
-import { createTextureLibrary } from './textures.mjs?v=20261126b';
-import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261126b';
-import { createScenery } from './scenery.mjs?v=20261126b';
-import { createGrass } from './grass.mjs?v=20261126b';
-import { createEnvironment } from './environment.mjs?v=20261126b';
-import { isSoftwareWebGL } from './post.mjs?v=20261126b';
-import { entityCells } from '../level-data.mjs?v=20261126b';
+import { createTextureLibrary } from './textures.mjs?v=20261126c';
+import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261126c';
+import { createScenery } from './scenery.mjs?v=20261126c';
+import { createGrass } from './grass.mjs?v=20261126c';
+import { createEnvironment } from './environment.mjs?v=20261126c';
+import { isSoftwareWebGL } from './post.mjs?v=20261126c';
+import { entityCells } from '../level-data.mjs?v=20261126c';
 
-export function createEditorView({ host, surface, level: initialLevel, onActivate, getPreview, getTool, getCameraMode, onReady }) {
+export function createEditorView({ host, surface, level: initialLevel, onActivate, getPreview, getTool, getCameraMode, onReady, onSelectionAnchor }) {
     const renderer = surface.renderer;
     let textures, models, environment, scenery, grass, observer;
     let level = null, selection = null, scene = new THREE.Scene(), disposed = false, frameId = 0;
@@ -136,7 +136,7 @@ export function createEditorView({ host, surface, level: initialLevel, onActivat
         const rect = renderer.domElement.getBoundingClientRect();
         ndc.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
         poseCamera(); scene.updateMatrixWorld(true); raycaster.setFromCamera(ndc, camera);
-        const hits = raycaster.intersectObjects(pickables.filter(object => getTool() === 'select-cage' ? object.userData.editorHit.type === 'cage' : object.userData.editorHit.type !== 'cage'), false);
+        const hits = raycaster.intersectObjects(pickables.filter(object => getTool() === 'select-cage' ? object.userData.editorHit.type === 'cage' : getTool() === 'select' || object.userData.editorHit.type !== 'cage'), false);
         let hit = hits[0]?.object.userData.editorHit || null;
         if (getTool() === 'select-cage') {
             let nearest = Infinity;
@@ -150,6 +150,12 @@ export function createEditorView({ host, surface, level: initialLevel, onActivat
         if (!raycaster.ray.intersectPlane(ground, point)) return null;
         const x = Math.floor(point.x + level.columns / 2), y = Math.floor(point.z + level.rows / 2);
         return { x, y, hit };
+    }
+    function getSelectionScreen() {
+        if (!selection) return null;
+        const cells = ({ pig: () => entityCells(level.pigs[selection.index]), duck: () => [level.ducks[selection.index]], cage: () => level.cages[selection.index].cells }[selection.type])();
+        const x = cells.reduce((sum, cell) => sum + cell[0], 0) / cells.length, y = cells.reduce((sum, cell) => sum + cell[1], 0) / cells.length;
+        return project(x, y, selection.type === 'duck' ? .35 : .65);
     }
     function project(x, y, height = 0) {
         poseCamera(); const v = new THREE.Vector3(x - level.columns / 2 + .5, height, y - level.rows / 2 + .5).project(camera);
@@ -222,10 +228,11 @@ export function createEditorView({ host, surface, level: initialLevel, onActivat
             grass.update(dt, elapsed, null, positions, preset, environment.getShadowData(), horizon, light); models.setLightState(light);
             const state = { exitCount: 0, remainingScissors: Math.max(1, level.pigs.filter(pig => pig.kind === 'scissors').length) };
             actors.forEach(({ actor, pig }) => models.updateActorAccessory(actor, pig, state, elapsed));
+            onSelectionAnchor?.(getSelectionScreen());
             renderer.render(scene, camera);
             if (!ready) { ready = true; host.querySelector('[data-scene-status]').textContent = '点击编辑 · 拖动平移 · 右键旋转'; onReady?.(); }
         }
         frameId = requestAnimationFrame(frame);
-        return { setMap, refreshPreview, resetCamera, dispose };
+        return { setMap, refreshPreview, resetCamera, getSelectionScreen, dispose };
     } catch (error) { dispose(); throw error; }
 }

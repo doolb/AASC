@@ -35,7 +35,7 @@ async function fixture(t, run) {
         async function visit(query) { await page.goto(origin + query); await ready(); }
         async function custom(level, mode = '2d') {
             const url = await page.evaluate(async (value, view) => {
-                const url = new URL((await import('./share-codec.mjs?v=20261126b')).mapUrl(value));
+                const url = new URL((await import('./share-codec.mjs?v=20261126c')).mapUrl(value));
                 url.searchParams.set('view', view); return url.href;
             }, level, mode);
             // 两张自定义地图只有 fragment 不同，也要等待应用完成重新初始化。

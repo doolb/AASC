@@ -8,3 +8,4 @@
 - [迷途猪自由游玩提示、卡死恢复与暂停](design/pig-game-assistance.md)
 - [猪了个猪 3D 场景画面美化](design/pig-game-3d-scene-polish.md)
 - [窗前折纸工作台](design/gami.md)
+- [迷途猪物件编辑 HUD 与独立暂停](design/pig-game-editor-hud.md)

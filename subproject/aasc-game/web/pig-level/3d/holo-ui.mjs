@@ -1,8 +1,8 @@
 // 3D 卡通浮动 UI：高饱和圆角描边卡片、3D 浮漂与视差、居中无限滑动关卡选择、精确包围盒拾取。
 import * as THREE from '../vendor/three.module.min.js';
-import { settingsLayout, fitLabel } from './ui-layout.mjs?v=20261126b';
-import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126b';
-import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126b';
+import { settingsLayout, fitLabel } from './ui-layout.mjs?v=20261126c';
+import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126c';
+import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126c';
 
 // 时钟圆盘环形配置表：外圈 24h 时段（唯一三角指针指示，无遮字）、中环 120° 晴阴雨、内环 90° 四季
 const DIAL_SIZE = 180;
@@ -235,7 +235,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         const img = new Image();
         img.onload = () => resolve(true);
         img.onerror = () => resolve(false);
-        img.src = `./assets/ui/${name}.svg?v=20261126b`;
+        img.src = `./assets/ui/${name}.svg?v=20261126c`;
         svgImgCache.set(name, img);
     }))).then(results => {
         if (!results.some(Boolean)) return;
@@ -446,7 +446,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
     const btnLevelBadge = createPanel({ name: 'level-picker', w: 120, h: 30, z: 1, theme: 'gold', action: 'togglePicker', text: `第 ${levelId} 关 ▾`, fontSize: 14 });
     const btnNextLevel = createPanel({ name: 'level-next', w: 54, h: 28, z: 1, theme: 'cream', action: 'nextLevel', text: '下关 ›', fontSize: 13 });
     const btnSettings = createPanel({ name: 'settings-toggle', w: 66, h: 28, z: 1, theme: 'sky', action: 'toggleSettings', text: '⚙ 环境', fontSize: 13 });
-    const btnPause = createPanel({ name: 'pause', w: 56, h: 24, z: 1, theme: 'cream', action: 'pause', text: '⏸ 暂停', fontSize: 12 });
+    const btnPause = createPanel({ name: 'pause', w: 88, h: 48, z: 1, theme: 'cream', action: 'pause', text: '⏸ 暂停', fontSize: 16 });
     const pillRemain = createPanel({ name: 'remain', w: 86, h: 24, z: 1, theme: 'cream', text: '剩余 0 只', fontSize: 12 });
     const pillMech = createPanel({ name: 'mech', w: 120, h: 24, z: 1, theme: 'cream', text: '', fontSize: 12 });
 
@@ -691,7 +691,10 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
 
         const topW = landscape ? rightColW : Math.min(w - 20, 480);
         const topH = compact ? 70 : 78;
-        const topY = h - 10 - topH / 2;
+        const styles = getComputedStyle(document.documentElement);
+        const safeTop = parseFloat(styles.getPropertyValue('--game-safe-top')) || 0;
+        const safeLeft = parseFloat(styles.getPropertyValue('--game-safe-left')) || 0;
+        const topY = h - 10 - safeTop - (landscape ? 0 : 58) - topH / 2;
         const topCx = landscape ? w - rightColW / 2 - 12 : w / 2;
 
         topBg.setSize(topW, topH);
@@ -709,9 +712,9 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
 
         const remW = 86;
         pillRemain.setSize(remW, 24); pillRemain.setPos(topCx - topW / 2 + 10 + remW / 2, row2Y);
-        const pauseW = 56, mechW = topW - remW - pauseW - 32;
-        pillMech.setSize(mechW, 24); pillMech.setPos(topCx - topW / 2 + 16 + remW + mechW / 2, row2Y);
-        btnPause.setSize(pauseW, 24); btnPause.setPos(topCx + topW / 2 - 10 - pauseW / 2, row2Y);
+        const mechW = topW - remW - 26;
+        pillMech.setSize(mechW, 24); pillMech.setPos(topCx + remW / 2 + 3, row2Y);
+        btnPause.setSize(88, 48); btnPause.setPos(12 + safeLeft + 44, h - 12 - safeTop - 24);
 
         const botW = landscape ? rightColW : Math.min(w - 20, 460);
         const botH = compact ? 94 : 104;
@@ -1222,7 +1225,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         const landscape = viewW > viewH && viewW >= 560;
         const rightColW = landscape ? Math.min(370, Math.max(290, Math.round(viewW * 0.36))) + 24 : 16;
         return {
-            top: landscape ? 16 : (compact ? 86 : 96),
+            top: (landscape ? 70 : (compact ? 144 : 154)) + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--game-safe-top')) || 0),
             bottom: landscape ? 16 : (compact ? 112 : 122),
             right: rightColW,
             left: 16

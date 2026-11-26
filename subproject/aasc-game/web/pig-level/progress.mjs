@@ -1,5 +1,5 @@
 // 只持久化已提交棋盘；地图定义仍以关卡/分享数据为准，不信任存档中的动物类型和机关配置。
-import { normalizeLevel, entityCells } from './level-data.mjs?v=20261126b';
+import { normalizeLevel, entityCells } from './level-data.mjs?v=20261126c';
 
 export const PROGRESS_KEY = 'pig3d.checkpoint.v1';
 export const MAX_PROGRESS_LENGTH = 300000;

@@ -1,11 +1,11 @@
-import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126b';
-import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126b';
-import { createWorkshop } from './workshop.mjs?v=20261126b';
-import { showLevelIntro } from './intro.mjs?v=20261126b';
-import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126b';
-import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126b';
-import { createAssistance } from './assistance.mjs?v=20261126b';
-import { createGameDialogs } from './game-dialogs.mjs?v=20261126b';
+import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126c';
+import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
+import { createWorkshop } from './workshop.mjs?v=20261126c';
+import { showLevelIntro } from './intro.mjs?v=20261126c';
+import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126c';
+import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
+import { createAssistance } from './assistance.mjs?v=20261126c';
+import { createGameDialogs } from './game-dialogs.mjs?v=20261126c';
 
 const SUPPORTED_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68', '69', '70', '71', '72', '73', '74', '75', '76', '77', '78', '79', '80', '81', '82', '83', '84', '85', '86', '87', '88', '89', '90', '91', '94', '95', '97', '98', '99', '100', '101', '102', '103', '104', '112', '113', '114', '115', '116', '117', '118'];
 const $ = id => document.getElementById(id);
@@ -298,6 +298,7 @@ function pigArt(pig) {
 function render() {
     assistance.update(level, state);
     const helper = assistance.getState();
+    $('pauseButton').disabled = state.failed || state.pigs.every(p => p.gone) && !state.ducks.length;
     const remaining = state.pigs.filter(pig => !pig.gone).length;
     const hasSteps = level.steps.length > 0;
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
@@ -507,7 +508,7 @@ async function start() {
 
         if (customLevel) level = shared !== null ? decodeMap(shared) : savedTarget.customMap;
         else {
-            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261126b`);
+            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261126c`);
             if (!response.ok) throw new Error('关卡数据加载失败');
             level = await response.json();
         }
@@ -550,7 +551,7 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261126b');
+                const mod = await import('./3d/view.mjs?v=20261126c');
                 const actionHandlers = {
                     pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },

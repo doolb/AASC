@@ -1,4 +1,4 @@
-import { normalizeLevel, KINDS, DIRECTIONS } from './level-data.mjs?v=20261126b';
+import { normalizeLevel, KINDS, DIRECTIONS } from './level-data.mjs?v=20261126c';
 
 export const MAX_SHARE_LENGTH = 12000;
 const MAX_BYTES = 65536;

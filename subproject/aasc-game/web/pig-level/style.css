@@ -1,4 +1,8 @@
 :root {
+    --game-safe-top: env(safe-area-inset-top, 0px);
+    --game-safe-left: env(safe-area-inset-left, 0px);
+    --game-safe-right: env(safe-area-inset-right, 0px);
+    --game-safe-bottom: env(safe-area-inset-bottom, 0px);
     font-family: system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', sans-serif;
     color: #3f2822;
     background: #f5efe3;
@@ -570,6 +574,9 @@ body.mode-3d.show-2d-controls .footnote {
 }
 
 /* 暂停/卡死面板与原有奶油色牧场弹窗共用皮肤，矮屏和窄屏保持操作可达。 */
+.game-pause-button { position: fixed; z-index: 4; top: calc(12px + var(--game-safe-top)); left: calc(12px + var(--game-safe-left)); width: 88px; min-height: 48px; padding: 10px 12px; font-size: 16px; border: 2px solid #bd965c; border-radius: 15px; background: #fff7e7; box-shadow: 0 4px 12px #46372222; }
+body.startup-active .game-pause-button, body.workshop-active .game-pause-button, body.mode-3d .game-pause-button { display: none; }
+body:not(.mode-3d) .app, body.mode-3d.show-2d-controls .app { padding-top: calc(70px + var(--game-safe-top)); }
 .game-dialog { width: 400px; text-align: center; }
 .game-dialog h2 { margin: 12px 0; }
 .game-dialog p { line-height: 1.8; font-size: 15px; }

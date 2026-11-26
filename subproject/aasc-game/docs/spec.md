@@ -7,3 +7,4 @@
 - [迷途猪启动与继续存档伪代码](spec/pig-game-startup.md)
 - [迷途猪自由游玩辅助与暂停伪代码](spec/pig-game-assistance.md)
 - [鸢一折纸工作台伪代码](spec/gami.md)
+- [迷途猪物件编辑 HUD 与独立暂停伪代码](spec/pig-game-editor-hud.md)

@@ -109,7 +109,7 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
 
         // 菜单期间计时炸弹不倒数，进入后才运行；刷新精确恢复剩余秒数。
         const timerMap = { ...custom, title: '计时测试', pigs: [{ ...custom.pigs[0], kind: 'timer_bomb', timerSeconds: 100 }] };
-        const timerUrl = await page.evaluate(async map => (await import('./share-codec.mjs?v=20261126b')).mapUrl(map), timerMap);
+        const timerUrl = await page.evaluate(async map => (await import('./share-codec.mjs?v=20261126c')).mapUrl(map), timerMap);
         await page.goto(timerUrl); await ready();
         await pause(2200); assert.equal((await get()).state.pigs[0].timerSeconds, 100);
         await page.click('#startupContinue'); await hidden();
