@@ -1,15 +1,15 @@
 // 主控 3D 视图：渲染调度、左键/单指平移、右键/双指旋转与捏合缩放、手绘场景、草地交互、丰富角色动画、卡通全息 UI 与音效。
 import * as THREE from '../vendor/three.module.min.js';
-import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126a';
-import { createTextureLibrary } from './textures.mjs?v=20261126a';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261126a';
-import { createScenery } from './scenery.mjs?v=20261126a';
-import { createGrass } from './grass.mjs?v=20261126a';
-import { createParticles } from './particles.mjs?v=20261126a';
-import { createEnvironment } from './environment.mjs?v=20261126a';
-import { createHoloUI } from './holo-ui.mjs?v=20261126a';
-import { createAudioSystem } from './audio.mjs?v=20261126a';
-import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126a';
+import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126b';
+import { createTextureLibrary } from './textures.mjs?v=20261126b';
+import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261126b';
+import { createScenery } from './scenery.mjs?v=20261126b';
+import { createGrass } from './grass.mjs?v=20261126b';
+import { createParticles } from './particles.mjs?v=20261126b';
+import { createEnvironment } from './environment.mjs?v=20261126b';
+import { createHoloUI } from './holo-ui.mjs?v=20261126b';
+import { createAudioSystem } from './audio.mjs?v=20261126b';
+import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126b';
 
 const SEASON_STORE_KEY = 'pig3d.manualEnv';
 
@@ -1132,7 +1132,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         }
 
         const hintActor = latestHintId ? actorMap.get(latestHintId) : null;
-        const showHint = Boolean(hintActor && latestUi?.hintChecked && !latestState?.failed);
+        const showHint = Boolean(hintActor && (latestUi?.hintChecked || latestUi?.autoHint) && !latestState?.failed);
         markers.ring.visible = showHint;
         markers.arrowGroup.visible = showHint;
         markers.handSprite.visible = showHint && Boolean(latestUi?.showGuideHand);
@@ -1315,6 +1315,8 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             audio.setMusicEnabled(!audio.isMusicEnabled());
             if (latestUi) holoUI.sync({ ...latestUi, music: audio.isMusicEnabled(), sfx: audio.isSfxEnabled() });
         },
+        hasOverlay: () => holoUI.hasOpenOverlay(),
+        isAnimating: () => exitTweens.size > 0 || slideTweens.size > 0 || duckExitTweens.length > 0,
         getAudioState: () => ({ music: audio.isMusicEnabled(), sfx: audio.isSfxEnabled() }),
         dispose() {
             disposed = true;

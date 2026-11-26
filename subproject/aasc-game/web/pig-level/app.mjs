@@ -1,9 +1,11 @@
-import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126a';
-import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126a';
-import { createWorkshop } from './workshop.mjs?v=20261126a';
-import { showLevelIntro } from './intro.mjs?v=20261126a';
-import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126a';
-import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126a';
+import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126b';
+import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126b';
+import { createWorkshop } from './workshop.mjs?v=20261126b';
+import { showLevelIntro } from './intro.mjs?v=20261126b';
+import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126b';
+import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126b';
+import { createAssistance } from './assistance.mjs?v=20261126b';
+import { createGameDialogs } from './game-dialogs.mjs?v=20261126b';
 
 const SUPPORTED_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68', '69', '70', '71', '72', '73', '74', '75', '76', '77', '78', '79', '80', '81', '82', '83', '84', '85', '86', '87', '88', '89', '90', '91', '94', '95', '97', '98', '99', '100', '101', '102', '103', '104', '112', '113', '114', '115', '116', '117', '118'];
 const $ = id => document.getElementById(id);
@@ -24,6 +26,7 @@ let customLevel = false;
 let workshop = null;
 const activeOverlays = new Set(['startup']);
 let playing = false, restored = false, lastSavedState = '';
+let lastTick = performance.now(), bombElapsed = 0, helperRenderQueued = false;
 const launchIntent = consumeLaunch();
 const startup = createStartup({
     onNew() {
@@ -36,6 +39,33 @@ const startup = createStartup({
         await workshop.openEditor({ preferDraft: true, emptyIfMissing: true });
     }
 });
+
+const assistance = createAssistance({ onChange: scheduleHelperRender, onStuck: () => gameDialogs.open('stuck', history.length > 0) });
+const gameDialogs = createGameDialogs({ onBusy: setBusy, onResume: () => assistance.touch(),
+    onRestart: () => seek(0), onUndo: undo, onMenu: returnToMenu });
+
+function won() { return Boolean(state && !state.failed && state.pigs.every(p => p.gone) && !state.ducks.length); }
+function canRunGame() {
+    return playing && state && !state.failed && !won() && !document.hidden && !activeOverlays.size && !view3d?.hasOverlay() && !document.querySelector('dialog[open]');
+}
+function scheduleHelperRender() {
+    if (helperRenderQueued) return;
+    helperRenderQueued = true;
+    queueMicrotask(() => {
+        helperRenderQueued = false;
+        // 二维离场仍在等待 Animation.finished，不能重建其 DOM。
+        if (state && !moving) render();
+    });
+}
+function togglePause() {
+    if (gameDialogs.getMode() === 'pause') { gameDialogs.resume(); return; }
+    if (canRunGame()) gameDialogs.open('pause');
+}
+function returnToMenu() {
+    setBusy('startup', true); cancelAnimation(); saveProgress();
+    playing = false; restored = true; render();
+    startup.ready({ canResume: true, description: '旅途已保存，随时可以继续。' });
+}
 
 // 预加载和菜单不覆盖旅途记录；仅记录已提交状态，存储不可用时仍可继续游玩。
 function saveProgress() {
@@ -58,6 +88,7 @@ function enterGame() {
         savePreference('pig3d.level.' + campaign, level.id);
     }
     saveProgress();
+    assistance.touch(); lastTick = performance.now();
     startup.dismiss('game'); setBusy('startup', false);
     showLevelIntro(level, customLevel ? 'custom' : campaign, setBusy);
 }
@@ -69,6 +100,11 @@ function setBusy(name, open) {
     if (open) activeOverlays.add(name);
     else activeOverlays.delete(name);
     view3d?.setPaused(activeOverlays.size > 0);
+    assistance.touch(); lastTick = performance.now();
+    if (activeAnimation) {
+        if (activeOverlays.size || document.hidden) activeAnimation.pause();
+        else activeAnimation.play();
+    }
 }
 
 function readPreference(key, fallback) {
@@ -102,6 +138,7 @@ async function animateExit(id) {
         [{ transform: 'translate(0, 0)', opacity: 1 }, { transform: `translate(${x}px, ${y}px)`, opacity: 0.15 }],
         { duration, easing: 'ease-in', fill: 'forwards' }
     );
+    if (activeOverlays.size || document.hidden) activeAnimation.pause();
     try { await activeAnimation.finished; } catch (error) {
         if (error.name !== 'AbortError') throw error;
     }
@@ -133,6 +170,7 @@ function shakeBlockedPig(id, message) {
 // 同一套可逆状态用于自由操作、回放和撤回，动画期间不重复提交动作。
 async function apply(id) {
     if (moving || activeOverlays.size) return;
+    assistance.touch();
     const hasSteps = level.steps.length > 0;
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
     // 第 1 关新手引导前两步期间禁止点击引导目标之外的其它小猪，保持引导流程清晰
@@ -181,6 +219,7 @@ async function apply(id) {
 
 function undo() {
     if (moving) return;
+    assistance.touch(); bombElapsed = 0;
     const previous = history.pop();
     if (!previous) return;
     state = previous.state;
@@ -197,6 +236,7 @@ function undo() {
 }
 
 function seek(target) {
+    assistance.touch(); bombElapsed = 0;
     cancelAnimation();
     state = createState(level);
     cursor = level.steps.length ? 0 : null;
@@ -256,6 +296,8 @@ function pigArt(pig) {
 }
 
 function render() {
+    assistance.update(level, state);
+    const helper = assistance.getState();
     const remaining = state.pigs.filter(pig => !pig.gone).length;
     const hasSteps = level.steps.length > 0;
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
@@ -306,7 +348,7 @@ function render() {
             if (pig.gone) continue;
             const horizontal = pig.direction === 'east' || pig.direction === 'west';
             const button = document.createElement('button');
-            const hinted = hasSteps && ui.hint.checked && expected?.id === pig.id;
+            const hinted = helper.hintId === pig.id || hasSteps && ui.hint.checked && expected?.id === pig.id;
             button.type = 'button';
             button.className = `pig${hinted ? ' hinted' : ''}`;
             button.dataset.pigId = pig.id;
@@ -348,7 +390,7 @@ function render() {
         ui.rope.textContent = `⏱ 计时炸弹 ${state.pigs.filter(pig => pig.kind === 'timer_bomb' && !pig.gone).length} 只`;
     }
     const won = !state.failed && remaining === 0 && state.ducks.length === 0;
-    const guideText = !won && !state.failed && level.id === 1
+    const guideText = helper.message || (!won && !state.failed && level.id === 1
         ? (cursor === 0 || cursor === 1
             ? (noticeKind === 'warn'
                 ? '👆 请先点击手势指引的高亮小猪'
@@ -358,8 +400,8 @@ function render() {
             : noticeKind === 'warn'
                 ? '前面有其他小猪挡住了，先点前方畅通的小猪'
                 : '')
-        : '';
-    const showGuideHand = Boolean(hasSteps && ui.hint.checked && expected && !won && !state.failed);
+        : '');
+    const showGuideHand = Boolean((helper.hintId !== null || hasSteps && ui.hint.checked && expected) && !won && !state.failed);
     if (ui.guideBanner) {
         ui.guideBanner.hidden = !guideText;
         ui.guideBanner.textContent = guideText;
@@ -369,7 +411,7 @@ function render() {
     ui.progress.textContent = !hasSteps ? '仅支持手动点击与撤回' : cursor === null ? '已偏离参考步骤' : `${cursor} / ${level.steps.length}`;
     ui.status.textContent = state.failed
         ? '炸弹爆炸，请撤回一步或重新开始。'
-        : notice || (!hasSteps ? '本关暂无官方参考步骤，可直接点击任意可移动小猪尝试（支持撤回与重开）。' : cursor === null ? '拖动进度条可回到参考步骤。' : ui.hint.checked ? '提示标记下一只小猪，支持键盘 ←/→ 步进、Z 撤回。' : '点击小猪自由操作，或使用步骤按钮。');
+        : helper.message || notice || (!hasSteps ? '本关暂无官方参考步骤，可直接点击任意可移动小猪尝试（支持撤回与重开）。' : cursor === null ? '拖动进度条可回到参考步骤。' : ui.hint.checked ? '提示标记下一只小猪，支持键盘 ←/→ 步进、Z 撤回。' : '点击小猪自由操作，或使用步骤按钮。');
     ui.status.className = `status${state.failed || noticeKind === 'warn' ? ' is-warn' : remaining === 0 && !state.ducks.length ? ' is-ok' : ''}`;
     ui.slider.max = level.steps.length;
     ui.slider.disabled = !hasSteps;
@@ -385,7 +427,7 @@ function render() {
         view3d.sync({
             level,
             state,
-            hintId: hasSteps && ui.hint.checked && expected ? expected.id : null,
+            hintId: helper.hintId ?? (hasSteps && ui.hint.checked && expected ? expected.id : null),
             ui: {
                 levelId: String(level.id),
                 levelTitle: customLevel ? level.title : '',
@@ -399,6 +441,7 @@ function render() {
                 statusKind: state.failed || noticeKind === 'warn' ? 'warn' : won ? 'ok' : '',
                 ruleText: $('ruleText').textContent,
                 hintChecked: ui.hint.checked,
+                autoHint: helper.hintId !== null,
                 hintDisabled: ui.hint.disabled,
                 hasSteps,
                 cursor,
@@ -464,7 +507,7 @@ async function start() {
 
         if (customLevel) level = shared !== null ? decodeMap(shared) : savedTarget.customMap;
         else {
-            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261126a`);
+            const response = await fetch(`./${campaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261126b`);
             if (!response.ok) throw new Error('关卡数据加载失败');
             level = await response.json();
         }
@@ -507,8 +550,9 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261126a');
+                const mod = await import('./3d/view.mjs?v=20261126b');
                 const actionHandlers = {
+                    pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },
                     previous: () => { if (!ui.previous.disabled) undo(); },
                     undo: () => { if (!ui.undo.disabled) undo(); },
@@ -551,6 +595,7 @@ async function start() {
                 else location.assign(url);
             }, onBusy: setBusy, sceneHost: ui.scene3d, getGameSurface: () => view3d?.getSurface(),
             onExit: () => { if (!playing) startup.showMenu(); }, getReturnLabel: () => playing ? '返回游戏' : '返回菜单' });
+        $('pauseButton').addEventListener('click', togglePause);
         $('workshopButton').addEventListener('click', () => workshop.openMenu());
 
         ui.slider.addEventListener('input', event => seek(Number(event.target.value)));
@@ -563,6 +608,11 @@ async function start() {
         $('failureReset').addEventListener('click', () => seek(0));
         $('failureUndo').addEventListener('click', undo);
         document.addEventListener('keydown', event => {
+            if (event.defaultPrevented) return;
+            const editable = event.target?.isContentEditable || ['SELECT', 'INPUT', 'TEXTAREA'].includes(event.target?.tagName);
+            if (!editable && !event.repeat && ['p', 'escape'].includes(event.key.toLowerCase())) {
+                if (gameDialogs.getMode() === 'pause' || canRunGame()) { event.preventDefault(); togglePause(); return; }
+            }
             if (activeOverlays.size || ['SELECT', 'INPUT', 'TEXTAREA', 'BUTTON'].includes(event.target?.tagName)) return;
             if (event.key === 'ArrowRight' && !ui.next.disabled) ui.next.click();
             else if (event.key === 'ArrowLeft' && !ui.previous.disabled) ui.previous.click();
@@ -573,31 +623,43 @@ async function start() {
             else if ((event.key === 'v' || event.key === 'V') && view3d) view3d.resetCamera();
             else if ((event.key === 'c' || event.key === 'C') && view3d) toggle2dControls();
         });
-        // 计时炸弹每秒实时倒计时；归零时引爆失败，支持撤回恢复
+        // 同一调度累计可操作时间；暂停和后台时间不补扣，也不启动额外计时器。
+        document.addEventListener('click', event => {
+            if (!canRunGame() || event.target.closest('#startupScreen,#gameDialog')) return;
+            if (event.target.closest('.app,#scene3d')) assistance.touch();
+        }, true);
+        document.addEventListener('visibilitychange', () => {
+            assistance.touch(); lastTick = performance.now();
+            if (activeAnimation) {
+                if (document.hidden || activeOverlays.size) activeAnimation.pause();
+                else activeAnimation.play();
+            }
+        });
         const timerInterval = setInterval(() => {
-            if (!level || !state || state.failed || moving || document.hidden || activeOverlays.size) return;
-            const remainingPigs = state.pigs.some(p => !p.gone);
-            if (!remainingPigs && !state.ducks.length) return;
+            const now = performance.now(), elapsed = now - lastTick; lastTick = now;
+            const interactive = Boolean(canRunGame() && !moving);
+            assistance.tick(elapsed, { interactive: interactive && !view3d?.isAnimating(), freePlay: !level?.steps.length || cursor === null });
+            if (!interactive || activeOverlays.size) return;
+            bombElapsed += elapsed;
+            const seconds = Math.floor(bombElapsed / 1000);
+            if (!seconds) return;
+            bombElapsed %= 1000;
             const timers = state.pigs.filter(p => !p.gone && p.kind === 'timer_bomb');
             if (!timers.length) return;
-            let exploded = false;
-            for (const pig of timers) {
-                pig.timerSeconds = Math.max(0, (Number(pig.timerSeconds) || 0) - 1);
-                if (pig.timerSeconds <= 0) exploded = true;
-            }
-            if (exploded) {
+            for (const pig of timers) pig.timerSeconds = Math.max(0, (Number(pig.timerSeconds) || 0) - seconds);
+            if (timers.some(pig => pig.timerSeconds <= 0)) {
                 state.failed = true;
                 notice = '计时炸弹时间到爆炸，请撤回一步或重新开始。';
                 noticeKind = 'warn';
             }
             render();
-        }, 1000);
+        }, 250);
         window.addEventListener('beforeunload', () => { saveProgress(); clearInterval(timerInterval); });
         render();
         startup.update(3, '正在点亮牧场…');
         if (view3d) await view3d.ready;
         else await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        window.__pigGame = { getState: () => ({ level: structuredClone(level), state: cloneState(state), cursor, campaign, customLevel, playing, paused: activeOverlays.size > 0 }) };
+        window.__pigGame = { getAssistance: () => structuredClone(assistance.getState()), getState: () => ({ level: structuredClone(level), state: cloneState(state), cursor, campaign, customLevel, playing, paused: activeOverlays.size > 0, dialog: gameDialogs.getMode(), moving }) };
         const targetName = customLevel ? level.title : `${campaign === 'original' ? '原版' : '新版'} · 第 ${id} 关`;
         startup.ready({ canResume: explicitTarget || Boolean(checkpoint) || SUPPORTED_LEVELS.includes(legacyLevel),
             description: restored ? `继续上次旅途：${targetName}` : `牧场已就绪 · ${targetName}`, problem: progressProblem, auto: Boolean(launchIntent) });

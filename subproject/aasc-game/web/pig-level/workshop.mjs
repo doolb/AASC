@@ -1,5 +1,5 @@
-import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126a';
-import { mapUrl } from './share-codec.mjs?v=20261126a';
+import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126b';
+import { mapUrl } from './share-codec.mjs?v=20261126b';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
@@ -43,7 +43,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(modeGeneration);
             if (!currentSurface) return;
-            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261126a');
+            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261126b');
             if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') return;
             const instance = createEditorView({ host: $('editorScene'), surface: currentSurface, level: draft, onActivate: editCell, getPreview: previewCell,
                 getTool: () => $('mapTool').value, getCameraMode: () => cameraMode });
@@ -265,7 +265,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         return modeGeneration;
     }
     async function ensureSurface(generation) {
-        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261126a');
+        const { createCanvasSession } = await import('./3d/canvas-session.mjs?v=20261126b');
         if (disposed || generation !== modeGeneration || !activeMode) return null;
         canvasSession ??= createCanvasSession({ host: sceneHost, getGameSurface });
         surface ??= canvasSession.acquire(activeMode);
@@ -277,7 +277,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(generation);
             if (!currentSurface) return;
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126a');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261126b');
             if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
             debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
             modeBar.querySelector('#workshopModeStatus').textContent = '';

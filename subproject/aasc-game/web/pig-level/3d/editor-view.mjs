@@ -1,12 +1,12 @@
 // 编辑场景只展示草稿：复用游戏模型与环境，但不启动通关、开笼、逃出和倒计时规则。
 import * as THREE from '../vendor/three.module.min.js';
-import { createTextureLibrary } from './textures.mjs?v=20261126a';
-import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261126a';
-import { createScenery } from './scenery.mjs?v=20261126a';
-import { createGrass } from './grass.mjs?v=20261126a';
-import { createEnvironment } from './environment.mjs?v=20261126a';
-import { isSoftwareWebGL } from './post.mjs?v=20261126a';
-import { entityCells } from '../level-data.mjs?v=20261126a';
+import { createTextureLibrary } from './textures.mjs?v=20261126b';
+import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261126b';
+import { createScenery } from './scenery.mjs?v=20261126b';
+import { createGrass } from './grass.mjs?v=20261126b';
+import { createEnvironment } from './environment.mjs?v=20261126b';
+import { isSoftwareWebGL } from './post.mjs?v=20261126b';
+import { entityCells } from '../level-data.mjs?v=20261126b';
 
 export function createEditorView({ host, surface, level: initialLevel, onActivate, getPreview, getTool, getCameraMode, onReady }) {
     const renderer = surface.renderer;

@@ -1,8 +1,8 @@
 // 3D 卡通浮动 UI：高饱和圆角描边卡片、3D 浮漂与视差、居中无限滑动关卡选择、精确包围盒拾取。
 import * as THREE from '../vendor/three.module.min.js';
-import { settingsLayout, fitLabel } from './ui-layout.mjs?v=20261126a';
-import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126a';
-import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126a';
+import { settingsLayout, fitLabel } from './ui-layout.mjs?v=20261126b';
+import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126b';
+import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126b';
 
 // 时钟圆盘环形配置表：外圈 24h 时段（唯一三角指针指示，无遮字）、中环 120° 晴阴雨、内环 90° 四季
 const DIAL_SIZE = 180;
@@ -235,7 +235,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         const img = new Image();
         img.onload = () => resolve(true);
         img.onerror = () => resolve(false);
-        img.src = `./assets/ui/${name}.svg?v=20261126a`;
+        img.src = `./assets/ui/${name}.svg?v=20261126b`;
         svgImgCache.set(name, img);
     }))).then(results => {
         if (!results.some(Boolean)) return;
@@ -446,6 +446,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
     const btnLevelBadge = createPanel({ name: 'level-picker', w: 120, h: 30, z: 1, theme: 'gold', action: 'togglePicker', text: `第 ${levelId} 关 ▾`, fontSize: 14 });
     const btnNextLevel = createPanel({ name: 'level-next', w: 54, h: 28, z: 1, theme: 'cream', action: 'nextLevel', text: '下关 ›', fontSize: 13 });
     const btnSettings = createPanel({ name: 'settings-toggle', w: 66, h: 28, z: 1, theme: 'sky', action: 'toggleSettings', text: '⚙ 环境', fontSize: 13 });
+    const btnPause = createPanel({ name: 'pause', w: 56, h: 24, z: 1, theme: 'cream', action: 'pause', text: '⏸ 暂停', fontSize: 12 });
     const pillRemain = createPanel({ name: 'remain', w: 86, h: 24, z: 1, theme: 'cream', text: '剩余 0 只', fontSize: 12 });
     const pillMech = createPanel({ name: 'mech', w: 120, h: 24, z: 1, theme: 'cream', text: '', fontSize: 12 });
 
@@ -708,7 +709,9 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
 
         const remW = 86;
         pillRemain.setSize(remW, 24); pillRemain.setPos(topCx - topW / 2 + 10 + remW / 2, row2Y);
-        pillMech.setSize(Math.max(100, topW - remW - 26), 24); pillMech.setPos(topCx + remW / 2 + 3, row2Y);
+        const pauseW = 56, mechW = topW - remW - pauseW - 32;
+        pillMech.setSize(mechW, 24); pillMech.setPos(topCx - topW / 2 + 16 + remW + mechW / 2, row2Y);
+        btnPause.setSize(pauseW, 24); btnPause.setPos(topCx + topW / 2 - 10 - pauseW / 2, row2Y);
 
         const botW = landscape ? rightColW : Math.min(w - 20, 460);
         const botH = compact ? 94 : 104;
@@ -803,7 +806,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         guideBanner.setPos(gCx, gCy);
         guideBanner.setVisible(Boolean(lastUi.guideText) && !levelPickerOpen && !settingsOpen && !lastUi.won && !lastUi.failed);
         // HUD 静态按钮也要在尺寸改变时重绘，避免横竖屏间仅拉伸旧文字纹理。
-        [btnPrevLevel, btnNextLevel, btnSettings, btnPrevStep, btnNextStep, btnUndo, btnReset].forEach(widget => widget.drawText(widget.text, widget.subtext, null, widget.lastTheme));
+        [btnPrevLevel, btnNextLevel, btnSettings, btnPause, btnPrevStep, btnNextStep, btnUndo, btnReset].forEach(widget => widget.drawText(widget.text, widget.subtext, null, widget.lastTheme));
     }
 
     let lastPickerBgKey = '';
@@ -928,7 +931,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         const skinNow = getUiSkinKey();
         if (skinNow !== lastSyncedSkinKey) {
             lastSyncedSkinKey = skinNow;
-            for (const wg of [topBg, bottomBg, btnPrevLevel, btnNextLevel, btnSettings, btnPrevStep, btnNextStep, btnUndo, btnReset, settingsBg, settingsTitle, settingsClose, btnCamReset, btnView2d, pickerBg]) {
+            for (const wg of [topBg, bottomBg, btnPrevLevel, btnNextLevel, btnSettings, btnPause, btnPrevStep, btnNextStep, btnUndo, btnReset, settingsBg, settingsTitle, settingsClose, btnCamReset, btnView2d, pickerBg]) {
                 if (wg === settingsTitle) {
                     drawSettingsTitle();
                 } else if (wg === pickerBg) {
@@ -946,6 +949,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         btnLevelBadge.drawText(lastUi.customLevel ? `${lastUi.levelTitle || '自定义地图'} ▾` : `第 ${lastUi.levelId} 关 ▾`, lastUi.customLevel ? '自定义关卡' : `${lastUi.campaign === 'original' ? '原版' : '新版'}${lastUi.freeMode ? ' · 自由试玩' : ''}`);
         btnCampaign.drawText(`切换${lastUi.campaign === 'original' ? '新版' : '原版'}`);
         pillRemain.drawText(`剩余 ${lastUi.remaining} 只`);
+        btnPause.uniforms.uDisabled.value = lastUi.won || lastUi.failed ? 1 : 0;
         pillMech.drawText(lastUi.ropeText || '点击小猪滑出棋盘');
         lblStatus.drawText(lastUi.statusText || lastUi.stepText, '', null, lastUi.statusKind === 'warn' ? 'danger' : 'cream');
         btnHint.uniforms.uActive.value = lastUi.hintChecked ? 1 : 0;
@@ -1243,6 +1247,7 @@ export function createHoloUI({ levels, levelId, onAction, onEnvChange, onTimeSlo
         getUiSkinKey,
         getClockDialSize: () => ({ w: clockDial.w, h: clockDial.h }),
         hasModalBackdrop: () => modalBackdrop.visible,
+        hasOpenOverlay: () => settingsOpen || levelPickerOpen || isModalOpen(),
         setVisible(v) { root.visible = Boolean(v); },
         dispose() {
             svgImgCache.clear();

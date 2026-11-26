@@ -568,3 +568,16 @@ body.mode-3d.show-2d-controls .footnote {
     border-radius: 16px;
     padding: 8px 12px;
 }
+
+/* 暂停/卡死面板与原有奶油色牧场弹窗共用皮肤，矮屏和窄屏保持操作可达。 */
+.game-dialog { width: 400px; text-align: center; }
+.game-dialog h2 { margin: 12px 0; }
+.game-dialog p { line-height: 1.8; font-size: 15px; }
+.game-dialog-actions { display: grid; gap: 10px; margin-top: 20px; }
+.game-dialog-actions button { width: 100%; min-height: 44px; }
+.game-overlay-open .pig, .game-overlay-open .pig * { animation-play-state: paused !important; }
+@media (max-height: 420px) {
+    .game-dialog { padding: 16px; }
+    .game-dialog-actions { margin-top: 10px; gap: 7px; }
+    .game-dialog h2 { margin: 6px 0; }
+}

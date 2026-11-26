@@ -112,7 +112,7 @@ test('三维地图编辑：实际模型点选、预览、手势、草稿分享�
         await action('clear'); await action('restore'); assert.equal((await state()).counts.cages, 1);
         await action('share');
         const url = await page.$eval('#shareUrl', el => el.value);
-        const decoded = await page.evaluate(async value => { const { decodeMap } = await import('./share-codec.mjs?v=20261126a'); return decodeMap(new URL(value).hash.slice(5)); }, url);
+        const decoded = await page.evaluate(async value => { const { decodeMap } = await import('./share-codec.mjs?v=20261126b'); return decodeMap(new URL(value).hash.slice(5)); }, url);
         assert.equal(decoded.title, '三维创作牧场'); assert.equal(decoded.pigs.length, 2); assert.equal(decoded.ducks.length, 1); assert.equal(decoded.cages.length, 1); assert.ok(url.length < 450);
 
         await page.setViewport({ width: 390, height: 844 }); await fits();

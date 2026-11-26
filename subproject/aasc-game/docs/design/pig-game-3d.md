@@ -2,6 +2,8 @@
 
 网页品牌现为“迷途猪”。加载封面、三入口、继续棋盘与编辑返回规则见 [启动设计](../design/pig-game-startup.md) 和 [启动伪代码](../spec/pig-game-startup.md)；本文件其余历史标题沿用原游戏标识。
 
+自由模式自动指路、卡死恢复、顶部暂停按钮与冻结场景规则见 [辅助设计](../design/pig-game-assistance.md) 和 [辅助伪代码](../spec/pig-game-assistance.md)。
+
 ## 需求
 - 参考 Patch 上 Blendi 的 Painted Valley（Three.js 吉卜力手绘水粉风格：高饱和明快色彩、共享统一草甸色板、短阶明暗对比、水粉刷痕草叶、金色麦草秆、漂带花丛、大朵积云、三层远山、昼夜光线流转），把 `web/pig-level/` 网页游戏全面 3D 化。
 - 纹理、模型、音乐与音效全部由程序生成，不引入外部美术或音频资源。

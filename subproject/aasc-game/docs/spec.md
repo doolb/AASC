@@ -5,4 +5,5 @@
 - [猪了个猪 3D 化伪代码](spec/pig-game-3d.md)
 - [双关卡、地图创作与压缩分享伪代码](spec/pig-game-workshop.md)
 - [迷途猪启动与继续存档伪代码](spec/pig-game-startup.md)
+- [迷途猪自由游玩辅助与暂停伪代码](spec/pig-game-assistance.md)
 - [鸢一折纸工作台伪代码](spec/gami.md)
