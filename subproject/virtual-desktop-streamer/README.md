@@ -94,7 +94,7 @@ npm run test:lan -- http://192.168.1.101:38890/ /私有路径/admin-token.txt
 
 ## 无视频音频与控制插件
 
-已在 192.168.1.101 部署 `plugins/RemoteGamepad`，直接打开 **http://192.168.1.101:38960/**，输入现有管理令牌连接，点击“播放系统音频”。网页提供鼠标区域、可选键盘和虚拟手柄。也可访问管理路由 `http://192.168.1.101:38890/web/remote-gamepad/`。管理状态入口仍为 38890，当前 `plugin-dashboard` 与 `remote-gamepad` 都已启用。
+已在 192.168.1.101 部署 `plugins/RemoteGamepad`，直接打开 **http://192.168.1.101:38960/**，Windows 本机也可使用 `http://127.0.0.1:38960/`。输入现有管理令牌连接，点击“播放系统音频”。网页提供鼠标区域、可选键盘和虚拟手柄。也可访问管理路由 `http://192.168.1.101:38890/web/remote-gamepad/`。管理状态入口仍为 38890，当前 `plugin-dashboard` 与 `remote-gamepad` 都已启用。
 
 插件通过主域 SDK 代理复用原厂采集和输入服务，不依赖独立 remote-gamepad 服务端。首次连接先认证，音频为 PCM16LE / 48000 Hz / 双声道；断线、失焦和停用释放输入。端口从私有目录 `data/remote-gamepad/remote-gamepad.json` 读取，默认 38960，修改后停用/重启插件；未新增 HTTP 配置接口。管理令牌仍位于 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer\admin-token.txt`，此页不内置或持久化令牌。
 

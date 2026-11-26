@@ -3,6 +3,7 @@
 构建、修改副本、Windows 部署、配置、认证管理 API 和自测命令见 [README](../README.md)。
 
 - 插件状态：`http://192.168.1.101:38890/`，登录查看安装、启用、运行及错误状态。
+- Windows 本机入口：`http://127.0.0.1:38960/`，当前已在本机浏览器打开。
 - 无视频音频/控制：`http://192.168.1.101:38960/`，或管理路由 `/web/remote-gamepad/`；使用相同管理令牌认证，点击播放音频，使用鼠标、可选键盘和虚拟手柄。
 - 令牌：Windows `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer\admin-token.txt`；网页不持久化令牌。回环入口仍可用，局域网 HTTP 和 LocalSubnet 防火墙已开启。
 
