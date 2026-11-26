@@ -17,6 +17,16 @@ namespace Aasc.Streamer.Plugin.Host
         void ReleaseInput();
     }
 
+    public interface IHostInputFeedbackBackend
+    {
+        HostGamepadFeedback? ReadInputFeedback();
+    }
+
+    public interface IHostNativePeerBackend
+    {
+        HostNativePeer StartNativePeer(bool requireH264 = false);
+        void StopNativePeer();
+    }
     public sealed class HostMediaHub : IDisposable
     {
         private readonly object gate = new object();
@@ -26,6 +36,8 @@ namespace Aasc.Streamer.Plugin.Host
         private readonly HostConfig config;
         private readonly HashSet<HostMediaSession> sessions = new HashSet<HostMediaSession>();
         private HostMediaSession? inputOwner;
+        private readonly object nativeGate=new object();
+        private HostMediaSession? nativeOwner;
         private bool disposed;
 
         public HostMediaHub(IHostMediaBackend backend, HostConfig config) { this.backend = backend; this.config = config; backend.Revoked += Revoke; }
@@ -113,12 +125,35 @@ namespace Aasc.Streamer.Plugin.Host
                 finally { inputOwner = null; }
             }
         }
+        internal HostGamepadFeedback? Feedback(HostMediaSession session)
+        {
+            lock (inputGate)
+            {
+                session.CheckOpen();
+                return inputOwner == session ? (backend as IHostInputFeedbackBackend)?.ReadInputFeedback() : null;
+            }
+        }
+        internal HostNativePeer StartNative(HostMediaSession session,bool requireH264) {
+            lock(nativeGate) {
+                session.CheckOpen();
+                if(nativeOwner!=null)throw new InvalidOperationException("原生会话已有占用者");
+                var provider=backend as IHostNativePeerBackend??throw new NotSupportedException("宿主未提供原生会话入口");
+                nativeOwner=session;
+                try{return provider.StartNativePeer(requireH264);}catch{nativeOwner=null;throw;}
+            }
+        }
+        internal void StopNative(HostMediaSession session) {
+            lock(nativeGate) { if(nativeOwner!=session)return;try{(backend as IHostNativePeerBackend)?.StopNativePeer();}finally{nativeOwner=null;} }
+        }
         internal void Close(HostMediaSession session)
         {
-            // 先撤销使用资格；音频等待线程被唤醒，域异常卸载也不会遗留输入租约。
+            // 各类租约独立归还，某一路失败也必须继续清理其余资源。
             session.MarkClosed();
-            try { StopAudio(session); }
-            finally { try { ReleaseInput(session); } finally { lock (gate) sessions.Remove(session); } }
+            try { StopNative(session); }
+            finally {
+                try { StopAudio(session); }
+                finally { try { ReleaseInput(session); } finally { lock(gate)sessions.Remove(session); } }
+            }
         }
         private void Revoke()
         {
@@ -145,7 +180,7 @@ namespace Aasc.Streamer.Plugin.Host
                     break;
                 case HostInputKind.MouseDown:
                 case HostInputKind.MouseUp:
-                    if (command.Code < 1 || command.Code > 3) throw new ArgumentException("鼠标按钮超出范围");
+                    if (command.Code < 1 || command.Code > 5) throw new ArgumentException("鼠标按钮超出范围");
                     break;
                 case HostInputKind.MouseMove:
                     if (float.IsNaN(command.X) || float.IsInfinity(command.X) || float.IsNaN(command.Y) || float.IsInfinity(command.Y) || command.X < 0 || command.X > 1 || command.Y < 0 || command.Y > 1)
@@ -153,6 +188,10 @@ namespace Aasc.Streamer.Plugin.Host
                     break;
                 case HostInputKind.Scroll:
                     if (Math.Abs((double)command.X) > 1200 || Math.Abs((double)command.Y) > 1200 || float.IsNaN(command.X) || float.IsNaN(command.Y)) throw new ArgumentException("滚轮增量超出范围");
+                    break;
+                case HostInputKind.MouseRelative:
+                    if (float.IsNaN(command.X) || float.IsInfinity(command.X) || float.IsNaN(command.Y) || float.IsInfinity(command.Y) || Math.Abs(command.X) > 32767 || Math.Abs(command.Y) > 32767)
+                        throw new ArgumentException("相对鼠标位移超出范围");
                     break;
                 case HostInputKind.Gamepad:
                     if (command.Buttons < 0 || command.Buttons > 65535 || command.LeftTrigger < 0 || command.LeftTrigger > 255 || command.RightTrigger < 0 || command.RightTrigger > 255 ||
@@ -208,7 +247,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
     }
 
-    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession
+    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostInputFeedbackSession, IHostNativePeerSession
     {
         private readonly object gate = new object();
         private readonly Queue<byte[]> audio = new Queue<byte[]>();
@@ -248,6 +287,9 @@ namespace Aasc.Streamer.Plugin.Host
         public void StopAudio() => hub.StopAudio(this);
         public void SendInput(HostInputCommand command) => hub.Input(this, command);
         public void ReleaseInput() => hub.ReleaseInput(this);
+        public HostGamepadFeedback? ReadInputFeedback() => hub.Feedback(this);
+        public HostNativePeer StartNativePeer(bool requireH264 = false) => hub.StartNative(this,requireH264);
+        public void StopNativePeer() => hub.StopNative(this);
         public void Close() => hub.Close(this);
     }
 }

@@ -30,6 +30,9 @@ internal static class MediaChecks
         bool conflict = false;
         try { b.SendInput(new HostInputCommand { Kind = HostInputKind.KeyDown, Code = 125 }); } catch (InvalidOperationException) { conflict = true; }
         check(conflict && backend.Inputs == 1, "控制租约拒绝另一会话覆盖");
+        backend.Feedback = new HostGamepadFeedback { LeftMotor=.5f,RightMotor=.25f };
+        check(((IHostInputFeedbackSession)b).ReadInputFeedback()==null,"非控制拥有者不能消费振动");
+        check(((IHostInputFeedbackSession)a).ReadInputFeedback()?.LeftMotor==.5f && ((IHostInputFeedbackSession)a).ReadInputFeedback()==null,"控制拥有者独占消费并清空振动");
         b.ReleaseInput(); check(backend.Releases == 0, "非占用会话不能释放别人的按键");
         a.Close(); check(backend.Releases == 1, "会话关闭释放所属宿主输入");
         b.StartAudio(); b.SendInput(new HostInputCommand { Kind = HostInputKind.MouseMove, X = .5f, Y = .5f });
@@ -38,6 +41,12 @@ internal static class MediaChecks
         try { b.ReadAudio(0); } catch (InvalidOperationException) { revoked = true; }
         check(revoked && backend.Releases == 2, "原生会话开始会撤销插件音频和输入租约");
         b.Close();
+        var nativeA=services.OpenSession();var nativeB=services.OpenSession();
+        check(((IHostNativePeerSession)nativeA).StartNativePeer(true).Key.Length==32 && backend.H264Requested,"主域原生会话返回内部管道描述");
+        bool nativeConflict=false;try{((IHostNativePeerSession)nativeB).StartNativePeer();}catch(InvalidOperationException){nativeConflict=true;}
+        ((IHostNativePeerSession)nativeB).StopNativePeer();
+        check(nativeConflict&&backend.NativeStops==0,"原生会话单拥有者且旁观者不能停止");
+        nativeA.Close();nativeB.Close();check(backend.NativeStops==1,"关闭拥有者回收原生会话");
         foreach (HostInputCommand invalid in new[] { new HostInputCommand { Kind = (HostInputKind)999 }, new HostInputCommand { Kind = HostInputKind.KeyDown, Code = 999 }, new HostInputCommand { Kind = HostInputKind.MouseMove, X = float.NaN }, new HostInputCommand { Kind = HostInputKind.Gamepad, LeftX = 99999 } })
         {
             bool rejected = false; try { HostMediaHub.ValidateInput(invalid); } catch (ArgumentException) { rejected = true; }
@@ -47,18 +56,22 @@ internal static class MediaChecks
         string data = Path.Combine(root, "remote-gamepad"); Directory.CreateDirectory(data);
         TcpListener reservation = new TcpListener(IPAddress.Loopback, 0); reservation.Start();
         int port = ((IPEndPoint)reservation.LocalEndpoint).Port; reservation.Stop();
-        File.WriteAllText(Path.Combine(data, "remote-gamepad.json"), "{\"port\":" + port + "}");
+        string idleWorker="";
+        if(!OperatingSystem.IsWindows()) {
+            idleWorker=Path.Combine(data,"idle-worker.sh");File.WriteAllText(idleWorker,"#!/bin/sh\nwhile IFS= read -r value; do :; done\n");File.SetUnixFileMode(idleWorker,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        }
+        File.WriteAllText(Path.Combine(data,"remote-gamepad.json"),JsonSerializer.Serialize(new{port,corePath=idleWorker}),new UTF8Encoding(true));
         RemoteGamepadPlugin plugin = new RemoteGamepadPlugin();
         plugin.Start(new PluginContext { Id = "remote-gamepad", DataDirectory = data, HostMedia = services });
         try
         {
             using HttpClient http = new HttpClient();
-            check((await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("宿主音频与控制"), "音频控制入口由插件提供");
+            check((await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("Virtual Desktop 统一客户端"), "音频控制入口由插件提供");
             RemoteGamepadPlugin conflictPlugin = new RemoteGamepadPlugin();
             bool portConflict = false;
             try { conflictPlugin.Start(new PluginContext { DataDirectory = data, HostMedia = services }); } catch (HttpListenerException) { portConflict = true; }
             finally { conflictPlugin.Stop(); }
-            check(portConflict && (await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("宿主音频与控制"), "端口冲突不影响现有插件监听");
+            check(portConflict && (await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("Virtual Desktop 统一客户端"), "端口冲突不影响现有插件监听");
             using CancellationTokenSource timeout = new CancellationTokenSource(10000);
             using (ClientWebSocket wrong = new ClientWebSocket())
             {
@@ -86,11 +99,59 @@ internal static class MediaChecks
             }
             for (int retry = 0; retry < 30 && backend.Releases < 3; retry++) await Task.Delay(20);
             check(backend.Releases == 3, "网络断线归还输入租约");
+            using(var current=new ClientWebSocket()) using(var observer=new ClientWebSocket()) using(var legacy=new ClientWebSocket()) {
+                foreach(var peer in new[]{current,observer}) {
+                    await peer.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                    await Send(peer,new{type="session.authenticate",token,protocol=2},timeout.Token);
+                    check((await Receive(peer,timeout.Token)).GetProperty("protocol").GetInt32()==2,"协商 v2 类型化数据帧");
+                    check((await Receive(peer,timeout.Token)).GetProperty("type").GetString()=="config.current","重连补发权威配置");
+                }
+                await legacy.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                await Send(legacy,new{type="session.authenticate",token},timeout.Token);await Receive(legacy,timeout.Token);
+                await Send(current,new{type="config.set",autoSleep=false,id="config-1"},timeout.Token);
+                foreach(var peer in new[]{current,observer}) check((await Receive(peer,timeout.Token)).GetProperty("id").GetString()=="config-1","配置修改广播所有控制端");
+                await Send(legacy,new{type="session.ping"},timeout.Token);
+                check((await Receive(legacy,timeout.Token)).GetProperty("type").GetString()=="session.pong","旧会话不接收新版配置广播");
+                await Send(current,new{type="audio.start"},timeout.Token);await Receive(current,timeout.Token);backend.Emit(new byte[]{11,22,33,44});
+                var framed=new byte[32];var frame=await current.ReceiveAsync(new ArraySegment<byte>(framed),timeout.Token);
+                check(frame.MessageType==WebSocketMessageType.Binary&&frame.Count==5&&framed[0]==1&&framed[1]==11,"v2 PCM 类型头与原始载荷正确");
+                await Send(current,new{type="audio.stop"},timeout.Token);await Send(current,new{type="session.ping"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="session.pong","停止音频保留控制连接");
+                await Send(current,new{type="input.send",kind="MouseRelative",x=7,y=-3},timeout.Token);await Receive(current,timeout.Token);
+                check(backend.Last?.Kind==HostInputKind.MouseRelative&&backend.Last.X==7,"相对鼠标协议保留增量");
+                if(!OperatingSystem.IsWindows()) {
+                    await Send(current,new{type="desktop.snapshot",id="pending-stop"},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="desktop.pending","长媒体操作立即返回 pending");
+                    await Send(current,new{type="session.ping"},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="session.pong","等待首帧期间仍响应心跳");
+                    await Send(current,new{type="video.stop"},timeout.Token);await Send(current,new{type="session.ping"},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="session.pong","取消媒体启动释放工作进程并保留会话");
+                }
+                current.Abort();observer.Abort();legacy.Abort();
+            }
         }
         finally { plugin.Stop(); }
         plugin.Start(new PluginContext { Id = "remote-gamepad", DataDirectory = data, HostMedia = services });
         plugin.Stop();
         check(true, "插件重复启停可重新绑定端口且不遗留工作线程");
+        var store=new OptionStore(data);check(!store.Read().AutoSleep,"自动睡眠默认关闭");store.Set(true);check(new OptionStore(data).Read().AutoSleep,"权威配置跨实例持久化");store.Set(false);
+        int sleeps=0;using(var coordinator=new SleepCoordinator(()=>{Interlocked.Increment(ref sleeps);return Task.CompletedTask;},80)) {
+            coordinator.Configure(true);coordinator.Connect();coordinator.Disconnect();await Task.Delay(20);coordinator.Connect();await Task.Delay(100);check(sleeps==0,"重连取消睡眠倒计时");
+            coordinator.Disconnect();await Task.Delay(150);check(sleeps==1,"最后会话断开仅执行一次睡眠");
+            coordinator.Connect();coordinator.Disconnect();coordinator.Configure(false);await Task.Delay(100);check(sleeps==1,"关闭配置取消睡眠");
+        }
+        if(!OperatingSystem.IsWindows()) {
+            // 模拟工作进程在首帧前失败，验证错误路径不会等待自己或泄漏原协议租约。
+            Type bridgeType=typeof(RemoteGamepadPlugin).Assembly.GetType("Aasc.Streamer.Plugin.RemoteGamepad.NativeVideoBridge")!;
+            for(int attempt=0;attempt<2;attempt++) {
+                var bridge=Activator.CreateInstance(bridgeType,true)!;bool failed=false;
+                try {
+                    var task=(Task)bridgeType.GetMethod("StartAsync")!.Invoke(bridge,new object[]{new RemoteConfig{CorePath="/usr/bin/false"},"127.0.0.1",data,(Func<byte,byte[],Task>)((_,_)=>Task.CompletedTask),CancellationToken.None,false})!;
+                    try { await task.WaitAsync(TimeSpan.FromSeconds(3)); } catch(IOException){failed=true;}
+                    check(failed,"原协议首帧失败及时回收租约，第 "+attempt+" 次");
+                } finally { ((IDisposable)bridge).Dispose(); }
+            }
+        }
         services.Dispose();
         bool disposed = false; try { services.OpenSession(); } catch (ObjectDisposedException) { disposed = true; }
         check(disposed, "插件停用后透明代理不能再开启宿主会话");
@@ -110,12 +171,17 @@ internal static class MediaChecks
         WebSocketReceiveResult result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes), token);
         using JsonDocument document = JsonDocument.Parse(bytes.AsMemory(0, result.Count)); return document.RootElement.Clone();
     }
-    private sealed class FakeBackend : IHostMediaBackend
+    private sealed class FakeBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend
     {
         public event Action? Revoked;
-        public int Starts, Stops, Inputs, Releases;
+        public int Starts, Stops, Inputs, Releases, NativeStops;
+        public bool H264Requested;
+        public HostNativePeer StartNativePeer(bool requireH264 = false){H264Requested=requireH264;return new HostNativePeer{Key=new byte[32],IV=new byte[16]};}
+        public void StopNativePeer()=>NativeStops++;
         public bool ThrowInput, ThrowRelease;
         public HostInputCommand? Last;
+        public HostGamepadFeedback? Feedback;
+        public HostGamepadFeedback? ReadInputFeedback() { var result=Feedback;Feedback=null;return result; }
         private Action<byte[], int, int>? sink;
         public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = true, Gamepad = true };
         public void StartAudio(Action<byte[], int, int> publish) { Starts++; sink = publish; }

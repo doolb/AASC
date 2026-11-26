@@ -209,7 +209,7 @@ try {
     if ($dashboard.Count -ne 1 -or -not $dashboard[0].installed -or -not $dashboard[0].enabled -or -not $dashboard[0].running -or $dashboard[0].error) { throw 'Dashboard plugin is not healthy' }
     if ($mediaExe) {
         $mediaPlugin = @($status.plugins | Where-Object { $_.id -eq 'remote-gamepad' })
-        if ($mediaPlugin.Count -ne 1 -or -not $mediaPlugin[0].running -or -not $mediaPlugin[0].enabled -or $mediaPlugin[0].error) { throw 'Media plugin is not healthy' }
+        if ($mediaPlugin.Count -ne 1 -or -not $mediaPlugin[0].running -or -not $mediaPlugin[0].enabled -or $mediaPlugin[0].error) { throw ('Media plugin is not healthy: '+($mediaPlugin | ConvertTo-Json -Compress)) }
         $mediaPage = Invoke-WebRequest ('http://' + $listenUri.Host + ':' + $mediaPort + '/') -UseBasicParsing -TimeoutSec 5
         if ($mediaPage.StatusCode -ne 200 -or $mediaPage.Content -notmatch 'session.authenticate') { throw 'Media plugin page is unavailable' }
     }

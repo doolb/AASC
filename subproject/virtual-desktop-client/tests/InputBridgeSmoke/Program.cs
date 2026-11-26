@@ -1,0 +1,45 @@
+using VirtualDesktopClient.Shared;
+using VirtualDesktop.Interfaces;
+using VirtualDesktop.Mobile;
+using VirtualDesktop.Net;
+
+var client = new NetDataClient(); var assembly = typeof(NetDataClient).Assembly;
+using var bridge = new InputBridge(client, assembly, assembly, assembly, message => throw new Exception(message));
+bridge.Key(30, true);
+if ((client.Last.InputState.KeyboardState.Value & KeyStateFlags.Down) == 0) throw new Exception("按键按下未发送");
+bridge.Key(30, false);
+if (client.Last.InputState.KeyboardState.Value != KeyStateFlags.None) throw new Exception("按键释放未发送");
+bridge.SetBounds(-1920, 0, 1920, 1080);
+bridge.Pointer(0.5f, 1, true, true);
+if (!client.Last.InputState.LeftPointerState.LeftDown || client.Last.InputState.LeftPointerState.X != -960 || client.Last.InputState.LeftPointerState.Y != 1079) throw new Exception("指针映射不正确");
+bridge.Gamepad(4096, 20000, 0, 0, 0, 0, 0);
+if ((short)client.Last.InputState.GamepadState.Buttons != 4096 || client.Last.InputState.GamepadState.LeftThumbX != 20000) throw new Exception("手柄状态不正确");
+bridge.ReleaseAll();
+if (client.Last.InputState.LeftPointerState.LeftDown || client.Last.InputState.GamepadState.Buttons != 0 || client.Last.InputState.GamepadState.LeftThumbX != 0) throw new Exception("清除状态失败");
+Console.WriteLine("InputBridge 按键、指针、手柄和释放验证通过");
+
+namespace VirtualDesktop.Net
+{
+    public sealed class NetDataClient
+    {
+        public FrameData Last;
+        public void InitializeFrameData<T>(bool receive) { }
+        public void SerializeFrameData<T>(ref T frame, int size) { Last = (FrameData)(object)frame!; }
+        public void SendFrameData() { }
+    }
+}
+namespace VirtualDesktop.Mobile
+{
+    public struct FrameData { public static int BaseFrameDataSize = 312; public int FrameIndex; public RawInputState InputState; }
+}
+namespace VirtualDesktop.Interfaces
+{
+    public enum ScanCodes : ushort { None }
+    [Flags] public enum KeyStateFlags : byte { None = 0, Down = 1, Pressed = 2 }
+    [Flags] public enum GamepadButtonFlags : short { None = 0 }
+    public struct RawKeyboardState { public KeyStateFlags Value; public KeyStateFlags this[ScanCodes code] { get => Value; set => Value = value; } }
+    public struct RawPointerState { public bool Active { get; set; } public bool LeftDown { get; set; } public bool RightDown { get; set; } public bool MiddleDown { get; set; } public short X; public short Y; }
+    public struct RawMouseState { public bool Active { get; set; } public bool LeftButton { get; set; } public bool RightButton { get; set; } public bool MiddleButton { get; set; } public float X; public float Y; public sbyte ScrollX; public sbyte ScrollY; }
+    public struct RawGamepadState { public GamepadButtonFlags Buttons; public short LeftThumbX, LeftThumbY, RightThumbX, RightThumbY; public byte LeftTrigger, RightTrigger; }
+    public struct RawInputState { public RawKeyboardState KeyboardState; public RawPointerState LeftPointerState; public RawMouseState MouseState; public RawGamepadState GamepadState; }
+}

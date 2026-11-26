@@ -70,7 +70,7 @@ async function main() {
     await page.click('#disconnect');
     await page.waitForFunction(() => !document.querySelector('#connect').disabled);
     assert.equal(await page.$eval('#gamepad', element => element.disabled), true);
-    assert.deepEqual(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length })), { local: 0, session: 0 });
+    assert.deepEqual(await page.evaluate(() => ({ local: Object.keys(localStorage).filter(key => !['vd.address','vd.mac','vd.account'].includes(key)), session: sessionStorage.length })), { local: [], session: 0 });
     await page.setViewport({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);

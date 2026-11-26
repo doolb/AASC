@@ -2,7 +2,7 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
-    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release",
+    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release && dotnet build tools/PluginFeatures/PluginFeatures.csproj -c Release",
     "test": "dotnet run --project tests/HostTests/HostTests.csproj -c Release --",
     "test:web": "node scripts/test-dashboard.cjs",
     "test:lan": "node scripts/test-lan.cjs",
@@ -21,6 +21,16 @@
     "init": "node scripts/init-config.cjs",
     "export": "sh scripts/export.sh",
     "build:export": "sh scripts/build-export.sh",
-    "test:media:web": "node scripts/test-media-web.cjs"
+    "test:media:web": "node scripts/test-media-web.cjs",
+    "research:desktop": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- desktop",
+    "publish:features": "dotnet publish tools/PluginFeatures/PluginFeatures.csproj -c Release -r win-x64 --self-contained true -o artifacts/unified-workers/features",
+    "install:unified:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-unified-windows.ps1",
+    "package:unified": "node scripts/package-unified.cjs",
+    "test:unified:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-unified-windows.ps1",
+    "test:unified:web": "node scripts/test-unified-web.cjs",
+    "bundle:refresh": "node scripts/refresh-media-bundle.cjs",
+    "test:unified:protocol": "node scripts/test-unified-protocol.cjs",
+    "start:unified:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-unified-client-windows.ps1",
+    "test:unified:client:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-unified-client-windows.ps1"
   }
 }

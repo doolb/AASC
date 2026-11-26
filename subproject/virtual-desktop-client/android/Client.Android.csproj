@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android36.0</TargetFramework>
+    <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
+    <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <AndroidLinkMode>None</AndroidLinkMode>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <AndroidUseSharedRuntime>false</AndroidUseSharedRuntime>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
+    <AndroidAsset Include="../web/index.html" Link="unified.html" />
+    <Compile Include="../src/Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
+    <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
+    <VendorAssembly Include="$(VendorAssembliesDir)/VirtualDesktop.Net.dll;$(VendorAssembliesDir)/VirtualDesktop.Interfaces.dll;$(VendorAssembliesDir)/VirtualDesktop.Core.dll;$(VendorAssembliesDir)/VirtualDesktop.Mobile.Shared.dll;$(VendorAssembliesDir)/Xenko*.dll;$(VendorAssembliesDir)/Xamarin*.dll;$(VendorAssembliesDir)/OpenTK-1.1.dll;$(VendorAssembliesDir)/K4os*.dll;$(VendorAssembliesDir)/Newtonsoft.Json.dll;$(VendorAssembliesDir)/SmartAssembly.Attributes.dll;$(VendorAssembliesDir)/Microsoft.Experimental.Collections.dll" />
+    <AndroidAsset Include="@(VendorAssembly)"><Link>vdassemblies/%(Filename)%(Extension)</Link></AndroidAsset>
+  </ItemGroup>
+  <Target Name="CheckVendorAssemblies" BeforeTargets="ResolveReferences" Condition="!Exists('$(VendorAssembliesDir)/VirtualDesktop.Net.dll')">
+    <Error Text="请设置 VendorAssembliesDir 指向现有 Virtual Desktop 客户端程序集目录。" />
+  </Target>
+</Project>

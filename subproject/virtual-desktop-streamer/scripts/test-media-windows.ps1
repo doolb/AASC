@@ -109,7 +109,22 @@ try {
     Wait-Key 1 $true
     Input-Command @{ kind = 'MouseUp'; code = 1 }
     Wait-Key 1 $false
-    $report.checks += 'actual-mouse-position-buttons'
+    Input-Command @{kind='MouseRelative';x=12;y=-8}
+    Start-Sleep -Milliseconds 120
+    $relative=New-Object AascMediaProbe+Point;[void][AascMediaProbe]::GetCursorPos([ref]$relative)
+    if($relative.X -le $cursor.X -or $relative.Y -ge $cursor.Y){throw 'Relative mouse did not move in requested direction'}
+    Start-Sleep -Milliseconds 180
+    $settled=New-Object AascMediaProbe+Point;[void][AascMediaProbe]::GetCursorPos([ref]$settled)
+    if($settled.X -ne $relative.X -or $settled.Y -ne $relative.Y){throw 'Relative mouse repeated after one command'}
+    Input-Command @{kind='MouseMove';x=.5;y=.5;virtualDesktop=$true}
+    Start-Sleep -Milliseconds 120
+    $virtual=New-Object AascMediaProbe+Point;[void][AascMediaProbe]::GetCursorPos([ref]$virtual)
+    $vx=[AascMediaProbe]::GetSystemMetrics(76)+[AascMediaProbe]::GetSystemMetrics(78)/2
+    $vy=[AascMediaProbe]::GetSystemMetrics(77)+[AascMediaProbe]::GetSystemMetrics(79)/2
+    if([Math]::Abs($virtual.X-$vx) -gt 8 -or [Math]::Abs($virtual.Y-$vy) -gt 8){throw 'Virtual desktop coordinates differ'}
+    Input-Command @{kind='MouseDown';code=4};Wait-Key 5 $true
+    Input-Command @{kind='MouseUp';code=4};Wait-Key 5 $false
+    $report.checks += 'actual-mouse-position-buttons-relative-virtual-desktop-side-button'
     }
     if ($Feature -in @('All','Gamepad')) {
     $report.phase = 'gamepad'

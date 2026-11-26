@@ -1,0 +1,29 @@
+# 统一客户端
+
+网页入口为 `http://192.168.1.101:38960/`，管理入口为 `http://192.168.1.101:38890/`。保持局域网 HTTP 和原管理令牌。公共网页源码只有 `virtual-desktop-client/web/index.html` 一份，由插件嵌入，同时打包进 WPF WebView2 和 Android WebView。令牌只在会话内存中，认证后清空输入框；本地仅保存地址、原厂账号和 MAC。
+
+无视频模式的音频、键鼠、虚拟手柄和震动由 SDK 主域代理提供。新增相对鼠标、侧键和虚拟桌面坐标。连续视频保持原四通道，由宿主采集和编码；Windows/Android 原生入口保留原解码。网页由 Windows 插件管理的无端口 Core 组件接收同一原码流，仅把 H.264 封装成 fMP4，网页会话临时请求宿主 H.264，退出恢复原编码选择；不支持的编码明确报错。截图从宿主原码流解码为内存 JPEG，没有独立 GDI/DXGI/WGC 采集器。已有原生连接时拒绝抢占。
+
+监控订阅每秒返回 CPU/内存/GPU/显存/前台 FPS/功耗；最后订阅断开结束工作进程。缺失项返回 null 和提供者原因。自动睡眠默认关闭，经 config.set 持久化、广播和重连补发；最后插件连接断开六十秒后尝试睡眠，重连/关闭/卸载取消，原生视频活跃时跳过。手动睡眠的接受回执不保证操作系统已成功睡眠。Windows/Android 原生桥发送 WOL；普通网页不能在目标睡眠后要求目标唤醒自己。真实睡眠、网卡 WOL 和物理手柄效果需要相应硬件环境。
+
+## 构建
+
+Streamer 执行 `npm run build`、`npm test`；客户端执行 `npm run build`、`npm test`。Android 用 `npm run build:android -- -p:VendorAssembliesDir=<原厂程序集目录> -p:AndroidSdkDirectory=<SDK目录>`，可用 VD_ANDROID_DOTNET 指定已安装 Android workload 的 dotnet。
+
+Windows 缺少 .NET 10 时，Streamer 执行 publish:features，客户端执行 publish:core、publish:windows，再执行 Streamer 的 `npm run package:unified -- <原厂程序集目录>`。运行文件、厂商程序集和 PresentMon 二进制仅保留在本机构建包，不提交 Git。生成补丁使用 `npm run patch:media -- <指定原件> src/Plugin.Host/bin/Release/net471 <全新输出目录>`。
+
+Windows install:unified:windows 需要 MediaDirectory、WorkersDirectory、Account、ReportPath，运行组件和备份默认写入 D 盘，逐项校验摘要并保留原件、令牌与配置，启动失败自动恢复。data/remote-gamepad/remote-gamepad.json 中的 port/corePath/featuresPath/assembliesDirectory/ffmpegPath/account 只由本地部署设置，网络不能指定可执行文件或命令行。
+
+## 协议与验证
+
+不传 protocol 的 v1 会话保留原 PCM 二进制。v2 认证携带 protocol=2，二进制首字节 1=PCM、2=fMP4、3=JPEG，帧长度由 WebSocket 提供；操作编号 id 经文本 pending/ready/operation.error 回传。配置只经 config.set 修改，config.current 仅广播新版会话；监控只发给订阅端。媒体启动异步执行，不占用心跳/停止接收循环。断线、失焦和停止释放输入与震动。
+
+插件内同机模式固定厂商版本，主域提供四个仅回环的临时端口和私有 AES 描述，复用原消息/视频/音频/输入流与状态事件。原生直连入口另保留临时 UDP 源端口发现兼容路径。原厂固定端口环境的 10013 不通过修改全局端口策略处理。
+
+视频启动后，可点击“播放系统音频”启用同一原协议连接的声音；音频初始化不会阻塞视频。侧键/虚拟桌面增强属于无视频控制，原视频输入仍以原厂协议支持范围为准。
+
+test:unified:protocol 检查连续 H.264/fMP4 与播放中截图；test:media:web 检查真实 PCM/网页输入，test:unified:web 检查真实宿主截图和 MSE；test:media:windows 检查实际键鼠/手柄/音频，test:unified:windows 检查真实 XInput 震动往返和监控。睡眠状态机使用假执行器测试，不能因此声称真实机器已睡眠或唤醒。
+
+Windows 101 已在 D 盘配置微软签名固定版 WebView2 158.0.4370.45，桌面入口为 `Virtual Desktop Unified`。没有可用 Evergreen 注册时，可执行 Streamer 的 `npm run start:unified:windows -- -ClientPath <Client.Wpf.exe> -BrowserExecutableFolder <固定运行时目录>`；脚本只设置本次子进程环境并校验微软签名，不修改系统注册。默认直接运行 EXE 仍需要已注册的 WebView2 Runtime。
+
+已打开的 Windows 客户端可用 `npm run test:unified:client:windows -- -ClientPath <Client.Wpf.exe> -TokenPath <私有令牌文件> -ReportPath <结果.json>` 回归实际窗口认证和断开；脚本只操作明确指定的客户端窗口，不输出凭据。

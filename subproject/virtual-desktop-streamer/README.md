@@ -1,6 +1,6 @@
 # Virtual Desktop Streamer 插件扩展
 
-以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证插件管理、状态网页，以及复用宿主的无视频音频/键鼠/手柄网页插件。浏览器视频尚未实现，没有 Linux 中转。
+以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证插件管理、状态网页，以及复用宿主的无视频音频/键鼠/手柄网页插件。现已接入宿主原码流网页视频及三端统一入口，没有 Linux 中转。
 
 厂商完整反编译工程仍无法普通编译；本工程直接补丁原始 IL。厂商二进制、反编译文件和产物只保存在被 Git 忽略的 `artifacts/`。
 
@@ -117,7 +117,7 @@ npm run test:media:windows -- -ReportPath D:/AASC-Tools/media-test.json
 npm run test:media:web -- http://192.168.1.101:38890/web/remote-gamepad/ /私有路径/admin-token.txt
 ```
 
-实际键鼠、全部 XInput 字段、断线释放、系统音频、真实插件域及 39 到 101 的网页媒体验证均通过。首版与原生完整媒体互斥；原生会话开始时回收插件资源。原生完整 VR 客户端尚待回归。震动、旧 remote-gamepad TCP 客户端、浏览器物理手柄采集、多显示器选择与插件视频尚未实现。见[设计](docs/design/remote-gamepad-plugin.md)及[实施结果](docs/task/20261126_宿主音频控制插件.md)。
+实际键鼠、全部 XInput 字段、断线释放、系统音频、真实插件域及 39 到 101 的网页媒体验证均通过。首版与原生完整媒体互斥；原生会话开始时回收插件资源。原生完整 VR 客户端尚待回归。现已增加震动、浏览器物理手柄采集、宿主截图和插件内原码流网页适配；旧 remote-gamepad TCP 客户端与多显示器选择不作为本次新增能力。见[设计](docs/design/remote-gamepad-plugin.md)及[实施结果](docs/task/20261126_宿主音频控制插件.md)。
 
 ## 验证与研究
 
@@ -137,7 +137,7 @@ npm run test:streamer:windows -- -StreamerPath "C:\Program Files\Virtual Desktop
 
 Linux 自测使用真实 HTTP 接口覆盖认证、上传和持久化，生命周期使用替身；`test:web` 通过真实 Chromium 验证登录、自动刷新、XSS、断线、退出及手机布局。真实 EXE 自测校验元数据、方法体、资源、输入保护及重复构建。Windows `test:windows` 验证独立实际域及网页跨域序列化、401 认证、停用撤销与恢复；`test:web:streamer:windows` 使用已安装的 Chromium 浏览器和独立临时配置验证已部署程序的网页登录/状态/自动刷新/退出，结束关闭测试浏览器，不改变用户浏览器配置。`test:streamer:windows` 临时关闭指定实例，以随机令牌和随机回环端口启动测试实例，实际上传/启用/停用示例，finally 关闭监听、禁用测试配置、恢复原进程环境并正常打开程序。报告不保存令牌。PowerShell 脚本以 UTF-8 BOM 保存以兼容 Windows PowerShell 5.1。
 
-本次已通过 Windows 启动及管理进程内测试；尚未验证旧客户端连接、视频、音频和控制。调试机已部署 [dnSpyEx 6.6.0 Framework 便携版](https://github.com/dnSpyEx/dnSpy/releases/tag/v6.6.0) 到 `D:\AASC-Tools\dnSpyEx-6.6.0\dnSpy.exe`，通过已有 remote-gamepad 操作。
+当前已通过 Windows 启动、插件管理及媒体回归；原厂完整头显客户端兼容矩阵仍待验证。调试机已部署 [dnSpyEx 6.6.0 Framework 便携版](https://github.com/dnSpyEx/dnSpy/releases/tag/v6.6.0) 到 `D:\AASC-Tools\dnSpyEx-6.6.0\dnSpy.exe`，通过已有 remote-gamepad 操作。
 
 见 [协议研究](docs/design/no-video-protocol.md)、[管理页设计](docs/design/plugin-dashboard.md)、[伪代码](docs/spec/plugin-host.md)、[待办](docs/todo.md)。SDK 提供生命周期、数据目录及可选静态网页能力，没有主域采集器桥接 API。
 
@@ -153,3 +153,7 @@ npm run build:export -- artifacts/export-new/VirtualDesktop.Streamer.csproj
 ```
 
 可通过 `VD_NET471_REFERENCES` 指定 Framework 引用目录。规范化全量工程当前有 1850 个构建错误，见 [任务记录](docs/task/2026-11-26_导出与编译Streamer.md)。
+
+## 三端统一入口
+
+已接入宿主截图、震动、输入增强、性能/功耗监控和电源状态机，客户端统一到 `../virtual-desktop-client`。网页 `http://192.168.1.101:38960/` 使用原管理令牌，管理页仍为 38890。画面采集来自宿主；连续视频走原协议，网页在 Windows 插件内把宿主 H.264 封装为 fMP4，没有 Linux 中转。构建、部署、协议和硬件限制见 [统一入口说明](docs/usage/unified-client.md)。

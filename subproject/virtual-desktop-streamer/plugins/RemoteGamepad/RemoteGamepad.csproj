@@ -5,7 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" />
-    <EmbeddedResource Include="remote-gamepad.html" LogicalName="remote-gamepad.html" />
+    <EmbeddedResource Include="../../../virtual-desktop-client/web/index.html" Link="remote-gamepad.html" LogicalName="remote-gamepad.html" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net471'">
     <Reference Include="System.Runtime.Serialization" />

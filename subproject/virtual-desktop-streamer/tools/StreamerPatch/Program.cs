@@ -17,6 +17,11 @@ try
         MediaReport.Write(args[1]);
         return 0;
     }
+    if (args.Length == 2 && args[0] == "desktop")
+    {
+        DesktopReport.Write(args[1]);
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "input-service")
     {
         MediaReport.WriteService(args[1]);

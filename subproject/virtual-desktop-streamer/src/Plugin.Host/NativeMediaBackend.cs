@@ -15,7 +15,7 @@ using System.ServiceModel;
 namespace Aasc.Streamer.Plugin.Host
 {
     /// <summary>只针对已审计的原厂程序集版本；复用其 LoopbackCapture 和输入服务。</summary>
-    public sealed class NativeMediaBackend : IHostMediaBackend
+    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend
     {
 #if NETFRAMEWORK
         public event Action? Revoked;
@@ -33,11 +33,16 @@ namespace Aasc.Streamer.Plugin.Host
         private MemoryMappedViewAccessor? view;
         private readonly System.Collections.Generic.HashSet<ushort> keys = new System.Collections.Generic.HashSet<ushort>();
         private byte[]? inputState;
-        private int stateOffset, keyOffset, mouseOffset, controllerOffset, gamepadOffset, modelOffset;
+        private int stateOffset, feedbackOffset, keyOffset, mouseOffset, controllerOffset, gamepadOffset, modelOffset;
         private int keySize;
         private readonly int[] keySlots = new int[8];
         private readonly System.Collections.Generic.Dictionary<int, int> offsets = new System.Collections.Generic.Dictionary<int, int>();
         private bool disposed;
+        private volatile bool nativePeerOwned;
+        private CancellationTokenSource? nativeCancellation;
+        private object? codecSettings, previousCodec;
+        private PropertyInfo? codecProperty;
+        private readonly System.Collections.Generic.List<System.Net.Sockets.TcpListener> nativeListeners=new System.Collections.Generic.List<System.Net.Sockets.TcpListener>();
 
         public NativeMediaBackend()
         {
@@ -56,9 +61,117 @@ namespace Aasc.Streamer.Plugin.Host
         {
             bool available = !disposed && hooks != null && !NativeActive;
             return new HostMediaCapabilities { Audio = available && audioError == null, Input = available, Gamepad = available,
-                Rumble = false, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
+                Rumble = available, NativePeer=available, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
         }
 
+        private void NativeStage(string message) {
+            try { var root=Environment.GetEnvironmentVariable("VD_PLUGIN_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VirtualDesktopStreamer");var folder=Path.Combine(root,"logs");Directory.CreateDirectory(folder);var path=Path.Combine(folder,"native-peer-stages.log");if(File.Exists(path)&&new FileInfo(path).Length>32768)File.WriteAllText(path,"");File.AppendAllText(path,DateTime.UtcNow.ToString("o")+" "+message+Environment.NewLine); } catch(Exception){}
+        }
+        private object? MessageClient() => vendor!.GetType("VirtualDesktop.Streamer.ConnectionManager",true).GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.ReturnType.FullName=="VirtualDesktop.Net.NetMessagingClient"&&method.GetParameters().Length==0).Invoke(null,null);
+        private static int PeerStatus(object peer) {
+            var field=peer.GetType().BaseType!.GetFields(BindingFlags.Instance|BindingFlags.NonPublic).Single(value=>value.FieldType.IsEnum);
+            return Convert.ToInt32(field.GetValue(peer));
+        }
+        public HostNativePeer StartNativePeer(bool requireH264 = false) {
+            lock(gate) {
+                NativeStage("begin");CheckAvailable();
+                var messaging=MessageClient()!;NativeStage("message-state="+PeerStatus(messaging));
+                if(PeerStatus(messaging)!=0)throw new InvalidOperationException("宿主原协议正在连接或已被占用");
+                var local=vendor!.GetType("\u008c.\u0001",true);
+                var aes=(System.Security.Cryptography.Aes)local.GetFields(BindingFlags.NonPublic|BindingFlags.Static).Single(field=>field.FieldType==typeof(System.Security.Cryptography.Aes)).GetValue(null);
+                var computer=local.GetFields(BindingFlags.NonPublic|BindingFlags.Static).Single(field=>field.FieldType.Name=="Computer").GetValue(null);
+                bool encrypted=(bool)computer.GetType().GetProperty("EncryptLocalTraffic")!.GetValue(computer);
+                var marker=local.GetMethods(BindingFlags.NonPublic|BindingFlags.Static).Single(method=>method.GetParameters().Length==1&&method.GetParameters()[0].ParameterType==typeof(bool));
+                var pause=local.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.Name=="\u0001"&&method.ReturnType==typeof(void)&&method.GetParameters().Length==0);
+                nativePeerOwned=true;
+                var lifetime=nativeCancellation=new CancellationTokenSource();
+                try {
+                    if(requireH264) {
+                        // 网页会话租用宿主原 H264 编码器，结束后恢复用户原来的选择。
+                        codecSettings=vendor.GetType("VirtualDesktop.Streamer.StreamerSettings",true).GetProperty("Default",BindingFlags.Public|BindingFlags.Static|BindingFlags.FlattenHierarchy)!.GetValue(null);
+                        codecProperty=codecSettings.GetType().GetProperty("PreferredCodec")!;
+                        previousCodec=codecProperty.GetValue(codecSettings);
+                        codecProperty.SetValue(codecSettings,Enum.Parse(codecProperty.PropertyType,"H264"));
+                    }
+                    NativeStage("pause-discovery");pause.Invoke(null,null);marker.Invoke(null,new object[]{true});
+                    var names=new[]{"VirtualDesktop.Net.NetMessagingClient","\u0082\u0002.\u0003","\u008c.\u0005","\u001f.\u0005"};
+                    var slots=new object[4];var listeners=new System.Net.Sockets.TcpListener[4];var ports=new int[4];
+                    var manager=vendor.GetType("VirtualDesktop.Streamer.ConnectionManager",true);
+                    for(int index=0;index<4;index++) {
+                        string typeName=names[index];slots[index]=manager.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.ReturnType.FullName==typeName&&method.GetParameters().Length==0).Invoke(null,null);
+                        var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);listener.Start();nativeListeners.Add(listener);listeners[index]=listener;ports[index]=((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                    }
+                    var task=System.Threading.Tasks.Task.Run(async()=>{
+                        for(int index=0;index<4;index++) {
+                            NativeStage("accept-begin="+index);
+                            var accepted=await listeners[index].AcceptTcpClientAsync().ConfigureAwait(false);
+                            if(lifetime.IsCancellationRequested){accepted.Close();return;}accepted.NoDelay=true;
+                            var channel=slots[index];var baseType=channel.GetType().BaseType!;
+                            var fields=baseType.GetFields(BindingFlags.Instance|BindingFlags.NonPublic);
+                            var clientField=fields.Single(field=>field.FieldType==typeof(System.Net.Sockets.TcpClient));
+                            var old=(System.Net.Sockets.TcpClient?)clientField.GetValue(channel);old?.Close();clientField.SetValue(channel,accepted);
+                            System.IO.Stream stream=accepted.GetStream();
+                            if(index==0||encrypted) {
+                                var streamType=vendor.GetType("\u0094\u0002.\u0002",true);
+                                var create=streamType.GetConstructor(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(System.IO.Stream),typeof(System.Security.Cryptography.Aes)},null)!;
+                                stream=(System.IO.Stream)create.Invoke(new object[]{stream,aes});
+                            }
+                            fields.Single(field=>field.FieldType==typeof(System.IO.Stream)).SetValue(channel,stream);
+                            var status=fields.Single(field=>field.FieldType.IsEnum);
+                            var setter=baseType.GetMethods(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic).Single(method=>method.ReturnType==typeof(void)&&method.GetParameters().Length==1&&method.GetParameters()[0].ParameterType==status.FieldType);
+                            setter.Invoke(channel,new[]{Enum.ToObject(status.FieldType,4)});
+                            listeners[index].Stop();NativeStage("accept-done="+index);
+                        }
+                        var mobile=vendor.GetType("VirtualDesktop.Mobile.SharedMobileSettings",true).GetProperty("Default",BindingFlags.Public|BindingFlags.Static|BindingFlags.FlattenHierarchy)!.GetValue(null);
+                        await ((System.Threading.Tasks.Task)mobile.GetType().GetMethod("GetMeasuredBandwidthAsync")!.Invoke(mobile,null)).ConfigureAwait(false);
+                        if(lifetime.IsCancellationRequested)return;
+                        var settings=vendor.GetType("VirtualDesktop.Streamer.DynamicSettings",true).GetProperty("Default",BindingFlags.Public|BindingFlags.Static|BindingFlags.FlattenHierarchy)!.GetValue(null);
+                        settings.GetType().GetProperty("IsConnected")!.SetValue(settings,true);NativeStage("activated");
+                    });
+                    _=task.ContinueWith(done=>{
+                        if(!lifetime.IsCancellationRequested)try{marker.Invoke(null,new object[]{false});}catch(Exception){}
+                        if(!done.IsFaulted)return;
+                        try {
+                            var root=Environment.GetEnvironmentVariable("VD_PLUGIN_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VirtualDesktopStreamer");
+                            var directory=Path.Combine(root,"logs");Directory.CreateDirectory(directory);
+                            File.WriteAllText(Path.Combine(directory,"native-peer-error.log"),done.Exception!.GetBaseException().ToString());
+                        }catch(Exception){}
+                    },System.Threading.Tasks.TaskScheduler.Default);
+                    if(task.IsFaulted)task.GetAwaiter().GetResult();
+                    return new HostNativePeer{Key=(byte[])aes.Key.Clone(),IV=(byte[])aes.IV.Clone(),Encrypted=encrypted,Ports=ports};
+                }catch{RestoreCodec();nativePeerOwned=false;foreach(var listener in nativeListeners)try{listener.Stop();}catch(Exception){}nativeListeners.Clear();throw;}
+            }
+        }
+        private void RestoreCodec() {
+            if(codecSettings==null||codecProperty==null)return;
+            try { codecProperty.SetValue(codecSettings,previousCodec); }
+            finally { codecSettings=previousCodec=null;codecProperty=null; }
+        }
+        public void StopNativePeer() {
+            bool disconnected;
+            lock(gate) {
+                if(!nativePeerOwned)return;
+                nativePeerOwned=false;nativeCancellation?.Cancel();nativeCancellation=null;
+                foreach(var listener in nativeListeners)try{listener.Stop();}catch(Exception){}
+                nativeListeners.Clear();
+                var messaging=MessageClient();disconnected=messaging==null||PeerStatus(messaging)==0;
+                if(!disconnected) {
+                    var socketField=messaging!.GetType().BaseType!.GetFields(BindingFlags.NonPublic|BindingFlags.Instance).Single(field=>field.FieldType==typeof(System.Net.Sockets.TcpClient));
+                    var socket=(System.Net.Sockets.TcpClient?)socketField.GetValue(messaging);
+                    System.Net.IPEndPoint? remote=null;try{remote=socket?.Client.RemoteEndPoint as System.Net.IPEndPoint;}catch(System.Net.Sockets.SocketException){}
+                    if(remote!=null&&!System.Net.IPAddress.IsLoopback(remote.Address)){RestoreCodec();return;}
+                }
+            }
+            // 原断线回调需要访问后端，等待原任务时不能持有媒体锁。
+            var manager=vendor!.GetType("VirtualDesktop.Streamer.ConnectionManager",true);
+            try {
+                string name=disconnected?"\u0002":"\u0001";
+                var method=manager.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(candidate=>candidate.Name==name&&candidate.ReturnType==typeof(System.Threading.Tasks.Task)&&candidate.GetParameters().Length==0);
+                var task=(System.Threading.Tasks.Task)method.Invoke(null,null);
+                if(!task.Wait(10000))throw new TimeoutException("原厂会话清理超时");
+                task.GetAwaiter().GetResult();
+            } finally { lock(gate)RestoreCodec(); }
+        }
         private void CheckAvailable()
         {
             if (disposed || hooks == null) throw new InvalidOperationException("当前 EXE 缺少已验证的媒体挂钩");
@@ -175,14 +288,32 @@ namespace Aasc.Streamer.Plugin.Host
                         foreach (ushort key in keys) { Put(keyOffset + keySlots[index], BitConverter.GetBytes(key)); inputState![keyOffset + keySlots[index] + 2] = 1; index++; }
                         break;
                     case HostInputKind.MouseMove:
+                        if (command.VirtualDesktop)
+                        {
+                            // 仍使用原宿主 Win32 输入包装；增加虚拟桌面标志以覆盖副屏与负坐标布局。
+                            inputState![controllerOffset + Offset(0x04014ABD)] = 0;
+                            inputState[mouseOffset] = 1;
+                            Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(0f));
+                            Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(0f));
+                            view!.WriteArray(stateOffset,inputState,0,inputState.Length);
+                            VendorMouse(0x8001 | 0x4000, (int)(command.X * 65535), (int)(command.Y * 65535));
+                            return;
+                        }
+                        inputState![controllerOffset + Offset(0x04014ABD)] = 1;
                         inputState![mouseOffset] = 1;
                         Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(command.X * Math.Max(1, GetSystemMetrics(0) - 1)));
                         Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(command.Y * Math.Max(1, GetSystemMetrics(1) - 1)));
                         break;
+                    case HostInputKind.MouseRelative:
+                        inputState![controllerOffset + Offset(0x04014ABD)] = 0;
+                        inputState[mouseOffset] = 1;
+                        Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(0f));
+                        Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(0f));
+                        break;
                     case HostInputKind.MouseDown:
                     case HostInputKind.MouseUp:
                         inputState![mouseOffset] = 1;
-                        int button = command.Code == 1 ? 1 : command.Code == 2 ? 3 : 2;
+                        int button = new[] { 0, 1, 3, 2, 4, 5 }[command.Code];
                         inputState[mouseOffset + button] = (byte)(command.Kind == HostInputKind.MouseDown ? 1 : 0);
                         break;
                     case HostInputKind.Scroll:
@@ -200,7 +331,33 @@ namespace Aasc.Streamer.Plugin.Host
                 // 原厂服务按共享快照处理按键、鼠标与手柄；原子性边界是单控制租约。
                 view!.WriteArray(stateOffset, inputState!, 0, inputState!.Length);
                 Thread.MemoryBarrier();
-
+                if(command.Kind==HostInputKind.MouseRelative) VendorMouse(1,(int)command.X,(int)command.Y);
+                if (inputState[controllerOffset + Offset(0x04014ABD)] == 0)
+                {
+                    // 相对移动通过原厂包装执行一次，共享状态只保留按钮，避免轮询或下一条按键重放位移。
+                    Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(0f));
+                    Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(0f));
+                }
+            }
+        }
+        private void VendorMouse(int flags, int x, int y)
+        {
+            MethodInfo method = vendor!.GetType("VirtualDesktop.Win32.User32", true).GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                .Single(candidate => candidate.GetParameters().Length == 5 && candidate.GetParameters()[0].ParameterType.IsEnum && candidate.GetParameters().Skip(1).All(value => value.ParameterType == typeof(int)));
+            method.Invoke(null, new[] { Enum.ToObject(method.GetParameters()[0].ParameterType, flags), (object)x, y, 0, 0 });
+        }
+        public HostGamepadFeedback? ReadInputFeedback()
+        {
+            lock (gate)
+            {
+                if (view == null || !inputConnected || NativeActive) return null;
+                byte left = view.ReadByte(feedbackOffset + Offset(0x04014A90));
+                byte right = view.ReadByte(feedbackOffset + Offset(0x04014A91));
+                if (left == 0 && right == 0) return null;
+                // 与原 DesktopStreamer 一致，读取后消费反馈；客户端按帧脉冲播放并设置过期归零。
+                view.Write(feedbackOffset + Offset(0x04014A90), (byte)0);
+                view.Write(feedbackOffset + Offset(0x04014A91), (byte)0);
+                return new HostGamepadFeedback { LeftMotor = left / 255f, RightMotor = right / 255f, TimestampUtcTicks = DateTime.UtcNow.Ticks };
             }
         }
         private void Put(int offset, byte[] bytes) => Buffer.BlockCopy(bytes, 0, inputState!, offset, bytes.Length);
@@ -240,7 +397,10 @@ namespace Aasc.Streamer.Plugin.Host
                 int stateSize = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
                 int recordSize = SizeOf(vendor.ManifestModule.ResolveType(0x02003D9D));
                 stateOffset = Offset(0x04014AA8);
+                feedbackOffset = Offset(0x04014AA9);
                 if (stateOffset < 0 || stateOffset + stateSize > recordSize) throw new InvalidDataException("共享状态块偏移异常");
+                if (feedbackOffset < 0 || feedbackOffset + 2 > recordSize || feedbackOffset < stateOffset + stateSize && feedbackOffset + 2 > stateOffset)
+                    throw new InvalidDataException("共享反馈块偏移异常");
                 if (stateSize < 80 || stateSize > 512 || recordSize < stateSize || recordSize > 1024) throw new InvalidDataException("原厂共享状态布局异常");
                 keyOffset = Offset(0x04014AC8); mouseOffset = Offset(0x04014AC9); gamepadOffset = Offset(0x04014ACA); controllerOffset = Offset(0x04014ACB); modelOffset = Offset(0x04014ACC);
                 keySize = SizeOf(Field(0x04014AC8).FieldType);
@@ -329,6 +489,9 @@ namespace Aasc.Streamer.Plugin.Host
         public void StartAudio(Action<byte[], int, int> publish) => throw new PlatformNotSupportedException();
         public void StopAudio() { }
         public void SendInput(HostInputCommand command) => throw new PlatformNotSupportedException();
+        public HostGamepadFeedback? ReadInputFeedback() => null;
+        public HostNativePeer StartNativePeer(bool requireH264 = false) => throw new PlatformNotSupportedException();
+        public void StopNativePeer() { }
         public void ReleaseInput() { }
         public void Dispose() { }
 #endif

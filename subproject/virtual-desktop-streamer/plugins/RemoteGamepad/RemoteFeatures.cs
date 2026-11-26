@@ -1,0 +1,148 @@
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Aasc.Streamer.Plugin.RemoteGamepad
+{
+    [DataContract]
+    public sealed class RemoteOptions
+    {
+        [DataMember(Name="autoSleep")] public bool AutoSleep { get; set; }
+    }
+
+    /// <summary>配置只经已认证 WebSocket 修改；写盘成功才替换内存权威状态。</summary>
+    public sealed class OptionStore
+    {
+        private readonly string path;
+        private readonly object gate = new object();
+        public OptionStore(string directory) { path = Path.Combine(directory, "remote-options.json"); }
+        public RemoteOptions Read()
+        {
+            lock (gate) {
+                if (!File.Exists(path)) return new RemoteOptions();
+                using(var reader=new StreamReader(path,System.Text.Encoding.UTF8,true)) using(var stream=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(reader.ReadToEnd()))) return (RemoteOptions)new DataContractJsonSerializer(typeof(RemoteOptions)).ReadObject(stream)!;
+            }
+        }
+        public RemoteOptions Set(bool autoSleep)
+        {
+            lock (gate) {
+                var options = new RemoteOptions { AutoSleep = autoSleep };
+                var temporary = path + ".tmp";
+                try {
+                    using (var stream = File.Create(temporary)) new DataContractJsonSerializer(typeof(RemoteOptions)).WriteObject(stream, options);
+                    if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+                return options;
+            }
+        }
+    }
+
+    /// <summary>重连、配置关闭和卸载都取消倒计时；睡眠执行器可替换用于测试。</summary>
+    public sealed class SleepCoordinator : IDisposable
+    {
+        private readonly object gate = new object();
+        private readonly Func<Task> suspend;
+        private readonly int delay;
+        private CancellationTokenSource? countdown;
+        private int clients;
+        private bool enabled, disposed;
+        public SleepCoordinator(Func<Task> suspend, int delayMilliseconds = 60000) { this.suspend = suspend; delay = delayMilliseconds; }
+        public void Configure(bool value) { lock (gate) { enabled = value; Cancel(); } }
+        public void Connect() { lock (gate) { if (disposed) return; clients++; Cancel(); } }
+        public void Disconnect()
+        {
+            lock (gate) {
+                clients = Math.Max(0, clients - 1);
+                if (clients != 0 || !enabled || disposed) return;
+                Cancel(); var current = countdown = new CancellationTokenSource();
+                _ = Task.Run(async () => {
+                    try {
+                        await Task.Delay(delay, current.Token).ConfigureAwait(false);
+                        lock (gate) { if (disposed || clients != 0 || !enabled || current != countdown) return; countdown = null; }
+                        await suspend().ConfigureAwait(false);
+                    } catch (OperationCanceledException) { }
+                    finally { current.Dispose(); }
+                });
+            }
+        }
+        private void Cancel() { countdown?.Cancel(); countdown = null; }
+        public void Dispose() { lock (gate) { disposed = true; Cancel(); } }
+    }
+
+    internal static class PowerControl
+    {
+        public static Task SleepAsync() => Task.Run(() => {
+            if (!OpenProcessToken(GetCurrentProcess(), 0x28, out var token)) throw new System.ComponentModel.Win32Exception();
+            try {
+                if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out var luid)) throw new System.ComponentModel.Win32Exception();
+                var privileges = new Privileges { Count = 1, Luid = luid, Attributes = 2 };
+                SetLastError(0);
+                if (!AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero) || Marshal.GetLastWin32Error()!=0) throw new System.ComponentModel.Win32Exception();
+            } finally { CloseHandle(token); }
+            if (!SetSuspendState(false, false, false)) throw new System.ComponentModel.Win32Exception();
+        });
+        [StructLayout(LayoutKind.Sequential)] private struct Luid { public uint Low; public int High; }
+        [StructLayout(LayoutKind.Sequential)] private struct Privileges { public uint Count; public Luid Luid; public uint Attributes; }
+        [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] private static extern void SetLastError(uint error);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("advapi32.dll", SetLastError=true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool LookupPrivilegeValue(string? system, string name, out Luid luid);
+        [DllImport("advapi32.dll", SetLastError=true)] private static extern bool AdjustTokenPrivileges(IntPtr token, bool disable, ref Privileges state, uint length, IntPtr previous, IntPtr returned);
+        [DllImport("powrprof.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.U1)] private static extern bool SetSuspendState([MarshalAs(UnmanagedType.U1)] bool hibernate, [MarshalAs(UnmanagedType.U1)] bool force, [MarshalAs(UnmanagedType.U1)] bool disableWake);
+    }
+
+    internal static class LocalWorker
+    {
+        private static readonly System.Collections.Generic.Dictionary<int,IntPtr> jobs = new System.Collections.Generic.Dictionary<int,IntPtr>();
+        [StructLayout(LayoutKind.Sequential)] private struct BasicLimits { public long ProcessTime,JobTime;public uint Flags;public UIntPtr MinWorking,MaxWorking;public uint ActiveProcesses;public UIntPtr Affinity;public uint Priority,Scheduling; }
+        [StructLayout(LayoutKind.Sequential)] private struct IoCounters { public ulong ReadOperations,WriteOperations,OtherOperations,ReadBytes,WriteBytes,OtherBytes; }
+        [StructLayout(LayoutKind.Sequential)] private struct JobLimits { public BasicLimits Basic;public IoCounters Io;public UIntPtr ProcessMemory,JobMemory,PeakProcess,PeakJob; }
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr CreateJobObject(IntPtr attributes,string? name);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool SetInformationJobObject(IntPtr job,int kind,ref JobLimits limits,uint size);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        // 参数来自本地受管配置，不能通过网络更换可执行文件或追加命令行。
+        public static string Quote(string value)
+        {
+            var result = new System.Text.StringBuilder("\""); int slashes = 0;
+            foreach (char c in value) {
+                if (c == '\\') { slashes++; continue; }
+                result.Append('\\', c == '\"' ? slashes*2+1 : slashes); result.Append(c); slashes = 0;
+            }
+            return result.Append('\\', slashes*2).Append('\"').ToString();
+        }
+        public static Process Start(string executable, string arguments, string? assemblies = null, Action<string>? error = null)
+        {
+            if (!Path.IsPathRooted(executable) || !File.Exists(executable)) throw new InvalidOperationException("需要安装本地插件工作组件");
+            var info = new ProcessStartInfo(executable, arguments) { UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true };
+            if (assemblies != null) info.EnvironmentVariables["VD_LAN_ASSEMBLIES"] = assemblies;
+            var worker = Process.Start(info)!;
+            if(Environment.OSVersion.Platform==PlatformID.Win32NT) {
+                var job=CreateJobObject(IntPtr.Zero,null);
+                var limits=new JobLimits { Basic=new BasicLimits { Flags=0x2000 } };
+                if(job==IntPtr.Zero||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(JobLimits)))||!AssignProcessToJobObject(job,worker.Handle)) {
+                    int errorCode=Marshal.GetLastWin32Error();if(job!=IntPtr.Zero)CloseHandle(job);try{worker.Kill();}catch(Exception){}worker.Dispose();throw new System.ComponentModel.Win32Exception(errorCode);
+                }
+                lock(jobs) jobs.Add(worker.Id,job);
+            }
+            _ = Task.Run(async () => { try { string? line; while ((line=await worker.StandardError.ReadLineAsync().ConfigureAwait(false)) != null) { error?.Invoke(line); } } catch (Exception) { } });
+            return worker;
+        }
+        public static void Stop(Process? process)
+        {
+            if (process == null) return;
+            lock(process) {
+                int id;try{id=process.Id;}catch(InvalidOperationException){return;}
+                try { try { process.StandardInput.Close(); if (!process.WaitForExit(5000)) process.Kill(); } catch (InvalidOperationException) { } catch (IOException) { } }
+                finally { lock(jobs) { if(jobs.TryGetValue(id,out var job)) { jobs.Remove(id);CloseHandle(job); } } process.Dispose(); }
+            }
+        }
+    }
+}

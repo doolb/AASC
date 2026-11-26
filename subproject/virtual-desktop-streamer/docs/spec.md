@@ -4,3 +4,5 @@
 - [网页能力与管理页伪代码](spec/plugin-dashboard.md)
 - [局域网 HTTP 管理伪代码](spec/lan-management.md)
 - [宿主音频与控制插件伪代码](spec/remote-gamepad-plugin.md)
+
+- [服务器功能与客户端统一伪代码](spec/remote-gamepad-unification.md)

@@ -2,6 +2,16 @@
 
 ### Streamer 扩展
 
+- ✅ [2026-11-26] 接入剩余服务能力并统一 Windows、Android 与网页客户端，连续视频保留宿主原协议。
+  - SDK/Host 增加可选反馈和主域原生租约，RemoteGamepad 增加原宿主截图、H.264/fMP4 适配、相对/虚拟桌面/侧键输入、震动、监控、电源及 config.set 权威配置；v1 PCM 兼容，新版二进制按类型区分。新增 NativeVideoBridge、RemoteFeatures、PluginFeatures、打包/部署/启动及实际回归脚本。
+  - 原厂同机固定 TCP 监听在当前 Windows 报 10013，采用四个仅回环的临时端口交给原 NetClient/AesStream/状态机；消息与音视频/控制格式不变，所有画面采集/编码来自宿主。网页仅封装原 H.264，退出恢复编码偏好；内部 AES 只走受管标准输入。修复首帧异步延续自等待、配置 BOM 和截图 ready 早于租约清理的问题。
+  - virtual-desktop-client 的唯一共享网页嵌入 WPF WebView2、Android WebView 和插件；原生桥提供手柄/震动/WOL与原生直连入口，后台/失焦释放，令牌只放内存。Features 无额外服务端口，共享每秒监控并通过 Job Object 回收后代；监控缺失返回 null，自动睡眠默认关闭。
+  - 126 项服务端检查、客户端输入/震动/WOL 自测、Core/WPF 自带运行时发布和 Android 9 构建通过；Android 仅有三条兼容旧 API 警告。Windows 真 Framework AppDomain、实际键鼠/相对移动/虚拟桌面/侧键、全部 XInput 状态、断线释放与 48,000 字节 PCM（峰值 3599）通过；真实左右反馈约 0.502/0.251，监控收到内存/GPU/功耗，FPS 提供者正常等待前台呈现。
+  - 实际连续 H.264/fMP4、播放中截图与停止回归通过（约 4.6 MB）；原码流解码出 1920×1080 图像。Android 真机共享网页通过认证、清空令牌、原生桥、独立截图→视频→播放中再次截图；实测画面为宿主协商的 1920/2400×1080。Linux Chromium 曾播放成功，组合回归受高 I/O 等待和浏览器进程退出影响，未记为完整通过。
+  - Windows 192.168.1.101 已部署，HTTP 38890 管理 / 38960 媒体保持原令牌和局域网访问；原件保留，修改 EXE SHA-256 仍为 0441d46b…c4e23a，D 盘运行组件 1232 文件逐项复核。补齐微软签名固定版 WebView2 158.0.4370.45 到 D 盘及专用启动脚本/桌面入口，不修改系统运行时注册。
+  - 同步 design/spec/task/usage/ref/README 与 todo；实际睡眠、网卡 WOL、实体振动效果、完整头显兼容矩阵与长时负载仍待硬件验证，未冒充实测完成。原厂二进制、运行时、APK、凭据、截图与报告不提交 Git。
+  - Windows 统一窗口加载共享页面、UIAutomation 填写令牌/认证/断开实测通过；桌面 `Virtual Desktop Unified` 已可使用，新增 `test:unified:client:windows` 可重复回归。
+
 - ✅ [2026-11-26] 实现并在 192.168.1.101 部署宿主音频/控制插件，支持无视频网页连接。
   - 新增 `Plugin.Sdk/IHostMediaServices.cs`、`Plugin.Host/HostMediaHub.cs`、`NativeMediaBackend.cs` 与 `plugins/RemoteGamepad`；跨真实 AppDomain 的认证/音频/输入会话复用原厂 LoopbackCapture、命名管道及共享状态，无独立 remote-gamepad 服务端依赖。
   - 新增版本限定 `MediaHooks.cs`/`MediaReport.cs`、`patch:media` 与研究命令。保护 441289 行原元数据、129700 个未修改方法体及资源；媒体补丁 EXE 为 `0441d46b021abe730291d3e603e88c075a6635017a5be7e3c6f5ccfb58c4e23a`，原件及备份摘要不变。原四通道保留，首版与插件媒体互斥。

@@ -20,6 +20,34 @@ namespace Aasc.Streamer.Plugin.Sdk
         void Close();
     }
 
+    /// <summary>可选反馈接口，旧插件无需实现或引用；只有控制租约拥有者能消费反馈。</summary>
+    public interface IHostInputFeedbackSession
+    {
+        HostGamepadFeedback? ReadInputFeedback();
+    }
+
+    /// <summary>主域启动原厂本地会话；密钥只在受管插件与本机工作进程之间使用，不发给网络客户端。</summary>
+    public interface IHostNativePeerSession
+    {
+        HostNativePeer StartNativePeer(bool requireH264 = false);
+        void StopNativePeer();
+    }
+    [Serializable]
+    public sealed class HostNativePeer
+    {
+        public byte[] Key { get; set; } = Array.Empty<byte>();
+        public byte[] IV { get; set; } = Array.Empty<byte>();
+        public bool Encrypted { get; set; }
+        public int[] Ports { get; set; } = Array.Empty<int>();
+    }
+    [Serializable]
+    public sealed class HostGamepadFeedback
+    {
+        public float LeftMotor { get; set; }
+        public float RightMotor { get; set; }
+        public long TimestampUtcTicks { get; set; }
+    }
+
     [Serializable]
     public sealed class HostMediaCapabilities
     {
@@ -28,6 +56,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public bool Input { get; set; }
         public bool Gamepad { get; set; }
         public bool Rumble { get; set; }
+        public bool NativePeer { get; set; }
         public string ListenAddress { get; set; } = "127.0.0.1";
         public string? UnavailableReason { get; set; }
     }
@@ -41,7 +70,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public string Encoding { get; set; } = "pcm-s16le";
     }
 
-    public enum HostInputKind { KeyDown, KeyUp, MouseMove, MouseDown, MouseUp, Scroll, Gamepad, ReleaseAll }
+    public enum HostInputKind { KeyDown, KeyUp, MouseMove, MouseDown, MouseUp, Scroll, Gamepad, ReleaseAll, MouseRelative }
 
     [Serializable]
     public sealed class HostInputCommand
@@ -50,6 +79,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public int Code { get; set; }
         public float X { get; set; }
         public float Y { get; set; }
+        public bool VirtualDesktop { get; set; }
         public int Buttons { get; set; }
         public int LeftTrigger { get; set; }
         public int RightTrigger { get; set; }
