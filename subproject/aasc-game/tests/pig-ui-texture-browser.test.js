@@ -76,3 +76,46 @@ test('水彩纹理像素可读、确定性缓存、模式所有权与无画布�
         t.diagnostic(JSON.stringify({ minimumContrast: result.minimum, generated: result.cache.generated, cached: result.cache.cachedTextures, generationMs: result.cache.generationMs }));
     } finally { await browser?.close(); server.kill('SIGTERM'); }
 });
+
+test('三圈时钟选中悬停在全部环境保持文字可读', { timeout: 60000 }, async t => {
+    if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
+    const port = 25600 + Math.floor(Math.random() * 300);
+    const server = spawn(process.execPath, ['scripts/serve-pig-level.js'], { env: { ...process.env, PIG_LEVEL_PORT: String(port) }, stdio: 'pipe' });
+    let browser;
+    try {
+        await new Promise((resolve, reject) => { server.stdout.once('data', resolve); server.once('error', reject); });
+        browser = await require('puppeteer-core').launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+        const page = await browser.newPage(); await page.setViewport({ width: 1100, height: 850 });
+        await page.goto('http://127.0.0.1:' + port + '/?view=2d');
+        await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready');
+        // 直接挂载实际 DOM HUD，避免可读性回归依赖软件 WebGL 的帧率。
+        await page.evaluate(async () => {
+            document.body.classList.remove('startup-active'); document.body.classList.add('mode-3d');
+            document.querySelector('#startupScreen').hidden = true;
+            const { createHoloUI } = await import('./3d/holo-ui.mjs?v=20261126g');
+            window.hoverHud = createHoloUI({ levels: [1], levelId: 1 });
+            document.querySelector('[data-ui="settings-toggle"]').click();
+        });
+        let minimum = Infinity;
+        for (const season of ['spring', 'summer', 'autumn', 'winter']) for (const weather of ['sunny', 'cloudy', 'rain']) {
+            for (const [index, timeSlot] of ['morning', 'noon', 'evening', 'night'].entries()) {
+                await page.evaluate(env => window.hoverHud.sync(env), { season, weather, timeSlot, dayPhase: index / 4 });
+                for (const name of ['season-' + season, 'weather-' + weather, 'time-' + timeSlot]) {
+                    const p = await page.evaluate(key => window.hoverHud.getButtonScreen(key), name);
+                    await page.mouse.move(p.x, p.y);
+                    const result = await page.$eval(`[data-ui="${name}"]`, el => {
+                        const lum = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4).reduce((a, n, i) => a + n * [.2126, .7152, .0722][i], 0);
+                        const s = getComputedStyle(el), a = lum(s.color), b = lum(s.backgroundColor);
+                        return { hovered: el.matches(':hover'), selected: el.getAttribute('aria-pressed'), contrast: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) };
+                    });
+                    assert.ok(result.hovered && result.selected === 'true', name + ' 必须真实悬停在选中扇区');
+                    minimum = Math.min(minimum, result.contrast);
+                    assert.ok(result.contrast >= 4.5, JSON.stringify({ season, weather, timeSlot, name, ...result }));
+                }
+            }
+        }
+        await page.evaluate(() => window.hoverHud.dispose());
+        assert.equal(await page.$$eval('.game-hud', nodes => nodes.length), 0);
+        t.diagnostic('144 次真实扇区悬停最低文字对比 ' + minimum.toFixed(3));
+    } finally { await browser?.close(); server.kill('SIGTERM'); }
+});
