@@ -2,8 +2,11 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
-    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release",
+    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release",
     "test": "dotnet run --project tests/HostTests/HostTests.csproj -c Release --",
+    "test:web": "node scripts/test-dashboard.cjs",
+    "test:web:streamer:windows": "node scripts/test-dashboard-windows.cjs",
+    "install:dashboard:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-dashboard-windows.ps1",
     "patch": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch",
     "inspect": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- inspect",
     "research:protocol": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- protocol",

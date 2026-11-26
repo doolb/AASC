@@ -19,6 +19,7 @@ namespace Aasc.Streamer.Plugin.Host
     public sealed class PluginStatus
     {
         [DataMember(Name = "id")] public string Id { get; set; } = "";
+        [DataMember(Name = "installed")] public bool Installed { get; set; }
         [DataMember(Name = "enabled")] public bool Enabled { get; set; }
         [DataMember(Name = "running")] public bool Running { get; set; }
         [DataMember(Name = "error")] public string? Error { get; set; }
@@ -160,8 +161,20 @@ namespace Aasc.Streamer.Plugin.Host
                 CheckOpen();
                 return Directory.GetFiles(plugins, "*.dll").Select(Path.GetFileNameWithoutExtension)
                     .Concat(enabled).Concat(running.Keys).Distinct().OrderBy(id => id)
-                    .Select(id => new PluginStatus { Id = id!, Enabled = enabled.Contains(id!), Running = running.ContainsKey(id!),
+                    .Select(id => new PluginStatus { Id = id!, Installed = File.Exists(Path.Combine(plugins, id + ".dll")), Enabled = enabled.Contains(id!), Running = running.ContainsKey(id!),
                         Error = errors.TryGetValue(id!, out string? error) ? error : null }).ToArray();
+            }
+        }
+
+        public PluginWebPage? GetPage(string id, string relativePath)
+        {
+            Storage.ValidateId(id);
+            lock (gate)
+            {
+                CheckOpen();
+                // 只向仍在运行且没有卸载错误的实例分派，停用立即撤销网页路由。
+                if (errors.ContainsKey(id) || !running.TryGetValue(id, out IPluginRuntime? runtime)) return null;
+                return (runtime as IWebPluginRuntime)?.GetPage(relativePath);
             }
         }
 

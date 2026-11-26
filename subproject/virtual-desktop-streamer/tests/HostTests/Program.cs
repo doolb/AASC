@@ -9,6 +9,12 @@ using Aasc.Streamer.Plugin.Sdk;
 using Mono.Cecil;
 using StreamerPatch;
 
+if (args.SequenceEqual(new[] { "--serve-dashboard" }))
+{
+    await DashboardChecks.ServeAsync();
+    return 0;
+}
+
 string root = Path.Combine(Path.GetTempPath(), "aasc-streamer-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 int passed = 0;
@@ -27,6 +33,7 @@ void Reject(Action action, string name)
 
 try
 {
+    await DashboardChecks.RunAsync(root, Check);
     string token = new string('a', 64);
     HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
     config.Validate();

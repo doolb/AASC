@@ -1,0 +1,140 @@
+﻿param(
+    [string]$InstallDirectory = 'C:\Program Files\Virtual Desktop Streamer',
+    [string]$PluginHome = (Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'),
+    [Parameter(Mandatory = $true)][string]$ReportPath,
+    [switch]$OpenBrowser
+)
+$ErrorActionPreference = 'Stop'
+$project = Split-Path $PSScriptRoot -Parent
+$exe = Join-Path $InstallDirectory 'VirtualDesktop.Streamer.exe'
+$backup = $null
+$changed = $false
+$started = $null
+$entries = @()
+
+function Stop-Target {
+    foreach ($process in @(Get-Process -Name 'VirtualDesktop.Streamer' -ErrorAction SilentlyContinue)) {
+        if ($process.Path -ne $exe) { throw 'Unexpected Streamer path; refusing to stop' }
+        [void]$process.CloseMainWindow()
+        if (-not $process.WaitForExit(5000)) {
+            Stop-Process -Id $process.Id -Force
+            [void]$process.WaitForExit(5000)
+        }
+    }
+}
+
+try {
+    # 仅更新已经验收的补丁副本旁的 DLL，不重新改写 EXE。
+    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($exeHash -ne 'ac9ca19e31675cf60ada1bb9bc69692127ebc3f293e740e4b7d17393a2b2fda9') { throw 'Streamer EXE is not the verified patched version' }
+    $defaultHome = Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'
+    $configuredHome = [Environment]::GetEnvironmentVariable('VD_PLUGIN_HOME')
+    if ($configuredHome -and [IO.Path]::GetFullPath($configuredHome) -ne [IO.Path]::GetFullPath($PluginHome)) { throw 'VD_PLUGIN_HOME differs from installation target' }
+    if (-not $configuredHome -and [IO.Path]::GetFullPath($PluginHome) -ne [IO.Path]::GetFullPath($defaultHome)) { throw 'Set VD_PLUGIN_HOME before selecting a custom home' }
+    $sources = @(
+        @{ Source = (Join-Path $project 'src\Plugin.Host\bin\Release\net471\Aasc.Streamer.Plugin.Host.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Host.dll') },
+        @{ Source = (Join-Path $project 'src\Plugin.Sdk\bin\Release\net471\Aasc.Streamer.Plugin.Sdk.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Sdk.dll') },
+        @{ Source = (Join-Path $project 'plugins\PluginDashboard\bin\Release\net471\Aasc.Streamer.Plugin.Dashboard.dll'); Target = (Join-Path $PluginHome 'plugins\plugin-dashboard.dll') }
+    )
+    foreach ($entry in $sources) { $entry.Hash = (Get-FileHash -LiteralPath $entry.Source -Algorithm SHA256).Hash }
+    $configPath = Join-Path $PluginHome 'host.json'
+    $tokenPath = Join-Path $PluginHome 'admin-token.txt'
+    $statePath = Join-Path $PluginHome 'enabled.json'
+    $token = $null
+    if (Test-Path -LiteralPath $configPath) {
+        $config = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+        if ($config.prefix -ne 'http://127.0.0.1:38890/') { throw 'Existing listener configuration differs; preserve it and configure manually' }
+        $token = [IO.File]::ReadAllText($tokenPath).Trim()
+    } else {
+        if (Test-Path -LiteralPath $tokenPath) { throw 'An existing token has no matching configuration' }
+        $bytes = New-Object byte[] 32
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $token = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+        $config = [pscustomobject]@{ enabled = $false; prefix = 'http://127.0.0.1:38890/'; tokenSha256 = ''; maxUploadBytes = 16777216 }
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $tokenHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($token))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    if ($config.tokenSha256 -and $config.tokenSha256 -ne $tokenHash) { throw 'Existing token hash does not match' }
+    $config.tokenSha256 = $tokenHash
+    $config.enabled = $true
+    $enabled = @()
+    if (Test-Path -LiteralPath $statePath) { $enabled = @(([IO.File]::ReadAllText($statePath) | ConvertFrom-Json).enabled) }
+    $enabled = @(@($enabled) + @('plugin-dashboard') | Sort-Object -Unique)
+
+    # 拒绝路径重解析点，避免部署或回滚跟随链接写入其他位置。
+    $targets = @($sources | ForEach-Object { $_.Target }) + @($configPath, $tokenPath, $statePath)
+    foreach ($path in $targets) {
+        $ancestor = [IO.Path]::GetFullPath($path)
+        while ($ancestor) {
+            if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse point in target path' }
+            $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+        }
+    }
+    $backup = Join-Path $InstallDirectory ('aasc-dashboard-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls.exe $backup '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect deployment backup' }
+    for ($index = 0; $index -lt $targets.Count; $index++) {
+        $path = $targets[$index]
+        $saved = Join-Path $backup ($index.ToString() + '.bak')
+        $existed = Test-Path -LiteralPath $path -PathType Leaf
+        if ((Test-Path -LiteralPath $path) -and -not $existed) { throw 'A deployment target is not a regular file' }
+        if ($existed) { Copy-Item -LiteralPath $path -Destination $saved }
+        $entries += [pscustomobject]@{ target = $path; saved = $saved; existed = $existed }
+    }
+    $entries | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $backup 'restore.json') -Encoding UTF8
+    Stop-Target
+    $changed = $true
+    New-Item -ItemType Directory -Path (Join-Path $PluginHome 'plugins') -Force | Out-Null
+    & icacls.exe $PluginHome '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect plugin configuration directory' }
+    foreach ($entry in $sources) {
+        Copy-Item -LiteralPath $entry.Source -Destination $entry.Target -Force
+        if ((Get-FileHash -LiteralPath $entry.Target -Algorithm SHA256).Hash -ne $entry.Hash) { throw 'Deployed DLL hash mismatch' }
+    }
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText($tokenPath, $token, $utf8)
+    & icacls.exe $tokenPath '/inheritance:r' '/grant:r' ('*' + $sid + ':F') '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect management token' }
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json), $utf8)
+    [IO.File]::WriteAllText($statePath, (@{ enabled = @($enabled) } | ConvertTo-Json), $utf8)
+    $started = Start-Process -FilePath $exe -WorkingDirectory $InstallDirectory -PassThru
+    $headers = @{ Authorization = 'Bearer ' + $token }
+    $status = $null
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        Start-Sleep -Seconds 1
+        $started.Refresh()
+        if ($started.HasExited) { throw 'Streamer exited during dashboard startup' }
+        try { $status = Invoke-RestMethod ($config.prefix + 'plugins') -Headers $headers -TimeoutSec 2; break }
+        catch { if ($attempt -eq 29) { throw } }
+    }
+    $dashboard = @($status.plugins | Where-Object { $_.id -eq 'plugin-dashboard' })
+    if ($dashboard.Count -ne 1 -or -not $dashboard[0].installed -or -not $dashboard[0].enabled -or -not $dashboard[0].running -or $dashboard[0].error) { throw 'Dashboard plugin is not healthy' }
+    $page = Invoke-WebRequest ($config.prefix + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
+    if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'plugin.list') { throw 'Dashboard HTML did not load' }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exeHash) { throw 'Streamer EXE changed unexpectedly' }
+    if ($OpenBrowser) { Start-Process $config.prefix }
+    [pscustomobject]@{ passed = $true; processId = $started.Id; url = $config.prefix; plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $exeHash; pageStatus = $page.StatusCode } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+} catch {
+    $message = $_.Exception.Message
+    $rollback = 'not-needed'
+    if ($changed) {
+        try {
+            Stop-Target
+            foreach ($entry in $entries) {
+                if ($entry.existed) { Copy-Item -LiteralPath $entry.saved -Destination $entry.target -Force }
+                elseif (Test-Path -LiteralPath $entry.target -PathType Leaf) { Remove-Item -LiteralPath $entry.target -Force }
+            }
+            Start-Process -FilePath $exe -WorkingDirectory $InstallDirectory | Out-Null
+            $rollback = 'previous-files-restored'
+        } catch { $rollback = 'restore-error: ' + $_.Exception.Message }
+    }
+    [pscustomobject]@{ passed = $false; error = $message; backup = $backup; rollback = $rollback } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    throw
+} finally {
+    $token = $null
+    $headers = $null
+}

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streamer 插件</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,"Microsoft YaHei",sans-serif;color:#e7edf8;background:#0c1321}
+*{box-sizing:border-box}body{margin:0}main{max-width:1080px;margin:64px auto;padding:0 24px}
+header{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:32px}
+.eyebrow{color:#8bb5ff;letter-spacing:2px;font-size:12px}h1{font-size:32px;margin:10px 0}p{color:#a5b2c8;line-height:1.7}
+.card{border:1px solid #29354b;border-radius:16px;padding:24px;background:#141e30}form{max-width:560px}
+label{display:block;margin-bottom:10px}input{width:100%;background:#0c1321;color:inherit;border:1px solid #4c5d78;border-radius:8px;padding:13px;font:inherit}
+button{border:1px solid #48618b;border-radius:8px;background:#284b85;color:#fff;padding:11px 18px;cursor:pointer;font:inherit}
+button.secondary{background:transparent}button:disabled{opacity:.5;cursor:wait}.actions{display:flex;gap:12px;margin-top:18px}
+#message{min-height:28px;color:#a9c8ff;margin:18px 0}#message[data-error=true]{color:#ffb2b2}
+.summary{display:flex;gap:24px;flex-wrap:wrap;margin-bottom:20px}.summary strong{font-size:26px;color:#fff;margin-right:6px}
+.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left}th{font-weight:500;color:#94a5c0;font-size:13px}
+th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-family:ui-monospace,monospace;color:#d1e2ff}
+.badge{display:inline-block;border-radius:6px;background:#25324a;color:#bac8de;padding:4px 10px;white-space:nowrap}.badge.yes{background:#163f36;color:#9fefcf}
+.error{color:#ffb2b2;word-break:break-word}footer{margin-top:24px;font-size:13px;color:#8092b0}#updated{color:#95a6c0;font-size:13px}
+[hidden]{display:none!important}@media(max-width:640px){main{margin:28px auto;padding:0 16px}header{align-items:flex-start;flex-direction:column}.card{padding:18px}h1{font-size:26px}th,td{padding:12px 8px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="eyebrow">VIRTUAL DESKTOP · PLUGINS</div><h1>插件运行状态</h1><p>查看已安装的插件，以及它们当前的启用和运行状态。</p></div><button id="logout" class="secondary" hidden>退出登录</button></header>
+<section id="login" class="card"><form id="loginForm"><label for="token">管理令牌</label><input id="token" type="password" required minlength="32" maxlength="256" autocomplete="off" spellcheck="false"><p>使用本机私有配置目录中的管理令牌。令牌仅在当前页面内存中使用。</p><div class="actions"><button id="connect" type="submit">连接 Host</button></div></form></section>
+<div id="message" role="status" aria-live="polite">输入令牌后查看插件。</div>
+<section id="dashboard" class="card" hidden>
+<div class="summary"><span><strong id="installedCount">0</strong>已安装</span><span><strong id="enabledCount">0</strong>已启用</span><span><strong id="runningCount">0</strong>运行中</span></div>
+<div class="table-wrap"><table><thead><tr><th>插件 ID</th><th>已安装</th><th>已启用</th><th>实际运行</th><th>错误</th></tr></thead><tbody id="plugins"></tbody></table></div>
+<p id="empty" hidden>暂未发现插件。</p><div class="actions"><button id="refresh" class="secondary">立即刷新</button></div><p id="updated"></p>
+</section>
+<footer>每 3 秒自动刷新 · 当前页面仅查看状态</footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  // 令牌只保留在闭包内；每次登录/退出递增会话编号，忽略旧请求的迟到响应。
+  let token = '';
+  let session = 0;
+  let timer = null;
+  let request = null;
+  const element = id => document.getElementById(id);
+  const login = element('login');
+  const dashboard = element('dashboard');
+  const rows = element('plugins');
+  function message(text, error = false) {
+    element('message').textContent = text;
+    element('message').dataset.error = String(error);
+  }
+  function clearList() {
+    rows.replaceChildren();
+    for (const name of ['installed', 'enabled', 'running']) element(name + 'Count').textContent = '0';
+    element('updated').textContent = '';
+    element('empty').hidden = true;
+  }
+  function logout(text = '已退出，请重新输入管理令牌。', error = false) {
+    token = '';
+    session++;
+    clearTimeout(timer);
+    request?.abort();
+    request = null;
+    login.hidden = false;
+    dashboard.hidden = true;
+    element('logout').hidden = true;
+    element('token').value = '';
+    element('connect').disabled = false;
+    clearList();
+    message(text, error);
+  }
+  function render(plugins) {
+    const fragment = document.createDocumentFragment();
+    for (const plugin of plugins) {
+      const row = document.createElement('tr');
+      const id = document.createElement('td');
+      id.textContent = plugin.id;
+      row.append(id);
+      for (const field of ['installed', 'enabled', 'running']) {
+        const cell = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = 'badge' + (plugin[field] ? ' yes' : '');
+        badge.textContent = plugin[field] ? '是' : '否';
+        cell.append(badge);
+        row.append(cell);
+      }
+      const error = document.createElement('td');
+      error.className = 'error';
+      error.textContent = plugin.error || '—';
+      row.append(error);
+      fragment.append(row);
+    }
+    rows.replaceChildren(fragment);
+    for (const name of ['installed', 'enabled', 'running']) element(name + 'Count').textContent = String(plugins.filter(plugin => plugin[name]).length);
+    element('empty').hidden = plugins.length !== 0;
+    element('updated').textContent = '上次更新：' + new Date().toLocaleTimeString();
+  }
+  async function refresh() {
+    if (!token || request) return;
+    clearTimeout(timer);
+    const current = session;
+    const controller = new AbortController();
+    request = controller;
+    // 超时也清空旧状态，避免断线后误认为插件仍在运行。
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    element('refresh').disabled = true;
+    try {
+      const response = await fetch('/plugins', {headers: {Authorization: 'Bearer ' + token}, cache: 'no-store', signal: controller.signal, credentials: 'omit'});
+      if (current !== session) return;
+      if (response.status === 401) { logout('令牌无效或已失效，请重新登录。', true); return; }
+      if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '）');
+      const data = await response.json();
+      if (current !== session) return;
+      if (data.type !== 'plugin.list' || !Array.isArray(data.plugins)) throw new Error('Host 返回的状态格式无效');
+      render(data.plugins);
+      login.hidden = true;
+      dashboard.hidden = false;
+      element('logout').hidden = false;
+      message('已连接 · 自动刷新中');
+    } catch (error) {
+      if (current !== session) return;
+      clearList();
+      message('连接失败，3 秒后重试。可检查 Host 是否仍在运行。', true);
+    } finally {
+      clearTimeout(timeout);
+      if (current === session) {
+        request = null;
+        element('refresh').disabled = false;
+        element('connect').disabled = false;
+        if (token) timer = setTimeout(refresh, 3000);
+      }
+    }
+  }
+  element('loginForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const value = element('token').value.trim();
+    logout('正在连接…');
+    token = value;
+    element('connect').disabled = true;
+    await refresh();
+  });
+  element('refresh').addEventListener('click', refresh);
+  element('logout').addEventListener('click', () => logout());
+  window.addEventListener('pagehide', () => logout());
+})();
+</script>
+</body>
+</html>

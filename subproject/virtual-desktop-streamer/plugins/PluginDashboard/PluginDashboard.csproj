@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net471;net10.0</TargetFrameworks>
+    <AssemblyName>Aasc.Streamer.Plugin.Dashboard</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" />
+    <EmbeddedResource Include="Dashboard.html" LogicalName="Dashboard.html" />
+  </ItemGroup>
+</Project>

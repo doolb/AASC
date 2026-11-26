@@ -25,7 +25,7 @@ Windows 进程内验证 = 临时用户数据目录 + 随机令牌摘要 + 随机
 引导操作 = 从修改副本同目录加载宿主 → Start 异步初始化 → 缺失宿主或初始化失败不阻断旧启动路径
 补丁完成 = 重新读取副本验证引导调用和原入口指令 → 复核原件哈希 → 记录输入输出与宿主哈希
 管理默认 = 关闭监听；只配置本地 HTTP 或显式 HTTPS 地址；拒绝通配绑定、远程明文 HTTP、空令牌哈希
-认证 = 每次请求先限制 Bearer 令牌长度 → SHA256 → 常量工作量比较配置摘要 → 失败返回 401
+认证 = 静态网页 GET 单独路由；数据与管理请求先限制 Bearer 令牌长度 → SHA256 → 常量工作量比较配置摘要 → 失败返回 401
 上传 = 认证 → 校验插件标识、Content-Length 和 SHA256 请求头 → 限制读入大小 → 验证托管 DLL 元数据 → 禁止覆盖运行中插件 → 同目录暂存和原子替换
 插件存储 = 本机用户目录；插件 ID 只允许字母数字与短横线；拒绝符号链接或重解析点
 插件启用 = 独立 AppDomain + 影子复制 → 按 SDK 接口查找唯一公开实现 → Start → 原子保存启用清单
@@ -71,7 +71,7 @@ Windows 进程内验证 = 临时用户数据目录 + 随机令牌摘要 + 随机
 ## 管理消息及自测
 
 ```text
-GET /plugins = 认证 → 返回 type=plugin.list 及 id/enabled/running/error 权威状态
+GET /plugins = 认证 → 返回 type=plugin.list 及 id/installed/enabled/running/error 权威状态
 PUT /plugins/{id} = 认证 → Content-Length / application/octet-stream / X-Content-SHA256 → 读取托管 DLL → 原子安装 → 返回 type=plugin.result
 POST /plugins/{id}/enable = 认证 → 解析 type=plugin.enable → 启用 → 返回当前清单
 POST /plugins/{id}/disable = 认证 → 解析 type=plugin.disable → 停用 → 返回当前清单

@@ -2,6 +2,13 @@
 
 ### Streamer 扩展
 
+- ✅ [2026-11-26] 管理网页作为独立插件实现，并部署到 192.168.1.101。
+  - SDK 新增可选 `IPluginWebProvider` / `PluginWebPage`，Host 新增跨 AppDomain 网页转发与 `/web/{id}/` 命名空间，生命周期旧接口不变，停用后撤销页面。新增 `plugins/PluginDashboard`，根入口跳转管理页。
+  - `PluginManager` 增加 `installed`，网页认证后分别显示已安装/已启用/实际运行/错误，每三秒刷新，断线清空过期状态；令牌只保存在页面内存，数据和管理 API 继续认证。网页响应限制类型/体积并设置安全头。
+  - 修复 Windows Framework 通过 Headers 设置受限 `WWW-Authenticate` 导致 500，改为响应 AddHeader；未登录和错误令牌实测返回 Bearer 401。
+  - 新增可回滚的 `install-dashboard-windows.ps1`、Chromium 与 Windows 实际浏览器测试脚本、npm 入口；Windows 两次安装验收成功，现有令牌和其他插件清单得到保留。原 EXE 与原厂备份保留，EXE 哈希未变；本机入口 `http://127.0.0.1:38890/` 已用 Vivaldi 打开。
+  - `npm run build` 及 FrameworkSmoke 构建通过；Linux 55 项检查、真实 Chromium 交互、Windows Framework 真实域及实际 Streamer + Vivaldi 登录/状态/自动刷新/退出均通过。旧客户端媒体与输入未重新回归。本次没有重写 EXE、增加 Linux 中转或修改媒体协议。
+  - 同步 README、design/spec/task/todo/usage；完成项移出 todo。凭据、报告、截图与二进制不提交。
 - ✅ [2026-11-26] 修复补丁导致的 Windows 初始化崩溃，并在 192.168.1.101 重新部署打开。
   - 修改 `tools/StreamerPatch/PatchEngine.cs`、csproj，新增 `TokenPreservingWriter.cs`：dnlib 4.5.0 PreserveAll、末尾追加引导类型；旧补丁移动 142843 个原方法 token，新方案校验 441289 行原元数据、129702 个未改动方法体及嵌入资源。
   - `tests/HostTests/Program.cs` 新增编号位移故障用例及真实 EXE 元数据检查，49 项通过，重复生成 EXE 哈希一致。新产物 `artifacts/plugin-host-v3/VirtualDesktop.Streamer.exe` SHA-256 `ac9ca19e31675cf60ada1bb9bc69692127ebc3f293e740e4b7d17393a2b2fda9`。

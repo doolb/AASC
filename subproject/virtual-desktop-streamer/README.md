@@ -1,6 +1,6 @@
 # Virtual Desktop Streamer 插件扩展
 
-以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证上传、启用、停用及重启恢复。**浏览器原生音视频、无视频连接尚未实现；本轮没有 Linux 中转。**
+以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证上传、启用、停用、重启恢复及插件提供的状态网页。**浏览器原生音视频、无视频连接尚未实现；本轮没有 Linux 中转。**
 
 厂商完整反编译工程仍无法普通编译；本工程直接补丁原始 IL。厂商二进制、反编译文件和产物只保存在被 Git 忽略的 `artifacts/`。
 
@@ -64,22 +64,45 @@ Invoke-RestMethod "$base/plugins/diagnostics/disable" -Method Post -Headers $hea
 
 启用清单中的插件必须先停用才能替换。启用状态写入失败会回滚实例；卸载失败保留实例及错误状态，允许重试停用。AppDomain 管理生命周期及影子复制，**不是安全沙箱**。只启用信任的插件，Start/Stop 应及时返回；当前不承诺强制终止任意阻塞代码。
 
+## 管理网页插件
+
+`plugins/PluginDashboard` 编译为 `Aasc.Streamer.Plugin.Dashboard.dll`，以 ID `plugin-dashboard` 通过相同的上传与启用 API 安装，或者在停止 Streamer 时复制到私有配置目录的 `plugins/plugin-dashboard.dll`，并在 `enabled.json` 的 `enabled` 数组中加入该 ID。不要覆盖已有的其他插件清单。Host 与 SDK DLL 也需使用本次构建版本，EXE 无需重新补丁。
+
+启动后在 **Windows 本机浏览器**打开 `http://127.0.0.1:38890/`，自动跳转 `/web/plugin-dashboard/`。输入私有目录的 `admin-token.txt` 内容登录，每三秒查看 `id / installed / enabled / running / error`。网页仅提供状态查看，启停和上传仍使用原 API。网页本身也显示为运行插件，停用后其入口返回 404；重新启用或重启恢复后重新可用。根入口不可用时仍可通过认证 API 恢复插件。
+
+页面没有内置令牌，不在 URL、浏览器存储或日志保存令牌；刷新页面后重新登录，断线时清空过期状态。公开页面只包含静态登录资源，插件状态必须认证才能读取。远程访问仍需已有的 HTTPS 配置。
+
+对已验收的 `plugin-host-v3` 安装，可在 Windows 子工程目录执行：
+
+```powershell
+npm run install:dashboard:windows -- -ReportPath "D:\TEMP\dashboard-install.json" -OpenBrowser
+```
+
+脚本仅接受已验收补丁 EXE 哈希，备份 Host/SDK、网页插件与配置，保留原 EXE，不覆盖其他插件。创建或复用本机私有令牌，启用回环管理和网页插件，重启验证页面及认证状态；失败恢复旧文件并重新打开程序。已有非默认监听配置或令牌不匹配时停止，不擅自替换。报告不包含令牌。
+
+其他插件可额外实现 `IPluginWebProvider.GetPage(relativePath)`，返回可序列化的 `PluginWebPage` 或 null。路由固定在 `/web/{插件ID}/`，只接受公开静态 GET 资源，媒体类型限 HTML/CSS/JavaScript、UTF-8 最大 1 MiB。不得返回用户数据；敏感数据需认证 API。Host 统一设置安全响应头，域卸载后撤销路由。旧 `IStreamerPlugin` 生命周期接口保持不变。
+
 ## 验证与研究
 
 ```sh
 npm test -- '/你的/原始/VirtualDesktop.Streamer.exe'
 npm run research:protocol -- '/你的/原始/VirtualDesktop.Streamer.exe'
+# 先 npm test 构建测试入口，再运行真实 Chromium 登录与状态刷新检查：
+npm run test:web
 # 只在 Windows 上运行真实 Framework AppDomain 和示例插件：
 npm run test:windows
+# Windows 已部署程序的 Chromium 网页验收（需要本工程 npm 依赖）：
+# 默认查找 Edge；其他 Chromium 浏览器可设置 $env:VD_BROWSER_PATH 为程序路径。
+npm run test:web:streamer:windows -- "D:\TEMP\dashboard-browser.json" "D:\TEMP\dashboard-browser.png"
 # Windows 上验证已经部署的 Streamer 实际进程：
 npm run test:streamer:windows -- -StreamerPath "C:\Program Files\Virtual Desktop Streamer\VirtualDesktop.Streamer.exe" -PluginPath "examples\DiagnosticPlugin\bin\Release\net471\Aasc.Streamer.Example.Diagnostics.dll" -ReportPath "artifacts\streamer-windows-test.json"
 ```
 
-Linux 自测使用真实 HTTP 接口覆盖认证、上传和持久化，生命周期使用替身；真实 EXE 自测校验元数据、方法体、资源、输入保护及重复构建。Windows `test:windows` 验证独立实际域；`test:streamer:windows` 临时关闭指定实例，以随机令牌和随机回环端口启动测试实例，实际上传/启用/停用示例，finally 关闭监听、禁用测试配置、恢复原进程环境并正常打开程序。报告不保存令牌。脚本以 UTF-8 BOM 保存以兼容 Windows PowerShell 5.1。
+Linux 自测使用真实 HTTP 接口覆盖认证、上传和持久化，生命周期使用替身；`test:web` 通过真实 Chromium 验证登录、自动刷新、XSS、断线、退出及手机布局。真实 EXE 自测校验元数据、方法体、资源、输入保护及重复构建。Windows `test:windows` 验证独立实际域及网页跨域序列化、401 认证、停用撤销与恢复；`test:web:streamer:windows` 使用已安装的 Chromium 浏览器和独立临时配置验证已部署程序的网页登录/状态/自动刷新/退出，结束关闭测试浏览器，不改变用户浏览器配置。`test:streamer:windows` 临时关闭指定实例，以随机令牌和随机回环端口启动测试实例，实际上传/启用/停用示例，finally 关闭监听、禁用测试配置、恢复原进程环境并正常打开程序。报告不保存令牌。PowerShell 脚本以 UTF-8 BOM 保存以兼容 Windows PowerShell 5.1。
 
 本次已通过 Windows 启动及管理进程内测试；尚未验证旧客户端连接、视频、音频和控制。调试机已部署 [dnSpyEx 6.6.0 Framework 便携版](https://github.com/dnSpyEx/dnSpy/releases/tag/v6.6.0) 到 `D:\AASC-Tools\dnSpyEx-6.6.0\dnSpy.exe`，通过已有 remote-gamepad 操作。
 
-见 [协议研究](docs/design/no-video-protocol.md)、[伪代码](docs/spec/plugin-host.md)、[待办](docs/todo.md)。SDK 当前只提供生命周期和数据目录，没有主域采集器桥接 API。
+见 [协议研究](docs/design/no-video-protocol.md)、[管理页设计](docs/design/plugin-dashboard.md)、[伪代码](docs/spec/plugin-host.md)、[待办](docs/todo.md)。SDK 提供生命周期、数据目录及可选静态网页能力，没有主域采集器桥接 API。
 
 ## 可选反编译实验
 

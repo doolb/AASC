@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Plugin.Host/Plugin.Host.csproj" />
+    <ProjectReference Include="../../plugins/PluginDashboard/PluginDashboard.csproj" />
     <ProjectReference Include="../../tools/StreamerPatch/StreamerPatch.csproj" />
   </ItemGroup>
 </Project>

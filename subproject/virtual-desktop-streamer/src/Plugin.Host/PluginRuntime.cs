@@ -12,7 +12,12 @@ namespace Aasc.Streamer.Plugin.Host
         void Start(string assemblyPath, PluginContext context);
     }
 
-    public sealed class PluginRuntime : IPluginRuntime
+    public interface IWebPluginRuntime
+    {
+        PluginWebPage? GetPage(string relativePath);
+    }
+
+    public sealed class PluginRuntime : IPluginRuntime, IWebPluginRuntime
     {
 #if NETFRAMEWORK
         private AppDomain? domain;
@@ -44,10 +49,17 @@ namespace Aasc.Streamer.Plugin.Host
                 domain = null;
             }
         }
+        public PluginWebPage? GetPage(string relativePath)
+        {
+            if (domain == null) return null;
+            PluginDomain runner = (PluginDomain)domain.GetData("runner");
+            return runner?.GetPage(relativePath);
+        }
 #else
         // .NET 10 只用于 Linux 自测共享逻辑；生产生命周期必须在 Framework 上验证。
         public void Start(string assemblyPath, PluginContext context) => throw new PlatformNotSupportedException("插件域要求 Windows .NET Framework 4.7.1");
         public void Dispose() { }
+        public PluginWebPage? GetPage(string relativePath) => null;
 #endif
     }
 
@@ -70,6 +82,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
 
         public void Stop() => plugin?.Stop();
+        public PluginWebPage? GetPage(string relativePath) => (plugin as IPluginWebProvider)?.GetPage(relativePath);
     }
 #endif
 }

@@ -4,8 +4,10 @@ using System.IO;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Aasc.Streamer.Plugin.Sdk;
 
 namespace Aasc.Streamer.Plugin.Host
 {
@@ -68,13 +70,35 @@ namespace Aasc.Streamer.Plugin.Host
         private async Task HandleAsync(HttpListenerContext context)
         {
             HttpListenerRequest request = context.Request;
+            string path = request.Url!.AbsolutePath;
+            // 静态网页是公开登录入口，数据与所有管理动作仍在下方统一认证。
+            if (request.HttpMethod == "GET" && string.IsNullOrEmpty(request.Url.Query))
+            {
+                if (path == "/" && manager.GetPage("plugin-dashboard", "/") != null)
+                {
+                    context.Response.StatusCode = 302;
+                    context.Response.RedirectLocation = "/web/plugin-dashboard/";
+                    context.Response.Headers["Cache-Control"] = "no-store";
+                    return;
+                }
+                Match web = Regex.Match(path, @"\A/web/([a-z][a-z0-9-]{0,63})(/.*)\z");
+                if (path == "/" || web.Success)
+                {
+                    PluginWebPage? page = web.Success ? manager.GetPage(web.Groups[1].Value, web.Groups[2].Value) : null;
+                    if (page == null)
+                        await ReplyAsync(context, 404, new ApiReply { Error = "page_not_found" }).ConfigureAwait(false);
+                    else
+                        await ReplyPageAsync(context, page).ConfigureAwait(false);
+                    return;
+                }
+            }
             if (!config.Authenticate(request.Headers["Authorization"]))
             {
-                context.Response.Headers["WWW-Authenticate"] = "Bearer";
+                // Framework 禁止通过 Headers 集合写入此受限头，须使用响应专用入口。
+                context.Response.AddHeader("WWW-Authenticate", "Bearer");
                 await ReplyAsync(context, 401, new ApiReply { Error = "unauthorized" }).ConfigureAwait(false);
                 return;
             }
-            string path = request.Url!.AbsolutePath;
             if (!string.IsNullOrEmpty(request.Url.Query))
             {
                 await ReplyAsync(context, 400, new ApiReply { Error = "query_not_supported" }).ConfigureAwait(false);
@@ -136,6 +160,25 @@ namespace Aasc.Streamer.Plugin.Host
             { await ReplyAsync(context, 404, new ApiReply { Error = "plugin_not_found" }).ConfigureAwait(false); }
             catch (TimeoutException)
             { await ReplyAsync(context, 408, new ApiReply { Error = "request_timeout" }).ConfigureAwait(false); }
+        }
+
+        private static async Task ReplyPageAsync(HttpListenerContext context, PluginWebPage page)
+        {
+            // 插件不能控制响应头或响应状态，避免静态能力绕过 Host 的认证接口。
+            if (page.Content == null || page.Content.Length > 1024 * 1024 ||
+                (page.ContentType != "text/html" && page.ContentType != "text/css" && page.ContentType != "text/javascript"))
+                throw new InvalidDataException("网页资源类型或体积无效");
+            byte[] bytes = Encoding.UTF8.GetBytes(page.Content);
+            if (bytes.Length > 1024 * 1024) throw new InvalidDataException("网页资源体积超限");
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = page.ContentType + "; charset=utf-8";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            context.Response.ContentLength64 = bytes.Length;
+            await context.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
         }
 
         private static async Task<byte[]> ReadBodyAsync(HttpListenerRequest request)
