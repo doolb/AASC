@@ -104,3 +104,22 @@ setBusy/visibility → 同步主视图、音频与 2D Animation.pause/play；恢
 输入框/设置/编辑优先 → Escape 退出编辑 → 已消费事件不触发暂停
 旧关卡、启动存档、创作、四格、3D/2D 与手机布局 → 全部既有回归保持通过
 ```
+
+
+## 普通关卡计时修复草案（2026-11-26，待确认，尚未实施）
+
+```text
+已有声明：level.steps、cursor、ui.hint.checked、Interactive、assistance.tick、自动提示与参考提示
+新增定义：
+    ForcedTutorial = 第 1 关且参考步骤存在且 cursor 位于前两步
+    IdleHintEligible = 非 ForcedTutorial；不以参考数据或参考提示开关决定是否手动游玩
+    ActiveHintId = 自动提示目标优先，其次已开启的参考提示目标
+操作流程：
+    每次调度 → Interactive 且 IdleHintEligible → 累计真实可操作时间
+    普通关卡 cursor 为 0 或仍符合参考步骤 → 同样累计，不要求先偏离
+    参考提示开/关 → 都不会关闭 15 秒自动提示
+    ForcedTutorial → 继续教学提示，不用普通自动分析目标覆盖允许点击的动物
+    满 15000ms → 沿用已校验的直接离场分析 → 合并为一个 ActiveHintId → 2D/3D 同一目标
+    点击/动作/暂停/菜单/后台/动画 → 沿用已有清除、重计与不累计契约
+验收：普通第 2 关参考提示开/关真实等待，2D/3D 单一高亮及文案；教学、暂停和自定义地图回归
+```
