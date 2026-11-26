@@ -45,6 +45,8 @@ const gameDialogs = createGameDialogs({ onBusy: setBusy, onResume: () => assista
     onRestart: () => seek(0), onUndo: undo, onMenu: returnToMenu });
 
 function won() { return Boolean(state && !state.failed && state.pigs.every(p => p.gone) && !state.ducks.length); }
+// 参考步骤只是可选帮助，不能据此排除普通游玩的空闲提示；只有前两步强制教学保留原目标。
+function isForcedTutorial() { return Boolean(level?.id === 1 && level.steps?.length && (cursor === 0 || cursor === 1)); }
 function canRunGame() {
     return playing && state && !state.failed && !won() && !document.hidden && !activeOverlays.size && !view3d?.hasOverlay() && !document.querySelector('dialog[open]');
 }
@@ -174,7 +176,7 @@ async function apply(id) {
     const hasSteps = level.steps.length > 0;
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
     // 第 1 关新手引导前两步期间禁止点击引导目标之外的其它小猪，保持引导流程清晰
-    if (level.id === 1 && !state.failed && hasSteps && (cursor === 0 || cursor === 1) && expected && id !== expected.id) {
+    if (isForcedTutorial() && !state.failed && expected && id !== expected.id) {
         notice = '请先点击手势指引的高亮小猪';
         noticeKind = 'warn';
         render();
@@ -303,6 +305,9 @@ function render() {
     const hasSteps = level.steps.length > 0;
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
 
+    // 两种提示共用一个目标，避免自动目标与参考目标不同时在二维棋盘上同时高亮。
+    const hintId = helper.hintId ?? (hasSteps && ui.hint.checked && expected ? expected.id : null);
+
     if (!view3d) {
         const fragment = document.createDocumentFragment();
         const backdrop = document.createElement('div');
@@ -349,7 +354,7 @@ function render() {
             if (pig.gone) continue;
             const horizontal = pig.direction === 'east' || pig.direction === 'west';
             const button = document.createElement('button');
-            const hinted = helper.hintId === pig.id || hasSteps && ui.hint.checked && expected?.id === pig.id;
+            const hinted = hintId === pig.id;
             button.type = 'button';
             button.className = `pig${hinted ? ' hinted' : ''}`;
             button.dataset.pigId = pig.id;
@@ -402,7 +407,7 @@ function render() {
                 ? '前面有其他小猪挡住了，先点前方畅通的小猪'
                 : '')
         : '');
-    const showGuideHand = Boolean((helper.hintId !== null || hasSteps && ui.hint.checked && expected) && !won && !state.failed);
+    const showGuideHand = Boolean(hintId !== null && !won && !state.failed);
     if (ui.guideBanner) {
         ui.guideBanner.hidden = !guideText;
         ui.guideBanner.textContent = guideText;
@@ -428,7 +433,7 @@ function render() {
         view3d.sync({
             level,
             state,
-            hintId: helper.hintId ?? (hasSteps && ui.hint.checked && expected ? expected.id : null),
+            hintId,
             ui: {
                 levelId: String(level.id),
                 levelTitle: customLevel ? level.title : '',
@@ -639,7 +644,7 @@ async function start() {
         const timerInterval = setInterval(() => {
             const now = performance.now(), elapsed = now - lastTick; lastTick = now;
             const interactive = Boolean(canRunGame() && !moving);
-            assistance.tick(elapsed, { interactive: interactive && !view3d?.isAnimating(), freePlay: !level?.steps.length || cursor === null });
+            assistance.tick(elapsed, { interactive: interactive && !view3d?.isAnimating(), freePlay: !isForcedTutorial() });
             if (!interactive || activeOverlays.size) return;
             bombElapsed += elapsed;
             const seconds = Math.floor(bombElapsed / 1000);

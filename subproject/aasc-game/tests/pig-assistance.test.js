@@ -28,7 +28,7 @@ test('分析真实离场、场内挪位和死局，模拟不修改棋盘', async
     finished.failed = true; assert.equal((await analyzeBoard(level, finished)).stuck, false);
 });
 
-test('15 秒边界、误点/暂停重计时、正常步骤不提示、卡死去重与过期分析', async () => {
+test('15 秒边界、误点/暂停重计时、强制教学不提示、卡死去重与过期分析', async () => {
     const { createAssistance, boardKey } = await import('../web/pig-level/assistance.mjs');
     const { createState } = await import('../web/pig-level/engine.mjs');
     let changes = 0, stuck = 0;

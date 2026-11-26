@@ -47,6 +47,62 @@ async function fixture(t, run) {
     } finally { await browser?.close(); server.kill('SIGTERM'); }
 }
 
+test('普通关卡参考提示开关、仍符合路线、二维三维与强制教学的真实 15 秒提示', { timeout: 300000 }, async t => fixture(t, async f => {
+    const { page, visit, playing, get, helper } = f;
+    async function waitForAutoHint() {
+        const start = performance.now();
+        await page.waitForFunction(() => window.__pigGame.getAssistance().hintId !== null, { timeout: 20000, polling: 100 });
+        const info = await helper();
+        assert.ok(performance.now() - start >= 14000, '普通关卡也必须真实等待空闲阈值');
+        assert.ok(info.idle >= 15000 && info.analysis.directExits.includes(info.hintId));
+        assert.match(info.message, /直接离场/);
+        return info;
+    }
+    for (const [view, campaign, reference] of [['2d', 'variant', false], ['2d', 'original', true], ['3d', 'variant', false], ['3d', 'original', true]]) {
+        await visit(`?level=2&view=${view}&campaign=${campaign}`);
+        await page.click('#startupContinue'); await playing();
+        if (view === '3d') await page.waitForFunction(() => window.__pig3d?.ready, { timeout: 90000 });
+        // 通过真实 UI 切换，重现关闭步骤提示但仍有有效参考游标的普通关卡。
+        if (!reference) {
+            if (view === '2d') await page.click('#hintToggle');
+            else { const p = await page.evaluate(() => window.__pig3d.holoButton('hint')); await page.mouse.click(p.x, p.y); }
+        }
+        assert.equal(await page.$eval('#hintToggle', el => el.checked), reference);
+        const initial = await get();
+        assert.ok(initial.level.steps.length > 0); assert.equal(initial.cursor, 0);
+        const info = await waitForAutoHint();
+        assert.deepEqual((await get()).state, initial.state, '自动提示不代替玩家走子');
+        assert.equal((await get()).cursor, 0);
+        if (view === '2d') {
+            assert.deepEqual(await page.$$eval('.pig.hinted', nodes => nodes.map(el => Number(el.dataset.pigId))), [info.hintId]);
+            if (reference) assert.notEqual(info.hintId, initial.level.steps[0].id, '此地图验证参考与自动目标不同也只能高亮一个');
+            await page.$eval('#board', el => el.click());
+            assert.equal((await helper()).hintId, null); assert.ok((await helper()).idle < 500);
+            if (reference) {
+                await page.click(`[data-pig-id="${initial.level.steps[0].id}"]`);
+                await page.waitForFunction(() => window.__pigGame.getState().cursor === 1 && !window.__pigGame.getState().moving);
+                await waitForAutoHint();
+                assert.equal((await get()).cursor, 1, '手动走子碰巧符合参考路线也仍可自动提示');
+            }
+        } else {
+            await page.waitForFunction(() => window.__pig3d.hasGuideHand());
+            assert.match(await page.evaluate(() => window.__pig3d.getGuideText()), /直接离场/);
+            await page.screenshot({ path: `/tmp/mitu-normal-idle-${campaign}.png` });
+        }
+    }
+    await visit('?level=1&view=2d&campaign=variant'); await page.click('#startupContinue'); await playing();
+    const tutorial = await get();
+    await wait(15500);
+    assert.equal((await helper()).idle, 0); assert.equal((await helper()).hintId, null);
+    assert.deepEqual(await page.$$eval('.pig.hinted', nodes => nodes.map(el => Number(el.dataset.pigId))), [tutorial.level.steps[0].id]);
+    for (let cursor = 1; cursor <= 2; cursor++) {
+        await page.click('#next');
+        await page.waitForFunction(value => window.__pigGame.getState().cursor === value && !window.__pigGame.getState().moving, {}, cursor);
+    }
+    await waitForAutoHint();
+    assert.equal((await get()).cursor, 2, '强制教学结束后恢复普通空闲提示');
+}));
+
 test('真实 15 秒提示、误点重计时、场内挪位、卡死回退及重开', { timeout: 180000 }, async t => fixture(t, async f => {
     const { page, visit, custom, get, helper } = f;
     await visit('?view=2d');

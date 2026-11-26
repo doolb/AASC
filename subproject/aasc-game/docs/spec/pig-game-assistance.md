@@ -14,7 +14,9 @@
 ```text
 Assistance = { idleMilliseconds, threshold: 15000, autoHintId, message, boardRevision, analysis, lastPromptedBoard }
 ActionAnalysis = { directExits, safeProgress, stuck }
-FreePlay = 无参考步骤 或 cursor 为空
+ForcedTutorial = 第 1 关且存在参考步骤且 cursor 位于前两步
+FreePlay = 非 ForcedTutorial；参考数据存在或提示开关不影响普通手动游玩
+ActiveHintId = 自动提示目标优先，其次已开启的参考目标
 Interactive = playing 且非手动暂停、非后台、非 busy、非过渡动画、非失败、非通关
 Recovery = { open, canUndo, action: restart/undo }
 ManualPause = { open, resumeAnimation, actions: resume/restart/menu }
@@ -96,7 +98,7 @@ setBusy/visibility → 同步主视图、音频与 2D Animation.pause/play；恢
 
 ```text
 可操作自由模式 → 分析待完成时仍累计 14999ms → 结果完成 → 再过 1ms → 出现可直接离场提示
-误点/暂停/后台 → 空闲归零；正常参考模式不出现自动提示
+误点/暂停/后台 → 空闲归零；普通关卡参考提示开/关都能自动提示，强制教学不被自动目标覆盖
 双向相对但有间隙 → 可位移，不弹卡死；位移后堵住 → 弹卡死 → 回退/重开恢复
 原地炸弹碰撞/弹回原位/锁住且无其他推进 → 不算安全出路
 暂停 → 对比倒计时、2D Animation.currentTime、环境时钟、相机、AudioContext.currentTime → 均冻结
@@ -106,7 +108,7 @@ setBusy/visibility → 同步主视图、音频与 2D Animation.pause/play；恢
 ```
 
 
-## 普通关卡计时修复草案（2026-11-26，待确认，尚未实施）
+## 普通关卡计时修复（2026-11-26，已实现）
 
 ```text
 已有声明：level.steps、cursor、ui.hint.checked、Interactive、assistance.tick、自动提示与参考提示
