@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using Concentus;
 using Aasc.Streamer.BrowserMedia;
 
+if(args.Length==3&&args[0]=="--relay"){await UdpBandwidthRelay.Run(args[1],args[2]);return;}
 if(args.Length==2){await LanChecks.Run(args[0],args[1]);return;}
 int checks = 0;
 void Check(bool ok, string description) { if (!ok) throw new Exception(description); checks++; Console.WriteLine("通过：" + description); }
@@ -38,3 +39,25 @@ string offer = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 H264/90000\r\na
 Check(BrowserPeer.OfferedH264(offer, profile).Single().FormatID == 97,"High 宿主选择浏览器提供的 High 编码族而不误用 Baseline");
 try {BrowserPeer.OfferedH264(offer.Replace("640c1f", "42e01f"), profile);throw new Exception("应拒绝不兼容编码族");}catch(NotSupportedException){Check(true,"无兼容宿主 H264 编码族时明确拒绝");}
 Console.WriteLine("共通过 " + checks + " 项 WebRTC 媒体检查");
+using(var lowAudio=new OpusAudio(48000)) {
+    var lowPackets=new List<byte[]>();lowAudio.Feed(pcm,lowPackets.Add);
+    Check(lowPackets.Sum(p=>p.Length)*8==48000*12/50,"低带宽 Opus 使用真实48kbps固定码率");
+    Check(lowPackets.All(p=>decoder.Decode(p,new short[1920],960,false)==960),"低带宽声音仍可实际解码");
+}
+var control=new BandwidthController();
+control.Update(0,100,30,10000,0.001,0.01,0);
+Check(!control.Update(50,200,60,20000,0.1,0.5,500).changed,"忽略过密接收反馈");
+Check(control.Update(20,200,60,20000,0.01,0.01,2000).changed&&control.Bitrate==1125000,"丢包反馈降低真实编码目标25%");
+for(int i=2;i<15;i++)control.Update(i*20,i*100,i*30,i*10000,0.1,0.3,i*2000);
+Check(control.Bitrate==350000,"持续拥塞有明确编码下限");
+for(int i=15;i<115;i++)control.Update(280,i*100,i*30,i*10000,0.001,0.01,i*2000);
+Check(control.Bitrate==1500000,"稳定恢复不超过300KB/s档位的视频预算");
+Check(control.Update(280,11500,3420,2000000,0.001,0.01,230000).keyFrame,"收到字节但解码停滞时请求宿主关键帧");
+try{control.Update(0,0,0,0,double.NaN,0,240000);throw new Exception("必须拒绝非法反馈");}catch(InvalidDataException){Check(true,"拒绝非有限的接收统计");}
+Check(VirtualDesktopClient.Shared.BrowserBandwidth.Parse("low300").TotalBytesPerSecond==300000,"档位使用十进制300000字节/秒总预算");
+Check(VirtualDesktopClient.Shared.BrowserBandwidth.Parse("standard").FrameRate==60,"标准档位保留旧60fps目标");
+Console.WriteLine("共通过 " + checks + " 项媒体与带宽检查");
+var clock=new VideoClock();long ticks=0,total=0;
+for(int i=0;i<=2160;i++){total+=clock.Next(ticks,36000);ticks+=1000;}
+Check(Math.Abs(total-5403000)<2,"实际36fps与目标30fps不一致时60秒RTP时钟不累计漂移");
+Console.WriteLine("最终通过 " + checks + " 项媒体与带宽检查");

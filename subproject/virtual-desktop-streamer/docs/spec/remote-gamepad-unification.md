@@ -128,3 +128,19 @@ WebRTC 状态 = 方案待确认；现有生产链路仍是旧的原协议接收/
 验收 = Host163检查 + 媒体19检查 → Windows真实浏览器1920×1080/77帧/Opus非零能量/截图/停止重连 → 39到101跨机20帧SRTP → 退出组件为0 → 原WPF30帧/DXGI/退出0
 边界 = 当前H264需浏览器提供兼容编码族；默认图形环境已通过 → 禁用GPU下的当前浏览器缺High能力时拒绝；端到端延迟、弱网和更多编码尚待实测
 ```
+
+## 网页 300 KB/s 带宽策略（2026-11-27，已实现伪代码）
+
+已有数据：认证WS会话，权威配置，宿主原协议fMP4与PCM，原生客户端默认值。
+新增数据：BrowserBandwidth { name, videoBitrate, audioBitrate, frameRate, totalBytesPerSecond }；接收反馈 { lost, received, decoded, bytes, jitter, rtt }。
+读取remote-options → 缺失browserBandwidth则low300 → 只接受low300或standard。
+收到config.set且scope为browser.media → 规范化档位 → 原子保存并保留autoSleep → 广播所有现代控制端config.current；非法值回operation.error并保留控制会话。
+普通网页rtc.offer → 快照当前档位 → 将档位仅传入所属WebRTC与Core进程 → 低档设置1500000bps和30fps → 原协议发送MeasuredBandwidth并往返通知DesktopBitrateLimit原值 → 宿主更新活动编码器。
+宿主视频 → 原fMP4拆封 → 根据真实到达时钟生成90kHz RTP增量 → H264原码流发送；PCM → 48kbps固定码率Opus → 音频RTP。
+每2秒网页getStats → 同一rtc会话的rtc.feedback → 校验非负计数与有限jitter/RTT → 计算丢包增量与解码停滞。
+拥塞反馈 → 目标乘0.75且不低于350000 → rtc.encoding内部管道消息 → NativeVideoBridge写入Core → 原协议设置更新宿主编码器。
+连续5次稳定反馈 → 目标增加75000且不高于1500000；解码停滞且距离上次IDR不少于5秒 → 原ForceKeyFrame消息。
+停止/断线/失败 → 清除网页反馈定时器 → 终止WebRTC工作组件 → 取消并等待媒体任务 → Core退出恢复60fps与100Mbps原协议默认值 → 归还宿主租约。
+原生video.start或旧入口不传档位 → 沿用原参数与播放方式。
+成套打包 → 校验BrowserMedia与core/Client.Core.exe及所有摘要 → 备份原配置与DLL → 原子切换插件及两组件路径 → 失败恢复备份；Token、EXE、厂商路径与WPF客户端包保持原值。
+验收 → 300000字节/秒临时UDP限速 → 强制两端ICE经限速器 → 验证实际60秒音视频、动态画面、播放时钟、零位移输入、停止/重连 → 回归旧WPF。

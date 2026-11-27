@@ -12,12 +12,13 @@ internal sealed class OpusAudio : IDisposable
     private readonly short[] samples = new short[1920];
     private readonly byte[] encoded = new byte[4000];
     private int count;
-    public OpusAudio()
+    public OpusAudio(int bitrate = 128000)
     {
         // 固定受管编码，发布包不依赖机器上偶然存在的原生 Opus 库。
         OpusCodecFactory.AttemptToUseNativeLibrary = false;
         encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY);
-        encoder.Bitrate = 128000; encoder.Complexity = 5;
+        if(bitrate<16000||bitrate>128000)throw new ArgumentOutOfRangeException(nameof(bitrate));
+        encoder.Bitrate = bitrate; encoder.Complexity = 5;encoder.UseVBR=false;
     }
     public void Reset() => count = 0;
     public void Feed(ReadOnlySpan<byte> bytes, Action<byte[]> packet)

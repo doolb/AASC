@@ -13,6 +13,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteOptions
     {
         [DataMember(Name="autoSleep")] public bool AutoSleep { get; set; }
+        [DataMember(Name="browserBandwidth")] public string BrowserBandwidth { get; set; } = VirtualDesktopClient.Shared.BrowserBandwidth.Low;
     }
 
     /// <summary>配置只经已认证 WebSocket 修改；写盘成功才替换内存权威状态。</summary>
@@ -25,13 +26,25 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             lock (gate) {
                 if (!File.Exists(path)) return new RemoteOptions();
-                using(var reader=new StreamReader(path,System.Text.Encoding.UTF8,true)) using(var stream=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(reader.ReadToEnd()))) return (RemoteOptions)new DataContractJsonSerializer(typeof(RemoteOptions)).ReadObject(stream)!;
+                using(var reader=new StreamReader(path,System.Text.Encoding.UTF8,true)) using(var stream=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(reader.ReadToEnd()))) {
+                    var value=(RemoteOptions)new DataContractJsonSerializer(typeof(RemoteOptions)).ReadObject(stream)!;
+                    value.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(value.BrowserBandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Low).Name;
+                    return value;
+                }
             }
         }
         public RemoteOptions Set(bool autoSleep)
         {
             lock (gate) {
-                var options = new RemoteOptions { AutoSleep = autoSleep };
+                var options = Read();options.AutoSleep=autoSleep;return Save(options);
+            }
+        }
+        public RemoteOptions SetBrowserBandwidth(string name)
+        {
+            lock(gate) { var options=Read();options.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(name).Name;return Save(options); }
+        }
+        private RemoteOptions Save(RemoteOptions options)
+        {
                 var temporary = path + ".tmp";
                 try {
                     using (var stream = File.Create(temporary)) new DataContractJsonSerializer(typeof(RemoteOptions)).WriteObject(stream, options);
@@ -39,7 +52,6 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
                 return options;
-            }
         }
     }
 
@@ -118,11 +130,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
             return result.Append('\\', slashes*2).Append('\"').ToString();
         }
-        public static Process Start(string executable, string arguments, string? assemblies = null, Action<string>? error = null)
+        public static Process Start(string executable, string arguments, string? assemblies = null, Action<string>? error = null, string? browserBandwidth = null)
         {
             if (!Path.IsPathRooted(executable) || !File.Exists(executable)) throw new InvalidOperationException("需要安装本地插件工作组件");
             var info = new ProcessStartInfo(executable, arguments) { UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true };
             if (assemblies != null) info.EnvironmentVariables["VD_LAN_ASSEMBLIES"] = assemblies;
+            // 环境只写入新工作进程，不能修改宿主进程的全局默认或其他客户端。
+            info.EnvironmentVariables.Remove("VD_BROWSER_BANDWIDTH");
+            if(browserBandwidth!=null) info.EnvironmentVariables["VD_BROWSER_BANDWIDTH"]=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth).Name;
             var worker = Process.Start(info)!;
             if(Environment.OSVersion.Platform==PlatformID.Win32NT) {
                 var job=CreateJobObject(IntPtr.Zero,null);

@@ -1,5 +1,7 @@
 # 使用统一入口
 
+普通网页可选择“300 KB/s（低带宽）”档位，保存后下次启动视频生效；配置会在重连时恢复。视频上限1.5Mbps、声音48kbps、帧率30fps，丢包时降低宿主编码码率；实际分辨率沿用宿主。WPF与Android默认参数不变。网页专用服务端工作组件通过 `npm run publish:browser-core` 构建.NET10自包含版本，与BrowserMedia成套部署；不会替换现有WPF客户端包。
+
 网页打开 `http://192.168.1.101:38960/`，输入管理页设置的 Token；无需打开视频即可使用宿主音频和控制，截图、监控、电源按实际能力启用。普通浏览器点击“WebRTC 视频”，通过 MediaStream 播放 H.264/Opus；“播放系统音频”启用声音。停止、截图和重新连接均可使用。管理页为 `http://192.168.1.101:38890/`。
 
 Windows 使用桌面的 `Virtual Desktop Unified`，认证后点击“打开 Windows 原生播放器”。也可使用 `Virtual Desktop Native`，或直接运行 `Client.Wpf.exe --native`，填写 IP、38960 端口与 Token；声音选项在连接前选择。原生播放不依赖 WebView2、客户端 FFmpeg、厂商 DLL 或 Core；默认统一页面仍需要 WebView2。当前自包含 .NET 10 包在 101 的 `D:\AASC-Tools\NativeWpf\64129e6ed362`，整目录复制即可使用。服务器仍需要现有 Streamer 与媒体适配组件。

@@ -15,6 +15,9 @@ var hostPeer=args.Length==5&&args[4].StartsWith("--host-",StringComparison.Ordin
 var web = args.Length == 5 && (args[4] == "--web"||args[4]=="--host-web");
 var snapshot = args.Length == 5 && (args[4] == "--snapshot"||args[4]=="--host-snapshot");
 var live = args.Length == 5 && (args[4] == "--live" || web || snapshot);
+// 仅插件网页进程接收显式档位；WPF/Android与未传新参数的原有入口维持原设置。
+var browserProfile=web&&Environment.GetEnvironmentVariable("VD_BROWSER_BANDWIDTH") is { } profileName?BrowserBandwidth.Parse(profileName):null;
+int webFrameRate=browserProfile?.FrameRate??60;
 if (!live || !IPAddress.TryParse(args[0], out var target) || target.AddressFamily != AddressFamily.InterNetwork)
 {
     Console.Error.WriteLine("Usage: Client.Core <Streamer IPv4> <output directory> <account> <ffmpeg path> --live");
@@ -98,7 +101,26 @@ Init(streamerSettings, "InitializeAsClient");
 var hmdProperty = mobileSettings.GetType().GetProperty("HmdType")!;
 hmdProperty.SetValue(mobileSettings, Enum.Parse(hmdProperty.PropertyType, "OculusQuest2"));
 mobileSettings.GetType().GetProperty("UseAnnexB")!.SetValue(mobileSettings, true);
-if (live) mobileSettings.GetType().GetProperty("DesktopFramerate")!.SetValue(mobileSettings, 60);
+if (live) mobileSettings.GetType().GetProperty("DesktopFramerate")!.SetValue(mobileSettings, webFrameRate);
+int currentBrowserBitrate=browserProfile?.VideoBitrate??100_000_000;
+void SetBrowserBitrate(int bitrate)
+{
+    if(browserProfile?.Name!=BrowserBandwidth.Low)return;
+    if(bitrate<350000||bitrate>browserProfile.VideoBitrate)throw new InvalidDataException("网页码率超出范围");
+    mobileSettings.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobileSettings,bitrate);
+    // 宿主只订阅用户码率上限变更来刷新活动编码器。按原值往返触发通知，最终保留用户原值。
+    var limit=userSettings.GetType().GetProperty("DesktopBitrateLimit")!;
+    float original=(float)limit.GetValue(userSettings)!;
+    limit.SetValue(userSettings,original>0.5f?0f:1f);limit.SetValue(userSettings,original);
+    currentBrowserBitrate=bitrate;
+    Console.Error.WriteLine("Browser encoder target: "+bitrate+" bps, "+webFrameRate+" fps");
+}
+void RequestKeyFrame()
+{
+    var messageType=net.GetType("VirtualDesktop.Net.MessageType")!;var message=net.GetType("VirtualDesktop.Net.NetMessage")!;
+    var outgoing=message.GetMethod("CreateOutgoing",new[]{messageType})!.Invoke(null,new[]{Enum.Parse(messageType,"ForceKeyFrame")})!;
+    message.GetMethod("SendTo")!.Invoke(outgoing,new object[]{messaging});
+}
 async Task Connect(object c, int port, bool encrypt) {
     Console.Error.WriteLine("Connecting original channel "+port);
     int remotePort=hostPorts==null?port:hostPorts[Array.IndexOf(new[]{38810,38830,38840,38820},port)];
@@ -169,6 +191,10 @@ async Task ReadInputAsync()
             }
             switch (kind)
             {
+                case "media.settings":
+                    SetBrowserBitrate(v.GetProperty("bitrate").GetInt32());
+                    if(browserProfile?.Name==BrowserBandwidth.Low&&Flag("forceKeyFrame"))RequestKeyFrame();
+                    break;
                 case "snapshot": RequestSnapshot(); break;
                 case "release": inputBridge?.ReleaseAll(); break;
                 case "close": inputBridge?.ReleaseAll(); closeRequested.Cancel(); break;
@@ -191,7 +217,7 @@ void StartLiveDecoder() {
     if (web && format != "h264") throw new NotSupportedException("网页原码流需要宿主选择 H.264；不进行重新编码");
     var ffargs = new List<string> { "-hide_banner", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0", "-fflags", "+genpts" };
     if (directH264) {
-        ffargs.AddRange(new[] { "-r", "60", "-f", "h264", "-i", "pipe:0", "-an", "-c:v", "copy", "-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "33333", "-flush_packets", "1", "-f", "mp4", "pipe:1" });
+        ffargs.AddRange(new[] { "-r", webFrameRate.ToString(System.Globalization.CultureInfo.InvariantCulture), "-f", "h264", "-i", "pipe:0", "-an", "-c:v", "copy", "-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "33333", "-flush_packets", "1", "-f", "mp4", "pipe:1" });
         Console.Error.WriteLine("Video output: direct H.264 (fragmented MP4)");
     } else {
         bool hardware = false;
@@ -281,8 +307,9 @@ try {
     _ = Task.Run(ReadInputAsync);
     videoType.GetMethod("StartReceiving")!.Invoke(video, null);
     if (live) audioType.GetMethod("StartReceiving")!.Invoke(audio, null);
-    mobileSettings.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobileSettings, 100_000_000);
-    Console.WriteLine("Headset settings sent (Quest 2, assumed bandwidth 100 Mbps).");
+    mobileSettings.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobileSettings,currentBrowserBitrate);
+    SetBrowserBitrate(currentBrowserBitrate);
+    Console.WriteLine("Headset settings sent; bandwidth "+currentBrowserBitrate+" bps, frame rate "+webFrameRate);
     var messageType = net.GetType("VirtualDesktop.Net.MessageType")!;
     var message = net.GetType("VirtualDesktop.Net.NetMessage")!;
     var keyframe = Enum.Parse(messageType, "ForceKeyFrame");
@@ -316,6 +343,13 @@ try {
     if (ff.ExitCode != 0 || !File.Exists(png)) { Console.Error.WriteLine("Could not decode a frame: " + err); return 6; }
     Console.WriteLine("Frame saved: " + png); return 0;
 } finally {
+    if(browserProfile?.Name==BrowserBandwidth.Low)try {
+        mobileSettings.GetType().GetProperty("DesktopFramerate")!.SetValue(mobileSettings,60);
+        mobileSettings.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobileSettings,100_000_000);
+        var limit=userSettings.GetType().GetProperty("DesktopBitrateLimit")!;float original=(float)limit.GetValue(userSettings)!;
+        limit.SetValue(userSettings,original>0.5f?0f:1f);limit.SetValue(userSettings,original);
+        await Task.Delay(100);
+    }catch(Exception error){Console.Error.WriteLine("Browser settings cleanup: "+error.GetType().Name);}
     lock(snapshotGate) { if(snapshotDecoder is { HasExited:false })snapshotDecoder.Kill(true); }
     inputBridge?.Dispose();
     videoType.GetMethod("Disconnect")!.Invoke(video, null);

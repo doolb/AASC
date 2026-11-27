@@ -39,7 +39,9 @@ Token 可在管理页“设置连接令牌”自行修改，服务端持久保�
 
 访问 `http://192.168.1.101:38960/`，认证后点“WebRTC 视频”，再点“播放系统音频”启用声音。页面通过 RTCPeerConnection/MediaStream 播放；Token、SDP/ICE、控制、截图、监控、电源和配置继续经现有 WS。已有视频租约仍互斥，只播放无视频系统音频时保留 PCM 路径。101 实际浏览器出画/声音、截图、停止重连已通过；WPF 桌面入口无需更新，Android 原生保持现有行为。
 
-构建/部署可用：`npm run build`、`npm test`、`npm run test:browser-media`，再执行 `npm run publish:browser-media`、`npm run package:browser-media`。在 Windows 用 `npm run install:browser-media:windows -- -WorkersDirectory <browser-media目录> -ReportPath <报告.json>`，组件与精确备份默认放 D 盘，只更新媒体插件和本地 browserMediaPath，不重写 Core/厂商路径、Token 或 EXE。Windows 防火墙仅对对应程序、本机绑定地址和 LocalSubnet 开放 UDP，媒体端口由 ICE 协商。
+构建/部署可用：`npm run build`、`npm test`、`npm run test:browser-media`；先在 virtual-desktop-client 运行 `npm run publish:browser-core`，再回 Streamer 执行 `npm run publish:browser-media`、`npm run package:browser-media`。在 Windows 用 `npm run install:browser-media:windows -- -WorkersDirectory <browser-media目录> -ReportPath <报告.json>`，组件与精确备份默认放 D 盘，同时更新媒体插件、browserMediaPath 与成套 corePath，保留厂商路径、Token、EXE和WPF桌面包。Windows 防火墙仅对对应程序、本机绑定地址和 LocalSubnet 开放 UDP，媒体端口由 ICE 协商。整体安装检测到browser-media时也要求成套core，避免旧工作进程忽略带宽设置。
+
+网页连接后可选择“300 KB/s（低带宽）”或“标准”，下次启动视频生效。服务端通过config.set/current保存并广播，旧配置缺字段时网页默认低带宽；WPF/Android不使用网页档位。低带宽目标为视频1.5Mbps上限、音频48kbps与30fps；根据接收反馈降低至不低于350kbps并缓慢恢复。保留宿主实际分辨率，不修改显示器模式，不承诺固定720p画质；网页显示编码目标而非实测线速。此处总预算为300,000字节/秒，关键帧可能短时突发，需要真实网络约束验收。
 
 组件包括自包含 .NET 10 和锁定的 SIPSorcery/Concentus，无独立 HTTP 服务。现有服务端 Core/厂商 DLL/FFmpeg 仍保留。包版本 3e25971a50e5 已在 101 的 `D:\AASC-Tools\BrowserMedia\3e25971a50e5-81b80976` 安装，211 文件逐项校验。默认图形环境已通过；禁用 GPU 的当前浏览器不提供宿主 High 编码族，不应以修改 SDP 冒充兼容。更多浏览器、弱网与端到端延迟仍待测试。
 

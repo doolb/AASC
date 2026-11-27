@@ -84,3 +84,13 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 每个已认证会话最多拥有一个 WebRTC 组件，只有原生租约成功的会话能接宿主流。标准输入串行写入、单包上限 32MiB，解析器有界；协商限时并等新 IDR 后开始传输。关闭/失败/卸载先取消并终止所属组件，再清理原协议组件、输入与媒体租约。组件不提供独立 HTTP 控制服务；UDP 仅为 WebRTC 媒体，Windows 防火墙按组件程序、本机绑定地址与 LocalSubnet 限定。无 Linux 中转，保留局域网 HTTP 和当前 Token。
 
 已在 101 独立版本目录部署 211 个运行文件（包版本 3e25971a50e5），保留原配置与 DLL 备份。Windows Chromium 实际 1920×1080、77 帧解码及非零 Opus 音频能量、截图/停止/重连/退出通过；39→101 跨机器 UDP/DTLS/SRTP 收到 20 帧，另验证收到的 H264 可解码。网页退出后组件为零，旧 WPF 版本 64129e6ed362 仍正常呈现 30 帧、DXGI 输出、退出码 0。此为短时功能验证，不代表端到端延迟或长时弱网测试完成。
+
+## 网页 300 KB/s 带宽目标（2026-11-27，已部署）
+
+普通网页默认low300，目标为总可用带宽300,000字节/秒（2.4Mbps）；标准档位保留原网页默认参数。视频编码目标最高1.5Mbps，Opus固定48kbps，请求30fps，预留传输、控制与突发空间。保留宿主实际分辨率，不切换显示器模式；实际帧率可能按刷新率取整，不能把请求值当成测得帧率。SDK/Host/EXE不新增挂钩，通过原协议SharedMobileSettings.MeasuredBandwidth和SharedUserSettings.DesktopBitrateLimit原值往返通知更新活动宿主编码器。普通video.start与原生入口未提供新档位时仍用100Mbps带宽设置、60fps，WPF/Android播放流程保持原状。
+
+共享BrowserBandwidth源文件约束档位。BrowserMedia使用浏览器每2秒经已有认证WS返回的丢包、jitter、RTT与解码增长统计：丢包超过2%、jitter超过50ms、RTT超过250ms或收字节但解码停滞，目标降25%，最低350kbps；连续5次稳定反馈后每次增加75kbps且不超过1.5Mbps。解码停滞按不短于5秒请求宿主IDR。此为应用层反馈策略，不宣称完整实现GoogCC或原生RTCP PLI处理。低带宽RTP时间戳按实际到达时钟推进，避免宿主取整帧率与固定30fps封装不一致产生累计漂移。
+
+配置使用config.set(scope=browser.media)/config.current，持久化并广播权威browserBandwidth；旧配置缺字段时默认low300。自动睡眠配置与网页档位修改相互保留，未添加HTTP配置接口。网页显示编码目标，切换档位下次启动视频生效；停止取消反馈和媒体，工作进程退出时恢复原协议默认参数。网页专用Client.BrowserCore以.NET10独立构建目录复用Core源码，避免覆盖.NET6原项目中间文件；成套组件校验发布，installer同时切换corePath/browserMediaPath并可回滚。
+
+实测：101普通浏览器经39临时300KB/s UDP限速器，动态宿主桌面1920×1080连续60.098秒解码2013帧，有效音视频载荷平均144200字节/秒，播放时间推进60.09829秒；出现8个接收丢包，仍持续每6秒有解码增长，末目标1.22Mbps，平均接收抖动缓冲约232ms。该缓冲数字不是端到端延迟。音频能量、零位移输入确认、截图、停止/重连通过；WPF原包64129e6ed362实际30帧、DXGI、正常退出，EXE摘要不变。高运动画质可能下降；长时同步、更多GPU/profile、更低带宽和RTCP PLI映射仍待后续。限速器仅为验收工具，不是生产Linux中转。

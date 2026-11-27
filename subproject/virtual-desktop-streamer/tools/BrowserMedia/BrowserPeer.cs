@@ -14,7 +14,10 @@ internal sealed class BrowserPeer : IDisposable
     private readonly Action<string, object?, string?> reply;
     private readonly CancellationTokenSource stop;
     private readonly FragmentedMp4Reader reader = new();
-    private readonly OpusAudio opus = new();
+    private readonly OpusAudio opus;
+    private readonly VirtualDesktopClient.Shared.BrowserBandwidth bandwidth;
+    private readonly BandwidthController controller=new();
+    private readonly VideoClock videoClock=new();
     private readonly TaskCompletionSource<EncodedVideoSample> firstKey = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private RTCPeerConnection? peer;
@@ -26,9 +29,10 @@ internal sealed class BrowserPeer : IDisposable
     private static readonly JsonSerializerOptions Json = new() {IncludeFields = true};
     public bool Failed { get; private set; }
 
-    public BrowserPeer(IPAddress bind, Action<string, object?, string?> reply, CancellationTokenSource stop)
+    public BrowserPeer(IPAddress bind, Action<string, object?, string?> reply, CancellationTokenSource stop,VirtualDesktopClient.Shared.BrowserBandwidth? bandwidth=null)
     {
         this.bind = bind; this.reply = reply; this.stop = stop;
+        this.bandwidth=bandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Parse("standard");opus=new OpusAudio(this.bandwidth.AudioBitrate);
         reader.SampleReady += Frame;
     }
     public void Video(byte[] bytes) => reader.Feed(bytes);
@@ -53,6 +57,14 @@ internal sealed class BrowserPeer : IDisposable
                 var candidate = JsonSerializer.Deserialize<RTCIceCandidateInit>(data, Json) ?? throw new InvalidDataException("ICE 候选无效");
                 if (!string.IsNullOrEmpty(candidate.candidate)) (peer ?? throw new InvalidOperationException("尚未协商")).addIceCandidate(candidate);
                 break;
+            case "rtc.feedback":
+                if(bandwidth.Name!="low300"||peer?.connectionState!=RTCPeerConnectionState.connected)break;
+                using(var stats=JsonDocument.Parse(data)) {
+                    var value=stats.RootElement;
+                    var update=controller.Update(value.GetProperty("lost").GetInt64(),value.GetProperty("received").GetInt64(),value.GetProperty("decoded").GetInt64(),value.GetProperty("bytes").GetInt64(),value.GetProperty("jitter").GetDouble(),value.GetProperty("rtt").GetDouble(),Environment.TickCount64);
+                    if(update.changed||update.keyFrame)reply("rtc.encoding",new{bitrate=controller.Bitrate,forceKeyFrame=update.keyFrame},null);
+                }
+                break;
             default: throw new InvalidDataException("未知信令");
         }
     }
@@ -72,7 +84,9 @@ internal sealed class BrowserPeer : IDisposable
                 if (state == RTCPeerConnectionState.connected) connected.TrySetResult();
                 if (state == RTCPeerConnectionState.failed) Fail(new IOException("ICE/DTLS 连接失败"));
             };
-            current.addTrack(new MediaStreamTrack(formats, MediaStreamStatusEnum.SendOnly));
+            var track=new MediaStreamTrack(formats, MediaStreamStatusEnum.SendOnly);
+            if(bandwidth.Name=="low300")track.MaximumBandwidth=(uint)bandwidth.VideoBitrate;
+            current.addTrack(track);
             current.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1;stereo=1"), MediaStreamStatusEnum.SendOnly));
             var result = current.setRemoteDescription(offer);
             if (result != SetDescriptionResultEnum.OK) throw new InvalidDataException("SDP 编码不兼容");
@@ -94,12 +108,13 @@ internal sealed class BrowserPeer : IDisposable
         if (needKey && !frame.KeyFrame) return;
         needKey = false;
         uint duration = checked((uint)Math.Clamp(frame.Duration * 90000 / 10000000, 1, 90000));
+        if(bandwidth.Name=="low300")duration=videoClock.Next(System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency);
         current.SendVideo(duration, frame.Data); videoFrames++;
         long now = Environment.TickCount64;
         if (now - previousStats > 1000)
         {
             previousStats = now;
-            reply("rtc.stats", new {videoFrames, audioFrames, width = frame.Width, height = frame.Height, profile}, null);
+            reply("rtc.stats", new {videoFrames, audioFrames, width = frame.Width, height = frame.Height, profile,bandwidth=bandwidth.Name,videoBitrate=bandwidth.Name=="low300"?controller.Bitrate:bandwidth.VideoBitrate,audioBitrate=bandwidth.AudioBitrate,frameRate=bandwidth.FrameRate}, null);
         }
     }
 

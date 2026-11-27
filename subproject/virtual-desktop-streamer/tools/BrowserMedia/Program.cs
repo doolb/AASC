@@ -4,7 +4,8 @@ using System.Text.Json;
 using Aasc.Streamer.BrowserMedia;
 
 // 组件只接收所属插件的标准输入；不创建 HTTP 或额外控制端口。
-if (args.Length != 1 || !IPAddress.TryParse(args[0], out var bind)) return 2;
+if (args.Length < 1 || args.Length>2 || !IPAddress.TryParse(args[0], out var bind)) return 2;
+var bandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(args.Length==2?args[1]:"standard");
 using var stop = new CancellationTokenSource();
 object outputGate = new();
 void Reply(string type, object? data = null, string? error = null)
@@ -12,7 +13,7 @@ void Reply(string type, object? data = null, string? error = null)
     string? value = data == null ? null : data is string text ? text : JsonSerializer.Serialize(data);
     lock (outputGate) Console.WriteLine(JsonSerializer.Serialize(new {type, data = value, error}));
 }
-using var peer = new BrowserPeer(bind, Reply, stop);
+using var peer = new BrowserPeer(bind, Reply, stop,bandwidth);
 var input = Console.OpenStandardInput();
 try
 {

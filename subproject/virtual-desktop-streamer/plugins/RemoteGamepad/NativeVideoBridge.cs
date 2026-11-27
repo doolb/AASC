@@ -23,9 +23,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private bool owned, left, right, middle;
         private float x, y;
         private volatile bool inputPipeReady;
+        private bool lowBandwidth;
         public bool Active => worker != null && inputPipeReady;
         public Task Completion => output ?? Task.CompletedTask;
-        public async Task StartAsync(RemoteConfig config, string address, string directory, Func<byte, byte[], Task> packet, CancellationToken token, bool screenshot)
+        public async Task StartAsync(RemoteConfig config, string address, string directory, Func<byte, byte[], Task> packet, CancellationToken token, bool screenshot, string? browserBandwidth = null)
         {
             if (!lease.Wait(0)) throw new InvalidOperationException("原协议视频已被其他会话占用");
             owned = true;
@@ -35,7 +36,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 string mode=nativePeer==null?(screenshot?"--snapshot":"--web"):(screenshot?"--host-snapshot":"--host-web");
                 string arguments = string.Join(" ", new[] { address, directory, config.Account, config.FfmpegPath, mode }.SelectQuote());
                 var errors = new System.Text.StringBuilder("mode="+mode+Environment.NewLine);
-                worker = LocalWorker.Start(config.CorePath, arguments, config.AssembliesDirectory,line=>{ lock(errors) { errors.AppendLine(line);if(errors.Length>8192)errors.Remove(0,errors.Length-8192); } });
+                lowBandwidth=browserBandwidth==VirtualDesktopClient.Shared.BrowserBandwidth.Low;
+                worker = LocalWorker.Start(config.CorePath, arguments, config.AssembliesDirectory,line=>{ lock(errors) { errors.AppendLine(line);if(errors.Length>8192)errors.Remove(0,errors.Length-8192); } },browserBandwidth);
                 if(seed!=null) {
                     worker.StandardInput.WriteLine("{\"key\":\""+Convert.ToBase64String(seed.Key)+"\",\"iv\":\""+Convert.ToBase64String(seed.IV)+"\",\"encrypted\":"+(seed.Encrypted?"true":"false")+",\"ports\":["+string.Join(",",seed.Ports)+"]}");worker.StandardInput.Flush();
                     Array.Clear(seed.Key,0,seed.Key.Length);Array.Clear(seed.IV,0,seed.IV.Length);
@@ -101,6 +103,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
         private void Pointer() => Write(new NativeInput { Kind="pointer",X=x,Y=y,Active=true,Left=left,Right=right,Middle=middle });
         public void Snapshot() => Write(new NativeInput { Kind="snapshot" });
+        public void ConfigureMedia(int bitrate, bool keyFrame)
+        {
+            if(!lowBandwidth||!Active)return;
+            if(bitrate<350000||bitrate>1500000)throw new InvalidDataException("网页编码码率超出预算");
+            Write(new NativeInput {Kind="media.settings",Bitrate=bitrate,ForceKeyFrame=keyFrame});
+        }
         private void Write(NativeInput value)
         {
             lock(gate) {
@@ -123,6 +131,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     [System.Runtime.Serialization.DataContract]
     internal sealed class NativeInput
     {
+        [System.Runtime.Serialization.DataMember(Name="bitrate")] public int Bitrate;
+        [System.Runtime.Serialization.DataMember(Name="forceKeyFrame")] public bool ForceKeyFrame;
         [System.Runtime.Serialization.DataMember(Name="kind")] public string Kind="";
         [System.Runtime.Serialization.DataMember(Name="code")] public int Code;
         [System.Runtime.Serialization.DataMember(Name="down")] public bool Down;

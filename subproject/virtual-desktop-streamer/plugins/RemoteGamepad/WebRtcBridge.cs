@@ -17,10 +17,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int disposed;
         public Task Completion { get; }
 
-        public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token)
+        public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard")
         {
             stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-            process = LocalWorker.Start(executable, LocalWorker.Quote(address));
+            process = LocalWorker.Start(executable, LocalWorker.Quote(address)+" "+LocalWorker.Quote(VirtualDesktopClient.Shared.BrowserBandwidth.Parse(bandwidth).Name));
             Completion = Task.Run(async () => {
                 while (!stop.IsCancellationRequested)
                 {
@@ -30,7 +30,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     RemoteReply message;
                     using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(line)))
                         message = (RemoteReply)new DataContractJsonSerializer(typeof(RemoteReply)).ReadObject(stream)!;
-                    if (message.Type != "rtc.answer" && message.Type != "rtc.ice" && message.Type != "rtc.state" && message.Type != "rtc.stats" && message.Type != "rtc.error")
+                    if (message.Type != "rtc.answer" && message.Type != "rtc.ice" && message.Type != "rtc.state" && message.Type != "rtc.stats" && message.Type != "rtc.error" && message.Type!="rtc.encoding")
                         throw new InvalidDataException("WebRTC 工作组件响应无效");
                     await reply(message).ConfigureAwait(false);
                     if (message.Type == "rtc.error") throw new IOException("WebRTC 协商或媒体失败");

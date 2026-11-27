@@ -7,6 +7,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../virtual-desktop-client/src/Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
     <PackageReference Include="Concentus" Version="2.2.3" />
     <Compile Include="../../../virtual-desktop-client/src/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="FragmentedMp4Reader.cs" />

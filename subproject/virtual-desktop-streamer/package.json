@@ -2,6 +2,7 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
+    "test:webrtc:relay": "dotnet run --project tests/BrowserMediaSmoke/BrowserMediaSmoke.csproj -c Release -- --relay",
     "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release && dotnet build tools/PluginFeatures/PluginFeatures.csproj -c Release && dotnet build tools/BrowserMedia/BrowserMedia.csproj -c Release",
     "test": "dotnet run --project tests/HostTests/HostTests.csproj -c Release --",
     "test:web": "node scripts/test-dashboard.cjs",

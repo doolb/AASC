@@ -14,3 +14,6 @@
 - [SIPSorcery 官方源码](https://github.com/sipsorcery-org/sipsorcery)、[NuGet 10.0.17](https://www.nuget.org/packages/SIPSorcery/10.0.17)：ICE/DTLS/RTP/SRTP 与 H264 传输，锁定版本及依赖见 BrowserMedia/packages.lock.json。实际包许可含 BSD3 与额外地域限制，完整文本随组件 licenses 分发，不能简称没有附加条件的 BSD。
 - [Concentus 官方项目](https://github.com/lostromb/concentus)、[NuGet 2.2.3](https://www.nuget.org/packages/Concentus/2.2.3)：受管 Opus 编码，保留实际包 LICENSE。
 - [RFC8834](https://www.rfc-editor.org/rfc/rfc8834.html)、[RFC6184](https://www.rfc-editor.org/rfc/rfc6184.html)：WebRTC RTP/SRTP 与 H264 RTP 封装、SDP profile/level 和分包模式；实际编码能力仍以浏览器与宿主协商为准。
+
+- [RFC8836 实时媒体拥塞控制要求](https://www.rfc-editor.org/rfc/rfc8836.html)：低延迟、速率适应与避免队列堆积的设计依据；本实现使用应用层接收反馈，不宣称完整GoogCC。
+- [WebRTC统计标准](https://www.w3.org/TR/webrtc-stats/)：浏览器接收端packetsLost、jitter、framesDecoded和候选对RTT指标。

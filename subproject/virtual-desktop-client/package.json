@@ -2,6 +2,7 @@
   "name": "aasc-virtual-desktop-client",
   "private": true,
   "scripts": {
+    "publish:browser-core": "dotnet publish src/Client.BrowserCore/Client.BrowserCore.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/browser-core",
     "build": "dotnet build src/Client.Core/Client.Core.csproj -c Release && dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64",
     "build:android": "sh scripts/build-android.sh",
     "test": "dotnet run --project tests/InputBridgeSmoke/InputBridgeSmoke.csproj -c Release && dotnet run --project tests/UnifiedSmoke/UnifiedSmoke.csproj -c Release",

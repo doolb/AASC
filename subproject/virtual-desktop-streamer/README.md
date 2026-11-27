@@ -169,3 +169,5 @@ Windows 原生 H.264 播放器已部署，详见 [客户端使用说明](../virt
 ## 普通网页 WebRTC
 
 普通浏览器已使用 WebRTC H.264/Opus，入口仍为 `http://192.168.1.101:38960/`；WPF 保留现有播放器，Android 保留现有原生流程。宿主采集/编码与原协议桥接继续使用，认证/控制/配置仍走现有 WS；服务端现有 Core/DLL/FFmpeg 不在本次删除范围。WebRTC 组件由插件拥有生命周期，无独立 HTTP 服务或 Linux 中转。构建、独立部署、编码兼容与 Windows/跨机器验证见 [使用说明](docs/usage/unified-client.md#普通网页-webrtc)。
+
+普通网页现支持300KB/s低带宽档位，重连保留、下次启动视频生效；视频目标最高1.5Mbps、Opus48kbps、请求30fps，接收反馈可降低宿主码率，画面继续来自宿主。保留宿主实际分辨率与WPF/Android既有入口。构建成套媒体组件前，先在virtual-desktop-client运行 `npm run publish:browser-core`，再执行本项目 `npm run publish:browser-media` 和 `npm run package:browser-media`；详见[使用说明](docs/usage/unified-client.md)。

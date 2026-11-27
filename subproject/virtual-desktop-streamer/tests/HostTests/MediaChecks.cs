@@ -128,6 +128,13 @@ internal static class MediaChecks
                 await Send(legacy,new{type="session.authenticate",token},timeout.Token);await Receive(legacy,timeout.Token);
                 await Send(current,new{type="config.set",autoSleep=false,id="config-1"},timeout.Token);
                 foreach(var peer in new[]{current,observer}) check((await Receive(peer,timeout.Token)).GetProperty("id").GetString()=="config-1","配置修改广播所有控制端");
+                await Send(current,new{type="config.set",scope="browser.media",browserBandwidth="standard",id="bandwidth-1"},timeout.Token);
+                foreach(var peer in new[]{current,observer}) {
+                    var profile=await Receive(peer,timeout.Token);
+                    check(profile.GetProperty("scope").GetString()=="browser.media"&&System.Text.Json.JsonDocument.Parse(profile.GetProperty("data").GetString()!).RootElement.GetProperty("browserBandwidth").GetString()=="standard","网页档位持久化后广播所有现代控制端");
+                }
+                await Send(current,new{type="config.set",scope="browser.media",browserBandwidth="unsafe",id="invalid-profile"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_bandwidth_profile","非法网页带宽配置拒绝且不关闭控制会话");
                 await Send(legacy,new{type="session.ping"},timeout.Token);
                 check((await Receive(legacy,timeout.Token)).GetProperty("type").GetString()=="session.pong","旧会话不接收新版配置广播");
                 await Send(current,new{type="audio.start"},timeout.Token);await Receive(current,timeout.Token);backend.Emit(new byte[]{11,22,33,44});
@@ -167,6 +174,11 @@ internal static class MediaChecks
         plugin.Stop();
         check(true, "插件重复启停可重新绑定端口且不遗留工作线程");
         var store=new OptionStore(data);check(!store.Read().AutoSleep,"自动睡眠默认关闭");store.Set(true);check(new OptionStore(data).Read().AutoSleep,"权威配置跨实例持久化");store.Set(false);
+        string oldOptions=Path.Combine(root,"legacy-options");Directory.CreateDirectory(oldOptions);File.WriteAllText(Path.Combine(oldOptions,"remote-options.json"),"{\"autoSleep\":false}");
+        check(new OptionStore(oldOptions).Read().BrowserBandwidth=="low300","旧配置缺失网页档位时使用300KB/s明确默认值");
+        store.SetBrowserBandwidth("standard");store.Set(true);
+        check(new OptionStore(data).Read().BrowserBandwidth=="standard","旧自动睡眠配置修改不覆盖网页带宽档位");
+        store.SetBrowserBandwidth("low300");check(store.Read().AutoSleep,"网页带宽修改保留其他权威配置");store.Set(false);
         int sleeps=0;using(var coordinator=new SleepCoordinator(()=>{Interlocked.Increment(ref sleeps);return Task.CompletedTask;},80)) {
             coordinator.Configure(true);coordinator.Connect();coordinator.Disconnect();await Task.Delay(20);coordinator.Connect();await Task.Delay(100);check(sleeps==0,"重连取消睡眠倒计时");
             coordinator.Disconnect();await Task.Delay(150);check(sleeps==1,"最后会话断开仅执行一次睡眠");
@@ -178,7 +190,7 @@ internal static class MediaChecks
             for(int attempt=0;attempt<2;attempt++) {
                 var bridge=Activator.CreateInstance(bridgeType,true)!;bool failed=false;
                 try {
-                    var task=(Task)bridgeType.GetMethod("StartAsync")!.Invoke(bridge,new object[]{new RemoteConfig{CorePath="/usr/bin/false"},"127.0.0.1",data,(Func<byte,byte[],Task>)((_,_)=>Task.CompletedTask),CancellationToken.None,false})!;
+                    var task=(Task)bridgeType.GetMethod("StartAsync")!.Invoke(bridge,new object?[]{new RemoteConfig{CorePath="/usr/bin/false"},"127.0.0.1",data,(Func<byte,byte[],Task>)((_,_)=>Task.CompletedTask),CancellationToken.None,false,null})!;
                     try { await task.WaitAsync(TimeSpan.FromSeconds(3)); } catch(IOException){failed=true;}
                     check(failed,"原协议首帧失败及时回收租约，第 "+attempt+" 次");
                 } finally { ((IDisposable)bridge).Dispose(); }

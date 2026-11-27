@@ -3,6 +3,18 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const directory = path.resolve(__dirname, '../artifacts/browser-media');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+// 网页专用原协议组件与媒体桥必须成套校验发布，避免新插件遇到仍固定100Mbps的旧组件。
+const core = path.resolve(__dirname,'../artifacts/browser-core');
+if(!fs.existsSync(path.join(core,'Client.Core.exe')))throw new Error('请先在 virtual-desktop-client 执行 publish:browser-core');
+function copyCore(folder,target) {
+  fs.mkdirSync(target,{recursive:true});
+  for(const entry of fs.readdirSync(folder,{withFileTypes:true})) {
+    if(entry.isSymbolicLink())throw new Error('网页原协议组件不允许符号链接');
+    if(entry.isDirectory())copyCore(path.join(folder,entry.name),path.join(target,entry.name));
+    else if(!entry.name.endsWith('.pdb'))fs.copyFileSync(path.join(folder,entry.name),path.join(target,entry.name));
+  }
+}
+copyCore(core,path.join(directory,'core'));
 // 许可与版本锁定随工作组件一起发布；主工程不收录运行时二进制。
 const assets = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../tools/BrowserMedia/obj/project.assets.json')));
 for (const library of Object.values(assets.libraries)) {

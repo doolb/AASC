@@ -25,7 +25,7 @@ function Upload-Plugin([string]$file){
 }
 try {
     $manifest=[IO.File]::ReadAllText((Join-Path $WorkersDirectory 'browser-media-manifest.json'))|ConvertFrom-Json
-    if($manifest.version -notmatch '^[0-9a-f]{12}$' -or -not ($manifest.files|Where-Object{$_.path -eq 'BrowserMedia.exe'})){throw 'Invalid browser media manifest'}
+    if($manifest.version -notmatch '^[0-9a-f]{12}$' -or -not ($manifest.files|Where-Object{$_.path -eq 'BrowserMedia.exe'}) -or -not ($manifest.files|Where-Object{$_.path -eq 'core/Client.Core.exe'})){throw 'Invalid paired browser media manifest'}
     Reject-Links $RuntimeRoot;Reject-Links $WorkersDirectory;Reject-Links $PluginHome;Reject-Links $PluginAssemblyPath
     foreach($entry in $manifest.files){
         if($entry.path -notmatch '^[A-Za-z0-9_./+-]+$' -or $entry.path.Contains('..') -or [IO.Path]::IsPathRooted($entry.path)){throw 'Invalid package path'}
@@ -60,6 +60,7 @@ try {
     $createdRule=$rule
     Action-Plugin 'disable';$changed=$true
     $config|Add-Member -NotePropertyName 'browserMediaPath' -NotePropertyValue $worker -Force
+    $config|Add-Member -NotePropertyName 'corePath' -NotePropertyValue (Join-Path $destination 'core\Client.Core.exe') -Force
     [IO.File]::WriteAllText($configPath,($config|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     Upload-Plugin $PluginAssemblyPath;Action-Plugin 'enable'
     $status=Invoke-RestMethod ($base+'plugins') -Headers $headers -TimeoutSec 10

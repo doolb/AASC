@@ -8,3 +8,5 @@ Windows 自包含包可用 `Client.Wpf.exe --native-test <IP> <端口> <私有To
 
 
 网页 WebRTC 迁移后，101 默认 Chromium 实际77帧1920×1080、非零Opus音频能量、截图、停止/重连通过；39→101跨机SRTP收到20帧，收到H264可实际解码。网页退出组件为0，原WPF64129e6ed362继续30帧/DXGI/退出0。本轮仅更新共享网页的普通浏览器分支，未重发Windows/Android原生包。测试命令和编码能力边界见 [Streamer自测](../../virtual-desktop-streamer/docs/self-test.md#webrtc-分流)。
+
+网页低带宽回归（2026-11-27）：npm run build通过；本机仅装.NET10时用DOTNET_ROLL_FORWARD=Major npm test通过现有输入与统一协议测试。Streamer HostTests169、媒体30项；Windows真实300KB/s网络约束60秒出画/声音/零位移输入/截图/重连/时钟推进通过，WPF原包64129e6ed362仍30帧/DXGI/退出码0。Android原生未改，本轮不宣称新增APK实机覆盖。

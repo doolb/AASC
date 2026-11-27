@@ -94,3 +94,9 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 每个已认证会话最多拥有一个 WebRTC 组件，只有原生租约成功的会话能接宿主流。标准输入串行写入、单包上限 32MiB，解析器有界；协商限时并等新 IDR 后开始传输。关闭/失败/卸载先取消并终止所属组件，再清理原协议组件、输入与媒体租约。组件不提供独立 HTTP 控制服务；UDP 仅为 WebRTC 媒体，Windows 防火墙按组件程序、本机绑定地址与 LocalSubnet 限定。无 Linux 中转，保留局域网 HTTP 和当前 Token。
 
 已在 101 独立版本目录部署 211 个运行文件（包版本 3e25971a50e5），保留原配置与 DLL 备份。Windows Chromium 实际 1920×1080、77 帧解码及非零 Opus 音频能量、截图/停止/重连/退出通过；39→101 跨机器 UDP/DTLS/SRTP 收到 20 帧，另验证收到的 H264 可解码。网页退出后组件为零，旧 WPF 版本 64129e6ed362 仍正常呈现 30 帧、DXGI 输出、退出码 0。此为短时功能验证，不代表端到端延迟或长时弱网测试完成。
+
+## 普通网页低带宽档位（2026-11-27，已部署）
+
+共享网页新增300KB/s与标准档位，经config.set(scope=browser.media)/config.current持久化和广播；重连恢复，缺配置默认low300，下次启动视频生效。普通浏览器每2秒反馈接收丢包、jitter、RTT与解码增长，由服务端降低/恢复宿主编码目标；网页显示目标码率/帧率，不能作为线速或实际帧率。保留宿主实际分辨率，不切换显示器模式。
+
+共享BrowserBandwidth由插件、BrowserMedia与Core链接，low300视频上限1.5Mbps、Opus48kbps、请求30fps；原生入口不传参数时仍为原值。Client.BrowserCore独立.NET10项目链接Core源码，输出Client.Core.exe，与BrowserMedia成套部署；Client.Core默认.NET6和现有WPF包不重发布，Android原生流程不变。低带宽RTP使用实际时钟消除宿主帧率取整造成的偏移。101在300000字节/秒网络约束下完成60秒真实出画/音频/输入/截图/重连，原WPF包回归通过；详见Streamer任务记录。

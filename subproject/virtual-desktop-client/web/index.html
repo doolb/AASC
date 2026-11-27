@@ -13,6 +13,7 @@
 <fieldset><legend>宿主画面与功能</legend>
 <label>原厂账号（原生直连）<input id="account" autocomplete="off"></label><br>
 <button id="videoStart" disabled>原协议视频</button><button id="videoStop" disabled>停止视频</button><button id="snapshot" disabled>宿主截图</button><button id="nativeVideo">打开原生视频客户端</button>
+<label id="browserBandwidthLabel" hidden>网页带宽 <select id="browserBandwidth" disabled><option value="low300">300 KB/s（低带宽）</option><option value="standard">标准</option></select>（下次启动视频生效）</label><p id="rtcMetrics" hidden></p>
 <video id="video" autoplay playsinline style="width:100%;display:none"></video><img id="snapshotImage" alt="宿主截图" style="max-width:100%;display:none">
 <label><input id="relative" type="checkbox">相对鼠标</label><label><input id="virtualDesktop" type="checkbox">虚拟桌面绝对坐标</label><br>
 <button id="telemetry" disabled>查看性能</button><pre id="metrics"></pre>
@@ -67,10 +68,11 @@
   };
   // WebView 的平台接口在本地页面加载前注入；仅普通浏览器切换到 WebRTC。
   const webRtcPage = !window.chrome?.webview && !window.AascPlatform;
-  let rtc = null, rtcId = null, rtcRemoteReady = false, rtcTimer = null;
+  let rtc = null, rtcId = null, rtcRemoteReady = false, rtcTimer = null, rtcFeedback = null;
   let localIce = [], remoteIce = [], wantsAudio = false;
   const stopRtc = () => {
     clearTimeout(rtcTimer);rtcTimer=null;rtc?.close();rtc=null;rtcId=null;rtcRemoteReady=false;
+    clearInterval(rtcFeedback);rtcFeedback=null;byId('rtcMetrics').hidden=true;
     localIce=[];remoteIce=[];byId('video').srcObject=null;
   };
   const startRtc = async () => {
@@ -90,7 +92,18 @@
     };
     current.onconnectionstatechange = () => {
       if(current!==rtc)return;
-      if(current.connectionState==='connected'){clearTimeout(rtcTimer);status('WebRTC 音视频已连接');}
+      if(current.connectionState==='connected'){
+        clearTimeout(rtcTimer);status('WebRTC 音视频已连接');
+        if(!rtcFeedback)rtcFeedback=setInterval(async()=>{
+          try {
+            const stats=await current.getStats();if(current!==rtc)return;
+            const values=Array.from(stats.values());
+            const inbound=values.find(item=>item.type==='inbound-rtp'&&item.kind==='video');
+            const pair=values.find(item=>item.type==='candidate-pair'&&item.nominated&&item.state==='succeeded');
+            if(inbound)send({type:'rtc.feedback',id,data:JSON.stringify({lost:Math.max(0,inbound.packetsLost||0),received:inbound.packetsReceived||0,decoded:inbound.framesDecoded||0,bytes:inbound.bytesReceived||0,jitter:inbound.jitter||0,rtt:pair?.currentRoundTripTime||0})});
+          }catch{ /* 断线或浏览器统计暂不可用时等待下次采样，不能积压旧反馈。 */ }
+        },2000);
+      }
       if(current.connectionState==='failed'){send({type:'rtc.stop',id});resetVideo();nativeVideo=false;status('WebRTC 连接失败，请重新连接视频');}
     };
     try {
@@ -128,7 +141,7 @@
     socket = null;
     if (audioContext) await audioContext.close();
     audioContext = null;
-    for(const id of ['videoStart','snapshot','telemetry','autoSleep','sleep','videoStop']) byId(id).disabled=true;
+    for(const id of ['videoStart','snapshot','telemetry','autoSleep','sleep','videoStop','browserBandwidth']) byId(id).disabled=true;
     byId('connect').disabled = false; byId('disconnect').disabled = true; byId('audio').disabled = true; byId('gamepad').disabled = true;
   };
   byId('connect').addEventListener('click', () => {
@@ -150,6 +163,7 @@
             localStorage.setItem('vd.address',byId('address').value.trim());
             for(const id of ['videoStart','snapshot'])byId(id).disabled=!message.video;if(webRtcPage)byId('videoStart').disabled=!message.webrtc;byId('telemetry').disabled=!message.telemetry;for(const id of ['autoSleep','sleep'])byId(id).disabled=!message.power;
             ready = true; byId('disconnect').disabled = false; byId('audio').disabled = !message.audio; byId('gamepad').disabled = !message.gamepad;
+            byId('browserBandwidth').disabled=!webRtcPage||!message.webrtc;
             ping = setInterval(() => send({type:'session.ping'}),5000);
             status('已认证连接。音频与控制由宿主提供。');
           }
@@ -166,6 +180,10 @@
               if(rtcRemoteReady)await active.addIceCandidate(candidate);else if(remoteIce.length<128)remoteIce.push(candidate);
             }
             if(message.type==='rtc.error'){send({type:'rtc.stop',id:rtcId});resetVideo();nativeVideo=false;status('WebRTC 协商或媒体失败：'+message.error);}
+            if(message.type==='rtc.stats'){
+              const media=JSON.parse(message.data);byId('rtcMetrics').hidden=false;
+              byId('rtcMetrics').textContent=`${media.width}×${media.height} / ${media.frameRate} fps目标 / 视频 ${(media.videoBitrate/1000000).toFixed(2)} Mbps / 音频 ${media.audioBitrate/1000} kbps`;
+            }
           }
           if (message.type === 'video.format' && !rtc) prepareVideo(message.data);
           if (message.type === 'session.pong' && message.id==='native-handoff' && nativeHandoff) {
@@ -174,7 +192,10 @@
             if(audioContext){audioContext.close();audioContext=null;}
             platform({type:'native.video',...details});
           }
-          if (message.type === 'config.current' && !message.scope) byId('autoSleep').checked=JSON.parse(message.data).autoSleep;
+          if (message.type === 'config.current' && (!message.scope||message.scope==='browser.media')) {
+            const config=JSON.parse(message.data);byId('autoSleep').checked=config.autoSleep;
+            byId('browserBandwidth').value=config.browserBandwidth||'low300';
+          }
           if (message.type === 'telemetry.sample') {
             const m=JSON.parse(message.data);const value=(v,suffix='')=>v==null?'不可用':Number(v).toFixed(1)+suffix;
             byId('metrics').textContent=`CPU ${value(m.cpuPercent,'%')} / ${value(m.cpuPowerWatts,' W')}\n内存 ${value(m.memoryUsedBytes==null?null:m.memoryUsedBytes/1048576,' MB')} / ${value(m.memoryTotalBytes==null?null:m.memoryTotalBytes/1048576,' MB')}\nGPU ${m.gpuName||'不可用'} ${value(m.gpuPercent,'%')} / ${value(m.gpuPowerWatts,' W')}\n前台 ${m.foregroundApp||'不可用'} ${value(m.foregroundFps,' FPS')} ${m.fpsStatus||''}`;
@@ -273,6 +294,7 @@
     for (const name of ['pointerup','pointercancel']) trigger.addEventListener(name, () => { trigger.value = 0; gamepad[`${side}Trigger`] = 0; sendGamepad(); });
   }
   byId('autoSleep').addEventListener('change',()=>{byId('autoSleep').disabled=true;send({type:'config.set',autoSleep:byId('autoSleep').checked});setTimeout(()=>{byId('autoSleep').disabled=!ready;},500);});
+  byId('browserBandwidth').addEventListener('change',()=>send({type:'config.set',scope:'browser.media',browserBandwidth:byId('browserBandwidth').value}));
   byId('telemetry').addEventListener('click',()=>send({type:'telemetry.start'}));
   byId('sleep').addEventListener('click',()=>send({type:'power.sleep'}));
   byId('snapshot').addEventListener('click',()=>send({type:'desktop.snapshot',id:globalThis.crypto?.randomUUID?.()||String(Date.now())}));
@@ -295,6 +317,7 @@
     if(!platform({type:'native.video',address:byId('address').value.trim(),account:byId('account').value.trim()}))status('原生视频入口需要 Windows 或 Android 客户端');
   });
   if(webRtcPage)byId('videoStart').textContent='WebRTC 视频';
+  byId('browserBandwidthLabel').hidden=!webRtcPage;
   if(window.chrome?.webview)byId('nativeVideo').textContent='打开 Windows 原生播放器';
   window.chrome?.webview?.addEventListener("message",event=>window.aascPlatformReceive(event.data));
   window.aascPause=()=>{release();close();};

@@ -5,5 +5,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../Shared/FrameFeedback.cs" Link="FrameFeedback.cs" /><Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../Shared/FrameFeedback.cs" Link="FrameFeedback.cs" /><Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" /><Compile Include="../Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" /></ItemGroup>
 </Project>

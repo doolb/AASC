@@ -96,3 +96,8 @@
 
 - [2026-11-26] 按用户最新要求保留 Android 现有原协议、MediaCodec/AudioTrack 和输入反馈，不纳入 WebRTC 替换或厂商 DLL 移除。同步待确认 design/spec/todo/task，未修改实现或部署新协议。
   - 查阅 Moonlight 官方 FAQ、GameStream 核心库及 WebRTC 缓冲接口说明：原生链路通常更容易优化最低端到端延迟属于机制推断，不承诺固定协议差值；浏览器仍需 WebRTC 等协议适配，当前无两方案同条件实测。
+
+### 网页300KB/s低带宽
+
+- ✅ [2026-11-27] 共享网页加入持久化带宽档位和接收反馈，Core为网页设置独立码率/帧率；新增Client.BrowserCore/.NET10独立项目和publish:browser-core，原Core默认.NET6与WPF包保持原状。
+  - 300KB/s限速60秒实际解码2013帧1920×1080，音视频载荷平均144200字节/秒，声音、控制、截图、重连与播放时钟通过；既有WPF64129e6ed362原包回归通过，Android原生代码未改。客户端npm run build与DOTNET_ROLL_FORWARD=Major npm test通过，更多平台/弱网长时验证另列待办。
