@@ -1,21 +1,21 @@
 # 使用统一入口
 
-普通网页可选择“300 KB/s（低带宽）”档位，保存后下次启动视频生效；配置会在重连时恢复。视频上限1.5Mbps、声音48kbps、帧率30fps，丢包时降低宿主编码码率；实际分辨率沿用宿主。WPF与Android默认参数不变。网页专用服务端工作组件通过 `npm run publish:browser-core` 构建.NET10自包含版本，与BrowserMedia成套部署；不会替换现有WPF客户端包。
+普通网页可选择“300 KB/s（低带宽）”档位，保存后下次启动视频生效；配置会在重连时恢复。视频上限1.5Mbps、声音48kbps、帧率30fps，丢包时降低宿主编码码率；实际分辨率沿用宿主。WPF与Android默认参数不变。网页专用服务端工作组件通过 `npm run publish:browser-core` 构建.NET10自包含版本，与BrowserMedia成套部署。
 
-网页打开 `http://192.168.1.101:38960/`，输入管理页设置的 Token；无需打开视频即可使用宿主音频和控制，截图、监控、电源按实际能力启用。普通浏览器点击“WebRTC 视频”，通过 MediaStream 播放 H.264/Opus；“播放系统音频”启用声音。停止、截图和重新连接均可使用。管理页为 `http://192.168.1.101:38890/`。
+网页打开 `http://192.168.1.101:38960/`，输入管理页设置的 Token；无需打开视频即可使用宿主音频和控制，截图、监控、电源按实际能力启用。普通浏览器进入工作台点击“开始视频”，通过 MediaStream 播放 H.264/Opus；“播放声音”启用声音。停止、截图和重新连接均可使用。管理页为 `http://192.168.1.101:38890/`。
 
-Windows 使用桌面的 `Virtual Desktop Unified`，认证后点击“打开 Windows 原生播放器”。也可使用 `Virtual Desktop Native`，或直接运行 `Client.Wpf.exe --native`，填写 IP、38960 端口与 Token；声音选项在连接前选择。原生播放不依赖 WebView2、客户端 FFmpeg、厂商 DLL 或 Core；默认统一页面仍需要 WebView2。当前自包含 .NET 10 包在 101 的 `D:\AASC-Tools\NativeWpf\64129e6ed362`，整目录复制即可使用。服务器仍需要现有 Streamer 与媒体适配组件。
+Windows 使用桌面的 `Virtual Desktop Unified` 或 `Virtual Desktop Native`，两者现在打开同一套 .NET 10 WPF 原生控件界面。设备页填写地址、端口和 Token，点击“连接音频与控制”，随后在工作台“开始视频”。声音、宿主截图、键鼠快捷键、手柄、性能和电源集中在可收起控制中心。默认入口和 `--native` 均无需 WebView2、客户端 FFmpeg、厂商 DLL 或 Core；`--native-test` 私有文件回归入口继续保留。
 
-原生窗口通过 Media Foundation 解码 H.264、D3D11 呈现，播放 PCM、发送键鼠/XInput 与震动反馈。关闭播放器后统一页继续连接，可使用监控、电源及截图。当前只验收 H.264；HEVC/AV1、物理手柄效果、完整中文输入和长时负载仍待验证或实现。
+WPF 经现有插件 WS v2 接收 H.264/fMP4 与 PCM，继续使用 Media Foundation、D3D11 和 NAudio。停止视频保留控制连接；失焦、切换工具、断开和关闭释放输入。独立截图显示后，界面等待服务端 `desktop.ready` 归还临时媒体租约，再允许启动视频。真实设备睡眠有确认框。
 
-Android 保持现有 APK 与原生入口，视频用 MediaCodec，声音用 AudioTrack，协议程序集保留。HTTP 网页的实体手柄支持取决于浏览器，可用虚拟手柄或原生客户端。后台、失焦和断线释放控制。
+Android 0.2（versionCode 2）入口使用 .NET Android 原生控件，设备页可连接插件控制中心，独立播放声音使用 AudioTrack。原生视频单独填写原厂账号，进入原生工作台后继续 DirectSession、MediaCodec/AudioTrack 及既有协议程序集。开始原生视频前，通过插件停止媒体并等待心跳同步回执，再关闭插件会话；不跨 Activity 传递 Token。视频工作台按画面/声音、键鼠、手柄、设备分组，工具可收起，返回或后台释放输入。键盘中文、原生多点触控及更多设备兼容仍待后续。
 
 Token 只存在客户端会话内存，重新打开需再次输入；服务端把用户设置保存到私有目录，重启仍使用同一个。设置入口在管理页“设置连接令牌”，支持短值、长值和中文，首尾空格属于令牌内容；没有业务层 min/max，仍受通用消息和 HTTP 容量约束。空字符串暂按未设置处理，LAN 仍需非空 Token。本机 `127.0.0.1:38890` 自动显示插件，可主动查看/复制/隐藏当前 Token；`127.0.0.1:38960` 可留空连接。本机指访问者所在机器，远程即使认证也不能读取 Token。
 
-构建：`npm run publish:native`；拆封自测：`npm run test:native -- <宿主fMP4>`；共享输入等：`npm test`（仅装 .NET 10 的 Linux 可加 `DOTNET_ROLL_FORWARD=Major`）。Android 构建继续用 `npm run build:android` 与已有 VendorAssembliesDir/AndroidSdkDirectory。运行时、厂商 DLL、APK、ZIP 和凭据不提交 Git。
+构建：`npm run package:native` 在全新 `artifacts/native-ui-*` 目录发布并生成逐项 SHA-256 清单，避免旧 WebView2 文件混入；`npm run publish:native` 保留原发布入口。UI自测：`npm run test:ui`；拆封自测：`npm run test:native -- <宿主fMP4>`；共享输入等：`npm test`（仅装 .NET 10 的 Linux 可加 `DOTNET_ROLL_FORWARD=Major`）。Android 构建继续用 `npm run build:android` 与已有 VendorAssembliesDir/AndroidSdkDirectory。运行时、厂商 DLL、APK、ZIP 和凭据不提交 Git。
 
-默认统一页需要微软签名 WebView2 Runtime。101 的 `Virtual Desktop Unified` 已使用 D 盘固定版 158.0.4370.45；其他机器可安装 Evergreen，或使用 Streamer 的 `npm run start:unified:windows -- -ClientPath <EXE> -BrowserExecutableFolder <固定版目录>`，只影响本次子进程环境。
+Windows 安装可用 `npm run install:native:windows -- -Source <全新包目录> -ReportPath <报告>`，验证后加 `-UpdateShortcuts` 更新桌面入口；按版本目录安装并保留旧包。仅更新网页资源时，Streamer 提供 `npm run install:client-web:windows -- -ReportPath <报告>`，备份旧插件并在失败时恢复，不改变媒体配置。
 
 服务端构建、部署和真实回归见 [Streamer 使用说明](../../virtual-desktop-streamer/docs/usage/unified-client.md)。
 
-网页需要可协商宿主 H.264 profile 的浏览器；101 默认图形环境已实际通过，禁用 GPU 的测试配置曾缺少 High 编码族而拒绝连接。不要把不兼容的 profile 伪装为 Baseline。新网页视频会话采用 WebRTC，认证、控制和附加功能仍使用 WS；只播放无视频系统音频时仍为既有 PCM/WebAudio。WPF 与 Android 保留现有路径，不需要替换 Windows 发布包或 Android APK。服务端 Core/厂商协议 DLL/FFmpeg 仍为宿主码流桥接组件。
+网页需要可协商宿主 H.264 profile 的浏览器；101 默认图形环境已实际通过，禁用 GPU 的测试配置曾缺少 High 编码族而拒绝连接。不要把不兼容的 profile 伪装为 Baseline。新网页视频会话采用 WebRTC，认证、控制和附加功能仍使用 WS；只播放无视频系统音频时仍为既有 PCM/WebAudio。WPF 与 Android 保留现有路径，三端UI更新需要各自新客户端包，媒体分流方式延续既有实现。服务端 Core/厂商协议 DLL/FFmpeg 仍为宿主码流桥接组件。

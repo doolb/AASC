@@ -21,9 +21,9 @@ public sealed class MainActivity : Activity
     private LinearLayout controls = null!;
     private AspectSurfaceView surface = null!;
     private Button menu = null!;
-    private HorizontalScrollView keyBar = null!;
-    private HorizontalScrollView actionsScroll = null!;
+    private ScrollView keyBar = null!;
     private VirtualPadView virtualPad = null!;
+    private ScrollView centerScroll = null!;
     private ImeEditText ime = null!;
     private ScaleGestureDetector? scaleDetector;
     private DirectSession? session;
@@ -44,78 +44,43 @@ public sealed class MainActivity : Activity
     protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
-        var root = new FrameLayout(this); root.SetBackgroundColor(Color.Black);
-        surface = new AspectSurfaceView(this) { Clickable = true, FocusableInTouchMode = true };
-        root.AddView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent, GravityFlags.Center));
-        virtualPad = new VirtualPadView(this) { Visibility = ViewStates.Gone };
-        virtualPad.Changed = (buttons, lx, ly, rx, ry, lt, rt) => { virtualButtons = buttons; virtualLx = lx; virtualLy = ly; virtualRx = rx; virtualRy = ry; virtualLt = lt; virtualRt = rt; SendGamepad(); };
-        root.AddView(virtualPad, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        controls = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        controls.SetBackgroundColor(Color.White);
-        address = new EditText(this) { Hint = "Streamer IPv4 地址" }; address.SetSingleLine(true);
-        account = new EditText(this) { Hint = "账号" }; account.SetSingleLine(true);
-        address.SetTextColor(Color.Black); address.SetHintTextColor(Color.DarkGray);
-        account.SetTextColor(Color.Black); account.SetHintTextColor(Color.DarkGray);
-        address.Text=Intent?.GetStringExtra("address")??"";account.Text=Intent?.GetStringExtra("account")??"";
-        var buttons = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        var connect = new Button(this) { Text = "连接" };
-        var disconnect = new Button(this) { Text = "断开" };
-        var keyboard = new Button(this) { Text = "键盘" };
-        var keys = new Button(this) { Text = "按键" };
-        var pad = new Button(this) { Text = "手柄" };
-        var mode = new Button(this) { Text = "模式：触控" };
-        var resetZoom = new Button(this) { Text = "重置缩放" };
-        status = new TextView(this) { Text = "等待连接" }; status.SetTextColor(Color.Black);
-        metricsView = new TextView(this) { Text = "帧率：--  网络往返：--", Visibility = ViewStates.Gone, TextSize = 11 };
-        metricsView.SetTextColor(Color.White); metricsView.SetBackgroundColor(Color.Argb(180, 0, 0, 0)); metricsView.SetPadding(6, 3, 6, 3);
-        buttons.AddView(connect); buttons.AddView(disconnect);
-        controls.AddView(address); controls.AddView(account); controls.AddView(buttons); controls.AddView(status);
-        var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        actions.AddView(keyboard); actions.AddView(keys); actions.AddView(pad); actions.AddView(mode); actions.AddView(resetZoom);
-        actionsScroll = new HorizontalScrollView(this) { Visibility = ViewStates.Gone }; actionsScroll.AddView(actions); controls.AddView(actionsScroll);
-        root.AddView(controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top));
-        root.AddView(metricsView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Right));
-        keyBar = new HorizontalScrollView(this) { Visibility = ViewStates.Gone };
-        var keyRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        foreach (var pair in new (string Label, ushort Code)[] { ("Esc", 1), ("Tab", 15), ("Ctrl", 29), ("Shift", 42), ("Alt", 56), ("W", 17), ("A", 30), ("S", 31), ("D", 32), ("空格", 57), ("回车", 28), ("↑", 57416), ("↓", 57424), ("←", 57419), ("→", 57421) })
-        {
-            var key = new Button(this) { Text = pair.Label }; key.SetAllCaps(false);
-            key.Touch += (_, args) => { if (args.Event == null) return; if (args.Event.ActionMasked == MotionEventActions.Down) session?.Key(pair.Code, true); if (args.Event.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel) session?.Key(pair.Code, false); args.Handled = true; };
-            keyRow.AddView(key);
-        }
-        foreach (var pair in new (string Label, int Kind)[] { ("左键", 1), ("右键", 2), ("中键", 3) })
-        {
-            var button = new Button(this) { Text = pair.Label };
-            button.Touch += (_, args) =>
-            {
-                if (args.Event == null) return;
-                if (args.Event.ActionMasked is MotionEventActions.Down or MotionEventActions.Up or MotionEventActions.Cancel)
-                {
-                    var pressed = args.Event.ActionMasked == MotionEventActions.Down;
-                    session?.Mouse(0, 0, pressed && pair.Kind == 1, pressed && pair.Kind == 2, pressed && pair.Kind == 3);
-                }
-                args.Handled = true;
-            };
-            keyRow.AddView(button);
-        }
-        foreach (var pair in new (string Label, int Scroll)[] { ("滚↑", 1), ("滚↓", -1) })
-        { var button = new Button(this) { Text = pair.Label }; button.Click += (_, _) => session?.Mouse(0, 0, false, false, false, pair.Scroll); keyRow.AddView(button); }
-        keyBar.AddView(keyRow); root.AddView(keyBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.CenterHorizontal));
-        menu = new Button(this) { Text = "菜单", Visibility = ViewStates.Gone, TextSize = 11 }; menu.SetAllCaps(false); menu.SetPadding(0, 0, 0, 0);
-        var density = Resources?.DisplayMetrics?.Density ?? 1;
-        root.AddView(menu, new FrameLayout.LayoutParams((int)(60 * density), (int)(40 * density), GravityFlags.Top | GravityFlags.Left));
-        ime = new ImeEditText(this) { Alpha = 0.01f, FocusableInTouchMode = true };
-        root.AddView(ime, new FrameLayout.LayoutParams(1, 1, GravityFlags.Bottom));
-        SetContentView(root);
+        ActionBar?.Hide();var ui=new NativeUi(this);
+        var root=new LinearLayout(this){Orientation=Orientation.Vertical};root.SetBackgroundColor(Color.ParseColor(ClientUi.Background));
+        var header=ui.Row();header.SetPadding(ui.Dp(10),ui.Dp(5),ui.Dp(10),ui.Dp(5));
+        header.AddView(ui.Button("‹ 设备",()=>{StopSession();Finish();}),new LinearLayout.LayoutParams(-2,-2));header.AddView(ui.Text("远控工作台",18),new LinearLayout.LayoutParams(0,-2,1));
+        menu=ui.Button("控制中心",()=>{});header.AddView(menu,new LinearLayout.LayoutParams(-2,-2));root.AddView(header);
+        status=ui.Text("准备连接原协议视频",12,"#66758C");status.SetPadding(ui.Dp(14),0,ui.Dp(14),ui.Dp(5));root.AddView(status);
+        var picture=new FrameLayout(this);picture.SetBackgroundColor(Color.Black);root.AddView(picture,new LinearLayout.LayoutParams(-1,0,1));
+        surface=new AspectSurfaceView(this){Clickable=true,FocusableInTouchMode=true};picture.AddView(surface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));
+        virtualPad=new VirtualPadView(this){Visibility=ViewStates.Gone};virtualPad.Changed=(buttons,lx,ly,rx,ry,lt,rt)=>{virtualButtons=buttons;virtualLx=lx;virtualLy=ly;virtualRx=rx;virtualRy=ry;virtualLt=lt;virtualRt=rt;SendGamepad();};picture.AddView(virtualPad,new FrameLayout.LayoutParams(-1,-1));
+        metricsView=ui.Text("帧率：--  网络往返：--",11,"#66758C");metricsView.Visibility=ViewStates.Gone;root.AddView(metricsView);
+        controls=ui.Column();controls.SetPadding(ui.Dp(14),ui.Dp(6),ui.Dp(14),ui.Dp(10));controls.AddView(ui.Text("控制中心",19));
+        var groups=new Dictionary<string,LinearLayout>();var tabs=ui.Grid(controls,2);
+        foreach(var pair in new[]{("画面 / 声音","media"),("键盘 / 鼠标","input"),("手柄","gamepad"),("设备","device")})
+            ui.Cell(tabs,ui.Button(pair.Item1,()=>{ReleaseControls();foreach(var group in groups)group.Value.Visibility=group.Key==pair.Item2?ViewStates.Visible:ViewStates.Gone;}),136);
+        foreach(string name in new[]{"media","input","gamepad","device"}){var panel=ui.Column();panel.Visibility=name=="media"?ViewStates.Visible:ViewStates.Gone;groups[name]=panel;controls.AddView(panel);}
+        var devicePanel=groups["device"];address=ui.Field(devicePanel,"宿主地址",Intent?.GetStringExtra("address")??"");account=ui.Field(devicePanel,"原厂账号",Intent?.GetStringExtra("account")??"");
+        var buttons=ui.Row();var connect=ui.Button("连接",()=>{},true);var disconnect=ui.Button("断开",()=>{});buttons.AddView(connect,new LinearLayout.LayoutParams(0,-2,1));buttons.AddView(disconnect,new LinearLayout.LayoutParams(0,-2,1));devicePanel.AddView(buttons);
+        var keyboard=ui.Button("系统键盘",()=>{});var keys=ui.Button("快捷键",()=>{});var pad=ui.Button("虚拟手柄",()=>{});var mode=ui.Button("模式：触控",()=>{});var resetZoom=ui.Button("重置缩放",()=>{});
+        groups["media"].AddView(ui.Text("声音通过系统音量调节，视频使用原协议原生播放。",12,"#66758C"));groups["media"].AddView(resetZoom);
+        groups["input"].AddView(keyboard);groups["input"].AddView(keys);groups["input"].AddView(mode);groups["gamepad"].AddView(ui.Text("实体手柄自动接入；可按需开启屏幕手柄。",12,"#66758C"));groups["gamepad"].AddView(pad);
+        // 控制中心限定高度并独立滚动，不将视频挤到页面外，也不盖住SurfaceView。
+        centerScroll=new ScrollView(this);centerScroll.AddView(controls);root.AddView(centerScroll,new LinearLayout.LayoutParams(-1,ui.Dp(Resources?.Configuration?.Orientation==global::Android.Content.Res.Orientation.Landscape?160:280)));
+        keyBar=new ScrollView(this){Visibility=ViewStates.Gone};var keyPanel=ui.Column();keyPanel.SetPadding(ui.Dp(12),ui.Dp(6),ui.Dp(12),ui.Dp(6));var keyRow=ui.Grid(keyPanel,4);
+        foreach(var pair in ClientUi.Keys){var key=ui.Button(pair.Label,()=>{});NativeUi.Hold(key,()=>session?.Key(pair.Scan,true),()=>session?.Key(pair.Scan,false));ui.Cell(keyRow,key,64);}
+        foreach(var pair in new[]{("左键",1),("右键",2),("中键",3)}){var button=ui.Button(pair.Item1,()=>{});NativeUi.Hold(button,()=>session?.Mouse(0,0,pair.Item2==1,pair.Item2==2,pair.Item2==3),()=>session?.Mouse(0,0,false,false,false));ui.Cell(keyRow,button,64);}
+        foreach(var pair in new[]{("滚↑",1),("滚↓",-1)})ui.Cell(keyRow,ui.Button(pair.Item1,()=>session?.Mouse(0,0,false,false,false,pair.Item2)),64);
+        keyBar.AddView(keyPanel);root.AddView(keyBar,new LinearLayout.LayoutParams(-1,ui.Dp(170)));
+        ime=new ImeEditText(this){Alpha=.01f,FocusableInTouchMode=true};root.AddView(ime,new LinearLayout.LayoutParams(1,1));SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);
         inputManager = GetSystemService(InputService) as InputManager;
         deviceListener = new DeviceListener(this); inputManager?.RegisterInputDeviceListener(deviceListener, null);
-        menu.Click += (_, _) => { if (connected) controls.Visibility = controls.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; };
-        keyboard.Click += (_, _) => { ime.RequestFocus(); ((InputMethodManager?)GetSystemService(InputMethodService))?.ShowSoftInput(ime, ShowFlags.Implicit); controls.Visibility = ViewStates.Gone; };
+        menu.Click += (_, _) => { ReleaseControls();centerScroll.Visibility = centerScroll.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; };
+        keyboard.Click += (_, _) => { ReleaseControls();ime.RequestFocus(); ((InputMethodManager?)GetSystemService(InputMethodService))?.ShowSoftInput(ime, ShowFlags.Implicit); centerScroll.Visibility = ViewStates.Gone; };
         ime.TextCommitted = SendText; ime.DeleteRequested = () => _ = TapKey(14);
-        keys.Click += (_, _) => { keyBar.Visibility = keyBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; controls.Visibility = ViewStates.Gone; };
-        pad.Click += (_, _) => { virtualPad.Visibility = virtualPad.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; if (virtualPad.Visibility == ViewStates.Gone) { virtualButtons = virtualLx = virtualLy = virtualRx = virtualRy = 0; virtualLt = virtualRt = 0; SendGamepad(); } controls.Visibility = ViewStates.Gone; };
-        mode.Click += (_, _) => { session?.Pointer(0, 0, false, false); directTouch = !directTouch; mode.Text = directTouch ? "模式：触控" : "模式：鼠标"; controls.Visibility = ViewStates.Gone; };
-        resetZoom.Click += (_, _) => { zoom = 1; surface.ScaleX = surface.ScaleY = 1; surface.TranslationX = surface.TranslationY = 0; controls.Visibility = ViewStates.Gone; };
+        keys.Click += (_, _) => { ReleaseControls();virtualPad.Visibility=ViewStates.Gone;keyBar.Visibility = keyBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; centerScroll.Visibility = ViewStates.Gone; };
+        pad.Click += (_, _) => { ReleaseControls();keyBar.Visibility=ViewStates.Gone;virtualPad.Visibility = virtualPad.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; if (virtualPad.Visibility == ViewStates.Gone) { virtualButtons = virtualLx = virtualLy = virtualRx = virtualRy = 0; virtualLt = virtualRt = 0; SendGamepad(); } centerScroll.Visibility = ViewStates.Gone; };
+        mode.Click += (_, _) => { ReleaseControls();session?.Pointer(0, 0, false, false); directTouch = !directTouch; mode.Text = directTouch ? "模式：触控" : "模式：鼠标"; centerScroll.Visibility = ViewStates.Gone; };
+        resetZoom.Click += (_, _) => { zoom = 1; surface.ScaleX = surface.ScaleY = 1; surface.TranslationX = surface.TranslationY = 0; centerScroll.Visibility = ViewStates.Gone; };
         scaleDetector = new ScaleGestureDetector(this, new ScaleListener(this));
         surface.Touch += HandleSurfaceTouch;
         connect.Click += async (_, _) =>
@@ -151,23 +116,34 @@ public sealed class MainActivity : Activity
             finally { if (ReferenceEquals(session, current)) StopSession(); }
         };
         disconnect.Click += (_, _) => { StopSession(); status.Text = "已断开"; };
+        if(Intent?.GetBooleanExtra("automatic",false)==true)surface.PostDelayed(()=>connect.PerformClick(),600);
+        else foreach(var group in groups)group.Value.Visibility=group.Key=="device"?ViewStates.Visible:ViewStates.Gone;
     }
 
     private void SetConnected(bool value)
     {
         connected = value;
-        controls.Visibility = value ? ViewStates.Gone : ViewStates.Visible;
+        centerScroll.Visibility = value ? ViewStates.Gone : ViewStates.Visible;
         metricsView.Visibility = value ? ViewStates.Visible : ViewStates.Gone;
-        actionsScroll.Visibility = value ? ViewStates.Visible : ViewStates.Gone;
-        menu.Visibility = value ? ViewStates.Visible : ViewStates.Gone;
+        menu.Visibility = ViewStates.Visible;
         if (!value) { keyBar.Visibility = ViewStates.Gone; virtualPad.Visibility = ViewStates.Gone; zoom = 1; surface.ScaleX = surface.ScaleY = 1; surface.TranslationX = surface.TranslationY = 0; }
         if (value) { surface.RequestFocus(); ActionBar?.Hide(); Window?.AddFlags(WindowManagerFlags.KeepScreenOn); Window?.SetFlags(WindowManagerFlags.Fullscreen, WindowManagerFlags.Fullscreen); }
-        else { Window?.ClearFlags(WindowManagerFlags.Fullscreen | WindowManagerFlags.KeepScreenOn); ActionBar?.Show(); }
+        else { Window?.ClearFlags(WindowManagerFlags.Fullscreen | WindowManagerFlags.KeepScreenOn); ActionBar?.Hide(); }
     }
 
+    private void ReleaseControls()
+    {
+        touchGeneration++;virtualPad.Reset();session?.ReleaseInput();physicalKeys.Clear();physicalButtons=virtualButtons=physicalLx=physicalLy=physicalRx=physicalRy=virtualLx=virtualLy=virtualRx=virtualRy=0;physicalLt=physicalRt=virtualLt=virtualRt=0;ApplyVibration(0,0);
+    }
+    public override void OnBackPressed()
+    {
+        ReleaseControls();
+        if(connected&&(centerScroll.Visibility==ViewStates.Visible||keyBar.Visibility==ViewStates.Visible||virtualPad.Visibility==ViewStates.Visible)){centerScroll.Visibility=keyBar.Visibility=virtualPad.Visibility=ViewStates.Gone;return;}
+        StopSession();Finish();
+    }
     private void StopSession()
     {
-        var current = session; session = null; metrics?.Dispose(); metrics = null;
+        ReleaseControls();var current = session; session = null; metrics?.Dispose(); metrics = null;
         physicalKeys.Clear(); physicalButtons = virtualButtons = physicalLx = physicalLy = physicalRx = physicalRy = virtualLx = virtualLy = virtualRx = virtualRy = 0;
         physicalLt = physicalRt = virtualLt = virtualRt = 0;
         SetConnected(false); current?.Dispose();
@@ -267,7 +243,7 @@ public sealed class MainActivity : Activity
 
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
-        if (connected && e != null && e.Action is KeyEventActions.Down or KeyEventActions.Up)
+        if (connected && (CurrentFocus is not EditText || ReferenceEquals(CurrentFocus,ime)) && e != null && e.Action is KeyEventActions.Down or KeyEventActions.Up)
         {
             var down = e.Action == KeyEventActions.Down;
             if (((e.Source & InputSourceType.Gamepad) == InputSourceType.Gamepad) || ((e.Source & InputSourceType.Joystick) == InputSourceType.Joystick))

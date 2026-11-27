@@ -1,8 +1,9 @@
 using System.IO;
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json;
 
-namespace VirtualDesktopClient;
+namespace VirtualDesktopClient.Shared;
 
 /// <summary>直接使用插件 v2 会话；不加载原厂客户端程序集，也不启动外部解码进程。</summary>
 internal sealed class PluginSessionClient : IAsyncDisposable
@@ -12,20 +13,27 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? pump, heartbeat;
-    public Action<ReadOnlyMemory<byte>>? Video;
-    public Action<ReadOnlyMemory<byte>>? Audio;
-    public Action<float,float>? Feedback;
-    public Action<string>? Status;
-    public Action<Exception>? Failed;
+    public Action<ReadOnlyMemory<byte>>? Video { get; set; }
+    public Action<ReadOnlyMemory<byte>>? Audio { get; set; }
+    public Action<ReadOnlyMemory<byte>>? Snapshot { get; set; }
+    public Action<JsonElement>? Message { get; set; }
+    public Action<float,float>? Feedback { get; set; }
+    public Action<string>? Status { get; set; }
+    public Action<Exception>? Failed { get; set; }
     public long BytesReceived { get; private set; }
+    private int disposing;
+    private readonly ConcurrentDictionary<string,TaskCompletionSource> barriers=new();
+    public JsonElement Capabilities { get; private set; }
 
-    public async Task ConnectAsync(string address,int port,string token)
+    public async Task ConnectAsync(string address,int port,string token,bool startVideo=true)
     {
-        await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,stop.Token);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);
         pump=ReceiveAsync();
         await SendAsync(new { type="session.authenticate",protocol=2,token });
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(8),stop.Token);
-        await SendAsync(new { type="video.start" });
+        if(startVideo)await SendAsync(new { type="video.start" });
         heartbeat=Task.Run(async()=>{
             try { while(!stop.IsCancellationRequested){await Task.Delay(5000,stop.Token);await SendAsync(new{type="session.ping"});} }
             catch(OperationCanceledException) { }
@@ -39,6 +47,15 @@ internal sealed class PluginSessionClient : IAsyncDisposable
         await send.WaitAsync(stop.Token);
         try { await socket.SendAsync(data,WebSocketMessageType.Text,true,stop.Token); }
         finally { send.Release(); }
+    }
+
+    public async Task StopMediaAsync()
+    {
+        // 服务端串行处理停止与心跳；回执到达后，前序媒体租约已经释放。
+        await SendAsync(new{type="video.stop"});await SendAsync(new{type="audio.stop"});
+        string id="native-sync-"+Guid.NewGuid().ToString("N");var barrier=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);barriers[id]=barrier;
+        try{await SendAsync(new{type="session.ping",id});await barrier.Task.WaitAsync(TimeSpan.FromSeconds(12),stop.Token);}
+        finally{barriers.TryRemove(id,out _);}
     }
 
     private async Task ReceiveAsync()
@@ -57,15 +74,19 @@ internal sealed class PluginSessionClient : IAsyncDisposable
                 if(part.MessageType==WebSocketMessageType.Binary) {
                     if(bytes.Length<1)continue;
                     var payload=bytes.AsMemory(1);
-                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break; }
+                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break; }
                     continue;
                 }
                 using var json=JsonDocument.Parse(bytes);var root=json.RootElement;
+                // JsonDocument离开本次循环即释放；界面回调可异步切回主线程，必须传递独立快照。
+                Message?.Invoke(root.Clone());
                 switch(root.GetProperty("type").GetString()) {
-                    case "session.ready":ready.TrySetResult();break;
-                    case "session.error":case "operation.error":throw new IOException("插件返回："+root.GetProperty("error").GetString());
+                    case "session.pong":if(root.TryGetProperty("id",out var id)&&id.GetString() is {} key&&barriers.TryRemove(key,out var barrier))barrier.TrySetResult();break;
+                    case "session.ready":Capabilities=root.Clone();ready.TrySetResult();break;
+                    case "session.error":throw new IOException("插件返回："+root.GetProperty("error").GetString());
+                    case "operation.error":Status?.Invoke("操作失败："+root.GetProperty("error").GetString());break;
                     case "video.pending":Status?.Invoke("正在连接宿主视频…");break;
-                    case "video.ready":Status?.Invoke("宿主视频已连接，使用 Windows 原生播放");break;
+                    case "video.ready":Status?.Invoke("宿主视频已连接，使用原生播放");break;
                     case "input.feedback":
                         var motors=root.GetProperty("data").GetString()!.Split(',');
                         if(motors.Length==2 && float.TryParse(motors[0],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float left)
@@ -82,12 +103,13 @@ internal sealed class PluginSessionClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if(stop.IsCancellationRequested)return;
+        if(Interlocked.Exchange(ref disposing,1)!=0)return;
         try {
             using var timeout=new CancellationTokenSource(1500);
             if(socket.State==WebSocketState.Open) {
                 await SendAsync(new{type="input.release"}).WaitAsync(timeout.Token);
                 await SendAsync(new{type="video.stop"}).WaitAsync(timeout.Token);
+                await SendAsync(new{type="audio.stop"}).WaitAsync(timeout.Token);
             }
         }catch(Exception) { }
         stop.Cancel();socket.Abort();

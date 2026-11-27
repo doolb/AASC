@@ -20,3 +20,7 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 `npm run test:webrtc:windows -- <报告>` 在101实际默认图形环境通过：1920×1080、77帧解码、61632音频字节、Opus音频能量大于零、截图1920×1080、停止/重连/退出。会播放短暂低幅度音调；不把播放状态当作有声音的证据。首轮禁用GPU未提供High编码族，明确失败；未改写profile或重编码来隐藏差异。
 
 网页结束后检查BrowserMedia进程为0，再运行原WPF包64129e6ed362，30帧/DXGI/退出码0通过，EXE0441d46b…c4e23a不变。未重新发布WPF或Android。更多浏览器/profile、RTCP PLI/IDR、弱网与长时音画同步另待验证；不以短测宣称端到端延迟数字。
+
+## 原生控件与网页工作台
+
+本轮UI无需更改Host/SDK/EXE或媒体编码参数；HostTests169项通过。客户端 `npm run test:ui` 验证四种布局尺寸、仅控制认证、配置/快照与输入释放，`test:unified:client:windows` 改为原生UIAutomation。`test:webrtc:windows` 使用新工具分组选择截图，继续实际H264/Opus、零位移输入、停止/重连及无Token持久化检查。新的测试记录以本次task/changelog为准，旧的WebView2统一页交接结果不作为新原生UI验收。

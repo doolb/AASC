@@ -94,3 +94,8 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 配置使用config.set(scope=browser.media)/config.current，持久化并广播权威browserBandwidth；旧配置缺字段时默认low300。自动睡眠配置与网页档位修改相互保留，未添加HTTP配置接口。网页显示编码目标，切换档位下次启动视频生效；停止取消反馈和媒体，工作进程退出时恢复原协议默认参数。网页专用Client.BrowserCore以.NET10独立构建目录复用Core源码，避免覆盖.NET6原项目中间文件；成套组件校验发布，installer同时切换corePath/browserMediaPath并可回滚。
 
 实测：101普通浏览器经39临时300KB/s UDP限速器，动态宿主桌面1920×1080连续60.098秒解码2013帧，有效音视频载荷平均144200字节/秒，播放时间推进60.09829秒；出现8个接收丢包，仍持续每6秒有解码增长，末目标1.22Mbps，平均接收抖动缓冲约232ms。该缓冲数字不是端到端延迟。音频能量、零位移输入确认、截图、停止/重连通过；WPF原包64129e6ed362实际30帧、DXGI、正常退出，EXE摘要不变。高运动画质可能下降；长时同步、更多GPU/profile、更低带宽和RTCP PLI映射仍待后续。限速器仅为验收工具，不是生产Linux中转。
+## 三端一致布局与原生控件改造（2026-11-27，已部署网页与WPF）
+
+用户最新要求Android/WPF使用原生控件，替代此前共用HTML/WebView草案。客户端计划分别使用网页HTML/CSS、WPF XAML和现有.NET Android原生View实现一致的设备首页、远控工作台、工具分组和状态反馈；各自保留现有媒体流程。Streamer仅嵌入网页端web/index.html，原生客户端通过已有接口连接，不依赖该HTML页面。按需同步UI相关测试/打包部署，不更改认证、宿主采集、视频传输或300KB/s策略。详见客户端docs/design/unified-ui.md；本项网页与原生控件已实现，Android实机验证单独待办。
+
+用户提供的uuyc_4.48.2.apk静态调研已完成，客户端方案进一步采用可收起工具入口、控制中心与分离输入面板；详见客户端docs/design/uuyc-apk-reference.md，已按四组控制中心与原生控件方案实施，见客户端task验收记录。

@@ -10,6 +10,7 @@ internal sealed class VirtualPadView : View
     private readonly Paint paint = new() { AntiAlias = true, TextSize = 28, TextAlign = Paint.Align.Center };
     private int leftPointer = -1, rightPointer = -1;
     public Action<short, short, short, short, short, byte, byte>? Changed { get; set; }
+    public void Reset(){leftPointer=rightPointer=-1;Changed?.Invoke(0,0,0,0,0,0,0);Invalidate();}
     public VirtualPadView(Context context) : base(context) { }
     private float Radius => Math.Min(Width, Height) * .095f;
     private (float X, float Y) Position(string key) => key switch
@@ -41,6 +42,8 @@ internal sealed class VirtualPadView : View
     {
         if (e == null) return false;
         if (e.ActionMasked == MotionEventActions.Down && !Names.Any(name => Hit(name, e.GetX(), e.GetY()))) return false;
+        if(e.ActionMasked==MotionEventActions.Down)Parent?.RequestDisallowInterceptTouchEvent(true);
+        if(e.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)Parent?.RequestDisallowInterceptTouchEvent(false);
         if (e.ActionMasked is MotionEventActions.Down or MotionEventActions.PointerDown)
         {
             var index = e.ActionIndex; var id = e.GetPointerId(index); var x = e.GetX(index); var y = e.GetY(index);

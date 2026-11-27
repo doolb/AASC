@@ -1,6 +1,6 @@
 # 统一客户端
 
-网页入口为 `http://192.168.1.101:38960/`，管理入口为 `http://192.168.1.101:38890/`。保持局域网 HTTP 和原管理令牌。公共网页源码只有 `virtual-desktop-client/web/index.html` 一份，由插件嵌入，同时打包进 WPF WebView2 和 Android WebView。令牌只在会话内存中，认证后清空输入框；本地仅保存地址、原厂账号和 MAC。
+网页入口为 `http://192.168.1.101:38960/`，管理入口为 `http://192.168.1.101:38890/`。保持局域网 HTTP 和原管理令牌。公共网页源码只有 `virtual-desktop-client/web/index.html` 一份，由插件嵌入供浏览器使用；WPF XAML与.NET Android原生View分别实现同一布局/工具分组，原生入口不再加载网页。令牌只在会话内存中，认证后清空输入框；本地仅保存地址、原厂账号和 MAC。
 
 无视频模式的音频、键鼠、虚拟手柄和震动由 SDK 主域代理提供。新增相对鼠标、侧键和虚拟桌面坐标。连续视频保持原四通道，由宿主采集和编码；Windows/Android 原生入口保留原解码。普通网页使用 WebRTC 接收 H.264/Opus；Windows 插件仍通过原协议/Core 接收宿主码流，既有 FFmpeg/fMP4 出口交给 BrowserMedia 增量拆封并发送 SRTP，视频不重编码。WPF 现有 fMP4 接收与 Android 原生流程保留。媒体会话临时请求宿主 H.264，退出恢复原编码选择；浏览器需提供匹配的 H.264 编码族，不兼容时明确报错。截图从宿主原码流解码为内存 JPEG，没有独立 GDI/DXGI/WGC 采集器。已有原生连接时拒绝抢占。
 
@@ -24,9 +24,9 @@ Windows install:unified:windows 需要 MediaDirectory、WorkersDirectory、Accou
 
 test:unified:protocol 检查连续 H.264/fMP4 与播放中截图；test:media:web 检查真实 PCM/网页输入，test:unified:web 检查真实宿主截图和 MSE；test:media:windows 检查实际键鼠/手柄/音频，test:unified:windows 检查真实 XInput 震动往返和监控。睡眠状态机使用假执行器测试，不能因此声称真实机器已睡眠或唤醒。
 
-Windows 101 已在 D 盘配置微软签名固定版 WebView2 158.0.4370.45，桌面入口为 `Virtual Desktop Unified`。没有可用 Evergreen 注册时，可执行 Streamer 的 `npm run start:unified:windows -- -ClientPath <Client.Wpf.exe> -BrowserExecutableFolder <固定运行时目录>`；脚本只设置本次子进程环境并校验微软签名，不修改系统注册。默认直接运行 EXE 仍需要已注册的 WebView2 Runtime。
+新 WPF 默认入口与视频工作台均为原生控件，无需 WebView2 Runtime；`npm run start:unified:windows -- -ClientPath <EXE>` 直接启动。旧启动参数 BrowserExecutableFolder仅保留签名兼容，不再作为新客户端依赖。
 
-已打开的 Windows 客户端可用 `npm run test:unified:client:windows -- -ClientPath <Client.Wpf.exe> -TokenPath <私有令牌文件> -ReportPath <结果.json>` 回归实际窗口认证和断开；脚本只操作明确指定的客户端窗口，不输出凭据。
+`npm run test:unified:client:windows -- -ClientPath <新包EXE> -TokenPath <私有文件> -ReportPath <结果>` 主动启动明确指定的新包，以原生UIAutomation回归认证、控制中心/监控/截图、原生出画、停止后控制连接保留及退出，不输出凭据。仅页面资源升级可用 `npm run install:client-web:windows -- -ReportPath <结果>`，备份旧插件并保持媒体配置/Token，出错恢复备份；客户端的原生包按独立版本目录安装。
 
 本机浏览器打开 `http://127.0.0.1:38890/` 自动查看插件，或打开 `http://127.0.0.1:38960/` 留空令牌连接音视频/控制。管理页“查看令牌”可显示、复制并隐藏现有局域网令牌；媒体页提供管理页链接。只有实际本机连接可读取令牌，局域网即使认证也不可读取。127.0.0.1 指浏览器所在机器；其他设备继续打开 192.168.1.101 并输入令牌，嵌入式 Windows/Android 客户端继续使用令牌认证。
 

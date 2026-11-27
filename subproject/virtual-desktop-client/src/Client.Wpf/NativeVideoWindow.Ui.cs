@@ -1,0 +1,153 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using NAudio.Wave;
+using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Shared;
+
+namespace VirtualDesktopClient;
+
+// 设备页、控制中心与播放器分开处理；界面状态不改变宿主媒体协议。
+public partial class NativeVideoWindow
+{
+    private bool videoSupported,drawerOpen,mediaPending;
+    private int virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy;
+    private Point? padPosition;
+    private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
+    private void LoadDevice()
+    {
+        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<DeviceEntry>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;}} }
+        catch(Exception){Status.Text="本地设备记录不可用，请重新填写地址";}
+    }
+    private void SaveDevice()
+    {
+        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new DeviceEntry(Address.Text,int.Parse(Port.Text),Mac.Text))); }
+        catch(Exception){Status.Text="连接成功，本地设备记录未能保存";}
+    }
+    private void OnMessage(JsonElement message)
+    {
+        try {
+            switch(message.GetProperty("type").GetString()) {
+                case "session.ready":
+                    videoSupported=ClientUi.Capability(message,"video");VideoStartButton.IsEnabled=videoSupported;
+                    AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
+                    SnapshotButton.IsEnabled=videoSupported;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
+                    AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");break;
+                case "config.current":
+                    using(var config=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}"))
+                        if(config.RootElement.TryGetProperty("autoSleep",out var enabled))AutoSleep.IsChecked=enabled.GetBoolean();
+                    break;
+                case "telemetry.sample":HostMetrics.Text=ClientUi.Telemetry(message);break;
+                case "desktop.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;VideoStartButton.IsEnabled=playback==null&&videoSupported;Status.Text="已收到宿主截图";break;
+                case "video.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;break;
+                case "operation.error":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
+                case "power.accepted":Status.Text="宿主已接受睡眠请求";break;
+                case "desktop.pending":Status.Text="正在获取宿主截图…";break;
+            }
+        }catch(Exception){Status.Text="无法读取宿主状态";}
+    }
+    private void ShowSnapshot(byte[] bytes)
+    {
+        try { using var stream=new MemoryStream(bytes);var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();SnapshotImage.Source=image;if(playback!=null)SnapshotButton.IsEnabled=true;System.Windows.Automation.AutomationProperties.SetName(SnapshotImage,$"宿主截图 {image.PixelWidth}×{image.PixelHeight}"); }
+        catch(Exception){Status.Text="截图格式不可用";}
+    }
+    private void ShowWorkspace(){HomePanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
+    private void HomeClick(object sender,RoutedEventArgs e){ReleaseInput();HomePanel.Visibility=Visibility.Visible;WorkspacePanel.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
+    private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
+    private void CenterClick(object sender,RoutedEventArgs e){ShowWorkspace();SetDrawer(!drawerOpen);}
+    private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;DrawerColumn.Width=new GridLength(open?320:0);}
+    private void ToolClick(object sender,RoutedEventArgs e)
+    {
+        ReleaseInput();string tool=(string)((Button)sender).Tag;
+        foreach(var pair in new[]{("media",MediaTools),("input",InputTools),("gamepad",GamepadTools),("device",DeviceTools)})pair.Item2.Visibility=pair.Item1==tool?Visibility.Visible:Visibility.Collapsed;
+    }
+    private void FullscreenClick(object sender,RoutedEventArgs e)
+    {
+        bool full=WindowStyle!=WindowStyle.None;WindowStyle=full?WindowStyle.None:WindowStyle.SingleBorderWindow;WindowState=full?WindowState.Maximized:WindowState.Normal;
+    }
+    private async void VideoStartClick(object sender,RoutedEventArgs e){try{await StartVideoAsync();}catch(Exception error){Fail(error);}}
+    private async Task StartVideoAsync()
+    {
+        if(session==null||playback!=null||mediaPending||!videoSupported)return;
+        ShowWorkspace();VideoContainer.Visibility=Visibility.Visible;VideoContainer.UpdateLayout();playback=new NativePlayback(video.VideoHandle);int attempt=generation;playback.Failed=error=>Fail(error,attempt);
+        if(AudioEnabled.IsChecked==true)StartSound();
+        VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
+        mediaPending=true;SnapshotButton.IsEnabled=false;VideoStartButton.IsEnabled=false;VideoStopButton.IsEnabled=true;
+        metricsTime=Environment.TickCount64;previousFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(35);
+        await session.SendAsync(new{type="video.start"});
+    }
+    private async void VideoStopClick(object sender,RoutedEventArgs e)
+    {
+        try{ReleaseInput();VideoStartButton.IsEnabled=false;if(session!=null)await session.StopMediaAsync();await StopPlaybackAsync();Status.Text="视频已停止，音频与控制连接仍可使用";}
+        catch(Exception error){Fail(error);}
+    }
+    private async Task StopPlaybackAsync()
+    {
+        var active=playback;playback=null;active?.Cancel();if(active!=null)await Task.Run(active.Dispose);
+        mediaPending=false;StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
+        VideoStartButton.IsEnabled=session!=null&&videoSupported;VideoStopButton.IsEnabled=false;
+    }
+    private void StartSound()
+    {
+        if(soundOutput!=null)return;
+        try { sound=new BufferedWaveProvider(new WaveFormat(48000,16,2)){BufferDuration=TimeSpan.FromMilliseconds(200),DiscardOnBufferOverflow=true};soundOutput=new WaveOutEvent{DesiredLatency=60,NumberOfBuffers=3};soundOutput.Init(sound);soundOutput.Play();AudioButton.Content="静音"; }
+        catch(Exception){StopSound();Status.Text="本机声音不可用";}
+    }
+    private void StopSound(){sound=null;soundOutput?.Stop();soundOutput?.Dispose();soundOutput=null;AudioButton.Content="播放声音";}
+    private void AudioStartClick(object sender,RoutedEventArgs e){AudioEnabled.IsChecked=soundOutput==null;AudioClick(sender,e);}
+    private void AudioClick(object sender,RoutedEventArgs e)
+    {
+        if(session==null)return;
+        if(AudioEnabled.IsChecked==true){StartSound();if(playback==null)Send(new{type="audio.start"});}
+        else{StopSound();if(playback==null)Send(new{type="audio.stop"});}
+    }
+    private void SnapshotClick(object sender,RoutedEventArgs e)
+    {
+        if(session==null||mediaPending)return;
+        SnapshotButton.IsEnabled=false;if(playback==null){mediaPending=true;VideoStartButton.IsEnabled=false;}
+        Send(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")});
+    }
+    private void TelemetryClick(object sender,RoutedEventArgs e)=>Send(new{type="telemetry.start"});
+    private void AutoSleepClick(object sender,RoutedEventArgs e)
+    {
+        bool requested=AutoSleep.IsChecked==true;AutoSleep.IsChecked=!requested;
+        Send(new{type="config.set",autoSleep=requested});
+    }
+    private void SleepClick(object sender,RoutedEventArgs e)
+    {
+        ReleaseInput();if(MessageBox.Show(this,"让宿主电脑进入睡眠？","宿主睡眠",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)Send(new{type="power.sleep"});
+    }
+    private async void WakeClick(object sender,RoutedEventArgs e)
+    {
+        try{await WakeOnLan.SendAsync(Mac.Text);SaveDevice();Status.Text="唤醒包已发送，设备启动后再连接";}catch(Exception error){Status.Text=error.Message;}
+    }
+    private void ReleaseClick(object sender,RoutedEventArgs e)=>ReleaseInput();
+    private async void MouseClick(object sender,RoutedEventArgs e)
+    {
+        int code=int.Parse((string)((Button)sender).Tag);Send(new{type="input.send",kind="MouseDown",code});await Task.Delay(70);Send(new{type="input.send",kind="MouseUp",code});
+    }
+    private void PadMove(object sender,MouseEventArgs e)
+    {
+        var point=e.GetPosition(TouchPad);if(padPosition is {} previous&&e.LeftButton==MouseButtonState.Pressed)Send(new{type="input.send",kind="MouseRelative",x=point.X-previous.X,y=point.Y-previous.Y});padPosition=point;
+    }
+    private void PadDown(object sender,MouseButtonEventArgs e){padPosition=e.GetPosition(TouchPad);TouchPad.CaptureMouse();e.Handled=true;}
+    private void PadUp(object sender,MouseButtonEventArgs e){TouchPad.ReleaseMouseCapture();padPosition=null;e.Handled=true;}
+    private void PadWheel(object sender,MouseWheelEventArgs e){Send(new{type="input.send",kind="Scroll",y=Math.Sign(e.Delta)});e.Handled=true;}
+    private void BuildInputTools()
+    {
+        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey}),()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}));ShortcutKeys.Children.Add(button);}
+        foreach(var key in ClientUi.PadButtons){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{virtualButtons|=key.Bit;SendVirtualPad();},()=>{virtualButtons&=~key.Bit;SendVirtualPad();});PadButtons.Children.Add(button);}
+        foreach(var key in new[]{("L ↑",0,0,32767),("L ↓",0,0,-32767),("L ←",0,-32767,0),("L →",0,32767,0),("R ↑",1,0,32767),("R ↓",1,0,-32767),("R ←",1,-32767,0),("R →",1,32767,0)}){var button=new Button{Content=key.Item1,Padding=new Thickness(9,8,9,8)};Hold(button,()=>SetStick(key.Item2,key.Item3,key.Item4),()=>SetStick(key.Item2,0,0));StickButtons.Children.Add(button);}
+    }
+    private void SetStick(int side,int x,int y){if(side==0){virtualLx=x;virtualLy=y;}else{virtualRx=x;virtualRy=y;}SendVirtualPad();}
+    private void SendVirtualPad()=>Send(new{type="input.send",kind="Gamepad",buttons=virtualButtons,leftX=virtualLx,leftY=virtualLy,rightX=virtualRx,rightY=virtualRy});
+    private static void Hold(Button button,Action down,Action up)
+    {
+        bool pressed=false;button.PreviewMouseLeftButtonDown+=(_,e)=>{pressed=true;button.CaptureMouse();down();e.Handled=true;};
+        void Release(){if(!pressed)return;pressed=false;up();}
+        button.PreviewMouseLeftButtonUp+=(_,e)=>{Release();button.ReleaseMouseCapture();e.Handled=true;};button.LostMouseCapture+=(_,_)=>Release();
+    }
+}

@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <ApplicationVersion>2</ApplicationVersion>
+    <ApplicationDisplayVersion>0.2</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
@@ -16,7 +16,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
-    <AndroidAsset Include="../web/index.html" Link="unified.html" />
+    <Compile Include="../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../src/Shared/ClientUi.cs" Link="ClientUi.cs" />
     <Compile Include="../src/Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
     <VendorAssembly Include="$(VendorAssembliesDir)/VirtualDesktop.Net.dll;$(VendorAssembliesDir)/VirtualDesktop.Interfaces.dll;$(VendorAssembliesDir)/VirtualDesktop.Core.dll;$(VendorAssembliesDir)/VirtualDesktop.Mobile.Shared.dll;$(VendorAssembliesDir)/Xenko*.dll;$(VendorAssembliesDir)/Xamarin*.dll;$(VendorAssembliesDir)/OpenTK-1.1.dll;$(VendorAssembliesDir)/K4os*.dll;$(VendorAssembliesDir)/Newtonsoft.Json.dll;$(VendorAssembliesDir)/SmartAssembly.Attributes.dll;$(VendorAssembliesDir)/Microsoft.Experimental.Collections.dll" />

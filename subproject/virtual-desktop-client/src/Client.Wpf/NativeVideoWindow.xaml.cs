@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
+using VirtualDesktopClient.Shared;
 using NAudio.Wave;
 using VirtualDesktopClient.Media;
 
@@ -35,6 +36,8 @@ public partial class NativeVideoWindow : Window
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
         VideoContainer.Child=video;video.InputMessage=HandleInput;
+        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();
+        Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
         Deactivated+=(_,_)=>ReleaseInput();
         Loaded+=async(_,_)=>{poll.Tick+=Poll;poll.Start();if(automatic)await ConnectAsync();};
         Closing+=async(_,e)=>{
@@ -56,19 +59,19 @@ public partial class NativeVideoWindow : Window
         connecting=true;ConnectButton.IsEnabled=false;
         int attempt=++generation;
         try {
-            playback=new NativePlayback(video.VideoHandle);playback.Failed=error=>Fail(error,attempt);
-            if(AudioEnabled.IsChecked==true)try {
-                sound=new BufferedWaveProvider(new WaveFormat(48000,16,2)){BufferDuration=TimeSpan.FromMilliseconds(200),DiscardOnBufferOverflow=true};
-                soundOutput=new WaveOutEvent{DesiredLatency=60,NumberOfBuffers=3};soundOutput.Init(sound);soundOutput.Play();
-            }catch(Exception){soundOutput?.Dispose();soundOutput=null;sound=null;Status.Text="本机声音不可用，继续连接视频";}
             session=new PluginSessionClient();var current=session;
             current.Video=bytes=>playback?.Feed(bytes);
             current.Audio=bytes=>{var output=sound;if(output!=null){var copy=bytes.ToArray();output.AddSamples(copy,0,copy.Length);}};
             current.Status=text=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))Status.Text=text;});
             current.Feedback=(a,b)=>Dispatcher.BeginInvoke(()=>{if(IsActive){GamepadInput.Vibrate(a,b);rumbleUntil=Environment.TickCount64+150;}});
+            current.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
+            current.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))ShowSnapshot(copy);});};
             current.Failed=error=>Fail(error,attempt);Status.Text="正在认证插件…";
-            await current.ConnectAsync(Address.Text,port,credential);
-            Token.Clear();credential="";metricsTime=Environment.TickCount64;probeDeadline=DateTime.UtcNow.AddSeconds(35);
+            await current.ConnectAsync(Address.Text,port,credential,startVideo:false);
+            OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();Address.IsEnabled=Port.IsEnabled=false;
+            ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;ShowWorkspace();
+            Status.Text="已连接，可以开始视频或打开控制中心";
+            if(automatic)await StartVideoAsync();
         }catch(Exception ex){Status.Text="连接失败："+ex.Message;WriteProbe(false,ex.GetType().Name+": "+ex.Message);await DisconnectAsync();}
         finally{connecting=false;ConnectButton.IsEnabled=session==null;}
     }
@@ -83,12 +86,11 @@ public partial class NativeVideoWindow : Window
     {
         ReleaseInput();credential="";Token.Clear();
         generation++;
-        var current=session;session=null;var active=playback;playback=null;
-        active?.Cancel();
+        var current=session;session=null;await StopPlaybackAsync();
         if(current!=null)await current.DisposeAsync();
-        if(active!=null)await Task.Run(active.Dispose);
-        soundOutput?.Stop();soundOutput?.Dispose();soundOutput=null;sound=null;
-        ConnectButton.IsEnabled=true;
+        ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=true;
+        AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
+        ConnectionBadge.Text="未连接";
     }
     private async void Send(object value)
     {
@@ -97,7 +99,7 @@ public partial class NativeVideoWindow : Window
     }
     private void ReleaseInput()
     {
-        held.Clear();Array.Clear(sentButtons);left=right=middle=padConnected=false;previousPad=uint.MaxValue;rumbleUntil=0;GamepadInput.Vibrate(0,0);
+        held.Clear();virtualButtons=virtualLx=virtualLy=virtualRx=virtualRy=0;Array.Clear(sentButtons);left=right=middle=padConnected=false;previousPad=uint.MaxValue;rumbleUntil=0;GamepadInput.Vibrate(0,0);
         Send(new{type="input.release"});
     }
     private void HandleInput(int message,nint wParam,nint lParam)
@@ -138,15 +140,16 @@ public partial class NativeVideoWindow : Window
     private async void Poll(object? sender,EventArgs e)
     {
         if(rumbleUntil>0&&Environment.TickCount64>=rumbleUntil){GamepadInput.Vibrate(0,0);rumbleUntil=0;}
-        if(session==null||playback==null)return;
+        if(session==null)return;
         if(IsActive&&GamepadInput.TryRead(out var state)) {
             if(!padConnected||state.Packet!=previousPad) {
                 previousPad=state.Packet;var pad=state.Pad;
-                Send(new{type="input.send",kind="Gamepad",buttons=pad.Buttons,leftTrigger=pad.LeftTrigger,rightTrigger=pad.RightTrigger,leftX=pad.LeftX,leftY=pad.LeftY,rightX=pad.RightX,rightY=pad.RightY});
+                Send(new{type="input.send",kind="Gamepad",buttons=pad.Buttons|virtualButtons,leftTrigger=pad.LeftTrigger,rightTrigger=pad.RightTrigger,leftX=virtualLx!=0?virtualLx:pad.LeftX,leftY=virtualLy!=0?virtualLy:pad.LeftY,rightX=virtualRx!=0?virtualRx:pad.RightX,rightY=virtualRy!=0?virtualRy:pad.RightY});
             }
             padConnected=true;
         }else if(padConnected){padConnected=false;Send(new{type="input.send",kind="Gamepad"});
         }
+        if(playback==null)return;
         long now=Environment.TickCount64,frames=Interlocked.Read(ref playback.Frames),bytes=session.BytesReceived;
         if(now-metricsTime>=1000){double seconds=(now-metricsTime)/1000d;Metrics.Text=$"H.264 {playback.Width}×{playback.Height} · {(frames-previousFrames)/seconds:F1} FPS · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousBytes=bytes;metricsTime=now;}
         if(probeReport!=null&&!connecting&&(frames>=30||DateTime.UtcNow>probeDeadline)) {

@@ -10,3 +10,11 @@ Windows 自包含包可用 `Client.Wpf.exe --native-test <IP> <端口> <私有To
 网页 WebRTC 迁移后，101 默认 Chromium 实际77帧1920×1080、非零Opus音频能量、截图、停止/重连通过；39→101跨机SRTP收到20帧，收到H264可实际解码。网页退出组件为0，原WPF64129e6ed362继续30帧/DXGI/退出0。本轮仅更新共享网页的普通浏览器分支，未重发Windows/Android原生包。测试命令和编码能力边界见 [Streamer自测](../../virtual-desktop-streamer/docs/self-test.md#webrtc-分流)。
 
 网页低带宽回归（2026-11-27）：npm run build通过；本机仅装.NET10时用DOTNET_ROLL_FORWARD=Major npm test通过现有输入与统一协议测试。Streamer HostTests169、媒体30项；Windows真实300KB/s网络约束60秒出画/声音/零位移输入/截图/重连/时钟推进通过，WPF原包64129e6ed362仍30帧/DXGI/退出码0。Android原生未改，本轮不宣称新增APK实机覆盖。
+
+## 原生控件与统一布局（2026-11-27）
+
+`npm run test:ui` 首先用真实本地 WebSocket 验证共享 PluginSessionClient：认证不自动开启视频、短令牌、配置消息独立快照、截图分流、操作失败保留会话、监控 null、设备记录不含 Token、停止/心跳同步顺序及重复释放。随后真实 Chromium 检查 1440×900、1024×768、390×844、844×390：设备页、工具分类、横向/整页纵向溢出、令牌清空与不落 storage、快捷键/手柄、权威配置和输入释放；新增单帧先到、desktop.ready后到的时序检查。截图与报告仅在忽略的 artifacts/ui-review。
+
+Linux /tmp 对当前用户有容量配额时，可将 TMPDIR 指向本地短路径；Chromium 的 Unix socket 要求路径长度受限，勿使用很深的临时目录。WPF/Android构建和实机回归结果见本次task与changelog；构建成功不能替代Android实机出画。
+
+Windows `test:unified:client:windows` 现在主动启动指定包并通过 UIAutomation 操作原生密码框、认证、控制中心、性能、截图后启动视频、切换工具和停止；明确等待截图临时租约与停止回执，不以先收到图片当作媒体已空闲。`--native-test` 继续独立验证30帧/DXGI/声音启动与退出。原统一网页→独立窗口交接只属于旧发布包的历史验收路径。

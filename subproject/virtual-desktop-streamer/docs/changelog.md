@@ -1,5 +1,26 @@
 # 变更记录
 
+### 统一客户端网页与原生入口
+
+- ✅ [2026-11-27] 更新RemoteGamepad内嵌网页为设备首页/远控工作台，支持四组控制中心、移动横竖屏与画面鼠标映射；WPF/Android改用本端原生控件，媒体分流及300KB/s策略延续现有实现。
+  - 新增install-client-web-windows.ps1及npm入口，更新原生启动、UIAutomation和WebRTC测试；前端等待独立截图desktop.ready归还租约，使用已有配置/认证/媒体消息，无新Host/SDK/EXE挂钩。
+  - 101部署插件0ded3c7c…3216并保留精确备份、配置与Token；真实WebRTC1920×1080/Opus非零能量/截图/零位移输入/停止重连通过，随后新WPF30帧/DXGI/退出0，工作组件0。39访问新页面HTTP200且SHA与源文件一致，EXE仍0441d46b…c4e23a。
+  - Host169项通过；同步design/spec/usage/self-test与todo，已完成UI部署项删除。Android新包构建/签名已通过，手机实际安装/出画待空闲，详见客户端task。截图导出曾因PowerShell类型缩写失败，改为完整System.Drawing类型后单独捕获成功，不重复部署已通过的媒体组件。
+
+### 原生控件客户端方案同步
+
+- ✅ [2026-11-27] 同步Android/WPF原生控件要求，明确Streamer仅提供网页HTML资源，两端原生界面直接复用现有接口和媒体流程。
+  - 更新design/remote-gamepad-unification.md、spec/remote-gamepad-unification.md和todo.md，修订共享HTML草案；代码范围待确认，本轮无插件代码、协议、配置或部署变化。
+
+### UU远程APK交互参考
+
+- ✅ [2026-11-27] 将客户端uuyc_4.48.2.apk静态调研结果关联到共享页面的待确认方案，补充可收起控制中心与能力分组的design/spec和待办；无运行代码或部署变化。
+
+### 统一客户端UI方案
+
+- ✅ [2026-11-27] 核对三端共享页面与独立原生播放器现状，记录设备首页/工作台UI资源同步方案、伪代码与待办。
+  - 本轮仅调研与文档，等待共享页面、WPF/Android原生适配及UI/媒体回归范围确认，未改插件代码或部署页面。
+
 ### 网页300KB/s低带宽
 
 - ✅ [2026-11-27] 完成网页低带宽档位、宿主动态码率控制与Windows成套部署。

@@ -14,8 +14,8 @@
     <Compile Include="../Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" />
-    <Content Include="../../web/index.html" Link="web/index.html" CopyToOutputDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />

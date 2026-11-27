@@ -10,6 +10,9 @@
     "publish:native": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -o artifacts/native-windows",
     "publish:core": "dotnet publish src/Client.Core/Client.Core.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/unified-workers/core",
     "publish:windows": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/unified-workers/windows",
-    "test:discovery": "dotnet run --project tests/DiscoverySmoke/DiscoverySmoke.csproj -c Release --"
+    "test:discovery": "dotnet run --project tests/DiscoverySmoke/DiscoverySmoke.csproj -c Release --",
+    "test:ui": "dotnet run --project tests/PluginSessionSmoke/PluginSessionSmoke.csproj -c Release && node scripts/test-ui.cjs",
+    "package:native": "node scripts/package-native.cjs",
+    "install:native:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-native-windows.ps1"
   }
 }

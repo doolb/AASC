@@ -1,0 +1,52 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const http=require('node:http');
+const {WebSocketServer}=require('ws');
+const puppeteer=require('puppeteer');
+
+// 浏览器实际检查布局和既有控制协议；测试服务不启动宿主媒体。
+(async()=>{
+ const html=await fs.readFile(path.join(__dirname,'../web/index.html'));
+ const server=http.createServer((_request,response)=>{response.setHeader('Content-Type','text/html; charset=utf-8');response.end(html);});
+ const sockets=new WebSocketServer({server});const messages=[];const snapshotReplies=[];
+ sockets.on('connection',socket=>socket.on('message',data=>{
+  const message=JSON.parse(String(data));messages.push(message);const send=value=>socket.send(JSON.stringify(value));
+  switch(message.type){
+   case 'session.authenticate':send({type:'session.ready',video:true,webrtc:true,audio:true,gamepad:true,power:true,telemetry:true});send({type:'config.current',data:JSON.stringify({autoSleep:false,browserBandwidth:'low300'})});break;
+   case 'config.set':send({type:'config.current',data:JSON.stringify({autoSleep:message.autoSleep??false,browserBandwidth:message.browserBandwidth||'low300'})});break;
+   case 'desktop.snapshot':socket.send(Buffer.from([3,1,2,3]));snapshotReplies.push(()=>send({type:'desktop.ready',id:message.id}));break;
+   case 'telemetry.start':send({type:'telemetry.sample',data:JSON.stringify({cpuPercent:12.5,memoryUsedBytes:1024*1024,foregroundApp:'UI Test'})});break;
+  }
+ }));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
+ const output=path.join(__dirname,'../artifacts/ui-review');await fs.mkdir(output,{recursive:true});
+ const profile=await fs.mkdtemp(path.join(output,'chromium-profile-'));
+ const browser=await puppeteer.launch({headless:true,userDataDir:profile,executablePath:process.env.VD_TEST_CHROMIUM||undefined,args:['--no-sandbox','--no-proxy-server','--disable-gpu','--disable-dev-shm-usage']}).catch(error=>{sockets.close();server.close();throw error;});
+ const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ try{
+  for(const viewport of [{width:1440,height:900},{width:1024,height:768},{width:390,height:844},{width:844,height:390}]){
+   await page.setViewport(viewport);await page.goto(`http://127.0.0.1:${port}/`);
+   const dimensions=async()=>page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,height:document.documentElement.clientHeight,scrollHeight:document.documentElement.scrollHeight}));
+   let size=await dimensions();assert.ok(size.scroll<=size.width+1,JSON.stringify({viewport,screen:'home',size}));
+   await page.screenshot({path:path.join(output,`web-home-${viewport.width}.png`)});
+   await page.evaluate(p=>{document.querySelector('#port').value=p;document.querySelector('#token').value='ui-test-secret';},port);
+   await page.click('#connect');await page.waitForFunction(()=>!document.querySelector('#disconnect').disabled);
+   assert.equal(await page.$eval('#homePanel',element=>element.hidden),true);
+   assert.equal(await page.$eval('#token',element=>element.value),'');
+   assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('ui-test-secret')),false);
+   await page.click('#toggleTools');await page.click('#snapshot');await page.waitForFunction(()=>!!document.querySelector('#snapshotImage').src);assert.equal(await page.$eval('#videoStart',element=>element.disabled),true);snapshotReplies.shift()();await page.waitForFunction(()=>!document.querySelector('#videoStart').disabled);await page.click('[data-tool="input"]');await page.click('#shortcutKeys button');
+   await page.click('[data-tool="gamepad"]');await page.click('#gamepad [data-button="4096"]');
+   size=await dimensions();assert.ok(size.scroll<=size.width+1,JSON.stringify({viewport,screen:'workspace',size}));assert.ok(size.scrollHeight<=size.height+1,JSON.stringify({viewport,verticalOverflow:size}));
+   await page.screenshot({path:path.join(output,`web-workspace-${viewport.width}.png`)});
+   await page.click('[data-tool="device"]');await page.click('#telemetry');await page.waitForFunction(()=>document.querySelector('#metrics').textContent.includes('12.5'));
+   await page.click('#autoSleep');await page.waitForFunction(()=>document.querySelector('#autoSleep').checked);
+   await page.click('#closeTools');assert.equal(await page.$eval('#toggleTools',element=>element.getAttribute('aria-expanded')),'false');
+   await page.click('#disconnect');await page.waitForFunction(()=>!document.querySelector('#connect').disabled);
+  }
+  assert.deepEqual(errors,[]);assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='KeyDown'));assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='KeyUp'));
+  assert.ok(messages.filter(message=>message.type==='input.release').length>=8);assert.ok(!messages.some(message=>message.type==='video.start'||message.type==='rtc.offer'));
+  const report={passed:true,viewports:4,checks:['device-home','workspace-tools','no-page-overflow','token-cleared-not-stored','control-only-auth','shortcuts-gamepad','authoritative-config','telemetry','input-release'],errors};
+  await fs.writeFile(path.join(output,'browser-ui.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+ }finally{await browser.close();for(const socket of sockets.clients)socket.terminate();await new Promise(resolve=>sockets.close(resolve));await new Promise(resolve=>server.close(resolve));}
+})().catch(error=>{console.error(error);process.exitCode=1;});

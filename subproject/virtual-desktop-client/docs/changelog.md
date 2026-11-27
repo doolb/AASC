@@ -1,5 +1,27 @@
 # 变更记录
 
+### 三端统一布局与原生控件
+
+- ✅ [2026-11-27] 实现设备卡片首页、画面优先工作台和四组可收起控制中心；WPF用XAML，Android用.NET Android View，网页用HTML/CSS，原生入口移除WebView依赖。
+  - 改动UnifiedWindow、NativeVideoWindow.xaml/.cs/.Ui.cs、UnifiedActivity、MainActivity、NativeUi、VirtualPadView、两端csproj与web/index.html；共享ClientUi/PluginSessionClient，保留现有播放器和协议，修复截图后过早启动视频及原生切换的媒体释放时序。
+  - 新增PluginSessionSmoke、test-ui、package-native、install-native-windows与网页更新脚本，更新原生UIAutomation/WebRTC回归。共享/输入测试、四视口浏览器检查、Host169通过；101原生UI认证/监控/截图后视频/工具切换/停止保留控制/退出0，独立入口30帧1920×1080/DXGI；网页真实H264/Opus/截图/输入/重连，结束工作进程0，原EXE和配置/Token不变。
+  - WPF8af2f0111422已安装D:\AASC-Tools\NativeWpf并更新桌面入口，主页已打开；ZIP74339855字节。Android0.2/versionCode2 APK24556629字节，构建与v3签名通过，手机实机测试待空闲。具体SHA、资源命名与验证边界见task/20261127_三端统一界面与远控工作台.md。同步design/spec/usage/self-test/todo和README，产物/凭据不入Git。
+
+### 原生控件界面方案
+
+- ✅ [2026-11-27] 按用户要求将三端共用HTML草案修订为WPF XAML、.NET Android原生View与网页HTML/CSS分别实现统一布局和交互。
+  - 更新design/unified-ui.md、design/uuyc-apk-reference.md、spec/unified-ui.md、task/20261127_三端统一界面与远控工作台.md和todo.md；核对当前两端WebView入口、原生播放器与项目依赖。代码范围待确认，未改运行代码或部署，未执行构建/运行测试。
+
+### UU远程APK界面调研
+
+- ✅ [2026-11-27] 完成用户提供的uuyc_4.48.2.apk只读静态分析，确认控制中心/工具自动隐藏、分离输入面板、键盘分区与能力声明结构。
+  - 新增design/uuyc-apk-reference.md，同步unified-ui设计/伪代码、任务与待办；仅分析资源与可见代码结构，未运行APK远控会话，未修改本项目运行代码或部署。
+
+### 三端统一界面方案
+
+- ✅ [2026-11-27] 完成长条布局问题核对和UU远程交互调研，形成设备首页、远控工作台、响应式工具与原生画面适配方案。
+  - 新增design/unified-ui.md、spec/unified-ui.md及task/20261127_三端统一界面与远控工作台.md，列出共享网页、WPF、Android与自测文件范围；当前待用户确认，尚未修改代码或部署。
+
 ### 网页 WebRTC 与现有原生客户端分流
 
 - ✅ [2026-11-27] 按用户最终选择，只将普通网页视频切为 WebRTC H264/Opus；WPF 保留当前播放器，Android 保持现有流程。
