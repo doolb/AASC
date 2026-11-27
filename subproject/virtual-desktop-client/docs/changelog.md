@@ -123,3 +123,18 @@
 
 - ✅ [2026-11-27] 共享网页加入持久化带宽档位和接收反馈，Core为网页设置独立码率/帧率；新增Client.BrowserCore/.NET10独立项目和publish:browser-core，原Core默认.NET6与WPF包保持原状。
   - 300KB/s限速60秒实际解码2013帧1920×1080，音视频载荷平均144200字节/秒，声音、控制、截图、重连与播放时钟通过；既有WPF64129e6ed362原包回归通过，Android原生代码未改。客户端npm run build与DOTNET_ROLL_FORWARD=Major npm test通过，更多平台/弱网长时验证另列待办。
+
+### UU远程交互复核与单文件发布准备
+
+- ✅ [2026-11-27] 复核APK浮动工具入口，并记录用户要求的单入口会话、视频区域鼠标操作修订。
+  - 更新design/unified-ui.md、design/uuyc-apk-reference.md、spec/unified-ui.md、todo.md及对应task；定位网页/WPF已有指针映射与捕获缺口。尚未修改运行代码，新增范围等待确认。
+  - 已读取101客户端/服务端版本与活动依赖目录；尚未替换或删除旧版本。单文件发布仍在进行，不将候选构建记为部署成功。
+
+### 单入口会话、画面鼠标与单文件发布
+
+- ✅ [2026-11-27] 完成三端单入口交互修订，保留各端原生播放器；网页和WPF部署101并实机回归。
+  - 修改web/index.html、NativeVideoWindow.xaml/.cs/.Ui.cs、D3D11VideoHost.cs、Android UnifiedActivity/MainActivity以及test-ui、Windows UIAutomation/WebRTC测试；详见design/spec和task/20261127_UU远程单入口交互与画面输入.md。网页四视口与中心坐标/黑边/拖动回归通过，Host169；101截图/监控/音视频/重连/输入确认通过。
+- ✅ [2026-11-27] WPF.NET10自包含单文件b1e3cc80d238已部署并更新两条桌面快捷方式；服务端BrowserMedia/Core/PluginFeatures分别发布单文件并切换至2221150f012f-c98cada9。
+  - WPF EXE174911613字节；服务端仍保留Framework宿主、插件DLL、厂商DLL、FFmpeg、PresentMon及许可证，不能把整个Streamer描述为一个无依赖EXE。只使用发布参数，无裁剪；原生运行时启动时会解包缓存。
+  - 清理19个无活动引用旧版本目录，共17844文件/6588958456字节；保留活动程序集目录、未确认归属的WpfNet10旧目录及原始EXE/配置/Token。清理后30帧1920×1080/DXGI/音频通过；Streamer摘要0441d46b…c4e23a保持，新首页已打开。
+  - Android APK已重新签名并通过v3校验；初次Java签名失败生成无效包，删除该构建产物后重签，未交付无效包。手机实测待执行。产物和远端运维报告留在忽略的artifacts目录，不提交Git。

@@ -52,6 +52,7 @@ async function main() {
     await page.waitForFunction(()=>!document.querySelector('#disconnect').disabled);
     assert.equal(await page.$eval('#token',element=>element.value),'');
     assert.equal(await page.$eval('#videoStart',element=>element.textContent),'开始视频');
+    await page.click('#toggleTools');
     if(limited){
       await page.select('#browserBandwidth','low300');
       await page.waitForFunction(()=>document.querySelector('#browserBandwidth').value==='low300');
@@ -106,7 +107,7 @@ async function main() {
       report.motion=JSON.parse((await fs.readFile(motionReport,'utf8')).replace(/^\uFEFF/,''));
       assert.ok(report.motion.visible&&report.motion.frames>100,'宿主运动图形未实际更新');
     }
-    report.phase='snapshot';await page.evaluate(()=>{document.querySelector('#navCenter').click();document.querySelector('[data-tool=media]').click();});await page.click('#snapshot');
+    report.phase='snapshot';await page.evaluate(()=>{if(document.querySelector('#toolDrawer').hidden)document.querySelector('#toggleTools').click();document.querySelector('[data-tool=media]').click();});await page.click('#snapshot');
     await page.waitForFunction(()=>document.querySelector('#snapshotImage').naturalWidth>0,{timeout:15000});
     report.snapshot=await page.$eval('#snapshotImage',image=>({width:image.naturalWidth,height:image.naturalHeight}));
     report.phase='stop';await page.click('#videoStop');

@@ -17,7 +17,7 @@ public sealed class UnifiedActivity : Activity
     private NativeUi ui=null!;
     private EditText address=null!,port=null!,token=null!,account=null!,mac=null!;
     private TextView status=null!,badge=null!,hostMetrics=null!;
-    private LinearLayout home=null!,workspace=null!,tools=null!;
+    private LinearLayout home=null!,workspace=null!,tools=null!,navigation=null!;
     private Button connect=null!,disconnect=null!,snapshot=null!,telemetry=null!,sleep=null!;
     private Switch audio=null!,autoSleep=null!;
     private ImageView snapshotImage=null!;
@@ -46,12 +46,14 @@ public sealed class UnifiedActivity : Activity
         var advanced=ui.Card(home);advanced.AddView(ui.Text("原生视频与唤醒",20));account=ui.Field(advanced,"原厂账号（原协议视频）",preferences.GetString("account","")!);advanced.AddView(ui.Text("账号用于原协议视频，与插件令牌分别使用。",12,"#66758C"));advanced.AddView(ui.Button("开始原生视频",()=>_ = OpenVideoAsync()));mac=ui.Field(advanced,"网卡 MAC",preferences.GetString("mac","")!);advanced.AddView(ui.Button("发送局域网唤醒包",()=>_ = WakeAsync()));
         var picture=ui.Card(workspace);picture.SetBackgroundColor(Color.ParseColor("#101620"));picture.AddView(ui.Text("远控工作台",21,"#FFFFFF"));picture.AddView(ui.Text("原生视频使用现有 Android 播放流程。声音与控制也可独立连接。",14,"#A4B2C9"));picture.AddView(ui.Button("开始原生视频",()=>_ = OpenVideoAsync(),true));
         var bar=ui.Row();var show=ui.Button("控制中心",()=>{Release();tools.Visibility=tools.Visibility==ViewStates.Visible?ViewStates.Gone:ViewStates.Visible;});var video=ui.Button("原生视频",()=>_ = OpenVideoAsync());bar.AddView(video,new LinearLayout.LayoutParams(0,-2,1){RightMargin=ui.Dp(6)});bar.AddView(show,new LinearLayout.LayoutParams(0,-2,1));workspace.AddView(bar);
-        tools=ui.Card(workspace);tools.AddView(ui.Text("控制中心",20));var tabs=ui.Grid(tools,2);
+        tools=ui.Card(workspace);tools.Visibility=ViewStates.Gone;tools.AddView(ui.Text("控制中心",20));var tabs=ui.Grid(tools,2);
         foreach(var item in new[]{("画面 / 声音","media"),("键盘 / 鼠标","input"),("手柄","gamepad"),("设备","device")})ui.Cell(tabs,ui.Button(item.Item1,()=>ShowTool(item.Item2)),140);
         foreach(string name in new[]{"media","input","gamepad","device"}){var panel=ui.Column();panels[name]=panel;tools.AddView(panel);panel.Visibility=name=="media"?ViewStates.Visible:ViewStates.Gone;}
         BuildTools();
         disconnect=ui.Button("断开插件连接",()=>_ = DisconnectAsync());disconnect.Enabled=false;workspace.AddView(disconnect);
-        var nav=ui.Row();nav.AddView(ui.Button("设备",()=>{Release();home.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;}),new LinearLayout.LayoutParams(0,-2,1));nav.AddView(ui.Button("远控",ShowWorkspace),new LinearLayout.LayoutParams(0,-2,1));nav.AddView(ui.Button("控制中心",()=>{ShowWorkspace();tools.Visibility=ViewStates.Visible;}),new LinearLayout.LayoutParams(0,-2,1));root.AddView(nav);
+        navigation=ui.Row();navigation.AddView(ui.Button("设备",()=>{Release();home.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;}),new LinearLayout.LayoutParams(0,-2,1));navigation.AddView(ui.Button("远控",ShowWorkspace),new LinearLayout.LayoutParams(0,-2,1));root.AddView(navigation);
+        tools.AddView(ui.Button("返回设备",()=>{Release();tools.Visibility=ViewStates.Gone;home.Visibility=navigation.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;}));
+
         SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);SetCapabilities(default);
     }
     private void BuildTools()
@@ -70,7 +72,7 @@ public sealed class UnifiedActivity : Activity
     {
         Release();using var dialog=new AlertDialog.Builder(this);dialog.SetTitle("宿主睡眠");dialog.SetMessage("让宿主电脑进入睡眠？");dialog.SetNegativeButton("取消",(_,_)=>{});dialog.SetPositiveButton("睡眠",(_,_)=>Send(new{type="power.sleep"}));dialog.Show();
     }
-    private void ShowWorkspace(){home.Visibility=ViewStates.Gone;workspace.Visibility=ViewStates.Visible;}
+    private void ShowWorkspace(){home.Visibility=navigation.Visibility=ViewStates.Gone;workspace.Visibility=ViewStates.Visible;}
     private void ShowTool(string name){Release();foreach(var pair in panels)pair.Value.Visibility=pair.Key==name?ViewStates.Visible:ViewStates.Gone;}
     private void SaveDevice()=>GetSharedPreferences("devices",FileCreationMode.Private)!.Edit()!.PutString("address",address.Text!.Trim())!.PutString("port",port.Text)!.PutString("account",account.Text!.Trim())!.PutString("mac",mac.Text!.Trim())!.Apply();
     private async Task ConnectAsync()
@@ -128,6 +130,6 @@ public sealed class UnifiedActivity : Activity
     private void SendPad()=>Send(new{type="input.send",kind="Gamepad",buttons,leftTrigger=lt,rightTrigger=rt,leftX=(int)(lx*32767),leftY=(int)(ly*32767),rightX=(int)(rx*32767),rightY=(int)(ry*32767)});
     protected override void OnResume(){base.OnResume();foreground=true;}
     protected override void OnPause(){foreground=false;_ = DisconnectAsync();base.OnPause();}
-    public override void OnBackPressed(){if(workspace.Visibility==ViewStates.Visible){Release();home.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}base.OnBackPressed();}
+    public override void OnBackPressed(){if(workspace.Visibility==ViewStates.Visible){Release();if(tools.Visibility==ViewStates.Visible){tools.Visibility=ViewStates.Gone;return;}home.Visibility=navigation.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}base.OnBackPressed();}
     protected override void OnDestroy(){foreground=false;_ = DisconnectAsync();bitmap?.Dispose();base.OnDestroy();}
 }

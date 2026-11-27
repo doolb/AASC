@@ -19,3 +19,11 @@ Windows 安装可用 `npm run install:native:windows -- -Source <全新包目录
 服务端构建、部署和真实回归见 [Streamer 使用说明](../../virtual-desktop-streamer/docs/usage/unified-client.md)。
 
 网页需要可协商宿主 H.264 profile 的浏览器；101 默认图形环境已实际通过，禁用 GPU 的测试配置曾缺少 High 编码族而拒绝连接。不要把不兼容的 profile 伪装为 Baseline。新网页视频会话采用 WebRTC，认证、控制和附加功能仍使用 WS；只播放无视频系统音频时仍为既有 PCM/WebAudio。WPF 与 Android 保留现有路径，三端UI更新需要各自新客户端包，媒体分流方式延续既有实现。服务端 Core/厂商协议 DLL/FFmpeg 仍为宿主码流桥接组件。
+
+## 单入口版本（2026-11-27）
+
+设备页进入会话后，通过画面边缘的“控制中心”按钮打开播放、声音、输入和设备工具。视频区域可直接点击、拖动、滚轮；收起工具恢复画面空间。WPF和Android使用原生控件，网页使用WebRTC。
+
+WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面Native/Unified均已更新。单文件包含.NET运行时，首次启动仍会在临时目录解包原生库。服务端各辅助EXE可单文件发布，但动态插件和厂商运行依赖继续独立保留。
+
+复现发布：在对应子工程执行`dotnet publish <csproj> -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o <全新产物目录>`。不启用裁剪；WPF为src/Client.Wpf，服务端为tools/BrowserMedia、tools/PluginFeatures，以及客户端src/Client.BrowserCore。发布到新版本目录并实测后才清理旧目录。

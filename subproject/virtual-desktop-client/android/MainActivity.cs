@@ -48,13 +48,14 @@ public sealed class MainActivity : Activity
         var root=new LinearLayout(this){Orientation=Orientation.Vertical};root.SetBackgroundColor(Color.ParseColor(ClientUi.Background));
         var header=ui.Row();header.SetPadding(ui.Dp(10),ui.Dp(5),ui.Dp(10),ui.Dp(5));
         header.AddView(ui.Button("‹ 设备",()=>{StopSession();Finish();}),new LinearLayout.LayoutParams(-2,-2));header.AddView(ui.Text("远控工作台",18),new LinearLayout.LayoutParams(0,-2,1));
-        menu=ui.Button("控制中心",()=>{});header.AddView(menu,new LinearLayout.LayoutParams(-2,-2));root.AddView(header);
+        menu=ui.Button("☰",()=>{});menu.ContentDescription="控制中心";header.Visibility=ViewStates.Gone;root.AddView(header);
         status=ui.Text("准备连接原协议视频",12,"#66758C");status.SetPadding(ui.Dp(14),0,ui.Dp(14),ui.Dp(5));root.AddView(status);
         var picture=new FrameLayout(this);picture.SetBackgroundColor(Color.Black);root.AddView(picture,new LinearLayout.LayoutParams(-1,0,1));
         surface=new AspectSurfaceView(this){Clickable=true,FocusableInTouchMode=true};picture.AddView(surface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));
         virtualPad=new VirtualPadView(this){Visibility=ViewStates.Gone};virtualPad.Changed=(buttons,lx,ly,rx,ry,lt,rt)=>{virtualButtons=buttons;virtualLx=lx;virtualLy=ly;virtualRx=rx;virtualRy=ry;virtualLt=lt;virtualRt=rt;SendGamepad();};picture.AddView(virtualPad,new FrameLayout.LayoutParams(-1,-1));
+        picture.AddView(menu,new FrameLayout.LayoutParams(ui.Dp(52),ui.Dp(48),GravityFlags.Left|GravityFlags.Top){LeftMargin=ui.Dp(8),TopMargin=ui.Dp(8)});
         metricsView=ui.Text("帧率：--  网络往返：--",11,"#66758C");metricsView.Visibility=ViewStates.Gone;root.AddView(metricsView);
-        controls=ui.Column();controls.SetPadding(ui.Dp(14),ui.Dp(6),ui.Dp(14),ui.Dp(10));controls.AddView(ui.Text("控制中心",19));
+        controls=ui.Column();controls.SetPadding(ui.Dp(14),ui.Dp(6),ui.Dp(14),ui.Dp(10));controls.AddView(ui.Text("控制中心",19));controls.AddView(ui.Button("返回设备",()=>{StopSession();Finish();}));
         var groups=new Dictionary<string,LinearLayout>();var tabs=ui.Grid(controls,2);
         foreach(var pair in new[]{("画面 / 声音","media"),("键盘 / 鼠标","input"),("手柄","gamepad"),("设备","device")})
             ui.Cell(tabs,ui.Button(pair.Item1,()=>{ReleaseControls();foreach(var group in groups)group.Value.Visibility=group.Key==pair.Item2?ViewStates.Visible:ViewStates.Gone;}),136);
@@ -177,6 +178,11 @@ public sealed class MainActivity : Activity
     {
         var e = args.Event; if (!connected || e == null) return;
         args.Handled = true;
+        // 实体鼠标不套用触屏左键逻辑；坐标为等比Surface自身坐标。
+        if((e.Source&InputSourceType.Mouse)==InputSourceType.Mouse){
+            int flags=e.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel?0:(int)e.ButtonState;
+            session?.Pointer(Math.Clamp(e.GetX()/Math.Max(1,surface.Width),0,1),Math.Clamp(e.GetY()/Math.Max(1,surface.Height),0,1),true,(flags&1)!=0,(flags&2)!=0);return;
+        }
         scaleDetector?.OnTouchEvent(e);
         if (e.PointerCount > 1)
         {
@@ -263,17 +269,12 @@ public sealed class MainActivity : Activity
     {
         if (connected && e != null && (e.Source & InputSourceType.Mouse) == InputSourceType.Mouse)
         {
-            if (e.ActionMasked == MotionEventActions.Scroll)
-            { session?.Mouse(0, 0, false, false, false, Math.Sign(e.GetAxisValue(Axis.Vscroll))); return true; }
-            if (e.ActionMasked is MotionEventActions.HoverMove or MotionEventActions.Move or MotionEventActions.ButtonPress or MotionEventActions.ButtonRelease)
-            {
-                var location = new int[2]; surface.GetLocationOnScreen(location);
-                var width = Math.Max(1, surface.Width * surface.ScaleX); var height = Math.Max(1, surface.Height * surface.ScaleY);
-                var x = (e.RawX - location[0]) / width; var y = (e.RawY - location[1]) / height;
-                var flags = (int)e.ButtonState;
-                session?.Pointer(x, y, true, (flags & 1) != 0, (flags & 2) != 0);
-                return true;
-            }
+            var location=new int[2];surface.GetLocationOnScreen(location);
+            float x=(e.RawX-location[0])/Math.Max(1,surface.Width*surface.ScaleX),y=(e.RawY-location[1])/Math.Max(1,surface.Height*surface.ScaleY);
+            // 工具面板和黑边不向宿主发鼠标，防止点击本地按钮时误操作远端。
+            if(centerScroll.Visibility==ViewStates.Visible||x<0||x>1||y<0||y>1)return base.DispatchGenericMotionEvent(e);
+            if(e.ActionMasked==MotionEventActions.Scroll){session?.Mouse(0,0,false,false,false,Math.Sign(e.GetAxisValue(Axis.Vscroll)));return true;}
+            if(e.ActionMasked is MotionEventActions.HoverMove or MotionEventActions.Move or MotionEventActions.ButtonPress or MotionEventActions.ButtonRelease){int flags=(int)e.ButtonState;session?.Pointer(x,y,true,(flags&1)!=0,(flags&2)!=0);return true;}
         }
         if (connected && e != null && e.ActionMasked == MotionEventActions.Move && (e.Source & InputSourceType.Joystick) == InputSourceType.Joystick)
         {

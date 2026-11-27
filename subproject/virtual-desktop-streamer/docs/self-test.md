@@ -24,3 +24,7 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 ## 原生控件与网页工作台
 
 本轮UI无需更改Host/SDK/EXE或媒体编码参数；HostTests169项通过。客户端 `npm run test:ui` 验证四种布局尺寸、仅控制认证、配置/快照与输入释放，`test:unified:client:windows` 改为原生UIAutomation。`test:webrtc:windows` 使用新工具分组选择截图，继续实际H264/Opus、零位移输入、停止/重连及无Token持久化检查。新的测试记录以本次task/changelog为准，旧的WebView2统一页交接结果不作为新原生UI验收。
+
+## 2026-11-27 单入口与单文件回归
+
+网页`npm run test:ui`：四视口无页面溢出、单入口会话、认证、截图租约、工具切换、中心坐标点击、黑边不按下、越界拖动释放通过。Windows test-unified-client-windows.ps1：单文件真实认证、监控、截图、视频/停止保留控制通过；--native-test：30帧1920×1080、DXGI、音频、退出0。test-webrtc-windows.cjs：真实H264/Opus非零能量、输入确认、截图和重连通过。Host169项通过。清理后再次原生播放通过。Android构建、v3签名校验通过，实体手机操作尚未验证。报告位于Streamer artifacts/singlefile-*.json与客户端artifacts/ui-review/，不纳入Git。

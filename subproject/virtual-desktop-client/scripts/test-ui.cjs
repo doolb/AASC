@@ -42,7 +42,16 @@ const puppeteer=require('puppeteer');
    await page.click('[data-tool="device"]');await page.click('#telemetry');await page.waitForFunction(()=>document.querySelector('#metrics').textContent.includes('12.5'));
    await page.click('#autoSleep');await page.waitForFunction(()=>document.querySelector('#autoSleep').checked);
    await page.click('#closeTools');assert.equal(await page.$eval('#toggleTools',element=>element.getAttribute('aria-expanded')),'false');
-   await page.click('#disconnect');await page.waitForFunction(()=>!document.querySelector('#connect').disabled);
+   // 使用固定视频几何验证真实DOM指针事件；不把模拟画面计为媒体解码通过。
+   await page.evaluate(()=>{const v=document.querySelector('#video');Object.defineProperty(v,'videoWidth',{configurable:true,value:1920});Object.defineProperty(v,'videoHeight',{configurable:true,value:1080});v.style.display='block';});
+   const bounds=await page.$eval('#video',v=>{const b=v.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height};});
+   const before=messages.length;await page.mouse.click(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.waitForFunction(()=>true);await new Promise(resolve=>setTimeout(resolve,70));
+   const clickMessages=messages.slice(before).filter(m=>m.type==='input.send');assert.equal(clickMessages.find(m=>m.kind==='MouseDown').code,1);assert.ok(clickMessages.some(m=>m.kind==='MouseUp'));const move=clickMessages.find(m=>m.kind==='MouseMove');assert.ok(Math.abs(move.x-.5)<.01&&Math.abs(move.y-.5)<.01);
+   const scale=Math.min(bounds.width/1920,bounds.height/1080);const blackX=(bounds.width-1920*scale)/2,blackY=(bounds.height-1080*scale)/2;
+   if(blackX>2||blackY>2){const start=messages.length;await page.mouse.click(bounds.x+(blackX>2?1:bounds.width/2),bounds.y+(blackY>2?1:bounds.height/2));await new Promise(resolve=>setTimeout(resolve,50));assert.ok(!messages.slice(start).some(m=>m.kind==='MouseDown'));}
+   await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width+10,bounds.y+bounds.height+10);await page.mouse.up();
+   assert.equal(await page.$eval('.sidebar',e=>getComputedStyle(e).display),'none');
+   await page.click('#toggleTools');await page.click('#disconnect');await page.waitForFunction(()=>!document.querySelector('#connect').disabled);
   }
   assert.deepEqual(errors,[]);assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='KeyDown'));assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='KeyUp'));
   assert.ok(messages.filter(message=>message.type==='input.release').length>=8);assert.ok(!messages.some(message=>message.type==='video.start'||message.type==='rtc.offer'));

@@ -7,15 +7,18 @@
 @media(max-width:1000px){.app{grid-template-columns:136px minmax(0,1fr)}.sidebar{padding:22px 10px}.main{padding:18px}.drawer{width:290px}.home{gap:16px}.card{padding:20px}}
 @media(max-width:720px){.app{display:block;height:100dvh;min-height:0}.sidebar{position:fixed;z-index:3;left:0;right:0;bottom:0;flex-direction:row;justify-content:space-around;padding:6px 10px calc(6px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--line)}.sidebar .brand,.sidebar footer{display:none}.sidebar button{flex:1;text-align:center;font-size:13px;min-height:42px;padding:7px}.main{height:calc(100dvh - 60px - env(safe-area-inset-bottom));padding:14px 12px;gap:12px}.page-header h1{font-size:21px}.badge{font-size:11px;padding:7px 10px}#status{font-size:12px;max-height:50px}.home{display:flex;flex-direction:column;gap:14px}.card{width:100%;padding:18px}.device-preview{padding:16px;margin:14px 0}.device-icon{font-size:42px}.workspace{display:flex;flex-direction:column;gap:10px}.display{flex:1;min-height:190px}.drawer{width:100%;max-height:44dvh;flex-shrink:0;padding:14px}.toolbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:8px}.toolbar button{font-size:12px;padding:7px 10px;min-height:38px}.picture{min-height:130px}.placeholder{font-size:12px}.placeholder span{font-size:32px;margin-bottom:6px}}
 @media(max-height:520px) and (max-width:950px){.app{min-height:0}.page-header h1{font-size:18px}#status{max-height:20px;font-size:11px}.main{gap:6px;padding:8px 12px}.display{min-height:120px}.picture{min-height:80px}.workspace{flex-direction:row}.drawer{width:300px;max-height:none;height:100%;flex-shrink:0}.toolbar{margin-top:5px}.toolbar button{padding:6px 9px;min-height:34px}}
+
+.in-session .app{grid-template-columns:minmax(0,1fr)}.in-session .sidebar,.in-session .page-header{display:none}.in-session .main{padding:8px;gap:0}.session-handle{display:flex;justify-content:flex-start;padding-top:6px}.session-handle button{border-radius:24px;background:#18243b;color:white}.in-session .toolbar{margin:10px 0}.in-session .workspace{grid-template-columns:minmax(0,1fr) auto}
+@media(max-width:700px){.in-session .workspace{grid-template-columns:1fr}.in-session .drawer{width:auto;max-height:45dvh}.in-session .main{padding:4px}}
 </style>
 <div class="app">
-<nav class="sidebar" aria-label="主导航"><div class="brand">VD<span>统一客户端</span></div><button id="navDevices" aria-current="page">设备</button><button id="navWorkspace">远控工作台</button><button id="navCenter">控制中心</button><footer>宿主画面 · 原生操作<br>Virtual Desktop</footer></nav>
+<nav class="sidebar" aria-label="主导航"><div class="brand">VD<span>统一客户端</span></div><button id="navDevices" aria-current="page">设备</button><button id="navWorkspace">远控工作台</button><footer>宿主画面 · 原生操作<br>Virtual Desktop</footer></nav>
 <main class="main">
 <header class="page-header"><div><h1 id="pageTitle">我的设备</h1><p id="status" role="status" aria-live="polite">连接你的电脑，开始远控或仅使用音频与控制</p></div><span id="connectionBadge" class="badge">未连接</span></header>
 <section id="homePanel" class="home" aria-label="设备首页"><article class="card"><h2>远程电脑</h2><div class="device-preview"><div class="device-icon" aria-hidden="true">▣</div><p id="deviceAddress">192.168.1.101</p></div><p class="muted">画面、声音和操作集中在一个工作台中。控制中心按需展开，让远程画面保持清晰。</p><button id="openWorkspace" class="primary">进入远控工作台</button><p class="small muted" style="margin-top:12px">可先连接控制，不启动视频。设备在线状态以认证结果为准。</p></article>
 <article class="card"><h2>连接设备</h2><div class="form-grid"><label class="field">宿主地址<input id="address" value="192.168.1.101" autocomplete="off"></label><label class="field">插件端口<input id="port" type="number" min="1024" max="65535" value="38960"></label></div><label class="field">连接令牌<input id="token" type="password" autocomplete="off"></label><p class="small muted">本机 127.0.0.1 网页免令牌，局域网连接需输入令牌。</p><a id="localTokenLink" href="http://127.0.0.1:38890/web/plugin-dashboard/" target="_blank" rel="noopener noreferrer" hidden>查看本机连接令牌</a><button id="connect" class="primary">连接音频与控制</button><details id="nativeDetails"><summary>原生直连选项</summary><label class="field">原厂账号<input id="account" autocomplete="off"></label><button id="nativeVideo">打开原生视频客户端</button></details></article></section>
-<section id="workspacePanel" class="workspace" aria-label="远控工作台" hidden><div class="display"><div class="picture" id="picture"><div id="videoPlaceholder" class="placeholder"><span aria-hidden="true">▣</span>准备好后，点击「开始视频」<br>也可以只使用声音与控制</div><video id="video" autoplay playsinline style="display:none" aria-label="宿主画面" tabindex="0"></video></div><p id="rtcMetrics" hidden></p><div class="toolbar" aria-label="会话工具"><button id="videoStart" class="primary" disabled>开始视频</button><button id="videoStop" disabled>停止视频</button><button id="audio" disabled>播放声音</button><button id="toggleTools" aria-expanded="false" aria-controls="toolDrawer">控制中心</button><button id="fullscreen">全屏</button><button id="disconnect" disabled>断开</button></div></div>
-<aside id="toolDrawer" class="drawer" aria-label="控制中心" hidden><div class="drawer-header"><h2>控制中心</h2><button id="closeTools" aria-label="收起控制中心">收起</button></div><div class="tool-tabs" role="tablist" aria-label="工具分组"><button role="tab" id="tabMedia" data-tool="media" aria-controls="toolMedia" aria-selected="true">画面 / 声音</button><button role="tab" id="tabInput" data-tool="input" aria-controls="toolInput" aria-selected="false">键盘 / 鼠标</button><button role="tab" id="tabGamepad" data-tool="gamepad" aria-controls="toolGamepad" aria-selected="false">手柄</button><button role="tab" id="tabDevice" data-tool="device" aria-controls="toolDevice" aria-selected="false">设备</button></div>
+<section id="workspacePanel" class="workspace" aria-label="远控工作台" hidden><div class="display"><div class="picture" id="picture"><div id="videoPlaceholder" class="placeholder"><span aria-hidden="true">▣</span>准备好后，点击「开始视频」<br>也可以只使用声音与控制</div><video id="video" autoplay playsinline style="display:none" aria-label="宿主画面" tabindex="0"></video></div><p id="rtcMetrics" hidden></p><div class="session-handle"><button id="toggleTools" aria-expanded="false" aria-controls="toolDrawer">☰ 控制中心</button></div></div>
+<aside id="toolDrawer" class="drawer" aria-label="控制中心" hidden><div class="drawer-header"><h2>控制中心</h2><button id="closeTools" aria-label="收起控制中心">收起</button></div><div class="toolbar" aria-label="会话工具"><button id="videoStart" class="primary" disabled>开始视频</button><button id="videoStop" disabled>停止视频</button><button id="audio" disabled>播放声音</button><button id="fullscreen">全屏</button><button id="disconnect" disabled>断开</button></div><button id="sessionBack">返回设备</button><div class="tool-tabs" role="tablist" aria-label="工具分组"><button role="tab" id="tabMedia" data-tool="media" aria-controls="toolMedia" aria-selected="true">画面 / 声音</button><button role="tab" id="tabInput" data-tool="input" aria-controls="toolInput" aria-selected="false">键盘 / 鼠标</button><button role="tab" id="tabGamepad" data-tool="gamepad" aria-controls="toolGamepad" aria-selected="false">手柄</button><button role="tab" id="tabDevice" data-tool="device" aria-controls="toolDevice" aria-selected="false">设备</button></div>
 <section class="tool-panel" id="toolMedia" role="tabpanel" aria-labelledby="tabMedia"><h3>画面与声音</h3><label id="browserBandwidthLabel" hidden>网页带宽<select id="browserBandwidth" disabled><option value="low300">300 KB/s（低带宽）</option><option value="standard">标准</option></select><span class="small muted">下次启动视频生效</span></label><button id="snapshot" disabled>获取宿主截图</button><img id="snapshotImage" alt="宿主截图" style="display:none"><p class="small muted">通过宿主获取画面。声音可以独立开启，也可以与视频一起播放。</p></section>
 <section class="tool-panel" id="toolInput" role="tabpanel" aria-labelledby="tabInput" hidden><h3>键盘与鼠标</h3><label><input id="keyboard" type="checkbox">发送实体键盘</label><p class="small muted">离开网页、切换工具或失焦时释放输入。</p><div id="shortcutKeys" class="shortcut-keys"></div><div id="pad" tabindex="0">相对 / 绝对鼠标控制区</div><label><input id="relative" type="checkbox">相对鼠标</label><label><input id="virtualDesktop" type="checkbox">虚拟桌面绝对坐标</label><div class="row"><button id="left">左键单击</button><button id="right">右键单击</button><button id="releaseInput">释放输入</button></div></section>
 <section class="tool-panel" id="toolGamepad" role="tabpanel" aria-labelledby="tabGamepad" hidden><h3>手柄</h3><p class="small muted">可使用虚拟手柄或浏览器支持的实体手柄。</p><fieldset id="gamepad" disabled><legend class="small muted">虚拟手柄</legend><div class="buttons"><button data-button="1">↑</button><button data-button="2">↓</button><button data-button="4">←</button><button data-button="8">→</button><button data-button="4096">A</button><button data-button="8192">B</button><button data-button="16384">X</button><button data-button="32768">Y</button></div><div class="buttons" style="margin:8px 0"><button data-button="256">LB</button><button data-button="512">RB</button><button data-button="32">Back</button><button data-button="16">Start</button><button data-button="64">L3</button><button data-button="128">R3</button></div><div id="sticks"><div class="stick" id="leftStick">左摇杆<span class="thumb"></span></div><div class="stick" id="rightStick">右摇杆<span class="thumb"></span></div></div><div class="triggers"><label>LT<input id="leftTrigger" type="range" min="0" max="255" value="0"></label><label>RT<input id="rightTrigger" type="range" min="0" max="255" value="0"></label></div></fieldset></section>
@@ -28,6 +31,7 @@
   // 三端遵循相同的导航与工具分组；本页面仅负责网页控件，不承担原生播放器界面。
   const showScreen = (screen) => {
     const home = screen === 'home';
+    document.body.classList.toggle('in-session', !home);
     byId('homePanel').hidden = !home; byId('workspacePanel').hidden = home;
     byId('pageTitle').textContent = home ? '我的设备' : '远控工作台';
     byId('navDevices').setAttribute('aria-current', home ? 'page' : 'false');
@@ -349,9 +353,10 @@
   byId('address').addEventListener('input',()=>byId('deviceAddress').textContent=byId('address').value);
   byId('navDevices').addEventListener('click',()=>{release();showScreen('home');});
   for(const id of ['navWorkspace','openWorkspace'])byId(id).addEventListener('click',()=>showScreen('workspace'));
-  byId('navCenter').addEventListener('click',()=>tools(true));
   byId('toggleTools').addEventListener('click',()=>tools(byId('toolDrawer').hidden));
   byId('closeTools').addEventListener('click',()=>tools(false));
+  byId('sessionBack').addEventListener('click',()=>{tools(false);showScreen('home');});
+  document.addEventListener('keydown',event=>{if(event.key!=='Escape'||byId('workspacePanel').hidden)return;event.preventDefault();if(!byId('toolDrawer').hidden)tools(false);else{release();showScreen('home');}});
   for(const button of document.querySelectorAll('[data-tool]'))button.addEventListener('click',()=>selectTool(button.dataset.tool));
   byId('releaseInput').addEventListener('click',release);
   byId('fullscreen').addEventListener('click',async()=>{
@@ -370,17 +375,24 @@
   byId('shortcutKeys').append(fragment);
   // 按视频实际等比缩放区域映射指针，黑边不参与坐标，避免窗口比例变化造成偏移。
   const picture=byId('video');
-  const videoPointer=event=>{
-    const bounds=picture.getBoundingClientRect();if(!picture.videoWidth||!picture.videoHeight)return;
+  // 黑边不发起按下；拖动捕获后可越界，抬起和失去捕获必须释放。
+  const videoButtons=new Set();let videoPointerId=null;
+  const videoPointer=(event,clamp=false)=>{
+    const bounds=picture.getBoundingClientRect();if(!ready||!picture.videoWidth||!picture.videoHeight)return false;
     const scale=Math.min(bounds.width/picture.videoWidth,bounds.height/picture.videoHeight);
-    const width=picture.videoWidth*scale,height=picture.videoHeight*scale;
-    input('MouseMove',{x:Math.max(0,Math.min(1,(event.clientX-bounds.left-(bounds.width-width)/2)/width)),y:Math.max(0,Math.min(1,(event.clientY-bounds.top-(bounds.height-height)/2)/height))});
+    const width=picture.videoWidth*scale,height=picture.videoHeight*scale;if(!width||!height)return false;
+    const x=(event.clientX-bounds.left-(bounds.width-width)/2)/width,y=(event.clientY-bounds.top-(bounds.height-height)/2)/height;
+    if(!clamp&&(x<0||x>1||y<0||y>1))return false;
+    input('MouseMove',{x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))});return true;
   };
-  picture.addEventListener('pointerdown',event=>{event.preventDefault();picture.focus();picture.setPointerCapture(event.pointerId);videoPointer(event);input('MouseDown',{code:event.pointerType==='mouse'?mouseCode(event.button):1});});
-  picture.addEventListener('pointermove',videoPointer);
-  picture.addEventListener('pointerup',event=>input('MouseUp',{code:event.pointerType==='mouse'?mouseCode(event.button):1}));
-  picture.addEventListener('pointercancel',release);picture.addEventListener('contextmenu',event=>event.preventDefault());
-  picture.addEventListener('wheel',event=>{event.preventDefault();input('Scroll',{y:Math.sign(-event.deltaY)});},{passive:false});
+  const releaseVideoPointer=()=>{for(const code of videoButtons)input('MouseUp',{code});videoButtons.clear();const id=videoPointerId;videoPointerId=null;if(id!==null&&picture.hasPointerCapture(id))picture.releasePointerCapture(id);};
+  picture.addEventListener('pointerdown',event=>{if(videoPointerId!==null&&videoPointerId!==event.pointerId)return;if(!videoPointer(event))return;event.preventDefault();picture.focus();videoPointerId=event.pointerId;picture.setPointerCapture(event.pointerId);const code=event.pointerType==='mouse'?mouseCode(event.button):1;videoButtons.add(code);input('MouseDown',{code});});
+  picture.addEventListener('pointermove',event=>{if(videoPointerId===null||videoPointerId===event.pointerId)videoPointer(event,videoButtons.size>0);});
+  picture.addEventListener('pointerup',event=>{if(videoPointerId!==event.pointerId)return;videoPointer(event,true);const code=event.pointerType==='mouse'?mouseCode(event.button):1;if(videoButtons.delete(code))input('MouseUp',{code});if(!videoButtons.size)releaseVideoPointer();});
+  for(const name of ['pointercancel','lostpointercapture'])picture.addEventListener(name,releaseVideoPointer);
+  window.addEventListener('blur',releaseVideoPointer);document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseVideoPointer();});
+  picture.addEventListener('contextmenu',event=>event.preventDefault());
+  picture.addEventListener('wheel',event=>{if(!videoPointer(event))return;event.preventDefault();input('Scroll',{y:Math.sign(-event.deltaY)});},{passive:false});
   let lastPhysical='',physicalActive=false;
   setInterval(()=>{
     if(!ready||document.hidden||!document.hasFocus()||window.chrome?.webview||window.AascPlatform)return;

@@ -18,3 +18,7 @@ Windows 自包含包可用 `Client.Wpf.exe --native-test <IP> <端口> <私有To
 Linux /tmp 对当前用户有容量配额时，可将 TMPDIR 指向本地短路径；Chromium 的 Unix socket 要求路径长度受限，勿使用很深的临时目录。WPF/Android构建和实机回归结果见本次task与changelog；构建成功不能替代Android实机出画。
 
 Windows `test:unified:client:windows` 现在主动启动指定包并通过 UIAutomation 操作原生密码框、认证、控制中心、性能、截图后启动视频、切换工具和停止；明确等待截图临时租约与停止回执，不以先收到图片当作媒体已空闲。`--native-test` 继续独立验证30帧/DXGI/声音启动与退出。原统一网页→独立窗口交接只属于旧发布包的历史验收路径。
+
+## 2026-11-27 单入口与单文件回归
+
+网页`npm run test:ui`：四视口无页面溢出、单入口会话、认证、截图租约、工具切换、中心坐标点击、黑边不按下、越界拖动释放通过。Windows test-unified-client-windows.ps1：单文件真实认证、监控、截图、视频/停止保留控制通过；--native-test：30帧1920×1080、DXGI、音频、退出0。test-webrtc-windows.cjs：真实H264/Opus非零能量、输入确认、截图和重连通过。Host169项通过。清理后再次原生播放通过。Android构建、v3签名校验通过，实体手机操作尚未验证。报告位于Streamer artifacts/singlefile-*.json与客户端artifacts/ui-review/，不纳入Git。

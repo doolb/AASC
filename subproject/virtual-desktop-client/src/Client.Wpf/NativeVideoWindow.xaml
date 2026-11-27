@@ -8,15 +8,15 @@
     <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
   </Window.Resources>
   <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="0,0,1,0"><DockPanel Margin="14,28,14,18">
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavigationColumn" Width="164"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border x:Name="Navigation" Background="White" BorderBrush="#E2E8F0" BorderThickness="0,0,1,0"><DockPanel Margin="14,28,14,18">
       <StackPanel DockPanel.Dock="Top"><TextBlock Text="VD" FontSize="30" Foreground="#3A7BFC" FontWeight="Bold" Margin="12,0,0,0"/><TextBlock Text="统一客户端" FontSize="13" Foreground="#6D7A90" Margin="12,2,0,30"/>
-        <Button Content="设备" Click="HomeClick" AutomationProperties.AutomationId="navDevices"/><Button Content="远控工作台" Click="WorkspaceClick"/><Button Content="控制中心" Click="CenterClick"/></StackPanel>
+        <Button Content="设备" Click="HomeClick" AutomationProperties.AutomationId="navDevices"/><Button Content="远控工作台" Click="WorkspaceClick"/></StackPanel>
       <TextBlock DockPanel.Dock="Bottom" Text="Windows 原生控件&#10;H.264 · 系统硬解" FontSize="11" Foreground="#6D7A90" Margin="12,20,0,0" VerticalAlignment="Bottom"/>
     </DockPanel></Border>
     <Grid Grid.Column="1" Margin="24,20">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <Grid Margin="0,0,0,18"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock x:Name="PageTitle" Text="我的设备" FontSize="25" FontWeight="SemiBold"/><TextBlock x:Name="Status" Text="连接你的电脑，开始远控或仅使用音频与控制" Foreground="#66758C" Margin="0,8,14,0" AutomationProperties.AutomationId="status"/></StackPanel><Border Grid.Column="1" Background="#E8F2FF" CornerRadius="18" Padding="14,8" VerticalAlignment="Top"><TextBlock x:Name="ConnectionBadge" Text="未连接" Foreground="#3A7BFC"/></Border></Grid>
+      <Grid x:Name="PageHeader" Margin="0,0,0,18"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock x:Name="PageTitle" Text="我的设备" FontSize="25" FontWeight="SemiBold"/><TextBlock x:Name="Status" Text="连接你的电脑，开始远控或仅使用音频与控制" Foreground="#66758C" Margin="0,8,14,0" AutomationProperties.AutomationId="status"/></StackPanel><Border Grid.Column="1" Background="#E8F2FF" CornerRadius="18" Padding="14,8" VerticalAlignment="Top"><TextBlock x:Name="ConnectionBadge" Text="未连接" Foreground="#3A7BFC"/></Border></Grid>
       <ScrollViewer x:Name="HomePanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <Border Background="White" CornerRadius="16" Padding="24" VerticalAlignment="Top"><StackPanel><TextBlock Text="远程电脑" FontSize="21" FontWeight="SemiBold"/><Border Background="#E8F2FF" CornerRadius="14" Padding="24" Margin="0,22"><StackPanel><TextBlock Text="▣" FontSize="58" Foreground="#3A7BFC" HorizontalAlignment="Center"/><TextBlock x:Name="DeviceAddress" Text="192.168.1.101" FontSize="18" HorizontalAlignment="Center" Margin="0,8,0,0"/></StackPanel></Border><TextBlock Text="画面、声音和操作集中在一个工作台中。控制中心按需展开，让远程画面保持清晰。" Foreground="#66758C"/><Button x:Name="OpenWorkspace" Content="进入远控工作台" Style="{StaticResource Primary}" Click="WorkspaceClick" Margin="0,22,0,8"/><TextBlock Text="可先连接控制，不启动视频。设备在线状态以认证结果为准。" Foreground="#66758C" FontSize="12"/></StackPanel></Border>
@@ -30,7 +30,7 @@
           <TextBlock x:Name="Metrics" Grid.Row="1" Foreground="#66758C" Margin="4,12,0,8" FontSize="12" Text="H.264 · Media Foundation · D3D11"/>
         </Grid>
         <Border x:Name="Drawer" Grid.Column="1" Background="White" CornerRadius="14" Margin="16,0,0,8" Padding="14" Visibility="Collapsed"><DockPanel>
-          <StackPanel DockPanel.Dock="Top"><Grid><TextBlock Text="控制中心" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Content="收起" HorizontalAlignment="Right" Click="CenterClick" Padding="10,6"/></Grid><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel></StackPanel>
+          <StackPanel DockPanel.Dock="Top">      <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="全屏" Click="FullscreenClick"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button Content="返回设备" Click="HomeClick"/><Grid><TextBlock Text="控制中心" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Content="收起" HorizontalAlignment="Right" Click="CenterClick" Padding="10,6"/></Grid><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel></StackPanel>
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
               <StackPanel x:Name="MediaTools"><TextBlock Text="画面与声音" FontSize="17" FontWeight="SemiBold"/><CheckBox x:Name="AudioEnabled" Content="播放系统声音" IsChecked="True" Click="AudioClick"/><Button x:Name="SnapshotButton" Content="获取宿主截图" Click="SnapshotClick" IsEnabled="False"/><Image x:Name="SnapshotImage" Stretch="Uniform" Margin="0,12"/><TextBlock Text="原生硬解播放宿主 H.264 码流。网页带宽档位在网页端设置。" Foreground="#66758C" FontSize="12"/></StackPanel>
@@ -41,7 +41,7 @@
           </ScrollViewer>
         </DockPanel></Border>
       </Grid>
-      <WrapPanel Grid.Row="2" Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="控制中心" Click="CenterClick"/><Button Content="全屏" Click="FullscreenClick"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel>
+      <Button x:Name="ToolEntry" Grid.Row="2" Content="控制中心" Click="CenterClick" HorizontalAlignment="Left" Visibility="Collapsed" AutomationProperties.AutomationId="toggleTools" Margin="0,6,0,0"/>
     </Grid>
   </Grid>
 </Window>

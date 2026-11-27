@@ -16,3 +16,11 @@ Windows 回归可执行 `npm run test:authentication:windows -- -ReportPath <报
 管理页自动刷新与网络失败重试间隔为 3 分钟；登录后立即加载，仍可点击“立即刷新”。令牌轮换后旧页面会提示失效，请使用新值重新登录。
 
 普通浏览器视频现已使用 WebRTC H.264/Opus，点击“WebRTC 视频”后可启用声音、截图并停止/重连；认证和控制仍用既有 WS，独立无视频音频保留 PCM。WPF 和 Android 现有播放器保持不变，部署与自测见 [统一客户端](usage/unified-client.md#普通网页-webrtc)。
+
+## 单入口版本（2026-11-27）
+
+设备页进入会话后，通过画面边缘的“控制中心”按钮打开播放、声音、输入和设备工具。视频区域可直接点击、拖动、滚轮；收起工具恢复画面空间。WPF和Android使用原生控件，网页使用WebRTC。
+
+WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面Native/Unified均已更新。单文件包含.NET运行时，首次启动仍会在临时目录解包原生库。服务端各辅助EXE可单文件发布，但动态插件和厂商运行依赖继续独立保留。
+
+复现发布：在对应子工程执行`dotnet publish <csproj> -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o <全新产物目录>`。不启用裁剪；WPF为src/Client.Wpf，服务端为tools/BrowserMedia、tools/PluginFeatures，以及客户端src/Client.BrowserCore。发布到新版本目录并实测后才清理旧目录。

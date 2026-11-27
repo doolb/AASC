@@ -99,3 +99,9 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 用户最新要求Android/WPF使用原生控件，替代此前共用HTML/WebView草案。客户端计划分别使用网页HTML/CSS、WPF XAML和现有.NET Android原生View实现一致的设备首页、远控工作台、工具分组和状态反馈；各自保留现有媒体流程。Streamer仅嵌入网页端web/index.html，原生客户端通过已有接口连接，不依赖该HTML页面。按需同步UI相关测试/打包部署，不更改认证、宿主采集、视频传输或300KB/s策略。详见客户端docs/design/unified-ui.md；本项网页与原生控件已实现，Android实机验证单独待办。
 
 用户提供的uuyc_4.48.2.apk静态调研已完成，客户端方案进一步采用可收起工具入口、控制中心与分离输入面板；详见客户端docs/design/uuyc-apk-reference.md，已按四组控制中心与原生控件方案实施，见客户端task验收记录。
+
+## 2026-11-27 单入口客户端修订
+
+用户已确认参考UU远程：设备页进入会话后收起主导航，单一工具入口打开控制中心，画面支持坐标校正的鼠标点击/拖动/滚轮。内嵌网页资源继续来自virtual-desktop-client/web/index.html；原生端独立实现。单文件发布只打包托管辅助程序及各自运行时；Framework Streamer、动态插件、厂商DLL、FFmpeg和PresentMon仍按实际依赖保留。候选包经WPF/UIAutomation/WebRTC验证后才更新快捷方式和精确删除旧版本。
+
+部署结果：101辅助程序单文件目录2221150f012f-c98cada9已切换，UI/WebRTC/原生回归通过；旧版本精确清理完成，活动厂商程序集和原EXE保留。客户端详细验收见其unified-ui设计。

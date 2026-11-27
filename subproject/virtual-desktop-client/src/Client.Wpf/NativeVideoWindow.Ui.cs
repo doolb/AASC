@@ -54,8 +54,8 @@ public partial class NativeVideoWindow
         try { using var stream=new MemoryStream(bytes);var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();SnapshotImage.Source=image;if(playback!=null)SnapshotButton.IsEnabled=true;System.Windows.Automation.AutomationProperties.SetName(SnapshotImage,$"宿主截图 {image.PixelWidth}×{image.PixelHeight}"); }
         catch(Exception){Status.Text="截图格式不可用";}
     }
-    private void ShowWorkspace(){HomePanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
-    private void HomeClick(object sender,RoutedEventArgs e){ReleaseInput();HomePanel.Visibility=Visibility.Visible;WorkspacePanel.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
+    private void ShowWorkspace(){HomePanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
+    private void HomeClick(object sender,RoutedEventArgs e){SetDrawer(false);HomePanel.Visibility=Visibility.Visible;WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
     private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
     private void CenterClick(object sender,RoutedEventArgs e){ShowWorkspace();SetDrawer(!drawerOpen);}
     private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;DrawerColumn.Width=new GridLength(open?320:0);}

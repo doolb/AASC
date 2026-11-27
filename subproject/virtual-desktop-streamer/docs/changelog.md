@@ -156,3 +156,18 @@
 
 - [2026-11-26] 按用户最新要求保留 Android 现有原协议、MediaCodec/AudioTrack 和输入反馈，不纳入 WebRTC 替换或厂商 DLL 移除。同步待确认 design/spec/todo/task，未修改实现或部署新协议。
   - 查阅 Moonlight 官方 FAQ、GameStream 核心库及 WebRTC 缓冲接口说明：原生链路通常更容易优化最低端到端延迟属于机制推断，不承诺固定协议差值；浏览器仍需 WebRTC 等协议适配，当前无两方案同条件实测。
+
+### 单文件发布准备与客户端交互修订同步
+
+- ✅ [2026-11-27] 只读盘点101运行依赖、桌面入口及旧版本目录，生成BrowserMedia单文件候选。
+  - 命令行PublishSingleFile/IncludeNativeLibrariesForSelfExtract发布，BrowserMedia.exe为84930847字节，许可证随包保留；尚未实机部署验证或清理旧文件。PluginFeatures/BrowserCore候选构建继续核验。
+  - 宿主为Framework插件加载架构，厂商程序集、FFmpeg、PresentMon及插件目录不能因辅助程序单文件化而直接删除。客户端新增UU远程单入口/画面输入方案见客户端design/spec/task，待确认后更新内嵌网页。
+
+### 单入口会话、画面鼠标与单文件发布
+
+- ✅ [2026-11-27] 完成三端单入口交互修订，保留各端原生播放器；网页和WPF部署101并实机回归。
+  - 修改web/index.html、NativeVideoWindow.xaml/.cs/.Ui.cs、D3D11VideoHost.cs、Android UnifiedActivity/MainActivity以及test-ui、Windows UIAutomation/WebRTC测试；详见design/spec和客户端task/20261127_UU远程单入口交互与画面输入.md。网页四视口与中心坐标/黑边/拖动回归通过，Host169；101截图/监控/音视频/重连/输入确认通过。
+- ✅ [2026-11-27] WPF.NET10自包含单文件b1e3cc80d238已部署并更新两条桌面快捷方式；服务端BrowserMedia/Core/PluginFeatures分别发布单文件并切换至2221150f012f-c98cada9。
+  - WPF EXE174911613字节；服务端仍保留Framework宿主、插件DLL、厂商DLL、FFmpeg、PresentMon及许可证，不能把整个Streamer描述为一个无依赖EXE。只使用发布参数，无裁剪；原生运行时启动时会解包缓存。
+  - 清理19个无活动引用旧版本目录，共17844文件/6588958456字节；保留活动程序集目录、未确认归属的WpfNet10旧目录及原始EXE/配置/Token。清理后30帧1920×1080/DXGI/音频通过；Streamer摘要0441d46b…c4e23a保持，新首页已打开。
+  - Android APK已重新签名并通过v3校验；初次Java签名失败生成无效包，删除该构建产物后重签，未交付无效包。手机实测待执行。产物和远端运维报告留在忽略的artifacts目录，不提交Git。

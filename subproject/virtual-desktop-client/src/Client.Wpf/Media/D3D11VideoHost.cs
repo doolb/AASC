@@ -18,6 +18,9 @@ internal sealed class D3D11VideoHost : HwndHost
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
+    [DllImport("user32.dll")] private static extern nint SetCapture(nint window);
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    private int mouseButtons;
     protected override HandleRef BuildWindowCore(HandleRef parent)
     {
         VideoHandle = CreateWindowEx(0, "static", "NativeVideo", 0x50010000, 0, 0, 100, 100, parent.Handle, 0, 0, 0);
@@ -27,8 +30,11 @@ internal sealed class D3D11VideoHost : HwndHost
     protected override void DestroyWindowCore(HandleRef window) { DestroyWindow(window.Handle); VideoHandle=0; }
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message is 0x201 or 0x204 or 0x207) SetFocus(hwnd);
+        if (message is 0x201 or 0x204 or 0x207) { SetFocus(hwnd);SetCapture(hwnd);mouseButtons|=message==0x201?1:message==0x204?2:4; }
         InputMessage?.Invoke(message, wParam, lParam);
+        if(message is 0x202 or 0x205 or 0x208){mouseButtons&=~(message==0x202?1:message==0x205?2:4);if(mouseButtons==0)ReleaseCapture();}
+        if(message is 0x8 or 0x1f){mouseButtons=0;ReleaseCapture();}
+        if(message==0x215)mouseButtons=0;
         if (message is 0x100 or 0x101 or 0x104 or 0x105 or 0x200 or 0x201 or 0x202 or 0x204 or 0x205 or 0x207 or 0x208 or 0x20a) handled=true;
         return base.WndProc(hwnd,message,wParam,lParam,ref handled);
     }

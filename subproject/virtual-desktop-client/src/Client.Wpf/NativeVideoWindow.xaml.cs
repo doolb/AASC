@@ -39,6 +39,7 @@ public partial class NativeVideoWindow : Window
         if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();
         Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
         Deactivated+=(_,_)=>ReleaseInput();
+        PreviewKeyDown+=(_,e)=>{if(e.Key!=System.Windows.Input.Key.Escape)return;if(drawerOpen)SetDrawer(false);else if(WorkspacePanel.Visibility==Visibility.Visible)HomeClick(this,new RoutedEventArgs());e.Handled=true;};
         Loaded+=async(_,_)=>{poll.Tick+=Poll;poll.Start();if(automatic)await ConnectAsync();};
         Closing+=async(_,e)=>{
             if(closed)return;e.Cancel=true;if(closing)return;closing=true;poll.Stop();
@@ -115,7 +116,7 @@ public partial class NativeVideoWindow : Window
             case 0x207:middle=true;Pointer(lParam);break;case 0x208:middle=false;Pointer(lParam);break;
             case 0x200:Pointer(lParam);break;
             case 0x20a:Send(new{type="input.send",kind="Scroll",y=(short)((long)wParam>>16)/120f});break;
-            case 0x8:ReleaseInput();break;
+            case 0x8:case 0x215:case 0x1f:ReleaseInput();break;
         }
     }
     private void Pointer(nint coordinates)
@@ -124,8 +125,9 @@ public partial class NativeVideoWindow : Window
         GetClientRect(video.VideoHandle,out var rect);
         double scale=Math.Min((double)rect.Right/playback.Width,(double)rect.Bottom/playback.Height);
         double width=playback.Width*scale,height=playback.Height*scale;if(width<=0||height<=0)return;
-        float x=(float)Math.Clamp(((short)(long)coordinates-(rect.Right-width)/2)/width,0,1);
-        float y=(float)Math.Clamp(((short)((long)coordinates>>16)-(rect.Bottom-height)/2)/height,0,1);
+        double px=((short)(long)coordinates-(rect.Right-width)/2)/width,py=((short)((long)coordinates>>16)-(rect.Bottom-height)/2)/height;
+        if(!sentButtons.Any(value=>value)&&(px<0||px>1||py<0||py>1)){left=right=middle=false;return;}
+        float x=(float)Math.Clamp(px,0,1),y=(float)Math.Clamp(py,0,1);
         Send(new{type="input.send",kind="MouseMove",x,y});
         // 按钮仅在状态切换时发送，避免每次鼠标移动重复注入按下事件。
         Button(1,left);Button(2,right);Button(3,middle);
