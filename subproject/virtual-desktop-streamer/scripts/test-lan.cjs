@@ -5,7 +5,7 @@ const puppeteer = require('puppeteer');
 async function main() {
   const [base, tokenPath] = process.argv.slice(2);
   if (!base || !tokenPath) throw new Error('用法：npm run test:lan -- <管理地址> <私有令牌文件>');
-  const token = (await fs.readFile(tokenPath, 'utf8')).trim();
+  const token = (await fs.readFile(tokenPath, 'utf8'));
   let browser;
   try {
     const pageResponse = await fetch(new URL('/web/plugin-dashboard/', base), { signal: AbortSignal.timeout(8000) });
@@ -17,7 +17,7 @@ async function main() {
       assert.equal(response.headers.get('www-authenticate'), 'Bearer');
       assert.equal((await response.json()).error, 'unauthorized');
     }
-    const response = await fetch(new URL('/plugins', base), { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(8000) });
+    const response = await fetch(new URL('/plugins', base), { headers: { Authorization: 'AascToken ' + Buffer.from(token, 'utf8').toString('base64') }, signal: AbortSignal.timeout(8000) });
     assert.equal(response.status, 200);
     const state = await response.json();
     assert.equal(state.type, 'plugin.list');

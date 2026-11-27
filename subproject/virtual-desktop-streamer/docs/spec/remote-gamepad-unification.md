@@ -19,7 +19,7 @@
 原生视频 = Windows/Android 保留原四通道与各端解码 → 原 FrameMetadata 读取左右振幅 → 物理设备按能力播放；过期/失焦/断线归零
 画面约束 = 所有截图和连续视频的采集/编码均来自宿主；不移植 GDI/DXGI/WGC/ScreenWorker，不采用 JPEG 轮询视频，不经过 Linux
 
-会话 = 五秒内完成令牌认证 → v1/v2 能力 → v2 当前权威配置 → 接收 type/id 消息；媒体启动异步执行，不占用 ping/stop 接收循环
+会话 = 五秒内完成首帧认证（合格回环免令牌，其他连接校验令牌） → v1/v2 能力 → v2 当前权威配置 → 接收 type/id 消息；媒体启动异步执行，不占用 ping/stop 接收循环
 媒体操作 = 每连接一个启动任务和取消源 → 首帧完成源异步延续 → 错误回传 operation.error 并归还租约，保留认证连接 → 停止/断线取消并等待所属工作进程
 二进制 = v1 保留原 PCM；v2 首字节 1 PCM / 2 fMP4 / 3 JPEG，余下为负载；WebSocket 提供消息长度
 配额 = 单原生租约、单控制拥有者、有界帧/截图/音频/视频队列、认证和空闲期限；慢客户端受背压与取消控制
@@ -49,4 +49,61 @@ WPF 启动 = 明确读取固定运行时目录并直接传入环境创建方法 
 
 ```text
 Windows 窗口自测 = 按明确 ClientPath 找到所属窗口 → UIAutomation 定位密码输入并填写私有令牌文件 → Invoke 连接 → 等待认证状态 → Invoke 断开 → 报告成功；不把令牌或完整输入值写入报告
+```
+
+
+## 本机免令牌（已部署）
+
+```text
+已有声明 = 管理端口 38890、媒体端口 38960、宿主令牌校验、协议认证首帧
+新增定义 = 回环访问策略(实际远端端点, 实际本地端点, 请求目标, Origin, 受信本机入口)
+本机资格 = 两端均为回环且目标为显式 127.0.0.1，来源为空的本机工具或已允许的本机网页；转发头不参与
+管理授权 = 合法 Bearer 令牌 或 本机资格 → 原有查询/上传/启停与内容摘要校验
+媒体授权 = 首帧 type 为 session.authenticate 且 (合法令牌 或 本机资格) → 原有 v1/v2 会话
+网页 = 本机入口可留空令牌 → 服务端作最终授权；其他地址维持令牌输入 → 不持久化令牌
+验证 = 本机空令牌成功、局域网空/错误令牌失败、合法令牌兼容、外部 Origin 与伪造转发头不免认证
+状态 = 本机/LAN 15 项 Windows 实际检查、143 项宿主测试与真实浏览器通过
+```
+
+```text
+令牌查看 = POST /local-token → 真实回环 + 显式 127.0.0.1 + 同源或无 Origin 且无跨站标记 → 无查询/空请求体 → 读取固定私有文件(<=256字节、非链接) → 与配置摘要验证 → no-store JSON；远程访问始终 403
+页面令牌 = 用户主动点击查看 → 只读框显示 → 可复制/隐藏 → 退出或 pagehide 清空；不写 Storage，不自动获取
+本机网页来源 = 当前端口；媒体还接受本机管理页端口 38890；不允许 null Origin、外部网站、跨站 Fetch Metadata
+```
+
+```text
+Windows 回归 = test-local-access-windows.ps1 使用实际 HTTP/WS → 本机两入口无令牌成功 → LAN 空/错误令牌拒绝、正确令牌成功 → 本机令牌校验值与文件相同且 no-store → LAN 即使认证也不能查看 → 报告只记录通过项，不输出令牌
+```
+
+```text
+新增需求状态 = WPF/网页去 FFmpeg + 去 Virtual Desktop 依赖 → 待明确厂商依赖移除边界 → 合并最终文件范围并确认 → 再实施
+播放草案 = 宿主采集/编码 → 原协议 → 代码内 H.264/fMP4 封装 → 浏览器 video 解码；WPF 原生使用系统解码；截图取已解码画面
+.NET 6 验收状态 = WPF 运行时/窗口认证通过；Core 厂商库类型兼容未通过，不视为完成
+临时恢复 = 保留 WPF 6.0.36 → 备份插件配置 → 服务端 corePath 指回已验证工作进程 → 仅重新启用媒体插件 → 原协议视频/截图复测
+```
+
+```text
+依赖现状核对 = Android csproj 将 VendorAssembly 作为 vdassemblies 资源 → 原生 DirectSession.Load(Net, Interfaces, Mobile.Shared) → 发现/握手/设置/通道解析 → MediaCodec 解码视频 + AudioTrack 播音；不使用 FFmpeg
+默认插件入口 = UnifiedActivity 加载公共网页 → WebSocket 插件协议；页面不直接加载厂商 DLL，但服务端视频桥接仍引用它们
+去依赖操作约束 = 先替换协议/桥接实现 → 核对运行包不含厂商客户端 DLL → 再删除打包项；保留宿主来源与已确认的传输约束
+```
+
+```text
+WebRTC 状态 = 方案待确认；现有生产链路仍是旧的原协议接收/封装路径
+已有声明 = Streamer 宿主采集编码、插件认证、输入桥、音频 PCM、config.set/config.current、Windows/Android 平台桥
+新增定义 = 可选编码帧会话(格式、SPS/PPS、时间戳、关键帧、请求 IDR、有界队列)、WebRTC 媒体适配器、RTP/Opus、认证后协商状态机
+连接 = 既有 WS 认证(合格回环免令牌) → 绑定会话与 SDP/ICE → LAN ICE/DTLS → H.264 RTP 视频 + Opus 音频 + 控制/反馈 DataChannel
+视频 = 宿主输出编码帧 → 协商兼容 H.264 profile → RTP 分包/时间戳/RTCP 反馈请求关键帧 → 浏览器 video 接收 MediaStream；不重采集、不转 JPEG 视频
+音频 = 宿主 PCM → Opus 编码 → WebRTC 音轨；无视频音频/控制连接继续可用
+配置 = 保留现有 WS config.set → 持久化/权威广播 → 重连补发；不新增配置 HTTP API
+清理 = 断开/取消/卸载 → 归还按键/手柄/震动/媒体租约 → 关闭 ICE 与工作进程 → 清空队列
+客户端 = 公共网页 + WPF net6.0 WebView2 → 移除这些入口的必选厂商 DLL/FFmpeg 路径 → 原协议处理留宿主侧；Android 保留现有原协议与 MediaCodec/AudioTrack，不迁移
+验证边界 = HTTP LAN createOffer 的 H.264/Opus/DataChannel 已通过；端到端 WebRTC 视频/音频/控制尚未实现和验收
+```
+
+```text
+最新范围 = Android 现有原生流程保留 → 不替换 DirectSession、不删其厂商引用、不调整系统解码/音频/输入反馈 → 共享页面仍保留 Android 原生入口
+待确认 WebRTC 范围 = 网页与 Windows 入口；不部署 Sunshine，不擅自增加 GameStream 兼容模块
+延迟评估 = 固定同一宿主源/编码/网络/帧率/码率/分辨率/显示与硬解 → 分别记录采集、编码、传输、解码、排队和呈现 → 测输入到显示的端到端结果
+结论边界 = 原生客户端更精细控制播放的机制推断，不等同于 WebRTC 协议必然更慢；当前无同条件两方案实测数值
 ```

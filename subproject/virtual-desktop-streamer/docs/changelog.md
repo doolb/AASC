@@ -1,5 +1,19 @@
 # 变更记录
 
+### 用户自设认证令牌
+
+- ✅ [2026-11-27] 实现管理页设置统一 Token，移除 32–256 字符与本机查看 256 字节门槛，并在 192.168.1.101 部署。
+  - 新增 HostAuthenticationSettings、可选 SDK IHostAuthenticationSettings/状态 DTO；HostConfig、Bootstrap/MediaHub 统一认证，RemoteGamepad 接 WS config.set scope=host.auth，成功后非明文广播 configured/revision；持久化失败恢复旧文件与认证。Dashboard 新增设置入口，UTF-8 令牌使用 AascToken Base64 请求头，旧 Bearer 保留；初始化支持 --token-file，安装及回归不再 Trim 用户值。
+  - 160 项 Linux 宿主检查通过，覆盖短/8192 字符/Unicode、两文件失败回滚和跨会话配置；Windows 真实域实测 1/5000 字符、中文首尾空格、本机读取、错误值拒绝、实际重启后同值，finally 恢复原用户 Token。Windows Chromium 通过短/中文/1024 字符页面保存、认证、自动刷新、退出及不写 storage；Linux Chromium 导航/运行期退出未记通过。
+  - Host/SDK/两插件更新，EXE 仍为 0441d46b…c4e23a，D 盘精确备份保留。服务端重启使用同一 Token，客户端会话不持久保存；已有认证连接继续，新认证改用新值。空值暂按未设置，LAN 非空认证不变；通用 HTTP/WS 容量仍存在。
+  - test-authentication-windows.ps1 与 npm test:authentication:windows 可重复验证并恢复；同步设计、伪代码、任务、待办、说明和自测文档。独立 WPF 10 客户端的原生播放与交接实机通过，服务器仍保留现有媒体封装组件；不改 Android 原生流程或 Offline 发布状态。
+
+
+### 用户自设令牌方案
+
+- ✅ [2026-11-27] 核对并记录用户自设 token、取消业务长度限制的需求：现存 HostConfig 32–256 字符、本机查看 256 字节与页面 minlength/maxlength 限制需一起移除。
+  - 同步 design/spec/todo/task，拟复用 WS config.set 与统一宿主持久化，保留回环免令牌及本机查看；空字符串的 LAN 行为已询问。尚未改生产代码、当前令牌或服务器部署，等待文件范围确认。
+
 ### Streamer 扩展
 
 - ✅ [2026-11-26] 接入剩余服务能力并统一 Windows、Android 与网页客户端，连续视频保留宿主原协议。
@@ -65,3 +79,28 @@
   - 全量规范化导出完成，`artifacts/normalized-build.log` 为 1850 个错误；完整厂商工程尚不能普通重建，后续列为可选研究，插件补丁工程独立编译。
 - ✅ [2026-11-26] 建立基于用户现有 EXE 的插件扩展设计、伪代码与任务；不实施 Linux 转发。
 - ✅ [2026-11-26] 补充从现有 EXE 导出工程并尝试编译的验证方案。
+
+
+### 本机认证与令牌
+
+- ✅ [2026-11-26] 127.0.0.1 的管理和媒体/控制入口免令牌，本机管理网页新增主动查看、复制、隐藏现有令牌；媒体页链接本机管理入口。
+  - LoopbackAccessPolicy 校验实际双端点、目标与 Origin/Fetch Metadata，ManagementServer 的 POST /local-token 仅本机读取固定私有文件并校验配置摘要；远程即使认证也禁止读取；无缓存、不持久化凭据。PluginBootstrap 传固定文件路径，两个网页适配，无需更换原令牌或修改原 EXE。
+  - 143 项 Host/HTTP/WS 检查、真实 Chromium 本机与 LAN 页面、Windows Framework 域、Windows 本机/LAN 15 项回归与跨机登录实测通过；新增 test:local:windows。Android 共享资源重新构建并安装成功。
+
+### 客户端运行时兼容进展
+
+- ✅ [2026-11-26] 按用户要求在 101 复测 Android 协议 DLL：四库来源摘要一致，原工作进程视频/截图通过；临时切换 Core 6 复现加密通道失败，finally 恢复原配置与媒体插件，恢复后连续视频/截图/停止通过（1058 块、29,602,731 字节）。本次未修复 Core 6，也未修改厂商 DLL、宿主 EXE 或 Android；诊断与凭据清理完成。
+- [2026-11-26] 已部署 .NET 6.0.36 WPF，窗口认证/断开通过；Core 6 的真实媒体测试发现厂商新版系统类型不兼容，未验收通过。服务端视频工作进程临时恢复已验证版本，保留本机免令牌和令牌查看新功能；后续去 FFmpeg/厂商依赖的范围等待澄清。
+
+### 客户端依赖核对
+
+- [2026-11-26] 核对 Android 项目资源与 DirectSession：原生直连也使用厂商 DLL 处理发现/握手/原协议，解码由系统 MediaCodec 承担，不使用 FFmpeg；默认插件页面无直接 DLL 加载，但服务端桥接仍有厂商依赖。本轮仅核对并同步文档，未实施去依赖代码。
+
+### 浏览器协议转发评估
+
+- [2026-11-26] 记录插件转 WebRTC 的待确认方案：宿主 H.264 在协商兼容时只封 RTP、PCM 转 Opus，DataChannel 控制/震动，复用 WS 认证和远端配置；客户端去厂商 DLL/FFmpeg，无 Linux 中转。真实 Chromium HTTP LAN 的接收端 createOffer 已包含 H.264/Opus/DataChannel；尚未实现宿主端 WebRTC。
+
+### Android 范围修订与协议延迟比较
+
+- [2026-11-26] 按用户最新要求保留 Android 现有原协议、MediaCodec/AudioTrack 和输入反馈，不纳入 WebRTC 替换或厂商 DLL 移除。同步待确认 design/spec/todo/task，未修改实现或部署新协议。
+  - 查阅 Moonlight 官方 FAQ、GameStream 核心库及 WebRTC 缓冲接口说明：原生链路通常更容易优化最低端到端延迟属于机制推断，不承诺固定协议差值；浏览器仍需 WebRTC 等协议适配，当前无两方案同条件实测。

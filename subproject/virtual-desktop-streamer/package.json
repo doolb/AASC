@@ -31,6 +31,8 @@
     "bundle:refresh": "node scripts/refresh-media-bundle.cjs",
     "test:unified:protocol": "node scripts/test-unified-protocol.cjs",
     "start:unified:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-unified-client-windows.ps1",
-    "test:unified:client:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-unified-client-windows.ps1"
+    "test:unified:client:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-unified-client-windows.ps1",
+    "test:local:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-access-windows.ps1",
+    "test:authentication:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-authentication-windows.ps1"
   }
 }

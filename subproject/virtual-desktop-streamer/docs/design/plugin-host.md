@@ -1,5 +1,17 @@
 # Streamer 原程序扩展
 
+## 用户自设令牌（2026-11-27，已实现并部署）
+
+用户要求认证 token 自己设置，不做长度限制。改造前 HostConfig.Authenticate 把原文限制为 32–256 字符，Dashboard.html 也有 minlength/maxlength，本机查看接口还限制令牌文件 256 字节；这些都须统一调整，不能只改输入框。SHA-256 摘要固定 64 个十六进制字符属于保存格式，并非用户令牌长度限制，应保留。
+
+已在现有管理页面增加用户设置令牌的入口，复用已认证的媒体 WebSocket config.set 流程，通过可选 SDK 宿主配置接口更新统一认证源；不新增独立 HTTP 配置保存接口。宿主校验消息、保存 admin-token.txt 与 host.json 中的摘要，成功后统一管理接口和插件认证立即使用权威值，失败恢复原配置。配置响应只回传已设置状态/修订号，不广播令牌原文；本机主动查看现有令牌仍按原本回环资格开放。
+
+取消令牌专用的最短/最长字符数与 256 字节文件门槛，支持短于 32 和长于 256 的用户值。通用 HTTP/WS 传输容器容量不称为令牌长度规则，不承诺无限内存。127.0.0.1 免令牌、来源校验、LAN HTTP 和共用令牌语义保持；不自动替用户选择或部署新令牌，提供设置入口后由用户输入。
+
+空字符串是否作为有效 LAN 令牌尚待用户回答；不能把缺少字段与显式空值混为一谈，也不擅自扩大为局域网免认证。客户端不记录令牌到 URL、日志或 localStorage，修改过程中不回传明文到远程广播。
+
+拟涉及 HostConfig.cs、ManagementServer.cs、PluginBootstrap.cs、HostMediaHub.cs（含跨域服务代理），新增宿主认证设置存储模块与 SDK 可选配置接口；RemoteGamepadPlugin.cs 接入 config.set 的宿主认证配置分支，不改动既有 autoSleep；Dashboard.html 提供输入/保存与现有查看入口，初始化/Windows 设置脚本按需支持用户值；补充 HostTests、DashboardChecks、MediaChecks 与页面/Windows 实测。用户已确认范围，已实现并在 101 部署。
+
 当前已另行实现[宿主音频控制插件](remote-gamepad-plugin.md)，通过独立认证 WebSocket 复用主域能力实现无视频音频/控制。下述四通道限制仍适用于原生客户端路径，原生完整客户端回归尚待完成。
 
 以用户现有 `VirtualDesktop.Streamer.exe`（1.34.19.0，SHA-256 `8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51`）为输入；它是 .NET Framework 4.7.1/WPF 程序，原始源码未提供。独立工程生成可重复的修改副本，保留输入文件，默认不复制其他厂商文件、不发布。
@@ -45,3 +57,7 @@
 本轮不修改连接状态机、媒体采集和原协议。已定位四通道串行连接和 `IsConnected` 后同时启动音频/桌面采集的依赖；`StopVideo` 会返回桌面串流。证据与后续设计见 [无视频研究](no-video-protocol.md)。
 
 旧客户端协议代码路径保持原样，实机兼容性待 Windows 回归。后续显式协商能力，缺失协商或旧客户端继续完整媒体路径；确认不采集、不编码、不发送视频且音频/控制有效后，才能声明真正无视频。
+
+实施结果：HostAuthenticationSettings 通过可选跨域 SDK 接口统一管理认证源；WS config.set scope=host.auth 持久化 admin-token.txt、host.json，返回非明文 supported/configured/revision。原有 autoSleep 与媒体配置不变，兼容旧页面的响应同时附带当前 autoSleep。非空值无专用 min/max，文件查看不截断；HTTP 新页面对 UTF-8 使用 AascToken Base64，旧 Bearer 仍兼容。现有已认证连接保留，新认证只认新值；并未声明全量撤销旧会话。设置失败恢复旧文件和摘要。
+
+Windows 实机验证 1 字符、5000 字符、中文首尾空格、错误值拒绝、本机逐字读取及重启后保持同值；最后恢复用户原 Token。Windows Chromium 页面保存短/中文/1024 长值、自动刷新和退出通过，令牌不入 storage。Linux 160 项通过；Linux Chromium 在导航/运行时退出，未记作通过，以 Windows 实际页面补验。Token 服务端重启不变；客户端每次打开重新输入。空字符串仍保留“未设置”，不改变 LAN 非空认证。

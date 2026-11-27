@@ -15,12 +15,13 @@ public sealed class UnifiedWindow : Window
     private readonly DispatcherTimer poll = new() { Interval=TimeSpan.FromMilliseconds(25) };
     private long rumbleUntil;
     private string previous = "";
+    private bool disposed;
     public UnifiedWindow()
     {
         Title="Virtual Desktop 统一客户端";Width=1100;Height=850;Content=web;
         Loaded+=async (_,_)=>await InitializeAsync();
         Deactivated+=(_,_)=>{GamepadInput.Vibrate(0,0);rumbleUntil=0;};
-        Closed+=(_,_)=>{poll.Stop();GamepadInput.Vibrate(0,0);web.Dispose();};
+        Closed+=(_,_)=>{disposed=true;poll.Stop();GamepadInput.Vibrate(0,0);web.Dispose();};
     }
     private async Task InitializeAsync()
     {
@@ -43,18 +44,24 @@ public sealed class UnifiedWindow : Window
     }
     private void Post(object value)
     {
-        if(web.CoreWebView2==null)return;
+        if(disposed||web.CoreWebView2==null)return;
         web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(value));
     }
     private async void HandleMessage(object? sender,CoreWebView2WebMessageReceivedEventArgs e)
     {
         if(!e.Source.StartsWith("http://aasc.local/",StringComparison.Ordinal))return;
         try {
-            if(e.WebMessageAsJson.Length>4096)throw new ArgumentException("平台消息过大");
+            if(e.WebMessageAsJson.Length>1024*1024)throw new ArgumentException("平台消息过大");
             using var document=JsonDocument.Parse(e.WebMessageAsJson);var message=document.RootElement;
             switch(message.GetProperty("type").GetString()) {
                 case "wake": await WakeOnLan.SendAsync(message.GetProperty("mac").GetString()!);Post(new{type="status",text="唤醒包已发送"});break;
-                case "native.video":new MainWindow(message.GetProperty("address").GetString(),message.GetProperty("account").GetString()).Show();break;
+                case "native.video":
+                    var address=message.GetProperty("address").GetString()??"";
+                    int port=message.TryGetProperty("port",out var configuredPort)?configuredPort.GetInt32():38960;
+                    string token=message.TryGetProperty("token",out var suppliedToken)?suppliedToken.GetString()??"":"";
+                    var player=new NativeVideoWindow(address,port,token,automatic:token.Length>0||address=="127.0.0.1");
+                    player.Closed+=(_,_)=>Post(new{type="native.video.state",active=false});
+                    Post(new{type="native.video.state",active=true});player.Show();break;
                 case "rumble":
                     float left=message.GetProperty("left").GetSingle(),right=message.GetProperty("right").GetSingle();
                     if(!float.IsFinite(left)||!float.IsFinite(right)||left<0||left>1||right<0||right>1)throw new ArgumentException("振动幅度无效");

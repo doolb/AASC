@@ -25,14 +25,16 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
 <body>
 <main>
 <header><div><div class="eyebrow">VIRTUAL DESKTOP · PLUGINS</div><h1>插件运行状态</h1><p>查看已安装的插件，以及它们当前的启用和运行状态。</p></div><button id="logout" class="secondary" hidden>退出登录</button></header>
-<section id="login" class="card"><form id="loginForm"><label for="token">管理令牌</label><input id="token" type="password" required minlength="32" maxlength="256" autocomplete="off" spellcheck="false"><p>使用本机私有配置目录中的管理令牌。令牌仅在当前页面内存中使用。</p><div class="actions"><button id="connect" type="submit">连接 Host</button></div></form></section>
+<section id="login" class="card"><form id="loginForm"><label for="token">管理令牌</label><input id="token" type="password" required autocomplete="off" spellcheck="false"><p>使用自己设置的令牌。令牌仅在当前页面内存中使用。</p><div class="actions"><button id="connect" type="submit">连接 Host</button></div></form></section>
 <div id="message" role="status" aria-live="polite">输入令牌后查看插件。</div>
 <section id="dashboard" class="card" hidden>
 <div class="summary"><span><strong id="installedCount">0</strong>已安装</span><span><strong id="enabledCount">0</strong>已启用</span><span><strong id="runningCount">0</strong>运行中</span></div>
 <div class="table-wrap"><table><thead><tr><th>插件 ID</th><th>已安装</th><th>已启用</th><th>实际运行</th><th>错误</th></tr></thead><tbody id="plugins"></tbody></table></div>
 <p id="empty" hidden>暂未发现插件。</p><div class="actions"><button id="refresh" class="secondary">立即刷新</button></div><p id="updated"></p>
+<section id="localToken" hidden><p>本机访问免令牌。局域网客户端连接时使用下方令牌。</p><button id="revealToken" class="secondary">查看令牌</button><div id="tokenDetails" hidden><label for="sharedToken">局域网连接令牌</label><input id="sharedToken" readonly autocomplete="off" spellcheck="false"><div class="actions"><button id="copyToken" class="secondary">复制令牌</button><button id="hideToken" class="secondary">隐藏令牌</button></div></div><p id="tokenMessage" role="status"></p></section>
 </section>
-<footer>每 3 秒自动刷新 · 当前页面仅查看状态</footer>
+<section class="card" id="tokenSettings" hidden><h2>设置连接令牌</h2><p>管理与音视频控制使用同一令牌，保存后重启仍会保留。令牌长度由你决定。</p><form id="tokenSettingsForm"><label for="newToken">新令牌</label><input id="newToken" type="password" autocomplete="new-password" required spellcheck="false"><div class="actions"><button id="saveToken" type="submit">保存令牌</button></div></form><p id="settingsMessage" role="status"></p></section>
+<footer>每 3 秒自动刷新</footer>
 </main>
 <script>
 (() => {
@@ -42,6 +44,8 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
   let session = 0;
   let timer = null;
   let request = null;
+  let active = false;
+  const local = location.hostname === '127.0.0.1';
   const element = id => document.getElementById(id);
   const login = element('login');
   const dashboard = element('dashboard');
@@ -58,15 +62,19 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
   }
   function logout(text = '已退出，请重新输入管理令牌。', error = false) {
     token = '';
+    active = false;
     session++;
     clearTimeout(timer);
     request?.abort();
     request = null;
     login.hidden = false;
     dashboard.hidden = true;
+    element('tokenSettings').hidden = true;
+    element('newToken').value = '';
     element('logout').hidden = true;
     element('token').value = '';
     element('connect').disabled = false;
+    hideToken();
     clearList();
     message(text, error);
   }
@@ -97,7 +105,7 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
     element('updated').textContent = '上次更新：' + new Date().toLocaleTimeString();
   }
   async function refresh() {
-    if (!token || request) return;
+    if (!active || request) return;
     clearTimeout(timer);
     const current = session;
     const controller = new AbortController();
@@ -106,7 +114,8 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
     const timeout = setTimeout(() => controller.abort(), 8000);
     element('refresh').disabled = true;
     try {
-      const response = await fetch('/plugins', {headers: {Authorization: 'Bearer ' + token}, cache: 'no-store', signal: controller.signal, credentials: 'omit'});
+      const encoded = token ? btoa(Array.from(new TextEncoder().encode(token), value => String.fromCharCode(value)).join('')) : '';
+      const response = await fetch('/plugins', {headers: token ? {Authorization: 'AascToken ' + encoded} : {}, cache: 'no-store', signal: controller.signal, credentials: 'omit'});
       if (current !== session) return;
       if (response.status === 401) { logout('令牌无效或已失效，请重新登录。', true); return; }
       if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '）');
@@ -116,8 +125,10 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
       render(data.plugins);
       login.hidden = true;
       dashboard.hidden = false;
+      element('tokenSettings').hidden = false;
       element('logout').hidden = false;
-      message('已连接 · 自动刷新中');
+      element('localToken').hidden = !local;
+      message(local && !token ? '本机免令牌 · 自动刷新中' : '已连接 · 自动刷新中');
     } catch (error) {
       if (current !== session) return;
       clearList();
@@ -128,21 +139,92 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
         request = null;
         element('refresh').disabled = false;
         element('connect').disabled = false;
-        if (token) timer = setTimeout(refresh, 3000);
+        if (active) timer = setTimeout(refresh, 3000);
       }
     }
   }
   element('loginForm').addEventListener('submit', async event => {
     event.preventDefault();
-    const value = element('token').value.trim();
+    const value = element('token').value;
     logout('正在连接…');
     token = value;
+    active = true;
     element('connect').disabled = true;
     await refresh();
   });
   element('refresh').addEventListener('click', refresh);
+  element('tokenSettingsForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const proposed = element('newToken').value;
+    const current = session;
+    const requestId = 'set-token-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    element('saveToken').disabled = true;
+    element('settingsMessage').textContent = '正在保存…';
+    let socket;
+    try {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('保存超时')), 12000);
+        socket = new WebSocket(`ws://${location.hostname}:38960/session`);
+        socket.addEventListener('open', () => socket.send(JSON.stringify({type:'session.authenticate',protocol:2,token})));
+        socket.addEventListener('message', event => {
+          if (typeof event.data !== 'string') return;
+          try {
+            const message = JSON.parse(event.data);
+            if (message.type === 'session.ready') {
+              if (!message.authentication?.supported) throw new Error('宿主暂不支持设置令牌');
+              socket.send(JSON.stringify({type:'config.set',scope:'host.auth',id:requestId,token:proposed}));
+            }
+            if (message.type === 'config.current' && message.scope === 'host.auth' && message.id === requestId) {
+              clearTimeout(timeout);resolve();
+            }
+            if (message.type === 'session.error' || message.type === 'operation.error') throw new Error('保存失败：'+message.error);
+          } catch (error) { clearTimeout(timeout);reject(error); }
+        });
+        socket.addEventListener('error', () => { clearTimeout(timeout);reject(new Error('无法连接音视频控制插件')); });
+        socket.addEventListener('close', () => { clearTimeout(timeout);reject(new Error('保存连接已关闭')); });
+      });
+      if (current !== session) return;
+      token = local ? '' : proposed;
+      element('newToken').value = '';
+      hideToken();
+      element('settingsMessage').textContent = '已保存。重启后继续使用该令牌，新连接请填写新值。';
+      await refresh();
+    } catch (error) { if (current === session) element('settingsMessage').textContent = error.message; }
+    finally { socket?.close();element('saveToken').disabled = false; }
+  });
   element('logout').addEventListener('click', () => logout());
+  function hideToken() {
+    element('sharedToken').value = '';
+    element('tokenDetails').hidden = true;
+    element('revealToken').hidden = false;
+    element('tokenMessage').textContent = '';
+  }
+  element('hideToken').addEventListener('click', hideToken);
+  element('revealToken').addEventListener('click', async () => {
+    const current = session;
+    element('revealToken').disabled = true;
+    try {
+      const response = await fetch('/local-token', {method:'POST',cache:'no-store',credentials:'omit'});
+      if (!response.ok) throw new Error('本机令牌暂不可读取');
+      const data = await response.json();
+      if (current !== session || !active) return;
+      if (data.type !== 'host.local-token' || typeof data.token !== 'string') throw new Error('令牌响应无效');
+      element('sharedToken').value = data.token;
+      element('tokenDetails').hidden = false;
+      element('revealToken').hidden = true;
+    } catch (error) { if (current === session) element('tokenMessage').textContent = error.message; }
+    finally { element('revealToken').disabled = false; }
+  });
+  element('copyToken').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(element('sharedToken').value); element('tokenMessage').textContent = '已复制'; }
+    catch { element('sharedToken').select(); element('tokenMessage').textContent = '请手动复制选中的令牌'; }
+  });
   window.addEventListener('pagehide', () => logout());
+  if (local) {
+    element('token').required = false;
+    active = true;
+    refresh();
+  }
 })();
 </script>
 </body>

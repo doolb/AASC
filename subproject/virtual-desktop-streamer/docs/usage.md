@@ -8,3 +8,7 @@
 - 令牌：Windows `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer\admin-token.txt`；网页不持久化令牌。回环入口仍可用，局域网 HTTP 和 LocalSubnet 防火墙已开启。
 
 当前音频与控制由插件直接调用宿主能力，无需独立 remote-gamepad 服务端或 Linux 中转。无视频媒体与原生完整媒体互斥；新版已接入震动、宿主截图、原协议网页视频、监控和电源状态机。Windows/Android/网页统一入口及构建部署见[统一客户端](usage/unified-client.md)。旧 TCP 客户端与多显示器选择仍不在本次兼容范围。
+
+管理页已提供“设置连接令牌”，用户可输入自己的非空 Token，支持短值/长值/中文且保留首尾空格。保存通过已认证 WS config.set，管理与媒体共用新值，服务端重启仍不变；已有连接可继续，新连接需新值。客户端不记住 Token，重新打开需再输入。本机 127.0.0.1 自动登录及主动查看仍有效，远程不能读取原文。空值不自动放开 LAN，通用 HTTP/WS 容量仍有效。
+
+Windows 回归可执行 `npm run test:authentication:windows -- -ReportPath <报告.json> -RestartStreamer`，会临时修改 Token、按校验路径重启 Streamer 并在 finally 恢复原值；桌面需空闲。`test:web:streamer:windows` 包含实际页面短值/中文/长值保存与恢复。

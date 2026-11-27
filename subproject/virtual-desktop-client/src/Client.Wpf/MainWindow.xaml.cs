@@ -157,7 +157,7 @@ public partial class MainWindow : Window
 
     private async Task ReadErrorsAsync(Process process, CancellationToken token)
     {
-        try { while (await process.StandardError.ReadLineAsync(token) is { } line) await Dispatcher.InvokeAsync(() => Status.Text = line); }
+        try { while (await process.StandardError.ReadLineAsync().WaitAsync(token) is { } line) await Dispatcher.InvokeAsync(() => Status.Text = line); }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
     }
@@ -169,10 +169,10 @@ public partial class MainWindow : Window
         var previous = -1;
         while (true)
         {
-            await stream.ReadExactlyAsync(header, token);
+            await StreamRead.ExactlyAsync(stream, header, token);
             var size = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(1));
             if (size < 0 || size > 32 * 1024 * 1024) throw new InvalidDataException("数据包长度无效");
-            var data = new byte[size]; await stream.ReadExactlyAsync(data, token);
+            var data = new byte[size]; await StreamRead.ExactlyAsync(stream, data, token);
             if (header[0] == 2) { audioBuffer?.AddSamples(data, 0, data.Length); continue; }
             if (header[0] == 3) { Codec.Text = "视频编码：" + Encoding.UTF8.GetString(data); continue; }
             if (header[0] == 7 && data.Length == 8) {

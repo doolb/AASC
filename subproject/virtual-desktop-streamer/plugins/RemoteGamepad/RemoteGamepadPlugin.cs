@@ -17,6 +17,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteRequest
     {
         [DataMember(Name = "type")] public string Type { get; set; } = "";
+        [DataMember(Name = "scope", EmitDefaultValue=false)] public string? Scope { get; set; }
         [DataMember(Name = "id", EmitDefaultValue=false)] public string? Id { get; set; }
         [DataMember(Name = "protocol")] public int Protocol { get; set; }
         [DataMember(Name = "data", EmitDefaultValue=false)] public string? Data { get; set; }
@@ -37,9 +38,21 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     }
 
     [DataContract]
+    internal sealed class HostAuthenticationReply
+    {
+        [DataMember(Name="supported")] public bool Supported { get; set; }
+        [DataMember(Name="configured")] public bool Configured { get; set; }
+        [DataMember(Name="revision")] public long Revision { get; set; }
+        // 旧版统一网页未识别 scope，仍须看到同一个权威 autoSleep，不能误清空其界面状态。
+        [DataMember(Name="autoSleep")] public bool AutoSleep { get; set; }
+    }
+
+    [DataContract]
     public sealed class RemoteReply
     {
         [DataMember(Name = "type")] public string Type { get; set; } = "";
+        [DataMember(Name = "scope", EmitDefaultValue=false)] public string? Scope { get; set; }
+        [DataMember(Name = "authentication", EmitDefaultValue=false)] public HostAuthenticationState? Authentication { get; set; }
         [DataMember(Name = "id", EmitDefaultValue=false)] public string? Id { get; set; }
         [DataMember(Name = "protocol")] public int Protocol { get; set; }
         [DataMember(Name = "data", EmitDefaultValue=false)] public string? Data { get; set; }
@@ -157,6 +170,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         byte[] html = Encoding.UTF8.GetBytes(GetPage("/")!.Content);
                         context.Response.ContentType = "text/html; charset=utf-8";
                         context.Response.Headers["Cache-Control"] = "no-store";
+                        context.Response.Headers["X-Frame-Options"] = "DENY";
+                        context.Response.Headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'";
+                        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
                         context.Response.ContentLength64 = html.Length;
                         await context.Response.OutputStream.WriteAsync(html, 0, html.Length, cancel.Token).ConfigureAwait(false);
                         return;
@@ -171,7 +187,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         auth.CancelAfter(5000);
                         first = await ReceiveAsync(socket, auth.Token).ConfigureAwait(false);
                     }
-                    bool authenticated = first.Type == "session.authenticate" && host!.Authenticate("Bearer " + first.Token);
+                    bool authenticated = first.Type == "session.authenticate" &&
+                        ((first.Token != null && host!.Authenticate("Bearer " + first.Token)) || LoopbackAccessPolicy.IsAllowed(context.Request, 38890));
                     first.Token = null;
                     if (!authenticated) { await ReplyAsync(socket, send, new RemoteReply { Type = "session.error", Error = "unauthorized" }, cancel.Token).ConfigureAwait(false); return; }
                     protocol = first.Protocol == 2 ? 2 : 1;
@@ -179,7 +196,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     lock(gate) { this.authenticated.Add(socket, send); if(protocol==2)modernPeers.Add(socket); }
                     power!.Connect(); counted=true;
                     HostMediaCapabilities capabilities = host.GetCapabilities();
-                    await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol, Video=File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
+                    await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
+                        Authentication=(host as IHostAuthenticationSettings)?.GetAuthenticationState(),
+                        Video=File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
                     if(protocol==2) await ReplyAsync(socket,send,new RemoteReply { Type="config.current",Data=Json(options!.Read()) },cancel.Token).ConfigureAwait(false);
                     if(protocol==2) feedback = Task.Run(async () => {
                         while(!cancel.IsCancellationRequested) {
@@ -205,7 +224,17 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 break;
                             case "config.set":
                                 await configGate.WaitAsync(cancel.Token).ConfigureAwait(false);
-                                try { var authoritative=options!.Set(request.AutoSleep);power!.Configure(authoritative.AutoSleep);
+                                try {
+                                    if(request.Scope == "host.auth") {
+                                        var settings=host as IHostAuthenticationSettings ?? throw new NotSupportedException("宿主未提供令牌设置");
+                                        var authState=settings.SetAuthenticationToken(request.Token ?? throw new InvalidDataException("缺少令牌字段"));
+                                        request.Token=null;
+                                        await BroadcastAsync(new RemoteReply { Type="config.current",Scope="host.auth",Id=request.Id,
+                                            Data=Json(new HostAuthenticationReply{Supported=authState.Supported,Configured=authState.Configured,Revision=authState.Revision,AutoSleep=options!.Read().AutoSleep}) },cancel.Token).ConfigureAwait(false);
+                                        break;
+                                    }
+                                    if(!string.IsNullOrEmpty(request.Scope)) throw new InvalidDataException("不支持的配置范围");
+                                    var authoritative=options!.Set(request.AutoSleep);power!.Configure(authoritative.AutoSleep);
                                     await BroadcastAsync(new RemoteReply { Type="config.current",Id=request.Id,Data=Json(authoritative) },cancel.Token).ConfigureAwait(false);
                                 } finally { configGate.Release(); } break;
                             case "telemetry.start":
@@ -373,15 +402,19 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private static async Task<RemoteRequest> ReceiveAsync(WebSocket socket, CancellationToken token)
         {
             byte[] bytes = new byte[4096];
-            int count = 0;
+            using (var message = new MemoryStream()) {
             WebSocketReceiveResult result;
             do
             {
-                result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes, count, bytes.Length - count), token).ConfigureAwait(false);
-                if (result.MessageType != WebSocketMessageType.Text || result.Count == 0 || count + result.Count >= bytes.Length) throw new InvalidDataException("消息必须为小于 4096 字节的 JSON 文本");
-                count += result.Count;
+                result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes), token).ConfigureAwait(false);
+                if(result.MessageType != WebSocketMessageType.Text) throw new InvalidDataException("需要文本消息");
+                message.Write(bytes,0,result.Count);
+                // 此为所有配置/控制消息共用的容器上限，不再对令牌设置专用的 256 字符门槛。
+                if(message.Length > 1024*1024) throw new InvalidDataException("消息过大");
             } while (!result.EndOfMessage);
-            using (MemoryStream stream = new MemoryStream(bytes, 0, count, false)) return (RemoteRequest)new DataContractJsonSerializer(typeof(RemoteRequest)).ReadObject(stream)!;
+            message.Position=0;
+            return (RemoteRequest)new DataContractJsonSerializer(typeof(RemoteRequest)).ReadObject(message)!;
+            }
         }
         private static async Task ReplyAsync(WebSocket socket, SemaphoreSlim send, RemoteReply reply, CancellationToken token)
         {

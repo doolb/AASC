@@ -1,0 +1,10 @@
+<Window x:Class="VirtualDesktopClient.NativeVideoWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Virtual Desktop 原生播放器" Width="1120" Height="800" MinWidth="700" MinHeight="480" Background="#181a20">
+  <DockPanel Margin="10">
+    <StackPanel DockPanel.Dock="Top">
+      <WrapPanel Margin="0,0,0,8"><TextBlock Text="宿主" Foreground="White" Margin="0,4,6,0"/><TextBox x:Name="Address" Width="135"/><TextBlock Text="端口" Foreground="White" Margin="10,4,6,0"/><TextBox x:Name="Port" Width="65" Text="38960"/><TextBlock Text="Token" Foreground="White" Margin="10,4,6,0"/><PasswordBox x:Name="Token" Width="160"/><Button x:Name="ConnectButton" Content="连接原生视频" Margin="10,0,0,0" Padding="8,2" Click="ConnectClick"/><Button Content="断开" Margin="8,0,0,0" Padding="8,2" Click="DisconnectClick"/><CheckBox x:Name="AudioEnabled" Content="播放声音" IsChecked="True" Foreground="White" Margin="10,4,0,0"/></WrapPanel>
+      <TextBlock x:Name="Status" Foreground="#a9d8ff" Text="通过插件连接宿主，使用 Windows 原生视频播放" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Metrics" Foreground="#a9d8ff" Margin="0,5,0,8" Text="H.264 · Media Foundation · D3D11"/>
+    </StackPanel>
+    <Border x:Name="VideoContainer" Background="Black"/>
+  </DockPanel>
+</Window>

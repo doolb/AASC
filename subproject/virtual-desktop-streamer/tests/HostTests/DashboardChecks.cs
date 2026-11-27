@@ -34,7 +34,9 @@ internal static class DashboardChecks
         using PluginManager manager = new PluginManager(Path.Combine(root, "web"), () => runtime);
         Install(manager);
         check(manager.List().Single().Installed, "网页插件已安装状态独立返回");
-        using ManagementServer server = new ManagementServer(config, manager);
+        string tokenPath = Path.Combine(root, "local-token.txt");
+        File.WriteAllText(tokenPath, Token);
+        using ManagementServer server = new ManagementServer(config, manager, tokenPath);
         using HttpClient client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(config.Prefix) };
         server.Start();
         using (HttpResponseMessage response = await client.GetAsync("/"))
@@ -48,10 +50,33 @@ internal static class DashboardChecks
             string policy = response.Headers.GetValues("Content-Security-Policy").Single();
             check(policy.Contains("connect-src 'self' ws://127.0.0.1:*;") && !policy.Contains("ws://*:"), "插件网页允许同机独立媒体端口，禁止任意主机连接");
         }
-        using (HttpResponseMessage response = await client.GetAsync("plugins")) check(response.StatusCode == HttpStatusCode.Unauthorized, "公开页面不放行数据接口");
+        using (HttpResponseMessage response = await client.GetAsync("plugins")) check(response.IsSuccessStatusCode, "真实回环本机查询免令牌");
+        using (HttpResponseMessage response = await client.PostAsync("local-token", null))
+        {
+            using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            check(response.IsSuccessStatusCode && response.Headers.CacheControl!.NoStore && json.RootElement.GetProperty("token").GetString() == Token, "本机主动读取现有令牌并禁止缓存");
+        }
+        using (HttpResponseMessage response = await client.GetAsync("local-token")) check(response.StatusCode == HttpStatusCode.MethodNotAllowed, "令牌不允许 GET 读取");
+        string longToken = new string('q', 1024);
+        config.TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(longToken)); File.WriteAllText(tokenPath, longToken);
+        using (HttpResponseMessage response = await client.PostAsync("local-token", null))
+        {
+            using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            check(response.IsSuccessStatusCode && json.RootElement.GetProperty("token").GetString() == longToken, "本机查看用户长令牌不截断");
+        }
+        config.TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(Token)); File.WriteAllText(tokenPath, Token);
+        client.DefaultRequestHeaders.Add("Origin", "http://evil.example");
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "127.0.0.1");
+        using (HttpResponseMessage response = await client.GetAsync("plugins")) check(response.StatusCode == HttpStatusCode.Unauthorized, "外部网页及伪造转发头不能免令牌");
+        using (HttpResponseMessage response = await client.PostAsync("local-token", null)) check(response.StatusCode == HttpStatusCode.Forbidden, "外部来源不能读取令牌");
+        client.DefaultRequestHeaders.Remove("Origin");
+        client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+        File.WriteAllText(tokenPath, "mismatch");
+        using (HttpResponseMessage response = await client.PostAsync("local-token", null)) check(response.StatusCode == HttpStatusCode.NotFound, "文件与摘要不符不泄露令牌");
+        File.WriteAllText(tokenPath, Token);
         using (HttpResponseMessage response = await client.GetAsync("/web/plugin-dashboard/plugins")) check(response.StatusCode == HttpStatusCode.NotFound, "网页命名空间不暴露其他 API");
-        using (HttpResponseMessage response = await client.GetAsync("/web/plugin-dashboard/?token=" + Token)) check(response.StatusCode == HttpStatusCode.Unauthorized, "查询参数令牌不通过认证");
-        using (HttpResponseMessage response = await client.PostAsync("/web/plugin-dashboard/", null)) check(response.StatusCode == HttpStatusCode.Unauthorized, "静态公开能力仅限 GET");
+        using (HttpResponseMessage response = await client.GetAsync("/web/plugin-dashboard/?token=" + Token)) check(response.StatusCode == HttpStatusCode.BadRequest, "本机仍禁止查询参数令牌");
+        using (HttpResponseMessage response = await client.PostAsync("/web/plugin-dashboard/", null)) check(response.StatusCode == HttpStatusCode.NotFound, "静态公开能力仅限 GET");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         using (HttpResponseMessage response = await client.GetAsync("plugins"))
         {
@@ -88,9 +113,18 @@ internal static class DashboardChecks
             byte[] dll = File.ReadAllBytes(typeof(DashboardPlugin).Assembly.Location);
             manager.Upload("example", dll, Storage.Hash(dll), dll.Length);
             HostConfig config = Config();
-            using ManagementServer server = new ManagementServer(config, manager);
+            // 两个实际监听入口分别验证本机免令牌与 LAN 令牌登录，不在浏览器模拟授权。
+            IPAddress lan = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .SelectMany(item => item.GetIPProperties().UnicastAddresses).Select(item => item.Address)
+                .First(item => item.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(item));
+            Uri local = new Uri(config.Prefix);
+            config.Prefix = "http://" + lan + ":" + local.Port + "/";
+            config.AllowLanHttp = true;
+            string tokenPath = Path.Combine(root, "admin-token.txt");
+            File.WriteAllText(tokenPath, Token);
+            using ManagementServer server = new ManagementServer(config, manager, tokenPath);
             server.Start();
-            Console.WriteLine(JsonSerializer.Serialize(new { url = config.Prefix, token = Token }));
+            Console.WriteLine(JsonSerializer.Serialize(new { url = config.Prefix, localUrl = local.AbsoluteUri, token = Token }));
             await Console.In.ReadLineAsync();
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }

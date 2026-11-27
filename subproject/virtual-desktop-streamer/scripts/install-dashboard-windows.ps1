@@ -72,7 +72,7 @@ try {
     $token = $null
     if (Test-Path -LiteralPath $configPath) {
         $config = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
-        $token = [IO.File]::ReadAllText($tokenPath).Trim()
+        $token = [IO.File]::ReadAllText($tokenPath)
     } else {
         if (Test-Path -LiteralPath $tokenPath) { throw 'An existing token has no matching configuration' }
         $bytes = New-Object byte[] 32
@@ -196,7 +196,7 @@ try {
         $mediaCreatedFirewallRule = $mediaFirewallRuleName
     }
     $started = Start-Process -FilePath $exe -WorkingDirectory $InstallDirectory -PassThru
-    $headers = @{ Authorization = 'Bearer ' + $token }
+    $headers = @{ Authorization = 'AascToken ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($token)) }
     $status = $null
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
         Start-Sleep -Seconds 1

@@ -1,5 +1,27 @@
 # 变更记录
 
+### Windows 原生播放器与统一令牌
+
+- ✅ [2026-11-27] 实现并部署 .NET 10 WPF 原生 H.264 播放，客户端不再依赖 FFmpeg、厂商 DLL 或 Core。
+  - 新增 NativeVideoWindow、PluginSessionClient、Media/FragmentedMp4Reader、MediaFoundationVideoDecoder、D3D11VideoHost、NativePlayback；Client.Wpf.csproj 排除旧 JPEG MainWindow/Core，App 支持 --native 与私有文件测试入口，UnifiedWindow/web 页面通过本地桥交接并保留父插件会话，Android 保持现有原生流程。
+  - 修复 Closing 同步重入崩溃、宏块对齐高度 1088 被当作可见高度，以及控制按钮重复状态。14 项拆封检查含真实 1920×1080 宿主流、不同分块 Annex-B 一致；输入/共享字段自测通过（Linux .NET 6 测试用 Major roll-forward，不等于 Core 6 媒体兼容通过）。
+  - 101 实际 .NET 10.0.11 连续呈现 30 帧、1920×1080、DXGI 输出、声音输出启动、退出码 0，无外部媒体/WER 子进程。UIAutomation 验证统一页认证→原生出画→正常关闭→父连接保留。482 文件包 64129e6ed362 部署到 D:\AASC-Tools\NativeWpf；桌面 Native/Unified 更新。短测不能代表端到端延迟或长时性能，实体手柄与其他 GPU/编码仍待验证。
+  - 发布 ZIP `artifacts/releases/virtual-desktop-native-wpf-net10-win-x64-20261127.zip`，74,896,176 字节，SHA-256 `a6ef0a09d674700dcba804f33b0c6feec6f06b00e27e00060c1b330248e001b7`；二进制与单独摘要文件保留在忽略目录。
+  - Token 服务端可自行设置且重启保持，客户端仍只在会话内存使用；服务端取消业务 min/max、保留回环免 Token。服务器当前仍使用原 Streamer、Core 10/厂商协议 DLL 与 FFmpeg 封装，未声称全链路已去依赖。同步 design/spec/task/todo/usage 与自测说明，运行包、ZIP、凭据和报告不入 Git。
+
+
+### Windows 原生播放方案
+
+- ✅ [2026-11-27] 完成 Windows/Android 现有播放入口核对与 Windows 系统原生播放方案整理。
+  - Android 原生入口已使用 MediaCodec/AudioTrack；当前 Windows 旧 MainWindow 仍通过 FFmpeg 转 JPEG。拟新增 .NET 10 插件原生播放器，以现有 H.264/fMP4、Media Foundation 和 D3D11 播放，客户端解码无需厂商 DLL/FFmpeg；服务器现有封装依赖未改变。同步 design/spec/todo/task，代码和部署待范围确认。
+
+### Windows .NET 10 独立发布
+
+- ✅ [2026-11-26] 按用户要求发布 Windows x64 自包含 WPF，WPF 与配套 Core 均包含 .NET 10.0.11；使用 SDK 10.0.111 和临时构建副本，保留仓库 .NET 6 项目配置与既有改动。
+  - 产物：`artifacts/releases/virtual-desktop-client-wpf-net10-win-x64-20261126.zip`，122,856,241 字节，SHA-256 `edc19dfd0b8f07e203b3d79ffe2e0ad2b148524ae9eb420d11792abeeb3556bf`；清单 844 项、289,709,648 字节，包版本 `cef3783795b4`。包括完整 Core 10 自包含目录、用户已有协议 DLL、共享网页和现有启动脚本；WebView2 Runtime 仍为窗口运行条件，原生视频入口仍需现有 FFmpeg。
+  - 101 上逐项校验大小与摘要，通过 WPF 实际加载 .NET 10、窗口认证/断开，以及包内 Core 10 连续视频、视频中截图和停止测试（347 块、8,309,697 字节）。Windows 副本为 `D:\AASC-Tools\WpfNet10\cef3783795b4\windows\Client.Wpf.exe`；测试结束关闭该测试实例、恢复服务器原配置，Android 和既有桌面入口未变更。
+  - 本轮为纯发布与验证，仅更新 changelog；产物、临时构建输入和诊断报告位于忽略的 artifacts，不提交二进制。另核对旧 Sender.Wpf 的 TCP VGM2/VGM3/VGK3 与插件 WebSocket `/session` 不直接兼容，未新增旧客户端适配。
+
 ### 独立客户端
 
 - ✅ [2026-11-26] 统一 Windows/Android/网页到共享插件界面，保留原生连续视频入口。
@@ -15,3 +37,47 @@
 - ✅ [2026-11-25] 建立直连客户端设计、伪代码和任务文档。
 - ✅ [2026-11-25] 增加 Windows 直连实验原型：`src/Client.Core/` 接收视频和音频，`src/Client.Wpf/` 显示画面及播放 PCM；Windows 普通构建通过。核心在 Linux 实际连接 `192.168.1.33`，四个通道建立，协商 H.264 并在约 20 秒内解码出 385 帧；测试期间未收到音频包，Windows 窗口和声音播放仍需实机验证。
 - ✅ [2026-11-25] 增加 Android 直连实验原型，调试 APK 普通构建并安装到 Android 9 真机；修复厂商程序集后台保存路径为空引起的闪退。复测成功协商 H.264 1920×1080，用户确认画面和声音正常。构建存在 AudioTrack 旧构造方法弃用警告。
+
+
+### 本机网页
+
+- ✅ [2026-11-26] 共享网页允许 Streamer 本机 127.0.0.1 留空令牌，增加本机管理页的令牌查看链接；其他地址及嵌入式客户端保留认证。
+  - web/index.html 同步插件、WPF 与 Android 资源；服务端仍作最终授权。本机/LAN 的 15 项 Windows 检查和真实浏览器回归通过，Android 构建安装通过。
+
+### Windows 运行时
+
+- ✅ [2026-11-26] WPF 迁移至 .NET 6.0.36 自包含发布并在 101 打开，实际窗口认证/断开和加载模块主版本检查通过。
+  - Client.Wpf.csproj、MainWindow.xaml.cs 新增兼容流读取，StreamRead 的短读/截断/取消在真实 .NET 6 通过。Core 的 net6.0 编译通过，但厂商较新系统类型归属导致完整视频失败，仍是进行中任务；暂时保留服务端已验证的视频工作进程，不能将本项记为 Core 完整迁移完成。
+  - 用户追加 WPF/网页去 FFmpeg 和去 Virtual Desktop 依赖，范围澄清中；尚未实施新的解码链路。同步 design/spec/task/todo/usage，构建产物与诊断探针精确忽略，不入 Git。
+
+### 客户端依赖核对
+
+- ✅ [2026-11-26] 在 101 完成同一套 Android 协议 DLL 的 Windows 运行时对照实测：原工作进程视频/截图通过，Core 6 加密通道失败；真实 6.0.36 探针定位 Aes 类型归属不同，完整 Core 6 兼容仍待处理。
+  - 四库摘要与来源一致；原始字节恢复配置后，视频/截图/停止再次通过（1058 块、29,602,731 字节）。同步 design/spec/todo/task/usage；仅测试、诊断与文档更新，厂商文件、宿主 EXE 与 Android 未变更，临时凭据已删除。
+- ✅ [2026-11-26] 核对四个 VirtualDesktop 协议相关 DLL 的实际文件类型为 Mono/.NET 托管程序集，说明其协议部分已在 Windows .NET 10 复用；Android 平台 API/原生库与 .NET 6 运行时兼容需分别判断。同步 design/spec/todo，本轮未修改实现或重新部署。
+- [2026-11-26] 核对 Android 项目资源与 DirectSession：原生直连也使用厂商 DLL 处理发现/握手/原协议，解码由系统 MediaCodec 承担，不使用 FFmpeg；默认插件页面无直接 DLL 加载，但服务端桥接仍有厂商依赖。本轮仅核对并同步文档，未实施去依赖代码。
+
+### Windows 下载入口核对
+
+- [2026-11-26] 根据“下载当前版本 Windows 客户端并放入工程”核对官方入口：vrdesktop.net 的免费 Windows EXE 为 VirtualDesktop.Streamer.Setup.exe；Windows Virtual Desktop Classic 客户端由官方链接指向 Steam app/382110。已向用户区分官方 Streamer、Steam Classic 与当前自研 WPF 发布包，等待明确目标后再下载，尚未新增下载文件或修改代码。纯资源获取操作仅更新本变更日志。
+
+- [2026-11-26] 核对用户提到的 VirtualDesktop.Setup.exe：现有文件位于旧 Streamer 目录，大小 4,775,448 字节，PE 描述 Virtual Desktop Setup，内部版本 1.18.58.0；不能据此文件名判定为完整 Windows 客户端。官网公开 Windows 安装下载仍为 VirtualDesktop.Streamer.Setup.exe，PC/Classic 官方入口指向 Steam。本轮仅核对文件身份，未下载或运行安装程序。
+
+### Windows Classic 本地资源入工程
+
+- ✅ [2026-11-26] 用户提供路径后定位实际目录 `/mnt/Virtual Desktop`，完整复制到 `artifacts/vendor/virtual-desktop-classic-1.18.42.0/`，保留来源。
+  - 592 个文件、743,432,511 字节；全部逐文件 SHA-256 与源目录相同。主程序 `Virtual Desktop.exe` 的文件版本 1.18.42.0，Steam app ID 382110；这是用户提供的本地版本，不声称为官方当前最新版。
+  - 主程序 SHA-256 `d786822598590ed21e6b9a0485eebc2e20afda484401bc6fc745d68d6b542238`；同级 `virtual-desktop-classic-1.18.42.0.manifest.json` 记录来源、目标、大小及全部摘要。二进制与清单位于既有 artifacts 忽略范围；未运行或安装，没有修改代码。本项为纯资源同步，仅更新 changelog。
+
+### 浏览器协议转发评估
+
+- [2026-11-26] 记录插件转 WebRTC 的待确认方案：宿主 H.264 在协商兼容时只封 RTP、PCM 转 Opus，DataChannel 控制/震动，复用 WS 认证和远端配置；客户端去厂商 DLL/FFmpeg，无 Linux 中转。真实 Chromium HTTP LAN 的接收端 createOffer 已包含 H.264/Opus/DataChannel；尚未实现宿主端 WebRTC。
+
+### Classic 运行核对
+
+- [2026-11-26] 将已校验的 592 个 Classic 文件复制到 101 的 D 盘独立目录试运行；主程序曾存活并自动启动 Setup 子程序，未出现可见窗口。后续复核原程序和子程序均已退出，未验收到可用界面，不能记为正常运行。未操作安装确认；检查时既有 VirtualDesktop.Service.exe 仍运行。
+
+### Android 范围修订与协议延迟比较
+
+- [2026-11-26] 按用户最新要求保留 Android 现有原协议、MediaCodec/AudioTrack 和输入反馈，不纳入 WebRTC 替换或厂商 DLL 移除。同步待确认 design/spec/todo/task，未修改实现或部署新协议。
+  - 查阅 Moonlight 官方 FAQ、GameStream 核心库及 WebRTC 缓冲接口说明：原生链路通常更容易优化最低端到端延迟属于机制推断，不承诺固定协议差值；浏览器仍需 WebRTC 等协议适配，当前无两方案同条件实测。

@@ -13,6 +13,7 @@ namespace Aasc.Streamer.Plugin.Host
         [DataMember(Name = "prefix")] public string Prefix { get; set; } = "http://127.0.0.1:38890/";
         [DataMember(Name = "allowLanHttp")] public bool AllowLanHttp { get; set; }
         [DataMember(Name = "tokenSha256")] public string TokenSha256 { get; set; } = "";
+        [DataMember(Name = "tokenRevision")] public long TokenRevision { get; set; }
         [DataMember(Name = "maxUploadBytes")] public int MaxUploadBytes { get; set; } = 16 * 1024 * 1024;
 
         public void Validate()
@@ -55,12 +56,22 @@ namespace Aasc.Streamer.Plugin.Host
         public bool Authenticate(string? authorization)
         {
             const string prefix = "Bearer ";
-            if (authorization == null || !authorization.StartsWith(prefix, StringComparison.Ordinal) ||
-                authorization.Length < prefix.Length + 32 || authorization.Length > prefix.Length + 256 ||
-                !Regex.IsMatch(TokenSha256 ?? "", @"\A[0-9a-f]{64}\z")) return false;
-            string actual = Storage.Hash(Encoding.UTF8.GetBytes(authorization.Substring(prefix.Length)));
+            string expected = TokenSha256;
+            if (authorization == null || !Regex.IsMatch(expected ?? "", @"\A[0-9a-f]{64}\z")) return false;
+            byte[] bytes;
+            if (authorization.StartsWith(prefix, StringComparison.Ordinal))
+                bytes = Encoding.UTF8.GetBytes(authorization.Substring(prefix.Length));
+            else if (authorization.StartsWith("AascToken ", StringComparison.Ordinal))
+            {
+                try { bytes = Convert.FromBase64String(authorization.Substring(10)); }
+                catch (FormatException) { return false; }
+            }
+            else return false;
+            if (bytes.Length == 0) return false;
+            string actual = Storage.Hash(bytes);
+            Array.Clear(bytes, 0, bytes.Length);
             int difference = 0;
-            for (int i = 0; i < actual.Length; i++) difference |= actual[i] ^ TokenSha256![i];
+            for (int i = 0; i < actual.Length; i++) difference |= actual[i] ^ expected![i];
             return difference == 0;
         }
     }

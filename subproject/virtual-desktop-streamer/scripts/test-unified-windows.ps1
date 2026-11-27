@@ -22,7 +22,7 @@ return ([Text.Encoding]::UTF8.GetString($buffer,0,$result.Count)|ConvertFrom-Jso
 }
 try {
 $homePath=Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'
-$credential=[IO.File]::ReadAllText((Join-Path $homePath 'admin-token.txt')).Trim()
+$credential=[IO.File]::ReadAllText((Join-Path $homePath 'admin-token.txt'))
 $socket=[Net.WebSockets.ClientWebSocket]::new();$socket.ConnectAsync([Uri]'ws://127.0.0.1:38960/session',$timeout.Token).GetAwaiter().GetResult()
 Send @{type='session.authenticate';token=$credential;protocol=2};$credential=$null
 $ready=Read;if($ready.type -ne 'session.ready' -or -not $ready.rumble){throw 'Feedback capability unavailable'}

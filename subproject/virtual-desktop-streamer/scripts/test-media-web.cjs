@@ -5,7 +5,7 @@ const puppeteer = require('puppeteer');
 async function main() {
   const [url, tokenPath] = process.argv.slice(2);
   if (!url || !tokenPath) throw new Error('用法：npm run test:media:web -- <插件网页 URL> <私有令牌文件>');
-  let token = (await fs.readFile(tokenPath, 'utf8')).trim();
+  let token = (await fs.readFile(tokenPath, 'utf8'));
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
   let page;
   try {

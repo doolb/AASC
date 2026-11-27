@@ -1,12 +1,17 @@
 # 使用统一入口
 
-- 网页打开 `http://192.168.1.101:38960/`，输入原管理令牌。默认无需开启视频即可使用宿主音频、键鼠和虚拟手柄；截图、性能监控、睡眠和原协议视频按实际能力启用。
-- Windows 运行自带运行时发布包中的 Client.Wpf.exe，默认打开同一公共界面；原生桥提供 XInput/振动/WOL。“打开原生视频客户端”保留旧 WPF 原协议入口，需要原厂账号、原厂程序集与 FFmpeg。本机回环播放优先使用插件原协议视频入口。
-- Android 安装 Client.Android APK，默认打开同一公共界面，保留原生 MediaCodec/AudioTrack 视频 Activity。原生桥支持实体手柄、设备振动器和 WOL；Android 9 的设备振动器只能按该硬件能力合并输出幅度。后台、失焦和断线释放控制。
-- 令牌只放内存，认证后清空。地址/原厂账号/MAC 为非敏感本地设置。HTTP 下浏览器实体手柄 API 可能不可用，可用虚拟手柄或原生客户端。
+网页打开 `http://192.168.1.101:38960/`，输入管理页设置的 Token；无需打开视频即可使用宿主音频和控制，截图、监控、电源按实际能力启用。管理页为 `http://192.168.1.101:38890/`。
 
-npm run build 构建 Core/WPF，npm test 检查输入、振动字段和 WOL 格式。npm run build:android 接收 VendorAssembliesDir/AndroidSdkDirectory，可用 VD_ANDROID_DOTNET 指定 Android workload。独立 DLL、APK、运行时和厂商程序集不提交 Git。
+Windows 使用桌面的 `Virtual Desktop Unified`，认证后点击“打开 Windows 原生播放器”。也可使用 `Virtual Desktop Native`，或直接运行 `Client.Wpf.exe --native`，填写 IP、38960 端口与 Token；声音选项在连接前选择。原生播放不依赖 WebView2、客户端 FFmpeg、厂商 DLL 或 Core；默认统一页面仍需要 WebView2。当前自包含 .NET 10 包在 101 的 `D:\AASC-Tools\NativeWpf\64129e6ed362`，整目录复制即可使用。服务器仍需要现有 Streamer 与媒体适配组件。
 
-服务端、协议、打包部署与真实验证脚本见 [Streamer 使用说明](../../virtual-desktop-streamer/docs/usage/unified-client.md)。
+原生窗口通过 Media Foundation 解码 H.264、D3D11 呈现，播放 PCM、发送键鼠/XInput 与震动反馈。关闭播放器后统一页继续连接，可使用监控、电源及截图。当前只验收 H.264；HEVC/AV1、物理手柄效果、完整中文输入和长时负载仍待验证或实现。
 
-Windows 101 已在 D 盘配置微软签名固定版 WebView2 158.0.4370.45，桌面入口为 `Virtual Desktop Unified`。没有可用 Evergreen 注册时，可执行 Streamer 的 `npm run start:unified:windows -- -ClientPath <Client.Wpf.exe> -BrowserExecutableFolder <固定运行时目录>`；脚本只设置本次子进程环境并校验微软签名，不修改系统注册。默认直接运行 EXE 仍需要已注册的 WebView2 Runtime。
+Android 保持现有 APK 与原生入口，视频用 MediaCodec，声音用 AudioTrack，协议程序集保留。HTTP 网页的实体手柄支持取决于浏览器，可用虚拟手柄或原生客户端。后台、失焦和断线释放控制。
+
+Token 只存在客户端会话内存，重新打开需再次输入；服务端把用户设置保存到私有目录，重启仍使用同一个。设置入口在管理页“设置连接令牌”，支持短值、长值和中文，首尾空格属于令牌内容；没有业务层 min/max，仍受通用消息和 HTTP 容量约束。空字符串暂按未设置处理，LAN 仍需非空 Token。本机 `127.0.0.1:38890` 自动显示插件，可主动查看/复制/隐藏当前 Token；`127.0.0.1:38960` 可留空连接。本机指访问者所在机器，远程即使认证也不能读取 Token。
+
+构建：`npm run publish:native`；拆封自测：`npm run test:native -- <宿主fMP4>`；共享输入等：`npm test`（仅装 .NET 10 的 Linux 可加 `DOTNET_ROLL_FORWARD=Major`）。Android 构建继续用 `npm run build:android` 与已有 VendorAssembliesDir/AndroidSdkDirectory。运行时、厂商 DLL、APK、ZIP 和凭据不提交 Git。
+
+默认统一页需要微软签名 WebView2 Runtime。101 的 `Virtual Desktop Unified` 已使用 D 盘固定版 158.0.4370.45；其他机器可安装 Evergreen，或使用 Streamer 的 `npm run start:unified:windows -- -ClientPath <EXE> -BrowserExecutableFolder <固定版目录>`，只影响本次子进程环境。
+
+服务端构建、部署和真实回归见 [Streamer 使用说明](../../virtual-desktop-streamer/docs/usage/unified-client.md)。

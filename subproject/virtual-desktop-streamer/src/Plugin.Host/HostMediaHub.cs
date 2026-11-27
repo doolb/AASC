@@ -34,13 +34,18 @@ namespace Aasc.Streamer.Plugin.Host
         private readonly object inputGate = new object();
         private readonly IHostMediaBackend backend;
         private readonly HostConfig config;
+        private readonly HostAuthenticationSettings? authentication;
         private readonly HashSet<HostMediaSession> sessions = new HashSet<HostMediaSession>();
         private HostMediaSession? inputOwner;
         private readonly object nativeGate=new object();
         private HostMediaSession? nativeOwner;
         private bool disposed;
 
-        public HostMediaHub(IHostMediaBackend backend, HostConfig config) { this.backend = backend; this.config = config; backend.Revoked += Revoke; }
+        public HostMediaHub(IHostMediaBackend backend, HostConfig config, HostAuthenticationSettings? authentication = null)
+        { this.backend = backend; this.config = config; this.authentication = authentication; backend.Revoked += Revoke; }
+        internal HostAuthenticationState GetAuthenticationState() => authentication?.Read() ?? new HostAuthenticationState();
+        internal HostAuthenticationState SetAuthenticationToken(string token) =>
+            authentication?.Set(token) ?? throw new NotSupportedException("宿主未提供令牌设置");
         public HostPluginMediaServices CreateServices() => new HostPluginMediaServices(this);
         internal HostMediaCapabilities GetCapabilities()
         {
@@ -210,7 +215,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -222,6 +227,8 @@ namespace Aasc.Streamer.Plugin.Host
 #endif
         public HostMediaCapabilities GetCapabilities() { lock (gate) { CheckOpen(); return hub.GetCapabilities(); } }
         public bool Authenticate(string authorization) { lock (gate) { CheckOpen(); return hub.Authenticate(authorization); } }
+        public HostAuthenticationState GetAuthenticationState() { lock (gate) { CheckOpen(); return hub.GetAuthenticationState(); } }
+        public HostAuthenticationState SetAuthenticationToken(string token) { lock (gate) { CheckOpen(); return hub.SetAuthenticationToken(token); } }
         public IHostMediaSession OpenSession()
         {
             lock (gate)

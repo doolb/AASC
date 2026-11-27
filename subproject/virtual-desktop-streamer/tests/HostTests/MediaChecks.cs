@@ -14,7 +14,9 @@ internal static class MediaChecks
         string token = new string('e', 64);
         HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
         using FakeBackend backend = new FakeBackend();
-        using HostMediaHub hub = new HostMediaHub(backend, config);
+        string authConfig = Path.Combine(root, "media-host.json"), authToken = Path.Combine(root, "media-token.txt");
+        Storage.Save(authConfig, Storage.Json(config)); Storage.Save(authToken, System.Text.Encoding.UTF8.GetBytes(token));
+        using HostMediaHub hub = new HostMediaHub(backend, config, new HostAuthenticationSettings(config, authConfig, authToken));
         using HostPluginMediaServices services = hub.CreateServices();
         IHostMediaSession a = services.OpenSession(), b = services.OpenSession();
         a.StartAudio(); b.StartAudio();
@@ -75,11 +77,21 @@ internal static class MediaChecks
             using CancellationTokenSource timeout = new CancellationTokenSource(10000);
             using (ClientWebSocket wrong = new ClientWebSocket())
             {
+                wrong.Options.SetRequestHeader("Origin", "http://outside.example");
                 await wrong.ConnectAsync(new Uri("ws://127.0.0.1:" + port + "/session"), timeout.Token);
                 await Send(wrong, new { type = "session.authenticate", token = "bad" }, timeout.Token);
                 check((await Receive(wrong, timeout.Token)).GetProperty("error").GetString() == "unauthorized", "数据端口独立验证令牌");
             }
             check(backend.Inputs == 2 && backend.Starts == 2, "未认证连接不会采集或注入输入");
+            foreach (string? origin in new string?[] { null, "http://127.0.0.1:" + port, "http://127.0.0.1:38890" })
+            {
+                using ClientWebSocket local = new ClientWebSocket();
+                if (origin != null) local.Options.SetRequestHeader("Origin", origin);
+                await local.ConnectAsync(new Uri("ws://127.0.0.1:" + port + "/session"), timeout.Token);
+                await Send(local, new { type = "session.authenticate" }, timeout.Token);
+                check((await Receive(local, timeout.Token)).GetProperty("type").GetString() == "session.ready", "本机工具及两个本机网页免令牌");
+                local.Abort();
+            }
             using (ClientWebSocket client = new ClientWebSocket())
             {
                 await client.ConnectAsync(new Uri("ws://127.0.0.1:" + port + "/session"), timeout.Token);
@@ -127,6 +139,20 @@ internal static class MediaChecks
                     await Send(current,new{type="video.stop"},timeout.Token);await Send(current,new{type="session.ping"},timeout.Token);
                     check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="session.pong","取消媒体启动释放工作进程并保留会话");
                 }
+                string newToken = new string('n', 5000);
+                await Send(current,new{type="config.set",scope="host.auth",token=newToken,id="change-token"},timeout.Token);
+                foreach(var peer in new[]{current,observer}) {
+                    var authReply=await Receive(peer,timeout.Token);
+                    check(authReply.GetProperty("scope").GetString()=="host.auth" && !authReply.ToString().Contains(newToken),"统一令牌设置只广播权威状态，不泄露原文");
+                }
+                using(var renewed=new ClientWebSocket()) {
+                    renewed.Options.SetRequestHeader("Origin","https://untrusted.invalid");
+                    await renewed.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                    await Send(renewed,new{type="session.authenticate",protocol=2,token=newToken},timeout.Token);
+                    check((await Receive(renewed,timeout.Token)).GetProperty("type").GetString()=="session.ready","超过旧 JSON 帧与令牌限制的新值可认证");
+                    renewed.Abort();
+                }
+                check(!config.Authenticate("Bearer "+token) && Storage.Read<HostConfig>(authConfig).Authenticate("Bearer "+newToken),"管理认证与持久化同步使用新值");
                 current.Abort();observer.Abort();legacy.Abort();
             }
         }

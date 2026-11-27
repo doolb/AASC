@@ -3,4 +3,5 @@
     <TargetFrameworks>net471;net10.0</TargetFrameworks>
     <AssemblyName>Aasc.Streamer.Plugin.Sdk</AssemblyName>
   </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net471'"><Reference Include="System.Runtime.Serialization" /></ItemGroup>
 </Project>

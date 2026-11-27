@@ -18,7 +18,8 @@ async function main() {
       host.once('exit', code => reject(new Error('测试 Host 提前退出：' + code)));
     });
     const fixture = await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error('等待 Host 超时')), 15000).unref())]);
-    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    // DOM 回归使用软件渲染，避免测试机图形驱动干扰页面导航与退出。
+    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox','--no-proxy-server','--disable-gpu'] });
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -73,6 +74,20 @@ async function main() {
     assert.equal(await page.$eval('#dashboard', el => el.hidden), true);
     await page.reload();
     assert.equal(await page.$eval('#dashboard', el => el.hidden), true);
+    // 回环入口自动加载，令牌只在主动点击后读取；离开/隐藏后清空。
+    await page.goto(fixture.localUrl);
+    await page.waitForSelector('#dashboard:not([hidden])');
+    assert.equal(await page.$eval('#localToken', el => el.hidden), false);
+    assert.equal(await page.$eval('#sharedToken', el => el.value), '');
+    await page.click('#revealToken');
+    await page.waitForSelector('#tokenDetails:not([hidden])');
+    assert.equal(await page.$eval('#sharedToken', el => el.value), fixture.token);
+    await page.click('#hideToken');
+    assert.equal(await page.$eval('#sharedToken', el => el.value), '');
+    assert.deepEqual(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length })), { local: 0, session: 0 });
+    await page.reload();
+    await page.waitForSelector('#dashboard:not([hidden])');
+    assert.equal(await page.$eval('#sharedToken', el => el.value), '');
     assert.deepEqual(errors, []);
     console.log('通过：真实 Host + Chromium 登录、认证失败、自动刷新、状态列、XSS、断线清理、令牌失效、退出及手机布局。');
   } finally {

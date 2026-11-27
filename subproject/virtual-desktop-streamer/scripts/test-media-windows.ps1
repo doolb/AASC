@@ -54,8 +54,9 @@ function Expect-Reply([string]$Type) {
     if ($frame.type -ne 'json' -or $frame.value.type -ne $Type) { throw ('Expected ' + $Type + ', received ' + ($frame.value | ConvertTo-Json -Compress)) }
     return $frame.value
 }
-function Connect-Plugin([string]$Credential) {
+function Connect-Plugin([string]$Credential,[switch]$UntrustedOrigin) {
     $script:socket = [Net.WebSockets.ClientWebSocket]::new()
+    if ($UntrustedOrigin) { $socket.Options.SetRequestHeader('Origin','http://outside.example') }
     $socket.ConnectAsync([Uri]('ws://127.0.0.1:' + $Port + '/session'), $deadline.Token).GetAwaiter().GetResult()
     Send-Message @{ type = 'session.authenticate'; token = $Credential }
 }
@@ -72,10 +73,10 @@ function Wait-Key([int]$Code,[bool]$Down) {
     throw ('Key state did not match for VK ' + $Code)
 }
 try {
-    $token = [IO.File]::ReadAllText((Join-Path $PluginHome 'admin-token.txt')).Trim()
+    $token = [IO.File]::ReadAllText((Join-Path $PluginHome 'admin-token.txt'))
     $report.phase = 'authentication'
     if (-not $AudioOnly) {
-    Connect-Plugin ('x' * 64)
+    Connect-Plugin ('x' * 64) -UntrustedOrigin
     $errorReply = Expect-Reply 'session.error'
     if ($errorReply.error -ne 'unauthorized') { throw 'Wrong token was not rejected' }
     $socket.Abort(); $socket.Dispose(); $socket = $null

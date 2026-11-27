@@ -3,10 +3,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src ws:; frame-src 'none'; object-src 'none'">
 <title>Virtual Desktop 统一客户端</title>
 <style>body{font:16px system-ui;max-width:780px;margin:40px auto;padding:0 20px;color:#e8edf5;background:#151b26}input,button{font:inherit;padding:10px;margin:5px;border-radius:6px}input{max-width:100%;box-sizing:border-box}#pad{height:240px;background:#263246;border:1px solid #53647f;border-radius:10px;display:grid;place-items:center;touch-action:none}p{line-height:1.7}#status{white-space:pre-wrap;color:#c6d7ee}fieldset{margin-top:24px;border:1px solid #53647f;border-radius:10px}.buttons{display:flex;flex-wrap:wrap;justify-content:center}.buttons button{min-width:54px;touch-action:none;user-select:none}.buttons button.pressed{background:#80baff}#sticks{display:flex;gap:24px;justify-content:center;flex-wrap:wrap}.stick{width:140px;height:140px;border-radius:50%;background:#263246;border:1px solid #53647f;position:relative;touch-action:none;display:grid;place-items:center;user-select:none}.thumb{width:42px;height:42px;border-radius:50%;background:#80baff88;position:absolute;pointer-events:none}.triggers{display:flex;flex-wrap:wrap;justify-content:space-around}.triggers label{display:grid;text-align:center}</style>
-<h1>Virtual Desktop 统一客户端</h1><p>通过 Streamer 插件连接，不需要视频会话。输入管理令牌后连接。</p>
+<h1>Virtual Desktop 统一客户端</h1><p>通过 Streamer 插件连接。本机 127.0.0.1 网页免令牌，局域网连接需输入令牌。</p>
 <label>宿主地址 <input id="address" value="192.168.1.101"></label><br>
 <label>插件端口 <input id="port" type="number" min="1024" max="65535" value="38960"></label><br>
 <label>令牌 <input id="token" type="password" autocomplete="off"></label>
+<a id="localTokenLink" href="http://127.0.0.1:38890/web/plugin-dashboard/" target="_blank" rel="noopener noreferrer" hidden>查看本机连接令牌</a>
 <button id="connect">连接</button><button id="disconnect" disabled>断开</button><button id="audio" disabled>播放系统音频</button>
 <p id="status" role="status">未连接</p>
 <fieldset><legend>宿主画面与功能</legend>
@@ -42,6 +43,7 @@
     return false;
   };
   byId('address').value = /^https?:$/.test(location.protocol) && location.hostname!=='aasc.local' ? location.hostname : localStorage.getItem('vd.address') || '192.168.1.101';
+  byId('localTokenLink').hidden = location.hostname !== '127.0.0.1';
   byId('account').value=localStorage.getItem('vd.account')||'';
   byId('mac').value = localStorage.getItem('vd.mac') || '';
   const stopRumble = () => { try { physicalPad?.vibrationActuator?.reset(); } catch {} platform({type:'rumble',left:0,right:0}); };
@@ -65,13 +67,16 @@
   };
   let audioContext = null;
   let nativeVideo = false;
+  let nativeCredentials = null;
+  let nativeHandoff = null;
+  let nativePlayerActive = false;
   let nextAudio = 0;
   let ready = false;
   let ping = null;
   const gamepad = {buttons:0,leftTrigger:0,rightTrigger:0,leftX:0,leftY:0,rightX:0,rightY:0};
   const status = (text) => { byId('status').textContent = text; };
   const send = (message) => { if (ready && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
-  const input = (kind, extra = {}) => send({type:'input.send', kind, ...extra});
+  const input = (kind, extra = {}) => { if(!nativePlayerActive)send({type:'input.send', kind, ...extra}); };
   const sendGamepad = () => input('Gamepad',gamepad);
   const release = () => {
     for (const key of Object.keys(gamepad)) gamepad[key] = 0;
@@ -81,7 +86,7 @@
     send({type:'input.release'}); stopRumble();
   };
   const close = async () => {
-    release(); resetVideo(); ready = false; nativeVideo=false;
+    release(); resetVideo(); ready = false; nativeVideo=false; nativeCredentials=null;nativeHandoff=null;nativePlayerActive=false;
     clearInterval(ping); ping = null;
     if (socket) socket.close();
     socket = null;
@@ -93,7 +98,8 @@
   byId('connect').addEventListener('click', () => {
     const port = Number(byId('port').value);
     const token = byId('token').value;
-    if (!Number.isInteger(port) || port < 1024 || port > 65535 || !token) { status('请输入有效端口和令牌'); return; }
+    const local = location.hostname === '127.0.0.1' && byId('address').value.trim() === '127.0.0.1';
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || (!token && !local)) { status('请输入有效端口和令牌'); return; }
     byId('connect').disabled = true;
     const current = new WebSocket(`ws://${byId('address').value.trim()}:${port}/session`);
     socket = current; current.binaryType = 'arraybuffer';
@@ -104,6 +110,7 @@
         try {
           const message = JSON.parse(event.data);
           if (message.type === 'session.ready') {
+            if (window.chrome?.webview) nativeCredentials={address:byId('address').value.trim(),port,token};
             localStorage.setItem('vd.address',byId('address').value.trim());
             for(const id of ['videoStart','snapshot'])byId(id).disabled=!message.video;byId('telemetry').disabled=!message.telemetry;for(const id of ['autoSleep','sleep'])byId(id).disabled=!message.power;
             ready = true; byId('disconnect').disabled = false; byId('audio').disabled = !message.audio; byId('gamepad').disabled = !message.gamepad;
@@ -111,7 +118,13 @@
             status('已认证连接。音频与控制由宿主提供。');
           }
           if (message.type === 'video.format') prepareVideo(message.data);
-          if (message.type === 'config.current') byId('autoSleep').checked=JSON.parse(message.data).autoSleep;
+          if (message.type === 'session.pong' && message.id==='native-handoff' && nativeHandoff) {
+            const details=nativeHandoff;nativeHandoff=null;
+            nativePlayerActive=true;nativeVideo=false;resetVideo();
+            if(audioContext){audioContext.close();audioContext=null;}
+            platform({type:'native.video',...details});
+          }
+          if (message.type === 'config.current' && !message.scope) byId('autoSleep').checked=JSON.parse(message.data).autoSleep;
           if (message.type === 'telemetry.sample') {
             const m=JSON.parse(message.data);const value=(v,suffix='')=>v==null?'不可用':Number(v).toFixed(1)+suffix;
             byId('metrics').textContent=`CPU ${value(m.cpuPercent,'%')} / ${value(m.cpuPowerWatts,' W')}\n内存 ${value(m.memoryUsedBytes==null?null:m.memoryUsedBytes/1048576,' MB')} / ${value(m.memoryTotalBytes==null?null:m.memoryTotalBytes/1048576,' MB')}\nGPU ${m.gpuName||'不可用'} ${value(m.gpuPercent,'%')} / ${value(m.gpuPowerWatts,' W')}\n前台 ${m.foregroundApp||'不可用'} ${value(m.foregroundFps,' FPS')} ${m.fpsStatus||''}`;
@@ -217,10 +230,27 @@
   });
   byId('videoStop').addEventListener('click',()=>{send({type:'video.stop'});nativeVideo=false;resetVideo();byId('audio').disabled=!ready;});
   byId('wake').addEventListener('click',()=>{const mac=byId('mac').value.trim();if(!/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(mac)){status('请输入有效 MAC');return;}localStorage.setItem('vd.mac',mac);if(!platform({type:'wake',mac,address:byId('address').value.trim()}))status('网页无法发送局域网 UDP，请使用 Windows 或 Android 统一客户端唤醒');});
-  byId('nativeVideo').addEventListener('click',()=>{localStorage.setItem('vd.account',byId('account').value.trim());if(!platform({type:'native.video',address:byId('address').value.trim(),account:byId('account').value.trim()}))status('原生视频入口需要 Windows 或 Android 客户端');});
+  byId('nativeVideo').addEventListener('click',()=>{
+    if(window.chrome?.webview) {
+      if(ready&&nativeCredentials) {
+        nativeHandoff={...nativeCredentials};release();send({type:'video.stop'});send({type:'audio.stop'});send({type:'session.ping',id:'native-handoff'});
+        status('正在切换到 Windows 原生播放器…');return;
+      }
+      platform({type:'native.video',address:byId('address').value.trim(),port:Number(byId('port').value),token:byId('token').value});return;
+    }
+    localStorage.setItem('vd.account',byId('account').value.trim());
+    if(!platform({type:'native.video',address:byId('address').value.trim(),account:byId('account').value.trim()}))status('原生视频入口需要 Windows 或 Android 客户端');
+  });
+  if(window.chrome?.webview)byId('nativeVideo').textContent='打开 Windows 原生播放器';
   window.chrome?.webview?.addEventListener("message",event=>window.aascPlatformReceive(event.data));
   window.aascPause=()=>{release();close();};
   window.aascPlatformReceive=(message)=>{
+    if(message.type==='native.video.state') {
+      nativePlayerActive=!!message.active;
+      byId('nativeVideo').disabled=nativePlayerActive;
+      for(const id of ['videoStart','snapshot','audio','gamepad'])byId(id).disabled=nativePlayerActive||!ready;
+      byId('videoStop').disabled=true;
+    }
     if(message.type==='gamepad'&&ready) input('Gamepad',message.state);
     if(message.type==='status')byId('platformStatus').textContent=message.text;
   };

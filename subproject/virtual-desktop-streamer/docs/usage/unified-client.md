@@ -10,7 +10,7 @@
 
 Streamer 执行 `npm run build`、`npm test`；客户端执行 `npm run build`、`npm test`。Android 用 `npm run build:android -- -p:VendorAssembliesDir=<原厂程序集目录> -p:AndroidSdkDirectory=<SDK目录>`，可用 VD_ANDROID_DOTNET 指定已安装 Android workload 的 dotnet。
 
-Windows 缺少 .NET 10 时，Streamer 执行 publish:features，客户端执行 publish:core、publish:windows，再执行 Streamer 的 `npm run package:unified -- <原厂程序集目录>`。运行文件、厂商程序集和 PresentMon 二进制仅保留在本机构建包，不提交 Git。生成补丁使用 `npm run patch:media -- <指定原件> src/Plugin.Host/bin/Release/net471 <全新输出目录>`。
+当前 Windows 原生客户端使用 .NET 10，执行客户端 `npm run publish:native` 即可，已不需要客户端 Core/厂商 DLL/FFmpeg。下面的完整服务组件打包仅适用于服务器；服务器保留已验证的 Core 10。旧 Core 源码目标 .NET 6，厂商加密兼容尚未完成；Features 独立使用自包含 .NET 10。Streamer 执行 publish:features，客户端执行 publish:core、publish:windows，再执行 Streamer 的 `npm run package:unified -- <原厂程序集目录>`。运行文件、厂商程序集和 PresentMon 二进制仅保留在本机构建包，不提交 Git。生成补丁使用 `npm run patch:media -- <指定原件> src/Plugin.Host/bin/Release/net471 <全新输出目录>`。
 
 Windows install:unified:windows 需要 MediaDirectory、WorkersDirectory、Account、ReportPath，运行组件和备份默认写入 D 盘，逐项校验摘要并保留原件、令牌与配置，启动失败自动恢复。data/remote-gamepad/remote-gamepad.json 中的 port/corePath/featuresPath/assembliesDirectory/ffmpegPath/account 只由本地部署设置，网络不能指定可执行文件或命令行。
 
@@ -27,3 +27,9 @@ test:unified:protocol 检查连续 H.264/fMP4 与播放中截图；test:media:we
 Windows 101 已在 D 盘配置微软签名固定版 WebView2 158.0.4370.45，桌面入口为 `Virtual Desktop Unified`。没有可用 Evergreen 注册时，可执行 Streamer 的 `npm run start:unified:windows -- -ClientPath <Client.Wpf.exe> -BrowserExecutableFolder <固定运行时目录>`；脚本只设置本次子进程环境并校验微软签名，不修改系统注册。默认直接运行 EXE 仍需要已注册的 WebView2 Runtime。
 
 已打开的 Windows 客户端可用 `npm run test:unified:client:windows -- -ClientPath <Client.Wpf.exe> -TokenPath <私有令牌文件> -ReportPath <结果.json>` 回归实际窗口认证和断开；脚本只操作明确指定的客户端窗口，不输出凭据。
+
+本机浏览器打开 `http://127.0.0.1:38890/` 自动查看插件，或打开 `http://127.0.0.1:38960/` 留空令牌连接音视频/控制。管理页“查看令牌”可显示、复制并隐藏现有局域网令牌；媒体页提供管理页链接。只有实际本机连接可读取令牌，局域网即使认证也不可读取。127.0.0.1 指浏览器所在机器；其他设备继续打开 192.168.1.101 并输入令牌，嵌入式 Windows/Android 客户端继续使用令牌认证。
+
+Windows 当前原生播放器为自包含 .NET 10，不要求系统安装 .NET 10；默认共享页面仍需 WebView2，--native 可直接进入 WPF/MF/D3D11。101 桌面 Native 与 Unified 已指向新包，关闭原生窗口保留统一页插件连接。Android 流程不变。
+
+Token 可在管理页“设置连接令牌”自行修改，服务端持久保存并在重启后继续使用；客户端只存会话内存。新连接使用新值，现有已认证会话不强制踢出。HTTP 页面对 Unicode 使用 AascToken Base64，旧 Bearer 兼容；WS 为 JSON 原文。没有专用最短/最长字符限制，空值暂视为未设置，通用消息/HTTP 容量限制保留。

@@ -2,25 +2,20 @@
 
 Windows、Android 与网页共用 `web/index.html` 入口，通过 Streamer 插件令牌认证使用宿主音频/控制、截图、震动、监控和电源功能。网页入口 `http://192.168.1.101:38960/`；画面采集来自宿主，连续视频使用原协议，网页只在 Windows 插件内把宿主 H.264 封装为 fMP4。没有 Linux 中转。详见 [使用与构建](docs/usage.md) 和 [统一设计](docs/design/unified-client.md)。
 
-Windows 默认窗口为 WebView2 统一入口，Android 默认 Activity 为共享网页；“打开原生视频客户端”保留原来的 WPF/MediaCodec 直连界面。以下原生直连说明只适用于该入口。工程不提交厂商程序集、APK 或运行文件。
+Windows .NET 10 默认打开 WebView2 统一入口，点击“打开 Windows 原生播放器”使用系统解码；也可运行 `Client.Wpf.exe --native`，直接打开纯 WPF 播放窗口。新 Windows 包不需要客户端 FFmpeg、VirtualDesktop.* DLL 或 Core。Android 保留现有原协议、MediaCodec/AudioTrack 和程序集资源。工程不提交厂商程序集、APK 或运行文件。
 
 ## 构建 Windows 版
 
 ```sh
-npm run build
-npm run publish:core
-npm run publish:windows
+npm run publish:native
+npm run test:native
 ```
 
-`build` 需要本机 .NET 10 Desktop Runtime；自带运行时的发布包位于兄弟工程 `virtual-desktop-streamer/artifacts/unified-workers/windows/`，运行 Client.Wpf.exe。统一窗口需要 WebView2 Runtime。与 Streamer 的 `package:unified` 配合可打包原生 Core 与用户已有程序集。
+使用 .NET 10 SDK 发布 Windows x64 自包含包到 `artifacts/native-windows/`，整目录复制后运行。默认统一界面需要 WebView2 Runtime；`--native` 入口直接使用 WPF、Media Foundation 与 D3D11。在原生窗口填写宿主 IP、插件端口（默认 38960）及自己的 Token，声音选项在连接前选择。视频经插件接收宿主 H.264/fMP4，Windows 系统解码并呈现 DXGI 纹理；音频使用 PCM/NAudio，输入及震动复用插件协议。原生窗口不读取原厂账号或程序集目录。
 
-在窗口填写 Streamer IPv4、对应账号、Virtual Desktop 客户端程序集目录及 FFmpeg 可执行文件路径。程序集可从用户已有的 `VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop-LAN-Monitor/simulator-files/assemblies/` 复制；FFmpeg 可指定用户已有的 Windows `ffmpeg.exe`。两者都必须在运行客户端的 Windows 上可访问。
+192.168.1.101 已安装到 `D:\AASC-Tools\NativeWpf\64129e6ed362`，桌面提供 `Virtual Desktop Native` 和 `Virtual Desktop Unified`。统一入口保留监控、电源与截图界面，原生播放器关闭后可继续使用插件会话。当前服务端仍使用已验证的 Core 10、协议 DLL 和 FFmpeg 进行宿主原码流接收/封装；客户端去依赖不代表服务端已去依赖。
 
-当前使用厂商网络程序集完成发现及连接，实时视频经本地 FFmpeg 解码为 JPEG，音频按 48 kHz 立体声 PCM 播放。连接可能占用头显会话，先确保 Streamer 空闲。实验路径的编码兼容性、速度及授权行为需实际验证。
-
-Android 连接后自动隐藏连接栏，点击画面左上角“菜单”可显示或隐藏连接栏；画面按视频比例居中。Android 与 WPF 显示提交画面的帧率、ICMP 网络往返时间和收到的音视频载荷速率；网络往返不是完整视频延迟，目标不响应时显示不可用，载荷速率不含协议头。
-
-客户端请求 60 FPS，实际显示帧率取决于 Streamer 和客户端。Android 同时显示协商编码与本机解码器输入到输出的平均耗时，该耗时包含解码器排队，不代表端到端延迟；WPF 的中转链路暂不显示不可靠的解码耗时。
+`npm test` 检查输入、短读、震动字段和 WOL；Linux 只有 .NET 10 时可用 `DOTNET_ROLL_FORWARD=Major npm test`，这不替代真实 .NET 6 兼容验收。`npm run test:native -- <宿主fMP4文件>` 额外验证真实流分块一致。旧 Core 6 与 JPEG WPF 源码保留供历史实验，已从新 WPF 发布依赖与编译项中移除，Core 6 的厂商加密依赖兼容问题尚未解决。
 
 ## 构建 Android 版
 
@@ -32,4 +27,6 @@ dotnet build android/Client.Android.csproj -c Debug -p:VendorAssembliesDir=/你�
 
 APK 在 `android/bin/Debug/net10.0-android36.0/com.aasc.virtualdesktopclient-Signed.apk`。构建会把用户提供的程序集放入 APK，仅供本机测试使用；不要把这些第三方程序集或 APK 提交到仓库。应用内填写 Streamer IPv4 与账号，直接连接。解码使用系统 MediaCodec，音频使用 AudioTrack。最低 Android 9，实际功能和编码兼容性取决于设备。
 
-菜单中可以打开软键盘、常用虚拟按键或虚拟手柄，并切换触控指针和相对鼠标模式；双指缩放及平移画面。触控目前映射为桌面单指指针，软键盘只支持 PC 基础字符；原生 Windows 直连的完整输入兼容矩阵、中文输入和原生多点触控仍待补测或实现；新版插件输入已另行通过 Windows 实机回归。WPF 点击画面聚焦后可转发键鼠和第一个 XInput 手柄，使用 Ctrl+滚轮缩放并可通过“重置缩放”恢复。
+菜单中可以打开软键盘、常用虚拟按键或虚拟手柄，并切换触控指针和相对鼠标模式；双指缩放及平移画面。触控目前映射为桌面单指指针，软键盘只支持 PC 基础字符；原生 Windows 直连的完整输入兼容矩阵、中文输入和原生多点触控仍待补测或实现；新版插件输入已另行通过 Windows 实机回归。新 WPF 在画面聚焦后转发键鼠和首个 XInput 手柄，失焦/断开释放输入与震动；实体手柄效果仍需硬件验证。
+
+当前 WPF 使用 .NET 10 自包含包；旧 Core 6 不属于新 Windows 客户端运行条件。插件网页支持 Streamer 本机 127.0.0.1 免令牌及本机管理页查看令牌，其他 LAN 客户端保持令牌认证。

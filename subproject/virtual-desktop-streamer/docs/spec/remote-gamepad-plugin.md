@@ -37,7 +37,7 @@
 插件启动 = 读取 data/remote-gamepad/remote-gamepad.json 的 port（默认 38960） → 校验 1024..65535 → 使用宿主显式主机地址及回环监听 HTTP/WebSocket → 监听失败则启用失败
 网页入口 = 独立端口 GET / 或管理路由 /web/remote-gamepad/ → 公开静态网页；GetPage 返回 text/html，Host 添加 UTF-8 → CSP 允许当前绑定主机的 WebSocket 端口，禁止任意其他主机
 WebSocket = GET /session；拒绝 URL 查询参数；最多十二工作连接，JSON 最大 4096 字节
-认证 = 五秒内首条 {type:session.authenticate,token} → 主域验证现有 Bearer 令牌 → 清除帧中令牌 → 失败回 session.error/unauthorized 并有界关闭；成功才 OpenSession 并发送 session.ready 能力
+认证 = 五秒内首条 {type:session.authenticate,token} → 主域验证现有 Bearer 令牌或校验真实本机网页资格 → 清除帧中令牌 → 失败回 session.error/unauthorized 并有界关闭；成功才 OpenSession 并发送 session.ready 能力
 音频消息 = audio.start → StartAudio → audio.ready 包含 sampleRate/channels/bitsPerSample → 异步发送二进制 PCM；慢发送超过两秒取消并关闭
 输入消息 = input.send + kind/规范字段 → 主域校验并注入 → input.accepted；input.release → 释放所属输入
 保活 = session.ping → session.pong；十五秒无控制消息则关闭；网页每五秒发送 ping

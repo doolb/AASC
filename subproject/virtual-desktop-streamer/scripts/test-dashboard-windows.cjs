@@ -4,6 +4,26 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer');
+const WebSocket = require('ws');
+
+// 独立于页面的本机恢复路径；浏览器失败也不能把临时测试令牌留给用户。
+async function restoreToken(port, token) {
+  await new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/session`);
+    const timer = setTimeout(() => { socket.terminate(); reject(new Error('恢复令牌超时')); }, 12000);
+    const finish = error => { clearTimeout(timer); socket.close(); error ? reject(error) : resolve(); };
+    socket.on('open', () => socket.send(JSON.stringify({type:'session.authenticate',protocol:2,token:''})));
+    socket.on('error', finish);
+    socket.on('message', bytes => {
+      try {
+        const message = JSON.parse(bytes.toString());
+        if (message.type === 'session.ready') socket.send(JSON.stringify({type:'config.set',scope:'host.auth',id:'browser-restore',token}));
+        if (message.type === 'config.current' && message.scope === 'host.auth' && message.id === 'browser-restore') finish();
+        if (message.type === 'session.error') finish(new Error('恢复令牌被拒绝'));
+      } catch (error) { finish(error); }
+    });
+  });
+}
 
 async function main() {
   if (process.platform !== 'win32') throw new Error('此检查要求已经部署 Host 的 Windows。');
@@ -14,10 +34,15 @@ async function main() {
   let phase = 'configuration';
   let rows;
   let apiStatus;
+  let originalToken;
+  let mediaPort;
+  let restoreRequired = false;
   try {
     const home = process.env.VD_PLUGIN_HOME || path.join(process.env.LOCALAPPDATA, 'AASC', 'VirtualDesktopStreamer');
     const config = JSON.parse(await fs.readFile(path.join(home, 'host.json'), 'utf8'));
-    const token = (await fs.readFile(path.join(home, 'admin-token.txt'), 'utf8')).trim();
+    const token = await fs.readFile(path.join(home, 'admin-token.txt'), 'utf8');
+    originalToken = token;
+    mediaPort = JSON.parse(await fs.readFile(path.join(home, 'data', 'remote-gamepad', 'remote-gamepad.json'), 'utf8')).port;
     assert.equal(crypto.createHash('sha256').update(token).digest('hex'), config.tokenSha256);
     assert.equal(config.enabled, true);
     phase = 'unauthenticated-api';
@@ -50,11 +75,27 @@ async function main() {
     assert.deepEqual(dashboard?.slice(1, 4), ['是', '是', '是']);
     phase = 'automatic-refresh';
     await page.waitForResponse(response => response.url().endsWith('/plugins') && response.status() === 200, { timeout: 8000 });
+    phase = 'custom-token-settings';
+    restoreRequired = true;
+    for (const proposed of ['x', '  中文 Token  ', 'q'.repeat(1024), token]) {
+      await page.evaluate(value => {
+        document.querySelector('#settingsMessage').textContent = '';
+        document.querySelector('#newToken').value = value;
+      }, proposed);
+      await page.click('#saveToken');
+      await page.waitForFunction(() => document.querySelector('#settingsMessage').textContent.startsWith('已保存。'));
+      assert.equal(await page.$eval('#newToken', el => el.value), '');
+      await page.waitForSelector('#dashboard:not([hidden])');
+      const header = 'AascToken ' + Buffer.from(proposed, 'utf8').toString('base64');
+      assert.equal((await fetch(new URL('/plugins', config.prefix), {headers:{Authorization:header}})).status, 200);
+      assert.deepEqual(await page.evaluate(() => ({local:localStorage.length,session:sessionStorage.length})), {local:0,session:0});
+    }
+    restoreRequired = false;
     await page.screenshot({ path: screenshotPath, fullPage: true });
     await page.click('#logout');
     phase = 'logout';
     assert.equal(await page.$eval('#dashboard', el => el.hidden), true);
-    await fs.writeFile(reportPath, JSON.stringify({ passed: true, url: config.prefix, rows, authenticated: true, automaticRefresh: true, logout: true }, null, 2));
+    await fs.writeFile(reportPath, JSON.stringify({ passed: true, url: config.prefix, rows, authenticated: true, automaticRefresh: true, customTokenSettings: true, restored: true, logout: true }, null, 2));
     console.log('通过：Windows 实际 Streamer + Chromium 网页认证、插件状态、自动刷新和退出。');
   } catch (error) {
     // 报告只含错误类别，避免浏览器异常携带请求头或令牌。
@@ -62,6 +103,7 @@ async function main() {
     await fs.writeFile(reportPath, JSON.stringify({ passed: false, error: error.name, phase, rows, apiStatus, detail }));
     throw new Error('Windows 网页检查失败：' + error.name);
   } finally {
+    if (restoreRequired) await restoreToken(mediaPort, originalToken);
     if (browser) await browser.close();
     if (profile) await fs.rm(profile, { recursive: true, force: true });
   }

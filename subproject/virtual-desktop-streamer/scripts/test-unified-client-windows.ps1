@@ -13,7 +13,7 @@ $root=[System.Windows.Automation.AutomationElement]::FromHandle($client.MainWind
 $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::IsPasswordProperty,$true)
 $input=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
 if(-not $input){throw 'Password input is missing in shared page'}
-$credential=[IO.File]::ReadAllText($TokenPath).Trim()
+$credential=[IO.File]::ReadAllText($TokenPath)
 $pattern=$input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 $pattern.SetValue($credential);$credential=$null
 function Find-Name($name){$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))}

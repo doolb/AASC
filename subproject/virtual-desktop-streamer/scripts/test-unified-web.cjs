@@ -4,7 +4,7 @@ const puppeteer=require('puppeteer');
 // 在真实宿主上测试原码流与单帧截图；不向报告写入凭据或音视频内容。
 (async()=>{
  const [url,tokenPath]=process.argv.slice(2);
- const token=(await fs.readFile(tokenPath,'utf8')).trim();
+ const token=(await fs.readFile(tokenPath,'utf8'));
  const browser=await puppeteer.launch({headless:true,executablePath:process.env.VD_TEST_CHROMIUM||undefined,protocolTimeout:60000,args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--autoplay-policy=no-user-gesture-required']});
  const page=await browser.newPage();const errors=[];
  const cdp=await page.createCDPSession();await cdp.send('Network.enable');cdp.on('Network.webSocketFrameReceived',({response})=>{if(response.opcode!==1)return;try{const m=JSON.parse(response.payloadData);if(['video.pending','video.format','video.ready','desktop.pending','desktop.ready','operation.error'].includes(m.type))console.log('reply:',m.type,m.error||'');}catch{}});

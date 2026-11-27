@@ -157,3 +157,10 @@ npm run build:export -- artifacts/export-new/VirtualDesktop.Streamer.csproj
 ## 三端统一入口
 
 已接入宿主截图、震动、输入增强、性能/功耗监控和电源状态机，客户端统一到 `../virtual-desktop-client`。网页 `http://192.168.1.101:38960/` 使用原管理令牌，管理页仍为 38890。画面采集来自宿主；连续视频走原协议，网页在 Windows 插件内把宿主 H.264 封装为 fMP4，没有 Linux 中转。构建、部署、协议和硬件限制见 [统一入口说明](docs/usage/unified-client.md)。
+
+
+## 用户自设 Token
+
+管理页已提供“设置连接令牌”，可自行输入非空短值、长值或中文，首尾空格会保留。保存后管理与媒体认证共用该值，服务端重启仍使用同一个；客户端重新打开仍需输入。设置经现有已认证 WS config.set，不另建 HTTP 保存接口；已有连接保留，新连接使用新值。本机 127.0.0.1 仍免令牌，可主动查看当前值。空值暂按未设置，通用 HTTP/WS 容量限制保留。也可初始化新目录时用 `npm run init -- <私有目录> --token-file <自己的私有令牌文件>`，不在命令行暴露原文。
+
+Windows 原生 H.264 播放器已部署，详见 [客户端使用说明](../virtual-desktop-client/docs/usage.md)；客户端不再依赖 FFmpeg/厂商 DLL/Core，服务器适配组件保持现有流程。验证入口见 [自测](docs/self-test.md)。

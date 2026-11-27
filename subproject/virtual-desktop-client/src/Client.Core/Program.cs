@@ -23,7 +23,16 @@ if (!live || !IPAddress.TryParse(args[0], out var target) || target.AddressFamil
 if (live) Console.SetOut(Console.Error);
 var folder = Environment.GetEnvironmentVariable("VD_LAN_ASSEMBLIES") ?? throw new InvalidOperationException("Set VD_LAN_ASSEMBLIES to the extracted assembly directory");
 var output = Path.GetFullPath(args[1]); Directory.CreateDirectory(output);
-AssemblyLoadContext.Default.Resolving += (ctx, name) => { var f = Path.Combine(folder, name.Name + ".dll"); return File.Exists(f) ? ctx.LoadFromAssemblyPath(f) : null; };
+// 原厂 Android 提取目录含较新版本的系统库。默认绑定失败时先复用当前运行时自带库，
+// 避免把 System.Net.* 9 加载进 .NET 6；厂商程序集仍从用户明确提供的目录读取。
+var runtimeAssemblies = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+    .GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+    .ToDictionary(group => group.Key!, group => group.First(), StringComparer.OrdinalIgnoreCase);
+AssemblyLoadContext.Default.Resolving += (ctx, name) => {
+    if (runtimeAssemblies.TryGetValue(name.Name!, out var trusted)) return ctx.LoadFromAssemblyPath(trusted);
+    var file = Path.Combine(folder, name.Name + ".dll");
+    return File.Exists(file) ? ctx.LoadFromAssemblyPath(file) : null;
+};
 var intf = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(folder, "VirtualDesktop.Interfaces.dll"));
 var net = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(folder, "VirtualDesktop.Net.dll"));
 var platform = Enum.Parse(intf.GetType("VirtualDesktop.Interfaces.Platform")!, "OculusQuest");
@@ -210,7 +219,7 @@ void ReadPacket(object e, string headerName) {
     var size = (int)header.GetType().GetField("DataSize")!.GetValue(header)!;
     if (size < 0 || size > 32 * 1024 * 1024) throw new InvalidDataException($"Unexpected packet size: {size}");
     var stream = (Stream)e.GetType().GetField("Stream")!.GetValue(e)!;
-    var bytes = new byte[size]; stream.ReadExactly(bytes);
+    var bytes = new byte[size]; StreamRead.Exactly(stream, bytes);
     if (web && !mimeSent) {
         for(int n=0;n+7<bytes.Length;n++) {
             int prefix=bytes[n]==0&&bytes[n+1]==0&&bytes[n+2]==1?3:bytes[n]==0&&bytes[n+1]==0&&bytes[n+2]==0&&bytes[n+3]==1?4:0;

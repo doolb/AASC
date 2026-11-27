@@ -31,3 +31,42 @@ virtual-desktop-client 为唯一客户端工程。公共网页作为插件功能
 原厂固定 TCP 端口的同机连接在此 Windows 环境出现 10013。插件租约改用四个仅回环监听的临时端口，把已接受的 socket 交给原 NetClient、原 AesStream 和原状态事件；消息、音视频与输入帧仍是原协议。全部通道和带宽设置就绪后激活原宿主状态机，退出恢复原发现。内部密钥只通过受管标准输入传递。网页连续会话临时使用宿主 H.264 编码器，退出恢复原偏好；截图可从原编码解码。没有修改原厂固定端口路径，完整头显兼容矩阵仍需外部原厂客户端实测。
 
 网页视频立即启动，系统声音通过音频按钮启用，避免本机音频设备初始化阻塞画面。输入增强中的侧键和虚拟桌面坐标目前属于无视频 SDK 路径；原视频输入保持厂商已有的三个鼠标按钮和坐标能力。
+
+
+## 本机回环免令牌（2026-11-26 已部署）
+
+新增需求：在运行 Streamer 的 Windows 本机，通过 127.0.0.1 打开网页时不再输入令牌。已覆盖 38890 插件管理入口与 38960 音视频/控制入口；192.168.1.101 等局域网地址仍使用现有令牌。127.0.0.1 始终指浏览器所在机器，不是 Linux 到 Windows 的转发地址。
+
+免认证由服务端根据真实远端/本地回环端点、请求目标和允许的本机网页来源共同判断，不信任转发头；外部网页来源不享有免令牌资格。管理页自动查询插件状态，共享媒体页允许本机目标留空令牌。令牌认证、v1/v2 协议和管理动作校验继续复用现有实现。
+
+本节范围已确认；已新增 SDK 公用回环访问策略，修改 ManagementServer、RemoteGamepadPlugin、Dashboard.html、统一 web/index.html，并扩展现有宿主/网页/实机认证测试。
+
+用户确认两个本机入口免令牌，并增加网页查看令牌：ManagementServer 仅对真实本机、同源/无来源工具的 POST /local-token 返回现有 admin-token.txt，先验证文件大小、非链接和摘要匹配；远程即使携带正确令牌也禁止读取。页面默认隐藏，主动显示/隐藏、可复制，退出/离开清空，不存储或日志输出。媒体页链接到本机管理页；嵌入式客户端仍保留原令牌路径。
+
+## 无 FFmpeg 与独立客户端（新增需求，范围确认中）
+
+用户选择 WPF 与网页均移除 FFmpeg，并要求像 Android 一样直接播放宿主视频，随后补充“Virtual Desktop 的依赖也去掉”。已提出澄清：客户端不再需要厂商 DLL/原程序，服务端继续现有 Streamer，还是服务端也需脱离；尚未确认。去除 FFmpeg 不能直接把 Annex-B H.264 放入普通 video 标签：网页仍需代码内 fMP4 封装（不解码、不重编码），由浏览器解码；WPF 原生入口用系统解码，截图来自已解码画面。等待确认后整合最终文件范围；尚未实施这次播放链路变更。
+
+.NET 6 当前实测：WPF 自包含 6.0.36 成功启动、实际 UI 认证和断开通过；Core 编译/短读自测通过，但厂商提取程序集含较新系统库引用与类型归属，实际视频不通过。优先当前运行时的绑定仅解决构造阶段，尚不足以兼容全部类型；不能记作 Core 视频验收通过。为保留可用功能，服务端视频工作进程临时恢复已验证的旧版，WPF 仍为 .NET 6。
+
+### 厂商 DLL 实际用途核对
+
+Android 原生直连 DirectSession 也会加载 VirtualDesktop.Net、Interfaces、Mobile.Shared；APK 项目把它们及相关依赖作为 vdassemblies 资源打包。它们承担发现、握手、设置同步和原协议音视频/控制通道，不是 Android 视频解码器；解码使用 MediaCodec，音频使用 AudioTrack，不使用 FFmpeg。默认统一插件网页不直接加载厂商 DLL，但当前服务端视频桥接仍使用它们。Windows Core 同样以厂商 DLL 处理原协议。移除是协议实现替换或宿主接口调整，不是简单删除文件。
+
+## 宿主插件转浏览器协议（2026-11-26 方案待确认）
+
+用户进一步提出通过插件转发为浏览器直接使用的协议。按现有上下文建议保持 Windows VirtualDesktop.Streamer 宿主，客户端独立于厂商 DLL；音视频转 WebRTC，控制和震动走 DataChannel，认证、协商和配置复用现有带 type 的 WebSocket 流程。视频继续由宿主采集和编码，在协商支持的 H.264 profile 下只做 RTP 封装；系统音频 PCM 转 Opus，不声称所有媒体都不编码。无需 Linux 中转。浏览器到插件这一段明确是标准 WebRTC，不能称为浏览器直接理解厂商原协议。
+
+需要补齐宿主编码帧/时间戳/格式/关键帧请求接口，版本受限挂钩按实际原方法审计；浏览器视频源绑定远端 MediaStream，由浏览器解码。截图从宿主画面的解码结果获取。WebRTC 仅拟覆盖网页与 Windows .NET 6 WebView2；这些入口目标不再需要客户端 VirtualDesktop.* DLL、厂商客户端安装或 FFmpeg。Android 按最新要求保留现有原协议、MediaCodec/AudioTrack 与原生输入/震动流程，不作为 WebRTC 替换目标，现用依赖暂保留。仍使用现有 Streamer 宿主及必要 WebRTC/Opus 库，不宣称整个服务端没有依赖。原厂直连入口是否同时移除须在此次范围确认中明确，不能保留会重新引入厂商 DLL 的隐藏必选路径。
+
+已做可行性验证：在真实 Chromium 的 http://192.168.1.101:38960/ 页面，isSecureContext=false，创建 recvonly 视频/音频 transceiver 和 DataChannel，createOffer 包含 H264/90000、opus/48000 与 webrtc-datachannel。仅证明当前浏览器的协商 API 可用，不代表宿主 WebRTC 媒体传输已打通。当前页面接收功能不调用 getUserMedia；未测试摄像头或麦克风。参考 W3C WebRTC、RFC 7742、RFC 7874。
+
+### Android 保留现状与延迟选型（2026-11-26 最新修订）
+
+用户明确 Android 继续现有流程。因此 WebRTC 待确认方案不再包括 Android 媒体迁移、原生入口移除或厂商程序集删除；不修改 Android DirectSession、MediaCodec/AudioTrack 与现有输入反馈链路，共享网页变更也必须保留 Android 原生入口。Windows/网页去依赖仍是待确认方案，不把前一版“全部端统一 WebRTC”作为已授权范围。
+
+Sunshine 是兼容 GameStream 的 Moonlight 服务端实现，不是浏览器原生媒体协议。比较成熟原生 Moonlight 与浏览器 WebRTC，从可控制解码/渲染/排队的程度推断前者通常更容易压低端到端延迟；这不是协议必然差距，也不是本机实测结论。Moonlight 官方 FAQ 的最低延迟模式解码后立即渲染；WebRTC 的 jitterBufferTarget 只是偏好，浏览器会按网络与资源调整实际缓冲。纯浏览器不能直接使用 GameStream 所需的原始 TCP/UDP 接口，仍需适配。
+
+比较应固定同一宿主编码流、分辨率、帧率、码率、网络、显示刷新率和硬解条件，测输入到显示的完整延迟并分列网络、解码、排队和渲染；不拿 ping 或单独解码耗时作总延迟，不承诺固定毫秒数。当前没有部署 Sunshine 或实现 GameStream 插件，仅做官方资料比较。
+
+参考：https://github.com/moonlight-stream/moonlight-docs/wiki/Frequently-Asked-Questions 、https://github.com/moonlight-stream/moonlight-common-c 、https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpReceiver/jitterBufferTarget 。

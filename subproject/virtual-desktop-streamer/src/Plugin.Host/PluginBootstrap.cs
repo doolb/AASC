@@ -40,11 +40,12 @@ namespace Aasc.Streamer.Plugin.Host
                     string configPath = Path.Combine(root, "host.json");
                     HostConfig config = File.Exists(configPath) ? Storage.Read<HostConfig>(configPath) : new HostConfig();
                     config.Validate();
-                    media = new HostMediaHub(new NativeMediaBackend(), config);
+                    media = new HostMediaHub(new NativeMediaBackend(), config,
+                        new HostAuthenticationSettings(config, configPath, Path.Combine(root, "admin-token.txt")));
                     manager = new PluginManager(root, () => new PluginRuntime(media));
                     manager.Restore();
                     if (!config.Enabled) return;
-                    server = new ManagementServer(config, manager);
+                    server = new ManagementServer(config, manager, Path.Combine(root, "admin-token.txt"));
                     server.Start();
                 }
                 catch (Exception ex)

@@ -33,6 +33,18 @@ void Reject(Action action, string name)
 
 try
 {
+    Uri localTarget = new Uri("http://127.0.0.1:38960/session");
+    Check(LoopbackAccessPolicy.IsAllowed(IPAddress.Loopback, IPAddress.Loopback, localTarget, "http://127.0.0.1:38960", "same-origin"), "回环策略接受真实本机同源");
+    foreach (var input in new[] {
+        ("192.168.1.39", "127.0.0.1", "http://127.0.0.1:38960/session", "", ""),
+        ("127.0.0.1", "192.168.1.101", "http://127.0.0.1:38960/session", "", ""),
+        ("127.0.0.1", "127.0.0.1", "http://192.168.1.101:38960/session", "", ""),
+        ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "http://evil.example", ""),
+        ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "null", ""),
+        ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "http://127.0.0.1:9999", ""),
+        ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "", "cross-site") })
+        Check(!LoopbackAccessPolicy.IsAllowed(IPAddress.Parse(input.Item1), IPAddress.Parse(input.Item2), new Uri(input.Item3), input.Item4, input.Item5), "回环策略拒绝远程端点/目标/来源/跨站：" + input.Item3 + " " + input.Item4 + " " + input.Item5);
+    AuthenticationChecks.Run(root, Check);
     await DashboardChecks.RunAsync(root, Check);
     await MediaChecks.RunAsync(root, Check);
     string token = new string('a', 64);
@@ -40,7 +52,7 @@ try
     config.Validate();
     Check(config.Authenticate("Bearer " + token), "正确令牌认证");
     Check(!config.Authenticate("Bearer " + new string('b', 64)), "错误令牌拒绝");
-    Check(!config.Authenticate(null) && !config.Authenticate("Bearer " + new string('a', 1000)), "缺失及超长令牌拒绝");
+    Check(!config.Authenticate(null) && !config.Authenticate("Bearer " + new string('a', 1000)), "缺失及摘要不匹配的令牌拒绝");
     foreach (string prefix in new[] { "http://192.168.1.39:38890/", "http://localhost:38890/", "https://0.0.0.0:38890/", "https://+:38890/", "https://example.com:38890/?token=x" })
         Reject(() => new HostConfig { Enabled = true, Prefix = prefix, TokenSha256 = config.TokenSha256 }.Validate(), "不安全监听拒绝：" + prefix);
     new HostConfig { Enabled = true, Prefix = "https://192.168.1.39:38890/", TokenSha256 = config.TokenSha256 }.Validate();
@@ -136,7 +148,9 @@ try
     using (HttpClient client = new HttpClient { BaseAddress = new Uri(config.Prefix), Timeout = TimeSpan.FromSeconds(10) })
     {
         server.Start();
-        using (HttpResponseMessage response = await client.GetAsync("plugins")) Check(response.StatusCode == HttpStatusCode.Unauthorized, "HTTP 未认证请求 401");
+        using (HttpResponseMessage response = await client.GetAsync("plugins")) Check(response.IsSuccessStatusCode, "HTTP 回环查询免令牌");
+        client.DefaultRequestHeaders.Add("Origin", "http://outside.example");
+        using (HttpResponseMessage response = await client.GetAsync("plugins")) Check(response.StatusCode == HttpStatusCode.Unauthorized, "HTTP 外部来源未认证请求 401");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using (HttpResponseMessage response = await client.GetAsync("plugins")) Check(response.IsSuccessStatusCode, "HTTP 认证查询");
         async Task<HttpResponseMessage> Upload(string expected)

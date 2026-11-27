@@ -5,6 +5,8 @@
     "build": "dotnet build src/Client.Core/Client.Core.csproj -c Release && dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64",
     "build:android": "sh scripts/build-android.sh",
     "test": "dotnet run --project tests/InputBridgeSmoke/InputBridgeSmoke.csproj -c Release && dotnet run --project tests/UnifiedSmoke/UnifiedSmoke.csproj -c Release",
+    "test:native": "dotnet run --project tests/NativeVideoSmoke/NativeVideoSmoke.csproj -c Release --",
+    "publish:native": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -o artifacts/native-windows",
     "publish:core": "dotnet publish src/Client.Core/Client.Core.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/unified-workers/core",
     "publish:windows": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/unified-workers/windows",
     "test:discovery": "dotnet run --project tests/DiscoverySmoke/DiscoverySmoke.csproj -c Release --"

@@ -13,7 +13,7 @@ const finish=(error)=>{
 };
 const ping=setInterval(()=>{if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'session.ping'}));},5000);
 const deadline=setTimeout(()=>finish(new Error('原协议视频/截图回归超时')),45000);
-socket.on('open',()=>socket.send(JSON.stringify({type:'session.authenticate',protocol:2,token:fs.readFileSync(tokenPath,'utf8').trim()})));
+socket.on('open',()=>socket.send(JSON.stringify({type:'session.authenticate',protocol:2,token:fs.readFileSync(tokenPath,'utf8')})));
 socket.on('message',(data,binary)=>{
  try {
   if(binary){

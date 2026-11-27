@@ -25,20 +25,29 @@ namespace Aasc.Streamer.Plugin.Host
         [DataMember(Name = "plugins", EmitDefaultValue = false)] public PluginStatus[]? Plugins { get; set; }
     }
 
+    [DataContract]
+    internal sealed class LocalTokenReply
+    {
+        [DataMember(Name = "type")] public string Type { get; set; } = "host.local-token";
+        [DataMember(Name = "token")] public string Token { get; set; } = "";
+    }
+
     public sealed class ManagementServer : IDisposable
     {
         private readonly HttpListener listener = new HttpListener();
         private readonly PluginManager manager;
         private readonly HostConfig config;
+        private readonly string? tokenPath;
         private Task? loop;
         private volatile bool stopping;
 
-        public ManagementServer(HostConfig config, PluginManager manager)
+        public ManagementServer(HostConfig config, PluginManager manager, string? tokenPath = null)
         {
             config.Validate();
             if (!config.Enabled) throw new ArgumentException("管理服务尚未启用");
             this.config = config;
             this.manager = manager;
+            this.tokenPath = tokenPath == null ? null : Path.GetFullPath(tokenPath);
             foreach (string prefix in config.GetPrefixes()) listener.Prefixes.Add(prefix);
         }
 
@@ -71,6 +80,17 @@ namespace Aasc.Streamer.Plugin.Host
         {
             HttpListenerRequest request = context.Request;
             string path = request.Url!.AbsolutePath;
+            bool local = LoopbackAccessPolicy.IsAllowed(request);
+            // 令牌只在用户主动请求时读取；持有 LAN 令牌也不能远程读取原始文件。
+            if (path == "/local-token")
+            {
+                if (!local) { await ReplyAsync(context, 403, new ApiReply { Error = "local_only" }).ConfigureAwait(false); return; }
+                if (request.HttpMethod != "POST") { await ReplyAsync(context, 405, new ApiReply { Error = "method_not_allowed" }).ConfigureAwait(false); return; }
+                if (!string.IsNullOrEmpty(request.Url.Query) || request.ContentLength64 != 0)
+                { await ReplyAsync(context, 400, new ApiReply { Error = "invalid_request" }).ConfigureAwait(false); return; }
+                await ReplyLocalTokenAsync(context).ConfigureAwait(false);
+                return;
+            }
             // 静态网页是公开登录入口，数据与所有管理动作仍在下方统一认证。
             if (request.HttpMethod == "GET" && string.IsNullOrEmpty(request.Url.Query))
             {
@@ -92,7 +112,7 @@ namespace Aasc.Streamer.Plugin.Host
                     return;
                 }
             }
-            if (!config.Authenticate(request.Headers["Authorization"]))
+            if (!local && !config.Authenticate(request.Headers["Authorization"]))
             {
                 // Framework 禁止通过 Headers 集合写入此受限头，须使用响应专用入口。
                 context.Response.AddHeader("WWW-Authenticate", "Bearer");
@@ -160,6 +180,32 @@ namespace Aasc.Streamer.Plugin.Host
             { await ReplyAsync(context, 404, new ApiReply { Error = "plugin_not_found" }).ConfigureAwait(false); }
             catch (TimeoutException)
             { await ReplyAsync(context, 408, new ApiReply { Error = "request_timeout" }).ConfigureAwait(false); }
+        }
+
+        private async Task ReplyLocalTokenAsync(HttpListenerContext context)
+        {
+            string value = "";
+            try
+            {
+                if (tokenPath != null)
+                {
+                    Storage.RejectLinks(tokenPath);
+                    using (FileStream stream = File.OpenRead(tokenPath))
+                    {
+                        using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true)) value = reader.ReadToEnd();
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            if (!config.Authenticate("Bearer " + value))
+            { await ReplyAsync(context, 404, new ApiReply { Error = "token_unavailable" }).ConfigureAwait(false); return; }
+            byte[] bytes = Storage.Json(new LocalTokenReply { Token = value });
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            context.Response.ContentLength64 = bytes.Length;
+            await context.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
         }
 
         private static async Task ReplyPageAsync(HttpListenerContext context, PluginWebPage page)

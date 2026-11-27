@@ -51,6 +51,8 @@ internal static class Program
                 manager.Enable("plugin-dashboard");
                 server.Start();
                 if (!client.DownloadString(config.Prefix).Contains("插件运行状态")) throw new Exception("真实域网页未返回");
+                if (!client.DownloadString(config.Prefix + "plugins").Contains("plugin.list")) throw new Exception("真实本机应免令牌");
+                client.Headers["Origin"] = "http://outside.example";
                 // 真实 Framework 的受限响应头行为与 Linux .NET 不同，必须实机覆盖。
                 foreach (bool wrongToken in new[] { false, true })
                 {
