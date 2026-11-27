@@ -21,6 +21,7 @@ internal sealed class D3D11VideoHost : HwndHost
     [DllImport("user32.dll")] private static extern nint SetCapture(nint window);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     private int mouseButtons;
+    private bool endingCapture;
     protected override HandleRef BuildWindowCore(HandleRef parent)
     {
         VideoHandle = CreateWindowEx(0, "static", "NativeVideo", 0x50010000, 0, 0, 100, 100, parent.Handle, 0, 0, 0);
@@ -30,12 +31,15 @@ internal sealed class D3D11VideoHost : HwndHost
     protected override void DestroyWindowCore(HandleRef window) { DestroyWindow(window.Handle); VideoHandle=0; }
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message is 0x201 or 0x204 or 0x207) { SetFocus(hwnd);SetCapture(hwnd);mouseButtons|=message==0x201?1:message==0x204?2:4; }
-        InputMessage?.Invoke(message, wParam, lParam);
-        if(message is 0x202 or 0x205 or 0x208){mouseButtons&=~(message==0x202?1:message==0x205?2:4);if(mouseButtons==0)ReleaseCapture();}
+        if (message is 0x201 or 0x203 or 0x204 or 0x206 or 0x207 or 0x209) { SetFocus(hwnd);SetCapture(hwnd);mouseButtons|=message is 0x201 or 0x203?1:message is 0x204 or 0x206?2:4; }
+        if(message is 0x20b or 0x20d){SetFocus(hwnd);SetCapture(hwnd);mouseButtons|=((long)wParam>>16)==1?8:16;}
+        // 正常抬键结束捕获不应释放仍按住的 Ctrl/Shift；意外丢失捕获仍通知上层。
+        if(message!=0x215||!endingCapture)InputMessage?.Invoke(message, wParam, lParam);
+        if(message is 0x202 or 0x205 or 0x208){mouseButtons&=~(message==0x202?1:message==0x205?2:4);if(mouseButtons==0){endingCapture=true;try{ReleaseCapture();}finally{endingCapture=false;}}}
+        if(message==0x20c){mouseButtons&=~(((long)wParam>>16)==1?8:16);if(mouseButtons==0){endingCapture=true;try{ReleaseCapture();}finally{endingCapture=false;}}}
         if(message is 0x8 or 0x1f){mouseButtons=0;ReleaseCapture();}
         if(message==0x215)mouseButtons=0;
-        if (message is 0x100 or 0x101 or 0x104 or 0x105 or 0x200 or 0x201 or 0x202 or 0x204 or 0x205 or 0x207 or 0x208 or 0x20a) handled=true;
+        if (message is 0x100 or 0x101 or 0x104 or 0x105 or 0x200 or 0x201 or 0x202 or 0x203 or 0x204 or 0x205 or 0x206 or 0x207 or 0x208 or 0x209 or 0x20a or 0x20b or 0x20c or 0x20d or 0x20e) handled=true;
         return base.WndProc(hwnd,message,wParam,lParam,ref handled);
     }
 }
@@ -115,8 +119,8 @@ internal sealed class D3D11VideoPresenter : IDisposable
             using var input=video.CreateVideoProcessorInputView(texture,enumerator!,new VideoProcessorInputViewDescription {
                 ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
             });
-            double scale=Math.Min((double)width/inputWidth,(double)height/inputHeight);
-            int drawWidth=(int)(inputWidth*scale),drawHeight=(int)(inputHeight*scale),x=(width-drawWidth)/2,y=(height-drawHeight)/2;
+            VideoViewport viewport=VideoViewport.Fit(width,height,inputWidth,inputHeight);
+            int drawWidth=viewport.Width,drawHeight=viewport.Height,x=viewport.Left,y=viewport.Top;
             context.ClearRenderTargetView(target!,new Color4(0,0,0,1));
             processing.VideoProcessorSetStreamSourceRect(processor!,0,true,new RawRect(0,0,inputWidth,inputHeight));
             processing.VideoProcessorSetStreamDestRect(processor!,0,true,new RawRect(x,y,x+drawWidth,y+drawHeight));

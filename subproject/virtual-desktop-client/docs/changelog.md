@@ -145,3 +145,16 @@
   - WPF EXE174911613字节；服务端仍保留Framework宿主、插件DLL、厂商DLL、FFmpeg、PresentMon及许可证，不能把整个Streamer描述为一个无依赖EXE。只使用发布参数，无裁剪；原生运行时启动时会解包缓存。
   - 清理19个无活动引用旧版本目录，共17844文件/6588958456字节；保留活动程序集目录、未确认归属的WpfNet10旧目录及原始EXE/配置/Token。清理后30帧1920×1080/DXGI/音频通过；Streamer摘要0441d46b…c4e23a保持，新首页已打开。
   - Android APK已重新签名并通过v3校验；初次Java签名失败生成无效包，删除该构建产物后重签，未交付无效包。手机实测待执行。产物和远端运维报告留在忽略的artifacts目录，不提交Git。
+
+### Windows 原生功能完整性需求核对
+
+- ✅ [2026-11-27] 核对旧 Sender.Wpf、原生窗口与 UU APK 参考，记录功能缺口及视频鼠标验收范围到 design/spec/todo。
+  - 当前仅只读核查与方案文档，未修改代码或部署；旧版功能基线与具体文件范围待用户确认，视频坐标真实点击尚未验证。
+
+### Windows 原生功能补齐与画面输入
+
+- ✅ [2026-11-27] 补齐确认范围内 Windows 原生控制入口，保留插件与现有原生视频协议。
+  - 新增 NativeVideoWindow.Input.cs/Tools.cs、VideoViewport；更新 XAML/Ui/GamepadInput/D3D11VideoHost。增加键鼠开关/绝对相对/释放快捷键、无视频控制区、主题/缩放/MAC 保存/分项遥测/日志、XInput 槽位与虚拟扳机；修复双击漏按与正常抬起错误释放键盘，呈现和点击共用物理像素矩形。
+  - 新增 NativeInputSmoke、输入消息校验、Windows HWND 探针与临时测试代理；49 项几何检查、共享/输入自测、101 原生 UI 与 30 帧/DXGI/音频通过。实际接收窗口点击误差 1 像素；工具展开、缩放、全屏/恢复坐标通过。验证边界和重启恢复记录见 task/20261127_Windows原生功能补齐与画面输入.md。
+  - 压缩单文件 0b3af9e7651a（76087745 字节）已部署 101 并更新桌面入口；下载名 virtual-desktop-client-native-controls-net10-20261127.exe，SHA-256 328ecb2e445f85d28f5e90fed73922e54a0dcec248cf2321a4a4f6afa739d6f8。同步 design/spec/task/usage/self-test/todo，产物及凭据不入 Git。
+  - 服务端原厂会话清理超时在旧版也复现；重启现有 Streamer 后最终回归通过，未将其记录为已修复。物理手柄、跨 DPI 与长时游戏输入待补测。

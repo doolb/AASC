@@ -105,3 +105,7 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 用户已确认参考UU远程：设备页进入会话后收起主导航，单一工具入口打开控制中心，画面支持坐标校正的鼠标点击/拖动/滚轮。内嵌网页资源继续来自virtual-desktop-client/web/index.html；原生端独立实现。单文件发布只打包托管辅助程序及各自运行时；Framework Streamer、动态插件、厂商DLL、FFmpeg和PresentMon仍按实际依赖保留。候选包经WPF/UIAutomation/WebRTC验证后才更新快捷方式和精确删除旧版本。
 
 部署结果：101辅助程序单文件目录2221150f012f-c98cada9已切换，UI/WebRTC/原生回归通过；旧版本精确清理完成，活动厂商程序集和原EXE保留。客户端详细验收见其unified-ui设计。
+
+## Windows 原生客户端完整性回归（2026-11-27）
+
+本轮新增客户端功能直接复用 input.send/input.release、telemetry 与已有 config.set/config.current；宿主 EXE、SDK、插件与服务配置均不变。Windows 测试增加隔离输入代理模式：只在 39 的临时 38961 端口记录输入，媒体/认证沿用 101 插件；另在专用接收窗口验证宿主实际注入。正式客户端仍直连 38960，测试代理不作为运行依赖。

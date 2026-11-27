@@ -22,3 +22,13 @@ Windows `test:unified:client:windows` 现在主动启动指定包并通过 UIAut
 ## 2026-11-27 单入口与单文件回归
 
 网页`npm run test:ui`：四视口无页面溢出、单入口会话、认证、截图租约、工具切换、中心坐标点击、黑边不按下、越界拖动释放通过。Windows test-unified-client-windows.ps1：单文件真实认证、监控、截图、视频/停止保留控制通过；--native-test：30帧1920×1080、DXGI、音频、退出0。test-webrtc-windows.cjs：真实H264/Opus非零能量、输入确认、截图和重连通过。Host169项通过。清理后再次原生播放通过。Android构建、v3签名校验通过，实体手机操作尚未验证。报告位于Streamer artifacts/singlefile-*.json与客户端artifacts/ui-review/，不纳入Git。
+
+## Windows 功能完整性与视频鼠标回归（2026-11-27）
+
+- `npm run test:input`：真实呈现器共用 VideoViewport 的 49 项几何检查，含宽高比、边界、钳制和未知尺寸。
+- `npm run test:input:messages -- <JSON记录路径>`：校验 Windows NativeVideo HWND 发送的插件消息，覆盖双击、三键/侧键、双向滚轮、Ctrl+点击保持、拖出释放与相对移动；不将消息记录当作宿主实际点击。
+- 运行 `VD_TEST_PROXY_LISTEN=192.168.1.39 npm run test:input:proxy -- <记录路径>` 启动临时代理（默认仅监听回环，不记录认证凭据）。
+- Streamer 的 `scripts/test-unified-client-windows.ps1 -InputProbe -Address 192.168.1.39 -Port 38961` 仅允许隔离测试代理，先拦截 input.send/input.release、转发现有媒体与认证，再执行按钮/主题/鼠标模式及全屏布局探针；测试结束关闭代理。该开关不可直接用于生产插件端口，避免客户端与宿主同桌面产生输入自反馈。
+- 实际宿主单独打开专用接收窗口后重放已核对的鼠标消息，核对按下/抬起与屏幕位置；禁止对业务窗口盲点。记录能力、布局和实际事件分别验收，短测不代表完整游戏兼容或长时性能。
+- 同机直连媒体测试会先关闭键鼠转发，防止宿主将鼠标重新注入本机客户端形成自反馈；输入单独在隔离代理与接收窗口验证。
+- 最终再直连 38960 运行完整 UI 和 `--native-test` 30 帧原生媒体验证，才更新桌面快捷方式。

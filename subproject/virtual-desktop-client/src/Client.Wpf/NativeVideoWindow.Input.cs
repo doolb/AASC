@@ -1,0 +1,114 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Input;
+using VirtualDesktopClient.Media;
+
+namespace VirtualDesktopClient;
+
+public partial class NativeVideoWindow
+{
+    private bool inputEnabled=true,relativeMouse;
+    private Point? relativePoint;
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
+    [DllImport("user32.dll")] private static extern nint GetFocus();
+    [DllImport("user32.dll")] private static extern short GetKeyState(int key);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window,ref NativePoint point);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(nint window,ref NativePoint point);
+
+    private void InputToggleClick(object sender,RoutedEventArgs e)
+    {
+        if(InputToggle==null)return;ReleaseInput();inputEnabled=InputToggle.IsChecked==true;SetStatus(inputEnabled?"键鼠转发已开启，Ctrl+Esc 关闭":"键鼠转发已关闭");
+    }
+    private void MouseModeClick(object sender,RoutedEventArgs e)
+    {
+        if(RelativeMode==null)return;ReleaseInput();relativeMouse=RelativeMode.IsChecked==true;if(windowsToolsReady)SaveWindowsPreferences();
+    }
+    private void LocalKeyDown(object sender,KeyEventArgs e)
+    {
+        Key key=e.Key==Key.System?e.SystemKey:e.Key;
+        if(key==Key.Escape&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){ToggleInput();e.Handled=true;return;}
+        // 纯控制区中的普通组合键交给远端，只有释放组合键由本地接管。
+        if(inputEnabled&&session!=null&&TouchPad.IsKeyboardFocusWithin)return;
+        if(key==Key.F1){MessageBox.Show(this,"画面直接点击、双击、右键、拖拽、滚轮。\nCtrl+Esc：开关键鼠转发并释放输入\nF11：全屏；Alt+I：键鼠开关；Alt+1/2：绝对/相对模式\nAlt+T：主题；Ctrl+加/减/0：界面缩放\nAlt+C：连接/断开；Alt+W：唤醒；Alt+V：保存 MAC\n无视频时点击键鼠面板的控制区后输入。","操作帮助");e.Handled=true;return;}
+        if(key==Key.F11){FullscreenClick(this,new RoutedEventArgs());e.Handled=true;return;}
+        if(Keyboard.Modifiers==ModifierKeys.Alt){
+            Action? action=key switch {
+                Key.I=>ToggleInput,Key.T=>()=>ThemeClick(this,new RoutedEventArgs()),
+                Key.D1=>()=>SelectMouseMode(false),Key.D2=>()=>SelectMouseMode(true),
+                Key.C=>()=>{if(session==null)ConnectClick(this,new RoutedEventArgs());else DisconnectClick(this,new RoutedEventArgs());},
+                Key.W=>()=>WakeClick(this,new RoutedEventArgs()),Key.V=>()=>SaveMacClick(this,new RoutedEventArgs()),
+                Key.H=>()=>{HomeClick(this,new RoutedEventArgs());Address.Focus();},
+                Key.M=>()=>{HomeClick(this,new RoutedEventArgs());Mac.Focus();},
+                Key.S=>()=>SleepClick(this,new RoutedEventArgs()),Key.A=>()=>{AutoSleep.IsChecked=AutoSleep.IsChecked!=true;AutoSleepClick(this,new RoutedEventArgs());},_=>null};
+            if(action!=null){action();e.Handled=true;return;}
+        }
+        if(Keyboard.Modifiers==ModifierKeys.Control){
+            double? value=key switch{Key.OemPlus or Key.Add=>uiZoom+0.1,Key.OemMinus or Key.Subtract=>uiZoom-0.1,Key.D0 or Key.NumPad0=>1,_=>null};
+            if(value.HasValue){SetZoom(value.Value);e.Handled=true;return;}
+        }
+        if(key==Key.Escape&&drawerOpen){SetDrawer(false);e.Handled=true;}
+    }
+    private void SelectMouseMode(bool relative){RelativeMode.IsChecked=relative;AbsoluteMode.IsChecked=!relative;MouseModeClick(this,new RoutedEventArgs());}
+    private void ToggleInput(){InputToggle.IsChecked=!inputEnabled;}
+    private void HandleInput(int message,nint wParam,nint lParam)
+    {
+        if(message is 0x8 or 0x215 or 0x1f){ReleaseInput();return;}
+        if(session==null||!IsActive)return;
+        if(message is 0x100 or 0x104 && (int)wParam==27 && ((GetKeyState(17)&0x8000)!=0||held.Contains(17)||held.Contains(162)||held.Contains(163))){ToggleInput();return;}
+        if(!inputEnabled)return;
+        switch(message){
+            case 0x100:case 0x104:case 0x101:case 0x105:
+                int code=(int)wParam;bool down=message is 0x100 or 0x104;
+                if(code==0)return;if(down&&!held.Add(code))return;if(!down&&!held.Remove(code))return;
+                Send(new{type="input.send",kind=down?"KeyDown":"KeyUp",code});break;
+            case 0x201:case 0x203:left=true;Pointer(lParam);break;
+            case 0x202:left=false;Pointer(lParam);break;
+            case 0x204:case 0x206:right=true;Pointer(lParam);break;
+            case 0x205:right=false;Pointer(lParam);break;
+            case 0x207:case 0x209:middle=true;Pointer(lParam);break;
+            case 0x208:middle=false;Pointer(lParam);break;
+            case 0x20b:case 0x20c:case 0x20d:
+                if(((long)wParam>>16)==1)x1=message!=0x20c;else x2=message!=0x20c;
+                Pointer(lParam);break;
+            case 0x200:Pointer(lParam);break;
+            case 0x20a:case 0x20e:
+                // WM_MOUSEWHEEL 使用屏幕坐标，必须转换，不能直接套用客户区坐标。
+                NativePoint point=new(){X=(short)(long)lParam,Y=(short)((long)lParam>>16)};
+                ScreenToClient(video.VideoHandle,ref point);
+                if(CurrentViewport().Map(point.X,point.Y,false,out _,out _))Send(new{type="input.send",kind="Scroll",x=message==0x20e?(short)((long)wParam>>16)/120f:0,y=message==0x20a?(short)((long)wParam>>16)/120f:0});break;
+        }
+    }
+    private VideoViewport CurrentViewport()
+    {
+        GetClientRect(video.VideoHandle,out Vortice.RawRect rect);
+        return VideoViewport.Fit(rect.Right,rect.Bottom,playback?.Width??0,playback?.Height??0);
+    }
+    private void Pointer(nint coordinates)
+    {
+        int px=(short)(long)coordinates,py=(short)((long)coordinates>>16);
+        VideoViewport viewport=CurrentViewport();
+        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){left=right=middle=x1=x2=false;relativePoint=null;return;}
+        if(relativeMouse){
+            if(GetFocus()!=video.VideoHandle)return;
+            if(relativePoint is Point previous){double dx=px-previous.X,dy=py-previous.Y;if(dx!=0||dy!=0)Send(new{type="input.send",kind="MouseRelative",x=dx,y=dy});}
+            // 回到画面中心可持续移动；回位事件与中心相同，不产生远端位移。
+            int cx=viewport.Left+viewport.Width/2,cy=viewport.Top+viewport.Height/2;
+            relativePoint=new Point(cx,cy);
+            NativePoint screen=new(){X=cx,Y=cy};ClientToScreen(video.VideoHandle,ref screen);
+            if(px!=cx||py!=cy)SetCursorPos(screen.X,screen.Y);
+        }else Send(new{type="input.send",kind="MouseMove",x,y});
+        Button(1,left);Button(2,right);Button(3,middle);Button(4,x1);Button(5,x2);
+    }
+    private void ControlKeyDown(object sender,KeyEventArgs e)
+    {
+        if(!inputEnabled||session==null||e.Handled)return;
+        int code=KeyInterop.VirtualKeyFromKey(e.Key==Key.System?e.SystemKey:e.Key);
+        if(held.Add(code))Send(new{type="input.send",kind="KeyDown",code});e.Handled=true;
+    }
+    private void ControlKeyUp(object sender,KeyEventArgs e)
+    {
+        int code=KeyInterop.VirtualKeyFromKey(e.Key==Key.System?e.SystemKey:e.Key);
+        if(held.Remove(code))Send(new{type="input.send",kind="KeyUp",code});e.Handled=true;
+    }
+}

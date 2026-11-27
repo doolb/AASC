@@ -22,10 +22,10 @@ public partial class NativeVideoWindow
         try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<DeviceEntry>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;}} }
         catch(Exception){Status.Text="本地设备记录不可用，请重新填写地址";}
     }
-    private void SaveDevice()
+    private bool SaveDevice()
     {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new DeviceEntry(Address.Text,int.Parse(Port.Text),Mac.Text))); }
-        catch(Exception){Status.Text="连接成功，本地设备记录未能保存";}
+        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new DeviceEntry(Address.Text,int.Parse(Port.Text),Mac.Text)));return true; }
+        catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
     private void OnMessage(JsonElement message)
     {
@@ -40,7 +40,7 @@ public partial class NativeVideoWindow
                     using(var config=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}"))
                         if(config.RootElement.TryGetProperty("autoSleep",out var enabled))AutoSleep.IsChecked=enabled.GetBoolean();
                     break;
-                case "telemetry.sample":HostMetrics.Text=ClientUi.Telemetry(message);break;
+                case "telemetry.sample":UpdateTelemetry(message);break;
                 case "desktop.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;VideoStartButton.IsEnabled=playback==null&&videoSupported;Status.Text="已收到宿主截图";break;
                 case "video.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;break;
                 case "operation.error":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
@@ -58,7 +58,7 @@ public partial class NativeVideoWindow
     private void HomeClick(object sender,RoutedEventArgs e){SetDrawer(false);HomePanel.Visibility=Visibility.Visible;WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
     private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
     private void CenterClick(object sender,RoutedEventArgs e){ShowWorkspace();SetDrawer(!drawerOpen);}
-    private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;DrawerColumn.Width=new GridLength(open?320:0);}
+    private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;ApplyZoom();}
     private void ToolClick(object sender,RoutedEventArgs e)
     {
         ReleaseInput();string tool=(string)((Button)sender).Tag;
@@ -127,23 +127,23 @@ public partial class NativeVideoWindow
     private void ReleaseClick(object sender,RoutedEventArgs e)=>ReleaseInput();
     private async void MouseClick(object sender,RoutedEventArgs e)
     {
-        int code=int.Parse((string)((Button)sender).Tag);Send(new{type="input.send",kind="MouseDown",code});await Task.Delay(70);Send(new{type="input.send",kind="MouseUp",code});
+        if(!inputEnabled)return;int code=int.Parse((string)((Button)sender).Tag);Send(new{type="input.send",kind="MouseDown",code});await Task.Delay(70);Send(new{type="input.send",kind="MouseUp",code});
     }
     private void PadMove(object sender,MouseEventArgs e)
     {
-        var point=e.GetPosition(TouchPad);if(padPosition is {} previous&&e.LeftButton==MouseButtonState.Pressed)Send(new{type="input.send",kind="MouseRelative",x=point.X-previous.X,y=point.Y-previous.Y});padPosition=point;
+        if(!inputEnabled)return;var point=e.GetPosition(TouchPad);if(padPosition is {} previous&&e.LeftButton==MouseButtonState.Pressed)Send(new{type="input.send",kind="MouseRelative",x=point.X-previous.X,y=point.Y-previous.Y});padPosition=point;
     }
-    private void PadDown(object sender,MouseButtonEventArgs e){padPosition=e.GetPosition(TouchPad);TouchPad.CaptureMouse();e.Handled=true;}
+    private void PadDown(object sender,MouseButtonEventArgs e){if(!inputEnabled)return;TouchPad.Focus();padPosition=e.GetPosition(TouchPad);TouchPad.CaptureMouse();e.Handled=true;}
     private void PadUp(object sender,MouseButtonEventArgs e){TouchPad.ReleaseMouseCapture();padPosition=null;e.Handled=true;}
-    private void PadWheel(object sender,MouseWheelEventArgs e){Send(new{type="input.send",kind="Scroll",y=Math.Sign(e.Delta)});e.Handled=true;}
+    private void PadWheel(object sender,MouseWheelEventArgs e){if(!inputEnabled)return;Send(new{type="input.send",kind="Scroll",y=Math.Sign(e.Delta)});e.Handled=true;}
     private void BuildInputTools()
     {
-        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey}),()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}));ShortcutKeys.Children.Add(button);}
+        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(inputEnabled)Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey});},()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}));ShortcutKeys.Children.Add(button);}
         foreach(var key in ClientUi.PadButtons){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{virtualButtons|=key.Bit;SendVirtualPad();},()=>{virtualButtons&=~key.Bit;SendVirtualPad();});PadButtons.Children.Add(button);}
         foreach(var key in new[]{("L ↑",0,0,32767),("L ↓",0,0,-32767),("L ←",0,-32767,0),("L →",0,32767,0),("R ↑",1,0,32767),("R ↓",1,0,-32767),("R ←",1,-32767,0),("R →",1,32767,0)}){var button=new Button{Content=key.Item1,Padding=new Thickness(9,8,9,8)};Hold(button,()=>SetStick(key.Item2,key.Item3,key.Item4),()=>SetStick(key.Item2,0,0));StickButtons.Children.Add(button);}
     }
     private void SetStick(int side,int x,int y){if(side==0){virtualLx=x;virtualLy=y;}else{virtualRx=x;virtualRy=y;}SendVirtualPad();}
-    private void SendVirtualPad()=>Send(new{type="input.send",kind="Gamepad",buttons=virtualButtons,leftX=virtualLx,leftY=virtualLy,rightX=virtualRx,rightY=virtualRy});
+    private void SendVirtualPad()=>Send(new{type="input.send",kind="Gamepad",buttons=virtualButtons,leftTrigger=virtualLt,rightTrigger=virtualRt,leftX=virtualLx,leftY=virtualLy,rightX=virtualRx,rightY=virtualRy});
     private static void Hold(Button button,Action down,Action up)
     {
         bool pressed=false;button.PreviewMouseLeftButtonDown+=(_,e)=>{pressed=true;button.CaptureMouse();down();e.Handled=true;};

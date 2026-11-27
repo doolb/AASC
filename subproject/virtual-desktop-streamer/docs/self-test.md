@@ -28,3 +28,5 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 ## 2026-11-27 单入口与单文件回归
 
 网页`npm run test:ui`：四视口无页面溢出、单入口会话、认证、截图租约、工具切换、中心坐标点击、黑边不按下、越界拖动释放通过。Windows test-unified-client-windows.ps1：单文件真实认证、监控、截图、视频/停止保留控制通过；--native-test：30帧1920×1080、DXGI、音频、退出0。test-webrtc-windows.cjs：真实H264/Opus非零能量、输入确认、截图和重连通过。Host169项通过。清理后再次原生播放通过。Android构建、v3签名校验通过，实体手机操作尚未验证。报告位于Streamer artifacts/singlefile-*.json与客户端artifacts/ui-review/，不纳入Git。
+
+- Windows `test-unified-client-windows.ps1` 增加 Address/Port 与 InputProbe 参数；隔离模式只允许 192.168.1.39:38961，使用客户端的 native-input-probe.cs。具体运行方法、49 项坐标单测与消息检查见 virtual-desktop-client/docs/self-test.md。实际接收与消息生成分开验证，正式播放仍使用原生协议。

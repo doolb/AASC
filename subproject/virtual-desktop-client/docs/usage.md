@@ -27,3 +27,13 @@ Windows 安装可用 `npm run install:native:windows -- -Source <全新包目录
 WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面Native/Unified均已更新。单文件包含.NET运行时，首次启动仍会在临时目录解包原生库。服务端各辅助EXE可单文件发布，但动态插件和厂商运行依赖继续独立保留。
 
 复现发布：在对应子工程执行`dotnet publish <csproj> -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o <全新产物目录>`。不启用裁剪；WPF为src/Client.Wpf，服务端为tools/BrowserMedia、tools/PluginFeatures，以及客户端src/Client.BrowserCore。发布到新版本目录并实测后才清理旧目录。
+
+## Windows 原生控制中心
+
+视频画面可直接操作鼠标，默认绝对定位；控制中心的“键盘 / 鼠标”可关闭转发或切换相对模式。相对模式在聚焦视频后回位鼠标，适合持续移动；Ctrl+Esc 释放并切换转发。无视频时可在键鼠控制区聚焦后输入键盘、拖动相对鼠标，按钮提供左右点击。
+
+F1 查看帮助；本地界面 F11 全屏、Alt+I 转发、Alt+1/2 模式、Alt+T 主题、Ctrl+加/减/0 缩放、Alt+C 连接/断开、Alt+W 唤醒、Alt+V 保存 MAC。视频聚焦时普通按键交给远端，Ctrl+Esc 始终为本地释放组合键。
+
+手柄面板选择本机 XInput 槽位 0–3 映射到插件的单手柄通道，支持原有震动与虚拟扳机；设备面板显示分项遥测、主题、缩放和限长日志。不能读取的功耗等字段显示“--”。主机地址/MAC 保存到 device.json，Windows 本地主题/缩放/鼠标模式/槽位保存到 windows.json；认证令牌不写入这两个文件。睡眠设置继续由插件返回权威配置。
+
+`npm run publish:native:single` 输出 artifacts/native-single/Client.Wpf.exe；使用压缩并完整解包的 .NET 10 自包含发布，首次启动会展开运行时，不是 NativeAOT。
