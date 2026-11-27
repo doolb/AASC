@@ -24,3 +24,9 @@ Windows 回归可执行 `npm run test:authentication:windows -- -ReportPath <报
 WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面Native/Unified均已更新。单文件包含.NET运行时，首次启动仍会在临时目录解包原生库。服务端各辅助EXE可单文件发布，但动态插件和厂商运行依赖继续独立保留。
 
 复现发布：在对应子工程执行`dotnet publish <csproj> -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o <全新产物目录>`。不启用裁剪；WPF为src/Client.Wpf，服务端为tools/BrowserMedia、tools/PluginFeatures，以及客户端src/Client.BrowserCore。发布到新版本目录并实测后才清理旧目录。
+
+## 迁移到另一台 Windows 电脑
+
+先安装版本受限补丁对应的原版 Streamer 1.34.19.0（仍校验 README 所列原始 SHA-256），以便安装服务、驱动和资源；孤立复制修改版 EXE 不足以运行。部署补丁 EXE、Host/SDK DLL、patch-manifest.json、plugins/plugin-dashboard.dll 与 plugins/remote-gamepad.dll，以及当前有效的 StreamerPlugins、BrowserMedia 成套运行目录。插件宿主目标 .NET Framework 4.7.1，辅助组件使用当前自包含发布，无需开发 SDK/Node.js。
+
+配置放在新用户的 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`；更新 host.json 的新 IP、remote-gamepad.json 中组件实际路径及账号、插件 enabled.json，设置局域网令牌。开放 TCP 38890/38960；网页 WebRTC 按 BrowserMedia 程序和 LocalSubnet 开放 UDP，端口由 ICE 协商。不要迁移旧日志、临时测试插件、历史版本；备份原文件。当前脚本主要用于已补丁安装的升级，首次安装必须补齐原版安装和初始补丁步骤，不能把现有升级脚本描述为全新机器的一键安装器。

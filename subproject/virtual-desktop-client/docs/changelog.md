@@ -158,3 +158,11 @@
   - 新增 NativeInputSmoke、输入消息校验、Windows HWND 探针与临时测试代理；49 项几何检查、共享/输入自测、101 原生 UI 与 30 帧/DXGI/音频通过。实际接收窗口点击误差 1 像素；工具展开、缩放、全屏/恢复坐标通过。验证边界和重启恢复记录见 task/20261127_Windows原生功能补齐与画面输入.md。
   - 压缩单文件 0b3af9e7651a（76087745 字节）已部署 101 并更新桌面入口；下载名 virtual-desktop-client-native-controls-net10-20261127.exe，SHA-256 328ecb2e445f85d28f5e90fed73922e54a0dcec248cf2321a4a4f6afa739d6f8。同步 design/spec/task/usage/self-test/todo，产物及凭据不入 Git。
   - 服务端原厂会话清理超时在旧版也复现；重启现有 Streamer 后最终回归通过，未将其记录为已修复。物理手柄、跨 DPI 与长时游戏输入待补测。
+
+### 原生视频真实鼠标命中
+
+- ✅ [2026-11-27] D3D11VideoHost 创建 STATIC 子窗口时补充 SS_NOTIFY，修复鼠标穿过视频导致无法按画面位置转发。
+  - native-input-probe.cs 和 Windows UI 脚本新增 WM_NCHITTEST、WindowFromPoint、SetCursorPos/SendInput 路由验证；check-native-input.cjs 核对系统按钮与四种布局的不同目标点。旧版实测 HTTRANSPARENT=-1，新版实际输入验证通过；49项几何与原有协议测试通过。
+  - 发布候选 bc3fd4b4c486，压缩自包含 EXE 76087806 字节，SHA-256 a11352bd42d36fa3f4719fc964cb123b51db30252b14c7ab5742f157fa2bec05。一次完整UI通过，后续停止媒体超时为已有独立问题。Wine11.17字体回退崩溃，尚未完成Wine运行验证。
+
+2026-11-27 最终验证：bc3fd4b4c486 已部署101并更新桌面入口；直接UI认证/截图/视频/停止保留控制通过，独立原生30帧1920×1080 DXGI与音频通过，旧0b3af9e7651a精确清理。输入代理及Wine测试进程已关闭。

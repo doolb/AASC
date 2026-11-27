@@ -13,6 +13,10 @@ namespace VirtualDesktopClient.Media;
 /// <summary>WPF 内的原生 HWND；图形对象由专用播放线程持有，界面线程只转发窗口输入。</summary>
 internal sealed class D3D11VideoHost : HwndHost
 {
+    // STATIC 默认返回 HTTRANSPARENT，真实鼠标会穿过视频；SS_NOTIFY 让其命中客户区。
+    // 保留原有子窗口、可见和 Tab 焦点样式，输入仍沿现有 HWND 消息与视口映射转发。
+    private const int StaticNotify = 0x00000100;
+    private const int VideoWindowStyle = 0x50010000 | StaticNotify;
     public nint VideoHandle { get; private set; }
     public Action<int, nint, nint>? InputMessage;
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
@@ -24,7 +28,7 @@ internal sealed class D3D11VideoHost : HwndHost
     private bool endingCapture;
     protected override HandleRef BuildWindowCore(HandleRef parent)
     {
-        VideoHandle = CreateWindowEx(0, "static", "NativeVideo", 0x50010000, 0, 0, 100, 100, parent.Handle, 0, 0, 0);
+        VideoHandle = CreateWindowEx(0, "static", "NativeVideo", VideoWindowStyle, 0, 0, 100, 100, parent.Handle, 0, 0, 0);
         if (VideoHandle == 0) throw new System.ComponentModel.Win32Exception();
         return new HandleRef(this, VideoHandle);
     }

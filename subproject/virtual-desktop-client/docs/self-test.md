@@ -32,3 +32,10 @@ Windows `test:unified:client:windows` 现在主动启动指定包并通过 UIAut
 - 实际宿主单独打开专用接收窗口后重放已核对的鼠标消息，核对按下/抬起与屏幕位置；禁止对业务窗口盲点。记录能力、布局和实际事件分别验收，短测不代表完整游戏兼容或长时性能。
 - 同机直连媒体测试会先关闭键鼠转发，防止宿主将鼠标重新注入本机客户端形成自反馈；输入单独在隔离代理与接收窗口验证。
 - 最终再直连 38960 运行完整 UI 和 `--native-test` 30 帧原生媒体验证，才更新桌面快捷方式。
+
+### 2026-11-27 真实视频鼠标路由回归
+
+先运行 `test:input:proxy`（101 实机可设置 VD_TEST_PROXY_LISTEN=192.168.1.39），再用 Streamer 的 `test:unified:client:windows` 指定 -Address 192.168.1.39 -Port 38961 -InputProbe。测试必须在空闲桌面执行，且只在代理截获输入的会话使用系统鼠标。旧版实际 WM_NCHITTEST=-1，新版为1，WindowFromPoint命中视频；SetCursorPos、SendInput 真实路由验证移动、双击、左右中键。其余直接消息只用于键盘、拖出边界和侧键等补充覆盖。
+
+`npm run test:input:messages -- <消息.json> <UI报告.json>` 要求报告 systemPointerRouting=true，按消息顺序检查真实按钮段、四种布局各自的目标坐标；不跨机器比较时间戳，不把布局变化产生的额外移动当成探针目标。49项几何测试和原有 InputBridge/UnifiedSmoke 通过（net6测试在本机.NET10 roll-forward）。真实输入部分通过；一轮完整UI已通过，后续一轮停止视频触发已有原厂媒体释放超时，需单独报告，不能把输入通过等同整个UI通过。
+Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，不属于Windows运行验证。

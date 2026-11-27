@@ -46,8 +46,15 @@ try{
   $scale=[Math]::Min($rect.Right/1920.0,$rect.Bottom/1080.0);$width=[int][Math]::Floor(1920*$scale);$height=[int][Math]::Floor(1080*$scale)
   $x=[int][Math]::Floor(($rect.Right-$width)/2)+[int][Math]::Floor(($width-1)*0.25)
   $y=[int][Math]::Floor(($rect.Bottom-$height)/2)+[int][Math]::Floor(($height-1)*0.75)
-  [NativeInputProbe]::Mouse($video,0x200,$x,$y)
-  foreach($message in @(0x201,0x202,0x203,0x202,0x204,0x205,0x207,0x208)){[NativeInputProbe]::Mouse($video,$message,$x,$y);Start-Sleep -Milliseconds 80}
+  # 此处必须走真实命中与系统鼠标路由；旧版 STATIC 透明命中会在点击前失败。
+  $report.systemPointerStart=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  [NativeInputProbe]::RealMove($app.MainWindowHandle,$video,$x,$y)
+  [NativeInputProbe]::RealClick($app.MainWindowHandle,$video,$x,$y,2,4)
+  [NativeInputProbe]::RealClick($app.MainWindowHandle,$video,$x,$y,2,4)
+  [NativeInputProbe]::RealClick($app.MainWindowHandle,$video,$x,$y,8,16)
+  [NativeInputProbe]::RealClick($app.MainWindowHandle,$video,$x,$y,32,64)
+  $report.systemPointerEnd=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $report.systemPointerRouting=$true
   [NativeInputProbe]::Wheel($video,$x,$y,$false);[NativeInputProbe]::Wheel($video,$x,$y,$true)
   foreach($button in @(1,2)){[NativeInputProbe]::ExtraButton($video,0x20b,$x,$y,$button);[NativeInputProbe]::ExtraButton($video,0x20c,$x,$y,$button)}
   # Ctrl 按住期间点击，不应由正常捕获释放错误地释放键盘。
@@ -77,11 +84,13 @@ try{
    Start-Sleep -Milliseconds 250
    $r=New-Object NativeInputProbe+Rect;[NativeInputProbe]::GetClientRect($video,[ref]$r)|Out-Null
    $fit=[Math]::Min($r.Right/1920.0,$r.Bottom/1080.0);$w=[int][Math]::Floor(1920*$fit);$h=[int][Math]::Floor(1080*$fit)
-   $px=[int][Math]::Floor(($r.Right-$w)/2)+[int][Math]::Floor(($w-1)*0.25)
-   $py=[int][Math]::Floor(($r.Bottom-$h)/2)+[int][Math]::Floor(($h-1)*0.75)
+   $targets=@{'drawer-open'=@(0.2,0.3);'tools-110-percent'=@(0.35,0.45);'fullscreen'=@(0.65,0.55);'restored'=@(0.8,0.7)}
+   $target=$targets[$name]
+   $px=[int][Math]::Floor(($r.Right-$w)/2)+[int][Math]::Floor(($w-1)*$target[0])
+   $py=[int][Math]::Floor(($r.Bottom-$h)/2)+[int][Math]::Floor(($h-1)*$target[1])
    [NativeInputProbe]::SetForegroundWindow($app.MainWindowHandle)|Out-Null
-   [NativeInputProbe]::Mouse($video,0x200,$px,$py)
-   return @{layout=$name;width=$r.Right;height=$r.Bottom;x=$px;y=$py}
+   [NativeInputProbe]::RealMove($app.MainWindowHandle,$video,$px,$py)
+   return @{layout=$name;width=$r.Right;height=$r.Bottom;x=$px;y=$py;expectedX=$target[0];expectedY=$target[1]}
   }
   $layoutProbes+=Check-LayoutPointer 'drawer-open'
   Invoke-Name '+';$layoutProbes+=Check-LayoutPointer 'tools-110-percent';Invoke-Name '−'
