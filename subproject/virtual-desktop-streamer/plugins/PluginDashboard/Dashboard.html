@@ -34,7 +34,7 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
 <section id="localToken" hidden><p>本机访问免令牌。局域网客户端连接时使用下方令牌。</p><button id="revealToken" class="secondary">查看令牌</button><div id="tokenDetails" hidden><label for="sharedToken">局域网连接令牌</label><input id="sharedToken" readonly autocomplete="off" spellcheck="false"><div class="actions"><button id="copyToken" class="secondary">复制令牌</button><button id="hideToken" class="secondary">隐藏令牌</button></div></div><p id="tokenMessage" role="status"></p></section>
 </section>
 <section class="card" id="tokenSettings" hidden><h2>设置连接令牌</h2><p>管理与音视频控制使用同一令牌，保存后重启仍会保留。令牌长度由你决定。</p><form id="tokenSettingsForm"><label for="newToken">新令牌</label><input id="newToken" type="password" autocomplete="new-password" required spellcheck="false"><div class="actions"><button id="saveToken" type="submit">保存令牌</button></div></form><p id="settingsMessage" role="status"></p></section>
-<footer>每 3 秒自动刷新</footer>
+<footer>每 3 分钟自动刷新</footer>
 </main>
 <script>
 (() => {
@@ -132,14 +132,14 @@ th,td{padding:16px 12px;border-bottom:1px solid #29354b}td:first-child{font-fami
     } catch (error) {
       if (current !== session) return;
       clearList();
-      message('连接失败，3 秒后重试。可检查 Host 是否仍在运行。', true);
+      message('连接失败，3 分钟后重试。可检查 Host 是否仍在运行。', true);
     } finally {
       clearTimeout(timeout);
       if (current === session) {
         request = null;
         element('refresh').disabled = false;
         element('connect').disabled = false;
-        if (active) timer = setTimeout(refresh, 3000);
+        if (active) timer = setTimeout(refresh, 180000);
       }
     }
   }

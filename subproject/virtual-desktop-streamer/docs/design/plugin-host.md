@@ -61,3 +61,5 @@
 实施结果：HostAuthenticationSettings 通过可选跨域 SDK 接口统一管理认证源；WS config.set scope=host.auth 持久化 admin-token.txt、host.json，返回非明文 supported/configured/revision。原有 autoSleep 与媒体配置不变，兼容旧页面的响应同时附带当前 autoSleep。非空值无专用 min/max，文件查看不截断；HTTP 新页面对 UTF-8 使用 AascToken Base64，旧 Bearer 仍兼容。现有已认证连接保留，新认证只认新值；并未声明全量撤销旧会话。设置失败恢复旧文件和摘要。
 
 Windows 实机验证 1 字符、5000 字符、中文首尾空格、错误值拒绝、本机逐字读取及重启后保持同值；最后恢复用户原 Token。Windows Chromium 页面保存短/中文/1024 长值、自动刷新和退出通过，令牌不入 storage。Linux 160 项通过；Linux Chromium 在导航/运行时退出，未记作通过，以 Windows 实际页面补验。Token 服务端重启不变；客户端每次打开重新输入。空字符串仍保留“未设置”，不改变 LAN 非空认证。
+
+2026-11-27 运行配置操作：按用户明确指定的新值通过现有认证配置消息完成轮换；管理 HTTP 与媒体 WS 新认证成功，旧值返回 401。保存由宿主完成，项目文档不记录令牌原文。

@@ -1,3 +1,4 @@
+const {installRefreshProbe, advanceRefresh} = require('./dashboard-timer-probe.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -61,6 +62,7 @@ async function main() {
     browser = await puppeteer.launch({ executablePath, headless: true, userDataDir: profile, browser: 'chrome', args: ['--disable-gpu'] });
     phase = 'browser-navigation';
     const page = await browser.newPage();
+    await installRefreshProbe(page);
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(config.prefix);
     assert.equal(new URL(page.url()).pathname, '/web/plugin-dashboard/');
@@ -74,7 +76,9 @@ async function main() {
     const dashboard = rows.find(row => row[0] === 'plugin-dashboard');
     assert.deepEqual(dashboard?.slice(1, 4), ['是', '是', '是']);
     phase = 'automatic-refresh';
-    await page.waitForResponse(response => response.url().endsWith('/plugins') && response.status() === 200, { timeout: 8000 });
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/plugins') && response.status() === 200, { timeout: 8000 });
+    await advanceRefresh(page);
+    await refreshed;
     phase = 'custom-token-settings';
     restoreRequired = true;
     for (const proposed of ['x', '  中文 Token  ', 'q'.repeat(1024), token]) {
@@ -95,7 +99,7 @@ async function main() {
     await page.click('#logout');
     phase = 'logout';
     assert.equal(await page.$eval('#dashboard', el => el.hidden), true);
-    await fs.writeFile(reportPath, JSON.stringify({ passed: true, url: config.prefix, rows, authenticated: true, automaticRefresh: true, customTokenSettings: true, restored: true, logout: true }, null, 2));
+    await fs.writeFile(reportPath, JSON.stringify({ passed: true, url: config.prefix, rows, authenticated: true, automaticRefresh: true, refreshIntervalMs: 180000, customTokenSettings: true, restored: true, logout: true }, null, 2));
     console.log('通过：Windows 实际 Streamer + Chromium 网页认证、插件状态、自动刷新和退出。');
   } catch (error) {
     // 报告只含错误类别，避免浏览器异常携带请求头或令牌。

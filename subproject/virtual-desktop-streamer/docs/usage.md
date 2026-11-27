@@ -12,3 +12,5 @@
 管理页已提供“设置连接令牌”，用户可输入自己的非空 Token，支持短值/长值/中文且保留首尾空格。保存通过已认证 WS config.set，管理与媒体共用新值，服务端重启仍不变；已有连接可继续，新连接需新值。客户端不记住 Token，重新打开需再输入。本机 127.0.0.1 自动登录及主动查看仍有效，远程不能读取原文。空值不自动放开 LAN，通用 HTTP/WS 容量仍有效。
 
 Windows 回归可执行 `npm run test:authentication:windows -- -ReportPath <报告.json> -RestartStreamer`，会临时修改 Token、按校验路径重启 Streamer 并在 finally 恢复原值；桌面需空闲。`test:web:streamer:windows` 包含实际页面短值/中文/长值保存与恢复。
+
+管理页自动刷新与网络失败重试间隔为 3 分钟；登录后立即加载，仍可点击“立即刷新”。令牌轮换后旧页面会提示失效，请使用新值重新登录。

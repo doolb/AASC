@@ -106,3 +106,7 @@ Windows 自测 = 实际 Framework AppDomain + 实际示例插件 → Start / Sto
 媒体扩展 = PluginBootstrap 创建主域 HostMediaHub → PluginRuntime 为每插件传递可选 HostMedia 透明代理 → 插件停用前撤销全部所属会话 → 仍保持原生命周期 API v1；正式媒体流程见 remote-gamepad-plugin.md
 可选媒体补丁 = patch-media 增加两个受版本限制挂钩并逐条审计原方法内容 → 输出 patchVersion 3、mediaHooks 和摘要 → 普通 patch 保留原仅启动引导行为
 ```
+
+```text
+用户指定令牌轮换验收 = 已认证 WS config.set → 等待 configured 与新 revision → 新令牌管理 HTTP 200 / 媒体 session.ready → 旧令牌管理 HTTP 401；不把凭据写入 Git
+```

@@ -1,3 +1,4 @@
+const {installRefreshProbe, advanceRefresh} = require('./dashboard-timer-probe.cjs');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -21,6 +22,7 @@ async function main() {
     // DOM 回归使用软件渲染，避免测试机图形驱动干扰页面导航与退出。
     browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox','--no-proxy-server','--disable-gpu'] });
     const page = await browser.newPage();
+    await installRefreshProbe(page);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(fixture.url);
@@ -39,6 +41,7 @@ async function main() {
     assert.deepEqual(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length })), { local: 0, session: 0 });
     const response = await fetch(fixture.url + 'plugins/example/enable', { method: 'POST', headers: { Authorization: 'Bearer ' + fixture.token }, body: JSON.stringify({ type: 'plugin.enable' }) });
     assert.equal(response.status, 200);
+    await advanceRefresh(page);
     await page.waitForFunction(() => document.querySelector('#runningCount').textContent === '2', { timeout: 8000 });
     // 注入恶意状态与网络故障验证前端展示，不改变服务端的状态契约。
     await page.setRequestInterception(true);

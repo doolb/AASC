@@ -68,7 +68,7 @@ Invoke-RestMethod "$base/plugins/diagnostics/disable" -Method Post -Headers $hea
 
 `plugins/PluginDashboard` 编译为 `Aasc.Streamer.Plugin.Dashboard.dll`，以 ID `plugin-dashboard` 通过相同的上传与启用 API 安装，或者在停止 Streamer 时复制到私有配置目录的 `plugins/plugin-dashboard.dll`，并在 `enabled.json` 的 `enabled` 数组中加入该 ID。不要覆盖已有的其他插件清单。Host 与 SDK DLL 也需使用本次构建版本，EXE 无需重新补丁。
 
-启动后在 **Windows 本机浏览器**打开 `http://127.0.0.1:38890/`，自动跳转 `/web/plugin-dashboard/`。输入私有目录的 `admin-token.txt` 内容登录，每三秒查看 `id / installed / enabled / running / error`。网页仅提供状态查看，启停和上传仍使用原 API。网页本身也显示为运行插件，停用后其入口返回 404；重新启用或重启恢复后重新可用。根入口不可用时仍可通过认证 API 恢复插件。
+启动后在 **Windows 本机浏览器**打开 `http://127.0.0.1:38890/`，自动跳转 `/web/plugin-dashboard/`。输入私有目录的 `admin-token.txt` 内容登录，每三分钟查看 `id / installed / enabled / running / error`。网页提供状态查看和令牌设置，启停和上传仍使用原 API。网页本身也显示为运行插件，停用后其入口返回 404；重新启用或重启恢复后重新可用。根入口不可用时仍可通过认证 API 恢复插件。
 
 页面没有内置令牌，不在 URL、浏览器存储或日志保存令牌；刷新页面后重新登录，断线时清空过期状态。公开页面只包含静态登录资源，插件状态必须认证才能读取。可以显式启用局域网 HTTP，或使用 HTTPS。
 

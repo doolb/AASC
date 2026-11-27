@@ -1,5 +1,14 @@
 # 变更记录
 
+### 管理页刷新与运行配置
+
+- ✅ [2026-11-27] 按用户明确指令设置新的统一 Token，通过现有 WS config.set 持久化；管理 HTTP 200、媒体 session.ready、旧 Token HTTP 401 验证通过，凭据不写入 Git。
+- ✅ [2026-11-27] 管理页自动刷新与网络失败重试由 3 秒改为 3 分钟，保留登录和手动即时刷新。
+  - Dashboard.html 更新定时 180000ms、页脚与错误提示；新增 dashboard-timer-probe.cjs，test-dashboard/test-dashboard-windows/test-lan 共用测试专用定时器探针，核对实际延迟并触发原回调验证真实请求，避免回归等待三分钟；生产页面不注入探针。
+  - npm run build 全部通过，0 warning/0 error；已仅更新 101 的 plugin-dashboard，SHA-256 22a6525bb23ebe471f1d99e0b5ce2ec3d7d96ced95358c7ef51757e24bfbceb2，管理与媒体插件健康。Windows 实际 Chromium 验证认证、180000ms 调度/真实刷新、文案、设置恢复与退出通过；测试结束恢复用户指定 Token。
+  - 同步 design/spec/task/usage/self-test/README，完成项从 todo 删除；构建产物、备份和浏览器回执只放忽略的 artifacts，未修改媒体协议或部署原 EXE。
+
+
 ### 用户自设认证令牌
 
 - ✅ [2026-11-27] 实现管理页设置统一 Token，移除 32–256 字符与本机查看 256 字节门槛，并在 192.168.1.101 部署。

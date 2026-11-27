@@ -1,3 +1,4 @@
+const {installRefreshProbe, advanceRefresh} = require('./dashboard-timer-probe.cjs');
 const fs = require('node:fs/promises');
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer');
@@ -25,13 +26,16 @@ async function main() {
     assert.ok(dashboard?.installed && dashboard.enabled && dashboard.running && !dashboard.error);
     browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
     const page = await browser.newPage();
+    await installRefreshProbe(page);
     await page.goto(base);
     await page.type('#token', token);
     await page.click('#connect');
     await page.waitForSelector('#dashboard:not([hidden])');
     assert.equal(await page.$eval('#token', element => element.value), '');
     assert.ok(await page.$$eval('#plugins tr', rows => rows.some(row => row.cells[0].textContent === 'plugin-dashboard' && row.cells[3].textContent === '是')));
-    await page.waitForResponse(reply => new URL(reply.url()).pathname === '/plugins' && reply.status() === 200, { timeout: 8000 });
+    const refreshed = page.waitForResponse(reply => new URL(reply.url()).pathname === '/plugins' && reply.status() === 200, { timeout: 8000 });
+    await advanceRefresh(page);
+    await refreshed;
     await page.click('#logout');
     assert.equal(await page.$eval('#dashboard', element => element.hidden), true);
     console.log('通过：局域网页面 200，无令牌/错误令牌 401，认证状态 200，真实浏览器登录、运行状态、自动刷新和退出。');
