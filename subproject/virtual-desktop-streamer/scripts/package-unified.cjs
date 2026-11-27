@@ -10,6 +10,7 @@ fs.mkdirSync(path.join(output,'assemblies'),{recursive:true});
 for(const name of fs.readdirSync(assemblies))if(name.endsWith('.dll'))fs.copyFileSync(path.join(assemblies,name),path.join(output,'assemblies',name));
 for(const name of ['PresentMon.exe','PresentMon-LICENSE.txt'])fs.copyFileSync(path.join(root,'../remote-gamepad/tools',name),path.join(output,'features',name));
 fs.cpSync(path.join(output,'core'),path.join(output,'windows/core'),{recursive:true});
+if(fs.existsSync(path.join(root,'artifacts/browser-media/BrowserMedia.exe')))fs.cpSync(path.join(root,'artifacts/browser-media'),path.join(output,'browser-media'),{recursive:true});
 const files=[];
 function visit(directory,prefix=''){
   for(const item of fs.readdirSync(directory,{withFileTypes:true})){

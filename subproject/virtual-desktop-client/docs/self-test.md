@@ -5,3 +5,6 @@
 Windows 自包含包可用 `Client.Wpf.exe --native-test <IP> <端口> <私有Token文件> <报告路径>` 回归，令牌不放命令行。验收需实际呈现至少 30 帧、显示尺寸匹配、正常退出码 0，并核查无 FFmpeg/Core/厂商 DLL 依赖及媒体子进程。101 已通过 1920×1080、30 帧、DXGI 输出和声音输出启动；不能把播放状态当作扬声器听感验证。同步/异步关闭均须正常释放，避免 Closing 重入。
 
 统一界面还需认证、点击 Windows 原生播放器、等待实际 FPS、关闭播放器、确认父插件连接保留并可断开；101 UIAutomation 已通过。物理键鼠/手柄、硬件震动、不同 GPU、分辨率切换及长时延迟/负载另需实机测试。Android 原生解码流程未在本轮改动。
+
+
+网页 WebRTC 迁移后，101 默认 Chromium 实际77帧1920×1080、非零Opus音频能量、截图、停止/重连通过；39→101跨机SRTP收到20帧，收到H264可实际解码。网页退出组件为0，原WPF64129e6ed362继续30帧/DXGI/退出0。本轮仅更新共享网页的普通浏览器分支，未重发Windows/Android原生包。测试命令和编码能力边界见 [Streamer自测](../../virtual-desktop-streamer/docs/self-test.md#webrtc-分流)。

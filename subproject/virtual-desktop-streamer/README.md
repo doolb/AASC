@@ -164,3 +164,8 @@ npm run build:export -- artifacts/export-new/VirtualDesktop.Streamer.csproj
 管理页已提供“设置连接令牌”，可自行输入非空短值、长值或中文，首尾空格会保留。保存后管理与媒体认证共用该值，服务端重启仍使用同一个；客户端重新打开仍需输入。设置经现有已认证 WS config.set，不另建 HTTP 保存接口；已有连接保留，新连接使用新值。本机 127.0.0.1 仍免令牌，可主动查看当前值。空值暂按未设置，通用 HTTP/WS 容量限制保留。也可初始化新目录时用 `npm run init -- <私有目录> --token-file <自己的私有令牌文件>`，不在命令行暴露原文。
 
 Windows 原生 H.264 播放器已部署，详见 [客户端使用说明](../virtual-desktop-client/docs/usage.md)；客户端不再依赖 FFmpeg/厂商 DLL/Core，服务器适配组件保持现有流程。验证入口见 [自测](docs/self-test.md)。
+
+
+## 普通网页 WebRTC
+
+普通浏览器已使用 WebRTC H.264/Opus，入口仍为 `http://192.168.1.101:38960/`；WPF 保留现有播放器，Android 保留现有原生流程。宿主采集/编码与原协议桥接继续使用，认证/控制/配置仍走现有 WS；服务端现有 Core/DLL/FFmpeg 不在本次删除范围。WebRTC 组件由插件拥有生命周期，无独立 HTTP 服务或 Linux 中转。构建、独立部署、编码兼容与 Windows/跨机器验证见 [使用说明](docs/usage/unified-client.md#普通网页-webrtc)。

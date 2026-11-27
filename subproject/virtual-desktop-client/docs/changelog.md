@@ -1,5 +1,20 @@
 # 变更记录
 
+### 网页 WebRTC 与现有原生客户端分流
+
+- ✅ [2026-11-27] 按用户最终选择，只将普通网页视频切为 WebRTC H264/Opus；WPF 保留当前播放器，Android 保持现有流程。
+  - RemoteGamepad 新增 rtc.offer/answer/ice/state/stop 与能力协商、新 WebRtcBridge；BrowserMedia/BrowserPeer/OpusAudio 使用 SIPSorcery10.0.17/Concentus2.2.3、版本锁与实际许可。复用宿主原协议 fMP4/PCM 出口和现有解析器，视频不重编码；认证/控制/配置/截图/监控/电源仍用原WS，无视频音频保留PCM。服务端Core/DLL/FFmpeg仍保留，未修改SDK、宿主EXE或原生客户端代码。
+  - 共享 web/index.html 按普通浏览器/Windows/Android分流；新增组件独立打包/安装与真实媒体测试、npm入口，既有整体打包支持组件目录。211文件91834717字节的3e25971a50e5包已逐项校验并部署到101的D盘，只更新媒体插件与本地browserMediaPath，保留Token、原配置/DLL备份与现有WPF包。
+  - 163项宿主检查与19项媒体检查通过；默认Windows Chromium实际1920×1080/77帧、61632音频字节和非零Opus能量、截图/停止/重连/退出通过。39→101真实UDP/DTLS/SRTP收到20帧353655字节，收到的H264另解码验证。网页断开组件为0，原WPF64129e6ed362仍30帧/DXGI/退出0，EXE0441d46b…c4e23a不变。
+  - 禁用GPU的测试配置缺少宿主High编码族，未伪装profile或转码；默认环境协商/解码成功。更多浏览器/profile、RTCP PLI/IDR与弱网长时/端到端延迟另列todo。同步design/spec/task/usage/self-test/ref与README，完成项从todo删除；凭据、媒体样本、报告、运行时与厂商二进制不提交Git。
+
+
+### 端协议分流方案
+
+- ✅ [2026-11-27] 记录用户最新要求：网页使用 WebRTC，WPF 保持原协议方向，Android 现有流程保留；旧的 Windows 一并迁移 WebRTC 草案由最新章节替代。
+  - 核对当前 WPF 实际通过插件 WS/fMP4 接宿主码流；已澄清其是否要求原厂四通道直连。更新 design/spec/todo 与分流 task；仅方案核对，未改生产代码、Token、协议或部署，不把 WebRTC 库候选及媒体链路记为已通过。
+
+
 ### Windows 原生播放器与统一令牌
 
 - ✅ [2026-11-27] 实现并部署 .NET 10 WPF 原生 H.264 播放，客户端不再依赖 FFmpeg、厂商 DLL 或 Core。

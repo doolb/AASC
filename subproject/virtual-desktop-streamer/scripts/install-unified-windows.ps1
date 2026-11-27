@@ -33,6 +33,7 @@ $hadConfig=Test-Path -LiteralPath $configPath
 $config=@{port=38960}
 if($hadConfig){Copy-Item -LiteralPath $configPath -Destination $backup;$config=[IO.File]::ReadAllText($configPath)|ConvertFrom-Json}
 $configValues=@{port=$config.port;corePath=(Join-Path $destination 'core\Client.Core.exe');featuresPath=(Join-Path $destination 'features\PluginFeatures.exe');assembliesDirectory=(Join-Path $destination 'assemblies');ffmpegPath='C:\Program Files\Virtual Desktop Streamer\ffmpeg.exe';account=$Account}
+if(Test-Path -LiteralPath (Join-Path $destination 'browser-media\BrowserMedia.exe')){$configValues.browserMediaPath=Join-Path $destination 'browser-media\BrowserMedia.exe'}
 try {
     [IO.File]::WriteAllText($configPath,($configValues | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
     & (Join-Path $PSScriptRoot 'install-dashboard-windows.ps1') -MediaDirectory $MediaDirectory -RequireMedia -BackupRoot 'D:\AASC-Tools\StreamerBackups' -ReportPath $ReportPath

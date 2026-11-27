@@ -2,7 +2,7 @@
 
 网页入口为 `http://192.168.1.101:38960/`，管理入口为 `http://192.168.1.101:38890/`。保持局域网 HTTP 和原管理令牌。公共网页源码只有 `virtual-desktop-client/web/index.html` 一份，由插件嵌入，同时打包进 WPF WebView2 和 Android WebView。令牌只在会话内存中，认证后清空输入框；本地仅保存地址、原厂账号和 MAC。
 
-无视频模式的音频、键鼠、虚拟手柄和震动由 SDK 主域代理提供。新增相对鼠标、侧键和虚拟桌面坐标。连续视频保持原四通道，由宿主采集和编码；Windows/Android 原生入口保留原解码。网页由 Windows 插件管理的无端口 Core 组件接收同一原码流，仅把 H.264 封装成 fMP4，网页会话临时请求宿主 H.264，退出恢复原编码选择；不支持的编码明确报错。截图从宿主原码流解码为内存 JPEG，没有独立 GDI/DXGI/WGC 采集器。已有原生连接时拒绝抢占。
+无视频模式的音频、键鼠、虚拟手柄和震动由 SDK 主域代理提供。新增相对鼠标、侧键和虚拟桌面坐标。连续视频保持原四通道，由宿主采集和编码；Windows/Android 原生入口保留原解码。普通网页使用 WebRTC 接收 H.264/Opus；Windows 插件仍通过原协议/Core 接收宿主码流，既有 FFmpeg/fMP4 出口交给 BrowserMedia 增量拆封并发送 SRTP，视频不重编码。WPF 现有 fMP4 接收与 Android 原生流程保留。媒体会话临时请求宿主 H.264，退出恢复原编码选择；浏览器需提供匹配的 H.264 编码族，不兼容时明确报错。截图从宿主原码流解码为内存 JPEG，没有独立 GDI/DXGI/WGC 采集器。已有原生连接时拒绝抢占。
 
 监控订阅每秒返回 CPU/内存/GPU/显存/前台 FPS/功耗；最后订阅断开结束工作进程。缺失项返回 null 和提供者原因。自动睡眠默认关闭，经 config.set 持久化、广播和重连补发；最后插件连接断开六十秒后尝试睡眠，重连/关闭/卸载取消，原生视频活跃时跳过。手动睡眠的接受回执不保证操作系统已成功睡眠。Windows/Android 原生桥发送 WOL；普通网页不能在目标睡眠后要求目标唤醒自己。真实睡眠、网卡 WOL 和物理手柄效果需要相应硬件环境。
 
@@ -33,3 +33,14 @@ Windows 101 已在 D 盘配置微软签名固定版 WebView2 158.0.4370.45，桌
 Windows 当前原生播放器为自包含 .NET 10，不要求系统安装 .NET 10；默认共享页面仍需 WebView2，--native 可直接进入 WPF/MF/D3D11。101 桌面 Native 与 Unified 已指向新包，关闭原生窗口保留统一页插件连接。Android 流程不变。
 
 Token 可在管理页“设置连接令牌”自行修改，服务端持久保存并在重启后继续使用；客户端只存会话内存。新连接使用新值，现有已认证会话不强制踢出。HTTP 页面对 Unicode 使用 AascToken Base64，旧 Bearer 兼容；WS 为 JSON 原文。没有专用最短/最长字符限制，空值暂视为未设置，通用消息/HTTP 容量限制保留。
+
+
+## 普通网页 WebRTC
+
+访问 `http://192.168.1.101:38960/`，认证后点“WebRTC 视频”，再点“播放系统音频”启用声音。页面通过 RTCPeerConnection/MediaStream 播放；Token、SDP/ICE、控制、截图、监控、电源和配置继续经现有 WS。已有视频租约仍互斥，只播放无视频系统音频时保留 PCM 路径。101 实际浏览器出画/声音、截图、停止重连已通过；WPF 桌面入口无需更新，Android 原生保持现有行为。
+
+构建/部署可用：`npm run build`、`npm test`、`npm run test:browser-media`，再执行 `npm run publish:browser-media`、`npm run package:browser-media`。在 Windows 用 `npm run install:browser-media:windows -- -WorkersDirectory <browser-media目录> -ReportPath <报告.json>`，组件与精确备份默认放 D 盘，只更新媒体插件和本地 browserMediaPath，不重写 Core/厂商路径、Token 或 EXE。Windows 防火墙仅对对应程序、本机绑定地址和 LocalSubnet 开放 UDP，媒体端口由 ICE 协商。
+
+组件包括自包含 .NET 10 和锁定的 SIPSorcery/Concentus，无独立 HTTP 服务。现有服务端 Core/厂商 DLL/FFmpeg 仍保留。包版本 3e25971a50e5 已在 101 的 `D:\AASC-Tools\BrowserMedia\3e25971a50e5-81b80976` 安装，211 文件逐项校验。默认图形环境已通过；禁用 GPU 的当前浏览器不提供宿主 High 编码族，不应以修改 SDP 冒充兼容。更多浏览器、弱网与端到端延迟仍待测试。
+
+Windows 实测：`npm run test:webrtc:windows -- <报告.json>`，可用 VD_BROWSER_PATH 指定现有 Chromium。测试会播放十秒低幅度音调，核对实际音频能量，不记录凭据。跨机器传输检查：`npm run test:browser-media -- <ws://宿主:38960/session> <私有Token文件>`，验证真实 UDP/DTLS/SRTP 和完整 H264 帧，不依赖测试机图形能力；浏览器实际解码仍须上述 Windows 测试。

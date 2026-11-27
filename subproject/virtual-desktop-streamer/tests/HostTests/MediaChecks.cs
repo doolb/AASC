@@ -118,6 +118,12 @@ internal static class MediaChecks
                     check((await Receive(peer,timeout.Token)).GetProperty("protocol").GetInt32()==2,"协商 v2 类型化数据帧");
                     check((await Receive(peer,timeout.Token)).GetProperty("type").GetString()=="config.current","重连补发权威配置");
                 }
+                await Send(current,new{type="rtc.ice",id="stale",data="{}"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="rtc_not_started","未建立 WebRTC 时 ICE 不分配媒体并返回操作错误");
+                await Send(current,new{type="rtc.offer",id="missing-component",data="{}"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="webrtc_unavailable","WebRTC 组件缺失时拒绝协商且保留原协议路径");
+                await Send(current,new{type="session.ping",id="after-rtc-reject"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("id").GetString()=="after-rtc-reject","WebRTC 操作失败后仍可使用原控制会话");
                 await legacy.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
                 await Send(legacy,new{type="session.authenticate",token},timeout.Token);await Receive(legacy,timeout.Token);
                 await Send(current,new{type="config.set",autoSleep=false,id="config-1"},timeout.Token);

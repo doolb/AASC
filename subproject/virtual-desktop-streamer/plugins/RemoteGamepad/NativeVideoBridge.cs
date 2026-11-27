@@ -24,6 +24,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private float x, y;
         private volatile bool inputPipeReady;
         public bool Active => worker != null && inputPipeReady;
+        public Task Completion => output ?? Task.CompletedTask;
         public async Task StartAsync(RemoteConfig config, string address, string directory, Func<byte, byte[], Task> packet, CancellationToken token, bool screenshot)
         {
             if (!lease.Wait(0)) throw new InvalidOperationException("原协议视频已被其他会话占用");

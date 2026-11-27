@@ -6,6 +6,6 @@
 
 
 
-- 待确认：新增宿主 WebRTC 转发插件，编码帧/PCM 接入、H.264/Opus 与 DataChannel、HTTP LAN 播放，仅网页/Windows 去厂商 DLL/FFmpeg，Android 保留现有原生流程；协议方案见最新 design/spec。
 - 可选：旧 Core 6 的厂商加密类型兼容；新 WPF 10 原生路径已不依赖该客户端工作进程。
 - 网页/服务器去 FFmpeg 仍需后续宿主接口与容器适配；当前 Windows 客户端原生播放已完成。
+- WebRTC 补测更多浏览器/GPU 与 H264 profile、弱网与长时音画同步；适配 RTCP PLI 到宿主 IDR 请求，端到端延迟待同条件实测。

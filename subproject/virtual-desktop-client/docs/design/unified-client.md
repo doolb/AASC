@@ -80,3 +80,17 @@ Sunshine 是兼容 GameStream 的 Moonlight 服务端实现，不是浏览器原
 统一窗口先停止网页视频/音频、等待心跳确认后把凭据仅经本地平台桥传入原生窗口，保留父插件会话用于监控/电源。原生窗口打开期间父页不重复注入输入；关闭后恢复按钮。Android 分支与资源流程未替换。原生播放器缺少系统音频设备时仍允许视频。Token 仅会话内存；服务器持久保存后重启不变。
 
 验证：14 项拆封检查覆盖实际宿主 1920×1080 fMP4 不同分块一致，服务端 160 项检查通过。101 的 Windows .NET 10.0.11 实际呈现 30 帧、DXGI 输出、声音输出启动、退出码 0，无外部媒体子进程；UIAutomation 通过统一页认证→原生出画→关闭→父会话保留。该短测不是端到端延迟或长期性能基线；实体手柄、不同 GPU/编码和长时负载另待硬件回归。服务器封装仍用已有 FFmpeg，不声称全链路已去除。
+
+## 网页 WebRTC 与原生客户端分流（2026-11-27，已实现并部署）
+
+用户确认 WPF 使用现有播放器，Android 保持现有流程，普通网页使用 WebRTC。本节替代此前把 Windows 一同迁移 WebRTC 的草案。WPF 仍经插件 WS v2 接收 fMP4/PCM，再使用 MF/D3D11；不称为 WPF 到宿主的原厂四通道直连。本轮未修改 WPF/Android 原生代码、既有 Windows 发布包、宿主 SDK 或 EXE。
+
+普通网页通过已认证 WS 发送 rtc.offer/rtc.ice，并接收 rtc.answer/rtc.ice/rtc.state；视频按钮启用 RTCPeerConnection，video.srcObject 接收视频与音轨。Windows/Android 平台桥存在时继续现有 video.start、fMP4/MSE 与各自原生入口。Token、键鼠/手柄/震动、截图、config.set/current、监控与电源仍走既有 WS；独立无视频音频继续原 PCM/WebAudio，不为播放声音强制开启视频。
+
+插件复用 NativeVideoBridge 的宿主原协议接收出口，经私有二进制标准输入把 fMP4/PCM 送到所属 BrowserMedia .NET 10 组件。组件复用现有增量解析器恢复 Annex-B、等待 IDR，SIPSorcery 10.0.17 负责 ICE/DTLS/RTP/SRTP；Concentus 2.2.3 将 48kHz/16bit/双声道 PCM 按 20ms 编码为 Opus。视频不重新编码，不新增画面采集器。当前服务端 Core/厂商协议 DLL/FFmpeg 容器封装仍保留；本轮没有完成服务端去 FFmpeg。
+
+H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-mode=1，不兼容时明确失败，不伪装成 Baseline。Windows 测试禁用 GPU 时不提供宿主 High 编码族，不能出画；使用默认图形环境后真实解码通过。更多 profile/浏览器、RTCP PLI 到宿主 IDR 的映射和弱网长时恢复仍需后续适配，不声称所有浏览器均可接收任意宿主编码。
+
+每个已认证会话最多拥有一个 WebRTC 组件，只有原生租约成功的会话能接宿主流。标准输入串行写入、单包上限 32MiB，解析器有界；协商限时并等新 IDR 后开始传输。关闭/失败/卸载先取消并终止所属组件，再清理原协议组件、输入与媒体租约。组件不提供独立 HTTP 控制服务；UDP 仅为 WebRTC 媒体，Windows 防火墙按组件程序、本机绑定地址与 LocalSubnet 限定。无 Linux 中转，保留局域网 HTTP 和当前 Token。
+
+已在 101 独立版本目录部署 211 个运行文件（包版本 3e25971a50e5），保留原配置与 DLL 备份。Windows Chromium 实际 1920×1080、77 帧解码及非零 Opus 音频能量、截图/停止/重连/退出通过；39→101 跨机器 UDP/DTLS/SRTP 收到 20 帧，另验证收到的 H264 可解码。网页退出后组件为零，旧 WPF 版本 64129e6ed362 仍正常呈现 30 帧、DXGI 输出、退出码 0。此为短时功能验证，不代表端到端延迟或长时弱网测试完成。

@@ -2,7 +2,7 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
-    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release && dotnet build tools/PluginFeatures/PluginFeatures.csproj -c Release",
+    "build": "dotnet build src/Plugin.Host/Plugin.Host.csproj -c Release && dotnet build plugins/PluginDashboard/PluginDashboard.csproj -c Release && dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release && dotnet build examples/DiagnosticPlugin/DiagnosticPlugin.csproj -c Release && dotnet build tools/StreamerPatch/StreamerPatch.csproj -c Release && dotnet build tools/PluginFeatures/PluginFeatures.csproj -c Release && dotnet build tools/BrowserMedia/BrowserMedia.csproj -c Release",
     "test": "dotnet run --project tests/HostTests/HostTests.csproj -c Release --",
     "test:web": "node scripts/test-dashboard.cjs",
     "test:lan": "node scripts/test-lan.cjs",
@@ -33,6 +33,13 @@
     "start:unified:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-unified-client-windows.ps1",
     "test:unified:client:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-unified-client-windows.ps1",
     "test:local:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-access-windows.ps1",
-    "test:authentication:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-authentication-windows.ps1"
+    "test:authentication:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-authentication-windows.ps1",
+    "build:browser-media": "dotnet build tools/BrowserMedia/BrowserMedia.csproj -c Release",
+    "publish:browser-media": "dotnet publish tools/BrowserMedia/BrowserMedia.csproj -c Release -r win-x64 --self-contained true -o artifacts/browser-media",
+    "build:media": "dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release",
+    "test:browser-media": "dotnet run --project tests/BrowserMediaSmoke/BrowserMediaSmoke.csproj -c Release --",
+    "package:browser-media": "node scripts/package-browser-media.cjs",
+    "install:browser-media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-browser-media-windows.ps1",
+    "test:webrtc:windows": "node scripts/test-webrtc-windows.cjs"
   }
 }

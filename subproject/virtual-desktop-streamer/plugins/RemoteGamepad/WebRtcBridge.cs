@@ -1,0 +1,75 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Aasc.Streamer.Plugin.RemoteGamepad
+{
+    /// <summary>每个已认证会话拥有一个 WebRTC 工作组件；媒体通过有界系统管道传入，不开放控制服务端口。</summary>
+    internal sealed class WebRtcBridge : IDisposable
+    {
+        private readonly Process process;
+        private readonly SemaphoreSlim writing = new SemaphoreSlim(1, 1);
+        private readonly CancellationTokenSource stop;
+        private int disposed;
+        public Task Completion { get; }
+
+        public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token)
+        {
+            stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            process = LocalWorker.Start(executable, LocalWorker.Quote(address));
+            Completion = Task.Run(async () => {
+                while (!stop.IsCancellationRequested)
+                {
+                    string? line = await process.StandardOutput.ReadLineAsync().ConfigureAwait(false);
+                    if (line == null) { if (stop.IsCancellationRequested) return; throw new IOException("WebRTC 工作组件已退出"); }
+                    if (line.Length > 131072) throw new InvalidDataException("WebRTC 信令过大");
+                    RemoteReply message;
+                    using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(line)))
+                        message = (RemoteReply)new DataContractJsonSerializer(typeof(RemoteReply)).ReadObject(stream)!;
+                    if (message.Type != "rtc.answer" && message.Type != "rtc.ice" && message.Type != "rtc.state" && message.Type != "rtc.stats" && message.Type != "rtc.error")
+                        throw new InvalidDataException("WebRTC 工作组件响应无效");
+                    await reply(message).ConfigureAwait(false);
+                    if (message.Type == "rtc.error") throw new IOException("WebRTC 协商或媒体失败");
+                }
+            });
+        }
+
+        public Task SignalAsync(RemoteRequest request)
+        {
+            if (request.Data == null || request.Data.Length > 65536) throw new InvalidDataException("WebRTC 信令无效");
+            using (var stream = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(RemoteRequest)).WriteObject(stream, request);
+                return PacketAsync(5, stream.ToArray());
+            }
+        }
+
+        public async Task PacketAsync(byte kind, byte[] bytes)
+        {
+            if (bytes.Length > 32 * 1024 * 1024) throw new InvalidDataException("WebRTC 媒体包过大");
+            await writing.WaitAsync(stop.Token).ConfigureAwait(false);
+            try
+            {
+                byte[] header = new byte[5]; header[0] = kind;
+                Buffer.BlockCopy(BitConverter.GetBytes(bytes.Length), 0, header, 1, 4);
+                await process.StandardInput.BaseStream.WriteAsync(header, 0, header.Length, stop.Token).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length, stop.Token).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.FlushAsync(stop.Token).ConfigureAwait(false);
+            }
+            finally { writing.Release(); }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            stop.Cancel();
+            // 先终止组件，解除可能阻塞的管道写入，再由上层等待媒体任务并归还宿主租约。
+            try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { }
+            LocalWorker.Stop(process);
+        }
+    }
+}

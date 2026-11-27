@@ -9,3 +9,12 @@ Windows `npm run test:authentication:windows -- -ReportPath <结果> -RestartStr
 Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户端自测](../../virtual-desktop-client/docs/self-test.md)。真实睡眠、WOL 网卡效果、物理手柄与完整原厂客户端兼容仍依赖硬件验收；一次 WOL 已恢复 101 端口连接，不能据此替代完整电源兼容矩阵。
 
 三分钟刷新回归：scripts/dashboard-timer-probe.cjs 只在测试浏览器中记录实际 setTimeout，断言 180000ms 并主动触发原回调，检查真实 /plugins 响应和页脚文案；登录与手动刷新保持即时，退出取消定时器。生产页面不包含探针。
+
+
+## WebRTC 分流
+
+`npm test` 通过 163 项宿主检查，`npm run test:browser-media` 通过 19 项媒体检查；保留原 npm test 的 EXE 参数传递。新增缺组件/未建联 ICE 拒绝并保留原控制会话、PCM 跨块/Opus 实际编解码/重置与对齐、H264 SPS/SDP 编码族选择。`npm run test:browser-media -- <ws地址> <私有Token文件>` 额外运行真实网络 Peer，39→101 已经 UDP/DTLS/SRTP 收到20帧353655字节；首帧可解码为1920×1080 High H264。该网络测试证明传输，浏览器解码另测。
+
+`npm run test:webrtc:windows -- <报告>` 在101实际默认图形环境通过：1920×1080、77帧解码、61632音频字节、Opus音频能量大于零、截图1920×1080、停止/重连/退出。会播放短暂低幅度音调；不把播放状态当作有声音的证据。首轮禁用GPU未提供High编码族，明确失败；未改写profile或重编码来隐藏差异。
+
+网页结束后检查BrowserMedia进程为0，再运行原WPF包64129e6ed362，30帧/DXGI/退出码0通过，EXE0441d46b…c4e23a不变。未重新发布WPF或Android。更多浏览器/profile、RTCP PLI/IDR、弱网与长时音画同步另待验证；不以短测宣称端到端延迟数字。

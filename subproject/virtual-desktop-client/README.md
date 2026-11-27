@@ -1,6 +1,6 @@
 # Virtual Desktop 统一客户端
 
-Windows、Android 与网页共用 `web/index.html` 入口，通过 Streamer 插件令牌认证使用宿主音频/控制、截图、震动、监控和电源功能。网页入口 `http://192.168.1.101:38960/`；画面采集来自宿主，连续视频使用原协议，网页只在 Windows 插件内把宿主 H.264 封装为 fMP4。没有 Linux 中转。详见 [使用与构建](docs/usage.md) 和 [统一设计](docs/design/unified-client.md)。
+Windows、Android 与网页共用 `web/index.html` 入口，通过 Streamer 插件认证使用宿主音频/控制、截图、震动、监控和电源。网页入口 `http://192.168.1.101:38960/`，普通浏览器点击“WebRTC 视频”接收 H.264/Opus；宿主到插件保留原协议和既有媒体适配。WPF 保留现有 WS/fMP4 原生播放器，Android 保留原生流程。画面采集来自宿主，没有 Linux 中转。详见 [使用与构建](docs/usage.md) 和 [统一设计](docs/design/unified-client.md)。
 
 Windows .NET 10 默认打开 WebView2 统一入口，点击“打开 Windows 原生播放器”使用系统解码；也可运行 `Client.Wpf.exe --native`，直接打开纯 WPF 播放窗口。新 Windows 包不需要客户端 FFmpeg、VirtualDesktop.* DLL 或 Core。Android 保留现有原协议、MediaCodec/AudioTrack 和程序集资源。工程不提交厂商程序集、APK 或运行文件。
 

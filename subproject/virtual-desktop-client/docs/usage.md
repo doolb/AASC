@@ -1,6 +1,6 @@
 # 使用统一入口
 
-网页打开 `http://192.168.1.101:38960/`，输入管理页设置的 Token；无需打开视频即可使用宿主音频和控制，截图、监控、电源按实际能力启用。管理页为 `http://192.168.1.101:38890/`。
+网页打开 `http://192.168.1.101:38960/`，输入管理页设置的 Token；无需打开视频即可使用宿主音频和控制，截图、监控、电源按实际能力启用。普通浏览器点击“WebRTC 视频”，通过 MediaStream 播放 H.264/Opus；“播放系统音频”启用声音。停止、截图和重新连接均可使用。管理页为 `http://192.168.1.101:38890/`。
 
 Windows 使用桌面的 `Virtual Desktop Unified`，认证后点击“打开 Windows 原生播放器”。也可使用 `Virtual Desktop Native`，或直接运行 `Client.Wpf.exe --native`，填写 IP、38960 端口与 Token；声音选项在连接前选择。原生播放不依赖 WebView2、客户端 FFmpeg、厂商 DLL 或 Core；默认统一页面仍需要 WebView2。当前自包含 .NET 10 包在 101 的 `D:\AASC-Tools\NativeWpf\64129e6ed362`，整目录复制即可使用。服务器仍需要现有 Streamer 与媒体适配组件。
 
@@ -15,3 +15,5 @@ Token 只存在客户端会话内存，重新打开需再次输入；服务端�
 默认统一页需要微软签名 WebView2 Runtime。101 的 `Virtual Desktop Unified` 已使用 D 盘固定版 158.0.4370.45；其他机器可安装 Evergreen，或使用 Streamer 的 `npm run start:unified:windows -- -ClientPath <EXE> -BrowserExecutableFolder <固定版目录>`，只影响本次子进程环境。
 
 服务端构建、部署和真实回归见 [Streamer 使用说明](../../virtual-desktop-streamer/docs/usage/unified-client.md)。
+
+网页需要可协商宿主 H.264 profile 的浏览器；101 默认图形环境已实际通过，禁用 GPU 的测试配置曾缺少 High 编码族而拒绝连接。不要把不兼容的 profile 伪装为 Baseline。新网页视频会话采用 WebRTC，认证、控制和附加功能仍使用 WS；只播放无视频系统音频时仍为既有 PCM/WebAudio。WPF 与 Android 保留现有路径，不需要替换 Windows 发布包或 Android APK。服务端 Core/厂商协议 DLL/FFmpeg 仍为宿主码流桥接组件。

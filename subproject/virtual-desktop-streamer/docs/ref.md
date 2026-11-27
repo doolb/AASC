@@ -7,3 +7,10 @@
 - WebView2、LibreHardwareMonitor、PresentMon 版本和许可证分别由 csproj / 本机打包清单管理，工作进程不开放附加服务端口。
 
 - [WebView2 官方下载](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 与 [固定版分发说明](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)：本机使用 x64 158.0.4370.45，微软签名 Valid，CAB SHA-256 `a7d41bc8b51f5594130113c8e218742a2762fbc74c4ee4c2a4e59b9ec172aff5`，只解压到 D 盘，不入 Git。
+
+
+## 网页 WebRTC
+
+- [SIPSorcery 官方源码](https://github.com/sipsorcery-org/sipsorcery)、[NuGet 10.0.17](https://www.nuget.org/packages/SIPSorcery/10.0.17)：ICE/DTLS/RTP/SRTP 与 H264 传输，锁定版本及依赖见 BrowserMedia/packages.lock.json。实际包许可含 BSD3 与额外地域限制，完整文本随组件 licenses 分发，不能简称没有附加条件的 BSD。
+- [Concentus 官方项目](https://github.com/lostromb/concentus)、[NuGet 2.2.3](https://www.nuget.org/packages/Concentus/2.2.3)：受管 Opus 编码，保留实际包 LICENSE。
+- [RFC8834](https://www.rfc-editor.org/rfc/rfc8834.html)、[RFC6184](https://www.rfc-editor.org/rfc/rfc6184.html)：WebRTC RTP/SRTP 与 H264 RTP 封装、SDP profile/level 和分包模式；实际编码能力仍以浏览器与宿主协商为准。

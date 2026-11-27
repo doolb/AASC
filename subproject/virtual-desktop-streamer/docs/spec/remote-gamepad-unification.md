@@ -107,3 +107,24 @@ WebRTC 状态 = 方案待确认；现有生产链路仍是旧的原协议接收/
 延迟评估 = 固定同一宿主源/编码/网络/帧率/码率/分辨率/显示与硬解 → 分别记录采集、编码、传输、解码、排队和呈现 → 测输入到显示的端到端结果
 结论边界 = 原生客户端更精细控制播放的机制推断，不等同于 WebRTC 协议必然更慢；当前无同条件两方案实测数值
 ```
+
+## 网页 WebRTC 与原生客户端分流（2026-11-27，已实现并部署）
+
+```text
+用户确认 = WPF 保留当前 WS/fMP4 原生播放器 → Android 保持现有流程 → 只对普通网页启用 WebRTC
+已有声明 = NativeVideoBridge 宿主 fMP4/PCM/输入/截图；插件 WS v2 认证与权威配置；现有增量 FragmentedMp4Reader
+新增定义 = WebRtcBridge、BrowserMedia/BrowserPeer、OpusAudio、RemoteConfig.browserMediaPath、session.ready.webrtc
+能力 = 本地部署的 BrowserMedia/Core/FFmpeg/程序集齐全 → 回传 webrtc=true；无组件不分配媒体且保留原控制连接
+认证 = 既有 Token 或合格回环 → 创建所属插件会话 → 才能发送 rtc.offer/rtc.ice；不新增 HTTP 配置入口
+协商 = rtc.offer.data 为受限 JSON SDP → 插件启动所属组件 → 私有管道类型5传信令 → 等宿主首个参数集/IDR → 选择 H264 编码族/分包模式 → SDP answer/ICE 仅回原会话
+媒体管道 = 类型1 PCM / 类型2 fMP4 / 类型5信令 + 四字节小端长度 → 串行写入系统管道 → 媒体最大32MiB / 信令受限 → 组件输出只含逐行 JSON 信令/统计
+视频 = 现有 fMP4 增量拆封 → SPS/PPS/Annex-B/时间基 → ICE已连接后等待IDR → 按90k时钟发送H264 RTP/SRTP；不重编码，不新增采集器
+音频 = PCM48000/16/双声道 → 跨块累计3840字节 → 960采样/声道 → Opus20ms/128kbps → SRTP；未建联清空残余
+网页 = 无Windows/Android平台桥 → RTCPeerConnection recvonly音视频 → 排队ICE直到应答 → video.srcObject → 用户点击启用声音；停止/超时/断开关闭Peer并释放会话
+原生兼容 = Windows/Android 平台桥保留 video.start 与 fMP4/MSE或各自原生入口 → 旧WPF发布包不重新发布；独立无视频音频保持PCM路径
+控制与附加功能 = 当前原生视频租约的输入/震动与截图继续 NativeVideoBridge；认证/配置/监控/电源使用已有WS
+生命周期 = 停止/取消/失败/卸载 → 先终止所属WebRTC组件解除管道阻塞 → 等待媒体任务并停止原协议组件 → 归还输入/音频/视频租约
+部署 = 自包含Windows组件及许可/版本清单 → 逐项SHA256验证 → 本地browserMediaPath → 仅更新媒体插件 → 按程序/绑定IP/LocalSubnet开放UDP → 失败恢复精确备份
+验收 = Host163检查 + 媒体19检查 → Windows真实浏览器1920×1080/77帧/Opus非零能量/截图/停止重连 → 39到101跨机20帧SRTP → 退出组件为0 → 原WPF30帧/DXGI/退出0
+边界 = 当前H264需浏览器提供兼容编码族；默认图形环境已通过 → 禁用GPU下的当前浏览器缺High能力时拒绝；端到端延迟、弱网和更多编码尚待实测
+```

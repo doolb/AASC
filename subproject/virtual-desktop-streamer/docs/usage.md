@@ -14,3 +14,5 @@
 Windows 回归可执行 `npm run test:authentication:windows -- -ReportPath <报告.json> -RestartStreamer`，会临时修改 Token、按校验路径重启 Streamer 并在 finally 恢复原值；桌面需空闲。`test:web:streamer:windows` 包含实际页面短值/中文/长值保存与恢复。
 
 管理页自动刷新与网络失败重试间隔为 3 分钟；登录后立即加载，仍可点击“立即刷新”。令牌轮换后旧页面会提示失效，请使用新值重新登录。
+
+普通浏览器视频现已使用 WebRTC H.264/Opus，点击“WebRTC 视频”后可启用声音、截图并停止/重连；认证和控制仍用既有 WS，独立无视频音频保留 PCM。WPF 和 Android 现有播放器保持不变，部署与自测见 [统一客户端](usage/unified-client.md#普通网页-webrtc)。
