@@ -1,5 +1,12 @@
 # 变更记录
 
+### WPF 压缩单文件发布
+
+- ✅ [2026-11-27] 在不修改运行代码的前提下发布 .NET 10 自包含压缩单文件，EXE 从 174911613 降为 76080172 字节（减少 56.5%）。
+  - 使用 PublishSingleFile、IncludeNativeLibrariesForSelfExtract、IncludeAllContentForSelfExtract、EnableCompressionInSingleFile 与无调试符号发布；运行时完整解包，减少的是发布体积，并非展开后的运行时磁盘占用。WPF 当前不支持裁剪，不能按受支持的 NativeAOT 路径发布，参考 https://learn.microsoft.com/en-us/dotnet/core/deploying/trimming/incompatibilities 。
+  - 仅压缩且托管程序集内存加载的候选出现媒体启动超时，未提升为当前版本；改为完整解包后，101 原生探针 30 帧、1920×1080、DXGI、音频及退出 0，通过 UIAutomation 认证/监控/截图/视频/控制会话保留回归。
+  - 865593238845 安装到 D:\AASC-Tools\NativeWpf 并更新桌面入口、打开主页；清理上一 b1e3cc80d238 与失败的 4e958a324c7b 候选。下载产物 artifacts/releases/virtual-desktop-client-single-compressed-net10-20261127.exe，SHA-256 b3885b2eb42a79e1d31c03caae43ebefd3c9a9a544c4ed10dc8b5f351302d750。仅更新发布日志，产物/运行报告不提交 Git。
+
 ### 三端统一布局与原生控件
 
 - ✅ [2026-11-27] 实现设备卡片首页、画面优先工作台和四组可收起控制中心；WPF用XAML，Android用.NET Android View，网页用HTML/CSS，原生入口移除WebView依赖。

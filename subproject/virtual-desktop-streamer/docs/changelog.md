@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 历史部署目录清理
+
+- ✅ [2026-11-27] 按用户要求继续清理 D:\AASC-Tools 历史媒体探针、WebView/CEF 运行时、旧启动器、历史插件包冗余内容与备份，以及 C:\Program Files\Virtual Desktop Streamer 下 6 个 aasc 备份目录。
+  - 此轮历史内容共 3151886602 字节（约 3.15 GB），不含另外替换的 WPF EXE。按清单校验活动路径与文件引用；保留当前 BrowserMedia、插件 assemblies、dnSpy 调试工具、.net 解包缓存与一份原始 Streamer EXE。
+  - 最后一个备份中的 VirtualDesktop.Streamer.exe 为指向原始备份的符号链接，验证目标后仅删除链接本身，原始目标摘要保持。活动 Streamer EXE SHA-256 仍为 0441d46b021abe730291d3e603e88c075a6635017a5be7e3c6f5ccfb58c4e23a，配置与令牌未修改。
+  - 清理后旧版与新压缩完整解包 WPF 均实测 30 帧、1920×1080、DXGI/音频；新版 UI 认证、监控、截图与停止保留控制通过，网页 HTTP 200。仅部署/资源清理，按规则仅更新 changelog，不改 design/spec/todo；清单、报告和凭据不提交 Git。
+
 ### 统一客户端网页与原生入口
 
 - ✅ [2026-11-27] 更新RemoteGamepad内嵌网页为设备首页/远控工作台，支持四组控制中心、移动横竖屏与画面鼠标映射；WPF/Android改用本端原生控件，媒体分流及300KB/s策略延续现有实现。
