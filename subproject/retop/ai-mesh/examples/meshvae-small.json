@@ -1,0 +1,11 @@
+{
+  "width": 128,
+  "heads": 4,
+  "layers": 2,
+  "latent_dim": 32,
+  "edge_dim": 32,
+  "merge_ratio": 4,
+  "max_vertices": 4096,
+  "candidate_limit": 100000,
+  "pair_chunk": 8192
+}

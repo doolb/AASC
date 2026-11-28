@@ -1,0 +1,5 @@
+{
+  "samples": [
+    {"source": "tetra-subdivided.obj", "target": "tetra.obj"}
+  ]
+}

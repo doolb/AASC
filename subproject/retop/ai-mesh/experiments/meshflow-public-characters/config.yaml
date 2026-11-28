@@ -1,0 +1,63 @@
+data:
+  n_verts: 4096
+  max_degree: 50
+  topology_feats_type:
+    - verts_normal
+    - neighbor_points
+    - degree
+    - adjacency_matrix
+
+system:
+  guidance_scale: 2.5
+  num_inference_steps: 28
+  voxelize_resolution: 32
+  mesh_model:
+    n_samples: 4096
+    point_feats_type:
+      - embed@verts_normal
+      - neighbor_points
+      - embed@degree
+      - embed@verts_mask
+    max_degree: 50
+    num_latents: 4096
+    latents_dim: 64
+    embedder_kwargs:
+      num_freqs: 12
+      include_pi: false
+    qk_norm: rms_norm
+    init_tau: 0.6
+    use_learnable_tau: false
+    num_layers_encoder: 8
+    width_encoder: 1024
+    num_layers_decoder: 8
+    width_decoder: 1024
+    num_attention_heads: 16
+    mean: 0.077544
+    std: 1.596329
+  visual_condition_type: dinov3-encoder
+  visual_condition:
+    hub_model: dinov3_vitl16
+    hub_dir: /root/.cache/torch/hub/facebookresearch_dinov3_main
+    # Optional: local .pth from https://github.com/facebookresearch/dinov3#pretrained-models
+    # hub_weights: /path/to/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth
+    pretrained: true
+    image_size: 512
+    freeze: true
+  denoiser_model:
+    input_size: 4096
+    input_channels: 64
+    condition_dim: 1024
+    visual_condition_dim: 1024
+    width: 1536
+    layers: 16
+    num_heads: 16
+    use_rope: true
+    rope_input_ndim: 3
+    mlp_ratio: 4.0
+    norm_type: rms
+    qk_norm_type: rms
+    qk_norm: true
+    qkv_bias: false
+  denoise_scheduler:
+    num_train_timesteps: 1000
+    shift: 3.0

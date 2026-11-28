@@ -1,5 +1,13 @@
 # subproject/retop 实现文档索引
 
+- [MeshVAE公开角色测试伪代码与实际执行记录](spec/meshflow-public-characters.md)
+
+- [MeshFlow结构约束提取修复伪代码（已实现）](spec/meshflow-structured-extraction.md)
+
+- [MeshVAE 论文复现伪代码（v2待实施）](spec/meshvae-paper-reproduction.md)
+
+- [纯 3D 三角面 Token 与预算重拓扑伪代码（基础 codec 原型已实现）](spec/retop-triangle-token.md)
+
 - [TopoGun CSI 试验伪代码](spec/retop-topogun-csi-trial.md)
 
 - [Retop 经纬走线伪代码](spec/retop-orthogonal-flow.md)

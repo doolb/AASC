@@ -1,0 +1,120 @@
+{
+  "repository": "https://github.com/zhan-xu/RigNet",
+  "revision": "589a928b9731b2693165e80d190e343bd6d6b762",
+  "files": [
+    {
+      "path": "quick_start/11814_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/11814_ori.obj",
+      "sha256": "ab88a31766727c4cb35ffc02a410a8fbf442b79d902d11b53e333e0948a2b4b6",
+      "bytes": 214946
+    },
+    {
+      "path": "quick_start/1347_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/1347_ori.obj",
+      "sha256": "aaa3a79c0c7d88392c18beca80e3801759f912ebd6b58b3269309f1a502309e8",
+      "bytes": 98331
+    },
+    {
+      "path": "quick_start/15446_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/15446_ori.obj",
+      "sha256": "c0fd95f864920155869ca4c6661fd9cd493381b296482588208d421657925669",
+      "bytes": 90287
+    },
+    {
+      "path": "quick_start/15930_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/15930_ori.obj",
+      "sha256": "8b106057a4d22db43ccaf759d7048ffa3d06f878faafef4014704071678cc4ec",
+      "bytes": 19038
+    },
+    {
+      "path": "quick_start/17364_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/17364_ori.obj",
+      "sha256": "2b58a81e5a5ba64c9577b1ca488775f4af2596d4b8168b9551dca47e49fea582",
+      "bytes": 96513
+    },
+    {
+      "path": "quick_start/17872_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/17872_ori.obj",
+      "sha256": "690e61bbf734e5eb8aec5247283e1685aac6557679a9b43e2b14d75ba5e9ebd3",
+      "bytes": 124416
+    },
+    {
+      "path": "quick_start/2586_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/2586_ori.obj",
+      "sha256": "e5e9e44c07b2ec9472a79e3234e3d9b1716d70cfcd54f96904c27f6487d61bf5",
+      "bytes": 22485
+    },
+    {
+      "path": "quick_start/2982_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/2982_ori.obj",
+      "sha256": "418467fe7249636dfac30a287887d9392628424d89736e59032e91a0a17874ad",
+      "bytes": 110163
+    },
+    {
+      "path": "quick_start/3318_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/3318_ori.obj",
+      "sha256": "b0cfe6ab084c1daa4a3fc437ca90de1bc68c4c86257818ef71022c9cf9e9101f",
+      "bytes": 260567
+    },
+    {
+      "path": "quick_start/8184_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/8184_ori.obj",
+      "sha256": "c3b659d57b35de107080d89959609d795bd02989ea8457bef4a6e4e4e0ef700f",
+      "bytes": 37975
+    },
+    {
+      "path": "quick_start/8210_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/8210_ori.obj",
+      "sha256": "256137e83474621d7029b8df99241cc5586ad85039605139964c83b61f47a624",
+      "bytes": 96732
+    },
+    {
+      "path": "quick_start/8330_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/8330_ori.obj",
+      "sha256": "543b24ba135997e9c8cf39f025fcb600d9a2a205fbb738554175ffc43524f3c9",
+      "bytes": 92936
+    },
+    {
+      "path": "quick_start/8333_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/8333_ori.obj",
+      "sha256": "4553f986929d8f478039e60bd9c671a9c0d8b74864d1c2c4169b3e9df1749a51",
+      "bytes": 96047
+    },
+    {
+      "path": "quick_start/8338_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/8338_ori.obj",
+      "sha256": "7c6fcd04dde4d2454ccfe3f34179ba0de99983e5cb342e46b323754e977c5b8b",
+      "bytes": 164903
+    },
+    {
+      "path": "quick_start/9000_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/9000_ori.obj",
+      "sha256": "c02bfe8dd35dee31e7ef75288f0862672f4e4d9b27f42b1349741db255d8326d",
+      "bytes": 73901
+    },
+    {
+      "path": "quick_start/9477_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/9477_ori.obj",
+      "sha256": "ad113e623797f619cbf12d495f62fcdff487aa60737b867e8392911df38ba849",
+      "bytes": 55667
+    },
+    {
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/README.md",
+      "sha256": "8ef32d0c96d88d580a48c200acf57cdb7cf15c0e674bbd4e08240ce9f037e91f",
+      "bytes": 8759
+    },
+    {
+      "path": "quick_start/smith_ori.obj",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/quick_start/smith_ori.obj",
+      "sha256": "9f6399539c9fbc5a7fb8147eb167110e1a10f990e6b07e186593047d34a8c6da",
+      "bytes": 54293
+    },
+    {
+      "path": "LICENSE-GPLv3.txt",
+      "url": "https://raw.githubusercontent.com/zhan-xu/RigNet/589a928b9731b2693165e80d190e343bd6d6b762/LICENSE-GPLv3.txt",
+      "sha256": "1b3782ccad7b8614100cda30d3faf42fc39f2e97932908c543005053b654ca68",
+      "bytes": 32473
+    }
+  ]
+}

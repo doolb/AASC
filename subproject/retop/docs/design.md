@@ -1,5 +1,13 @@
 # subproject/retop 设计文档索引
 
+- [MeshVAE公开角色测试（5件完成，结构修复1/3通过）](design/meshflow-public-characters.md)
+
+- [MeshFlow结构约束提取修复（已实现，封闭模型首轮验证完成）](design/meshflow-structured-extraction.md)
+
+- [MeshVAE 论文复现（论文/代码对照完成，v2待实施）](design/meshvae-paper-reproduction.md)
+
+- [纯 3D 三角面 Token 识别与预算重拓扑（基础 codec 原型已实现，长期设计继续验证）](design/retop-triangle-token.md)
+
 - [CSI 曲线驱动 TopoGun 减面试验](design/retop-topogun-csi-trial.md)
 
 - [Retop 肩甲经纬走线](design/retop-orthogonal-flow.md)

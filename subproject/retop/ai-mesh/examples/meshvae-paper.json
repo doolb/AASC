@@ -1,0 +1,14 @@
+{
+  "width": 1024,
+  "heads": 16,
+  "encoder_layers": 8,
+  "decoder_layers": 8,
+  "latent_dim": 64,
+  "edge_dim": 32,
+  "merge_ratio": 4,
+  "n_samples": 256,
+  "max_degree": 50,
+  "bands": 16,
+  "activation_checkpoint": true,
+  "adjacency_scope": "all_slots"
+}

@@ -1,5 +1,15 @@
 # Retop 使用说明
 
+## 纯 3D codec 工程原型
+
+官方 MeshVAE 的本地 CPU 角色测试见 [实验源码与重跑步骤](../ai-mesh/experiments/meshflow-public-characters/README.md)，解码后的结构修复见 [修复使用说明](usage/meshflow-structured-repair.md)。权重和第三方角色数据需按来源单独准备。
+
+在云端训练见 [Google Colab 使用步骤](usage/ai-mesh-colab.md)：上传独立源码、检查 GPU、挂载 Drive、运行既有 CUDA CLI、保存完整底模或 LoRA。当前仅训练结束保存，尚无断点续训。
+
+独立 Python 入口、依赖、训练清单、自重建、配对训练、可调面预算和 LoRA 命令见 [ai-mesh 使用说明](../ai-mesh/README.md)。从 `subproject/retop/ai-mesh/` 运行 `python3 -m meshcodec --help`；`python3 -m pytest -q` 运行 CPU 回归。
+
+输入三角 OBJ 或数值 NPZ，编码全部面及孤立顶点；可只用编码包独立解码。默认输出容量 256 顶点/512 三角面，可训练其他容量。当前仅有合成小样本测试，没有通用预训练权重；Qwen 接口不等于已完成语义对齐。Blender 插件不增加依赖，UV、纹理和动画仍沿现有工具流程单独验证。
+
 ### TopoGun CSI 肩甲试验
 
 本轮产物位于 `artifacts/topogun-csi-trial-2026-11-24/`。在 TopoGun 使用 Load Scene 打开 `shoulder-topogun-final.tgs`，其参考模型为同目录的 `shoulder-reference.obj`。`shoulder-topogun-final.obj` 是 TopoGun 原生导出的 496 四边面网格。可用 View Ref 切换高模叠加查看。

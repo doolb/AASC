@@ -1,0 +1,7 @@
+{
+  "before": "434855043b6b3d442905e86e3b29d8861cf73fec08059c7185fd4f5d598f6c03",
+  "after": "5fe99f33fbf7f36d4427e8ddb2473fadb18e7832b496551522e29d705f4b51b1",
+  "old": "dist2 = (face_vertices - negative_verts[:, None, :]).pow(2).sum(dim=-1)",
+  "new": "dist2 = (m.verts[face_vertices] - negative_verts[:, None, :]).pow(2).sum(dim=-1)",
+  "authorization": "用户在说明仅本次测试副本恢复输入修正后回复 go"
+}

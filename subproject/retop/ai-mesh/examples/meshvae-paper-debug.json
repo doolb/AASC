@@ -1,0 +1,13 @@
+{
+  "width": 128,
+  "heads": 4,
+  "encoder_layers": 2,
+  "decoder_layers": 2,
+  "latent_dim": 32,
+  "edge_dim": 32,
+  "merge_ratio": 4,
+  "n_samples": 256,
+  "max_degree": 50,
+  "bands": 16,
+  "activation_checkpoint": false
+}

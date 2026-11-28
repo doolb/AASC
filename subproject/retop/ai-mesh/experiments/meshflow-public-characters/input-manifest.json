@@ -1,0 +1,235 @@
+[
+  {
+    "id": "8333_ori",
+    "path": "inputs/8333_ori.obj",
+    "input_sha256": "4553f986929d8f478039e60bd9c671a9c0d8b74864d1c2c4169b3e9df1749a51",
+    "selection_reason": "人形，封闭边连接，源绕序存在冲突",
+    "input_audit": {
+      "vertices": 817,
+      "triangles": 1626,
+      "finite_vertices": true,
+      "edge_incidence": {
+        "2": 2439
+      },
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0,
+      "winding_conflict_edges": 39,
+      "duplicate_faces": 0,
+      "degenerate_faces": 0,
+      "unreferenced_vertices": 0,
+      "vertex_components": 2,
+      "closed_oriented_edge_manifold": false,
+      "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified.",
+      "id": "8333_ori",
+      "raw": {
+        "vertices": 817,
+        "triangles": 1626,
+        "finite_vertices": true,
+        "edge_incidence": {
+          "2": 2439
+        },
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_conflict_edges": 39,
+        "duplicate_faces": 0,
+        "degenerate_faces": 0,
+        "unreferenced_vertices": 0,
+        "vertex_components": 2,
+        "closed_oriented_edge_manifold": false,
+        "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified."
+      },
+      "max_degree": 13,
+      "input_sha256": "4553f986929d8f478039e60bd9c671a9c0d8b74864d1c2c4169b3e9df1749a51",
+      "within_capacity": true
+    },
+    "repair_mode": "closed"
+  },
+  {
+    "id": "8210_ori",
+    "path": "inputs/8210_ori.obj",
+    "input_sha256": "256137e83474621d7029b8df99241cc5586ad85039605139964c83b61f47a624",
+    "selection_reason": "女性比例人形，源含开口与非流形边",
+    "input_audit": {
+      "vertices": 862,
+      "triangles": 1496,
+      "finite_vertices": true,
+      "edge_incidence": {
+        "1": 154,
+        "2": 2143,
+        "3": 16
+      },
+      "boundary_edges": 154,
+      "nonmanifold_edges": 16,
+      "winding_conflict_edges": 97,
+      "duplicate_faces": 0,
+      "degenerate_faces": 0,
+      "unreferenced_vertices": 0,
+      "vertex_components": 33,
+      "closed_oriented_edge_manifold": false,
+      "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified.",
+      "id": "8210_ori",
+      "raw": {
+        "vertices": 873,
+        "triangles": 1532,
+        "finite_vertices": true,
+        "edge_incidence": {
+          "1": 132,
+          "2": 2163,
+          "3": 16,
+          "4": 21,
+          "6": 1
+        },
+        "boundary_edges": 132,
+        "nonmanifold_edges": 38,
+        "winding_conflict_edges": 120,
+        "duplicate_faces": 24,
+        "degenerate_faces": 14,
+        "unreferenced_vertices": 0,
+        "vertex_components": 35,
+        "closed_oriented_edge_manifold": false,
+        "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified."
+      },
+      "max_degree": 12,
+      "input_sha256": "256137e83474621d7029b8df99241cc5586ad85039605139964c83b61f47a624",
+      "within_capacity": true
+    },
+    "repair_mode": "unsupported-open-or-nonmanifold"
+  },
+  {
+    "id": "2982_ori",
+    "path": "inputs/2982_ori.obj",
+    "input_sha256": "418467fe7249636dfac30a287887d9392628424d89736e59032e91a0a17874ad",
+    "selection_reason": "四足角色，源封闭且边绕序一致",
+    "input_audit": {
+      "vertices": 935,
+      "triangles": 1866,
+      "finite_vertices": true,
+      "edge_incidence": {
+        "2": 2799
+      },
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0,
+      "winding_conflict_edges": 0,
+      "duplicate_faces": 0,
+      "degenerate_faces": 0,
+      "unreferenced_vertices": 0,
+      "vertex_components": 1,
+      "closed_oriented_edge_manifold": true,
+      "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified.",
+      "id": "2982_ori",
+      "raw": {
+        "vertices": 935,
+        "triangles": 1866,
+        "finite_vertices": true,
+        "edge_incidence": {
+          "2": 2799
+        },
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_conflict_edges": 0,
+        "duplicate_faces": 0,
+        "degenerate_faces": 0,
+        "unreferenced_vertices": 0,
+        "vertex_components": 1,
+        "closed_oriented_edge_manifold": true,
+        "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified."
+      },
+      "max_degree": 12,
+      "input_sha256": "418467fe7249636dfac30a287887d9392628424d89736e59032e91a0a17874ad",
+      "within_capacity": true
+    },
+    "repair_mode": "closed"
+  },
+  {
+    "id": "1347_ori",
+    "path": "inputs/1347_ori.obj",
+    "input_sha256": "aaa3a79c0c7d88392c18beca80e3801759f912ebd6b58b3269309f1a502309e8",
+    "selection_reason": "宽体怪物，源含开口",
+    "input_audit": {
+      "vertices": 866,
+      "triangles": 1614,
+      "finite_vertices": true,
+      "edge_incidence": {
+        "1": 74,
+        "2": 2384
+      },
+      "boundary_edges": 74,
+      "nonmanifold_edges": 0,
+      "winding_conflict_edges": 12,
+      "duplicate_faces": 0,
+      "degenerate_faces": 0,
+      "unreferenced_vertices": 0,
+      "vertex_components": 19,
+      "closed_oriented_edge_manifold": false,
+      "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified.",
+      "id": "1347_ori",
+      "raw": {
+        "vertices": 866,
+        "triangles": 1614,
+        "finite_vertices": true,
+        "edge_incidence": {
+          "1": 74,
+          "2": 2384
+        },
+        "boundary_edges": 74,
+        "nonmanifold_edges": 0,
+        "winding_conflict_edges": 12,
+        "duplicate_faces": 0,
+        "degenerate_faces": 0,
+        "unreferenced_vertices": 0,
+        "vertex_components": 19,
+        "closed_oriented_edge_manifold": false,
+        "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified."
+      },
+      "max_degree": 12,
+      "input_sha256": "aaa3a79c0c7d88392c18beca80e3801759f912ebd6b58b3269309f1a502309e8",
+      "within_capacity": true
+    },
+    "repair_mode": "unsupported-open-or-nonmanifold"
+  },
+  {
+    "id": "11814_ori",
+    "path": "inputs/11814_ori.obj",
+    "input_sha256": "ab88a31766727c4cb35ffc02a410a8fbf442b79d902d11b53e333e0948a2b4b6",
+    "selection_reason": "圆体角色，封闭边连接，源绕序存在冲突",
+    "input_audit": {
+      "vertices": 1739,
+      "triangles": 3474,
+      "finite_vertices": true,
+      "edge_incidence": {
+        "2": 5211
+      },
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0,
+      "winding_conflict_edges": 82,
+      "duplicate_faces": 0,
+      "degenerate_faces": 0,
+      "unreferenced_vertices": 0,
+      "vertex_components": 1,
+      "closed_oriented_edge_manifold": false,
+      "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified.",
+      "id": "11814_ori",
+      "raw": {
+        "vertices": 1739,
+        "triangles": 3474,
+        "finite_vertices": true,
+        "edge_incidence": {
+          "2": 5211
+        },
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_conflict_edges": 82,
+        "duplicate_faces": 0,
+        "degenerate_faces": 0,
+        "unreferenced_vertices": 0,
+        "vertex_components": 1,
+        "closed_oriented_edge_manifold": false,
+        "note": "Edge-manifold checks only; self-intersections and vertex-link manifoldness not certified."
+      },
+      "max_degree": 10,
+      "input_sha256": "ab88a31766727c4cb35ffc02a410a8fbf442b79d902d11b53e333e0948a2b4b6",
+      "within_capacity": true
+    },
+    "repair_mode": "closed"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "width": 32,
+  "heads": 4,
+  "global_capacity": 8,
+  "global_counts": [4, 8],
+  "default_global_count": 8,
+  "mesh_latent_count": 4,
+  "block_size": 3,
+  "max_vertices": 16,
+  "max_faces": 24
+}

@@ -1,0 +1,9 @@
+outputs/
+data/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.safetensors
+*.pt
+*.pth
+*.ckpt

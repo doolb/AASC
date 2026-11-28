@@ -1,5 +1,7 @@
 # Retop AI 四边重拓扑伪代码
 
+> 2026-11-28：本页用于既有 SQuadGen 实验和适配器。新路线见[三角面 Token 伪代码](retop-triangle-token.md)；新识别器尚未实现，不能直接复用 SQuadGen 适配器权重。
+
 状态：2026-11-24 主工具设计草案；CPU 基线与独立 LoRA 缓存/训练/读写/恢复已实现。领域训练、预算/烘焙未完成。依据 [设计](../design/retop-ai-squadgen.md) 与 [goal](../../goal.md)。以下为声明式伪代码，不是可运行代码。
 
 ## 已有声明
@@ -295,4 +297,10 @@ LoRA边界 ← 本地adapter增量乘alpha/r，暂无独立strength CLI；增量
 跨机器源码同步 ← 从3710e78导出19文件及以b00a83b为前置的Git bundle；记录SHA256；AASC承载镜像和恢复说明
 恢复校验 ← 临时裸仓库取得官方前置提交并建立引用，再fetch bundle；HEAD必须等于3710e78完整ID，19文件内容哈希必须一致
 部署边界 ← 不包含权重/数据/环境；正式训练仍遵循高低模配对入口与GPU验证待办
+```
+
+```text
+原理对应 ← 表面采样/法线→Geom-AE条件；随机latent→SiT速度预测与ODE积分→布局latent；SQ-VAE查询场→QuadExtraction网格
+职责区分 ← res为latent规模；提取细分影响最终面数；需要额外预算控制，不能把四边重布局等同减面
+训练解释 ← 真值布局编码提供目标，LoRA仅调整扩散网络；单改扩散不消除表示/提取器的质量限制
 ```

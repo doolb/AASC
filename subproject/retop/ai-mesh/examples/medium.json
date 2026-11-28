@@ -1,0 +1,15 @@
+{
+  "width": 384,
+  "heads": 8,
+  "global_capacity": 1024,
+  "global_counts": [64, 128, 256, 512, 1024],
+  "default_global_count": 256,
+  "mesh_latent_count": 128,
+  "block_size": 1024,
+  "attention_mode": "latent_global",
+  "max_vertices": 256,
+  "max_faces": 512,
+  "encoder_layers": 4,
+  "decoder_layers": 3,
+  "ffn_ratio": 4
+}
