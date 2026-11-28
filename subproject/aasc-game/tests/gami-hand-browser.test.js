@@ -2,7 +2,7 @@ const artifact=require('./gami-artifact.cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 
-test('真实画布手工翻动/抹压、米字双底形收拢与恢复撤销', {timeout:900000},async t=>{
+test('真实画布手工翻动、沿线抹压与恢复撤销', {timeout:900000},async t=>{
   if(!process.env.DISPLAY&&process.env.GAMI_HEADLESS!=='1'){t.skip('需要图形会话或 GAMI_HEADLESS=1');return}
   if(!fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium')){t.skip('未安装 Chromium');return}
   const root=path.resolve(__dirname,'../web/gami'),errors=[],timings=[];
@@ -46,37 +46,15 @@ test('真实画布手工翻动/抹压、米字双底形收拢与恢复撤销', {
   await page.click('#cancelFold');assert.equal((await saved()).heldFold,undefined);
 
   // 沿折线的两次滑动分别存档，再完成压痕；中断不保留本次新增区间。
-  await seed({heldFold:aligned.heldFold});await page.click('#pressFold');
+  await seed({heldFold:aligned.heldFold});
   const line=await page.evaluate(async()=>{const item=JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0],{pressLine}=await import('./hand-fold.mjs'),scene=await import('./scene.mjs'),line=pressLine(item);return {a:scene.projectPaperPosition(item,line.a),b:scene.projectPaperPosition(item,line.b)}});
   const onLine=t=>({x:line.a.x+(line.b.x-line.a.x)*t,y:line.a.y+(line.b.y-line.a.y)*t});
-  const stroke=async(a,b,cancel=false)=>{const p=onLine(a),q=onLine(b);await page.mouse.move(p.x,p.y);await page.mouse.down();await page.mouse.move(q.x,q.y,{steps:8});if(cancel)await event('pointercancel',q);await page.mouse.up()};
+  const stroke=async(a,b,cancel=false)=>{await page.keyboard.down('Alt');const p=onLine(a),q=onLine(b);await page.mouse.move(p.x,p.y);await page.mouse.down();await page.mouse.move(q.x,q.y,{steps:8});if(cancel)await event('pointercancel',q);await page.mouse.up();await page.keyboard.up('Alt')};
   await stroke(.01,.43);const partial=await saved();assert.ok(partial.heldFold.pressed.length);
   await stroke(.44,.8,true);assert.deepEqual((await saved()).heldFold,partial.heldFold);
   await stroke(.4,.99);assert.equal((await saved()).heldFold,undefined);assert.ok((await saved()).creases.length);
   await page.click('#undo');assert.deepEqual((await saved()).heldFold,partial.heldFold);
 
   console.log('手工翻动、刷新、分段抹压与中断通过');
-  const prepare=async type=>{await seed({});await page.select('#foldType','base');await page.select('#baseType',type);await page.click('#prepareBase');assert.ok((await saved()).creases.length>=4)};
-  const basePoint=(uv,type,amount)=>page.evaluate(async({uv,type,amount})=>{
-    const item=JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0],{baseFaces}=await import('./base-fold.mjs'),{pointOnFace}=await import('./paper-topology.mjs'),scene=await import('./scene.mjs');
-    const point=baseFaces(item,{type,amount}).map(face=>pointOnFace(face,uv)).find(Boolean);return scene.projectPaperPosition(item,point);
-  },{uv,type,amount});
-  const baseDrag=async(uv,type,from,to)=>{
-    const grab=await screen(uv),a=await basePoint(uv,type,from);await page.mouse.move(grab.x,grab.y);await page.mouse.down();
-    for(let n=1;n<=10;n++){const b=await basePoint(uv,type,from+(to-from)*n/10),time=Date.now();await page.mouse.move(grab.x+b.x-a.x,grab.y+b.y-a.y);timings.push(Date.now()-time)}
-    await page.mouse.up();
-  };
-  for(const type of ['triangle','square']){
-    console.log('开始底形:',type);await prepare(type);const uv=type==='triangle'?[0,.5]:[0,0];
-    await baseDrag(uv,type,0,.65);const held=await saved();assert.ok(Math.abs(held.baseFold.amount-.65)<.015,type+' 收拢量');
-    await page.screenshot({path:artifact(type+'-held.png')});
-    await page.reload({waitUntil:'networkidle0'});await page.click('#resume');assert.deepEqual((await saved()).baseFold,held.baseFold);
-    await baseDrag(uv,type,held.baseFold.amount,.25);assert.ok(Math.abs((await saved()).baseFold.amount-.25)<.015);
-    await page.click('#undo');assert.deepEqual((await saved()).baseFold,held.baseFold);
-    await baseDrag(uv,type,held.baseFold.amount,1);assert.ok((await saved()).baseFold.amount>.98);
-    await page.click('#finishBase');const finished=await saved();assert.equal(finished.baseFold,undefined);assert.equal(finished.faces.length,8);
-    assert.ok(finished.faces.flat().every(p=>p[2]===0));console.log('底形收拢、回拉、刷新、撤销与压实通过:',type);
-    await page.screenshot({path:artifact(type+'-flat.png')});
-  }
-  assert.deepEqual(errors,[]);t.diagnostic(JSON.stringify({moves:timings.length,p95:timings.sort((a,b)=>a-b)[Math.floor(timings.length*.95)],max:Math.max(...timings)}));
+  assert.deepEqual(errors,[]);
 });

@@ -26,3 +26,15 @@ button,select{transition:background .15s,color .15s,box-shadow .15s,transform .1
 
 /* 提示变化不能推动工具栏和第二触点编号，保持抓取过程中的位置稳定。 */
 #hint{height:18px;max-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+
+/* 双手辅助默认直操纸面，复杂折法仅在设置中主动展开。 */
+#studio.directHands #foldTools,#studio.directHands #separateTools,#studio.directHands [data-tool=separate],#studio.directHands #baseTools,#studio.directHands #finishBase{display:none!important}
+.precisionSetting{display:flex;gap:10px;align-items:center;min-height:44px;font-size:13px;margin-bottom:10px}
+#paperHands{position:fixed;inset:0;pointer-events:none;z-index:4}
+.paperHand{position:absolute;transform:translate(-30%,-14%);width:45px;filter:drop-shadow(0 2px 3px #253c3e33)}
+.paperHand svg{width:45px;height:50px;fill:#faf2dfc9;stroke:#315e58;stroke-width:1.7}
+.paperHand.hand0{transform:translate(-70%,-14%) scaleX(-1)}
+.paperHand span{position:absolute;left:15px;top:26px;font-size:10px;color:#284e46;font-weight:bold}
+.paperHand.hand0 span{transform:scaleX(-1)}
+.paperHand.pressing svg{fill:#f2c49ed9}
+.paperHand[hidden]{display:none}

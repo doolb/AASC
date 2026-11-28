@@ -169,6 +169,23 @@ export function pointer(e,height=0){
   const q=Math.abs(ray.ray.direction.y)<.006?null:ray.ray.intersectPlane(plane,vec(0,0,0));const hit=ray.intersectObjects(works.children,true).find(v=>v.object.userData.id);
   return {world:q?[q.x,q.z]:null,id:hit?.object.userData.id};
 }
+// 直接抓取只命中可见纸面，返回稳定的材料 UV；纸层边墙与手形提示不参与抓取。
+export function gripHit(e){
+  ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2),camera);
+  const hit=ray.intersectObjects(works.children,true).find(v=>v.object.userData.gripSurface&&v.uv);
+  if(!hit)return null;
+  const group=hit.object.parent,local=group.worldToLocal(hit.point.clone());
+  return {id:group.userData.id,uv:[hit.uv.x,hit.uv.y],point:[local.x,local.z,local.y]};
+}
+// 鼠标在经过抓点的相机平面上移动，滚轮另加世界竖直高度；相机在抓取期间保持固定。
+export function gripTarget(item,origin,dx,dy,height=0){
+  const group=works.children.find(o=>o.userData.id===item.id);if(!group)return origin.slice();
+  const world=group.localToWorld(vec(origin[0],origin[2],origin[1])),screen=world.clone().project(camera),normal=camera.getWorldDirection(vec(0,0,0));
+  const dragPlane=new T.Plane().setFromNormalAndCoplanarPoint(normal,world);
+  ray.setFromCamera(new T.Vector2(screen.x+dx/innerWidth*2,screen.y-dy/innerHeight*2),camera);
+  const target=ray.ray.intersectPlane(dragPlane,vec(0,0,0));if(!target)return origin.slice();
+  target.y+=height;group.worldToLocal(target);return [target.x,target.z,target.y];
+}
 // 投影、拾取与吸附标记共用实际表面锚点，包含材料高度、层位移及正背面偏移。
 export function facingSign(){return camera.position.y>=0?1:-1}
 function surfaceProjection(group,item,faces,index,point,offsets){
@@ -251,7 +268,7 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
     const group=new T.Group(),faces=item.id===id&&preview?preview:heldFaces(item);
     const thickness=paperThickness(item),offsets=item.id===id&&preview?(previewLayers||layerDisplacements(faces,thickness)):item.heldFold||item.baseFold?layerDisplacements(faces,thickness):(item.layers||layerDisplacements(faces,thickness));
     group.userData.id=item.id;group.userData.faces=faces;group.userData.offsets=offsets;
-    group.position.set(item.x,0,item.y);group.rotation.y=item.rot;works.add(group);
+    group.position.set(item.x,item.elevation||0,item.y);group.rotation.y=item.rot;works.add(group);
     const tex=paperTexture(item.front,item.seed),back=paperTexture(item.back,item.seed+1),bump=creaseBump(tex,item.creases);
     for(const side of [0,1]){
       const pos=[],uv=[];
@@ -264,7 +281,7 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
       });
       const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.computeVertexNormals();
       const mesh=new T.Mesh(geo,mat(0xffffff,{map:side?back:tex,bumpMap:bump,bumpScale:.003,side:side?T.BackSide:T.FrontSide,shadowSide:T.DoubleSide}));
-      mesh.castShadow=mesh.receiveShadow=true;mesh.userData.id=item.id;mesh.userData.paperSurface=true;group.add(mesh);
+      mesh.castShadow=mesh.receiveShadow=true;mesh.userData.id=item.id;mesh.userData.paperSurface=true;mesh.userData.gripSurface=true;group.add(mesh);
     }
     // 正背表面通过纸边侧壁连接；层间距离使用同一纸厚，而不是仅依赖深度偏移。
     const sides=[];

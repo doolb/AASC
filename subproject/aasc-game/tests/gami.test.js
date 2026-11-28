@@ -267,7 +267,7 @@ test('浏览器厚度设置、手工角点吸附、松手保持、刷新、继�
   const xauth=process.env.XAUTHORITY||fs.readdirSync('/tmp').filter(name=>name.startsWith('xauth_')).map(name=>path.join('/tmp',name)).find(file=>fs.existsSync(file))||path.join(process.env.HOME||'/home/as','.Xauthority');
   const browser=await puppeteer.launch({ignoreDefaultArgs:['--disable-dev-shm-usage'],executablePath:chromium,headless:process.env.GAMI_HEADLESS==='1',timeout:120000,env:{...process.env,DISPLAY:display,XAUTHORITY:xauth},args:[...(process.env.GAMI_SOFTWARE==='1'?['--use-angle=swiftshader','--enable-unsafe-swiftshader']:[]),'--no-sandbox','--no-first-run','--no-default-browser-check','--no-proxy-server']});
   t.after(()=>require('./gami-browser-cleanup.cjs')(browser));
-  const page=await browser.newPage();await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),width:1000,height:720});
+  const page=await browser.newPage();await page.evaluateOnNewDocument(()=>sessionStorage.setItem('gami.precision','on'));await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),width:1000,height:720});
   page.setDefaultNavigationTimeout(120000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const {sheet}=await import('../web/gami/fold.mjs');
@@ -467,7 +467,7 @@ test('独立分开模式点边展开、取消、撤销、刷新与窄屏触控',
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}));
   const xauth=process.env.XAUTHORITY||fs.readdirSync('/tmp').filter(n=>n.startsWith('xauth_')).map(n=>path.join('/tmp',n)).find(f=>fs.existsSync(f));
   const browser=await require('puppeteer-core').launch({ignoreDefaultArgs:['--disable-dev-shm-usage'],executablePath:chromium,headless:process.env.GAMI_HEADLESS==='1',env:{...process.env,...(xauth?{XAUTHORITY:xauth}:{})},args:[...(process.env.GAMI_SOFTWARE==='1'?['--use-angle=swiftshader','--enable-unsafe-swiftshader']:[]),'--no-sandbox','--no-first-run','--no-default-browser-check','--no-proxy-server']});
-  t.after(()=>require('./gami-browser-cleanup.cjs')(browser));const page=await browser.newPage(),errors=[];page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>errors.push(e.message));
+  t.after(()=>require('./gami-browser-cleanup.cjs')(browser));const page=await browser.newPage(),errors=[];await page.evaluateOnNewDocument(()=>sessionStorage.setItem('gami.precision','on'));page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>errors.push(e.message));
   await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),width:1000,height:760});await page.goto(process.env.GAMI_TEST_URL||'http://127.0.0.1:'+server.address().port,{waitUntil:'domcontentloaded'});
   const {sheet,fold}=await import('../web/gami/fold.mjs'),{foldCreases}=await import('../web/gami/paper-topology.mjs');
   const fixture={id:'paper',front:'#668f99',back:'#f5ead3',seed:91,thickness:.008,x:0,y:0,rot:0,placed:false,folded:true,faces:fold(sheet(),[[-1,0]],[1,0],180),creases:foldCreases(sheet(),[[-1,0]],[1,0])};
@@ -632,7 +632,7 @@ test('浏览器预折痕双模式、弯折角球、整轮取消与双角鼠标�
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}));
   const xauth=process.env.XAUTHORITY||fs.readdirSync('/tmp').filter(n=>n.startsWith('xauth_')).map(n=>path.join('/tmp',n)).find(f=>fs.existsSync(f));
   const browser=await require('puppeteer-core').launch({ignoreDefaultArgs:['--disable-dev-shm-usage'],executablePath:'/usr/bin/chromium',headless:process.env.GAMI_HEADLESS==='1',env:{...process.env,...(xauth?{XAUTHORITY:xauth}:{})},args:[...(process.env.GAMI_SOFTWARE==='1'?['--use-angle=swiftshader','--enable-unsafe-swiftshader']:[]),'--no-sandbox','--no-first-run','--no-default-browser-check','--no-proxy-server']});
-  t.after(()=>require('./gami-browser-cleanup.cjs')(browser));const page=await browser.newPage(),errors=[];page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>errors.push(e.message));
+  t.after(()=>require('./gami-browser-cleanup.cjs')(browser));const page=await browser.newPage(),errors=[];await page.evaluateOnNewDocument(()=>sessionStorage.setItem('gami.precision','on'));page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>errors.push(e.message));
   await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),width:1000,height:760});await page.goto(process.env.GAMI_TEST_URL||'http://127.0.0.1:'+server.address().port,{waitUntil:'domcontentloaded'});
   const {sheet,fold}=await import('../web/gami/fold.mjs'),{foldCreases}=await import('../web/gami/paper-topology.mjs');
   const blank={id:'paper',front:'#668f99',back:'#f5ead3',seed:91,thickness:.008,x:0,y:0,rot:0,placed:false,folded:false,faces:sheet()};
@@ -714,7 +714,7 @@ test('游戏 HUD 设置键盘操作、模式按钮及横竖屏编号避让', {ti
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}));
   const xauth=process.env.XAUTHORITY||fs.readdirSync('/tmp').filter(n=>n.startsWith('xauth_')).map(n=>path.join('/tmp',n)).find(f=>fs.existsSync(f));
   const browser=await require('puppeteer-core').launch({ignoreDefaultArgs:['--disable-dev-shm-usage'],executablePath:'/usr/bin/chromium',headless:process.env.GAMI_HEADLESS==='1',timeout:120000,env:{...process.env,...(xauth?{XAUTHORITY:xauth}:{})},args:[...(process.env.GAMI_SOFTWARE==='1'?['--use-angle=swiftshader','--enable-unsafe-swiftshader']:[]),'--no-sandbox','--no-proxy-server']});
-  t.after(()=>require('./gami-browser-cleanup.cjs')(browser));const page=await browser.newPage(),errors=[];page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>errors.push(e.message));
+  t.after(()=>require('./gami-browser-cleanup.cjs')(browser));const page=await browser.newPage(),errors=[];await page.evaluateOnNewDocument(()=>sessionStorage.setItem('gami.precision','on'));page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>errors.push(e.message));
   const {sheet,fold}=await import('../web/gami/fold.mjs'),{foldCreases}=await import('../web/gami/paper-topology.mjs');
   const item={id:'paper',front:'#668f99',back:'#f5ead3',seed:91,thickness:.008,x:0,y:0,rot:0,placed:false,folded:true,faces:fold(sheet(),[[-1,0]],[1,0],180),creases:foldCreases(sheet(),[[-1,0]],[1,0])};
   await page.evaluateOnNewDocument(item=>localStorage.setItem('gami.desks.v1',JSON.stringify([{version:1,id:'desk',name:'HUD',items:[item],active:item.id}])),item);
@@ -732,6 +732,10 @@ test('游戏 HUD 设置键盘操作、模式按钮及横竖屏编号避让', {ti
     assert.ok(visible.length>=2&&visible.every(p=>p.visible&&p.w>=44&&p.h>=44),'编号柄必须避开真实 HUD 并可直接触摸');
     await page.click('#settingsToggle');assert.ok(await page.$$eval('#pairHandles button:not(:disabled)',els=>els.every(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el})),'设置展开后编号继续避让');await page.click('#settingsClose');
   }
+  await page.click('#settingsToggle');await page.click('#precisionTools');
+  assert.equal(await page.$eval('#foldMode',e=>e.value),'fold','收起精确工具后恢复直接折叠');
+  assert.equal(await page.$eval('#pairHandles',e=>e.hidden),true,'收起精确工具后退出双角控制');
+  assert.equal(await page.$eval('#foldTools',e=>getComputedStyle(e).display),'none');
   assert.equal(await page.evaluate(()=>localStorage.getItem('gami.desks.v1')),before,'UI切换不改变纸形存档');assert.deepEqual(errors,[]);
 });
 
@@ -762,7 +766,7 @@ test('浏览器首次找折线跟手、抓取偏移、斜视及固定折轴回�
   const xauth=process.env.XAUTHORITY||fs.readdirSync('/tmp').filter(name=>name.startsWith('xauth_')).map(name=>path.join('/tmp',name)).find(file=>fs.existsSync(file))||path.join(process.env.HOME||'/home/as','.Xauthority');
   const browser=await puppeteer.launch({ignoreDefaultArgs:['--disable-dev-shm-usage'],executablePath:chromium,headless:process.env.GAMI_HEADLESS==='1',timeout:120000,env:{...process.env,DISPLAY:display,XAUTHORITY:xauth},args:[...(process.env.GAMI_SOFTWARE==='1'?['--use-angle=swiftshader','--enable-unsafe-swiftshader']:[]),'--no-sandbox','--no-first-run','--no-default-browser-check','--no-proxy-server']});
   t.after(()=>require('./gami-browser-cleanup.cjs')(browser));
-  const page=await browser.newPage();await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),width:1000,height:720});
+  const page=await browser.newPage();await page.evaluateOnNewDocument(()=>sessionStorage.setItem('gami.precision','on'));await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),width:1000,height:720});
   page.setDefaultNavigationTimeout(120000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const {sheet}=await import('../web/gami/fold.mjs');
