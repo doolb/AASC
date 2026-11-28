@@ -1,9 +1,12 @@
 import {corners,fold} from './fold.mjs';
 import {recordCreases,validPaperTopology} from './paper-topology.mjs';
+import {baseFaces} from './base-fold.mjs';
+import {isContinuous,pressedShape} from './hand-fold.mjs';
 
 // 待压平状态只保存重建参数；原始面片始终保持不变，避免反复拖动造成几何误差。
 export function heldFaces(item){
-  const h=item.heldFold;
+  if(item.baseFold)return baseFaces(item);
+  const h=item.heldFold?pressedShape(item,item.heldFold):null;
   return h?fold(item.faces,h.starts,h.dest,h.angle,h.curl):item.faces;
 }
 
@@ -28,14 +31,19 @@ export function validHeldFold(item){
   if(h.material!==undefined&&!point(h.material))return false;
   if(h.snapped!==undefined&&h.snapped!==true)return false;
   if(h.snapTarget!==undefined&&(!h.snapped||!point(h.snapTarget)))return false;
-  if(![180,-180].includes(h.angle)||!Number.isFinite(h.curl)||h.curl<0||h.curl>.42)return false;
+  if(h.handVersion!==undefined&&!isContinuous(h))return false;
+  if(h.foldSign!==undefined&&(!isContinuous(h)||![1,-1].includes(h.foldSign)))return false;
+  if(h.foldSign!==undefined&&h.angle!==0&&Math.sign(h.angle)!==h.foldSign)return false;
+  if(isContinuous(h)?!Number.isFinite(h.angle)||Math.abs(h.angle)>180:![180,-180].includes(h.angle))return false;
+  if(!Number.isFinite(h.curl)||h.curl<0||h.curl>.42)return false;
+  if(h.pressed!==undefined&&(!isContinuous(h)||!Array.isArray(h.pressed)||h.pressed.length>64||h.pressed.some((p,i)=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<0||p[1]>1||p[0]>=p[1]||(i>0&&p[0]<=h.pressed[i-1][1]))||Math.abs(h.angle)<150))return false;
   try{heldFaces(item);return true}catch{return false}
 }
 
 export function flattenHeldFold(item){
   const h=item.heldFold;
   if(!h)return false;
-  const faces=fold(item.faces,h.starts,h.dest,h.angle);
+  const faces=fold(item.faces,h.starts,h.dest,(h.foldSign||Math.sign(h.angle)||1)*180);
   recordCreases(item,h.starts,h.dest);
   item.faces=faces;item.folded=true;delete item.heldFold;delete item.layers;delete item.layerSpacingVersion;
   return true;

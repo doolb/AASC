@@ -3,6 +3,8 @@ import {bounds,corners} from './fold.mjs';
 import {heldFaces} from './held-fold.mjs';
 import {buildTopology,clipMaterialSegment,faceNormal,layerDisplacements,pointOnFace,paperThickness} from './paper-topology.mjs';
 import {sameCreaseAxis} from './separate.mjs';
+import {baseHandles} from './base-fold.mjs';
+import {isContinuous,pressLine} from './hand-fold.mjs';
 let overlayUpdate=null;
 export function setOverlayUpdate(update){overlayUpdate=update}
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(38,1,.1,90);
@@ -142,7 +144,12 @@ export function draw(){
     aim.set(mobile?1.18:0,mobile?.0:.54,0);camera.position.set(mobile?2.25:1.5,mobile?4.9:3.05,mobile?7.8:6.3);
     camera.setViewOffset(w,h,0,mobile?h*.12:0,w,h);
   }else{
-    camera.clearViewOffset();aim.copy(focus);camera.position.set(distance*Math.cos(pitch)*Math.sin(yaw),distance*Math.sin(pitch),distance*Math.cos(pitch)*Math.cos(yaw)).add(aim);
+    // 取景使用稳定的工具栏安全区，不读取拖动中变化的面板高度，避免纸张随状态跳动。
+    // 窄屏按实际宽高比退远，保证两侧直接抓取点仍在画布内。
+    const fit=Math.max(1,.82/(w/h)),viewDistance=distance*fit;
+    const shortLandscape=w>h&&h<500;
+    camera.setViewOffset(w,h,shortLandscape?Math.min(175,w*.21):0,shortLandscape?0:Math.min(75,h*.1),w,h);
+    aim.copy(focus);camera.position.set(viewDistance*Math.cos(pitch)*Math.sin(yaw),viewDistance*Math.sin(pitch),viewDistance*Math.cos(pitch)*Math.cos(yaw)).add(aim);
   }
   camera.lookAt(aim);camera.updateProjectionMatrix();
   // 操作点跟随可见的正背表面，旋转视角后不留在中面或已被覆盖的低层上。
@@ -238,11 +245,11 @@ function clear(){
 function line(group,a,b,color){
   const geo=new T.BufferGeometry().setFromPoints([a,b]);group.add(new T.Line(geo,new T.LineBasicMaterial({color})));
 }
-export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,separateAxis,activeSide){
+export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,separateAxis,activeSide,feedback={}){
   clear();
   for(const item of desk.items){
     const group=new T.Group(),faces=item.id===id&&preview?preview:heldFaces(item);
-    const thickness=paperThickness(item),offsets=item.id===id&&preview?(previewLayers||layerDisplacements(faces,thickness)):item.heldFold?layerDisplacements(faces,thickness):(item.layers||layerDisplacements(faces,thickness));
+    const thickness=paperThickness(item),offsets=item.id===id&&preview?(previewLayers||layerDisplacements(faces,thickness)):item.heldFold||item.baseFold?layerDisplacements(faces,thickness):(item.layers||layerDisplacements(faces,thickness));
     group.userData.id=item.id;group.userData.faces=faces;group.userData.offsets=offsets;
     group.position.set(item.x,0,item.y);group.rotation.y=item.rot;works.add(group);
     const tex=paperTexture(item.front,item.seed),back=paperTexture(item.back,item.seed+1),bump=creaseBump(tex,item.creases);
@@ -303,6 +310,25 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
       }
     }
     if(item.id!==id)continue;
+    if(tool==='fold'&&isContinuous(feedback.hand)){
+      const guide=pressLine(item,feedback.hand),point=t=>paperPosition(guide.a.map((v,i)=>v+(guide.b[i]-v)*t),[0,0,thickness*1.5]);
+      const stroke=(a,b,color)=>{
+        const geometry=new T.BufferGeometry().setFromPoints([point(a),point(b)]);
+        const mesh=new T.Line(geometry,new T.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:.85}));mesh.renderOrder=4;group.add(mesh);
+      };
+      for(const [a,b] of guide.ranges)stroke(a,b,feedback.press?0xe7993c:0x659a8e);
+      for(const [a,b] of feedback.hand.pressed||[])stroke(a,b,0x15775b);
+    }
+    if(feedback.base){
+      try{
+        group.updateWorldMatrix(true,true);
+        for(const uv of baseHandles(item,feedback.base.type)){
+          const anchor=materialProjection(group,item,faces,uv,offsets);if(!anchor)continue;
+          const marker=new T.Mesh(new T.SphereGeometry(.052,16,12),mat(0x36b49d));
+          marker.position.fromArray(anchor.local);marker.userData.id=item.id;marker.userData.uv=uv;group.add(marker);
+        }
+      }catch{ /* 不符合方纸条件时由操作区提示原因，不给错误纸形绘制抓取点。 */ }
+    }
     if(focusedId!==id){
       const center=new T.Box3().setFromObject(group).getCenter(vec(0,0,0));
       focus.copy(center);focusedId=id;
@@ -317,7 +343,7 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
     }
     if(item.placed)continue;
     const points=corners(item.faces), level=.037+faces.length*.001;
-    if(tool==='cut'&&grid&&!preview&&!item.heldFold){
+    if(tool==='cut'&&grid&&!preview&&!item.heldFold&&!item.baseFold){
       const [a,b,c,d]=bounds(faces),[rows,cols]=grid;
       for(let k=1;k<rows;k++){const y=b+(d-b)*k/rows;line(group,vec(a,level,y),vec(c,level,y),0x4c5d4e)}
       for(let k=1;k<cols;k++){const x=a+(c-a)*k/cols;line(group,vec(x,level,b),vec(x,level,d),0x4c5d4e)}

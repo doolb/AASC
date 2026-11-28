@@ -55,7 +55,7 @@ export function fold(faces,starts,target,degrees,curl=0){
     fixed=fixed.map(f=>clip(f,p=>-dist(p))).filter(f=>f.length);
     // 手工预览将折线附近弯成圆柱面。条带宽取自实际纸瓣，沿弧的纸长保持不变。
     const width=curl>0?Math.min(Math.max(...flap.flat().map(dist)),curl):0;
-    const radius=width/Math.PI;
+    const magnitude=Math.abs(angle),radius=magnitude>1e-8?width/magnitude:0;
     for(const face of flap.reverse()){
       const strips=[];
       if(width>1e-6){
@@ -70,10 +70,10 @@ export function fold(faces,starts,target,degrees,curl=0){
       for(const strip of strips)moved.push(strip.map(([x,y,z,u,v])=>{
         const d=dist([x,y]);
         let horizontal=d*Math.cos(angle),height=d*sine;
-        if(width>1e-6){
-          const theta=Math.min(Math.PI,Math.max(0,d/radius));
-          horizontal=radius*Math.sin(theta)-Math.max(0,d-width);
-          height=Math.sign(degrees)*radius*(1-Math.cos(theta));
+        if(width>1e-6&&magnitude>1e-8){
+          const theta=Math.min(magnitude,Math.max(0,d/radius)),tail=Math.max(0,d-width);
+          horizontal=radius*Math.sin(theta)+tail*Math.cos(angle);
+          height=Math.sign(degrees)*(radius*(1-Math.cos(theta))+tail*Math.sin(magnitude));
         }
         return [x+(horizontal-d)*nx,y+(horizontal-d)*ny,height,u,v];
       }));
