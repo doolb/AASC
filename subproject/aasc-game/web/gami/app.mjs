@@ -1,4 +1,5 @@
 import {createHandsControls} from './hands-controls.mjs';
+import {createTouchControls} from './touch-controls.mjs';
 import {createSelectionControls} from './selection-controls.mjs';
 import {validPins,pinsMatch,changePins} from './material-selection.mjs';
 import {createHandsView} from './hands-view.mjs';
@@ -19,7 +20,7 @@ import {sound,unlock,paperSound} from './sound.mjs';
 const $=id=>document.getElementById(id),uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9);
 const storageKey='gami.desks.v1';
 try{$('precisionTools').checked=sessionStorage.getItem('gami.precision')==='on'}catch{ /* 临时存储受限时默认使用鼠标双手辅助。 */ }
-let pairControls=null,baseControls=null,handsControls=null,paperSelection=null,hud=null,basePreview=null,pressMode=false;
+let pairControls=null,baseControls=null,handsControls=null,paperSelection=null,touchControls=null,hud=null,basePreview=null,pressMode=false;
 const handsView=createHandsView();
 let saves=JSON.parse(localStorage.getItem(storageKey)||'[]'),desk,id,tool='fold',selected=[],target=null,preview=null,previewLayers=null,candidate=null,gesture=null,history=[],timer,err='';
 const current=()=>desk?.items.find(p=>p.id===id);
@@ -101,6 +102,8 @@ function render(){
   if(handsControls?.busy){for(const key of ['add','undo','thickness','thicknessValue','precisionTools'])$(key).disabled=true;$('cancelFold').hidden=false;syncHUD({tool,busy:true,held:pending})}
   else $('precisionTools').disabled=!!gesture;
   if(isDirect()&&tool==='fold'&&!err&&!gesture&&!handsControls?.busy)$('hint').textContent=h?'拖动继续折 · Alt 沿线抹压 · Shift 拿起':'拖纸角折叠 · 右键扶纸 · Shift 拿起 · 滚轮缩放';
+  touchControls?.refresh();
+  if(touchControls?.touch&&isDirect()&&tool==='fold'&&!err&&!gesture&&!handsControls?.busy)$('hint').textContent=touchControls.hint;
   scene.show(desk,id,preview,selected,g,tool,snappedIndex>=0?(snapAnchor||{point:target}):null,previewLayers,separateAxis,gesture?.separating?gesture.side:null,{hand:candidate||item?.heldFold,press:pressMode,base:tool==='fold'&&isBase()?(base||{type:$('baseType').value,amount:0}):null});
   if(handsControls?.busy){handsControls.refresh();return}
   if(isDirect()&&gesture&&['fold','crease','press'].includes(gesture.action)){
@@ -110,6 +113,7 @@ function render(){
   }else handsView.show([]);
 }
 function enter(d){
+  touchControls?.reset();
   paperSelection?.clear();
   handsControls?.reset();
   baseControls?.cancel();pressMode=false;
@@ -126,6 +130,7 @@ function enter(d){
   if(migrated)save();if(warning)say(warning);
 }
 function home(){
+  touchControls?.reset();
   paperSelection?.clear();
   handsControls?.reset();
   baseControls?.cancel();pressMode=false;
@@ -229,6 +234,7 @@ $('foldType').onchange=()=>{baseControls?.cancel();pressMode=false;reset();rende
 $('precisionTools').onchange=()=>{
   if($('precisionTools').checked&&!requireFreePaper()){$('precisionTools').checked=false;return}
   paperSelection?.clear();
+  touchControls?.reset();
   try{sessionStorage.setItem('gami.precision',$('precisionTools').checked?'on':'off')}catch{ /* 存储失败不阻断当前工具切换。 */ }
   handsControls?.reset();pairControls?.setEnabled(false);pressMode=false;tool='fold';$('foldType').value='hand';
   if(!current()?.heldFold)$('foldMode').value='fold';
@@ -287,6 +293,7 @@ $('pairMode').onclick=()=>{
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{
   if(b.dataset.tool!=='fold'&&!requireFreePaper())return;
   paperSelection?.clear();
+  touchControls?.reset();
   handsControls?.reset();
   pairControls?.setEnabled(false);
   if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pid});
@@ -370,10 +377,16 @@ function separationAngle(item,g,e){
 }
 $('view').onpointerdown=e=>{
   if($('studio').hidden||pairControls?.busy)return;
-  if(!gesture&&!handsControls.busy&&paperSelection.prepare(e))return;
-  if(!gesture&&handsControls.down(e))return;
+  const action=touchControls.action(e);
+  if(!gesture&&!handsControls.busy&&action.kind==='press'&&(!current()?.heldFold&&!current()?.creases?.length||current()?.heldFold&&Math.abs(current().heldFold.angle)<150)){say('先将纸瓣折到接近合拢，再沿折线抹压');return}
+  if(!gesture&&!handsControls.busy&&isDirect()&&tool==='fold'&&action.kind==='support'){
+    const hit=paperSelection.pick(e)||scene.gripHit(e);if(!hit)return;
+    gesture={pid:e.pointerId,action:'support',uv:hit.uv,x:e.clientX,y:e.clientY,cancelled:false};$('view').setPointerCapture(e.pointerId);return;
+  }
+  if(!gesture&&!handsControls.busy&&!action.whole&&!['press','support'].includes(action.kind)&&paperSelection.prepare(e))return;
+  if(!gesture){const handled=handsControls.down(e);if(handled||handsControls.busy)return}
   if(isDirect()&&e.button!==0){gesture={pid:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,action:'orbit'};$('view').setPointerCapture(e.pointerId);return}
-  if(isDirect()&&e.altKey&&current()?.heldFold&&Math.abs(current().heldFold.angle)>=150)pressMode=true;
+  if(isDirect()&&(e.altKey||action.kind==='press')&&current()?.heldFold&&Math.abs(current().heldFold.angle)>=150)pressMode=true;
   if(!gesture&&tool==='fold'&&isBase()&&baseControls.down(e))return;
   if(gesture){
     if(e.pointerType==='touch'&&gesture.action==='orbit'&&!gesture.second){
@@ -394,7 +407,7 @@ $('view').onpointerdown=e=>{
     }
   }
   $('view').setPointerCapture(e.pointerId);
-  gesture={pid:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,start:hit.world,action:'orbit'};
+  gesture={pid:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,start:hit.world,action:'orbit',touchMode:action.kind};
   if(!hit.id&&(tool==='fold'||tool==='separate')){reset();render()}
   if(!hit.id||!hit.world)return;
   if(id!==hit.id){pressMode=false;pairControls?.reset();id=hit.id;separateAxis=null;reset()}const item=current();
@@ -406,7 +419,7 @@ $('view').onpointerdown=e=>{
     if(isBase()){gesture.action='orbit';render();return}
     if(pressMode&&item.heldFold){
       const line=pressLine(item),a=scene.projectPaperPosition(item,line.a),b=scene.projectPaperPosition(item,line.b);
-      Object.assign(gesture,{action:'press',pressScreen:{x:e.clientX,y:e.clientY},quickPress:isDirect()&&e.altKey,line,a,b,pressPrevious:pressSample({x:e.clientX,y:e.clientY},a,b,e.pointerType==='touch'?30:20),pressState:structuredClone(item.heldFold)});
+      Object.assign(gesture,{action:'press',pressScreen:{x:e.clientX,y:e.clientY},quickPress:isDirect()&&(e.altKey||action.kind==='press'),line,a,b,pressPrevious:pressSample({x:e.clientX,y:e.clientY},a,b,e.pointerType==='touch'?30:20),pressState:structuredClone(item.heldFold)});
       render();return;
     }
     if(item.heldFold){
@@ -462,10 +475,12 @@ $('view').onpointerdown=e=>{
   render();
 };
 $('view').onpointermove=e=>{
+  if(paperSelection.move(e))return;
   paperSelection?.hover(e);
   if(handsControls.move(e))return;
   if(baseControls.move(e))return;
   if(!gesture)return;const g=gesture;
+  if(g.action==='support'){if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>8)g.cancelled=true;return}
   if(e.pointerId===g.pid&&g.action==='press'){
     g.pressScreen={x:e.clientX,y:e.clientY};
     const t=pressSample(g.pressScreen,g.a,g.b,e.pointerType==='touch'?30:20);
@@ -479,7 +494,7 @@ $('view').onpointermove=e=>{
   }
   if(e.pointerId===g.pid&&g.locked){
     const screen={x:g.baseScreen.x+e.clientX-g.x-g.surfaceOffset.x,y:g.baseScreen.y+e.clientY-g.y-g.surfaceOffset.y},sign=g.locked.foldSign||Math.sign(g.locked.angle)||1;
-    const angle=closestOrbitAngle(a=>scene.projectPaperPosition(current(),handPoint(current(),g.locked,g.source,sign*a)),screen,Math.abs(g.angle),0,180);
+    const angle=g.touchMode==='lift'?Math.max(0,Math.min(180,Math.abs(g.locked.angle)+(e.clientY-g.y)*.6)):closestOrbitAngle(a=>scene.projectPaperPosition(current(),handPoint(current(),g.locked,g.source,sign*a)),screen,Math.abs(g.angle),0,180);
     g.angle=sign*angle;g.curl=handCurl(g.locked,g.angle);
     makePreview(g.curl);render();paperSound('drag');return;
   }
@@ -562,10 +577,20 @@ $('view').onpointermove=e=>{
 };
 // 只有有效松手才保存重建参数；指针取消和无效拖动保留操作前的纸形。
 function finishGesture(e){
+  if(paperSelection.end(e))return;
   if(handsControls.end(e))return;
   if(baseControls.end(e))return;
   const g=gesture;
   if(!g||(e.pointerId!==g.pid&&e.pointerId!==g.second))return;
+  if(g.action==='support'){
+    gesture=null;if(e.type==='pointerup'&&!g.cancelled){handsControls.setSupport(g.uv);touchControls.supportDone()}
+    if($('view').hasPointerCapture(e.pointerId))$('view').releasePointerCapture(e.pointerId);render();if(e.type==='pointerup'&&!g.cancelled)say('已设置扶纸点，拖动另一侧');return;
+  }
+  // 空白缩放松开一指后延续视角操作，不能让遗留触点变成新的纸面抓取。
+  if(g.action==='orbit'&&g.second&&e.type==='pointerup'){
+    if(e.pointerId===g.pid){g.pid=g.second;g.lastX=g.secondX;g.lastY=g.secondY}
+    g.x=g.lastX;g.y=g.lastY;delete g.second;return;
+  }
   if(g.action==='press'){
     if(e.type==='pointerup'&&candidate){
       const item=current(),next={...structuredClone(item),heldFold:structuredClone(candidate)};
@@ -620,7 +645,16 @@ baseControls=createBaseControls({
   onCancel:()=>{reset();render()},
   onStatus:message=>{err=message;render()}
 });
-addEventListener('blur',()=>{handsControls?.cancel();baseControls?.cancel();if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pid})});
+function cancelInput(){
+  paperSelection?.cancelPending();handsControls?.cancel();baseControls?.cancel();
+  const g=gesture;if(g)finishGesture({type:'pointercancel',pointerId:g.pid});
+  for(const pid of [g?.pid,g?.second])if(pid!==undefined&&$('view').hasPointerCapture(pid))$('view').releasePointerCapture(pid);
+  pressMode=false;
+}
+addEventListener('blur',cancelInput);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelInput()});
+addEventListener('orientationchange',cancelInput);
+addEventListener('resize',()=>{if(gesture||handsControls?.busy)cancelInput();paperSelection?.cancelPending()});
 pairControls=createPairControls({
   getItem:()=>current(),
   onPreview:(result,axis)=>{preview=result.faces;previewLayers=result.layers;separateAxis=axis;render()},
@@ -632,7 +666,7 @@ pairControls=createPairControls({
   onStatus:message=>{err=message;$('hint').textContent=message;$('hint').title=message;for(const key of ['thickness','thicknessValue'])$(key).disabled=!!gesture||!!pairControls?.busy;$('cancelFold').hidden=!current()?.heldFold&&!preview&&!pairControls?.hasPreview;syncHUD({tool,busy:!!gesture||!!pairControls?.busy,held:!!current()?.heldFold});pairControls?.refresh()}
 });
 handsControls=createHandsControls({
-  getItem:current,getSelection:()=>paperSelection,enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',showHands:points=>handsView.show(points),
+  getItem:current,getSelection:()=>paperSelection,getAction:e=>touchControls.action(e),enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',showHands:points=>handsView.show(points),
   onPreview:faces=>{preview=faces;render()},
   onCommit:(faces,whole,metric,pose)=>{
     const item=current();remember();
@@ -648,6 +682,7 @@ handsControls=createHandsControls({
   onCancel:()=>{reset();render()},onStatus:message=>{$('hint').textContent=message;$('hint').title=message}
 });
 paperSelection=createSelectionControls({
+  isTouch:()=>!!touchControls?.touch,
   getItem:current,enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',busy:()=>!!gesture||!!handsControls?.busy,
   onPins:(selection,fix)=>{
     const item=current();if(!item||gesture||handsControls.busy)return;
@@ -659,6 +694,7 @@ paperSelection=createSelectionControls({
     }catch(error){say(error.message)}
   }
 });
+touchControls=createTouchControls({enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',onChange:()=>{cancelInput();render()},onStatus:message=>{$('hint').textContent=message;paperSelection.refresh()}});
 scene.setOverlayUpdate(()=>{pairControls?.refresh();paperSelection?.refresh()});
 hud=initHUD(()=>pairControls?.refresh());
 document.addEventListener('pointerdown',unlock,{once:true});document.addEventListener('keydown',unlock,{once:true});home();

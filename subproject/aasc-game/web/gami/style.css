@@ -47,3 +47,11 @@ button,select{transition:background .15s,color .15s,box-shadow .15s,transform .1
 #paperSelection[hidden]{display:none}#paperSelection line{stroke-width:5;stroke-linecap:round}
 #paperSelection .hovered{stroke:#e0a34d;fill:#e0a34d44}#paperSelection .selected{stroke:#278478;fill:#70baae66}
 #paperSelection circle{stroke-width:2}#paperSelection .pinned{stroke:#a8492c;fill:#f5c393;stroke-width:3}
+/* 触屏入口提供滚轮/键盘动作的等价操作，矮横屏将工具放到侧边并允许内部滚动。 */
+#touchTools{font-size:12px}#touchTools select,#touchTools button{min-height:44px}#touchAction{flex:1;min-width:0;max-width:100%}
+#touchWhole[aria-pressed=true]{background:#315e58;color:#fffaf0}
+#studio.touchInput #panel{max-height:48dvh;overflow-y:auto;overscroll-behavior:contain}
+#studio.touchInput #hint{white-space:normal}#view{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+@media(pointer:coarse){button,select{touch-action:manipulation}#settingsPanel{max-height:calc(100dvh - 90px);overflow-y:auto}}
+@media(max-height:550px) and (orientation:landscape){#studio.touchInput #panel{left:auto;right:max(12px,env(safe-area-inset-right));transform:none;bottom:max(12px,env(safe-area-inset-bottom));width:280px;max-height:calc(100dvh - 80px)}#studio.touchInput #panel .tabs button{height:44px;min-height:44px}#studio.touchInput .toolIcon{font-size:18px}}
+@media(max-width:600px){#settingsPanel{top:calc(60px + env(safe-area-inset-top))}#actionTray{top:calc(68px + env(safe-area-inset-top))}#settingsToggle{right:max(12px,env(safe-area-inset-right))}.studioHead{left:max(12px,env(safe-area-inset-left))}}

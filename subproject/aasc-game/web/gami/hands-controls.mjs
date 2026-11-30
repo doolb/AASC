@@ -4,7 +4,7 @@ import {gripModel,materialGrip,gripPoint,moveGrips,carryFaces,supportPoint,mater
 import {uvKey} from './material-selection.mjs';
 
 // 鼠标只操纵一只手，另一只手自动扶住；触控第二指替换自动扶点，两个目标独立求解。
-export function createHandsControls({getItem,getSelection=()=>null,enabled,onPreview,onCommit,onCancel,onStatus,showHands}){
+export function createHandsControls({getItem,getSelection=()=>null,getAction=()=>({kind:'move',whole:false}),enabled,onPreview,onCommit,onCancel,onStatus,showHands}){
   const canvas=document.getElementById('view');let active=null,pin=null,frame=0;
   const release=id=>{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id)};
   const clear=()=>{const ids=active?[...active.pointers.keys()]:[];active=null;cancelAnimationFrame(frame);frame=0;ids.forEach(release);showHands([])};
@@ -40,7 +40,8 @@ export function createHandsControls({getItem,getSelection=()=>null,enabled,onPre
         result=moveGrips(a.model,grips,targets);
       }
       a.faces=result.faces;a.changed=JSON.stringify(a.faces)!==JSON.stringify(a.source);onPreview(a.faces);
-      onStatus(result.blocked?'纸层接触或已拉紧 · 换个方向或滚轮抬起':a.whole?'双手拿起 · 滚轮抬高 · Q/E 旋转 · 松手保持':a.pressing?'另一只手扶住 · 沿折痕轻压 · 松手保持':'另一只手已扶住 · 滚轮抬起/放下 · 松手保持');refresh();
+      const hint=a.touch?(a.kind==='lift'?'上下拖动抬放 · 松手保持':a.kind==='rotate'?'左右拖动转纸 · 松手保持':'拖动操纸 · 可切换抬放手势'):(a.whole?'双手拿起 · 滚轮抬高 · Q/E 旋转 · 松手保持':'另一只手已扶住 · 滚轮抬起/放下 · 松手保持');
+      onStatus(result.blocked?'纸层接触或已拉紧 · 换方向或抬起':a.pressing?'另一只手扶住 · 沿折痕轻压 · 松手保持':hint);refresh();
     }catch(error){onStatus(error.message)}
   }
   const queue=()=>{if(!frame)frame=requestAnimationFrame(update)};
@@ -49,8 +50,10 @@ export function createHandsControls({getItem,getSelection=()=>null,enabled,onPre
     reset(){pin=null;this.cancel()},
     cancel(){if(!active)return;clear();onCancel()},
     refresh,
+    setSupport(uv){const item=getItem();if(!item||active)return;pin={id:item.id,uv};showHands([{...scene.projectPaperPosition(item,materialPoint(heldFaces(item),uv)),label:'按住'}]);onStatus('已换扶纸位置 · 拖动另一侧')},
     down(e){
       if(!enabled())return false;
+      const action=getAction(e);if(action.kind==='support')return false;
       const hit=pick(e),item=getItem();
       if(!hit||hit.id!==item?.id)return false;
       if(e.button===2){
@@ -59,15 +62,15 @@ export function createHandsControls({getItem,getSelection=()=>null,enabled,onPre
       }
       if(e.button!==0)return false;
       if(active){
-        if(e.pointerType!=='touch'||active.pointers.size>=2||active.whole)return true;
+        if(e.pointerType!=='touch'||active.pointers.size>=2||active.whole||active.kind!=='move')return true;
         const a=active,grip=materialGrip(a.model,hit.uv),origin=gripPoint(a.model,grip);
         if(a.model.fixed.size&&grip.ids.some((id,i)=>grip.weights[i]>.001&&a.model.fixed.has(id))){onStatus('这个位置已固定，请先解除固定');return true}
         a.pointers.set(e.pointerId,{uv:hit.uv,grip,origin,members:[{grip,origin}],x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,height:0});
         canvas.setPointerCapture(e.pointerId);refresh();return true;
       }
       // 首次找折线和已锁定单轴的翻动由原手工几何完成；Shift 整体拿起仍须遵守固定点限制。
-      if(!e.shiftKey&&!item.placed&&(item.heldFold||!item.creases?.length))return false;
-      const source=heldFaces(item),whole=e.shiftKey||!!item.placed;
+      if(!e.shiftKey&&!action.whole&&!item.placed&&(item.heldFold||!item.creases?.length))return false;
+      const source=heldFaces(item),whole=e.shiftKey||action.whole||!!item.placed;
       if(whole&&item.gripPins?.length){onStatus('纸上有固定点，请先解除固定再拿起整纸');return true}
       try{
         const model=whole?null:gripModel({...item,faces:source}),grip=model?materialGrip(model,hit.uv):null;
@@ -79,14 +82,18 @@ export function createHandsControls({getItem,getSelection=()=>null,enabled,onPre
         const supportGrip=model&&!keys.has(uvKey(support))?materialGrip(model,support):null;
         if(!whole&&!group.length&&Math.hypot(...support.map((v,k)=>v-hit.uv[k]))<.03){onStatus('请抓扶纸点的另一侧，或按 Shift 拿起整纸');return true}
         const members=model?uvs.map(uv=>{const grip=materialGrip(model,uv);return {grip,origin:gripPoint(model,grip)}}):[];
-        active={item,source,faces:source,whole,model,pressing:e.altKey,support,supportGrip,supportPosition:materialPoint(source,support),angle:0,changed:false,pointers:new Map([[e.pointerId,{uv:hit.uv,grip,origin,members,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,height:e.altKey?-.06:0}]])};
+        const pressing=e.altKey||action.kind==='press';
+        active={item,source,faces:source,whole,model,kind:action.kind,touch:e.pointerType==='touch',pressing,support,supportGrip,supportPosition:materialPoint(source,support),angle:0,changed:false,pointers:new Map([[e.pointerId,{uv:hit.uv,grip,origin,members,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,height:pressing?-.06:0}]])};
         canvas.setPointerCapture(e.pointerId);onPreview(source);onStatus(whole?'双手拿起 · 拖动移动 · 滚轮抬高 · Q/E 旋转':'捏住纸面 · 另一只手自动扶住');refresh();return true;
       }catch(error){onStatus(error.message);return true}
     },
     move(e){
       if(!active)return false;const p=active.pointers.get(e.pointerId);if(!p)return true;
-      p.lastX=e.clientX;p.lastY=e.clientY;
-      if(Math.hypot(p.lastX-p.x,p.lastY-p.y)>2)queue();return true;
+      const dx=e.clientX-p.x,dy=e.clientY-p.y;
+      if(active.kind==='lift')p.height=Math.max(-2,Math.min(2,-dy*.006));
+      if(active.kind==='rotate')active.angle=dx*.01;
+      if(!['lift','rotate'].includes(active.kind)){p.lastX=e.clientX;p.lastY=e.clientY}
+      if(Math.hypot(dx,dy)>2)queue();return true;
     },
     wheel(e){
       if(!active)return false;e.preventDefault();

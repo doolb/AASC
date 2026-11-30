@@ -17,7 +17,7 @@ module.exports=async(t,viewport={width:820,height:640})=>{
   const creased=structuredClone(original);for(const [a,b] of [[[-1,0],[1,0]],[[0,-1],[0,1]],[[-1,-1],[1,1]],[[-1,1],[1,-1]]])precreaseFold(creased,[a],b);
   const seed=async(item=creased)=>{
     await page.evaluate(item=>{sessionStorage.removeItem('gami.precision');localStorage.setItem('gami.desks.v1',JSON.stringify([{version:1,id:'desk',name:'双手鼠标验证',items:[item],active:item.id}]))},item);
-    await page.reload({waitUntil:'domcontentloaded'});await page.click('#resume');
+    await page.reload({waitUntil:'domcontentloaded'});if(viewport.hasTouch)await page.tap('#resume');else await page.click('#resume');
   };
   const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0]);
   const screen=uv=>page.evaluate(async uv=>{const item=JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0];return (await import('./scene.mjs')).projectedMaterialPoint(item,uv)},uv);
