@@ -24,9 +24,9 @@ export function createTouchControls({enabled,onChange,onStatus}){
 // 按有效松手执行按钮原有动作，同时丢弃随后可能出现的兼容 click，避免切换两次。
 function installTouchButtons(){
   const pending=new Map(),button=e=>e.target.closest?.('button');
-  let lastPointer='mouse',activatedAt=-Infinity;
+  let lastPointer='mouse',suppressClick=false;
   document.addEventListener('pointerdown',e=>{
-    lastPointer=e.pointerType;
+    lastPointer=e.pointerType;suppressClick=false;
     if(e.pointerType!=='touch')return;
     for(const tap of pending.values())tap.cancelled=true;
     const target=button(e);if(target&&!target.disabled)pending.set(e.pointerId,{target,x:e.clientX,y:e.clientY,cancelled:pending.size>0});
@@ -37,11 +37,15 @@ function installTouchButtons(){
     const tap=pending.get(e.pointerId);if(!tap)return;pending.delete(e.pointerId);
     const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('button');
     if(tap.cancelled||tap.target.disabled||hit!==tap.target)return;
-    activatedAt=performance.now();tap.target.click();
+    // 必须在执行动作前记录本次触控；材料求解可能同步阻塞数秒，不能靠时间窗口去重。
+    suppressClick=true;tap.target.click();
   },true);
   document.addEventListener('click',e=>{
     // 原按钮在动作后可能禁用或消失，兼容点击会被浏览器投到相邻按钮，不能只按原目标去重。
-    if(button(e)&&e.isTrusted&&e.detail>0&&lastPointer==='touch'&&performance.now()-activatedAt<800){e.preventDefault();e.stopImmediatePropagation()}
+    if(!button(e)||!e.isTrusted||e.detail===0||lastPointer!=='touch'||!suppressClick)return;
+    suppressClick=false;e.preventDefault();e.stopImmediatePropagation();
   },true);
+  // 新的指针或键盘输入开始独立操作；程序click和辅助激活不消费触屏兼容点击标记。
+  document.addEventListener('keydown',()=>{suppressClick=false},true);
   const clear=()=>pending.clear();addEventListener('blur',clear);addEventListener('orientationchange',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear()});
 }
