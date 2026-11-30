@@ -14,9 +14,10 @@ module.exports=async(t,viewport={width:820,height:640})=>{
   t.after(()=>require('./gami-browser-cleanup.cjs')(browser));
   const target=process.env.GAMI_TEST_URL||'http://127.0.0.1:'+server.address().port;
   const assetRoot=new URL('./',target);
+  const gameResource=value=>{const url=new URL(value);return url.origin===assetRoot.origin&&url.pathname.startsWith(assetRoot.pathname)};
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
-  page.on('requestfailed',r=>errors.push(r.url()+': '+r.failure()?.errorText));
-  page.on('response',r=>{const url=new URL(r.url());if(r.status()>=400&&url.origin===assetRoot.origin&&url.pathname.startsWith(assetRoot.pathname))errors.push(r.status()+' '+r.url())});
+  page.on('requestfailed',r=>{if(gameResource(r.url()))errors.push(r.url()+': '+r.failure()?.errorText)});
+  page.on('response',r=>{if(r.status()>=400&&gameResource(r.url()))errors.push(r.status()+' '+r.url())});
   page.setDefaultTimeout(60000);page.setDefaultNavigationTimeout(120000);
   await page.setViewport({deviceScaleFactor:Number(process.env.GAMI_TEST_SCALE||1),...viewport});await page.goto(target,{waitUntil:'domcontentloaded'});
   const {sheet}=await import('../web/gami/fold.mjs'),{precreaseFold}=await import('../web/gami/held-fold.mjs');

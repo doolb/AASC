@@ -1,9 +1,11 @@
 ### 鸢一折纸慢处理触屏按钮去重修复
 
-- ✅ [2026-11-30] 修复固定按钮处理超过800ms时，兼容点击误投解除按钮的问题；按用户确认重新开展发布验收。
+- ✅ [2026-11-30] 修复固定按钮处理超过800ms时，兼容点击误投解除按钮的问题，并重新发布外网。
   - `touch-controls.mjs` 改为本次触控已执行标记，在兼容点击消费或新指针/键盘输入时清理，无时间窗口；程序激活不消费标记。材料、存档和操纸逻辑未改变。
-  - 新增慢处理浏览器回归并接入 `npm run test:gami`：2100ms同步阻塞复现旧版误解除，修复后通过，覆盖后续触控、鼠标、键盘、程序激活及滑动/取消。实际移动端综合功能断言通过，新增资源监测暴露测试服务favicon缺失，已修正fixture；后续完整结果见self-test和发布记录。
-  - 同步design/spec/task/todo/self-test，fixture支持GAMI_TEST_URL供同一用例验证公网；独立静态网页不改变Offline打包输入，未构建APK。
+  - 新增慢处理浏览器回归并接入 `npm run test:gami`：2100ms同步阻塞复现旧版误解除，修复后通过，覆盖后续触控、鼠标、键盘、程序激活及滑动/取消。公网三项移动端流程全部通过，本轮共4项唯一检查；图标请求异常和主动中断的中间批次如实保留于self-test，不计为成功。
+  - 运行时代码 `8e8a41d5`，23个静态资源/863624字节，校验后原子切换至 https://c.aasc.us/mnt/game/gami/ ，公网23资源及首页HTTP200且大小/SHA-256一致。清单摘要 `62380cdd970d3d6a7ece64a072df068e9b60787c59664d712addc8ff9d30ade7`。
+  - 旧版保留于 `/home/as/a/game/gami.backup-gami-publish-fixed-20261130-dx4a6x9v`；证据 `/mnt/AASC/tmp/gami-publish-fixed-20261130-dx4a6x9v/`，含清单、摘要、最终浏览器日志和截图。
+  - 同步design/spec/task/todo/self-test，已移除实施待办；fixture支持GAMI_TEST_URL并只归属游戏目录资源错误，主站图标取消不误计为游戏失败。独立静态网页不改变Offline打包输入，未构建APK；真实Android/iOS验收仍保留。
 
 ### 鸢一折纸触屏版本发布校验与回退
 
