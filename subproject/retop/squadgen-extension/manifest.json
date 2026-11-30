@@ -28,5 +28,14 @@
     "bytes": 48211,
     "sha256": "1151d87b91c97caf90c65b9b08bdc55f601f463f96432c0f8ff7a248a37e30bd"
   },
-  "purpose": "Source-only transfer; bundle preserves exact source_commit required by LoRA identity checks. No model weights, environments, caches, or generated outputs."
+  "purpose": "Source-only transfer; bundle preserves exact source_commit required by LoRA identity checks. No model weights, environments, caches, or generated outputs.",
+  "optional_overlays": [
+    {
+      "path": "preparation-overlay/manifest.json",
+      "sha256": "a9a15e543ca16a398771e5c22cd0458a343671aa1904d242ead51fbad1cf1738",
+      "kind": "uncommitted-preparation-overlay",
+      "base_commit": "3710e789b9575821ec3610eb03002c787d28af4f",
+      "apply_after_base_verification": true
+    }
+  ]
 }

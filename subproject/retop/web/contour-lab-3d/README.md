@@ -1,5 +1,23 @@
 # Contour Lab 3D
 
+## 原高模四视图
+
+打开 [四视图网页](four-view.html) 或 [离线单文件](dist/four-view.html)，选择原OBJ/STL/网格JSON及可选单张PNG/JPEG/WebP贴图，点击“生成四视图”。输出正面、右侧、背面及前右斜上45°，每张1024×1024；可分别下载或下载2048×2144带标签拼图。全部视图采用统一正交比例，Y向上、+Z正面，斜视方位角和俯视角均45°。
+
+直接渲染原几何和原UV，不执行减面或拓扑修补，也不需要Blender。有贴图时保留贴图本色；没有贴图则显示灰模。仅支持单张颜色贴图，缺失原UV时不会自动生成。现有OBJ解析器会忽略重复顶点索引的无效面，界面显示实际渲染面数。
+
+构建仍使用 `node web/contour-lab-3d/build.mjs`。验证：`node web/contour-lab-3d/tests/four-view.cjs` 和 `node web/contour-lab-3d/tests/four-view-browser.cjs`。百万面模型在Worker中读取，单份GPU数据顺序渲染四图；处理时可取消。
+
+## 只生成低模
+
+打开 [独立低模页面](low-only.html)，或直接双击 [离线单文件](dist/low-only.html)。选择一个 OBJ/STL/网格 JSON，可同时选择一张 PNG/JPEG/WebP 颜色图；只需设置目标三角面数（48～65536，默认500）。生成只运行低模档，自动展开 UV 并在有贴图时烘焙颜色。默认显示彩色真实线框，可切换正面、右侧、背面、斜视或UV。颜色图默认1024²，以2×子采样减轻锯齿，图岛扩边8像素。
+
+UV或烘焙失败时仍保留可导出的低模几何。可下载包含 OBJ、MTL、PNG、UV SVG 和处理报告的模型ZIP包，也可分别下载并放在同一目录。新增“导出彩色布线四视图”，输出2048×2144 PNG；真实多边形边包含深度遮挡，不把四边面渲染对角线绘成布线。少量定向冲突会在工作副本内修复（删除面积不超过0.5%，拆分断开的顶点扇），原文件不变；严重拓扑错误明确停止。面数是上限，实际面数可能更少；不足以保留结构时会提示增加面数。
+
+低预算下若常规减面超出上限，单档入口会自动归并微小碎片和小开口，并在误差限制内减少边界点；保留主要外形和明显孔洞，装饰细节尽量交给贴图。归并后仍需通过预算、拓扑和形体误差检查，不保证任意模型都能降到任意面数。旧五档仍使用原严格策略。可运行 `node web/contour-lab-3d/tests/low-budget.cjs` 验证边界简化、孔洞保留和回退入口。
+
+构建：`node web/contour-lab-3d/build.mjs`（在 retop 子项目目录执行）。单档自测：`node web/contour-lab-3d/tests/low-only.cjs`；浏览器自测：`node web/contour-lab-3d/tests/low-only-browser.cjs`（默认本机Chrome，可用CHROME_PATH指定）。旧五档入口保持可用。
+
 浏览器内的三维保形减面与卡线候选工具。源码入口为 [index.html](index.html)，离线版为 [dist/index.html](dist/index.html)。独立于二维网页；不需要安装依赖、Blender、服务器求解器或CDN。通过Web Worker计算，原始网格只读。WebGL负责同步对照显示。
 
 公网入口：[c.aasc.us/mnt/contour-lab-3d/](https://c.aasc.us/mnt/contour-lab-3d/)。服务器静态文件为`/home/as/a/contour-lab-3d/index.html`，发布内容来自离线单文件；导入模型仍在浏览器本地计算。
@@ -79,6 +97,12 @@ JSON格式为`contour-lab-3d/manual-definitions`版本1，坐标空间`source-mo
 真实文件回归通过 `node subproject/retop/web/contour-lab-3d/tests/moxing-texture-browser.cjs <模型目录> [输出目录]` 执行，目录包含 `HIgh.obj`、`HIgh.mtl`、`HIGH.png`、`LOW.obj`、`lOW.tga`。本地文件与生成资源不写入 Git。
 
 默认参考是`srcmodel/Shoulder_Highpoly.fbx`的实际静态网格，只读提取2302顶点、4595多边形、4600三角面，并应用该源文件的静态XYZ模型变换。来源SHA保存在参考JSON中。`scripts/extract-reference.py`使用Python标准库，限单个静态参考网格，不是通用FBX场景导入器。方盒用于手动完整卡线测试，圆环用于孔洞拓扑测试；这些形状、名称和坐标不参与通用算法规则。
+
+## 已审查的参考约束
+
+单档页面会按原模型几何指纹匹配 `lingpai-guide-profile.js` 中的参考区域配置。当前令牌配置依据彩色布线参考图，保留内边框、顶部及左右卷纹分区；文字由贴图保留。分区内减面、分区边上收线、禁止跨分区四边合并；实际约束边和四边面数量写入模型包的 `report.json`。这不是把参考图的线覆盖到显示上。
+
+未匹配的模型继续原减面流程。约束过强无法满足预算时明确报错，不会偷偷关闭约束。区域坐标在配置中单独维护，不向普通页面增加参数；旧五档不应用该配置。
 
 ## CSI边界导线与四向场
 
@@ -590,3 +614,12 @@ UV页新增“按平滑组重新展开”，正式Worker只替换五档UV，复�
 复杂人物模式会为侧脸、后脑、躯干和四肢生成部位 UV。烘焙颜色时，从高模颜色图检查左右岛的兼容性，相容的区域可共享纹素。UV 预览、OBJ、图集线框和烘焙图使用同一份最终布局。
 
 启用“复杂人物”后，在“UV 与颜色贴图 → 人物 UV 纹素密度”分别填写七个部位的线性倍率。点击“应用倍率”会重新排放现有人物档位；当前档已有颜色图且已加载源贴图时会自动重新烘焙。点击“恢复美术比例”再应用可恢复默认。工程 JSON 保存已应用的倍率。
+
+## 连续轮廓低模（令牌专用配置）
+在 dist/low-only.html 导入原令牌 OBJ 与 PNG。匹配原件指纹后，使用从原高模投影提取的外轮廓构建连续薄实体，内部卷纹和金字由原贴图表现，避免管状卷纹产生穿孔。
+当前604三角等效、304顶点、8 UV岛；适用于小占比场景特效。它不是近距离浮雕重建，也不是任意模型自动识别轮廓。结构模式不使用输入面数硬减面；其他模型保持原单档流程。
+构面器 reference-assembly.js；专用配置 lingpai-guide-profile.js。实体/覆盖检查：tests/continuous-solid.cjs、tests/continuous-coverage.cjs；灰模浏览器验证：tests/continuous-solid-browser.cjs。
+
+## 小闪人物美术对照重建
+主网页启用“复杂人物”后，可将低模预算设为3200，导入HIgh.obj及HIGH.png，再烘焙2048颜色图。人物烘焙使用头部坐标方向投影与2倍超采样，减轻眉眼/鼻翼处最近点颜色漂移。其他模型仍使用原投影方式。
+独立复现实验脚本为 tests/moxing-artist-rebuild.cjs，制作入口只读高模，不读取LOW；tests/moxing-artist-compare.cjs单独用于美术对照。候选和报告在artifacts/moxing-artist-rebuild-2026-11-27。

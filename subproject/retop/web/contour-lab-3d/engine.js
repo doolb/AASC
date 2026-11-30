@@ -574,6 +574,54 @@ function createContour3D(){
     const transfer=(typeof createContourTextureTransfer==='function'?createContourTextureTransfer:require('./texture-transfer.js'))(api);
     transfer.restoreLevels(source,levels.slice(2),progress);
   }
+  // 单档入口只复用低模构建；UV失败不得撤销已经通过检查的几何。
+  function processLow(raw,triangleBudget=500,progress=()=>{},runOptions={}){
+    if(!Number.isInteger(triangleBudget)||triangleBudget<48||triangleBudget>65536)throw Error('目标三角面数须为48～65536的整数。');
+    const original=validate(raw),signature=fingerprint(raw),options=settingsFor({lowTriangleBudget:triangleBudget,characterTemplate:false,guideRegularization:0,guideCornerMergeDistance:0});
+    const profile=runOptions.guideProfile?.sourceFingerprint===signature?runOptions.guideProfile:null;
+    let work;
+    if(profile?.assembly){
+      progress('按参考图重建独立底板、边框和卷纹');
+      const factory=typeof createContourReferenceAssembly==='function'?createContourReferenceAssembly:require('./reference-assembly.js');
+      const rebuilt=factory(api).build(profile.assembly,bounds(original));
+      work={source:rebuilt,rebuilt,health:audit(rebuilt)};
+    }
+    try{if(!work)work=prepareWorkingSource(original,progress);}
+    catch(error){
+      if(!/不可定向|非流形|工作副本清理失败/.test(error.message))throw error;
+      progress('修复低模工作副本，保留原高模颜色来源');
+      const cleaned=cleanSculptMesh(original),repairAPI=(typeof createContourLowSourceRepair==='function'?createContourLowSourceRepair:require('./low-source-repair.js'))(api);
+      const repaired=repairAPI.repair(cleaned.mesh);
+      progress('构建已修复的低模分析副本');
+      // 修复结果已经定向并通过审计，不再次清理和复制百万面几何。
+      const proxy=repaired.mesh.faces.length>30000?orient(fastQEM(repaired.mesh,30000,bounds(repaired.mesh).diagonal,{cosLimit:.05,maxError:.25})):repaired.mesh;
+      const health=audit(proxy);if(!health.valid)throw Error('修复后的低模分析副本未通过检查。');
+      work={source:proxy,health,repairReport:{...repaired.report,cleaning:cleaned.stats}};
+    }
+    const source=work.source;
+    progress(profile?'应用已审查的参考分区约束':'识别低模结构边界');
+    const boundary=profile?{levels:[{accepted:[],groups:[]}]}:detect(source,options,progress),guides=profile?{scales:[]}:analyzeBoundaryGuides(source,boundary,options,progress);
+    let mesh;
+    if(work.rebuilt)mesh=work.rebuilt;
+    else if(profile){const budgetAPI=(typeof createContourLowBudget==='function'?createContourLowBudget:require('./low-budget.js'))(api);mesh=budgetAPI.generate(source,source,triangleBudget,progress,{profile});}
+    else try{mesh=csiLow(source,guides,options,progress);}
+    catch(error){
+      // 只在明确的预算不足时启用细节归并；其他错误不伪装成可用候选。
+      if(error.code!=='LOW_BUDGET_EXCEEDED')throw error;
+      const budgetAPI=(typeof createContourLowBudget==='function'?createContourLowBudget:require('./low-budget.js'))(api);
+      // 旧QEM为追预算可能已明显偏移，从原分析副本重新归并以免累积误差。
+      mesh=budgetAPI.generate(source,source,triangleBudget,progress);
+    }
+    applyAutoSmooth(mesh,60);
+    const health=audit(mesh);
+    if(!health.valid)throw Error('低模未通过拓扑检查，停止导出。');
+    const level={id:'low',label:'低模',mesh,audit:health,candidate:true},stages={geometry:{status:'ready'},uv:{status:'pending'},texture:{status:'absent'}};
+    progress('展开低模UV');
+    try{level.uv=(typeof createContourUVUnwrap==='function'?createContourUVUnwrap:require('./uv-unwrap.js'))(api).atlas(mesh,{maxStretch:8});stages.uv={status:'ready'};}
+    catch(error){stages.uv={status:'failed',error:error.message};progress('UV未通过，保留低模几何');}
+    if(fingerprint(raw)!==signature)throw Error('原始输入意外改变，停止输出。');
+    return {version:1,processingModel:'contour-low-only',repairReport:work.repairReport||null,source:original,sourceFingerprint:signature,analysisSource:source,boundary,guides,settings:options,levels:[level],stages};
+  }
   function process(raw,settings={},progress=()=>{}){
     const original=validate(raw),signature=fingerprint(original),options=settingsFor(settings);
     const work=prepareWorkingSource(original,progress),source=work.source,health=work.health;
@@ -600,7 +648,7 @@ function createContour3D(){
     const checked=mesh=>{
       // 最终交付统一按实际面三角化计数，混合减面回退也须满足上限。
       const triangles=mesh.faces.reduce((sum,face)=>sum+face.length-2,0);
-      if(triangles>options.lowTriangleBudget)throw Error(`低模需要 ${triangles} 个三角面，超过上限 ${options.lowTriangleBudget}。请提高上限或调整分区。`);
+      if(triangles>options.lowTriangleBudget){const error=Error(`低模需要 ${triangles} 个三角面，超过上限 ${options.lowTriangleBudget}。请提高上限或调整分区。`);error.code='LOW_BUDGET_EXCEEDED';error.candidate=mesh;throw error;}
       return mesh;
     };
     if(!guides.layers)guides.layers=guideAPI.boundaryLayers(source,guides,{excludedEdges:options.excludedEdges||[]});
@@ -746,7 +794,7 @@ function createContour3D(){
   function cube(){return {name:'硬体方盒 · 手动卡线参考',vertices:[[-1,-.6,-.8],[1,-.6,-.8],[1,.6,-.8],[-1,.6,-.8],[-1,-.6,.8],[1,-.6,.8],[1,.6,.8],[-1,.6,.8]],faces:[[0,3,2,1],[4,5,6,7],[0,1,5,4],[3,7,6,2],[0,4,7,3],[1,2,6,5]]};}
   function torus(){const vertices=[],faces=[],n=40,k=12;for(let i=0;i<n;i++)for(let j=0;j<k;j++){const a=i*2*Math.PI/n,b=j*2*Math.PI/k,r=1+.3*Math.cos(b);vertices.push([r*Math.cos(a),.3*Math.sin(b),r*Math.sin(a)]);}for(let i=0;i<n;i++)for(let j=0;j<k;j++)faces.push([i*k+j,((i+1)%n)*k+j,((i+1)%n)*k+(j+1)%k,i*k+(j+1)%k]);return orient({name:'带孔圆环',vertices,faces});}
   const symmetryAPI=()=> (typeof createContourSymmetry==='function'?createContourSymmetry:require('./symmetry.js'))(api);
-  const api={buildCharacterCandidate,add,sub,mul,dot,cross,len,unit,dist,clamp,key,copy,bounds,faceData,topology,audit,validate,orient,frame,box,detect,triangulate,cleanSculptMesh,fastQEM,simplify,pairQuads,matchQuads,supportEdges,bevel,uvAtlas,rebuildUV,measure,settingsFor,process,rebuildHierarchy,rebuildCSILow,analyzeBoundaryGuides,lowTriangleBudgetFor,obj,parseOBJ,parseSTL,cube,torus,fingerprint,structuralRuns,autoSmooth,applyAutoSmooth,cornerNormals,quadShell,characterUVDensity,primitiveTypes:()=>primitiveAPI?.types||{},primitiveLevel(source,options={}){if(!primitiveAPI)throw Error('解析体模块未加载。');const mesh=hierarchyAPI.quadify(primitiveAPI.fit(orient(validate(source)),options));applyAutoSmooth(mesh);const a=audit(mesh),health=audit(source);return {id:'far-mid',label:'中远 · 解析体大形',mesh,audit:a,topologyPreserved:a.components===health.components&&JSON.stringify(a.euler)===JSON.stringify(health.euler)&&a.boundaryLoops===health.boundaryLoops,error:mesh.csiReport?.csiOnly?mesh.csiReport.boundaryError:measure(source,mesh),uv:uvAtlas(mesh),candidate:true};}};
+  const api={buildCharacterCandidate,add,sub,mul,dot,cross,len,unit,dist,clamp,key,copy,bounds,faceData,topology,audit,validate,orient,frame,box,detect,prepareWorkingSource,triangulate,cleanSculptMesh,fastQEM,simplify,pairQuads,matchQuads,supportEdges,bevel,uvAtlas,rebuildUV,measure,settingsFor,process,processLow,rebuildHierarchy,rebuildCSILow,analyzeBoundaryGuides,lowTriangleBudgetFor,obj,parseOBJ,parseSTL,cube,torus,fingerprint,structuralRuns,autoSmooth,applyAutoSmooth,cornerNormals,quadShell,characterUVDensity,primitiveTypes:()=>primitiveAPI?.types||{},primitiveLevel(source,options={}){if(!primitiveAPI)throw Error('解析体模块未加载。');const mesh=hierarchyAPI.quadify(primitiveAPI.fit(orient(validate(source)),options));applyAutoSmooth(mesh);const a=audit(mesh),health=audit(source);return {id:'far-mid',label:'中远 · 解析体大形',mesh,audit:a,topologyPreserved:a.components===health.components&&JSON.stringify(a.euler)===JSON.stringify(health.euler)&&a.boundaryLoops===health.boundaryLoops,error:mesh.csiReport?.csiOnly?mesh.csiReport.boundaryError:measure(source,mesh),uv:uvAtlas(mesh),candidate:true};}};
   if(typeof createContourPrimitives==='function')primitiveAPI=createContourPrimitives(api);else if(typeof require==='function')primitiveAPI=require('./primitives.js')(api);if(typeof createContourHierarchy==='function')hierarchyAPI=createContourHierarchy(api);else if(typeof require==='function')hierarchyAPI=require('./hierarchy.js')(api);if(typeof createContourBoundaryGuides==='function')guideAPI=createContourBoundaryGuides(api);else if(typeof require==='function')guideAPI=require('./boundary-guides.js')(api);if(typeof createContourCSISurface==='function')csiSurfaceAPI=createContourCSISurface(api,hierarchyAPI);else if(typeof require==='function')csiSurfaceAPI=require('./csi-surface.js')(api,hierarchyAPI);return api;
 }
 if(typeof module!=='undefined')module.exports=createContour3D;

@@ -1,0 +1,14 @@
+{
+  "base_commit": "3710e789b9575821ec3610eb03002c787d28af4f",
+  "kind": "uncommitted-preparation-overlay",
+  "date": "2026-11-25",
+  "files": {
+    "local_train/README.md": "69b40c4db9239989710aedcdf9257fbd037781b15f3136799a4edd221a729175",
+    "local_train/audit_pairs.py": "61b00d1bee75a119cb8857a0fceb3fac61da91144237e22c572920276b5273d5",
+    "local_train/prepare_pairs.py": "2ae67161fc9fcfe0aaf865283baf9399a9d98e921e0389fa582170c7becf15f1",
+    "local_train/test_pairs.py": "887f3ba8d83a708cd98ee30a09441936b4a78d438d7fac18301c103713725636"
+  },
+  "patch_sha256": "ee50202f2cac75ff829a67133aa289c91b9d74aa8745eaf27a72d918ef08815e",
+  "replay_verified": true,
+  "note": "No new Git commit; original bundle remains unchanged. No weights, environment, datasets or generated meshes included."
+}

@@ -17,3 +17,21 @@
 - [Retop 人物重建与纹理转移](design/retop-texture-transfer.md)
 
 - [Retop AI 四边重拓扑（SQuadGen，设计草案）](design/retop-ai-squadgen.md)
+
+- [令牌模型建模与UV测试](design/lingpai-model-uv-test.md)
+
+- [原高模四视角网页](design/four-view-export.md)
+
+- [单档低模彩色布线](design/low-only-color-wire.md)
+
+- [参考布线约束减面](design/reference-guided-low.md)
+
+- [Blender令牌减面测试](design/lingpai-blender-test.md)
+
+- [ZRemesher Pro令牌测试](design/lingpai-zremesher-test.md)
+
+- [TopoGun令牌试验](design/lingpai-topogun-test.md)
+
+- [参考图拆件构面](design/reference-assembly-low.md)
+
+- [小闪美术低模复刻](design/moxing-artist-rebuild.md)

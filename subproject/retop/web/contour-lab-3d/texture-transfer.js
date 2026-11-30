@@ -76,6 +76,48 @@ function createContourTextureTransfer(E){
       hit.normal=mesh.sourceNormals?unit(triangle.reduce((sum,v,j)=>add(sum,mul(mesh.sourceNormals.vectors[mesh.sourceNormals.indices[parent][mesh.faces[parent].indexOf(v)]],hit.weights[j])),[0,0,0])):Array.from(normals.subarray(hit.id*3,hit.id*3+3));
       return hit;
     }
+    // 正背面投影保持字形XY位置，避免平板最近点落到浮雕侧壁而拉歪纹理。
+    function projectZ(p,normal){
+      const sign=normal[2]>=0?1:-1,stack=[tree];let hit=null,best=-Infinity;
+      while(stack.length){
+        const node=stack.pop();
+        if(p[0]<node.lo[0]||p[0]>node.hi[0]||p[1]<node.lo[1]||p[1]>node.hi[1])continue;
+        if(node.left){stack.push(node.left,node.right);continue;}
+        for(let j=node.start;j<node.end;j++){
+          const id=ids[j];if(normals[id*3+2]*sign<.05)continue;
+          const [a,b,c]=tr.faces[id].map(v=>mesh.vertices[v]);
+          const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-18)continue;
+          const u=((b[1]-c[1])*(p[0]-c[0])+(c[0]-b[0])*(p[1]-c[1]))/den,v=((c[1]-a[1])*(p[0]-c[0])+(a[0]-c[0])*(p[1]-c[1]))/den,w=1-u-v;
+          if(Math.min(u,v,w)<-1e-8)continue;
+          const z=u*a[2]+v*b[2]+w*c[2];if(z*sign<=best)continue;
+          best=z*sign;hit={id,weights:[u,v,w],distance:Math.abs(z-p[2]),point:[p[0],p[1],z]};
+        }
+      }
+      if(hit&&uv)hit.uv=[0,1].map(k=>corners[hit.id].reduce((sum,id,i)=>sum+uv.uv[id][k]*hit.weights[i],0));
+      return hit;
+    }
+    function projectDirection(p,direction,maxDistance){
+      let best=maxDistance,hit=null;const stack=[tree];
+      while(stack.length){
+        const node=stack.pop();let near=-best,far=best,valid=true;
+        for(let k=0;k<3;k++){
+          if(Math.abs(direction[k])<1e-12){if(p[k]<node.lo[k]||p[k]>node.hi[k])valid=false;continue;}
+          const a=(node.lo[k]-p[k])/direction[k],b=(node.hi[k]-p[k])/direction[k];near=Math.max(near,Math.min(a,b));far=Math.min(far,Math.max(a,b));
+        }
+        if(!valid||near>far)continue;
+        if(node.left){stack.push(node.left,node.right);continue;}
+        for(let j=node.start;j<node.end;j++){
+          const id=ids[j];if(dot(direction,normals.subarray(id*3,id*3+3))<.1)continue;
+          const [a,b,c]=tr.faces[id].map(v=>mesh.vertices[v]),e1=sub(b,a),e2=sub(c,a),h=cross(direction,e2),det=dot(e1,h);
+          if(Math.abs(det)<1e-16)continue;
+          const v=sub(p,a),u=dot(v,h)/det,q=cross(v,e1),w=dot(direction,q)/det,t=dot(e2,q)/det;
+          if(u<0||w<0||u+w>1||Math.abs(t)>=best)continue;
+          best=Math.abs(t);hit={id,weights:[1-u-w,u,w],distance:best,point:add(p,mul(direction,t))};
+        }
+      }
+      if(hit&&uv)hit.uv=[0,1].map(k=>corners[hit.id].reduce((sum,id,i)=>sum+uv.uv[id][k]*hit.weights[i],0));
+      return hit;
+    }
     let splitVertices=null;
     function touchesNormalSeam(triangleId){
       if(!mesh.sourceNormals)return false;
@@ -101,7 +143,7 @@ function createContourTextureTransfer(E){
       }
       return tr.faces[triangleId].some(i=>splitVertices[i]);
     }
-    return {closest,touchesNormalSeam};
+    return {closest,projectZ,projectDirection,touchesNormalSeam};
   }
   function sample(image,uv){
     const repeat=v=>v-Math.floor(v),x=repeat(uv[0])*image.width-.5,y=(1-repeat(uv[1]))*image.height-.5,ix=Math.floor(x),iy=Math.floor(y),tx=x-ix,ty=y-iy;
@@ -174,7 +216,28 @@ function createContourTextureTransfer(E){
     }
     return levels;
   }
-  function bake(source,level,image,{size=2048,padding=8,maxDistance=.08,normalDetail=null}={},progress=()=>{}){
+  function refineFrontColor(source,level,image,target,{maxDistance=.08}={},progress=()=>{},existingIndex=null){
+    const mesh=level.mesh,frame=mesh.headSideShading?.frame,uv=level.uv;
+    if(!frame||!uv.parts)throw Error('局部复投影需要人物坐标和部位UV。');
+    const selected=new Set(uv.parts.filter(p=>p.group==='torso-front').flatMap(p=>p.faces)),tr=E.triangulate(mesh),index=existingIndex||sourceIndex(source),data=new Uint8ClampedArray(target.data),mask=new Uint8Array(target.width*target.height),limit=E.bounds(source).diagonal*maxDistance;
+    let changed=0,missed=0;
+    for(let fi=0;fi<tr.faces.length;fi++){
+      const parent=tr.source[fi];if(!selected.has(parent))continue;
+      const face=tr.faces[fi],pts=face.map(i=>mesh.vertices[i]),normal=unit(cross(sub(pts[1],pts[0]),sub(pts[2],pts[0]))),weight=E.clamp((dot(normal,frame.axes[2])-.25)/.5,0,1);
+      if(!weight)continue;
+      const [a,b,c]=face.map(id=>uv.uv[uv.indices[parent][mesh.faces[parent].indexOf(id)]]).map(p=>[p[0]*target.width,(1-p[1])*target.height]),den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-12)continue;
+      for(let y=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1])));y<=Math.min(target.height-1,Math.ceil(Math.max(a[1],b[1],c[1])));y++)for(let x=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0])));x<=Math.min(target.width-1,Math.ceil(Math.max(a[0],b[0],c[0])));x++){
+        const u=((b[1]-c[1])*(x+.5-c[0])+(c[0]-b[0])*(y+.5-c[1]))/den,v=((c[1]-a[1])*(x+.5-c[0])+(a[0]-c[0])*(y+.5-c[1]))/den,w=1-u-v,id=y*target.width+x;
+        if(Math.min(u,v,w)<-1e-8||mask[id])continue;mask[id]=1;
+        const point=add(mul(pts[0],u),add(mul(pts[1],v),mul(pts[2],w))),hit=index.projectDirection(point,frame.axes[2],limit);
+        if(!hit){missed++;continue;}
+        const color=sample(image,hit.uv);for(let k=0;k<4;k++)data[id*4+k]+=(color[k]-data[id*4+k])*weight;changed++;
+      }
+    }
+    progress('躯干正面复投影完成 '+changed+' 像素');return {...target,data,frontRefinement:{changed,missed}};
+  }
+  function bake(source,level,image,{size=2048,padding=8,maxDistance=.08,normalDetail=null,supersample=1,portraitProjection=false,refineTorso=false}={},progress=()=>{}){
+    if(![1,2].includes(supersample))throw Error('颜色抗锯齿采样倍率无效。');
     const mesh=level.mesh||level;
     let uv=validateUV(mesh,level.uv||mesh.sourceUV);
     if(uv.report?.sharedPairs?.length)uv=E.uvAtlas(mesh,{density:uv.density});
@@ -185,9 +248,10 @@ function createContourTextureTransfer(E){
     function raster(layout,size,partIds){
       const uv=layout,data=new Uint8ClampedArray(size*size*4),mask=new Uint8Array(size*size);
       const owner=partIds?new Int32Array(size*size).fill(-1):null;
-      let covered=0,missed=0,maximum=0,sum=0;
+      let covered=0,missed=0,maximum=0,sum=0,painted=0;
       for(let fi=0;fi<tr.faces.length;fi++){
         const face=tr.faces[fi],parent=tr.source[fi],points=face.map(id=>mesh.vertices[id]),coords=face.map(id=>uv.uv[uv.indices[parent][mesh.faces[parent].indexOf(id)]]).map(p=>[p[0]*size,(1-p[1])*size]);
+        const part=mesh.assemblyReport?.parts?.find(p=>parent>=p.faceStart&&parent<p.faceEnd),palette=part?.colorMode==='jade'?mesh.assemblyReport.palette:null;
         const [a,b,c]=coords,den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
         if(Math.abs(den)<1e-12)continue;
         const normal=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])));
@@ -197,14 +261,27 @@ function createContourTextureTransfer(E){
           const u=((b[1]-c[1])*(x+.5-c[0])+(c[0]-b[0])*(y+.5-c[1]))/den,v=((c[1]-a[1])*(x+.5-c[0])+(a[0]-c[0])*(y+.5-c[1]))/den,w=1-u-v;
           if(Math.min(u,v,w)<-1e-8)continue;
           const id=y*size+x;if(mask[id])continue;
-          const point=add(mul(points[0],u),add(mul(points[1],v),mul(points[2],w))),hit=index.closest(point,normal);
+          if(palette){
+            // 新饰件使用独立玉石色，保留截面明暗而不携带原件错位的浮雕阴影。
+            const shade=.72+.24*Math.abs(normal[2])+.04*Math.max(0,normal[1]);
+            data.set([...palette.map(c=>Math.round(c*shade)),255],id*4);mask[id]=1;covered++;painted++;if(owner)owner[id]=partIds[parent];continue;
+          }
+          const point=add(mul(points[0],u),add(mul(points[1],v),mul(points[2],w))),hit=(mesh.assemblyReport&&Math.abs(normal[2])>.5?index.projectZ(point,normal):null)||index.closest(point,normal);
           if(!hit||hit.distance>limit){missed++;continue;}
           if(owner)owner[id]=partIds[parent];
-          data.set(sample(image,hit.uv),id*4);mask[id]=1;covered++;maximum=Math.max(maximum,hit.distance);sum+=hit.distance;
+          let color=sample(image,hit.uv);
+          // 前脸使用头部坐标方向投影，减少鼻翼/胡须凹槽最近点吸附造成的颜色漂移；边缘连续渐出。
+          const frame=portraitProjection?mesh.headSideShading?.frame:null;
+          if(frame){
+            const local=frame.axes.map(axis=>dot(sub(point,frame.origin),axis)/frame.width),[x,y,z]=local;
+            const weight=E.clamp(Math.min((.46-Math.abs(x))/.10,(y+.57)/.12,(.61-y)/.12,(z+.75)/.2,(dot(normal,frame.axes[2])-.2)/.4),0,1);
+            if(weight>0){const ray=index.projectDirection(point,frame.axes[2],Math.min(limit,frame.width*.5));if(ray){const projected=sample(image,ray.uv);color=color.map((c,k)=>c+(projected[k]-c)*weight);}}
+          }
+          data.set(color,id*4);mask[id]=1;covered++;maximum=Math.max(maximum,hit.distance);sum+=hit.distance;
         }
         if(!owner&&fi%100===0)progress(`颜色转移 ${fi+1} / ${tr.faces.length}`);
       }
-      return {size,data,mask,owner,covered,missed,maximum,sum};
+      return {size,data,mask,owner,covered,missed,maximum,sum,painted};
     }
     if(uv.parts){
       progress('比较左右同名 UV 岛的高模颜色');
@@ -214,8 +291,22 @@ function createContourTextureTransfer(E){
       const unwrap=typeof createContourUVUnwrap==='function'?createContourUVUnwrap:require('./uv-unwrap.js');
       uv=unwrap(E).shareCharacterColors(mesh,uv,probe);
     }
-    const {data,mask,covered,missed,maximum,sum}=raster(uv,size);
-    if(uv.report?.sharedPairs?.length)uv={...uv,report:{...uv.report,packingUtilization:covered/(size*size)}};
+    const sampleScale=Math.min(supersample,Math.floor(4096/size)),high=raster(uv,size*sampleScale);
+    const {covered,missed,maximum,sum}=high;
+    let {data,mask}=high;
+    if(sampleScale>1){
+      data=new Uint8ClampedArray(size*size*4);mask=new Uint8Array(size*size);
+      // 仅平均实际命中的子采样，防止图岛边缘混入透明黑并在缩小时产生黑缝。
+      for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+        const id=y*size+x,sumRGBA=[0,0,0,0];let count=0;
+        for(let dy=0;dy<sampleScale;dy++)for(let dx=0;dx<sampleScale;dx++){
+          const at=(y*sampleScale+dy)*high.size+x*sampleScale+dx;if(!high.mask[at])continue;count++;
+          for(let k=0;k<4;k++)sumRGBA[k]+=high.data[at*4+k];
+        }
+        if(!count)continue;mask[id]=1;for(let k=0;k<4;k++)data[id*4+k]=sumRGBA[k]/count;
+      }
+    }
+    if(uv.report?.sharedPairs?.length)uv={...uv,report:{...uv.report,packingUtilization:mask.reduce((sum,v)=>sum+(v?1:0),0)/(size*size)}};
     let frontier=[];
     for(let i=0;i<mask.length;i++)if(mask[i])frontier.push(i);
     for(let round=0;round<padding&&frontier.length;round++){
@@ -227,8 +318,10 @@ function createContourTextureTransfer(E){
       frontier=next;
     }
     if(!covered)throw Error('贴图投影没有命中有效源表面。');
+    let frontRefinement;
+    if(refineTorso&&mesh.headSideShading?.frame&&uv.parts){const refined=refineFrontColor(source,{mesh,uv},image,{width:size,height:size,data},{maxDistance},progress,index);data=refined.data;frontRefinement=refined.frontRefinement;}
     const surfaceNormals=transferNormals(source,mesh,{normalDetail,maxDistance},index);
-    return {width:size,height:size,data,surfaceNormals,...(uv.parts?{targetUV:uv}:{}),report:{covered,missed,coverage:covered/(covered+missed),maximumDistance:maximum,meanDistance:sum/covered,padding,sourceTriangles:source.faces.length,sourceNormalsTransferred:surfaceNormals.hits,normalMisses:surfaceNormals.misses,normalDetail:surfaceNormals.normalDetail}};
+    return {width:size,height:size,data,surfaceNormals,...(uv.parts?{targetUV:uv}:{}),report:{frontRefinement,supersample:sampleScale,paintedPixels:high.painted,sourceSampledPixels:high.covered-high.painted,covered,missed,coverage:covered/(covered+missed),maximumDistance:maximum,meanDistance:sum/covered,padding,sourceTriangles:source.faces.length,sourceNormalsTransferred:surfaceNormals.hits,normalMisses:surfaceNormals.misses,normalDetail:surfaceNormals.normalDetail}};
   }
   function tga(buffer){
     const view=new DataView(buffer),bytes=new Uint8Array(buffer),type=bytes[2],width=view.getUint16(12,true),height=view.getUint16(14,true),bits=bytes[16],stride=bits/8;
@@ -262,7 +355,7 @@ function createContourTextureTransfer(E){
     const uv=validateUV(level.mesh,level.uv),paths=uv.indices.map(face=>'<polygon points="'+face.map(id=>uv.uv[id].map((v,k)=>(k?1-v:v)*1024).join(',')).join(' ')+'"/>').join('');
     return '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="white"/><g fill="none" stroke="#234d3e" stroke-width="0.6">'+paths+'</g></svg>';
   }
-  return {align,validateUV,bake,decode,tga,zip,materialOBJ,uvSVG,transferNormals,restoreLevels};
+  return {align,validateUV,bake,refineFrontColor,decode,tga,zip,materialOBJ,uvSVG,transferNormals,restoreLevels};
 }
 if(typeof module!=='undefined')module.exports=createContourTextureTransfer;
 if(typeof window!=='undefined')window.createContourTextureTransfer=createContourTextureTransfer;
