@@ -1,9 +1,11 @@
-### 鸢一折纸单鼠标改造（验收通过，待发布）
+### 鸢一折纸单鼠标折鹤改造与发布
 
 - ✅ [2026-11-30] 打通连续折叠、保痕展开、翻面和纸瓣选层，完成真实鼠标从空白首页到千纸鹤的完整路线验证。
   - 新增fold-session/crease-graph/flap-selection/edge-alignment/coupled-fold/petal-fold/crane-guide模块；调整app、scene、fold、held-fold、base-fold和鼠标/触屏入口。夹层辅助明确为层序和显示让位，非完整柔性接触物理。
   - 新增工作流几何与真实鼠标测试并接入npm脚本；43项材料/几何通过；完整鼠标v7约641秒通过，最终88面、独立颈尾和双翼、刷新恢复及页面/资源错误为空。另10项鼠标/触屏回归全部通过，合计54项唯一检查；诊断存档、筛选占位和重复复测不重复计数。700..999窗口增加侧栏取景避让，原纸四角可直接命中画布。
-  - 同步design/spec/task/todo/usage/self-test。独立静态站点不改变Offline APK打包输入，未修改Offline产物状态；本轮代码尚未发布。
+  - 同步design/spec/task/todo/usage/self-test，移除本轮实施待办，保留真实Android/iOS设备验收。独立静态站点不改变Offline APK打包输入，未修改Offline产物状态。
+  - 运行时代码`e5b1285c`已推送master，30个静态资源/904360字节经完整校验后原子发布至 https://c.aasc.us/mnt/game/gami/ 。公网30资源及首页HTTP200、大小/SHA-256一致；公网鼠标连续折叠及触屏默认选层/折角保存两项复验通过，重复用例不增加唯一检查数。
+  - 清单SHA-256：`69db955d648621b157ce06c5175aec10dea617eed44a00d5305964ef7c8c369e`；旧版保留于`/home/as/a/game/gami.backup-gami-publish-crane-20261130-2wzls7nz`。证据`tmp/gami-publish-crane-20261130-2wzls7nz/`及`tmp/gami-public-crane-smoke.log`。
 
 ### 鸢一折纸单鼠标千纸鹤流程审查
 

@@ -251,7 +251,7 @@ npm run test:pig-hypotheses
 
 ## 鸢一折纸：单鼠标折鹤
 
-本地开发版：`npm --prefix subproject/aasc-game run start:gami`，打开 `http://127.0.0.1:8174/`。本轮新操作尚未发布到公网。
+公网：[打开鸢一折纸](https://c.aasc.us/mnt/game/gami/)，刷新后进入工作台。本地启动：`npm --prefix subproject/aasc-game run start:gami`，打开 `http://127.0.0.1:8174/`。
 
 点击工作台的“折鹤提示”，按步骤卡手动操作；提示不会替你生成纸形。左键拖角或边对齐，松手后压平；“展开上一折”保留折痕。“选纸层”后点击重叠的角或边，再选高亮的材料层。拖边到中线会自动对齐整边，默认不会误转成展开旧轴。
 
