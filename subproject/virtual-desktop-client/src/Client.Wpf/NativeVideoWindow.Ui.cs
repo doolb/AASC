@@ -54,6 +54,13 @@ public partial class NativeVideoWindow
         try { using var stream=new MemoryStream(bytes);var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();SnapshotImage.Source=image;if(playback!=null)SnapshotButton.IsEnabled=true;System.Windows.Automation.AutomationProperties.SetName(SnapshotImage,$"宿主截图 {image.PixelWidth}×{image.PixelHeight}"); }
         catch(Exception){Status.Text="截图格式不可用";}
     }
+    // 卡片表示认证后的当前设备；媒体清理尚未结束时也应立即隐藏离线卡片。
+    private void SetDeviceConnected(bool connected)
+    {
+        RemoteDeviceCard.Visibility=connected?Visibility.Visible:Visibility.Collapsed;
+        DeviceCardColumn.Width=connected?new GridLength(1,GridUnitType.Star):new GridLength(0);
+        DeviceCardGap.Width=new GridLength(connected?24:0);
+    }
     private void ShowWorkspace(){HomePanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
     private void HomeClick(object sender,RoutedEventArgs e){SetDrawer(false);HomePanel.Visibility=Visibility.Visible;WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
     private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();

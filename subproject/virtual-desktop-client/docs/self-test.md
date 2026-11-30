@@ -39,3 +39,10 @@ Windows `test:unified:client:windows` 现在主动启动指定包并通过 UIAut
 
 `npm run test:input:messages -- <消息.json> <UI报告.json>` 要求报告 systemPointerRouting=true，按消息顺序检查真实按钮段、四种布局各自的目标坐标；不跨机器比较时间戳，不把布局变化产生的额外移动当成探针目标。49项几何测试和原有 InputBridge/UnifiedSmoke 通过（net6测试在本机.NET10 roll-forward）。真实输入部分通过；一轮完整UI已通过，后续一轮停止视频触发已有原厂媒体释放超时，需单独报告，不能把输入通过等同整个UI通过。
 Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，不属于Windows运行验证。
+
+### 2026-11-27 Tools 无联接迁移
+
+- 实机复制校验 2962 文件、1280933258 字节，核对源/目标 SHA-256 后精确删除旧文件。
+- 两个桌面快捷方式、插件 JSON 的四个路径、四条防火墙程序过滤器已切换；部署脚本无 AASC-Tools 默认引用，四个 PowerShell 脚本语法通过，package.json 解析通过。
+- 原生视频 1920×1080、30 帧、DXGI 与音频通过；WebRTC 1920×1080、36 解码帧、音视频包丢失 0、控制与截图通过。
+- WebRTC npm 调用完成后，PowerShell 将 npm notice 误判为错误；保留原失败包装报告和通过的媒体报告，另行只读复核最终状态，不重复媒体测试。报告位于 Streamer artifacts/tools-*.json，不提交运行数据。

@@ -50,7 +50,8 @@ namespace Aasc.Streamer.Plugin.Host
         internal HostMediaCapabilities GetCapabilities()
         {
             HostMediaCapabilities result = backend.GetCapabilities();
-            result.ListenAddress = new Uri(config.Prefix).Host;
+            result.ListenAddress = config.EffectiveAddress;
+            result.ManagementPort = config.EffectivePort;
             return result;
         }
         internal bool Authenticate(string value) => config.Authenticate(value);

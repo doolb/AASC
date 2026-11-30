@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $manifest=[IO.File]::ReadAllText((Join-Path $Source 'native-manifest.json'))|ConvertFrom-Json
 if($manifest.version -notmatch '^[0-9a-f]{12}$'){throw 'Invalid native package version'}
-$destination=Join-Path 'D:\AASC-Tools\NativeWpf' $manifest.version
+$destination=Join-Path 'D:\AASC-Data\Tools\NativeWpf' $manifest.version
 foreach($entry in $manifest.files){
  $relative=$entry.path.Replace('/','\');$origin=[IO.Path]::GetFullPath((Join-Path $Source $relative));$target=[IO.Path]::GetFullPath((Join-Path $destination $relative))
  if(-not $origin.StartsWith([IO.Path]::GetFullPath($Source)+'\',[StringComparison]::OrdinalIgnoreCase) -or -not $target.StartsWith($destination+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Package path escaped its root'}

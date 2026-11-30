@@ -58,3 +58,7 @@ src/                -> 分层主代码（core/framework/external/apps）
    - 静态页面目录统一写为 `src/apps/web-mediacenter/ui/public/`
    - 子显示端 Node 实现目录统一写为 `src/apps/voice-display-node/`
    - ViewBind/DataSnapshot 示例统一写为 `src/core/*`
+
+## 2026-11-30 剩余工作区归档范围
+
+本次根据用户授权提交各子项目已有源码、设计/spec/任务文档和已删除的旧CSI文件；模型、运行数据/日志、构建产物、缓存和机器状态保留本地。各模块实现与未完成验收仍以子项目文档为准，本轮提交不表示Windows、Android或浏览器全链验收完成，也不触发Offline出包。

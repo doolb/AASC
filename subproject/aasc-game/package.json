@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "build:pig-minigame": "node scripts/build-pig-minigame.mjs",
+    "start:pig-minigame": "npm run build:pig-minigame && node scripts/serve-pig-minigame.mjs",
+    "test:pig-minigame": "node --test --test-concurrency=1 tests/pig-minigame.test.mjs tests/pig-minigame-browser.test.cjs tests/pig-minigame-native-browser.test.cjs",
     "pretest": "npm run build:web",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "test:pig-extract": "python3 -m unittest discover -s tests -p 'pig_level_extractor_test.py'",
@@ -33,6 +36,8 @@
     "prepare:pig-campaigns": "node scripts/prepare-pig-campaigns.mjs",
     "test:pig-workshop": "node --test tests/pig-workshop.test.js tests/pig-workshop-browser.test.js",
     "test:pig-editor-3d": "node --test tests/pig-editor-3d-browser.test.js",
+    "test:pig-transition": "node --test --test-concurrency=1 tests/pig-level-transition.test.js tests/pig-transition-browser.test.js",
+    "test:pig-web-navigation": "node --test --test-concurrency=1 tests/pig-web-navigation.test.js",
     "test:pig-web": "node --test tests/pig-level-web.test.js",
     "test:pig-animation": "node --test tests/pig-level-animation.test.js",
     "test:pig-3d": "node --test tests/pig-level-3d.test.js",
@@ -50,7 +55,7 @@
     "test:pig-startup": "node --test --test-concurrency=1 tests/pig-startup.test.js tests/pig-startup-browser.test.js",
     "test:pig-assistance": "node --test --test-concurrency=1 tests/pig-assistance.test.js tests/pig-assistance-browser.test.js",
     "test:pig-editor-hud": "node --test --test-concurrency=1 tests/pig-editor-hud.test.js tests/pig-editor-hud-browser.test.js",
-    "test:pig-ui": "node --test --test-concurrency=1 tests/pig-ui-theme.test.js tests/pig-ui-theme-browser.test.js tests/pig-ui-texture-browser.test.js tests/pig-ui-reference-browser.test.js"
+    "test:pig-ui": "node --test --test-concurrency=1 tests/pig-ui-theme.test.js tests/pig-ui-theme-browser.test.js tests/pig-ui-texture-browser.test.js tests/pig-ui-reference-browser.test.js tests/pig-ui-time-browser.test.js"
   },
   "dependencies": {
     "esbuild": "^0.28.2",

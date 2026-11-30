@@ -150,6 +150,21 @@ export function createParticles(scene, textures, tier = 'high') {
         }
     }
 
+    // 切关只撒少量贴近物件的水彩花瓣/叶片/雪点，不使用通关烟花，也不新增贴图或场景。
+    function burstTransition(positions, season, weather) {
+        if (!positions.length) return 0;
+        const cfg = TREE_BURST_CFG[season] || TREE_BURST_CFG.spring;
+        const count = Math.min(positions.length * 2, tier === 'low' ? 10 : tier === 'medium' ? 20 : 30);
+        for (let index = 0; index < count; index++) {
+            const pos = positions[Math.floor(index * positions.length / count)];
+            const angle = Math.random() * Math.PI * 2;
+            const color = weather === 'rain' && index % 3 === 0 ? '#c9e5f2' : cfg.palette[index % cfg.palette.length];
+            emit(pos.x, .18, pos.z, Math.cos(angle) * .7, .8 + Math.random() * .5,
+                Math.sin(angle) * .7, color, .38 + Math.random() * .18, .65, cfg.mainKind, -1.8, .45);
+        }
+        return count;
+    }
+
     function burstGrass(x, z, season = 'spring') {
         const palette = season === 'autumn' ? ['#d98c36', '#e6b84c', '#c95a2b'] : season === 'winter' ? ['#ffffff', '#dcebf7'] : ['#9ad468', '#ffd2e4', '#fff2a6'];
         const kind = season === 'autumn' ? KIND.LEAF : season === 'winter' ? KIND.SNOW : KIND.PETAL;
@@ -313,6 +328,7 @@ export function createParticles(scene, textures, tier = 'high') {
 
     return {
         burstGrass,
+        burstTransition,
         burstTree,
         burstDust,
         burstDash,

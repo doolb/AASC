@@ -1,5 +1,8 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
+const closeBrowser = require('./pig-browser-cleanup.cjs');
+// 保持用例进程直到异步浏览器启动/退出完成，兼容新版Node的测试隔离调度。
+const keepAlive = setInterval(() => {}, 1000); test.after(() => clearInterval(keepAlive));
 const { spawn } = require('node:child_process');
 const { existsSync, mkdirSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -20,7 +23,7 @@ test('参考原图同尺寸真实控件、材质与圆润字体', { timeout: 900
         await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready');
         const metrics = await page.evaluate(async () => {
             const { createReferenceSample, syncReferenceSample } = await import('./ui-components.mjs?v=20261126i');
-            const { paintLocalTheme } = await import('./ui-theme.mjs?v=20261126i');
+            const { paintLocalTheme } = await import('./ui-theme.mjs?v=20261127c');
             for (const el of document.body.children) el.hidden = true;
             document.body.className = ''; document.body.style.cssText = 'margin:0;width:1448px;height:1086px;overflow:hidden';
             const board = document.createElement('main'); board.id = 'referenceBoard'; board.style.cssText = 'display:grid;grid-template-columns:724px 724px;grid-template-rows:543px 543px';
@@ -75,7 +78,7 @@ test('参考原图同尺寸真实控件、材质与圆润字体', { timeout: 900
         assert.ok(await page.$eval('.startup-brand',el=>el.textContent==='迷途猪'&&el.getBoundingClientRect().width>100));
         assert.equal(await page.evaluate(()=>document.fonts.check('900 90px "Mitu Rounded"','迷途猪')),false);
         assert.deepEqual(textureRequests, [], '水彩不请求外部图片');assert.deepEqual(errors, []); t.diagnostic(evidence);
-    } finally { await browser?.close(); server.kill('SIGTERM'); }
+    } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });
 
 test('HUD 大字布局、版本信息、竖屏暂停与矮横屏浮层不重叠', {timeout:90000}, async t=>{
@@ -110,5 +113,5 @@ test('HUD 大字布局、版本信息、竖屏暂停与矮横屏浮层不重叠'
         });
         assert.ok(longTitle.scrolls&&longTitle.inside,'长标题保留大字且不会挤出操作区');
         await page.evaluate(()=>window.layoutHud.dispose());assert.equal(await page.$$eval('.game-hud',n=>n.length),0);
-    } finally {await browser?.close();server.kill('SIGTERM');}
+    } finally {await closeBrowser(browser);server.kill('SIGTERM');}
 });

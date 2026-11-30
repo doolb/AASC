@@ -172,7 +172,7 @@ body.workshop-active .game-hud { display: none !important; }
 :is(.neo-surface, .neo-dialog, .workshop-dialog, .floating-panel, .editor-object-hud, .workshop-modebar,
 .game-card, .controls, .startup-message, .startup-brand, .guide-banner, .debug-labels b,
 .editor-scene [data-scene-status]), body:not(.mode-3d) .app {
-    background-image: linear-gradient(var(--neo-weather-wash), var(--neo-weather-wash)), linear-gradient(var(--neo-paper-veil), var(--neo-paper-veil)), var(--watercolor-texture, none);
+    background-image: linear-gradient(var(--neo-weather-wash), var(--neo-weather-wash)), linear-gradient(var(--neo-paper-veil), var(--neo-paper-veil)), var(--watercolor-blended, var(--watercolor-texture, none));
     background-size: 100% 100%, 100% 100%, 100% 100%;
     background-position: center, center, var(--neo-paper-position); background-repeat: no-repeat;
 }
@@ -364,8 +364,14 @@ body.workshop-active .game-hud { display: none !important; }
     .game-hud .hud-navigation button, .game-hud .hud-actions button { font-size: 16px !important; }
     .hud-status { font-size: 16px; min-height: 2.5em; max-height: 2.5em; margin-bottom: 8px; }
 }
-/* 自定义关卡长标题保留大字，通过标题内部滚动访问，避免把暂停与底部操作挤出画面。 */
-.hud-level-title { max-height: 2.3em; overflow-y: auto; overscroll-behavior: contain; }
+/* 标题按行排版，避免大字/字体度量差触发原生滚动条；完整自定义名由 title 与文本提供。 */
+.hud-level-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: none; overflow: hidden; }
+.hud-top { scrollbar-width: none; }
+.hud-top::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.hud-meta > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: none; overflow: hidden; }
+@media (orientation: landscape) and (min-width: 560px) and (max-height: 450px) {
+    .hud-level-title, .hud-meta > span:last-child { -webkit-line-clamp: 1; }
+}
 
 /* 透明原生开关始终锚定标签，跟随 app 内部滚动，避免静态定位把根页面撑高。 */
 .switch-label { position: relative; min-height: 44px; }

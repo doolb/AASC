@@ -76,6 +76,47 @@ class CaptureTests(unittest.TestCase):
         thread.join(3)
         self.assertFalse(errors)
 
+    def test_selected_capture_and_gpu(self):
+        jpeg = b"\xff\xd8sample\xff\xd9"
+        def server(conn):
+            client.receive_exact(conn, 4)
+            conn.sendall(packet({"type": "capabilities", "version": 1, "captures": ["bitblt", "dxgi"], "encoders": ["cpu", "gpu"]}))
+            request = client.receive_metadata(conn)
+            self.assertEqual(request, {"type": "snapshot", "quality": 85, "capture": "dxgi", "encoder": "gpu"})
+            conn.sendall(packet({"type": "frame", "format": "jpeg", "capture": "dxgi", "encoder": "gpu", "length": len(jpeg), "width": 10, "height": 8}) + jpeg)
+        port, thread, errors = self.run_server(server)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "frame.jpg"
+            result = client.capture("127.0.0.1", port, 85, "gpu", output, "dxgi")
+            self.assertEqual(result["capture"], "dxgi")
+            self.assertEqual(output.read_bytes(), jpeg)
+        thread.join(3)
+        self.assertFalse(errors)
+
+    def test_old_server_rejects_new_capture(self):
+        def server(conn):
+            client.receive_exact(conn, 4)
+            conn.sendall(packet({"type": "capabilities", "version": 1, "encoders": ["cpu"]}))
+        port, thread, errors = self.run_server(server)
+        with self.assertRaisesRegex(ValueError, "不支持采集方式"):
+            client.capture("127.0.0.1", port, 85, "cpu", "/tmp/unused.jpg", "wgc")
+        thread.join(3)
+        self.assertFalse(errors)
+
+    def test_default_encoder_works_with_old_server(self):
+        jpeg = b"\xff\xd8sample\xff\xd9"
+        def server(conn):
+            client.receive_exact(conn, 4)
+            conn.sendall(packet({"type": "capabilities", "version": 1, "encoders": ["cpu"]}))
+            request = client.receive_metadata(conn)
+            self.assertEqual(request["encoder"], "cpu")
+            conn.sendall(packet({"type": "frame", "format": "jpeg", "encoder": "cpu", "length": len(jpeg)}) + jpeg)
+        port, thread, errors = self.run_server(server)
+        with tempfile.TemporaryDirectory() as directory:
+            client.capture("127.0.0.1", port, 85, "default", Path(directory) / "frame.jpg")
+        thread.join(3)
+        self.assertFalse(errors)
+
 
 if __name__ == "__main__":
     unittest.main()

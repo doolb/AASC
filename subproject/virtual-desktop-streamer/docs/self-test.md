@@ -30,3 +30,25 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 网页`npm run test:ui`：四视口无页面溢出、单入口会话、认证、截图租约、工具切换、中心坐标点击、黑边不按下、越界拖动释放通过。Windows test-unified-client-windows.ps1：单文件真实认证、监控、截图、视频/停止保留控制通过；--native-test：30帧1920×1080、DXGI、音频、退出0。test-webrtc-windows.cjs：真实H264/Opus非零能量、输入确认、截图和重连通过。Host169项通过。清理后再次原生播放通过。Android构建、v3签名校验通过，实体手机操作尚未验证。报告位于Streamer artifacts/singlefile-*.json与客户端artifacts/ui-review/，不纳入Git。
 
 - Windows `test-unified-client-windows.ps1` 增加 Address/Port 与 InputProbe 参数；隔离模式只允许 192.168.1.39:38961，使用客户端的 native-input-probe.cs。具体运行方法、49 项坐标单测与消息检查见 virtual-desktop-client/docs/self-test.md。实际接收与消息生成分开验证，正式播放仍使用原生协议。
+
+### 2026-11-27 整个 AASC 目录迁移验收
+
+- 15 文件 SHA-256、目录集合、Junction 目标与跨联接读写均通过；用户级和宿主子进程 VD_PLUGIN_HOME 均为 D 盘真实路径。
+- 两插件 enabled/running 且无错误；39 到 101 管理 API/客户端网页均 200。
+- 通过旧 LocalAppData 路径读取令牌，原生 WPF 30 帧、1920×1080、DXGI/音频均通过。
+- 校验后备份删除成功，客户端重新打开。报告位于忽略目录 artifacts/aasc-migration-result.json、aasc-migration-verified.json、aasc-migration-playback.json，不提交运行数据。
+
+### 2026-11-27 Tools 无联接迁移
+
+- 实机复制校验 2962 文件、1280933258 字节，核对源/目标 SHA-256 后精确删除旧文件。
+- 两个桌面快捷方式、插件 JSON 的四个路径、四条防火墙程序过滤器已切换；部署脚本无 AASC-Tools 默认引用，四个 PowerShell 脚本语法通过，package.json 解析通过。
+- 原生视频 1920×1080、30 帧、DXGI 与音频通过；WebRTC 1920×1080、36 解码帧、音视频包丢失 0、控制与截图通过。
+- WebRTC npm 调用完成后，PowerShell 将 npm notice 误判为错误；保留原失败包装报告和通过的媒体报告，另行只读复核最终状态，不重复媒体测试。报告位于 Streamer artifacts/tools-*.json，不提交运行数据。
+
+### 2026-11-28 listen-address/port 与全网卡
+
+- `npm run build` 通过；`npm test` 198 项通过，增加 ListenerChecks：新旧字段、序列化、端口边界、全网卡许可、认证更新、真实通配监听和伪造 Host 拒绝。部署候选重复同一198项检查通过。
+- Windows 实际安装 Host/SDK/RemoteGamepad，EXE 摘要保持；默认38890及临时39891各15项本机/LAN认证通过，恢复38890。修改/恢复令牌并重启后listen-address与port保留，无prefix，原令牌保持。
+- 192.168.1.101 与127.0.0.1分别原生1920×1080、至少30帧、DXGI/音频通过；两条路径分别WebRTC音视频/控制/截图通过。
+- 39跨机缺失/错误令牌401，正确令牌200，网页200。无第二块实体网卡热插拔实测，通配注册与不同本地地址路径已覆盖。
+- 证据保存在忽略目录artifacts/listen-*.json，候选管理逻辑基线及文件摘要见listen-release/source-audit.json。未将尚未完成的完整插件包API混入候选部署。

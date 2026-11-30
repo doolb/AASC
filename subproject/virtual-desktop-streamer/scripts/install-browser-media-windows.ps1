@@ -2,10 +2,11 @@
     [Parameter(Mandatory=$true)][string]$WorkersDirectory,
     [Parameter(Mandatory=$true)][string]$ReportPath,
     [string]$PluginAssemblyPath=(Join-Path (Split-Path $PSScriptRoot -Parent) 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'),
-    [string]$RuntimeRoot='D:\AASC-Tools\BrowserMedia',
+    [string]$RuntimeRoot='D:\AASC-Data\Tools\BrowserMedia',
     [string]$PluginHome=(Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer')
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $createdRule=$null;$changed=$false;$backup=$null
 $report=[ordered]@{passed=$false;checkedUtc=[DateTime]::UtcNow.ToString('o')}
 function Reject-Links([string]$path){
@@ -42,7 +43,7 @@ try {
     }
     $hostConfig=[IO.File]::ReadAllText((Join-Path $PluginHome 'host.json'))|ConvertFrom-Json
     $token=[IO.File]::ReadAllText((Join-Path $PluginHome 'admin-token.txt'))
-    $base=$hostConfig.prefix;$headers=@{Authorization='AascToken '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($token))};$token=$null
+    $base=(Get-HostEndpoint $hostConfig);$headers=@{Authorization='AascToken '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($token))};$token=$null
     $configPath=Join-Path $PluginHome 'data\remote-gamepad\remote-gamepad.json'
     $pluginPath=Join-Path $PluginHome 'plugins\remote-gamepad.dll'
     $backup=Join-Path $destination 'backup';[IO.Directory]::CreateDirectory($backup)|Out-Null

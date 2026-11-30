@@ -1,3 +1,4 @@
+const {hostEndpoint} = require('./host-endpoint.cjs');
 const {installRefreshProbe, advanceRefresh} = require('./dashboard-timer-probe.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -47,7 +48,7 @@ async function main() {
     assert.equal(crypto.createHash('sha256').update(token).digest('hex'), config.tokenSha256);
     assert.equal(config.enabled, true);
     phase = 'unauthenticated-api';
-    apiStatus = (await fetch(new URL('/plugins', config.prefix))).status;
+    apiStatus = (await fetch(new URL('/plugins', hostEndpoint(config)))).status;
     assert.equal(apiStatus, 401);
     phase = 'browser-executable';
     const candidates = [process.env.VD_BROWSER_PATH, ...[process.env['PROGRAMFILES(X86)'], process.env.PROGRAMFILES].filter(Boolean).map(folder => path.join(folder, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))].filter(Boolean);
@@ -64,7 +65,7 @@ async function main() {
     const page = await browser.newPage();
     await installRefreshProbe(page);
     await page.setViewport({ width: 1280, height: 900 });
-    await page.goto(config.prefix);
+    await page.goto(hostEndpoint(config));
     assert.equal(new URL(page.url()).pathname, '/web/plugin-dashboard/');
     await page.type('#token', token);
     await page.click('#connect');
@@ -91,7 +92,7 @@ async function main() {
       assert.equal(await page.$eval('#newToken', el => el.value), '');
       await page.waitForSelector('#dashboard:not([hidden])');
       const header = 'AascToken ' + Buffer.from(proposed, 'utf8').toString('base64');
-      assert.equal((await fetch(new URL('/plugins', config.prefix), {headers:{Authorization:header}})).status, 200);
+      assert.equal((await fetch(new URL('/plugins', hostEndpoint(config)), {headers:{Authorization:header}})).status, 200);
       assert.deepEqual(await page.evaluate(() => ({local:localStorage.length,session:sessionStorage.length})), {local:0,session:0});
     }
     restoreRequired = false;
@@ -99,7 +100,7 @@ async function main() {
     await page.click('#logout');
     phase = 'logout';
     assert.equal(await page.$eval('#dashboard', el => el.hidden), true);
-    await fs.writeFile(reportPath, JSON.stringify({ passed: true, url: config.prefix, rows, authenticated: true, automaticRefresh: true, refreshIntervalMs: 180000, customTokenSettings: true, restored: true, logout: true }, null, 2));
+    await fs.writeFile(reportPath, JSON.stringify({ passed: true, url: hostEndpoint(config), rows, authenticated: true, automaticRefresh: true, refreshIntervalMs: 180000, customTokenSettings: true, restored: true, logout: true }, null, 2));
     console.log('通过：Windows 实际 Streamer + Chromium 网页认证、插件状态、自动刷新和退出。');
   } catch (error) {
     // 报告只含错误类别，避免浏览器异常携带请求头或令牌。

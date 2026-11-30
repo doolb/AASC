@@ -57,7 +57,7 @@ public partial class NativeVideoWindow : Window
         if(!IPAddress.TryParse(Address.Text,out var address)||!int.TryParse(Port.Text,out int port)||port<1||port>65535){Status.Text="请填写有效宿主 IP 和端口";return;}
         credential=Token.Password;
         if(!IPAddress.IsLoopback(address)&&credential.Length==0){Status.Text="请填写你在宿主设置的 Token";return;}
-        connecting=true;ConnectButton.IsEnabled=false;
+        connecting=true;ConnectButton.IsEnabled=false;SetDeviceConnected(false);
         int attempt=++generation;
         try {
             session=new PluginSessionClient();var current=session;
@@ -70,7 +70,7 @@ public partial class NativeVideoWindow : Window
             current.Failed=error=>Fail(error,attempt);Status.Text="正在认证插件…";
             await current.ConnectAsync(Address.Text,port,credential,startVideo:false);
             OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();Address.IsEnabled=Port.IsEnabled=false;
-            ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;ShowWorkspace();
+            ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
             if(automatic)await StartVideoAsync();
@@ -86,6 +86,7 @@ public partial class NativeVideoWindow : Window
     private async void DisconnectClick(object sender,RoutedEventArgs e)=>await DisconnectAsync();
     private async Task DisconnectAsync()
     {
+        SetDeviceConnected(false);
         ReleaseInput();credential="";Token.Clear();
         generation++;
         var current=session;session=null;await StopPlaybackAsync();

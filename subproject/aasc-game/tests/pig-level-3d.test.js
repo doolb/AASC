@@ -7,6 +7,24 @@ const { join } = require('node:path');
 
 const SUPPORTED_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 94, 95, 97, 98, 99, 100, 101, 102, 103, 104, 112, 113, 114, 115, 116, 117, 118];
 
+test('切关时模型工厂释放全部动物拾取盒和提示标记几何/材质', async () => {
+    const { createModelFactory } = await import('../web/pig-level/3d/models.mjs');
+    const factory = createModelFactory({ gradient3: () => null, hintDecal: () => null, handPointer: () => null });
+    const actor = factory.createActor({ id: 1, kind: 'normal', x: 0, y: 0, length: 2, width: 1, direction: 'north' });
+    const markers = factory.createMarkers(), owned = new Set(), released = new Set();
+    // 模拟动物已经离场：不依赖场景遍历，工厂仍必须持有其释放责任。
+    for (const root of [actor.root, markers.ring, markers.arrowGroup, markers.crossGroup, markers.handSprite, markers.bodyDecal]) {
+        root.traverse(object => {
+            // Sprite 的四边形是 Three 全局共享几何，不归该工厂所有。
+            if (object.isMesh && object.geometry) owned.add(object.geometry);
+            for (const material of [object.material].flat().filter(Boolean)) owned.add(material);
+        });
+    }
+    for (const resource of owned) resource.addEventListener('dispose', () => released.add(resource));
+    factory.dispose();
+    assert.deepEqual([...owned].filter(resource => !released.has(resource)).map(resource => resource.type), []);
+});
+
 test('环境预设 12 种季节×天气组合（含冬雨自动飘雪）与关卡季节映射完整', async () => {
     const presets = await import('../web/pig-level/3d/presets.mjs');
     assert.deepEqual(presets.SEASONS, ['spring', 'summer', 'autumn', 'winter']);

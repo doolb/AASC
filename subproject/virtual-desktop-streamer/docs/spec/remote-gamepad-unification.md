@@ -179,3 +179,70 @@ APK参考补充 → 网页工作台按控制中心分组呈现既有能力 → �
 新机迁移先安装版本匹配的原版服务与驱动，再验证补丁摘要与配套组件
 更新新机监听地址、组件绝对路径和令牌，按程序及局域网范围开放网络
 ```
+
+### 2026-11-27 完整插件包 API 更新
+
+```text
+已有声明：PluginManager、ManagementServer、PluginRuntime、PluginContext、RemoteGamepad
+新增定义：PackageManifest { format, id, version, entryAssembly, files[{path,bytes,sha256}] }
+新增定义：ActivePackage { version, previousVersion }
+认证 PUT /plugins/{id}/package：ZIP 内容与 X-Content-SHA256 一致，最多512MiB
+按缓冲区流式暂存系统临时目录，总上传超时五分钟；不整体读入内存
+验证清单格式、ID、版本、入口程序集、文件数量与展开总量，拒绝链接、绝对/越界/保留路径及重复项
+逐文件流式校验摘要，只有清单列出的完整文件才能进入 plugins/{id}/versions/{version}
+版本不可覆盖；相同版本及同内容重试为幂等，冲突拒绝
+当前插件启用时先停止再启动候选版本，成功后原子保存current.json；失败恢复原实例与指针
+卸载失败保留实例及错误，不并行启动旧版掩盖失败
+新安装默认停用，原启用状态保持；启用与停用沿旧API
+POST /plugins/{id}/rollback 携带 type=plugin.rollback，切回上一版本或初始旧DLL
+SDK传入PackageDirectory与PackageVersion，持久数据仍为data/{id}
+RemoteGamepad从包目录解析 browser/BrowserMedia.exe、core/Client.Core.exe、features/PluginFeatures.exe、assemblies
+首次引导升级Host/SDK后，后续插件及辅助组件只通过整包API更新；厂商EXE与Host/SDK不属于插件包
+以原生播放、WebRTC和失败回滚验证后清理已校验旧辅助目录，保留原版EXE备份
+```
+
+```text
+用户追加授权：整个LOCALAPPDATA/AASC迁到D:/AASC-Data，原路径建立mklink /J目录联接
+核对所有子目录与链接，停止本次涉及的客户端和宿主后复制，逐文件摘要与文件集合校验
+原目录改为临时备份，创建联接并验证读写；失败恢复原目录
+用户级VD_PLUGIN_HOME设置为D盘真实VirtualDesktopStreamer路径，Host读取进程值或用户注册值
+插件路径继续拒绝链接；不能通过放宽RejectLinks让包内容越过根目录
+宿主/客户端验证成功后只清理经校验的原目录备份
+```
+
+```text
+2026-11-27 实机迁移执行结果：
+复制整个 AASC 到 D:/AASC-Data，保留文件/目录与 ACL，验证 15 文件 SHA-256 和目录集合
+将原目录改名备份，mklink /J 将原路径指向 D:/AASC-Data，验证联接读写
+持久化用户 VD_PLUGIN_HOME=D:/AASC-Data/VirtualDesktopStreamer，广播 WM_SETTINGCHANGE(Environment)
+以显式继承新环境的进程重启原有 Streamer；不要求本次升级 Host/SDK
+从重启的宿主启动验证任务，确认进程和用户环境均为 D 盘真实路径
+通过原路径读取令牌并执行 WPF 原生播放，30 帧/1920×1080/DXGI/音频均成功
+核对原目录备份完整清单，拒绝链接及变动内容，逐文件删除再自底向上删除空目录
+重新打开客户端；保留完整插件包升级待办
+```
+
+```text
+2026-11-27 Tools 归入 AASC（用户确认，不保留旧目录联接）：
+已有声明：插件配置媒体路径、客户端快捷方式、按程序路径绑定的防火墙规则、部署默认根目录
+新增定义：工具根目录 = D:/AASC-Data/Tools；旧工具根目录 = D:/AASC-Tools
+操作流程：盘点文件和占用，目标必须为空；停止关联进程，同卷移动完整目录
+将实际插件配置、桌面/开始菜单快捷方式、用户环境中的旧工具路径替换为新工具路径
+同步现有防火墙程序过滤器；校验移动前后文件摘要，失败恢复原目录及引用
+所有后续部署/备份脚本默认使用新工具根目录
+不创建旧目录联接；验证原生视频、网页 WebRTC、旧目录缺失及快捷方式目标有效
+```
+
+```text
+迁移边界补充：Windows 拒绝直接重命名时，复制到目标并逐文件校验，不提前删除源
+新路径配置、快捷方式和防火墙切换且宿主恢复后，从新路径启动清理任务
+清理先校验源文件集合及源/目标 SHA-256，拒绝链接；只删除清单内文件及空目录
+清理失败保留未删除内容并报告，不能创建旧路径联接替代用户要求
+```
+
+```text
+Tools 实施状态：原子重命名被 Windows 拒绝，采用复制/校验/切换/精确清理流程完成
+源目录不存在且没有旧路径联接；活动配置、快捷方式和防火墙均指向新根目录
+4 个部署脚本语法检查通过；原生 30 帧/音频及 WebRTC 视频/音频/控制/截图通过
+最终只读复核确认两插件运行、原 Streamer EXE 摘要保持、无旧目录残留
+```

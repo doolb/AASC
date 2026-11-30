@@ -348,6 +348,8 @@ export function createModelFactory(textures) {
         hitBox.position.set(0, isElephant ? 0.62 : 0.37, 0);
         hitBox.userData.pigId = pig.id;
         root.add(hitBox);
+        // 离场后拾取盒已脱离场景，必须由工厂登记，切关时才能完整释放其 GPU 资源。
+        disposables.push(hitBox.geometry, hitBox.material);
 
         // 根据特殊机制附加 3D 配件。
         const acc = { kind: pig.kind };
@@ -639,7 +641,7 @@ export function createModelFactory(textures) {
         handSprite.renderOrder = 25;
         handSprite.visible = false;
 
-        disposables.push(ringGeo, ringMat, bodyDecalMat, bodyDecal.geometry, arrowMat, arrowEdgeMat, coneGeo, stemGeo, crossMat, bar1.geometry, handMat);
+        disposables.push(ringGeo, ringMat, bodyDecalMat, bodyDecal.geometry, arrowMat, arrowEdgeMat, coneGeo, stemGeo, crossMat, bar1.geometry, bar2.geometry, handMat);
         return { ring, bodyDecal, bodyDecalUniforms, arrowGroup, crossGroup, handSprite };
     }
 

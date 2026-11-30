@@ -8,17 +8,29 @@ $app=[Diagnostics.Process]::Start($start);$report=[ordered]@{passed=$false;nativ
 function Find-Id($id){$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id))}
 function Find-Name($name){$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))}
 function Invoke-Name($name){$element=Find-Name $name;if(-not $element){throw ('Missing native control: '+$name)};$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Card-Visible {$card=Find-Id 'openWorkspace';return ($null -ne $card -and -not $card.Current.IsOffscreen)}
 function Wait-Check([scriptblock]$check,[string]$error,[int]$count=150){for($n=0;$n -lt $count;$n++){if(& $check){return};Start-Sleep -Milliseconds 100};throw $error}
 try{
  Wait-Check {$app.Refresh();if($app.HasExited){throw ('Client exited: '+$app.ExitCode)};if($app.MainWindowHandle -eq 0){return $false};$script:root=[System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle);return ($null -ne (Find-Id 'connect'))} 'Native home not ready'
+ if(Card-Visible){throw 'Disconnected device card must be hidden'};$report.cardInitiallyHidden=$true
  (Find-Id 'address').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Address)
  (Find-Id 'port').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Port)
  $password=Find-Id 'token';if(-not $password.Current.IsPassword){throw 'Expected native password control'}
+ # 无效认证不得提前显示设备卡片；完成清理后再测试有效连接。
+ $password.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('invalid-probe-'+[guid]::NewGuid().ToString('N'))
+ (Find-Id 'connect').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+ Start-Sleep -Milliseconds 300
+ Wait-Check {(Find-Id 'connect').Current.IsEnabled} 'Invalid authentication did not finish'
+ if(Card-Visible){throw 'Failed authentication exposed device card'};$report.cardFailureHidden=$true
  $credential=[IO.File]::ReadAllText($TokenPath);$password.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($credential);$credential=$null
  (Find-Id 'connect').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
  Wait-Check {return ($null -ne (Find-Id 'toggleTools')) -and -not (Find-Id 'toggleTools').Current.IsOffscreen} 'Session entry missing'
  (Find-Id 'toggleTools').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
  Wait-Check {(Find-Id 'disconnect').Current.IsEnabled} 'Native plugin authentication failed';$report.authenticated=$true
+ Invoke-Name '返回设备'
+ if(-not (Card-Visible)){throw 'Authenticated device card is missing'};$report.cardConnectedVisible=$true
+ (Find-Id 'openWorkspace').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+ (Find-Id 'toggleTools').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
  if(-not $InputProbe){
   # 客户端与宿主同机时，真实鼠标回注会再次进入画面窗口；媒体回归关闭转发，输入另在隔离模式验证。
   Invoke-Name '键盘 / 鼠标';$inputSwitch=(Find-Id 'inputToggle').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
@@ -104,8 +116,12 @@ try{
  if(-not (Find-Id 'disconnect').Current.IsEnabled){throw 'Stopping video closed control session'};$report.controlSessionPreserved=$true
  $children=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$app.Id)|Select-Object Name)
  if($children|Where-Object{$_.Name -match 'msedgewebview2|ffmpeg|Client.Core|WerFault'}){throw 'Native UI started a forbidden child process'}
- $report.children=$children;$report.passed=$true
+ $report.children=$children
  (Find-Id 'disconnect').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+ Invoke-Name '返回设备'
+ Wait-Check {(Find-Id 'connect').Current.IsEnabled} 'Disconnect did not complete'
+ if(Card-Visible){throw 'Disconnected device card remained visible'};$report.cardDisconnectedHidden=$true
+ $report.passed=$true
 }catch{$report.error=$_.Exception.ToString();if($root){$texts=@();foreach($element in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){if($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text){$texts+=$element.Current.Name}};$report.texts=$texts}}
 finally{$credential=$null;$app.Refresh();if(-not $app.HasExited){[void]$app.CloseMainWindow();if(-not $app.WaitForExit(8000)){$app.Kill()}};$report.exitCode=$app.ExitCode;$report.checkedUtc=[DateTime]::UtcNow.ToString('o');$report|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $ReportPath -Encoding UTF8}
 if(-not $report.passed){throw 'Native UI validation failed; see report'}

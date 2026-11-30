@@ -3,3 +3,7 @@ node_modules/
 build/
 app/build/
 local.properties
+
+# 微信小游戏独立构建输出与开发者工具本地偏好。
+/dist/pig-minigame/
+/minigame/pig-game/project.private.config.json

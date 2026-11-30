@@ -1,3 +1,4 @@
+const {hostEndpoint} = require('./host-endpoint.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -11,7 +12,7 @@ async function main() {
   const token = await fs.readFile(path.join(home,'admin-token.txt'),'utf8');
   const host = JSON.parse(await fs.readFile(path.join(home,'host.json'),'utf8'));
   const config = JSON.parse(await fs.readFile(path.join(home,'data','remote-gamepad','remote-gamepad.json'),'utf8'));
-  const base = `http://${new URL(host.prefix).hostname}:${config.port}/`;
+  const base = `http://${process.env.VD_TEST_HOST || new URL(hostEndpoint(host)).hostname}:${config.port}/`;
   let browser, page, tone, motion;
   const limited=process.env.VD_WEBRTC_BANDWIDTH_TEST==='1';
   const relayServer=process.env.VD_WEBRTC_RELAY_SERVER||'',relayClient=process.env.VD_WEBRTC_RELAY_CLIENT||'';

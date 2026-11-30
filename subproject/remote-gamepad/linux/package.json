@@ -1,0 +1,7 @@
+{
+  "name": "aasc-remote-desktop-linux",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": { "start": "node server.js", "test": "node --test tests/*.test.js" },
+  "dependencies": { "ws": "^8.14.2" }
+}

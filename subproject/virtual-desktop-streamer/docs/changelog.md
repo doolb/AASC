@@ -1,5 +1,30 @@
 # 变更记录
 
+### 监听地址与端口配置
+
+- ✅ [2026-11-28] 以 `listen-address`、`port` 替换新配置中的 `prefix`，支持 `0.0.0.0` 全网卡监听并保留旧配置读取兼容。
+  - HostConfig 负责字段校验与 HTTP 保存迁移；HostAuthenticationSettings 保留监听字段；HostMediaHub/SDK 向插件传递真实管理端口。新增 ListenerAddress，为管理/媒体监听生成前缀，并从请求本地端点选择媒体地址。
+  - RemoteGamepad 原生/WebRTC 使用实际本地地址；回环来源认证采用配置端口。同步初始化、安装、认证与浏览器测试脚本及 host-endpoint 公共辅助脚本。
+  - 构建通过，工作区和候选各198项检查通过。101部署后默认/临时自定义端口各15项认证、令牌修改/重启/恢复、LAN与回环原生1080p及WebRTC音视频/控制/截图全部通过；39跨机401/200符合预期。最终配置0.0.0.0:38890，插件38960，原令牌和EXE保持。
+  - 候选以已发布管理逻辑为基线，不包含未完成的完整插件包API。已同步design/spec/usage/self-test/task及索引，移除本项todo；运行报告、私有备份和构建产物不提交。
+
+
+### Tools 归入 AASC 数据目录
+
+- ✅ [2026-11-27] 将 `D:\AASC-Tools` 整体迁至 `D:\AASC-Data\Tools`，按要求删除旧目录且不建立联接。
+  - 2962 文件、1280933258 字节，复制前后 SHA-256 与目录集合一致；清理源文件前再次核对源/目标摘要。更新插件 JSON、两个桌面快捷方式和四条防火墙程序过滤器。
+  - 修改 Client 的 install-native-windows.ps1，以及 Streamer 的 install-browser-media-windows.ps1、install-client-web-windows.ps1、install-unified-windows.ps1、package.json 默认部署/备份路径。
+  - 四个 PowerShell 脚本语法与 package.json 校验通过；原生 1920×1080/30 帧/DXGI/音频、WebRTC 1920×1080/音频/控制/截图通过。npm notice 曾使外层任务误报，已独立复核最终状态通过；原 Streamer EXE 摘要保持，配置/快捷方式/防火墙正确，旧目录不存在。
+  - 同步 design/spec/task/usage/self-test/todo；完整插件包 API 和辅助组件进一步归入插件版本目录仍在后续待办。
+
+
+### AASC 数据目录迁移
+
+- ✅ [2026-11-27] 将 101 的整个 `%LOCALAPPDATA%\AASC` 迁移到 `D:\AASC-Data`，原目录建立 `mklink /J` 联接。
+  - 保留 Tools、VDClient、VirtualDesktopStreamer，15 文件共 177727 字节（含操作临时文件）逐个 SHA-256 及目录集合校验通过；保留配置与令牌，设置用户 VD_PLUGIN_HOME 为 D 盘真实路径并广播环境变更。
+  - 未替换 Host/SDK/Streamer EXE 或客户端版本。两个插件运行正常，39 访问管理 API 与网页均 HTTP 200；WPF 实机原生播放 1920×1080、30 帧、DXGI 输出及音频通过，客户端已重新打开。
+  - 验证通过后，按原文件清单精确清理 C 盘迁移备份；同步 design/spec/todo/usage/self-test。完整插件包 API 与外部辅助组件迁入插件版本目录尚未完成。
+
 ### Windows 历史部署目录清理
 
 - ✅ [2026-11-27] 按用户要求继续清理 D:\AASC-Tools 历史媒体探针、WebView/CEF 运行时、旧启动器、历史插件包冗余内容与备份，以及 C:\Program Files\Virtual Desktop Streamer 下 6 个 aasc 备份目录。

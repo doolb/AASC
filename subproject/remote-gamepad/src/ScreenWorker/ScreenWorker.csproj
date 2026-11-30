@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>RemoteGamepad.ScreenWorker</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ScreenCapture.NET.DX11" Version="4.0.0" />
+    <PackageReference Include="ScreenCapture.NET.WGC" Version="4.0.0" />
+  </ItemGroup>
+</Project>

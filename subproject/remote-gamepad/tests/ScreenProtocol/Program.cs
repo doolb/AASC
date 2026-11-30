@@ -16,6 +16,9 @@ try
     await Run("{\"type\":\"snapshot\",\"quality\":42,\"encoder\":\"cpu\"}", "frame");
     await Run("{\"type\":\"snapshot\",\"quality\":101,\"encoder\":\"cpu\"}", "error");
     await Run("{\"type\":\"snapshot\",\"quality\":85,\"encoder\":\"gpu\"}", "error");
+    await Run("{\"type\":\"snapshot\",\"quality\":85,\"encoder\":\"cpu\",\"capture\":\"dxgi\"}", "error");
+    await Run("{\"type\":\"snapshot\",\"quality\":42,\"encoder\":\"cpu\",\"capture\":\"bitblt\"}", "frame");
+    await Run("{\"type\":\"snapshot\",\"quality\":42}", "frame");
     await Run("{\"type\":\"video\",\"quality\":85,\"encoder\":\"cpu\"}", "error");
     Console.WriteLine("画面协议监听、能力、截图和错误分支通过。");
 }
@@ -37,6 +40,7 @@ async Task Run(string request, string expected)
     if (expected == "frame")
     {
         var root = response.RootElement;
+        if (root.GetProperty("capture").GetString() != "bitblt" || root.GetProperty("encoder").GetString() != "cpu") throw new Exception("实际采集和编码方式错误");
         int length = root.GetProperty("length").GetInt32();
         var jpeg = new byte[length]; await stream.ReadExactlyAsync(jpeg);
         if (root.GetProperty("width").GetInt32() != 2 || !jpeg.SequenceEqual(new byte[] { 255, 216, 255, 217 })) throw new Exception("图片数据错误");

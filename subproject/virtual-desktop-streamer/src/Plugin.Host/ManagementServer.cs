@@ -129,7 +129,7 @@ namespace Aasc.Streamer.Plugin.Host
                 await ReplyAsync(context, 200, new ApiReply { Type = "plugin.list", Plugins = manager.List() }).ConfigureAwait(false);
                 return;
             }
-            Match route = Regex.Match(path, @"\A/plugins/([a-z][a-z0-9-]{0,63})(?:/(enable|disable))?\z");
+            Match route = Regex.Match(path, @"\A/plugins/([a-z][a-z0-9-]{0,63})(?:/(enable|disable|package|rollback))?\z");
             if (!route.Success)
             {
                 await ReplyAsync(context, 404, new ApiReply { Error = "not_found" }).ConfigureAwait(false);
@@ -138,26 +138,35 @@ namespace Aasc.Streamer.Plugin.Host
             string id = route.Groups[1].Value;
             string action = route.Groups[2].Value;
             bool upload = request.HttpMethod == "PUT" && action == "";
-            bool change = request.HttpMethod == "POST" && action.Length > 0;
-            if (!upload && !change)
+            bool package = request.HttpMethod == "PUT" && action == "package";
+            bool change = request.HttpMethod == "POST" && (action=="enable"||action=="disable"||action=="rollback");
+            if (!upload && !change && !package)
             {
                 await ReplyAsync(context, 405, new ApiReply { Error = "method_not_allowed" }).ConfigureAwait(false);
                 return;
             }
-            int maximum = upload ? config.MaxUploadBytes : 1024;
+            long maximum = package ? PluginPackageStore.MaxArchiveBytes : upload ? config.MaxUploadBytes : 1024;
             if (request.ContentLength64 < 0 || request.ContentLength64 > maximum || request.ContentLength64 == 0)
             {
                 await ReplyAsync(context, request.ContentLength64 < 0 ? 411 : 413, new ApiReply { Error = "invalid_length" }).ConfigureAwait(false);
                 return;
             }
             string hash = request.Headers["X-Content-SHA256"] ?? "";
-            if (upload && (request.ContentType != "application/octet-stream" || !Regex.IsMatch(hash, @"\A[0-9a-f]{64}\z")))
+            if ((upload||package) && (request.ContentType != (package?"application/zip":"application/octet-stream") || !Regex.IsMatch(hash, @"\A[0-9a-f]{64}\z")))
             {
                 await ReplyAsync(context, 400, new ApiReply { Error = "invalid_upload_headers" }).ConfigureAwait(false);
                 return;
             }
             try
             {
+                if(package)
+                {
+                    string temporary=await PackageUpload.ReceiveAsync(request).ConfigureAwait(false);
+                    try { manager.InstallPackage(id,temporary,hash); }
+                    finally { if(File.Exists(temporary))File.Delete(temporary); }
+                    await ReplyAsync(context,200,new ApiReply { Plugins=manager.List() }).ConfigureAwait(false);
+                    return;
+                }
                 byte[] bytes = await ReadBodyAsync(request).ConfigureAwait(false);
                 if (upload) manager.Upload(id, bytes, hash, config.MaxUploadBytes);
                 if (change)
@@ -168,11 +177,12 @@ namespace Aasc.Streamer.Plugin.Host
                     if (command == null || command.Type != "plugin." + action) throw new ArgumentException("消息 type 不匹配");
                     if (action == "enable") manager.Enable(id);
                     if (action == "disable") manager.Disable(id);
+                    if (action == "rollback") manager.RollbackPackage(id);
                 }
                 // 返回权威状态，便于多个管理客户端同步，而不是回显请求状态。
                 await ReplyAsync(context, 200, new ApiReply { Plugins = manager.List() }).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is ArgumentException || ex is BadImageFormatException || ex is SerializationException)
+            catch (Exception ex) when (ex is ArgumentException || ex is BadImageFormatException || ex is SerializationException || ex is InvalidDataException)
             { await ReplyAsync(context, 400, new ApiReply { Error = "invalid_plugin_request" }).ConfigureAwait(false); }
             catch (InvalidOperationException)
             { await ReplyAsync(context, 409, new ApiReply { Error = "plugin_conflict" }).ConfigureAwait(false); }

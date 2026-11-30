@@ -30,3 +30,27 @@ WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面
 先安装版本受限补丁对应的原版 Streamer 1.34.19.0（仍校验 README 所列原始 SHA-256），以便安装服务、驱动和资源；孤立复制修改版 EXE 不足以运行。部署补丁 EXE、Host/SDK DLL、patch-manifest.json、plugins/plugin-dashboard.dll 与 plugins/remote-gamepad.dll，以及当前有效的 StreamerPlugins、BrowserMedia 成套运行目录。插件宿主目标 .NET Framework 4.7.1，辅助组件使用当前自包含发布，无需开发 SDK/Node.js。
 
 配置放在新用户的 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`；更新 host.json 的新 IP、remote-gamepad.json 中组件实际路径及账号、插件 enabled.json，设置局域网令牌。开放 TCP 38890/38960；网页 WebRTC 按 BrowserMedia 程序和 LocalSubnet 开放 UDP，端口由 ICE 协商。不要迁移旧日志、临时测试插件、历史版本；备份原文件。当前脚本主要用于已补丁安装的升级，首次安装必须补齐原版安装和初始补丁步骤，不能把现有升级脚本描述为全新机器的一键安装器。
+
+### 101 的 AASC 数据位置（2026-11-27）
+
+整个 `%LOCALAPPDATA%\AASC` 实际存放在 `D:\AASC-Data`，原路径为 NTFS Junction。VDClient 等程序仍可使用原路径。插件宿主的用户级 `VD_PLUGIN_HOME` 设置为 `D:\AASC-Data\VirtualDesktopStreamer`；部署工具若显式要求 PluginHome，应传这个真实路径，避免插件安全校验拒绝包含联接的路径。迁移未改变令牌和端口，也未迁移 D:\AASC-Tools 下的独立辅助组件；后者属于完整插件包升级任务。
+
+### Tools 实际路径（2026-11-27 更新）
+
+`D:\AASC-Tools` 已迁入 `D:\AASC-Data\Tools`，旧位置不保留联接。BrowserMedia、StreamerPlugins、NativeWpf、StreamerBackups、dnSpyEx 和 Temp 都位于 Tools 下。插件配置、桌面 Native/Unified 快捷方式与防火墙程序路径直接指向新位置；部署脚本默认根目录与备份路径也已同步。`%LOCALAPPDATA%\AASC` 到 `D:\AASC-Data` 的联接仍保留，因此可经原 LocalAppData 目录访问 Tools。
+
+### listen-address 与 port（2026-11-28）
+
+当前 101 的配置文件位于 `D:\AASC-Data\VirtualDesktopStreamer\host.json`。新监听配置示例（保留现有 enabled、令牌摘要、上传限制等字段）：
+
+```json
+{
+  "listen-address": "0.0.0.0",
+  "port": 38890,
+  "allowLanHttp": true
+}
+```
+
+修改后重启 Streamer。0.0.0.0 表示监听所有网卡；浏览器仍访问真实 IP，例如 `http://192.168.1.101:38890/`，本机访问 `http://127.0.0.1:38890/`。插件音视频端口由 remote-gamepad.json 的 port 独立设置，当前为 38960。新字段必须一起提供，端口范围 1–65535；支持原先显式私有 IPv4/回环模式。旧 prefix 可读取，HTTP 配置再次保存时转为新字段；旧 HTTPS 保留旧格式，不静默降级。新字段完整时优先于旧 prefix。
+
+SDK 向插件提供管理端口，回环跨端口来源认证随之更新。全网卡模式下，媒体实际地址来自请求本地端点；浏览器、原生工作进程不会连接 0.0.0.0。安装脚本新增 `-ListenAddress 0.0.0.0 -Port 38890 -AllowLanHttp`，旧 `-ListenerPrefix` 参数兼容保留，两种参数不能混用。使用自定义 PluginHome 时传真实目录，避免目录联接触发路径保护。

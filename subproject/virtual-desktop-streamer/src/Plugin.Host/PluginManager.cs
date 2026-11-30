@@ -22,15 +22,18 @@ namespace Aasc.Streamer.Plugin.Host
         [DataMember(Name = "installed")] public bool Installed { get; set; }
         [DataMember(Name = "enabled")] public bool Enabled { get; set; }
         [DataMember(Name = "running")] public bool Running { get; set; }
+        [DataMember(Name = "version", EmitDefaultValue = false)] public string? Version { get; set; }
+        [DataMember(Name = "previousVersion", EmitDefaultValue = false)] public string? PreviousVersion { get; set; }
         [DataMember(Name = "error")] public string? Error { get; set; }
     }
 
-    public sealed class PluginManager : IDisposable
+    public sealed partial class PluginManager : IDisposable
     {
         private readonly object gate = new object();
         private readonly string root;
         private readonly string plugins;
         private readonly string statePath;
+        private readonly PluginPackageStore packages;
         private readonly Func<IPluginRuntime> factory;
         private readonly Dictionary<string, IPluginRuntime> running = new Dictionary<string, IPluginRuntime>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> errors = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -42,6 +45,7 @@ namespace Aasc.Streamer.Plugin.Host
             this.root = Path.GetFullPath(root);
             plugins = Path.Combine(this.root, "plugins");
             statePath = Path.Combine(this.root, "enabled.json");
+            packages = new PluginPackageStore(plugins);
             this.factory = factory ?? (() => new PluginRuntime());
             Storage.RejectLinks(plugins);
             Directory.CreateDirectory(plugins);
@@ -74,6 +78,7 @@ namespace Aasc.Streamer.Plugin.Host
             {
                 CheckOpen();
                 if (running.ContainsKey(id) || enabled.Contains(id)) throw new InvalidOperationException("请先停用插件再上传");
+                if(packages.Current(id)!=null)throw new InvalidOperationException("完整包插件须通过 package 接口更新");
                 string path = DllPath(id);
                 string checkPath = Path.Combine(plugins, Guid.NewGuid().ToString("N") + ".check.dll");
                 try
@@ -117,9 +122,11 @@ namespace Aasc.Streamer.Plugin.Host
             }
         }
 
-        private void Start(string id)
+        private void Start(string id, string? versionOverride = null, bool legacy = false)
         {
-            string path = DllPath(id);
+            string? version=legacy?null:versionOverride??packages.Current(id)?.Version;
+            if(version!=null)packages.Verify(id,version);
+            string path=version==null?DllPath(id):packages.Entry(id,version);
             if (!File.Exists(path)) throw new FileNotFoundException("插件 DLL 不存在");
             string data = Path.Combine(root, "data", id);
             Storage.RejectLinks(data);
@@ -127,7 +134,8 @@ namespace Aasc.Streamer.Plugin.Host
             IPluginRuntime runtime = factory();
             try
             {
-                runtime.Start(path, new PluginContext { Id = id, DataDirectory = data });
+                runtime.Start(path, new PluginContext { Id = id, DataDirectory = data,
+                    PackageDirectory=version==null?"":packages.DirectoryFor(id,version), PackageVersion=version??"" });
                 running.Add(id, runtime);
                 errors.Remove(id);
             }
@@ -160,10 +168,18 @@ namespace Aasc.Streamer.Plugin.Host
             {
                 CheckOpen();
                 return Directory.GetFiles(plugins, "*.dll").Select(Path.GetFileNameWithoutExtension)
+                    .Concat(Directory.GetDirectories(plugins).Where(directory=>File.Exists(Path.Combine(directory,"current.json"))).Select(Path.GetFileName))
                     .Concat(enabled).Concat(running.Keys).Distinct().OrderBy(id => id)
-                    .Select(id => new PluginStatus { Id = id!, Installed = File.Exists(Path.Combine(plugins, id + ".dll")), Enabled = enabled.Contains(id!), Running = running.ContainsKey(id!),
-                        Error = errors.TryGetValue(id!, out string? error) ? error : null }).ToArray();
+                    .Select(id => Status(id!)).ToArray();
             }
+        }
+
+        private PluginStatus Status(string id)
+        {
+            ActivePackage? current=packages.Current(id);
+            return new PluginStatus { Id=id,Installed=File.Exists(current==null?DllPath(id):packages.Entry(id,current.Version)),
+                Enabled=enabled.Contains(id),Running=running.ContainsKey(id),Version=current?.Version,PreviousVersion=current?.PreviousVersion,
+                Error=errors.TryGetValue(id,out string? error)?error:null };
         }
 
         public PluginWebPage? GetPage(string id, string relativePath)

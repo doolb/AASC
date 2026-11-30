@@ -1,5 +1,8 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
+const closeBrowser = require('./pig-browser-cleanup.cjs');
+// 保持用例进程直到异步浏览器启动/退出完成，兼容新版Node的测试隔离调度。
+const keepAlive = setInterval(() => {}, 1000); test.after(() => clearInterval(keepAlive));
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 
@@ -15,7 +18,7 @@ test('纯代码水彩真实像素可读、有界缓存、模式所有权与无�
         const url = 'http://127.0.0.1:' + port + '/?level=2&view=2d'; await page.goto(url);
         await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready');
         const result = await page.evaluate(async () => {
-            const theme = await import('./ui-theme.mjs?v=20261126i'), root = document.documentElement;
+            const theme = await import('./ui-theme.mjs?v=20261127c'), root = document.documentElement;
             const css = key => getComputedStyle(root).getPropertyValue(key).trim();
             const image = async key => { const img = new Image(); img.src = css(key).slice(5, -2); await img.decode(); return img; };
             const c = document.createElement('canvas'); c.width = 362; c.height = 272; const ctx = c.getContext('2d');
@@ -32,8 +35,12 @@ test('纯代码水彩真实像素可读、有界缓存、模式所有权与无�
             };
             for (const season of ['spring','summer','autumn','winter']) for (const weather of ['sunny','cloudy','rain']) for (const timeSlot of ['morning','noon','evening','night']) {
                 theme.setGameTheme({ season,weather,timeSlot });
-                const paper=await image('--watercolor-texture'),primary=await image('--primary-texture');
-                const pixels=draw(paper,css('--neo-paper-position'),css('--neo-paper-veil'),css('--neo-weather-wash'));
+                const paper=await image('--watercolor-texture'),nightPaper=await image('--watercolor-night-texture'),primary=await image('--primary-texture');
+                ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(paper,0,0,c.width,c.height);
+                ctx.globalAlpha=Number(css('--neo-night-mix'));ctx.drawImage(nightPaper,0,0,c.width,c.height);ctx.globalAlpha=1;
+                ctx.fillStyle=css('--neo-paper-veil');ctx.fillRect(0,0,c.width,c.height);
+                ctx.fillStyle=css('--neo-weather-wash');ctx.fillRect(0,0,c.width,c.height);
+                const pixels=ctx.getImageData(0,0,c.width,c.height).data;
                 for (const key of ['--neo-text','--neo-muted','--neo-danger']) {
                     const a=lum(ink(css(key)));
                     for (let p=0;p<pixels.length;p+=116) {
@@ -83,7 +90,7 @@ test('纯代码水彩真实像素可读、有界缓存、模式所有权与无�
             } finally {HTMLCanvasElement.prototype.getContext=old;}
         });
         assert.ok(fallback.failed && fallback.texture==='none' && fallback.contrast>=4.5);assert.deepEqual(errors,[]);t.diagnostic(JSON.stringify(result));
-    } finally { await browser?.close();server.kill('SIGTERM'); }
+    } finally { await closeBrowser(browser);server.kill('SIGTERM'); }
 });
 
 test('三圈时钟选中悬停在全部环境保持文字可读', { timeout: 120000 }, async t => {
@@ -126,5 +133,5 @@ test('三圈时钟选中悬停在全部环境保持文字可读', { timeout: 120
         await page.evaluate(() => window.hoverHud.dispose());
         assert.equal(await page.$$eval('.game-hud', nodes => nodes.length), 0);
         t.diagnostic('144 次真实扇区悬停最低文字对比 ' + minimum.toFixed(3));
-    } finally { await browser?.close(); server.kill('SIGTERM'); }
+    } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });

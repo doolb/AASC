@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$ReportPath,[switch]$RestartStreamer)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $homePath=Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'
 $tokenPath=Join-Path $homePath 'admin-token.txt'
 $original=[IO.File]::ReadAllText($tokenPath)
@@ -38,13 +39,13 @@ function Check-Authentication([string]$value){
   # 即便测试运行在本机，也用外部 Origin 强制验证令牌，避免误通过免令牌路径。
   $client.Headers['Origin']='http://authentication-test.invalid'
   $client.Headers['Authorization']='AascToken '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value))
-  $null=$client.DownloadString($config.prefix+'plugins')
+  $null=$client.DownloadString((Get-HostEndpoint $config)+'plugins')
   $client.Headers['Authorization']='AascToken '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value+'wrong'))
   $rejected=$false
-  try{$null=$client.DownloadString($config.prefix+'plugins')}catch [Net.WebException]{$rejected=$_.Exception.Response.StatusCode -eq [Net.HttpStatusCode]::Unauthorized}
+  try{$null=$client.DownloadString((Get-HostEndpoint $config)+'plugins')}catch [Net.WebException]{$rejected=$_.Exception.Response.StatusCode -eq [Net.HttpStatusCode]::Unauthorized}
   if(-not $rejected){throw 'Incorrect token was accepted'}
   $client.Headers.Clear()
-  $current=$client.UploadString(('http://127.0.0.1:'+([Uri]$config.prefix).Port+'/local-token'),'POST','')|ConvertFrom-Json
+  $current=$client.UploadString(('http://127.0.0.1:'+([Uri](Get-HostEndpoint $config)).Port+'/local-token'),'POST','')|ConvertFrom-Json
   if($current.token -cne $value -or [IO.File]::ReadAllText($tokenPath) -cne $value){throw 'Persisted or locally displayed token differs'}
  }finally{$client.Dispose()}
 }

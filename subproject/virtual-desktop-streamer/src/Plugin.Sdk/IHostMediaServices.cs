@@ -58,6 +58,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public bool Rumble { get; set; }
         public bool NativePeer { get; set; }
         public string ListenAddress { get; set; } = "127.0.0.1";
+        public int ManagementPort { get; set; } = 38890;
         public string? UnavailableReason { get; set; }
     }
 

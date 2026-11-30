@@ -39,7 +39,7 @@ namespace Aasc.Streamer.Plugin.Host
                 long oldRevision = config.TokenRevision;
                 // 生成独立快照，保存期间正在使用的配置对象仍认证旧值。
                 HostConfig next = new HostConfig {
-                    Enabled = config.Enabled, Prefix = config.Prefix, AllowLanHttp = config.AllowLanHttp,
+                    Enabled = config.Enabled, Prefix = config.Prefix, ListenAddress = config.ListenAddress, Port = config.Port, AllowLanHttp = config.AllowLanHttp,
                     MaxUploadBytes = config.MaxUploadBytes, TokenRevision = checked(oldRevision + 1),
                     TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token))
                 };

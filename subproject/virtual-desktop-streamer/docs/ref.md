@@ -17,3 +17,5 @@
 
 - [RFC8836 实时媒体拥塞控制要求](https://www.rfc-editor.org/rfc/rfc8836.html)：低延迟、速率适应与避免队列堆积的设计依据；本实现使用应用层接收反馈，不宣称完整GoogCC。
 - [WebRTC统计标准](https://www.w3.org/TR/webrtc-stats/)：浏览器接收端packetsLost、jitter、framesDecoded和候选对RTT指标。
+
+- HttpListener 通配前缀与 HTTP.sys 规则：https://learn.microsoft.com/en-us/dotnet/api/system.net.httplistenerprefixcollection.add?view=netframework-4.7.1 （0.0.0.0 内部映射 + 前缀，不作为请求连接目标）。

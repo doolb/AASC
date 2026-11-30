@@ -111,3 +111,15 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 本轮新增客户端功能直接复用 input.send/input.release、telemetry 与已有 config.set/config.current；宿主 EXE、SDK、插件与服务配置均不变。Windows 测试增加隔离输入代理模式：只在 39 的临时 38961 端口记录输入，媒体/认证沿用 101 插件；另在专用接收窗口验证宿主实际注入。正式客户端仍直连 38960，测试代理不作为运行依赖。
 
 2026-11-27：客户端输入回归新增系统命中/系统鼠标路由，避免直接窗口消息掩盖透明命中。新机迁移需完整原版安装与当前补丁、插件、成套辅助组件，不能仅复制 EXE；首次部署步骤与现有升级脚本区分，见 usage.md。
+
+### 2026-11-27 完整插件包
+
+用户确认将所有插件辅助组件放到插件目录，并经认证API成套更新。使用 plugins/<id>/versions/<version> 与 current.json，数据和令牌独立保留。旧单DLL插件继续兼容；SDK提供实际包目录，RemoteGamepad不再依赖外部绝对路径。ZIP包带独立清单与文件摘要，上传校验、停用切换、失败回滚均由Host管理。当前API能力升级需要首次替换Host/SDK并重启，之后包内DLL、EXE和依赖可一起更新；不将patch-manifest误作插件包清单。
+
+用户追加确认整个LOCALAPPDATA/AASC迁移D:/AASC-Data并建立NTFS目录联接。VD_PLUGIN_HOME指向真实目录，Host启动支持用户级环境值，避免旧Explorer继承环境导致默认路径碰到联接。
+
+迁移验收（2026-11-27）：整个 C:/Users/as/AppData/Local/AASC 已迁移至 D:/AASC-Data，原位置为 Junction。15 个文件（177727 字节，含迁移任务临时文件）及空目录结构校验通过。用户级 VD_PLUGIN_HOME 指向真实 VirtualDesktopStreamer 目录，并广播环境变更；本次不替换正在运行的 Host/SDK/EXE。两插件恢复、LAN 页面/API 200、WPF 原生 1920×1080/30 帧及音频通过后，精确清除已校验 C 盘迁移备份。完整插件包 API 和外部辅助组件归位仍属待完成范围。
+
+2026-11-27 用户确认将 D:/AASC-Tools 收进 D:/AASC-Data/Tools，并明确不保留旧目录联接。此次直接调整实际配置、快捷方式、防火墙和部署默认路径；完整插件包 API 另行继续。
+
+Tools 迁移已完成：2962 文件/1280933258 字节复制校验后清理源目录，旧路径不存在，无联接。配置、两快捷方式、四条防火墙及部署默认值已同步；原生与 WebRTC 媒体通过，最终只读复核通过。

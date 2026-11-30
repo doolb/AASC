@@ -4,6 +4,28 @@ Windows 命令行程序：发送端读取 XInput 手柄并可转发键盘和鼠�
 
 ![远程手柄连接与操作速览](docs/remote-gamepad-quickstart.png)
 
+## Linux 网页远程桌面
+
+`linux/` 提供已登录 **X11** 桌面的网页远程控制：选择 X11 display（例如 `:0`、`:1`）和该会话内的显示器，连续观看 JPEG 画面并操作键盘、鼠标。画质和帧率可调，编码可选择 CPU JPEG 或 Intel VA-API MJPEG。切换目标时先结束原采集并释放输入；同一时刻仅允许一个控制连接。当前不支持 Wayland、音频、剪贴板或游戏手柄；键盘映射覆盖常用物理键，中文输入法和系统保留快捷键需实测。
+
+要求 Node.js、Python 3、FFmpeg（含 `x11grab`，GPU 模式还需 `mjpeg_vaapi` 和对应 VA-API 驱动）、`xrandr`、`libX11.so.6`、`libXtst.so.6`，以及访问目标 X11 会话和 VA-API 节点的权限。从仓库子项目目录运行：
+
+```bash
+cd linux
+npm install
+read -r -s -p '设置至少 16 字符的访问令牌：' AASC_REMOTE_TOKEN; echo
+export AASC_REMOTE_TOKEN
+npm start
+```
+
+使用 Bash 执行以上 `read` 命令；浏览器打开 `http://127.0.0.1:26800`，输入令牌。默认监听 `0.0.0.0:26800`；可以用 `AASC_REMOTE_HOST` 和 `AASC_REMOTE_PORT` 指定监听地址及端口，用 `AASC_VAAPI_DEVICE` 指定显卡节点（默认 `/dev/dri/renderD128`）。令牌不提供传输加密，应使用可信网络、VPN 或 HTTPS 反向代理，切勿直接暴露公网。
+
+`:0` 默认尝试在 `/var/run/sddm/` 中发现原始授权文件，并以 `sddm` 用户运行显示器查询、采集及输入子进程，直接读取原文件；整个服务仍以启动用户运行。这需要启动用户能够非交互式执行对应 `sudo` 命令，且 `sddm` 用户能访问采集脚本和核显节点。未找到或 sudo 不可用时尝试当前用户的授权，并在失败时显示错误。其他 display 继承启动用户的 `XAUTHORITY`；需要指定其他授权时可用 `AASC_XAUTHORITY_MAP='{":0":"/绝对路径/xauth-0",":1":"/绝对路径/xauth-1"}'` 显式配置，映射优先于自动检测。授权内容及路径不会发送给浏览器。
+
+Android 控制端中选择“Linux 桌面”，输入 Linux 地址和端口后在页面输入令牌；画面页可打开触屏键盘，支持英文字母、数字、空格及常用特殊键。WPF 控制端点击“Linux 桌面”，输入相同地址后连接；需要 WebView2 Runtime。两者的 Linux 入口使用网页桌面协议，不影响原 Windows 手柄模式。关闭页面或 Android 应用进入后台时断开桌面连接。
+
+测试命令为 `npm test`；`python3 tests/x11-input.integration.py` 使用隔离的临时 Xvnc 验证键鼠释放，不操作现有桌面。
+
 ## 要求
 
 - 两端为 Windows 10/11；发送端需要 XInput 兼容手柄，服务端需要安装 [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases)。ViGEmBus 已停止维护，请自行确认其适用性。
@@ -11,6 +33,20 @@ Windows 命令行程序：发送端读取 XInput 手柄并可转发键盘和鼠�
 - 程序使用 [Nefarius.ViGEm.Client](https://www.nuget.org/packages/Nefarius.ViGEm.Client/1.21.256)、[NAudio](https://github.com/naudio/NAudio) 和 [Terminal.Gui](https://github.com/tui-cs/Terminal.Gui)，首次构建需要连接 NuGet。声音采集和播放分别需要可用的 Windows 默认输出设备。
 
 ## 运行
+
+### Android 控制及音频客户端
+
+Android 项目位于 `android/`，最低 Android 6.0。安装调试包后，在横屏界面填写 Windows 服务端 IP 和控制端口（默认 26760），点击连接；音频使用控制端口加 1。手机与服务端应位于同一可信网络，服务端启动时监听可访问的地址，且防火墙放行相应 TCP 端口。连接状态分别显示手柄、键鼠和音频，断线后自动重连；应用进入后台会断开并释放输入。
+
+界面支持多点触控的双摇杆、方向键、ABXY、肩键、扳机和开始/返回键。中间空白区域滑动可移动鼠标，轻点发送鼠标左键；“键盘”打开手机输入法，当前仅转发英文字母、数字、空格和删除键，使用服务端键盘布局。手柄震动反馈暂不驱动手机振动。当前音频支持单声道或立体声、16/24/32 位 PCM 或 32 位浮点 PCM，其他格式显示错误；音频为服务端输出设备的未压缩系统混音。此版不提供远程画面、UDP 打洞或剪贴板。
+
+从 Android 项目目录构建：
+
+```sh
+gradle assembleDebug
+```
+
+产物为 `android/app/build/outputs/apk/debug/app-debug.apk`。需要 Android SDK、与项目兼容的 Gradle 和 Android Gradle Plugin；这不是签名发布包。服务端的 TCP 协议无认证和加密，切勿直接暴露到公网。真实 Android 设备、Windows 声卡及游戏兼容性需实机验证。
 
 在服务端电脑安装 ViGEmBus，然后在本子项目目录（`/mnt/AASC/subproject/remote-gamepad` 对应的工作目录）打开 PowerShell。项目此前位于 HIE 的 `subprojects/remote-gamepad`，现由 AASC 主仓库管理：
 
@@ -20,13 +56,21 @@ dotnet run --project src/Server -- 0.0.0.0
 
 `0.0.0.0` 表示监听所有 IPv4 网卡；也可指定某个本机 IPv4 地址。省略参数时只监听本机。服务端默认开启 **26760 控制端口**（手柄和键鼠）、**26761 音频端口**、**26762 聚合端口**（一条连接承载控制与音频）以及 **26763 画面端口**。普通直连需要 26760 和 26761；使用聚合模式只需要 26762，截图单独使用 26763。按需在服务端防火墙中允许所用端口。
 
-服务端另提供独立画面端口 **26763**（控制端口加3）：使用 GDI 捕获 Windows 交互桌面的主显示器，并按请求输出 CPU 编码 JPEG。自定义控制端口大于 65532 时画面端口不可用。可在有 Python 3 的客户端直接调用：
+服务端另提供独立画面端口 **26763**（控制端口加3）：使用 GDI 捕获 Windows 交互桌面的主显示器，并按请求输出 CPU 编码 JPEG。自定义控制端口大于 65532 时画面端口不可用。该单帧协议也可通过新版聚合连接转发。可在有 Python 3 的客户端直接调用：
 
 ```sh
 python3 tools/capture-frame.py 192.168.1.101 --port 26763 --quality 85 --output frame.jpg
 ```
 
-画质范围为 1–100。`--encoder gpu` 会在能力协商后明确报告不支持；当前没有 GPU 编码或视频流实现。协议握手为 `VDF1`，随后以 4 字节小端长度加 UTF-8 JSON 交换能力和请求；帧响应元数据包含图片长度、尺寸、编码、序号与时间戳，之后为完整 JPEG 数据。保留消息类型供将来扩展视频。服务端必须运行在已登录的交互桌面；游戏可能因渲染方式或权限而无法通过 GDI 捕获。此端口继承现有服务端监听地址，未加密且无认证，仅限可信网络。截图可能包含桌面上的私人内容。
+画质范围为 1–100。采集方式可用 `--capture bitblt|dxgi|wgc` 指定，编码方式可用 `--encoder cpu|gpu|default` 指定；`default` 使用窗口设置，不指定编码参数时仍保持旧版 CPU 默认值。例如：
+
+```sh
+python3 tools/capture-frame.py 192.168.1.101 --port 26763 --capture dxgi --encoder gpu --quality 85 --output frame.jpg
+```
+
+`gpu` 使用 NVIDIA CUDA 12 nvJPEG 实际编码，不是 CPU 编码或专用 JPEG 硬件编码；编码器探测会先实际编码小图。DXGI/WGC 与 GPU 模式依赖运行目录下的 `screen-worker` 组件；缺少组件或 CUDA 运行库时能力协商会显示不可用，显式请求不可用方式将报错。采集先拷贝到系统内存，编码时再上传显存，并非零拷贝，实际耗时需要实测。WGC/DXGI、GPU 及目标游戏目前尚未在 Windows 实机验证。
+
+协议握手为 `VDF1`，随后以 4 字节小端长度加 UTF-8 JSON 交换能力和请求；帧响应元数据包含实际采集方式、编码、尺寸、序号与时间戳，之后为完整 JPEG 数据。当前仅支持单帧，没有视频流。服务端必须运行在已登录的交互桌面；受保护画面、独占游戏、显示设置切换和权限可能影响采集。此端口继承服务端监听地址，未加密且无认证，仅限可信网络；截图可能包含私人内容。
 
 自定义控制端口时，音频端口为控制端口加 1，聚合端口为控制端口加 2。控制端口为 65534 或 65535 时聚合不可用；为 65535 时音频也不可用。
 
@@ -54,7 +98,13 @@ dotnet .\Sender.dll 127.0.0.1 --aggregate
 
 服务端可以用 `dotnet .\Server.dll` 默认只监听本机，由同一台游戏电脑上的 SSH 服务连接聚合端口。SSH 服务需要事先配置并可登录；游戏服务端仍需运行在已登录的交互式 Windows 桌面，才能使用声音和键鼠注入。`--aggregate` 的端口参数表示实际连接的**聚合端口**，默认 26762；例如将本地转发端口改为 36762 后运行 `dotnet .\Sender.dll 127.0.0.1 36762 --aggregate`。可同时添加 `--relative`。
 
-聚合模式通过一条 TCP 连接复用手柄、键鼠、声音和性能数据；连接中断时会释放已按住的输入并自动重连。共享 TCP 链路在丢包或拥塞时可能同时增加声音和控制延迟。
+聚合模式通过一条 TCP 连接复用手柄、键鼠、声音、性能数据和单帧画面；连接中断时会释放已按住的输入并自动重连。新版连接时日志会显示“聚合截图入口 127.0.0.1:端口”，该端口每次运行可能变化。在控制端本机用下列命令，将端口替换为日志中的值即可通过同一聚合连接截图：
+
+```sh
+python3 tools/capture-frame.py 127.0.0.1 --port 日志中的截图端口 --output frame.jpg
+```
+
+新服务端同时接受旧 `VGM2` 客户端；新控制端会优先协商支持画面的 `VGM3`，若连接旧服务端则自动回退 `VGM2`，原有控制和声音仍可用，但聚合截图不可用。控制端与服务端均需新版才能使用聚合截图。共享 TCP 链路在丢包、拥塞或发送大图时可能同时增加声音和控制延迟；当前画面仍仅支持 JPEG 单帧，不是视频流。
 
 ## 服务端性能信息
 
@@ -168,7 +218,20 @@ dotnet publish src/Sender -c Release -r win-x64 --self-contained true -o publish
 
 音频使用服务端默认播放设备的原始 PCM/浮点格式，未压缩；例如 48 kHz、32 位立体声约需 3.1 Mbit/s，不含网络开销。网络拥塞时可能丢弃缓存的音频或出现卡顿；延迟和带宽表现与 Sunshine 的压缩音频不同。不支持独占模式音频、设备选择或多客户端广播。
 
-控制端口根据 `VGP2`、`VGK3` 或 `VGS1` 握手区分手柄、键鼠和性能；音频使用 `VGA1`，聚合连接使用 `VGM2`。输入发送频率约 62.5 Hz。**聚合协议已升级，请同时更新两端。**
+控制端口根据 `VGP2`、`VGK3` 或 `VGS1` 握手区分手柄、键鼠和性能；音频使用 `VGA1`，聚合连接使用 `VGM2` 或 `VGM3`。输入发送频率约 62.5 Hz。
+
+## WPF 服务端窗口
+
+Windows 上可运行 `Server.Wpf.dll`。窗口可填写监听 IP 和控制端口、设置默认采集和编码方式、启动或停止服务，查看端口与日志；默认只监听 `127.0.0.1`。局域网连接时可改为本机 IP 或 `0.0.0.0` 并配置防火墙。关闭窗口会停止服务并释放虚拟手柄。需要 ViGEmBus 和 .NET 6 x64 Desktop Runtime。服务协议无认证加密，仅限可信网络或受保护隧道。
+
+```powershell
+dotnet publish src/Server.Wpf -c Release -r win-x64 -p:SelfContained=false -p:PublishSelfContained=false -p:UseAppHost=false -o publish/dll/server-wpf
+dotnet publish src/ScreenWorker -c Release -r win-x64 --self-contained true -o publish/dll/server-wpf/screen-worker
+python tools/prepare-screen-cuda.py --output publish/dll/server-wpf/screen-worker
+dotnet .\publish\dll\server-wpf\Server.Wpf.dll
+```
+
+将整个 `publish/dll/server-wpf` 目录复制到 Windows 电脑；Windows 需要兼容 CUDA 12.3 的 NVIDIA 驱动。独立采集组件自包含 .NET 10，不要求服务端另行安装该运行时；它使用 LGPL-2.1 的 ScreenCapture.NET，许可文本在 `docs/licenses/ScreenCapture.NET-LICENSE.txt`，NVIDIA 分发包许可文本放在组件目录。可选的 PresentMon 程序与许可证按原服务端发布规则准备。命令行服务端也可将同一个 `screen-worker` 子目录放到其可执行目录。命令行与 WPF 不要同时监听同一端口。
 
 ## 集成测试
 

@@ -1,6 +1,7 @@
 // 游戏界面统一使用原生 DOM，新拟态材质由 ui-theme.css 提供；主画布只负责游戏世界。
+import { animateDomTransition } from './level-transition.mjs?v=20261127b';
 import { populateEnvironmentDial } from '../ui-components.mjs?v=20261126i';
-import { setGameTheme } from '../ui-theme.mjs?v=20261126i';
+import { setGameTheme } from '../ui-theme.mjs?v=20261127c';
 import { SEASONS, WEATHERS, SEASON_LABELS, WEATHER_LABELS } from './presets.mjs?v=20261126c';
 import { TIME_SLOTS, TIME_LABELS } from './environment.mjs?v=20261126c';
 
@@ -126,6 +127,7 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         root.hidden = !visible || s.playing === false;
         if (root.hidden) { for (const dialog of [settings, picker, result]) closeDialog(dialog, false); lastResultKey = ''; }
         text('level-title', s.customLevel ? s.levelTitle || '自定义地图' : '第' + s.levelId + '关');
+        byName.get('level-title').title = byName.get('level-title').textContent;
         text('level-picker', '选关');
         text('remain', (s.customLevel ? '自定义' : s.campaign === 'original' ? '原版' : '新版') + ' · 剩余 ' + s.remaining + ' 只'); text('mech', s.ropeText);
         text('status', s.statusText || s.stepText); text('progress', s.progressText);
@@ -162,7 +164,8 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         }
     }
     function update(_dt, _time, _yaw, phase) {
-        const nextStamp = Math.floor(_time * 4);
+        // 仅限制提交频率，传给主题的仍是场景实际相位，不再把颜色分成48档。
+        const nextStamp = Math.floor(_time * 15);
         if (Number.isFinite(phase) && nextStamp !== themeStamp) {
             themeStamp = nextStamp;
             lastUi.dayPhase = phase;
@@ -214,6 +217,12 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     observer.observe(root.querySelector('.hud-top')); observer.observe(root.querySelector('.hud-bottom'));
     sync(lastUi);
     return { ready: Promise.resolve(), sync, resize, update, render() {},
+        setTransitioning(value) {
+            // 保留选关入口供连续切换；过渡期间关闭设置，避免候选图准备后再改变画质/环境。
+            byName.get('settings-toggle').disabled = Boolean(value);
+            if (value) for (const dialog of [settings, result]) closeDialog(dialog, false);
+        },
+        animateLevelChange: (signal, reduced) => animateDomTransition([byName.get('level-title'), root.querySelector('.hud-meta'), root.querySelector('.hud-bottom')], { signal, reduced }),
         handlePointerDown: consumeOverlay, handlePointerMove: consumeOverlay, handlePointerUp: consumeOverlay,
         handleWheel: consumeOverlay, getButtonScreen, getSettingsBounds, getSafeMargins,
         getUiSkinKey: () => 'soft-neumorphism',

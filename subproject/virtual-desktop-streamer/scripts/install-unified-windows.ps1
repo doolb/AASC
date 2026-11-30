@@ -3,7 +3,7 @@
     [Parameter(Mandatory=$true)][string]$WorkersDirectory,
     [Parameter(Mandatory=$true)][string]$Account,
     [Parameter(Mandatory=$true)][string]$ReportPath,
-    [string]$RuntimeRoot='D:\AASC-Tools\StreamerPlugins',
+    [string]$RuntimeRoot='D:\AASC-Data\Tools\StreamerPlugins',
     [string]$PluginHome=(Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer')
 )
 $ErrorActionPreference='Stop'
@@ -40,7 +40,7 @@ if(Test-Path -LiteralPath (Join-Path $destination 'browser-media\BrowserMedia.ex
 }
 try {
     [IO.File]::WriteAllText($configPath,($configValues | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-    & (Join-Path $PSScriptRoot 'install-dashboard-windows.ps1') -MediaDirectory $MediaDirectory -RequireMedia -BackupRoot 'D:\AASC-Tools\StreamerBackups' -ReportPath $ReportPath
+    & (Join-Path $PSScriptRoot 'install-dashboard-windows.ps1') -MediaDirectory $MediaDirectory -RequireMedia -BackupRoot 'D:\AASC-Data\Tools\StreamerBackups' -ReportPath $ReportPath
     if(-not ([IO.File]::ReadAllText($ReportPath)|ConvertFrom-Json).passed){throw 'Base installer did not pass'}
     $result=[IO.File]::ReadAllText($ReportPath)|ConvertFrom-Json
     $result | Add-Member NoteProperty runtimeDirectory $destination

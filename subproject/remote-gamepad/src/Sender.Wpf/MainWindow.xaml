@@ -15,6 +15,7 @@
                     <TextBlock x:Name="HeaderStatus" Text="●  未连接" Foreground="{DynamicResource Accent}" FontSize="12"/>
                 </Border>
                 <Button x:Name="ThemeButton" Content="亮色主题" Click="Theme_Click" ToolTip="Alt+T 切换主题"/>
+                <Button x:Name="LinuxDesktopButton" Content="Linux 桌面" Click="LinuxDesktop_Click" Margin="8,0,0,0"/>
             </StackPanel>
             <StackPanel><TextBlock Text="REMOTE GAMEPAD" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource Accent}"/>
                 <TextBlock Text="远程手柄控制台" FontSize="25" FontWeight="SemiBold" Margin="0,3,0,0"/>

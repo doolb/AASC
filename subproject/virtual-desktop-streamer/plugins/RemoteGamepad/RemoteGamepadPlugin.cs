@@ -118,12 +118,23 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             power.Configure(options.Read().AutoSleep);
             string path = Path.Combine(context.DataDirectory, "remote-gamepad.json");
             if (File.Exists(path)) using (var reader=new StreamReader(path,Encoding.UTF8,true)) using (var stream=new MemoryStream(Encoding.UTF8.GetBytes(reader.ReadToEnd()))) config=(RemoteConfig)new DataContractJsonSerializer(typeof(RemoteConfig)).ReadObject(stream)!;
+            // 完整插件包以 Host 传入的版本目录为准；用户数据仍保留端口、账号和业务配置。
+            if(!string.IsNullOrEmpty(context.PackageDirectory))
+            {
+                config.CorePath=Path.Combine(context.PackageDirectory,"core","Client.Core.exe");
+                config.BrowserMediaPath=Path.Combine(context.PackageDirectory,"browser","BrowserMedia.exe");
+                config.FeaturesPath=Path.Combine(context.PackageDirectory,"features","PluginFeatures.exe");
+                config.AssembliesDirectory=Path.Combine(context.PackageDirectory,"assemblies");
+                foreach(string executable in new[]{config.CorePath,config.BrowserMediaPath,config.FeaturesPath})
+                    if(!File.Exists(executable))throw new InvalidDataException("完整插件包缺少配套组件");
+                if(!Directory.Exists(config.AssembliesDirectory))throw new InvalidDataException("完整插件包缺少协议依赖");
+            }
             if (config.Port < 1024 || config.Port > 65535) throw new InvalidDataException("插件端口必须在 1024 至 65535");
             if (!IPAddress.TryParse(capabilities.ListenAddress, out IPAddress? address)) throw new InvalidDataException("插件要求宿主显式 IP 地址");
+            if(!string.IsNullOrEmpty(context.PackageDirectory))PackageFirewall.Ensure(context.PackageVersion,config.BrowserMediaPath,address!.ToString());
             listener = new HttpListener();
-            string ip = address!.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? "[" + address + "]" : address.ToString();
-            listener.Prefixes.Add("http://" + ip + ":" + config.Port + "/");
-            if (!IPAddress.IsLoopback(address)) listener.Prefixes.Add("http://127.0.0.1:" + config.Port + "/");
+            foreach (string prefix in ListenerAddress.HttpPrefixes(capabilities.ListenAddress, config.Port))
+                listener.Prefixes.Add(prefix);
             stop = new CancellationTokenSource();
             try { listener.Start(); accept = Task.Run(AcceptAsync); }
             catch { listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
@@ -148,6 +159,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 
         private async Task HandleAsync(HttpListenerContext context)
         {
+            string mediaAddress = string.Empty;
             WebSocket? socket = null;
             IHostMediaSession? session = null;
             Task? audio = null;
@@ -194,9 +206,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         first = await ReceiveAsync(socket, auth.Token).ConfigureAwait(false);
                     }
                     bool authenticated = first.Type == "session.authenticate" &&
-                        ((first.Token != null && host!.Authenticate("Bearer " + first.Token)) || LoopbackAccessPolicy.IsAllowed(context.Request, 38890));
+                        ((first.Token != null && host!.Authenticate("Bearer " + first.Token)) || LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort));
                     first.Token = null;
                     if (!authenticated) { await ReplyAsync(socket, send, new RemoteReply { Type = "session.error", Error = "unauthorized" }, cancel.Token).ConfigureAwait(false); return; }
+                    mediaAddress = ListenerAddress.MediaAddress(host!.GetCapabilities().ListenAddress, context.Request.LocalEndPoint?.Address);
                     protocol = first.Protocol == 2 ? 2 : 1;
                     session = host!.OpenSession();
                     lock(gate) { this.authenticated.Add(socket, send); if(protocol==2)modernPeers.Add(socket); }
@@ -291,7 +304,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     bool failed=false,cleaned=false;
                                     try {
                                         if(useRtc) {
-                                            currentRtc=rtc=new WebRtcBridge(config.BrowserMediaPath,host!.GetCapabilities().ListenAddress,
+                                            currentRtc=rtc=new WebRtcBridge(config.BrowserMediaPath,mediaAddress,
                                                 message=>{
                                                     if(message.Type=="rtc.encoding") {
                                                         var encoding=Deserialize<NativeInput>(Encoding.UTF8.GetBytes(message.Data!));
@@ -301,7 +314,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                                 },operationToken,bandwidth!);
                                             await currentRtc.SignalAsync(request).ConfigureAwait(false);
                                         }
-                                        await currentVideo.StartAsync(config,host!.GetCapabilities().ListenAddress,dataDirectory!,async (kind, bytes) => {
+                                        await currentVideo.StartAsync(config,mediaAddress,dataDirectory!,async (kind, bytes) => {
                                             if(kind==6) { if(currentRtc!=null)return; await ReplyAsync(socket,send,new RemoteReply { Type="video.format",Data=Encoding.UTF8.GetString(bytes) },operationToken).ConfigureAwait(false);return; }
                                             if(kind==7) { if(bytes.Length==8) await ReplyAsync(socket,send,new RemoteReply { Type="input.feedback",Data=BitConverter.ToSingle(bytes,0).ToString(System.Globalization.CultureInfo.InvariantCulture)+","+BitConverter.ToSingle(bytes,4).ToString(System.Globalization.CultureInfo.InvariantCulture) },operationToken).ConfigureAwait(false); return; }
                                             if(currentRtc!=null && (kind==1||kind==2)) { await currentRtc.PacketAsync(kind,bytes).ConfigureAwait(false);return; }

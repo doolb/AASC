@@ -9,28 +9,30 @@ namespace RemoteGamepad;
 // streams; the server maps kinds to gamepad, keyboard/mouse, audio and telemetry.
 public sealed class MultiplexSession : IDisposable
 {
-    public const byte Gamepad = 1, Keyboard = 2, Audio = 3, Metrics = 4;
+    public const byte Gamepad = 1, Keyboard = 2, Audio = 3, Metrics = 4, Screen = 5;
     private const byte Open = 1, Data = 2, Close = 3;
     private const int HeaderSize = 8, MaxPayload = 8192, MaxStreams = 12;
     private readonly TcpClient transport;
     private readonly NetworkStream stream;
     private readonly Func<byte, CancellationToken, Task<TcpClient>>? connectTarget;
+    private readonly bool supportsScreen;
     private readonly ConcurrentDictionary<uint, Bridge> bridges = new();
     private readonly SemaphoreSlim writeGate = new(1, 1);
     private readonly CancellationTokenSource stopped = new();
     private int nextId, disposed;
 
-    public MultiplexSession(TcpClient transport, Func<byte, CancellationToken, Task<TcpClient>>? connectTarget = null)
+    public MultiplexSession(TcpClient transport, Func<byte, CancellationToken, Task<TcpClient>>? connectTarget = null, bool supportsScreen = false)
     {
         this.transport = transport;
         this.connectTarget = connectTarget;
+        this.supportsScreen = supportsScreen;
         transport.NoDelay = true;
         stream = transport.GetStream();
     }
 
     public async Task OpenLocalAsync(byte kind, TcpClient local)
     {
-        if (connectTarget != null || kind is < Gamepad or > Metrics || bridges.Count >= MaxStreams)
+        if (connectTarget != null || !ValidKind(kind) || bridges.Count >= MaxStreams)
         { local.Dispose(); throw new InvalidOperationException("无法打开聚合通道"); }
         uint id = unchecked((uint)Interlocked.Increment(ref nextId));
         if (id == 0) { local.Dispose(); throw new InvalidOperationException("聚合通道编号耗尽"); }
@@ -52,7 +54,7 @@ public sealed class MultiplexSession : IDisposable
                 byte type = header[0], kind = header[1];
                 uint id = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(2));
                 int length = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(6));
-                if (id == 0 || kind is < Gamepad or > Metrics || length > MaxPayload ||
+                if (id == 0 || !ValidKind(kind) || length > MaxPayload ||
                     (type != Data && length != 0) || type is < Open or > Close || (type == Data && length == 0))
                     throw new InvalidDataException("无效的聚合帧");
                 byte[] payload = new byte[length];
@@ -75,13 +77,32 @@ public sealed class MultiplexSession : IDisposable
                 else if (bridges.TryGetValue(id, out var bridge))
                 {
                     if (bridge.Kind != kind) throw new InvalidDataException("聚合通道类型不匹配");
-                    if (type == Close) CloseBridge(id, false);
-                    else if (!bridge.Inbound.Writer.TryWrite(payload)) CloseBridge(id, true);
+                    if (type == Close && kind == Screen)
+                    {
+                        // 截图端先发送完数据再关闭；等待已排队图片写入本地，避免截断尾部。
+                        bridge.Inbound.Writer.TryComplete();
+                    }
+                    else if (type == Close) CloseBridge(id, false);
+                    else if (!bridge.Inbound.Writer.TryWrite(payload))
+                    {
+                        if (kind != Screen) CloseBridge(id, true);
+                        else
+                        {
+                            // 图片可能连续超过队列容量，短暂等待消费者，避免截断正常图片。
+                            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+                            try { await bridge.Inbound.Writer.WriteAsync(payload, timeout.Token); }
+                            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { CloseBridge(id, true); }
+                            catch (ChannelClosedException) { CloseBridge(id, true); }
+                        }
+                    }
                 }
             }
         }
         finally { Dispose(); }
     }
+
+    private bool ValidKind(byte kind) => kind >= Gamepad && kind <= (supportsScreen ? Screen : Metrics);
 
     private async Task SendFrame(byte type, byte kind, uint id, ReadOnlyMemory<byte> payload)
     {

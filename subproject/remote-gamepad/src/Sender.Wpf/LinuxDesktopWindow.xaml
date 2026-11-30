@@ -1,0 +1,15 @@
+<Window x:Class="RemoteGamepad.Wpf.LinuxDesktopWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Linux 远程桌面" Width="1180" Height="760" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterOwner" Background="#111827" Foreground="#EEF2F7" FontFamily="Microsoft YaHei UI">
+  <DockPanel Margin="12">
+    <Grid DockPanel.Dock="Top" Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBox x:Name="AddressBox" Padding="8" ToolTip="例如 http://192.168.1.10:26800" KeyDown="Address_KeyDown"/>
+      <Button Grid.Column="1" Content="打开" Padding="18,7" Margin="8,0,0,0" Click="Open_Click"/>
+    </Grid>
+    <TextBlock DockPanel.Dock="Top" x:Name="StatusText" Text="输入 Linux 服务地址，打开后在页面输入访问令牌。" Foreground="#B3C3D0" Margin="0,0,0,8" TextWrapping="Wrap"/>
+    <wv2:WebView2 x:Name="Browser"/>
+  </DockPanel>
+</Window>

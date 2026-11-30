@@ -107,3 +107,13 @@ function ValidateDocPathExamples(docText):
     assert not contains(docText, "core/viewbind") in active examples
     assert contains(docText, "src/core/viewbind") in active examples
 ```
+
+## 2026-11-30 归档执行记录
+
+```text
+工作区清单 → 按源码/文档/已跟踪删除筛选
+排除日志/模型/缓存/构建产物/本机状态 → 敏感模式、体积、文本格式校验
+现有npm检查 → 记录Linux远程桌面2项与主机198项通过、动画60秒超时
+显式暂存所选路径 → 检查暂存差异 → 本地提交；不推送、不出包
+剩余排除项保留原位；测试失败登记所属子项目待办
+```

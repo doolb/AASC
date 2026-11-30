@@ -30,13 +30,6 @@ export function fbm(noise, x, y, octaves = 4) {
     return sum / norm;
 }
 
-function makeCanvas(w, h) {
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    return [canvas, canvas.getContext('2d')];
-}
-
 function toTexture(canvas, { repeat = false, srgb = true, nearest = false } = {}) {
     const texture = new THREE.CanvasTexture(canvas);
     if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
@@ -102,7 +95,13 @@ function brushStrokes(ctx, size, count, rand, palette, alpha, minLen, maxLen, wi
     ctx.globalAlpha = 1;
 }
 
-export function createTextureLibrary(tier = 'high') {
+export function createTextureLibrary(tier = 'high', canvasFactory = () => document.createElement('canvas')) {
+    // 宿主注入离屏画布；网页保持原来的 DOM 工厂，小游戏使用 wx.createCanvas。
+    function makeCanvas(w, h) {
+        const canvas = canvasFactory();
+        canvas.width = w; canvas.height = h;
+        return [canvas, canvas.getContext('2d')];
+    }
     const scale = tier === 'low' ? 0.5 : 1;
     const cache = new Map();
     const noise = createNoise2D(7);

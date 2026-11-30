@@ -37,3 +37,7 @@ F1 查看帮助；本地界面 F11 全屏、Alt+I 转发、Alt+1/2 模式、Alt+
 手柄面板选择本机 XInput 槽位 0–3 映射到插件的单手柄通道，支持原有震动与虚拟扳机；设备面板显示分项遥测、主题、缩放和限长日志。不能读取的功耗等字段显示“--”。主机地址/MAC 保存到 device.json，Windows 本地主题/缩放/鼠标模式/槽位保存到 windows.json；认证令牌不写入这两个文件。睡眠设置继续由插件返回权威配置。
 
 `npm run publish:native:single` 输出 artifacts/native-single/Client.Wpf.exe；使用压缩并完整解包的 .NET 10 自包含发布，首次启动会展开运行时，不是 NativeAOT。
+
+### Tools 实际路径（2026-11-27 更新）
+
+`D:\AASC-Tools` 已迁入 `D:\AASC-Data\Tools`，旧位置不保留联接。BrowserMedia、StreamerPlugins、NativeWpf、StreamerBackups、dnSpyEx 和 Temp 都位于 Tools 下。插件配置、桌面 Native/Unified 快捷方式与防火墙程序路径直接指向新位置；部署脚本默认根目录与备份路径也已同步。`%LOCALAPPDATA%\AASC` 到 `D:\AASC-Data` 的联接仍保留，因此可经原 LocalAppData 目录访问 Tools。

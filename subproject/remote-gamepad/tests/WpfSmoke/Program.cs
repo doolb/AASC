@@ -22,6 +22,7 @@ internal static class Program
             var app = new App(); app.InitializeComponent();
             var window = new MainWindow(new[] { "--no-auto-connect" });
             var theme = (Button)window.FindName("ThemeButton");
+            var linuxDesktop = (Button)window.FindName("LinuxDesktopButton");
             var connect = (Button)window.FindName("ConnectButton");
             var input = (CheckBox)window.FindName("InputToggle");
             var autoSleep = (CheckBox)window.FindName("AutoSleep");
@@ -50,6 +51,7 @@ internal static class Program
             if (!Zoom(Key.D0) || ((ScaleTransform)root.LayoutTransform).ScaleX != 1.0) throw new Exception("reset zoom failed");
             if (!ReferenceEquals(Target(log, true), theme) || !ReferenceEquals(Target(log, false), saveMac) ||
                 !ReferenceEquals(Target(theme, false), saveMac) || !ReferenceEquals(Target(saveMac, true), theme) ||
+                !ReferenceEquals(Target(theme, true), linuxDesktop) ||
                 !ReferenceEquals(Target(connect, true), absolute) || !Navigate(Key.Up, log))
                 throw new Exception("navigation must escape logs, wrap, and skip disabled controls");
             if (!port.IsReadOnly || !Navigate(Key.Right, port) || !Navigate(Key.Enter, port) || port.IsReadOnly)

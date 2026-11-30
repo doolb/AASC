@@ -9,7 +9,7 @@
     "test:lan": "node scripts/test-lan.cjs",
     "test:web:streamer:windows": "node scripts/test-dashboard-windows.cjs",
     "install:dashboard:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-dashboard-windows.ps1",
-    "install:media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-dashboard-windows.ps1 -RequireMedia -BackupRoot D:/AASC-Tools/StreamerBackups",
+    "install:media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-dashboard-windows.ps1 -RequireMedia -BackupRoot D:/AASC-Data/Tools/StreamerBackups",
     "patch": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch",
     "patch:media": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch-media",
     "inspect": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- inspect",

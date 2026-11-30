@@ -1,3 +1,10 @@
+### 工作区剩余改动归档
+
+- ✅ [2026-11-30] 按用户要求整理其余子项目代码、文档和旧CSI删除，排除运行日志、模型/数据、缓存、构建产物与本机状态。
+  - 包含aasc-game、aasc-hie、remote-gamepad、retop、virtual-desktop-client、virtual-desktop-streamer及goal记录；只提交本地Git，不自动推送或发布。
+  - JSON/Python/XML解析、51份JS语法和敏感凭据模式检查通过；Linux远程桌面2项、虚拟桌面主机198项检查通过。主机首次因本次误传--no-restore作为应用参数失败，修正命令后通过；真实EXE补丁和Windows行为未验收。
+  - 小猪动画测试60秒超时，后续串联3D测试未执行；保留失败并登记待办，不声称全套通过。只清理3处Markdown尾部空行，未修改功能代码。
+
 ### 工程目录与文档规范
 
 - ✅ [2026-11-25] 将 ok-script、ok-end-field 和 ok-wuthering-waves 研究检出放入根目录 `tmp/`；确认既有 `.gitignore` 的 `/tmp/` 规则生效，LFS 大文件保留指针。

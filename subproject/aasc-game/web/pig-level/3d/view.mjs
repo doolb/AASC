@@ -2,12 +2,11 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126c';
 import { createTextureLibrary } from './textures.mjs?v=20261126c';
-import { createModelFactory, entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261126c';
-import { createScenery } from './scenery.mjs?v=20261126c';
-import { createGrass } from './grass.mjs?v=20261126c';
-import { createParticles } from './particles.mjs?v=20261126c';
+import { entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261127a';
+import { createLevelScene } from './level-scene.mjs?v=20261127b';
+import { createObjectTransition } from './level-transition.mjs?v=20261127b';
 import { createEnvironment } from './environment.mjs?v=20261126c';
-import { createHoloUI } from './holo-ui.mjs?v=20261126i';
+import { createHoloUI } from './holo-ui.mjs?v=20261127c';
 import { createAudioSystem } from './audio.mjs?v=20261126c';
 import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126c';
 
@@ -27,6 +26,9 @@ function readStoredEnv(levelId) {
 
 export async function createView3D({ container, level, levels, onPick, onAction }) {
     let externallyPaused = false;
+    let mapTransition = null, transitionPhase = 'idle';
+    let transitionParticles = 0;
+    let mapFramePending = false, renderedLevelId = null;
     let surfaceBorrowed = false;
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
     if (!renderer.getContext()) throw new Error('WebGL 上下文不可用');
@@ -42,17 +44,16 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     renderer.shadowMap.enabled = initialTier !== 'low';
     container.replaceChildren(renderer.domElement);
 
+    const rendererId = THREE.MathUtils.generateUUID();
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, 1, 0.4, 240);
 
     const textures = createTextureLibrary(initialTier);
     const audio = createAudioSystem();
     const environment = createEnvironment(scene, textures, initialTier, () => audio.playSfx('thunder'));
-    const scenery = createScenery(scene, textures, level, initialTier);
-    const grass = createGrass(scene, textures, level, initialTier, isSoftware);
-    scenery.setInteractTexture(grass.getInteractTexture());
-    const models = createModelFactory(textures);
-    const particles = createParticles(scene, textures, initialTier);
+    let mapResources = createLevelScene(level, textures, initialTier, isSoftware);
+    let { root: mapRoot, scenery, grass, models, particles, markers, cages: cageItems } = mapResources;
+    scene.add(mapRoot);
 
     const post = createPostPipeline(renderer, initialTier, nextTier => {
         environment.setShadowTier(nextTier);
@@ -64,19 +65,15 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     const stored = readStoredEnv(level.id);
     let season = SEASONS.includes(params.get('season')) ? params.get('season') : (stored?.season || defaultSeason);
     let weather = WEATHERS.includes(params.get('weather')) ? params.get('weather') : (stored?.weather || randomWeather(season, level.id));
-    const isCageLevel = Boolean(level.cages?.length);
+    let isCageLevel = Boolean(level.cages?.length);
 
     environment.setPreset(season, weather, { cage: isCageLevel }, true);
     audio.setEnvironment(season, weather);
-
-    const markers = models.createMarkers();
-    scene.add(markers.ring, markers.arrowGroup, markers.crossGroup, markers.handSprite);
 
     const actorMap = new Map();
     const actorPositions = new Map();
     const duckMap = new Map();
     const duckExitTweens = [];
-    const cageItems = [];
     const exitingIds = new Set();
     const slideTweens = new Map();
     const shakeTweens = new Map();
@@ -91,13 +88,6 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     let prevScissors = level.pigs.filter(p => p.kind === 'scissors').length;
     let prevFailed = false;
     let prevWon = false;
-
-    for (const cage of level.cages || []) {
-        const cObj = models.createCage(cage);
-        gridToWorldCenter(cage.cells, level.columns, level.rows, cObj.group.position);
-        scene.add(cObj.group);
-        cageItems.push({ def: cage, obj: cObj, unlocked: false });
-    }
 
     let viewW = container.clientWidth || window.innerWidth || 1280;
     let viewH = container.clientHeight || window.innerHeight || 720;
@@ -404,7 +394,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
                 actor.root.position.copy(targetPos);
                 actor.root.userData.pigId = pig.id;
                 actor.root.userData.pig = pig;
-                scene.add(actor.root);
+                mapRoot.add(actor.root);
                 actorMap.set(pig.id, actor);
                 actorPositions.set(pig.id, targetPos.clone());
             } else if (!exitingIds.has(pig.id)) {
@@ -429,7 +419,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
 
         for (const [id, actor] of actorMap) {
             if (!activeIds.has(id)) {
-                scene.remove(actor.root);
+                mapRoot.remove(actor.root);
                 actorMap.delete(id);
                 actorPositions.delete(id);
                 slideTweens.delete(id);
@@ -452,7 +442,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
                     });
                     audio.playSfx('exit');
                 } else {
-                    scene.remove(duckMesh);
+                    mapRoot.remove(duckMesh);
                 }
             }
         }
@@ -462,7 +452,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
                 const d = models.createDuck();
                 d.position.set(dx - lv.columns / 2 + 0.5, 0, dy - lv.rows / 2 + 0.5);
                 d.rotation.y = Math.sin(idx * 1.7) * 0.4;
-                scene.add(d);
+                mapRoot.add(d);
                 duckMap.set(key, d);
             }
         });
@@ -521,7 +511,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
                 done: () => {
                     exitingIds.delete(id);
                     exitTweens.delete(id);
-                    scene.remove(actor.root);
+                    mapRoot.remove(actor.root);
                     actorMap.delete(id);
                     actorPositions.delete(id);
                     resolve();
@@ -550,6 +540,65 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         audio.playSfx(pig?.kind === 'spring' ? 'spring' : 'blocked');
     }
 
+    function setLevel(nextLevel, prepared = null) {
+        // 候选资源先准备完成，避免网络正常而地图构建失败时丢失仍可玩的旧图。
+        const next = prepared || createLevelScene(nextLevel, textures, post.getTier(), isSoftware);
+        cancelAnimations();
+        mapResources.dispose();
+        mapResources = next;
+        ({ root: mapRoot, scenery, grass, models, particles, markers, cages: cageItems } = next);
+        scene.add(mapRoot);
+        level = nextLevel;
+        actorMap.clear(); actorPositions.clear(); duckMap.clear();
+        latestState = null; latestHintId = null; latestUi = null;
+        prevExitCount = 0; prevScissors = level.pigs.filter(p => p.kind === 'scissors').length;
+        prevFailed = false; prevWon = false; crossTimer = 0;
+        isCageLevel = Boolean(level.cages?.length);
+        environment.setPreset(season, weather, { cage: isCageLevel }, false);
+        scenery.applyPreset(environment.getCurrent(), 1, environment.getHorizonColor(), environment.getLightState());
+        models.setLightState(environment.getLightState());
+        pivotMode = 'none'; pinchTransition = false;
+        mapFramePending = true;
+        // 不重建 HUD，关闭旧图的设置/结算面板，下一次 sync 更新当前关信息。
+        holoUI.setVisible(false); holoUI.setVisible(true);
+        fitCamera();
+        post.resetFpsMonitor();
+    }
+
+    function gameObjects() {
+        return [...actorMap.values()].map(actor => actor.root).concat([...duckMap.values()], cageItems.map(cage => cage.obj.group))
+            .filter(object => object.visible);
+    }
+
+    async function transitionLevel(nextLevel, { signal, onSwap }) {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let candidate = createLevelScene(nextLevel, textures, post.getTier(), isSoftware);
+        try {
+            if (signal.aborted) throw new DOMException('切关已取消', 'AbortError');
+            holoUI.setTransitioning(true);
+            cancelAnimations();
+            transitionPhase = 'out';
+            mapTransition = createObjectTransition(gameObjects(), { phase: 'out', signal, reduced });
+            await mapTransition.finished;
+            if (signal.aborted) throw new DOMException('切关已取消', 'AbortError');
+            mapTransition.dispose(); mapTransition = null;
+            setLevel(nextLevel, candidate); candidate = null;
+            onSwap();
+            transitionPhase = 'in';
+            const objects = gameObjects();
+            transitionParticles = reduced ? 0 : particles.burstTransition(objects.map(object => object.position), season, weather);
+            mapTransition = createObjectTransition(objects, { phase: 'in', signal, reduced });
+            await Promise.all([mapTransition.finished, holoUI.animateLevelChange(signal, reduced)]);
+        } finally {
+            mapTransition?.dispose(); mapTransition = null; transitionPhase = 'idle';
+            holoUI.setTransitioning(false);
+            candidate?.dispose();
+            // 被更新请求打断后也必须还原比例，不能留下缩小或不可点击的动物。
+            mapFramePending = true;
+            post.resetFpsMonitor();
+        }
+    }
+
     function cancelAnimations() {
         suppressDuckExitAnim = true;
         for (const [, tw] of exitTweens) tw.done();
@@ -557,7 +606,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         exitingIds.clear();
         slideTweens.clear();
         shakeTweens.clear();
-        while (duckExitTweens.length) scene.remove(duckExitTweens.pop().mesh);
+        while (duckExitTweens.length) mapRoot.remove(duckExitTweens.pop().mesh);
         if (latestState) {
             for (const pig of latestState.pigs) {
                 if (pig.gone) continue;
@@ -941,8 +990,11 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         } else {
             rafId = requestAnimationFrame(frame);
         }
-        if (surfaceBorrowed || document.hidden || (externallyPaused && window.__pig3d?.ready)) { lastClock = now; return; }
-        const dt = Math.min(0.1, Math.max(0.001, (now - lastClock) / 1000));
+        if (surfaceBorrowed || document.hidden || (externallyPaused && window.__pig3d?.ready && !mapFramePending && !mapTransition)) { lastClock = now; return; }
+        // 新关介绍会立即暂停；仍需绘制新地图一次，避免弹窗背景残留前关，不累计游戏时间。
+        const visualMs = Math.max(0, now - lastClock);
+        const dt = mapFramePending || mapTransition ? 0 : Math.min(0.1, Math.max(0.001, visualMs / 1000));
+        mapFramePending = false;
         lastClock = now;
         elapsedTotal += dt;
 
@@ -1121,7 +1173,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
                 particles.burstDash(tw.mesh.position.x, tw.mesh.position.z, dx * inv, dz * inv);
             }
             if (p >= 1) {
-                scene.remove(tw.mesh);
+                mapRoot.remove(tw.mesh);
                 duckExitTweens.splice(i, 1);
             }
         }
@@ -1134,7 +1186,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         }
 
         const hintActor = latestHintId ? actorMap.get(latestHintId) : null;
-        const showHint = Boolean(hintActor && (latestUi?.hintChecked || latestUi?.autoHint) && !latestState?.failed);
+        const showHint = Boolean(!mapTransition && hintActor && (latestUi?.hintChecked || latestUi?.autoHint) && !latestState?.failed);
         markers.ring.visible = showHint;
         markers.arrowGroup.visible = showHint;
         markers.handSprite.visible = showHint && Boolean(latestUi?.showGuideHand);
@@ -1188,10 +1240,13 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         scenery.update(dt, elapsedTotal, curPreset.wind);
         grass.update(dt, elapsedTotal, latestState, actorPositions, curPreset, environment.getShadowData(), horizonColor, lightState);
         models.setLightState(lightState);
-        particles.update(dt, elapsedTotal, curPreset, viewH);
+        particles.update(mapTransition ? Math.min(.1, visualMs / 1000) : dt, elapsedTotal, curPreset, viewH);
+        // 慢帧至少保留缩小/弹出的中间帧；正常设备仍按真实时间约 0.44 秒完成。
+        mapTransition?.tick(Math.min(80, visualMs));
         holoUI.update(dt, elapsedTotal, yaw, environment.getDayPhase());
 
         post.renderScene(scene, camera);
+        renderedLevelId = level.id;
         holoUI.render(renderer);
         if (assetsReady && !window.__pig3d.ready) { window.__pig3d.ready = true; resolveReady(); }
     }
@@ -1211,6 +1266,11 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             if (latestUi) holoUI.sync({ ...latestUi, season, weather, timeSlot: environment.getTimeSlot(), dayPhase: environment.getDayPhase() });
         },
         getActorCount: () => actorMap.size,
+        getTransitionState: () => ({ phase: transitionPhase, particles: transitionParticles, backgroundScale: mapRoot.scale.toArray(), ...(mapTransition?.getState() || {}),
+            scales: gameObjects().slice(0, 8).map(object => object.scale.x) }),
+        getSceneIdentity: () => ({ renderer: rendererId, camera: camera.uuid }),
+        getMapResources: () => ({ levelId: level.id, renderedLevelId, cages: cageItems.length, ducks: duckMap.size,
+            geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }),
         getGuideText: () => latestUi?.guideText || '',
         hasGuideHand: () => markers.handSprite.visible,
         getUiSkinKey: () => holoUI.getUiSkinKey(),
@@ -1293,6 +1353,8 @@ export async function createView3D({ container, level, levels, onPick, onAction 
 
     return {
         ready,
+        setLevel,
+        transitionLevel,
         getSurface: () => ({ renderer, setBorrowed(value) { surfaceBorrowed = value; holoUI.setVisible(!value); if (!value) fitCamera(); lastClock = performance.now(); } }),
         sync,
         animateExit,
@@ -1322,6 +1384,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
         getAudioState: () => ({ music: audio.isMusicEnabled(), sfx: audio.isSfxEnabled() }),
         dispose() {
             disposed = true;
+            mapTransition?.dispose();
             cancelAnimationFrame(rafId);
             domEl.removeEventListener('contextmenu', onContextMenu);
             window.removeEventListener('contextmenu', onContextMenu, { capture: true });
@@ -1341,10 +1404,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             document.removeEventListener('visibilitychange', onVisibility);
             holoUI.dispose();
             post.dispose();
-            particles.dispose();
-            grass.dispose();
-            scenery.dispose();
-            models.dispose();
+            mapResources.dispose();
             environment.dispose();
             textures.dispose();
             audio.dispose();

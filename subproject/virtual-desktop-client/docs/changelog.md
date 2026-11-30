@@ -1,5 +1,14 @@
 # 变更记录
 
+### Tools 归入 AASC 数据目录
+
+- ✅ [2026-11-27] 将 `D:\AASC-Tools` 整体迁至 `D:\AASC-Data\Tools`，按要求删除旧目录且不建立联接。
+  - 2962 文件、1280933258 字节，复制前后 SHA-256 与目录集合一致；清理源文件前再次核对源/目标摘要。更新插件 JSON、两个桌面快捷方式和四条防火墙程序过滤器。
+  - 修改 Client 的 install-native-windows.ps1，以及 Streamer 的 install-browser-media-windows.ps1、install-client-web-windows.ps1、install-unified-windows.ps1、package.json 默认部署/备份路径。
+  - 四个 PowerShell 脚本语法与 package.json 校验通过；原生 1920×1080/30 帧/DXGI/音频、WebRTC 1920×1080/音频/控制/截图通过。npm notice 曾使外层任务误报，已独立复核最终状态通过；原 Streamer EXE 摘要保持，配置/快捷方式/防火墙正确，旧目录不存在。
+  - 同步 design/spec/task/usage/self-test/todo；完整插件包 API 和辅助组件进一步归入插件版本目录仍在后续待办。
+
+
 ### WPF 压缩单文件发布
 
 - ✅ [2026-11-27] 在不修改运行代码的前提下发布 .NET 10 自包含压缩单文件，EXE 从 174911613 降为 76080172 字节（减少 56.5%）。

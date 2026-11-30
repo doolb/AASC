@@ -1,6 +1,6 @@
 // 四格使用一个 WebGL 上下文和相同相机；各场景只固定不同时段，避免四份独立游戏的时间与输入漂移。
 import { createReferenceSample, syncReferenceSample } from '../ui-components.mjs?v=20261126i';
-import { acquireUiTheme, paintLocalTheme } from '../ui-theme.mjs?v=20261126i';
+import { acquireUiTheme, paintLocalTheme } from '../ui-theme.mjs?v=20261127c';
 import * as THREE from '../vendor/three.module.min.js';
 import { SEASONS, WEATHERS } from './presets.mjs?v=20261126c';
 import { createTextureLibrary } from './textures.mjs?v=20261126c';

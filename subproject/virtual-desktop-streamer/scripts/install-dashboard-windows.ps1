@@ -3,6 +3,8 @@
     [string]$PluginHome = (Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'),
     [Parameter(Mandatory = $true)][string]$ReportPath,
     [string]$ListenerPrefix,
+    [string]$ListenAddress,
+    [int]$Port,
     [switch]$AllowLanHttp,
     [string]$MediaDirectory,
     [switch]$RequireMedia,
@@ -10,6 +12,7 @@
     [switch]$OpenBrowser
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $project = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $InstallDirectory 'VirtualDesktop.Streamer.exe'
 $backup = $null
@@ -79,7 +82,7 @@ try {
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
         try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
         $token = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
-        $config = [pscustomobject]@{ enabled = $false; prefix = 'http://127.0.0.1:38890/'; tokenSha256 = ''; maxUploadBytes = 16777216 }
+        $config = [pscustomobject]@{ enabled = $false; 'listen-address' = '127.0.0.1'; port = 38890; tokenSha256 = ''; maxUploadBytes = 16777216 }
     }
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $tokenHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($token))).Replace('-', '').ToLowerInvariant() }
@@ -87,7 +90,16 @@ try {
     if ($config.tokenSha256 -and $config.tokenSha256 -ne $tokenHash) { throw 'Existing token hash does not match' }
     $config.tokenSha256 = $tokenHash
     $config.enabled = $true
-    if ($ListenerPrefix) { $config.prefix = $ListenerPrefix }
+    if ($ListenerPrefix -and ($PSBoundParameters.ContainsKey('ListenAddress') -or $PSBoundParameters.ContainsKey('Port'))) { throw 'Choose legacy prefix or listen-address/port' }
+    if ($ListenerPrefix) {
+        $config.PSObject.Properties.Remove('listen-address'); $config.PSObject.Properties.Remove('port')
+        $config | Add-Member -NotePropertyName prefix -NotePropertyValue $ListenerPrefix -Force
+    }
+    if ($PSBoundParameters.ContainsKey('ListenAddress') -or $PSBoundParameters.ContainsKey('Port')) {
+        if (-not $PSBoundParameters.ContainsKey('ListenAddress') -or -not $PSBoundParameters.ContainsKey('Port')) { throw 'ListenAddress and Port are both required' }
+        $config | Add-Member -NotePropertyName 'listen-address' -NotePropertyValue $ListenAddress -Force
+        $config | Add-Member -NotePropertyName port -NotePropertyValue $Port -Force
+    }
     $allowHttp = [bool]$config.allowLanHttp
     if ($PSBoundParameters.ContainsKey('AllowLanHttp')) { $allowHttp = [bool]$AllowLanHttp }
     $config | Add-Member -NotePropertyName 'allowLanHttp' -NotePropertyValue $allowHttp -Force
@@ -96,15 +108,24 @@ try {
     $validationAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($sources[0].Source))
     $validation = [Activator]::CreateInstance($validationAssembly.GetType('Aasc.Streamer.Plugin.Host.HostConfig', $true))
     $validation.Enabled = $true
-    $validation.Prefix = $config.prefix
+    if ($config.prefix) { $validation.Prefix = $config.prefix }
+    if ($null -ne $config.'listen-address') { $validation.ListenAddress = $config.'listen-address' }
+    if ($null -ne $config.port) { $validation.Port = [int]$config.port }
+    $validation.TokenRevision = [long]$config.tokenRevision
     $validation.AllowLanHttp = $allowHttp
     $validation.TokenSha256 = $tokenHash
     $validation.MaxUploadBytes = $config.maxUploadBytes
     $prefixes = @($validation.GetPrefixes())
-    $listenUri = [Uri]$config.prefix
-    if ($prefixes.Count -gt 1) {
+    $listenUri = [Uri]$validation.Prefix
+    $listenAny = $validation.ListenOnAny
+    $lanListener = $listenAny -or $prefixes.Count -gt 1
+    $firewallAddress = if ($listenAny) { 'Any' } else { $listenUri.Host }
+    $storageType = $validationAssembly.GetType('Aasc.Streamer.Plugin.Host.Storage', $true)
+    $config = [Text.Encoding]::UTF8.GetString($storageType.GetMethod('Json').Invoke($null, @($validation))) | ConvertFrom-Json
+    $connectPrefix = Get-HostEndpoint $config
+    if ($lanListener) {
         # 只开放本机实际拥有的局域网地址，不改其他应用或全局防火墙策略。
-        $null = Get-NetIPAddress -IPAddress $listenUri.Host -AddressFamily IPv4 -ErrorAction Stop
+        if (-not $listenAny) { $null = Get-NetIPAddress -IPAddress $listenUri.Host -AddressFamily IPv4 -ErrorAction Stop }
         $firewallRuleName = 'AASC-Streamer-Plugin-HTTP-' + $listenUri.Host.Replace('.', '-') + '-' + $listenUri.Port
         $existingRule = Get-NetFirewallRule -Name $firewallRuleName -ErrorAction SilentlyContinue
         if ($existingRule) {
@@ -112,7 +133,7 @@ try {
             $portFilter = $existingRule | Get-NetFirewallPortFilter
             if ($existingRule.Enabled.ToString() -ne 'True' -or $existingRule.Direction.ToString() -ne 'Inbound' -or
                 $existingRule.Action.ToString() -ne 'Allow' -or $existingRule.Profile.ToString() -ne 'Any' -or
-                @($addressFilter.LocalAddress).Count -ne 1 -or $addressFilter.LocalAddress -ne $listenUri.Host -or
+                @($addressFilter.LocalAddress).Count -ne 1 -or $addressFilter.LocalAddress -ne $firewallAddress -or
                 @($addressFilter.RemoteAddress).Count -ne 1 -or $addressFilter.RemoteAddress -ne 'LocalSubnet' -or
                 $portFilter.Protocol -notin @('TCP', '6') -or $portFilter.LocalPort -ne $listenUri.Port.ToString()) {
                 throw 'Existing named firewall rule differs; refusing to overwrite it'
@@ -129,14 +150,14 @@ try {
         $mediaConfigPath = Join-Path $PluginHome 'data\remote-gamepad\remote-gamepad.json'
         if (Test-Path -LiteralPath $mediaConfigPath) { $mediaPort = ([IO.File]::ReadAllText($mediaConfigPath) | ConvertFrom-Json).port }
         if ($mediaPort -lt 1024 -or $mediaPort -gt 65535 -or $mediaPort -eq $listenUri.Port) { throw 'Invalid media port' }
-        if ($prefixes.Count -gt 1) {
+        if ($lanListener) {
             $mediaFirewallRuleName = 'AASC-Streamer-Plugin-Media-' + $listenUri.Host.Replace('.', '-') + '-' + $mediaPort
             $mediaExistingRule = Get-NetFirewallRule -Name $mediaFirewallRuleName -ErrorAction SilentlyContinue
             if ($mediaExistingRule) {
                 $addressFilter = $mediaExistingRule | Get-NetFirewallAddressFilter
                 $portFilter = $mediaExistingRule | Get-NetFirewallPortFilter
                 if ($mediaExistingRule.Enabled.ToString() -ne 'True' -or $mediaExistingRule.Direction.ToString() -ne 'Inbound' -or $mediaExistingRule.Action.ToString() -ne 'Allow' -or $mediaExistingRule.Profile.ToString() -ne 'Any' -or
-                    @($addressFilter.LocalAddress).Count -ne 1 -or $addressFilter.LocalAddress -ne $listenUri.Host -or @($addressFilter.RemoteAddress).Count -ne 1 -or $addressFilter.RemoteAddress -ne 'LocalSubnet' -or
+                    @($addressFilter.LocalAddress).Count -ne 1 -or $addressFilter.LocalAddress -ne $firewallAddress -or @($addressFilter.RemoteAddress).Count -ne 1 -or $addressFilter.RemoteAddress -ne 'LocalSubnet' -or
                     $portFilter.Protocol -notin @('TCP','6') -or $portFilter.LocalPort -ne $mediaPort.ToString()) { throw 'Existing media firewall rule differs' }
             }
         }
@@ -188,11 +209,11 @@ try {
         [IO.File]::WriteAllText($mediaConfigPath, (@{ port = $mediaPort } | ConvertTo-Json), $utf8)
     }
     if ($firewallRuleName -and -not $existingRule) {
-        New-NetFirewallRule -Name $firewallRuleName -DisplayName $firewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $listenUri.Host -LocalPort $listenUri.Port -RemoteAddress LocalSubnet -Profile Any | Out-Null
+        New-NetFirewallRule -Name $firewallRuleName -DisplayName $firewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $firewallAddress -LocalPort $listenUri.Port -RemoteAddress LocalSubnet -Profile Any | Out-Null
         $createdFirewallRule = $firewallRuleName
     }
     if ($mediaFirewallRuleName -and -not $mediaExistingRule) {
-        New-NetFirewallRule -Name $mediaFirewallRuleName -DisplayName $mediaFirewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $listenUri.Host -LocalPort $mediaPort -RemoteAddress LocalSubnet -Profile Any | Out-Null
+        New-NetFirewallRule -Name $mediaFirewallRuleName -DisplayName $mediaFirewallRuleName -Direction Inbound -Action Allow -Enabled True -Protocol TCP -LocalAddress $firewallAddress -LocalPort $mediaPort -RemoteAddress LocalSubnet -Profile Any | Out-Null
         $mediaCreatedFirewallRule = $mediaFirewallRuleName
     }
     $started = Start-Process -FilePath $exe -WorkingDirectory $InstallDirectory -PassThru
@@ -202,7 +223,7 @@ try {
         Start-Sleep -Seconds 1
         $started.Refresh()
         if ($started.HasExited) { throw 'Streamer exited during dashboard startup' }
-        try { $status = Invoke-RestMethod ($config.prefix + 'plugins') -Headers $headers -TimeoutSec 2; break }
+        try { $status = Invoke-RestMethod ($connectPrefix + 'plugins') -Headers $headers -TimeoutSec 2; break }
         catch { if ($attempt -eq 29) { throw } }
     }
     $dashboard = @($status.plugins | Where-Object { $_.id -eq 'plugin-dashboard' })
@@ -210,13 +231,13 @@ try {
     if ($mediaExe) {
         $mediaPlugin = @($status.plugins | Where-Object { $_.id -eq 'remote-gamepad' })
         if ($mediaPlugin.Count -ne 1 -or -not $mediaPlugin[0].running -or -not $mediaPlugin[0].enabled -or $mediaPlugin[0].error) { throw ('Media plugin is not healthy: '+($mediaPlugin | ConvertTo-Json -Compress)) }
-        $mediaPage = Invoke-WebRequest ('http://' + $listenUri.Host + ':' + $mediaPort + '/') -UseBasicParsing -TimeoutSec 5
+        $mediaPage = Invoke-WebRequest ('http://' + ([Uri]$connectPrefix).Host + ':' + $mediaPort + '/') -UseBasicParsing -TimeoutSec 5
         if ($mediaPage.StatusCode -ne 200 -or $mediaPage.Content -notmatch 'session.authenticate') { throw 'Media plugin page is unavailable' }
     }
-    $page = Invoke-WebRequest ($config.prefix + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
+    $page = Invoke-WebRequest ($connectPrefix + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
     if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'plugin.list') { throw 'Dashboard HTML did not load' }
-    if ($prefixes.Count -gt 1) {
-        $localPage = Invoke-WebRequest ($prefixes[1] + 'web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
+    if ($lanListener) {
+        $localPage = Invoke-WebRequest ('http://127.0.0.1:' + $listenUri.Port + '/web/plugin-dashboard/') -UseBasicParsing -TimeoutSec 5
         if ($localPage.StatusCode -ne 200) { throw 'Original loopback page is unavailable' }
     }
     $expectedExeHash = $exeHash
@@ -224,8 +245,8 @@ try {
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedExeHash) { throw 'Streamer EXE hash mismatch' }
     # 回执绑定实际部署的文件，便于区分脚本启动与新版本真正加载。
     $deployedFiles = @($sources | ForEach-Object { @{ name=[IO.Path]::GetFileName($_.Target); sha256=(Get-FileHash -LiteralPath $_.Target -Algorithm SHA256).Hash.ToLowerInvariant() } })
-    if ($OpenBrowser) { Start-Process $config.prefix }
-    [pscustomobject]@{ passed = $true; files = $deployedFiles; processId = $started.Id; url = $config.prefix; prefixes = $prefixes; allowLanHttp = $allowHttp; firewallRule = $firewallRuleName; firewallRemoteAddress = $(if ($firewallRuleName) { 'LocalSubnet' } else { $null }); plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $expectedExeHash; pageStatus = $page.StatusCode; mediaPort = $(if ($mediaExe) { $mediaPort } else { $null }); mediaFirewallRule = $mediaFirewallRuleName } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    if ($OpenBrowser) { Start-Process $connectPrefix }
+    [pscustomobject]@{ passed = $true; files = $deployedFiles; processId = $started.Id; url = $connectPrefix; prefixes = $prefixes; allowLanHttp = $allowHttp; firewallRule = $firewallRuleName; firewallRemoteAddress = $(if ($firewallRuleName) { 'LocalSubnet' } else { $null }); plugins = @($status.plugins); backup = $backup; tokenPath = $tokenPath; exeSha256 = $expectedExeHash; pageStatus = $page.StatusCode; mediaPort = $(if ($mediaExe) { $mediaPort } else { $null }); mediaFirewallRule = $mediaFirewallRuleName } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
 } catch {
     $message = $_.Exception.Message
     $rollback = 'not-needed'

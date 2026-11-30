@@ -28,8 +28,8 @@ function field(random) {
         return (at(0, 0) * (1 - tx) + at(1, 0) * tx) * (1 - ty) + (at(0, 1) * (1 - tx) + at(1, 1) * tx) * ty;
     };
 }
-function createPaper(profile, weather, night, primary, key) {
-    const canvas = document.createElement('canvas'); canvas.width = primary ? 256 : 384; canvas.height = primary ? 128 : 288;
+function createPaper(profile, weather, night, primary, key, createCanvas, serialize) {
+    const canvas = createCanvas(); canvas.width = primary ? 256 : 384; canvas.height = primary ? 128 : 288;
     const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('水彩纸离屏画布不可用');
     const random = seeded(key + (primary ? ':pigment' : ':paper')), noise = field(random);
     const width = canvas.width, height = canvas.height, image = ctx.createImageData(width, height);
@@ -74,16 +74,16 @@ function createPaper(profile, weather, night, primary, key) {
         ctx.strokeStyle = i % 2 ? 'rgba(255,249,225,.1)' : 'rgba(52,43,65,.065)';
         ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 1.5 + fibers() * 3, y - .5 - fibers()); ctx.stroke();
     }
-    return `url("${canvas.toDataURL()}")`;
+    return serialize(canvas);
 }
-export function createWatercolorLibrary() {
+export function createWatercolorLibrary({ createCanvas = () => document.createElement('canvas'), serialize = canvas => `url("${canvas.toDataURL()}")` } = {}) {
     const cache = new Map(); let generated = 0, generationMs = 0;
     return {
         get(season, weather) {
             const key = season + ':' + weather;
             if (cache.has(key)) { const result = cache.get(key); cache.delete(key); cache.set(key, result); return result; }
             const started = performance.now(), profile = PROFILES[season];
-            const result = { day: createPaper(profile, weather, false, false, key), night: createPaper(profile, weather, true, false, key), primary: createPaper(profile, weather, false, true, key) };
+            const result = { day: createPaper(profile, weather, false, false, key, createCanvas, serialize), night: createPaper(profile, weather, true, false, key, createCanvas, serialize), primary: createPaper(profile, weather, false, true, key, createCanvas, serialize) };
             cache.set(key, result); if (cache.size > 8) cache.delete(cache.keys().next().value);
             generated++; generationMs += performance.now() - started; return result;
         },

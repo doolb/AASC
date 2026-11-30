@@ -92,9 +92,10 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         await page.$eval('#slider', element => { element.value = 0; element.dispatchEvent(new Event('input', { bubbles: true })); });
         await page.click('#next');
         await page.waitForFunction(() => document.querySelector('#progressText').textContent === '1 / 176');
-        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('#levelSelect', '40')]);
+        await page.select('#levelSelect', '40');
+        await page.waitForFunction(() => window.__pigGame.getState().level.id === 40 && !window.__pigGame.getState().paused);
         await page.waitForSelector('.pig');
-        assert.match(page.url(), /level=40/);
+        assert.match(page.url(), /level=48&view=2d/, '游戏内选关保持入口 URL');
         assert.equal(await page.$eval('#remaining', element => element.textContent), '剩余 90 只');
         assert.equal(await page.$eval('[aria-label^="锁猪"]', element => element.disabled), true);
         const lockStep = await page.evaluate(async () => {
@@ -106,11 +107,13 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         assert.equal(await page.$eval('[aria-label^="锁猪"]', element => element.disabled), false);
         await page.click('#undo');
         assert.match(await page.$eval('#ropeCount', element => element.textContent), /还需 1 只/);
-        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('#levelSelect', '48')]);
+        await page.select('#levelSelect', '48');
+        await page.waitForFunction(() => window.__pigGame.getState().level.id === 48 && !window.__pigGame.getState().paused);
         await page.waitForSelector('.pig');
         assert.match(page.url(), /level=48/);
         assert.equal(await page.$eval('#progressText', element => element.textContent), '0 / 176');
-        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('#levelSelect', '82')]);
+        await page.select('#levelSelect', '82');
+        await page.waitForFunction(() => window.__pigGame.getState().level.id === 82 && !window.__pigGame.getState().paused);
         await page.waitForSelector('[aria-label^="炸弹猪"]');
         assert.equal(await page.$eval('#remaining', element => element.textContent), '剩余 91 只');
         await page.$eval('#slider', element => { element.value = 72; element.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -130,7 +133,8 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         assert.equal(await page.$eval('#win', element => element.hidden), false);
         assert.equal(await page.$eval('#modeBadge', element => element.hidden), true);
         assert.equal(await page.$eval('#modeBadge', element => getComputedStyle(element).display), 'none');
-        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('#levelSelect', '117')]);
+        await page.select('#levelSelect', '117');
+        await page.waitForFunction(() => window.__pigGame.getState().level.id === 117 && !window.__pigGame.getState().paused);
         await page.waitForSelector('.pig.hinted .hint-arrow');
         await page.$eval('#slider', element => { element.value = 54; element.dispatchEvent(new Event('input', { bubbles: true })); });
         const arrowMetrics = await page.evaluate(() => {
@@ -150,7 +154,8 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         });
         assert.equal(arrowMetrics.overflow, 'visible');
         assert.ok(arrowMetrics.arrowHeight > 0 && arrowMetrics.arrowTop < arrowMetrics.boardTop && arrowMetrics.arrowTop >= arrowMetrics.cardTop, '顶部边界猪提示标识不应被棋盘裁剪');
-        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('#levelSelect', '118')]);
+        await page.select('#levelSelect', '118');
+        await page.waitForFunction(() => window.__pigGame.getState().level.id === 118 && !window.__pigGame.getState().paused);
         await page.waitForSelector('.pig');
         assert.equal(await page.$eval('#modeBadge', element => element.hidden), false);
         assert.notEqual(await page.$eval('#modeBadge', element => getComputedStyle(element).display), 'none');

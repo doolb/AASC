@@ -34,6 +34,7 @@ namespace Aasc.Streamer.Plugin.Host
                 try
                 {
                     string root = Environment.GetEnvironmentVariable("VD_PLUGIN_HOME") ??
+                        Environment.GetEnvironmentVariable("VD_PLUGIN_HOME",EnvironmentVariableTarget.User) ??
                         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AASC", "VirtualDesktopStreamer");
                     Storage.RejectLinks(root);
                     Directory.CreateDirectory(root);

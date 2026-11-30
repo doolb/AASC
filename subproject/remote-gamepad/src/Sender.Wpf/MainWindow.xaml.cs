@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly Action<string> logSink;
     private ClientSession? session;
+    private LinuxDesktopWindow? linuxDesktop;
     private bool initializing = true, busy, closing, allowClose;
     private string? modeOverride, macArgument;
     private string? loadedHost, textBeforeEdit;
@@ -158,7 +159,7 @@ public partial class MainWindow : Window
     {
         // Limit directional navigation to actionable controls. In particular,
         // generated log items and scrollbars must never trap keyboard focus.
-        Control[] all = { ThemeButton, HostBox, PortBox, SlotBox, MacBox, AggregateCheck,
+        Control[] all = { ThemeButton, LinuxDesktopButton, HostBox, PortBox, SlotBox, MacBox, AggregateCheck,
             ConnectButton, InputToggle, AbsoluteMode, RelativeMode, AutoSleep,
             WakeButton, SleepButton, SaveMacButton };
         var available = all.Where(control => control.IsEnabled && control.Focusable && control.Visibility == Visibility.Visible).ToArray();
@@ -236,6 +237,15 @@ public partial class MainWindow : Window
     {
         if (busy) return;
         if (session != null) await DisconnectAsync(); else await ConnectAsync();
+    }
+    private void LinuxDesktop_Click(object sender, RoutedEventArgs e)
+    {
+        if (linuxDesktop != null) { linuxDesktop.Activate(); return; }
+        // 避免原有全局键鼠转发拦截 Linux 窗口的本地输入。
+        if (session?.Router.InputEnabled == true) session.Router.TrySetInputEnabled(false, out _);
+        linuxDesktop = new LinuxDesktopWindow(HostBox.Text.Trim()) { Owner = this };
+        linuxDesktop.Closed += (_, _) => linuxDesktop = null;
+        linuxDesktop.Show();
     }
     private async Task ConnectAsync()
     {
@@ -413,6 +423,7 @@ public partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true; timer.Stop();
+        linuxDesktop?.Close();
         while (busy) await Task.Delay(50);
         if (session != null) await DisconnectAsync();
         SenderLog.Clear(logSink); allowClose = true;
