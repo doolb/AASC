@@ -7,6 +7,9 @@ test('浏览器点边混选固定、整组移动、解除固定、撤销与刷�
   const original=await saved();
   await choose([0,.25]);assert.equal(await count(),1);assert.deepEqual(await saved(),original,'单击选边不写入纸形');
   await choose([1,0],true);assert.equal(await count(),2);
+  // 中等宽度展开多选工具后，纸张四角仍应暴露在画布上。
+  for(const uv of [[0,0],[1,0],[1,1],[0,1]]){const p=await screen(uv);assert.equal(await page.evaluate(p=>document.elementFromPoint(p.x,p.y)?.id,p),'view','工具栏不能挡住纸角')}
+
   await page.click('#pinSelection');let item=await saved();assert.equal(item.gripPins.length,4,'整边三个材料点与另一顶点一起固定');
   const markers=await page.$eval('#paperSelection',e=>({hidden:e.hasAttribute('hidden'),width:e.getBoundingClientRect().width,pins:[...e.querySelectorAll('.pinned')].map(p=>({width:p.getBoundingClientRect().width,stroke:getComputedStyle(p).stroke}))}));
   assert.equal(markers.hidden,false);assert.ok(markers.width>0);assert.equal(markers.pins.length,4);assert.ok(markers.pins.every(p=>p.width>0&&p.stroke==='rgb(168, 73, 44)'),'固定标记必须实际可见');

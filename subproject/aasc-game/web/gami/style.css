@@ -28,7 +28,7 @@ button,select{transition:background .15s,color .15s,box-shadow .15s,transform .1
 #hint{height:18px;max-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 
 /* 双手辅助默认直操纸面，复杂折法仅在设置中主动展开。 */
-#studio.directHands #foldTools,#studio.directHands #separateTools,#studio.directHands [data-tool=separate],#studio.directHands #baseTools,#studio.directHands #finishBase{display:none!important}
+#studio.directHands #foldTools,#studio.directHands #separateTools,#studio.directHands [data-tool=separate],#studio.directHands #baseTools{display:none!important}
 .precisionSetting{display:flex;gap:10px;align-items:center;min-height:44px;font-size:13px;margin-bottom:10px}
 #paperHands{position:fixed;inset:0;pointer-events:none;z-index:4}
 .paperHand{position:absolute;transform:translate(-30%,-14%);width:45px;filter:drop-shadow(0 2px 3px #253c3e33)}
@@ -55,3 +55,16 @@ button,select{transition:background .15s,color .15s,box-shadow .15s,transform .1
 @media(pointer:coarse){button,select{touch-action:manipulation}#settingsPanel{max-height:calc(100dvh - 90px);overflow-y:auto}}
 @media(max-height:550px) and (orientation:landscape){#studio.touchInput #panel{left:auto;right:max(12px,env(safe-area-inset-right));transform:none;bottom:max(12px,env(safe-area-inset-bottom));width:280px;max-height:calc(100dvh - 80px)}#studio.touchInput #panel .tabs button{height:44px;min-height:44px}#studio.touchInput .toolIcon{font-size:18px}}
 @media(max-width:600px){#settingsPanel{top:calc(60px + env(safe-area-inset-top))}#actionTray{top:calc(68px + env(safe-area-inset-top))}#settingsToggle{right:max(12px,env(safe-area-inset-right))}.studioHead{left:max(12px,env(safe-area-inset-left))}}
+
+/* 单鼠标和触屏共享可见动作入口，不依赖修饰键。 */
+#mouseWorkflow{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}#mouseWorkflow button{min-height:44px}#mouseWorkflow button[aria-pressed="true"]{background:#d6e6df;color:#244a40}#studio:not(.directHands) #mouseWorkflow{display:none}
+
+#layerChoices{position:fixed;z-index:12;display:grid;gap:4px;padding:10px;border-radius:12px;background:#f9f3e8;box-shadow:0 5px 20px #203d3944;max-height:210px;overflow:auto}#layerChoices button{min-height:44px;background:#e7efe4;border:1px solid #80998a;border-radius:8px}#layerChoices span{font-size:12px}#layerMark{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}#layerMark polygon{fill:#eda85b55;stroke:#c77d31;stroke-width:2}
+
+@media(min-width:700px){#studio.directHands #panel{left:auto;right:16px;transform:none;width:260px;max-height:calc(100dvh - 90px);overflow-y:auto}#studio.directHands #panel .tabs button{font-size:11px;padding:3px}#studio.directHands #mouseWorkflow button{font-size:12px;padding:5px 9px}}
+
+#foldLiftLabel{background:#f9f3e8;padding:8px;border-radius:12px;font-size:12px;max-width:240px}#foldLift{width:90px;height:44px}#foldLiftValue{min-width:32px}
+
+#selectionTools[data-expanded="false"] :is(#selectionCount,#pinSelection,#unpinSelection,#clearSelection){display:none}#selectionTools[data-expanded="false"]{margin:0!important}
+
+#craneGuide{position:fixed;left:12px;bottom:18px;width:260px;padding:14px;border-radius:16px;background:#faf5ed;box-shadow:0 4px 20px #27493d33;z-index:8;font-size:13px}#craneGuide header,#craneGuide footer{display:flex;align-items:center;justify-content:space-between;gap:8px}#craneGuide button{min-height:44px;border:1px solid #bac6b5;border-radius:8px;background:#edf1e8}#guideClose{min-width:44px}#guideText{line-height:1.7}#craneGuide footer button{flex:1}@media(max-width:600px){#craneGuide{left:12px;top:72px;bottom:auto;width:calc(100vw - 24px);max-height:42dvh;overflow:auto}.studioHead{gap:4px}.studioHead button{padding:8px 9px;font-size:11px}}

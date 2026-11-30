@@ -3,18 +3,19 @@ export function createTouchControls({enabled,onChange,onStatus}){
   const $=id=>document.getElementById(id),bar=$('touchTools');
   let touch=matchMedia('(pointer:coarse)').matches,kind='move',whole=false;
   installTouchButtons();
-  const hints={move:'单指拖纸 · 多选后可整组移动 · 空白双指缩放',lift:'上下拖动抬放 · 待压折形沿折轴翻动',rotate:'左右拖动转纸 · 固定点需先解除',support:'轻点纸面指定扶点，再拖动另一侧',press:'沿待压折线滑动抹压'};
+  const hints={open:'拖纸角或边沿已有折痕展开 · 松手保持',free:'自由拉动已有折痕 · 第二指可独立扶纸 · 新折线请切回折叠',move:'单指拖纸 · 多选后可整组移动 · 空白双指缩放',lift:'上下拖动抬放 · 待压折形沿折轴翻动',rotate:'左右拖动转纸 · 固定点需先解除',support:'轻点纸面指定扶点，再拖动另一侧',press:'沿待压折线滑动抹压'};
   function refresh(){
-    bar.hidden=!touch||!enabled();$('touchAction').value=kind;$('touchWhole').setAttribute('aria-pressed',String(whole));
+    bar.hidden=!enabled();$('touchAction').value=kind;$('touchWhole').setAttribute('aria-pressed',String(whole));
     $('studio').classList.toggle('touchInput',touch);
   }
   function change(next,nextWhole){onChange();kind=next;whole=nextWhole;refresh();onStatus(hints[kind])}
-  $('touchAction').onchange=e=>{const next=e.target.value;change(next,next==='rotate'||(!['support','press'].includes(next)&&whole))};
-  $('touchWhole').onclick=()=>change(['rotate','press','support'].includes(kind)?'move':kind,!whole);
+  $('touchAction').onchange=e=>{const next=e.target.value;change(next,next==='rotate'||(!['support','press','open'].includes(next)&&whole))};
+  $('touchWhole').onclick=()=>change(['rotate','press','support','open'].includes(kind)?'move':kind,!whole);
   document.addEventListener('pointerdown',e=>{if(!['touch','mouse','pen'].includes(e.pointerType))return;const next=e.pointerType!=='mouse';if(next!==touch){touch=next;refresh()}},true);
   return {
-    get touch(){return touch},get hint(){return hints[kind]},refresh,
-    action(e){return e.pointerType==='touch'&&enabled()?{kind,whole}: {kind:'move',whole:false}},
+    setAction(next){change(next,next==='rotate')},
+    get touch(){return touch},get hint(){return !touch&&kind==='move'?'拖角或边对齐 · 松手后压平 · 右键空白环视':hints[kind]},refresh,
+    action(e){return enabled()?{kind,whole}: {kind:'move',whole:false}},
     reset(){kind='move';whole=false;refresh()},
     supportDone(){kind='move';whole=false;refresh()}
   };

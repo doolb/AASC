@@ -1,3 +1,4 @@
+import {keepFoldSource} from './fold-session.mjs';
 import {bounds} from './fold.mjs';
 import {foldCreases,pointOnFace} from './paper-topology.mjs';
 
@@ -63,7 +64,17 @@ export function baseVertices(type,amount){
 export function baseFaces(item,state=item.baseFold){
   const layout=baseLayout(item),points=baseVertices(state.type,state.amount),original=baseVertices(state.type,0);
   const vertices=points.map((p,i)=>[layout.x+p[0]*layout.half,layout.y+p[1]*layout.half,p[2]*layout.half,...layout.material([layout.x+original[i][0]*layout.half,layout.y+original[i][1]*layout.half])]);
-  return Array.from({length:8},(_,i)=>[vertices[0].slice(),vertices[i+1].slice(),vertices[(i+1)%8+1].slice()]);
+  if(state.support){
+    const before=item.faces.map(f=>pointOnFace(f,state.support)).find(Boolean);
+    const index=vertices.findIndex(p=>Math.hypot(p[3]-state.support[0],p[4]-state.support[1])<EPS);
+    if(index<0||!before)throw Error('请扶住方纸的角、边中点或中心');
+    const delta=before.map((v,k)=>v-vertices[index][k]);
+    for(const p of vertices)for(let k=0;k<3;k++)p[k]+=delta[k];
+  }
+  const order=Array.from({length:8},(_,i)=>i);
+  // 用收拢终点前的真实高度确定接触层序，避免浮点零残差把内部纸瓣盖到表面。
+  const near=baseVertices(state.type,.999);order.sort((a,b)=>(near[a+1][2]+near[(a+1)%8+1][2])-(near[b+1][2]+near[(b+1)%8+1][2]));
+  return order.map(i=>[vertices[0].slice(),vertices[i+1].slice(),vertices[(i+1)%8+1].slice()]);
 }
 
 export function baseHandles(item,type){
@@ -74,6 +85,7 @@ export function baseHandles(item,type){
 export function validBaseFold(item){
   const h=item.baseFold;if(h===undefined)return true;
   if(!h||item.heldFold||item.placed||h.version!==1||!BASE_TYPES.includes(h.type)||!Number.isFinite(h.amount)||h.amount<0||h.amount>1)return false;
+  if(h.support!==undefined&&(!Array.isArray(h.support)||h.support.length!==2||!h.support.every(Number.isFinite)))return false;
   try{return hasMiCreases(item)&&baseFaces(item).every(f=>f.every(p=>p.every(Number.isFinite)))}catch{return false}
 }
 
@@ -93,7 +105,7 @@ export function solveBaseAmount(project,targets,previous){
 
 export function finishBase(item){
   if(!item.baseFold||item.baseFold.amount<.94)throw Error('请先把两侧向内收拢到位');
-  item.faces=baseFaces(item,{...item.baseFold,amount:1});item.folded=true;
+  const faces=baseFaces(item,{...item.baseFold,amount:1});keepFoldSource(item);item.faces=faces;item.folded=true;
   delete item.baseFold;delete item.layers;delete item.layerSpacingVersion;
   // 公共平面的数值残差在这里归零，后续精确折法无需特殊兼容。
   item.faces=item.faces.map(face=>face.map(([x,y,z,u,v])=>[x,y,0,u,v]));

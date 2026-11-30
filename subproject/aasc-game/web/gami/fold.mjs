@@ -34,7 +34,7 @@ function clip(face,dist){
   });
   return area(out)>1e-9?out:[];
 }
-export function fold(faces,starts,target,degrees,curl=0){
+export function fold(faces,starts,target,degrees,curl=0,externalFixed=false){
   if(faces.flat().some(p=>Math.abs(p[2])>.00001))throw Error('请先沿已有折痕展开到平面，再建立新的折线。');
   // 通过公共平面检查后统一恢复精确平面，避免展开残差使固定面与翻折面被误分为不同平面。
   faces=faces.map(face=>face.map(([x,y,z,u,v])=>[x,y,0,u,v]));
@@ -50,7 +50,7 @@ export function fold(faces,starts,target,degrees,curl=0){
   for(const axis of axes){
     const {dist,nx,ny}=axis;
     const flap=faces.map(f=>clip(f,dist)).filter(f=>f.length);
-    if(!flap.length || !faces.some(f=>clip(f,p=>-dist(p)).length))throw Error('折线需要穿过纸面');
+    if(!flap.length || !externalFixed&&!faces.some(f=>clip(f,p=>-dist(p)).length))throw Error('折线需要穿过纸面');
     for(const prev of axes.slice(0,axes.indexOf(axis)))if(flap.some(f=>clip(f,prev.dist).length))throw Error('纸瓣重叠，请分步折叠');
     fixed=fixed.map(f=>clip(f,p=>-dist(p))).filter(f=>f.length);
     // 手工预览将折线附近弯成圆柱面。条带宽取自实际纸瓣，沿弧的纸长保持不变。

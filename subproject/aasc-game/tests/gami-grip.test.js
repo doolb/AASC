@@ -35,6 +35,6 @@ test('抓纸内部重心插值、非法输入与复杂度预算保护',async()=>
   const g=await import('../web/gami/grip-paper.mjs'),item=await fixture(),m=g.gripModel(item),grip=g.materialGrip(m,[.23,.37]);
   const p=g.gripPoint(m,grip);assert.ok(Math.hypot(p[0]+.54,p[1]+.26,p[2])<1e-12);
   const before=JSON.stringify(m.positions);assert.throws(()=>g.moveGrips(m,[grip],[[NaN,0,0]]));assert.equal(JSON.stringify(m.positions),before);
-  assert.throws(()=>g.gripModel({...item,faces:Array(81).fill(item.faces[0])}),/分区/);
+  assert.throws(()=>g.gripModel({...item,faces:Array(129).fill(item.faces[0])}),/分区/);
   assert.equal(g.validGripMetric([1,2,1]),false);assert.equal(g.validGripMetric([4,0,4]),true);
 });

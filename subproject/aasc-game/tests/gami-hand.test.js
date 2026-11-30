@@ -14,7 +14,8 @@ test('双三角与双正方全程八面刚性、共享边闭合、材料不变�
       assert.ok(Math.abs(faces.reduce((sum,f)=>sum+area(f),0)-4)<1e-10);
       for(let i=0;i<8;i++){
         for(let k=0;k<3;k++)assert.ok(Math.abs(distance(faces[i][k],faces[i][(k+1)%3])-distance(flat[i][k],flat[i][(k+1)%3]))<1e-10);
-        assert.deepEqual(faces[i][2],faces[(i+1)%8][1]);
+        const uv=faces[i][2].slice(3),neighbor=faces.find((f,j)=>j!==i&&Math.hypot(f[1][3]-uv[0],f[1][4]-uv[1])<1e-8);
+        assert.ok(neighbor,'层序调整后按材料边寻找相邻面');assert.deepEqual(faces[i][2],neighbor[1]);
         assert.deepEqual(faces[i].map(p=>p.slice(3)),flat[i].map(p=>p.slice(3)));
       }
       if(n===100)assert.ok(faces.flat().every(p=>Math.abs(p[2])<1e-10),'收拢终点必须回到真实平面');

@@ -20,9 +20,9 @@ export function createSelectionControls({getItem,enabled,busy,onPins,isTouch=()=
     const item=getItem();if(item?.id!==paperId){paperId=item?.id;selection=[];hover=null;cache=null}
     const active=enabled(),uvs=item?selectionUVs(item.faces,selection):[],pins=item?.gripPins||[],locked=new Set(pins.map(p=>uvKey(p.uv)));
     // SVG 不反射 HTMLElement.hidden，必须更新属性，否则选中与固定标记会一直被隐藏。
-    bar.hidden=!active;root.toggleAttribute('hidden',!active);
+    bar.hidden=!active;bar.dataset.expanded=String(multiple||selection.length>1||pins.length>0);root.toggleAttribute('hidden',!active);
     $('multiSelect').setAttribute('aria-pressed',String(multiple));
-    $('multiSelect').textContent=multiple?'完成选择':'多选';
+    $('multiSelect').textContent=multiple?'完成选择':'多选 / 固定';
     $('selectionCount').textContent=selection.length?'已选 '+selection.filter(s=>s.kind==='edge').length+' 边 / '+selection.filter(s=>s.kind==='vertex').length+' 点':isTouch()?'点“多选”后逐个轻点纸边和顶点':'Ctrl/⌘ 多选点、边';
     $('selectionCount').dataset.count=selection.length;
     $('pinSelection').disabled=busy()||!uvs.some(uv=>!locked.has(uvKey(uv)));

@@ -155,6 +155,27 @@ function splitMaterialFace(face,a,b,side){
   return Math.abs(polygonArea(uv))>EPS?out:[];
 }
 
+// 展开源快照时恢复真实折痕分区。短折痕未贯穿某面时不把它无限延长成新铰链。
+export function splitRecordedCreases(faces,creases=[]){
+  let result=faces;
+  for(const [a,b] of creases){
+    const d=sub(b,a),den=d[0]**2+d[1]**2;
+    result=result.flatMap(face=>{
+      const hits=[];
+      for(let i=0;i<face.length;i++){
+        const p=face[i].slice(3),q=face[(i+1)%face.length].slice(3),dp=cross(d,sub(p,a)),dq=cross(d,sub(q,a));
+        if(Math.abs(dp)<EPS)hits.push(p);
+        if(dp*dq<-EPS*EPS)hits.push(lerp(p,q,dp/(dp-dq)));
+      }
+      if(hits.length<2||hits.some(p=>{const t=((p[0]-a[0])*d[0]+(p[1]-a[1])*d[1])/den;return t<-EPS||t>1+EPS}))return [face];
+      const parts=[splitMaterialFace(face,a,b,1),splitMaterialFace(face,a,b,-1)].filter(p=>p.length);
+      return parts.length===2?parts:[face];
+    });
+    if(result.reduce((s,f)=>s+f.length,0)>2048)throw Error('折痕分区过多，请减少折叠次数');
+  }
+  return result;
+}
+
 // 直接绕材料折痕转动选中侧。折痕在空间中不再共线时拒绝操作，避免撕裂纸面。
 export function turnCrease(faces,edge,side,degrees){
   if(!edge?.crease||![1,-1].includes(side)||!Number.isFinite(degrees)||Math.abs(degrees)>180)throw Error('请选择有效的折痕和翻折方向');

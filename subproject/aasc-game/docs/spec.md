@@ -11,4 +11,5 @@
 - [迷途猪启动、存档与网页原地切关伪代码](spec/pig-game-startup.md)
 - [迷途猪自由游玩辅助与暂停伪代码](spec/pig-game-assistance.md)
 - [鸢一折纸工作台伪代码](spec/gami.md)
+- [单鼠标完整折纸流程伪代码（尚未实现）](spec/gami-mouse-workflow.md)
 - [迷途猪物件编辑 HUD 与独立暂停伪代码](spec/pig-game-editor-hud.md)

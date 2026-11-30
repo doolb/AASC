@@ -53,7 +53,7 @@ export function createHandsControls({getItem,getSelection=()=>null,getAction=()=
     setSupport(uv){const item=getItem();if(!item||active)return;pin={id:item.id,uv};showHands([{...scene.projectPaperPosition(item,materialPoint(heldFaces(item),uv)),label:'按住'}]);onStatus('已换扶纸位置 · 拖动另一侧')},
     down(e){
       if(!enabled())return false;
-      const action=getAction(e);if(action.kind==='support')return false;
+      const action=getAction(e);if(['support','open'].includes(action.kind))return false;
       const hit=pick(e),item=getItem();
       if(!hit||hit.id!==item?.id)return false;
       if(e.button===2){
@@ -62,14 +62,14 @@ export function createHandsControls({getItem,getSelection=()=>null,getAction=()=
       }
       if(e.button!==0)return false;
       if(active){
-        if(e.pointerType!=='touch'||active.pointers.size>=2||active.whole||active.kind!=='move')return true;
+        if(e.pointerType!=='touch'||active.pointers.size>=2||active.whole||!['move','free'].includes(active.kind))return true;
         const a=active,grip=materialGrip(a.model,hit.uv),origin=gripPoint(a.model,grip);
         if(a.model.fixed.size&&grip.ids.some((id,i)=>grip.weights[i]>.001&&a.model.fixed.has(id))){onStatus('这个位置已固定，请先解除固定');return true}
         a.pointers.set(e.pointerId,{uv:hit.uv,grip,origin,members:[{grip,origin}],x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,height:0});
         canvas.setPointerCapture(e.pointerId);refresh();return true;
       }
       // 首次找折线和已锁定单轴的翻动由原手工几何完成；Shift 整体拿起仍须遵守固定点限制。
-      if(!e.shiftKey&&!action.whole&&!item.placed&&(item.heldFold||!item.creases?.length))return false;
+      if(!e.shiftKey&&!action.whole&&!item.placed&&(item.heldFold||!item.creases?.length||action.kind==='move'&&(getSelection()?.entries.length||0)<=1))return false;
       const source=heldFaces(item),whole=e.shiftKey||action.whole||!!item.placed;
       if(whole&&item.gripPins?.length){onStatus('纸上有固定点，请先解除固定再拿起整纸');return true}
       try{

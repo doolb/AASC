@@ -1,3 +1,4 @@
+import {sessionLayers} from './fold-session.mjs';
 import * as T from './three.mjs';
 import {bounds,corners} from './fold.mjs';
 import {heldFaces} from './held-fold.mjs';
@@ -130,6 +131,7 @@ const scenery=scene.children.filter(object=>!object.isLight);
 const homeBackground=scene.background,studioBackground=new T.Color(0xabbab6),focus=vec(0,0,0);
 let focusedId=null;
 const works=new T.Group();scene.add(works);const aim=vec(0,0,0);let home=true,distance=5.8,yaw=.03,pitch=.96;
+export function reframe(){focusedId=null}
 export function orbit(dx,dy){yaw-=dx*.007;pitch=T.MathUtils.clamp(pitch+dy*.006,-1.53,1.53);draw()}
 export function zoom(n){distance=T.MathUtils.clamp(distance*n,2,13);draw()}
 export function mode(isHome){home=isHome;for(const object of scenery)object.visible=home;
@@ -147,9 +149,10 @@ export function draw(){
   }else{
     // 取景使用稳定的工具栏安全区，不读取拖动中变化的面板高度，避免纸张随状态跳动。
     // 窄屏按实际宽高比退远，保证两侧直接抓取点仍在画布内。
-    const fit=Math.max(1,.82/(w/h)),viewDistance=distance*fit;
+    const sideTools=w>=700&&w<1000&&document.getElementById('studio')?.classList.contains('directHands');
+    const fit=Math.max(1,.82/((w-(sideTools?280:0))/h)),viewDistance=distance*fit;
     const shortLandscape=w>h&&h<500;
-    camera.setViewOffset(w,h,shortLandscape?Math.min(175,w*.21):0,shortLandscape?0:Math.min(75,h*.1),w,h);
+    camera.setViewOffset(w,h,shortLandscape?Math.min(175,w*.21):sideTools?140:0,shortLandscape?0:Math.min(75,h*.1),w,h);
     aim.copy(focus);camera.position.set(viewDistance*Math.cos(pitch)*Math.sin(yaw),viewDistance*Math.sin(pitch),viewDistance*Math.cos(pitch)*Math.cos(yaw)).add(aim);
   }
   camera.lookAt(aim);camera.updateProjectionMatrix();
@@ -188,7 +191,8 @@ export function gripTarget(item,origin,dx,dy,height=0){
   target.y+=height;group.worldToLocal(target);return [target.x,target.z,target.y];
 }
 // 投影、拾取与吸附标记共用实际表面锚点，包含材料高度、层位移及正背面偏移。
-export function facingSign(){return camera.position.y>=0?1:-1}
+let activePaper=null;
+export function facingSign(){const group=works.children.find(o=>o.userData.id===activePaper);return group?.worldToLocal(camera.position.clone()).y<0?-1:1}
 function surfaceProjection(group,item,faces,index,point,offsets){
   const local=paperPosition(point,offsets[index]),center=group.localToWorld(local.clone());
   const normal=paperNormal(faces[index]),worldNormal=normal.clone().transformDirection(group.matrixWorld);
@@ -251,7 +255,7 @@ export function paperControls(item,faces=item.faces,includeHidden=false){
     for(const edge of topology.edges){
       const clipped=clipMaterialSegment(face,edge.a,edge.b);if(!clipped)continue;
       const a=pointOnFace(face,clipped[0]),b=pointOnFace(face,clipped[1]);if(!a||!b)continue;
-      const middle=a.map((v,i)=>(v+b[i])/2),midScreen=project(middle,k);if(!midScreen.visible)continue;
+      const middle=a.map((v,i)=>(v+b[i])/2),midScreen=project(middle,k);if(!midScreen.visible&&!includeHidden)continue;
       edges.push({...edge,a:clipped[0],b:clipped[1],points:[a,b],screens:[project(a,k),project(b,k)],midScreen,centerScreen,centerUV,face:k});
     }
   });
@@ -264,12 +268,12 @@ function line(group,a,b,color){
   const geo=new T.BufferGeometry().setFromPoints([a,b]);group.add(new T.Line(geo,new T.LineBasicMaterial({color})));
 }
 export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,separateAxis,activeSide,feedback={}){
-  clear();
+  activePaper=id;clear();
   for(const item of desk.items){
     const group=new T.Group(),faces=item.id===id&&preview?preview:heldFaces(item);
-    const thickness=paperThickness(item),offsets=item.id===id&&preview?(previewLayers||layerDisplacements(faces,thickness)):item.heldFold||item.baseFold?layerDisplacements(faces,thickness):(item.layers||layerDisplacements(faces,thickness));
+    const thickness=paperThickness(item),offsets=item.heldFold?.inward&&!preview?sessionLayers(item,item.heldFold,faces):item.id===id&&preview?(previewLayers||layerDisplacements(faces,thickness)):item.heldFold||item.baseFold||item.coupledFold?layerDisplacements(faces,thickness):(item.layers||layerDisplacements(faces,thickness));
     group.userData.id=item.id;group.userData.faces=faces;group.userData.offsets=offsets;
-    group.position.set(item.x,item.elevation||0,item.y);group.rotation.y=item.rot;works.add(group);
+    group.position.set(item.x,item.elevation||0,item.y);group.rotation.order='YXZ';group.rotation.y=item.rot;group.rotation.x=item.flipped?Math.PI:0;works.add(group);
     const tex=paperTexture(item.front,item.seed),back=paperTexture(item.back,item.seed+1),bump=creaseBump(tex,item.creases);
     for(const side of [0,1]){
       const pos=[],uv=[];

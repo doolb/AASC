@@ -1,4 +1,28 @@
 const test=require('node:test'),assert=require('node:assert/strict'),artifact=require('./gami-artifact.cjs');
+test('移动端触屏首页连续折叠、保痕展开与翻面接续', {timeout:600000},async t=>{
+  const env=await require('./gami-browser-fixture.cjs')(t,{width:390,height:844,isMobile:true,hasTouch:true});if(!env)return;
+  const {page,saved,screen,errors}=env,cdp=await page.createCDPSession();
+  const touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
+  const drag=async(a,b)=>{const p=await screen(a),q=await screen(b);await touch('touchStart',[{x:p.x,y:p.y,id:1}]);for(let i=1;i<=6;i++)await touch('touchMove',[{x:p.x+(q.x-p.x)*i/6,y:p.y+(q.y-p.y)*i/6,id:1}]);await touch('touchEnd',[])};
+  // 从空存储和可见首页开始，不注入预折痕或待压折形。
+  await page.tap('#new');await page.tap('#startDesk');
+  await drag([0,0],[1,1]);assert((await saved()).heldFold);await page.tap('#flatten');const first=await saved();
+  await page.tap('#chooseLayer');const corner=await screen([1,0]);await page.touchscreen.tap(corner.x,corner.y);
+  assert((await page.$$('#layerChoices button')).length>0);await page.tap('#layerChoices button');assert.equal(await page.$eval('#layerChoices',e=>e.hidden),true);
+  await drag([1,0],[0,1]);assert((await saved()).heldFold);await page.tap('#flatten');assert((await saved()).creases.length>first.creases.length);
+  await page.tap('#unfoldLast');await page.tap('#unfoldLast');const flat=await saved();assert(flat.faces.flat().every(p=>Math.abs(p[2])<1e-8));
+  await page.tap('#flipPaper');assert((await saved()).flipped);assert.deepEqual((await saved()).faces,flat.faces);
+  const before=await saved();await page.tap('#guideToggle');assert.equal(await page.$eval('#craneGuide',e=>e.hidden),false);await page.tap('#guideNext');await page.tap('#guideClose');assert.deepEqual(await saved(),before);
+  await page.reload({waitUntil:'domcontentloaded'});await page.tap('#resume');assert.deepEqual(await saved(),before);
+  await drag([1,0],[0,1]);assert((await saved()).heldFold);
+  const slider=await page.$eval('#foldLift',e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}});
+  await page.touchscreen.tap(slider.x+8+(slider.width-16)*65/180,slider.y+slider.height/2);
+  assert(Math.abs((await saved()).heldFold.angle)>55&&Math.abs((await saved()).heldFold.angle)<75);
+  await page.tap('#holdAngle');const raised=await saved();assert.equal(raised.heldFold,undefined);assert(raised.faces.flat().some(p=>Math.abs(p[2])>.1));
+  await page.reload({waitUntil:'domcontentloaded'});await page.tap('#resume');assert.deepEqual(await saved(),raised);
+  await page.screenshot({path:artifact('mobile-default-fold-workflow.png')});assert.deepEqual(errors,[]);
+});
+
 test('移动端触屏多选、抬放固定、整纸旋转、模式取消与横竖屏', {timeout:600000},async t=>{
   const env=await require('./gami-browser-fixture.cjs')(t,{width:390,height:844,isMobile:true,hasTouch:true});if(!env)return;
   const {page,errors,seed,saved,screen,creased}=env;await seed();

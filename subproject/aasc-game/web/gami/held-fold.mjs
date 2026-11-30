@@ -1,13 +1,16 @@
+import {petalFaces} from './petal-fold.mjs';
 import {corners,fold} from './fold.mjs';
 import {recordCreases,validPaperTopology} from './paper-topology.mjs';
 import {baseFaces} from './base-fold.mjs';
 import {isContinuous,pressedShape} from './hand-fold.mjs';
+import {sessionFaces,validScope,recordSessionCreases,keepFoldSource} from './fold-session.mjs';
 
 // 待压平状态只保存重建参数；原始面片始终保持不变，避免反复拖动造成几何误差。
 export function heldFaces(item){
   if(item.baseFold)return baseFaces(item);
+  if(item.coupledFold)return petalFaces(item);
   const h=item.heldFold?pressedShape(item,item.heldFold):null;
-  return h?fold(item.faces,h.starts,h.dest,h.angle,h.curl):item.faces;
+  return h?sessionFaces(item,h):item.faces;
 }
 
 // 继续拖动时从已保存的弯曲量起算，向回拖也能减小弯曲，避免每次松手后只增不减。
@@ -22,6 +25,8 @@ export function adjustedCurl(held,target){
 export function validHeldFold(item){
   const h=item.heldFold;
   if(h===undefined)return true;
+  if(!validScope(item.faces,h?.scope))return false;
+  if(h?.inward!==undefined&&typeof h.inward!=='boolean')return false;
   const point=p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<10000);
   if(!h||!Array.isArray(h.starts)||h.starts.length!==1||!h.starts.every(point)||!point(h.dest))return false;
   if(!['corner','edge'].includes(h.kind)||!Number.isInteger(h.index)||h.index<0||h.index>=corners(item.faces).length)return false;
@@ -40,20 +45,20 @@ export function validHeldFold(item){
   try{heldFaces(item);return true}catch{return false}
 }
 
-export function flattenHeldFold(item){
+export function flattenHeldFold(item,keepAngle=false){
   const h=item.heldFold;
   if(!h)return false;
-  const faces=fold(item.faces,h.starts,h.dest,(h.foldSign||Math.sign(h.angle)||1)*180);
-  recordCreases(item,h.starts,h.dest);
+  const faces=sessionFaces(item,h,keepAngle?h.angle:(h.foldSign||Math.sign(h.angle)||1)*180,0);
+  recordSessionCreases(item,h);keepFoldSource(item);
   item.faces=faces;item.folded=true;delete item.heldFold;delete item.layers;delete item.layerSpacingVersion;
   return true;
 }
 
 // 预折痕只改变材料分区。逐个原面裁分并继承该面层位移，不用折后面片顺序推断原层次。
-export function precreaseFold(item,starts,dest){
-  fold(item.faces,starts,dest,180); // 复用公共平面、有效折线及多角互不重叠校验。
+export function precreaseFold(item,starts,dest,scope){
+  sessionFaces(item,{starts,dest,scope,angle:180,curl:0}); // 复用公共平面、有效折线及多角互不重叠校验。
   const next=structuredClone(item),pieces=[];
-  recordCreases(next,starts,dest);
+  recordSessionCreases(next,{starts,dest,scope});
   const clip=(face,distance)=>{
     const out=[];
     face.forEach((a,i)=>{
@@ -66,6 +71,7 @@ export function precreaseFold(item,starts,dest){
   };
   item.faces.forEach((face,index)=>{
     let parts=[face];
+    if(scope&&!scope.includes(index)){pieces.push({face,index});return}
     for(const start of starts){
       const dx=start[0]-dest[0],dy=start[1]-dest[1],x=(start[0]+dest[0])/2,y=(start[1]+dest[1])/2;
       const distance=p=>(p[0]-x)*dx+(p[1]-y)*dy;

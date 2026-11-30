@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),artifact=require('./gami-artifact.cjs');
 test('直接双手触控交接、单指继续与中断回退', {timeout:300000},async t=>{
   const env=await require('./gami-browser-fixture.cjs')(t,{width:390,height:844,isMobile:true,hasTouch:true});if(!env)return;
-  const {page,errors,seed,saved,screen,creased}=env;await seed();
+  const {page,errors,seed,saved,screen,creased}=env;await seed();await page.select('#touchAction','free');
   const a=await screen([0,.5]),b=await screen([1,.5]),cdp=await page.createCDPSession();
   const points=[{x:a.x,y:a.y,id:1},{x:b.x,y:b.y,id:2}];
   const touch=(type,p)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:p.map(v=>({...v,radiusX:3,radiusY:3}))});

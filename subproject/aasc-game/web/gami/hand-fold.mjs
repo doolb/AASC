@@ -33,8 +33,9 @@ export function handPoint(item,held,point,degrees){
 
 // 折轴上的空间区间用于抹压与显示；相同层的重叠段合并，避免要求重复压同一位置。
 export function pressLine(item,held=item.heldFold){
-  const segments=foldCreases(item.faces,held.starts,held.dest).flatMap(([a,b])=>{
-    for(const face of item.faces){const p=pointOnFace(face,a),q=pointOnFace(face,b);if(p&&q)return [[p,q]]}return [];
+  const active=held.scope?item.faces.filter((_,i)=>held.scope.includes(i)):item.faces;
+  const segments=foldCreases(active,held.starts,held.dest).flatMap(([a,b])=>{
+    for(const face of active){const p=pointOnFace(face,a),q=pointOnFace(face,b);if(p&&q)return [[p,q]]}return [];
   });
   if(!segments.length)throw Error('没有可压实的折线');
   const start=held.starts[0],dest=held.dest,dx=dest[0]-start[0],dy=dest[1]-start[1],length=Math.hypot(dx,dy),axis=[-dy/length,dx/length];

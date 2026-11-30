@@ -9,7 +9,7 @@ const distance=(a,b)=>Math.hypot(...sub(a,b));
 
 // 每个材料面保持边长和面内对角线；折痕两侧焊接同一材料点，没有底形类型或进度参数。
 export function gripModel(item){
-  if(item.faces.length>80)throw Error('这张纸的分区较多，请使用精确工具调整');
+  if(item.faces.length>128)throw Error('这张纸的分区较多，请使用精确工具调整');
   const vertices=[],known=new Map(),polygons=[],links=new Map(),metric=item.gripMetric||materialMetric(item.faces);
   for(const face of item.faces){
     const ids=face.map(p=>{

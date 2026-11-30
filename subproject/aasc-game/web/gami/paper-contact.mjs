@@ -41,6 +41,16 @@ function trimHinge(face,shared,thickness){
   return out;
 }
 export function faceCollision(a,offsetA,b,offsetB,thickness=PAPER_THICKNESS){
+  // 厚度在任一坐标轴上的投影不会超过半纸厚。保守包围盒仅剔除确定分离的面，
+  // 其余仍执行原铰链裁剪和完整棱柱 SAT，不依赖面朝向或默认平纸假设。
+  if(a.length<3||b.length<3)return false;
+  const da=Array.isArray(offsetA)?offsetA:[0,0,offsetA],db=Array.isArray(offsetB)?offsetB:[0,0,offsetB];
+  for(let k=0;k<3;k++){
+    let minA=Infinity,maxA=-Infinity,minB=Infinity,maxB=-Infinity;
+    for(const p of a){minA=Math.min(minA,p[k]);maxA=Math.max(maxA,p[k])}
+    for(const p of b){minB=Math.min(minB,p[k]);maxB=Math.max(maxB,p[k])}
+    if(maxA+da[k]+thickness<=minB+db[k]+EPS||maxB+db[k]+thickness<=minA+da[k]+EPS)return false;
+  }
   // 相邻面只排除折轴附近一个纸厚的弯折区，远离折轴的穿透仍参与检查。
   const shared=a.filter(p=>b.some(q=>same(p,q)));
   if(shared.length>=2){
