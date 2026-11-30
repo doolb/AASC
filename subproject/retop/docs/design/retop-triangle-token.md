@@ -1,5 +1,15 @@
 # 纯 3D 三角面 Token 识别与预算重拓扑
 
+## 官方 MeshVAE 接入 Qwen：第一阶段代码已实现（2026-11-29）
+
+复用已下载官方 MeshVAE，冻结编码器/解码器；当前配置 latent 每 token 为64维，长度与输入及官方槽位规则有关。新增独立适配层绑定官方代码/权重/预处理身份，避免混用自研 MeshVAE。首阶段以网格描述与问答为验收：latent 经可训练投影进入 Qwen3.5 语言骨干，与文本 embedding 组合，正确处理位置、mask 和仅答案位置的标签；不走图片编码器。保留全部有效 latent；学习式重采样留待后续评估，当前未实现。官方当前测试配置4096顶点和最大度50，不承诺直接覆盖任意高模；超限明确拒绝，不能静默抽样。
+
+先冻结 Qwen 训练桥，再按留出集证据训练语言侧 LoRA；需要网格与可靠文字/部位标注，已有5角色只能冒烟。后续才扩展输出查询/数量策略、语言隐藏状态到目标 MeshVAE latent 的监督与几何验证；高低模配对和预算监督不可由单纯问答替代。多解的低模生成可评估条件DiT，不能把任意语言向量直接当有效latent。现有结构提取修复保留，人物非法顶点邻域问题独立验收。
+
+已扩展 bridge.py，新增 official_meshvae_adapter.py、qwen_mesh.py、qwen_mesh_run.py、可选依赖清单与配置及 test_qwen_mesh.py。第一阶段只交付真实语言模型接入、桥训练/保存重载、文本任务与梯度/掩码测试；网格生成另行验收。CPU可做小型模型接口检查；4B与16GiB训练需GPU实测，提前缓存冻结VAE latent以免训练时两底模同时常驻。独立环境已安装Transformers 5.12.0；新增11项测试及原47项通过，包括真实Qwen3.5混合注意力小配置的梯度、LoRA与训练、纯语言/多模态检查点语言权重完整加载、CLI训练问答评估。实际官方人物编码817×64；未下载预训练Qwen，未验证语义质量。
+
+技术依据：[Qwen3.5 inputs_embeds](https://huggingface.co/docs/transformers/model_doc/qwen3_5)、[MeshFlow官方实现](https://github.com/facebookresearch/meshflow)。实现固定Transformers版本，本地底模通过内容SHA绑定；具体预训练Qwen尚待准备。
+
 日期：2026-11-28。状态：基础 codec 原型与首轮 T4 真实小样本训练已完成，留出重建质量不合格；通用识别、语言对齐、动画与真实高模显存尚未验收。当前需求以本文和 [goal](../../goal.md) 顶部为准；旧 SQuadGen 为历史实验与可选基线。
 
 ## 当前实现与长期设计的边界

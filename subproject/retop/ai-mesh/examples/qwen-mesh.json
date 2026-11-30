@@ -1,0 +1,7 @@
+{
+  "geometry_width": 64,
+  "max_sequence_length": 4096,
+  "lora_rank": 0,
+  "lora_alpha": 16.0,
+  "lora_targets": ["q_proj", "v_proj"]
+}

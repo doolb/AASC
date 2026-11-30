@@ -8,6 +8,30 @@ from torch import nn
 from .attention import CrossAttention
 
 
+class GeometryInputBridge(nn.Module):
+    """第一阶段只训练输入投影；不创建尚未监督的网格输出分支。"""
+
+    def __init__(self, geometry_width, hidden_size):
+        super().__init__()
+        self.geometry_width = geometry_width
+        self.input_projector = nn.Sequential(nn.LayerNorm(geometry_width),
+                                             nn.Linear(geometry_width, hidden_size))
+        self.boundaries = nn.Parameter(torch.randn(2, hidden_size) * 0.01)
+
+    def forward(self, latent, mask=None):
+        if latent.ndim != 2 or latent.shape[-1] != self.geometry_width:
+            raise ValueError("三维 latent 必须为 [tokens, geometry_width]")
+        if mask is not None:
+            if mask.dtype != torch.bool or mask.shape != latent.shape[:1]:
+                raise ValueError("三维 mask 必须为等长布尔向量")
+            latent = latent[mask]
+        if not len(latent) or not torch.isfinite(latent).all():
+            raise ValueError("有效三维 latent 必须非空且有限")
+        latent = latent.to(device=self.boundaries.device, dtype=self.boundaries.dtype)
+        projected = self.input_projector(latent)
+        return torch.cat((self.boundaries[:1], projected, self.boundaries[1:]))
+
+
 @dataclass(frozen=True)
 class BridgeConfig:
     model_id: str

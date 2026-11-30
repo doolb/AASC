@@ -1,5 +1,7 @@
 # 纯 3D Triangle Mesh Codec 原型
 
+官方 MeshVAE → Qwen3.5 的第一阶段入口见 [网格缓存、桥训练与文字问答](../docs/usage/meshvae-qwen.md)。使用独立可选依赖和本地语言底模，支持输入桥及可选语言 LoRA；尚无完成语义对齐的权重，不能通过此入口输出低模。
+
 独立 Python/PyTorch 工程，不调用 SQuadGen、不需要图片编码器、不改 Blender 环境。输入标准三角 OBJ 或数值 NPZ，全部顶点/三角面参加编码；输出连续几何 latent，解码器预测共享顶点及三角索引。附带可选识别头、LLM 双向桥和独立 LoRA。
 
 云端运行见 [Google Colab 使用步骤](../docs/usage/ai-mesh-colab.md)。原 `train` 在结束时保存；新 `meshcodec.refine` 支持周期完整权重保存及 warm start，但尚无优化器精确恢复。
@@ -125,9 +127,13 @@ LoRA 只训练线性层的 A/B 矩阵，其他参数冻结；增量目录只含�
 - `decode_from_llm(hidden_states, attention_mask)`：把有效隐藏状态通过查询和交叉注意力映射为 mesh latent；需要目标 latent 监督。
 - `validate_binding(...)` 及 `state_dict` 附加身份：拒绝与错误底模/codec 组合。
 
-这里提供的是可训练接口和梯度测试，**没有加载 Qwen3.5-4B，也没有完成 3D—语言对齐**。实际接入需要读取目标模型配置、将软 token 接到其语言骨干、处理文本 token/位置/mask、选择任务输出位置，并训练桥。冻结语言模型权重时不要对语言前向使用 `no_grad()`，否则输入桥拿不到梯度。生成 latent 必须经过输出对齐训练，不可把任意语言向量直接当成有效网格。
+以上是原通用双向接口。官方 MeshVAE 的实际 Qwen3.5 语言骨干接入现由 `qwen_mesh.py` / `qwen_mesh_run.py` 实现，见[第一阶段说明](../docs/usage/meshvae-qwen.md)。**尚未加载预训练 Qwen3.5-4B或完成3D—语言对齐**；目前真实Qwen小配置随机网络用于接口验证。冻结语言模型权重时不要对训练前向使用 `no_grad()`，否则输入桥拿不到梯度。输出网格latent仍须独立训练，本轮没有实现此生成分支。
 
 ## 文件与边界
+
+末端局部合面：`python3 -S quadify_meshflow.py --input candidate.obj --output outputs/quads`。标准库CPU运行，输出保留UV/法线/材质角点的三角/四边混合OBJ及审计报告，见[使用说明](../docs/usage/meshflow-quad-postprocess.md)。无需训练，三角等价数不变；可选原高模五视图需已有matplotlib。
+
+整模型类别与原OBJ顶点部位识别入口为`python -m meshcodec.qwen_recognition`，提供check/train/predict/evaluate。使用显式类别与部位标注，训练桥/可选Qwen LoRA及部位分类头，见[识别使用说明](../docs/usage/meshvae-qwen-recognition.md)。本轮仅实现代码，尚无真实识别权重；原问答与结构修复接口保留。
 
 `mesh.py` 负责输入/规范化/源映射/检查；`attention.py` 实现在线注意力；`model.py` 实现编码、计数、识别和连接解码；`train.py` 负责数据和训练；`storage.py` 负责 safetensors/数值编码包和身份；`lora.py` 负责增量；`bridge.py` 负责语言接口；`cli.py` 负责命令。
 

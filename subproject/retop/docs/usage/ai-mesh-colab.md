@@ -208,3 +208,9 @@ print("退出码：", result.returncode)
 本节原 `meshcodec train` 只在全部 epoch 完成后保存。新版 `meshcodec.refine` 已提供周期完整权重快照和 warm start，见顶部；两者均尚无优化器/随机状态精确恢复或 `--resume`。Drive 最终备份不能找回未保存进度。LoRA 重训不是精确断点续训，也不能将 adapter 当完整底模再次适配。
 
 当前未完成 Colab 上的项目训练/显存实测、混合精度、真实资产泛化与 Qwen 对齐。源码包不含私有数据、训练权重或账号凭据。
+
+## 2026-11-29 当前账号可用性复查
+
+通过Vivaldi 9222实际打开原数据准备笔记本，并新建[独立环境检查笔记本](https://colab.research.google.com/drive/1D4X4h7SXkkuFEd4g9SgoSA5qjYWV_-jW)。网页和Google登录正常；CPU后端曾显示已连接（系统RAM约12.67GB），选择T4并尝试执行小型CUDA检查时，Colab明确提示：`You cannot currently connect to a GPU due to usage limits in Colab.` 当前GPU配额受限，未分配GPU，诊断未完成；不能报告GPU型号/显存或训练峰值。
+
+本次未购买算力、下载权重、安装依赖或启动真实训练。未重新挂载Drive，因此旧数据集和训练归档的当前存在性未复核。保留检查代码供配额恢复后重试；不反复请求GPU。页面未提供确定恢复时间。当前Qwen无DiT生成入口仍待实现，配额恢复也不代表生成训练代码已经就绪。

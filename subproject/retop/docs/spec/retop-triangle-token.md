@@ -1,6 +1,60 @@
 # 三角面 Token 识别与重拓扑伪代码
 
+## 官方 MeshVAE → Qwen 接入实现规格（已确认，2026-11-28）
+
+```text
+已有声明：LLMBridge.encode_for_llm / decode_from_llm；官方 MeshVAE.encode / decode
+新增定义：OfficialMeshVAEAdapter、QwenMeshModel、BridgeTrainingManifest
+输入：网格 + 提示词；训练另需可信答案、资产分组与模型/数据指纹
+核查容量、邻接度、预处理身份 → 官方冻结编码均值 → 缓存有效64维latent及mask
+latent → 可训练输入投影（可选重采样，默认不压缩） → 几何软token
+提示词/答案 → Qwen词嵌入；按显式顺序组合文本和几何token
+构造attention_mask/position_ids/labels；几何及提示词位置labels=-100
+语言骨干前向（冻结参数但保留输入梯度） → 答案交叉熵 → 只更新桥或指定LoRA
+保存桥/LoRA + Qwen/codec身份 + 配置 → 重载一致性与错配拒绝
+按基础资产独立留出 → 检验语言答案、几何输入依赖与替换/移除输入对照
+未来几何输出：输出查询 + 目标latent/数量监督 → 冻结VAE解码 → 既有修复与独立拓扑审计
+验收：先接口与语言对齐；未经训练不得宣称具备减面/编辑能力
+```
+
 日期：2026-11-28。状态：下列首版规格已实现并通过 CPU 原型自测；后续长期流程不代表全部已交付。依据 [设计](../design/retop-triangle-token.md)。
+
+### 第一阶段实际入口（2026-11-29）
+
+```text
+qwen_mesh_run cache → OfficialMeshVAEAdapter.encode → 无pickle NPZ
+qwen_mesh_run train → read_dataset(资产/源SHA隔离) → load_local_qwen → QwenMeshModel
+QwenMeshModel.prepare → chat模板占位处分段 → GeometryInputBridge → 显式position/mask/labels
+QwenMeshModel.forward → 冻结Qwen语言骨干保留梯度 → 桥/可选q_proj与v_proj LoRA更新
+QwenMeshModel.save_adapter/load_adapter → 内容身份与权重哈希校验 → 独立safetensors
+qwen_mesh_run ask → 必须加载训练增量 → 无KV cache的greedy回复
+qwen_mesh_run evaluate → 原几何/移除/替换几何的答案NLL，语义正确率仍未验证
+原LLMBridge双向接口保留；本轮不调用它生成网格latent
+```
+
+已验证官方人物817×64缓存、随机小配置真实Qwen3.5混合注意力反传与4步输入桥更新。全套首轮57项通过（含新增10项）；随后补充实际Qwen LoRA目标层梯度测试1项通过（11.58秒），合计覆盖58项，结果见任务记录。真实预训练Qwen语义训练未执行。
+
+### 第一阶段实现约束
+
+```text
+编码CLI：只读显式官方副本/config/权重 → 验证已修正mesh.py → 校验全部源Python与权重SHA
+规范化并按官方规则编码；显式seed的表面padding采样仅用于本适配器实例
+源超过顶点/邻接容量 → 报错；保存latent、归一化信息、输入与topology张量SHA、codec身份
+缓存为无pickle NPZ；重载校验有限值、非空、维度、codec身份；不携带源网格
+语言模型：只从本地完整HF目录加载Qwen3.5语言骨干，禁止隐式远程下载
+身份：配置/权重分片/tokenizer/chat模板文件SHA → 稳定model/tokenizer ID
+输入顺序：chat user头与提示前缀 → 3D边界/有效latent → 提示后缀/assistant头 → 答案
+单资产batch：不截断几何/文本；超出配置上下文则拒绝；顺序位置与mask全部显式构建
+损失：仅答案与终止token位置监督；每个训练资产有asset_id、split，防重复输入跨组泄漏
+训练：冻结底模，输入桥可训练；可选只适配显式线性目标的LoRA，不动输出桥
+前向保留输入梯度，关闭KV cache；训练FP32或BF16；FP16训练本阶段拒绝
+保存：新目录、safetensors仅桥与LoRA、身份/config/hash/训练摘要；拒绝错配及篡改
+推理：greedy文本输出，先实现无cache完整前向以核对软token行为，报告速度限制
+评估：保留留出答案NLL与移除/替换几何对照，不以loss代替语义正确性
+自测：有效mask、标签边界、首答案梯度、底模冻结、LoRA/桥保存重载、上下文拒绝
+真实Qwen类小配置随机权重仅作结构冒烟，与预训练Qwen语义验收明确区分
+```
+
 
 ## 首版实现规格：ai-mesh（先于代码登记）
 

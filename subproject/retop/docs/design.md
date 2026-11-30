@@ -1,5 +1,9 @@
 # subproject/retop 设计文档索引
 
+- [MeshFlow输出局部四边面合并](design/meshflow-quad-postprocess.md)
+
+- [MeshVAE＋Qwen类别与部位识别（代码完成，真实训练待进行）](design/meshvae-qwen-recognition.md)
+
 - [MeshVAE公开角色测试（5件完成，结构修复1/3通过）](design/meshflow-public-characters.md)
 
 - [MeshFlow结构约束提取修复（已实现，封闭模型首轮验证完成）](design/meshflow-structured-extraction.md)

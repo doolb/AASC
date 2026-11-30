@@ -1,0 +1,17 @@
+[
+  {
+    "asset_id": "character-001", "split": "train", "latent": "cache/character-001.npz",
+    "category": "人物", "parts": "annotations/character-001.json",
+    "label_source": {"kind": "human", "reference": "替换为真实标注记录"}
+  },
+  {
+    "asset_id": "furniture-001", "split": "train", "latent": "cache/furniture-001.npz",
+    "category": "家具", "parts": "annotations/furniture-001.json",
+    "label_source": {"kind": "human", "reference": "替换为真实标注记录"}
+  },
+  {
+    "asset_id": "character-002", "split": "val", "latent": "cache/character-002.npz",
+    "category": "人物", "parts": "annotations/character-002.json",
+    "label_source": {"kind": "dataset", "reference": "替换为数据集版本和原始标注位置"}
+  }
+]

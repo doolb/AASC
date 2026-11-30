@@ -1,6 +1,12 @@
 # Retop 使用说明
 
+MeshFlow候选的CPU三角面合四边面、边界保护与五视图见[后处理使用说明](usage/meshflow-quad-postprocess.md)。保留混合面，不减少三角等价数。
+
 ## 纯 3D codec 工程原型
+
+整模型类别与原OBJ每顶点部位识别的标签格式、联合训练和评估命令见[识别使用说明](usage/meshvae-qwen-recognition.md)；目前已实现代码，真实标注训练待启动。
+
+官方MeshVAE接入Qwen的缓存、输入桥/LoRA训练与文字问答入口见 [第一阶段使用说明](usage/meshvae-qwen.md)；目前没有完成语义对齐的预训练增量。
 
 官方 MeshVAE 的本地 CPU 角色测试见 [实验源码与重跑步骤](../ai-mesh/experiments/meshflow-public-characters/README.md)，解码后的结构修复见 [修复使用说明](usage/meshflow-structured-repair.md)。权重和第三方角色数据需按来源单独准备。
 

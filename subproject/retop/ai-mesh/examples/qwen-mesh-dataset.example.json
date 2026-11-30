@@ -1,0 +1,16 @@
+[
+  {
+    "asset_id": "asset-train-001",
+    "split": "train",
+    "latent": "../data/qwen-mesh/asset-train-001.npz",
+    "prompt": "描述这个模型的类别和主要形状。",
+    "answer": "请替换为人工核实的描述，不要直接用这个示例答案训练。"
+  },
+  {
+    "asset_id": "asset-val-002",
+    "split": "val",
+    "latent": "../data/qwen-mesh/asset-val-002.npz",
+    "prompt": "描述这个模型的类别和主要形状。",
+    "answer": "请替换为另一件未参与训练资产的人工描述。"
+  }
+]
