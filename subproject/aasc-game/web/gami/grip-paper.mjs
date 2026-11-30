@@ -1,5 +1,6 @@
 import {pointOnFace,faceNormal,layerDisplacements,paperThickness} from './paper-topology.mjs';
 import {faceCollision} from './paper-contact.mjs';
+import {validPins,pinsMatch,uvKey} from './material-selection.mjs';
 
 const sub=(a,b)=>a.map((v,k)=>v-b[k]);
 const dot=(a,b)=>a.reduce((s,v,k)=>s+v*b[k],0);
@@ -28,8 +29,12 @@ export function gripModel(item){
     }
   }
   if(vertices.length>160||links.size>800)throw Error('纸面细分超出直接抓取预算，请使用精确工具');
+  const pins=item.gripPins||[];
+  if(!validPins(pins)||!pinsMatch(item.faces,pins))throw Error('固定点与当前纸形不一致，请先解除固定');
+  const fixed=new Set(pins.map(pin=>vertices.findIndex(v=>uvKey(v.uv)===uvKey(pin.uv))));
+  if(fixed.has(-1))throw Error('固定点不在当前材料顶点上，请先解除固定');
   const origin=vertices.map(v=>v.p.slice()),normal=faceNormal(item.faces[0]);
-  return {vertices,polygons,links:[...links.values()],origin,positions:origin.map(p=>p.slice()),normal,metric,thickness:paperThickness(item),lastError:0};
+  return {vertices,polygons,links:[...links.values()],origin,positions:origin.map(p=>p.slice()),normal,metric,fixed,thickness:paperThickness(item),lastError:0};
 }
 export const validGripMetric=value=>value===undefined||(Array.isArray(value)&&value.length===3&&value.every(n=>Number.isFinite(n)&&Math.abs(n)<1e8)&&value[0]>1e-12&&value[2]>1e-12&&value[0]*value[2]-value[1]*value[1]>1e-12);
 function materialMetric(faces){
@@ -70,13 +75,15 @@ function projectLengths(model,positions,reverse=false){
   const links=reverse?[...model.links].reverse():model.links;
   for(const {a,b,length} of links){
     const d=sub(positions[b],positions[a]),n=Math.hypot(...d);if(n<1e-10)continue;
-    const factor=(n-length)/n*.5;
-    for(let k=0;k<3;k++){positions[a][k]+=d[k]*factor;positions[b][k]-=d[k]*factor}
+    const wa=model.fixed.has(a)?0:1,wb=model.fixed.has(b)?0:1;if(!wa&&!wb)continue;
+    const factor=(n-length)/n/(wa+wb);
+    for(let k=0;k<3;k++){positions[a][k]+=d[k]*factor*wa;positions[b][k]-=d[k]*factor*wb}
   }
 }
-function projectGrip(positions,grip,target){
-  const current=[0,1,2].map(k=>grip.ids.reduce((sum,id,i)=>sum+positions[id][k]*grip.weights[i],0)),den=grip.weights.reduce((sum,w)=>sum+w*w,0);
-  grip.ids.forEach((id,i)=>{for(let k=0;k<3;k++)positions[id][k]+=(target[k]-current[k])*grip.weights[i]/den*.75});
+function projectGrip(model,positions,grip,target){
+  const current=[0,1,2].map(k=>grip.ids.reduce((sum,id,i)=>sum+positions[id][k]*grip.weights[i],0)),den=grip.weights.reduce((sum,w,i)=>sum+(model.fixed.has(grip.ids[i])?0:w*w),0);
+  if(den<1e-12)return;
+  grip.ids.forEach((id,i)=>{if(!model.fixed.has(id))for(let k=0;k<3;k++)positions[id][k]+=(target[k]-current[k])*grip.weights[i]/den*.75});
 }
 export function materialError(model,positions=model.positions){
   return Math.max(...model.links.map(({a,b,length})=>Math.abs(distance(positions[a],positions[b])-length)/Math.max(length,1e-6)));
@@ -111,12 +118,14 @@ export function moveGrips(model,grips,targets){
   for(let step=1;step<=steps;step++){
     const goals=targets.map((p,i)=>p.map((v,k)=>start[i][k]+(v-start[i][k])*step/steps*fraction)),positions=model.positions.map(p=>p.slice());
     // 平纸受相向挤压时微量拱起，解除数值上的镜像对称；只依赖抓点，不识别折法模板。
-    if(grips.length===2&&distance(goals[0],goals[1])<distance(start[0],start[1])-.001){
-      const axis=sub(start[1],start[0]),den=dot(axis,axis);
-      for(const p of positions){const t=Math.max(0,Math.min(1,dot(sub(p,start[0]),axis)/Math.max(den,1e-8)));for(let k=0;k<3;k++)p[k]+=model.normal[k]*Math.sin(t*Math.PI)*.004}
+    const anchors=[...model.fixed].map(id=>positions[id]),before=[...start,...anchors],after=[...goals,...anchors];let pair=null;
+    for(let i=0;i<before.length&&!pair;i++)for(let j=i+1;j<before.length;j++)if(distance(after[i],after[j])<distance(before[i],before[j])-.001){pair=[before[i],before[j]];break}
+    if(pair){
+      const axis=sub(pair[1],pair[0]),den=dot(axis,axis);
+      positions.forEach((p,id)=>{if(model.fixed.has(id))return;const t=Math.max(0,Math.min(1,dot(sub(p,pair[0]),axis)/Math.max(den,1e-8)));for(let k=0;k<3;k++)p[k]+=model.normal[k]*Math.sin(t*Math.PI)*.004});
     }
     for(let iteration=0;iteration<100;iteration++){
-      grips.forEach((g,i)=>projectGrip(positions,g,goals[i]));
+      grips.forEach((g,i)=>projectGrip(model,positions,g,goals[i]));
       projectLengths(model,positions,iteration%2===1);
     }
     for(let i=0;i<60;i++)projectLengths(model,positions,i%2===1);

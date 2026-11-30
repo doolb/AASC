@@ -7,6 +7,7 @@ import {baseHandles} from './base-fold.mjs';
 import {isContinuous,pressLine} from './hand-fold.mjs';
 let overlayUpdate=null;
 export function setOverlayUpdate(update){overlayUpdate=update}
+export function displayedFaces(item){return works.children.find(o=>o.userData.id===item.id)?.userData.faces||item.faces}
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(38,1,.1,90);
 const renderer=new T.WebGLRenderer({canvas:document.querySelector('#view'),antialias:true});
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;

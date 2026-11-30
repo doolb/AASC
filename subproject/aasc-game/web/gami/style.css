@@ -38,3 +38,12 @@ button,select{transition:background .15s,color .15s,box-shadow .15s,transform .1
 .paperHand.hand0 span{transform:scaleX(-1)}
 .paperHand.pressing svg{fill:#f2c49ed9}
 .paperHand[hidden]{display:none}
+/* 多选操作栏只占用原工具区域；选区层不拦截纸面的鼠标或触控。 */
+#selectionTools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;max-width:490px}
+#selectionTools[hidden]{display:none}#selectionTools #selectionCount{flex:1 0 100%;font-size:11px;color:#365d53;text-align:center}
+#panel #selectionTools button{font-size:11px;padding:5px 9px;min-height:44px}
+#multiSelect[aria-pressed=true]{background:#315e58;color:#fffaf0}
+#paperSelection{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
+#paperSelection[hidden]{display:none}#paperSelection line{stroke-width:5;stroke-linecap:round}
+#paperSelection .hovered{stroke:#e0a34d;fill:#e0a34d44}#paperSelection .selected{stroke:#278478;fill:#70baae66}
+#paperSelection circle{stroke-width:2}#paperSelection .pinned{stroke:#a8492c;fill:#f5c393;stroke-width:3}

@@ -1,4 +1,6 @@
 import {createHandsControls} from './hands-controls.mjs';
+import {createSelectionControls} from './selection-controls.mjs';
+import {validPins,pinsMatch,changePins} from './material-selection.mjs';
 import {createHandsView} from './hands-view.mjs';
 import {supportPoint,materialPoint,validGripMetric} from './grip-paper.mjs';
 import {isContinuous,handCurl,handPoint,movingPoint,pressLine,pressCoverage,pressSample,strokePress,pressedShape} from './hand-fold.mjs';
@@ -17,12 +19,14 @@ import {sound,unlock,paperSound} from './sound.mjs';
 const $=id=>document.getElementById(id),uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9);
 const storageKey='gami.desks.v1';
 try{$('precisionTools').checked=sessionStorage.getItem('gami.precision')==='on'}catch{ /* 临时存储受限时默认使用鼠标双手辅助。 */ }
-let pairControls=null,baseControls=null,handsControls=null,hud=null,basePreview=null,pressMode=false;
+let pairControls=null,baseControls=null,handsControls=null,paperSelection=null,hud=null,basePreview=null,pressMode=false;
 const handsView=createHandsView();
 let saves=JSON.parse(localStorage.getItem(storageKey)||'[]'),desk,id,tool='fold',selected=[],target=null,preview=null,previewLayers=null,candidate=null,gesture=null,history=[],timer,err='';
 const current=()=>desk?.items.find(p=>p.id===id);
 const safe=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function say(t){$('message').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('message').textContent='',3200)}
+function requireFreePaper(){if(!current()?.gripPins?.length)return true;say('纸上有固定点，请先解除固定');return false}
+function ensurePins(item,faces){if(!pinsMatch(faces,item.gripPins))throw Error('这个动作会移动固定点，请解除固定或改选另一侧')}
 function modal(title,html){$('title').textContent=title;$('content').innerHTML=html;if(!$('dialog').open)$('dialog').showModal()}
 $('close').onclick=()=>$('dialog').close();
 function paper(front='#66949b',back='#f4e8cd',thickness=PAPER_THICKNESS){
@@ -106,6 +110,7 @@ function render(){
   }else handsView.show([]);
 }
 function enter(d){
+  paperSelection?.clear();
   handsControls?.reset();
   baseControls?.cancel();pressMode=false;
   hud?.close();
@@ -116,10 +121,12 @@ function enter(d){
     try{const next=migratedLayerSpacing(item);migrated||=next!==item;return next}
     catch{warning='部分旧纸形暂时无法安全增加间隙，已保留原形，请先展开纸张';return item}
   });
+  if(current()?.gripPins?.length)$('precisionTools').checked=false;
   $('dialog').close();$('home').hidden=true;$('studio').hidden=false;scene.mode(false);render();
   if(migrated)save();if(warning)say(warning);
 }
 function home(){
+  paperSelection?.clear();
   handsControls?.reset();
   baseControls?.cancel();pressMode=false;
   hud?.close();
@@ -174,7 +181,7 @@ $('browse').onclick=()=>{
 };
 function valid(d){
   const num=n=>Number.isFinite(n)&&Math.abs(n)<10000, color=c=>/^#[0-9a-f]{6}$/i.test(c);
-  return d?.version===1&&typeof d.name==='string'&&d.name.length<=100&&Array.isArray(d.items)&&d.items.length>0&&d.items.length<=512&&new Set(d.items.map(i=>i.id)).size===d.items.length&&d.items.every(i=>(i.elevation===undefined||num(i.elevation))&&validGripMetric(i.gripMetric)&&typeof i.id==='string'&&color(i.front)&&color(i.back)&&Number.isInteger(i.seed)&&[i.x,i.y,i.rot].every(num)&&Array.isArray(i.faces)&&i.faces.length>0&&i.faces.length<=512&&i.faces.every(f=>Array.isArray(f)&&f.length>=3&&f.length<=128&&f.every(p=>Array.isArray(p)&&p.length===5&&p.every(num)))&&validHeldFold(i)&&validBaseFold(i)&&validPaperTopology(i));
+  return d?.version===1&&typeof d.name==='string'&&d.name.length<=100&&Array.isArray(d.items)&&d.items.length>0&&d.items.length<=512&&new Set(d.items.map(i=>i.id)).size===d.items.length&&d.items.every(i=>(i.elevation===undefined||num(i.elevation))&&validGripMetric(i.gripMetric)&&typeof i.id==='string'&&color(i.front)&&color(i.back)&&Number.isInteger(i.seed)&&[i.x,i.y,i.rot].every(num)&&Array.isArray(i.faces)&&i.faces.length>0&&i.faces.length<=512&&i.faces.every(f=>Array.isArray(f)&&f.length>=3&&f.length<=128&&f.every(p=>Array.isArray(p)&&p.length===5&&p.every(num)))&&validHeldFold(i)&&validBaseFold(i)&&validPaperTopology(i)&&validPins(i.gripPins)&&pinsMatch(heldFaces(i),i.gripPins));
 }
 $('import').onclick=()=>$('file').click();$('file').onchange=async()=>{
   const f=$('file').files[0];$('file').value='';if(!f)return;
@@ -201,6 +208,12 @@ function makePreview(curl=0){
   const angle=isHand()?(gesture?.angle??180*scene.facingSign()):isPrecrease()?180:+$('angle').value;
   try{
     preview=fold(item.faces,starts,dest,angle,curl);
+    ensurePins(item,preview);
+    const group=paperSelection?.uvs||[];
+    if(group.length>1&&isHand()&&gesture){
+      const moving=group.map(uv=>materialPoint(item.faces,uv)).filter(Boolean).map(p=>movingPoint({starts,dest,angle},p));
+      if(moving.some(Boolean)&&moving.some(v=>!v))throw Error('选区跨越了折轴，请选择同一侧的点边');
+    }
     if(!validPaperTopology({...item,faces:preview,layers:undefined}))throw Error('纸面分区过多，请减少折叠次数');
     if(isHand())candidate={...(gesture.legacy?{}:{handVersion:2,foldSign:gesture.locked?.foldSign||Math.sign(angle)||scene.facingSign()}),starts,dest,angle,curl,...(isPrecrease()?{mode:'precrease'}:{}),kind:gesture.kind,index:selected[0],...(gesture.pick?{pick:gesture.pick}:{}),...(gesture.material?{material:gesture.material}:{}),...(gesture.other?{other:gesture.other}:{}),...(snappedIndex>=0?{snapped:true,...(snapAnchor?.uv?{snapTarget:snapAnchor.uv}:{})}:{})};
     const pin=handsControls?.support;
@@ -208,12 +221,14 @@ function makePreview(curl=0){
       const point=materialPoint(item.faces,pin.uv);
       if(point&&movingPoint(candidate,point)){candidate=null;throw Error('扶纸点在活动纸瓣上，请右键换到另一侧')}
     }
-  }catch(e){preview=null;err=e.message}
+  }catch(e){preview=null;candidate=null;err=e.message}
 }
 $('center').onclick=()=>{snappedIndex=-1;const [a,b,c,d]=bounds(current().faces);target=[(a+c)/2,(b+d)/2];makePreview();render()};
 $('angle').oninput=()=>{$('degrees').textContent=$('angle').value+'°';makePreview();render();paperSound('drag')};
 $('foldType').onchange=()=>{baseControls?.cancel();pressMode=false;reset();render()};
 $('precisionTools').onchange=()=>{
+  if($('precisionTools').checked&&!requireFreePaper()){$('precisionTools').checked=false;return}
+  paperSelection?.clear();
   try{sessionStorage.setItem('gami.precision',$('precisionTools').checked?'on':'off')}catch{ /* 存储失败不阻断当前工具切换。 */ }
   handsControls?.reset();pairControls?.setEnabled(false);pressMode=false;tool='fold';$('foldType').value='hand';
   if(!current()?.heldFold)$('foldMode').value='fold';
@@ -250,7 +265,7 @@ $('commit').onclick=commitFold;
 $('flatten').onclick=()=>{
   const item=current();if(!item?.heldFold||gesture)return;
   const next=structuredClone(item);
-  try{if(isPrecrease())precreaseFold(next,next.heldFold.starts,next.heldFold.dest);else flattenHeldFold(next)}catch(e){say(e.message);return}
+  try{if(isPrecrease())precreaseFold(next,next.heldFold.starts,next.heldFold.dest);else flattenHeldFold(next);ensurePins(item,heldFaces(next))}catch(e){say(e.message);return}
   pressMode=false;remember();desk.items[desk.items.indexOf(item)]=next;paperSound('fold');savedAction();
 };
 // 先解除手势身份，再释放捕获；迟到的 pointerup/lostpointercapture 不得重新保存预览。
@@ -260,6 +275,7 @@ $('cancelFold').onclick=()=>{
   const g=gesture;gesture=null;
   for(const pid of [g?.pid,g?.second])if(pid!==undefined&&$('view').hasPointerCapture(pid))$('view').releasePointerCapture(pid);
   pairControls?.reset();const item=current();
+  if((item?.baseFold||item?.heldFold)&&!pinsMatch(item.faces,item.gripPins)){say('取消弯折会移动固定点，请先解除固定');reset();render();return}
   if(item?.baseFold){remember();delete item.baseFold;save()}
   if(item?.heldFold){remember();cancelHeldFold(item);save()}
   reset();render();
@@ -269,6 +285,8 @@ $('pairMode').onclick=()=>{
   reset();pairControls.setEnabled(!pairControls.enabled);render();
 };
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{
+  if(b.dataset.tool!=='fold'&&!requireFreePaper())return;
+  paperSelection?.clear();
   handsControls?.reset();
   pairControls?.setEnabled(false);
   if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pid});
@@ -279,13 +297,14 @@ for(const k of ['rows','cols'])$(k).oninput=()=>{if($('link').checked)$(k==='row
 $('link').onchange=()=>{if($('link').checked)$('cols').value=$('rows').value;render()};
 document.querySelectorAll('[data-size]').forEach(b=>b.onclick=()=>{$('rows').value=$('cols').value=b.dataset.size;render()});
 $('slice').onclick=()=>{
+  if(!requireFreePaper())return;paperSelection?.clear();
   const item=current();if(!grid()||item.folded||item.creases?.length||item.placed||item.heldFold||item.baseFold)return;
   const pieces=cut(item.faces,...grid()).map(f=>({...item,id:uid(),faces:f}));
   remember();desk.items.splice(desk.items.indexOf(item),1,...pieces);id=pieces[0].id;tool='fold';paperSound('cut');savedAction();
 };
-$('place').onclick=()=>{if(current()?.heldFold||current()?.baseFold)return;remember();current().placed=true;paperSound('place');savedAction()};
-$('rotate').onclick=()=>{remember();current().rot+=Math.PI/12;savedAction()};
-$('undo').onclick=()=>{handsControls?.reset();baseControls?.cancel();pressMode=false;pairControls?.reset();if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pid});if(history.length){desk=history.pop();id=desk.active||desk.items[0].id;savedAction()}};
+$('place').onclick=()=>{if(!requireFreePaper()||current()?.heldFold||current()?.baseFold)return;remember();current().placed=true;paperSound('place');savedAction()};
+$('rotate').onclick=()=>{if(!requireFreePaper())return;remember();current().rot+=Math.PI/12;savedAction()};
+$('undo').onclick=()=>{paperSelection?.clear();handsControls?.reset();baseControls?.cancel();pressMode=false;pairControls?.reset();if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pid});if(history.length){desk=history.pop();id=desk.active||desk.items[0].id;savedAction()}};
 function local(item,w){const dx=w[0]-item.x,dy=w[1]-item.y,c=Math.cos(item.rot),s=Math.sin(item.rot);return [dx*c-dy*s,dx*s+dy*c]}
 function nearestIndex(pts,q,edge){
   const distances=pts.map((p,i)=>{
@@ -351,6 +370,7 @@ function separationAngle(item,g,e){
 }
 $('view').onpointerdown=e=>{
   if($('studio').hidden||pairControls?.busy)return;
+  if(!gesture&&!handsControls.busy&&paperSelection.prepare(e))return;
   if(!gesture&&handsControls.down(e))return;
   if(isDirect()&&e.button!==0){gesture={pid:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,action:'orbit'};$('view').setPointerCapture(e.pointerId);return}
   if(isDirect()&&e.altKey&&current()?.heldFold&&Math.abs(current().heldFold.angle)>=150)pressMode=true;
@@ -442,6 +462,7 @@ $('view').onpointerdown=e=>{
   render();
 };
 $('view').onpointermove=e=>{
+  paperSelection?.hover(e);
   if(handsControls.move(e))return;
   if(baseControls.move(e))return;
   if(!gesture)return;const g=gesture;
@@ -449,7 +470,11 @@ $('view').onpointermove=e=>{
     g.pressScreen={x:e.clientX,y:e.clientY};
     const t=pressSample(g.pressScreen,g.a,g.b,e.pointerType==='touch'?30:20);
     const next=strokePress(g.pressState,g.line,g.pressPrevious,t,.012);g.pressPrevious=t;
-    if(next!==g.pressState){g.pressState=next;candidate=next;preview=heldFaces({...current(),heldFold:next});paperSound('drag')}
+    if(next!==g.pressState){
+      const faces=heldFaces({...current(),heldFold:next});
+      try{ensurePins(current(),faces)}catch(error){say(error.message);return}
+      g.pressState=next;candidate=next;preview=faces;paperSound('drag');
+    }
     render();return;
   }
   if(e.pointerId===g.pid&&g.locked){
@@ -546,6 +571,7 @@ function finishGesture(e){
       const item=current(),next={...structuredClone(item),heldFold:structuredClone(candidate)};
       try{
         if(pressCoverage(next.heldFold,g.line)>=.97){if(isPrecrease())precreaseFold(next,next.heldFold.starts,next.heldFold.dest);else flattenHeldFold(next);pressMode=false}
+        ensurePins(item,heldFaces(next));
         remember();desk.items[desk.items.indexOf(item)]=next;save();
       }catch(error){say(error.message)}
     }
@@ -575,6 +601,7 @@ $('view').onwheel=e=>{
 $('view').oncontextmenu=e=>e.preventDefault();
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,textarea,select'))return;
+  if(paperSelection?.key(e))return;
   if(handsControls?.key(e)){e.preventDefault();return}
   if(e.key==='Escape'&&gesture){e.preventDefault();finishGesture({type:'pointercancel',pointerId:gesture.pid})}
 });
@@ -605,7 +632,7 @@ pairControls=createPairControls({
   onStatus:message=>{err=message;$('hint').textContent=message;$('hint').title=message;for(const key of ['thickness','thicknessValue'])$(key).disabled=!!gesture||!!pairControls?.busy;$('cancelFold').hidden=!current()?.heldFold&&!preview&&!pairControls?.hasPreview;syncHUD({tool,busy:!!gesture||!!pairControls?.busy,held:!!current()?.heldFold});pairControls?.refresh()}
 });
 handsControls=createHandsControls({
-  getItem:current,enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',showHands:points=>handsView.show(points),
+  getItem:current,getSelection:()=>paperSelection,enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',showHands:points=>handsView.show(points),
   onPreview:faces=>{preview=faces;render()},
   onCommit:(faces,whole,metric,pose)=>{
     const item=current();remember();
@@ -620,5 +647,18 @@ handsControls=createHandsControls({
   },
   onCancel:()=>{reset();render()},onStatus:message=>{$('hint').textContent=message;$('hint').title=message}
 });
+paperSelection=createSelectionControls({
+  getItem:current,enabled:()=>!$('studio').hidden&&isDirect()&&tool==='fold',busy:()=>!!gesture||!!handsControls?.busy,
+  onPins:(selection,fix)=>{
+    const item=current();if(!item||gesture||handsControls.busy)return;
+    try{
+      const pins=selection?changePins(item,heldFaces(item),selection,fix):[];
+      if(JSON.stringify(pins)===JSON.stringify(item.gripPins||[]))return;
+      remember();if(pins.length)item.gripPins=pins;else delete item.gripPins;
+      savedAction();say(fix?'已固定选中的点和边':'已解除固定');
+    }catch(error){say(error.message)}
+  }
+});
+scene.setOverlayUpdate(()=>{pairControls?.refresh();paperSelection?.refresh()});
 hud=initHUD(()=>pairControls?.refresh());
 document.addEventListener('pointerdown',unlock,{once:true});document.addEventListener('keydown',unlock,{once:true});home();
