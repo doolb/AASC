@@ -1,3 +1,4 @@
+import {createReverseModel} from './reverse-fold.mjs';
 import {initCraneGuide} from './crane-guide.mjs';
 import {axisDistance} from './crease-graph.mjs';
 import {alignEdges,alignCrease,localCreaseTarget} from './edge-alignment.mjs';
@@ -71,7 +72,7 @@ function render(){
   $('finishBase').hidden=tool!=='fold'||!base;
   $('finishBase').disabled=!base||base.amount<.94||!!baseControls?.busy||!!gesture;
   const h=item?.heldFold;
-  $('pressFold').hidden=tool!=='fold'||!isContinuous(h);
+  $('pressFold').hidden=tool!=='fold'||!isContinuous(h)||!!h?.inward;
   $('pressFold').disabled=!h||Math.abs(h.angle)<150||!!gesture;
   $('pressFold').setAttribute('aria-pressed',String(pressMode));
   $('pressFold').textContent=pressMode?'退出抹压':'抹压折线';
@@ -83,9 +84,10 @@ function render(){
   $('angleLabel').hidden=isHand()||isBase()||isPrecrease();
   $('cancelFold').hidden=!pending&&!preview&&!pairControls?.hasPreview;
   $('foldInside').hidden=!item?.heldFold||tool!=='fold';$('foldInside').setAttribute('aria-pressed',String(!!item?.heldFold?.inward));
-  $('foldLiftLabel').hidden=!item?.heldFold||tool!=='fold';$('holdAngle').hidden=!item?.heldFold||tool!=='fold';
-  $('foldLift').value=Math.abs(candidate?.angle??item?.heldFold?.angle??180);$('foldLiftValue').textContent=$('foldLift').value+'°';
-  $('flatten').textContent=isPrecrease()?'生成折痕并还原':'压平';
+  $('foldLiftLabel').hidden=!item?.heldFold||tool!=='fold';$('holdAngle').hidden=!item?.heldFold||tool!=='fold'||!!h?.inward;
+  $('foldLift').value=Math.abs(candidate?.angle??item?.heldFold?.angle??180);$('foldLiftValue').textContent=h?.reverseModel?Math.round(Number($('foldLift').value)/1.8)+'%':$('foldLift').value+'°';
+  $('foldLiftTitle').textContent=h?.reverseModel?'反折进度':'折角';
+  $('flatten').textContent=h?.reverseModel?'合拢并确认':isPrecrease()?'生成折痕并还原':'压平';
   $('commit').textContent=isPrecrease()?'生成折痕并还原':'确认折叠';
   $('pairMode').disabled=pending||!!item?.placed;
   $('pairMode').setAttribute('aria-pressed',String(!!pairControls?.enabled));
@@ -104,8 +106,9 @@ function render(){
   $('center').disabled=!selected.length||item?.placed;
   $('slice').disabled=!g||item?.placed||item?.folded||!!item?.creases?.length||pending;$('place').disabled=!item||item.placed||pending;
   $('rotate').disabled=!item?.placed;
+  $('standPaper').disabled=!item||pending||busy;$('standPaper').setAttribute('aria-pressed',String(!!item?.standing));$('standPaper').textContent=item?.standing?'恢复平放':'竖起展示';
   $('center').hidden=isHand()||isBase();$('commit').hidden=isHand()||isBase()||tool!=='fold'||!preview;
-  $('flatten').hidden=!isHand()||!item?.heldFold||tool!=='fold';$('flatten').disabled=!item?.heldFold;
+  $('flatten').hidden=!isHand()||!item?.heldFold||tool!=='fold';$('flatten').disabled=!item?.heldFold||!!h?.inward&&(!h.reverseModel||Math.abs(h.angle)<179);
   const hints={fold:{hand:item?.heldFold?'继续拖动调整 · 压平留下折痕':'捏住角点或边折纸 · 拖空白环视',corner:'拖动角点指定目标，或点角后选「折向中心」。',multi:'依次点选多个角，再点纸面目标或选「折向中心」。',edge:'从一条边拖向目标位置，整边将沿平行折线翻折。'}[$('foldType').value],
     separate:item?.baseFold?'请先完成或取消米字收拢，再沿折痕分开。':item?.heldFold?'请先在「折叠」中压平，留下折痕后再分开。':item?.creases?.length?'抓住点或边展开 · 回拖收拢 · 松手保持':'这张纸还没有折痕，请先折叠并压平。',
     cut:item?.folded||item?.creases?.length?'请选择尚未折叠或预折痕的原纸。':g?'预览 '+g[0]+' × '+g[1]+'，共 '+g[0]*g[1]+' 片。':'请输入正整数，共 2 至 64 片。',
@@ -127,6 +130,8 @@ function render(){
   if(touchControls&&isDirect()&&tool==='fold'&&!h&&!item?.baseFold&&!item?.coupledFold&&!err&&!gesture&&!handsControls?.busy)$('hint').textContent=touchControls.hint;
   if(isDirect()&&tool==='fold'&&base)$('hint').textContent=err||collapseHint(base,gesture?.action==='collapse');
   if(isDirect()&&tool==='fold'&&(item?.coupledFold||gesture?.action==='petal'))$('hint').textContent=err||petalHint(gesture?.action==='petal'?gesture.state:item.coupledFold,gesture?.action==='petal');
+  if(h?.reverseModel&&!err){const progress=Math.abs(candidate?.angle??h.angle)/180;$('hint').textContent=progress<.5?'向右拖进度打开两侧纸层，可回拖':progress<.999?'继续向右，反折细尖并合拢纸层':'已完全合拢，可以确认内反折'}
+  if(h?.inward&&!h.reverseModel&&!err)$('hint').textContent='这是旧版夹层预览，请重新点内反折或取消';
   $('hint').title=$('hint').textContent;
   scene.show(desk,id,preview,selected,g,tool,snappedIndex>=0?(snapAnchor||{point:target}):null,previewLayers,separateAxis,gesture?.separating?gesture.side:null,{hand:candidate||item?.heldFold,press:pressMode,base:tool==='fold'&&isBase()?(base||{type:$('baseType').value,amount:0}):null});
   if(handsControls?.busy){handsControls.refresh();return}
@@ -319,8 +324,16 @@ function commitFold(){
   remember();desk.items[desk.items.indexOf(item)]=next;paperSound('fold');savedAction();
 }
 $('commit').onclick=commitFold;
-$('foldInside').onclick=()=>{const item=current();if(!item?.heldFold)return;const next=structuredClone(item);next.heldFold.inward=!next.heldFold.inward;try{sessionFaces(next,next.heldFold)}catch(error){say(error.message);return}remember();desk.items[desk.items.indexOf(item)]=next;savedAction()};
-$('foldLift').oninput=()=>{const item=current();if(!item?.heldFold)return;try{candidate={...structuredClone(item.heldFold),angle:(item.heldFold.foldSign||Math.sign(item.heldFold.angle)||1)*Number($('foldLift').value),curl:0};delete candidate.pressed;preview=sessionFaces(item,candidate);previewLayers=sessionLayers(item,candidate,preview);ensurePins(item,preview);render()}catch(error){reset();say(error.message);render()}};
+$('foldInside').onclick=()=>{
+  const item=current();if(!item?.heldFold)return;const next=structuredClone(item),h=next.heldFold;
+  try{
+    if(h.reverseModel){delete h.reverseModel;delete h.inward;h.angle=(h.foldSign||1)*180}
+    else{if(h.mode==='precrease')throw Error('请先取消预折痕预览，切换为实际折叠后再做内反折');h.reverseModel=createReverseModel(next,h);h.handVersion=2;h.foldSign=h.foldSign||Math.sign(h.angle)||1;h.inward=true;h.angle=0;h.curl=0;delete h.pressed}
+    ensurePins(item,sessionFaces(next,h));
+  }catch(error){say(error.message);return}
+  pressMode=false;remember();desk.items[desk.items.indexOf(item)]=next;savedAction();
+};
+$('foldLift').oninput=()=>{const item=current();if(!item?.heldFold)return;try{candidate={...item.heldFold,angle:(item.heldFold.foldSign||Math.sign(item.heldFold.angle)||1)*Number($('foldLift').value),curl:0};delete candidate.pressed;preview=sessionFaces(item,candidate);previewLayers=sessionLayers(item,candidate,preview);ensurePins(item,preview);render()}catch(error){reset();say(error.message);render()}};
 $('foldLift').onchange=()=>{if(!candidate)return;remember();current().heldFold=structuredClone(candidate);savedAction()};
 $('holdAngle').onclick=()=>{const item=current(),next=structuredClone(item);try{flattenHeldFold(next,true);ensurePins(item,next.faces)}catch(error){say(error.message);return}remember();desk.items[desk.items.indexOf(item)]=next;savedAction()};
 $('flatten').onclick=()=>{
@@ -367,6 +380,7 @@ $('slice').onclick=()=>{
   remember();desk.items.splice(desk.items.indexOf(item),1,...pieces);id=pieces[0].id;tool='fold';paperSound('cut');savedAction();
 };
 $('place').onclick=()=>{if(!requireFreePaper()||current()?.heldFold||current()?.baseFold)return;remember();current().placed=true;paperSound('place');savedAction()};
+$('standPaper').onclick=()=>{const item=current();if(!item||item.heldFold||item.baseFold||item.coupledFold||gesture)return;remember();item.standing=!item.standing;scene.reframe();savedAction()};
 $('rotate').onclick=()=>{if(!requireFreePaper())return;remember();current().rot+=Math.PI/12;savedAction()};
 $('undo').onclick=()=>{paperSelection?.clear();handsControls?.reset();baseControls?.cancel();pressMode=false;pairControls?.reset();if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pid});if(history.length){desk=history.pop();id=desk.active||desk.items[0].id;savedAction()}};
 function local(item,w){const dx=w[0]-item.x,dy=w[1]-item.y,c=Math.cos(item.rot),s=Math.sin(item.rot);return [dx*c-dy*s,(dx*s+dy*c)*(item.flipped?-1:1)]}
@@ -474,6 +488,7 @@ $('view').onpointerdown=e=>{
       return;
     }
   }
+  if(current()?.heldFold?.reverseModel&&!gesture){gesture={pid:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,action:'orbit'};$('view').setPointerCapture(e.pointerId);return}
   if(!gesture){const handled=handsControls.down(e);if(handled||handsControls.busy)return}
   if(isDirect()&&e.button!==0){gesture={pid:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,action:'orbit'};$('view').setPointerCapture(e.pointerId);return}
   if(isDirect()&&(e.altKey||action.kind==='press')&&current()?.heldFold&&Math.abs(current().heldFold.angle)>=150)pressMode=true;

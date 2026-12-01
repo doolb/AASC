@@ -1,3 +1,4 @@
+import {validReverseModel,reverseSourceMatches} from './reverse-fold.mjs';
 import {petalFaces} from './petal-fold.mjs';
 import {corners,fold} from './fold.mjs';
 import {recordCreases,validPaperTopology} from './paper-topology.mjs';
@@ -24,6 +25,7 @@ export function adjustedCurl(held,target){
 
 export function validHeldFold(item){
   const h=item.heldFold;
+  if(item.reverseModel!==undefined&&!validReverseModel(item.reverseModel))return false;
   if(h===undefined)return true;
   if(!validScope(item.faces,h?.scope))return false;
   if(h?.inward!==undefined&&typeof h.inward!=='boolean')return false;
@@ -42,15 +44,18 @@ export function validHeldFold(item){
   if(isContinuous(h)?!Number.isFinite(h.angle)||Math.abs(h.angle)>180:![180,-180].includes(h.angle))return false;
   if(!Number.isFinite(h.curl)||h.curl<0||h.curl>.42)return false;
   if(h.pressed!==undefined&&(!isContinuous(h)||!Array.isArray(h.pressed)||h.pressed.length>64||h.pressed.some((p,i)=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<0||p[1]>1||p[0]>=p[1]||(i>0&&p[0]<=h.pressed[i-1][1]))||Math.abs(h.angle)<150))return false;
+  if(h.reverseModel!==undefined&&(!h.inward||h.curl!==0||h.pressed?.length||!reverseSourceMatches(item,h)))return false;
   try{heldFaces(item);return true}catch{return false}
 }
 
 export function flattenHeldFold(item,keepAngle=false){
   const h=item.heldFold;
   if(!h)return false;
+  if(h.inward&&!h.reverseModel)throw Error('这是旧版夹层预览，请重新选择内反折或取消');
+  if(h.reverseModel&&(keepAngle||Math.abs(h.angle)<179))throw Error('请把反折进度拖到100%，完全合拢后确认');
   const faces=sessionFaces(item,h,keepAngle?h.angle:(h.foldSign||Math.sign(h.angle)||1)*180,0);
   recordSessionCreases(item,h);keepFoldSource(item);
-  item.faces=faces;item.folded=true;delete item.heldFold;delete item.layers;delete item.layerSpacingVersion;
+  item.faces=faces;delete item.reverseModel;if(h.reverseModel)item.reverseModel=structuredClone(h.reverseModel);item.folded=true;delete item.heldFold;delete item.layers;delete item.layerSpacingVersion;
   return true;
 }
 

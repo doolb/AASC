@@ -34,7 +34,7 @@ test('workflow-crane: 精确定位鼠标输入的完整纸鹤回归',{timeout:18
       // 最终人工核图保留完整像素；仅改变绘制分辨率，不改CSS坐标、纸形或相机。
       if(name==='09-crane'){
         await page.setViewport({width:1100,height:820,deviceScaleFactor:1});
-        await page.click('[data-tool="place"]');
+        await page.click('[data-tool="place"]');await page.click('#standPaper');
         await page.waitForFunction(()=>document.getElementById('view').width===1100);
       }
       await page.screenshot({path:path.join(dir,name+'.png')});
@@ -49,6 +49,15 @@ test('workflow-crane: 精确定位鼠标输入的完整纸鹤回归',{timeout:18
     await page.click('#chooseLayer');const p=await screen(uv);await page.mouse.click(p.x,p.y);
     const index=await page.evaluate(async uv=>{const {pointOnFace}=await import('./paper-topology.mjs');const item=JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0];return [...document.querySelectorAll('#layerChoices button')].map(b=>Number(b.dataset.face)).find(i=>pointOnFace(item.faces[i],uv))},uv);
     assert.notEqual(index,undefined,'层选择器应能选到指定材料角');await page.click('#layerChoices button[data-face="'+index+'"]');
+  };
+  const reverse=async(uv,target)=>{
+    await drag(uv,target);assert((await saved()).heldFold);
+    await page.click('#foldInside');assert((await saved()).heldFold.reverseModel,await page.$eval('#message',e=>e.textContent));
+    const box=await page.$eval('#foldLift',e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}});
+    await page.mouse.move(box.x+8,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2,box.y+box.height/2,{steps:3});await page.mouse.up();
+    assert(Math.abs((await saved()).heldFold.angle)>80&&Math.abs((await saved()).heldFold.angle)<100,'必须经过纸层打开的中间状态');
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width-8,box.y+box.height/2,{steps:3});await page.mouse.up();
+    assert.equal(Math.abs((await saved()).heldFold.angle),180);await page.click('#flatten');assert.equal((await saved()).heldFold,undefined);
   };
   await page.click('#new');await page.click('#startDesk');
   try{
@@ -79,12 +88,12 @@ test('workflow-crane: 精确定位鼠标输入的完整纸鹤回归',{timeout:18
     await record('06-narrowed');
     for(const [tip,direction] of [[[0,0],-1],[[1,1],1]]){
       const other=tip[0]===0?[1,1]:[0,0],before=await saved(),{pointOnFace}=await import('../web/gami/paper-topology.mjs'),old=before.faces.map(f=>pointOnFace(f,other)).find(Boolean);
-      await choose(tip);await fold(tip,await position([direction*Math.SQRT1_2,h-Math.SQRT1_2]));
+      await choose(tip);await reverse(tip,await position([direction*Math.SQRT1_2,h-Math.SQRT1_2]));
       const after=await saved(),kept=after.faces.map(f=>pointOnFace(f,other)).find(Boolean);assert(Math.hypot(...old.map((v,i)=>v-kept[i]))<1e-5,'抽出一个细尖时另一条必须保持原位');
     }
     await record('07-neck-tail');
-    await choose([0,0]);await drag([0,0],await position([-Math.SQRT1_2,h-Math.SQRT1_2+.31]));
-    assert((await saved()).heldFold);await page.click('#foldInside');assert((await saved()).heldFold.inward);await page.click('#flatten');await record('08-head');
+    await choose([0,0]);await reverse([0,0],await position([-Math.SQRT1_2,h-Math.SQRT1_2+.31]));
+    assert.equal((await saved()).reverseModel.operations.length,3);await record('08-head');
     for(const [tip,flipped] of [[[1,0],false],[[0,1],true]]){
       if((await saved()).flipped!==flipped)await page.click('#flipPaper');
       const {pointOnFace}=await import('../web/gami/paper-topology.mjs'),other=tip[0]===1?[0,1]:[1,0],before=(await saved()).faces.map(f=>pointOnFace(f,other)).find(Boolean);

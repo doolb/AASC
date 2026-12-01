@@ -273,7 +273,9 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
     const group=new T.Group(),faces=item.id===id&&preview?preview:heldFaces(item);
     const thickness=paperThickness(item),offsets=item.heldFold?.inward&&!preview?sessionLayers(item,item.heldFold,faces):item.id===id&&preview?(previewLayers||layerDisplacements(faces,thickness)):item.heldFold||item.baseFold||item.coupledFold?layerDisplacements(faces,thickness):(item.layers||layerDisplacements(faces,thickness));
     group.userData.id=item.id;group.userData.faces=faces;group.userData.offsets=offsets;
-    group.position.set(item.x,item.elevation||0,item.y);group.rotation.order='YXZ';group.rotation.y=item.rot;group.rotation.x=item.flipped?Math.PI:0;works.add(group);
+    // 展示姿态只转动整纸对象，材料坐标和操纸折轴不随陈列姿态改变。
+    const standing=item.standing&&(tool==='place'||item.placed);
+    group.position.set(item.x,item.elevation||0,item.y);group.rotation.order='YXZ';group.rotation.y=item.rot+(standing&&item.flipped?Math.PI:0);group.rotation.x=standing?Math.PI/2:item.flipped?Math.PI:0;works.add(group);
     const tex=paperTexture(item.front,item.seed),back=paperTexture(item.back,item.seed+1),bump=creaseBump(tex,item.creases);
     for(const side of [0,1]){
       const pos=[],uv=[];
@@ -332,7 +334,7 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
       }
     }
     if(item.id!==id)continue;
-    if(tool==='fold'&&isContinuous(feedback.hand)){
+    if(tool==='fold'&&isContinuous(feedback.hand)&&!feedback.hand.reverseModel){
       const guide=pressLine(item,feedback.hand),point=t=>paperPosition(guide.a.map((v,i)=>v+(guide.b[i]-v)*t),[0,0,thickness*1.5]);
       const stroke=(a,b,color)=>{
         const geometry=new T.BufferGeometry().setFromPoints([point(a),point(b)]);
@@ -370,7 +372,8 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
       for(let k=1;k<rows;k++){const y=b+(d-b)*k/rows;line(group,vec(a,level,y),vec(c,level,y),0x4c5d4e)}
       for(let k=1;k<cols;k++){const x=a+(c-a)*k/cols;line(group,vec(x,level,b),vec(x,level,d),0x4c5d4e)}
     }
-    if(tool==='fold'||tool==='separate'){
+    if((tool==='fold'||tool==='separate')&&!item.heldFold?.reverseModel){
+      // 反折进度由滑块控制，隐藏不可抓取的角点，避免遮挡两侧纸层。
       // 控制点来自真实材料拓扑，弯曲条带只参与表面定位。
       const topology=buildTopology(item.faces,item.creases),seen=new Set();
       faces.forEach((face,k)=>topology.vertices.forEach(uv=>{

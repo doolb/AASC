@@ -36,7 +36,7 @@ test('workflow: 材料面身份与位置无关，历史与翻面字段严格校�
   const f=sheet()[0];assert.equal(faceIdentity(f),faceIdentity(f.map(p=>[-p[0],p[1],2,...p.slice(3)]).reverse()));
   assert(validFoldHistory({faces:sheet(),flipped:true,foldHistory:[{faces:sheet()}]}));
   assert(!validFoldHistory({foldHistory:[{faces:[[[NaN,0,0,0,0]]]}]}));
-  assert(!validFoldHistory({flipped:'yes'}));assert(!validFoldHistory({foldHistory:Array(25).fill({faces:sheet()})}));
+  assert(!validFoldHistory({flipped:'yes'}));assert(!validFoldHistory({standing:'yes'}));assert(validFoldHistory({standing:true}));assert(!validFoldHistory({foldHistory:Array(25).fill({faces:sheet()})}));
 });
 
 async function assertShape(actual,expected){
@@ -52,9 +52,10 @@ test('workflow: 真实折痕、花瓣折及独立颈尾双翼形成完整纸鹤'
   const {miAxes,finishBase}=await import('../web/gami/base-fold.mjs');
   const {alignEdges,localCreaseTarget}=await import('../web/gami/edge-alignment.mjs');
   const {petalLayout,petalFaces,finishPetal}=await import('../web/gami/petal-fold.mjs');
+  const {createReverseModel,reverseFaces}=await import('../web/gami/reverse-fold.mjs');
   const item={faces:sheet()};
   const point=uv=>item.faces.map(f=>pointOnFace(f,uv)).find(Boolean);
-  const press=(start,dest,uv,sign=1,angle=180,inward=false)=>{item.heldFold={starts:[start],dest,scope:foldScope(item,start,dest,uv),angle:angle*sign,curl:0,kind:'corner',index:0,inward};flattenHeldFold(item,angle!==180)};
+  const press=(start,dest,uv,sign=1,angle=180,inward=false)=>{item.heldFold={starts:[start.slice(0,2)],dest,scope:foldScope(item,start,dest,uv),angle:angle*sign,curl:0,kind:'corner',index:0,inward};if(inward){item.heldFold.reverseModel=createReverseModel(item,item.heldFold);for(const p of [0,.25,.5,.75,1])reverseFaces(item.heldFold.reverseModel,p)}flattenHeldFold(item,angle!==180)};
   for(const [a,b] of miAxes(item)){const uv=[(a[0]+1)/2,(a[1]+1)/2];press(a,b,uv);unfoldLast(item)}
   item.baseFold={version:1,type:'square',amount:1};finishBase(item);
   const h=Math.SQRT1_2*(2-Math.SQRT2);
@@ -80,8 +81,11 @@ test('workflow: 真实折痕、花瓣折及独立颈尾双翼形成完整纸鹤'
   }
   const neckTarget=[-Math.SQRT1_2,h-Math.SQRT1_2];
   assert.deepEqual(localCreaseTarget(item.faces,point([0,0]),neckTarget,[-.7653668647301753,-.43354550264948144],[0,0]),neckTarget,'旧轴会合并颈尾时必须保留独立新轴');
-  for(const [tip,direction] of [[[0,0],-1],[[1,1],1]])press(point(tip),[direction*Math.SQRT1_2,h-Math.SQRT1_2],tip);
+  for(const [tip,direction] of [[[0,0],-1],[[1,1],1]])press(point(tip),[direction*Math.SQRT1_2,h-Math.SQRT1_2],tip,1,180,true);
   const head=point([0,0]);press(head,[head[0],head[1]+.31],[0,0],1,180,true);
+  assert.equal(item.reverseModel.operations.length,3,'颈尾与头都必须保留真实反折序列');
+  const back=structuredClone(item);unfoldLast(back);assert.equal(back.reverseModel.operations.length,2);
+  const {reverseModelMatches}=await import('../web/gami/reverse-fold.mjs');assert(reverseModelMatches(back),'展开头部后仍能接续颈尾的反折结构');
   const wingTarget=[0,Math.SQRT2];
   assert.deepEqual(localCreaseTarget(item.faces,point([1,0]),[0,Math.SQRT2+.15],wingTarget,[1,0]),wingTarget,'翼根应保持单翼作用域，不能误带另一翼');
   for(const [tip,sign] of [[[1,0],1],[[0,1],-1]]){const B=point(tip);press(B,[B[0],2*h-B[1]],tip,sign,65)}
@@ -90,6 +94,7 @@ test('workflow: 真实折痕、花瓣折及独立颈尾双翼形成完整纸鹤'
   assert(point([1,0])[2]>.8&&point([0,1])[2]<-.8,'两翼必须分处身体两侧');
   assert(point([0,0])[0]<-.6&&point([1,1])[0]>.6,'颈尾必须能独立抽出');
   const {joinedMaterial}=await import('../web/gami/crease-graph.mjs');assert(joinedMaterial(item.faces));
+  assert((await modules)[1].validFoldHistory(JSON.parse(JSON.stringify(item))),'完整作品导出再导入的反折历史必须合法');
 
 });
 
