@@ -1,5 +1,22 @@
 # 变更记录
 
+### DX12 Compute 计算原型
+
+- ✅ [2026-12-01] 实现并验证无AMF的DX12颜色转换与4×4整数变换原型，尚未生成H.264码流。
+  - 新增 `tools/Dx12ComputeProbe/` CPU参考、矩阵/已知答案自测、两个HLSL内核及D3D12资源/同步/回读工具；新增构建、Windows测试脚本与三个npm入口。真实适配器身份、逐项误差、GPU timestamp、墙钟样本及失败HRESULT均记录。
+  - `build:dx12-compute` 通过4,211项CPU检查；61通过13组GPU用例（1,365轮逐项一致）和5组错误输入用例，最小导出文件通过已知答案验证。720p/800p完整上传提交回读p50分别6.4015/6.4124ms；各内核p50/p95详见对应design/spec/self-test；不作为实时编码性能承诺。
+  - 独立验证包已同步 `withplugin/AASC/Tools/Dx12ComputeProbe/`，并追加分发 `changlog.txt`；EXE SHA-256 `97a4ced3e54fbae607e9a099c1a147187b173252da6a28ae4c0acebaa2bdbe84`。源代码与文档入Git，二进制和原始报告不入Git；独立工具不影响Offline APK产物状态。
+
+### DX12 Compute 编码研究
+
+- ✅ [2026-12-01] 整理下一阶段计算原型方案及验收条件，新增 `design/dx12-compute-encoder.md`、`spec/dx12-compute-encoder.md` 和对应 task，更新索引与 todo。
+  - 明确独立原型文件、npm 构建/测试入口、CPU/GPU 逐项验证及 61 性能记录边界；本轮只核对已有探测材料并准备方案，尚未修改产品代码或执行新的 GPU 测试，分发 changlog.txt 不记录未交付功能。
+
+### 分发包更新记录
+
+- ✅ [2026-12-01] 在 `withplugin/changlog.txt` 添加面向分发用户的更新记录，按用户指定保留文件名。
+  - 记录 DXGI 会话缓存、鼠标事件、显示模式重建、安装脚本变化及实机验证边界；使用 UTF-8 BOM 与 CRLF，核对分发插件 SHA-256 与已验证版本一致。本次仅新增分发说明，未修改程序或配置。
+
 ### RemoteGamepad 抓屏
 
 - ✅ [2026-12-01] 修复 DXGI 静态桌面截图：插件持续持有复制会话、复用 staging 并缓存最近有效像素；显示模式变化/会话失效先清空缓存后重建，停用串行释放。

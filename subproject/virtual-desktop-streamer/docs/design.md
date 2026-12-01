@@ -9,3 +9,5 @@
 - [服务器功能与客户端统一（实施中）](design/remote-gamepad-unification.md)
 
 - [监听地址与端口拆分](design/listen-address.md)
+
+- [DX12 Compute 编码原型（计算基础已验证）](design/dx12-compute-encoder.md)

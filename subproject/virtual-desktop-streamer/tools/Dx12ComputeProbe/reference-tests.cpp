@@ -1,0 +1,76 @@
+#include "reference.h"
+#include <iostream>
+
+namespace {
+int checks = 0;
+void require(bool condition, const char* message) {
+    ++checks;
+    if (!condition) throw std::runtime_error(message);
+}
+template<class Action> void rejects(Action action, const char* message) {
+    bool rejected = false;
+    try { action(); } catch (const std::exception&) { rejected = true; }
+    require(rejected, message);
+}
+}
+int main() {
+    try {
+        probe::Options o; o.width = 2; o.height = 2;
+        const std::array<std::array<int, 3>, 5> known = {{{16,128,128},{235,128,128},{63,102,240},{173,42,26},{32,240,118}}};
+        for (size_t i = 0; i < known.size(); ++i) {
+            o.pattern = probe::patterns[i];
+            const auto result = probe::colorReference(probe::makePixels(o), o);
+            require(result.size() == 6, "I420 plane length");
+            for (int y = 0; y < 4; ++y) require(result[y] == known[i][0], "known luma");
+            require(result[4] == known[i][1] && result[5] == known[i][2], "known chroma");
+        }
+        o.pattern = "mixed";
+        require(probe::colorReference(probe::makePixels(o), o) == std::vector<int32_t>({63,173,32,235,128,128}), "mixed chroma average");
+        require(probe::floorDivide(-1, 65536) == -1 && probe::floorDivide(-65536, 65536) == -1, "negative rounding");
+
+        // 与浮点BT.709矩阵作独立容差核验，固定Q16近似与标准矩阵最多相差1个码值。
+        for (int r = 0; r <= 255; r += 17) for (int g = 0; g <= 255; g += 17) for (int b = 0; b <= 255; b += 17) {
+            const uint32_t pixel = (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+            const auto converted = probe::colorReference(std::vector<uint32_t>(4, pixel), o);
+            const double luma = 0.2126*r + 0.7152*g + 0.0722*b;
+            const int y = int(std::floor(16 + 219*luma/255 + 0.5));
+            const int u = int(std::floor(128 + 224*(b-luma)/(2*(1-0.0722)*255) + 0.5));
+            const int v = int(std::floor(128 + 224*(r-luma)/(2*(1-0.2126)*255) + 0.5));
+            require(std::abs(converted[0]-y) <= 1 && std::abs(converted[4]-u) <= 1 && std::abs(converted[5]-v) <= 1, "BT709 independent oracle");
+        }
+        for (const int dc : {-255, 0, 255}) {
+            const auto result = probe::transformReference(std::vector<int32_t>(16, dc));
+            require(result[0] == dc*16, "DC transform");
+            for (size_t i = 1; i < result.size(); ++i) require(result[i] == 0, "DC AC coefficients zero");
+        }
+        std::vector<int32_t> impulse(16); impulse[0] = 1;
+        require(probe::transformReference(impulse) == std::vector<int32_t>({1,2,1,1,2,4,2,2,1,2,1,1,1,2,1,1}), "impulse transform");
+        std::vector<int32_t> ramp(16);
+        for (int i = 0; i < 16; ++i) ramp[i] = i+1;
+        require(probe::transformReference(ramp) == std::vector<int32_t>({136,-28,0,-4,-112,0,0,0,0,0,0,0,-16,0,0,0}), "signed ramp transform");
+        for (const auto& dimensions : std::array<std::array<uint32_t,2>,5>{{{2,2},{6,10},{18,34},{1280,720},{1280,800}}}) {
+            o.width = dimensions[0]; o.height = dimensions[1]; o.pattern = "noise";
+            probe::validate(o);
+            const auto pixels = probe::makePixels(o);
+            require(pixels == probe::makePixels(o), "deterministic noise");
+            const auto planes = probe::colorReference(pixels, o);
+            require(planes.size() == size_t(o.width)*o.height*3/2, "plane bounds");
+            require(probe::makeResiduals(probe::blockCount(o)).size() == size_t((o.width+3)/4)*((o.height+3)/4)*16, "partial block padding");
+        }
+        for (const auto& args : std::vector<std::vector<std::string>>{
+                {"--width","0"},{"--width","3"},{"--height","5000"},{"--width","4096","--height","4096"},
+                {"--iterations","99"},{"--iterations","1001"},{"--adapter","-1"},{"--adapter","129"},
+                {"--pattern","invalid"},{"--width","-2"},{"--width","4294967296"},{"--width","2x"},
+                {"--width"},{"--unknown","2"}})
+            rejects([&] { probe::parseOptions(args); }, "invalid arguments rejected");
+        rejects([&] { probe::transformReference({1,2}); }, "partial residual rejected");
+        rejects([&] { probe::colorReference({1}, o); }, "partial BGRA rejected");
+        const auto diff = probe::compare({1,2,3,4},{1,8,3,9});
+        require(diff.mismatches == 2 && diff.first == 1 && diff.expected == 2 && diff.actual == 8, "mismatch reporting");
+        require(probe::percentile({4,1,3,2}, 0.5) == 2 && probe::percentile({4,1,3,2}, 0.95) == 4, "nearest-rank timing");
+        std::cout << "CPU reference: " << checks << " checks passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "CPU reference failed: " << error.what() << '\n'; return 1;
+    }
+}

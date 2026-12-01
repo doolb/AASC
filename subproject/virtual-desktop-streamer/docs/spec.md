@@ -8,3 +8,5 @@
 - [服务器功能与客户端统一伪代码](spec/remote-gamepad-unification.md)
 
 - [监听地址与端口伪代码](spec/listen-address.md)
+
+- [DX12 Compute 编码原型伪代码](spec/dx12-compute-encoder.md)

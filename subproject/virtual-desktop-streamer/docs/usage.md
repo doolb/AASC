@@ -58,3 +58,21 @@ SDK 向插件提供管理端口，回环跨端口来源认证随之更新。全�
 ## 直接截图与静态桌面缓存
 
 协议v2发送 `desktop.snapshot`，可带 `capture: auto|dxgi|gdi`（默认auto）及 `quality: 1..100`（默认85）。`desktop.ready.data` 中的capture、width、height反映实际来源与尺寸。DXGI会话在首次使用后持续保留，静态桌面返回最近有效画面；仅鼠标更新沿用已有桌面像素，本次不额外合成硬件光标。刚启动尚无有效桌面帧时auto可暂用GDI，显式dxgi仍返回snapshot_failed；显示模式变化会清除旧缓存并重建。停用插件会释放会话。
+
+## DX12 Compute 计算验证工具
+
+在子工程运行 `npm run build:dx12-compute`（Linux需要g++及x86_64-w64-mingw32-g++；Windows需要MinGW g++）。仅运行CPU参考测试用 `npm run test:dx12-compute`。可用 `DX12_PROBE_NATIVE_CXX` 与 `DX12_PROBE_WIN_CXX` 指定编译器可执行文件路径。
+
+将 `artifacts/dx12-compute/` 中 EXE、shaders、manifest.json 和 test-dx12-compute-windows.ps1 放在同一Windows目录，执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test-dx12-compute-windows.ps1
+# 源码目录已有对应npm入口：
+npm run test:dx12-compute:windows -- -ProbeDirectory D:/Tools/Dx12ComputeProbe -OutputDirectory D:/Tools/Dx12ComputeReports
+# 单独选择真实DXGI适配器；stdout是JSON，退出码0才表示成功：
+.\Dx12ComputeProbe.exe --width 1280 --height 800 --pattern noise --iterations 100 --adapter 0
+```
+
+默认报告写入工具目录 `reports`。`--dump-prefix D:/Temp/probe` 可导出8位平面I420（BT.709 limited-range、2×2 box采样）及小端32位有符号变换系数；父目录必须已存在。宽高为2..4096的偶数、总像素最多4194304、采样100..1000轮，另含5轮预热。`--help` 列出可用图案。
+
+分发位置为 `withplugin/AASC/Tools/Dx12ComputeProbe/`。该工具仅验证两个独立计算内核，不启用Streamer视频硬编码、不生成H.264；测试不修改驱动或显示模式。性能定义与本次实测见 [设计](design/dx12-compute-encoder.md)。
