@@ -59,11 +59,16 @@ int main() {
             require(probe::makeResiduals(probe::blockCount(o)).size() == size_t((o.width+3)/4)*((o.height+3)/4)*16, "partial block padding");
         }
         for (const auto& args : std::vector<std::vector<std::string>>{
-                {"--qp","52"},{"--qp","-1"},{"--video-mode","bad"},{"--width","0"},{"--width","3"},{"--height","5000"},{"--width","4096","--height","4096"},
+                {"--encode-sink","bad"},{"--encode-sink","file"},{"--encode-sink","memory","--h264-output","x"},
+                {"--encode-sink","memory","--dump-prefix","x"},{"--cpu-benchmark","invalid"},{"--cpu-benchmark","on"},
+                {"--video-mode","intra","--encode-sink","none","--cpu-benchmark","on"},{"--qp","52"},{"--qp","-1"},{"--video-mode","bad"},{"--width","0"},{"--width","3"},{"--height","5000"},{"--width","4096","--height","4096"},
                 {"--iterations","99"},{"--iterations","1001"},{"--adapter","-1"},{"--adapter","129"},
                 {"--pattern","invalid"},{"--width","-2"},{"--width","4294967296"},{"--width","2x"},
                 {"--width"},{"--unknown","2"},{"--input","invalid"},{"--sequence","invalid"},{"--h264-output",""}})
             rejects([&] { probe::parseOptions(args); }, "invalid arguments rejected");
+        require(probe::parseOptions({"--video-mode","intra"}).encodeSink=="memory","intra defaults to memory");
+        require(probe::parseOptions({"--h264-output","x"}).encodeSink=="file","legacy output selects file");
+        require(probe::parseOptions({"--video-mode","intra","--cpu-benchmark","on"}).cpuBenchmark,"CPU comparison enabled");
         rejects([&] { probe::transformReference({1,2}); }, "partial residual rejected");
         rejects([&] { probe::colorReference({1}, o); }, "partial BGRA rejected");
         const auto diff = probe::compare({1,2,3,4},{1,8,3,9});

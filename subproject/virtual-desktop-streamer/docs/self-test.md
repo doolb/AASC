@@ -102,3 +102,12 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 - 720p渐变QP26：633707字节/6帧，I_PCM 8337686字节，PSNR 45.45dB；GPU帧内核p50 4.46ms，CPU封装及写盘17.77ms。720p噪声CPU仍71.97ms，不宣称稳定实时串流。
 - 报告：`artifacts/dx12-intra-61/reports/{report,decode-report}.json`。分发7项manifest文件大小/SHA-256已核对，UTF-8 BOM/CRLF `changlog.txt`已更新。
 - 标量与HLSL共用算术源；独立规范验收由FFmpeg完成。真实DXGI输入、P帧、码率控制及游戏并行未在本阶段验收。
+
+## 2026-12-01 DX12内存编码与CPU耗时对照
+
+- `build:dx12-compute`：4,347项检查，非法sink/路径/CPU组合与默认模式兼容通过。
+- 61：45组原有GPU+4组内存/CPU，5,145轮GPU一致；15组错误输入、24段严格解码通过。
+- 4组内存模式各100正式帧+5预热，完整CPU从BGRA重新编码与GPU packet一致；前6帧SHA-256/大小与文件一致；空工作目录无文件。24段文件与前版已双平台严格解码的输出SHA-256一致。
+- 分段指标样本数/非负值、同轮总时长、file/null网络字段检查通过；CPU单线程完整编码p50：720p渐变56.49ms、噪声89.15ms、800p渐变62.67ms；对应GPU+CPU封装路径27.15/63.46/29.94ms，均无文件IO。
+- 报告：`artifacts/dx12-memory-61/reports/report.json`、`unchanged-bitstreams.json`、`../cpu-info.json`。已核验分发7项manifest文件，更新README/changlog.txt。
+- 网络未连接、真实DXGI未接入；文件flush非物理落盘保证，CPU结果不代表通用优化编码器。

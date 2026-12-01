@@ -1,5 +1,13 @@
 # 变更记录
 
+### DX12内存编码与CPU耗时对照
+
+- ✅ [2026-12-01] 将编码packet与可选文件sink分离，新增无写盘100帧基准和同算法完整单线程CPU对照。
+  - `packet-output.h`、`main.cpp`、参数/测试/构建脚本：默认intra无路径进入memory，保留文件调试；schema 4拆分GPU回读、CPU等待/Map复制、CAVLC、write+flush，网络未连接返回null。CPU逐帧重新转换/预测量化重建/封装并比较packet。
+  - 4,347项检查；61的45组原有GPU+4组内存/CPU共5,145轮通过，15组负例、24段严格解码通过；内存没有媒体文件，400个正式CPU对照帧与GPU一致，前6帧hash与文件匹配，24段码流与前版SHA-256一致。
+  - QP26完整CPU编码p50：720p渐变56.49ms、噪声89.15ms、800p渐变62.67ms；对应GPU计算+CPU封装路径27.15/63.46/29.94ms。文件write+flush单列约1.88..2.26ms，CAVLC仍为主要CPU瓶颈；CPU结果为本原型单线程标量实现。
+  - 已更新design/spec/task/todo/self-test/usage及分发工具、README、`changlog.txt`。EXE SHA-256 `bbf0a020c1b74901f642c5360ae2ea63e8819edf0c3e00a24e437d5d46b27047`。未修改生产插件或Offline状态；二进制、视频和原始报告不提交Git。
+
 ### DX12帧内压缩
 
 - ✅ [2026-12-01] 实现DX12预测/变换/量化/重建与CPU CAVLC全帧内H.264压缩，保留I_PCM对照。

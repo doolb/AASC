@@ -1,6 +1,6 @@
 # DX12 Compute 编码原型
 
-状态：2026-12-01 已实现DX12帧内预测/变换/量化/重建及CPU CAVLC压缩；保留I_PCM对照，实测结果见第三阶段。
+状态：2026-12-01 已验证DX12帧内压缩、无写盘内存编码与完整CPU对照；最新分段耗时见第四阶段，保留I_PCM和文件调试。
 
 用户希望继续无 AMF 的 GPU 编码路线。现有 61 探测表明普通 D3D12 设备可创建，但 D3D12 Video Encode 与 Vulkan Video 在当前系统/驱动不可用。采用 DX12 Compute 的第一阶段验证颜色转换和整数变换；它是自研编码的计算基础，不代表专用编码器可用或已生成 H.264。
 
@@ -88,3 +88,39 @@ GPU/墙钟各100个正式样本，CPU文件输出6个样本。墙钟含合成上
 报告：`artifacts/dx12-intra-61/reports/report.json`、`decode-report.json`；CPU夹具：`artifacts/dx12-intra-fixtures/decode-report.json`。远端：`D:/msys64/tmp/aasc-dx12-intra-20261201/`。验证工具已同步到 `withplugin/AASC/Tools/Dx12ComputeProbe/` 并更新分发 `changlog.txt`；EXE SHA-256 `8618f901e5e2362ef7308a7a078f2cc7bf2d3c5bc2edbb3047803045db250ce3`。原始报告、视频与二进制不入Git；不影响Offline产物状态。
 
 仍待后续实现：真实DXGI纹理/会话变化接入、CPU封装和验证回读优化、帧流水线、P帧、码率控制、硬件解码客户端及游戏并行负载。生产Streamer插件与驱动未修改。
+
+## 第四阶段：内存编码及CPU对照（2026-12-01）
+
+用户确认取消基准测试中的必需写盘，并要求测CPU编码耗时。需求分析沿用 analyze-requirement-level 的 enterprise 模式：主L6（输入/输出与指标契约），次L4（测量边界），范围明确，可开发；必须落实到下列伪代码。两项强证据是“关闭文件输出分别测耗时”和“看看CPU编码需要耗时多少”。风险为把等待当回读、把计时混入校验、把不存在的网络队列记为零。
+
+设计：编码器返回内存packet；输出sink为none/memory/file，保留原 --h264-output 兼容。intra无输出路径默认memory，每轮实际运行CAVLC；文件输出仍只保存6帧以便严格解码。内存模式不打开或创建媒体/参考文件。独立工具尚无网络发送队列（现有WebSocket发送在生产插件中），networkQueueMs=null且networkStatus=not-connected；本阶段不虚构队列，也不扩展生产协议。
+
+CPU对照使用相同的C++标量算法，单线程，不等同于x264/x265：每轮从同一BGRA执行颜色转换、预测/变换/量化/重建及CAVLC，不复用预计算结果；分别记录和测量总耗时，码流与GPU路径逐字节比较。CPU校验与文件IO均在编码计时外。
+
+## 第四阶段验收结果（2026-12-01）
+
+已完成内存编码、可选文件sink及分段计时。`main.cpp` 分开GPU timestamp、上传录制、提交/fence等待、Map/复制和CPU CAVLC；`packet-output.h` 分离packet生成/摘要/文件sink，BCrypt SHA-256验证前6帧与文件一致。新增 `--encode-sink`、`--cpu-benchmark`，兼容旧输出路径；schema 4移除混合CPU封装+写盘指标，网络未接入明确记录null。
+
+本地 `build:dx12-compute` 通过4,347项检查；61完整Windows脚本通过45组原有GPU及4组内存/CPU用例，共5,145轮GPU逐项核验；15组错误输入与24段严格解码通过。4组内存对照各100个正式帧、5轮预热，CPU/GPU packet逐字节一致，内存前6帧SHA-256/大小与文件一致，空工作目录无媒体/参考文件。24段文件SHA-256与前版Windows/Linux严格解码通过的文件完全一致，不重复执行相同码流解码。
+
+硬件：AMD Custom APU 0405，4核8线程，GPU AMD Custom GPU 0405，Windows 10 19044，驱动31.0.14033.2008。CPU数据为同算法C++单线程标量实现，包含每轮重新转换/量化/重建/封装的分配，不代表经过SIMD/多线程优化的通用软件编码器。两条路径串行交替测量，排除校验和文件IO。
+
+| QP26输入 | 完整CPU p50/p95 ms | GPU计算+CPU封装路径 p50/p95 ms | CPU颜色 p50 ms | CPU预测量化重建 p50 ms | CPU整条路径中的CAVLC p50 ms |
+| --- | --- | --- | --- | --- | --- |
+| 1280×720 渐变 | 56.4859 / 57.9418 | 27.1533 / 30.0173 | 7.6728 | 37.0002 | 11.6837 |
+| 1280×720 噪声 | 89.1514 / 92.7906 | 63.4646 / 69.4640 | 5.6135 | 35.0203 | 48.3782 |
+| 1280×800 渐变 | 62.6654 / 63.8259 | 29.9425 / 33.4150 | 8.4204 | 41.1875 | 12.9872 |
+
+| 输入 | GPU帧内核 p50 ms | GPU回读复制 p50 ms | Map/CPU复制 p50 ms | GPU路径的CPU CAVLC p50 ms | 文件模式write+flush p50 ms |
+| --- | --- | --- | --- | --- | --- |
+| 1280×720 渐变 | 4.7001 | 1.9716 | 3.1273 | 12.0685 | 1.8799 |
+| 1280×720 噪声 | 4.7223 | 1.9721 | 2.9931 | 48.4863 | 2.2614 |
+| 1280×800 渐变 | 5.5332 | 2.1915 | 3.5306 | 13.4203 | 2.1854 |
+
+内存/CPU指标均为100个正式样本；文件写入为独立file运行的6个样本。写入使用三个ofstream的write+flush，参考字节转换在计时前，打开/头部与关闭分别报告；flush并不保证物理介质持久化。两次运行采样数和缓存/负载不同，不用文件/内存总时间差值估计IO；直接看fileWriteFlushMs。实测主要瓶颈仍在CPU CAVLC。
+
+GPU路径总值是同一轮上传/执行/验证数据回读墙钟加CPU封装后统计分位数，不含逐项校验/SHA-256/文件/CPU对照/网络。保留旧独立变换对照和验证缓冲回读，尚不是生产编码流水线。GPU kernel/copy时长已经包含在submitFenceWaitMs内，不能重复相加；各阶段p50之和也不是总耗时p50。
+
+报告：`artifacts/dx12-memory-61/reports/report.json`、`unchanged-bitstreams.json`；CPU身份：`artifacts/dx12-memory-61/cpu-info.json`。远端目录：`D:/msys64/tmp/aasc-dx12-memory-20261201/`。已同步分发工具、README与 `changlog.txt`，EXE SHA-256 `bbf0a020c1b74901f642c5360ae2ea63e8819edf0c3e00a24e437d5d46b27047`。二进制/视频/原始报告不入Git；生产插件和Offline状态不变。
+
+[BCryptCreateHash官方文档](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptcreatehash)用于确认Windows哈希对象生命周期；本工具使用非复用SHA对象，完成前6帧摘要后不再追加。

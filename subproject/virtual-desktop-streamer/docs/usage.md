@@ -101,8 +101,37 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-dx12-compute-windows.
 
 `--video-mode intra` 启用 GPU 的亮度4×4/色度DC预测、整数变换、量化、反量化和重建，CPU执行CAVLC及NAL封装；默认 `ipcm` 保留无压缩对照。`--qp` 为0..51，默认26，较大QP一般产生较小码流和较大失真，QP=0也不保证无损。每宏块一个IDR切片、关闭去块，全帧内，仍未接入真实DXGI桌面或Streamer串流。
 
-每次输出6帧，并附 `.expected.i420`（编码器重建）和 `.original.i420`（量化前参考）；从未压缩原图到解码图像可能有差异，但标准解码结果必须与重建逐字节相等。JSON的 `gpuIntraMs` 记录GPU预测/变换/量化/重建，`cpuBitstreamAndFileWriteMs` 记录CAVLC/NAL及码流、重建、原始参考文件写入。I_PCM大小对照在计时外计算。标量验证使用同一算术源，独立正确性由FFmpeg解码判定。
+每次输出6帧，并附 `.expected.i420`（编码器重建）和 `.original.i420`（量化前参考）；从未压缩原图到解码图像可能有差异，但标准解码结果必须与重建逐字节相等。JSON的 `gpuIntraMs` 记录GPU预测/变换/量化/重建；schema 4起，`cpuCavlcNalMs` 与 `fileWriteFlushMs` 分别记录CAVLC/NAL和文件写入，替代旧的混合计时字段。I_PCM大小对照在计时外计算。标量验证使用同一算术源，独立正确性由FFmpeg解码判定。
 
 本机 `npm run test:dx12-intra` 生成45组、5档QP的压缩夹具并严格解码；`npm run test:dx12-h264:decode -- artifacts/dx12-intra-61/reports` 复核61结果。解码报告包含每段文件与I_PCM大小比、全部YUV样本PSNR和重建SHA-256；PSNR为null且lossless=true表示样本完全相同。Windows完整自测含26组原有用例及19组压缩用例、10组错误输入，传 `-FfmpegPath` 时严格解码24段视频。
 
 本工具用于算法与GPU路径验证。全I帧与独立宏块切片的码率开销、CPU封装、验证数据回读和文件写入仍影响性能；GPU内核耗时不能当作完整串流帧率。尚无P帧、码率控制、生产编码会话或专用视频编码引擎。
+
+
+## 内存编码与完整CPU耗时对照
+
+```powershell
+# 无媒体文件输出，5轮预热后真实编码100帧；同算法单线程CPU对照也跑100帧。
+.\Dx12ComputeProbe.exe --input shared-texture --sequence alternating --width 1280 --height 720 --pattern gradient --video-mode intra --encode-sink memory --cpu-benchmark on --iterations 100
+```
+
+`--video-mode intra` 未指定输出路径时默认使用memory。`--h264-output D:/Temp/test.h264` 仍选择file，并仅输出6个正式帧；`--encode-sink none` 只跑计算核；memory禁止携带h264-output或dump-prefix。CPU对照默认off，`--cpu-benchmark on` 要求启用intra编码。
+
+内存模式仅向stdout输出JSON，不打开媒体或参考文件。`videoFrames` 是实际正式编码次数，`fileFrames=0`，文件指标为null。`firstSixSha256` 与 `firstSixBytes` 包含SPS/PPS及前6个正式帧，可与同输入文件输出的SHA-256/大小比较；校验、SHA-256和参考生成均在编码计时外。
+
+| 指标 | 范围 |
+| --- | --- |
+| gpuColorMs / gpuIntraMs | GPU颜色转换 / 预测变换量化重建 |
+| gpuReadbackMs | GPU复制所有验证/系数缓冲到readback资源 |
+| uploadRecordMs | CPU合成纹理上传与命令录制 |
+| submitFenceWaitMs | 提交至fence完成，含GPU执行与同步等待 |
+| readbackMapCopyMs | fence完成后Map和CPU内存复制，不含GPU执行 |
+| cpuCavlcNalMs | GPU量化系数回读后的CPU CAVLC/NAL封装 |
+| gpuPathToPacketMs | 每轮上传/执行/回读墙钟加同轮CAVLC，排除验证，不含文件或网络 |
+| fileWriteFlushMs | 三文件write+流flush，只有file模式有6个样本；不保证物理介质持久化 |
+| fileOpenHeadersMs / fileCloseMs | 调试文件打开和头部写入 / 关闭，单次值 |
+| cpuFullColorMs / cpuFullIntraMs / cpuFullCavlcMs | CPU每轮重新转换、预测变换量化重建、封装 |
+| cpuFullEncodeMs | 从BGRA开始的完整CPU编码墙钟，单线程标量实现，排除文件和码流对比 |
+| networkQueueMs | 当前为null，networkStatus=not-connected，尚无网络发送队列 |
+
+GPU时间包含于submitFenceWaitMs中，不得重复相加。gpuPathToPacketMs仍含验证用途的独立变换及回读，不是生产串流端到端延迟。CPU结果代表本原型同算法实现，不代表x264/x265或经过SIMD、多线程优化的编码器；CPU/GPU测量在同一进程串行交替，报告p50/p95，不从分位数推算稳定帧率。

@@ -13,7 +13,8 @@ struct Options {
     uint32_t width = 1280, height = 720, iterations = 100;
     int adapter = -1;
     uint32_t qp = 26;
-    std::string videoMode = "ipcm";
+    std::string videoMode = "ipcm", encodeSink = "none";
+    bool cpuBenchmark = false;
     std::string pattern = "noise", shaderDirectory, dumpPrefix;
     std::string input = "buffer", sequence = "static", h264Output;
 };
@@ -23,6 +24,10 @@ inline const std::array<std::string, 9> patterns = {
 
 // 在任何帧缓冲分配前限制维度、总像素数与循环次数；偶数尺寸允许非4/8倍数。
 inline void validate(const Options& o) {
+    if (o.encodeSink!="none" && o.encodeSink!="memory" && o.encodeSink!="file") throw std::runtime_error("unknown encode sink");
+    if ((o.encodeSink=="file") != !o.h264Output.empty()) throw std::runtime_error("file sink requires h264-output; other sinks reject it");
+    if (o.encodeSink=="memory" && !o.dumpPrefix.empty()) throw std::runtime_error("memory sink rejects file dumps");
+    if (o.cpuBenchmark && (o.videoMode!="intra" || o.encodeSink=="none")) throw std::runtime_error("CPU benchmark requires intra encoding");
     if (o.qp > 51) throw std::runtime_error("QP must be 0..51");
     if (o.videoMode != "ipcm" && o.videoMode != "intra") throw std::runtime_error("unknown video mode");
     if (o.width < 2 || o.height < 2 || o.width > 4096 || o.height > 4096 ||
@@ -44,10 +49,15 @@ inline uint32_t parseUnsigned(const std::string& s) {
     return uint32_t(n);
 }
 inline Options parseOptions(const std::vector<std::string>& args) {
-    Options o;
+    Options o; bool explicitSink=false;
     for (size_t i = 0; i < args.size(); i += 2) {
         if (i + 1 == args.size()) throw std::runtime_error("missing argument value");
         const auto& key = args[i]; const auto& value = args[i + 1];
+        if (key == "--encode-sink") { o.encodeSink=value; explicitSink=true; continue; }
+        if (key == "--cpu-benchmark") {
+            if (value!="on" && value!="off") throw std::runtime_error("CPU benchmark must be on or off");
+            o.cpuBenchmark=value=="on"; continue;
+        }
         if (key == "--qp") { o.qp = parseUnsigned(value); continue; }
         if (key == "--video-mode") { o.videoMode = value; continue; }
         if (key == "--width") { o.width = parseUnsigned(value); continue; }
@@ -69,6 +79,7 @@ inline Options parseOptions(const std::vector<std::string>& args) {
         }
         throw std::runtime_error("unknown argument: " + key);
     }
+    if (!explicitSink) o.encodeSink=!o.h264Output.empty() ? "file" : (o.videoMode=="intra" ? "memory" : "none");
     validate(o); return o;
 }
 

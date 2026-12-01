@@ -1,6 +1,6 @@
 # DX12 Compute 原型伪代码
 
-状态：2026-12-01 第三阶段已实现DX12帧内压缩及CPU CAVLC，保留第二阶段I_PCM对照；完整数据布局和验证规则见第三阶段。
+状态：2026-12-01 第四阶段已实现内存编码、可选文件sink、CPU完整对照与分段计时；压缩数据布局沿用第三阶段。
 
 ```text
 已有声明 = 61 普通 D3D12 设备探测成功、本地 MinGW、现有独立工具目录、SSH 测试通道
@@ -155,3 +155,31 @@ D3D12:
 ```
 
 验收已完成：4,337项CPU检查，61的45组GPU（4,725轮）/10组错误用例，24段Windows/Linux严格解码与重建一致，45组CPU压缩夹具通过；24段码流在封装优化前后SHA-256不变。详见design的第三阶段验收结果。
+
+## 第四阶段：内存编码及CPU对照（2026-12-01）
+
+用户确认取消基准测试中的必需写盘，并要求测CPU编码耗时。需求分析沿用 analyze-requirement-level 的 enterprise 模式：主L6（输入/输出与指标契约），次L4（测量边界），范围明确，可开发；必须落实到下列伪代码。两项强证据是“关闭文件输出分别测耗时”和“看看CPU编码需要耗时多少”。风险为把等待当回读、把计时混入校验、把不存在的网络队列记为零。
+
+设计：编码器返回内存packet；输出sink为none/memory/file，保留原 --h264-output 兼容。intra无输出路径默认memory，每轮实际运行CAVLC；文件输出仍只保存6帧以便严格解码。内存模式不打开或创建媒体/参考文件。独立工具尚无网络发送队列（现有WebSocket发送在生产插件中），networkQueueMs=null且networkStatus=not-connected；本阶段不虚构队列，也不扩展生产协议。
+
+CPU对照使用相同的C++标量算法，单线程，不等同于x264/x265：每轮从同一BGRA执行颜色转换、预测/变换/量化/重建及CAVLC，不复用预计算结果；分别记录和测量总耗时，码流与GPU路径逐字节比较。CPU校验与文件IO均在编码计时外。
+
+```text
+已有声明 = GPU共享纹理与压缩核、标量参考、CAVLC、VideoOutput文件写入
+新增定义 = sink {none,memory,file}, cpuBenchmark {on,off}, stageMetrics, packetDigest
+操作流程:
+  解析sink；无显式sink时有h264-output为file，无路径intra为memory，其余none
+  file必须指定输出；memory/none拒绝h264-output；memory另拒绝dump-prefix，none保留旧核dump行为；CPU对照仅支持intra编码
+  预生成校验参考（计时外）；只有file模式预生成原始/重建字节与I_PCM大小对照
+  每轮GPU执行：记录上传/命令录制，提交至fence完成，Map及内存复制
+  GPU timestamp分别覆盖颜色/独立变换/帧内压缩/所有回读复制
+  每轮memory运行CAVLC，预热5轮后记录100轮；file保留6帧输出
+  编码完成后单独写packet/参考文件并flush，记录write+flush时间（不宣称物理介质持久化）
+  首6帧packets含headers计算内存SHA-256，与文件SHA-256比较；累计正式编码帧数/字节数
+  CPU对照开启：每轮从BGRA重新转换、计算、封装并独立计时；计时外对比GPU packet
+  readbackCopyMs仅Map/memcpy，gpuReadbackMs仅GPU复制，submitFenceWaitMs含GPU执行与同步，不相加重复计时
+  gpuPathToPacketMs按每轮wall+同轮CPU封装求和后统计，排除逐项校验；不是端到端串流时延
+  networkQueueMs=null；无队列时不能报告0或假装测量网络发送
+```
+
+第四阶段验收通过：4,347项CPU检查；61的45组原有GPU+4组内存/CPU（共5,145轮）、15组负例、24段严格解码；400个正式CPU对照帧与GPU packet一致，内存模式未创建媒体文件。schema 4将CPU封装与文件IO分离，各计时定义见usage。性能详见design第四阶段。

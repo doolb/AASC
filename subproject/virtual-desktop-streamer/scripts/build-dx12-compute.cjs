@@ -40,14 +40,14 @@ async function main() {
     }
     await run(windowsCompiler, [...common, '-static', '-static-libgcc', '-static-libstdc++',
         path.join(source, 'main.cpp'), '-o', path.join(output, 'Dx12ComputeProbe.exe'),
-        '-ld3d12', '-ld3d11', '-ldxgi', '-ld3dcompiler_47', '-lole32', '-luuid']);
+        '-lbcrypt', '-ld3d12', '-ld3d11', '-ldxgi', '-ld3dcompiler_47', '-lole32', '-luuid']);
     await fs.mkdir(path.join(output, 'shaders'), { recursive: true });
     const files = ['Dx12ComputeProbe.exe', 'shaders/color-convert.hlsl', 'shaders/transform.hlsl', 'shaders/intra.hlsl', 'shaders/intra-core.h', 'test-dx12-compute-windows.ps1'];
     for (const file of files.filter(file => file.startsWith('shaders/'))) await fs.copyFile(path.join(source, file), path.join(output, file));
     await fs.copyFile(path.join(root, 'scripts', 'test-dx12-compute-windows.ps1'), path.join(output, 'test-dx12-compute-windows.ps1'));
     await fs.copyFile(path.join(source, 'minih264-CC0.txt'), path.join(output, 'minih264-CC0.txt'));
     files.push('minih264-CC0.txt');
-    const manifest = { schemaVersion: 3, scope: 'compute-shared-texture-intra-and-ipcm', files: [] };
+    const manifest = { schemaVersion: 4, scope: 'compute-shared-texture-intra-and-ipcm', files: [] };
     for (const file of files) {
         const data = await fs.readFile(path.join(output, file));
         manifest.files.push({ path: file, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') });

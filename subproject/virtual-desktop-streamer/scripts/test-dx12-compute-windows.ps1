@@ -96,6 +96,15 @@ try {
                 $report.videoMode -ne 'h264-intra-cavlc') { throw 'Invalid intra compression result' }
             if ($null -ne $report.gpuIntraMs -and $report.gpuIntraMs.samples.Count -ne $Iterations) { throw 'Missing intra timestamps' }
         }
+        foreach ($metric in @('uploadRecordMs','submitFenceWaitMs','readbackMapCopyMs')) {
+            if ($report.$metric.samples.Count -ne $Iterations -or @($report.$metric.samples | Where-Object { $_ -lt 0 }).Count) { throw "Invalid $metric" }
+        }
+        if ($null -ne $report.networkQueueMs -or $report.networkStatus -ne 'not-connected') { throw 'Unexpected network measurement' }
+        if ($case.video) {
+            if ($report.encodeSink -ne 'file' -or $report.fileFrames -ne 6 -or $report.cpuCavlcNalMs.samples.Count -ne 6 -or
+                $report.fileWriteFlushMs.samples.Count -ne 6 -or $report.firstSixBytes -ne (Get-Item $videoPath).Length -or
+                $report.firstSixSha256 -ne (Get-FileHash -Algorithm SHA256 $videoPath).Hash.ToLowerInvariant()) { throw 'Invalid file sink metrics/hash' }
+        }
         $decode = @{ status='not-requested' }
         if ($case.video -and $FfmpegPath) {
             $decodedPath = "$videoPath.decoded.i420"
@@ -126,6 +135,39 @@ try {
         }
         $results.Add(@{ name = $case.name; report = $report; decode=$decode })
     }
+    # 空工作目录检测内存模式没有创建视频/参考文件；JSON报告由测试脚本写到外部目录。
+    $memoryDirectory = Join-Path $OutputDirectory ('memory-empty-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $memoryDirectory | Out-Null
+    $memoryResults = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($name in @('intra-buffer','intra-gradient-720p','intra-shared-720p','intra-shared-800p')) {
+        $case = @($cases | Where-Object { $_.name -eq $name })[0]
+        $fileReport = @($results | Where-Object { $_.name -eq $name })[0].report
+        Write-Host "Memory + full CPU encoding: $name"
+        $arguments = @('--width',"$($case.width)",'--height',"$($case.height)",'--pattern',$case.pattern,
+            '--input',$case.input,'--sequence','alternating','--video-mode','intra','--cpu-benchmark','on',
+            '--iterations',"$Iterations",'--shader-dir',(Join-Path $ProbeDirectory 'shaders'))
+        if ($Adapter -ge 0) { $arguments += @('--adapter',"$Adapter") }
+        Push-Location $memoryDirectory
+        try { $raw = & $executable @arguments; $exit = $LASTEXITCODE } finally { Pop-Location }
+        $report = ($raw -join "`n") | ConvertFrom-Json
+        $raw | Set-Content -LiteralPath (Join-Path $OutputDirectory "memory-$name.json") -Encoding UTF8
+        if ($exit -ne 0 -or -not $report.success -or $report.encodeSink -ne 'memory' -or
+            $report.videoFrames -ne $Iterations -or $report.fileFrames -ne 0 -or $null -ne $report.fileWriteFlushMs -or
+            $null -ne $report.fileOpenHeadersMs -or $null -ne $report.fileCloseMs -or $report.cpuComparedFrames -ne $Iterations -or
+            $report.firstSixSha256 -ne $fileReport.firstSixSha256 -or $report.firstSixBytes -ne $fileReport.firstSixBytes -or
+            $report.intraMismatches -ne 0 -or $report.verifiedIterations -ne ($Iterations+5) -or
+            $null -ne $report.networkQueueMs -or $report.networkStatus -ne 'not-connected') { throw "Invalid memory/CPU case: $name; $raw" }
+        foreach ($metric in @('cpuCavlcNalMs','gpuPathToPacketMs','cpuFullColorMs','cpuFullIntraMs','cpuFullCavlcMs','cpuFullEncodeMs',
+            'uploadRecordMs','submitFenceWaitMs','readbackMapCopyMs')) {
+            if ($report.$metric.samples.Count -ne $Iterations -or @($report.$metric.samples | Where-Object { $_ -lt 0 }).Count) { throw "Invalid memory $metric" }
+        }
+        for ($i=0; $i -lt $Iterations; $i++) {
+            $sum = $report.uploadSubmitReadbackMs.samples[$i]+$report.cpuCavlcNalMs.samples[$i]
+            if ([Math]::Abs($sum-$report.gpuPathToPacketMs.samples[$i]) -gt 0.00001) { throw 'Incorrect same-frame timing total' }
+        }
+        if (@(Get-ChildItem -LiteralPath $memoryDirectory -Force).Count -ne 0) { throw 'Memory encoder created files' }
+        $memoryResults.Add(@{ name="memory-$name"; report=$report })
+    }
     $minimumPixels = [IO.File]::ReadAllBytes((Join-Path $OutputDirectory 'minimum.i420'))
     if (($minimumPixels -join ',') -ne '63,173,32,235,128,128') { throw 'I420 dump differs from known answer' }
     $minimumCoefficients = [IO.File]::ReadAllBytes((Join-Path $OutputDirectory 'minimum.coefficients.i32le'))
@@ -134,6 +176,11 @@ try {
     }
     # 黑盒错误用例须非零退出并返回失败JSON，不能误当成可工作的CPU回退。
     $negativeCases = @(
+        @{ name='invalid-sink'; args=@('--encode-sink','bad') },
+        @{ name='file-without-path'; args=@('--encode-sink','file') },
+        @{ name='memory-with-path'; args=@('--encode-sink','memory','--h264-output','unwanted.h264') },
+        @{ name='memory-with-dump'; args=@('--encode-sink','memory','--dump-prefix','unwanted') },
+        @{ name='invalid-cpu-benchmark'; args=@('--cpu-benchmark','on') },
         @{ name='invalid-qp'; args=@('--qp','52') },
         @{ name='invalid-video-mode'; args=@('--video-mode','unknown') },
         @{ name='odd-width'; args=@('--width','3') },
@@ -159,9 +206,9 @@ try {
     if ($FfmpegPath) { $decoder = (& $FfmpegPath -version)[0] }
     $summary = @{ success=$true; scope='compute-shared-texture-intra-and-ipcm'; timestamp=(Get-Date).ToString('o');
         operatingSystem=$os; videoControllers=$gpu; manifest=$manifest; cases=$results.ToArray(); negativeCases=$negativeCases.Count;
-        decoder=$decoder; decodedCases=$decodedCases }
+        decoder=$decoder; decodedCases=$decodedCases; memoryCases=$memoryResults.ToArray() }
     $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding UTF8
-    Write-Host "Passed $($results.Count) GPU cases, $($negativeCases.Count) negative cases, $decodedCases strict H264 decode cases (I_PCM and intra compression)."
+    Write-Host "Passed $($results.Count) GPU cases, $($negativeCases.Count) negative cases, $decodedCases strict H264 decode cases; $($memoryResults.Count) memory/full CPU cases."
 } catch {
     if ($reportPath) {
         @{ success=$false; stage='suite'; error=$_.Exception.Message } | ConvertTo-Json |
