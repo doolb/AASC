@@ -5,6 +5,8 @@
   - `crane-guide.mjs` 修正收拢、掀袋及翻面后方向说明。新增`gami-collapse-browser.test.js`并接入npm脚本，更新几何和完整鹤测试。44项几何检查通过；鼠标/单指收拢、纸袋触屏接续及完整目测坐标掀袋回归通过。
   - 迭代视觉路线从首页白纸完成颈尾、头和双翼；按截图估计鼠标位置，折叠过程不读取材料坐标或私有投影，中途修复后正常刷新/继续，非最终版本一次无中断验收。证据`tmp/gami-collapse-visual-v2/45-crane-visual.png`及动作记录。最终完整投影回归通过（416秒、88面、独立颈尾双翼、刷新一致且页面/资源错误为空）；累计44项几何+6项相关浏览器通过，重复诊断不计数。发布结果另记。
   - 同步design/spec/task/todo/usage/self-test；独立静态站点不影响Offline打包输入，未修改Offline产物状态。
+  - 运行时代码`cedca756`已推送master；31个静态文件/914135字节原子发布至 https://c.aasc.us/mnt/game/gami/ 。公网31文件及首页全部HTTP200，大小/SHA-256一致；公网单指掀袋接续与桌面连续折叠两项复验通过，重复用例不新增计数。视觉作品最终88面，无待提交折叠，正常刷新保持一致；真实Android/iOS设备尚未验证。
+  - 清单SHA-256：`27e9c48856f30dff247afb5eb75e235cdeb79d6ed46a68a8cb02eae8011cef69`；旧版保留在`/home/as/a/game/gami.backup-gami-publish-interaction-20261201-gklg2ccx`。发布证据`tmp/gami-publish-interaction-20261201-gklg2ccx/`，公网操作证据`tmp/gami-public-repair-smoke/`。
 
 ### 鸢一折纸收拢交互修复方案
 
