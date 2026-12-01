@@ -1,5 +1,9 @@
 # 自测
 
+2026-12-01 已完成：249 项工作区自测通过，net471/net10.0 构建通过；61 实机 10 次静态截图全部复用同一会话和缓存（本地采集/JPEG 8.6–13.2ms），8 次仅鼠标事件返回原桌面缓存，颜色变化正常替换像素；方向切换、1280×800→160×256 分辨率切换及恢复均产生新会话，方向/分辨率阶段 DXGI 与 GDI 对照逐像素一致。最终恢复1280×800并恢复前台游戏窗口和鼠标；实际WS连续15次截图正确返回来源/尺寸，动态稳定阶段约44.7–69.4ms（含JPEG及LAN，不是GPU耗时）。多物理显示器主屏切换未实测，由模拟状态机覆盖。
+
+Windows交互桌面可运行 `npm run test:dxgi:windows -- -AssemblyPath <DLL> -OutputDirectory <目录> -ChangeDisplayModes`；开关允许临时切换方向/分辨率，结束自动恢复。测试报告 `artifacts/dxgi-cache-61/native/report.json`，协议报告 `artifacts/dxgi-cache-61/protocol-report.json`；首次试验发现仅鼠标首帧黑纹理，最终修复按元数据处理并通过复测。
+
 新增低带宽验证：`npm test` 当前169项；`npm run test:browser-media` 当前30项，涵盖48kbps Opus真实编解码、反馈节流/降码率/恢复上限/关键帧与非法数值、旧配置默认、配置广播与持久化、保持其他配置。`npm run test:webrtc:relay -- <本机IPv4> <报告路径>`启动5分钟自动退出的专用UDP限速器；仅测试时设置Windows环境VD_WEBRTC_BANDWIDTH_TEST=1及VD_WEBRTC_RELAY_SERVER/CLIENT，再运行test:webrtc:windows。测试将ICE强制经过限速器，并检查持续60秒真实浏览器解码增长、吞吐、音频能量、截图和重连；临时动画窗口自动退出。限速器将IP/UDP开销计入300,000字节/秒发送预算，不修改整机网络规则。最终实测已通过：60.098秒2013解码帧/1920×1080、音视频载荷144200字节/秒、播放推进60.09829秒；动态窗口1560次更新、零位移输入确认、非零音频、截图/重连。接收8个丢包仍持续出画，平均抖动缓冲约232ms，不等同端到端延迟；WPF原包与进程释放回归通过。新增VideoClock检查避免目标30fps与实际36fps不一致导致60秒时钟漂移，默认客户端构建及共享测试通过。历史WebRTC记录见下。
 
 早期认证回归的 `npm test` 160 项通过：令牌短/长/UTF-8、错误值、重启读回、两文件失败恢复、跨会话配置广播、本机免令牌/读取限制及插件生命周期。Linux 不执行生产 AppDomain。

@@ -145,12 +145,20 @@ internal static class MediaChecks
                 await Send(current,new{type="input.send",kind="MouseRelative",x=7,y=-3},timeout.Token);await Receive(current,timeout.Token);
                 check(backend.Last?.Kind==HostInputKind.MouseRelative&&backend.Last.X==7,"相对鼠标协议保留增量");
                 if(!OperatingSystem.IsWindows()) {
-                    await Send(current,new{type="desktop.snapshot",id="pending-stop"},timeout.Token);
-                    check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="desktop.pending","长媒体操作立即返回 pending");
+                    await Send(current,new{type="video.start",id="pending-stop"},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="video.pending","长媒体操作立即返回 pending");
                     await Send(current,new{type="session.ping"},timeout.Token);
                     check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="session.pong","等待首帧期间仍响应心跳");
                     await Send(current,new{type="video.stop"},timeout.Token);await Send(current,new{type="session.ping"},timeout.Token);
                     check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="session.pong","取消媒体启动释放工作进程并保留会话");
+                    await Send(current,new{type="desktop.snapshot",id="bad-cap",capture="invalid"},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_snapshot_request","非法直接抓屏方式返回操作错误");
+                    await Send(current,new{type="desktop.snapshot",id="direct-snap",capture="auto",quality=80},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="desktop.pending","直接抓屏立即返回 pending");
+                    var snapReply=await Receive(current,timeout.Token);
+                    check(snapReply.GetProperty("type").GetString()=="operation.error"&&snapReply.GetProperty("error").GetString()=="snapshot_failed","非 Windows 平台直接抓屏返回受控错误而不走宿主");
+                    await Send(current,new{type="session.ping",id="after-snap"},timeout.Token);
+                    check((await Receive(current,timeout.Token)).GetProperty("id").GetString()=="after-snap","直接抓屏失败后仍保留控制会话");
                 }
                 string newToken = new string('n', 5000);
                 await Send(current,new{type="config.set",scope="host.auth",token=newToken,id="change-token"},timeout.Token);
@@ -207,6 +215,38 @@ internal static class MediaChecks
         try { failedSession.SendInput(new HostInputCommand { Kind = HostInputKind.KeyDown, Code = 124 }); } catch (InvalidOperationException ex) { failure = ex.Message; }
         check(failure == "input_failed", "失败清理不得覆盖最初的输入错误");
         failedSession.Close();
+
+        await DesktopCaptureChecks.Run(check);
+        check(DirectScreenCapture.NormalizeMode(null) == "auto" && DirectScreenCapture.NormalizeMode("bitblt") == "gdi" && DirectScreenCapture.NormalizeMode("DXGI") == "dxgi", "直接抓屏方式规范化与别名映射正确");
+        check(DirectScreenCapture.NormalizeQuality(0) == 85 && DirectScreenCapture.NormalizeQuality(90) == 90, "直接抓屏默认及合法画质正确");
+        bool badMode = false; try { DirectScreenCapture.NormalizeMode("wgc"); } catch (ArgumentException) { badMode = true; }
+        bool badQuality = false; try { DirectScreenCapture.NormalizeQuality(101); } catch (ArgumentException) { badQuality = true; }
+        check(badMode && badQuality, "直接抓屏拒绝不支持的方式与越界画质");
+        // 2×3 不对称样本可同时区分旋转方向、宽高交换和像素通道损坏。
+        byte[] sample = Enumerable.Range(1, 6).SelectMany(i => new byte[] { (byte)i, (byte)(i + 10), (byte)(i + 20), 255 }).ToArray();
+        var expectedRotations = new[] { new byte[] { 1, 2, 3, 4, 5, 6 }, new byte[] { 5, 3, 1, 6, 4, 2 }, new byte[] { 6, 5, 4, 3, 2, 1 }, new byte[] { 2, 4, 6, 1, 3, 5 } };
+        for (int rotation = 1; rotation <= 4; rotation++)
+        {
+            byte[] rotated = DirectScreenCapture.RotateDesktopPixels(sample, 2, 3, rotation, out int rw, out int rh);
+            byte[] expected = expectedRotations[rotation - 1];
+            bool dimensions = rw == ((rotation == 2 || rotation == 4) ? 3 : 2) && rh == ((rotation == 2 || rotation == 4) ? 2 : 3);
+            bool content = Enumerable.Range(0, 6).All(i => rotated[i * 4] == expected[i] && rotated[i * 4 + 1] == expected[i] + 10 && rotated[i * 4 + 2] == expected[i] + 20 && rotated[i * 4 + 3] == 255);
+            check(dimensions && content, "DXGI 旋转 " + rotation + " 的方向、尺寸和 BGRA 通道正确");
+        }
+        bool invalidRotation = false; try { DirectScreenCapture.RotateDesktopPixels(sample, 2, 3, 0, out _, out _); } catch (NotSupportedException) { invalidRotation = true; }
+        check(invalidRotation, "DXGI 旋转方向未知时拒绝错误画面");
+        var fakeBackends = new Dictionary<string, Func<int, CapturedFrame>>
+        {
+            ["dxgi"] = _ => throw new InvalidOperationException("dxgi unavailable"),
+            ["gdi"] = q => new CapturedFrame(new byte[] { 0xff, 0xd8, 0xff, 0xd9 }, 1920, 1080, "gdi")
+        };
+        var fallback = DirectScreenCapture.CaptureWith("auto", 75, fakeBackends, true);
+        check(fallback.Capture == "gdi" && fallback.Width == 1920 && fallback.Height == 1080, "auto 抓屏在 DXGI 失败时自动回退至 GDI");
+        bool explicitDxgiFailed = false;
+        try { DirectScreenCapture.CaptureWith("dxgi", 75, fakeBackends, true); } catch (InvalidOperationException) { explicitDxgiFailed = true; }
+        bool nonWinRejected = false;
+        try { DirectScreenCapture.CaptureWith("auto", 75, fakeBackends, false); } catch (PlatformNotSupportedException) { nonWinRejected = true; }
+        check(explicitDxgiFailed && nonWinRejected, "显式抓屏不回退且非 Windows 平台受控拒绝");
     }
     private static async Task Send(ClientWebSocket socket, object value, CancellationToken token) => await socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(value)), WebSocketMessageType.Text, true, token);
     private static async Task<JsonElement> Receive(ClientWebSocket socket, CancellationToken token)

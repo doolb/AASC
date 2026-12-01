@@ -25,6 +25,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "virtualDesktop")] public bool VirtualDesktop { get; set; }
         [DataMember(Name = "autoSleep")] public bool AutoSleep { get; set; }
         [DataMember(Name = "browserBandwidth",EmitDefaultValue=false)] public string? BrowserBandwidth { get; set; }
+        [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
+        [DataMember(Name = "quality")] public int Quality { get; set; }
         [DataMember(Name = "kind")] public string? Kind { get; set; }
         [DataMember(Name = "code")] public int Code { get; set; }
         [DataMember(Name = "x")] public float X { get; set; }
@@ -60,6 +62,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "error", EmitDefaultValue = false)] public string? Error { get; set; }
         [DataMember(Name = "video")] public bool Video { get; set; }
         [DataMember(Name = "webrtc")] public bool WebRtc { get; set; }
+        [DataMember(Name = "snapshot")] public bool Snapshot { get; set; }
+        [DataMember(Name = "captures", EmitDefaultValue = false)] public string[]? Captures { get; set; }
         [DataMember(Name = "telemetry")] public bool Telemetry { get; set; }
         [DataMember(Name = "power")] public bool Power { get; set; }
         [DataMember(Name = "audio")] public bool Audio { get; set; }
@@ -102,8 +106,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly Dictionary<WebSocket, SemaphoreSlim> authenticated = new Dictionary<WebSocket, SemaphoreSlim>();
         private readonly SemaphoreSlim configGate = new SemaphoreSlim(1,1);
         private readonly SemaphoreSlim telemetryGate = new SemaphoreSlim(1,1);
+        private readonly SemaphoreSlim snapshotGate = new SemaphoreSlim(1, 1);
         private System.Diagnostics.Process? telemetry;
         private Task? telemetryOutput;
+        private DirectScreenCapture? screenCapture;
 
         public void Start(PluginContext context)
         {
@@ -136,8 +142,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             foreach (string prefix in ListenerAddress.HttpPrefixes(capabilities.ListenAddress, config.Port))
                 listener.Prefixes.Add(prefix);
             stop = new CancellationTokenSource();
-            try { listener.Start(); accept = Task.Run(AcceptAsync); }
-            catch { listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+            try { listener.Start(); screenCapture = new DirectScreenCapture(); accept = Task.Run(AcceptAsync); }
+            catch { screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
         }
 
         private async Task AcceptAsync()
@@ -218,7 +224,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
                         Authentication=(host as IHostAuthenticationSettings)?.GetAuthenticationState(),
                         WebRtc=File.Exists(config.BrowserMediaPath)&&File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),
-                        Video=File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
+                        Video=File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),
+                        Snapshot=DirectScreenCapture.IsSupported,
+                        Captures=DirectScreenCapture.SupportedCaptures,
+                        Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
                     if(protocol==2) await ReplyAsync(socket,send,new RemoteReply { Type="config.current",Data=Json(options!.Read()) },cancel.Token).ConfigureAwait(false);
                     if(protocol==2) feedback = Task.Run(async () => {
                         while(!cancel.IsCancellationRequested) {
@@ -275,11 +284,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 if(request.Id!=rtcRequestId) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Error="rtc_stale_session",Id=request.Id},cancel.Token).ConfigureAwait(false);break; }
                                 await rtc.SignalAsync(request).ConfigureAwait(false);break;
                             case "rtc.stop": await StopVideoAsync().ConfigureAwait(false);await WaitNativeIdleAsync(cancel.Token).ConfigureAwait(false);break;
-                            case "rtc.offer": case "video.start": case "desktop.snapshot":
+                            case "desktop.snapshot":
+                                if (protocol != 2) throw new InvalidDataException("视频和截图要求协议 v2");
+                                await HandleSnapshotAsync(socket, send, request, protocol, cancel.Token).ConfigureAwait(false);
+                                break;
+                            case "rtc.offer": case "video.start":
                                 if(protocol!=2) throw new InvalidDataException("视频和截图要求协议 v2");
                                 if(mediaOperation is { IsCompleted:false } && video!=null && !video.Active) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="media_pending"},cancel.Token).ConfigureAwait(false);break; }
                                 if(video?.Active==true) {
-                                    if(request.Type=="desktop.snapshot") { video.Snapshot(); break; }
                                     await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="video_already_started"},cancel.Token).ConfigureAwait(false);break;
                                 }
                                 if(request.Type=="rtc.offer" && (!File.Exists(config.BrowserMediaPath)||request.Data==null||request.Data.Length>65536)) {
@@ -293,13 +305,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 mediaCancel?.Dispose();mediaCancel=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                                 var operationToken=mediaCancel.Token;
                                 var currentVideo=video=new NativeVideoBridge(host.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);
-                                bool snapshot = request.Type=="desktop.snapshot";
                                 bool useRtc = request.Type=="rtc.offer";
                                 string? bandwidth=useRtc?options!.Read().BrowserBandwidth:null;
                                 WebRtcBridge? currentRtc=null;
                                 string? requestId=request.Id;
                                 if(useRtc)rtcRequestId=requestId;
-                                await ReplyAsync(socket,send,new RemoteReply { Type=snapshot ? "desktop.pending" : "video.pending",Id=requestId },cancel.Token).ConfigureAwait(false);
+                                await ReplyAsync(socket,send,new RemoteReply { Type="video.pending",Id=requestId },cancel.Token).ConfigureAwait(false);
                                 mediaOperation=Task.Run(async()=>{
                                     bool failed=false,cleaned=false;
                                     try {
@@ -319,9 +330,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                             if(kind==7) { if(bytes.Length==8) await ReplyAsync(socket,send,new RemoteReply { Type="input.feedback",Data=BitConverter.ToSingle(bytes,0).ToString(System.Globalization.CultureInfo.InvariantCulture)+","+BitConverter.ToSingle(bytes,4).ToString(System.Globalization.CultureInfo.InvariantCulture) },operationToken).ConfigureAwait(false); return; }
                                             if(currentRtc!=null && (kind==1||kind==2)) { await currentRtc.PacketAsync(kind,bytes).ConfigureAwait(false);return; }
                                             await BinaryAsync(socket,send,bytes,kind,protocol,operationToken).ConfigureAwait(false);
-                                        },operationToken,snapshot,bandwidth).ConfigureAwait(false);
-                                        if(snapshot) { currentVideo.Dispose();if(ReferenceEquals(video,currentVideo))video=null;await WaitNativeIdleAsync(operationToken).ConfigureAwait(false);cleaned=true; }
-                                        await ReplyAsync(socket,send,new RemoteReply { Type=snapshot ? "desktop.ready" : "video.ready",Id=requestId },operationToken).ConfigureAwait(false);
+                                        },operationToken,false,bandwidth).ConfigureAwait(false);
+                                        await ReplyAsync(socket,send,new RemoteReply { Type="video.ready",Id=requestId },operationToken).ConfigureAwait(false);
                                         if(currentRtc!=null) {
                                             Task ended=await Task.WhenAny(currentRtc.Completion,currentVideo.Completion).ConfigureAwait(false);
                                             await ended.ConfigureAwait(false);
@@ -334,7 +344,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                             try { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=requestId,Error="native_media_failed"},cancel.Token).ConfigureAwait(false); }catch(Exception){}
                                         }
                                     } finally {
-                                        if((snapshot||failed)&&!cleaned) { currentRtc?.Dispose();if(ReferenceEquals(rtc,currentRtc))rtc=null;currentVideo.Dispose(); if(ReferenceEquals(video,currentVideo))video=null;await WaitNativeIdleAsync(cancel.Token).ConfigureAwait(false); }
+                                        if(failed&&!cleaned) { currentRtc?.Dispose();if(ReferenceEquals(rtc,currentRtc))rtc=null;currentVideo.Dispose(); if(ReferenceEquals(video,currentVideo))video=null;await WaitNativeIdleAsync(cancel.Token).ConfigureAwait(false); }
                                     }
                                 });
                                 break;
@@ -482,6 +492,59 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             try { await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, token).ConfigureAwait(false); }
             finally { send.Release(); }
         }
+        [DataContract]
+        private sealed class SnapshotMetadata
+        {
+            [DataMember(Name = "capture")] public string Capture { get; set; } = "";
+            [DataMember(Name = "width")] public int Width { get; set; }
+            [DataMember(Name = "height")] public int Height { get; set; }
+        }
+
+        private async Task HandleSnapshotAsync(WebSocket socket, SemaphoreSlim send, RemoteRequest request, int protocol, CancellationToken token)
+        {
+            string mode;
+            int quality;
+            try
+            {
+                mode = DirectScreenCapture.NormalizeMode(request.Capture);
+                quality = DirectScreenCapture.NormalizeQuality(request.Quality);
+            }
+            catch (ArgumentException ex)
+            {
+                await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_snapshot_request", Data = ex.Message }, token).ConfigureAwait(false);
+                return;
+            }
+            DirectScreenCapture captureService = screenCapture ?? throw new ObjectDisposedException(nameof(RemoteGamepadPlugin));
+            string? requestId = request.Id;
+            await ReplyAsync(socket, send, new RemoteReply { Type = "desktop.pending", Id = requestId }, token).ConfigureAwait(false);
+            _ = Task.Run(async () =>
+            {
+                bool acquired = false;
+                try
+                {
+                    acquired = await snapshotGate.WaitAsync(10000, token).ConfigureAwait(false);
+                    if (!acquired) throw new TimeoutException("抓屏并发排队超时");
+                    token.ThrowIfCancellationRequested();
+                    CapturedFrame frame = captureService.Capture(mode, quality);
+                    await BinaryAsync(socket, send, frame.Data, 3, protocol, token).ConfigureAwait(false);
+                    string metadata = Json(new SnapshotMetadata { Capture = frame.Capture, Width = frame.Width, Height = frame.Height });
+                    await ReplyAsync(socket, send, new RemoteReply { Type = "desktop.ready", Id = requestId, Data = metadata }, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException && token.IsCancellationRequested))
+                {
+                    if (!string.IsNullOrEmpty(dataDirectory))
+                    {
+                        try { File.WriteAllText(Path.Combine(dataDirectory!, "last-snapshot-error.log"), ex.ToString()); } catch (Exception) { }
+                    }
+                    try { await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = requestId, Error = "snapshot_failed", Data = ex.Message }, token).ConfigureAwait(false); } catch (Exception) { }
+                }
+                finally
+                {
+                    if (acquired) snapshotGate.Release();
+                }
+            }, token);
+        }
+
         public PluginWebPage? GetPage(string relativePath)
         {
             if (relativePath != "/") return null;
@@ -493,6 +556,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if (listener == null) return;
             power?.Dispose();
             stop!.Cancel();
+            screenCapture?.Dispose(); screenCapture = null;
             listener.Close();
             lock (gate) foreach (WebSocket socket in connections) socket.Abort();
             try { accept?.GetAwaiter().GetResult(); } catch (Exception) { }

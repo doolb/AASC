@@ -8,6 +8,9 @@
     <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" />
     <EmbeddedResource Include="../../../virtual-desktop-client/web/index.html" Link="remote-gamepad.html" LogicalName="remote-gamepad.html" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="HostTests" />
+  </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net471'">
     <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>

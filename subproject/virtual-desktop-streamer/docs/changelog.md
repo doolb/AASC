@@ -1,5 +1,12 @@
 # 变更记录
 
+### RemoteGamepad 抓屏
+
+- ✅ [2026-12-01] 修复 DXGI 静态桌面截图：插件持续持有复制会话、复用 staging 并缓存最近有效像素；显示模式变化/会话失效先清空缓存后重建，停用串行释放。
+  - `DirectScreenCapture.cs`、`DesktopFrameCache.cs`、`DxgiCaptureSession.cs`、`RemoteGamepadPlugin.cs`：有缓存零等待；仅鼠标事件沿用已有桌面，冷启动有限等待首个桌面更新，避免61新会话返回的全黑占位纹理；auto保留GDI真实来源，显式dxgi不回退。
+  - `DesktopCaptureChecks.cs`、`MediaChecks.cs`、`scripts/test-dxgi-cache-windows.ps1` 与 `test:dxgi:windows`：249项工作区检查和双框架构建通过；61静态10次、鼠标8次、方向/分辨率切换恢复通过，DXGI/GDI对照逐像素一致；本地静态JPEG约8.6–13.2ms，多实体主屏切换待补测。
+  - 已部署61并同步 `withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll`，SHA-256 `502c16ed85d7ef39f4d7cafbd95f1441fc4fb37ddabf08122f03d35bad2f4c24`。临时测试插件已停用删除，原显示模式/前台窗口/鼠标已恢复；报告在 `artifacts/dxgi-cache-61/`。独立Windows插件不影响Offline APK产物状态。
+
 ### 监听地址与端口配置
 
 - ✅ [2026-11-28] 以 `listen-address`、`port` 替换新配置中的 `prefix`，支持 `0.0.0.0` 全网卡监听并保留旧配置读取兼容。

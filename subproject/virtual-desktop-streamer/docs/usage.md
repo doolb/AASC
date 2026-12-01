@@ -54,3 +54,7 @@ WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面
 修改后重启 Streamer。0.0.0.0 表示监听所有网卡；浏览器仍访问真实 IP，例如 `http://192.168.1.101:38890/`，本机访问 `http://127.0.0.1:38890/`。插件音视频端口由 remote-gamepad.json 的 port 独立设置，当前为 38960。新字段必须一起提供，端口范围 1–65535；支持原先显式私有 IPv4/回环模式。旧 prefix 可读取，HTTP 配置再次保存时转为新字段；旧 HTTPS 保留旧格式，不静默降级。新字段完整时优先于旧 prefix。
 
 SDK 向插件提供管理端口，回环跨端口来源认证随之更新。全网卡模式下，媒体实际地址来自请求本地端点；浏览器、原生工作进程不会连接 0.0.0.0。安装脚本新增 `-ListenAddress 0.0.0.0 -Port 38890 -AllowLanHttp`，旧 `-ListenerPrefix` 参数兼容保留，两种参数不能混用。使用自定义 PluginHome 时传真实目录，避免目录联接触发路径保护。
+
+## 直接截图与静态桌面缓存
+
+协议v2发送 `desktop.snapshot`，可带 `capture: auto|dxgi|gdi`（默认auto）及 `quality: 1..100`（默认85）。`desktop.ready.data` 中的capture、width、height反映实际来源与尺寸。DXGI会话在首次使用后持续保留，静态桌面返回最近有效画面；仅鼠标更新沿用已有桌面像素，本次不额外合成硬件光标。刚启动尚无有效桌面帧时auto可暂用GDI，显式dxgi仍返回snapshot_failed；显示模式变化会清除旧缓存并重建。停用插件会释放会话。

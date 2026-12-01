@@ -53,3 +53,21 @@ WebSocket = GET /session；拒绝 URL 查询参数；最多十二工作连接，
 自测层级 = Linux 假后端验证队列/引用计数/租约/失败清理 + 真实 HTTP/WebSocket → 原 EXE 全量补丁审计 → Windows Framework 实际透明代理/跨域值/卸载 → Windows 实际宿主键鼠/XInput/断线/有声 PCM → 39 的真实 Chromium 跨端口/WebAudio/网页输入/失焦/手机布局
 边界 = 不创建插件视频对象；原四通道保持；原生完整客户端切换尚需实机回归；震动能力 false；旧 remote-gamepad TCP、物理手柄浏览器采集、多显示器选择和长时性能暂未实现/验收
 ```
+
+```text
+直接抓屏协议 = session.ready 声明 snapshot 与 captures=[dxgi,gdi]；desktop.snapshot 可选 capture(auto|dxgi|gdi|bitblt, 默认 auto) 与 quality(1..100, 默认 85)
+抓屏路由 = protocol == 2 → 校验 capture 与 quality → 通过单并发门控异步执行 DirectScreenCapture → 先回 desktop.pending → 发二进制 kind=3 + JPEG → 回 desktop.ready(data={capture,width,height})；不触发 NativeVideoBridge 宿主进程
+采集调度表 = 映射表 { "dxgi": CaptureDxgi, "gdi": CaptureGdi }；别名 "bitblt" -> "gdi"；"auto" 按 ["dxgi", "gdi"] 顺序尝试并在前项失败时回退，显式方式失败直接抛出
+已有声明 = DirectScreenCapture 参数与 JPEG 编码 / RemoteGamepadPlugin 启停及 snapshotGate / 旋转像素算法
+新增定义 = DesktopFrameCache { topology, session, latestPixels, disposed, gate }；DxgiSession { device, context, output, duplication, staging, rotation }
+会话生命周期 = 插件启动创建采集服务 → 首次 DXGI 请求创建复制会话 → 跨截图复用设备与 staging → 插件停用串行等待采集完成并释放全部资源
+主显示器识别 = MonitorFromPoint 主屏 → GetMonitorInfo 与 EnumDisplaySettingsEx 获取设备名/坐标/方向/尺寸/刷新率 → 枚举 DXGI 适配器和输出并匹配主屏 → 在所属适配器创建设备及复制会话
+DXGI采集 = 每次请求比较显示指纹 → 变化则先清空缓存并释放会话 → 有缓存时 AcquireNextFrame(0)，无缓存时有限等待150ms → 成功时区分桌面更新与鼠标事件：桌面更新读取纹理，仅鼠标事件保留已有桌面缓存并继续有界查询→ staging复制/Map/逐行BGRA回读/Unmap → 方向修正 → 校验采集前后显示指纹一致 → 原子更新像素及尺寸 → 按本次quality编码JPEG
+静态画面边界 = WAIT_TIMEOUT不销毁有效会话；有缓存则立即使用最近画面，无缓存则抛出等待失败；auto可返回标记为gdi的GDI画面，显式dxgi不回退
+失效恢复 = 采集COM错误先清空旧缓存并释放会话 → 本次最多重建一次 → 仍失败则按实际错误返回；显示指纹查询失败也清空旧缓存，不能返回旧屏图像
+鼠标变化 = 不按尝试次数丢弃成功帧；记录鼠标事件类别并归还帧，有桌面缓存时继续返回有效画面，无缓存则在150ms预算内等待首个桌面更新；每次最多8个事件防止鼠标洪泛；桌面更新时间/累计帧/元数据存在时才复制桌面纹理，绝不按像素全黑判无效；本次不额外合成独立硬件光标
+并发释放 = 单实例锁保护会话与缓存；Dispose幂等并禁止后续重新创建；每次成功Acquire恰好ReleaseFrame，Map后始终Unmap，临时纹理引用每次释放
+方向校验 = 固定非对称像素验证四种旋转；失效/主屏变化/方向变化后不得复用旧像素；61静态10次/鼠标8次/方向与尺寸切换恢复通过，GDI对照像素一致
+实机自测入口 = npm run test:dxgi:windows -- -AssemblyPath <net471插件DLL> -OutputDirectory <报告目录> [-ChangeDisplayModes]；交互桌面运行，模式切换仅显式开关启用，finally恢复显示/鼠标/前台窗口并释放采集服务；报告与JPEG保留在产物目录
+GDI采集 = GetSystemMetrics(0/1) 校验宽高 → GetDC(0) → CreateCompatibleDC → CreateCompatibleBitmap → BitBlt(SRCCOPY) → GdipCreateBitmapFromHBITMAP → 内存 IStream JPEG 编码 → finally 释放 HBITMAP/HDC/GDI+
+```

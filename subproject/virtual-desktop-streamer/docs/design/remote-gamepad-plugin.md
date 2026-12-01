@@ -37,3 +37,24 @@ WebSocket 首条消息在五秒内提交 `session.authenticate`，使用现有�
 已通过 Windows 实际程序的错误令牌拒绝、F13 按下/抬起、鼠标位置/按钮、全部 XInput 按钮/扳机/摇杆字段、断线松键和系统回环音频验证；音频实测 49920 字节、峰值 3599，格式 48000/2/16。真实 Framework AppDomain 验证代理、DTO、PCM、运行中卸载释放和 DLL 替换，额外覆盖媒体管理网页路由。
 
 从 39 上的真实 Chromium 访问 101 管理路由，已验证跨端口认证、WebAudio PCM 调度、网页控制、失焦释放、无令牌持久化、断开和手机布局。音频验证期间由 Windows 测试产生低幅度短音；静音时没有音频帧不等于故障。精确执行结果见 task 与 changelog。
+
+## 直接 GDI 与 DXGI 抓屏（不走宿主，2026-12-01）
+
+2026-12-01 会话修复设计：插件持有可释放的采集服务，首次使用 DXGI 时初始化并跨请求保留复制会话、staging 纹理及最近有效 BGRA 像素/尺寸。请求时有缓存即零等待查询最新帧，静态桌面返回缓存；首次尚无帧最多等待 150ms，auto 可回退 GDI，显式 dxgi 保持真实错误。采用按需采集，不运行持续回读线程，避免闲置时占用 GPU/CPU。主显示器设备、坐标、方向、尺寸、刷新率变化或会话失效时先废弃缓存并重建，最多重试一次；查询显示状态失败同样不得返回旧缓存。仅鼠标变化帧作为有效事件接收并归还，不按尝试次数丢弃；有桌面缓存则沿用，无缓存则在150ms内等待桌面更新，每次最多处理8个事件。61实测新会话的首个仅鼠标事件曾带全黑纹理，故用桌面更新元数据判断是否复制，不以全黑像素作为拒绝条件；本次不新增独立硬件光标合成。插件停用与采集串行清理，旧请求不能在停用后重建会话。旧版“刷新后成功”仅证明等待新帧是可能原因之一，验收同时覆盖静态、鼠标与显示切换。API依据：[DXGI 帧更新元数据](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_outdupl_frame_info)、[Microsoft AcquireNextFrame](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutputduplication-acquirenextframe)。
+
+在无完整视频组件（`video: false`）或需要独立快速抓屏时，`RemoteGamepad` 插件需要不依赖宿主 `NativeVideoBridge` / `Client.Core.exe` / `ffmpeg` 的直接桌面截图能力：
+
+- **能力与协议**：
+  - `session.ready` 新增 `snapshot`（Windows 上为 `true`）与 `captures`（`["dxgi", "gdi"]`）字段。
+  - `RemoteRequest` 对 `desktop.snapshot` 新增可选字段 `capture`（`"auto"` | `"dxgi"` | `"gdi"`，兼容 `"bitblt"` 别名，默认 `"auto"`）和 `quality`（`1..100`，默认 `85`）。
+  - `desktop.snapshot` 直接调用插件内置的 `DirectScreenCapture`，不再启动宿主视频/截图工作进程；也不因 `video: false` 或原生会话占用而失败。
+- **采集实现（单 DLL 自包含，无外部依赖）**：
+  - **DXGI (`dxgi`)**：通过纯 P/Invoke 与 COM vtable 调用 `d3d11.dll` / `dxgi.dll`（枚举当前主屏的适配器/输出 → `D3D11CreateDevice` → `IDXGIOutput1::DuplicateOutput` → `AcquireNextFrame` → 复用 CPU Staging Texture），将桌面 BGRA 像素通过 `gdiplus.dll`（`GdipCreateBitmapFromScan0` + `GdipSaveImageToStream`）编码为 JPEG；跨请求复用会话与缓存，有限处理更新事件并在停用时释放资源。
+  - 读取复制会话 `Rotation`，编码前按桌面方向旋转像素，90°/270° 交换输出宽高；未知方向报错，`auto` 可回退 GDI。已有有效缓存时静态桌面立即复用；新建会话尚无有效桌面更新时才保持有限等待/真实失败。
+  - **GDI (`gdi` / `bitblt`)**：使用 `user32.dll` / `gdi32.dll` `BitBlt` 抓取主显示器交互桌面，通过 `gdiplus.dll`（`GdipCreateBitmapFromHBITMAP` + `GdipSaveImageToStream`）在内存中直接编码为 JPEG，不落临时文件。
+  - **统一调度与回退**：通过表驱动映射调度 `dxgi` 与 `gdi`；`auto` 模式下优先尝试 `dxgi`，不可用或采集失败时自动回退到 `gdi`；显式指定 `dxgi` 或 `gdi` 时失败直接返回 `operation.error`。
+- **响应与边界**：
+  - 继续沿用协议 v2 响应流程：`desktop.pending` → 二进制帧（首字节 `3` + 完整 JPEG）→ `desktop.ready`（`data` 附带 `{"capture":"...","width":...,"height":...}`）。
+  - 使用单并发信号量防止同时堆积抓屏占用过多显存/内存。Linux 测试仅验证协议契约、参数校验、映射/回退逻辑及平台拒绝边界；实际 Windows 交互桌面 GDI/DXGI 像素采集需部署到目标 Windows 机验证。
+
+2026-12-01 已完成：249 项工作区自测通过，net471/net10.0 构建通过；61 实机 10 次静态截图全部复用同一会话和缓存（本地采集/JPEG 8.6–13.2ms），8 次仅鼠标事件返回原桌面缓存，颜色变化正常替换像素；方向切换、1280×800→160×256 分辨率切换及恢复均产生新会话，方向/分辨率阶段 DXGI 与 GDI 对照逐像素一致。最终恢复1280×800并恢复前台游戏窗口和鼠标；实际WS连续15次截图正确返回来源/尺寸，动态稳定阶段约44.7–69.4ms（含JPEG及LAN，不是GPU耗时）。多物理显示器主屏切换未实测，由模拟状态机覆盖。
