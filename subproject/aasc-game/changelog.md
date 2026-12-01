@@ -6,6 +6,9 @@
   - 新增几何自测、替换浏览器示例自测并接入npm入口；综合几何与鼠标/触屏两项流程通过，最终88面及折痕与原作精确一致。使用SDDM :0的Intel HD Graphics 610硬件Chromium；完整连续播放专项复验通过（92.1秒），33步均有连续中间帧，66.6秒记录窗口内2581次绘制；保留首次CDP超时失败，SDDM显示会话唤醒后调度恢复。35个模块语法与差异空白检查通过，筛选占位不计真实用例。
   - 同步design/spec/task/todo/usage/self-test及索引；独立静态站点不影响Offline发布产物。发布结果另记。
 
+  - 运行时代码`f11c4139`已推送master；38个静态文件/967917字节原子发布至 https://c.aasc.us/mnt/game/gami/ ，公网38资源及首页全部HTTP200、大小与SHA-256一致。清单摘要`95863dbfc2d98a85ee40a06c7ccfa374be923ec2068c189a51da1ccb9ab9f50c`；旧版保留于`/home/as/a/game/gami.backup-gami-publish-replay-20261201-ml2rhmkl`。
+  - 公网SDDM :0硬件Chromium三项复验全部通过：鼠标26.8秒、触屏21.4秒、从白纸连续33步62.3秒；增加前后步骤、2倍反折中间帧及关闭后停止绘制断言。全程记录54.6秒内2771次绘制（约50.8次/秒），每步40至146个中间采样，最终副本与原作面片/折痕精确一致。鼠标、触屏实际renderer均为Intel HD Graphics 610，零页面/资源错误，未请求旧PNG或成品JSON；真实手机未验收。证据`tmp/gami-replay-public/`、`tmp/gami-replay-capture/public.log`和`tmp/gami-publish-replay-20261201-ml2rhmkl/`；重复复验与筛选占位不计新增唯一用例。纯发布仅更新本日志。
+
 ### 鸢一折纸示例需求纠正
 
 - ✅ [2026-12-01] 确认用户需要动态实时运算过程，图片步骤版不满足该需求；完成现有折叠求解器与原鼠标记录审查。
