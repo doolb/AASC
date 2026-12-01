@@ -6,6 +6,9 @@
   - 按用户要求在SDDM DISPLAY=:0有界面Chromium验收，实际Intel HD Graphics 610硬件WebGL；鼠标/触屏两项流程通过（229/239秒），48项几何检查通过，32个运行时模块语法及差异空白检查通过。证据`tmp/gami-examples-sddm/`；筛选占位和跳过不计通过，真实手机未验证。
   - 同步design/spec/task/todo/usage/self-test及索引，移除示例实施待办。独立静态站点不影响Offline产物状态；发布结果另记。
 
+  - 运行时代码`422ddf6e`已推送master；68个静态文件/4142608字节原子发布至 https://c.aasc.us/mnt/game/gami/ ，公网68资源及首页全部HTTP200且大小/SHA-256一致。清单摘要`c6783033903200f1be269249798aa14b0551230106fb470dccbd675743d492e9`；旧版保留于`/home/as/a/game/gami.backup-gami-publish-examples-20261201-zvm_dtn5`。
+  - 公网同样使用SDDM :0、Intel HD Graphics 610硬件Chromium。首次综合脚本完成桌面入口、原图、成品打开和刷新断言，随后切换isMobile导致Puppeteer自动reload，点击隐藏首页按钮失败；不计整项通过。改用固定390×844触屏会话复验，步骤/原图/副本/刷新/焦点及资源错误检查全部通过（约100秒）。发布证据`tmp/gami-publish-examples-20261201-zvm_dtn5/`，公网截图与日志`tmp/gami-examples-public/`；重复复验不新增本地唯一用例数。纯发布仅补充本日志。
+
 ### 鸢一折纸示例方案
 
 - ✅ [2026-12-01] 核对实际纸鹤成品存档、33张过程截图与动作记录，整理示例列表、步骤查看和成品副本打开方案。
