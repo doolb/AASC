@@ -1,3 +1,4 @@
+import {initExamples} from './examples.mjs';
 import {createReverseModel} from './reverse-fold.mjs';
 import {initCraneGuide} from './crane-guide.mjs';
 import {axisDistance} from './crease-graph.mjs';
@@ -221,6 +222,14 @@ function valid(d){
   const num=n=>Number.isFinite(n)&&Math.abs(n)<10000, color=c=>/^#[0-9a-f]{6}$/i.test(c);
   return d?.version===1&&typeof d.name==='string'&&d.name.length<=100&&Array.isArray(d.items)&&d.items.length>0&&d.items.length<=512&&new Set(d.items.map(i=>i.id)).size===d.items.length&&d.items.every(i=>(i.elevation===undefined||num(i.elevation))&&validFoldHistory(i)&&validGripMetric(i.gripMetric)&&typeof i.id==='string'&&color(i.front)&&color(i.back)&&Number.isInteger(i.seed)&&[i.x,i.y,i.rot].every(num)&&Array.isArray(i.faces)&&i.faces.length>0&&i.faces.length<=512&&i.faces.every(f=>Array.isArray(f)&&f.length>=3&&f.length<=128&&f.every(p=>Array.isArray(p)&&p.length===5&&p.every(num)))&&validHeldFold(i)&&validBaseFold(i)&&validPetalFold(i)&&validPaperTopology(i)&&validPins(i.gripPins)&&pinsMatch(heldFaces(i),i.gripPins));
 }
+// 示例必须通过同一存档校验；先保存独立副本，失败时保留当前工作台和旧作。
+initExamples({openCopy(data){
+  if(!valid(data))throw Error('示例存档无效，无法打开');
+  const copy=structuredClone(data);copy.id=uid();copy.name='千纸鹤 · 示例副本';copy.time=Date.now();copy.active=copy.items[0].id;
+  const next=[copy,...saves];
+  try{localStorage.setItem(storageKey,JSON.stringify(next))}catch{throw Error('本机空间不足，请先导出已有作品')}
+  saves=next;enter(copy);tool='place';scene.reframe();render();
+}});
 $('import').onclick=()=>$('file').click();$('file').onchange=async()=>{
   const f=$('file').files[0];$('file').value='';if(!f)return;
   try{if(f.size>4e6)throw Error();const d=JSON.parse(await f.text());if(!valid(d))throw Error();

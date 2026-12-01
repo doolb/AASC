@@ -1,3 +1,10 @@
+## 2026-12-01 折纸示例列表（本地验证完成）
+
+- 来源检查：33张example-crane-*.png逐字节匹配tmp/gami-reverse-visual-final原图；example-crane-desk.json与final-after-pose.json完整等价，88面，JSON仅压缩空白。全部示例图片与成品共3194356字节。
+- tmp/gami-examples-units.log：48项几何通过、24项浏览器因无图形会话明确跳过；32个运行时模块语法检查通过。此轮未修改折叠求解器。
+- tmp/gami-examples-v1/browser.log：软件浏览器鼠标通过，触屏在关闭后焦点恢复断言失败。已改为close事件显式恢复焦点；不能将本轮记为两项通过。
+- 按用户要求切换SDDM DISPLAY=:0、XAUTHORITY=/tmp/xauth_NmdoXo，独立有界面Chromium；最终鼠标/触屏复验记录tmp/gami-examples-sddm/，实际renderer与截图随测试保存。鼠标229秒、触屏239秒，两项实际用例全部通过；15个筛选文件占位不计用例。两端renderer均为ANGLE Intel HD Graphics 610 / OpenGL 4.6，截图为DPR1。覆盖全部33图解码、目录及前后切换、放大/返回、旧作保留、成品材料一致、失败重试/迟到响应/存储不足、刷新、320/390竖屏与844横屏无横向溢出。不等同真实手机验收。
+
 ## 2026-12-01 传统纸鹤内反折修复（本地验证完成）
 
 - `tmp/gami-reverse-v2/units-release.log`：48项几何/材料通过，22项浏览器明确跳过。新用例覆盖双面反向开合、两分支连续衔接、所有面内点对距离、夹层顺序、回拖/取消/刷新、未合拢禁止提交、非法模型和旧夹层兼容。完整几何路线验证三次反折及展开头部后恢复颈尾序列。

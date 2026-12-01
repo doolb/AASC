@@ -13,3 +13,5 @@
 - [鸢一折纸工作台伪代码](spec/gami.md)
 - [单鼠标折纸流程与内反折伪代码](spec/gami-mouse-workflow.md)
 - [迷途猪物件编辑 HUD 与独立暂停伪代码](spec/pig-game-editor-hud.md)
+
+- [折纸示例伪代码](spec/gami-examples.md)

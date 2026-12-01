@@ -14,3 +14,5 @@
 - [窗前折纸工作台](design/gami.md)
 - [单鼠标折纸流程与内反折设计](design/gami-mouse-workflow.md)
 - [迷途猪物件编辑 HUD 与独立暂停](design/pig-game-editor-hud.md)
+
+- [折纸示例列表与实际步骤](design/gami-examples.md)
