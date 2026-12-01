@@ -6,6 +6,9 @@
   - 从首页白纸按画面定位完成标准路线的颈尾/头反折和双翼；最终88面、刷新一致。证据`tmp/gami-reverse-visual-final/`，原始成品`33-standing-crane.png`。重叠纸层仍较密集，无连续录像；不将此结论扩展为所有操作易用或真实手机验收。
   - 同步design/spec/task/todo/usage/self-test/ref，移除本项实施待办；示例列表与真实Android/iOS仍待处理。当前为对称折脊约束几何，不是通用接触物理；独立静态站点不影响Offline产物状态。发布结果另记。
 
+  - 运行时代码`c4080d24`已推送master；32个静态文件/930933字节原子发布至 https://c.aasc.us/mnt/game/gami/ 。公网32文件与首页全部HTTP200，大小/SHA-256一致；清单摘要`e0c8a2f68df4da29d9a833d30cde0ae89b8e62f12eff45df2456a0af7b1f04ec`。
+  - 旧版保留于`/home/as/a/game/gami.backup-gami-publish-reverse-20261201-70wtr5k6`；发布证据`tmp/gami-publish-reverse-20261201-70wtr5k6/`。公网鼠标与触屏2项实际复验全部通过，覆盖反折回拖/取消/刷新、竖起/撤销/陈列保存；约213秒，筛选占位与重复复测不新增计数，证据`tmp/gami-reverse-public/`。纯发布记录仅更新本日志。
+
 ### 鸢一折纸标准折法对照
 
 - ✅ [2026-12-01] 查阅Origami-Fun与Origami.me传统纸鹤教程，对照现有提示、测试和夹层实现，确认颈尾折法存在结构能力缺口。
