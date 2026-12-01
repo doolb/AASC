@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net471</TargetFramework><AssemblyName>Aasc.Streamer.Test.InteractiveProbe</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" /></ItemGroup>
+</Project>

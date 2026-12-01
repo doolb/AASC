@@ -26,6 +26,8 @@ async function main() {
     const nativeCompiler = process.env.DX12_PROBE_NATIVE_CXX || 'g++';
     const windowsCompiler = process.env.DX12_PROBE_WIN_CXX || (process.platform === 'win32' ? 'g++' : 'x86_64-w64-mingw32-g++');
     const common = ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror'];
+    await run(windowsCompiler, [...common, '-static', path.join(source, 'decode-support.cpp'),
+        '-o', path.join(output, 'DecodeSupport.exe'), '-ld3d12', '-ld3d11', '-ldxgi', '-luuid']);
     const referenceTest = path.join(output, process.platform === 'win32' ? 'reference-tests.exe' : 'reference-tests');
     await run(nativeCompiler, [...common, path.join(source, 'reference-tests.cpp'), '-o', referenceTest]);
     await run(referenceTest, []);
@@ -41,8 +43,12 @@ async function main() {
     await run(windowsCompiler, [...common, '-static', '-static-libgcc', '-static-libstdc++',
         path.join(source, 'main.cpp'), '-o', path.join(output, 'Dx12ComputeProbe.exe'),
         '-lbcrypt', '-ld3d12', '-ld3d11', '-ldxgi', '-ld3dcompiler_47', '-lole32', '-luuid']);
+    for (const [name, flags] of [['AascGpuEncoder.dll', ['-shared']], ['NativeEncoderProbe.exe', ['-DAASC_NATIVE_PROBE']]]) {
+        await run(windowsCompiler, [...common, '-static', ...flags, path.join(source, 'native-session.cpp'),
+            '-o', path.join(output, name), '-lbcrypt', '-ld3d12', '-ld3d11', '-ldxgi', '-ld3dcompiler_47', '-lole32', '-luuid']);
+    }
     await fs.mkdir(path.join(output, 'shaders'), { recursive: true });
-    const files = ['Dx12ComputeProbe.exe', 'shaders/color-convert.hlsl', 'shaders/transform.hlsl', 'shaders/intra.hlsl', 'shaders/intra-core.h', 'shaders/packet.hlsl', 'test-dx12-compute-windows.ps1'];
+    const files = ['Dx12ComputeProbe.exe', 'NativeEncoderProbe.exe', 'AascGpuEncoder.dll', 'DecodeSupport.exe', 'shaders/color-convert.hlsl', 'shaders/transform.hlsl', 'shaders/intra.hlsl', 'shaders/intra-core.h', 'shaders/packet.hlsl', 'test-dx12-compute-windows.ps1'];
     for (const file of files.filter(file => file.startsWith('shaders/'))) await fs.copyFile(path.join(source, file), path.join(output, file));
     // CPU和GPU共用唯一来源码表，避免两份表维护漂移。
     const tables = (await fs.readFile(path.join(source, 'cavlc-tables.h'), 'utf8'))
@@ -55,7 +61,7 @@ async function main() {
     await fs.copyFile(path.join(source, 'minih264-CC0.txt'), path.join(output, 'minih264-CC0.txt'));
     files.push('minih264-CC0.txt', 'test-dx12-packet-windows.ps1');
     await fs.copyFile(path.join(root, 'scripts', 'test-dx12-packet-windows.ps1'), path.join(output, 'test-dx12-packet-windows.ps1'));
-    const manifest = { schemaVersion: 5, scope: 'compute-shared-texture-intra-and-ipcm', files: [] };
+    const manifest = { schemaVersion: 6, scope: 'compute-native-dxgi-shared-texture-intra-and-ipcm', files: [] };
     for (const file of files) {
         const data = await fs.readFile(path.join(output, file));
         manifest.files.push({ path: file, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') });

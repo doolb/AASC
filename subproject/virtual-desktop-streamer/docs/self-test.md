@@ -1,5 +1,16 @@
 # 自测
 
+## DXGI原厂编码接入与Compute解码（2026-12-02）
+
+- `npm run test:gpu-encoder`：注册兼容、编码中撤销、旧会话失效、幂等关闭、异常清理；`npm test`当前249项通过。
+- `npm run build:dx12-compute`：4354 CPU检查并构建原型、原生DLL、真实采集工具及解码能力探针。
+- `npm run build:dx12-decode`：自动生成45组输入，CPU解码与独立FFmpeg逐像素比对，负例拒绝；不依赖旧artifacts输入。
+- `npm run test:dx12-decode:windows -- -ProbeDirectory <目录> -Fixtures <生成目录> -OutputDirectory <报告目录>`：61的45组9450轮及45次GPU截断拒绝通过。大型720p/800p另做每组100帧计时；无专用硬件可用，报告不包含虚构硬件成绩。
+- `npm run test:native-dxgi:windows -- -ProbeDirectory <目录> -OutputDirectory <报告目录> -ChangeDisplayModes`；增加`-Resize`测试分辨率。必须在交互桌面执行，测试自动恢复显示模式及鼠标；方向/尺寸两组各1000帧、2次重建通过。
+- `test-gpu-encoder-bridge-windows.ps1`只验共享纹理/适配契约，不能冒充网络会话。`npm run test:gpu-encoder:stream`通过环境变量`VD_TEST_SOCKET`、`VD_TEST_TOKEN_FILE`、`VD_TEST_OUTPUT`选测试端与输出，收集60个完整fMP4片段；随后用FFmpeg严格解码，并以`dx12-decode/reference-test`核验自研子集像素。61已通过60帧原厂路径；停止后原厂120帧、活动会话撤销后71帧也通过严格解码。
+- 原厂EXE补丁验证保留441289行元数据、129699个原方法体，未知输入哈希拒绝；只有对应1.34.19.0构建允许接入。完整头显、主屏跨适配器/热插拔及长时压力未覆盖，仍保留todo。
+
+
 ## DX12 Compute 计算原型（2026-12-01）
 
 2026-12-01 实测通过：本地 4,211 项 CPU 参考检查，Windows 61 的 13 组 GPU 用例与 5 组错误输入用例。每组 5 轮预热 + 100 轮采样，全部逐项匹配，共 1,365 轮。真实适配器为 AMD Custom GPU 0405，Win10 19044，驱动 31.0.14033.2008，COMPUTE 队列与 cs_5_0；未启用软件回退。最小 I420 与系数导出也通过已知答案检查。

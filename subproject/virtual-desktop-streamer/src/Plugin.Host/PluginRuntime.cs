@@ -21,6 +21,7 @@ namespace Aasc.Streamer.Plugin.Host
     {
         private readonly HostMediaHub? media;
         private HostPluginMediaServices? services = null;
+        private IDisposable? encoderRegistration;
         public PluginRuntime(HostMediaHub? media = null) { this.media = media; }
 #if NETFRAMEWORK
         private AppDomain? domain;
@@ -37,11 +38,16 @@ namespace Aasc.Streamer.Plugin.Host
             PluginDomain runner = (PluginDomain)domain.CreateInstanceAndUnwrap(
                 typeof(PluginDomain).Assembly.FullName, typeof(PluginDomain).FullName);
             runner.Start(assemblyPath, context);
+            IPluginVideoEncoder? provider=runner.GetEncoderProvider();
+            if(provider!=null) encoderRegistration=HostVideoEncoders.Register(provider);
         }
         public void Dispose()
         {
             // 先撤销宿主资源，即使插件 Stop 或 AppDomain 卸载失败也不能遗留控制状态。
             services?.Dispose();
+            try { encoderRegistration?.Dispose(); }
+            catch(Exception ex) { Trace.TraceError("撤销编码会话失败：{0}",ex.GetType().Name); }
+            encoderRegistration=null;
             if (domain == null) return;
             try
             {
@@ -65,7 +71,7 @@ namespace Aasc.Streamer.Plugin.Host
 #else
         // .NET 10 只用于 Linux 自测共享逻辑；生产生命周期必须在 Framework 上验证。
         public void Start(string assemblyPath, PluginContext context) => throw new PlatformNotSupportedException("插件域要求 Windows .NET Framework 4.7.1");
-        public void Dispose() { services?.Dispose(); }
+        public void Dispose() { encoderRegistration?.Dispose(); encoderRegistration=null; services?.Dispose(); }
         public PluginWebPage? GetPage(string relativePath) => null;
 #endif
     }
@@ -89,6 +95,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
 
         public void Stop() => plugin?.Stop();
+        public IPluginVideoEncoder? GetEncoderProvider() => plugin as IPluginVideoEncoder;
         public PluginWebPage? GetPage(string relativePath) => (plugin as IPluginWebProvider)?.GetPage(relativePath);
     }
 #endif

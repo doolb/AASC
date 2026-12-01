@@ -25,7 +25,7 @@ public static class TokenPreservingWriter
         MethodDef hook = CreateHook(module);
         bridge.Methods.Add(hook);
         startup.Body.Instructions.Insert(startup.Body.Instructions.IndexOf(anchors[0]) + 1, Instruction.Create(OpCodes.Call, hook));
-        if (mediaHooks) MediaHooks.Apply(module);
+        if (mediaHooks) { MediaHooks.Apply(module); EncoderHooks.Apply(module); }
         ModuleWriterOptions options = new ModuleWriterOptions(module);
         // 混淆程序可能按原 token 和堆偏移解析代理；只保护 OnStartup 的反编译文本不够。
         options.MetadataOptions.Flags |= MetadataFlags.PreserveAll | MetadataFlags.KeepOldMaxStack;

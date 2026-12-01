@@ -1,5 +1,18 @@
 # 使用说明
 
+## 可选DX12 Compute编码插件与解码工具
+
+61已接入原厂主桌面会话。分发根目录包含配套EXE、Host、SDK和`patch-manifest.json`；升级运行文件使用已有`install-binaries-windows.ps1 -IncludeExe`流程。编码插件包位于`AASC/Tools/GpuEncoder/`，使用分发根目录`install-gpu-encoder-windows.ps1 -PackagePath <zip> -Enable`安装并启用，或在仓库执行`npm run install:gpu-encoder:windows -- -PackagePath <zip> -Enable`。该命令通过现有插件管理API验证与安装版本，不直接覆盖运行目录；需要已升级且正在运行的新宿主。
+
+插件ID为`gpu-encoder`。启用后新建原厂主桌面会话选择计算编码，停用后回原厂编码；活动会话失效也会重建原厂编码器。当前只支持H264固定QP全IDR，不提供动态码率控制、VR或其他codec能力。正常编码不写视频文件，不回读像素；日志仅记录会话/首包/失败。独立采集工具不合成光标，原厂会话沿用原光标渲染。
+
+`AASC/Tools/Dx12ComputeProbe/NativeEncoderProbe.exe <shader目录> <宽> <高> - 100`可测试真实DXGI内存编码；把`-`替换为显式文件路径才保存最多6个验证帧。首次静态且显示输出休眠可能没有有效帧；需在交互桌面唤醒显示，不把GDI标成DXGI。工具会在显示失效时清空缓存并有限重建。
+
+`AASC/Tools/Dx12DecodeProbe/Dx12DecodeProbe.exe <输入.h264> <参考.i420> <宽> <高> <shaders/decode.hlsl>`测试当前自研子集解码，输出两种回读边界的p50/p95与进程CPU时间。参考文件需由独立解码器验证；正常性能循环不写视频文件。`--compile-shaders <shader>`仅用于显式生成缓存。此工具不支持通用H264、P/B或CABAC，也尚未接入播放器。
+
+61的专用硬件H264解码当前不可用，因此这些工具结果不能证明Compute比硬件解码更快。详细数据、支持边界及验证方法见[编码与解码设计](design/dx12-compute-encoder.md)。
+
+
 构建、修改副本、Windows 部署、配置、认证管理 API 和自测命令见 [README](../README.md)。
 
 - 插件状态：`http://192.168.1.101:38890/`，登录查看安装、启用、运行及错误状态。

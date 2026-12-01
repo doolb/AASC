@@ -10,7 +10,13 @@ RWStructuredBuffer<int> Planes : register(u0);
 int3 ReadRgb(uint index) {
 #ifdef SHARED_TEXTURE
     // BGRA格式SRV返回语义上的RGBA，UNORM值乘255并四舍五入恢复原始8位样本。
-    float3 rgb = Pixels.Load(int3(index % Width, index / Width, 0)).rgb;
+    uint x=index%Width,y=index/Width;
+    // 第四个常量在颜色阶段表示逆映射方向，后续变换阶段恢复为块数。
+    uint2 source=uint2(x,y);
+    if(BlockCount==1) source=uint2(y,Width-1-x);
+    if(BlockCount==2) source=uint2(Width-1-x,Height-1-y);
+    if(BlockCount==3) source=uint2(Height-1-y,x);
+    float3 rgb = Pixels.Load(int3(source, 0)).rgb;
     return int3(floor(saturate(rgb) * 255.0 + 0.5));
 #else
     uint pixel = Pixels[index];

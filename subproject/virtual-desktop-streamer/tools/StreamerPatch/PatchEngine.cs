@@ -98,7 +98,7 @@ public static class PatchEngine
             if (Hash(input) != ExpectedHash) throw new IOException("输入原件在处理期间发生变化");
             File.WriteAllText(Path.Combine(staging, "patch-manifest.json"), JsonSerializer.Serialize(new
             {
-                patchVersion = mediaHooks ? 3 : 2, mediaHooks, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
+                patchVersion = mediaHooks ? 3 : 2, mediaHooks, encoderHooks = mediaHooks ? 1 : 0, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
                 preservedMetadataRows = preservedRows, unchangedMethodBodies = unchangedMethods,
                 hostSha256 = Hash(Path.Combine(staging, HostName)), sdkSha256 = Hash(Path.Combine(staging, SdkName)),
                 startup = startup.FullName, originalInstructions = before.Length, startupAnchorToken = "0x06000460",
@@ -151,8 +151,9 @@ public static class PatchEngine
         {
             if (!method.HasBody || method.MetadataToken == startup) continue;
             MethodDefinition copy = modified.LookupToken(method.MetadataToken) as MethodDefinition ?? throw new InvalidDataException("原方法 token 丢失");
-            bool hooked = mediaHooks && MediaHooks.ModifiedTokens.Contains(method.MetadataToken.ToUInt32());
-            Instruction[] originalCode = hooked ? MediaHooks.OriginalInstructions(copy) : copy.Body.Instructions.ToArray();
+            bool encoderHook=mediaHooks && method.MetadataToken.ToUInt32()==EncoderHooks.ModifiedToken;
+            bool hooked = mediaHooks && (MediaHooks.ModifiedTokens.Contains(method.MetadataToken.ToUInt32()) || encoderHook);
+            Instruction[] originalCode = encoderHook ? EncoderHooks.OriginalInstructions(copy) : hooked ? MediaHooks.OriginalInstructions(copy) : copy.Body.Instructions.ToArray();
             if (!copy.HasBody || !Fingerprints(method.Body.Instructions, hooked).SequenceEqual(Fingerprints(originalCode, hooked)) ||
                 !HandlerFingerprints(method).SequenceEqual(HandlerFingerprints(copy, originalCode)))
                 throw new InvalidDataException("原方法体发生变化：" + method.MetadataToken);

@@ -2,6 +2,11 @@ using StreamerPatch;
 
 try
 {
+    if (args.Length == 2 && args[0] == "encoder")
+    {
+        EncoderReport.Write(args[1]);
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "inspect")
     {
         PatchEngine.Inspect(args[1]);

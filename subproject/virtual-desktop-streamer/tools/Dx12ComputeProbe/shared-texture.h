@@ -29,10 +29,12 @@ class SharedTexture {
         check(device5->OpenSharedFence(handle.value, IID_PPV_ARGS(&fence11)), "OpenSharedFence D3D11");
     }
 public:
+    ID3D11Device* producerDevice() const { return device11.Get(); }
+    ID3D11DeviceContext* producerContext() const { return context11.Get(); }
     SharedTexture(ID3D12Device* device, IDXGIAdapter1* adapter, uint32_t w, uint32_t h,
                   D3D12_CPU_DESCRIPTOR_HANDLE destination) : width(w), height(h) {
         D3D_FEATURE_LEVEL level{};
-        check(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        check(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
             nullptr, 0, D3D11_SDK_VERSION, &device11, &level, &context11), "Create D3D11 device");
         check(device11.As(&device5), "Query D3D11 Device5");
         check(context11.As(&context4), "Query D3D11 Context4");
@@ -67,6 +69,20 @@ public:
     }
     ID3D12Resource* resource() const { return texture12.Get(); }
     uint64_t frames() const { return serial; }
+    // 直接接收同设备DXGI纹理或在本设备打开的共享纹理；只在GPU上复制像素。
+    void produceTexture(ID3D11Texture2D* source, ID3D12CommandQueue* consumer) {
+        D3D11_TEXTURE2D_DESC desc{}; source->GetDesc(&desc);
+        if(desc.Width!=width || desc.Height!=height || desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count!=1)
+            throw Failure("external texture dimensions/format",E_INVALIDARG);
+        ComPtr<ID3D11Device> owner; source->GetDevice(&owner);
+        if(owner.Get()!=device11.Get()) throw Failure("external texture device",E_INVALIDARG);
+        check(context4->Wait(consumed11.Get(),serial),"D3D11 Wait consumed");
+        context11->CopyResource(shared11.Get(),source);
+        check(context4->Signal(ready11.Get(),++serial),"D3D11 Signal ready");
+        context11->Flush();
+        check(device11->GetDeviceRemovedReason(),"D3D11 device status");
+        check(consumer->Wait(ready12.Get(),serial),"D3D12 Wait ready");
+    }
     void produce(const std::vector<uint32_t>& pixels, ID3D12CommandQueue* consumer) {
         if (pixels.size() != size_t(width)*height) throw Failure("shared producer dimensions", E_INVALIDARG);
         check(context4->Wait(consumed11.Get(), serial), "D3D11 Wait consumed");
