@@ -1,5 +1,13 @@
 # 变更记录
 
+### DX12帧内压缩
+
+- ✅ [2026-12-01] 实现DX12预测/变换/量化/重建与CPU CAVLC全帧内H.264压缩，保留I_PCM对照。
+  - 新增 `intra-core.h`、`intra.hlsl`、`intra-reference.h`、`cavlc.h`、CC0码表及许可证、`intra-fixtures.cpp`；扩展main、位流器、参数、npm构建/Windows/独立解码自测。每宏块独立slice、QP 0..51、无去块；颜色GPU输出直接进入压缩内核，回读系数后CPU封装。
+  - 4,337项CPU检查、45组压缩夹具/270帧通过；61的45组GPU用例共4,725轮逐项一致、10组错误用例、24段Windows/Linux严格解码通过（19段压缩、5段I_PCM）。CAVLC栈数组和字节填充优化前后24段SHA-256一致。
+  - 720p渐变QP26六帧633707字节，对照I_PCM 8337686字节，PSNR 45.45dB；GPU内核p50约4.46ms，CPU封装含写盘从94.23ms降至17.77ms。720p噪声CPU仍约71.97ms，尚不满足稳定实时串流要求。
+  - 已同步design/spec/task/todo/self-test/usage、分发工具与 `changlog.txt`。EXE SHA-256 `8618f901e5e2362ef7308a7a078f2cc7bf2d3c5bc2edbb3047803045db250ce3`，manifest 7项文件核对一致；真实DXGI/P帧/码率控制/生产接入保留后续任务。未修改生产插件、驱动或Offline状态，二进制及测试视频不提交Git。
+
 ### DX12共享纹理与H.264码流基线
 
 - ✅ [2026-12-01] 打通D3D11→D3D12共享BGRA纹理与双向fence，新增交替帧验证及自写H.264 I_PCM封装；尚未实现压缩。

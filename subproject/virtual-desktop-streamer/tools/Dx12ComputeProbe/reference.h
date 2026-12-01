@@ -12,6 +12,8 @@ namespace probe {
 struct Options {
     uint32_t width = 1280, height = 720, iterations = 100;
     int adapter = -1;
+    uint32_t qp = 26;
+    std::string videoMode = "ipcm";
     std::string pattern = "noise", shaderDirectory, dumpPrefix;
     std::string input = "buffer", sequence = "static", h264Output;
 };
@@ -21,6 +23,8 @@ inline const std::array<std::string, 9> patterns = {
 
 // 在任何帧缓冲分配前限制维度、总像素数与循环次数；偶数尺寸允许非4/8倍数。
 inline void validate(const Options& o) {
+    if (o.qp > 51) throw std::runtime_error("QP must be 0..51");
+    if (o.videoMode != "ipcm" && o.videoMode != "intra") throw std::runtime_error("unknown video mode");
     if (o.width < 2 || o.height < 2 || o.width > 4096 || o.height > 4096 ||
         (o.width & 1) || (o.height & 1) || uint64_t(o.width) * o.height > 4194304)
         throw std::runtime_error("width/height must be even, 2..4096, at most 4194304 pixels");
@@ -44,6 +48,8 @@ inline Options parseOptions(const std::vector<std::string>& args) {
     for (size_t i = 0; i < args.size(); i += 2) {
         if (i + 1 == args.size()) throw std::runtime_error("missing argument value");
         const auto& key = args[i]; const auto& value = args[i + 1];
+        if (key == "--qp") { o.qp = parseUnsigned(value); continue; }
+        if (key == "--video-mode") { o.videoMode = value; continue; }
         if (key == "--width") { o.width = parseUnsigned(value); continue; }
         if (key == "--height") { o.height = parseUnsigned(value); continue; }
         if (key == "--iterations") { o.iterations = parseUnsigned(value); continue; }

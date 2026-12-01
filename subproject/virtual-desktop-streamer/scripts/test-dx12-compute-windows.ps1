@@ -39,7 +39,7 @@ try {
     $cases.Add(@{ name = 'partial-block'; width = 6; height = 10; pattern = 'noise' })
     $cases.Add(@{ name = '720p'; width = 1280; height = 720; pattern = 'noise' })
     $cases.Add(@{ name = '800p'; width = 1280; height = 800; pattern = 'noise' })
-    foreach ($case in $cases) { $case.input='buffer'; $case.sequence='static'; $case.video=$false }
+    foreach ($case in $cases) { $case.input='buffer'; $case.sequence='static'; $case.video=$false; $case.mode="ipcm"; $case.qp=26 }
     foreach ($case in $cases.ToArray()) {
         $sharedCase = $case.Clone()
         $sharedCase.name = "shared-$($case.name)"
@@ -47,13 +47,28 @@ try {
         $sharedCase.video = $case.name -in @('minimum','partial-block','small-mixed','720p','800p')
         $cases.Add($sharedCase)
     }
+    # 压缩用例均输出六帧；除buffer对照外使用共享纹理和交替画面。
+    foreach ($case in $cases.ToArray() | Where-Object { $_.input -eq 'shared-texture' }) {
+        $compressed = $case.Clone(); $compressed.name="intra-$($case.name)"
+        $compressed.mode='intra'; $compressed.video=$true
+        if ($case.name -eq 'shared-800p') { $compressed.pattern='gradient' }
+        $cases.Add($compressed)
+    }
+    foreach ($qp in @(0,12,40,51)) {
+        $cases.Add(@{ name="intra-noise-q$qp"; width=18; height=34; pattern='noise'; input='shared-texture';
+            sequence='alternating'; video=$true; mode='intra'; qp=$qp })
+    }
+    $cases.Add(@{ name='intra-gradient-720p'; width=1280; height=720; pattern='gradient'; input='shared-texture';
+        sequence='alternating'; video=$true; mode='intra'; qp=26 })
+    $cases.Add(@{ name='intra-buffer'; width=18; height=34; pattern='noise'; input='buffer';
+        sequence='alternating'; video=$true; mode='intra'; qp=26 })
     $results = New-Object 'System.Collections.Generic.List[object]'
     $decodedCases = 0
     foreach ($case in $cases) {
         Write-Host "Testing $($case.name) $($case.width)x$($case.height)"
         $arguments = @('--width', "$($case.width)", '--height', "$($case.height)", '--pattern', $case.pattern,
             '--iterations', "$Iterations", '--shader-dir', (Join-Path $ProbeDirectory 'shaders'),
-            '--input', $case.input, '--sequence', $case.sequence)
+            '--input', $case.input, '--sequence', $case.sequence, '--video-mode', $case.mode, '--qp', "$($case.qp)")
         $videoPath = Join-Path $OutputDirectory "$($case.name).h264"
         if ($case.video) { $arguments += @('--h264-output', $videoPath) }
         if ($Adapter -ge 0) { $arguments += @('--adapter', "$Adapter") }
@@ -65,6 +80,7 @@ try {
         if ($exit -ne 0 -or -not $report.success) { throw "GPU case failed: $($case.name); $raw" }
         $expectedScope = 'compute-kernels-only-no-video-bitstream'
         if ($case.video) { $expectedScope = 'h264-ipcm-bitstream-baseline' }
+        if ($case.mode -eq 'intra') { $expectedScope = 'h264-intra-compression' }
         if ($report.adapter.software -or $report.scope -ne $expectedScope -or $report.input -ne $case.input -or
             $report.sequence -ne $case.sequence) { throw 'Invalid GPU provenance' }
         if ($case.input -eq 'shared-texture' -and ($report.sharedFrames -ne ($Iterations+5) -or $report.interopCpuReadback)) {
@@ -73,6 +89,12 @@ try {
         if ($report.colorMismatches -ne 0 -or $report.transformMismatches -ne 0 -or
             $report.verifiedIterations -ne ($Iterations + 5) -or $report.uploadSubmitReadbackMs.samples.Count -ne $Iterations) {
             throw "Invalid verification report: $($case.name)"
+        }
+        if ($case.mode -eq 'intra') {
+            $blocks=[Math]::Ceiling($case.width/16.0)*[Math]::Ceiling($case.height/16.0)
+            if ($report.intraMismatches -ne 0 -or $report.intraSamples -ne $blocks*776 -or $report.qp -ne $case.qp -or
+                $report.videoMode -ne 'h264-intra-cavlc') { throw 'Invalid intra compression result' }
+            if ($null -ne $report.gpuIntraMs -and $report.gpuIntraMs.samples.Count -ne $Iterations) { throw 'Missing intra timestamps' }
         }
         $decode = @{ status='not-requested' }
         if ($case.video -and $FfmpegPath) {
@@ -112,6 +134,8 @@ try {
     }
     # 黑盒错误用例须非零退出并返回失败JSON，不能误当成可工作的CPU回退。
     $negativeCases = @(
+        @{ name='invalid-qp'; args=@('--qp','52') },
+        @{ name='invalid-video-mode'; args=@('--video-mode','unknown') },
         @{ name='odd-width'; args=@('--width','3') },
         @{ name='zero-height'; args=@('--height','0') },
         @{ name='too-large'; args=@('--width','4096','--height','4096') },
@@ -133,11 +157,11 @@ try {
     $gpu = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, PNPDeviceID)
     $decoder = $null
     if ($FfmpegPath) { $decoder = (& $FfmpegPath -version)[0] }
-    $summary = @{ success=$true; scope='compute-and-shared-texture-ipcm-baseline'; timestamp=(Get-Date).ToString('o');
+    $summary = @{ success=$true; scope='compute-shared-texture-intra-and-ipcm'; timestamp=(Get-Date).ToString('o');
         operatingSystem=$os; videoControllers=$gpu; manifest=$manifest; cases=$results.ToArray(); negativeCases=$negativeCases.Count;
         decoder=$decoder; decodedCases=$decodedCases }
     $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding UTF8
-    Write-Host "Passed $($results.Count) GPU cases, $($negativeCases.Count) negative cases, $decodedCases strict I_PCM decode cases. No compression implemented."
+    Write-Host "Passed $($results.Count) GPU cases, $($negativeCases.Count) negative cases, $decodedCases strict H264 decode cases (I_PCM and intra compression)."
 } catch {
     if ($reportPath) {
         @{ success=$false; stage='suite'; error=$_.Exception.Message } | ConvertTo-Json |

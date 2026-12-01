@@ -92,3 +92,13 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 报告位于 `artifacts/dx12-shared-61/reports/report.json` 与 `decode-report.json`，CPU码流用例见 `artifacts/dx12-h264-fixtures/`。远端目录为 `D:/msys64/tmp/aasc-dx12-shared-20261201/`；原Streamer/插件/驱动及显示模式未变。
 
 命令：`test:dx12-h264` 生成CPU夹具并严格解码，`test:dx12-compute:windows -- -FfmpegPath <ffmpeg.exe>` 验证GPU与目标机解码，`test:dx12-h264:decode -- <下载报告目录>` 复核实际GPU输出。
+
+## 2026-12-01 DX12帧内压缩
+
+- `build:dx12-compute`：4,337项检查通过。
+- `test:dx12-intra`：45组/270帧，QP 0/12/26/40/51，严格解码逐字节匹配重建；损坏码流被拒绝。
+- 61完整Windows测试：45组GPU共4,725轮一致、10组错误输入、24段严格解码（19段压缩、5段I_PCM）。
+- 同24段GPU码流在Linux `test:dx12-h264:decode` 再验通过；CAVLC/位流性能优化前后SHA-256均相同。
+- 720p渐变QP26：633707字节/6帧，I_PCM 8337686字节，PSNR 45.45dB；GPU帧内核p50 4.46ms，CPU封装及写盘17.77ms。720p噪声CPU仍71.97ms，不宣称稳定实时串流。
+- 报告：`artifacts/dx12-intra-61/reports/{report,decode-report}.json`。分发7项manifest文件大小/SHA-256已核对，UTF-8 BOM/CRLF `changlog.txt`已更新。
+- 标量与HLSL共用算术源；独立规范验收由FFmpeg完成。真实DXGI输入、P帧、码率控制及游戏并行未在本阶段验收。

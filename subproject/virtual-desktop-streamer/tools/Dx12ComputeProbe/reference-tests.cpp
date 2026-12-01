@@ -1,5 +1,5 @@
 #include "reference.h"
-#include "h264-ipcm.h"
+#include "intra-reference.h"
 #include <iostream>
 
 namespace {
@@ -59,7 +59,7 @@ int main() {
             require(probe::makeResiduals(probe::blockCount(o)).size() == size_t((o.width+3)/4)*((o.height+3)/4)*16, "partial block padding");
         }
         for (const auto& args : std::vector<std::vector<std::string>>{
-                {"--width","0"},{"--width","3"},{"--height","5000"},{"--width","4096","--height","4096"},
+                {"--qp","52"},{"--qp","-1"},{"--video-mode","bad"},{"--width","0"},{"--width","3"},{"--height","5000"},{"--width","4096","--height","4096"},
                 {"--iterations","99"},{"--iterations","1001"},{"--adapter","-1"},{"--adapter","129"},
                 {"--pattern","invalid"},{"--width","-2"},{"--width","4294967296"},{"--width","2x"},
                 {"--width"},{"--unknown","2"},{"--input","invalid"},{"--sequence","invalid"},{"--h264-output",""}})
@@ -84,6 +84,21 @@ int main() {
         rejects([] { probe::h264::Encoder encoder(3,2); }, "odd H264 dimensions");
         rejects([] { probe::h264::Encoder encoder(2,2); encoder.frame({1}); }, "PCM buffer size");
         rejects([] { probe::h264::Encoder encoder(2,2); encoder.frame(std::vector<int32_t>(6,256)); }, "PCM sample range");
+        // 标准已知答案：预测128的平坦宏块全部量化系数为0，所有QP重建均精确。
+        for (int qp=0;qp<=51;++qp) {
+            const auto blocks=probe::h264::intraReference(std::vector<int32_t>(384,128),16,16,qp);
+            require(std::all_of(blocks.begin(),blocks.begin()+392,[](int v){return v==0;}),"flat zero coefficients");
+            require(probe::h264::reconstructed(blocks,16,16)==std::vector<int32_t>(384,128),"flat exact reconstruction");
+        }
+        for (int context:{0,2,4,8,-1}) {
+            probe::h264::Bits bits;
+            const int empty[16]={};
+            probe::h264::cavlc(bits,empty,context<0 ? 4 : 16,context);
+            const std::vector<uint8_t> knownToken = context==0 ? std::vector<uint8_t>{0xc0} :
+                (context==2 ? std::vector<uint8_t>{0xe0} : (context==4 ? std::vector<uint8_t>{0xf8} :
+                (context==8 ? std::vector<uint8_t>{0x0e} : std::vector<uint8_t>{0x60})));
+            require(bits.finish()==knownToken,"CAVLC empty block known token");
+        }
         std::cout << "CPU reference: " << checks << " checks passed\n";
         return 0;
     } catch (const std::exception& error) {

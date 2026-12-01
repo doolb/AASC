@@ -82,12 +82,27 @@ npm run test:dx12-compute:windows -- -ProbeDirectory D:/Tools/Dx12ComputeProbe -
 ```powershell
 # 同一硬件适配器的D3D11→D3D12纹理交接，每轮交替RGB和残差：
 .\Dx12ComputeProbe.exe --input shared-texture --sequence alternating --width 1280 --height 800 --pattern noise --h264-output D:/Temp/probe.h264
-# 全部26组GPU用例，并用指定便携FFmpeg/同目录ffprobe严格解码5段视频：
+# 全部45组GPU用例，并用指定便携FFmpeg/同目录ffprobe严格解码24段视频：
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test-dx12-compute-windows.ps1 -FfmpegPath D:/Tools/ffmpeg/ffmpeg.exe
 ```
 
-输出路径父目录须存在。`--h264-output` 写前6个正式采样帧，同时生成 `<输出文件>.expected.i420` CPU参考。码流采用I_PCM无压缩宏块，SPS/PPS、全IDR、BT.709 limited-range、居中色度与VUI 30fps；非16倍数的偶数尺寸通过SPS裁剪恢复。变换内核还未接入码流，不能当作压缩性能。共享模式目前使用合成图像，仍有CPU→D3D11上传，API交接阶段不做CPU像素回读。
+输出路径父目录须存在。`--h264-output` 写前6个正式采样帧，同时生成 `<输出文件>.expected.i420` CPU参考。码流采用I_PCM无压缩宏块，SPS/PPS、全IDR、BT.709 limited-range、居中色度与VUI 30fps；非16倍数的偶数尺寸通过SPS裁剪恢复。I_PCM模式下独立变换对照不参与码流，不能当作压缩性能。共享模式目前使用合成图像，仍有CPU→D3D11上传，API交接阶段不做CPU像素回读。
 
 `npm run test:dx12-h264` 在本机生成CPU码流夹具并严格解码；需要g++、FFmpeg和ffprobe。`npm run test:dx12-h264:decode -- artifacts/dx12-shared-61/reports` 可复核从61下载的同一批GPU码流。环境变量 `DX12_PROBE_FFMPEG`、`DX12_PROBE_FFPROBE` 可指定工具路径。
 
 解码验证已使用FFmpeg 9.0.1及便携master版本；测试入口需要支持 `-fps_mode passthrough` 和逐帧duration的FFmpeg/ffprobe。Windows脚本不传 `-FfmpegPath` 时只跑GPU/文件生成，报告 `decodedCases=0`，不代表码流已通过解码验收。裸流汇总帧率可能由探测估计，验证按每帧duration及像素执行。报告与原始视频不提交Git。
+
+
+## DX12 帧内压缩验证
+
+```powershell
+.\Dx12ComputeProbe.exe --input shared-texture --sequence alternating --width 1280 --height 720 --pattern gradient --video-mode intra --qp 26 --h264-output D:/Temp/intra.h264
+```
+
+`--video-mode intra` 启用 GPU 的亮度4×4/色度DC预测、整数变换、量化、反量化和重建，CPU执行CAVLC及NAL封装；默认 `ipcm` 保留无压缩对照。`--qp` 为0..51，默认26，较大QP一般产生较小码流和较大失真，QP=0也不保证无损。每宏块一个IDR切片、关闭去块，全帧内，仍未接入真实DXGI桌面或Streamer串流。
+
+每次输出6帧，并附 `.expected.i420`（编码器重建）和 `.original.i420`（量化前参考）；从未压缩原图到解码图像可能有差异，但标准解码结果必须与重建逐字节相等。JSON的 `gpuIntraMs` 记录GPU预测/变换/量化/重建，`cpuBitstreamAndFileWriteMs` 记录CAVLC/NAL及码流、重建、原始参考文件写入。I_PCM大小对照在计时外计算。标量验证使用同一算术源，独立正确性由FFmpeg解码判定。
+
+本机 `npm run test:dx12-intra` 生成45组、5档QP的压缩夹具并严格解码；`npm run test:dx12-h264:decode -- artifacts/dx12-intra-61/reports` 复核61结果。解码报告包含每段文件与I_PCM大小比、全部YUV样本PSNR和重建SHA-256；PSNR为null且lossless=true表示样本完全相同。Windows完整自测含26组原有用例及19组压缩用例、10组错误输入，传 `-FfmpegPath` 时严格解码24段视频。
+
+本工具用于算法与GPU路径验证。全I帧与独立宏块切片的码率开销、CPU封装、验证数据回读和文件写入仍影响性能；GPU内核耗时不能当作完整串流帧率。尚无P帧、码率控制、生产编码会话或专用视频编码引擎。

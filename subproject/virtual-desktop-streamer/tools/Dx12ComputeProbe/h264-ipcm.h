@@ -11,12 +11,15 @@ class Bits {
     std::vector<uint8_t> bytes;
     unsigned occupied = 0;
 public:
+    Bits() { bytes.reserve(256); }
     void put(uint32_t value, unsigned count) {
         if (count > 32) throw std::runtime_error("bit count overflow");
-        for (unsigned i = count; i > 0; --i) {
+        // 每轮填充一个字节的可用位，避免CAVLC高频路径逐位扩展数组。
+        while (count) {
             if (!occupied) bytes.push_back(0);
-            bytes.back() |= uint8_t(((value >> (i-1)) & 1) << (7-occupied));
-            occupied = (occupied+1) % 8;
+            const unsigned take=std::min(count,8-occupied);
+            bytes.back() |= uint8_t(((value>>(count-take))&((1u<<take)-1))<<(8-occupied-take));
+            count-=take; occupied=(occupied+take)%8;
         }
     }
     void ue(uint32_t value) {
@@ -75,7 +78,7 @@ public:
         sps.ue(0); sps.ue(0); sps.ue(0); sps.ue(0); sps.ue(0); sps.ue(1);
         auto result = nal(0x67, sps.finish());
         Bits pps;
-        pps.ue(0); pps.ue(0); pps.put(0,1); pps.put(0,1); // CAVLC语法模式；I_PCM不编码残差
+        pps.ue(0); pps.ue(0); pps.put(0,1); pps.put(0,1); // CAVLC语法模式，兼容I_PCM及4×4残差
         pps.ue(0); pps.ue(0); pps.ue(0); pps.put(0,1); pps.put(0,2);
         pps.se(0); pps.se(0); pps.se(0);
         pps.put(1,1); pps.put(0,1); pps.put(0,1);
