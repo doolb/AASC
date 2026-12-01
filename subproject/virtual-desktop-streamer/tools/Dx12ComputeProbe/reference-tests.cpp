@@ -104,6 +104,12 @@ int main() {
                 (context==8 ? std::vector<uint8_t>{0x0e} : std::vector<uint8_t>{0x60})));
             require(bits.finish()==knownToken,"CAVLC empty block known token");
         }
+        require(probe::parseOptions({"--video-mode","intra","--entropy","gpu","--verification","packet"}).entropy=="gpu","GPU packet options");
+        for(const auto& args:std::vector<std::vector<std::string>>{
+            {"--entropy","bad"},{"--verification","bad"},{"--entropy","gpu"},{"--verification","packet"},
+            {"--video-mode","intra","--entropy","gpu","--encode-sink","none"},
+            {"--video-mode","intra","--entropy","gpu","--verification","packet","--encode-sink","file","--h264-output","a.h264","--dump-prefix","a"}})
+            rejects([&]{probe::parseOptions(args);},"invalid GPU packet options");
         std::cout << "CPU reference: " << checks << " checks passed\n";
         return 0;
     } catch (const std::exception& error) {

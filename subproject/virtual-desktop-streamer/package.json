@@ -49,6 +49,7 @@
     "package:browser-media": "node scripts/package-browser-media.cjs",
     "install:browser-media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-browser-media-windows.ps1",
     "test:webrtc:windows": "node scripts/test-webrtc-windows.cjs",
-    "install:client-web:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-client-web-windows.ps1"
+    "install:client-web:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-client-web-windows.ps1",
+    "test:dx12-packet:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-packet-windows.ps1"
   }
 }

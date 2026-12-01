@@ -135,3 +135,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-dx12-compute-windows.
 | networkQueueMs | 当前为null，networkStatus=not-connected，尚无网络发送队列 |
 
 GPU时间包含于submitFenceWaitMs中，不得重复相加。gpuPathToPacketMs仍含验证用途的独立变换及回读，不是生产串流端到端延迟。CPU结果代表本原型同算法实现，不代表x264/x265或经过SIMD、多线程优化的编码器；CPU/GPU测量在同一进程串行交替，报告p50/p95，不从分位数推算稳定帧率。
+
+## GPU熵编码与NAL封装
+
+新增 `--entropy gpu --verification packet`：颜色转换、预测/变换/量化/重建、CAVLC、NAL防竞争字节、长度扫描和码流合并在GPU完成。CPU保留静态SPS/PPS、命令提交、有效码流回读。默认 `--entropy cpu --verification full` 保持旧行为；`full`额外回读系数和像素逐项校验，`packet`跳过这些回读及独立变换，但仍在计时外与预生成CPU码流逐字节比较。尚无真实DXGI采集、网络发送、P帧或码率控制。
+
+```powershell
+# 显式构建着色器字节码（可选，避免每次启动重复编译；该构建步骤会写CSO）
+.\Dx12ComputeProbe.exe --compile-shaders .\shaders
+# 正常编码无媒体写盘；100正式帧、5预热，CPU对照可关闭
+.\Dx12ComputeProbe.exe --video-mode intra --entropy gpu --verification packet --encode-sink memory --width 1280 --height 720 --input shared-texture --sequence alternating --pattern noise --cpu-benchmark on
+# 在源码目录执行GPU封装、独立解码及性能对照套件
+npm run test:dx12-packet:windows -- -FfmpegPath D:/path/to/ffmpeg.exe
+```
+
+正常编码只读匹配源码指纹的CSO，缺失时在内存编译，不生成缓存。首帧前的着色器编译、资源初始化及参考数据预生成不包含在逐帧计时中。源码或依赖改变会使旧CSO失效；指纹只避免旧缓存误用，分发完整性由manifest中的SHA-256校验。`file`模式只供六帧解码验收，才写码流和参考图像；这不是运行时编码的必要步骤。
+
+schema 5新增：
+
+| 字段 | 含义 |
+|---|---|
+| entropy / verification | CPU或GPU熵编码；完整或仅码流校验 |
+| gpuEntropyMs | GPU切片头、CAVLC及NAL转义 |
+| gpuCompactMs | GPU分组长度扫描、组偏移和有序合并 |
+| gpuPacketCopyMs | 第二次提交中，GPU仅复制有效压缩字节的时间 |
+| packetSubmitWaitMs | 第二次命令录制、提交及等待，已包含于完整路径时间 |
+| packetReadbackBytes | 每帧实际回读的压缩码流字节数，不含8字节长度/状态及诊断时间戳 |
+| packetComparedFrames | 与CPU预生成码流逐字节一致的帧数，含5帧预热 |
+
+GPU封装时 `cpuCavlcNalMs=null`，可选完整CPU对照另记 `cpuFullCavlcMs`。`packet`模式的像素/系数比较和独立变换、旧验证回读计时为null、样本数为0，不能解释成已执行且耗时0。`gpuPathToPacketMs`涵盖上传、全部GPU处理、长度回读、两次同步及有效码流复制；GPU内部时间包含在等待中，不应重复相加。SHA、逐字节比较、CPU对照、文件IO和网络发送不包含在该路径时间中。网络未接入，`networkQueueMs=null`。
+
+61当前驱动上细分GPU时间戳出现周期性异常低值；调整query顺序及在同一命令列表解析后仍出现，原因尚未确定。`gpuTimestampStatus=raw-diagnostic`明确这些字段是未过滤的诊断数据，不据此宣称单个内核的准确耗时或计算加速倍数。性能验收以CPU steady_clock测得、包含两次fence等待的 `gpuPathToPacketMs` 为主；CPU完整路径另行计时。

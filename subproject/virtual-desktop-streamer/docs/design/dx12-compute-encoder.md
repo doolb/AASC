@@ -124,3 +124,29 @@ GPU路径总值是同一轮上传/执行/验证数据回读墙钟加CPU封装后
 报告：`artifacts/dx12-memory-61/reports/report.json`、`unchanged-bitstreams.json`；CPU身份：`artifacts/dx12-memory-61/cpu-info.json`。远端目录：`D:/msys64/tmp/aasc-dx12-memory-20261201/`。已同步分发工具、README与 `changlog.txt`，EXE SHA-256 `bbf0a020c1b74901f642c5360ae2ea63e8819edf0c3e00a24e437d5d46b27047`。二进制/视频/原始报告不入Git；生产插件和Offline状态不变。
 
 [BCryptCreateHash官方文档](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptcreatehash)用于确认Windows哈希对象生命周期；本工具使用非复用SHA对象，完成前6帧摘要后不再追加。
+
+## 第五阶段：GPU CAVLC及NAL封装（已完成）
+
+需求已确认：保持现有H.264独立宏块切片格式，在DX12完成CAVLC、NAL防竞争字节及按序合并，正常路径只回读有效压缩数据，无媒体写盘。CPU继续提交命令并提供静态SPS/PPS。新增entropy=cpu|gpu（兼容默认cpu）、verification=full|packet（默认full；packet仅GPU编码），完整校验保留系数/重建回读，packet仅对最终码流与预生成CPU参考逐字节验证。
+
+每宏块保留4096字节有界临时区，输出长度0表示错误。GPU按256宏块分组扫描长度，再扫描少量组总长生成偏移和总长，合并按32位字归属写入，处理跨切片字节，不允许多个线程覆盖同一字。第一轮提交回读总长/错误码，CPU校验后第二轮提交只复制有效码流；记录两次同步成本，不将其隐藏在校验中。独立变换仅full模式执行。码表由唯一CPU源生成HLSL，保留CC0来源。GPU计时分离熵编码、偏移扫描/合并与码流复制。
+
+验收：CPU/GPU码流字节一致、FFmpeg严格解码一致；覆盖QP0/12/26/40/51、静态/交替、边缘尺寸与高噪声，越界报告失败；61测720p渐变/噪声、800p渐变p50/p95，不承诺速度。仍为合成输入的计算编码原型。
+
+容量依据：合法系数幅度≤32767，单level最坏36位；保守计入384个level、26个16位token、26个9位total_zeros、26×15个11位run_before及128位头/尾，共18,892位，向上取整2,362字节。即使按每两字节插入一个防竞争字节的上界，再加5字节NAL前缀也小于4096；运行时仍检查容量和level，不依赖估算静默截断。
+
+API依据：[Microsoft根描述符](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-descriptors-directly-in-the-root-signature)允许StructuredBuffer/RWStructuredBuffer直接绑定GPU地址。前缀扫描仅在组内使用GroupMemoryBarrierWithGroupSync；跨调度使用D3D12 UAV屏障。
+
+第五阶段61验收（2026-12-01，QP26，每组5预热100正式，无写盘；同机依次运行，非并发）：
+
+| 输入 | GPU计算+CPU封装 full p50/p95 ms | GPU封装 full p50/p95 ms | GPU封装 packet p50/p95 ms | 完整CPU参考 p50/p95 ms（cpu-full组） |
+|---|---|---|---|---|
+| 1280×720 渐变 | 26.9066 / 30.0575 | 18.7468 / 22.0822 | 11.2809 / 13.9532 | 57.1093 / 58.3008 |
+| 1280×720 噪声 | 65.8878 / 73.5387 | 28.0573 / 31.5622 | 20.1434 / 23.9991 | 91.0360 / 98.3430 |
+| 1280×800 渐变 | 29.0183 / 32.9475 | 18.8253 / 23.4448 | 12.2823 / 15.3237 | 63.1412 / 64.8711 |
+
+full保留原系数/像素回读，packet跳过验证回读及独立变换；新旧完整路径差异同时包含GPU熵编码和移除验证开销，不将全部收益归给CAVLC迁移。packet正式帧回读字节p50/p95分别105331/105892、773917/774780、116924/117357，另有8字节状态/长度及诊断时间戳。
+
+CPU基准为本原型相同算法的单线程标量实现。GPU packet组中串行交替测得的完整CPU参考p50/p95分别57.8644/60.2392、124.3015/126.1472、64.1048/65.7413ms；GPU full组为57.5974/59.3241、123.8744/125.5361、63.3460/65.2366ms。噪声场景相邻GPU负载不同，CPU计时变化明显；未测量实时频率，不将该差异归因为CPU算法或时钟变化，不据单组数字承诺稳定帧率。
+
+52组文件码流每组105轮CPU字节比较、52段6帧严格解码通过；9组内存完整CPU对照和1026×4088（65个前缀扫描组）边界内存105轮通过。首帧容量限制8字节的临时着色器返回GPU packet bounds，未输出截断成功码流；原始源码未受注入影响。报告见artifacts/dx12-packet-61/reports/report.json。GPU细分timestamp为诊断用途（部分样本异常低，原因待定位），表中完整耗时来自steady_clock并涵盖两次fence等待。

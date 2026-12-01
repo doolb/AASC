@@ -1,0 +1,89 @@
+// 嵌入GpuProbe：复用同一设备/队列，独立根签名只绑定GPU地址，不经CPU中转系数。
+ComPtr<ID3D12RootSignature> packetSignature;
+ComPtr<ID3D12PipelineState> encodePipeline,offsetPipeline,groupOffsetPipeline,compactPipeline;
+ComPtr<ID3D12Resource> packetScratch,packetMeta,packetOutput,packetMetaReadback,packetReadback;
+UINT packetBlocks=0;
+size_t packetCapacity=0;
+void packetInit(const fs::path& directory) {
+    if(options.entropy!="gpu") return;
+    packetBlocks=((options.width+15)/16)*((options.height+15)/16);
+    packetCapacity=size_t(packetBlocks)*4096;
+    packetScratch=buffer(packetCapacity,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    packetOutput=buffer(packetCapacity,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    packetMeta=buffer(size_t(2+2*packetBlocks+3*((packetBlocks+255)/256))*4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    packetMetaReadback=buffer(8,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    packetReadback=buffer(packetCapacity,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_ROOT_PARAMETER p[5]{};
+    p[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;p[0].Constants={0,0,4};
+    p[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;p[1].Descriptor={0,0};
+    for(UINT i=2;i<5;++i) { p[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;p[i].Descriptor={i-2,0}; }
+    D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=5;desc.pParameters=p;
+    ComPtr<ID3DBlob> serialized,errors;
+    check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&serialized,&errors),"serialize packet signature");
+    check(device->CreateRootSignature(0,serialized->GetBufferPointer(),serialized->GetBufferSize(),IID_PPV_ARGS(&packetSignature)),"packet signature");
+    encodePipeline=pipeline(directory/"packet.hlsl",false,"encode",packetSignature.Get());
+    offsetPipeline=pipeline(directory/"packet.hlsl",false,"offsets",packetSignature.Get());
+    groupOffsetPipeline=pipeline(directory/"packet.hlsl",false,"groupOffsets",packetSignature.Get());
+    compactPipeline=pipeline(directory/"packet.hlsl",false,"compact",packetSignature.Get());
+}
+void packetBarrier() {
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    commands->ResourceBarrier(1,&b);
+}
+void packetRecord(unsigned frameIndex) {
+    if(!encodePipeline) return;
+    transition(intra.output.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    commands->SetComputeRootSignature(packetSignature.Get());
+    const UINT args[]={packetBlocks,options.qp,frameIndex,4096};
+    commands->SetComputeRoot32BitConstants(0,4,args,0);
+    commands->SetComputeRootShaderResourceView(1,intra.output->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(2,packetScratch->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(3,packetMeta->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(4,packetOutput->GetGPUVirtualAddress());
+    if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
+    commands->SetPipelineState(encodePipeline.Get());commands->Dispatch((packetBlocks+31)/32,1,1);
+    packetBarrier();
+    if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,7);
+    commands->SetPipelineState(offsetPipeline.Get());commands->Dispatch((packetBlocks+255)/256,1,1);
+    packetBarrier();
+    commands->SetPipelineState(groupOffsetPipeline.Get());commands->Dispatch(1,1,1);
+    packetBarrier();
+    commands->SetPipelineState(compactPipeline.Get());commands->Dispatch((packetBlocks+31)/32,1,1);
+    packetBarrier();
+    if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,8);
+    transition(intra.output.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    transition(packetMeta.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commands->CopyBufferRegion(packetMetaReadback.Get(),0,packetMeta.Get(),0,8);
+    transition(packetMeta.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+}
+void submitAndWait() {
+    check(commands->Close(),"Close command list");
+    ID3D12CommandList* lists[]={commands.Get()};queue->ExecuteCommandLists(1,lists);
+    check(queue->Signal(fence.Get(),++fenceValue),"Signal fence");
+    if(fence->GetCompletedValue()<fenceValue) {
+        check(fence->SetEventOnCompletion(fenceValue,completed.handle),"SetEventOnCompletion");
+        const DWORD result=WaitForSingleObject(completed.handle,5000);
+        if(result!=WAIT_OBJECT_0) throw Failure("packet fence wait",HRESULT_FROM_WIN32(result==WAIT_TIMEOUT ? WAIT_TIMEOUT : GetLastError()));
+    }
+    check(device->GetDeviceRemovedReason(),"packet device status");
+}
+void packetRead(std::vector<uint8_t>& packet,Sample& sample) {
+    if(!encodePipeline) return;
+    UINT size=0,status=0;
+    { Mapping m(packetMetaReadback.Get(),8,false);const auto* v=static_cast<const UINT*>(m.data);size=v[0];status=v[1]; }
+    if(status || !size || size>packetCapacity) throw Failure("GPU packet bounds",E_FAIL,"invalid slice length or coefficient overflow");
+    const auto start=Clock::now();
+    check(allocator->Reset(),"packet allocator reset");check(commands->Reset(allocator.Get(),nullptr),"packet command reset");
+    transition(packetOutput.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,11);
+    commands->CopyBufferRegion(packetReadback.Get(),0,packetOutput.Get(),0,size);
+    if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,12);
+    transition(packetOutput.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if(frequency) commands->ResolveQueryData(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,11,2,queryReadback.Get(),88);
+    submitAndWait();sample.packetWait=elapsed(start);
+    const auto copyStart=Clock::now();
+    packet.resize(size);
+    { Mapping m(packetReadback.Get(),size,false);std::memcpy(packet.data(),m.data,size); }
+    sample.mapCopy+=elapsed(copyStart);
+    sample.packetBytes=size;
+}

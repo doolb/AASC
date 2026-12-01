@@ -111,3 +111,13 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 - 分段指标样本数/非负值、同轮总时长、file/null网络字段检查通过；CPU单线程完整编码p50：720p渐变56.49ms、噪声89.15ms、800p渐变62.67ms；对应GPU+CPU封装路径27.15/63.46/29.94ms，均无文件IO。
 - 报告：`artifacts/dx12-memory-61/reports/report.json`、`unchanged-bitstreams.json`、`../cpu-info.json`。已核验分发7项manifest文件，更新README/changlog.txt。
 - 网络未连接、真实DXGI未接入；文件flush非物理落盘保证，CPU结果不代表通用优化编码器。
+
+## DX12 GPU码流封装自测
+
+- `npm run test:dx12-compute`：包含GPU/packet参数合法组合和拒绝用例。
+- `npm run test:dx12-packet:windows -- -FfmpegPath <ffmpeg.exe>`：显式构建8个CSO，45组QP×图案完整GPU校验，4组边缘尺寸packet校验，3组大图packet校验；每组105轮CPU/GPU字节比较，52段六帧码流严格解码并核对重建像素、元数据、时序和SHA。
+- 720p渐变/噪声及800p渐变分别执行gpu-packet、gpu-full、cpu-full内存对照，5预热100正式，无媒体文件，完整CPU参考逐帧比对；验证计时字段和同帧合计。
+- 接近像素上限的1026×4088额外验证65组前缀扫描与边缘填充；临时着色器副本将首帧容量限制为8字节，必须报告GPU packet bounds失败；源码指纹改变使旧CSO不可用。生产源码和分发文件不受注入影响。
+- 既有 `test:dx12-compute:windows` 验证CPU封装、I_PCM和参数失败兼容。
+
+最终回归：旧45组GPU+4组内存、15组负例及24段独立解码通过；本机FFmpeg 9.0.1另行复核GPU生成的52段码流，全部重建像素一致，截断负例拒绝。分发18项清单资源SHA-256及大小一致。

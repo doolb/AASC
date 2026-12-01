@@ -15,6 +15,7 @@ struct Options {
     uint32_t qp = 26;
     std::string videoMode = "ipcm", encodeSink = "none";
     bool cpuBenchmark = false;
+    std::string entropy = "cpu", verification = "full";
     std::string pattern = "noise", shaderDirectory, dumpPrefix;
     std::string input = "buffer", sequence = "static", h264Output;
 };
@@ -24,6 +25,10 @@ inline const std::array<std::string, 9> patterns = {
 
 // 在任何帧缓冲分配前限制维度、总像素数与循环次数；偶数尺寸允许非4/8倍数。
 inline void validate(const Options& o) {
+    if (o.entropy!="cpu" && o.entropy!="gpu") throw std::runtime_error("unknown entropy backend");
+    if (o.verification!="full" && o.verification!="packet") throw std::runtime_error("unknown verification mode");
+    if (o.entropy=="gpu" && (o.videoMode!="intra" || o.encodeSink=="none")) throw std::runtime_error("GPU entropy requires intra encoding");
+    if (o.verification=="packet" && (o.entropy!="gpu" || !o.dumpPrefix.empty())) throw std::runtime_error("packet verification requires GPU entropy and rejects dump");
     if (o.encodeSink!="none" && o.encodeSink!="memory" && o.encodeSink!="file") throw std::runtime_error("unknown encode sink");
     if ((o.encodeSink=="file") != !o.h264Output.empty()) throw std::runtime_error("file sink requires h264-output; other sinks reject it");
     if (o.encodeSink=="memory" && !o.dumpPrefix.empty()) throw std::runtime_error("memory sink rejects file dumps");
@@ -53,6 +58,8 @@ inline Options parseOptions(const std::vector<std::string>& args) {
     for (size_t i = 0; i < args.size(); i += 2) {
         if (i + 1 == args.size()) throw std::runtime_error("missing argument value");
         const auto& key = args[i]; const auto& value = args[i + 1];
+        if (key == "--entropy") { o.entropy=value; continue; }
+        if (key == "--verification") { o.verification=value; continue; }
         if (key == "--encode-sink") { o.encodeSink=value; explicitSink=true; continue; }
         if (key == "--cpu-benchmark") {
             if (value!="on" && value!="off") throw std::runtime_error("CPU benchmark must be on or off");
