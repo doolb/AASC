@@ -103,3 +103,37 @@ test('workflow: 旧折轴吸附不抢占颈尾新折线，翼根近距离仍可�
   const aligned=alignCrease(wing,[.008,Math.SQRT2+.01],[root],7);assert(aligned);assert(Math.hypot(aligned[0],aligned[1]-Math.SQRT2)<1e-8);
   assert.equal(alignCrease(wing,[0,Math.SQRT2],[root],8),null,'不得吸到别的纸层');
 });
+
+test('workflow: 四角朝扶点收拢、回拖和接续均保留材料约束',async()=>{
+  const [{sheet},,{precreaseFold},{joinedMaterial}]=await modules;
+  const {miAxes,baseFaces,finishBase}=await import('../web/gami/base-fold.mjs');
+  const {collapseStart,collapseDrag,collapseProgress}=await import('../web/gami/coupled-fold.mjs');
+  const {pointOnFace}=await import('../web/gami/paper-topology.mjs');
+  const item={faces:sheet()};for(const [a,b] of miAxes(item))precreaseFold(item,[a],b);
+  const at=(faces,uv)=>faces.map(f=>pointOnFace(f,uv)).find(Boolean);
+  // 包含斜视和翻面投影；操作方向由起手画面确定，不依赖某个固定世界轴。
+  for(const sign of [1,-1])for(const uv of [[0,0],[1,0],[1,1],[0,1]]){
+    const project=([x,y,z])=>({x:550+sign*180*x+35*y,y:340+145*y-90*z});
+    const state=collapseStart(item,uv,[.5,.5]),drag=collapseDrag(item,state,uv,null,project);
+    const target=t=>({x:drag.start.x+(drag.target.x-drag.start.x)*t,y:drag.start.y+(drag.target.y-drag.start.y)*t});
+    const half=collapseProgress(state,drag,target(.5));assert(Math.abs(half.amount-.5)<1e-9);
+    const whole=collapseProgress(half,drag,target(1));assert(whole.amount>.999999,'到可见目标应完成，而非只接近三维纸角轨迹');
+    assert.equal(collapseProgress(whole,drag,target(0)).amount,0,'同一手势回拖能恢复平纸，不累加逐帧增量');
+    const resumed=collapseDrag(item,half,uv,null,project);
+    assert(collapseProgress(half,resumed,resumed.target).amount>.999999,'重新抓取能完成剩余行程');
+    for(const amount of [0,.25,.5,.75,1]){
+      const faces=baseFaces(item,{...state,amount});assert(joinedMaterial(faces));
+      assert(Math.hypot(...at(faces,[.5,.5]))<1e-7,'扶住的中心保持原位');
+      for(const face of faces)for(let i=0;i<face.length;i++)for(let j=i+1;j<face.length;j++){
+        const a=face[i],b=face[j],beforeA=at(item.faces,a.slice(3)),beforeB=at(item.faces,b.slice(3));
+        assert(Math.abs(Math.hypot(...a.slice(0,3).map((v,k)=>v-b[k]))-Math.hypot(...beforeA.map((v,k)=>v-beforeB[k])))<1e-7);
+      }
+    }
+    const result={...structuredClone(item),baseFold:whole};finishBase(result);assert(joinedMaterial(result.faces));
+    const away={x:drag.start.x-drag.direction.x*100,y:drag.start.y-drag.direction.y*100};assert.equal(collapseProgress(state,drag,away).amount,0);
+    const across={x:drag.start.x-drag.direction.y*100,y:drag.start.y+drag.direction.x*100};assert(collapseProgress(state,drag,across).amount<1e-8);
+    assert.throws(()=>collapseProgress(state,drag,{x:NaN,y:0}),/无效/);
+  }
+  const state=collapseStart(item,[0,0],[.5,.5]);
+  assert.throws(()=>collapseDrag(item,state,[.5,.5],null,([x,y])=>({x:x*100,y:y*100})),/太近/);
+});

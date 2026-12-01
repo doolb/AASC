@@ -23,7 +23,7 @@ test('workflow-browser: 首页连续两折、保痕展开、翻面与刷新', {t
   }finally{await record()}
 });
 
-test('workflow-crane: 只用鼠标从白纸折出千纸鹤',{timeout:1800000},async t=>{
+test('workflow-crane: 精确定位鼠标输入的完整纸鹤回归',{timeout:1800000},async t=>{
   const f=await fixture(t,{width:1100,height:820});if(!f)return;
   const {page,saved,screen,errors}=f,dir=process.env.GAMI_ARTIFACT_DIR,steps=[];
   if(dir)fs.mkdirSync(dir,{recursive:true});
@@ -57,7 +57,7 @@ test('workflow-crane: 只用鼠标从白纸折出千纸鹤',{timeout:1800000},as
     }
     await record('01-four-creases');
     await page.click('#supportPaper');const support=await screen([.5,.5]);await page.mouse.click(support.x,support.y);
-    await drag([1,0],await position([0,Math.SQRT2]));assert((await saved()).baseFold?.amount>.94,'直接拖角应完成收拢');
+    await drag([1,0],support);assert((await saved()).baseFold?.amount>.94,'直接拖角应完成收拢');
     await page.click('#finishBase');await page.click('#releaseSupport');await page.click('#fitPaper');await record('02-square-base');
     const a=Math.SQRT1_2,h=a*(2-Math.SQRT2);
     const side=async uv=>{await fold(uv,await position([0,(Math.SQRT2+h)/2]));await page.click('#unfoldLast')};
@@ -92,7 +92,7 @@ test('workflow-crane: 只用鼠标从白纸折出千纸鹤',{timeout:1800000},as
       const box=await page.$eval('#foldLift',e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}});
       await page.mouse.click(box.x+8+(box.width-16)*65/180,box.y+box.height/2);
       assert(Math.abs((await saved()).heldFold.angle)>55&&Math.abs((await saved()).heldFold.angle)<75);
-      await page.click('#holdAngle');
+      await page.click('#holdAngle');assert.equal((await saved()).heldFold,undefined,'保持角度应提交当前翼：'+await page.$eval('#message',e=>e.textContent));
       const kept=(await saved()).faces.map(f=>pointOnFace(f,other)).find(Boolean);assert(Math.hypot(...before.map((v,i)=>v-kept[i]))<1e-5,'展开一翼时另一翼必须保持原位');
     }
     await page.click('#fitPaper');
