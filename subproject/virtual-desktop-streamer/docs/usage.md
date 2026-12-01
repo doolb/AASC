@@ -75,4 +75,19 @@ npm run test:dx12-compute:windows -- -ProbeDirectory D:/Tools/Dx12ComputeProbe -
 
 默认报告写入工具目录 `reports`。`--dump-prefix D:/Temp/probe` 可导出8位平面I420（BT.709 limited-range、2×2 box采样）及小端32位有符号变换系数；父目录必须已存在。宽高为2..4096的偶数、总像素最多4194304、采样100..1000轮，另含5轮预热。`--help` 列出可用图案。
 
-分发位置为 `withplugin/AASC/Tools/Dx12ComputeProbe/`。该工具仅验证两个独立计算内核，不启用Streamer视频硬编码、不生成H.264；测试不修改驱动或显示模式。性能定义与本次实测见 [设计](design/dx12-compute-encoder.md)。
+分发位置为 `withplugin/AASC/Tools/Dx12ComputeProbe/`。默认模式仅验证计算内核；新增共享纹理与可选H.264 I_PCM输出见下节。它尚未启用Streamer压缩编码；测试不修改驱动或显示模式。性能定义与本次实测见 [设计](design/dx12-compute-encoder.md)。
+
+## 共享纹理及H.264 I_PCM码流验证
+
+```powershell
+# 同一硬件适配器的D3D11→D3D12纹理交接，每轮交替RGB和残差：
+.\Dx12ComputeProbe.exe --input shared-texture --sequence alternating --width 1280 --height 800 --pattern noise --h264-output D:/Temp/probe.h264
+# 全部26组GPU用例，并用指定便携FFmpeg/同目录ffprobe严格解码5段视频：
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test-dx12-compute-windows.ps1 -FfmpegPath D:/Tools/ffmpeg/ffmpeg.exe
+```
+
+输出路径父目录须存在。`--h264-output` 写前6个正式采样帧，同时生成 `<输出文件>.expected.i420` CPU参考。码流采用I_PCM无压缩宏块，SPS/PPS、全IDR、BT.709 limited-range、居中色度与VUI 30fps；非16倍数的偶数尺寸通过SPS裁剪恢复。变换内核还未接入码流，不能当作压缩性能。共享模式目前使用合成图像，仍有CPU→D3D11上传，API交接阶段不做CPU像素回读。
+
+`npm run test:dx12-h264` 在本机生成CPU码流夹具并严格解码；需要g++、FFmpeg和ffprobe。`npm run test:dx12-h264:decode -- artifacts/dx12-shared-61/reports` 可复核从61下载的同一批GPU码流。环境变量 `DX12_PROBE_FFMPEG`、`DX12_PROBE_FFPROBE` 可指定工具路径。
+
+解码验证已使用FFmpeg 9.0.1及便携master版本；测试入口需要支持 `-fps_mode passthrough` 和逐帧duration的FFmpeg/ffprobe。Windows脚本不传 `-FfmpegPath` 时只跑GPU/文件生成，报告 `decodedCases=0`，不代表码流已通过解码验收。裸流汇总帧率可能由探测估计，验证按每帧duration及像素执行。报告与原始视频不提交Git。

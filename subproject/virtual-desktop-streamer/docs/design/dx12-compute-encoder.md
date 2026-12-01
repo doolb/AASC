@@ -1,6 +1,6 @@
 # DX12 Compute 编码原型
 
-状态：2026-12-01 第一阶段计算原型已实现并在61实测通过；H.264编码器尚未实现。
+状态：2026-12-01 计算内核、共享纹理与H.264 I_PCM码流基线已验证；预测/量化/CAVLC压缩尚未实现。
 
 用户希望继续无 AMF 的 GPU 编码路线。现有 61 探测表明普通 D3D12 设备可创建，但 D3D12 Video Encode 与 Vulkan Video 在当前系统/驱动不可用。采用 DX12 Compute 的第一阶段验证颜色转换和整数变换；它是自研编码的计算基础，不代表专用编码器可用或已生成 H.264。
 
@@ -30,3 +30,28 @@ CPU参考生成与逐项比较不计入墙钟样本；两类内核使用独立�
 实机覆盖黑白/原色/渐变/棋盘/固定噪声/混合色、2×2与非4/8倍数边界、正负极值残差；错误用例覆盖奇数/零/过大尺寸、无效适配器、缺失shader。5秒fence超时及设备移除报告已实现，但未人为制造GPU挂起或移除来实测。Windows PowerShell脚本使用UTF-8 BOM，并在失败时覆盖总报告为失败，避免残留成功报告误导。
 
 本地报告：`artifacts/dx12-compute-61/reports/report.json`；远端独立目录：`D:/msys64/tmp/aasc-dx12-compute-20261201/`。未修改61的驱动、显示模式或现有Streamer插件。
+
+## 第二阶段范围（2026-12-01，已完成基线）
+
+扩展现有原型，新增 `shared-texture.h` 与 `h264-ipcm.h`，调整 main/reference/HLSL、构建与测试脚本。共享模式在相同真实适配器上使用D3D11普通纹理→GPU复制到共享纹理→D3D12 Texture2D读取，两枚单调递增fence分别表示生产完成和消费完成。输入合成纹理仍有CPU上传，只消除API交接的CPU回读；不将此测试称作已经完成DXGI采集集成。
+
+每次提交交替改变颜色及残差，验证同步和资源复用不会读到旧帧。兼容性失败必须报告具体接口/HRESULT；生产插件、驱动与显示模式保持原状。
+
+先自行组装H.264 I_PCM全IDR码流并通过标准解码器逐字节验收，建立SPS/PPS、裁剪、色彩标记和NAL封装基线。I_PCM是标准允许的未压缩宏块，此步不实现压缩，也不能把已有独立整数变换称为已接入编码。压缩阶段仍需预测/量化/CAVLC与重建闭环，后续单独验证。
+
+参考：[Microsoft共享句柄](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createsharedhandle)、[D3D11共享fence](https://learn.microsoft.com/en-us/windows/win32/api/d3d11_4/nf-d3d11_4-id3d11device5-opensharedfence)、[H.264标准](https://www.itu.int/rec/T-REC-H.264)。
+
+## 第二阶段验证结果
+
+2026-12-01 第二阶段实测通过：4,225项CPU参考/位流边界检查；61通过26组GPU用例（13组buffer静态+13组共享纹理交替），每组105轮，共2,730轮逐项一致，另有8组错误输入用例。共享模式在同一AMD Custom GPU 0405上使用Device5/Context4、两个共享fence及BGRA纹理，未进行D3D11→D3D12交接的CPU像素回读。
+
+输出5段H.264 Constrained Baseline I_PCM码流，尺寸为2×2、6×10、18×34、1280×720、1280×800，各6帧。61便携FFmpeg master与本机FFmpeg 9.0.1均严格解码通过，像素逐字节等于CPU参考；BT.709 limited-range/居中色度、SPS裁剪、逐行33.333ms帧时长均核验。额外CPU码流用例覆盖全0/全255 PCM的防竞争字节；截断码流被严格解码拒绝。短裸码流的ffprobe汇总帧率会受探测影响，验收依据VUI及每帧duration，不能仅取r_frame_rate。
+
+| 共享模式尺寸 | GPU颜色 p50/p95 ms | GPU变换 p50/p95 ms | 合成上传/同步/回读 p50/p95 ms | CPU组码流及文件写入 p50/p95 ms |
+| --- | --- | --- | --- | --- |
+| 1280×720 | 0.14916 / 0.43696 | 0.46816 / 0.48572 | 6.2899 / 8.1891 | 23.2532 / 23.5614 |
+| 1280×800 | 0.16284 / 0.48856 | 0.51904 / 0.54360 | 6.4871 / 8.5859 | 26.1435 / 28.0105 |
+
+前3列各100个正式样本，最后一列只有输出码流的6个样本，含CPU参考I420文件写入；不能相加这些分位数作为端到端延迟。720p/800p的6帧文件分别8,337,686/9,264,086字节，I_PCM没有压缩收益。变换内核仍是独立验证，不参与当前I_PCM码流。合成帧仍有CPU→D3D11上传；实际DXGI采集、帧流水线并发、设备移除/挂起，以及压缩算法未在本阶段验收。
+
+报告位于 `artifacts/dx12-shared-61/reports/report.json` 与 `decode-report.json`，CPU码流用例见 `artifacts/dx12-h264-fixtures/`。远端目录为 `D:/msys64/tmp/aasc-dx12-shared-20261201/`；原Streamer/插件/驱动及显示模式未变。

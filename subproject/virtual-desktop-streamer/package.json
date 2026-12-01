@@ -39,6 +39,8 @@
     "publish:browser-media": "dotnet publish tools/BrowserMedia/BrowserMedia.csproj -c Release -r win-x64 --self-contained true -o artifacts/browser-media",
     "build:dx12-compute": "node scripts/build-dx12-compute.cjs",
     "test:dx12-compute": "node scripts/build-dx12-compute.cjs test",
+    "test:dx12-h264": "node scripts/build-dx12-compute.cjs h264",
+    "test:dx12-h264:decode": "node scripts/test-dx12-h264.cjs",
     "test:dx12-compute:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-compute-windows.ps1",
     "test:dxgi:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dxgi-cache-windows.ps1",
     "build:media": "dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release",

@@ -1,4 +1,5 @@
 #include "reference.h"
+#include "h264-ipcm.h"
 #include <iostream>
 
 namespace {
@@ -61,13 +62,28 @@ int main() {
                 {"--width","0"},{"--width","3"},{"--height","5000"},{"--width","4096","--height","4096"},
                 {"--iterations","99"},{"--iterations","1001"},{"--adapter","-1"},{"--adapter","129"},
                 {"--pattern","invalid"},{"--width","-2"},{"--width","4294967296"},{"--width","2x"},
-                {"--width"},{"--unknown","2"}})
+                {"--width"},{"--unknown","2"},{"--input","invalid"},{"--sequence","invalid"},{"--h264-output",""}})
             rejects([&] { probe::parseOptions(args); }, "invalid arguments rejected");
         rejects([&] { probe::transformReference({1,2}); }, "partial residual rejected");
         rejects([&] { probe::colorReference({1}, o); }, "partial BGRA rejected");
         const auto diff = probe::compare({1,2,3,4},{1,8,3,9});
         require(diff.mismatches == 2 && diff.first == 1 && diff.expected == 2 && diff.actual == 8, "mismatch reporting");
         require(probe::percentile({4,1,3,2}, 0.5) == 2 && probe::percentile({4,1,3,2}, 0.95) == 4, "nearest-rank timing");
+        probe::h264::Bits zero; zero.ue(0);
+        require(zero.finish() == std::vector<uint8_t>({0xc0}), "ue zero and trailing bit");
+        probe::h264::Bits one; one.ue(1);
+        require(one.finish() == std::vector<uint8_t>({0x50}), "ue one and trailing bit");
+        probe::h264::Bits negative; negative.se(-1);
+        require(negative.finish() == std::vector<uint8_t>({0x70}), "signed Exp-Golomb");
+        require(probe::h264::nal(0x65,{0,0,0,0,1,0,0,2,0,0,3,0,0,4}) ==
+            std::vector<uint8_t>({0,0,0,1,0x65,0,0,3,0,0,3,1,0,0,3,2,0,0,3,3,0,0,4}), "NAL emulation prevention");
+        rejects([] { probe::h264::Bits bits; bits.ue(UINT32_MAX); }, "ue overflow");
+        rejects([] { probe::h264::Bits bits; bits.se(INT32_MIN); }, "se overflow");
+        rejects([] { probe::h264::Bits bits; bits.put(0,33); }, "bit width overflow");
+        rejects([] { probe::h264::Bits bits; bits.put(1,1); bits.byte(0); }, "unaligned PCM");
+        rejects([] { probe::h264::Encoder encoder(3,2); }, "odd H264 dimensions");
+        rejects([] { probe::h264::Encoder encoder(2,2); encoder.frame({1}); }, "PCM buffer size");
+        rejects([] { probe::h264::Encoder encoder(2,2); encoder.frame(std::vector<int32_t>(6,256)); }, "PCM sample range");
         std::cout << "CPU reference: " << checks << " checks passed\n";
         return 0;
     } catch (const std::exception& error) {

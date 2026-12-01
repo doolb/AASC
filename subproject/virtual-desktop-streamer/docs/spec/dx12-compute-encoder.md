@@ -1,6 +1,6 @@
 # DX12 Compute 原型伪代码
 
-状态：2026-12-01 第一阶段已实现，CPU/GPU对照与61实测通过；不产生视频码流。
+状态：2026-12-01 第二阶段已实现，CPU/GPU共享纹理对照及H.264 I_PCM严格解码通过；压缩尚未实现。
 
 ```text
 已有声明 = 61 普通 D3D12 设备探测成功、本地 MinGW、现有独立工具目录、SSH 测试通道
@@ -59,4 +59,42 @@ Windows结果 = 1365轮逐项一致 → 最小I420字节为63,173,32,235,128,128
 脚本异常策略 = 开始写success=false → 全部通过才写success=true → catch记录失败原因并退出1
 未覆盖实机异常 = GPU挂起/设备移除；保留5秒等待与HRESULT报告，不把检查代码当作实测通过
 结论 = DX12计算基础可运行且本组正确性通过；共享纹理、预测量化、CAVLC/NAL、解码及串流仍待实施
+```
+
+## 第二阶段：共享纹理与H.264无压缩码流基线（已实现）
+
+```text
+输入模式 = buffer（保留原行为）或shared-texture；新增sequence=static|alternating，默认static
+共享资源 = D3D12创建BGRA8 DEFAULT共享纹理与两个SHARED fence → NT句柄 → 同LUID的D3D11设备打开 → 关闭临时句柄
+纹理flags = ALLOW_RENDER_TARGET | ALLOW_SIMULTANEOUS_ACCESS；初始与交接状态COMMON
+设备约束 = 实际D3D11 adapter LUID必须等于D3D12；需要Device5/Context4，不支持则明确失败
+生产步骤 = D3D11 Wait(consumed,上一序号) → 合成BGRA上传普通D3D11纹理 → GPU CopyResource到共享纹理 → Signal(ready,本序号) → Flush
+消费步骤 = D3D12 queue Wait(ready,本序号) → 共享纹理COMMON→NON_PIXEL_SHADER_RESOURCE → Texture2D.Load取RGBA、四舍五入恢复字节 → 颜色转换 → 恢复COMMON → Signal(consumed,本序号)
+复用验收 = static保持画面；alternating交替原RGB/反色及原残差/相反数 → 每轮与对应CPU参考比较，捕获旧帧与读写重叠
+测试边界 = 合成输入仍有CPU→D3D11上传；D3D11→D3D12交接无CPU像素回读；尚未连接真实DXGI采集
+码流基线 = CPU自写H.264 Baseline Annex B：SPS/PPS + 全IDR I-slice + I_PCM宏块，GPU负责共享纹理颜色转换
+码流参数 = 8位4:2:0、逐行、无B帧、无重排序、30fps、BT.709 limited-range；编码尺寸补齐16、SPS裁剪恢复原偶数尺寸
+封装步骤 = Exp-Golomb与位写入 → 宏块I_PCM对齐 → 按Y16×16/U8×8/V8×8写样本 → rbsp尾位 → NAL防竞争字节 → Annex B起始码
+基线约束 = I_PCM不做预测/量化/CAVLC，不计压缩收益；原独立变换内核不谎称参与该码流
+输出开关 = --h264-output FILE，默认不输出；帧数固定前6个正式采样帧，额外CPU参考I420文件用于独立解码比较
+输出标识 = videoMode=h264-ipcm-baseline或none，videoFrames与videoBytes；单独记录CPU组码流耗时，不混入内核计时
+码流验收 = 本地和61使用FFmpeg严格解码6帧 → frame数/尺寸/color元信息检查 → 与CPU参考I420逐字节比较
+错误边界 = 尺寸/模式/序列非法、输出路径不可写、共享API失败，均非零退出；不回退CPU冒充共享GPU成功
+后续 = 真实DXGI纹理接入与缓存重建；GPU预测/量化及CPU CAVLC替换I_PCM；再测压缩率/画质/延迟
+```
+
+## 第二阶段实际验收
+
+```text
+CPU检查 = 4225项参考/输入/Exp-Golomb/NAL防竞争/PCM边界检查通过
+共享验证 = 13组buffer静态 + 13组shared-texture交替 → 2730轮颜色/变换逐项一致；共享计数均105
+错误用例 = 原5组 + 非法输入模式/序列/视频输出路径 → 共8组均非零退出
+视频输出 = 5种尺寸各6个全IDR I_PCM帧 → 61 FFmpeg master严格解码 → 哈希与CPU I420一致
+跨机复核 = 下载相同61码流 → 本机FFmpeg 9.0.1严格解码 → 每字节一致、尺寸/颜色/时长正确
+码流异常验证 = 本机截断PCM载荷 → 解码失败；全0/全255 PCM测试防竞争字节插入及恢复
+计时边界 = GPU timestamp与提交回读各100样本；CPU码流+参考文件写入仅6样本，分开报告
+720p共享结果毫秒 = 颜色p50 0.14916 / p95 0.43696；变换p50 0.46816 / p95 0.48572；提交回读p50 6.2899 / p95 8.1891
+800p共享结果毫秒 = 颜色p50 0.16284 / p95 0.48856；变换p50 0.51904 / p95 0.54360；提交回读p50 6.4871 / p95 8.5859
+输出边界 = 六帧720p为8337686字节、800p为9264086字节；GPU变换系数未接入PCM，不能宣称压缩编码完成
+下一阶段 = 真实DXGI纹理/模式变化接入；预测/量化/重建闭环/CAVLC压缩；硬件解码客户端与串流验收
 ```

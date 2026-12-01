@@ -3,6 +3,7 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
+#include <d3d11_4.h>
 #include <wrl/client.h>
 #include <chrono>
 #include <cstring>
@@ -10,8 +11,10 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include "reference.h"
+#include "h264-ipcm.h"
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
@@ -76,6 +79,8 @@ struct Buffers {
 };
 struct Sample { double wall = 0, color = 0, transform = 0; };
 
+#include "shared-texture.h"
+
 class GpuProbe {
     ComPtr<IDXGIFactory1> factory;
     ComPtr<IDXGIAdapter1> adapter;
@@ -91,6 +96,7 @@ class GpuProbe {
     ComPtr<ID3D12Resource> queryReadback;
     Event completed;
     Buffers color, transform;
+    std::unique_ptr<SharedTexture> shared;
     UINT descriptorSize = 0;
     uint64_t fenceValue = 0, frequency = 0;
     probe::Options options;
@@ -116,17 +122,19 @@ class GpuProbe {
         auto handle = heap->GetGPUDescriptorHandleForHeapStart();
         handle.ptr += uint64_t(offset) * descriptorSize; return handle;
     }
-    Buffers createBuffers(size_t inputBytes, size_t outputBytes, UINT offset) {
+    Buffers createBuffers(size_t inputBytes, size_t outputBytes, UINT offset, bool bufferInput = true) {
         Buffers b; b.inputBytes = inputBytes; b.outputBytes = outputBytes;
-        b.upload = buffer(inputBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        b.input = buffer(inputBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        if (bufferInput) {
+            b.upload = buffer(inputBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+            b.input = buffer(inputBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        }
         b.output = buffer(outputBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                           D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         b.readback = buffer(outputBytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
         srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         srv.Buffer.NumElements = UINT(inputBytes / 4); srv.Buffer.StructureByteStride = 4;
-        device->CreateShaderResourceView(b.input.Get(), &srv, cpuHandle(offset));
+        if (bufferInput) device->CreateShaderResourceView(b.input.Get(), &srv, cpuHandle(offset));
         D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
         uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
         uav.Buffer.NumElements = UINT(outputBytes / 4); uav.Buffer.StructureByteStride = 4;
@@ -139,9 +147,10 @@ class GpuProbe {
         barrier.Transition.StateAfter = after; barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         commands->ResourceBarrier(1, &barrier);
     }
-    ComPtr<ID3D12PipelineState> pipeline(const fs::path& path) {
+    ComPtr<ID3D12PipelineState> pipeline(const fs::path& path, bool textureInput = false) {
         ComPtr<ID3DBlob> shader, errors;
-        const HRESULT hr = D3DCompileFromFile(path.c_str(), nullptr, nullptr, "main", "cs_5_0",
+        const D3D_SHADER_MACRO macros[] = {{"SHARED_TEXTURE", "1"}, {nullptr, nullptr}};
+        const HRESULT hr = D3DCompileFromFile(path.c_str(), textureInput ? macros : nullptr, nullptr, "main", "cs_5_0",
             D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &shader, &errors);
         if (FAILED(hr)) throw Failure("D3DCompileFromFile", hr,
             errors ? std::string(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()) : path.u8string());
@@ -186,6 +195,7 @@ public:
     HRESULT driverHr = E_FAIL, timestampHr = E_FAIL;
     std::string driverVersion;
     bool hasTimestamps() const { return frequency != 0; }
+    uint64_t sharedFrames() const { return shared ? shared->frames() : 0; }
     explicit GpuProbe(const probe::Options& config, const fs::path& shaderDirectory) : options(config) {
         chooseAdapter();
         D3D12_COMMAND_QUEUE_DESC queueDesc{}; queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
@@ -208,7 +218,7 @@ public:
         ComPtr<ID3DBlob> serialized, errors;
         check(D3D12SerializeRootSignature(&signatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors), "SerializeRootSignature");
         check(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&signature)), "CreateRootSignature");
-        colorPipeline = pipeline(shaderDirectory / "color-convert.hlsl");
+        colorPipeline = pipeline(shaderDirectory / "color-convert.hlsl", options.input == "shared-texture");
         transformPipeline = pipeline(shaderDirectory / "transform.hlsl");
         D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
         heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; heapDesc.NumDescriptors = 4;
@@ -216,7 +226,9 @@ public:
         check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap)), "CreateDescriptorHeap");
         descriptorSize = device->GetDescriptorHandleIncrementSize(heapDesc.Type);
         const size_t count = size_t(options.width) * options.height;
-        color = createBuffers(count * 4, (count + count / 2) * 4, 0);
+        color = createBuffers(count * 4, (count + count / 2) * 4, 0, options.input != "shared-texture");
+        if (options.input == "shared-texture")
+            shared = std::make_unique<SharedTexture>(device.Get(), adapter.Get(), options.width, options.height, cpuHandle(0));
         transform = createBuffers(size_t(probe::blockCount(options)) * 64, size_t(probe::blockCount(options)) * 64, 2);
 
         timestampHr = queue->GetTimestampFrequency(&frequency);
@@ -231,7 +243,8 @@ public:
             planes.size()*4 != color.outputBytes || coefficients.size()*4 != transform.outputBytes)
             throw Failure("buffer sizes", E_INVALIDARG);
         const auto started = Clock::now();
-        { Mapping upload(color.upload.Get(), color.inputBytes, true); std::memcpy(upload.data, pixels.data(), color.inputBytes); }
+        if (shared) shared->produce(pixels, queue.Get());
+        if (color.upload) { Mapping upload(color.upload.Get(), color.inputBytes, true); std::memcpy(upload.data, pixels.data(), color.inputBytes); }
         { Mapping upload(transform.upload.Get(), transform.inputBytes, true); std::memcpy(upload.data, residuals.data(), transform.inputBytes); }
         check(allocator->Reset(), "Reset allocator");
         check(commands->Reset(allocator.Get(), nullptr), "Reset command list");
@@ -240,14 +253,17 @@ public:
         const UINT constants[] = {options.width, options.height, options.width*options.height, probe::blockCount(options)};
         commands->SetComputeRoot32BitConstants(0, 4, constants, 0);
         for (Buffers* b : {&color, &transform}) {
+            if (!b->input) continue;
             commands->CopyResource(b->input.Get(), b->upload.Get());
             transition(b->input.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         commands->SetPipelineState(colorPipeline.Get());
         commands->SetComputeRootDescriptorTable(1, gpuHandle(0));
+        if (shared) transition(shared->resource(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         if (frequency) commands->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
         commands->Dispatch((options.width + 15)/16, (options.height + 15)/16, 1);
         if (frequency) commands->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+        if (shared) transition(shared->resource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
         commands->SetPipelineState(transformPipeline.Get());
         commands->SetComputeRootDescriptorTable(1, gpuHandle(2));
         if (frequency) commands->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
@@ -258,11 +274,12 @@ public:
             transition(b->output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             commands->CopyResource(b->readback.Get(), b->output.Get());
             transition(b->output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            transition(b->input.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+            if (b->input) transition(b->input.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
         }
         if (frequency) commands->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 4, queryReadback.Get(), 0);
         check(commands->Close(), "Close command list");
         ID3D12CommandList* lists[] = {commands.Get()}; queue->ExecuteCommandLists(1, lists);
+        if (shared) shared->consumed(queue.Get());
         check(queue->Signal(fence.Get(), ++fenceValue), "Signal fence");
         if (fence->GetCompletedValue() < fenceValue) {
             check(fence->SetEventOnCompletion(fenceValue, completed.handle), "SetEventOnCompletion");
@@ -331,34 +348,85 @@ fs::path defaultShaders() {
     if (!size || size >= path.size()) throw Failure("GetModuleFileName", E_FAIL);
     return fs::path(path.data()).parent_path() / "shaders";
 }
+class VideoOutput {
+    probe::h264::Encoder encoder;
+    std::ofstream video, reference;
+    uint64_t bytes = 0;
+    uint32_t frames = 0;
+    void write(const std::vector<uint8_t>& data) {
+        video.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+        bytes += data.size();
+        if (!video) throw Failure("H264 output", E_FAIL, "write failed");
+    }
+public:
+    VideoOutput(const std::string& path, uint32_t width, uint32_t height) : encoder(width, height),
+        video(fs::u8path(path), std::ios::binary), reference(fs::u8path(path + ".expected.i420"), std::ios::binary) {
+        if (!video || !reference) throw Failure("H264 output", E_FAIL, "cannot open output or reference file");
+        write(encoder.headers());
+    }
+    uint32_t frameCount() const { return frames; }
+    uint64_t byteCount() const { return bytes; }
+    void append(const std::vector<int32_t>& gpuPlanes, const std::vector<int32_t>& cpuPlanes) {
+        write(encoder.frame(gpuPlanes));
+        std::vector<uint8_t> expected(cpuPlanes.size());
+        std::transform(cpuPlanes.begin(), cpuPlanes.end(), expected.begin(), [](int32_t v) { return uint8_t(v); });
+        reference.write(reinterpret_cast<const char*>(expected.data()), std::streamsize(expected.size()));
+        if (!reference) throw Failure("H264 reference", E_FAIL, "write failed");
+        ++frames;
+    }
+    void finish() {
+        video.close(); reference.close();
+        if (!video || !reference) throw Failure("H264 output", E_FAIL, "close failed");
+    }
+};
 }
 
 int main(int argc, char** argv) {
     std::string adapterReport = "null";
     try {
         if (argc == 2 && std::string(argv[1]) == "--help") {
-            std::cout << "Dx12ComputeProbe --width N --height N --iterations 100..1000 --pattern black|white|red|green|blue|gradient|checker|noise|mixed [--adapter N] [--shader-dir PATH] [--dump-prefix PATH]\n";
+            std::cout << "Dx12ComputeProbe --width N --height N --iterations 100..1000 --pattern black|white|red|green|blue|gradient|checker|noise|mixed [--adapter N] [--shader-dir PATH] [--dump-prefix PATH] [--input buffer|shared-texture] [--sequence static|alternating] [--h264-output FILE]\n";
             return 0;
         }
         const auto o = probe::parseOptions(std::vector<std::string>(argv + 1, argv + argc));
-        const auto pixels = probe::makePixels(o);
-        const auto residuals = probe::makeResiduals(probe::blockCount(o));
-        const auto expectedColor = probe::colorReference(pixels, o);
-        const auto expectedTransform = probe::transformReference(residuals);
+        std::array<std::vector<uint32_t>,2> pixels;
+        std::array<std::vector<int32_t>,2> residuals, expectedColor, expectedTransform;
+        pixels[0] = probe::makePixels(o); residuals[0] = probe::makeResiduals(probe::blockCount(o));
+        expectedColor[0] = probe::colorReference(pixels[0], o);
+        expectedTransform[0] = probe::transformReference(residuals[0]);
+        if (o.sequence == "alternating") {
+            pixels[1] = pixels[0]; residuals[1] = residuals[0];
+            for (auto& pixel : pixels[1]) pixel ^= 0x00ffffffu;
+            for (auto& residual : residuals[1]) residual = -residual;
+            expectedColor[1] = probe::colorReference(pixels[1], o);
+            expectedTransform[1] = probe::transformReference(residuals[1]);
+        }
+        std::unique_ptr<VideoOutput> video;
+        if (!o.h264Output.empty()) video = std::make_unique<VideoOutput>(o.h264Output, o.width, o.height);
         GpuProbe gpu(o, o.shaderDirectory.empty() ? defaultShaders() : fs::u8path(o.shaderDirectory));
         adapterReport = gpu.adapterJson();
-        std::vector<int32_t> planes(expectedColor.size(), -999999), coefficients(expectedTransform.size(), -999999);
-        std::vector<double> wall, color, transform;
+        std::vector<int32_t> planes(expectedColor[0].size(), -999999), coefficients(expectedTransform[0].size(), -999999);
+        std::vector<double> wall, color, transform, bitstream;
         for (uint32_t i = 0; i < o.iterations + 5; ++i) {
-            const auto sample = gpu.run(pixels, residuals, planes, coefficients);
-            verify("color comparison", expectedColor, planes);
-            verify("transform comparison", expectedTransform, coefficients);
+            const uint32_t phase = o.sequence == "alternating" ? i%2 : 0;
+            const auto sample = gpu.run(pixels[phase], residuals[phase], planes, coefficients);
+            verify("color comparison", expectedColor[phase], planes);
+            verify("transform comparison", expectedTransform[phase], coefficients);
             if (i < 5) continue;
             wall.push_back(sample.wall); color.push_back(sample.color); transform.push_back(sample.transform);
+            if (video && video->frameCount() < 6) {
+                const auto started = Clock::now();
+                video->append(planes, expectedColor[phase]);
+                bitstream.push_back(std::chrono::duration<double, std::milli>(Clock::now()-started).count());
+            }
         }
+        if (video) video->finish();
         if (!o.dumpPrefix.empty()) writeDump(o.dumpPrefix, planes, coefficients);
-        std::cout << "{\"schemaVersion\":1,\"success\":true,\"scope\":\"compute-kernels-only-no-video-bitstream\",\"adapter\":" << adapterReport
+        std::cout << "{\"schemaVersion\":2,\"success\":true,\"scope\":"
+            << quote(video ? "h264-ipcm-bitstream-baseline" : "compute-kernels-only-no-video-bitstream") << ",\"adapter\":" << adapterReport
             << ",\"shaderModel\":\"cs_5_0\",\"queue\":\"COMPUTE\",\"colorContract\":\"bt709-limited-q16-box2x2-v1\""
+            << ",\"input\":" << quote(o.input) << ",\"sequence\":" << quote(o.sequence) << ",\"sharedFrames\":" << gpu.sharedFrames()
+            << ",\"interopCpuReadback\":false,\"syntheticCpuUpload\":true"
             << ",\"width\":" << o.width << ",\"height\":" << o.height << ",\"pattern\":" << quote(o.pattern)
             << ",\"iterations\":" << o.iterations << ",\"warmupIterations\":5,\"verifiedIterations\":" << o.iterations + 5
             << ",\"colorMismatches\":0,\"transformMismatches\":0,\"colorSamples\":" << planes.size()
@@ -366,7 +434,10 @@ int main(int argc, char** argv) {
             << ",\"transformFnv1a64\":" << quote(digest(coefficients)) << ",\"timestampHresult\":" << quote(hexValue(uint32_t(gpu.timestampHr)))
             << ",\"gpuColorMs\":" << (gpu.hasTimestamps() ? metrics(color) : "null")
             << ",\"gpuTransformMs\":" << (gpu.hasTimestamps() ? metrics(transform) : "null")
-            << ",\"uploadSubmitReadbackMs\":" << metrics(wall) << ",\"dumpPrefix\":" << quote(o.dumpPrefix) << "}\n";
+            << ",\"uploadSubmitReadbackMs\":" << metrics(wall) << ",\"dumpPrefix\":" << quote(o.dumpPrefix)
+            << ",\"videoMode\":" << quote(video ? "h264-ipcm-baseline" : "none")
+            << ",\"videoFrames\":" << (video ? video->frameCount() : 0) << ",\"videoBytes\":" << (video ? video->byteCount() : 0)
+            << ",\"cpuBitstreamAndFileWriteMs\":" << (video ? metrics(bitstream) : "null") << "}\n";
         return 0;
     } catch (const Failure& error) {
         std::cout << "{\"schemaVersion\":1,\"success\":false,\"adapter\":" << adapterReport << ",\"stage\":" << quote(error.stage)

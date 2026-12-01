@@ -1,5 +1,12 @@
 # 变更记录
 
+### DX12共享纹理与H.264码流基线
+
+- ✅ [2026-12-01] 打通D3D11→D3D12共享BGRA纹理与双向fence，新增交替帧验证及自写H.264 I_PCM封装；尚未实现压缩。
+  - `shared-texture.h`、`h264-ipcm.h`、`main.cpp`、颜色HLSL、CPU/Windows/码流测试与npm入口：同LUID真实设备、共享句柄生命周期、旧帧检查、SPS/PPS/IDR/裁剪/VUI/防竞争字节；CPU组码流耗时独立统计，变换内核未参与I_PCM。
+  - 4,225项CPU检查；61的26组GPU用例共2,730轮逐项匹配、8组错误用例通过；5段6帧码流在61和本机严格解码均与CPU像素一致，截断码流被拒绝。共享720p/800p上传同步回读p50约6.29/6.49ms，不代表完整编码延迟。
+  - 已更新design/spec/task/self-test/usage/todo，并同步 `withplugin/AASC/Tools/Dx12ComputeProbe/` 与 `changlog.txt`；EXE SHA-256 `07399e4863577331157d7edd0ac2e320219dc101e93fd9ea34a4d1148f430f6e`。真实DXGI接入和预测/量化/CAVLC压缩保留待办，原始报告/视频/二进制不入Git；Offline产物状态不变。
+
 ### DX12 Compute 计算原型
 
 - ✅ [2026-12-01] 实现并验证无AMF的DX12颜色转换与4×4整数变换原型，尚未生成H.264码流。

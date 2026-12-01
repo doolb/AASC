@@ -1,6 +1,7 @@
 ﻿param(
     [string]$ProbeDirectory,
     [string]$OutputDirectory,
+    [string]$FfmpegPath,
     [ValidateRange(100,1000)][int]$Iterations = 100,
     [ValidateRange(-1,128)][int]$Adapter = -1
 )
@@ -20,6 +21,11 @@ try {
     $reportPath = Join-Path $OutputDirectory 'report.json'
     @{ success=$false; stage='running' } | ConvertTo-Json | Set-Content -LiteralPath $reportPath -Encoding UTF8
     $executable = Join-Path $ProbeDirectory 'Dx12ComputeProbe.exe'
+    $ffprobePath = $null
+    if ($FfmpegPath) {
+        $FfmpegPath = (Resolve-Path $FfmpegPath).Path
+        $ffprobePath = (Resolve-Path (Join-Path (Split-Path $FfmpegPath -Parent) 'ffprobe.exe')).Path
+    }
     $manifest = Get-Content -LiteralPath (Join-Path $ProbeDirectory 'manifest.json') -Raw | ConvertFrom-Json
     foreach ($file in $manifest.files) {
         $actual = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $ProbeDirectory $file.path)
@@ -33,11 +39,23 @@ try {
     $cases.Add(@{ name = 'partial-block'; width = 6; height = 10; pattern = 'noise' })
     $cases.Add(@{ name = '720p'; width = 1280; height = 720; pattern = 'noise' })
     $cases.Add(@{ name = '800p'; width = 1280; height = 800; pattern = 'noise' })
+    foreach ($case in $cases) { $case.input='buffer'; $case.sequence='static'; $case.video=$false }
+    foreach ($case in $cases.ToArray()) {
+        $sharedCase = $case.Clone()
+        $sharedCase.name = "shared-$($case.name)"
+        $sharedCase.input = 'shared-texture'; $sharedCase.sequence = 'alternating'
+        $sharedCase.video = $case.name -in @('minimum','partial-block','small-mixed','720p','800p')
+        $cases.Add($sharedCase)
+    }
     $results = New-Object 'System.Collections.Generic.List[object]'
+    $decodedCases = 0
     foreach ($case in $cases) {
         Write-Host "Testing $($case.name) $($case.width)x$($case.height)"
         $arguments = @('--width', "$($case.width)", '--height', "$($case.height)", '--pattern', $case.pattern,
-            '--iterations', "$Iterations", '--shader-dir', (Join-Path $ProbeDirectory 'shaders'))
+            '--iterations', "$Iterations", '--shader-dir', (Join-Path $ProbeDirectory 'shaders'),
+            '--input', $case.input, '--sequence', $case.sequence)
+        $videoPath = Join-Path $OutputDirectory "$($case.name).h264"
+        if ($case.video) { $arguments += @('--h264-output', $videoPath) }
         if ($Adapter -ge 0) { $arguments += @('--adapter', "$Adapter") }
         if ($case.name -eq 'minimum') { $arguments += @('--dump-prefix', (Join-Path $OutputDirectory 'minimum')) }
         $raw = & $executable @arguments
@@ -45,12 +63,46 @@ try {
         $raw | Set-Content -LiteralPath (Join-Path $OutputDirectory "$($case.name).json") -Encoding UTF8
         $report = ($raw -join "`n") | ConvertFrom-Json
         if ($exit -ne 0 -or -not $report.success) { throw "GPU case failed: $($case.name); $raw" }
-        if ($report.adapter.software -or $report.scope -ne 'compute-kernels-only-no-video-bitstream') { throw 'Invalid GPU provenance' }
+        $expectedScope = 'compute-kernels-only-no-video-bitstream'
+        if ($case.video) { $expectedScope = 'h264-ipcm-bitstream-baseline' }
+        if ($report.adapter.software -or $report.scope -ne $expectedScope -or $report.input -ne $case.input -or
+            $report.sequence -ne $case.sequence) { throw 'Invalid GPU provenance' }
+        if ($case.input -eq 'shared-texture' -and ($report.sharedFrames -ne ($Iterations+5) -or $report.interopCpuReadback)) {
+            throw 'Shared texture handoff was not verified'
+        }
         if ($report.colorMismatches -ne 0 -or $report.transformMismatches -ne 0 -or
             $report.verifiedIterations -ne ($Iterations + 5) -or $report.uploadSubmitReadbackMs.samples.Count -ne $Iterations) {
             throw "Invalid verification report: $($case.name)"
         }
-        $results.Add(@{ name = $case.name; report = $report })
+        $decode = @{ status='not-requested' }
+        if ($case.video -and $FfmpegPath) {
+            $decodedPath = "$videoPath.decoded.i420"
+            & $FfmpegPath -v error -xerror -err_detect explode -i $videoPath -fps_mode passthrough -pix_fmt yuv420p -f rawvideo -y $decodedPath
+            if ($LASTEXITCODE -ne 0) { throw "Strict H264 decode failed: $($case.name)" }
+            $probeText = & $ffprobePath -v error -count_frames -show_frames -select_streams v:0 -show_entries 'stream=codec_name,profile,width,height,nb_read_frames,color_range,color_space,color_transfer,color_primaries,chroma_location:frame=duration_time,interlaced_frame' -of json $videoPath
+            if ($LASTEXITCODE -ne 0) { throw 'FFprobe failed' }
+            $metadata = ($probeText -join "`n") | ConvertFrom-Json
+            $stream = $metadata.streams[0]
+            if ($stream.width -ne $case.width -or $stream.height -ne $case.height -or [int]$stream.nb_read_frames -ne 6 -or
+                $stream.codec_name -ne 'h264' -or $stream.color_range -ne 'tv' -or $stream.color_space -ne 'bt709' -or
+                $stream.color_transfer -ne 'bt709' -or $stream.color_primaries -ne 'bt709' -or $stream.chroma_location -ne 'center') {
+                throw 'H264 metadata differs from declared input'
+            }
+            foreach ($frame in $metadata.frames) {
+                if ($frame.interlaced_frame -ne 0 -or [Math]::Abs([double]$frame.duration_time - 1.0/30.0) -gt 0.00001) {
+                    throw 'Unexpected H264 frame timing'
+                }
+            }
+            $actual = Get-FileHash -Algorithm SHA256 -LiteralPath $decodedPath
+            $expected = Get-FileHash -Algorithm SHA256 -LiteralPath "$videoPath.expected.i420"
+            $expectedBytes = $case.width*$case.height*3/2*6
+            if ($actual.Hash -ne $expected.Hash -or (Get-Item $decodedPath).Length -ne $expectedBytes -or $report.videoFrames -ne 6) {
+                throw 'Decoded I420 differs from CPU reference'
+            }
+            $decode = @{ status='passed'; sha256=$actual.Hash.ToLowerInvariant(); decodedBytes=$expectedBytes; stream=$stream }
+            $decodedCases++
+        }
+        $results.Add(@{ name = $case.name; report = $report; decode=$decode })
     }
     $minimumPixels = [IO.File]::ReadAllBytes((Join-Path $OutputDirectory 'minimum.i420'))
     if (($minimumPixels -join ',') -ne '63,173,32,235,128,128') { throw 'I420 dump differs from known answer' }
@@ -63,6 +115,9 @@ try {
         @{ name='odd-width'; args=@('--width','3') },
         @{ name='zero-height'; args=@('--height','0') },
         @{ name='too-large'; args=@('--width','4096','--height','4096') },
+        @{ name='invalid-input'; args=@('--input','cpu-fallback') },
+        @{ name='invalid-sequence'; args=@('--sequence','bad') },
+        @{ name='invalid-video-path'; args=@('--width','2','--height','2','--h264-output',(Join-Path $OutputDirectory 'absent-directory/output.h264')) },
         @{ name='invalid-adapter'; args=@('--width','2','--height','2','--adapter','128') },
         @{ name='missing-shader'; args=@('--width','2','--height','2','--shader-dir',(Join-Path $OutputDirectory 'absent-shaders')) }
     )
@@ -76,10 +131,13 @@ try {
     }
     $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
     $gpu = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, PNPDeviceID)
-    $summary = @{ success=$true; scope='compute-kernels-only-no-video-bitstream'; timestamp=(Get-Date).ToString('o');
-        operatingSystem=$os; videoControllers=$gpu; manifest=$manifest; cases=$results.ToArray(); negativeCases=$negativeCases.Count }
+    $decoder = $null
+    if ($FfmpegPath) { $decoder = (& $FfmpegPath -version)[0] }
+    $summary = @{ success=$true; scope='compute-and-shared-texture-ipcm-baseline'; timestamp=(Get-Date).ToString('o');
+        operatingSystem=$os; videoControllers=$gpu; manifest=$manifest; cases=$results.ToArray(); negativeCases=$negativeCases.Count;
+        decoder=$decoder; decodedCases=$decodedCases }
     $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding UTF8
-    Write-Host "Passed $($results.Count) GPU cases and $($negativeCases.Count) negative cases. No video bitstream generated."
+    Write-Host "Passed $($results.Count) GPU cases, $($negativeCases.Count) negative cases, $decodedCases strict I_PCM decode cases. No compression implemented."
 } catch {
     if ($reportPath) {
         @{ success=$false; stage='suite'; error=$_.Exception.Message } | ConvertTo-Json |

@@ -13,6 +13,7 @@ struct Options {
     uint32_t width = 1280, height = 720, iterations = 100;
     int adapter = -1;
     std::string pattern = "noise", shaderDirectory, dumpPrefix;
+    std::string input = "buffer", sequence = "static", h264Output;
 };
 inline const std::array<std::string, 9> patterns = {
     "black", "white", "red", "green", "blue", "gradient", "checker", "noise", "mixed"
@@ -28,6 +29,8 @@ inline void validate(const Options& o) {
     if (o.adapter < -1) throw std::runtime_error("adapter must be a nonnegative DXGI index");
     if (std::find(patterns.begin(), patterns.end(), o.pattern) == patterns.end())
         throw std::runtime_error("unknown pattern");
+    if (o.input != "buffer" && o.input != "shared-texture") throw std::runtime_error("unknown input mode");
+    if (o.sequence != "static" && o.sequence != "alternating") throw std::runtime_error("unknown sequence");
 }
 inline uint32_t parseUnsigned(const std::string& s) {
     if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos)
@@ -47,6 +50,12 @@ inline Options parseOptions(const std::vector<std::string>& args) {
         if (key == "--pattern") { o.pattern = value; continue; }
         if (key == "--shader-dir") { o.shaderDirectory = value; continue; }
         if (key == "--dump-prefix") { o.dumpPrefix = value; continue; }
+        if (key == "--input") { o.input = value; continue; }
+        if (key == "--sequence") { o.sequence = value; continue; }
+        if (key == "--h264-output") {
+            if (value.empty()) throw std::runtime_error("empty H264 output path");
+            o.h264Output = value; continue;
+        }
         if (key == "--adapter") {
             const auto index = parseUnsigned(value);
             if (index > 128) throw std::runtime_error("adapter index too large");

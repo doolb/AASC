@@ -1,11 +1,21 @@
 // 输入是小端BGRA字。一个线程处理一个2×2方块，独占四个Y及一对UV，避免写入竞争。
 cbuffer Parameters : register(b0) { uint Width; uint Height; uint PixelCount; uint BlockCount; };
+#ifdef SHARED_TEXTURE
+Texture2D<float4> Pixels : register(t0);
+#else
 StructuredBuffer<uint> Pixels : register(t0);
+#endif
 RWStructuredBuffer<int> Planes : register(u0);
 
 int3 ReadRgb(uint index) {
+#ifdef SHARED_TEXTURE
+    // BGRA格式SRV返回语义上的RGBA，UNORM值乘255并四舍五入恢复原始8位样本。
+    float3 rgb = Pixels.Load(int3(index % Width, index / Width, 0)).rgb;
+    return int3(floor(saturate(rgb) * 255.0 + 0.5));
+#else
     uint pixel = Pixels[index];
     return int3((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255);
+#endif
 }
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
