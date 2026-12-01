@@ -1,39 +1,74 @@
-# 折纸示例伪代码
+# 折纸示例实时演算伪代码
 
-状态：已实现并同步验证；本文件先于代码编写。
+已有声明：sheet、sessionFaces、unfoldLast、baseFaces/finishBase、petalFaces/finishPetal、createReverseModel/reverseFaces、flattenHeldFold、faceNormal/layerDisplacements/paperThickness、存档valid与副本保存。
 
-## 已有声明
+新增定义：Recipe { version、初始纸参数、actions }；Action { type、title/body、duration、fold或state参数 }；Playback { position、playing、speed、clock、pending、disposed }；Frame { item、pose、index、progress }。
 
-首页、公共对话框、存档列表、存档校验、桌面进入、保存、摆放工具、场景取景。
-
-## 新增定义
-
-Example { 标识、名称、封面、成品资源、步骤列表 }
-ExampleStep { 标识、标题、操作说明、截图、替代文本 }
-浏览状态 { 当前示例、步骤索引、请求序号、返回焦点 }
-
-## 操作流程
+## 演算
 
 ```text
-点击首页示例 → 记录焦点 → 显示示例卡片
-点击查看步骤 → 当前示例 ← 所选条目；步骤索引 ← 0
-步骤显示 ← 标题 + 操作说明 + 对应真实截图
-前后切换 / 目录选择 → 索引限制在有效范围 → 更新当前图和文字
-放大 → 展示原图；关闭 → 回到同一步骤
-返回列表 / 关闭 → 恢复对应入口焦点；不修改桌面和存档
-资源加载 → 按需请求 → 检查HTTP状态 → 失败显示重试
-过期请求结果 → 请求序号不匹配则丢弃，不覆盖新页面
-打开成品副本 → 禁用重复点击 → 获取成品JSON → 复用现有存档校验
-有效 → 深复制 → 新桌面标识与副本名称 → 尝试保存新列表
-保存成功 → 更新内存列表 → 进入工作台 → 摆放工具 → 按存档竖起取景
-存储失败 → 原列表/当前桌面保持不变 → 显示存储错误
-失败 → 保留原桌面与已有存档 → 显示原因并允许重试
-图片/步骤内容 → 使用本地白名单资源与文本节点
-发布前 → 校验截图来源/成品面片一致 → 验证桌面、触屏、刷新和不覆盖旧作
+createReplay(recipe):
+  initial ← sheet + 初始纸参数
+  cache ← Map(0 → initial)，最大6项，始终保留白纸
+  endpoint(n):
+    有缓存 → 直接读取只读端点
+    否则取小于n的最近缓存，按序对副本执行动作
+    普通折叠 → heldFold ← 动作参数；flattenHeldFold(keepAngle)
+    内反折 → 从当前源调用createReverseModel；flattenHeldFold
+    底形 → baseFold.amount ← 1；finishBase
+    花瓣 → coupledFold.angle ← 180；finishPetal
+    展开 → unfoldLast；翻面/竖起 → 更新姿态标记
+    缓存结果，超额淘汰非白纸旧项
+  prepare(index):
+    source ← endpoint(index)；仅本步缓存准备结果
+    内反折 → 从源与动作参数求reverseModel
+    展开 → 记录上一普通折叠的起手源和参数
+  sample(index, progress):
+    检查索引及有限进度，限制在0到1
+    终点 → endpoint(index+1)
+    普通折叠/反折 → sessionFaces(source, 参数, angle × progress, 0)
+    底形 → baseFaces(source, amount=progress)
+    花瓣 → petalFaces(source, angle=180 × progress)
+    展开 → sessionFaces(上一折起手源, angle × (1-progress), 0)
+    翻面/竖起 → 连续旋转整体姿态，材料面不变
+    检查有限坐标 → 返回新Frame；不修改source
+  copyEndpoint(n) → 深复制已求出的端点，供存档接管
 ```
 
-资源采用33张原图逐帧说明，图片原样复制，元数据内置于examples-data.mjs。独立examplesDialog和原图对话框只在首页进入；关闭或返回递增请求序号，迟到请求不得打开作品；成功打开后关闭对话框，焦点转工作台。
+配方从原鼠标提交事务提取，去掉reverseModel内的源面；只把原成品放在测试基准，运行时不可读取。JSON存储将负零统一为零，对照时采用相同序列化语义，不放宽任何非零坐标精度。
 
-触屏关闭弹窗时原入口未必自动获得焦点：close事件显式聚焦首页示例按钮；成功进入作品后聚焦工作台首页按钮。用户指定SDDM DISPLAY=:0，最终浏览器验收使用有界面Chromium并核对实际WebGL renderer，不能以启动参数代替硬件证据。
+## 显示与时钟
 
-一致性结果：两项鼠标/触屏浏览器流程通过；关闭迟到响应、损坏存档和存储不足均不会创建副本或覆盖旧作。实际导入faces与原示例完全一致，刷新恢复通过。
+```text
+打开详情 → 按需import配方/播放器 → 请求序号仍有效才建立新canvas
+show(frame):
+  以现有材料法线/层厚让位生成正反面与边界线
+  顶点数相同 → 覆写缓冲；改变 → 释放旧几何后重建
+  设置整纸YXZ姿态 → 渲染
+相机输入 → 只改相机；不求解/修改材料
+标题/说明只在切步时更新，避免aria-live逐帧重复播报
+播放 → requestAnimationFrame；时间差上限0.12秒 × 速度 / 本步时长
+拖进度/目录/前后步 → 暂停，合并pending到下一帧，重算目标
+暂停 → 停止时钟，仍允许观察
+document隐藏 → 暂停；恢复不补算离开期间
+求解失败 → 暂停并显示错误，不用模型替换失败帧
+关闭/返回 → 取消帧、移除事件、断开ResizeObserver、释放几何/材质/Renderer/上下文
+再次进入 → 新canvas与新引擎，起点为白纸；重置播放按钮为暂停态对应的“播放”
+```
+
+## 接管与自测
+
+```text
+继续折：
+  暂停 → 优先消费尚未绘制的pending进度 → copyEndpoint(当前动作+1)
+  包装version=1作品 → app.valid校验
+  创建新桌面id → 尝试写新存档列表
+  失败 → 原存档及桌面保持不变，显示错误
+  成功 → 进入副本；成品摆放，其余操纸；关闭示例
+自测：
+  每步0/多个中间进度/1 → 有限坐标、共享材料、面积、面内边长与边界
+  从白纸完成 → 与原实际成品faces/creases精确比较
+  任意回跳 → 与顺序完成结果一致；cache不超过6项；配方不变
+  浏览器鼠标/触屏 → 播放暂停、相机、跳步、存档隔离、刷新、关闭重进
+  不请求截图/成品JSON；SDDM :0记录实际硬件renderer、耗时和截图
+```

@@ -1,3 +1,12 @@
+## 2026-12-01 折纸示例实时演算
+
+- 原路线提取：`tmp/gami-replay-capture/run.log`，SDDM :0从白纸按原鼠标轨迹重走成功，约417.5秒；32个实际事务提取为配方，追加竖起共33步。原最终88面和折痕逐点匹配。
+- `tmp/gami-replay-capture/engine-final.log`：1项综合几何用例通过（约2.2秒），覆盖33步×5个中间进度的材料连接、面积与面内边长、起手连续性、随机回跳、缓存不超过6项、配方不变、副本隔离及非法进度。终点faces/creases经相同JSON序列化后与原作精确相等；负零归零是JSON语义，其他值不容差替换。筛选产生的16个空文件占位不计真实用例。
+- `tmp/gami-replay-capture/browser.log`：鼠标219.9秒、触屏227.7秒，两项流程通过。SDDM DISPLAY=:0/XAUTHORITY=/tmp/xauth_NmdoXo，独立有界面Chromium；实际ANGLE Intel HD Graphics 610/OpenGL 4.6，未使用软件WebGL。覆盖播放暂停、环视、各类动作跳转、320/390竖屏和844横屏、旧作隔离、存储失败、中间步骤接管、成品一致、刷新及关闭重进；无页面或资源错误。截图、renderer与耗时在`tmp/gami-replay-sddm/`。真实手机仍未验收。
+- 跳步求解加绘制实测：鼠标19至245ms、触屏模拟14至347ms，包含重建前序步骤；同一内反折后续采样约23至44ms，不等于稳定帧率或真实手机性能。
+- 首次全程连续播放`continuous.log`未通过：自动化长等待触发180秒CDP协议超时，观察到约1fps调度，不能记为成功。随后单独前台运行、短轮询，并在指定SDDM会话执行`xset s reset`；采样显示调度恢复（约10秒内357帧，下一段617帧），随后完整路线验证通过，不用跳步替代。
+- `continuous-v2.log`全程用例92.1秒通过；`tmp/gami-replay-continuous-v2/continuous-playback.json`记录66.6秒窗口内2581次绘制，33步各13至145个中间采样。最终实际打开副本与原作faces/creases完全一致。约38.7次绘制/秒为包含最初调度低谷的整个窗口平均值，不承诺固定帧率。合计1项几何+3项浏览器真实用例，重复筛选占位不计数。35个模块语法及差异空白检查通过。
+
 ## 2026-12-01 折纸示例列表（本地验证完成）
 
 - 来源检查：33张example-crane-*.png逐字节匹配tmp/gami-reverse-visual-final原图；example-crane-desk.json与final-after-pose.json完整等价，88面，JSON仅压缩空白。全部示例图片与成品共3194356字节。
