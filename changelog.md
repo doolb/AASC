@@ -1,3 +1,12 @@
+### Android 普通显示 APK
+
+- ✅ [2026-12-03] 重建普通 withserver APK，保留数据覆盖安装到 SM-N9500，并在原显示屏 2 重启。
+  - 使用 `npm run build:apk`，产物 `release/apkbuild/withserver/output/aasc-display.apk`，versionName=0.1.1、versionCode=2，283,928,945字节（约270.78MiB）；构建源码元数据 `2e7f87f9`、gitDirty=true，保留既有工作区改动。
+  - APK SHA-256：`42d86a53d45bf903533fc10850a7a11a53b67f067e01756fc1c70e0cf8c5d7cb`。签名与设备旧版一致；APK内共享权重JNI的.text/.rodata与准备AAR一致，包含共享状态导出；安装后的base.apk摘要与本地产物一致。
+  - ADB `192.168.1.6:5555` 覆盖安装成功，原数据及服务器地址保留，新进程5549、显示屏2前台Activity及WebView就绪，页面连接 `192.168.1.39:8081/display`。未调整CPU设置；实测当前两个大核工作槽、无小核槽，共享modelCount=1、917个initializer/236,688,124字节。安装后的进程、页面及原生状态检查通过；长音频/热稳仍沿用原待验收事项。
+  - 普通APK已上传 `/home/as/a/node-min/aasc-display-withserver.apk`；公网 `http://120.79.245.103/mnt/node-min/aasc-display-withserver.apk` 的HTTP 200、分段206、完整文件大小/SHA-256均与本地及设备安装包一致。单连接下载较慢，使用本机公网分段下载按序计算完整摘要完成验证。
+  - 本轮为纯构建、安装及资源同步，仅更新本变更日志；Offline的minApk/servicePackage待出包状态均保持true。
+
 ### Android 原生声纹
 
 - ✅ [2026-12-03] 找回base FP32/INT8声纹相似度及单段/分段判定记录，说明现有证据不能给出总体准确率。
