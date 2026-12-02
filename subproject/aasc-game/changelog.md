@@ -4,6 +4,8 @@
   - 更新 web/gami 的 examples.mjs、example-player.mjs、example-view.mjs、scene.mjs、app.mjs、index.html、style.css。使用同一 view 画布、相机、灯光、纸色纹理及纸厚显示，连续姿态支持翻面与竖起；退出、重进和副本接管沿用工作台入口。
   - 更新示例浏览器自测及 design/spec/task/todo/usage/self-test。49项几何与流程通过，36模块语法检查通过；SDDM :0 Intel HD Graphics 610 完整33步播放通过，成品与原作面和折痕精确一致。取景调整后的鼠标与触屏模拟两项专项通过（45.5秒、42.6秒），修复退出时触屏合成事件导致的焦点回跳。
   - 独立静态站点不影响 Offline 发布产物。真实手机验收保留在 todo。
+  - [2026-12-02] 运行时代码 `d07fa77e` 已发布至 https://c.aasc.us/mnt/game/gami/ 。38个静态资源共965337字节，上传后原子切换目录，公网38资源及首页共39项全部HTTP200，大小与SHA-256和本地一致。清单摘要 `5e8ce328a419b5f749f32f79e0e5e9cc3f8e7b91485d78600867fbb5622d855b`，旧版保留于 `/home/as/a/game/gami.backup-gami-publish-common-20261202-kbwx6n6u`。
+  - 公网 SDDM DISPLAY=:0 有界面 Chromium 三项实际复验全部通过，鼠标29.4秒、触屏模拟29.4秒及完整33步连续播放，实际renderer为Intel HD Graphics 610 / OpenGL 4.6。连续记录窗口57.3秒、648次绘制，每步10至32个中间采样，最终副本面片与折痕精确匹配原作基准，零页面及游戏资源错误。发布证据 `tmp/gami-publish-common-20261202-kbwx6n6u/`，线上截图与测试日志 `tmp/gami-common-public/`、`tmp/gami-common-public.log`。筛选占位不计真实用例，真实手机待验收。本次纯发布仅更新变更日志。
 
 ### 鸢一折纸实时演算示例
 
