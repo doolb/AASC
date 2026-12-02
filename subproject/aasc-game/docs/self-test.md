@@ -1,3 +1,11 @@
+## 2026-12-02 折纸示例通用场景
+
+- 运行 `npm run test:gami`，49 项几何及流程测试通过，25 项浏览器测试因该批次无 DISPLAY 明确跳过，36 个运行时模块语法检查通过。
+- 示例浏览器专项使用 SDDM DISPLAY=:0、XAUTHORITY=/tmp/xauth_NmdoXo 和有界面 Chromium，要求硬件渲染。鼠标与触屏模拟均记录实际 Intel HD Graphics 610 / OpenGL 4.6。
+- 完整 33 步连续播放通过，117.3 秒完成专项测试，每步均采集中间帧，最终副本 faces/creases 与独立原作基准精确相同。证据 tmp/gami-common-playback/、tmp/gami-common-playback.log。
+- 页面只使用通用 view 画布，示例区域为普通 section，检查示例 canvas 和已打开 dialog 数量为零。覆盖播放暂停、步骤目录、进度、前后步、环视、存档隔离、空间不足和副本接管。取景调整后的鼠标与触屏模拟两项专项均通过（45.5秒、42.6秒），证据 tmp/gami-common-scene-verified/、tmp/gami-common-browser-verified.log。
+- 首批无界面沙箱浏览器立即失败，之后按用户要求切换 SDDM。第一次 SDDM 批次中途退出143，仅已输出成功的鼠标流程计通过。后续触屏批次在关闭后焦点断言超时，改为下一动画帧恢复入口焦点，复验通过。筛选文件占位不计实际用例，触屏模拟不等同真实手机。
+
 ## 2026-12-01 折纸示例实时演算
 
 - 原路线提取：`tmp/gami-replay-capture/run.log`，SDDM :0从白纸按原鼠标轨迹重走成功，约417.5秒；32个实际事务提取为配方，追加竖起共33步。原最终88面和折痕逐点匹配。

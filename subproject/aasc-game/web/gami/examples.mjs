@@ -1,10 +1,11 @@
+import * as scene from './scene.mjs';
 import {examples} from './examples-data.mjs';
 
-export function initExamples({openCopy}){
+export function initExamples({openCopy,onHome}){
   const $=id=>document.getElementById(id),dialog=$('examplesDialog');let player=null,request=0;
   function stop(){request++;player?.dispose();player=null;$('exampleStatus').textContent=''}
   function list(){
-    stop();$('exampleList').hidden=false;$('exampleDetail').hidden=true;$('examplesTitle').textContent='折纸示例';
+    stop();scene.mode(true);$('exampleList').hidden=false;$('exampleDetail').hidden=true;$('examplesTitle').textContent='折纸示例';
     const cards=examples.map(item=>{
       const card=document.createElement('article');card.className='exampleCard';
       const symbol=document.createElement('div');symbol.className='exampleSymbol';symbol.textContent='折 → 鹤';symbol.setAttribute('aria-hidden','true');
@@ -18,14 +19,23 @@ export function initExamples({openCopy}){
     stop();const token=request;$('exampleList').hidden=true;$('exampleDetail').hidden=false;$('examplesTitle').textContent=item.name+' · 实时折叠';$('exampleStatus').textContent='正在准备折纸…';$('exampleOpen').disabled=true;
     try{
       const [{craneRecipe},{createExamplePlayer}]=await Promise.all([import('./example-crane-recipe.mjs'),import('./example-player.mjs')]);
-      if(token!==request||!dialog.open)return;
-      // 每次进入建立新画布，释放过的 WebGL 上下文不会被再次复用。
-      const canvas=$('exampleCanvas'),fresh=canvas.cloneNode(false);canvas.replaceWith(fresh);
-      player=createExamplePlayer(craneRecipe,(data,tool)=>{openCopy(data,tool);dialog.close()});$('exampleStatus').textContent='';$('exampleOpen').disabled=false;
+      if(token!==request||dialog.hidden)return;
+      player=createExamplePlayer(craneRecipe,(data,tool)=>{
+        openCopy(data,tool);
+        stop();dialog.hidden=true;scene.draw();
+      });$('exampleStatus').textContent='';$('exampleOpen').disabled=false;
     }catch(error){if(token===request)$('exampleStatus').textContent='无法打开演示：'+error.message+'，请返回列表重试'}
   }
-  $('examples').onclick=()=>{list();dialog.showModal()};$('examplesClose').onclick=()=>dialog.close();
+  function close(){
+    stop();dialog.hidden=true;onHome();
+    // 触屏点击结束后再恢复焦点，避免合成鼠标事件重新聚焦画布。
+    requestAnimationFrame(()=>$('examples').focus());
+  }
+  $('examples').onclick=()=>{$('home').hidden=true;dialog.hidden=false;list()};
+  $('examplesClose').onclick=close;
   $('exampleBack').onclick=()=>{list();dialog.querySelector('[data-example]').focus()};
-  dialog.addEventListener('close',()=>{stop();($('home').hidden?$('homeBtn'):$('examples')).focus()});
-  dialog.addEventListener('cancel',stop);dialog.addEventListener('keydown',e=>e.stopPropagation());
+  dialog.addEventListener('keydown',e=>e.stopPropagation());
+  document.addEventListener('keydown',e=>{
+    if(!dialog.hidden&&e.key==='Escape'){e.preventDefault();e.stopPropagation();close()}
+  },true);
 }

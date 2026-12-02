@@ -2,7 +2,7 @@ import {createReplay} from './example-replay.mjs';
 import {createExampleView} from './example-view.mjs';
 
 export function createExamplePlayer(recipe,openCopy){
-  const $=id=>document.getElementById(id),engine=createReplay(recipe),view=createExampleView($('exampleCanvas')),actions=recipe.actions;
+  const $=id=>document.getElementById(id),engine=createReplay(recipe),view=createExampleView($('view')),actions=recipe.actions;
   let position=0,playing=false,last=0,raf=0,disposed=false,pending=null,labelIndex=-1;
   $('exampleJump').replaceChildren(...actions.map((a,i)=>{const option=document.createElement('option');option.value=i;option.textContent=(i+1)+' · '+a.title;return option}));
   $('exampleTimeline').max=actions.length;$('exampleSpeed').value='1';
@@ -10,7 +10,7 @@ export function createExamplePlayer(recipe,openCopy){
   function pause(){playing=false;$('examplePlay').textContent=position>=actions.length?'重新播放':'播放';$('examplePlay').setAttribute('aria-pressed','false')}
   function draw(){
     const {index,progress}=split(),a=actions[index],start=performance.now();view.show(engine.sample(index,progress));
-    $('exampleCanvas').dataset.solveMs=String(performance.now()-start);
+    $('view').dataset.solveMs=String(performance.now()-start);
     $('exampleJump').value=index;$('exampleTimeline').value=position;
     if(labelIndex!==index){$('exampleStepTitle').textContent=(index+1)+' / '+actions.length+' · '+a.title;$('exampleStepText').textContent=a.body;labelIndex=index}
     $('exampleProgress').textContent='本步 '+Math.round(progress*100)+'%';

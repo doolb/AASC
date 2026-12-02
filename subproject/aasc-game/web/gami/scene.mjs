@@ -132,6 +132,8 @@ const homeBackground=scene.background,studioBackground=new T.Color(0xabbab6),foc
 let focusedId=null;
 const works=new T.Group();scene.add(works);const aim=vec(0,0,0);let home=true,distance=5.8,yaw=.03,pitch=.96;
 export function reframe(){focusedId=null}
+// 示例和工作台共用相机，重置仅恢复观察参数。
+export function resetView(viewDistance=5.8){distance=viewDistance;yaw=.03;pitch=.96;draw()}
 export function orbit(dx,dy){yaw-=dx*.007;pitch=T.MathUtils.clamp(pitch+dy*.006,-1.53,1.53);draw()}
 export function zoom(n){distance=T.MathUtils.clamp(distance*n,2,13);draw()}
 export function mode(isHome){home=isHome;for(const object of scenery)object.visible=home;
@@ -152,7 +154,9 @@ export function draw(){
     const sideTools=w>=700&&w<1000&&document.getElementById('studio')?.classList.contains('directHands');
     const fit=Math.max(1,.82/((w-(sideTools?280:0))/h)),viewDistance=distance*fit;
     const shortLandscape=w>h&&h<500;
-    camera.setViewOffset(w,h,shortLandscape?Math.min(175,w*.21):sideTools?140:0,shortLandscape?0:Math.min(75,h*.1),w,h);
+    const exampleVisible=!document.getElementById('examplesDialog').hidden&&!document.getElementById('exampleDetail').hidden;
+    const verticalOffset=exampleVisible?h*.14:Math.min(75,h*.1);
+    camera.setViewOffset(w,h,shortLandscape?Math.min(175,w*.21):sideTools?140:0,shortLandscape?0:verticalOffset,w,h);
     aim.copy(focus);camera.position.set(viewDistance*Math.cos(pitch)*Math.sin(yaw),viewDistance*Math.sin(pitch),viewDistance*Math.cos(pitch)*Math.cos(yaw)).add(aim);
   }
   camera.lookAt(aim);camera.updateProjectionMatrix();
@@ -164,6 +168,7 @@ export function draw(){
     object.position.copy(anchor.center).addScaledVector(anchor.normal,sign*anchor.halfThickness);
   });
   renderer.render(scene,camera);
+  renderer.domElement.dataset.draws=String(Number(renderer.domElement.dataset.draws||0)+1);
   overlayUpdate?.();
 }
 const ray=new T.Raycaster(),plane=new T.Plane(vec(0,1,0),0);
@@ -276,6 +281,7 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
     // 展示姿态只转动整纸对象，材料坐标和操纸折轴不随陈列姿态改变。
     const standing=item.standing&&(tool==='place'||item.placed);
     group.position.set(item.x,item.elevation||0,item.y);group.rotation.order='YXZ';group.rotation.y=item.rot+(standing&&item.flipped?Math.PI:0);group.rotation.x=standing?Math.PI/2:item.flipped?Math.PI:0;works.add(group);
+    if(feedback.pose)group.rotation.set(feedback.pose[0],feedback.pose[1],0);
     const tex=paperTexture(item.front,item.seed),back=paperTexture(item.back,item.seed+1),bump=creaseBump(tex,item.creases);
     for(const side of [0,1]){
       const pos=[],uv=[];
