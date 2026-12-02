@@ -548,3 +548,21 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 ```
 
 61只读核查：实际宿主/plugins返回gpu-encoder installed/enabled/running=true、error=null，版本1.0.0-ea515254a1d3；current.json一致，原生DLL SHA256=522f283abde27d24f06c4eb3759e174085b58059be29dd8debab3b47793767ac。历史plugin-encoder.log记录1280×800的AASC d3d12-compute会话及first plugin frame submitted to native transport；也存在一次ObjectDisposedException后的原厂编码器重建记录。当前插件运行不等于当前正在编码，历史首帧提交不等于接收端长时播放验收；本次未启动编码或性能测试、未改61配置。
+
+## 码率控制草案（2026-12-02，未实现）
+
+```text
+已有声明 = 固定QP26、全I帧、GPU量化/CAVLC/封装、编码包长度、原厂动态参数分支未转发
+新增配置 = {模式, 目标bps, 最大bps, 帧率, 缓冲位数, 最小QP, 最大QP}
+新增状态 = {当前QP, 历史帧位数, 复杂度估计, 虚拟缓冲占用, 上次编码时刻, 预算违约计数}
+宿主配置 → 校验单位/范围 → 可选会话更新 → 串行锁内更新预算状态
+帧前 → 按时间更新缓冲预算 → 结合历史复杂度与占用预测QP → 限幅 → 冻结帧参数
+同帧参数 → GPU量化与slice QP字段 → 完整AnnexB包
+实际位数 = 包长度 × 8（包含编码头，不含网络协议/FEC）
+帧后 → 反馈实际位数 → 更新复杂度/缓冲/滚动码率/下一帧QP
+QP上限仍超预算 → 标明目标不可达与越界，不声称硬性CBR
+固定QP模式 → 保持原字节与旧接口；可选接口缺失 → 明确不支持动态控制
+统计只含标量 → 不增加像素CPU回读、媒体写盘或逐帧日志
+```
+
+实现文件、待确认边界与验收见design/dx12-compute-encoder.md中的对应方案；本次没有改编码器代码。

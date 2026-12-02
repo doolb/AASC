@@ -400,3 +400,19 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 ## 2026-12-02 61已安装Compute能力核查
 
 61只读核查：实际宿主/plugins返回gpu-encoder installed/enabled/running=true、error=null，版本1.0.0-ea515254a1d3；current.json一致，原生DLL SHA256=522f283abde27d24f06c4eb3759e174085b58059be29dd8debab3b47793767ac。历史plugin-encoder.log记录1280×800的AASC d3d12-compute会话及first plugin frame submitted to native transport；也存在一次ObjectDisposedException后的原厂编码器重建记录。当前插件运行不等于当前正在编码，历史首帧提交不等于接收端长时播放验收；本次未启动编码或性能测试、未改61配置。
+
+## 自研Compute码率控制建议（2026-12-02，仅方案）
+
+用户询问如何加码率控制，本轮仅分析并记录方案，尚未授权实现。当前VideoEncoderConfiguration只有Qp（默认26），NativeSession/GpuProbe按创建时QP工作；NativeEncoderBridge动态参数分支0x0602153F直接返回，不能把上层码率设置视为已应用。
+
+第一版建议目标平均码率+VBV式虚拟缓冲预算，保留固定QP模式与H264全I帧。新增目标bps、最大bps、帧率、缓冲容量、QP范围和统计；运行中修改通过可选接口/新原生导出，保留旧插件契约。HostVideoEncoders包装代理也须转发可选接口。原厂参数来源/单位需先核对，不能猜测混淆字段；如增加远端配置，复用config.set持久化/权威广播/初始化补发，不新增HTTP配置接口。
+
+每帧编码前依据当前复杂度估计、历史实际位数与缓冲占用选择QP；量化和slice header使用同一份帧参数快照，避免码流声明QP与实际量化不一致。帧后按包括SPS/PPS/AnnexB在内的编码字节数反馈，调整下一帧QP并限制正常变化速度；场景突变允许更快纠偏。缓冲按真实时间补充/消耗预算，初版可调2–4帧容量，不引入等待或lookahead；若时间戳单位未经确认，先用明确的目标帧率，不能直接解释不明单位的Timestamp。
+
+码率控制器在CPU只处理帧大小/时间/QP等标量，图像、预测、量化、熵编码仍在GPU；不新增像素回读或媒体写盘。简单QP反馈无法保证每个窗口或每帧严格限额，首版名称应为目标平均码率/VBV预算，不能宣称严格CBR或网络发送限速。QP达上限仍过大时报告预算违约；重编码、丢帧、降帧率/分辨率需单独定义策略，避免悄悄破坏时序。网络头/FEC开销另计。P帧作为后续提高低码率压缩效率的工作。
+
+拟修改文件：src/Plugin.Sdk/IPluginVideoEncoder.cs（配置、可选动态更新与统计）；src/Plugin.Host/HostVideoEncoders.cs、NativeEncoderBridge.cs（转发配置与动态更新）；plugins/GpuEncoder/GpuEncoderPlugin.cs（能力/原生接口）；tools/Dx12ComputeProbe/native-session.cpp、gpu-core.h、gpu-packet.h（每帧QP快照），新增rate-control.h；核对shaders/intra.hlsl与packet.hlsl的QP传递，按需要修改；tests/GpuEncoderTests/Program.cs与Windows验证脚本。代码前需按AGENTS.md提交具体方案并获得确认。
+
+仅101/2080Ti验收：固定QP输出回归、QP变更后的CPU参考/NVDEC解码一致、静态/噪声/场景切换、目标码率升降、异常时间间隔、QP饱和、旧插件兼容。统计滚动1秒/5秒码率、最大帧、缓冲越界、QP、画质和新增耗时；目标不可达须标明，不能给所有内容统一承诺误差界。61本轮不做性能测试。
+
+参考：[NVIDIA NVENC编程指南](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/index.html)说明低延迟CBR与小VBV，以及同会话动态重配置；这里借鉴控制目标，实际Compute控制器需自行实现，不调用NVENC或AMF。

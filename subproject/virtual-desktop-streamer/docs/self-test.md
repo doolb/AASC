@@ -211,3 +211,7 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 ## 61 Compute只读检查（2026-12-02）
 
 61只读核查：实际宿主/plugins返回gpu-encoder installed/enabled/running=true、error=null，版本1.0.0-ea515254a1d3；current.json一致，原生DLL SHA256=522f283abde27d24f06c4eb3759e174085b58059be29dd8debab3b47793767ac。历史plugin-encoder.log记录1280×800的AASC d3d12-compute会话及first plugin frame submitted to native transport；也存在一次ObjectDisposedException后的原厂编码器重建记录。当前插件运行不等于当前正在编码，历史首帧提交不等于接收端长时播放验收；本次未启动编码或性能测试、未改61配置。
+
+## 码率控制待实现验收（2026-12-02）
+
+计划仅101覆盖固定QP兼容、动态QP的CPU/NVDEC一致性、静态/噪声/场景切换、码率阶跃、时间异常和QP饱和。记录滚动1秒/5秒码率、缓冲越界、最大帧、QP与额外耗时，区分目标可达和不可达；这是计划，尚未执行。
