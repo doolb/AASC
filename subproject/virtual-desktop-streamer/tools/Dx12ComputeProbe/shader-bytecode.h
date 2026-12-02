@@ -5,7 +5,7 @@ ComPtr<ID3DBlob> shaderCode(const fs::path& path,const char* entry,bool textureI
     const auto append=[&](const std::string& text) { for(unsigned char b:text) { hash^=b;hash*=1099511628211ull; } hash^=255;hash*=1099511628211ull; };
     append(path.filename().u8string());append(entry);append(textureInput ? "texture" : "buffer");append(std::to_string(flags));
     // 所有依赖纳入指纹，修改共享算术或码表后不会误加载旧字节码；不是安全认证散列。
-    for(const auto* name:{"color-convert.hlsl","transform.hlsl","intra.hlsl","intra-core.h","packet.hlsl","cavlc-tables.hlsl"}) {
+    for(const auto* name:{"color-convert.hlsl","transform.hlsl","intra.hlsl","intra-core.h","intra-parallel.h","packet.hlsl","cavlc-tables.hlsl"}) {
         const auto source=path.parent_path()/name;
         if(!fs::exists(source)) { append("missing:"+std::string(name));continue; }
         std::ifstream input(source,std::ios::binary);

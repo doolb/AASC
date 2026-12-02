@@ -48,8 +48,8 @@ int main(int argc, char** argv) {
             shaderCode(directory/"color-convert.hlsl","main",true,true);
             shaderCode(directory/"transform.hlsl","main",false,true);
             shaderCode(directory/"intra.hlsl","main",false,true);
-            for(const auto* entry:{"encode","offsets","groupOffsets","compact"}) shaderCode(directory/"packet.hlsl",entry,false,true);
-            std::cout << "{\"success\":true,\"compiledShaders\":8}\n";return 0;
+            for(const auto* entry:{"encode","assemble","offsets","groupOffsets","compact"}) shaderCode(directory/"packet.hlsl",entry,false,true);
+            std::cout << "{\"success\":true,\"compiledShaders\":9}\n";return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--help") {
             std::cout << "Dx12ComputeProbe --width N --height N --iterations 100..1000 --pattern black|white|red|green|blue|gradient|checker|noise|mixed [--adapter N] [--shader-dir PATH] [--dump-prefix PATH] [--input buffer|shared-texture] [--sequence static|alternating] [--h264-output FILE] [--video-mode ipcm|intra] [--qp 0..51] [--encode-sink none|memory|file] [--cpu-benchmark on|off] [--entropy cpu|gpu] [--verification full|packet]\n";

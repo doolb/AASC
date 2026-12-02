@@ -1,5 +1,13 @@
 # 使用说明
 
+## RTX2080Ti并行编码版本（2026-12-02）
+
+插件包`gpu-encoder-1.0.0-1857a19c1a60.zip`沿用现有安装管理接口。编码仍输出相同的固定QP、最多16条带slice全IDR码流；改为组协作预测/重建与宏块并行CAVLC。本版只在101/RTX2080Ti验收，未把61历史结果当作本版结果；分发更新不自动切换在线会话。
+
+`Dx12ComputeProbe.exe --compile-shaders <目录>`现在显式生成9份指纹缓存；保留新增`shaders/intra-parallel.h`。正常编码使用缓存或内存编译，无媒体写盘。`test-dx12-packet-windows.ps1`增加`-Nvdec`校验三组主要尺寸（需FFmpeg的h264_cuvid/CUDA）。
+
+`test-dx12-parallel-windows.ps1 -BaselineDirectory <冻结基准> -CandidateDirectory <候选> -OutputDirectory <报告> -Rounds 3`仅接受RTX2080Ti，先核对两套工具manifest，再按固定参数交替测试，输出`parallel-benchmark.json`；JSON的ok表示完整测量/正确性成功，comparisons.consistentlyImproved单独表示每轮性能是否满足采用条件。A/B关闭逐帧CPU benchmark，CPU参考正确性比较仍保留。完整三轮p50中位数约6.33/25.58/7.83ms（720p渐变/噪声、800p渐变），不含真实桌面采集或网络。
+
 ## 2026-12-02 编解码兼容版本
 
 编码插件改为最多16个多宏块条带slice，修复101封装挂起，并通过NVDEC逐像素验证。升级仍使用现有插件管理安装脚本；工具/ZIP复制到分发不等于正在运行的会话已经升级。

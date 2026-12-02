@@ -1,5 +1,14 @@
 # 自测
 
+## RTX2080Ti并行编码验收（2026-12-02）
+
+- `npm run build:dx12-compute`：4354项CPU参考通过，并重建探针/原生DLL；`npm run test:gpu-encoder`：6项生命周期通过。
+- Windows `npm run test:dx12-packet:windows -- -ProbeDirectory <候选> -OutputDirectory <报告> -FfmpegPath <原厂ffmpeg.exe> -Nvdec`：52组文件（各105轮、6帧严格解码）、9组内存（各105轮GPU/100轮CPU）、1026×4088边界105轮、片段容量与slice容量负例通过；三组720p/800p码流通过显式NVDEC逐像素校验。
+- `npm run test:dx12-parallel:windows -- -BaselineDirectory <冻结基准> -CandidateDirectory <候选> -OutputDirectory <新报告> -Rounds 3`：101/2080Ti，三图案×两版本×三轮，各5预热100正式，共1890次编码；全部packet与CPU参考一致，A/B前6帧散列一致，空工作目录保持无文件；各轮p50改善且p95不退化超5%。
+- 最终GPU着色器9个入口均显式编译，完整源码依赖入指纹；包内19文件/9CSO逐项校验，覆盖groupOffsets大写入口。分发清单和ZIP大小/SHA256一致。最后仅修正A/B脚本表格显示，将字典转换为PSCustomObject；已用真实结果验证显示，不改变测量数据或GPU代码。
+
+原始结果位于`artifacts/codec-101/parallel-opt/reports/`；性能、限制和包版本见[任务报告](task/2026-12-02_RTX2080Ti编码并行优化.md)。本轮未重复解码器内部测试：解码源码未改，编码码流逐字节不变且另有实际NVDEC回归。
+
 ## 编解码联合修复（2026-12-02，101最终构建）
 
 - CPU原4354项、90组解码参考（旧45+条带45，各6帧及4种截断）、4段实际NVENC参考通过；90组也经独立FFmpeg严格解码逐像素核验。反量化乘法前边界负例通过；CABAC level另有32767上限保护。

@@ -64,6 +64,7 @@
     "test:dx12-decode:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-decode-windows.ps1",
     "test:gpu-encoder:stream": "node scripts/test-native-encoder-stream.cjs",
     "install:gpu-encoder:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-gpu-encoder-windows.ps1",
-    "test:native-dxgi:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-native-dxgi-windows.ps1"
+    "test:native-dxgi:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-native-dxgi-windows.ps1",
+    "test:dx12-parallel:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-parallel-windows.ps1"
   }
 }

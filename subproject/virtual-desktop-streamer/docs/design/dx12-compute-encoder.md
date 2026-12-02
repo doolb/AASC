@@ -346,12 +346,33 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 
 测试约束补充（2026-12-02）：后续性能与正确性验收限定101/RTX2080Ti；固定输入、QP、采样数、输出位置和计时边界，保留同机基准版本及散列，分别比较CPU、自研Compute及NVENC/NVDEC。61历史报告仅解释过去差异，不再安排61复测。当前仅更新测试约束，没有产生新的实测结果。
 
-## RTX2080Ti编码并行优化方案（2026-12-02，待代码方案确认）
+## RTX2080Ti编码并行实现（2026-12-02）
 
-目标只在192.168.1.101/RTX2080Ti优化既有GPU压缩编码；保持当前最多16条带slice、预测算术、QP、CAVLC位序与NVDEC兼容性，输出逐字节等于冻结版本和独立CPU参考。解码性能、P/B帧、码率控制不混入本次编码性能试验。基准工具及源码指纹缓存已复制到artifacts/codec-101/parallel-opt/baseline，当前未修改程序或运行新基准。
+用户已确认具体文件和方案。保留最多16个条带slice、相邻重建预测、QP与CAVLC位序；编码输出与冻结修复版逐字节一致。
 
-实施分两步，各自测量并保留有收益版本。第一步在intra.hlsl新增线程组协作的预测/变换/重建实现，使用组共享存储替换每线程巨型动态数组；宏块和亮度子块的依赖顺序保留，像素装载、算术、存储由线程组协作，所有线程按一致路径到达屏障。CPU intra-core.h参考保持独立，避免同步修改参考掩盖GPU错误。第二步packet.hlsl按宏块并行计算CAVLC原始位片段和有效位长；GPU按slice拼接header、宏块片段、尾位，再统一转义和合并。宏块片段边界不能额外字节对齐，转义状态必须跨宏块连续。
+- `intra.hlsl`/新增`intra-parallel.h`：每slice一个64-lane组，组共享Source/Output/Edges/Work/Temp/ChromaDC。宏块按光栅依赖、亮度4×4块按标准顺序推进；lane协作像素运算与两遍行变换，色度4块并行，所有lane按相同顺序经过屏障。保留原CPU参考；gpu-core.h已有slice调度可直接复用。
+- `packet.hlsl`/`gpu-packet.h`：一线程一宏块读取已完成系数及邻居nC，写独占4096字节原始位片段和精确位长；新增assemble入口按slice连续拼header/片段/尾位并统一转义。片段物理补零不进入语义位长，转义状态不在宏块边界重置；两个新UAV与阶段屏障保证可见性，零长度传播失败。最终compact每slice一个64-lane组，输出word仍有唯一写者。
+- `main.cpp`/`shader-bytecode.h`/构建脚本：显式编译9个入口，缓存键包括新增头文件。正常编码不写缓存/媒体。原生会话复用同一编码核并重建DLL，C ABI保持。
+- 自测新增同机A/B脚本与npm入口，原矩阵增加两种容量故障和可选显式NVDEC；打包白名单支持入口大小写，完整带入9个缓存。
 
-预计修改tools/Dx12ComputeProbe/shaders/intra.hlsl、packet.hlsl，必要时新增intra-parallel.h/packet-fragments.h拆分内核；gpu-core.h/gpu-packet.h增加对应调度、临时资源及UAV屏障；main.cpp/shader-bytecode.h补显式编译入口和所有依赖指纹；build-dx12-compute.cjs补构建资源。原生DLL复用GpuProbe并重建，C ABI保持不变。test-dx12-packet-windows.ps1扩展一致性/边界检查，新增test-dx12-parallel-windows.ps1与npm入口记录两个冻结目录的A/B结果；更新self-test/usage及分发changlog.txt。
+## RTX2080Ti编码并行优化验收（2026-12-02）
 
-只在101测试720p渐变/噪声及800p渐变，shared-texture/alternating/QP26/gpu/packet/memory；每版本5预热+100正式，基准与候选交替至少3轮，禁止并发，固定驱动和计时范围。先验证码流逐字节一致、FFmpeg/NVDEC逐像素一致及容量/边界负例，再比较完整墙钟p50/p95和原始样本；细分GPU时间戳只用于定位。仅采用重复测试中稳定改善且无明显场景退化的候选，不预先承诺倍数；未达条件保留基准并报告证据，不把实验版本写成优化完成。
+只在192.168.1.101的RTX2080Ti（驱动591.86）测试。每轮基准/候选依次执行，下一轮反转顺序；三种图案各3轮，每个进程5预热+100正式，共18次进程、1890次实际编码/CPU预生成码流比较。固定1280宽、QP26、shared-texture、alternating、gpu/packet/memory，CPU benchmark关闭；测量循环没有媒体写盘。表中分别取三轮p50、p95的中位数，不是挑选最好一次，也不是合并300帧后的分位数。
+
+| 输入 | 基准 p50/p95 ms | 并行版 p50/p95 ms | p50提速 |
+|---|---:|---:|---:|
+| gradient-720p | 35.1742 / 35.7174 | 6.3282 / 6.4262 | 5.56× |
+| noise-720p | 85.5893 / 85.7788 | 25.5834 / 25.8109 | 3.35× |
+| gradient-800p | 46.3735 / 47.2107 | 7.8304 / 7.9521 | 5.92× |
+
+所有场景每一轮p50均改善，p95未触发基准×1.05退化阈值；9对A/B的前6帧码流SHA256逐项一致。完整计时包含合成纹理上传/交接、颜色转换、预测/变换/量化/重建、CAVLC/封装、命令提交/fence和有效压缩码流回读；不含独立验证和网络发送。合成输入速度不是原厂串流端到端延迟。
+
+正确性回归：4354项CPU参考通过；52组GPU文件码流各105轮及52段6帧独立FFmpeg严格解码；9组内存CPU对照各105轮GPU/100轮CPU；1026×4088边界105轮、片段容量/slice容量两种故障注入明确返回GPU packet bounds。720p渐变、720p噪声、800p渐变的显式h264_cuvid/NVDEC输出与软件/重建参考逐像素一致。插件6项生命周期通过。独立CPU算术/位流参考未修改。每个已完成回归不因仅报告格式调整而重跑GPU负载。
+
+第一阶段仅组协作已将720p预测/重建诊断时间约26.09ms降到3.62ms；并行CAVLC再将720p渐变熵阶段（含slice组装）约6.7ms降到0.45ms；最终64-lane有序合并继续减少串行复制。阶段数字仅用于定位，完整收益以上表三轮墙钟为准。噪声压缩码流回读仍较重（中间阶段诊断约15ms），其原因/进一步流水线优化未定位；单次观测PCIe为Gen3×8不足以单独解释该耗时。
+
+基准EXE SHA256 `992343a77a5a025bda16ee1440ff3b156f32ab7d4011a94afffcd9dcbb8f4177`；候选EXE `f9d840e07ba9daa09c0381ef64bb20597c083f52b449193d379b0b2c5bc29b03`。报告在`artifacts/codec-101/parallel-opt/reports/packet-matrix.json`和`parallel-benchmark.json`；冻结基准在同级`../baseline`，原始数据/二进制不入Git。
+
+交付：更新分发`withplugin/AASC/Tools/Dx12ComputeProbe`（原生DLL、探针、9个当前指纹CSO、自测脚本和清单）、`Tools/GpuEncoder/gpu-encoder-1.0.0-1857a19c1a60.zip`及根`changlog.txt`。ZIP 4940714字节，SHA256 `9433caaf52205241b6e6621d45fef8047ddd0ffc886f094f295bb283cf2d8932`；包内19个文件和9个CSO均校验，分发文件复制后核对大小/SHA256。修复打包白名单漏掉含大写groupOffsets入口的缓存文件。
+
+限制：本轮只优化编码，Compute解码仍维持前轮约2–4秒/帧；101真实DXGI首帧超时仍待处理，未用合成纹理替代真实采集验收。本轮没有测试61、修改Offline发布状态、升级在线插件/原厂会话或更改C ABI。

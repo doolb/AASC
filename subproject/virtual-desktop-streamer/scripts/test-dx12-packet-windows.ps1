@@ -1,4 +1,4 @@
-﻿param([string]$ProbeDirectory,[string]$OutputDirectory,[Parameter(Mandatory=$true)][string]$FfmpegPath)
+﻿param([string]$ProbeDirectory,[string]$OutputDirectory,[Parameter(Mandatory=$true)][string]$FfmpegPath,[switch]$Nvdec)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $reportPath=$null
@@ -72,6 +72,12 @@ try {
                 throw 'Decoded I420 differs from CPU reference'
             }
             $decode = @{ status='passed'; sha256=$actual.Hash.ToLowerInvariant(); decodedBytes=$expectedBytes; stream=$stream }
+            if($Nvdec -and $case.name -in @('gradient-720p','noise-720p','gradient-800p')) {
+                $hardwarePath="$videoPath.nvdec.i420"
+                & $FfmpegPath -v error -xerror -hwaccel cuda -hwaccel_output_format cuda -c:v h264_cuvid -i $videoPath -vf 'hwdownload,format=nv12,format=yuv420p' -fps_mode passthrough -f rawvideo -y $hardwarePath
+                if($LASTEXITCODE -ne 0 -or (Get-Item $hardwarePath).Length -ne $expectedBytes -or (Get-FileHash $hardwarePath).Hash -ne $expected.Hash){throw 'NVDEC differs from independent reconstruction reference'}
+                $decode.nvdecVerified=$true
+            }
             $decodedCases++
         }
 
@@ -115,18 +121,22 @@ try {
     $raw | Set-Content (Join-Path $OutputDirectory 'boundary-memory.json') -Encoding UTF8
     $boundaryReport=($raw -join "`n") | ConvertFrom-Json
     if($exit -ne 0 -or -not $boundaryReport.success -or $boundaryReport.packetComparedFrames -ne 105 -or $boundaryReport.fileFrames -ne 0 -or @(Get-ChildItem $memoryDirectory -Force).Count) { throw "Invalid boundary case: $raw" }
-    # 注入极小容量：只修改临时着色器副本，必须返回明确溢出失败，不能输出截断码流。
-    $overflow=Join-Path $OutputDirectory 'overflow-shaders'
-    New-Item -ItemType Directory -Force $overflow | Out-Null
-    Copy-Item (Join-Path $shaders '*.hlsl') $overflow
-    Copy-Item (Join-Path $shaders 'intra-core.h') $overflow
-    $source=Join-Path $overflow 'packet.hlsl'
-    $text=[IO.File]::ReadAllText($source).Replace('w.count>=Capacity','w.count>=FrameIndex+8')
-    [IO.File]::WriteAllText($source,$text,(New-Object Text.UTF8Encoding($false)))
-    $raw=& $executable --video-mode intra --entropy gpu --verification packet --width 2 --height 2 --shader-dir $overflow
-    $exit=$LASTEXITCODE; $overflowReport=($raw -join "`n") | ConvertFrom-Json
-    if($exit -eq 0 -or $overflowReport.success -or $overflowReport.stage -ne 'GPU packet bounds') { throw "Overflow was not rejected: $raw" }
-    $summary=@{success=$true;cases=$results.ToArray();memoryCases=$memoryResults.ToArray();decodedCases=$decodedCases;overflowRejected=$true;boundaryCase=$boundaryReport;manifest=$manifest;
+    # 分别破坏片段容量与最终slice容量；只修改临时副本，并验证错误传播到主机。
+    foreach($fault in @(@{name='fragment';needle='w.limit=4096';replacement='w.limit=FrameIndex+8'},@{name='slice';needle='w.limit=Capacity';replacement='w.limit=FrameIndex+8'})) {
+        $overflow=Join-Path $OutputDirectory ('overflow-'+$fault.name+'-shaders')
+        New-Item -ItemType Directory -Force $overflow | Out-Null
+        Copy-Item (Join-Path $shaders '*.hlsl') $overflow
+        Copy-Item (Join-Path $shaders '*.h') $overflow
+        $source=Join-Path $overflow 'packet.hlsl'
+        $text=[IO.File]::ReadAllText($source)
+        if(!$text.Contains($fault.needle)){throw 'Overflow injection marker missing'}
+        $text=$text.Replace($fault.needle,$fault.replacement)
+        [IO.File]::WriteAllText($source,$text,(New-Object Text.UTF8Encoding($false)))
+        $raw=& $executable --video-mode intra --entropy gpu --verification packet --width 18 --height 34 --pattern noise --qp 0 --shader-dir $overflow
+        $exit=$LASTEXITCODE;$overflowReport=($raw -join "`n")|ConvertFrom-Json
+        if($exit -eq 0 -or $overflowReport.success -or $overflowReport.stage -ne 'GPU packet bounds'){throw "Overflow $($fault.name) was not rejected: $raw"}
+    }
+    $summary=@{success=$true;cases=$results.ToArray();memoryCases=$memoryResults.ToArray();decodedCases=$decodedCases;overflowRejected=$true;overflowCases=2;boundaryCase=$boundaryReport;manifest=$manifest;
         operatingSystem=(Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber);
         processor=(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors);
         decoder=(& $FfmpegPath -version)[0]}

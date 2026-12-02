@@ -1,7 +1,7 @@
 // 嵌入GpuProbe：复用同一设备/队列，独立根签名只绑定GPU地址，不经CPU中转系数。
 ComPtr<ID3D12RootSignature> packetSignature;
-ComPtr<ID3D12PipelineState> encodePipeline,offsetPipeline,groupOffsetPipeline,compactPipeline;
-ComPtr<ID3D12Resource> packetScratch,packetMeta,packetOutput,packetMetaReadback,packetReadback;
+ComPtr<ID3D12PipelineState> encodePipeline,assemblePipeline,offsetPipeline,groupOffsetPipeline,compactPipeline;
+ComPtr<ID3D12Resource> packetScratch,packetMeta,packetOutput,packetMetaReadback,packetReadback,packetFragments,packetFragmentBits;
 UINT packetBlocks=0,packetSliceCapacity=0;
 size_t packetCapacity=0;
 void packetInit(const fs::path& directory) {
@@ -15,15 +15,18 @@ void packetInit(const fs::path& directory) {
     packetMeta=buffer(size_t(2+2*packetBlocks+3*((packetBlocks+255)/256))*4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     packetMetaReadback=buffer(8,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
     packetReadback=buffer(packetCapacity,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
-    D3D12_ROOT_PARAMETER p[5]{};
+    packetFragments=buffer(size_t(mw)*mh*4096,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    packetFragmentBits=buffer(size_t(mw)*mh*4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    D3D12_ROOT_PARAMETER p[7]{};
     p[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;p[0].Constants={0,0,6};
     p[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;p[1].Descriptor={0,0};
-    for(UINT i=2;i<5;++i) { p[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;p[i].Descriptor={i-2,0}; }
-    D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=5;desc.pParameters=p;
+    for(UINT i=2;i<7;++i) { p[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;p[i].Descriptor={i-2,0}; }
+    D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=7;desc.pParameters=p;
     ComPtr<ID3DBlob> serialized,errors;
     check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&serialized,&errors),"serialize packet signature");
     check(device->CreateRootSignature(0,serialized->GetBufferPointer(),serialized->GetBufferSize(),IID_PPV_ARGS(&packetSignature)),"packet signature");
     encodePipeline=pipeline(directory/"packet.hlsl",false,"encode",packetSignature.Get());
+    assemblePipeline=pipeline(directory/"packet.hlsl",false,"assemble",packetSignature.Get());
     offsetPipeline=pipeline(directory/"packet.hlsl",false,"offsets",packetSignature.Get());
     groupOffsetPipeline=pipeline(directory/"packet.hlsl",false,"groupOffsets",packetSignature.Get());
     compactPipeline=pipeline(directory/"packet.hlsl",false,"compact",packetSignature.Get());
@@ -42,15 +45,19 @@ void packetRecord(unsigned frameIndex) {
     commands->SetComputeRootUnorderedAccessView(2,packetScratch->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(3,packetMeta->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(4,packetOutput->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(5,packetFragments->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(6,packetFragmentBits->GetGPUVirtualAddress());
     if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
-    commands->SetPipelineState(encodePipeline.Get());commands->Dispatch(packetBlocks,1,1);
+    commands->SetPipelineState(encodePipeline.Get());commands->Dispatch((args[4]*args[5]+31)/32,1,1);
+    packetBarrier();
+    commands->SetPipelineState(assemblePipeline.Get());commands->Dispatch(packetBlocks,1,1);
     packetBarrier();
     if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,7);
     commands->SetPipelineState(offsetPipeline.Get());commands->Dispatch((packetBlocks+255)/256,1,1);
     packetBarrier();
     commands->SetPipelineState(groupOffsetPipeline.Get());commands->Dispatch(1,1,1);
     packetBarrier();
-    commands->SetPipelineState(compactPipeline.Get());commands->Dispatch((packetBlocks+31)/32,1,1);
+    commands->SetPipelineState(compactPipeline.Get());commands->Dispatch(packetBlocks,1,1);
     packetBarrier();
     if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,8);
     transition(intra.output.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

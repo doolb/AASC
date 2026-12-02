@@ -16,7 +16,7 @@ async function main() {
         ['minih264-CC0.txt', path.join(root, 'tools/Dx12ComputeProbe/minih264-CC0.txt')]
     ];
     for (const name of (await fs.readdir(path.join(native, 'shaders'))).sort()) {
-        if (!/^[a-z0-9.-]+\.(hlsl|h|cso)$/.test(name)) continue;
+        if (!/^[A-Za-z0-9.-]+\.(hlsl|h|cso)$/.test(name)) continue;
         entries.push(['native/shaders/' + name, path.join(native, 'shaders', name)]);
     }
     const files = [], zip = new yazl.ZipFile();

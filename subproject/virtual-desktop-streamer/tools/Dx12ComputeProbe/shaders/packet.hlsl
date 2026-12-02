@@ -5,16 +5,23 @@ StructuredBuffer<int> Coefficients : register(t0);
 RWStructuredBuffer<uint> Scratch : register(u0);
 RWStructuredBuffer<uint> Meta : register(u1);
 RWStructuredBuffer<uint> Packet : register(u2);
+// 每宏块固定上界和独占区域，元数据记录精确位长，失败使用零长度。
+RWStructuredBuffer<uint> Fragments : register(u3);
+RWStructuredBuffer<uint> FragmentBits : register(u4);
 static const uint Zigzag[16]={0,1,4,8,5,2,3,6,9,12,13,10,7,11,14,15};
 static const uint BlockScan[16]={0,1,4,5,2,3,6,7,8,9,12,13,10,11,14,15};
-struct Writer { uint base; uint count; uint word; uint partial; uint bits; uint zeros; uint failed; };
+struct Writer { uint base; uint count; uint word; uint partial; uint bits; uint zeros; uint failed; uint fragment; uint limit; };
 void rawByte(inout Writer w,uint value) {
-    if (w.count>=Capacity) { w.failed=1; return; }
+    if (w.count>=w.limit) { w.failed=1; return; }
     w.word |= value << ((w.count%4)*8); ++w.count;
-    if (w.count%4==0) { Scratch[w.base+w.count/4-1]=w.word; w.word=0; }
+    if (w.count%4==0) {
+        if(w.fragment!=0) Fragments[w.base+w.count/4-1]=w.word;
+        else Scratch[w.base+w.count/4-1]=w.word;
+        w.word=0;
+    }
 }
 void rbspByte(inout Writer w,uint value) {
-    if (w.zeros>=2 && value<=3) { rawByte(w,3); w.zeros=0; }
+    if (w.fragment==0 && w.zeros>=2 && value<=3) { rawByte(w,3); w.zeros=0; }
     rawByte(w,value); w.zeros=value==0 ? w.zeros+1 : 0;
 }
 void put(inout Writer w,uint value,uint count) {
@@ -88,15 +95,12 @@ int contextFor(uint mb,uint first,int plane,int x,int y) {
     if(top) b=nonzero(mb-min(mb,(y==0?MbWidth:0u)),plane,x,y==0?side-1:y-1);
     return left && top?(a+b+1)/2:(left?a:b);
 }
-[numthreads(1,1,1)]
+// 已完成的系数允许各宏块独立推导nC；只把熵编码片段分开，不改变最终slice语法。
+[numthreads(32,1,1)]
 void encode(uint3 id:SV_DispatchThreadID) {
-    uint slice=id.x; if(slice>=Count) return;
-    uint perSlice=((MbHeight+15)/16)*MbWidth,first=slice*perSlice,end=min(first+perSlice,MbWidth*MbHeight);
-    Writer w=(Writer)0; w.base=slice*(Capacity/4);
-    rawByte(w,0);rawByte(w,0);rawByte(w,0);rawByte(w,1);rawByte(w,0x65);
-    ue(w,first);ue(w,7);ue(w,0);put(w,0,4);ue(w,FrameIndex%2);
-    put(w,0,1);put(w,0,1);se(w,int(Qp)-26);ue(w,1);
-    [loop] for(uint mb=first;mb<end;++mb) {
+    uint mb=id.x;if(mb>=MbWidth*MbHeight) return;
+    uint perSlice=((MbHeight+15)/16)*MbWidth,first=(mb/perSlice)*perSlice;
+    Writer w=(Writer)0;w.base=mb*1024;w.fragment=1;w.limit=4096;
     ue(w,0);put(w,65535,16);ue(w,0);ue(w,0);se(w,0);
     int scan[16];
     [loop] for(int index=0;index<16;++index) {
@@ -117,10 +121,34 @@ void encode(uint3 id:SV_DispatchThreadID) {
             cavlc(w,scan,15,nc);
         }
     }
+    // 最后一个物理字节可补零存储，但FragmentBits不包含这些零位。
+    uint length=w.count*8+w.bits;
+    if(w.bits>0) rawByte(w,w.partial<<(8-w.bits));
+    if(w.count%4!=0 && w.failed==0) Fragments[w.base+w.count/4]=w.word;
+    FragmentBits[mb]=w.failed!=0?0:length;
+}
+// 统一拼接和转义保持跨宏块零字节状态；后续可单独优化组装，不能改变位流。
+[numthreads(1,1,1)]
+void assemble(uint3 id:SV_DispatchThreadID) {
+    uint slice=id.x;if(slice>=Count) return;
+    uint perSlice=((MbHeight+15)/16)*MbWidth,first=slice*perSlice,end=min(first+perSlice,MbWidth*MbHeight);
+    Writer w=(Writer)0;w.base=slice*(Capacity/4);w.limit=Capacity;
+    rawByte(w,0);rawByte(w,0);rawByte(w,0);rawByte(w,1);rawByte(w,0x65);
+    ue(w,first);ue(w,7);ue(w,0);put(w,0,4);ue(w,FrameIndex%2);
+    put(w,0,1);put(w,0,1);se(w,int(Qp)-26);ue(w,1);
+    [loop] for(uint mb=first;mb<end;++mb) {
+        uint length=FragmentBits[mb];
+        if(length==0 || length>32768) { w.failed=1;break; }
+        [loop] for(uint bit=0;bit<length;bit+=32) {
+            uint word=Fragments[mb*1024+bit/32];
+            uint ordered=((word&255)<<24)|((word&65280)<<8)|((word>>8)&65280)|(word>>24);
+            uint take=min(32u,length-bit);
+            put(w,ordered>>(32-take),take);
+        }
     }
-    put(w,1,1); if(w.bits>0) put(w,0,8-w.bits);
+    put(w,1,1);if(w.bits>0) put(w,0,8-w.bits);
     if(w.count%4!=0 && w.failed==0) Scratch[w.base+w.count/4]=w.word;
-    Meta[2+slice]=w.failed!=0 ? 0 : w.count;
+    Meta[2+slice]=w.failed!=0?0:w.count;
 }
 // 组内并行前缀和，跨组依赖通过下一次调度建立，不能用组屏障冒充全局同步。
 groupshared uint Sums[256];
@@ -155,12 +183,12 @@ void groupOffsets(uint3 id:SV_DispatchThreadID) {
     Meta[0]=total;Meta[1]=failed;
 }
 uint scratchByte(uint mb,uint index) { return (Scratch[mb*(Capacity/4)+index/4]>>((index%4)*8))&255; }
-[numthreads(32,1,1)]
-void compact(uint3 id:SV_DispatchThreadID) {
-    uint mb=id.x; if(mb>=Count || Meta[1]!=0) return;
+[numthreads(64,1,1)]
+void compact(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
+    uint mb=group.x; if(mb>=Count || Meta[1]!=0) return;
     uint start=Meta[2+Count+mb]+Meta[2+2*Count+(Count+255)/256+mb/256],end=start+Meta[2+mb],total=Meta[0];
     // 一个输出字只由其首字节所属切片写；跨界字节从下一切片读取。
-    [loop] for(uint word=(start+3)/4;word<(end+3)/4;++word) {
+    [loop] for(uint word=(start+3)/4+lane;word<(end+3)/4;word+=64) {
         uint value=0;
         [unroll] for(uint b=0;b<4;++b) {
             uint pos=word*4+b;
