@@ -1,5 +1,14 @@
 # 自测
 
+## 101编解码对照（2026-12-02）
+
+- WOL后SSH/ARP确认winblueg2、MAC30:9C:23:6D:0D:BE；工具包远端SHA-256与本地一致。
+- 现有Compute工具三组混合编码+完整CPU对照，每组5预热100正式，packet比较通过；纯GPU封装共享纹理与buffer测试返回DEVICE_HUNG，失败报告保留，不列为通过。
+- 现有test-dx12-decode-windows.ps1：45组/9450轮、45次GPU截断拒绝全部通过；另测720p渐变/噪声、800p渐变，各驻留/回读100正式帧，与参考像素一致。
+- 原厂FFmpeg NVENC、NVDEC驻留和回读：三图案各3轮600帧，共27轮16200帧，退出码0且实际帧数正确；cuda输出格式核验。NVDEC三段共18帧I420与软件解码SHA-256及大小一致。
+- 自研720p码流：CUVID失败并终止对应测试进程；原生H264+CUDA带xerror返回失败/0帧，含CUDA_ERROR_INVALID_VALUE及切片数警告。仅NVENC码流的NVDEC结果有效，不能作同码流速度比。
+- 性能命令/报告：artifacts/codec-101/{ffbench.ps1,validation.ps1,decode-matrix.json,machine.json}；计时循环不写视频。未改代码，未重跑不相关宿主构建/回归。
+
 ## DXGI原厂编码接入与Compute解码（2026-12-02）
 
 - `npm run test:gpu-encoder`：注册兼容、编码中撤销、旧会话失效、幂等关闭、异常清理；`npm test`当前249项通过。

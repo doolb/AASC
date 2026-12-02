@@ -1,5 +1,13 @@
 # 变更记录
 
+### 101唤醒与NVIDIA编解码实测
+
+- ✅ [2026-12-02] WOL唤醒101并完成可运行路径的CPU/Compute/NVENC编码及Compute/NVDEC解码测试。
+  - 确认MAC `30:9C:23:6D:0D:BE`、Ryzen 5 5500、RTX 2080 Ti/591.86；工具传输SHA一致。复用现有EXE和原厂FFmpeg，未修改生产代码或分发资源。
+  - 720p渐变/噪声CPU完整编码p50为18.99/44.96ms，混合GPU计算+CPU封装10.49/32.91ms；NVENC批量吞吐1102/216fps。三种尺寸/图案的NVENC/NVDEC合计27轮16200帧通过，NVDEC三段18帧与软件像素哈希完全一致。
+  - Compute解码45组/9450轮及45次截断拒绝通过；720p渐变/噪声GPU驻留p50为2.32/12.15ms。NVDEC使用NVENC码流，两者不是同码流对比；进程摊销耗时不作为单帧延迟，未测能耗。
+  - 纯GPU封装在共享纹理和buffer输入均DEVICE_HUNG；自研每宏块切片码流在CUVID及原生CUDA解码失败，已记录待修复，不宣称全部路径通过。同步design/spec/task/todo/self-test，原始报告在artifacts/codec-101。
+
 ### 101编码解码测试准备
 
 - ✅ [2026-12-02] 记录101对照范围并完成首次连接预检；实机性能测试尚未完成。
