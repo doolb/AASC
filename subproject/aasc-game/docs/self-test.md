@@ -1,3 +1,9 @@
+## 2026-12-02 默认纸厚与后段交叠核查
+
+- 仅运行tmp/gami-thickness-audit中的临时数值审查，复用当前createReplay、layerDisplacements与faceCollision；运行时代码和现有测试未修改。0.008和0.002纸厚各检查7个后段动作的中间/完成状态，共28帧。原始结果result.json。
+- 第32步中间态交叠37对降至28对，完成态与第33步均10对；最大层偏移0.35降至0.0875。补充数值诊断将纸厚降至0.000002，成品仍报告相同10对非共面交叠，该数值仅用于分析，未作为可用设置。证据pairs.json。
+- 该核查不作为纸厚调整或穿模修复已完成的验收；修改范围待用户确认。
+
 ## 2026-12-02 折纸示例旧缓存回归
 
 - 使用当前页面与 f11c4139 旧 example-player/example-view，在 SDDM DISPLAY=:0 复现“无法打开演示：Cannot read properties of null (reading 'width')”。旧模块通过已移除的 exampleCanvas 创建 WebGLRenderer。证据 tmp/gami-cache-repro/result.log。
