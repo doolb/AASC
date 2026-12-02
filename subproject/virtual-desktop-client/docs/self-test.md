@@ -85,3 +85,15 @@ Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，
 - npm run test:direct-error:windows -- -ClientPath <新版exe> -ReportPath <json>：在交互Windows桌面执行。101错误账户实际验证具体失败保留2秒并可重试，通过。
 - 101运行417492bef51d --direct-test 192.168.1.61 dwgx <报告>，首次及两次重连均30帧1280×800，音频字节非零；同机插件--native-test回归30帧1280×720。报告artifacts/direct-fix-20261202，媒体写盘0。
 - 最终回归：npm run test:native 10项、npm run test:video-options 27项通过；两机插件健康、UDP38850及changlog.txt哈希一致，服务端EXE哈希保持不变。
+
+## 2026-12-02 真实传输及帧间隔
+
+- `npm run test:native` 17 项通过：有界接收队列、关键帧恢复、传输选择/能力拒绝、SPS 非法输入及既有解析检查。
+- `npm run test:ui` 插件控制会话及四种网页视口通过。Linux Chromium 在30秒启动限时下两次超时；临时启动器扩大到90秒后原测试全部通过，未降低断言。
+- `npm run package:native` 版本57572b991b35、505文件；协议依赖真实加载与缺失负例通过，仅既有 CS4014 构建警告。
+- 101 WPF 720p 每路120秒：fMP4 3592帧、RTC 3561帧，接收/实际呈现 >100ms 均0；音频字节均非零。与锁修复前同配置对照，>500ms 接收间隔48/46次降为0。
+- `npm run test:transports:browser -- <CDP> <URL> <报告>` 验证真实fMP4→RTC→fMP4及requestVideoFrameCallback间隔；`test:video-options:windows` 验证本地选择不打断当前视频、显式重开换路和720p→540p。实机结果见本轮任务验收。
+
+界面回环测试边界：初轮偶发断开经连接日志与宿主 last-host-error.log 定位为原厂 IInputInjection 的 EndpointNotFoundException（VirtualDesktop.Service.exe 虽在运行）；不是RTC协商结论。媒体自测明确关闭当前测试窗口的键鼠转发，防止镜像反馈。脚本同时等待下拉条目展开及换路后的真实尺寸，等待期限覆盖55秒RTC建联上限。输入服务端点仍需独立诊断，不计入本轮媒体验收。
+
+最终界面回归：pacing-ui-repeat-6/7/8 三轮均通过全部七项；含真实RTC/fMP4换路、换路后尺寸、保存不打断、显式540p重开、停止/断开，宿主配置恢复auto/720p/low300。

@@ -27,6 +27,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int disposed;
         private Exception? captureError;
         private volatile bool active;
+        private double captureGapMax,readMax,sendMax;
         public bool Active => active;
         public string Source => "compute";
         public Task Completion => output ?? Task.CompletedTask;
@@ -46,30 +47,31 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 encoding.FrameRate=profile.FrameRate;encoding.TargetBitrate=profile.VideoBitrate;
                 encoder=provider.OpenDesktopVideo(encoding);
                 TaskCompletionSource<bool> started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                capture=Task.Run(async()=>{
-                    Stopwatch clock=Stopwatch.StartNew(); long next=0; bool first=true;
+                capture=Task.Factory.StartNew(()=>{
+                    Stopwatch clock=Stopwatch.StartNew(); long next=0,lastCapture=0; bool first=true;
                     try {
                         while(!current.IsCancellationRequested) {
-                            DesktopVideoFrame? frame=encoder.ReadFrame();
+                            long before=Stopwatch.GetTimestamp();DesktopVideoFrame? frame=encoder.ReadFrame();long after=Stopwatch.GetTimestamp();
+                            lock(gate){readMax=Math.Max(readMax,(after-before)*1000d/Stopwatch.Frequency);if(lastCapture!=0)captureGapMax=Math.Max(captureGapMax,(after-lastCapture)*1000d/Stopwatch.Frequency);lastCapture=after;}
                             if(frame==null) {
                                 if(first && clock.ElapsedMilliseconds>10000) throw new TimeoutException("first_frame_unavailable");
-                                await Task.Delay(20,current).ConfigureAwait(false); continue;
+                                current.WaitHandle.WaitOne(20); continue;
                             }
                             first=false;
                             lock(gate) { latest=frame; if(available.CurrentCount==0)available.Release(); }
                             next=Math.Max(next+10000000/profile.FrameRate,clock.Elapsed.Ticks);
                             int delay=(int)((next-clock.Elapsed.Ticks)/10000);
-                            if(delay>0)await Task.Delay(delay,current).ConfigureAwait(false);
+                            if(delay>0)current.WaitHandle.WaitOne(delay);
                         }
                     } catch(Exception ex) { if(!current.IsCancellationRequested) { lock(gate)captureError=ex; started.TrySetException(ex); } }
                     finally { lock(gate)if(available.CurrentCount==0)available.Release(); }
-                });
+                },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
                 if(audioAvailable) {
                     media.StartAudio();audioOwned=true;
-                    audio=Task.Run(async()=>{
-                        try { while(!current.IsCancellationRequested) { byte[]? pcm=media.ReadAudio(100);if(pcm!=null)await packet(1,pcm).ConfigureAwait(false); } }
+                    audio=Task.Factory.StartNew(()=>{
+                        try { while(!current.IsCancellationRequested) { byte[]? pcm=media.ReadAudio(100);if(pcm!=null)packet(1,pcm).GetAwaiter().GetResult(); } }
                         catch(Exception ex) { if(!current.IsCancellationRequested) { lock(gate)captureError=ex;stop.Cancel();started.TrySetException(ex); } }
-                    });
+                    },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
                 }
                 output=Task.Run(async()=>{
                     Fmp4Muxer muxer=new Fmp4Muxer();string sentMime="";long lastStats=-10000000;
@@ -78,6 +80,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             await available.WaitAsync(current).ConfigureAwait(false);
                             DesktopVideoFrame? frame;lock(gate) { if(captureError!=null)throw new IOException("直接媒体采集失败",captureError);frame=latest;latest=null; }
                             if(frame==null)continue;
+                            long sending=Stopwatch.GetTimestamp();
                             if(rtc) {
                                 byte[] bytes=new DirectVideoPacket {Data=frame.AnnexB,Time=frame.Timestamp100ns,Duration=frame.Duration100ns,Width=frame.Width,Height=frame.Height,Generation=frame.Generation,KeyFrame=frame.KeyFrame}.Pack();
                                 await packet(4,bytes).ConfigureAwait(false);
@@ -85,11 +88,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 if(sentMime!=muxer.Mime) {await packet(6,Encoding.UTF8.GetBytes(muxer.Mime)).ConfigureAwait(false);sentMime=muxer.Mime;}
                                 await packet(2,bytes).ConfigureAwait(false);
                             }
+                            sendMax=Math.Max(sendMax,(Stopwatch.GetTimestamp()-sending)*1000d/Stopwatch.Frequency);
                             active=true;started.TrySetResult(true);
                             if(frame.Timestamp100ns-lastStats>=10000000) {
                                 lastStats=frame.Timestamp100ns;
                                 string stats="{\"source\":\"compute\",\"backend\":\"d3d12-compute\",\"width\":"+frame.Width+",\"height\":"+frame.Height+",\"qp\":"+frame.Qp+",\"actualBitrate\":"+((long)frame.ActualBitrate)+",\"budgetExceeded\":"+(frame.BudgetExceeded?"true":"false")+",\"generation\":"+frame.Generation+",\"cursorComposited\":false}";
                                 stats=stats.Substring(0,stats.Length-1)+",\"encodingResolution\":\""+resolution+"\",\"encodeMilliseconds\":"+frame.EncodeMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
+                                lock(gate)stats=stats.Substring(0,stats.Length-1)+",\"captureGapMaxMs\":"+captureGapMax.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"readMaxMs\":"+readMax.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"sendMaxMs\":"+sendMax.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
                                 await packet(8,Encoding.UTF8.GetBytes(stats)).ConfigureAwait(false);
                             }
                         }

@@ -19,7 +19,7 @@
 <article class="card"><h2>连接设备</h2><div class="form-grid"><label class="field">宿主地址<input id="address" value="192.168.1.101" autocomplete="off"></label><label class="field">插件端口<input id="port" type="number" min="1024" max="65535" value="38960"></label></div><label class="field">连接令牌<input id="token" type="password" autocomplete="off"></label><p class="small muted">本机 127.0.0.1 网页免令牌，局域网连接需输入令牌。</p><a id="localTokenLink" href="http://127.0.0.1:38890/web/plugin-dashboard/" target="_blank" rel="noopener noreferrer" hidden>查看本机连接令牌</a><button id="connect" class="primary">连接音频与控制</button><details id="nativeDetails"><summary>原生直连选项</summary><label class="field">原厂账号<input id="account" autocomplete="off"></label><button id="nativeVideo">打开原生视频客户端</button></details></article></section>
 <section id="workspacePanel" class="workspace" aria-label="远控工作台" hidden><div class="display"><div class="picture" id="picture"><div id="videoPlaceholder" class="placeholder"><span aria-hidden="true">▣</span>准备好后，点击「开始视频」<br>也可以只使用声音与控制</div><video id="video" autoplay playsinline style="display:none" aria-label="宿主画面" tabindex="0"></video></div><p id="rtcMetrics" hidden></p><div class="session-handle"><button id="toggleTools" aria-expanded="false" aria-controls="toolDrawer">☰ 控制中心</button></div></div>
 <aside id="toolDrawer" class="drawer" aria-label="控制中心" hidden><div class="drawer-header"><h2>控制中心</h2><button id="closeTools" aria-label="收起控制中心">收起</button></div><div class="toolbar" aria-label="会话工具"><button id="videoStart" class="primary" disabled>开始视频</button><button id="videoStop" disabled>停止视频</button><button id="audio" disabled>播放声音</button><button id="fullscreen">全屏</button><button id="disconnect" disabled>断开</button></div><button id="sessionBack">返回设备</button><div class="tool-tabs" role="tablist" aria-label="工具分组"><button role="tab" id="tabMedia" data-tool="media" aria-controls="toolMedia" aria-selected="true">画面 / 声音</button><button role="tab" id="tabInput" data-tool="input" aria-controls="toolInput" aria-selected="false">键盘 / 鼠标</button><button role="tab" id="tabGamepad" data-tool="gamepad" aria-controls="toolGamepad" aria-selected="false">手柄</button><button role="tab" id="tabDevice" data-tool="device" aria-controls="toolDevice" aria-selected="false">设备</button></div>
-<section class="tool-panel" id="toolMedia" role="tabpanel" aria-labelledby="tabMedia"><h3>画面与声音</h3><fieldset id="encodingFields" disabled><label>视频来源<select id="encodingSource"><option value="auto">自动</option><option value="compute">自研 GPU（Compute）</option><option value="native">原厂</option></select></label><label>编码分辨率（仅 Compute）<select id="encodingResolution"><option value="source">原尺寸</option><option>1080p</option><option>900p</option><option selected>720p</option><option>540p</option><option>360p</option><option value="custom">自定义边界</option></select></label><div id="encodingCustom" hidden><label>最大宽<input id="encodingWidth" type="number" min="16" max="4096" step="2" value="1280"></label><label>最大高<input id="encodingHeight" type="number" min="16" max="4096" step="2" value="720"></label></div><label id="browserBandwidthLabel">带宽预算<select id="browserBandwidth"><option value="low300">低带宽（目标 300 KB/s，非硬上限）</option><option value="standard">标准</option></select></label><button id="saveEncoding">保存编码设置</button></fieldset><p id="encodingNotice" class="small muted">等待宿主配置；旧宿主需升级才能设置</p><button id="restartEncoding" disabled>按已保存设置重新开始视频</button><p id="encodingStats" class="small muted">尚未收到当前编码统计</p><button id="snapshot" disabled>获取宿主截图</button><img id="snapshotImage" alt="宿主截图" style="display:none"><p class="small muted">通过宿主获取画面。声音可以独立开启，也可以与视频一起播放。</p></section>
+<section class="tool-panel" id="toolMedia" role="tabpanel" aria-labelledby="tabMedia"><h3>画面与声音</h3><label>连接方式（此客户端）<select id="videoTransport"><option value="auto">自动</option><option value="webrtc">WebRTC</option><option value="fmp4">WebSocket＋fMP4</option></select></label><p id="transportStatus" class="small muted">当前：尚未开始</p><fieldset id="encodingFields" disabled><label>视频来源<select id="encodingSource"><option value="auto">自动</option><option value="compute">自研 GPU（Compute）</option><option value="native">原厂</option></select></label><label>编码分辨率（仅 Compute）<select id="encodingResolution"><option value="source">原尺寸</option><option>1080p</option><option>900p</option><option selected>720p</option><option>540p</option><option>360p</option><option value="custom">自定义边界</option></select></label><div id="encodingCustom" hidden><label>最大宽<input id="encodingWidth" type="number" min="16" max="4096" step="2" value="1280"></label><label>最大高<input id="encodingHeight" type="number" min="16" max="4096" step="2" value="720"></label></div><label id="browserBandwidthLabel">带宽预算<select id="browserBandwidth"><option value="low300">低带宽（目标 300 KB/s，非硬上限）</option><option value="standard">标准</option></select></label><button id="saveEncoding">保存编码设置</button></fieldset><p id="encodingNotice" class="small muted">等待宿主配置；旧宿主需升级才能设置</p><button id="restartEncoding" disabled>按已保存设置重新开始视频</button><p id="encodingStats" class="small muted">尚未收到当前编码统计</p><button id="snapshot" disabled>获取宿主截图</button><img id="snapshotImage" alt="宿主截图" style="display:none"><p class="small muted">通过宿主获取画面。声音可以独立开启，也可以与视频一起播放。</p></section>
 <section class="tool-panel" id="toolInput" role="tabpanel" aria-labelledby="tabInput" hidden><h3>键盘与鼠标</h3><label><input id="keyboard" type="checkbox">发送实体键盘</label><p class="small muted">离开网页、切换工具或失焦时释放输入。</p><div id="shortcutKeys" class="shortcut-keys"></div><div id="pad" tabindex="0">相对 / 绝对鼠标控制区</div><label><input id="relative" type="checkbox">相对鼠标</label><label><input id="virtualDesktop" type="checkbox">虚拟桌面绝对坐标</label><div class="row"><button id="left">左键单击</button><button id="right">右键单击</button><button id="releaseInput">释放输入</button></div></section>
 <section class="tool-panel" id="toolGamepad" role="tabpanel" aria-labelledby="tabGamepad" hidden><h3>手柄</h3><p class="small muted">可使用虚拟手柄或浏览器支持的实体手柄。</p><fieldset id="gamepad" disabled><legend class="small muted">虚拟手柄</legend><div class="buttons"><button data-button="1">↑</button><button data-button="2">↓</button><button data-button="4">←</button><button data-button="8">→</button><button data-button="4096">A</button><button data-button="8192">B</button><button data-button="16384">X</button><button data-button="32768">Y</button></div><div class="buttons" style="margin:8px 0"><button data-button="256">LB</button><button data-button="512">RB</button><button data-button="32">Back</button><button data-button="16">Start</button><button data-button="64">L3</button><button data-button="128">R3</button></div><div id="sticks"><div class="stick" id="leftStick">左摇杆<span class="thumb"></span></div><div class="stick" id="rightStick">右摇杆<span class="thumb"></span></div></div><div class="triggers"><label>LT<input id="leftTrigger" type="range" min="0" max="255" value="0"></label><label>RT<input id="rightTrigger" type="range" min="0" max="255" value="0"></label></div></fieldset></section>
 <section class="tool-panel" id="toolDevice" role="tabpanel" aria-labelledby="tabDevice" hidden><h3>设备</h3><button id="telemetry" disabled>查看宿主性能</button><pre id="metrics"></pre><label><input id="autoSleep" type="checkbox" disabled>最后一个客户端断开 60 秒后睡眠</label><button id="sleep" disabled>宿主睡眠…</button><details><summary>局域网唤醒</summary><label class="field">网卡 MAC<input id="mac" placeholder="AA:BB:CC:DD:EE:FF"></label><button id="wake">局域网唤醒</button><p id="platformStatus"></p></details></section>
@@ -66,7 +66,7 @@
   byId('mac').value = localStorage.getItem('vd.mac') || '';
   const stopRumble = () => { try { physicalPad?.vibrationActuator?.reset(); } catch {} platform({type:'rumble',left:0,right:0}); };
   const resetVideo = () => {
-    stopRtc();byId('videoStart').disabled=!ready||!videoSupported||snapshotPending;byId('videoPlaceholder').hidden=false;byId('video').pause(); byId('video').removeAttribute('src'); byId('video').load(); byId('video').style.display='none';
+    stopRtc();byId('transportStatus').textContent='当前：尚未开始';byId('videoStart').disabled=!ready||!videoSupported||snapshotPending;byId('videoPlaceholder').hidden=false;byId('video').pause(); byId('video').removeAttribute('src'); byId('video').load(); byId('video').style.display='none';
     if(mediaUrl) URL.revokeObjectURL(mediaUrl);
     mediaUrl=null; mediaSource=sourceBuffer=null; videoQueue=[];videoBytes=0;
   };
@@ -95,6 +95,22 @@
   };
   // WebView 的平台接口在本地页面加载前注入；仅普通浏览器切换到 WebRTC。
   const webRtcPage = !window.chrome?.webview && !window.AascPlatform;
+  let transportCapabilities={webrtc:false,video:false};
+  const savedTransport=localStorage.getItem('vd.transport');
+  byId('videoTransport').value=['webrtc','fmp4'].includes(savedTransport)?savedTransport:'auto';
+  const chooseTransport=()=>{
+    const requested=byId('videoTransport').value;
+    const rtcAvailable=transportCapabilities.webrtc&&typeof RTCPeerConnection==='function';
+    const mp4Available=transportCapabilities.video&&typeof MediaSource==='function';
+    if(requested==='auto'){if(rtcAvailable)return 'webrtc';if(mp4Available)return 'fmp4';}
+    if(requested==='webrtc'&&rtcAvailable)return 'webrtc';
+    if(requested==='fmp4'&&mp4Available)return 'fmp4';
+    throw new Error('当前宿主或浏览器不支持所选视频传输方式');
+  };
+  byId('videoTransport').addEventListener('change',()=>{
+    localStorage.setItem('vd.transport',byId('videoTransport').value);
+    byId('encodingNotice').textContent='连接方式已保存，下次开始视频生效';
+  });
   let rtc = null, rtcId = null, rtcRemoteReady = false, rtcTimer = null, rtcFeedback = null;
   let localIce = [], remoteIce = [], wantsAudio = false;
   const stopRtc = () => {
@@ -120,7 +136,7 @@
     current.onconnectionstatechange = () => {
       if(current!==rtc)return;
       if(current.connectionState==='connected'){
-        clearTimeout(rtcTimer);status('WebRTC 音视频已连接');
+        clearTimeout(rtcTimer);byId('transportStatus').textContent='当前：WebRTC';status('WebRTC 音视频已连接');
         if(!rtcFeedback)rtcFeedback=setInterval(async()=>{
           try {
             const stats=await current.getStats();if(current!==rtc)return;
@@ -253,10 +269,10 @@
           const message = JSON.parse(event.data);
           if(receiveEncoding(message))return;
           if (message.type === 'session.ready') {
-            powerSupported=!!message.power;videoSupported=webRtcPage?!!message.webrtc:!!message.video;
+            powerSupported=!!message.power;transportCapabilities={webrtc:!!message.webrtc,video:!!message.video};videoSupported=!!message.webrtc||!!message.video;
             if (window.chrome?.webview) nativeCredentials={address:byId('address').value.trim(),port,token};
             localStorage.setItem('vd.address',byId('address').value.trim());
-            for(const id of ['videoStart','snapshot'])byId(id).disabled=!message.video;if(webRtcPage)byId('videoStart').disabled=!message.webrtc;byId('telemetry').disabled=!message.telemetry;for(const id of ['autoSleep','sleep'])byId(id).disabled=!message.power;
+            for(const id of ['videoStart','snapshot'])byId(id).disabled=!message.video;byId('videoStart').disabled=!videoSupported;byId('telemetry').disabled=!message.telemetry;for(const id of ['autoSleep','sleep'])byId(id).disabled=!message.power;
             ready = true;byId('connectionBadge').textContent='已连接';byId('address').disabled=byId('port').disabled=true;byId('deviceAddress').textContent=byId('address').value;showScreen('workspace'); byId('disconnect').disabled = false; byId('audio').disabled = !message.audio; byId('gamepad').disabled = !message.gamepad;
 
             ping = setInterval(() => send({type:'session.ping'}),5000);
@@ -307,7 +323,7 @@
             const v=JSON.parse(message.data);byId('encodingStats').textContent=`当前：${v.source||'--'} · ${v.width}×${v.height} · QP ${v.qp} · 编码 ${Number(v.encodeMilliseconds||0).toFixed(1)} ms · 产码率 ${(Number(v.actualBitrate||0)/1e6).toFixed(2)} Mbps${v.budgetExceeded?' · 超出预算':''}`;
           }
           if(message.type==='video.pending')status(rtc?'正在接入宿主视频，准备 WebRTC…':'正在连接宿主原协议视频…');
-          if(message.type==='video.ready' && !rtc)status(audioContext?'原协议视频已连接':'原协议视频已连接，可点击播放系统音频启用声音');
+          if(message.type==='video.ready' && !rtc){byId('transportStatus').textContent='当前：WebSocket＋fMP4';status(audioContext?'视频已连接':'视频已连接，可点击播放系统音频启用声音');}
           if(message.type==='desktop.pending')status('正在获取宿主截图…');
           if(message.type==='desktop.ready'){snapshotPending=false;byId('snapshot').disabled=!ready;byId('videoStart').disabled=!ready||!videoSupported||nativeVideo;status('已收到宿主截图');}
           if(message.type==='power.accepted')status('宿主已接受睡眠请求，等待操作系统执行');
@@ -397,7 +413,8 @@
   byId('sleep').addEventListener('click',()=>{release();if(confirm('让宿主电脑进入睡眠？'))send({type:'power.sleep'});});
   byId('snapshot').addEventListener('click',()=>{byId('snapshot').disabled=true;snapshotPending=!nativeVideo&&!rtc&&!nativePlayerActive;if(snapshotPending)byId('videoStart').disabled=true;send({type:'desktop.snapshot',id:globalThis.crypto?.randomUUID?.()||String(Date.now())});});
   byId('videoStart').addEventListener('click',()=>{
-    if(webRtcPage){startRtc();return;}
+    let selected;try{selected=chooseTransport();}catch(error){status(error.message);byId('transportStatus').textContent=error.message;return;}
+    if(selected==='webrtc'){startRtc();return;}
     // 原协议视频无需等待本机音频设备；需要声音时单独启用同一连接的 PCM 播放。
     resetVideo();nativeVideo=true;byId('videoStart').disabled=true;send({type:'video.start'});byId('videoStop').disabled=false;byId('audio').disabled=!!audioContext;
   });

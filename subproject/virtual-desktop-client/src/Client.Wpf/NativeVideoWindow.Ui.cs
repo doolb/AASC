@@ -17,7 +17,8 @@ public partial class NativeVideoWindow
     private int virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy;
     private Point? padPosition;
     private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
-    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin");
+    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin",string Transport="auto");
+    private string requestedTransport="auto";
     private bool IsDirectMode=>ConnectionMode.SelectedIndex==1;
     private void ConnectionModeChanged(object sender,SelectionChangedEventArgs e){if(Account!=null)UpdateConnectionMode();}
     private void UpdateConnectionMode()
@@ -32,12 +33,12 @@ public partial class NativeVideoWindow
     }
     private void LoadDevice()
     {
-        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode=="direct"?1:0;}} }
+        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode=="direct"?1:0;requestedTransport=VideoTransport.Normalize(device.Transport);}} }
         catch(Exception){Status.Text="本地设备记录不可用，请重新填写地址";}
     }
     private bool SaveDevice()
     {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsDirectMode?"direct":"plugin")));return true; }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsDirectMode?"direct":"plugin",requestedTransport)));return true; }
         catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
     private void OnMessage(JsonElement message)
@@ -46,7 +47,7 @@ public partial class NativeVideoWindow
             if(videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
                 case "session.ready":
-                    videoSupported=ClientUi.Capability(message,"video");VideoStartButton.IsEnabled=videoSupported;
+                    videoSupported=ClientUi.Capability(message,"video")||ClientUi.Capability(message,"webrtc");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");break;
@@ -95,12 +96,15 @@ public partial class NativeVideoWindow
     private async Task StartVideoAsync()
     {
         if(session==null||playback!=null||mediaPending||!videoSupported)return;
+        string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
+        string transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
         ShowWorkspace();VideoContainer.Visibility=Visibility.Visible;VideoContainer.UpdateLayout();playback=new NativePlayback(video.VideoHandle);int attempt=generation;playback.Failed=error=>Fail(error,attempt);
         if(AudioEnabled.IsChecked==true)StartSound();
         VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
         mediaPending=true;SnapshotButton.IsEnabled=false;VideoStartButton.IsEnabled=false;VideoStopButton.IsEnabled=true;
-        metricsTime=Environment.TickCount64;previousFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(35);
-        await session.SendAsync(new{type="video.start"});
+        metricsTime=Environment.TickCount64;previousFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(probeSeconds>0?probeSeconds:35);
+        await session.StartMediaAsync(transport,probeReport!=null?Environment.GetEnvironmentVariable("VD_PROBE_SOURCE"):null);
+        TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!session.Direct;
     }
     private async void VideoStopClick(object sender,RoutedEventArgs e)
     {
@@ -110,7 +114,7 @@ public partial class NativeVideoWindow
     private async Task StopPlaybackAsync()
     {
         var active=playback;playback=null;active?.Cancel();if(active!=null)await Task.Run(active.Dispose);
-        mediaPending=false;StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
+        mediaPending=false;TransportStatus.Text="当前：尚未开始";StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
         VideoStartButton.IsEnabled=session!=null&&videoSupported;VideoStopButton.IsEnabled=false;
     }
     private void StartSound()

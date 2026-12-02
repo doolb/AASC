@@ -12,11 +12,12 @@ function Find([string]$id){
  if(-not $element){throw "Missing control: $id"};return $element
 }
 function Click([string]$id){$element=Find $id;$pattern=$element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern);$pattern.Invoke()}
+function NamedClick([string]$name){$c=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name);$script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$c).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Value([string]$id,[string]$text){$element=Find $id;$pattern=$element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern);$pattern.SetValue($text)}
 function Choose([string]$id,[string]$text){
- $element=Find $id;$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();Start-Sleep -Milliseconds 100
+ $element=Find $id;$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
  $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$text)
- $item=$element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+ $until=[DateTime]::UtcNow.AddSeconds(5);do{$item=$element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition);if($item){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $until)
  if(-not $item){throw "Missing choice $id/$text"};$item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
 }
 function Selected([string]$id){return (Find $id).GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name}
@@ -33,7 +34,7 @@ function Saved(){
  $null=WaitText 'EncodingNotice' '已保存'
 }
 function WaitText([string]$id,[string]$pattern){
- $until=[DateTime]::UtcNow.AddSeconds(45)
+ $until=[DateTime]::UtcNow.AddSeconds(65)
  do{$text=(Find $id).Current.Name;if($text -match $pattern){return $text};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until)
  throw "Text deadline $id : $text"
 }
@@ -46,20 +47,26 @@ try{
  $until=[DateTime]::UtcNow.AddSeconds(20)
  do{try{$entry=Find 'toggleTools';if(-not $entry.Current.IsOffscreen){break}}catch{};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until)
  Click 'toggleTools'
+ # 回环测试不得把测试机自身鼠标送回自身；媒体验收与原厂输入服务检查分开。
+ NamedClick '键盘 / 鼠标';$toggle=(Find 'inputToggle').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);if($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On){$toggle.Toggle()};NamedClick '画面 / 声音'
  $until=[DateTime]::UtcNow.AddSeconds(15);while(-not (Find 'SaveEncoding').Current.IsEnabled -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
  $previous=@{source=(Selected 'EncodingSource');resolution=(Selected 'EncodingResolution');bandwidth=(Selected 'EncodingBandwidth');width="1280";height="720"}
  if($previous.resolution -eq 'custom'){$previous.width=(Find 'EncodingWidth').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value;$previous.height=(Find 'EncodingHeight').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value}
  Choose 'EncodingSource' 'compute';Choose 'EncodingResolution' 'custom';Value 'EncodingWidth' '1023';Value 'EncodingHeight' '768';Click 'SaveEncoding'
  $null=WaitText 'EncodingNotice' '偶数';$report.checks+='invalid-custom-rejected'
  Choose 'EncodingResolution' '720p';Click 'SaveEncoding';Saved;$report.checks+='authoritative-save'
- Click 'videoStart';$report.media=WaitText 'Metrics' '1280×720.*FPS';$report.checks+='720p-playback'
+ Choose 'TransportChoice' 'WebSocket＋fMP4';Click 'videoStart';$report.media=WaitText 'Metrics' '1280×720.*FPS';$report.checks+='720p-playback'
+ $null=WaitText 'TransportStatus' 'WebSocket';Choose 'TransportChoice' 'WebRTC'
+ if((Find 'TransportStatus').Current.Name -notmatch 'WebSocket'){throw 'Selecting transport interrupted current media'}
+ Click 'RestartEncoding';$null=WaitText 'TransportStatus' 'WebRTC';$report.rtc=WaitText 'Metrics' 'WebRTC.*1280×720.*FPS';$report.checks+='real-webrtc-switch'
+ Choose 'TransportChoice' 'WebSocket＋fMP4';Click 'RestartEncoding';$null=WaitText 'TransportStatus' 'WebSocket';$report.fmp4Return=WaitText 'Metrics' 'WebSocket.*1280×720.*FPS';$report.checks+='real-fmp4-switch-back'
  Choose 'EncodingResolution' '540p';Click 'SaveEncoding';Saved
  if((Find 'Metrics').Current.Name -notmatch '1280×720'){throw 'Saving configuration interrupted current video'}
  Click 'RestartEncoding';$report.restarted=WaitText 'Metrics' '960×540.*FPS';$report.checks+='explicit-restart-540p'
  Click 'VideoStopButton';Choose 'EncodingResolution' '720p';Click 'SaveEncoding';Saved
  RestoreOptions
  Click 'disconnect';$report.checks+='stop-and-disconnect';$report.passed=$true
-}catch{$report.error=$_.Exception.ToString()}
+}catch{$report.error=$_.Exception.ToString();foreach($id in @('status','EncodingNotice','TransportStatus')){try{$report[$id]=(Find $id).Current.Name}catch{}};try{Click 'toolDevice';$report.logs=@((Find 'ConnectionLog').FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object {$_.Current.Name});$c=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'画面 / 声音');$script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$c).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}catch{}}
 finally{
  try{if($previous){RestoreOptions}}catch{$report.restoreError=$_.Exception.Message;$report.passed=$false}
  if($process -and -not $process.HasExited){$null=$process.CloseMainWindow();if(-not $process.WaitForExit(5000)){$process.Kill()}}

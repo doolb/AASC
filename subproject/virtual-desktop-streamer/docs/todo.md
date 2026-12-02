@@ -30,3 +30,7 @@
 - 待查：101原厂来源短回归中NVDEC与软件解码均成功且帧数相同，但像素哈希不一致；自研Compute来源已逐像素一致，详见direct-stream-verification-20261202报告。
 
 - 可选：补测睡眠唤醒与反复物理热插拔下的 DXGI 模式变化恢复；当前已将 MODE_CHANGE_IN_PROGRESS 纳入有界重试并通过客户端重开，不能据此覆盖所有显示器切换情形。
+
+- 可选：在睡眠唤醒、显示拓扑反复变化及弱网长时场景扩展 Compute/RTC 连续性回归；101 720p 两种传输 120 秒的周期锁阻塞修复已通过。
+
+- 待独立诊断：101 原厂服务在运行但 net.pipe://localhost/VirtualDesktop/IInputInjection 报 EndpointNotFoundException，输入调用可导致插件会话 host_unavailable；与已消除的虚拟屏共享锁卡顿分开处理。

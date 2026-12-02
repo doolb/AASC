@@ -11,6 +11,7 @@ internal static class VirtualMonitorChecks
 {
     public static async Task RunAsync(string root, Action<bool,string> check)
     {
+        await CheckConcurrency(check);
         var backend = new FakeDisplays();
         var controller = new HostVirtualMonitors(backend, _ => { });
         foreach (string screen in new[] { "physical", "GameViewer", "Oray" })
@@ -90,6 +91,25 @@ internal static class VirtualMonitorChecks
         public void Add() { Adds++;Outputs=Outputs.Concat(new[]{Output("owned-"+Adds,true)}).ToArray(); }
         public void Remove() { Removes++;Outputs=Outputs.Where(o => !o.VendorMonitor).ToArray(); }
         public void SetMode(VirtualMonitorOutput output,int width,int height) { if(IgnoreMode)return;var current=Outputs.Single(o=>o.Target==output.Target);current.Width=width;current.Height=height; }
+    }
+    private static async Task CheckConcurrency(Action<bool,string> check)
+    {
+        using var entered=new ManualResetEventSlim();using var release=new ManualResetEventSlim();
+        var displays=new FakeDisplays{Outputs=new[]{Output("physical")}};
+        var controller=new HostVirtualMonitors(displays,_=>{entered.Set();release.Wait(TimeSpan.FromSeconds(10));});
+        using var hub=new HostMediaHub(new MediaBackend(),new HostConfig(),monitors:controller);
+        using var services=hub.CreateServices();
+        Task monitor=Task.Run(()=>services.EnsureVirtualMonitor(1920,1080));
+        try{
+            check(entered.Wait(TimeSpan.FromSeconds(3)),"虚拟屏稳定性检查已进入慢调用");
+            Task fast=Task.Run(()=>services.GetCapabilities());
+            check(await Task.WhenAny(fast,Task.Delay(300))==fast,"显示检查不占用媒体/桌面共用代理锁");
+            Task close=Task.Run(services.Dispose);
+            await Task.Delay(80);check(!close.IsCompleted,"插件停用等待已受理的显示调用结束");
+            release.Set();await Task.WhenAll(monitor,close).WaitAsync(TimeSpan.FromSeconds(3));
+            bool rejected=false;try{services.GetVirtualMonitorState();}catch(ObjectDisposedException){rejected=true;}
+            check(rejected,"停用后拒绝新的显示操作");
+        }finally{release.Set();await monitor;}
     }
     private sealed class MediaBackend : IHostMediaBackend
     {

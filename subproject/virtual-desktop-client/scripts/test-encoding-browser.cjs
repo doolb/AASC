@@ -6,12 +6,12 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  try{
   if(transport==='fmp4'){const media=await page.createCDPSession();await media.send('Media.enable');report.mediaMessages=[];media.on('Media.playerMessagesLogged',event=>{report.mediaMessages.push(...event.messages);if(report.mediaMessages.length>30)report.mediaMessages.splice(0,report.mediaMessages.length-30);});}
   await page.evaluateOnNewDocument(mode=>{
-   if(mode==='fmp4')window.AascPlatform={postMessage(){}};
+   // 通过真实界面选传输，不再伪装平台。
    const Socket=window.WebSocket;window.testSockets=[];window.testConfig=null;
    window.WebSocket=class extends Socket{constructor(...args){super(...args);window.testSockets.push(this);this.addEventListener('message',e=>{if(typeof e.data!=='string')return;const m=JSON.parse(e.data);if(m.type==='config.current'&&!m.scope)window.testConfig=JSON.parse(m.data);});}};
   },transport);
   await page.goto(url);await page.$eval('#token',(e,v)=>e.value=v,fs.readFileSync(tokenFile,'utf8').trim());await page.click('#connect');
-  await page.waitForFunction(()=>!document.querySelector('#encodingFields').disabled,{timeout:15000});previous=await page.evaluate(()=>window.testConfig);await page.click('#toggleTools');
+  await page.waitForFunction(()=>!document.querySelector('#encodingFields').disabled,{timeout:15000});previous=await page.evaluate(()=>window.testConfig);await page.click('#toggleTools');await page.select('#videoTransport',transport);
   for(const preset of ['source','1080p','900p','720p','540p','360p','custom']){
    const before=await page.$eval('#video',v=>({width:v.videoWidth,height:v.videoHeight}));
    await page.select('#encodingSource','compute');await page.select('#encodingResolution',preset);

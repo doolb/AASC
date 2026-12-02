@@ -71,3 +71,20 @@ DXGI采集 = 每次请求比较显示指纹 → 变化则先清空缓存并释�
 实机自测入口 = npm run test:dxgi:windows -- -AssemblyPath <net471插件DLL> -OutputDirectory <报告目录> [-ChangeDisplayModes]；交互桌面运行，模式切换仅显式开关启用，finally恢复显示/鼠标/前台窗口并释放采集服务；报告与JPEG保留在产物目录
 GDI采集 = GetSystemMetrics(0/1) 校验宽高 → GetDC(0) → CreateCompatibleDC → CreateCompatibleBitmap → BitBlt(SRCCOPY) → GdipCreateBitmapFromHBITMAP → 内存 IStream JPEG 编码 → finally 释放 HBITMAP/HDC/GDI+
 ```
+
+## 2026-12-02 Compute 封装与两端传输
+
+```text
+Annex-B 输入 → 只记录 NAL 偏移及长度 → SPS/PPS 仅在初始化时复制
+样本 NAL 长度累计 → 一次分配 fragment → 写入 moof/mdat 及 NAL 长度 → 原数组拷贝一次
+源帧时间差（含跳过帧）→ 片段时长 → 累积解码起点 → 相邻片段连续无间隙
+显示模式 generation 变化 → 新初始化段 → 时间轴仍单调
+低分配自测 → 回读码流逐字节相同 → 不规则输入间隔与跳帧仍保持容器连续
+```
+
+```text
+直接源读取耗时、采集帧间隔、发送等待 → 固定字段累计最大值 → video.stats 输出
+同步 DXGI/编码调用与同步音频读取 → 专用长任务线程 → 取消等待句柄控制节奏
+异步网络输出 → 仍使用异步发送 → 不让阻塞读取占用共享线程池
+停止 → 先取消 → 等待捕获/音频/输出任务退出 → 最后释放编码器和媒体租约
+```

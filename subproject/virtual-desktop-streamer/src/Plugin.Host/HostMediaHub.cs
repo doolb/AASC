@@ -224,7 +224,8 @@ namespace Aasc.Streamer.Plugin.Host
         private readonly HostMediaHub hub;
         private readonly List<HostMediaSession> sessions = new List<HostMediaSession>();
         private readonly List<IDesktopVideoSession> desktops = new List<IDesktopVideoSession>();
-        private bool disposed;
+        private bool disposed,fullyClosed;
+        private int monitorOperations;
         public HostPluginMediaServices(HostMediaHub hub) { this.hub = hub; }
 #if NETFRAMEWORK
         public override object InitializeLifetimeService() => null!;
@@ -233,11 +234,19 @@ namespace Aasc.Streamer.Plugin.Host
         public bool Authenticate(string authorization) { lock (gate) { CheckOpen(); return hub.Authenticate(authorization); } }
         public HostAuthenticationState GetAuthenticationState() { lock (gate) { CheckOpen(); return hub.GetAuthenticationState(); } }
         public HostAuthenticationState SetAuthenticationToken(string token) { lock (gate) { CheckOpen(); return hub.SetAuthenticationToken(token); } }
-        public VirtualMonitorState GetVirtualMonitorState() { lock (gate) { CheckOpen(); return hub.Monitors.GetVirtualMonitorState(); } }
-        public VirtualMonitorState EnsureVirtualMonitor(int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.EnsureVirtualMonitor(width, height); } }
-        public VirtualMonitorState AddVirtualMonitor(int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.AddVirtualMonitor(width, height); } }
-        public VirtualMonitorState RemoveVirtualMonitor(string target) { lock (gate) { CheckOpen(); return hub.Monitors.RemoveVirtualMonitor(target); } }
-        public VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.SetVirtualMonitorMode(target, width, height); } }
+        public VirtualMonitorState GetVirtualMonitorState() => MonitorOperation(() => hub.Monitors.GetVirtualMonitorState());
+        public VirtualMonitorState EnsureVirtualMonitor(int width, int height) => MonitorOperation(() => hub.Monitors.EnsureVirtualMonitor(width, height));
+        public VirtualMonitorState AddVirtualMonitor(int width, int height) => MonitorOperation(() => hub.Monitors.AddVirtualMonitor(width, height));
+        public VirtualMonitorState RemoveVirtualMonitor(string target) => MonitorOperation(() => hub.Monitors.RemoveVirtualMonitor(target));
+        public VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height) => MonitorOperation(() => hub.Monitors.SetVirtualMonitorMode(target, width, height));
+        // 显示稳定性采样有 500ms 等待，不能持有桌面 ReadFrame 共用的服务锁。
+        // 计数保证停用会等待已受理的慢调用，避免在插件域卸载后仍使用代理。
+        private VirtualMonitorState MonitorOperation(Func<VirtualMonitorState> action)
+        {
+            lock(gate) { CheckOpen(); monitorOperations++; }
+            try { return action(); }
+            finally { lock(gate) { monitorOperations--; Monitor.PulseAll(gate); } }
+        }
         public bool DesktopVideoAvailable { get { lock(gate) { CheckOpen(); return HostVideoEncoders.DesktopAvailable; } } }
         public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration)
         {
@@ -273,11 +282,14 @@ namespace Aasc.Streamer.Plugin.Host
         {
             lock (gate)
             {
-                if (disposed) return;
+                if (disposed) { while(!fullyClosed)Monitor.Wait(gate); return; }
                 disposed = true;
-                foreach (IDesktopVideoSession desktop in desktops.ToArray()) try { desktop.Dispose(); } catch (Exception) { }
-                foreach (HostMediaSession session in sessions) try { session.Close(); } catch (Exception) { }
-                sessions.Clear();
+                try {
+                    while(monitorOperations>0)Monitor.Wait(gate);
+                    foreach (IDesktopVideoSession desktop in desktops.ToArray()) try { desktop.Dispose(); } catch (Exception) { }
+                    foreach (HostMediaSession session in sessions) try { session.Close(); } catch (Exception) { }
+                    sessions.Clear();
+                } finally { fullyClosed=true;Monitor.PulseAll(gate); }
             }
         }
     }

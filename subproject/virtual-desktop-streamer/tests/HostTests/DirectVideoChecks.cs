@@ -17,7 +17,8 @@ internal static class DirectVideoChecks
         reader.Complete();check(decoded.Count==8,"直接fMP4跨网络分块完整回读");
         check(decoded.All(s=>s.Data.SequenceEqual(source)),"fMP4参数集及NAL逐字节一致");
         check(decoded[4].Width==1280 && decoded[3].Width==1920,"fMP4显示模式变更更新初始化段");
-        check(decoded.Select((s,i)=>s.Time==10000000L*i/30 && s.Duration==333333 && s.KeyFrame).All(v=>v),"fMP4保留100ns时间及关键帧");
+        check(decoded.Skip(1).Select((s,i)=>s.Time==decoded[i].Time+decoded[i].Duration && s.KeyFrame).All(v=>v),"fMP4时间轴连续且保留关键帧");
+        CheckPacing(check,source);
         var wire=new Aasc.Streamer.Media.DirectVideoPacket {Data=source,Width=1920,Height=1080,Time=1234567,Duration=333333,Generation=1,KeyFrame=true};
         var copy=Aasc.Streamer.Media.DirectVideoPacket.Parse(wire.Pack());check(copy.Data.SequenceEqual(source)&&copy.Time==wire.Time,"直接AnnexB管道契约无损");
         bool rejected=false;try{Aasc.Streamer.Media.DirectVideoPacket.Parse(new byte[40]);}catch(InvalidDataException){rejected=true;}check(rejected,"直接包拒绝错误版本");
@@ -44,6 +45,16 @@ internal static class DirectVideoChecks
         check(frames>1&&provider.Closed==1,"直接源消费后停止归还编码会话");
         check(provider.Reads>frames/2&&media.Released>0,"直接源采集独立推进并释放输入");
         check(MediaLease.Gate.CurrentCount==1,"直接源停止归还共享媒体租约");
+    }
+    private static void CheckPacing(Action<bool,string> check,byte[] source)
+    {
+        var mux=new Fmp4Muxer();var reader=new FragmentedMp4Reader();List<EncodedVideoSample> frames=[];reader.SampleReady+=frames.Add;
+        foreach(long time in new[]{1000000L,1333333L,2000000L,2333333L})foreach(var bytes in mux.Push(new(){AnnexB=source,Width=640,Height=360,Generation=1,KeyFrame=true,Timestamp100ns=time,Duration100ns=333333}))reader.Feed(bytes);
+        check(frames.Skip(1).Select((f,i)=>f.Time==frames[i].Time+frames[i].Duration).All(v=>v)&&frames[2].Duration==666667,"编码抖动/跳帧后容器无时间空隙且保留流逝时间");
+        var big=source.Concat(Enumerable.Repeat((byte)0x55,512*1024)).ToArray();long before=GC.GetAllocatedBytesForCurrentThread();
+        foreach(var bytes in mux.Push(new(){AnnexB=big,Width=640,Height=360,Generation=1,KeyFrame=true,Timestamp100ns=2666666,Duration100ns=333333}))GC.KeepAlive(bytes);
+        long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
+        check(allocated<big.Length*2,"512 KiB 样本封装分配小于两倍输入："+allocated);
     }
     private sealed class FakeProvider(byte[] bytes):IHostDesktopVideoServices
     {

@@ -10,6 +10,7 @@ public partial class NativeVideoWindow
     private readonly VideoOptionsState videoOptions=new();
     private void InitializeVideoOptions()
     {
+        TransportChoice.ItemsSource=VideoTransport.Choices;TransportChoice.SelectedIndex=requestedTransport switch{"webrtc"=>1,"fmp4"=>2,_=>0};
         EncodingSource.ItemsSource=VideoOptions.Sources;EncodingResolution.ItemsSource=VideoOptions.Resolutions;EncodingBandwidth.ItemsSource=VideoOptions.Bandwidths;
         RenderVideoOptions();
     }
@@ -19,8 +20,10 @@ public partial class NativeVideoWindow
         EncodingSource.SelectedItem=value.MediaSource;EncodingResolution.SelectedItem=value.Resolution;EncodingBandwidth.SelectedItem=value.Bandwidth;
         EncodingWidth.Text=(value.Width==0?1280:value.Width).ToString();EncodingHeight.Text=(value.Height==0?720:value.Height).ToString();
         EncodingFields.IsEnabled=videoOptions.Supported&&!videoOptions.Busy&&EncodingPanel.Visibility==Visibility.Visible;
-        RestartEncoding.IsEnabled=EncodingFields.IsEnabled&&session!=null;
+        RestartEncoding.IsEnabled=session!=null&&!videoOptions.Busy;
     }
+    private void TransportChanged(object sender,SelectionChangedEventArgs e)
+    {if(TransportChoice.SelectedIndex<0)return;requestedTransport=TransportChoice.SelectedIndex switch{1=>"webrtc",2=>"fmp4",_=>"auto"};if(IsLoaded){SaveDevice();EncodingNotice.Text="连接方式已保存，下次开始视频生效";}}
     private void EncodingResolutionChanged(object sender,SelectionChangedEventArgs e)
     {if(EncodingCustom!=null)EncodingCustom.Visibility=EncodingResolution.SelectedItem as string=="custom"?Visibility.Visible:Visibility.Collapsed;}
     private async void SaveEncodingClick(object sender,RoutedEventArgs e)

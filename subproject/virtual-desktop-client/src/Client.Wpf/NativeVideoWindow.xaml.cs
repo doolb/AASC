@@ -31,6 +31,8 @@ public partial class NativeVideoWindow : Window
     private bool sessionReady;
     private readonly string? probeReport;
     private DateTime probeDeadline;
+    private readonly int probeSeconds=int.TryParse(Environment.GetEnvironmentVariable("VD_PROBE_SECONDS"),out int seconds)?Math.Clamp(seconds,0,600):0;
+    private readonly int[] initialGc=[GC.CollectionCount(0),GC.CollectionCount(1),GC.CollectionCount(2)];
     [DllImport("user32.dll")]private static extern uint MapVirtualKey(uint key,uint mode);
     [DllImport("user32.dll")]private static extern bool GetClientRect(nint window,out Vortice.RawRect rect);
 
@@ -138,8 +140,8 @@ public partial class NativeVideoWindow : Window
         DeviceConnection.Text=$"手柄 {(padConnected?"已连接":"未检测到")} · 声音 {(soundOutput!=null?"播放中":"静音")} · 键鼠 {(inputEnabled?"已开启":"已关闭")}";
         if(playback==null)return;
         long now=Environment.TickCount64,frames=Interlocked.Read(ref playback.Frames),bytes=session.BytesReceived;
-        if(now-metricsTime>=1000){double seconds=(now-metricsTime)/1000d;Metrics.Text=$"H.264 {playback.Width}×{playback.Height} · {(frames-previousFrames)/seconds:F1} FPS · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousBytes=bytes;metricsTime=now;}
-        if(probeReport!=null&&!connecting&&(frames>=30||DateTime.UtcNow>probeDeadline)) {
+        if(now-metricsTime>=1000){double seconds=(now-metricsTime)/1000d;Metrics.Text=$"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · {(frames-previousFrames)/seconds:F1} FPS · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousBytes=bytes;metricsTime=now;}
+        if(probeReport!=null&&!connecting&&((probeSeconds==0&&frames>=30)||DateTime.UtcNow>probeDeadline)) {
             WriteProbe(frames>=30,frames>=30?null:"原生播放器未在期限内呈现足够画面");
             await DisconnectAsync();Close();
         }
@@ -147,6 +149,6 @@ public partial class NativeVideoWindow : Window
     private void WriteProbe(bool passed,string? error)
     {
         if(probeReport==null)return;
-        File.WriteAllText(probeReport,JsonSerializer.Serialize(new{passed,error,frames=playback?.Frames??0,width=playback?.Width??0,height=playback?.Height??0,dxgiOutput=playback?.DxgiOutput??false,audioPlaying=soundOutput?.PlaybackState==PlaybackState.Playing,bytes=session?.BytesReceived??0,audioBytes=Interlocked.Read(ref audioBytes),runtime=Environment.Version.ToString(),renderer="MediaFoundation+D3D11",connectionMode=session?.Direct==true?"direct":"plugin",checkedUtc=DateTime.UtcNow}));
+        File.WriteAllText(probeReport,JsonSerializer.Serialize(new{passed,error,frames=playback?.Frames??0,width=playback?.Width??0,height=playback?.Height??0,dxgiOutput=playback?.DxgiOutput??false,audioPlaying=soundOutput?.PlaybackState==PlaybackState.Playing,bytes=session?.BytesReceived??0,audioBytes=Interlocked.Read(ref audioBytes),runtime=Environment.Version.ToString(),renderer="MediaFoundation+D3D11",connectionMode=session?.Direct==true?"direct":"plugin",transport=session?.ActualTransport,dropped=playback?.Dropped,timings=new{received=playback?.Received.Snapshot(),presented=playback?.Presented.Snapshot(),decode=playback?.DecodeTime.Snapshot(),queueWait=playback?.QueueWait.Snapshot()},gc=new[]{GC.CollectionCount(0)-initialGc[0],GC.CollectionCount(1)-initialGc[1],GC.CollectionCount(2)-initialGc[2]},checkedUtc=DateTime.UtcNow}));
     }
 }

@@ -6,29 +6,32 @@ namespace VirtualDesktopClient.Media;
 /// <summary>解码器和图形资源只属于同一 MTA 线程；有界输入阻止慢解码无限占用内存。</summary>
 internal sealed class NativePlayback : IDisposable
 {
-    private readonly BlockingCollection<EncodedVideoSample> queue=new(8);
+    private readonly VideoSampleQueue queue=new();
     private readonly CancellationTokenSource stop=new();
     private readonly FragmentedMp4Reader parser=new();
     private readonly Thread thread;
     private readonly nint window;
     public Action<Exception>? Failed;
     public long Frames;
+    public readonly FrameTiming Received=new(), Presented=new(), DecodeTime=new(), QueueWait=new();
     public bool DxgiOutput;
     public int Width,Height;
     public int Queued => queue.Count;
+    public long Dropped => queue.Dropped;
     [DllImport("ole32.dll")]private static extern int CoInitializeEx(nint reserved,uint flags);
     [DllImport("ole32.dll")]private static extern void CoUninitialize();
 
     public NativePlayback(nint window)
     {
         this.window=window;
-        parser.SampleReady+=frame=>queue.Add(frame,stop.Token);
+        parser.SampleReady+=FeedSample;
         thread=new Thread(Run){IsBackground=true,Name="AASC Native H264"};thread.SetApartmentState(ApartmentState.MTA);thread.Start();
     }
     public void Feed(ReadOnlyMemory<byte> bytes) => parser.Feed(bytes.Span);
 
     // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
-    public void FeedSample(EncodedVideoSample sample) => queue.Add(sample,stop.Token);
+    public void FeedSample(EncodedVideoSample sample)
+    { Received.Tick();long start=System.Diagnostics.Stopwatch.GetTimestamp();if(!stop.IsCancellationRequested)queue.Add(sample);QueueWait.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds); }
 
     private void Run()
     {
@@ -37,15 +40,15 @@ internal sealed class NativePlayback : IDisposable
             Marshal.ThrowExceptionForHR(initialized);
             presenter=new D3D11VideoPresenter(window);
             int inputWidth=0,inputHeight=0;
-            foreach(var frame in queue.GetConsumingEnumerable(stop.Token)) {
+            foreach(var frame in queue.Read(stop.Token)) {
                 if(decoder==null||frame.Width!=inputWidth||frame.Height!=inputHeight) {
                     decoder?.Dispose();inputWidth=frame.Width;inputHeight=frame.Height;
                     decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,(sample,width,height)=>{
                         presenter.Present(sample,width,height,decoder!.Width,decoder.Height);Width=width;Height=height;DxgiOutput=presenter.DxgiDecoded;
-                        Interlocked.Exchange(ref Frames,presenter.Presented);
+                        if(presenter.Presented!=Interlocked.Read(ref Frames)){Interlocked.Exchange(ref Frames,presenter.Presented);Presented.Tick();}
                     });
                 }
-                decoder.Decode(frame);
+                long started=System.Diagnostics.Stopwatch.GetTimestamp();decoder.Decode(frame);DecodeTime.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
         }catch(OperationCanceledException) { }
         catch(Exception ex) { if(!stop.IsCancellationRequested)Failed?.Invoke(ex);stop.Cancel(); }

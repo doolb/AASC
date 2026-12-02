@@ -221,3 +221,17 @@
   - prepare-direct-protocol.cjs纳入锁定依赖，package-native.cjs新增真实类型加载门槛；DirectRemoteSession.cs显式校验依赖，NativeVideoWindow.xaml.cs在清理后保留错误。新增ProtocolDependenciesSmoke、test-direct-error-windows.ps1及npm入口。
   - 101→61首次及两次重连均1280×800、30帧、DXGI纹理输出且音频非零；错误账户UI真实验证提示保留/可重试；插件回归1280×720、30帧。依赖完整/缺失负例通过；构建成功，仅既有CS4014警告。
   - 新包417492bef51d共489文件，withplugin、101、61校验通过，更新两机快捷方式与changlog.txt，保留旧版本。未改服务端EXE、未操作手机APK；Linux旧探针及原厂借用退出恢复仍为独立边界。
+
+### WPF 与网页传输及 Compute 周期卡顿
+
+- ✅ [2026-12-02] 修复虚拟屏检查与 Compute 读帧争用宿主锁造成的周期约500ms停顿。
+  - HostMediaHub.cs 采用锁外显示调用、在途操作计数和停用等待；相关宿主设计/spec/并发检查同步更新。封装连续时间轴、降低负载复制、独立采集线程及播放器关键帧队列为辅助改进，单独部署时仍存在周期停顿。
+  - 101 / RTX2080Ti，Compute 1280×720、各120秒同配置只替换宿主：fMP4 的 >500ms 接收间隔48→0次、最长541.08→51.47ms；WebRTC 46→0次、最长542.08→50.17ms。修复后两路实际呈现 >100ms 均为0，音频接收非零。native参考基线1920×1080，不作为同尺寸速度比较。
+- ✅ [2026-12-02] WPF与网页加入自动/WebRTC/WebSocket＋fMP4选择，显示实际路径，偏好保存于客户端，显式重开生效。
+  - 新增 VideoTransport、RtcVideoReceiver、H264Dimensions、VideoSampleQueue、FrameTiming；更新 NativeVideoWindow、RemoteSession、NativePlayback、web/index.html、依赖及测试。WPF真实接收H264/Opus，旧会话回调隔离；编码配置继续复用 config.set/config.current。
+  - 网页fMP4/RTC各120秒及切回通过，实际呈现3436/3594帧，最长约83.6ms，>100ms均0；WebRTC音视频统计非零。宿主321项、本地播放器17项、插件控制会话与四种网页视口检查通过。Linux浏览器首次启动超时，扩大测试启动时限后原断言通过。
+- ✅ [2026-12-02] 客户端57572b991b35（505文件）及宿主/网页插件同步分发目录、101、61，逐文件大小/SHA-256验证，更新快捷方式与changlog.txt，保留原厂EXE和旧版。
+  - Host SHA-256 68764c06fe36becd270946b32ca17926c14a41442aee94b98a56467fdca176ff；RemoteGamepad f95c4d6e7a841aa94c9313516ec11159bcefa9e75e74bec27829bbfe3e603e1f。两机三个插件健康，61网页200且存在传输选择。Android未安装或切换。
+  - WPF回环关闭键鼠转发后三轮完整界面切换/分辨率重开通过；初轮错误由原厂输入管道不可用触发，另列todo，不算媒体实现失败或输入修复。宿主配置恢复auto/720p/low300。
+
+测试收尾：已清理本轮10个101计划任务、回环WPF和专用浏览器，配置已恢复；通过既有 PowerControl.SleepAsync 执行睡眠，2026-12-02 15:36 UTC 检查101的22/38960均不可达。网络检查不用于判定具体S3/S0电源模式。

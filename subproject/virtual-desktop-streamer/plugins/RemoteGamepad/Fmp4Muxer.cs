@@ -13,24 +13,51 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int generation=-1;
         private uint sequence;
         public string Mime { get; private set; } = "";
+        private long decodeTime, previousTime=-1;
         public IEnumerable<byte[]> Push(DesktopVideoFrame frame)
         {
-            List<byte[]> nals=Split(frame.AnnexB);
+            List<ArraySegment<byte>> nals=Ranges(frame.AnnexB);
             if(generation!=frame.Generation)
             {
-                byte[] sps=nals.FirstOrDefault(n=>(n[0]&31)==7) ?? throw new InvalidDataException("缺少SPS");
-                byte[] pps=nals.FirstOrDefault(n=>(n[0]&31)==8) ?? throw new InvalidDataException("缺少PPS");
+                byte[] sps=Parameter(nals,7),pps=Parameter(nals,8);
                 if(sps.Length<4 || sps.Length>65535 || pps.Length>65535) throw new InvalidDataException("参数集长度无效");
-                // MIME 必须取自真实 SPS，浏览器才能在首个初始化段前建立正确的 SourceBuffer。
                 Mime="video/mp4; codecs=\"avc1."+sps[1].ToString("X2")+sps[2].ToString("X2")+sps[3].ToString("X2")+"\"";
                 yield return Init(frame.Width,frame.Height,sps,pps); generation=frame.Generation;
             }
-            byte[] sample=Join(nals.Where(n=>(n[0]&31)!=7 && (n[0]&31)!=8).Select(n=>Join(U32((uint)n.Length),n)).ToArray());
-            byte[] Fragment(uint offset) => Box("moof",Full("mfhd",0,0,U32(++sequence)),Box("traf",
-                Full("tfhd",0,0x020000,U32(1)),Full("tfdt",1,0,U64((ulong)frame.Timestamp100ns)),
-                Full("trun",0,0x000701,U32(1),U32(offset),U32(checked((uint)frame.Duration100ns)),U32((uint)sample.Length),U32(frame.KeyFrame?0x02000000u:0x01010000u))));
-            byte[] moof=Fragment(0); --sequence; moof=Fragment((uint)moof.Length+8);
-            yield return Join(moof,Box("mdat",sample));
+            int length=0;
+            foreach(var nal in nals)if(IsSample(nal))length=checked(length+4+nal.Count);
+            // 时长对应本次与上次已发送帧的间隔，包含慢消费跳过的帧；tfdt 累加避免编码抖动造成间隙/重叠。
+            long duration=previousTime<0?frame.Duration100ns:frame.Timestamp100ns-previousTime;
+            if(duration<=0||duration>uint.MaxValue)throw new InvalidDataException("视频时间戳未递增");
+            previousTime=frame.Timestamp100ns;
+            byte[] moof=Box("moof",Full("mfhd",0,0,U32(++sequence)),Box("traf",
+                Full("tfhd",0,0x020000,U32(1)),Full("tfdt",1,0,U64((ulong)decodeTime)),
+                Full("trun",0,0x000701,U32(1),U32(0),U32((uint)duration),U32((uint)length),U32(frame.KeyFrame?0x02000000u:0x01010000u))));
+            // trun 为最后一个 box，data_offset 位于尾部 16 字节处；完整帧仅分配一次目标数组。
+            Write32(moof,moof.Length-16,(uint)moof.Length+8);
+            byte[] result=new byte[checked(moof.Length+8+length)];Buffer.BlockCopy(moof,0,result,0,moof.Length);
+            Write32(result,moof.Length,(uint)length+8);Encoding.ASCII.GetBytes("mdat").CopyTo(result,moof.Length+4);
+            int offset=moof.Length+8;
+            foreach(var nal in nals)if(IsSample(nal)){Write32(result,offset,(uint)nal.Count);offset+=4;Buffer.BlockCopy(nal.Array!,nal.Offset,result,offset,nal.Count);offset+=nal.Count;}
+            decodeTime=checked(decodeTime+duration);yield return result;
+        }
+        private static bool IsSample(ArraySegment<byte> nal) { int type=nal.Array![nal.Offset]&31;return type!=7&&type!=8; }
+        private static byte[] Parameter(List<ArraySegment<byte>> nals,int type)
+        {
+            foreach(var nal in nals)if((nal.Array![nal.Offset]&31)==type){byte[] value=new byte[nal.Count];Buffer.BlockCopy(nal.Array,nal.Offset,value,0,nal.Count);return value;}
+            throw new InvalidDataException("缺少SPS/PPS");
+        }
+        private static void Write32(byte[] data,int offset,uint value) {data[offset]=(byte)(value>>24);data[offset+1]=(byte)(value>>16);data[offset+2]=(byte)(value>>8);data[offset+3]=(byte)value;}
+        private static List<ArraySegment<byte>> Ranges(byte[] data)
+        {
+            List<ArraySegment<byte>> result=new List<ArraySegment<byte>>();int start=-1;
+            for(int i=0;i+2<data.Length;i++){
+                if(data[i]!=0||data[i+1]!=0)continue;
+                int prefix=data[i+2]==1?3:(i+3<data.Length&&data[i+2]==0&&data[i+3]==1?4:0);if(prefix==0)continue;
+                if(start>=0&&i>start)result.Add(new ArraySegment<byte>(data,start,i-start));start=i+prefix;i=start-1;
+            }
+            if(start>=0&&start<data.Length)result.Add(new ArraySegment<byte>(data,start,data.Length-start));
+            if(result.Count==0)throw new InvalidDataException("无效AnnexB帧");return result;
         }
         internal static List<byte[]> Split(byte[] data)
         {

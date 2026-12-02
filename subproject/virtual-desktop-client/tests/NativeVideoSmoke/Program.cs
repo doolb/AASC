@@ -53,4 +53,18 @@ if (args.Length > 0)
     }
     Check(digests.Distinct().Count()==1,"真实码流不同分块得到完全相同 Annex-B");
 }
+using(var queue=new VideoSampleQueue()) {
+    var key=new EncodedVideoSample([0,0,0,1,0x65],0,333333,true,640,360);
+    for(int i=0;i<20;i++)queue.Add(key);
+    Check(queue.Count<=2&&queue.Dropped>0,"IDR 积压只保留最新独立画面");
+    for(int i=0;i<12;i++)queue.Add(key with{KeyFrame=false});
+    Check(queue.Count==0,"P 帧队列溢出后等待 IDR，不继续解码坏参考链");
+    queue.Add(key);Check(queue.Count==1,"下一 IDR 恢复播放");
+}
+Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",true,true)=="webrtc","自动优先真实 WebRTC 能力");
+Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",false,true)=="fmp4","旧宿主自动选择 fMP4");
+bool unsupported=false;try{VirtualDesktopClient.Shared.VideoTransport.Resolve("webrtc",false,true);}catch(NotSupportedException){unsupported=true;}
+Check(unsupported,"显式选择不可用时不静默回退");
+bool badSps=false;try{H264Dimensions.Read(new byte[]{0,0,0,1,0x67,100,0,42});}catch(InvalidDataException){badSps=true;}
+Check(badSps,"截断 SPS 拒绝读取越界");
 Console.WriteLine($"共通过 {checks} 项原生视频拆封检查");
