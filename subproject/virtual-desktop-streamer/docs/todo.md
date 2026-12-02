@@ -26,3 +26,5 @@
 - 待验证：61已安装Compute插件的接收端长时播放与会话停止/重建稳定性；历史首帧提交记录不能替代端到端验收，继续遵守仅101性能测试范围。
 
 - 待确认：Compute目标平均码率/VBV预算控制方案；需补齐动态QP、SDK/宿主/原生更新接口与统计。详见design/spec/dx12-compute-encoder.md，尚未改生产代码。
+
+- 待确认：WebRTC新增直接DXGI→Compute媒体源、AnnexB输入和独立音频接线，绕过原厂视频传输；补齐码率反馈/关键帧/队列/停止重连及浏览器验收。见design/spec/dx12-compute-encoder.md。

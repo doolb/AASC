@@ -416,3 +416,13 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 仅101/2080Ti验收：固定QP输出回归、QP变更后的CPU参考/NVDEC解码一致、静态/噪声/场景切换、目标码率升降、异常时间间隔、QP饱和、旧插件兼容。统计滚动1秒/5秒码率、最大帧、缓冲越界、QP、画质和新增耗时；目标不可达须标明，不能给所有内容统一承诺误差界。61本轮不做性能测试。
 
 参考：[NVIDIA NVENC编程指南](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/index.html)说明低延迟CBR与小VBV，以及同会话动态重配置；这里借鉴控制目标，实际Compute控制器需自行实现，不调用NVENC或AMF。
+
+## WebRTC直接DXGI/Compute路径与像素格式（2026-12-02，方案）
+
+当前rtc.offer仍创建NativeVideoBridge，启动原厂本机会话/Client.Core工作组件，取得PCM/fMP4后交给WebRtcBridge；BrowserPeer使用FragmentedMp4Reader还原H264样本，再SendVideo发送。启用自研编码插件替换原厂编码器，并不会自动绕过该原厂媒体获取链。WebRTC传输协议本身不要求原厂会话。
+
+可新增直接媒体源：同一进程内DXGI持久采集→D3D11共享BGRA纹理→DX12 Compute H264→带帧边界、时间戳、尺寸、关键帧标志的AnnexB包→BrowserPeer→RTP/SRTP。增加直接AnnexB输入，不绕fMP4封装/拆包；仅压缩码流回读并通过现有进程管道，不回读原始画面。音频改接已有独立宿主音频服务→PCM→Opus；其当前实现仍使用原厂LoopbackCapture对象，但不必启动原厂视频传输。输入控制复用宿主会话；无需原厂视频会话不等于插件脱离Streamer进程或虚拟屏驱动。
+
+拟改RemoteGamepadPlugin.cs、WebRtcBridge.cs、BrowserMedia/Program.cs与BrowserPeer.cs，新增可替换直接媒体源及原生DXGI会话API（native-session.cpp当前DXGI路径只暴露为测试探针，生产导出只接受共享句柄）。补齐停止/重连、界面能力判断（直接模式不依赖Core/FFmpeg）、帧率与有界队列、SPS/PPS/profile/level协商、PLI/关键帧和码率反馈；与前述码率控制方案结合。当前鼠标事件处理已验证，独立硬件光标合成仍需单独定义。仅方案，未修改生产代码。
+
+格式核查：shared-texture.h固定DXGI_FORMAT_B8G8R8A8_UNORM；color-convert.hlsl/reference.h把每2×2像素的色度汇聚为一组U/V，逻辑I420平面，样本数width×height×1.5（GPU中间用int32存储8-bit有效值）；h264-ipcm.h SPS为Constrained Baseline，输出8-bit H264 4:2:0。不是4:2:2。NVDEC验证的NV12也是4:2:0，与I420差别是UV交错/分平面布局。WebRTC兼容依据：https://www.rfc-editor.org/info/rfc7742/ 。

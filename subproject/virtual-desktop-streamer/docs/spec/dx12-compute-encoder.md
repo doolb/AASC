@@ -566,3 +566,21 @@ QP上限仍超预算 → 标明目标不可达与越界，不声称硬性CBR
 ```
 
 实现文件、待确认边界与验收见design/dx12-compute-encoder.md中的对应方案；本次没有改编码器代码。
+
+## WebRTC直接媒体源草案与格式核查（2026-12-02）
+
+```text
+当前路径 = rtc.offer → NativeVideoBridge → 原厂会话/Client.Core → fMP4 → BrowserPeer拆包 → H264/RTP
+拟新增路径 = rtc.offer → 直接媒体源 → DXGI纹理 → Compute → AnnexB帧 → BrowserPeer发送
+DXGI纹理格式 = BGRA8
+Compute颜色转换 = 全尺寸Y + 半宽半高U + 半宽半高V；8-bit有效样本
+编码输出 = H264 Constrained Baseline / 4:2:0 / 当前全I帧
+NVDEC验证输出 = NV12（Y平面 + UV交错，仍为4:2:0）
+直接帧消息 = {AnnexB, 时间戳及明确时基, 时长, 尺寸, 关键帧}
+直接源选中 → 不创建原厂视频会话或Core视频工作进程
+音频 = 独立宿主PCM服务 → Opus；信令/认证/输入沿用既有会话
+反馈 = 带宽预算/关键帧请求 → 直接源编码会话（待实现码率控制）
+停止 = 取消采集/编码/管道 → 释放GPU纹理与会话；队列必须有界
+```
+
+本轮只有调用链和格式核查；直接源、直接AnnexB入口与反馈联动尚未实现。
