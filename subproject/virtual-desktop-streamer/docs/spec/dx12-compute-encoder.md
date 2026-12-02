@@ -537,3 +537,14 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 | gradient-1080p | 17.1712 | 42.2948 | 1.7061 | 1.4846 | 1.4873 |
 
 9轮Compute/CPU共900正式帧逐帧码流一致（另45预热GPU packet比较）；27轮硬件性能测试均得到600帧且退出0。新NVENC三组各6帧，及当前Compute输出SHA匹配的720p两组既有码流各6帧，分别用软件h264与NVDEC解码，5组共30帧像素哈希一致。旧Compute样本先比对本轮firstSixSha256，避免把旧版本码流测试算到新版本。1080p Compute本轮验证CPU/GPU码流一致，未另导出该合成码流给NVDEC；前次真实DXGI1080p→NVDEC验证单独保留。报告及临时基准脚本在artifacts/codec-retest-20261202，不提交生成物；媒体写盘0，临时任务AascCodecRetest20261202已注销。本次没有修改生产代码、重启宿主或测试61。
+
+## 61能力状态读取（2026-12-02）
+
+```text
+读取本机令牌（不输出）→ 认证GET /plugins → 查询gpu-encoder运行/版本/错误
+读取current.json及活动原生DLL哈希 → 与已安装包对应
+读取plugin-encoder.log历史会话/首帧/回退 → 区分能力就绪、曾编码和当前活动会话
+不启动编码、不修改配置、不将历史首帧报告为本轮端到端验收
+```
+
+61只读核查：实际宿主/plugins返回gpu-encoder installed/enabled/running=true、error=null，版本1.0.0-ea515254a1d3；current.json一致，原生DLL SHA256=522f283abde27d24f06c4eb3759e174085b58059be29dd8debab3b47793767ac。历史plugin-encoder.log记录1280×800的AASC d3d12-compute会话及first plugin frame submitted to native transport；也存在一次ObjectDisposedException后的原厂编码器重建记录。当前插件运行不等于当前正在编码，历史首帧提交不等于接收端长时播放验收；本次未启动编码或性能测试、未改61配置。
