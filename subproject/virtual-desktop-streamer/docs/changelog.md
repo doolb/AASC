@@ -1,5 +1,11 @@
 # 变更记录
 
+### 101编码解码测试准备
+
+- ✅ [2026-12-02] 记录101对照范围并完成首次连接预检；实机性能测试尚未完成。
+  - 更新design/spec/dx12-compute-encoder.md和todo.md，明确Compute/CPU/NVENC编码、Compute/NVDEC解码及计时/硬件证据要求。
+  - SSH返回No route to host，邻居解析FAILED，ping两次无响应，38890连接失败；未获得101硬件信息或基准结果，未修改程序或分发资源。
+
 ### 原厂桌面计算编码与DX12子集解码
 
 - ✅ [2026-12-02] 接入真实DXGI及Virtual Desktop原厂桌面编码会话，并实现DX12 Compute H264子集解码。
