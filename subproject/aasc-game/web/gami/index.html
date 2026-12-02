@@ -1,45 +1,45 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>鸢一折纸 · 窗前工作台</title><link rel="stylesheet" href="./style.css?v=20261202-3">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>鸢一折纸 · 窗前工作台</title><link rel="stylesheet" href="./style.css?v=20261202-4">
 <!-- 本地模块统一版本，按需加载与操纸控件复用同一场景，避免旧缓存混入。 -->
 <script type="importmap">
 {
   "imports": {
-    "./app.mjs": "./app.mjs?v=20261202-3",
-    "./base-controls.mjs": "./base-controls.mjs?v=20261202-3",
-    "./base-fold.mjs": "./base-fold.mjs?v=20261202-3",
-    "./collapse-guidance.mjs": "./collapse-guidance.mjs?v=20261202-3",
-    "./coupled-fold.mjs": "./coupled-fold.mjs?v=20261202-3",
-    "./crane-guide.mjs": "./crane-guide.mjs?v=20261202-3",
-    "./crease-graph.mjs": "./crease-graph.mjs?v=20261202-3",
-    "./drag-projection.mjs": "./drag-projection.mjs?v=20261202-3",
-    "./edge-alignment.mjs": "./edge-alignment.mjs?v=20261202-3",
-    "./example-crane-recipe.mjs": "./example-crane-recipe.mjs?v=20261202-3",
-    "./example-player.mjs": "./example-player.mjs?v=20261202-3",
-    "./example-replay.mjs": "./example-replay.mjs?v=20261202-3",
-    "./example-view.mjs": "./example-view.mjs?v=20261202-3",
-    "./examples-data.mjs": "./examples-data.mjs?v=20261202-3",
-    "./examples.mjs": "./examples.mjs?v=20261202-3",
-    "./flap-selection.mjs": "./flap-selection.mjs?v=20261202-3",
-    "./fold-session.mjs": "./fold-session.mjs?v=20261202-3",
-    "./fold.mjs": "./fold.mjs?v=20261202-3",
-    "./grip-paper.mjs": "./grip-paper.mjs?v=20261202-3",
-    "./hand-fold.mjs": "./hand-fold.mjs?v=20261202-3",
-    "./hands-controls.mjs": "./hands-controls.mjs?v=20261202-3",
-    "./hands-view.mjs": "./hands-view.mjs?v=20261202-3",
-    "./held-fold.mjs": "./held-fold.mjs?v=20261202-3",
-    "./hud.mjs": "./hud.mjs?v=20261202-3",
-    "./material-selection.mjs": "./material-selection.mjs?v=20261202-3",
-    "./pair-controls.mjs": "./pair-controls.mjs?v=20261202-3",
-    "./paper-contact.mjs": "./paper-contact.mjs?v=20261202-3",
-    "./paper-topology.mjs": "./paper-topology.mjs?v=20261202-3",
-    "./petal-fold.mjs": "./petal-fold.mjs?v=20261202-3",
-    "./reverse-fold.mjs": "./reverse-fold.mjs?v=20261202-3",
-    "./scene.mjs": "./scene.mjs?v=20261202-3",
-    "./selection-controls.mjs": "./selection-controls.mjs?v=20261202-3",
-    "./separate.mjs": "./separate.mjs?v=20261202-3",
-    "./sound.mjs": "./sound.mjs?v=20261202-3",
-    "./three.mjs": "./three.mjs?v=20261202-3",
-    "./touch-controls.mjs": "./touch-controls.mjs?v=20261202-3"
+    "./app.mjs": "./app.mjs?v=20261202-4",
+    "./base-controls.mjs": "./base-controls.mjs?v=20261202-4",
+    "./base-fold.mjs": "./base-fold.mjs?v=20261202-4",
+    "./collapse-guidance.mjs": "./collapse-guidance.mjs?v=20261202-4",
+    "./coupled-fold.mjs": "./coupled-fold.mjs?v=20261202-4",
+    "./crane-guide.mjs": "./crane-guide.mjs?v=20261202-4",
+    "./crease-graph.mjs": "./crease-graph.mjs?v=20261202-4",
+    "./drag-projection.mjs": "./drag-projection.mjs?v=20261202-4",
+    "./edge-alignment.mjs": "./edge-alignment.mjs?v=20261202-4",
+    "./example-crane-recipe.mjs": "./example-crane-recipe.mjs?v=20261202-4",
+    "./example-player.mjs": "./example-player.mjs?v=20261202-4",
+    "./example-replay.mjs": "./example-replay.mjs?v=20261202-4",
+    "./example-view.mjs": "./example-view.mjs?v=20261202-4",
+    "./examples-data.mjs": "./examples-data.mjs?v=20261202-4",
+    "./examples.mjs": "./examples.mjs?v=20261202-4",
+    "./flap-selection.mjs": "./flap-selection.mjs?v=20261202-4",
+    "./fold-session.mjs": "./fold-session.mjs?v=20261202-4",
+    "./fold.mjs": "./fold.mjs?v=20261202-4",
+    "./grip-paper.mjs": "./grip-paper.mjs?v=20261202-4",
+    "./hand-fold.mjs": "./hand-fold.mjs?v=20261202-4",
+    "./hands-controls.mjs": "./hands-controls.mjs?v=20261202-4",
+    "./hands-view.mjs": "./hands-view.mjs?v=20261202-4",
+    "./held-fold.mjs": "./held-fold.mjs?v=20261202-4",
+    "./hud.mjs": "./hud.mjs?v=20261202-4",
+    "./material-selection.mjs": "./material-selection.mjs?v=20261202-4",
+    "./pair-controls.mjs": "./pair-controls.mjs?v=20261202-4",
+    "./paper-contact.mjs": "./paper-contact.mjs?v=20261202-4",
+    "./paper-topology.mjs": "./paper-topology.mjs?v=20261202-4",
+    "./petal-fold.mjs": "./petal-fold.mjs?v=20261202-4",
+    "./reverse-fold.mjs": "./reverse-fold.mjs?v=20261202-4",
+    "./scene.mjs": "./scene.mjs?v=20261202-4",
+    "./selection-controls.mjs": "./selection-controls.mjs?v=20261202-4",
+    "./separate.mjs": "./separate.mjs?v=20261202-4",
+    "./sound.mjs": "./sound.mjs?v=20261202-4",
+    "./three.mjs": "./three.mjs?v=20261202-4",
+    "./touch-controls.mjs": "./touch-controls.mjs?v=20261202-4"
   }
 }
 </script></head>
@@ -65,4 +65,4 @@
 <div class="exampleActions"><button id="exampleBack">‹ 示例列表</button><button id="exampleOpen" class="primary">从本步完成处继续折</button></div><p id="exampleStatus" role="status"></p>
 <div class="exampleStepLayout"><div class="examplePicture"><div class="exampleActions"><button id="examplePlay" class="primary" aria-pressed="false">播放</button><label>速度 <select id="exampleSpeed"><option value="0.25">¼倍</option><option value="0.5">½倍</option><option value="1" selected>1倍</option><option value="2">2倍</option></select></label><button id="exampleResetView">重置视角</button></div><label class="exampleTimelineLabel" for="exampleTimeline">总进度 <output id="exampleProgress">0%</output></label><input id="exampleTimeline" type="range" min="0" max="33" step="0.001" value="0" aria-label="折纸演算进度"></div>
 <div class="exampleInstructions"><label for="exampleJump">步骤目录</label><select id="exampleJump"></select><h3 id="exampleStepTitle" aria-live="polite"></h3><p id="exampleStepText"></p><div class="exampleActions"><button id="examplePrevious">上一步</button><button id="exampleNext">下一步</button></div><p class="exampleNote">每一步从纸张和折叠参数实时计算。继续折叠会先完成当前步骤，再新建作品副本。</p></div></div></div></section>
-<input type="file" id="file" accept=".json,application/json" hidden><div id="message" role="status"></div><script type="module" src="./app.mjs?v=20261202-3"></script></body></html>
+<input type="file" id="file" accept=".json,application/json" hidden><div id="message" role="status"></div><script type="module" src="./app.mjs?v=20261202-4"></script></body></html>

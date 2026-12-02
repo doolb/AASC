@@ -324,7 +324,8 @@ export function show(desk,id,preview,selection,grid,tool,snapped,previewLayers,s
     if(item.creases?.length){
       const lines=[],active=[],topology=buildTopology(faces,item.creases),separating=tool==='separate'&&item.id===id;
       faces.forEach((f,k)=>{
-        const n=paperNormal(f).multiplyScalar(thickness/2+.001);
+        // 薄纸的层间净间隙只有纸厚的四分之一；折痕线应贴近表面，避免侧视时越入相邻层。
+        const n=paperNormal(f).multiplyScalar(thickness/2+Math.min(.001,thickness*.1));
         for(const edge of topology.edges){
           if(!edge.crease)continue;
           const p=pointOnFace(f,edge.a),q=pointOnFace(f,edge.b);if(!p||!q)continue;

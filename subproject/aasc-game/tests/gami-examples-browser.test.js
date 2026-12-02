@@ -132,3 +132,42 @@ test('examples-paper: 新建、添纸和示例使用100g/m²、20cm参考纸厚'
   assert.equal(await page.$eval('#thicknessValue',e=>e.validity.valid),true);
   assert.deepEqual(errors,[]);
 });
+
+test('examples-flip: 第16步侧视折痕留在层间空隙，内层线不越入相邻纸面',{timeout:180000},async t=>{
+  const f=await fixture(t,{width:1100,height:820});if(!f)return;
+  const {page,errors}=f;
+  await page.evaluate(async()=>{
+    const THREE=await import('./three.mjs'),original=THREE.Object3D.prototype.add;
+    // 从正常场景入口观察实际绘制对象，避免测试只重复偏移公式。
+    THREE.Object3D.prototype.add=function(...objects){
+      for(const object of objects){
+        if(object.isGroup&&object.userData.id==='example-paper')window.flipTestPaper=object;
+      }
+      return original.apply(this,objects);
+    };
+    window.restoreFlipTest=()=>{THREE.Object3D.prototype.add=original};
+  });
+  await page.click('#examples');await page.click('[data-example="crane"]');
+  await page.waitForFunction(()=>document.getElementById('view').dataset.step==='0');
+  for(const progress of [.6,.7,.8]){
+    await page.$eval('#exampleTimeline',(element,value)=>{element.value=value;element.dispatchEvent(new Event('input',{bubbles:true}))},15+progress);
+    await page.waitForFunction(p=>{const data=document.getElementById('view').dataset;return data.step==='15'&&Math.abs(Number(data.progress)-p)<.001},{},progress);
+    const result=await page.evaluate(async()=>{
+      const {PAPER_THICKNESS}=await import('./paper-topology.mjs'),group=window.flipTestPaper;
+      const lines=group.children.filter(object=>object.isLineSegments),centers=group.userData.offsets.map(offset=>offset[2]);
+      const distances=lines.flatMap(line=>{
+        const position=line.geometry.getAttribute('position'),values=[];
+        for(let i=0;i<position.count;i++)values.push(Math.min(...centers.map(center=>Math.abs(position.getY(i)-center))));
+        return values;
+      });
+      return {thickness:PAPER_THICKNESS,minimum:Math.min(...distances),vertices:distances.length,angle:group.rotation.x};
+    });
+    const dir=process.env.GAMI_ARTIFACT_DIR;
+    if(dir){fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:path.join(dir,'flip-'+progress+'.png')})}
+    assert(result.vertices>0,'实际绘制了折痕线');
+    assert(Math.abs(result.angle-Math.PI*progress)<1e-9,'整纸按预期连续翻面');
+    assert(result.minimum>=result.thickness*.5-1e-7,'折痕线进入相邻纸层，距中面='+result.minimum);
+  }
+  await page.evaluate(()=>{window.restoreFlipTest();delete window.restoreFlipTest;delete window.flipTestPaper});
+  assert.deepEqual(errors,[]);
+});
