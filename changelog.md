@@ -1,3 +1,8 @@
+### Android 原生声纹
+
+- ✅ [2026-12-03] 核查当前声纹模型文件体积与历史阶段耗时，明确文件大小和运行内存、声纹和ASR耗时的边界。
+  - 当前ERes2Net-base FP32为37.76MiB，可选Pyannote INT8为1.47MiB；2026-09-12独立测试APK的base FP32/INT8分段流程embedding均值1299/563ms，INT8仍是历史对照。同步 `docs/design/voiceprint.md`、`docs/spec/voiceprint.md`、`docs/todo.md`；只读核对代码、文件stat与原始任务，未重测、修改模型/业务代码或发布状态。
+
 ### Android 原生 ASR
 
 - ✅ [2026-12-02] 实现普通/Offline共用的ASR核组调度：每大核独立识别，全部选中小核协作另一条，跨大小核共享模型权重。

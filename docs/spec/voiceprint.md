@@ -201,3 +201,22 @@ load / 注册防抖保存 / 删除防抖保存 -> 同一个DB_PATH
 ```
 
 2026-10-10 发布验证：本轮对应功能已纳入code56，最终21文件93项定向通过、无跳过；LAN/WAN签名清单及全部组件HTTP大小/哈希、精确旧版本清理通过。手机实际交互另验收。
+
+
+## 2026-12-03 模型与历史耗时核查伪代码
+
+```text
+读取VoiceprintModelFiles和VoiceprintEngine:
+  embedding = ERes2Net-base FP32，512维，numThreads=1
+  文件字节 = 39593761（37.76MiB）
+  segmentation = pyannote_segmentation_3_0_int8.onnx，可选
+  文件字节 = 1540506（1.47MiB）
+  文件总量 = 41134267（39.23MiB），不能推导实际PSS
+读取2026-09-12独立APK声纹INT8对照任务:
+  SM-N9500/Android9，SHERPA_MULTI/AUTO，两路降噪关闭，三个样本均值
+  base FP32 -> embedding1299ms，diarization251ms，含ASR总耗时4106ms
+  base INT8 -> embedding563ms，diarization244ms，含ASR总耗时3387ms
+  INT8文件10507249字节（10.02MiB），只作历史测试对照
+  不将分段阶段均值当作当前正式APK固定单段耗时
+  声纹独立PSS、大小核分别测速 -> 本轮未测
+```

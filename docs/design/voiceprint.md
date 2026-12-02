@@ -55,3 +55,10 @@ APK 下载的声纹模型保存在应用私有目录，并通过绝对路径传�
 voiceprint-store按代码位置上溯得到存储路径，Android切换code-vXX后因此读到新空库。用户确认修复固定目录，随后明确“不需要处理恢复声纹”，本轮仅遵循AASC_PROJECT_ROOT读写res/voiceprint/db.json。未设置环境变量时保持普通非Android原目录。不扫描/备份/恢复旧库；已经位于旧版本目录的记录不会自动迁移。跨版本注册/加载/删除与默认桌面目录需测试。
 
 2026-10-10 已完成本节代码与回归，纳入43项定向验证；已纳入code56并完成LAN/WAN发布及全组件校验。
+
+
+## 2026-12-03 当前声纹模型与历史性能口径核查
+
+普通显示及 Offline 共用 `VoiceprintModelFiles`，当前 embedding 为 ERes2Net-base FP32（512维、单线程），文件39,593,761字节（37.76MiB）；可选 Pyannote INT8分割模型1,540,506字节（1.47MiB），两文件合计41,134,267字节（39.23MiB）。文件体积不能当作运行内存；本轮未单独测声纹PSS，也未更改模型、线程数或权重共享行为。
+
+历史来源：`3rd/tts-server/docs/task/2026-09-12_独立APK声纹模型INT8对比测试.md`。SM-N9500/Android9独立测试APK，SHERPA_MULTI/AUTO、关闭两路降噪，三个测试样本的平均embedding阶段：base FP32为1299ms、base INT8为563ms；对应diarization为251/244ms，含ASR总耗时4106/3387ms。INT8仅为测试对照，正式模型仍为FP32；该数据不是当前正式APK重测或大小核分别测速结果。
