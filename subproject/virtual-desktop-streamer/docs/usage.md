@@ -197,3 +197,31 @@ schema 5新增：
 GPU封装时 `cpuCavlcNalMs=null`，可选完整CPU对照另记 `cpuFullCavlcMs`。`packet`模式的像素/系数比较和独立变换、旧验证回读计时为null、样本数为0，不能解释成已执行且耗时0。`gpuPathToPacketMs`涵盖上传、全部GPU处理、长度回读、两次同步及有效码流复制；GPU内部时间包含在等待中，不应重复相加。SHA、逐字节比较、CPU对照、文件IO和网络发送不包含在该路径时间中。网络未接入，`networkQueueMs=null`。
 
 61当前驱动上细分GPU时间戳出现周期性异常低值；调整query顺序及在同一命令列表解析后仍出现，原因尚未确定。`gpuTimestampStatus=raw-diagnostic`明确这些字段是未过滤的诊断数据，不据此宣称单个内核的准确耗时或计算加速倍数。性能验收以CPU steady_clock测得、包含两次fence等待的 `gpuPathToPacketMs` 为主；CPU完整路径另行计时。
+
+## 插件原厂虚拟屏控制
+
+通过 RemoteGamepad 插件现有 `ws://<主机>:38960/session` 使用显示控制；先发送 `session.authenticate`（远端必须携带现有令牌，推荐 `protocol: 2`），收到 `session.ready` 后发送命令。连接时的 `config.current.data` 包含 `virtualMonitor` 权威配置；`data` 沿用现有协议，是 JSON 字符串。
+
+```json
+{"type":"monitor.status","id":"status-1"}
+{"type":"config.set","scope":"display.virtual","id":"config-1","monitorMode":"auto","width":1920,"height":1080}
+{"type":"monitor.ensure","id":"ensure-1"}
+```
+
+`auto` 是无配置时的默认值：插件启动后每约2秒复核，已有活动实体屏、GameViewer或其他有效虚拟屏时直接复用；全无时建立原厂屏，默认1920×1080。仅安装/禁用的驱动和强制无显示器路径不算有效屏幕；拓扑未知或变化中不会触发创建。`manual` 停止自动增删，但保留显式控制接口。默认尺寸用于新建屏幕，不改已有外部屏幕。
+
+| 消息type | 参数 | 行为 |
+|---|---|---|
+| monitor.status | id | 查询活动输出、物理尺寸、原厂归属及服务状态 |
+| monitor.ensure | id | 按当前配置尺寸执行一次无屏兜底，已有屏则复用 |
+| monitor.add | id，可选width/height | 显式添加一个原厂屏；已有原厂屏时拒绝重复 |
+| monitor.mode | id、target、width、height | 设置指定原厂屏的驱动支持模式并回读尺寸 |
+| monitor.remove | id、target | 仅移除本控制器创建且可唯一确认的原厂屏 |
+
+成功回复 `monitor.current`，保留请求 `id`，`data` 内为 `{supported,serviceReady,outputs,error}`。每个输出含 `target/source/name/driver/vendorMonitor/valid/owned/width/height/refreshRate`。`target` 必须使用状态查询返回的完整值，不使用易变的DISPLAY编号作为身份。失败回复 `operation.error`；常见原因有 `monitor_ownership_conflict`、`display_topology_changing`、`monitor_mode_unsupported`、`unsupported`。
+
+配置经现有 `config.set` 校验尺寸范围、原子保存到 `remote-options.json` 并向已认证v2控制端广播 `config.current(scope=display.virtual)`；实际显示应用独立返回状态/错误，不将保存成功当作屏幕操作成功。模式是否由驱动支持在应用阶段检查。没有新增HTTP配置接口。自动状态只发给使用过显示控制的会话，不打断旧媒体客户端的数据顺序。
+
+原厂服务、驱动和交互桌面是依赖；插件不安装驱动。原厂Server未运行时通过已有IServiceManager请求启动，不从SSH会话直接运行Server。进程重启后不认领此前的屏幕；原厂Remove没有目标ID，多原厂屏或归属不明时拒绝猜测删除。自动回收仅针对本次自动创建的兜底屏，不删除显式手动创建或其他软件创建的屏幕。
+
+自测入口：`npm run test:virtual-monitor:windows -- -AssemblyDirectory <三份DLL目录> -ReportPath <JSON路径>`，必须在交互会话运行；默认只验证已有屏幕复用和错误归属拒绝。`-Cycle` 只允许无有效屏幕的受控测试环境，验证1080p创建、720p切换/恢复、移除及重新创建；测试结束保留1080p输出。

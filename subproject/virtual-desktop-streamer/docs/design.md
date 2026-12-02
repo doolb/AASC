@@ -11,3 +11,5 @@
 - [监听地址与端口拆分](design/listen-address.md)
 
 - [DX12 Compute 编码原型（GPU熵编码与码流合并已验证）](design/dx12-compute-encoder.md)
+
+- [插件原厂虚拟屏控制（已分发101/61）](design/virtual-monitor-control.md)

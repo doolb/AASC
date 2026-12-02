@@ -346,3 +346,11 @@
 
 - ✅ [2026-11-27] 更新 test-unified-client-windows.ps1，覆盖系统命中、真实鼠标和四布局目标点；旧版命中透明可复现，新版真实输入已通过。
   - 补充 usage.md 的新机组件、版本约束和网络配置清单，同步 design/spec；原厂停止媒体超时仍保留 todo，未声称已修复。
+
+### 插件原厂虚拟屏控制与双机分发
+
+- ✅ [2026-12-02] 完成可选SDK显示控制能力与认证WS接口，自动模式复用实体/第三方虚拟屏，无有效屏时创建默认1920×1080原厂屏；支持状态、确保、添加、移除及模式设置，删除限制为唯一可确认的自建屏。
+  - 新增`IHostVirtualMonitorServices.cs`、`HostVirtualMonitors.cs`、`DisplayTopology.cs`、`VendorMonitorBackend.cs`、`VirtualMonitorControl.cs`；修改`HostMediaHub.cs`、`RemoteFeatures.cs`、`RemoteGamepadPlugin.cs`；配置复用config.set并持久化、广播和重连补发。
+  - `VirtualMonitorChecks.cs`、两种Windows测试脚本及npm入口同步；完整构建成功，280项自测通过。101真实创建/改尺寸/移除/重建及101、61实际宿主认证接口均通过；61保留1280×800实体屏，101原厂屏1920×1080。
+  - 101 RTX2080Ti连续DXGI/Compute编码1000帧，p50 24.3403ms、p95 24.485ms、重建0；内存管道6帧NVDEC与软件解码一致，媒体写盘0。不代表原厂头显会话已接入自研编码器。
+  - 更新withplugin分发目录Host/SDK/remote-gamepad及清单、`changlog.txt`，附`AASC/Tools/VirtualMonitor`说明和自测；已安装两机并通过HTTP200及插件运行检查，保留各自EXE字节和安装备份。详细报告与备份位置见`design/virtual-monitor-control.md`。

@@ -181,3 +181,11 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 - 既有 `test:dx12-compute:windows` 验证CPU封装、I_PCM和参数失败兼容。
 
 最终回归：旧45组GPU+4组内存、15组负例及24段独立解码通过；本机FFmpeg 9.0.1另行复核GPU生成的52段码流，全部重建像素一致，截断负例拒绝。分发18项清单资源SHA-256及大小一致。
+
+## 插件原厂虚拟屏控制（2026-12-02）
+
+`npm test`共280项通过：已有实体/GameViewer/Oray输出复用、强制无头路径不算有效屏、无屏创建幂等、并发串行、未知拓扑拒绝、服务故障、服务连接自动建屏不重复Add、归属冲突、仅回收自建兜底屏、手动模式排队后复核、权限撤销、认证拒绝和双客户端配置广播。
+
+`npm run test:virtual-monitor:windows -- -AssemblyDirectory <三DLL目录> -ReportPath <JSON> [-Cycle]`测试真实Windows后端及隔离WS；Cycle要求开始无有效屏，会创建/改尺寸/移除/重建。目录需含Aasc.Streamer.Plugin.Sdk.dll、Aasc.Streamer.Plugin.Host.dll、Aasc.Streamer.Plugin.RemoteGamepad.dll。
+
+`npm run test:virtual-monitor:installed -- -PluginHome <数据目录> -ReportPath <JSON>`验证实际宿主，读取本机令牌但不输出，设置auto/1920×1080并验证已有输出复用和非自建目标删除拒绝。101和61均通过；101额外真实Cycle、1000帧1080p DXGI/Compute及6帧内存NVDEC对照通过。报告在artifacts/virtual-monitor-verification-20261202。GameViewer热插拔/整机重启和原厂头显编码接入不在本次通过范围。

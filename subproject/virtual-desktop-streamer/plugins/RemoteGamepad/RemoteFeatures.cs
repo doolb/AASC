@@ -13,6 +13,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteOptions
     {
         [DataMember(Name="autoSleep")] public bool AutoSleep { get; set; }
+        [DataMember(Name="virtualMonitor")] public VirtualMonitorOptions? VirtualMonitor { get; set; } = new VirtualMonitorOptions();
         [DataMember(Name="browserBandwidth")] public string BrowserBandwidth { get; set; } = VirtualDesktopClient.Shared.BrowserBandwidth.Low;
     }
 
@@ -28,6 +29,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 if (!File.Exists(path)) return new RemoteOptions();
                 using(var reader=new StreamReader(path,System.Text.Encoding.UTF8,true)) using(var stream=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(reader.ReadToEnd()))) {
                     var value=(RemoteOptions)new DataContractJsonSerializer(typeof(RemoteOptions)).ReadObject(stream)!;
+                    value.VirtualMonitor = value.VirtualMonitor == null ? new VirtualMonitorOptions() : VirtualMonitorOptions.Normalize(value.VirtualMonitor.Mode, value.VirtualMonitor.Width, value.VirtualMonitor.Height);
                     value.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(value.BrowserBandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Low).Name;
                     return value;
                 }
@@ -42,6 +44,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public RemoteOptions SetBrowserBandwidth(string name)
         {
             lock(gate) { var options=Read();options.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(name).Name;return Save(options); }
+        }
+        public VirtualMonitorOptions SetVirtualMonitor(string mode, int width, int height)
+        {
+            var normalized = VirtualMonitorOptions.Normalize(mode, width, height);
+            lock (gate) { var options = Read(); options.VirtualMonitor = normalized; Save(options); return normalized; }
         }
         private RemoteOptions Save(RemoteOptions options)
         {

@@ -35,14 +35,16 @@ namespace Aasc.Streamer.Plugin.Host
         private readonly IHostMediaBackend backend;
         private readonly HostConfig config;
         private readonly HostAuthenticationSettings? authentication;
+        private readonly IHostVirtualMonitorServices monitors;
         private readonly HashSet<HostMediaSession> sessions = new HashSet<HostMediaSession>();
         private HostMediaSession? inputOwner;
         private readonly object nativeGate=new object();
         private HostMediaSession? nativeOwner;
         private bool disposed;
 
-        public HostMediaHub(IHostMediaBackend backend, HostConfig config, HostAuthenticationSettings? authentication = null)
-        { this.backend = backend; this.config = config; this.authentication = authentication; backend.Revoked += Revoke; }
+        public HostMediaHub(IHostMediaBackend backend, HostConfig config, HostAuthenticationSettings? authentication = null, IHostVirtualMonitorServices? monitors = null)
+        { this.backend = backend; this.config = config; this.authentication = authentication; this.monitors = monitors ?? new HostVirtualMonitors(); backend.Revoked += Revoke; }
+        internal IHostVirtualMonitorServices Monitors => monitors;
         internal HostAuthenticationState GetAuthenticationState() => authentication?.Read() ?? new HostAuthenticationState();
         internal HostAuthenticationState SetAuthenticationToken(string token) =>
             authentication?.Set(token) ?? throw new NotSupportedException("宿主未提供令牌设置");
@@ -216,7 +218,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IHostVirtualMonitorServices, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -230,6 +232,11 @@ namespace Aasc.Streamer.Plugin.Host
         public bool Authenticate(string authorization) { lock (gate) { CheckOpen(); return hub.Authenticate(authorization); } }
         public HostAuthenticationState GetAuthenticationState() { lock (gate) { CheckOpen(); return hub.GetAuthenticationState(); } }
         public HostAuthenticationState SetAuthenticationToken(string token) { lock (gate) { CheckOpen(); return hub.SetAuthenticationToken(token); } }
+        public VirtualMonitorState GetVirtualMonitorState() { lock (gate) { CheckOpen(); return hub.Monitors.GetVirtualMonitorState(); } }
+        public VirtualMonitorState EnsureVirtualMonitor(int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.EnsureVirtualMonitor(width, height); } }
+        public VirtualMonitorState AddVirtualMonitor(int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.AddVirtualMonitor(width, height); } }
+        public VirtualMonitorState RemoveVirtualMonitor(string target) { lock (gate) { CheckOpen(); return hub.Monitors.RemoveVirtualMonitor(target); } }
+        public VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.SetVirtualMonitorMode(target, width, height); } }
         public IHostMediaSession OpenSession()
         {
             lock (gate)

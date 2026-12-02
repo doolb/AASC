@@ -17,6 +17,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteRequest
     {
         [DataMember(Name = "type")] public string Type { get; set; } = "";
+        [DataMember(Name="monitorMode", EmitDefaultValue=false)] public string? MonitorMode { get; set; }
+        [DataMember(Name="target", EmitDefaultValue=false)] public string? Target { get; set; }
+        [DataMember(Name="width")] public int Width { get; set; }
+        [DataMember(Name="height")] public int Height { get; set; }
         [DataMember(Name = "scope", EmitDefaultValue=false)] public string? Scope { get; set; }
         [DataMember(Name = "id", EmitDefaultValue=false)] public string? Id { get; set; }
         [DataMember(Name = "protocol")] public int Protocol { get; set; }
@@ -110,6 +114,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private System.Diagnostics.Process? telemetry;
         private Task? telemetryOutput;
         private DirectScreenCapture? screenCapture;
+        private VirtualMonitorControl? monitors;
+        private readonly HashSet<WebSocket> monitorPeers = new HashSet<WebSocket>();
 
         public void Start(PluginContext context)
         {
@@ -142,8 +148,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             foreach (string prefix in ListenerAddress.HttpPrefixes(capabilities.ListenAddress, config.Port))
                 listener.Prefixes.Add(prefix);
             stop = new CancellationTokenSource();
-            try { listener.Start(); screenCapture = new DirectScreenCapture(); accept = Task.Run(AcceptAsync); }
-            catch { screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+            try {
+                listener.Start(); screenCapture = new DirectScreenCapture();
+                monitors = new VirtualMonitorControl(host as IHostVirtualMonitorServices,
+                    () => options!.Read().VirtualMonitor ?? new VirtualMonitorOptions(),
+                    state => BroadcastAsync(new RemoteReply { Type="monitor.current", Data=Json(state), Error=state.Error }, stop.Token));
+                monitors.Start(); accept = Task.Run(AcceptAsync);
+            }
+            catch { monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
         }
 
         private async Task AcceptAsync()
@@ -243,6 +255,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         { idle.CancelAfter(15000); request = await ReceiveAsync(socket, idle.Token).ConfigureAwait(false); }
                         switch (request.Type)
                         {
+                            case "monitor.status": case "monitor.ensure": case "monitor.add": case "monitor.remove": case "monitor.mode":
+                                lock(gate) monitorPeers.Add(socket);
+                                var monitorState = await monitors!.ExecuteAsync(request.Type,request.Target,request.Width,request.Height,cancel.Token).ConfigureAwait(false);
+                                await ReplyAsync(socket,send,new RemoteReply { Type=monitorState.Error == null ? "monitor.current" : "operation.error",Id=request.Id,Error=monitorState.Error,Data=Json(monitorState) },cancel.Token).ConfigureAwait(false);
+                                break;
                             case "audio.start":
                                 if (audio != null) throw new InvalidOperationException("音频已经启动");
                                 if(video?.Active==true) throw new InvalidOperationException("原协议视频已经提供音频");
@@ -254,6 +271,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             case "config.set":
                                 await configGate.WaitAsync(cancel.Token).ConfigureAwait(false);
                                 try {
+                                    if(request.Scope == "display.virtual") {
+                                        lock(gate) monitorPeers.Add(socket);
+                                        VirtualMonitorOptions normalized;
+                                        try { normalized=options!.SetVirtualMonitor(request.MonitorMode ?? "",request.Width,request.Height); }
+                                        catch(ArgumentException ex) { await ReplyAsync(socket,send,new RemoteReply { Type="operation.error",Id=request.Id,Error=ex.Message },cancel.Token).ConfigureAwait(false);break; }
+                                        await BroadcastAsync(new RemoteReply { Type="config.current",Scope="display.virtual",Id=request.Id,Data=Json(normalized) },cancel.Token).ConfigureAwait(false);
+                                        var applied = await monitors!.ExecuteAsync(normalized.Mode == "auto" ? "monitor.auto" : "monitor.status",null,0,0,cancel.Token).ConfigureAwait(false);
+                                        await ReplyAsync(socket,send,new RemoteReply { Type=applied.Error == null ? "monitor.current" : "operation.error",Id=request.Id,Error=applied.Error,Data=Json(applied) },cancel.Token).ConfigureAwait(false);
+                                        break;
+                                    }
                                     if(request.Scope == "host.auth") {
                                         var settings=host as IHostAuthenticationSettings ?? throw new NotSupportedException("宿主未提供令牌设置");
                                         var authState=settings.SetAuthenticationToken(request.Token ?? throw new InvalidDataException("缺少令牌字段"));
@@ -379,7 +406,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     cancel.Cancel();
                     await StopVideoAsync().ConfigureAwait(false);
                     if(counted) {
-                        lock(gate) { authenticated.Remove(socket!);modernPeers.Remove(socket!); }
+                        lock(gate) { authenticated.Remove(socket!);modernPeers.Remove(socket!);monitorPeers.Remove(socket!); }
                         await RemoveTelemetryAsync(socket!).ConfigureAwait(false);
                         power!.Disconnect();
                     }
@@ -436,7 +463,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             finally { send.Release(); }
         }
         private async Task BroadcastAsync(RemoteReply reply,CancellationToken token,bool telemetryOnly=false) {
-            KeyValuePair<WebSocket,SemaphoreSlim>[] peers;lock(gate) peers=authenticated.Where(peer=>(reply.Type!="config.current"||modernPeers.Contains(peer.Key))&&(!telemetryOnly||telemetryPeers.Contains(peer.Key))).ToArray();
+            KeyValuePair<WebSocket,SemaphoreSlim>[] peers;lock(gate) peers=authenticated.Where(peer=>(reply.Type!="config.current"||modernPeers.Contains(peer.Key))&&(reply.Type!="monitor.current"||monitorPeers.Contains(peer.Key))&&(!telemetryOnly||telemetryPeers.Contains(peer.Key))).ToArray();
             await Task.WhenAll(peers.Select(async peer => { try { using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)) { timeout.CancelAfter(2000);await ReplyAsync(peer.Key,peer.Value,reply,timeout.Token).ConfigureAwait(false); } } catch(Exception) { peer.Key.Abort(); } })).ConfigureAwait(false);
         }
         private async Task StartTelemetryAsync(WebSocket peer,CancellationToken token) {
@@ -556,6 +583,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if (listener == null) return;
             power?.Dispose();
             stop!.Cancel();
+            monitors?.Dispose(); monitors = null;
             screenCapture?.Dispose(); screenCapture = null;
             listener.Close();
             lock (gate) foreach (WebSocket socket in connections) socket.Abort();
