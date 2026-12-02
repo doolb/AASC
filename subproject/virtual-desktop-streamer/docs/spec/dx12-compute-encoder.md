@@ -507,3 +507,33 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 ```
 
 本轮未切换方向/分辨率；不据此扩张模式切换、整机重启或原厂头显接入验收。
+
+## 2026-12-02 内存编码/解码复测伪代码
+
+```text
+核对101候选目录manifest大小和SHA，采集CPU/GPU/驱动信息
+针对720p渐变、720p噪声、1080p渐变：
+  按reference.h生成原色/反色I420六帧 → 720p与已有原始样本SHA核对
+  三轮运行当前Dx12ComputeProbe：gpu/packet/shared-texture/memory/cpu-benchmark=on
+    5预热+100正式 → 每帧CPU完整编码与GPU包比较 → 记录P50/P95与样本
+  既有Compute六帧样本存在 → 核对本轮firstSixSha256 → 软件/NVDEC framehash必须相同
+  相同I420内存输入 → NVENC编码6帧写内存 → 软件/NVDEC framehash必须相同
+  三轮NVENC编码600帧到null → 记录进程墙钟/CPU/FFmpeg benchmark与实际帧数
+  对GPU驻留、GPU解码后hwdownload两种模式：
+    预热6帧 → 三轮将内存六帧码流重复100次 → NVDEC解码600帧到null
+  所有600帧测试必须退出0、最终progress.frame=600
+按三轮中位数汇总；硬件墙钟/600仅表示批量吞吐摊销
+保存JSON与文本日志 → 核查没有媒体文件 → 注销临时任务
+```
+
+仅192.168.1.101：Ryzen 5 5500（6核12线程）/ RTX2080Ti / 驱动591.86。三种确定性输入：720p渐变、720p噪声、1080p渐变；原色与反色交替，QP26、全I帧。每种Compute/CPU测试3轮，每轮5预热+100正式；GPU逐帧码流与完整CPU参考一致。CPU为自研单线程参考，不代表x264/OpenH264性能。NVENC使用h264_nvenc/p1/ull/constqp26/g1/bf0/lookahead0，每种3轮×600帧；NVDEC用h264_cuvid/cuda，分别GPU驻留及hwdownload到NV12，各3轮×600帧。各路径依次运行，不并发争抢GPU。
+
+表中单位ms/帧，取三轮结果中位数。Compute/CPU是单帧P50，NVENC/NVDEC是进程完整墙钟时间除600（含启动、管道传输），表示批量吞吐摊销而非单帧延迟。Compute/CPU从BGRA输入计入色彩转换，NVENC从等价I420输入开始；不能宣称同路径、同画质或同码率的严格延迟倍数。输入生成在计时前完成，720p两组与已有原始I420逐字节SHA校验一致。
+
+| 输入 | Compute P50 | CPU参考 P50 | NVENC批次均值 | NVDEC留GPU批次均值 | NVDEC回读批次均值 |
+|---|---:|---:|---:|---:|---:|
+| gradient-720p | 8.1874 | 18.2451 | 0.9284 | 0.8205 | 0.8278 |
+| noise-720p | 27.1115 | 44.3664 | 4.6457 | 5.1795 | 5.2114 |
+| gradient-1080p | 17.1712 | 42.2948 | 1.7061 | 1.4846 | 1.4873 |
+
+9轮Compute/CPU共900正式帧逐帧码流一致（另45预热GPU packet比较）；27轮硬件性能测试均得到600帧且退出0。新NVENC三组各6帧，及当前Compute输出SHA匹配的720p两组既有码流各6帧，分别用软件h264与NVDEC解码，5组共30帧像素哈希一致。旧Compute样本先比对本轮firstSixSha256，避免把旧版本码流测试算到新版本。1080p Compute本轮验证CPU/GPU码流一致，未另导出该合成码流给NVDEC；前次真实DXGI1080p→NVDEC验证单独保留。报告及临时基准脚本在artifacts/codec-retest-20261202，不提交生成物；媒体写盘0，临时任务AascCodecRetest20261202已注销。本次没有修改生产代码、重启宿主或测试61。
