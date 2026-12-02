@@ -1,5 +1,11 @@
 # 变更记录
 
+### NVENC Compute兼容修复方案
+
+- ✅ [2026-12-02] 按“修复”请求核对四段NVENC真实输入语法，形成可审阅改动方案；实现尚未修改。
+  - Main三段使用CABAC，Baseline一段使用CAVLC；全部单slice IDR、包含SEI、开启去块，头追踪成功。未从头追踪推断实际宏块模式。
+  - 规划语义参数解析、完整slice处理、GPU熵解码/预测/去块及同码流验收，列明源文件、测试与分发步骤；更新design/spec/task/todo/self-test，按AGENTS.md等待代码方案确认。
+
 ### Compute解码NVENC码流兼容性验证
 
 - ✅ [2026-12-02] 按用户要求在101实测三段NVENC Main码流及一段新增Baseline/CAVLC/全I码流。

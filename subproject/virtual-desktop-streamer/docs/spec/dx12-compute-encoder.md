@@ -1,5 +1,28 @@
 # DX12 Compute 原型伪代码
 
+## NVENC兼容修复L4草案（待确认，尚未实现）
+
+已有声明：decode.nals、decode.rbsp、decode.parse、decode.reference、GpuDecoder.run、GpuDecoder.read、现有CAVLC与NV12打包核。
+新增定义：ParameterSets {SPS,PPS,编码尺寸,显示裁剪,采样格式,熵模式,量化,滤波}；AccessUnit {原始参数集,slices,帧标识}；SliceState {位边界,宏块范围,熵上下文,邻居状态,失败原因}；DecodeMetrics {完整耗时,输出位置,后端,正确性}。
+
+```text
+真实输入NAL → 校验起始码、RBSP与长度上界 → 解析并保存SPS/PPS语义
+辅助NAL按已验证语法处理 → slice头关联参数集 → 构建实际访问单元和边界
+保留原始参数集及码流；外部帧不再用自研Encoder头替换
+按明确支持契约验证尺寸、裁剪、位深、采样、帧类型和可用语法
+上传原始slice与参数 → 根据熵标记选择GPU CAVLC/CABAC状态机
+按slice顺序解析宏块与残差并更新上下文；越界/非法符号标记失败
+按空间依赖进行帧内预测、反量化、逆变换及重建
+遵守滤波边界和相邻像素依赖执行去块 → 输出GPU NV12
+检查GPU失败状态和完成fence；仅回读组取像素，驻留组校验在计时外取像素
+对每帧与独立软件解码参考逐像素核对；失败不产生成功性能结果
+先验收Baseline，再验收三段Main；全部当前NVENC输入及旧45组通过才完成修复
+同码流分别测Compute/NVDEC，明确输出位置与计时边界，不隐藏CPU解析和GPU同步
+更新源码依赖指纹及分发清单；不支持语法明确拒绝，不转用其他后端冒充Compute
+```
+
+当前仍为旧实现并拒绝四段NVENC输入；此草案只记录计划，代码变更等待项目要求的方案确认。
+
 ## NVENC输入兼容性自测伪代码（2026-12-02）
 
 ```text

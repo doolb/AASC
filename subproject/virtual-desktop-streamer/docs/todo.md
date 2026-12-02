@@ -1,5 +1,7 @@
 # 待处理
 
+- 待确认实施：修复Compute解码当前NVENC Main/CABAC及Baseline/CAVLC全I码流；参数解析、GPU熵解码/预测/去块和四段原输入逐像素验收方案已列明，按AGENTS.md等待代码修改确认。
+
 - 待处理：修复101/RTX2080Ti纯GPU封装的DEVICE_HUNG（共享纹理和buffer均复现）；混合编码和Compute解码已通过，修复后重测纯GPU编码。
 - 待处理：解决自研独立宏块slice码流与101 NVDEC兼容性，补齐同码流解码效率对照；当前NVDEC仅NVENC生成码流通过。
 

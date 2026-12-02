@@ -1,5 +1,10 @@
 # 自测
 
+## NVENC兼容修复准备（2026-12-02）
+
+- 四段NVENC原始输入已从101取回，使用现有FFmpeg trace_headers成功解析；三段Main熵标记1，一段Baseline熵标记0，均IDR I-slice、首宏块0、逐行及开启去块，包含SEI。
+- 仅确认输入头部语法和修改方案；未修改解码器，未将兼容修复记为通过。后续验收覆盖四段原输入逐像素一致、原45组、CABAC/CAVLC边界/截断及101同码流性能。
+
 ## Compute直接解码NVENC输出（2026-12-02）
 
 - 101现有Main三段：720p渐变、720p噪声、800p渐变；直接传入现有Compute解码EXE及先前验证的软件参考，均退出1且报SPS outside current encoder subset。

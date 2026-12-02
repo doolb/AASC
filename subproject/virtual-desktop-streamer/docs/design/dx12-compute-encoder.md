@@ -1,5 +1,24 @@
 # DX12 Compute 编码原型
 
+## NVENC全I码流Compute兼容修复方案（2026-12-02，待确认实施）
+
+用户在四段NVENC输入均失败后要求修复。目标为现有三段Main及一段Constrained Baseline全I输入成功经过DX12 Compute解码，与独立软件解码I420逐像素一致，然后在101与NVDEC按同一码流/输出位置重新测量。此节为改动方案，尚未修改实现。
+
+已对101真实输入运行FFmpeg trace_headers：三段Main的profile_idc=77、entropy_coding_mode_flag=1；Baseline为66/0。四段均为逐行、8位420的IDR I-slice（slice_type=2），首宏块0、每帧单slice，包含SEI，且disable_deblocking_filter_idc=0。当前仅支持固定头、每宏块单slice、I4x4 DC、CAVLC、关闭去块的实现不足；不能只放开SPS校验。具体宏块类型/预测模式仍需在语法实现时核验，头追踪不证明宏块模式分布。
+
+计划文件与职责：
+
+- `tools/Dx12DecodeProbe/stream.h`及新增`parameters.h`、`bit-reader.h`：规范化NAL/RBSP，语义解析SPS/PPS和slice头、边界/尺寸/采样格式验证，处理辅助NAL，建立实际访问单元；输入数据和参数集保持原样，取消用自研Encoder头重建外部测试帧的做法。
+- `tools/Dx12DecodeProbe/shaders/decode-core.h`、`decode.hlsl`及新增`entropy-cavlc.h`、`entropy-cabac.h`、`intra-predict.h`、`deblock.h`：按实际slice维护熵上下文与相邻宏块状态，支持本范围帧内预测/残差/量化及去块。CAVLC/CABAC熵解码与重建在Compute执行，CPU仅负责参数解析、索引和提交；参考CPU实现仅用于校验。
+- `tools/Dx12DecodeProbe/main.cpp`：上传实际参数和slice数据，按熵依赖及像素依赖分阶段调度，重建后执行有序去块、打包NV12，维护边界/错误与有界等待。外部码流单slice可能较长，废除每个NAL固定4096字节的错误假设，但继续限制总输入、帧数、维度、缓冲区和位读取。
+- `reference-test.cpp`、`scripts/build-dx12-decode.cjs`、`scripts/test-dx12-decode-windows.ps1`及新增`scripts/test-dx12-nvenc-decode-windows.ps1`：覆盖真实NVENC输入、固定哈希来源及独立解码参考、旧45组子集、异常/截断、模式与尺寸边界，接入已有npm入口及必要专用入口；缓存指纹包括新增全部shader依赖。
+
+实施先建立通用参数/切片契约和CPU参考，再完成Baseline/CAVLC Compute路径，随后完成当前Main/CABAC路径；Baseline通过只表示阶段成果，四段原始输入均通过才算本轮兼容修复完成。保留原有45组用例，扩充不同预测/宏块/滤波组合与异常输入；非法或尚未支持的语法明确拒绝。单slice熵解码存在顺序依赖，不假定按宏块独立并行；先验证正确性和GPU超时边界，再依据数据优化调度。不得用软件/NVDEC输出替代Compute而宣称修复。
+
+验收：101真实GPU完整解码、每帧像素与独立FFmpeg一致，支持的旧输入不退化，异常输入有界失败；相同NVENC码流分别测Compute/NVDEC驻留与回读，明确进程吞吐与单帧完成耗时的区别。性能循环不写媒体文件；首次验收成功后同步分发工具、清单与`changlog.txt`。本范围为当前全I样本及其明确语法契约，不因通过四段样本宣称通用H264支持。
+
+参考：[ITU H.264规范入口](https://www.itu.int/rec/T-REC-H.264)、[NVIDIA NVENC接口说明](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/index.html)。当前实际语法证据保存在`artifacts/codec-101/nvenc-inputs/syntax-summary.json`及各trace日志，未把头部观察外推为完整宏块解析结果。
+
 ## Compute直接解码NVENC输出（2026-12-02实测）
 
 按用户要求在101直接调用现有Dx12DecodeProbe，输入此前NVENC生成的720p渐变、720p噪声、800p渐变Main码流，参考为已验证的软件I420输出。三组均退出1并返回`SPS outside current encoder subset`。再独立生成720p渐变6帧：沿用p1/ull/QP26/g1/bf0，额外指定`-profile:v baseline -coder cavlc`；FFmpeg识别Constrained Baseline，严格软件解码6帧成功（8294400字节），Compute仍在同一SPS检查处拒绝。
