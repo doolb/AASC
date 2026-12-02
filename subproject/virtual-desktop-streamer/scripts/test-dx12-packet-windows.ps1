@@ -108,7 +108,7 @@ try {
             $memoryResults.Add(@{name="$name-$backend";report=$report})
         }
     }
-    # 接近总像素上限且有65个扫描组，覆盖跨组前缀和及宏块边缘填充。
+    # 接近总像素上限，覆盖最大切片容量、非整宏块裁剪与条带内跨行预测。
     Write-Host 'Memory boundary 1026x4088'
     Push-Location $memoryDirectory
     try { $raw=& $executable --video-mode intra --entropy gpu --verification packet --width 1026 --height 4088 --pattern noise --sequence alternating --shader-dir $shaders; $exit=$LASTEXITCODE } finally { Pop-Location }

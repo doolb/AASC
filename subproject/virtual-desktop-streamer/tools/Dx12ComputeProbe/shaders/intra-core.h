@@ -1,12 +1,14 @@
 // H.264帧内算术核：C++标量执行用于核对GPU执行；标准解码器作为独立重建判据。
-// 每宏块一个slice，因此宏块外像素不可用；宏块内预测依赖已重建像素。
+// 宏块内部及同切片外部边缘均使用已重建像素；跨切片边缘不可用。
 #ifdef __cplusplus
 #define CORE_INLINE inline
 #define CORE_ARRAY(name, size) int (&name)[size]
+#define CORE_OUTPUT(name, size) int (&name)[size]
 #define CORE_LOOP
 #else
 #define CORE_INLINE
 #define CORE_ARRAY(name, size) inout int name[size]
+#define CORE_OUTPUT(name, size) out int name[size]
 #define CORE_LOOP [loop]
 #endif
 static const int IntraScan[16]={0,1,4,5,2,3,6,7,8,9,12,13,10,11,14,15};
@@ -43,7 +45,22 @@ CORE_INLINE void coreHadamard(CORE_ARRAY(v,4)) {
     int a=v[0]+v[1],b=v[0]-v[1],c=v[2]+v[3],d=v[2]-v[3];
     v[0]=a+c; v[1]=b+d; v[2]=a-c; v[3]=b-d;
 }
-CORE_INLINE void intraMacroblock(CORE_ARRAY(source,384),int qp,CORE_ARRAY(outputData,776)) {
+// 边缘按 Y16/U8/V8 排列；掩码1为左边，2为上边。色度 DC 的右上/左下块
+// 在两侧均可用时只使用各自的上/左参考，其余两个块取两侧平均。
+CORE_INLINE int chromaDc(CORE_ARRAY(edges,64),int plane,int block,int available) {
+    int top=0,left=0;
+    CORE_LOOP for(int k=0;k<4;++k) {
+        top+=edges[32+16+plane*8+(block%2)*4+k];
+        left+=edges[16+plane*8+(block/2)*4+k];
+    }
+    if(available==0) return 128;
+    if(available==1) return (left+2)/4;
+    if(available==2) return (top+2)/4;
+    if(block==1) return (top+2)/4;
+    if(block==2) return (left+2)/4;
+    return (left+top+4)/8;
+}
+CORE_INLINE void intraMacroblockEdges(CORE_ARRAY(source,384),int qp,CORE_ARRAY(edges,64),int available,CORE_OUTPUT(outputData,776)) {
     CORE_LOOP for (int i=0;i<776;++i) outputData[i]=0;
     // 亮度4×4 DC预测；输出重建按平面行序保存，供后续块读取。
     CORE_LOOP for (int block=0;block<16;++block) {
@@ -52,6 +69,8 @@ CORE_INLINE void intraMacroblock(CORE_ARRAY(source,384),int qp,CORE_ARRAY(output
         CORE_LOOP for (int k=0;k<4;++k) {
             if (bx>0) { sum+=outputData[392+(by+k)*16+bx-1]; ++count; }
             if (by>0) { sum+=outputData[392+(by-1)*16+bx+k]; ++count; }
+            if (bx==0 && (available&1)!=0) { sum+=edges[by+k]; ++count; }
+            if (by==0 && (available&2)!=0) { sum+=edges[32+bx+k]; ++count; }
         }
         int prediction=count==0 ? 128 : (sum+count/2)/count;
         int v[16];
@@ -67,13 +86,14 @@ CORE_INLINE void intraMacroblock(CORE_ARRAY(source,384),int qp,CORE_ARRAY(output
         CORE_LOOP for (int i=0;i<16;++i)
             outputData[392+(by+i/4)*16+bx+i%4]=coreClip(prediction+coreShift(v[i]+32,6));
     }
-    // 色度预测只使用宏块外边缘；独立slice的四个子块均预测128。
+    // 色度 DC 预测只使用宏块外边缘，四个子块独立推导。
     int cq=ChromaQp[qp];
     CORE_LOOP for (int plane=0;plane<2;++plane) {
         int transformed[64],dc[4];
         CORE_LOOP for (int block=0;block<4;++block) {
             int bx=(block%2)*4,by=(block/2)*4,v[16];
-            CORE_LOOP for (int i=0;i<16;++i) v[i]=source[256+plane*64+(by+i/4)*8+bx+i%4]-128;
+            int prediction=chromaDc(edges,plane,block,available);
+            CORE_LOOP for (int i=0;i<16;++i) v[i]=source[256+plane*64+(by+i/4)*8+bx+i%4]-prediction;
             coreTransform(v,false); dc[block]=v[0];
             CORE_LOOP for (int i=0;i<16;++i) transformed[block*16+i]=v[i];
         }
@@ -95,10 +115,17 @@ CORE_INLINE void intraMacroblock(CORE_ARRAY(source,384),int qp,CORE_ARRAY(output
             coreTransform(v,true);
             int bx=(block%2)*4,by=(block/2)*4;
             CORE_LOOP for (int i=0;i<16;++i)
-                outputData[392+256+plane*64+(by+i/4)*8+bx+i%4]=coreClip(128+coreShift(v[i]+32,6));
+                outputData[392+256+plane*64+(by+i/4)*8+bx+i%4]=coreClip(chromaDc(edges,plane,block,available)+coreShift(v[i]+32,6));
         }
     }
 }
+// 保留独立宏块参考入口，用于历史码流回归。
+CORE_INLINE void intraMacroblock(CORE_ARRAY(source,384),int qp,CORE_OUTPUT(outputData,776)) {
+    int edges[64];
+    CORE_LOOP for(int i=0;i<64;++i) edges[i]=128;
+    intraMacroblockEdges(source,qp,edges,0,outputData);
+}
 #undef CORE_INLINE
 #undef CORE_ARRAY
+#undef CORE_OUTPUT
 #undef CORE_LOOP

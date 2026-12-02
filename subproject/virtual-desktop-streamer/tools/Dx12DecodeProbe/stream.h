@@ -2,13 +2,16 @@
 #include <array>
 #include <fstream>
 #include <iterator>
+#include "parameters.h"
 #include "../Dx12ComputeProbe/h264-ipcm.h"
 #include "../Dx12ComputeProbe/cavlc-tables.h"
 namespace decode {
 using namespace probe::h264;
 #include "../Dx12ComputeProbe/shaders/intra-core.h"
 #include "shaders/decode-core.h"
-struct Frame { std::vector<uint8_t> rbsp; std::vector<std::array<uint32_t,2>> slices; std::vector<uint8_t> annexB; };
+#include "shaders/picture-core.h"
+#include "shaders/deblock.h"
+struct Frame { std::vector<uint8_t> rbsp; std::vector<Slice> slices; std::vector<uint8_t> annexB,headers; };
 inline std::vector<uint8_t> readFile(const std::string& path) {
     std::ifstream input(path,std::ios::binary); if(!input) throw std::runtime_error("cannot read "+path);
     return {std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
@@ -38,51 +41,72 @@ inline std::vector<uint8_t> rbsp(const std::vector<uint8_t>& nal) {
     for(size_t i=1;i<nal.size();++i) {
         unsigned v=nal[i];
         if(zeros>=2 && v==3) {
-            if(i+1==nal.size() || nal[i+1]>3) throw std::runtime_error("invalid escape byte");
+            // CABAC zero_word 的 AnnexB 终止防竞争字节可能位于 NAL 末尾；移除它，
+            // 保留前面的零字。普通参数集不接受这种尾部扩展。
+            if(i+1==nal.size()) {
+                if((nal[0]&31)!=5) throw std::runtime_error("invalid terminal escape byte");
+                break;
+            }
+            if(nal[i+1]>3) throw std::runtime_error("invalid escape byte");
             zeros=0; continue;
         }
         result.push_back(uint8_t(v)); zeros=v==0?zeros+1:0;
     }
-    if(result.empty() || result.size()>4096) throw std::runtime_error("NAL outside bounded subset");
+    if(result.empty() || result.size()>64*1024*1024) throw std::runtime_error("NAL outside bounded subset");
     return result;
 }
 inline std::vector<Frame> parse(const std::vector<uint8_t>& bytes,unsigned width,unsigned height) {
-    const auto headers=nals(Encoder(width,height).headers());
-    const unsigned count=((width+15)/16)*((height+15)/16);
-    std::vector<Frame> frames; bool sps=false,pps=false;
+    if(bytes.size()>256*1024*1024 || width==0 || height==0 || width%2 || height%2) throw std::runtime_error("decoder input limit");
+    std::vector<Frame> frames; SequenceParameters s;PictureParameters p;bool haveSps=false,havePps=false;
+    std::vector<uint8_t> spsNal,ppsNal;
     for(const auto& nal:nals(bytes)) {
-        if(nal[0]==0x67) { if(nal!=headers[0]) throw std::runtime_error("SPS outside current encoder subset"); sps=true; continue; }
-        if(nal[0]==0x68) { if(nal!=headers[1]) throw std::runtime_error("PPS outside current encoder subset"); pps=true; continue; }
-        if(nal[0]!=0x65 || !sps || !pps) throw std::runtime_error("expected configured IDR");
-        auto raw=rbsp(nal); Reader reader{raw.data(),0,unsigned(raw.size()*8),0};
-        unsigned first=ue(reader);
-        if(reader.failed || first>=count) throw std::runtime_error("invalid macroblock index");
-        if(first==0) {
-            if(!frames.empty() && frames.back().slices.size()!=count) throw std::runtime_error("incomplete previous frame");
-            frames.emplace_back();
+        if(nal.empty() || (nal[0]&128)) throw std::runtime_error("invalid NAL header");
+        unsigned type=nal[0]&31;
+        if(type==7) { s=readSps(rbsp(nal));spsNal=nal;haveSps=true;continue; }
+        if(type==8) { p=readPps(rbsp(nal));ppsNal=nal;havePps=true;continue; }
+        if(type==6 || type==9 || type==12) { rbsp(nal);continue; }
+        if(type!=5 || (nal[0]&96)==0 || !haveSps || !havePps || p.sps!=s.id) throw std::runtime_error("expected configured reference IDR");
+        if(s.width!=width || s.height!=height) throw std::runtime_error("SPS dimensions mismatch");
+        auto raw=rbsp(nal);auto slice=readSlice(raw,s,p);
+        if(slice[2]==0) {
+            frames.emplace_back();auto& header=frames.back().headers;
+            for(const auto* n:{&spsNal,&ppsNal}) { header.insert(header.end(),{0,0,1});header.insert(header.end(),n->begin(),n->end()); }
         }
-        if(frames.empty() || first!=frames.back().slices.size()) throw std::runtime_error("nonconsecutive macroblock");
+        if(frames.empty()) throw std::runtime_error("first slice must begin at macroblock zero");
         auto& frame=frames.back();
-        frame.slices.push_back({uint32_t(frame.rbsp.size()),uint32_t(raw.size())});
-        frame.rbsp.insert(frame.rbsp.end(),raw.begin(),raw.end());
-        frame.annexB.insert(frame.annexB.end(),{0,0,1}); frame.annexB.insert(frame.annexB.end(),nal.begin(),nal.end());
+        if(!frame.slices.empty()) {
+            const auto& prior=frame.slices.back();
+            if(slice[2]<=prior[2] || slice[11]!=prior[11] || slice[12]!=prior[12] || slice[13]!=prior[13]) throw std::runtime_error("slice order or picture identity mismatch");
+            frame.slices.back()[3]=slice[2];
+        }
+        slice[0]=uint32_t(frame.rbsp.size());slice[1]=uint32_t(raw.size());slice[3]=s.mw*s.mh;slice[4]+=slice[0]*8;
+        frame.slices.push_back(slice);frame.rbsp.insert(frame.rbsp.end(),raw.begin(),raw.end());
+        frame.annexB.insert(frame.annexB.end(),{0,0,1});frame.annexB.insert(frame.annexB.end(),nal.begin(),nal.end());
+        if(frame.rbsp.size()>size_t(s.mw)*s.mh*4096) throw std::runtime_error("frame bitstream capacity");
     }
-    if(frames.empty() || frames.back().slices.size()!=count) throw std::runtime_error("incomplete final frame");
+    if(frames.empty()) throw std::runtime_error("missing complete frame");
     return frames;
 }
 inline std::vector<uint8_t> reference(const Frame& frame,unsigned width,unsigned height) {
-    std::vector<uint8_t> result(size_t(width)*height*3/2);
-    for(unsigned mb=0;mb<frame.slices.size();++mb) {
-        const auto slice=frame.slices[mb]; Reader reader{frame.rbsp.data(),slice[0]*8,(slice[0]+slice[1])*8,0};
-        int pixels[384]; decodeMacroblock(reader,mb,pixels);
-        if(reader.failed) throw std::runtime_error("decode subset violation at macroblock "+std::to_string(mb));
-        unsigned mx=mb%((width+15)/16),my=mb/((width+15)/16);
-        for(unsigned plane=0;plane<3;++plane) {
-            unsigned side=plane==0?16:8,w=plane==0?width:width/2,h=plane==0?height:height/2;
-            unsigned base=plane==0?0:width*height+(plane-1)*width*height/4,source=plane==0?0:256+(plane-1)*64;
-            for(unsigned y=0;y<side;++y) for(unsigned x=0;x<side;++x)
-                if(mx*side+x<w && my*side+y<h) result[base+(my*side+y)*w+mx*side+x]=uint8_t(pixels[source+y*side+x]);
+    unsigned mw=(width+15)/16,mh=(height+15)/16;
+    std::vector<int> work(size_t(mw)*mh*64),pixels(size_t(mw)*mh*384);
+    Picture picture{mw,mh,0,0,work.data(),pixels.data()};
+    for(const auto& s:frame.slices) {
+        Entropy e{};e.r={frame.rbsp.data(),s[4],(s[0]+s[1])*8,0};e.qp=int(s[5]);e.cabac=int(s[6]);entropyStart(e);
+        picture.first=s[2];
+        for(unsigned mb=s[2];mb<s[3];++mb) {
+            picture.mb=mb;decodePictureMb(e,picture,int(s[10]));
+            workSet(picture,mb,48,int(s[7]));workSet(picture,mb,49,int(s[8]));workSet(picture,mb,50,int(s[9]));
+            if(e.cabac && !e.r.failed) { int end=terminate(e);if((end!=0)!=(mb+1==s[3])) e.r.failed=1; }
+            if(e.r.failed) throw std::runtime_error("decode syntax violation at macroblock "+std::to_string(mb)+" bit "+std::to_string(e.r.bit));
         }
+        endSlice(e);if(e.r.failed) throw std::runtime_error("invalid slice trailing bits");
+    }
+    for(unsigned mb=0;mb<mw*mh;++mb) { picture.mb=mb;deblockMb(picture); }
+    std::vector<uint8_t> result(size_t(width)*height*3/2);
+    for(int plane=0;plane<3;++plane) {
+        unsigned w=plane==0?width:width/2,h=plane==0?height:height/2,base=plane==0?0:width*height+(plane-1)*width*height/4;
+        for(unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x) result[base+y*w+x]=uint8_t(pixelAt(picture,pixelIndex(picture,plane,int(x),int(y))));
     }
     return result;
 }

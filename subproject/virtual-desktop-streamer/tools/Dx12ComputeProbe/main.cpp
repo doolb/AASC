@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
             expectedTransform[1] = probe::transformReference(residuals[1]);
         }
         if (o.videoMode=="intra") for (unsigned i=0;i<(o.sequence=="alternating" ? 2u : 1u);++i) {
-            expectedIntra[i]=probe::h264::intraReference(expectedColor[i],o.width,o.height,o.qp);
+            expectedIntra[i]=probe::h264::intraReference(expectedColor[i],o.width,o.height,o.qp,true);
             reconstructed[i]=probe::h264::reconstructed(expectedIntra[i],o.width,o.height);
         }
         // I_PCM大小对照在计时前独立计算，避免污染CAVLC/文件写入时间。
@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> gpuPacket;
         std::array<std::array<std::vector<uint8_t>,2>,2> expectedPackets;
         if(o.entropy=="gpu") for(unsigned phase=0;phase<(o.sequence=="alternating" ? 2u : 1u);++phase)
-            for(unsigned frame=0;frame<2;++frame) expectedPackets[phase][frame]=probe::h264::intraFrame(expectedIntra[phase],o.width,o.height,o.qp,frame);
+            for(unsigned frame=0;frame<2;++frame) expectedPackets[phase][frame]=probe::h264::intraFrame(expectedIntra[phase],o.width,o.height,o.qp,frame,true);
         std::vector<double> gpuEntropy,gpuCompact,packetCopy,packetWait,packetBytes;
         std::vector<double> wall,color,transform,intra,gpuReadback,prepare,wait,mapCopy,cavlc,fileWrite,pathToPacket;
         std::vector<double> cpuColor,cpuCompute,cpuCavlc,cpuTotal;
@@ -119,10 +119,10 @@ int main(int argc, char** argv) {
                     const auto cpuPlanes=probe::colorReference(pixels[phase],o);
                     const double colorMs=elapsed(cpuStart);
                     const auto computeStart=Clock::now();
-                    const auto cpuBlocks=probe::h264::intraReference(cpuPlanes,o.width,o.height,o.qp);
+                    const auto cpuBlocks=probe::h264::intraReference(cpuPlanes,o.width,o.height,o.qp,true);
                     const double computeMs=elapsed(computeStart);
                     const auto packStart=Clock::now();
-                    const auto cpuPacket=probe::h264::intraFrame(cpuBlocks,o.width,o.height,o.qp,frameIndex);
+                    const auto cpuPacket=probe::h264::intraFrame(cpuBlocks,o.width,o.height,o.qp,frameIndex,true);
                     const double cavlcMs=elapsed(packStart),totalMs=elapsed(cpuStart);
                     if (cpuPacket!=packet) throw Failure("CPU/GPU packet comparison",E_FAIL);
                     if (i>=5) { cpuColor.push_back(colorMs); cpuCompute.push_back(computeMs); cpuCavlc.push_back(cavlcMs); cpuTotal.push_back(totalMs); }

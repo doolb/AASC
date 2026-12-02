@@ -295,8 +295,8 @@ public:
             commands->SetPipelineState(intraPipeline.Get()); commands->SetComputeRootDescriptorTable(1,gpuHandle(4));
             commands->SetComputeRoot32BitConstant(0,options.qp,3);
             if (frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,4);
-            const UINT blocks=((options.width+15)/16)*((options.height+15)/16);
-            commands->Dispatch((blocks+31)/32,1,1);
+            const UINT rows=(options.height+15)/16,bandRows=(rows+15)/16;
+            commands->Dispatch((rows+bandRows-1)/bandRows,1,1);
             if (frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,5);
             transition(color.output.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         }

@@ -1,0 +1,16 @@
+H264 Compute 解码器第三方来源
+
+CABAC 初始化/概率转移及去块标准码表参考 Cisco OpenH264：
+commit 78783f195ce116ecbaea83f7fac0ea8a355518b5
+https://github.com/cisco/openh264/blob/78783f195ce116ecbaea83f7fac0ea8a355518b5/codec/common/src/common_tables.cpp
+SHA-256: 2cf0a5fc3fce813413566af2ced506eb91a1e0c3f625abc9ca9bf70e0ffef958
+https://github.com/cisco/openh264/blob/78783f195ce116ecbaea83f7fac0ea8a355518b5/codec/decoder/core/src/deblocking.cpp
+SHA-256: 5d65bd58f715221562a9e87cec668c4d2845ba59d748f26a391ca2fe3ef532c9
+许可见 openh264-LICENSE.txt；不调用 OpenH264 CPU 解码器。
+
+CAVLC 码表来源和 CC0 许可见 minih264-CC0.txt 及源文件注释。
+
+DXC v1.9.2609：
+https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609
+下载包 SHA-256: ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
+许可见 dxc/LICENSE-LLVM.txt 与 dxc/LICENSE-MS.txt。

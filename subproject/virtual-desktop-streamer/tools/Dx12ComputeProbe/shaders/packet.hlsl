@@ -1,6 +1,6 @@
-// 每个宏块独占4096字节临时区；每次只写完整32位字，避免字节写入竞争。
+// 每切片独占 Capacity 字节临时区，宏块位流连续，不在宏块边界补齐或插入尾位。
 #include "cavlc-tables.hlsl"
-cbuffer Parameters : register(b0) { uint Count; uint Qp; uint FrameIndex; uint Capacity; };
+cbuffer Parameters : register(b0) { uint Count; uint Qp; uint FrameIndex; uint Capacity; uint MbWidth; uint MbHeight; };
 StructuredBuffer<int> Coefficients : register(t0);
 RWStructuredBuffer<uint> Scratch : register(u0);
 RWStructuredBuffer<uint> Meta : register(u1);
@@ -72,41 +72,55 @@ int cavlc(inout Writer w,int scan[16],int length,int context) {
     }
     return total;
 }
-[numthreads(32,1,1)]
+// 非零上下文直接读取已经完成变换的邻居系数，切片边界不可用。
+int nonzero(uint mb,int plane,int x,int y) {
+    uint block=uint(y*(plane<0?4:2)+x),index=block;
+    if(plane<0) { [unroll] for(uint k=0;k<16;++k) if(BlockScan[k]==block) index=k; }
+    uint start=mb*776+(plane<0?index*16:256+uint(plane)*64+block*16);
+    int count=0;
+    [loop] for(uint i=plane<0?0:1;i<16;++i) if(Coefficients[start+i]!=0) ++count;
+    return count;
+}
+int contextFor(uint mb,uint first,int plane,int x,int y) {
+    int side=plane<0?4:2,a=0,b=0;
+    bool left=x>0 || mb%MbWidth>0,top=y>0 || mb-first>=MbWidth;
+    if(left) a=nonzero(mb-min(mb,(x==0?1u:0u)),plane,x==0?side-1:x-1,y);
+    if(top) b=nonzero(mb-min(mb,(y==0?MbWidth:0u)),plane,x,y==0?side-1:y-1);
+    return left && top?(a+b+1)/2:(left?a:b);
+}
+[numthreads(1,1,1)]
 void encode(uint3 id:SV_DispatchThreadID) {
-    uint mb=id.x; if(mb>=Count) return;
-    Writer w=(Writer)0; w.base=mb*1024;
+    uint slice=id.x; if(slice>=Count) return;
+    uint perSlice=((MbHeight+15)/16)*MbWidth,first=slice*perSlice,end=min(first+perSlice,MbWidth*MbHeight);
+    Writer w=(Writer)0; w.base=slice*(Capacity/4);
     rawByte(w,0);rawByte(w,0);rawByte(w,0);rawByte(w,1);rawByte(w,0x65);
-    ue(w,mb);ue(w,7);ue(w,0);put(w,0,4);ue(w,FrameIndex%2);
-    put(w,0,1);put(w,0,1);se(w,int(Qp)-26);ue(w,1);ue(w,0);
-    put(w,65535,16);ue(w,0);ue(w,0);se(w,0);
-    int counts[16]; int scan[16];
-    [unroll] for(int j=0;j<16;++j) counts[j]=0;
+    ue(w,first);ue(w,7);ue(w,0);put(w,0,4);ue(w,FrameIndex%2);
+    put(w,0,1);put(w,0,1);se(w,int(Qp)-26);ue(w,1);
+    [loop] for(uint mb=first;mb<end;++mb) {
+    ue(w,0);put(w,65535,16);ue(w,0);ue(w,0);se(w,0);
+    int scan[16];
     [loop] for(int index=0;index<16;++index) {
         int raster=BlockScan[index],x=raster%4,y=raster/4;
-        int nc=0;
-        if(x>0) nc=counts[raster-1];
-        if(y>0) nc=x>0 ? (nc+counts[raster-4]+1)/2 : counts[raster-4];
+        int nc=contextFor(mb,first,-1,x,y);
         [unroll] for(int z=0;z<16;++z) scan[z]=Coefficients[mb*776+index*16+Zigzag[z]];
-        counts[raster]=cavlc(w,scan,16,nc);
+        cavlc(w,scan,16,nc);
     }
     [loop] for(int plane=0;plane<2;++plane) {
         [unroll] for(int z=0;z<4;++z) scan[z]=Coefficients[mb*776+384+plane*4+z];
         cavlc(w,scan,4,-1);
     }
     [loop] for(int plane=0;plane<2;++plane) {
-        int nz[4]={0,0,0,0};
+
         [loop] for(int block=0;block<4;++block) {
-            int x=block%2,y=block/2,nc=0;
-            if(x>0) nc=nz[block-1];
-            if(y>0) nc=x>0 ? (nc+nz[block-2]+1)/2 : nz[block-2];
+            int x=block%2,y=block/2,nc=contextFor(mb,first,plane,x,y);
             [unroll] for(int z=1;z<16;++z) scan[z-1]=Coefficients[mb*776+256+plane*64+block*16+Zigzag[z]];
-            nz[block]=cavlc(w,scan,15,nc);
+            cavlc(w,scan,15,nc);
         }
+    }
     }
     put(w,1,1); if(w.bits>0) put(w,0,8-w.bits);
     if(w.count%4!=0 && w.failed==0) Scratch[w.base+w.count/4]=w.word;
-    Meta[2+mb]=w.failed!=0 ? 0 : w.count;
+    Meta[2+slice]=w.failed!=0 ? 0 : w.count;
 }
 // 组内并行前缀和，跨组依赖通过下一次调度建立，不能用组屏障冒充全局同步。
 groupshared uint Sums[256];
@@ -114,13 +128,16 @@ groupshared uint Failed;
 [numthreads(256,1,1)]
 void offsets(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     uint groups=(Count+255)/256;
-    uint size=id.x<Count ? Meta[2+id.x] : 0;
+    uint size=Meta[2+min(id.x,Count-1)];
+    if(id.x>=Count) size=0;
     Sums[lane]=size;
     if(lane==0) Failed=0;
     GroupMemoryBarrierWithGroupSync();
     if(id.x<Count && (size<5 || size>Capacity)) InterlockedOr(Failed,1);
     [unroll] for(uint step=1;step<256;step*=2) {
-        uint prior=lane>=step ? Sums[lane-step] : 0;
+        // HLSL 选择表达式可能同时求值两侧；先保证地址合法，避免无符号减法下溢。
+        uint prior=Sums[lane-min(lane,step)];
+        if(lane<step) prior=0;
         GroupMemoryBarrierWithGroupSync();
         Sums[lane]+=prior;
         GroupMemoryBarrierWithGroupSync();
@@ -137,7 +154,7 @@ void groupOffsets(uint3 id:SV_DispatchThreadID) {
     }
     Meta[0]=total;Meta[1]=failed;
 }
-uint scratchByte(uint mb,uint index) { return (Scratch[mb*1024+index/4]>>((index%4)*8))&255; }
+uint scratchByte(uint mb,uint index) { return (Scratch[mb*(Capacity/4)+index/4]>>((index%4)*8))&255; }
 [numthreads(32,1,1)]
 void compact(uint3 id:SV_DispatchThreadID) {
     uint mb=id.x; if(mb>=Count || Meta[1]!=0) return;
@@ -147,7 +164,12 @@ void compact(uint3 id:SV_DispatchThreadID) {
         uint value=0;
         [unroll] for(uint b=0;b<4;++b) {
             uint pos=word*4+b;
-            if(pos<total) value|=(pos<end ? scratchByte(mb,pos-start) : scratchByte(mb+1,pos-end))<<(b*8);
+            if(pos<total) {
+                // 先选择标量地址，再执行唯一一次读取，最后一片不触碰 Count。
+                uint sourceMb=min(mb+(pos>=end ? 1u : 0u),Count-1);
+                uint sourceStart=pos<end ? start : end;
+                value|=scratchByte(sourceMb,pos-sourceStart)<<(b*8);
+            }
         }
         Packet[word]=value;
     }

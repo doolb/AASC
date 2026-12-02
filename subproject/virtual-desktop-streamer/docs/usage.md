@@ -1,5 +1,15 @@
 # 使用说明
 
+## 2026-12-02 编解码兼容版本
+
+编码插件改为最多16个多宏块条带slice，修复101封装挂起，并通过NVDEC逐像素验证。升级仍使用现有插件管理安装脚本；工具/ZIP复制到分发不等于正在运行的会话已经升级。
+
+解码CLI末尾可增加`[samples]`（1..1000，默认100）；每个驻留/回读模式另有5次预热。实际NVENC回归推荐`-Samples 6`覆盖输入6帧，当前Compute每帧约2–4秒，适合正确性研究，不能承担实时串流。`test-dx12-nvenc-decode-windows.ps1`同时调用独立软件、显式NVDEC和Compute逐像素核验。
+
+解码器需随包保留`dxc/dxcompiler.dll`、`dxc/dxil.dll`及许可证。`Dx12DecodeProbe.exe --compile-shaders <shaders/decode.hlsl>`显式生成3份源码指纹缓存；正常启动使用缓存或内存编译。编码仍使用cs_5_0，解码改为DXC cs_6_0；本轮101通过，其他GPU/驱动需单独验证。构建用`npm run prepare:dxc`获取固定散列的官方工具链。
+
+101真实DXGI补测仍在5秒内拿不到首帧，交互桌面动态窗口也未解决；编码器明确返回失败，尚不能把本轮合成纹理/NVDEC验证作为真实采集或原厂新版串流通过。以下分阶段原型说明保留历史行为，以本节和最新任务报告为当前兼容范围。
+
 ## 可选DX12 Compute编码插件与解码工具
 
 61已接入原厂主桌面会话。分发根目录包含配套EXE、Host、SDK和`patch-manifest.json`；升级运行文件使用已有`install-binaries-windows.ps1 -IncludeExe`流程。编码插件包位于`AASC/Tools/GpuEncoder/`，使用分发根目录`install-gpu-encoder-windows.ps1 -PackagePath <zip> -Enable`安装并启用，或在仓库执行`npm run install:gpu-encoder:windows -- -PackagePath <zip> -Enable`。该命令通过现有插件管理API验证与安装版本，不直接覆盖运行目录；需要已升级且正在运行的新宿主。
@@ -8,7 +18,7 @@
 
 `AASC/Tools/Dx12ComputeProbe/NativeEncoderProbe.exe <shader目录> <宽> <高> - 100`可测试真实DXGI内存编码；把`-`替换为显式文件路径才保存最多6个验证帧。首次静态且显示输出休眠可能没有有效帧；需在交互桌面唤醒显示，不把GDI标成DXGI。工具会在显示失效时清空缓存并有限重建。
 
-`AASC/Tools/Dx12DecodeProbe/Dx12DecodeProbe.exe <输入.h264> <参考.i420> <宽> <高> <shaders/decode.hlsl>`测试当前自研子集解码，输出两种回读边界的p50/p95与进程CPU时间。参考文件需由独立解码器验证；正常性能循环不写视频文件。`--compile-shaders <shader>`仅用于显式生成缓存。此工具不支持通用H264、P/B或CABAC，也尚未接入播放器。
+`AASC/Tools/Dx12DecodeProbe/Dx12DecodeProbe.exe <输入.h264> <参考.i420> <宽> <高> <shaders/decode.hlsl>`测试当前自研子集解码，输出两种回读边界的p50/p95与进程CPU时间。参考文件需由独立解码器验证；正常性能循环不写视频文件。`--compile-shaders <shader>`仅用于显式生成缓存。本版支持受限Baseline/CAVLC及Main/CABAC全IDR，尚不支持P/B、High、交错、高位深、FMO、CABAC I_PCM或播放器接入。
 
 61的专用硬件H264解码当前不可用，因此这些工具结果不能证明Compute比硬件解码更快。详细数据、支持边界及验证方法见[编码与解码设计](design/dx12-compute-encoder.md)。
 

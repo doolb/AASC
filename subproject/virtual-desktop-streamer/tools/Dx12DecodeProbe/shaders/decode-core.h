@@ -4,6 +4,7 @@
 #define DEC_INLINE inline
 #define DEC_REF(T,N) T& N
 #define DEC_ARRAY(N,S) int (&N)[S]
+#define DEC_OUT(N,S) int (&N)[S]
 #define DEC_LOOP
 using uint=unsigned;
 struct Reader { const unsigned char* data; uint bit,end; int failed; };
@@ -12,15 +13,19 @@ inline uint byteAt(Reader& r,uint index) { return r.data[index]; }
 #define DEC_INLINE
 #define DEC_REF(T,N) inout T N
 #define DEC_ARRAY(N,S) inout int N[S]
+#define DEC_OUT(N,S) out int N[S]
 #define DEC_LOOP [loop]
 struct Reader { uint bit,end; int failed; };
 uint byteAt(inout Reader r,uint index) { return (Bitstream.Load(index&~3u)>>((index&3u)*8))&255u; }
 #endif
 DEC_INLINE uint bits(DEC_REF(Reader,r),uint count) {
     if(count>24 || r.bit>r.end || count>r.end-r.bit) { r.failed=1; return 0; }
-    uint value=0;
-    DEC_LOOP for(uint i=0;i<count;++i) { value=(value<<1)|((byteAt(r,r.bit/8)>>(7-r.bit%8))&1); ++r.bit; }
-    return value;
+    if(count==0) return 0;
+    uint first=r.bit/8,span=r.bit%8+count,bytes=(span+7)/8,value=0;
+    // 最多四次字节读取代替逐位循环；不读取 RBSP 边界以外的填充内存。
+    DEC_LOOP for(uint i=0;i<bytes;++i) value=(value<<8)|byteAt(r,first+i);
+    r.bit+=count;
+    return (value>>(bytes*8-span))&((1u<<count)-1);
 }
 DEC_INLINE uint peek(DEC_REF(Reader,r),uint count) {
     // HLSL的&&不能作为有副作用读取的边界保护；试探不匹配的长码字不得污染失败状态。
@@ -34,26 +39,30 @@ DEC_INLINE uint ue(DEC_REF(Reader,r)) {
     return ((1u<<leading)-1)+bits(r,leading);
 }
 DEC_INLINE int se(DEC_REF(Reader,r)) { uint code=ue(r); return (code&1)?int((code+1)/2):-int(code/2); }
-DEC_INLINE int readCoefficients(DEC_REF(Reader,r),int length,int nc,DEC_ARRAY(scan,16)) {
-    DEC_LOOP for(int i=0;i<16;++i) scan[i]=0;
+DEC_INLINE int readCoefficients(DEC_REF(Reader,r),int length,int nc,DEC_OUT(scan,16)) {
+    for(int i=0;i<16;++i) scan[i]=0;
     int offset=h264e_g_coeff_token[nc<0?17:nc],total=-1,trailing=0;
-    DEC_LOOP for(int n=0;n<=length && total<0;++n) {
-        DEC_LOOP for(int t=0;t<=3 && t<=n;++t) {
-            int token=h264e_g_coeff_token[offset+t+4*(n-t)];
-            uint size=offset==230?6:(token&15)+1;
-            uint value=offset==230?token:token>>4;
-            if(size<=r.end-r.bit && peek(r,size)==value) { bits(r,size); total=n; trailing=t; break; }
-        }
+    uint lookBits=r.bit<=r.end?(r.end-r.bit<16?r.end-r.bit:16):0;
+    uint look=peek(r,lookBits);
+    // 码表按 (TotalCoeff-TrailingOnes)*4+TrailingOnes 存储，直接扫描表项。
+    // 单层有界循环避免 FXC 将嵌套 VLC 搜索错误地强制展开。
+    DEC_LOOP for(int candidate=0;candidate<68;++candidate) {
+        int t=candidate%4,n=candidate/4+t;
+        if(n>length) continue;
+        int token=h264e_g_coeff_token[offset+candidate];
+        uint size=offset==230?6:(token&15)+1;
+        uint value=offset==230?token:token>>4;
+        if(size<=lookBits && (look>>(lookBits-(size<lookBits?size:lookBits)))==value) { bits(r,size);total=n;trailing=t;break; }
     }
     if(total<0) { r.failed=1; return 0; }
     if(total==0) return 0;
     int levels[16],runs[16];
-    DEC_LOOP for(int i=0;i<16;++i) { levels[i]=0; runs[i]=0; }
-    DEC_LOOP for(int i=0;i<trailing;++i) levels[i]=bits(r,1)?-1:1;
+    for(int i=0;i<16;++i) { levels[i]=0; runs[i]=0; }
+    for(int i=0;i<trailing;++i) levels[i]=bits(r,1)?-1:1;
     int suffix=total>10 && trailing<3?1:0;
-    DEC_LOOP for(int i=trailing;i<total;++i) {
+    for(int i=trailing;i<total;++i) {
         int prefix=0;
-        DEC_LOOP for(;prefix<25 && !r.failed;++prefix) { if(bits(r,1)) break; }
+        for(;prefix<25 && !r.failed;++prefix) { if(bits(r,1)) break; }
         if(prefix>=25 || r.failed) { r.failed=1; return 0; }
         int size=prefix==14 && suffix==0?4:(prefix>=15?prefix-3:suffix);
         int code=(prefix<15?prefix:15)<<suffix;
@@ -70,26 +79,28 @@ DEC_INLINE int readCoefficients(DEC_REF(Reader,r),int length,int nc,DEC_ARRAY(sc
     int zeros=0;
     if(total<length) {
         bool found=false;
-        DEC_LOOP for(int z=0;z<=length-total;++z) {
+        lookBits=r.bit<=r.end?(r.end-r.bit<16?r.end-r.bit:16):0;look=peek(r,lookBits);
+        for(int z=0;z<=length-total;++z) {
             int entry=length==4?h264e_g_total_zeros_cr_2x2[h264e_g_total_zeros_cr_2x2[total-1]+z]:h264e_g_total_zeros[h264e_g_total_zeros[total-1]+z];
             uint size=entry&15;
-            if(size && size<=r.end-r.bit && peek(r,size)==uint(entry>>4)) { bits(r,size); zeros=z; found=true; break; }
+            if(size && size<=lookBits && (look>>(lookBits-(size<lookBits?size:lookBits)))==uint(entry>>4)) { bits(r,size); zeros=z; found=true; break; }
         }
         if(!found) { r.failed=1; return 0; }
     }
     int remaining=zeros;
-    DEC_LOOP for(int i=0;i<total-1 && remaining>0;++i) {
+    for(int i=0;i<total-1 && remaining>0;++i) {
         bool found=false;
-        DEC_LOOP for(int run=0;run<=remaining;++run) {
+        lookBits=r.bit<=r.end?(r.end-r.bit<16?r.end-r.bit:16):0;look=peek(r,lookBits);
+        for(int run=0;run<=remaining;++run) {
             int entry=h264e_g_run_before[h264e_g_run_before[remaining-1]+run];
             uint size=entry&15;
-            if(size && size<=r.end-r.bit && peek(r,size)==uint(entry>>4)) { bits(r,size); runs[i]=run; remaining-=run; found=true; break; }
+            if(size && size<=lookBits && (look>>(lookBits-(size<lookBits?size:lookBits)))==uint(entry>>4)) { bits(r,size); runs[i]=run; remaining-=run; found=true; break; }
         }
         if(!found) { r.failed=1; return 0; }
     }
     runs[total-1]=remaining;
     int position=-1;
-    DEC_LOOP for(int i=total-1;i>=0;--i) { position+=runs[i]+1; if(position>=length) { r.failed=1; return 0; } scan[position]=levels[i]; }
+    for(int i=total-1;i>=0;--i) { position+=runs[i]+1; if(position>=length) { r.failed=1; return 0; } scan[position]=levels[i]; }
     return total;
 }
 static const int CoefficientScan[16]={0,1,4,8,5,2,3,6,9,12,13,10,7,11,14,15};
@@ -151,4 +162,5 @@ DEC_INLINE void decodeMacroblock(DEC_REF(Reader,r),uint mb,DEC_ARRAY(outputPixel
 #undef DEC_INLINE
 #undef DEC_REF
 #undef DEC_ARRAY
+#undef DEC_OUT
 #undef DEC_LOOP

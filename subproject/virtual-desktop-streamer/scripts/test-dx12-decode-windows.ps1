@@ -1,8 +1,8 @@
-﻿param([Parameter(Mandatory=$true)][string]$ProbeDirectory,[Parameter(Mandatory=$true)][string]$Fixtures,[Parameter(Mandatory=$true)][string]$OutputDirectory)
+﻿param([Parameter(Mandatory=$true)][string]$ProbeDirectory,[Parameter(Mandatory=$true)][string]$Fixtures,[Parameter(Mandatory=$true)][string]$OutputDirectory,[ValidateRange(1,1000)][int]$Samples=100)
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $reportPath=Join-Path $OutputDirectory 'decode-matrix.json'
-$report=@{ok=$false;cases=@();hardwareComparisonAvailable=$false}
+$report=@{ok=$false;cases=@();hardwareComparisonAvailable=$false;samples=$Samples}
 try {
  $exe=Join-Path $ProbeDirectory 'Dx12DecodeProbe.exe'
  $shader=Join-Path $ProbeDirectory 'shaders/decode.hlsl'
@@ -11,7 +11,7 @@ try {
  if($LASTEXITCODE -ne 0){throw 'decoder shader compilation failed'}
  foreach($file in @(Get-ChildItem -LiteralPath $Fixtures -Filter '*.h264' | Sort-Object Name)) {
   $metadata=[IO.File]::ReadAllText([IO.Path]::ChangeExtension($file.FullName,'.json'))|ConvertFrom-Json
-  $raw=& $exe $file.FullName ($file.FullName+'.expected.i420') $metadata.width $metadata.height $shader
+  $raw=& $exe $file.FullName ($file.FullName+'.expected.i420') $metadata.width $metadata.height $shader $Samples
   if($LASTEXITCODE -ne 0){throw ($file.Name+': '+($raw -join ''))}
   $result=($raw -join '')|ConvertFrom-Json
   if(-not $result.ok -or -not $result.gpuTruncationRejected){throw 'missing GPU correctness result'}

@@ -2,19 +2,21 @@
 ComPtr<ID3D12RootSignature> packetSignature;
 ComPtr<ID3D12PipelineState> encodePipeline,offsetPipeline,groupOffsetPipeline,compactPipeline;
 ComPtr<ID3D12Resource> packetScratch,packetMeta,packetOutput,packetMetaReadback,packetReadback;
-UINT packetBlocks=0;
+UINT packetBlocks=0,packetSliceCapacity=0;
 size_t packetCapacity=0;
 void packetInit(const fs::path& directory) {
     if(options.entropy!="gpu") return;
-    packetBlocks=((options.width+15)/16)*((options.height+15)/16);
-    packetCapacity=size_t(packetBlocks)*4096;
+    const UINT mw=(options.width+15)/16,mh=(options.height+15)/16,rows=(mh+15)/16;
+    packetBlocks=(mh+rows-1)/rows;
+    packetSliceCapacity=mw*rows*4096;
+    packetCapacity=size_t(packetBlocks)*packetSliceCapacity;
     packetScratch=buffer(packetCapacity,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     packetOutput=buffer(packetCapacity,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     packetMeta=buffer(size_t(2+2*packetBlocks+3*((packetBlocks+255)/256))*4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     packetMetaReadback=buffer(8,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
     packetReadback=buffer(packetCapacity,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
     D3D12_ROOT_PARAMETER p[5]{};
-    p[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;p[0].Constants={0,0,4};
+    p[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;p[0].Constants={0,0,6};
     p[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;p[1].Descriptor={0,0};
     for(UINT i=2;i<5;++i) { p[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;p[i].Descriptor={i-2,0}; }
     D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=5;desc.pParameters=p;
@@ -34,14 +36,14 @@ void packetRecord(unsigned frameIndex) {
     if(!encodePipeline) return;
     transition(intra.output.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     commands->SetComputeRootSignature(packetSignature.Get());
-    const UINT args[]={packetBlocks,options.qp,frameIndex,4096};
-    commands->SetComputeRoot32BitConstants(0,4,args,0);
+    const UINT args[]={packetBlocks,options.qp,frameIndex,packetSliceCapacity,(options.width+15)/16,(options.height+15)/16};
+    commands->SetComputeRoot32BitConstants(0,6,args,0);
     commands->SetComputeRootShaderResourceView(1,intra.output->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(2,packetScratch->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(3,packetMeta->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(4,packetOutput->GetGPUVirtualAddress());
     if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
-    commands->SetPipelineState(encodePipeline.Get());commands->Dispatch((packetBlocks+31)/32,1,1);
+    commands->SetPipelineState(encodePipeline.Get());commands->Dispatch(packetBlocks,1,1);
     packetBarrier();
     if(frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,7);
     commands->SetPipelineState(offsetPipeline.Get());commands->Dispatch((packetBlocks+255)/256,1,1);

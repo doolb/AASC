@@ -66,7 +66,7 @@ public:
     }
     std::vector<uint8_t> encode(const std::vector<int32_t>& planes,const std::vector<int32_t>& encoded,
                                 unsigned index,bool warming) {
-        if (options.videoMode=="intra") return probe::h264::intraFrame(encoded,options.width,options.height,options.qp,index);
+        if (options.videoMode=="intra") return probe::h264::intraFrame(encoded,options.width,options.height,options.qp,index,true);
         return warming ? warmupEncoder.frame(planes) : encoder.frame(planes);
     }
     void account(const std::vector<uint8_t>& packet) {

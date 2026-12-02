@@ -1,5 +1,24 @@
 # 自测
 
+## 编解码联合修复（2026-12-02，101最终构建）
+
+- CPU原4354项、90组解码参考（旧45+条带45，各6帧及4种截断）、4段实际NVENC参考通过；90组也经独立FFmpeg严格解码逐像素核验。反量化乘法前边界负例通过；CABAC level另有32767上限保护。
+- 101编码52组文件用例，各105轮GPU/CPU码流比较及6帧软件严格解码；9组内存对照各105轮GPU、100轮CPU；1026×4088边界及容量溢出拒绝通过，无DEVICE_HUNG。共享纹理用例为合成上传，不是DXGI桌面。
+- 自研压缩720p渐变/噪声与800p渐变各6帧，显式h264_cuvid/NVDEC输出与独立软件及重建参考完全一致。
+- 四段真实NVENC（Main三段、Baseline一段）各6帧，Compute驻留/回读各5次预热+6次正式，共88次有效解码及4个GPU截断负例通过；NVDEC也与同一软件参考逐像素一致。最终带算术保护构建再次跑完四段。
+- GPU旧45组首次Samples=6通过，条带45组首次Samples=1通过；最后带保护版本两套各Samples=1复测通过，每套540次有效解码及45个GPU截断负例。Samples=1仅验证正确性，不用于性能结论。
+- 插件生命周期6项通过。最终显式编译编码8个、解码3个CSO并按源码指纹收集；正常编解码仅使用缓存或内存编译，计时循环不写媒体文件。
+
+复现：先在子工程运行`npm run build:dx12-compute`、`npm run build:dx12-decode`及`npm run test:gpu-encoder`；Windows执行`npm run test:dx12-packet:windows -- -ProbeDirectory <编码工具> -OutputDirectory <报告> -FfmpegPath <原厂ffmpeg.exe>`。解码器工具目录执行：
+
+```powershell
+.\test-dx12-nvenc-decode-windows.ps1 -ProbeDirectory . -InputDirectory <四段NVENC目录> -OutputDirectory <新报告目录> -Samples 6
+.\test-dx12-decode-windows.ps1 -ProbeDirectory . -Fixtures <旧45组目录> -OutputDirectory <旧回归报告> -Samples 1
+.\test-dx12-decode-windows.ps1 -ProbeDirectory . -Fixtures <条带45组目录> -OutputDirectory <条带回归报告> -Samples 1
+```
+
+NVENC四段文件名与生成时profile保持在专用脚本中；NVDEC显式使用`-hwaccel cuda -hwaccel_output_format cuda -c:v h264_cuvid`，通过`hwdownload,format=nv12,format=yuv420p`输出I420，与独立软件解码按6帧长度及SHA256比较。自研三段也按同一方式对比。验证文件只在测试准备/结果核验阶段落盘，性能循环不写媒体。最终解码报告每段22次有效解码，原生DXGI失败不得计入通过。性能及完整范围见[任务报告](task/2026-12-02_Compute解码NVENC兼容修复.md)。
+
 ## NVENC兼容修复准备（2026-12-02）
 
 - 四段NVENC原始输入已从101取回，使用现有FFmpeg trace_headers成功解析；三段Main熵标记1，一段Baseline熵标记0，均IDR I-slice、首宏块0、逐行及开启去块，包含SEI。

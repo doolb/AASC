@@ -55,25 +55,31 @@ inline constexpr int blockScan[16]={0,1,4,5,2,3,6,7,8,9,12,13,10,11,14,15};
 // 每宏块 392 个系数（含8个色度DC）+384个重建像素。
 inline constexpr int intraStride=776;
 inline std::vector<uint8_t> intraFrame(const std::vector<int32_t>& data, uint32_t width, uint32_t height,
-                                     int qp, unsigned frameIndex) {
+                                     int qp, unsigned frameIndex, bool bands=false) {
     const unsigned count=((width+15)/16)*((height+15)/16);
     if (qp<0 || qp>51 || data.size()!=size_t(count)*intraStride) throw std::runtime_error("invalid intra data");
     std::vector<uint8_t> result;
     result.reserve(size_t(count)*128);
+    const unsigned mw=(width+15)/16,rows=(((height+15)/16)+15)/16;
+    const unsigned perSlice=bands?mw*rows:1;
+    std::vector<std::array<int,24>> allCounts(count);
+    Bits b;
     for (unsigned mb=0;mb<count;++mb) {
         const auto* coefficients=data.data()+mb*intraStride;
-        Bits b; b.ue(mb); b.ue(7); b.ue(0); b.put(0,4); b.ue(frameIndex%2);
-        b.put(0,1); b.put(0,1); b.se(qp-26); b.ue(1);
+        if(mb%perSlice==0) { b=Bits{}; b.ue(mb); b.ue(7); b.ue(0); b.put(0,4); b.ue(frameIndex%2);
+        b.put(0,1); b.put(0,1); b.se(qp-26); b.ue(1); }
         b.ue(0); // I_NxN，SPS只允许4×4变换
         b.put(65535,16); // 全部使用预测模式DC，预测模式本身也是DC
         b.ue(0); // intra_chroma_pred_mode = DC
         b.ue(0); // intra coded_block_pattern 映射：codeNum 0 -> CBP 47（所有AC和DC存在）
         b.se(0); // mb_qp_delta
-        std::array<int,16> counts{};
+        auto& counts=allCounts[mb];
+        const bool left=bands && mb%mw>0,top=bands && mb%perSlice>=mw;
         for (int index=0;index<16;++index) {
             const int raster=blockScan[index], x=raster%4,y=raster/4;
-            const int nc=x && y ? (counts[raster-1]+counts[raster-4]+1)/2 :
-                (x ? counts[raster-1] : (y ? counts[raster-4] : 0));
+            const int a=x?counts[raster-1]:(left?allCounts[mb-1][y*4+3]:0);
+            const int c=y?counts[raster-4]:(top?allCounts[mb-mw][12+x]:0);
+            const int nc=(x || left) && (y || top)?(a+c+1)/2:((x || left)?a:c);
             int scan[16]; for (int z=0;z<16;++z) scan[z]=coefficients[index*16+zigzag[z]];
             counts[raster]=cavlc(b,scan,16,nc);
         }
@@ -81,15 +87,19 @@ inline std::vector<uint8_t> intraFrame(const std::vector<int32_t>& data, uint32_
             cavlc(b,coefficients+384+plane*4,4,-1);
         }
         for (int plane=0;plane<2;++plane) {
-            std::array<int,4> nz{};
+            const int base=16+plane*4;
             for (int block=0;block<4;++block) {
                 const int x=block%2,y=block/2;
-                const int nc=x && y ? (nz[block-1]+nz[block-2]+1)/2 : (x ? nz[block-1] : (y ? nz[block-2] : 0));
+                const int a=x?counts[base+block-1]:(left?allCounts[mb-1][base+y*2+1]:0);
+                const int c=y?counts[base+block-2]:(top?allCounts[mb-mw][base+2+x]:0);
+                const int nc=(x || left) && (y || top)?(a+c+1)/2:((x || left)?a:c);
                 int ac[15]; for (int z=1;z<16;++z) ac[z-1]=coefficients[256+plane*64+block*16+zigzag[z]];
-                nz[block]=cavlc(b,ac,15,nc);
+                counts[base+block]=cavlc(b,ac,15,nc);
             }
         }
-        const auto packet=nal(0x65,b.finish()); result.insert(result.end(),packet.begin(),packet.end());
+        if((mb+1)%perSlice==0 || mb+1==count) {
+            const auto packet=nal(0x65,b.finish()); result.insert(result.end(),packet.begin(),packet.end());
+        }
     }
     return result;
 }

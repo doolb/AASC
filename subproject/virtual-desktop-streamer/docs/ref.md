@@ -19,3 +19,6 @@
 - [WebRTC统计标准](https://www.w3.org/TR/webrtc-stats/)：浏览器接收端packetsLost、jitter、framesDecoded和候选对RTT指标。
 
 - HttpListener 通配前缀与 HTTP.sys 规则：https://learn.microsoft.com/en-us/dotnet/api/system.net.httplistenerprefixcollection.add?view=netframework-4.7.1 （0.0.0.0 内部映射 + 前缀，不作为请求连接目标）。
+
+- [DXC v1.9.2609官方发布](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609)：cs_6_0解码核工具链，构建ZIP固定SHA256及白名单提取，许可与散列见`tools/Dx12DecodeProbe/third-party-notices.txt`。
+- [OpenH264固定提交](https://github.com/cisco/openh264/tree/78783f195ce116ecbaea83f7fac0ea8a355518b5)：参考CABAC概率/初始化和去块标准码表；保留BSD-2-Clause许可及具体文件SHA256，不调用其CPU解码器。

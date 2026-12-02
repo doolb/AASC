@@ -1,5 +1,14 @@
 # 变更记录
 
+### DX12 Compute 编解码互通修复
+
+- ✅ [2026-12-02] 修复101 GPU封装挂起与NVDEC兼容性；多宏块压缩slice和跨宏块上下文保留GPU CAVLC/NAL封装。
+  - 修改Dx12ComputeProbe预测、CAVLC、packet.hlsl、gpu-packet.h及原生共用编码核；52组文件、9组内存、边界/容量负例通过，三段自研码流经NVDEC逐像素验证。
+- ✅ [2026-12-02] 支持真实NVENC Main/CABAC及Baseline/CAVLC全IDR的Compute解码；参数解析、I4/I16预测、逆变换、去块在相应CPU头部/GPU像素阶段完成。
+  - 新增有界GPU熵状态、DXC构建与算术保护；90组CPU/FFmpeg参考、90组GPU回归及四段NVENC最终复测通过，插件6项通过。计时循环不写媒体文件；Compute解码仍约2–4秒/帧，性能未达实时。
+- ✅ [2026-12-02] 同步两套分发工具、DXC/许可证、8+3个源码指纹CSO、`gpu-encoder-1.0.0-7d24b81380b3.zip`和根`changlog.txt`，复制后核对SHA256/大小。
+  - 101真实DXGI首帧超时未通过，独立留在todo；本次没有切换在线原厂会话。完整结果见[联合修复任务](task/2026-12-02_Compute解码NVENC兼容修复.md)。
+
 ### NVENC Compute兼容修复方案
 
 - ✅ [2026-12-02] 按“修复”请求核对四段NVENC真实输入语法，形成可审阅改动方案；实现尚未修改。

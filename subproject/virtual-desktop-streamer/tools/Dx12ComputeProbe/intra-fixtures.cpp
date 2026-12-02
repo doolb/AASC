@@ -5,13 +5,15 @@
 #include <iostream>
 int main(int argc,char** argv) {
     try {
-        if (argc!=2) throw std::runtime_error("expected directory");
+        if (argc!=2 && argc!=3) throw std::runtime_error("expected directory");
         const std::filesystem::path dir(argv[1]); std::filesystem::create_directories(dir);
+        const bool bands=argc==3 && std::string(argv[2])=="bands";
         unsigned cases=0;
         for (int qp:{0,12,26,40,51}) for (const auto& pattern:probe::patterns) {
             probe::Options o; o.width=18; o.height=34; o.pattern=pattern;
             if (pattern=="black") { o.width=2; o.height=2; }
             if (pattern=="mixed") { o.width=6; o.height=10; }
+            if(bands) { o.width=98; o.height=578; }
             const auto stem=dir/(pattern+"-q"+std::to_string(qp));
             std::ofstream video(stem.string()+".h264",std::ios::binary),expected(stem.string()+".h264.expected.i420",std::ios::binary);
             std::ofstream original(stem.string()+".h264.original.i420",std::ios::binary),metadata(stem.string()+".json");
@@ -21,8 +23,8 @@ int main(int argc,char** argv) {
             for (unsigned frame=0;frame<6;++frame) {
                 for (auto& p:pixels) p^=0xffffff;
                 const auto yuv=probe::colorReference(pixels,o);
-                const auto blocks=probe::h264::intraReference(yuv,o.width,o.height,qp);
-                const auto bytes=probe::h264::intraFrame(blocks,o.width,o.height,qp,frame);
+                const auto blocks=probe::h264::intraReference(yuv,o.width,o.height,qp,bands);
+                const auto bytes=probe::h264::intraFrame(blocks,o.width,o.height,qp,frame,bands);
                 const auto recon=probe::h264::reconstructed(blocks,o.width,o.height);
                 video.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
                 for (int sample:recon) expected.put(char(sample));

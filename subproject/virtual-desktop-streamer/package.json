@@ -2,6 +2,7 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
+    "prepare:dxc": "node scripts/prepare-dxc.cjs",
     "build:dx12-decode": "node scripts/build-dx12-decode.cjs",
     "test:dx12-decode": "node scripts/build-dx12-decode.cjs test",
     "build:interactive-probe": "dotnet build tests/InteractiveProbePlugin/InteractiveProbePlugin.csproj -c Release",
@@ -44,6 +45,7 @@
     "publish:browser-media": "dotnet publish tools/BrowserMedia/BrowserMedia.csproj -c Release -r win-x64 --self-contained true -o artifacts/browser-media",
     "build:dx12-compute": "node scripts/build-dx12-compute.cjs",
     "test:dx12-compute": "node scripts/build-dx12-compute.cjs test",
+    "test:dx12-bands": "node scripts/build-dx12-compute.cjs bands",
     "test:dx12-intra": "node scripts/build-dx12-compute.cjs intra",
     "test:dx12-h264": "node scripts/build-dx12-compute.cjs h264",
     "test:dx12-h264:decode": "node scripts/test-dx12-h264.cjs",
@@ -58,6 +60,7 @@
     "test:dx12-packet:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-packet-windows.ps1",
     "package:gpu-encoder": "node scripts/package-gpu-encoder.cjs",
     "test:gpu-encoder": "dotnet run --project tests/GpuEncoderTests/GpuEncoderTests.csproj -c Release",
+    "test:dx12-nvenc-decode:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-nvenc-decode-windows.ps1",
     "test:dx12-decode:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-decode-windows.ps1",
     "test:gpu-encoder:stream": "node scripts/test-native-encoder-stream.cjs",
     "install:gpu-encoder:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-gpu-encoder-windows.ps1",

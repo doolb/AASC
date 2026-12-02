@@ -20,7 +20,7 @@ async function run(command, args) {
 
 async function main() {
     const mode = process.argv[2] || 'build';
-    if (!['build', 'test', 'h264', 'intra'].includes(mode)) throw new Error('mode must be build, test, h264 or intra');
+    if (!['build', 'test', 'h264', 'intra', 'bands'].includes(mode)) throw new Error('mode must be build, test, h264 or intra');
     await fs.mkdir(output, { recursive: true });
     // 编译器仅接受可执行文件路径，通过参数数组调用，不拼接shell命令。
     const nativeCompiler = process.env.DX12_PROBE_NATIVE_CXX || 'g++';
@@ -32,11 +32,11 @@ async function main() {
     await run(nativeCompiler, [...common, path.join(source, 'reference-tests.cpp'), '-o', referenceTest]);
     await run(referenceTest, []);
     if (mode === 'test') return;
-    if (mode === 'h264' || mode === 'intra') {
+    if (mode === 'h264' || mode === 'intra' || mode === 'bands') {
         const fixtureTool = path.join(output, process.platform === 'win32' ? 'h264-fixtures.exe' : 'h264-fixtures');
-        const fixtures = path.join(root, 'artifacts', mode === 'intra' ? 'dx12-intra-fixtures' : 'dx12-h264-fixtures');
-        await run(nativeCompiler, [...common, path.join(source, mode === 'intra' ? 'intra-fixtures.cpp' : 'h264-fixtures.cpp'), '-o', fixtureTool]);
-        await run(fixtureTool, [fixtures]);
+        const fixtures = path.join(root, 'artifacts', mode === 'bands' ? 'dx12-bands-fixtures' : mode === 'intra' ? 'dx12-intra-fixtures' : 'dx12-h264-fixtures');
+        await run(nativeCompiler, [...common, path.join(source, mode !== 'h264' ? 'intra-fixtures.cpp' : 'h264-fixtures.cpp'), '-o', fixtureTool]);
+        await run(fixtureTool, mode === 'bands' ? [fixtures, 'bands'] : [fixtures]);
         await run(process.execPath, [path.join(__dirname, 'test-dx12-h264.cjs'), fixtures]);
         return;
     }
