@@ -26,10 +26,11 @@ export function initExamples({openCopy,onHome}){
       });$('exampleStatus').textContent='';$('exampleOpen').disabled=false;
     }catch(error){if(token===request)$('exampleStatus').textContent='无法打开演示：'+error.message+'，请返回列表重试'}
   }
-  function close(){
+  function close(event){
+    event?.preventDefault();
     stop();dialog.hidden=true;onHome();
     // 触屏点击结束后再恢复焦点，避免合成鼠标事件重新聚焦画布。
-    requestAnimationFrame(()=>$('examples').focus());
+    setTimeout(()=>$('examples').focus(),0);
   }
   $('examples').onclick=()=>{$('home').hidden=true;dialog.hidden=false;list()};
   $('examplesClose').onclick=close;

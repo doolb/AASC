@@ -1,3 +1,9 @@
+## 2026-12-02 折纸示例旧缓存回归
+
+- 使用当前页面与 f11c4139 旧 example-player/example-view，在 SDDM DISPLAY=:0 复现“无法打开演示：Cannot read properties of null (reading 'width')”。旧模块通过已移除的 exampleCanvas 创建 WebGLRenderer。证据 tmp/gami-cache-repro/result.log。
+- 页面新增统一版本 importmap，模块入口及CSS同版本。新增 examples-cache 浏览器用例，模拟无版本旧播放器接口，验证当前版本不请求旧接口、仍使用原画布和动态导入同一scene，播放与继续操纸通过。初批鼠标45.2秒及旧缓存回归10.4秒通过。
+- npm run test:gami 的无图形批次49项通过，26项浏览器用例明确跳过；初批触屏在退出焦点断言超时，改为点击完成后的独立任务恢复焦点，触屏独立复验通过（122.8秒），证据tmp/gami-cache-touch.log及tmp/gami-cache-touch/。筛选占位不计真实用例。
+
 ## 2026-12-02 折纸示例通用场景
 
 - 运行 `npm run test:gami`，49 项几何及流程测试通过，25 项浏览器测试因该批次无 DISPLAY 明确跳过，36 个运行时模块语法检查通过。

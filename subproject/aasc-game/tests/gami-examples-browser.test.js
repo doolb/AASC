@@ -71,3 +71,39 @@ test('examples-playback: 从白纸连续播放全部33步到原作成品',{timeo
   const result=await page.evaluate(()=>JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0]),ref=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/gami-crane-reference.json')));
   assert.deepEqual(result.faces,ref.faces);assert.deepEqual(result.creases,ref.creases);assert.deepEqual(errors,[]);
 });
+
+
+test('examples-cache: 已缓存旧画布接口时加载统一版本的通用场景',{timeout:120000},async t=>{
+  const f=await fixture(t,{width:1100,height:820});if(!f)return;
+  const {page,errors}=f;
+  let legacyRequests=0;
+  await page.setRequestInterception(true);
+  page.on('request',request=>{
+    const url=new URL(request.url());
+    if(url.pathname.endsWith('/example-player.mjs')&&!url.search){
+      // 模拟浏览器缓存的旧播放器，其固定画布接口会重现空值 width 错误。
+      legacyRequests++;
+      request.respond({status:200,contentType:'text/javascript',body:"export function createExamplePlayer(){return document.getElementById('exampleCanvas').width}"});
+      return;
+    }
+    request.continue();
+  });
+  await page.evaluate(()=>{window.cacheTestCanvas=document.getElementById('view')});
+  await page.click('#examples');await page.click('[data-example="crane"]');
+  await page.waitForFunction(()=>document.getElementById('view').dataset.step==='0');
+  assert.equal(await page.$eval('#exampleStatus',e=>e.textContent),'');
+  assert.equal(legacyRequests,0,'当前模块图绕过无版本旧播放器缓存');
+  assert(await page.evaluate(()=>window.cacheTestCanvas===document.getElementById('view')));
+  const shared=await page.evaluate(async()=>{
+    const canvas=document.getElementById('view'),before=Number(canvas.dataset.draws);
+    const scene=await import('./scene.mjs');scene.draw();
+    return Number(canvas.dataset.draws)>before;
+  });
+  assert(shared,'动态导入的场景与播放器使用同一画布');
+  await page.click('#examplePlay');
+  await page.waitForFunction(()=>Number(document.getElementById('view').dataset.progress)>.1);
+  await page.click('#examplePlay');await page.click('#exampleOpen');
+  await page.waitForFunction(()=>!document.getElementById('studio').hidden);
+  assert.equal(await page.$$eval('canvas#view',elements=>elements.length),1);
+  assert.deepEqual(errors,[]);
+});
