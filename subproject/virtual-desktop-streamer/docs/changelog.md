@@ -1,5 +1,11 @@
 # 变更记录
 
+### Compute解码NVENC码流兼容性验证
+
+- ✅ [2026-12-02] 按用户要求在101实测三段NVENC Main码流及一段新增Baseline/CAVLC/全I码流。
+  - 四段Compute均退出1，错误`SPS outside current encoder subset`；新增Baseline参考严格软件解码6帧通过（8294400字节）。错误在CPU参数集检查阶段，尚未创建GPU解码器，不产生可比较的GPU解码耗时。
+  - 确认当前固定SPS/PPS和独立宏块slice契约，不能靠调整profile或删除参数集检查直接兼容。更新design/spec/self-test/task/todo；未改代码、生产程序或分发，原始报告保存在artifacts/codec-101。
+
 ### 101唤醒与NVIDIA编解码实测
 
 - ✅ [2026-12-02] WOL唤醒101并完成可运行路径的CPU/Compute/NVENC编码及Compute/NVDEC解码测试。

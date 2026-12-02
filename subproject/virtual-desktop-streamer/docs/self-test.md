@@ -1,5 +1,12 @@
 # 自测
 
+## Compute直接解码NVENC输出（2026-12-02）
+
+- 101现有Main三段：720p渐变、720p噪声、800p渐变；直接传入现有Compute解码EXE及先前验证的软件参考，均退出1且报SPS outside current encoder subset。
+- 新增NVENC参数profile=baseline/coder=cavlc/g=1/bf=0，720p渐变6帧；编码成功，软件严格解码成功且输出8294400字节，Compute同样在SPS检查拒绝。
+- 四段均未进入GpuDecoder，既不计为成功解码也不用于性能比较；输入SHA、参考SHA/大小及退出码保存在artifacts/codec-101/compute-decode-nvenc*.json。
+- 只执行现有工具，未改实现，不重跑无关构建或既有45组矩阵；当前支持子集的既有正例结果保持独立。
+
 ## 101编解码对照（2026-12-02）
 
 - WOL后SSH/ARP确认winblueg2、MAC30:9C:23:6D:0D:BE；工具包远端SHA-256与本地一致。

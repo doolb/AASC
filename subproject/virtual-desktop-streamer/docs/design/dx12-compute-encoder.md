@@ -1,5 +1,13 @@
 # DX12 Compute 编码原型
 
+## Compute直接解码NVENC输出（2026-12-02实测）
+
+按用户要求在101直接调用现有Dx12DecodeProbe，输入此前NVENC生成的720p渐变、720p噪声、800p渐变Main码流，参考为已验证的软件I420输出。三组均退出1并返回`SPS outside current encoder subset`。再独立生成720p渐变6帧：沿用p1/ull/QP26/g1/bf0，额外指定`-profile:v baseline -coder cavlc`；FFmpeg识别Constrained Baseline，严格软件解码6帧成功（8294400字节），Compute仍在同一SPS检查处拒绝。
+
+源码证据：`tools/Dx12DecodeProbe/stream.h::parse`将SPS/PPS与自研Encoder生成的头逐字节比较；main在创建GpuDecoder前调用parse。因此这四次失败发生于CPU输入验证，GPU解码没有运行，不能据此判断NVENC码流的Compute解码速度或GPU性能。仅改NVENC为Baseline/CAVLC/全I并不足以满足当前契约。
+
+后续若扩展兼容，需要语义解析SPS/PPS、处理辅助NAL及实际slice/宏块布局，并扩展对应预测、上下文、去块等必要语法；Main/CABAC另需支持。现有GPU核只支持每宏块独立slice、I4x4 DC及固定子集，不能只删除SPS比较就宣称支持NVENC。本轮仅测试与阅读源码，未修改解码器。报告`artifacts/codec-101/compute-decode-nvenc.json`及`compute-decode-nvenc-baseline.json`。
+
 ## 101 NVIDIA对照测试（2026-12-02）
 
 用户指定101测试Compute/CPU/NVENC编码及Compute/NVDEC解码，随后授权WOL。历史ARP及remote-gamepad使用文档确认MAC为`30:9C:23:6D:0D:BE`；从192.168.1.39/br0发送UDP7/9子网/有限广播和以太网魔术包后，SSH恢复，ARP再次匹配。主机winblueg2，Windows 10 19045，Ryzen 5 5500（6核12线程），RTX 2080 Ti，驱动591.86；nvidia-smi报告22528 MiB。仅使用独立测试目录，未部署或修改原厂运行程序。
