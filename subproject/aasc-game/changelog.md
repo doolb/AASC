@@ -4,6 +4,9 @@
   - scene.mjs将额外折痕偏移由固定0.001改为min(0.001,纸厚×0.1)，使其小于纸厚25%的层间净间隙；index统一模块版本更新为20261202-4。第15步非共面显示层位移问题继续保留todo。
   - 新增examples-flip浏览器回归，修改前60%翻面时距相邻中面0.000205，低于半纸厚0.00053，断言失败复现。同步design/spec/task/todo/self-test，修改后50项几何/流程及SDDM :0鼠标、触屏、翻面侧视三项实际用例通过，侧视覆盖60%/70%/80%，证据tmp/gami-flip-after.log和tmp/gami-flip-after/；发布结果另记。
 
+  - [2026-12-02] 代码 `5f6f13c7` 已原子发布到 https://c.aasc.us/mnt/game/gami/ ，38个静态文件共968122字节，公网38资源及首页均HTTP200、大小与SHA-256一致。37个20261202-4版本化样式/模块地址首次出现TLS连接EOF，重试后全部校验通过。清单摘要 `e176e393946a34d1128900a6e4c3ecf6d5550c5e375f954907b8495dc84ce897`，旧版保留于 `/home/as/a/game/gami.backup-gami-publish-flip-20261202-nsej2ey5`。
+  - 公网SDDM DISPLAY=:0有界面Chromium旧缓存与翻面侧视两项实际复验通过（9.6秒、8.2秒），翻面60%/70%/80%的实际折痕线顶点均未进入相邻纸层，保持预期整纸旋转，零页面及游戏资源错误。证据 `tmp/gami-publish-flip-20261202-nsej2ey5/`、`tmp/gami-flip-public.log`、`tmp/gami-flip-public/`。筛选文件占位不计实际用例，本次纯发布仅补充变更日志。
+
 ### 鸢一折纸第16步显示核查
 
 - ✅ [2026-12-02] 完成第14至17步的28帧数值检查与SDDM :0公网9个进度画面对照。
