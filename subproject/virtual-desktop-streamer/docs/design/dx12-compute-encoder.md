@@ -376,3 +376,9 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 交付：更新分发`withplugin/AASC/Tools/Dx12ComputeProbe`（原生DLL、探针、9个当前指纹CSO、自测脚本和清单）、`Tools/GpuEncoder/gpu-encoder-1.0.0-1857a19c1a60.zip`及根`changlog.txt`。ZIP 4940714字节，SHA256 `9433caaf52205241b6e6621d45fef8047ddd0ffc886f094f295bb283cf2d8932`；包内19个文件和9个CSO均校验，分发文件复制后核对大小/SHA256。修复打包白名单漏掉含大写groupOffsets入口的缓存文件。
 
 限制：本轮只优化编码，Compute解码仍维持前轮约2–4秒/帧；101真实DXGI首帧超时仍待处理，未用合成纹理替代真实采集验收。本轮没有测试61、修改Offline发布状态、升级在线插件/原厂会话或更改C ABI。
+
+## 2026-12-02 分发后DXGI复测
+
+仅101/RTX2080Ti、原厂DISPLAY49 1920×1080实测。从已安装remote-gamepad.dll加载截图实现，在交互会话验证冷启动、静态缓存、桌面变化和仅鼠标变化；冷启动返回dxgi（163.8802ms），10次静态全部复用同一会话缓存（7.2011–7.8255ms），8次pointerOnly均成功返回；窗口颜色变化替换缓存并改变哈希。原生DXGI→Compute连续1000正式帧通过，p50/p95=16.9909/24.6461ms，fresh=1、cached=1004、pointerEvents=203、rebuilds=0（计数包含5预热）。截图耗时含JPEG编码，原生耗时含采集与编码，均不是纯DXGI耗时。
+
+沿用npm test:dxgi:windows与test:native-dxgi:windows。本轮临时测试脚本仅跳过截图文件保存，保留尺寸/哈希验证；未修改生产代码，未切换显示模式，未重启Streamer，未测试61。报告artifacts/dxgi-retest-20261202；媒体文件0，临时任务已注销。

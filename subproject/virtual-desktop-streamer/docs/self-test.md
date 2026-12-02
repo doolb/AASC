@@ -189,3 +189,7 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 `npm run test:virtual-monitor:windows -- -AssemblyDirectory <三DLL目录> -ReportPath <JSON> [-Cycle]`测试真实Windows后端及隔离WS；Cycle要求开始无有效屏，会创建/改尺寸/移除/重建。目录需含Aasc.Streamer.Plugin.Sdk.dll、Aasc.Streamer.Plugin.Host.dll、Aasc.Streamer.Plugin.RemoteGamepad.dll。
 
 `npm run test:virtual-monitor:installed -- -PluginHome <数据目录> -ReportPath <JSON>`验证实际宿主，读取本机令牌但不输出，设置auto/1920×1080并验证已有输出复用和非自建目标删除拒绝。101和61均通过；101额外真实Cycle、1000帧1080p DXGI/Compute及6帧内存NVDEC对照通过。报告在artifacts/virtual-monitor-verification-20261202。GameViewer热插拔/整机重启和原厂头显编码接入不在本次通过范围。
+
+## 分发后DXGI再次实测（2026-12-02）
+
+101 RTX2080Ti / DISPLAY49 / 1920×1080：test:dxgi:windows与test:native-dxgi:windows均退出0。已安装插件DLL冷启动直接dxgi 163.8802ms；静态缓存10/10，7.2011–7.8255ms；内容更新哈希变化、仅鼠标更新8/8且全程同一会话。原生1000帧p50/p95 16.9909/24.6461ms、重建0、fresh1/cached1004/pointer203，计数含5预热。未改显示模式；媒体文件0；完整报告artifacts/dxgi-retest-20261202。

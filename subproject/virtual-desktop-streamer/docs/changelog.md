@@ -354,3 +354,10 @@
   - `VirtualMonitorChecks.cs`、两种Windows测试脚本及npm入口同步；完整构建成功，280项自测通过。101真实创建/改尺寸/移除/重建及101、61实际宿主认证接口均通过；61保留1280×800实体屏，101原厂屏1920×1080。
   - 101 RTX2080Ti连续DXGI/Compute编码1000帧，p50 24.3403ms、p95 24.485ms、重建0；内存管道6帧NVDEC与软件解码一致，媒体写盘0。不代表原厂头显会话已接入自研编码器。
   - 更新withplugin分发目录Host/SDK/remote-gamepad及清单、`changlog.txt`，附`AASC/Tools/VirtualMonitor`说明和自测；已安装两机并通过HTTP200及插件运行检查，保留各自EXE字节和安装备份。详细报告与备份位置见`design/virtual-monitor-control.md`。
+
+### 分发后DXGI复测
+
+- ✅ [2026-12-02] 101/RTX2080Ti在当前原厂1920×1080虚拟屏上复测通过；仅测试和文档记录，未修改生产代码。
+  - 已安装插件DLL冷启动直接DXGI约163.88ms；10次静态缓存复用约7.2–7.8ms，8次仅鼠标变化通过，桌面变化替换缓存。
+  - 原生DXGI→Compute连续1000帧通过，p50/p95=16.9909/24.6461ms，重建0；这包含采集和编码，非纯DXGI耗时。
+  - 复用npm的两项Windows自测，临时副本跳过图片保存；报告artifacts/dxgi-retest-20261202，媒体文件0，已清理测试任务。设计/伪代码/自测与待验证边界同步。
