@@ -4,6 +4,7 @@
 #include <map>
 #include <atomic>
 #include "rate-control.h"
+#include "desktop-scale.h"
 
 namespace {
 struct PhysicalDpi {
@@ -42,8 +43,8 @@ struct NativeSession {
     unsigned frame=0;
     UINT captureOutput=0;
     double lastMs=0;
-    NativeSession(unsigned w,unsigned h,unsigned qp,int adapter,const fs::path& shaders,bool capture=false) {
-        unsigned rotation=0;
+    NativeSession(unsigned w,unsigned h,unsigned qp,int adapter,const fs::path& shaders,bool capture=false,unsigned maxWidth=0,unsigned maxHeight=0,bool orient=false) {
+        unsigned rotation=0; const unsigned sourceWidth=w,sourceHeight=h;
         if(capture) {
             const auto selection=primaryDesktop(); adapter=selection.adapter; captureOutput=selection.output;
             const auto& d=selection.description;
@@ -51,10 +52,11 @@ struct NativeSession {
                 throw Failure("capture logical dimensions",E_INVALIDARG,std::to_string(d.DesktopCoordinates.right-d.DesktopCoordinates.left)+"x"+std::to_string(d.DesktopCoordinates.bottom-d.DesktopCoordinates.top));
             rotation=d.Rotation>=DXGI_MODE_ROTATION_ROTATE90?unsigned(d.Rotation)-1:0;
         }
+        const auto size=desktop_scale::fit(w,h,maxWidth,maxHeight,orient); w=size.width;h=size.height;
         options=probe::parseOptions({"--width",std::to_string(w),"--height",std::to_string(h),
             "--qp",std::to_string(qp),"--adapter",std::to_string(adapter),"--input","shared-texture",
             "--video-mode","intra","--entropy","gpu","--verification","packet","--encode-sink","memory"});
-        gpu=std::make_unique<GpuProbe>(options,shaders,rotation);
+        gpu=std::make_unique<GpuProbe>(options,shaders,rotation,sourceWidth,sourceHeight);
         headers=probe::h264::Encoder(w,h).headers();
     }
     void encode(ID3D11Texture2D* texture) {
@@ -82,7 +84,9 @@ struct DesktopSession {
     fs::path shaders;
     RateControl rate;
     unsigned generation=0, failures=0, usedQp=26;
+    unsigned maxWidth=0,maxHeight=0; bool orient=false;
     Clock::time_point started=Clock::now(), previous=started;
+    Clock::time_point retryAfter{};
     int64_t timestamp=0,duration=0;
     DesktopSession(unsigned qp,unsigned fps,unsigned bitrate,const wchar_t* path):shaders(path) {
         if(qp>51 || fps<1 || fps>120) throw std::runtime_error("invalid desktop configuration");
@@ -90,11 +94,12 @@ struct DesktopSession {
     }
     bool read() {
         PhysicalDpi dpi;
+        if(Clock::now()<retryAfter) return false;
         try {
             if(!encoder) {
                 const auto d=primaryDesktop().description;
                 encoder=std::make_unique<NativeSession>(unsigned(d.DesktopCoordinates.right-d.DesktopCoordinates.left),
-                    unsigned(d.DesktopCoordinates.bottom-d.DesktopCoordinates.top),rate.qp,0,shaders,true);
+                    unsigned(d.DesktopCoordinates.bottom-d.DesktopCoordinates.top),rate.qp,0,shaders,true,maxWidth,maxHeight,orient);
                 encoder->desktop=std::make_unique<DesktopInput>(encoder->gpu->inputDevice(),encoder->captureOutput);
                 ++generation;
             }
@@ -109,9 +114,12 @@ struct DesktopSession {
             return true;
         } catch(const Failure& failure) {
             const bool recoverable=failure.hr==DXGI_ERROR_ACCESS_LOST || failure.hr==DXGI_ERROR_DEVICE_REMOVED ||
-                failure.hr==DXGI_ERROR_DEVICE_RESET || failure.hr==DXGI_ERROR_NOT_FOUND || failure.hr==DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+                failure.hr==DXGI_ERROR_DEVICE_RESET || failure.hr==DXGI_ERROR_NOT_FOUND || failure.hr==DXGI_ERROR_NOT_CURRENTLY_AVAILABLE ||
+                (failure.hr==E_ACCESSDENIED && failure.stage=="DuplicateOutput");
             encoder.reset();
             if(!recoverable || ++failures>30) throw;
+            // 桌面切换的短暂拒绝遵循微软示例重试；不改变权限，也不忙等占用全局会话锁。
+            retryAfter=Clock::now()+std::chrono::milliseconds(100);
             return false;
         }
     }
@@ -157,6 +165,14 @@ __declspec(dllexport) int __cdecl AascDesktopCreate(unsigned qp,unsigned fps,uns
     return guarded([&]{ if(!id || !shaders) throw std::runtime_error("null desktop argument");
         auto session=std::make_unique<DesktopSession>(qp,fps,bitrate,shaders); *id=nextSession++; desktops.emplace(*id,std::move(session)); });
 }
+// 新增入口保留原创建ABI，避免旧插件以错误参数布局调用。
+__declspec(dllexport) int __cdecl AascDesktopCreateScaled(unsigned qp,unsigned fps,unsigned bitrate,unsigned mw,unsigned mh,unsigned orient,const wchar_t* shaders,uint64_t* id) {
+    return guarded([&]{ if(!id || !shaders || orient>1) throw std::runtime_error("invalid scaled desktop argument");
+        desktop_scale::validate(mw,mh);
+        auto session=std::make_unique<DesktopSession>(qp,fps,bitrate,shaders);
+        session->maxWidth=mw;session->maxHeight=mh;session->orient=orient!=0;
+        *id=nextSession++;desktops.emplace(*id,std::move(session)); });
+}
 // 元数据为固定宽度标量，避免跨语言结构布局差异；无画面时length=0，调用方执行有界首帧等待。
 __declspec(dllexport) int __cdecl AascDesktopRead(uint64_t id,unsigned char* output,unsigned capacity,unsigned* length,
     int64_t* metadata,double* stats) {
@@ -189,8 +205,10 @@ int main(int argc,char** argv) {
         if(argc<4) throw std::runtime_error("NativeEncoderProbe shader-dir width height [output.h264] [frames]");
         std::unique_ptr<NativeSession> session;
         unsigned rebuilds=0,fresh=0,reused=0,pointerEvents=0;
+        const unsigned maxWidth=argc>6?unsigned(std::stoul(argv[6])):0,maxHeight=argc>7?unsigned(std::stoul(argv[7])):0;
+        uint64_t encodedBytes=0;
         const auto create=[&](unsigned width,unsigned height) {
-            session=std::make_unique<NativeSession>(width,height,26,0,fs::path(argv[1]),true);
+            session=std::make_unique<NativeSession>(width,height,26,0,fs::path(argv[1]),true,maxWidth,maxHeight,true);
             session->desktop=std::make_unique<DesktopInput>(session->gpu->inputDevice(),session->captureOutput);
         };
         create(unsigned(std::stoul(argv[2])),unsigned(std::stoul(argv[3])));
@@ -205,7 +223,7 @@ int main(int argc,char** argv) {
                 while(!texture && elapsed(started)<5000) texture=session->desktop->acquire(100);
                 if(!texture) throw std::runtime_error("initial desktop unavailable after 5 seconds");
                 session->encode(texture);
-                if(i>=5) times.push_back(session->lastMs);
+                if(i>=5) {times.push_back(session->lastMs);encodedBytes+=session->result.size();}
                 if(output && i>=5 && i<11) output.write(reinterpret_cast<const char*>(session->result.data()),std::streamsize(session->result.size()));
                 ++i;
             }
@@ -221,6 +239,7 @@ int main(int argc,char** argv) {
         }
         std::sort(times.begin(),times.end());
         std::cout << "{\"ok\":true,\"source\":\"dxgi\",\"pixelCpuReadback\":false,\"cursorComposited\":false,\"frames\":" << frames
+            << ",\"encodedBytes\":" << encodedBytes << ",\"qp\":26,\"estimated30fpsBitrate\":" << (encodedBytes*8*30/frames)
             << ",\"p50Ms\":" << times[(times.size()-1)/2] << ",\"p95Ms\":" << times[(times.size()*95-1)/100]
             << ",\"rebuilds\":" << rebuilds << ",\"width\":" << session->options.width << ",\"height\":" << session->options.height
             << ",\"fresh\":" << fresh+session->desktop->fresh << ",\"cached\":" << reused+session->desktop->reused

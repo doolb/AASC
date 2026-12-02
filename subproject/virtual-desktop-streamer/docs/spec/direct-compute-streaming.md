@@ -82,3 +82,44 @@ WebRTC部署防火墙：管理API回环地址不等于媒体绑定地址
 host.listen-address=0.0.0.0 → UDP LocalAddress=Any，仍限制程序路径和RemoteAddress=LocalSubnet
 指定监听地址 → UDP仅允许该地址；不新增控制端口
 ```
+
+## GPU缩放伪代码（已实现）
+
+```text
+已有声明：DesktopSession、NativeSession、GpuProbe、SharedTexture、OptionStore、DirectVideoBridge
+新增定义：encodingResolution档位；maxWidth/maxHeight自定义边界；采集逻辑尺寸；源纹理尺寸；编码输出尺寸
+预设映射：1080p→1920×1080；900p→1600×900；720p→1280×720；540p→960×540；360p→640×360
+配置消息 → 校验type、scope及source/预设/custom枚举
+custom → 两边均为16至4096偶数且边界面积不超过4194304；缺失、非整数或越界 → 拒绝
+其他档位 → 清除残留自定义边界；规范化配置 → 原子保存 → 广播权威配置
+初始化或重连 → 补发当前档位；直接媒体源缺省720p；配置变化用于下一会话
+SDK未指定边界 → 原尺寸；旧AascDesktopCreate → 保持原行为
+AascDesktopCreateScaled → 验证边界 → 在主屏逻辑尺寸内计算输出
+source → 原尺寸并沿用现有上限校验
+预设边界 → 查询映射；源为竖屏则交换宽高
+custom边界 → 使用用户宽高，不自动交换
+比例 = 最小值(1, 边界宽/采集宽, 边界高/采集高)
+输出宽高 = 采集宽高乘比例后向下对齐偶数；过小或不合法尺寸 → 明确拒绝
+源纹理尺寸 = 按采集方向还原纹理宽高
+共享纹理分配及CopyResource校验 → 源纹理尺寸
+YUV缓冲、宏块、slice及SPS → 输出宽高
+同尺寸 → 原有整数坐标Load；缩小时 → 目标像素中心映射源逻辑坐标
+源坐标 → 边界夹取 → 旋转逆映射 → 四邻域采样；Q8像素中心权重、整数双线性累加后加32768右移16位统一舍入
+缩放RGB → 现有BT.709 limited YUV420 → Compute H264
+真实输出尺寸、时间戳和generation → fMP4/RTC共同使用
+显示模式变化或失效 → 清除旧采集与编码资源 → 重新计算尺寸 → 新generation及SPS
+DuplicateOutput在切换期间返回E_ACCESSDENIED → 清除失败资源，至少间隔100ms再试；连续最多30次，首帧仍受10秒超时限制
+重试只使用当前用户原有权限；不返回旧桌面缓存，不提升权限，不回退GDI
+固定场景/帧率/QP → 比较source与720p的编码字节、P50/P95及实际网络字节
+同一对照条件 → 补测900p/540p/360p；1080p同尺寸与custom边界 → 验证解码及尺寸
+实际降码率比例 → 只取实测结果，不使用像素数量推算代替
+```
+
+```text
+验证入口 → npm test、test:browser-media、test:gpu-encoder、build:dx12-compute
+分步构建 → build:dx12-native / build:dx12-probe / build:dx12-scale；已构建资源清单 → package:dx12-compute
+test:scale:native:windows → 48组CPU/GPU像素及packet对照 → 固定桌面七档100帧 → 记录字节和P50/P95 → 关闭测试窗口
+ test:scale:ws → 保存原配置 → 七档配置及NVDEC/软件解码 → 校验真实尺寸 → finally恢复配置
+VD_DIRECT_SCALE_TEST=1 + test:direct:rtc → 七档实际浏览器解码 → finally恢复配置
+普通test:direct:rtc → 60秒时钟/帧数与10次启停；VD_DIRECT_MODE_TEST=1 → 主屏变更、按编码边界验收并恢复显示模式
+```

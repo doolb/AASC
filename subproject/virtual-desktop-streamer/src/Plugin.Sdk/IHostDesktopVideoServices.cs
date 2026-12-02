@@ -23,6 +23,10 @@ namespace Aasc.Streamer.Plugin.Sdk
         public int FrameRate { get; set; } = 30;
         public int TargetBitrate { get; set; } = 1500000;
         public int Qp { get; set; } = 26;
+        // 两边为0表示原尺寸；预设可随桌面方向交换边界，自定义边界保持用户指定方向。
+        public int MaxWidth { get; set; }
+        public int MaxHeight { get; set; }
+        public bool OrientBounds { get; set; }
     }
     [Serializable]
     public sealed class DesktopVideoFrame

@@ -231,3 +231,15 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 - test:direct:rtc：参数为浏览器CDP URL、页面URL、令牌文件、报告文件；真实浏览器60秒及10次启停。VD_DIRECT_MODE_TEST=1检查虚拟屏720p/原尺寸切换并finally恢复；VD_DIRECT_SMOKE=1仅基本连接，不作性能压测。
 - 101：WS2046帧、RTC1450新增帧/60秒、10重启和mode重建通过；WPF30帧DXGI输出；音频能量非零。61：1280×800基本WS与RTC连接通过，不报告性能。
 - 低码率饱和和原厂来源像素哈希差异是已记录限制，不能把解码成功写成严格带宽达标或所有来源逐像素一致。媒体文件0，原始报告在artifacts/direct-stream-verification-20261202。
+
+## 缩放验收结果（2026-12-02）
+
+- 本地313项Host检查、30项BrowserMedia检查、4372项CPU参考及GPU提供者生命周期套件通过；生产net471与Windows原生DLL构建通过。
+- 101/2080Ti：48组GPU/CPU颜色像素及H264完整packet对照一致，覆盖gradient/checker/noise/mixed、四方向、原尺寸/2倍/1.5倍缩小；同一原生进程8次不同尺寸创建/读取/销毁通过。
+- WS和WebRTC全部7档实际输出尺寸通过；WS每档5秒，NVDEC和软件解码逐像素一致。720p WS 60.000秒2474帧硬软解码一致；RTC 60.036秒1466帧，10次启停通过。显示模式720p→1080p时输出均限制为720p，generation从3变4且持续解码。
+- 固定1920×1080桌面图、QP26、每档100帧：source与1080p编码字节完全相同；900p/720p/540p/360p分别减少29.1%/49.3%/64.6%/79.0%；custom 1024×768边界输出1024×576，减少60.5%。这不是网络吞吐或任意游戏画面的保证值；原始P50/P95保存在native-matrix.json，单轮数据不推断稳定加速倍数。
+- 初次连续重连遇到DuplicateOutput E_ACCESSDENIED，增加100ms间隔、最多30次重试后完成上述逐档和重连测试；没有提升权限或回退采集来源。初次测试脚本UTF-8无BOM导致Windows PowerShell解析错误，已修复并重跑。最终48组对照还包含非整数缩放比例。
+- 101和61均部署GPU包1.0.0-ef976a6604c1，Host/SDK与RemoteGamepad文件摘要验证；61仅功能检查，WS与RTC均1152×720，RTC18个解码帧，未测性能。
+- 分发withplugin同步Host/SDK、RemoteGamepad、GPU包、原生工具/着色器与changlog.txt；生产视频不写盘。报告目录artifacts/scale-verification-20261202。
+
+限制：低带宽720p复杂桌面在QP51仍约5.75Mbps编码产码率，高于1.5Mbps视频目标；未实现P帧、硬限速、自适应切档或光标形状合成。无人工AV同步/画质主观评分，RTC本次静音桌面的音频能量为0，不能据此宣称已测听感。原厂native视频来源不应用缩放配置。

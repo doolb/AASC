@@ -10,15 +10,17 @@ namespace Aasc.Streamer.Plugin.GpuEncoder
     {
         private readonly List<DesktopSession> desktops=new List<DesktopSession>();
         private DesktopCreate? desktopCreate;
+        private DesktopCreateScaled? desktopCreateScaled;
         private DesktopRead? desktopRead;
         private DesktopConfigure? desktopConfigure;
         private Destroy? desktopDestroy;
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int DesktopCreate(uint qp,uint fps,uint bitrate,[MarshalAs(UnmanagedType.LPWStr)] string shaders,out ulong id);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int DesktopCreateScaled(uint qp,uint fps,uint bitrate,uint maxWidth,uint maxHeight,uint orient,[MarshalAs(UnmanagedType.LPWStr)] string shaders,out ulong id);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int DesktopRead(ulong id,[Out] byte[] output,uint capacity,out uint length,[Out] long[] metadata,[Out] double[] stats);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int DesktopConfigure(ulong id,uint bitrate);
         private void ResolveDesktop()
         {
-            desktopCreate=Resolve<DesktopCreate>("AascDesktopCreate"); desktopRead=Resolve<DesktopRead>("AascDesktopRead");
+            desktopCreate=Resolve<DesktopCreate>("AascDesktopCreate"); desktopCreateScaled=Resolve<DesktopCreateScaled>("AascDesktopCreateScaled"); desktopRead=Resolve<DesktopRead>("AascDesktopRead");
             desktopConfigure=Resolve<DesktopConfigure>("AascDesktopConfigure"); desktopDestroy=Resolve<Destroy>("AascDesktopDestroy");
         }
         public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration)
@@ -26,10 +28,15 @@ namespace Aasc.Streamer.Plugin.GpuEncoder
             if(configuration==null || configuration.Qp<0 || configuration.Qp>51 || configuration.FrameRate<1 || configuration.FrameRate>120)
                 throw new ArgumentException("桌面编码配置无效");
             ValidateBitrate(configuration.TargetBitrate);
+            int w=configuration.MaxWidth,h=configuration.MaxHeight;
+            if((w!=0 || h!=0) && (w<16 || h<16 || w>4096 || h>4096 || (w&1)!=0 || (h&1)!=0 || (long)w*h>4194304))
+                throw new ArgumentException("编码尺寸边界无效");
             lock(gate)
             {
                 if(library==IntPtr.Zero) throw new ObjectDisposedException(nameof(GpuEncoderPlugin));
-                Check(desktopCreate!((uint)configuration.Qp,(uint)configuration.FrameRate,(uint)configuration.TargetBitrate,shaders,out ulong id));
+                ulong id;
+                if(w==0 && h==0) Check(desktopCreate!((uint)configuration.Qp,(uint)configuration.FrameRate,(uint)configuration.TargetBitrate,shaders,out id));
+                else Check(desktopCreateScaled!((uint)configuration.Qp,(uint)configuration.FrameRate,(uint)configuration.TargetBitrate,(uint)w,(uint)h,configuration.OrientBounds?1u:0u,shaders,out id));
                 DesktopSession session=new DesktopSession(this,id); desktops.Add(session); return session;
             }
         }

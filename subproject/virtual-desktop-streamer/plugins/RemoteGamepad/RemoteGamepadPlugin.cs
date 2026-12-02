@@ -18,6 +18,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     {
         [DataMember(Name = "type")] public string Type { get; set; } = "";
         [DataMember(Name="mediaSource",EmitDefaultValue=false)] public string? MediaSource { get; set; }
+        [DataMember(Name="encodingResolution",EmitDefaultValue=false)] public string? EncodingResolution { get; set; }
+        [DataMember(Name="maxWidth")] public int MaxWidth { get; set; }
+        [DataMember(Name="maxHeight")] public int MaxHeight { get; set; }
         [DataMember(Name="monitorMode", EmitDefaultValue=false)] public string? MonitorMode { get; set; }
         [DataMember(Name="target", EmitDefaultValue=false)] public string? Target { get; set; }
         [DataMember(Name="width")] public int Width { get; set; }
@@ -270,6 +273,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             case "config.set":
                                 await configGate.WaitAsync(cancel.Token).ConfigureAwait(false);
                                 try {
+                                    if(request.Scope == "video.resolution") {
+                                        RemoteOptions normalized;
+                                        try { normalized=options!.SetResolution(request.EncodingResolution??"",request.MaxWidth,request.MaxHeight); }
+                                        catch(ArgumentException) { await ReplyAsync(socket,send,new RemoteReply {Type="operation.error",Id=request.Id,Error="invalid_encoding_resolution"},cancel.Token).ConfigureAwait(false);break; }
+                                        await BroadcastAsync(new RemoteReply {Type="config.current",Scope="video.resolution",Id=request.Id,Data=Json(normalized)},cancel.Token).ConfigureAwait(false);break;
+                                    }
                                     if(request.Scope == "video.source") {
                                         RemoteOptions normalized;
                                         try { normalized=options!.SetMediaSource(request.MediaSource??"auto"); }
@@ -449,7 +458,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             source=OptionStore.NormalizeSource(source);
             IHostDesktopVideoServices? desktop=host as IHostDesktopVideoServices;
-            if(source!="native" && desktop?.DesktopVideoAvailable==true) return new DirectVideoBridge(desktop,session,rtc,host!.GetCapabilities().Audio);
+            if(source!="native" && desktop?.DesktopVideoAvailable==true) return new DirectVideoBridge(desktop,session,rtc,host!.GetCapabilities().Audio,options!.Read());
             if(source=="compute")throw new NotSupportedException("compute_unavailable");
             return new NativeVideoBridge(host!.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);
         }

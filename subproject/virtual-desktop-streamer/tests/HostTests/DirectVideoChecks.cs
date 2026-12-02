@@ -23,17 +23,31 @@ internal static class DirectVideoChecks
         bool rejected=false;try{Aasc.Streamer.Media.DirectVideoPacket.Parse(new byte[40]);}catch(InvalidDataException){rejected=true;}check(rejected,"直接包拒绝错误版本");
         Directory.CreateDirectory(root);OptionStore options=new(root);check(options.Read().MediaSource=="auto","媒体源默认auto");options.SetMediaSource("compute");check(new OptionStore(root).Read().MediaSource=="compute","媒体源持久化");
         rejected=false;try{options.SetMediaSource("unknown");}catch(ArgumentException){rejected=true;}check(rejected&&options.Read().MediaSource=="compute","媒体源拒绝无效值并保留权威状态");
+        check(options.Read().EncodingResolution=="720p","旧配置缺省720p");
+        foreach(string name in new[]{"source","1080p","900p","720p","540p","360p"}) {
+            options.SetResolution(name,333,777);RemoteOptions saved=new OptionStore(root).Read();
+            check(saved.EncodingResolution==name && saved.MaxWidth==0 && saved.MaxHeight==0,"档位持久化并清除自定义边界 "+name);
+        }
+        options.SetResolution("custom",1024,768);
+        check(new OptionStore(root).Read().MaxWidth==1024 && !OptionStore.Resolution("custom",1024,768).OrientBounds,"自定义边界保持方向");
+        foreach((int w,int h) in new[]{(0,720),(1281,720),(4096,4096),(8192,720),(16,0)}) {
+            rejected=false;try{options.SetResolution("custom",w,h);}catch(ArgumentException){rejected=true;}
+            check(rejected && options.Read().EncodingResolution=="custom" && options.Read().MaxWidth==1024,"非法边界保留权威配置");
+        }
+        rejected=false;try{options.SetResolution("unknown",0,0);}catch(ArgumentException){rejected=true;}check(rejected,"拒绝未知尺寸档位");
         FakeMedia media=new();FakeProvider provider=new(source);using DirectVideoBridge bridge=new(provider,media,false,false);using CancellationTokenSource stop=new();int frames=0;
         await bridge.StartAsync(new(),"","",async(kind,bytes)=> {if(kind==2){Interlocked.Increment(ref frames);await Task.Delay(40,stop.Token);}},stop.Token,false,"low300");
         await Task.Delay(200);stop.Cancel();bridge.Dispose();
+        check(provider.Configuration?.MaxWidth==1280 && provider.Configuration.MaxHeight==720 && provider.Configuration.OrientBounds,"直接源传递默认720p边界");
         check(frames>1&&provider.Closed==1,"直接源消费后停止归还编码会话");
         check(provider.Reads>frames/2&&media.Released>0,"直接源采集独立推进并释放输入");
         check(MediaLease.Gate.CurrentCount==1,"直接源停止归还共享媒体租约");
     }
     private sealed class FakeProvider(byte[] bytes):IHostDesktopVideoServices
     {
+        public DesktopVideoConfiguration? Configuration;
         public int Reads,Closed;public bool DesktopVideoAvailable=>true;
-        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration)=>new Session(this,bytes);
+        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration) {Configuration=configuration;return new Session(this,bytes);}
         private sealed class Session(FakeProvider owner,byte[] bytes):IDesktopVideoSession
         {
             public DesktopVideoFrame ReadFrame()=>new(){AnnexB=bytes,Width=1920,Height=1080,Timestamp100ns=Interlocked.Increment(ref owner.Reads)*333333L,Duration100ns=333333,Generation=1,KeyFrame=true};

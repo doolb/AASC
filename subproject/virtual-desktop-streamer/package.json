@@ -69,6 +69,12 @@
     "test:virtual-monitor:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-virtual-monitor-windows.ps1",
     "test:virtual-monitor:installed": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-virtual-monitor-installed.ps1",
     "test:direct:ws": "node scripts/test-direct-websocket.cjs",
-    "test:direct:rtc": "node scripts/test-direct-webrtc.cjs"
+    "test:direct:rtc": "node scripts/test-direct-webrtc.cjs",
+    "test:scale:ws": "node scripts/test-scale-streams.cjs",
+    "test:scale:native:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-scale-native-windows.ps1",
+    "build:dx12-scale": "node scripts/build-dx12-compute.cjs scale",
+    "package:dx12-compute": "node scripts/build-dx12-compute.cjs package",
+    "build:dx12-native": "node scripts/build-dx12-compute.cjs native",
+    "build:dx12-probe": "node scripts/build-dx12-compute.cjs probe"
   }
 }

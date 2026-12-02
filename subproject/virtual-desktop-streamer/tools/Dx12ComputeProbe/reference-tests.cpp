@@ -2,6 +2,7 @@
 #include "intra-reference.h"
 #include <iostream>
 #include "rate-control.h"
+#include "desktop-scale.h"
 
 namespace {
 int checks = 0;
@@ -17,6 +18,18 @@ template<class Action> void rejects(Action action, const char* message) {
 }
 int main() {
     try {
+        auto fit=desktop_scale::fit(1920,1080,1280,720,true);require(fit.width==1280 && fit.height==720,"720p fit");
+        fit=desktop_scale::fit(1280,800,1280,720,true);require(fit.width==1152 && fit.height==720,"16:10 preserves aspect");
+        fit=desktop_scale::fit(1080,1920,1280,720,true);require(fit.width==720 && fit.height==1280,"portrait preset");
+        fit=desktop_scale::fit(1920,1080,1024,768,false);require(fit.width==1024 && fit.height==576,"custom bounding rectangle");
+        fit=desktop_scale::fit(640,480,1280,720,true);require(fit.width==640 && fit.height==480,"no upscaling");
+        fit=desktop_scale::fit(3840,2160,1920,1080,true);require(fit.width==1920 && fit.height==1080,"large capture small encode");
+        for(unsigned height:{1080u,900u,720u,540u,360u}) {
+            fit=desktop_scale::fit(1920,1080,height*16/9,height,true);require(fit.height==height,"preset output height");
+        }
+        rejects([]{desktop_scale::fit(1920,1080,1281,720,false);},"odd bounds rejected");
+        rejects([]{desktop_scale::fit(1920,1080,0,720,false);},"partial bounds rejected");
+        rejects([]{desktop_scale::fit(1920,1080,4096,4096,false);},"oversized bounds rejected");
         RateControl rate; rate.configure(1500000);
         for(int i=0;i<100;i++) rate.observe(200000,1.0/30);
         require(rate.qp==51 && rate.average>1500000 && rate.debt<=750000,"rate saturation reports unreachable budget");

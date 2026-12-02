@@ -105,6 +105,7 @@ class GpuProbe {
     uint64_t fenceValue = 0, frequency = 0;
     probe::Options options;
     unsigned rotation=0;
+    size_t sourcePixels=0;
 
     ComPtr<ID3D12Resource> buffer(size_t bytes, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state,
                                  D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
@@ -200,7 +201,10 @@ public:
     std::string driverVersion;
     bool hasTimestamps() const { return frequency != 0; }
     uint64_t sharedFrames() const { return shared ? shared->frames() : 0; }
-    explicit GpuProbe(const probe::Options& config, const fs::path& shaderDirectory,unsigned inputRotation=0) : options(config),rotation(inputRotation) {
+    explicit GpuProbe(const probe::Options& config, const fs::path& shaderDirectory,unsigned inputRotation=0,unsigned sourceWidth=0,unsigned sourceHeight=0) : options(config),rotation(inputRotation) {
+        if(!sourceWidth)sourceWidth=options.width;
+        if(!sourceHeight)sourceHeight=options.height;
+        sourcePixels=size_t(sourceWidth)*sourceHeight;
         chooseAdapter();
         D3D12_COMMAND_QUEUE_DESC queueDesc{}; queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
         check(device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue)), "CreateCommandQueue COMPUTE");
@@ -233,7 +237,7 @@ public:
         const size_t count = size_t(options.width) * options.height;
         color = createBuffers(count * 4, (count + count / 2) * 4, 0, options.input != "shared-texture");
         if (options.input == "shared-texture")
-            shared = std::make_unique<SharedTexture>(device.Get(), adapter.Get(), rotation%2?options.height:options.width, rotation%2?options.width:options.height, cpuHandle(0));
+            shared = std::make_unique<SharedTexture>(device.Get(), adapter.Get(), rotation%2?sourceHeight:sourceWidth, rotation%2?sourceWidth:sourceHeight, cpuHandle(0));
         transform = createBuffers(size_t(probe::blockCount(options)) * 64, size_t(probe::blockCount(options)) * 64, 2);
 
         if (intraPipeline) {
@@ -256,7 +260,7 @@ public:
                std::vector<int32_t>& planes, std::vector<int32_t>& coefficients, std::vector<int32_t>& encoded, std::vector<uint8_t>& packet, unsigned frameIndex,
                ID3D11Texture2D* external = nullptr) {
         const bool full=options.verification=="full";
-        if ((!external && pixels.size()*4 != color.inputBytes) ||
+        if ((!external && pixels.size()*4 != (shared?sourcePixels*4:color.inputBytes)) ||
             (full && (residuals.size()*4 != transform.inputBytes || planes.size()*4 != color.outputBytes || coefficients.size()*4 != transform.outputBytes)))
             throw Failure("buffer sizes", E_INVALIDARG);
         if(external && !shared) throw Failure("external input requires shared texture",E_INVALIDARG);

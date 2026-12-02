@@ -241,3 +241,23 @@ GPU封装时 `cpuCavlcNalMs=null`，可选完整CPU对照另记 `cpuFullCavlcMs`
 WebSocket保持kind1 PCM/kind2 H264-fMP4；已有WPF客户端可直接播放。WebRTC直送AnnexB到BrowserMedia并发送H264/Opus。两者共用单会话租约，停止分别使用video.stop、rtc.stop（对应id）。无视频文件写盘。
 
 当前为8-bit 4:2:0全I帧。RTC沿用browser.media档位；动态QP不保证硬性限速，复杂1080p即使QP51仍可能远超low300的1.5Mbps视频目标。原厂共享纹理编码仍固定QP，独立硬件光标尚未合成。
+
+### Compute编码分辨率
+
+直接Compute来源默认720p，支持source、1080p、900p、720p、540p、360p和custom。GPU在颜色转换阶段缩放，桌面显示模式不变，WS/fMP4和WebRTC共用同一配置；原厂native来源不应用该设置。修改后重新启动视频生效。
+
+通过已认证WebSocket发送，服务端保存后广播config.current，并在重连时补发：
+
+```json
+{"type":"config.set","scope":"video.resolution","encodingResolution":"540p"}
+```
+
+```json
+{"type":"config.set","scope":"video.resolution","encodingResolution":"custom","maxWidth":1024,"maxHeight":768}
+```
+
+预设横屏最大尺寸为1920×1080、1600×900、1280×720、960×540、640×360；竖屏自动交换预设宽高。自定义宽高是固定方向的边界，必须为16至4096的偶数，面积不超过4194304；缺失、奇数或越界会拒绝。非custom档位清除残留自定义字段。
+
+所有缩放保持宽高比、不放大、不裁切，输出对齐偶数。1920×1080在custom 1024×768下输出1024×576；1280×800在720p下输出1152×720。source恢复原尺寸，仍受现有编码器尺寸上限约束。
+
+video.stats的encodingResolution表示选中档位，width/height表示实际输出，encodeMilliseconds表示该帧编码耗时；actualBitrate仍是编码字节移动平均，不能当成网络硬限速。降低分辨率会损失小字细节；本次固定桌面、QP26、相同帧数对照中，900p/720p/540p/360p的编码字节分别减少约29%/49%/65%/79%，不是所有画面的保证值。当前全I帧仍不保证300KB/s总带宽目标。

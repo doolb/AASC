@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using Aasc.Streamer.Plugin.Sdk;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
@@ -13,6 +15,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteOptions
     {
         [DataMember(Name="mediaSource")] public string MediaSource { get; set; } = "auto";
+        [DataMember(Name="encodingResolution")] public string EncodingResolution { get; set; } = "720p";
+        [DataMember(Name="maxWidth")] public int MaxWidth { get; set; }
+        [DataMember(Name="maxHeight")] public int MaxHeight { get; set; }
         [DataMember(Name="autoSleep")] public bool AutoSleep { get; set; }
         [DataMember(Name="virtualMonitor")] public VirtualMonitorOptions? VirtualMonitor { get; set; } = new VirtualMonitorOptions();
         [DataMember(Name="browserBandwidth")] public string BrowserBandwidth { get; set; } = VirtualDesktopClient.Shared.BrowserBandwidth.Low;
@@ -31,6 +36,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 using(var reader=new StreamReader(path,System.Text.Encoding.UTF8,true)) using(var stream=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(reader.ReadToEnd()))) {
                     var value=(RemoteOptions)new DataContractJsonSerializer(typeof(RemoteOptions)).ReadObject(stream)!;
                     value.MediaSource=NormalizeSource(value.MediaSource??"auto");
+                    value.EncodingResolution=value.EncodingResolution??"720p";
+                    Resolution(value.EncodingResolution,value.MaxWidth,value.MaxHeight);
+                    if(value.EncodingResolution!="custom") { value.MaxWidth=0;value.MaxHeight=0; }
                     value.VirtualMonitor = value.VirtualMonitor == null ? new VirtualMonitorOptions() : VirtualMonitorOptions.Normalize(value.VirtualMonitor.Mode, value.VirtualMonitor.Width, value.VirtualMonitor.Height);
                     value.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(value.BrowserBandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Low).Name;
                     return value;
@@ -40,6 +48,30 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public static string NormalizeSource(string source)
         {
             switch(source) {case "auto":case "compute":case "native":return source;default:throw new ArgumentException("invalid_media_source");}
+        }
+        // 预设集中映射；0边界保留旧SDK原尺寸语义，不使用多层分支选择档位。
+        private static readonly Dictionary<string,int[]> Resolutions=new Dictionary<string,int[]> {
+            {"source",new[]{0,0}}, {"1080p",new[]{1920,1080}}, {"900p",new[]{1600,900}},
+            {"720p",new[]{1280,720}}, {"540p",new[]{960,540}}, {"360p",new[]{640,360}}
+        };
+        public static DesktopVideoConfiguration Resolution(string name,int width=0,int height=0)
+        {
+            if(name=="custom") {
+                if(width<16 || height<16 || width>4096 || height>4096 || (width&1)!=0 || (height&1)!=0 || (long)width*height>4194304)
+                    throw new ArgumentException("invalid_encoding_resolution");
+                return new DesktopVideoConfiguration {MaxWidth=width,MaxHeight=height};
+            }
+            if(!Resolutions.TryGetValue(name,out int[]? bounds))throw new ArgumentException("invalid_encoding_resolution");
+            return new DesktopVideoConfiguration {MaxWidth=bounds[0],MaxHeight=bounds[1],OrientBounds=true};
+        }
+        public RemoteOptions SetResolution(string name,int width,int height)
+        {
+            Resolution(name,width,height);
+            lock(gate) {
+                RemoteOptions value=Read();value.EncodingResolution=name;
+                value.MaxWidth=name=="custom"?width:0;value.MaxHeight=name=="custom"?height:0;
+                return Save(value);
+            }
         }
         public RemoteOptions SetMediaSource(string source)
         { lock(gate) { RemoteOptions options=Read();options.MediaSource=NormalizeSource(source);return Save(options); } }

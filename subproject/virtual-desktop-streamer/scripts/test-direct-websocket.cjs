@@ -16,7 +16,7 @@ async function main() {
     const child=spawn(ffmpeg,['-hide_banner','-loglevel','error','-c:v',codec,'-f','mp4','-i','pipe:0','-an','-pix_fmt','yuv420p','-fps_mode','passthrough','-f','framehash','pipe:1'],{stdio:['pipe','pipe','pipe'],windowsHide:true});
     let output='',error='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>error+=b);
     child.stdin.on('error',()=>{});
-    const done=new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>{const lines=output.split(/\r?\n/).filter(l=>/^0,/.test(l));resolve({code,frames:lines.length,hash:crypto.createHash('sha256').update(lines.map(l=>l.split(',').at(-1).trim()).join('\n')).digest('hex'),error});});});
+    const done=new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>{const lines=output.split(/\r?\n/).filter(l=>/^0,/.test(l));const size=output.match(/#dimensions 0:\s*(\d+)x(\d+)/);resolve({code,width:size?Number(size[1]):null,height:size?Number(size[2]):null,frames:lines.length,hash:crypto.createHash('sha256').update(lines.map(l=>l.split(',').at(-1).trim()).join('\n')).digest('hex'),error});});});
     decoders.push(child);return {child,done};
   }
   const hardware=decoder('h264_cuvid'),software=decoder('h264');

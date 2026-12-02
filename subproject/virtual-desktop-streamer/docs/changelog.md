@@ -1,5 +1,21 @@
 # 变更记录
 
+### 直接Compute多档GPU缩放
+
+- ✅ [2026-12-02] 实现source/1080p/900p/720p/540p/360p/custom，默认720p；DXGI源尺寸与编码尺寸分离，GPU整数双线性缩放合并YUV420转换，两种传输共用，原桌面模式不变。
+  - 修改IHostDesktopVideoServices.cs、DesktopEncoder.cs、RemoteFeatures.cs、RemoteGamepadPlugin.cs、DirectVideoBridge.cs、native-session.cpp、gpu-core.h、color-convert.hlsl；新增desktop-scale.h及scale-check.cpp；扩展构建、自测脚本及package.json。config.set(video.resolution)规范化保存、广播和重连补发，下一视频会话生效；custom保持指定边界方向，原尺寸接口兼容。
+  - 313项Host、30项BrowserMedia、4372项CPU参考及生命周期检查通过；101的48组GPU像素/packet对照与双传输七档解码通过。720p WS 60.000秒2474帧NVDEC/软件一致；RTC 60.036秒1466帧、10次启停及显示模式恢复通过。修复切换时DuplicateOutput短暂拒绝的有界重试。
+  - 固定桌面QP26、同帧数：900p/720p/540p/360p编码字节较1080p分别减少29.1%/49.3%/64.6%/79.0%。复杂720p低带宽实测仍约5.75Mbps，未宣称300KB/s达标。
+  - 分发withplugin及101/61更新GPU包1.0.0-ef976a6604c1、SDK/Host/RemoteGamepad、原生工具与changlog.txt；61只做1152×720基本连接，RTC18帧。报告artifacts/scale-verification-20261202；详情见task/2026-12-02_直接Compute编码分辨率缩放.md。
+
+### 直接Compute编码分辨率缩放准备
+
+- ✅ [2026-12-02] 按新增需求将缩放方案扩展为原尺寸、1080p/900p/720p/540p/360p及自定义最大宽高，默认720p。
+  - 同步design/spec/direct-compute-streaming.md、task与todo；补充等比适配、预设横竖屏、自定义边界校验和多档自测。仅更新方案，尚未实现或测出码率收益。
+
+- ✅ [2026-12-02] 核对采集/共享纹理/编码尺寸耦合，形成720p GPU缩放具体文件方案和伪代码。
+  - 更新design/spec/direct-compute-streaming.md、todo.md和task/2026-12-02_直接Compute编码分辨率缩放.md；明确配置流程、兼容边界和101验收方法。当前仅完成方案，尚未修改程序、构建、实测或分发缩放功能。
+
 ### RTX2080Ti编码并行优化
 
 - ✅ [2026-12-02] 组共享64-lane协作预测/变换/重建，宏块并行CAVLC精确位片段，连续slice拼接/转义及并行word合并；CPU参考与输出码流保持不变。

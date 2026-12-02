@@ -7,17 +7,35 @@ StructuredBuffer<uint> Pixels : register(t0);
 #endif
 RWStructuredBuffer<int> Planes : register(u0);
 
+#ifdef SHARED_TEXTURE
+// Q8像素中心坐标，先商后余数避免大纹理乘法溢出；负坐标夹到边缘。
+uint SamplePosition(uint pixel,uint sourceSize,uint targetSize) {
+    uint numerator=(2*pixel+1)*sourceSize;
+    int value=int((numerator/targetSize)*128+((numerator%targetSize)*128)/targetSize)-128;
+    return uint(clamp(value,0,int((sourceSize-1)*256)));
+}
+int3 SourceRgb(uint2 p,uint2 logicalSize) {
+    uint2 source=p;
+    // 第四个常量在颜色阶段表示逆旋转方向，所有坐标均属于原始纹理。
+    if(BlockCount==1) source=uint2(p.y,logicalSize.x-1-p.x);
+    if(BlockCount==2) source=logicalSize-1-p;
+    if(BlockCount==3) source=uint2(logicalSize.y-1-p.y,p.x);
+    return int3(floor(saturate(Pixels.Load(int3(source,0)).rgb)*255.0+0.5));
+}
+#endif
 int3 ReadRgb(uint index) {
 #ifdef SHARED_TEXTURE
-    // BGRA格式SRV返回语义上的RGBA，UNORM值乘255并四舍五入恢复原始8位样本。
-    uint x=index%Width,y=index/Width;
-    // 第四个常量在颜色阶段表示逆映射方向，后续变换阶段恢复为块数。
-    uint2 source=uint2(x,y);
-    if(BlockCount==1) source=uint2(y,Width-1-x);
-    if(BlockCount==2) source=uint2(Width-1-x,Height-1-y);
-    if(BlockCount==3) source=uint2(Height-1-y,x);
-    float3 rgb = Pixels.Load(int3(source, 0)).rgb;
-    return int3(floor(saturate(rgb) * 255.0 + 0.5));
+    uint tw,th;Pixels.GetDimensions(tw,th);
+    uint2 logicalSize=(BlockCount&1)?uint2(th,tw):uint2(tw,th);
+    uint2 p=uint2(index%Width,index/Width);
+    // 未缩放路径保留原始整数读取，旧固定QP输出逐字节兼容。
+    if(all(logicalSize==uint2(Width,Height)))return SourceRgb(p,logicalSize);
+    uint2 position=uint2(SamplePosition(p.x,logicalSize.x,Width),SamplePosition(p.y,logicalSize.y,Height));
+    uint2 a=position>>8,b=min(a+1,logicalSize-1),weight=position&255;
+    int wx=int(weight.x),wy=int(weight.y);
+    int3 top=SourceRgb(a,logicalSize)*(256-wx)+SourceRgb(uint2(b.x,a.y),logicalSize)*wx;
+    int3 bottom=SourceRgb(uint2(a.x,b.y),logicalSize)*(256-wx)+SourceRgb(b,logicalSize)*wx;
+    return (top*(256-wy)+bottom*wy+32768)>>16;
 #else
     uint pixel = Pixels[index];
     return int3((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255);

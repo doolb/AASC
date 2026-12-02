@@ -8,7 +8,8 @@ internal static class DesktopChecks
         Provider provider=new();using IDisposable registration=HostVideoEncoders.Register(provider);
         if(!HostVideoEncoders.DesktopAvailable)throw new Exception("desktop unavailable");
         using HostMediaHub hub=new(new Backend(),new HostConfig());using HostPluginMediaServices services=hub.CreateServices();
-        IDesktopVideoSession session=services.OpenDesktopVideo(new());
+        IDesktopVideoSession session=services.OpenDesktopVideo(new(){MaxWidth=1024,MaxHeight=768});
+        if(provider.Configuration?.MaxWidth!=1024 || provider.Configuration.MaxHeight!=768)throw new Exception("desktop bounds not forwarded");
         Task<DesktopVideoFrame?> reading=Task.Run(()=>session.ReadFrame());
         if(!provider.Entered.Wait(2000))throw new Exception("desktop read not entered");
         Task revoke=Task.Run(()=>registration.Dispose());await Task.Delay(50);
@@ -23,10 +24,11 @@ internal static class DesktopChecks
     }
     private sealed class Provider:IPluginVideoEncoder,IPluginDesktopVideoEncoder
     {
+        public DesktopVideoConfiguration? Configuration;
         public readonly ManualResetEventSlim Entered=new(),Resume=new();public int Closed;
         public VideoEncoderCapabilities GetEncoderCapabilities()=>new(){H264=true};
         public IPluginVideoEncoderSession CreateEncoder(VideoEncoderConfiguration config)=>throw new NotSupportedException();
-        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration config)=>new Desktop(this);
+        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration config) {Configuration=config;return new Desktop(this);}
         private sealed class Desktop(Provider owner):IDesktopVideoSession
         {
             public DesktopVideoFrame? ReadFrame(){owner.Entered.Set();if(!owner.Resume.Wait(2000))throw new TimeoutException();return null;}

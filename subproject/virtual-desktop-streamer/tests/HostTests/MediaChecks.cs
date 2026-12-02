@@ -125,6 +125,14 @@ internal static class MediaChecks
                 }
                 await Send(current,new{type="config.set",scope="video.source",mediaSource="unsafe",id="source-bad"},timeout.Token);
                 check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_media_source","非法媒体源返回操作错误并保留控制会话");
+                await Send(current,new{type="config.set",scope="video.resolution",encodingResolution="custom",maxWidth=1024,maxHeight=768,id="resolution-1"},timeout.Token);
+                foreach(var peer in new[]{current,observer}) {
+                    var reply=await Receive(peer,timeout.Token);
+                    var state=System.Text.Json.JsonDocument.Parse(reply.GetProperty("data").GetString()!).RootElement;
+                    check(reply.GetProperty("scope").GetString()=="video.resolution" && state.GetProperty("maxWidth").GetInt32()==1024 && state.GetProperty("encodingResolution").GetString()=="custom","编码边界权威广播");
+                }
+                await Send(current,new{type="config.set",scope="video.resolution",encodingResolution="custom",maxWidth=1023,maxHeight=768,id="resolution-bad"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_encoding_resolution","非法编码边界拒绝");
                 await Send(current,new{type="rtc.ice",id="stale",data="{}"},timeout.Token);
                 check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="rtc_not_started","未建立 WebRTC 时 ICE 不分配媒体并返回操作错误");
                 await Send(current,new{type="rtc.offer",id="missing-component",data="{}"},timeout.Token);

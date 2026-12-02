@@ -15,6 +15,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly IHostDesktopVideoServices provider;
         private readonly IHostMediaSession media;
         private readonly bool rtc, audioAvailable;
+        private readonly DesktopVideoConfiguration encoding;
+        private readonly string resolution;
         private readonly object gate=new object();
         private readonly SemaphoreSlim available=new SemaphoreSlim(0,1);
         private IDesktopVideoSession? encoder;
@@ -28,8 +30,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public bool Active => active;
         public string Source => "compute";
         public Task Completion => output ?? Task.CompletedTask;
-        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable)
-        { this.provider=provider;this.media=media;this.rtc=rtc;this.audioAvailable=audioAvailable; }
+        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable,RemoteOptions? options=null)
+        {
+            this.provider=provider;this.media=media;this.rtc=rtc;this.audioAvailable=audioAvailable;
+            options=options??new RemoteOptions();resolution=options.EncodingResolution;
+            encoding=OptionStore.Resolution(resolution,options.MaxWidth,options.MaxHeight);
+        }
         public async Task StartAsync(RemoteConfig config,string address,string directory,Func<byte,byte[],Task> packet,CancellationToken token,bool screenshot,string? browserBandwidth=null)
         {
             if(!MediaLease.Gate.Wait(0)) throw new InvalidOperationException("媒体会话已被占用"); owned=true;
@@ -37,7 +43,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             {
                 stop=CancellationTokenSource.CreateLinkedTokenSource(token); CancellationToken current=stop.Token;
                 VirtualDesktopClient.Shared.BrowserBandwidth profile=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth??"standard");
-                encoder=provider.OpenDesktopVideo(new DesktopVideoConfiguration {FrameRate=profile.FrameRate,TargetBitrate=profile.VideoBitrate});
+                encoding.FrameRate=profile.FrameRate;encoding.TargetBitrate=profile.VideoBitrate;
+                encoder=provider.OpenDesktopVideo(encoding);
                 TaskCompletionSource<bool> started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 capture=Task.Run(async()=>{
                     Stopwatch clock=Stopwatch.StartNew(); long next=0; bool first=true;
@@ -79,6 +86,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             if(frame.Timestamp100ns-lastStats>=10000000) {
                                 lastStats=frame.Timestamp100ns;
                                 string stats="{\"source\":\"compute\",\"backend\":\"d3d12-compute\",\"width\":"+frame.Width+",\"height\":"+frame.Height+",\"qp\":"+frame.Qp+",\"actualBitrate\":"+((long)frame.ActualBitrate)+",\"budgetExceeded\":"+(frame.BudgetExceeded?"true":"false")+",\"generation\":"+frame.Generation+",\"cursorComposited\":false}";
+                                stats=stats.Substring(0,stats.Length-1)+",\"encodingResolution\":\""+resolution+"\",\"encodeMilliseconds\":"+frame.EncodeMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
                                 await packet(8,Encoding.UTF8.GetBytes(stats)).ConfigureAwait(false);
                             }
                         }
