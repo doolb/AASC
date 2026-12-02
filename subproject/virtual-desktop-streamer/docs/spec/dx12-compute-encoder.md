@@ -435,3 +435,29 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
   先检查码流/像素正确性，再比较同机性能
   不向61安排新的测试；历史结果不参与优化前后速度比
 ```
+
+## RTX2080Ti并行编码L4草案（待代码确认）
+
+```text
+已有声明:
+  GpuProbe.intra.output; packetScratch; packetMeta; packetOutput
+  CPU intraReference / intraFrame; 当前SlicePlan; 源码指纹缓存
+新增定义:
+  CooperativeTile { sourcePixels, reconstructedPixels, transformed, quantized, edgePixels }
+  MacroblockFragments { rawBits, validBitCounts, failureFlags }
+  FrozenBenchmark { executableHash, shaderHashes, inputParameters, timingBoundary }
+操作流程:
+  冻结现有工具和缓存及参数 -> 基准目录
+  每slice调度线程组 -> 按依赖顺序处理宏块/子块
+  各lane装载像素与边缘 -> 协作变换/量化/逆变换 -> 组内屏障 -> 重建下一依赖块
+  写出与CPU参考布局相同的系数及重建；全局UAV屏障完成后才开始熵阶段
+  各宏块并行读取完整系数与邻居nC -> 写独占原始位片段及精确有效位长
+  GPU按slice顺序拼header和片段 -> 只在slice末写尾位/对齐
+  全slice连续执行防竞争字节转义 -> 长度扫描 -> 有序合并
+  每个输出字明确唯一写入者；每次读写先验证容量和地址，失败不输出成功packet
+  缓存键覆盖新增头文件、入口和编译参数；普通编码不隐式生成CSO或媒体文件
+验收:
+  码流与冻结基准及CPU逐字节一致 -> 独立软件/NVDEC逐像素一致
+  全部正确性通过 -> 101同机至少3轮交替A/B -> 汇总完整墙钟与p50/p95
+  候选无稳定收益或场景明显退化 -> 保留基准；不得仅引用单个最好样本
+```
