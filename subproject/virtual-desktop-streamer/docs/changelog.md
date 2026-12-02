@@ -418,3 +418,7 @@
   - 直接路径动态QP/平均码率反馈已实现，但复杂1080p全I帧在QP51仍约12–16Mbps，无法满足low300的1.5Mbps视频预算，video.stats明确budgetExceeded；未宣称严格CBR或300KB/s达标。共享纹理原厂接口仍固定QP。
   - 分发目录withplugin更新Host/SDK、remote-gamepad、BrowserMedia 3b8c0cfcdfa2、GPU包1.0.0-b173be5ed492与changlog.txt；文件大小/SHA-256核对通过。101与61安装通过且各自原EXE不变；61仅WS与RTC基本连接（1280×800/RTC15帧），未做性能测试。
   - 原厂来源短回归：两个解码器均正常解码300帧，但像素哈希不一致，独立记录为旧来源待查差异，不影响自研码流已通过的逐像素一致验收。报告：artifacts/direct-stream-verification-20261202/。
+
+### 61入站原协议客户端依赖修复
+
+- ✅ [2026-12-02] 61入站原协议后续诊断确认WPF发行包缺失Xenko.VR，客户端修正版417492bef51d已分发到101/61；清理测试会话并启动61 Streamer后，101→61原协议首次和两次重连均出画并接收音频。宿主EXE未修改；原厂native借用退出恢复仍独立待查。

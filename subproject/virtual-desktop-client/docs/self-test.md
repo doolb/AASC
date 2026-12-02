@@ -47,6 +47,26 @@ Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，
 - 原生视频 1920×1080、30 帧、DXGI 与音频通过；WebRTC 1920×1080、36 解码帧、音视频包丢失 0、控制与截图通过。
 - WebRTC npm 调用完成后，PowerShell 将 npm notice 误判为错误；保留原失败包装报告和通过的媒体报告，另行只读复核最终状态，不重复媒体测试。报告位于 Streamer artifacts/tools-*.json，不提交运行数据。
 
+## 61 客户端跨机回归（2026-11-30）
+
+候选 bd5fb00924df，61 → 101:38960 直接插件连接成功，原生呈现 30 帧、1920×1080，dxgiOutput=false（Windows 软件解码、D3D11 显示）。audioPlaying=true、audioBytes=0，不能标记声音通过。对照 WebSocket 诊断确认认证前手柄抢发已修复；临时代理仅用于定位，最终出画不经过代理。test:native、test:input（49）、test:ui（会话与 4 视口）通过。
+
+原协议 --direct-test 61 → 101 dwgx 仍在发现阶段失败，Streamer 重启后复测相同；不可将插件模式结果用作纯原协议验收。测试报告在 artifacts/test61，含失败原因及各候选验证边界。当前发行包包含 assemblies；旧版“不含厂商 DLL”的断言仅适用于旧插件专用发行包。
+
+## 2026-11-30 原协议发现故障定位
+
+实机 61 → 101，账户 dwgx。读取 101 Streamer 主 AppDomain：当前进程 17396、Accounts.OculusQuest=dwgx、DynamicSettings.IsConnected=false，原厂发现服务对象存在，但三个 UdpClient 字段均为 null。因此未进入原协议四通道或解码阶段。
+
+系统 MSFT_NetUDPEndpoint 报告 IPv6 [::]:38850 所属 PID 8496，创建于 2026-11-27 22:41:40；Get-Process、Win32_Process、服务枚举均未找到对应活动进程。临时 IPv4 独占绑定成功，按原厂实现创建 IPv6 双栈并绑定同端口则报 AddressAlreadyInUse。不能将 IPv4 成功当作整个端口空闲，也不能将旧 PID 直接视作可结束的活动进程。
+
+原厂发现方法采用 IPv6 双栈绑定；端口冲突和内部空套接字构成当前直接失败原因。旧端点为何未释放尚不确定，疑似遗留端点/句柄状态，尚不能断言具体持有者。使用微软签名有效的 Sysinternals Handle 只读枚举 AFD 句柄，没有强行关闭任何句柄。当前 Streamer 存在较多 AFD 句柄，未证明其与旧端点一一对应。
+
+用户明确选择先不重启，保留诊断结果。没有修改产品代码、账户、防火墙或网络栈；临时诊断插件已停用并删除，101 的插件管理与 remote-gamepad 保持可用。
+
+后续：获得整机重启授权后复查旧端点消失 → 启动 Streamer → 确认其 PID 持有双栈 38850 → 运行 discovery 自测 → 61 WPF --direct-test → 独立核验帧数、音频字节、输入和重连。重启前不承诺纯原协议已可用。
+
+证据：Streamer artifacts/discovery-default-state.txt、discovery-server-state.txt、discovery-afd-handles.txt；微软 Handle 留在 101 D:\AASC-Data\Tools\Diagnostics，仅诊断用途。文档不包含会话密钥或令牌。
+
 ## 三端 Compute 设置与播放（2026-12-02）
 
 - 客户端 `npm run test:video-options`：27 项；`test:native`：10 项；`test:ui`：会话与4视口、七档配置和非法宽高通过。服务端 `npm test`：315 项，包含 Compute WS 带宽传递及 MIME 在初始化段之前。
@@ -58,3 +78,10 @@ Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，
 101/RTX 2080 Ti 实际部署页面七档播放/重开通过：WebRTC 720p 连续 60.028 秒、1458 帧、0 丢帧；fMP4 连续 60.725 秒、1463 总帧、79 丢帧、1384 实际呈现帧。fMP4 使用 D3D11VideoDecoder，起播/低缓存保护保留约250ms余量；该缓冲目标不是测得的端到端延迟。
 
 最终网页低缓存保护更新后，再次在已部署页面完成 WebRTC 七档短回归，全部通过并恢复原配置；60秒统计来自上述独立持续播放轮次。
+
+## WPF原协议依赖与错误提示（2026-12-02）
+
+- npm run prepare:protocol、npm run test:protocol：完整15程序集的清单SHA256、三类设置/属性类型解析、独立缺失Xenko.VR负例通过；package:native内置同一门槛。
+- npm run test:direct-error:windows -- -ClientPath <新版exe> -ReportPath <json>：在交互Windows桌面执行。101错误账户实际验证具体失败保留2秒并可重试，通过。
+- 101运行417492bef51d --direct-test 192.168.1.61 dwgx <报告>，首次及两次重连均30帧1280×800，音频字节非零；同机插件--native-test回归30帧1280×720。报告artifacts/direct-fix-20261202，媒体写盘0。
+- 最终回归：npm run test:native 10项、npm run test:video-options 27项通过；两机插件健康、UDP38850及changlog.txt哈希一致，服务端EXE哈希保持不变。

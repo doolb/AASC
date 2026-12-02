@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using VirtualDesktopClient.Shared;
 using NAudio.Wave;
 using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Sessions;
 
 namespace VirtualDesktopClient;
 
@@ -15,7 +16,7 @@ public partial class NativeVideoWindow : Window
     private readonly D3D11VideoHost video=new();
     private readonly DispatcherTimer poll=new(){Interval=TimeSpan.FromMilliseconds(16)};
     private readonly HashSet<int> held=[];
-    private PluginSessionClient? session;
+    private RemoteSession? session;
     private NativePlayback? playback;
     private BufferedWaveProvider? sound;
     private WaveOutEvent? soundOutput;
@@ -23,20 +24,24 @@ public partial class NativeVideoWindow : Window
     private int generation;
     private bool left,right,middle,x1,x2,padConnected;
     private uint previousPad=uint.MaxValue;
-    private long rumbleUntil,metricsTime,previousFrames,previousBytes;
+    private long rumbleUntil,metricsTime,previousFrames,previousBytes,audioBytes;
     private string credential;
     private readonly bool automatic;
+    // 认证期间禁止轮询和窗口事件抢先发送输入。
+    private bool sessionReady;
     private readonly string? probeReport;
     private DateTime probeDeadline;
     [DllImport("user32.dll")]private static extern uint MapVirtualKey(uint key,uint mode);
     [DllImport("user32.dll")]private static extern bool GetClientRect(nint window,out Vortice.RawRect rect);
 
-    public NativeVideoWindow(string address="192.168.1.101",int port=38960,string token="",bool automatic=false,string? probeReport=null)
+    public NativeVideoWindow(string address="192.168.1.101",int port=38960,string token="",bool automatic=false,string? probeReport=null,string? directAccount=null)
     {
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
         VideoContainer.Child=video;video.InputMessage=HandleInput;
         if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();
+        if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
+        UpdateConnectionMode();
         Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
         Deactivated+=(_,_)=>ReleaseInput();
         PreviewKeyDown+=LocalKeyDown;
@@ -55,50 +60,54 @@ public partial class NativeVideoWindow : Window
     {
         if(connecting||session!=null)return;
         if(!IPAddress.TryParse(Address.Text,out var address)||!int.TryParse(Port.Text,out int port)||port<1||port>65535){Status.Text="请填写有效宿主 IP 和端口";return;}
-        credential=Token.Password;
-        if(!IPAddress.IsLoopback(address)&&credential.Length==0){Status.Text="请填写你在宿主设置的 Token";return;}
+        credential=IsDirectMode?Account.Text.Trim():Token.Password;
+        if(IsDirectMode&&address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork){Status.Text="原协议直连需要 IPv4 地址";return;}
+        if((IsDirectMode||!IPAddress.IsLoopback(address))&&credential.Length==0){Status.Text=IsDirectMode?"请填写 Streamer 账户":"请填写你在宿主设置的 Token";return;}
         connecting=true;ConnectButton.IsEnabled=false;SetDeviceConnected(false);
-        int attempt=++generation;
+        int attempt=++generation;Interlocked.Exchange(ref audioBytes,0);
         try {
-            session=new PluginSessionClient();var current=session;
+            session=IsDirectMode?new DirectRemoteSession():new PluginRemoteSession();var current=session;
             current.Video=bytes=>playback?.Feed(bytes);
-            current.Audio=bytes=>{var output=sound;if(output!=null){var copy=bytes.ToArray();output.AddSamples(copy,0,copy.Length);}};
+            current.Sample=sample=>playback?.FeedSample(sample);
+            current.Audio=bytes=>{Interlocked.Add(ref audioBytes,bytes.Length);var output=sound;if(output!=null){var copy=bytes.ToArray();output.AddSamples(copy,0,copy.Length);}};
             current.Status=text=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))Status.Text=text;});
             current.Feedback=(a,b)=>Dispatcher.BeginInvoke(()=>{if(IsActive){GamepadInput.Vibrate(a,b);rumbleUntil=Environment.TickCount64+150;}});
             current.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
             current.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))ShowSnapshot(copy);});};
-            current.Failed=error=>Fail(error,attempt);Status.Text="正在认证插件…";
+            current.Failed=error=>Fail(error,attempt);Status.Text=IsDirectMode?"正在连接原协议…":"正在认证插件…";
             await current.ConnectAsync(Address.Text,port,credential,startVideo:false);
-            OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();Address.IsEnabled=Port.IsEnabled=false;
+            if(attempt!=generation||!ReferenceEquals(session,current))return;
+            sessionReady=true;OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=false;
             ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
-            if(automatic)await StartVideoAsync();
-        }catch(Exception ex){Status.Text="连接失败："+ex.Message;WriteProbe(false,ex.GetType().Name+": "+ex.Message);await DisconnectAsync();}
+            if(automatic||current.Direct)await StartVideoAsync();
+        }catch(Exception ex){WriteProbe(false,ex.ToString());await DisconnectAsync("连接失败："+ex.GetBaseException().Message);if(probeReport!=null)Close();}
         finally{connecting=false;ConnectButton.IsEnabled=session==null;}
     }
 
     private void Fail(Exception error,int expected=-1)=>Dispatcher.BeginInvoke(async()=>{
         if(closed||(expected>=0&&generation!=expected)||(session==null&&playback==null))return;
-        Status.Text="播放失败："+error.Message;WriteProbe(false,error.ToString());
-        await DisconnectAsync();if(probeReport!=null)Close();
+        WriteProbe(false,error.ToString());
+        await DisconnectAsync("播放失败："+error.GetBaseException().Message);if(probeReport!=null)Close();
     });
     private async void DisconnectClick(object sender,RoutedEventArgs e)=>await DisconnectAsync();
-    private async Task DisconnectAsync()
+    private async Task DisconnectAsync(string finalStatus="已断开连接")
     {
         SetDeviceConnected(false);
         videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
-        ReleaseInput();credential="";Token.Clear();
+        ReleaseInput();sessionReady=false;credential="";Token.Clear();
         generation++;
         var current=session;session=null;await StopPlaybackAsync();
         if(current!=null)await current.DisposeAsync();
-        ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=true;
+        ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=true;
         AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
-        ConnectionBadge.Text="未连接";SetStatus("已断开连接");
+        // 失败路径清理资源后仍保留具体原因；仅手动断开使用默认文字。
+        ConnectionBadge.Text="未连接";SetStatus(finalStatus);
     }
     private async void Send(object value)
     {
-        var current=session;if(current==null)return;
+        var current=session;if(current==null||!sessionReady)return;
         try{await current.SendAsync(value);}catch(Exception ex){if(ReferenceEquals(current,session))Fail(ex);}
     }
     private void ReleaseInput()
@@ -117,7 +126,7 @@ public partial class NativeVideoWindow : Window
     private async void Poll(object? sender,EventArgs e)
     {
         if(rumbleUntil>0&&Environment.TickCount64>=rumbleUntil){GamepadInput.Vibrate(0,0);rumbleUntil=0;}
-        if(session==null)return;
+        if(session==null||!sessionReady)return;
         if(IsActive&&GamepadInput.TryRead(out var state)) {
             if(!padConnected||state.Packet!=previousPad) {
                 previousPad=state.Packet;var pad=state.Pad;
@@ -138,6 +147,6 @@ public partial class NativeVideoWindow : Window
     private void WriteProbe(bool passed,string? error)
     {
         if(probeReport==null)return;
-        File.WriteAllText(probeReport,JsonSerializer.Serialize(new{passed,error,frames=playback?.Frames??0,width=playback?.Width??0,height=playback?.Height??0,dxgiOutput=playback?.DxgiOutput??false,audioPlaying=soundOutput?.PlaybackState==PlaybackState.Playing,bytes=session?.BytesReceived??0,runtime=Environment.Version.ToString(),renderer="MediaFoundation+D3D11",checkedUtc=DateTime.UtcNow}));
+        File.WriteAllText(probeReport,JsonSerializer.Serialize(new{passed,error,frames=playback?.Frames??0,width=playback?.Width??0,height=playback?.Height??0,dxgiOutput=playback?.DxgiOutput??false,audioPlaying=soundOutput?.PlaybackState==PlaybackState.Playing,bytes=session?.BytesReceived??0,audioBytes=Interlocked.Read(ref audioBytes),runtime=Environment.Version.ToString(),renderer="MediaFoundation+D3D11",connectionMode=session?.Direct==true?"direct":"plugin",checkedUtc=DateTime.UtcNow}));
     }
 }

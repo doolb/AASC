@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- 旧直连/JPEG 源码保留供参考，新发行版只提供插件原生播放器。 -->
+    <Using Include="System.IO" />
     <Compile Remove="MainWindow.xaml.cs" />
     <Page Remove="MainWindow.xaml" />
     <Compile Include="../Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
@@ -17,8 +18,16 @@
     <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />
+    <Compile Include="../Shared/InputBridge.cs" Link="InputBridge.cs" />
+    <Compile Include="../Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
+    <Compile Include="../Client.Core/LocalDiscovery.cs" Link="LocalDiscovery.cs" />
+    <Compile Include="../Client.Core/LocalPeer.cs" Link="LocalPeer.cs" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.0" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../artifacts/direct-protocol/*" Link="assemblies/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

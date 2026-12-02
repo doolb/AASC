@@ -1,0 +1,200 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Linq.Expressions;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using System.Text.Json;
+using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Shared;
+
+namespace VirtualDesktopClient.Sessions;
+
+// 直连复用已核对版本的发现、AES和输入结构。会话内接收原码流，无外部进程或插件连接。
+internal sealed class DirectRemoteSession : RemoteSession
+{
+    private readonly CancellationTokenSource stop=new();
+    private readonly List<IDisposable> channels=[];
+    private readonly List<(object Target,EventInfo Event,Delegate Handler)> subscriptions=[];
+    private readonly object gate=new();
+    private InputBridge? input;
+    private object? video,messaging;
+    private Assembly? net;
+    private Task? monitor,connection;
+    private int disposed,width,height;
+    private long bytes,frameIndex;
+    private float pointerX,pointerY;
+    private bool absolute=true,left,right,middle;
+    private static readonly SemaphoreSlim discoveryGate=new(1,1);
+    public override bool Direct=>true;
+    public override long BytesReceived=>Interlocked.Read(ref bytes);
+    public override JsonElement Capabilities=>JsonSerializer.SerializeToElement(new{type="session.ready",video=true,audio=true,input=true,telemetry=false,power=false});
+    [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint key,uint mode);
+
+    private static Assembly LoadProtocol()
+    {
+        string folder=Path.Combine(AppContext.BaseDirectory,"assemblies");
+        string manifestPath=Path.Combine(folder,"protocol-manifest.json");
+        if(!File.Exists(manifestPath))throw new FileNotFoundException("缺少原协议程序集，请使用包含 assemblies 的完整发行包");
+        using var manifest=JsonDocument.Parse(File.ReadAllText(manifestPath));
+        // 旧发行包遗漏此依赖时，设置类型反射返回空；在连接网络前给出可操作的错误。
+        foreach(string required in new[]{"VirtualDesktop.Net.dll","VirtualDesktop.Core.dll","VirtualDesktop.Interfaces.dll","VirtualDesktop.Mobile.Shared.dll","Xenko.VR.dll"})
+            if(!manifest.RootElement.TryGetProperty(required,out _))throw new InvalidDataException("原协议发行包缺少依赖："+required+"，请更新完整客户端");
+        foreach(var file in manifest.RootElement.EnumerateObject()) {
+            if(Path.GetFileName(file.Name)!=file.Name)throw new InvalidDataException("协议文件清单路径无效");
+            string path=Path.Combine(folder,file.Name);
+            if(!File.Exists(path)||Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant()!=file.Value.GetString())throw new InvalidDataException("原协议依赖校验失败："+file.Name);
+        }
+        // 默认上下文优先复用 Windows/.NET 自带程序集；只从限定目录补充厂商依赖。
+        foreach(string path in Directory.GetFiles(folder,"*.dll")) {
+            var name=AssemblyName.GetAssemblyName(path);
+            if(!AssemblyLoadContext.Default.Assemblies.Any(a=>a.GetName().Name==name.Name))AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+        }
+        // 原厂帧校验依赖此库，提前解析，避免计时器第一次发送才发现缺失。
+        _=typeof(System.IO.Hashing.XxHash64).Assembly;
+        return Assembly.Load("VirtualDesktop.Net");
+    }
+
+    private void Listen(object target,string name,Action<object> callback)
+    {
+        var info=target.GetType().GetEvent(name)!;
+        var parameters=info.EventHandlerType!.GetMethod("Invoke")!.GetParameters().Select(p=>Expression.Parameter(p.ParameterType)).ToArray();
+        Action<object> safe=value=>{try{if(!stop.IsCancellationRequested)callback(value);}catch(Exception e){if(!stop.IsCancellationRequested)Failed?.Invoke(e.GetBaseException());}};
+        var handler=Expression.Lambda(info.EventHandlerType,Expression.Invoke(Expression.Constant(safe),Expression.Convert(parameters[1],typeof(object))),parameters).Compile();
+        info.AddEventHandler(target,handler);subscriptions.Add((target,info,handler));
+    }
+
+    public override Task ConnectAsync(string address,int port,string credential,bool startVideo=false) => connection=ConnectCoreAsync(address,credential);
+
+    private async Task ConnectCoreAsync(string address,string credential)
+    {
+        net=LoadProtocol();LocalPeer.Validate(net);
+        var interfaces=Assembly.Load("VirtualDesktop.Interfaces");var shared=Assembly.Load("VirtualDesktop.Mobile.Shared");
+        var platform=Enum.Parse(interfaces.GetType("VirtualDesktop.Interfaces.Platform")!,"OculusQuest");
+        var token=Activator.CreateInstance(interfaces.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!,platform,credential)!;
+        IPAddress ip=IPAddress.Parse(address);object? computer;
+        Status?.Invoke("正在通过原协议查找 Streamer…");
+        // 原厂发现工具使用静态 RSA/token 字段，进程内串行创建发现请求。
+        await discoveryGate.WaitAsync(stop.Token);
+        try{computer=await LocalDiscovery.FindAsync(net,ip,token).WaitAsync(stop.Token);}
+        catch(SocketException e){throw new IOException("原协议发现被目标拒绝，请确认 Streamer 已启动且允许 UDP 38850",e);}
+        finally{discoveryGate.Release();}
+        if(computer==null)throw new IOException("未发现 Streamer，请检查 IP、账户及 UDP 38850");
+        object Get(string name)=>computer.GetType().GetProperty(name)!.GetValue(computer)!;
+        using var aes=Aes.Create();aes.Key=(byte[])Get("Key");aes.IV=(byte[])Get("IV");aes.Padding=PaddingMode.None;
+        object New(string name) {var c=(IDisposable)Activator.CreateInstance(net.GetType("VirtualDesktop.Net."+name)!,new IPEndPoint(IPAddress.IPv6Any,0))!;channels.Add(c);return c;}
+        messaging=New("NetMessagingClient");video=New("NetVideoClient");var audio=New("NetAudioClient");var data=New("NetDataClient");
+        object Settings(string name)
+        {
+            // throwOnError 保留缺少程序集的真实原因，避免被空引用掩盖。
+            var type=shared.GetType("VirtualDesktop.Mobile."+name,throwOnError:true)!;
+            var property=type.GetProperty("Default",BindingFlags.Public|BindingFlags.Static|BindingFlags.FlattenHierarchy)
+                ?? throw new MissingMemberException(type.FullName,"Default");
+            return property.GetValue(null) ?? throw new InvalidDataException("原协议设置初始化为空："+name);
+        }
+        var user=Settings("SharedUserSettings");var mobile=Settings("SharedMobileSettings");var streamer=Settings("SharedStreamerSettings");
+        foreach(var pair in new[]{(user,"InitializeAsServer"),(mobile,"InitializeAsServer"),(streamer,"InitializeAsClient")})pair.Item1.GetType().GetMethod(pair.Item2)!.Invoke(pair.Item1,new[]{messaging});
+        var hmd=mobile.GetType().GetProperty("HmdType")!;hmd.SetValue(mobile,Enum.Parse(hmd.PropertyType,"OculusQuest2"));
+        mobile.GetType().GetProperty("UseAnnexB")!.SetValue(mobile,true);
+        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile,60);
+        Listen(video,"FormatChanged",OnFormat);
+        Listen(video,"FrameReceived",e=>{var metadata=e.GetType().GetField("Metadata")!.GetValue(e)!;var feedback=FrameFeedback.Read(metadata);Feedback?.Invoke(feedback.Left,feedback.Right);OnVideo(e,"Metadata");});
+        Listen(video,"SliceReceived",e=>OnVideo(e,"Header"));Listen(audio,"SampleReceived",OnAudio);
+        bool encrypted=(bool)Get("EncryptLocalTraffic");
+        var connections=Task.WhenAll(LocalPeer.ConnectAsync(messaging,aes,ip,38810,true),LocalPeer.ConnectAsync(video,aes,ip,38830,encrypted),LocalPeer.ConnectAsync(audio,aes,ip,38840,encrypted),LocalPeer.ConnectAsync(data,aes,ip,38820,encrypted));
+        using var udp=new UdpClient(AddressFamily.InterNetwork);
+        var hello=new byte[17];Array.Copy((byte[])Get("ConnectionID"),hello,16);hello[16]=Convert.ToByte(platform);
+        await udp.SendAsync(hello,(IPEndPoint)Get("UdpEndPoint"));
+        await connections;stop.Token.ThrowIfCancellationRequested();
+        input=new InputBridge(data,net,shared,interfaces,s=>Failed?.Invoke(new IOException(s)));
+        // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪。
+        startReceiving=()=>{video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile,100_000_000);RequestKeyframe();};
+        monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");
+    }
+    private Action? startReceiving;
+    private async Task MonitorAsync()
+    {
+        try{while(!stop.IsCancellationRequested){await Task.Delay(1000,stop.Token);if(video?.GetType().GetProperty("Status")!.GetValue(video)?.ToString()!="ConnectedToPeer")throw new IOException("原协议连接已断开");}}
+        catch(OperationCanceledException){}
+        catch(Exception e){if(!stop.IsCancellationRequested)Failed?.Invoke(e);}
+    }
+    private void RequestKeyframe()
+    {
+        if(net==null||messaging==null)return;
+        var type=net.GetType("VirtualDesktop.Net.MessageType")!;var message=net.GetType("VirtualDesktop.Net.NetMessage")!;
+        var packet=message.GetMethod("CreateOutgoing",new[]{type})!.Invoke(null,new[]{Enum.Parse(type,"ForceKeyFrame")})!;
+        message.GetMethod("SendTo")!.Invoke(packet,new[]{messaging});
+    }
+    private static int Dimension(object value,string name)=>Convert.ToInt32(value.GetType().GetField(name)?.GetValue(value)??value.GetType().GetProperty(name)?.GetValue(value)??0);
+    private void OnFormat(object e)
+    {
+        var format=e.GetType().GetProperty("Format")!.GetValue(e)!;var type=format.GetType();
+        string codec=type.GetField("Codec")!.GetValue(format)!.ToString()!;
+        if(!codec.Contains("264",StringComparison.OrdinalIgnoreCase))throw new NotSupportedException("原生直连当前支持 H.264，宿主返回 "+codec);
+        var size=type.GetField("FrameSize")!.GetValue(format)!;width=Dimension(size,"Width");height=Dimension(size,"Height");
+        if(width<=0||height<=0||width>16384||height>16384)throw new InvalidDataException("原协议视频尺寸无效");
+        var bounds=type.GetField("Bounds")!.GetValue(format)!;
+        input?.SetBounds(Dimension(bounds,"X"),Dimension(bounds,"Y"),Dimension(bounds,"Width"),Dimension(bounds,"Height"));
+        Message?.Invoke(JsonSerializer.SerializeToElement(new{type="video.ready"}));
+        Status?.Invoke($"原协议 H.264 {width}×{height}");
+    }
+    private void OnVideo(object e,string field)
+    {
+        var header=e.GetType().GetField(field)!.GetValue(e)!;int length=(int)header.GetType().GetField("DataSize")!.GetValue(header)!;
+        if(length<=0||length>32*1024*1024)throw new InvalidDataException("原协议视频包长度无效");
+        var data=new byte[length];((Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(data);
+        Interlocked.Add(ref bytes,length);
+        if(width<=0||height<=0)return;
+        Sample?.Invoke(new EncodedVideoSample(data,Interlocked.Increment(ref frameIndex)*166667,166667,AnnexB.HasIdr(data),width,height));
+    }
+    private void OnAudio(object e)
+    {
+        int length=(int)e.GetType().GetField("DataSize")!.GetValue(e)!;
+        if(length<=0||length>1024*1024||length%4!=0)throw new InvalidDataException("原协议音频包长度无效");
+        var data=new byte[length];Marshal.Copy((IntPtr)e.GetType().GetField("Data")!.GetValue(e)!,data,0,length);
+        Interlocked.Add(ref bytes,length);Audio?.Invoke(data);
+    }
+    public override Task SendAsync(object message)
+    {
+        var m=JsonSerializer.SerializeToElement(message);string? type=m.GetProperty("type").GetString();
+        switch(type) {
+            case "video.start":Interlocked.Exchange(ref startReceiving,null)?.Invoke();break;
+            case "input.release":input?.ReleaseAll();left=right=middle=false;break;
+            case "input.send":lock(gate){Input(m);}break;
+            case "audio.start":case "audio.stop":break;
+            default:throw new NotSupportedException("原协议直连不提供此插件操作");
+        }
+        return Task.CompletedTask;
+    }
+    private void Input(JsonElement m)
+    {
+        if(input==null)return;
+        int Int(string key)=>m.TryGetProperty(key,out var v)?v.GetInt32():0;
+        float Float(string key)=>m.TryGetProperty(key,out var v)?v.GetSingle():0;
+        switch(m.GetProperty("kind").GetString()) {
+            case "KeyDown":case "KeyUp":input.Key((ushort)MapVirtualKey((uint)Int("code"),4),m.GetProperty("kind").GetString()=="KeyDown");break;
+            case "MouseMove":pointerX=Float("x");pointerY=Float("y");absolute=true;input.Pointer(pointerX,pointerY,true,left,right,middle);break;
+            case "MouseRelative":absolute=false;input.Mouse(Float("x"),Float("y"),left,right,middle);break;
+            case "MouseDown":case "MouseUp":
+                bool down=m.GetProperty("kind").GetString()=="MouseDown";
+                switch(Int("code")){case 1:left=down;break;case 2:right=down;break;case 3:middle=down;break;default:Status?.Invoke("原协议输入结构不支持此鼠标侧键");return;}
+                if(absolute)input.Pointer(pointerX,pointerY,true,left,right,middle);else input.Mouse(0,0,left,right,middle);break;
+            case "Scroll":input.Mouse(0,0,left,right,middle,(int)Float("y"));break;
+            case "Gamepad":input.Gamepad(unchecked((short)Int("buttons")),(short)Int("leftX"),(short)Int("leftY"),(short)Int("rightX"),(short)Int("rightY"),(byte)Int("leftTrigger"),(byte)Int("rightTrigger"));break;
+        }
+    }
+    public override Task StopMediaAsync()=>DisposeAsync().AsTask();
+    public override async ValueTask DisposeAsync()
+    {
+        if(Interlocked.Exchange(ref disposed,1)!=0)return;
+        stop.Cancel();
+        if(connection!=null)try{await connection;}catch(Exception){}
+        input?.Dispose();input=null;
+        foreach(var entry in subscriptions)entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
+        subscriptions.Clear();
+        await Task.Run(()=>{foreach(var channel in channels)channel.Dispose();channels.Clear();});
+        if(monitor!=null)await monitor;
+    }
+}

@@ -13,7 +13,7 @@ foreach($entry in $manifest.files){
  Copy-Item -LiteralPath $origin -Destination $target -Force
  if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256){throw ('Destination hash mismatch: '+$relative)}
 }
-foreach($name in @('*WebView2*','VirtualDesktop.Net.dll','ffmpeg.exe','Client.Core.exe')){if(Get-ChildItem -LiteralPath $destination -Filter $name -File -Recurse){throw ('Unexpected native client dependency: '+$name)}}
+foreach($name in @('*WebView2*','ffmpeg.exe','Client.Core.exe')){if(Get-ChildItem -LiteralPath $destination -Filter $name -File -Recurse){throw ('Unexpected native client dependency: '+$name)}}
 if($UpdateShortcuts){
  $shell=New-Object -ComObject WScript.Shell
  foreach($name in @('Virtual Desktop Native.lnk','Virtual Desktop Unified.lnk')){$link=$shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) $name));$link.TargetPath=Join-Path $destination 'Client.Wpf.exe';$link.Arguments='';$link.WorkingDirectory=$destination;$link.Save()}

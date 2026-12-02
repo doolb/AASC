@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using VirtualDesktopClient.Media;
 
+// 原协议数据按 NAL 起始码识别关键帧，覆盖两种起始码与截断数据。
+if(!AnnexB.HasIdr(new byte[]{0,0,1,0x65})||!AnnexB.HasIdr(new byte[]{0,0,0,1,0x65})||AnnexB.HasIdr(new byte[]{0x65,0,0,1})||AnnexB.HasIdr(new byte[]{0,0,1,0x41}))throw new Exception("Annex-B关键帧识别失败");
 int checks = 0;
 void Check(bool value, string name) { if (!value) throw new Exception(name); checks++; Console.WriteLine("通过："+name); }
 byte[] Box(string kind, params byte[][] values)

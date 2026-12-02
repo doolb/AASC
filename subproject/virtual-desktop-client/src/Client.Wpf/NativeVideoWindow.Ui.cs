@@ -17,14 +17,27 @@ public partial class NativeVideoWindow
     private int virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy;
     private Point? padPosition;
     private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
+    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin");
+    private bool IsDirectMode=>ConnectionMode.SelectedIndex==1;
+    private void ConnectionModeChanged(object sender,SelectionChangedEventArgs e){if(Account!=null)UpdateConnectionMode();}
+    private void UpdateConnectionMode()
+    {
+        bool direct=IsDirectMode;
+        EncodingPanel.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
+        PluginFields.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
+        DirectFields.Visibility=direct?Visibility.Visible:Visibility.Collapsed;
+        PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
+        ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
+        ConnectionHint.Text=direct?"直接连接 Streamer；视频、声音和控制一起建立连接。":"本机回环连接免令牌；令牌仅用于当前会话。";
+    }
     private void LoadDevice()
     {
-        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<DeviceEntry>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;}} }
+        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode=="direct"?1:0;}} }
         catch(Exception){Status.Text="本地设备记录不可用，请重新填写地址";}
     }
     private bool SaveDevice()
     {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new DeviceEntry(Address.Text,int.Parse(Port.Text),Mac.Text)));return true; }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsDirectMode?"direct":"plugin")));return true; }
         catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
     private void OnMessage(JsonElement message)
@@ -35,7 +48,7 @@ public partial class NativeVideoWindow
                 case "session.ready":
                     videoSupported=ClientUi.Capability(message,"video");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
-                    SnapshotButton.IsEnabled=videoSupported;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
+                    SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");break;
                 case "video.stats":EncodingStats.Text=VideoOptionsState.Statistics(message);break;
                 case "config.current":
@@ -44,9 +57,9 @@ public partial class NativeVideoWindow
                         if(config.RootElement.TryGetProperty("autoSleep",out var enabled))AutoSleep.IsChecked=enabled.GetBoolean();
                     break;
                 case "telemetry.sample":UpdateTelemetry(message);break;
-                case "desktop.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;VideoStartButton.IsEnabled=playback==null&&videoSupported;Status.Text="已收到宿主截图";break;
-                case "video.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;break;
-                case "operation.error":mediaPending=false;SnapshotButton.IsEnabled=videoSupported;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
+                case "desktop.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;Status.Text="已收到宿主截图";break;
+                case "video.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;break;
+                case "operation.error":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
                 case "power.accepted":Status.Text="宿主已接受睡眠请求";break;
                 case "desktop.pending":Status.Text="正在获取宿主截图…";break;
             }
@@ -91,7 +104,7 @@ public partial class NativeVideoWindow
     }
     private async void VideoStopClick(object sender,RoutedEventArgs e)
     {
-        try{ReleaseInput();VideoStartButton.IsEnabled=false;if(session!=null)await session.StopMediaAsync();await StopPlaybackAsync();Status.Text="视频已停止，音频与控制连接仍可使用";}
+        try{if(session?.Direct==true){await DisconnectAsync();return;}ReleaseInput();VideoStartButton.IsEnabled=false;if(session!=null)await session.StopMediaAsync();await StopPlaybackAsync();Status.Text="视频已停止，音频与控制连接仍可使用";}
         catch(Exception error){Fail(error);}
     }
     private async Task StopPlaybackAsync()

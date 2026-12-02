@@ -183,3 +183,41 @@
   - 发布候选 bc3fd4b4c486，压缩自包含 EXE 76087806 字节，SHA-256 a11352bd42d36fa3f4719fc964cb123b51db30252b14c7ab5742f157fa2bec05。一次完整UI通过，后续停止媒体超时为已有独立问题。Wine11.17字体回退崩溃，尚未完成Wine运行验证。
 
 2026-11-27 最终验证：bc3fd4b4c486 已部署101并更新桌面入口；直接UI认证/截图/视频/停止保留控制通过，独立原生30帧1920×1080 DXGI与音频通过，旧0b3af9e7651a精确清理。输入代理及Wine测试进程已关闭。
+
+### WPF 原协议直连候选与联调准备
+
+- ✅ [2026-11-30] 构建原协议双模式候选 `7566a7c14d5a`，增加会话适配、原生 Annex-B 输入及协议程序集校验，配套打包脚本；共享与原生播放自测通过。
+  - 实机目标改为 61 客户端连接 101 服务端；尚未完成该拓扑的出画验收。Linux 发现失败保留为待排查，未标记功能完成。
+  - 只读确认 101 的 MSYS2 `msys2_sshd` 自动服务、LocalSystem 和安装目录；61 正在复制 MSYS2，尚未安装或启动 SSH 服务。
+
+### WPF 61 跨机实测修复
+
+- ✅ [2026-11-30] 修复认证前手柄输入抢发导致 unauthorized；NativeVideoWindow.xaml.cs 在连接就绪前禁止输入发送和轮询。
+- ✅ [2026-11-30] 修复 61 上系统 D3D11 解码初始化失败与软件 NV12 输入纹理标志错误。
+  - MediaFoundationVideoDecoder 重建软件解码器；D3D11VideoHost/NativePlayback 使用实际编码对齐尺寸上传、可见尺寸裁剪。微软 CreateVideoProcessorInputView 文档允许 BindFlags=0，不允许单独 ShaderResource。
+  - 候选 bd5fb00924df 部署 D:\AASC\Tools\NativeWpf，61 → 101 插件模式实际 30 帧、1920×1080；test:native/test:input/test:ui 通过。音频尚无非零数据，纯原协议发现失败保持待办。
+  - 101 Streamer 重启一次，EXE SHA-256 0441d46b021abe730291d3e603e88c075a6635017a5be7e3c6f5ccfb58c4e23a 未变，插件 HTTP 恢复；未修改 MSYS2。
+
+### 原协议发现端口诊断
+
+- ✅ [2026-11-30] 定位 61 → 101 原协议失败发生在服务端发现阶段。
+  - 101 主域确认 dwgx、未连接、发现 UdpClient 全空；IPv4 独占绑定成功，原厂采用的 IPv6 双栈绑定报端口占用。旧 [::]:38850 记录 PID 8496 已无活动进程，具体遗留持有者未确定。
+  - 只读诊断，无产品代码或配置变更；临时诊断插件已清理。用户选择先不重启，保留证据，未标记原协议恢复。
+
+### 客户端测试机运维
+
+- ✅ [2026-12-01] 61 已安装并启动 MSYS2 SSH 自动服务，39 登录和 SFTP 实测通过，移除等待复制与安装待办；纯原协议验收仍待 101 发现端口恢复。
+
+### WPF停顿与61入站原协议诊断
+
+- ✅ [2026-12-02] 完成只读核查和修改方案；用户确认卡顿在WPF、原协议失败为其他设备连接61。
+  - 61进程运行、插件监听正常、UDP38850无监听但临时双栈绑定可用；账号已配置，日志有pause-discovery，复查无原厂TCP连接。优先排查退出后发现恢复，尚未修改运行代码或重启。WPF传输选择/阶段耗时方案见客户端design/spec/video-transport-and-pacing.md。
+
+- ✅ [2026-12-02] 按授权重启61服务及Streamer后，复用npm run test:discovery验证其他设备到61的原协议发现，RSA/AES解密及Computer反序列化通过；尚未做四通道播放验收，客户端代码未变更。
+
+### WPF原协议依赖与失败提示修复
+
+- ✅ [2026-12-02] 修复发行包遗漏Xenko.VR导致原协议Settings空引用，以及失败原因被“已断开连接”覆盖。
+  - prepare-direct-protocol.cjs纳入锁定依赖，package-native.cjs新增真实类型加载门槛；DirectRemoteSession.cs显式校验依赖，NativeVideoWindow.xaml.cs在清理后保留错误。新增ProtocolDependenciesSmoke、test-direct-error-windows.ps1及npm入口。
+  - 101→61首次及两次重连均1280×800、30帧、DXGI纹理输出且音频非零；错误账户UI真实验证提示保留/可重试；插件回归1280×720、30帧。依赖完整/缺失负例通过；构建成功，仅既有CS4014警告。
+  - 新包417492bef51d共489文件，withplugin、101、61校验通过，更新两机快捷方式与changlog.txt，保留旧版本。未改服务端EXE、未操作手机APK；Linux旧探针及原厂借用退出恢复仍为独立边界。

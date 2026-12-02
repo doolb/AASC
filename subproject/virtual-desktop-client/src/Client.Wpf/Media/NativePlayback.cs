@@ -27,6 +27,9 @@ internal sealed class NativePlayback : IDisposable
     }
     public void Feed(ReadOnlyMemory<byte> bytes) => parser.Feed(bytes.Span);
 
+    // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
+    public void FeedSample(EncodedVideoSample sample) => queue.Add(sample,stop.Token);
+
     private void Run()
     {
         int initialized=CoInitializeEx(0,0);MediaFoundationVideoDecoder? decoder=null;D3D11VideoPresenter? presenter=null;
@@ -38,7 +41,7 @@ internal sealed class NativePlayback : IDisposable
                 if(decoder==null||frame.Width!=inputWidth||frame.Height!=inputHeight) {
                     decoder?.Dispose();inputWidth=frame.Width;inputHeight=frame.Height;
                     decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,(sample,width,height)=>{
-                        presenter.Present(sample,width,height);Width=width;Height=height;DxgiOutput=presenter.DxgiDecoded;
+                        presenter.Present(sample,width,height,decoder!.Width,decoder.Height);Width=width;Height=height;DxgiOutput=presenter.DxgiDecoded;
                         Interlocked.Exchange(ref Frames,presenter.Presented);
                     });
                 }
