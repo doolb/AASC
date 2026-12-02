@@ -1,13 +1,15 @@
 // 原纸 UV 是折叠和展开时不变的材料坐标；边界与折痕相交时在此坐标系分割。
 const EPS=1e-8;
-export const PAPER_THICKNESS=.008;
-export const MIN_PAPER_THICKNESS=.002,MAX_PAPER_THICKNESS=.02;
+// 以100g/m²、20cm方纸的参考厚度0.106mm标定，模型原纸边长为2。
+export const PAPER_THICKNESS=.00106;
+const LEGACY_PAPER_THICKNESS=.008;
+export const MIN_PAPER_THICKNESS=.001,MAX_PAPER_THICKNESS=.02;
 export const LAYER_SPACING_VERSION=1;
 // 中面间距包含纸本身的厚度与四分之一纸厚的空气间隙，表面厚度仍保持原值。
 export const layerPitch=thickness=>thickness*1.25;
 export const validThickness=value=>Number.isFinite(value)&&value>=MIN_PAPER_THICKNESS&&value<=MAX_PAPER_THICKNESS;
-// 厚度属于每张纸的材料属性；旧存档缺少此字段时使用原默认值。
-export const paperThickness=item=>item.thickness===undefined?PAPER_THICKNESS:item.thickness;
+// 厚度属于每张纸的材料属性；旧存档缺少此字段时使用历史默认值，避免新纸默认变更影响已有作品。
+export const paperThickness=item=>item.thickness===undefined?LEGACY_PAPER_THICKNESS:item.thickness;
 const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
 const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);

@@ -1,3 +1,4 @@
+import {PAPER_THICKNESS} from './paper-topology.mjs';
 // 从实际鼠标提交事务提取的动作参数；不包含任何预制面片或逐帧模型。
 export const craneRecipe = {
   "version": 1,
@@ -6,7 +7,7 @@ export const craneRecipe = {
   "paper": {
     "front": "#668f99",
     "back": "#f5ead3",
-    "thickness": 0.008,
+    "thickness": PAPER_THICKNESS,
     "seed": 69970
   },
   "actions": [

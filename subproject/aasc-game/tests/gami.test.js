@@ -133,13 +133,19 @@ test('有厚度的非相邻纸面发生穿透时阻止继续移动',async()=>{
 });
 test('快速绕折痕拖动会扫描中间位置并停在碰撞之前',async()=>{
   const {sheet}=await import('../web/gami/fold.mjs');
-  const {turnCrease}=await import('../web/gami/paper-topology.mjs');
+  const {turnCrease,PAPER_THICKNESS}=await import('../web/gami/paper-topology.mjs');
   const {safeTurnCrease}=await import('../web/gami/paper-contact.mjs');
   const edge={a:[.5,0],b:[.5,1],crease:true};
   const faces=turnCrease(sheet(),edge,-1,0);
   faces.push([[.2,-.8,-.5,-2,-2],[.9,-.8,-.5,-1,-2],[.9,.8,-.5,-1,-1],[.2,.8,-.5,-2,-1]]);
-  const safe=safeTurnCrease(faces,edge,-1,0,90);
-  assert.equal(safe.blocked,true);assert.ok(safe.angle>0&&safe.angle<90);
+  for(const thickness of [PAPER_THICKNESS,.008]){
+    let safe=safeTurnCrease(faces,edge,-1,0,90,thickness);
+    // 薄纸需要更密的接触采样；达到单次预算时沿已验证进度继续，最终仍必须停在碰撞前。
+    for(let attempt=0;attempt<20&&safe.limited&&!safe.blocked;attempt++){
+      safe=safeTurnCrease(faces,edge,-1,safe.angle,90,thickness);
+    }
+    assert.equal(safe.blocked,true);assert.ok(safe.angle>0&&safe.angle<90);
+  }
 });
 test('互不阻挡的较早纸角可直接展开，后折的另一角保持原位',async()=>{
   const {sheet,fold}=await import('../web/gami/fold.mjs');
@@ -160,13 +166,25 @@ test('互不阻挡的较早纸角可直接展开，后折的另一角保持原�
   assert.ok(Math.hypot(...last)<1e-6);
 });
 
+test('100g/m²、20cm方纸默认0.106mm，示例采用同一纸厚',async()=>{
+  const {PAPER_THICKNESS,MIN_PAPER_THICKNESS,validThickness,paperThickness}=await import('../web/gami/paper-topology.mjs');
+  const {craneRecipe}=await import('../web/gami/example-crane-recipe.mjs');
+  assert.equal(PAPER_THICKNESS,.00106);
+  assert.ok(Math.abs(PAPER_THICKNESS/2*200-.106)<1e-12);
+  assert.ok(Math.abs(PAPER_THICKNESS*50-.053)<1e-12);
+  assert.equal(craneRecipe.paper.thickness,PAPER_THICKNESS);
+  assert.equal(MIN_PAPER_THICKNESS,.001);
+  assert(validThickness(PAPER_THICKNESS));assert(validThickness(MIN_PAPER_THICKNESS));
+  assert.equal(paperThickness({}),.008,'无厚度字段旧档保留历史默认值');
+});
+
 test('每纸厚度独立、旧存档缺省兼容并拒绝损坏厚度',async()=>{
   const {sheet}=await import('../web/gami/fold.mjs');
   const {paperThickness,validPaperTopology}=await import('../web/gami/paper-topology.mjs');
   const old={faces:sheet()},thin={faces:sheet(),thickness:.002},thick={faces:sheet(),thickness:.02};
   assert.equal(paperThickness(old),.008);assert.equal(paperThickness(thin),.002);assert.equal(paperThickness(thick),.02);
   for(const item of [old,thin,thick])assert.equal(validPaperTopology(JSON.parse(JSON.stringify(item))),true);
-  for(const thickness of [null,0,-.01,.001,.021,NaN,Infinity,'0.008'])assert.equal(validPaperTopology({...old,thickness}),false);
+  for(const thickness of [null,0,-.01,.0009,.021,NaN,Infinity,'0.008'])assert.equal(validPaperTopology({...old,thickness}),false);
 });
 test('厚度调整保持叠层分离及候选独立，穿透或计算超限时保留原纸',async()=>{
   const {sheet,fold}=await import('../web/gami/fold.mjs');
@@ -185,7 +203,7 @@ test('厚度调整保持叠层分离及候选独立，穿透或计算超限时�
   const separated={faces:[a,b],thickness:.008},before=JSON.stringify(separated);
   assert.throws(()=>resizedPaper(separated,.02),/穿透/);assert.equal(JSON.stringify(separated),before);
   assert.throws(()=>resizedPaper({...item,faces:Array(65).fill(a)},.02),/纸层过多/);
-  assert.throws(()=>resizedPaper(item,.001),/厚度/);
+  assert.throws(()=>resizedPaper(item,.0009),/厚度/);
   const held={faces:sheet(),thickness:.008,heldFold:{curl:.2}};
   const display=fold(sheet(),[[-1,-1]],[.5,.5],180,.2),changed=resizedPaper(held,.01,display);
   assert.equal(changed.thickness,.01);assert.equal(changed.layers,undefined,'临时弯纸条带不写入材料层位移');

@@ -192,11 +192,11 @@ $('thicknessValue').oninput=()=>{if($('thicknessValue').value!=='')$('thickness'
 $('thickness').onchange=()=>changeThickness($('thicknessValue').value);
 $('thicknessValue').onchange=()=>changeThickness($('thicknessValue').value);
 function setup(add){
-  modal(add?'添一张纸':'新建折纸',(add?'':'<label>桌面名称<input id="deskName" type="text" maxlength="40" value="窗前的折纸"></label>')+'<label>纸样　水彩</label><label>正面颜色<input id="front" type="color" value="#668f99"></label><label><input id="double" type="checkbox">双面着色</label><label>背面颜色<input id="back" type="color" value="#c77e68" disabled></label><label>纸张厚度<input id="newThickness" type="number" min="0.1" max="1" step="0.05" value="0.4">% <small>原纸边长</small></label><button class="primary" id="startDesk">开始折纸</button>');
+  modal(add?'添一张纸':'新建折纸',(add?'':'<label>桌面名称<input id="deskName" type="text" maxlength="40" value="窗前的折纸"></label>')+'<label>纸样　水彩</label><label>正面颜色<input id="front" type="color" value="#668f99"></label><label><input id="double" type="checkbox">双面着色</label><label>背面颜色<input id="back" type="color" value="#c77e68" disabled></label><label>纸张厚度<input id="newThickness" type="number" min="0.05" max="1" step="0.001" value="'+(PAPER_THICKNESS*50)+'">% <small>原纸边长</small></label><button class="primary" id="startDesk">开始折纸</button>');
   $('double').onchange=()=>$('back').disabled=!$('double').checked;
   $('startDesk').onclick=()=>{
     const thickness=$('newThickness').valueAsNumber/50;
-    if(!validThickness(thickness)){say('厚度请输入原纸边长的 0.1%～1%');return}
+    if(!validThickness(thickness)){say('厚度请输入原纸边长的 0.05%～1%');return}
     const p=paper($('front').value,$('double').checked?$('back').value:'#f5ead3',thickness);
     if(add){pressMode=false;remember();desk.items.push(p);id=p.id;tool='fold';$('dialog').close();savedAction();return}
     enter({version:1,id:uid(),name:$('deskName').value.trim()||'窗前的折纸',items:[p],active:p.id});save();

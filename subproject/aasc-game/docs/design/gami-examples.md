@@ -4,7 +4,7 @@
 
 ## 动作来源与计算
 
-在SDDM DISPLAY=:0的Chromium重走原鼠标路线，提取32个提交、展开和翻面事务，追加竖起展示共33步。example-crane-recipe.mjs只记录初始纸参数、抓点/目标、纸瓣作用域、角度及动作时长，不含源面、端点网格或逐帧模型。原始成品faces/creases移到tests/fixtures/gami-crane-reference.json作为独立验证基准；原图不参与发布。
+在SDDM DISPLAY=:0的Chromium重走原鼠标路线，提取32个提交、展开和翻面事务，追加竖起展示共33步。example-crane-recipe.mjs只记录初始纸参数（厚度复用100g/m²、20cm参考默认0.00106）、抓点/目标、纸瓣作用域、角度及动作时长，不含源面、端点网格或逐帧模型。原始成品faces/creases移到tests/fixtures/gami-crane-reference.json作为独立验证基准；原图不参与发布。
 
 example-replay.mjs从sheet生成白纸，按类型复用sessionFaces、baseFaces、petalFaces、createReverseModel/reverseFaces；到终点调用原提交方法，更新历史和折痕。展开沿上一折起手状态倒转角度，完成时unfoldLast恢复保痕分区；翻面和竖起只改变整纸显示姿态。随机跳步从最近的运行时检查点重算，最多缓存6个端点；中间帧不累加变形。
 

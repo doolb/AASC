@@ -107,3 +107,28 @@ test('examples-cache: 已缓存旧画布接口时加载统一版本的通用场�
   assert.equal(await page.$$eval('canvas#view',elements=>elements.length),1);
   assert.deepEqual(errors,[]);
 });
+
+
+test('examples-paper: 新建、添纸和示例使用100g/m²、20cm参考纸厚',{timeout:120000},async t=>{
+  const f=await fixture(t,{width:1100,height:820});if(!f)return;
+  const {page,errors}=f;
+  await page.click('#new');
+  assert.equal(await page.$eval('#newThickness',e=>e.value),'0.053');
+  assert.equal(await page.$eval('#newThickness',e=>e.validity.valid),true);
+  await page.click('#startDesk');
+  let papers=await page.evaluate(()=>JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items);
+  assert.equal(papers[0].thickness,.00106);
+  await page.click('#add');await page.click('#startDesk');
+  papers=await page.evaluate(()=>JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items);
+  assert.equal(papers.length,2);assert(papers.every(item=>item.thickness===.00106));
+  await page.click('#homeBtn');await page.click('#examples');await page.click('[data-example="crane"]');
+  await page.waitForFunction(()=>document.getElementById('view').dataset.step==='0');
+  await page.click('#exampleOpen');
+  await page.waitForFunction(()=>!document.getElementById('studio').hidden);
+  const item=await page.evaluate(()=>JSON.parse(localStorage.getItem('gami.desks.v1'))[0].items[0]);
+  assert.equal(item.thickness,.00106);
+  await page.click('#settingsToggle');
+  assert.equal(await page.$eval('#thicknessValue',e=>e.value),'0.053');
+  assert.equal(await page.$eval('#thicknessValue',e=>e.validity.valid),true);
+  assert.deepEqual(errors,[]);
+});

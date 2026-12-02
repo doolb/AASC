@@ -89,7 +89,7 @@ export function migratedLayerSpacing(item){
 
 // 修改材料厚度时扫描过渡层位移；候选独立计算，失败不污染存档或撤销历史。
 export function resizedPaper(item,thickness,faces=item.faces){
-  if(!validThickness(thickness))throw Error('厚度请输入原纸边长的 0.1%～1%');
+  if(!validThickness(thickness))throw Error('厚度请输入原纸边长的 0.05%～1%');
   if(faces.length>64)throw Error('纸层过多，无法安全调整厚度，请先展开或减少折叠');
   const source=migratedLayerSpacing(item),old=paperThickness(source),base=faces===source.faces&&source.layers?source.layers:layerDisplacements(faces,old);
   const layers=base.map(p=>p.map(n=>n*thickness/old));

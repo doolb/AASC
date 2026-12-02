@@ -1,45 +1,45 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>鸢一折纸 · 窗前工作台</title><link rel="stylesheet" href="./style.css?v=20261202-2">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>鸢一折纸 · 窗前工作台</title><link rel="stylesheet" href="./style.css?v=20261202-3">
 <!-- 本地模块统一版本，按需加载与操纸控件复用同一场景，避免旧缓存混入。 -->
 <script type="importmap">
 {
   "imports": {
-    "./app.mjs": "./app.mjs?v=20261202-2",
-    "./base-controls.mjs": "./base-controls.mjs?v=20261202-2",
-    "./base-fold.mjs": "./base-fold.mjs?v=20261202-2",
-    "./collapse-guidance.mjs": "./collapse-guidance.mjs?v=20261202-2",
-    "./coupled-fold.mjs": "./coupled-fold.mjs?v=20261202-2",
-    "./crane-guide.mjs": "./crane-guide.mjs?v=20261202-2",
-    "./crease-graph.mjs": "./crease-graph.mjs?v=20261202-2",
-    "./drag-projection.mjs": "./drag-projection.mjs?v=20261202-2",
-    "./edge-alignment.mjs": "./edge-alignment.mjs?v=20261202-2",
-    "./example-crane-recipe.mjs": "./example-crane-recipe.mjs?v=20261202-2",
-    "./example-player.mjs": "./example-player.mjs?v=20261202-2",
-    "./example-replay.mjs": "./example-replay.mjs?v=20261202-2",
-    "./example-view.mjs": "./example-view.mjs?v=20261202-2",
-    "./examples-data.mjs": "./examples-data.mjs?v=20261202-2",
-    "./examples.mjs": "./examples.mjs?v=20261202-2",
-    "./flap-selection.mjs": "./flap-selection.mjs?v=20261202-2",
-    "./fold-session.mjs": "./fold-session.mjs?v=20261202-2",
-    "./fold.mjs": "./fold.mjs?v=20261202-2",
-    "./grip-paper.mjs": "./grip-paper.mjs?v=20261202-2",
-    "./hand-fold.mjs": "./hand-fold.mjs?v=20261202-2",
-    "./hands-controls.mjs": "./hands-controls.mjs?v=20261202-2",
-    "./hands-view.mjs": "./hands-view.mjs?v=20261202-2",
-    "./held-fold.mjs": "./held-fold.mjs?v=20261202-2",
-    "./hud.mjs": "./hud.mjs?v=20261202-2",
-    "./material-selection.mjs": "./material-selection.mjs?v=20261202-2",
-    "./pair-controls.mjs": "./pair-controls.mjs?v=20261202-2",
-    "./paper-contact.mjs": "./paper-contact.mjs?v=20261202-2",
-    "./paper-topology.mjs": "./paper-topology.mjs?v=20261202-2",
-    "./petal-fold.mjs": "./petal-fold.mjs?v=20261202-2",
-    "./reverse-fold.mjs": "./reverse-fold.mjs?v=20261202-2",
-    "./scene.mjs": "./scene.mjs?v=20261202-2",
-    "./selection-controls.mjs": "./selection-controls.mjs?v=20261202-2",
-    "./separate.mjs": "./separate.mjs?v=20261202-2",
-    "./sound.mjs": "./sound.mjs?v=20261202-2",
-    "./three.mjs": "./three.mjs?v=20261202-2",
-    "./touch-controls.mjs": "./touch-controls.mjs?v=20261202-2"
+    "./app.mjs": "./app.mjs?v=20261202-3",
+    "./base-controls.mjs": "./base-controls.mjs?v=20261202-3",
+    "./base-fold.mjs": "./base-fold.mjs?v=20261202-3",
+    "./collapse-guidance.mjs": "./collapse-guidance.mjs?v=20261202-3",
+    "./coupled-fold.mjs": "./coupled-fold.mjs?v=20261202-3",
+    "./crane-guide.mjs": "./crane-guide.mjs?v=20261202-3",
+    "./crease-graph.mjs": "./crease-graph.mjs?v=20261202-3",
+    "./drag-projection.mjs": "./drag-projection.mjs?v=20261202-3",
+    "./edge-alignment.mjs": "./edge-alignment.mjs?v=20261202-3",
+    "./example-crane-recipe.mjs": "./example-crane-recipe.mjs?v=20261202-3",
+    "./example-player.mjs": "./example-player.mjs?v=20261202-3",
+    "./example-replay.mjs": "./example-replay.mjs?v=20261202-3",
+    "./example-view.mjs": "./example-view.mjs?v=20261202-3",
+    "./examples-data.mjs": "./examples-data.mjs?v=20261202-3",
+    "./examples.mjs": "./examples.mjs?v=20261202-3",
+    "./flap-selection.mjs": "./flap-selection.mjs?v=20261202-3",
+    "./fold-session.mjs": "./fold-session.mjs?v=20261202-3",
+    "./fold.mjs": "./fold.mjs?v=20261202-3",
+    "./grip-paper.mjs": "./grip-paper.mjs?v=20261202-3",
+    "./hand-fold.mjs": "./hand-fold.mjs?v=20261202-3",
+    "./hands-controls.mjs": "./hands-controls.mjs?v=20261202-3",
+    "./hands-view.mjs": "./hands-view.mjs?v=20261202-3",
+    "./held-fold.mjs": "./held-fold.mjs?v=20261202-3",
+    "./hud.mjs": "./hud.mjs?v=20261202-3",
+    "./material-selection.mjs": "./material-selection.mjs?v=20261202-3",
+    "./pair-controls.mjs": "./pair-controls.mjs?v=20261202-3",
+    "./paper-contact.mjs": "./paper-contact.mjs?v=20261202-3",
+    "./paper-topology.mjs": "./paper-topology.mjs?v=20261202-3",
+    "./petal-fold.mjs": "./petal-fold.mjs?v=20261202-3",
+    "./reverse-fold.mjs": "./reverse-fold.mjs?v=20261202-3",
+    "./scene.mjs": "./scene.mjs?v=20261202-3",
+    "./selection-controls.mjs": "./selection-controls.mjs?v=20261202-3",
+    "./separate.mjs": "./separate.mjs?v=20261202-3",
+    "./sound.mjs": "./sound.mjs?v=20261202-3",
+    "./three.mjs": "./three.mjs?v=20261202-3",
+    "./touch-controls.mjs": "./touch-controls.mjs?v=20261202-3"
   }
 }
 </script></head>
@@ -57,7 +57,7 @@
 <div id="separateTools" hidden><button id="pairMode" aria-pressed="false">双角分开</button><span id="pairHint">拖动点或边展开 · 点折痕选择展开轴</span></div>
 <div id="placeTools" hidden><button id="place" class="primary">加入陈列</button><button id="rotate">旋转 15°</button><button id="standPaper" aria-pressed="false">竖起展示</button></div><p id="hint" role="status"></p><p id="collapseStatus" role="status" hidden></p></aside>
 <aside id="craneGuide" hidden data-hud><header><strong id="guideTitle"></strong><button id="guideClose" aria-label="收起折鹤提示">×</button></header><p id="guideText"></p><footer><button id="guidePrevious">上一步提示</button><button id="guideNext">下一步提示</button></footer></aside><div id="actionTray" data-hud><label id="foldLiftLabel" hidden><span id="foldLiftTitle">折角</span> <input id="foldLift" type="range" min="0" max="180" step="1" value="180"><span id="foldLiftValue">180°</span></label><button id="foldInside" hidden aria-pressed="false">内反折</button><button id="holdAngle" hidden>保持角度</button><button id="commit" class="primary">确认折叠</button><button id="pressFold" hidden aria-pressed="false">抹压折线</button><button id="finishCoupled" class="primary" hidden>压实纸瓣</button><button id="finishBase" class="primary" hidden>压实底形</button><button id="flatten" class="primary" hidden>压平</button><button id="cancelFold" hidden>取消弯折</button></div></section>
-<button id="settingsToggle" aria-expanded="false" aria-controls="settingsPanel" aria-label="打开设置">⚙ <span>设置</span></button><aside id="settingsPanel" hidden data-hud><header><strong>工作台设置</strong><button id="settingsClose" aria-label="关闭设置">×</button></header><label class="precisionSetting"><input id="precisionTools" type="checkbox"> 显示精确工具</label><div id="paperTools"><label for="thickness">纸张厚度</label><input id="thickness" type="range" min="0.1" max="1" step="any" value="0.4" aria-label="纸张厚度滑块"><label><input id="thicknessValue" type="number" min="0.1" max="1" step="0.05" value="0.4" aria-label="纸张厚度数值">% <small>原纸边长</small></label></div><footer id="audio"><button id="music"></button><button id="sfx"></button></footer></aside>
+<button id="settingsToggle" aria-expanded="false" aria-controls="settingsPanel" aria-label="打开设置">⚙ <span>设置</span></button><aside id="settingsPanel" hidden data-hud><header><strong>工作台设置</strong><button id="settingsClose" aria-label="关闭设置">×</button></header><label class="precisionSetting"><input id="precisionTools" type="checkbox"> 显示精确工具</label><div id="paperTools"><label for="thickness">纸张厚度</label><input id="thickness" type="range" min="0.05" max="1" step="any" value="0.053" aria-label="纸张厚度滑块"><label><input id="thicknessValue" type="number" min="0.05" max="1" step="0.001" value="0.053" aria-label="纸张厚度数值">% <small>原纸边长</small></label></div><footer id="audio"><button id="music"></button><button id="sfx"></button></footer></aside>
 <svg id="collapseGuide" aria-hidden="true" hidden></svg><div id="layerChoices" hidden></div><svg id="layerMark" aria-hidden="true"></svg><svg id="paperSelection" aria-hidden="true" hidden></svg><div id="pairHandles" hidden aria-label="纸层角点选择"></div>
 <dialog id="dialog"><div class="modalHead"><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
 <section hidden id="examplesDialog" aria-labelledby="examplesTitle"><header class="exampleHeader"><h2 id="examplesTitle">折纸示例</h2><button id="examplesClose" aria-label="关闭示例">×</button></header>
@@ -65,4 +65,4 @@
 <div class="exampleActions"><button id="exampleBack">‹ 示例列表</button><button id="exampleOpen" class="primary">从本步完成处继续折</button></div><p id="exampleStatus" role="status"></p>
 <div class="exampleStepLayout"><div class="examplePicture"><div class="exampleActions"><button id="examplePlay" class="primary" aria-pressed="false">播放</button><label>速度 <select id="exampleSpeed"><option value="0.25">¼倍</option><option value="0.5">½倍</option><option value="1" selected>1倍</option><option value="2">2倍</option></select></label><button id="exampleResetView">重置视角</button></div><label class="exampleTimelineLabel" for="exampleTimeline">总进度 <output id="exampleProgress">0%</output></label><input id="exampleTimeline" type="range" min="0" max="33" step="0.001" value="0" aria-label="折纸演算进度"></div>
 <div class="exampleInstructions"><label for="exampleJump">步骤目录</label><select id="exampleJump"></select><h3 id="exampleStepTitle" aria-live="polite"></h3><p id="exampleStepText"></p><div class="exampleActions"><button id="examplePrevious">上一步</button><button id="exampleNext">下一步</button></div><p class="exampleNote">每一步从纸张和折叠参数实时计算。继续折叠会先完成当前步骤，再新建作品副本。</p></div></div></div></section>
-<input type="file" id="file" accept=".json,application/json" hidden><div id="message" role="status"></div><script type="module" src="./app.mjs?v=20261202-2"></script></body></html>
+<input type="file" id="file" accept=".json,application/json" hidden><div id="message" role="status"></div><script type="module" src="./app.mjs?v=20261202-3"></script></body></html>

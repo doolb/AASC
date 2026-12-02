@@ -8,7 +8,7 @@
 
 ```text
 createReplay(recipe):
-  initial ← sheet + 初始纸参数
+  initial ← sheet + 初始纸参数；配方厚度复用PAPER_THICKNESS=0.00106，对应100g/m²、20cm纸厚0.106mm
   cache ← Map(0 → initial)，最大6项，始终保留白纸
   endpoint(n):
     有缓存 → 直接读取只读端点

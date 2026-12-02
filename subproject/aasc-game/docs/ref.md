@@ -6,3 +6,9 @@
 
 - [Origami-Fun：传统纸鹤12步图解](https://www.origami-fun.com/origami-crane.html)：2026-12-01查阅；重点核对收窄后的颈尾预折痕、内反折及头部反折，与现有普通拖折区分。[同图解公开PDF](https://911memorial.org/sites/default/files/inline-files/origami-crane_0.pdf)。
 - [Origami.me：传统纸鹤28步](https://origami.me/crane/)：2026-12-01重新查阅；第15至25步采用翻层、抬尖、翻回和侧向调整，第27步内反折头，第28步展开双翼。步骤拆分与Origami-Fun不同，不机械混合两条路线。
+
+## 100g/m²参考纸厚
+
+Mondi Color Copy Original 100g/m²厂商技术表给出106±4µm厚度，当前折纸以106µm与20cm方纸标定，内部厚度0.00106，界面0.053%。
+
+[厂商技术表](https://eu.evocdn.io/dealer/1458/catalog/product/documents/tds-color-copy-original-100gsm-en_1663942036.pdf)
