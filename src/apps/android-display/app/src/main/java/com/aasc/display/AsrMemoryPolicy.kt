@@ -3,21 +3,28 @@ package com.aasc.display
 /**
  * 根据当前可用内存决定 ASR recognizer 数量。
  *
- * 默认仍使用 CPU 策略计算出的核心数；只有预计无法同时承载全部 recognizer
- * 时才回退到单实例。单实例也无法承载时返回 0，由模型管理器报告终态错误。
+ * 共享模型基础开销只计一次，额外 session 和组内推理线程单独预留可写工作内存。
+ * 不能承载全部核组时回退一个槽；仅小核组时仍保留它的全部推理线程，不暗中改为单线程。
+ * 这些是保守的准入估计，不代表 native arena 的硬内存上限。
  */
 object AsrMemoryPolicy {
-    const val DEFAULT_PER_RECOGNIZER_BUDGET_BYTES = 400L * 1024 * 1024
+    const val DEFAULT_SHARED_MODEL_BUDGET_BYTES = 400L * 1024 * 1024
+    const val ADDITIONAL_WORKER_BUDGET_BYTES = 192L * 1024 * 1024
+    const val ADDITIONAL_THREAD_BUDGET_BYTES = 16L * 1024 * 1024
 
     fun chooseSlots(
         availableBytes: Long,
         requestedSlots: Int,
-        perRecognizerBudgetBytes: Long = DEFAULT_PER_RECOGNIZER_BUDGET_BYTES
+        sharedModelBudgetBytes: Long = DEFAULT_SHARED_MODEL_BUDGET_BYTES,
+        additionalInferenceThreads: Int = 0
     ): Int {
         val requested = requestedSlots.coerceAtLeast(1)
-        val budget = perRecognizerBudgetBytes.coerceAtLeast(1L)
+        val budget = sharedModelBudgetBytes.coerceAtLeast(1L)
         if (availableBytes < budget) return 0
-        if (requested == 1) return 1
-        return if (availableBytes / budget >= requested.toLong()) requested else 1
+        val remaining = availableBytes - budget
+        val threadBudget = additionalInferenceThreads.coerceAtLeast(0).toLong() * ADDITIONAL_THREAD_BUDGET_BYTES
+        if (requested == 1) return if (remaining >= threadBudget) 1 else 0
+        val extraBudget = (requested - 1).toLong() * ADDITIONAL_WORKER_BUDGET_BYTES + threadBudget
+        return if (remaining >= extraBudget) requested else 1
     }
 }

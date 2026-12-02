@@ -36,6 +36,7 @@ src/apps/android-display/.kotlin/
 
 # 构建脚本下载的第三方依赖只作为本机构建缓存
 /build/third_party/
+/build/android-asr-shared/
 
 # 临时发布快照和离线打包工作目录
 /.cache/mmd-ar-publish-*/

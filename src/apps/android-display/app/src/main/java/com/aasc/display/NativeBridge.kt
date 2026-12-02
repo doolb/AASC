@@ -8,6 +8,7 @@ import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
+import org.json.JSONArray
 import android.app.ActivityManager
 import android.os.Build
 import android.os.SystemClock
@@ -611,7 +612,7 @@ class NativeBridge(
             JSONObject()
                 .put("ok", true)
                 .put("topology", cpuTopologyJson(topology))
-                .put("asr", cpuPolicyJson(AsrEngine.currentPolicy()))
+                .put("asr", asrCpuStatusJson())
                 .put("tts", cpuPolicyJson(TtsEngine.currentPolicy()))
                 .put("llm", cpuPolicyJson(effectiveLlmPolicy))
                 .toString()
@@ -748,7 +749,7 @@ class NativeBridge(
         llmModelManager.onCpuPolicyChanged()
         val result = JSONObject()
             .put("ok", true)
-            .put("asr", cpuPolicyJson(asrPolicy))
+            .put("asr", asrCpuStatusJson())
             .put("tts", cpuPolicyJson(ttsPolicy))
             .put("llm", cpuPolicyJson(llmPolicy))
             .put("topology", cpuTopologyJson(topology))
@@ -1178,6 +1179,22 @@ class NativeBridge(
 
     private fun readPreferBigCores(config: JSONObject?, defaultValue: Boolean = false): Boolean {
         return config?.optBoolean("preferBigCores", defaultValue) ?: defaultValue
+    }
+
+    private fun asrCpuStatusJson(): JSONObject {
+        val (policy, workers) = AsrEngine.runtimeSnapshot()
+        val groups = JSONArray()
+        for (worker in workers) {
+            groups.put(JSONObject()
+                .put("group", worker.group)
+                .put("cpuMask", worker.cpuMask.toString())
+                .put("numThreads", worker.numThreads))
+        }
+        return cpuPolicyJson(policy).put("runtime", JSONObject()
+            .put("slotCount", workers.size)
+            .put("threadCount", workers.sumOf { it.numThreads })
+            .put("workers", groups)
+            .put("sharedWeights", AsrSharedWeights.snapshot()))
     }
 
     private fun cpuPolicyJson(policy: CpuPolicy): JSONObject {

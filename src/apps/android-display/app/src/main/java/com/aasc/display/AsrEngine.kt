@@ -29,10 +29,16 @@ object AsrEngine {
     // 返回当前已生效的 ASR CPU policy，供显示端向服务端回报实际槽位和 affinity。
     fun currentPolicy(): CpuPolicy = synchronized(lock) { currentPolicy }
 
+    // 实际工作组来自已创建的池；内存回退后不再用配置核心数冒充实际并发数。
+    fun runtimeSnapshot(): Pair<CpuPolicy, List<AsrWorkerPlan>> = synchronized(lock) {
+        currentPolicy to currentPool?.workerPlans.orEmpty()
+    }
+
     // 加载模型，失败返回 false 不抛异常（由调用方做损坏清理）
     // 模型和 tokens 位于 APK 私有目录并使用绝对路径，AssetManager 必须传 null。
     // 保留应用 Context，仅用于在创建 recognizer 前读取可用内存，不持有 Activity 引用。
     // 新池构造成功后再替换旧池；旧池只退休，正在识别的 slot 会在 finally 中自行释放。
+    @Synchronized
     fun load(context: Context, modelFile: File, tokensFile: File): Boolean {
         lastLoadWasMemoryError = false
         val appContext = context.applicationContext
@@ -41,7 +47,7 @@ object AsrEngine {
             currentPolicy
         }
         val language = synchronized(lock) { currentLanguageMode.engineLanguage }
-        val slotCount = chooseSlotCount(appContext, policy.totalCoreCount)
+        val slotCount = chooseSlotCount(appContext, policy)
         if (slotCount == 0) {
             lastLoadWasMemoryError = true
             android.util.Log.e("AsrEngine", "ASR 可用内存不足，无法创建单个 recognizer")
@@ -54,6 +60,7 @@ object AsrEngine {
         }
     }
 
+    @Synchronized
     fun configurePolicy(policy: CpuPolicy): Boolean {
         val modelSnapshot: File
         val tokensSnapshot: File
@@ -72,7 +79,7 @@ object AsrEngine {
         }
 
         val language = synchronized(lock) { currentLanguageMode.engineLanguage }
-        val slotCount = chooseSlotCount(synchronized(lock) { applicationContext }, policy.totalCoreCount)
+        val slotCount = chooseSlotCount(synchronized(lock) { applicationContext }, policy)
         if (slotCount == 0) {
             lastLoadWasMemoryError = true
             return false
@@ -108,9 +115,9 @@ object AsrEngine {
      * 所以必须等这里完成后，模型管理器才能向 WebView 报告 ready。
      */
     fun warmup(): Boolean {
-        val pool = synchronized(lock) { currentPool } ?: return false
+        val pool = synchronized(lock) { currentPool?.retain() } ?: return false
         return try {
-            pool.warmup(FloatArray(WARMUP_SAMPLE_COUNT))
+            pool.warmupRetained(FloatArray(WARMUP_SAMPLE_COUNT))
             true
         } catch (error: OutOfMemoryError) {
             lastLoadWasMemoryError = true
@@ -119,6 +126,8 @@ object AsrEngine {
         } catch (error: Exception) {
             android.util.Log.e("AsrEngine", "ASR 预热失败: ${error.message}", error)
             false
+        } finally {
+            pool.releaseRetain()
         }
     }
 
@@ -137,13 +146,14 @@ object AsrEngine {
             modelSnapshot = loadedModel
             tokensSnapshot = loadedTokens
         }
-        val slotCount = chooseSlotCount(synchronized(lock) { applicationContext }, synchronized(lock) { currentPolicy }.totalCoreCount)
+        val policy = synchronized(lock) { currentPolicy }
+        val slotCount = chooseSlotCount(synchronized(lock) { applicationContext }, policy)
         if (slotCount == 0) {
             lastLoadWasMemoryError = true
             return false
         }
         val newPool = createPool(
-            synchronized(lock) { currentPolicy },
+            policy,
             modelSnapshot,
             tokensSnapshot,
             languageMode.engineLanguage,
@@ -213,7 +223,9 @@ object AsrEngine {
         }
     }
 
-    private fun chooseSlotCount(context: Context?, requestedSlots: Int): Int {
+    private fun chooseSlotCount(context: Context?, policy: CpuPolicy): Int {
+        val plans = AsrWorkerPlanner.plan(policy)
+        val requestedSlots = plans.size
         val availableBytes = try {
             val memoryContext = context ?: return requestedSlots.coerceAtLeast(1)
             val activityManager = memoryContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -224,7 +236,8 @@ object AsrEngine {
             // 查询失败时保留默认核心数策略，让 recognizer 构造本身决定是否需要 OOM 回退。
             return requestedSlots.coerceAtLeast(1)
         }
-        return AsrMemoryPolicy.chooseSlots(availableBytes, requestedSlots)
+        return AsrMemoryPolicy.chooseSlots(availableBytes, requestedSlots,
+            additionalInferenceThreads = plans.sumOf { it.numThreads } - plans.size)
     }
 
     private fun replacePool(newPool: AsrEnginePool, modelFile: File, tokensFile: File) {

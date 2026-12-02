@@ -93,47 +93,78 @@ serverBaseUrl()         → 只读 serverOrigin，不访问 WebView
 
 ## AsrEnginePool（Task 3 ASR 并发池）
 
+### 2026-12-02 原生权重共享与核组调度（源码已完成，APK待更新）
+
+```text
+已有声明 := CPU policy、当前池、每请求stream、retain/retire、语言配置、60秒桥超时
+固定依赖 := Sherpa 1.12.35 / revision 21473b6bd2f3ed317426b05f27bab09fd160d0a0；ORT 1.23.2
+新增 SharedWeights := 只读文件映射 + 原始initializer视图 + 预打包缓存 + session初始化锁
+新增 WorkerPlan := {group, cpuMask, numThreads}
+规划核组:
+  每选中大核 -> 一个单核mask、numThreads=1的槽
+  非空选中小核集合 -> 一个集合mask、numThreads=小核数的槽
+  无可用核心 -> 一个mask=0、numThreads=1自动调度槽
+  请求实例数 := 核组数；2大核+4小核 -> 3槽，线程数1/1/4
+内存准入:
+  预算 := 一份共享基础400MiB + 每额外工作组192MiB + 每个组内额外推理线程16MiB
+  基础预算只计一次；2大核+4小核对应3组/3个组内额外线程，总预算832MiB
+  不能承载全部实例 -> 一个槽；单槽预算不足 -> 加载失败
+  构造OOM -> 先释放已创建槽，再按现有路径尝试单实例
+  单小核组不降为单线程；连该组内部线程预算也不足时报告内存不足
+槽初始化:
+  创建专属单线程executor -> 在线程内应用组mask -> 创建该组线程数的recognizer
+  ORT内部worker继承创建线程的CPU范围；实测检查/proc/self/task允许CPU集合
+  初始化Future异常保留原始Error/Exception；失败关闭executor；中断等待不提前泄漏模型
+共享加载:
+  open普通模型文件，拒绝符号链接 -> fstat身份 -> 只读mmap
+  全局weak缓存按设备号/inode/大小/纳秒mtime归并；清除过期索引
+  有界读取Model.graph.initializer；验证varint、wire、维度乘积、raw_data大小、重复名称
+  支持的raw_data -> OrtValue直接引用只读映射；生成仅供session加载的轻量元数据
+  轻量元数据将这些initializer改为合法external_data，location指向原文件、offset/length指向真实原始权重
+  原文件不改写，不新增权重副本；不支持的initializer及全部图节点/模型metadata保留原样
+  session加载设置原模型目录作为external initializer目录；真实文件和偏移合法，不伪造文件
+  同一资源的session初始化串行 -> Clone options -> interOp=1/图顺序执行
+  AddInitializer注入共同OrtValue -> 用轻量元数据和共同PrepackedWeightsContainer创建session
+  session初始化结束 -> 对只读文件映射MADV_DONTNEED，回收仅用于模型解析/预打包的驻留页
+  保留映射地址及文件身份；真正需要原始权重的读取仍可按需缺页，不munmap、不改权重内容
+每次识别:
+  AsrEngine锁内选当前池并retain -> idleQueue.take一个空闲槽
+  该槽worker应用mask -> createStream -> 接收本条音频 -> decode -> 返回本请求结果 -> finally释放stream
+  小核槽内部多线程协作同条音频；其他小核请求等待，不复制为多条任务
+  native执行未真正结束时，不因外层中断提前归还槽
+预热:
+  AsrEngine锁内retain当前池 -> 每槽静音decode -> finally releaseRetain
+配置换代/退休:
+  load/configurePolicy/configureLanguage互斥创建和发布新池，避免CPU与语言并发覆盖彼此
+  构造新池成功后替换；旧池不接纳新请求，继续服务已retain请求和队列
+  最后一个旧请求结束 -> 释放槽session/executor -> 最后一个模型引用释放initializer与预打包缓存 -> munmap
+  JNI构造的std::bad_alloc -> Java OutOfMemoryError；其他native异常 -> Java RuntimeException
+状态:
+  保留原cpuPolicy字段
+  runtime := {slotCount, threadCount, workers:[{group,cpuMask字符串,numThreads}], sharedWeights}
+  sharedWeights := 原生实际读取的available/modelCount/initializerBytes/initializerCount
+  服务端校验核组、mask字符串与有界整数；不相信客户端自报的总数，按workers重新计算
+构建:
+  校验固定源码归档/原AAR/ORT头文件归档SHA -> 固定NDK编译补丁JNI -> 去除调试信息 -> 生成AAR与摘要清单
+  输入指纹绑定准备脚本、原生header/JNI、NDK；复用固定工作目录进行增量编译
+  build-apk先运行prepare:android-asr-shared；Gradle拒绝旧指纹或损坏AAR；生成文件只在build/android-asr-shared
+发布:
+  原生改动标记minApk=true；服务端状态协议改动标记servicePackage=true
+  当前不构建或发布APK，不把生成依赖AAR视为min APK已出包
 ```
-AsrEnginePool.configure(policy, modelFile, tokensFile, recognizerFactory):
-  slotCount = max(1, policy.totalCoreCount)
-  slotCpuMasks = policy.selectedCpus 映射为单 CPU mask
-  policy.selectedCpus 为空 -> slotCpuMasks = [0]
-  为 0 until slotCount:
-    recognizer = recognizerFactory.create(modelFile, tokensFile, numThreads=1)
-    slot = { id, cpuMask, singleThreadExecutor, recognizer }
-  任一 slot 构造失败 -> release 已构造 recognizer；抛异常
-  返回 pool(slots, idleQueue)
 
-pool.recognize(samples):
-  retain 已由 AsrEngine 完成，确保 retire 不会释放当前调用持有的旧池
-  slot = idleQueue.take()
-  try:
-    在 slot.singleThreadExecutor 提交:
-      CpuAffinity.applyCurrentThread(slot.cpuMask)
-      # affinity 返回 false 只记录日志，不影响识别结果
-      recognizer.recognize(samples)
-    等待 slot future 返回文本
-  finally:
-    retire 标记未设置 -> idleQueue.offer(slot)
-    retire 标记已设置 -> slot.release()
+### 验证与历史时延口径
 
-pool.retireAfterUse():
-  标记 retired
-  不释放正在使用的 slot
-  activeUsers == 0 -> 释放全部空闲 slot
-  activeUsers > 0 -> 不丢弃空闲 slot；已 retain 且阻塞在 idleQueue.take 的旧请求仍要被旧 slot 服务
-  识别完成:
-    activeUsers > 0 -> slot 放回 idleQueue，唤醒旧池里已 retain 的排队请求
-    activeUsers == 0 且 retired -> 释放全部空闲 slot
-  slot.release 使用原子保护，避免重复 release；最终每个 slot executor 都 shutdown
-
-PoolRecognizer:
-  recognize(samples):
-    createStream -> acceptWaveform(samples,16000) -> decode(stream)
-    text = getResult(stream).text.trim()
-    finally stream.release()
-  release():
-    recognizer.release()
+```text
+native解析测试 -> 截断/溢出/重复initializer/字节不匹配/文件原子替换/符号链接/并发复用/引用归零释放
+真实模型 -> 单线程与四线程共享session对独立加载完整logits逐元素对照，已通过maxAbsDiff=0
+内存基准 -> 独立组加载完成立即解除临时源映射，不保留额外源模型抬高PSS；共享组保留实际需要的权重映射
+手机测试 -> app_process隔离进程，真实AAR+WAV，逐线程mask、输出、耗时、PSS和关闭后共享资源状态
+无效样本 -> 早期独立进程缺少 libc++_shared.so，加载失败，不计入有效性能结果
+历史基线 -> 2026-10-12 SM-N9500/Android9，独立测试APK，SenseVoice INT8热态numThreads=1
+你好小爱 -> BIG平均1409ms；LITTLE平均2970ms
+妲已妈妈 -> BIG平均1266ms；LITTLE平均2669.7ms
+边界 -> 历史单线程结果不推算四小核协作成绩；桌面PSS不替代手机长音频压测
 ```
 
 ## CpuCluster / CpuAffinity（Task 2 共享原语）
@@ -353,9 +384,9 @@ NativeBridge：
   返回 text 或 segments，并携带 denoise/languageMode/multiMode 元数据
 
 AsrEnginePool：
-  recognizerFactory.create(modelFile, tokensFile, language)
-  language 变化时构造新 pool，成功后替换旧 pool并延迟释放
-  同一时刻只保留当前语言 pool，避免 SenseVoice 模型重复占用内存
+  recognizerFactory.create(modelFile, tokensFile, language, workerPlan.numThreads)
+  language 变化时串行构造新 pool，成功后替换旧 pool并延迟释放
+  同一时刻只发布一个当前语言 pool；旧请求持有旧 pool直到结束，同一文件身份共享权重
 
 SherpaDenoiseEngine：
   从 APK assets/speech-enhancement/gtcrn_simple.onnx 安装到 filesDir 临时目录
@@ -375,19 +406,21 @@ VoiceprintEngine：
 ## 2026-08-28 内存不足重连与正式 APK 准确度修复伪代码
 
 ```text
-requestedSlots = currentCpuPolicy.totalCoreCount
+plans = AsrWorkerPlanner.plan(currentCpuPolicy)
+requestedSlots = plans.size
 effectiveSlots = AsrMemoryPolicy.chooseSlots(
   availableBytes = ActivityManager.MemoryInfo.availMem,
   requestedSlots = requestedSlots,
-  perRecognizerBudget = 400MB,
-  singleRecognizerMinimum = 400MB
+  sharedModelBudgetBytes = 400MiB,
+  additionalInferenceThreads = sum(plans.numThreads) - plans.size
 )
+# 每额外组192MiB，每组内额外线程16MiB；2大核+4小核预算832MiB
 
 if effectiveSlots == 0:
   state = error("设备内存不足，无法加载语音模型")
 else:
   AsrEnginePool.configure(slotCount = effectiveSlots)
-  # 内存充足时仍保留核心数个 recognizer；只有预算不足才回退为 1 个
+  # 内存充足时保留全部核组；不足则保留首组，只有小核组时保留其全部线程
 
 AsrEnginePool.configure:
   for index in 0 until slotCount:

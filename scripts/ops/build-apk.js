@@ -188,6 +188,11 @@ async function buildApk(options = {}) {
         env: commandEnvironment,
         stdio: 'inherit'
     });
+    await runCommand(commandRunner, process.env.npm_execpath || 'npm', ['run', 'prepare:android-asr-shared'], {
+        cwd: projectRoot,
+        env: commandEnvironment,
+        stdio: 'inherit'
+    });
 
     const prepared = await prepareRuntimeForProfile({
         projectRoot,

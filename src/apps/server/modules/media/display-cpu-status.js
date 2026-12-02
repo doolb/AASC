@@ -32,11 +32,36 @@ function normalizePolicy(policy) {
     };
 }
 
+// 核心配置和实际 ASR 核组并发分别保存；旧 APK 没有 runtime 字段时保持原有契约。
+function normalizeAsrRuntime(runtime) {
+    if (!runtime || typeof runtime !== 'object' || !Array.isArray(runtime.workers)) return null;
+    const workers = runtime.workers.slice(0, 63).filter(worker => worker
+        && ['big', 'little', 'fallback'].includes(worker.group)
+        && typeof worker.cpuMask === 'string' && /^(0|[1-9]\d{0,18})$/.test(worker.cpuMask)
+        && Number.isInteger(worker.numThreads) && worker.numThreads >= 1 && worker.numThreads <= 63)
+        .map(({ group, cpuMask, numThreads }) => ({ group, cpuMask, numThreads }));
+    const shared = runtime.sharedWeights || {};
+    const nonNegative = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    return {
+        slotCount: workers.length,
+        threadCount: workers.reduce((total, worker) => total + worker.numThreads, 0),
+        workers,
+        sharedWeights: {
+            available: shared.available === true,
+            modelCount: nonNegative(shared.modelCount),
+            initializerBytes: nonNegative(shared.initializerBytes),
+            initializerCount: nonNegative(shared.initializerCount)
+        }
+    };
+}
+
 function normalizeDisplayCpuStatus(status) {
     if (!status || typeof status !== 'object' || Array.isArray(status)) return null;
     const asr = normalizePolicy(status.asr);
     const tts = normalizePolicy(status.tts);
     if (!asr || !tts) return null;
+    const asrRuntime = normalizeAsrRuntime(status.asr.runtime);
+    if (asrRuntime) asr.runtime = asrRuntime;
 
     const rawTopology = status.topology && typeof status.topology === 'object'
         ? status.topology

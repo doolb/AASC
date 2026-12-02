@@ -17,6 +17,81 @@ import org.junit.Test
 class AsrEnginePoolTest {
 
     @Test
+    fun 小核组在绑定线程中创建多线程引擎且每次只识别一条() {
+        val factoryThread = mutableListOf<String>()
+        val masks = Collections.synchronizedList(mutableListOf<Long>())
+        val counts = mutableListOf<Int>()
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                counts += numThreads
+                factoryThread += Thread.currentThread().name
+                assertEquals(listOf(15L), masks.toList())
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String {
+                        assertEquals(factoryThread.single(), Thread.currentThread().name)
+                        val currentActive = active.incrementAndGet()
+                        maxActive.updateAndGet { maxOf(it, currentActive) }
+                        try {
+                            Thread.sleep(30)
+                            return samples.first().toInt().toString()
+                        } finally { active.decrementAndGet() }
+                    }
+                    override fun release() = Unit
+                }
+            }
+        }
+        val policy = CpuTopology((0..3).map { it to 1200000L } + listOf(4 to 2400000L)).policy(0, 4)
+        val pool = AsrEnginePool.configure(policy, File("model"), File("tokens"),
+            recognizerFactory = factory, affinityApplier = { masks.add(it); true })
+        val callers = Executors.newFixedThreadPool(3)
+        try {
+            val results = (1..3).map { n -> callers.submit(Callable { pool.recognize(floatArrayOf(n.toFloat())) }) }
+            assertEquals(listOf("1", "2", "3"), results.map { it.get(3, TimeUnit.SECONDS) }.sorted())
+            assertEquals(listOf(4), counts)
+            assertEquals(1, maxActive.get())
+            assertEquals(listOf(15L, 15L, 15L, 15L), masks.toList())
+        } finally { pool.retire(); callers.shutdownNow() }
+    }
+
+    @Test
+    fun 两大核四小核最多同时识别三条且保留小核四线程配置() {
+        val running = CountDownLatch(3)
+        val finish = CountDownLatch(1)
+        val threadCounts = mutableListOf<Int>()
+        val releaseCount = AtomicInteger(0)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                threadCounts += numThreads
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String {
+                        running.countDown()
+                        assertTrue(finish.await(3, TimeUnit.SECONDS))
+                        return samples.first().toInt().toString()
+                    }
+                    override fun release() { releaseCount.incrementAndGet() }
+                }
+            }
+        }
+        val policy = CpuTopology((0..3).map { it to 1200000L } + (4..5).map { it to 2400000L }).policy(2, 4)
+        val pool = AsrEnginePool.configure(policy, File("model"), File("tokens"),
+            recognizerFactory = factory, affinityApplier = { true })
+        val callers = Executors.newFixedThreadPool(4)
+        try {
+            val first = (1..3).map { n -> callers.submit(Callable { pool.recognize(floatArrayOf(n.toFloat())) }) }
+            assertTrue(running.await(2, TimeUnit.SECONDS))
+            val fourth = callers.submit(Callable { pool.recognize(floatArrayOf(4f)) })
+            assertEquals(listOf(1, 1, 4), threadCounts)
+            assertFalse(fourth.isDone)
+            finish.countDown()
+            assertEquals(listOf("1", "2", "3"), first.map { it.get(3, TimeUnit.SECONDS) }.sorted())
+            assertEquals("4", fourth.get(3, TimeUnit.SECONDS))
+        } finally { finish.countDown(); pool.retire(); callers.shutdownNow() }
+        assertEquals(3, releaseCount.get())
+    }
+
+    @Test
     fun 并发上限等于大小核数量且超过后排队() {
         val recognizer = RecordingRecognizerFactory(operationDelayMs = 120)
         val policy = CpuTopology(
@@ -73,7 +148,7 @@ class AsrEnginePoolTest {
         try {
             assertEquals("ok-1", pool.recognize(floatArrayOf(1f)))
             assertEquals("ok-2", pool.recognize(floatArrayOf(2f)))
-            assertEquals(listOf(1L, 1L), affinityMasks.toList())
+            assertEquals(listOf(1L, 1L, 1L), affinityMasks.toList())
         } finally {
             pool.retire()
         }
@@ -83,7 +158,7 @@ class AsrEnginePoolTest {
     fun 预热会让每个recognizer_slot至少执行一次真实识别() {
         val recognizerCalls = AtomicInteger(0)
         val factory = object : AsrEnginePool.RecognizerFactory {
-            override fun create(modelFile: File, tokensFile: File, language: String): AsrEnginePool.Recognizer {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
                 return object : AsrEnginePool.Recognizer {
                     override fun recognize(samples: FloatArray): String {
                         recognizerCalls.incrementAndGet()
@@ -131,10 +206,13 @@ class AsrEnginePoolTest {
         try {
             val first = executor.submit(Callable { pool.recognize(floatArrayOf(1f)) })
             assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
-            val second = executor.submit(Callable { pool.recognize(floatArrayOf(2f)) })
+            // 明确在 retire 前接纳第二条请求，避免用线程调度快慢决定是否已进入旧池。
+            pool.retain()
+            val second = executor.submit(Callable {
+                try { pool.recognizeRetained(floatArrayOf(2f)) } finally { pool.releaseRetain() }
+            })
 
             pool.retire()
-            Thread.sleep(50)
             assertFalse("第二个请求应先在旧池队列等待", second.isDone)
             releaseFirst.countDown()
 
@@ -156,7 +234,7 @@ class AsrEnginePoolTest {
         val factory = object : AsrEnginePool.RecognizerFactory {
             private val createCount = AtomicInteger(0)
 
-            override fun create(modelFile: File, tokensFile: File, language: String): AsrEnginePool.Recognizer {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
                 if (createCount.incrementAndGet() == 2) throw OutOfMemoryError("test oom")
                 return object : AsrEnginePool.Recognizer {
                     override fun recognize(samples: FloatArray): String = "ok"
@@ -185,13 +263,51 @@ class AsrEnginePoolTest {
         }
     }
 
+    @Test
+    fun 预热途中退休仍完成所有槽且拒绝新请求() {
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val released = AtomicInteger(0)
+        val calls = AtomicInteger(0)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String {
+                        if (calls.incrementAndGet() == 1) {
+                            started.countDown()
+                            assertTrue(finish.await(2, TimeUnit.SECONDS))
+                        }
+                        return ""
+                    }
+                    override fun release() { released.incrementAndGet() }
+                }
+            }
+        }
+        val pool = AsrEnginePool.configure(CpuTopology(listOf(0 to 1200000L, 4 to 2400000L)).policy(1, 1),
+            File("model"), File("tokens"), recognizerFactory = factory, affinityApplier = { true })
+        val caller = Executors.newSingleThreadExecutor()
+        try {
+            val warmup = caller.submit(Callable { pool.warmup(FloatArray(1600)) })
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            pool.retire()
+            finish.countDown()
+            warmup.get(3, TimeUnit.SECONDS)
+            assertEquals(2, calls.get())
+            assertEquals(2, released.get())
+            try {
+                pool.recognize(floatArrayOf(1f))
+                fail("已退休的池不能再接纳新请求")
+            } catch (_: IllegalStateException) { /* 退休后明确拒绝，避免阻塞在已释放的空队列 */ }
+        } finally { finish.countDown(); pool.retire(); caller.shutdownNow() }
+    }
+
     private class RecordingRecognizerFactory(
         private val operationDelayMs: Long
     ) : AsrEnginePool.RecognizerFactory {
         private val active = AtomicInteger(0)
         val maxConcurrentObserved = AtomicInteger(0)
 
-        override fun create(modelFile: File, tokensFile: File, language: String): AsrEnginePool.Recognizer {
+        override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
             return object : AsrEnginePool.Recognizer {
                 override fun recognize(samples: FloatArray): String {
                     val nowActive = active.incrementAndGet()
@@ -216,7 +332,7 @@ class AsrEnginePoolTest {
         private val calls = AtomicInteger(0)
         val releaseCount = AtomicInteger(0)
 
-        override fun create(modelFile: File, tokensFile: File, language: String): AsrEnginePool.Recognizer {
+        override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
             return object : AsrEnginePool.Recognizer {
                 override fun recognize(samples: FloatArray): String {
                     val call = calls.incrementAndGet()

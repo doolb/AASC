@@ -3751,3 +3751,64 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
 显示端媒体汇总自测 → 检查来源并发汇总、B 站和夸克入口及透明度资源
 连续临时聊天 → 自动测试覆盖历史合并、角色切换、清空提示和保留旧消息
 ```
+
+
+## Android ASR 小核协作与共享权重（2026-12-02）
+
+```text
+准备原生依赖:
+  npm run prepare:android-asr-shared -> 补丁AAR构建成功，不生成APK
+  原始Sherpa Java JNI导出集合 -> 126/126均在新库中保留；新增共享统计JNI接口
+  输入指纹或AAR摘要失配 -> Gradle拒绝构建
+
+运行Node专项:
+  npm run test:android-asr-shared -> 4/4通过
+运行相关回归:
+  node --test tests/android-asr-native-load.test.js tests/display-cpu-status.test.js
+    tests/apk-cpu-affinity-config.test.js tests/apk-cpu-affinity-display.test.js
+    tests/display-audio-capture-config.test.js tests/apk-build-profile.test.js
+    tests/offline-apk-build-profile.test.js -> 36/36通过
+运行Android/JVM:
+  npm run test:android-asr-shared:jvm -> 主源码/测试源码编译成功，36/36通过
+  验证2大核+4小核 -> 3音频槽，推理线程1/1/4
+  验证仅小核、拓扑fallback、内存边界/溢出、创建前绑核、OOM清理
+  验证退休拒绝新请求，已接纳请求排空，预热与旧池排队不提前释放
+
+运行原生真实模型:
+  npm run test:android-asr-shared:native -- --model
+  解析边界/共享并发/文件换代/生命周期 -> 通过
+  独立会话 vs 共享单线程及四线程会话 -> 完整logits逐元素maxAbsDiff=0
+  sharedInitializerCount=917，sharedInitializerBytes=236688124
+
+分别运行桌面内存基准:
+  npm run test:android-asr-shared:native -- --memory independent
+  npm run test:android-asr-shared:native -- --memory shared
+  同模型同输入，依次1/4/1线程；独立组加载后立即解除临时源文件映射
+  1/2/3会话PSSKiB:
+    independent = 304725 / 578785 / 850624
+    shared = 298291 / 349755 / 389779
+  3会话 -> 约830.7MiB降至380.6MiB，降低54.2%
+
+运行手机独立进程:
+  npm run test:android-asr-shared:device -- 192.168.1.6:5555
+  SM-N9500/Android9；真实AAR、SenseVoice INT8和16kHz“你好，小爱。”WAV
+  大核CPU4/1线程，小核CPU0–3/4线程 -> 逐线程允许CPU范围符合，均输出正确
+  大核三轮毫秒 = 1585.9 / 1622.7 / 2325.0
+  小核三轮毫秒 = 1586.2 / 2128.2 / 1763.1
+  两组并发 -> 大核1804.5ms、小核2054.9ms；PSS363759KiB（约355.2MiB）
+  共享状态 -> modelCount=1，917initializer/236688124bytes
+  close -> modelCount=0、initializer计数/字节归零；PSS64173KiB
+  无效模型 -> Java异常可捕获，进程未被原生异常终止
+
+测试入口修正记录:
+  漏带libc++_shared.so -> 补齐运行库；早期加载失败不计有效性能数据
+  Android9旧内核缺smaps_rollup -> 改为累加smaps的Pss
+  NativeBridge漏JSONArray import -> 补齐后Gradle完整主/测试编译与36项测试通过
+
+测量边界:
+  数值只覆盖独立ASR进程与当前短样本，不代表完整显示/Offline APK总内存或长稳上限
+  未安装、构建或发布APK；minApk/servicePackage保持待出包
+  正式APK长音频、热降频、CPU/语言切换及OCR/YOLO/声纹/TTS同进程兼容 -> 待设备验收
+  本地日志 -> tmp/asr-shared-native/{node-focused-final,node-regression,gradle-jvm-final,
+    native-model-final,memory-independent-corrected,memory-shared-external,device-shared}.log
+```

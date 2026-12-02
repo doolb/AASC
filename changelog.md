@@ -1,3 +1,23 @@
+### Android 原生 ASR
+
+- ✅ [2026-12-02] 实现普通/Offline共用的ASR核组调度：每大核独立识别，全部选中小核协作另一条，跨大小核共享模型权重。
+  - 新增原生 `shared-sensevoice-weights.h` / `shared-weights-jni.cc`：共享只读initializer及预打包缓存；轻量ONNX元数据避免每session保留完整权重解析副本；引用释放与模型换代隔离。新增固定依赖、摘要校验的 `prepare-android-asr-shared.js`，接入所有APK构建入口和Gradle依赖检查；生成AAR不提交Git。
+  - 更新 `AsrEngine`、`AsrEnginePool`、`AsrMemoryPolicy`、新增 `AsrWorkerPlan` / `AsrSharedWeights`，实现先绑核再创建session、1/1/4等组内线程配置、安全预热/退休排队；`NativeBridge`与服务端CPU状态保留实际槽位/线程/共享统计。同步design/spec/task/usage/self-test，todo仅保留出包及设备长稳验收。
+  - Node专项4项、相关回归36项、JVM36项通过；实际INT8模型单/四线程共享会话数值对照maxAbsDiff=0。SM-N9500独立ASR进程两组并发识别正确，PSS约355.2MiB，关闭后共享引用归零；桌面三会话同条件PSS约830.7→380.6MiB（降低54.2%）。均非完整APK总内存或长音频稳定性结论。
+  - 仅完成原生依赖编译与独立测试；未构建/安装/发布APK。`release/offline-release-status.json`保留minApk=true、servicePackage=true，其他产物状态不变。
+
+- ✅ [2026-12-02] 找回 2026-10-12 大小核 ASR 实测基线，并同步用户明确的“大核独立、小核组协作单条、共享权重”目标。
+  - 原始记录位于 `3rd/tts-server/docs/task/20261012_AndroidASR原生网页真机对比.md`：热态单线程下两个样本大核均值1409/1266ms，小核2970/2669.7ms。同步主工程 design/spec/todo/方案task，明确历史数据并非四小核协作结果，原生共享权重改造尚未实施；未改代码或发布状态。
+
+- ✅ [2026-12-02] 修正“小核统一调度等于单线程”的方案解释：统一调度可保留多个小核并发，建议各大小核工作槽共享一个模型实例。
+  - 同步原生 ASR design、spec、todo 与方案 task；2 大核+4 小核的建议调整为最多 6 槽共享 1 模型。仍为待确认设计，未修改实现，未验证设备内存与吞吐。
+
+- ✅ [2026-12-02] 完成 ASR 小核合并与跨工作槽共享模型的可行性核查，形成待用户确认的 A/B 实施方案。
+  - 更新 `docs/design/android-native-asr.md`、`docs/spec/android-native-asr.md`、`docs/todo.md`，新增 `docs/task/2026-12-02_ASR小核合并与模型共享方案.md`。核对本地 AAR 公开接口、上游 SenseVoice 会话所有权与 ORT 并发说明；共享方案尚未实现，未修改业务代码/发布状态，未做真机内存或并发验证。
+
+- ✅ [2026-12-02] 核查普通显示 APK 与 Offline APK 的多核识别行为，补充共用引擎池、每槽独立单线程实例、内存回退及长录音独立并发限制说明。
+  - 更新 `docs/design/android-native-asr.md`、`docs/spec/android-native-asr.md` 与 `docs/todo.md`；对照构建入口、`AsrEngine`、`AsrEnginePool`、`AsrMemoryPolicy` 及服务端长录音队列静态核验。未修改代码，未构建发布，未做设备并发性能验证。
+
 ### Git 源码归档
 
 - ✅ [2026-11-30] 按用户指令整理 Retop 本机源码与文档提交，先同步远端 Gami 更新 `099bd61e`；具体范围和验证见 `subproject/retop/docs/changelog.md`。报时任务运行结果保留本地，不纳入提交。

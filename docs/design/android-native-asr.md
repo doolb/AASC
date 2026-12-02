@@ -110,12 +110,25 @@ APK 新增共享的 `CpuCluster` / `CpuTopology` / `CpuAffinity` 原语，供 AS
 
 ### 3.2 ASR 并发引擎池（Task 3）
 
-ASR 从单个全局 `OfflineRecognizer` 改为 `AsrEnginePool`。池大小等于服务器下发 ASR 大核数与小核数在 APK 拓扑中得到的 `policy.totalCoreCount`，但至少为 1；当 topology 或 mask 不可用时仍保留 1 个自动调度槽位。
+#### 2026-12-02 小核协作与大小核共享权重（源码已完成，APK 尚未更新）
 
-- 每个池槽拥有独立 sherpa-onnx `OfflineRecognizer` 和单线程 worker，`OfflineRecognizerConfig.modelConfig.numThreads=1`，避免“请求并发数 × 推理线程数”过量占核。
-- 每次识别先从池里获取空闲槽；超过槽位数量的请求在池内排队，不创建额外 recognizer。槽 worker 在线程内调用 `CpuAffinity.applyCurrentThread(slot.cpuMask)` 后再识别；affinity 返回 `false` 时只回退 Android 默认调度，不让请求失败。
-- 模型重载或 ASR CPU 配置变更时先构造新池，构造成功后原子替换当前池；旧池进入 retired 状态后仍继续服务已经 retain 的旧请求，包括已经阻塞等待空闲槽的请求。最后一个 retained 调用结束后再释放所有空闲槽，避免 in-flight/queued 识别读到已释放的 native recognizer 或永久等待。
-- Task 3 已接入 ASR pool；TTS pool、控制端大小核 UI 和 display.html 的 `cpuConfig` 消费分别在后续 Task 4/5 完成。
+用户已确认：每个大核独立处理一条音频，全部选中的小核协作处理另一条，大小核尽量共享模型内存。普通显示、noserver、完整 Offline 和 min Offline 使用同一实现。`AsrWorkerPlanner` 将每个选中大核规划为一个单线程槽，将非空小核集合规划为一个槽，推理线程数等于选中小核数；线程数包含调用线程。例如 2 大核+4 小核对应三个音频槽，推理线程分别为 1/1/4；没有可用拓扑时保留自动调度单线程槽。
+
+每个槽使用独立配置的 recognizer/ORT session；槽初始化在专属 worker 内先应用 CPU 集合 mask，再创建 session，使 ORT 内部 worker 在创建时继承 CPU 范围。请求识别时再次应用 mask。小核组在一条音频的可并行算子内部协作，外层一次只准入一条；额外请求等待共享空闲槽队列，不拆成多次独立识别。实际线程亲和性需由逐线程状态核对，不能仅凭 numThreads 声称已占用所有小核；串行步骤和设备降频使性能不一定线性提升。
+
+原生 `SharedWeights` 按文件设备号/inode/大小/纳秒修改时间复用只读模型映射，有限界地解析原 ONNX 的 raw_data initializer，生成约2.5 MiB的轻量ONNX元数据，用合法external_data引用原文件的真实权重偏移；原文件不改写，不保留每session的大块raw_data解析副本。向不同 session 通过 `AddInitializer` 注入同一 OrtValue，并使用相同预打包权重容器。保留完整模型格式，非 raw_data 和未支持类型继续由 ORT 正常处理。共享 initializer 字节数表示可复用的原始权重，不等于全部进程内存或保证的节省量；各请求的 stream、特征、输出、中间张量及各 session 图执行开销仍独立。
+
+资源由 weak 缓存索引、各模型实例强持有。先释放 session，再释放 initializer/预打包缓存，最后解除文件映射；原子替换模型文件产生新身份，旧请求仍持有原资源。同一缓存的 session 构造串行，实际推理不持有该初始化锁。池的 retain/retire 覆盖识别与预热，退休池拒绝新请求，已接纳和排队请求完成后再释放。初始化异常经 JNI 转为 Java 异常，原生 bad_alloc 对应 OutOfMemoryError，避免跨 JNI 直接终止进程。
+
+内存准入按一份共享基础 400 MiB、每额外工作组 192 MiB、每个组内额外推理线程 16 MiB 估算；2 大核+4 小核为 832 MiB。预算以目标机两组共约355 MiB及桌面真实模型对照为依据保留余量，不是硬内存上限，长音频长稳仍需验收。无法承载全部组则回退一个槽；仅小核组保留全部推理线程，预算不足则加载失败。CPU 状态保留既有核心配置，并增加实际 slotCount/threadCount/workers/sharedWeights；服务端规范化后保留这些只读观测字段，不新增配置接口。长语音服务端准入默认仍为一条，与原生核组并发分开。
+
+`prepare:android-asr-shared` 使用固定 Sherpa revision `21473b6bd2f3ed317426b05f27bab09fd160d0a0`、原 AAR 摘要和 ORT 1.23.2 头文件摘要，生成只替换 arm64 JNI 的补丁 AAR；不提交构建二进制。所有 APK 构建入口先准备该依赖；Gradle 核对源码/NDK 输入指纹和 AAR 摘要，禁止使用未覆盖最新代码的原生库。原始 AAR 保留作可验证输入，不与生成 AAR 重复依赖。
+
+已完成原生解析边界、并发缓存复用、模型文件换代、生命周期测试；真实 INT8 模型的独立会话与共享会话在单线程/四线程并发下逐元素对照 maxAbsDiff=0，Node 专项 4 项及相关回归 36 项、Android/JVM 36 项通过。SM-N9500 独立 ASR 进程大核一路与四小核一路并发 PSS 约355 MiB，桌面三会话同条件 PSS 约831→381 MiB；详细线程、时延及测量边界在 task/self-test 中记录；早期手机独立进程漏带 libc++_shared.so，失败发生在加载阶段，不计为有效性能数据。本轮仅编译/测试原生依赖，不构建、安装或发布 APK，minApk 待出包状态保持 true。
+
+历史基线：2026-10-12 独立测试 APK、SM-N9500/Android9、SenseVoice INT8、热态 numThreads=1。`你好，小爱.wav` BIG 1409ms、LITTLE 2970ms；`妲已妈妈.wav` BIG 1266ms、LITTLE 2669.7ms。这些是单线程集群亲和性测试，不是四小核协作的结果。详见 `../../3rd/tts-server/docs/task/20261012_AndroidASR原生网页真机对比.md`。
+
+参考：[Sherpa session 配置](https://github.com/k2-fsa/sherpa-onnx/blob/v1.12.35/sherpa-onnx/csrc/session.cc)、[ORT initializer/预打包共享接口](https://onnxruntime.ai/docs/api/c/struct_ort_api.html)、[ORT 线程管理](https://onnxruntime.ai/docs/performance/tune-performance/threading.html)。
 
 ### 4. 录音权限补全（APK）
 

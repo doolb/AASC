@@ -1,5 +1,7 @@
 - [独立 ASR 使用说明](usage/standalone-asr.md)
 
+- [Android ASR 小核协作与大小核权重共享](usage/android-asr-cpu-sharing.md)（源码已实现，需新版 APK）
+
 - [视频黑边检测与有效画面填充](usage/video-black-borders.md)（服务包和Node独立包待构建部署）
 
 - [正式MMD动作优化、表情与躯干避让](usage/mmd-production-actions.md)（Note8临时验证，待服务包发布）

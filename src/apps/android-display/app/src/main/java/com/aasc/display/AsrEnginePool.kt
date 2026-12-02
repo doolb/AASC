@@ -10,16 +10,18 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AsrEnginePool private constructor(
     private val slots: List<Slot>,
+    val workerPlans: List<AsrWorkerPlan>,
     private val idleSlots: LinkedBlockingQueue<Slot>,
     private val affinityApplier: (Long) -> Boolean
 ) {
     interface RecognizerFactory {
-        fun create(modelFile: File, tokensFile: File, language: String): Recognizer
+        fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): Recognizer
     }
 
     interface Recognizer {
@@ -41,14 +43,17 @@ class AsrEnginePool private constructor(
         ): AsrEnginePool {
             val createdSlots = mutableListOf<Slot>()
             return try {
-                val slotCount = maxOf(1, slotCountOverride ?: policy.totalCoreCount)
-                val masks = slotMasks(policy, slotCount)
-                for (index in 0 until slotCount) {
-                    val recognizer = recognizerFactory.create(modelFile, tokensFile, language)
-                    createdSlots += Slot(index, masks[index], recognizer)
+                val requested = AsrWorkerPlanner.plan(policy)
+                val plans = requested.take((slotCountOverride ?: requested.size).coerceIn(1, requested.size))
+                for ((index, plan) in plans.withIndex()) {
+                    // 先在专属线程应用组 mask，再创建 ORT session；内部线程继承调用线程的 CPU 范围。
+                    createdSlots += Slot(index, plan.cpuMask, affinityApplier) {
+                        recognizerFactory.create(modelFile, tokensFile, language, plan.numThreads)
+                    }
                 }
                 AsrEnginePool(
                     slots = createdSlots.toList(),
+                    workerPlans = plans,
                     idleSlots = LinkedBlockingQueue(createdSlots),
                     affinityApplier = affinityApplier
                 )
@@ -60,11 +65,6 @@ class AsrEnginePool private constructor(
             }
         }
 
-        private fun slotMasks(policy: CpuPolicy, slotCount: Int): List<Long> {
-            val selected = policy.selectedCpus
-            if (selected.isEmpty()) return List(slotCount) { 0L }
-            return selected.map { cpuId -> 1L shl cpuId }
-        }
     }
 
     private val retired = AtomicBoolean(false)
@@ -83,6 +83,7 @@ class AsrEnginePool private constructor(
 
     internal fun retain(): AsrEnginePool {
         synchronized(lifecycleLock) {
+            check(!retired.get()) { "ASR 引擎池已退休" }
             activeUsers += 1
             return this
         }
@@ -114,6 +115,15 @@ class AsrEnginePool private constructor(
      * 因此预热完成后首个用户请求不会再承担 native recognizer 的首次初始化耗时。
      */
     internal fun warmup(samples: FloatArray) {
+        retain()
+        try {
+            warmupRetained(samples)
+        } finally {
+            releaseRetain()
+        }
+    }
+
+    internal fun warmupRetained(samples: FloatArray) {
         repeat(slots.size) {
             val slot = idleSlots.take()
             try {
@@ -156,11 +166,25 @@ class AsrEnginePool private constructor(
     private class Slot(
         private val id: Int,
         private val cpuMask: Long,
-        private val recognizer: Recognizer
+        affinityApplier: (Long) -> Boolean,
+        createRecognizer: () -> Recognizer
     ) {
         private val released = AtomicBoolean(false)
         private val executor: ExecutorService = Executors.newSingleThreadExecutor { task ->
             Thread(task, "aasc-asr-slot-$id")
+        }
+        private val recognizer: Recognizer
+
+        init {
+            try {
+                recognizer = awaitResult(executor.submit(Callable {
+                    affinityApplier(cpuMask)
+                    createRecognizer()
+                }))
+            } catch (error: Throwable) {
+                executor.shutdownNow()
+                throw error
+            }
         }
 
         @Throws(Exception::class)
@@ -170,6 +194,10 @@ class AsrEnginePool private constructor(
                 affinityApplier(cpuMask)
                 recognizer.recognize(samples)
             })
+            return awaitResult(future)
+        }
+
+        private fun <T> awaitResult(future: Future<T>): T {
             var interrupted = false
             try {
                 while (true) {
@@ -183,6 +211,7 @@ class AsrEnginePool private constructor(
                         val cause = e.cause
                         when (cause) {
                             is Exception -> throw cause
+                            is Error -> throw cause
                             else -> throw RuntimeException(cause)
                         }
                     }
@@ -205,7 +234,7 @@ class AsrEnginePool private constructor(
     }
 
     private object SherpaRecognizerFactory : RecognizerFactory {
-        override fun create(modelFile: File, tokensFile: File, language: String): Recognizer {
+        override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): Recognizer {
             val config = OfflineRecognizerConfig(
                 featConfig = FeatureConfig(sampleRate = 16000),
                 modelConfig = OfflineModelConfig(
@@ -215,7 +244,7 @@ class AsrEnginePool private constructor(
                         useInverseTextNormalization = true
                     ),
                     tokens = tokensFile.absolutePath,
-                    numThreads = 1,
+                    numThreads = numThreads,
                     debug = false,
                     provider = "cpu"
                 )

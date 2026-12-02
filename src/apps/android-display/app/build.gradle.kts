@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.security.MessageDigest
 
 // APK profile 使用 Gradle 属性切换包名、Node 内置能力和独立中间目录。
 val offlineBuild = project.findProperty("aascOffline")
@@ -38,6 +39,43 @@ val nodeRuntimeJniLibsDirectory = project.findProperty("aascNodeRuntimeJniLibsDi
     ?.takeIf { it.isNotEmpty() }
     ?.let { file(it) }
 val defaultMnnRevision = "d407447ed56c4121a11ccbd266dc184ca1ead0c2"
+// 保留上游 AAR 作为可校验输入；正式依赖由 npm 原生准备步骤生成，避免重复打包原库。
+val sharedAsrAar = rootProject.file("../../../build/android-asr-shared/sherpa-onnx-aasc-shared.aar")
+check(sharedAsrAar.isFile) {
+    "ASR 共享权重原生库尚未准备，请先执行 npm run prepare:android-asr-shared"
+}
+val sharedAsrManifest = rootProject.file("../../../build/android-asr-shared/manifest.json")
+val sharedAsrManifestText = sharedAsrManifest.takeIf { it.isFile }?.readText().orEmpty()
+fun asrManifestDigest(name: String): String? =
+    Regex("\"${Regex.escape(name)}\"\\s*:\\s*\"([a-f0-9]{64})\"").find(sharedAsrManifestText)?.groupValues?.get(1)
+val asrNdkRoot = System.getenv("AASC_ASR_NDK_ROOT")?.takeIf { it.isNotBlank() }
+    ?: "${System.getenv("ANDROID_HOME") ?: "/opt/android-sdk"}/ndk/28.2.13676358"
+val asrInputDigest = MessageDigest.getInstance("SHA-256")
+for (input in listOf(
+    rootProject.file("../../../scripts/ops/prepare-android-asr-shared.js"),
+    rootProject.file("native-asr/shared-sensevoice-weights.h"),
+    rootProject.file("native-asr/shared-weights-jni.cc"),
+    file("$asrNdkRoot/source.properties")
+)) {
+    check(input.isFile) { "ASR 构建输入缺失: $input" }
+    asrInputDigest.update(input.readBytes())
+}
+val asrFingerprint = asrInputDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+check(asrManifestDigest("fingerprint") == asrFingerprint) {
+    "ASR 共享原生库未覆盖最新源码，请先执行 npm run prepare:android-asr-shared"
+}
+val asrArtifactDigest = MessageDigest.getInstance("SHA-256")
+sharedAsrAar.inputStream().use { stream ->
+    val buffer = ByteArray(65536)
+    while (true) {
+        val count = stream.read(buffer)
+        if (count < 0) break
+        asrArtifactDigest.update(buffer, 0, count)
+    }
+}
+check(asrManifestDigest("aarSha256") == asrArtifactDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }) {
+    "ASR 共享原生库摘要不匹配，请重新执行 npm run prepare:android-asr-shared"
+}
 val mnnRevision = project.findProperty("aascMnnRevision")
     ?.toString()
     ?.trim()
@@ -214,7 +252,7 @@ dependencies {
     // sherpa-onnx Android AAR：官方不上传 Maven Central，改用 GitHub release 产物 vendored 到 libs/
     // 来源: https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.35/sherpa-onnx-1.12.35.aar
     // SHA-256: 43cfb818461da559016bd10647c95192f4683c02792b9d9116aba30e2324858e
-   implementation(files("libs/sherpa-onnx-1.12.35.aar"))
+   implementation(files(sharedAsrAar))
     // Microsoft Cognitive Services Speech SDK（嵌入式离线 TTS）：vendored AAR
     // 来源：Microsoft Cognitive Services Speech Embedded SDK 1.51.2，AAR 已归档到 app/libs/
     implementation(files("libs/client-sdk-embedded-1.51.2.aar"))
