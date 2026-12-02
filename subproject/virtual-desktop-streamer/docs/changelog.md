@@ -380,3 +380,7 @@
 
 - ✅ [2026-12-02] 确认当前WebRTC媒体源仍走NativeVideoBridge/原厂本机会话，记录直接DXGI→Compute→AnnexB→WebRTC的可行接线方案，尚未实现。
   - 核查BGRA8采集→逻辑I420→8-bit H264 4:2:0；NVDEC回读NV12同属4:2:0。无代码、配置或部署改动，详见design/spec/dx12-compute-encoder.md。
+
+### 插件非WebRTC视频路径核查
+
+- ✅ [2026-12-02] 确认已有WebSocket v2的H264/fMP4发送及WPF接收解码路径，记录自研Compute复用和AnnexB/WebTransport等扩展边界；当前媒体源仍走原厂，新直接链路未实现。本次仅文档核查。

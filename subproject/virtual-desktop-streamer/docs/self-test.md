@@ -219,3 +219,7 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 ## WebRTC直接源待验证范围（2026-12-02）
 
 本轮仅静态核查NativeVideoBridge→fMP4→BrowserPeer现有路径与BGRA8→4:2:0格式。直接DXGI/Compute路径尚未接入；未来需在101验证浏览器协商/解码、帧时序、音画同步、断线停止重连、码率反馈及原厂视频会话未启动，不把既有NVDEC探针成功等同于浏览器端验收。
+
+## 非WebRTC视频路径静态核查（2026-12-02）
+
+核对RemoteGamepadPlugin的video.start/BinaryAsync、NativeVideoBridge帧映射、WPF PluginSessionClient与NativePlayback接收解析。证实现有WebSocket/fMP4代码路径；本轮未新增实机播放测试，不将AnnexB/WebTransport等候选方案列为已通过。

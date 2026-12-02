@@ -27,4 +27,4 @@
 
 - 待确认：Compute目标平均码率/VBV预算控制方案；需补齐动态QP、SDK/宿主/原生更新接口与统计。详见design/spec/dx12-compute-encoder.md，尚未改生产代码。
 
-- 待确认：WebRTC新增直接DXGI→Compute媒体源、AnnexB输入和独立音频接线，绕过原厂视频传输；补齐码率反馈/关键帧/队列/停止重连及浏览器验收。见design/spec/dx12-compute-encoder.md。
+- 待确认：新增直接DXGI→Compute媒体源，复用WebSocket/fMP4或接WebRTC直接AnnexB入口与独立音频，绕过原厂视频传输；补齐码率反馈/关键帧/队列/停止重连及客户端验收。传输选择尚未决定，见design/spec/dx12-compute-encoder.md。

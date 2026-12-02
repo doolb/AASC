@@ -426,3 +426,9 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 拟改RemoteGamepadPlugin.cs、WebRtcBridge.cs、BrowserMedia/Program.cs与BrowserPeer.cs，新增可替换直接媒体源及原生DXGI会话API（native-session.cpp当前DXGI路径只暴露为测试探针，生产导出只接受共享句柄）。补齐停止/重连、界面能力判断（直接模式不依赖Core/FFmpeg）、帧率与有界队列、SPS/PPS/profile/level协商、PLI/关键帧和码率反馈；与前述码率控制方案结合。当前鼠标事件处理已验证，独立硬件光标合成仍需单独定义。仅方案，未修改生产代码。
 
 格式核查：shared-texture.h固定DXGI_FORMAT_B8G8R8A8_UNORM；color-convert.hlsl/reference.h把每2×2像素的色度汇聚为一组U/V，逻辑I420平面，样本数width×height×1.5（GPU中间用int32存储8-bit有效值）；h264-ipcm.h SPS为Constrained Baseline，输出8-bit H264 4:2:0。不是4:2:2。NVDEC验证的NV12也是4:2:0，与I420差别是UV交错/分平面布局。WebRTC兼容依据：https://www.rfc-editor.org/info/rfc7742/ 。
+
+## 插件视频传输选择（2026-12-02）
+
+现有插件除WebRTC外，已实现认证WebSocket v2视频：video.start→NativeVideoBridge→kind=2二进制H264/fMP4；kind=1为PCM、kind=3为JPEG。WPF PluginSessionClient接收并交NativePlayback的FragmentedMp4Reader和原生解码。当前这条视频媒体源仍经过原厂本机会话，不能因为客户端使用WebSocket就称服务端绕过原厂。
+
+可新增WebSocket+带时间戳AnnexB帧（原生解码或浏览器WebCodecs）、WebTransport+WebCodecs，或面向原生客户端的UDP/RTP、QUIC。WebCodecs是编解码API，不是传输协议；WebTransport有可靠流与不可靠数据报，需处理分帧/重组/丢包/音画时序等应用逻辑。现有WebSocket基于TCP，丢包恢复会影响后续数据交付，不能用改成裸H264就保证最低延迟。按当前代码改动量，先复用WebSocket传输验证直接DXGI/Compute输出更容易；浏览器的H264支持、安全上下文和硬件解码选择需运行时检测。协议依据：https://www.rfc-editor.org/rfc/rfc6455.html 、https://www.w3.org/TR/webcodecs/ 、https://www.w3.org/TR/webtransport/ 。本轮仅分析，未实现新传输或改变当前默认路径。

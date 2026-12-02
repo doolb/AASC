@@ -584,3 +584,17 @@ NVDEC验证输出 = NV12（Y平面 + UV交错，仍为4:2:0）
 ```
 
 本轮只有调用链和格式核查；直接源、直接AnnexB入口与反馈联动尚未实现。
+
+## 视频传输与媒体源分离（2026-12-02，核查及草案）
+
+```text
+已实现请求video.start → NativeVideoBridge → WebSocket v2
+已实现帧类型 = 1:PCM，2:H264/fMP4，3:JPEG
+已实现WPF接收 = PluginSessionClient → NativePlayback → fMP4解析 → 原生解码
+拟新增直接编码源 = DXGI纹理 → Compute → H264帧及时间元数据
+直接编码源可复用现有WebSocket（fMP4封装），或新增AnnexB消息与客户端解码入口
+未来传输选项 = WebTransport数据报/流、原生UDP/RTP或QUIC；均非当前已实现能力
+媒体源是否依赖原厂 与 网络选择WebSocket/WebRTC 分别判断
+```
+
+未修改传输/编码代码；WebCodecs仅承担客户端编解码，不承担网络传输。
