@@ -72,7 +72,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     });
                 }
                 output=Task.Run(async()=>{
-                    Fmp4Muxer muxer=new Fmp4Muxer();long lastStats=-10000000;
+                    Fmp4Muxer muxer=new Fmp4Muxer();string sentMime="";long lastStats=-10000000;
                     try {
                         while(!current.IsCancellationRequested) {
                             await available.WaitAsync(current).ConfigureAwait(false);
@@ -81,7 +81,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             if(rtc) {
                                 byte[] bytes=new DirectVideoPacket {Data=frame.AnnexB,Time=frame.Timestamp100ns,Duration=frame.Duration100ns,Width=frame.Width,Height=frame.Height,Generation=frame.Generation,KeyFrame=frame.KeyFrame}.Pack();
                                 await packet(4,bytes).ConfigureAwait(false);
-                            } else foreach(byte[] bytes in muxer.Push(frame)) await packet(2,bytes).ConfigureAwait(false);
+                            } else foreach(byte[] bytes in muxer.Push(frame)) {
+                                if(sentMime!=muxer.Mime) {await packet(6,Encoding.UTF8.GetBytes(muxer.Mime)).ConfigureAwait(false);sentMime=muxer.Mime;}
+                                await packet(2,bytes).ConfigureAwait(false);
+                            }
                             active=true;started.TrySetResult(true);
                             if(frame.Timestamp100ns-lastStats>=10000000) {
                                 lastStats=frame.Timestamp100ns;

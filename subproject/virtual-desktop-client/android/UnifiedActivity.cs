@@ -12,7 +12,7 @@ using VirtualDesktopClient.Shared;
 namespace VirtualDesktopClient.Android;
 
 [Activity(Label="Virtual Desktop 统一客户端",MainLauncher=true,Exported=true)]
-public sealed class UnifiedActivity : Activity
+public sealed partial class UnifiedActivity : Activity
 {
     private NativeUi ui=null!;
     private EditText address=null!,port=null!,token=null!,account=null!,mac=null!;
@@ -44,7 +44,7 @@ public sealed class UnifiedActivity : Activity
         token=ui.Field(form,"连接令牌",secret:true);form.AddView(ui.Text("令牌仅用于插件连接，不保存到设备记录。",12,"#66758C"));
         connect=ui.Button("连接音频与控制",()=>_ = ConnectAsync(),true);form.AddView(connect);
         var advanced=ui.Card(home);advanced.AddView(ui.Text("原生视频与唤醒",20));account=ui.Field(advanced,"原厂账号（原协议视频）",preferences.GetString("account","")!);advanced.AddView(ui.Text("账号用于原协议视频，与插件令牌分别使用。",12,"#66758C"));advanced.AddView(ui.Button("开始原生视频",()=>_ = OpenVideoAsync()));mac=ui.Field(advanced,"网卡 MAC",preferences.GetString("mac","")!);advanced.AddView(ui.Button("发送局域网唤醒包",()=>_ = WakeAsync()));
-        var picture=ui.Card(workspace);picture.SetBackgroundColor(Color.ParseColor("#101620"));picture.AddView(ui.Text("远控工作台",21,"#FFFFFF"));picture.AddView(ui.Text("原生视频使用现有 Android 播放流程。声音与控制也可独立连接。",14,"#A4B2C9"));picture.AddView(ui.Button("开始原生视频",()=>_ = OpenVideoAsync(),true));
+        var picture=ui.Card(workspace);picture.SetBackgroundColor(Color.ParseColor("#101620"));BuildPluginVideo(picture);
         var bar=ui.Row();var show=ui.Button("控制中心",()=>{Release();tools.Visibility=tools.Visibility==ViewStates.Visible?ViewStates.Gone:ViewStates.Visible;});var video=ui.Button("原生视频",()=>_ = OpenVideoAsync());bar.AddView(video,new LinearLayout.LayoutParams(0,-2,1){RightMargin=ui.Dp(6)});bar.AddView(show,new LinearLayout.LayoutParams(0,-2,1));workspace.AddView(bar);
         tools=ui.Card(workspace);tools.Visibility=ViewStates.Gone;tools.AddView(ui.Text("控制中心",20));var tabs=ui.Grid(tools,2);
         foreach(var item in new[]{("画面 / 声音","media"),("键盘 / 鼠标","input"),("手柄","gamepad"),("设备","device")})ui.Cell(tabs,ui.Button(item.Item1,()=>ShowTool(item.Item2)),140);
@@ -58,7 +58,7 @@ public sealed class UnifiedActivity : Activity
     }
     private void BuildTools()
     {
-        var media=panels["media"];audio=new Switch(this){Text="播放系统声音",Checked=false};audio.SetTextColor(Color.ParseColor(ClientUi.Ink));media.AddView(audio);audio.CheckedChange+=(_,e)=>{if(updating)return;if(e.IsChecked)StartAudio();else{StopAudio();Send(new{type="audio.stop"});}};
+        var media=panels["media"];videoOptions=new VideoOptionsPanel(this,ui,media,message=>session?.SendAsync(message)??Task.FromException(new IOException("连接已断开")),RestartPluginVideoAsync);audio=new Switch(this){Text="播放系统声音",Checked=false};audio.SetTextColor(Color.ParseColor(ClientUi.Ink));media.AddView(audio);audio.CheckedChange+=(_,e)=>{if(updating)return;if(e.IsChecked)StartAudio();else{StopAudio();Send(new{type="audio.stop"});}};
         snapshot=ui.Button("获取宿主截图",()=>Send(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")}));media.AddView(snapshot);snapshotImage=new ImageView(this);snapshotImage.SetAdjustViewBounds(true);media.AddView(snapshotImage,new LinearLayout.LayoutParams(-1,-2));
         var input=panels["input"];input.AddView(ui.Text("快捷键支持按住；切换工具释放输入。",12,"#66758C"));var keys=ui.Grid(input);
         foreach(var key in ClientUi.Keys){var button=ui.Button(key.Label,()=>{});NativeUi.Hold(button,()=>Input("KeyDown",key.VirtualKey),()=>Input("KeyUp",key.VirtualKey));ui.Cell(keys,button);}
@@ -83,6 +83,7 @@ public sealed class UnifiedActivity : Activity
         current.Message=message=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))OnMessage(message);});current.Status=text=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))status.Text=text;});
         current.Failed=error=>RunOnUiThread(()=>{if(ReferenceEquals(session,current)){status.Text="连接结束："+error.Message;_ = DisconnectAsync();}});
         current.Snapshot=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(!ReferenceEquals(session,current))return;var image=BitmapFactory.DecodeByteArray(copy,0,copy.Length);if(image==null)return;snapshotImage.SetImageBitmap(image);bitmap?.Dispose();bitmap=image;});};
+        current.Video=data=>pluginPlayback?.Feed(data);
         current.Audio=data=>{var target=output;if(target!=null){var bytes=data.ToArray();try{target.Write(bytes,0,bytes.Length);}catch(Exception){}}};current.Feedback=(left,right)=>RunOnUiThread(()=>Vibrate(left,right));
         try{status.Text="正在认证插件…";await current.ConnectAsync(address.Text!,number,token.Text!,false);if(!ReferenceEquals(session,current))return;token.Text="";SaveDevice();SetCapabilities(current.Capabilities);badge.Text="已连接";disconnect.Enabled=true;address.Enabled=port.Enabled=false;ShowWorkspace();status.Text="已连接，可使用控制中心或原生视频";}
         catch(Exception error){status.Text="连接失败："+error.Message;await DisconnectAsync();}
@@ -91,12 +92,14 @@ public sealed class UnifiedActivity : Activity
     private void SetCapabilities(JsonElement message)
     {
         bool Flag(string key)=>message.ValueKind==JsonValueKind.Object&&ClientUi.Capability(message,key);
+        pluginStart.Enabled=Flag("video")&&pluginPlayback==null;
         snapshot.Enabled=Flag("video");telemetry.Enabled=Flag("telemetry");sleep.Enabled=autoSleep.Enabled=Flag("power");audio.Enabled=Flag("audio");
     }
     private void OnMessage(JsonElement message)
     {
-        try{switch(message.GetProperty("type").GetString()){
+        try{if(videoOptions.Receive(message))return;switch(message.GetProperty("type").GetString()){
             case "session.ready":SetCapabilities(message);break;
+            case "operation.error":if(pluginPlayback!=null)_=StopPluginVideoAsync();break;
             case "config.current":using(var data=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}")){if(data.RootElement.TryGetProperty("autoSleep",out var value)){updating=true;autoSleep.Checked=value.GetBoolean();updating=false;}}break;
             case "telemetry.sample":hostMetrics.Text=ClientUi.Telemetry(message);break;
             case "desktop.ready":status.Text="已收到宿主截图";break;
@@ -106,7 +109,7 @@ public sealed class UnifiedActivity : Activity
     private async void Send(object message){var current=session;if(current==null)return;try{await current.SendAsync(message);}catch(Exception error){if(ReferenceEquals(session,current))status.Text=error.Message;}}
     private void Input(string kind,int code)=>Send(new{type="input.send",kind,code});
     private void Release(){virtualPad?.Reset();buttons=0;lx=ly=rx=ry=0;lt=rt=0;Send(new{type="input.release"});Vibrate(0,0);}
-    private async Task DisconnectAsync(){Release();var current=session;session=null;StopAudio();updating=true;audio.Checked=false;updating=false;if(current!=null)await current.DisposeAsync();if(IsDestroyed)return;badge.Text="未连接";disconnect.Enabled=false;connect.Enabled=true;address.Enabled=port.Enabled=true;SetCapabilities(default);}
+    private async Task DisconnectAsync(){Release();var current=session;session=null;videoOptions.Reset();await StopPluginVideoAsync(false);StopAudio();updating=true;audio.Checked=false;updating=false;if(current!=null)await current.DisposeAsync();if(IsDestroyed)return;badge.Text="未连接";disconnect.Enabled=false;connect.Enabled=true;address.Enabled=port.Enabled=true;SetCapabilities(default);}
     private void StartAudio(){if(session==null)return;try{output=new AudioTrack(global::Android.Media.Stream.Music,48000,ChannelOut.Stereo,global::Android.Media.Encoding.Pcm16bit,38400,AudioTrackMode.Stream);output.Play();Send(new{type="audio.start"});}catch(Exception error){StopAudio();status.Text=error.Message;}}
     private void StopAudio(){var current=output;output=null;try{current?.Stop();current?.Release();current?.Dispose();}catch(Exception){}}
     private async Task OpenVideoAsync()
@@ -130,6 +133,6 @@ public sealed class UnifiedActivity : Activity
     private void SendPad()=>Send(new{type="input.send",kind="Gamepad",buttons,leftTrigger=lt,rightTrigger=rt,leftX=(int)(lx*32767),leftY=(int)(ly*32767),rightX=(int)(rx*32767),rightY=(int)(ry*32767)});
     protected override void OnResume(){base.OnResume();foreground=true;}
     protected override void OnPause(){foreground=false;_ = DisconnectAsync();base.OnPause();}
-    public override void OnBackPressed(){if(workspace.Visibility==ViewStates.Visible){Release();if(tools.Visibility==ViewStates.Visible){tools.Visibility=ViewStates.Gone;return;}home.Visibility=navigation.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}base.OnBackPressed();}
+    public override void OnBackPressed(){if(workspace.Visibility==ViewStates.Visible){Release();if(pluginPlayback!=null){_=StopPluginVideoAsync();return;}if(tools.Visibility==ViewStates.Visible){tools.Visibility=ViewStates.Gone;return;}home.Visibility=navigation.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}base.OnBackPressed();}
     protected override void OnDestroy(){foreground=false;_ = DisconnectAsync();bitmap?.Dispose();base.OnDestroy();}
 }

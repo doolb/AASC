@@ -123,3 +123,19 @@ test:scale:native:windows → 48组CPU/GPU像素及packet对照 → 固定桌面
 VD_DIRECT_SCALE_TEST=1 + test:direct:rtc → 七档实际浏览器解码 → finally恢复配置
 普通test:direct:rtc → 60秒时钟/帧数与10次启停；VD_DIRECT_MODE_TEST=1 → 主屏变更、按编码边界验收并恢复显示模式
 ```
+
+## 2026-12-02 三端带宽设置接入
+
+```text
+视频开始 → 选定媒体源
+WebRTC 或 Compute 媒体源 → 从权威配置获取带宽档位 → 传给 StartAsync
+原厂 WebSocket 媒体源 → 保留旧档位默认值
+```
+
+## 客户端实机回归发现的边界
+
+```text
+读取首个有效 SPS → 提取 profile、兼容位与 level → 生成准确 avc1 MIME
+输出首个 fMP4 初始化段之前 → 先发送 video.format → 再发送初始化段和视频片段
+DXGI 报 MODE_CHANGE_IN_PROGRESS → 清除本次编码会话 → 使用已有 100ms/最多30次有界恢复 → 超限如实失败
+```

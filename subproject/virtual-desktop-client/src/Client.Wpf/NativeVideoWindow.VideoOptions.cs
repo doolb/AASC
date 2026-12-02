@@ -1,0 +1,46 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using VirtualDesktopClient.Shared;
+
+namespace VirtualDesktopClient;
+
+public partial class NativeVideoWindow
+{
+    private readonly VideoOptionsState videoOptions=new();
+    private void InitializeVideoOptions()
+    {
+        EncodingSource.ItemsSource=VideoOptions.Sources;EncodingResolution.ItemsSource=VideoOptions.Resolutions;EncodingBandwidth.ItemsSource=VideoOptions.Bandwidths;
+        RenderVideoOptions();
+    }
+    private void RenderVideoOptions()
+    {
+        var value=videoOptions.Current;
+        EncodingSource.SelectedItem=value.MediaSource;EncodingResolution.SelectedItem=value.Resolution;EncodingBandwidth.SelectedItem=value.Bandwidth;
+        EncodingWidth.Text=(value.Width==0?1280:value.Width).ToString();EncodingHeight.Text=(value.Height==0?720:value.Height).ToString();
+        EncodingFields.IsEnabled=videoOptions.Supported&&!videoOptions.Busy&&EncodingPanel.Visibility==Visibility.Visible;
+        RestartEncoding.IsEnabled=EncodingFields.IsEnabled&&session!=null;
+    }
+    private void EncodingResolutionChanged(object sender,SelectionChangedEventArgs e)
+    {if(EncodingCustom!=null)EncodingCustom.Visibility=EncodingResolution.SelectedItem as string=="custom"?Visibility.Visible:Visibility.Collapsed;}
+    private async void SaveEncodingClick(object sender,RoutedEventArgs e)
+    {
+        var current=session;if(current==null||EncodingPanel.Visibility!=Visibility.Visible)return;
+        try {
+            int.TryParse(EncodingWidth.Text,out int width);int.TryParse(EncodingHeight.Text,out int height);
+            var draft=new VideoOptions(EncodingSource.SelectedItem as string??"auto",EncodingResolution.SelectedItem as string??"720p",width,height,EncodingBandwidth.SelectedItem as string??"low300");
+            var save=videoOptions.SaveAsync(draft,current.SendAsync);EncodingFields.IsEnabled=RestartEncoding.IsEnabled=false;
+            await save;if(!ReferenceEquals(session,current))return;
+            EncodingNotice.Text="已保存，下次开始视频生效（宿主共享设置）";
+        }catch(Exception error){if(ReferenceEquals(session,current))EncodingNotice.Text="保存未全部完成，已回填宿主值："+error.Message;}
+        finally{RenderVideoOptions();}
+    }
+    private async void RestartEncodingClick(object sender,RoutedEventArgs e)
+    {
+        var current=session;if(current==null||EncodingPanel.Visibility!=Visibility.Visible||videoOptions.Busy)return;
+        RestartEncoding.IsEnabled=false;
+        try {ReleaseInput();await current.StopMediaAsync();if(!ReferenceEquals(session,current))return;await StopPlaybackAsync();await StartVideoAsync();EncodingNotice.Text="已按宿主保存的配置重新开始";}
+        catch(Exception error){if(ReferenceEquals(session,current))EncodingNotice.Text="重开失败："+error.Message;}
+        finally{RenderVideoOptions();}
+    }
+}

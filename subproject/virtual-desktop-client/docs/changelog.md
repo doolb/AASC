@@ -1,5 +1,13 @@
 # 变更记录
 
+### 三端 Compute 视频与编码设置
+
+- ✅ [2026-12-02] WPF、网页、Android 接入来源、七档分辨率/自定义边界、带宽预算、实际编码统计与显式重开。
+  - 新增 Shared/VideoOptions.cs、NativeVideoWindow.VideoOptions.cs、VideoOptionsPanel.cs、UnifiedActivity.Video.cs、PluginVideoPlayback.cs；修改三端界面和项目引用。复用 config.set/config.current 持久化及广播，分组回执、超时/拒绝和旧宿主能力均明确处理，保存不会打断当前视频。
+  - Android 插件视频使用共享 fMP4 解析器与 MediaCodec/Surface，8MB 队列、串行停止/重开、销毁释放及可见尺寸裁剪；保留原厂视频入口。APK 0.3/versionCode 3 构建与 v3 签名验证通过，用户要求只构建，未安装或切换 192.168.1.6 当前应用。
+  - WPF 6fa1d1c69313、APK 和网页/插件/GPU 包 1.0.0-1e86158c65f3 分发到 withplugin、101 和 61，核对文件摘要；101 WPF 720p 播放、保存保持画面、重开 540p、非法参数与停止断开通过。61 只验证部署，不做性能测试。
+  - 共享设置 27 项、原生解析 10 项、网页四视口/七档交互及服务端 315 项通过；新增 test:video-options、test:video-options:windows、test:encoding:browser。实机报告与限制见 self-test.md 和 task/2026-12-02_三端Compute视频与编码设置.md。
+
 ### Tools 归入 AASC 数据目录
 
 - ✅ [2026-11-27] 将 `D:\AASC-Tools` 整体迁至 `D:\AASC-Data\Tools`，按要求删除旧目录且不建立联接。

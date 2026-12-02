@@ -12,6 +12,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     {
         private int generation=-1;
         private uint sequence;
+        public string Mime { get; private set; } = "";
         public IEnumerable<byte[]> Push(DesktopVideoFrame frame)
         {
             List<byte[]> nals=Split(frame.AnnexB);
@@ -20,6 +21,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 byte[] sps=nals.FirstOrDefault(n=>(n[0]&31)==7) ?? throw new InvalidDataException("缺少SPS");
                 byte[] pps=nals.FirstOrDefault(n=>(n[0]&31)==8) ?? throw new InvalidDataException("缺少PPS");
                 if(sps.Length<4 || sps.Length>65535 || pps.Length>65535) throw new InvalidDataException("参数集长度无效");
+                // MIME 必须取自真实 SPS，浏览器才能在首个初始化段前建立正确的 SourceBuffer。
+                Mime="video/mp4; codecs=\"avc1."+sps[1].ToString("X2")+sps[2].ToString("X2")+sps[3].ToString("X2")+"\"";
                 yield return Init(frame.Width,frame.Height,sps,pps); generation=frame.Generation;
             }
             byte[] sample=Join(nals.Where(n=>(n[0]&31)!=7 && (n[0]&31)!=8).Select(n=>Join(U32((uint)n.Length),n)).ToArray());

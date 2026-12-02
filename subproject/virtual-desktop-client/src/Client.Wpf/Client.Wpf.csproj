@@ -15,6 +15,7 @@
     <Compile Include="../Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" />
     <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />

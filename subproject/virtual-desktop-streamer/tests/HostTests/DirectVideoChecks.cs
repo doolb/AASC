@@ -35,10 +35,12 @@ internal static class DirectVideoChecks
             check(rejected && options.Read().EncodingResolution=="custom" && options.Read().MaxWidth==1024,"非法边界保留权威配置");
         }
         rejected=false;try{options.SetResolution("unknown",0,0);}catch(ArgumentException){rejected=true;}check(rejected,"拒绝未知尺寸档位");
-        FakeMedia media=new();FakeProvider provider=new(source);using DirectVideoBridge bridge=new(provider,media,false,false);using CancellationTokenSource stop=new();int frames=0;
-        await bridge.StartAsync(new(),"","",async(kind,bytes)=> {if(kind==2){Interlocked.Increment(ref frames);await Task.Delay(40,stop.Token);}},stop.Token,false,"low300");
+        FakeMedia media=new();FakeProvider provider=new(source);using DirectVideoBridge bridge=new(provider,media,false,false);using CancellationTokenSource stop=new();int frames=0;List<byte> packetKinds=[];string mime="";
+        await bridge.StartAsync(new(),"","",async(kind,bytes)=> {packetKinds.Add(kind);if(kind==6)mime=System.Text.Encoding.UTF8.GetString(bytes);if(kind==2){Interlocked.Increment(ref frames);await Task.Delay(40,stop.Token);}},stop.Token,false,"low300");
         await Task.Delay(200);stop.Cancel();bridge.Dispose();
         check(provider.Configuration?.MaxWidth==1280 && provider.Configuration.MaxHeight==720 && provider.Configuration.OrientBounds,"直接源传递默认720p边界");
+        check(packetKinds[0]==6 && packetKinds[1]==2 && mime=="video/mp4; codecs=\"avc1.42C028\"","浏览器先收到真实SPS派生的MIME再收到fMP4初始化段");
+        check(provider.Configuration?.FrameRate==30 && provider.Configuration.TargetBitrate==1500000,"Compute原生fMP4源使用传入的低带宽预算");
         check(frames>1&&provider.Closed==1,"直接源消费后停止归还编码会话");
         check(provider.Reads>frames/2&&media.Released>0,"直接源采集独立推进并释放输入");
         check(MediaLease.Gate.CurrentCount==1,"直接源停止归还共享媒体租约");

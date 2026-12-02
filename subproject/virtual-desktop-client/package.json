@@ -17,6 +17,9 @@
     "test:input": "dotnet run --project tests/NativeInputSmoke/NativeInputSmoke.csproj -c Release",
     "publish:native:single": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/native-single",
     "test:input:messages": "node scripts/check-native-input.cjs",
-    "test:input:proxy": "node scripts/native-input-proxy.cjs"
+    "test:input:proxy": "node scripts/native-input-proxy.cjs",
+    "test:video-options": "dotnet run --project tests/VideoOptionsSmoke/VideoOptionsSmoke.csproj -c Release",
+    "test:video-options:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-video-options-windows.ps1",
+    "test:encoding:browser": "node scripts/test-encoding-browser.cjs"
   }
 }

@@ -86,3 +86,9 @@ WebRTC：帧→新增带元数据的AnnexB进程消息→BrowserPeer直接Frame/
 - 分发withplugin同步Host/SDK、RemoteGamepad、GPU包、原生工具/着色器与changlog.txt；生产视频不写盘。报告目录artifacts/scale-verification-20261202。
 
 限制：低带宽720p复杂桌面在QP51仍约5.75Mbps编码产码率，高于1.5Mbps视频目标；未实现P帧、硬限速、自适应切档或光标形状合成。无人工AV同步/画质主观评分，RTC本次静音桌面的音频能量为0，不能据此宣称已测听感。原厂native视频来源不应用缩放配置。
+
+## 2026-12-02 三端设置接入
+
+WPF、网页、Android 统一通过既有认证 WebSocket 配置来源、分辨率与带宽。Compute 的 WebSocket/fMP4 启动也读取 browserBandwidth，避免原生客户端显示保存成功但编码仍使用标准档位；原厂 WebSocket 参数保持既有行为。UI 保存不切换现有会话，显式重开使用最新宿主权威配置。客户端实现与 APK 测试边界见[客户端设计](../../../virtual-desktop-client/docs/design/compute-client-controls.md)。
+
+客户端实机回归补齐首个 fMP4 初始化段之前的 video.format：MIME 从真实 SPS 的 profile/兼容位/level 推导，浏览器才能创建对应 SourceBuffer。原生 DXGI 的 MODE_CHANGE_IN_PROGRESS 进入已有 100ms/最多30次有界恢复，避免短暂显示切换导致重开立即失败；超限仍报告错误，不回退采集来源。

@@ -36,7 +36,7 @@ public partial class NativeVideoWindow : Window
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
         VideoContainer.Child=video;video.InputMessage=HandleInput;
-        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();
+        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();
         Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
         Deactivated+=(_,_)=>ReleaseInput();
         PreviewKeyDown+=LocalKeyDown;
@@ -87,6 +87,7 @@ public partial class NativeVideoWindow : Window
     private async Task DisconnectAsync()
     {
         SetDeviceConnected(false);
+        videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
         ReleaseInput();credential="";Token.Clear();
         generation++;
         var current=session;session=null;await StopPlaybackAsync();

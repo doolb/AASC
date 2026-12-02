@@ -115,6 +115,7 @@ struct DesktopSession {
         } catch(const Failure& failure) {
             const bool recoverable=failure.hr==DXGI_ERROR_ACCESS_LOST || failure.hr==DXGI_ERROR_DEVICE_REMOVED ||
                 failure.hr==DXGI_ERROR_DEVICE_RESET || failure.hr==DXGI_ERROR_NOT_FOUND || failure.hr==DXGI_ERROR_NOT_CURRENTLY_AVAILABLE ||
+                failure.hr==DXGI_ERROR_MODE_CHANGE_IN_PROGRESS ||
                 (failure.hr==E_ACCESSDENIED && failure.stage=="DuplicateOutput");
             encoder.reset();
             if(!recoverable || ++failures>30) throw;

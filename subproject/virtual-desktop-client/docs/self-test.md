@@ -46,3 +46,15 @@ Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，
 - 两个桌面快捷方式、插件 JSON 的四个路径、四条防火墙程序过滤器已切换；部署脚本无 AASC-Tools 默认引用，四个 PowerShell 脚本语法通过，package.json 解析通过。
 - 原生视频 1920×1080、30 帧、DXGI 与音频通过；WebRTC 1920×1080、36 解码帧、音视频包丢失 0、控制与截图通过。
 - WebRTC npm 调用完成后，PowerShell 将 npm notice 误判为错误；保留原失败包装报告和通过的媒体报告，另行只读复核最终状态，不重复媒体测试。报告位于 Streamer artifacts/tools-*.json，不提交运行数据。
+
+## 三端 Compute 设置与播放（2026-12-02）
+
+- 客户端 `npm run test:video-options`：27 项；`test:native`：10 项；`test:ui`：会话与4视口、七档配置和非法宽高通过。服务端 `npm test`：315 项，包含 Compute WS 带宽传递及 MIME 在初始化段之前。
+- 101/RTX 2080 Ti：WPF UIAutomation 验证非法自定义拒绝、权威保存、720p 播放、保存不停止当前画面、重开540p、停止与断开；测试结束恢复宿主配置和本地设备记录。
+- 网页 `test:encoding:browser` 使用101实际部署页面，逐档保存/重开并核验实际解码宽高；`VD_HOLD_SECONDS=60` 验证720p持续播放，记录总帧与丢帧，不能只用媒体时间当呈现结果。报告位于客户端 artifacts/client-controls-20261202。
+- WPF 包6fa1d1c69313、Android APK0.3/versionCode3、GPU包1.0.0-1e86158c65f3及网页插件已分发到withplugin与101/61。61仅部署/摘要及运行状态检查，不测GPU性能。宿主EXE未修改。
+- Android构建0错误、5项已有API弃用警告，v3签名验证通过，APK SHA-256：b90613c20e858e7fb2d5c45ed637f1592027eff994d726acff580664b218a333。用户明确只构建，不安装、不切换手机ASR应用，因此MediaCodec、旋转、后台返回及实际音频/输入仍待实机验收。
+
+101/RTX 2080 Ti 实际部署页面七档播放/重开通过：WebRTC 720p 连续 60.028 秒、1458 帧、0 丢帧；fMP4 连续 60.725 秒、1463 总帧、79 丢帧、1384 实际呈现帧。fMP4 使用 D3D11VideoDecoder，起播/低缓存保护保留约250ms余量；该缓冲目标不是测得的端到端延迟。
+
+最终网页低缓存保护更新后，再次在已部署页面完成 WebRTC 七档短回归，全部通过并恢复原配置；60秒统计来自上述独立持续播放轮次。

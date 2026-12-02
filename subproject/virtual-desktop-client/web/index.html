@@ -19,7 +19,7 @@
 <article class="card"><h2>连接设备</h2><div class="form-grid"><label class="field">宿主地址<input id="address" value="192.168.1.101" autocomplete="off"></label><label class="field">插件端口<input id="port" type="number" min="1024" max="65535" value="38960"></label></div><label class="field">连接令牌<input id="token" type="password" autocomplete="off"></label><p class="small muted">本机 127.0.0.1 网页免令牌，局域网连接需输入令牌。</p><a id="localTokenLink" href="http://127.0.0.1:38890/web/plugin-dashboard/" target="_blank" rel="noopener noreferrer" hidden>查看本机连接令牌</a><button id="connect" class="primary">连接音频与控制</button><details id="nativeDetails"><summary>原生直连选项</summary><label class="field">原厂账号<input id="account" autocomplete="off"></label><button id="nativeVideo">打开原生视频客户端</button></details></article></section>
 <section id="workspacePanel" class="workspace" aria-label="远控工作台" hidden><div class="display"><div class="picture" id="picture"><div id="videoPlaceholder" class="placeholder"><span aria-hidden="true">▣</span>准备好后，点击「开始视频」<br>也可以只使用声音与控制</div><video id="video" autoplay playsinline style="display:none" aria-label="宿主画面" tabindex="0"></video></div><p id="rtcMetrics" hidden></p><div class="session-handle"><button id="toggleTools" aria-expanded="false" aria-controls="toolDrawer">☰ 控制中心</button></div></div>
 <aside id="toolDrawer" class="drawer" aria-label="控制中心" hidden><div class="drawer-header"><h2>控制中心</h2><button id="closeTools" aria-label="收起控制中心">收起</button></div><div class="toolbar" aria-label="会话工具"><button id="videoStart" class="primary" disabled>开始视频</button><button id="videoStop" disabled>停止视频</button><button id="audio" disabled>播放声音</button><button id="fullscreen">全屏</button><button id="disconnect" disabled>断开</button></div><button id="sessionBack">返回设备</button><div class="tool-tabs" role="tablist" aria-label="工具分组"><button role="tab" id="tabMedia" data-tool="media" aria-controls="toolMedia" aria-selected="true">画面 / 声音</button><button role="tab" id="tabInput" data-tool="input" aria-controls="toolInput" aria-selected="false">键盘 / 鼠标</button><button role="tab" id="tabGamepad" data-tool="gamepad" aria-controls="toolGamepad" aria-selected="false">手柄</button><button role="tab" id="tabDevice" data-tool="device" aria-controls="toolDevice" aria-selected="false">设备</button></div>
-<section class="tool-panel" id="toolMedia" role="tabpanel" aria-labelledby="tabMedia"><h3>画面与声音</h3><label id="browserBandwidthLabel" hidden>网页带宽<select id="browserBandwidth" disabled><option value="low300">300 KB/s（低带宽）</option><option value="standard">标准</option></select><span class="small muted">下次启动视频生效</span></label><button id="snapshot" disabled>获取宿主截图</button><img id="snapshotImage" alt="宿主截图" style="display:none"><p class="small muted">通过宿主获取画面。声音可以独立开启，也可以与视频一起播放。</p></section>
+<section class="tool-panel" id="toolMedia" role="tabpanel" aria-labelledby="tabMedia"><h3>画面与声音</h3><fieldset id="encodingFields" disabled><label>视频来源<select id="encodingSource"><option value="auto">自动</option><option value="compute">自研 GPU（Compute）</option><option value="native">原厂</option></select></label><label>编码分辨率（仅 Compute）<select id="encodingResolution"><option value="source">原尺寸</option><option>1080p</option><option>900p</option><option selected>720p</option><option>540p</option><option>360p</option><option value="custom">自定义边界</option></select></label><div id="encodingCustom" hidden><label>最大宽<input id="encodingWidth" type="number" min="16" max="4096" step="2" value="1280"></label><label>最大高<input id="encodingHeight" type="number" min="16" max="4096" step="2" value="720"></label></div><label id="browserBandwidthLabel">带宽预算<select id="browserBandwidth"><option value="low300">低带宽（目标 300 KB/s，非硬上限）</option><option value="standard">标准</option></select></label><button id="saveEncoding">保存编码设置</button></fieldset><p id="encodingNotice" class="small muted">等待宿主配置；旧宿主需升级才能设置</p><button id="restartEncoding" disabled>按已保存设置重新开始视频</button><p id="encodingStats" class="small muted">尚未收到当前编码统计</p><button id="snapshot" disabled>获取宿主截图</button><img id="snapshotImage" alt="宿主截图" style="display:none"><p class="small muted">通过宿主获取画面。声音可以独立开启，也可以与视频一起播放。</p></section>
 <section class="tool-panel" id="toolInput" role="tabpanel" aria-labelledby="tabInput" hidden><h3>键盘与鼠标</h3><label><input id="keyboard" type="checkbox">发送实体键盘</label><p class="small muted">离开网页、切换工具或失焦时释放输入。</p><div id="shortcutKeys" class="shortcut-keys"></div><div id="pad" tabindex="0">相对 / 绝对鼠标控制区</div><label><input id="relative" type="checkbox">相对鼠标</label><label><input id="virtualDesktop" type="checkbox">虚拟桌面绝对坐标</label><div class="row"><button id="left">左键单击</button><button id="right">右键单击</button><button id="releaseInput">释放输入</button></div></section>
 <section class="tool-panel" id="toolGamepad" role="tabpanel" aria-labelledby="tabGamepad" hidden><h3>手柄</h3><p class="small muted">可使用虚拟手柄或浏览器支持的实体手柄。</p><fieldset id="gamepad" disabled><legend class="small muted">虚拟手柄</legend><div class="buttons"><button data-button="1">↑</button><button data-button="2">↓</button><button data-button="4">←</button><button data-button="8">→</button><button data-button="4096">A</button><button data-button="8192">B</button><button data-button="16384">X</button><button data-button="32768">Y</button></div><div class="buttons" style="margin:8px 0"><button data-button="256">LB</button><button data-button="512">RB</button><button data-button="32">Back</button><button data-button="16">Start</button><button data-button="64">L3</button><button data-button="128">R3</button></div><div id="sticks"><div class="stick" id="leftStick">左摇杆<span class="thumb"></span></div><div class="stick" id="rightStick">右摇杆<span class="thumb"></span></div></div><div class="triggers"><label>LT<input id="leftTrigger" type="range" min="0" max="255" value="0"></label><label>RT<input id="rightTrigger" type="range" min="0" max="255" value="0"></label></div></fieldset></section>
 <section class="tool-panel" id="toolDevice" role="tabpanel" aria-labelledby="tabDevice" hidden><h3>设备</h3><button id="telemetry" disabled>查看宿主性能</button><pre id="metrics"></pre><label><input id="autoSleep" type="checkbox" disabled>最后一个客户端断开 60 秒后睡眠</label><button id="sleep" disabled>宿主睡眠…</button><details><summary>局域网唤醒</summary><label class="field">网卡 MAC<input id="mac" placeholder="AA:BB:CC:DD:EE:FF"></label><button id="wake">局域网唤醒</button><p id="platformStatus"></p></details></section>
@@ -79,9 +79,19 @@
   };
   const prepareVideo = (mime) => {
     if(!MediaSource.isTypeSupported(mime)) { status('浏览器不支持宿主编码：'+mime);send({type:'video.stop'});return; }
-    const current = mediaSource = new MediaSource();mediaUrl=URL.createObjectURL(current);byId('video').src=mediaUrl;byId('video').style.display='block';
-    current.addEventListener('sourceopen',()=>{if(current!==mediaSource)return;sourceBuffer=current.addSourceBuffer(mime);sourceBuffer.addEventListener('updateend',()=>{
-      const video=byId('video');if(sourceBuffer?.buffered.length){const end=sourceBuffer.buffered.end(sourceBuffer.buffered.length-1);if(end-video.currentTime>1)video.currentTime=Math.max(0,end-0.15);}drainVideo();});drainVideo();byId('video').play().catch(()=>{});});
+    const current = mediaSource = new MediaSource(),video=byId('video');let primed=false;
+    // 先积累少量连续画面再启动时钟，避免硬解收到帧时已超过实时播放期限。
+    video.autoplay=false;video.pause();mediaUrl=URL.createObjectURL(current);video.src=mediaUrl;video.style.display='block';
+    current.addEventListener('sourceopen',()=>{if(current!==mediaSource)return;const buffer=sourceBuffer=current.addSourceBuffer(mime);buffer.addEventListener('updateend',()=>{
+      if(current!==mediaSource)return;
+      if(buffer.buffered.length){
+        const index=buffer.buffered.length-1,start=buffer.buffered.start(index),end=buffer.buffered.end(index);
+        // 网络/解码抖动耗尽余量时重新蓄积，不能让时钟长期贴着最新一帧追赶。
+        if(primed&&end-video.currentTime<0.08){primed=false;video.pause();}
+        if(!primed&&end-Math.max(start,video.currentTime)>=0.25){primed=true;video.currentTime=Math.max(start,end-0.25);video.play().catch(()=>status('请点击画面开始播放'));}
+        if(primed&&end-video.currentTime>1)video.currentTime=Math.max(start,end-0.25);
+      }
+      drainVideo();});drainVideo();});
   };
   // WebView 的平台接口在本地页面加载前注入；仅普通浏览器切换到 WebRTC。
   const webRtcPage = !window.chrome?.webview && !window.AascPlatform;
@@ -142,6 +152,72 @@
   const gamepad = {buttons:0,leftTrigger:0,rightTrigger:0,leftX:0,leftY:0,rightX:0,rightY:0};
   const status = (text) => { byId('status').textContent = text; };
   const send = (message) => { if (ready && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
+  // 编码设置使用原认证连接，按请求 id 和 scope 确认，广播不能冒充本次保存成功。
+  const defaultEncoding={mediaSource:'auto',encodingResolution:'720p',maxWidth:0,maxHeight:0,browserBandwidth:'low300'};
+  let encoding={...defaultEncoding},encodingSupported=false,encodingBusy=false;
+  const configurationWaiters=new Map();
+  const requestConfiguration=(message,type='config.current')=>new Promise((resolve,reject)=>{
+    if(!ready||socket?.readyState!==WebSocket.OPEN){reject(new Error('连接已断开'));return;}
+    const id='client-options-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+    const timer=setTimeout(()=>{configurationWaiters.delete(id);reject(new Error('宿主确认超时'));},10000);
+    configurationWaiters.set(id,{type,scope:message.scope,resolve,reject,timer});send({...message,id});
+  });
+  const resetEncoding=()=>{
+    for(const item of configurationWaiters.values()){clearTimeout(item.timer);item.reject(new Error('连接已断开'));}
+    configurationWaiters.clear();encoding={...defaultEncoding};encodingSupported=encodingBusy=false;
+    renderEncoding();byId('encodingNotice').textContent='等待宿主配置；旧宿主需升级才能设置';byId('encodingStats').textContent='尚未收到当前编码统计';
+  };
+  const renderEncoding=()=>{
+    byId('encodingSource').value=encoding.mediaSource;byId('encodingResolution').value=encoding.encodingResolution;
+    byId('encodingWidth').value=encoding.maxWidth||1280;byId('encodingHeight').value=encoding.maxHeight||720;
+    byId('browserBandwidth').value=encoding.browserBandwidth;
+    byId('encodingCustom').hidden=encoding.encodingResolution!=='custom';
+    byId('encodingFields').disabled=!ready||!encodingSupported||encodingBusy;
+    byId('restartEncoding').disabled=!ready||!encodingSupported||encodingBusy||nativePlayerActive;
+  };
+  const receiveEncoding=message=>{
+    if(message.type==='config.current'&&(!message.scope||['video.source','video.resolution','browser.media'].includes(message.scope))){
+      const values=JSON.parse(message.data);
+      for(const key of Object.keys(defaultEncoding))if(Object.hasOwn(values,key))encoding[key]=values[key];
+      if(typeof values.mediaSource==='string'&&typeof values.encodingResolution==='string')encodingSupported=true;
+      if(!encodingBusy)renderEncoding();
+    }
+    const waiter=configurationWaiters.get(message.id);
+    if(!waiter)return message.type==='operation.error'&&String(message.id||'').startsWith('client-options-');
+    if(message.type==='operation.error'){
+      clearTimeout(waiter.timer);configurationWaiters.delete(message.id);waiter.reject(new Error(message.error));return true;
+    }
+    if(message.type===waiter.type&&message.scope===waiter.scope){clearTimeout(waiter.timer);configurationWaiters.delete(message.id);waiter.resolve(message);}
+    return false;
+  };
+  byId('encodingResolution').addEventListener('change',()=>{byId('encodingCustom').hidden=byId('encodingResolution').value!=='custom';});
+  byId('saveEncoding').addEventListener('click',async()=>{
+    if(encodingBusy||!encodingSupported)return;
+    const current=socket;
+    const draft={mediaSource:byId('encodingSource').value,encodingResolution:byId('encodingResolution').value,maxWidth:Number(byId('encodingWidth').value),maxHeight:Number(byId('encodingHeight').value),browserBandwidth:byId('browserBandwidth').value};
+    try{
+      if(draft.encodingResolution==='custom'&&(![draft.maxWidth,draft.maxHeight].every(n=>Number.isInteger(n)&&n>=16&&n<=4096&&n%2===0)||draft.maxWidth*draft.maxHeight>4194304))throw new Error('自定义宽高须为 16–4096 的偶数，总像素不超过 4194304');
+      encodingBusy=true;byId('encodingFields').disabled=byId('restartEncoding').disabled=true;
+      await requestConfiguration({type:'config.set',scope:'video.source',mediaSource:draft.mediaSource});
+      if(current!==socket)return;
+      await requestConfiguration({type:'config.set',scope:'video.resolution',encodingResolution:draft.encodingResolution,maxWidth:draft.encodingResolution==='custom'?draft.maxWidth:0,maxHeight:draft.encodingResolution==='custom'?draft.maxHeight:0});
+      if(current!==socket)return;
+      await requestConfiguration({type:'config.set',scope:'browser.media',browserBandwidth:draft.browserBandwidth});
+      if(current===socket)byId('encodingNotice').textContent='已保存，下次开始视频生效（宿主共享设置）';
+    }catch(error){if(current===socket)byId('encodingNotice').textContent='保存未全部完成，已回填宿主值：'+error.message;}
+    finally{if(current===socket){encodingBusy=false;renderEncoding();}}
+  });
+  byId('restartEncoding').addEventListener('click',async()=>{
+    if(encodingBusy||!ready||nativePlayerActive)return;
+    const current=socket;encodingBusy=true;byId('encodingFields').disabled=byId('restartEncoding').disabled=true;
+    try{
+      release();send(rtc?{type:'rtc.stop',id:rtcId}:{type:'video.stop'});send({type:'audio.stop'});
+      await requestConfiguration({type:'session.ping'},'session.pong');if(current!==socket)return;
+      nativeVideo=false;resetVideo();byId('videoStart').click();byId('encodingNotice').textContent='已按宿主保存的配置重新开始';
+    }catch(error){if(current===socket)byId('encodingNotice').textContent='重开失败：'+error.message;}
+    finally{if(current===socket){encodingBusy=false;renderEncoding();}}
+  });
+
   const input = (kind, extra = {}) => { if(!nativePlayerActive)send({type:'input.send', kind, ...extra}); };
   const sendGamepad = () => input('Gamepad',gamepad);
   const release = () => {
@@ -153,12 +229,12 @@
   };
   const close = async () => {
     release(); resetVideo(); wantsAudio=false;ready = false; nativeVideo=false; nativeCredentials=null;nativeHandoff=null;nativePlayerActive=false;
-    snapshotPending=false;clearInterval(ping); ping = null;
+    resetEncoding();snapshotPending=false;clearInterval(ping); ping = null;
     if (socket) socket.close();
     socket = null;
     if (audioContext) await audioContext.close();
     audioContext = null;
-    for(const id of ['videoStart','snapshot','telemetry','autoSleep','sleep','videoStop','browserBandwidth']) byId(id).disabled=true;
+    for(const id of ['videoStart','snapshot','telemetry','autoSleep','sleep','videoStop']) byId(id).disabled=true;
     byId('connect').disabled = false;byId('address').disabled=byId('port').disabled=false;byId('connectionBadge').textContent='未连接'; byId('disconnect').disabled = true; byId('audio').disabled = true; byId('gamepad').disabled = true;
   };
   byId('connect').addEventListener('click', () => {
@@ -175,13 +251,14 @@
       if (typeof event.data === 'string') {
         try {
           const message = JSON.parse(event.data);
+          if(receiveEncoding(message))return;
           if (message.type === 'session.ready') {
             powerSupported=!!message.power;videoSupported=webRtcPage?!!message.webrtc:!!message.video;
             if (window.chrome?.webview) nativeCredentials={address:byId('address').value.trim(),port,token};
             localStorage.setItem('vd.address',byId('address').value.trim());
             for(const id of ['videoStart','snapshot'])byId(id).disabled=!message.video;if(webRtcPage)byId('videoStart').disabled=!message.webrtc;byId('telemetry').disabled=!message.telemetry;for(const id of ['autoSleep','sleep'])byId(id).disabled=!message.power;
             ready = true;byId('connectionBadge').textContent='已连接';byId('address').disabled=byId('port').disabled=true;byId('deviceAddress').textContent=byId('address').value;showScreen('workspace'); byId('disconnect').disabled = false; byId('audio').disabled = !message.audio; byId('gamepad').disabled = !message.gamepad;
-            byId('browserBandwidth').disabled=!webRtcPage||!message.webrtc;
+
             ping = setInterval(() => send({type:'session.ping'}),5000);
             status('已认证连接。音频与控制由宿主提供。');
           }
@@ -211,8 +288,8 @@
             platform({type:'native.video',...details});
           }
           if (message.type === 'config.current' && (!message.scope||message.scope==='browser.media')) {
-            const config=JSON.parse(message.data);byId('autoSleep').checked=config.autoSleep;byId('autoSleep').disabled=!ready||!powerSupported;
-            byId('browserBandwidth').value=config.browserBandwidth||'low300';
+            const config=JSON.parse(message.data);if(Object.hasOwn(config,'autoSleep'))byId('autoSleep').checked=config.autoSleep;byId('autoSleep').disabled=!ready||!powerSupported;
+
           }
           if (message.type === 'telemetry.sample') {
             const m=JSON.parse(message.data);const value=(v,suffix='')=>v==null?'不可用':Number(v).toFixed(1)+suffix;
@@ -226,6 +303,9 @@
             }
           }
           if(message.type==='operation.error'){snapshotPending=false;byId('snapshot').disabled=!ready;byId('videoStart').disabled=!ready||!videoSupported;if(rtc){send({type:'rtc.stop',id:rtcId});resetVideo();}nativeVideo=false;status('操作失败：'+message.error);}
+          if(message.type==='video.stats'){
+            const v=JSON.parse(message.data);byId('encodingStats').textContent=`当前：${v.source||'--'} · ${v.width}×${v.height} · QP ${v.qp} · 编码 ${Number(v.encodeMilliseconds||0).toFixed(1)} ms · 产码率 ${(Number(v.actualBitrate||0)/1e6).toFixed(2)} Mbps${v.budgetExceeded?' · 超出预算':''}`;
+          }
           if(message.type==='video.pending')status(rtc?'正在接入宿主视频，准备 WebRTC…':'正在连接宿主原协议视频…');
           if(message.type==='video.ready' && !rtc)status(audioContext?'原协议视频已连接':'原协议视频已连接，可点击播放系统音频启用声音');
           if(message.type==='desktop.pending')status('正在获取宿主截图…');
@@ -312,7 +392,7 @@
     for (const name of ['pointerup','pointercancel']) trigger.addEventListener(name, () => { trigger.value = 0; gamepad[`${side}Trigger`] = 0; sendGamepad(); });
   }
   byId('autoSleep').addEventListener('change',()=>{const requested=byId('autoSleep').checked;byId('autoSleep').checked=!requested;send({type:'config.set',autoSleep:requested});});
-  byId('browserBandwidth').addEventListener('change',()=>send({type:'config.set',scope:'browser.media',browserBandwidth:byId('browserBandwidth').value}));
+
   byId('telemetry').addEventListener('click',()=>send({type:'telemetry.start'}));
   byId('sleep').addEventListener('click',()=>{release();if(confirm('让宿主电脑进入睡眠？'))send({type:'power.sleep'});});
   byId('snapshot').addEventListener('click',()=>{byId('snapshot').disabled=true;snapshotPending=!nativeVideo&&!rtc&&!nativePlayerActive;if(snapshotPending)byId('videoStart').disabled=true;send({type:'desktop.snapshot',id:globalThis.crypto?.randomUUID?.()||String(Date.now())});});
@@ -335,7 +415,7 @@
     if(!platform({type:'native.video',address:byId('address').value.trim(),account:byId('account').value.trim()}))status('原生视频入口需要 Windows 或 Android 客户端');
   });
   if(webRtcPage){byId('videoStart').textContent='开始视频';byId('nativeDetails').hidden=true;}
-  byId('browserBandwidthLabel').hidden=!webRtcPage;
+
   if(window.chrome?.webview)byId('nativeVideo').textContent='打开 Windows 原生播放器';
   window.chrome?.webview?.addEventListener("message",event=>window.aascPlatformReceive(event.data));
   window.aascPause=()=>{release();close();};

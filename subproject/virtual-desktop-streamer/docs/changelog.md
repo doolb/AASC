@@ -1,5 +1,12 @@
 # 变更记录
 
+### 三端客户端媒体接入修复
+
+- ✅ [2026-12-02] Compute WebSocket/fMP4 也应用宿主保存的 browserBandwidth，WPF/APK 与 WebRTC 使用同一预算；RemoteGamepadPlugin.cs 与 HostTests/DirectVideoChecks.cs 增加传递及回归校验。
+- ✅ [2026-12-02] Fmp4Muxer.cs 从真实 SPS 生成 avc1 MIME，DirectVideoBridge.cs 在初始化段前发送 video.format，解决网页等待格式并最终队列溢出；浏览器起播先缓存约250ms，低于80ms时暂停补充缓存，过期 SourceBuffer 回调不干扰新会话。
+- ✅ [2026-12-02] native-session.cpp 将 DXGI_ERROR_MODE_CHANGE_IN_PROGRESS 纳入原有100ms/最多30次恢复；WPF 720p→540p 重开通过，物理热插拔仍为独立补测边界。
+  - Host 315 项、生产 net471、原生 DLL/探针构建通过；GPU 包 1.0.0-1e86158c65f3 在101/61运行，分发包与35项原生工具摘要核对。客户端完整实现、实机结果与 Android 只构建限制见 virtual-desktop-client/docs/task/2026-12-02_三端Compute视频与编码设置.md。
+
 ### 直接Compute多档GPU缩放
 
 - ✅ [2026-12-02] 实现source/1080p/900p/720p/540p/360p/custom，默认720p；DXGI源尺寸与编码尺寸分离，GPU整数双线性缩放合并YUV420转换，两种传输共用，原桌面模式不变。

@@ -351,7 +351,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     await ReplyAsync(socket,send,new RemoteReply {Type="operation.error",Id=request.Id,Error=ex.Message},cancel.Token).ConfigureAwait(false);break;
                                 }
                                 bool useRtc = request.Type=="rtc.offer";
-                                string? bandwidth=useRtc?options!.Read().BrowserBandwidth:null;
+                                // Compute 的原生客户端与网页共享宿主预算；原厂 WebSocket 路径保持原有参数。
+                                string? bandwidth=useRtc||currentVideo.Source=="compute"?options!.Read().BrowserBandwidth:null;
                                 WebRtcBridge? currentRtc=null;
                                 string? requestId=request.Id;
                                 if(useRtc)rtcRequestId=requestId;

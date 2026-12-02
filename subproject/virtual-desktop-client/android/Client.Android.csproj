@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>2</ApplicationVersion>
-    <ApplicationDisplayVersion>0.2</ApplicationDisplayVersion>
+    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationDisplayVersion>0.3</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
@@ -17,6 +17,8 @@
   <ItemGroup>
     <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../src/Shared/VideoOptions.cs" Link="VideoOptions.cs" />
+    <Compile Include="../src/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="FragmentedMp4Reader.cs" />
     <Compile Include="../src/Shared/ClientUi.cs" Link="ClientUi.cs" />
     <Compile Include="../src/Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />

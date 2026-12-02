@@ -30,13 +30,16 @@ public partial class NativeVideoWindow
     private void OnMessage(JsonElement message)
     {
         try {
+            if(videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
                 case "session.ready":
                     videoSupported=ClientUi.Capability(message,"video");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");break;
+                case "video.stats":EncodingStats.Text=VideoOptionsState.Statistics(message);break;
                 case "config.current":
+                    if(!videoOptions.Busy)RenderVideoOptions();
                     using(var config=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}"))
                         if(config.RootElement.TryGetProperty("autoSleep",out var enabled))AutoSleep.IsChecked=enabled.GetBoolean();
                     break;
