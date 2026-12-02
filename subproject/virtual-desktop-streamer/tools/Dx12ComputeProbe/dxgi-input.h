@@ -40,10 +40,11 @@ public:
         if(FAILED(hr)) { valid=false; cached.Reset(); throw Failure("AcquireNextFrame",hr); }
         struct Release { IDXGIOutputDuplication* p; ~Release(){p->ReleaseFrame();} } release{duplication.Get()};
         if(info.LastMouseUpdateTime.QuadPart || info.PointerShapeBufferSize) ++pointerEvents;
-        if(info.LastPresentTime.QuadPart==0 && info.AccumulatedFrames==0 && info.TotalMetadataBufferSize==0) {
-            if(valid) { ++reused; return cached.Get(); }
-            return nullptr;
+        if(info.LastPresentTime.QuadPart==0 && info.AccumulatedFrames==0 && info.TotalMetadataBufferSize==0 && valid) {
+            ++reused; return cached.Get();
         }
+        // 首次取得的资源即使只有鼠标事件也不能直接丢弃；缓存前验证实际纹理。
+        if(!resource) return nullptr;
         ComPtr<ID3D11Texture2D> texture; check(resource.As(&texture),"capture texture");
         D3D11_TEXTURE2D_DESC d{}; texture->GetDesc(&d);
         if(!cached) {

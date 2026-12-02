@@ -17,6 +17,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteRequest
     {
         [DataMember(Name = "type")] public string Type { get; set; } = "";
+        [DataMember(Name="mediaSource",EmitDefaultValue=false)] public string? MediaSource { get; set; }
         [DataMember(Name="monitorMode", EmitDefaultValue=false)] public string? MonitorMode { get; set; }
         [DataMember(Name="target", EmitDefaultValue=false)] public string? Target { get; set; }
         [DataMember(Name="width")] public int Width { get; set; }
@@ -137,9 +138,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 config.BrowserMediaPath=Path.Combine(context.PackageDirectory,"browser","BrowserMedia.exe");
                 config.FeaturesPath=Path.Combine(context.PackageDirectory,"features","PluginFeatures.exe");
                 config.AssembliesDirectory=Path.Combine(context.PackageDirectory,"assemblies");
-                foreach(string executable in new[]{config.CorePath,config.BrowserMediaPath,config.FeaturesPath})
-                    if(!File.Exists(executable))throw new InvalidDataException("完整插件包缺少配套组件");
-                if(!Directory.Exists(config.AssembliesDirectory))throw new InvalidDataException("完整插件包缺少协议依赖");
+                // 能力按实际组件逐项声明；直接源不要求安装原厂协议或FFmpeg组件。
             }
             if (config.Port < 1024 || config.Port > 65535) throw new InvalidDataException("插件端口必须在 1024 至 65535");
             if (!IPAddress.TryParse(capabilities.ListenAddress, out IPAddress? address)) throw new InvalidDataException("插件要求宿主显式 IP 地址");
@@ -185,7 +184,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             Task? feedback = null;
             bool counted = false;
             int protocol = 1;
-            NativeVideoBridge? video = null;
+            IMediaSource? video = null;
             WebRtcBridge? rtc = null;
             string? rtcRequestId=null;
             Task? mediaOperation=null;
@@ -235,8 +234,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     HostMediaCapabilities capabilities = host.GetCapabilities();
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
                         Authentication=(host as IHostAuthenticationSettings)?.GetAuthenticationState(),
-                        WebRtc=File.Exists(config.BrowserMediaPath)&&File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),
-                        Video=File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory),
+                        WebRtc=File.Exists(config.BrowserMediaPath)&&VideoAvailable,
+                        Video=VideoAvailable,
                         Snapshot=DirectScreenCapture.IsSupported,
                         Captures=DirectScreenCapture.SupportedCaptures,
                         Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
@@ -262,7 +261,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 break;
                             case "audio.start":
                                 if (audio != null) throw new InvalidOperationException("音频已经启动");
-                                if(video?.Active==true) throw new InvalidOperationException("原协议视频已经提供音频");
+                                if(video!=null) throw new InvalidOperationException("视频会话已经管理音频");
                                 audioCancel=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                                 HostAudioFormat format = session.StartAudio();
                                 await ReplyAsync(socket, send, new RemoteReply { Type = "audio.ready", SampleRate = format.SampleRate, Channels = format.Channels, BitsPerSample = format.BitsPerSample }, cancel.Token).ConfigureAwait(false);
@@ -271,6 +270,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             case "config.set":
                                 await configGate.WaitAsync(cancel.Token).ConfigureAwait(false);
                                 try {
+                                    if(request.Scope == "video.source") {
+                                        RemoteOptions normalized;
+                                        try { normalized=options!.SetMediaSource(request.MediaSource??"auto"); }
+                                        catch(ArgumentException) { await ReplyAsync(socket,send,new RemoteReply {Type="operation.error",Id=request.Id,Error="invalid_media_source"},cancel.Token).ConfigureAwait(false);break; }
+                                        await BroadcastAsync(new RemoteReply {Type="config.current",Scope="video.source",Id=request.Id,Data=Json(normalized)},cancel.Token).ConfigureAwait(false);break;
+                                    }
                                     if(request.Scope == "display.virtual") {
                                         lock(gate) monitorPeers.Add(socket);
                                         VirtualMonitorOptions normalized;
@@ -331,7 +336,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 if(host!.GetCapabilities().UnavailableReason=="native_session_active") { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="native_session_active"},cancel.Token).ConfigureAwait(false);break; }
                                 mediaCancel?.Dispose();mediaCancel=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                                 var operationToken=mediaCancel.Token;
-                                var currentVideo=video=new NativeVideoBridge(host.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);
+                                IMediaSource currentVideo;
+                                try { currentVideo=video=CreateMediaSource(request.MediaSource??options!.Read().MediaSource,session,request.Type=="rtc.offer"); }
+                                catch(Exception ex) when(ex is ArgumentException || ex is NotSupportedException) {
+                                    await ReplyAsync(socket,send,new RemoteReply {Type="operation.error",Id=request.Id,Error=ex.Message},cancel.Token).ConfigureAwait(false);break;
+                                }
                                 bool useRtc = request.Type=="rtc.offer";
                                 string? bandwidth=useRtc?options!.Read().BrowserBandwidth:null;
                                 WebRtcBridge? currentRtc=null;
@@ -353,14 +362,15 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                             await currentRtc.SignalAsync(request).ConfigureAwait(false);
                                         }
                                         await currentVideo.StartAsync(config,mediaAddress,dataDirectory!,async (kind, bytes) => {
+                                            if(kind==8) { await ReplyAsync(socket,send,new RemoteReply {Type="video.stats",Id=requestId,Data=Encoding.UTF8.GetString(bytes)},operationToken).ConfigureAwait(false);return; }
                                             if(kind==6) { if(currentRtc!=null)return; await ReplyAsync(socket,send,new RemoteReply { Type="video.format",Data=Encoding.UTF8.GetString(bytes) },operationToken).ConfigureAwait(false);return; }
                                             if(kind==7) { if(bytes.Length==8) await ReplyAsync(socket,send,new RemoteReply { Type="input.feedback",Data=BitConverter.ToSingle(bytes,0).ToString(System.Globalization.CultureInfo.InvariantCulture)+","+BitConverter.ToSingle(bytes,4).ToString(System.Globalization.CultureInfo.InvariantCulture) },operationToken).ConfigureAwait(false); return; }
-                                            if(currentRtc!=null && (kind==1||kind==2)) { await currentRtc.PacketAsync(kind,bytes).ConfigureAwait(false);return; }
+                                            if(currentRtc!=null && (kind==1||kind==2||kind==4)) { await currentRtc.PacketAsync(kind,bytes).ConfigureAwait(false);return; }
                                             await BinaryAsync(socket,send,bytes,kind,protocol,operationToken).ConfigureAwait(false);
                                         },operationToken,false,bandwidth).ConfigureAwait(false);
-                                        await ReplyAsync(socket,send,new RemoteReply { Type="video.ready",Id=requestId },operationToken).ConfigureAwait(false);
-                                        if(currentRtc!=null) {
-                                            Task ended=await Task.WhenAny(currentRtc.Completion,currentVideo.Completion).ConfigureAwait(false);
+                                        await ReplyAsync(socket,send,new RemoteReply { Type="video.ready",Id=requestId,Data="{\"source\":\""+currentVideo.Source+"\"}" },operationToken).ConfigureAwait(false);
+                                        {
+                                            Task ended=currentRtc==null?currentVideo.Completion:await Task.WhenAny(currentRtc.Completion,currentVideo.Completion).ConfigureAwait(false);
                                             await ended.ConfigureAwait(false);
                                             if(!operationToken.IsCancellationRequested)throw new IOException("WebRTC 媒体会话提前结束");
                                         }
@@ -368,7 +378,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                         failed=true;
                                         if(!operationToken.IsCancellationRequested) {
                                             try { File.WriteAllText(Path.Combine(dataDirectory!,"last-video-error.log"),ex.ToString()); } catch(Exception){}
-                                            try { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=requestId,Error="native_media_failed"},cancel.Token).ConfigureAwait(false); }catch(Exception){}
+                                            try { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=requestId,Error="media_failed",Data=ex.Message},cancel.Token).ConfigureAwait(false); }catch(Exception){}
                                         }
                                     } finally {
                                         if(failed&&!cleaned) { currentRtc?.Dispose();if(ReferenceEquals(rtc,currentRtc))rtc=null;currentVideo.Dispose(); if(ReferenceEquals(video,currentVideo))video=null;await WaitNativeIdleAsync(cancel.Token).ConfigureAwait(false); }
@@ -433,6 +443,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
 
+        private bool NativeVideoAvailable => File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory);
+        private bool VideoAvailable => (host as IHostDesktopVideoServices)?.DesktopVideoAvailable==true || NativeVideoAvailable;
+        private IMediaSource CreateMediaSource(string source,IHostMediaSession session,bool rtc)
+        {
+            source=OptionStore.NormalizeSource(source);
+            IHostDesktopVideoServices? desktop=host as IHostDesktopVideoServices;
+            if(source!="native" && desktop?.DesktopVideoAvailable==true) return new DirectVideoBridge(desktop,session,rtc,host!.GetCapabilities().Audio);
+            if(source=="compute")throw new NotSupportedException("compute_unavailable");
+            return new NativeVideoBridge(host!.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);
+        }
         private static async Task PumpAudioAsync(WebSocket socket, SemaphoreSlim send, IHostMediaSession session, CancellationTokenSource cancel, int protocol)
         {
             try

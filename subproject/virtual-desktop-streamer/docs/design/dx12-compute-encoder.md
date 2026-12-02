@@ -432,3 +432,13 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 现有插件除WebRTC外，已实现认证WebSocket v2视频：video.start→NativeVideoBridge→kind=2二进制H264/fMP4；kind=1为PCM、kind=3为JPEG。WPF PluginSessionClient接收并交NativePlayback的FragmentedMp4Reader和原生解码。当前这条视频媒体源仍经过原厂本机会话，不能因为客户端使用WebSocket就称服务端绕过原厂。
 
 可新增WebSocket+带时间戳AnnexB帧（原生解码或浏览器WebCodecs）、WebTransport+WebCodecs，或面向原生客户端的UDP/RTP、QUIC。WebCodecs是编解码API，不是传输协议；WebTransport有可靠流与不可靠数据报，需处理分帧/重组/丢包/音画时序等应用逻辑。现有WebSocket基于TCP，丢包恢复会影响后续数据交付，不能用改成裸H264就保证最低延迟。按当前代码改动量，先复用WebSocket传输验证直接DXGI/Compute输出更容易；浏览器的H264支持、安全上下文和硬件解码选择需运行时检测。协议依据：https://www.rfc-editor.org/rfc/rfc6455.html 、https://www.w3.org/TR/webcodecs/ 、https://www.w3.org/TR/webtransport/ 。本轮仅分析，未实现新传输或改变当前默认路径。
+
+### 直接双传输实现状态（2026-12-02）
+
+此前待确认的直接DXGI/Compute来源现已实现，详见[直接双传输设计](../design/direct-compute-streaming.md)和[伪代码](../spec/direct-compute-streaming.md)。WebSocket/fMP4与WebRTC直帧共用桌面会话；新增可选接口支持动态QP/平均码率反馈。原厂共享纹理IPluginVideoEncoder接口仍固定QP，不能把直接来源的动态控制描述为原厂会话已支持。
+
+```text
+直接来源 → DesktopSession + RateControl → fMP4或RTC AnnexB
+复杂1080p且QP达到51 → budgetExceeded=true；不保证low300预算
+原厂共享纹理来源 → 既有固定QP会话
+```

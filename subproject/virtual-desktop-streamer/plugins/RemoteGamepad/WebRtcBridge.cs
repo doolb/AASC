@@ -51,16 +51,24 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public async Task PacketAsync(byte kind, byte[] bytes)
         {
             if (bytes.Length > 32 * 1024 * 1024) throw new InvalidDataException("WebRTC 媒体包过大");
-            await writing.WaitAsync(stop.Token).ConfigureAwait(false);
+            using(CancellationTokenSource deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+            {
+            deadline.CancelAfter(2000);
+            // Framework管道取消不能保证中断底层阻塞写；到期关闭所属工作组件，解除媒体与信令排队。
+            using(CancellationTokenRegistration interrupt=deadline.Token.Register(()=> { try { if(!process.HasExited)process.Kill(); } catch(Exception) { } }))
+            {
+            await writing.WaitAsync(deadline.Token).ConfigureAwait(false);
             try
             {
                 byte[] header = new byte[5]; header[0] = kind;
                 Buffer.BlockCopy(BitConverter.GetBytes(bytes.Length), 0, header, 1, 4);
-                await process.StandardInput.BaseStream.WriteAsync(header, 0, header.Length, stop.Token).ConfigureAwait(false);
-                await process.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length, stop.Token).ConfigureAwait(false);
-                await process.StandardInput.BaseStream.FlushAsync(stop.Token).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.WriteAsync(header, 0, header.Length, deadline.Token).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length, deadline.Token).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.FlushAsync(deadline.Token).ConfigureAwait(false);
             }
             finally { writing.Release(); }
+            }
+            }
         }
 
         public void Dispose()

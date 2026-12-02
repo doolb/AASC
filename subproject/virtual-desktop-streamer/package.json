@@ -67,6 +67,8 @@
     "test:native-dxgi:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-native-dxgi-windows.ps1",
     "test:dx12-parallel:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-parallel-windows.ps1",
     "test:virtual-monitor:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-virtual-monitor-windows.ps1",
-    "test:virtual-monitor:installed": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-virtual-monitor-installed.ps1"
+    "test:virtual-monitor:installed": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-virtual-monitor-installed.ps1",
+    "test:direct:ws": "node scripts/test-direct-websocket.cjs",
+    "test:direct:rtc": "node scripts/test-direct-webrtc.cjs"
   }
 }

@@ -1,0 +1,111 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Aasc.Streamer.Plugin.Sdk;
+using Aasc.Streamer.Media;
+
+namespace Aasc.Streamer.Plugin.RemoteGamepad
+{
+    /// <summary>直接桌面源：采集编码独立推进，消费者只取最新完整IDR；慢网络不积累旧画面。</summary>
+    internal sealed class DirectVideoBridge : IMediaSource
+    {
+        private readonly IHostDesktopVideoServices provider;
+        private readonly IHostMediaSession media;
+        private readonly bool rtc, audioAvailable;
+        private readonly object gate=new object();
+        private readonly SemaphoreSlim available=new SemaphoreSlim(0,1);
+        private IDesktopVideoSession? encoder;
+        private DesktopVideoFrame? latest;
+        private CancellationTokenSource? stop;
+        private Task? capture,audio,output;
+        private bool owned,audioOwned;
+        private int disposed;
+        private Exception? captureError;
+        private volatile bool active;
+        public bool Active => active;
+        public string Source => "compute";
+        public Task Completion => output ?? Task.CompletedTask;
+        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable)
+        { this.provider=provider;this.media=media;this.rtc=rtc;this.audioAvailable=audioAvailable; }
+        public async Task StartAsync(RemoteConfig config,string address,string directory,Func<byte,byte[],Task> packet,CancellationToken token,bool screenshot,string? browserBandwidth=null)
+        {
+            if(!MediaLease.Gate.Wait(0)) throw new InvalidOperationException("媒体会话已被占用"); owned=true;
+            try
+            {
+                stop=CancellationTokenSource.CreateLinkedTokenSource(token); CancellationToken current=stop.Token;
+                VirtualDesktopClient.Shared.BrowserBandwidth profile=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth??"standard");
+                encoder=provider.OpenDesktopVideo(new DesktopVideoConfiguration {FrameRate=profile.FrameRate,TargetBitrate=profile.VideoBitrate});
+                TaskCompletionSource<bool> started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                capture=Task.Run(async()=>{
+                    Stopwatch clock=Stopwatch.StartNew(); long next=0; bool first=true;
+                    try {
+                        while(!current.IsCancellationRequested) {
+                            DesktopVideoFrame? frame=encoder.ReadFrame();
+                            if(frame==null) {
+                                if(first && clock.ElapsedMilliseconds>10000) throw new TimeoutException("first_frame_unavailable");
+                                await Task.Delay(20,current).ConfigureAwait(false); continue;
+                            }
+                            first=false;
+                            lock(gate) { latest=frame; if(available.CurrentCount==0)available.Release(); }
+                            next=Math.Max(next+10000000/profile.FrameRate,clock.Elapsed.Ticks);
+                            int delay=(int)((next-clock.Elapsed.Ticks)/10000);
+                            if(delay>0)await Task.Delay(delay,current).ConfigureAwait(false);
+                        }
+                    } catch(Exception ex) { if(!current.IsCancellationRequested) { lock(gate)captureError=ex; started.TrySetException(ex); } }
+                    finally { lock(gate)if(available.CurrentCount==0)available.Release(); }
+                });
+                if(audioAvailable) {
+                    media.StartAudio();audioOwned=true;
+                    audio=Task.Run(async()=>{
+                        try { while(!current.IsCancellationRequested) { byte[]? pcm=media.ReadAudio(100);if(pcm!=null)await packet(1,pcm).ConfigureAwait(false); } }
+                        catch(Exception ex) { if(!current.IsCancellationRequested) { lock(gate)captureError=ex;stop.Cancel();started.TrySetException(ex); } }
+                    });
+                }
+                output=Task.Run(async()=>{
+                    Fmp4Muxer muxer=new Fmp4Muxer();long lastStats=-10000000;
+                    try {
+                        while(!current.IsCancellationRequested) {
+                            await available.WaitAsync(current).ConfigureAwait(false);
+                            DesktopVideoFrame? frame;lock(gate) { if(captureError!=null)throw new IOException("直接媒体采集失败",captureError);frame=latest;latest=null; }
+                            if(frame==null)continue;
+                            if(rtc) {
+                                byte[] bytes=new DirectVideoPacket {Data=frame.AnnexB,Time=frame.Timestamp100ns,Duration=frame.Duration100ns,Width=frame.Width,Height=frame.Height,Generation=frame.Generation,KeyFrame=frame.KeyFrame}.Pack();
+                                await packet(4,bytes).ConfigureAwait(false);
+                            } else foreach(byte[] bytes in muxer.Push(frame)) await packet(2,bytes).ConfigureAwait(false);
+                            active=true;started.TrySetResult(true);
+                            if(frame.Timestamp100ns-lastStats>=10000000) {
+                                lastStats=frame.Timestamp100ns;
+                                string stats="{\"source\":\"compute\",\"backend\":\"d3d12-compute\",\"width\":"+frame.Width+",\"height\":"+frame.Height+",\"qp\":"+frame.Qp+",\"actualBitrate\":"+((long)frame.ActualBitrate)+",\"budgetExceeded\":"+(frame.BudgetExceeded?"true":"false")+",\"generation\":"+frame.Generation+",\"cursorComposited\":false}";
+                                await packet(8,Encoding.UTF8.GetBytes(stats)).ConfigureAwait(false);
+                            }
+                        }
+                        lock(gate)if(captureError!=null)throw new IOException("直接音频采集失败",captureError);
+                    } catch(Exception ex) { started.TrySetException(ex);throw; }
+                    finally { active=false;stop.Cancel(); }
+                });
+                using(CancellationTokenRegistration registration=current.Register(()=>started.TrySetCanceled())) await started.Task.ConfigureAwait(false);
+            } catch { Dispose(); throw; }
+        }
+        public void ConfigureMedia(int bitrate,bool keyFrame) { encoder?.Configure(bitrate,keyFrame); }
+        public void Send(RemoteRequest request)
+        {
+            if(!active)throw new InvalidOperationException("直接视频尚未就绪");
+            if(request.Type=="input.release") {media.ReleaseInput();return;}
+            if(!Enum.TryParse(request.Kind,false,out HostInputKind kind) || !Enum.IsDefined(typeof(HostInputKind),kind)) throw new ArgumentException("未知输入类型");
+            media.SendInput(new HostInputCommand {Kind=kind,Code=request.Code,X=request.X,Y=request.Y,VirtualDesktop=request.VirtualDesktop,
+                Buttons=request.Buttons,LeftTrigger=request.LeftTrigger,RightTrigger=request.RightTrigger,LeftX=request.LeftX,LeftY=request.LeftY,RightX=request.RightX,RightY=request.RightY});
+        }
+        public void Dispose()
+        {
+            if(Interlocked.Exchange(ref disposed,1)!=0)return;
+            active=false;stop?.Cancel();
+            try {
+                foreach(Task? task in new[]{capture,audio,output})try{task?.GetAwaiter().GetResult();}catch(Exception){}
+                try { encoder?.Dispose(); } finally { try { if(audioOwned)media.StopAudio(); } finally { media.ReleaseInput(); } }
+            } finally { encoder=null;stop?.Dispose();if(owned){owned=false;MediaLease.Gate.Release();} }
+        }
+    }
+}

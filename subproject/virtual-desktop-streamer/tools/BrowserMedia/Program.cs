@@ -30,6 +30,7 @@ try
         {
             case 1: peer.Audio(body); break;
             case 2: peer.Video(body); break;
+            case 4: peer.DirectVideo(body); break;
             case 5: peer.Signal(body); break;
             default: throw new InvalidDataException("未知媒体类型");
         }

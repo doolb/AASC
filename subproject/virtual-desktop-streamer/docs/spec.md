@@ -12,3 +12,5 @@
 - [DX12 Compute 编码原型伪代码](spec/dx12-compute-encoder.md)
 
 - [插件原厂虚拟屏控制伪代码](spec/virtual-monitor-control.md)
+
+- [双传输直接媒体源伪代码](spec/direct-compute-streaming.md)

@@ -57,7 +57,8 @@ try {
     $rule='AASC-Streamer-WebRTC-'+(Split-Path $destination -Leaf)
     if(Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue){throw 'Unexpected existing WebRTC firewall rule'}
     # UDP 只对新组件、本机绑定地址与局域网设备开放，不放宽其他程序的规则。
-    $null=New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Inbound -Action Allow -Enabled True -Protocol UDP -Program $worker -LocalAddress ([Uri]$base).Host -RemoteAddress LocalSubnet -Profile Any
+    $mediaLocalAddress=if($hostConfig.'listen-address' -eq '0.0.0.0'){'Any'}elseif($hostConfig.'listen-address'){$hostConfig.'listen-address'}else{([Uri]$base).Host}
+    $null=New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Inbound -Action Allow -Enabled True -Protocol UDP -Program $worker -LocalAddress $mediaLocalAddress -RemoteAddress LocalSubnet -Profile Any
     $createdRule=$rule
     Action-Plugin 'disable';$changed=$true
     $config|Add-Member -NotePropertyName 'browserMediaPath' -NotePropertyValue $worker -Force

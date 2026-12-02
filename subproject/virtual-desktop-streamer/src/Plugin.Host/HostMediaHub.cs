@@ -218,11 +218,12 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IHostVirtualMonitorServices, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
         private readonly List<HostMediaSession> sessions = new List<HostMediaSession>();
+        private readonly List<IDesktopVideoSession> desktops = new List<IDesktopVideoSession>();
         private bool disposed;
         public HostPluginMediaServices(HostMediaHub hub) { this.hub = hub; }
 #if NETFRAMEWORK
@@ -237,6 +238,24 @@ namespace Aasc.Streamer.Plugin.Host
         public VirtualMonitorState AddVirtualMonitor(int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.AddVirtualMonitor(width, height); } }
         public VirtualMonitorState RemoveVirtualMonitor(string target) { lock (gate) { CheckOpen(); return hub.Monitors.RemoveVirtualMonitor(target); } }
         public VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height) { lock (gate) { CheckOpen(); return hub.Monitors.SetVirtualMonitorMode(target, width, height); } }
+        public bool DesktopVideoAvailable { get { lock(gate) { CheckOpen(); return HostVideoEncoders.DesktopAvailable; } } }
+        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration)
+        {
+            lock(gate) { CheckOpen(); if(desktops.Count>=4) throw new InvalidOperationException("桌面会话数量已达上限");
+                DesktopLease session=new DesktopLease(this,HostVideoEncoders.OpenDesktop(configuration)); desktops.Add(session); return session; }
+        }
+        private sealed class DesktopLease : MarshalByRefObject, IDesktopVideoSession
+        {
+            private readonly HostPluginMediaServices owner;
+            private IDesktopVideoSession? inner;
+            public DesktopLease(HostPluginMediaServices owner,IDesktopVideoSession inner) { this.owner=owner;this.inner=inner; }
+#if NETFRAMEWORK
+            public override object InitializeLifetimeService() => null!;
+#endif
+            public DesktopVideoFrame? ReadFrame() { lock(owner.gate) { owner.CheckOpen(); return (inner ?? throw new ObjectDisposedException("桌面租约")).ReadFrame(); } }
+            public void Configure(int bitrate,bool keyFrame) { lock(owner.gate) { owner.CheckOpen(); (inner ?? throw new ObjectDisposedException("桌面租约")).Configure(bitrate,keyFrame); } }
+            public void Dispose() { lock(owner.gate) { IDesktopVideoSession? closing=inner; inner=null; owner.desktops.Remove(this); closing?.Dispose(); } }
+        }
         public IHostMediaSession OpenSession()
         {
             lock (gate)
@@ -256,6 +275,7 @@ namespace Aasc.Streamer.Plugin.Host
             {
                 if (disposed) return;
                 disposed = true;
+                foreach (IDesktopVideoSession desktop in desktops.ToArray()) try { desktop.Dispose(); } catch (Exception) { }
                 foreach (HostMediaSession session in sessions) try { session.Close(); } catch (Exception) { }
                 sessions.Clear();
             }

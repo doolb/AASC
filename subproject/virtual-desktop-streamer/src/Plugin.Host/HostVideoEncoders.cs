@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Aasc.Streamer.Plugin.Sdk;
 
 namespace Aasc.Streamer.Plugin.Host
@@ -32,10 +33,36 @@ namespace Aasc.Streamer.Plugin.Host
                 registration.Sessions.Add(session); return session;
             }
         }
+        public static bool DesktopAvailable { get { lock(Gate) return Providers.Any(p => p.Provider is IPluginDesktopVideoEncoder); } }
+        public static IDesktopVideoSession OpenDesktop(DesktopVideoConfiguration configuration)
+        {
+            lock(Gate)
+            {
+                Registration registration=Providers.FirstOrDefault(p => p.Provider is IPluginDesktopVideoEncoder)
+                    ?? throw new NotSupportedException("没有直接桌面编码提供者");
+                IDesktopVideoSession inner=((IPluginDesktopVideoEncoder)registration.Provider).OpenDesktopVideo(configuration);
+                DesktopSession session=new DesktopSession(registration,inner);
+                registration.Desktops.Add(session); return session;
+            }
+        }
+        private sealed class DesktopSession : MarshalByRefObject, IDesktopVideoSession
+        {
+            private readonly Registration registration;
+            private IDesktopVideoSession? inner;
+            public DesktopSession(Registration registration,IDesktopVideoSession inner) { this.registration=registration; this.inner=inner; }
+#if NETFRAMEWORK
+            public override object InitializeLifetimeService() => null!;
+#endif
+            public DesktopVideoFrame? ReadFrame() { lock(Gate) { Check(); return inner!.ReadFrame(); } }
+            public void Configure(int bitrate,bool keyFrame) { lock(Gate) { Check(); inner!.Configure(bitrate,keyFrame); } }
+            private void Check() { if(registration.Revoked || inner==null) throw new ObjectDisposedException("桌面编码会话"); }
+            public void Dispose() { lock(Gate) { IDesktopVideoSession? closing=inner; inner=null; registration.Desktops.Remove(this); closing?.Dispose(); } }
+        }
         private sealed class Registration : IDisposable
         {
             public readonly IPluginVideoEncoder Provider;
             public readonly List<Session> Sessions = new List<Session>();
+            public readonly List<DesktopSession> Desktops = new List<DesktopSession>();
             public bool Revoked;
             public Registration(IPluginVideoEncoder provider) { Provider=provider; }
             public void Dispose()
@@ -45,7 +72,7 @@ namespace Aasc.Streamer.Plugin.Host
                     if(Revoked) return;
                     Revoked=true; Providers.Remove(this);
                     Exception? failure=null;
-                    foreach(var session in Sessions.ToArray())
+                    foreach(var session in Sessions.Cast<IDisposable>().Concat(Desktops).ToArray())
                     {
                         try { session.Dispose(); }
                         catch(Exception ex) { failure=failure??ex; }

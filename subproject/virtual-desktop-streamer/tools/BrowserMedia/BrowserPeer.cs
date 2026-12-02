@@ -23,6 +23,9 @@ internal sealed class BrowserPeer : IDisposable
     private RTCPeerConnection? peer;
     private Task? negotiation;
     private bool needKey = true;
+    private bool directVideo;
+    private long? directTime;
+    private long directRemainder;
     private long videoFrames, audioFrames, previousStats;
     private int disposed;
     private string profile = "";
@@ -36,6 +39,12 @@ internal sealed class BrowserPeer : IDisposable
         reader.SampleReady += Frame;
     }
     public void Video(byte[] bytes) => reader.Feed(bytes);
+    public void DirectVideo(byte[] bytes)
+    {
+        Aasc.Streamer.Media.DirectVideoPacket packet=Aasc.Streamer.Media.DirectVideoPacket.Parse(bytes);
+        directVideo=true;
+        Frame(new EncodedVideoSample(packet.Data,packet.Time,packet.Duration,packet.KeyFrame,packet.Width,packet.Height));
+    }
     public void Audio(byte[] bytes)
     {
         var current = peer;
@@ -108,7 +117,13 @@ internal sealed class BrowserPeer : IDisposable
         if (needKey && !frame.KeyFrame) return;
         needKey = false;
         uint duration = checked((uint)Math.Clamp(frame.Duration * 90000 / 10000000, 1, 90000));
-        if(bandwidth.Name=="low300")duration=videoClock.Next(System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency);
+        if(directVideo) {
+            long delta=directTime.HasValue?frame.Time-directTime.Value:frame.Duration;
+            if(delta<=0) throw new InvalidDataException("直接视频时间戳未递增");
+            long scaled=checked(delta*90000+directRemainder);
+            duration=checked((uint)Math.Clamp(scaled/10000000,1,900000)); directRemainder=scaled%10000000;directTime=frame.Time;
+        }
+        else if(bandwidth.Name=="low300")duration=videoClock.Next(System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency);
         current.SendVideo(duration, frame.Data); videoFrames++;
         long now = Environment.TickCount64;
         if (now - previousStats > 1000)

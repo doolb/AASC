@@ -384,3 +384,14 @@
 ### 插件非WebRTC视频路径核查
 
 - ✅ [2026-12-02] 确认已有WebSocket v2的H264/fMP4发送及WPF接收解码路径，记录自研Compute复用和AnnexB/WebTransport等扩展边界；当前媒体源仍走原厂，新直接链路未实现。本次仅文档核查。
+
+### 双传输直接DXGI/Compute串流
+
+- ✅ [2026-12-02] WebSocket/H264/fMP4与WebRTC接入同一直接DXGI→D3D12 Compute媒体源；保留auto/compute/native选择与旧来源，视频不经过原厂传输或Client.Core/FFmpeg工作进程。
+  - 新增IHostDesktopVideoServices、DesktopEncoder、MediaSource、DirectVideoBridge、Fmp4Muxer、DirectVideoPacket、rate-control.h；更新HostVideoEncoders/HostMediaHub、RemoteGamepad、BrowserMedia与native-session。持久GPU采集、单槽最新帧、可撤销会话、独立PCM/输入、内存封装与100ns/90kHz时间映射。
+  - config.set(video.source)原子保存并广播权威配置；两条路径共享单会话租约；管道/网络写入有界。修复通配监听时WebRTC UDP规则错误使用管理回环地址的问题，仍限制指定组件与LocalSubnet。
+  - 295项Host检查、30项BrowserMedia检查、4358项CPU参考检查，以及共享纹理/桌面会话撤销检查通过；生产net471及原生Windows构建通过。
+  - 101/RTX2080Ti：WS 1080p连续60.006秒，NVDEC和软件均解码2046帧、全部像素哈希一致；WebRTC连续60.037秒新增1450个解码帧，播放推进60.036546秒、音频有能量，10次启停通过；同会话720p→1080p自动重建通过；WPF呈现30帧且DXGI纹理输出、声音正常。媒体文件写盘0。
+  - 直接路径动态QP/平均码率反馈已实现，但复杂1080p全I帧在QP51仍约12–16Mbps，无法满足low300的1.5Mbps视频预算，video.stats明确budgetExceeded；未宣称严格CBR或300KB/s达标。共享纹理原厂接口仍固定QP。
+  - 分发目录withplugin更新Host/SDK、remote-gamepad、BrowserMedia 3b8c0cfcdfa2、GPU包1.0.0-b173be5ed492与changlog.txt；文件大小/SHA-256核对通过。101与61安装通过且各自原EXE不变；61仅WS与RTC基本连接（1280×800/RTC15帧），未做性能测试。
+  - 原厂来源短回归：两个解码器均正常解码300帧，但像素哈希不一致，独立记录为旧来源待查差异，不影响自研码流已通过的逐像素一致验收。报告：artifacts/direct-stream-verification-20261202/。

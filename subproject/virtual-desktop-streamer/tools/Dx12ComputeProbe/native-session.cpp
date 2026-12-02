@@ -3,10 +3,17 @@
 #include <mutex>
 #include <map>
 #include <atomic>
+#include "rate-control.h"
 
 namespace {
+struct PhysicalDpi {
+    DPI_AWARENESS_CONTEXT previous;
+    PhysicalDpi():previous(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {}
+    ~PhysicalDpi() { if(previous) SetThreadDpiAwarenessContext(previous); }
+};
 struct DesktopSelection { int adapter; UINT output; DXGI_OUTPUT_DESC description; };
 DesktopSelection primaryDesktop() {
+    PhysicalDpi dpi;
     const HMONITOR primary=MonitorFromWindow(nullptr,MONITOR_DEFAULTTOPRIMARY);
     ComPtr<IDXGIFactory1> factory; check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),"primary factory");
     for(UINT index=0;;++index) {
@@ -70,6 +77,46 @@ struct NativeSession {
 // ABI使用整数会话标识，避免托管调用方传入任意原生指针；所有调用与销毁串行化。
 std::mutex sessionsMutex;
 std::map<uint64_t,std::unique_ptr<NativeSession>> sessions;
+struct DesktopSession {
+    std::unique_ptr<NativeSession> encoder;
+    fs::path shaders;
+    RateControl rate;
+    unsigned generation=0, failures=0, usedQp=26;
+    Clock::time_point started=Clock::now(), previous=started;
+    int64_t timestamp=0,duration=0;
+    DesktopSession(unsigned qp,unsigned fps,unsigned bitrate,const wchar_t* path):shaders(path) {
+        if(qp>51 || fps<1 || fps>120) throw std::runtime_error("invalid desktop configuration");
+        rate.qp=qp; rate.fps=fps; rate.configure(bitrate);
+    }
+    bool read() {
+        PhysicalDpi dpi;
+        try {
+            if(!encoder) {
+                const auto d=primaryDesktop().description;
+                encoder=std::make_unique<NativeSession>(unsigned(d.DesktopCoordinates.right-d.DesktopCoordinates.left),
+                    unsigned(d.DesktopCoordinates.bottom-d.DesktopCoordinates.top),rate.qp,0,shaders,true);
+                encoder->desktop=std::make_unique<DesktopInput>(encoder->gpu->inputDevice(),encoder->captureOutput);
+                ++generation;
+            }
+            ID3D11Texture2D* texture=encoder->desktop->acquire(100);
+            if(!texture) return false;
+            usedQp=rate.qp; encoder->gpu->setQp(usedQp); encoder->encode(texture);
+            const auto now=Clock::now();
+            timestamp=std::chrono::duration_cast<std::chrono::nanoseconds>(now-started).count()/100;
+            duration=std::chrono::duration_cast<std::chrono::nanoseconds>(now-previous).count()/100;
+            if(previous==started) duration=10000000/rate.fps;
+            previous=now; rate.observe(encoder->result.size(),duration/10000000.0); failures=0;
+            return true;
+        } catch(const Failure& failure) {
+            const bool recoverable=failure.hr==DXGI_ERROR_ACCESS_LOST || failure.hr==DXGI_ERROR_DEVICE_REMOVED ||
+                failure.hr==DXGI_ERROR_DEVICE_RESET || failure.hr==DXGI_ERROR_NOT_FOUND || failure.hr==DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+            encoder.reset();
+            if(!recoverable || ++failures>30) throw;
+            return false;
+        }
+    }
+};
+std::map<uint64_t,std::unique_ptr<DesktopSession>> desktops;
 uint64_t nextSession=1;
 thread_local std::string lastError;
 template<class F> int guarded(F action) {
@@ -105,6 +152,30 @@ __declspec(dllexport) int __cdecl AascEncoderEncode(uint64_t id,uint64_t sharedH
         *length=unsigned(session.result.size()); *milliseconds=session.lastMs;
         std::memcpy(output,session.result.data(),*length);
     });
+}
+__declspec(dllexport) int __cdecl AascDesktopCreate(unsigned qp,unsigned fps,unsigned bitrate,const wchar_t* shaders,uint64_t* id) {
+    return guarded([&]{ if(!id || !shaders) throw std::runtime_error("null desktop argument");
+        auto session=std::make_unique<DesktopSession>(qp,fps,bitrate,shaders); *id=nextSession++; desktops.emplace(*id,std::move(session)); });
+}
+// 元数据为固定宽度标量，避免跨语言结构布局差异；无画面时length=0，调用方执行有界首帧等待。
+__declspec(dllexport) int __cdecl AascDesktopRead(uint64_t id,unsigned char* output,unsigned capacity,unsigned* length,
+    int64_t* metadata,double* stats) {
+    return guarded([&]{
+        if(!output || !length || !metadata || !stats) throw std::runtime_error("null desktop read argument");
+        auto it=desktops.find(id); if(it==desktops.end()) throw std::runtime_error("unknown desktop session");
+        auto& s=*it->second; *length=0; if(!s.read()) return;
+        auto& e=*s.encoder; if(e.result.size()>capacity) throw std::runtime_error("desktop output capacity");
+        *length=unsigned(e.result.size()); std::memcpy(output,e.result.data(),*length);
+        metadata[0]=e.options.width; metadata[1]=e.options.height; metadata[2]=s.timestamp; metadata[3]=s.duration;
+        metadata[4]=s.generation; metadata[5]=s.usedQp;
+        stats[0]=e.lastMs; stats[1]=s.rate.average; stats[2]=s.rate.target && s.rate.average>s.rate.target*1.1 ? 1:0;
+    });
+}
+__declspec(dllexport) int __cdecl AascDesktopConfigure(uint64_t id,unsigned bitrate) {
+    return guarded([&]{ auto it=desktops.find(id); if(it==desktops.end()) throw std::runtime_error("unknown desktop session"); it->second->rate.configure(bitrate); });
+}
+__declspec(dllexport) int __cdecl AascDesktopDestroy(uint64_t id) {
+    return guarded([&]{ if(!desktops.erase(id)) throw std::runtime_error("unknown desktop session"); });
 }
 __declspec(dllexport) int __cdecl AascEncoderDestroy(uint64_t id) {
     return guarded([&]{ if(!sessions.erase(id)) throw std::runtime_error("unknown encoder session"); });

@@ -33,6 +33,7 @@ void Reject(Action action, string name)
 
 try
 {
+    await DirectVideoChecks.Run(Check,Path.Combine(root,"direct-video"));
     Uri localTarget = new Uri("http://127.0.0.1:38960/session");
     Check(LoopbackAccessPolicy.IsAllowed(IPAddress.Loopback, IPAddress.Loopback, localTarget, "http://127.0.0.1:38960", "same-origin"), "回环策略接受真实本机同源");
     foreach (var input in new[] {

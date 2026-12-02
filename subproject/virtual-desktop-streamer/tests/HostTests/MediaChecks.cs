@@ -118,6 +118,13 @@ internal static class MediaChecks
                     check((await Receive(peer,timeout.Token)).GetProperty("protocol").GetInt32()==2,"协商 v2 类型化数据帧");
                     check((await Receive(peer,timeout.Token)).GetProperty("type").GetString()=="config.current","重连补发权威配置");
                 }
+                await Send(current,new{type="config.set",scope="video.source",mediaSource="auto",id="source-1"},timeout.Token);
+                foreach(var peer in new[]{current,observer}) {
+                    var sourceReply=await Receive(peer,timeout.Token);
+                    check(sourceReply.GetProperty("scope").GetString()=="video.source"&&System.Text.Json.JsonDocument.Parse(sourceReply.GetProperty("data").GetString()!).RootElement.GetProperty("mediaSource").GetString()=="auto","媒体源权威值广播给全部控制端");
+                }
+                await Send(current,new{type="config.set",scope="video.source",mediaSource="unsafe",id="source-bad"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_media_source","非法媒体源返回操作错误并保留控制会话");
                 await Send(current,new{type="rtc.ice",id="stale",data="{}"},timeout.Token);
                 check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="rtc_not_started","未建立 WebRTC 时 ICE 不分配媒体并返回操作错误");
                 await Send(current,new{type="rtc.offer",id="missing-component",data="{}"},timeout.Token);

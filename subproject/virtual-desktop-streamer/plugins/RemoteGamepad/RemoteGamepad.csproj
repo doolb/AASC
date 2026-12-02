@@ -4,6 +4,7 @@
     <AssemblyName>Aasc.Streamer.Plugin.RemoteGamepad</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Media/DirectVideoPacket.cs" Link="DirectVideoPacket.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" />
     <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" />
     <EmbeddedResource Include="../../../virtual-desktop-client/web/index.html" Link="remote-gamepad.html" LogicalName="remote-gamepad.html" />

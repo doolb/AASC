@@ -25,6 +25,6 @@
 
 - 待验证：61已安装Compute插件的接收端长时播放与会话停止/重建稳定性；历史首帧提交记录不能替代端到端验收，继续遵守仅101性能测试范围。
 
-- 待确认：Compute目标平均码率/VBV预算控制方案；需补齐动态QP、SDK/宿主/原生更新接口与统计。详见design/spec/dx12-compute-encoder.md，尚未改生产代码。
+- 可选：将已实现的直接桌面动态QP/平均码率反馈扩展到原厂共享纹理编码接口；实现P帧或降分辨率/降帧率策略，使复杂1080p满足low300，当前QP51仍约12–16Mbps，不能宣称严格CBR达标。
 
-- 待确认：新增直接DXGI→Compute媒体源，复用WebSocket/fMP4或接WebRTC直接AnnexB入口与独立音频，绕过原厂视频传输；补齐码率反馈/关键帧/队列/停止重连及客户端验收。传输选择尚未决定，见design/spec/dx12-compute-encoder.md。
+- 待查：101原厂来源短回归中NVDEC与软件解码均成功且帧数相同，但像素哈希不一致；自研Compute来源已逐像素一致，详见direct-stream-verification-20261202报告。

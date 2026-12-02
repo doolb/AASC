@@ -191,6 +191,7 @@ class GpuProbe {
         throw Failure("adapter", DXGI_ERROR_NOT_FOUND, "no requested hardware D3D12 adapter available");
     }
 public:
+    void setQp(unsigned qp) { if(qp>51) throw std::runtime_error("invalid QP"); options.qp=qp; }
     ID3D11Device* inputDevice() const { return shared ? shared->producerDevice() : nullptr; }
     ID3D11DeviceContext* inputContext() const { return shared ? shared->producerContext() : nullptr; }
     DXGI_ADAPTER_DESC1 adapterDesc{};

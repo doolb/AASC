@@ -598,3 +598,13 @@ NVDEC验证输出 = NV12（Y平面 + UV交错，仍为4:2:0）
 ```
 
 未修改传输/编码代码；WebCodecs仅承担客户端编解码，不承担网络传输。
+
+### 直接双传输实现状态（2026-12-02）
+
+此前待确认的直接DXGI/Compute来源现已实现，详见[直接双传输设计](../design/direct-compute-streaming.md)和[伪代码](../spec/direct-compute-streaming.md)。WebSocket/fMP4与WebRTC直帧共用桌面会话；新增可选接口支持动态QP/平均码率反馈。原厂共享纹理IPluginVideoEncoder接口仍固定QP，不能把直接来源的动态控制描述为原厂会话已支持。
+
+```text
+直接来源 → DesktopSession + RateControl → fMP4或RTC AnnexB
+复杂1080p且QP达到51 → budgetExceeded=true；不保证low300预算
+原厂共享纹理来源 → 既有固定QP会话
+```

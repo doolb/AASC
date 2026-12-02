@@ -223,3 +223,11 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 ## 非WebRTC视频路径静态核查（2026-12-02）
 
 核对RemoteGamepadPlugin的video.start/BinaryAsync、NativeVideoBridge帧映射、WPF PluginSessionClient与NativePlayback接收解析。证实现有WebSocket/fMP4代码路径；本轮未新增实机播放测试，不将AnnexB/WebTransport等候选方案列为已通过。
+
+### 直接DXGI/Compute双传输验证（2026-12-02）
+
+- npm test：295项；test:browser-media：30项；build:dx12-compute：4358项CPU参考；test:gpu-encoder包含桌面租约撤销、在途等待、过期代理和幂等关闭。
+- test:direct:ws：参数为URL、令牌文件、报告文件、FFmpeg路径；默认Compute/60秒，双解码器仅消费stdin，逐帧像素哈希一致。VD_DIRECT_SOURCE=native与VD_DIRECT_SECONDS=5只测旧来源解码连通性，并单独保留pixelsMatch。
+- test:direct:rtc：参数为浏览器CDP URL、页面URL、令牌文件、报告文件；真实浏览器60秒及10次启停。VD_DIRECT_MODE_TEST=1检查虚拟屏720p/原尺寸切换并finally恢复；VD_DIRECT_SMOKE=1仅基本连接，不作性能压测。
+- 101：WS2046帧、RTC1450新增帧/60秒、10重启和mode重建通过；WPF30帧DXGI输出；音频能量非零。61：1280×800基本WS与RTC连接通过，不报告性能。
+- 低码率饱和和原厂来源像素哈希差异是已记录限制，不能把解码成功写成严格带宽达标或所有来源逐像素一致。媒体文件0，原始报告在artifacts/direct-stream-verification-20261202。

@@ -1,6 +1,7 @@
 #include "reference.h"
 #include "intra-reference.h"
 #include <iostream>
+#include "rate-control.h"
 
 namespace {
 int checks = 0;
@@ -16,6 +17,14 @@ template<class Action> void rejects(Action action, const char* message) {
 }
 int main() {
     try {
+        RateControl rate; rate.configure(1500000);
+        for(int i=0;i<100;i++) rate.observe(200000,1.0/30);
+        require(rate.qp==51 && rate.average>1500000 && rate.debt<=750000,"rate saturation reports unreachable budget");
+        for(int i=0;i<300;i++) rate.observe(100,1.0/30);
+        require(rate.qp<51 && rate.qp>=10,"rate recovery bounded QP");
+        rate.qp=26; rate.configure(0);rate.observe(500000,1.0/30);
+        require(rate.qp==26,"fixed QP compatibility");
+        rejects([&]{rate.configure(1);},"invalid target rejected");
         probe::Options o; o.width = 2; o.height = 2;
         const std::array<std::array<int, 3>, 5> known = {{{16,128,128},{235,128,128},{63,102,240},{173,42,26},{32,240,118}}};
         for (size_t i = 0; i < known.size(); ++i) {

@@ -11,6 +11,7 @@ static class Program
     }
     static async Task Main()
     {
+        await DesktopChecks.Run();
         Throws<NotSupportedException>(()=>HostVideoEncoders.Open(new()));
         Throws<NotSupportedException>(()=>HostVideoEncoders.Register(new Provider { H264=false }));
         var provider=new Provider();

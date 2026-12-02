@@ -7,7 +7,7 @@ using Aasc.Streamer.Plugin.Sdk;
 namespace Aasc.Streamer.Plugin.GpuEncoder
 {
     /// <summary>单独启停的计算编码插件；启用即注册候选能力，宿主仍验证适配器及会话约束。</summary>
-    public sealed class GpuEncoderPlugin : MarshalByRefObject, IStreamerPlugin, IPluginVideoEncoder
+    public sealed partial class GpuEncoderPlugin : MarshalByRefObject, IStreamerPlugin, IPluginVideoEncoder, IPluginDesktopVideoEncoder
     {
         private readonly object gate = new object();
         private readonly List<Session> sessions = new List<Session>();
@@ -42,6 +42,7 @@ namespace Aasc.Streamer.Plugin.GpuEncoder
                 {
                     create=Resolve<Create>("AascEncoderCreate"); encode=Resolve<Encode>("AascEncoderEncode");
                     destroy=Resolve<Destroy>("AascEncoderDestroy"); error=Resolve<Error>("AascEncoderError");
+                    ResolveDesktop();
                 }
                 catch { FreeLibrary(library); library=IntPtr.Zero; throw; }
             }
@@ -78,6 +79,7 @@ namespace Aasc.Streamer.Plugin.GpuEncoder
         {
             lock(gate)
             {
+                foreach(DesktopSession session in desktops.ToArray()) session.Dispose();
                 foreach(var session in sessions.ToArray()) session.Dispose();
                 sessions.Clear();
                 if(library!=IntPtr.Zero) { FreeLibrary(library); library=IntPtr.Zero; }

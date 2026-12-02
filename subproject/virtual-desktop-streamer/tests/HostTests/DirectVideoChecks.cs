@@ -1,0 +1,50 @@
+using Aasc.Streamer.Plugin.RemoteGamepad;
+using Aasc.Streamer.Plugin.Sdk;
+using VirtualDesktopClient.Media;
+
+internal static class DirectVideoChecks
+{
+    public static async Task Run(Action<bool,string> check,string root)
+    {
+        byte[] sps={0,0,0,1,0x67,0x42,0xc0,0x28,1,2};
+        byte[] pps={0,0,0,1,0x68,3,4};byte[] slice={0,0,0,1,0x65,5,6,7};
+        byte[] source=sps.Concat(pps).Concat(slice).ToArray();
+        Fmp4Muxer mux=new();FragmentedMp4Reader reader=new();List<EncodedVideoSample> decoded=[];reader.SampleReady+=decoded.Add;
+        for(int i=0;i<8;i++) {
+            DesktopVideoFrame frame=new(){AnnexB=source,Width=i<4?1920:1280,Height=i<4?1080:720,KeyFrame=true,Timestamp100ns=10000000L*i/30,Duration100ns=333333,Generation=i<4?1:2};
+            foreach(byte[] packet in mux.Push(frame)) for(int j=0;j<packet.Length;j+=7)reader.Feed(packet.AsSpan(j,Math.Min(7,packet.Length-j)));
+        }
+        reader.Complete();check(decoded.Count==8,"直接fMP4跨网络分块完整回读");
+        check(decoded.All(s=>s.Data.SequenceEqual(source)),"fMP4参数集及NAL逐字节一致");
+        check(decoded[4].Width==1280 && decoded[3].Width==1920,"fMP4显示模式变更更新初始化段");
+        check(decoded.Select((s,i)=>s.Time==10000000L*i/30 && s.Duration==333333 && s.KeyFrame).All(v=>v),"fMP4保留100ns时间及关键帧");
+        var wire=new Aasc.Streamer.Media.DirectVideoPacket {Data=source,Width=1920,Height=1080,Time=1234567,Duration=333333,Generation=1,KeyFrame=true};
+        var copy=Aasc.Streamer.Media.DirectVideoPacket.Parse(wire.Pack());check(copy.Data.SequenceEqual(source)&&copy.Time==wire.Time,"直接AnnexB管道契约无损");
+        bool rejected=false;try{Aasc.Streamer.Media.DirectVideoPacket.Parse(new byte[40]);}catch(InvalidDataException){rejected=true;}check(rejected,"直接包拒绝错误版本");
+        Directory.CreateDirectory(root);OptionStore options=new(root);check(options.Read().MediaSource=="auto","媒体源默认auto");options.SetMediaSource("compute");check(new OptionStore(root).Read().MediaSource=="compute","媒体源持久化");
+        rejected=false;try{options.SetMediaSource("unknown");}catch(ArgumentException){rejected=true;}check(rejected&&options.Read().MediaSource=="compute","媒体源拒绝无效值并保留权威状态");
+        FakeMedia media=new();FakeProvider provider=new(source);using DirectVideoBridge bridge=new(provider,media,false,false);using CancellationTokenSource stop=new();int frames=0;
+        await bridge.StartAsync(new(),"","",async(kind,bytes)=> {if(kind==2){Interlocked.Increment(ref frames);await Task.Delay(40,stop.Token);}},stop.Token,false,"low300");
+        await Task.Delay(200);stop.Cancel();bridge.Dispose();
+        check(frames>1&&provider.Closed==1,"直接源消费后停止归还编码会话");
+        check(provider.Reads>frames/2&&media.Released>0,"直接源采集独立推进并释放输入");
+        check(MediaLease.Gate.CurrentCount==1,"直接源停止归还共享媒体租约");
+    }
+    private sealed class FakeProvider(byte[] bytes):IHostDesktopVideoServices
+    {
+        public int Reads,Closed;public bool DesktopVideoAvailable=>true;
+        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration)=>new Session(this,bytes);
+        private sealed class Session(FakeProvider owner,byte[] bytes):IDesktopVideoSession
+        {
+            public DesktopVideoFrame ReadFrame()=>new(){AnnexB=bytes,Width=1920,Height=1080,Timestamp100ns=Interlocked.Increment(ref owner.Reads)*333333L,Duration100ns=333333,Generation=1,KeyFrame=true};
+            public void Configure(int bitrate,bool keyFrame){}
+            public void Dispose()=>owner.Closed++;
+        }
+    }
+    private sealed class FakeMedia:IHostMediaSession
+    {
+        public int Released;
+        public HostAudioFormat StartAudio()=>throw new Exception("测试不应启动音频");public byte[]? ReadAudio(int timeout)=>null;
+        public void StopAudio(){}public void SendInput(HostInputCommand command){}public void ReleaseInput()=>Released++;public void Close(){}
+    }
+}

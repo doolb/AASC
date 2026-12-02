@@ -10,13 +10,13 @@ using Aasc.Streamer.Plugin.Sdk;
 namespace Aasc.Streamer.Plugin.RemoteGamepad
 {
     /// <summary>仅由插件启动的无端口原协议客户端；视频原码流只做封装，截图从同一宿主码流解码。</summary>
-    internal sealed class NativeVideoBridge : IDisposable
+    internal sealed class NativeVideoBridge : IMediaSource
     {
         private readonly IHostNativePeerSession? nativePeer;
         private bool peerOwned;
         public NativeVideoBridge() { }
         public NativeVideoBridge(IHostNativePeerSession? nativePeer) { this.nativePeer=nativePeer; }
-        private static readonly SemaphoreSlim lease = new SemaphoreSlim(1, 1);
+        public string Source => "native";
         private readonly object gate = new object();
         private Process? worker;
         private Task? output;
@@ -28,7 +28,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public Task Completion => output ?? Task.CompletedTask;
         public async Task StartAsync(RemoteConfig config, string address, string directory, Func<byte, byte[], Task> packet, CancellationToken token, bool screenshot, string? browserBandwidth = null)
         {
-            if (!lease.Wait(0)) throw new InvalidOperationException("原协议视频已被其他会话占用");
+            if (!MediaLease.Gate.Wait(0)) throw new InvalidOperationException("原协议视频已被其他会话占用");
             owned = true;
             try {
                 HostNativePeer? seed=null;
@@ -124,7 +124,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public void Dispose() {
             inputPipeReady=false;var old=worker; worker=null; LocalWorker.Stop(old);
             try { output?.GetAwaiter().GetResult(); } catch(Exception) { }
-            try { if(peerOwned) { peerOwned=false;nativePeer!.StopNativePeer(); } } finally { if(owned) { owned=false; lease.Release(); } }
+            try { if(peerOwned) { peerOwned=false;nativePeer!.StopNativePeer(); } } finally { if(owned) { owned=false; MediaLease.Gate.Release(); } }
         }
     }
     internal static class NativeArguments { public static System.Collections.Generic.IEnumerable<string> SelectQuote(this string[] values) { foreach(var value in values) yield return LocalWorker.Quote(value); } }

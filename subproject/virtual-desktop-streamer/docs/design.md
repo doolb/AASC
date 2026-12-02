@@ -13,3 +13,5 @@
 - [DX12 Compute 编码原型（GPU熵编码与码流合并已验证）](design/dx12-compute-encoder.md)
 
 - [插件原厂虚拟屏控制（已分发101/61）](design/virtual-monitor-control.md)
+
+- [双传输直接DXGI/Compute媒体源（已实现）](design/direct-compute-streaming.md)

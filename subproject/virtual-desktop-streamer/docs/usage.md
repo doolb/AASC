@@ -225,3 +225,19 @@ GPU封装时 `cpuCavlcNalMs=null`，可选完整CPU对照另记 `cpuFullCavlcMs`
 原厂服务、驱动和交互桌面是依赖；插件不安装驱动。原厂Server未运行时通过已有IServiceManager请求启动，不从SSH会话直接运行Server。进程重启后不认领此前的屏幕；原厂Remove没有目标ID，多原厂屏或归属不明时拒绝猜测删除。自动回收仅针对本次自动创建的兜底屏，不删除显式手动创建或其他软件创建的屏幕。
 
 自测入口：`npm run test:virtual-monitor:windows -- -AssemblyDirectory <三份DLL目录> -ReportPath <JSON路径>`，必须在交互会话运行；默认只验证已有屏幕复用和错误归属拒绝。`-Cycle` 只允许无有效屏幕的受控测试环境，验证1080p创建、720p切换/恢复、移除及重新创建；测试结束保留1080p输出。
+
+### 直接Compute视频来源（WebSocket与WebRTC）
+
+升级配套Host、SDK、remote-gamepad、BrowserMedia与GPU插件包并启用gpu-encoder后，两种传输默认auto优先直接DXGI→Compute。原厂共享纹理接口和直接桌面接口不同：直接模式视频不启动Client.Core/FFmpeg或原厂视频会话，音频仍复用独立宿主PCM服务。
+
+已认证v2连接可发送：
+
+```json
+{"type":"config.set","scope":"video.source","mediaSource":"compute"}
+```
+
+允许auto、compute、native；服务端保存并广播config.current，重连补发，对下一次视频会话生效。video.start或rtc.offer也可带mediaSource覆盖本次选择；rtc.offer仍需原有data/请求id。显式compute不可用会报错，运行途中不会偷偷换源。video.ready报告实际source，video.stats提供尺寸、QP、编码产码率（actualBitrate，不等同网卡发送速率）、budgetExceeded和generation。
+
+WebSocket保持kind1 PCM/kind2 H264-fMP4；已有WPF客户端可直接播放。WebRTC直送AnnexB到BrowserMedia并发送H264/Opus。两者共用单会话租约，停止分别使用video.stop、rtc.stop（对应id）。无视频文件写盘。
+
+当前为8-bit 4:2:0全I帧。RTC沿用browser.media档位；动态QP不保证硬性限速，复杂1080p即使QP51仍可能远超low300的1.5Mbps视频目标。原厂共享纹理编码仍固定QP，独立硬件光标尚未合成。
