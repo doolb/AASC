@@ -333,3 +333,13 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 交付：分发目录`/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`的两套工具、DXC运行库/许可证、插件包及`changlog.txt`；包`gpu-encoder-1.0.0-7d24b81380b3.zip`，4947096字节，SHA-256 `b735562cb56174b54405a767e0a3208661d33f1af8b3f1862a171ee6d5527a08`。清单含当前源码与8/3个匹配CSO，复制后逐文件大小/SHA256核验。仅更新分发产物，未切换61/101正在运行的插件包或原厂会话。
 
 原始报告位于`artifacts/codec-101/joint-repair/`（不入Git）：`packet-matrix.json`、`encoder-nvdec.json`、`nvenc-compute-final.json`、`legacy-final.json`、`bands-final.json`及`native-dxgi.json`。
+
+## 2026-12-02：61与101性能数字的可比性澄清
+
+已核对两份原始packet报告：720p渐变均为shared-texture、alternating、QP26、entropy=gpu、verification=packet、5预热+100正式、无媒体写盘；完整gpuPathToPacketMs p50分别11.2809ms（61旧实现）与35.2646ms（101联合修复版）。计时类别相同，但算法/调度版本不同，不构成GPU硬件快慢排名。
+
+旧实现一线程一宏块：1280×720有80×45=3600个独立宏块任务，每宏块一个slice。修复版rows=ceil(45/16)=3，切成15个slice；intra.hlsl和packet.hlsl的主要预测/熵编码阶段每slice仅一个线程，串行处理240个宏块。跨宏块重建预测及CAVLC nC引入依赖，当前正确性实现大幅减少可并行任务，不能充分利用GPU。该结构是性能退化的重要解释，但没有同机同驱动逐项A/B，不能量化其占比或排除驱动/同步等影响。
+
+101诊断timestamp显示预测/重建p50约26.09ms、熵编码6.64ms，颜色转换0.016ms、有序合并0.093ms；这些细分值用于定位，不能将分位数相加当成完整路径，也不与61已标为raw-diagnostic的时间戳作精确硬件对比。正常循环没有视频写盘。
+
+后续同版本双机复测与波前预测/块内协作、系数分析与可变长位流拼接拆分仍待实施；不能只增大numthreads，必须维护重建像素与nC依赖并继续NVDEC逐像素回归。本轮仅解释现有证据，没有改代码或重新发布二进制。

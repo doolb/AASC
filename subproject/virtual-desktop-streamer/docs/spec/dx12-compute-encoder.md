@@ -410,3 +410,18 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 交付：分发目录`/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`的两套工具、DXC运行库/许可证、插件包及`changlog.txt`；包`gpu-encoder-1.0.0-7d24b81380b3.zip`，4947096字节，SHA-256 `b735562cb56174b54405a767e0a3208661d33f1af8b3f1862a171ee6d5527a08`。清单含当前源码与8/3个匹配CSO，复制后逐文件大小/SHA256核验。仅更新分发产物，未切换61/101正在运行的插件包或原厂会话。
 
 原始报告位于`artifacts/codec-101/joint-repair/`（不入Git）：`packet-matrix.json`、`encoder-nvdec.json`、`nvenc-compute-final.json`、`legacy-final.json`、`bands-final.json`及`native-dxgi.json`。
+
+## 跨设备性能比较约束（2026-12-02）
+
+```text
+比较61和101:
+  读取报告中的输入、图案、QP、entropy、verification、正式/预热数和计时边界
+  同时核对编码器源码版本和slice计划；不同计划禁止推导硬件速度比
+  旧720p计划: 80*45个独立宏块任务，各自slice
+  当前720p计划: rows=ceil(45/16)=3; slices=ceil(45/3)=15
+  每个slice: 单线程顺序处理80*3个宏块，维护重建预测和nC依赖
+  使用完整墙钟路径作为结果；GPU细分timestamp仅作瓶颈定位线索
+  后续优化改变调度时: 先独立CPU/软件/NVDEC逐像素验收，再同版本双机计时
+```
+
+已有报告11.2809ms（61旧版）和35.2646ms（101修复版）属于不同调度实现；本轮未改变运行逻辑。
