@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -35,5 +36,10 @@ test('声纹阈值默认值为 0.3 并由控制端传入正式 APK', () => {
     assert.match(panel, /vpThresholdInput/);
     assert.match(panel, /threshold:/);
     assert.match(upload, /id="vpThresholdInput"/);
-    assert.match(display, /threshold: data\.threshold \|\| 0\.3/);
+    const start = display.indexOf('function buildVoiceprintConfigKey(data)');
+    const end = display.indexOf('function syncNativeVoiceprintDb()', start);
+    for (const threshold of [undefined, null, 0, -1, NaN, 0.5]) {
+        const value = vm.runInNewContext(display.slice(start, end) + ';JSON.parse(buildVoiceprintConfigKey(input)).threshold', { input: { threshold } });
+        assert.equal(value, threshold === 0.5 ? 0.5 : 0.3);
+    }
 });

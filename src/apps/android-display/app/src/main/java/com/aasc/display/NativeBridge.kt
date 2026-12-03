@@ -1454,7 +1454,7 @@ class NativeBridge(
             if (baseUrl.isEmpty()) return JSONObject().put("error", "无法确定服务器地址").toString()
             val ensureResult = voiceprintModelManager.ensureModel(baseUrl, voiceprintMultiSpeaker) { event ->
                 if (event.optString("state") == "ready") loadVoiceprintAsync(ticket)
-                else postVoiceprintModel(event)
+                else postVoiceprintModel(event, ticket)
             }
             if (ensureResult == "ready") loadVoiceprintAsync(ticket)
             JSONObject().put("ok", true).toString()
@@ -1472,12 +1472,12 @@ class NativeBridge(
                     voiceprintThreshold, voiceprintMultiSpeaker, voiceprintMultiMode, voiceprintSpeakerCount)
             } ?: return@execute
             if (speechLifecycle.isCurrent(ticket)) postVoiceprintModel(JSONObject().put("state", "ready")
-                .put("engineReady", loaded).put("error", if (loaded) "" else VoiceprintEngine.lastError))
+                .put("engineReady", loaded).put("error", if (loaded) "" else VoiceprintEngine.lastError), ticket)
         }
     }
-    private fun postVoiceprintModel(event: JSONObject) {
+    private fun postVoiceprintModel(event: JSONObject, ticket: Long) {
         mainHandler.post {
-            if (speechLifecycle.enabled) webView.evaluateJavascript("window.onVoiceprintModel && window.onVoiceprintModel($event)", null)
+            if (speechLifecycle.isCurrent(ticket)) webView.evaluateJavascript("window.onVoiceprintModel && window.onVoiceprintModel($event)", null)
         }
     }
 

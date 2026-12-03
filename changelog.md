@@ -1,8 +1,14 @@
 ### 正式服务端 GPU 推理
 
-- ✅ [2026-12-03] 完成设备级移动语音GPU配置、原生启停与统一ASR派单的代码接入及自动回归，普通APK真机验收继续中。
+- ✅ [2026-12-04] 完成设备级语音普通APK公网完整下载验证，LAN/public node-min同步发布通过。
+  - 公网HEAD 200，8段206合并281040146字节，SHA-256 `404f6ceb700226ccbcaf21fd03cb05f6c3ef64317a6bb25e5894127f90cf5e80`，与本地、设备已安装包、LAN完整正文及远端文件一致；使用实际公网地址，耗时678.49秒。发布路径/home/as/a/node-min/aasc-display-withserver.apk；验收报告留在本地build目录，签名Offline出包状态保持。
+
+- ✅ [2026-12-03] 完成设备级移动语音GPU配置、原生启停与统一ASR派单，普通APK在DeX屏2通过11项真机及6项正式服务验收。
   - 配置按displayId独立保存及目标下发；关闭不影响录音，原生启用代次阻止旧下载/加载回调复活模型。公共POST /api/asr/recognize统一规范化结果、保留来源，并按优先类别使用服务端或其他已启用设备；已开始请求不重播。
-  - 新增SpeechInferenceLifecycle、ASR执行器路由及设备/HTTP/浏览器/JVM/服务专项自测入口，设备专项16/16、JVM11/11、既有ASR/声纹回归34/34通过。包内模型不解包改造继续暂缓；Offline待出包状态保持，最终APK摘要和真机结果待补充。
+  - 新增SpeechInferenceLifecycle、ASR执行器路由及设备/HTTP/浏览器/JVM/服务专项自测入口。设备专项17/17、GPU单元23/23、JVM11/11、既有ASR/声纹回归34/34通过；受影响回归15/15、模型就绪9/9及更新旧断言后的兼容组5/5通过，分组存在交叉、不合计为独立用例数。
+  - 修复旧原生回调晚到、管理器ready与引擎句柄不一致、后端切换残留声纹库ready，以及flex样式下旧开关未隐藏；真机脚本采用非流式安装并验证设备base.apk摘要。两种GPU后端、防卡顿组合、声纹匹配、CPU图文LLM和关闭后重启/缓存复用通过；恢复用户原配置，未改用户声纹库。双设备隔离采用受控测试，真实硬件为一台Note8。
+  - 普通withserver APK为0.1.1/code2、281040146字节，SHA-256 `404f6ceb700226ccbcaf21fd03cb05f6c3ef64317a6bb25e5894127f90cf5e80`，v2签名及已安装包校验通过；包内11个本次服务端/网页文件逐一与最终源码一致。已同步LAN及public node-min，LAN完整正文和远端文件校验通过；次日外部公网完整下载亦通过，详见任务文档。
+  - design/spec/task/usage/self-test及索引同步，完成事项从todo移除。包内模型直接读取继续暂缓，保留解包和缓存复用；Offline min/service/dependencies保持待出包true，taskCode/voiceDisplayNodePackage保持false，未生成签名Offline产物。
 
 - ✅ [2026-12-03] 按用户要求暂缓APK包内模型直接读取、不解包的改造，保留现有模型解包及缓存复用机制。
   - 从设备级语音任务移除零解包实施与验收范围，更新design/spec/task/todo/usage；设备级开关及统一识别接口方案仍待确认。仅文档同步，未修改业务代码、模型、APK或发布状态。

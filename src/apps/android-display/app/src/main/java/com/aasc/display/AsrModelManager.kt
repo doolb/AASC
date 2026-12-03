@@ -33,10 +33,10 @@ class AsrModelManager(
     @Volatile var lastError: String = ""
         private set
 
-    val isReady: Boolean get() = state == "ready"
+    val isReady: Boolean get() = state == "ready" && AsrEngine.isLoaded
 
     fun statusJson(): JSONObject = JSONObject()
-        .put("state", state)
+        .put("state", if (state == "ready" && !AsrEngine.isLoaded) "not_ready" else state)
         .put("progress", progress)
         .put("error", lastError)
 
@@ -47,7 +47,7 @@ class AsrModelManager(
         val allowed = { lifecycle == null || lifecycle.isCurrent(ticket!!) }
         val listener: (JSONObject) -> Unit = { event -> if (allowed()) onModelEvent(event) }
         synchronized(lock) {
-            if (state == "ready") return "ready"
+            if (isReady) return "ready"
             if (state == "downloading") return "downloading"
             state = "downloading"
             progress = 0
@@ -60,7 +60,7 @@ class AsrModelManager(
                 if (!allowed()) return@execute
                 if (modelDirectory != null) {
                     if (lifecycle == null) ensureBundledModel(listener)
-                    else lifecycle.prepare(ticket!!, { AsrEngine.release() }) { ensureBundledModel(listener) }
+                    else lifecycle.prepare(ticket!!, { AsrEngine.release(); suspendPreparation() }) { ensureBundledModel(listener) }
                     return@execute
                 }
                 modelDir.mkdirs()

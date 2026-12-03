@@ -3838,9 +3838,12 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
 npm test:device-speech → 配置迁移/隔离、候选筛选、真实multipart处理器和浏览器设备面板
 npm test:device-speech:jvm → 启用代次、异步准备退休、在途任务、关闭前取消下载
 npm test:device-speech:service → 真实HTTPS/AASC、双控制端及重连 → 同接口手机/服务端执行
+手机派单断言 → 原生ready与服务端能力同时满足 → 避免跨消息时序误判
+远端Vulkan及防卡顿切换 → 权威值、实际后端与识别结果 → 恢复原配置
 选中手机关闭 → DeX屏2重启 → ASR/声纹仍未就绪、缓存尺寸和mtime不变
 重新启用 → 缓存复用、恢复设备派单 → finally恢复原设备及服务端配置
 设备专项 → 继续覆盖两种GPU后端、防卡顿、临时声纹库与移动CPU图文LLM
+ADB非流式安装 → 读取设备base.apk SHA → 与测试输入全包SHA一致 → 报告附带摘要
 网页自测 → 仅读取模块、已同步设备配置及统一ASR状态，不下载模型、不修改开关
 ```
 

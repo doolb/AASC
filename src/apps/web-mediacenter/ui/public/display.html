@@ -1300,6 +1300,10 @@
         function configureNativeVoiceprint() {
             if (!nativeSpeechEnabled || !nativeVoiceprintAvailable || !nativeBridge ||
                 typeof nativeBridge.voiceprintConfigure !== 'function') return;
+            // 后端切换也会重建原生声纹库；重新同步完成前不能沿用上一代引擎的ready。
+            voiceprintEngineReady = false;
+            voiceprintDbReady = false;
+            updateVoiceprintReadiness();
             try {
                 const configureResult = JSON.parse(nativeBridge.voiceprintConfigure(JSON.stringify({
                     enabled: voiceprintEnabled,

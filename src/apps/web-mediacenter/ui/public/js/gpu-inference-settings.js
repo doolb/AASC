@@ -17,7 +17,10 @@
         const enabled = panel.querySelector('[data-gpu-enabled]'); enabled.checked = config.enabled; enabled.disabled = busy;
         // 旧设备能力保存入口与设备GPU开关读取同一值，不能因引擎尚未ready而误保存为关闭。
         const legacy = document.querySelector('#capabilityModal [data-cap="voiceRecognition"]');
-        if (legacy) { legacy.checked = config.enabled; legacy.closest('label').hidden = true; }
+        if (legacy) {
+            legacy.checked = config.enabled;
+            const row = legacy.closest('label'); row.hidden = true; row.style.display = 'none';
+        }
         for (const [kind] of kinds) {
             const select = panel.querySelector(`[data-gpu-kind="${kind}"]`);
             const smooth = panel.querySelector(`[data-gpu-smooth="${kind}"]`);

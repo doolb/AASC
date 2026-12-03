@@ -60,7 +60,10 @@ async function main() {
         return reply;
     };
     const ready = () => until(() => {
-        const status = controller.statuses.get(displayId); return status?.enabled === true && status.asr?.ready === true;
+        const status = controller.statuses.get(displayId);
+        const display = controller.list.find(value => value.id === displayId);
+        // 原生状态和服务端能力快照是两条消息；两者都到达才表示手机已进入可派单集合。
+        return status?.enabled === true && status.asr?.ready === true && display?.capabilities?.voiceRecognition === true;
     });
     const off = () => until(() => {
         const status = controller.statuses.get(displayId); return status?.enabled === false && status.asr?.ready === false && status.voiceprint?.ready === false;
@@ -71,8 +74,9 @@ async function main() {
         'files/models/sensevoice/model.int8.onnx', 'files/models/voiceprint/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx']);
     try {
         controller = await connect(); peers.push(controller); const other = await connect(); peers.push(other);
-        const display = controller.list.find(value => value.id === process.env.AASC_TEST_DISPLAY_ID)
-            || controller.list.find(value => value.capabilities?.nativeAudioCapture && value.gpuInferenceStatus?.protocolVersion === 2);
+        const display = await until(() => controller.list.find(value => value.id === process.env.AASC_TEST_DISPLAY_ID)
+            || controller.list.find(value => value.capabilities?.nativeAudioCapture
+                && controller.statuses.get(value.id)?.protocolVersion === 2));
         assert.ok(display, '需要在线的新版Android APK'); displayId = display.id;
         initialConfig = structuredClone(controller.configs.get(displayId));
         initialVoice = (await request('/api/config/serverVoice')).data;
@@ -92,6 +96,23 @@ async function main() {
         };
         await record('统一HTTP接口由Android设备执行', async () => {
             const value = await recognize(); assert.equal(value.executorId, displayId); return value;
+        });
+        await record('设备独立应用Vulkan防卡顿并恢复原后端', async () => {
+            const next = { enabled: true, asr: { backend: 'vulkan-mrt4-fp16', smooth: true }, voiceprint: { backend: 'vulkan-mrt4-fp16', smooth: true } };
+            await configure(next);
+            const applied = await until(() => {
+                const status = controller.statuses.get(displayId);
+                return status?.asr?.ready && ['asr', 'voiceprint'].every(kind => status[kind]?.backend === 'vulkan-mrt4-fp16' && status[kind]?.smooth === true) && status;
+            });
+            await ready();
+            assert.equal(applied.llm.backend, 'cpu');
+            const value = await recognize(); assert.equal(value.executorId, displayId);
+            await configure({ ...initialConfig, enabled: true });
+            await until(() => {
+                const status = controller.statuses.get(displayId);
+                return status?.asr?.ready && ['asr', 'voiceprint'].every(kind => status[kind]?.backend === initialConfig[kind].backend && status[kind]?.smooth === initialConfig[kind].smooth);
+            });
+            return { backend: applied.asr.backend, smooth: applied.asr.smooth, text: value.text, restored: true };
         });
         const beforeFiles = await modelSnapshot();
         await record('设备关闭、双控制端权威同步及重连', async () => {

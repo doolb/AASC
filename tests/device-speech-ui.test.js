@@ -30,11 +30,23 @@ test('关闭推理或缺少声纹库时都不能上报声纹可用', () => {
     }
 });
 
+test('强制重新配置声纹时先撤销旧引擎及声纹库就绪状态', () => {
+    const source = fs.readFileSync('src/apps/web-mediacenter/ui/public/display.html', 'utf8');
+    const start = source.indexOf('function configureNativeVoiceprint()');
+    const end = source.indexOf('function applyVoiceprintConfig(', start);
+    const context = { nativeSpeechEnabled: true, nativeVoiceprintAvailable: true,
+        voiceprintEngineReady: true, voiceprintDbReady: true, voiceprintEnabled: true,
+        voiceprintThreshold: 0.3, voiceprintMultiSpeaker: false, voiceprintMultiMode: 'fast', voiceprintSpeakerCount: 'AUTO',
+        updateVoiceprintReadiness() {}, syncNativeVoiceprintDb() {}, nativeBridge: { voiceprintConfigure: () => '{"ok":true}' } };
+    vm.runInNewContext(source.slice(start, end) + ';configureNativeVoiceprint();', context);
+    assert.equal(context.voiceprintEngineReady, false); assert.equal(context.voiceprintDbReady, false);
+});
+
 test('设备GPU面板隔离两台设备，保存失败回退且只显示本设备状态', { skip: !fs.existsSync(chrome), timeout: 30000 }, async () => {
     const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox'] });
     try {
         const page = await browser.newPage();
-        await page.setContent('<div id="panel-voiceprint"></div><div id="capabilityModal"><label><input data-cap="voiceRecognition" type="checkbox"></label><div id="device-settings"></div></div>');
+        await page.setContent('<style>.capability-item{display:flex}</style><div id="panel-voiceprint"></div><div id="capabilityModal"><label class="capability-item"><input data-cap="voiceRecognition" type="checkbox"></label><div id="device-settings"></div></div>');
         await page.evaluate(() => {
             const config = () => ({ enabled: true, asr: { backend: 'opengl-mrt4-fp16', smooth: false }, voiceprint: { backend: 'opengl-mrt4-fp16', smooth: false } });
             window.DeviceList = { list: ['a', 'b'].map(id => ({ id, capabilities: { nativeAudioCapture: true }, gpuInference: config() })) };
@@ -43,6 +55,7 @@ test('设备GPU面板隔离两台设备，保存失败回退且只显示本设�
         await page.addScriptTag({ path: path.resolve('src/apps/web-mediacenter/ui/public/js/gpu-inference-settings.js') });
         assert.equal(await page.$('#panel-voiceprint #gpuInferenceSettings'), null);
         await page.evaluate(() => GpuInferenceSettings.mount(DeviceList.list[0], document.getElementById('device-settings')));
+        assert.equal(await page.$eval('[data-cap="voiceRecognition"]', input => getComputedStyle(input.closest('label')).display), 'none');
         await page.$eval('[data-gpu-enabled]', input => input.click());
         const outgoing = await page.evaluate(() => sent.at(-1));
         assert.equal(outgoing.displayId, 'a'); assert.equal(outgoing.config.enabled, false);

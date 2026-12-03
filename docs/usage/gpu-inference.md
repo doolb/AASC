@@ -40,6 +40,6 @@ AASC_TEST_DEVICE=192.168.1.6:5555 AASC_TEST_DISPLAY=2 npm run test:gpu-inference
 
 service测试默认现有https://127.0.0.1:8081，临时改变GPU配置后恢复原值。device测试需要最新withserver debug APK、同签名androidTest APK和手机缓存的SenseVoice/ERes2Net/Pyannote/Qwen模型；保留DeX显示屏2，不使用迁到默认屏的Instrumentation运行方式。可通过scrcpy --display-id=2 --mouse=uhid输入。报告位于build/gpu-inference-{host,service,device}-results.json，包含真实设备与本轮runId。
 
-device-speech:service使用同一HTTPS接口分别验证手机与桌面GPU执行、双控制端及重连、DeX关闭后重启和缓存复用；finally恢复选中设备GPU配置及服务端ASR开关/优先位置，不修改声纹库。报告为build/device-speech-service-results.json。当前设备级版本仍在本轮真机验收中，结果以对应task为准。
+device-speech:service使用同一HTTPS接口分别验证手机与桌面GPU执行、远端Vulkan/防卡顿切换、双控制端及重连、DeX关闭后重启和缓存复用；finally恢复选中设备GPU配置及服务端ASR开关/优先位置，不修改声纹库。报告为build/device-speech-service-results.json。普通APK已通过真机11项及正式服务6项验收，最终包摘要和发布校验以对应task为准。
 
 Offline服务包、依赖包与min APK仍需出包机签名生成；待发布状态以release/offline-release-status.json为准。
