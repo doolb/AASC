@@ -498,3 +498,32 @@ TtsModelManager.ensureModel(offlineDirectory):
   else:
     continue existing server manifest/download flow under files/models/tts
 ```
+
+
+## 2026-12-03 整端PSS与CPU配置核查伪代码
+
+```text
+读取当前普通APK内存:
+  adb dumpsys meminfo -> 按PSS/SwapPSS读取，不将Heap Alloc当作物理内存
+  应用UID = u0_a368
+  main5549 = 1199707KiB
+  WebView5605 = 258946KiB；AMS owner=u0a368i120 -> 计入
+  Node6070/6116 = 111036KiB -> 计入
+  登录/浏览器辅助6051/6072 = 60689KiB -> 计入
+  WebView5730 owner=u0a345i119 -> 属于其他应用，不计入
+  整端PSS = 1630378KiB = 1592.17MiB，约1.55GiB
+  整端SwapPSS = 308274KiB = 301.05MiB，单独列出
+  main.Graphics = 492936KiB；main.NativeHeap = 431180KiB
+  不把整端/NativeHeap全部归因于ASR；不与独立ASR进程355MiB直接比较
+
+读取现有权威CPU接口GET /api/config/cpuAffinity:
+  asr = bigCoreCount1 + littleCoreCount1 + preferBigCores true
+读取NativeDisplay.cpuStatus:
+  实际bigCpus=[4,5]，littleCpus=[]，slotCount2
+  sharedWeights.modelCount1，initializerCount917，initializerBytes236688124
+解释现有CpuCluster策略:
+  preferBigCores true -> 先计算总名额，再优先填大核 -> 1+1请求实际为2大核
+  preferBigCores false -> 分别按请求核数取big/little -> 才是实际1大1小
+本轮操作 -> 只读配置与内存，不发送配置修改，不改代码
+记录限制 -> 当前页面/任务的瞬时PSS；不是ASR独立占用、峰值或长稳均值
+```

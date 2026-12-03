@@ -335,3 +335,12 @@ GET /api/asr/model/<filename>   // filename 白名单：model.int8.onnx / tokens
 offline APK 解包后的 `files/aasc-server/res/models/sensevoice` 与 `files/aasc-server/res/models/tts` 已经包含正式 ASR/TTS 资源。NativeBridge 在 offline 模式把这两个目录直接注入对应模型管理器，原生能力不再把同一批模型下载或复制到 `files/models`。online APK 保留原有 `files/models` 下载缓存，以兼容没有内置资源的设备。
 
 ASR 继续使用随包 `model.int8.onnx.sha256` 和 `tokens.txt.sha256`；TTS 使用随包 `manifest.json` 逐文件校验。offline 校验失败只报告错误并保留内置文件，避免把 APK 解包资源删除。
+
+
+## 2026-12-03 普通 APK 整端内存与请求核数核查
+
+对已安装的普通withserver APK按当前运行状态读取Android `dumpsys meminfo`，按主应用UID u0_a368及AMS归属的WebView渲染进程汇总PSS：主进程5549为1,199,707KiB（1171.59MiB），所属WebView渲染进程5605为258,946KiB（252.88MiB），两个Node进程6070/6116合计111,036KiB（108.43MiB），登录/浏览器辅助进程6051/6072合计60,689KiB（59.27MiB）。合计1,630,378KiB，即1592.17MiB/约1.55GiB；SwapPSS另计308,274KiB/301.05MiB，不与驻留PSS混为一个数。另一个WebView进程5730的AMS归属为u0a345i119，属于其他应用，未计入。
+
+主进程内App Summary的Graphics为492,936KiB（481.38MiB），Native Heap为431,180KiB（421.07MiB）。Native包含ASR及其他原生模块，不能把主进程或整端PSS视为ASR独占内存；本次整端数据与独立ASR测试进程355MiB的测量范围不同。数据为当前页面/任务状态的瞬时快照，不是峰值或长稳均值。
+
+现有服务端 `GET /api/config/cpuAffinity` 权威值确认为ASR请求1大核/1小核、preferBigCores=true。CpuCluster现有策略在优先大核开启时先合并请求总数2，再优先分配大核，实时NativeDisplay.cpuStatus为CPU4/CPU5两个大核槽、小核为空，两槽仍共享1个模型bank（917个initializer/236,688,124字节）。需要实际1大1小时应使用现有远端配置流程关闭ASR优先大核；本轮仅核查，没有改写CPU配置或业务代码。

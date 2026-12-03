@@ -1,3 +1,9 @@
+### Android ASR 内存与核分配核查
+
+- ✅ [2026-12-03] 核查当前普通APK整端内存，并解释“设置1大1小、实际2大核”的原因。
+  - ADB及AMS归属核对6个相关进程，PSS合计1,630,378KiB（约1.55GiB）：主进程1171.59MiB、WebView渲染252.88MiB、两个Node108.43MiB、登录/浏览器辅助59.27MiB；其他应用的WebView不计入。SwapPSS另有301.05MiB。主进程Graphics约481.38MiB、NativeHeap约421.07MiB，不能当作ASR单独内存。
+  - 现有权威HTTP接口确认请求1大1小、preferBigCores=true；实时原生状态为CPU4/CPU5两个大核槽，共用1个模型bank。需关闭优先大核才按1大1小实际分配。本轮仅只读核查，未改配置或代码；同步android-native-asr设计/伪代码，并从todo的待出包范围移除已完成的普通APK，仅保留Offline及设备验收。
+
 ### Android 普通显示 APK
 
 - ✅ [2026-12-03] 重建普通 withserver APK，保留数据覆盖安装到 SM-N9500，并在原显示屏 2 重启。
