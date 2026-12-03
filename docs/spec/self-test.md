@@ -3830,3 +3830,15 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
   并发阶段asrElapsedMs为1765/3150/3408，不作为独立大小核基准；长稳及同进程多模块仍待验收
 公网资源 -> 原子上传node-min；HTTP200/分段206、285855760字节及完整SHA-256与本地/已安装包一致
 ```
+
+
+## 正式GPU推理自测
+
+```text
+网页自测 → 只读检查GPU设置资源、ASR/LLM状态 → 不修改用户GPU开关或声纹库
+npm test:gpu-inference → 协议/配置/清单故障回归
+npm test:gpu-inference:host → 正式运行目录真实GPU音频、文本与红蓝图像
+npm test:gpu-inference:service → 现有HTTPS/WS正式网关、双控制端配置、流式、取消后恢复
+npm test:gpu-inference:device → 同签名debug入口、保留当前DeX屏 → 两种MRT4×防卡顿、兼容/共存/分段与CPU图文
+每项设备测试 → 唯一runId、进度报告、加载/推理耗时与UI帧间隔 → 本地build报告，不提交产物
+```

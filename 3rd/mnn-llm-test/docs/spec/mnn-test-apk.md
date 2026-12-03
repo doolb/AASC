@@ -1,5 +1,16 @@
 # 独立 MNN 测试 APK 伪代码
 
+## 正式GPU语音库隔离
+
+```text
+独立MNN测试CMake → AASC_BUILD_GPU_AUDIO=false → 引用正式MNN桥
+正式APK默认 → AASC_BUILD_GPU_AUDIO=true → 同时构建GPU语音库
+独立测试不依赖GPU语音生成头文件，不把未使用的GPU语音库打入测试APK
+共享Qwen Vulkan forward → 可选外部embedding/位置角度/deepstack；缺省参数保持原文本bench契约
+位置角度 → 原有norm存储尾部；保持Adreno八个storage binding上限
+deepstack → 仅模型实际提供且消费时逐层GPU注入；当前固定Qwen3.5四输入模型不启用
+```
+
 状态：2026-12-03仅Android范围已确定。源码、构建、独立安装和当前范围设备验收已完成，没有网页版。本版界面固定开启思考，关闭模式不作为已支持能力。
 
 ```text
@@ -106,4 +117,12 @@ Token测速本轮结束:
   用户要求不再测试 -> 终止本轮driver及相同工作目录的远端benchmark进程
   恢复独立APK显示屏2 -> 保留日志，不自动追加测试
   计时边界 -> 原生decode，不包含模型加载/界面开销，不作为最终APK端到端吞吐
+```
+
+
+```text
+原CLI forward(tokenIds) → 默认空外部embedding/位置/deepstack → 保留文本行为
+正式forward(tokenIds, embedding, angles, optionalDeepstack) → GPU融合输入
+固定模型无deepstack → 不执行该可选GPU加法
+共享JNI load → 显式设置backend=cpu、visualBackend=cpu → runtimeInfo读取实际dump_config
 ```

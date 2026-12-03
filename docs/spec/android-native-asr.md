@@ -1,5 +1,18 @@
 # Android 原生语音识别（sherpa-onnx AAR）实现文档（伪代码）
 
+## 当前GPU执行入口（2026-12-03）
+
+```text
+AsrModelManager验证已有SenseVoice模型 → AsrEngine.load → GpuAudioNative.createAsr
+本地缺配置 → OpenGL MRT4-FP16、smooth=false
+权威gpuInferenceConfig → 异步桥串行configureGpu → 锁内建立替代引擎 → 交换句柄 → 释放旧资源
+AsrPcm解码与既有降噪 → AsrEngine锁内recognize → GPU特征/模型/CTC → 既有异步结果桥
+推理与配置互斥；失败保存实际错误，不创建CPU ASR工作槽
+旧CPU policy协议 → 仅保留读取兼容；ASR实际workers为空，以gpuInferenceStatus报告实际GPU
+```
+
+当前集成详见[正式GPU伪代码](desktop-gpu-inference.md)。本文下方CPU线程池、共享权重及AAR识别器段落是已替代的历史实现，保留供独立测试与旧版本回溯，不作为正式ASR执行路径。
+
 ## 桥接口（window.NativeDisplay）
 
 APK 通过 `addJavascriptInterface` 注入，display.html 探测到 `window.NativeDisplay` 后新增 ASR 能力（与 compute 桥共用同一对象）。

@@ -1,13 +1,6 @@
 package com.aasc.display
 
 import android.content.Context
-import com.k2fsa.sherpa.onnx.FastClusteringConfig
-import com.k2fsa.sherpa.onnx.OfflineSpeakerDiarization
-import com.k2fsa.sherpa.onnx.OfflineSpeakerDiarizationConfig
-import com.k2fsa.sherpa.onnx.OfflineSpeakerSegmentationModelConfig
-import com.k2fsa.sherpa.onnx.OfflineSpeakerSegmentationPyannoteModelConfig
-import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
-import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingManager
 
 data class VoiceprintMatchResult(
@@ -16,16 +9,15 @@ data class VoiceprintMatchResult(
     val threshold: Float
 )
 
-// 声纹引擎：特征提取 + 库匹配 + 多人分割（仿 AsrEngine 的 synchronized 防 use-after-free）
-// 注意：与 AAR 真实 API 对齐的点（javap 实测，构造签名与计划一致，无需调整）：
-//   1) SpeakerEmbeddingManager 构造参数是 dim，必须用 extractor.dim() 实测值（3dspeaker eres2net 输出 512），不能写死
-//   2) SpeakerEmbeddingManager.search 未命中返回空串（非 null），Kotlin match() 映射 空串→null
-//   3) 各 Config 具名参数（segmentation/embedding/clustering/minDurationOn/minDurationOff）与 AAR 一致
-//   4) 外部私有目录模型必须传 null AssetManager，不能按 APK assets 读取
+// GPU声纹提取、权威库匹配和独立分割；同步锁覆盖配置与提取，避免释放在用句柄。
 object VoiceprintEngine {
-    private var extractor: SpeakerEmbeddingExtractor? = null
+    private var gpuHandle = 0L
+    private var gpuOptions = GpuAudioOptions()
+    private var embeddingPath = ""
+    @Volatile var gpuDevice = ""; private set
+    @Volatile var lastError = ""; private set
     private var manager: SpeakerEmbeddingManager? = null
-    private var diarization: OfflineSpeakerDiarization? = null
+    private var diarization: GpuSpeakerDiarizer? = null
     private var threshold: Float = 0.3f
     private var multiSpeaker: Boolean = false
     private var speakerCount: Int = VoiceprintSpeakerCount.AUTO
@@ -56,35 +48,25 @@ object VoiceprintEngine {
                 require(speakerCount in VoiceprintSpeakerCount.AUTO..VoiceprintSpeakerCount.MAX) {
                     "speakerCount 必须是 AUTO 或 1-5"
                 }
-                extractor?.release()
-                // embeddingModel 是 APK 私有目录绝对路径，必须让 AAR 走文件系统加载分支。
-                extractor = SpeakerEmbeddingExtractor(null, SpeakerEmbeddingExtractorConfig(
-                    model = embeddingModel, numThreads = 1, debug = false, provider = "cpu"))
-                // dim 以 extractor 实测为准（3dspeaker eres2net 输出 512），禁止写死
-                dim = extractor!!.dim()
+                val replacement = GpuAudioNative.createVoiceprint(embeddingModel, gpuOptions.backend, gpuOptions.smooth)
+                check(replacement != 0L) { "GPU声纹创建失败" }
+                if (gpuHandle != 0L) GpuAudioNative.releaseVoiceprint(gpuHandle)
+                gpuHandle = replacement
+                embeddingPath = embeddingModel
+                gpuDevice = GpuAudioNative.voiceprintDevice(gpuHandle)
+                dim = 512
                 manager?.release()
                 manager = SpeakerEmbeddingManager(dim)
-                if (multiSpeaker && segmentationModel != null) {
-                    diarization?.release()
-                    // segmentationModel 与 embeddingModel 同样是外部绝对路径，AssetManager 必须为 null。
-                    diarization = OfflineSpeakerDiarization(null, OfflineSpeakerDiarizationConfig(
-                        segmentation = OfflineSpeakerSegmentationModelConfig(
-                            pyannote = OfflineSpeakerSegmentationPyannoteModelConfig(segmentationModel),
-                            numThreads = 1, debug = false, provider = "cpu"),
-                        embedding = SpeakerEmbeddingExtractorConfig(
-                            model = embeddingModel, numThreads = 1, debug = false, provider = "cpu"),
-                        clustering = FastClusteringConfig(numClusters = speakerCount, threshold = 0.5f),
-                        minDurationOn = 0.3f, minDurationOff = 0.5f))
-                } else {
-                    diarization?.release()
-                    diarization = null
-                }
+                diarization?.close()
+                diarization = if (multiSpeaker && segmentationModel != null) GpuSpeakerDiarizer(segmentationModel) else null
                 this.threshold = threshold
                 this.multiSpeaker = multiSpeaker
                 this.speakerCount = speakerCount
+                lastError = ""
                 ready = true
                 true
             } catch (e: Exception) {
+                lastError = e.message ?: "GPU声纹加载失败"
                 release()
                 false
             }
@@ -92,11 +74,28 @@ object VoiceprintEngine {
     }
 
     private fun release() {
-        extractor?.release(); extractor = null
+        if (gpuHandle != 0L) GpuAudioNative.releaseVoiceprint(gpuHandle)
+        gpuHandle = 0L
         manager?.release(); manager = null
-        diarization?.release(); diarization = null
+        diarization?.close(); diarization = null
         registeredEmbeddings = emptyMap()
         ready = false
+    }
+
+    @Synchronized fun options(): GpuAudioOptions = gpuOptions
+    @Synchronized fun releaseGpu() = release()
+
+    @Synchronized fun configureGpu(next: GpuAudioOptions): Boolean {
+        if (next == gpuOptions) return true
+        if (gpuHandle == 0L) { gpuOptions = next; return true }
+        return try {
+            val replacement = GpuAudioNative.createVoiceprint(embeddingPath, next.backend, next.smooth)
+            check(replacement != 0L) { "GPU声纹创建失败" }
+            val old = gpuHandle; gpuHandle = replacement; gpuOptions = next
+            gpuDevice = GpuAudioNative.voiceprintDevice(replacement); lastError = ""
+            GpuAudioNative.releaseVoiceprint(old)
+            true
+        } catch (failure: Exception) { lastError = failure.message ?: "GPU声纹配置失败"; false }
     }
 
     // 重建声纹库（服务器权威库同步后调用）；全量重建避免部分删除残留
@@ -115,17 +114,10 @@ object VoiceprintEngine {
     @Throws(Exception::class)
     fun extract(samples: FloatArray): FloatArray {
         synchronized(this) {
-            val ex = extractor ?: throw IllegalStateException("声纹引擎未加载")
-            if (samples.isEmpty()) throw IllegalArgumentException("音频数据为空")
-            val stream = ex.createStream()
-            try {
-                stream.acceptWaveform(samples, 16000)
-                stream.inputFinished()
-                return ex.compute(stream)
-            } finally {
-                // OnlineStream 有原生内存，提取完显式 release
-                stream.release()
-            }
+            check(gpuHandle != 0L) { "GPU声纹引擎未加载" }
+            require(samples.isNotEmpty()) { "音频数据为空" }
+            return GpuAudioNative.extract(gpuHandle, samples)
+
         }
     }
 
@@ -164,8 +156,7 @@ object VoiceprintEngine {
             require(requestedSpeakerCount in VoiceprintSpeakerCount.AUTO..VoiceprintSpeakerCount.MAX) {
                 "speakerCount 必须是 AUTO 或 1-5"
             }
-            val segs = dz.process(samples)
-            return segs.map { Segment(it.start, it.end, it.speaker) }
+            return dz.process(samples, requestedSpeakerCount, ::extract)
         }
     }
 }

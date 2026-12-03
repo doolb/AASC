@@ -371,7 +371,8 @@ class Config extends DataSnapshot {
             systemBroadcast: { provider: 'system', voice: null }
        },
         asr: {
-            mode: 'isolated',
+            backend: 'vulkan-compute-fp32',
+            mode: 'gpu',
             maxQueueLength: 8,
             mallocTrimEnabled: true,
             requireChinese: false,
@@ -386,6 +387,7 @@ class Config extends DataSnapshot {
         },
         // 本地 LLM 路由参数；模型清单和具体模型文件仍由 res/models/llm 管理。
         llm: {
+            desktopGpuEnabled: true,
             maxQueueLength: 16,
             requestTimeoutMs: 120000,
             defaultModelMappings: DEFAULT_LLM_MODEL_MAPPINGS

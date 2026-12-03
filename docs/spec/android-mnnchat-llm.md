@@ -1,5 +1,15 @@
 # Android MNNChat 本地 LLM 实现规格
 
+## 2026-12-03 GPU语音接入后的移动LLM约束
+
+```text
+移动gpuInference配置 → 仅ASR与声纹；LLM配置不读取该对象
+MNN JNI加载 → backend_type=cpu、visual backend_type=cpu → 保留原CPU核数/亲和性与图文输入
+runtimeInfo → 读取实际dump_config并返回backend、visualBackend → 真机验收必须均为cpu
+桌面GPU LLM → 独立worker与既有网关节点，不改变移动MNN执行路径
+```
+
+
 状态：已实现并完成真机验证；官方 MNN 3.6.1 固定 native 产物和 arm64-v8a Debug APK 已构建、安装和启动。服务器统一下载/缓存/分发修正已纳入本规格；LLM CPU 配置的顶层与 `mllm` 双 runtime `thread_num` 传递和下一请求 runtime 换代修正已完成构建、安装和短请求验收。本次增量已完成推理结束后的模型身份/线程数预检查、下一次推理前最终校验、实际运行时状态上报以及异步 CPU 配置失败重试保护。本次离线 APK 增量已完成：内置 `qwen3.5-0.8b-claude-opus-distilled-mnn`，Node Runtime 不解包 LLM 权重，显示端首次推理时从 `display-models` assets 物化到 `filesDir/models/llm/bundled/<modelId>` 后加载；offline 构建、APK 内容和 Node 回归均已验证。
 本次增量：显示端 LLM 能力开关、MNNChat 参考模型目录、ModelScope 固定 revision 代理、`enable_thinking` 和视觉图片消息已实现；定向契约测试 13/13 通过。
 本次增量：LLM 网关任务卡片已增加默认模型映射按钮和 WebSocket 配置弹窗，配置服务端完成校验、持久化、连接初始化补发及多控制端权威广播；网关在 manifest 未命中时读取动态映射。

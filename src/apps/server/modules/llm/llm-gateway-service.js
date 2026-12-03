@@ -185,7 +185,9 @@ class LlmGatewayService {
         sendToDisplay,
         logger = () => {},
         requestTimeoutMs = 120000,
-        getDefaultModelMappings = () => []
+        getDefaultModelMappings = () => [],
+        startLocalExecutor = () => {},
+        stopLocalExecutor = () => {}
     }) {
         this.modelManifestService = modelManifestService;
         this.router = router;
@@ -195,6 +197,17 @@ class LlmGatewayService {
         this.getDefaultModelMappings = getDefaultModelMappings;
         this.pending = new Map();
         this.sequence = 0;
+        this.localExecutorUsers = 0;
+        this.startLocalExecutor = startLocalExecutor;
+        this.stopLocalExecutor = stopLocalExecutor;
+    }
+
+    acquireLocalExecutor() {
+        if (this.localExecutorUsers++ === 0) this.startLocalExecutor();
+    }
+
+    releaseLocalExecutor() {
+        if (this.localExecutorUsers > 0 && --this.localExecutorUsers === 0) this.stopLocalExecutor();
     }
 
     resolveRequestedModelId(modelName) {

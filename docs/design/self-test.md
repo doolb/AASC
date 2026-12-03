@@ -36,3 +36,15 @@ B 站弹幕旋转和相关推荐增加只读资源结构检查；实播表现通
 Offline 通用任务种子由任务代码自测覆盖构建快照、首装恢复、旧设备迁移、停止/删除保留和中断续启；真实设备更新仍需验收。
 
 全息镜头平移测试使用真实 Three.js 相机验证 PMX 与 VRM 水平、垂直移动、限幅、方向保持和恢复；浏览器检查横竖屏传感器映射，设备观感待验收。
+
+
+## 正式GPU推理自测
+
+```text
+网页自测 → 只读检查GPU设置资源、ASR状态 → 不修改用户GPU开关或声纹库
+npm test:gpu-inference → 协议/配置/清单故障回归
+npm test:gpu-inference:host → 正式运行目录真实GPU音频、文本与红蓝图像
+npm test:gpu-inference:service → 现有HTTPS/WS正式网关、双控制端配置、流式、取消后恢复
+npm test:gpu-inference:device → 同签名debug入口、保留当前DeX屏 → 两种MRT4×防卡顿、兼容/共存/分段与CPU图文
+每项设备测试 → 唯一runId、进度报告、加载/推理耗时与UI帧间隔 → 本地build报告，不提交产物
+```

@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22.1)
 project(aasc_mnn_test)
 # 正式桥接源码原样引用；只有本测试包增加已释放会话后的全局线程池清理入口。
 get_filename_component(AASC_REPOSITORY "${CMAKE_CURRENT_LIST_DIR}/../../../../../.." ABSOLUTE)
+set(AASC_BUILD_GPU_AUDIO OFF CACHE BOOL "Independent LLM test does not use GPU audio" FORCE)
 add_subdirectory("${AASC_REPOSITORY}/src/apps/android-display/app/src/main/cpp" shared-mnn)
 add_library(mnn_test_control SHARED mnn_test_control.cpp)
 target_include_directories(mnn_test_control PRIVATE "${AASC_MNN_ROOT}/include" vendor)

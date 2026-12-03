@@ -9,6 +9,7 @@ const read = (relativePath) => fs.readFileSync(path.join(ROOT, relativePath), 'u
 
 const server = read('src/apps/server/boot/server-app.js');
 const asrService = read('src/external/asr/asr-service.js');
+const audioInput = read('src/external/asr/audio-input.js');
 const asrWorker = read('src/external/asr/asr-worker-process.js');
 const nodeClient = read('src/apps/voice-display-node/asr-client.js');
 const nodeMain = read('src/apps/voice-display-node/main.js');
@@ -37,11 +38,12 @@ assert.match(server, /DEFAULT_VAD_SILENCE_DURATION_MS\s*=\s*500/, '服务端应�
 assert.match(server, /DEFAULT_VAD_MIN_SPEECH_DURATION_MS\s*=\s*300/, '服务端应统一最短语音时长');
 assert.match(server, /voiceVadConfig[\s\S]*silenceDurationMs[\s\S]*minSpeechDurationMs/, '服务端下发 VAD 时应包含完整配置');
 
-assert.match(asrService, /Buffer\.isBuffer\(audioInput\)/, 'ASR 服务应支持直接接收 Buffer');
-assert.match(asrService, /convertAudioBuffer/, '非 WAV 内存音频应通过管道转换');
-assert.match(asrService, /pipe:0[\s\S]*pipe:1/, '音频格式转换应使用 ffmpeg 标准输入输出管道');
-assert.match(asrWorker, /audioBuffer/, '隔离 ASR 子进程应支持传递音频 Buffer');
-assert.match(asrService, /serialization:\s*'advanced'/, '隔离 ASR IPC 应使用支持 Buffer 的序列化方式');
+assert.match(audioInput, /Buffer\.isBuffer\(audioInput\)/, '公共音频层应支持直接接收 Buffer');
+assert.match(audioInput, /convertAudioBuffer/, '非 WAV 内存音频应通过管道转换');
+assert.match(audioInput, /pipe:0[\s\S]*pipe:1/, '音频格式转换应使用 ffmpeg 标准输入输出管道');
+assert.match(asrService, /audio\.normalizeAudioInput\(input\)/, 'GPU ASR复用内存音频规范化');
+assert.match(asrService, /samples: bytes\.toString\('base64'\)/, 'GPU进程协议传递浮点PCM');
+assert.doesNotMatch(asrWorker, /require\(['"]sherpa-onnx-node/, '原CPU入口不能重新加载模型');
 
 assert.match(nodeClient, /displayId/, 'Node 显示端 ASR 请求应携带显示端 ID');
 assert.match(nodeClient, /speechStartAt|speechEndAt/, 'Node 显示端 ASR 请求应携带语音时间信息');

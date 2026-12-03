@@ -1,3 +1,9 @@
+### 正式GPU集成共享内核
+
+- ✅ [2026-12-03] 扩展vk_llm的外部embedding、模型位置角度与可选deepstack输入，原CLI默认文本调用保持；当前固定Qwen3.5无deepstack，不启用该可选分支。
+  - 修改qwen35_vk.cpp/.h、llm_qk_rope.comp，新增llm_deepstack.comp并纳入Linux构建。位置数据复用既有缓冲，保持旧Adreno SSBO限制。
+  - 独立APK的CMake显式关闭正式GPU音频编译；共享JNI固定CPU语言/视觉并提供实际配置查询。Node测试6/6通过，主工程正式GPU文本/图片验收通过；原CLI回归结果见主工程本轮task。
+
 ### 独立 MNN 测试 APK
 
 - ✅ [2026-12-03] 完成独立Qwen3.5 0.8B蒸馏版Android测试APK，包名com.aasc.mnntest，支持文本/图片、本地核数配置、流式生成/停止/释放和进程内存/阶段耗时统计。本版固定开启思考，关闭模式按用户明确要求留到后续；没有网页版。

@@ -55,16 +55,18 @@ function normalizeStatus(displayId, status = {}) {
         queueDepth: Number.isInteger(status.queueDepth) && status.queueDepth >= 0
             ? status.queueDepth
             : 0,
-        error: typeof status.error === 'string' ? status.error : null
+        error: typeof status.error === 'string' ? status.error : null,
+        ...Object.fromEntries(['engine', 'backend', 'device'].filter(key => typeof status[key] === 'string').map(key => [key, status[key]]))
     };
 }
 
 class LlmRouter {
-    constructor({ maxQueueLength = 16, logger = () => {} } = {}) {
+    constructor({ maxQueueLength = 16, logger = () => {}, preferredDisplayId = null } = {}) {
         this.maxQueueLength = Number.isInteger(maxQueueLength) && maxQueueLength > 0
             ? maxQueueLength
             : 16;
         this.logger = logger;
+        this.preferredDisplayId = preferredDisplayId;
         this.displays = new Map();
         this.requests = new Map();
     }
@@ -118,6 +120,8 @@ class LlmRouter {
                 && display.ready
                 && display.loadedModelId === modelId)
             .sort((left, right) => {
+                const priority = Number(right.displayId === this.preferredDisplayId) - Number(left.displayId === this.preferredDisplayId);
+                if (priority) return priority;
                 const leftLoad = left.activeRequests + left.queueDepth;
                 const rightLoad = right.activeRequests + right.queueDepth;
                 return leftLoad - rightLoad || left.displayId.localeCompare(right.displayId);

@@ -17,6 +17,10 @@ struct EglScope {
     EGLDisplay dpy;
     EGLSurface surf;
     EGLContext ctx;
+    EGLDisplay previous_display = eglGetCurrentDisplay();
+    EGLSurface previous_draw = eglGetCurrentSurface(EGL_DRAW);
+    EGLSurface previous_read = eglGetCurrentSurface(EGL_READ);
+    EGLContext previous_context = eglGetCurrentContext();
     bool ok = false;
     EglScope(EGLDisplay d, EGLSurface s, EGLContext c) : dpy(d), surf(s), ctx(c) {
         if (dpy != EGL_NO_DISPLAY && ctx != EGL_NO_CONTEXT) {
@@ -25,7 +29,12 @@ struct EglScope {
     }
     ~EglScope() {
         if (ok) {
-            eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            // 推理可与WebView及其他GPU引擎共存，退出时恢复调用线程原有上下文。
+            if (previous_display != EGL_NO_DISPLAY && previous_context != EGL_NO_CONTEXT) {
+                eglMakeCurrent(previous_display, previous_draw, previous_read, previous_context);
+            } else {
+                eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
         }
     }
 };
@@ -1027,7 +1036,7 @@ void GlesSenseVoiceRuntime::destroy() {
         surf_ = EGL_NO_SURFACE;
     }
     if (dpy_ != EGL_NO_DISPLAY) {
-        eglTerminate(dpy_);
+        // EGL_DEFAULT_DISPLAY由同进程的ASR、声纹和WebView共享，不能在单个引擎析构时终止。
         dpy_ = EGL_NO_DISPLAY;
     }
     encoders_.clear();

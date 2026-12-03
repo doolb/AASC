@@ -341,10 +341,10 @@
                 <div class="control-buttons"><button class="control-btn" id="sleepSettingsBtn" onclick="Controls.showSleepModePanel()" title="按时段隐藏媒体/UI，降低夜间干扰">设置</button></div>
             </div>
             <div class="control-item">
-                <label>APK 大小核并发</label>
+                <label>APK CPU 核数（TTS / LLM）</label>
                 <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px;">
-                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                        <span style="font-size:13px;color:rgba(255,255,255,0.75);min-width:36px;">ASR</span>
+                    <div hidden style="display:none;">
+                        <span>旧版 ASR CPU 配置</span>
                         <span style="font-size:12px;color:rgba(255,255,255,0.55);">大核</span>
                         <input type="number" id="asrBigCoreCountInput" min="0" step="1" value="1" style="width:64px;padding:6px 8px;border:none;border-radius:6px;background:rgba(255,255,255,0.1);color:#fff;">
                         <span style="font-size:12px;color:rgba(255,255,255,0.55);">小核</span>
@@ -1396,6 +1396,7 @@
     <script src="js/chat2api.js"></script>
     <script src="js/sidebar-registry.js"></script>
     <script src="js/voiceprint-panel.js"></script>
+    <script src="js/gpu-inference-settings.js"></script>
     <script src="js/aasc-user-config.js"></script>
 
     <script>

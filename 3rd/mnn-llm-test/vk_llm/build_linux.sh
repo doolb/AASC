@@ -18,6 +18,7 @@ SHADERS=(
     llm_gqa_attn
     llm_swiglu
     llm_argmax
+    llm_deepstack
 )
 
 for s in "${SHADERS[@]}"; do

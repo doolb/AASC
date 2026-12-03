@@ -285,3 +285,13 @@ webPage:
 ```
 
 验证：Android JVM 全量单元测试 52 个通过；Debug APK 构建并安装到 `SM-N9500` 真机；独立开关、同时开启复用和旧 `denoise` 参数均完成 WAV 回归。
+
+
+## 正式GPU复用的EGL生命周期
+
+```text
+ASR/声纹调用 → 保存线程原EGL上下文与读写surface → 绑定自己的context → 恢复原状态
+单个运行时destroy → 删除自有GL资源/context/surface → 不调用共享display的eglTerminate
+声纹smooth=true → 请求低优上下文、缩小提交批次；false → 正常提交
+声纹片元着色器 → 独立头文件 → 正式构建器生成等价Vulkan MRT4 shader并验证SPIR-V
+```

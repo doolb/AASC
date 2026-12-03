@@ -16,7 +16,8 @@ public:
 
     // Run forward pass on `token_ids` starting at `start_pos`.
     // Returns argmax next token ID (and optionally reads back all 248320 logits for verification).
-    int forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits = nullptr);
+    int forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits = nullptr,
+                const float* embeddings = nullptr, const float* angles = nullptr, const float* deepstack = nullptr);
 
     const char* device_name() const { return device_name_; }
 
@@ -134,4 +135,9 @@ private:
     GpuQ4 lm_head_;
     int final_norm_off_ = 0;
     int invfreq_off_ = 0;
+    int angles_off_ = 0;
+    Buf buf_angles_, buf_deepstack_;
+    VkDescriptorSet ds_deepstack_ = VK_NULL_HANDLE;
+    VkPipelineLayout pl_deepstack_ = VK_NULL_HANDLE;
+    VkPipeline pipe_deepstack_ = VK_NULL_HANDLE;
 };

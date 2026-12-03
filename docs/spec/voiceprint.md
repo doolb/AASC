@@ -1,5 +1,19 @@
 # Android 显示端原生声纹识别实现文档（伪代码）
 
+## 当前GPU执行层（2026-12-03）
+
+```text
+桌面注册音频 → 公共16k音频层 → 常驻Vulkan Compute进程 → 512维向量 → 原权威库
+移动注册/匹配/分段音频 → GpuAudioNative → 默认OpenGL MRT4-FP16或Vulkan graphics MRT4-FP16
+双后端、防卡顿 → gpuInference权威配置；默认smooth=false
+VoiceprintEngine锁内换代 → 保留SpeakerEmbeddingManager、注册向量与阈值
+多人音频 → ORT Pyannote仅分割 → 每段GPU embedding → 余弦聚类 → 原匹配后处理
+长embedding音频 → 5秒有界分窗、长度加权聚合；GPU卷积/池化后沿用小型seg1尾部计算
+旧SpeakerEmbeddingExtractor和OfflineSpeakerDiarization不再由正式引擎创建
+```
+
+旧CPU提取器相关段落为历史记录，当前实现以[正式GPU伪代码](desktop-gpu-inference.md)为准；512维库格式和既有业务接口保持。
+
 ## 桥接口（window.NativeDisplay）
 
 ```

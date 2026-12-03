@@ -16,7 +16,7 @@ function buildWidgetData(gateway) {
 module.exports = {
     id: 'llm-server',
     name: '本地 LLM 网关',
-    description: '管理 Android MNNChat 本地 LLM 网关和显示端路由',
+    description: '管理桌面 GPU 和 Android CPU 本地 LLM 网关',
     target: 'server',
     mode: 'service',
     sidebar: { group: 'voiceService', tab: null, label: '本地 LLM', icon: '🧠', priority: 30 },
@@ -240,12 +240,17 @@ api.sendMessage({ type: 'llm.defaultModelMappings.get' });
             throw error;
         }
         pushWidgetUpdate();
+        gateway.acquireLocalExecutor?.();
+        let stopped = false;
         return {
             type: 'service',
             stop: async () => {
+                if (stopped) return;
+                stopped = true;
                 for (const unregister of unregisterRoutes.reverse()) {
                     if (typeof unregister === 'function') unregister();
                 }
+                gateway.releaseLocalExecutor?.();
                 pushWidgetUpdate();
             }
         };

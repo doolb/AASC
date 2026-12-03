@@ -217,6 +217,8 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     if (!create_pipe(spv_llm_swiglu, sizeof(spv_llm_swiglu), dsl_2_, sizeof(SwiPC), pl_swiglu_, pipe_swiglu_)) return false;
     if (!create_pipe(spv_llm_argmax, sizeof(spv_llm_argmax), dsl_3_, sizeof(ArgPC), pl_argmax_, pipe_argmax_)) return false;
 
+    if (!create_pipe(spv_llm_deepstack, sizeof(spv_llm_deepstack), dsl_2_, sizeof(SwiPC) * 2, pl_deepstack_, pipe_deepstack_)) return false;
+
     // Pack weights into 3 banks (< 128 MB each for universal Vulkan 1.1 compatibility!)
     std::vector<uint8_t> w_host[3];
     std::vector<uint32_t> zs_host[3]; // packHalf2x16(zero_adj, scale) -> half bandwidth!
@@ -292,6 +294,8 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     final_norm_off_ = push_f(norms_host, model.final_norm);
     invfreq_off_ = static_cast<int>(norms_host.size());
     norms_host.insert(norms_host.end(), model.rope_inv_freq, model.rope_inv_freq + Qwen35Model::FA_ROPE_DIM / 2);
+    angles_off_ = static_cast<int>(norms_host.size());
+    norms_host.resize(norms_host.size() + size_t(max_prefill_) * 32);
     lm_head_ = pack_q4(model.lm_head, 2);
 
     // Upload all weight banks to device-local GPU memory
@@ -324,6 +328,8 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     // Activation scratch buffers
     size_t mp = static_cast<size_t>(max_prefill_);
     if (!mk_host(mp * 1024 * sizeof(float), buf_x_host_)) return false;
+    if (!mk_host(mp * 32 * sizeof(float), buf_angles_)) return false;
+    if (!mk_host(mp * 3 * 1024 * sizeof(float), buf_deepstack_)) return false;
     if (!mk_dev(mp * 1024 * sizeof(float), buf_x_)) return false;
     if (!mk_dev(mp * 1024 * sizeof(float), buf_norm_)) return false;
     if (!mk_dev(mp * 6144 * sizeof(float), buf_qkv_)) return false;
@@ -343,6 +349,7 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     if (!mk_host(1024 * sizeof(int32_t), buf_pidx_)) return false;
 
     // Pre-allocate all persistent descriptor sets ONCE!
+    ds_deepstack_ = alloc_ds(dsl_2_, {buf_x_.buf, buf_deepstack_.buf});
     ds_rms_in_ = alloc_ds(dsl_3_, {buf_x_.buf, buf_norm_.buf, buf_norms_.buf});
     ds_conv_   = alloc_ds(dsl_4_, {buf_qkv_.buf, buf_conv_out_.buf, buf_conv_state_.buf, buf_conv_w_.buf});
     ds_recur_  = alloc_ds(dsl_7_, {buf_conv_out_.buf, buf_a_.buf, buf_b_.buf, buf_z_.buf, buf_rnn_state_.buf, buf_attn_out_.buf, buf_la_params_.buf});
@@ -408,15 +415,22 @@ void Qwen35VkRuntime::cmd_linear(VkCommandBuffer cmd, const GpuQ4& W, VkDescript
     }
 }
 
-int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits) {
+int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits,
+                              const float* embeddings, const float* angles, const float* deepstack) {
     int L = static_cast<int>(token_ids.size());
     if (L <= 0 || L > max_prefill_ || start_pos + L > max_seq_) return -1;
 
     // 1. Dequantize input token embeddings directly into host staging buffer (4 KB per token!)
     float* x_ptr = static_cast<float*>(buf_x_host_.mapped);
     for (int t = 0; t < L; t++) {
-        model_->embed_token(token_ids[t], x_ptr + size_t(t) * Qwen35Model::HIDDEN);
+        if (embeddings) memcpy(x_ptr + size_t(t) * Qwen35Model::HIDDEN,
+                               embeddings + size_t(t) * Qwen35Model::HIDDEN, Qwen35Model::HIDDEN * sizeof(float));
+        else model_->embed_token(token_ids[t], x_ptr + size_t(t) * Qwen35Model::HIDDEN);
+        float* destination = static_cast<float*>(buf_angles_.mapped) + size_t(t) * 32;
+        for (int i = 0; i < 32; ++i) destination[i] = angles ? angles[size_t(t) * 32 + i] : (start_pos + t) * model_->rope_inv_freq[i];
     }
+
+    if (deepstack) memcpy(buf_deepstack_.mapped, deepstack, size_t(3) * L * 1024 * sizeof(float));
 
     // Helper to flush & wait command buffer so no single GPU submission ever hits Adreno's 2s watchdog!
     auto flush_cmd = [&]() -> bool {
@@ -437,6 +451,8 @@ int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, s
 
     if (!begin_cmd()) return -1;
 
+    VkBufferCopy position_copy{0, VkDeviceSize(angles_off_) * sizeof(float), VkDeviceSize(L) * 32 * sizeof(float)};
+    vkCmdCopyBuffer(cmd_buf_, buf_angles_.buf, buf_norms_.buf, 1, &position_copy);
     VkBufferCopy cpy{0, 0, VkDeviceSize(L) * Qwen35Model::HIDDEN * sizeof(float)};
     vkCmdCopyBuffer(cmd_buf_, buf_x_host_.buf, buf_x_.buf, 1, &cpy);
     VkMemoryBarrier tmb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
@@ -493,7 +509,7 @@ int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, s
             // Split Q/Gate + QK RMSNorm(256) + Partial RoPE(64) + KV cache write
             vkCmdBindPipeline(cmd_buf_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_qk_);
             vkCmdBindDescriptorSets(cmd_buf_, VK_PIPELINE_BIND_POINT_COMPUTE, pl_qk_, 0, 1, &ds_qk_, 0, nullptr);
-            QkPC qpc{L, start_pos, fa_idx, max_seq_, G.q_norm_off, G.k_norm_off, invfreq_off_};
+            QkPC qpc{L, start_pos, fa_idx, max_seq_, G.q_norm_off, G.k_norm_off, angles_off_};
             vkCmdPushConstants(cmd_buf_, pl_qk_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(qpc), &qpc);
             vkCmdDispatch(cmd_buf_, static_cast<uint32_t>(L), 10, 1);
             barrier(cmd_buf_);
@@ -534,6 +550,15 @@ int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, s
 
         cmd_linear(cmd_buf_, G.down_proj, ds_lin_gate_x_[b], ds_lin_gate_x_[b], L, true);
         barrier(cmd_buf_);
+
+        // 图像中间特征在前三层输出后注入，顺序与模型导出图一致；文本请求保持原路径。
+        if (deepstack && li < 3) {
+            vkCmdBindPipeline(cmd_buf_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_deepstack_);
+            vkCmdBindDescriptorSets(cmd_buf_, VK_PIPELINE_BIND_POINT_COMPUTE, pl_deepstack_, 0, 1, &ds_deepstack_, 0, nullptr);
+            int32_t parameters[] = {L * 1024, li * L * 1024};
+            vkCmdPushConstants(cmd_buf_, pl_deepstack_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(parameters), parameters);
+            vkCmdDispatch(cmd_buf_, (L * 1024 + 63) / 64, 1, 1); barrier(cmd_buf_);
+        }
 
         // For large prefill (L > 1), flush every 4 layers so no submit ever triggers Adreno's 2s watchdog!
         if (L > 1 && ((li + 1) % 4 == 0)) {
@@ -577,6 +602,12 @@ int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, s
 }
 
 void Qwen35VkRuntime::destroy() {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+        destroy_buf(buf_angles_); destroy_buf(buf_deepstack_);
+        if (pipe_deepstack_) { vkDestroyPipeline(device_, pipe_deepstack_, nullptr); pipe_deepstack_ = VK_NULL_HANDLE; }
+        if (pl_deepstack_) { vkDestroyPipelineLayout(device_, pl_deepstack_, nullptr); pl_deepstack_ = VK_NULL_HANDLE; }
+    }
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         for (int b = 0; b < 3; b++) { destroy_buf(buf_w_[b]); destroy_buf(buf_zs_[b]); }

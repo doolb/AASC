@@ -107,3 +107,8 @@ Android 原生界面在已有录音或选择音频后启用“保存当前 WAV�
 - 使用 `res/models/sensevoice/zh.wav`（16 kHz、单声道、约 5.6 秒）注册 `z` 后，普通 ASR 的 `asrDenoise=1` 返回 `denoise=true`、`denoiseMs=959`；关闭时返回 `denoise=false`、`denoiseMs=0`。
 - 声纹单段使用 `asrDenoise=1&voiceprintDenoise=0` 命中 `z`，`similarityScore=1.0`、`threshold=0.5`，返回 `asrDenoiseMs=955`、`voiceprintDenoiseMs=0`；快速多段同样只对文字降噪，并返回一个 `z` 分段。
 - 两个开关同时打开时返回 `asrDenoiseMs=941` 和 `voiceprintDenoiseMs=941`，证明同一请求复用一次降噪结果；旧 `denoise=1` 请求同时打开两条链路并保持兼容。
+
+
+## 2026-12-03 正式GPU集成共享内核
+
+GLES ASR/声纹内核被主工程正式GPU入口按白名单复用。各运行时只释放自己的纹理、程序、上下文和surface，不终止与WebView/其他引擎共享的EGLDisplay；ASR补齐调用前后EGL上下文恢复。声纹GLES支持防卡顿的小批次提交/低优请求，着色器提取至vp_gles_shaders.h供正式Vulkan graphics MRT4生成器复用。独立APK既有CPU对照功能保持；正式端行为见主工程GPU设计。

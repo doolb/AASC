@@ -6722,6 +6722,8 @@
             const wsUrl = `${protocol}//${window.location.host}/display?displayId=${id}`;
 
             let socket = null;
+            let gpuStatusTimer = null;
+            let lastGpuStatus = '';
             try {
                 socket = new WebSocket(wsUrl);
             } catch (error) {
@@ -7003,6 +7005,35 @@
                         return;
                     }
 
+                    if (data.type === 'gpuInferenceConfig') {
+                        if (typeof nativeBridge?.gpuInferenceConfigureAsync !== 'function') {
+                            if (nativeBridge && socket.readyState === 1) socket.send(JSON.stringify({ type: 'gpuInferenceStatus',
+                                status: { supported: false, error: '当前APK不支持GPU语音配置，请更新APK' } }));
+                            console.warn('[GPU] 当前APK不支持GPU语音配置，请更新APK');
+                            return;
+                        }
+                        window.onGpuInferenceStatus = status => {
+                            console.log('[GPU] 原生运行状态', status);
+                            if (socket?.readyState === 1) socket.send(JSON.stringify({ type: 'gpuInferenceStatus', status }));
+                        };
+                        try {
+                            nativeBridge.gpuInferenceConfigureAsync(JSON.stringify(data.config));
+                            if (!gpuStatusTimer && typeof nativeBridge.gpuInferenceStatus === 'function') {
+                                // 模型按需加载，轻量状态查询让控制端及时看到实际就绪状态。
+                                gpuStatusTimer = setInterval(() => {
+                                    try {
+                                        const value = nativeBridge.gpuInferenceStatus();
+                                        if (value !== lastGpuStatus && socket.readyState === 1) {
+                                            lastGpuStatus = value;
+                                            window.onGpuInferenceStatus(JSON.parse(value));
+                                        }
+                                    } catch (error) { console.warn('[GPU] 状态查询失败', error); }
+                                }, 5000);
+                            }
+                        } catch (error) { console.error('[GPU] 配置应用失败', error); }
+                        return;
+                    }
+
                     if (data.type === 'voiceprintConfig') {
                         applyVoiceprintConfig(data);
                         return;
@@ -7214,6 +7245,7 @@
             };
 
             socket.onclose = function() {
+                clearInterval(gpuStatusTimer);
                 if (!isCurrentDisplaySocket(socket)) return;
                 window.DisplayMediaLibrary?.handleServerMessage({ type: 'displayMediaDisconnected' });
                 window.DisplayAppearanceControls?.handleDisconnected();

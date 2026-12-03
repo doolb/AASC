@@ -70,7 +70,7 @@ void main() {
 
     // Partial RoPE on first 64 dims (half-split: pair (i, i+32) for i=0..31)
     if (tid < 32) {
-        float ang = float(pos) * nw[pc.invfreq_off + tid];
+        float ang = nw[pc.invfreq_off + t * 32 + tid];
         float c = cos(ang), s = sin(ang);
         float x0 = sx[tid], x1 = sx[tid + 32];
         sx[tid]      = x0 * c - x1 * s;

@@ -23,7 +23,7 @@ test('正式 APK 使用服务器分发 GTCRN 模型并保留快速多段实现',
     assert.match(bridge, /asrRecognizeAsyncWithOptions/);
     assert.match(bridge, /DenoiseAudioPolicy\.prepare/);
     assert.match(bridge, /VoiceprintFastPath\.representatives/);
-    assert.match(voiceprint, /numClusters = speakerCount/);
+    assert.match(voiceprint, /dz\.process\(samples, requestedSpeakerCount, ::extract\)/);
 });
 
 test('正式显示端固定中文，降噪由声纹面板统一配置', () => {

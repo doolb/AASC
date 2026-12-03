@@ -10,6 +10,7 @@
 - 画面适配：支持多种画面填充模式（适应、高度铺满、宽度铺满、裁剪）
 - 旋转裁剪：支持 0°、90°、180°、270° 旋转和实时裁剪
 - 定时提醒：支持临时提醒和每天提醒，语音播报和弹窗提示
+- 本地推理：Linux x64桌面GPU语音及Qwen图文；Android语音可选OpenGL/Vulkan MRT4-FP16，LLM保持CPU。见[GPU推理说明](docs/usage/gpu-inference.md)。
 - AI 助手：内置 AI 聊天助手功能（基于 OpenAI API）
 - MMD 显示端：支持 MindAR/IMU 相机定位、独立重力锚点旋转、Ammo/刚体 XPBD 与风场、本地模型/VMD、相机动作和阴影参数；2026-10-02 功能已合入源码，待正式服务包发布。使用说明见 `docs/usage.md`。
 - 独立 MMD-AR 网页：「动作 → MPL 动作」可粘贴已生成的 MPL，在浏览器编译为 VMD 后播放、下载或恢复原动作；支持 PMX，不调用 LLM。运行 `npm run build:web:mmd-ar-test` 生成网页，详见 `docs/usage.md`。

@@ -61,6 +61,9 @@ class MnnLlmEngine(
 
     fun threadCount(): Int = configuredThreadCount
 
+    @Synchronized
+    fun runtimeInfo(): JSONObject = JSONObject(nativeRuntimeInfo(nativePointer))
+
     fun generate(
         messagesJson: String,
         maxTokens: Int,
@@ -99,6 +102,7 @@ class MnnLlmEngine(
         listener: NativeProgressListener
     ): String
     private external fun nativeRelease(nativePointer: Long)
+    private external fun nativeRuntimeInfo(nativePointer: Long): String
     private external fun nativeResetCancel(nativePointer: Long)
     private external fun nativeCancel(nativePointer: Long)
 }

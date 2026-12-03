@@ -1,7 +1,7 @@
 {
   "minApk": true,
   "servicePackage": true,
-  "dependenciesPackage": false,
+  "dependenciesPackage": true,
   "taskCodePackage": false,
   "voiceDisplayNodePackage": false
 }

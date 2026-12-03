@@ -1,5 +1,7 @@
 # Android 显示端原生语音识别（SenseVoice / sherpa-onnx）设计文档
 
+2026-12-03正式执行层迁到GPU：ASR默认OpenGL MRT4-FP16，可选Vulkan MRT4-FP16，防卡顿默认关闭；配置沿用AASC权威广播。CPU识别线程池退出正式入口，旧调度信息只作兼容读取。下文AAR识别器为历史设计；当前方案及验收见[GPU集成设计](desktop-gpu-inference.md)。
+
 ## 概述
 
 在现有 `android-display` APK 中集成 **sherpa-onnx 官方 Android AAR**，作为服务器选择“显示端”时的 ASR 提供端。录音显示端仍只提交服务端公共 `/api/asr/recognize`，不会直接调用自己的 ASR。

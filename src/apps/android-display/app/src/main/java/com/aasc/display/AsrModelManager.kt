@@ -95,7 +95,7 @@ class AsrModelManager(
                         !okModel -> "模型下载失败"
                         !hashSaved -> "模型 hash 保存失败"
                         loadMemoryError || warmupMemoryError -> "设备内存不足，无法加载语音模型"
-                        !loadOk -> "模型加载自检失败"
+                        !loadOk -> AsrEngine.lastError.ifEmpty { "GPU模型加载自检失败" }
                         else -> "ASR 首次推理预热失败"
                     }
                     when {
@@ -107,7 +107,7 @@ class AsrModelManager(
                             File(tokensFile.parentFile, tokensFile.name + ".tmp").delete()
                         }
                         // 构造失败通常代表模型损坏，清掉模型文件；普通预热失败保留已校验文件，便于重试。
-                        !loadOk -> purgeModelFiles()
+                        !loadOk -> Unit // GPU/驱动失败不能删除已经通过hash验证的模型。
                         else -> {
                             File(modelFile.parentFile, modelFile.name + ".tmp").delete()
                             File(tokensFile.parentFile, tokensFile.name + ".tmp").delete()

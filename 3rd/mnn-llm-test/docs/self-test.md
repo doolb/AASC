@@ -33,3 +33,8 @@ npm run build:apk:mnn-test -> 构建成功，JVM8/8通过
 ```
 
 日志/结果位于tmp/mnn-test-20261203/：node-tests.log、build-thinking-on.log、device-smoke-final.json、ui-instrument.log、ui-smoke-final.json、installed-package-final.json。长时间连续生成、热降频及总体准确率没有测量。
+
+
+## 共享内核正式集成回归（2026-12-03）
+
+Node测试6/6通过。原vk_llm CLI默认参数不传外部embedding/位置/deepstack，继续作为文本数值对照；主工程GPU图文及Android CPU运行配置另在主工程设备测试验证，不把独立APK旧产物当作本次新APK。

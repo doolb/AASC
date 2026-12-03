@@ -163,6 +163,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = apkVersionCode
+        testInstrumentationRunner = "com.aasc.display.GpuInferenceInstrumentation"
         versionName = apkVersionName.ifEmpty {
             when {
                 offlineBuild -> "0.1.0-offline"

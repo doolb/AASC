@@ -1,3 +1,12 @@
+### 正式服务端 GPU 推理
+
+- ✅ [2026-12-03] 完成桌面GPU ASR/声纹与Qwen文本/图像的正式入口、移动GPU语音配置及移动CPU LLM约束，最终APK整体验收进行中。
+  - 新增src/native/gpu-inference、src/external/gpu和正式准备/host/service/device自测脚本；替换ASR/声纹CPU模型入口，根依赖移除sherpa-onnx-node。GPU worker真实ready、有限队列、资源SHA256、取消/退出清理与LLM有界恢复接入原网关和任务生命周期。
+  - 控制端经现有AASC配置流程分别设置ASR/声纹OpenGL MRT4-FP16（默认）或Vulkan MRT4-FP16、防卡顿默认关闭；原生引擎加锁换代、回报实际后端/设备/开关，移动LLM显式CPU文本及视觉。
+  - GPU单元14/14、定向集成22/22、APK编排4/4、独立MNN6/6；桌面真实GPU9项、正式HTTPS/WS5项通过，修复后音频6项复测通过。原CLI 6/6 token与CPU一致，视觉embedding参考余弦0.999999978；浏览器默认值与页面脚本验证通过。
+  - 修复共享EGL生命周期与Adreno540声纹conv3x3 SPIR-V链接问题；原生设备探针四种声纹组合余弦≥0.999695。DeX同进程第一轮已确认移动CPU图文与实际cpu/cpu配置，最终withserver APK构建后重测整组。
+  - 设计、伪代码、任务、使用与自测文档同步。Offline servicePackage/minApk/dependenciesPackage保持待出包true，其余未受影响项保持；本轮未生成签名Offline产物。详细结果及旧断言失败边界见docs/task/2026-12-03_桌面正式服务端GPU推理接入.md。
+
 ### 独立 Qwen3.5 MNN 测试 APK
 
 - ✅ [2026-12-03] 完成独立Qwen3.5 0.8B蒸馏版Android测试APK，包名com.aasc.mnntest，支持文本/图片、本地核数配置、流式生成/停止/释放和进程内存/阶段耗时统计。本版固定开启思考，关闭模式按用户明确要求留到后续；没有网页版。

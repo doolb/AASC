@@ -9,9 +9,8 @@ const voiceprintSource = fs.readFileSync(
     'utf8'
 );
 
-test('外部 APK 声纹模型加载时不向 sherpa-onnx 传入 AssetManager', () => {
-    assert.match(voiceprintSource, /SpeakerEmbeddingExtractor\(null,\s*SpeakerEmbeddingExtractorConfig/);
-    assert.match(voiceprintSource, /OfflineSpeakerDiarization\(null,\s*OfflineSpeakerDiarizationConfig/);
-    assert.doesNotMatch(voiceprintSource, /SpeakerEmbeddingExtractor\(appContext\.assets/);
-    assert.doesNotMatch(voiceprintSource, /OfflineSpeakerDiarization\(appContext\.assets/);
+test('正式APK声纹只创建GPU提取器，分割层不再隐藏第二份CPU embedding', () => {
+    assert.match(voiceprintSource, /GpuAudioNative\.createVoiceprint\(embeddingModel,/);
+    assert.match(voiceprintSource, /GpuSpeakerDiarizer\(segmentationModel\)/);
+    assert.doesNotMatch(voiceprintSource, /SpeakerEmbeddingExtractor\(|OfflineSpeakerDiarization\(/);
 });

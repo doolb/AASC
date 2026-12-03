@@ -1,6 +1,8 @@
 // 临时 render 刷新诊断默认关闭，保留埋点便于后续现场需要时重新开启。
 const WEBSOCKET_RENDER_REFRESH_DIAGNOSTICS_ENABLED = false;
 const CONTROL_REMOTE_CONFIG_HANDLERS = Object.freeze({
+    gpuInferenceConfig: data => window.GpuInferenceSettings?.apply(data),
+    gpuInferenceStatus: data => window.GpuInferenceSettings?.applyStatus(data),
     taskMediaSources: data => window.MediaLibrary?.handleTaskMediaSources(data),
     bilibiliDownload: data => window.MediaLibrary?.handleBilibiliDownload(data),
     quarkDirectoryDownload: data => window.MediaLibrary?.handleQuarkDirectoryDownload(data),

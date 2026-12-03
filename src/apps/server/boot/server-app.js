@@ -53,6 +53,14 @@ const ttsAudioCache = require('../../../external/tts/tts-audio-cache');
 const { normalizeAudioCacheMaxMiB } = require('../../../external/tts/tts-audio-cache-config');
 const { serveTtsAudio } = require('../modules/tts/tts-audio-http');
 const asr = require('../../../external/asr/asr-service');
+const { createGpuInferenceConfig } = require('../modules/config/gpu-inference-config');
+const gpuInferenceConfig = createGpuInferenceConfig({
+    config,
+    broadcast: message => {
+        broadcastToControls(message);
+        displayClients.forEach((_, displayId) => sendToDisplay(displayId, message));
+    }
+});
 const timeListener = require('../../web-mediacenter/modules/time/time-listener-app-service');
 const chat = require('../../../external/llm/llm-service');
 const reminder = require('../../web-mediacenter/modules/reminder/reminder-app-service');
@@ -533,17 +541,43 @@ function getLlmDefaultModelMappingValidationContext() {
 }
 
 const llmRouter = new LlmRouter({
+    preferredDisplayId: '@server-gpu',
     maxQueueLength: config.get('llm.maxQueueLength', 16),
     logger: (event, data) => log('LLM', `${event}: ${JSON.stringify(data)}`)
 });
+const { DesktopLlmExecutor, LOCAL_GPU_ID, MODEL_ID: DESKTOP_GPU_MODEL_ID } = require('../modules/llm/desktop-llm-executor');
+let desktopLlmExecutor = null;
 const llmGatewayService = new LlmGatewayService({
     modelManifestService: llmModelManifestService,
     router: llmRouter,
-    sendToDisplay: (displayId, message) => sendToDisplay(displayId, message),
+    sendToDisplay: (displayId, message) => displayId === LOCAL_GPU_ID
+        ? desktopLlmExecutor?.send(message) === true : sendToDisplay(displayId, message),
     logger: (event, data) => log('LLM', `${event}: ${JSON.stringify(data)}`),
     requestTimeoutMs: config.get('llm.requestTimeoutMs', 120000),
-    getDefaultModelMappings: getLlmDefaultModelMappings
+    getDefaultModelMappings: getLlmDefaultModelMappings,
+    startLocalExecutor: startDesktopLlmExecutor,
+    stopLocalExecutor: () => {
+        llmGatewayService.handleDisplayDisconnect(LOCAL_GPU_ID);
+        desktopLlmExecutor?.destroy();
+        desktopLlmExecutor = null;
+    }
 });
+function startDesktopLlmExecutor() {
+    if (ANDROID_NODE_POLICY.enabled || config.get('llm.desktopGpuEnabled', true) !== true) return;
+    try {
+    const modelDirectory = llmModelManifestService.getModelDirectory(DESKTOP_GPU_MODEL_ID);
+    if (modelDirectory) {
+        desktopLlmExecutor = new DesktopLlmExecutor({ modelDirectory,
+            timeoutMs: config.get('llm.requestTimeoutMs', 120000),
+            maxQueueLength: config.get('llm.maxQueueLength', 16),
+            emit: message => {
+                llmGatewayService.handleDisplayMessage(LOCAL_GPU_ID, message);
+                if (message.type === 'llm.status') broadcastToControls({ type: 'llm.status', ...llmRouter.getDisplayStatus(LOCAL_GPU_ID) });
+            } });
+        desktopLlmExecutor.start().catch(error => logError('LLM GPU', error.message));
+    }
+    } catch (error) { logError('LLM GPU', `本机模型不可用: ${error.message}`); }
+}
 const PLAYBACK_PROGRESS_PERSIST_INTERVAL_MS = 1000;
 const displayProgressPersistAt = new Map();
 const displayConversationTimers = new Map();
@@ -1538,9 +1572,11 @@ async function startServer() {
             // 注册显示端消息 handler // 委托给现有的 handleDisplayMessageFallback
             registerTextMediaDisplayHandlers({
                 wsServer,
+                // GPU运行状态复用同一显示端消息注册器，保证新版消息能够进入权威状态分支。
                 displayTypes: ['backgroundMediaStatus', 'chatAction', 'setChatTtsSelection', 'getChatTtsConfig', 'getTtsProviderVoices', 'previewTtsVoice', 'getChatModelTierConfig', 'setChatModelTierSelection', 'cancelChatImage', 'setDisplayVoiceListeningConfig', 'setControlThemeConfig', 'setDisplayBackgroundGlowConfig', 'setDisplayTtsBackgroundOpacityConfig', 'canvasSize', 'browserInfo', 'voiceInput', 'voiceStatus', 'voiceCaptureStatus', 'audioInputDevices', 'audioOutputDevices', 'audioOutputStatus', 'voiceConversationTtsFinished', 'voiceTtsPlaybackFinished', 'mediaNameTts', 'textInputAnnouncement', 'voiceVadNoiseResult', 'displayRecordingStatus', 'displayRecordingChunk', 'displayRecordingResult', 'displayCameraDevices', 'displayCameraStatus', 'displayCameraFrame', 'displayCameraResult', 'capabilities', 'cpuStatus', 'commandAck', 'videoProgress', 'audioProgress', 'playlistProgress', 'playlistNeedNext', 'playlistCacheStatus', 'displayPlaylistRequest', 'displayPlaylistCancel', 'displayQuickControl', 'tempMediaInfo', 'htmlProgress', 'controlScreenshot', 'sleepStateReport', 'playStateReport', 'textProgress', 'getChatContextUsage', 'chatMessage', 'displayChatVisibility', 'gameMove', 'gameView', 'gameRecover', 'mmdVisibilityRequest', 'tts'],
                 handleDisplayMessage: handleDisplayMessageFallback
             }, textMediaTtsService);
+            wsServer.registerHandler('gpuInferenceStatus', (data, ctx) => handleDisplayMessageFallback(ctx.displayId, data, ctx.ws));
 
             // audioChunk handler：显示端→服务端的音频流识别 // 分片累积后调 asr.recognize
             const audioChunkSessions = new Map();
@@ -1636,6 +1672,7 @@ async function startServer() {
                 'getConversationConfirmationConfig', 'setConversationConfirmationConfig',
                 'getVoiceConversationConfig', 'setVoiceConversationConfig',
                 'getAsrLongQueueConfig', 'setAsrLongQueueConfig',
+                'getGpuInferenceConfig', 'setGpuInferenceConfig',
                 'getChat2ApiRemoteLoginConfig', 'setChat2ApiRemoteLoginConfig',
                 'getTemporaryConversation', 'clearTemporaryConversation',
                 'startTemporaryConversation',
@@ -4570,24 +4607,25 @@ app.post('/api/config/cpuAffinity', (req, res) => {
 });
 
 app.get('/api/config/asrMode', (req, res) => {
-    const mode = config.get('asr.mode', 'embedded');
+    const mode = asr.getMode();
     res.json({ status: 'success', mode });
 });
 
 app.post('/api/config/asrMode', (req, res) => {
     try {
-        const { mode } = req.body;
-        if (mode !== 'embedded' && mode !== 'isolated') {
-            return res.status(400).json({ status: 'error', message: 'mode 必须是 embedded 或 isolated' });
+        const requestedMode = req.body.mode;
+        if (!['gpu', 'embedded', 'isolated'].includes(requestedMode)) {
+            return res.status(400).json({ status: 'error', message: 'ASR仅支持GPU模式' });
         }
+        // 旧客户端仍可提交历史模式名，权威回包始终报告真实GPU执行模式。
+        const mode = 'gpu';
         config.set('asr.mode', mode);
 
         const asrConfig = config.get('asr', {});
         asrConfig.mode = mode;
         if (isServerAsrEnabled()) asr.reset(asrConfig);
 
-        const modeLabel = mode === 'isolated' ? '独立进程' : '内嵌';
-        log('语音', `ASR 模式切换为: ${modeLabel}`);
+        log('语音', 'ASR使用GPU常驻进程');
 
         broadcastToControls({
             type: 'asrModeChanged',
@@ -4903,6 +4941,7 @@ app.get('/api/asr/status', (req, res) => {
         device,
         serverEnabled: isServerAsrEnabled(),
         mode: asr.getMode(),
+        gpu: device === 'server' ? asr.snapshot() : null,
         isolatedProcessEnabled: config.get('asr.isolateProcess.enabled', false)
     });
 });
@@ -7024,6 +7063,9 @@ function requestManagedServerRestart(delayMs = 100) {
         });
 
         tui.destroy();
+        desktopLlmExecutor?.destroy();
+        asr.destroy?.();
+        voiceprintService.release();
         void shutdownManagedRuntimes(0);
     }, Number.isFinite(delayMs) ? Math.max(0, delayMs) : 100);
 }
@@ -7039,6 +7081,9 @@ async function shutdownManagedRuntimes(exitCode) {
     if (processShutdownStarted) return;
     processShutdownStarted = true;
     try {
+        desktopLlmExecutor?.destroy();
+        asr.destroy?.();
+        voiceprintService.release();
         if (aascNodeConnector) {
             aascNodeConnector.stop();
             aascNodeConnector = null;
@@ -8799,6 +8844,7 @@ wss.on('connection', (ws, req) => {
             deviceKey: normalizeVoiceInputDeviceKey(displayClients.get(displayId)?.state.voiceInputDeviceKey)
         }));
 
+        ws.send(JSON.stringify(gpuInferenceConfig.snapshot()));
         ws.send(JSON.stringify({
             type: 'audioOutputConfig',
             deviceKey: normalizeAudioOutputDeviceKey(displayClients.get(displayId)?.state.audioOutputDeviceKey)
@@ -9110,6 +9156,7 @@ wss.on('connection', (ws, req) => {
         void chatModelTierService.sendSnapshot(ws);
         ws.send(JSON.stringify({ type: 'ttsAudioCacheConfig', maxMiB: ttsAudioCache.limits.maxMiB }));
         ws.send(JSON.stringify(asrLongQueueSettings.snapshot()));
+        ws.send(JSON.stringify(gpuInferenceConfig.snapshot()));
         ws.send(JSON.stringify(doubaoWebViewSettings.snapshot()));
         ws.send(JSON.stringify(remoteLoginSettings.snapshot()));
         ws.send(JSON.stringify(ttsProviderWs.snapshot()));
@@ -9550,6 +9597,13 @@ async function handleChatModelTierMessage(ws, data) {
 }
 
 function handleDisplayMessageFallback(displayId, data, ws) {
+    if (data.type === 'gpuInferenceStatus') {
+        const display = displayClients.get(displayId);
+        if (display?.ws !== ws || !data.status || typeof data.status !== 'object') return;
+        display.state.gpuInferenceStatus = data.status;
+        broadcastToControls({ type: 'gpuInferenceStatus', displayId, status: data.status });
+        return;
+    }
     if (data.type === 'displayQuickControl') {
         if (displayClients.get(displayId)?.ws !== ws) return;
         const command = require('../modules/media/display-quick-control').normalizeQuickControl(data, displayId);
@@ -10907,6 +10961,7 @@ async function handleControlMessageFallback(data, ws) {
     }
 
     if (asrLongQueueSettings.handle(ws, data)) return;
+    if (await gpuInferenceConfig.handle(data, ws)) return;
     if (doubaoWebViewSettings.handle(ws, data)) return;
     if (remoteLoginSettings.handle(ws, data)) return;
 

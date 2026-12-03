@@ -312,7 +312,7 @@ class NativeBridge(
         offlineVoiceModelDirectory("sensevoice"),
         modelDirectoryProvider = { offlineVoiceModelDirectory("sensevoice") }
     )
-    // ASR 桥任务允许并发进入 AsrEnginePool；真实并发上限由 pool slot 队列控制，超额任务在池内排队。
+    // ASR 桥任务允许并发提交；正式GPU引擎内部串行执行，配置换代与推理共用生命周期锁。
     private val asrExecutor = Executors.newCachedThreadPool()
     private val denoiseEngine = SherpaDenoiseEngine()
     private val denoiseModelManager = DenoiseModelManager(webView.context)
@@ -369,6 +369,48 @@ class NativeBridge(
     private val asyncTimeoutExecutor = Executors.newSingleThreadScheduledExecutor()
     // CPU 配置应用可能触发 ASR/TTS native pool 换代，必须脱离 WebView JavaBridge 线程执行。
     private val cpuConfigExecutor = Executors.newSingleThreadExecutor()
+    private val gpuConfigExecutor = Executors.newSingleThreadExecutor()
+
+    /** GPU语音配置串行应用；长时间建模不阻塞WebView的Javascript接口线程。 */
+    @JavascriptInterface
+    fun gpuInferenceConfigureAsync(configJson: String): String {
+        return try {
+            val config = JSONObject(configJson)
+            fun read(kind: String): GpuAudioOptions {
+                val entry = config.getJSONObject(kind)
+                require(entry.get("smooth") is Boolean) { "防卡顿必须为布尔值" }
+                return GpuAudioOptions(entry.getString("backend"), entry.getBoolean("smooth"))
+            }
+            val asrOptions = read("asr"); val voiceprintOptions = read("voiceprint")
+            gpuConfigExecutor.execute {
+                val result = try {
+                    val asrOk = AsrEngine.configureGpu(asrOptions)
+                    val voiceprintOk = VoiceprintEngine.configureGpu(voiceprintOptions)
+                    JSONObject(gpuInferenceStatus()).put("ok", asrOk && voiceprintOk)
+                        .put("requested", config)
+                } catch (failure: Exception) {
+                    JSONObject().put("ok", false).put("error", failure.message)
+                }
+                mainHandler.post {
+                    webView.evaluateJavascript("window.onGpuInferenceStatus && window.onGpuInferenceStatus($result)", null)
+                }
+            }
+            JSONObject().put("accepted", true).toString()
+        } catch (failure: Exception) { JSONObject().put("accepted", false).put("error", failure.message).toString() }
+    }
+
+    @JavascriptInterface
+    fun gpuInferenceStatus(): String {
+        fun state(options: GpuAudioOptions, ready: Boolean, device: String, error: String): JSONObject = JSONObject()
+            .put("ready", ready).put("backend", options.backend).put("device", device)
+            .put("smooth", options.smooth).put("smoothEffective", if (options.smooth) "small-batches" else "off")
+            .put("error", error)
+        return JSONObject()
+            .put("asr", state(AsrEngine.gpuOptions(), AsrEngine.isLoaded, AsrEngine.device, AsrEngine.lastError))
+            .put("voiceprint", state(VoiceprintEngine.options(), VoiceprintEngine.ready, VoiceprintEngine.gpuDevice, VoiceprintEngine.lastError))
+            .put("llm", JSONObject().put("backend", "cpu"))
+            .toString()
+    }
     private val cpuConfigLock = Any()
     private var cpuConfigPending: CpuConfigRequest? = null
     private var cpuConfigRunning = false
@@ -883,7 +925,7 @@ class NativeBridge(
     }
 
     // 一次性识别：输入裸 PCM（16kHz mono s16le）的 base64，同步返回 {"text":"..."} 或 {"error":"..."}
-    // ASR 桥任务可并发提交到 cached executor，真实推理并发由 AsrEnginePool 槽位限制；桥调用最多等待 60 秒。
+    // ASR 桥任务可并发提交到 cached executor，真实GPU推理由引擎锁串行保护；桥调用最多等待 60 秒。
     @JavascriptInterface
    fun asrRecognize(pcmBase64: String): String {
         return try {

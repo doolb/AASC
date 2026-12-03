@@ -1,5 +1,7 @@
 # Android 显示端原生声纹识别设计补充
 
+2026-12-03正式embedding入口已改为GPU：桌面Vulkan Compute、移动默认OpenGL MRT4-FP16/可选Vulkan graphics MRT4-FP16，防卡顿默认关闭。保留512维权威库、阈值和门控；多人路径保留Pyannote分割，所有声纹特征由GPU提取，不再另载完整CPU diarization embedding模型。详见[GPU集成设计](desktop-gpu-inference.md)。
+
 ## 2026-09-19 声纹模型启动预热与注册等待
 
 ### 目标

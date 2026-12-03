@@ -16,7 +16,7 @@ public:
     VpGlesRuntime() = default;
     ~VpGlesRuntime();
 
-    bool init(const Eres2NetModel& model, int initial_max_T = 400, bool allow_fp16 = true);
+    bool init(const Eres2NetModel& model, int initial_max_T = 400, bool allow_fp16 = true, bool low_priority = false);
     bool run(const float* x_t80, int T, std::vector<float>& emb_out);
     void destroy();
 
@@ -76,6 +76,7 @@ private:
     EGLSurface surf_ = EGL_NO_SURFACE;
     EGLContext ctx_ = EGL_NO_CONTEXT;
     bool use_fp16_ = false;
+    bool low_priority_ = false;
     GLuint fbo_ = 0, fbo_mrt4_ = 0, vao_ = 0, dummy_arr_ = 0;
     Prog1x1 p1x1_;
     Prog3x3 p3x3_;

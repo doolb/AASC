@@ -2,6 +2,14 @@ cmake_minimum_required(VERSION 3.22.1)
 
 project(aasc_android_native)
 
+# 正式GPU语音库与桌面共用源码及已校验的SPIR-V，不引用独立测试APK的JNI入口。
+option(AASC_BUILD_GPU_AUDIO "Build formal GPU ASR and voiceprint" ON)
+if(AASC_BUILD_GPU_AUDIO)
+    get_filename_component(AASC_PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../../.." ABSOLUTE)
+    set(GPU_GENERATED "${AASC_PROJECT_ROOT}/build/desktop-gpu/generated" CACHE PATH "GPU shader headers")
+    add_subdirectory("${AASC_PROJECT_ROOT}/src/native/gpu-inference" "${CMAKE_CURRENT_BINARY_DIR}/gpu-inference")
+endif()
+
 add_library(cpu_affinity SHARED cpu_affinity.cpp)
 target_link_libraries(cpu_affinity log)
 

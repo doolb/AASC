@@ -172,10 +172,13 @@ async function buildApk(options = {}) {
     if (profile.embeddedNode && !profile.updateOnly) validateReleaseRuntimeContext(runtimeContext);
 
     await fs.promises.mkdir(plan.buildRoot, { recursive: true });
+    const buildTemporary = path.join(plan.buildRoot, "tmp");
+    await fs.promises.mkdir(buildTemporary, { recursive: true });
     const androidHome = process.env.ANDROID_HOME || '/opt/android-sdk';
     const commandEnvironment = {
         ...process.env,
-        ANDROID_HOME: androidHome
+        ANDROID_HOME: androidHome,
+        TMPDIR: buildTemporary
     };
     const mnnBuildConfig = resolveMnnBuildConfig({
         projectRoot,
@@ -189,6 +192,11 @@ async function buildApk(options = {}) {
         stdio: 'inherit'
     });
     await runCommand(commandRunner, process.env.npm_execpath || 'npm', ['run', 'prepare:android-asr-shared'], {
+        cwd: projectRoot,
+        env: commandEnvironment,
+        stdio: 'inherit'
+    });
+    await runCommand(commandRunner, process.env.npm_execpath || 'npm', ['run', 'prepare:gpu-inference', '--', '--shaders-only'], {
         cwd: projectRoot,
         env: commandEnvironment,
         stdio: 'inherit'
@@ -207,6 +215,8 @@ async function buildApk(options = {}) {
     const gradlePath = path.join(plan.androidAppDir, 'gradlew');
     const gradleArgs = [
         ':app:assembleDebug',
+        `-Djava.io.tmpdir=${buildTemporary}`,
+        '-Pkotlin.compiler.execution.strategy=in-process',
         `-PaascProfile=${profileName}`,
         `-PaascOffline=${profile.offline}`,
         `-PaascEmbeddedNode=${profile.embeddedNode}`,

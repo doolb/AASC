@@ -1,5 +1,15 @@
 # Android MNNChat 本地 LLM 与模型分流设计
 
+## 2026-12-03 GPU语音接入后的移动LLM约束
+
+```text
+移动gpuInference配置 → 仅ASR与声纹；LLM配置不读取该对象
+MNN JNI加载 → backend_type=cpu、visual backend_type=cpu → 保留原CPU核数/亲和性与图文输入
+runtimeInfo → 读取实际dump_config并返回backend、visualBackend → 真机验收必须均为cpu
+桌面GPU LLM → 独立worker与既有网关节点，不改变移动MNN执行路径
+```
+
+
 ## 状态
 
 本设计已于 2026-09-12 确认，第一阶段服务端、Android bridge、WebSocket、控制页面、LLM 能力开关和 ModelScope 模型目录实现已落地；2026-09-13 已使用官方 MNN 3.6.1 固定提交构建、安装并在真实设备上完成文本、关闭思考和图片协议验收。本次修正补齐服务器统一下载、缓存校验和本地分发流程，并修复 LLM CPU 配置的 `thread_num` 未进入官方 MNN 主配置、配置变更不能在下一条推理生效的问题。本次增量已完成推理结束后的模型身份与线程数预检查、异步 CPU 配置实际应用确认和失败重试保护，并保留下一次推理前的最终校验。2026-09-13 进一步确认视觉模型的 `mllm.thread_num` 也必须与顶层线程数同步，已完成 native 双 runtime 配置修正。当前增量已完成：offline APK 内置并默认加载 `qwen3.5-0.8b-claude-opus-distilled-mnn`；模型只随 APK assets 解压一次，运行时直接使用已安装目录，不再复制权重到在线模型 active 目录。

@@ -1,0 +1,225 @@
+# 正式服务端 GPU 推理接入伪代码（桌面与移动）
+
+状态：已授权并实现，真实验收结果见对应task。以下以当前代码契约为准。
+
+桌面语言采用自研Vulkan内核，视觉采用固定官方MNN Vulkan buffer模块。当前固定模型无deepstack；图像注入image_embeds及模型位置角度，Tokenizer启用LLM_USE_JINJA。
+
+```text
+视觉原始Net、无KV缓存Attention节点 → 保持Q/K/V/Mask与输出索引
+原Attention → Q/K/V转为按头布局 → GPU MatMul(Q,K转置)/sqrt(headDim)
+注意力分数、原Mask → 相加 → GPU Softmax → GPU MatMul(probability,V)
+结果 → 还原原布局及动态形状 → 原后继节点
+改写只在内存进行，原模型文件及固定摘要保持；GPU runtime显式绑定原外部权重文件
+CPU独立参考 → 原始融合Attention；正式GPU → 等价基础算子，逐层与最终向量核对
+```
+
+## 已有声明
+
+```text
+asr.init / reset / recognize / isReady / getMode
+asr.readWavFileFromPath / readWavFileFromBuffer
+voiceprintService.extractEmbedding / release / dim
+voiceprintStore.getDb / add / remove
+LlmRouter.displays / requests / acquire / release
+LlmGatewayService.validateRequest / startRequest / cancel
+config.get / set
+```
+
+## 执行对象
+
+```text
+DesktopGpuClient { process, ready, pending, queue, activeRequest, lastError }
+DesktopGpuRequest { type, requestId, operation, payload }
+DesktopGpuEvent { type, requestId, backend, device, text, embedding, error }
+DesktopGpuRuntime { supported, ready, backend, hardwareDevice, modelId, error }
+DesktopLlmExecutor { runtime, modelId, contextLimit, activeRequest, queue }
+```
+
+## 准备与启动
+
+```text
+已确认的目标平台、内核源码白名单、着色器、固定模型清单 → 正式构建脚本
+正式构建脚本 → 编译并验证硬件 GPU 可执行程序 → 项目运行资源目录
+运行中的资源更新 → 写请求独占临时文件 → 原子rename程序与动态库 → 最后原子替换清单
+代码根AASC_CODE_ROOT或当前模块根 → 定位运行程序与动态库；稳定数据根AASC_PROJECT_ROOT → 定位模型
+服务启动 → 识别 Android 策略 → 桌面目标读取 GPU 默认策略
+GPU 默认策略、稳定项目根、模型目录 → DesktopGpuClient
+原生进程 → 探测物理设备与驱动能力 → 选择受支持的 GPU 后端及精度
+无硬件 GPU或只有软件 Vulkan → 对应 runtime 不可用、保存诊断错误
+硬件设备、模型校验、引擎创建全部完成 → ready 事件 → 更新对应能力
+配置参数变更 → 现有 AASC 消息校验 → config.set → 广播规范化后的权威值
+连接初始化 → 补发当前权威配置；未收到配置 → 明确的 GPU 本地默认值
+```
+
+## 音频与 ASR
+
+```text
+HTTP 音频 Buffer 或历史文件路径 → 验证格式、采样率与通道 → 16k 单声道浮点样本
+文件路径 → 异步读取、复用Buffer解码；非WAV → ffmpeg管道，不阻塞Node事件循环
+原10MiB PCM16上传 → GPU Float32编码最大32MiB Base64，避免格式扩展后误缩短原支持时长
+过大输入或无效 WAV chunk → 拒绝；非 16k 输入 → 音频规范化
+空样本 → 空结果或现有明确错误，不调用模型
+样本、语言、ITN、requestId → 有限队列 → 已就绪的 GPU ASR runtime
+样本 → Fbank、LFR与CMVN → 容量受控的推理/分块 → GPU 结果 → CTC 文本
+识别文本 → 原有内容过滤、声纹门控与语音输入处理 → 保留既有响应契约
+达到队列上限 → 忙碌错误；未就绪 → 不可用错误
+GPU 初始化或执行失败 → 带请求 ID 的错误；不创建 CPU 模型
+```
+
+## 声纹
+
+```text
+注册或既有识别链路的音频 → 统一音频规范化 → VoiceprintFrontend
+特征、requestId → GPU ERes2Net-base → embedding
+embedding → 检查512维、有限数值和有效范数 → 普通数组
+注册请求、embedding → 原有 voiceprintStore.add → 原有权威库同步
+已有识别链路的embedding、权威库、当前阈值 → 余弦匹配 → speaker及诊断分数
+未命中 → speaker为空并沿用原门控；失败 → 不写入声纹库
+释放请求 → 排空或终止对应执行进程 → ready清除
+```
+
+## 本机 LLM
+
+```text
+llm-server任务启动、本机模型清单 → DesktopLlmExecutor → 原有网关执行节点
+Chat或Responses请求 → 现有validateRequest → 模型、目标与内容能力匹配
+显式Android目标 → 原有显示端路由；本机目标 → 已就绪的桌面GPU执行器
+桌面未指定目标且本机GPU就绪 → 优先本机GPU；原Android显式路由及其CPU能力保持
+不支持的模型或无效图片 → 明确能力错误；有效图片 → GPU视觉链路；不得丢弃内容或回退CPU
+文本消息、system角色、思考选项 → 模型聊天模板 → tokenizer → promptIds
+图片data URL → 格式与大小验证 → 请求独占图像资源 → 按模型规则预处理
+视觉权重与GPU视觉执行器 → 图像特征、位置网格及模型要求的中间特征
+promptIds、图像占位与特征 → 图文embedding与多模态位置编码；固定模型不启用deepstack
+图文embedding、位置编码 → GPU语言模型prefill与decode
+promptIds、生成预算 → 校验上下文总量与prefill容量 → 分块prefill
+本请求重置状态 → GPU prefill → 逐token decode → 按UTF-8边界输出chunk
+结束token或预算用尽 → completed与usage → 释放请求占用
+客户端断开或活动超时 → cancel(requestId) → 下一个安全边界停止
+取消后的迟到事件 → 忽略；下一个请求 → 独立重置模型状态
+```
+
+## 故障与清理
+
+```text
+llm-server首个实例启动 → 桌面GPU执行器初始化；后续实例 → 引用计数增加
+最后实例停止 → 取消本机请求、释放GPU执行器；再次启动 → 新执行器
+正式运行清单、平台、文件尺寸及SHA256 → 启动前核验；损坏资源 → 明确失败
+手机页面连接 → 配置应用后定期查询轻量GPU状态；断线 → 清除查询计时器
+模型加载完成后的实际设备与后端 → 既有gpuInferenceStatus广播 → 控制端刷新
+```
+
+```text
+worker退出、模型错误、GPU设备丢失 → 对应能力ready清除 → 拒绝受影响请求
+请求超时 → 取消或终止对应worker → 清理pending、计时器与队列占用
+请求可重试策略 → 有界重建；不得自动重放已经输出的生成请求
+桌面LLM取消/崩溃后ready=false → 服务存活时最多两次延迟重建 → 再上报ready供路由准入
+重建不重放旧请求；连续初始化失败 → 保留错误，等待任务重新启动
+任务停止或服务退出 → 停止接收 → 清理worker及GPU资源
+构建与发布状态 → 只标记最终实际影响的产物；未构建不复位已有true
+```
+
+## 自测
+
+```text
+临时配置、临时库、可控假worker → 验证请求隔离、队列、超时、崩溃、取消和无CPU回退
+真实硬件设备与固定模型 → 验证ASR文本、历史声纹兼容和LLM中文生成
+正式运行目录 → 验证模型、运行库、文件清单、缺失资源错误
+普通Android分流回归 → 既有请求语义保持；未覆盖的平台 → 明确列为未验收
+```
+
+## GPU图片能力与速度证据核查（2026-12-03）
+
+```text
+模型清单中的visual.mnn及visual.mnn.weight → 证明模型包包含视觉资源
+独立APK图片验收、主runtime与mllm的cpu配置 → 记录官方MNN路径的既有图片支持
+自研GPU CLI文本prompt、forward输入token_ids、文字embedding查表 → 记录当前仅文本实现
+原实现缺少视觉执行、特征注入及位置处理 → 解释历史测速只有文本；正式链路已补齐
+文本GPU测速报告 → 仅作为文本prefill/decode历史证据
+历史v2最快记录、当前v3源码 → 正式默认选型前分别核对版本与目标设备复测
+用户追加图片GPU接入 → 补齐视觉执行与图文融合；原“仅文本首轮”建议失效
+正式图片端到端验收 → 分别统计视觉编码、图文prefill、首token及decode
+```
+
+## 移动GPU权威配置
+
+```text
+GpuInferenceConfig { asr, voiceprint }
+GpuInferenceOptions { backend, smooth }
+缺少配置 → backend=opengl-mrt4-fp16、smooth=false
+backend选择集合 → opengl-mrt4-fp16、vulkan-mrt4-fp16
+控制端setGpuInferenceConfig消息 → 校验两项backend与布尔smooth → normalizedConfig
+normalizedConfig → config.set保存整体对象 → gpuInferenceConfig权威广播
+控制端及显示端连接初始化 → 当前gpuInferenceConfig快照
+显示端收到快照 → 异步原生GPU配置桥 → 串行配置处理与加锁引擎换代
+活动请求 → 持锁执行至结束；配置换代等待该锁 → 新请求使用实际已生效引擎
+实际backend、GPU设备、smooth调度方式与错误 → 回传运行状态
+旧APK缺桥 → 提示更新；不能报告已生效
+```
+
+## 移动ASR与声纹
+
+```text
+移动Node识别入口 → 现有AASC显示端请求 → APK原生ASR/声纹
+ASR模型与配置 → OpenGL MRT4-FP16或Vulkan graphics MRT4-FP16
+声纹模型与配置 → OpenGL MRT4-FP16或新增Vulkan graphics MRT4-FP16
+GPU引擎创建及预热成功 → 就绪；失败 → 对应能力错误，不启动CPU模型
+注册、完整音频匹配、分段后重提取 → 同一个GPU声纹提取契约
+多人分割、embedding及聚类 → 分开职责；移除旧diarization隐藏的CPU embedding重复加载
+GPU后端切换 → 512维声纹库和当前阈值保持
+smooth=false → 普通优先级与正常提交批次
+smooth=true → 请求低优队列或上下文、缩小GPU提交块
+无硬件低优支持 → 回报小块调度实际状态
+```
+
+## 移动LLM
+
+```text
+Android或Offline节点LLM请求 → 现有官方MNN CPU文本及图片流程
+GPU语音配置变更 → 仅更新ASR与声纹，不改变LLM backend
+用户既有LLM核数与亲和性 → 沿用现有CPU policy
+历史835文本测速 → 支持保留CPU选择；不作为新集成或图片性能验收
+```
+
+## DeX真机验收与共享EGL生命周期
+
+```text
+手机当前MainActivity显示屏 → 保持原displayId；验收不得迁移到默认屏
+仅debug构建 → 提供GpuInferenceTestActivity；校验独立测试APK与主APK签名一致
+DeX指定显示屏启动测试Activity → 复用主应用进程 → 从测试APK加载验收类
+测试类、当前Context、唯一runId → 逐项执行并落盘进度及最终报告
+正式release构建 → 不包含测试Activity和测试入口
+ASR与声纹各自EGLContext/Surface → 独立创建、释放；共享EGLDisplay → 留给进程管理
+每次推理 → 保存调用线程当前EGL状态 → 绑定自身上下文 → 完成后恢复
+ASR和声纹同时OpenGL → 推理均成功 → 切换ASR到Vulkan → 声纹OpenGL继续成功
+再切换声纹到Vulkan → ASR继续成功；保留512维历史声纹兼容与移动LLM CPU图文验收
+```
+
+```text
+DeX验收每项开始 → 主线程Choreographer记录帧间隔 → 后台执行加载及推理 → 移除回调
+帧间隔样本 → 记录样本数、平均/p95/最大间隔及超过33ms帧数
+同一设备后端、防卡顿开关各一轮 → 记录观察值，不把单次帧耗时声称为长期性能保证
+```
+
+```text
+APK构建 → 在profile构建目录创建临时目录 → TMPDIR与Gradle java.io.tmpdir指向该目录
+Kotlin编译 → 使用Gradle进程内策略 → 不继承旧Kotlin daemon的/tmp配额与错误临时目录
+```
+
+```text
+桌面默认执行路径 → 仅正式runtime平台目录并始终校验manifest
+正式资源缺失 → 清晰失败，不查找或启动build目录中的实验程序
+独立测试显式executable参数 → 允许指定测试构建，不绕过正式默认部署契约
+```
+
+```text
+prepare:gpu-inference发现MNN源码缓存缺失 → 克隆官方仓库至build/third_party/MNN并检出固定revision
+已有缓存revision不符 → 明确拒绝，不重置或覆盖已有缓存改动
+缓存满足revision → 复用本地源码，不访问网络；构建后正式运行只依赖平台资源清单
+```
+
+```text
+Adreno540真机原始声纹conv3x3 SPIR-V链接失败 → 独立原生graphics探针分离linear/conv/pool
+仅声纹conv片元shader → glslang -Os生成等价SPIR-V → 保留mediump与四个FP16输出
+其余shader → 保留既有无优化编译，避免旧Adreno Compute优化器已知问题
+SPIR-V校验、实际pipeline创建及完整embedding数值通过 → 才纳入正式APK
+```

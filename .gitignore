@@ -103,3 +103,12 @@ doubao-signatures.json.*.tmp
 
 # references 保存本地参考与采集资源，不纳入 Git
 **/references/
+
+# 正式GPU构建输出与平台运行资源（源码和模型输入继续跟踪）
+build/desktop-gpu/
+build/mnn-desktop-gpu/
+build/mnn-desktop-gpu-gcc14/
+src/native/gpu-inference/runtime/
+build/gpu-inference-host-results.json
+build/gpu-inference-device-results.json
+build/gpu-inference-service-results.json

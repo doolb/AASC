@@ -131,6 +131,9 @@ Java_com_aasc_display_MnnLlmEngine_nativeLoad(
         // 因此必须把同一个 policy 线程数写入两个主配置字段，避免其中一个
         // runtime 继续读取模型目录中的默认 4 线程。
         json sessionConfig = json::object();
+        // 移动LLM继续使用已验收的CPU路径，语音GPU开关不能改变文本或视觉runtime。
+        sessionConfig["backend_type"] = "cpu";
+        sessionConfig["mllm"]["backend_type"] = "cpu";
         sessionConfig["thread_num"] = threadNum;
         sessionConfig["mllm"]["thread_num"] = threadNum;
         auto* session = new mls::LlmSession(toString(env, configPath), sessionConfig, options, {});
@@ -228,6 +231,19 @@ Java_com_aasc_display_MnnLlmEngine_nativeRelease(JNIEnv*, jobject, jlong pointer
         gCancelFlags.erase(session);
     }
     delete session;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_aasc_display_MnnLlmEngine_nativeRuntimeInfo(JNIEnv* env, jobject, jlong pointer) {
+    try {
+        auto* session = reinterpret_cast<mls::LlmSession*>(pointer);
+        if (!session || !session->getLlm()) throw std::runtime_error("LLM未加载");
+        const auto config = json::parse(session->getLlm()->dump_config());
+        const auto result = json{{"backend", config.value("backend_type", "")},
+            {"visualBackend", config.value("mllm", json::object()).value("backend_type", "")},
+            {"threadCount", config.value("thread_num", 0)}};
+        return env->NewStringUTF(result.dump().c_str());
+    } catch (const std::exception& error) { throwIllegalState(env, error.what()); return nullptr; }
 }
 
 JNIEXPORT void JNICALL

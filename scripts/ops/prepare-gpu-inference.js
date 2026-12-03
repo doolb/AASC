@@ -1,0 +1,150 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
+
+const root = path.resolve(__dirname, '../..');
+const voiceSource = path.join(root, '3rd/tts-server/android-asr/vk_onnx');
+const output = path.join(root, 'build/desktop-gpu');
+const mnnRevision = 'd407447ed56c4121a11ccbd266dc184ca1ead0c2';
+
+async function writeChanged(file, content) {
+    try { if (await fs.promises.readFile(file, 'utf8') === content) return; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await fs.promises.writeFile(file, content);
+}
+
+async function atomicCopy(source, destination, executable = false) {
+    const temporary = `${destination}.${process.pid}.tmp`;
+    try {
+        await fs.promises.copyFile(source, temporary);
+        if (executable) await fs.promises.chmod(temporary, 0o755);
+        await fs.promises.rename(temporary, destination);
+    } finally { await fs.promises.rm(temporary, { force: true }); }
+}
+
+function run(file, args) {
+    return new Promise((resolve, reject) => {
+        const temporary = path.join(root, 'tmp/gpu-build');
+        fs.mkdirSync(temporary, { recursive: true });
+        const child = spawn(file, args, { cwd: root, stdio: 'inherit', env: { ...process.env, TMPDIR: temporary } });
+        child.once('error', reject);
+        child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${file} 失败(${code})`)));
+    });
+}
+
+// 所有着色器由受版本控制源码重新编译，正式APK和Linux构建共用生成目录。
+async function generateShaders(target) {
+    await fs.promises.mkdir(target, { recursive: true });
+    const groups = {
+        shaders_spv: ['embed_pe', 'layernorm', 'quantize_row', 'qlinear', 'qlinear_fp16', 'qlinear_int8',
+            'mha_qk', 'mha_softmax', 'mha_pv', 'fsmn_conv', 'gfx_fullscreen_vert', 'gfx_embed_pe', 'gfx_ln_stats',
+            'gfx_ln_apply', 'gfx_qlinear', 'gfx_mha_qk', 'gfx_sm_stats', 'gfx_mha_pv', 'gfx_fsmn', 'gfx_copy', 'gfx_ctc_argmax'],
+        vp_shaders_spv: ['vp_conv1x1', 'vp_conv3x3', 'vp_conv1x1_fp16', 'vp_conv3x3_fp16', 'vp_stats_pool'],
+        llm_shaders_spv: ['llm_q4_gemv', 'llm_q4_gemm', 'llm_rmsnorm', 'llm_deltanet_conv', 'llm_deltanet_recur',
+            'llm_qk_rope', 'llm_gqa_attn', 'llm_swiglu', 'llm_argmax', 'llm_deepstack']
+    };
+    for (const [header, names] of Object.entries(groups)) {
+        let content = '#pragma once\n#include <cstdint>\n';
+        for (const name of names) {
+            const file = name === 'gfx_fullscreen_vert' ? 'gfx_fullscreen.vert' : `${name}.${name.startsWith('gfx_') ? 'frag' : 'comp'}`;
+            const destination = path.join(target, `${name}.spv`);
+            const shaderRoot = name.startsWith('llm_') ? path.join(root, '3rd/mnn-llm-test/vk_llm') : voiceSource;
+            await run('glslangValidator', ['-V', '--target-env', 'vulkan1.1', '-o', destination, path.join(shaderRoot, 'shaders', file)]);
+            await run('spirv-val', ['--target-env', 'vulkan1.1', destination]);
+            const bytes = await fs.promises.readFile(destination);
+            const words = Array.from({ length: bytes.length / 4 }, (_, index) => `0x${bytes.readUInt32LE(index * 4).toString(16)}u`);
+            content += `static const uint32_t spv_${name}[] = {${words.join(',')}};\n`;
+        }
+        await writeChanged(path.join(target, `${header}.h`), content);
+    }
+    const source = await fs.promises.readFile(path.join(voiceSource, 'vp_gles_shaders.h'), 'utf8');
+    let header = '#pragma once\n#include <cstdint>\n';
+    for (const [name, original] of [['linear', 'VP_CONV1X1_MRT4_FP16_FS'], ['conv', 'VP_CONV3X3_MRT4_FP16_FS'], ['pool', 'VP_STATS_POOL_FS']]) {
+        const match = new RegExp(`const char\\* ${original} = R"\\(([\\s\\S]*?)\\)";`).exec(source);
+        if (!match) throw new Error(`缺少声纹着色器: ${original}`);
+        let binding = 0;
+        const fields = [];
+        let shader = match[1].replace('#version 300 es', '#version 450');
+        shader = shader.replace(/uniform\s+(?:(?:highp|mediump)\s+)?(sampler\w+)\s+(\w+)\s*;/g,
+            (_, type, uniform) => `layout(set=0,binding=${binding++}) uniform ${type} ${uniform};`);
+        shader = shader.replace(/uniform int (\w+);/g, (_, field) => { fields.push(`int ${field};`); return ''; });
+        shader = shader.replace(/out vec4 outColor;/, 'layout(location=0) out vec4 outColor;');
+        shader = shader.replace('#version 450', `#version 450\nlayout(push_constant) uniform Params { ${fields.join(' ')} };`);
+        const file = path.join(target, `vp_mrt_${name}.frag`);
+        const binary = path.join(target, `vp_mrt_${name}.spv`);
+        await fs.promises.writeFile(file, shader);
+        // 旧Adreno540无法链接原始conv3x3控制流，-Os等价简化后可编译；不改变mediump或FP16附件。
+        await run('glslangValidator', ['-V', '--target-env', 'vulkan1.1', ...(name === 'conv' ? ['-Os'] : []), '-o', binary, file]);
+        await run('spirv-val', ['--target-env', 'vulkan1.1', binary]);
+        const bytes = await fs.promises.readFile(binary);
+        const words = Array.from({ length: bytes.length / 4 }, (_, i) => `0x${bytes.readUInt32LE(i * 4).toString(16)}u`);
+        header += `static const uint32_t spv_vp_mrt_${name}[] = {${words.join(',')}};\n`;
+    }
+    await writeChanged(path.join(target, 'vp_mrt_spv.h'), header);
+}
+
+async function prepare({ shadersOnly = false, audioOnly = false } = {}) {
+    const generated = path.join(output, 'generated');
+    await generateShaders(generated);
+    if (shadersOnly) return generated;
+    let mnnLibrary = '';
+    if (!audioOnly) {
+        const mnnSource = path.join(root, 'build/third_party/MNN');
+        if (!fs.existsSync(mnnSource)) {
+            await fs.promises.mkdir(path.dirname(mnnSource), { recursive: true });
+            await run('git', ['clone', '--filter=blob:none', '--no-checkout', 'https://github.com/alibaba/MNN.git', mnnSource]);
+            await run('git', ['-C', mnnSource, 'checkout', '--detach', mnnRevision]);
+        }
+        if (execFileSync('git', ['-C', mnnSource, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== mnnRevision)
+            throw new Error('MNN源码revision与正式GPU固定版本不符');
+        const build = path.join(root, 'build/mnn-desktop-gpu-gcc14');
+        mnnLibrary = path.join(build, 'libMNN.so');
+        const args = ['-S', mnnSource, '-B', build, '-DMNN_BUILD_LLM=ON', '-DMNN_BUILD_LLM_OMNI=ON',
+            '-DMNN_VULKAN=ON', '-DMNN_VULKAN_IMAGE=OFF', '-DMNN_USE_SYSTEM_LIB=ON', '-DMNN_LOW_MEMORY=ON',
+            '-DMNN_SUPPORT_TRANSFORMER_FUSE=ON', '-DMNN_BUILD_SHARED_LIBS=ON', '-DMNN_SEP_BUILD=OFF',
+            '-DMNN_IMGCODECS=ON', '-DLLM_SUPPORT_HTTP_RESOURCE=OFF', '-DCMAKE_BUILD_TYPE=Release'];
+        if (fs.existsSync('/usr/bin/g++-14')) args.push('-DCMAKE_C_COMPILER=gcc-14', '-DCMAKE_CXX_COMPILER=g++-14');
+        await run('cmake', args);
+        await run('cmake', ['--build', build, '--target', 'MNN', '--parallel', '2']);
+    }
+    await run('cmake', ['-S', path.join(root, 'src/native/gpu-inference'), '-B', output,
+        '-DCMAKE_BUILD_TYPE=Release', `-DGPU_GENERATED=${generated}`, `-DMNN_DESKTOP_LIBRARY=${mnnLibrary}`]);
+    await run('cmake', ['--build', output, '--parallel', '2']);
+    const bin = path.join(output, 'bin');
+    for (const kind of ['asr', 'voiceprint']) await atomicCopy(path.join(bin, 'aasc-audio-worker'), path.join(bin, `aasc-${kind}-worker`), true);
+    const binary = await fs.promises.readFile(path.join(bin, 'aasc-audio-worker'));
+    await fs.promises.writeFile(path.join(output, 'manifest.json'), JSON.stringify({ schemaVersion: 1,
+        platform: `${process.platform}-${process.arch}`, sha256: crypto.createHash('sha256').update(binary).digest('hex') }, null, 2));
+    // 正式包直接携带平台运行资源，启动不依赖3rd源码、编译器或本机build路径。
+    const runtime = path.join(root, 'src/native/gpu-inference/runtime', `${process.platform}-${process.arch}`);
+    await fs.promises.mkdir(path.join(runtime, 'bin'), { recursive: true });
+    await fs.promises.mkdir(path.join(runtime, 'lib'), { recursive: true });
+    const files = [];
+    for (const kind of ['asr', 'voiceprint', ...(!audioOnly ? ['llm'] : [])]) {
+        const name = `aasc-${kind}-worker`;
+        const destination = path.join(runtime, 'bin', name);
+        await atomicCopy(path.join(bin, name), destination, true);
+        const content = await fs.promises.readFile(destination);
+        files.push({ name: `bin/${name}`, size: content.length, sha256: crypto.createHash('sha256').update(content).digest('hex') });
+    }
+    if (mnnLibrary) {
+        const destination = path.join(runtime, 'lib/libMNN.so');
+        await atomicCopy(mnnLibrary, destination);
+        const content = await fs.promises.readFile(destination);
+        files.push({ name: 'lib/libMNN.so', size: content.length, sha256: crypto.createHash('sha256').update(content).digest('hex') });
+    }
+    const manifestPath = path.join(runtime, 'manifest.json');
+    const temporaryManifest = `${manifestPath}.${process.pid}.tmp`;
+    await fs.promises.writeFile(temporaryManifest, JSON.stringify({ schemaVersion: 1,
+        platform: `${process.platform}-${process.arch}`, mnnRevision, files }, null, 2));
+    await fs.promises.rename(temporaryManifest, manifestPath);
+    return output;
+}
+
+if (require.main === module) prepare({ shadersOnly: process.argv.includes('--shaders-only'), audioOnly: process.argv.includes('--audio-only') })
+    .catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { prepare, generateShaders, run };
