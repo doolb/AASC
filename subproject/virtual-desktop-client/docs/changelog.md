@@ -264,3 +264,10 @@
 - ✅ [2026-12-03] SSH只读核查61原厂编码证据：进程已加载mfh264enc.dll，AMD驱动仍31.0.14033.2008；结合历史AMF失败，倾向软件编码，尚缺会话级实际实现确认。未更改远端配置或启动测试会话。
 
 - ✅ [2026-12-03] 完成61宿主同步优化后的WPF回归：原协议60秒仍约29FPS，原厂开关及Compute RTC/fMP4通过，全部无>100ms呈现停顿；WPF代码与版本5cbd2ec93795不变，宿主已更新61及分发，101保持睡眠。
+
+### 原协议默认原厂编码
+
+- ✅ [2026-12-03] 原协议默认关闭 Compute，使用原厂编码；保留手动开启及显式保存的选择，保存后重连生效。
+  - 修改 NativeEncoderBridge.cs、IHostNativeEncoderSettings.cs、RemoteFeatures.cs、Shared/VideoOptions.cs 和 NativeVideoWindow.xaml；更新既有默认值/兼容自测。
+  - Host335项、VideoOptions34项、构建通过；61原协议15秒767帧、接收/呈现P50 17ms/P95 19ms，>100ms为0，实际选择native且开关false。
+  - Host b91a7318f1d4、SDK a147ea3c0630、RemoteGamepad 30b11d68a3aa、WPF 0cb22e9adb01 已更新61与分发目录并校验；分发changlog.txt同步，101保持睡眠。

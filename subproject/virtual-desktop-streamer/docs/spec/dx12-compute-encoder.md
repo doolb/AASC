@@ -660,3 +660,23 @@ Compute初始化/编码失败 → 记录回退原因 → 重建原厂
 发布 = gpu-encoder-1.0.0-955ccfe39076 + Host973beb8f8a58 → 61及withplugin；SDK保留已验0f6b0dda49c0；EXE不变；101不唤醒
 后续 = 预测/熵编码或有界流水线另行优化；不将本阶段完成描述为60FPS已达成
 ```
+
+### 原协议原厂默认值实施（2026-12-03，用户已确认）
+
+```text
+Host启动策略 = 关闭Compute
+SDK空状态 / 新RemoteOptions / 旧JSON缺nativeComputeEnabled字段 = false
+显式JSON布尔值 = 沿用保存值；其他配置写入不改变此值
+客户端初始 / 断线Reset / 权威消息缺字段 = false
+WPF复选框初始 = 不选中；提示默认使用原厂，保存后重连生效
+config.set = 沿用已有鉴权、原子保存与广播；手动true仍可启用Compute
+自测 = 默认关闭、旧字段兼容、true与false重新读取、多客户端广播及客户端重置
+部署 = 更新61与分发Host/SDK/RemoteGamepad/WPF；101睡眠不动
+```
+
+```text
+验收结果 = Host335 + VideoOptions34通过；61重连选择native、开关false、1280×800播放767帧
+帧间隔 = 接收与呈现P50 17ms / P95 19ms；>100ms为0
+分发 = Host/SDK/RemoteGamepad + WPF0cb22e9adb01逐文件摘要匹配；EXE不变
+运行状态 = 61持久化false；独立mediaSource仍compute；101保持睡眠
+```

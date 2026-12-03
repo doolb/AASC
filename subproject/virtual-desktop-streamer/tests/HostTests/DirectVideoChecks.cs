@@ -50,12 +50,12 @@ internal static class DirectVideoChecks
     private static void CheckNativeSwitch(Action<bool,string> check,string root)
     {
         Directory.CreateDirectory(root);var options=new OptionStore(root);
-        check(options.Read().NativeComputeEnabled,"原协议Compute新配置默认开启");
+        check(!options.Read().NativeComputeEnabled,"原协议新配置默认原厂编码");
         File.WriteAllText(Path.Combine(root,"remote-options.json"),"{}");
-        check(options.Read().NativeComputeEnabled,"旧配置反序列化缺字段仍开启");
+        check(!options.Read().NativeComputeEnabled,"旧配置反序列化缺字段默认原厂编码");
         options.SetNativeCompute(false);options.SetMediaSource("compute");
         check(!new OptionStore(root).Read().NativeComputeEnabled,"显式关闭跨存储实例保留且不受媒体来源影响");
-        options.SetNativeCompute(true);check(options.Read().NativeComputeEnabled,"开关可重新启用");
+        options.SetNativeCompute(true);check(new OptionStore(root).Read().NativeComputeEnabled,"显式开启跨存储实例保留");
         var original=Aasc.Streamer.Plugin.Host.NativeEncoderBridge.GetState();
         try {
             var disabled=Aasc.Streamer.Plugin.Host.NativeEncoderBridge.Configure(false);

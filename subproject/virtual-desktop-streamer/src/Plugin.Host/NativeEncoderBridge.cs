@@ -17,7 +17,7 @@ namespace Aasc.Streamer.Plugin.Host
         private static readonly Guid ExpectedMvid=new Guid("6dea84b4-ba87-49a9-9c29-1ffaa8932b17");
         private static Module? vendor;
         private static readonly object PolicyGate=new object();
-        private static bool computeEnabled=true;
+        private static bool computeEnabled=false;
         private static long measuredFrames;
         private static double encodeTotal,encodeMaximum;
         private static string lastEncoder="unknown",fallbackReason="";

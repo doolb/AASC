@@ -14,9 +14,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     [DataContract]
     public sealed class RemoteOptions
     {
-        [DataMember(Name="nativeComputeEnabled")] public bool NativeComputeEnabled { get; set; } = true;
-        // DataContract 反序列化不会运行字段初始化器；旧文件缺字段必须显式沿用开启。
-        [OnDeserializing] private void Defaults(StreamingContext context) { NativeComputeEnabled=true; }
+        [DataMember(Name="nativeComputeEnabled")] public bool NativeComputeEnabled { get; set; } = false;
+        // DataContract 反序列化不会运行字段初始化器；旧文件缺字段默认使用原厂；显式保存的 true/false 随后由反序列化赋值。
+        [OnDeserializing] private void Defaults(StreamingContext context) { NativeComputeEnabled=false; }
         [DataMember(Name="mediaSource")] public string MediaSource { get; set; } = "auto";
         [DataMember(Name="encodingResolution")] public string EncodingResolution { get; set; } = "720p";
         [DataMember(Name="maxWidth")] public int MaxWidth { get; set; }

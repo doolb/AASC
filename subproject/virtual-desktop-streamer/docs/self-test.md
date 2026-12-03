@@ -275,3 +275,9 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 `npm run test:dx12-sync:windows -- -ProbeDirectory <候选> -FfmpegPath <原厂ffmpeg.exe> -OutputDirectory <报告>`覆盖正常/旧模式/强制补拷贝、同会话噪声突增、三轮交替性能对照；`-BoundsOnly`可独立验证两种容量故障。24组共2520帧码流与CPU参考一致，400帧严格解码I420摘要一致，2种容量故障拒绝；视频只走内存/管道。Windows PowerShell 5脚本使用UTF-8 BOM，修复初次测试注释编码导致解码器未启动的问题，失败轮不计入结果。
 
 61原协议1280×800/QP26新旧各60秒：调用20.6619→20.3291ms，接收P50/P95均34/35ms、呈现34/36ms，>100ms均0；原厂开关15秒及Compute WebRTC/fMP4各20秒通过。报告artifacts/sync-20261203，测试只在61，未唤醒101。此轮验证同步改造和兼容性，不代表原协议已达60FPS，也未做物理热插拔/强制移除显卡验证。
+
+## 2026-12-03 原协议默认原厂回归
+
+完成验证：Host 335 项、客户端设置 34 项、Host/SDK/RemoteGamepad 与 WPF 构建通过。61 新版 WPF 0cb22e9adb01 原协议15秒播放767帧，1280×800，接收/呈现 P50=17ms、P95=19ms，>100ms=0；状态 nativeComputeEnabled=false、lastEncoder=native。Host/SDK/RemoteGamepad 及 WPF 已更新61和分发目录并逐文件校验，原厂EXE不变，101保持睡眠。报告 artifacts/vendor-default-20261203。
+
+覆盖新配置、缺字段旧配置、显式true/false跨实例保留、初始化广播、客户端权威值及断线重置。原协议实机报告采用15秒短测，不替代长时性能基准。

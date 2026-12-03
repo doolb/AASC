@@ -465,3 +465,9 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 探针24组×105帧均与CPU参考码流一致，4组×100帧经FFmpeg严格解码后与CPU重建I420累计SHA256一致；噪声突增触发一次补拷贝，固定4字节预算每组100次补拷贝；两种GPU容量故障均拒绝输出。每帧正常提交2→1。三轮交替顺序对照的单轮P50中位数：渐变18.8267→18.9068ms（基本持平），噪声37.1160→33.1180ms；GPU阶段也随APU运行状态变化，不能把全部差值归因于去掉CPU等待。旧第二次等待约0.4439/0.5556ms，新正常路径为0。
 
 原厂开关15秒、Compute WebRTC/fMP4各20秒通过；呈现P50分别17/17/19ms，全部>100ms为0。插件1.0.0-955ccfe39076、Host973beb8f8a58已更新61及分发目录，原EXE保持，SDK使用61已验证的0f6b0dda49c0；101保持睡眠。报告artifacts/sync-20261203。下一阶段应优化预测/熵编码计算或另评估有界流水线，不能继续把约30FPS归咎于重新加锁。
+
+### 2026-12-03 当前默认策略修订：原厂编码
+
+用户确认以本节替代此前默认开启策略。Host 启动、SDK 空状态、RemoteOptions 新配置及缺字段旧配置、客户端初始和重置均默认关闭 Compute。明确保存的 true/false 仍由宿主决定；WPF 提示默认使用原厂，并保留手动 Compute 入口。新会话生效，既有会话需重连；独立 DXGI 来源仍按 mediaSource 选择。61 已保存关闭，101 保持睡眠。
+
+完成验证：Host 335 项、客户端设置 34 项、Host/SDK/RemoteGamepad 与 WPF 构建通过。61 新版 WPF 0cb22e9adb01 原协议15秒播放767帧，1280×800，接收/呈现 P50=17ms、P95=19ms，>100ms=0；状态 nativeComputeEnabled=false、lastEncoder=native。Host/SDK/RemoteGamepad 及 WPF 已更新61和分发目录并逐文件校验，原厂EXE不变，101保持睡眠。报告 artifacts/vendor-default-20261203。

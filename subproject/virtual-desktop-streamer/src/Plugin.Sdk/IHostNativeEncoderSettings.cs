@@ -13,7 +13,7 @@ namespace Aasc.Streamer.Plugin.Sdk
     public sealed class NativeEncoderState
     {
         [DataMember(Name="supported")] public bool Supported { get; set; }
-        [DataMember(Name="nativeComputeEnabled")] public bool Enabled { get; set; } = true;
+        [DataMember(Name="nativeComputeEnabled")] public bool Enabled { get; set; } = false;
         [DataMember(Name="computeAvailable")] public bool Available { get; set; }
         [DataMember(Name="lastEncoder")] public string LastEncoder { get; set; } = "unknown";
         [DataMember(Name="frames")] public long Frames { get; set; }

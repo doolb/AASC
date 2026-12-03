@@ -118,7 +118,7 @@ internal static class MediaChecks
                     check((await Receive(peer,timeout.Token)).GetProperty("protocol").GetInt32()==2,"协商 v2 类型化数据帧");
                     check((await Receive(peer,timeout.Token)).GetProperty("type").GetString()=="config.current","重连补发权威配置");
                     var native=await Receive(peer,timeout.Token);
-                    check(native.GetProperty("scope").GetString()=="video.nativeEncoder"&&System.Text.Json.JsonDocument.Parse(native.GetProperty("data").GetString()!).RootElement.GetProperty("nativeComputeEnabled").GetBoolean(),"初始化补发原协议开关默认开启");
+                    check(native.GetProperty("scope").GetString()=="video.nativeEncoder"&&!System.Text.Json.JsonDocument.Parse(native.GetProperty("data").GetString()!).RootElement.GetProperty("nativeComputeEnabled").GetBoolean(),"初始化补发原协议开关默认关闭");
                 }
                 foreach(bool enabled in new[]{false,true}) {
                     await Send(current,new{type="config.set",scope="video.nativeEncoder",nativeComputeEnabled=enabled,id="native-toggle"},timeout.Token);

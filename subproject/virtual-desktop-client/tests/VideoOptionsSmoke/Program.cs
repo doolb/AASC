@@ -19,12 +19,14 @@ await state.SaveAsync(new("compute","custom",1024,768,"standard"),message=>{
 try{await state.SaveAsync(new(),message=>{var root=Json(message);Check(state.Receive(Json(new{type="operation.error",id=root.GetProperty("id").GetString(),error="test rejection"})),"设置错误应被单独消费");return Task.CompletedTask;});throw new Exception("忽略拒绝");}catch(InvalidOperationException){checks++;}
 Check(!state.Busy&&state.Current.Resolution=="540p","拒绝后保留权威值");
 var gate=new TaskCompletionSource();var task=state.SaveAsync(new(),message=>{gate.SetResult();return Task.CompletedTask;});await gate.Task;state.Reset();try{await task;throw new Exception("断线未取消");}catch(OperationCanceledException){checks++;}Check(!state.Supported&&!state.Busy,"重连前必须重新接收配置");
-Check(state.NativeEnabled&&!state.NativeSupported,"本地缺省开启但旧宿主不允许编辑");
+Check(!state.NativeEnabled&&!state.NativeSupported,"本地默认原厂且旧宿主不允许编辑");
 void Native(bool enabled,string? id=null)=>state.Receive(Json(new{type="config.current",scope="video.nativeEncoder",id,data=JsonSerializer.Serialize(new{supported=true,nativeComputeEnabled=enabled,lastEncoder="compute",fallbackReason=""})}));
 Native(false);Check(state.NativeSupported&&!state.NativeEnabled,"显式关闭使用宿主权威值");
 await state.SaveNativeAsync(true,message=>{
  var request=Json(message);Check(request.GetProperty("nativeComputeEnabled").GetBoolean(),"原协议开关只发送独立作用域");
  Native(false,"other");Check(state.Busy,"其他控制端广播不能完成当前保存");Native(true,request.GetProperty("id").GetString());return Task.CompletedTask;
 });Check(state.NativeEnabled&&!state.Busy,"原协议开关等待权威回执后成功");
-state.Reset();Check(state.NativeEnabled&&!state.NativeSupported,"重连恢复默认且等待能力");
+state.Receive(Json(new{type="config.current",scope="video.nativeEncoder",data="{\"supported\":true}"}));
+Check(!state.NativeEnabled,"旧消息缺少开关字段恢复原厂默认");
+Native(true);state.Reset();Check(!state.NativeEnabled&&!state.NativeSupported,"重连恢复原厂默认且等待能力");
 Console.WriteLine(JsonSerializer.Serialize(new{passed=true,checks}));

@@ -453,3 +453,10 @@
   - 修改gpu-packet.h、gpu-core.h、reference.h、reference-tests.cpp、main.cpp、native-session.cpp、NativeEncoderBridge.cs；新增test-dx12-sync-windows.ps1和npm入口。探针支持staged对照、强制预算、中途噪声和无媒体落盘的严格解码管道。
   - CPU参考4391项、宿主335项、生命周期检查通过；61共2520帧码流比对、400帧解码像素摘要及两种GPU容量故障通过。60秒原协议平均调用20.66→20.33ms，接收/呈现仍约29FPS，>100ms均0；原厂开关、WebRTC/fMP4通过，未宣称达到60FPS。
   - 发布GPU插件1.0.0-955ccfe39076（ZIP SHA256 8e1e3a9d0bd1c98535d1ac3fb3af2173ca495fe4cc3f490fe4e58840636552e2）及Host973beb8f8a58748da650128e37e18bca4898fb226895958178d293facfb9a790至61和withplugin；SDK保留0f6b0dda49c0已测二进制，EXE不变，分发changlog.txt同步，101保持睡眠。
+
+### 原协议默认原厂编码
+
+- ✅ [2026-12-03] 原协议默认关闭 Compute，使用原厂编码；保留手动开启及显式保存的选择，保存后重连生效。
+  - 修改 NativeEncoderBridge.cs、IHostNativeEncoderSettings.cs、RemoteFeatures.cs、Shared/VideoOptions.cs 和 NativeVideoWindow.xaml；更新既有默认值/兼容自测。
+  - Host335项、VideoOptions34项、构建通过；61原协议15秒767帧、接收/呈现P50 17ms/P95 19ms，>100ms为0，实际选择native且开关false。
+  - Host b91a7318f1d4、SDK a147ea3c0630、RemoteGamepad 30b11d68a3aa、WPF 0cb22e9adb01 已更新61与分发目录并校验；分发changlog.txt同步，101保持睡眠。

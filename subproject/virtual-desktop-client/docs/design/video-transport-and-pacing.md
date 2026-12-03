@@ -72,3 +72,9 @@ SSH只读核查61：AMD驱动仍31.0.14033.2008；Streamer进程加载Windows Sy
 ### 2026-12-03 同步优化后复测
 
 61原协议1280×800新旧各60秒，调用均值20.6619→20.3291ms；接收/呈现P50均仍34ms，>100ms均0。重新加锁约0.0737ms，原生流程19.4262ms包含同步；主瓶颈仍在编码内部，未达60FPS。原厂开关15秒、Compute RTC/fMP4各20秒通过，无>100ms呈现间隔；WPF版本保持5cbd2ec93795。宿主同步实现及验证详见Streamer对应设计，101保持睡眠。
+
+### 2026-12-03 当前默认策略修订：原厂编码
+
+用户确认以本节替代此前默认开启策略。Host 启动、SDK 空状态、RemoteOptions 新配置及缺字段旧配置、客户端初始和重置均默认关闭 Compute。明确保存的 true/false 仍由宿主决定；WPF 提示默认使用原厂，并保留手动 Compute 入口。新会话生效，既有会话需重连；独立 DXGI 来源仍按 mediaSource 选择。61 已保存关闭，101 保持睡眠。
+
+完成验证：Host 335 项、客户端设置 34 项、Host/SDK/RemoteGamepad 与 WPF 构建通过。61 新版 WPF 0cb22e9adb01 原协议15秒播放767帧，1280×800，接收/呈现 P50=17ms、P95=19ms，>100ms=0；状态 nativeComputeEnabled=false、lastEncoder=native。Host/SDK/RemoteGamepad 及 WPF 已更新61和分发目录并逐文件校验，原厂EXE不变，101保持睡眠。报告 artifacts/vendor-default-20261203。

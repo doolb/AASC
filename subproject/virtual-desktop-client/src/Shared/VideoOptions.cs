@@ -20,7 +20,7 @@ internal sealed class VideoOptionsState
 {
     public VideoOptions Current { get; private set; }=new();
     public bool NativeSupported { get; private set; }
-    public bool NativeEnabled { get; private set; }=true;
+    public bool NativeEnabled { get; private set; }=false;
     public string NativeStatus { get; private set; }="等待宿主编码器配置";
     public bool Supported { get; private set; }
     public bool Busy { get; private set; }
@@ -39,7 +39,7 @@ internal sealed class VideoOptionsState
         if(scope=="video.nativeEncoder") {
             using var native=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");var value=native.RootElement;
             NativeSupported=value.TryGetProperty("supported",out var supported)&&supported.ValueKind==JsonValueKind.True;
-            NativeEnabled=!value.TryGetProperty("nativeComputeEnabled",out var enabled)||enabled.GetBoolean();
+            NativeEnabled=value.TryGetProperty("nativeComputeEnabled",out var enabled)&&enabled.GetBoolean();
             string last=value.TryGetProperty("lastEncoder",out var encoder)?encoder.GetString()??"unknown":"unknown";
             string reason=value.TryGetProperty("fallbackReason",out var fallback)?fallback.GetString()??"":"";
             NativeStatus="最近实际选择："+(last switch{"compute"=>"自研 Compute","native"=>"原厂编码器",_=>"尚无记录"})+(reason.Length>0?"；回退："+reason:"");
@@ -82,7 +82,7 @@ internal sealed class VideoOptionsState
         var response=pending=new(TaskCreationOptions.RunContinuationsAsynchronously);
         await send(make(pendingId));await response.Task.WaitAsync(TimeSpan.FromSeconds(8));
     }
-    public void Reset(){generation++;pending?.TrySetCanceled();pending=null;pendingId=pendingScope=null;Busy=Supported=NativeSupported=false;NativeEnabled=true;NativeStatus="等待宿主编码器配置";Current=new();}
+    public void Reset(){generation++;pending?.TrySetCanceled();pending=null;pendingId=pendingScope=null;Busy=Supported=NativeSupported=false;NativeEnabled=false;NativeStatus="等待宿主编码器配置";Current=new();}
     public static string Statistics(JsonElement message)
     {
         using var document=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");var c=document.RootElement;

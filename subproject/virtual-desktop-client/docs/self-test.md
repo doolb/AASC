@@ -104,3 +104,9 @@ Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，
 `npm run test:native`24项、`npm run test:video-options`33项、`npm run test:ui`控制会话与4种网页视口通过；Streamer `npm test`335项通过。`npm run publish:test:render`生成Windows实机工具，运行`NativeRenderSmoke.exe <报告路径>`：内存/GPU两路，540/544与1080/1088、行尾32字节填充，六灰阶采样验证有效画面和UV平面正确；工具须在已登录桌面运行。测试图不保存视频。
 
 Windows `test:video-options:windows`新增原协议开关往返并恢复，支持Expected720/Expected540参数适应61的16:10画面，八项通过。报告中的瞬时FPS包含建联过渡，不能代替长测。原协议对照每路30秒，分别记录接收/呈现/解码与宿主编码调用耗时，101未唤醒。
+
+## 2026-12-03 原协议默认原厂回归
+
+完成验证：Host 335 项、客户端设置 34 项、Host/SDK/RemoteGamepad 与 WPF 构建通过。61 新版 WPF 0cb22e9adb01 原协议15秒播放767帧，1280×800，接收/呈现 P50=17ms、P95=19ms，>100ms=0；状态 nativeComputeEnabled=false、lastEncoder=native。Host/SDK/RemoteGamepad 及 WPF 已更新61和分发目录并逐文件校验，原厂EXE不变，101保持睡眠。报告 artifacts/vendor-default-20261203。
+
+覆盖新配置、缺字段旧配置、显式true/false跨实例保留、初始化广播、客户端权威值及断线重置。原协议实机报告采用15秒短测，不替代长时性能基准。

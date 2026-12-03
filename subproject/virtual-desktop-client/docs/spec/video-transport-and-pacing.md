@@ -136,3 +136,20 @@ GPU缓冲 → 实际纹理描述/子资源 → 处理器使用表面宽高 → S
 兼容 = 原厂关闭开关15秒通过 → 恢复默认开启 → Compute RTC/fMP4各20秒通过
 结论 = 宿主调用20.66→20.33ms；并非60FPS已达成；WPF代码不变
 ```
+
+### 原协议原厂默认值实施（2026-12-03）
+
+```text
+NativeEnabled初始 / Reset / 缺字段配置 = false
+权威配置含nativeComputeEnabled = 使用宿主布尔值，包括显式true
+WPF原协议Compute复选框初始 = false；提示默认原厂
+保存操作 = 现有video.nativeEncoder作用域 → 等待权威回执
+既有原协议会话 = 保存后重新连接才切换编码器
+```
+
+```text
+验收结果 = Host335 + VideoOptions34通过；61重连选择native、开关false、1280×800播放767帧
+帧间隔 = 接收与呈现P50 17ms / P95 19ms；>100ms为0
+分发 = Host/SDK/RemoteGamepad + WPF0cb22e9adb01逐文件摘要匹配；EXE不变
+运行状态 = 61持久化false；独立mediaSource仍compute；101保持睡眠
+```

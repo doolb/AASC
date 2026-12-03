@@ -265,6 +265,6 @@ video.stats的encodingResolution表示选中档位，width/height表示实际输
 
 ## Compute合并回读（2026-12-03）
 
-GPU插件1.0.0-955ccfe39076默认将元数据和有界码流回读合并提交；码流突然增大时自动补拷贝，不改变现有远端设置、QP或编码分辨率。61和分发目录已更新；101保持睡眠待同步。原协议开关仍默认开启，关闭后重连可用原厂编码。61本轮原协议仍约29FPS，本更新不保证60FPS。
+GPU插件1.0.0-955ccfe39076默认将元数据和有界码流回读合并提交；码流突然增大时自动补拷贝，不改变现有远端设置、QP或编码分辨率。61和分发目录已更新；101保持睡眠待同步。原协议现默认使用原厂编码（Compute 开关关闭）；显式保存的开关值仍保留，修改后重连生效。61 自研 Compute 本轮原协议仍约29FPS，同步优化不保证其达到60FPS。
 
 探针可用`--packet-readback staged`与默认`combined`比较；`--packet-prefetch-bytes 4`强制覆盖补拷贝，`--sequence burst`验证中途噪声突增。`--packet-stdout on`要求GPU内存编码，stdout输出二进制H264、stderr输出JSON；应使用提供的测试脚本连接二进制管道，避免PowerShell文本管道破坏码流。测试入口`npm run test:dx12-sync:windows -- -ProbeDirectory <目录> -FfmpegPath <ffmpeg.exe> -OutputDirectory <报告目录>`；可追加`-BoundsOnly`单独验证GPU容量错误拒绝。JSON schema 6区分有效字节、实际复制字节、提交次数、CPU事件等待次数与补拷贝次数。
