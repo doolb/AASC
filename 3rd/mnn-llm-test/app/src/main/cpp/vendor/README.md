@@ -1,0 +1,3 @@
+# 固定MNN线程池声明
+
+ThreadPool.hpp来自Alibaba MNN提交d407447ed56c4121a11ccbd266dc184ca1ead0c2的source/backend/cpu/ThreadPool.hpp，仅用于调用同revision libMNN.so公开导出的ThreadPool::destroy。源文件SHA-256：dc3850c1badaf4c67189427215dfeb4c9995f535313cd01574dd80499de95a31。许可证见LICENSE.txt。不编译或维护另一份线程池实现。

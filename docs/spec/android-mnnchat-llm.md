@@ -1004,7 +1004,7 @@ NodeRuntimeInstaller.ensureInstalled:
 2026-09-15 真机复测：完全卸载 `com.aasc.display.offline` 后重新安装 APK，display 2 的 `MainActivity` 正常恢复；Runtime 完整安装耗时约 145 秒，Node 服务随后监听 8081，并自动创建 `llm-server` 任务。`/v1/models` 显示 `qwen3.5-0.8b-claude-opus-distilled-mnn` 已对 display 2 ready，Chat Completions 实际返回非空内容；普通包已停止。
 
 
-## 2026-12-03 测试产物核查伪代码
+## 2026-12-03 测试产物核查伪代码（拆分前历史）
 
 ```text
 读取res/models/llm/manifest.json:
@@ -1017,4 +1017,18 @@ NodeRuntimeInstaller.ensureInstalled:
   本项目MNN/Qwen专用测试APK -> 未查到构建记录或产物
   官方MnnLlmChat Android工程 -> 存在源码，未见已生成APK
 结论边界 -> 源码工程存在不等于已出包；不据此声称存在独立测试安装包
+```
+
+
+## 2026-12-03 独立测试构建入口契约（已实现）
+
+```text
+npm build:apk:mnn-test -> 子工程build.js -> 固定MNN/模型校验 -> JVM/独立Gradle双APK
+npm test:mnn-test -> 子工程Node模型打包校验
+白名单Sync -> MnnLlmEngine / CpuCluster / CpuAffinity -> Kotlin SourceSet
+本地CMake wrapper -> 正式CMake/JNI + 测试专用线程池清理/绑定/直接检查
+生产源文件 -> 原路径和原package不变，不把整个显示端源码目录引入测试包
+最终界面 -> 固定开启思考，真实生成/CPU与内存统计/释放通过；关闭模式待后续
+子工程完整业务和验收 -> 3rd/mnn-llm-test/docs/spec/mnn-test-apk.md和self-test.md
+Offline状态 -> 保持既有待出包值，不因独立测试包成功而设回false
 ```

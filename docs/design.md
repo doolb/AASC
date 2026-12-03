@@ -1,3 +1,5 @@
+- [独立 Qwen3.5 MNN 测试 APK](../3rd/mnn-llm-test/docs/design.md)
+
 - [独立 ASR 日光界面](design/standalone-asr.md)
 
 - [显示端快捷控制](design/display-quick-control.md)

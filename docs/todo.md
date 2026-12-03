@@ -138,7 +138,7 @@
 
 - ⏳待 Offline 设备验收 [2026-10-15] 本机模型收起把手半宽露出和显示端聊天 Markdown 列表 24 CSS px 缩进已随 code v95 发布 LAN/WAN；min v57 已同步两端，本轮未重建 APK。待确认 FPS/控制端把手避让、安全区、展开/收起和列表气泡内缩观感。任务：`docs/task/20261015_Offline本机模型入口边缘收起.md`、`docs/task/20261015_Offline本机模型收起把手半宽露出.md`、`docs/task/20261015_显示端聊天Markdown列表缩进修复.md`。
 
-- ⏳待新工程构建验收 [2026-10-15] Android MNN 固定 revision 的自包含预编译包和默认 APK 准备入口已入库；既有真机验收入口为集成式显示APK，未查到另行构建的MNN/Qwen专用测试APK；仍需在新 clone 环境执行 `npm run build:apk` 确认完整 APK 链路。本次未构建 APK，`minApk=false` 保持。任务：`docs/task/20261015_Android_MNN预编译运行包入库.md`。
+- ⏳待新工程构建验收 [2026-10-15] Android MNN 固定 revision 的自包含预编译包和默认 APK 准备入口已入库；正式入口仍为集成式显示APK，独立测试包不代替新clone的正式APK构建验收；仍需在新 clone 环境执行 `npm run build:apk` 确认完整 APK 链路。本次未构建 APK，`minApk=false` 保持。任务：`docs/task/20261015_Android_MNN预编译运行包入库.md`。
 
 - ⏳待真机验收 [2026-10-14] 数据修复与release基线3已完成并发布LAN/WAN code85/deps9/min51/repair3/seeds85；待已有0/1设备迁移、full/min干净首装与配置一致、覆盖保留和失败去重。当前旧min41须APK直链先覆盖安装51；默认映射、私人旧资料复用、登录提示源码和249项自测完成，真实账号与设备效果待验收。任务：`docs/task/20261014_数据修复同步Release基线与版本.md`。
 

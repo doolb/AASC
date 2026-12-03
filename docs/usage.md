@@ -1,3 +1,5 @@
+- [Qwen3.5 MNN 独立测试 APK](../3rd/mnn-llm-test/docs/usage.md)
+
 - [独立 ASR 使用说明](usage/standalone-asr.md)
 
 - [Android ASR 小核协作与大小核权重共享](usage/android-asr-cpu-sharing.md)（源码已实现，需新版 APK）

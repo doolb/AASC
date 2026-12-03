@@ -88,6 +88,8 @@
     "build:apk": "node scripts/ops/build-apk.js withserver",
     "build:apk:offline": "node scripts/ops/build-apk.js allserver",
     "build:apk:offline:min": "node scripts/ops/build-apk.js allserver-min",
+    "build:apk:mnn-test": "node 3rd/mnn-llm-test/build.js",
+    "test:mnn-test": "node --test 3rd/mnn-llm-test/test/*.test.js",
     "build:apk:imu-sender": "node scripts/ops/build-imu-sender-apk.js",
     "build:apk:mmd-ar-test": "node 3rd/mmd-ar-test/build.js",
     "build:web:mmd-ar-test": "node 3rd/mmd-ar-test/build.js --web",

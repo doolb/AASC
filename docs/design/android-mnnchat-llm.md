@@ -516,8 +516,15 @@ offline APK 安装后通过 Android `--display 2 --windowingMode 1` 启动，实
 本次真机复测先停止普通包并完全卸载 offline 包，再重新安装当前 APK。SM-N9500 的 display 2 首次启动完成 Runtime 解包、Node 服务启动和 `llm-server` 自动创建；默认 Qwen3.5 模型在 display 2 就绪，显示端原生 ASR/录音自动启动，`/v1/chat/completions` 返回非空正文。复测未生成 `.mmap` 文件。
 
 
-## 2026-12-03 独立测试 APK 与模型名称核查
+## 2026-12-03 独立测试 APK 与模型名称核查（拆分前历史）
 
 现有实施及真机验收记录使用集成MNN的AASC显示端APK，未查到本项目另行构建MNN/Qwen独立测试APK的记录或对应产物。固定源码缓存保留官方MnnLlmChat Android工程（applicationId为com.alibaba.mnnllm.android），该目录未见已生成APK；源码工程不能当作已有测试安装包。
 
 当前模型清单分别定义Qwen3 0.6B（qwen3-0.6b-mnn）和Qwen3.5 0.8B Claude Opus蒸馏版（qwen3.5-0.8b-claude-opus-distilled-mnn），未定义Qwen3.5 0.6B。2026-09-13的Qwen3.5文本/关闭思考/图片真机验收属于后者。此次只核查既有文件与记录，不新增独立测试工程。
+
+
+## 2026-12-03 独立测试工程集成（已实现）
+
+package.json已新增build:apk:mnn-test/test:mnn-test入口。独立工程按白名单同步引用MnnLlmEngine.kt、CpuCluster.kt、CpuAffinity.kt，以本地CMake wrapper调用正式CMake/JNI，并额外编译仅测试包使用的线程池生命周期/亲和性观测适配；正式源码和运行库均保持。本版固定开启思考，按用户要求不处理关闭模式，不增加网页版。
+
+独立应用和当前范围设备验收已完成；详情与边界仅维护在[子工程设计](../../3rd/mnn-llm-test/docs/design/mnn-test-apk.md)及[自测](../../3rd/mnn-llm-test/docs/self-test.md)。Offline待出包标记不因独立包构建而复位。

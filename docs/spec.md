@@ -1,3 +1,5 @@
+- [独立 Qwen3.5 MNN 测试 APK 伪代码](../3rd/mnn-llm-test/docs/spec.md)
+
 - [独立 ASR 伪代码](spec/standalone-asr.md)
 
 - [显示端快捷控制](spec/display-quick-control.md)

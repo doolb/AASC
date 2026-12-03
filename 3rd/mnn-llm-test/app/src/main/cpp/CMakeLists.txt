@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(aasc_mnn_test)
+# 正式桥接源码原样引用；只有本测试包增加已释放会话后的全局线程池清理入口。
+get_filename_component(AASC_REPOSITORY "${CMAKE_CURRENT_LIST_DIR}/../../../../../.." ABSOLUTE)
+add_subdirectory("${AASC_REPOSITORY}/src/apps/android-display/app/src/main/cpp" shared-mnn)
+add_library(mnn_test_control SHARED mnn_test_control.cpp)
+target_include_directories(mnn_test_control PRIVATE "${AASC_MNN_ROOT}/include" vendor)
+target_compile_definitions(mnn_test_control PRIVATE MNN_USE_THREAD_POOL=1)
+target_link_libraries(mnn_test_control mnn_runtime)
+target_link_options(mnn_test_control PRIVATE "-Wl,-z,max-page-size=16384")
