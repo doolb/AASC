@@ -43,6 +43,7 @@ struct NativeSession {
     unsigned frame=0;
     UINT captureOutput=0;
     double lastMs=0;
+    Sample lastSample;
     NativeSession(unsigned w,unsigned h,unsigned qp,int adapter,const fs::path& shaders,bool capture=false,unsigned maxWidth=0,unsigned maxHeight=0,bool orient=false) {
         unsigned rotation=0; const unsigned sourceWidth=w,sourceHeight=h;
         if(capture) {
@@ -60,8 +61,8 @@ struct NativeSession {
         headers=probe::h264::Encoder(w,h).headers();
     }
     void encode(ID3D11Texture2D* texture) {
-        auto sample=gpu->run(pixels,residuals,planes,coefficients,intra,packet,frame++,texture);
-        result=headers; result.insert(result.end(),packet.begin(),packet.end()); lastMs=sample.wall;
+        lastSample=gpu->run(pixels,residuals,planes,coefficients,intra,packet,frame++,texture);
+        result=headers; result.insert(result.end(),packet.begin(),packet.end()); lastMs=lastSample.wall;
     }
     void shared(uintptr_t handle) {
         if(!handle) throw Failure("shared handle",E_INVALIDARG);
@@ -208,6 +209,7 @@ int main(int argc,char** argv) {
         unsigned rebuilds=0,fresh=0,reused=0,pointerEvents=0;
         const unsigned maxWidth=argc>6?unsigned(std::stoul(argv[6])):0,maxHeight=argc>7?unsigned(std::stoul(argv[7])):0;
         uint64_t encodedBytes=0;
+        uint64_t submissions=0,cpuWaits=0,copyBytes=0,supplementalCopies=0;
         const auto create=[&](unsigned width,unsigned height) {
             session=std::make_unique<NativeSession>(width,height,26,0,fs::path(argv[1]),true,maxWidth,maxHeight,true);
             session->desktop=std::make_unique<DesktopInput>(session->gpu->inputDevice(),session->captureOutput);
@@ -224,7 +226,11 @@ int main(int argc,char** argv) {
                 while(!texture && elapsed(started)<5000) texture=session->desktop->acquire(100);
                 if(!texture) throw std::runtime_error("initial desktop unavailable after 5 seconds");
                 session->encode(texture);
-                if(i>=5) {times.push_back(session->lastMs);encodedBytes+=session->result.size();}
+                if(i>=5) {
+                    times.push_back(session->lastMs);encodedBytes+=session->result.size();
+                    const auto& sample=session->lastSample;
+                    submissions+=sample.submissions;cpuWaits+=sample.cpuWaits;copyBytes+=sample.copiedBytes;supplementalCopies+=sample.supplementalCopies;
+                }
                 if(output && i>=5 && i<11) output.write(reinterpret_cast<const char*>(session->result.data()),std::streamsize(session->result.size()));
                 ++i;
             }
@@ -239,11 +245,14 @@ int main(int argc,char** argv) {
             }
         }
         std::sort(times.begin(),times.end());
+        // 仅扩展探针JSON；生产ABI保持原有输出布局，不向旧调用方写入额外字段。
         std::cout << "{\"ok\":true,\"source\":\"dxgi\",\"pixelCpuReadback\":false,\"cursorComposited\":false,\"frames\":" << frames
             << ",\"encodedBytes\":" << encodedBytes << ",\"qp\":26,\"estimated30fpsBitrate\":" << (encodedBytes*8*30/frames)
             << ",\"p50Ms\":" << times[(times.size()-1)/2] << ",\"p95Ms\":" << times[(times.size()*95-1)/100]
             << ",\"rebuilds\":" << rebuilds << ",\"width\":" << session->options.width << ",\"height\":" << session->options.height
             << ",\"fresh\":" << fresh+session->desktop->fresh << ",\"cached\":" << reused+session->desktop->reused
+            << ",\"commandSubmissions\":" << submissions << ",\"cpuFenceWaits\":" << cpuWaits
+            << ",\"packetCopiedBytes\":" << copyBytes << ",\"supplementalCopies\":" << supplementalCopies
             << ",\"pointerEvents\":" << pointerEvents+session->desktop->pointerEvents << ",\"adapter\":" << session->gpu->adapterJson() << "}\n";
         return 0;
     } catch(const std::exception& ex) { std::cout << "{\"ok\":false,\"error\":" << quote(ex.what()) << "}\n"; return 1; }

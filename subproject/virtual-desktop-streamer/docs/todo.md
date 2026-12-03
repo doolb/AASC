@@ -35,5 +35,5 @@
 
 - 待独立诊断：101 原厂服务在运行但 net.pipe://localhost/VirtualDesktop/IInputInjection 报 EndpointNotFoundException，输入调用可导致插件会话 host_unavailable；与已消除的虚拟屏共享锁卡顿分开处理。
 
-- 可选：优化61原协议Compute同步编码路径；同尺寸1280×800回环调用含同步平均21.7ms，接收约30FPS，原厂约60FPS；开关已可用且默认开启。
-- 待101唤醒后更新：2026-12-03原协议Compute开关配套Host/SDK/RemoteGamepad，本轮按用户要求保持101睡眠。
+- 可选：进一步优化61原协议Compute预测/熵编码计算或有界流水线；本轮已合并回读，调用平均20.33ms、接收约29FPS，重新加锁仅0.074ms，尚未达到60FPS。
+- 待101唤醒后更新：2026-12-03原协议Compute开关配套Host/SDK/RemoteGamepad及同步优化GPU插件1.0.0-955ccfe39076，本轮按用户要求保持101睡眠。

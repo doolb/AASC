@@ -254,3 +254,13 @@
   - MediaFoundationVideoDecoder、D3D11VideoHost、NativePlayback、VideoFrameLayout；24项视频检查、真实540/544与1080/1088灰阶内存/GPU纹理呈现通过；原故障客户端机器待确认，不将合成测试当作原画面复现。
 - ✅ [2026-12-03] 定位61本轮原协议约30FPS来自Compute链路：1280×800接收P50为35ms，编码调用含同步平均21.7ms；同尺寸原厂接收17ms。两轮软件解码、无队列丢弃、均有音频；测试后恢复开关开启。
   - WPF发行5cbd2ec93795（505文件）及Host/SDK/RemoteGamepad更新61与withplugin；101保持睡眠，未分发新版本。报告artifacts/native-switch-20261203。更新changlog.txt；原厂EXE不变。
+
+
+### 原协议 Compute 帧率说明
+
+- ✅ [2026-12-03] 核对用户更正的30 FPS观测，区分同步编码调用耗时与纯GPU内核耗时。
+  - 复核 comparison-normalized.json 和 NativeEncoderBridge.cs：61同尺寸Compute接收35ms、原厂17ms，Compute调用含同步平均21.7345ms；未重新运行性能测试。补充design/spec及待分段测量事项，无运行代码或配置变更。
+
+- ✅ [2026-12-03] SSH只读核查61原厂编码证据：进程已加载mfh264enc.dll，AMD驱动仍31.0.14033.2008；结合历史AMF失败，倾向软件编码，尚缺会话级实际实现确认。未更改远端配置或启动测试会话。
+
+- ✅ [2026-12-03] 完成61宿主同步优化后的WPF回归：原协议60秒仍约29FPS，原厂开关及Compute RTC/fMP4通过，全部无>100ms呈现停顿；WPF代码与版本5cbd2ec93795不变，宿主已更新61及分发，101保持睡眠。

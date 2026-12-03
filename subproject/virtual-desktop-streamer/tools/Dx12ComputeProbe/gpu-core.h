@@ -79,7 +79,11 @@ struct Buffers {
     ComPtr<ID3D12Resource> upload, input, output, readback;
     size_t inputBytes = 0, outputBytes = 0;
 };
-struct Sample { double wall=0,color=0,transform=0,intra=0,gpuReadback=0,prepare=0,wait=0,mapCopy=0,entropy=0,compact=0,packetCopy=0,packetWait=0; size_t packetBytes=0; };
+struct Sample {
+    double wall=0,color=0,transform=0,intra=0,gpuReadback=0,prepare=0,wait=0,mapCopy=0,entropy=0,compact=0,packetCopy=0,packetWait=0;
+    size_t packetBytes=0,prefetchedBytes=0,copiedBytes=0;
+    unsigned submissions=0,cpuWaits=0,supplementalCopies=0;
+};
 double elapsed(Clock::time_point start) { return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); }
 
 #include "shared-texture.h"
@@ -252,9 +256,9 @@ public:
         packetInit(shaderDirectory);
         timestampHr = queue->GetTimestampFrequency(&frequency);
         if (FAILED(timestampHr) || frequency == 0) { frequency = 0; return; }
-        D3D12_QUERY_HEAP_DESC queryDesc{}; queryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; queryDesc.Count = 13;
+        D3D12_QUERY_HEAP_DESC queryDesc{}; queryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; queryDesc.Count = 15;
         check(device->CreateQueryHeap(&queryDesc, IID_PPV_ARGS(&queries)), "CreateQueryHeap");
-        queryReadback = buffer(104, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+        queryReadback = buffer(120, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
     }
     Sample run(const std::vector<uint32_t>& pixels, const std::vector<int32_t>& residuals,
                std::vector<int32_t>& planes, std::vector<int32_t>& coefficients, std::vector<int32_t>& encoded, std::vector<uint8_t>& packet, unsigned frameIndex,
@@ -322,14 +326,16 @@ public:
         }
         if(!full && color.input) transition(color.input.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
         if (frequency) commands->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,10);
-        if (frequency) commands->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 11, queryReadback.Get(), 0);
+        if (frequency) commands->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, encodePipeline ? 15 : 11, queryReadback.Get(), 0);
         check(commands->Close(), "Close command list");
         Sample sample; sample.prepare=elapsed(started);
         const auto submitted=Clock::now();
         ID3D12CommandList* lists[] = {commands.Get()}; queue->ExecuteCommandLists(1, lists);
+        ++sample.submissions;
         if (shared) shared->consumed(queue.Get());
         check(queue->Signal(fence.Get(), ++fenceValue), "Signal fence");
         if (fence->GetCompletedValue() < fenceValue) {
+            ++sample.cpuWaits;
             check(fence->SetEventOnCompletion(fenceValue, completed.handle), "SetEventOnCompletion");
             const DWORD wait = WaitForSingleObject(completed.handle, 5000);
             if (wait != WAIT_OBJECT_0) throw Failure("WaitForSingleObject", wait == WAIT_TIMEOUT ?
@@ -349,7 +355,7 @@ public:
         packetRead(packet,sample);
         sample.wall = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
         if (frequency) {
-            Mapping read(queryReadback.Get(), 104, false);
+            Mapping read(queryReadback.Get(), encodePipeline ? 120 : 88, false);
             const auto* ticks = static_cast<const uint64_t*>(read.data);
             if (ticks[1] < ticks[0] || ticks[3] < ticks[2]) throw Failure("timestamps", E_FAIL, "nonmonotonic timestamps");
             if (intraPipeline) {
@@ -358,10 +364,11 @@ public:
             }
             if (ticks[10]<ticks[9]) throw Failure("readback timestamps",E_FAIL);
             if(encodePipeline) {
-                if(ticks[7]<ticks[6] || ticks[8]<ticks[7] || ticks[12]<ticks[11]) throw Failure("packet timestamps",E_FAIL);
+                if(ticks[7]<ticks[6] || ticks[8]<ticks[7] || ticks[12]<ticks[11] || ticks[14]<ticks[13]) throw Failure("packet timestamps",E_FAIL);
                 sample.entropy=double(ticks[7]-ticks[6])*1000.0/double(frequency);
                 sample.compact=double(ticks[8]-ticks[7])*1000.0/double(frequency);
-                sample.packetCopy=double(ticks[12]-ticks[11])*1000.0/double(frequency);
+                sample.packetCopy=double((sample.prefetchedBytes ? ticks[12]-ticks[11] : 0)+
+                    (sample.submissions>1 ? ticks[14]-ticks[13] : 0))*1000.0/double(frequency);
             }
             sample.gpuReadback=double(ticks[10]-ticks[9])*1000.0/double(frequency);
             sample.color = double(ticks[1] - ticks[0])*1000.0/double(frequency);

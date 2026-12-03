@@ -2,6 +2,7 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
+    "test:dx12-sync:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-sync-windows.ps1",
     "prepare:dxc": "node scripts/prepare-dxc.cjs",
     "build:dx12-decode": "node scripts/build-dx12-decode.cjs",
     "test:dx12-decode": "node scripts/build-dx12-decode.cjs test",

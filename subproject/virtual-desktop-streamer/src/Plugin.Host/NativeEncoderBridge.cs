@@ -33,7 +33,7 @@ namespace Aasc.Streamer.Plugin.Host
         { lock(PolicyGate) {lastEncoder=encoder;fallbackReason=reason;measuredFrames=0;encodeTotal=encodeMaximum=0;} }
         public static long EncodedFrames;
         public static long SentFrames;
-        // 只记录会话建立、首包及失败，绝不记录纹理或码流，也不在逐帧路径持续写盘。
+        // 只记录会话建立、首包、关闭汇总及失败，绝不记录纹理或码流，也不逐帧写盘。
         private static void Log(string message)
         {
             Trace.TraceInformation(message);
@@ -132,6 +132,8 @@ namespace Aasc.Streamer.Plugin.Host
             private long sharedHandle;
             private bool locked;
             private object[]? initialization;
+            private long timingFrames;
+            private double handoffTotal,callTotal,acquireTotal,sendTotal,nativeTotal;
             public State(object original) { Original=original; }
             public void Start(object owner,object[] args)
             {
@@ -172,16 +174,22 @@ namespace Aasc.Streamer.Plugin.Host
             public bool Submit(object owner,object metadata,bool keyframe)
             {
                 if(!locked) throw new InvalidOperationException("未持有编码输入纹理");
+                var stage=Stopwatch.StartNew();
                 Call(context!,"Flush");
                 Call(mutex!,"Release",0L); locked=false;
+                double handoffMs=stage.Elapsed.TotalMilliseconds;
                 var clock=Stopwatch.StartNew();
                 var fields=metadata.GetType().GetFields(BindingFlags.Instance|BindingFlags.Public);
                 FieldInfo timestamp=fields.Single(f=>f.FieldType==typeof(long));
                 VideoEncoderPacket packet;
+                double callMs,acquireMs;
                 try
                 {
+                    stage.Restart();
                     packet=Session!.Encode(new VideoEncoderInput { SharedTextureHandle=sharedHandle,Timestamp=(long)timestamp.GetValue(metadata)!,ForceKeyFrame=keyframe });
+                    callMs=stage.Elapsed.TotalMilliseconds;stage.Restart();
                     Acquire();
+                    acquireMs=stage.Elapsed.TotalMilliseconds;
                     System.Threading.Interlocked.Increment(ref EncodedFrames);
                     lock(PolicyGate){measuredFrames++;encodeTotal+=clock.Elapsed.TotalMilliseconds;encodeMaximum=Math.Max(encodeMaximum,clock.Elapsed.TotalMilliseconds);}
                 }
@@ -202,14 +210,25 @@ namespace Aasc.Streamer.Plugin.Host
                 var send=connection.GetType().GetMethods().Single(m=>m.GetParameters().Length==3 &&
                     m.GetParameters()[0].ParameterType==metadata.GetType().MakeByRefType() && m.GetParameters()[1].ParameterType==typeof(IntPtr));
                 GCHandle pinned=GCHandle.Alloc(packet.AnnexB,GCHandleType.Pinned);
+                stage.Restart();
                 try { send.Invoke(connection,new object[]{metadata,pinned.AddrOfPinnedObject(),!annexB}); }
                 finally { pinned.Free(); }
+                // 会话内累积，关闭时一次输出。nativeWall包含GPU等待，不称为GPU内核时间。
+                timingFrames++;handoffTotal+=handoffMs;callTotal+=callMs;acquireTotal+=acquireMs;
+                sendTotal+=stage.Elapsed.TotalMilliseconds;nativeTotal+=packet.EncodeMilliseconds;
                 long sent=System.Threading.Interlocked.Increment(ref SentFrames);
                 if(sent==1) Log("first plugin frame submitted to native transport");
                 return true;
             }
             public void Close()
             {
+                if(timingFrames>0)
+                {
+                    Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "compute timing frames={0} handoffMs={1:F4} encodeCallMs={2:F4} reacquireMs={3:F4} sendMs={4:F4} nativeWallMs={5:F4}",
+                        timingFrames,handoffTotal/timingFrames,callTotal/timingFrames,acquireTotal/timingFrames,sendTotal/timingFrames,nativeTotal/timingFrames));
+                    timingFrames=0;handoffTotal=callTotal=acquireTotal=sendTotal=nativeTotal=0;
+                }
                 try { Session?.Dispose(); }
                 finally
                 {

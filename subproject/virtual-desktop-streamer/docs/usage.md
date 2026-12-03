@@ -261,3 +261,10 @@ WebSocket保持kind1 PCM/kind2 H264-fMP4；已有WPF客户端可直接播放。W
 所有缩放保持宽高比、不放大、不裁切，输出对齐偶数。1920×1080在custom 1024×768下输出1024×576；1280×800在720p下输出1152×720。source恢复原尺寸，仍受现有编码器尺寸上限约束。
 
 video.stats的encodingResolution表示选中档位，width/height表示实际输出，encodeMilliseconds表示该帧编码耗时；actualBitrate仍是编码字节移动平均，不能当成网络硬限速。降低分辨率会损失小字细节；本次固定桌面、QP26、相同帧数对照中，900p/720p/540p/360p的编码字节分别减少约29%/49%/65%/79%，不是所有画面的保证值。当前全I帧仍不保证300KB/s总带宽目标。
+
+
+## Compute合并回读（2026-12-03）
+
+GPU插件1.0.0-955ccfe39076默认将元数据和有界码流回读合并提交；码流突然增大时自动补拷贝，不改变现有远端设置、QP或编码分辨率。61和分发目录已更新；101保持睡眠待同步。原协议开关仍默认开启，关闭后重连可用原厂编码。61本轮原协议仍约29FPS，本更新不保证60FPS。
+
+探针可用`--packet-readback staged`与默认`combined`比较；`--packet-prefetch-bytes 4`强制覆盖补拷贝，`--sequence burst`验证中途噪声突增。`--packet-stdout on`要求GPU内存编码，stdout输出二进制H264、stderr输出JSON；应使用提供的测试脚本连接二进制管道，避免PowerShell文本管道破坏码流。测试入口`npm run test:dx12-sync:windows -- -ProbeDirectory <目录> -FfmpegPath <ffmpeg.exe> -OutputDirectory <报告目录>`；可追加`-BoundsOnly`单独验证GPU容量错误拒绝。JSON schema 6区分有效字节、实际复制字节、提交次数、CPU事件等待次数与补拷贝次数。

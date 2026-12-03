@@ -57,3 +57,18 @@ WPF 用 VideoFrameLayout 分开表示 MF 存储尺寸、有效区域/偏移及 N
 NativeRenderSmoke 真实 D3D11 呈现验证960×540存储544行、1920×1080存储1088行，每行额外32字节，分别通过内存与GPU纹理输入；六条灰阶采样均17/57/97/137/177/217。另有WPF真实RTC、fMP4与540p重开通过。原用户故障客户端机器尚待确认，未宣称覆盖所有显卡驱动或完成其原画面的逐像素对照。
 
 范围：NativeEncoderBridge、HostMediaHub、SDK接口、RemoteFeatures/RemoteGamepadPlugin；WPF VideoOptions/NativeVideoWindow及MediaFoundationVideoDecoder/D3D11VideoHost/NativePlayback/VideoFrameLayout；NativeRenderSmoke、NativeVideoSmoke、VideoOptionsSmoke、HostTests及Windows UI脚本。需求按enterprise分析拆为L6接口、L5配置与会话生命周期、L4布局数据流，原场景复现边界单独保留。
+
+
+### 2026-12-03 30 FPS 原因说明补充
+
+用户纠正观测为自研约30 FPS。复核既有61回环报告：同为1280×800，Compute接收P50 35ms、原厂17ms；Compute同步编码调用含纹理重新加锁平均21.7345ms，已超过60 FPS的16.67ms预算。当前桥接逐帧等待Encode与Acquire返回，未发现显式30 FPS限制；这支持同步路径吞吐不足，但尚不能把约35ms全部归因于GPU内核或断言垂直同步具体丢掉哪一帧。客户端软件解码P50 17ms（原厂4ms），接收本身已较慢，不能只归因于WPF呈现。插件直采720p为1152×720，与原协议1280×800不是同尺寸同链路基准。
+
+
+### 2026-12-03 原厂编码实现核查
+
+SSH只读核查61：AMD驱动仍31.0.14033.2008；Streamer进程加载Windows System32/mfh264enc.dll与厂商libVirtualDesktopAMF.DLL，筛选中未见amfrt运行库。既有AMF实测初始化失败。这些证据倾向原厂使用Media Foundation软件编码，但模块加载本身不能证明具体会话实际调用；lastEncoder=native也只证明桥接回原厂，不代表硬件编码。此前dxgiOutput=false及解码17/4ms属于客户端软件解码，不作为服务端CPU编码证据。
+
+
+### 2026-12-03 同步优化后复测
+
+61原协议1280×800新旧各60秒，调用均值20.6619→20.3291ms；接收/呈现P50均仍34ms，>100ms均0。重新加锁约0.0737ms，原生流程19.4262ms包含同步；主瓶颈仍在编码内部，未达60FPS。原厂开关15秒、Compute RTC/fMP4各20秒通过，无>100ms呈现间隔；WPF版本保持5cbd2ec93795。宿主同步实现及验证详见Streamer对应设计，101保持睡眠。

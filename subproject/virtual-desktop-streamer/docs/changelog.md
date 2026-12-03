@@ -439,3 +439,17 @@
 - ✅ [2026-12-03] 新增默认开启的原协议Compute宿主共享开关，旧配置缺字段同样开启，显式关闭跨重启保留；重连生效，WPF可保存并刷新最近编码器/回退原因。
   - NativeEncoderBridge、HostMediaHub、SDK IHostNativeEncoderSettings、RemoteFeatures、RemoteGamepadPlugin及HostTests，335检查通过。61实机Compute/原厂1280×800接收P50分别35/17ms，自研调用含同步平均21.7ms；不能将回环数据当纯GPU内核耗时。
   - Host772e08fb7feb、SDK0f6b0dda49c0、RemoteGamepad70272c8d2ec7更新61和withplugin，原EXE不变，三个插件健康。WPF5cbd2ec93795及changlog.txt同步；101保持睡眠，待唤醒后分发。
+
+
+### 原协议 Compute 同步优化调查
+
+- ✅ [2026-12-03] 确认每帧编码与码流复制存在两轮提交等待，完成有界预读/超额补拷贝及分阶段计时方案。
+  - 更新design/spec/task/todo；尚未改运行代码、测试候选或部署，不将方案记录为优化完成。
+
+
+### 原协议 Compute 合并回读
+
+- ✅ [2026-12-03] 合并GPU编码元数据及有界码流回读，正常帧两轮提交降为一轮；容量不足保留安全补拷贝，并增加宿主关闭时聚合计时。
+  - 修改gpu-packet.h、gpu-core.h、reference.h、reference-tests.cpp、main.cpp、native-session.cpp、NativeEncoderBridge.cs；新增test-dx12-sync-windows.ps1和npm入口。探针支持staged对照、强制预算、中途噪声和无媒体落盘的严格解码管道。
+  - CPU参考4391项、宿主335项、生命周期检查通过；61共2520帧码流比对、400帧解码像素摘要及两种GPU容量故障通过。60秒原协议平均调用20.66→20.33ms，接收/呈现仍约29FPS，>100ms均0；原厂开关、WebRTC/fMP4通过，未宣称达到60FPS。
+  - 发布GPU插件1.0.0-955ccfe39076（ZIP SHA256 8e1e3a9d0bd1c98535d1ac3fb3af2173ca495fe4cc3f490fe4e58840636552e2）及Host973beb8f8a58748da650128e37e18bca4898fb226895958178d293facfb9a790至61和withplugin；SDK保留0f6b0dda49c0已测二进制，EXE不变，分发changlog.txt同步，101保持睡眠。

@@ -1,4 +1,6 @@
 #include "gpu-core.h"
+#include <io.h>
+#include <fcntl.h>
 
 namespace {
 std::string metrics(const std::vector<double>& values) {
@@ -52,23 +54,34 @@ int main(int argc, char** argv) {
             std::cout << "{\"success\":true,\"compiledShaders\":9}\n";return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--help") {
+            std::cout << "Readback: --packet-readback combined|staged --packet-prefetch-bytes 0|aligned-bytes --packet-stdout on|off; --sequence burst tests a mid-session noise increase. Binary stdout requires GPU memory encoding and moves JSON to stderr.\n";
             std::cout << "Dx12ComputeProbe --width N --height N --iterations 100..1000 --pattern black|white|red|green|blue|gradient|checker|noise|mixed [--adapter N] [--shader-dir PATH] [--dump-prefix PATH] [--input buffer|shared-texture] [--sequence static|alternating] [--h264-output FILE] [--video-mode ipcm|intra] [--qp 0..51] [--encode-sink none|memory|file] [--cpu-benchmark on|off] [--entropy cpu|gpu] [--verification full|packet]\n";
             return 0;
         }
         const auto o = probe::parseOptions(std::vector<std::string>(argv + 1, argv + argc));
+        if(o.packetStdout) {
+            if(_setmode(_fileno(stdout),_O_BINARY)==-1) throw std::runtime_error("binary stdout unavailable");
+            // 原始码流走C标准输出；诊断JSON改走stderr，避免混入H264，也无需写媒体文件。
+            std::cout.rdbuf(std::cerr.rdbuf());
+        }
+        const auto pipePacket=[&](const std::vector<uint8_t>& bytes) {
+            if(o.packetStdout && std::fwrite(bytes.data(),1,bytes.size(),stdout)!=bytes.size()) throw std::runtime_error("packet pipe write failed");
+        };
         std::array<std::vector<uint32_t>,2> pixels;
         std::array<std::vector<int32_t>,2> residuals, expectedColor, expectedTransform, expectedIntra, reconstructed;
         pixels[0] = probe::makePixels(o); residuals[0] = probe::makeResiduals(probe::blockCount(o));
         expectedColor[0] = probe::colorReference(pixels[0], o);
         expectedTransform[0] = probe::transformReference(residuals[0]);
-        if (o.sequence == "alternating") {
+        if (o.sequence != "static") {
             pixels[1] = pixels[0]; residuals[1] = residuals[0];
             for (auto& pixel : pixels[1]) pixel ^= 0x00ffffffu;
+            // 突变序列先低复杂度后噪声，在同一会话验证预算增长及补拷贝，不改变生产输入。
+            if(o.sequence=="burst") { auto noise=o;noise.pattern="noise";pixels[1]=probe::makePixels(noise); }
             for (auto& residual : residuals[1]) residual = -residual;
             expectedColor[1] = probe::colorReference(pixels[1], o);
             expectedTransform[1] = probe::transformReference(residuals[1]);
         }
-        if (o.videoMode=="intra") for (unsigned i=0;i<(o.sequence=="alternating" ? 2u : 1u);++i) {
+        if (o.videoMode=="intra") for (unsigned i=0;i<(o.sequence!="static" ? 2u : 1u);++i) {
             expectedIntra[i]=probe::h264::intraReference(expectedColor[i],o.width,o.height,o.qp,true);
             reconstructed[i]=probe::h264::reconstructed(expectedIntra[i],o.width,o.height);
         }
@@ -81,21 +94,31 @@ int main(int argc, char** argv) {
         }
         std::unique_ptr<PacketOutput> video;
         if (o.encodeSink!="none") video=std::make_unique<PacketOutput>(o,baseline,expectedColor,reconstructed);
+        PacketSha256 decodedSha;
+        std::array<std::vector<uint8_t>,2> decodedBytes;
+        if(o.packetStdout) {
+            for(unsigned phase=0;phase<(o.sequence!="static" ? 2u : 1u);++phase)
+                decodedBytes[phase].assign(reconstructed[phase].begin(),reconstructed[phase].end());
+            pipePacket(probe::h264::Encoder(o.width,o.height).headers());
+        }
         GpuProbe gpu(o, o.shaderDirectory.empty() ? defaultShaders() : fs::u8path(o.shaderDirectory));
         adapterReport = gpu.adapterJson();
         std::vector<int32_t> planes(expectedColor[0].size(), -999999), coefficients(expectedTransform[0].size(), -999999);
         std::vector<int32_t> encoded;
         std::vector<uint8_t> gpuPacket;
         std::array<std::array<std::vector<uint8_t>,2>,2> expectedPackets;
-        if(o.entropy=="gpu") for(unsigned phase=0;phase<(o.sequence=="alternating" ? 2u : 1u);++phase)
+        if(o.entropy=="gpu") for(unsigned phase=0;phase<(o.sequence!="static" ? 2u : 1u);++phase)
             for(unsigned frame=0;frame<2;++frame) expectedPackets[phase][frame]=probe::h264::intraFrame(expectedIntra[phase],o.width,o.height,o.qp,frame,true);
         std::vector<double> gpuEntropy,gpuCompact,packetCopy,packetWait,packetBytes;
+        std::vector<double> submissions,cpuWaits,copyBytes,prefetchBytes;
+        unsigned supplementalCopies=0,supplementalCopiesWithWarmup=0;
         std::vector<double> wall,color,transform,intra,gpuReadback,prepare,wait,mapCopy,cavlc,fileWrite,pathToPacket;
         std::vector<double> cpuColor,cpuCompute,cpuCavlc,cpuTotal;
         for (uint32_t i = 0; i < o.iterations + 5; ++i) {
-            const uint32_t phase = o.sequence == "alternating" ? i%2 : 0;
+            const uint32_t phase = o.sequence == "burst" ? unsigned(i>=5+o.iterations/2) : (o.sequence == "alternating" ? i%2 : 0);
             const unsigned frameIndex=i<5 ? i : i-5;
             const auto sample = gpu.run(pixels[phase], residuals[phase], planes, coefficients, encoded,gpuPacket,frameIndex);
+            supplementalCopiesWithWarmup+=sample.supplementalCopies;
             if(o.entropy=="gpu" && gpuPacket!=expectedPackets[phase][frameIndex%2]) {
                 size_t first=0; const auto& expected=expectedPackets[phase][frameIndex%2];
                 while(first<std::min(expected.size(),gpuPacket.size()) && expected[first]==gpuPacket[first]) ++first;
@@ -131,17 +154,22 @@ int main(int argc, char** argv) {
                     if(o.entropy=="cpu") cavlc.push_back(packedMs);
                     pathToPacket.push_back(sample.wall+packedMs);
                     video->account(packet);
+                    if(o.packetStdout) {pipePacket(packet);decodedSha.append(decodedBytes[phase]);}
                     if (o.encodeSink=="file") fileWrite.push_back(video->writeFrame(packet,phase));
                 }
             }
             if (i<5) continue;
+            submissions.push_back(sample.submissions);cpuWaits.push_back(sample.cpuWaits);
+            copyBytes.push_back(double(sample.copiedBytes));prefetchBytes.push_back(double(sample.prefetchedBytes));
+            supplementalCopies+=sample.supplementalCopies;
             if(o.entropy=="gpu") { gpuEntropy.push_back(sample.entropy);gpuCompact.push_back(sample.compact);packetCopy.push_back(sample.packetCopy);packetWait.push_back(sample.packetWait);packetBytes.push_back(double(sample.packetBytes)); }
             wall.push_back(sample.wall); color.push_back(sample.color); transform.push_back(sample.transform); intra.push_back(sample.intra);
             gpuReadback.push_back(sample.gpuReadback); prepare.push_back(sample.prepare); wait.push_back(sample.wait); mapCopy.push_back(sample.mapCopy);
         }
         if (video) video->finish();
+        if(o.packetStdout && std::fflush(stdout)!=0) throw std::runtime_error("packet pipe flush failed");
         if (!o.dumpPrefix.empty()) writeDump(o.dumpPrefix, planes, coefficients);
-        std::cout << "{\"schemaVersion\":5,\"success\":true,\"scope\":"
+        std::cout << "{\"schemaVersion\":6,\"success\":true,\"scope\":"
             << quote(video ? (o.videoMode=="intra" ? "h264-intra-compression" : "h264-ipcm-bitstream-baseline") : "compute-kernels-only-no-video-bitstream") << ",\"adapter\":" << adapterReport
             << ",\"shaderModel\":\"cs_5_0\",\"queue\":\"COMPUTE\",\"colorContract\":\"bt709-limited-q16-box2x2-v1\""
             << ",\"input\":" << quote(o.input) << ",\"sequence\":" << quote(o.sequence) << ",\"sharedFrames\":" << gpu.sharedFrames()
@@ -184,6 +212,11 @@ int main(int argc, char** argv) {
             << ",\"gpuPacketCopyMs\":" << (packetCopy.empty() || !gpu.hasTimestamps() ? "null" : metrics(packetCopy))
             << ",\"packetSubmitWaitMs\":" << (packetWait.empty() ? "null" : metrics(packetWait))
             << ",\"packetReadbackBytes\":" << (packetBytes.empty() ? "null" : metrics(packetBytes))
+            << ",\"packetReadbackMode\":" << quote(o.packetReadback)
+            << ",\"decodedReferenceSha256\":" << (o.packetStdout ? quote(decodedSha.finish()) : "null")
+            << ",\"commandSubmissions\":" << metrics(submissions) << ",\"cpuFenceWaits\":" << metrics(cpuWaits)
+            << ",\"packetCopiedBytes\":" << metrics(copyBytes) << ",\"packetPrefetchedBytes\":" << metrics(prefetchBytes)
+            << ",\"supplementalCopies\":" << supplementalCopies << ",\"supplementalCopiesWithWarmup\":" << supplementalCopiesWithWarmup
             << ",\"networkQueueMs\":null,\"networkStatus\":\"not-connected\"}\n";
         return 0;
     } catch (const Failure& error) {

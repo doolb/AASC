@@ -132,6 +132,23 @@ int main() {
             {"--video-mode","intra","--entropy","gpu","--encode-sink","none"},
             {"--video-mode","intra","--entropy","gpu","--verification","packet","--encode-sink","file","--h264-output","a.h264","--dump-prefix","a"}})
             rejects([&]{probe::parseOptions(args);},"invalid GPU packet options");
+        require(probe::packetBudget(4096,0,0)==4096,"small packet capacity");
+        require(probe::packetBudget(1048576,0,0)==65536,"initial packet floor");
+        require(probe::packetBudget(1048576,0,100000)==151552,"burst packet budget");
+        require(probe::packetBudget(1048576,151552,10)==151552,"budget never oscillates down");
+        require(probe::packetBudget(1048576,65536,1048576)==1048576,"packet budget bounded");
+        rejects([]{probe::packetBudget(0,0,0);},"zero packet capacity");
+        rejects([]{probe::packetBudget(4096,4097,0);},"previous budget overflow");
+        rejects([]{probe::packetBudget(4096,0,4097);},"packet length overflow");
+        require(probe::parseOptions({}).packetReadback=="combined","combined readback default");
+        require(probe::parseOptions({"--packet-readback","staged"}).packetReadback=="staged","staged probe control");
+        require(probe::parseOptions({"--packet-prefetch-bytes","4"}).packetPrefetchBytes==4,"forced fallback probe");
+        require(probe::parseOptions({"--sequence","burst"}).sequence=="burst","mid-session noise burst");
+        require(probe::parseOptions({"--video-mode","intra","--entropy","gpu","--packet-stdout","on"}).packetStdout,"binary pipe mode");
+        rejects([]{probe::parseOptions({"--packet-stdout","on"});},"pipe needs GPU memory encoder");
+        rejects([]{probe::parseOptions({"--packet-stdout","bad"});},"invalid pipe flag");
+        for(const auto& args:std::vector<std::vector<std::string>>{{"--packet-readback","bad"},{"--packet-prefetch-bytes","3"},{"--packet-prefetch-bytes","67108868"},{"--packet-readback","staged","--packet-prefetch-bytes","4"}})
+            rejects([&]{probe::parseOptions(args);},"invalid readback options");
         std::cout << "CPU reference: " << checks << " checks passed\n";
         return 0;
     } catch (const std::exception& error) {

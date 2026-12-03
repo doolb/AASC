@@ -16,6 +16,10 @@ struct Options {
     std::string videoMode = "ipcm", encodeSink = "none";
     bool cpuBenchmark = false;
     std::string entropy = "cpu", verification = "full";
+    // staged仅供探针对照；生产默认合并回读。非零预读上限用于强制覆盖补拷贝分支。
+    std::string packetReadback = "combined";
+    uint32_t packetPrefetchBytes = 0;
+    bool packetStdout = false;
     std::string pattern = "noise", shaderDirectory, dumpPrefix;
     std::string input = "buffer", sequence = "static", h264Output;
 };
@@ -25,6 +29,10 @@ inline const std::array<std::string, 9> patterns = {
 
 // 在任何帧缓冲分配前限制维度、总像素数与循环次数；偶数尺寸允许非4/8倍数。
 inline void validate(const Options& o) {
+    if(o.packetReadback!="combined" && o.packetReadback!="staged") throw std::runtime_error("unknown packet readback mode");
+    if(o.packetStdout && (o.entropy!="gpu" || o.encodeSink!="memory")) throw std::runtime_error("packet stdout requires GPU memory encoding");
+    if(o.packetPrefetchBytes && (o.packetReadback!="combined" || o.packetPrefetchBytes<4 || o.packetPrefetchBytes>67108864 || o.packetPrefetchBytes%4))
+        throw std::runtime_error("packet prefetch must be aligned, 4..67108864, combined only");
     if (o.entropy!="cpu" && o.entropy!="gpu") throw std::runtime_error("unknown entropy backend");
     if (o.verification!="full" && o.verification!="packet") throw std::runtime_error("unknown verification mode");
     if (o.entropy=="gpu" && (o.videoMode!="intra" || o.encodeSink=="none")) throw std::runtime_error("GPU entropy requires intra encoding");
@@ -44,7 +52,7 @@ inline void validate(const Options& o) {
     if (std::find(patterns.begin(), patterns.end(), o.pattern) == patterns.end())
         throw std::runtime_error("unknown pattern");
     if (o.input != "buffer" && o.input != "shared-texture") throw std::runtime_error("unknown input mode");
-    if (o.sequence != "static" && o.sequence != "alternating") throw std::runtime_error("unknown sequence");
+    if (o.sequence != "static" && o.sequence != "alternating" && o.sequence != "burst") throw std::runtime_error("unknown sequence");
 }
 inline uint32_t parseUnsigned(const std::string& s) {
     if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos)
@@ -59,6 +67,12 @@ inline Options parseOptions(const std::vector<std::string>& args) {
         if (i + 1 == args.size()) throw std::runtime_error("missing argument value");
         const auto& key = args[i]; const auto& value = args[i + 1];
         if (key == "--entropy") { o.entropy=value; continue; }
+        if (key == "--packet-readback") { o.packetReadback=value; continue; }
+        if (key == "--packet-prefetch-bytes") { o.packetPrefetchBytes=parseUnsigned(value); continue; }
+        if (key == "--packet-stdout") {
+            if(value!="on" && value!="off") throw std::runtime_error("packet stdout must be on or off");
+            o.packetStdout=value=="on";continue;
+        }
         if (key == "--verification") { o.verification=value; continue; }
         if (key == "--encode-sink") { o.encodeSink=value; explicitSink=true; continue; }
         if (key == "--cpu-benchmark") {
@@ -88,6 +102,14 @@ inline Options parseOptions(const std::vector<std::string>& args) {
     }
     if (!explicitSink) o.encodeSink=!o.h264Output.empty() ? "file" : (o.videoMode=="intra" ? "memory" : "none");
     validate(o); return o;
+}
+
+// 预算只在有效码流后增长；预留50%并对齐4KB，避免帧间抖动引发反复补拷贝。
+// 使用64位中间值，先限制容量再转size_t；小图及容量上界同样安全。
+inline size_t packetBudget(size_t capacity,size_t previous,size_t observed) {
+    if(!capacity || previous>capacity || observed>capacity) throw std::runtime_error("invalid packet budget");
+    const uint64_t wanted=(uint64_t(observed)+observed/2+4095)&~uint64_t(4095);
+    return size_t(std::min<uint64_t>(capacity,std::max<uint64_t>(previous,std::max<uint64_t>(65536,wanted))));
 }
 
 // C++ 的负数除法向零截断，因此显式实现向下取整，与HLSL算术右移一致。
