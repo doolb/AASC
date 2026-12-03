@@ -43,3 +43,8 @@ Gradle以明确白名单复用主工程MnnLlmEngine.kt、CpuCluster.kt、CpuAffi
   - 最终APK版本1.0.0/code1，产物`3rd/mnn-llm-test/output/aasc-mnn-qwen35-test.apk`，544,890,120字节（519.65MiB），SHA-256 `bedc28901fe15f9e27bbc81f8d0e2bb943b21191948088e97180467ab2fff6bd`；构建HEAD92857b21、gitDirty=true。
   - ADB192.168.1.6:5555独立安装，最终base.apk摘要与本地一致，显示屏2启动。最终包通过真实界面默认开启思考、16token短生成、CPU/内存/耗时显示及释放按钮验收：模型准备 51ms · 最近加载 1314ms；首可见输出 2213ms · 本次生成 6023ms；本进程PSS 628.7 MiB · native heap 158.6 MiB；工作线程允许CPU 4-5。这是单次短样本，不是性能均值/峰值或准确率。
   - 对应design/spec/task/usage/self-test同步，完成的APK事项从todo移除；仅保留明确延后的关闭模式。生产Android源码未修改，Offline出包状态保持原值。
+
+
+## 2026-12-03 Token测速结束
+
+本轮仅用既有MNN原生程序、同版本运行库和固定模型做速度观察；用户明确“可以了，不用再测”，因此停止测速并恢复独立APK界面。既有原生日志保留，不新增继续测试任务；原生decode速度不等同于APK界面端到端速度。

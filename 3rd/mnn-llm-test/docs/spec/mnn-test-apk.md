@@ -97,3 +97,13 @@ AGP内置Kotlin目录配置参考：[官方迁移说明](https://developer.andro
 最终安装base.apk -> 与该SHA一致，显示屏2就绪
 关闭模式 -> 用户要求后续处理，当前界面禁用关闭入口
 ```
+
+
+```text
+Token测速本轮结束:
+  复用现有llm_demo/llm_bench及固定MNN/模型，不用字符或回调次数计数
+  已有自然提示词预跑 -> 原生context输出32token，decode约10.67tok/s
+  用户要求不再测试 -> 终止本轮driver及相同工作目录的远端benchmark进程
+  恢复独立APK显示屏2 -> 保留日志，不自动追加测试
+  计时边界 -> 原生decode，不包含模型加载/界面开销，不作为最终APK端到端吞吐
+```
