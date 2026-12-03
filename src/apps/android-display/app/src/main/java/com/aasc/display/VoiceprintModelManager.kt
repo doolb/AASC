@@ -13,7 +13,8 @@ class VoiceprintModelManager(
     private val context: Context,
     private val modelDirectory: File? = null,
     private val uiHandler: Handler = Handler(Looper.getMainLooper()),
-    private val modelDirectoryProvider: (() -> File?)? = null
+    private val modelDirectoryProvider: (() -> File?)? = null,
+    private val lifecycle: SpeechInferenceLifecycle? = null
 ) {
     // Offline APK 直接使用 Node Runtime 解压的模型目录；在线 APK 才使用可下载缓存目录。
     private val modelDir get() = modelDirectoryProvider?.invoke() ?: modelDirectory ?: File(context.filesDir, "models/voiceprint")
@@ -35,6 +36,10 @@ class VoiceprintModelManager(
 
     // 幂等触发：ready→"ready"；downloading→"downloading"；否则下载（embedding 必下，segmentation 按 needSegmentation）
     fun ensureModel(baseUrl: String, needSegmentation: Boolean, onModelEvent: (JSONObject) -> Unit): String {
+        val ticket = lifecycle?.capture()
+        if (lifecycle != null && ticket == null) return "disabled"
+        val allowed = { lifecycle == null || lifecycle.isCurrent(ticket!!) }
+        val listener: (JSONObject) -> Unit = { event -> if (allowed()) onModelEvent(event) }
         synchronized(lock) {
             if (state == "ready") {
                 // 若本次需要分割但分割模型缺失（首次 multiSpeaker=false 后来开启），仍需补下载
@@ -47,36 +52,43 @@ class VoiceprintModelManager(
         }
         downloadPool.execute {
             try {
+                if (!allowed()) return@execute
                 if (modelDirectory != null) {
-                    ensureBundledModel(onModelEvent, needSegmentation)
+                    ensureBundledModel(listener, needSegmentation)
                     return@execute
                 }
                 modelDir.mkdirs()
                 // 磁盘已有完整模型则跳过下载（下载一次即可，重启不重复拉取）
                 val embeddingOk = embeddingFile.isFile && embeddingFile.length() > VoiceprintModelFiles.MIN_EMBEDDING_BYTES
                 val segOk = !needSegmentation || (segmentationFile.isFile && segmentationFile.length() > VoiceprintModelFiles.MIN_SEGMENTATION_BYTES)
-                val okEmbedding = embeddingOk || ModelDownloader.download(
-                    "$baseUrl/api/voiceprint/model/${embeddingFile.name}", embeddingFile) { p ->
+                val okEmbedding = embeddingOk || ModelDownloader.downloadCancellable(
+                    "$baseUrl/api/voiceprint/model/${embeddingFile.name}", embeddingFile, null, allowed) { p ->
                     progress = p
-                    postModelEvent(JSONObject().put("state", "downloading").put("progress", p), onModelEvent)
+                    postModelEvent(JSONObject().put("state", "downloading").put("progress", p), listener)
                 }
-                val okSegmentation = segOk || ModelDownloader.download(
-                    "$baseUrl/api/voiceprint/model/${segmentationFile.name}", segmentationFile) { }
+                val okSegmentation = segOk || ModelDownloader.downloadCancellable(
+                    "$baseUrl/api/voiceprint/model/${segmentationFile.name}", segmentationFile, null, allowed) { }
+                if (!allowed()) return@execute
                 if (okEmbedding && okSegmentation) {
                     state = "ready"
-                    postModelEvent(JSONObject().put("state", "ready"), onModelEvent)
+                    postModelEvent(JSONObject().put("state", "ready"), listener)
                 } else {
                     state = "error"
                     lastError = if (okEmbedding) "分割模型下载失败" else "声纹模型下载失败"
-                    postModelEvent(JSONObject().put("state", "error").put("error", lastError), onModelEvent)
+                    postModelEvent(JSONObject().put("state", "error").put("error", lastError), listener)
                 }
+            } catch (_: java.util.concurrent.CancellationException) {
+                // 设备关闭保留已下载模型；迟到回调由启用代次过滤。
             } catch (e: Exception) {
+                if (!allowed()) return@execute
                 state = "error"; lastError = e.message ?: "声纹模型下载异常"
-                postModelEvent(JSONObject().put("state", "error").put("error", lastError), onModelEvent)
+                postModelEvent(JSONObject().put("state", "error").put("error", lastError), listener)
             }
         }
         return "downloading"
     }
+
+    fun suspendPreparation() = synchronized(lock) { state = "not_ready"; progress = 0; lastError = "" }
 
     /**
      * Offline Runtime 已由 NodeRuntimeInstaller 按清单校验过；原生侧只检查关键文件并直接复用，

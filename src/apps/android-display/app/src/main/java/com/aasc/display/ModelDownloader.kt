@@ -33,9 +33,14 @@ object ModelDownloader {
         dest: File,
         expectedSha256: String?,
         onProgress: (Int) -> Unit
-    ): Boolean {
+    ): Boolean = downloadCancellable(urlStr, dest, expectedSha256, { true }, onProgress)
+
+    // 语音设备关闭时停止在途传输；其他模型沿用原下载接口，不改变各自生命周期。
+    fun downloadCancellable(urlStr: String, dest: File, expectedSha256: String?,
+        shouldContinue: () -> Boolean, onProgress: (Int) -> Unit): Boolean {
         for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
-            if (downloadOnce(urlStr, dest, expectedSha256, onProgress)) return true
+            if (!shouldContinue()) throw java.util.concurrent.CancellationException("设备语音推理已关闭")
+            if (downloadOnce(urlStr, dest, expectedSha256, shouldContinue, onProgress)) return true
             if (attempt < MAX_DOWNLOAD_ATTEMPTS) {
                 android.util.Log.w(
                     "ModelDownloader",
@@ -50,6 +55,7 @@ object ModelDownloader {
         urlStr: String,
         dest: File,
         expectedSha256: String?,
+        shouldContinue: () -> Boolean,
         onProgress: (Int) -> Unit
     ): Boolean {
         var conn: HttpURLConnection? = null
@@ -68,6 +74,7 @@ object ModelDownloader {
                     val buf = ByteArray(64 * 1024)
                     var downloaded = 0L
                     while (true) {
+                        if (!shouldContinue()) throw java.util.concurrent.CancellationException("设备语音推理已关闭")
                         val n = input.read(buf)
                         if (n < 0) break
                         output.write(buf, 0, n)
@@ -80,9 +87,12 @@ object ModelDownloader {
                 android.util.Log.e("ModelDownloader", "模型 hash 校验失败: ${urlStr}")
                 return false
             }
+            if (!shouldContinue()) throw java.util.concurrent.CancellationException("设备语音推理已关闭")
             installed = installAtomically(tmp, dest)
             if (!installed) android.util.Log.e("ModelDownloader", "模型文件原子安装失败: ${dest.absolutePath}")
             installed
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ModelDownloader", "模型下载失败: ${urlStr} ${e.message}")
             false

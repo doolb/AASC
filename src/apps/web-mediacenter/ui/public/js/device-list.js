@@ -306,7 +306,10 @@ const DeviceList = {
             voiceRecognition: false,
             ttsGeneration: false,
             displayText: true,
-            ...(display.capabilities || {})
+            ...(display.capabilities || {}),
+            // 录音开关只转发用户启用意图，不能把模型加载中的ready=false保存成禁用推理。
+            ...(display.capabilities?.nativeAudioCapture === true && display.gpuInference
+                ? { voiceRecognition: display.gpuInference.enabled === true } : {})
         };
     },
 
@@ -2755,6 +2758,7 @@ const DeviceList = {
                         <span class="capability-desc">正式 APK 原生能力，只读</span>
                     </label>
                 </div>
+                <div data-device-gpu-settings></div>
                 <div class="capability-actions">
                     <button class="capability-save-btn" onclick="DeviceList.saveCapabilities('${displayId}')">保存</button>
                     <button class="capability-cancel-btn" onclick="DeviceList.closeCapabilityEditor()">取消</button>
@@ -2769,6 +2773,7 @@ const DeviceList = {
         });
 
         document.body.appendChild(modal);
+        window.GpuInferenceSettings?.mount(display, modal.querySelector("[data-device-gpu-settings]"));
     },
 
     saveCapabilities(displayId) {

@@ -306,11 +306,14 @@ class NativeBridge(
         return offlineModelStore?.directoryFor(name)
     }
 
-    // ---- ASR 原生识别桥（sherpa-onnx，模型按需下载）----
+    private val speechLifecycle = SpeechInferenceLifecycle()
+
+    // ---- ASR原生GPU识别桥：收到设备权威配置后才允许准备模型 ----
     private val asrModelManager = AsrModelManager(
         webView.context,
         offlineVoiceModelDirectory("sensevoice"),
-        modelDirectoryProvider = { offlineVoiceModelDirectory("sensevoice") }
+        modelDirectoryProvider = { offlineVoiceModelDirectory("sensevoice") },
+        lifecycle = speechLifecycle
     )
     // ASR 桥任务允许并发提交；正式GPU引擎内部串行执行，配置换代与推理共用生命周期锁。
     private val asrExecutor = Executors.newCachedThreadPool()
@@ -325,7 +328,8 @@ class NativeBridge(
    private val voiceprintModelManager = VoiceprintModelManager(
        webView.context,
        offlineVoiceModelDirectory("voiceprint"),
-       modelDirectoryProvider = { offlineVoiceModelDirectory("voiceprint") }
+       modelDirectoryProvider = { offlineVoiceModelDirectory("voiceprint") },
+       lifecycle = speechLifecycle
    )
    private var voiceprintEnabled = false
     private var voiceprintThreshold = 0.3f
@@ -376,20 +380,28 @@ class NativeBridge(
     fun gpuInferenceConfigureAsync(configJson: String): String {
         return try {
             val config = JSONObject(configJson)
+            require(config.get("enabled") is Boolean) { "设备语音开关必须为布尔值" }
             fun read(kind: String): GpuAudioOptions {
                 val entry = config.getJSONObject(kind)
                 require(entry.get("smooth") is Boolean) { "防卡顿必须为布尔值" }
                 return GpuAudioOptions(entry.getString("backend"), entry.getBoolean("smooth"))
             }
             val asrOptions = read("asr"); val voiceprintOptions = read("voiceprint")
+            // 先撤销准入，后在后台等在途任务结束；Javascript桥不会等待GPU锁。
+            val enabled = config.getBoolean("enabled")
+            val ticket = speechLifecycle.configure(enabled)
+            if (!enabled) { asrModelManager.suspendPreparation(); voiceprintModelManager.suspendPreparation() }
             gpuConfigExecutor.execute {
                 val result = try {
-                    val asrOk = AsrEngine.configureGpu(asrOptions)
-                    val voiceprintOk = VoiceprintEngine.configureGpu(voiceprintOptions)
-                    JSONObject(gpuInferenceStatus()).put("ok", asrOk && voiceprintOk)
-                        .put("requested", config)
+                    if (enabled) {
+                        speechLifecycle.prepare(ticket, { releaseSpeechEngines() }) {
+                            check(AsrEngine.configureGpu(asrOptions)) { AsrEngine.lastError }
+                            check(VoiceprintEngine.configureGpu(voiceprintOptions)) { VoiceprintEngine.lastError }
+                        }
+                    } else speechLifecycle.releaseIfDisabled { releaseSpeechEngines() }
+                    JSONObject(gpuInferenceStatus()).put("ok", true).put("requested", config)
                 } catch (failure: Exception) {
-                    JSONObject().put("ok", false).put("error", failure.message)
+                    JSONObject(gpuInferenceStatus()).put("ok", false).put("error", failure.message)
                 }
                 mainHandler.post {
                     webView.evaluateJavascript("window.onGpuInferenceStatus && window.onGpuInferenceStatus($result)", null)
@@ -399,15 +411,17 @@ class NativeBridge(
         } catch (failure: Exception) { JSONObject().put("accepted", false).put("error", failure.message).toString() }
     }
 
+    private fun releaseSpeechEngines() { AsrEngine.release(); VoiceprintEngine.releaseGpu() }
+
     @JavascriptInterface
     fun gpuInferenceStatus(): String {
         fun state(options: GpuAudioOptions, ready: Boolean, device: String, error: String): JSONObject = JSONObject()
-            .put("ready", ready).put("backend", options.backend).put("device", device)
+            .put("ready", speechLifecycle.enabled && ready).put("backend", options.backend).put("device", device)
             .put("smooth", options.smooth).put("smoothEffective", if (options.smooth) "small-batches" else "off")
             .put("error", error)
-        return JSONObject()
-            .put("asr", state(AsrEngine.gpuOptions(), AsrEngine.isLoaded, AsrEngine.device, AsrEngine.lastError))
-            .put("voiceprint", state(VoiceprintEngine.options(), VoiceprintEngine.ready, VoiceprintEngine.gpuDevice, VoiceprintEngine.lastError))
+        return JSONObject().put("protocolVersion", 2).put("enabled", speechLifecycle.enabled)
+            .put("asr", state(AsrEngine.gpuOptions(), asrModelManager.isReady && AsrEngine.isLoaded, AsrEngine.device, AsrEngine.lastError))
+            .put("voiceprint", state(VoiceprintEngine.options(), voiceprintModelManager.isReady && VoiceprintEngine.ready, VoiceprintEngine.gpuDevice, VoiceprintEngine.lastError))
             .put("llm", JSONObject().put("backend", "cpu"))
             .toString()
     }
@@ -582,6 +596,7 @@ class NativeBridge(
     // 进度与结果通过 window.onNativeAsrModel 回调（主线程 evaluateJavascript）
     @JavascriptInterface
     fun asrEnsureModel(): String {
+        if (!speechLifecycle.enabled) return "disabled"
         if (offlineModelStore?.hasLocalFiles("sensevoice") == false) return "not_ready"
         val baseUrl = serverBaseUrl()
         if (baseUrl.isEmpty()) return JSONObject().put("error", "无法确定服务器地址").toString()
@@ -924,17 +939,25 @@ class NativeBridge(
         }
     }
 
+    private fun <T> submitSpeechTask(action: () -> T): Future<T> {
+        val ticket = speechLifecycle.capture() ?: throw IllegalStateException("该设备语音推理已关闭")
+        return asrExecutor.submit<T> {
+            speechLifecycle.execute(ticket, action) ?: throw IllegalStateException("该设备语音推理已关闭或配置已换代")
+        }
+    }
+
     // 一次性识别：输入裸 PCM（16kHz mono s16le）的 base64，同步返回 {"text":"..."} 或 {"error":"..."}
     // ASR 桥任务可并发提交到 cached executor，真实GPU推理由引擎锁串行保护；桥调用最多等待 60 秒。
     @JavascriptInterface
    fun asrRecognize(pcmBase64: String): String {
+        if (!speechLifecycle.enabled) return JSONObject().put("error", "该设备语音推理已关闭").toString()
         return try {
             if (!asrModelManager.isReady) {
                 return JSONObject().put("error", "模型未就绪").toString()
             }
             val bytes = Base64.decode(pcmBase64, Base64.DEFAULT)
             val samples = AsrPcm.decodeS16(bytes)
-            val result = asrExecutor.submit {
+            val result = submitSpeechTask {
                 val prepared = prepareAudio(samples, asrDenoiseEnabled)
                 val asrStartedAt = System.nanoTime()
                 val text = recognizeText(prepared.samples, asrLanguageMode)
@@ -1003,6 +1026,8 @@ class NativeBridge(
         multiMode: String,
         speakerCount: Int
     ): String {
+        val ticket = speechLifecycle.capture()
+            ?: return JSONObject().put("accepted", false).put("error", "该设备语音推理已关闭").toString()
         if (!asrModelManager.isReady) {
             return JSONObject().put("accepted", false).put("error", "模型未就绪").toString()
         }
@@ -1014,7 +1039,9 @@ class NativeBridge(
                 val result = try {
                     val bytes = Base64.decode(pcmBase64, Base64.DEFAULT)
                     val samples = AsrPcm.decodeS16(bytes)
-                    recognizeAsyncPayload(samples, useVoiceprint, multiSpeaker, denoise, languageValue, multiMode, speakerCount)
+                    speechLifecycle.execute(ticket) {
+                        recognizeAsyncPayload(samples, useVoiceprint, multiSpeaker, denoise, languageValue, multiMode, speakerCount)
+                    } ?: JSONObject().put("error", "该设备语音推理已关闭或配置已换代")
                 } catch (e: Exception) {
                     JSONObject().put("error", e.message ?: "识别失败")
                 }
@@ -1421,52 +1448,43 @@ class NativeBridge(
             if (voiceprintMultiMode != "fast") {
                 return JSONObject().put("error", "正式 APK 只支持快速多段模式").toString()
             }
-            if (!voiceprintEnabled) return JSONObject().put("ok", true).toString()
+            if (!voiceprintEnabled || !speechLifecycle.enabled) return JSONObject().put("ok", true).toString()
+            val ticket = speechLifecycle.capture() ?: return JSONObject().put("ok", true).toString()
             val baseUrl = serverBaseUrl()
             if (baseUrl.isEmpty()) return JSONObject().put("error", "无法确定服务器地址").toString()
-            // 模型已就绪时 ensureModel 短路返回 "ready" 且不回调事件，需立即应用配置；
-            // 仅在确实短路（返回 "ready"）时才立即 load，避免与补下载 segmentation 的路径重复加载
             val ensureResult = voiceprintModelManager.ensureModel(baseUrl, voiceprintMultiSpeaker) { event ->
-                if (event.optString("state") == "ready") {
-                    val loaded = VoiceprintEngine.load(
-                        webView.context, voiceprintModelManager.embeddingModelPath,
-                        if (voiceprintMultiSpeaker) voiceprintModelManager.segmentationModelPath else null,
-                        voiceprintThreshold, voiceprintMultiSpeaker, voiceprintMultiMode, voiceprintSpeakerCount)
-                    event.put("engineReady", loaded)
-                }
-                val js = "window.onVoiceprintModel && window.onVoiceprintModel(${event.toString()});"
-                mainHandler.post {
-                    try {
-                        webView.evaluateJavascript(js, null)
-                    } catch (_: Exception) {
-                        // 页面销毁或重载期间回调可能失效，不能让模型任务线程崩溃。
-                    }
-                }
+                if (event.optString("state") == "ready") loadVoiceprintAsync(ticket)
+                else postVoiceprintModel(event)
             }
-            if (ensureResult == "ready") {
-                // 应用配置（threshold/multiSpeaker），此时 embedding 与 segmentation 均已就绪
-                val loaded = VoiceprintEngine.load(
-                    webView.context, voiceprintModelManager.embeddingModelPath,
-                    if (voiceprintMultiSpeaker) voiceprintModelManager.segmentationModelPath else null,
-                    voiceprintThreshold, voiceprintMultiSpeaker, voiceprintMultiMode, voiceprintSpeakerCount)
-                val js = "window.onVoiceprintModel && window.onVoiceprintModel(${JSONObject().put("state","ready").put("engineReady",loaded)});"
-                mainHandler.post {
-                    try {
-                        webView.evaluateJavascript(js, null)
-                    } catch (_: Exception) {
-                        // 页面销毁或重载期间回调可能失效，不能让 JavaBridge 线程崩溃。
-                    }
-                }
-            }
+            if (ensureResult == "ready") loadVoiceprintAsync(ticket)
             JSONObject().put("ok", true).toString()
         } catch (e: Exception) {
             JSONObject().put("error", e.message ?: "声纹配置异常").toString()
         }
     }
 
+    // GPU引擎准备在后台进行，主线程只负责回传小型状态，不阻塞WebView绘制。
+    private fun loadVoiceprintAsync(ticket: Long) {
+        asrExecutor.execute {
+            val loaded = speechLifecycle.prepare(ticket, { VoiceprintEngine.releaseGpu() }) {
+                VoiceprintEngine.load(webView.context, voiceprintModelManager.embeddingModelPath,
+                    if (voiceprintMultiSpeaker) voiceprintModelManager.segmentationModelPath else null,
+                    voiceprintThreshold, voiceprintMultiSpeaker, voiceprintMultiMode, voiceprintSpeakerCount)
+            } ?: return@execute
+            if (speechLifecycle.isCurrent(ticket)) postVoiceprintModel(JSONObject().put("state", "ready")
+                .put("engineReady", loaded).put("error", if (loaded) "" else VoiceprintEngine.lastError))
+        }
+    }
+    private fun postVoiceprintModel(event: JSONObject) {
+        mainHandler.post {
+            if (speechLifecycle.enabled) webView.evaluateJavascript("window.onVoiceprintModel && window.onVoiceprintModel($event)", null)
+        }
+    }
+
     // 单段声纹匹配：裸 PCM base64 → {"speaker":人名|null,"similarityScore":数值|null,"threshold":数值} 或 {"error":"..."}
     @JavascriptInterface
     fun voiceprintMatch(pcmBase64: String): String {
+        if (!speechLifecycle.enabled) return JSONObject().put("error", "该设备语音推理已关闭").toString()
         return try {
             if (!voiceprintEnabled || !voiceprintModelManager.isReady || !VoiceprintEngine.ready) {
                 return JSONObject().put("error", "模型未就绪").toString()
@@ -1474,7 +1492,7 @@ class NativeBridge(
             val bytes = Base64.decode(pcmBase64, Base64.DEFAULT)
             val samples = AsrPcm.decodeS16(bytes)
             val voiceprintStartedAt = System.nanoTime()
-            val embedding = asrExecutor.submit<FloatArray> { VoiceprintEngine.extract(samples) }.get(ASR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val embedding = submitSpeechTask<FloatArray> { VoiceprintEngine.extract(samples) }.get(ASR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val match = VoiceprintEngine.match(embedding)
             val voiceprintElapsedMs = elapsedMilliseconds(voiceprintStartedAt)
             JSONObject()
@@ -1494,6 +1512,7 @@ class NativeBridge(
     // 多人分割+声纹匹配+保护性后处理+识别：裸 PCM base64 → {"segments":[...]} 或 {"error":"..."}
     @JavascriptInterface
     fun voiceprintDiarize(pcmBase64: String): String {
+        if (!speechLifecycle.enabled) return JSONObject().put("error", "该设备语音推理已关闭").toString()
         return try {
             if (!voiceprintEnabled || !voiceprintModelManager.isReady || !VoiceprintEngine.ready || !asrModelManager.isReady) {
                 return JSONObject().put("error", "模型未就绪").toString()
@@ -1503,7 +1522,7 @@ class NativeBridge(
             if (samples.isEmpty()) {
                 return JSONObject().put("error", "音频数据为空").toString()
             }
-            val result = asrExecutor.submit<JSONObject> {
+            val result = submitSpeechTask<JSONObject> {
                 val voiceprintStartedAt = System.nanoTime()
                 val segments = VoiceprintEngine.diarize(samples)
                 val indexMergedSegments = VoiceprintSegmentMerger.merge(segments.map { seg ->
@@ -1554,13 +1573,14 @@ class NativeBridge(
     // 声纹特征提取（register display 模式中转用）：裸 PCM base64 → {"dim":512,"embedding":[...]} 或 {"error":"..."}（dim 由模型决定，eres2net 为 512）
     @JavascriptInterface
     fun voiceprintExtract(pcmBase64: String): String {
+        if (!speechLifecycle.enabled) return JSONObject().put("error", "该设备语音推理已关闭").toString()
         return try {
             if (!voiceprintModelManager.isReady || !VoiceprintEngine.ready) {
                 return JSONObject().put("error", "模型未就绪").toString()
             }
             val bytes = Base64.decode(pcmBase64, Base64.DEFAULT)
             val samples = AsrPcm.decodeS16(bytes)
-            val embedding = asrExecutor.submit<FloatArray> { VoiceprintEngine.extract(samples) }.get(ASR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val embedding = submitSpeechTask<FloatArray> { VoiceprintEngine.extract(samples) }.get(ASR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val arr = org.json.JSONArray()
             for (v in embedding) arr.put(v.toDouble())
             JSONObject().put("dim", embedding.size).put("embedding", arr).toString()
@@ -1578,6 +1598,7 @@ class NativeBridge(
     // 对 JS 注入安全（speakers 名称为用户可控）。
     @JavascriptInterface
     fun voiceprintSyncDb(dbJson: String): String {
+        if (!speechLifecycle.enabled || !VoiceprintEngine.ready) return JSONObject().put("error", "声纹引擎未就绪").toString()
         return try {
             val db = org.json.JSONObject(dbJson)
             val speakers = VoiceprintDbCodec.speakersFromDb(db)

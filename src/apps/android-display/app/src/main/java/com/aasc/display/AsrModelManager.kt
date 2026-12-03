@@ -14,7 +14,8 @@ class AsrModelManager(
     private val context: Context,
     private val modelDirectory: File? = null,
     private val uiHandler: Handler = Handler(Looper.getMainLooper()),
-    private val modelDirectoryProvider: (() -> File?)? = null
+    private val modelDirectoryProvider: (() -> File?)? = null,
+    private val lifecycle: SpeechInferenceLifecycle? = null
 ) {
     // offline APK 直接使用 Node Runtime 已解包的模型目录；online APK 才使用可下载缓存。
     private val modelDir get() = modelDirectoryProvider?.invoke() ?: modelDirectory ?: File(context.filesDir, "models/sensevoice")
@@ -41,6 +42,10 @@ class AsrModelManager(
 
     // 幂等触发：ready 返回 "ready"；downloading 返回 "downloading"；否则启动下载返回 "downloading"
     fun ensureModel(baseUrl: String, onModelEvent: (JSONObject) -> Unit): String {
+        val ticket = lifecycle?.capture()
+        if (lifecycle != null && ticket == null) return "disabled"
+        val allowed = { lifecycle == null || lifecycle.isCurrent(ticket!!) }
+        val listener: (JSONObject) -> Unit = { event -> if (allowed()) onModelEvent(event) }
         synchronized(lock) {
             if (state == "ready") return "ready"
             if (state == "downloading") return "downloading"
@@ -49,11 +54,13 @@ class AsrModelManager(
             lastError = ""
         }
         // 下载状态一旦建立就立即通知 WebView，避免 tokens 下载、网络连接或首个模型数据块到达前界面无提示。
-        postModelEvent(JSONObject().put("state", "downloading").put("progress", 0), onModelEvent)
+        postModelEvent(JSONObject().put("state", "downloading").put("progress", 0), listener)
         downloadPool.execute {
             try {
+                if (!allowed()) return@execute
                 if (modelDirectory != null) {
-                    ensureBundledModel(onModelEvent)
+                    if (lifecycle == null) ensureBundledModel(listener)
+                    else lifecycle.prepare(ticket!!, { AsrEngine.release() }) { ensureBundledModel(listener) }
                     return@execute
                 }
                 modelDir.mkdirs()
@@ -66,28 +73,32 @@ class AsrModelManager(
                 // 服务器暂时不可达时，已有模型+本地 hash 代表上次已验证结果，可继续使用。
                 val validOnDisk = hasVerifiedLocalFiles(serverHashes)
                 // 没有已验证缓存时必须先拿到服务器 hash，禁止无校验下载模型。
-                val okTokens = validOnDisk || (serverHashes != null && downloadFile(tokensUrl, tokensFile, serverHashes.tokens) { /* tokens 很小，不细分进度 */ })
+                val okTokens = validOnDisk || (serverHashes != null && ModelDownloader.downloadCancellable(tokensUrl, tokensFile, serverHashes.tokens, allowed) { /* tokens 很小，不细分进度 */ })
                 // okTokens 短路：tokens 下载或 hash 校验失败时不再拉取 234MB 大模型。
-                val okModel = validOnDisk || (serverHashes != null && okTokens && downloadFile(modelUrl, modelFile, serverHashes.model) { p ->
+                val okModel = validOnDisk || (serverHashes != null && okTokens && ModelDownloader.downloadCancellable(modelUrl, modelFile, serverHashes.model, allowed) { p ->
                     progress = p
-                    postModelEvent(JSONObject().put("state", "downloading").put("progress", p), onModelEvent)
+                    postModelEvent(JSONObject().put("state", "downloading").put("progress", p), listener)
                 })
                 val hashSaved = validOnDisk || (okModel && serverHashes != null && saveLocalHashes(serverHashes))
                 // AsrEngine 默认按核心数创建 recognizer；内存不足时内部回退到单实例。
                 // 只有连单实例也无法创建时才返回内存错误，避免反复触发 WebSocket 重连。
+                if (!allowed()) return@execute
                 val loadOk = if (okModel && hashSaved) {
-                    AsrEngine.load(context, modelFile, tokensFile)
+                    if (lifecycle == null) AsrEngine.load(context, modelFile, tokensFile)
+                    else lifecycle.prepare(ticket!!, { AsrEngine.release() }) { AsrEngine.load(context, modelFile, tokensFile) } == true
                 } else {
                     false
                 }
                 // load 只完成 recognizer 构造；首次 decode 仍可能初始化 native session。
                 // 预热在当前后台 downloadPool 中执行，不阻塞 WebView、录音和界面线程。
-                val warmupOk = loadOk && AsrEngine.warmup()
+                val warmupOk = loadOk && (if (lifecycle == null) AsrEngine.warmup()
+                    else lifecycle.prepare(ticket!!, { AsrEngine.release() }) { AsrEngine.warmup() } == true)
+                if (!allowed()) return@execute
                 val loadMemoryError = !loadOk && okModel && hashSaved && AsrEngine.lastLoadWasMemoryError
                 val warmupMemoryError = loadOk && !warmupOk && AsrEngine.lastLoadWasMemoryError
                 if (loadOk && warmupOk) {
                     state = "ready"
-                    postModelEvent(JSONObject().put("state", "ready"), onModelEvent)
+                    postModelEvent(JSONObject().put("state", "ready"), listener)
                 } else {
                     state = "error"
                     lastError = when {
@@ -113,20 +124,26 @@ class AsrModelManager(
                             File(tokensFile.parentFile, tokensFile.name + ".tmp").delete()
                         }
                     }
-                    postModelEvent(JSONObject().put("state", "error").put("error", lastError), onModelEvent)
+                    postModelEvent(JSONObject().put("state", "error").put("error", lastError), listener)
                 }
+            } catch (_: java.util.concurrent.CancellationException) {
+                // 关闭/换代不是模型损坏；保留已经验证的缓存，不发布旧代次状态。
             } catch (e: OutOfMemoryError) {
+                if (!allowed()) return@execute
                 state = "error"
                 lastError = "设备内存不足，无法加载语音模型"
-                postModelEvent(JSONObject().put("state", "error").put("error", lastError), onModelEvent)
+                postModelEvent(JSONObject().put("state", "error").put("error", lastError), listener)
             } catch (e: Exception) {
+                if (!allowed()) return@execute
                 state = "error"
                 lastError = e.message ?: "模型下载异常"
-                postModelEvent(JSONObject().put("state", "error").put("error", lastError), onModelEvent)
+                postModelEvent(JSONObject().put("state", "error").put("error", lastError), listener)
             }
         }
         return "downloading"
     }
+
+    fun suspendPreparation() = synchronized(lock) { state = "not_ready"; progress = 0; lastError = "" }
 
     private fun postModelEvent(json: JSONObject, onModelEvent: (JSONObject) -> Unit) {
         uiHandler.post { onModelEvent(json) }

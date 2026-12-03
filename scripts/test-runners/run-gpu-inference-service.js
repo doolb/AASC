@@ -51,19 +51,22 @@ async function configPeers() {
     const connect = async () => {
         const url = new URL('/control', base); url.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(url, { rejectUnauthorized: false }); const messages = [];
-        ws.on('message', value => { const data = JSON.parse(value); if (data.type === 'gpuInferenceConfig') messages.push(data); });
+        ws.on('message', value => { const data = JSON.parse(value); if (data.type === 'gpuInferenceConfig' || data.type === 'gpuInferenceConfigs') messages.push(data); });
         await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
         const peer = { ws, messages }; peers.push(peer); return peer;
     };
     try {
         const a = await connect(), b = await connect();
         await until(() => a.messages.length && b.messages.length);
-        const config = a.messages.at(-1).config; assert.deepEqual(config, b.messages.at(-1).config);
+        const selected = a.messages.at(-1).devices?.[0];
+        assert.ok(selected, '需要在线设备以验证独立GPU配置');
+        const { displayId, config } = selected;
+        assert.deepEqual(config, b.messages.at(-1).devices.find(value => value.displayId === displayId).config);
         a.messages.length = 0; b.messages.length = 0;
-        a.ws.send(JSON.stringify({ type: 'setGpuInferenceConfig', config }));
+        a.ws.send(JSON.stringify({ type: 'setGpuInferenceConfig', displayId, config }));
         await until(() => a.messages.some(value => value.success === true) && b.messages.some(value => value.success === true));
         assert.deepEqual(a.messages.at(-1).config, b.messages.at(-1).config);
-        const c = await connect(); await until(() => c.messages.length); assert.deepEqual(c.messages.at(-1).config, config);
+        const c = await connect(); await until(() => c.messages.length); assert.deepEqual(c.messages.at(-1).devices.find(value => value.displayId === displayId).config, config);
         return config;
     } finally { peers.forEach(peer => peer.ws.close()); }
 }

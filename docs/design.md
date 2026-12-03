@@ -1,4 +1,4 @@
-- [设备级移动语音与统一识别接口（方案待确认）](design/device-speech-inference.md)
+- [设备级移动语音与统一识别接口（实施与验收中）](design/device-speech-inference.md)
 - [正式服务端 GPU 推理接入：桌面图像与移动语音](design/desktop-gpu-inference.md)
 - [独立 Qwen3.5 MNN 测试 APK](../3rd/mnn-llm-test/docs/design.md)
 

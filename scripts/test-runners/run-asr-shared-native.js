@@ -122,7 +122,9 @@ async function main() {
     if (process.argv.includes('--jvm')) {
         const androidRoot = path.join(root, 'src/apps/android-display');
         await run(path.join(androidRoot, 'gradlew'), [':app:testDebugUnitTest',
-            '--tests', 'com.aasc.display.Asr*', '--tests', 'com.aasc.display.CpuClusterTest',
+            ...(process.argv.includes('--speech')
+                ? ['--tests', 'com.aasc.display.SpeechInferenceLifecycleTest', '--tests', 'com.aasc.display.VoiceprintGpuClusteringTest']
+                : ['--tests', 'com.aasc.display.Asr*', '--tests', 'com.aasc.display.CpuClusterTest']),
             '-PaascEmbeddedNode=false', `-PaascBuildDirectory=${path.join(generated, 'jvm-test')}`,
             '--no-daemon', '--max-workers=1', '-Dorg.gradle.jvmargs=-Xmx1024m -Dfile.encoding=UTF-8'], { cwd: androidRoot });
         return;

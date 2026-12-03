@@ -6,6 +6,9 @@
   "scripts": {
     "prepare:gpu-inference": "node scripts/ops/prepare-gpu-inference.js",
     "test:gpu-inference": "node --test tests/gpu-inference*.test.js",
+    "test:device-speech": "node --test tests/gpu-inference-config.test.js tests/gpu-inference-routing.test.js tests/device-speech*.test.js",
+    "test:device-speech:jvm": "node scripts/test-runners/run-asr-shared-native.js --jvm --speech",
+    "test:device-speech:service": "node scripts/test-runners/run-device-speech-service.js",
     "test:gpu-inference:device": "node scripts/test-runners/run-gpu-inference-device.js",
     "test:gpu-inference:host": "node scripts/test-runners/run-gpu-inference-host.js",
     "test:gpu-inference:service": "node scripts/test-runners/run-gpu-inference-service.js",

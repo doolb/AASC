@@ -40,8 +40,8 @@ const SelfTest = {
     tests: [
         {
             id: 'gpu_inference_resources',
-            name: 'GPU语音与配置入口',
-            description: '只读检查GPU配置资源及当前ASR就绪状态，实际推理通过设备专项测试验收',
+            name: '设备级GPU语音与统一识别入口',
+            description: '只读检查设备配置模块与统一ASR就绪状态；不切换开关、不准备模型',
             category: '系统功能',
             run: async () => {
                 try {
@@ -50,9 +50,15 @@ const SelfTest = {
                         fetch('/api/asr/status', { cache: 'no-store' })
                     ]);
                     const status = await statusResponse.json();
-                    return { success: resource.ok && statusResponse.ok,
-                        message: status.ready ? 'GPU配置入口可用，ASR已就绪' : 'GPU配置入口可用，ASR尚未就绪',
-                        details: JSON.stringify({ device: status.device, mode: status.mode, ready: status.ready, gpu: status.gpu }) };
+                    const devices = (window.DeviceList?.list || []).map(device => ({
+                        id: device.id, enabled: device.gpuInference?.enabled,
+                        nativeProtocol: device.gpuInferenceStatus?.protocolVersion,
+                        ready: device.gpuInferenceStatus?.asr?.ready
+                    }));
+                    const moduleReady = typeof window.GpuInferenceSettings?.mount === 'function';
+                    return { success: resource.ok && statusResponse.ok && moduleReady,
+                        message: status.ready ? '设备配置入口可用，统一ASR已就绪' : '设备配置入口可用，暂无就绪的ASR执行器',
+                        details: JSON.stringify({ preference: status.device, mode: status.mode, ready: status.ready, devices }) };
                 } catch (error) { return { success: false, message: error.message }; }
             }
         },

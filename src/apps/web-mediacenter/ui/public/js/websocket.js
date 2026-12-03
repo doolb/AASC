@@ -2,6 +2,7 @@
 const WEBSOCKET_RENDER_REFRESH_DIAGNOSTICS_ENABLED = false;
 const CONTROL_REMOTE_CONFIG_HANDLERS = Object.freeze({
     gpuInferenceConfig: data => window.GpuInferenceSettings?.apply(data),
+    gpuInferenceConfigs: data => window.GpuInferenceSettings?.applyAll(data),
     gpuInferenceStatus: data => window.GpuInferenceSettings?.applyStatus(data),
     taskMediaSources: data => window.MediaLibrary?.handleTaskMediaSources(data),
     bilibiliDownload: data => window.MediaLibrary?.handleBilibiliDownload(data),
@@ -79,6 +80,7 @@ const WebSocketManager = {
         };
         
         this.ws.onclose = () => {
+            window.GpuInferenceSettings?.disconnected();
             window.ControlMediaLoop?.disconnected();
             window.Chat?.onProfileConnectionClosed();
             window.TtsAudioCacheSettings?.handleDisconnected();

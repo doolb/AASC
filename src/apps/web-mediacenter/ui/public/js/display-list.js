@@ -375,6 +375,7 @@ const DisplayList = {
                         <span class="capability-desc">能显示文字覆盖层</span>
                     </label>
                 </div>
+                <div data-device-gpu-settings></div>
                 <div class="capability-actions">
                     <button class="capability-save-btn" onclick="DisplayList.saveCapabilities('${displayId}')">保存</button>
                     <button class="capability-cancel-btn" onclick="DisplayList.closeCapabilityEditor()">取消</button>
@@ -389,6 +390,7 @@ const DisplayList = {
         });
         
         document.body.appendChild(modal);
+        window.GpuInferenceSettings?.mount(display, modal.querySelector("[data-device-gpu-settings]"));
     },
     
     saveCapabilities(displayId) {

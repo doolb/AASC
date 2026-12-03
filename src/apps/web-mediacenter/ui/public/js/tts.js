@@ -206,7 +206,7 @@ const AsrDevice = {
             if (data.status === 'success') {
                 this.currentDevice = device;
                 this.updateUI();
-                showToast(`语音识别设备已切换为: ${device === 'server' ? '服务端' : '显示端'}`, 'success');
+                showToast(`语音识别优先位置: ${device === 'server' ? '服务端' : '设备端'}`, 'success');
             } else {
                 showToast('切换失败: ' + data.message, 'error');
             }
@@ -236,8 +236,8 @@ const AsrDevice = {
         }
         if (statusEl) {
             statusEl.textContent = this.currentDevice === 'display'
-                ? '当前: 显示端（按连接顺序选择提供端）'
-                : '当前: 服务端公共 ASR';
+                ? '优先已启用的设备端；无可用设备时使用服务端'
+                : '优先服务端；未就绪时使用已启用的设备端';
         }
     },
 

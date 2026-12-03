@@ -54,13 +54,6 @@ const { normalizeAudioCacheMaxMiB } = require('../../../external/tts/tts-audio-c
 const { serveTtsAudio } = require('../modules/tts/tts-audio-http');
 const asr = require('../../../external/asr/asr-service');
 const { createGpuInferenceConfig } = require('../modules/config/gpu-inference-config');
-const gpuInferenceConfig = createGpuInferenceConfig({
-    config,
-    broadcast: message => {
-        broadcastToControls(message);
-        displayClients.forEach((_, displayId) => sendToDisplay(displayId, message));
-    }
-});
 const timeListener = require('../../web-mediacenter/modules/time/time-listener-app-service');
 const chat = require('../../../external/llm/llm-service');
 const reminder = require('../../web-mediacenter/modules/reminder/reminder-app-service');
@@ -504,6 +497,11 @@ const DISPLAY_RECORDING_CHUNK_MAX_LENGTH = 128 * 1024;
 // 录音回传属于临时会话，键为 requestId，值中保留发起请求的控制端 socket，禁止广播音频数据。
 const displayRecordingSessions = new Map();
 let controlClients = new Set();
+const gpuInferenceConfig = createGpuInferenceConfig({
+    config, displays: displayClients, isControl: ws => controlClients.has(ws),
+    persist: persistDisplayState, sendToDisplay, broadcast: broadcastToControls,
+    changed: () => broadcastDisplayList()
+});
 const displayVoiceListeningConfig = createDisplayVoiceListeningConfig({
     displays: displayClients, isControl: (ws) => controlClients.has(ws),
     persist: persistDisplayState, sendToDisplay, broadcast: broadcastToControls
@@ -2171,6 +2169,8 @@ function normalizeDisplayUserCapabilities(capabilities) {
     // Android 控制端是显示端原生能力声明，不能由控制端伪造或关闭。
     delete normalized.androidControlPage;
     delete normalized.games;
+    // 声纹可用性是引擎与声纹库的实际状态，录音开关转发的旧快照不能成为永久人工覆盖。
+    delete normalized.voiceprintAvailable;
     if (Object.prototype.hasOwnProperty.call(source, 'llm')) {
         normalized.llm = source.llm
             && typeof source.llm === 'object'
@@ -4464,6 +4464,7 @@ app.post('/api/config/serverVoice', (req, res) => {
         }
 
         if (isServerAsrEnabled()) asr.init(config.get('asr', {}));
+        else asr.destroy();
         broadcastAsrOptions();
         for (const message of changedDevices) broadcastToControls(message);
         broadcastServerVoiceConfig();
@@ -4932,9 +4933,7 @@ function cleanupTempFile(filePath) {
 
 app.get('/api/asr/status', (req, res) => {
     const device = config.get('asr.device', 'server');
-    const ready = device === 'display'
-        ? !!findDisplayWithAsr()
-        : isServerAsrEnabled() && asr.isReady() === true;
+    const ready = asrExecutorRouter.candidates().length > 0;
     res.json({
         status: 'success',
         ready,
@@ -5226,6 +5225,43 @@ app.post('/api/voiceprint/remove', (req, res) => {
 // 声纹注册：控制端上传 audio+name；按 voiceprint.extraction 分派 server 本地提取 / display 中转 APK
 const voiceprintUpload = multer({ dest: VOICEPRINT_TEMP_DIR });
 const voiceprintService = require('../modules/voiceprint/voiceprint-service');
+const { createAsrExecutorRouter, matchEmbedding } = require('../modules/asr/asr-executor-router');
+const asrExecutorRouter = createAsrExecutorRouter({
+    displays: displayClients, enabled: display => gpuInferenceConfig.isEnabled(display),
+    prefer: () => config.get('asr.device', 'server'),
+    requiresVoiceprint: context => context.localTextInputRequireVoiceprint !== false && config.get('voiceprint.enabled', false) === true,
+    server: {
+        ready: () => isServerAsrEnabled() && asr.isReady(),
+        async recognize(audio, context, useVoiceprint) {
+            const started = process.hrtime.bigint();
+            const text = normalizeAsrText(await asr.recognize(audio));
+            const result = { text, ...getAsrTimingPayload({}, getProcessElapsedMs(started)) };
+            if (useVoiceprint && text) {
+                const voiceprintStarted = process.hrtime.bigint();
+                const embedding = await voiceprintService.extractEmbedding(audio);
+                Object.assign(result, matchEmbedding(embedding, voiceprintStore.getDb().speakers,
+                    config.get('voiceprint.threshold', 0.3)), { voiceprintElapsedMs: getProcessElapsedMs(voiceprintStarted) });
+            }
+            return result;
+        }
+    },
+    async executeDisplay(target, audio, context, signal) {
+        const requestId = 'asr-' + Date.now() + '-' + (++pendingAsrRequestId);
+        const durationMs = audioDurationMs(audio, context);
+        const recognize = () => {
+            const stillAvailable = asrExecutorRouter.candidates(context).some(candidate => candidate.id === target.id
+                && candidate.display?.ws === target.display.ws);
+            if (!stillAvailable) throw Object.assign(new Error('语音执行设备已关闭或未就绪'), { statusCode: 503 });
+            return sendAudioToDisplayAsr({ id: target.id, ws: target.display.ws }, audio.toString('base64'), requestId,
+                { ...context, localTextInputRequireVoiceprint: target.needVoiceprint });
+        };
+        const result = durationMs !== null && durationMs >= getAsrLongQueueConfig().thresholdSeconds * 1000
+            ? await displayAsrLongQueue.enqueue(target.id, recognize, signal) : await recognize();
+        if (result?.error) throw new Error(result.error);
+        return result;
+    }
+});
+
 let pendingVoiceprintExtracts = new Map();   // requestId -> {resolve, reject, timer}
 let pendingVoiceprintRequestId = 0;
 
@@ -5514,191 +5550,44 @@ function processRecognizedAsrResultForDisplay(displayId, result, requestContext)
 }
 
 app.post('/api/asr/recognize', parseAsrUpload, async (req, res) => {
+    const waitingAbort = new AbortController();
+    const onResponseClosed = () => { if (!res.writableEnded) waitingAbort.abort(); };
+    res.once('close', onResponseClosed);
     try {
-        if (!req.file) {
-            return res.status(400).json({ status: 'error', message: '未收到音频文件' });
-        }
-        if (globalRecordingPaused) {
-            return res.json({ status: 'ignored', reason: 'global-recording-paused', text: '' });
-        }
-        const asrDevice = config.get('asr.device', 'server');
+        if (!req.file) return res.status(400).json({ status: 'error', message: '未收到音频文件' });
+        if (globalRecordingPaused) return res.json({ status: 'ignored', reason: 'global-recording-paused', text: '' });
         const requestContext = getAsrRequestContext(req);
         const sourceDisplayId = resolveAsrSourceDisplayId(req, requestContext);
         const processedByServer = Boolean(sourceDisplayId) && !requestContext.manualVoiceInput;
-        if (!sourceDisplayId) {
-            log('语音', `ASR请求来源未绑定，仅保留回显: requested=${requestContext.displayId || '-'} kind=${requestContext.displayKind || '-'} ip=${getClientIP(req)}`);
+        if (!sourceDisplayId) log('语音', `ASR请求来源未绑定，仅保留回显: requested=${requestContext.displayId || '-'} kind=${requestContext.displayKind || '-'} ip=${getClientIP(req)}`);
+        const result = await asrExecutorRouter.recognize(req.file.buffer, requestContext, waitingAbort.signal);
+        if (res.destroyed) return;
+        if (globalRecordingPaused || result?.ignored) return res.json({ status: 'ignored', reason: 'global-recording-paused', text: '' });
+        const localTextInputResponse = createLocalTextInputResponse(result, requestContext);
+        if (localTextInputResponse) return res.json({ ...localTextInputResponse, executorId: result.executorId });
+        const metadata = { processedByServer, executorId: result.executorId, ...getAsrTimingPayload(result) };
+        if (result.segments?.length) {
+            const segments = normalizeAsrSegments(result);
+            const ignoredText = getIgnoredAsrSegmentText(result);
+            if (!segments.length) return res.json({ status: 'ignored', reason: '未检测到有效内容', text: ignoredText, segments: [], ...metadata });
+            processRecognizedAsrResultForDisplay(sourceDisplayId, result, requestContext);
+            return res.json({ status: 'success', threshold: result.threshold,
+                segments: segments.map(segment => serializeAsrSegment(segment, result.threshold)),
+                ...(ignoredText ? { ignoredText } : {}), ...metadata });
         }
-
-        if (asrDevice === 'server' && !isServerAsrEnabled()) {
-            return res.status(503).json({ status: 'error', message: '服务器 ASR 已关闭' });
-        }
-
-        if (asrDevice === 'display') {
-            const displayWithAsr = findDisplayWithAsr();
-            if (!displayWithAsr) {
-                return res.status(503).json({ status: 'error', message: '没有支持 ASR 的显示端在线' });
-            }
-
-            try {
-                const audioBase64 = req.file.buffer.toString('base64');
-                const requestId = 'asr-' + Date.now() + '-' + (++pendingAsrRequestId);
-                const durationMs = audioDurationMs(req.file.buffer, requestContext);
-                const isLongAudio = durationMs !== null
-                    && durationMs >= getAsrLongQueueConfig().thresholdSeconds * 1000;
-                const waitingAbort = new AbortController();
-                const onResponseClosed = () => {
-                    // 仅移除尚未下发的长录音；在途任务仍等回执后释放额度，避免过早并发另一个长任务。
-                    if (!res.writableEnded) waitingAbort.abort();
-                };
-                res.once('close', onResponseClosed);
-                let result;
-                try {
-                    const recognize = () => sendAudioToDisplayAsr(displayWithAsr, audioBase64, requestId, requestContext);
-                    result = isLongAudio
-                        ? await displayAsrLongQueue.enqueue(displayWithAsr.id, recognize, waitingAbort.signal)
-                        : await recognize();
-                } finally {
-                    res.off('close', onResponseClosed);
-                }
-                if (res.destroyed) return;
-                if (globalRecordingPaused || result?.ignored) {
-                    return res.json({ status: 'ignored', reason: 'global-recording-paused', text: '' });
-                }
-                const localTextInputResponse = createLocalTextInputResponse(result, requestContext);
-                if (localTextInputResponse) {
-                    return res.json(localTextInputResponse);
-                }
-
-                if (result.segments && result.segments.length) {
-                    const segments = normalizeAsrSegments(result);
-                    const ignoredText = getIgnoredAsrSegmentText(result);
-                    if (segments.length === 0) {
-                        return res.json({
-                            status: 'ignored',
-                            reason: '未检测到有效内容',
-                            text: ignoredText,
-                            segments: [],
-                            processedByServer,
-                            ...getAsrTimingPayload(result)
-                        });
-                    }
-                    const response = {
-                        status: 'success',
-                        threshold: result.threshold,
-                        processedByServer,
-                        segments: segments.map(segment => serializeAsrSegment(segment, result.threshold)),
-                        ...getAsrTimingPayload(result)
-                    };
-                    if (ignoredText) response.ignoredText = ignoredText;
-                    processRecognizedAsrResultForDisplay(sourceDisplayId, result, requestContext);
-                    return res.json(response);
-                }
-
-                const text = normalizeAsrText(result.text);
-                if (!text) {
-                    return res.json({
-                        status: 'ignored',
-                        reason: '显示端未识别到有效语音',
-                        text: '',
-                        processedByServer,
-                        ...getAsrTimingPayload(result)
-                    });
-                }
-                if (!hasValidContent(text)) {
-                    log('语音', `忽略无效语音输入: ${text}`);
-                    return res.json({
-                        status: 'ignored',
-                        reason: '未检测到有效内容',
-                        text,
-                        processedByServer,
-                        ...getAsrTimingPayload(result)
-                    });
-                }
-
-                // speaker 存在但为空表示启用声纹后未匹配；字段缺省表示普通 ASR，直接放行。
-                if (result.speaker !== undefined) {
-                    processRecognizedAsrResultForDisplay(sourceDisplayId, result, requestContext);
-                    return res.json({
-                        status: 'success',
-                        text,
-                        processedByServer,
-                        speaker: result.speaker,
-                        similarityScore: result.similarityScore,
-                        threshold: result.threshold,
-                        ...getAsrTimingPayload(result)
-                    });
-                }
-                processRecognizedAsrResultForDisplay(sourceDisplayId, { ...result, text }, requestContext);
-                return res.json({
-                    status: 'success',
-                    text,
-                    processedByServer,
-                    ...getAsrTimingPayload(result)
-                });
-            } catch (err) {
-                if (err.code === 'asr_queue_cancelled' || res.destroyed) return;
-                if (err.code === 'asr_queue_full') {
-                    return res.status(503).json({ status: 'error', message: err.message });
-                }
-                logError('语音', `显示端 ASR 失败: ${err.message}`);
-                return res.status(500).json({ status: 'error', message: '显示端 ASR 失败: ' + err.message });
-            }
-        }
-
-        if (!asr.isReady()) {
-            return res.status(503).json({ status: 'error', message: 'ASR 服务未初始化' });
-        }
-        
-        const asrStartedAt = process.hrtime.bigint();
-        const recognizedText = normalizeAsrText(await asr.recognize(req.file.buffer));
-        const serverAsrTiming = getAsrTimingPayload({}, getProcessElapsedMs(asrStartedAt));
-        if (globalRecordingPaused) {
-            return res.json({ status: 'ignored', reason: 'global-recording-paused', text: '', processedByServer, ...serverAsrTiming });
-        }
-        
-        if (!recognizedText || !recognizedText.trim()) {
-            return res.json({ 
-                status: 'ignored', 
-                message: '未识别到有效语音',
-                text: '',
-                processedByServer,
-                ...serverAsrTiming
-            });
-        }
-
-        const localTextInputResponse = createLocalTextInputResponse(
-            { text: recognizedText },
-            requestContext
-        );
-        if (localTextInputResponse) {
-            return res.json(localTextInputResponse);
-        }
-
-        if (!hasValidContent(recognizedText)) {
-            log('语音', `忽略无效语音输入: ${recognizedText}`);
-            return res.json({ 
-                status: 'ignored', 
-                message: '未检测到有效内容',
-                text: recognizedText,
-                processedByServer,
-                ...serverAsrTiming
-            });
-        }
-        
-        processRecognizedAsrResultForDisplay(sourceDisplayId, { text: recognizedText }, requestContext);
-        res.json({
-            status: 'success',
-            text: recognizedText,
-            processedByServer,
-            ...serverAsrTiming
-         });
-    } catch (err) {
-        logError('语音', `ASR识别失败: ${err.message}`);
-
-        const isQueueBusy = err.message.includes('ASR 忙');
-        const statusCode = isQueueBusy ? 429 : 500;
-        res.status(statusCode).json({ status: 'error', message: '语音识别失败: ' + err.message });
-    }
+        const text = normalizeAsrText(result.text);
+        if (!text || !hasValidContent(text)) return res.json({ status: 'ignored', reason: '未检测到有效内容', text, ...metadata });
+        processRecognizedAsrResultForDisplay(sourceDisplayId, { ...result, text }, requestContext);
+        return res.json({ status: 'success', text,
+            ...(result.speaker !== undefined ? { speaker: result.speaker, similarityScore: result.similarityScore,
+                similarityScores: result.similarityScores, threshold: result.threshold } : {}), ...metadata });
+    } catch (error) {
+        if (res.destroyed || error.code === 'asr_queue_cancelled') return;
+        logError('语音', `ASR识别失败: ${error.message}`);
+        const statusCode = error.statusCode || (error.code === 'asr_queue_full' ? 503 : 0)
+            || (error.message.includes('ASR 忙') ? 429 : 500);
+        res.status(statusCode).json({ status: 'error', message: '语音识别失败: ' + error.message });
+    } finally { res.off('close', onResponseClosed); }
 });
 
 app.get('/api/config', (req, res) => {
@@ -7130,6 +7019,8 @@ function getDisplayList() {
             vadSilenceDurationMs: globalVoiceVadConfig.vadSilenceDurationMs,
             vadMinSpeechDurationMs: globalVoiceVadConfig.vadMinSpeechDurationMs,
             voiceContinuousEnabled: data.state.voiceContinuousEnabled !== false,
+            gpuInference: gpuInferenceConfig.valueFor(data),
+            gpuInferenceStatus: data.state.gpuInferenceStatus || null,
             voiceRecordingMode: normalizeVoiceRecordingMode(data.state.voiceRecordingMode),
             voiceCaptureMode: normalizeVoiceCaptureMode(data.state.voiceCaptureMode),
             voiceInputDeviceKey: normalizeVoiceInputDeviceKey(data.state.voiceInputDeviceKey),
@@ -7504,22 +7395,18 @@ function broadcastDisplayList() {
 
 // 显示端模式严格复用 Map 的连接插入顺序，不按 IP、设备名或固定设备优先级排序。
 function findDisplayWithAsr() {
-    for (const [displayId, displayData] of displayClients) {
-        const caps = displayData.state?.capabilities;
-        if (caps && caps.voiceRecognition === true) {
-            return { id: displayId, ws: displayData.ws };
-        }
-    }
-    return null;
+    const target = asrExecutorRouter.candidates().find(value => value.kind === 'display');
+    return target ? { id: target.id, ws: target.display.ws } : null;
 }
 
-// 查找支持本地声纹提取（voiceprintAvailable）的显示端，用于 voiceprint.extraction='display' 时中转
 function findDisplayWithVoiceprint() {
     for (const [displayId, displayData] of displayClients) {
         const caps = displayData.state?.capabilities;
-        if (caps && caps.voiceprintAvailable) {
-            return { id: displayId, ws: displayData.ws };
-        }
+        const runtime = displayData.state?.gpuInferenceStatus;
+        if (!gpuInferenceConfig.isEnabled(displayData) || displayData.ws?.readyState !== WebSocket.OPEN) continue;
+        if (caps?.voiceprintAvailable !== true) continue;
+        if (caps.nativeAudioCapture === true && (runtime?.protocolVersion !== 2 || runtime.enabled !== true || runtime.voiceprint?.ready !== true)) continue;
+        return { id: displayId, ws: displayData.ws };
     }
     return null;
 }
@@ -8713,6 +8600,7 @@ wss.on('connection', (ws, req) => {
             state: {
                 ...createDisplayState(),
                 ...savedState,
+                gpuInferenceStatus: null,
                 showStatusBar: normalizeDisplayStatusBarVisibility(savedState?.showStatusBar),
                 mmdVisible: normalizeMmdVisibility(savedState?.mmdVisible),
                 dynamicFitConfig: normalizeDynamicFitConfig(savedState?.dynamicFitConfig),
@@ -8844,7 +8732,9 @@ wss.on('connection', (ws, req) => {
             deviceKey: normalizeVoiceInputDeviceKey(displayClients.get(displayId)?.state.voiceInputDeviceKey)
         }));
 
-        ws.send(JSON.stringify(gpuInferenceConfig.snapshot()));
+        try { gpuInferenceConfig.initialize(displayId); }
+        catch (error) { logError('GPU', `设备配置迁移保存失败: ${error.message}`); }
+        ws.send(JSON.stringify(gpuInferenceConfig.snapshot(displayId)));
         ws.send(JSON.stringify({
             type: 'audioOutputConfig',
             deviceKey: normalizeAudioOutputDeviceKey(displayClients.get(displayId)?.state.audioOutputDeviceKey)
@@ -9156,7 +9046,7 @@ wss.on('connection', (ws, req) => {
         void chatModelTierService.sendSnapshot(ws);
         ws.send(JSON.stringify({ type: 'ttsAudioCacheConfig', maxMiB: ttsAudioCache.limits.maxMiB }));
         ws.send(JSON.stringify(asrLongQueueSettings.snapshot()));
-        ws.send(JSON.stringify(gpuInferenceConfig.snapshot()));
+        ws.send(JSON.stringify(gpuInferenceConfig.collection()));
         ws.send(JSON.stringify(doubaoWebViewSettings.snapshot()));
         ws.send(JSON.stringify(remoteLoginSettings.snapshot()));
         ws.send(JSON.stringify(ttsProviderWs.snapshot()));
@@ -9369,6 +9259,19 @@ wss.on('connection', (ws, req) => {
                         // 只接受显示端自身 capabilities 消息声明 Android 控制端，控制端不能伪造原生能力。
                         delete requestedCapabilities.androidControlPage;
                         const userCapabilities = normalizeDisplayUserCapabilities(data.capabilities);
+                        if (typeof requestedCapabilities.voiceRecognition === 'boolean') {
+                            try {
+                                gpuInferenceConfig.save(targetDisplayId, {
+                                    ...gpuInferenceConfig.valueFor(targetDisplayData),
+                                    enabled: requestedCapabilities.voiceRecognition
+                                });
+                            } catch (error) {
+                                ws.send(JSON.stringify({ type: 'capabilitiesUpdateError', displayId: targetDisplayId, message: error.message }));
+                                return;
+                            }
+                            delete requestedCapabilities.voiceRecognition;
+                            delete userCapabilities.voiceRecognition;
+                        }
                         targetDisplayData.state.capabilities = mergeDisplayCapabilities(
                             {
                                 ...(targetDisplayData.state.capabilities || DEFAULT_CAPABILITIES),

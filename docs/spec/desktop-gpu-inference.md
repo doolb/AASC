@@ -143,16 +143,18 @@ worker退出、模型错误、GPU设备丢失 → 对应能力ready清除 → �
 ## 移动GPU权威配置
 
 ```text
-GpuInferenceConfig { asr, voiceprint }
+GpuInferenceConfig { enabled, asr, voiceprint }
 GpuInferenceOptions { backend, smooth }
 缺少配置 → backend=opengl-mrt4-fp16、smooth=false
 backend选择集合 → opengl-mrt4-fp16、vulkan-mrt4-fp16
-控制端setGpuInferenceConfig消息 → 校验两项backend与布尔smooth → normalizedConfig
-normalizedConfig → config.set保存整体对象 → gpuInferenceConfig权威广播
-控制端及显示端连接初始化 → 当前gpuInferenceConfig快照
+控制端setGpuInferenceConfig、displayId → 校验enabled、两项backend与布尔smooth → normalizedConfig
+normalizedConfig → 设备稳定ID状态 → config.set持久化 → 全部控制端同步、仅目标设备应用
+控制端连接初始化 → gpuInferenceConfigs设备集合；显示端连接初始化 → 该设备gpuInferenceConfig
+未收到配置或设备关闭 → 不自动准备语音模型；protocolVersion非2 → 提示更新APK
 显示端收到快照 → 异步原生GPU配置桥 → 串行配置处理与加锁引擎换代
 活动请求 → 持锁执行至结束；配置换代等待该锁 → 新请求使用实际已生效引擎
 实际backend、GPU设备、smooth调度方式与错误 → 回传运行状态
+设备启停、统一HTTP派单、迟到回调与重连 → 详见device-speech-inference.md
 旧APK缺桥 → 提示更新；不能报告已生效
 ```
 

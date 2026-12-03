@@ -12,7 +12,7 @@ test('显示端区分声纹引擎 ready 和声纹库 ready', () => {
     const display = read('src/apps/web-mediacenter/ui/public/display.html');
     assert.match(display, /let voiceprintEngineReady = false/u);
     assert.match(display, /let voiceprintDbReady = false/u);
-    assert.match(display, /voiceprintReady = voiceprintEnabled && voiceprintEngineReady && voiceprintDbReady/u);
+    assert.match(display, /voiceprintReady = nativeSpeechEnabled && voiceprintEnabled && voiceprintEngineReady && voiceprintDbReady/u);
     assert.match(display, /function waitForVoiceprintEngineReady\(\)/u);
 });
 

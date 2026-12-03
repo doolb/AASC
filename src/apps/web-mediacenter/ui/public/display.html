@@ -1140,6 +1140,9 @@
         // APK 原生 ASR 只作为服务器选择的识别提供端，录音端仍走公共 HTTP 接口。
         const nativeAsrAvailable = !!(window.NativeDisplay && window.NativeDisplay.asrStatus);
         let nativeAsrReady = false;
+        // 未收到本设备权威配置前保持关闭，能力探测和页面预热都不能自动准备模型。
+        let nativeSpeechEnabled = false;
+        let nativeSpeechPrewarmPending = false;
         // APK 原生 TTS 引擎：检测到桥方法即认为可用，模型就绪后上报 ttsGeneration 能力
         const nativeTtsAvailable = !!(window.NativeDisplay && window.NativeDisplay.ttsStatus);
         let nativeTtsReady = false;
@@ -1181,7 +1184,7 @@
 
         // 声纹模型下载/引擎加载事件（NativeBridge voiceprintConfigure 触发）
         window.onVoiceprintModel = function(payload) {
-            if (!payload) return;
+            if (!payload || !nativeSpeechEnabled) return;
             if (payload.state === 'downloading') {
                 voiceprintEngineState = 'downloading';
                 voiceprintEngineError = '';
@@ -1192,6 +1195,7 @@
                 voiceprintEngineState = 'ready';
                 voiceprintEngineError = '';
                 voiceprintEngineReady = true;
+                syncNativeVoiceprintDb();
                 resolveVoiceprintReadyWaiters();
                 updateVoiceprintReadiness();
                 updateVoiceTextDisplay('声纹引擎已就绪', true);
@@ -1226,7 +1230,8 @@
 
         function updateVoiceprintReadiness() {
             // voiceprintReady 是识别能力，不是单纯的模型能力；注册等待只读取 voiceprintEngineReady。
-            voiceprintReady = voiceprintEnabled && voiceprintEngineReady && voiceprintDbReady;
+            voiceprintReady = nativeSpeechEnabled && voiceprintEnabled && voiceprintEngineReady && voiceprintDbReady;
+            reportLocalAsrProviderAvailability(nativeAsrReady);
         }
 
         function resolveVoiceprintReadyWaiters() {
@@ -1281,7 +1286,7 @@
         }
 
         function syncNativeVoiceprintDb() {
-            if (!nativeVoiceprintAvailable || !voiceprintEnabled ||
+            if (!nativeSpeechEnabled || !nativeVoiceprintAvailable || !voiceprintEnabled ||
                 !nativeBridge || typeof nativeBridge.voiceprintSyncDb !== 'function') return;
             fetch('/api/voiceprint/db', { cache: 'no-store' })
                 .then(response => {
@@ -1293,7 +1298,7 @@
         }
 
         function configureNativeVoiceprint() {
-            if (!nativeVoiceprintAvailable || !nativeBridge ||
+            if (!nativeSpeechEnabled || !nativeVoiceprintAvailable || !nativeBridge ||
                 typeof nativeBridge.voiceprintConfigure !== 'function') return;
             try {
                 const configureResult = JSON.parse(nativeBridge.voiceprintConfigure(JSON.stringify({
@@ -1363,13 +1368,13 @@
         }
 
         async function prewarmNativeAsrModel() {
-            if (!nativeAsrAvailable || !nativeBridge ||
+            if (!nativeSpeechEnabled || !nativeAsrAvailable || !nativeBridge ||
                 typeof nativeBridge.asrEnsureModel !== 'function') return;
             try {
                 const response = await fetch('/api/config/asrDevice', { cache: 'no-store' });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const config = await response.json();
-                if (config.device !== 'display') return;
+                if (!nativeSpeechEnabled) return;
                 if (typeof nativeBridge.asrConfigure === 'function') {
                     nativeBridge.asrConfigure(asrLanguageMode, asrDenoiseEnabled);
                 }
@@ -1387,13 +1392,14 @@
         }
 
         async function prewarmNativeVoiceprintModel() {
-            if (!nativeVoiceprintAvailable || !nativeBridge ||
+            if (!nativeSpeechEnabled || !nativeVoiceprintAvailable || !nativeBridge ||
                 typeof nativeBridge.voiceprintConfigure !== 'function') return;
             try {
                 const response = await fetch('/api/voiceprint/config', { cache: 'no-store' });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const config = await response.json();
-                applyVoiceprintConfig(config);
+                if (!nativeSpeechEnabled) return;
+                if (!applyVoiceprintConfig(config)) configureNativeVoiceprint();
             } catch (error) {
                 console.warn('[声纹] 显示端启动预热失败:', error.message);
             }
@@ -1422,7 +1428,7 @@
 
         // 声纹注册可能早于异步模型加载完成；等待引擎 ready 后再调用原生提取，避免丢失本次录音。
         async function handleVoiceprintExtract(data, socket) {
-            if (!nativeVoiceprintAvailable) {
+            if (!nativeSpeechEnabled || !nativeVoiceprintAvailable) {
                 sendVoiceprintExtracted(socket, data, { error: '声纹桥不可用' });
                 return;
             }
@@ -1440,6 +1446,7 @@
 
         let localAsrStreaming = false;
         window.onNativeAsrModel = function(payload) {
+            if (!nativeSpeechEnabled) return;
             if (!payload) return;
             if (payload.state === 'downloading') {
                 showNativeAsrDownloadProgress(payload.progress);
@@ -1453,10 +1460,8 @@
                 const errorText = payload.error || '未知错误';
                 updateVoiceTextDisplay('语音模型加载失败: ' + errorText, true);
                 setTimeout(() => updateVoiceTextDisplay('', true), 4000);
-                if (errorText.includes('内存不足')) {
-                    if (isListening) stopVoiceRecording();
-                    reportLocalAsrProviderAvailability(false);
-                }
+                // 本机执行失败只撤销提供端能力，录音仍可由服务端或其他设备识别。
+                reportLocalAsrProviderAvailability(false);
             }
         };
 
@@ -1792,9 +1797,14 @@
         // 原生 ASR 能力与公共 ASR 可用性分开上报，避免 1.39 的公共录音状态覆盖 1.6 的提供端能力。
         function reportLocalAsrProviderAvailability(available) {
             if (!currentCapabilities) return;
-            currentCapabilities.voiceRecognition = available === true;
+            currentCapabilities.voiceRecognition = nativeSpeechEnabled && available === true;
+            currentCapabilities.voiceprintAvailable = nativeSpeechEnabled && voiceprintReady;
             if (displayWs && displayWs.readyState === WebSocket.OPEN) {
                 displayWs.send(JSON.stringify({ type: 'capabilities', capabilities: currentCapabilities }));
+                if (typeof nativeBridge?.gpuInferenceStatus === 'function') {
+                    try { displayWs.send(JSON.stringify({ type: 'gpuInferenceStatus', status: JSON.parse(nativeBridge.gpuInferenceStatus()) })); }
+                    catch (error) { console.warn('[GPU] 能力状态上报失败', error); }
+                }
             }
         }
 
@@ -7006,20 +7016,37 @@
                     }
 
                     if (data.type === 'gpuInferenceConfig') {
-                        if (typeof nativeBridge?.gpuInferenceConfigureAsync !== 'function') {
+                        if (data.displayId && data.displayId !== displayId) return;
+                        let protocolVersion = 0;
+                        try { protocolVersion = JSON.parse(nativeBridge?.gpuInferenceStatus?.() || '{}').protocolVersion || 0; } catch (_) { }
+                        if (typeof nativeBridge?.gpuInferenceConfigureAsync !== 'function' || protocolVersion !== 2) {
                             if (nativeBridge && socket.readyState === 1) socket.send(JSON.stringify({ type: 'gpuInferenceStatus',
-                                status: { supported: false, error: '当前APK不支持GPU语音配置，请更新APK' } }));
-                            console.warn('[GPU] 当前APK不支持GPU语音配置，请更新APK');
+                                status: { supported: false, error: '请更新APK以支持设备级语音启停' } }));
                             return;
                         }
+                        nativeSpeechEnabled = data.config?.enabled === true;
+                        nativeSpeechPrewarmPending = nativeSpeechEnabled;
+                        if (!nativeSpeechEnabled) {
+                            nativeAsrReady = false; voiceprintEngineReady = false; voiceprintDbReady = false;
+                            voiceprintEngineState = 'not_ready'; updateVoiceprintReadiness();
+                            rejectVoiceprintReadyWaiters('该设备语音推理已关闭');
+                            updateVoiceTextDisplay('', true);
+                            reportLocalAsrProviderAvailability(false);
+                        }
                         window.onGpuInferenceStatus = status => {
-                            console.log('[GPU] 原生运行状态', status);
+                            if (status.enabled !== nativeSpeechEnabled) return;
                             if (socket?.readyState === 1) socket.send(JSON.stringify({ type: 'gpuInferenceStatus', status }));
+                            nativeAsrReady = nativeSpeechEnabled && status.asr?.ready === true;
+                            reportLocalAsrProviderAvailability(nativeAsrReady);
+                            if (nativeSpeechEnabled && nativeSpeechPrewarmPending && status.ok !== false) {
+                                nativeSpeechPrewarmPending = false;
+                                void prewarmDisplaySpeechModels();
+                            }
                         };
                         try {
-                            nativeBridge.gpuInferenceConfigureAsync(JSON.stringify(data.config));
-                            if (!gpuStatusTimer && typeof nativeBridge.gpuInferenceStatus === 'function') {
-                                // 模型按需加载，轻量状态查询让控制端及时看到实际就绪状态。
+                            const accepted = JSON.parse(nativeBridge.gpuInferenceConfigureAsync(JSON.stringify(data.config)));
+                            if (!accepted.accepted) throw new Error(accepted.error || '原生配置未接受');
+                            if (!gpuStatusTimer) {
                                 gpuStatusTimer = setInterval(() => {
                                     try {
                                         const value = nativeBridge.gpuInferenceStatus();
@@ -7041,7 +7068,7 @@
 
                     if (data.type === 'speakerDbUpdated') {
                         // 声纹库变更 → 重拉重建（静默，不打扰）
-                        if (nativeVoiceprintAvailable && voiceprintEnabled) {
+                        if (nativeSpeechEnabled && nativeVoiceprintAvailable && voiceprintEnabled) {
                             fetch('/api/voiceprint/db')
                                 .then(r => r.json())
                                 .then(db => nativeBridge.voiceprintSyncDb(JSON.stringify(db)))
@@ -7059,7 +7086,7 @@
                     if (data.type === 'asrConfig') {
                         asrLanguageMode = 'zh';
                         asrDenoiseEnabled = !!data.denoise;
-                        if (nativeAsrAvailable && data.localAsrEnabled) {
+                        if (nativeAsrAvailable && nativeSpeechEnabled) {
                             if (typeof nativeBridge.asrConfigure === 'function') {
                                 nativeBridge.asrConfigure(asrLanguageMode, asrDenoiseEnabled);
                             }
@@ -8256,7 +8283,7 @@
                 // APK 原生桥能力：真实像素截图 + 跨域输入注入
                 crossOriginControl: !!(nativeBridge && nativeBridge.injectTouch),
                 crossOriginControlDegraded: !!(nativeBridge && !nativeBridge.injectTouch),
-                voiceprintAvailable: nativeVoiceprintAvailable
+                voiceprintAvailable: nativeSpeechEnabled && voiceprintReady
             };
 
             if (webgpuDiag) {
@@ -8285,7 +8312,7 @@
             capabilities.webViewAudioCapture = !!navigator.mediaDevices?.getUserMedia;
             capabilities.nativeAudioCapture = !!(nativeBridge && typeof nativeBridge.startNativeAudioCapture === 'function');
 
-            if (nativeAsrAvailable) {
+            if (nativeAsrAvailable && nativeSpeechEnabled) {
                 try {
                     const state = JSON.parse(nativeBridge.asrStatus());
                     nativeAsrReady = state.state === 'ready';
@@ -9608,7 +9635,7 @@
         }
 
         async function handleAsrAudio(data) {
-            if (!nativeAsrAvailable) {
+            if (!nativeSpeechEnabled || !nativeAsrAvailable) {
                 sendAsrResult(data.requestId, { text: '', error: '当前显示端不是 ASR 提供端' });
                 return;
             }

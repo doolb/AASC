@@ -28,9 +28,11 @@
 
 ## 配置与生命周期
 
-权威配置gpuInference分别保存asr、voiceprint的{backend,smooth}。backend仅允许opengl-mrt4-fp16与vulkan-mrt4-fp16，smooth为布尔值；缺省OpenGL、false。控制端语音/声纹面板发送带type的setGpuInferenceConfig，服务端校验、config.set持久化、广播规范化配置，控制端和显示端重连补发快照，不增加HTTP配置接口。
+移动语音权威配置现按设备稳定displayId保存{enabled,asr,voiceprint}，两项推理分别保存{backend,smooth}。backend仅允许opengl-mrt4-fp16与vulkan-mrt4-fp16，缺省OpenGL、防卡顿false。控制端在设备能力设置中发送带type、displayId的setGpuInferenceConfig，服务端复用设备状态保存流程，经config.set持久化后广播全部控制端并只下发目标设备；重连补发该设备快照，不增加HTTP配置接口。历史全局配置仅用于首次迁移。设备级后续实现及验收见[设备级语音设计](device-speech-inference.md)。
 
 APK串行应用配置，引擎锁覆盖推理、换代与释放；新引擎创建成功后替换，失败保留旧引擎并报告错误。状态展示实际backend、ready、device、smooth及实际小块调度；旧APK缺桥明确提示更新。GPU失败报告能力不可用，不回退CPU。开启防卡顿时请求低优上下文/队列并缩小提交批次，无法保证所有驱动提供硬件低优。
+
+设备关闭或尚未收到权威配置时不自动下载、加载语音模型；关闭后在途推理结束再释放引擎，下载和模型准备通过启用代次过滤迟到回调。关闭推理保留录音/上传能力及磁盘缓存。POST /api/asr/recognize统一选择已启用且就绪的桌面或设备执行器，server/display为优先类别，首选不可用时可用另一类别；请求来源与执行器分别保存。
 
 ASR与声纹各自拥有EGLContext/Surface，不能终止WebView和其他引擎共享的EGLDisplay；每次调用恢复原线程EGL状态。DeX验收固定当前显示屏，同签名debug测试入口在主应用进程执行，release不包含该入口。
 

@@ -39,7 +39,7 @@ test('正式显示端固定中文，降噪由声纹面板统一配置', () => {
     assert.match(display, /fetch\('\/api\/asr\/recognize'/);
     assert.match(display, /asrRecognizeAsyncWithOptions/);
     assert.match(display, /handleAsrAudio/);
-    assert.match(display, /asrConfig[\s\S]*?localAsrEnabled/);
+    assert.match(display, /asrConfig[\s\S]*?nativeSpeechEnabled/);
     assert.match(upload, /vpDenoiseCheck/);
     assert.match(voiceprintPanel, /vpDenoiseCheck/);
     assert.match(voiceprintPanel, /denoise:/);

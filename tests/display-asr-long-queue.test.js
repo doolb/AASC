@@ -139,8 +139,9 @@ test('配置严格校验、持久化后广播权威值，失败回传旧配置',
 
 test('正式路由在实际发送前分流，控制端只通过现有 WS 通道保存', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../src/apps/server/boot/server-app.js'), 'utf8');
-    assert.match(source, /audioDurationMs\(req\.file\.buffer, requestContext\)/);
-    assert.match(source, /displayAsrLongQueue\.enqueue\(displayWithAsr\.id, recognize, waitingAbort\.signal\)/);
+    assert.match(source, /audioDurationMs\(audio, context\)/);
+    assert.match(source, /displayAsrLongQueue\.enqueue\(target\.id, recognize, signal\)/);
+    assert.match(source, /asrExecutorRouter\.recognize\(req\.file\.buffer, requestContext, waitingAbort\.signal\)/);
     assert.match(source, /'getAsrLongQueueConfig', 'setAsrLongQueueConfig'/);
     assert.match(source, /asrLongQueueSettings\.snapshot\(\)/);
 });
