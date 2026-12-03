@@ -1,0 +1,50 @@
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer DummyBuf { vec4 dummy[]; };
+layout(set = 0, binding = 1) buffer ScoresBuf { float scores[]; };
+
+layout(push_constant) uniform PC {
+    uint T;
+    float scale;
+} pc;
+
+shared float s_red[64];
+
+void main() {
+    uint t1 = gl_WorkGroupID.x;
+    uint h  = gl_WorkGroupID.y;
+    uint lx = gl_LocalInvocationID.x;
+    if (t1 >= pc.T || h >= 4u) return;
+
+    uint row_off = (h * pc.T + t1) * pc.T;
+    float tmax = -3.402823466e+38;
+    for (uint t2 = lx; t2 < pc.T; t2 += 64u) {
+        tmax = max(tmax, scores[row_off + t2]);
+    }
+    s_red[lx] = tmax;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        if (lx < s) s_red[lx] = max(s_red[lx], s_red[lx + s]);
+        barrier();
+    }
+    float row_max = s_red[0];
+
+    float tsum = 0.0;
+    for (uint t2 = lx; t2 < pc.T; t2 += 64u) {
+        float e = exp(scores[row_off + t2] - row_max);
+        scores[row_off + t2] = e;
+        tsum += e;
+    }
+    s_red[lx] = tsum;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        if (lx < s) s_red[lx] += s_red[lx + s];
+        barrier();
+    }
+    float inv_sum = 1.0 / s_red[0];
+
+    for (uint t2 = lx; t2 < pc.T; t2 += 64u) {
+        scores[row_off + t2] *= inv_sum;
+    }
+}

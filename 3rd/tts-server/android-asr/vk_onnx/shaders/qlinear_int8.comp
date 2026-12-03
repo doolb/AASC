@@ -1,0 +1,163 @@
+#version 450
+#extension GL_EXT_spirv_intrinsics : require
+
+// Hardware INT8 4x8-bit Packed Signed Dot Product (VK_KHR_shader_integer_dot_product / SPIR-V OpSDot)
+// Auto-selected at runtime ONLY when integerDotProduct4x8BitPackedSignedAccelerated == VK_TRUE.
+// Full 8-bit ASYMMETRIC quantization via bijective ^0x80 shift:
+//   sum_k (a_u8 - zp_a)(w_u8 - zp_w)
+//     = sum_k (a_s8 * w_s8) + (-d_w) * (sum_k(a_s8) - K*d_a) - d_a * sum_k(w_s8)
+// Capabilities: DotProduct (6019), DotProductInput4x8BitPacked (6018); PackedVectorFormat4x8Bit = 0.
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6019, 6018], id = 4450)
+int sdot4x8(int a, int b, spirv_literal int packedFormat);
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer AQBuf { uint A_q[]; };         // [M, K/4] packed 4x int8
+layout(set = 0, binding = 1) readonly buffer WBuf { uvec4 W[]; };           // [K/4, N4], each lane = 4x int8 along K
+layout(set = 0, binding = 2) readonly buffer ParamsBuf { float params[]; }; // biases + w_col_sum
+layout(set = 0, binding = 3) readonly buffer Res1Buf { float res1[]; };
+layout(set = 0, binding = 4) readonly buffer Res2Buf { float res2[]; };
+layout(set = 0, binding = 5) writeonly buffer OutBuf { float out_buf[]; };
+layout(set = 0, binding = 6) readonly buffer AStatsBuf { vec4 a_stats[]; }; // [M]: (scale_a, d_a, row_sum_centered, 0)
+
+layout(push_constant) uniform PC {
+    uint M;
+    uint K;          // multiple of 16
+    uint N;
+    uint N4;         // (N + 3) / 4
+    uint w_off;      // uvec4 offset in W
+    uint bias_off;   // float offset in params
+    float w_scale;   // raw weight scale_w
+    float zp_shift;  // -float(int(zp_w) - 128) = -d_w
+    uint flags;      // bit0: relu, bit1: add res1, bit2: add res2
+    uint col_sum_off;// float offset in params for w_col_sum[N]
+} pc;
+
+// Only 1.5 KB total shared memory -> maximal wave occupancy!
+shared int As[32][4];    // 512 bytes (32 rows x 16 int8)
+shared ivec4 Ws[4][16];  // 1024 bytes (16 int8 K x 64 cols)
+
+void write_col4(uint row, uint col_base, ivec4 c, vec4 bias, vec4 w_csum) {
+    vec4 st = a_stats[row];
+    float scale = st.x * pc.w_scale;
+    float row_corr = st.z * pc.zp_shift;
+    vec4 corr = vec4(row_corr) - st.y * w_csum;
+    vec4 v = fma(vec4(c) + corr, vec4(scale), bias);
+    if ((pc.flags & 1u) != 0u) {
+        v = max(v, vec4(0.0));
+    }
+    uint base_idx = row * pc.N + col_base;
+    if ((pc.flags & 2u) != 0u) {
+        v.x += res1[base_idx];
+        if (col_base + 1u < pc.N) v.y += res1[base_idx + 1u];
+        if (col_base + 2u < pc.N) v.z += res1[base_idx + 2u];
+        if (col_base + 3u < pc.N) v.w += res1[base_idx + 3u];
+    }
+    if ((pc.flags & 4u) != 0u) {
+        v.x += res2[base_idx];
+        if (col_base + 1u < pc.N) v.y += res2[base_idx + 1u];
+        if (col_base + 2u < pc.N) v.z += res2[base_idx + 2u];
+        if (col_base + 3u < pc.N) v.w += res2[base_idx + 3u];
+    }
+    out_buf[base_idx] = v.x;
+    if (col_base + 1u < pc.N) out_buf[base_idx + 1u] = v.y;
+    if (col_base + 2u < pc.N) out_buf[base_idx + 2u] = v.z;
+    if (col_base + 3u < pc.N) out_buf[base_idx + 3u] = v.w;
+}
+
+void main() {
+    uint lx = gl_LocalInvocationID.x; // 0..7 -> 2 vec4 cols (8 cols)
+    uint ly = gl_LocalInvocationID.y; // 0..7 -> 4 rows
+    uint tid = ly * 8u + lx;          // 0..63
+
+    uint m_base = gl_WorkGroupID.y * 32u;
+    uint n4_base = gl_WorkGroupID.x * 16u;
+    uint K4 = pc.K >> 2u;
+
+    ivec4 c00 = ivec4(0), c10 = ivec4(0), c20 = ivec4(0), c30 = ivec4(0);
+    ivec4 c01 = ivec4(0), c11 = ivec4(0), c21 = ivec4(0), c31 = ivec4(0);
+
+    uint a_r0 = tid >> 2u;
+    uint a_r1 = a_r0 + 16u;
+    uint a_k4 = tid & 3u;
+    uint w_k4 = tid >> 4u;
+    uint w_n4 = tid & 15u;
+    uint r0   = ly * 4u;
+    uint col0 = lx * 2u;
+    uint col1 = col0 + 1u;
+
+    bool a0_ok = (m_base + a_r0 < pc.M);
+    bool a1_ok = (m_base + a_r1 < pc.M);
+    bool w_ok  = (n4_base + w_n4 < pc.N4);
+    uint a0_base = (m_base + a_r0) * K4 + a_k4;
+    uint a1_base = (m_base + a_r1) * K4 + a_k4;
+    uint w_base  = pc.w_off + w_k4 * pc.N4 + (n4_base + w_n4);
+
+    for (uint k4 = 0u; k4 < K4; k4 += 4u) {
+        As[a_r0][a_k4] = a0_ok ? int(A_q[a0_base + k4]) : 0;
+        As[a_r1][a_k4] = a1_ok ? int(A_q[a1_base + k4]) : 0;
+        Ws[w_k4][w_n4] = w_ok  ? ivec4(W[w_base + k4 * pc.N4]) : ivec4(0);
+        barrier();
+
+        for (uint s = 0u; s < 4u; s++) {
+            int a0 = As[r0 + 0u][s];
+            int a1 = As[r0 + 1u][s];
+            int a2 = As[r0 + 2u][s];
+            int a3 = As[r0 + 3u][s];
+            ivec4 wa = Ws[s][col0];
+            ivec4 wb = Ws[s][col1];
+
+            c00.x += sdot4x8(a0, wa.x, 0); c00.y += sdot4x8(a0, wa.y, 0); c00.z += sdot4x8(a0, wa.z, 0); c00.w += sdot4x8(a0, wa.w, 0);
+            c10.x += sdot4x8(a1, wa.x, 0); c10.y += sdot4x8(a1, wa.y, 0); c10.z += sdot4x8(a1, wa.z, 0); c10.w += sdot4x8(a1, wa.w, 0);
+            c20.x += sdot4x8(a2, wa.x, 0); c20.y += sdot4x8(a2, wa.y, 0); c20.z += sdot4x8(a2, wa.z, 0); c20.w += sdot4x8(a2, wa.w, 0);
+            c30.x += sdot4x8(a3, wa.x, 0); c30.y += sdot4x8(a3, wa.y, 0); c30.z += sdot4x8(a3, wa.z, 0); c30.w += sdot4x8(a3, wa.w, 0);
+
+            c01.x += sdot4x8(a0, wb.x, 0); c01.y += sdot4x8(a0, wb.y, 0); c01.z += sdot4x8(a0, wb.z, 0); c01.w += sdot4x8(a0, wb.w, 0);
+            c11.x += sdot4x8(a1, wb.x, 0); c11.y += sdot4x8(a1, wb.y, 0); c11.z += sdot4x8(a1, wb.z, 0); c11.w += sdot4x8(a1, wb.w, 0);
+            c21.x += sdot4x8(a2, wb.x, 0); c21.y += sdot4x8(a2, wb.y, 0); c21.z += sdot4x8(a2, wb.z, 0); c21.w += sdot4x8(a2, wb.w, 0);
+            c31.x += sdot4x8(a3, wb.x, 0); c31.y += sdot4x8(a3, wb.y, 0); c31.z += sdot4x8(a3, wb.z, 0); c31.w += sdot4x8(a3, wb.w, 0);
+        }
+        barrier();
+    }
+
+    uint cb0 = (n4_base + col0) * 4u;
+    uint cb1 = (n4_base + col1) * 4u;
+    uint rb = m_base + r0;
+
+    if (cb0 < pc.N) {
+        vec4 b0 = vec4(
+            params[pc.bias_off + cb0],
+            (cb0 + 1u < pc.N) ? params[pc.bias_off + cb0 + 1u] : 0.0,
+            (cb0 + 2u < pc.N) ? params[pc.bias_off + cb0 + 2u] : 0.0,
+            (cb0 + 3u < pc.N) ? params[pc.bias_off + cb0 + 3u] : 0.0
+        );
+        vec4 cs0 = vec4(
+            params[pc.col_sum_off + cb0],
+            (cb0 + 1u < pc.N) ? params[pc.col_sum_off + cb0 + 1u] : 0.0,
+            (cb0 + 2u < pc.N) ? params[pc.col_sum_off + cb0 + 2u] : 0.0,
+            (cb0 + 3u < pc.N) ? params[pc.col_sum_off + cb0 + 3u] : 0.0
+        );
+        if (rb + 0u < pc.M) write_col4(rb + 0u, cb0, c00, b0, cs0);
+        if (rb + 1u < pc.M) write_col4(rb + 1u, cb0, c10, b0, cs0);
+        if (rb + 2u < pc.M) write_col4(rb + 2u, cb0, c20, b0, cs0);
+        if (rb + 3u < pc.M) write_col4(rb + 3u, cb0, c30, b0, cs0);
+    }
+    if (cb1 < pc.N) {
+        vec4 b1 = vec4(
+            params[pc.bias_off + cb1],
+            (cb1 + 1u < pc.N) ? params[pc.bias_off + cb1 + 1u] : 0.0,
+            (cb1 + 2u < pc.N) ? params[pc.bias_off + cb1 + 2u] : 0.0,
+            (cb1 + 3u < pc.N) ? params[pc.bias_off + cb1 + 3u] : 0.0
+        );
+        vec4 cs1 = vec4(
+            params[pc.col_sum_off + cb1],
+            (cb1 + 1u < pc.N) ? params[pc.col_sum_off + cb1 + 1u] : 0.0,
+            (cb1 + 2u < pc.N) ? params[pc.col_sum_off + cb1 + 2u] : 0.0,
+            (cb1 + 3u < pc.N) ? params[pc.col_sum_off + cb1 + 3u] : 0.0
+        );
+        if (rb + 0u < pc.M) write_col4(rb + 0u, cb1, c01, b1, cs1);
+        if (rb + 1u < pc.M) write_col4(rb + 1u, cb1, c11, b1, cs1);
+        if (rb + 2u < pc.M) write_col4(rb + 2u, cb1, c21, b1, cs1);
+        if (rb + 3u < pc.M) write_col4(rb + 3u, cb1, c31, b1, cs1);
+    }
+}

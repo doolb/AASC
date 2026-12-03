@@ -1,0 +1,68 @@
+#version 450
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XInBuf { vec4 x_in[]; };
+layout(set = 0, binding = 1) readonly buffer ParamsBuf { float params[]; };
+layout(set = 0, binding = 2) writeonly buffer XOutBuf { vec4 x_out[]; };
+
+layout(push_constant) uniform PC {
+    uint T;
+    uint D;         // 512 or 560 (always multiple of 4)
+    uint gamma_off; // float offset
+    uint beta_off;  // float offset
+    float eps;
+} pc;
+
+shared float s_sum[128];
+shared float s_sq[128];
+
+void main() {
+    uint t = gl_WorkGroupID.x;
+    uint lx = gl_LocalInvocationID.x;
+    if (t >= pc.T) return;
+
+    uint D4 = pc.D >> 2u; // 128 for D=512, 140 for D=560
+    uint base4 = t * D4;
+
+    // Single pass load into registers (1 vec4 for D=512, 2 vec4s for lx<12 when D=560)
+    vec4 v0 = x_in[base4 + lx];
+    float sum = v0.x + v0.y + v0.z + v0.w;
+    float sq  = dot(v0, v0);
+
+    vec4 v1 = vec4(0.0);
+    bool has_v1 = (lx + 128u < D4);
+    if (has_v1) {
+        v1 = x_in[base4 + lx + 128u];
+        sum += v1.x + v1.y + v1.z + v1.w;
+        sq  += dot(v1, v1);
+    }
+
+    s_sum[lx] = sum;
+    s_sq[lx]  = sq;
+    barrier();
+
+    for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+        if (lx < stride) {
+            s_sum[lx] += s_sum[lx + stride];
+            s_sq[lx]  += s_sq[lx + stride];
+        }
+        barrier();
+    }
+
+    float inv_D = 1.0 / float(pc.D);
+    float mean = s_sum[0] * inv_D;
+    float var = max(s_sq[0] * inv_D - mean * mean, 0.0);
+    float inv_std = inversesqrt(var + pc.eps);
+
+    uint c0 = lx * 4u;
+    vec4 g0 = vec4(params[pc.gamma_off + c0], params[pc.gamma_off + c0 + 1u], params[pc.gamma_off + c0 + 2u], params[pc.gamma_off + c0 + 3u]);
+    vec4 b0 = vec4(params[pc.beta_off + c0],  params[pc.beta_off + c0 + 1u],  params[pc.beta_off + c0 + 2u],  params[pc.beta_off + c0 + 3u]);
+    x_out[base4 + lx] = fma((v0 - vec4(mean)) * inv_std, g0, b0);
+
+    if (has_v1) {
+        uint c1 = (lx + 128u) * 4u;
+        vec4 g1 = vec4(params[pc.gamma_off + c1], params[pc.gamma_off + c1 + 1u], params[pc.gamma_off + c1 + 2u], params[pc.gamma_off + c1 + 3u]);
+        vec4 b1 = vec4(params[pc.beta_off + c1],  params[pc.beta_off + c1 + 1u],  params[pc.beta_off + c1 + 2u],  params[pc.beta_off + c1 + 3u]);
+        x_out[base4 + lx + 128u] = fma((v1 - vec4(mean)) * inv_std, g1, b1);
+    }
+}

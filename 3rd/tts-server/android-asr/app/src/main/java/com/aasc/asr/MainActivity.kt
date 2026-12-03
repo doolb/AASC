@@ -1,6 +1,7 @@
 package com.aasc.asr
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -9,10 +10,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
@@ -43,6 +46,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recognizeButton: Button
     private lateinit var playAudioButton: Button
     private lateinit var saveAudioButton: Button
+    private lateinit var backendButton: Button
+    private lateinit var gpuRow: LinearLayout
+    private lateinit var gpuModeButton: Button
+    private lateinit var gpuSmoothButton: Button
+    private lateinit var cpuRow: LinearLayout
+    private lateinit var coreModeButton: Button
+    private lateinit var coreCountButton: Button
     private lateinit var cpuModeSpinner: Spinner
     private lateinit var audioInputSpinner: Spinner
     private lateinit var refreshAudioInputButton: Button
@@ -54,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var voiceprintStatus: TextView
     private lateinit var voiceprintModelSpinner: Spinner
     private lateinit var voiceprintPrecisionSpinner: Spinner
+    private lateinit var voiceprintBackendButton: Button
     private lateinit var speakerName: EditText
     private lateinit var voiceprintDenoiseCheck: Switch
     private lateinit var registerSpeakerButton: Button
@@ -71,7 +82,19 @@ class MainActivity : AppCompatActivity() {
     private var bluetoothPermissionDenied = false
     private var selectedSamples: FloatArray? = null
     @Volatile
+    private var selectedBackend = AsrEngine.Backend.GPU_VULKAN
+    @Volatile
+    private var selectedGpuMode = AsrEngine.GpuMode.AUTO
+    @Volatile
+    private var selectedGpuLowPriority = false
+    @Volatile
     private var selectedCpuMode = CpuMode.AUTO
+    @Volatile
+    private var selectedCoreMode = CpuCoreMode.BIG
+    @Volatile
+    private var selectedCoreCount = 4
+    @Volatile
+    private var asrReloading = false
     private var modelReady = false
     private var httpServer: AsrHttpServer? = null
     @Volatile
@@ -81,6 +104,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedVoiceprintModel = VoiceprintModel.ERES2NET_BASE
     @Volatile
     private var selectedVoiceprintPrecision = VoiceprintPrecision.FP32
+    @Volatile
+    private var selectedVoiceprintGpuMode = SherpaVoiceprintEngine.GpuMode.AUTO
 
     private val requestRecordPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startRecording() else audioStatus.text = "麦克风权限被拒绝"
@@ -145,6 +170,13 @@ class MainActivity : AppCompatActivity() {
         recognizeButton = findViewById(R.id.recognizeButton)
         playAudioButton = findViewById(R.id.playAudioButton)
         saveAudioButton = findViewById(R.id.saveAudioButton)
+        backendButton = findViewById(R.id.backendButton)
+        gpuRow = findViewById(R.id.gpuRow)
+        gpuModeButton = findViewById(R.id.gpuModeButton)
+        gpuSmoothButton = findViewById(R.id.gpuSmoothButton)
+        cpuRow = findViewById(R.id.cpuRow)
+        coreModeButton = findViewById(R.id.coreModeButton)
+        coreCountButton = findViewById(R.id.coreCountButton)
         cpuModeSpinner = findViewById(R.id.cpuModeSpinner)
         audioInputSpinner = findViewById(R.id.audioInputSpinner)
         refreshAudioInputButton = findViewById(R.id.refreshAudioInputButton)
@@ -156,6 +188,7 @@ class MainActivity : AppCompatActivity() {
         voiceprintStatus = findViewById(R.id.voiceprintStatus)
         voiceprintModelSpinner = findViewById(R.id.voiceprintModelSpinner)
         voiceprintPrecisionSpinner = findViewById(R.id.voiceprintPrecisionSpinner)
+        voiceprintBackendButton = findViewById(R.id.voiceprintBackendButton)
         speakerName = findViewById(R.id.speakerName)
         voiceprintDenoiseCheck = findViewById(R.id.voiceprintDenoise)
         registerSpeakerButton = findViewById(R.id.registerSpeaker)
@@ -182,17 +215,172 @@ class MainActivity : AppCompatActivity() {
     private fun setupCpuMode() {
         val preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
         selectedCpuMode = CpuMode.fromPersistedValue(preferences.getInt(CPU_MODE_KEY, 0))
+        selectedBackend = AsrEngine.Backend.fromPersistedValue(preferences.getInt(BACKEND_KEY, AsrEngine.Backend.GPU_VULKAN.persistedValue))
+        selectedGpuMode = AsrEngine.GpuMode.fromNativeCode(preferences.getInt(GPU_MODE_KEY, AsrEngine.GpuMode.AUTO.nativeCode))
+        selectedGpuLowPriority = preferences.getBoolean(GPU_LOW_PRIO_KEY, false)
+        selectedCoreMode = when (selectedCpuMode) {
+            CpuMode.BIG -> CpuCoreMode.BIG
+            CpuMode.LITTLE -> CpuCoreMode.LITTLE
+            CpuMode.AUTO -> CpuCoreMode.AUTO
+        }
+        val maxC = engine.cpuTopology.maxCountFor(selectedCoreMode)
+        selectedCoreCount = preferences.getInt(CPU_THREADS_KEY, maxC.coerceAtMost(4)).coerceIn(1, maxC)
+
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, CpuMode.values().map { it.displayName })
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         cpuModeSpinner.adapter = adapter
         cpuModeSpinner.setSelection(selectedCpuMode.ordinal)
-        cpuModeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                selectedCpuMode = CpuMode.values()[position]
-                preferences.edit().putInt(CPU_MODE_KEY, selectedCpuMode.persistedValue).apply()
-                modelStatus.text = "CPU 模式：${CpuAffinity.apply(selectedCpuMode)}"
+
+        backendButton.setOnClickListener {
+            if (asrReloading || coordinator.isBusy()) return@setOnClickListener
+            selectedBackend = if (selectedBackend == AsrEngine.Backend.GPU_VULKAN) {
+                AsrEngine.Backend.CPU_SHERPA
+            } else {
+                AsrEngine.Backend.GPU_VULKAN
             }
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            preferences.edit().putInt(BACKEND_KEY, selectedBackend.persistedValue).apply()
+            reloadAsrEngine()
+        }
+        gpuModeButton.setOnClickListener {
+            if (asrReloading || coordinator.isBusy()) return@setOnClickListener
+            val modes = AsrEngine.GpuMode.values()
+            val labels = modes.map { it.label }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("选择 GPU 推理方式")
+                .setSingleChoiceItems(labels, selectedGpuMode.ordinal) { dialog, which ->
+                    dialog.dismiss()
+                    val chosen = modes[which]
+                    if (chosen == selectedGpuMode && modelReady) return@setSingleChoiceItems
+                    selectedGpuMode = chosen
+                    preferences.edit().putInt(GPU_MODE_KEY, chosen.nativeCode).apply()
+                    reloadAsrEngine()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        gpuSmoothButton.setOnClickListener {
+            if (asrReloading || coordinator.isBusy()) return@setOnClickListener
+            selectedGpuLowPriority = !selectedGpuLowPriority
+            preferences.edit().putBoolean(GPU_LOW_PRIO_KEY, selectedGpuLowPriority).apply()
+            reloadAsrEngine()
+        }
+        coreModeButton.setOnClickListener {
+            if (asrReloading || coordinator.isBusy()) return@setOnClickListener
+            val modes = CpuCoreMode.values()
+            selectedCoreMode = modes[(selectedCoreMode.ordinal + 1) % modes.size]
+            selectedCpuMode = when (selectedCoreMode) {
+                CpuCoreMode.BIG -> CpuMode.BIG
+                CpuCoreMode.LITTLE -> CpuMode.LITTLE
+                CpuCoreMode.AUTO -> CpuMode.AUTO
+            }
+            val limit = engine.cpuTopology.maxCountFor(selectedCoreMode)
+            if (selectedCoreCount > limit) selectedCoreCount = limit
+            cpuModeSpinner.setSelection(selectedCpuMode.ordinal)
+            preferences.edit()
+                .putInt(CPU_MODE_KEY, selectedCpuMode.persistedValue)
+                .putInt(CPU_THREADS_KEY, selectedCoreCount)
+                .apply()
+            reloadAsrEngine()
+        }
+        coreCountButton.setOnClickListener {
+            if (asrReloading || coordinator.isBusy()) return@setOnClickListener
+            val limit = engine.cpuTopology.maxCountFor(selectedCoreMode)
+            selectedCoreCount = if (selectedCoreCount >= limit) 1 else selectedCoreCount + 1
+            preferences.edit().putInt(CPU_THREADS_KEY, selectedCoreCount).apply()
+            reloadAsrEngine()
+        }
+        updateBackendOptionButtons()
+    }
+
+    private fun updateBackendOptionButtons() {
+        val maxC = engine.cpuTopology.maxCountFor(selectedCoreMode)
+        if (selectedCoreCount > maxC) selectedCoreCount = maxC
+        val isGpu = selectedBackend == AsrEngine.Backend.GPU_VULKAN
+        backendButton.text = if (isGpu) "后端：GPU" else "后端：CPU (sherpa-onnx)"
+        gpuModeButton.text = "GPU：${selectedGpuMode.label}"
+        gpuSmoothButton.text = if (selectedGpuLowPriority) "防卡顿：开" else "防卡顿：关"
+        coreModeButton.text = "核心：${selectedCoreMode.label} (${maxC}核)"
+        coreCountButton.text = "核心数：$selectedCoreCount / $maxC"
+        gpuRow.visibility = if (isGpu) View.VISIBLE else View.GONE
+        cpuRow.visibility = if (isGpu) View.GONE else View.VISIBLE
+    }
+
+    private fun setBackendButtonsEnabled(enabled: Boolean) {
+        backendButton.isEnabled = enabled
+        gpuModeButton.isEnabled = enabled
+        gpuSmoothButton.isEnabled = enabled
+        coreModeButton.isEnabled = enabled
+        coreCountButton.isEnabled = enabled
+    }
+
+    private fun reloadAsrEngine() {
+        if (asrReloading) return
+        val targetBackend = selectedBackend
+        val targetGpuMode = selectedGpuMode
+        val targetLowPrio = selectedGpuLowPriority
+        val targetCoreMode = selectedCoreMode
+        val targetCoreCount = selectedCoreCount
+        asrReloading = true
+        modelReady = false
+        setBackendButtonsEnabled(false)
+        recognizeButton.isEnabled = false
+        updateBackendOptionButtons()
+        val label = if (targetBackend == AsrEngine.Backend.GPU_VULKAN) {
+            if (targetLowPrio) "GPU · ${targetGpuMode.label} · 防卡顿" else "GPU · ${targetGpuMode.label}"
+        } else {
+            "CPU ${targetCoreMode.label}×$targetCoreCount"
+        }
+        modelStatus.text = "正在切换 ASR 后端 ($label)…"
+        background.execute {
+            try {
+                val t0 = SystemClock.elapsedRealtime()
+                val modelDir = File(filesDir, "models/sensevoice")
+                AsrModelFiles.ensureCopied(assets, modelDir)
+                val loaded = engine.load(
+                    File(modelDir, "model.int8.onnx"),
+                    File(modelDir, "tokens.txt"),
+                    "auto",
+                    targetBackend,
+                    targetCoreMode,
+                    targetCoreCount,
+                    targetGpuMode,
+                    targetLowPrio
+                )
+                val loadMs = SystemClock.elapsedRealtime() - t0
+                modelReady = loaded
+                if (loaded) {
+                    selectedBackend = engine.activeBackend
+                    if (engine.activeBackend == AsrEngine.Backend.GPU_VULKAN) {
+                        selectedGpuMode = engine.activeGpuMode
+                        selectedGpuLowPriority = engine.activeGpuLowPriority
+                    } else {
+                        selectedCoreMode = engine.activeCpuCoreMode
+                        selectedCoreCount = engine.activeCpuThreads
+                    }
+                }
+                val desc = engine.backendDescription
+                runOnUiThread {
+                    asrReloading = false
+                    updateBackendOptionButtons()
+                    setBackendButtonsEnabled(true)
+                    recognizeButton.isEnabled = true
+                    updateVoiceprintActionState()
+                    modelStatus.text = if (loaded) {
+                        "就绪 · $desc (加载 ${loadMs}ms)"
+                    } else {
+                        getString(R.string.model_load_failed, "切换后端失败")
+                    }
+                }
+            } catch (error: Exception) {
+                modelReady = false
+                runOnUiThread {
+                    asrReloading = false
+                    setBackendButtonsEnabled(true)
+                    recognizeButton.isEnabled = true
+                    updateVoiceprintActionState()
+                    modelStatus.text = getString(R.string.model_load_failed, error.message ?: "未知错误")
+                }
+            }
         }
     }
 
@@ -317,6 +505,31 @@ class MainActivity : AppCompatActivity() {
 
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
+
+        val preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+        selectedVoiceprintGpuMode = SherpaVoiceprintEngine.GpuMode.fromNativeCode(
+            preferences.getInt(VP_GPU_MODE_KEY, SherpaVoiceprintEngine.GpuMode.AUTO.nativeCode)
+        )
+        voiceprintBackendButton.text = "声纹后端：${selectedVoiceprintGpuMode.label}"
+        voiceprintBackendButton.setOnClickListener {
+            if (voiceprintActionBusy || !voiceprintCoordinator.isReady()) return@setOnClickListener
+            val modes = SherpaVoiceprintEngine.GpuMode.values()
+            val labels = modes.map { it.label }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("选择声纹推理后端")
+                .setSingleChoiceItems(labels, selectedVoiceprintGpuMode.ordinal) { dialog, which ->
+                    dialog.dismiss()
+                    val picked = modes.getOrNull(which) ?: return@setSingleChoiceItems
+                    if (picked != selectedVoiceprintGpuMode) {
+                        selectedVoiceprintGpuMode = picked
+                        preferences.edit().putInt(VP_GPU_MODE_KEY, picked.nativeCode).apply()
+                        voiceprintBackendButton.text = "声纹后端：${picked.label}"
+                        reloadVoiceprintBackend(picked)
+                    }
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
     }
 
     private fun loadModel() {
@@ -324,8 +537,29 @@ class MainActivity : AppCompatActivity() {
             try {
                 val modelDir = File(filesDir, "models/sensevoice")
                 AsrModelFiles.ensureCopied(assets, modelDir)
-                val status = CpuAffinity.apply(selectedCpuMode)
-                val loaded = engine.load(File(modelDir, "model.int8.onnx"), File(modelDir, "tokens.txt"))
+                val t0 = SystemClock.elapsedRealtime()
+                val loaded = engine.load(
+                    File(modelDir, "model.int8.onnx"),
+                    File(modelDir, "tokens.txt"),
+                    "auto",
+                    selectedBackend,
+                    selectedCoreMode,
+                    selectedCoreCount,
+                    selectedGpuMode,
+                    selectedGpuLowPriority
+                )
+                val asrLoadMs = SystemClock.elapsedRealtime() - t0
+                if (loaded) {
+                    selectedBackend = engine.activeBackend
+                    if (engine.activeBackend == AsrEngine.Backend.GPU_VULKAN) {
+                        selectedGpuMode = engine.activeGpuMode
+                        selectedGpuLowPriority = engine.activeGpuLowPriority
+                    } else {
+                        selectedCoreMode = engine.activeCpuCoreMode
+                        selectedCoreCount = engine.activeCpuThreads
+                    }
+                }
+                val backendDesc = engine.backendDescription.ifEmpty { "CPU" }
                 val voiceprintDir = File(filesDir, "models/voiceprint")
                 VoiceprintModelFiles.ensureCopied(assets, voiceprintDir)
                 val voiceprintLoaded = loadVoiceprintModel(selectedVoiceprintModel.variant(selectedVoiceprintPrecision), voiceprintDir)
@@ -348,12 +582,18 @@ class MainActivity : AppCompatActivity() {
                 modelReady = loaded
                 runOnUiThread {
                     updateHttpServiceButton()
+                    updateBackendOptionButtons()
+                    setBackendButtonsEnabled(true)
                     if (httpServer == null) httpStatus.setText(R.string.http_ready)
                     modelStatus.text = when {
-                        loaded && voiceprintLoaded && streamingLoaded && denoiseLoaded -> getString(R.string.model_ready) + "\nSherpa 声纹模型已就绪\nSherpa GTCRN 降噪模型已就绪\n流式 ASR 模型已就绪\nHTTPS 证书已就绪\nCPU 模式：$status"
-                        loaded && voiceprintLoaded && streamingLoaded -> getString(R.string.model_ready) + "\nSherpa 声纹模型已就绪\nSherpa GTCRN 降噪模型加载失败\n流式 ASR 模型已就绪\nHTTPS 证书已就绪\nCPU 模式：$status"
-                        loaded && voiceprintLoaded -> getString(R.string.model_ready) + "\nSherpa 声纹模型已就绪\n流式 ASR 模型加载失败\nCPU 模式：$status"
-                        loaded -> getString(R.string.model_ready) + "\nSherpa 声纹模型加载失败\nCPU 模式：$status"
+                        loaded && voiceprintLoaded && streamingLoaded && denoiseLoaded ->
+                            "就绪 · $backendDesc (加载 ${asrLoadMs}ms)\n声纹 / 降噪 / 流式 ASR / HTTPS 均已就绪"
+                        loaded && voiceprintLoaded && streamingLoaded ->
+                            "就绪 · $backendDesc (加载 ${asrLoadMs}ms)\n声纹 / 流式 ASR / HTTPS 已就绪（降噪未加载）"
+                        loaded && voiceprintLoaded ->
+                            "就绪 · $backendDesc (加载 ${asrLoadMs}ms)\n声纹已就绪（流式 ASR 未加载）"
+                        loaded ->
+                            "就绪 · $backendDesc (加载 ${asrLoadMs}ms)\n声纹模型加载失败"
                         else -> getString(R.string.model_load_failed, "请检查内置模型")
                     }
                     refreshVoiceprintStatus()
@@ -374,11 +614,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadVoiceprintModel(variant: VoiceprintModelVariant, modelDir: File = File(filesDir, "models/voiceprint")): Boolean {
+    private fun loadVoiceprintModel(
+        variant: VoiceprintModelVariant,
+        modelDir: File = File(filesDir, "models/voiceprint"),
+        gpuMode: SherpaVoiceprintEngine.GpuMode = selectedVoiceprintGpuMode,
+        preserveDatabase: Boolean = false
+    ): Boolean {
         VoiceprintModelFiles.ensureCopied(assets, modelDir)
         val paths = VoiceprintModelFiles.paths(modelDir, variant)
-        return voiceprintCoordinator.loadVariant(variant, paths.embedding, paths.segmentation)
+        return voiceprintCoordinator.loadVariant(variant, paths.embedding, paths.segmentation, gpuMode, preserveDatabase)
             .get(60, TimeUnit.SECONDS)
+    }
+
+    private fun reloadVoiceprintBackend(gpuMode: SherpaVoiceprintEngine.GpuMode) {
+        if (voiceprintActionBusy) return
+        val variant = selectedVoiceprintModel.variant(selectedVoiceprintPrecision)
+        voiceprintActionBusy = true
+        updateVoiceprintActionState()
+        voiceprintStatus.text = "正在切换声纹后端：${gpuMode.label}…"
+        background.execute {
+            try {
+                val t0 = SystemClock.elapsedRealtime()
+                val loaded = loadVoiceprintModel(variant, gpuMode = gpuMode, preserveDatabase = true)
+                val costMs = SystemClock.elapsedRealtime() - t0
+                runOnUiThread {
+                    if (loaded) {
+                        voiceprintResult.text = "声纹后端已切换：${voiceprintCoordinator.backendDescription()} (加载 ${costMs}ms)"
+                    } else {
+                        voiceprintResult.text = "声纹后端切换失败：${gpuMode.label}"
+                    }
+                    refreshVoiceprintStatus()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    voiceprintResult.text = "声纹后端切换失败：${error.cause?.message ?: error.message ?: "未知错误"}"
+                    refreshVoiceprintStatus()
+                }
+            } finally {
+                runOnUiThread {
+                    voiceprintActionBusy = false
+                    updateVoiceprintActionState()
+                }
+            }
+        }
     }
 
     private fun reloadVoiceprintVariant(variant: VoiceprintModelVariant) {
@@ -528,15 +806,24 @@ class MainActivity : AppCompatActivity() {
         if (validation.isNotEmpty()) { resultText.text = validation; return }
         val denoise = asrDenoiseCheck.isChecked
         recognizeButton.isEnabled = false
+        setBackendButtonsEnabled(false)
         resultText.text = getString(R.string.recognizing)
         background.execute {
             try {
                 val result = coordinator.submit(samples, selectedCpuMode, AsrLanguageMode.ZH, denoise).get()
-                runOnUiThread { resultText.text = UiStatus.result(result.text, result.elapsedMs) }
+                val tag = if (engine.activeBackend == AsrEngine.Backend.GPU_VULKAN) {
+                    engine.backendDescription.substringBefore(" · ").ifEmpty { "GPU" }
+                } else {
+                    "CPU ${engine.activeCpuCoreMode.label}×${engine.activeCpuThreads}"
+                }
+                runOnUiThread { resultText.text = "${UiStatus.result(result.text, result.elapsedMs)} ($tag)" }
             } catch (error: Exception) {
                 runOnUiThread { resultText.text = "识别失败：${error.cause?.message ?: error.message ?: "未知错误"}" }
             } finally {
-                runOnUiThread { recognizeButton.isEnabled = true }
+                runOnUiThread {
+                    recognizeButton.isEnabled = true
+                    setBackendButtonsEnabled(!asrReloading)
+                }
             }
         }
     }
@@ -550,11 +837,13 @@ class MainActivity : AppCompatActivity() {
         val speakers = voiceprintCoordinator.registeredSpeakers()
         val speakerText = if (speakers.isEmpty()) "无" else speakers.joinToString("、")
         voiceprintStatus.text = buildString {
-            appendLine("Sherpa 声纹模型已就绪：${voiceprintCoordinator.variant().displayName}")
+            appendLine("声纹模型已就绪：${voiceprintCoordinator.variant().displayName}")
+            appendLine("声纹加速后端：${voiceprintCoordinator.backendDescription()}")
             appendLine("embedding 维度：${voiceprintCoordinator.embeddingDim()}")
             appendLine("匹配阈值：${voiceprintCoordinator.matchThreshold()}")
             appendLine("已注册声纹：$speakerText")
         }
+        voiceprintBackendButton.text = "声纹后端：${selectedVoiceprintGpuMode.label}"
         updateVoiceprintActionState()
     }
 
@@ -569,6 +858,7 @@ class MainActivity : AppCompatActivity() {
         voiceprintSpeakerCountSpinner.isEnabled = canTest
         voiceprintModelSpinner.isEnabled = voiceprintReady && !voiceprintActionBusy
         voiceprintPrecisionSpinner.isEnabled = voiceprintReady && !voiceprintActionBusy
+        voiceprintBackendButton.isEnabled = voiceprintReady && !voiceprintActionBusy
     }
 
     private fun syncVoiceprintSelection() {
@@ -801,7 +1091,12 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val PREFERENCES = "asr-preferences"
+        private const val BACKEND_KEY = "asr-backend"
+        private const val GPU_MODE_KEY = "asr-gpu-mode"
+        private const val GPU_LOW_PRIO_KEY = "asr-gpu-low-prio"
         private const val CPU_MODE_KEY = "cpu-mode"
+        private const val CPU_THREADS_KEY = "cpu-threads"
         private const val AUDIO_INPUT_DEVICE_KEY = "audio-input-device"
+        private const val VP_GPU_MODE_KEY = "vp-gpu-mode"
     }
 }

@@ -1,3 +1,9 @@
 <resources>
-    <style name="Theme.AascAsr" parent="Theme.AppCompat.DayNight.NoActionBar" />
+    <style name="Theme.AascAsr" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sunlight_bg</item>
+        <item name="android:statusBarColor">@color/sunlight_bg</item>
+        <item name="android:navigationBarColor">@color/sunlight_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <color name="sunlight_bg">#FFF9ED</color>
 </resources>

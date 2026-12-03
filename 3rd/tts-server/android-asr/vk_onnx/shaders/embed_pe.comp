@@ -1,0 +1,49 @@
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XInBuf { float x_in[]; };
+layout(set = 0, binding = 1) readonly buffer ParamsBuf { float params[]; };
+layout(set = 0, binding = 2) writeonly buffer XOutBuf { float x_out[]; };
+
+layout(push_constant) uniform PC {
+    uint T_raw;
+    uint T;
+    uint lang_id;
+    uint text_norm_id;
+    uint embed_off;
+} pc;
+
+void main() {
+    uint d = gl_GlobalInvocationID.x;
+    uint t = gl_GlobalInvocationID.y;
+    if (d >= 560u || t >= pc.T) return;
+
+    float v;
+    if (t == 0u) {
+        v = params[pc.embed_off + pc.lang_id * 560u + d];
+    } else if (t == 1u) {
+        v = params[pc.embed_off + 1u * 560u + d];
+    } else if (t == 2u) {
+        v = params[pc.embed_off + 2u * 560u + d];
+    } else if (t == 3u) {
+        v = params[pc.embed_off + pc.text_norm_id * 560u + d];
+    } else {
+        v = x_in[(t - 4u) * 560u + d];
+    }
+
+    // Scale by sqrt(512) = 22.627416610717773
+    v *= 22.627416610717773;
+
+    // Sinusoidal positional encoding: pos = 1..T, half = 280
+    float pos = float(t + 1u);
+    float pe;
+    if (d < 280u) {
+        float div_term = exp((-9.21034049987793 / 279.0) * float(d));
+        pe = sin(pos * div_term);
+    } else {
+        float div_term = exp((-9.21034049987793 / 279.0) * float(d - 280u));
+        pe = cos(pos * div_term);
+    }
+
+    x_out[t * 560u + d] = v + pe;
+}

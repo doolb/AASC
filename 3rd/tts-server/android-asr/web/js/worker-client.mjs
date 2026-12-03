@@ -1,6 +1,6 @@
-// 主页面到推理 Worker 的 requestId 协议适配；大块 PCM 用 transferable 转移避免多次复制。
-export function createWorkerClient(workerUrl, onEvent) {
-  const worker = new Worker(workerUrl);
+// 主页面到推理 Worker 的 requestId 协议适配；支持 classic 与 ES module Worker，大块 PCM 用 transferable 转移避免多次复制。
+export function createWorkerClient(workerUrl, onEvent, workerOptions) {
+  const worker = workerOptions ? new Worker(workerUrl, workerOptions) : new Worker(workerUrl);
   const pending = new Map();
   let nextId = 0;
 

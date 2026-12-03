@@ -1,0 +1,51 @@
+#version 450
+// Temporal Statistics Pooling over W4 for ERes2Net out1234 [C4=128, H4=10, W4] (FP16 packed uvec2).
+// Outputs flat float[10240] = [mean[512, 10], unbiased_std[512, 10]] matching ONNX /pool/Concat!
+
+layout(local_size_x = 10, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer InBuf   { uvec2 inB[];  };
+layout(set = 0, binding = 1) writeonly buffer OutBuf { float outF[]; };
+
+layout(push_constant) uniform PC {
+    int H;      // 10
+    int W;      // W4
+    int C4;     // 128
+} pc;
+
+vec4 load_f4(uvec2 p) {
+    return vec4(unpackHalf2x16(p.x), unpackHalf2x16(p.y));
+}
+
+void main() {
+    int h  = int(gl_GlobalInvocationID.x);
+    int c4 = int(gl_GlobalInvocationID.y);
+    if (h >= pc.H || c4 >= pc.C4) return;
+
+    int base = (c4 * pc.H + h) * pc.W;
+    vec4 sum = vec4(0.0);
+    for (int w = 0; w < pc.W; w++) {
+        sum += load_f4(inB[base + w]);
+    }
+    vec4 mean = sum / float(pc.W);
+
+    vec4 var_sum = vec4(0.0);
+    for (int w = 0; w < pc.W; w++) {
+        vec4 d = load_f4(inB[base + w]) - mean;
+        var_sum += d * d;
+    }
+    float denom = max(float(pc.W - 1), 1.0);
+    vec4 stdv = sqrt(var_sum / denom + vec4(1e-8));
+
+    int half_dim = pc.C4 * 4 * pc.H; // 5120
+    int c0 = c4 * 4;
+    outF[(c0 + 0) * pc.H + h] = mean.x;
+    outF[(c0 + 1) * pc.H + h] = mean.y;
+    outF[(c0 + 2) * pc.H + h] = mean.z;
+    outF[(c0 + 3) * pc.H + h] = mean.w;
+
+    outF[half_dim + (c0 + 0) * pc.H + h] = stdv.x;
+    outF[half_dim + (c0 + 1) * pc.H + h] = stdv.y;
+    outF[half_dim + (c0 + 2) * pc.H + h] = stdv.z;
+    outF[half_dim + (c0 + 3) * pc.H + h] = stdv.w;
+}

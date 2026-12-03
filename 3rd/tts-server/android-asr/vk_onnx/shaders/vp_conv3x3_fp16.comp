@@ -1,0 +1,100 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+// ERes2Net 3x3 Conv2D (Native FP16 ALU + f16vec4 SSBOs, ZERO unpackHalf2x16 overhead!)
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 2) in;
+
+layout(set = 0, binding = 0) readonly buffer InA  { f16vec4 inA[];  };
+layout(set = 0, binding = 1) readonly buffer InB  { f16vec4 inB[];  };
+layout(set = 0, binding = 2) writeonly buffer Out { f16vec4 outB[]; };
+layout(set = 0, binding = 3) readonly buffer WBuf { f16vec4 w16[];  };
+layout(set = 0, binding = 4) readonly buffer BBuf { vec4    bias[]; };
+
+layout(push_constant) uniform PC {
+    int H_in, W_in, H_out, W_out;
+    int in_c4, out_c4, stride, w_off;
+    int b_off, act, add_inB, inA_c4_off;
+    int inB_c4_off, out_c4_off;
+} pc;
+
+f16vec4 fetch_in(int ic, int ih, int iw, int hw_in) {
+    if (iw < 0 || iw >= pc.W_in) return f16vec4(0.0);
+    int p = ih * pc.W_in + iw;
+    f16vec4 v = inA[(pc.inA_c4_off + ic) * hw_in + p];
+    if (pc.add_inB != 0) v += inB[(pc.inB_c4_off + ic) * hw_in + p];
+    return v;
+}
+
+f16vec4 apply_act(f16vec4 v) {
+    if (pc.act == 1) return max(v, f16vec4(0.0));
+    if (pc.act == 2) return clamp(v, f16vec4(0.0), f16vec4(20.0));
+    return v;
+}
+
+void main() {
+    int w0 = int(gl_WorkGroupID.x) * 16 + int(gl_LocalInvocationID.x);
+    int w1 = w0 + 8;
+    int h  = int(gl_GlobalInvocationID.y);
+    int oc16 = int(gl_GlobalInvocationID.z);
+    if (h >= pc.H_out || oc16 >= (pc.out_c4 >> 2) || w0 >= pc.W_out) return;
+
+    bool has_w1 = (w1 < pc.W_out);
+    int ocBase = oc16 << 2;
+    int hw_in  = pc.H_in * pc.W_in;
+    int hw_out = pc.H_out * pc.W_out;
+
+    f16vec4 b0 = f16vec4(bias[pc.b_off + ocBase + 0]);
+    f16vec4 b1 = f16vec4(bias[pc.b_off + ocBase + 1]);
+    f16vec4 b2 = f16vec4(bias[pc.b_off + ocBase + 2]);
+    f16vec4 b3 = f16vec4(bias[pc.b_off + ocBase + 3]);
+
+    f16vec4 a00 = b0, a01 = b1, a02 = b2, a03 = b3;
+    f16vec4 a10 = b0, a11 = b1, a12 = b2, a13 = b3;
+
+    int w_oc_base = pc.w_off + oc16 * 9 * pc.in_c4 * 16;
+
+    for (int ky = 0; ky < 3; ky++) {
+        int ih = h * pc.stride + ky - 1;
+        if (ih < 0 || ih >= pc.H_in) continue;
+        for (int kx = 0; kx < 3; kx++) {
+            int iw0 = w0 * pc.stride + kx - 1;
+            int iw1 = w1 * pc.stride + kx - 1;
+            int w_k_base = w_oc_base + (ky * 3 + kx) * pc.in_c4 * 16;
+            for (int ic = 0; ic < pc.in_c4; ic++) {
+                f16vec4 x0 = fetch_in(ic, ih, iw0, hw_in);
+                f16vec4 x1 = has_w1 ? fetch_in(ic, ih, iw1, hw_in) : f16vec4(0.0);
+                int wi = w_k_base + ic * 16;
+
+                f16vec4 m0 = w16[wi + 0], m1 = w16[wi + 1], m2 = w16[wi + 2], m3 = w16[wi + 3];
+                a00 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+                a10 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+                m0 = w16[wi + 4]; m1 = w16[wi + 5]; m2 = w16[wi + 6]; m3 = w16[wi + 7];
+                a01 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+                a11 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+                m0 = w16[wi + 8]; m1 = w16[wi + 9]; m2 = w16[wi + 10]; m3 = w16[wi + 11];
+                a02 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+                a12 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+                m0 = w16[wi + 12]; m1 = w16[wi + 13]; m2 = w16[wi + 14]; m3 = w16[wi + 15];
+                a03 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+                a13 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+            }
+        }
+    }
+
+    int row_out = h * pc.W_out;
+    int out_base0 = (pc.out_c4_off + ocBase) * hw_out + row_out;
+    outB[out_base0 + 0 * hw_out + w0] = apply_act(a00);
+    outB[out_base0 + 1 * hw_out + w0] = apply_act(a01);
+    outB[out_base0 + 2 * hw_out + w0] = apply_act(a02);
+    outB[out_base0 + 3 * hw_out + w0] = apply_act(a03);
+    if (has_w1) {
+        outB[out_base0 + 0 * hw_out + w1] = apply_act(a10);
+        outB[out_base0 + 1 * hw_out + w1] = apply_act(a11);
+        outB[out_base0 + 2 * hw_out + w1] = apply_act(a12);
+        outB[out_base0 + 3 * hw_out + w1] = apply_act(a13);
+    }
+}

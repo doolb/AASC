@@ -85,6 +85,8 @@ class VoiceprintTestCoordinator(
 
     fun variant(): VoiceprintModelVariant = activeVariant
 
+    fun backendDescription(): String = voiceprintEngine.backendDescription
+
     fun registeredSpeakers(): List<String> = synchronized(database) { database.keys.toList() }
 
     fun loadModel(
@@ -96,10 +98,23 @@ class VoiceprintTestCoordinator(
     fun loadVariant(
         variant: VoiceprintModelVariant,
         embeddingFile: java.io.File,
-        segmentationFile: java.io.File
+        segmentationFile: java.io.File,
+        gpuMode: SherpaVoiceprintEngine.GpuMode = voiceprintEngine.activeGpuMode,
+        preserveDatabase: Boolean = false
     ): Future<Boolean> = submit {
-        val loaded = voiceprintEngine.load(embeddingFile, segmentationFile)
-        synchronized(database) { database.clear() }
+        val existing = if (preserveDatabase) {
+            synchronized(database) { database.mapValues { (_, emb) -> emb.copyOf() } }
+        } else {
+            emptyMap()
+        }
+        val loaded = voiceprintEngine.load(embeddingFile, segmentationFile, gpuMode = gpuMode)
+        synchronized(database) {
+            if (loaded && preserveDatabase && existing.isNotEmpty() && existing.values.first().size == voiceprintEngine.embeddingDim) {
+                voiceprintEngine.setDatabase(existing)
+            } else {
+                database.clear()
+            }
+        }
         activeVariant = variant
         loaded
     }

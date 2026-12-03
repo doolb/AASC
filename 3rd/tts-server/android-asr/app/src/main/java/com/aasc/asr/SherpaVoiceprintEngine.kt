@@ -16,9 +16,22 @@ data class VoiceprintMatchResult(
     val threshold: Float
 )
 
-// Sherpa 声纹引擎：负责 embedding 提取、内存声纹库匹配和多人分割。
-// 所有 native 操作串行化，避免模型释放与推理并发造成 native 崩溃。
+// 声纹引擎：优先使用自研 GPU（OpenGL ES MRT4-FP16 / Vulkan Compute）提取 ERes2Net-base embedding，
+// 不支持或用户选择 CPU 时自动回退到 Sherpa ONNX CPU；内存声纹库匹配与多人分割由 Sherpa 提供。
 class SherpaVoiceprintEngine {
+    enum class GpuMode(val nativeCode: Int, val label: String) {
+        AUTO(0, "GPU 自动 (OpenGL MRT4)"),
+        OPENGL_MRT4_FP16(1, "OpenGL MRT4 (FP16)"),
+        VULKAN_COMPUTE(2, "Vulkan Compute"),
+        CPU(-1, "CPU (Sherpa ONNX)");
+
+        companion object {
+            fun fromNativeCode(code: Int): GpuMode =
+                values().firstOrNull { it.nativeCode == code } ?: AUTO
+        }
+    }
+
+    private var gpuHandle: Long = 0L
     private var extractor: SpeakerEmbeddingExtractor? = null
     private var manager: SpeakerEmbeddingManager? = null
     private var diarization: OfflineSpeakerDiarization? = null
@@ -34,6 +47,14 @@ class SherpaVoiceprintEngine {
     var embeddingDim: Int = 0
         private set
 
+    @Volatile
+    var activeGpuMode: GpuMode = GpuMode.AUTO
+        private set
+
+    @Volatile
+    var backendDescription: String = "CPU"
+        private set
+
     val registeredSpeakers: List<String>
         get() = synchronized(this) { registeredNames.toList() }
 
@@ -41,19 +62,46 @@ class SherpaVoiceprintEngine {
         get() = synchronized(this) { threshold }
 
     @Synchronized
-    fun load(embeddingFile: File, segmentationFile: File, threshold: Float = 0.5f): Boolean {
+    fun load(
+        embeddingFile: File,
+        segmentationFile: File,
+        threshold: Float = 0.5f,
+        gpuMode: GpuMode = GpuMode.AUTO
+    ): Boolean {
         return try {
             releaseNative()
-            extractor = SpeakerEmbeddingExtractor(
-                null,
-                SpeakerEmbeddingExtractorConfig(
-                    model = embeddingFile.absolutePath,
-                    numThreads = 1,
-                    debug = false,
-                    provider = "cpu"
+            activeGpuMode = gpuMode
+
+            var loadedOnGpu = false
+            if (gpuMode != GpuMode.CPU && VulkanAsrNative.isLibraryLoaded) {
+                val handle = try {
+                    VulkanAsrNative.nativeVpCreate(embeddingFile.absolutePath, gpuMode.nativeCode)
+                } catch (_: Throwable) {
+                    0L
+                }
+                if (handle != 0L) {
+                    gpuHandle = handle
+                    embeddingDim = VulkanAsrNative.nativeVpGetDim(handle).takeIf { it > 0 } ?: 512
+                    val info = VulkanAsrNative.nativeVpGetBackendInfo(handle).ifEmpty { gpuMode.label }
+                    backendDescription = "GPU · $info"
+                    loadedOnGpu = true
+                }
+            }
+
+            if (!loadedOnGpu) {
+                extractor = SpeakerEmbeddingExtractor(
+                    null,
+                    SpeakerEmbeddingExtractorConfig(
+                        model = embeddingFile.absolutePath,
+                        numThreads = 1,
+                        debug = false,
+                        provider = "cpu"
+                    )
                 )
-            )
-            embeddingDim = extractor!!.dim()
+                embeddingDim = extractor!!.dim()
+                backendDescription = "CPU (Sherpa ONNX)"
+            }
+
             manager = SpeakerEmbeddingManager(embeddingDim)
             diarization = OfflineSpeakerDiarization(
                 null,
@@ -98,8 +146,14 @@ class SherpaVoiceprintEngine {
 
     @Synchronized
     fun extract(samples: FloatArray): FloatArray {
-        val currentExtractor = extractor ?: throw IllegalStateException("声纹引擎未加载")
         require(samples.isNotEmpty()) { "音频数据为空" }
+        val handle = gpuHandle
+        if (handle != 0L) {
+            val emb = VulkanAsrNative.nativeVpExtract(handle, samples)
+            if (emb != null && emb.isNotEmpty()) return emb
+            throw IllegalStateException("GPU 声纹提取失败")
+        }
+        val currentExtractor = extractor ?: throw IllegalStateException("声纹引擎未加载")
         val stream = currentExtractor.createStream()
         return try {
             stream.acceptWaveform(samples, SAMPLE_RATE)
@@ -158,6 +212,13 @@ class SherpaVoiceprintEngine {
     }
 
     private fun releaseNative() {
+        if (gpuHandle != 0L) {
+            try {
+                VulkanAsrNative.nativeVpRelease(gpuHandle)
+            } catch (_: Throwable) {
+            }
+            gpuHandle = 0L
+        }
         diarization?.release()
         diarization = null
         manager?.release()
@@ -167,6 +228,7 @@ class SherpaVoiceprintEngine {
         registeredNames = emptyList()
         registeredEmbeddings = emptyMap()
         embeddingDim = 0
+        backendDescription = "CPU"
         isLoaded = false
     }
 

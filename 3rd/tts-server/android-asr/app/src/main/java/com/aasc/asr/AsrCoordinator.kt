@@ -32,7 +32,9 @@ class AsrCoordinator(
         if (!busy.compareAndSet(false, true)) throw AsrBusyException()
         return executor.submit<RecognitionResult> {
             try {
-                CpuAffinity.apply(mode)
+                if (engine.activeBackend == AsrEngine.Backend.CPU_SHERPA) {
+                    CpuAffinity.apply(mode)
+                }
                 val prepared = DenoiseAudioPolicy.prepare(samples, denoise) {
                     denoiseEngine?.process(samples)
                         ?: throw IllegalStateException("降噪模型尚未就绪")

@@ -1,0 +1,66 @@
+#version 450
+// Doubly-Tiled Attention * V:
+// local_size = (32, 4) = 128 threads: lx = d4 (0..31 -> 128 dims coalesced), ly = 0..3 -> 4 rows each => 16 rows/WG!
+// Shares BOTH s_V[16][32] (8 KB) AND s_P[16][16] (1 KB) -> 32x fewer global score reads & 16x fewer global V reads!
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ScoresBuf { float scores[]; };
+layout(set = 0, binding = 1) readonly buffer QKVBuf { vec4 qkv[]; };
+layout(set = 0, binding = 2) writeonly buffer CtxBuf { vec4 ctx[]; };
+
+layout(push_constant) uniform PC {
+    uint T;
+} pc;
+
+shared vec4 s_V[16][32];  // 8 KB
+shared float s_P[16][16]; // 1 KB
+
+void main() {
+    uint h  = gl_WorkGroupID.x;
+    uint lx = gl_LocalInvocationID.x; // 0..31 (d4)
+    uint ly = gl_LocalInvocationID.y; // 0..3
+    uint tid = ly * 32u + lx;         // 0..127
+    uint wg_t1 = gl_WorkGroupID.y * 16u;
+    uint t1_base = wg_t1 + ly * 4u;
+    if (h >= 4u) return;
+
+    uint v_col = 256u + h * 32u + lx;
+    uint h_off = h * pc.T * pc.T;
+    uint p_r0 = tid >> 4u;      // 0..7
+    uint p_r1 = p_r0 + 8u;      // 8..15
+    uint p_c  = tid & 15u;      // 0..15
+
+    vec4 acc0 = vec4(0.0), acc1 = vec4(0.0), acc2 = vec4(0.0), acc3 = vec4(0.0);
+
+    for (uint t2_base = 0u; t2_base < pc.T; t2_base += 16u) {
+        // Cooperatively load s_V[16][32] (coalesced across lx=0..31)
+        for (uint k = 0u; k < 4u; k++) {
+            uint row_in_tile = ly * 4u + k;
+            uint t2 = t2_base + row_in_tile;
+            s_V[row_in_tile][lx] = (t2 < pc.T) ? qkv[t2 * 384u + v_col] : vec4(0.0);
+        }
+        // Cooperatively load s_P[16][16] (coalesced across p_c=0..15!)
+        uint g_t2 = t2_base + p_c;
+        uint g_r0 = wg_t1 + p_r0, g_r1 = wg_t1 + p_r1;
+        s_P[p_r0][p_c] = (g_r0 < pc.T && g_t2 < pc.T) ? scores[h_off + g_r0 * pc.T + g_t2] : 0.0;
+        s_P[p_r1][p_c] = (g_r1 < pc.T && g_t2 < pc.T) ? scores[h_off + g_r1 * pc.T + g_t2] : 0.0;
+        barrier();
+
+        uint end_k = min(16u, pc.T - t2_base);
+        uint r = ly * 4u;
+        for (uint k = 0u; k < end_k; k++) {
+            vec4 v = s_V[k][lx];
+            acc0 = fma(vec4(s_P[r + 0u][k]), v, acc0);
+            acc1 = fma(vec4(s_P[r + 1u][k]), v, acc1);
+            acc2 = fma(vec4(s_P[r + 2u][k]), v, acc2);
+            acc3 = fma(vec4(s_P[r + 3u][k]), v, acc3);
+        }
+        barrier();
+    }
+
+    uint out_col = h * 32u + lx;
+    if (t1_base + 0u < pc.T) ctx[(t1_base + 0u) * 128u + out_col] = acc0;
+    if (t1_base + 1u < pc.T) ctx[(t1_base + 1u) * 128u + out_col] = acc1;
+    if (t1_base + 2u < pc.T) ctx[(t1_base + 2u) * 128u + out_col] = acc2;
+    if (t1_base + 3u < pc.T) ctx[(t1_base + 3u) * 128u + out_col] = acc3;
+}

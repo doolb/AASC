@@ -1,0 +1,83 @@
+#version 450
+// Per-row ASYMMETRIC UINT8->INT8 dynamic quantization (matches ONNX DynamicQuantizeLinear):
+// X [M, K] (vec4) -> A_q [M, K/4] (uint32 = 4x signed int8 = u8 ^ 0x80)
+//                 + A_stats [M] = vec4(scale_a, d_a, row_sum_centered, 0.0)
+// where d_a = zp_a - 128, row_sum_centered = sum_k (a_u8[k] - zp_a) = sum_k (a_s8[k]) - K * d_a.
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { vec4 x_in[]; };
+layout(set = 0, binding = 1) writeonly buffer AQBuf { uint a_q[]; };
+layout(set = 0, binding = 2) writeonly buffer AStatsBuf { vec4 a_stats[]; };
+
+layout(push_constant) uniform PC {
+    uint M;
+    uint K; // multiple of 16 (512, 560, 2048)
+} pc;
+
+shared float s_min[128];
+shared float s_max[128];
+shared int s_sum[128];
+
+void main() {
+    uint row = gl_WorkGroupID.x;
+    uint lx = gl_LocalInvocationID.x;
+    if (row >= pc.M) return;
+
+    uint K4 = pc.K >> 2u;
+    uint base4 = row * K4;
+
+    // Pass 1: find row min and max (clamped to include 0.0, exact ONNX DynamicQuantizeLinear spec)
+    float local_min = 0.0;
+    float local_max = 0.0;
+    for (uint k4 = lx; k4 < K4; k4 += 128u) {
+        vec4 v = x_in[base4 + k4];
+        local_min = min(local_min, min(min(v.x, v.y), min(v.z, v.w)));
+        local_max = max(local_max, max(max(v.x, v.y), max(v.z, v.w)));
+    }
+    s_min[lx] = local_min;
+    s_max[lx] = local_max;
+    barrier();
+    for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+        if (lx < stride) {
+            s_min[lx] = min(s_min[lx], s_min[lx + stride]);
+            s_max[lx] = max(s_max[lx], s_max[lx + stride]);
+        }
+        barrier();
+    }
+
+    float xmin = s_min[0];
+    float xmax = s_max[0];
+    float range = xmax - xmin;
+    float scale_a = (range > 0.0) ? (range / 255.0) : 0.0;
+    float inv_scale = (range > 0.0) ? (255.0 / range) : 0.0;
+    float zp_a = (range > 0.0) ? clamp(round(-xmin * inv_scale), 0.0, 255.0) : 128.0;
+    float d_a = zp_a - 128.0;
+
+    // Pass 2: quantize to u8 [0, 255], shift by ^0x80 -> signed int8 [-128, 127], accumulate exact sum(a_s8)
+    int local_sum = 0;
+    for (uint k4 = lx; k4 < K4; k4 += 128u) {
+        vec4 u = clamp(round(x_in[base4 + k4] * inv_scale) + zp_a, 0.0, 255.0);
+        uint u0 = uint(u.x);
+        uint u1 = uint(u.y);
+        uint u2 = uint(u.z);
+        uint u3 = uint(u.w);
+        local_sum += (int(u0) + int(u1) + int(u2) + int(u3) - 512);
+        uint packed = (u0 ^ 0x80u)
+                    | ((u1 ^ 0x80u) << 8u)
+                    | ((u2 ^ 0x80u) << 16u)
+                    | ((u3 ^ 0x80u) << 24u);
+        a_q[base4 + k4] = packed;
+    }
+
+    s_sum[lx] = local_sum;
+    barrier();
+    for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+        if (lx < stride) s_sum[lx] += s_sum[lx + stride];
+        barrier();
+    }
+
+    if (lx == 0u) {
+        float row_sum_centered = float(s_sum[0]) - float(pc.K) * d_a;
+        a_stats[row] = vec4(scale_a, d_a, row_sum_centered, 0.0);
+    }
+}

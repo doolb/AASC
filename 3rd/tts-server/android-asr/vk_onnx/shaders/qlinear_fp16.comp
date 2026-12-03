@@ -1,0 +1,157 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+
+// Explicit FP16 (float16_t) Compute Shader for modern Snapdragon (Adreno 6xx/7xx/8xx) & Mali GPUs
+// Auto-selected at runtime when VK_KHR_shader_float16_int8 (shaderFloat16) is supported.
+// Uses f16vec4 accumulators + shared f16vec4 A-tile (half register pressure, 2x FP16 FMA throughput).
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ABuf { vec4 A[]; };
+layout(set = 0, binding = 1) readonly buffer WBuf { uvec4 W[]; };
+layout(set = 0, binding = 2) readonly buffer ParamsBuf { float params[]; };
+layout(set = 0, binding = 3) readonly buffer Res1Buf { float res1[]; };
+layout(set = 0, binding = 4) readonly buffer Res2Buf { float res2[]; };
+layout(set = 0, binding = 5) writeonly buffer OutBuf { float out_buf[]; };
+
+layout(push_constant) uniform PC {
+    uint M;
+    uint K;
+    uint N;
+    uint N4;
+    uint w_off;
+    uint bias_off;
+    float scale255;
+    float zp_norm;
+    uint flags;
+} pc;
+
+shared f16vec4 As[32][4]; // 1 KB
+shared uvec4 Ws[4][16];   // 1 KB
+
+void write_col4(uint row, uint col_base, vec4 v, vec4 bias) {
+    v = fma(v, vec4(pc.scale255), bias);
+    if ((pc.flags & 1u) != 0u) {
+        v = max(v, vec4(0.0));
+    }
+    uint base_idx = row * pc.N + col_base;
+    if ((pc.flags & 2u) != 0u) {
+        v.x += res1[base_idx];
+        if (col_base + 1u < pc.N) v.y += res1[base_idx + 1u];
+        if (col_base + 2u < pc.N) v.z += res1[base_idx + 2u];
+        if (col_base + 3u < pc.N) v.w += res1[base_idx + 3u];
+    }
+    if ((pc.flags & 4u) != 0u) {
+        v.x += res2[base_idx];
+        if (col_base + 1u < pc.N) v.y += res2[base_idx + 1u];
+        if (col_base + 2u < pc.N) v.z += res2[base_idx + 2u];
+        if (col_base + 3u < pc.N) v.w += res2[base_idx + 3u];
+    }
+    out_buf[base_idx] = v.x;
+    if (col_base + 1u < pc.N) out_buf[base_idx + 1u] = v.y;
+    if (col_base + 2u < pc.N) out_buf[base_idx + 2u] = v.z;
+    if (col_base + 3u < pc.N) out_buf[base_idx + 3u] = v.w;
+}
+
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+    uint tid = ly * 8u + lx;
+
+    uint m_base = gl_WorkGroupID.y * 32u;
+    uint n4_base = gl_WorkGroupID.x * 16u;
+    uint K4 = pc.K >> 2u;
+
+    f16vec4 c00 = f16vec4(0.0hf), c10 = f16vec4(0.0hf), c20 = f16vec4(0.0hf), c30 = f16vec4(0.0hf);
+    f16vec4 c01 = f16vec4(0.0hf), c11 = f16vec4(0.0hf), c21 = f16vec4(0.0hf), c31 = f16vec4(0.0hf);
+    f16vec4 zp_v = f16vec4(float16_t(pc.zp_norm));
+
+    uint a_r0 = tid >> 2u;
+    uint a_r1 = a_r0 + 16u;
+    uint a_k4 = tid & 3u;
+    uint w_k4 = tid >> 4u;
+    uint w_n4 = tid & 15u;
+    uint r0   = ly * 4u;
+    uint col0 = lx * 2u;
+    uint col1 = col0 + 1u;
+
+    bool a0_ok = (m_base + a_r0 < pc.M);
+    bool a1_ok = (m_base + a_r1 < pc.M);
+    bool w_ok  = (n4_base + w_n4 < pc.N4);
+    uint a0_base = (m_base + a_r0) * K4 + a_k4;
+    uint a1_base = (m_base + a_r1) * K4 + a_k4;
+    uint w_base  = pc.w_off + w_k4 * pc.N4 + (n4_base + w_n4);
+
+    for (uint k4 = 0u; k4 < K4; k4 += 4u) {
+        As[a_r0][a_k4] = a0_ok ? f16vec4(A[a0_base + k4]) : f16vec4(0.0hf);
+        As[a_r1][a_k4] = a1_ok ? f16vec4(A[a1_base + k4]) : f16vec4(0.0hf);
+        Ws[w_k4][w_n4] = w_ok  ? W[w_base + k4 * pc.N4] : uvec4(0u);
+        barrier();
+
+        for (uint s = 0u; s < 4u; s++) {
+            f16vec4 a0 = As[r0 + 0u][s];
+            f16vec4 a1 = As[r0 + 1u][s];
+            f16vec4 a2 = As[r0 + 2u][s];
+            f16vec4 a3 = As[r0 + 3u][s];
+            uvec4 wa = Ws[s][col0];
+            uvec4 wb = Ws[s][col1];
+
+            f16vec4 wk = f16vec4(unpackUnorm4x8(wa.x)) - zp_v;
+            c00 = fma(f16vec4(a0.x), wk, c00); c10 = fma(f16vec4(a1.x), wk, c10);
+            c20 = fma(f16vec4(a2.x), wk, c20); c30 = fma(f16vec4(a3.x), wk, c30);
+            wk = f16vec4(unpackUnorm4x8(wb.x)) - zp_v;
+            c01 = fma(f16vec4(a0.x), wk, c01); c11 = fma(f16vec4(a1.x), wk, c11);
+            c21 = fma(f16vec4(a2.x), wk, c21); c31 = fma(f16vec4(a3.x), wk, c31);
+
+            wk = f16vec4(unpackUnorm4x8(wa.y)) - zp_v;
+            c00 = fma(f16vec4(a0.y), wk, c00); c10 = fma(f16vec4(a1.y), wk, c10);
+            c20 = fma(f16vec4(a2.y), wk, c20); c30 = fma(f16vec4(a3.y), wk, c30);
+            wk = f16vec4(unpackUnorm4x8(wb.y)) - zp_v;
+            c01 = fma(f16vec4(a0.y), wk, c01); c11 = fma(f16vec4(a1.y), wk, c11);
+            c21 = fma(f16vec4(a2.y), wk, c21); c31 = fma(f16vec4(a3.y), wk, c31);
+
+            wk = f16vec4(unpackUnorm4x8(wa.z)) - zp_v;
+            c00 = fma(f16vec4(a0.z), wk, c00); c10 = fma(f16vec4(a1.z), wk, c10);
+            c20 = fma(f16vec4(a2.z), wk, c20); c30 = fma(f16vec4(a3.z), wk, c30);
+            wk = f16vec4(unpackUnorm4x8(wb.z)) - zp_v;
+            c01 = fma(f16vec4(a0.z), wk, c01); c11 = fma(f16vec4(a1.z), wk, c11);
+            c21 = fma(f16vec4(a2.z), wk, c21); c31 = fma(f16vec4(a3.z), wk, c31);
+
+            wk = f16vec4(unpackUnorm4x8(wa.w)) - zp_v;
+            c00 = fma(f16vec4(a0.w), wk, c00); c10 = fma(f16vec4(a1.w), wk, c10);
+            c20 = fma(f16vec4(a2.w), wk, c20); c30 = fma(f16vec4(a3.w), wk, c30);
+            wk = f16vec4(unpackUnorm4x8(wb.w)) - zp_v;
+            c01 = fma(f16vec4(a0.w), wk, c01); c11 = fma(f16vec4(a1.w), wk, c11);
+            c21 = fma(f16vec4(a2.w), wk, c21); c31 = fma(f16vec4(a3.w), wk, c31);
+        }
+        barrier();
+    }
+
+    uint cb0 = (n4_base + col0) * 4u;
+    uint cb1 = (n4_base + col1) * 4u;
+    uint rb = m_base + r0;
+
+    if (cb0 < pc.N) {
+        vec4 b0 = vec4(
+            params[pc.bias_off + cb0],
+            (cb0 + 1u < pc.N) ? params[pc.bias_off + cb0 + 1u] : 0.0,
+            (cb0 + 2u < pc.N) ? params[pc.bias_off + cb0 + 2u] : 0.0,
+            (cb0 + 3u < pc.N) ? params[pc.bias_off + cb0 + 3u] : 0.0
+        );
+        if (rb + 0u < pc.M) write_col4(rb + 0u, cb0, vec4(c00), b0);
+        if (rb + 1u < pc.M) write_col4(rb + 1u, cb0, vec4(c10), b0);
+        if (rb + 2u < pc.M) write_col4(rb + 2u, cb0, vec4(c20), b0);
+        if (rb + 3u < pc.M) write_col4(rb + 3u, cb0, vec4(c30), b0);
+    }
+    if (cb1 < pc.N) {
+        vec4 b1 = vec4(
+            params[pc.bias_off + cb1],
+            (cb1 + 1u < pc.N) ? params[pc.bias_off + cb1 + 1u] : 0.0,
+            (cb1 + 2u < pc.N) ? params[pc.bias_off + cb1 + 2u] : 0.0,
+            (cb1 + 3u < pc.N) ? params[pc.bias_off + cb1 + 3u] : 0.0
+        );
+        if (rb + 0u < pc.M) write_col4(rb + 0u, cb1, vec4(c01), b1);
+        if (rb + 1u < pc.M) write_col4(rb + 1u, cb1, vec4(c11), b1);
+        if (rb + 2u < pc.M) write_col4(rb + 2u, cb1, vec4(c21), b1);
+        if (rb + 3u < pc.M) write_col4(rb + 3u, cb1, vec4(c31), b1);
+    }
+}

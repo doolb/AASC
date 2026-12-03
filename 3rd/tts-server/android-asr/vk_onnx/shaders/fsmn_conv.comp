@@ -1,0 +1,32 @@
+#version 450
+// Vectorized FSMN depthwise 1D conv (kernel=11, pad=5) + residual V
+// W_fsmn is pre-transposed to [11, 512] = [11, 128 vec4] for 100% coalesced vec4 loads!
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QKVBuf { vec4 qkv[]; };
+layout(set = 0, binding = 1) readonly buffer ParamsBuf { vec4 params[]; };
+layout(set = 0, binding = 2) writeonly buffer OutBuf { vec4 out_buf[]; };
+
+layout(push_constant) uniform PC {
+    uint T;
+    uint w_off4; // offset in vec4 units (w_off / 4)
+} pc;
+
+void main() {
+    uint c4 = gl_GlobalInvocationID.x; // 0..127 (512 channels)
+    uint t  = gl_GlobalInvocationID.y;
+    if (c4 >= 128u || t >= pc.T) return;
+
+    vec4 acc = qkv[t * 384u + 256u + c4]; // residual V
+    int ti = int(t);
+    int Ti = int(pc.T);
+    for (int k = 0; k < 11; k++) {
+        int tt = ti + k - 5;
+        if (tt >= 0 && tt < Ti) {
+            vec4 v = qkv[uint(tt) * 384u + 256u + c4];
+            vec4 w = params[pc.w_off4 + uint(k) * 128u + c4];
+            acc = fma(v, w, acc);
+        }
+    }
+    out_buf[t * 128u + c4] = acc;
+}

@@ -1,0 +1,74 @@
+#version 450
+// Tiled 2D GEMM for Multi-Head Q * K^T * scale:
+// local_size = (8, 8) = 64 threads (1 wave), each thread computes 4x4 scores -> 32x32 tile per WG!
+// Only 8 K-loop iterations (D=128, BK=16=4 vec4s), 4 KB shared memory!
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QKVBuf { vec4 qkv[]; };
+layout(set = 0, binding = 1) writeonly buffer ScoresBuf { float scores[]; };
+
+layout(push_constant) uniform PC {
+    uint T;
+    float scale;
+} pc;
+
+shared vec4 sQ[32][4]; // 2 KB
+shared vec4 sK[32][4]; // 2 KB
+
+void main() {
+    uint lx = gl_LocalInvocationID.x; // 0..7 -> 4 cols of t2
+    uint ly = gl_LocalInvocationID.y; // 0..7 -> 4 rows of t1
+    uint tid = ly * 8u + lx;          // 0..63
+    uint t2_base = gl_WorkGroupID.x * 32u;
+    uint t1_base = gl_WorkGroupID.y * 32u;
+    uint h       = gl_WorkGroupID.z;
+    if (h >= 4u) return;
+
+    uint q_head = h * 32u;
+    uint k_head = 128u + h * 32u;
+
+    uint load_r0 = tid >> 2u;      // 0..15
+    uint load_r1 = load_r0 + 16u;  // 16..31
+    uint load_d  = tid & 3u;       // 0..3
+
+    vec4 acc0 = vec4(0.0), acc1 = vec4(0.0), acc2 = vec4(0.0), acc3 = vec4(0.0);
+
+    for (uint d4 = 0u; d4 < 32u; d4 += 4u) {
+        uint qg0 = t1_base + load_r0, qg1 = t1_base + load_r1;
+        uint kg0 = t2_base + load_r0, kg1 = t2_base + load_r1;
+        sQ[load_r0][load_d] = (qg0 < pc.T) ? qkv[qg0 * 384u + q_head + d4 + load_d] : vec4(0.0);
+        sQ[load_r1][load_d] = (qg1 < pc.T) ? qkv[qg1 * 384u + q_head + d4 + load_d] : vec4(0.0);
+        sK[load_r0][load_d] = (kg0 < pc.T) ? qkv[kg0 * 384u + k_head + d4 + load_d] : vec4(0.0);
+        sK[load_r1][load_d] = (kg1 < pc.T) ? qkv[kg1 * 384u + k_head + d4 + load_d] : vec4(0.0);
+        barrier();
+
+        uint r = ly * 4u;
+        uint c = lx * 4u;
+        for (uint s = 0u; s < 4u; s++) {
+            vec4 q0 = sQ[r + 0u][s], q1 = sQ[r + 1u][s], q2 = sQ[r + 2u][s], q3 = sQ[r + 3u][s];
+            vec4 k0 = sK[c + 0u][s], k1 = sK[c + 1u][s], k2 = sK[c + 2u][s], k3 = sK[c + 3u][s];
+
+            acc0 += vec4(dot(q0, k0), dot(q0, k1), dot(q0, k2), dot(q0, k3));
+            acc1 += vec4(dot(q1, k0), dot(q1, k1), dot(q1, k2), dot(q1, k3));
+            acc2 += vec4(dot(q2, k0), dot(q2, k1), dot(q2, k2), dot(q2, k3));
+            acc3 += vec4(dot(q3, k0), dot(q3, k1), dot(q3, k2), dot(q3, k3));
+        }
+        barrier();
+    }
+
+    acc0 *= pc.scale; acc1 *= pc.scale; acc2 *= pc.scale; acc3 *= pc.scale;
+    uint gr = t1_base + ly * 4u;
+    uint gc = t2_base + lx * 4u;
+    uint h_off = h * pc.T * pc.T;
+
+    vec4 rows[4] = vec4[4](acc0, acc1, acc2, acc3);
+    for (uint i = 0u; i < 4u; i++) {
+        uint row = gr + i;
+        if (row >= pc.T) break;
+        uint base = h_off + row * pc.T + gc;
+        if (gc + 0u < pc.T) scores[base + 0u] = rows[i].x;
+        if (gc + 1u < pc.T) scores[base + 1u] = rows[i].y;
+        if (gc + 2u < pc.T) scores[base + 2u] = rows[i].z;
+        if (gc + 3u < pc.T) scores[base + 3u] = rows[i].w;
+    }
+}

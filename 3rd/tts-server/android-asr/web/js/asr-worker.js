@@ -516,9 +516,48 @@ self.Module = {
   },
   onRuntimeInitialized() {
     runtimeReady = true;
-    // APK 本地注册库不能写入正式库；关闭 WASM 包自己的 IndexedDB 模型副本，只使用 HTTP 缓存。
-    SherpaOnnx.Cache.get = async () => null;
-    SherpaOnnx.Cache.put = async () => undefined;
+    // 与 WebGL2 GPU Worker 共享本地 Cache Storage 缓存，避免切换后端时重复下载 229 MB 模型。
+    const MODEL_CACHE_NAME = 'sunlight-asr-model-v1';
+    const openCache = async () => {
+      if (typeof caches === 'undefined') return null;
+      try { return await caches.open(MODEL_CACHE_NAME); } catch { return null; }
+    };
+    SherpaOnnx.Cache.get = async (url) => {
+      const cache = await openCache();
+      if (!cache) return null;
+      try {
+        const hit = await cache.match(url);
+        if (!hit) return null;
+        const buf = await hit.arrayBuffer();
+        if (buf && buf.byteLength > 0) {
+          postWorkerEvent('model-progress', {
+            filename: String(url).split('/').pop() || 'model',
+            loaded: buf.byteLength,
+            total: buf.byteLength,
+            percent: 100,
+            fromCache: true,
+          });
+          return new Uint8Array(buf);
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    };
+    SherpaOnnx.Cache.put = async (url, data) => {
+      const cache = await openCache();
+      if (!cache || !data) return;
+      try {
+        const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+        if (!bytes.byteLength) return;
+        await cache.put(url, new Response(bytes, {
+          headers: {
+            'Content-Type': String(url).endsWith('.txt') ? 'text/plain; charset=utf-8' : 'application/octet-stream',
+            'Content-Length': String(bytes.byteLength),
+          },
+        }));
+      } catch {}
+    };
     postWorkerEvent('runtime-ready');
   },
   onAbort(message) {

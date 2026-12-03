@@ -1,0 +1,164 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+// ERes2Net 1x1 Conv2D (Native FP16 ALU + f16vec4 SSBOs, ZERO unpackHalf2x16 overhead!)
+// Used automatically on GPUs supporting VK_KHR_shader_float16_int8 + VK_KHR_16bit_storage
+// (e.g., Snapdragon 778G / Adreno 642L, Intel HD Graphics 610, modern Mali/Adreno).
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 2) in;
+
+layout(set = 0, binding = 0) readonly buffer InA  { f16vec4 inA[];  };
+layout(set = 0, binding = 1) readonly buffer InB  { f16vec4 inB[];  };
+layout(set = 0, binding = 2) readonly buffer Res  { f16vec4 res[];  };
+layout(set = 0, binding = 3) writeonly buffer Out { f16vec4 outB[]; };
+layout(set = 0, binding = 4) readonly buffer WBuf { f16vec4 w16[];  };
+layout(set = 0, binding = 5) readonly buffer BBuf { vec4    bias[]; };
+
+layout(push_constant) uniform PC {
+    int H_in, W_in, H_out, W_out;
+    int inA_c4, inB_c4, out_c4, stride;
+    int w_off, b_off, act, add_res;
+    int inA_c4_off, inB_c4_off, out_c4_off, reserved;
+} pc;
+
+vec4 safe_tanh(vec4 v) {
+    vec4 e = exp(-2.0 * abs(clamp(v, vec4(-12.0), vec4(12.0))));
+    vec4 t = (vec4(1.0) - e) / (vec4(1.0) + e);
+    return mix(-t, t, greaterThanEqual(v, vec4(0.0)));
+}
+
+vec4 apply_act(vec4 v) {
+    if (pc.act == 1) return max(v, vec4(0.0));
+    if (pc.act == 2) return clamp(v, vec4(0.0), vec4(20.0));
+    if (pc.act == 3) return v / (vec4(1.0) + exp(clamp(-v, vec4(-15.0), vec4(15.0))));
+    return v;
+}
+
+void main() {
+    int w0 = int(gl_WorkGroupID.x) * 16 + int(gl_LocalInvocationID.x);
+    int w1 = w0 + 8;
+    int h  = int(gl_GlobalInvocationID.y);
+    int oc16 = int(gl_GlobalInvocationID.z);
+    if (h >= pc.H_out || oc16 >= (pc.out_c4 >> 2) || w0 >= pc.W_out) return;
+
+    bool has_w1 = (w1 < pc.W_out);
+    int ocBase = oc16 << 2;
+    int hw_in  = pc.H_in * pc.W_in;
+    int hw_out = pc.H_out * pc.W_out;
+    int ih = h * pc.stride;
+    int row_in_base = ih * pc.W_in;
+
+    int iw0 = w0 * pc.stride;
+    int iw1 = has_w1 ? (w1 * pc.stride) : iw0;
+
+    f16vec4 b0 = f16vec4(bias[pc.b_off + ocBase + 0]);
+    f16vec4 b1 = f16vec4(bias[pc.b_off + ocBase + 1]);
+    f16vec4 b2 = f16vec4(bias[pc.b_off + ocBase + 2]);
+    f16vec4 b3 = f16vec4(bias[pc.b_off + ocBase + 3]);
+
+    f16vec4 a00 = b0, a01 = b1, a02 = b2, a03 = b3;
+    f16vec4 a10 = b0, a11 = b1, a12 = b2, a13 = b3;
+
+    int total_ic4 = pc.inA_c4 + pc.inB_c4;
+    int w_base = pc.w_off + oc16 * total_ic4 * 16;
+
+    int baseA = pc.inA_c4_off * hw_in + row_in_base;
+    for (int ic = 0; ic < pc.inA_c4; ic++) {
+        int off = baseA + ic * hw_in;
+        f16vec4 x0 = inA[off + iw0];
+        f16vec4 x1 = inA[off + iw1];
+        int wi = w_base + ic * 16;
+
+        f16vec4 m0 = w16[wi + 0], m1 = w16[wi + 1], m2 = w16[wi + 2], m3 = w16[wi + 3];
+        a00 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+        a10 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+        m0 = w16[wi + 4]; m1 = w16[wi + 5]; m2 = w16[wi + 6]; m3 = w16[wi + 7];
+        a01 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+        a11 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+        m0 = w16[wi + 8]; m1 = w16[wi + 9]; m2 = w16[wi + 10]; m3 = w16[wi + 11];
+        a02 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+        a12 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+        m0 = w16[wi + 12]; m1 = w16[wi + 13]; m2 = w16[wi + 14]; m3 = w16[wi + 15];
+        a03 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+        a13 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+    }
+
+    if (pc.inB_c4 > 0) {
+        int baseB = pc.inB_c4_off * hw_in + row_in_base;
+        for (int ic = 0; ic < pc.inB_c4; ic++) {
+            int off = baseB + ic * hw_in;
+            f16vec4 x0 = inB[off + iw0];
+            f16vec4 x1 = inB[off + iw1];
+            int wi = w_base + (pc.inA_c4 + ic) * 16;
+
+            f16vec4 m0 = w16[wi + 0], m1 = w16[wi + 1], m2 = w16[wi + 2], m3 = w16[wi + 3];
+            a00 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+            a10 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+            m0 = w16[wi + 4]; m1 = w16[wi + 5]; m2 = w16[wi + 6]; m3 = w16[wi + 7];
+            a01 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+            a11 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+            m0 = w16[wi + 8]; m1 = w16[wi + 9]; m2 = w16[wi + 10]; m3 = w16[wi + 11];
+            a02 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+            a12 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+
+            m0 = w16[wi + 12]; m1 = w16[wi + 13]; m2 = w16[wi + 14]; m3 = w16[wi + 15];
+            a03 += x0.x * m0 + x0.y * m1 + x0.z * m2 + x0.w * m3;
+            a13 += x1.x * m0 + x1.y * m1 + x1.z * m2 + x1.w * m3;
+        }
+    }
+
+    int row_out = h * pc.W_out;
+    int out_base0 = (pc.out_c4_off + ocBase) * hw_out + row_out;
+
+    if (pc.act == 4) {
+        int a_base0 = ocBase * hw_out + row_out;
+        int b_base0 = (pc.inB_c4_off + ocBase) * hw_out + row_out;
+        vec4 v0 = vec4(1.0) + safe_tanh(vec4(a00)), v1 = vec4(1.0) + safe_tanh(vec4(a01));
+        vec4 v2 = vec4(1.0) + safe_tanh(vec4(a02)), v3 = vec4(1.0) + safe_tanh(vec4(a03));
+        outB[out_base0 + 0 * hw_out + w0] = f16vec4(vec4(inB[a_base0 + 0 * hw_out + w0]) * v0 + vec4(res[b_base0 + 0 * hw_out + w0]) * (vec4(2.0) - v0));
+        outB[out_base0 + 1 * hw_out + w0] = f16vec4(vec4(inB[a_base0 + 1 * hw_out + w0]) * v1 + vec4(res[b_base0 + 1 * hw_out + w0]) * (vec4(2.0) - v1));
+        outB[out_base0 + 2 * hw_out + w0] = f16vec4(vec4(inB[a_base0 + 2 * hw_out + w0]) * v2 + vec4(res[b_base0 + 2 * hw_out + w0]) * (vec4(2.0) - v2));
+        outB[out_base0 + 3 * hw_out + w0] = f16vec4(vec4(inB[a_base0 + 3 * hw_out + w0]) * v3 + vec4(res[b_base0 + 3 * hw_out + w0]) * (vec4(2.0) - v3));
+        if (has_w1) {
+            v0 = vec4(1.0) + safe_tanh(vec4(a10)); v1 = vec4(1.0) + safe_tanh(vec4(a11));
+            v2 = vec4(1.0) + safe_tanh(vec4(a12)); v3 = vec4(1.0) + safe_tanh(vec4(a13));
+            outB[out_base0 + 0 * hw_out + w1] = f16vec4(vec4(inB[a_base0 + 0 * hw_out + w1]) * v0 + vec4(res[b_base0 + 0 * hw_out + w1]) * (vec4(2.0) - v0));
+            outB[out_base0 + 1 * hw_out + w1] = f16vec4(vec4(inB[a_base0 + 1 * hw_out + w1]) * v1 + vec4(res[b_base0 + 1 * hw_out + w1]) * (vec4(2.0) - v1));
+            outB[out_base0 + 2 * hw_out + w1] = f16vec4(vec4(inB[a_base0 + 2 * hw_out + w1]) * v2 + vec4(res[b_base0 + 2 * hw_out + w1]) * (vec4(2.0) - v2));
+            outB[out_base0 + 3 * hw_out + w1] = f16vec4(vec4(inB[a_base0 + 3 * hw_out + w1]) * v3 + vec4(res[b_base0 + 3 * hw_out + w1]) * (vec4(2.0) - v3));
+        }
+        return;
+    }
+
+    vec4 h00 = vec4(a00), h01 = vec4(a01), h02 = vec4(a02), h03 = vec4(a03);
+    vec4 h10 = vec4(a10), h11 = vec4(a11), h12 = vec4(a12), h13 = vec4(a13);
+    if (pc.add_res != 0) {
+        int r_base0 = ocBase * hw_out + row_out;
+        h00 += vec4(res[r_base0 + 0 * hw_out + w0]);
+        h01 += vec4(res[r_base0 + 1 * hw_out + w0]);
+        h02 += vec4(res[r_base0 + 2 * hw_out + w0]);
+        h03 += vec4(res[r_base0 + 3 * hw_out + w0]);
+        if (has_w1) {
+            h10 += vec4(res[r_base0 + 0 * hw_out + w1]);
+            h11 += vec4(res[r_base0 + 1 * hw_out + w1]);
+            h12 += vec4(res[r_base0 + 2 * hw_out + w1]);
+            h13 += vec4(res[r_base0 + 3 * hw_out + w1]);
+        }
+    }
+
+    outB[out_base0 + 0 * hw_out + w0] = f16vec4(apply_act(h00));
+    outB[out_base0 + 1 * hw_out + w0] = f16vec4(apply_act(h01));
+    outB[out_base0 + 2 * hw_out + w0] = f16vec4(apply_act(h02));
+    outB[out_base0 + 3 * hw_out + w0] = f16vec4(apply_act(h03));
+    if (has_w1) {
+        outB[out_base0 + 0 * hw_out + w1] = f16vec4(apply_act(h10));
+        outB[out_base0 + 1 * hw_out + w1] = f16vec4(apply_act(h11));
+        outB[out_base0 + 2 * hw_out + w1] = f16vec4(apply_act(h12));
+        outB[out_base0 + 3 * hw_out + w1] = f16vec4(apply_act(h13));
+    }
+}

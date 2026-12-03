@@ -1,8 +1,11 @@
 import { downmixAudioBuffer, encodePcm16Wav, mergeFloatChunks, resampleMono, validateSamples } from './audio-utils.mjs';
 import { createWorkerClient } from './worker-client.mjs';
+import { createVad } from './vad.mjs';
 
 const elements = {
+  backendBtn: document.getElementById('backendBtn'),
   runtimeBadge: document.getElementById('runtimeBadge'),
+  asrMeta: document.getElementById('asrMeta'),
   modelRootInput: document.getElementById('modelRootInput'),
   modelRootNote: document.getElementById('modelRootNote'),
   checkModelsButton: document.getElementById('checkModelsButton'),
@@ -27,6 +30,11 @@ const elements = {
   speakerList: document.getElementById('speakerList'),
   speakerModelInfo: document.getElementById('speakerModelInfo'),
   voiceprintResult: document.getElementById('voiceprintResult'),
+  mic: document.getElementById('mic'),
+  hint: document.getElementById('hint'),
+  retry: document.getElementById('retry'),
+  vadStatus: document.getElementById('vadStatus'),
+  vadFill: document.getElementById('vadFill'),
 };
 
 const MODEL_URLS = [
@@ -35,10 +43,25 @@ const MODEL_URLS = [
   { key: 'diarization', label: 'Pyannote segmentation INT8', files: ['voiceprint/pyannote_segmentation_3_0_int8.onnx'] },
 ];
 
+const supportsWebGLWorker = typeof OffscreenCanvas !== 'undefined';
+const queryBackend = (() => {
+  try { return new URLSearchParams(window.location?.search || '').get('backend'); } catch { return null; }
+})();
+
+let activeBackend = queryBackend === 'wasm' ? 'wasm' : (queryBackend === 'webgl' || supportsWebGLWorker ? 'webgl' : 'wasm');
+let fallbackAttempted = false;
+let gpuRenderer = '';
+let gpuOptLabel = '';
+let webglReady = false;
+let wasmReady = false;
+let asrPrepared = false;
+let preparingAsr = false;
+
 let selectedSamples = null;
 let selectedAudioName = '';
 let audioObjectUrl = null;
 let recording = false;
+let listening = false;
 let recordChunks = [];
 let recordContext = null;
 let recordStream = null;
@@ -47,17 +70,33 @@ let recordProcessor = null;
 let recordMute = null;
 let recordStartedAt = 0;
 let recordTimer = null;
+let vad = null;
+let lastVisualUpdate = 0;
 let busy = false;
-let runtimeReady = false;
+
+let webglClient = null;
+let wasmClient = null;
 
 function defaultModelRoot() {
   return new URL('/mnt/aimodel/', window.location.origin).href;
+}
+
+function isAsrBackendReady() {
+  return activeBackend === 'webgl' ? webglReady : wasmReady;
 }
 
 function setRuntimeState(state, message) {
   elements.runtimeBadge.textContent = message;
   elements.runtimeBadge.classList.toggle('ready', state === 'ready');
   elements.runtimeBadge.classList.toggle('error', state === 'error');
+}
+
+function updateBackendButton() {
+  elements.backendBtn.textContent = activeBackend === 'webgl' ? '后端：WebGL2 Shader (GPU)' : '后端：WASM (CPU)';
+  elements.backendBtn.disabled = busy || preparingAsr;
+  elements.asrMeta.textContent = activeBackend === 'webgl'
+    ? `WebGL2 ${gpuOptLabel || 'MRT4'} · ${gpuRenderer || 'GPU'}`
+    : 'WASM CPU · 本地处理';
 }
 
 function setBusyState(value) {
@@ -67,17 +106,22 @@ function setBusyState(value) {
 
 function updateControls() {
   const hasAudio = selectedSamples instanceof Float32Array && selectedSamples.length > 0;
-  const canRun = runtimeReady && !busy && !recording && hasAudio;
-  for (const button of [elements.recognizeButton, elements.registerButton, elements.singleTestButton, elements.multiTestButton, elements.fastMultiTestButton]) {
-    button.disabled = !canRun;
+  const canRecognize = isAsrBackendReady() && !busy && !preparingAsr && !recording && hasAudio;
+  const canVoiceprint = wasmReady && !busy && !recording && !listening && hasAudio;
+
+  elements.recognizeButton.disabled = !canRecognize;
+  for (const button of [elements.registerButton, elements.singleTestButton, elements.multiTestButton, elements.fastMultiTestButton]) {
+    button.disabled = !canVoiceprint;
   }
-  elements.checkModelsButton.disabled = busy;
-  elements.applyModelRootButton.disabled = busy;
+  elements.checkModelsButton.disabled = busy || preparingAsr;
+  elements.applyModelRootButton.disabled = busy || preparingAsr;
   elements.clearSpeakersButton.disabled = busy || elements.speakerList.textContent === '无';
   elements.downloadAudioButton.disabled = !hasAudio || recording;
   elements.audioFileInput.disabled = recording || busy;
-  elements.recordButton.disabled = busy;
-  elements.recordButton.textContent = recording ? '停止录音' : '开始录音';
+  elements.recordButton.disabled = busy || listening;
+  elements.recordButton.textContent = recording ? '停止录音' : '手动录音';
+  elements.mic.disabled = !isAsrBackendReady() || preparingAsr || recording;
+  updateBackendButton();
 }
 
 function updateSpeakerList(names = [], embeddingDim = 0) {
@@ -141,13 +185,7 @@ async function decodeAudioFile(file) {
   }
 }
 
-function updateRecordClock() {
-  const seconds = Math.min(60, Math.floor((performance.now() - recordStartedAt) / 1000));
-  elements.audioStatus.textContent = `正在录音 · ${seconds}/60 秒 · 采样率 ${recordContext?.sampleRate || 0} Hz`;
-  if (seconds >= 60) stopRecording();
-}
-
-async function releaseRecorder() {
+async function releaseAudioCapture() {
   if (recordTimer) clearInterval(recordTimer);
   recordTimer = null;
   if (recordProcessor) {
@@ -165,7 +203,15 @@ async function releaseRecorder() {
   recordContext = null;
 }
 
-async function startRecording() {
+// 1. 手动录音模式（适用于声纹注册或长音频录制）
+function updateRecordClock() {
+  const seconds = Math.min(60, Math.floor((performance.now() - recordStartedAt) / 1000));
+  elements.audioStatus.textContent = `正在录音 · ${seconds}/60 秒 · 采样率 ${recordContext?.sampleRate || 0} Hz`;
+  if (seconds >= 60) stopManualRecording();
+}
+
+async function startManualRecording() {
+  if (listening) await stopVadListening();
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('当前页面没有麦克风录音能力；请使用 HTTPS 或 localhost');
   recordStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
   recordContext = new AudioContext();
@@ -175,8 +221,7 @@ async function startRecording() {
   recordMute.gain.value = 0;
   recordChunks = [];
   recordProcessor.onaudioprocess = (event) => {
-    const channel = event.inputBuffer.getChannelData(0);
-    recordChunks.push(channel.slice());
+    recordChunks.push(event.inputBuffer.getChannelData(0).slice());
   };
   recordSource.connect(recordProcessor);
   recordProcessor.connect(recordMute);
@@ -184,18 +229,18 @@ async function startRecording() {
   recording = true;
   recordStartedAt = performance.now();
   recordTimer = setInterval(updateRecordClock, 250);
-  elements.audioStatus.textContent = '正在录音 · 0/60 秒';
+  elements.audioStatus.textContent = '正在手动录音 · 0/60 秒';
   updateControls();
 }
 
-async function stopRecording() {
+async function stopManualRecording() {
   if (!recording) return;
   recording = false;
   const sourceRate = recordContext?.sampleRate || 16000;
   const chunks = recordChunks;
   recordChunks = [];
   try {
-    await releaseRecorder();
+    await releaseAudioCapture();
     const samples = resampleMono(mergeFloatChunks(chunks), sourceRate);
     validateSamples(samples);
     setAudio(encodePcm16Wav(samples), 'microphone-recording.wav', samples);
@@ -206,14 +251,92 @@ async function stopRecording() {
   }
 }
 
+// 2. 日光圆形 VAD 自动聆听模式（说话停顿 500ms 自动识别并同步写入当前音频）
+function renderVad(detected, now) {
+  if (now - lastVisualUpdate < 80 && !detected.finished) return;
+  lastVisualUpdate = now;
+  elements.vadFill.style.height = `${Math.min(100, detected.rms * 1000)}%`;
+  if (detected.finished) {
+    const labels = { short: '语音不足 300ms · 已丢弃', silence: '静音达到 500ms · 已截止', limit: '达到 59 秒 · 已截止' };
+    elements.vadStatus.textContent = labels[detected.reason];
+  } else if (!detected.active) {
+    elements.vadStatus.textContent = '等待语音 · 静音 500ms 截止';
+  } else if (detected.voiced) {
+    elements.vadStatus.textContent = `正在说话 ${Math.floor(detected.speechMs)}ms · 最短 300ms`;
+  } else {
+    elements.vadStatus.textContent = `静音截止倒计时 ${Math.ceil(detected.remainingMs)}ms · 语音 ${Math.floor(detected.speechMs)}ms`;
+  }
+}
+
+async function stopVadListening() {
+  if (!listening) return;
+  listening = false;
+  elements.mic.classList.remove('active');
+  elements.mic.setAttribute('aria-label', '开始聆听');
+  elements.hint.textContent = '轻触开始聆听';
+  await releaseAudioCapture();
+  vad = null;
+  elements.vadFill.style.height = '0%';
+  elements.vadStatus.textContent = '语音 ≥ 300ms · 静音 500ms 截止';
+  elements.audioStatus.textContent = '已停止聆听';
+  updateControls();
+}
+
+async function startVadListening() {
+  if (!isAsrBackendReady()) throw new Error('识别引擎尚未就绪');
+  if (recording) await stopManualRecording();
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('麦克风需要 HTTPS 或 localhost');
+  if (!asrPrepared && activeBackend === 'webgl') {
+    await prepareWebGLModel();
+  }
+  recordStream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false },
+  });
+  recordContext = new AudioContext();
+  recordSource = recordContext.createMediaStreamSource(recordStream);
+  recordProcessor = recordContext.createScriptProcessor(2048, 1, 1);
+  recordMute = recordContext.createGain();
+  recordMute.gain.value = 0;
+  recordSource.connect(recordProcessor);
+  recordProcessor.connect(recordMute);
+  recordMute.connect(recordContext.destination);
+  vad = createVad(recordContext.sampleRate);
+  listening = true;
+  elements.mic.classList.add('active');
+  elements.mic.setAttribute('aria-label', '停止聆听');
+  elements.hint.textContent = '正在聆听，轻触停止';
+  elements.audioStatus.textContent = '等待语音';
+  updateControls();
+
+  recordProcessor.onaudioprocess = (event) => {
+    if (!listening || busy) return;
+    const now = performance.now();
+    const detected = vad.push(event.inputBuffer.getChannelData(0).slice(), now);
+    renderVad(detected, now);
+    if (detected.voiced) elements.audioStatus.textContent = '正在听你说';
+    if (detected.finished && detected.segment) {
+      const samples = resampleMono(mergeFloatChunks(detected.segment), recordContext.sampleRate);
+      try {
+        validateSamples(samples);
+        setAudio(encodePcm16Wav(samples), 'vad-recording.wav', samples);
+        runAsrRecognize(samples).catch(() => {});
+      } catch (err) {
+        elements.audioStatus.textContent = err.message;
+      }
+    } else if (detected.finished) {
+      elements.audioStatus.textContent = '等待语音';
+    }
+  };
+}
+
 async function checkModelUrls() {
   const root = normalizeModelRoot(elements.modelRootInput.value);
   elements.modelRootInput.value = root.href;
   const sameOrigin = root.origin === window.location.origin;
   elements.modelRootNote.textContent = sameOrigin
-    ? '同源 Apache 路径；模型只会在首次对应测试时下载。'
+    ? '同源路径；模型首次推理或预热时自动下载并写入浏览器本地缓存。'
     : '跨源模型路径需要服务器允许浏览器 CORS 请求。';
-  elements.modelProgress.textContent = '正在检查 Apache 模型文件…';
+  elements.modelProgress.textContent = '正在检查模型文件…';
   for (const model of MODEL_URLS) setModelCard(model.key, '检查中');
 
   const outcomes = await Promise.all(MODEL_URLS.map(async (model) => {
@@ -232,9 +355,13 @@ async function checkModelUrls() {
   }));
 
   for (const outcome of outcomes) {
-    setModelCard(outcome.key, outcome.ok ? `可访问 · ${formatBytes(outcome.size)}` : `检查失败 · HTTP ${outcome.results.find((result) => !result.ok)?.status || '网络错误'}`, outcome.ok ? 'ready' : 'error');
+    setModelCard(
+      outcome.key,
+      outcome.ok ? `可访问 · ${formatBytes(outcome.size)}` : `检查失败 · HTTP ${outcome.results.find((result) => !result.ok)?.status || '网络错误'}`,
+      outcome.ok ? 'ready' : 'error'
+    );
   }
-  elements.modelProgress.textContent = '路径检查完成。仅第一次运行相应识别流程时才会把模型载入浏览器内存。';
+  elements.modelProgress.textContent = '路径检查完成。点击底部麦克风或选择 WAV 即可开始识别。';
 }
 
 function renderSegments(segments) {
@@ -262,26 +389,97 @@ function formatVoiceprintResult(result) {
   return rows.join('\n');
 }
 
-async function runRequest(type, payload, target) {
+async function prepareWebGLModel() {
+  if (!webglClient || !webglReady || preparingAsr || asrPrepared) return;
+  preparingAsr = true;
+  elements.retry.hidden = true;
+  elements.hint.textContent = '正在加载 WebGL2 GPU 模型…';
+  elements.audioStatus.textContent = '正在加载 SenseVoice 模型到 WebGL2 GPU…';
+  setRuntimeState('pending', 'GPU 模型加载中');
+  updateControls();
+  try {
+    const info = await webglClient.request('prepare');
+    if (info?.renderer) gpuRenderer = info.renderer;
+    if (info?.optLabel) gpuOptLabel = info.optLabel;
+    asrPrepared = true;
+    const cacheTag = info?.fromCache ? '本地缓存' : (info?.cacheState === 'saved' ? '已缓存' : '');
+    const metaParts = [gpuOptLabel || 'MRT4', cacheTag, info?.totalLoadMs ? `${Math.round(info.totalLoadMs)}ms` : ''].filter(Boolean);
+    setRuntimeState('ready', `GPU 就绪 (${metaParts.join(' · ')})`);
+    elements.audioStatus.textContent = `就绪 · WebGL2 ${gpuOptLabel || 'MRT4'} (${gpuRenderer || 'GPU'})`;
+    elements.hint.textContent = '轻触开始聆听';
+  } catch (error) {
+    if (!fallbackAttempted && queryBackend !== 'webgl') {
+      fallbackAttempted = true;
+      activeBackend = 'wasm';
+      elements.audioStatus.textContent = `WebGL2 加载失败（${error.message}），已自动回退 WASM CPU`;
+      setRuntimeState(wasmReady ? 'ready' : 'pending', wasmReady ? 'WASM CPU 就绪' : 'WASM 初始化中');
+      elements.hint.textContent = wasmReady ? '轻触开始聆听' : '正在准备 WASM 引擎';
+    } else {
+      setRuntimeState('error', '模型加载失败');
+      elements.audioStatus.textContent = `模型加载失败：${error.message}`;
+      elements.hint.textContent = '请检查网络或模型路径后重试';
+      elements.retry.hidden = false;
+    }
+  } finally {
+    preparingAsr = false;
+    updateControls();
+  }
+}
+
+async function runAsrRecognize(samplesOverride = null) {
+  const samples = samplesOverride || selectedSamples;
+  if (!samples) throw new Error('请先选择 WAV 或完成录音');
+  validateSamples(samples);
+  setBusyState(true);
+  elements.audioStatus.textContent = '正在识别…';
+  if (listening) elements.vadStatus.textContent = '已截止 · 正在识别';
+  const transferSamples = samples.slice();
+  const language = elements.languageSelect.value;
+  const t0 = performance.now();
+  try {
+    const targetClient = activeBackend === 'webgl' && webglReady ? webglClient : wasmClient;
+    const result = await targetClient.request('recognize', {
+      language,
+      samples: transferSamples.buffer,
+    }, [transferSamples.buffer]);
+    const elapsed = Number.isFinite(result.inferMs) ? result.inferMs : (Number.isFinite(result.elapsedMs) ? result.elapsedMs : Math.round(performance.now() - t0));
+    const tag = activeBackend === 'webgl' && webglReady ? 'WebGL2 GPU' : 'WASM CPU';
+    elements.asrResult.textContent = result.text || '（未识别到文字）';
+    elements.audioStatus.textContent = listening
+      ? `等待语音 · 上次 ${elapsed} ms (${tag})`
+      : `识别完成 · ${elapsed} ms (${tag})`;
+    elements.vadStatus.textContent = listening ? '等待语音 · 静音 500ms 截止' : '语音 ≥ 300ms · 静音 500ms 截止';
+    elements.modelProgress.textContent = `本次 SenseVoice 识别完成：${elapsed} ms (${tag})`;
+    return result;
+  } catch (error) {
+    elements.asrResult.textContent = `识别失败：${error.message}`;
+    elements.audioStatus.textContent = `识别失败：${error.message}`;
+    throw error;
+  } finally {
+    setBusyState(false);
+  }
+}
+
+async function runVoiceprintRequest(type, payload) {
   if (!selectedSamples) throw new Error('请先选择 WAV 或完成录音');
   validateSamples(selectedSamples);
   setBusyState(true);
-  target.textContent = '正在加载模型并运行…';
-  elements.modelProgress.textContent = 'Worker 正在处理；首次模型下载可能需要一些时间。';
+  elements.voiceprintResult.textContent = '正在加载声纹模型并运行…';
+  elements.modelProgress.textContent = 'WASM Worker 正在处理声纹请求…';
   const transferSamples = selectedSamples.slice();
   try {
-    const result = await client.request(type, {
+    const result = await wasmClient.request(type, {
       ...payload,
       samples: transferSamples.buffer,
     }, [transferSamples.buffer]);
-    if (result.speakers) updateSpeakerList(result.speakers, result.embeddingDim || Number(elements.speakerModelInfo.textContent.match(/embedding (\d+)/)?.[1]) || 0);
-    target.textContent = type === 'recognize'
-      ? `${result.text || '（未识别到文字）'}\n\nASR 耗时：${result.elapsedMs} ms`
-      : formatVoiceprintResult(result);
-    elements.modelProgress.textContent = '本次推理完成；已加载模型保留在当前 Worker 内存中。';
+    if (result.speakers) {
+      updateSpeakerList(result.speakers, result.embeddingDim || Number(elements.speakerModelInfo.textContent.match(/embedding (\d+)/)?.[1]) || 0);
+    }
+    elements.voiceprintResult.textContent = formatVoiceprintResult(result);
+    elements.modelProgress.textContent = '本次声纹测试完成；模型保留在当前 Worker 内存中。';
     return result;
   } catch (error) {
-    target.textContent = `测试失败：${error.message}`;
+    elements.voiceprintResult.textContent = `测试失败：${error.message}`;
     elements.modelProgress.textContent = `推理失败：${error.message}`;
     throw error;
   } finally {
@@ -289,29 +487,17 @@ async function runRequest(type, payload, target) {
   }
 }
 
-function onWorkerEvent(message) {
-  if (message.type === 'runtime-ready') {
-    runtimeReady = true;
-    setRuntimeState('ready', 'WASM 已就绪');
-    elements.modelProgress.textContent = 'WASM 已就绪；模型尚未下载。';
-    client.request('status').then((status) => updateSpeakerList(status.registeredSpeakers, status.embeddingDim)).catch(() => {});
-    checkModelUrls().catch((error) => {
-      elements.modelProgress.textContent = `模型路径检查失败：${error.message}`;
-    });
-    updateControls();
-    return;
-  }
-  if (message.type === 'runtime-error' || message.type === 'worker-error') {
-    setRuntimeState('error', 'WASM 初始化失败');
-    elements.modelProgress.textContent = message.message || 'WASM Worker 启动失败';
-    return;
-  }
+function handleModelEvents(message) {
   if (message.type === 'model-progress') {
-    const progress = message.total
-      ? `${message.filename} · ${formatBytes(message.loaded)} / ${formatBytes(message.total)} · ${message.percent}%`
-      : `${message.filename} · 已下载 ${formatBytes(message.loaded)}`;
-    elements.modelProgress.textContent = progress;
-    return;
+    if (message.fromCache) {
+      elements.modelProgress.textContent = `${message.filename || 'model'} · 从本地缓存极速读取`;
+    } else {
+      const progress = message.total
+        ? `${message.filename} · ${formatBytes(message.loaded)} / ${formatBytes(message.total)} · ${message.percent}%`
+        : `${message.filename} · 已下载 ${formatBytes(message.loaded)}`;
+      elements.modelProgress.textContent = progress;
+    }
+    return true;
   }
   if (message.type === 'model-state') {
     const labels = { asr: 'SenseVoice', speaker: '3D-Speaker base', diarization: 'Pyannote INT8' };
@@ -319,110 +505,250 @@ function onWorkerEvent(message) {
     const labelsByState = { loading: '加载中…', ready: '已加载', error: '加载失败' };
     setModelCard(cardKey, labelsByState[message.state] || '待加载', message.state);
     if (message.message) elements.modelProgress.textContent = `${labels[message.key]}：${message.message}`;
-    return;
+    return true;
   }
-  if (message.type === 'speaker-list') updateSpeakerList(message.names, message.embeddingDim);
-  if (message.type === 'busy-state') setBusyState(message.busy);
-  if (message.type === 'configured') elements.modelRootNote.textContent = `已应用模型目录：${message.modelRoot}`;
+  return false;
 }
 
-const client = createWorkerClient(new URL('./asr-worker.js', import.meta.url), onWorkerEvent);
-elements.modelRootInput.value = defaultModelRoot();
-client.send('configure', { modelRoot: elements.modelRootInput.value });
+function initWorkers() {
+  const root = defaultModelRoot();
+  elements.modelRootInput.value = root;
+
+  // 1. WASM Worker（始终启动以提供声纹测试与 CPU 回退）
+  wasmClient = createWorkerClient(new URL('./asr-worker.js?v=20261203-sunlight', import.meta.url), (message) => {
+    if (handleModelEvents(message)) return;
+    if (message.type === 'runtime-ready') {
+      wasmReady = true;
+      wasmClient.request('status').then((status) => updateSpeakerList(status.registeredSpeakers, status.embeddingDim)).catch(() => {});
+      if (activeBackend === 'wasm') {
+        setRuntimeState('ready', 'WASM CPU 就绪');
+        elements.audioStatus.textContent = '就绪 · WASM CPU（可点底部按钮聆听或选择 WAV）';
+        elements.hint.textContent = '轻触开始聆听';
+      }
+      updateControls();
+      return;
+    }
+    if (message.type === 'runtime-error' || message.type === 'worker-error') {
+      if (activeBackend === 'wasm') {
+        setRuntimeState('error', 'WASM 初始化失败');
+        elements.audioStatus.textContent = message.message || 'WASM Worker 启动失败';
+        elements.retry.hidden = false;
+      }
+      return;
+    }
+    if (message.type === 'speaker-list') updateSpeakerList(message.names, message.embeddingDim);
+    if (message.type === 'busy-state') setBusyState(message.busy);
+    if (message.type === 'configured') elements.modelRootNote.textContent = `已应用模型目录：${message.modelRoot}`;
+  });
+  wasmClient.send('configure', { modelRoot: root });
+
+  // 2. WebGL2 GPU Worker（默认优先用于 SenseVoice 推理）
+  if (supportsWebGLWorker && queryBackend !== 'wasm') {
+    webglClient = createWorkerClient(
+      new URL('./webgl-worker.js?v=20261203-sunlight', import.meta.url),
+      (message) => {
+        if (handleModelEvents(message)) return;
+        if (message.type === 'runtime-ready') {
+          webglReady = true;
+          if (message.renderer) gpuRenderer = message.renderer;
+          if (message.optLabel) gpuOptLabel = message.optLabel;
+          updateBackendButton();
+          if (activeBackend === 'webgl') {
+            prepareWebGLModel();
+          }
+          updateControls();
+          return;
+        }
+        if (message.type === 'runtime-error' || message.type === 'worker-error') {
+          webglReady = false;
+          if (activeBackend === 'webgl' && !fallbackAttempted && queryBackend !== 'webgl') {
+            fallbackAttempted = true;
+            activeBackend = 'wasm';
+            elements.audioStatus.textContent = `WebGL2 不可用（${message.message || '已回退'}），正在使用 WASM CPU`;
+            setRuntimeState(wasmReady ? 'ready' : 'pending', wasmReady ? 'WASM CPU 就绪' : 'WASM 初始化中');
+            elements.hint.textContent = wasmReady ? '轻触开始聆听' : '正在准备 WASM 引擎';
+            updateControls();
+          }
+        }
+      },
+      { type: 'module' }
+    );
+    webglClient.send('configure', { modelRoot: root });
+  } else {
+    activeBackend = 'wasm';
+    updateControls();
+  }
+
+  checkModelUrls().catch((error) => {
+    elements.modelProgress.textContent = `模型路径检查失败：${error.message}`;
+  });
+}
+
+initWorkers();
+
+// 后端切换按钮（WebGL2 GPU <-> WASM CPU）
+elements.backendBtn.addEventListener('click', async () => {
+  if (busy || preparingAsr) return;
+  if (listening) await stopVadListening();
+  fallbackAttempted = true;
+  if (activeBackend === 'webgl') {
+    activeBackend = 'wasm';
+    setRuntimeState(wasmReady ? 'ready' : 'pending', wasmReady ? 'WASM CPU 就绪' : 'WASM 初始化中');
+    elements.audioStatus.textContent = wasmReady ? '已切换至 WASM CPU 后端' : '正在等待 WASM 初始化…';
+    elements.hint.textContent = wasmReady ? '轻触开始聆听' : '正在准备模型';
+    updateControls();
+  } else {
+    if (!supportsWebGLWorker || !webglClient) {
+      elements.audioStatus.textContent = '当前浏览器不支持 OffscreenCanvas WebGL2';
+      return;
+    }
+    activeBackend = 'webgl';
+    updateControls();
+    if (!asrPrepared) {
+      await prepareWebGLModel();
+    } else {
+      setRuntimeState('ready', `GPU 就绪 (${gpuOptLabel || 'MRT4'})`);
+      elements.audioStatus.textContent = `已切换至 WebGL2 ${gpuOptLabel || 'MRT4'} (${gpuRenderer || 'GPU'})`;
+      elements.hint.textContent = '轻触开始聆听';
+    }
+  }
+});
+
+elements.retry.addEventListener('click', () => {
+  if (activeBackend === 'webgl' && webglReady) prepareWebGLModel();
+  else window.location.reload();
+});
+
+elements.mic.addEventListener('click', async () => {
+  elements.mic.disabled = true;
+  try {
+    if (listening) await stopVadListening();
+    else await startVadListening();
+  } catch (error) {
+    await stopVadListening();
+    elements.audioStatus.textContent = `麦克风不可用：${error.message}`;
+  } finally {
+    updateControls();
+  }
+});
 
 elements.audioFileInput.addEventListener('change', async () => {
   const file = elements.audioFileInput.files?.[0];
   if (!file) return;
+  if (listening) await stopVadListening();
   elements.audioStatus.textContent = `正在解码：${file.name}`;
   try {
     await decodeAudioFile(file);
     elements.voiceprintResult.textContent = '音频已就绪，可注册或进行声纹测试。';
+    if (isAsrBackendReady() && !busy && !preparingAsr) {
+      await runAsrRecognize();
+    }
   } catch (error) {
     selectedSamples = null;
     elements.audioStatus.textContent = `音频读取失败：${error.message}`;
+  } finally {
+    elements.audioFileInput.value = '';
+    updateControls();
   }
-  updateControls();
 });
 
 elements.recordButton.addEventListener('click', async () => {
   try {
-    if (recording) await stopRecording();
-    else await startRecording();
+    if (recording) await stopManualRecording();
+    else await startManualRecording();
   } catch (error) {
-    await releaseRecorder();
     recording = false;
-    elements.audioStatus.textContent = `录音失败：${error.message}`;
+    await releaseAudioCapture();
+    elements.audioStatus.textContent = `麦克风不可用：${error.message}`;
+    updateControls();
   }
-  updateControls();
 });
 
 elements.downloadAudioButton.addEventListener('click', () => {
   if (!selectedSamples) return;
-  const wav = selectedAudioName.toLowerCase().endsWith('.wav') && audioObjectUrl
-    ? audioObjectUrl
-    : URL.createObjectURL(encodePcm16Wav(selectedSamples));
+  const url = URL.createObjectURL(encodePcm16Wav(selectedSamples));
   const link = document.createElement('a');
-  link.href = wav;
-  link.download = selectedAudioName || 'asr-recording.wav';
+  link.href = url;
+  link.download = selectedAudioName && /\.wav$/i.test(selectedAudioName) ? selectedAudioName : 'asr-audio.wav';
   link.click();
-  if (wav !== audioObjectUrl) URL.revokeObjectURL(wav);
-});
-
-elements.checkModelsButton.addEventListener('click', async () => {
-  try {
-    await checkModelUrls();
-  } catch (error) {
-    elements.modelProgress.textContent = `路径检查失败：${error.message}`;
-  }
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 elements.applyModelRootButton.addEventListener('click', async () => {
   try {
     const root = normalizeModelRoot(elements.modelRootInput.value);
     elements.modelRootInput.value = root.href;
-    client.send('configure', { modelRoot: root.href });
+    asrPrepared = false;
+    wasmClient?.send('configure', { modelRoot: root.href });
+    webglClient?.send('configure', { modelRoot: root.href });
+    updateSpeakerList([], 0);
     await checkModelUrls();
+    if (activeBackend === 'webgl' && webglReady) {
+      await prepareWebGLModel();
+    }
   } catch (error) {
-    elements.modelRootNote.textContent = error.message;
+    elements.modelRootNote.textContent = `路径无效：${error.message}`;
   }
+});
+
+elements.checkModelsButton.addEventListener('click', () => {
+  checkModelUrls().catch((error) => {
+    elements.modelProgress.textContent = `模型路径检查失败：${error.message}`;
+  });
 });
 
 elements.recognizeButton.addEventListener('click', () => {
-  runRequest('recognize', { language: elements.languageSelect.value }, elements.asrResult).catch(() => {});
+  runAsrRecognize().catch(() => {});
 });
 
 elements.registerButton.addEventListener('click', () => {
-  runRequest('register', { name: elements.speakerNameInput.value }, elements.voiceprintResult)
-    .then((result) => { elements.voiceprintResult.textContent = `已注册：${result.name}\nembedding 维度：${result.embeddingDim}\n耗时：${result.elapsedMs} ms\n\n声纹仅保存在当前页面内存。`; })
-    .catch(() => {});
+  const name = elements.speakerNameInput.value.trim();
+  if (!name) {
+    elements.voiceprintResult.textContent = '请输入注册名称';
+    return;
+  }
+  runVoiceprintRequest('register', { name }).catch(() => {});
 });
 
-function runVoiceprintTest(mode) {
-  return runRequest('voiceprintTest', {
-    mode,
+elements.singleTestButton.addEventListener('click', () => {
+  runVoiceprintRequest('voiceprintTest', {
+    mode: 'SHERPA_SINGLE',
     language: elements.languageSelect.value,
-    speakerCount: Number(elements.speakerCountSelect.value),
-  }, elements.voiceprintResult).catch(() => {});
-}
+    speakerCount: 0,
+  }).catch(() => {});
+});
 
-elements.singleTestButton.addEventListener('click', () => runVoiceprintTest('SHERPA_SINGLE'));
-elements.multiTestButton.addEventListener('click', () => runVoiceprintTest('SHERPA_MULTI'));
-elements.fastMultiTestButton.addEventListener('click', () => runVoiceprintTest('SHERPA_MULTI_FAST'));
+elements.multiTestButton.addEventListener('click', () => {
+  runVoiceprintRequest('voiceprintTest', {
+    mode: 'SHERPA_MULTI',
+    language: elements.languageSelect.value,
+    speakerCount: Number(elements.speakerCountSelect.value || 0),
+  }).catch(() => {});
+});
+
+elements.fastMultiTestButton.addEventListener('click', () => {
+  runVoiceprintRequest('voiceprintTest', {
+    mode: 'SHERPA_MULTI_FAST',
+    language: elements.languageSelect.value,
+    speakerCount: Number(elements.speakerCountSelect.value || 0),
+  }).catch(() => {});
+});
+
 elements.clearSpeakersButton.addEventListener('click', async () => {
+  setBusyState(true);
   try {
-    const result = await client.request('clearSpeakers');
-    updateSpeakerList(result.speakers);
-    elements.voiceprintResult.textContent = '已清空当前页面内存中的声纹注册。';
+    await wasmClient.request('clearSpeakers');
+    elements.voiceprintResult.textContent = '已清空当前页面内存中的临时注册声纹。';
   } catch (error) {
     elements.voiceprintResult.textContent = `清空失败：${error.message}`;
+  } finally {
+    setBusyState(false);
   }
 });
 
-window.addEventListener('beforeunload', () => {
-  if (recording) releaseRecorder();
-  if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
-  client.send('shutdown');
-  client.terminate();
+window.addEventListener('pagehide', () => {
+  stopVadListening().catch(() => {});
+  releaseAudioCapture().catch(() => {});
+  wasmClient?.terminate();
+  webglClient?.terminate();
 });
-
-updateControls();
