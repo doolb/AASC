@@ -1002,3 +1002,19 @@ NodeRuntimeInstaller.ensureInstalled:
 该安装路径不执行 staging 到正式 Node Runtime 的第二次文件复制；LLM 权重不进入 Node Runtime，显示端首次推理时才从 APK `display-models` asset 物化到 `files/models/llm/bundled/<modelId>`。`.mmap` 仍由 MNN 运行时按原有机制处理，本任务不预生成。
 
 2026-09-15 真机复测：完全卸载 `com.aasc.display.offline` 后重新安装 APK，display 2 的 `MainActivity` 正常恢复；Runtime 完整安装耗时约 145 秒，Node 服务随后监听 8081，并自动创建 `llm-server` 任务。`/v1/models` 显示 `qwen3.5-0.8b-claude-opus-distilled-mnn` 已对 display 2 ready，Chat Completions 实际返回非空内容；普通包已停止。
+
+
+## 2026-12-03 测试产物核查伪代码
+
+```text
+读取res/models/llm/manifest.json:
+  qwen3-0.6b-mnn -> Qwen3 0.6B
+  qwen3.5-0.8b-claude-opus-distilled-mnn -> Qwen3.5 0.8B Claude Opus蒸馏版
+  Qwen3.5 0.6B -> 清单无此定义，不合并两个名称
+读取既有MNN实施/真机验收记录:
+  测试入口 -> 集成MNN的普通/Offline显示端APK
+检查独立产物与官方源码缓存:
+  本项目MNN/Qwen专用测试APK -> 未查到构建记录或产物
+  官方MnnLlmChat Android工程 -> 存在源码，未见已生成APK
+结论边界 -> 源码工程存在不等于已出包；不据此声称存在独立测试安装包
+```

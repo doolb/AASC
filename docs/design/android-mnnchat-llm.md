@@ -514,3 +514,10 @@ offline APK 安装后通过 Android `--display 2 --windowingMode 1` 启动，实
 切换前保留用户可变数据目录，包括 `config`、`home`、`logs`、`res/tasks`、`res/uploads` 和 `res/temp`；新 Runtime 就位后将这些目录恢复到新目录，并仅在配置文件不存在时从随包种子初始化。切换失败时恢复旧 Runtime，避免首包解包中断后留下不可用目录。该优化不生成或预处理 `.mmap` 文件。
 
 本次真机复测先停止普通包并完全卸载 offline 包，再重新安装当前 APK。SM-N9500 的 display 2 首次启动完成 Runtime 解包、Node 服务启动和 `llm-server` 自动创建；默认 Qwen3.5 模型在 display 2 就绪，显示端原生 ASR/录音自动启动，`/v1/chat/completions` 返回非空正文。复测未生成 `.mmap` 文件。
+
+
+## 2026-12-03 独立测试 APK 与模型名称核查
+
+现有实施及真机验收记录使用集成MNN的AASC显示端APK，未查到本项目另行构建MNN/Qwen独立测试APK的记录或对应产物。固定源码缓存保留官方MnnLlmChat Android工程（applicationId为com.alibaba.mnnllm.android），该目录未见已生成APK；源码工程不能当作已有测试安装包。
+
+当前模型清单分别定义Qwen3 0.6B（qwen3-0.6b-mnn）和Qwen3.5 0.8B Claude Opus蒸馏版（qwen3.5-0.8b-claude-opus-distilled-mnn），未定义Qwen3.5 0.6B。2026-09-13的Qwen3.5文本/关闭思考/图片真机验收属于后者。此次只核查既有文件与记录，不新增独立测试工程。

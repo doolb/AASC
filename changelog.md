@@ -1,3 +1,8 @@
+### Android MNN 测试产物核查
+
+- ✅ [2026-12-03] 核对既有Qwen模型与测试APK：实际Qwen3.5验收使用集成MNN的显示端APK，未查到本项目单独构建的MNN/Qwen测试APK。
+  - 模型清单分别为Qwen3 0.6B和Qwen3.5 0.8B Claude Opus蒸馏版，无Qwen3.5 0.6B定义；官方MnnLlmChat源码缓存未见已生成APK。同步MNN design/spec及现有待构建验收事项的背景，未变更代码、配置或出包状态。
+
 ### Android ASR 优先派单修复
 
 - ✅ [2026-12-03] 完成ASR“优先大核”源码修复：保留配置的大/小核数量，优先领取空闲大核，大核忙时使用小核组，全忙时阻塞等待。
