@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <!-- 仅debug包包含真机验收入口，运行位置由调用方显式指定为当前DeX屏。 -->
-        <activity android:name=".GpuInferenceTestActivity" android:exported="true" />
+        <activity android:name=".GpuInferenceTestActivity" android:exported="true" android:permission="android.permission.DUMP" />
     </application>
 </manifest>

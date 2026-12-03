@@ -8,6 +8,35 @@ const crypto = require('node:crypto');
 const { verifyRuntime } = require('../src/external/gpu/runtime-manifest');
 const { LlmGatewayService } = require('../src/apps/server/modules/llm/llm-gateway-service');
 const { LlmRouter } = require('../src/apps/server/modules/llm/llm-router');
+const { DesktopLlmExecutor, MODEL_ID } = require('../src/apps/server/modules/llm/desktop-llm-executor');
+
+test('图像临时目录默认位于稳定数据根，请求结束后清理', async () => {
+    const root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'aasc-gpu-images-'));
+    const previousRoot = process.env.AASC_PROJECT_ROOT, previousTemporary = process.env.TMPDIR;
+    let executor;
+    try {
+        process.env.AASC_PROJECT_ROOT = root; delete process.env.TMPDIR;
+        const events = [];
+        executor = new DesktopLlmExecutor({ modelDirectory: root, emit: event => events.push(event) });
+        const bytes = Buffer.from('image-fixture');
+        executor.client.request = async payload => {
+            const file = /<img>(.*?)<\/img>/u.exec(payload.messages[0].content)[1];
+            assert.ok(file.startsWith(path.join(root, 'tmp/gpu-inference/request-')));
+            assert.deepEqual(fs.readFileSync(file), bytes);
+            return { text: '图片已读取' };
+        };
+        await executor.execute({ requestId: 'image-temp', modelId: MODEL_ID, protocol: 'chat.completions',
+            payload: { max_tokens: 1, messages: [{ role: 'user', content: [{ type: 'image_url',
+                image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } }] }] } });
+        assert.equal(events.find(event => event.type === 'llm.completed')?.text, '图片已读取');
+        assert.deepEqual(fs.readdirSync(path.join(root, 'tmp/gpu-inference')), []);
+    } finally {
+        executor?.destroy();
+        if (previousRoot === undefined) delete process.env.AASC_PROJECT_ROOT; else process.env.AASC_PROJECT_ROOT = previousRoot;
+        if (previousTemporary === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previousTemporary;
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
 
 test('桌面默认优先GPU，显式手机目标仍使用手机', () => {
     const router = new LlmRouter({ preferredDisplayId: '@server-gpu' });

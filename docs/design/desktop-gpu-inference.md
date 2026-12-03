@@ -2,6 +2,8 @@
 
 ## 需求与范围
 
+2026-12-03：桌面正式GPU及DeX真机验收完成（服务5/5、设备11/11、JVM5/5）。签名Offline产物仍待出包机生成。
+
 用户已确认桌面图像、移动GPU语音、防卡顿开关、移动LLM CPU与真机测试。首轮桌面目标为当前Linux x64，其他桌面系统尚未验收。移动服务端指Android APK内置Node及其原生执行层，沿用现有AASC显示端桥接。
 
 | 模块 | 当前实现 | 默认 |
@@ -12,7 +14,7 @@
 | 移动ASR/声纹 | 原生GPU，分别选择OpenGL或Vulkan graphics MRT4-FP16 | OpenGL MRT4-FP16、防卡顿关闭 |
 | 移动LLM | 官方MNN CPU文本及图片，保留核数和亲和性 | 既有CPU策略 |
 
-音频解析、Fbank、CTC、分词、图片预处理与位置坐标属于宿主处理。声纹小型seg1 GEMM尾部沿用原实现；多人分割使用ORT segmentation，embedding统一GPU，不再隐藏加载第二套CPU声纹模型。独立3rd对照测试仍可保留CPU参考。
+音频解析、Fbank、CTC、分词、图片预处理与位置坐标属于宿主处理。声纹小型seg1 GEMM尾部沿用原实现；多人分割使用ORT segmentation，embedding统一GPU，不再隐藏加载第二套CPU声纹模型。宿主平均连接聚类保留已知人数固定簇数及AUTO相似度阈值语义。独立3rd对照测试仍可保留CPU参考。
 
 ## 图像与历史测速的关系
 

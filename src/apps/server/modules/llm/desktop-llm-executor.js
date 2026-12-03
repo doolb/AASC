@@ -1,7 +1,6 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { DesktopGpuClient } = require('../../../../external/gpu/desktop-gpu-client');
 
 const LOCAL_GPU_ID = '@server-gpu';
@@ -11,6 +10,9 @@ const MODEL_ID = 'qwen3.5-0.8b-claude-opus-distilled-mnn';
 class DesktopLlmExecutor {
     constructor({ modelDirectory, emit, timeoutMs = 120000, maxQueueLength = 16, executable }) {
         this.emit = emit;
+        // 热更新代码目录可只读；默认临时文件属于稳定数据根，避免依赖系统/tmp配额。
+        const dataRoot = process.env.AASC_PROJECT_ROOT || path.resolve(__dirname, "../../../../..");
+        this.temporaryRoot = process.env.TMPDIR || path.join(dataRoot, "tmp/gpu-inference");
         this.running = new Set();
         this.cancelled = new Set();
         this.started = false;
@@ -51,7 +53,8 @@ class DesktopLlmExecutor {
         let directory;
         try {
             if (message.modelId !== MODEL_ID) throw new Error('桌面GPU未加载请求模型');
-            directory = await fs.promises.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'aasc-llm-image-'));
+            await fs.promises.mkdir(this.temporaryRoot, { recursive: true });
+            directory = await fs.promises.mkdtemp(path.join(this.temporaryRoot, 'request-'));
             let imageCount = 0;
             const content = async value => {
                 if (typeof value === 'string') {

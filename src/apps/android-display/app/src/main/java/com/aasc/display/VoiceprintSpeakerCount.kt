@@ -1,6 +1,6 @@
 package com.aasc.display
 
-// 快速多段的人数参数：0 交给 Sherpa 自动估计，1～5 为已知人数。
+// 快速多段的人数参数：0 按GPU声纹相似度自动估计，1～5 为已知人数。
 object VoiceprintSpeakerCount {
     const val AUTO = 0
     const val MIN = 1

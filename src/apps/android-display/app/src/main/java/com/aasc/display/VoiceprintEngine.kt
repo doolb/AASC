@@ -12,7 +12,7 @@ data class VoiceprintMatchResult(
 // GPU声纹提取、权威库匹配和独立分割；同步锁覆盖配置与提取，避免释放在用句柄。
 object VoiceprintEngine {
     private var gpuHandle = 0L
-    private var gpuOptions = GpuAudioOptions()
+    @Volatile private var gpuOptions = GpuAudioOptions()
     private var embeddingPath = ""
     @Volatile var gpuDevice = ""; private set
     @Volatile var lastError = ""; private set
@@ -82,7 +82,8 @@ object VoiceprintEngine {
         ready = false
     }
 
-    @Synchronized fun options(): GpuAudioOptions = gpuOptions
+    // 只读状态不阻塞页面；推理和配置变更仍使用引擎锁。
+    fun options(): GpuAudioOptions = gpuOptions
     @Synchronized fun releaseGpu() = release()
 
     @Synchronized fun configureGpu(next: GpuAudioOptions): Boolean {

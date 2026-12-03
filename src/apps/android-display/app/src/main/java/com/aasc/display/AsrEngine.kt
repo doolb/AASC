@@ -5,20 +5,21 @@ import java.io.File
 
 /** 正式ASR由GPU串行执行；同一锁覆盖识别、配置换代与释放，防止使用已释放句柄。 */
 object AsrEngine {
-    private var handle = 0L
-    private var options = GpuAudioOptions()
+    @Volatile private var handle = 0L
+    @Volatile private var options = GpuAudioOptions()
     private var model: File? = null
     private var tokens: File? = null
-    private var policy = CpuCluster.detect().policy(bigCoreCount = 1, littleCoreCount = 1)
-    private var preferBig = false
+    @Volatile private var policy = CpuCluster.detect().policy(bigCoreCount = 1, littleCoreCount = 1)
+    @Volatile private var preferBig = false
     private var language = AsrLanguageMode.AUTO
     @Volatile var lastLoadWasMemoryError = false; private set
     @Volatile var lastError = ""; private set
     @Volatile var device = ""; private set
-    val isLoaded: Boolean get() = synchronized(this) { handle != 0L }
-    @Synchronized fun currentPolicy(): CpuPolicy = policy
-    @Synchronized fun runtimeSnapshot() = AsrRuntimeSnapshot(policy, emptyList(), preferBig)
-    @Synchronized fun gpuOptions(): GpuAudioOptions = options
+    val isLoaded: Boolean get() = handle != 0L
+    fun currentPolicy(): CpuPolicy = policy
+    fun runtimeSnapshot() = AsrRuntimeSnapshot(policy, emptyList(), preferBig)
+    // 状态轮询不能等待GPU推理锁，参数对象不可变且通过volatile发布。
+    fun gpuOptions(): GpuAudioOptions = options
     @Synchronized fun configurePolicy(value: CpuPolicy, preferBigCores: Boolean = false): Boolean {
         // 保留旧CPU配置协议的读取兼容；GPU引擎没有CPU识别工作槽。
         policy = value; preferBig = preferBigCores; return true

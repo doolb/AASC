@@ -1,10 +1,12 @@
 ### 正式服务端 GPU 推理
 
-- ✅ [2026-12-03] 完成桌面GPU ASR/声纹与Qwen文本/图像的正式入口、移动GPU语音配置及移动CPU LLM约束，最终APK整体验收进行中。
+- ✅ [2026-12-03] 完成桌面GPU ASR/声纹与Qwen文本/图像的正式入口、移动GPU语音配置及移动CPU LLM约束，最终APK已在DeX屏2完成11/11真机验收。
   - 新增src/native/gpu-inference、src/external/gpu和正式准备/host/service/device自测脚本；替换ASR/声纹CPU模型入口，根依赖移除sherpa-onnx-node。GPU worker真实ready、有限队列、资源SHA256、取消/退出清理与LLM有界恢复接入原网关和任务生命周期。
   - 控制端经现有AASC配置流程分别设置ASR/声纹OpenGL MRT4-FP16（默认）或Vulkan MRT4-FP16、防卡顿默认关闭；原生引擎加锁换代、回报实际后端/设备/开关，移动LLM显式CPU文本及视觉。
-  - GPU单元14/14、定向集成22/22、APK编排4/4、独立MNN6/6；桌面真实GPU9项、正式HTTPS/WS5项通过，修复后音频6项复测通过。原CLI 6/6 token与CPU一致，视觉embedding参考余弦0.999999978；浏览器默认值与页面脚本验证通过。
-  - 修复共享EGL生命周期与Adreno540声纹conv3x3 SPIR-V链接问题；原生设备探针四种声纹组合余弦≥0.999695。DeX同进程第一轮已确认移动CPU图文与实际cpu/cpu配置，最终withserver APK构建后重测整组。
+  - GPU单元15/15、JVM聚类与非阻塞状态5/5、定向集成22/22、APK编排4/4、独立MNN6/6；桌面真实GPU9项、正式HTTPS/WS5项通过，修复后音频6项复测通过。原CLI 6/6 token与CPU一致，视觉embedding参考余弦0.999999978；浏览器默认值与页面脚本验证通过。
+  - 修复共享EGL生命周期与Adreno540声纹conv3x3 SPIR-V链接问题；原生设备探针四种声纹组合余弦≥0.999695。DeX同进程第一轮已确认移动CPU图文与实际cpu/cpu配置，最终withserver APK已通过整组验收与远端配置真实切换/恢复；默认恢复OpenGL、防卡顿关闭。
+  - 保留已知人数固定聚类数与AUTO阈值，状态读取改为不等待GPU锁的volatile快照；图片临时目录默认使用稳定数据根，修复系统/tmp配额导致的图片失败，最终正式服务5/5通过。
+  - 普通withserver APK 0.1.1/code2，280392801字节，SHA-256 `3813309e6464d3dc6f0e986b0fda1b030badbb90a6578f9be658c71a7c7b1a5b`，已安装DeX并同步LAN/public node-min。安装包与LAN完整正文、公网Host源站完整正文摘要一致；外部公网200及同尺寸，带宽限制下前缀校验经过，完整外部下载超时边界详见任务文档。
   - 设计、伪代码、任务、使用与自测文档同步。Offline servicePackage/minApk/dependenciesPackage保持待出包true，其余未受影响项保持；本轮未生成签名Offline产物。详细结果及旧断言失败边界见docs/task/2026-12-03_桌面正式服务端GPU推理接入.md。
 
 ### 独立 Qwen3.5 MNN 测试 APK

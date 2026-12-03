@@ -223,3 +223,34 @@ Adreno540真机原始声纹conv3x3 SPIR-V链接失败 → 独立原生graphics�
 其余shader → 保留既有无优化编译，避免旧Adreno Compute优化器已知问题
 SPIR-V校验、实际pipeline创建及完整embedding数值通过 → 才纳入正式APK
 ```
+
+```text
+Debug验收Activity → 要求android.permission.DUMP及同签名测试APK
+ADB shell已授予DUMP → 可以启动DeX验收；普通第三方应用 → 由Android权限检查拒绝启动
+```
+
+```text
+分割区域 → GPU提取各区域embedding → 计算余弦相似度矩阵
+每个区域初始独立簇 → 每轮合并平均相似度最高的两簇，并按簇大小更新相似度
+AUTO人数 → 最佳相似度小于0.5时停止；已知1—5人 → 合并到min(指定人数,区域数)
+最终簇 → 连续编号 → 合并同编号相邻片段 → 保留原保护性声纹后处理
+固定人数不能按“最多人数”处理；该小规模宿主聚类不创建CPU embedding模型
+```
+
+```text
+GPU推理/换代/释放 → 仍由引擎锁保护句柄
+AsrEngine的handle/options与VoiceprintEngine的options → volatile只读发布
+网页5秒状态查询 → 仅读volatile ready/backend/device/error → 不等待正在推理或换代的锁
+JVM并发用例 → 持有两个引擎监视器时仍能及时读取状态，不加载GPU模型
+```
+
+```text
+桌面图像请求临时根 → 显式TMPDIR，或稳定AASC_PROJECT_ROOT/tmp/gpu-inference
+没有稳定根环境变量 → 开发源码根/tmp/gpu-inference；不默认依赖系统/tmp配额
+请求开始 → 异步创建临时根及请求独占目录 → 写图像 → 完成/失败/取消后仅清理该目录
+```
+
+```text
+旧CPU状态协议查询ASR metadata → policy/preferBig也通过volatile发布
+currentPolicy/runtimeSnapshot → 不等待GPU推理锁；旧协议不能让GPU模式下的页面状态查询阻塞
+```

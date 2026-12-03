@@ -50,17 +50,12 @@ class GpuSpeakerDiarizer(path: String) : AutoCloseable {
             }
             offset += length
         }
-        val centers = mutableListOf<FloatArray>()
+        val embeddings = regions.map { (range, _) -> extract(samples.copyOfRange(range.first, range.last + 1)) }
+        val labels = VoiceprintGpuClustering.assign(embeddings, requestedCount)
         val result = mutableListOf<VoiceprintEngine.Segment>()
-        for ((range, _) in regions) {
-            val embedding = extract(samples.copyOfRange(range.first, range.last + 1))
-            val matches = centers.map { VoiceprintSimilarity.cosine(embedding, it) ?: -1f }
-            val best = matches.indices.maxByOrNull { matches[it] }
-            val maximum = if (requestedCount > 0) requestedCount else VoiceprintSpeakerCount.MAX
-            val index = when {
-                best != null && (matches[best] >= 0.5f || centers.size >= maximum) -> best
-                else -> { centers += embedding; centers.lastIndex }
-            }
+        for ((regionIndex, region) in regions.withIndex()) {
+            val range = region.first
+            val index = labels[regionIndex]
             val previous = result.lastOrNull()
             val start = range.first / 16000f; val end = (range.last + 1) / 16000f
             if (previous != null && previous.speakerIndex == index && start - previous.end <= 0.15f) {
