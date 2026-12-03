@@ -14,6 +14,7 @@ import java.io.File
 object AsrEngine {
     private val lock = Any()
     private var currentPool: AsrEnginePool? = null
+    private var currentPreferBigCores = false
     private var currentPolicy: CpuPolicy = CpuCluster.detect().policy(bigCoreCount = 1, littleCoreCount = 1)
     private var currentModelFile: File? = null
     private var currentTokensFile: File? = null
@@ -30,8 +31,8 @@ object AsrEngine {
     fun currentPolicy(): CpuPolicy = synchronized(lock) { currentPolicy }
 
     // 实际工作组来自已创建的池；内存回退后不再用配置核心数冒充实际并发数。
-    fun runtimeSnapshot(): Pair<CpuPolicy, List<AsrWorkerPlan>> = synchronized(lock) {
-        currentPolicy to currentPool?.workerPlans.orEmpty()
+    fun runtimeSnapshot(): AsrRuntimeSnapshot = synchronized(lock) {
+        AsrRuntimeSnapshot(currentPolicy, currentPool?.workerPlans.orEmpty(), currentPreferBigCores)
     }
 
     // 加载模型，失败返回 false 不抛异常（由调用方做损坏清理）
@@ -61,17 +62,21 @@ object AsrEngine {
     }
 
     @Synchronized
-    fun configurePolicy(policy: CpuPolicy): Boolean {
+    fun configurePolicy(policy: CpuPolicy, preferBigCores: Boolean = false): Boolean {
         val modelSnapshot: File
         val tokensSnapshot: File
         synchronized(lock) {
             if (currentPolicy == policy) {
+                // 只切换派单偏好时不重建 session，避免多余加载和新旧模型短时共存。
+                currentPool?.setPreferBigCores(preferBigCores)
+                currentPreferBigCores = preferBigCores
                 return true
             }
             val loadedModel = currentModelFile
             val loadedTokens = currentTokensFile
             if (currentPool == null || loadedModel == null || loadedTokens == null) {
                 currentPolicy = policy
+                currentPreferBigCores = preferBigCores
                 return true
             }
             modelSnapshot = loadedModel
@@ -84,9 +89,10 @@ object AsrEngine {
             lastLoadWasMemoryError = true
             return false
         }
-        val newPool = createPool(policy, modelSnapshot, tokensSnapshot, language, slotCount) ?: return false
+        val newPool = createPool(policy, modelSnapshot, tokensSnapshot, language, slotCount, preferBigCores) ?: return false
         synchronized(lock) {
             currentPolicy = policy
+            currentPreferBigCores = preferBigCores
             replacePool(newPool, modelSnapshot, tokensSnapshot)
         }
         return true
@@ -184,7 +190,8 @@ object AsrEngine {
         modelFile: File,
         tokensFile: File,
         language: String,
-        slotCount: Int
+        slotCount: Int,
+        preferBigCores: Boolean = synchronized(lock) { currentPreferBigCores }
     ): AsrEnginePool? {
         return try {
             AsrEnginePool.configure(
@@ -192,7 +199,8 @@ object AsrEngine {
                 modelFile,
                 tokensFile,
                 language = language,
-                slotCountOverride = slotCount
+                slotCountOverride = slotCount,
+                preferBigCores = preferBigCores
             )
         } catch (e: OutOfMemoryError) {
             android.util.Log.e("AsrEngine", "ASR recognizer 构造发生内存不足，尝试回退到单实例", e)
@@ -206,7 +214,8 @@ object AsrEngine {
                         modelFile,
                         tokensFile,
                         language = language,
-                        slotCountOverride = 1
+                        slotCountOverride = 1,
+                        preferBigCores = preferBigCores
                     )
                 } catch (fallbackError: OutOfMemoryError) {
                     lastLoadWasMemoryError = true

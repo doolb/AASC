@@ -43,6 +43,7 @@ function normalizeAsrRuntime(runtime) {
     const shared = runtime.sharedWeights || {};
     const nonNegative = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
     return {
+        ...(typeof runtime.preferBigCores === 'boolean' ? { preferBigCores: runtime.preferBigCores } : {}),
         slotCount: workers.length,
         threadCount: workers.reduce((total, worker) => total + worker.numThreads, 0),
         workers,

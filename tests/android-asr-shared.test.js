@@ -28,3 +28,15 @@ test('ASR实际状态兼容旧APK，并剔除不合法的工作组及共享数�
     assert.equal(state.asr.runtime.threadCount, 4);
     assert.deepEqual(state.asr.runtime.sharedWeights, { available: false, modelCount: 0, initializerBytes: 0, initializerCount: 0 });
 });
+
+
+test('ASR只读运行偏好保留合法布尔值，旧APK及非法值不伪造已应用状态', () => {
+    for (const value of [true, false]) {
+        const state = normalizeDisplayCpuStatus({ asr: { runtime: { workers: [], preferBigCores: value } }, tts: {} });
+        assert.equal(state.asr.runtime.preferBigCores, value);
+    }
+    for (const value of [undefined, 'true', 1, null]) {
+        const state = normalizeDisplayCpuStatus({ asr: { runtime: { workers: [], preferBigCores: value } }, tts: {} });
+        assert.equal(Object.hasOwn(state.asr.runtime, 'preferBigCores'), false);
+    }
+});

@@ -284,7 +284,7 @@ class AsrEnginePoolTest {
             }
         }
         val pool = AsrEnginePool.configure(CpuTopology(listOf(0 to 1200000L, 4 to 2400000L)).policy(1, 1),
-            File("model"), File("tokens"), recognizerFactory = factory, affinityApplier = { true })
+            File("model"), File("tokens"), recognizerFactory = factory, affinityApplier = { true }, preferBigCores = true)
         val caller = Executors.newSingleThreadExecutor()
         try {
             val warmup = caller.submit(Callable { pool.warmup(FloatArray(1600)) })
@@ -299,6 +299,144 @@ class AsrEnginePoolTest {
                 fail("已退休的池不能再接纳新请求")
             } catch (_: IllegalStateException) { /* 退休后明确拒绝，避免阻塞在已释放的空队列 */ }
         } finally { finish.countDown(); pool.retire(); caller.shutdownNow() }
+    }
+
+    @Test
+    fun 优先派单保留一大一小且切换偏好不重建引擎() {
+        val created = AtomicInteger(0)
+        val released = AtomicInteger(0)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                val id = created.getAndIncrement()
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String = id.toString()
+                    override fun release() { released.incrementAndGet() }
+                }
+            }
+        }
+        val policy = AsrWorkerPlanner.selectCpus(CpuTopology(listOf(0 to 1200000L, 4 to 2400000L)), 1, 1)
+        val pool = AsrEnginePool.configure(policy, File("model"), File("tokens"),
+            recognizerFactory = factory, affinityApplier = { true }, preferBigCores = true)
+        try {
+            assertEquals(listOf(16L, 1L), pool.workerPlans.map { it.cpuMask })
+            assertEquals("0", pool.recognize(floatArrayOf(1f)))
+            assertEquals("0", pool.recognize(floatArrayOf(1f)))
+            pool.setPreferBigCores(false)
+            assertEquals("1", pool.recognize(floatArrayOf(1f)))
+            assertEquals("0", pool.recognize(floatArrayOf(1f)))
+            pool.setPreferBigCores(true)
+            assertEquals("0", pool.recognize(floatArrayOf(1f)))
+            assertEquals(2, created.get())
+        } finally { pool.retire() }
+        assertEquals(2, released.get())
+    }
+
+    @Test
+    fun 大核忙时派小核并在两槽全忙时等待() {
+        val bigStarted = CountDownLatch(1)
+        val littleStarted = CountDownLatch(1)
+        val finishBig = CountDownLatch(1)
+        val finishLittle = CountDownLatch(1)
+        val created = AtomicInteger(0)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                val id = created.getAndIncrement()
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String {
+                        val request = samples.first().toInt()
+                        if (request == 1) { bigStarted.countDown(); assertTrue(finishBig.await(5, TimeUnit.SECONDS)) }
+                        if (request == 2) { littleStarted.countDown(); assertTrue(finishLittle.await(5, TimeUnit.SECONDS)) }
+                        return "$id-$request"
+                    }
+                    override fun release() = Unit
+                }
+            }
+        }
+        val policy = AsrWorkerPlanner.selectCpus(CpuTopology(listOf(0 to 1200000L, 4 to 2400000L)), 1, 1)
+        val pool = AsrEnginePool.configure(policy, File("model"), File("tokens"),
+            recognizerFactory = factory, affinityApplier = { true }, preferBigCores = true)
+        val callers = Executors.newFixedThreadPool(3)
+        try {
+            val first = callers.submit(Callable { pool.recognize(floatArrayOf(1f)) })
+            assertTrue(bigStarted.await(3, TimeUnit.SECONDS))
+            val second = callers.submit(Callable { pool.recognize(floatArrayOf(2f)) })
+            assertTrue(littleStarted.await(3, TimeUnit.SECONDS))
+            val entered = CountDownLatch(1)
+            val third = callers.submit(Callable { entered.countDown(); pool.recognize(floatArrayOf(3f)) })
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            assertFalse(third.isDone)
+            finishBig.countDown()
+            assertEquals("0-1", first.get(3, TimeUnit.SECONDS))
+            assertEquals("0-3", third.get(3, TimeUnit.SECONDS))
+            finishLittle.countDown()
+            assertEquals("1-2", second.get(3, TimeUnit.SECONDS))
+        } finally { finishBig.countDown(); finishLittle.countDown(); pool.retire(); callers.shutdownNow() }
+    }
+
+    @Test
+    fun 开启优先大核时每槽预热恰好一次且异常不丢槽() {
+        val created = AtomicInteger(0)
+        val calls = listOf(AtomicInteger(0), AtomicInteger(0))
+        val failOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                val id = created.getAndIncrement()
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String {
+                        calls[id].incrementAndGet()
+                        if (failOnce.compareAndSet(true, false)) throw IllegalStateException("预热模拟异常")
+                        return id.toString()
+                    }
+                    override fun release() = Unit
+                }
+            }
+        }
+        val policy = AsrWorkerPlanner.selectCpus(CpuTopology(listOf(0 to 1200000L, 4 to 2400000L)), 1, 1)
+        val pool = AsrEnginePool.configure(policy, File("model"), File("tokens"),
+            recognizerFactory = factory, affinityApplier = { true }, preferBigCores = true)
+        try {
+            try { pool.warmup(FloatArray(1600)); fail("预热异常必须报告") } catch (_: IllegalStateException) { }
+            calls.forEach { it.set(0) }
+            pool.warmup(FloatArray(1600))
+            assertEquals(listOf(1, 1), calls.map { it.get() })
+        } finally { pool.retire() }
+    }
+
+    @Test
+    fun 同一池两个预热调用不会各占部分槽互相等待() {
+        val created = AtomicInteger(0)
+        val calls = listOf(AtomicInteger(0), AtomicInteger(0))
+        val firstBigStarted = CountDownLatch(1)
+        val allowFirstBig = CountDownLatch(1)
+        val factory = object : AsrEnginePool.RecognizerFactory {
+            override fun create(modelFile: File, tokensFile: File, language: String, numThreads: Int): AsrEnginePool.Recognizer {
+                val id = created.getAndIncrement()
+                return object : AsrEnginePool.Recognizer {
+                    override fun recognize(samples: FloatArray): String {
+                        if (id == 0 && calls[id].incrementAndGet() == 1) {
+                            firstBigStarted.countDown()
+                            assertTrue(allowFirstBig.await(5, TimeUnit.SECONDS))
+                        } else if (id != 0) calls[id].incrementAndGet()
+                        return ""
+                    }
+                    override fun release() = Unit
+                }
+            }
+        }
+        val pool = AsrEnginePool.configure(AsrWorkerPlanner.selectCpus(CpuTopology(listOf(0 to 1200000L, 4 to 2400000L)), 1, 1),
+            File("model"), File("tokens"), recognizerFactory = factory, affinityApplier = { true }, preferBigCores = true)
+        val callers = Executors.newFixedThreadPool(2)
+        try {
+            val first = callers.submit(Callable { pool.warmup(FloatArray(1600)) })
+            assertTrue(firstBigStarted.await(3, TimeUnit.SECONDS))
+            val entered = CountDownLatch(1)
+            val second = callers.submit(Callable { entered.countDown(); pool.warmup(FloatArray(1600)) })
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            allowFirstBig.countDown()
+            first.get(5, TimeUnit.SECONDS)
+            second.get(5, TimeUnit.SECONDS)
+            assertEquals(listOf(2, 2), calls.map { it.get() })
+        } finally { allowFirstBig.countDown(); pool.retire(); callers.shutdownNow() }
     }
 
     private class RecordingRecognizerFactory(

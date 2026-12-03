@@ -3812,3 +3812,16 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
   本地日志 -> tmp/asr-shared-native/{node-focused-final,node-regression,gradle-jvm-final,
     native-model-final,memory-independent-corrected,memory-shared-external,device-shared}.log
 ```
+
+
+## ASR 优先大核派单修复（2026-12-03，验证进行中）
+
+```text
+运行 npm run test:android-asr-shared -> 5/5通过，包含运行偏好boolean与旧APK兼容
+运行 node --test tests/apk-cpu-affinity-config.test.js tests/apk-cpu-affinity-display.test.js tests/display-cpu-status.test.js
+  -> 16/16通过，原远端配置/广播及TTS并发兼容
+运行 npm run test:android-asr-shared:jvm -> 48/48通过，Android主源码与测试源码编译通过
+  新增严格按数量选核、空闲大核优先、忙时小核/全忙阻塞、偏好原位更新
+  验证每槽一次预热、并发预热串行、异常归还及旧池退休排空
+普通APK -> 后续构建安装后核对CPU4/CPU0、preferBigCores=true、modelCount1
+```

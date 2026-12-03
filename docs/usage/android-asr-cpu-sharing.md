@@ -1,11 +1,12 @@
 # Android ASR 核组与模型权重共享
 
-2026-12-02：源码已实现，普通显示 APK 与 Offline/min APK 需要重建安装后生效；服务代码热更新不能替换原生引擎。本轮未构建或安装 APK。
+2026-12-03：ASR优先派单修复源码已实现，普通APK正在更新验证；Offline/min APK仍需对应签名出包。原生行为以安装包含本次修复的APK为准。
 
-在控制端现有 ASR CPU 设置中配置大核数和小核数。需要精确使用小核时关闭 ASR“优先大核”，否则原有优先策略会先把总核心数量分配给大核。
+在控制端现有 ASR CPU 设置中配置大核数和小核数。新版ASR的“优先大核”只决定派任务顺序，保留配置核数：有空闲大核先用大核，大核忙时立即使用空闲小核组，都忙时排队。关闭后按空闲槽FIFO领取。只切换偏好不重载ASR模型。旧APK仍可能把请求总核数优先分配给大核，需安装修复版。
 
 | 配置 | 音频工作组 | 推理线程 |
 |---|---:|---|
+| 1 大核、1 小核 | 2 组 | 大核、小核各 1 线程；开启优先大核仍保留两类核心 |
 | 2 大核、4 小核 | 3 组 | 两个大核各 1 线程，小核组 4 线程 |
 | 1 大核、4 小核 | 2 组 | 大核 1 线程，小核组 4 线程 |
 | 0 大核、4 小核 | 1 组 | 小核组 4 线程协作一条音频 |
@@ -30,3 +31,5 @@ npm run test:android-asr-shared:device -- 设备ADB序列号
 设备专项使用独立 `app_process`，不安装 APK 或修改控制端配置。默认掩码针对 SM-N9500：大核 CPU4、小核 CPU0–3；其他设备通过 `AASC_ASR_PROOF_BIG_MASK`、`AASC_ASR_PROOF_LITTLE_MASK`、`AASC_ASR_PROOF_LITTLE_THREADS` 指定合法掩码和线程数。`AASC_ASR_PROOF_GROUPS=big/little/both` 可单独比较核组；`--independent` 选择原始 AAR 对照。运行库、测试 WAV 与模型按 SHA-256 复用，Android 9 旧内核使用 `/proc/self/smaps` 累加 PSS。
 
 桌面内存基准使用 `npm run test:android-asr-shared:native -- --memory independent` 与 `--memory shared` 分别启动独立进程。测量只包含 ASR 测试进程，不包含显示 WebView、内置 Node、声纹/TTS/MNN 等其他模块；具体结果及限制见[自测记录](../spec/self-test.md)与[任务记录](../task/2026-12-02_ASR小核合并与模型共享方案.md)。
+
+只读CPU运行状态的 `asr.runtime.preferBigCores` 表示当前实际应用的ASR派单偏好，工作组/线程数与共享权重状态仍分别上报；旧APK未提供该字段时不推断其状态。本次语义修复只作用于ASR，TTS/LLM仍沿用现有各自策略。

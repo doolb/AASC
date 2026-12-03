@@ -6,7 +6,18 @@ package com.aasc.display
  */
 data class AsrWorkerPlan(val cpuMask: Long, val numThreads: Int, val group: String)
 
+/** CPU 策略、实际工作槽和派单偏好一起读取，避免观测到配置换代的中间状态。 */
+data class AsrRuntimeSnapshot(
+    val policy: CpuPolicy,
+    val workers: List<AsrWorkerPlan>,
+    val preferBigCores: Boolean
+)
+
 object AsrWorkerPlanner {
+    /** ASR 严格保留配置核数；优先大核只交给空闲槽调度器，不改变选核类别。 */
+    fun selectCpus(topology: CpuTopology, bigCoreCount: Int, littleCoreCount: Int): CpuPolicy =
+        topology.policy(bigCoreCount, littleCoreCount, preferBigCores = false)
+
     fun plan(policy: CpuPolicy): List<AsrWorkerPlan> {
         val big = policy.bigCpus.distinct().sorted()
         val little = policy.littleCpus.distinct().filterNot { it in big }.sorted()

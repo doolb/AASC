@@ -550,3 +550,50 @@ TtsModelManager.ensureModel(offlineDirectory):
 现阶段 -> 只完成语义核查，代码/配置未修改
 关闭现有开关 -> 仅临时保留核数量，不能认为已修好任务优先级
 ```
+
+
+## 2026-12-03 ASR 选核与优先派单修复伪代码（实施中）
+
+```text
+AsrWorkerPlanner.selectCpus(topology, bigCount, littleCount):
+  topology.policy(bigCount, littleCount, preferBigCores=false) -> 固定按请求类别选核
+NativeBridge.applyCpuConfig:
+  asrPolicy = AsrWorkerPlanner.selectCpus(topology, config.asr.big, config.asr.little)
+  preferBig = readPreferBigCores(config.asr)，缺失默认false
+  AsrEngine.configurePolicy(asrPolicy, preferBig)
+  TTS/LLM沿用原拓扑选核路径
+
+AsrSlotScheduler<T>:
+  initialSlots + isBig selector + prefer flag -> 空闲ArrayList
+  take -> interruptible lock；空队列则condition.await
+  flag为true且存在空闲大核 -> 移除第一个空闲大核
+  其他情况 -> 移除队首；锁内一次完成选择与移除
+  offer -> 锁内追加；signal等待者
+  setPreferBigCores -> 锁内更新flag，不改空闲槽内容、不重建资源
+  drainTo -> 锁内转移并清空，供退休释放
+
+AsrEngine.configurePolicy(policy, preferBig):
+  physical policy相同 -> 更新当前池调度偏好和快照，复用session
+  尚未加载 -> 记住policy与prefer，供后续load使用
+  physical policy变化 -> 以新prefer创建新池，成功后一起发布、退休旧池
+  load/语言切换/OOM回退 -> 都向新池传递当前prefer
+AsrEngine.runtimeSnapshot -> policy + workers + 当前prefer的原子快照
+NativeBridge.asrCpuStatus.runtime -> 增加preferBigCores
+服务端normalizeAsrRuntime -> 仅当原字段是boolean才保留；缺失时不添加
+
+AsrEnginePool.warmupRetained:
+  warmupLock串行化同池预热
+  leased=[]
+  try repeat actualSlotCount:
+    slot=scheduler.take；leased追加slot；在本槽真实推理
+  finally leased逐一returnOrRelease
+  每次预热每槽恰好一次，优先标志不能导致重复只预热大核
+  识别、异常、退休、retain排空 -> 保持原契约
+
+验收:
+  1大1小+true -> CPU4和CPU0，两个工作组；空闲时连续请求均选大核
+  大核被占 -> 第二条立即用小核；都占 -> 第三条等待
+  关闭偏好 -> FIFO轮换；原位切换不增加factory创建次数
+  只有小核/拓扑fallback -> 仍可派单；预热异常/并发预热/退休 -> 不丢槽、不死锁
+  2大4小 -> 仍三个音频槽、1/1/4推理线程；共享权重不变
+```

@@ -1,3 +1,10 @@
+### Android ASR 优先派单修复
+
+- ✅ [2026-12-03] 完成ASR“优先大核”源码修复：保留配置的大/小核数量，优先领取空闲大核，大核忙时使用小核组，全忙时阻塞等待。
+  - `AsrWorkerPlan.kt`新增ASR按数量选核与运行快照；`NativeBridge.kt`分开选核和派单偏好；`AsrEngine.kt`原位切换偏好复用已有引擎；新增`AsrSlotScheduler.kt`，`AsrEnginePool.kt`保持原子领取、逐槽一次预热、并发预热串行及退休排空。共享CpuTopology和TTS/LLM现行策略保持。
+  - 服务端`display-cpu-status.js`保留合法可选布尔运行字段`preferBigCores`，兼容旧APK；配置仍复用原AASC权威广播，不改用户保存值。同步design/spec/task/usage/self-test及进行中待办。
+  - Node专项5项及CPU相关回归16项通过，JVM48项全部通过，含新增12个派单/选核/预热/并发场景，Android主/测试源码编译通过。普通APK更新验证进行中；Offline的minApk/servicePackage保持true。
+
 ### ASR 优先大核语义澄清
 
 - ✅ [2026-12-03] 明确用户所指为任务派发优先，而非合并核数后重新挑大核；定位现有选核与FIFO队列的语义差异。

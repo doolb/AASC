@@ -11,13 +11,12 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AsrEnginePool private constructor(
     private val slots: List<Slot>,
     val workerPlans: List<AsrWorkerPlan>,
-    private val idleSlots: LinkedBlockingQueue<Slot>,
+    private val idleSlots: AsrSlotScheduler<Slot>,
     private val affinityApplier: (Long) -> Boolean
 ) {
     interface RecognizerFactory {
@@ -39,7 +38,8 @@ class AsrEnginePool private constructor(
             language: String = "auto",
             slotCountOverride: Int? = null,
             recognizerFactory: RecognizerFactory = SherpaRecognizerFactory,
-            affinityApplier: (Long) -> Boolean = CpuAffinity::applyCurrentThread
+            affinityApplier: (Long) -> Boolean = CpuAffinity::applyCurrentThread,
+            preferBigCores: Boolean = false
         ): AsrEnginePool {
             val createdSlots = mutableListOf<Slot>()
             return try {
@@ -47,14 +47,14 @@ class AsrEnginePool private constructor(
                 val plans = requested.take((slotCountOverride ?: requested.size).coerceIn(1, requested.size))
                 for ((index, plan) in plans.withIndex()) {
                     // 先在专属线程应用组 mask，再创建 ORT session；内部线程继承调用线程的 CPU 范围。
-                    createdSlots += Slot(index, plan.cpuMask, affinityApplier) {
+                    createdSlots += Slot(index, plan.cpuMask, plan.group == "big", affinityApplier) {
                         recognizerFactory.create(modelFile, tokensFile, language, plan.numThreads)
                     }
                 }
                 AsrEnginePool(
                     slots = createdSlots.toList(),
                     workerPlans = plans,
-                    idleSlots = LinkedBlockingQueue(createdSlots),
+                    idleSlots = AsrSlotScheduler(createdSlots, { it.isBigCore }, preferBigCores),
                     affinityApplier = affinityApplier
                 )
             } catch (e: Throwable) {
@@ -69,6 +69,7 @@ class AsrEnginePool private constructor(
 
     private val retired = AtomicBoolean(false)
     private val lifecycleLock = Any()
+    private val warmupLock = Any()
     private var activeUsers = 0
 
     @Throws(Exception::class)
@@ -124,14 +125,25 @@ class AsrEnginePool private constructor(
     }
 
     internal fun warmupRetained(samples: FloatArray) {
-        repeat(slots.size) {
-            val slot = idleSlots.take()
+        // 同一池的多个预热不能各占一部分槽后互等，因此先串行化预热调用。
+        synchronized(warmupLock) {
+            val leased = mutableListOf<Slot>()
             try {
-                slot.recognize(samples, affinityApplier)
+                repeat(slots.size) {
+                    val slot = idleSlots.take()
+                    leased += slot
+                    slot.recognize(samples, affinityApplier)
+                }
             } finally {
-                returnOrRelease(slot)
+                // 全部预热完再归还，保证大核优先时每个槽仍恰好执行一次；异常也不丢槽。
+                for (slot in leased) returnOrRelease(slot)
             }
         }
+    }
+
+    /** 仅更新领取顺序，复用已有 recognizer、线程和共享权重。 */
+    internal fun setPreferBigCores(value: Boolean) {
+        idleSlots.setPreferBigCores(value)
     }
 
     fun retire() {
@@ -166,6 +178,7 @@ class AsrEnginePool private constructor(
     private class Slot(
         private val id: Int,
         private val cpuMask: Long,
+        val isBigCore: Boolean,
         affinityApplier: (Long) -> Boolean,
         createRecognizer: () -> Recognizer
     ) {

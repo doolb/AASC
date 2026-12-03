@@ -7,6 +7,16 @@ class AsrWorkerPlanTest {
     private val topology = CpuTopology((0..3).map { it to 1200000L } + (4..7).map { it to 2400000L })
 
     @Test
+    fun ASR选核严格保留一大一小不使用其他能力的总核数优先规则() {
+        val selected = AsrWorkerPlanner.selectCpus(topology, 1, 1)
+        assertEquals(listOf(4), selected.bigCpus)
+        assertEquals(listOf(0), selected.littleCpus)
+        assertEquals(listOf("big", "little"), AsrWorkerPlanner.plan(selected).map { it.group })
+        // 共享原语保留原行为，防止ASR修复同时改变TTS或LLM策略。
+        assertEquals(listOf(4, 5), topology.policy(1, 1, preferBigCores = true).bigCpus)
+    }
+
+    @Test
     fun 两个大核独立且四个小核协作时只有三个音频槽() {
         assertEquals(
             listOf(AsrWorkerPlan(16L, 1, "big"), AsrWorkerPlan(32L, 1, "big"), AsrWorkerPlan(15L, 4, "little")),

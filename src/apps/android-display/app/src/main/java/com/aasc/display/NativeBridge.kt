@@ -692,11 +692,12 @@ class NativeBridge(
         val asrConfig = config.optJSONObject("asr")
         val ttsConfig = config.optJSONObject("tts")
         val llmConfig = config.optJSONObject("llm")
-        val asrPolicy = topology.policy(
+        val asrPolicy = AsrWorkerPlanner.selectCpus(
+            topology,
             bigCoreCount = readCoreCount(asrConfig, "bigCoreCount"),
-            littleCoreCount = readCoreCount(asrConfig, "littleCoreCount"),
-            preferBigCores = readPreferBigCores(asrConfig)
+            littleCoreCount = readCoreCount(asrConfig, "littleCoreCount")
         )
+        val asrPreferBigCores = readPreferBigCores(asrConfig)
         val ttsPolicy = topology.policy(
             bigCoreCount = readCoreCount(ttsConfig, "bigCoreCount"),
             littleCoreCount = readCoreCount(ttsConfig, "littleCoreCount"),
@@ -717,7 +718,7 @@ class NativeBridge(
         }
         val cpuConfigErrors = mutableListOf<String>()
         val asrError = try {
-            if (AsrEngine.configurePolicy(asrPolicy)) null else "ASR CPU 配置应用失败"
+            if (AsrEngine.configurePolicy(asrPolicy, asrPreferBigCores)) null else "ASR CPU 配置应用失败"
         } catch (error: Exception) {
             "ASR CPU 配置应用异常: ${error.message ?: "未知错误"}"
         }
@@ -1182,7 +1183,7 @@ class NativeBridge(
     }
 
     private fun asrCpuStatusJson(): JSONObject {
-        val (policy, workers) = AsrEngine.runtimeSnapshot()
+        val (policy, workers, preferBigCores) = AsrEngine.runtimeSnapshot()
         val groups = JSONArray()
         for (worker in workers) {
             groups.put(JSONObject()
@@ -1191,6 +1192,7 @@ class NativeBridge(
                 .put("numThreads", worker.numThreads))
         }
         return cpuPolicyJson(policy).put("runtime", JSONObject()
+            .put("preferBigCores", preferBigCores)
             .put("slotCount", workers.size)
             .put("threadCount", workers.sumOf { it.numThreads })
             .put("workers", groups)
