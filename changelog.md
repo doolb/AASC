@@ -1,5 +1,8 @@
 ### 正式服务端 GPU 推理
 
+- ✅ [2026-12-03] 完成APK包内模型直接读取的可行性核查，补充待确认design/spec/task及当前使用边界。
+  - 确认ASR/声纹为自研GPU、已有文件mmap但尚无asset偏移入口；记录noCompress、64位资源区间、模型来源抽象及零磁盘副本验收，MNN LLM外部权重和ORT分割分别待适配。仅文档分析，未实现零解包、未改变APK和发布状态。
+
 - ✅ [2026-12-03] 完成设备级移动语音开关及统一ASR接口的需求澄清与方案文档，业务实现待确认。
   - 新增docs/design/device-speech-inference.md、docs/spec/device-speech-inference.md及对应task，更新索引和todo；核查现有POST /api/asr/recognize、全局GPU广播和按displayId保存设备状态的路径。关闭后仍可录音并由服务端或其他设备推理，不恢复CPU语音方案；本次未修改业务代码、配置或出包状态。
 

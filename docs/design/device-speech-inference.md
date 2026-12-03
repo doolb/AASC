@@ -24,6 +24,18 @@
 
 桌面和移动适配层共享请求ID、来源上下文、文本/分段/说话人/耗时字段及错误规范，原始文本仍回显原录音端，声纹过滤和聊天触发在服务端统一处理。执行设备重连时按发送时的连接释放等待请求，不能影响新连接。移动LLM继续CPU图文推理。
 
+## APK包内模型直接读取的补充核查（待实现）
+
+用户提出模型留在APK内部使用，不再解包出第二份。Android支持以AAsset读取assets；未压缩资源可取得文件描述符、64位起始偏移和长度，适合按资源区间做只读内存映射。打包需对模型白名单配置noCompress，而不是关闭所有资源的压缩。此方案减少额外磁盘副本，不代表推理时不分配CPU内存或GPU显存，APK体积也可能因不压缩而增加。
+
+当前ASR/声纹GPU为自研OpenGL/Vulkan执行器，原生ONNX加载器已经mmap普通文件，但仅接受路径并假定模型从文件偏移0开始。因此可改造为共享的字节区间解析入口，文件和APK资产分别适配；APK资源处理页对齐、长度边界、溢出及句柄生命周期，不能仅用/proc/self/fd路径替代。tokens等小文件从asset流读取。多人分割当前ORT入口也接受文件路径，须额外验证内存输入，不能只替换embedding后宣称整条声纹链路无需解包。
+
+移动LLM仍使用MNN目录、config、tokenizer及外部权重路径；MNN基础Module支持buffer并不代表整套LLM已支持APK资源。零解包需单独适配相关加载入口和外部权重读取，并在真机验证内存占用，当前未完成该能力。TTS等只接受真实目录的SDK不因此自动获得包内直接加载能力。
+
+若实施，模型管理器须区分ApkAsset和LocalFile，内置资产不生成磁盘模型副本，外部下载模型仍使用独立可更新文件。关闭设备推理时不建立映射、不加载GPU资源。真机应核对实际无模型副本、冷启动、峰值PSS、切换和释放；不能把内存解压全部大模型作为未压缩asset映射的等价方案。
+
+依据：[Android NDK Asset](https://developer.android.com/ndk/reference/group/asset)、[Gradle AndroidResources.noCompress](https://developer.android.com/reference/tools/gradle-api/8.12/com/android/build/api/dsl/AndroidResources)。当前实现与零解包方案明确分开，新增业务代码仍待方案确认。
+
 ## 影响模块与验证
 
 - gpu-inference-config、server-app及设备持久配置：按设备保存、目标下发、控制端同步、重连与历史迁移。

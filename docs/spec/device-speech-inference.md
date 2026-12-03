@@ -59,6 +59,21 @@ SpeechRequest、选中执行器 → 桌面GPU适配或AASC内部asrAudio协议
 旧连接关闭 → 只释放绑定旧连接的等待请求
 ```
 
+## APK资源模型入口补充草案（尚未实现）
+
+```text
+ModelSource → ApkAsset { assetPath, revision, expectedLength, sha256 } 或 LocalFile { path, revision, sha256 }
+模型白名单、打包配置 → 资源noCompress → APK内只读模型条目
+已确认启用、ApkAsset → AAsset文件描述符、64位offset、length → 校验资源边界
+offset、系统页大小 → 对齐映射区间、页内偏移 → 有界只读字节视图
+LocalFile → 同一有界只读字节视图
+字节视图 → 共享ASR/声纹ONNX解析 → 原GPU权重准备 → 原推理接口
+APK tokens → asset流解析，不生成大模型磁盘副本
+资源压缩或执行器仅支持目录 → 明确标记未适配，不暗中复制后声称零解包
+模型关闭或加载完成 → 按实际引用生命周期释放映射和描述符
+ORT多人分割、MNN LLM多文件及外部权重 → 分别适配验证，不能由基础buffer接口推定整体可用
+```
+
 ## 自测
 
 ```text
