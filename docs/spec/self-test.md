@@ -3814,7 +3814,7 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
 ```
 
 
-## ASR 优先大核派单修复（2026-12-03，验证进行中）
+## ASR 优先大核派单修复（2026-12-03，源码及普通 APK 设备验证通过）
 
 ```text
 运行 npm run test:android-asr-shared -> 5/5通过，包含运行偏好boolean与旧APK兼容
@@ -3823,5 +3823,10 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
 运行 npm run test:android-asr-shared:jvm -> 48/48通过，Android主源码与测试源码编译通过
   新增严格按数量选核、空闲大核优先、忙时小核/全忙阻塞、偏好原位更新
   验证每槽一次预热、并发预热串行、异常归还及旧池退休排空
-普通APK -> 后续构建安装后核对CPU4/CPU0、preferBigCores=true、modelCount1
+普通APK -> 构建、签名/profile/JNI校验通过；覆盖安装到原设备并于显示屏2重启
+  实测CPU4/CPU0、preferBigCores=true、slotCount2、modelCount1；安装base.apk摘要与本地一致
+应用内冒烟 -> 通过原异步ASR接口并发提交3份同一2.56秒WAV，独立测试requestId；拦截仅测试回调，其他回调保持原处理，结束/超时恢复
+  实测3份均返回“你好，小爱。”，核组/偏好/共享状态保持；内核线程21850/21859允许CPU分别4/0
+  并发阶段asrElapsedMs为1765/3150/3408，不作为独立大小核基准；长稳及同进程多模块仍待验收
+公网资源 -> 原子上传node-min；HTTP200/分段206、285855760字节及完整SHA-256与本地/已安装包一致
 ```

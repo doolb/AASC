@@ -2,8 +2,13 @@
 
 - ✅ [2026-12-03] 完成ASR“优先大核”源码修复：保留配置的大/小核数量，优先领取空闲大核，大核忙时使用小核组，全忙时阻塞等待。
   - `AsrWorkerPlan.kt`新增ASR按数量选核与运行快照；`NativeBridge.kt`分开选核和派单偏好；`AsrEngine.kt`原位切换偏好复用已有引擎；新增`AsrSlotScheduler.kt`，`AsrEnginePool.kt`保持原子领取、逐槽一次预热、并发预热串行及退休排空。共享CpuTopology和TTS/LLM现行策略保持。
-  - 服务端`display-cpu-status.js`保留合法可选布尔运行字段`preferBigCores`，兼容旧APK；配置仍复用原AASC权威广播，不改用户保存值。同步design/spec/task/usage/self-test及进行中待办。
-  - Node专项5项及CPU相关回归16项通过，JVM48项全部通过，含新增12个派单/选核/预热/并发场景，Android主/测试源码编译通过。普通APK更新验证进行中；Offline的minApk/servicePackage保持true。
+  - 服务端`display-cpu-status.js`保留合法可选布尔运行字段`preferBigCores`，兼容旧APK；配置仍复用原AASC权威广播，不改用户保存值。同步design/spec/task/usage/self-test，设备与发布验收通过后从todo移除此项。
+  - Node专项5项及CPU相关回归16项通过，JVM48项全部通过，含新增12个派单/选核/预热/并发场景，Android主/测试源码编译通过。普通APK设备及公网文件完整校验通过；Offline的minApk/servicePackage保持true。
+
+- ✅ [2026-12-03] 重建并安装包含派单修复的普通withserver APK，设备保留1大1小/true配置并实际使用CPU4/CPU0，均1线程，模型bank数量仍为1。
+  - `npm run build:apk`，源码06d18f22、gitDirty=true，versionName=0.1.1/versionCode=2，285,855,760字节；SHA-256 `141b14afddfd784238eba3c45ef686101c2821ea6ea826c567929fdfc3d53c3f`。签名、profile、JNI代码与设备base.apk摘要校验通过。
+  - SM-N9500/ADB192.168.1.6:5555覆盖安装，显示屏2重启，新进程21355，原数据和服务地址保留。内核ASR线程21850/21859允许CPU分别4/0；三条并发2.56秒WAV均返回“你好，小爱。”，TTS/LLM现行分配保持；未把短样本并发回调耗时当作独立大小核基准或总体准确率。
+  - 普通APK已原子同步`/home/as/a/node-min/aasc-display-withserver.apk`，公网`http://120.79.245.103/mnt/node-min/aasc-display-withserver.apk`验证HTTP200、分段206、完整大小及SHA-256与本地/设备一致；Offline min/service未出包，状态仍true。
 
 ### ASR 优先大核语义澄清
 

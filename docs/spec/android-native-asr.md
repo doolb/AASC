@@ -500,7 +500,7 @@ TtsModelManager.ensureModel(offlineDirectory):
 ```
 
 
-## 2026-12-03 整端PSS与CPU配置核查伪代码
+## 2026-12-03 整端PSS与CPU配置核查伪代码（修复前快照）
 
 ```text
 读取当前普通APK内存:
@@ -529,7 +529,7 @@ TtsModelManager.ensureModel(offlineDirectory):
 ```
 
 
-## 2026-12-03 优先大核含义核查与待修正约束（未实现）
+## 2026-12-03 优先大核含义核查与待修正约束（历史核查，已由下述修复落实）
 
 ```text
 当前代码核查:
@@ -552,7 +552,7 @@ TtsModelManager.ensureModel(offlineDirectory):
 ```
 
 
-## 2026-12-03 ASR 选核与优先派单修复伪代码（实施中）
+## 2026-12-03 ASR 选核与优先派单修复伪代码（已实现）
 
 ```text
 AsrWorkerPlanner.selectCpus(topology, bigCount, littleCount):
@@ -596,4 +596,16 @@ AsrEnginePool.warmupRetained:
   关闭偏好 -> FIFO轮换；原位切换不增加factory创建次数
   只有小核/拓扑fallback -> 仍可派单；预热异常/并发预热/退休 -> 不丢槽、不死锁
   2大4小 -> 仍三个音频槽、1/1/4推理线程；共享权重不变
+```
+
+
+```text
+设备集成验收（SM-N9500，普通withserver，2026-12-03）:
+  权威配置仍1大1小/true -> 实际CPU4/CPU0，两个槽各1线程，preferBigCores=true
+  线程21850/21859 -> 内核Cpus_allowed_list分别4/0
+  sharedWeights -> available=true，modelCount=1，initializerCount=917，initializerBytes=236688124
+  同时提交3份2.56秒16kHz单声道PCM -> 三份均返回“你好，小爱。”
+  回调asrElapsedMs = 1765/3150/3408 -> 并发调用阶段耗时，不据此归属大小核或估计独立时延
+  安装包摘要 = 本地产物摘要；数据/服务地址保留；原显示屏2重启并页面就绪
+  TTS仍CPU0，LLM仍CPU4/CPU5 -> 现行策略兼容
 ```

@@ -1,6 +1,6 @@
 # Android ASR 核组与模型权重共享
 
-2026-12-03：ASR优先派单修复源码已实现，普通APK正在更新验证；Offline/min APK仍需对应签名出包。原生行为以安装包含本次修复的APK为准。
+2026-12-03：ASR优先派单修复已实现，普通withserver APK已覆盖安装到原设备并验证1大1小/优先大核；Offline/min APK仍需对应签名出包。原生行为以安装包含本次修复的APK为准。
 
 在控制端现有 ASR CPU 设置中配置大核数和小核数。新版ASR的“优先大核”只决定派任务顺序，保留配置核数：有空闲大核先用大核，大核忙时立即使用空闲小核组，都忙时排队。关闭后按空闲槽FIFO领取。只切换偏好不重载ASR模型。旧APK仍可能把请求总核数优先分配给大核，需安装修复版。
 
@@ -33,3 +33,5 @@ npm run test:android-asr-shared:device -- 设备ADB序列号
 桌面内存基准使用 `npm run test:android-asr-shared:native -- --memory independent` 与 `--memory shared` 分别启动独立进程。测量只包含 ASR 测试进程，不包含显示 WebView、内置 Node、声纹/TTS/MNN 等其他模块；具体结果及限制见[自测记录](../spec/self-test.md)与[任务记录](../task/2026-12-02_ASR小核合并与模型共享方案.md)。
 
 只读CPU运行状态的 `asr.runtime.preferBigCores` 表示当前实际应用的ASR派单偏好，工作组/线程数与共享权重状态仍分别上报；旧APK未提供该字段时不推断其状态。本次语义修复只作用于ASR，TTS/LLM仍沿用现有各自策略。
+
+本次已验证的[普通withserver APK](http://120.79.245.103/mnt/node-min/aasc-display-withserver.apk?sha=141b14afddfd)：285,855,760字节，SHA-256 `141b14afddfd784238eba3c45ef686101c2821ea6ea826c567929fdfc3d53c3f`。
