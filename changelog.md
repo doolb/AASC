@@ -1,5 +1,8 @@
 ### 正式服务端 GPU 推理
 
+- ✅ [2026-12-03] 完成设备级移动语音开关及统一ASR接口的需求澄清与方案文档，业务实现待确认。
+  - 新增docs/design/device-speech-inference.md、docs/spec/device-speech-inference.md及对应task，更新索引和todo；核查现有POST /api/asr/recognize、全局GPU广播和按displayId保存设备状态的路径。关闭后仍可录音并由服务端或其他设备推理，不恢复CPU语音方案；本次未修改业务代码、配置或出包状态。
+
 - ✅ [2026-12-03] 完成桌面GPU ASR/声纹与Qwen文本/图像的正式入口、移动GPU语音配置及移动CPU LLM约束，最终APK已在DeX屏2完成11/11真机验收。
   - 新增src/native/gpu-inference、src/external/gpu和正式准备/host/service/device自测脚本；替换ASR/声纹CPU模型入口，根依赖移除sherpa-onnx-node。GPU worker真实ready、有限队列、资源SHA256、取消/退出清理与LLM有界恢复接入原网关和任务生命周期。
   - 控制端经现有AASC配置流程分别设置ASR/声纹OpenGL MRT4-FP16（默认）或Vulkan MRT4-FP16、防卡顿默认关闭；原生引擎加锁换代、回报实际后端/设备/开关，移动LLM显式CPU文本及视觉。

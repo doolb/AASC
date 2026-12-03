@@ -1,0 +1,74 @@
+# 设备级语音推理与统一接口伪代码
+
+状态：方案待确认、尚未实现；当前代码行为见desktop-gpu-inference.md。
+
+## 已有声明
+
+```text
+POST /api/asr/recognize
+sendAudioForRecognition、sendAudioToDisplayAsr、handleAsrAudio
+asr.recognize、findDisplayWithAsr、findDisplayWithVoiceprint
+persistDisplayState、config.updateDisplayStateById、config.getDisplayStateById
+gpuInferenceConfig.snapshot、gpuInferenceConfig.handle
+NativeBridge.gpuInferenceConfigureAsync、AsrEngine、VoiceprintEngine
+```
+
+## 新增定义
+
+```text
+DeviceSpeechInferenceConfig { enabled, asr { backend, smooth }, voiceprint { backend, smooth } }
+SpeechExecutor { executorId, connection, kind, enabled, ready, capabilities, recognize }
+SpeechRequest { requestId, audio, sourceDisplayId, options, timing, signal }
+SpeechResult { requestId, text, segments, speaker, similarityScore, threshold, timing, error }
+```
+
+## 设备配置与模型生命周期
+
+```text
+设备稳定displayId、已保存设备状态 → 读取独立语音推理配置
+缺少设备配置、历史全局GPU参数 → 补齐enabled默认值和合法参数 → 首次迁移保存
+控制端type、displayId、config → 校验控制权限及目标 → 严格规范化
+规范化配置 → 原设备状态保存流程 → config.set持久化成功
+权威配置、目标displayId → 全部控制端同步 + 仅目标显示端应用
+保存失败 → 回传原权威值和错误 → 不广播成功
+设备重连 → 补发该设备快照；控制端重连 → 补发按设备区分的配置集合
+旧全局无目标写入 → 明确拒绝；旧值只作为首次迁移种子
+
+配置未确认 → 阻止自动准备模型
+设备enabled为false → 立即取消新派单资格、清除就绪能力
+关闭状态、自动预热/下载/加载/推理请求 → 页面与原生分别校验 → 拒绝新增本地任务
+已有下载结束、旧配置异步任务完成 → 再查enabled及配置代次 → 不创建过期引擎
+在途推理结束、关闭状态 → 安全释放原生模型；磁盘模型保留
+设备重新enabled → 应用独立后端和防卡顿参数 → 按需准备 → 实际ready后上报可用
+录音、上传、播放、LLM → 保留各自配置和生命周期
+```
+
+## 统一语音识别
+
+```text
+任意录音端音频、来源displayId、选项、时间 → POST /api/asr/recognize
+请求输入 → 沿用音频校验、来源绑定与规范化 → SpeechRequest
+桌面GPU真实状态、设备配置与原生ready状态 → 同一执行器候选集合
+管理员server/display优先策略、请求所需能力 → 排序及筛选启用且在线就绪执行器
+首选类别无可用候选 → 选择另一类别合格执行器
+候选全部缺失 → 统一不可用错误；队列已满 → 沿用忙碌错误
+SpeechRequest、选中执行器 → 桌面GPU适配或AASC内部asrAudio协议
+执行器响应 → 统一SpeechResult → 原有内容过滤、声纹门控及聊天处理
+结果、来源上下文 → 回显原录音端；执行器ID不覆盖来源displayId
+已开始任务遇到关闭/断线 → 完成或明确失败，不自动重播
+旧连接关闭 → 只释放绑定旧连接的等待请求
+```
+
+## 自测
+
+```text
+两台设备、不同后端和开关 → 保存及重连 → 配置互不覆盖
+配置修改 → 全控制端收到同一权威值 → 非目标设备不接收应用指令
+关闭设备、伪造ready或旧能力缓存 → 服务端仍拒绝选择该执行器
+关闭设备、自动下载/回调/预热 → 无新增下载和引擎加载
+A录音/B推理、A录音/服务端推理 → 相同HTTP契约及结果字段 → 结果绑定A
+首选执行器不可用、另一类别可用 → 新请求正常派单
+全部关闭、声纹能力缺失、超时或断线 → 明确错误且请求清理
+在途任务关闭、下载完成晚到、重新启用 → 不重播、不复活过期引擎
+DeX屏2真实APK → 独立开关、后端、防卡顿、语音/声纹及CPU LLM回归
+```

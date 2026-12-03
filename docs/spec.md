@@ -1,3 +1,4 @@
+- [设备级移动语音与统一识别接口伪代码（方案待确认）](spec/device-speech-inference.md)
 - [正式服务端 GPU 推理接入伪代码：桌面图像与移动语音](spec/desktop-gpu-inference.md)
 - [独立 Qwen3.5 MNN 测试 APK 伪代码](../3rd/mnn-llm-test/docs/spec.md)
 
