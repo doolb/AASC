@@ -14,6 +14,10 @@ Android显示端有独立的NativeDisplay原生推理路径。普通APK的原生
 
 Offline APK独立运行且需要本地推理时，模型必须保存在手机上；连接外部服务端执行推理时，可以由外部服务端持有模型，但需要网络和服务端在线。完整allserver构建配置包含sensevoice、tts、voiceprint模型种子，allserver-min和普通withserver构建配置的models为空；安装包不内置模型不代表运行时永远不下载模型。
 
+完整Offline APK中已声明的内置模型，经解包和校验后直接复用，不需要再由网页或原生引擎下载一份。内置ASR/声纹校验或加载失败时，该分支报告错误，不自动改向本机HTTP接口下载；Offline模型入口另行负责模型准备和修复。首次从APK解包或复制模型属于本地操作，不是网络下载。
+
+普通APK当前不内置上述模型，使用应用私有目录的下载缓存。ASR已有模型、tokens及有效校验记录时复用缓存，但可能请求服务端的小型hash文件；服务端hash变化或缓存不满足条件时重新下载。声纹已有完整模型时跳过下载，后来启用多人分割而缺少segmentation时会补下所需文件；LLM的已验证缓存与模型清单匹配时也直接复用。普通APK不会自动扫描任意assets中的模型，手动把文件放进APK而未接入对应模型目录和管理流程，不能保证被复用。
+
 防卡顿会缩小提交批次并请求低优上下文/队列，吞吐可能下降；硬件低优能力取决于驱动。它不是固定帧率保证。历史声纹库仍为512维，不需要重注册；测试不会覆盖用户数据库。
 
 开发环境安装CMake、Vulkan/EGL/GLES开发库、glslangValidator及spirv-val。执行npm run prepare:gpu-inference生成正式平台资源；首次缺少MNN源码缓存会从官方仓库检出固定revision，已有不同revision会拒绝构建。Android预编译库沿用prepare:mnnllm-android入口。Linux验证使用GCC14。产物位于src/native/gpu-inference/runtime/linux-x64，包含worker、MNN库和尺寸/SHA256清单，不提交Git。部署代码与模型数据可分目录，分别由AASC_CODE_ROOT与AASC_PROJECT_ROOT确定；图片临时文件默认置于稳定数据根tmp/gpu-inference，可用TMPDIR显式覆盖。

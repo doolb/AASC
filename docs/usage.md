@@ -1,4 +1,4 @@
-- [正式GPU推理：桌面图文、移动语音后端、APK模型位置与真机自测](usage/gpu-inference.md)
+- [正式GPU推理：桌面图文、移动语音后端、APK模型位置及复用与真机自测](usage/gpu-inference.md)
 
 - [Qwen3.5 MNN 独立测试 APK](../3rd/mnn-llm-test/docs/usage.md)
 
