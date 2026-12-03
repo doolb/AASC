@@ -442,3 +442,10 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 复杂1080p且QP达到51 → budgetExceeded=true；不保证low300预算
 原厂共享纹理来源 → 既有固定QP会话
 ```
+
+
+## 2026-12-03 原协议 Compute 默认开启开关
+
+新增可选IHostNativeEncoderSettings，由HostMediaHub代理NativeEncoderBridge策略。RemoteOptions.nativeComputeEnabled默认true，OnDeserializing兼容旧配置缺字段，false显式保留；认证config.set(scope=video.nativeEncoder)原子持久化并广播，初始化补发，native.encoder.status读取最近选择/回退原因及编码调用统计。仅新主桌面编码器读取策略，既有会话不热切换。也适用于借用原厂链路的native来源；独立DXGI/Compute保持原来的mediaSource。WPF入口和显示布局详见客户端design/video-transport-and-pacing.md。
+
+61同尺寸1280×800回环：Compute调用含同步平均21.7345ms、接收P50 35ms；原厂接收17ms。两轮客户端为软件解码，不能视作NVDEC结果或纯GPU内核基准。用户要求默认开启，测试后已恢复开启。

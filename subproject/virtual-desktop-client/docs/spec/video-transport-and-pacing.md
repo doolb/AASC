@@ -59,3 +59,56 @@ RTC 丢失/过载 → 等待下一完整 IDR → 有界队列，不阻塞 UDP �
 ```text
 本机回环媒体界面测试 → 关闭该测试窗口的键鼠转发 → 防止操作镜像反馈与输入服务故障混入媒体结果 → 每次换路等实际路径和非零可见尺寸
 ```
+
+
+```text
+2026-12-02 新报告诊断（尚未实现修复）：
+原协议30FPS = 核对客户端请求60 → 核对系统显示60Hz → 核对实际编码器日志
+实际编码器 = 提供者可用且主桌面 → NativeEncoderBridge替换为Compute；否则沿用原厂
+结论边界 = 已确认近期Compute接管；未测有效协商/编码耗时/接收与呈现，30FPS原因未定
+诊断帧数阈值 = 未指定长测时间时累计呈现30帧退出，不是30FPS限速
+拉伸定位 = 确认客户端及来源/分辨率 → 同源同尺寸对比RTC与fMP4 → 比较SPS可见区域/MF输出/纹理及NV12跨度 → 判断码流或呈现问题
+验收 = 边缘图案底部完整且比例正确 + 实际接收/解码/呈现分阶段计数；未运行则保持待验证
+代码变更 = 证据与文件方案告知用户并获确认 → 先更新伪代码 → 修改与回归
+设备约束 = 本轮61只读；101不唤醒
+```
+
+
+```text
+确认后的实现：
+开关初值 = true；宿主策略与mediaSource独立
+已认证配置请求(type=config.set, scope=video.nativeEncoder, enabled) → 校验布尔值/能力 → 成功持久化 → 应用下次会话策略 → 广播权威config.current
+连接初始化 → 补发当前开关及能力；旧宿主不支持 → WPF禁用控件并说明
+原协议创建主桌面编码器 → 读取策略快照 → 未开启则原厂；开启且提供者可用则Compute
+实际编码状态 = 原厂 / Compute / 初始化失败回退原因；不把偏好当作实际结果
+已建立会话 → 保存开关只影响下次重连，不在编码途中更换对象
+WPF解码布局 = SPS可见区域 + MF输出尺寸/有效区域 + 实际纹理或内存布局
+GPU呈现 → 验证纹理范围/子资源 → 按有效区域取样 → 等比例目标矩形
+软件呈现 → 获取实际行跨度/布局 → 验证Y及UV平面边界 → 正确上传 → 同一有效区域规则
+分辨率变化 → 重新协商布局及呈现资源；异常布局明确报错
+61帧率对照 → 相同来源尺寸/动态内容 → 记录选用编码器/协商FPS/接收/解码/呈现 → 比较开关两侧，不凭默认值推断
+授权边界 → 用户于2026-12-03指定默认开启后实施；101保持睡眠
+```
+
+```text
+2026-12-03 用户修订并确认：默认开启，保留旧版自研接管行为
+反序列化旧配置 = OnDeserializing先赋true → 有字段则覆盖，显式false必须保留
+新开关 = 独立config作用域；当前与最近选用编码器分开表述，不将偏好当作正在运行
+实测顺序 = 旧版WPF复现/读帧阶段统计 → 布局诊断 → 修正 → 同源同尺寸复测
+```
+
+```text
+最终数据流：
+旧配置缺字段 → OnDeserializing赋true；有false → 保留false
+config.set(scope=video.nativeEncoder, nativeComputeEnabled=布尔) → OptionStore原子保存 → HostPluginMediaServices → NativeEncoderBridge.Configure → 广播状态
+初始连接 / native.encoder.status → 返回supported、nativeComputeEnabled、computeAvailable、lastEncoder、fallbackReason及编码调用统计
+编码器创建 → 读取策略快照 → 关闭=原厂 / 开启且可用=Compute / 不可用=原厂并记录原因
+已有编码器 → 保持；下次重连创建时再选择
+WPF等待权威能力 → 允许保存开关 → 匹配id+scope回执才完成 → 保存失败回填权威值
+MF输出变更 → FrameSize + MinimumDisplayAperture/GeometricAperture + DefaultStride → 验证VideoFrameLayout
+GPU缓冲 → 实际纹理描述/子资源 → 处理器使用表面宽高 → SourceRect使用有效偏移与宽高
+软件缓冲 → Lock2DSize取真实pitch及范围，或连续缓冲+默认stride → 校验Y/UV长度 → 上传 → 相同裁剪规则
+诊断 → 布局变化时更新文本；软件/GPU切换也刷新 → 报告纹理/存储/可见尺寸与呈现路径
+验收 → 本地335宿主/24视频/33配置 + 61四种灰阶呈现 + WPF八项UI + 原协议双编码器对照
+边界 → 61回环，不是2080Ti编码性能测试；101保持睡眠；原用户故障客户端待确认
+```

@@ -432,3 +432,10 @@
 - ✅ [2026-12-02] Host 68764c06fe36、RemoteGamepad f95c4d6e7a84 及 WPF 57572b991b35 已同步 withplugin、101和61，原厂EXE不变、三个插件健康，分发changlog.txt同步；本轮性能仅101，Android未操作。
 
 测试收尾：已清理本轮10个101计划任务、回环WPF和专用浏览器，配置已恢复；通过既有 PowerControl.SleepAsync 执行睡眠，2026-12-02 15:36 UTC 检查101的22/38960均不可达。网络检查不用于判定具体S3/S0电源模式。
+
+
+### 原协议 Compute 可选接管
+
+- ✅ [2026-12-03] 新增默认开启的原协议Compute宿主共享开关，旧配置缺字段同样开启，显式关闭跨重启保留；重连生效，WPF可保存并刷新最近编码器/回退原因。
+  - NativeEncoderBridge、HostMediaHub、SDK IHostNativeEncoderSettings、RemoteFeatures、RemoteGamepadPlugin及HostTests，335检查通过。61实机Compute/原厂1280×800接收P50分别35/17ms，自研调用含同步平均21.7ms；不能将回环数据当纯GPU内核耗时。
+  - Host772e08fb7feb、SDK0f6b0dda49c0、RemoteGamepad70272c8d2ec7更新61和withplugin，原EXE不变，三个插件健康。WPF5cbd2ec93795及changlog.txt同步；101保持睡眠，待唤醒后分发。

@@ -29,7 +29,7 @@ public partial class NativeVideoWindow
         DirectFields.Visibility=direct?Visibility.Visible:Visibility.Collapsed;
         PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
-        ConnectionHint.Text=direct?"直接连接 Streamer；视频、声音和控制一起建立连接。":"本机回环连接免令牌；令牌仅用于当前会话。";
+        ConnectionHint.Text=direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
     }
     private void LoadDevice()
     {

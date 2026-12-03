@@ -28,6 +28,7 @@
     "test:video-options": "dotnet run --project tests/VideoOptionsSmoke/VideoOptionsSmoke.csproj -c Release",
     "test:video-options:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-video-options-windows.ps1",
     "test:encoding:browser": "node scripts/test-encoding-browser.cjs",
-    "test:transports:browser": "node scripts/test-transports-browser.cjs"
+    "test:transports:browser": "node scripts/test-transports-browser.cjs",
+    "publish:test:render": "dotnet publish tests/NativeRenderSmoke/NativeRenderSmoke.csproj -c Release -r win-x64 --self-contained true -o artifacts/native-render-smoke"
   }
 }

@@ -16,6 +16,7 @@ internal sealed class NativePlayback : IDisposable
     public readonly FrameTiming Received=new(), Presented=new(), DecodeTime=new(), QueueWait=new();
     public bool DxgiOutput;
     public int Width,Height;
+    public string LayoutDescription="";
     public int Queued => queue.Count;
     public long Dropped => queue.Dropped;
     [DllImport("ole32.dll")]private static extern int CoInitializeEx(nint reserved,uint flags);
@@ -43,8 +44,8 @@ internal sealed class NativePlayback : IDisposable
             foreach(var frame in queue.Read(stop.Token)) {
                 if(decoder==null||frame.Width!=inputWidth||frame.Height!=inputHeight) {
                     decoder?.Dispose();inputWidth=frame.Width;inputHeight=frame.Height;
-                    decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,(sample,width,height)=>{
-                        presenter.Present(sample,width,height,decoder!.Width,decoder.Height);Width=width;Height=height;DxgiOutput=presenter.DxgiDecoded;
+                    decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,(sample,layout)=>{
+                        presenter.Present(sample,layout);Width=layout.Width;Height=layout.Height;DxgiOutput=presenter.DxgiDecoded;LayoutDescription=presenter.LayoutDescription;
                         if(presenter.Presented!=Interlocked.Read(ref Frames)){Interlocked.Exchange(ref Frames,presenter.Presented);Presented.Tick();}
                     });
                 }

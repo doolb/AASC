@@ -67,4 +67,14 @@ bool unsupported=false;try{VirtualDesktopClient.Shared.VideoTransport.Resolve("w
 Check(unsupported,"显式选择不可用时不静默回退");
 bool badSps=false;try{H264Dimensions.Read(new byte[]{0,0,0,1,0x67,100,0,42});}catch(InvalidDataException){badSps=true;}
 Check(badSps,"截断 SPS 拒绝读取越界");
+Check(H264Dimensions.Read(Convert.FromHexString("000000016764001facd940f0117ef011000003000100000300320f183196"))==(960,540),"真实High profile SPS 544行裁剪为540");
+Check(H264Dimensions.Read(Convert.FromHexString("0000000167640028acd940780227e5c044000003000400000300c83c60c658"))==(1920,1080),"真实High profile SPS 1088行裁剪为1080");
+var layout=VideoFrameLayout.Create(1920,1088,1920,1080,2048);
+Check(layout.Height==1080&&layout.CodedHeight==1088,"1080有效行与1088存储行分离");
+Check(layout.RequiredBytes(2048)==2048L*1088+2048L*543+1920,"NV12额外行填充与UV平面边界");
+byte[] aperture=new byte[16];BinaryPrimitives.WriteInt16LittleEndian(aperture.AsSpan(2),8);BinaryPrimitives.WriteInt16LittleEndian(aperture.AsSpan(6),4);SetLittle(aperture,8,640);SetLittle(aperture,12,360);
+var cropped=VideoFrameLayout.Create(672,384,640,360,704,aperture);Check(cropped.Left==8&&cropped.Top==4&&cropped.Width==640,"有效区域偏移保留");
+void SetLittle(byte[] data,int offset,int value)=>BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(offset),value);
+bool badLayout=false;try{layout.ValidateSurface(1920,720);}catch(InvalidDataException){badLayout=true;}Check(badLayout,"拒绝读取纹理外区域，不拉伸补齐");
+bool badStride=false;try{layout.RequiredBytes(1919);}catch(InvalidDataException){badStride=true;}Check(badStride,"拒绝小于像素宽的NV12跨度");
 Console.WriteLine($"共通过 {checks} 项原生视频拆封检查");

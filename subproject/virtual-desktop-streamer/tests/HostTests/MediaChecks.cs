@@ -117,7 +117,18 @@ internal static class MediaChecks
                     await Send(peer,new{type="session.authenticate",token,protocol=2},timeout.Token);
                     check((await Receive(peer,timeout.Token)).GetProperty("protocol").GetInt32()==2,"协商 v2 类型化数据帧");
                     check((await Receive(peer,timeout.Token)).GetProperty("type").GetString()=="config.current","重连补发权威配置");
+                    var native=await Receive(peer,timeout.Token);
+                    check(native.GetProperty("scope").GetString()=="video.nativeEncoder"&&System.Text.Json.JsonDocument.Parse(native.GetProperty("data").GetString()!).RootElement.GetProperty("nativeComputeEnabled").GetBoolean(),"初始化补发原协议开关默认开启");
                 }
+                foreach(bool enabled in new[]{false,true}) {
+                    await Send(current,new{type="config.set",scope="video.nativeEncoder",nativeComputeEnabled=enabled,id="native-toggle"},timeout.Token);
+                    foreach(var peer in new[]{current,observer}) {
+                        var native=await Receive(peer,timeout.Token);
+                        check(native.GetProperty("scope").GetString()=="video.nativeEncoder"&&System.Text.Json.JsonDocument.Parse(native.GetProperty("data").GetString()!).RootElement.GetProperty("nativeComputeEnabled").GetBoolean()==enabled,"原协议开关权威广播全部控制端");
+                    }
+                }
+                await Send(current,new{type="config.set",scope="video.nativeEncoder",id="native-missing"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_or_unsupported_native_encoder_setting","缺少布尔值不改变开关");
                 await Send(current,new{type="config.set",scope="video.source",mediaSource="auto",id="source-1"},timeout.Token);
                 foreach(var peer in new[]{current,observer}) {
                     var sourceReply=await Receive(peer,timeout.Token);

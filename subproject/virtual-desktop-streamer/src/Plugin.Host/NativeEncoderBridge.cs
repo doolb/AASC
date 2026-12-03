@@ -16,6 +16,21 @@ namespace Aasc.Streamer.Plugin.Host
         private static readonly ConditionalWeakTable<object,State> States=new ConditionalWeakTable<object,State>();
         private static readonly Guid ExpectedMvid=new Guid("6dea84b4-ba87-49a9-9c29-1ffaa8932b17");
         private static Module? vendor;
+        private static readonly object PolicyGate=new object();
+        private static bool computeEnabled=true;
+        private static long measuredFrames;
+        private static double encodeTotal,encodeMaximum;
+        private static string lastEncoder="unknown",fallbackReason="";
+        public static NativeEncoderState GetState()
+        {
+            // 提供者锁与策略锁不嵌套，避免插件注册/卸载期间出现反向锁序。
+            bool available=HostVideoEncoders.Available;
+            lock(PolicyGate) return new NativeEncoderState {Supported=true,Enabled=computeEnabled,Available=available,LastEncoder=lastEncoder,FallbackReason=fallbackReason,Frames=measuredFrames,MeanEncodeMs=measuredFrames==0?0:encodeTotal/measuredFrames,MaxEncodeMs=encodeMaximum};
+        }
+        public static NativeEncoderState Configure(bool enabled)
+        { lock(PolicyGate) computeEnabled=enabled;return GetState(); }
+        private static void Selected(string encoder,string reason="")
+        { lock(PolicyGate) {lastEncoder=encoder;fallbackReason=reason;measuredFrames=0;encodeTotal=encodeMaximum=0;} }
         public static long EncodedFrames;
         public static long SentFrames;
         // 只记录会话建立、首包及失败，绝不记录纹理或码流，也不在逐帧路径持续写盘。
@@ -44,9 +59,12 @@ namespace Aasc.Streamer.Plugin.Host
         }
         public static object Wrap(object original)
         {
-            if(!HostVideoEncoders.Available || vendor==null) return original;
+            if(vendor==null) return original;
             // 首阶段只支持主桌面，附加显示器继续使用原厂编码器。
             if(Convert.ToInt32(vendor.ResolveField(0x04014D99)!.GetValue(original))!=0) return original;
+            bool enabled;lock(PolicyGate) enabled=computeEnabled;
+            if(!enabled) {Selected("native");Log("original encoder selected: compute disabled");return original;}
+            if(!HostVideoEncoders.Available) {Selected("native","compute_provider_unavailable");Log("original encoder selected: compute provider unavailable");return original;}
             object proxy=Activator.CreateInstance(vendor.Assembly.GetType(AdapterType)!)!;
             CopyBase(original,proxy);
             States.Add(proxy,new State(original));
@@ -70,6 +88,7 @@ namespace Aasc.Streamer.Plugin.Host
                     catch(Exception ex)
                     {
                         state.Close(); CopyBase(owner,state.Original);
+                        Selected("native","compute_initialization_failed: "+ex.GetBaseException().Message);
                         Log("插件编码初始化失败，原厂回退："+ex.GetBaseException());
                         object? result=InvokeOriginal(state,token,arguments); CopyBase(state.Original,owner); return result;
                     }
@@ -141,7 +160,7 @@ namespace Aasc.Streamer.Plugin.Host
                 finally { ((IDisposable)resource).Dispose(); }
                 Session=HostVideoEncoders.Open(new VideoEncoderConfiguration { Width=width,Height=height,AdapterLuid=luid });
                 vendor.ResolveField(0x04014D90)!.SetValue(owner,Enum.ToObject(vendor.ResolveField(0x04014D90)!.FieldType,1));
-                Acquire(); Log("AASC d3d12-compute encoder active: "+width+"x"+height);
+                Acquire(); Selected("compute");Log("AASC d3d12-compute encoder active: "+width+"x"+height);
             }
             private void Acquire()
             {
@@ -164,9 +183,11 @@ namespace Aasc.Streamer.Plugin.Host
                     packet=Session!.Encode(new VideoEncoderInput { SharedTextureHandle=sharedHandle,Timestamp=(long)timestamp.GetValue(metadata)!,ForceKeyFrame=keyframe });
                     Acquire();
                     System.Threading.Interlocked.Increment(ref EncodedFrames);
+                    lock(PolicyGate){measuredFrames++;encodeTotal+=clock.Elapsed.TotalMilliseconds;encodeMaximum=Math.Max(encodeMaximum,clock.Elapsed.TotalMilliseconds);}
                 }
                 catch(Exception ex)
                 {
+                    Selected("native","compute_encode_failed: "+ex.GetBaseException().Message);
                     Log("插件编码停止，重建原厂编码器："+ex.GetBaseException());
                     Close(); CopyBase(owner,Original);
                     InvokeOriginal(this,0x0602153E,initialization!); CopyBase(Original,owner);

@@ -97,3 +97,10 @@ Wine11.17启动因字体回退FailFast退出，补中文字体后仍未通过，
 界面回环测试边界：初轮偶发断开经连接日志与宿主 last-host-error.log 定位为原厂 IInputInjection 的 EndpointNotFoundException（VirtualDesktop.Service.exe 虽在运行）；不是RTC协商结论。媒体自测明确关闭当前测试窗口的键鼠转发，防止镜像反馈。脚本同时等待下拉条目展开及换路后的真实尺寸，等待期限覆盖55秒RTC建联上限。输入服务端点仍需独立诊断，不计入本轮媒体验收。
 
 最终界面回归：pacing-ui-repeat-6/7/8 三轮均通过全部七项；含真实RTC/fMP4换路、换路后尺寸、保存不打断、显式540p重开、停止/断开，宿主配置恢复auto/720p/low300。
+
+
+## 2026-12-03 原协议开关与画面布局
+
+`npm run test:native`24项、`npm run test:video-options`33项、`npm run test:ui`控制会话与4种网页视口通过；Streamer `npm test`335项通过。`npm run publish:test:render`生成Windows实机工具，运行`NativeRenderSmoke.exe <报告路径>`：内存/GPU两路，540/544与1080/1088、行尾32字节填充，六灰阶采样验证有效画面和UV平面正确；工具须在已登录桌面运行。测试图不保存视频。
+
+Windows `test:video-options:windows`新增原协议开关往返并恢复，支持Expected720/Expected540参数适应61的16:10画面，八项通过。报告中的瞬时FPS包含建联过渡，不能代替长测。原协议对照每路30秒，分别记录接收/呈现/解码与宿主编码调用耗时，101未唤醒。

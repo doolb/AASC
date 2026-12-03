@@ -17,6 +17,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteRequest
     {
         [DataMember(Name = "type")] public string Type { get; set; } = "";
+        [DataMember(Name="nativeComputeEnabled",EmitDefaultValue=false)] public bool? NativeComputeEnabled { get; set; }
         [DataMember(Name="mediaSource",EmitDefaultValue=false)] public string? MediaSource { get; set; }
         [DataMember(Name="encodingResolution",EmitDefaultValue=false)] public string? EncodingResolution { get; set; }
         [DataMember(Name="maxWidth")] public int MaxWidth { get; set; }
@@ -132,6 +133,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             options = new OptionStore(context.DataDirectory);
             power = new SleepCoordinator(async () => { if(host!.GetCapabilities().UnavailableReason=="native_session_active")return; try { await PowerControl.SleepAsync().ConfigureAwait(false); } catch(Exception ex) { File.WriteAllText(Path.Combine(dataDirectory!, "last-power-error.log"),ex.GetType().Name); } });
             power.Configure(options.Read().AutoSleep);
+            (host as IHostNativeEncoderSettings)?.SetNativeComputeEnabled(options.Read().NativeComputeEnabled);
             string path = Path.Combine(context.DataDirectory, "remote-gamepad.json");
             if (File.Exists(path)) using (var reader=new StreamReader(path,Encoding.UTF8,true)) using (var stream=new MemoryStream(Encoding.UTF8.GetBytes(reader.ReadToEnd()))) config=(RemoteConfig)new DataContractJsonSerializer(typeof(RemoteConfig)).ReadObject(stream)!;
             // 完整插件包以 Host 传入的版本目录为准；用户数据仍保留端口、账号和业务配置。
@@ -243,6 +245,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         Captures=DirectScreenCapture.SupportedCaptures,
                         Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
                     if(protocol==2) await ReplyAsync(socket,send,new RemoteReply { Type="config.current",Data=Json(options!.Read()) },cancel.Token).ConfigureAwait(false);
+                    if(protocol==2 && host is IHostNativeEncoderSettings nativeSettings)
+                        await ReplyAsync(socket,send,new RemoteReply {Type="config.current",Scope="video.nativeEncoder",Data=Json(nativeSettings.GetNativeEncoderState())},cancel.Token).ConfigureAwait(false);
                     if(protocol==2) feedback = Task.Run(async () => {
                         while(!cancel.IsCancellationRequested) {
                             var motors = (session as IHostInputFeedbackSession)?.ReadInputFeedback();
@@ -270,9 +274,21 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 await ReplyAsync(socket, send, new RemoteReply { Type = "audio.ready", SampleRate = format.SampleRate, Channels = format.Channels, BitsPerSample = format.BitsPerSample }, cancel.Token).ConfigureAwait(false);
                                 audio = Task.Run(() => PumpAudioAsync(socket, send, session, audioCancel, protocol));
                                 break;
+                            case "native.encoder.status":
+                                if(host is IHostNativeEncoderSettings encoderSettings)
+                                    await ReplyAsync(socket,send,new RemoteReply {Type="config.current",Scope="video.nativeEncoder",Id=request.Id,Data=Json(encoderSettings.GetNativeEncoderState())},cancel.Token).ConfigureAwait(false);
+                                break;
                             case "config.set":
                                 await configGate.WaitAsync(cancel.Token).ConfigureAwait(false);
                                 try {
+                                    if(request.Scope == "video.nativeEncoder") {
+                                        if(!(host is IHostNativeEncoderSettings settings) || !request.NativeComputeEnabled.HasValue) {
+                                            await ReplyAsync(socket,send,new RemoteReply {Type="operation.error",Id=request.Id,Error="invalid_or_unsupported_native_encoder_setting"},cancel.Token).ConfigureAwait(false);break;
+                                        }
+                                        options!.SetNativeCompute(request.NativeComputeEnabled.Value);
+                                        NativeEncoderState state=settings.SetNativeComputeEnabled(request.NativeComputeEnabled.Value);
+                                        await BroadcastAsync(new RemoteReply {Type="config.current",Scope="video.nativeEncoder",Id=request.Id,Data=Json(state)},cancel.Token).ConfigureAwait(false);break;
+                                    }
                                     if(request.Scope == "video.resolution") {
                                         RemoteOptions normalized;
                                         try { normalized=options!.SetResolution(request.EncodingResolution??"",request.MaxWidth,request.MaxHeight); }

@@ -14,6 +14,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     [DataContract]
     public sealed class RemoteOptions
     {
+        [DataMember(Name="nativeComputeEnabled")] public bool NativeComputeEnabled { get; set; } = true;
+        // DataContract 反序列化不会运行字段初始化器；旧文件缺字段必须显式沿用开启。
+        [OnDeserializing] private void Defaults(StreamingContext context) { NativeComputeEnabled=true; }
         [DataMember(Name="mediaSource")] public string MediaSource { get; set; } = "auto";
         [DataMember(Name="encodingResolution")] public string EncodingResolution { get; set; } = "720p";
         [DataMember(Name="maxWidth")] public int MaxWidth { get; set; }
@@ -73,6 +76,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 return Save(value);
             }
         }
+        public RemoteOptions SetNativeCompute(bool enabled)
+        { lock(gate) {var value=Read();value.NativeComputeEnabled=enabled;return Save(value);} }
         public RemoteOptions SetMediaSource(string source)
         { lock(gate) { RemoteOptions options=Read();options.MediaSource=NormalizeSource(source);return Save(options); } }
         public RemoteOptions Set(bool autoSleep)

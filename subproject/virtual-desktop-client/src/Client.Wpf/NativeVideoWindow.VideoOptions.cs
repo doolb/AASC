@@ -16,12 +16,25 @@ public partial class NativeVideoWindow
     }
     private void RenderVideoOptions()
     {
+        NativeCompute.IsChecked=videoOptions.NativeEnabled;
+        NativeEncoderFields.IsEnabled=videoOptions.NativeSupported&&!videoOptions.Busy&&session?.Direct!=true;
+        NativeEncoderStatus.Text=videoOptions.NativeStatus;
         var value=videoOptions.Current;
         EncodingSource.SelectedItem=value.MediaSource;EncodingResolution.SelectedItem=value.Resolution;EncodingBandwidth.SelectedItem=value.Bandwidth;
         EncodingWidth.Text=(value.Width==0?1280:value.Width).ToString();EncodingHeight.Text=(value.Height==0?720:value.Height).ToString();
         EncodingFields.IsEnabled=videoOptions.Supported&&!videoOptions.Busy&&EncodingPanel.Visibility==Visibility.Visible;
         RestartEncoding.IsEnabled=session!=null&&!videoOptions.Busy;
     }
+    private async void SaveNativeEncoderClick(object sender,RoutedEventArgs e)
+    {
+        var current=session;if(current==null||current.Direct)return;
+        try {
+            var save=videoOptions.SaveNativeAsync(NativeCompute.IsChecked==true,current.SendAsync);NativeEncoderFields.IsEnabled=EncodingFields.IsEnabled=false;
+            await save;if(ReferenceEquals(session,current))EncodingNotice.Text="原协议编码器开关已保存，下次原协议重连生效（宿主共享设置）";
+        }catch(Exception error){if(ReferenceEquals(session,current))EncodingNotice.Text="开关保存失败，已回填宿主值："+error.Message;}
+        finally{RenderVideoOptions();}
+    }
+    private void RefreshNativeEncoderClick(object sender,RoutedEventArgs e)=>Send(new{type="native.encoder.status"});
     private void TransportChanged(object sender,SelectionChangedEventArgs e)
     {if(TransportChoice.SelectedIndex<0)return;requestedTransport=TransportChoice.SelectedIndex switch{1=>"webrtc",2=>"fmp4",_=>"auto"};if(IsLoaded){SaveDevice();EncodingNotice.Text="连接方式已保存，下次开始视频生效";}}
     private void EncodingResolutionChanged(object sender,SelectionChangedEventArgs e)

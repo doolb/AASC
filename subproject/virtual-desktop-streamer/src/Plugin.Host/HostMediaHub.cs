@@ -218,7 +218,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -234,6 +234,8 @@ namespace Aasc.Streamer.Plugin.Host
         public bool Authenticate(string authorization) { lock (gate) { CheckOpen(); return hub.Authenticate(authorization); } }
         public HostAuthenticationState GetAuthenticationState() { lock (gate) { CheckOpen(); return hub.GetAuthenticationState(); } }
         public HostAuthenticationState SetAuthenticationToken(string token) { lock (gate) { CheckOpen(); return hub.SetAuthenticationToken(token); } }
+        public NativeEncoderState GetNativeEncoderState() { lock(gate) {CheckOpen();return NativeEncoderBridge.GetState();} }
+        public NativeEncoderState SetNativeComputeEnabled(bool enabled) { lock(gate) {CheckOpen();return NativeEncoderBridge.Configure(enabled);} }
         public VirtualMonitorState GetVirtualMonitorState() => MonitorOperation(() => hub.Monitors.GetVirtualMonitorState());
         public VirtualMonitorState EnsureVirtualMonitor(int width, int height) => MonitorOperation(() => hub.Monitors.EnsureVirtualMonitor(width, height));
         public VirtualMonitorState AddVirtualMonitor(int width, int height) => MonitorOperation(() => hub.Monitors.AddVirtualMonitor(width, height));

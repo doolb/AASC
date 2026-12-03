@@ -261,3 +261,8 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 `npm test` 321 项通过。VirtualMonitorChecks 注入阻塞的稳定性等待，验证同代理 GetCapabilities 不等待该慢调用、Dispose 等待在途操作、关闭后拒绝新显示操作；覆盖与桌面读取共用 gate 的并发契约。DirectVideoChecks 校验连续解码时间、非均匀间隔/跳帧时长及大负载分配量。
 
 实机 101 / RTX 2080Ti：WPF Compute 720p、fMP4 与 WebRTC 各 120 秒，换宿主前各 48/46 次 >500ms 接收间隔，换后两路 >100ms 均 0，实际呈现最大 51.45/51.10ms。所有统计是本地阶段间隔，不是端到端延迟；native 基线为1080p，未作同分辨率速度比较。原始报告保存在客户端 artifacts/pacing-20261202，不提交构建产物。
+
+
+## 2026-12-03 原协议开关
+
+335项Host检查通过，新增旧配置缺字段true、显式false持久化、不受mediaSource修改影响、状态快照隔离、初始化补发、多控制端广播、缺失布尔拒绝。61实际Compute/原厂会话均有画面/音频，编码器日志与状态一致；开关恢复true。原协议调用平均21.7ms含纹理同步，客户端两轮软件解码。Windows生产Host/SDK/RemoteGamepad构建及运行通过，101保持睡眠。

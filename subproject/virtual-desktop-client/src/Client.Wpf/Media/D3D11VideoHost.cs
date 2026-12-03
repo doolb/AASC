@@ -63,8 +63,12 @@ internal sealed class D3D11VideoPresenter : IDisposable
     private ID3D11VideoProcessorOutputView? output;
     private ID3D11RenderTargetView? target;
     private int width, height, frameWidth, frameHeight;
+    private VideoFrameLayout? lastLayout;
+    private uint lastTextureWidth,lastTextureHeight;
+    private bool lastDxgiDecoded;
     public bool DxgiDecoded { get; private set; }
     public long Presented { get; private set; }
+    public string LayoutDescription { get; private set; }="";
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out RawRect rect);
 
     public D3D11VideoPresenter(nint window)
@@ -102,31 +106,35 @@ internal sealed class D3D11VideoPresenter : IDisposable
         processing.VideoProcessorSetStreamFrameFormat(processor,0,VideoFrameFormat.Progressive);
     }
 
-    public void Present(IMFSample sample,int inputWidth,int inputHeight)
+    public void Present(IMFSample sample,VideoFrameLayout layout)
     {
-        Prepare(inputWidth,inputHeight);
+        int inputWidth=layout.Width,inputHeight=layout.Height,codedWidth=layout.CodedWidth,codedHeight=layout.CodedHeight;
         using var buffer=sample.GetBufferByIndex(0);
         using var gpu=buffer.QueryInterfaceOrNull<IMFDXGIBuffer>();
         ID3D11Texture2D texture; uint slice=0;bool owned=false;
         if(gpu!=null) { texture=new ID3D11Texture2D(gpu.GetResource(typeof(ID3D11Texture2D).GUID));slice=gpu.SubresourceIndex;owned=true;DxgiDecoded=true; }
         else {
             // 系统软件解码的 NV12 仍用原生显示；不会回退到 FFmpeg 或 JPEG。
-            if(upload==null||upload.Description.Width!=inputWidth||upload.Description.Height!=inputHeight){upload?.Dispose();upload=Device.CreateTexture2D(new Texture2DDescription {
-                Width=(uint)inputWidth,Height=(uint)inputHeight,MipLevels=1,ArraySize=1,Format=Format.NV12,SampleDescription=new SampleDescription(1,0),Usage=ResourceUsage.Default,BindFlags=BindFlags.ShaderResource
+            if(upload==null||upload.Description.Width!=codedWidth||upload.Description.Height!=codedHeight){upload?.Dispose();upload=Device.CreateTexture2D(new Texture2DDescription {
+                Width=(uint)codedWidth,Height=(uint)codedHeight,MipLevels=1,ArraySize=1,Format=Format.NV12,SampleDescription=new SampleDescription(1,0),Usage=ResourceUsage.Default,BindFlags=BindFlags.None
             });}
-            using var contiguous=sample.ConvertToContiguousBuffer();contiguous.Lock(out nint pointer,out _,out int size);
-            try { if(size<inputWidth*inputHeight*3/2)throw new System.IO.InvalidDataException("NV12 输出尺寸无效");context.UpdateSubresource(upload,0,null,pointer,(uint)inputWidth,0); }
-            finally { contiguous.Unlock(); }
-            texture=upload;
+            Upload(sample,buffer,layout);texture=upload;DxgiDecoded=false;
         }
         try {
+            var description=texture.Description;layout.ValidateSurface((int)description.Width,(int)description.Height);
+            // 视频处理器描述实际存储表面，源矩形单独描述有效画面，避免对齐行被缩放进底部。
+            Prepare((int)description.Width,(int)description.Height);
+            if(lastLayout!=layout||lastTextureWidth!=description.Width||lastTextureHeight!=description.Height||lastDxgiDecoded!=DxgiDecoded) {
+            string descriptionText=$"{(DxgiDecoded?"DXGI":"NV12")} texture={description.Width}x{description.Height}; coded={codedWidth}x{codedHeight}; visible={layout.Left},{layout.Top},{inputWidth}x{inputHeight}; stride={layout.Stride}; slice={slice}";
+            LayoutDescription=descriptionText;lastLayout=layout;lastTextureWidth=description.Width;lastTextureHeight=description.Height;lastDxgiDecoded=DxgiDecoded;
+            }
             using var input=video.CreateVideoProcessorInputView(texture,enumerator!,new VideoProcessorInputViewDescription {
                 ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
             });
             VideoViewport viewport=VideoViewport.Fit(width,height,inputWidth,inputHeight);
             int drawWidth=viewport.Width,drawHeight=viewport.Height,x=viewport.Left,y=viewport.Top;
             context.ClearRenderTargetView(target!,new Color4(0,0,0,1));
-            processing.VideoProcessorSetStreamSourceRect(processor!,0,true,new RawRect(0,0,inputWidth,inputHeight));
+            processing.VideoProcessorSetStreamSourceRect(processor!,0,true,new RawRect(layout.Left,layout.Top,layout.Left+inputWidth,layout.Top+inputHeight));
             processing.VideoProcessorSetStreamDestRect(processor!,0,true,new RawRect(x,y,x+drawWidth,y+drawHeight));
             processing.VideoProcessorSetOutputTargetRect(processor!,true,new RawRect(0,0,width,height));
             processing.VideoProcessorBlt(processor!,output!,0,new[]{new VideoProcessorStream { Enable=true,InputSurface=input }}).CheckError();
@@ -134,6 +142,25 @@ internal sealed class D3D11VideoPresenter : IDisposable
             if(result.Code!=unchecked((int)0x887a000a))result.CheckError();
             if(result.Success)Presented++;
         } finally { if(owned)texture.Dispose(); }
+    }
+
+    private void Upload(IMFSample sample,IMFMediaBuffer buffer,VideoFrameLayout layout)
+    {
+        using var surface=buffer.QueryInterfaceOrNull<IMF2DBuffer2>();
+        if(surface!=null) {
+            surface.Lock2DSize(Buffer2DLockFlags.Read,out nint scanline,out int pitch,out nint start,out int length);
+            try {
+                long offset=scanline.ToInt64()-start.ToInt64();
+                if(offset<0||offset>length||layout.RequiredBytes(pitch)>length-offset)throw new System.IO.InvalidDataException("NV12 二维缓冲边界无效");
+                context.UpdateSubresource(upload!,0,null,scanline,(uint)pitch,0);
+            }finally{surface.Unlock2D();}
+            return;
+        }
+        using var contiguous=sample.ConvertToContiguousBuffer();contiguous.Lock(out nint pointer,out _,out int size);
+        try {
+            if(layout.RequiredBytes(layout.Stride)>size)throw new System.IO.InvalidDataException("NV12 输出缓冲尺寸无效");
+            context.UpdateSubresource(upload!,0,null,pointer,(uint)layout.Stride,0);
+        }finally{contiguous.Unlock();}
     }
 
     public void Dispose()

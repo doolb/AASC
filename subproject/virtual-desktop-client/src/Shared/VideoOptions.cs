@@ -19,6 +19,9 @@ internal sealed record VideoOptions(string MediaSource="auto",string Resolution=
 internal sealed class VideoOptionsState
 {
     public VideoOptions Current { get; private set; }=new();
+    public bool NativeSupported { get; private set; }
+    public bool NativeEnabled { get; private set; }=true;
+    public string NativeStatus { get; private set; }="等待宿主编码器配置";
     public bool Supported { get; private set; }
     public bool Busy { get; private set; }
     private string? pendingId,pendingScope;
@@ -33,6 +36,16 @@ internal sealed class VideoOptionsState
         if(type=="operation.error"&&id?.StartsWith("video-options-",StringComparison.Ordinal)==true){if(id==pendingId)pending?.TrySetException(new InvalidOperationException(message.GetProperty("error").GetString()));return true;}
         if(type!="config.current")return false;
         string? scope=message.TryGetProperty("scope",out var area)?area.GetString():null;
+        if(scope=="video.nativeEncoder") {
+            using var native=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");var value=native.RootElement;
+            NativeSupported=value.TryGetProperty("supported",out var supported)&&supported.ValueKind==JsonValueKind.True;
+            NativeEnabled=!value.TryGetProperty("nativeComputeEnabled",out var enabled)||enabled.GetBoolean();
+            string last=value.TryGetProperty("lastEncoder",out var encoder)?encoder.GetString()??"unknown":"unknown";
+            string reason=value.TryGetProperty("fallbackReason",out var fallback)?fallback.GetString()??"":"";
+            NativeStatus="最近实际选择："+(last switch{"compute"=>"自研 Compute","native"=>"原厂编码器",_=>"尚无记录"})+(reason.Length>0?"；回退："+reason:"");
+            if(id!=null&&id==pendingId&&scope==pendingScope)pending?.TrySetResult();
+            return false;
+        }
         if(!string.IsNullOrEmpty(scope)&&scope!="video.source"&&scope!="video.resolution"&&scope!="browser.media")return false;
         using var data=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");var c=data.RootElement;
         string Text(string name,string fallback)=>c.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??fallback:fallback;
@@ -56,13 +69,20 @@ internal sealed class VideoOptionsState
             await Request("browser.media",id=>new{type="config.set",scope="browser.media",id,browserBandwidth=draft.Bandwidth},send);
         }finally{if(attempt==generation){Busy=false;pending=null;pendingId=pendingScope=null;}}
     }
+    public async Task SaveNativeAsync(bool enabled,Func<object,Task> send)
+    {
+        if(!NativeSupported||Busy)throw new InvalidOperationException("请等待宿主原协议编码器配置");
+        Busy=true;int attempt=generation;
+        try {await Request("video.nativeEncoder",id=>new{type="config.set",scope="video.nativeEncoder",id,nativeComputeEnabled=enabled},send);}
+        finally {if(attempt==generation){Busy=false;pending=null;pendingId=pendingScope=null;}}
+    }
     private async Task Request(string scope,Func<string,object> make,Func<object,Task> send)
     {
         pendingId="video-options-"+Guid.NewGuid().ToString("N");pendingScope=scope;
         var response=pending=new(TaskCreationOptions.RunContinuationsAsynchronously);
         await send(make(pendingId));await response.Task.WaitAsync(TimeSpan.FromSeconds(8));
     }
-    public void Reset(){generation++;pending?.TrySetCanceled();pending=null;pendingId=pendingScope=null;Busy=Supported=false;Current=new();}
+    public void Reset(){generation++;pending?.TrySetCanceled();pending=null;pendingId=pendingScope=null;Busy=Supported=NativeSupported=false;NativeEnabled=true;NativeStatus="等待宿主编码器配置";Current=new();}
     public static string Statistics(JsonElement message)
     {
         using var document=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");var c=document.RootElement;

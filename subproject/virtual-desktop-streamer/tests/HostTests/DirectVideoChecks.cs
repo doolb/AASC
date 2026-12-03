@@ -6,6 +6,7 @@ internal static class DirectVideoChecks
 {
     public static async Task Run(Action<bool,string> check,string root)
     {
+        CheckNativeSwitch(check,Path.Combine(root,"native-switch"));
         byte[] sps={0,0,0,1,0x67,0x42,0xc0,0x28,1,2};
         byte[] pps={0,0,0,1,0x68,3,4};byte[] slice={0,0,0,1,0x65,5,6,7};
         byte[] source=sps.Concat(pps).Concat(slice).ToArray();
@@ -45,6 +46,23 @@ internal static class DirectVideoChecks
         check(frames>1&&provider.Closed==1,"直接源消费后停止归还编码会话");
         check(provider.Reads>frames/2&&media.Released>0,"直接源采集独立推进并释放输入");
         check(MediaLease.Gate.CurrentCount==1,"直接源停止归还共享媒体租约");
+    }
+    private static void CheckNativeSwitch(Action<bool,string> check,string root)
+    {
+        Directory.CreateDirectory(root);var options=new OptionStore(root);
+        check(options.Read().NativeComputeEnabled,"原协议Compute新配置默认开启");
+        File.WriteAllText(Path.Combine(root,"remote-options.json"),"{}");
+        check(options.Read().NativeComputeEnabled,"旧配置反序列化缺字段仍开启");
+        options.SetNativeCompute(false);options.SetMediaSource("compute");
+        check(!new OptionStore(root).Read().NativeComputeEnabled,"显式关闭跨存储实例保留且不受媒体来源影响");
+        options.SetNativeCompute(true);check(options.Read().NativeComputeEnabled,"开关可重新启用");
+        var original=Aasc.Streamer.Plugin.Host.NativeEncoderBridge.GetState();
+        try {
+            var disabled=Aasc.Streamer.Plugin.Host.NativeEncoderBridge.Configure(false);
+            check(!disabled.Enabled,"宿主策略接受关闭");disabled.Enabled=true;
+            check(!Aasc.Streamer.Plugin.Host.NativeEncoderBridge.GetState().Enabled,"状态快照修改不影响宿主权威配置");
+            check(Aasc.Streamer.Plugin.Host.NativeEncoderBridge.Configure(true).Enabled,"宿主策略接受开启");
+        }finally{Aasc.Streamer.Plugin.Host.NativeEncoderBridge.Configure(original.Enabled);}
     }
     private static void CheckPacing(Action<bool,string> check,byte[] source)
     {

@@ -31,3 +31,29 @@ WPF 的 RtcVideoReceiver 使用 SIPSorcery 接收 H264 与 Concentus 解码 Opus
 尚需扩展的边界：弱网/丢包下 RTCP PLI、更多 H264 profile 和浏览器/GPU、长时音画同步、外网 NAT；本轮 LAN/回环结果不代表所有场景。
 
 实机结果：WPF 两路各120秒 >100ms实际呈现间隔均0；网页两路各120秒及切回通过，最长约84ms。界面回环关闭键鼠转发后三轮完整切换/重开通过；初轮 host_unavailable 来自原厂输入管道缺失，另列待查。报告 artifacts/pacing-20261202。
+
+
+## 2026-12-02 61 原协议帧率与 WebRTC 底部拉伸诊断
+
+用户报告其他设备连接 61 原协议约 30 FPS，并补充 WebRTC 画面下部拉伸；用户后续已确认拉伸发生在 WPF。只读核查：DirectRemoteSession 请求 DesktopFramerate=60；61 的 Win32_VideoController 报告活动 AMD/Virtual Desktop Monitor 为 60 Hz。系统报告不足以证明原厂实际选中的输出与有效协商值，亦不能据此断言编码/呈现达到 60 FPS。
+
+61 plugin-encoder.log 于 2026-12-02T15:40:08Z 记录 plugin encoder selected、AASC d3d12-compute encoder active: 1280x800、first plugin frame submitted to native transport。NativeEncoderBridge.Wrap 在插件提供者可用时替换主桌面编码器，因此原协议并不等于原厂硬件编码。当前共享纹理编码路径无显式 30 FPS 限速；同步编码、原厂采集调度和客户端呈现的具体瓶颈仍需同会话实测，不能把上述日志当作已确定的 30 FPS 根因。
+
+拉伸候选检查点：RTC SPS 可见尺寸、MF 输出尺寸/裁剪区域、DXGI 纹理尺寸、软件 NV12 行跨度和 UV 起始位置。现有软件上传直接以 codedWidth 作为行跨度，属于待验证假设，尚未证明是本次原因。在 WPF 用同尺寸、同来源的 fMP4/WebRTC 及画面边缘图案对照，避免只靠“有帧输出”判断图像正确。暂未修改运行代码、配置或重启服务；101 保持睡眠。
+
+
+## 2026-12-03 原协议 Compute 开关与 WPF 布局
+
+用户确认默认开启。已实现宿主共享 `nativeComputeEnabled`，新配置及旧文件缺字段均为 true；DataContract 的 OnDeserializing 显式初始化，已保存的 false 不被覆盖。配置沿用认证 WebSocket `config.set` / `config.current`，服务端校验、原子持久化、应用策略并广播，连接初始化补发。WPF 插件连接的“画面/声音→宿主编码设置”提供保存与刷新状态；原协议账户不替代插件配置权限。旧宿主没有能力回执时控件禁用。
+
+NativeEncoderBridge 只在创建主桌面编码器时读取开关，已建立会话不热切换。关闭用原厂；开启且提供者可用则 Compute；初始化/编码失败记录原厂回退原因。状态明确显示“最近实际选择”，不将偏好冒充正在运行。此策略也适用于插件借用原厂编码链路的 native 来源；不改写 mediaSource，不影响独立 DXGI/Compute 来源选择。SDK 新增可选 IHostNativeEncoderSettings，HostMediaHub 提供代理。
+
+WPF 用 VideoFrameLayout 分开表示 MF 存储尺寸、有效区域/偏移及 NV12 行跨度。优先读取有效显示区域，验证范围；GPU 视频处理器按真实纹理大小建立，源矩形只取有效画面。软件路径优先 IMF2DBuffer2 的实际跨度与边界，否则使用连续缓冲和 MF 默认跨度。越界/无效布局明确报错，分辨率改变重建布局。保留既有硬件初始化失败时的系统软件解码回退。
+
+微软依据：[有效显示区域](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-mt-minimum-display-aperture-attribute)、[行跨度](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-mt-default-stride-attribute)。这些说明是布局处理的依据，不作为用户原场景已复现的证据。
+
+61 实机：原协议两轮同为1280×800。Compute接收间隔P50 35ms、呈现34ms，编码调用（含同步）平均21.7345ms、最大34.7336ms；原厂接收/呈现P50均17ms。客户端两轮都走软件解码，解码P50分别17/4ms，无队列丢弃。这证明本轮30FPS瓶颈在Compute原协议链路，不是客户端固定限30；回环测量不能直接代表独立客户端或纯GPU内核耗时。
+
+NativeRenderSmoke 真实 D3D11 呈现验证960×540存储544行、1920×1080存储1088行，每行额外32字节，分别通过内存与GPU纹理输入；六条灰阶采样均17/57/97/137/177/217。另有WPF真实RTC、fMP4与540p重开通过。原用户故障客户端机器尚待确认，未宣称覆盖所有显卡驱动或完成其原画面的逐像素对照。
+
+范围：NativeEncoderBridge、HostMediaHub、SDK接口、RemoteFeatures/RemoteGamepadPlugin；WPF VideoOptions/NativeVideoWindow及MediaFoundationVideoDecoder/D3D11VideoHost/NativePlayback/VideoFrameLayout；NativeRenderSmoke、NativeVideoSmoke、VideoOptionsSmoke、HostTests及Windows UI脚本。需求按enterprise分析拆为L6接口、L5配置与会话生命周期、L4布局数据流，原场景复现边界单独保留。

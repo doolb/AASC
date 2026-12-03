@@ -235,3 +235,22 @@
   - WPF回环关闭键鼠转发后三轮完整界面切换/分辨率重开通过；初轮错误由原厂输入管道不可用触发，另列todo，不算媒体实现失败或输入修复。宿主配置恢复auto/720p/low300。
 
 测试收尾：已清理本轮10个101计划任务、回环WPF和专用浏览器，配置已恢复；通过既有 PowerControl.SleepAsync 执行睡眠，2026-12-02 15:36 UTC 检查101的22/38960均不可达。网络检查不用于判定具体S3/S0电源模式。
+
+
+### 原协议帧率与 WebRTC 画面诊断
+
+- ✅ [2026-12-02] 完成 61 原协议约 30 FPS 的首轮只读核查并登记 WebRTC 底部拉伸反馈；未宣称问题修复。
+  - DirectRemoteSession 请求 60 FPS，61 系统报告 60 Hz；plugin-encoder.log 证实近期原协议使用 1280×800 自研 Compute。NativeEncoderBridge 在提供者可用时接管主桌面；实际帧率瓶颈尚待分阶段测量。
+  - 更新 design/spec/video-transport-and-pacing.md 与 todo.md；拉伸客户端待确认，尺寸/裁剪/行跨度仍是排查项。未修改代码、远端配置或服务，101 保持睡眠。
+
+- ✅ [2026-12-02] 确认下部拉伸发生在 WPF，完成原协议 Compute 开关的文件范围与配置方案，已提交用户确认。
+  - 拟默认关闭接管、沿用已认证 config.set/config.current，重连生效；同步记录 WPF 解码布局修复及 61 帧率对照验收。仅更新方案文档，尚未修改运行代码或发布。
+
+### 原协议编码器开关与 WPF 画面布局
+
+- ✅ [2026-12-03] 按用户修订新增默认开启的原协议Compute开关，旧配置缺字段开启、显式关闭保留；沿用认证config.set广播和重连生效，WPF显示最近实际编码器/回退原因。
+  - NativeEncoderBridge、HostMediaHub、新SDK接口、RemoteFeatures/RemoteGamepadPlugin、VideoOptions及WPF设置；335项宿主、33项配置检查通过，61实际开关切换和WPF八项UI验证通过。
+- ✅ [2026-12-03] WPF显示布局分离存储尺寸/有效裁剪/NV12行跨度，按真实纹理建立处理器并验证缓冲边界；补充布局诊断。
+  - MediaFoundationVideoDecoder、D3D11VideoHost、NativePlayback、VideoFrameLayout；24项视频检查、真实540/544与1080/1088灰阶内存/GPU纹理呈现通过；原故障客户端机器待确认，不将合成测试当作原画面复现。
+- ✅ [2026-12-03] 定位61本轮原协议约30FPS来自Compute链路：1280×800接收P50为35ms，编码调用含同步平均21.7ms；同尺寸原厂接收17ms。两轮软件解码、无队列丢弃、均有音频；测试后恢复开关开启。
+  - WPF发行5cbd2ec93795（505文件）及Host/SDK/RemoteGamepad更新61与withplugin；101保持睡眠，未分发新版本。报告artifacts/native-switch-20261203。更新changlog.txt；原厂EXE不变。
