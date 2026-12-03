@@ -1,0 +1,90 @@
+#version 450
+// Full GQA Prep: Split q_proj[L, 8, 512] -> Q[L, 8, 256] + Gate[L, 8, 256],
+// RMSNorm(256) on Q & K, Partial RoPE (first 64 dims, theta=1e7), and write K/V to GPU KV cache.
+// Dispatched as (L, 10, 1): hy=0..7 => Q heads, hy=8..9 => KV heads 0..1.
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QGBuf    { float qg[];     }; // [L, 4096]
+layout(set = 0, binding = 1) readonly buffer KBuf     { float k_in[];   }; // [L, 512]
+layout(set = 0, binding = 2) readonly buffer VBuf     { float v_in[];   }; // [L, 512]
+layout(set = 0, binding = 3) writeonly buffer QOut    { float q_out[];  }; // [L, 2048]
+layout(set = 0, binding = 4) writeonly buffer GateOut { float g_out[];  }; // [L, 2048]
+layout(set = 0, binding = 5) writeonly buffer KCache  { float k_cache[];}; // [6, max_seq, 2, 256]
+layout(set = 0, binding = 6) writeonly buffer VCache  { float v_cache[];}; // [6, max_seq, 2, 256]
+layout(set = 0, binding = 7) readonly buffer NormBuf  { float nw[];     }; // q_norm / k_norm / inv_freq
+
+layout(push_constant) uniform PC {
+    int L;
+    int start_pos;
+    int fa_idx;
+    int max_seq;
+    int qnorm_off;
+    int knorm_off;
+    int invfreq_off;
+} pc;
+
+shared float sx[256];
+shared float sh[128];
+
+void main() {
+    int t = int(gl_WorkGroupID.x);
+    int hy = int(gl_WorkGroupID.y); // 0..7 = Q, 8..9 = KV
+    int tid = int(gl_LocalInvocationID.x); // 0..127 -> handles (tid, tid+128)
+    if (t >= pc.L) return;
+
+    int pos = pc.start_pos + t;
+    bool is_q = (hy < 8);
+    int h = is_q ? hy : (hy - 8);
+    int norm_off = is_q ? pc.qnorm_off : pc.knorm_off;
+
+    // Load 256 elements into shared memory (and copy Gate / V simultaneously)
+    if (is_q) {
+        int qgb = (t * 8 + h) * 512;
+        sx[tid]       = qg[qgb + tid];
+        sx[tid + 128] = qg[qgb + tid + 128];
+        int gb = (t * 8 + h) * 256;
+        g_out[gb + tid]       = qg[qgb + 256 + tid];
+        g_out[gb + tid + 128] = qg[qgb + 256 + tid + 128];
+    } else {
+        int kb = (t * 2 + h) * 256;
+        sx[tid]       = k_in[kb + tid];
+        sx[tid + 128] = k_in[kb + tid + 128];
+        int vc_base = ((pc.fa_idx * pc.max_seq + pos) * 2 + h) * 256;
+        v_cache[vc_base + tid]       = v_in[kb + tid];
+        v_cache[vc_base + tid + 128] = v_in[kb + tid + 128];
+    }
+
+    // RMSNorm(256)
+    float a = sx[tid], b = sx[tid + 128];
+    sh[tid] = a * a + b * b;
+    barrier();
+    for (int s = 64; s > 0; s >>= 1) {
+        if (tid < s) sh[tid] += sh[tid + s];
+        barrier();
+    }
+    float inv = inversesqrt(sh[0] * (1.0 / 256.0) + 1e-6);
+    sx[tid]       = a * inv * nw[norm_off + tid];
+    sx[tid + 128] = b * inv * nw[norm_off + tid + 128];
+    barrier();
+
+    // Partial RoPE on first 64 dims (half-split: pair (i, i+32) for i=0..31)
+    if (tid < 32) {
+        float ang = float(pos) * nw[pc.invfreq_off + tid];
+        float c = cos(ang), s = sin(ang);
+        float x0 = sx[tid], x1 = sx[tid + 32];
+        sx[tid]      = x0 * c - x1 * s;
+        sx[tid + 32] = x1 * c + x0 * s;
+    }
+    barrier();
+
+    if (is_q) {
+        int qb = (t * 8 + h) * 256;
+        q_out[qb + tid]       = sx[tid];
+        q_out[qb + tid + 128] = sx[tid + 128];
+    } else {
+        int kc_base = ((pc.fa_idx * pc.max_seq + pos) * 2 + h) * 256;
+        k_cache[kc_base + tid]       = sx[tid];
+        k_cache[kc_base + tid + 128] = sx[tid + 128];
+    }
+}

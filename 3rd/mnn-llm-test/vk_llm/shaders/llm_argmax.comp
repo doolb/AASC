@@ -1,0 +1,60 @@
+#version 450
+// Two-stage parallel Argmax over logits[248320].
+// stage=0: reduces N logits into num_wgs (val, idx) pairs.
+// stage=1: reduces num_wgs pairs into single (val, idx) at out[0].
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer InLogits { float logits[]; };
+layout(set = 0, binding = 1) buffer          PartVal  { float pval[];   };
+layout(set = 0, binding = 2) buffer          PartIdx  { int   pidx[];   };
+
+layout(push_constant) uniform PC {
+    int N;
+    int stage; // 0 = logits -> partial, 1 = partial -> partial[0]
+} pc;
+
+shared float sval[256];
+shared int   sidx[256];
+
+void main() {
+    int tid = int(gl_LocalInvocationID.x);
+    float best_v = -3.4e38;
+    int best_i = 0;
+
+    if (pc.stage == 0) {
+        int i = int(gl_WorkGroupID.x) * 256 + tid;
+        if (i < pc.N) {
+            best_v = logits[i];
+            best_i = i;
+        }
+    } else {
+        for (int i = tid; i < pc.N; i += 256) {
+            float v = pval[i];
+            if (v > best_v) {
+                best_v = v;
+                best_i = pidx[i];
+            }
+        }
+    }
+
+    sval[tid] = best_v;
+    sidx[tid] = best_i;
+    barrier();
+
+    for (int s = 128; s > 0; s >>= 1) {
+        if (tid < s) {
+            if (sval[tid + s] > sval[tid]) {
+                sval[tid] = sval[tid + s];
+                sidx[tid] = sidx[tid + s];
+            }
+        }
+        barrier();
+    }
+
+    if (tid == 0) {
+        int out_pos = (pc.stage == 0) ? int(gl_WorkGroupID.x) : 0;
+        pval[out_pos] = sval[0];
+        pidx[out_pos] = sidx[0];
+    }
+}

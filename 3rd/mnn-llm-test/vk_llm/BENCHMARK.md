@@ -1,0 +1,64 @@
+# Qwen3.5-0.8B 自研 GPU 推理引擎（Vulkan Compute / OpenGL ES MRT4-FP16）实测报告
+
+- **测试日期**：2026-12-03
+- **目标模型**：`Qwen3.5-0.8B-Claude-4.6-Opus-Reasoning-Distilled-MNN`（`llm.mnn.weight` 449 MB，24 层：`18 × Gated DeltaNet + 6 × Full GQA`，187 个 Linear 全为 MNN INT4 Asymmetric Group-64，词表 248,320）
+- **自研代码目录**：`3rd/mnn-llm-test/vk_llm/`（零外部推理框架依赖，独立于现有 `com.aasc.mnntest` APK）
+
+---
+
+## 1. 手机端：三星 SM_N9500（骁龙 835 / Adreno 540 / Android 9）
+
+| 后端方案 | Logit 余弦相似度 (vs CPU FP32) | 精确 Token 匹配 | Prefill 64 tok | Decode 32 tok | 单 Token 延迟 | 峰值内存 (VmHWM / RSS) | 初始化与权重上传 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **自研 Vulkan Compute (`uvec4` 16×4)** | **0.999990 ~ 0.999998** | **6 / 6** | 8.55 tok/s (`7481 ms`) | **6.61 tok/s** (`4839 ms`) | **151.2 ms/tok** | 1016.9 MB / 493.3 MB | 1430 ms |
+| *自研 Vulkan Compute (初版 `uint32` 64×1)* | *0.999991 ~ 0.999998* | *6 / 6* | *8.52 tok/s (`7514 ms`)* | *3.02 tok/s (`10593 ms`)* | *331.0 ms/tok* | — | *1508 ms* |
+| **自研 OpenGL MRT4-FP16 (Split-K=8 + mediump)** | **0.999861 ~ 0.999967** | **6 / 6** | **13.53 tok/s** (`4730 ms`) | **4.08 ~ 4.15 tok/s** (`7838 ms`) | **241.2 ~ 244.9 ms/tok** | 1123.5 MB / 1008.5 MB | 3077 ms |
+| *自研 OpenGL MRT4-FP16 (初版 FP32 ALU)* | *0.999941 ~ 0.999981* | *6 / 6* | *4.31 tok/s (`14860 ms`)* | *1.96 tok/s (`16355 ms`)* | *511.1 ms/tok* | *1123.5 MB / 1008.5 MB* | *3063 ms* |
+| *参考：MNN CPU `big2` (2 大核)* | — | — | 29.68 tok/s | 10.02 tok/s | 99.8 ms/tok | — | — |
+| *参考：MNN CPU `big4` (4 大核)* | — | — | 48.81 tok/s | 10.88 tok/s | 91.9 ms/tok | — | — |
+
+---
+
+## 2. 本机 Linux：Intel Celeron 3865U + Intel HD Graphics 610 (Mesa)
+
+| 后端方案 | Logit 余弦相似度 (vs CPU FP32) | 精确 Token 匹配 | Prefill 64 tok | Decode 32 tok | 单 Token 延迟 | 峰值内存 (VmHWM / RSS) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **自研 Vulkan Compute (v2 4-row `uint32` + subgroup)** | **0.999973 ~ 0.999998** | **6 / 6** | **22.88 tok/s** | **15.11 tok/s** | **66.2 ms/tok** | 910.6 MB |
+| **自研 Vulkan Compute (v3 `uvec4` 16×4)** | **0.999991 ~ 0.999998** | **6 / 6** | 17.98 tok/s (`3560 ms`) | 5.89 tok/s (`5437 ms`) | 169.9 ms/tok | — |
+| **自研 OpenGL MRT4-FP16 (Split-K=8)** | **0.999941 ~ 0.999982** | **6 / 6** | 11.79 tok/s (27tok: **23.09 tok/s**) | 1.66 ~ 1.95 tok/s | 511.9 ~ 602.9 ms/tok | 545.8 ~ 662.9 MB |
+| **自研 CPU FP32 (2 线程)** | 1.000000 | 基线 | 1.57 tok/s | 1.10 tok/s | 909.1 ms/tok | — |
+
+---
+
+## 3. 核心架构与工程经验总结
+
+1. **Vulkan Compute 关键优化与 Adreno 540 兼容要点**
+   - 权重按 3 个 `< 128 MB` Storage Buffer Bank 分组（Layer 0–11: `118.64 MB`、Layer 12–23: `118.64 MB`、`lm_head`: `121.25 MB`），兼容全部 Vulkan 1.1 设备；Group-64 的 `(zero_adj, scale)` 以 `packHalf2x16` 打包减半带宽。
+   - 使用 `unpackUnorm4x8((u >> 4u) & 0x0F0F0F0Fu)` 与 `unpackUnorm4x8(u & 0x0F0F0F0Fu)` 进行 INT4 硬件解包。
+   - **Adreno 540 驱动避坑**：
+     1. 必须使用 `glslangValidator -V --target-env vulkan1.0` 生成干净的 SPIR-V 1.0；NDK 28 的 `glslc -O --target-env=vulkan1.1` 生成的 SPIR-V 1.3 优化变换会被 Android 9 Adreno 540 驱动误编译导致 GEMV 数值错误。
+     2. 避免使用 `subgroupAdd(vec4)`（会触发 Qualcomm LLVM 编译器崩溃 `VK_ERROR_OUT_OF_POOL_MEMORY`），改用通用 `shared` 归约。
+     3. Prefill (`L > 1`) 每 4 层分段 submit/flush，避免触发 Adreno 2 秒 GPU Watchdog (`VK_ERROR_DEVICE_LOST`)。
+   - **Kernel 差异**：`uvec4` 128-bit 合并访存 + `(16, 4)` 工作组将 Adreno 540 Decode 从 `3.02 tok/s` 提升至 **`6.61 tok/s`**（2.19×）；而 Intel HD 610 上 4-row 共享 `X` 寄存器的 `uint32` + subgroup 方案表现最佳（**`15.11 tok/s`**，超 Celeron CPU 13.7×）。
+
+2. **OpenGL ES 3.0/3.2 MRT4-FP16 关键设计**
+   - 全 187 个 Linear 层均满足 `M % 16 == 0`，全部采用折叠 4 层 `TEXTURE_2D_ARRAY (GL_RGBA16F)` + 独立预绑定 MRT4 FBO，每次绘制输出 16 个通道；`lm_head (M=248,320)` 折叠为 `32 × 485 × 4`（权重 `4096 × 7760` `GL_RGBA8UI` + 缩放 `512 × 7760` `GL_RG16F`），全链路 GPU 驻留至最终 GPU Argmax（仅回读 512 字节）。
+   - **Split-K=8 + `mediump` 内层点积**：解决 `L=1` 解码每层仅 64~384 fragment 导致 Adreno 540 占用率极低的问题，使 835 Prefill 提升 **3.14×**（`4.31 -> 13.53 tok/s`，**反超 Vulkan Compute FP32 的 `8.55 tok/s`**），Decode 提升 **2.12×**（`1.96 -> 4.15 tok/s`）。
+
+---
+
+## 4. 构建与复现命令
+
+```bash
+# Linux 本机构建与测试（Vulkan Compute & OpenGL MRT4）
+bash 3rd/mnn-llm-test/vk_llm/build_linux.sh
+3rd/mnn-llm-test/vk_llm/build/vk_llm_bench --vulkan --verify --prompt "你好"
+3rd/mnn-llm-test/vk_llm/build/vk_llm_bench --vulkan --bench64 --max-tokens 64
+EGL_PLATFORM=surfaceless 3rd/mnn-llm-test/vk_llm/build/vk_llm_bench --gles --bench64 --max-tokens 64
+
+# Android arm64 构建与手机端测试
+bash 3rd/mnn-llm-test/vk_llm/build_android.sh
+adb push 3rd/mnn-llm-test/vk_llm/build_android/vk_llm_bench /data/local/tmp/aasc-mnn-token-20261203/vk_llm_bench
+adb shell "/data/local/tmp/aasc-mnn-token-20261203/vk_llm_bench --model /data/local/tmp/aasc-mnn-token-20261203/model --vulkan --bench64 --max-tokens 64"
+adb shell "/data/local/tmp/aasc-mnn-token-20261203/vk_llm_bench --model /data/local/tmp/aasc-mnn-token-20261203/model --gles --bench64 --max-tokens 64"
+```

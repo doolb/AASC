@@ -1,0 +1,103 @@
+#version 450
+// Gated DeltaNet Recurrence + L2Norm(Q,K) + Fused Head RMSNorm(128) * SiLU(z).
+// Dispatched as 16 workgroups (1 per head h=0..15), 128 threads per WG (1 per dv=0..127).
+// Coalesced column access into S[la_idx, h, dk, dv]!
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ConvBuf  { float cout[];   }; // [L, 6144]
+layout(set = 0, binding = 1) readonly buffer ABuf     { float inA[];    }; // [L, 16]
+layout(set = 0, binding = 2) readonly buffer BBuf     { float inB[];    }; // [L, 16]
+layout(set = 0, binding = 3) readonly buffer ZBuf     { float inZ[];    }; // [L, 2048]
+layout(set = 0, binding = 4) buffer          SBuf     { float S[];      }; // [18, 16, 128, 128]
+layout(set = 0, binding = 5) writeonly buffer OutBuf  { float outB[];   }; // [L, 2048]
+layout(set = 0, binding = 6) readonly buffer ParamBuf { float params[]; }; // neg_A[18*16], dt_bias[18*16], la_norm[18*128]
+
+layout(push_constant) uniform PC {
+    int L;
+    int la_idx;
+    int negA_off;
+    int bias_off;
+    int norm_off;
+} pc;
+
+shared float sq[128];
+shared float sk[128];
+shared float sh0[128];
+shared float sh1[128];
+shared float s_decay;
+shared float s_beta;
+
+void main() {
+    int h = int(gl_WorkGroupID.x);
+    int dv = int(gl_LocalInvocationID.x); // 0..127
+
+    int s_base = (pc.la_idx * 16 + h) * (128 * 128);
+    float nw = params[pc.norm_off + dv];
+
+    for (int t = 0; t < pc.L; t++) {
+        int cb = t * 6144;
+        float qv = cout[cb + h * 128 + dv];
+        float kv = cout[cb + 2048 + h * 128 + dv];
+        float vv = cout[cb + 4096 + h * 128 + dv];
+
+        // Parallel L2 norm for Q and K
+        sh0[dv] = qv * qv;
+        sh1[dv] = kv * kv;
+        barrier();
+        for (int s = 64; s > 0; s >>= 1) {
+            if (dv < s) {
+                sh0[dv] += sh0[dv + s];
+                sh1[dv] += sh1[dv + s];
+            }
+            barrier();
+        }
+        // Scale Q by 1/sqrt(128) = 0.0883883476
+        sq[dv] = qv * (0.08838834764831845 * inversesqrt(sh0[0] + 1e-6));
+        sk[dv] = kv * inversesqrt(sh1[0] + 1e-6);
+
+        if (dv == 0) {
+            float av = inA[t * 16 + h] + params[pc.bias_off + h];
+            float sp = (av > 20.0) ? av : log(1.0 + exp(av));
+            s_decay = exp(params[pc.negA_off + h] * sp);
+            s_beta  = 1.0 / (1.0 + exp(-inB[t * 16 + h]));
+        }
+        barrier();
+
+        float decay = s_decay;
+        float beta = s_beta;
+
+        // Pass 1: decay S[:, dv] and compute v_pred[dv] = sum_dk (S[dk, dv] * k[dk])
+        float v_pred = 0.0;
+        for (int dk = 0; dk < 128; dk++) {
+            int idx = s_base + dk * 128 + dv;
+            float sv = S[idx] * decay;
+            S[idx] = sv;
+            v_pred += sv * sk[dk];
+        }
+        float delta = beta * (vv - v_pred);
+
+        // Pass 2: rank-1 update S[:, dv] += k[dk] * delta and compute o_raw[dv] = sum_dk (S[dk, dv] * q[dk])
+        float o_raw = 0.0;
+        for (int dk = 0; dk < 128; dk++) {
+            int idx = s_base + dk * 128 + dv;
+            float sv = S[idx] + sk[dk] * delta;
+            S[idx] = sv;
+            o_raw += sv * sq[dk];
+        }
+
+        // Per-head RMSNorm(128) * silu(z)
+        sh0[dv] = o_raw * o_raw;
+        barrier();
+        for (int s = 64; s > 0; s >>= 1) {
+            if (dv < s) sh0[dv] += sh0[dv + s];
+            barrier();
+        }
+        float inv_rms = inversesqrt(sh0[0] * (1.0 / 128.0) + 1e-6);
+        int zb = (t * 16 + h) * 128 + dv;
+        float zv = inZ[zb];
+        float z_act = zv / (1.0 + exp(-zv));
+        outB[zb] = (o_raw * inv_rms * nw) * z_act;
+        barrier();
+    }
+}

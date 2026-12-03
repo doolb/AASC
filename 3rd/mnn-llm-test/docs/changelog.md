@@ -18,3 +18,9 @@
 
 - ✅ [2026-12-03] 按用户指示结束本轮token测速，结束本轮测速进程并恢复显示屏2测试界面。
   - 复用既有MNN原生工具和相同模型/运行库；已有自然提示词预跑原生计数为32token、decode约10.67tok/s。该值是原生引擎单次观察，不是APK端到端吞吐或长稳结论。日志保留在tmp/mnn-token-speed-20261203；不新增继续测速事项。
+
+### 自研 GPU 推理实验（Vulkan Compute / OpenGL ES MRT4-FP16）
+
+- ✅ [2026-12-03] 在 `3rd/mnn-llm-test/vk_llm/` 下实现零依赖的 Qwen3.5-0.8B（18 层 Gated DeltaNet + 6 层 Full GQA + INT4 Group-64 + 248,320 词表）自研 Vulkan Compute 与 OpenGL ES 3.2 MRT4-FP16 推理引擎（不修改原测试 APK 源码），完成 SM_N9500（骁龙 835 / Adreno 540）与本机 Linux（Intel HD Graphics 610）实测并归档至 `3rd/mnn-llm-test/vk_llm/BENCHMARK.md`。
+  - 精度验证（vs CPU FP32）：骁龙 835 Vulkan Compute `logit cos = 0.999990 ~ 0.999998`（6/6 精确匹配）、OpenGL MRT4-FP16 `logit cos = 0.999861 ~ 0.999967`（6/6 精确匹配）；Intel HD 610 双后端均 6/6 精确匹配。
+  - 64 Prefill + 32 Decode 实测：骁龙 835 上 Vulkan Compute (`uvec4`) 达 Prefill `8.55 tok/s` / Decode `6.61 tok/s`（`151.2 ms/tok`，VmHWM `1016.9 MB`），OpenGL MRT4-FP16（Split-K=8 + `mediump`）达 Prefill `13.53 tok/s` / Decode `4.08~4.15 tok/s`（`241.2 ms/tok`，VmHWM `1123.5 MB`）；本机 Linux Intel HD 610 上 Vulkan Compute 最高达 Prefill `22.88 tok/s` / Decode `15.11 tok/s`（较 Celeron 3865U CPU 提速 13.7×）。

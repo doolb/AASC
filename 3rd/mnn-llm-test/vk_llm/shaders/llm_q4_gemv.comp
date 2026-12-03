@@ -1,0 +1,81 @@
+#version 450
+// High-bandwidth Qwen3.5 INT4 Group-64 GEMV (L = 1 decode):
+//  - uvec4 (128-bit) vectorized weight loads (2 uvec4 = 1 complete group of 64 INT4 weights!)
+//  - local_size = (16, 4, 1): 16 threads/row x 4 rows/WG = 64 threads (1 Adreno 540 wavefront)
+//  - 1 Wzs load per group of 64 (8x fewer scale loads & 8x fewer scale multiplies!)
+//  - Only 4-step shared reduction (256B shared memory) + SPIR-V 1.0 clean (Adreno 540 safe)
+
+layout(local_size_x = 16, local_size_y = 4, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf  { vec4  X4[];  };
+layout(set = 0, binding = 1) buffer          YBuf  { float Y[];   };
+layout(set = 0, binding = 2) readonly buffer WBuf  { uvec4 Wq4[]; }; // 1 uvec4 = 16 bytes = 32 nibbles
+layout(set = 0, binding = 3) readonly buffer ZSBuf { uint  Wzs[]; }; // packHalf2x16(zero_adj, scale)
+
+layout(push_constant) uniform PC {
+    int M;
+    int K;          // multiple of 64
+    int w_u32_off;  // offset in uint32 units (always multiple of 4 -> >>2 for uvec4)
+    int zs_off;     // offset in uint32 units
+    int add_res;
+    int x_off;      // offset into X4 in vec4 units
+    int y_off;      // offset into Y in float units
+} pc;
+
+shared float sh[64];
+
+float dot_u32(uint u, vec4 a, vec4 b, inout float sx) {
+    vec4 xe = vec4(a.x, a.z, b.x, b.z);
+    vec4 xo = vec4(a.y, a.w, b.y, b.w);
+    sx += (a.x + a.y + a.z + a.w) + (b.x + b.y + b.z + b.w);
+    return dot(unpackUnorm4x8((u >> 4u) & 0x0F0F0F0Fu), xe)
+         + dot(unpackUnorm4x8(u & 0x0F0F0F0Fu), xo);
+}
+
+void main() {
+    int tid = int(gl_LocalInvocationID.x); // 0..15 (group index mod 16)
+    int ry  = int(gl_LocalInvocationID.y); // 0..3  (row within WG)
+    int m   = int(gl_WorkGroupID.x) * 4 + ry;
+    int G   = pc.K >> 6; // groups of 64 (16 for K=1024, 32 for K=2048, 56 for K=3584)
+
+    float acc = 0.0;
+    if (m < pc.M) {
+        int rw = (pc.w_u32_off >> 2) + m * (G << 1); // 2 uvec4 per group
+        int rz = pc.zs_off + m * G;
+
+        for (int g = tid; g < G; g += 16) {
+            uvec4 w0 = Wq4[rw + (g << 1) + 0];
+            uvec4 w1 = Wq4[rw + (g << 1) + 1];
+            vec2 zs  = unpackHalf2x16(Wzs[rz + g]);
+
+            int xb = pc.x_off + (g << 4); // 16 vec4 = 64 floats per group
+            float sx = 0.0;
+            float q  = 0.0;
+            q += dot_u32(w0.x, X4[xb +  0], X4[xb +  1], sx);
+            q += dot_u32(w0.y, X4[xb +  2], X4[xb +  3], sx);
+            q += dot_u32(w0.z, X4[xb +  4], X4[xb +  5], sx);
+            q += dot_u32(w0.w, X4[xb +  6], X4[xb +  7], sx);
+            q += dot_u32(w1.x, X4[xb +  8], X4[xb +  9], sx);
+            q += dot_u32(w1.y, X4[xb + 10], X4[xb + 11], sx);
+            q += dot_u32(w1.z, X4[xb + 12], X4[xb + 13], sx);
+            q += dot_u32(w1.w, X4[xb + 14], X4[xb + 15], sx);
+
+            acc += q * (255.0 * zs.y) + sx * zs.x;
+        }
+    }
+
+    int sidx = ry * 16 + tid;
+    sh[sidx] = acc;
+    barrier();
+    if (tid < 8) sh[sidx] += sh[sidx + 8];
+    barrier();
+    if (tid < 4) sh[sidx] += sh[sidx + 4];
+    barrier();
+    if (tid < 2) sh[sidx] += sh[sidx + 2];
+    barrier();
+    if (tid == 0 && m < pc.M) {
+        float res = sh[sidx] + sh[sidx + 1];
+        int i = pc.y_off + m;
+        Y[i] = (pc.add_res != 0) ? (Y[i] + res) : res;
+    }
+}

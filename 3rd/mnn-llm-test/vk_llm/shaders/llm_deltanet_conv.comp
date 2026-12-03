@@ -1,0 +1,39 @@
+#version 450
+// Gated DeltaNet Causal Depthwise Conv1D (kernel=4) + SiLU + ConvState update.
+// Dispatched across D=6144 channels in parallel.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QkvIn   { float qkv[];    }; // [L, 6144]
+layout(set = 0, binding = 1) writeonly buffer ConvOut { float cout[];   }; // [L, 6144]
+layout(set = 0, binding = 2) buffer          CState  { float cstate[]; }; // [18, 6144, 3]
+layout(set = 0, binding = 3) readonly buffer CWBuf   { float cw[];     }; // [18, 6144, 4]
+
+layout(push_constant) uniform PC {
+    int L;
+    int D;        // 6144
+    int la_idx;   // 0..17
+} pc;
+
+void main() {
+    int d = int(gl_GlobalInvocationID.x);
+    if (d >= pc.D) return;
+
+    int sb = (pc.la_idx * pc.D + d) * 3;
+    int wb = (pc.la_idx * pc.D + d) * 4;
+    float w0 = cw[wb + 0], w1 = cw[wb + 1], w2 = cw[wb + 2], w3 = cw[wb + 3];
+    float s0 = cstate[sb + 0], s1 = cstate[sb + 1], s2 = cstate[sb + 2];
+
+    for (int t = 0; t < pc.L; t++) {
+        float cur = qkv[t * pc.D + d];
+        float sum = s0 * w0 + s1 * w1 + s2 * w2 + cur * w3;
+        float act = sum / (1.0 + exp(-sum));
+        cout[t * pc.D + d] = act;
+        s0 = s1;
+        s1 = s2;
+        s2 = cur;
+    }
+
+    cstate[sb + 0] = s0;
+    cstate[sb + 1] = s1;
+    cstate[sb + 2] = s2;
+}

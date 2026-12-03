@@ -1,0 +1,59 @@
+#version 450
+// Full GQA Attention (8 Q heads / 2 KV heads, head_dim=256) with online softmax + fused * sigmoid(gate).
+// Dispatched as (L, 8, 1), 64 threads per WG (each thread handles 4 elements = 1 vec4 of the 256-dim head).
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QBuf    { vec4 q4[];      }; // [L, 8, 64] vec4
+layout(set = 0, binding = 1) readonly buffer GateBuf { vec4 g4[];      }; // [L, 8, 64] vec4
+layout(set = 0, binding = 2) readonly buffer KCache  { vec4 k_cache[]; }; // [6, max_seq, 2, 64] vec4
+layout(set = 0, binding = 3) readonly buffer VCache  { vec4 v_cache[]; }; // [6, max_seq, 2, 64] vec4
+layout(set = 0, binding = 4) writeonly buffer OutBuf { vec4 out4[];    }; // [L, 8, 64] vec4
+
+layout(push_constant) uniform PC {
+    int L;
+    int start_pos;
+    int fa_idx;
+    int max_seq;
+} pc;
+
+shared float sh[64];
+
+void main() {
+    int t = int(gl_WorkGroupID.x);
+    int h = int(gl_WorkGroupID.y); // 0..7
+    int tid = int(gl_LocalInvocationID.x); // 0..63 (vec4 index inside 256-dim head)
+    if (t >= pc.L) return;
+
+    int kvh = h >> 2; // 8 Q heads / 2 KV heads = 4 Q heads per KV head
+    int total_k = pc.start_pos + t + 1;
+    vec4 qv = q4[(t * 8 + h) * 64 + tid];
+
+    float m_max = -1e30;
+    float l_sum = 0.0;
+    vec4 acc = vec4(0.0);
+
+    int kv_layer_base = pc.fa_idx * pc.max_seq * 2 * 64;
+    for (int s = 0; s < total_k; s++) {
+        int kv_idx = kv_layer_base + (s * 2 + kvh) * 64 + tid;
+        float partial = dot(qv, k_cache[kv_idx]);
+        sh[tid] = partial;
+        barrier();
+        for (int step = 32; step > 0; step >>= 1) {
+            if (tid < step) sh[tid] += sh[tid + step];
+            barrier();
+        }
+        float score = sh[0] * 0.0625; // 1 / sqrt(256)
+        float m_new = max(m_max, score);
+        float alpha = exp(m_max - m_new);
+        float p = exp(score - m_new);
+        l_sum = l_sum * alpha + p;
+        acc = acc * alpha + p * v_cache[kv_idx];
+        m_max = m_new;
+        barrier();
+    }
+
+    vec4 gv = g4[(t * 8 + h) * 64 + tid];
+    vec4 sig = vec4(1.0) / (vec4(1.0) + exp(-gv));
+    out4[(t * 8 + h) * 64 + tid] = (acc / l_sum) * sig;
+}

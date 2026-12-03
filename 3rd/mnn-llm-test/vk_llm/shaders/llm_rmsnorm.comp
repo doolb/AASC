@@ -1,0 +1,40 @@
+#version 450
+// RMSNorm over rows [L, dim] (dim=1024, eps=1e-6). One workgroup per row.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+layout(set = 0, binding = 2) readonly buffer WBuf { float W[]; };
+
+layout(push_constant) uniform PC {
+    int L;
+    int dim;
+    int w_off;
+    int x_row_off; // starting row in X
+} pc;
+
+shared float sh[64];
+
+void main() {
+    int row = int(gl_WorkGroupID.x);
+    if (row >= pc.L) return;
+    int tid = int(gl_LocalInvocationID.x);
+    int xb = (pc.x_row_off + row) * pc.dim;
+    int yb = row * pc.dim;
+
+    float ss = 0.0;
+    for (int i = tid; i < pc.dim; i += 64) {
+        float v = X[xb + i];
+        ss += v * v;
+    }
+    sh[tid] = ss;
+    barrier();
+    for (int s = 32; s > 0; s >>= 1) {
+        if (tid < s) sh[tid] += sh[tid + s];
+        barrier();
+    }
+    float inv = inversesqrt(sh[0] / float(pc.dim) + 1e-6);
+    for (int i = tid; i < pc.dim; i += 64) {
+        Y[yb + i] = X[xb + i] * inv * W[pc.w_off + i];
+    }
+}
