@@ -348,6 +348,6 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `npm run capture:sentence-break-probe` 生成受控句子短文本参考，`npm run compare:sentence-break-probe -- .cache/reference-<采集目录后缀>` 核验外层投影；内部扫描偏移和标志仍来自原参考，不能视为独立拆段验收。
 
-新版短句探针同时采集词元事件，执行 `npm run compare:sentence-token-trace -- .cache/reference-<采集目录后缀>` 验证输入、切片、光标及结束计数；旧参考缺少事件文件需重采。此命令还对适用的末尾词元与EOF逐项比较，并统计其他未覆盖事件。
+新版短句探针同时采集词元事件，执行 `npm run compare:sentence-token-trace -- .cache/reference-<采集目录后缀>` 验证输入、切片、光标及结束计数；旧参考缺少事件文件需重采。此命令还对单字汉字、适用末尾词元与EOF逐项比较，并统计其他未覆盖事件；扩展样本前的旧参考需要重采。
 
 可运行 `npm run probe:dll-sentence-token` 对原末尾标点及EOF进行隔离直接对照；未覆盖其他词元。

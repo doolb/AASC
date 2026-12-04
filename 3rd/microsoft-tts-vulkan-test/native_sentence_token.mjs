@@ -7,7 +7,9 @@ const types=new Map([...question.map((code)=>[code,12]),...terminal.map((code)=>
 export function projectNativeSentenceToken(text,index,{mode=0}={}){
   if(typeof text!=='string'||text.length>499||text.includes('\0')||!Number.isInteger(index)||index<0||index>text.length||mode!==0)throw new Error('原句子词元入口无效或未覆盖');
   if(index===text.length)return Object.freeze({status:0,type:17,start:index,length:0,attribute:0,flags:0,end:index});
-  const type=text.length-index===1?types.get(text.charCodeAt(index)):undefined;
+  const code=text.charCodeAt(index);
+  if(text.length===1&&index===0&&code>=0x4e00&&code<=0x9fa5)return Object.freeze({status:0,type:3,start:0,length:1,attribute:1,flags:0,end:1});
+  const type=text.length-index===1?types.get(code):undefined;
   if(type===undefined)throw Object.assign(new Error('原句子词元分支未覆盖'),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   return Object.freeze({status:0,type,start:index,length:1,attribute:0,flags:0,end:index+1});
 }
