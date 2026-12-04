@@ -18,3 +18,5 @@
 真实词类别的受限追踪使用 `npm run capture:kind-context-trace` 与 `npm run compare:kind-context-trace -- <参考目录>`。对照只独立生成直接前后词文本，其余上下文属性取自原参考，不能说明完整词链已独立运行。
 
 类别上下文追踪目前还从本地词性定义生成前后词性名称，但输入的词性编号仍取自原词对象；缺少编号字段的旧参考需要重新采集。
+
+类别来源边界人工参考使用 `capture:kind-boundary-probe` / `compare:kind-boundary-probe -- <参考目录>`；真实类别追踪新增来源起点、长度和属性字段，旧参考需重新采集。这些来源字段仍由原词对象提供。

@@ -11,7 +11,12 @@ static int __cdecl trace_kind(void *self,void *resource){
    if(it||current<0)failed=1;
    fprintf(f,"current=%d count=%u model_size=%u default_tag=%u\n",current,index,*(unsigned *)data,(unsigned)*(unsigned short *)((char *)self+0x38));
    it=node;while(it&&!failed){char *w=(char *)it[2];if(!w){failed=1;break;}uintptr_t *v=*(uintptr_t **)w;const wchar_t *text=((const wchar_t *(__cdecl *)(void *))v[0x80/8])(w);unsigned lang=((unsigned (__cdecl *)(void *))v[0x38/8])(w)&0xffffu;
-     if(!text){failed=1;break;}unsigned tag=((unsigned (__cdecl *)(void *))v[0x150/8])(w)&0xffffu;fprintf(f,"word %u %u %u %u ",*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238),lang,tag);unsigned z=0;while(z<2048&&text[z]){fprintf(f,"%04x",(unsigned)text[z]);z++;}if(!z||z>=2048)failed=1;fprintf(f,"\n");it=(uintptr_t *)it[0];}
+     if(!text){failed=1;break;}unsigned tag=((unsigned (__cdecl *)(void *))v[0x150/8])(w)&0xffffu;
+     unsigned start=((unsigned (__cdecl *)(void *))v[0x2a0/8])(w),length=((unsigned (__cdecl *)(void *))v[0x2b0/8])(w);
+     const wchar_t *attribute=((const wchar_t *(__cdecl *)(void *))v[0x120/8])(w);
+     fprintf(f,"word %u %u %u %u %u %u ",*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238),lang,tag,start,length);
+     if(!attribute)fprintf(f,"-");else if(!*attribute)fprintf(f,"+");else {unsigned j=0;while(j<513&&attribute[j]){fprintf(f,"%04x",(unsigned)attribute[j]);j++;}if(j>=513)failed=1;}
+     fprintf(f," ");unsigned z=0;while(z<2048&&text[z]){fprintf(f,"%04x",(unsigned)text[z]);z++;}if(!z||z>=2048)failed=1;fprintf(f,"\n");it=(uintptr_t *)it[0];}
    uintptr_t *v=*(uintptr_t **)self;
    for(unsigned i=0;i<19&&!failed;i++){
      ContextSlot out={0};int status=((int (__cdecl *)(void *,int,void *))v[1])(self,(int)i,&out);
