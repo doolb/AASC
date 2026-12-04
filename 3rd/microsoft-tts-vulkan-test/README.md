@@ -4,7 +4,7 @@
 
 `model_loader.py` 在内存加载正式封装模型，`text_normalizer.mjs` / `text_frontend.mjs` 提供有限文本前处理，`cpu_worker.py` 常驻复用独立 CPU 引擎。CPU 依赖单独列在 `requirements-cpu.txt`，不需要 Vulkan、Wine 或微软 Linux SDK；Wine 只用于参考采集。
 
-兼容 HTTP 服务和 AASC `tts.server` 的显式 `engine=cpu` 已接入，默认仍为 Wine。环境授权、启动和自测见 [主工程 CPU TTS 使用说明](../../docs/usage/tts-cpu.md)。目前支持晓晓、有限中文数值规则及 11 个已验证英文词；未知输入拒绝，完整英文、多音色、韵律、长文本边界与生产质量仍待验证。不能把成功合成或 ASR 识别成功视为全面可替代 Wine。
+兼容 HTTP 服务和 AASC `tts.server` 的显式 `engine=cpu` 已接入，默认仍为 Wine。环境授权、启动和自测见 [主工程 CPU TTS 使用说明](../../docs/usage/tts-cpu.md)。支持晓晓、中文数值规则、通用英文及主要韵律；通用英文需要系统 eSpeak NG，旧 11 词仅作兼容覆盖。用户只需要晓晓，不扩展其他音色。专名、同形异音、完整韵律及人工质量仍待验收，不能把合成或 ASR 成功视为全面替代 Wine。
 
 此项目独立测试已捕获的微软 TTS 模型：编码器、流式解码器和声码器可使用 ONNX Runtime WebGPU 的 Vulkan 后端执行部分节点，其余操作使用 CPU。独立推理不连接 Wine 服务；任意文本前处理和与 Wine 完整链路的数值一致性尚未完成。
 

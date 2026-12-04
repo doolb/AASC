@@ -63,12 +63,12 @@ test('未就绪的 worker 不报告健康，初始化超时可关闭', async (t)
   await service.close();
 });
 
-test('输入类型、音色、语速、未知英文、超长请求和坏 JSON 明确失败', async (t) => {
+test('输入类型、音色、语速、不支持字符、超长请求和坏 JSON 明确失败', async (t) => {
   const { base, ready, post } = await setup(t);
   await ready();
   for (const [body, code] of [[{}, 400], [{ text: 3 }, 400], [{ text: '你好', voice: 'other' }, 422],
     [{ text: '你好', speed: false }, 400], [{ text: '你好', speed: 11 }, 400],
-    [{ text: '你好', speed: 0.5 }, 400], [{ text: 'unverifiedword' }, 422], [{ text: '你'.repeat(513) }, 422]]) {
+    [{ text: '你好', speed: 0.5 }, 400], [{ text: '<speak>你好</speak>' }, 422], [{ text: '你'.repeat(513) }, 422]]) {
     const response = await post(body); assert.equal(response.status, code); assert.equal((await response.json()).success, false);
   }
   const bad = await fetch(`${base}/api/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });

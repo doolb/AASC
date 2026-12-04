@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parsePhoneTable, textToPhonemes, textToPhonemeChunks } from '../text_frontend.mjs';
+import { parsePhoneTable, textToPhonemes, textToPhonemeChunks, textToPhonemeChunksAsync } from '../text_frontend.mjs';
 import { normalizeText } from '../text_normalizer.mjs';
+import { englishPhoneNames, englishToPhones, ipaToPhones } from '../english_frontend.mjs';
+import { contextualReadings, splitProsodyText } from '../prosody.mjs';
 
 const table = parsePhoneTable([
   '-bos-:2', '~:1', '-:3', 'br0:68', 'br1:25', 'br3:39', 'br4:17',
@@ -29,6 +31,7 @@ for (const [initial, first, last] of Object.values(syllables)) {
   for (const tone of ['l', 'm', 'h']) { names.add(`${first}_${tone}`); names.add(`${last}_${tone}`); }
 }
 for (const phones of Object.values(english)) for (const name of phones) names.add(name);
+for (const name of englishPhoneNames) names.add(name);
 const fullTable = new Map([...names].map((name, index) => [name, index]));
 const reverse = new Map([...fullTable].map(([name, id]) => [id, name]));
 const phoneNames = (text) => textToPhonemes(text, fullTable).map((id) => reverse.get(id));
@@ -54,11 +57,11 @@ test('上下文多音字、变调与修正的音节映射', () => {
   assert.deepEqual(phoneNames('你好').slice(2, 5), ['ni', 'i_l', 'i_h']);
 });
 
-test('已验证英文混合保留英文音素，未知英文和其他字符明确拒绝', () => {
+test('同步辅助入口保留已解析英文音素，未解析英文和其他字符明确拒绝', () => {
   const phones = phoneNames('你好，hello world，CPU和GPU。');
   assert.ok(phones.includes('ow1'));
   assert.ok(phones.includes('uw1'));
-  assert.throws(() => phoneNames('这是unverifiedword。'), /未验证英文词/u);
+  assert.throws(() => phoneNames('这是unverifiedword。'), /需要异步/u);
   assert.throws(() => textToPhonemeChunks('你好。😀', fullTable));
   assert.throws(() => textToPhonemeChunks('……', fullTable));
 });
@@ -75,4 +78,45 @@ test('多种标点和长文本按句分块，每块保留起止标记', () => {
   assert.ok(long.every((chunk) => chunk.length < 100));
   assert.ok(textToPhonemeChunks('你好'.repeat(120), fullTable).length >= 3);
   assert.ok(textToPhonemeChunks('你'.repeat(79) + 'Microsoft欢迎。', fullTable).length >= 2);
+});
+
+test('通用英文覆盖词表外句子、缩合词、缩写、数字与混合文本', async () => {
+  for (const text of ['The quick brown fox jumps over the lazy dog.',
+    "Don't stop, we're testing version 3.5.", 'Extraordinary opportunities require careful preparation.',
+    'NASA and OpenAI support English pronunciation.', 'Dr. Smith bought 12 apples for $3.50.', 'The café serves tea.',
+    'constructor',
+    '你好，this is a completely new English sentence！']) {
+    const chunks = await textToPhonemeChunksAsync(text, fullTable);
+    assert.ok(chunks.length > 0);
+    assert.ok(chunks.flat().every((id) => reverse.has(id)));
+  }
+  assert.equal(normalizeText("Don't stop. I have 12 apples."), "Don't stop. I have 12 apples.");
+  assert.equal(normalizeText('Dr. Smith has 3.5 dollars.'), 'Doctor Smith has 3.5 dollars.');
+});
+
+test('英语重音、卷舌、音节辅音、缺依赖和取消', async () => {
+  assert.deepEqual(ipaToPhones('h|ə|l|ˈoʊ'), ['hh', 'ax', '-', 'l', 'ow1']);
+  assert.ok(ipaToPhones('ɹ|ɪ|k|w|ˈaɪɚ').includes('rr'));
+  assert.ok(ipaToPhones('b|ˈʌ|t|n̩').includes('ax'));
+  assert.equal((await englishToPhones('dog')).at(-1), 'gg');
+  assert.equal((await englishToPhones('stop')).at(-1), 'ph');
+  const decimal = await englishToPhones('version 3.5');
+  assert.equal(decimal.at(-1), 'v');
+  assert.ok(decimal.includes('oy'));
+  await assert.rejects(englishToPhones('dependencyunavailable', { executable: '/missing-espeak' }), /不可用/u);
+  const controller = new AbortController();
+  const pending = englishToPhones('cancellationpronunciation', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, /取消/u);
+});
+
+test('重复动词轻声、序列数字与标点簇、词边界切分', () => {
+  assert.deepEqual(contextualReadings('看看', ['kan4', 'kan4']), ['kan4', 'kan0']);
+  assert.deepEqual(contextualReadings('一二三四', ['yi2', 'er4', 'san1', 'si4']), ['yi1', 'er4', 'san1', 'si4']);
+  assert.equal(normalizeText('你好！？欢迎……再见。'), '你好?欢迎…再见。');
+  const text = '欢迎使用服务'.repeat(10) + '，' + '这是完整词组测试'.repeat(5) + '。';
+  const chunks = splitProsodyText(text);
+  assert.equal(chunks.join(''), text);
+  assert.ok(chunks[0].endsWith('，'));
+  assert.equal(splitProsodyText('The version is 3.5 and the price is 2.5 dollars.').length, 1);
 });

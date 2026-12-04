@@ -25,7 +25,8 @@ function runtimeOptions(environment = process.env) {
     workerCount: bounded(environment.TTS_CPU_WORKERS, 1, 1, 4, 'workers'),
     maxQueueLength: bounded(environment.TTS_CPU_MAX_QUEUE, 32, 1, 1000, 'maxQueue'),
     queueTimeoutMs: bounded(environment.TTS_CPU_QUEUE_TIMEOUT_MS, 20000, 1, 300000, 'queueTimeout'),
-    requestTimeoutMs: bounded(environment.TTS_CPU_TIMEOUT_MS, 60000, 1, 300000, 'timeout')
+    requestTimeoutMs: bounded(environment.TTS_CPU_TIMEOUT_MS, 60000, 1, 300000, 'timeout'),
+    startupTimeoutMs: bounded(environment.TTS_CPU_START_TIMEOUT_MS, 30000, 1, 300000, 'startupTimeout')
   };
 }
 
@@ -66,7 +67,7 @@ class CpuWorker {
       child.stdin.on('error', () => this.recycle('CPU worker 通信失败'));
       child.once('error', () => this.recycle('CPU worker 启动失败'));
       child.once('close', () => this.exited(child));
-      this.initTimer = setTimeout(() => this.recycle('CPU worker 初始化超时'), options.requestTimeoutMs);
+      this.initTimer = setTimeout(() => this.recycle('CPU worker 初始化超时'), options.startupTimeoutMs);
     } catch (error) {
       this.scheduleRestart();
     }
@@ -256,7 +257,14 @@ async function createCpuService(overrides = {}) {
     const status = pool.status();
     res.status(status.ready ? 200 : 503).json(status);
   });
-  app.post('/api/tts', (req, res) => {
+  let preparing = 0;
+  const preprocessing = new Set();
+  app.post('/api/tts', async (req, res) => {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    let preparationTimer, preparationExpired = false;
+    preprocessing.add(controller);
+    res.once('close', cancel);
     try {
       const { text, voice = VOICE, speed = 0 } = req.body || {};
       if (typeof text !== 'string' || !text.trim()) { sendError(res, 400, 'text 必须为非空文本'); return; }
@@ -265,10 +273,20 @@ async function createCpuService(overrides = {}) {
           !Number.isInteger(Number(speed)) || Number(speed) < -10 || Number(speed) > 10) {
         sendError(res, 400, 'speed 必须为 -10 到 10 的整数'); return;
       }
-      pool.enqueue(res, frontend.textToPhonemeChunks(text, table), Number(speed));
+      if (preparing + pool.queue.length >= options.maxQueueLength + options.workerCount) { sendError(res, 503, 'TTS 队列已满'); return; }
+      preparing += 1;
+      preparationTimer = setTimeout(() => { preparationExpired = true; controller.abort(); }, options.queueTimeoutMs);
+      let chunks;
+      try { chunks = await frontend.textToPhonemeChunksAsync(text, table, { signal: controller.signal }); }
+      finally { preparing -= 1; }
+      if (!res.destroyed) pool.enqueue(res, chunks, Number(speed));
     } catch (error) {
       // 前处理错误只含输入规则或缺失音素，不包含模型授权和运行库异常。
-      sendError(res, 422, error.message);
+      sendError(res, pool.closed || preparationExpired ? 503 : (error.status || 422), preparationExpired ? 'TTS 前处理排队超时' : error.message);
+    } finally {
+      clearTimeout(preparationTimer);
+      preprocessing.delete(controller);
+      res.removeListener('close', cancel);
     }
   });
   app.use((error, req, res, next) => sendError(res, error.type === 'entity.too.large' ? 413 : 400, '请求体无效'));
@@ -285,6 +303,7 @@ async function createCpuService(overrides = {}) {
       return server.address();
     },
     async close() {
+      for (const controller of preprocessing) controller.abort();
       await pool.close();
       if (!server) return;
       server.closeIdleConnections?.();

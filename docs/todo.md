@@ -729,5 +729,5 @@
 - [subproject/aasc-game 待办](../subproject/aasc-game/docs/todo.md)
 - [subproject/aasc-hie 待办](../subproject/aasc-hie/docs/todo.md)
 - [subproject/retop 待办](../subproject/retop/docs/todo.md)
-- 待生产替代验收 [2026-12-04] 独立 CPU TTS 实验已接入，继续补任意英文/多音色、数词变调与韵律、极限语速听感和长期稳定性；通过后才替换 Wine 默认。见 `docs/task/2026-12-04_独立CPU语音合成接入AASC.md`。
+- 待晓晓生产质量验收 [2026-12-04] 通用英文及主要韵律规则已补，用户取消其他音色；继续验证专名/同形异音、与微软的词边界和第三声差异、极限语速人工听感与长期稳定性，通过后才切换 Wine 默认。见 `docs/task/2026-12-04_晓晓CPU英文与韵律补齐.md`。
 - 待既有 TTS 回归归因 [2026-12-04] `test:mmd-production:tts` 为 14 通过/10 失败，包含聊天夹具缺少 GPU 配置/DOM 依赖及浏览器按钮；与独立 CPU 专项分开，见同日 CPU 接入任务的失败记录。

@@ -64,7 +64,11 @@ async function main() {
     const texts = ['你好，这是微软语音合成测试。', '今天天气很好，欢迎来到这里。',
       '今天是2026年12月4日，完成了25%。', '现在是12:30，温度是-3.5度。',
       '重庆银行重新行走，音乐快乐。', '你好，hello world，CPU和GPU。',
-      '“你好”；请问：你好？欢迎！再见……', '让汽车摧毁古怪。'];
+      '“你好”；请问：你好？欢迎！再见……', '让汽车摧毁古怪。',
+      'The quick brown fox jumps over the lazy dog.', "Don't stop, we're testing version 3.5.",
+      'Extraordinary opportunities require careful preparation.', 'Dr. Smith bought 12 apples for $3.50.',
+      '你好，this is a completely new English sentence！', '妈妈看看孩子的衣服，吃过饭了吗？',
+      'The café serves tea.'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);
@@ -79,6 +83,9 @@ async function main() {
     const concurrent = await Promise.all(Array.from({ length: 12 }, () => synth(texts[0])));
     assert.ok(concurrent.every(({ audio }) => audio.equals(baseline)));
     report.concurrent12Ms = performance.now() - concurrentStart;
+    const englishStart = performance.now();
+    await Promise.all(Array.from({ length: 6 }, (_, index) => synth(`This is concurrent English request ${index}.`)));
+    report.concurrentEnglish6Ms = performance.now() - englishStart;
     const long = await synth('欢迎使用语音服务，这是长文本合成测试。'.repeat(20));
     report.longText = long.record;
     fs.writeFileSync(path.join(output, 'long.wav'), long.audio);
@@ -113,7 +120,7 @@ async function main() {
     const name = await tts.generateTTS('你好，这是微软语音合成测试。');
     assert.ok(cache.getAudio(name).buffer.equals(baseline));
     report.aascHttpClientAndMemoryAudio = true;
-    for (const body of [{ text: 'unverifiedword' }, { text: '你好', voice: 'other' }, { text: '你好😀' }]) {
+    for (const body of [{ text: '<speak>你好</speak>' }, { text: '你好', voice: 'other' }, { text: '你好😀' }]) {
       const response = await fetch(`${base}/api/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       assert.equal(response.status, 422);
     }
@@ -128,6 +135,7 @@ async function main() {
   }
   console.log(JSON.stringify({ output, passed: report.passed, startupMs: report.startupMs,
     syntheses: report.cases.length, concurrent12Ms: report.concurrent12Ms,
+    concurrentEnglish6Ms: report.concurrentEnglish6Ms,
     longTextMs: report.longText.ms, longAudioSeconds: report.longText.seconds,
     activeDisconnectRecovered: report.activeDisconnectRecovered, nativeCrashRecovered: report.nativeCrashRecovered,
     aascHttpClientAndMemoryAudio: report.aascHttpClientAndMemoryAudio }, null, 2));

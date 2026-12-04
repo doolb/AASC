@@ -40,6 +40,17 @@ export function normalizeText(text) {
   if ([...text].length > 512) throw new Error('实验文本最多 512 个字符');
   if (/[\p{Cc}\p{Cf}]/u.test(text.replace(/[\n\r\t]/gu, ''))) throw new Error('文本包含不支持的控制字符');
   let value = text.normalize('NFKC').trim().replace(/−/gu, '-');
+  if (/[\uE100-\uE2FF]/u.test(value)) throw new Error('文本包含不支持的占位字符');
+  // 英文片段交给英文前端处理数值/缩合词，避免英文句子里的数字被强制读成中文。
+  const englishSpans = [];
+  value = value.replace(/[\p{Script=Latin}0-9][\p{Script=Latin}0-9 \t'’.,:/%$€£+_-]*/gu, (span) => {
+    if (!/\p{Script=Latin}/u.test(span)) return span;
+    const placeholder = String.fromCharCode(0xE100 + englishSpans.length);
+    const titles = { mr: 'Mister', mrs: 'Missus', ms: 'Miss', dr: 'Doctor', prof: 'Professor' };
+    englishSpans.push(span.replace(/\b(Mr|Mrs|Ms|Dr|Prof)\.(?=\s+[A-Za-z])/giu, (_, title) => titles[title.toLowerCase()])
+      .replace(/\be\.g\./giu, 'for example').replace(/\bi\.e\./giu, 'that is'));
+    return placeholder;
+  });
   value = value.replace(/(\d{4})-(\d{1,2})-(\d{1,2})/gu, (_, year, month, day) => {
     const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
     if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() + 1 !== Number(month) || date.getUTCDate() !== Number(day)) throw new Error('日期无效');
@@ -54,12 +65,19 @@ export function normalizeText(text) {
   value = value.replace(/([+-]?\d+(?:\.\d+)?)%/gu, (_, raw) => `百分之${numberText(raw)}`);
   value = value.replace(/(\d{2,4})年/gu, (_, year) => `${[...year].map((n) => digits[n]).join('')}年`);
   value = value.replace(/[+-]?\d+(?:\.\d+)?/gu, numberText);
+  value = value.replace(/[\uE100-\uE2FF]/gu, (placeholder) => englishSpans[placeholder.charCodeAt(0) - 0xE100]);
   // 引号不发音，括号作为停顿；省略号合并为句末，换行保留为句边界。
-  value = value.replace(/[“”‘’「」『』"']/gu, '').replace(/[()\[\]{}]/gu, ',')
-    .replace(/(?:\.{3,}|…+)/gu, '。').replace(/[—–]+/gu, ',')
+  value = value.replace(/(?<=\p{Script=Latin})[‘’](?=\p{Script=Latin})/gu, "'")
+    .replace(/[“”‘’「」『』"]/gu, '').replace(/(?<!\p{Script=Latin})'|'(?!\p{Script=Latin})/gu, '')
+    .replace(/[()\[\]{}]/gu, ',')
+    .replace(/(?:\.{3,}|…+)/gu, '…').replace(/[—–]+/gu, ',')
     .replace(/[\r\n]+/gu, '。').replace(/[\t ]+/gu, ' ')
     .replace(/[，]/gu, ',').replace(/[；]/gu, ';').replace(/[：]/gu, ':')
     .replace(/[！？]/gu, (mark) => mark === '！' ? '!' : '?');
+  value = value.replace(/[,;:。.!?、…]{2,}/gu, (marks) => {
+    const strong = [...marks].filter((mark) => /[。.!?]/u.test(mark));
+    return strong.at(-1) || [...marks].at(-1);
+  });
   if ([...value].length > 1024) throw new Error('规范化文本最多 1024 个字符');
   return value;
 }

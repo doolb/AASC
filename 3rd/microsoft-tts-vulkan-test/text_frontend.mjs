@@ -1,9 +1,11 @@
-/** 中文音素前处理实验；只支持经验证的音节，不作为生产语音前端。 */
+/** 独立 CPU 中英文音素和韵律前端；模型质量仍需持续对照验收。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pinyin } from '../../src/apps/web-mediacenter/ui/public/js/vendor/pinyin-pro/3.29.5/dist/esm/index.mjs';
 import { normalizeText } from './text_normalizer.mjs';
+import { englishToPhones } from './english_frontend.mjs';
+import { contextualReadings, wordTones, splitProsodyText } from './prosody.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const syllables = JSON.parse(fs.readFileSync(path.join(project, 'data/zh-syllables.json'), 'utf8'));
@@ -12,7 +14,7 @@ const pitch = { 0: ['m', 'm'], 1: ['h', 'h'], 2: ['l', 'h'], 3: ['l', 'l'], 4: [
 const punctuation = new Map([
   ['，', 'punc,'], [',', 'punc,'], ['。', 'punc。'], ['.', 'punc.'],
   ['！', 'punc!'], ['!', 'punc!'], ['？', 'punc?'], ['?', 'punc?'],
-  [';', 'punc;'], [':', null], ['、', 'punc、']
+  [';', 'punc;'], [':', null], ['、', 'punc、'], ['…', 'punc.']
 ]);
 const sentenceEnds = new Set(['。', '.', '！', '!', '？', '?']);
 
@@ -40,30 +42,33 @@ export function loadPhoneTable(modelDir) {
 function wordPhones(word, readings) {
   const characters = Array.from(word);
   if (readings.length !== characters.length) throw new Error('中文拼音数量与输入不一致');
-  const items = readings.map((reading) => {
+  const items = wordTones(word, readings.map((reading) => {
     const match = /^([a-zv]+)([0-5])$/u.exec(reading);
     if (!match || !syllables[match[1]]) throw new Error(`未验证拼音：${reading}`);
     return { spelling: match[1], tone: Number(match[2]) };
-  });
-  // 样本验证“早上”的“上”为轻声；其他轻声依赖已有拼音词典结果。
-  if (word === '早上' && items.length === 2) items[1].tone = 0;
+  }));
   return items.flatMap((item, index) => {
     // 相邻第三声的前一个读第二声；逐对处理可覆盖连续三个第三声。
-    const tone = item.tone === 3 && items[index + 1]?.tone === 3 ? 2 : item.tone;
+    const tone = item.tone;
     const [initial, first, last] = syllables[item.spelling];
     const result = [initial, `${first}_${pitch[tone][0]}`, `${last}_${pitch[tone][1]}`];
     return index ? ['-', ...result] : result;
   });
 }
 
-function normalizedToPhonemes(normalized, table) {
+function languageSpans(normalized) {
+  const atom = "(?:[+$€£-]?\\d+(?:[,:./-]\\d+)*(?:%|\\p{Script=Latin}+)?|\\p{Script=Latin}+(?:['’-][\\p{Script=Latin}0-9]+)*)";
+  return normalized.match(new RegExp(`\\p{Script=Han}+|${atom}(?:[ \\t]+${atom})*|[^\\p{Script=Han}\\p{Script=Latin}0-9]`, 'gu')) || [];
+}
+
+function normalizedToPhonemes(normalized, table, resolvedEnglish = new Map()) {
   if (!(table instanceof Map)) throw new Error('必须提供模型音素表');
   if (typeof Intl.Segmenter !== 'function') throw new Error('运行环境不支持中文分词');
   const segments = [];
-  for (const span of normalized.match(/\p{Script=Han}+|[A-Za-z]+|[^\p{Script=Han}A-Za-z]/gu) || []) {
+  for (const span of languageSpans(normalized)) {
     if (/^\s+$/u.test(span)) continue;
-    if (!/^\p{Script=Han}+$/u.test(span)) { segments.push({ text: span }); continue; }
-    const readings = pinyin(span, { type: 'array', toneType: 'num', v: true, toneSandhi: true });
+    if (!/^\p{Script=Han}+$/u.test(span)) { segments.push({ text: span, phones: resolvedEnglish.get(span) }); continue; }
+    const readings = contextualReadings(span, pinyin(span, { type: 'array', toneType: 'num', v: true, toneSandhi: true }));
     let position = 0;
     for (const { segment } of new Intl.Segmenter('zh-CN', { granularity: 'word' }).segment(span)) {
       const length = [...segment].length;
@@ -90,11 +95,14 @@ function normalizedToPhonemes(normalized, table) {
   let needStart = true;
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index].text;
-    if (/^\p{Script=Han}+$/u.test(segment) || /^[A-Za-z]+$/u.test(segment)) {
+    if (/^\p{Script=Han}+$/u.test(segment) || /^[+$€£-]?[\p{Script=Latin}0-9]/u.test(segment)) {
       if (needStart) result.push('br0');
       else if (previousWord) result.push('br1');
-      const phones = segments[index].readings ? wordPhones(segment, segments[index].readings) : english[segment.toLowerCase()];
-      if (!phones) throw new Error(`未验证英文词：${segment}`);
+      const words = segment.trim().split(/\s+/u);
+      const known = words.every((word) => Object.hasOwn(english, word.toLowerCase())) ? words.flatMap((word, position) =>
+        position ? ['br1', ...english[word.toLowerCase()]] : english[word.toLowerCase()]) : null;
+      const phones = segments[index].readings ? wordPhones(segment, segments[index].readings) : (segments[index].phones || known);
+      if (!phones) throw new Error('英文片段需要异步发音转换');
       result.push(...phones);
       previousWord = true;
       needStart = false;
@@ -123,26 +131,35 @@ export function textToPhonemes(text, table) {
 }
 
 /** 按句末或最长 80 字分块，限制解码器重复计算历史的成本；不会丢弃文字。 */
-export function textToPhonemeChunks(text, table) {
-  const normalized = normalizeText(text);
-  const chunks = [];
-  let current = '';
-  for (const token of normalized.match(/[A-Za-z]+|[^A-Za-z]/gu) || []) {
-    if ([...current].length + token.length > 80 && current) { chunks.push(current); current = ''; }
-    current += token;
-    if (sentenceEnds.has(token) || [...current].length >= 80) {
-      chunks.push(current); current = '';
-    }
-  }
-  if (current.trim()) chunks.push(current);
-  const readable = chunks.filter((chunk) => /[\p{Script=Han}A-Za-z]/u.test(chunk));
+function splitChunks(normalized) {
+  const chunks = splitProsodyText(normalized);
+  const readable = chunks.filter((chunk) => /[\p{Script=Han}\p{Script=Latin}]/u.test(chunk));
   for (const chunk of chunks) {
-    if (!/[\p{Script=Han}A-Za-z]/u.test(chunk) && [...chunk].some((char) => !/\s/u.test(char) && !punctuation.has(char))) {
+    if (!/[\p{Script=Han}\p{Script=Latin}]/u.test(chunk) && [...chunk].some((char) => !/\s/u.test(char) && !punctuation.has(char))) {
       throw new Error('实验前处理暂不支持该字符');
     }
   }
   if (!readable.length) throw new Error('文本没有可朗读内容');
-  const result = readable.map((chunk) => normalizedToPhonemes(chunk, table));
+  return readable;
+}
+
+export function textToPhonemeChunks(text, table) {
+  return chunksToIds(splitChunks(normalizeText(text)), table);
+}
+
+function chunksToIds(chunks, table, resolved) {
+  const result = chunks.map((chunk) => normalizedToPhonemes(chunk, table, resolved));
   if (result.reduce((count, ids) => count + ids.length, 0) > 4096) throw new Error('音素总数超过 4096');
   return result;
+}
+
+export async function textToPhonemeChunksAsync(text, table, options = {}) {
+  const chunks = splitChunks(normalizeText(text));
+  if (chunks.some((chunk) => /[^\p{Script=Han}\p{Script=Latin}0-9\s'.,!?;:。、…+$€£/%-]/u.test(chunk))) {
+    throw new Error('实验前处理暂不支持该字符');
+  }
+  const resolved = new Map();
+  const spans = new Set(chunks.flatMap(languageSpans).filter((span) => /^[+$€£-]?[\p{Script=Latin}0-9]/u.test(span)));
+  for (const span of spans) resolved.set(span, await englishToPhones(span, options));
+  return chunksToIds(chunks, table, resolved);
 }

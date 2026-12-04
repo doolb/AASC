@@ -4,9 +4,9 @@
 
 - 新增数值规范化，支持整数、小数、百分数、ISO 日期、年份、时间和常用标点；限定字符数、规范化长度和音素数，未知符号或发音明确拒绝。
 - 修正 `che/cui/guai/rang` 四个音节，移除未可靠验证的 `kei`。常见数字组合避免插入逐字词间停顿；上下文拼音仍使用已有 pinyin-pro，韵律不是微软完整实现。
-- 已验证英文词表只覆盖 AASC、hello、world、test、server、Microsoft、Windows、Linux、Android、CPU、GPU；不提供未知词猜读或跨语言回退。
-- `cpu_worker.py` 通过有界逐行 JSON 协议常驻加载模型，按句/80 字边界分段，句间清空流状态。语速由 FFmpeg atempo 在音频之后处理，比例 `max(1/3, 1 + speed/10)` 来自受控观察，未人工验收极限听感。
-- `3rd/tts-server/tts-cpu.js` 和 AASC `tts.server` 显式 CPU 入口可调用此实现。仍不实现 Windows 16 位饱和乘加，不切换默认，不宣称支持任意文本或多音色。
+- 原 11 词映射继续作为兼容覆盖；`english_frontend.mjs` 已增加通用英文 IPA 转模型音素、重音、音节及缩合词处理，实际音频仍由微软 CPU 模型生成。
+- `cpu_worker.py` 通过有界逐行 JSON 协议常驻加载模型，按句/约 80 字词组或弱标点边界分段，句间清空流状态。`prosody.mjs` 补充重复动词轻声、序列数字和连续标点，完整微软韵律仍未等价。语速由 FFmpeg atempo 在音频之后处理，比例 `max(1/3, 1 + speed/10)` 来自受控观察，未人工验收极限听感。
+- `3rd/tts-server/tts-cpu.js` 和 AASC `tts.server` 显式 CPU 入口可调用此实现。仍不实现 Windows 16 位饱和乘加，不切换默认，不宣称所有文本发音或韵律均与微软等价；用户只需晓晓。
 
 ## 正式模型加载与前处理研究（进行中，2026-12-04）
 
