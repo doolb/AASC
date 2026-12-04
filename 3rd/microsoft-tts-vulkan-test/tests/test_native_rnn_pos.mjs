@@ -84,3 +84,17 @@ test('多音字候选只在词阈值达标时转换，并保持float32相等边�
   for (const label of ['O', 'o', 'UNI', 'uni']) assert.equal(selectNativePolyphonyCandidate(thresholds, '行', { label, confidence: 1 }), null);
   assert.throws(() => selectNativePolyphonyCandidate(thresholds, '行', { label, confidence: NaN }), /无效/u);
 });
+
+test('压缩Trie直接查询保持最长前缀、兄弟节点和不匹配终止', () => {
+  const bytes = Buffer.alloc(68);
+  bytes.writeUInt16LE(1); bytes.writeUInt16LE(1, 12); bytes.writeUInt32LE(2, 20);
+  bytes.writeUInt32LE(3, 28); bytes.writeUInt32LE(64, 40); bytes.writeUInt16LE(256, 48);
+  bytes.writeUInt32LE(0x560061, 52); bytes.writeUInt32LE(0x10061, 56); bytes.writeUInt32LE(0x30062, 60);
+  bytes.set([0, 2, 1, 2], 64);
+  const trie = parseNativeVocabTrie(bytes);
+  assert.deepEqual(trie.lookup('aa'), { index: 0, matched: 2 });
+  assert.deepEqual(trie.lookup('abx'), { index: 1, matched: 2 });
+  for (const text of ['a', 'ac', 'b']) assert.deepEqual(trie.lookup(text), { index: -1, matched: 0 });
+  for (const text of ['', '\0', 'a'.repeat(513), null]) assert.throws(() => trie.lookup(text), /无效/u);
+  assert.equal(trie.wordAt(0), 'aa'); assert.equal(trie.wordAt(1), 'ab');
+});

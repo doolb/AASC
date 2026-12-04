@@ -65,6 +65,28 @@ export function parseNativeVocabTrie(input) {
     range(item.payload, 3); return stream + bytes.readUIntBE(item.payload, 3);
   };
   return Object.freeze({ count,
+    lookup(text) {
+      if (typeof text !== 'string' || !text.length || text.length > 512 || text.includes('\0')) throw new Error('词汇查询输入无效');
+      const cursor = { at: stream, end: 0 }; let rank = -1, position = 0, answer = { index: -1, matched: 0 };
+      for (let steps = 0; steps < 200000; steps += 1) {
+        const item = node(cursor);
+        if (item.flags & 1) rank += 1;
+        skip(cursor, item);
+        if (item.char !== text[position]) {
+          rank += item.descendants;
+          if (item.flags & 2) return answer;
+          continue;
+        }
+        position += 1;
+        if (item.flags & 1) {
+          if (rank < 0 || rank >= count) throw invalid();
+          answer = { index: rank, matched: position };
+        }
+        if (position === text.length || !(item.flags & 0x10)) return answer;
+        cursor.at = child(cursor, item); cursor.end = 0; range(cursor.at, 1);
+      }
+      throw invalid();
+    },
     wordAt(rank, budget = { left: 200000 }) {
       if (!Number.isInteger(rank) || rank < 0 || rank >= count) throw new Error('词汇索引无效');
       const cursor = { at: stream, end: 0 }; let word = '';

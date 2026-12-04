@@ -1,3 +1,6 @@
+import { nativeCaseInsensitiveText } from './native_case.mjs';
+import { nativeCrfCharacterContext, nativeCrfContextFeatures } from './native_crf_context.mjs';
+import { loadNativeCrfModels } from './native_crf.mjs';
 import { loadNativePolyphonyRnn, selectNativePolyphonyCandidate } from './native_polyphony_rnn.mjs';
 /** 显式隔离参考：原分词/音节化与独立实现比较；所有模型和报告只留本机。 */
 import fs from 'node:fs';
@@ -651,14 +654,94 @@ async function tnEnglish(exe, dll, modelDirectory) {
   return { cases: texts.length, elapsedMs: performance.now() - started, mismatches, records, classDifferences, characterCases: 65536, scope: '英文普通输入无词汇上下文参考；不等于服务英文前端完整复刻' };
 }
 
+async function crfCase(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], filename = path.join(modelDirectory, 'MSTTSLocZhCN.dat');
+  const bmp = (await runProbe(exe, dll, filename, '', ['0', 'fold'])).trim();
+  const astral = (await runProbe(exe, dll, filename, '', ['0', 'fold-astral'])).trim();
+  if (bmp.length !== 65536 * 4 || astral.length !== 1048576 * 8) throw new Error('原大小写参考不完整');
+  const hex = (word) => word.split('').map((ch) => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  for (let code = 1; code <= 0x10ffff; code += 1) {
+    const expected = code < 65536 ? bmp.slice(code * 4, code * 4 + 4) : astral.slice((code - 65536) * 8, (code - 65535) * 8);
+    if (hex(nativeCaseInsensitiveText(String.fromCodePoint(code))) !== expected) mismatches.push(code);
+  }
+  return { cases: 0x10ffff, mismatches, elapsedMs: performance.now() - started, scope: '晓晓中英词对象的大写归一化，覆盖BMP及全部补充平面；不等于缩写拆分或专名发音' };
+}
+
+async function crfContext(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], records = [];
+  let cases = 0, tokenCases = 0, featureCases = 0;
+  const hex = (word) => word.split('').map((ch) => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  const unhex = (word) => (word.match(/.{4}/gu) ?? []).map((unit) => String.fromCharCode(parseInt(unit, 16))).join('');
+  for (const language of ['ZhCN', 'EnUS']) {
+    const models = loadNativeCrfModels(modelDirectory, language), [name, model] = models.entries().next().value;
+    const sequences = [[name], ['', name, ''], ['南京', '', name, '行长', '来了'], ['一', '二', '三', name, '五', '六', '七'],
+      ['Hello', name, 'WORLD'], ['ÉİＡ', name, '😀'], ['^', '/', name, '_B']];
+    // 从词典中选实际邻词，让参考不仅覆盖未知特征，也覆盖资源中有权重的索引。
+    for (let rank = 0; rank < model.featureCount && sequences.length < 160; rank += 1) {
+      const feature = model.featureAt(rank);
+      if (feature.startsWith('U14:') && !feature.includes('_B')) sequences.push([feature.slice(4), name, '的']);
+      if (feature.startsWith('U18:') && !feature.includes('_B')) sequences.push(['的', name, feature.slice(4)]);
+    }
+    const input = sequences.map((words) => `${words.length} ${words.map((word) => `${word.length} ${word.split('').map((ch) => ch.charCodeAt(0).toString(16)).join(' ')}`).join(' ')}`).join('\n') + '\n';
+    const reference = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), input, ['0', 'contexts'])).trim().split('\n').map(JSON.parse);
+    if (reference.length !== sequences.length) throw new Error('原CRF上下文参考不完整');
+    sequences.forEach((words, sequence) => {
+      const expected = reference[sequence];
+      if (expected.length !== words.length) throw new Error('原CRF词对象数量错误');
+      const folded = words.map(nativeCaseInsensitiveText);
+      if (JSON.stringify(folded) !== JSON.stringify(expected.map((token) => unhex(token.folded)))) mismatches.push({ stage: 'case', language, words });
+      words.forEach((word, index) => {
+        const actual = nativeCrfCharacterContext(words, index), item = expected[index];
+        const features = nativeCrfContextFeatures(model, words, index);
+        tokenCases += 1; featureCases += features.length;
+        if (item.status || hex(actual.previous) !== item.previous || hex(actual.next) !== item.next ||
+            JSON.stringify(features.map((feature) => feature.index)) !== JSON.stringify(item.indices)) {
+          mismatches.push({ language, words, index, actual, features, reference: item });
+        }
+      });
+      cases += 1;
+    });
+    records.push({ language, model: name, sequences: sequences.length });
+  }
+  return { cases, tokenCases, featureCases, records, mismatches, elapsedMs: performance.now() - started,
+    scope: '原单词多音字CRF大小写属性、上下文窗口和模板索引；尚非完整解码与整句韵律' };
+}
+
+async function crfModels(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], languages = [];
+  let cases = 0, featureCases = 0, scoreCases = 0;
+  const hex = (word) => word.split('').map((ch) => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  for (const language of ['ZhCN', 'EnUS']) {
+    const models = loadNativeCrfModels(modelDirectory, language);
+    if (!models) throw new Error('缺少原CRF资源');
+    let index = 0;
+    for (const [name, model] of models) {
+      const reference = JSON.parse(await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), '', [String(index), 'sample']));
+      if (JSON.stringify(reference.labels) !== JSON.stringify(model.labels.map(hex))) mismatches.push({ stage: 'labels', language, name });
+      for (const feature of reference.features) {
+        featureCases += 1;
+        if (feature.id !== feature.rank || model.featureIndex(model.featureAt(feature.rank)) !== feature.id || hex(model.featureAt(feature.rank)) !== feature.word || feature.matched !== feature.word.length / 4) mismatches.push({ stage: 'feature', language, name, ...feature });
+      }
+      for (const score of reference.scores) {
+        scoreCases += 1;
+        const unary = model.scoreUnigram(score.indices, score.label), binary = model.scoreBigram(score.binaryIndices, score.prior, score.label);
+        if (Math.abs(unary - score.unary) > Math.max(1e-6, Math.abs(unary) * 1e-8) || Math.abs(binary - score.binary) > Math.max(1e-6, Math.abs(binary) * 1e-8)) mismatches.push({ stage: 'score', language, name, unary, binary, reference: score });
+      }
+      index += 1; cases += 1;
+    }
+    languages.push({ language, models: models.size, features: [...models.values()].reduce((sum, model) => sum + model.featureCount, 0) });
+  }
+  return { cases, featureCases, scoreCases, languages, mismatches, elapsedMs: performance.now() - started, scope: 'CRF资源、特征索引及局部评分；尚非完整上下文特征和序列解码' };
+}
+
 async function main() {
-  const mode = process.argv[2], actions = { 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

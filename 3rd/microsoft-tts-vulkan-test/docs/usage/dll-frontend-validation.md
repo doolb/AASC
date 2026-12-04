@@ -90,3 +90,5 @@ npm run probe:dll-pos-lexical
 `npm run probe:dll-yi-bu`：显式隔离Wine验证一/不变调7774例和65536码元大小写分类，仅日志与报告进入.cache；CPU服务不加载DLL。
 
 `npm run probe:dll-rnn-polyphony`：隔离验证原中文RNN词库、269序列逐帧得分/概率和900候选门槛；资源只在内存和本机.cache中使用。`npm run probe:dll-rnn-pos`验证共享核心的英文回归。
+
+`npm run probe:dll-crf-models` 显式读取本机中英文CRF资源，并启动隔离Wine参考比较标签、抽样特征和单/双项评分。`npm run probe:dll-crf-context` 对照原真实词对象的字符窗口及上下文模板，折叠属性已改为独立实现并逐词比较。`npm run probe:dll-crf-case` 比较原大小写归一化的全部非NUL BMP码元和补充平面，共1114111项；不覆盖缩写拆分、专名选择或整句韵律。普通自测不依赖Wine。
