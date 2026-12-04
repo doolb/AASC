@@ -34,5 +34,5 @@ try{
     }
     for(let id=0;id<=20;id++)if(ref.attributes[id].status<0||ref.attributes[id].value!==step.attributes[id])throw new Error(`原类别上下文不一致：属性 ${id}`);
   }
-  console.log(JSON.stringify({words:result.words.length,attributes:captures.length*21,matched:true,scope:'无属性单段中文请求的独立输入、分词、词性及类别分类；来源起始偏移取自原参考'}));
+  console.log(JSON.stringify({words:result.words.length,attributes:captures.length*21,matched:true,scope:'单段中文请求的独立输入、分词、受限实体属性、词性及类别分类；来源起始偏移取自原参考'}));
 }catch(error){console.error(error.message);process.exitCode=1;}
