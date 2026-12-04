@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadNativeWordBreaker, nativeCharacterClass, nativeWordsFromLabels } from './native_wordbreaker.mjs';
 import { loadNativeSyllables } from './native_syllables.mjs';
+import { pruneTnForest } from './native_tn_forest.mjs';
+import { tnForestCases } from './tests/fixtures/tn_forest_cases.mjs';
 import { collectTnRawCandidates } from './native_tn_output.mjs';
 import { recognizeTnPrefix } from './native_tn_matcher.mjs';
 import { loadNativeTnNetwork, isNativeTnSpace } from './native_tn_network.mjs';
@@ -316,14 +318,35 @@ async function tnPrefix(exe, dll, modelDirectory) {
     scope: '中文网络普通输入、mode=2、sp:default的前缀匹配范围；独立脚本前候选与原函数结果树的非禁用候选集合比较；不保证原树结构/排序、属性继承和完整规范化' };
 }
 
+/** 人工共享森林逐节点比较，不能替代真实文本森林构造验证。 */
+async function tnForest(exe, dll, modelDirectory) {
+  const cases = tnForestCases(), mismatches = [];
+  let elapsedMs = 0;
+  for (let offset = 0; offset < cases.length; offset += 32) {
+    const batch = cases.slice(offset, offset + 32);
+    const input = batch.map(({ root, nodes }) => [nodes.length, root,
+      ...nodes.flatMap((node) => [node.type === 'choice' ? 1 : 0, node.cost, node.children.length, ...node.children])].join(' ')).join('\n') + '\n';
+    const reference = (await runProbe(exe, dll, modelDirectory, input)).trim().split('\n').map(JSON.parse);
+    if (reference.length !== batch.length) throw new Error('原森林参考数量不符');
+    const started = performance.now();
+    for (let index = 0; index < batch.length; index += 1) {
+      const result = pruneTnForest(batch[index]);
+      const actual = result.nodes.map(({ active, children }) => ({ active, children }));
+      if (JSON.stringify(actual) !== JSON.stringify(reference[index])) mismatches.push({ case: offset + index, actual, reference: reference[index] });
+    }
+    elapsedMs += performance.now() - started;
+  }
+  return { cases: cases.length, elapsedMs, mismatches, scope: '人工拓扑 DAG 的原 1519b4 排序和保留数量；尚非真实文本森林构造或完整 TN' };
+}
+
 async function main() {
-  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput };
-  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker、syllables 、tn-network、tn-prefix 或 tn-output 探针');
+  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest };
+  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker、syllables 、tn-network、tn-prefix 、tn-output 或 tn-forest 探针');
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output' }[mode];
+  const sourceName = { syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

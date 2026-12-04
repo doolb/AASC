@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-04] 独立移植原 TN 森林剪枝并建立直接 DLL 对照。
+  - `native_tn_forest.mjs`、`dll-tn-forest-reference.c`、`probe_dll_frontend.mjs`：193组人工共享图的候选顺序/保留数量全部一致，覆盖原 CRT 同分排序、float32窗口、规模阈值及65536边界。
+  - 新增4项无模型回归，Python25、Node59、HTTP/任务16共100项通过。真实森林构造和脚本尚未完成，75/556文本候选差异仍未修复；未接服务，Wine默认和CPU实验状态不变。
+  - 同步design/spec/task/todo/usage。无模型、授权、捕获数据、反编译及音频入Git；Offline状态不变，未构建/发布。
+
+
 - ✅ [2026-12-04] 恢复 TN 输出组/叶属性，并修复候选来源过早丢弃。
   - `native_tn_network.mjs`、新增 `dll-tn-output-reference.c`：213483次原输出组对照一致；修正Unicode空白分类，全部65536 UTF16值与原运行库一致。
   - `native_tn_matcher.mjs`保留同分及更高代价的不同来源，新增`native_tn_output.mjs`有界候选投影；原探针按共享节点ID输出，避免重复展开。候选集合差异168→75/556，前缀范围仍556/556一致；严格输出探针仍失败，未宣称原森林剪枝、脚本或完整规范化完成。
