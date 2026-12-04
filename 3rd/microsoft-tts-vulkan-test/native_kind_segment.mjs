@@ -1,4 +1,5 @@
-/** 原160a08句段起点及类别属性10/11；词状态和组关系由调用方提供。 */
+/** 原160a08句段起点及类别属性10/11/18；词状态和组关系由调用方提供。 */
+import {getNativeKindPosName} from './native_kind_context.mjs';
 const invalid=()=>new Error('原类别句段输入无效或未覆盖');
 export function getNativeKindSegment(words,index){
   if(!Array.isArray(words)||!words.length||words.length>1024||!Number.isInteger(index)||index<0||index>=words.length)throw invalid();
@@ -20,4 +21,15 @@ export function getNativeKindSegment(words,index){
     if(text.length>65536)throw invalid();
   }
   return Object.freeze({start,10:count,11:text});
+}
+
+/** 依据本地词性定义生成原句段词/词性字符串，空结果映射为空指针。 */
+export function getNativeKindSegmentPos(words,index,definitions){
+  if(!definitions||!Array.isArray(definitions.attributes))throw invalid();
+  const {start}=getNativeKindSegment(words,index);let text='';
+  if(start!==null)for(let position=start;position<words.length;position++){
+    const word=words[position];if(word.kind!==0)continue;
+    text+=`${word.text}/${getNativeKindPosName(definitions,word.tag)} `;if(text.length>65536)throw invalid();
+  }
+  return text||null;
 }

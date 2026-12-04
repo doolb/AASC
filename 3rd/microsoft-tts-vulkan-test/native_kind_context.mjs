@@ -9,9 +9,12 @@ export function getNativeKindNeighbors(words,index){
 export function getNativeKindNeighborPos(words,index,definitions){
   getNativeKindNeighbors(words,index);
   if(!definitions||!Array.isArray(definitions.attributes)||!Number.isInteger(definitions.defaultTag)||definitions.defaultTag<0||definitions.defaultTag>65535)throw new Error('原类别邻词性定义无效');
-  const name=(word)=>{
-    const tag=word?.tag??definitions.defaultTag;if(!Number.isInteger(tag)||tag<0||tag>65535)throw new Error('原类别邻词性编号无效');
-    const value=definitions.attributes[tag]?.name;if(typeof value!=='string'||!value.length||value.includes('\0'))throw new Error('原类别邻词性编号未覆盖');return value;
-  };
+  const name=(word)=>getNativeKindPosName(definitions,word?.tag??definitions.defaultTag);
   return Object.freeze({16:name(words[index-1]),17:name(words[index+1])});
+}
+
+/** 原词性编号到本地词性名称的受限映射。 */
+export function getNativeKindPosName(definitions,tag){
+  if(!definitions||!Array.isArray(definitions.attributes)||!Number.isInteger(tag)||tag<0||tag>65535)throw new Error('原类别词性编号无效');
+  const value=definitions.attributes[tag]?.name;if(typeof value!=='string'||!value.length||value.includes('\0'))throw new Error('原类别词性编号未覆盖');return value;
 }
