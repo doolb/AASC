@@ -13,6 +13,6 @@ test('原星号只扫描词内且遇斜线停止',()=>{
   assert.equal(apply(20,'Ax','a*'),false);assert.equal(apply(20,'','*'),false);
 });
 test('谓词拒绝未知运算、类型错误和未经验证的非ASCII大小写',()=>{
-  assert.throws(()=>apply(11,'中文','中文'));assert.throws(()=>apply(11,'a',3));
+  assert.equal(apply(11,'中文','中文'),true);assert.equal(apply(11,'中文','甲'),false);assert.throws(()=>apply(11,'甲文','乙文'));assert.throws(()=>apply(11,'a',3));
   assert.throws(()=>apply(1,0x100000000,0));assert.throws(()=>apply(6,'a\0','a'));assert.throws(()=>apply(99,'a','a'));
 });

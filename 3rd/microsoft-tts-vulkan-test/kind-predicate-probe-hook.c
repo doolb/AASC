@@ -6,11 +6,11 @@ static void run_predicate_probe(void){
  if(!n||n>=sizeof(dir))failed=1;
  FILE *f=NULL;if(!failed){snprintf(filename,sizeof(filename),"%s\\predicate-probe.txt",dir);f=fopen(filename,"wb");if(!f)failed=1;}
  HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)failed=1;
- wchar_t generated[161][4];const wchar_t *values[161];unsigned used=0;const wchar_t alphabet[]={L'a',L'b',L' ',L'/',L'*'};
+ wchar_t generated[161][4];const wchar_t *values[167];unsigned used=0;const wchar_t alphabet[]={L'a',L'b',L' ',L'/',L'*'};
  generated[0][0]=0;values[used]=generated[used];used++;
  for(unsigned length=1;length<=3;length++){unsigned total=1;for(unsigned k=0;k<length;k++)total*=5;
    for(unsigned x=0;x<total;x++){unsigned value=x;for(unsigned k=0;k<length;k++){generated[used][k]=alphabet[value%5];value/=5;}generated[used][length]=0;values[used]=generated[used];used++;}}
- const wchar_t *extra[]={L"A",L"Ab",L"ABC",L"aB",L"B"};for(unsigned k=0;k<5;k++)values[used++]=extra[k];
+ const wchar_t *extra[]={L"A",L"Ab",L"ABC",L"aB",L"B",L"\u4e2d",L"\u4e2d\u6587",L"\u7532\u6587",L"\u4e59\u6587",L"\u00e9",L"\u00c9"};for(unsigned k=0;k<11;k++)values[used++]=extra[k];
  const unsigned ops[]={6,9,10,11,12,13,15,20};const unsigned addresses[]={0x12dd90,0x12dec0,0x12df50,0x12e050,0x12e0b0,0x12e180,0x12e2b0,0x12dff0};
  unsigned char data[2048]={0};uintptr_t wrapper[3]={(uintptr_t)data,0,0};PVar input={1,0,0};unsigned char record[16]={0};*(unsigned *)record=1;*(unsigned *)(record+4)=16;
  if(f&&!failed){

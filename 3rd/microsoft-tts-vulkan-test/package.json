@@ -118,6 +118,10 @@
     "capture:kind-key-en": "node capture-reference.js --kind-key-en",
     "compare:kind-key-en": "node compare_kind_key_probe.mjs",
     "capture:kind-predicate-probe": "node capture-reference.js --kind-predicate-probe",
-    "compare:kind-predicate-probe": "node compare_kind_predicate_probe.mjs"
+    "compare:kind-predicate-probe": "node compare_kind_predicate_probe.mjs",
+    "capture:kind-rules-probe": "node capture-reference.js --kind-rules-probe",
+    "compare:kind-rules-probe": "node compare_kind_rules_probe.mjs",
+    "capture:kind-rules-en": "node capture-reference.js --kind-rules-en",
+    "compare:kind-rules-en": "node compare_kind_rules_probe.mjs"
   }
 }

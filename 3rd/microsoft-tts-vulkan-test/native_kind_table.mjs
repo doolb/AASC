@@ -1,5 +1,6 @@
 /** 原词类别资源的一级键表；仅查找候选，不判断上下文或最终类别。 */
 import {loadLanguageResource} from './language_resources.mjs';
+import {applyNativeKindPredicate} from './native_kind_predicate.mjs';
 const TYPE='9e35a2005fc08241aacc31bef50d04ef',INSTANCE='73504d4d80af404b941702da510d2bdc';
 const invalid=()=>new Error('原词类别键表无效或未覆盖');
 const compare=(a,b)=>{
@@ -14,18 +15,49 @@ export function loadNativeKindTable(directory,language='ZhCN'){
 }
 export function parseNativeKindTable(input){
   if(!Buffer.isBuffer(input)||input.length<20||input.length>4*1024*1024)throw invalid();
-  const bytes=Buffer.from(input),size=bytes.readUInt32LE(0),attributes=bytes.readUInt32LE(4),count=bytes.readUInt32LE(8),attributeOffset=bytes.readUInt32LE(12),indexOffset=bytes.readUInt32LE(16);
-  if(size!==bytes.length||!attributes||attributes>256||!count||count>65535||attributeOffset<20||attributeOffset+attributes*4>size||indexOffset<20||indexOffset+count*16>size)throw invalid();
-  const keys=[];
+  const bytes=Buffer.from(input),size=bytes.readUInt32LE(0),attributeCount=bytes.readUInt32LE(4),count=bytes.readUInt32LE(8),attributeOffset=bytes.readUInt32LE(12),indexOffset=bytes.readUInt32LE(16);
+  if(size!==bytes.length||!attributeCount||attributeCount>256||!count||count>65535||attributeOffset<20||attributeOffset+attributeCount*4>size||indexOffset<20||indexOffset+count*16>size)throw invalid();
+  const attributes=Array.from({length:attributeCount},(_,index)=>bytes.readUInt32LE(attributeOffset+index*4));
+  if(attributes.some((type)=>![0,1].includes(type)))throw invalid();
+  const decode=(offset,maximum)=>{
+    if(offset+2>size)throw invalid();const length=bytes.readUInt16LE(offset);
+    if(length>maximum||offset+2+length*2>size)throw invalid();
+    const value=bytes.toString('utf16le',offset+2,offset+2+length*2);if(value.includes('\0'))throw invalid();return value;
+  };
+  const keys=[],allRules=[];
   for(let i=0;i<count;i++){
     const record=indexOffset+i*16,kind=bytes.readUInt32LE(record),offset=bytes.readUInt32LE(record+4),rules=bytes.readUInt32LE(record+8),ruleOffset=bytes.readUInt32LE(record+12);
     if(kind!==1||offset+2>size||!rules||rules>65535||ruleOffset+rules*16>size)throw invalid();
     const length=bytes.readUInt16LE(offset);if(!length||length>512||offset+2+length*2>size)throw invalid();
     const key=bytes.toString('utf16le',offset+2,offset+2+length*2);
     if(key.includes('\0')||(keys.length&&compare(keys[keys.length-1],key)>=0))throw invalid();
-    keys.push(key);
+    keys.push(key);const parsed=[];
+    for(let j=0;j<rules;j++){
+      const at=ruleOffset+j*16,resultType=bytes.readUInt32LE(at),result=bytes.readUInt32LE(at+4),predicates=bytes.readUInt32LE(at+8),predicateOffset=bytes.readUInt32LE(at+12);
+      if(resultType!==0||predicates>256||predicateOffset+predicates*16>size)throw invalid();
+      const conditions=[];
+      for(let k=0;k<predicates;k++){
+        const row=predicateOffset+k*16,attribute=bytes.readUInt32LE(row),operator=bytes.readUInt32LE(row+4),type=bytes.readUInt32LE(row+8),raw=bytes.readUInt32LE(row+12);
+        if(attribute>=attributes.length||attributes[attribute]!==type||!(type===0?operator===1:[6,9,10,11,12,13,15,20].includes(operator)))throw invalid();
+        conditions.push(Object.freeze({attribute,operator,value:type===0?raw:decode(raw,2047)}));
+      }
+      parsed.push(Object.freeze({value:result,conditions:Object.freeze(conditions)}));
+    }
+    allRules.push(Object.freeze(parsed));
   }
-  return Object.freeze({count,byteLength:size,attributeCount:attributes,
+  return Object.freeze({count,byteLength:size,attributeCount,attributeTypes:Object.freeze(attributes),
+    rulesAt(index){if(!Number.isInteger(index)||index<0||index>=count)throw invalid();return allRules[index];},
+    findRule(index,provider){
+      if(!Number.isInteger(index)||index<0||index>=count||typeof provider!=='function')throw invalid();
+      const rules=allRules[index],slots=new Map();
+      const get=(attribute)=>{if(!slots.has(attribute))slots.set(attribute,provider(attribute));return slots.get(attribute);};
+      for(let i=0;i<rules.length;i++){
+        const rule=rules[i];let matches=true;
+        for(const condition of rule.conditions)if(!applyNativeKindPredicate(condition.operator,get(condition.attribute),condition.value)){matches=false;break;}
+        if(matches)return Object.freeze({index:i,value:rule.value});
+      }
+      return null;
+    },
     keyAt(index){if(!Number.isInteger(index)||index<0||index>=count)throw invalid();return keys[index];},
     lookup(text){
       if(typeof text!=='string'||text.length>2047||text.includes('\0'))throw invalid();

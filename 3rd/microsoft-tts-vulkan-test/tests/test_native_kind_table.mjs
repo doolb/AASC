@@ -19,3 +19,16 @@ test('一级键拒绝损坏长度、区段、顺序和空码元',()=>{
     const b=fixture();change(b);assert.throws(()=>parseNativeKindTable(b));
   }
 });
+function rulesFixture(){
+  const b=Buffer.alloc(120);b.writeUInt32LE(120,0);b.writeUInt32LE(1,4);b.writeUInt32LE(1,8);b.writeUInt32LE(20,12);b.writeUInt32LE(24,16);b.writeUInt32LE(1,20);
+  b.writeUInt32LE(1,24);b.writeUInt32LE(40,28);b.writeUInt32LE(2,32);b.writeUInt32LE(48,36);b.writeUInt16LE(1,40);b.writeUInt16LE(63,42);
+  b.writeUInt32LE(5,52);b.writeUInt32LE(2,56);b.writeUInt32LE(80,60);b.writeUInt32LE(8,68);
+  b.writeUInt32LE(6,84);b.writeUInt32LE(1,88);b.writeUInt32LE(112,92);b.writeUInt32LE(15,100);b.writeUInt32LE(1,104);b.writeUInt32LE(116,108);
+  b.writeUInt16LE(1,112);b.writeUInt16LE(97,114);b.writeUInt16LE(1,116);b.writeUInt16LE(98,118);return b;
+}
+test('候选规则按顺序短路，同一属性只读取一次',()=>{
+  const table=parseNativeKindTable(rulesFixture());let reads=0;
+  assert.deepEqual(table.findRule(0,()=>{reads++;return 'a';}),{index:0,value:5});assert.equal(reads,1);
+  assert.deepEqual(table.findRule(0,()=> 'b'),{index:1,value:8});
+  const bad=rulesFixture();bad.writeUInt32LE(2,80);assert.throws(()=>parseNativeKindTable(bad));
+});

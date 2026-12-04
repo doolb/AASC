@@ -1,5 +1,6 @@
 /** 原词类别表使用的受限谓词；不负责构造上下文属性。 */
 const invalid=()=>new Error('原类别谓词输入无效或未覆盖');
+const uncoveredCase=()=>Object.assign(new Error('原类别谓词非ASCII大小写未覆盖'),{code:'NATIVE_KIND_CASE_UNCOVERED'});
 const signedOrUnsigned32=(value)=>Number.isInteger(value)&&value>=-2147483648&&value<=0xffffffff;
 /** 原1a82e0按空格跳过候选词，星号匹配至空格或斜线；不是正则或常规glob。 */
 function nativeWordPattern(value,pattern){
@@ -25,7 +26,10 @@ export function applyNativeKindPredicate(operator,value,constant){
   if(operator===1){if(!signedOrUnsigned32(value)||!signedOrUnsigned32(constant))throw invalid();return (value>>>0)===(constant>>>0);}
   if(![6,9,10,11,12,13,15,20].includes(operator)||typeof value!=='string'||typeof constant!=='string'||
       value.length>2047||constant.length>2047||value.includes('\0')||constant.includes('\0'))throw invalid();
-  if([11,12,13].includes(operator)&&(/[^\x00-\x7f]/u.test(value)||/[^\x00-\x7f]/u.test(constant)))throw invalid();
+  if(operator===11&&(value.length!==constant.length||value===constant))return value===constant;
+  if(operator===12&&(constant.length>value.length||value.startsWith(constant)))return value.startsWith(constant);
+  if(operator===13&&(!constant.length||constant.length>value.length||value.includes(constant)))return constant.length>0&&value.includes(constant);
+  if([11,12,13].includes(operator)&&(/[^\x00-\x7f]/u.test(value)||/[^\x00-\x7f]/u.test(constant)))throw uncoveredCase();
   const operations={
     6:()=>value===constant,
     9:()=>constant.length>0&&value.includes(constant),

@@ -12,3 +12,5 @@
 词类别一级键可用 `npm run capture:kind-key-probe` / `npm run compare:kind-key-probe -- <参考目录>` 对照中文自然资源；`capture:kind-key-en` / `compare:kind-key-en` 使用仅在隔离内存创建的英文人工资源视图。两者均不验证上下文规则或最终类别。
 
 受控词类别谓词的原函数参考使用 `npm run capture:kind-predicate-probe`，再用 `npm run compare:kind-predicate-probe -- <参考目录>` 对照。人工样本只覆盖短ASCII及数字，不代表真实上下文或非ASCII大小写已完成。
+
+受控属性的类别规则对照使用 `capture:kind-rules-probe` / `compare:kind-rules-probe`，英文人工资源使用 `capture:kind-rules-en` / `compare:kind-rules-en`，比较命令均在 `--` 后传入参考目录。属性为人工构造，并非真实整句上下文；谓词参考会单独统计非ASCII大小写未覆盖样本。
