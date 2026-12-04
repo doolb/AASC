@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { readReferenceCapture } from './reference_compare.mjs';
 import { loadNativeTnNetwork } from './native_tn_network.mjs';
 import { findNativeNe } from './native_ne_detector.mjs';
+import { loadNativePosDefinitions } from './native_pos_definitions.mjs';
 import makeSamples from './ne_reference_samples.cjs';
 const project = path.dirname(fileURLToPath(import.meta.url));
 const decode = (hex) => {
@@ -20,17 +21,20 @@ function main() {
   const models = path.resolve(process.argv[3] || path.join(project, '../tts-server/models/extracted'));
   const network = loadNativeTnNetwork(models, 'ZhCN');
   if (!network) throw new Error('缺少原中文规范化网络');
+  const definitions = loadNativePosDefinitions(models, 'ZhCN');
+  const pos = definitions?.attributes.find((item) => item.name.toLowerCase() === 'pos');
+  if (!pos) throw new Error('缺少原中文词性属性定义');
   let matches = 0;
   for (let index = 0; index < samples.length; index++) {
     const item = /^status=(-?\d+) start=(\d+) length=(\d+) tag=(\d+) flags=(\d+) text=([0-9a-f]*) category=([0-9a-f]*)$/u.exec(lines[index]);
     if (!item || decode(item[6]) !== samples[index] || ![0, 1].includes(Number(item[1]))) throw new Error(`实体参考无效：${index}`);
-    const expected = Number(item[1]) === 0 ? { start: Number(item[2]), length: Number(item[3]), category: decode(item[7]) } : null;
+    const expected = Number(item[1]) === 0 ? { start: Number(item[2]), length: Number(item[3]), category: decode(item[7]), tag: Number(item[4]) } : null;
     let actual;
-    try { actual = findNativeNe(network, samples[index]); }
+    try { actual = findNativeNe(network, samples[index], { posAttributeId: pos.id }); }
     catch (error) { throw new Error(`独立实体搜索失败：${index}，${error.message}`); }
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`实体首命中与原 DLL 不一致：${index}`);
     if (actual) matches++;
   }
-  console.log(JSON.stringify({ cases: samples.length, matches, matched: true, scope: '中文普通输入首命中的跨度和类别；标签属性与完整词链未对照' }));
+  console.log(JSON.stringify({ cases: samples.length, matches, matched: true, scope: '中文普通输入首命中的跨度、类别和POS标签；其他属性及完整词链未对照' }));
 }
 try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }

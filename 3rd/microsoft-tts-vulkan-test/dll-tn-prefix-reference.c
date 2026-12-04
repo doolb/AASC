@@ -126,11 +126,41 @@ static void printNormalized(HMODULE module, void *tree, uint16_t language)
     printf("\"");
 }
 
+/* 隔离读取原输出对象的最终属性对；不保存语言包或输出树。 */
+static void printResultAttributes(HMODULE module, void *tree, uint16_t language)
+{
+    printf(",\"resultAttributes\":[");
+    if (tree) {
+        void *output = NULL, *result = NULL;
+        uint32_t status = ((uint32_t (*)(void **))((uintptr_t)module + 0x152e6c))(&output);
+        if (status || !output) exit(18);
+        uintptr_t *vt = *(uintptr_t **)output;
+        status = ((uint32_t (*)(void *, uint16_t))vt[0xf0 / 8])(output, language);
+        if (!status) status = ((uint32_t (*)(void *, void *))vt[0xc8 / 8])(output, tree);
+        if (!status) status = ((uint32_t (*)(void *, int))vt[0xc0 / 8])(output, 1);
+        if (!status) status = ((uint32_t (*)(void *, void **))vt[0x28 / 8])(output, &result);
+        if (status || !result) exit(18);
+        uintptr_t *rvt = *(uintptr_t **)result;
+        uint32_t count = 0;
+        status = ((uint32_t (*)(void *, uint32_t *))rvt[5])(result, &count);
+        if (status || count > 1024) exit(18);
+        for (uint32_t index = 0; index < count; index++) {
+            uint32_t pair = 0;
+            if (((uint32_t (*)(void *, uint32_t, uint32_t *))rvt[6])(result, index, &pair)) exit(18);
+            printf("%s[%u,%u]", index ? "," : "", pair & 0xffff, pair >> 16);
+        }
+        ((uint32_t (*)(void *))rvt[2])(result);
+        ((uint32_t (*)(void *))vt[2])(output);
+    }
+    printf("]");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3 && argc != 4) return 2;
     int stages = argc == 4 && strcmp(argv[3], "stages") == 0;
-    int detector = argc == 4 && strcmp(argv[3], "detector") == 0;
+    int resultAttributes = argc == 4 && strcmp(argv[3], "detector-attributes") == 0;
+    int detector = resultAttributes || (argc == 4 && strcmp(argv[3], "detector") == 0);
     uint16_t language = strstr(argv[2], "MSTTSLocEnUS.dat") ? 0x409 : 0x804;
     HMODULE module = LoadLibraryA(argv[1]);
     if (!module) return 3;
@@ -202,6 +232,7 @@ int main(int argc, char **argv)
         printf("\"status\":%u,\"consumed\":%u,\"matched\":%s,\"tree\":", status, consumed, tree ? "true" : "false");
         printTree(tree);
         if (stages) printNormalized(module, tree, language);
+        if (resultAttributes) printResultAttributes(module, tree, language);
         printf("}\n");
         fflush(stdout);
         if (tree) ((uint32_t (*)(void *))((uintptr_t)module + 0x1bef8c))(tree);
