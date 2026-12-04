@@ -1,4 +1,5 @@
-/** 原句子词元函数的受限末尾标点和EOF分支。 */
+/** 原句子词元函数的ASCII表情、受限末尾标点和EOF分支。 */
+import {matchNativeSentenceEmoticon} from './native_sentence_emoticon.mjs';
 const question=[0x21,0x3f,0x1c3,0x37e,0x55c,0x55e,0x61f,0x203c,0x2762,0xfe56,0xfe57];
 const terminal=[0x589,0x964,0x3002,0xff01,0xff1f,0xff61];
 const newline=[0x0a,0x0b,0x0d,0x8d];
@@ -7,6 +8,10 @@ const types=new Map([...question.map((code)=>[code,12]),...terminal.map((code)=>
 export function projectNativeSentenceToken(text,index,{mode=0}={}){
   if(typeof text!=='string'||text.length>499||text.includes('\0')||!Number.isInteger(index)||index<0||index>text.length||mode!==0)throw new Error('原句子词元入口无效或未覆盖');
   if(index===text.length)return Object.freeze({status:0,type:17,start:index,length:0,attribute:0,flags:0,end:index});
+  if(/^[\x01-\x7f]+$/u.test(text)){
+    const matched=matchNativeSentenceEmoticon(text,index);
+    if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
+  }
   const code=text.charCodeAt(index);
   if(text.length===1&&index===0&&code>=0x4e00&&code<=0x9fa5)return Object.freeze({status:0,type:3,start:0,length:1,attribute:1,flags:0,end:1});
   const type=text.length-index===1?types.get(code):undefined;

@@ -2,7 +2,7 @@
 export function buildSentenceBreakSamples(){
   const chars=['甲','乙','。','！','？','，',' ','\u200b','\n','A','1','"'],samples=[''];
   for(const a of chars){samples.push(a);for(const b of chars){samples.push(a+b);for(const c of chars)samples.push(a+b+c);}}
-  samples.push('你好！世界。','他说：“你好！”再见。','Dr. Smith.','ABC 123.45!','甲！ 乙','😀你好。',' '.repeat(120)+'甲。',' '.repeat(499),' '.repeat(498)+'甲','甲'.repeat(499));
+  samples.push('你好！世界。','他说：“你好！”再见。','Dr. Smith.','ABC 123.45!','甲！ 乙','😀你好。',' '.repeat(120)+'甲。',' '.repeat(499),' '.repeat(498)+'甲','甲'.repeat(499),':)',':-)',':(', ';-)', '8-)', '>:) ', '}:(', ':D!', '://abc', ':12', ':\\a', ':)) end', 'hello :) there');
   for(let code=0x4e00;code<=0x9fa5;code++)samples.push(String.fromCharCode(code));
   return samples;
 }

@@ -1,0 +1,27 @@
+/** 对ASCII组合穷举原表情预识别；Wine仅在隔离参考运行。 */
+import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {createHash} from 'node:crypto';import {spawnSync} from 'node:child_process';
+import {matchNativeSentenceEmoticon} from './native_sentence_emoticon.mjs';
+const project=path.dirname(fileURLToPath(import.meta.url)),source=path.resolve(project,'../tts-server'),dll=path.join(source,'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
+const toWine=(value)=>`Z:${value.replace(/\//gu,'\\')}`;
+try{
+  if(createHash('sha256').update(fs.readFileSync(dll)).digest('hex')!=='83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5')throw new Error('原 DLL 与已分析版本不符');
+  fs.mkdirSync(path.join(project,'.cache'),{recursive:true});const directory=fs.mkdtempSync(path.join(project,'.cache/dll-sentence-emoticon-')),executable=path.join(directory,'reference.exe');
+  const build=spawnSync('x86_64-w64-mingw32-gcc',['-O2','-Wall','-Wextra','-Werror','-o',executable,path.join(project,'dll-sentence-emoticon-reference.c')],{encoding:'utf8',timeout:60000,env:{...process.env,TMPDIR:directory}});
+  if(build.status!==0)throw new Error('句子表情参考编译失败，请检查 MinGW');
+  const cases=[];for(const first of ':;8%>}x'){
+    cases.push({text:first,index:0});for(let b=1;b<=127;b++){cases.push({text:first+String.fromCharCode(b),index:0});for(let c=1;c<=127;c++)cases.push({text:first+String.fromCharCode(b,c),index:0});}
+  }
+  for(const lead of [':',';','8','%','>:', '}:','>8','}8','>%','}%'])for(const nose of ['', '-', '^'])for(let code=32;code<=126;code++)for(const tail of ['', 'a','1','!',')','(','ab','a!']){
+    const text=lead+nose+String.fromCharCode(code)+tail;cases.push({text,index:0},{text:`x${text}`,index:1});
+  }
+  for(const text of [':-))','x:-) ','x://a','x:12','x:DA','x>:) ','x8/2','x;-)!'])cases.push({text,index:1});
+  const hex=(text)=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i).toString(16).padStart(4,'0')).join('');
+  const input=cases.map(({text,index})=>`${index} ${hex(text)}`).join('\n')+'\n';
+  const run=spawnSync('wine',[toWine(executable),toWine(dll)],{cwd:path.join(source,'wine/bin'),env:{...process.env,WINEPREFIX:path.join(source,'wine/runtime/prefix'),WINEDEBUG:'-all'},input,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024});
+  if(run.status!==0)throw new Error('句子表情参考函数失败或 Wine 不可用');const lines=run.stdout.trim().split(/\r?\n/u);if(lines.length!==cases.length)throw new Error('句子表情参考数量不完整');
+  for(let i=0;i<cases.length;i++){
+    const m=/^([01]) (\d+)$/u.exec(lines[i]);if(!m)throw new Error('句子表情参考格式无效');const expected=Number(m[1])?Number(m[2]):0,actual=matchNativeSentenceEmoticon(cases[i].text,cases[i].index);
+    if(actual!==expected)throw new Error(`原句子表情不一致：样本 ${i} 输入 ${JSON.stringify(cases[i])} 预期 ${expected} 实际 ${actual}`);
+  }
+  console.log(JSON.stringify({cases:cases.length,matched:true,scope:'ASCII表情预识别；非ASCII和完整句子词元未覆盖'}));
+}catch(error){console.error(error.message);process.exitCode=1;}
