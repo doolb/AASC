@@ -42,6 +42,7 @@
     "probe:dll-phones": "node probe_dll_frontend.mjs phones",
     "probe:dll-phone-writeback": "node probe_dll_frontend.mjs phone-writeback",
     "probe:dll-polyphony-scopes": "node probe_dll_frontend.mjs polyphony-scopes",
-    "probe:dll-span-merge": "node probe_dll_span_merge.mjs"
+    "probe:dll-span-merge": "node probe_dll_span_merge.mjs",
+    "probe:dll-word-spans": "node probe_dll_word_spans.mjs"
   }
 }

@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 独立复刻普通分词的范围裁剪。
+  - `native_word_spans.mjs` 在明确的有序非重叠输入上裁剪UTF16跨度；`probe_dll_word_spans.mjs` 和 `dll-word-spans-reference.c` 对照原 `1e59bc` 的4096组人工词链和查询范围。
+  - Python25、Node122通过；四条预处理标点的中文研究样本初始词列表一致，不代表完整规范化或词链。Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 独立复刻原候选跨度合并原语。
   - `native_span_merge.mjs` 保留输入优先关系、重叠过滤和uint32回绕；`probe_dll_span_merge.mjs` 与 `dll-span-merge-reference.c` 对照原 `15d718` 的4096组人工输入，包含边界及无序列表。
   - Python25、Node120通过；独立输入预算明确失败，词对象和端到端前处理仍待完成，Wine默认及Offline状态不变。
