@@ -14,7 +14,7 @@ export function readKindContextReference(directory){
     const file=path.join(directory,`kind-context-${index+1}.txt`),stat=fs.statSync(file);if(!stat.isFile()||stat.size<1||stat.size>8*1024*1024)throw invalid();
     const raw=fs.readFileSync(file,'utf8');if(!raw.endsWith('\n'))throw invalid();
     const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),head=/^current=(\d+) count=(\d+) model_size=(\d+) default_tag=(\d+)$/u.exec(lines.shift());if(!head)throw invalid();
-    const [current,count,modelSize,defaultTag]=head.slice(1).map(Number);if(!count||count>1024||current>=count||modelSize<20||modelSize>4*1024*1024||defaultTag>65535||lines.length!==count+22)throw invalid();
+    const [current,count,modelSize,defaultTag]=head.slice(1).map(Number);if(!count||count>1024||current>=count||modelSize<20||modelSize>4*1024*1024||defaultTag>65535||lines.length!==count*2+22)throw invalid();
     const words=lines.splice(0,count).map((line)=>{const m=/^word (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (-?\d+) (\d+) (\d+) (\d+) (\d+) ([-+0-9a-f]+) ([0-9a-f]+)$/u.exec(line);if(!m)throw invalid();
       const [kind,subtype,language,tag,start,length,groupFirst,secondarySkip,normalSkip,sourceSpanNodes,pronNonempty]=m.slice(1,12).map(Number);if(kind>0xffffffff||subtype>0xffffffff||language>65535||tag>65535||start>0xffffffff||length>0xffffffff||groupFirst < -1||groupFirst>=count||secondarySkip>1||normalSkip>1||sourceSpanNodes>1024||pronNonempty>1)throw invalid();
       const attribute=m[12]==='-'?null:m[12]==='+'?'':decode(m[12]);if(attribute!==null&&attribute.length>512)throw invalid();return {kind,subtype,language,tag,start,length,groupFirst,secondarySkip,normalSkip,sourceSpanNodes,pronNonempty,attribute,text:decode(m[13])};});
@@ -24,8 +24,10 @@ export function readKindContextReference(directory){
       if(type===0){if(!/^\d+$/u.test(raw)||Number(raw)>0xffffffff)throw invalid();return {status,type,value:Number(raw)};}
       return {status,type,value:raw==='-'?null:raw==='+'?'':decode(raw)};
     });
-    const result=/^result (-?\d+) (\d+) (\d+)$/u.exec(lines.shift());if(!result||lines.length)throw invalid();
+    const result=/^result (-?\d+) (\d+) (\d+)$/u.exec(lines.shift());if(!result)throw invalid();
     const [status,kind,subtype]=result.slice(1).map(Number);if(!Number.isSafeInteger(status)||kind>0xffffffff||subtype>0xffffffff)throw invalid();
-    return {current,modelSize,defaultTag,words,attributes,result:{status,kind,subtype}};
+    const after=Array.from({length:count},(_,i)=>{const m=/^after (\d+) (\d+) (\d+)$/u.exec(lines.shift());if(!m||Number(m[1])!==i||Number(m[2])>0xffffffff||Number(m[3])>0xffffffff)throw invalid();return {kind:Number(m[2]),subtype:Number(m[3])};});
+    if(lines.length||after[current].kind!==kind||after[current].subtype!==subtype)throw invalid();
+    return {current,modelSize,defaultTag,words,attributes,result:{status,kind,subtype},after};
   });
 }

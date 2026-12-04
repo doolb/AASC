@@ -6,7 +6,7 @@ import {readKindContextReference} from './kind_context_reference.mjs';
 import {loadNativeKindTable} from './native_kind_table.mjs';
 import {getNativeKindNeighbors,getNativeKindNeighborPos,getNativeKindSecondNeighbors} from './native_kind_context.mjs';
 import {loadNativePosDefinitions} from './native_pos_definitions.mjs';
-import {classifyNativeKindCurrent} from './native_kind_current.mjs';
+import {classifyNativeKindChain} from './native_kind_current.mjs';
 import {getNativeKindBoundaries} from './native_kind_boundary.mjs';
 import {getNativeKindSegment,getNativeKindSegmentPos,getNativeKindSegmentAnchor} from './native_kind_segment.mjs';
 import {getNativeKindPriorAttributes} from './native_kind_prior.mjs';
@@ -45,10 +45,10 @@ try{
       return attr.value;
     };
     try{
-      const actual=classifyNativeKindCurrent(table,item.words[item.current],provider);
-      if(JSON.stringify(actual)!==JSON.stringify(item.result))throw new Error('原当前词类别或子类不一致');compared++;
+      const actual=classifyNativeKindChain(table,item.words,item.current,provider);
+      if(actual.status!==item.result.status||JSON.stringify(actual.words)!==JSON.stringify(item.after))throw new Error('原分类词链写回不一致');compared++;
     }catch(error){if(!['NATIVE_KIND_ATTRIBUTE_UNCOVERED','NATIVE_KIND_CASE_UNCOVERED'].includes(error.code))throw error;unsupported++;}
   }
   console.log(JSON.stringify({calls:captures.length,visibility,visible,following:captures.length*4,prior:captures.length*4,segments:captures.length*5,neighbors:captures.length*2,secondNeighbors:captures.length*2,boundaries:captures.length*2,neighborPos:captures.length*2,compared,unsupported,matched:true,
-    scope:'受限辅助标志、前词、句段及邻词上下文和当前类别投影；入口字段及其余属性来自原DLL，未覆盖前词子类联动'}));
+    scope:'受限辅助标志、前词、句段及邻词上下文和单次类别词链投影；入口词字段及其余属性来自原DLL'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

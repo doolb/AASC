@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {getNativeKindNeighbors,getNativeKindNeighborPos} from '../native_kind_context.mjs';
-import {classifyNativeKindCurrent} from '../native_kind_current.mjs';
+import {classifyNativeKindCurrent,classifyNativeKindChain} from '../native_kind_current.mjs';
 test('直接邻词属性按当前词索引和边界返回文本',()=>{
   const words=[{text:'甲'},{text:'“'},{text:'乙'}];
   assert.deepEqual(getNativeKindNeighbors(words,0),{12:'',13:'“'});
@@ -31,4 +31,14 @@ test('分类规则最后槽位使用原固定值，不读取同编号上下文',
   classifyNativeKindCurrent(table,word,(id)=>{assert.equal(id,18);return '上下文';});
   assert.deepEqual(seen,['W','上下文']);
   assert.throws(()=>classifyNativeKindCurrent({...table,attributeCount:0},word,()=>''));
+});
+
+test('非默认子类仅联动类别0直接前词，输入保持不变',()=>{
+  const words=[{text:'甲',kind:0,subtype:8},{text:'，',kind:0,subtype:8},{text:'乙',kind:0,subtype:8}],provider=()=>'';
+  const table={attributeCount:20,lookup:()=>0,findRule:()=>({value:2})};
+  assert.deepEqual(classifyNativeKindChain(table,words,1,provider),{status:0,words:[{kind:0,subtype:2},{kind:1,subtype:2},{kind:0,subtype:8}]});
+  assert.equal(words[0].subtype,8);
+  assert.equal(classifyNativeKindChain(table,[{...words[0],kind:1},words[1]],1,provider).words[0].subtype,8);
+  assert.equal(classifyNativeKindChain({...table,findRule:()=>null},words,1,provider).words[0].subtype,8);
+  assert.deepEqual(classifyNativeKindChain({...table,lookup:()=>-1},words,1,provider).words,words.map(({kind,subtype})=>({kind,subtype})));
 });

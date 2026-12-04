@@ -5,10 +5,12 @@ static int __cdecl trace_kind(void *self,void *resource){
  InterlockedIncrement(&kind_context_active);AcquireSRWLockExclusive(&kind_context_lock);LONG number=InterlockedIncrement(&kind_context_calls);int failed=!self||!resource;
  char dir[2048],name[2200];DWORD n=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));if(!n||n>=sizeof(dir))failed=1;
  char *word=self?*(char **)((char *)self+8):NULL;void *list=word?*(void **)(word+0x28):NULL;uintptr_t *node=list?*(uintptr_t **)list:NULL;void *data=resource?*(void **)resource:NULL;if(!word||!list||!data)failed=1;
+ void *positions[1024];unsigned count=0;
  FILE *f=NULL;if(!failed){snprintf(name,sizeof(name),"%s\\kind-context-%ld.txt",dir,(long)number);f=fopen(name,"wb");if(!f)failed=1;}
  if(f){
-   unsigned index=0;int current=-1;void *positions[1024];uintptr_t *it=node;while(it&&index<1024){positions[index]=(void *)it[2];if(positions[index]==word)current=(int)index;index++;it=(uintptr_t *)it[0];}
+   unsigned index=0;int current=-1;uintptr_t *it=node;while(it&&index<1024){positions[index]=(void *)it[2];if(positions[index]==word)current=(int)index;index++;it=(uintptr_t *)it[0];}
    if(it||current<0)failed=1;
+   count=index;
    fprintf(f,"current=%d count=%u model_size=%u default_tag=%u\n",current,index,*(unsigned *)data,(unsigned)*(unsigned short *)((char *)self+0x38));
    it=node;while(it&&!failed){char *w=(char *)it[2];if(!w){failed=1;break;}uintptr_t *v=*(uintptr_t **)w;const wchar_t *text=((const wchar_t *(__cdecl *)(void *))v[0x80/8])(w);unsigned lang=((unsigned (__cdecl *)(void *))v[0x38/8])(w)&0xffffu;
      if(!text){failed=1;break;}unsigned tag=((unsigned (__cdecl *)(void *))v[0x150/8])(w)&0xffffu;
@@ -39,7 +41,12 @@ static int __cdecl trace_kind(void *self,void *resource){
    }
  }
  int status=original_kind(self,resource);
- if(f){fprintf(f,"result %d %u %u\n",status,*(unsigned *)(word+0xb8),*(unsigned *)(word+0x238));if(ferror(f))failed=1;if(fclose(f))failed=1;}
+ if(f){fprintf(f,"result %d %u %u\n",status,*(unsigned *)(word+0xb8),*(unsigned *)(word+0x238));
+   /* 原调用结束后再次读取相同对象，核对分类对其他词的写回。 */
+   for(unsigned i=0;i<count;i++){char *w=(char *)positions[i];fprintf(f,"after %u %u %u\n",i,*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238));}
+   if(ferror(f))failed=1;
+   if(fclose(f))failed=1;
+ }
  if(failed)InterlockedIncrement(&kind_context_failed);else InterlockedIncrement(&kind_context_saved);
  ReleaseSRWLockExclusive(&kind_context_lock);InterlockedDecrement(&kind_context_active);return status;
 }

@@ -7,3 +7,15 @@ export function classifyNativeKindCurrent(table,word,provider){
   const rule=table.findRule(key,(id)=>id===table.attributeCount-1?'W':provider(id)),subtype=rule?.value??8;
   return Object.freeze({status:0,kind:rule&&subtype!==8?1:word.kind,subtype});
 }
+
+/** 受限单次分类的整链状态投影；词对象字段仍由调用方构造。 */
+export function classifyNativeKindChain(table,words,index,provider){
+  if(!Array.isArray(words)||!words.length||words.length>1024||!Number.isInteger(index)||index<0||index>=words.length||
+    words.some((word)=>!word||![0,1,4].includes(word.kind)||!Number.isInteger(word.subtype)||word.subtype<0||word.subtype>0xffffffff))throw new Error('原类别词链无效或未覆盖');
+  const current=classifyNativeKindCurrent(table,words[index],provider),result=words.map(({kind,subtype})=>({kind,subtype}));
+  if(current.status===0){
+    result[index]={kind:current.kind,subtype:current.subtype};
+    if(current.subtype!==8&&index>0&&words[index-1].kind===0)result[index-1].subtype=current.subtype;
+  }
+  return {status:current.status,words:result};
+}
