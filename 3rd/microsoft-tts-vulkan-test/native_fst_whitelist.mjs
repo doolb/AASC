@@ -38,12 +38,26 @@ export function createNativeFstWhitelist(graph, alphabet) {
           Boolean(flags & 2) !== (label === end) || (label === end && graph.degrees[target] !== 0)) throw invalid();
     }
   }
+  // 根状态没有空转移时可直接索引标签；保留重复标签的全部目标和原顺序。
+  const rootIndex = new Map();
+  const rootFirst = graph.firstArc[0], rootCount = graph.degrees[0];
+  let rootHasAlt = false;
+  for (let index = rootFirst; rootCount && index < rootFirst + rootCount; index++) {
+    const label = graph.labels[index];
+    if (label === alt) rootHasAlt = true;
+    if (!rootIndex.has(label)) rootIndex.set(label, []);
+    rootIndex.get(label).push(graph.targets[index]);
+  }
   // 分类数字仅描述本资源的符号形式，并由隔离探针逐边核对原 DLL 的高位。
   const classification = (label) => label === alt ? 8 : label === end ? 9 : 5;
   function findMatches(text, { maximumSteps = 20000000 } = {}) {
     if (typeof text !== 'string' || text.includes('\0') || !Number.isSafeInteger(maximumSteps) || maximumSteps < 1) throw new Error('白名单输入或搜索预算无效');
     let steps = 0;
     const inspect = (states, label) => {
+      if (!rootHasAlt && states.length === 1 && states[0] === 0) {
+        if (++steps > maximumSteps) throw new Error('白名单搜索预算耗尽');
+        return rootIndex.get(label) || [];
+      }
       const found = [], visited = new Set(), pending = [...states];
       while (pending.length) {
         const state = pending.pop();

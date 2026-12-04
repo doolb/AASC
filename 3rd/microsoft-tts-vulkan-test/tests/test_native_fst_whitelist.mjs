@@ -33,3 +33,15 @@ test('白名单拒绝未知结构和超预算，不返回部分结果', () => {
   ({ graph, alphabet } = fixture()); graph.targets[0] = 99;
   assert.throws(() => createNativeFstWhitelist(graph, alphabet), /结构/);
 });
+
+test('根索引保留同标签的多个目标，有根空转移时退回闭包', () => {
+  let { graph, alphabet } = fixture();
+  graph = { labels: Uint32Array.from([2, 2, 1]), targets: Uint32Array.from([1, 2, 3]),
+    flags: Uint8Array.from([0, 1, 3]), firstArc: Uint32Array.from([0, 0xffffffff, 2, 0xffffffff]),
+    degrees: Uint32Array.from([2, 0, 1, 0]) };
+  assert.deepEqual(createNativeFstWhitelist(graph, alphabet).findMatches('一'), [[0, 1]]);
+  graph = { labels: Uint32Array.from([0, 2, 1]), targets: Uint32Array.from([1, 2, 3]),
+    flags: Uint8Array.from([1, 1, 3]), firstArc: Uint32Array.from([0, 1, 2, 0xffffffff]),
+    degrees: Uint32Array.from([1, 1, 1, 0]) };
+  assert.deepEqual(createNativeFstWhitelist(graph, alphabet).findMatches('一'), [[0, 1]]);
+});
