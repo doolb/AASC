@@ -39,3 +39,16 @@ export function nativeNeBoundary(text, position, side) {
   if (position === text.length) return side === 'end';
   return nativeNeBoundaryPair(text.charCodeAt(position - 1), text.charCodeAt(position));
 }
+
+/** 原14aa20：普通输入带零消费时推进，保持原高代理项的无条件跨两码元行为。 */
+export function advanceNativeNePosition(text, position) {
+  if (typeof text !== 'string' || text.length > 65535 || !Number.isInteger(position) || position < 0 || position >= text.length) {
+    throw new Error('特殊识别器推进输入无效');
+  }
+  const code = text.charCodeAt(position);
+  if (inRange(code, 0xd800, 0xdbff)) return (position + 2) & 0xffff;
+  let next = position + 1;
+  if (code !== 0x20) while (next < text.length && !nativeNeBoundary(text, next, 'start')) next++;
+  while (next < text.length && text.charCodeAt(next) === 0x20) next++;
+  return next;
+}

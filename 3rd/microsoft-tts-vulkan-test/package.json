@@ -47,6 +47,7 @@
     "capture:word-chain": "node capture-reference.js --word-chain",
     "compare:word-chain": "node compare_word_chain.mjs",
     "probe:dll-ne-boundary": "node probe_dll_ne_boundary.mjs",
-    "probe:dll-tn-detector-prefix": "node probe_dll_tn_detector_prefix.mjs"
+    "probe:dll-tn-detector-prefix": "node probe_dll_tn_detector_prefix.mjs",
+    "probe:dll-ne-advance": "node probe_dll_ne_advance.mjs"
   }
 }

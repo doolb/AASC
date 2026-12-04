@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 独立复刻原普通输入带零消费推进。
+  - `native_ne_boundary.mjs` 实现原高代理项跨两码元、词界及ASCII空格推进；`probe:dll-ne-advance` 对照8193组人工UTF16输入，含16位位置回绕。
+  - Python25、Node128通过；研究组合的330组既有原实体首命中实验一致，但完整搜索/词链仍待验证，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 修复原文本转导器的子规则掩码。
   - `native_tn_network.mjs`、`native_tn_matcher.mjs` 按原 `14c66c` 过滤无交集规则；`probe:dll-tn-detector-prefix` 的341组特殊模式前缀与DLL一致，普通模式556组前缀及候选回归一致。
   - Python25、Node127通过。另有330组实体扫描实验的14处边界差异待修复，研究代码未接服务，Wine默认及Offline状态不变。
