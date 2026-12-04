@@ -114,3 +114,7 @@
 - ✅ [2026-12-04] 恢复压缩词典属性组及同语言POS候选准备。
   - `native_lexicon.mjs` 的1基属性组查询、`native_pos_definitions.mjs` 的最大有效属性/保序去重/unknown过滤；与原1ef984对照1071例通过，其中中文194、英文330个实际词典命中，其余验证未登录词。
   - Python25、Node78、HTTP10、任务6，共119项通过。跨语言映射、英文RNN和词性到最终发音选择仍待恢复；这些候选API尚未被服务调用，现有服务输出路径不变。
+
+- ✅ [2026-12-04] 还原词典发音分组和精确属性候选选择。
+  - native_lexicon.mjs、dll-pos-definitions-reference.c、probe_dll_frontend.mjs与测试；重复kind2保留同音素独立候选，不合并其属性。原175020逐属性选择及候选结构1071词例零差异。
+  - Python25、Node79共104项通过；本次新增方法不被服务调用，保持Wine默认和CPU实验状态，完整前端验收仍未完成。

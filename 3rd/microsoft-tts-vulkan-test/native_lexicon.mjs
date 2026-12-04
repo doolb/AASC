@@ -7,6 +7,41 @@ const INSTANCE = '029ca9f9906586459eb4457690c1a3c4';
 const PHONE_TYPE = '4b58a5296f5a4d4dbc817b524468fe8c';
 const PHONE_INSTANCE = '641b3f15ac812e4c8eab132a1aef81c3';
 
+/** 原207464：重复标志记录创建新的候选，不能把属性合并到前一发音。 */
+export function expandNativePronunciations(records, attributeGroup) {
+  if (records === null) return [];
+  if (!Array.isArray(records) || records.length > 512) throw invalid();
+  const result = [];
+  let current = null, hasFlags = false;
+  const append = () => { if (current) result.push(Object.freeze({ ...current, groups: Object.freeze(current.groups) })); };
+  for (const record of records) {
+    if (record.kind === 1) {
+      if (typeof record.value !== 'string' || record.value.length > 384) throw invalid();
+      append(); current = { phones: record.value, flags: 0xffffffff, groups: [] }; hasFlags = false;
+      continue;
+    }
+    if (!current) throw invalid();
+    if (record.kind === 2) {
+      if (!Number.isInteger(record.value) || record.value < 0 || record.value > 65535) throw invalid();
+      if (hasFlags) { append(); current = { phones: current.phones, flags: record.value, groups: [] }; }
+      current.flags = record.value; hasFlags = true;
+      continue;
+    }
+    if (record.kind !== 3 || typeof record.value !== 'string' || record.value.length > 384) throw invalid();
+    for (let index = 0; index < record.value.length; index += 1) {
+      if (current.groups.length >= 512) throw invalid();
+      current.groups.push(attributeGroup(record.value.charCodeAt(index)));
+    }
+  }
+  append(); return Object.freeze(result);
+}
+
+/** 原175020只匹配精确属性；基础词性和缺省回退由上层负责。 */
+export function selectNativePronunciation(pronunciations, tag) {
+  if (!Number.isInteger(tag) || tag < 0 || tag > 65535) throw invalid();
+  return pronunciations.find((item) => item.groups.some((group) => group.includes(tag)))?.phones ?? null;
+}
+
 export function loadNativeLexicon(modelDirectory, language = 'EnUS') {
   if (!['EnUS', 'ZhCN'].includes(language)) throw invalid();
   const filename = `MSTTSLoc${language}.dat`;
@@ -146,7 +181,10 @@ export function parseNativeLexicon(bytes, names = new Map()) {
       }
       throw invalid();
     },
-    /** 首个原词典发音保留原音节/重音；词性上下文的候选选择由后续上层实现。 */
+    pronunciations(word) {
+      return expandNativePronunciations(this.lookup(word), (group) => this.attributeGroup(group));
+    },
+    /** 首个原词典发音保留原音节/重音；服务调用链仍由上层控制候选选择。 */
     firstPronunciation(word) {
       const records = this.lookup(word), value = records?.find((record) => record.kind === 1)?.value;
       if (!value) return null;

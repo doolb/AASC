@@ -80,3 +80,5 @@ npm run probe:dll-pos-lexical
 `npm run probe:dll-pos-definitions` 验证两种语言全部属性解码/词性父链；`npm run probe:dll-pos-tagger` 验证规则式CPosTagger串联的tag/kind。两者不调用声学模型、不读取授权；报告仅保存在本机。英文RNN路径不属于该规则式入口。
 
 `npm run probe:dll-pos-candidates` 直接对照原词典查询和1ef984候选准备，覆盖词典命中/未命中、多读音和具体/基础词性；跨语言映射不包含在此探针中。
+
+`npm run probe:dll-pronunciations`：显式Wine隔离参考，比较1071个中英文词的全部发音候选结构与所有属性ID的175020选择结果；报告仅写忽略目录，不在独立运行时调用DLL。

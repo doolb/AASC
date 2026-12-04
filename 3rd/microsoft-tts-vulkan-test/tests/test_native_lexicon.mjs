@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativeLexicon, parseNativePhoneDefinitions } from '../native_lexicon.mjs';
+import { parseNativeLexicon, parseNativePhoneDefinitions, expandNativePronunciations, selectNativePronunciation } from '../native_lexicon.mjs';
 
 // 用两叶 Huffman 树人工构造词 a、一个发音、词性及属性，不含正式资源数据。
 function fixture() {
@@ -73,4 +73,24 @@ test('属性组经1基索引及零终止列表还原，拒绝越界和无终止�
   assert.throws(() => parseNativeLexicon(invalidId).attributeGroup(1), /格式无效/u);
   bytes.writeUInt16LE(1, values + 4); bytes.writeUInt16LE(2, values + 6);
   assert.throws(() => parseNativeLexicon(bytes).attributeGroup(1), /格式无效/u);
+});
+
+
+test('词性精确选择保留同音素多标志候选，缺匹配不回退首项', () => {
+  const values = expandNativePronunciations([
+    { kind: 1, value: 'A' }, { kind: 2, value: 10 }, { kind: 3, value: '\u0001' },
+    { kind: 2, value: 20 }, { kind: 3, value: '\u0002' },
+    { kind: 1, value: 'B' }, { kind: 3, value: '\u0002\u0003' }
+  ], (id) => Object.freeze([id + 10]));
+  assert.deepEqual(values, [
+    { phones: 'A', flags: 10, groups: [[11]] }, { phones: 'A', flags: 20, groups: [[12]] },
+    { phones: 'B', flags: 0xffffffff, groups: [[12], [13]] }
+  ]);
+  assert.equal(selectNativePronunciation(values, 12), 'A');
+  assert.equal(selectNativePronunciation(values, 13), 'B');
+  assert.equal(selectNativePronunciation(values, 65535), null);
+  assert.deepEqual(expandNativePronunciations(null, () => []), []);
+  assert.throws(() => selectNativePronunciation(values, -1), /无效/u);
+  assert.throws(() => expandNativePronunciations([{ kind: 2, value: 1 }], () => []), /无效/u);
+  assert.throws(() => expandNativePronunciations([{ kind: 1, value: 'a' }, { kind: 2, value: 65536 }], () => []), /无效/u);
 });

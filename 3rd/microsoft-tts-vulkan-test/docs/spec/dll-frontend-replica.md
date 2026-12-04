@@ -474,3 +474,18 @@ hasBase=false属性不参与最大ID选择；选到unknown后整项删除，不�
 ```
 
 验证1071/1071，普通回归119项通过。
+
+```text
+expandPronunciations(records):
+  kind1: 提交当前项；新建phones，flags=ffffffff，groups=[]
+  kind2: 首次设置flags；重复则提交并以同phones新建候选、空groups
+  kind3: 每个组编号展开属性组，追加到当前候选
+  结束提交；保留原顺序，限制记录/组数量
+selectPronunciation(tag):
+  校验tag是u16；按顺序找groups中包含精确tag的首个候选
+  返回该候选phones；缺词或无匹配返回null，不擅自回退第一项
+原DLL对照：真实中英文词查询，对所有属性ID及ffff调用175020
+比较原候选phones/flags/groups以及每个属性的选中结果
+```
+
+实现expandNativePronunciations/selectNativePronunciation以及lexicon.pronunciations；1071词例的所有原属性ID和ffff逐项比较通过，Python25+Node79=104项通过。

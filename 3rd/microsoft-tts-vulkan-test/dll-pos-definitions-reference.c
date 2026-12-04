@@ -45,7 +45,8 @@ static uint16_t *readIds(unsigned maximum, uint64_t *count) {
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4) return 2;
     int tagging = argc == 4 && strcmp(argv[3], "tag") == 0;
-    int candidates = argc == 4 && strcmp(argv[3], "candidates") == 0;
+    int pronunciations = argc == 4 && strcmp(argv[3], "pronunciations") == 0;
+    int candidates = pronunciations || (argc == 4 && strcmp(argv[3], "candidates") == 0);
     HMODULE module = LoadLibraryA(argv[1]); if (!module) return 3;
     FILE *file = fopen(argv[2], "rb");
     if (!file || fseek(file, 0, SEEK_END)) return 4;
@@ -109,6 +110,34 @@ int main(int argc, char **argv) {
                 if (!line[0] || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, word, 128)) return 12;
                 void *result = NULL;
                 uint32_t status = ((uint32_t (*)(void *, wchar_t *, uint16_t, uint32_t, int, void **))((uintptr_t)module + 0x206b40))(object, word, 0, 0, 0, &result);
+                if (pronunciations) {
+                    printf("{\"found\":%s,\"pronunciations\":[", result ? "true" : "false");
+                    unsigned char *raw = result;
+                    unsigned count = raw ? u32(raw + 0x4c) : 0;
+                    if (count > 512) return 13;
+                    for (unsigned i = 0; i < count; i++) {
+                        unsigned char *pron = (*(unsigned char ***)(raw + 0x58))[i];
+                        printf("%s{\"phonesHex\":", i ? "," : ""); printText(*(wchar_t **)(pron + 0x68));
+                        printf(",\"flags\":%u,\"groups\":[", u32(pron + 0x60));
+                        for (unsigned j = 0; j < u32(pron + 0x70); j++) {
+                            unsigned char *group = (*(unsigned char ***)(pron + 0x78))[j];
+                            printf("%s[", j ? "," : "");
+                            for (unsigned k = 0; k < u32(group + 0x4c); k++) printf("%s%u", k ? "," : "", *(uint16_t *)(*(unsigned char **)(group + 0x58) + k * 4 + 2));
+                            printf("]");
+                        }
+                        printf("]}");
+                    }
+                    printf("],\"selected\":["); unsigned printed = 0;
+                    if (result) for (unsigned i = 0; i <= tableSize / 10; i++) {
+                        unsigned tag = i == tableSize / 10 ? 65535 : i;
+                        wchar_t *phones = NULL;
+                        ((int (*)(void *, uint16_t, wchar_t **))((uintptr_t)module + 0x175020))(result, tag, &phones);
+                        if (phones) { printf("%s{\"tag\":%u,\"phonesHex\":", printed++ ? "," : "", tag); printText(phones); printf("}"); }
+                    }
+                    printf("]}\n");
+                    if (result) ((uint32_t (*)(void *))(*(uintptr_t **)result)[2])(result);
+                    continue;
+                }
                 Token token = {0}; token.word = word; token.tag = defaultTag;
                 uint32_t prepared = 0;
                 if (result) prepared = ((uint32_t (*)(void *, void *, void *, uint16_t, void *))((uintptr_t)module + 0x1ef984))(&token, result, mapping, defaultTag, NULL);

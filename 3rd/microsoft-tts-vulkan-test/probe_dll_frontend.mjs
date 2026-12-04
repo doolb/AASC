@@ -16,7 +16,7 @@ import { applyNativePosContext, applyNativePosLexical, loadNativePosRules } from
 import { posContextCases, posLexicalCases } from './tests/fixtures/pos_context_cases.mjs';
 import { loadNativeLts } from './native_lts.mjs';
 import { loadLanguageResource } from './language_resources.mjs';
-import { parseNativePhoneDefinitions, loadNativeLexicon } from './native_lexicon.mjs';
+import { parseNativePhoneDefinitions, loadNativeLexicon, selectNativePronunciation } from './native_lexicon.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -409,7 +409,7 @@ async function tnStages(exe, dll, modelDirectory) {
     scope: '真实森林剪枝逐节点及独立构造候选比较；尚非脚本/完整TN' };
 }
 
-async function posCandidates(exe, dll, modelDirectory) {
+async function posCandidates(exe, dll, modelDirectory, pronunciations = false) {
   const mismatches = [], languages = [], random = randomGenerator(), started = performance.now();
   let cases = 0;
   for (const language of ['ZhCN', 'EnUS']) {
@@ -418,16 +418,28 @@ async function posCandidates(exe, dll, modelDirectory) {
       ['read', 'record', 'lead', 'wind', 'live', 'close', 'unknown', 'a', 'the', 'running', 'OpenAI', 'Microsoft', 'NASA', 'CPU', 'test', 'bank', 'hello', 'world', 'John', 'Smith', 'I', 'you', 'have', 'book'];
     const alphabet = language === 'ZhCN' ? '中国银行音乐重庆长大你好今天天气很好欢迎来到这里展览馆不是第一软件服务器微软北京' : 'abcdefghijklmnopqrstuvwxyz';
     for (let sample = 0; sample < 512; sample += 1) texts.push(Array.from({ length: 1 + random(4) }, () => alphabet[random(alphabet.length)]).join(''));
-    const expected = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), texts.join('\n') + '\n', ['candidates'])).trim().split('\n').map(JSON.parse);
+    const expected = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), texts.join('\n') + '\n', [pronunciations ? 'pronunciations' : 'candidates'])).trim().split('\n').map(JSON.parse);
     if (expected.length !== texts.length) throw new Error('原词典POS候选数量不符');
     for (let index = 0; index < texts.length; index += 1) {
+      if (pronunciations) {
+        const values = lexicon.pronunciations(texts[index]);
+        const hex = (text) => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at).toString(16).padStart(4, '0')).join('');
+        const selected = [...definitions.attributes.map((item) => item.id), 65535].flatMap((tag) => {
+          const phones = selectNativePronunciation(values, tag);
+          return phones === null ? [] : [{ tag, phonesHex: hex(phones) }];
+        });
+        const actual = { found: lexicon.lookup(texts[index]) !== null,
+          pronunciations: values.map(({ phones, flags, groups }) => ({ phonesHex: hex(phones), flags, groups })), selected };
+        if (JSON.stringify(actual) !== JSON.stringify(expected[index])) mismatches.push({ language, text: texts[index], actual, reference: expected[index] });
+        continue;
+      }
       const actual = prepareNativePosCandidates(lexicon, texts[index], definitions), reference = expected[index];
       const found = lexicon.lookup(texts[index]) !== null;
       if (reference.found !== found || reference.prepared || reference.status !== (found ? 0 : 0x80045019) ||
           JSON.stringify(actual.variants) !== JSON.stringify(reference.variants) || JSON.stringify(actual.candidates) !== JSON.stringify(reference.candidates)) mismatches.push({ language, text: texts[index], actual, reference });
     }
     cases += texts.length; languages.push({ language, cases: texts.length, found: expected.filter((value) => value.found).length,
-      absentStatuses: [...new Set(expected.filter((value) => !value.found).map((value) => value.status))] });
+      absentStatuses: pronunciations ? [] : [...new Set(expected.filter((value) => !value.found).map((value) => value.status))] });
   }
   return { cases, languages, mismatches, elapsedMs: performance.now() - started };
 }
@@ -553,13 +565,13 @@ async function tnEnglish(exe, dll, modelDirectory) {
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');
