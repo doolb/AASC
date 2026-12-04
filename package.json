@@ -4,6 +4,9 @@
   "description": "网页版媒体中心 - 上传端 + 显示端",
   "main": "src/apps/server/boot/server-launcher.js",
   "scripts": {
+    "test:tts-cpu": "npm --prefix 3rd/tts-server run test:cpu && node --test src/apps/server/modules/task-engine/builtin-tasks/tts-server.test.js",
+    "test:tts-cpu:real": "npm --prefix 3rd/tts-server run test:cpu:real",
+    "benchmark:tts-cpu": "npm --prefix 3rd/tts-server run benchmark:cpu:wine",
     "prepare:gpu-inference": "node scripts/ops/prepare-gpu-inference.js",
     "test:gpu-inference": "node --test tests/gpu-inference*.test.js",
     "test:server-llm-control": "node --test tests/server-llm-control.test.js",

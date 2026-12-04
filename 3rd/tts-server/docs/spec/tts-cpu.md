@@ -1,0 +1,22 @@
+# 独立 CPU TTS 服务伪代码
+
+```text
+启动 -> 校验配置 -> 加载模型音素表 -> 创建有界 worker 池
+每个 worker 启动 Python -> 内存解封装模型 -> READY
+GET voices -> 返回实际支持音色的 success/data 数组
+GET status -> 返回 engine=cpu、experimental=true、ready、本次实例标识、队列和 worker 状态
+POST tts -> 校验文本/音色/速度 -> 前处理为编号 -> 进入 FIFO
+无空闲 worker 且队列满 -> 503 JSON 错误
+排队超时 -> 移除项目 -> 503 JSON 错误
+连接关闭 -> 排队则移除，执行中则终止对应 worker 并恢复池
+调度 -> 连续跳过已断连队首，直到取得有效请求 -> 单 worker 发送唯一 id、音素编号、每音素速度比例
+worker -> 各句 CPU 推理并拼接 PCM -> 非零语速用 FFmpeg atempo 保持音高改变时长
+语速比例按参考推导 max(1/3, 1 + speed/10)，仍需完整边界质量验收
+成功 -> 校验 id 和 WAV -> HTTP audio/wav
+执行错误 -> 固定错误 JSON，拒绝泄露底层授权或模型数据
+超时/协议异常/退出 -> 失败本次请求 -> 回收 worker -> 重建 -> 调度剩余队列
+关闭 -> 取消定时器/重启 -> 失败队列 -> 终止全部 worker -> 关闭监听
+对照测速 -> 独立端口分别启动 CPU 和单 Wine 参考 worker
+两端均等模型 ready -> 同文本预热 -> 记录 HTTP 完整响应时间及进程树 RSS
+测速只生成忽略缓存中的报告，结束关闭两个服务，不更改 AASC 生产 URL
+```

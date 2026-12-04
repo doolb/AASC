@@ -100,6 +100,10 @@ class StreamingConv:
                     output += self.bias[None, :, None]
         return self.state.take(output)
 
+    def reset(self):
+        """独立请求之间不能沿用上一段流的缓存或结束标记。"""
+        self.state = _Sequence()
+
 
 class StreamingConvTranspose:
     """一维转置卷积：只输出后续输入无法再修改的位置。"""

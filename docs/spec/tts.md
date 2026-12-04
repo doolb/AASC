@@ -1,5 +1,18 @@
 # 服务端 TTS 稳定性实现文档
 
+## 独立 CPU 替换 Wine 的 AASC 接入（实验已接入，替换待验收）
+
+```text
+加载经验证的文本前处理和独立 CPU 模型服务
+复用现有 tts.server 的任务调度、健康检查及 TTS URL 交接
+提供兼容的合成、音色及状态接口，保持错误和队列边界明确
+文本转模型输入，独立 CPU 生成音频，按原契约返回 WAV
+在多语言、语速、并发、断连、长文本及性能测试通过后再切换默认服务
+验证未完成或独立模型不可用时，不将实验路径宣称为可替代 Wine
+```
+
+显式 CPU 入口与兼容服务已实现；完整任意文本与多音色质量门槛未通过，Wine 继续默认。独立模型和前处理伪代码见 `3rd/microsoft-tts-vulkan-test/docs/spec/cpu-wine-model-replay.md`；队列与进程协议见 `3rd/tts-server/docs/spec/tts-cpu.md`。
+
 ## 2026-09-30 内存音频下发（已实现）
 
 ```text
@@ -363,7 +376,7 @@ tts.server:
     port 默认 3001
 
 run(context):
-    engine = 校验 params.engine，只允许 wine 或 linux
+    engine = 校验 params.engine，只允许 wine、linux 或显式实验 cpu
     port = 校验 params.port，为 1024..65535 的整数
     如果 engine == wine:
         entry = 3rd/tts-server/tts-wine.js
@@ -376,6 +389,13 @@ run(context):
         环境变量 TTS_LINUX_BIN = 3rd/tts-server/linux/bin/tts_linux
         环境变量 TTS_LINUX_MODEL_DIR = 3rd/tts-server/models/extracted
         环境变量 TTS_LINUX_SDK_DIR = 3rd/tts-server/linux/lib
+    如果 engine == cpu:
+        entry = 3rd/tts-server/tts-cpu.js
+        环境变量 TTS_CPU_MODEL_DIR = 共享模型目录
+        环境变量 TTS_CPU_PYTHON = 独立项目虚拟环境解释器或运维指定解释器
+        授权沿用进程环境 AASC_TTS_MODEL_LICENSE，不进入任务参数、日志或状态
+        生成本次实例标识，经环境传给子服务
+        HTTP 状态必须同时声明 engine=cpu、ready=true 及本次实例标识才接管通用 URL
 
     启动 process.execPath + entry，绑定 stdout/stderr 日志
     轮询 http://127.0.0.1:port/api/tts/status，直到 HTTP 200 或启动超时

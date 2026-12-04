@@ -4,6 +4,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import pathlib
 import sys
 import time
@@ -12,6 +13,7 @@ import numpy as np
 import onnxruntime as ort
 
 from streaming_decoder import StreamingDecoder
+from model_loader import load_model
 
 ROOT = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('cpu_replay', ROOT / 'cpu-replay.py')
@@ -19,16 +21,22 @@ cpu = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cpu)
 
 
-def run(directory, encoder_mode, wav_path, tolerance):
+def run(directory, encoder_mode, wav_path, tolerance, model_dir=None, license_key=None):
     directory = pathlib.Path(directory).resolve()
     initial = time.perf_counter()
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
     options.log_severity_level = 3
-    encoder = ort.InferenceSession((directory / 'model-001.bin').read_bytes(), sess_options=options,
+    if model_dir is None:
+        model_data = [(directory / f'model-{index:03d}.bin').read_bytes() for index in (1, 2, 3)]
+    else:
+        model_dir = pathlib.Path(model_dir).resolve()
+        model_data = [load_model(model_dir / name, license_key) for name in
+                      ('am_v5_encoder.bin', 'am_v5_decoder.bin', 'device_vocoder_v6_streaming.bin')]
+    encoder = ort.InferenceSession(model_data[0], sess_options=options,
                                    providers=['CPUExecutionProvider'])
-    decoder = StreamingDecoder(directory / 'model-002.bin')
-    vocoder = ort.InferenceSession(cpu.convert_model(directory / 'model-003.bin')[0], sess_options=options,
+    decoder = StreamingDecoder(model_data[1])
+    vocoder = ort.InferenceSession(cpu.convert_model(model_data[2])[0], sess_options=options,
                                    providers=['CPUExecutionProvider'])
     initialization_ms = (time.perf_counter() - initial) * 1000
     encoder_inputs = cpu.read_run(directory, 1, 1, 'i')
@@ -81,6 +89,7 @@ def run(directory, encoder_mode, wav_path, tolerance):
         correlation = float(np.corrcoef(samples, reference_wav)[0, 1])
     return {
         'encoder_mode': encoder_mode,
+        'model_source': 'packaged' if model_dir is not None else 'captured',
         'initialization_ms': round(initialization_ms, 3),
         'cpu_pipeline_ms': round(elapsed_ms, 3),
         'decoder_chunks': len(decoder_chunks),
@@ -101,12 +110,16 @@ def main():
     parser.add_argument('--encoder-mode', choices=('cpu', 'reference'), default='cpu')
     parser.add_argument('--wav', help='输出 WAV 文件路径；默认写入项目 .cache')
     parser.add_argument('--tolerance', type=float, default=0.0001)
+    parser.add_argument('--model-dir', help='可选：正式封装模型所在目录')
+    parser.add_argument('--license-env', default='AASC_TTS_MODEL_LICENSE', help='保存模型授权的环境变量名称')
     args = parser.parse_args()
     if not np.isfinite(args.tolerance) or args.tolerance < 0:
         parser.error('--tolerance 必须是非负有限数')
     output = args.wav or ROOT / '.cache' / f'cpu-stream-{args.encoder_mode}.wav'
     try:
-        result = run(args.reference_dir, args.encoder_mode, output, args.tolerance)
+        license_key = os.environ.get(args.license_env) if args.model_dir else None
+        result = run(args.reference_dir, args.encoder_mode, output, args.tolerance,
+                     model_dir=args.model_dir, license_key=license_key)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['equivalent'] else 2
     except Exception as error:

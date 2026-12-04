@@ -31,7 +31,7 @@ class StreamingDecoder:
     """固定针对当前捕获的双层解码器；每个算子实例保存各自的分段状态。"""
 
     def __init__(self, model_path, session_factory=None):
-        model = onnx.load(str(model_path))
+        model = onnx.load_model_from_string(model_path) if isinstance(model_path, bytes) else onnx.load(str(model_path))
         self.weights = {item.name: numpy_helper.to_array(item) for item in model.graph.initializer}
         nodes = {node.name: node for node in model.graph.node}
         self.lstm = []
@@ -59,6 +59,14 @@ class StreamingDecoder:
                                            pads=(1, 1), groups=32, backend='onnxruntime',
                                            session_factory=session_factory, session_name=f'decoder.conv.{block}.{layer}'))
             self.conv.append(group)
+        self.add = [[StreamingAdd(axis=1), StreamingAdd(axis=1)] for _ in range(2)]
+        self.bias = StreamingAdd(axis=1)
+
+    def reset(self):
+        """复用模型会话时重置各卷积和残差流，避免请求之间互相污染。"""
+        for group in self.conv:
+            for conv in group:
+                conv.reset()
         self.add = [[StreamingAdd(axis=1), StreamingAdd(axis=1)] for _ in range(2)]
         self.bias = StreamingAdd(axis=1)
 

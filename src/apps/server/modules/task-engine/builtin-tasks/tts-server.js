@@ -1,5 +1,6 @@
 const http = require('node:http');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const DEFAULT_ENGINE = 'wine';
@@ -14,8 +15,8 @@ const PROJECT_ROOT = path.resolve(process.env.AASC_PROJECT_ROOT || path.resolve(
 
 function normalizeEngine(value = DEFAULT_ENGINE) {
   const engine = String(value).trim().toLowerCase();
-  if (engine !== 'wine' && engine !== 'linux') {
-    throw new Error('engine 必须是 wine 或 linux');
+  if (!['wine', 'linux', 'cpu'].includes(engine)) {
+    throw new Error('engine 必须是 wine、linux 或 cpu');
   }
   return engine;
 }
@@ -35,6 +36,16 @@ function resolveRuntimeConfig(params = {}, projectRoot = PROJECT_ROOT) {
   const commonEnvironment = {
     PORT: String(port)
   };
+
+  if (engine === 'cpu') {
+    return {
+      engine, port, host: '127.0.0.1',
+      serviceUrl: `http://127.0.0.1:${port}/api/tts`,
+      statusUrl: `http://127.0.0.1:${port}/api/tts/status`,
+      entryPath: path.join(ttsRoot, 'tts-cpu.js'), cwd: ttsRoot,
+      environment: { ...commonEnvironment, TTS_CPU_MODEL_DIR: path.join(ttsRoot, 'models', 'extracted') }
+    };
+  }
 
   if (engine === 'wine') {
     return {
@@ -70,7 +81,7 @@ function resolveRuntimeConfig(params = {}, projectRoot = PROJECT_ROOT) {
   };
 }
 
-function checkHttpReady(url, timeoutMs = HEALTH_TIMEOUT_MS) {
+function checkHttpReady(url, timeoutMs = HEALTH_TIMEOUT_MS, engine, instanceId) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ready) => {
@@ -80,6 +91,23 @@ function checkHttpReady(url, timeoutMs = HEALTH_TIMEOUT_MS) {
     };
 
     const request = http.get(url, (response) => {
+      if (engine === 'cpu') {
+        let body = '';
+        response.on('data', (chunk) => {
+          body += chunk;
+          if (body.length > 16384) { response.destroy(); finish(false); }
+        });
+        response.once('error', () => finish(false));
+        response.once('aborted', () => finish(false));
+        response.once('end', () => {
+          try {
+            const status = JSON.parse(body);
+            finish(response.statusCode === 200 && status.engine === 'cpu' && status.ready === true &&
+              (!instanceId || status.instanceId === instanceId));
+          } catch (error) { finish(false); }
+        });
+        return;
+      }
       response.resume();
       finish(response.statusCode === 200);
     });
@@ -97,6 +125,7 @@ function wait(milliseconds) {
 
 function createTtsServerRuntime(options = {}) {
   const runtime = resolveRuntimeConfig(options.params || options, options.projectRoot || PROJECT_ROOT);
+  if (runtime.engine === 'cpu') runtime.environment.TTS_CPU_INSTANCE_ID = randomUUID();
   const spawnProcess = options.spawnProcess || spawn;
   const checkReady = options.checkReady || checkHttpReady;
   const startTimeoutMs = options.startTimeoutMs || START_TIMEOUT_MS;
@@ -135,7 +164,8 @@ function createTtsServerRuntime(options = {}) {
     const deadline = Date.now() + startTimeoutMs;
     while (Date.now() < deadline) {
       if (spawnError) throw new Error(`TTS ${runtime.engine} 进程启动失败: ${spawnError.message}`);
-      if (await checkReady(runtime.statusUrl, HEALTH_TIMEOUT_MS)) return;
+      if (status === 'failed') throw new Error(`TTS ${runtime.engine} 子进程已退出`);
+      if (await checkReady(runtime.statusUrl, HEALTH_TIMEOUT_MS, runtime.engine, runtime.environment.TTS_CPU_INSTANCE_ID)) return;
       await wait(Math.min(pollIntervalMs, Math.max(1, deadline - Date.now())));
     }
     throw new Error(`TTS 服务启动超时: ${runtime.serviceUrl}`);
@@ -232,12 +262,12 @@ function buildWidgetData(status) {
 module.exports = {
   id: 'tts.server',
   name: 'TTS 服务',
-  description: '启动本机 Wine/Linux TTS HTTP 服务',
+  description: '启动本机 Wine/Linux TTS 或独立 CPU 实验服务',
   target: 'server',
   mode: 'service',
   sidebar: { group: 'voiceService', tab: 'announce', label: 'TTS服务', icon: '🗣️', priority: 20 },
   params: [
-    { name: 'engine', type: 'select', required: false, default: DEFAULT_ENGINE, options: ['wine', 'linux'], label: 'TTS引擎' },
+    { name: 'engine', type: 'select', required: false, default: DEFAULT_ENGINE, options: ['wine', 'linux', 'cpu'], label: 'TTS引擎（cpu 为实验）' },
     { name: 'port', type: 'number', required: false, default: DEFAULT_PORT, label: 'HTTP端口' }
   ],
   widget: {
@@ -295,5 +325,6 @@ module.exports = {
   normalizeEngine,
   normalizePort,
   resolveRuntimeConfig,
+  checkHttpReady,
   createTtsServerRuntime
 };

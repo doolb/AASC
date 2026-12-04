@@ -9,6 +9,6 @@
     "decoder:compare": "python3 decoder-compare.py",
     "cpu:stream": "python3 cpu-stream.py",
     "vulkan:stream": "python3 vulkan_stream.py",
-    "test": "python3 -m unittest discover -s tests"
+    "test": "python3 -m unittest discover -s tests && node --test tests/test_text_frontend.mjs"
   }
 }

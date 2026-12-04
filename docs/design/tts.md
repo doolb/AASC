@@ -1,5 +1,11 @@
 # 服务端 TTS 稳定性设计文档
 
+## 独立 CPU 替换 Wine 的 AASC 接入（实验已接入，替换待验收，2026-12-04）
+
+为 `tts.server` 内置任务增加独立 CPU 模型服务，并在任意文本、音色、语速、队列和可靠性验证通过后替换 Wine。沿用现有 `/api/tts`、`/api/voices`、`/api/tts/status` 和主服务器 TTS 客户端，不新增独立配置接口。模型在内存加载，独立运行时不依赖 Wine 或微软 Linux TTS SDK；授权从部署环境提供。
+
+正式模型内存加载、独立声学核心、有限中文/数值/英文前处理、兼容 HTTP 服务和显式 CPU 任务入口已实现。任意文本、其他音色及完整质量验收仍未完成，保留 Wine 默认。CPU 环境需独立部署 Python CPU 依赖、FFmpeg 和授权模型，现有 Offline 服务包不包含第三方模型或 Python 环境，不代表 Android 可用。
+
 ## 2026-10-11 多 Provider 接入（已实现，账号/设备待验收）
 
 用户已确认多 Provider 续接方案，新增 system、国内千问网页、Qwen API、豆包 API。AI/Agent 按模板或 AI 默认选择，文本媒体与系统播报独立；音色只在相同 Provider 内继承。配置通过既有 AASC/WebSocket 保存、广播脱敏权威值与重连补发；凭证存用户配置，不进入模板或广播。
@@ -136,7 +142,15 @@ system 保留原生成设备与回退策略；云端失败明确报告，不切�
 
 ## 内置 tts.server 服务任务
 
-- `tts.server` 是唯一的服务任务，通过实例参数 `engine=wine|linux` 选择本机 TTS HTTP 服务实现。
+### 独立 CPU 实验接入（2026-12-04，未达到替换门槛）
+
+- 用户已确认独立 CPU 模型加载、文本前处理、推理、兼容 HTTP 服务及任务接入的实施范围。增加显式 `engine=cpu`，沿用服务 URL 切换和三项既有 API；默认仍为 `wine`。
+- CPU 服务使用 Node 前处理和常驻 Python CPU worker，授权仅从环境读取；不启动 Wine，不加载微软 Linux TTS SDK，不实现 Windows 16 位饱和乘加兼容。
+- 优先补齐明确的中文数字规范化、标点和上下文读音；英文必须具有可靠音素来源，缺少映射应返回错误。限制原文、规范化文本、音素数和排队数，避免长文本重复计算耗尽资源。
+- 每个 worker 串行复用模型会话；支持排队超时、断连撤销、执行超时后回收 worker、失败后恢复和受控停止。状态接口明确标记实验性质，不把健康检查等同于生产质量验收。
+- 验收必须区分实际模型合成与受控故障测试。任意文本、多音色、韵律和稳定性未通过时保留 Wine 默认，记录未完成项。
+
+- `tts.server` 是唯一的服务任务，通过实例参数 `engine=wine|linux|cpu` 选择本机 TTS HTTP 服务实现，默认 `wine`，`cpu` 标记为实验。
 - 任务实例参数包含 `port`，监听地址固定为 `127.0.0.1`；默认端口为 `3001`，Wine 和 Linux 服务均使用与主服务器 TTS 客户端兼容的 `/api/tts`、`/api/voices` 和 `/api/tts/status` 接口。
 - `engine=wine` 启动 `3rd/tts-server/tts-wine.js`，不依赖 Win7 虚拟机；`engine=linux` 启动 `3rd/tts-server/tts-linux.js` 并显式使用共享模型目录。
 - 任务系统只创建一个 `tts.server` server service 实例，并根据该实例的 `running` 状态在主服务器启动时自动恢复；重复启动同一 server service scope 会先停止旧实例。

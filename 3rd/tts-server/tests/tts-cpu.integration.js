@@ -1,0 +1,136 @@
+/** 本机正式模型验收；必须显式提供授权，产物写入独立项目忽略的缓存目录。 */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn, execFileSync } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
+const task = require('../../../src/apps/server/modules/task-engine/builtin-tasks/tts-server');
+const tts = require('../../../src/external/tts/tts-service');
+const cache = require('../../../src/external/tts/tts-audio-cache');
+const root = path.resolve(__dirname, '../../..');
+const output = fs.mkdtempSync(path.join(root, '3rd/microsoft-tts-vulkan-test/.cache/service-'));
+const report = { experimental: true, cases: [], output };
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(predicate) {
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) { if (await predicate()) return; await pause(30); }
+  throw new Error('真实服务等待超时');
+}
+
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+async function main() {
+  assert.ok(process.env.AASC_TTS_MODEL_LICENSE, '真实测试必须提供环境授权');
+  const port = await freePort();
+  let child;
+  const runtime = task.createTtsServerRuntime({
+    projectRoot: root, params: { engine: 'cpu', port },
+    spawnProcess: (...args) => { child = spawn(...args); return child; },
+    log: () => {}
+  });
+  const begin = performance.now();
+  await runtime.start();
+  report.startupMs = performance.now() - begin;
+  const base = `http://127.0.0.1:${port}`;
+  const status = async () => (await fetch(`${base}/api/tts/status`)).json();
+  const nativeIds = () => {
+    if (process.platform !== 'linux') return [];
+    try { return execFileSync('ps', ['-o', 'pid=', '--ppid', String(child.pid)], { encoding: 'utf8' }).trim().split(/\s+/u).filter(Boolean).map(Number); }
+    catch (error) { return []; }
+  };
+  const synth = async (text, speed = 0) => {
+    const start = performance.now();
+    const response = await fetch(`${base}/api/tts`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, speed }) });
+    assert.equal(response.status, 200, `合成失败: ${text.slice(0, 30)}`);
+    const audio = Buffer.from(await response.arrayBuffer());
+    assert.equal(audio.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(audio.readUInt32LE(24), 24000); assert.equal(audio.readUInt16LE(22), 1);
+    const record = { text, speed, ms: performance.now() - start, seconds: (audio.length - 44) / 48000 };
+    report.cases.push(record);
+    return { audio, record };
+  };
+  try {
+    assert.equal((await status()).experimental, true);
+    assert.deepEqual((await (await fetch(`${base}/api/voices`)).json()).data, ['Microsoft Xiaoxiao']);
+    const texts = ['你好，这是微软语音合成测试。', '今天天气很好，欢迎来到这里。',
+      '今天是2026年12月4日，完成了25%。', '现在是12:30，温度是-3.5度。',
+      '重庆银行重新行走，音乐快乐。', '你好，hello world，CPU和GPU。',
+      '“你好”；请问：你好？欢迎！再见……', '让汽车摧毁古怪。'];
+    let baseline;
+    for (let index = 0; index < texts.length; index += 1) {
+      const { audio } = await synth(texts[index]);
+      fs.writeFileSync(path.join(output, `case-${index}.wav`), audio);
+      if (!index) baseline = audio;
+    }
+    const speeds = {};
+    for (const speed of [-10, -5, 0, 5, 10]) speeds[speed] = (await synth('你好，这是语速测试。', speed)).record.seconds;
+    assert.ok(speeds[-10] > speeds[-5] && speeds[-5] > speeds[0] && speeds[0] > speeds[5] && speeds[5] > speeds[10]);
+    report.speedDurations = speeds;
+    const concurrentStart = performance.now();
+    const concurrent = await Promise.all(Array.from({ length: 12 }, () => synth(texts[0])));
+    assert.ok(concurrent.every(({ audio }) => audio.equals(baseline)));
+    report.concurrent12Ms = performance.now() - concurrentStart;
+    const long = await synth('欢迎使用语音服务，这是长文本合成测试。'.repeat(20));
+    report.longText = long.record;
+    fs.writeFileSync(path.join(output, 'long.wav'), long.audio);
+    report.phase = 'active-disconnect';
+    const beforeDisconnectIds = nativeIds();
+    const controller = new AbortController();
+    const aborted = fetch(`${base}/api/tts`, { method: 'POST', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '欢迎使用语音服务'.repeat(50) }) }).catch(() => null);
+    await waitFor(async () => (await status()).workers.some((worker) => worker.busy));
+    controller.abort(); await aborted;
+    // 连接撤销会回收并重新初始化进程，不依赖旧进程完成计数判定恢复。
+    await pause(100);
+    await waitFor(async () => {
+      const s = await status();
+      const afterIds = nativeIds();
+      return s.ready && !s.workers.some((worker) => worker.busy) &&
+        s.readyWorkers === s.workerCount && (process.platform !== 'linux' ||
+          beforeDisconnectIds.some((id) => !afterIds.includes(id)));
+    });
+    assert.ok((await synth(texts[0])).audio.equals(baseline));
+    report.activeDisconnectRecovered = true;
+    report.phase = 'native-crash';
+    if (process.platform === 'linux') {
+      const ids = nativeIds();
+      assert.ok(ids[0] > 1); process.kill(ids[0], 'SIGKILL');
+      await pause(60); await waitFor(async () => (await status()).ready);
+      assert.ok((await synth(texts[0])).audio.equals(baseline));
+      report.nativeCrashRecovered = true;
+    }
+    tts.init({ serviceUrl: runtime.serviceUrl, requestTimeoutMs: 60000 });
+    report.phase = 'aasc-client';
+    const name = await tts.generateTTS('你好，这是微软语音合成测试。');
+    assert.ok(cache.getAudio(name).buffer.equals(baseline));
+    report.aascHttpClientAndMemoryAudio = true;
+    for (const body of [{ text: 'unverifiedword' }, { text: '你好', voice: 'other' }, { text: '你好😀' }]) {
+      const response = await fetch(`${base}/api/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal(response.status, 422);
+    }
+    report.passed = true;
+    report.phase = 'complete';
+  } catch (error) {
+    report.failure = error.code || error.message.slice(0, 200);
+    throw error;
+  } finally {
+    await runtime.stop();
+    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
+  }
+  console.log(JSON.stringify({ output, passed: report.passed, startupMs: report.startupMs,
+    syntheses: report.cases.length, concurrent12Ms: report.concurrent12Ms,
+    longTextMs: report.longText.ms, longAudioSeconds: report.longText.seconds,
+    activeDisconnectRecovered: report.activeDisconnectRecovered, nativeCrashRecovered: report.nativeCrashRecovered,
+    aascHttpClientAndMemoryAudio: report.aascHttpClientAndMemoryAudio }, null, 2));
+}
+
+main().catch(() => { console.error(`真实 CPU 验证失败；已保留本地报告 ${output}`); process.exitCode = 1; });

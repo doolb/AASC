@@ -1,0 +1,139 @@
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const path = require('node:path');
+const test = require('node:test');
+const { createCpuService } = require('../tts-cpu');
+
+const phoneTable = new Map(['-bos-', '~', '-', 'br0', 'br1', 'br3', 'br4', 'ni', 'i_l', 'i_h', 'h', 'aa_l', 'o_l', 'punc!'].map((name, id) => [name, id]));
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(predicate) {
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await pause(15);
+  }
+  throw new Error('测试等待超时');
+}
+
+async function setup(t, options = {}) {
+  const children = [];
+  const modes = options.modes || [];
+  const service = await createCpuService({
+    port: 0, phoneTable, requestTimeoutMs: 2000, ...options,
+    spawnProcess: (file, args, spawnOptions) => {
+      const child = spawn(process.execPath, [path.join(__dirname, 'fixtures/cpu-worker.cjs'), modes[children.length] || 'ok'], spawnOptions);
+      children.push(child);
+      return child;
+    }
+  });
+  const address = await service.start();
+  const base = `http://127.0.0.1:${address.port}`;
+  t.after(async () => {
+    await service.close();
+    assert.ok(children.every((child) => child.exitCode !== null || child.signalCode !== null));
+  });
+  const ready = () => waitFor(() => service.pool.status().ready);
+  const post = (body = { text: '你好' }, signal) => fetch(`${base}/api/tts`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal
+  });
+  return { service, base, children, ready, post };
+}
+
+test('兼容接口、实验状态、并发 FIFO 和独立响应', async (t) => {
+  const { base, service, ready, post } = await setup(t);
+  await ready();
+  const status = await (await fetch(`${base}/api/tts/status`)).json();
+  assert.equal(status.engine, 'cpu'); assert.equal(status.experimental, true);
+  assert.deepEqual(await (await fetch(`${base}/api/voices`)).json(), { success: true, data: ['Microsoft Xiaoxiao'] });
+  const responses = await Promise.all(Array.from({ length: 6 }, () => post()));
+  const markers = [];
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'audio/wav');
+    markers.push(Buffer.from(await response.arrayBuffer()).readInt16LE(44));
+  }
+  assert.deepEqual(markers, [1, 2, 3, 4, 5, 6]);
+  assert.equal(service.pool.status().queueLength, 0);
+});
+
+test('未就绪的 worker 不报告健康，初始化超时可关闭', async (t) => {
+  const { base, service } = await setup(t, { modes: ['no-ready'], requestTimeoutMs: 150 });
+  assert.equal((await fetch(`${base}/api/tts/status`)).status, 503);
+  await service.close();
+});
+
+test('输入类型、音色、语速、未知英文、超长请求和坏 JSON 明确失败', async (t) => {
+  const { base, ready, post } = await setup(t);
+  await ready();
+  for (const [body, code] of [[{}, 400], [{ text: 3 }, 400], [{ text: '你好', voice: 'other' }, 422],
+    [{ text: '你好', speed: false }, 400], [{ text: '你好', speed: 11 }, 400],
+    [{ text: '你好', speed: 0.5 }, 400], [{ text: 'unverifiedword' }, 422], [{ text: '你'.repeat(513) }, 422]]) {
+    const response = await post(body); assert.equal(response.status, code); assert.equal((await response.json()).success, false);
+  }
+  const bad = await fetch(`${base}/api/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+  assert.equal(bad.status, 400);
+  const huge = await post({ text: '你'.repeat(20000) }); assert.equal(huge.status, 413);
+});
+
+test('队列满和排队超时有界返回，停止释放活动请求', async (t) => {
+  const { service, ready, post } = await setup(t, { modes: ['hang'], maxQueueLength: 1, queueTimeoutMs: 150 });
+  await ready();
+  const active = post();
+  await waitFor(() => service.pool.workers[0].active);
+  const queued = post();
+  await waitFor(() => service.pool.status().queueLength === 1);
+  assert.equal((await post()).status, 503);
+  assert.equal((await queued).status, 503);
+  assert.equal(service.pool.status().queueLength, 0);
+  await service.close();
+  assert.equal((await active).status, 503);
+});
+
+test('排队断连移除，活动断连回收 worker 后继续服务', async (t) => {
+  const { service, ready, post, children } = await setup(t, { modes: ['hang'] });
+  await ready();
+  const running = new AbortController();
+  const first = post(undefined, running.signal).catch(() => null);
+  await waitFor(() => service.pool.workers[0].active);
+  const controller = new AbortController();
+  const queued = post(undefined, controller.signal).catch(() => null);
+  await waitFor(() => service.pool.status().queueLength === 1);
+  controller.abort(); await queued;
+  await waitFor(() => service.pool.status().queueLength === 0);
+  running.abort(); await first;
+  await waitFor(() => children.length >= 2 && service.pool.status().ready);
+  assert.equal((await post()).status, 200);
+});
+
+for (const mode of ['crash', 'bad-id', 'hang']) {
+  test(`${mode} 故障失败当前请求并恢复池`, async (t) => {
+    const { service, ready, post, children } = await setup(t, { modes: [mode], requestTimeoutMs: 500 });
+    await ready();
+    assert.equal((await post()).status, mode === 'hang' ? 504 : 503);
+    await waitFor(() => children.length >= 2 && service.pool.status().ready);
+    assert.equal((await post()).status, 200);
+  });
+}
+
+test('重复创建、启动与停止没有残留子进程', async (t) => {
+  for (let index = 0; index < 3; index += 1) {
+    const { service, ready, post } = await setup(t);
+    await ready(); await service.start();
+    assert.equal((await post()).status, 200);
+    await service.close();
+  }
+});
+
+test('CLI 缺少授权立即失败，启动错误不泄露运行参数', () => {
+  const secret = 'Key:synthetic-test-secret-never-log';
+  for (const license of ['', secret]) {
+    const result = spawnSync(process.execPath, [path.resolve(__dirname, '../tts-cpu.js')], {
+      encoding: 'utf8', timeout: 4000,
+      env: { ...process.env, AASC_TTS_MODEL_LICENSE: license, TTS_CPU_MODEL_DIR: '/missing-test-model-dir' }
+    });
+    assert.equal(result.status, 1);
+    assert.ok(!`${result.stdout}${result.stderr}`.includes(secret));
+    assert.match(result.stderr, /CPU TTS 服务启动失败/u);
+  }
+});

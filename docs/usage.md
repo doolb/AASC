@@ -1,3 +1,4 @@
+- [独立 CPU 微软 TTS 实验服务](usage/tts-cpu.md)
 - [服务器LLM开关与媒体库索引搜索](usage/server-llm-media-search.md)
 
 - [正式GPU推理：桌面图文、移动语音后端、APK模型位置及复用与真机自测](usage/gpu-inference.md)

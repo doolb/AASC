@@ -1,5 +1,7 @@
 # 设计文档索引
 
+- [独立 CPU TTS 实验服务](design/tts-cpu.md)
+
 - [Wine ONNX 内存模型探测](design/wine-onnx-memory-probe.md)：隔离诊断和 Vulkan 推理前提。
 - [tts-error-return.md](design/tts-error-return.md)：TTS 生成失败时的返回行为设计。
 - [tts-wine-queue-stability.md](design/tts-wine-queue-stability.md)：Wine TTS 队列调度、断连恢复与稳定性测试设计。

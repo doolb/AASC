@@ -1,5 +1,11 @@
 # 微软 TTS Vulkan 独立测试
 
+## 独立 CPU 文本服务（实验）
+
+`model_loader.py` 在内存加载正式封装模型，`text_normalizer.mjs` / `text_frontend.mjs` 提供有限文本前处理，`cpu_worker.py` 常驻复用独立 CPU 引擎。CPU 依赖单独列在 `requirements-cpu.txt`，不需要 Vulkan、Wine 或微软 Linux SDK；Wine 只用于参考采集。
+
+兼容 HTTP 服务和 AASC `tts.server` 的显式 `engine=cpu` 已接入，默认仍为 Wine。环境授权、启动和自测见 [主工程 CPU TTS 使用说明](../../docs/usage/tts-cpu.md)。目前支持晓晓、有限中文数值规则及 11 个已验证英文词；未知输入拒绝，完整英文、多音色、韵律、长文本边界与生产质量仍待验证。不能把成功合成或 ASR 识别成功视为全面可替代 Wine。
+
 此项目独立测试已捕获的微软 TTS 模型：编码器、流式解码器和声码器可使用 ONNX Runtime WebGPU 的 Vulkan 后端执行部分节点，其余操作使用 CPU。独立推理不连接 Wine 服务；任意文本前处理和与 Wine 完整链路的数值一致性尚未完成。
 
 准备 Python 环境及依赖：
@@ -49,6 +55,8 @@ npm run cpu:stream -- --reference-dir .cache/reference-实际目录名 --encoder
 `decoder:compare` 用参考分段验证独立解码器；`cpu:stream` 在独立 CPU 上运行编码器、流式解码器和声码器，输出 `.cache/cpu-stream-cpu.wav`。可以指定 `--encoder-mode reference` 单独验证编码器之后的链路。两种模式均使用捕获的数据和分段，尚不支持任意文本；不一致时返回退出码 2。可用 `AASC_TTS_TEXT` 环境变量为参考采集指定不超过 100 字符的文本，超过采集分段上限的样本会被拒绝用于对照。
 
 当前两个样例的参考编码器后半链路通过数值容差；独立 CPU 编码器仍有偏差。算子规则及验证范围见 [算子分析](docs/design/custom-operator-analysis.md)。
+
+也可以从现有封装模型在内存中加载三个 ONNX 模型：将模型授权放入环境变量 `AASC_TTS_MODEL_LICENSE`，然后运行 `npm run cpu:stream -- --reference-dir .cache/reference-实际目录名 --model-dir ../tts-server/models/extracted`。授权不会作为命令行参数传递，模型不落明文文件；该模式仍需要捕获的文本输入和分段。
 
 ## Vulkan/CPU 混合合成
 

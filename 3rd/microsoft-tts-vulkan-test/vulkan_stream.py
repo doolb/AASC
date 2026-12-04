@@ -40,10 +40,7 @@ class Pipeline:
 
     def run(self):
         # 每次重复先清理两个残差流的缓冲，卷积流由第一段的控制值重置。
-        for group in self.decoder.add:
-            for op in group:
-                op.left = op.right = None
-        self.decoder.bias.left = self.decoder.bias.right = None
+        self.decoder.reset()
         durations = {}
         started = time.perf_counter()
         features = self.encoder.run(None, self.encoder_inputs)[0]

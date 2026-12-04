@@ -9,9 +9,13 @@ const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
 const testText = process.env.AASC_TTS_TEXT === undefined ? '你好，这是微软语音合成测试。' : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
+const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
+const testVoice = process.env.AASC_TTS_VOICE || 'Microsoft Xiaoxiao';
+if (!Number.isInteger(testSpeed) || testSpeed < -10 || testSpeed > 10) throw new Error('参考语速必须为 -10 到 10 的整数');
 const cacheRoot = path.join(project, '.cache');
 fs.mkdirSync(cacheRoot, { recursive: true });
 const outputDir = fs.mkdtempSync(path.join(cacheRoot, 'reference-'));
+fs.writeFileSync(path.join(outputDir, 'request.json'), JSON.stringify({ text: testText, speed: testSpeed, voice: testVoice }));
 const runtime = 'Microsoft.CognitiveServices.Speech.extension.onnxruntime.dll';
 const toWindows = (value) => `Z:${path.resolve(value).replace(/\//g, '\\')}`;
 for (const name of fs.readdirSync(sourceBin)) {
@@ -42,12 +46,13 @@ const timeout = setTimeout(() => {
   worker.kill('SIGKILL');
   worker.stdin.destroy(); worker.stdout.destroy(); worker.stderr.destroy();
 }, 90000);
-worker.stderr.on('data', (chunk) => process.stderr.write(chunk));
+// 参考运行库可能输出内部诊断；不转发原始 stderr，防止意外回显授权。
+worker.stderr.on('data', () => {});
 readline.createInterface({ input: worker.stdout }).on('line', (line) => {
   if (line === 'READY') {
     const text = Buffer.from(testText).toString('base64');
-    const voice = Buffer.from('Microsoft Xiaoxiao').toString('base64');
-    worker.stdin.write(`S\treference\t${text}\t${voice}\t0\n`);
+    const voice = Buffer.from(testVoice).toString('base64');
+    worker.stdin.write(`S\treference\t${text}\t${voice}\t${testSpeed}\n`);
   } else if (line.startsWith('S\treference\t')) {
     const fields = line.split('\t');
     success = fields[2] === '1';

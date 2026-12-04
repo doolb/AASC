@@ -21,7 +21,7 @@ OPERATORS = {'StreamingConv': 'Conv', 'StreamingConvTranspose': 'ConvTranspose',
 
 def convert_model(source):
     """对整段输入尝试普通算子；转换只在内存中发生，原模型不被修改。"""
-    model = onnx.load(str(source))
+    model = onnx.load_model_from_string(source) if isinstance(source, bytes) else onnx.load(str(source))
     converted = 0
     for node in model.graph.node:
         if node.domain != 'test.customop':

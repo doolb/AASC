@@ -94,10 +94,44 @@ test('Linux 实例使用共享模型目录，服务启动失败时终止子进�
 test('拒绝不支持的引擎和实例端口', async () => {
   await assert.rejects(
     task.run({ params: { engine: 'balcon', port: 3213 } }),
-    /engine 必须是 wine 或 linux/
+    /engine 必须是 wine、linux 或 cpu/
   );
   await assert.rejects(
     task.run({ params: { engine: 'wine', port: 80 } }),
     /port 必须是 1024 到 65535 的整数/
   );
+});
+
+test('CPU 显式启动独立入口、继承环境授权，默认仍为 Wine', async () => {
+  const config = task.resolveRuntimeConfig({ engine: 'cpu', port: 3214 }, '/project');
+  assert.equal(config.entryPath, '/project/3rd/tts-server/tts-cpu.js');
+  assert.deepEqual(config.environment, { PORT: '3214', TTS_CPU_MODEL_DIR: '/project/3rd/tts-server/models/extracted' });
+  assert.equal(task.resolveRuntimeConfig({}, '/project').engine, 'wine');
+  const child = createFakeChild();
+  const urls = [];
+  const runtime = await task.run({
+    params: { engine: 'cpu', port: 3214 }, projectRoot: '/project',
+    ttsServerSpawn: () => child,
+    ttsServerCheckReady: async (url, timeout, engine) => { assert.equal(engine, 'cpu'); return true; },
+    getTtsServiceUrl: () => 'original', setTtsServiceUrl: (url) => urls.push(url)
+  });
+  assert.equal(urls[0], config.serviceUrl);
+  await runtime.stop(); assert.equal(urls.at(-1), 'original');
+});
+
+test('CPU 就绪检查拒绝冷启动、旧 Wine 服务和无效状态', async (t) => {
+  const http = require('node:http');
+  let body = {};
+  const server = http.createServer((req, res) => res.end(JSON.stringify(body)));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/tts/status`;
+  for (const status of [{}, { engine: 'wine', ready: true }, { engine: 'cpu', ready: false }]) {
+    body = status; assert.equal(await task.checkHttpReady(url, 1000, 'cpu'), false);
+  }
+  body = { engine: 'cpu', ready: true };
+  assert.equal(await task.checkHttpReady(url, 1000, 'cpu'), true);
+  assert.equal(await task.checkHttpReady(url, 1000, 'cpu', 'new-instance'), false);
+  body.instanceId = 'new-instance';
+  assert.equal(await task.checkHttpReady(url, 1000, 'cpu', 'new-instance'), true);
 });
