@@ -11,6 +11,7 @@ import {getNativeKindBoundaries} from './native_kind_boundary.mjs';
 import {getNativeKindSegment,getNativeKindSegmentPos,getNativeKindSegmentAnchor} from './native_kind_segment.mjs';
 import {getNativeKindPriorAttributes} from './native_kind_prior.mjs';
 import {getNativeKindSecondarySkip} from './native_kind_visibility.mjs';
+import {getNativeKindFollowingAttributes} from './native_kind_following.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
 try{
   if(!process.argv[2])throw new Error('请提供隔离参考目录');const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
@@ -27,6 +28,8 @@ try{
     const boundaries=getNativeKindBoundaries(item.words,item.current);
     for(const id of [14,15])if(item.attributes[id].status<0||item.attributes[id].type!==0||item.attributes[id].value!==boundaries[id])throw new Error('原直接相邻词来源边界不一致');
     const words=item.words.map((word)=>{const secondarySkip=getNativeKindSecondarySkip(word);if(secondarySkip!==word.secondarySkip)throw new Error('原辅助跳过标志不一致');visibility++;if(!secondarySkip)visible++;return {...word,secondarySkip};});
+    const following=getNativeKindFollowingAttributes(words,item.current,definitions);
+    for(const id of [0,1,8,9])if(item.attributes[id].status<0||item.attributes[id].type!==1||item.attributes[id].value!==following[id])throw new Error('原当前词或句段后续词属性不一致');
     const prior=getNativeKindPriorAttributes(words,item.current,definitions);
     for(const id of [2,3,4,5])if(item.attributes[id].status<0||item.attributes[id].type!==1||item.attributes[id].value!==prior[id])throw new Error('原前词选择文本或词性不一致');
     const anchor=getNativeKindSegmentAnchor(item.words,item.current,definitions);
@@ -36,7 +39,7 @@ try{
     const neighborPos=getNativeKindNeighborPos(item.words,item.current,definitions);
     for(const id of [16,17])if(item.attributes[id].status<0||item.attributes[id].type!==1||item.attributes[id].value!==neighborPos[id])throw new Error('原直接相邻词性名称不一致');
     const provider=(id)=>{
-      if(id===19)return 'W';if(id>=2&&id<=5)return prior[id];if(id===6||id===7)return anchor[id];if(id===18){if(segmentPos===null)throw Object.assign(new Error('原句段词性空值未覆盖'),{code:'NATIVE_KIND_ATTRIBUTE_UNCOVERED'});return segmentPos;}if(id===10||id===11)return segment[id];if(id===12||id===13)return neighbors[id];if(id===14||id===15)return boundaries[id];if(id===16||id===17)return neighborPos[id];const attr=item.attributes[id];
+      if(id===19)return 'W';if(id===0||id===1||id===8||id===9)return following[id];if(id>=2&&id<=5)return prior[id];if(id===6||id===7)return anchor[id];if(id===18){if(segmentPos===null)throw Object.assign(new Error('原句段词性空值未覆盖'),{code:'NATIVE_KIND_ATTRIBUTE_UNCOVERED'});return segmentPos;}if(id===10||id===11)return segment[id];if(id===12||id===13)return neighbors[id];if(id===14||id===15)return boundaries[id];if(id===16||id===17)return neighborPos[id];const attr=item.attributes[id];
       if(!attr||attr.status<0||attr.value===null||attr.type!==table.attributeTypes[id])throw Object.assign(new Error('原上下文属性未覆盖'),{code:'NATIVE_KIND_ATTRIBUTE_UNCOVERED'});
       return attr.value;
     };
@@ -45,6 +48,6 @@ try{
       if(JSON.stringify(actual)!==JSON.stringify(item.result))throw new Error('原当前词类别或子类不一致');compared++;
     }catch(error){if(!['NATIVE_KIND_ATTRIBUTE_UNCOVERED','NATIVE_KIND_CASE_UNCOVERED'].includes(error.code))throw error;unsupported++;}
   }
-  console.log(JSON.stringify({calls:captures.length,visibility,visible,prior:captures.length*4,segments:captures.length*5,neighbors:captures.length*2,boundaries:captures.length*2,neighborPos:captures.length*2,compared,unsupported,matched:true,
+  console.log(JSON.stringify({calls:captures.length,visibility,visible,following:captures.length*4,prior:captures.length*4,segments:captures.length*5,neighbors:captures.length*2,boundaries:captures.length*2,neighborPos:captures.length*2,compared,unsupported,matched:true,
     scope:'受限辅助标志、前词、句段及邻词上下文和当前类别投影；入口字段及其余属性来自原DLL，未覆盖前词子类联动'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

@@ -21,11 +21,40 @@ static int run_visibility_probe(const char *dir,HMODULE module){
     if(fclose(f))failed=1;
     return !failed;
 }
+/* 组合人工词组、类别与辅助标志，对照原句段后续可读词选择。 */
+static unsigned __cdecl following_subtype(void *word){return *(unsigned *)((char *)word+0x238);}
+static void *__cdecl following_group(void *word){return *(void **)((char *)word+0x200);}
+static int run_following_probe(const char *dir,HMODULE module){
+    char filename[2200];snprintf(filename,sizeof(filename),"%s\\kind-following-probe.txt",dir);FILE *f=fopen(filename,"wb");if(!f)return 0;
+    void *vtable[0x170/sizeof(void *)]={0},*secondary[2]={0};vtable[0x68/8]=(void *)prior_kind;vtable[0x130/8]=(void *)following_group;vtable[0x168/8]=(void *)following_subtype;secondary[1]=(void *)prior_skip;
+    union {uintptr_t align;unsigned char bytes[0x240];} words[5];uintptr_t nodes[5][3],list[3],groups[2];
+    typedef void *(__cdecl *FollowingFn)(void *);FollowingFn original=(FollowingFn)((char *)module+0x160afc);unsigned sample=0;int failed=fprintf(f,"cases=116640\n")<0;
+    for(unsigned mode=0;mode<3&&!failed;mode++)for(unsigned seq=0;seq<7776&&!failed;seq++){
+        memset(words,0,sizeof(words));memset(nodes,0,sizeof(nodes));unsigned value=seq;
+        for(unsigned i=0;i<5;i++){
+            unsigned state=value%6;value/=6;*(void ***)words[i].bytes=vtable;*(void ***)(words[i].bytes+8)=secondary;
+            *(unsigned *)(words[i].bytes+0xb8)=state/2==0?0:state/2==1?1:4;*(unsigned *)(words[i].bytes+0xc0)=state%2;
+            *(unsigned *)(words[i].bytes+0x238)=state/2==1?(state%2?4:1):8;
+            *(void **)(words[i].bytes+0x28)=list;*(void **)(words[i].bytes+0x30)=nodes[i];
+            nodes[i][0]=i<4?(uintptr_t)nodes[i+1]:0;nodes[i][1]=i?(uintptr_t)nodes[i-1]:0;nodes[i][2]=(uintptr_t)words[i].bytes;
+        }
+        list[0]=(uintptr_t)nodes[0];list[1]=(uintptr_t)nodes[4];list[2]=5;
+        if(mode==1){groups[0]=(uintptr_t)words[1].bytes;for(unsigned i=1;i<=2;i++)*(void **)(words[i].bytes+0x200)=&groups[0];}
+        if(mode==2){groups[0]=(uintptr_t)words[0].bytes;groups[1]=(uintptr_t)words[3].bytes;for(unsigned i=0;i<5;i++)*(void **)(words[i].bytes+0x200)=&groups[i<=2?0:1];}
+        for(unsigned current=0;current<5;current++){
+            void *result=original(words[current].bytes);int found=-1;for(int i=0;i<5;i++)if(result==words[i].bytes)found=i;
+            if((result&&found<0)||fprintf(f,"%u %d\n",sample++,found)<0){failed=1;break;}
+        }
+    }
+    if(ferror(f))failed=1;
+    if(fclose(f))failed=1;
+    return !failed;
+}
 static void run_prior_probe(void){
     InterlockedIncrement(&kind_prior_calls);int failed=0;char dir[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));
     if(!size||size>=sizeof(dir))failed=1;
     FILE *f=NULL;if(!failed){snprintf(filename,sizeof(filename),"%s\\kind-prior-probe.txt",dir);f=fopen(filename,"wb");if(!f)failed=1;}
-    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)failed=1;if(!failed&&!run_visibility_probe(dir,module))failed=1;
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)failed=1;if(!failed&&!run_visibility_probe(dir,module))failed=1;if(!failed&&!run_following_probe(dir,module))failed=1;
     void *vtable[0x70/sizeof(void *)]={0},*secondary[2]={0};vtable[0x68/8]=(void *)prior_kind;secondary[1]=(void *)prior_skip;
     union {uintptr_t align;unsigned char bytes[0xd0];} words[5];uintptr_t nodes[5][3],list[3];
     typedef void *(__cdecl *PriorFn)(void *);PriorFn first=(PriorFn)((char *)module+0x160864),second=(PriorFn)((char *)module+0x160918);unsigned sample=0;

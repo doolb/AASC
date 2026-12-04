@@ -130,6 +130,8 @@
     "capture:kind-segment-probe": "node capture-reference.js --kind-segment-probe",
     "compare:kind-segment-probe": "node compare_kind_segment_probe.mjs",
     "capture:kind-prior-probe": "node capture-reference.js --kind-prior-probe",
-    "compare:kind-prior-probe": "node compare_kind_prior_probe.mjs"
+    "compare:kind-prior-probe": "node compare_kind_prior_probe.mjs",
+    "compare:kind-visibility-probe": "node compare_kind_visibility_probe.mjs",
+    "compare:kind-following-probe": "node compare_kind_following_probe.mjs"
   }
 }
