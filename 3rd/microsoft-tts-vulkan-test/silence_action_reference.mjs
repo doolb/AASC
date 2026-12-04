@@ -9,7 +9,7 @@ export function readSilenceActionReference(directory){
     const file=path.join(directory,`silence-action-${i+1}.txt`),stat=fs.statSync(file);
     if(!stat.isFile()||stat.size<1||stat.size>1024*1024)throw invalid();
     const text=fs.readFileSync(file,'utf8');if(!text.endsWith('\n'))throw invalid();
-    const lines=text.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),header=/^mode=(natural|repeat) status=(-?\d+) count=(\d+)$/u.exec(lines.shift());
+    const lines=text.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),header=/^mode=(natural|repeat|special) status=(-?\d+) count=(\d+)$/u.exec(lines.shift());
     if(!header || Number(header[3])>1024 || Number(header[3])!==lines.length)throw invalid();
     const events=lines.map((line,index)=>{
       const fields=line.split(' ');if(fields.length<20||fields.some((s)=>!/^\d+$/u.test(s)||Number(s)>0xffffffff))throw invalid();

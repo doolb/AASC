@@ -265,3 +265,12 @@ npm run compare:silence-action -- .cache/reference-<采集目录后缀>
 ```
 
 该模式暂改并恢复已有时长及重新处理标志；追踪会标记 `repeat`。新增模式字段前的旧静音动作参考需重新采集。
+
+验证特殊后续节点的人工参考：
+
+```sh
+npm run capture:silence-action-special
+npm run compare:silence-action -- .cache/reference-<采集目录后缀>
+```
+
+该模式暂构造并恢复原词字段，追踪标记 `special`；不代表已实现原特殊节点的生成。

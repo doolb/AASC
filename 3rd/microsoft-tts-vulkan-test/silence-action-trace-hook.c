@@ -2,12 +2,26 @@
 typedef int (__cdecl *SilenceActionStageFn)(void *,void *,void *,void *,void *);
 typedef unsigned (__cdecl *SilenceActionDurationFn)(void *,void *);
 static SilenceActionStageFn original_silence_action_stage;
+static int silence_action_bad;
+#ifdef AASC_SILENCE_ACTION_SPECIAL
+typedef int (__cdecl *SpecialGetterFn)(void *);static SpecialGetterFn original_special_getter;
+static void *special_target,*special_saved_owner;static unsigned special_saved_kind,special_fake_owner=1;
+static int __cdecl trace_special_getter(void *word){
+    int result=original_special_getter(word);uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    if(word==special_target && module && caller==(uintptr_t)module+0xfba76){
+        if(!result)silence_action_bad=1;
+        *(unsigned *)((char *)word+0xb8)=special_saved_kind;*(void **)((char *)word+0xc0)=special_saved_owner;special_target=NULL;
+    }
+    return result;
+}
+#endif
 static SilenceActionDurationFn original_silence_action_duration;
 typedef struct {
     void *word,*old_marker;unsigned explicit_value,level,flag,has_attribute,parent,config_null,count,scale,override_value;
     unsigned values[64],result,found,next_kind,next_pron,next_special,before_duration,after_present,after_same,after_duration;
 } SilenceActionEvent;
-static SilenceActionEvent silence_action_events[1024];static unsigned silence_action_count;static int silence_action_capturing,silence_action_bad,silence_action_pending;
+static SilenceActionEvent silence_action_events[1024];static unsigned silence_action_count;static int silence_action_capturing,silence_action_pending;
 static void finish_silence_action_event(void)
 {
     if(!silence_action_count || !silence_action_pending)return;
@@ -30,20 +44,38 @@ static unsigned __cdecl trace_silence_action_duration(void *word,void *config)
         e->scale=*(unsigned *)(c+0x30);e->override_value=*(unsigned *)(c+0x28);}
     uintptr_t *position=*(uintptr_t **)(w+0x30);
     uintptr_t *node=*(void **)(w+0x28)&&position?(uintptr_t *)position[0]:NULL;
-    unsigned steps=0;
+    char *next_target=NULL;unsigned steps=0;
     while(node && steps++<1024){char *next=(char *)node[2];if(!next){silence_action_bad=1;break;}uintptr_t *nv=*(uintptr_t **)next;unsigned kind=*(unsigned *)(next+0xb8);
         const wchar_t *pron=(kind & 0xfffffffbu)==0?((const wchar_t *(__cdecl *)(void *))nv[0xf0/8])(next):NULL;unsigned has_pron=pron&&*pron?1:0;
-        if((kind & 0xfffffffbu)!=0 || has_pron){e->found=1;e->next_kind=kind;e->next_pron=has_pron;e->next_special=((int (__cdecl *)(void *))nv[0x308/8])(next)!=0;break;}
+        if((kind & 0xfffffffbu)!=0 || has_pron){next_target=next;e->found=1;e->next_kind=kind;e->next_pron=has_pron;e->next_special=((int (__cdecl *)(void *))nv[0x308/8])(next)!=0;break;}
         node=*(void **)(next+0x28)?(uintptr_t *)node[0]:NULL;
     }
     if(steps>1024)silence_action_bad=1;
-    e->result=original_silence_action_duration(word,config);return e->result;
+    e->result=original_silence_action_duration(word,config);
+#ifdef AASC_SILENCE_ACTION_SPECIAL
+    /* 人工参考：仅在原判断的短暂窗口构造特殊后续节点。 */
+    if(e->result && !e->old_marker && e->found && !e->next_special && next_target && !special_target){
+        uintptr_t *nv=*(uintptr_t **)next_target;
+        if(nv[0x308/8]!=(uintptr_t)module+0xf9260 || nv[0x300/8]!=(uintptr_t)module+0xf9250)silence_action_bad=1;
+        else {
+            special_target=next_target;special_saved_kind=*(unsigned *)(next_target+0xb8);special_saved_owner=*(void **)(next_target+0xc0);
+            *(unsigned *)(next_target+0xb8)=3;*(void **)(next_target+0xc0)=&special_fake_owner;
+            e->next_kind=3;e->next_pron=0;e->next_special=1;
+        }
+    }
+#else
+    (void)next_target;
+#endif
+    return e->result;
 }
 static int __cdecl trace_silence_action_stage(void *a,void *b,void *c,void *d,void *e)
 {
     InterlockedIncrement(&silence_action_active);AcquireSRWLockExclusive(&silence_action_lock);
     LONG number=InterlockedIncrement(&silence_action_calls);silence_action_count=0;silence_action_bad=0;silence_action_pending=0;silence_action_capturing=1;
     int status=original_silence_action_stage(a,b,c,d,e);
+#ifdef AASC_SILENCE_ACTION_SPECIAL
+    if(special_target){*(unsigned *)((char *)special_target+0xb8)=special_saved_kind;*(void **)((char *)special_target+0xc0)=special_saved_owner;special_target=NULL;silence_action_bad=1;}
+#endif
 #ifdef AASC_SILENCE_ACTION_REPEAT
     /* 隔离参考：在已有标记上再次执行原阶段，并恢复重新处理标志。 */
     finish_silence_action_event();
@@ -75,8 +107,10 @@ static int __cdecl trace_silence_action_stage(void *a,void *b,void *c,void *d,vo
     int failed=silence_action_bad || !size || size>=sizeof(directory);FILE *file=NULL;
     if(!failed){snprintf(filename,sizeof(filename),"%s\\silence-action-%ld.txt",directory,(long)number);file=fopen(filename,"wb");if(!file)failed=1;}
     if(file){
-#ifdef AASC_SILENCE_ACTION_REPEAT
+#if defined(AASC_SILENCE_ACTION_REPEAT)
         const char *mode="repeat";
+#elif defined(AASC_SILENCE_ACTION_SPECIAL)
+        const char *mode="special";
 #else
         const char *mode="natural";
 #endif
@@ -106,6 +140,15 @@ static int install_silence_action_trace(void)
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)return 0;uintptr_t base=(uintptr_t)module;
     const unsigned char duration[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18};
     const unsigned char stage[15]={0x48,0x89,0x5c,0x24,0x08,0x4c,0x89,0x44,0x24,0x18,0x48,0x89,0x54,0x24,0x10};
+#ifdef AASC_SILENCE_ACTION_SPECIAL
+    unsigned char *entry=(unsigned char *)(base+0xf9260);const unsigned char expected[12]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0x48,0x8b,0xd9};
+    if(memcmp(entry,expected,12))return 0;
+    unsigned char *tr=VirtualAlloc(NULL,26,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);if(!tr)return 0;
+    memcpy(tr,entry,12);tr[12]=0xff;tr[13]=0x25;memset(tr+14,0,4);uintptr_t back=(uintptr_t)entry+12;memcpy(tr+18,&back,8);original_special_getter=(SpecialGetterFn)tr;
+    unsigned char patch[12]={0x48,0xb8};uintptr_t target=(uintptr_t)trace_special_getter;memcpy(patch+2,&target,8);patch[10]=0xff;patch[11]=0xe0;DWORD old;
+    if(!VirtualProtect(entry,12,PAGE_EXECUTE_READWRITE,&old))return 0;
+    memcpy(entry,patch,12);VirtualProtect(entry,12,old,&old);FlushInstructionCache(GetCurrentProcess(),entry,12);
+#endif
     return silence_action_patch(base+0xfad1c,duration,(void *)trace_silence_action_duration,(void **)&original_silence_action_duration) &&
         silence_action_patch(base+0xfb704,stage,(void *)trace_silence_action_stage,(void **)&original_silence_action_stage);
 }
