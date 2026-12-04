@@ -112,6 +112,19 @@ static int emitObject(const unsigned char *node, unsigned depth)
     return 1;
 }
 
+static void writeBase64(const unsigned char *bytes, size_t length)
+{
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (size_t index = 0; index < length; index += 3) {
+        uint32_t value = (uint32_t)bytes[index] << 16;
+        if (index + 1 < length) value |= (uint32_t)bytes[index + 1] << 8;
+        if (index + 2 < length) value |= bytes[index + 2];
+        putchar(alphabet[value >> 18]); putchar(alphabet[value >> 12 & 63]);
+        putchar(index + 1 < length ? alphabet[value >> 6 & 63] : '=');
+        putchar(index + 2 < length ? alphabet[value & 63] : '=');
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) return 2;
@@ -266,6 +279,16 @@ int main(int argc, char **argv)
         putchar(']');
     }
     printf("],\"consumed\":%zu,\"position\":%u}}\n", realReader.position, realPosition);
+    unsigned char *arcVector = *(unsigned char **)(network + 0x58);
+    if (!arcVector) return 12;
+    const unsigned char *arcBegin = *(unsigned char **)(arcVector);
+    const unsigned char *arcEnd = *(unsigned char **)(arcVector + 8);
+    uint32_t arcStart = *(uint32_t *)(network + 0x60), arcCount = *(uint32_t *)(network + 0x64);
+    if (!arcBegin || arcEnd < arcBegin || (size_t)(arcEnd - arcBegin) % 8 ||
+        arcCount > 1000000 || (uint64_t)arcStart + arcCount > (uint64_t)(arcEnd - arcBegin) / 8) return 12;
+    printf("{\"graph\":{\"packed\":\"");
+    writeBase64(arcBegin + (size_t)arcStart * 8, (size_t)arcCount * 8);
+    puts("\"}}");
     fflush(stdout);
     uintptr_t holder[2] = {(uintptr_t)matcher, 0};
     char line[8192];

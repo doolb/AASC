@@ -158,6 +158,80 @@ export function loadNativeFstNerAlphabet(modelDirectory, options) {
   return bytes ? readNativeFstAlphabet(bytes, options) : null;
 }
 
+/** 当前压缩分支的原始状态图；标签仍是网络本地符号索引，不假设其他模型内部映射。 */
+export function readNativeFstGraph(bytes, options = {}) {
+  const { networkIndex = 0, positionDependent } = options;
+  const properties = readNativeFstProperties(bytes, { networkIndex, positionDependent });
+  const alphabet = readNativeFstAlphabet(bytes, { networkIndex, positionDependent });
+  const header = parseNativeFstHeader(bytes), end = header.offsets[networkIndex + 1] ?? bytes.length;
+  const bounded = bytes.subarray(0, end), [stateCount, arcCount, networkFlags] = properties.prefix;
+  if (stateCount < 1 || stateCount > 1000000 || arcCount < 1 || arcCount > 2000000 || (networkFlags & 0x100)) throw invalid();
+  let next = alphabet.next, logical = alphabet.position, nextState = 1, seen = 0, written = 0;
+  let last = 0, flag = 0, haveHeader = false;
+  const absent = 0xffffffff, stack = [0];
+  const heads = new Uint32Array(stateCount).fill(absent), tails = new Uint32Array(stateCount).fill(absent);
+  const links = new Uint32Array(arcCount).fill(absent), rawLabels = new Uint32Array(arcCount), rawTargets = new Uint32Array(arcCount);
+  const rawFlags = new Uint8Array(arcCount), firstArc = new Uint32Array(stateCount).fill(absent), degrees = new Uint32Array(stateCount);
+  const labels = new Uint32Array(arcCount), targets = new Uint32Array(arcCount), flags = new Uint8Array(arcCount);
+  const byte = () => {
+    if (next >= end) throw invalid();
+    logical = (logical + 1) >>> 0;
+    return bytes[next++];
+  };
+  const integer = () => {
+    const value = readNativeFstInteger(bounded, next);
+    logical = (logical + value.next - next) >>> 0; next = value.next;
+    return value.value;
+  };
+  while (stack.length) {
+    if (seen >= arcCount) throw invalid();
+    const state = stack[stack.length - 1];
+    let marker = byte(), label = 0, width = 1;
+    if (marker & 0x40) {
+      haveHeader = true; label = marker & 0x0f; last = marker >> 5 & 1; flag = marker >> 4 & 1;
+      while (marker & 0x80) {
+        if (++width > 5) throw invalid();
+        marker = byte();
+        if (label > Math.floor((0xffffffff - (marker & 0x7f)) / 128)) throw invalid();
+        label = label * 128 + (marker & 0x7f);
+      }
+    } else if (!haveHeader) throw invalid();
+    if (label >= alphabet.pairs.length || next >= end) throw invalid();
+    let target;
+    if ((bytes[next] & 0x40) === 0) {
+      target = integer();
+      if (last) stack.pop();
+      if (target === nextState) nextState++;
+    } else {
+      target = nextState++;
+      if (last) stack.pop();
+      stack.push(target);
+    }
+    if (target < 0 || target >= stateCount || nextState > stateCount) throw invalid();
+    rawLabels[seen] = label; rawTargets[seen] = target; rawFlags[seen] = last | flag << 1;
+    if (heads[state] === absent) heads[state] = seen;
+    else links[tails[state]] = seen;
+    tails[state] = seen++;
+    if (last) {
+      if (firstArc[state] !== absent) throw invalid();
+      firstArc[state] = written;
+      for (let arc = heads[state]; arc !== absent; arc = links[arc]) {
+        labels[written] = rawLabels[arc]; targets[written] = rawTargets[arc]; flags[written] = rawFlags[arc];
+        degrees[state]++; written++;
+      }
+    }
+  }
+  if (seen !== arcCount || written !== arcCount || nextState !== stateCount || firstArc[0] === absent) throw invalid();
+  const checksum = integer();
+  if (checksum !== logical) throw invalid();
+  return { labels, targets, flags, firstArc, degrees, next, position: logical };
+}
+
+export function loadNativeFstNerGraph(modelDirectory, options) {
+  const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
+  return bytes ? readNativeFstGraph(bytes, options) : null;
+}
+
 export function loadNativeFstNerHeader(modelDirectory) {
   const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
   return bytes ? parseNativeFstHeader(bytes) : null;

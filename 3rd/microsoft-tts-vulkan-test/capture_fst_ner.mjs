@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadNativeFstNerHeader, loadNativeFstNerProperties, loadNativeFstNerAlphabet, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
+import { loadNativeFstNerHeader, loadNativeFstNerProperties, loadNativeFstNerAlphabet, loadNativeFstNerGraph, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -149,6 +149,20 @@ async function main() {
   if (!alphabet || !parsedAlphabet) throw new Error('真实 FST 符号表参考不完整');
   const { next: alphabetEnd, ...comparableAlphabet } = parsedAlphabet;
   if (!Number.isInteger(alphabetEnd) || JSON.stringify(comparableAlphabet) !== JSON.stringify(alphabet)) throw new Error('真实 FST 符号表与原 DLL 不一致');
+  const { graph: originalGraph } = records.shift() || {};
+  const graph = loadNativeFstNerGraph(path.dirname(model), { positionDependent: network.positionDependent });
+  if (!originalGraph || typeof originalGraph.packed !== 'string' || !graph) throw new Error('真实 FST 状态图参考不完整');
+  const packed = Buffer.from(originalGraph.packed, 'base64');
+  if (packed.length !== (graph.labels.length + 1) * 8 || (packed.readUInt32LE(0) & 0x7ffffff) !== 0 ||
+      packed.readUInt32LE(4) >>> 3 !== graph.firstArc[0] + 2) throw new Error('真实 FST 根状态与原 DLL 不一致');
+  for (let index = 0; index < graph.labels.length; index++) {
+    const low = packed.readUInt32LE((index + 1) * 8), high = packed.readUInt32LE((index + 1) * 8 + 4);
+    const start = graph.firstArc[graph.targets[index]], target = start === 0xffffffff ? 0 : start + 2;
+    // 当前网络逐条验证局部索引加2的映射；符号分类高位不在本次比较范围。
+    if ((low & 0x7ffffff) !== graph.labels[index] + 2 || high >>> 3 !== target || (high & 7) !== graph.flags[index]) {
+      throw new Error(`真实 FST 转移与原 DLL 不一致：${index}`);
+    }
+  }
   const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
@@ -162,10 +176,10 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length,
-    scope: 'FST容器头、整数、字符串、网络属性及符号索引与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length,
-    scope: '容器头及符号索引已对照；匹配仍仅原DLL采样', directory }));
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length, states: graph.firstArc.length, arcCases: graph.labels.length,
+    scope: 'FST容器、属性、符号索引及图标签/目标/标志与原DLL对照；符号分类高位未对照，匹配仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length, states: graph.firstArc.length, arcCases: graph.labels.length,
+    scope: '图标签/目标/标志已对照，符号分类高位及匹配仍待实现', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });

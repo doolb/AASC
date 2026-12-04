@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject, readNativeFstProperties, readNativeFstAlphabet } from '../native_fst_ner.mjs';
+import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject, readNativeFstProperties, readNativeFstAlphabet, readNativeFstGraph } from '../native_fst_ner.mjs';
 
 function header() {
   const bytes = Buffer.alloc(40);
@@ -73,6 +73,28 @@ test('FST符号表按显式列表类型读取并验证二元索引', () => {
   const bad = Buffer.from(bytes); bad[39] = 4;
   assert.throws(() => readNativeFstAlphabet(bad, { positionDependent: false }));
   assert.throws(() => readNativeFstObject(Buffer.from([0]), 0, { initialType: 7 }));
+});
+
+test('FST压缩图还原状态及转移，检查计数与尾部校验', () => {
+  const bytes = Buffer.alloc(64); header().copy(bytes);
+  Buffer.from([2, 1, 0, 0, 1, 1, 0, 65, 1, 1, 0, 0x60, 1, 14]).copy(bytes, 24);
+  const result = readNativeFstGraph(bytes, { positionDependent: false });
+  assert.deepEqual([...result.labels], [0]); assert.deepEqual([...result.targets], [1]);
+  assert.deepEqual([...result.flags], [1]); assert.deepEqual([...result.firstArc], [0, 0xffffffff]);
+  assert.deepEqual([...result.degrees], [1, 0]); assert.equal(result.position, 14);
+  const bad = Buffer.from(bytes); bad[37] = 13;
+  assert.throws(() => readNativeFstGraph(bad, { positionDependent: false }));
+  bad[37] = 14; bad[36] = 2;
+  assert.throws(() => readNativeFstGraph(bad, { positionDependent: false }));
+});
+
+test('FST压缩图保留隐式新状态、回退目标和跨边继承标志', () => {
+  const bytes = Buffer.alloc(64); header().copy(bytes);
+  Buffer.from([3, 3, 0, 0, 1, 1, 0, 65, 1, 1, 0, 0x40, 0x70, 2, 0, 2, 17]).copy(bytes, 24);
+  const result = readNativeFstGraph(bytes, { positionDependent: false });
+  assert.deepEqual([...result.labels], [0, 0, 0]); assert.deepEqual([...result.targets], [2, 1, 2]);
+  assert.deepEqual([...result.flags], [3, 0, 3]); assert.deepEqual([...result.firstArc], [1, 0, 0xffffffff]);
+  assert.deepEqual([...result.degrees], [2, 1, 0]); assert.equal(result.position, 17);
 });
 
 test('FST头拒绝截断、错误格式、越界及重叠网络索引', () => {
