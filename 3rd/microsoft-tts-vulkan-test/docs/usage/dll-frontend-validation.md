@@ -171,3 +171,14 @@ npm run compare:post-rule -- .cache/reference-<采集目录后缀>
 ```
 
 参考输入由本机授权模板生成，仅保存在忽略缓存；探针暂改并恢复词对象。结果仅核验候选及捕获，不代表词链替换或整句质量。
+
+验证后分词词链替换：
+
+```sh
+npm run capture:post-rewrite
+AASC_POST_REWRITE_INDEX=0 npm run capture:post-rewrite
+AASC_POST_REWRITE_INDEX=8 npm run capture:post-rewrite
+npm run compare:post-rewrite -- .cache/reference-<采集目录后缀>
+```
+
+编号0–7生成多词样本，8–15生成通配样本；合成样本仅作词链对照，不用于音频等价结论。只验证文本、类型、标签、属性标记及来源位置，不表示其他词对象字段或完整前端一致。

@@ -292,3 +292,5 @@
   - `native_post_validation.mjs`、`post-validation-probe-hook.c`、`post_validation_samples.mjs`、`post_validation_reference.mjs`、`compare_post_validation.mjs`；4864组合与原一致，105通过，UTF16、位置回绕及参考音频哈希验证通过；Python25、Node145通过。
 - ✅ [2026-12-05] 增加原后分词候选匹配组合及隔离批量验证。
   - `native_post_rule.mjs`、`post-rule-probe-hook.c`、`post_rule_samples.mjs`、`post_rule_reference.mjs`、`compare_post_rule.mjs`；3185组/462命中/351捕获与原一致，11句70调用探索一致，同句音频哈希及Python25、Node148通过。
+- ✅ [2026-12-05] 增加研究性后分词词链替换及原对象前后追踪。
+  - `native_post_rewrite.mjs`、`post-rewrite-trace-hook.c`、`post_rewrite_sample.mjs`、`post_rewrite_reference.mjs`、`compare_post_rewrite.mjs`；18真实句与16组合成词链探索一致（含16多词输出和8通配），正式三例、普通音频哈希及Python25、Node151通过。其他词字段及整句前端仍待验证。

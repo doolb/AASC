@@ -66,6 +66,8 @@
     "capture:post-validation": "node capture-reference.js --post-validation",
     "compare:post-validation": "node compare_post_validation.mjs",
     "capture:post-rule": "node capture-reference.js --post-rule",
-    "compare:post-rule": "node compare_post_rule.mjs"
+    "compare:post-rule": "node compare_post_rule.mjs",
+    "capture:post-rewrite": "node capture-reference.js --post-rewrite",
+    "compare:post-rewrite": "node compare_post_rewrite.mjs"
   }
 }
