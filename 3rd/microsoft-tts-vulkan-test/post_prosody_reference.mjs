@@ -27,7 +27,7 @@ export function readPostProsodyWordReference(directory){
   });
 }
 
-/** 上游文本比较只移除已核验的单个空白节点。 */
+/** 上游文本比较移除已核验的空白节点；纯标点段不含该节点。 */
 export function readPostProsodyReference(directory){
   return readPostProsodyWordReference(directory).map((words)=>words.filter((word)=>word.kind!==3).map((word)=>word.text));
 }
