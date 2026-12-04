@@ -96,3 +96,5 @@ npm run probe:dll-pos-lexical
 `probe:dll-crf-models` 现同时对照100模型各128组单词解码（标签及置信度）；`probe:dll-crf-context` 经原12823c验证真实整词链边界。`probe:dll-crf-select` 验证概率门槛与转换前名称，最终音素转换器故意返回失败以观察调用，不能当成真实发音回填验收。`probe:dll-rnn-polyphony-input` 验证原12c80c语言展开、词类型过滤及CRT大写，与词对象Unicode大写单独验证。
 
 `npm run probe:dll-phones` 验证原语言音素名称转换；`npm run probe:dll-phone-writeback` 使用真实词对象及原音素转换器验证候选写回；`npm run probe:dll-polyphony-scopes` 验证无专属映射作用域。`probe:dll-crf-context` 进一步串联真实单词解码和写回，这些局部探针不代表整句韵律或服务替代验收。
+
+本机正式模型服务可使用 `npm run test:tts-cpu:real` 验证既有HTTP链和故障恢复，`npm run benchmark:tts-cpu` 在隔离端口对照两种引擎。两者需事先通过环境提供授权；报告和音频仅保留忽略目录，不输出授权。通过这些检查不等于任意文本发音及韵律一致。
