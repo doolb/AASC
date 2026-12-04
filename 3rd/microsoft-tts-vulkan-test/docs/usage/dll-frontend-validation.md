@@ -307,3 +307,14 @@ npm run compare:quote-chain -- .cache/reference-<采集目录后缀>
 `capture:punctuation-silence` 已纳入该阶段；范围和音节数来自原入口，旧跨阶段追踪需重采。
 
 引号阶段现在从本地模型的音素定义读取全部分隔属性，并用原入口音素码独立计数；比较脚本可选第三个参数指定模型目录。旧引号/跨阶段参考缺音素码，需重新采集。
+
+范围构造人工与真实词链对照：
+
+```sh
+npm run capture:quote-ranges-probe
+npm run compare:quote-ranges-probe -- .cache/reference-<采集目录后缀>
+npm run capture:quote-ranges-trace
+npm run compare:quote-ranges-trace -- .cache/reference-<采集目录后缀>
+```
+
+真实对照从本地模型读取符号表；跨阶段对照已独立构造范围，旧参考需重采。

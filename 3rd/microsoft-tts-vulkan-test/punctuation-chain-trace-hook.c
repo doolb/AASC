@@ -23,7 +23,7 @@ static int collect_punctuation_chain(uintptr_t base,void *utterance,PunctuationC
     return *count>0;
 }
 #ifdef AASC_PUNCTUATION_SILENCE
-static void record_punct_silence_snapshot(LONG number,void *utterance,PunctuationChainWord *words,unsigned count);
+static int record_punct_silence_snapshot(LONG number,void *utterance,PunctuationChainWord *words,unsigned count);
 #endif
 static int __cdecl trace_punctuation_chain(void *self,void *utterance)
 {
@@ -60,7 +60,7 @@ static int __cdecl trace_punctuation_chain(void *self,void *utterance)
         if(fclose(file)!=0)failed=1;
     }
 #ifdef AASC_PUNCTUATION_SILENCE
-    if(!failed)record_punct_silence_snapshot(number,utterance,after,after_count);
+    if(!failed && !record_punct_silence_snapshot(number,utterance,after,after_count))failed=1;
 #endif
     if(failed)InterlockedIncrement(&punctuation_chain_failed);else InterlockedIncrement(&punctuation_chain_saved);
     ReleaseSRWLockExclusive(&punctuation_chain_lock);InterlockedDecrement(&punctuation_chain_active);return status;
