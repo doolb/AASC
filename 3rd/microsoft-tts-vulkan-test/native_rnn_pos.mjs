@@ -16,7 +16,11 @@ export function loadNativeRnnPos(directory) {
   return bytes ? parseNativeRnnPos(bytes) : null;
 }
 
-export function parseNativeRnnPos(input) {
+export function parseNativeRnnPos(input) { return parseNativeRnnModel(input); }
+
+/** 共享资源结构；中文模式仅由独立多音字加载器显式选择。 */
+export function parseNativeRnnModel(input, purpose = 'pos') {
+  if (!['pos', 'polyphony'].includes(purpose)) throw invalid();
   if (!Buffer.isBuffer(input) || input.length < 128 || input.length > 16 * 1024 * 1024) throw invalid();
   const bytes = Buffer.from(input); let position = 0;
   const take = (count) => {
@@ -25,12 +29,12 @@ export function parseNativeRnnPos(input) {
   };
   const u32 = () => take(4).readUInt32LE();
   const header = Array.from({ length: 5 }, u32), features = {};
-  if (header[0] < 3 || header[0] > 1000000 || header[1] || header[2] || header[3] < 2 || header[3] > 256 || header[4]) throw invalid();
+  if (header[0] < 3 || header[0] > 1000000 || (purpose === 'pos' ? header[1] !== 0 : header[1] > 4096) || header[2] || header[3] < 2 || header[3] > 256 || header[4]) throw invalid();
   const featureCount = u32(); if (featureCount > 6) throw invalid();
   for (let index = 0; index < featureCount; index += 1) {
     const length = u32(); if (!length || length > 16) throw invalid();
-    const text = take(length + 1), name = text.toString('ascii', 0, length), count = u32();
-    if (text[length] || !['WORD', 'SLOT', 'CXTWORD', 'PSLOT'].includes(name) || Object.hasOwn(features, name) || count > 16) throw invalid();
+    const text = take(length + 1), name = text.toString('ascii', 0, length).split('\0')[0], count = u32();
+    if (text[length] || !['WORD', 'SLOT', 'CXTWORD', 'PSLOT', ...(purpose === 'polyphony' ? ['AUXO'] : [])].includes(name) || Object.hasOwn(features, name) || count > 16) throw invalid();
     features[name] = Array.from({ length: count }, () => take(4).readInt32LE());
     if (features[name].some((value) => Math.abs(value) > 32)) throw invalid();
   }
@@ -47,7 +51,8 @@ export function parseNativeRnnPos(input) {
     while (end + 2 <= labelBytes && labelData.readUInt16LE(end)) end += 2;
     if (end + 2 > labelBytes || end - offset > 64) throw invalid();
     const value = labelData.toString('utf16le', offset, end);
-    if (!/^(?:O|\d{1,5})$/u.test(value) || value !== 'O' && Number(value) > 65535) throw invalid();
+    if (purpose === 'pos' && (!/^(?:O|\d{1,5})$/u.test(value) || value !== 'O' && Number(value) > 65535)) throw invalid();
+    if (purpose === 'polyphony' && !/^(?:O|UNI|[a-z]+(?:_[hlm])?(?:%[a-z]+(?:_[hlm])?){2})$/u.test(value)) throw invalid();
     return value;
   });
   const vocabularyCount = u32(), trieSize = u32(), indexBytes = u32(), skipped = u32();
@@ -73,11 +78,36 @@ export function parseNativeRnnPos(input) {
     }
     return { columns, rows, stride, values };
   });
-  const dimension = (features.WORD?.length ? vocabularyCount : 0) + (features.CXTWORD?.length ?? 0) * vocabularyCount + (features.PSLOT?.length ?? 0) * labelCount;
+  const dimension = (features.WORD?.length ? vocabularyCount : 0) + (features.CXTWORD?.length ?? 0) * vocabularyCount + (features.PSLOT?.length ?? 0) * labelCount + (features.AUXO?.length ?? 0) * header[1];
   const shapes = [[dimension, hiddenSize], [hiddenSize, hiddenSize], [0, hiddenSize], [0, labelCount], [hiddenSize, labelCount]];
+  const auxiliary = [];
+  if (header[1]) {
+    const count = u32(); if (!count || count > 64) throw invalid();
+    const bases = Array.from({ length: count }, u32);
+    for (let index = 0; index < count; index += 1) {
+      const nameLength = u32(); if (!nameLength || nameLength > 64) throw invalid();
+      const nameBytes = take((nameLength + 1) * 2);
+      if (nameBytes.readUInt16LE(nameLength * 2)) throw invalid();
+      const name = nameBytes.toString('utf16le', 0, nameLength * 2);
+      // 原276740支持多种属性与向量；当前只接本机实际Word.Text索引向量，其他明确拒绝。
+      const kind = u32(), size = u32(), trieBytes = u32(), vectorBytes = u32(), skipped = u32();
+      if (name !== 'Word.Text' || kind !== 2 || !size || size > 65536 || vectorBytes !== size * 4 || skipped) throw invalid();
+      const trie = parseNativeVocabTrie(take(trieBytes)), values = take(vectorBytes), entries = new Map();
+      if (trie.count !== size || bases[index] >= header[1]) throw invalid();
+      const budget = { left: 2000000 };
+      for (let at = 0; at < size; at += 1) {
+        const word = trie.wordAt(at, budget), id = values.readUInt32LE(at * 4) + bases[index];
+        if (id >= header[1] || entries.has(word)) throw invalid();
+        entries.set(word, id);
+      }
+      if (!entries.has('<unk>')) throw invalid();
+      auxiliary.push(entries);
+    }
+  }
   if (position !== bytes.length || matrices.some((matrix, index) => matrix.columns !== shapes[index][0] || matrix.rows !== shapes[index][1])) throw invalid();
-  const model = { vocabulary, labels, features, matrices, hiddenSize, vocabularyCount };
-  return Object.freeze({ ...model, predict: (words, onFrame) => predictNativeRnnPos(model, words, onFrame) });
+  const model = { vocabulary, labels, features, matrices, hiddenSize, vocabularyCount, auxiliary, auxiliarySize: header[1] };
+  return Object.freeze({ ...model, predict: (words, onFrame) => predictNativeRnnPos(model, words, onFrame),
+    predictDetails: (words) => predictNativeRnnDetails(model, words) });
 }
 
 /** 原239c5c逐词循环：稀疏词特征按ID排序计数，前一隐状态初值为1。 */
@@ -104,6 +134,12 @@ export function predictNativeRnnPos(model, words, onFrame = null) {
     const sparse = [...counts].sort((left, right) => left[0] - right[0]);
     let base = features.WORD?.length ? vocabularyCount : 0;
     for (const offset of features.CXTWORD || []) { sparse.push([base + ids[clampIndex(position + offset)], 1]); base += vocabularyCount; }
+    for (const offset of features.AUXO || []) {
+      const word = framed[clampIndex(position + offset)], values = new Map();
+      for (const entries of model.auxiliary || []) values.set(entries.get(word) ?? entries.get('<unk>'), 1);
+      for (const [id, value] of [...values].sort((left, right) => left[0] - right[0])) sparse.push([base + id, value]);
+      base += model.auxiliarySize;
+    }
     for (const offset of features.PSLOT || []) { sparse.push([base + predictions[clampIndex(position + offset)], 1]); base += labels.length; }
     const next = dense(matrices[1], hidden);
     for (let row = 0; row < hiddenSize; row += 1) {
@@ -115,9 +151,19 @@ export function predictNativeRnnPos(model, words, onFrame = null) {
     const scores = dense(matrices[4], hidden).map((value) => Math.max(-50, Math.min(50, value)));
     let best = 0;
     for (let index = 1; index < scores.length; index += 1) if (scores[index] > scores[best]) best = index;
-    if (onFrame) onFrame({ position, ids: [...ids], sparse: sparse.map((entry) => [...entry]), hidden: [...hidden], scores: [...scores] });
+    let total = 0;
+    for (const score of scores) total = f(total + f(nativeRnnExp(f(score - scores[best]))));
+    const confidence = f(nativeRnnExp(0) * (1 / total));
+    if (onFrame) onFrame({ position, confidence, ids: [...ids], sparse: sparse.map((entry) => [...entry]), hidden: [...hidden], scores: [...scores] });
     predictions[position] = best;
     if (position && position < ids.length - 1) result.push(labels[best]);
   }
   return result;
+}
+
+/** 保留原获胜标签及概率，给上层候选阈值选择；与普通预测共用同一次推理。 */
+export function predictNativeRnnDetails(model, words) {
+  const frames = [];
+  const labels = predictNativeRnnPos(model, words, ({ confidence }) => frames.push(confidence));
+  return labels.map((label, index) => ({ label, confidence: frames[index + 1] }));
 }

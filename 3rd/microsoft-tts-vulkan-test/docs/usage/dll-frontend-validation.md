@@ -88,3 +88,5 @@ npm run probe:dll-pos-lexical
 `npm run probe:dll-rnn-pos`验证原英文词库、CRT小写、神经标签及softmax前得分；`npm run probe:dll-rnn-pos-words`验证原22b0a0整词序列到发音。均为显式隔离参考，资源/音频/捕获/反编译文件只留本机忽略目录，独立推理不调用Wine。
 
 `npm run probe:dll-yi-bu`：显式隔离Wine验证一/不变调7774例和65536码元大小写分类，仅日志与报告进入.cache；CPU服务不加载DLL。
+
+`npm run probe:dll-rnn-polyphony`：隔离验证原中文RNN词库、269序列逐帧得分/概率和900候选门槛；资源只在内存和本机.cache中使用。`npm run probe:dll-rnn-pos`验证共享核心的英文回归。

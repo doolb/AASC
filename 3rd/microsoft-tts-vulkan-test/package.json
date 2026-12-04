@@ -31,6 +31,7 @@
     "probe:dll-pos-words": "node probe_dll_frontend.mjs pos-words",
     "probe:dll-rnn-pos": "node probe_dll_frontend.mjs rnn-pos",
     "probe:dll-rnn-pos-words": "node probe_dll_frontend.mjs rnn-pos-words",
-    "probe:dll-yi-bu": "node probe_dll_tones.mjs yi-bu"
+    "probe:dll-yi-bu": "node probe_dll_tones.mjs yi-bu",
+    "probe:dll-rnn-polyphony": "node probe_dll_frontend.mjs rnn-polyphony"
   }
 }

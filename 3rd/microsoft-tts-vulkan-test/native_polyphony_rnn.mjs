@@ -1,0 +1,38 @@
+/** 原中文多音字RNN资源封装；输出只是候选标签，上层阈值与词属性回填仍须单独验证。 */
+import { loadLanguageResource } from './language_resources.mjs';
+import { parseNativeRnnModel } from './native_rnn_pos.mjs';
+const invalid = () => new Error('原中文多音字RNN资源格式无效');
+export function loadNativePolyphonyRnn(directory) {
+  const bytes = loadLanguageResource(directory, 'MSTTSLocZhCN.dat', '861fe06da80d234a830b3730f0325198',
+    '2b8289ed982de94cb1e786809e76e276', 16 * 1024 * 1024);
+  return bytes ? parseNativePolyphonyRnn(bytes) : null;
+}
+export function parseNativePolyphonyRnn(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 32 || bytes.length > 16 * 1024 * 1024) throw invalid();
+  const modelOffset = bytes.readUInt32LE(), count = bytes.readUInt32LE(4), strings = 8 + count * 8;
+  if (count > 256 || strings > modelOffset || modelOffset > bytes.length - 128) throw invalid();
+  const thresholds = new Map();
+  for (let index = 0; index < count; index += 1) {
+    const threshold = bytes.readFloatLE(8 + index * 4), offset = bytes.readUInt32LE(8 + count * 4 + index * 4);
+    if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1 || offset % 2 || strings + offset >= modelOffset) throw invalid();
+    let end = strings + offset;
+    while (end + 2 <= modelOffset && bytes.readUInt16LE(end)) end += 2;
+    if (end + 2 > modelOffset || end - strings - offset > 128) throw invalid();
+    const label = bytes.toString('utf16le', strings + offset, end);
+    if (!label || thresholds.has(label)) throw invalid();
+    thresholds.set(label, threshold);
+  }
+  return Object.freeze({ ...parseNativeRnnModel(bytes.subarray(modelOffset), 'polyphony'), thresholds });
+}
+
+/** 原12d2e0的候选门槛；尚未经过词scope与CRF选择的输入不能直接覆盖整句发音。 */
+export function selectNativePolyphonyCandidate(thresholds, word, prediction) {
+  if (!(thresholds instanceof Map) || typeof word !== 'string' || !word.length || word.length > 384 ||
+      !prediction || typeof prediction.label !== 'string' || !prediction.label.length || prediction.label.length > 64 ||
+      !Number.isFinite(prediction.confidence) || prediction.confidence < 0 || prediction.confidence > 1) throw invalid();
+  const threshold = thresholds.get(word), label = prediction.label;
+  if (threshold === undefined || threshold === 0 || /^(?:UNI|O)$/iu.test(label)) return null;
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw invalid();
+  if (Math.fround(prediction.confidence) < Math.fround(threshold)) return null;
+  return label.replaceAll('%', ' ');
+}

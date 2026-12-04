@@ -52,3 +52,35 @@ test('原指数近似保持边界，并拒绝无模型结构的资源', () => {
     assert.throws(() => parseNativeRnnPos(bytes), /无效/u);
   }
 });
+
+test('中文辅助特征按当前词映射及未知词回退，保留特征位置偏移', () => {
+  const model = toy();
+  model.features.AUXO = [0]; model.auxiliarySize = 2;
+  model.auxiliary = [new Map([['good', 0], ['<unk>', 1]])];
+  model.matrices[0] = { rows: 2, columns: 7, stride: 7,
+    values: Float32Array.from([0, 0, 0, 0, 0, 8, -8, 0, 0, 0, 0, 0, -8, 8]) };
+  assert.deepEqual(predictNativeRnnPos(model, ['good', 'missing']), ['positive', 'negative']);
+  model.features.AUXO = [1];
+  assert.deepEqual(predictNativeRnnPos(model, ['missing', 'good']), ['positive', 'negative']);
+});
+
+test('中文多音字资源拒绝越界模型起点、候选表及非法阈值', async () => {
+  const { parseNativePolyphonyRnn } = await import('../native_polyphony_rnn.mjs');
+  const bytes = Buffer.alloc(256); bytes.writeUInt32LE(32); bytes.writeUInt32LE(1, 4);
+  bytes.writeFloatLE(0.7, 8); bytes.writeUInt16LE(0x884c, 16);
+  for (const input of [null, Buffer.alloc(0), Buffer.alloc(31), bytes]) assert.throws(() => parseNativePolyphonyRnn(input), /无效/u);
+  for (const threshold of [0, -1, 2, NaN, Infinity]) {
+    bytes.writeFloatLE(threshold, 8); assert.throws(() => parseNativePolyphonyRnn(bytes), /无效/u);
+  }
+  bytes.writeFloatLE(0.7, 8); bytes.writeUInt32LE(255); assert.throws(() => parseNativePolyphonyRnn(bytes), /无效/u);
+});
+
+test('多音字候选只在词阈值达标时转换，并保持float32相等边界', async () => {
+  const { selectNativePolyphonyCandidate } = await import('../native_polyphony_rnn.mjs');
+  const thresholds = new Map([['行', Math.fround(0.7)]]), label = 'h%aa_l%ng_h';
+  assert.equal(selectNativePolyphonyCandidate(thresholds, '行', { label, confidence: 0.7 }), 'h aa_l ng_h');
+  assert.equal(selectNativePolyphonyCandidate(thresholds, '行', { label, confidence: 0.69 }), null);
+  assert.equal(selectNativePolyphonyCandidate(thresholds, '银行', { label, confidence: 1 }), null);
+  for (const label of ['O', 'o', 'UNI', 'uni']) assert.equal(selectNativePolyphonyCandidate(thresholds, '行', { label, confidence: 1 }), null);
+  assert.throws(() => selectNativePolyphonyCandidate(thresholds, '行', { label, confidence: NaN }), /无效/u);
+});
