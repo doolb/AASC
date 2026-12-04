@@ -745,3 +745,13 @@ runs必须为正、saved==runs、failed==0、runs不得触及旧采集上限；�
 ```
 
 实际隔离采集单句1次、三句3次编码器运行，清单与落盘文件全部一致；两句组的音素比较各有差异，不能作为韵律通过证据。Python25、Node106普通测试通过，涵盖坏清单及最后一段缺失。旧格式仍只能非严格读取，默认输出会标注未验证完整性。
+
+```text
+本机晓晓样本实测：111814 的predictors依次为 break / emphasis / boundary-tone / pitch-accent
+break runner的模型表只有GRPC，对象CGrpcBertProsodyPredictor已初始化
+227050：若manager && 163848(manager, bit=0x10, general)==0 才调用162b24及227220
+163848返回 (manager.mask & bit)==0；隔离样本实测 mask=0、bit=0x10、返回1，故该请求跳过162b24预测
+同次样本另一调用bit=8也返回1；不能据此推断其他模型、配置或语句均相同
+break前处理0dca80的反汇编成功路径包含0dcd40 / 0dd1ec / 0dd92c / 0ddcc8 / 0dd7b0 / 0dd694 / 0de1a4
+后续跟踪各阶段是否实际执行并捕获前后词链与边界，再对照独立实现；现阶段不将上述函数视为已复刻
+```
