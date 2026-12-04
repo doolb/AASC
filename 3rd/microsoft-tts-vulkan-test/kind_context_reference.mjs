@@ -1,0 +1,30 @@
+/** 校验原类别调用的词链、上下文属性和当前词出口。 */
+import fs from 'node:fs';
+import path from 'node:path';
+const invalid=()=>new Error('原类别上下文参考无效或不完整');
+const decode=(hex)=>{
+  if(!hex||hex.length%4||hex.length>8188||/[^0-9a-f]/u.test(hex))throw invalid();
+  let text='';for(let i=0;i<hex.length;i+=4)text+=String.fromCharCode(parseInt(hex.slice(i,i+4),16));
+  if(text.includes('\0'))throw invalid();return text;
+};
+export function readKindContextReference(directory){
+  const trace=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8')).kindContextTrace;
+  if(!trace||!Number.isInteger(trace.calls)||trace.calls<1||trace.calls>1024||trace.saved!==trace.calls||trace.failed!==0)throw invalid();
+  return Array.from({length:trace.calls},(_,index)=>{
+    const file=path.join(directory,`kind-context-${index+1}.txt`),stat=fs.statSync(file);if(!stat.isFile()||stat.size<1||stat.size>8*1024*1024)throw invalid();
+    const raw=fs.readFileSync(file,'utf8');if(!raw.endsWith('\n'))throw invalid();
+    const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),head=/^current=(\d+) count=(\d+) model_size=(\d+)$/u.exec(lines.shift());if(!head)throw invalid();
+    const [current,count,modelSize]=head.slice(1).map(Number);if(!count||count>1024||current>=count||modelSize<20||modelSize>4*1024*1024||lines.length!==count+20)throw invalid();
+    const words=lines.splice(0,count).map((line)=>{const m=/^word (\d+) (\d+) (\d+) ([0-9a-f]+)$/u.exec(line);if(!m)throw invalid();
+      const [kind,subtype,language]=m.slice(1,4).map(Number);if(kind>0xffffffff||subtype>0xffffffff||language>65535)throw invalid();return {kind,subtype,language,text:decode(m[4])};});
+    const attributes=Array.from({length:19},(_,i)=>{const m=/^attr (\d+) (-?\d+) (\d+) ([-+0-9a-f]+)$/u.exec(lines.shift());if(!m||Number(m[1])!==i)throw invalid();
+      const status=Number(m[2]),type=Number(m[3]),raw=m[4];if(!Number.isSafeInteger(status)||![0,1].includes(type))throw invalid();
+      if(status<0){if(raw!=='-')throw invalid();return {status,type,value:null};}
+      if(type===0){if(!/^\d+$/u.test(raw)||Number(raw)>0xffffffff)throw invalid();return {status,type,value:Number(raw)};}
+      return {status,type,value:raw==='-'?null:raw==='+'?'':decode(raw)};
+    });
+    const result=/^result (-?\d+) (\d+) (\d+)$/u.exec(lines.shift());if(!result||lines.length)throw invalid();
+    const [status,kind,subtype]=result.slice(1).map(Number);if(!Number.isSafeInteger(status)||kind>0xffffffff||subtype>0xffffffff)throw invalid();
+    return {current,modelSize,words,attributes,result:{status,kind,subtype}};
+  });
+}
