@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 独立复刻特殊识别器的UTF16字符边界谓词。
+  - `native_ne_boundary.mjs` 保留原东亚范围、标点位图和Windows控制字符行为；`probe:dll-ne-boundary` 穷举65536码元、262144项原DLL谓词结果。
+  - Python25、Node125通过。特殊识别的候选过滤和搜索仍未完成，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 建立受限的初始词列表组合及原版对照。
   - `native_word_chain.mjs` 组合普通词与白名单；`capture:word-chain` 和 `compare:word-chain` 在隔离Wine与完整性握手下对照原规范化后的初始列表。三条中文样本逐词一致，表情类别按预期拒绝。
   - Python25、Node124通过；该研究未接服务，其他识别器、完整规范化和韵律仍待复刻，Wine默认及Offline状态不变。
