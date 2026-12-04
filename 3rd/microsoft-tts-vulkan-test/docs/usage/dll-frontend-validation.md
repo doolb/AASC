@@ -111,4 +111,6 @@ npm run probe:dll-pos-lexical
 
 `npm run probe:dll-tn-detector-prefix` 用本机中文语言包与隔离Wine对照特殊识别模式的前缀范围，包含规则掩码；不使用声学模型或授权，也不代表完整实体扫描已通过。
 
+执行 `npm run capture:ne-reference` 后，将输出的目录传给 `npm run compare:ne-reference -- <参考目录>`，可对照人工输入的特殊实体首命中范围和类别。采集复用隔离Wine的已初始化原检测器和现有模型/授权，参考、张量和音频只存 `.cache`；比较不验证实体标签、连续实体或韵律。
+
 需要检查单条原始词列表时，执行 `AASC_TTS_TEXT='今天天气很好，欢迎来到这里。' npm run capture:word-chain`，再将采集输出的目录传给 `npm run compare:word-chain -- <参考目录>`。采集沿现有Wine参考路径加载模型和授权，授权不写日志；词列表、模型张量和音频只留本机忽略目录。比较使用原采集的规范化文本及独立模型分词/白名单，仅在原追踪没有其他识别器类别、采集清单完整且仅一段词列表时适用，不验证文本规范化及韵律。

@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 建立中文普通输入特殊实体首命中的研究实现及原版参考。
+  - `native_ne_detector.mjs` 在根候选选择时检查原结束边界并选择作用域；`capture:ne-reference`、`compare:ne-reference` 在隔离Wine复用原检测器，对照522组人工输入的336处首命中范围和类别，包括192组留出样本。
+  - Python25、Node130通过，批量参考前后同句音频字节一致；原标签属性、连续实体和完整词链/韵律仍未完成，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 独立复刻原普通输入带零消费推进。
   - `native_ne_boundary.mjs` 实现原高代理项跨两码元、词界及ASCII空格推进；`probe:dll-ne-advance` 对照8193组人工UTF16输入，含16位位置回绕。
   - Python25、Node128通过；研究组合的330组既有原实体首命中实验一致，但完整搜索/词链仍待验证，Wine默认及Offline状态不变。

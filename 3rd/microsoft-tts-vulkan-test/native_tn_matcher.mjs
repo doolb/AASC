@@ -1,9 +1,10 @@
 /** TN 普通文本前缀识别研究入口；保留不同代价来源图交给独立森林模块，词汇上下文尚未接通，服务不导入。 */
 export function recognizeTnPrefix(network, text, options = {}) {
-  const { mode = 2, scope = 'sp:default', ruleMask = 1, maximumStates = 60000, maximumSteps = 200000, keepForest = false, maximumLinks = 100000 } = options;
+  const { mode = 2, scope = 'sp:default', ruleMask = 1, acceptEnd = null, maximumStates = 60000, maximumSteps = 200000, keepForest = false, maximumLinks = 100000 } = options;
   if (typeof text !== 'string' || !text.length || text.length > 1024 || text.includes('\0') ||
       !Number.isInteger(mode) || mode < 0 || mode > 0xffffffff ||
       !Number.isInteger(ruleMask) || ruleMask < 0 || ruleMask > 0xffffffff ||
+      (acceptEnd !== null && typeof acceptEnd !== 'function') ||
       (scope !== null && (typeof scope !== 'string' || scope.includes('\0') || scope.length > 8192)) ||
       !Number.isInteger(maximumStates) || maximumStates < 1 || maximumStates > 60000 ||
       typeof keepForest !== 'boolean' || !Number.isInteger(maximumLinks) || maximumLinks < 1 || maximumLinks > 100000 ||
@@ -71,7 +72,8 @@ export function recognizeTnPrefix(network, text, options = {}) {
     const node = pop();
     if (best.get(node.key) !== node) continue;
     if (node.state === 65535) {
-      if (node.rule === 0 && node.start === 0 && (network.acceptsEnd?.(text, node.end) ?? true) && (!answer || node.end > answer.end ||
+      if (node.rule === 0 && node.start === 0 && (network.acceptsEnd?.(text, node.end) ?? true) &&
+          (acceptEnd?.(node.end) ?? true) && (!answer || node.end > answer.end ||
           (node.end === answer.end && node.cost < answer.cost))) answer = node;
       const key = `${node.rule},${node.start}`;
       append(completed, key, node);

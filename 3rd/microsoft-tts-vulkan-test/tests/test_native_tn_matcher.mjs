@@ -102,3 +102,10 @@ test('根候选必须先满足输入带结束边界，不能只截取单词首�
   assert.equal(recognizeTnPrefix(network, 'abc').matched, false);
   assert.equal(recognizeTnPrefix(network, 'ab').consumed, 2);
 });
+
+test('额外结束边界在选择最长根候选之前过滤', () => {
+  const result = recognizeTnPrefix(grammar(), 'abc', { acceptEnd: (end) => end === 1 });
+  assert.equal(result.matched, true);
+  assert.equal(result.consumed, 1);
+  assert.throws(() => recognizeTnPrefix(grammar(), 'abc', { acceptEnd: true }), /输入无效/u);
+});
