@@ -38,6 +38,8 @@ test('非默认子类仅联动类别0直接前词，输入保持不变',()=>{
   const table={attributeCount:20,lookup:()=>0,findRule:()=>({value:2})};
   assert.deepEqual(classifyNativeKindChain(table,words,1,provider),{status:0,words:[{kind:0,subtype:2},{kind:1,subtype:2},{kind:0,subtype:8}]});
   assert.equal(words[0].subtype,8);
+  assert.equal(classifyNativeKindChain({...table,findRule:()=>null},[{...words[1],kind:4}],0,provider).words[0].kind,4);
+  assert.equal(classifyNativeKindChain(table,[{...words[1],kind:4}],0,provider).words[0].kind,1);
   assert.equal(classifyNativeKindChain(table,[{...words[0],kind:1},words[1]],1,provider).words[0].subtype,8);
   assert.equal(classifyNativeKindChain({...table,findRule:()=>null},words,1,provider).words[0].subtype,8);
   assert.deepEqual(classifyNativeKindChain({...table,lookup:()=>-1},words,1,provider).words,words.map(({kind,subtype})=>({kind,subtype})));

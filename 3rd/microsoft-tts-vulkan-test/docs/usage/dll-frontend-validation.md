@@ -336,4 +336,6 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 类别追踪现采集属性0至20，二级邻词与规则资源末槽常量分别验证；旧类别追踪缺少属性19/20，需要重采。
 
-新版中文 `capture:kind-rules-probe` 同时生成受控分类写回样本，可执行 `npm run compare:kind-writeback-probe -- .cache/reference-<采集目录后缀>`；旧人工参考及旧类别追踪分别缺写回样本和调用后词状态，需重采。该写回探针暂只覆盖中文资源。
+新版中文 `capture:kind-rules-probe` 同时生成受控分类写回样本，可执行 `npm run compare:kind-writeback-probe -- .cache/reference-<采集目录后缀>`；旧人工参考及旧类别追踪分别缺写回样本和调用后词状态，需重采。
+
+新版 `capture:kind-rules-probe` 和 `capture:kind-rules-en` 均生成写回参考，比较脚本按资源模式自动选择中文或英文；旧写回样本缺资源大小与扩展类别，须重采。英文只在隔离进程使用本地资源内存视图。

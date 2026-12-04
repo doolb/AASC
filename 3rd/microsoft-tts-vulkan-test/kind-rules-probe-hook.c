@@ -11,20 +11,20 @@ static const wchar_t *__cdecl chain_text(void *word){return *(const wchar_t **)(
 static unsigned __cdecl chain_kind(void *word){return *(unsigned *)((char *)word+0xb8);}
 static void __cdecl chain_set_kind(void *word,unsigned value){*(unsigned *)((char *)word+0xb8)=value;}
 static void __cdecl chain_set_subtype(void *word,unsigned value){*(unsigned *)((char *)word+0x238)=value;}
-static int run_chain_probe(void *resource,const char *dir){
+static int run_chain_probe(void *resource,const char *dir,unsigned resource_mode){
  unsigned char *data=*(unsigned char **)resource;unsigned size=*(unsigned *)data,attrs=*(unsigned *)(data+4),keys=*(unsigned *)(data+8),attr_off=*(unsigned *)(data+12),index_off=*(unsigned *)(data+16);
  if(size<20||size>4194304||attrs!=20||!keys||keys>1024||attr_off>size||attrs>(size-attr_off)/4||index_off>size||keys>(size-index_off)/16)return 0;
  char filename[2200];snprintf(filename,sizeof(filename),"%s\\kind-writeback-probe.txt",dir);FILE *f=fopen(filename,"wb");if(!f)return 0;
  void *provider_vtable[2]={0};provider_vtable[1]=(void *)chain_property;void *word_vtable[0x168/sizeof(void *)]={0};
  word_vtable[0x80/8]=(void *)chain_text;word_vtable[0x68/8]=(void *)chain_kind;word_vtable[0x60/8]=(void *)chain_set_kind;word_vtable[0x160/8]=(void *)chain_set_subtype;
- union {uintptr_t align;unsigned char bytes[0x240];} words[2];uintptr_t nodes[2][3],list[3];wchar_t text[514];unsigned sample=0;int failed=fprintf(f,"keys=%u cases=%u\n",keys,(keys+1)*32)<0;
- for(unsigned key=0;key<=keys&&!failed;key++)for(unsigned variant=0;variant<2;variant++)for(unsigned mode=0;mode<4;mode++)for(unsigned kind=0;kind<2;kind++)for(unsigned sub=0;sub<2;sub++){
+ union {uintptr_t align;unsigned char bytes[0x240];} words[2];uintptr_t nodes[2][3],list[3];wchar_t text[514];unsigned sample=0;int failed=fprintf(f,"mode=%u size=%u keys=%u cases=%u\n",resource_mode,size,keys,(keys+1)*48)<0;
+ for(unsigned key=0;key<=keys&&!failed;key++)for(unsigned variant=0;variant<2;variant++)for(unsigned mode=0;mode<4;mode++)for(unsigned kind=0;kind<3;kind++)for(unsigned sub=0;sub<2;sub++){
    if(key==keys)wcscpy(text,L"__AASC_UNKNOWN_KEY__");else {unsigned off=*(unsigned *)(data+index_off+key*16+4);if(off>size-2){failed=1;break;}unsigned len=*(unsigned short *)(data+off);if(!len||len>512||len>(size-off-2)/2){failed=1;break;}memcpy(text,data+off+2,len*2);text[len]=0;}
    ChainProvider provider={0};provider.vtable=provider_vtable;provider.word=words[1].bytes;
    for(unsigned i=0;i<20;i++){unsigned type=*(unsigned *)(data+attr_off+i*4);if(type>1){failed=1;break;}provider.properties[i]=(RuleSlot){type,0,type?(uintptr_t)(variant?L"x":L""):(uintptr_t)variant,0};}
    memset(words,0,sizeof(words));memset(nodes,0,sizeof(nodes));for(unsigned i=0;i<2;i++){*(void ***)words[i].bytes=word_vtable;*(void **)(words[i].bytes+0x28)=list;*(void **)(words[i].bytes+0x30)=nodes[i];nodes[i][2]=(uintptr_t)words[i].bytes;}
    *(unsigned *)(words[0].bytes+0xb8)=mode==1?0:mode==2?1:4;*(unsigned *)(words[0].bytes+0x238)=7;
-   *(unsigned *)(words[1].bytes+0xb8)=kind;*(unsigned *)(words[1].bytes+0x238)=sub?8:0;*(const wchar_t **)(words[1].bytes+0x200)=text;
+   *(unsigned *)(words[1].bytes+0xb8)=kind==2?4:kind;*(unsigned *)(words[1].bytes+0x238)=sub?8:0;*(const wchar_t **)(words[1].bytes+0x200)=text;
    nodes[0][0]=(uintptr_t)nodes[1];nodes[1][1]=mode?(uintptr_t)nodes[0]:0;list[0]=mode?(uintptr_t)nodes[0]:(uintptr_t)nodes[1];list[1]=(uintptr_t)nodes[1];list[2]=mode?2:1;
    int status=original_kind(&provider,resource);unsigned outkind=*(unsigned *)(words[1].bytes+0xb8),outsub=*(unsigned *)(words[1].bytes+0x238),prevsub=*(unsigned *)(words[0].bytes+0x238);
    if(fprintf(f,"%u %d %u %u %u\n",sample++,status,outkind,outsub,prevsub)<0)failed=1;
@@ -50,7 +50,7 @@ static void run_rules(void *resource){
  HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");unsigned char *data=resource?*(unsigned char **)resource:NULL;
  unsigned size=data?*(unsigned *)data:0,attrs=data?*(unsigned *)(data+4):0,keys=data?*(unsigned *)(data+8):0,attr_off=data?*(unsigned *)(data+12):0,index_off=data?*(unsigned *)(data+16):0;
  if(!module||!data||size<20||size>4194304||attrs!=20||!keys||keys>1024||attr_off>size||attrs>(size-attr_off)/4||index_off>size||keys>(size-index_off)/16)failed=1;
- if(!failed&&!mode&&!run_chain_probe(resource,dir))failed=1;
+ if(!failed&&!run_chain_probe(resource,dir,mode))failed=1;
  FILE *f=NULL;if(!failed){snprintf(name,sizeof(name),"%s\\kind-rules-probe.txt",dir);f=fopen(name,"wb");if(!f)failed=1;}
  RuleProvider *provider=calloc(1,sizeof(*provider));if(!provider)failed=1;void *vtable[2]={0};vtable[1]=(void *)rule_property;if(provider)provider->vtable=vtable;
  RuleFn match=(RuleFn)((char *)module+0x12e6b4);unsigned total=0;
