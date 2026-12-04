@@ -341,3 +341,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 新版 `capture:kind-rules-probe` 和 `capture:kind-rules-en` 均生成写回参考，比较脚本按资源模式自动选择中文或英文；旧写回样本缺资源大小与扩展类别，须重采。英文只在隔离进程使用本地资源内存视图。
 
 对包含调用后词状态的新版类别参考，执行 `npm run compare:kind-sentence-trace -- .cache/reference-<采集目录后缀>` 检查受限连续分类。该对照从原词链初态和原拆段开始，组词或非空来源入口会被拒绝。
+
+`npm run capture:kind-raw-pipeline` 同次采集原请求至类别分类；`npm run compare:kind-raw-pipeline -- .cache/reference-<采集目录后缀>` 对照无属性、单段中文链路，来源起始偏移来自原追踪。白名单属性、多段和非中文输入当前明确拒绝。

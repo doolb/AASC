@@ -134,6 +134,8 @@
     "compare:kind-visibility-probe": "node compare_kind_visibility_probe.mjs",
     "compare:kind-following-probe": "node compare_kind_following_probe.mjs",
     "compare:kind-writeback-probe": "node compare_kind_writeback_probe.mjs",
-    "compare:kind-sentence-trace": "node compare_kind_sentence_trace.mjs"
+    "compare:kind-sentence-trace": "node compare_kind_sentence_trace.mjs",
+    "capture:kind-raw-pipeline": "node capture-reference.js --kind-raw-pipeline",
+    "compare:kind-raw-pipeline": "node compare_kind_raw_pipeline.mjs"
   }
 }
