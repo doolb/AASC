@@ -116,6 +116,8 @@
     "capture:kind-key-probe": "node capture-reference.js --kind-key-probe",
     "compare:kind-key-probe": "node compare_kind_key_probe.mjs",
     "capture:kind-key-en": "node capture-reference.js --kind-key-en",
-    "compare:kind-key-en": "node compare_kind_key_probe.mjs"
+    "compare:kind-key-en": "node compare_kind_key_probe.mjs",
+    "capture:kind-predicate-probe": "node capture-reference.js --kind-predicate-probe",
+    "compare:kind-predicate-probe": "node compare_kind_predicate_probe.mjs"
   }
 }

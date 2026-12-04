@@ -10,3 +10,5 @@
 特殊标志首词的零起始时长人工参考使用 `npm run capture:initial-silence-zero-start` 和 `npm run compare:initial-silence-zero-start -- <参考目录>`；该隔离探针只临时修改原配置，不代表自然服务行为。
 
 词类别一级键可用 `npm run capture:kind-key-probe` / `npm run compare:kind-key-probe -- <参考目录>` 对照中文自然资源；`capture:kind-key-en` / `compare:kind-key-en` 使用仅在隔离内存创建的英文人工资源视图。两者均不验证上下文规则或最终类别。
+
+受控词类别谓词的原函数参考使用 `npm run capture:kind-predicate-probe`，再用 `npm run compare:kind-predicate-probe -- <参考目录>` 对照。人工样本只覆盖短ASCII及数字，不代表真实上下文或非ASCII大小写已完成。

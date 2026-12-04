@@ -1,0 +1,40 @@
+/** 原词类别表使用的受限谓词；不负责构造上下文属性。 */
+const invalid=()=>new Error('原类别谓词输入无效或未覆盖');
+const signedOrUnsigned32=(value)=>Number.isInteger(value)&&value>=-2147483648&&value<=0xffffffff;
+/** 原1a82e0按空格跳过候选词，星号匹配至空格或斜线；不是正则或常规glob。 */
+function nativeWordPattern(value,pattern){
+  let inputIndex=0,matched=0,matchedLast=false,wordStart=0,patternIndex=0,scan=0;
+  if(!value.length)return false;
+  do{
+    if(patternIndex>=pattern.length)break;
+    const expected=pattern[patternIndex];
+    if(value[inputIndex]===expected)inputIndex++;
+    else if(expected==='*'){
+      while(inputIndex<value.length&&value[inputIndex]!==' '&&value[inputIndex]!=='/')inputIndex++;
+    }else{
+      matchedLast=false;
+      while(scan<value.length&&value[scan]!==' '){wordStart++;scan++;}
+      inputIndex=wordStart+1;scan++;matched=0;patternIndex=0;wordStart=inputIndex;
+      continue;
+    }
+    matchedLast=true;matched++;patternIndex++;
+  }while(inputIndex<value.length);
+  return matchedLast&&pattern.length<=matched;
+}
+export function applyNativeKindPredicate(operator,value,constant){
+  if(operator===1){if(!signedOrUnsigned32(value)||!signedOrUnsigned32(constant))throw invalid();return (value>>>0)===(constant>>>0);}
+  if(![6,9,10,11,12,13,15,20].includes(operator)||typeof value!=='string'||typeof constant!=='string'||
+      value.length>2047||constant.length>2047||value.includes('\0')||constant.includes('\0'))throw invalid();
+  if([11,12,13].includes(operator)&&(/[^\x00-\x7f]/u.test(value)||/[^\x00-\x7f]/u.test(constant)))throw invalid();
+  const operations={
+    6:()=>value===constant,
+    9:()=>constant.length>0&&value.includes(constant),
+    10:()=>value.length>0&&constant.includes(value),
+    11:()=>value.toLowerCase()===constant.toLowerCase(),
+    12:()=>value.toLowerCase().startsWith(constant.toLowerCase()),
+    13:()=>constant.length>0&&value.toLowerCase().includes(constant.toLowerCase()),
+    15:()=>value!==constant,
+    20:()=>nativeWordPattern(value,constant)
+  };
+  return operations[operator]();
+}
