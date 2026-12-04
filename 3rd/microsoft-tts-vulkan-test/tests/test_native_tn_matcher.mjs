@@ -37,7 +37,7 @@ test('TN 前缀识别去重零代价递归，明确限制状态/步骤及16位�
   assert.equal(recognizeTnPrefix(grammar({ recursive: true }), 'ab').consumed, 2);
   assert.throws(() => recognizeTnPrefix(grammar(), 'ab', { maximumStates: 1 }), /状态预算/u);
   assert.throws(() => recognizeTnPrefix(grammar(), 'ab', { maximumSteps: 1 }), /步骤预算/u);
-  assert.throws(() => recognizeTnPrefix(grammar({ costly: true }), 'ab'), /16位/u);
+  assert.equal(recognizeTnPrefix(grammar({ costly: true }), 'ab').consumed, 1);
 });
 
 test('TN 前缀识别拒绝无界输入且不吞掉尚未实现的词汇分支', () => {
@@ -86,4 +86,11 @@ test('TN 来源图保留递归环且可序列化，返回数据冻结并与下�
   for (const options of [{ keepForest: 1 }, { maximumLinks: 0 }, { maximumLinks: Infinity }]) {
     assert.throws(() => recognizeTnPrefix(grammar(), 'ab', options), /输入无效/u);
   }
+});
+
+
+test('根候选必须先满足输入带结束边界，不能只截取单词首字母', () => {
+  const network = grammar(); network.acceptsEnd = (text, end) => end === text.length;
+  assert.equal(recognizeTnPrefix(network, 'abc').matched, false);
+  assert.equal(recognizeTnPrefix(network, 'ab').consumed, 2);
 });

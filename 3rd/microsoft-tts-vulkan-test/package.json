@@ -7,6 +7,8 @@
     "compare:reference": "node reference_compare.mjs",
     "cpu:replay": "python3 cpu-replay.py",
     "probe:operators": "python3 operator-probe.py",
+    "probe:dll-tn-english": "node probe_dll_frontend.mjs tn-english",
+    "probe:dll-tn-stages": "node probe_dll_frontend.mjs tn-stages",
     "probe:dll-tn-forest": "node probe_dll_frontend.mjs tn-forest",
     "probe:dll-tn-output": "node probe_dll_frontend.mjs tn-output",
     "probe:dll-tn-prefix": "node probe_dll_frontend.mjs tn-prefix",
@@ -19,6 +21,8 @@
     "decoder:compare": "python3 decoder-compare.py",
     "cpu:stream": "python3 cpu-stream.py",
     "vulkan:stream": "python3 vulkan_stream.py",
-    "test": "python3 -m unittest discover -s tests && node --test tests/test_*.mjs"
+    "test": "python3 -m unittest discover -s tests && node --test tests/test_*.mjs",
+    "probe:dll-pos-context": "node probe_dll_frontend.mjs pos-context",
+    "probe:dll-pos-lexical": "node probe_dll_frontend.mjs pos-lexical"
   }
 }

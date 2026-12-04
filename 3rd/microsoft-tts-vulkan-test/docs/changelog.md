@@ -93,3 +93,15 @@
 - ✅ [2026-12-04] 新增独立 TN 原网络解析和原起始字符预筛；尚未接入 CPU 服务。
   - `native_tn_network.mjs`、`dll-tn-network-reference.c`、`probe_dll_frontend.mjs`、`tests/test_native_tn_network.mjs`；新增 `npm run probe:dll-tn-network`。
   - 两种语言22张表/池摘要和738322次预筛对照一致；Python25、Node39及HTTP/任务16项，共80项通过。完整规范化、上下文候选、韵律及语速仍未完成，不宣称生产可替代。
+
+### 原 DLL 前端森林与词性规则
+
+- ✅ [2026-12-04] 独立恢复真实 TN 候选森林构造、共享引用、来源次序、剪枝及输出图压平/重排，修复此前 75 个候选集合差异。
+  - `native_tn_builder.mjs`、`native_tn_matcher.mjs`、`native_tn_network.mjs`、隔离 `dll-tn-prefix-reference.c`、`probe_dll_frontend.mjs` 及人工测试。556 例原森林/候选对照零差异，454 个命中样本首结果文本一致；字段级输出图包括规则、属性、跨度、标志和共享关系。
+  - 扩大英文190例，修正原InputTape字母边界和80041003溢出收尾，190例零差异。仅恢复语法代价收尾，不涉及用户排除的量化乘加饱和。
+- ✅ [2026-12-04] 新增独立 POS 规则资源读取和上下文/词法转换研究模块。
+  - `native_pos_rules.mjs`、`dll-pos-reference.c`、人工夹具和测试；上下文1487例、词法830例与原22a0a0/229b18零差异，覆盖全部30类上下文操作及本机ZhCN407/EnUS3条词法资源实际使用的12类操作。
+  - 首轮词法发现7个空字符串差异，已按原CRT搜索行为修复并保留回归。原资源、捕获、音频和DLL反编译文件仅留本机忽略目录。
+  - 这些模块尚未接入服务。完整词性候选、属性依赖、英文RNN、韵律和真实语速仍未完成；Wine默认及CPU experimental不变，不发布Offline包、不改变已有产物状态。
+
+  - 最新自测：Python25、Node71、HTTP10、AASC任务6，共112项通过；正式stages556例再验收零差异（含首结果），英文190例及CRT65536字符零差异。尚未重跑整段音素/实际音频质量门槛，沿用既有17/22、1/4、2/4作为未通过证据。

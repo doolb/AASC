@@ -8,15 +8,21 @@ const STRIDES = Object.freeze([64, 12, 16, 4, 28, 8, 4, 12]);
 // 与本机原ucrtbase的全部UTF16字符分类核对，JS trim会额外识别BOM且遗漏NEL。
 export const isNativeTnSpace = (code) => (code >= 9 && code <= 13) || (code >= 8192 && code <= 8202) ||
   [32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288].includes(code);
+// 原 CRT 的 BMP 字母集合：Unicode 字母/字母数字，加泰文组合符及蒙古文历史字母。
+// 仅处理 UTF16 单元；隔离参考须核对全部65536项，Unicode版本变化不能静默放行。
+export const isNativeTnAlpha = (code) => Number.isInteger(code) && code >= 0 && code <= 65535 &&
+  (/[\p{L}\p{Nl}]/u.test(String.fromCharCode(code)) || code === 0xe31 ||
+    code >= 0xe34 && code <= 0xe3a || code >= 0xe47 && code <= 0xe4e || code === 0x1885 || code === 0x1886);
 const invalid = () => new Error('原文本规范化网络格式无效或布局尚未支持');
 
 export function loadNativeTnNetwork(directory, language = 'ZhCN') {
   if (!['ZhCN', 'EnUS'].includes(language)) throw invalid();
   const bytes = loadLanguageResource(directory, `MSTTSLoc${language}.dat`, TYPE, INSTANCE, 32 * 1024 * 1024);
-  return bytes ? parseNativeTnNetwork(bytes) : null;
+  return bytes ? parseNativeTnNetwork(bytes, language) : null;
 }
 
-export function parseNativeTnNetwork(input) {
+export function parseNativeTnNetwork(input, language = 'ZhCN') {
+  if (!['ZhCN', 'EnUS'].includes(language)) throw invalid();
   if (!Buffer.isBuffer(input) || input.length < 76 || input.length > 32 * 1024 * 1024) throw invalid();
   // 独立持有快照，外部调用者修改输入或返回记录均不能改变已校验的网络。
   const bytes = Buffer.from(input);
@@ -165,6 +171,11 @@ export function parseNativeTnNetwork(input) {
   return Object.freeze({
     counts: Object.freeze(counts), strides: STRIDES, versions: Object.freeze(versions), markers: Object.freeze(markers),
     byteLength: bytes.length,
+    acceptsEnd(text, end) {
+      if (!Number.isInteger(end) || end < 1 || end > text.length) return false;
+      return language !== 'EnUS' || end === text.length ||
+        !isNativeTnAlpha(text.charCodeAt(end - 1)) || !isNativeTnAlpha(text.charCodeAt(end));
+    },
     /** 原 0x1c18c0 的首字符预筛；仅用于判断是否尝试规则，不代表完整规范化。 */
     canStart(rule, text, offset = 0, structured = false) {
       if (!Number.isInteger(rule) || rule < 0 || rule >= counts[0] || typeof text !== 'string' ||
@@ -182,6 +193,19 @@ export function parseNativeTnNetwork(input) {
         if (value === code) return true;
       }
       throw invalid();
+    },
+    ruleOutput(rule) {
+      const base = ruleBase(rule);
+      const string = (pool, offset) => {
+        if (!offset) return '';
+        const end = stringStarts[pool].get(offset);
+        if (end === undefined) throw invalid();
+        return pools[pool].toString('utf16le', offset * 2, end);
+      };
+      return { name: string(1, tables[0].readUInt32LE(base)), scope: string(0, tables[0].readUInt32LE(base + 24)),
+        top: tables[0].readUInt32LE(base + 32) !== 0, output: tables[0].readUInt32LE(base + 36) !== 0,
+        order: listItems(tables[0].readUInt32LE(base + 28)), inheritance: listItems(tables[0].readUInt32LE(base + 44)),
+        script: string(0, tables[0].readUInt32LE(base + 20)), attributes: attributes(tables[0].readUInt32LE(base + 40)) };
     },
     stateCount(rule) { return tables[0].readUInt16LE(ruleBase(rule) + 8); },
     /** 原 0x1c0b40：只展开子规则边，原顺序、方向和容量不足时的部分结果均保留。 */

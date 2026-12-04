@@ -323,3 +323,105 @@ choice保留第一项，余项按原CRT qsort的代价比较排序
 ```
 
 人工森林193组逐节点children/active与原1519b4一致；独立计算252ms（不含Wine启动）。expandedSize是研究统计，本探针没有对照原函数内部规模字段。普通回归新增4项，总计100项通过；真实文本仍75/556差异，未接生产前端。
+
+### 真实森林参考实施伪代码
+```text
+显式tn-prefix参考参数启用forest观测，默认不挂接
+内存1519b4入口保存原字节，跳转观察器
+观察器：按指针ID导出root可达原森林(rule/token/start/end/cost/type/children)
+恢复入口字节 -> 调用原1519b4 -> 导出同一图的active/排序 -> 重新装载观察器
+每次match输出tree及可选forestBefore/forestAfter；内存/节点/边预算有界
+JS将forestBefore映射独立剪枝输入，比较所有可达节点的children/active
+对原森林叶按rule/arc和输入跨度投影，分别记录剪枝前后文本集合与最终OutNetwork差异
+禁止将原引用数据变成运行时查表；后续按原构造函数移植独立森林构造
+```
+
+```text
+独立来源图保留每个来源创建时的cost，不以节点最低cost覆盖替代路径
+构造森林：seed为空；每来源按previous与child/literal生成1或2子项sequence
+literal叶带rule/arc/start/end，cost为原来源cost减前驱cost的u16值
+同节点多来源 -> choice，首最佳来源保留，其余按原头插链顺序
+复用来源图节点到森林根的memo；过滤空来源；拒绝循环和预算超限
+剪枝输出按原ID回填active/children，投影仅访问有效子项；不执行脚本
+与原before/after逐层比较文本集合及形状；差异不得隐藏
+```
+
+```text
+网络增加ruleOutput元数据：name(pool1)、scope(pool0)、top/output标志、script偏移及属性12字节记录
+原14f97c输出树：初始化跨度/rule，跨规则时附加规则属性；内部节点名称由规则name取值
+top且output时设置标记；外层首次top传播scope；共享节点复用并更新原继承标记
+叶调用既有outputGroup，保留原初始化字段/组展开语义；上下文弧继续明确拒绝
+原参考树增加rule/break/span/flags/属性，逐字段比较不只比较候选文本
+本机ZhCN733与EnUS4324规则script字段全部0；通用非零脚本仍未实现，不能宣称通用脚本完成
+```
+
+```text
+原15033c后处理：规则order或inheritance非空时，sequence及单子choice可压平同rule且无属性的孩子
+空叶只在break=0/1时删除；空内部删除；累加孩子cost到父cost并按u16保存
+同rule序列替换为其孩子；同rule选择分配父副本后提升为choice，继续处理
+原1513e0：规则order长度匹配sequence长度时按索引重排；choice仅递归同rule孩子
+1507b0的规则切换和只执行一次标志保留；复杂继承上下文另行差分，不宣称完成
+```
+
+```text
+隔离stages探针增加原CTextNormMultiResult渲染结果：构造->语言设置->装载OutNetwork->取首结果UTF16->释放COM引用
+用于定位最终候选选择和空格/边界行为；不把原结果用于独立运行时
+报告只保存每例统计及差异详情，避免保存所有重复森林形成巨型报告
+```
+
+```text
+首结果研究：sequence累加全部孩子cost，choice挑选最低完整路径代价；同分次序单独对照
+按1c6e9c拼接叶：仅去两端ASCII空格；break控制自动插空格；空叶break3抑制下一自动空格
+末尾按原iswspace剥离；保留显式空格状态；长度与路径预算有界
+对照原CTextNormMultiResult首结果，差异独立记录，不以候选集合通过代替最终选择通过
+```
+
+```text
+新增显式tn-english探针：原factory与结果对象均设LCID=0409，加载EnUS网络
+样本含数字、大小写/缩写、专名、所有格/连字符、空格；独立前缀/森林/首结果逐层比较
+词汇上下文分支若未支持则按错误记录，不能过滤样本或声称英文完整支持
+```
+
+### 英文边界修正伪代码（实施中）
+
+```text
+完成根规则时：调用语言输入带的结束边界判断，再参与最长/最低代价选择
+英文：结束位置等于输入长度 -> 接受；位于两个原 CRT 字母之间 -> 拒绝
+加法超过 u16：复核原 80041003 收尾及已选根的保留语义，不使用环绕值
+对照全 UTF16 字符分类；未知差异明确保留，不能宣称全量等价
+```
+
+```text
+原80041003收尾：停止搜索，已选根继续森林构建；独立解析不环绕代价
+EnglishEnd(text,end): end==length 或 相邻任一 UTF16 单元不是原CRT字母
+CRTAlpha: L/Nl + 泰文组合符 E31,E34..E3A,E47..E4E + 1885/1886
+```
+
+### POS 上下文伪代码
+
+```text
+读取有界资源：12字节规则，遇12字节零终止；先词法表再上下文表
+每条上下文规则 opcode201..21e：
+  从左至右遍历tokens：固定kind3跳过；当前tag不等于from跳过
+  非未知kind2且to不在候选列表 -> 跳过
+  查询前后最多3词，缺失tag=fffe，缺失word=S-T-A-R-T
+  dispatch[opcode](邻接tag/word、当前word、arg、字符串) -> 命中则立即tag=to
+输入复制，不修改调用方；限制token/rule/string大小；未知opcode拒绝
+原参考：构造人工12字节规则和0x58 token链，调用22a0a0并逐项比较输出tag
+```
+
+```text
+未知kind2逐词 -> 遍历词法规则；from=0或等于当前tag才尝试
+101总命中，102首UTF16字符在集合中，105/106包含
+10f/111前缀，110/112后缀，113/115下一词，114/116前一词
+相邻词不存在时仅S-T-A-R-T命中；命中立即更新tag
+未实现的词典派生查询opcode -> 明确拒绝
+```
+
+```text
+原词法空字符串：102搜索NUL命中字符串终止符；105/106空被搜索词不命中
+POS资源解析：复制输入 -> 两张12B记录表 -> 双零哨兵 -> 校验UTF16偏移/长度
+所有当前模块有输入/节点/步骤预算；研究入口不被服务导入
+```
+
+局部验证：上下文1487/1487，词法830/830，英文190/190。完整管线仍未验收。

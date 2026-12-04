@@ -63,3 +63,16 @@ npm run probe:dll-tn-prefix
 运行 `npm run probe:dll-tn-forest`，使用固定版本原DLL，在隔离Wine进程中对人工DAG调用1519b4；不需要模型或授权。193组共享图逐节点比较排序后的children和active。报告只写忽略的`.cache/dll-tn-forest-*`，任何差异返回非零。
 
 独立运行模块`native_tn_forest.mjs`不调用Wine/SDK；本探针只验证剪枝，不代表真实文本森林、脚本和完整规范化通过。当前真实候选集合仍75/556差异，继续保持Wine默认。
+
+### 真实 TN 森林及 POS 规则对照
+
+在独立项目目录运行：
+
+```sh
+npm run probe:dll-tn-stages
+npm run probe:dll-tn-english
+npm run probe:dll-pos-context
+npm run probe:dll-pos-lexical
+```
+
+所有命令仅用于显式 Wine 隔离参考，验证固定原 DLL SHA-256；英文探针另校验 CRT SHA-256 和全部 65536 个字符分类。报告保存在 `.cache/`，不可提交。stages 对照原森林前后形状、共享引用、剪枝和输出字段/首结果；POS 构造人工词链并使用本机资源规则验证转换。单模块通过不能说明完整前端或服务已等价。

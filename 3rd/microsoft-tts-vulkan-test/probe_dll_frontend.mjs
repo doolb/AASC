@@ -6,11 +6,13 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadNativeWordBreaker, nativeCharacterClass, nativeWordsFromLabels } from './native_wordbreaker.mjs';
 import { loadNativeSyllables } from './native_syllables.mjs';
+import { buildTnForest, projectTnForest, renderTnForest, selectTnText } from './native_tn_builder.mjs';
 import { pruneTnForest } from './native_tn_forest.mjs';
 import { tnForestCases } from './tests/fixtures/tn_forest_cases.mjs';
-import { collectTnRawCandidates } from './native_tn_output.mjs';
 import { recognizeTnPrefix } from './native_tn_matcher.mjs';
-import { loadNativeTnNetwork, isNativeTnSpace } from './native_tn_network.mjs';
+import { loadNativeTnNetwork, isNativeTnSpace, isNativeTnAlpha } from './native_tn_network.mjs';
+import { applyNativePosContext, applyNativePosLexical, loadNativePosRules } from './native_pos_rules.mjs';
+import { posContextCases, posLexicalCases } from './tests/fixtures/pos_context_cases.mjs';
 import { loadNativeLts } from './native_lts.mjs';
 import { loadLanguageResource } from './language_resources.mjs';
 import { parseNativePhoneDefinitions } from './native_lexicon.mjs';
@@ -272,10 +274,7 @@ function projectReferenceTree(graph) {
   return walk(graph.root, 0);
 }
 
-/** 验证完整普通输入网络的前缀范围；不把跨度相同当作输出树或最终读法相同。 */
-async function tnPrefix(exe, dll, modelDirectory) {
-  const model = loadNativeTnNetwork(modelDirectory, 'ZhCN');
-  if (!model) throw new Error('缺少原中文规范化网络');
+function tnPrefixTexts() {
   const texts = ['123', '2026年12月4日', '12.5%', '你好', 'OpenAI', 'CPU', '一百二十三',
     '今天是2026年12月4日。', '￥12.5', '1/2', '2026-12-04', 'AB12', 'Dr. Smith', '1', '0', '-12',
     '1,234.5', ' 123', '123 ', '   ', 'Hello world', 'Dr.', 'abc-def', '12:34', '12月4日',
@@ -289,6 +288,14 @@ async function tnPrefix(exe, dll, modelDirectory) {
   for (const length of [64, 128, 256, 512, 1024]) {
     for (const prefix of ['', '123', 'CPU']) texts.push(prefix + '你'.repeat(length - prefix.length));
   }
+  return texts;
+}
+
+/** 验证完整普通输入网络的前缀范围；不把跨度相同当作输出树或最终读法相同。 */
+async function tnPrefix(exe, dll, modelDirectory) {
+  const model = loadNativeTnNetwork(modelDirectory, 'ZhCN');
+  if (!model) throw new Error('缺少原中文规范化网络');
+  const texts = tnPrefixTexts();
   const mismatches = [];
   let elapsedMs = 0, maximumStates = 0, maximumSteps = 0, maximumForestNodes = 0, maximumForestLinks = 0;
   // 原树比跨度记录大，分批消费并及时释放，不扩大隔离子进程的输出上限。
@@ -304,7 +311,7 @@ async function tnPrefix(exe, dll, modelDirectory) {
       if (plain.matched !== actual.matched || plain.consumed !== actual.consumed || plain.cost !== actual.cost) throw new Error('保留候选影响前缀识别结果');
       maximumForestNodes = Math.max(maximumForestNodes, actual.forest.nodes.length);
       maximumForestLinks = Math.max(maximumForestLinks, actual.forest.links);
-      const outputs = collectTnRawCandidates(model, texts[index], actual);
+      const outputs = projectTnForest(model, texts[index], buildTnForest(actual));
       const referenceOutputs = projectReferenceTree(reference.tree);
       if (JSON.stringify(outputs) !== JSON.stringify(referenceOutputs)) mismatches.push({ text: texts[index], field: 'rawCandidates', outputs, referenceOutputs });
       maximumStates = Math.max(maximumStates, actual.states); maximumSteps = Math.max(maximumSteps, actual.steps);
@@ -315,7 +322,7 @@ async function tnPrefix(exe, dll, modelDirectory) {
     elapsedMs += performance.now() - started;
   }
   return { cases: texts.length, mismatches, elapsedMs, maximumStates, maximumSteps, maximumForestNodes, maximumForestLinks,
-    scope: '中文网络普通输入、mode=2、sp:default的前缀匹配范围；独立脚本前候选与原函数结果树的非禁用候选集合比较；不保证原树结构/排序、属性继承和完整规范化' };
+    scope: '中文网络普通输入、mode=2、sp:default的前缀范围及独立森林剪枝候选；不保证规则属性继承和完整规范化' };
 }
 
 /** 人工共享森林逐节点比较，不能替代真实文本森林构造验证。 */
@@ -339,14 +346,141 @@ async function tnForest(exe, dll, modelDirectory) {
   return { cases: cases.length, elapsedMs, mismatches, scope: '人工拓扑 DAG 的原 1519b4 排序和保留数量；尚非真实文本森林构造或完整 TN' };
 }
 
+async function tnStages(exe, dll, modelDirectory) {
+  const texts = tnPrefixTexts();
+  const records = [], mismatches = [], model = loadNativeTnNetwork(modelDirectory, 'ZhCN');
+  const started = performance.now();
+  for (let batchStart = 0; batchStart < texts.length; batchStart += 16) {
+    const batch = texts.slice(batchStart, batchStart + 16);
+    const references = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocZhCN.dat'), batch.join('\n') + '\n', ['stages'])).trim().split('\n').map(JSON.parse);
+    if (references.length !== batch.length) throw new Error('原阶段参考数量不符');
+    for (let local = 0; local < batch.length; local += 1) {
+      const index = batchStart + local;
+    const text = texts[index], reference = references[local];
+    const recognition = recognizeTnPrefix(model, text, { keepForest: true });
+    const independent = buildTnForest(recognition);
+    const unpruned = buildTnForest(recognition, { prune: false });
+    if (reference.status || reference.matched !== recognition.matched || reference.consumed !== recognition.consumed) mismatches.push({ text, field: 'recognition' });
+    for (const stage of reference.forests) {
+      const input = { root: stage.before.root, nodes: stage.before.nodes.map((node) => ({ ...node, type: node.type === 1 ? 'choice' : 'sequence' })) };
+      const actual = pruneTnForest(input);
+      const shape = (forest) => {
+        const ids = new Map([[forest.root, 0]]), pending = [forest.root], result = [];
+        for (const id of pending) {
+          const node = forest.nodes[id];
+          result.push([node.type === 1 || node.type === 'choice' ? 1 : 0, node.rule, node.start, node.end, node.cost,
+            node.children.length ? null : (node.arc ?? node.token), node.children.map((child) => {
+              if (!ids.has(child)) { ids.set(child, ids.size); pending.push(child); }
+              return ids.get(child);
+            })]);
+        }
+        return JSON.stringify(result);
+      };
+      if (shape(unpruned) !== shape(stage.before)) mismatches.push({ text, field: 'forestStructure' });
+      const fields = (forest) => forest.nodes.map(({ children, active }) => ({ children, active }));
+      if (JSON.stringify(fields(actual)) !== JSON.stringify(fields(stage.after))) mismatches.push({ text, field: 'prune' });
+      const beforeOutputs = projectTnForest(model, text, { ...stage.before, nodes: stage.before.nodes.map((node) => ({ ...node, active: node.children.length })) });
+      const afterOutputs = projectTnForest(model, text, stage.after);
+      const finalOutputs = projectReferenceTree(reference.tree);
+      const rendered = renderTnForest(model, text, independent);
+      const selectedHex = Buffer.from(selectTnText(rendered), 'utf16le').swap16().toString('hex');
+      if (selectedHex !== reference.normalizedHex) mismatches.push({ text, field: 'selectedText', selectedHex, expectedHex: reference.normalizedHex });
+      const graph = (value, root) => {
+        const ids = new Map([[root, 0]]), pending = [root], rows = [];
+        for (const id of pending) {
+          const n = value.nodes[id];
+          rows.push([n.type, n.cost, n.textHex, n.rule, n.break, n.start, n.end, n.flag, n.scopeFlag, n.attributes,
+            n.children.map((child) => { if (!ids.has(child)) { ids.set(child, ids.size); pending.push(child); } return ids.get(child); })]);
+        }
+        return rows;
+      };
+      const expectedGraph = graph(reference.tree, reference.tree.nodes[reference.tree.root].children[0]);
+      const actualGraph = graph(rendered, rendered.root);
+      if (JSON.stringify(actualGraph) !== JSON.stringify(expectedGraph)) mismatches.push({ text, field: 'outputGraph', actualGraph, expectedGraph });
+      const independentOutputs = projectTnForest(model, text, independent);
+      if (JSON.stringify(independentOutputs) !== JSON.stringify(afterOutputs)) mismatches.push({ text, field: 'independentForest', independentOutputs, afterOutputs });
+      records.push({ text, forestNodes: stage.before.nodes.length, independentNodes: independent.nodes.length,
+        beforeOutputs, afterOutputs, finalOutputs, independentOutputs, normalizedHex: reference.normalizedHex });
+    }
+  }
+  }
+  return { cases: texts.length, elapsedMs: performance.now() - started, mismatches, records,
+    scope: '真实森林剪枝逐节点及独立构造候选比较；尚非脚本/完整TN' };
+}
+
+async function posContext(exe, dll, modelDirectory, lexical = false) {
+  const cases = lexical ? posLexicalCases() : posContextCases(), random = randomGenerator();
+  const resources = [];
+  for (const language of ['ZhCN', 'EnUS']) {
+    const rules = loadNativePosRules(modelDirectory, language);
+    resources.push({ language, lexical: rules.lexical.length, context: rules.context.length });
+    // 对真实规则逐项构造可触发的词/tag组合；报告仅保存本机，不提交资源内容。
+    for (const rule of rules[lexical ? 'lexical' : 'context']) {
+      const words = [rule.text, rule.text.slice(0, rule.arg), rule.text.slice(rule.arg), 'S-T-A-R-T'];
+      const tags = [rule.from, rule.to, rule.arg, rule.text.charCodeAt(0) || 0, 65534];
+      cases.push({ rules: [rule], tokens: Array.from({ length: 7 }, () => ({
+        word: words[random(words.length)], tag: tags[random(tags.length)], kind: 2, candidates: [] })) });
+    }
+  }
+  const encode = (text) => [text.length, ...Array.from({ length: text.length }, (_, index) => text.charCodeAt(index))].join(' ');
+  const input = cases.map(({ tokens, rules }) => [tokens.length, rules.length,
+    ...rules.map((r) => `${r.opcode} ${r.from} ${r.to} ${r.arg} ${encode(r.text)}`),
+    ...tokens.map((t) => `${t.tag} ${t.kind} ${t.candidates.length} ${t.candidates.join(' ')} ${encode(t.word)}`)].join('\n')).join('\n') + '\n';
+  const started = performance.now();
+  const expected = (await runProbe(exe, dll, modelDirectory, input, lexical ? ['lexical'] : [])).trim().split('\n').map(JSON.parse);
+  if (expected.length !== cases.length) throw new Error('原POS参考数量不符');
+  const mismatches = [];
+  for (let index = 0; index < cases.length; index += 1) {
+    const actual = (lexical ? applyNativePosLexical : applyNativePosContext)(cases[index].tokens, cases[index].rules).map((token) => token.tag);
+    if (JSON.stringify(actual) !== JSON.stringify(expected[index])) mismatches.push({ index, ...cases[index], actual, expected: expected[index] });
+  }
+  return { cases: cases.length, resources, mismatches, elapsedMs: performance.now() - started };
+}
+
+async function tnEnglish(exe, dll, modelDirectory) {
+  const crt = path.join(source, 'wine/runtime/prefix/drive_c/windows/system32/ucrtbase.dll');
+  if (createHash('sha256').update(fs.readFileSync(crt)).digest('hex') !== 'fbde963fccc2ed54e63c40cab315ca0dc82d406ee0ae69d412b473f790eab24a') throw new Error('原CRT版本不符');
+  const classifications = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocEnUS.dat'), '', ['alpha'])).trim();
+  if (!/^[01]{65536}$/u.test(classifications)) throw new Error('原CRT字符分类参考无效');
+  const classDifferences = [];
+  for (let code = 0; code < 65536; code += 1) if ((classifications[code] === '1') !== isNativeTnAlpha(code)) classDifferences.push(code);
+  const model = loadNativeTnNetwork(modelDirectory, 'EnUS');
+  const texts = ['hello', 'Hello', 'HELLO', 'OpenAI', 'ChatGPT', 'Microsoft', 'John Smith', 'Dr. Smith', 'USA', 'U.S.A.', 'CPU',
+    'NASA', 'HTTP', 'URL', 'API', "don't", "John's", 'mother-in-law', '123', '12.5%', '12:34', '$12.50', '2026-12-04',
+    'December 4, 2026', 'I read a book.', 'read the record', 'St. Louis', 'Mr. Brown', 'e.g.', 'i.e.', '12 apples', 'version 3.5'];
+  const random = randomGenerator(), alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-':/%";
+  for (let sample = 0; sample < 128; sample += 1) texts.push(Array.from({ length: 1 + random(48) }, () => alphabet[random(alphabet.length)]).join(''));
+  for (const word of ['OpenAI', 'iPhone', 'McDonald', 'O’Connor', 'résumé', 'école', 'Äpfel', 'İstanbul']) texts.push(word, word.toUpperCase(), word.toLowerCase());
+  for (const length of [63, 64, 65, 127, 128, 129]) texts.push('A'.repeat(length));
+  const mismatches = [], records = [], started = performance.now();
+  for (let offset = 0; offset < texts.length; offset += 8) {
+    const batch = texts.slice(offset, offset + 8);
+    const expected = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocEnUS.dat'), batch.join('\n') + '\n', ['stages'])).trim().split('\n').map(JSON.parse);
+    if (expected.length !== batch.length) throw new Error('原英文参考数量不符');
+    for (let index = 0; index < batch.length; index += 1) {
+      const text = batch[index], reference = expected[index];
+      try {
+        const recognition = recognizeTnPrefix(model, text, { keepForest: true });
+        const forest = buildTnForest(recognition), graph = renderTnForest(model, text, forest);
+        const selectedHex = Buffer.from(selectTnText(graph), 'utf16le').swap16().toString('hex');
+        if (reference.status || reference.matched !== recognition.matched || reference.consumed !== recognition.consumed || selectedHex !== reference.normalizedHex) {
+          mismatches.push({ text, consumed: recognition.consumed, expectedConsumed: reference.consumed, selectedHex, expectedHex: reference.normalizedHex });
+        }
+        records.push({ text, matched: recognition.matched, consumed: recognition.consumed, selectedHex, expectedHex: reference.normalizedHex });
+      } catch (error) { mismatches.push({ text, error: error.message }); }
+    }
+  }
+  return { cases: texts.length, elapsedMs: performance.now() - started, mismatches, records, classDifferences, characterCases: 65536, scope: '英文普通输入无词汇上下文参考；不等于服务英文前端完整复刻' };
+}
+
 async function main() {
-  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest };
-  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker、syllables 、tn-network、tn-prefix 、tn-output 或 tn-forest 探针');
+  const mode = process.argv[2], actions = { 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest' }[mode];
+  const sourceName = { 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

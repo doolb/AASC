@@ -33,7 +33,19 @@ static void printTree(unsigned char *root)
             uint16_t *text = *(void **)(node + 0x20);
             for (unsigned index = 0; index < count; index++) printf("%04x", text[index]);
         }
-        printf("\",\"children\":[");
+        printf("\",\"rule\":%u,\"break\":%u,\"start\":%u,\"end\":%u,\"flag\":%u,\"scopeFlag\":%u,\"attributes\":[",
+            *(uint16_t *)(node + 0x34), *(uint32_t *)(node + 0x18), *(uint16_t *)(node + 0x72),
+            *(uint16_t *)(node + 0x74), *(uint32_t *)(node + 0x30), *(uint32_t *)(node + 0x78));
+        unsigned char *attrs = *(void **)(node + 0x38);
+        unsigned attrCount = attrs ? *(uint16_t *)(attrs + 8) : 0;
+        if (attrCount > 4096) exit(15);
+        for (unsigned a = 0; a < attrCount; a++) {
+            unsigned char *value = (*(unsigned char ***)attrs)[a];
+            printf("%s[", a ? "," : "");
+            for (unsigned b = 0; b < 12; b++) printf("%s%u", b ? "," : "", value[b]);
+            printf("]");
+        }
+        printf("],\"children\":[");
         if (type != 0) for (unsigned index = 0; index < count; index++) {
             printf("%s%u", index ? "," : "", treeId((*(unsigned char ***)(node + 0x10))[index]));
         }
@@ -42,11 +54,95 @@ static void printTree(unsigned char *root)
     printf("]}");
 }
 
+// 只在显式 stages 参考模式安装内存观察器；不修改磁盘 DLL。
+static unsigned char *pruneEntry, pruneOriginal[12], pruneJump[12];
+static unsigned stageCount;
+static void patchPrune(const unsigned char *bytes)
+{
+    DWORD old, ignored;
+    if (!VirtualProtect(pruneEntry, 12, PAGE_EXECUTE_READWRITE, &old)) exit(16);
+    memcpy(pruneEntry, bytes, 12);
+    FlushInstructionCache(GetCurrentProcess(), pruneEntry, 12);
+    if (!VirtualProtect(pruneEntry, 12, old, &ignored)) exit(16);
+}
+static void printForest(unsigned char *root, int reset)
+{
+    if (reset) { memset(treeKeys, 0, sizeof(treeKeys)); treeCount = 0; }
+    treeId(root); printf("{\"root\":0,\"nodes\":[");
+    unsigned links = 0;
+    for (unsigned id = 0; id < treeCount; id++) {
+        unsigned char *node = treeNodes[id];
+        unsigned count = *(uint16_t *)(node + 0x10), type = *(uint32_t *)(node + 0xc);
+        links += count;
+        if (count > 32767 || links > 200000 || type > 1) exit(17);
+        printf("%s{\"rule\":%u,\"token\":%u,\"start\":%u,\"end\":%u,\"cost\":%u,\"type\":%u,\"active\":%u,\"children\":[", id ? "," : "",
+            *(uint16_t *)node, *(uint16_t *)(node + 2), *(uint16_t *)(node + 4), *(uint16_t *)(node + 6),
+            *(uint16_t *)(node + 8), type, *(uint16_t *)(node + 0x12));
+        for (unsigned index = 0; index < count; index++) printf("%s%u", index ? "," : "", treeId((*(unsigned char ***)(node + 0x18))[index]));
+        printf("]}");
+    }
+    printf("]}");
+}
+static uint32_t observePrune(void *context, unsigned char *root, void *output, void *count)
+{
+    if (++stageCount > 8) exit(17);
+    printf("%s{\"before\":", stageCount > 1 ? "," : ""); printForest(root, 1);
+    patchPrune(pruneOriginal);
+    uint32_t status = ((uint32_t (*)(void *, void *, void *, void *))pruneEntry)(context, root, output, count);
+    printf(",\"after\":"); printForest(root, 0); printf("}");
+    patchPrune(pruneJump);
+    return status;
+}
+static void installPrune(HMODULE module)
+{
+    pruneEntry = (unsigned char *)module + 0x1519b4;
+    memcpy(pruneOriginal, pruneEntry, 12);
+    pruneJump[0] = 0x48; pruneJump[1] = 0xb8;
+    uintptr_t target = (uintptr_t)observePrune;
+    memcpy(pruneJump + 2, &target, 8); pruneJump[10] = 0xff; pruneJump[11] = 0xe0;
+    patchPrune(pruneJump);
+}
+
+static void printNormalized(HMODULE module, void *tree, uint16_t language)
+{
+    printf(",\"normalizedHex\":\"");
+    if (tree) {
+        void *output = NULL, *result = NULL;
+        wchar_t *text = NULL;
+        uint32_t status = ((uint32_t (*)(void **))((uintptr_t)module + 0x152e6c))(&output);
+        if (status || !output) exit(18);
+        uintptr_t *vt = *(uintptr_t **)output;
+        status = ((uint32_t (*)(void *, uint16_t))vt[0xf0 / 8])(output, language);
+        if (!status) status = ((uint32_t (*)(void *, void *))vt[0xc8 / 8])(output, tree);
+        if (!status) status = ((uint32_t (*)(void *, int))vt[0xc0 / 8])(output, 1);
+        if (!status) status = ((uint32_t (*)(void *, void **))vt[0x28 / 8])(output, &result);
+        if (status || !result) exit(18);
+        status = ((uint32_t (*)(void *, wchar_t **))(*(uintptr_t **)result)[4])(result, &text);
+        if (status) exit(18);
+        if (text) for (unsigned i = 0; text[i]; i++) { if (i >= 8192) exit(18); printf("%04x", (uint16_t)text[i]); }
+        ((uint32_t (*)(void *))(*(uintptr_t **)result)[2])(result);
+        ((uint32_t (*)(void *))vt[2])(output);
+    }
+    printf("\"");
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
+    int stages = argc == 4 && strcmp(argv[3], "stages") == 0;
+    uint16_t language = strstr(argv[2], "MSTTSLocEnUS.dat") ? 0x409 : 0x804;
     HMODULE module = LoadLibraryA(argv[1]);
     if (!module) return 3;
+    // 单独核对原CRT的全部UTF16字母分类；输出仅供本机隔离比较。
+    if (argc == 4 && strcmp(argv[3], "alpha") == 0) {
+        HMODULE crt = LoadLibraryA("ucrtbase.dll");
+        if (!crt) return 15;
+        int (*classify)(unsigned short) = (void *)GetProcAddress(crt, "iswalpha");
+        if (!classify) return 15;
+        for (unsigned index = 0; index < 65536; index++) putchar(classify(index) ? '1' : '0');
+        putchar('\n');
+        FreeLibrary(crt); FreeLibrary(module); return 0;
+    }
     FILE *file = fopen(argv[2], "rb");
     if (!file || fseek(file, 0, SEEK_END)) return 4;
     long size = ftell(file);
@@ -80,8 +176,9 @@ int main(int argc, char **argv)
     // 对照固定中文普通输入：原构造、输入带、匹配和释放均调用原方法。
     void *transducer = NULL;
     typedef uint32_t (*FactoryFn)(uint16_t, int, void *, uint32_t, void *, void *, void **);
-    status = ((FactoryFn)((uintptr_t)module + 0x150230))(0x804, 1, resource, resourceSize, NULL, NULL, &transducer);
+    status = ((FactoryFn)((uintptr_t)module + 0x150230))(language, 1, resource, resourceSize, NULL, NULL, &transducer);
     if (status || !transducer) return 12;
+    if (stages) installPrune(module);
     char line[8192];
     unsigned cases = 0;
     while (fgets(line, sizeof(line), stdin)) {
@@ -96,9 +193,14 @@ int main(int argc, char **argv)
         status = ((InputFn)((uintptr_t)module + 0x14a260))(transducer, text, 0, &tape, NULL, 0);
         if (status || !tape) return 14;
         typedef uint32_t (*MatchFn)(void *, void *, uint16_t, uint32_t, void *, int, void **, uint16_t *);
+        stageCount = 0;
+        if (stages) printf("{\"forests\":[");
         status = ((MatchFn)((uintptr_t)module + 0x14e318))(transducer, tape, 0, 2, L"sp:default", 1, &tree, &consumed);
-        printf("{\"status\":%u,\"consumed\":%u,\"matched\":%s,\"tree\":", status, consumed, tree ? "true" : "false");
-        printTree(tree); printf("}\n");
+        if (stages) printf("],"); else printf("{");
+        printf("\"status\":%u,\"consumed\":%u,\"matched\":%s,\"tree\":", status, consumed, tree ? "true" : "false");
+        printTree(tree);
+        if (stages) printNormalized(module, tree, language);
+        printf("}\n");
         fflush(stdout);
         if (tree) ((uint32_t (*)(void *))((uintptr_t)module + 0x1bef8c))(tree);
         // 输入带的虚表第0项是原析构函数；避免批量参考时积累输入对象。
@@ -106,6 +208,7 @@ int main(int argc, char **argv)
     }
     ((void *(*)(void *, unsigned))(*(uintptr_t **)transducer)[10])(transducer, 1);
     free(bytes);
+    if (stages) patchPrune(pruneOriginal);
     FreeLibrary(module);
     return 0;
 }
