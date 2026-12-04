@@ -318,3 +318,14 @@ npm run compare:quote-ranges-trace -- .cache/reference-<采集目录后缀>
 ```
 
 真实对照从本地模型读取符号表；跨阶段对照已独立构造范围，旧参考需重采。
+
+前词选择受控探针及真实类别上下文对照：
+
+```sh
+npm run capture:kind-prior-probe
+npm run compare:kind-prior-probe -- .cache/reference-<采集目录后缀>
+npm run capture:kind-context-trace
+npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
+```
+
+真实类别追踪需要包含辅助跳过标志的新版采集；旧参考需重采，词字段仍来自原对象。

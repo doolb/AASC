@@ -128,6 +128,8 @@
     "capture:kind-boundary-probe": "node capture-reference.js --kind-boundary-probe",
     "compare:kind-boundary-probe": "node compare_kind_boundary_probe.mjs",
     "capture:kind-segment-probe": "node capture-reference.js --kind-segment-probe",
-    "compare:kind-segment-probe": "node compare_kind_segment_probe.mjs"
+    "compare:kind-segment-probe": "node compare_kind_segment_probe.mjs",
+    "capture:kind-prior-probe": "node capture-reference.js --kind-prior-probe",
+    "compare:kind-prior-probe": "node compare_kind_prior_probe.mjs"
   }
 }
