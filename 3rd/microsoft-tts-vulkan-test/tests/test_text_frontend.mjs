@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parsePhoneTable, textToPhonemes, textToPhonemeChunks, textToPhonemeChunksAsync } from '../text_frontend.mjs';
 import { normalizeText } from '../text_normalizer.mjs';
-import { englishPhoneNames, englishToPhones, ipaToPhones } from '../english_frontend.mjs';
+import { englishPhoneNames, englishToPhones, ipaToPhones, nativeEnglishToPhones } from '../english_frontend.mjs';
 import { chineseWords, contextualReadings, splitProsodyText } from '../prosody.mjs';
 
 const table = parsePhoneTable([
@@ -153,4 +153,22 @@ test('已验证英文读法在含未知词的整句中也生效', async () => {
   assert.deepEqual(phones.slice(2, 4), ['dh', 'ax1']);
   assert.deepEqual(phones.slice(-6, -3), ['dd', 'ao1', 'gg']);
   assert.deepEqual(await englishToPhones("we're testing"), ['wu', 'iy1', 'rr', 'br1', 'tt', 'eh1', '-', 's', 'tt', 'ih', 'ng']);
+});
+
+test('原词典优先保留音节和重音，未登录词走原 LTS，ASCII 路径不启动 eSpeak', async () => {
+  const lookups = [], predictions = [];
+  const options = {
+    executable: '/missing-espeak',
+    nativeLexicon: { firstPronunciation(word) { lookups.push(word); return word === 'plughlex' ? ['K', 'AE', '1', '-', 'T'] : null; } },
+    nativeLts: { pronounce(word) { predictions.push(word); return 'w ah1 g'; } }
+  };
+  assert.deepEqual(await englishToPhones('plughlex wug', options), ['kk', 'ae1', '-', 'tt', 'br1', 'wu', 'ah1', 'gg']);
+  assert.deepEqual(lookups, ['plughlex', 'wug']);
+  assert.deepEqual(predictions, ['wug']);
+  assert.deepEqual(nativeEnglishToPhones(['K', 'AE', '-', 'F', 'EY', '1']), ['kk', 'ae', '-', 'ff', 'ey1']);
+  assert.throws(() => nativeEnglishToPhones(['R', '1']), /重音/u);
+  assert.throws(() => nativeEnglishToPhones(['UNKNOWN']), /映射/u);
+  await assert.rejects(englishToPhones('éxø', options), /不可用/u);
+  const signal = AbortSignal.abort();
+  await assert.rejects(englishToPhones('plughlex', { ...options, signal }), /取消/u);
 });

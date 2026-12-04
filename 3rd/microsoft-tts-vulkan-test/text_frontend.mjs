@@ -6,6 +6,8 @@ import { pinyin } from '../../src/apps/web-mediacenter/ui/public/js/vendor/pinyi
 import { normalizeText } from './text_normalizer.mjs';
 import { englishToPhones } from './english_frontend.mjs';
 import { loadChineseToneData } from './language_resources.mjs';
+import { loadNativeLts } from './native_lts.mjs';
+import { loadNativeLexicon } from './native_lexicon.mjs';
 import { contextualReadings, resourceNeutralPositions, wordTones, chineseWords, splitProsodyText } from './prosody.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +41,7 @@ export function parsePhoneTable(content) {
 
 export function loadPhoneTable(modelDir) {
   const table = parsePhoneTable(fs.readFileSync(path.join(modelDir, 'phones.txt'), 'utf8'));
-  resources.set(table, loadChineseToneData(modelDir));
+  resources.set(table, { tone: loadChineseToneData(modelDir), nativeLexicon: loadNativeLexicon(modelDir), nativeLts: loadNativeLts(modelDir) });
   return table;
 }
 
@@ -73,7 +75,7 @@ function normalizedToPhonemes(normalized, table, resolvedEnglish = new Map()) {
     if (/^\s+$/u.test(span)) continue;
     if (!/^\p{Script=Han}+$/u.test(span)) { segments.push({ text: span, phones: resolvedEnglish.get(span) }); continue; }
     const readings = contextualReadings(span, pinyin(span, { type: 'array', toneType: 'num', v: true, toneSandhi: true }));
-    const neutral = resourceNeutralPositions(span, resources.get(table));
+    const neutral = resourceNeutralPositions(span, resources.get(table)?.tone);
     let position = 0;
     for (const segment of chineseWords(span)) {
       const length = [...segment].length;
@@ -165,6 +167,7 @@ export async function textToPhonemeChunksAsync(text, table, options = {}) {
   }
   const resolved = new Map();
   const spans = new Set(chunks.flatMap(languageSpans).filter((span) => /^[+$€£-]?[\p{Script=Latin}0-9]/u.test(span)));
-  for (const span of spans) resolved.set(span, await englishToPhones(span, options));
+  const native = resources.get(table);
+  for (const span of spans) resolved.set(span, await englishToPhones(span, { ...native, ...options }));
   return chunksToIds(chunks, table, resolved);
 }

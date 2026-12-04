@@ -1,4 +1,4 @@
-/** 英语通用发音前端：eSpeak NG 只提供 IPA，实际声音仍由微软 CPU 模型合成。 */
+/** 英语原词典/LTS 优先；兼容分支只取 IPA，实际声音始终由独立 CPU 模型合成。 */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -20,6 +20,32 @@ const onsets = new Set(['ph rr', 'b rr', 'tt rr', 'dd rr', 'kk rr', 'gg rr', 'ff
 const cache = new Map();
 let active = 0;
 const waiting = [];
+const nativeNames = new Map(Object.entries({
+  AA: 'aa', AE: 'ae', AH: 'ah', AO: 'ao', AW: 'aw', AX: 'ax', AY: 'ay',
+  B: 'b', CH: 'tsh', D: 'dd', DH: 'dh', EH: 'eh', ER: 'er', EY: 'ey',
+  F: 'ff', G: 'gg', H: 'hh', IH: 'ih', IY: 'iy', JH: 'jh', K: 'kk', L: 'l',
+  M: 'm', N: 'n', NG: 'ng', OW: 'ow', OY: 'oy', P: 'ph', R: 'rr', S: 's',
+  SH: 'ssh', T: 'tt', TH: 'th', UH: 'uh', UW: 'uw', V: 'v', W: 'wu', Y: 'yi', Z: 'zz', ZH: 'zzh'
+}));
+const nativeVowels = new Set('AA AE AH AO AW AX AY EH ER EY IH IY OW OY UH UW'.split(' '));
+
+/** 原词典自带音节和重音；原 LTS 尚需独立音节化，二者不能混用边界。 */
+export function nativeEnglishToPhones(names, inferSyllables = false) {
+  const items = [];
+  for (const name of names) {
+    if (name === '-' || name === '&') { items.push({ phone: name === '-' ? '-' : 'br1' }); continue; }
+    if (/^[12]$/u.test(name)) {
+      if (!items.at(-1)?.vowel) throw new Error('原英文发音重音位置无效');
+      items.at(-1).phone += name;
+      continue;
+    }
+    const match = /^([a-z]+)([12]?)$/iu.exec(name), key = match?.[1].toUpperCase();
+    if (!key || !nativeNames.has(key) || (match[2] && !nativeVowels.has(key))) throw new Error('原英文发音包含未映射音素');
+    items.push({ phone: nativeNames.get(key) + match[2], vowel: nativeVowels.has(key) });
+  }
+  if (!items.length) throw new Error('原英文发音为空');
+  return inferSyllables ? syllabify(items) : items.map((item) => item.phone);
+}
 
 async function acquire(signal) {
   if (signal?.aborted) throw new Error('英文前处理已取消');
@@ -113,6 +139,25 @@ export async function englishToPhones(text, options = {}) {
   if (options.signal?.aborted) throw new Error('英文前处理已取消');
   const known = knownPhrase(text);
   if (known) return known;
+  if (options.nativeLexicon || options.nativeLts) {
+    const result = [];
+    for (const word of text.trim().split(/\s+/u)) {
+      if (options.signal?.aborted) throw new Error('英文前处理已取消');
+      let phones = knownPhrase(word);
+      if (!phones && options.nativeLexicon && word.length <= 127) {
+        const native = options.nativeLexicon.firstPronunciation(word);
+        if (native) phones = nativeEnglishToPhones(native);
+      }
+      if (!phones && options.nativeLts && /^[A-Za-z'-]{1,127}$/u.test(word)) {
+        phones = nativeEnglishToPhones(options.nativeLts.pronounce(word).trim().split(/\s+/u), true);
+      }
+      // 原 LTS 会略过未知字符，独立路径保留明确的兼容处理，避免悄悄吞掉重音字母。
+      if (!phones) phones = await resolveEnglish(word, options);
+      if (result.length) result.push('br1');
+      result.push(...phones);
+    }
+    return result;
+  }
   // 已验证词的覆盖在普通句子里同样生效；未知连续片段整体执行 G2P，保留其上下文。
   const words = text.trim().split(/\s+/u);
   if (words.some((word) => Object.hasOwn(overrides, word.toLowerCase()))) {

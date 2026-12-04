@@ -5,3 +5,6 @@
 
 - 原 DLL：本机 tts-server/wine/bin/embedded.tts 扩展，版本 SHA-256 与函数定位见 [DLL 复刻设计](design/dll-frontend-replica.md)。仅研究与隔离参考，不进入 CPU 运行时。
 - [Ghidra 官方项目](https://github.com/NationalSecurityAgency/ghidra)：本机静态分析使用 11.4.2；生成工程和反编译输出不入 Git。
+
+- 本机原资源 `MSTTSLocEnUS.dat` / `MSTTSLocZhCN.dat`：CCompAttribLex、Huffman/位哈希及 LTS 决策树的只读来源；不提交资源或导出词条。原装载/查询/预测 RVA 与验证数据范围见 DLL 设计和 spec。
+- 本机 Wine `ucrtbase.dll`：LTS 候选排序的实际导入实现。已分析 SHA-256 `fbde963fccc2ed54e63c40cab315ca0dc82d406ee0ae69d412b473f790eab24a`，只复刻排序行为；不进入独立运行时。

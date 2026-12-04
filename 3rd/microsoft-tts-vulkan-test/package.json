@@ -8,6 +8,8 @@
     "cpu:replay": "python3 cpu-replay.py",
     "probe:operators": "python3 operator-probe.py",
     "probe:dll-tones": "node probe_dll_tones.mjs",
+    "probe:dll-lts": "node probe_dll_lts.mjs",
+    "probe:dll-lexicon": "node probe_dll_lexicon.mjs",
     "decoder:compare": "python3 decoder-compare.py",
     "cpu:stream": "python3 cpu-stream.py",
     "vulkan:stream": "python3 vulkan_stream.py",

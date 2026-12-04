@@ -71,7 +71,8 @@ async function main() {
       'The café serves tea.', '我很好，想买两把雨伞。', '一百零一个，第一百零一个。',
       '12:00，12:30:05，3/4，3-5，50%，100元，3.5kg。',
       '温度-3.5度，+3度，-5℃，32°F。', '五五五五，五五五五五，展览馆。',
-      '安顿安顿，热闹热闹，看看书，聊聊天。', '请你挂挂红，大家碰碰杯，给机器散散热。'];
+      '安顿安顿，热闹热闹，看看书，聊聊天。', '请你挂挂红，大家碰碰杯，给机器散散热。',
+      'A zygomorphic phonotactic pseudoword, quorvexial.', 'Read the record and record the result.'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);

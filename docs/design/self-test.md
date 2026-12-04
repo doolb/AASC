@@ -61,3 +61,5 @@ npm test:gpu-inference:service → 现有HTTPS/WS正式网关、双控制端配�
 npm test:gpu-inference:device → 同签名debug入口、保留当前DeX屏 → 两种MRT4×防卡顿、兼容/共存/分段与CPU图文
 每项设备测试 → 唯一runId、进度报告、加载/推理耗时与UI帧间隔 → 本地build报告，不提交产物
 ```
+
+原词典/LTS 新增人工小型资源、坏偏移/节点/循环、概率同分和前端优先级测试；显式原 DLL 工具分开验证查询记录与预测字符串。正式模型新增词典/未登录词场景，eSpeak 不可执行模式用来确认覆盖文本不依赖兼容进程；局部全部通过仍不触发 Wine 默认切换。

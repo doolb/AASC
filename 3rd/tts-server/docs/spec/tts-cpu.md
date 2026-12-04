@@ -37,3 +37,10 @@ worker -> 各句 CPU 推理并拼接 PCM -> 非零语速用 FFmpeg atempo 保持
 全部合成继续走原常驻 CPU worker 和 FIFO，三项 HTTP 契约不变
 私有词典/完整韵律质量未通过 -> 默认 Wine，CPU 继续 experimental
 ```
+
+```text
+初始化音素表 -> 绑定原英语词典/Huffman 与 LTS 决策树独立实现
+请求英语 -> 兼容读法/词典/未登录词 LTS -> 原模型编号 -> 原 FIFO
+正式集成自测增加原词典及未登录词句；以不可执行 eSpeak 路径验证覆盖文本的独立性
+HTTP、语速、并发、断连、恢复和原客户端继续验证；完整质量未验收保持实验
+```
