@@ -7,11 +7,11 @@ try{
   if(!process.argv[2])throw new Error('请提供隔离参考目录');
   const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
   const captures=readPunctuationSilenceReference(directory);let words=0,events=0,inserted=0;
-  for(const {punctuation,sentenceEnd,boundary,silence} of captures){
-    if(punctuation.status<0||sentenceEnd.status<0||boundary.status<0||silence.status<0)throw new Error('原跨阶段处理失败');
-    const result=applyNativePunctuationSilence(punctuation.before,punctuation.options,sentenceEnd.before,sentenceEnd.mode,boundary.before,boundary.language,silence.before,silence.config);
+  for(const {punctuation,quote,sentenceEnd,boundary,silence} of captures){
+    if(punctuation.status<0||quote.status<0||sentenceEnd.status<0||boundary.status<0||silence.status<0)throw new Error('原跨阶段处理失败');
+    const result=applyNativePunctuationSilence(punctuation.before,punctuation.options,quote.before,quote.groups,quote.config,sentenceEnd.before,sentenceEnd.mode,boundary.before,boundary.language,silence.before,silence.config);
     const observed=silence.events.map(({source,word,config,result,hasMarker,following})=>({source,word,config,result,hasMarker,following}));
-    if(JSON.stringify(result.processed)!==JSON.stringify(punctuation.after)||JSON.stringify(result.ended)!==JSON.stringify(sentenceEnd.after)||JSON.stringify(result.bounded)!==JSON.stringify(boundary.after)||JSON.stringify(result.events)!==JSON.stringify(observed)||JSON.stringify(result.words)!==JSON.stringify(silence.after))throw new Error('原跨阶段结果不一致');
+    if(JSON.stringify(result.processed)!==JSON.stringify(punctuation.after)||JSON.stringify(result.quoted)!==JSON.stringify(quote.after)||JSON.stringify(result.ended)!==JSON.stringify(sentenceEnd.after)||JSON.stringify(result.bounded)!==JSON.stringify(boundary.after)||JSON.stringify(result.events)!==JSON.stringify(observed)||JSON.stringify(result.words)!==JSON.stringify(silence.after))throw new Error('原跨阶段结果不一致');
     words+=silence.before.length;events+=result.events.length;inserted+=result.words.length-silence.before.length;
   }
   if(!events)throw new Error('缺少跨阶段时长事件');

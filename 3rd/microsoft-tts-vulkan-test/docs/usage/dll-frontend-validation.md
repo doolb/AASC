@@ -296,3 +296,12 @@ npm run compare:punctuation-silence -- .cache/reference-<采集目录后缀>
 ```
 
 部分引号范围会触发尚未复刻的原标记阶段，比较会明确拒绝；其余词字段和配置依赖原参考。阶段格式新增锁等字段，旧追踪需重采。
+
+引号范围阶段单独对照：
+
+```sh
+npm run capture:quote-chain
+npm run compare:quote-chain -- .cache/reference-<采集目录后缀>
+```
+
+`capture:punctuation-silence` 已纳入该阶段；范围和音节数来自原入口，旧跨阶段追踪需重采。

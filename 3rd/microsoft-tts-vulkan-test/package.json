@@ -63,6 +63,8 @@
     "compare:post-wordbreaker-match": "node compare_post_wordbreaker_match.mjs",
     "capture:post-template": "node capture-reference.js --post-template",
     "compare:post-template": "node compare_post_template.mjs",
+    "capture:quote-chain": "node capture-reference.js --quote-chain",
+    "compare:quote-chain": "node compare_quote_chain.mjs",
     "capture:boundary-chain": "node capture-reference.js --boundary-chain",
     "compare:boundary-chain": "node compare_boundary_chain.mjs",
     "capture:sentence-end": "node capture-reference.js --sentence-end",
