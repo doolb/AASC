@@ -1,0 +1,68 @@
+/** 只采集原白名单输出供独立实现对照；不调用声学模型、授权或 CPU 服务。 */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+
+const project = path.dirname(fileURLToPath(import.meta.url));
+const source = path.resolve(project, '../tts-server');
+const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
+const model = path.join(path.resolve(process.argv[2] || path.join(source, 'models/extracted')), 'MSTTSLocZhCN.dat');
+const digest = '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5';
+const toWine = (value) => `Z:${value.replace(/\//gu, '\\')}`;
+
+async function main() {
+  if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== digest) throw new Error('原 DLL 与已分析版本不符');
+  fs.mkdirSync(path.join(project, '.cache'), { recursive: true });
+  const directory = fs.mkdtempSync(path.join(project, '.cache/dll-fst-ner-'));
+  const executable = path.join(directory, 'reference.exe');
+  const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
+    path.join(project, 'dll-fst-ner-reference.c')], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
+  if (build.status !== 0) throw new Error('白名单参考编译失败，请检查 MinGW');
+  const texts = ['今天天气很好，欢迎来到这里。', '来到这里', '你好。', '来到这里，来到这里。',
+    '你好吗？欢迎来到这里！', 'Hello world, CPU 123.', '中英OpenAI混合文本', '😀来到这里。',
+    '    北京欢迎你。', '一二三四五六七八九十', '来到这里来到这里来到这里'];
+  const chars = [...'我你他今天明天这里那里来到去哪里欢迎北京上海1234567 abc,。!?😀'];
+  let seed = 0x20261204;
+  const random = (maximum) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % maximum; };
+  for (let index = 0; index < 128; index++) texts.push(Array.from({ length: 1 + random(120) }, () => chars[random(chars.length)]).join(''));
+  const output = await new Promise((resolve, reject) => {
+    const child = spawn('wine', [toWine(executable), toWine(dll), toWine(model)], {
+      cwd: path.join(source, 'wine/bin'), env: { ...process.env, WINEPREFIX: path.join(source, 'wine/runtime/prefix'), WINEDEBUG: '-all' },
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let text = '', settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      if (error) { child.kill('SIGKILL'); reject(error); } else resolve(text.replace(/\r/gu, ''));
+    };
+    const timer = setTimeout(() => finish(new Error('白名单参考采集超时')), 60000);
+    child.on('error', () => finish(new Error('白名单参考 Wine 不可用')));
+    child.stdin.on('error', () => finish(new Error('白名单参考通信失败')));
+    child.stderr.on('data', () => {});
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (part) => { text += part; if (text.length > 4 * 1024 * 1024) finish(new Error('白名单参考输出过大')); });
+    child.on('close', (code) => finish(code === 0 ? null : new Error('白名单参考函数失败')));
+    child.stdin.end(texts.join('\n') + '\n');
+  });
+  const results = output.trim().split('\n').map(JSON.parse);
+  if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
+  let totalMatches = 0;
+  for (let index = 0; index < results.length; index++) {
+    const result = results[index];
+    if (result.status !== 0 || !Array.isArray(result.matches)) throw new Error('白名单原函数返回错误');
+    let end = 0;
+    for (const item of result.matches) {
+      if (!Array.isArray(item) || item.length !== 2 || !item.every(Number.isInteger) ||
+          item[0] < end || item[1] < 1 || item[0] + item[1] > texts[index].length) throw new Error('白名单参考跨度无效');
+      end = item[0] + item[1]; totalMatches++;
+    }
+  }
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest,
+    scope: '原DLL隔离采样，未对照独立FST实现', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, scope: '仅原DLL采样，尚无独立FST对照', directory }));
+}
+
+main().catch((error) => { console.error(error.message); process.exitCode = 1; });

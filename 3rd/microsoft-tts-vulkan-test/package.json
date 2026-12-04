@@ -4,6 +4,7 @@
   "scripts": {
     "benchmark": "python3 benchmark.py",
     "capture:reference": "node capture-reference.js",
+    "capture:dll-fst-ner": "node capture_fst_ner.mjs",
     "compare:reference": "node reference_compare.mjs",
     "cpu:replay": "python3 cpu-replay.py",
     "probe:operators": "python3 operator-probe.py",
