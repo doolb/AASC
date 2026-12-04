@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadNativeFstNerHeader, readNativeFstInteger, readNativeFstSymbols } from './native_fst_ner.mjs';
+import { loadNativeFstNerHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -97,6 +97,45 @@ async function main() {
     if (actual.position !== strings[index].position || actual.next !== strings[index].consumed ||
         JSON.stringify(actual.codes) !== JSON.stringify(strings[index].codes)) throw new Error(`FST 字符串与原 DLL 不一致：${index}`);
   }
+  const { objects } = records.shift() || {};
+  if (!Array.isArray(objects) || objects.length !== 512) throw new Error('原 FST 属性参考不完整');
+  for (let index = 0; index < objects.length; index++) {
+    const positionDependent = Boolean(index & 1), compression = index & 2 ? 0x15 : 0x13;
+    const start = index * 17 % 256, input = [];
+    let position = start;
+    const append = (value, adjusted = false) => {
+      const delta = position & 0x7f;
+      const number = adjusted && positionDependent ? value + (delta < 64 ? delta : -delta) : value;
+      const encodedInteger = writeInteger(number); input.push(...encodedInteger); position += encodedInteger.length;
+    };
+    const appendObject = (serial, depth, forced = -1) => {
+      const type = forced < 0 ? serial % 7 : forced;
+      if (forced < 0) append(type);
+      if (type === 0) {
+        const value = serial * 37 % 100000; append(serial & 1 ? -value : value);
+      } else if (type === 1) {
+        const value = serial * 107 % 65536; input.push(value >> 8, value & 0xff); position += 2;
+      } else if (type === 2 || type === 3) {
+        const count = serial % 5; append(count, true);
+        for (let at = 0; at < count; at++) {
+          const value = (serial * 13 + at * 127) % 65536;
+          if (compression === 0x15) append(value, true);
+          else { input.push(value >> 8, value & 0xff); position += 2; }
+        }
+      } else if (type === 4 || type === 5) {
+        const count = depth ? serial % 3 : 0, childType = serial % 4 ? serial % 7 : -1;
+        append(count); append(childType);
+        for (let at = 0; at < count; at++) appendObject(serial * 7 + at + 3, depth - 1, childType);
+      } else {
+        const count = serial % 7; append(count);
+        for (let at = 0; at < count; at++) input.push((serial + at * 37) & 0xff);
+      }
+    };
+    appendObject(index + 1, 3);
+    const actual = readNativeFstObject(Buffer.from(input), 0, { position: start, compression, positionDependent });
+    if (actual.position !== objects[index].position || actual.next !== objects[index].consumed ||
+        JSON.stringify(actual.value) !== JSON.stringify(objects[index].node)) throw new Error(`FST 属性节点与原 DLL 不一致：${index}`);
+  }
   const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
@@ -110,10 +149,10 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length,
-    scope: 'FST容器头、整数和字符串与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length,
-    scope: '容器头、整数及字符串已对照；匹配仍仅原DLL采样', directory }));
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length,
+    scope: 'FST容器头、整数、字符串和属性与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length,
+    scope: '容器头及属性原语已对照；匹配仍仅原DLL采样', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });

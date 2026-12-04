@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols } from '../native_fst_ner.mjs';
+import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from '../native_fst_ner.mjs';
 
 function header() {
   const bytes = Buffer.alloc(40);
@@ -38,6 +38,19 @@ test('FST字符串区分位置修正、符号编码及逻辑位置', () => {
   for (const bytes of [Buffer.from([0x80]), Buffer.from([1]), Buffer.from([1, 0x12])])
     assert.throws(() => readNativeFstSymbols(bytes, 0, { compression: 0x13, positionDependent: false }));
   assert.throws(() => readNativeFstSymbols(Buffer.from([1, 0]), 0, { maximumLength: 0, positionDependent: false }));
+});
+
+test('FST属性节点保留混合列表、同类型列表和原始字节', () => {
+  const bytes = Buffer.from([4, 3, 0x41, 0, 0x43, 1, 0x12, 0x34, 6, 2, 0xab, 0xcd]);
+  assert.deepEqual(readNativeFstObject(bytes, 0, { positionDependent: false }), {
+    value: { type: 3, items: [{ type: 0, value: 0xfffffffd }, { type: 1, value: 0x1234 },
+      { type: 5, bytes: [0xab, 0xcd] }] }, next: 12, position: 10 });
+  assert.deepEqual(readNativeFstObject(Buffer.from([5, 2, 1, 0, 1, 0xff, 0xff])),
+    { value: { type: 3, items: [{ type: 1, value: 1 }, { type: 1, value: 65535 }] }, next: 7, position: 7 });
+  for (const input of [[7], [6, 2, 1], [4, 1, 7], [4, 1, 0x41]])
+    assert.throws(() => readNativeFstObject(Buffer.from(input)));
+  assert.throws(() => readNativeFstObject(bytes, 0, { maximumNodes: 1 }));
+  assert.throws(() => readNativeFstObject(bytes, 0, { maximumDepth: 0 }));
 });
 
 test('FST头拒绝截断、错误格式、越界及重叠网络索引', () => {

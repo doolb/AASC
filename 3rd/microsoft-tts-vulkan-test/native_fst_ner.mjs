@@ -41,6 +41,50 @@ export function readNativeFstSymbols(bytes, offset = 0, options = {}) {
   return { codes, next, position: logical };
 }
 
+/** 原 FST 属性节点的中性树；符号和字节按原始编号保存。 */
+export function readNativeFstObject(bytes, offset = 0, options = {}) {
+  const { position = offset, compression = 0x15, positionDependent = true, maximumDepth = 16,
+    maximumNodes = 65536, maximumLength = 8192 } = options;
+  if (!Buffer.isBuffer(bytes) || !Number.isInteger(offset) || offset < 0 || offset >= bytes.length ||
+      !Number.isInteger(position) || position < 0 || position > 0xffffffff || ![0x13, 0x15].includes(compression) ||
+      typeof positionDependent !== 'boolean' || !Number.isInteger(maximumDepth) || maximumDepth < 0 || maximumDepth > 32 ||
+      !Number.isInteger(maximumNodes) || maximumNodes < 1 || maximumNodes > 65536 ||
+      !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 8192) throw invalid();
+  let next = offset, logical = position, nodes = 0;
+  const integer = () => {
+    const decoded = readNativeFstInteger(bytes, next);
+    logical = (logical + decoded.next - next) >>> 0; next = decoded.next;
+    return decoded.value;
+  };
+  const raw = (length, advancePosition = true, limit = maximumLength) => {
+    if (!Number.isInteger(length) || length < 0 || length > limit || next + length > bytes.length) throw invalid();
+    const value = bytes.subarray(next, next + length);
+    next += length;
+    if (advancePosition) logical = (logical + length) >>> 0;
+    return value;
+  };
+  const object = (depth, forcedType = null) => {
+    if (depth > maximumDepth || ++nodes > maximumNodes) throw invalid();
+    const type = forcedType === null ? integer() : forcedType;
+    if (type === 0) return { type: 0, value: integer() >>> 0 };
+    if (type === 1) return { type: 1, value: raw(2, true, 2).readUInt16BE(0) };
+    if (type === 2 || type === 3) {
+      const value = readNativeFstSymbols(bytes, next, { position: logical, compression, positionDependent, maximumLength });
+      next = value.next; logical = value.position;
+      return { type: 2, codes: value.codes };
+    }
+    if (type === 4 || type === 5) {
+      const length = integer() >>> 0, childType = integer();
+      if (length > maximumLength || childType < -1 || childType > 6) throw invalid();
+      return { type: 3, items: Array.from({ length }, () => object(depth + 1, childType === -1 ? null : childType)) };
+    }
+    if (type === 6) return { type: 5, bytes: [...raw(integer() >>> 0, false)] };
+    throw invalid();
+  };
+  const value = object(0);
+  return { value, next, position: logical };
+}
+
 export function loadNativeFstNerHeader(modelDirectory) {
   const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
   return bytes ? parseNativeFstHeader(bytes) : null;

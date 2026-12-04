@@ -47,6 +47,70 @@ static size_t writeAdjusted(unsigned char *output, int value, unsigned position,
     return writeInteger(output, value);
 }
 
+typedef struct { unsigned char bytes[512]; size_t length; unsigned position; int mode, compression; } ObjectInput;
+
+static void appendInteger(ObjectInput *input, int value, int adjusted)
+{
+    size_t used = adjusted ? writeAdjusted(input->bytes + input->length, value, input->position, input->mode)
+                           : writeInteger(input->bytes + input->length, value);
+    input->length += used; input->position += (unsigned)used;
+    if (input->length > sizeof(input->bytes) - 32) exit(11);
+}
+
+static void appendObject(ObjectInput *input, unsigned serial, unsigned depth, int forced)
+{
+    int type = forced < 0 ? (int)(serial % 7) : forced;
+    if (forced < 0) appendInteger(input, type, 0);
+    if (type == 0) {
+        int value = (int)(serial * 37 % 100000);
+        appendInteger(input, serial & 1 ? -value : value, 0);
+    } else if (type == 1) {
+        unsigned value = serial * 107 % 65536;
+        input->bytes[input->length++] = (unsigned char)(value >> 8);
+        input->bytes[input->length++] = (unsigned char)value; input->position += 2;
+    } else if (type == 2 || type == 3) {
+        unsigned count = serial % 5; appendInteger(input, (int)count, 1);
+        for (unsigned index = 0; index < count; index++) {
+            unsigned value = (serial * 13 + index * 127) % 65536;
+            if (input->compression == 0x15) appendInteger(input, (int)value, 1);
+            else { input->bytes[input->length++] = (unsigned char)(value >> 8); input->bytes[input->length++] = (unsigned char)value; input->position += 2; }
+        }
+    } else if (type == 4 || type == 5) {
+        unsigned count = depth ? serial % 3 : 0;
+        int childType = serial % 4 ? (int)(serial % 7) : -1;
+        appendInteger(input, (int)count, 0); appendInteger(input, childType, 0);
+        for (unsigned index = 0; index < count; index++) appendObject(input, serial * 7 + index + 3, depth - 1, childType);
+    } else {
+        unsigned count = serial % 7; appendInteger(input, (int)count, 0);
+        for (unsigned index = 0; index < count; index++) input->bytes[input->length++] = (unsigned char)(serial + index * 37);
+    }
+    if (input->length > sizeof(input->bytes) - 32) exit(11);
+}
+
+static int emitObject(const unsigned char *node, unsigned depth)
+{
+    if (!node || depth > 8) return 0;
+    unsigned type = *(const unsigned *)(node + 8);
+    if (type == 0 || type == 1) {
+        unsigned value = type == 0 ? *(const unsigned *)(node + 16) : *(const unsigned short *)(node + 16);
+        printf("{\"type\":%u,\"value\":%u}", type, value);
+        return 1;
+    }
+    if (type != 2 && type != 3 && type != 5) return 0;
+    unsigned count = *(const unsigned *)(node + 16);
+    const void *contents = *(void *const *)(node + 24);
+    if (count > 16 || (count && !contents)) return 0;
+    printf("{\"type\":%u,\"%s\":[", type, type == 2 ? "codes" : type == 3 ? "items" : "bytes");
+    for (unsigned index = 0; index < count; index++) {
+        if (index) putchar(',');
+        if (type == 2) printf("%u", ((const unsigned *)contents)[index]);
+        else if (type == 5) printf("%u", ((const unsigned char *)contents)[index]);
+        else if (!emitObject(((const unsigned char *const *)contents)[index], depth + 1)) return 0;
+    }
+    printf("]}");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) return 2;
@@ -141,6 +205,21 @@ int main(int argc, char **argv)
         printf("%s{\"position\":%u,\"consumed\":%zu,\"codes\":[", index ? "," : "", cursor, reader.position);
         for (unsigned symbol = 0; symbol < countSymbols; symbol++) printf("%s%u", symbol ? "," : "", codes[symbol]);
         printf("]}");
+    }
+    puts("]}");
+    printf("{\"objects\":[");
+    for (unsigned index = 0; index < 512; index++) {
+        ObjectInput input = {{0}, 0, (index * 17) % 256, (int)(index & 1), (index & 2) ? 0x15 : 0x13};
+        unsigned start = input.position;
+        appendObject(&input, index + 1, 3, -1);
+        *(int *)(context + 0x20) = input.mode; context[0x24] = (unsigned char)input.compression;
+        uintptr_t methods[1] = {(uintptr_t)readBytes};
+        ByteReader reader = {methods, input.bytes, input.length, 0}; unsigned cursor = start;
+        const unsigned char *node = ((void *(*)(void *, void *, unsigned *))(base + 0x287618))(context, &reader, &cursor);
+        if (!node || reader.position != input.length) return 11;
+        printf("%s{\"position\":%u,\"consumed\":%zu,\"node\":", index ? "," : "", cursor, reader.position);
+        if (!emitObject(node, 0)) return 11;
+        putchar('}');
     }
     puts("]}");
     *(int *)(context + 0x20) = savedMode; context[0x24] = savedCompression;
