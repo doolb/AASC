@@ -900,11 +900,10 @@ class NativeBridge(
                         JSONObject().put("requestId", requestId).put("text", text)
                     )
                 },
-                onCompleted = { text ->
-                    postNativeLlmMessage(
-                        "onNativeLlmCompleted",
-                        JSONObject().put("requestId", requestId).put("text", text)
-                    )
+                onCompleted = { text, usage ->
+                    val completedPayload = JSONObject().put("requestId", requestId).put("text", text)
+                    if (usage != null) completedPayload.put("usage", usage)
+                    postNativeLlmMessage("onNativeLlmCompleted", completedPayload)
                 },
                 onError = { code, message ->
                     postNativeLlmMessage(

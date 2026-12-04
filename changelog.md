@@ -1,9 +1,10 @@
 ### Intel 桌面 LLM v2 推理内核
 
-- ✅ [2026-12-04] 修复 `/v1/chat/completions`（流式与非流式）与 `/v1/responses` 未输出 `usage` 导致 Page Assist 显示 `prompt=0 / completion=0` 及无法计算生成速度的问题。
+- ✅ [2026-12-04] 修复 `/v1/chat/completions`（流式与非流式）与 `/v1/responses` 未输出 `usage` 导致标准 OpenAI 客户端读不到 token 统计的问题，并补齐 Android 显示端 MNN-LLM 的 `usage` 上报链路。
   - `src/apps/server/modules/llm/llm-gateway-service.js` 新增 `normalizeUsage` 与 `createChatUsageChunk`，在 `createChatResponse` 输出 `usage { prompt_tokens, completion_tokens, total_tokens }`、在 `createResponsesResponse` 输出 `usage { input_tokens, output_tokens, total_tokens }`（缺失时不伪造）。
   - `src/apps/server/boot/server-app.js` 在流式 `/v1/chat/completions` 的 `finish_reason: 'stop'` 帧之后、`[DONE]` 之前追加标准 `choices: [], usage` SSE 帧。
-  - `tests/gpu-inference-runtime.test.js` 新增 `usage` 回归用例，`npm run test:gpu-inference` 25/25 通过；同步更新 `docs/spec/desktop-gpu-inference.md`。
+  - Android 端 `aasc_mnn_jni.cpp`（`nativeLastUsage` 读取 MNN `LlmContext` 的 `prompt_len` / `gen_seq_len`）、`MnnLlmEngine.kt`、`MnnLlmModelManager.kt`、`NativeBridge.kt` 及 `display.html` 同步透传 `usage` 至 `llm.completed`；`release/offline-release-status.json` 中 `minApk` 与 `servicePackage` 保持 `true`。
+  - `tests/gpu-inference-runtime.test.js` 新增 `usage` 回归用例，`npm run test:gpu-inference` 25/25 通过；同步更新 `docs/spec/desktop-gpu-inference.md` 与 `docs/spec/android-mnnchat-llm.md`。
 
 - ✅ [2026-12-04] 恢复原始 Qwen3.5 Vulkan Compute v2 着色器（四行 `uint32` + `subgroupAdd` GEMV 与 8-token + `subgroupAdd` GEMM）并接入正式桌面服务端，按 Intel 设备与 Vulkan Compute Subgroup 能力自动启用、非 Intel 或失败自动回退 v3。
   - 新增 `3rd/mnn-llm-test/vk_llm/shaders/llm_q4_gemv_v2.comp`、`llm_q4_gemm_v2.comp`，更新 `qwen35_vk.h/.cpp`、`build_linux.sh`、`vk_llm_main.cpp`、`scripts/ops/prepare-gpu-inference.js` 及 `src/native/gpu-inference/llm-worker.cpp`（`ready` 与 `metrics.kernel` 透出实际内核），已通过 `npm run prepare:gpu-inference` 原子更新 `src/native/gpu-inference/runtime/linux-x64`。

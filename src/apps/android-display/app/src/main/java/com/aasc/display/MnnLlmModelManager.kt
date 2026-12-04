@@ -208,7 +208,7 @@ class MnnLlmModelManager(
         requestId: String,
         payload: JSONObject,
         onChunk: (String) -> Unit,
-        onCompleted: (String) -> Unit,
+        onCompleted: (String, JSONObject?) -> Unit,
         onError: (String, String) -> Unit,
         onStatus: (MnnLlmStatus) -> Unit = {}
     ): JSONObject {
@@ -279,7 +279,8 @@ class MnnLlmModelManager(
                     val pendingOutput = thinkingFilter.finish()
                     if (pendingOutput.isNotEmpty()) onChunk(pendingOutput)
                 }
-                onCompleted(if (thinkingDisabled) stripThinkBlocks(result) else result)
+                val usage = engine.lastUsage()
+                onCompleted(if (thinkingDisabled) stripThinkBlocks(result) else result, usage)
             } catch (error: Exception) {
                 if (!isRequestCancelled(requestId)) {
                     onError(

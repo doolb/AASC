@@ -6,6 +6,8 @@
 移动gpuInference配置 → 仅ASR与声纹；LLM配置不读取该对象
 MNN JNI加载 → backend_type=cpu、visual backend_type=cpu → 保留原CPU核数/亲和性与图文输入
 runtimeInfo → 读取实际dump_config并返回backend、visualBackend → 真机验收必须均为cpu
+nativeLastUsage → 从 MNN Llm::getContext() 读取 prompt_len 与 gen_seq_len → { prompt_tokens, completion_tokens, total_tokens }（无效返回空）
+MnnLlmModelManager → NativeBridge(onNativeLlmCompleted) → display.html(llm.completed) 透传 usage 到服务端网关
 桌面GPU LLM → 独立worker与既有网关节点，不改变移动MNN执行路径
 ```
 

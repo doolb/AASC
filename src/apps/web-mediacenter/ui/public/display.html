@@ -1674,11 +1674,15 @@
                 taskLlmRequest.onCompleted(payload.text || '');
                 return;
             }
-            sendLlmDisplayMessage({
+            const completedMessage = {
                 type: 'llm.completed',
                 requestId: payload.requestId,
                 text: payload.text || ''
-            });
+            };
+            if (payload.usage && typeof payload.usage === 'object') {
+                completedMessage.usage = payload.usage;
+            }
+            sendLlmDisplayMessage(completedMessage);
         };
 
         window.onNativeLlmError = function(payload) {

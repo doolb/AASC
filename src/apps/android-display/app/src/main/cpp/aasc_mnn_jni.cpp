@@ -246,6 +246,28 @@ Java_com_aasc_display_MnnLlmEngine_nativeRuntimeInfo(JNIEnv* env, jobject, jlong
     } catch (const std::exception& error) { throwIllegalState(env, error.what()); return nullptr; }
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_aasc_display_MnnLlmEngine_nativeLastUsage(JNIEnv* env, jobject, jlong pointer) {
+    try {
+        auto* session = reinterpret_cast<mls::LlmSession*>(pointer);
+        if (!session || !session->getLlm()) return env->NewStringUTF("{}");
+        const auto* ctx = session->getLlm()->getContext();
+        if (!ctx || (ctx->prompt_len <= 0 && ctx->gen_seq_len <= 0)) {
+            return env->NewStringUTF("{}");
+        }
+        const int promptTokens = ctx->prompt_len > 0 ? ctx->prompt_len : 0;
+        const int completionTokens = ctx->gen_seq_len > 0 ? ctx->gen_seq_len : 0;
+        const auto result = json{
+            {"prompt_tokens", promptTokens},
+            {"completion_tokens", completionTokens},
+            {"total_tokens", promptTokens + completionTokens}
+        };
+        return env->NewStringUTF(result.dump().c_str());
+    } catch (...) {
+        return env->NewStringUTF("{}");
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_aasc_display_MnnLlmEngine_nativeResetCancel(JNIEnv*, jobject, jlong pointer) {
     auto* session = reinterpret_cast<mls::LlmSession*>(pointer);

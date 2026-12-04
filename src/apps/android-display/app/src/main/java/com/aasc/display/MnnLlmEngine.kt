@@ -64,6 +64,19 @@ class MnnLlmEngine(
     @Synchronized
     fun runtimeInfo(): JSONObject = JSONObject(nativeRuntimeInfo(nativePointer))
 
+    /** 读取最近一次推理的 MNN LlmContext token 统计；无有效统计时返回 null。 */
+    @Synchronized
+    fun lastUsage(): JSONObject? {
+        val pointer = nativePointer
+        if (pointer == 0L) return null
+        return try {
+            val obj = JSONObject(nativeLastUsage(pointer))
+            if (obj.length() > 0) obj else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun generate(
         messagesJson: String,
         maxTokens: Int,
@@ -103,6 +116,7 @@ class MnnLlmEngine(
     ): String
     private external fun nativeRelease(nativePointer: Long)
     private external fun nativeRuntimeInfo(nativePointer: Long): String
+    private external fun nativeLastUsage(nativePointer: Long): String
     private external fun nativeResetCancel(nativePointer: Long)
     private external fun nativeCancel(nativePointer: Long)
 }
