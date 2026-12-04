@@ -22,6 +22,7 @@ const probePunctuationBreak = process.argv.includes('--punctuation-break');
 const tracePunctuationChain = process.argv.includes('--punctuation-chain');
 const traceQuoteChain = process.argv.includes('--quote-chain');
 const probeQuoteRanges = process.argv.includes('--quote-ranges-probe');
+const probeWordText = process.argv.includes('--word-text-probe');
 const traceQuoteRanges = process.argv.includes('--quote-ranges-trace');
 const traceSentenceEnd = process.argv.includes('--sentence-end');
 const traceBoundaryChain = process.argv.includes('--boundary-chain');
@@ -38,13 +39,13 @@ const traceProsodyPipeline = process.argv.includes('--prosody-pipeline');
 const probeInputPrepare = process.argv.includes('--input-prepare');
 const traceRawQuotePipeline = process.argv.includes('--raw-quote-pipeline');
 const traceRawProsodyPipeline = process.argv.includes('--raw-prosody-pipeline') || traceRawQuotePipeline;
-if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probeSilenceDuration, probePreviousWord, probePunctuationBreak, tracePunctuationChain, traceQuoteChain, probeQuoteRanges, traceQuoteRanges, traceSentenceEnd, traceBoundaryChain, traceSilenceAction, traceSilenceFull, tracePunctuationSilence, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
+if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probeSilenceDuration, probePreviousWord, probePunctuationBreak, tracePunctuationChain, traceQuoteChain, probeQuoteRanges, probeWordText, traceQuoteRanges, traceSentenceEnd, traceBoundaryChain, traceSilenceAction, traceSilenceFull, tracePunctuationSilence, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
 const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
@@ -86,7 +87,7 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
@@ -105,6 +106,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
     { enabled:tracePunctuationChain, files:['punctuation-chain-trace-hook.c'], install:'install_punctuation_chain_trace' },
     { enabled:traceQuoteChain, files:['quote-chain-trace-hook.c'], install:'install_quote_chain_trace' },
     { enabled:probeQuoteRanges, files:['quote-ranges-probe-hook.c'], install:'install_quote_ranges_probe' },
+    { enabled:probeWordText, files:['word-text-probe-hook.c'], install:'install_word_text_probe' },
     { enabled:traceQuoteRanges, files:['quote-ranges-trace-hook.c'], install:'install_quote_ranges_trace' },
     { enabled:traceSentenceEnd, files:['sentence-end-trace-hook.c'], install:'install_sentence_end_trace' },
     { enabled:traceBoundaryChain, files:['boundary-chain-trace-hook.c'], install:'install_boundary_chain_trace' },
@@ -249,7 +251,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
       .replace(footer, 'if (fprintf(file, "],\\\"quoteChainTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
         '(long)quote_chain_calls, (long)quote_chain_saved, (long)quote_chain_failed) < 0) failed = 1;');
   }
-  if (probeQuoteRanges) {
+  if (probeQuoteRanges || probeWordText) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
     const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
@@ -260,6 +262,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
       .replace(idle, `${idle} && InterlockedCompareExchange(&quote_ranges_active, 0, 0) == 0`)
       .replace(footer, 'if (fprintf(file, "],\\\"quoteRangesTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
         '(long)quote_ranges_calls, (long)quote_ranges_saved, (long)quote_ranges_failed) < 0) failed = 1;');
+    if (probeWordText) proxy = proxy.replace('quoteRangesTrace', 'wordTextTrace');
   }
   if (traceQuoteRanges) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
@@ -484,6 +487,10 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (traceQuoteChain) {
               const { readQuoteChainReference } = await import('./quote_chain_reference.mjs');
               readQuoteChainReference(outputDir);
+            }
+            if (probeWordText) {
+              const { readWordTextReference } = await import('./word_text_reference.mjs');
+              readWordTextReference(outputDir);
             }
             if (probeQuoteRanges) {
               const { readQuoteRangesReference } = await import('./quote_ranges_reference.mjs');

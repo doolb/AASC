@@ -104,6 +104,8 @@
     "capture:raw-prosody-pipeline": "node capture-reference.js --raw-prosody-pipeline",
     "compare:raw-prosody-pipeline": "node compare_raw_prosody_pipeline.mjs",
     "capture:raw-quote-pipeline": "node capture-reference.js --raw-quote-pipeline",
-    "compare:raw-quote-pipeline": "node compare_raw_quote_pipeline.mjs"
+    "compare:raw-quote-pipeline": "node compare_raw_quote_pipeline.mjs",
+    "capture:word-text-probe": "node capture-reference.js --word-text-probe",
+    "compare:word-text-probe": "node compare_word_text_probe.mjs"
   }
 }
