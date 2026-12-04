@@ -37,15 +37,17 @@ const tracePostRewrite = process.argv.includes('--post-rewrite');
 const traceWordPipeline = process.argv.includes('--word-pipeline');
 const traceProsodyPipeline = process.argv.includes('--prosody-pipeline');
 const probeInputPrepare = process.argv.includes('--input-prepare');
-const traceRawQuotePipeline = process.argv.includes('--raw-quote-pipeline');
+const probeInitialDisabled = process.argv.includes('--initial-silence-disabled');
+const traceInitialQuotePipeline = process.argv.includes('--initial-quote-pipeline');
+const traceRawQuotePipeline = process.argv.includes('--raw-quote-pipeline') || traceInitialQuotePipeline;
 const traceRawProsodyPipeline = process.argv.includes('--raw-prosody-pipeline') || traceRawQuotePipeline;
-if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probeSilenceDuration, probePreviousWord, probePunctuationBreak, tracePunctuationChain, traceQuoteChain, probeQuoteRanges, probeWordText, traceQuoteRanges, traceSentenceEnd, traceBoundaryChain, traceSilenceAction, traceSilenceFull, tracePunctuationSilence, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
+if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probeSilenceDuration, probePreviousWord, probePunctuationBreak, tracePunctuationChain, traceQuoteChain, probeQuoteRanges, probeWordText, traceQuoteRanges, traceSentenceEnd, traceBoundaryChain, traceSilenceAction, traceSilenceFull, tracePunctuationSilence, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline, probeInitialDisabled].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline || probeInitialDisabled) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probeInitialDisabled ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
 const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
@@ -87,13 +89,14 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline || probeInitialDisabled) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
   const configurations = [
-    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
+    { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
+    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
     { enabled:traceProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c'], install:'install_prosody_pipeline' },
     { enabled:traceWordPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c'], install:'install_word_pipeline' },
@@ -129,9 +132,11 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if(specialSilenceAction)hook='#define AASC_SILENCE_ACTION_SPECIAL 1\n'+hook;
   if(traceSilenceFull || tracePunctuationSilence)hook='#define AASC_SILENCE_FULL 1\n'+hook;
   if(tracePunctuationSilence)hook='#define AASC_PUNCTUATION_SILENCE 1\n'+hook;
+  if(traceInitialQuotePipeline)hook='#define AASC_INITIAL_QUOTE 1\n'+hook;
+  if(probeInitialDisabled)hook='#define AASC_INITIAL_PERTURB 1\n'+hook;
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
-  if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}; }\n`;
+  if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
   if (traceNormalizerCalls) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
@@ -366,15 +371,27 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
       .replace(idle, `${idle} && InterlockedCompareExchange(&post_origin_active, 0, 0) == 0 && InterlockedCompareExchange(&post_rewrite_active, 0, 0) == 0`)
       .replace(footer, replacement);
   }
+  if (probeInitialDisabled) {
+    const completion='static DWORD WINAPI capture_completion(LPVOID unused)';
+    const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
+    const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
+    if(!proxy.includes(completion)||!proxy.includes(idle)||!proxy.includes(footer))throw new Error('参考完整性握手结构不符');
+    const declarations='static volatile LONG initial_silence_active, initial_silence_calls, initial_silence_saved, initial_silence_failed;\n' +
+      'static SRWLOCK initial_silence_lock = SRWLOCK_INIT;\n';
+    const format='],"initialSilenceTrace":{"calls":%ld,"saved":%ld,"failed":%ld}}\n';
+    proxy=proxy.replace(completion,declarations+completion)
+      .replace(idle,`${idle} && InterlockedCompareExchange(&initial_silence_active, 0, 0) == 0`)
+      .replace(footer,`if (fprintf(file, ${JSON.stringify(format)}, (long)initial_silence_calls, (long)initial_silence_saved, (long)initial_silence_failed) < 0) failed = 1;`);
+  }
   if (traceProsodyPipeline || traceRawProsodyPipeline) {
     const completion='static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
     const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if(!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer))throw new Error('参考完整性握手结构不符');
-    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[])];
+    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[])];
     const declarations=names.map((name)=>`static volatile LONG ${name}_active, ${name}_calls, ${name}_saved, ${name}_failed;\n` +
       `static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`).join('');
-    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[])];
+    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[])];
     const format='],'+labels.map((label)=>`"${label}":{"calls":%ld,"saved":%ld,"failed":%ld}`).join(',')+'}\n';
     const values=names.flatMap((name)=>['calls','saved','failed'].map((field)=>`(long)${name}_${field}`)).join(', ');
     proxy=proxy.replace(completion,declarations+completion)
@@ -487,6 +504,17 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (traceQuoteChain) {
               const { readQuoteChainReference } = await import('./quote_chain_reference.mjs');
               readQuoteChainReference(outputDir);
+            }
+            if (probeInitialDisabled) {
+              const { readInitialSilenceReference } = await import('./initial_silence_reference.mjs');
+              const stages = readInitialSilenceReference(outputDir);
+              if(stages[0].mode!==1)throw new Error('首静音扰动未执行');
+            }
+            if (traceInitialQuotePipeline) {
+              const { readInitialSilenceReference } = await import('./initial_silence_reference.mjs');
+              readInitialSilenceReference(outputDir);
+              const { readInitialQuoteLink } = await import('./initial_silence_reference.mjs');
+              readInitialQuoteLink(outputDir);
             }
             if (probeWordText) {
               const { readWordTextReference } = await import('./word_text_reference.mjs');

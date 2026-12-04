@@ -4,3 +4,5 @@
 普通词文本变换的隔离原函数样本可用 `npm run capture:word-text-probe` 采集，再用 `npm run compare:word-text-probe -- <参考目录>` 校验；该探针只覆盖人工普通词对象，不覆盖完整请求或其他词构造分支。
 
 句首标点样本的范围对照使用同次原韵律入口的空白节点位置；多个空白节点或纯标点拆段当前不支持，不能作为节点已独立生成的证据。
+
+首静音至范围的受限同次参考使用 `npm run capture:initial-quote-pipeline` 和 `npm run compare:initial-quote-pipeline -- <参考目录>`。单独的配置关闭人工参考使用 `capture:initial-silence-disabled` 和 `compare:initial-silence-disabled`；它会在隔离进程中临时改变原配置，不能视作自然合成结果。两种参考都不代表完整独立韵律或生产可用。

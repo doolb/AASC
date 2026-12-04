@@ -4,6 +4,9 @@ static QuoteRangesTraceFn original_quote_ranges_trace;
 typedef struct {void *pointer;unsigned kind;wchar_t text[513];} QuoteRangesTraceWord;
 typedef struct {unsigned left,right,flag;} QuoteRangesTracePattern;
 typedef struct {unsigned start,end;} QuoteRangesTraceGroup;
+#ifdef AASC_INITIAL_QUOTE
+static int associate_initial_quote(LONG number,QuoteRangesTraceWord *words,unsigned count);
+#endif
 #ifdef AASC_PUNCTUATION_SILENCE
 static void record_quote_origin_snapshot(LONG number,QuoteRangesTraceWord *words,unsigned count);
 #endif
@@ -54,6 +57,9 @@ static int __cdecl trace_quote_ranges_trace(void *self,void *utterance)
     }
 #ifdef AASC_PUNCTUATION_SILENCE
     if(!failed)record_quote_origin_snapshot(number,words,count);
+#endif
+#ifdef AASC_INITIAL_QUOTE
+    if(!failed&&!associate_initial_quote(number,words,count))failed=1;
 #endif
     free(words);if(failed)InterlockedIncrement(&quote_ranges_trace_failed);else InterlockedIncrement(&quote_ranges_trace_saved);
     ReleaseSRWLockExclusive(&quote_ranges_trace_lock);InterlockedDecrement(&quote_ranges_trace_active);return status;
