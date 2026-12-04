@@ -44,12 +44,13 @@ export function readNativeFstSymbols(bytes, offset = 0, options = {}) {
 /** 原 FST 属性节点的中性树；符号和字节按原始编号保存。 */
 export function readNativeFstObject(bytes, offset = 0, options = {}) {
   const { position = offset, compression = 0x15, positionDependent = true, maximumDepth = 16,
-    maximumNodes = 65536, maximumLength = 8192 } = options;
+    maximumNodes = 65536, maximumLength = 8192, initialType = null } = options;
   if (!Buffer.isBuffer(bytes) || !Number.isInteger(offset) || offset < 0 || offset >= bytes.length ||
       !Number.isInteger(position) || position < 0 || position > 0xffffffff || ![0x13, 0x15].includes(compression) ||
       typeof positionDependent !== 'boolean' || !Number.isInteger(maximumDepth) || maximumDepth < 0 || maximumDepth > 32 ||
       !Number.isInteger(maximumNodes) || maximumNodes < 1 || maximumNodes > 65536 ||
-      !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 65536) throw invalid();
+      !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 65536 ||
+      (initialType !== null && (!Number.isInteger(initialType) || initialType < 0 || initialType > 6))) throw invalid();
   let next = offset, logical = position, nodes = 0;
   const integer = () => {
     const decoded = readNativeFstInteger(bytes, next);
@@ -81,7 +82,7 @@ export function readNativeFstObject(bytes, offset = 0, options = {}) {
     if (type === 6) return { type: 5, bytes: [...raw(integer() >>> 0, false)] };
     throw invalid();
   };
-  const value = object(0);
+  const value = object(0, initialType);
   return { value, next, position: logical };
 }
 
@@ -124,6 +125,37 @@ export function readNativeFstProperties(bytes, { networkIndex = 0, positionDepen
 export function loadNativeFstNerProperties(modelDirectory, options) {
   const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
   return bytes ? readNativeFstProperties(bytes, options) : null;
+}
+
+/** 保存原符号列表与索引，不将尚未恢复的符号重映射或状态转移视作已实现。 */
+export function readNativeFstAlphabet(bytes, options = {}) {
+  const { networkIndex = 0, positionDependent } = options;
+  const properties = readNativeFstProperties(bytes, { networkIndex, positionDependent });
+  const header = parseNativeFstHeader(bytes), start = header.offsets[networkIndex];
+  const end = header.offsets[networkIndex + 1] ?? bytes.length, bounded = bytes.subarray(0, end);
+  const alphabet = readNativeFstObject(bounded, properties.next, { position: properties.position,
+    compression: header.compression, positionDependent, maximumLength: 65536, initialType: 4 });
+  let next = alphabet.next, logical = alphabet.position;
+  const integer = () => {
+    const value = readNativeFstInteger(bounded, next);
+    logical = (logical + value.next - next) >>> 0; next = value.next;
+    return value.value;
+  };
+  const count = integer(), arity = integer();
+  if (count < 0 || count > 65536 || (arity !== 1 && arity !== 2)) throw invalid();
+  const pairs = [];
+  for (let index = 0; index < count; index++) {
+    const pair = Array.from({ length: arity }, integer);
+    if (pair.some((item) => item < -1 || item >= alphabet.value.items.length + 2) ||
+        (arity === 1 && pair[0] < 0) || (arity === 2 && pair[0] < 0 && pair[1] !== -1)) throw invalid();
+    pairs.push(pair);
+  }
+  return { node: alphabet.value, arity, pairs, consumed: next - start, position: logical, next };
+}
+
+export function loadNativeFstNerAlphabet(modelDirectory, options) {
+  const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
+  return bytes ? readNativeFstAlphabet(bytes, options) : null;
 }
 
 export function loadNativeFstNerHeader(modelDirectory) {

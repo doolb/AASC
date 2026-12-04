@@ -248,6 +248,24 @@ int main(int argc, char **argv)
         printf(",\"consumed\":%zu,\"position\":%u}", realReader.position, realPosition);
     }
     puts("]}}");
+    const unsigned char *alphabet = ((void *(*)(void *, void *, unsigned *))(base + 0x287160))
+                                    (context, &realReader, &realPosition);
+    int pairCount = ((int (*)(void *, unsigned *))(base + 0x286ec8))(&realReader, &realPosition);
+    int arity = ((int (*)(void *, unsigned *))(base + 0x286ec8))(&realReader, &realPosition);
+    if (!alphabet || pairCount < 0 || pairCount > 65536 || (arity != 1 && arity != 2)) return 12;
+    printf("{\"alphabet\":{\"node\":");
+    emittedObjects = 0; if (!emitObject(alphabet, 0)) return 12;
+    printf(",\"arity\":%d,\"pairs\":[", arity);
+    for (int index = 0; index < pairCount; index++) {
+        int first = ((int (*)(void *, unsigned *))(base + 0x286ec8))(&realReader, &realPosition);
+        printf("%s[%d", index ? "," : "", first);
+        if (arity == 2) {
+            int second = ((int (*)(void *, unsigned *))(base + 0x286ec8))(&realReader, &realPosition);
+            printf(",%d", second);
+        }
+        putchar(']');
+    }
+    printf("],\"consumed\":%zu,\"position\":%u}}\n", realReader.position, realPosition);
     fflush(stdout);
     uintptr_t holder[2] = {(uintptr_t)matcher, 0};
     char line[8192];

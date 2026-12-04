@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadNativeFstNerHeader, loadNativeFstNerProperties, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
+import { loadNativeFstNerHeader, loadNativeFstNerProperties, loadNativeFstNerAlphabet, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -144,6 +144,11 @@ async function main() {
   for (let index = 0; index < network.properties.length; index++) {
     if (JSON.stringify(properties.properties[index]) !== JSON.stringify(network.properties[index])) throw new Error(`真实 FST 网络属性与原 DLL 不一致：${index}`);
   }
+  const { alphabet } = records.shift() || {};
+  const parsedAlphabet = loadNativeFstNerAlphabet(path.dirname(model), { positionDependent: network.positionDependent });
+  if (!alphabet || !parsedAlphabet) throw new Error('真实 FST 符号表参考不完整');
+  const { next: alphabetEnd, ...comparableAlphabet } = parsedAlphabet;
+  if (!Number.isInteger(alphabetEnd) || JSON.stringify(comparableAlphabet) !== JSON.stringify(alphabet)) throw new Error('真实 FST 符号表与原 DLL 不一致');
   const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
@@ -157,10 +162,10 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length,
-    scope: 'FST容器头、整数、字符串及真实网络属性与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length,
-    scope: '容器头及属性原语已对照；匹配仍仅原DLL采样', directory }));
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length,
+    scope: 'FST容器头、整数、字符串、网络属性及符号索引与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length,
+    scope: '容器头及符号索引已对照；匹配仍仅原DLL采样', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });
