@@ -755,3 +755,12 @@ break runner的模型表只有GRPC，对象CGrpcBertProsodyPredictor已初始化
 break前处理0dca80的反汇编成功路径包含0dcd40 / 0dd1ec / 0dd92c / 0ddcc8 / 0dd7b0 / 0dd694 / 0de1a4
 后续跟踪各阶段是否实际执行并捕获前后词链与边界，再对照独立实现；现阶段不将上述函数视为已复刻
 ```
+
+```text
+真实词链样本：110ce0入口已有WhiteListNER整体词；独立原LSTM词序列将相同文本拆分
+1e9014 → 1e3890：消费带跨度、类别和类型的词项；类别WhiteListNER经1e3cb4创建整体词
+1f0a20：先查trie白名单资源，未找到则读取FST白名单资源
+本机中文资源：trie GUID=0880395fb3eda740a9d679fd11dff777 未发现；FST GUID=32c53426ab703b49bb8429f8dd226a00 存在
+1f0c30：调用原FST matcher查找、按匹配跨度输出WhiteListNER，然后从匹配结束位置继续
+继续恢复资源结构、字节到UTF16位置转换及原匹配优先级，使用多种短长文本和坏资源验证；不把局部匹配器通过视为整句通过
+```
