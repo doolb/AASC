@@ -33,6 +33,14 @@ test('TN 前缀识别先取最长范围，再按研究文法累计代价，每�
   assert.equal(recognizeTnPrefix(network, 'abc', { scope: 'missing' }).matched, false);
 });
 
+test('TN 子规则掩码会阻止不相交的规则进入搜索', () => {
+  const network = grammar(); network.acceptsRuleMask = (_rule, mask) => mask === 0 || Boolean(mask & 2);
+  assert.equal(recognizeTnPrefix(network, 'a').matched, false);
+  assert.equal(recognizeTnPrefix(network, 'a', { ruleMask: 2 }).matched, true);
+  assert.equal(recognizeTnPrefix(network, 'a', { ruleMask: 0 }).matched, true);
+  assert.throws(() => recognizeTnPrefix(network, 'a', { ruleMask: -1 }), /输入无效/u);
+});
+
 test('TN 前缀识别去重零代价递归，明确限制状态/步骤及16位代价', () => {
   assert.equal(recognizeTnPrefix(grammar({ recursive: true }), 'ab').consumed, 2);
   assert.throws(() => recognizeTnPrefix(grammar(), 'ab', { maximumStates: 1 }), /状态预算/u);

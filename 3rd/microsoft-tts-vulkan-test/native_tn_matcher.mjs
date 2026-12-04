@@ -1,8 +1,9 @@
 /** TN 普通文本前缀识别研究入口；保留不同代价来源图交给独立森林模块，词汇上下文尚未接通，服务不导入。 */
 export function recognizeTnPrefix(network, text, options = {}) {
-  const { mode = 2, scope = 'sp:default', maximumStates = 60000, maximumSteps = 200000, keepForest = false, maximumLinks = 100000 } = options;
+  const { mode = 2, scope = 'sp:default', ruleMask = 1, maximumStates = 60000, maximumSteps = 200000, keepForest = false, maximumLinks = 100000 } = options;
   if (typeof text !== 'string' || !text.length || text.length > 1024 || text.includes('\0') ||
       !Number.isInteger(mode) || mode < 0 || mode > 0xffffffff ||
+      !Number.isInteger(ruleMask) || ruleMask < 0 || ruleMask > 0xffffffff ||
       (scope !== null && (typeof scope !== 'string' || scope.includes('\0') || scope.length > 8192)) ||
       !Number.isInteger(maximumStates) || maximumStates < 1 || maximumStates > 60000 ||
       typeof keepForest !== 'boolean' || !Number.isInteger(maximumLinks) || maximumLinks < 1 || maximumLinks > 100000 ||
@@ -79,7 +80,8 @@ export function recognizeTnPrefix(network, text, options = {}) {
     }
     for (const edge of network.transitions(node.rule, node.state).entries) {
       tick();
-      if (!network.acceptsScope(edge.label, mode, scope) || !network.canStart(edge.label, text, node.end)) continue;
+      if (!(network.acceptsRuleMask?.(edge.label, ruleMask) ?? true) ||
+          !network.acceptsScope(edge.label, mode, scope) || !network.canStart(edge.label, text, node.end)) continue;
       const key = `${edge.label},${node.end}`;
       append(waiting, key, { node, edge });
       for (const child of completed.get(key) || []) combine(node, edge, child);

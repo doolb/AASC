@@ -130,6 +130,7 @@ int main(int argc, char **argv)
 {
     if (argc != 3 && argc != 4) return 2;
     int stages = argc == 4 && strcmp(argv[3], "stages") == 0;
+    int detector = argc == 4 && strcmp(argv[3], "detector") == 0;
     uint16_t language = strstr(argv[2], "MSTTSLocEnUS.dat") ? 0x409 : 0x804;
     HMODULE module = LoadLibraryA(argv[1]);
     if (!module) return 3;
@@ -195,7 +196,8 @@ int main(int argc, char **argv)
         typedef uint32_t (*MatchFn)(void *, void *, uint16_t, uint32_t, void *, int, void **, uint16_t *);
         stageCount = 0;
         if (stages) printf("{\"forests\":[");
-        status = ((MatchFn)((uintptr_t)module + 0x14e318))(transducer, tape, 0, 2, L"sp:default", 1, &tree, &consumed);
+        status = ((MatchFn)((uintptr_t)module + 0x14e318))(transducer, tape, 0, detector ? 1 : 2,
+                                                          detector ? NULL : L"sp:default", 1, &tree, &consumed);
         if (stages) printf("],"); else printf("{");
         printf("\"status\":%u,\"consumed\":%u,\"matched\":%s,\"tree\":", status, consumed, tree ? "true" : "false");
         printTree(tree);

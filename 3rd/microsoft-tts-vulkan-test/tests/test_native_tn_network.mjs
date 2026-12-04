@@ -35,6 +35,16 @@ test('TN 原资源布局保留定长表、UTF16 偏移及零项8字节语义', (
   assert.equal(network.stringAt(0, 1), 'OverallToplevel');
 });
 
+test('TN 子规则掩码为零时放行，非零时要求低16位相交', () => {
+  const bytes = fixture(); bytes.writeUInt16LE(2, 60 + 10);
+  const network = parseNativeTnNetwork(bytes);
+  assert.equal(network.acceptsRuleMask(0, 0), true);
+  assert.equal(network.acceptsRuleMask(0, 1), false);
+  assert.equal(network.acceptsRuleMask(0, 2), true);
+  assert.equal(network.acceptsRuleMask(0, 0x10000), false);
+  assert.throws(() => network.acceptsRuleMask(0, -1));
+});
+
 test('TN 每个截断位置和多余尾字节均明确拒绝', () => {
   const bytes = fixture();
   for (let size = 0; size < bytes.length; size += 1) assert.throws(() => parseNativeTnNetwork(bytes.subarray(0, size)), /格式无效/u);

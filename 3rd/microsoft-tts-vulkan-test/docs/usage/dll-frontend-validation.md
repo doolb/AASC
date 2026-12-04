@@ -107,4 +107,6 @@ npm run probe:dll-pos-lexical
 
 `npm run probe:dll-ne-boundary` 在隔离Wine直接调用原特殊识别字符谓词，对照全部65536个UTF16码元，无需模型或授权；它不验证特殊类别的搜索和输出过滤。
 
+`npm run probe:dll-tn-detector-prefix` 用本机中文语言包与隔离Wine对照特殊识别模式的前缀范围，包含规则掩码；不使用声学模型或授权，也不代表完整实体扫描已通过。
+
 需要检查单条原始词列表时，执行 `AASC_TTS_TEXT='今天天气很好，欢迎来到这里。' npm run capture:word-chain`，再将采集输出的目录传给 `npm run compare:word-chain -- <参考目录>`。采集沿现有Wine参考路径加载模型和授权，授权不写日志；词列表、模型张量和音频只留本机忽略目录。比较使用原采集的规范化文本及独立模型分词/白名单，仅在原追踪没有其他识别器类别、采集清单完整且仅一段词列表时适用，不验证文本规范化及韵律。

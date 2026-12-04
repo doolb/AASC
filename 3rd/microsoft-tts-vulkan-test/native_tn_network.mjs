@@ -243,6 +243,13 @@ export function parseNativeTnNetwork(input, language = 'ZhCN') {
       if (end === pools[0].length) throw invalid();
       return pools[0].toString('utf16le', offset * 2, end) === scope;
     },
+    /** 原 14c66c 的子规则掩码；零掩码表示不限制。 */
+    acceptsRuleMask(rule, mask = 1) {
+      const base = ruleBase(rule);
+      if (!Number.isInteger(mask) || mask < 0 || mask > 0xffffffff) throw invalid();
+      const flags = tables[0].readUInt16LE(base + 10);
+      return mask === 0 || flags === 0 || ((mask & flags) !== 0);
+    },
     /** 研究查询：列出原普通文本候选；不支持的上下文分支明确报错。 */
     literalInputs(rule, state) { return literalArcs(rule, state).flatMap((arc) => arc.literals.map((item) => item.text)); },
     /** 原终结项的普通文本字面分支，不包含结构化输入和词汇上下文。 */

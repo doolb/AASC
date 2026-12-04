@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 修复原文本转导器的子规则掩码。
+  - `native_tn_network.mjs`、`native_tn_matcher.mjs` 按原 `14c66c` 过滤无交集规则；`probe:dll-tn-detector-prefix` 的341组特殊模式前缀与DLL一致，普通模式556组前缀及候选回归一致。
+  - Python25、Node127通过。另有330组实体扫描实验的14处边界差异待修复，研究代码未接服务，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 独立复刻特殊识别器的UTF16字符边界谓词。
   - `native_ne_boundary.mjs` 保留原东亚范围、标点位图和Windows控制字符行为；`probe:dll-ne-boundary` 穷举65536码元、262144项原DLL谓词结果。
   - Python25、Node125通过。特殊识别的候选过滤和搜索仍未完成，Wine默认及Offline状态不变。
