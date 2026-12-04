@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 独立复刻原候选跨度合并原语。
+  - `native_span_merge.mjs` 保留输入优先关系、重叠过滤和uint32回绕；`probe_dll_span_merge.mjs` 与 `dll-span-merge-reference.c` 对照原 `15d718` 的4096组人工输入，包含边界及无序列表。
+  - Python25、Node120通过；独立输入预算明确失败，词对象和端到端前处理仍待完成，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 优化研究白名单匹配的根状态查找。
   - `native_fst_whitelist.mjs` 为无根空转移的图建立多目标标签索引；重复标签及根空转移回退测试通过，本机单次5000字约65ms，优化前触发预算。
   - 739组原DLL参考、Python25及Node118通过；未改变服务或Offline状态，完整词链和韵律仍待复刻。
