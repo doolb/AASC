@@ -425,3 +425,35 @@ POS资源解析：复制输入 -> 两张12B记录表 -> 双零哨兵 -> 校验UT
 ```
 
 局部验证：上下文1487/1487，词法830/830，英文190/190。完整管线仍未验收。
+
+### 词性定义伪代码（实施中）
+
+```text
+资源: 压缩词典 -> 属性记录[id:u16,kind:u16,parent:u16,nameBit:u32]
+名称: 0x68 Huffman树沿0x88位流解码；所有偏移/树/步数有界
+基础词性: 语言资源u32 count + u16 IDs；按属性父链寻找首个基础标签
+仅POS后代生成定义；unknown必须基础标签且parent为POS
+候选分类: 首候选=unknown或无候选 -> kind2；单候选 -> kind3；多候选 -> kind1
+最终回填: 非kind2且(kind非3或只有一个候选)，若当前tag非基础则unknown
+否则原变体候选顺序中首个base(tag)==当前tag者回填
+```
+
+```text
+规则式POSTagger(tokens, definitions, rules, context=true, preserveTag=false):
+  校验并复制tokens/variants/candidates
+  非固定kind3 -> 首候选或default分类kind；非preserveTag时赋初始tag
+  非preserveTag -> lexical(tokens)
+  context -> contextRules(tokens)
+  非unknown且满足kind/候选数约束 -> 校验基础tag，首匹配variant回填
+定义的hasBase标志表示父链存在基础标签，不等于id本身是基础标签
+```
+
+```text
+词性名称独立Huffman解码，字母位流按u32低位到高位读取
+属性id必须等于记录位置，父链必须无环；POS以名称大小写不敏感查找
+定义表只含POS后代，保留id顺序；unknown必须是直接后代和基础标签
+base(id不存在)=unknown；isBase(id)=存在且base==id
+规则式组合测试包含原资源规则、固定/未知/歧义候选和模式切换
+```
+
+词性属性262/262，原229940组合1584/1584；英文这里只验证规则式入口，不代表CRNNPOSTagger等价。

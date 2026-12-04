@@ -11,6 +11,7 @@ import { pruneTnForest } from './native_tn_forest.mjs';
 import { tnForestCases } from './tests/fixtures/tn_forest_cases.mjs';
 import { recognizeTnPrefix } from './native_tn_matcher.mjs';
 import { loadNativeTnNetwork, isNativeTnSpace, isNativeTnAlpha } from './native_tn_network.mjs';
+import { loadNativePosDefinitions, tagNativePosTokens } from './native_pos_definitions.mjs';
 import { applyNativePosContext, applyNativePosLexical, loadNativePosRules } from './native_pos_rules.mjs';
 import { posContextCases, posLexicalCases } from './tests/fixtures/pos_context_cases.mjs';
 import { loadNativeLts } from './native_lts.mjs';
@@ -408,6 +409,61 @@ async function tnStages(exe, dll, modelDirectory) {
     scope: '真实森林剪枝逐节点及独立构造候选比较；尚非脚本/完整TN' };
 }
 
+async function posTagger(exe, dll, modelDirectory) {
+  const mismatches = [], languages = [], random = randomGenerator(), started = performance.now();
+  let count = 0;
+  for (const language of ['ZhCN', 'EnUS']) {
+    const definitions = loadNativePosDefinitions(modelDirectory, language), rules = loadNativePosRules(modelDirectory, language);
+    const bases = definitions.entries.filter((entry) => entry.isBase).map((entry) => entry.id);
+    const ids = [...definitions.entries.map((entry) => entry.id), 65535];
+    const words = ['a', 'Abc', 'S-T-A-R-T', '', 'the', 'running', '银行', '音乐', '重庆', '天气', '很好', '中文'];
+    const cases = [];
+    for (let sample = 0; sample < 512; sample += 1) {
+      const tokens = Array.from({ length: random(20) }, () => ({
+        word: words[random(words.length)], tag: ids[random(ids.length)], kind: random(4),
+        candidates: Array.from({ length: random(4) }, () => bases[random(bases.length)]),
+        variants: Array.from({ length: random(4) }, () => ids[random(ids.length)]) }));
+      cases.push({ tokens, options: { context: (sample & 1) !== 0, preserveTag: (sample & 2) !== 0 } });
+    }
+    // 覆盖每个真实词性定义的基础候选与变体回填，不依赖随机命中。
+    for (const entry of definitions.entries) for (const kind of [0, 1, 2, 3]) cases.push({
+      tokens: [{ word: 'x', tag: entry.id, kind, candidates: [entry.base], variants: [entry.id] }],
+      options: { context: true, preserveTag: false } });
+    const encode = (values) => [values.length, ...values].join(' ');
+    const input = cases.map(({ tokens, options }) => [tokens.length, Number(options.context), Number(options.preserveTag),
+      ...tokens.map((token) => [token.tag, token.kind, encode(token.candidates), encode(token.variants),
+        encode(Array.from({ length: token.word.length }, (_, index) => token.word.charCodeAt(index)))].join(' '))].join('\n')).join('\n') + '\n';
+    const expected = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), input, ['tag'])).trim().split('\n').map(JSON.parse);
+    if (expected.length !== cases.length) throw new Error('原POS组合参考数量不符');
+    for (let index = 0; index < cases.length; index += 1) {
+      const actual = tagNativePosTokens(cases[index].tokens, definitions, rules, cases[index].options).map((token) => [token.tag, token.kind]);
+      if (expected[index].status || JSON.stringify(actual) !== JSON.stringify(expected[index].tokens)) mismatches.push({ language, index, ...cases[index], actual, expected: expected[index] });
+    }
+    languages.push({ language, cases: cases.length }); count += cases.length;
+  }
+  return { cases: count, languages, mismatches, elapsedMs: performance.now() - started,
+    scope: '原规则式CPosTagger对照，英文RNN和候选生成仍未接入' };
+}
+
+async function posDefinitions(exe, dll, modelDirectory) {
+  const mismatches = [], languages = [], started = performance.now();
+  let cases = 0;
+  for (const language of ['ZhCN', 'EnUS']) {
+    const definitions = loadNativePosDefinitions(modelDirectory, language);
+    const expected = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), '')).trim().split('\n').map(JSON.parse);
+    if (expected.length !== definitions.attributes.length) throw new Error('原词性属性数量不符');
+    for (const reference of expected) {
+      const attribute = definitions.attributes[reference.id], entry = definitions.entries.find((item) => item.id === reference.id);
+      const nameHex = Buffer.from(attribute.name, 'utf16le').swap16().toString('hex');
+      if (nameHex !== reference.nameHex || (reference.status === 0) !== Boolean(entry) ||
+          entry && (entry.base !== reference.base || entry.hasBase !== reference.hasBase)) mismatches.push({ language, reference, attribute, entry });
+    }
+    cases += expected.length;
+    languages.push({ language, attributes: expected.length, pos: definitions.entries.length, defaultTag: definitions.defaultTag });
+  }
+  return { cases, languages, mismatches, elapsedMs: performance.now() - started };
+}
+
 async function posContext(exe, dll, modelDirectory, lexical = false) {
   const cases = lexical ? posLexicalCases() : posContextCases(), random = randomGenerator();
   const resources = [];
@@ -474,13 +530,13 @@ async function tnEnglish(exe, dll, modelDirectory) {
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

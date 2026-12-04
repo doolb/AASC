@@ -76,3 +76,5 @@ npm run probe:dll-pos-lexical
 ```
 
 所有命令仅用于显式 Wine 隔离参考，验证固定原 DLL SHA-256；英文探针另校验 CRT SHA-256 和全部 65536 个字符分类。报告保存在 `.cache/`，不可提交。stages 对照原森林前后形状、共享引用、剪枝和输出字段/首结果；POS 构造人工词链并使用本机资源规则验证转换。单模块通过不能说明完整前端或服务已等价。
+
+`npm run probe:dll-pos-definitions` 验证两种语言全部属性解码/词性父链；`npm run probe:dll-pos-tagger` 验证规则式CPosTagger串联的tag/kind。两者不调用声学模型、不读取授权；报告仅保存在本机。英文RNN路径不属于该规则式入口。
