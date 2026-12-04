@@ -5,6 +5,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct { uintptr_t *vtable; const unsigned char *bytes; size_t length, position; } ByteReader;
+
+static int readBytes(ByteReader *reader, void *output, uint32_t length)
+{
+    if (length > reader->length - reader->position) return (int)0x80070057u;
+    memcpy(output, reader->bytes + reader->position, length);
+    reader->position += length;
+    return 0;
+}
+
+static void emitInteger(uintptr_t base, const unsigned char *bytes, size_t length, int first)
+{
+    uintptr_t methods[1] = {(uintptr_t)readBytes};
+    ByteReader reader = {methods, bytes, length, 0};
+    int consumed = 0;
+    int value = ((int (*)(void *, int *))(base + 0x286ec8))(&reader, &consumed);
+    printf("%s[%d,%d]", first ? "" : ",", value, consumed);
+}
+
+static uint32_t nextRandom(uint32_t *state)
+{
+    *state ^= *state << 13; *state ^= *state >> 17; *state ^= *state << 5;
+    return *state;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) return 2;
@@ -53,6 +78,25 @@ int main(int argc, char **argv)
            *(uint32_t *)(networks + 0x434), *(uint32_t *)(networks + 0x438));
     for (uint32_t index = 0; index < count; index++) printf("%s%u", index ? "," : "", offsets[index]);
     puts("]}}");
+    // 全部一/双字节及可重复的长整数由原函数解码；后续与独立实现逐项比较。
+    printf("{\"integers\":[");
+    unsigned char encoded[5];
+    for (unsigned first = 0; first < 128; first++) {
+        encoded[0] = (unsigned char)first;
+        emitInteger(base, encoded, 1, first == 0);
+    }
+    for (unsigned first = 0; first < 128; first++) for (unsigned tail = 0; tail < 128; tail++) {
+        encoded[0] = (unsigned char)(first | 0x80); encoded[1] = (unsigned char)tail;
+        emitInteger(base, encoded, 2, 0);
+    }
+    uint32_t seed = 0x20261204;
+    for (unsigned index = 0; index < 2048; index++) {
+        unsigned width = 3 + index % 3;
+        for (unsigned at = 0; at < width; at++)
+            encoded[at] = (unsigned char)((nextRandom(&seed) & 0x7f) | (at + 1 < width ? 0x80 : 0));
+        emitInteger(base, encoded, width, 0);
+    }
+    puts("]}");
     fflush(stdout);
     uintptr_t holder[2] = {(uintptr_t)matcher, 0};
     char line[8192];

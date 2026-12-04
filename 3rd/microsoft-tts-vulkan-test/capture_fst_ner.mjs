@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadNativeFstNerHeader } from './native_fst_ner.mjs';
+import { loadNativeFstNerHeader, readNativeFstInteger } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -52,6 +52,21 @@ async function main() {
   const { header } = records.shift() || {};
   const independent = loadNativeFstNerHeader(path.dirname(model));
   if (!independent || JSON.stringify(independent) !== JSON.stringify(header)) throw new Error('白名单 FST 头与原 DLL 不一致');
+  const { integers } = records.shift() || {};
+  if (!Array.isArray(integers) || integers.length !== 128 + 16384 + 2048) throw new Error('原 FST 整数参考不完整');
+  const encoded = [];
+  for (let first = 0; first < 128; first++) encoded.push(Buffer.from([first]));
+  for (let first = 0; first < 128; first++) for (let tail = 0; tail < 128; tail++) encoded.push(Buffer.from([first | 0x80, tail]));
+  let integerSeed = 0x20261204;
+  const integerRandom = () => { integerSeed ^= integerSeed << 13; integerSeed ^= integerSeed >>> 17; integerSeed ^= integerSeed << 5; return integerSeed >>> 0; };
+  for (let index = 0; index < 2048; index++) {
+    const width = 3 + index % 3;
+    encoded.push(Buffer.from(Array.from({ length: width }, (_, at) => (integerRandom() & 0x7f) | (at + 1 < width ? 0x80 : 0))));
+  }
+  for (let index = 0; index < encoded.length; index++) {
+    const actual = readNativeFstInteger(encoded[index]);
+    if (integers[index]?.[0] !== actual.value || integers[index]?.[1] !== actual.next) throw new Error(`FST 整数与原 DLL 不一致：${index}`);
+  }
   const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
@@ -65,9 +80,10 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header,
-    scope: 'FST容器头与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, scope: '容器头已对照；匹配仍仅原DLL采样', directory }));
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length,
+    scope: 'FST容器头及变长整数与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length,
+    scope: '容器头及整数已对照；匹配仍仅原DLL采样', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });

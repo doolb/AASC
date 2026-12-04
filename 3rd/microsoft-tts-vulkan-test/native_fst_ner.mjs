@@ -4,6 +4,19 @@ import { loadLanguageResource } from './language_resources.mjs';
 const TYPE = '32c53426ab703b49bb8429f8dd226a00';
 const invalid = () => new Error('原白名单 FST 头无效或布局尚未支持');
 
+/** 原 286ec8 使用有符号首字节和32位左移；截断或超长输入不能静默产生结果。 */
+export function readNativeFstInteger(bytes, offset = 0) {
+  if (!Buffer.isBuffer(bytes) || !Number.isInteger(offset) || offset < 0 || offset >= bytes.length) throw invalid();
+  const first = bytes[offset];
+  let value = first & 0x3f, current = first, next = offset + 1, count = 1;
+  while (current & 0x80) {
+    if (count >= 5 || next >= bytes.length) throw invalid();
+    current = bytes[next++]; count++;
+    value = ((value << 7) | (current & 0x7f)) | 0;
+  }
+  return { value: first & 0x40 ? (-value) | 0 : value, next };
+}
+
 export function loadNativeFstNerHeader(modelDirectory) {
   const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
   return bytes ? parseNativeFstHeader(bytes) : null;
