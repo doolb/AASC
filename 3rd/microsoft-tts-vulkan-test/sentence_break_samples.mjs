@@ -1,0 +1,12 @@
+/** 仅含人工字符串的原句子扫描测试集合，不含模型或参考输出。 */
+export function buildSentenceBreakSamples(){
+  const chars=['甲','乙','。','！','？','，',' ','\u200b','\n','A','1','"'],samples=[''];
+  for(const a of chars){samples.push(a);for(const b of chars){samples.push(a+b);for(const c of chars)samples.push(a+b+c);}}
+  samples.push('你好！世界。','他说：“你好！”再见。','Dr. Smith.','ABC 123.45!','甲！ 乙','😀你好。',' '.repeat(120)+'甲。',' '.repeat(499),' '.repeat(498)+'甲','甲'.repeat(499));
+  return samples;
+}
+
+export function encodeSentenceBreakSamples(samples=buildSentenceBreakSamples()){
+  const encoded=samples.map((text)=>text?Array.from({length:text.length},(_,i)=>text.charCodeAt(i).toString(16).padStart(4,'0')).join(''):'-');
+  return `${samples.length}\n${encoded.join('\n')}\n`;
+}

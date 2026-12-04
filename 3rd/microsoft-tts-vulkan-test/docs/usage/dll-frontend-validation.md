@@ -345,3 +345,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `npm run capture:kind-raw-pipeline` 同次采集原请求至类别分类；`npm run compare:kind-raw-pipeline -- .cache/reference-<采集目录后缀>` 对照原拆段下的中文链路及文本未变的实体属性，来源起点按原工作者SSML模板、完整音色名及语速计算。段边界仍由原参考提供，文本变化或拆词实体、非中文输入等未覆盖。
 
 可运行 `npm run probe:dll-sentence-space` 在隔离 Wine 进程中逐码元校验句子空白谓词；此命令不读取模型和授权，不能代表完整拆段。
+
+`npm run capture:sentence-break-probe` 生成受控句子短文本参考，`npm run compare:sentence-break-probe -- .cache/reference-<采集目录后缀>` 核验外层投影；内部扫描偏移和标志仍来自原参考，不能视为独立拆段验收。

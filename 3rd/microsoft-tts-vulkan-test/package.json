@@ -137,6 +137,8 @@
     "compare:kind-sentence-trace": "node compare_kind_sentence_trace.mjs",
     "capture:kind-raw-pipeline": "node capture-reference.js --kind-raw-pipeline",
     "compare:kind-raw-pipeline": "node compare_kind_raw_pipeline.mjs",
-    "probe:dll-sentence-space": "node probe_dll_sentence_space.mjs"
+    "probe:dll-sentence-space": "node probe_dll_sentence_space.mjs",
+    "capture:sentence-break-probe": "node capture-reference.js --sentence-break-probe",
+    "compare:sentence-break-probe": "node compare_sentence_break_probe.mjs"
   }
 }
