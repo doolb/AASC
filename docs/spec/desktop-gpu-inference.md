@@ -1,5 +1,23 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## Intel 桌面 v2 推理内核（2026-12-04）
+
+```text
+原始 v2 着色器源码（四行 uint32 + subgroupAdd GEMV 与 8-token + subgroupAdd GEMM）
+  → 3rd/mnn-llm-test/vk_llm/shaders/llm_q4_gemv_v2.comp, llm_q4_gemm_v2.comp
+prepare-gpu-inference.js / build_linux.sh
+  → glslangValidator --target-env vulkan1.1 + spirv-val → spv_llm_q4_gemv_v2, spv_llm_q4_gemm_v2
+Qwen35VkRuntime::init
+  → 读取 AASC_LLM_KERNEL(auto|v2|v3) 与 vkGetPhysicalDeviceProperties2(SubgroupProperties)
+  → Intel(vendorID==0x8086) && COMPUTE subgroup BASIC+ARITHMETIC && subgroupSize>=8 && 非强制v3
+      → 创建 v2 GEMV/GEMM 管线，kernel_name="v2-intel-subgroup"
+  → 非 Intel / 能力不足 / 管线创建失败 / 强制v3
+      → 回退 v3 GEMV/GEMM 管线，kernel_name="v3-uvec4"
+llm-worker ready 事件与每次推理 metrics → 透出 kernel 字段，保留原有字段与多模态/mRoPE 契约
+验证 → 独立 CLI 对照 CPU FP32 与 v3（logits 余弦、6/6 token 与 64+32 速度）
+     → 正式构建先在 build/desktop-gpu 验证图文与文本，通过后再原子更新 runtime/linux-x64 并跑正式网关自测
+```
+
 ## 原图处理（2026-12-04）
 
 ```text

@@ -1,0 +1,92 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// High-bandwidth Qwen3.5 INT4 Group-64 GEMV v2 (L = 1 decode, Intel desktop subgroup path):
+//  - 100% contiguous uint32 weight reads across 32 lanes (128B aligned burst, zero stride gap!)
+//  - 4 output rows per workgroup sharing X in registers (4x fewer X loads)
+//  - FP16 packed (zero_adj, scale) cuts scale bandwidth in HALF (saves 47 MB/token!)
+//  - Hardware subgroupAdd reduction (safe for any gl_SubgroupSize = 8/16/32)
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf  { vec4 X4[];  };
+layout(set = 0, binding = 1) buffer          YBuf  { float Y[];  };
+layout(set = 0, binding = 2) readonly buffer WBuf  { uint Wq4[]; }; // 1 uint = 4 bytes = 8 nibbles
+layout(set = 0, binding = 3) readonly buffer ZSBuf { uint Wzs[]; }; // packHalf2x16(zero_adj, scale)
+
+layout(push_constant) uniform PC {
+    int M;
+    int K;          // multiple of 64
+    int w_u32_off;  // offset into Wq4 in uint units
+    int zs_off;     // offset into Wzs in uint units
+    int add_res;
+    int x_off;      // offset into X4 in vec4 units
+    int y_off;      // offset into Y in float units
+} pc;
+
+shared vec4 s_sub[4]; // supports up to 4 subgroups per 32-thread WG (subgroupSize >= 8)
+
+void dot8(uint u, vec4 a, vec4 b, float sx, vec2 zs, inout float acc) {
+    vec4 q0 = vec4(
+        float((u >>  4u) & 15u), float((u >>  0u) & 15u),
+        float((u >> 12u) & 15u), float((u >>  8u) & 15u)
+    );
+    vec4 q1 = vec4(
+        float((u >> 20u) & 15u), float((u >> 16u) & 15u),
+        float((u >> 28u) & 15u), float((u >> 24u) & 15u)
+    );
+    float sqx = dot(q0, a) + dot(q1, b);
+    acc += sqx * zs.y + sx * zs.x;
+}
+
+void main() {
+    int tid = int(gl_LocalInvocationID.x);
+    int m0 = int(gl_WorkGroupID.x) * 4;
+    int m1 = min(m0 + 1, pc.M - 1);
+    int m2 = min(m0 + 2, pc.M - 1);
+    int m3 = min(m0 + 3, pc.M - 1);
+
+    int K8 = pc.K >> 3; // number of uint32 weight words per row (128 for K=1024)
+    int G  = pc.K >> 6; // groups of 64 (16 for K=1024)
+
+    int r0 = pc.w_u32_off + m0 * K8;
+    int r1 = pc.w_u32_off + m1 * K8;
+    int r2 = pc.w_u32_off + m2 * K8;
+    int r3 = pc.w_u32_off + m3 * K8;
+
+    int z0 = pc.zs_off + m0 * G;
+    int z1 = pc.zs_off + m1 * G;
+    int z2 = pc.zs_off + m2 * G;
+    int z3 = pc.zs_off + m3 * G;
+
+    vec4 acc = vec4(0.0);
+    for (int j = tid; j < K8; j += 32) {
+        int xb = pc.x_off + (j << 1);
+        vec4 a = X4[xb + 0];
+        vec4 b = X4[xb + 1];
+        float sx = (a.x + a.y + a.z + a.w) + (b.x + b.y + b.z + b.w);
+        int g = j >> 3;
+
+        dot8(Wq4[r0 + j], a, b, sx, unpackHalf2x16(Wzs[z0 + g]), acc.x);
+        dot8(Wq4[r1 + j], a, b, sx, unpackHalf2x16(Wzs[z1 + g]), acc.y);
+        dot8(Wq4[r2 + j], a, b, sx, unpackHalf2x16(Wzs[z2 + g]), acc.z);
+        dot8(Wq4[r3 + j], a, b, sx, unpackHalf2x16(Wzs[z3 + g]), acc.w);
+    }
+
+    acc = subgroupAdd(acc);
+    if (gl_NumSubgroups > 1u) {
+        if (subgroupElect()) s_sub[gl_SubgroupID] = acc;
+        barrier();
+        if (tid == 0) {
+            vec4 sum = vec4(0.0);
+            for (uint i = 0u; i < gl_NumSubgroups; i++) sum += s_sub[i];
+            acc = sum;
+        }
+    }
+
+    if (tid == 0) {
+        if (m0 < pc.M) { int i = pc.y_off + m0; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.x) : acc.x; }
+        if (m0 + 1 < pc.M) { int i = pc.y_off + m0 + 1; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.y) : acc.y; }
+        if (m0 + 2 < pc.M) { int i = pc.y_off + m0 + 2; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.z) : acc.z; }
+        if (m0 + 3 < pc.M) { int i = pc.y_off + m0 + 3; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.w) : acc.w; }
+    }
+}

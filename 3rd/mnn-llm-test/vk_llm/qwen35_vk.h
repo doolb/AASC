@@ -10,7 +10,7 @@ public:
     Qwen35VkRuntime() = default;
     ~Qwen35VkRuntime();
 
-    bool init(const Qwen35Model& model, int max_seq = 512, int max_prefill = 128);
+    bool init(const Qwen35Model& model, int max_seq = 512, int max_prefill = 128, const char* force_kernel = nullptr);
     void reset_state();
     void destroy();
 
@@ -20,6 +20,7 @@ public:
                 const float* embeddings = nullptr, const float* angles = nullptr, const float* deepstack = nullptr);
 
     const char* device_name() const { return device_name_; }
+    const char* kernel_name() const { return kernel_name_; }
 
 private:
     struct Buf {
@@ -78,6 +79,7 @@ private:
     VkFence fence_ = VK_NULL_HANDLE;
     VkDescriptorPool desc_pool_ = VK_NULL_HANDLE;
     char device_name_[256] = {};
+    char kernel_name_[64] = "v3-uvec4";
 
     VkDescriptorSetLayout dsl_2_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout dsl_3_ = VK_NULL_HANDLE;

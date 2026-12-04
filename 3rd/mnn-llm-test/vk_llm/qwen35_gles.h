@@ -29,6 +29,7 @@ public:
     int forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits = nullptr);
 
     const char* device_name() const { return renderer_.c_str(); }
+    const char* kernel_name() const { return "gles-mrt4-fp16"; }
 
 private:
 #if defined(__ANDROID__) || defined(ENABLE_GLES)

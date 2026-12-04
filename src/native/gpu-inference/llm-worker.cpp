@@ -105,7 +105,7 @@ int main() {
         std::ifstream configFile(directory + "/llm_config.json"); const auto config = json::parse(configFile);
         tokenizer->set_chat_template(config.at("jinja").at("chat_template"), config.at("jinja").value("eos", "<|im_end|>"));
         aasc_gpu::VisionEncoder vision; vision.load(directory);
-        send({{"type", "ready"}, {"device", gpu.device_name()}, {"backend", "qwen-vulkan+vision-vulkan"}});
+        send({{"type", "ready"}, {"device", gpu.device_name()}, {"backend", "qwen-vulkan+vision-vulkan"}, {"kernel", gpu.kernel_name()}});
         while (std::getline(std::cin, line)) {
             json request;
             try {
@@ -161,7 +161,7 @@ int main() {
                 const double decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
                 send({{"type", "result"}, {"id", request.at("id")}, {"text", chunks.text},
                     {"usage", {{"prompt_tokens", count}, {"completion_tokens", generated}, {"total_tokens", count + generated}}},
-                    {"metrics", {{"visionMs", prompt.images ? visionMs : 0}, {"prefillMs", prefillMs}, {"decodeMs", decodeMs}, {"images", prompt.images}, {"imageGrids", prompt.imageGrids}, {"nextPosition", prompt.nextPosition}}}});
+                    {"metrics", {{"kernel", gpu.kernel_name()}, {"visionMs", prompt.images ? visionMs : 0}, {"prefillMs", prefillMs}, {"decodeMs", decodeMs}, {"images", prompt.images}, {"imageGrids", prompt.imageGrids}, {"nextPosition", prompt.nextPosition}}}});
             } catch (const std::exception& failure) { send({{"type", "error"}, {"id", request.value("id", "")}, {"error", failure.what()}}); }
         }
     } catch (const std::exception& failure) { send({{"type", "fatal"}, {"error", failure.what()}}); return 1; }

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #define LLM_VK_CHECK(x) do { \
@@ -152,11 +153,12 @@ VkDescriptorSet Qwen35VkRuntime::alloc_ds(VkDescriptorSetLayout dsl, const std::
     return ds;
 }
 
-bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefill) {
+bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefill, const char* force_kernel) {
     destroy();
     model_ = &model;
     max_seq_ = max_seq;
     max_prefill_ = max_prefill;
+    strncpy(kernel_name_, "v3-uvec4", sizeof(kernel_name_) - 1);
 
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "qwen35_vk", 1, "e", 1, VK_API_VERSION_1_1};
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nullptr, 0, &ai, 0, nullptr, 0, nullptr};
@@ -207,8 +209,46 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     dsl_7_ = mk_ssbo_dsl(device_, 7);
     dsl_8_ = mk_ssbo_dsl(device_, 8);
 
-    if (!create_pipe(spv_llm_q4_gemv, sizeof(spv_llm_q4_gemv), dsl_4_, sizeof(GemvPC), pl_gemv_, pipe_gemv_)) return false;
-    if (!create_pipe(spv_llm_q4_gemm, sizeof(spv_llm_q4_gemm), dsl_4_, sizeof(GemmPC), pl_gemm_, pipe_gemm_)) return false;
+    // 按 Intel 桌面及 Vulkan Compute Subgroup 算术能力选择 v2 内核；支持 AASC_LLM_KERNEL=v2|v3|auto 显式覆盖
+    const char* req_kernel = (force_kernel && *force_kernel) ? force_kernel : std::getenv("AASC_LLM_KERNEL");
+    bool has_subgroup = false;
+    if (props.apiVersion >= VK_API_VERSION_1_1) {
+        VkPhysicalDeviceSubgroupProperties sg{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES, nullptr};
+        VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg};
+        vkGetPhysicalDeviceProperties2(phys_dev_, &props2);
+        const VkSubgroupFeatureFlags need = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
+        has_subgroup = ((sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0) &&
+                       ((sg.supportedOperations & need) == need) &&
+                       (sg.subgroupSize >= 8u);
+    }
+    bool want_v2 = false;
+    if (req_kernel && strcmp(req_kernel, "v3") == 0) {
+        want_v2 = false;
+    } else if (req_kernel && strcmp(req_kernel, "v2") == 0) {
+        want_v2 = has_subgroup;
+    } else {
+        want_v2 = (props.vendorID == 0x8086u) && has_subgroup;
+    }
+
+    bool use_v2 = false;
+    if (want_v2) {
+        if (create_pipe(spv_llm_q4_gemv_v2, sizeof(spv_llm_q4_gemv_v2), dsl_4_, sizeof(GemvPC), pl_gemv_, pipe_gemv_) &&
+            create_pipe(spv_llm_q4_gemm_v2, sizeof(spv_llm_q4_gemm_v2), dsl_4_, sizeof(GemmPC), pl_gemm_, pipe_gemm_)) {
+            use_v2 = true;
+            strncpy(kernel_name_, "v2-intel-subgroup", sizeof(kernel_name_) - 1);
+        } else {
+            // v2 管线创建失败时清理并回退 v3，确保不破坏其他 GPU 可用性
+            if (pipe_gemv_) { vkDestroyPipeline(device_, pipe_gemv_, nullptr); pipe_gemv_ = VK_NULL_HANDLE; }
+            if (pl_gemv_) { vkDestroyPipelineLayout(device_, pl_gemv_, nullptr); pl_gemv_ = VK_NULL_HANDLE; }
+            if (pipe_gemm_) { vkDestroyPipeline(device_, pipe_gemm_, nullptr); pipe_gemm_ = VK_NULL_HANDLE; }
+            if (pl_gemm_) { vkDestroyPipelineLayout(device_, pl_gemm_, nullptr); pl_gemm_ = VK_NULL_HANDLE; }
+        }
+    }
+    if (!use_v2) {
+        if (!create_pipe(spv_llm_q4_gemv, sizeof(spv_llm_q4_gemv), dsl_4_, sizeof(GemvPC), pl_gemv_, pipe_gemv_)) return false;
+        if (!create_pipe(spv_llm_q4_gemm, sizeof(spv_llm_q4_gemm), dsl_4_, sizeof(GemmPC), pl_gemm_, pipe_gemm_)) return false;
+        strncpy(kernel_name_, "v3-uvec4", sizeof(kernel_name_) - 1);
+    }
     if (!create_pipe(spv_llm_rmsnorm, sizeof(spv_llm_rmsnorm), dsl_3_, sizeof(RmsPC), pl_rms_, pipe_rms_)) return false;
     if (!create_pipe(spv_llm_deltanet_conv, sizeof(spv_llm_deltanet_conv), dsl_4_, sizeof(ConvPC), pl_conv_, pipe_conv_)) return false;
     if (!create_pipe(spv_llm_deltanet_recur, sizeof(spv_llm_deltanet_recur), dsl_7_, sizeof(RecurPC), pl_recur_, pipe_recur_)) return false;

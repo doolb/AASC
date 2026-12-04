@@ -44,7 +44,7 @@ async function generateShaders(target) {
             'mha_qk', 'mha_softmax', 'mha_pv', 'fsmn_conv', 'gfx_fullscreen_vert', 'gfx_embed_pe', 'gfx_ln_stats',
             'gfx_ln_apply', 'gfx_qlinear', 'gfx_mha_qk', 'gfx_sm_stats', 'gfx_mha_pv', 'gfx_fsmn', 'gfx_copy', 'gfx_ctc_argmax'],
         vp_shaders_spv: ['vp_conv1x1', 'vp_conv3x3', 'vp_conv1x1_fp16', 'vp_conv3x3_fp16', 'vp_stats_pool'],
-        llm_shaders_spv: ['llm_q4_gemv', 'llm_q4_gemm', 'llm_rmsnorm', 'llm_deltanet_conv', 'llm_deltanet_recur',
+        llm_shaders_spv: ['llm_q4_gemv', 'llm_q4_gemm', 'llm_q4_gemv_v2', 'llm_q4_gemm_v2', 'llm_rmsnorm', 'llm_deltanet_conv', 'llm_deltanet_recur',
             'llm_qk_rope', 'llm_gqa_attn', 'llm_swiglu', 'llm_argmax', 'llm_deepstack']
     };
     for (const [header, names] of Object.entries(groups)) {

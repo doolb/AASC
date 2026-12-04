@@ -42,7 +42,7 @@ static int run_verify(const char* label, Qwen35Model& model, const Qwen35Tokeniz
     GpuRt gpu;
     if (!gpu.init(model, 512, 128)) { fprintf(stderr, "%s init failed\n", label); return 1; }
 
-    printf("\n=== Numerical Verification: %s [%s] vs CPU FP32 ===\n", label, gpu.device_name());
+    printf("\n=== Numerical Verification: %s [%s | %s] vs CPU FP32 ===\n", label, gpu.device_name(), gpu.kernel_name());
     std::vector<float> cpu_logits, gpu_logits;
     int c0 = cpu.forward(prompt_ids, 0, &cpu_logits);
     int g0 = gpu.forward(prompt_ids, 0, &gpu_logits);
@@ -75,7 +75,7 @@ static int run_gpu_bench(const char* label, Qwen35Model& model, const Qwen35Toke
     GpuRt gpu;
     if (!gpu.init(model, 512, 128)) { fprintf(stderr, "%s init failed\n", label); return 1; }
     double gpu_init_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ti0).count();
-    printf("%s [%s] init + upload 449MB weights in %.1f ms\n", label, gpu.device_name(), gpu_init_ms);
+    printf("%s [%s | %s] init + upload 449MB weights in %.1f ms\n", label, gpu.device_name(), gpu.kernel_name(), gpu_init_ms);
 
     // Warmup 1 token
     gpu.forward({prompt_ids[0]}, 0);
@@ -145,6 +145,7 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--gles") == 0) { run_gles = true; run_vk = false; }
         else if (strcmp(argv[i], "--verify") == 0) { verify = true; }
         else if (strcmp(argv[i], "--bench64") == 0) { bench_64_32 = true; }
+        else if (strcmp(argv[i], "--kernel") == 0 && i + 1 < argc) { setenv("AASC_LLM_KERNEL", argv[++i], 1); }
     }
 
     auto t0 = std::chrono::steady_clock::now();

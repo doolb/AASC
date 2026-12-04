@@ -1,8 +1,22 @@
+### Intel 桌面 LLM v2 推理内核
+
+- ✅ [2026-12-04] 恢复原始 Qwen3.5 Vulkan Compute v2 着色器（四行 `uint32` + `subgroupAdd` GEMV 与 8-token + `subgroupAdd` GEMM）并接入正式桌面服务端，按 Intel 设备与 Vulkan Compute Subgroup 能力自动启用、非 Intel 或失败自动回退 v3。
+  - 新增 `3rd/mnn-llm-test/vk_llm/shaders/llm_q4_gemv_v2.comp`、`llm_q4_gemm_v2.comp`，更新 `qwen35_vk.h/.cpp`、`build_linux.sh`、`vk_llm_main.cpp`、`scripts/ops/prepare-gpu-inference.js` 及 `src/native/gpu-inference/llm-worker.cpp`（`ready` 与 `metrics.kernel` 透出实际内核），已通过 `npm run prepare:gpu-inference` 原子更新 `src/native/gpu-inference/runtime/linux-x64`。
+  - 独立 CLI 在 Intel HD 610 上与 CPU FP32 对照 `logit cos = 0.9999905 ~ 0.9999976`（6/6 匹配）、`64+32` 达 Prefill `22.83 tok/s` / Decode `15.25 tok/s`；正式 `aasc-llm-worker` 64-token 同输入 A/B 实测 v2 Decode `15.50 tok/s` vs v3 `6.01 tok/s`（2.58×，输出一致），多模态 WebP/双图 Decode 达 `14.33~14.80 tok/s`。
+  - `npm run test:gpu-inference` 24/24、桌面真实图文 8/8、正式网关 `npm run test:gpu-inference:service` 5/5 全部通过，线上 `https://127.0.0.1:8081` 重建后 64-token 端到端 `5614.4 ms`；design/spec/task/todo 同步更新，`servicePackage` 保持 `true`。
+
 ### 桌面 LLM 原图处理
 
 - ✅ [2026-12-04] 参考 llama.cpp 修复原图比例和图文生成位置，并支持 WebP 原图解码。
   - `vision-encoder.cpp`、`vision-layout.h`、`llm-worker.cpp` 按比例生成矩形网格、限制视觉 token，并分离缓存位置与多模态旋转位置；WebP 使用本机 libwebp.so.7。MNN 模型及网关协议保留。
   - GPU 测试 24/24、服务端控制 6/6、桌面真实图文 8/8；横竖图 GPU 与 CPU 特征余弦最低 0.999999924，真实网关流式 WebP 可识别左右红蓝。本机运行资源已更新，实际 Page Assist 扩展 UI 待验收。
+
+### 工作区构建产物清理
+
+- ✅ [2026-12-04] 清理AASC目录下临时测试二进制与编译中间产物，共26,772个文件、18,144,042,057字节（约18.1GB）。
+  - 覆盖临时WPF/Streamer发布副本、remote-gamepad及相关.NET bin/obj、Android build/.cxx和tmp测试副本；按已核对普通文件清单精确删除，不递归删除工作区、不跟随符号链接。
+  - 保留源码、测试报告/清单、Git跟踪文件、模型、第三方依赖、运行所需构建和正式release/分发资源。核验无新增Git跟踪文件删除；正式WPF分发fb1002fb665b的506个文件SHA-256通过，Offline状态不变。
+  - 清理摘要：tmp/binary-cleanup-20261204-summary.json；后续重跑测试需重新生成对应编译产物。本次无代码、功能或配置规则变更，仅记录构建产物维护。
 
 ### 独立 CPU 微软 TTS
 
@@ -15573,3 +15587,8 @@ TTS最终构建进度（2026-10-14）：code-v75.zip 17,721,484字节，SHA256 1
 
 - ✅ [2026-11-30] 本机 master 获取并快进同步远端 48 个提交，更新至 `5ee6be2d`。
   - 同步前的本地改动（含未跟踪文件）保存在 `codex-before-sync-2026-11-30` stash；经用户确认，合并 Retop 的 4 份文档及 `engine.js` 导出列表冲突，保留双方内容。语法检查及 5 组相关自测通过，本机改动保持未提交；详情见 `subproject/retop/docs/changelog.md`。
+
+### 分发目录资源维护
+
+- ✅ [2026-12-04] VirtualDesktop withplugin 分发目录历史备份仅保留一组。
+  - 保留 `codec-before-20261202-0441d46b021a` 的 EXE、Host、SDK、清单并校验 SHA-256 未变化；精确删除旧地址备份及重复原版备份，当前程序、配置、安装脚本未修改。同步分发目录 `changlog.txt`。

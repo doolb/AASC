@@ -11,6 +11,8 @@ mkdir -p "$DIR/build"
 SHADERS=(
     llm_q4_gemv
     llm_q4_gemm
+    llm_q4_gemv_v2
+    llm_q4_gemm_v2
     llm_rmsnorm
     llm_deltanet_conv
     llm_deltanet_recur
@@ -22,9 +24,14 @@ SHADERS=(
 )
 
 for s in "${SHADERS[@]}"; do
-    # Use SPIR-V 1.0 without aggressive NDK28 spirv-opt transforms (Adreno 540 Android 9 driver miscompiles glslc -O SPIR-V 1.3!)
-    glslangValidator -V --target-env vulkan1.0 "$DIR/shaders/${s}.comp" -o "$DIR/build/${s}.spv" >/dev/null
-    "$SPIRV_VAL" --target-env vulkan1.0 "$DIR/build/${s}.spv"
+    # v2 subgroup 着色器需 Vulkan 1.1 (SPIR-V 1.3)；其余通用着色器维持 Vulkan 1.0 兼容旧驱动
+    if [[ "$s" == *_v2 ]]; then
+        TARGET_ENV="vulkan1.1"
+    else
+        TARGET_ENV="vulkan1.0"
+    fi
+    glslangValidator -V --target-env "$TARGET_ENV" "$DIR/shaders/${s}.comp" -o "$DIR/build/${s}.spv" >/dev/null
+    "$SPIRV_VAL" --target-env "$TARGET_ENV" "$DIR/build/${s}.spv"
 done
 
 python3 - "$DIR/build" "${SHADERS[@]}" << 'PYEOF'

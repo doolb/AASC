@@ -1,5 +1,9 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## Intel 桌面 v2 推理内核（2026-12-04）
+
+2026-12-04：已从本轮历史会话记录中完整恢复原始 v2 着色器（`llm_q4_gemv_v2.comp` 四行 `uint32` + `subgroupAdd`、`llm_q4_gemm_v2.comp` 8-token + `subgroupAdd`，`local_size_x=32`），并在 `Qwen35VkRuntime` 中按设备能力自动选核：Intel 设备（`vendorID == 0x8086`）且支持 Compute Subgroup Basic/Arithmetic 且 `subgroupSize >= 8` 时启用 `v2-intel-subgroup`，其他 GPU、能力不足、管线创建失败或显式设置 `AASC_LLM_KERNEL=v3` 时自动回退 `v3-uvec4`；原图处理、视觉特征及三轴 mRoPE 逻辑保持不变，并通过 `llm-worker` 的 `ready` 与 `metrics.kernel` 报告实际生效内核。详见 `docs/task/2026-12-04_Intel桌面LLM的v2内核.md`。
+
 ## 原图处理修复（2026-12-04）
 
 参考 llama.cpp 的 Qwen 视觉网格与 mRoPE 处理，桌面 GPU 按原图比例选择 32 像素对齐的矩形网格，每图最多 169 个视觉 token；极端比例还受网格单边上限约束。图文生成分别追踪 KV 缓存位置与多模态旋转位置。保留现有 MNN 视觉模型、GPU 和网关协议；WebP 原图按内容使用系统 libwebp.so.7 解码，不使用 OCR。模型矩形网格及 GPU/CPU 数值已验证；实际 Page Assist 客户端仍待验收。详见 `docs/task/2026-12-04_Qwen原图多模态处理.md`。
