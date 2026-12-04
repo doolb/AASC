@@ -1090,6 +1090,11 @@ async function searchMediaFiles(keyword) {
 }
 
 async function searchInLibrary(libraryId, keyword) {
+    // 与媒体库页面共用索引搜索，避免语音点播再次递归HTTP目录。
+    if (typeof mediaLibraryManager.search === 'function') {
+        const result = await mediaLibraryManager.search(libraryId, keyword, { limit: 50 });
+        return result.items;
+    }
     const matches = [];
     
     async function searchDir(dirPath) {

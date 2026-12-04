@@ -1,3 +1,4 @@
+- [服务端LLM开关与媒体库索引搜索](design/server-llm-media-search.md)
 - [设备级移动语音与统一识别接口](design/device-speech-inference.md)
 - [正式服务端 GPU 推理接入：桌面图像与移动语音](design/desktop-gpu-inference.md)
 - [独立 Qwen3.5 MNN 测试 APK](../3rd/mnn-llm-test/docs/design.md)

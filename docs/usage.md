@@ -1,3 +1,5 @@
+- [服务器LLM开关与媒体库索引搜索](usage/server-llm-media-search.md)
+
 - [正式GPU推理：桌面图文、移动语音后端、APK模型位置及复用与真机自测](usage/gpu-inference.md)
 
 - [Qwen3.5 MNN 独立测试 APK](../3rd/mnn-llm-test/docs/usage.md)

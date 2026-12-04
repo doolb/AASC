@@ -187,7 +187,8 @@ class LlmGatewayService {
         requestTimeoutMs = 120000,
         getDefaultModelMappings = () => [],
         startLocalExecutor = () => {},
-        stopLocalExecutor = () => {}
+        stopLocalExecutor = () => {},
+        localExecutorEnabled = false
     }) {
         this.modelManifestService = modelManifestService;
         this.router = router;
@@ -200,14 +201,24 @@ class LlmGatewayService {
         this.localExecutorUsers = 0;
         this.startLocalExecutor = startLocalExecutor;
         this.stopLocalExecutor = stopLocalExecutor;
+        this.localExecutorEnabled = localExecutorEnabled === true;
     }
 
     acquireLocalExecutor() {
-        if (this.localExecutorUsers++ === 0) this.startLocalExecutor();
+        if (this.localExecutorUsers++ === 0 && this.localExecutorEnabled) this.startLocalExecutor();
     }
 
     releaseLocalExecutor() {
         if (this.localExecutorUsers > 0 && --this.localExecutorUsers === 0) this.stopLocalExecutor();
+    }
+
+    // 保留网关使用计数，重新启用时只恢复仍有任务使用的本机执行器。
+    setLocalExecutorEnabled(enabled) {
+        const next = enabled === true;
+        if (next === this.localExecutorEnabled) return;
+        this.localExecutorEnabled = next;
+        if (!next) { this.stopLocalExecutor(); return; }
+        if (this.localExecutorUsers > 0) this.startLocalExecutor();
     }
 
     resolveRequestedModelId(modelName) {

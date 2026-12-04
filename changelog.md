@@ -1,3 +1,17 @@
+### 服务端LLM与媒体库搜索
+
+- ✅ [2026-12-04] 完成服务器本机LLM默认关闭及即时开关、HTTP根目录映射与Linux独立locate索引搜索，已部署并验收。
+  - server-llm-config、LLM网关和server-app复用config.set及AASC权威广播；关闭撤销本机候选、结束请求并释放GPU，代次保护阻止旧ready复活。控制页“设置→服务端”提供开关，本机现已保存false，其他设备及外部API配置保留。
+  - 新增media-library-index/search、媒体查询路由、对应控制页脚本；rootPath走既有库配置CRUD及AASC所属节点。按Apache实际/srv/http与mnt→/mnt映射保留网页前缀；私有updatedb -l 0、原子DB、取消/超时、字面glob、根边界和HTTP候选校验接入媒体库页面及语音点播。目录回退有界且取消后停止HTTP HEAD排队；结果显示相对路径及所在目录。
+  - 开关专项6/6、搜索/真实私有索引/浏览器专项12/12、兼容回归85/85、GPU回归23/23、真实HTTPS/AASC LLM服务5/5通过；修正一条原有夸克卡片测试，未改夸克业务。完整/mnt索引约28MiB、重启复用；实际WAV查询1项，Range206/32字节/RIFF正确。同关键词三次完整请求约109/21/20ms，仅短样本观测。
+  - design/spec/task/usage/self-test及索引同步，完成事项从todo删除。Apache与系统索引配置未改；本机配置、媒体、模型、DB和截图不入Git。Offline min/service/dependencies保留true，其他项保持false，未生成新的APK或签名发布包。
+
+- ✅ [2026-12-04] 按用户要求将方案中的服务器LLM默认值修正为关闭，完成Apache及locate索引范围只读核查。
+  - /etc/httpd/conf/httpd.conf及运行配置确认站点根/srv/http，mnt→/mnt、down→/home/as/Downloads；现有HTTP库指向站点根，映射需保留/mnt网页前缀。HTTP /mnt/aa/为200、/down/为403；/etc/updatedb.conf排除/mnt，locate无该媒体树命中。补充目录符号链接反向映射和应用私有索引建议，更新design/spec/task/todo；未修改Apache、系统索引、业务代码、实际LLM开关、APK或发布状态。
+
+- ✅ [2026-12-04] 完成本机LLM开关与Linux/HTTP媒体索引搜索的现状核查及方案草案。
+  - 新增docs/design/server-llm-media-search.md、docs/spec/server-llm-media-search.md和对应task，更新索引与todo。HTTP根路径语义及代码改动方案待确认；尚未修改业务代码、用户配置、模型、APK或Offline状态，未执行功能测试。
+
 ### 正式服务端 GPU 推理
 
 - ✅ [2026-12-04] 完成设备级语音普通APK公网完整下载验证，LAN/public node-min同步发布通过。

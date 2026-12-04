@@ -3835,6 +3835,13 @@ B 站首页按钮：Chromium 在 320px 视口确认按钮位于工具栏首位�
 ## 设备级语音与统一接口自测
 
 ```text
+npm test:server-llm-control → 缺省false、配置权威值、旧ready、计数启停、其他设备、页面回退
+npm test:media-library-search → 真实私有updatedb/locate、符号链接、HTTP及AASC路由、取消、真实CSS浏览器回归
+npm test:server-llm-control:service → 真实HTTPS/AASC → GPU文本/红图、在途关闭、重新启用 → finally恢复配置
+网页server_llm_media_search → 只读模块和已同步配置 → 不切换LLM、不建立索引
+```
+
+```text
 npm test:device-speech → 配置迁移/隔离、候选筛选、真实multipart处理器和浏览器设备面板
 npm test:device-speech:jvm → 启用代次、异步准备退休、在途任务、关闭前取消下载
 npm test:device-speech:service → 真实HTTPS/AASC、双控制端及重连 → 同接口手机/服务端执行

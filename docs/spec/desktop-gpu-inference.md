@@ -2,6 +2,13 @@
 
 状态：已授权并实现，真实验收结果见对应task。以下以当前代码契约为准。
 
+```text
+服务器本机LLM缺省 → llm.desktopGpuEnabled=false
+带type的配置消息 → config.set成功 → 全控制端权威值同步
+关闭 → 本机代次退休、请求结束及进程释放；重新启用、网关使用计数非零 → 单次恢复GPU执行器
+详细契约 → server-llm-media-search.md
+```
+
 桌面语言采用自研Vulkan内核，视觉采用固定官方MNN Vulkan buffer模块。当前固定模型无deepstack；图像注入image_embeds及模型位置角度，Tokenizer启用LLM_USE_JINJA。
 
 ```text

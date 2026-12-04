@@ -545,6 +545,7 @@ const llmRouter = new LlmRouter({
 });
 const { DesktopLlmExecutor, LOCAL_GPU_ID, MODEL_ID: DESKTOP_GPU_MODEL_ID } = require('../modules/llm/desktop-llm-executor');
 let desktopLlmExecutor = null;
+let desktopLlmGeneration = 0;
 const llmGatewayService = new LlmGatewayService({
     modelManifestService: llmModelManifestService,
     router: llmRouter,
@@ -553,15 +554,18 @@ const llmGatewayService = new LlmGatewayService({
     logger: (event, data) => log('LLM', `${event}: ${JSON.stringify(data)}`),
     requestTimeoutMs: config.get('llm.requestTimeoutMs', 120000),
     getDefaultModelMappings: getLlmDefaultModelMappings,
+    localExecutorEnabled: config.get('llm.desktopGpuEnabled', false) === true,
     startLocalExecutor: startDesktopLlmExecutor,
     stopLocalExecutor: () => {
+        desktopLlmGeneration++;
         llmGatewayService.handleDisplayDisconnect(LOCAL_GPU_ID);
         desktopLlmExecutor?.destroy();
         desktopLlmExecutor = null;
     }
 });
 function startDesktopLlmExecutor() {
-    if (ANDROID_NODE_POLICY.enabled || config.get('llm.desktopGpuEnabled', true) !== true) return;
+    if (desktopLlmExecutor || ANDROID_NODE_POLICY.enabled || config.get('llm.desktopGpuEnabled', false) !== true) return;
+    const generation = ++desktopLlmGeneration;
     try {
     const modelDirectory = llmModelManifestService.getModelDirectory(DESKTOP_GPU_MODEL_ID);
     if (modelDirectory) {
@@ -569,6 +573,8 @@ function startDesktopLlmExecutor() {
             timeoutMs: config.get('llm.requestTimeoutMs', 120000),
             maxQueueLength: config.get('llm.maxQueueLength', 16),
             emit: message => {
+                // 关闭或重建后到达的旧ready/流式回调不能复活已退休执行器。
+                if (generation !== desktopLlmGeneration || config.get('llm.desktopGpuEnabled', false) !== true) return;
                 llmGatewayService.handleDisplayMessage(LOCAL_GPU_ID, message);
                 if (message.type === 'llm.status') broadcastToControls({ type: 'llm.status', ...llmRouter.getDisplayStatus(LOCAL_GPU_ID) });
             } });
@@ -576,6 +582,12 @@ function startDesktopLlmExecutor() {
     }
     } catch (error) { logError('LLM GPU', `本机模型不可用: ${error.message}`); }
 }
+const { createServerLlmConfig } = require('../modules/config/server-llm-config');
+const serverLlmConfig = createServerLlmConfig({ config,
+    isControl: ws => controlClients.has(ws), broadcast: value => broadcastToControls(value),
+    changed: enabled => llmGatewayService.setLocalExecutorEnabled(enabled),
+    supported: !ANDROID_NODE_POLICY.enabled && process.platform === 'linux' && process.arch === 'x64',
+    getStatus: () => llmRouter.getDisplayStatus(LOCAL_GPU_ID) });
 const PLAYBACK_PROGRESS_PERSIST_INTERVAL_MS = 1000;
 const displayProgressPersistAt = new Map();
 const displayConversationTimers = new Map();
@@ -1671,6 +1683,7 @@ async function startServer() {
                 'getVoiceConversationConfig', 'setVoiceConversationConfig',
                 'getAsrLongQueueConfig', 'setAsrLongQueueConfig',
                 'getGpuInferenceConfig', 'setGpuInferenceConfig',
+                'getServerLlmConfig', 'setServerLlmConfig',
                 'getChat2ApiRemoteLoginConfig', 'setChat2ApiRemoteLoginConfig',
                 'getTemporaryConversation', 'clearTemporaryConversation',
                 'startTemporaryConversation',
@@ -4770,7 +4783,8 @@ app.put('/api/aasc/servers/:nodeId/media-libraries/:libraryId', async (req, res)
                 id: req.params.libraryId,
                 name: req.body?.name,
                 readonly: req.body?.readonly,
-                isDefault: req.body?.isDefault
+                isDefault: req.body?.isDefault,
+                rootPath: req.body?.rootPath
             }
         });
         res.json({ status: 'success', ...result });
@@ -6119,6 +6133,7 @@ registerTaskMediaRoutes(app, {
 });
 
 app.get('/api/media-library-providers', (req, res) => res.json({ status: 'success', providers: mediaLibraryManager.listTaskMediaSources() }));
+require('../modules/media/media-library-search-routes').registerMediaSearchRoutes(app, { manager: mediaLibraryManager, registry: aascServerRegistry });
 
 app.get('/api/media-libraries', async (req, res) => {
     try {
@@ -6137,7 +6152,7 @@ app.get('/api/media-libraries', async (req, res) => {
 
 app.post('/api/media-libraries', async (req, res) => {
     try {
-        const { name, type, path: libPath, url, providerId, server, share, domain, username, password, passcode, readonly } = req.body;
+        const { name, type, path: libPath, rootPath, url, providerId, server, share, domain, username, password, passcode, readonly } = req.body;
         
         if (!name) {
             return res.status(400).json({ status: 'error', message: '名称不能为空' });
@@ -6147,6 +6162,7 @@ app.post('/api/media-libraries', async (req, res) => {
             name,
             type: type || 'local',
             path: libPath,
+            rootPath,
             url,
             providerId,
             server,
@@ -6181,11 +6197,12 @@ app.post('/api/media-libraries', async (req, res) => {
 app.put('/api/media-libraries/:id', (req, res) => {
     try {
         const { id } = req.params;
-        const { name, readonly, isDefault } = req.body;
+        const { name, readonly, isDefault, rootPath } = req.body;
         
         const updates = {};
         if (name !== undefined) updates.name = name;
         if (readonly !== undefined) updates.readonly = readonly;
+        if (rootPath !== undefined) updates.rootPath = rootPath;
         
         const config = mediaLibraryManager.updateLibraryConfig(id, updates);
         
@@ -6970,6 +6987,7 @@ async function shutdownManagedRuntimes(exitCode) {
     if (processShutdownStarted) return;
     processShutdownStarted = true;
     try {
+        await mediaLibraryManager.searchService.index.close();
         desktopLlmExecutor?.destroy();
         asr.destroy?.();
         voiceprintService.release();
@@ -9047,6 +9065,7 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'ttsAudioCacheConfig', maxMiB: ttsAudioCache.limits.maxMiB }));
         ws.send(JSON.stringify(asrLongQueueSettings.snapshot()));
         ws.send(JSON.stringify(gpuInferenceConfig.collection()));
+        ws.send(JSON.stringify(serverLlmConfig.snapshot()));
         ws.send(JSON.stringify(doubaoWebViewSettings.snapshot()));
         ws.send(JSON.stringify(remoteLoginSettings.snapshot()));
         ws.send(JSON.stringify(ttsProviderWs.snapshot()));
@@ -10865,6 +10884,7 @@ async function handleControlMessageFallback(data, ws) {
 
     if (asrLongQueueSettings.handle(ws, data)) return;
     if (await gpuInferenceConfig.handle(data, ws)) return;
+    if (await serverLlmConfig.handle(data, ws)) return;
     if (doubaoWebViewSettings.handle(ws, data)) return;
     if (remoteLoginSettings.handle(ws, data)) return;
 

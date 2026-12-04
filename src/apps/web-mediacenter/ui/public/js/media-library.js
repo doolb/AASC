@@ -1396,6 +1396,7 @@ const MediaLibrary = {
     },
 
     renderLibraryToolbarState() {
+        window.MediaLibrarySearchUi?.sync();
         const writable = Boolean(this.currentLibrary && !this.currentLibrary.readonly);
         document.querySelectorAll('[data-media-write-control]').forEach(element => {
             element.style.display = writable ? '' : 'none';
@@ -1415,6 +1416,7 @@ const MediaLibrary = {
 
     async loadContent(path) {
         if (!this.currentLibrary) return;
+        window.MediaLibrarySearchUi?.leave();
 
         this.currentPath = path;
         const libraryId = this.currentLibrary.id;
@@ -2678,6 +2680,11 @@ const MediaLibrary = {
                         <label>URL</label>
                         <input type="text" id="libUrl" placeholder="例如: http://192.168.1.100/media">
                     </div>
+                    <div class="form-group http-search-only" style="display:none;">
+                        <label>索引根路径（可选）</label>
+                        <input type="text" id="libRootPath" placeholder="例如: /srv/http">
+                        <small>填写目标服务器上与URL对应的目录；搜索保留目录符号链接的网页路径。</small>
+                    </div>
                     <div class="form-group task-only" style="display:none;">
                         <label>媒体源</label>
                         <select id="libTaskProvider"><option value="">请先启动媒体源任务</option></select>
@@ -2782,6 +2789,11 @@ const MediaLibrary = {
                         </select>
                         <small style="color: rgba(255,255,255,0.5);">类型创建后不可修改</small>
                     </div>
+                    ${['http', 'https'].includes(lib.type) ? `<div class="form-group">
+                        <label>索引根路径（可选）</label>
+                        <input type="text" id="libRootPath" value="${this._escapeHtml(lib.rootPath || '')}" placeholder="例如: /srv/http">
+                        <small>目标服务器上与HTTP URL对应的目录。</small>
+                    </div>` : ''}
                     <div class="form-group">
                         <label class="checkbox-label">
                             <input type="checkbox" id="libReadonly" ${lib.readonly ? 'checked' : ''} ${['quark', 'task'].includes(lib.type) ? 'disabled' : ''}>
@@ -2806,6 +2818,7 @@ const MediaLibrary = {
     },
     
     onTypeChange(type) {
+        document.querySelectorAll('.http-search-only').forEach(el => { el.style.display = ['http', 'https'].includes(type) ? 'block' : 'none'; });
         document.querySelectorAll('.http-only').forEach(el => {
             el.style.display = (type === 'http' || type === 'webdav' || type === 'smb') ? 'block' : 'none';
         });
@@ -2836,6 +2849,7 @@ const MediaLibrary = {
             config.path = document.getElementById('libPath').value.trim() || './uploads';
         } else if (type === 'http' || type === 'webdav') {
             config.url = document.getElementById('libUrl').value.trim();
+            if (type === 'http') config.rootPath = document.getElementById('libRootPath')?.value.trim() || '';
             config.username = document.getElementById('libUsername').value.trim();
             config.password = document.getElementById('libPassword').value;
             if (!config.url) {
@@ -2906,6 +2920,7 @@ const MediaLibrary = {
             readonly: document.getElementById('libReadonly').checked,
             isDefault: document.getElementById('libDefault').checked
         };
+        if (['http', 'https'].includes(library.type)) updates.rootPath = document.getElementById('libRootPath')?.value.trim() || '';
         
         try {
             const res = await fetch(request.url, {

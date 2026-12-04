@@ -387,7 +387,7 @@ class Config extends DataSnapshot {
         },
         // 本地 LLM 路由参数；模型清单和具体模型文件仍由 res/models/llm 管理。
         llm: {
-            desktopGpuEnabled: true,
+            desktopGpuEnabled: false,
             maxQueueLength: 16,
             requestTimeoutMs: 120000,
             defaultModelMappings: DEFAULT_LLM_MODEL_MAPPINGS

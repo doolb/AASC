@@ -28,6 +28,8 @@
 
 ## 配置与生命周期
 
+2026-12-04：服务器本机LLM新增运行时开关，llm.desktopGpuEnabled默认false；启用后仍使用本节GPU图文执行器，关闭即撤销本机路由并释放进程，网关和其他设备保留独立生命周期。配置及验收见[LLM开关与媒体搜索设计](server-llm-media-search.md)。
+
 移动语音权威配置现按设备稳定displayId保存{enabled,asr,voiceprint}，两项推理分别保存{backend,smooth}。backend仅允许opengl-mrt4-fp16与vulkan-mrt4-fp16，缺省OpenGL、防卡顿false。控制端在设备能力设置中发送带type、displayId的setGpuInferenceConfig，服务端复用设备状态保存流程，经config.set持久化后广播全部控制端并只下发目标设备；重连补发该设备快照，不增加HTTP配置接口。历史全局配置仅用于首次迁移。设备级后续实现及验收见[设备级语音设计](device-speech-inference.md)。
 
 APK串行应用配置，引擎锁覆盖推理、换代与释放；新引擎创建成功后替换，失败保留旧引擎并报告错误。状态展示实际backend、ready、device、smooth及实际小块调度；旧APK缺桥明确提示更新。GPU失败报告能力不可用，不回退CPU。开启防卡顿时请求低优上下文/队列并缩小提交批次，无法保证所有驱动提供硬件低优。

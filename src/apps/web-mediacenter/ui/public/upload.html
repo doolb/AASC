@@ -204,6 +204,14 @@
                         </div>
                     </div>
                     <div class="media-library-toolbar" id="mediaLibraryToolbar">
+                        <div id="librarySearchBar" class="media-library-searchbar" hidden>
+                            <input id="librarySearchInput" type="search" maxlength="256" placeholder="搜索当前媒体库的文件名" onkeydown="if(event.key==='Enter') MediaLibrarySearchUi.search()">
+                            <button type="button" onclick="MediaLibrarySearchUi.search()">搜索</button>
+                            <button type="button" onclick="MediaLibrarySearchUi.clear()">清除</button>
+                            <button id="libraryIndexRefresh" type="button" onclick="MediaLibrarySearchUi.refreshIndex()">建立/刷新索引</button>
+                            <span id="librarySearchStatus" role="status"></span>
+                            <span id="libraryIndexStatus" role="status"></span>
+                        </div>
                         <div class="media-library-breadcrumb" id="mediaLibraryBreadcrumb">
                             <span class="breadcrumb-item">根目录</span>
                         </div>
@@ -920,6 +928,11 @@
             </div>
             <div class="section" style="margin-top: 24px;">
                 <h2>服务端</h2>
+                <div class="control-item">
+                    <label><input type="checkbox" id="serverLlmEnabledCheck" disabled> 启用服务器本地LLM</label>
+                    <div id="serverLlmConfigStatus" role="status">默认关闭，等待服务器配置</div>
+                    <div class="routing-hint">关闭会释放本机模型；LLM网关仍可使用其他已启用设备。</div>
+                </div>
                 <div class="control-item" style="margin-top: 12px;">
                     <label for="serverPortInput">服务器端口</label>
                     <div class="control-buttons" style="align-items: center;">
@@ -1361,10 +1374,12 @@
     <script src="js/quark-cache-progress.js"></script>
     <script src="js/background-media-control.js"></script>
     <script src="js/media-library.js"></script>
+    <script src="js/media-library-search.js"></script>
     <script src="js/media-masonry.js"></script>
     <script src="js/device-list.js"></script>
     <script src="js/server-list.js"></script>
     <script src="js/websocket.js"></script>
+    <script src="js/server-llm-settings.js"></script>
     <script src="js/display-background-glow.js"></script>
     <script src="js/android-color-picker.js" defer></script>
     <script src="js/control-mode-utils.js"></script>

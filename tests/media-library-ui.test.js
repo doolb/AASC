@@ -133,16 +133,24 @@ test('远程媒体没有直连地址时播放主服务器代理地址而不是�
 
 
 test('夸克标签归集已有分享，普通媒体库标签不显示分享', () => {
-    const { api, elements } = createMediaLibraryContext();
+    const { api, elements, context } = createMediaLibraryContext();
     api.libraries = [{ id: 'local', name: '普通库', type: 'local' }, { id: 'old', name: '已有分享', type: 'quark' }];
     api.activeTab = 'libraries';
     api.renderLibraryList();
     assert.match(elements.mediaLibraryList.innerHTML, /普通库/);
     assert.doesNotMatch(elements.mediaLibraryList.innerHTML, /已有分享/);
     api.activeTab = 'quark';
-    api.renderLibraryList();
-    assert.match(elements.mediaLibraryList.innerHTML, /已有分享/);
-    assert.doesNotMatch(elements.mediaLibraryList.innerHTML, /普通库/);
+    // 分享已使用独立卡片容器，断言真实渲染入口和目标容器。
+    const element = () => ({ children: [], ownText: '',
+        append(...nodes) { this.children.push(...nodes); }, appendChild(node) { this.children.push(node); },
+        replaceChildren(...nodes) { this.children = nodes; },
+        set textContent(value) { this.ownText = value; },
+        get textContent() { return this.ownText + this.children.map(child => child.textContent).join(''); } });
+    context.document.createElement = element;
+    elements.quarkShareList = element();
+    api.renderQuarkShares();
+    assert.match(elements.quarkShareList.textContent, /已有分享/);
+    assert.doesNotMatch(elements.quarkShareList.textContent, /普通库/);
 });
 
 test('识别分享 URL 查询参数和分享文案中的提取码', () => {

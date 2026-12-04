@@ -1,6 +1,16 @@
 # 媒体库功能实现文档
 
 ```text
+媒体库页面/语音点播、关键词 → MediaLibraryManager.search → MediaLibrarySearch
+HTTP配置rootPath → 原库CRUD持久化 → AASC所属节点应用
+根目录及目录符号链接 → 真实目录与网页前缀映射 → 独立locate DB
+字面关键词、NUL候选 → 根边界/实际文件/HTTP可访问性验证 → 原提供器URL
+无可用索引或无命中 → 有界遍历 → 截断及状态随响应返回
+建立/刷新索引 → 应用私有updatedb → 临时DB原子替换；取消/失败保留旧DB
+完整伪代码及边界 → server-llm-media-search.md
+```
+
+```text
 分类标签 → 横向排列 → 容器溢出时水平滚动；选中态使用主题色
 本地/远程媒体条目 → 封面铺满卡片 → 渐变底层显示名称和状态
 悬停或键盘聚焦 → 显示播放、背景、下载、删除等原操作

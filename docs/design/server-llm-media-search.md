@@ -1,0 +1,56 @@
+# 服务端LLM开关与媒体库索引搜索
+
+状态：2026-12-04已实现并部署到当前服务，专项、兼容回归及真实HTTPS/AASC验收通过；未构建APK或签名Offline发布包。
+
+## 用户需求与范围
+
+为服务器本机LLM增加运行时开关；优化媒体库搜索，在Linux利用locate索引；HTTP媒体库可配置根路径，参与命中文件到媒体URL的匹配。移动LLM保持既有CPU方式，设备级语音设置沿用现有实现。
+
+用户进一步要求“llm默认关闭，你看下apache的目录”。已通过Apache配置和现有库配置确定本机HTTP根路径的实际含义：当前名为mnt的库URL为http://192.168.1.39，根路径应对应站点根/srv/http。该目录中的mnt符号链接指向/mnt；/mnt/aa/a.mp4应映射到该库内/mnt/aa/a.mp4，而不是/aa/a.mp4。根路径仍是可配置项，其他节点按各自部署填写。
+
+## 现状证据
+
+- config-app-service已声明llm.desktopGpuEnabled=true，server-app仅在startDesktopLlmExecutor启动时读取；没有对应控制端远端配置消息和即时启停流程。
+- LlmGatewayService已有本机执行器使用计数、startLocalExecutor/stopLocalExecutor，llm-server任务负责公共网关生命周期，LlmRouter可选择其他就绪设备。
+- voice-command-app-service.searchMediaFiles/searchInLibrary逐库逐目录递归list，HTTP列表还会补HEAD；MediaLibraryManager尚无共用search入口，HTTP库也没有本地根目录字段。
+- 本机存在/usr/bin/locate，实际为plocate，支持NUL分隔和忽略大小写；不把本机安装情况当作所有Linux/Android节点的保证。
+- 媒体库已有本机管理及AASC远端media.library.*流程，复用该流程保存新增字段，不另建重复配置接口。
+
+## Apache及系统索引核查
+
+- 运行中的/usr/bin/httpd使用/etc/httpd/conf/httpd.conf；httpd -t -D DUMP_RUN_CFG确认DocumentRoot=/srv/http。目录允许Indexes和FollowSymLinks，.htaccess未配置该媒体路径的Rewrite。
+- /srv/http/mnt → /mnt；HTTP /mnt/aa/返回200。/srv/http/down → /home/as/Downloads，但HTTP /down/返回403，不能仅凭本地文件存在就宣称此映射可播放。
+- /etc/updatedb.conf的PRUNEPATHS包含/mnt；当前/var/lib/plocate/plocate.db更新时间为2026-12-04 00:21 +0800。locate抽查^/mnt/无命中，^/srv/http/有目录项；系统索引不含该媒体树，并非缺少locate命令。
+- config/config.json当前显式保存llm.desktopGpuEnabled=true；本轮只读检查，没有修改该用户配置。用户要求的默认关闭必须落实到缺省定义、启动回退和控制端初始状态，运行配置启停另走既有权威配置流程。
+
+## 已实现行为
+
+### 服务端LLM
+
+控制端设置页增加“服务器本地LLM”开关，使用已有llm.desktopGpuEnabled，按用户要求缺省false；同步修改默认定义、服务端启动回退与控制端尚未收到权威值时的关闭状态。已有显式持久值不静默覆盖；本机需要关闭时通过同一权威配置消息保存false。消息包含type，服务端严格校验布尔值、config.set成功后广播权威值；控制端重连补发，失败恢复权威配置。
+
+关闭立即撤销本机派单资格，清理本机在途/排队请求并返回明确取消或不可用错误，释放GPU进程，过期异步状态不能重新注册ready。网关和其他设备执行器保留各自生命周期。重新启用时仅在已有网关使用者需要本机执行器时启动，避免重复加载和无任务预热；已开始请求不自动重播。远端API profile不受本机模型开关影响。
+
+### 媒体搜索
+
+新增MediaLibraryManager共用搜索能力，供媒体库页面搜索及语音点播复用。Linux可读本地库、HTTP库配置的本地根目录优先通过locate查索引。HTTP根目录同时收集其目录符号链接对应的“网页相对路径→实际目录”映射，限制映射展开并排除环；候选必须落在根目录或这些映射实际目录内、实际存在且为文件，按文件名做大小写不敏感的字面匹配，再反向生成保留符号链接前缀的库内路径。相同前缀兄弟目录不属于映射。结果沿用现有mediaType、format、libraryId、path和URL约定；HTTP候选通过有界HEAD校验，403/404不作为可播放结果。
+
+locate调用使用参数数组、NUL结果、超时与取消，不拼接shell；结果数量限制在根目录筛选之后执行，避免其他目录抢占限额。命令或索引不可用、根路径不可读时回退既有目录遍历，限制并发、扫描预算与结果数量；索引未命中时允许有界回退补查未收录文件。结果说明实际搜索方式以及是否受预算截断，保留索引更新滞后边界，不自动执行系统updatedb。
+
+针对本机系统索引排除/mnt的事实，已增加应用独立媒体索引：按选定真实目录在应用缓存下保存数据库，由明确的“建立/刷新索引”操作调用updatedb的-U/-o/-l 0及应用专属裁剪配置；只索引所选媒体树，不修改/etc/updatedb.conf或系统数据库。缓存目录0700、数据库0600，普通用户可构建，不要求系统locate组权限。构建串行、有超时及取消，成功后原子替换，失败保留旧库；搜索用locate -d与转义后的字面glob查询，避免全库正则扫描。命令缺失或尚未建立时继续有界搜索并明确状态，不能把索引空结果伪报成已覆盖全部文件。
+
+HTTP库添加/编辑表单增加可选rootPath，仅对应媒体库所属目标服务器的可访问文件系统；空值保持原有HTTP搜索。匹配成功后仍从HTTP库播放，中文、空格、#、?等文件名按路径段编码。所属节点上的查询复用AASC远端媒体库业务命令，主控不直接执行远端shell。
+
+### 界面与配置
+
+本地/HTTP等文件媒体库增加库内搜索与清除入口，展示相对目录，能够播放及回到所在目录；异步搜索切换库或取消后不覆盖新列表。根路径复用现有媒体库新增/更新持久化及权威结果同步，不新建HTTP配置读写接口；业务搜索查询允许使用对应查询入口。
+
+## 验收与影响
+
+验证LLM默认、开关持久化、多控制端同步、重连、非法值、保存失败、关闭竞态、反复启停、其他设备路由及真实GPU释放/恢复。验证locate成功/缺失/超时、根边界、已删除文件、中文特殊文件名、索引滞后、有界回退、HTTP相对路径/URL和远端所属节点执行，以及语音点播兼容和浏览器搜索交互。
+
+实现涉及server-app、LLM网关及server-llm-config；MediaLibraryManager、media-library-index/search、语音点播、媒体查询路由及AASC远端命令；upload.html、websocket、server-llm-settings、media-library-search、根目录表单及卡片样式。文件与验证记录见对应task。
+
+验收：开关专项6/6、搜索/浏览器/路由/实际私有updatedb专项12/12、兼容回归85/85、真实LLM服务5/5通过。当前本机开关已通过权威消息保存false，mnt库通过原配置CRUD保存rootPath=/srv/http，完整独立索引建成；重启仍可查询，WAV代理Range206及RIFF头正确。同一关键词三次完整HTTP查询约109/21/20ms，属于单样本观测，不代表所有查询的性能。
+
+Apache和系统索引配置保持原样，用户媒体与模型未修改。Offline servicePackage/minApk/dependenciesPackage保持既有待出包true，其他状态保持false；未生成新的APK或签名发布包。

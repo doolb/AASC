@@ -1,0 +1,102 @@
+# 服务端LLM与媒体索引搜索伪代码
+
+状态：2026-12-04实现及正式服务验收完成，以下为当前代码契约。
+
+#skill: ai-code-translation
+
+目标：沿用已确认的src目录、Node.js及浏览器JavaScript，不新增平台根目录；测试伪代码统一放在本文件自测章节。
+
+## 已有声明
+
+```text
+llm.desktopGpuEnabled
+startDesktopLlmExecutor、DesktopLlmExecutor.start/destroy
+LlmGatewayService.acquireLocalExecutor/releaseLocalExecutor
+LlmGatewayService.handleDisplayDisconnect、LlmRouter.getCandidates
+MediaLibraryManager.getLibrary/listLibraries/list/saveConfig
+MediaLibraryManager.search/mediaIndex、MediaLibrarySearch、MediaLibraryIndex
+LocalProvider.getBasePath、HttpProvider.getPublicUrl
+voice-command-app-service.searchMediaFiles/searchInLibrary
+media.library.add/update、requestRemoteMediaLibrary
+```
+
+## 新增定义
+
+```text
+ServerLlmConfig { enabled, supported, state, error, requestId }
+MediaLibrarySearchConfig { rootPath }
+MediaRootMapping { webPrefix, realRoot }
+MediaIndexState { root, databasePath, updatedAt, state, error }
+MediaSearchRequest { libraryId, keyword, path, limit, signal }
+MediaSearchResult { items, method, truncated, error }
+LocatedMediaFile { absolutePath, relativePath, libraryId }
+```
+
+## 服务端LLM开关
+
+```text
+LLM配置缺省、启动回退、未收权威值的页面状态 → enabled=false
+已有显式持久值 → 读取权威值；本机从旧true切到关闭 → 复用配置消息保存false
+控制端type、enabled → 校验控制权限与布尔值 → 保存llm.desktopGpuEnabled
+保存成功、权威配置 → 全部控制端同步；连接初始化 → 补发当前配置
+保存失败、旧权威配置 → 回传错误 → 页面回退
+关闭、本机执行器 → 先撤销候选资格 → 取消本机在途与排队请求 → 释放GPU进程
+关闭代次、旧加载回调或恢复定时器 → 校验已失效 → 不注册ready
+启用、非Android、网关使用者存在、尚无有效执行器 → 启动一次 → 实际ready后加入候选
+启用但无网关使用者 → 等待已有任务生命周期按需启动
+新的LLM请求 → 现有网关及候选筛选 → 本机或其他就绪设备
+本机关闭导致已开始请求失败 → 明确错误 → 不自动重播
+网关使用计数、localExecutorEnabled → 首次使用且启用时启动 → 最后使用者退出时停止
+配置关闭/重新启用 → 更新localExecutorEnabled但保留使用计数 → 不重复创建执行器
+```
+
+## 媒体搜索及HTTP根目录
+
+```text
+HTTP库添加/编辑、可选rootPath → 所属节点校验与规范化 → 沿用库配置持久化与权威回传
+未填写rootPath → 保持HTTP原有目录列表行为
+媒体库页面或语音点播、关键词 → 同一MediaLibraryManager搜索入口
+所属节点、本地库basePath或HTTP库rootPath → 解析实际可读根目录
+HTTP根目录、目录符号链接 → 有界收集网页前缀与真实目录映射 → 拒绝映射环
+本机URL=http://192.168.1.39、rootPath=/srv/http、mnt→/mnt → 实际/mnt/aa/a.mp4 → 库内/mnt/aa/a.mp4
+明确的媒体索引建立/刷新操作、所选真实目录 → 应用缓存临时DB → updatedb仅索引所选目录
+应用独立裁剪配置 → 不继承系统排除/mnt的规则 → 不修改系统配置或数据库
+私有updatedb → -l 0按当前用户构建、目录0700和数据库0600 → 不要求系统locate组权限
+索引构建成功 → 原子替换应用DB；失败/取消 → 保留旧DB并回传状态
+根路径保存成功且实际变化 → 取消旧索引；保存失败或根路径未变化 → 保留在途索引
+服务关闭 → 取消全部排队/在途索引 → 等待子进程结束后退出，最多等待2秒
+应用DB存在 → locate -d；无应用DB → 尝试系统索引或有界回退
+Linux、locate可用、索引可查询 → 参数数组启动进程 → NUL候选流
+文件名关键词 → 转义glob元字符并加包含通配 → locate -b -i --字面模式 → 避免全库正则扫描
+候选路径、根目录及符号链接映射 → 按完整相对路径段检查归属 → 实际文件检查
+文件名、规范化关键词 → 大小写不敏感字面匹配 → 根筛选后应用数量上限
+有效绝对文件路径、已匹配映射 → 保留网页前缀的库内路径 → 原提供器构造媒体项与播放URL
+HTTP相对路径 → 路径段编码 → HTTP库原播放/代理流程
+HTTP候选 → 有界HEAD校验 → 403/404剔除并保留可观测状态
+命令缺失、索引失败、根不可读或索引无命中 → 有界并发目录遍历
+预算耗尽 → 标记truncated；取消或超时 → 结束子进程并清理请求
+HTTP无根目录回退 → 列表GET与候选HEAD共用取消信号 → 取消后不继续排队HEAD
+目录映射发现 → 限目录数、条目数与发现时间 → 截断状态随查询回传
+相同库、相同相对路径 → 去重；其他库同名文件 → 保留库归属
+远端库搜索 → 已连接AASC节点业务命令 → 所属节点搜索并返回媒体项
+界面切库、清除或新请求 → 旧搜索失效 → 不覆盖当前列表
+搜索卡片 → 独立相对路径行及所在目录按钮 → 最小高度容纳路径与操作，不被封面比例裁掉
+```
+
+## 自测
+
+```text
+LLM控制专项 → 默认、权威同步、重连、保存失败、竞态、释放/恢复和其他设备路由
+缺省LLM配置及首次页面 → 关闭；已有显式值与保存false → 按权威值生效
+媒体搜索专项 → locate及遍历结果契约、目录边界、已删除项、中文及特殊符号
+远端专项 → rootPath新增/编辑保存、所属节点搜索、结果URL保持归属
+浏览器专项 → 库内搜索、清除、切库取消、根目录表单和LLM开关错误恢复
+既有媒体库界面回归 → 普通库列表与夸克独立分享卡片分开验证 → 不再断言分享出现在普通库选择器
+真实Linux索引、同一关键词 → 核对有效命中及耗时 → 不修改系统索引或用户媒体
+系统索引排除/mnt、应用私有索引覆盖选定目录 → locate -d返回实际文件 → 反向路径与HTTP校验
+符号链接目录、嵌套映射、重复别名与环 → 路径前缀正确、去重且有界退出
+同一实际目录的不同HTTP别名 → 各自验证可访问性；仅按祖先实际路径断环，不因403别名跳过可访问别名
+独立索引构建失败/取消 → 旧DB仍可查询 → 临时DB清理
+服务重启、已有私有数据库 → 读取全部映射数据库mtime → 恢复ready及更新时间
+网页自测 → 只读检查已同步LLM配置、根路径与模块资源 → 不切换开关、不建立索引
+```

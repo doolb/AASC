@@ -39,6 +39,19 @@ const SelfTest = {
     
     tests: [
         {
+            id: 'server_llm_media_search', name: '服务器LLM与媒体索引入口', category: '系统功能',
+            description: '只读检查配置和搜索模块，不切换LLM、不建立索引',
+            run: async () => {
+                try {
+                    const resources = await Promise.all(['/js/server-llm-settings.js', '/js/media-library-search.js'].map(url => fetch(url, { cache: 'no-store' })));
+                    const ready = resources.every(value => value.ok) && typeof window.MediaLibrarySearchUi?.search === 'function'
+                        && typeof window.ServerLlmSettings?.config?.enabled === 'boolean';
+                    return { success: ready, message: ready ? '配置与媒体搜索入口已加载' : '尚未收到配置或模块未加载',
+                        details: JSON.stringify({ localLlmEnabled: window.ServerLlmSettings?.config?.enabled, rootPath: window.MediaLibrary?.currentLibrary?.rootPath || '' }) };
+                } catch (error) { return { success: false, message: error.message }; }
+            }
+        },
+        {
             id: 'gpu_inference_resources',
             name: '设备级GPU语音与统一识别入口',
             description: '只读检查设备配置模块与统一ASR就绪状态；不切换开关、不准备模型',

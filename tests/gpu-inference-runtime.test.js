@@ -65,7 +65,7 @@ test('正式资源拒绝损坏文件和跨平台运行库', () => {
 });
 test('多个网关任务共享执行器，最后一个停止才释放，再启动能重建', () => {
     let starts = 0, stops = 0;
-    const gateway = new LlmGatewayService({ startLocalExecutor: () => starts++, stopLocalExecutor: () => stops++ });
+    const gateway = new LlmGatewayService({ localExecutorEnabled: true, startLocalExecutor: () => starts++, stopLocalExecutor: () => stops++ });
     gateway.acquireLocalExecutor(); gateway.acquireLocalExecutor(); assert.equal(starts, 1);
     gateway.releaseLocalExecutor(); assert.equal(stops, 0);
     gateway.releaseLocalExecutor(); gateway.releaseLocalExecutor(); assert.equal(stops, 1);

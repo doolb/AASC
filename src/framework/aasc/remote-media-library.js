@@ -9,7 +9,8 @@ const REMOTE_MEDIA_LIBRARY_COMMANDS = new Set([
     'media.library.delete-folder',
     'media.library.set-default',
     'media.library.playlist',
-    'media.library.list'
+    'media.library.list',
+    'media.library.search', 'media.library.index'
 ]);
 
 /**
@@ -39,7 +40,8 @@ function createRemoteMediaLibraryHandlers(options = {}) {
     handlers.set('media.library.update', async payload => {
         const library = mediaLibraryManager.updateLibraryConfig(payload.id, {
             ...(payload.name !== undefined ? { name: payload.name } : {}),
-            ...(payload.readonly !== undefined ? { readonly: payload.readonly } : {})
+            ...(payload.readonly !== undefined ? { readonly: payload.readonly } : {}),
+            ...(payload.rootPath !== undefined ? { rootPath: payload.rootPath } : {})
         });
         if (payload.isDefault === true) {
             mediaLibraryManager.setDefault(payload.id);
@@ -68,6 +70,8 @@ function createRemoteMediaLibraryHandlers(options = {}) {
         return { id: payload.id, isDefault: true };
     });
     handlers.set('media.library.list', async payload => ({ items: await mediaLibraryManager.list(payload.id, payload.path || '/') }));
+    handlers.set('media.library.search', payload => mediaLibraryManager.search(payload.id, payload.keyword, { limit: payload.limit }));
+    handlers.set('media.library.index', async payload => ({ index: await mediaLibraryManager.mediaIndex(payload.id, payload.action || 'status') }));
     handlers.set('media.library.playlist', async payload => {
         if (typeof buildPlaylist !== 'function') {
             throw new Error('子服务器未配置媒体库播放列表能力');
@@ -120,7 +124,7 @@ function buildRemoteMediaProxyPath(nodeId, libraryId, filePath) {
 }
 
 function normalizeConfig(payload = {}) {
-    const fields = ['id', 'name', 'type', 'path', 'url', 'server', 'share', 'domain', 'username', 'password', 'passcode', 'readonly'];
+    const fields = ['id', 'name', 'type', 'path', 'rootPath', 'url', 'server', 'share', 'domain', 'username', 'password', 'passcode', 'readonly'];
     return fields.reduce((config, field) => {
         if (payload[field] !== undefined) {
             config[field] = payload[field];
@@ -134,7 +138,7 @@ function sanitizeLibrary(library = {}) {
         ? { ...library.config, id: library.config.id || library.id }
         : library;
     const safe = {};
-    for (const field of ['id', 'name', 'type', 'path', 'url', 'server', 'share', 'domain', 'readonly', 'isDefault']) {
+    for (const field of ['id', 'name', 'type', 'path', 'rootPath', 'url', 'server', 'share', 'domain', 'readonly', 'isDefault']) {
         if (source[field] !== undefined) {
             safe[field] = source[field];
         }

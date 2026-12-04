@@ -6,6 +6,9 @@
   "scripts": {
     "prepare:gpu-inference": "node scripts/ops/prepare-gpu-inference.js",
     "test:gpu-inference": "node --test tests/gpu-inference*.test.js",
+    "test:server-llm-control": "node --test tests/server-llm-control.test.js",
+    "test:server-llm-control:service": "node scripts/test-runners/run-server-llm-control.js",
+    "test:media-library-search": "node --test tests/media-library-search*.test.js",
     "test:device-speech": "node --test tests/gpu-inference-config.test.js tests/gpu-inference-routing.test.js tests/device-speech*.test.js",
     "test:device-speech:jvm": "node scripts/test-runners/run-asr-shared-native.js --jvm --speech",
     "test:device-speech:service": "node scripts/test-runners/run-device-speech-service.js",

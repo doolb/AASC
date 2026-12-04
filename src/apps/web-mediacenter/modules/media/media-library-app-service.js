@@ -4,6 +4,8 @@ const os = require('os');
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
+const { normalizeRoot } = require('./media-library-index');
+const { MediaLibrarySearch } = require('./media-library-search');
 
 class MediaLibraryProvider {
     constructor(config) {
@@ -659,8 +661,8 @@ class HttpProvider extends MediaLibraryProvider {
         return true;
     }
 
-    async list(dirPath = '/') {
-        return this._fetchList(dirPath);
+    async list(dirPath = '/', options = {}) {
+        return this._fetchList(dirPath, options.signal);
     }
 
     async getFile(filePath) {
@@ -744,7 +746,7 @@ class HttpProvider extends MediaLibraryProvider {
         return `${protocol}://${localIP}:${port}/api/media-libraries/${this.config.id}/proxy/${encodeURIComponent(cleanPath)}`;
     }
 
-    async _fetchList(dirPath) {
+    async _fetchList(dirPath, signal) {
         const cacheKey = `list:${dirPath}`;
         const cached = this.cache.get(cacheKey);
 
@@ -753,14 +755,15 @@ class HttpProvider extends MediaLibraryProvider {
         }
 
         const url = this._buildUrl(dirPath);
-        const html = await this._fetchHtml(url);
+        const html = await this._fetchHtml(url, signal);
         const items = this._parseHtml(html, dirPath);
 
         // 对媒体文件并发 HEAD 补精确 size / modifiedTime（fancy-index 列表只有人类可读大小），
         // 供控制端展示真实大小 + 库代理端点 Range 解析（视频 seek 依赖 size）
         const mediaTypes = ['image', 'video', 'gif', 'html', 'audio'];
         const mediaFiles = items.filter(i => i.type === 'file' && mediaTypes.includes(i.mediaType));
-        await this._fillSizes(mediaFiles);
+        await this._fillSizes(mediaFiles, signal);
+        if (signal?.aborted) throw new Error('媒体列表请求已取消');
 
         this.cache.set(cacheKey, { data: items, time: Date.now() });
 
@@ -768,13 +771,14 @@ class HttpProvider extends MediaLibraryProvider {
     }
 
     // 小并发池对文件列表发 HEAD 补 size，单个失败/超时回落 0（不阻塞列表浏览）
-    async _fillSizes(files) {
+    async _fillSizes(files, signal) {
         const LIMIT = 6;
         let i = 0;
         const workers = Array.from({ length: Math.min(LIMIT, files.length) }, async () => {
             while (i < files.length) {
+                if (signal?.aborted) return;
                 const item = files[i++];
-                const info = await this._fetchHead(this._buildUrl(item.path).replace(/\/$/, ''));
+                const info = await this._fetchHead(this._buildUrl(item.path).replace(/\/$/, ''), signal);
                 if (info) {
                     item.size = info.size;
                     item.modifiedTime = info.modifiedTime;
@@ -785,9 +789,9 @@ class HttpProvider extends MediaLibraryProvider {
     }
 
     // HEAD 请求获取 Content-Length / Last-Modified；失败或超时返回 null（调用方回落 0）
-    async _fetchHead(url) {
+    async _fetchHead(url, signal) {
         const client = url.startsWith('https') ? https : http;
-        const reqOptions = { method: 'HEAD' };
+        const reqOptions = { method: 'HEAD', ...(signal ? { signal } : {}) };
         if (this.username && this.password) {
             reqOptions.auth = `${this.username}:${this.password}`;
         }
@@ -816,13 +820,13 @@ class HttpProvider extends MediaLibraryProvider {
 
     _buildUrl(dirPath) {
         const baseUrl = this.baseUrl.replace(/\/$/, '');
-        const cleanPath = dirPath.replace(/^\//, '');
+        const cleanPath = dirPath.replace(/^\//, '').split('/').map(encodeURIComponent).join('/');
         return cleanPath ? `${baseUrl}/${cleanPath}/` : `${baseUrl}/`;
     }
 
-    async _fetchHtml(url) {
+    async _fetchHtml(url, signal) {
         const client = url.startsWith('https') ? https : http;
-        const reqOptions = {};
+        const reqOptions = signal ? { signal } : {};
         if (this.username && this.password) {
             reqOptions.auth = `${this.username}:${this.password}`;
         }
@@ -1214,6 +1218,7 @@ class MediaLibraryManager {
         const { TaskMediaProviderRegistry } = require('./task-media-provider-registry');
         this.taskMediaProviders = options.taskMediaProviders || new TaskMediaProviderRegistry();
         this.virtualTaskLibraries = new Map();
+        this.searchService = new MediaLibrarySearch(this, { directory: path.join(path.dirname(this.configPath), 'cache', 'media-index'), ...options.searchOptions });
     }
 
     async init() {
@@ -1251,6 +1256,7 @@ class MediaLibraryManager {
 
     async addLibrary(config) {
         let provider;
+        if (['http', 'https'].includes(config.type)) config.rootPath = normalizeRoot(config.rootPath);
         
         switch (config.type) {
             case 'local':
@@ -1304,6 +1310,7 @@ class MediaLibraryManager {
     }
 
     async removeLibrary(id) {
+        this.searchService.index.cancel(id);
         const library = this.libraries.get(id);
         
         if (library) {
@@ -1394,6 +1401,7 @@ class MediaLibraryManager {
                 type: lib.config.type,
                 isDefault: id === this.defaultLibraryId,
                 readonly: lib.config.readonly || false,
+                ...(['http', 'https'].includes(lib.config.type) ? { rootPath: lib.config.rootPath || '' } : {}),
                 ...(lib.config.type === 'quark' && lib.provider.shareId ? { shareId: lib.provider.shareId } : {}),
                 ...(lib.config.type === 'task' ? { providerId: lib.config.providerId, available: !!this.taskMediaProviders.get(lib.config.providerId) } : {}),
                 ...(lib.config.managed ? { managed: true } : {})
@@ -1412,6 +1420,9 @@ class MediaLibraryManager {
         
         return library.provider.list(dirPath);
     }
+
+    search(libraryId, keyword, options) { return this.searchService.search(libraryId, keyword, options); }
+    mediaIndex(libraryId, action = 'status') { return this.searchService.indexAction(libraryId, action); }
 
     async upload(libraryId, dirPath, file) {
         const library = this.libraries.get(libraryId);
@@ -1523,8 +1534,9 @@ class MediaLibraryManager {
             } else if (lib.config.type === 'quark') {
                 libConfig.url = lib.config.url;
                 libConfig.passcode = lib.config.passcode;
-            } else if (['http', 'webdav'].includes(lib.config.type)) {
+            } else if (['http', 'https', 'webdav'].includes(lib.config.type)) {
                 libConfig.url = lib.config.url;
+                if (['http', 'https'].includes(lib.config.type)) libConfig.rootPath = lib.config.rootPath || '';
                 libConfig.username = lib.config.username;
                 libConfig.password = lib.config.password;
             } else if (lib.config.type === 'smb') {
@@ -1567,8 +1579,9 @@ class MediaLibraryManager {
             config.url = configData.url;
             config.passcode = configData.passcode;
             config.readonly = true;
-        } else if (['http', 'webdav'].includes(configData.type)) {
+        } else if (['http', 'https', 'webdav'].includes(configData.type)) {
             config.url = configData.url;
+            if (['http', 'https'].includes(configData.type)) config.rootPath = normalizeRoot(configData.rootPath);
             config.username = configData.username;
             config.password = configData.password;
         } else if (configData.type === 'smb') {
@@ -1593,10 +1606,16 @@ class MediaLibraryManager {
         if (!library) {
             throw new Error('媒体库不存在');
         }
+        if (updates.rootPath !== undefined) {
+            if (!['http', 'https'].includes(library.config.type)) throw new Error('只有HTTP媒体库可配置索引根目录');
+            updates = { ...updates, rootPath: normalizeRoot(updates.rootPath) };
+        }
         
         if (['quark', 'task'].includes(library.config.type)) updates = { ...updates, readonly: true };
+        const previous = { ...library.config };
         Object.assign(library.config, updates);
-        this.saveConfig();
+        try { this.saveConfig(); } catch (error) { Object.assign(library.config, previous); if (!Object.hasOwn(previous, 'rootPath')) delete library.config.rootPath; throw error; }
+        if ((previous.rootPath || '') !== (library.config.rootPath || '')) this.searchService.index.cancel(id);
         
         return library.config;
     }
