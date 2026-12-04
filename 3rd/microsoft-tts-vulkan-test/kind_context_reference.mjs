@@ -15,9 +15,9 @@ export function readKindContextReference(directory){
     const raw=fs.readFileSync(file,'utf8');if(!raw.endsWith('\n'))throw invalid();
     const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),head=/^current=(\d+) count=(\d+) model_size=(\d+) default_tag=(\d+)$/u.exec(lines.shift());if(!head)throw invalid();
     const [current,count,modelSize,defaultTag]=head.slice(1).map(Number);if(!count||count>1024||current>=count||modelSize<20||modelSize>4*1024*1024||defaultTag>65535||lines.length!==count+20)throw invalid();
-    const words=lines.splice(0,count).map((line)=>{const m=/^word (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) ([-+0-9a-f]+) ([0-9a-f]+)$/u.exec(line);if(!m)throw invalid();
-      const [kind,subtype,language,tag,start,length]=m.slice(1,7).map(Number);if(kind>0xffffffff||subtype>0xffffffff||language>65535||tag>65535||start>0xffffffff||length>0xffffffff)throw invalid();
-      const attribute=m[7]==='-'?null:m[7]==='+'?'':decode(m[7]);if(attribute!==null&&attribute.length>512)throw invalid();return {kind,subtype,language,tag,start,length,attribute,text:decode(m[8])};});
+    const words=lines.splice(0,count).map((line)=>{const m=/^word (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (-?\d+) ([-+0-9a-f]+) ([0-9a-f]+)$/u.exec(line);if(!m)throw invalid();
+      const [kind,subtype,language,tag,start,length,groupFirst]=m.slice(1,8).map(Number);if(kind>0xffffffff||subtype>0xffffffff||language>65535||tag>65535||start>0xffffffff||length>0xffffffff||groupFirst < -1||groupFirst>=count)throw invalid();
+      const attribute=m[8]==='-'?null:m[8]==='+'?'':decode(m[8]);if(attribute!==null&&attribute.length>512)throw invalid();return {kind,subtype,language,tag,start,length,groupFirst,attribute,text:decode(m[9])};});
     const attributes=Array.from({length:19},(_,i)=>{const m=/^attr (\d+) (-?\d+) (\d+) ([-+0-9a-f]+)$/u.exec(lines.shift());if(!m||Number(m[1])!==i)throw invalid();
       const status=Number(m[2]),type=Number(m[3]),raw=m[4];if(!Number.isSafeInteger(status)||![0,1].includes(type))throw invalid();
       if(status<0){if(raw!=='-')throw invalid();return {status,type,value:null};}

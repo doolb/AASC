@@ -126,6 +126,8 @@
     "capture:kind-context-trace": "node capture-reference.js --kind-context-trace",
     "compare:kind-context-trace": "node compare_kind_context_trace.mjs",
     "capture:kind-boundary-probe": "node capture-reference.js --kind-boundary-probe",
-    "compare:kind-boundary-probe": "node compare_kind_boundary_probe.mjs"
+    "compare:kind-boundary-probe": "node compare_kind_boundary_probe.mjs",
+    "capture:kind-segment-probe": "node capture-reference.js --kind-segment-probe",
+    "compare:kind-segment-probe": "node compare_kind_segment_probe.mjs"
   }
 }
