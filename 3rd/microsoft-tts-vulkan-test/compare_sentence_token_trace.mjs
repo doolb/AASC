@@ -3,9 +3,20 @@ import path from 'node:path';
 import {readReferenceCapture} from './reference_compare.mjs';
 import {readSentenceBreakReference} from './sentence_break_reference.mjs';
 import {readSentenceTokenReference} from './sentence_token_reference.mjs';
+import {buildSentenceBreakSamples} from './sentence_break_samples.mjs';
+import {projectNativeSentenceToken} from './native_sentence_token.mjs';
 try{
   if(!process.argv[2])throw new Error('请提供隔离参考目录');const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
   const words=readSentenceBreakReference(directory),groups=readSentenceTokenReference(directory),events=groups.reduce((count,group)=>count+group.length,0);
   if(words.length!==groups.length)throw new Error('原句子参考样本数量不一致');
-  console.log(JSON.stringify({samples:groups.length,events,matched:true,scope:'原人工词元追踪完整性；词元状态机尚未独立复刻'}));
+  const samples=buildSentenceBreakSamples();let compared=0,uncovered=0;
+  for(let i=0;i<groups.length;i++)for(const event of groups[i]){
+    const text=samples[i].slice(event.offset,event.offset+event.available);let actual;
+    try{actual=projectNativeSentenceToken(text,event.before,{mode:event.mode});}
+    catch(error){if(error.code==='NATIVE_SENTENCE_TOKEN_UNCOVERED'){uncovered++;continue;}throw error;}
+    const {status,type,start,length,attribute,flags,end}=event;
+    if(JSON.stringify(actual)!==JSON.stringify({status,type,start,length,attribute,flags,end}))throw new Error(`原句子词元不一致：样本 ${i}`);
+    compared++;
+  }
+  console.log(JSON.stringify({samples:groups.length,events,compared,uncovered,matched:true,scope:'仅末尾标点与EOF；其余词元及完整句界状态机未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

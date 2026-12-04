@@ -140,6 +140,7 @@
     "probe:dll-sentence-space": "node probe_dll_sentence_space.mjs",
     "capture:sentence-break-probe": "node capture-reference.js --sentence-break-probe",
     "compare:sentence-break-probe": "node compare_sentence_break_probe.mjs",
-    "compare:sentence-token-trace": "node compare_sentence_token_trace.mjs"
+    "compare:sentence-token-trace": "node compare_sentence_token_trace.mjs",
+    "probe:dll-sentence-token": "node probe_dll_sentence_token.mjs"
   }
 }
