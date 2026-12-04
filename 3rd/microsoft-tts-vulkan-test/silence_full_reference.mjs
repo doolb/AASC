@@ -18,10 +18,11 @@ export function readSilenceFullReference(directory){
     const [,status,beforeCount,afterCount,first,last]=header.map(Number);
     if(beforeCount<1||beforeCount>1024||afterCount<1||afterCount>1024||lines.length!==beforeCount+afterCount||first<1||last>actions.length||first>last+1)throw invalid();
     const words=lines.map((line)=>{
-      const match=/^(-?\d+) (-?\d+) (\d+) (\d+) (\d+) (\d+) ([01]) ([0-9a-f]+)$/u.exec(line);if(!match||match[8].length%4||match[8].length>2048)throw invalid();
-      const [id,owner,kind,state,level,duration,linked]=match.slice(1,8).map(Number);
+      const match=/^(-?\d+) (-?\d+) (\d+) (\d+) (\d+) (\d+) ([01]) ([01]) ([01]) (\d+) ([0-9a-f]+)$/u.exec(line);if(!match||match[11].length%4||match[11].length>2048)throw invalid();
+      const [id,owner,kind,state,level,duration,linked,skip,pronPointer,language]=match.slice(1,11).map(Number);
       if([id,owner,kind,state,level,duration].some((value)=>!Number.isSafeInteger(value)))throw invalid();
-      return {id,owner,kind,state,level,duration,linked,text:match[8]};
+      if(language>0xffff)throw invalid();
+      return {id,owner,kind,state,level,duration,linked,skip,pronPointer,language,text:match[11]};
     });
     const events=[];
     for(let number=first;number<=last;number++){

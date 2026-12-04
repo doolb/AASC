@@ -1,7 +1,7 @@
 /* 同次隔离参考：将原最终词链与时长事件按对象身份转换成有界索引。 */
 typedef int (__cdecl *SilenceFullFn)(void *,void *,void *);
 static SilenceFullFn original_silence_full;
-typedef struct {void *pointer;int id,owner;unsigned kind,state,level,duration,linked;wchar_t text[513];} SilenceFullWord;
+typedef struct {void *pointer;int id,owner;unsigned kind,state,level,duration,linked,skip,pron_pointer,language;wchar_t text[513];} SilenceFullWord;
 static SilenceFullWord silence_full_before[1024];static unsigned silence_full_before_count;
 static LONG silence_full_number;static int silence_full_enabled,silence_full_bad;
 static int collect_silence_full(uintptr_t base,void *utterance,SilenceFullWord *words,unsigned *count,int after)
@@ -16,6 +16,9 @@ static int collect_silence_full(uintptr_t base,void *utterance,SilenceFullWord *
         if(after)for(unsigned i=0;i<silence_full_before_count;i++)if(silence_full_before[i].pointer==word)out->id=(int)i;
         out->kind=*(unsigned *)(word+0xb8);out->state=*(unsigned *)(word+0x328);out->level=*(unsigned *)(word+0x334);
         out->duration=*(unsigned *)(word+0x2e8);out->linked=*(void **)(word+0x3b8)!=NULL;
+        uintptr_t *v=*(uintptr_t **)word;out->skip=((int (__cdecl *)(void *))v[0x300/8])(word)!=0;
+        out->pron_pointer=((void *(__cdecl *)(void *))v[0xf0/8])(word)!=NULL;
+        out->language=((unsigned (__cdecl *)(void *))v[0x38/8])(word)&0xffffu;
         const wchar_t *text=*(const wchar_t **)(word+0xd0);if(!text)return 0;unsigned length=0;
         while(length<513 && text[length]){if(length<512)out->text[length]=text[length];length++;}
         if(!length || length>512)return 0;
@@ -63,7 +66,7 @@ static int __cdecl trace_silence_full(void *self,void *utterance,void *state)
         for(int phase=0;phase<2 && !silence_full_bad;phase++){
             SilenceFullWord *items=phase?after:silence_full_before;unsigned count=phase?after_count:silence_full_before_count;
             for(unsigned i=0;i<count;i++){
-                SilenceFullWord *w=&items[i];if(fprintf(file,"%d %d %u %u %u %u %u ",w->id,w->owner,w->kind,w->state,w->level,w->duration,w->linked)<0)silence_full_bad=1;
+                SilenceFullWord *w=&items[i];if(fprintf(file,"%d %d %u %u %u %u %u %u %u %u ",w->id,w->owner,w->kind,w->state,w->level,w->duration,w->linked,w->skip,w->pron_pointer,w->language)<0)silence_full_bad=1;
                 for(unsigned k=0;w->text[k];k++)if(fprintf(file,"%04x",(unsigned)w->text[k])<0)silence_full_bad=1;
                 if(fprintf(file,"\n")<0)silence_full_bad=1;
             }
