@@ -4,12 +4,12 @@ import { applyNativePosContext, applyNativePosLexical } from './native_pos_rules
 import { selectNativePronunciation } from './native_lexicon.mjs';
 
 /** 已分词的同语言普通词路径；没有匹配发音时保留空值，不能冒充完整前端。 */
-export function analyzeNativePosWords(words, lexicon, definitions, rules) {
+export function analyzeNativePosWords(words, lexicon, definitions, rules, rnnModel = null) {
   if (!Array.isArray(words) || words.length > 4096 || words.some((word) =>
     typeof word !== 'string' || !word.length || word.length > 127 || /[\u0000-\u001f]/u.test(word))) throw new Error('词性词序列输入无效');
   const tokens = words.map((word) => ({ word, tag: definitions.defaultTag, kind: 0,
     ...prepareNativePosCandidates(lexicon, word, definitions) }));
-  return tagNativePosTokens(tokens, definitions, rules).map((token) => ({
+  return tagNativePosTokens(tokens, definitions, rules, { rnnModel }).map((token) => ({
     ...token, phones: selectNativePronunciation(lexicon.pronunciations(token.word), token.tag)
   }));
 }
@@ -131,13 +131,14 @@ export function prepareNativePosCandidates(lexicon, word, definitions) {
   return { variants, candidates };
 }
 
-/** 原229940的规则式路径；输入为上游准备好的候选，不包含英文RNN预测。 */
+/** 原229940规则路径及显式22b0a0神经路径，共享候选分类与变体回填。 */
 export function tagNativePosTokens(tokens, definitions, rules, options = {}) {
-  const { context = true, preserveTag = false } = options;
+  const { context = true, preserveTag = false, rnnModel = null } = options;
   const validId = (id) => Number.isInteger(id) && id >= 0 && id <= 65535;
   if (!Array.isArray(tokens) || tokens.length > 4096 || !definitions || !validId(definitions.defaultTag) ||
       typeof definitions.base !== 'function' || typeof definitions.isBase !== 'function' ||
-      typeof context !== 'boolean' || typeof preserveTag !== 'boolean' || !rules) throw invalid();
+      typeof context !== 'boolean' || typeof preserveTag !== 'boolean' || !rules ||
+      rnnModel !== null && (typeof rnnModel.predict !== 'function' || preserveTag || !context)) throw invalid();
   let result = tokens.map((token) => {
     if (!token || !validId(token.tag) || ![0, 1, 2, 3].includes(token.kind) ||
         !Array.isArray(token.variants) || token.variants.length > 256 || !token.variants.every(validId) ||
@@ -152,6 +153,19 @@ export function tagNativePosTokens(tokens, definitions, rules, options = {}) {
   // 即使关闭转换也进行词字符串及总量校验。
   result = applyNativePosContext(result, []);
   if (!preserveTag) result = applyNativePosLexical(result, rules.lexical);
+  if (rnnModel) {
+    // 原22b15c逐码元towlower在C locale只折叠ASCII，不改变非ASCII或字符串长度。
+    const predictions = rnnModel.predict(result.map((token) => token.word.replace(/[A-Z]/gu, (char) => String.fromCharCode(char.charCodeAt(0) + 32))));
+    if (!Array.isArray(predictions) || predictions.length > result.length) throw invalid();
+    predictions.forEach((label, index) => {
+      const token = result[index];
+      if (token.kind === 3 || label === 'O') return;
+      if (typeof label !== 'string' || !/^\d{1,5}$/u.test(label) || !validId(Number(label))) throw invalid();
+      const tag = Number(label);
+      const allowed = token.kind === 1 ? token.candidates.includes(tag) : token.tag === definitions.defaultTag;
+      if (allowed) token.tag = tag;
+    });
+  }
   if (context) result = applyNativePosContext(result, rules.context);
   for (const token of result) {
     if (token.kind === 2 || token.kind === 3 && token.candidates.length !== 1) continue;

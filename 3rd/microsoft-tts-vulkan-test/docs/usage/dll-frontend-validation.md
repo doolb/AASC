@@ -84,3 +84,5 @@ npm run probe:dll-pos-lexical
 `npm run probe:dll-pronunciations`：显式Wine隔离参考，比较1071个中英文词的全部发音候选结构与所有属性ID的175020选择结果；报告仅写忽略目录，不在独立运行时调用DLL。
 
 `npm run probe:dll-pos-words`核对同语言规则式词序列组合，报告明确标记rule-based，不将英文结果当作RNN验收。
+
+`npm run probe:dll-rnn-pos`验证原英文词库、CRT小写、神经标签及softmax前得分；`npm run probe:dll-rnn-pos-words`验证原22b0a0整词序列到发音。均为显式隔离参考，资源/音频/捕获/反编译文件只留本机忽略目录，独立推理不调用Wine。

@@ -44,11 +44,15 @@ static uint16_t *readIds(unsigned maximum, uint64_t *count) {
 }
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4) return 2;
-    int words = argc == 4 && strcmp(argv[3], "words") == 0;
+    int rnn = argc == 4 && strcmp(argv[3], "rnn-words") == 0;
+    int words = rnn || (argc == 4 && strcmp(argv[3], "words") == 0);
     int tagging = words || (argc == 4 && strcmp(argv[3], "tag") == 0);
     int pronunciations = argc == 4 && strcmp(argv[3], "pronunciations") == 0;
     int candidates = pronunciations || (argc == 4 && strcmp(argv[3], "candidates") == 0);
     HMODULE module = LoadLibraryA(argv[1]); if (!module) return 3;
+    HMODULE ole = LoadLibraryA("ole32.dll");
+    void (*releasePhones)(void *) = ole ? (void (*)(void *))(uintptr_t)GetProcAddress(ole, "CoTaskMemFree") : NULL;
+    if (!releasePhones) return 3;
     FILE *file = fopen(argv[2], "rb");
     if (!file || fseek(file, 0, SEEK_END)) return 4;
     long size = ftell(file);
@@ -95,13 +99,23 @@ int main(int argc, char **argv) {
         uint32_t contextOffset = 0; const unsigned char zero[12] = {0};
         while (contextOffset + 12 <= ruleSize && memcmp(rules + contextOffset, zero, 12)) contextOffset += 12;
         contextOffset += 12; if (contextOffset + 12 > ruleSize) return 10;
-        unsigned char mapping[32] = {0}, tagger[0x48] = {0};
+        unsigned char mapping[32] = {0}, tagger[0x58] = {0}, rnnModel[0x88] = {0}, decoder[0x38] = {0};
         *(uintptr_t *)mapping = (uintptr_t)module + 0x2f39d8;
         *(uint32_t *)(mapping + 8) = 1; *(uint16_t *)(mapping + 12) = defaultTag;
         *(void **)(mapping + 16) = definitions; *(uint64_t *)(mapping + 24) = definitionCount;
         *(void **)(tagger + 8) = mapping; *(uint16_t *)(tagger + 16) = defaultTag;
         *(void **)(tagger + 0x20) = rules; *(void **)(tagger + 0x28) = rules;
         *(void **)(tagger + 0x30) = rules + contextOffset; *(uint32_t *)(tagger + 0x3c) = 1;
+        if (rnn) {
+            const unsigned char key[32] = {0x23,0xb9,0x35,0x32,0xb6,0xc8,0xed,0x47,0xaf,0x97,0x8f,0x76,0x39,0x24,0xdb,0x13,0x44,0x27,0x85,0xb8,0x88,0x97,0xeb,0x49,0xb8,0x08,0x2e,0x73,0x34,0xae,0x78,0x84};
+            uint32_t rnnSize = 0; unsigned char *data = resource(bytes, size, key, &rnnSize); uint64_t consumed = 0;
+            if (!data) return 15;
+            *(uintptr_t *)rnnModel = (uintptr_t)module + 0x2f9100;
+            *(uintptr_t *)(rnnModel + 0x18) = (uintptr_t)module + 0x2f9120;
+            if (((int (*)(void *, void *, uint64_t, uint64_t *))((uintptr_t)module + 0x208ea0))(rnnModel + 0x18, data, rnnSize, &consumed) < 0) return 15;
+            *(void **)(decoder + 0x18) = rnnModel;
+            *(void **)(tagger + 0x48) = decoder; *(uint32_t *)(tagger + 0x50) = 1;
+        }
         if (candidates) {
             char line[1024]; unsigned cases = 0;
             while (fgets(line, sizeof(line), stdin)) {
@@ -133,7 +147,7 @@ int main(int argc, char **argv) {
                         unsigned tag = i == tableSize / 10 ? 65535 : i;
                         wchar_t *phones = NULL;
                         ((int (*)(void *, uint16_t, wchar_t **))((uintptr_t)module + 0x175020))(result, tag, &phones);
-                        if (phones) { printf("%s{\"tag\":%u,\"phonesHex\":", printed++ ? "," : "", tag); printText(phones); printf("}"); }
+                        if (phones) { printf("%s{\"tag\":%u,\"phonesHex\":", printed++ ? "," : "", tag); printText(phones); printf("}"); releasePhones(phones); }
                     }
                     printf("]}\n");
                     if (result) ((uint32_t (*)(void *))(*(uintptr_t **)result)[2])(result);
@@ -173,14 +187,14 @@ int main(int argc, char **argv) {
                 tokens[i].next = i + 1 < count ? tokens + i + 1 : NULL;
             }
             *(uint32_t *)(tagger + 0x40) = context; *(uint32_t *)(tagger + 0x44) = preserve;
-            uint32_t status = ((uint32_t (*)(void *, Token *))((uintptr_t)module + 0x229940))(tagger, count ? tokens : NULL);
+            uint32_t status = ((uint32_t (*)(void *, Token *))((uintptr_t)module + (rnn ? 0x22b0a0 : 0x229940)))(tagger, count ? tokens : NULL);
             printf("{\"status\":%u,\"tokens\":[", status);
             for (unsigned i = 0; i < count; i++) {
                 printf("%s[%u,%u", i ? "," : "", tokens[i].tag, tokens[i].kind);
                 if (words) {
                     wchar_t *phones = NULL;
                     if (results[i]) ((int (*)(void *, uint16_t, wchar_t **))((uintptr_t)module + 0x175020))(results[i], tokens[i].tag, &phones);
-                    printf(","); if (phones) printText(phones); else printf("null");
+                    printf(","); if (phones) { printText(phones); releasePhones(phones); } else printf("null");
                 }
                 printf("]");
             }

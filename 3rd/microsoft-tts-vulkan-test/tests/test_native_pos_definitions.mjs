@@ -114,3 +114,17 @@ test('同语言词序列保留未知词空发音并验证候选变体到发音�
     assert.throws(() => analyzeNativePosWords(input, lexicon, definitions, rules), /输入无效/u);
   }
 });
+
+
+test('RNN写回保护固定词性、候选集合及未知词的已有词法结果', () => {
+  const { bytes, bases } = fixture(), definitions = parseNativePosDefinitions(bytes, bases);
+  const words = ['ÄREAD', 'ambiguous', 'rejected', 'absent'];
+  const tokens = words.map((word, index) => ({ word, tag: 1, kind: 0,
+    candidates: index === 0 ? [2] : index === 3 ? [] : [2, 1], variants: index === 0 ? [3] : index === 3 ? [] : [3, 1] }));
+  const snapshot = structuredClone(tokens);
+  const rules = { lexical: [{ opcode: 0x101, from: 1, to: 2, arg: 0, text: '' }], context: [] };
+  const rnnModel = { predict: (input) => { assert.equal(input[0], 'Äread'); return ['1', '1', '4', '1']; } };
+  assert.deepEqual(tagNativePosTokens(tokens, definitions, rules, { rnnModel }).map(({ tag }) => tag), [3, 1, 3, 2]);
+  assert.deepEqual(tokens, snapshot);
+  assert.throws(() => tagNativePosTokens(tokens, definitions, rules, { rnnModel, preserveTag: true }), /无效/u);
+});

@@ -501,3 +501,57 @@ analyzeNativePosWords(words, lexicon, definitions, rules):
 ```
 
 组合入口analyzeNativePosWords的tag/kind/phones与原206b40→1ef984→229940→175020一致：564序列8545词。Python25、Node80共105项通过。
+
+```text
+隔离参考175020返回音素字符串由CoTaskMemFree释放（原11fec0同样释放）
+探针每次打印/比较后立即释放，不跨CRT调用free
+```
+
+```text
+RNN资源: type=23b93532b6c8ed47af978f763924db13, instance=442785b88897eb49b8082e7334ae7884
+CRNNModelData: 读取20字节头→209198主体→按header[1]读取附加特征
+原22b15c: UTF16逐字符towlower输入→RNN标签→逐词写回
+  kind3固定不改；标签O不改
+  kind1只接受候选集合中的数值标签
+  其他类型仅当前tag为unknown时接受预测
+之后沿用原2299f4变体回填；完整网络布局需继续反汇编验证
+```
+
+```text
+RNN词汇压缩Trie：48字节头→四张u16变长编码阈值表（各4字节对齐）
+→字/flags表、保留表、子节点偏移表、跳过长度表→编码节点流
+wordAt(rank): 从根读字符/flags/子树词数；终结节点消耗一个rank
+  rank落入子树或末同级节点则追加字符并按0/40/80/100方式进入子节点
+  否则扣除子树词数，跳到下个同级节点
+每个读取限制在资源边界；深度512、访问20万步；未知flags拒绝
+模型解析：20字节头、具名特征偏移表、输出标签表、Trie及词汇ID映射
+→网络标志/hidden维度→5张(cols,rows,stride,float32[])；本机无附加特征
+按原119d80核对全部词序，按238140核对ID，不能提交展开词库
+```
+
+```text
+当前纯浮点RNN：hidden初始全1；词序列补<s>/</s>，预测最后去边界
+WORD邻域越界夹到边界，词ID按升序计数；CXTWORD追加独立词ID；PSLOT追加历史标签ID
+hidden = sigmoid(clamp(float32(recurrent矩阵×旧hidden + 稀疏输入矩阵×特征), -50, 50))
+scores = clamp(float32(输出矩阵×hidden), -50, 50)；最大值并列选首个
+每次浮点乘加分别收敛float32；不执行量化饱和兼容
+```
+
+RNN隔离对照同时比较各帧softmax前原始得分；独立函数允许本机测试回调获取复制后的分数，服务不调用该回调。首轮279序列有12组差异，继续定位，不能标记RNN完成。
+
+```text
+定位首轮RNN差异：原276fb8不是数学exp，而是double高32位近似构造
+x限制[-700,700]；hi=截断(x*1512775.3951077673+1072632447)
+结果double低32位=0，高32位=hi；sigmoid及softmax使用此近似
+此为浮点指数近似，非量化16位饱和；必须保持该数值行为才能复刻原预测
+```
+
+规则/神经共享候选分类与变体回填；仅rnnModel显式传入时，在词法规则之后、上下文规则之前应用原22b15c预测约束。UTF16单元小写转换先以原ucrt towlower全65536项对照，不使用可能扩展字符数量的整串toLowerCase。
+
+原参考CRT当前C locale的towlower全65536项仅A-Z变a-z；RNN输入保持所有非ASCII码元原样，不能整串Unicode小写。
+
+解析器对RNN词库展开增加总访问预算2000万步，单词原有20万步和512深度限制不变；坏资源不能乘词数重复耗尽单词预算。
+
+实测：native_vocab_trie.mjs/native_rnn_pos.mjs加载41603词、10维hidden、21标签；279序列4253词逐标签一致，各帧得分误差≤1e-5。tagNativePosTokens仅显式rnnModel启用神经预测，原22b0a0组合284序列通过；规则式1584例回归通过。Python25、Node84共109项通过。
+
+补充兼容验证：HTTP10项和AASC内置任务6项通过，本阶段合计125项普通自测通过；未进行新一轮整句音频质量验收，不能替代生产门槛。

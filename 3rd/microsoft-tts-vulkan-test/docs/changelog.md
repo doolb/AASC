@@ -122,3 +122,10 @@
 - ✅ [2026-12-04] 增加同语言普通词的候选→规则式词性→发音选择组合。
   - native_pos_definitions.mjs新增analyzeNativePosWords；隔离原函数链564序列8545词对照零差异，含歧义、未知词与256词序列；Python25、Node80共105项通过。
   - 该入口未接入服务；英文RNN、跨语言、固定读音和整句韵律仍在复刻，现有质量门槛不变。
+
+- ✅ [2026-12-04] 独立恢复英文RNN词性模型并串联候选发音选择。
+  - native_vocab_trie.mjs、native_rnn_pos.mjs、dll-rnn-pos-reference.c、native_pos_definitions.mjs及隔离探针；41603词序/编号、65536码元小写、279序列4253词标签与原始得分通过；原22b0a0组合284序列通过。
+  - 原指数函数采用double高位近似，修复使用标准exp引起的12组差异；不涉及16位量化饱和。参考音素结果按CoTaskMemFree释放，1071词例复验通过。
+  - Python25、Node84共109项通过，规则词性1584例回归通过。仍未接回完整服务前端，保持Wine默认和CPU experimental，不发布产物。
+
+补充兼容验证：HTTP10项和AASC内置任务6项通过，本阶段合计125项普通自测通过；未进行新一轮整句音频质量验收，不能替代生产门槛。
