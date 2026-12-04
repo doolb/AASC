@@ -30,8 +30,9 @@ int main(int argc, char** argv) {
             if (!std::isfinite(cosine) || cosine < 0.99) throw std::runtime_error("GPU视觉数值不符: " + std::to_string(cosine));
             return cosine;
         };
-        printf("embedding_cosine=%.9f deepstack_cosine=%.9f tokens=%d\n",
-            compare(reference.embedding, actual.embedding), compare(reference.deepstack, actual.deepstack), actual.width * actual.height);
+        printf("embedding_cosine=%.9f deepstack_cosine=%.9f tokens=%d grid=%dx%d\n",
+            compare(reference.embedding, actual.embedding), compare(reference.deepstack, actual.deepstack), actual.width * actual.height,
+            actual.width, actual.height);
         return 0;
     } catch (const std::exception& error) { fprintf(stderr, "%s\n", error.what()); return 1; }
 }

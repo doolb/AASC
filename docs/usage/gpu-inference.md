@@ -2,6 +2,8 @@
 
 桌面当前支持Linux x64硬件GPU：ASR/声纹默认Vulkan Compute，Qwen3.5支持GPU文本和图片，沿用原Chat/Responses接口及llm-server任务。无有效GPU、运行库或模型时报告该能力不可用，不回退CPU。显式选择Android目标仍经原路由。
 
+桌面 LLM 原图支持 PNG、JPEG 和 WebP 的 Base64 data URL，每次最多4张、每张最多6 MiB。WebP 依赖系统 `libwebp.so.7`，缺少时返回明确错误；图像会按比例缩放并限制视觉 token 数。Page Assist 使用 OpenAI 兼容接口并关闭“从图片中提取文字（OCR）”时，图片本身进入模型；实际识别质量取决于模型。图像推理可能需要数十秒。
+
 控制端设备列表中打开具体Android设备的能力设置，可单独启停“本机语音GPU”，并为ASR和声纹分别选择OpenGL MRT4-FP16（默认）或Vulkan MRT4-FP16、防卡顿默认关闭。配置按设备稳定ID经AASC持久化、广播控制端并只下发目标设备，重连补发独立快照；状态显示实际后端和错误。旧APK须更新至支持protocolVersion=2的版本。移动LLM继续CPU图文推理，原核数和亲和性设置保留。
 
 ## APK、网页与模型存放位置

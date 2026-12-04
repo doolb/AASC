@@ -9,7 +9,7 @@ const { normalizeAudioInput } = require('../../src/external/asr/audio-input');
 const root = path.resolve(__dirname, '../..');
 
 // 自足的纯色PNG用例，颜色答案可确定，不依赖网络图片或用户资料。
-function colorPng(red, green, blue) {
+function colorPng(red, green, blue, width = 128, height = 128) {
     const crc = data => {
         let value = -1;
         for (const byte of data) { value ^= byte; for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (0xedb88320 & -(value & 1)); }
@@ -19,10 +19,10 @@ function colorPng(red, green, blue) {
         const content = Buffer.concat([Buffer.from(name), data]); const header = Buffer.alloc(4); header.writeUInt32BE(data.length);
         const tail = Buffer.alloc(4); tail.writeUInt32BE(crc(content)); return Buffer.concat([header, content, tail]);
     };
-    const header = Buffer.alloc(13); header.writeUInt32BE(128, 0); header.writeUInt32BE(128, 4); header[8] = 8; header[9] = 2;
-    const rows = Buffer.alloc(128 * (128 * 3 + 1));
-    for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
-        const i = y * 385 + x * 3 + 1; rows[i] = red; rows[i + 1] = green; rows[i + 2] = blue;
+    const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+    const stride = width * 3 + 1, rows = Buffer.alloc(height * stride);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const i = y * stride + x * 3 + 1; rows[i] = red; rows[i + 1] = green; rows[i + 2] = blue;
     }
     return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
@@ -75,6 +75,51 @@ async function main() {
                     assert.match(result.text, expected); return result;
                 });
             }
+            for (const [name, width, height, rgb, expected] of [
+                ['横图', 640, 360, [255, 0, 0], /红|red/i],
+                ['竖图', 360, 640, [0, 0, 255], /蓝|blue/i]
+            ]) {
+                await record(`桌面GPU原比例${name}`, async () => {
+                    const result = await generate([{ type: 'image_url', image_url: { url: `data:image/png;base64,${colorPng(...rgb, width, height).toString('base64')}` } },
+                        { type: 'text', text: '图片主要是什么颜色？只回答颜色。' }]);
+                    assert.match(result.text, expected);
+                    const [gridWidth, gridHeight] = result.metrics.imageGrids[0];
+                    assert.equal(gridWidth > gridHeight, width > height);
+                    assert.ok(gridWidth * gridHeight <= 169);
+                    assert.ok(result.metrics.nextPosition < result.usage.prompt_tokens);
+                    return result;
+                });
+            }
+            await record('桌面GPU WebP原图', async () => {
+                // 固定无损 WebP 样本为左红右蓝，独立于系统图片编码工具。
+                const sample = 'UklGRjQAAABXRUJQVlA4TCgAAAAvf8JZAA8Q87//8x8OyIQh9C/tJ8Ai+j8Bnc0s//Ef//Ef//Ef/90A';
+                const result = await generate([{ type: 'image_url', image_url: { url: `data:image/webp;base64,${sample}` } },
+                    { type: 'text', text: '图片主要有什么颜色？' }]);
+                assert.match(result.text, /红|蓝|red|blue/i);
+                assert.ok(result.metrics.imageGrids[0][0] > result.metrics.imageGrids[0][1]);
+                return result;
+            });
+            await record('桌面GPU多图及位置累计', async () => {
+                const red = `data:image/png;base64,${colorPng(255, 0, 0, 640, 360).toString('base64')}`;
+                const blue = `data:image/png;base64,${colorPng(0, 0, 255, 360, 640).toString('base64')}`;
+                const result = await generate([{ type: 'image_url', image_url: { url: red } },
+                    { type: 'image_url', image_url: { url: blue } },
+                    { type: 'text', text: '这两张图片有什么颜色？' }]);
+                assert.equal(result.metrics.imageGrids.length, 2);
+                assert.ok(result.metrics.imageGrids[0][0] > result.metrics.imageGrids[0][1]);
+                assert.ok(result.metrics.imageGrids[1][0] < result.metrics.imageGrids[1][1]);
+                assert.ok(result.metrics.nextPosition < result.usage.prompt_tokens);
+                assert.match(result.text, /红|蓝|red|blue/i);
+                return result;
+            });
+            await record('损坏WebP明确报错且GPU可恢复', async () => {
+                const bad = Buffer.from('RIFFxxxxWEBPbad-data').toString('base64');
+                await assert.rejects(generate([{ type: 'image_url', image_url: { url: `data:image/webp;base64,${bad}` } },
+                    { type: 'text', text: '图片是什么？' }]), /WebP 图片数据或尺寸无效/);
+                const result = await generate('1+1等于几？只回答答案。');
+                assert.match(result.text, /2|二|两/);
+                return { recovered: true };
+            });
         } catch (error) { results.push({ name: '桌面GPU LLM准备', ok: false, error: error.message }); }
         finally { executor.destroy(); }
     }

@@ -1,5 +1,9 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## 原图处理修复（2026-12-04）
+
+参考 llama.cpp 的 Qwen 视觉网格与 mRoPE 处理，桌面 GPU 按原图比例选择 32 像素对齐的矩形网格，每图最多 169 个视觉 token；极端比例还受网格单边上限约束。图文生成分别追踪 KV 缓存位置与多模态旋转位置。保留现有 MNN 视觉模型、GPU 和网关协议；WebP 原图按内容使用系统 libwebp.so.7 解码，不使用 OCR。模型矩形网格及 GPU/CPU 数值已验证；实际 Page Assist 客户端仍待验收。详见 `docs/task/2026-12-04_Qwen原图多模态处理.md`。
+
 ## 需求与范围
 
 2026-12-03：桌面正式GPU及DeX真机验收完成（服务5/5、设备11/11、JVM5/5）。签名Offline产物仍待出包机生成。
@@ -22,7 +26,7 @@
 
 正式语言模型采用已验证的自研Qwen35VkRuntime；完整官方MNN Vulkan语言路径在本机出现异常输出，未采用。视觉模块固定MNN revision d407447ed56c4121a11ccbd266dc184ca1ead0c2，使用Vulkan buffer后端。原融合无缓存Attention在本机产生错误视觉向量，现仅在内存将其拆为等价MatMul/Softmax等GPU算子，不修改原模型或权重摘要。重型算子若落到CPU则报错。声纹Vulkan MRT4在Adreno540上对conv3x3片元shader单独使用glslang -Os简化控制流，其余shader保留既有编译方式；仍为mediump和四路FP16颜色附件。
 
-图片按官方规则缩放至416×416、26×26网格、169个视觉token，复用官方Tokenizer/Jinja模板。固定模型只有image_embeds输出和四个语言输入，无deepstack；不能依据陈旧has_deepstack配置强行注入。mRoPE角度由原模型轻量位置子图产生，不执行CPU语言模型。语言内核支持4096上下文、128-token分块prefill与图文embedding输入。
+图片按宽高比缩放至32像素对齐的动态网格，最多169个视觉token；正方图维持416×416。复用官方Tokenizer/Jinja模板。固定模型只有image_embeds输出和四个语言输入，无deepstack；不能依据陈旧has_deepstack配置强行注入。mRoPE角度由原模型轻量位置子图产生，不执行CPU语言模型。语言内核支持4096上下文、128-token分块prefill与图文embedding输入。
 
 历史835文本测速CPU约10—11tok/s、自研Vulkan约6.61tok/s，支持用户保留移动CPU选择；这些旧数字不能替代本轮图像端到端验证。桌面与真机的新结果见任务文档，所有短样本均不作为长期性能或准确率承诺。
 

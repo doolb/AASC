@@ -1,3 +1,9 @@
+### 桌面 LLM 原图处理
+
+- ✅ [2026-12-04] 参考 llama.cpp 修复原图比例和图文生成位置，并支持 WebP 原图解码。
+  - `vision-encoder.cpp`、`vision-layout.h`、`llm-worker.cpp` 按比例生成矩形网格、限制视觉 token，并分离缓存位置与多模态旋转位置；WebP 使用本机 libwebp.so.7。MNN 模型及网关协议保留。
+  - GPU 测试 24/24、服务端控制 6/6、桌面真实图文 8/8；横竖图 GPU 与 CPU 特征余弦最低 0.999999924，真实网关流式 WebP 可识别左右红蓝。本机运行资源已更新，实际 Page Assist 扩展 UI 待验收。
+
 ### 独立 CPU 微软 TTS
 
 - ✅ [2026-12-04] 从原 DLL 复刻中文浮点 LSTM 分词及英文音节化，并接入原 LTS 音节化。

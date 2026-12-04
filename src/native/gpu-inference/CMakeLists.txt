@@ -35,13 +35,13 @@ else()
         target_include_directories(aasc-llm-worker PRIVATE "${MNN_SOURCE}/include" "${MNN_SOURCE}/source"
             "${MNN_SOURCE}/transformers/llm/engine/include" "${MNN_SOURCE}/3rd_party/flatbuffers/include" "${MNN_SOURCE}/schema/current"
             "${MNN_SOURCE}/transformers/llm/engine/src" "${MNN_SOURCE}/tools/cv/include" "${MNN_SOURCE}/3rd_party" "${QWEN_SOURCE}")
-        target_link_libraries(aasc-llm-worker PRIVATE aasc_gpu_audio "${MNN_DESKTOP_LIBRARY}")
+        target_link_libraries(aasc-llm-worker PRIVATE aasc_gpu_audio "${MNN_DESKTOP_LIBRARY}" ${CMAKE_DL_LIBS})
         set_target_properties(aasc-llm-worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" BUILD_RPATH "$ORIGIN/../lib")
         add_executable(aasc-vision-verify vision-verify.cpp vision-encoder.cpp vision-attention.cpp)
         target_compile_definitions(aasc-vision-verify PRIVATE AASC_GPU_TEST_REFERENCE=1)
         target_include_directories(aasc-vision-verify PRIVATE "${MNN_SOURCE}/include" "${MNN_SOURCE}/source"
             "${MNN_SOURCE}/tools/cv/include" "${MNN_SOURCE}/schema/current" "${MNN_SOURCE}/3rd_party/flatbuffers/include")
-        target_link_libraries(aasc-vision-verify PRIVATE aasc_gpu_audio "${MNN_DESKTOP_LIBRARY}")
+        target_link_libraries(aasc-vision-verify PRIVATE aasc_gpu_audio "${MNN_DESKTOP_LIBRARY}" ${CMAKE_DL_LIBS})
         set_target_properties(aasc-vision-verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     endif()
 endif()

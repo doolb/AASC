@@ -1,4 +1,5 @@
 #include "vision-encoder.h"
+#include "vision-layout.h"
 #include "qwen35_loader.h"
 #include "qwen35_vk.h"
 #include "tokenizer/tokenizer.hpp"
@@ -39,6 +40,8 @@ struct Prompt {
     std::vector<float> embedding;
     std::array<std::vector<float>, 3> deepstack;
     std::vector<std::array<int, 3>> position;
+    std::vector<std::array<int, 2>> imageGrids;
+    int nextPosition = 0;
     bool images = false;
     bool hasDeepstack = false;
 };
@@ -71,6 +74,7 @@ static Prompt preparePrompt(const std::string& text, Qwen35Model& model,
         const auto& match = *cursor;
         appendText(text.substr(offset, match.position() - offset));
         auto features = vision.encode(match[1].str()); prompt.images = true;
+        prompt.imageGrids.push_back({features.width, features.height});
         prompt.hasDeepstack = prompt.hasDeepstack || !features.deepstack.empty();
         append(248053, nullptr, nullptr, 0, 0, {nextPosition, nextPosition, nextPosition}); ++nextPosition;
         const int count = features.height * features.width;
@@ -78,11 +82,11 @@ static Prompt preparePrompt(const std::string& text, Qwen35Model& model,
             append(248056, features.embedding.data() + index * 1024, features.deepstack.empty() ? nullptr : features.deepstack.data(), index, count,
                 {nextPosition, nextPosition + index / features.width, nextPosition + index % features.width});
         }
-        nextPosition += features.width;
+        nextPosition = aasc_gpu::advanceVisionPosition(nextPosition, {features.width, features.height});
         append(248054, nullptr, nullptr, 0, 0, {nextPosition, nextPosition, nextPosition}); ++nextPosition;
         offset = match.position() + match.length();
     }
-    appendText(text.substr(offset)); return prompt;
+    appendText(text.substr(offset)); prompt.nextPosition = nextPosition; return prompt;
 }
 int main() {
     protocol = fdopen(dup(STDOUT_FILENO), "w"); dup2(STDERR_FILENO, STDOUT_FILENO);
@@ -143,14 +147,21 @@ int main() {
                 while (generated < maximum && !tokenizer->is_stop(next)) {
                     const auto value = tokenizer->decode(next); chunks.sputn(value.data(), value.size()); ++generated;
                     if (generated == maximum) break;
-                    next = gpu.forward({next}, count + generated - 1);
+                    // KV 缓存按 token 数寻址；图片后的旋转位置按多模态坐标继续。
+                    std::vector<float> decodeAngles;
+                    if (prompt.images) {
+                        const int position = prompt.nextPosition + generated - 1;
+                        decodeAngles = vision.angles({position, position, position}, 1);
+                    }
+                    next = gpu.forward({next}, count + generated - 1, nullptr, nullptr,
+                        decodeAngles.empty() ? nullptr : decodeAngles.data());
                     if (next < 0) throw std::runtime_error("Qwen GPU decode失败");
                 }
                 chunks.flushComplete();
                 const double decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
                 send({{"type", "result"}, {"id", request.at("id")}, {"text", chunks.text},
                     {"usage", {{"prompt_tokens", count}, {"completion_tokens", generated}, {"total_tokens", count + generated}}},
-                    {"metrics", {{"visionMs", prompt.images ? visionMs : 0}, {"prefillMs", prefillMs}, {"decodeMs", decodeMs}, {"images", prompt.images}}}});
+                    {"metrics", {{"visionMs", prompt.images ? visionMs : 0}, {"prefillMs", prefillMs}, {"decodeMs", decodeMs}, {"images", prompt.images}, {"imageGrids", prompt.imageGrids}, {"nextPosition", prompt.nextPosition}}}});
             } catch (const std::exception& failure) { send({{"type", "error"}, {"id", request.value("id", "")}, {"error", failure.what()}}); }
         }
     } catch (const std::exception& failure) { send({{"type", "fatal"}, {"error", failure.what()}}); return 1; }

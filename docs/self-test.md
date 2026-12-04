@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 桌面 LLM 原图与多模态位置（2026-12-04）
+
+`npm run test:gpu-inference` 24/24，`npm run test:server-llm-control` 6/6；`npm run test:gpu-inference:host -- --build --llm-only` 8/8，覆盖正方/横/竖图、WebP、多图、错误恢复和纯文本。真实矩形 GPU 视觉特征与 CPU 参考余弦最低 0.999999924。真实网关以流式 WebP 验证 Page Assist 使用的请求结构；实际扩展 UI 待验收。
+
 ## 独立 CPU TTS 与 Wine DLL 对照（2026-12-04）
 
 `npm run test:tts-cpu` 验证 HTTP/故障及 AASC 任务，共 16 项；独立组件 `npm test` 验证模型与前端/资源，共 59 项。`npm run test:tts-cpu:real` 使用显式环境授权，在隔离端口验证正式模型 24 文本、50 次合成、速度、中文 12 并发/英文 6 并发、长文本、真实断连/强杀和原客户端，不切换生产默认。网页自测不自动启动模型或 Wine。
