@@ -31,23 +31,30 @@ static int __cdecl trace_initial_silence(void *list,void *models,void *a,void *b
     size_t aux=b?*(size_t *)((char *)b+0x10):0,count=config?*(size_t *)((char *)config+0x10):0;
     unsigned *values=config?*(unsigned **)((char *)config+8):NULL,copy[64];
     unsigned mode=0,original7=count>7&&values?values[7]:0;
+    unsigned original_start=config?*(unsigned *)((char *)config+0x2c):0,start=original_start;
     if(count>64||(count&&!values)||aux>1024)failed=1;
     if(!failed){if(count)memcpy(copy,values,count*sizeof(*copy));if(!initial_silence_collect(list,before,&before_count))failed=1;}
 #ifdef AASC_INITIAL_PERTURB
     if(number==1){
         if(failed||count<8||!original7)failed=1;
+#ifdef AASC_INITIAL_ZERO_START
+        else if(!original_start)failed=1;
+        else {mode=2;start=0;*(unsigned *)((char *)config+0x2c)=0;}
+#else
         else {mode=1;values[7]=0;copy[7]=0;}
+#endif
     }
 #endif
     int status=original_initial_silence(list,models,a,b,config);
-    if(mode)values[7]=original7;
+    if(mode==1)values[7]=original7;
+    if(mode==2)*(unsigned *)((char *)config+0x2c)=original_start;
     if(!failed&&!initial_silence_collect(list,after,&after_count))failed=1;
 #ifdef AASC_INITIAL_QUOTE
     if(!failed&&number==1){initial_quote_count=after_count;for(unsigned i=0;i<after_count;i++)initial_quote_pointers[i]=after[i].pointer;}
 #endif
     FILE *f=NULL;if(!failed){snprintf(filename,sizeof(filename),"%s\\initial-silence-%ld.txt",dir,(long)number);f=fopen(filename,"wb");if(!f)failed=1;}
     if(f){
-        if(fprintf(f,"status=%d mode=%u original7=%u aux=%zu ready=%u pending=%u configs=%zu start=%u before=%u after=%u\n",status,mode,original7,aux,ready,pending,count,config?*(unsigned *)((char *)config+0x2c):0,before_count,after_count)<0)failed=1;
+        if(fprintf(f,"status=%d mode=%u original7=%u original_start=%u aux=%zu ready=%u pending=%u configs=%zu start=%u before=%u after=%u\n",status,mode,original7,original_start,aux,ready,pending,count,start,before_count,after_count)<0)failed=1;
         if(fprintf(f,"config")<0)failed=1;
         for(unsigned i=0;i<count;i++)if(fprintf(f," %u",copy[i])<0)failed=1;
         if(fprintf(f,"\n")<0)failed=1;

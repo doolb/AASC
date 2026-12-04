@@ -6,3 +6,5 @@
 句首标点样本的范围对照使用同次原韵律入口的空白节点位置；多个空白节点或纯标点拆段当前不支持，不能作为节点已独立生成的证据。
 
 首静音至范围的受限同次参考使用 `npm run capture:initial-quote-pipeline` 和 `npm run compare:initial-quote-pipeline -- <参考目录>`。单独的配置关闭人工参考使用 `capture:initial-silence-disabled` 和 `compare:initial-silence-disabled`；它会在隔离进程中临时改变原配置，不能视作自然合成结果。两种参考都不代表完整独立韵律或生产可用。
+
+特殊标志首词的零起始时长人工参考使用 `npm run capture:initial-silence-zero-start` 和 `npm run compare:initial-silence-zero-start -- <参考目录>`；该隔离探针只临时修改原配置，不代表自然服务行为。

@@ -37,7 +37,8 @@ const tracePostRewrite = process.argv.includes('--post-rewrite');
 const traceWordPipeline = process.argv.includes('--word-pipeline');
 const traceProsodyPipeline = process.argv.includes('--prosody-pipeline');
 const probeInputPrepare = process.argv.includes('--input-prepare');
-const probeInitialDisabled = process.argv.includes('--initial-silence-disabled');
+const probeInitialZero = process.argv.includes('--initial-silence-zero-start');
+const probeInitialDisabled = process.argv.includes('--initial-silence-disabled') || probeInitialZero;
 const traceInitialQuotePipeline = process.argv.includes('--initial-quote-pipeline');
 const traceRawQuotePipeline = process.argv.includes('--raw-quote-pipeline') || traceInitialQuotePipeline;
 const traceRawProsodyPipeline = process.argv.includes('--raw-prosody-pipeline') || traceRawQuotePipeline;
@@ -134,6 +135,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if(tracePunctuationSilence)hook='#define AASC_PUNCTUATION_SILENCE 1\n'+hook;
   if(traceInitialQuotePipeline)hook='#define AASC_INITIAL_QUOTE 1\n'+hook;
   if(probeInitialDisabled)hook='#define AASC_INITIAL_PERTURB 1\n'+hook;
+  if(probeInitialZero)hook='#define AASC_INITIAL_ZERO_START 1\n'+hook;
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
   if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
@@ -508,7 +510,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (probeInitialDisabled) {
               const { readInitialSilenceReference } = await import('./initial_silence_reference.mjs');
               const stages = readInitialSilenceReference(outputDir);
-              if(stages[0].mode!==1)throw new Error('首静音扰动未执行');
+              if(stages[0].mode!==(probeInitialZero?2:1))throw new Error('首静音扰动未执行');
             }
             if (traceInitialQuotePipeline) {
               const { readInitialSilenceReference } = await import('./initial_silence_reference.mjs');

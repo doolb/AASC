@@ -10,12 +10,12 @@ export function readInitialSilenceReference(directory){
     if(!stat.isFile()||stat.size<1||stat.size>4*1024*1024)throw invalid();
     const raw=fs.readFileSync(file,'utf8');if(!raw.endsWith('\n'))throw invalid();
     const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');
-    const head=/^status=(-?\d+) mode=(\d+) original7=(\d+) aux=(\d+) ready=(\d+) pending=(\d+) configs=(\d+) start=(\d+) before=(\d+) after=(\d+)$/u.exec(lines.shift());if(!head)throw invalid();
-    const [status,mode,original7,aux,ready,pending,count,start,beforeCount,afterCount]=head.slice(1).map(Number);
-    if(!Number.isSafeInteger(status)||mode>1||original7>0xffffffff||aux>1024||ready>0xffffffff||pending>0xffffffff||count>64||start>0xffffffff||beforeCount<1||beforeCount>1024||afterCount<1||afterCount>1024||lines.length!==beforeCount+afterCount+1)throw invalid();
+    const head=/^status=(-?\d+) mode=(\d+) original7=(\d+) original_start=(\d+) aux=(\d+) ready=(\d+) pending=(\d+) configs=(\d+) start=(\d+) before=(\d+) after=(\d+)$/u.exec(lines.shift());if(!head)throw invalid();
+    const [status,mode,original7,originalStart,aux,ready,pending,count,start,beforeCount,afterCount]=head.slice(1).map(Number);
+    if(!Number.isSafeInteger(status)||mode>2||original7>0xffffffff||originalStart>0xffffffff||aux>1024||ready>0xffffffff||pending>0xffffffff||count>64||start>0xffffffff||beforeCount<1||beforeCount>1024||afterCount<1||afterCount>1024||lines.length!==beforeCount+afterCount+1)throw invalid();
     const config=/^config((?: \d+)*)$/u.exec(lines.shift());if(!config)throw invalid();
     const values=config[1]?config[1].slice(1).split(' ').map(Number):[];
-    if(values.length!==count||count<8||(mode===0&&values[7]!==original7)||(mode===1&&(!original7||values[7]!==0))||values.some((value)=>!Number.isInteger(value)||value<0||value>0xffffffff))throw invalid();
+    if(values.length!==count||count<8||(mode===0&&(values[7]!==original7||start!==originalStart))||(mode===1&&(!original7||values[7]!==0||start!==originalStart))||(mode===2&&(!originalStart||start!==0||!original7||values[7]!==original7))||values.some((value)=>!Number.isInteger(value)||value<0||value>0xffffffff))throw invalid();
     const words=lines.map((line)=>{
       const match=/^(-?\d+) (\d+) (\d+) (\d+) (\d+) (\d+) ([0-9a-f]+)$/u.exec(line);if(!match)throw invalid();
       const [id,kind,skip,pronPointer,language,specialFlag]=match.slice(1,7).map(Number),hex=match[7];
@@ -27,7 +27,7 @@ export function readInitialSilenceReference(directory){
     if(before.some((word,i)=>word.id!==i))throw invalid();
     const present=after.filter((word)=>word.id>=0).map((word)=>word.id);
     if(present.length!==beforeCount||present.some((id,i)=>id!==i))throw invalid();
-    return {status,mode,original7,aux,ready,pending,config:{values,start},before,after};
+    return {status,mode,original7,originalStart,aux,ready,pending,config:{values,start},before,after};
   });
 }
 

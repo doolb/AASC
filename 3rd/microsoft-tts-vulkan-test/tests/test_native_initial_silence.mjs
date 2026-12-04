@@ -16,5 +16,6 @@ test('首静音投影拒绝非空辅助链、已有静音及特殊标志',()=>{
   assert.throws(()=>selectNativeInitialSilence([good],config(1),0,{ready:1,pending:0}));
   assert.throws(()=>selectNativeInitialSilence([{...good,kind:3}],config(1),0,state));
   assert.equal(selectNativeInitialSilence([{...good,specialFlag:1}],config(1),0,state),0);
-  assert.throws(()=>selectNativeInitialSilence([{...good,specialFlag:1}],{...config(1),start:0},0,state));
+  assert.equal(selectNativeInitialSilence([{...good,specialFlag:1}],{...config(1),start:0},0,state),null);
+  assert.equal(selectNativeInitialSilence([good],{...config(1),start:0},0,state),0);
 });

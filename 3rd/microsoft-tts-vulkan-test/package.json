@@ -110,6 +110,8 @@
     "capture:initial-quote-pipeline": "node capture-reference.js --initial-quote-pipeline",
     "compare:initial-quote-pipeline": "node compare_initial_quote_pipeline.mjs",
     "capture:initial-silence-disabled": "node capture-reference.js --initial-silence-disabled",
-    "compare:initial-silence-disabled": "node compare_initial_silence_disabled.mjs"
+    "compare:initial-silence-disabled": "node compare_initial_silence_disabled.mjs",
+    "capture:initial-silence-zero-start": "node capture-reference.js --initial-silence-zero-start",
+    "compare:initial-silence-zero-start": "node compare_initial_silence_disabled.mjs --zero-start"
   }
 }

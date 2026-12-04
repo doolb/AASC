@@ -8,6 +8,6 @@ export function selectNativeInitialSilence(words,config,auxiliaryCount,{ready,pe
       ![0,1].includes(word.skip)||![0,1].includes(word.pronPointer)||!Number.isInteger(word.language)||word.language<0||word.language>65535||![0,1].includes(word.specialFlag))throw invalid();
   if(config.values[7]===0)return null;
   const index=words.findIndex((word)=>word.skip===0&&word.pronPointer===1&&word.language!==0);
-  if(index>=0&&words[index].specialFlag===1&&config.start===0)throw invalid();
+  if(index>=0&&words[index].specialFlag===1&&config.start===0)return null;
   return index<0?null:index;
 }
