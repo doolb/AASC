@@ -247,3 +247,12 @@ npm run compare:punctuation-chain -- .cache/reference-<采集目录后缀>
 ```
 
 只支持显式核验的空配置表、句子类型0/1和普通句末模式；仅比较采集的11个词字段。
+
+原静音动作追踪（只覆盖已进入原时长函数的词）：
+
+```sh
+npm run capture:silence-action
+npm run compare:silence-action -- .cache/reference-<采集目录后缀>
+```
+
+当前真实样本未触发已有标记更新或特殊后续节点；结果不表示完整韵律等价。
