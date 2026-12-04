@@ -94,3 +94,5 @@ npm run probe:dll-pos-lexical
 `npm run probe:dll-crf-models` 显式读取本机中英文CRF资源，并启动隔离Wine参考比较标签、抽样特征和单/双项评分。`npm run probe:dll-crf-context` 对照原真实词对象的字符窗口及上下文模板，折叠属性已改为独立实现并逐词比较。`npm run probe:dll-crf-case` 比较原大小写归一化的全部非NUL BMP码元和补充平面，共1114111项；不覆盖缩写拆分、专名选择或整句韵律。普通自测不依赖Wine。
 
 `probe:dll-crf-models` 现同时对照100模型各128组单词解码（标签及置信度）；`probe:dll-crf-context` 经原12823c验证真实整词链边界。`probe:dll-crf-select` 验证概率门槛与转换前名称，最终音素转换器故意返回失败以观察调用，不能当成真实发音回填验收。`probe:dll-rnn-polyphony-input` 验证原12c80c语言展开、词类型过滤及CRT大写，与词对象Unicode大写单独验证。
+
+`npm run probe:dll-phones` 验证原语言音素名称转换；`npm run probe:dll-phone-writeback` 使用真实词对象及原音素转换器验证候选写回；`npm run probe:dll-polyphony-scopes` 验证无专属映射作用域。`probe:dll-crf-context` 进一步串联真实单词解码和写回，这些局部探针不代表整句韵律或服务替代验收。

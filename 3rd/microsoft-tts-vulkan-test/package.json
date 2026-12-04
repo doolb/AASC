@@ -37,6 +37,9 @@
     "probe:dll-crf-context": "node probe_dll_frontend.mjs crf-context",
     "probe:dll-crf-case": "node probe_dll_frontend.mjs crf-case",
     "probe:dll-crf-select": "node probe_dll_frontend.mjs crf-select",
-    "probe:dll-rnn-polyphony-input": "node probe_dll_frontend.mjs rnn-polyphony-input"
+    "probe:dll-rnn-polyphony-input": "node probe_dll_frontend.mjs rnn-polyphony-input",
+    "probe:dll-phones": "node probe_dll_frontend.mjs phones",
+    "probe:dll-phone-writeback": "node probe_dll_frontend.mjs phone-writeback",
+    "probe:dll-polyphony-scopes": "node probe_dll_frontend.mjs polyphony-scopes"
   }
 }

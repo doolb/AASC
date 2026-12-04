@@ -23,7 +23,7 @@ static int decode_indices(uintptr_t base, void *manager, int *indices, unsigned 
     return status;
 }
 // 原词对象和特征提取器只在隔离参考进程存活；不注入运行时。
-static int contexts(uintptr_t base, unsigned char *manager) {
+static int contexts(uintptr_t base, unsigned char *manager, unsigned char *phoneme) {
     uintptr_t tagger[16] = {0}; tagger[0] = base + 0x2f3200; tagger[1] = (uintptr_t)manager;
     if (((int (*)(void *, void *))(base + 0x128050))(tagger, manager) < 0) return 10;
     unsigned count;
@@ -59,7 +59,14 @@ static int contexts(uintptr_t base, unsigned char *manager) {
             int decoded = ((int (*)(void *, void *, void *, void *, uint64_t))(base + 0x12823c))(tagger, words[i], words[i], runtime, 1);
             unsigned label = 65535; float confidence = 0;
             if (!decoded && runtime[3]) { label = *(unsigned *)runtime[3]; confidence = *(float *)(runtime[3] + 4); }
-            printf("],\"decoded\":%d,\"label\":%u,\"confidence\":%.9g}", decoded, label, confidence);
+            uint16_t initial[2] = {**(uint16_t **)(phoneme + 0x10), 0};
+            if (((int (*)(void *, uint16_t *, unsigned, unsigned))(base + 0x0fa2f0))(words[i], initial, 0, 1) < 0) return 19;
+            tagger[9] = (uintptr_t)phoneme;
+            uint32_t written = decoded ? (uint32_t)decoded : ((uint32_t (*)(void *, void *, void *, void *))(base + 0x1a3c20))(tagger, words[i], words[i], runtime);
+            const uint16_t *phones = ((uint16_t *(*)(void *))(base + 0x0fa400))(words[i]);
+            printf("],\"decoded\":%d,\"label\":%u,\"confidence\":%.9g,\"written\":%u,\"source\":%u,\"phones\":[", decoded, label, confidence, written, *(unsigned *)(words[i] + 0x380));
+            for (unsigned j = 0; phones && phones[j] && j < 385; j++) printf("%s%u", j ? "," : "", phones[j]);
+            printf("]}");
             ((void (*)(void *))(base + 0x19fac4))(runtime);
         }
         puts("]");
@@ -117,9 +124,26 @@ static int selections(uintptr_t base, unsigned char *manager) {
     }
     return 0;
 }
+// 原12d608作用域判定；专属词映射设空，仅验证通用判断分支。
+static int scopes(uintptr_t base) {
+    unsigned a, b, trials = 0;
+    while (scanf("%u %u", &a, &b) == 2) {
+        if (a > 512 || b > 512 || ++trials > 10000) return 18;
+        wchar_t tag[513] = {0}, scope[513] = {0};
+        for (unsigned i = 0; i < a; i++) { unsigned c; if (scanf("%x", &c) != 1 || !c || c > 65535) return 18; tag[i] = (wchar_t)c; }
+        for (unsigned i = 0; i < b; i++) { unsigned c; if (scanf("%x", &c) != 1 || !c || c > 65535) return 18; scope[i] = (wchar_t)c; }
+        unsigned char word[0x500] = {0}, tagger[0x80] = {0};
+        ((void *(*)(void *))(base + 0x0f9478))(word);
+        *(uintptr_t *)(word + 0x278) = b ? (uintptr_t)scope : 0;
+        *(uintptr_t *)(tagger + 0x40) = a ? (uintptr_t)tag : 0;
+        printf("%d\n", ((int (*)(void *, void *))(base + 0x12d608))(tagger, word));
+    }
+    return 0;
+}
 int main(int argc, char **argv) {
     if ((argc != 4 && argc != 5)) return 2;
     HMODULE module = LoadLibraryA(argv[1]); if (!module) return 3;
+    if (argc == 5 && strcmp(argv[4], "scopes") == 0) return scopes((uintptr_t)module);
     if (argc == 5 && strcmp(argv[4], "rnn-input") == 0) return rnn_inputs((uintptr_t)module);
     if (argc == 5 && strcmp(argv[4], "fold") == 0) {
         for (uintptr_t code = 0; code < 65536; code++) printf("%04x", ((unsigned short (*)(uintptr_t))((uintptr_t)module + 0x053e84))(code));
@@ -161,7 +185,20 @@ int main(int argc, char **argv) {
     unsigned features = *(unsigned *)(*(unsigned char **)(trie + 8) + 20);
     if (features > 1000000) return 7;
     if (argc == 5 && strcmp(argv[4], "select") == 0) return selections((uintptr_t)module, manager);
-    if (argc == 5 && strcmp(argv[4], "contexts") == 0) return contexts((uintptr_t)module, manager);
+    if (argc == 5 && strcmp(argv[4], "contexts") == 0) {
+        const unsigned char phoneKey[32] = {0x4b,0x58,0xa5,0x29,0x6f,0x5a,0x4d,0x4d,0xbc,0x81,0x7b,0x52,0x44,0x68,0xfe,0x8c,0x64,0x1b,0x3f,0x15,0xac,0x81,0x2e,0x4c,0x8e,0xab,0x13,0x2a,0x1a,0xef,0x81,0xc3};
+        unsigned char *phoneData = NULL;
+        for (long offset = 0; offset + 48 <= size; offset += 8) {
+            if (memcmp(bytes + offset, phoneKey, 32)) continue;
+            uint64_t count; memcpy(&count, bytes + offset + 32, 8);
+            if (phoneData || count > 65536 || count > (uint64_t)(size - offset - 40)) return 20;
+            phoneData = bytes + offset + 40;
+        }
+        if (!phoneData || *(unsigned *)phoneData != 52 || *(unsigned *)(phoneData + 4) > 1024) return 20;
+        unsigned char phoneme[0x90] = {0}; *(uintptr_t *)phoneme = (uintptr_t)module + 0x2ee848;
+        *(uintptr_t *)(phoneme + 0x10) = (uintptr_t)(phoneData + 8); memcpy(phoneme + 0x18, phoneData + 4, 4);
+        return contexts((uintptr_t)module, manager, phoneme);
+    }
     printf("{\"used\":%llu,\"labels\":[", (unsigned long long)used);
     for (unsigned at = 0; at < *(unsigned *)(manager + 0x68); at++) { if (at) putchar(','); text((*(wchar_t ***)(manager + 0x80))[at]); }
     printf("],\"features\":[");

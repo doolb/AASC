@@ -683,3 +683,34 @@ flattenPolyphony(tokens)：遍历原词顺序，记录当前输出start
 ```
 
 单词解码并列最高值保留首标签；全部100模型/12800组局部解码零差异，包含全未知特征的0分并列。最终置信度严格按float32差值后exp并转float32。上下文167序列、原1a3c20门槛64例通过。RNN上游12c80c使用kind字段3过滤，7种东亚语言逐UTF16展开，其余整词；182组及65535非NUL BMP码元对照通过。
+
+```text
+读取原PhoneDefs并保留记录顺序；验证ASCII折叠后的名称排序，二分查找返回原16位ID
+Convert(text, capacity>=1)：跳过原CRT空白；逐个取非空白片段；长度>=20或查无名称返回80048016
+查到名称后才检查capacity-1；满则成功结束且不写该项；正常输出添加原NUL终止符
+独立接口返回status/已转换ids/truncated；调用方不得在status非0或truncated时假定完整成功
+原始capacity=0指针行为不开放到独立API，独立边界显式拒绝
+```
+
+```text
+原CRF回填：先写word.confidence=float32概率；严格>double(0.6)才转换标签（%→空格）
+真实CPhoneme转换成功后调用原Word.SetPhones(ids,22,force=false)
+原Word.SetPhones在现有pronunciationSource==20且不force时保留原发音；转换失败同样保留原发音
+转换最大385项含终止符；独立返回truncated以便上游识别不完整输入，不能静默当整词转换完整
+隔离探针记录原返回码、置信度、发音来源及真实16位音素串
+```
+
+```text
+作用域12d608：word空字符串等同空指针；taggerScope与wordScope完全相等则接受
+不相等且taggerScope不是general则拒绝；general接受word general或none，拒绝name
+其他word scope仅在无该词专属模型时接受；有专属模型时拒绝，专属查询由调用者提供并独立验证
+禁止在专属查询结果未知时默认为不存在，独立接口显式报错
+```
+
+```text
+局部组合对照：真实词链+0x38属性接口→原19d210/1a1ba0→128784/1a0dbc→1a3c20→CPhoneme/Word
+独立组合：nativeCrfCharacterContext→features→singlePrediction→writeNativeCrfPronunciation
+比较每词特征、标签、置信度、状态、来源、原16位音素；原始人工选择单一模型不表示模型分派或完整前端通过
+```
+
+原CPhoneme名称转换1178例、真实1a3c20/CTTSWord写回3345例、12d608无专属映射64例零差异；同一真实词链上的窗口、特征、标签、概率及音素写回167组通过。专属模型查询由调用者明确提供，尚未独立对照。Python25+Node102自测通过。

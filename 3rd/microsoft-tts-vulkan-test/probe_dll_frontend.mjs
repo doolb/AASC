@@ -1,4 +1,5 @@
-import { predictNativeCrfWord, nativeCrfSinglePrediction, selectNativeCrfPronunciation } from './native_crf_decode.mjs';
+import { loadNativePhoneConverter } from './native_phone_converter.mjs';
+import { predictNativeCrfWord, nativeCrfSinglePrediction, selectNativeCrfPronunciation, writeNativeCrfPronunciation, acceptsNativePolyphonyScope } from './native_crf_decode.mjs';
 import { nativeCaseInsensitiveText } from './native_case.mjs';
 import { nativeCrfCharacterContext, nativeCrfContextFeatures } from './native_crf_context.mjs';
 import { loadNativeCrfModels } from './native_crf.mjs';
@@ -655,6 +656,67 @@ async function tnEnglish(exe, dll, modelDirectory) {
   return { cases: texts.length, elapsedMs: performance.now() - started, mismatches, records, classDifferences, characterCases: 65536, scope: '英文普通输入无词汇上下文参考；不等于服务英文前端完整复刻' };
 }
 
+async function polyphonyScopes(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], inputs = [];
+  const values = [null, 'general', 'none', 'name', 'General', 'custom', '地址', 'a'.repeat(128)];
+  for (const tagger of values) for (const word of values) inputs.push({ tagger, word });
+  const input = inputs.map(({ tagger, word }) => `${tagger?.length ?? 0} ${word?.length ?? 0} ${[...(tagger ?? ''), ...(word ?? '')].map((ch) => ch.charCodeAt(0).toString(16)).join(' ')}`).join('\n') + '\n';
+  const reference = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocZhCN.dat'), input, ['0', 'scopes'])).trim().split('\n').map(Number);
+  if (reference.length !== inputs.length) throw new Error('原多音字作用域参考不完整');
+  inputs.forEach(({ tagger, word }, index) => {
+    const actual = acceptsNativePolyphonyScope(tagger, word, false);
+    if (Number(actual) !== reference[index]) mismatches.push({ tagger, word, actual, reference: reference[index] });
+  });
+  return { cases: inputs.length, mismatches, elapsedMs: performance.now() - started, scope: '原12d608无专属映射的作用域分支；专属模型查询尚未对照' };
+}
+
+async function phoneWriteback(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], languages = []; let cases = 0;
+  for (const language of ['ZhCN', 'EnUS']) {
+    const converter = loadNativePhoneConverter(modelDirectory, language), models = loadNativeCrfModels(modelDirectory, language);
+    const inputs = [], probabilities = [0, 0.5, 0.5999999642372131, 0.6000000238418579, 1];
+    const labels = new Set(['%', 'NO_SUCH_PHONE', 'GA%A_H%EH_H', 'X'.repeat(20)]);
+    for (const model of models.values()) for (const label of model.labels) labels.add(label);
+    for (const label of labels) for (const source of [0, 20, 22]) for (const confidence of probabilities) inputs.push({ label, source, confidence });
+    const initial = converter.entries[0].id;
+    const input = inputs.map(({ label, source, confidence }) => `${source} ${label.length} ${label.split('').map((ch) => ch.charCodeAt(0).toString(16)).join(' ')} ${confidence}`).join('\n') + '\n';
+    const reference = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), input, ['writeback'])).trim().split('\n').map(JSON.parse);
+    if (reference.length !== inputs.length) throw new Error('原CRF发音回填参考不完整');
+    inputs.forEach(({ label, source, confidence }, index) => {
+      const actual = writeNativeCrfPronunciation({ label, confidence }, { source, ids: [initial] }, converter), expected = reference[index];
+      if (actual.status !== expected.status || actual.source !== expected.source || Math.abs(actual.confidence - expected.confidence) > 1e-8 ||
+          JSON.stringify(actual.ids) !== JSON.stringify(expected.ids)) mismatches.push({ language, label, source, confidence, actual, reference: expected });
+    });
+    cases += inputs.length; languages.push({ language, cases: inputs.length });
+  }
+  return { cases, languages, mismatches, elapsedMs: performance.now() - started, scope: '真实CPhoneme和CTTSWord的CRF发音回填；上层scope及韵律尚未完成' };
+}
+
+async function phones(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], languages = []; let cases = 0;
+  for (const language of ['ZhCN', 'EnUS']) {
+    const converter = loadNativePhoneConverter(modelDirectory, language), models = loadNativeCrfModels(modelDirectory, language);
+    if (!converter) throw new Error('缺少原音素转换资源');
+    const inputs = [], add = (text, capacity = 385) => inputs.push({ text, capacity });
+    for (const { name } of converter.entries) for (const variant of new Set([name, name.toLowerCase(), name.toUpperCase()])) add(variant);
+    for (const model of models.values()) for (const label of model.labels) add(label.replaceAll('%', ' '));
+    const a = converter.entries[0].name, b = converter.entries.at(-1).name;
+    for (const separator of [9,10,11,12,13,32,133,160,5760,8192,8193,8199,8202,8203,8232,8233,8239,8287,12288,65279]) add(`${a}${String.fromCharCode(separator)}${b}`);
+    for (const capacity of [1,2,3,16,385]) for (const text of ['', ' ', a, `${a} ${b}`, `${a} NO_SUCH_PHONE`, 'Z'.repeat(19), 'Z'.repeat(20), '\ufeff' + a]) add(text, capacity);
+    const random = randomGenerator();
+    for (let trial = 0; trial < 256; trial += 1) add(Array.from({ length: 1 + random(64) }, () => converter.entries[random(converter.entries.length)].name).join(trial % 2 ? ' ' : '\u0085'), [1,2,3,16,385][trial % 5]);
+    const input = inputs.map(({ text, capacity }) => `${capacity} ${text.length} ${text.split('').map((ch) => ch.charCodeAt(0).toString(16)).join(' ')}`).join('\n') + '\n';
+    const reference = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), input)).trim().split('\n').map(JSON.parse);
+    if (reference.length !== inputs.length) throw new Error('原音素转换参考不完整');
+    inputs.forEach((input, index) => {
+      const actual = converter.convert(input.text, input.capacity), expected = reference[index];
+      if (actual.status !== expected.status || JSON.stringify(actual.ids) !== JSON.stringify(expected.ids) || expected.status === 0 && !expected.terminated) mismatches.push({ language, input, actual, reference: expected });
+    });
+    cases += inputs.length; languages.push({ language, entries: converter.entries.length, cases: inputs.length });
+  }
+  return { cases, languages, mismatches, elapsedMs: performance.now() - started, scope: '原CPhoneme名称到语言音素ID；尚非韵律后声学编码器ID或完整词回填' };
+}
+
 async function polyphonyInput(exe, dll, modelDirectory) {
   const started = performance.now(), sequences = [], mismatches = [];
   for (const language of [0, 0x409, 0x404, 0x411, 0x412, 0x804, 0xc04, 0xd04, 0xe04]) {
@@ -710,6 +772,7 @@ async function crfContext(exe, dll, modelDirectory) {
   const unhex = (word) => (word.match(/.{4}/gu) ?? []).map((unit) => String.fromCharCode(parseInt(unit, 16))).join('');
   for (const language of ['ZhCN', 'EnUS']) {
     const models = loadNativeCrfModels(modelDirectory, language), [name, model] = models.entries().next().value;
+    const converter = loadNativePhoneConverter(modelDirectory, language);
     const sequences = [[name], ['', name, ''], ['南京', '', name, '行长', '来了'], ['一', '二', '三', name, '五', '六', '七'],
       ['Hello', name, 'WORLD'], ['ÉİＡ', name, '😀'], ['^', '/', name, '_B']];
     // 从词典中选实际邻词，让参考不仅覆盖未知特征，也覆盖资源中有权重的索引。
@@ -730,6 +793,10 @@ async function crfContext(exe, dll, modelDirectory) {
         const actual = nativeCrfCharacterContext(words, index), item = expected[index];
         const features = nativeCrfContextFeatures(model, words, index);
         const prediction = predictNativeCrfWord(model, words, index);
+        const written = writeNativeCrfPronunciation(prediction, { source: 0, ids: [converter.entries[0].id] }, converter);
+        if (written.status !== item.written || written.source !== item.source || JSON.stringify(written.ids) !== JSON.stringify(item.phones)) {
+          mismatches.push({ stage: 'writeback', language, words, index, written, reference: item });
+        }
         if (item.decoded || prediction.index !== item.label || Math.abs(prediction.confidence - item.confidence) > 1e-8) {
           mismatches.push({ stage: 'decode', language, words, index, prediction, reference: item });
         }
@@ -777,13 +844,13 @@ async function crfModels(exe, dll, modelDirectory) {
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'polyphony-scopes': polyphonyScopes, phones, 'phone-writeback': phoneWriteback, 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'polyphony-scopes': 'crf', phones: 'phones', 'phone-writeback': 'phones', 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');
