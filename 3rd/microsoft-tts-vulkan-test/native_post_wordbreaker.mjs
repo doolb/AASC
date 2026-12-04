@@ -36,6 +36,10 @@ export function parseNativePostWordbreaker(input) {
     decoded.set(offset, replacements[index]);
   }
   return Object.freeze({ count,
+    keyAt(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= count) throw invalid();
+      return trie.wordAt(index);
+    },
     replacementAt(index) {
       if (!Number.isInteger(index) || index < 0 || index >= count) throw invalid();
       return replacements[index];

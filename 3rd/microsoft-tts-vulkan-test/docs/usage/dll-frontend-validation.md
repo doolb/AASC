@@ -162,3 +162,12 @@ npm run compare:post-validation -- .cache/reference-<采集目录后缀>
 ```
 
 该隔离参考暂改并恢复原对象字段，只使用人工样本；比较仅涵盖对象检查，不表示完整候选或改写行为。
+
+验证后分词候选组合：
+
+```sh
+npm run capture:post-rule
+npm run compare:post-rule -- .cache/reference-<采集目录后缀>
+```
+
+参考输入由本机授权模板生成，仅保存在忽略缓存；探针暂改并恢复词对象。结果仅核验候选及捕获，不代表词链替换或整句质量。

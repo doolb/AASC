@@ -290,3 +290,5 @@
   - `native_post_wordbreaker.mjs`、`post_template_samples.mjs`、`post_template_reference.mjs`；18384组正式隔离对照和11697组探索样本与原DLL一致，Python25、Node143通过；多星资源与词链改写仍待验证。
 - ✅ [2026-12-05] 增加原后分词词对象检查的研究实现及隔离组合探针。
   - `native_post_validation.mjs`、`post-validation-probe-hook.c`、`post_validation_samples.mjs`、`post_validation_reference.mjs`、`compare_post_validation.mjs`；4864组合与原一致，105通过，UTF16、位置回绕及参考音频哈希验证通过；Python25、Node145通过。
+- ✅ [2026-12-05] 增加原后分词候选匹配组合及隔离批量验证。
+  - `native_post_rule.mjs`、`post-rule-probe-hook.c`、`post_rule_samples.mjs`、`post_rule_reference.mjs`、`compare_post_rule.mjs`；3185组/462命中/351捕获与原一致，11句70调用探索一致，同句音频哈希及Python25、Node148通过。

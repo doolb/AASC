@@ -16,13 +16,14 @@ const tracePostWordbreaker = process.argv.includes('--post-wordbreaker');
 const tracePostMatch = process.argv.includes('--post-wordbreaker-match');
 const probePostTemplate = process.argv.includes('--post-template');
 const probePostValidation = process.argv.includes('--post-validation');
-if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation) {
+const probePostRule = process.argv.includes('--post-rule');
+if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probePostRule].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probePostRule) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const defaultText = probePostValidation ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const defaultText = probePostValidation || probePostRule ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
 const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
@@ -39,6 +40,11 @@ if (probePostTemplate) {
   if (generated.status !== 0) throw new Error(`模板参考输入生成失败：${generated.stderr || generated.error}`);
   process.stdout.write(generated.stdout);
 }
+if (probePostRule) {
+  const generated = spawnSync(process.execPath, [path.join(project, 'post_rule_samples.mjs'), outputDir], { encoding: 'utf8' });
+  if (generated.status !== 0) throw new Error(`原候选参考输入生成失败：${generated.stderr || generated.error}`);
+  process.stdout.write(generated.stdout);
+}
 fs.writeFileSync(path.join(outputDir, 'request.json'), JSON.stringify({ text: testText, speed: testSpeed, voice: testVoice }));
 const runtime = 'Microsoft.CognitiveServices.Speech.extension.onnxruntime.dll';
 const toWindows = (value) => `Z:${path.resolve(value).replace(/\//g, '\\')}`;
@@ -49,14 +55,14 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation) {
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probePostRule) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
-  const hookFile = probePostValidation ? 'post-validation-probe-hook.c' : probePostTemplate ? 'post-template-probe-hook.c' : tracePostMatch ? 'post-wordbreaker-match-hook.c' : tracePostWordbreaker ? 'post-wordbreaker-trace-hook.c' : traceNormalizerCalls ? 'normalizer-trace-hook.c' : traceNormalizer ? 'normalizer-reference-hook.c' :
+  const hookFile = probePostRule ? 'post-rule-probe-hook.c' : probePostValidation ? 'post-validation-probe-hook.c' : probePostTemplate ? 'post-template-probe-hook.c' : tracePostMatch ? 'post-wordbreaker-match-hook.c' : tracePostWordbreaker ? 'post-wordbreaker-trace-hook.c' : traceNormalizerCalls ? 'normalizer-trace-hook.c' : traceNormalizer ? 'normalizer-reference-hook.c' :
     traceNeDetector ? 'ne-detector-reference-hook.c' : 'word-chain-trace-hook.c';
-  const install = probePostValidation ? 'install_post_validation_probe' : probePostTemplate ? 'install_post_template_probe' : tracePostMatch ? 'install_post_match_trace' : tracePostWordbreaker ? 'install_post_wordbreaker_trace' : traceNormalizerCalls ? 'install_normalizer_trace' : traceNormalizer ? 'install_normalizer_reference' :
+  const install = probePostRule ? 'install_post_rule_probe' : probePostValidation ? 'install_post_validation_probe' : probePostTemplate ? 'install_post_template_probe' : tracePostMatch ? 'install_post_match_trace' : tracePostWordbreaker ? 'install_post_wordbreaker_trace' : traceNormalizerCalls ? 'install_normalizer_trace' : traceNormalizer ? 'install_normalizer_reference' :
     traceNeDetector ? 'install_ne_detector_trace' : 'install_word_chain_trace';
   const hook = fs.readFileSync(path.join(project, hookFile), 'utf8');
   if (traceNormalizerCalls) {
@@ -117,6 +123,18 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
       .replace(idle, `${idle} && InterlockedCompareExchange(&post_validation_active, 0, 0) == 0`)
       .replace(footer, 'if (fprintf(file, "],\\\"postValidationTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
         '(long)post_validation_calls, (long)post_validation_saved, (long)post_validation_failed) < 0) failed = 1;');
+  }
+  if (probePostRule) {
+    const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
+    const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
+    const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
+    if (!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer)) throw new Error('参考完整性握手结构不符');
+    const declarations = 'static volatile LONG post_rule_active, post_rule_calls, post_rule_saved, post_rule_failed;\n' +
+      'static SRWLOCK post_rule_lock = SRWLOCK_INIT;\n';
+    proxy = proxy.replace(completion, declarations + completion)
+      .replace(idle, `${idle} && InterlockedCompareExchange(&post_rule_active, 0, 0) == 0`)
+      .replace(footer, 'if (fprintf(file, "],\\\"postRuleTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)post_rule_calls, (long)post_rule_saved, (long)post_rule_failed) < 0) failed = 1;');
   }
   proxy = proxy.replace(marker, `${hook}\n${marker}`).replace(init, `${init} if (!${install}()) return FALSE;`);
   proxySource = path.join(outputDir, 'trace-proxy.c');
@@ -192,6 +210,10 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (probePostValidation) {
               const { readPostValidationReference } = await import('./post_validation_reference.mjs');
               readPostValidationReference(outputDir);
+            }
+            if (probePostRule) {
+              const { readPostRuleReference } = await import('./post_rule_reference.mjs');
+              readPostRuleReference(outputDir);
             }
             verified = true;
             worker.stdin.end();
