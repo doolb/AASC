@@ -1,4 +1,4 @@
-/** 对照单次普通中文请求至类别词链；按原工作者模板计算来源起点。 */
+/** 原拆段下，对照普通中文请求至各段类别词链。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -6,35 +6,46 @@ import {readReferenceCapture} from './reference_compare.mjs';
 import {readInputRawReference} from './input_raw_reference.mjs';
 import {readPostOriginReference} from './post_origin_reference.mjs';
 import {readPostRewriteReference} from './post_rewrite_reference.mjs';
+import {readPostProsodyReference} from './post_prosody_reference.mjs';
+import {readNormalizerTraceLines} from './normalizer_trace.mjs';
 import {readKindContextReference} from './kind_context_reference.mjs';
-import {compareProsodyPipeline} from './compare_prosody_pipeline.mjs';
-import {loadNativePostPipeline} from './native_post_pipeline.mjs';
 import {loadNativeKindRequestPipeline} from './native_kind_request.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
+const decode=(hex)=>{if(hex.length%4||hex.length>32768||/[^0-9a-f]/u.test(hex))throw new Error('原规范化追踪编码无效');let text='';for(let i=0;i<hex.length;i+=4)text+=String.fromCharCode(parseInt(hex.slice(i,i+4),16));return text;};
 try{
   if(!process.argv[2])throw new Error('请提供隔离参考目录');const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
   const models=path.resolve(process.argv[3]||path.join(project,'../tts-server/models/extracted'));
-  const raw=readInputRawReference(directory),origin=readPostOriginReference(directory),rewrite=readPostRewriteReference(directory),captures=readKindContextReference(directory);
-  const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));if(raw.length!==1||origin.length!==1||rewrite.length!==1||raw[0]!==request.text)throw new Error('原请求含多段或内容不符');
-  compareProsodyPipeline(directory,models);
-  const post=loadNativePostPipeline(models,{otherRecognizersInactive:true}).reconstruct(origin[0].source);
-  const expectedBase=(rewrite[0].before[0].start-post.before[0].start)>>>0;
-  const voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)';
-  if(request.voice!=='Microsoft Xiaoxiao')throw new Error('仅覆盖已解析的晓晓音色');
-  const pipeline=loadNativeKindRequestPipeline(models,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true});
-  const result=pipeline.run(raw[0],{voice,speed:request.speed});if(result.base!==expectedBase)throw new Error('原工作者SSML来源起点不一致');if(result.source!==origin[0].source)throw new Error('原输入转换不一致');
-  const first=captures[0];if(first.current!==0||captures.length!==result.words.length||first.words.length!==result.words.length)throw new Error('仅覆盖单条完整原词链');
-  const fields=['text','language','kind','subtype','tag','start','length','attribute','groupFirst','normalSkip','sourceSpanNodes','pronNonempty'];
-  for(let i=0;i<result.words.length;i++)for(const field of fields)if(result.words[i][field]!==first.words[i][field])throw new Error(`原类别入口不一致：词 ${i} 字段 ${field}`);
-  for(let i=0;i<captures.length;i++){
-    const ref=captures[i],step=result.classification.steps[i];
-    if(ref.current!==i||ref.modelSize!==pipeline.modelSize||ref.defaultTag!==pipeline.defaultTag||ref.words.length!==result.words.length||ref.result.status!==step.status||JSON.stringify(ref.after)!==JSON.stringify(step.words))throw new Error('原连续类别分类不一致');
-    const before=i?result.classification.steps[i-1].words:result.words;
-    for(let j=0;j<ref.words.length;j++){
-      for(const field of fields){const expected=field==='kind'||field==='subtype'?before[j][field]:result.words[j][field];if(ref.words[j][field]!==expected)throw new Error(`原连续词链入口不一致：词 ${j} 字段 ${field}`);}
-      if(ref.words[j].secondarySkip!==1)throw new Error('原辅助跳过标志不一致');
+  const raw=readInputRawReference(directory),origin=readPostOriginReference(directory),rewrite=readPostRewriteReference(directory),prosody=readPostProsodyReference(directory),captures=readKindContextReference(directory);
+  const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));if(raw.join('')!==request.text||raw.length!==origin.length||raw.length!==rewrite.length||raw.length!==prosody.length)throw new Error('原请求段落不连续或各阶段数量不一致');
+  const groups=[];for(const item of captures){if(item.current===0)groups.push([]);if(!groups.length)throw new Error('原类别词链缺少首调用');groups.at(-1).push(item);}
+  if(groups.length!==raw.length)throw new Error('原类别词链与请求段落数量不一致');
+  const voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)';if(request.voice!=='Microsoft Xiaoxiao')throw new Error('仅覆盖已解析的晓晓音色');
+  const pipeline=loadNativeKindRequestPipeline(models,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true}),results=pipeline.runSegments(raw,{voice,speed:request.speed});
+  const expectedNormalizations=readNormalizerTraceLines(directory,{allowEmpty:true}).map((line)=>{
+    const m=/^status=(-?\d+) attrs=(\d+) scope=([0-9a-f]*) text=([0-9a-f]*) count=(\d+)((?: word=[0-9a-f]*)*)$/u.exec(line);
+    if(!m||![0,1].includes(Number(m[1]))||Number(m[2])!==0)throw new Error('原规范化含未覆盖状态或属性');
+    const words=[...m[6].matchAll(/ word=([0-9a-f]*)/gu)].map((item)=>decode(item[1]));if(words.length!==Number(m[5]))throw new Error('原规范化结果不完整');
+    return {text:decode(m[4]),scope:decode(m[3]),status:Number(m[1]),words};
+  });
+  if(JSON.stringify(results.flatMap((x)=>x.post.normalizations))!==JSON.stringify(expectedNormalizations))throw new Error('原规范化结果不一致');
+  let words=0,attributes=0;const fields=['text','language','kind','subtype','tag','start','length','attribute','groupFirst','normalSkip','sourceSpanNodes','pronNonempty'];
+  for(let group=0;group<groups.length;group++){
+    const result=results[group],refGroup=groups[group],first=refGroup[0],p=result.post;
+    if(result.source!==origin[group].source)throw new Error('原输入转换不一致');
+    const initial=p.chain.map(({type,text,category,tag})=>({type,text,category,tag})),shift=(items)=>items.map((word)=>({...word,start:(word.start+result.base)>>>0}));
+    if(JSON.stringify(initial)!==JSON.stringify(origin[group].words)||JSON.stringify(shift(p.before))!==JSON.stringify(rewrite[group].before)||JSON.stringify(shift(p.after))!==JSON.stringify(rewrite[group].after)||JSON.stringify(p.prosodyWords)!==JSON.stringify(prosody[group]))throw new Error('原分词或规范化阶段不一致');
+    if(first.current!==0||refGroup.length!==result.words.length||first.words.length!==result.words.length)throw new Error('原类别词链不完整');
+    for(let i=0;i<refGroup.length;i++){
+      const ref=refGroup[i],step=result.classification.steps[i];
+      if(ref.current!==i||ref.modelSize!==pipeline.modelSize||ref.defaultTag!==pipeline.defaultTag||ref.words.length!==result.words.length||ref.result.status!==step.status||JSON.stringify(ref.after)!==JSON.stringify(step.words))throw new Error('原连续类别分类不一致');
+      const before=i?result.classification.steps[i-1].words:result.words;
+      for(let j=0;j<ref.words.length;j++){
+        for(const field of fields){const expected=field==='kind'||field==='subtype'?before[j][field]:result.words[j][field];if(ref.words[j][field]!==expected)throw new Error(`原连续词链入口不一致：词 ${j} 字段 ${field}`);}
+        if(ref.words[j].secondarySkip!==1)throw new Error('原辅助跳过标志不一致');
+      }
+      for(let id=0;id<=20;id++)if(ref.attributes[id].status<0||ref.attributes[id].value!==step.attributes[id])throw new Error(`原类别上下文不一致：属性 ${id}`);
     }
-    for(let id=0;id<=20;id++)if(ref.attributes[id].status<0||ref.attributes[id].value!==step.attributes[id])throw new Error(`原类别上下文不一致：属性 ${id}`);
+    words+=result.words.length;attributes+=refGroup.length*21;
   }
-  console.log(JSON.stringify({words:result.words.length,attributes:captures.length*21,matched:true,scope:'单段中文请求的独立输入、分词、受限实体属性、词性及类别分类；来源起点按已解析音色名与工作者SSML模板独立计算'}));
+  console.log(JSON.stringify({segments:groups.length,words,attributes,matched:true,scope:'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

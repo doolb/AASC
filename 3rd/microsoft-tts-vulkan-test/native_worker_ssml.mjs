@@ -5,3 +5,10 @@ export function nativeWorkerSsmlTextOffset(voice,speed){
   const rate=`${speed<0?'-':'+'}${Math.abs(speed*10).toFixed(2)}%`;
   return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN"><voice name="${escaped}"><prosody rate="${rate}">`.length;
 }
+
+/** 原拆段连续且无字符删除时，以UTF-16长度累计各段源位置。 */
+export function nativeWorkerSsmlSegmentOffsets(segments,voice,speed){
+  if(!Array.isArray(segments)||!segments.length||segments.length>64||segments.some((segment)=>typeof segment!=='string'||!segment.length)||segments.reduce((sum,segment)=>sum+segment.length,0)>1024)throw new Error('原工作者段落无效或未覆盖');
+  let position=nativeWorkerSsmlTextOffset(voice,speed);
+  return segments.map((segment)=>{const offset=position;position+=segment.length;return offset;});
+}

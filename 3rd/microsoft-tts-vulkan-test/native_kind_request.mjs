@@ -6,7 +6,7 @@ import {loadNativePosDefinitions,analyzeNativePosWords} from './native_pos_defin
 import {loadNativePosRules} from './native_pos_rules.mjs';
 import {loadNativeKindTable} from './native_kind_table.mjs';
 import {classifyNativeKindSentence} from './native_kind_sentence.mjs';
-import {nativeWorkerSsmlTextOffset} from './native_worker_ssml.mjs';
+import {nativeWorkerSsmlTextOffset,nativeWorkerSsmlSegmentOffsets} from './native_worker_ssml.mjs';
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
 /** 仅接受原文本和词数量保持不变的实体规范化。 */
 export function collectNativeKindAttributes(result){
@@ -27,15 +27,20 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   const post=loadNativePostPipeline(directory,{otherRecognizersInactive:true}),lexicon=loadNativeLexicon(directory,'ZhCN');
   const definitions=loadNativePosDefinitions(directory,'ZhCN'),rules=loadNativePosRules(directory,'ZhCN'),table=loadNativeKindTable(directory,'ZhCN');
   if(!post||!lexicon||!definitions||!rules||!table)throw invalid();
-  return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,run(raw,{voice,speed}={}){
-    if(typeof raw!=='string'||!raw.length||raw.length>1024||!/^[\p{Script=Han}\p{P}\s]+$/u.test(raw))throw invalid();
-    const base=nativeWorkerSsmlTextOffset(voice,speed);
+  const runSegment=(raw,base)=>{
+    if(typeof raw!=='string'||!raw.length||raw.length>500||!/^[\p{Script=Han}\p{P}\s]+$/u.test(raw))throw invalid();
     const source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
     const result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
     const attributes=collectNativeKindAttributes(result);
     const tagged=analyzeNativePosWords(result.prosodyWords,lexicon,definitions,rules);
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
-    return {source,base,words,classification:classifyNativeKindSentence(table,definitions,words)};
-  }});
+    return {source,base,post:result,words,classification:classifyNativeKindSentence(table,definitions,words)};
+  };
+  return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
+    run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},
+    runSegments(segments,{voice,speed}={}){
+      const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
+    }
+  });
 }

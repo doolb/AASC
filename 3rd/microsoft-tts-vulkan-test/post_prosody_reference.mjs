@@ -18,7 +18,10 @@ export function readPostProsodyWordReference(directory){
     if(!header || Number(header[1])<1 || Number(header[1])>1024 || Number(header[1])!==lines.length)throw invalid();
     const words=lines.map((line)=>{const match=/^kind=(\d+) text=([0-9a-f]+)$/u.exec(line);if(!match)throw invalid();return{kind:Number(match[1]),text:decode(match[2])};});
     const sentinelIndex=words.findIndex((word)=>word.kind===3);
-    if(sentinelIndex<0 || words[sentinelIndex].text!==' ' || words.slice(0,sentinelIndex).some((word)=>word.kind!==1) ||
+    if(sentinelIndex<0){
+      // 原版纯标点段可不插入哨兵；仅接受全部为标点类别的词链。
+      if(words.some((word)=>word.kind!==1))throw invalid();
+    }else if(words[sentinelIndex].text!==' ' || words.slice(0,sentinelIndex).some((word)=>word.kind!==1) ||
        words.slice(sentinelIndex+1).some((word)=>![0,1].includes(word.kind)) || !words.slice(sentinelIndex+1).some((word)=>word.kind===0))throw invalid();
     return words;
   });
