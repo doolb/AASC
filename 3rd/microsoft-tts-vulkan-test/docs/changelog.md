@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 建立受限的初始词列表组合及原版对照。
+  - `native_word_chain.mjs` 组合普通词与白名单；`capture:word-chain` 和 `compare:word-chain` 在隔离Wine与完整性握手下对照原规范化后的初始列表。三条中文样本逐词一致，表情类别按预期拒绝。
+  - Python25、Node124通过；该研究未接服务，其他识别器、完整规范化和韵律仍待复刻，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 独立复刻普通分词的范围裁剪。
   - `native_word_spans.mjs` 在明确的有序非重叠输入上裁剪UTF16跨度；`probe_dll_word_spans.mjs` 和 `dll-word-spans-reference.c` 对照原 `1e59bc` 的4096组人工词链和查询范围。
   - Python25、Node122通过；四条预处理标点的中文研究样本初始词列表一致，不代表完整规范化或词链。Wine默认及Offline状态不变。

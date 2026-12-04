@@ -3,10 +3,17 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const { createHash } = require('crypto');
 
 const project = __dirname;
 const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
+const traceWordChain = process.argv.includes('--word-chain');
+if (traceWordChain) {
+  const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
+  const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
+  if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
+}
 const testText = process.env.AASC_TTS_TEXT === undefined ? '你好，这是微软语音合成测试。' : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
@@ -24,9 +31,20 @@ for (const name of fs.readdirSync(sourceBin)) {
     fs.symlinkSync(input, path.join(outputDir, name === runtime ? 'onnxruntime-original.dll' : name));
   }
 }
+let proxySource = path.join(project, 'reference-proxy.c');
+if (traceWordChain) {
+  const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
+  const init = '(void)once; (void)parameter; (void)context;';
+  let proxy = fs.readFileSync(proxySource, 'utf8');
+  if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
+  const hook = fs.readFileSync(path.join(project, 'word-chain-trace-hook.c'), 'utf8');
+  proxy = proxy.replace(marker, `${hook}\n${marker}`).replace(init, `${init} if (!install_word_chain_trace()) return FALSE;`);
+  proxySource = path.join(outputDir, 'word-chain-proxy.c');
+  fs.writeFileSync(proxySource, proxy);
+}
 const build = spawnSync('x86_64-w64-mingw32-gcc', [
   '-shared', '-O2', '-Wall', '-Wextra', '-Werror', '-o', path.join(outputDir, runtime),
-  path.join(project, 'reference-proxy.c')
+  proxySource
 ], { encoding: 'utf8', env: { ...process.env, TMPDIR: cacheRoot } });
 if (build.status !== 0) throw new Error(`参考代理编译失败：${build.stderr || build.error}`);
 const configuration = fs.readFileSync(path.join(source, 'tts-wine.js'), 'utf8');
@@ -70,6 +88,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
           if (fs.existsSync(path.join(outputDir, 'capture-complete.json'))) {
             const { readReferenceCapture } = await import('./reference_compare.mjs');
             readReferenceCapture(outputDir, { requireComplete: true });
+            if (traceWordChain && !fs.existsSync(path.join(outputDir, 'word-chain.txt'))) throw new Error('缺少原词链追踪');
             verified = true;
             worker.stdin.end();
           } else if (Date.now() >= deadline) {
