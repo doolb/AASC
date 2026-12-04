@@ -97,7 +97,9 @@ test('单星模板优先字面匹配，通配至少消耗一个 UTF16 码元', (
   assert.deepEqual(matcher.match('a'), { index: 1, consumed: 1, captures: [] });
   assert.deepEqual(matcher.match('ab'), { index: 0, consumed: 2, captures: [{ start: 0, end: 2 }] });
   assert.deepEqual(matcher.match('😀'), { index: 0, consumed: 2, captures: [{ start: 0, end: 2 }] });
-  for (const key of ['', '*', '\0', 'x'.repeat(513), null]) assert.throws(() => matcher.match(key), /无效/u);
+  assert.deepEqual(matcher.match('*'), { index: 0, consumed: 1, captures: [{ start: 0, end: 1 }] });
+  assert.deepEqual(matcher.match('a*'), { index: 0, consumed: 2, captures: [{ start: 0, end: 2 }] });
+  for (const key of ['', '\0', 'x'.repeat(513), null]) assert.throws(() => matcher.match(key), /无效/u);
   assert.throws(() => model.createTemplateMatcher({ maximumEnumerationSteps: 1 }), /无效/u);
 });
 

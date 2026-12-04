@@ -26,9 +26,22 @@ try {
     for (let item = 0, count = random(5); item < count; item += 1) suffix += characters[random(characters.length)];
     samples.add(key.replace('*', value) + suffix);
   }
+  for (const key of keys) {
+    for (const value of ['*', '甲*', '*乙', '甲*乙', '**', '*甲*']) {
+      for (const suffix of ['', ',尾']) samples.add(key.replace('*', value) + suffix);
+    }
+  }
+  seed = 0xc17492e1;
+  const starCharacters = ['甲', 'a', '1', ',', '。', '😀', '-', ' ', '*'];
+  for (let index = 0; index < 5000; index += 1) {
+    const key = keys[random(keys.length)]; let value = '*', suffix = '';
+    for (let item = 0, count = random(8); item < count; item += 1) value += starCharacters[random(starCharacters.length)];
+    for (let item = 0, count = random(5); item < count; item += 1) suffix += starCharacters[random(starCharacters.length)];
+    samples.add(key.replace('*', value) + suffix);
+  }
   const hex = (text) => Array.from({ length: text.length }, (_, index) => text.charCodeAt(index).toString(16).padStart(4, '0')).join('');
   const values = [...samples];
-  if (values.length > 20000 || values.some((value) => !value || value.length > 512 || value.includes('\0') || value.includes('*'))) throw new Error('模板参考输入超出范围');
+  if (values.length > 20000 || values.some((value) => !value || value.length > 512 || value.includes('\0'))) throw new Error('模板参考输入超出范围');
   fs.writeFileSync(path.join(directory, 'post-template-input.txt'), values.map(hex).join('\n') + '\n');
   console.log(`模板参考输入：${values.length} 组`);
 } catch (error) { console.error(error.message); process.exitCode = 1; }

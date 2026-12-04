@@ -13,7 +13,7 @@ function decode(hex) {
   if (!hex.length || hex.length % 4 || hex.length > 2048 || /[^0-9a-f]/u.test(hex)) throw invalid();
   let text = '';
   for (let at = 0; at < hex.length; at += 4) text += String.fromCharCode(parseInt(hex.slice(at, at + 4), 16));
-  if (text.includes('\0') || text.includes('*')) throw invalid();
+  if (text.includes('\0')) throw invalid();
   return text;
 }
 export function readPostTemplateReference(directory) {

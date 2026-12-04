@@ -55,8 +55,9 @@ export function parseNativePostWordbreaker(input) {
       return Object.freeze({
         templateKeys: () => templates.map(({ pattern }) => pattern),
         match(key) {
-          if (typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0') || key.includes('*')) throw new Error('原模板查询输入无效');
-          const raw = trie.lookup(key);
+          if (typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0')) throw new Error('原模板查询输入无效');
+          const literal = key.split('*', 1)[0];
+          const raw = literal ? trie.lookup(literal) : { index: -1, matched: 0 };
           let best = raw.index < 0 ? null : { index: raw.index, consumed: raw.matched, captures: [], literal: true, specificity: raw.matched };
           for (const template of templates) {
             const match = template.expression.exec(key);
