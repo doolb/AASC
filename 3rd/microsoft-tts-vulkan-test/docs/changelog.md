@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 复刻原停顿阶段的受控前词查找。
+  - `native_previous_pronounceable.mjs` 按原类别及虚方法返回值查找，隔离原函数5832组逐项一致，同句音频哈希、Python25、Node164通过。
+  - 上游虚方法内部表示、标点等级及完整韵律仍待复刻，Wine默认和Offline状态不变。
+
 - ✅ [2026-12-05] 独立复刻原停顿时长选择的受控路径。
   - `native_silence_duration.mjs` 处理显式时长、等级、上下文比例及覆盖；`capture:silence-duration` 和 `compare:silence-duration` 对照原DLL 32400组，普通参考音频哈希一致，Python25、Node162通过。
   - 停顿等级、插入及完整韵律仍待验证，Wine默认和Offline状态不变。

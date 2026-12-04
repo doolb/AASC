@@ -220,3 +220,12 @@ npm run compare:silence-duration -- .cache/reference-<采集目录后缀>
 ```
 
 参考内容仅存本地忽略缓存；研究模块不用于服务。
+
+受控词对象前词查找隔离验证：
+
+```sh
+npm run capture:previous-word
+npm run compare:previous-word -- .cache/reference-<采集目录后缀>
+```
+
+对照输入的文本是受控虚方法返回值，并非完整原词对象或韵律。
