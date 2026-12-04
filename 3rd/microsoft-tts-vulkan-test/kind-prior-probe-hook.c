@@ -2,11 +2,30 @@
 typedef int (__cdecl *KindFn)(void *,void *);static KindFn original_kind;static volatile LONG started;
 static unsigned __cdecl prior_kind(void *word){return *(unsigned *)((char *)word+0xb8);}
 static int __cdecl prior_skip(void *self){return *(unsigned *)((char *)self-8+0xc0)!=0;}
+/* 人工词与来源链仅存在于参考进程，直接调用原辅助判定。 */
+static int __cdecl visibility_normal(void *word){return *(unsigned *)((char *)word+0xc0);}
+static const wchar_t *__cdecl visibility_pron(void *word){unsigned mode=*(unsigned *)((char *)word+0xc4);return mode==0?NULL:mode==1?L"":L"a";}
+static int run_visibility_probe(const char *dir,HMODULE module){
+    char filename[2200];snprintf(filename,sizeof(filename),"%s\\kind-visibility-probe.txt",dir);FILE *f=fopen(filename,"wb");if(!f)return 0;
+    void *vtable[0x308/sizeof(void *)]={0};vtable[0x300/8]=(void *)visibility_normal;vtable[0xf0/8]=(void *)visibility_pron;
+    union {uintptr_t align;unsigned char bytes[0xd0];} word,source[4];uintptr_t nodes[4][3],owner=1;
+    typedef int (__cdecl *VisibilityFn)(void *);VisibilityFn original=(VisibilityFn)((char *)module+0x0f92a0);unsigned sample=0;int failed=fprintf(f,"cases=90\n")<0;
+    for(unsigned normal=0;normal<2;normal++)for(unsigned k=0;k<3;k++)for(unsigned pron=0;pron<3;pron++)for(unsigned n=0;n<5;n++){
+        memset(&word,0,sizeof(word));memset(source,0,sizeof(source));memset(nodes,0,sizeof(nodes));
+        *(void ***)word.bytes=vtable;*(unsigned *)(word.bytes+0xb8)=k==0?0:k==1?1:4;*(unsigned *)(word.bytes+0xc0)=normal;*(unsigned *)(word.bytes+0xc4)=pron;
+        for(unsigned i=0;i<n;i++){*(void **)(source[i].bytes+0x20)=&owner;*(void **)(source[i].bytes+0x28)=nodes[i];nodes[i][0]=i+1<n?(uintptr_t)nodes[i+1]:0;nodes[i][2]=(uintptr_t)source[i].bytes;}
+        if(n){*(void **)(word.bytes+0x18)=source[0].bytes;*(void **)(word.bytes+0x20)=source[n-1].bytes;}
+        int result=original(word.bytes+8);if((result!=0&&result!=1)||fprintf(f,"%u %d\n",sample++,result)<0)failed=1;
+    }
+    if(ferror(f))failed=1;
+    if(fclose(f))failed=1;
+    return !failed;
+}
 static void run_prior_probe(void){
     InterlockedIncrement(&kind_prior_calls);int failed=0;char dir[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));
     if(!size||size>=sizeof(dir))failed=1;
     FILE *f=NULL;if(!failed){snprintf(filename,sizeof(filename),"%s\\kind-prior-probe.txt",dir);f=fopen(filename,"wb");if(!f)failed=1;}
-    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)failed=1;
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)failed=1;if(!failed&&!run_visibility_probe(dir,module))failed=1;
     void *vtable[0x70/sizeof(void *)]={0},*secondary[2]={0};vtable[0x68/8]=(void *)prior_kind;secondary[1]=(void *)prior_skip;
     union {uintptr_t align;unsigned char bytes[0xd0];} words[5];uintptr_t nodes[5][3],list[3];
     typedef void *(__cdecl *PriorFn)(void *);PriorFn first=(PriorFn)((char *)module+0x160864),second=(PriorFn)((char *)module+0x160918);unsigned sample=0;

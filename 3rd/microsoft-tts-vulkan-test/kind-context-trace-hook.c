@@ -15,10 +15,19 @@ static int __cdecl trace_kind(void *self,void *resource){
      unsigned start=((unsigned (__cdecl *)(void *))v[0x2a0/8])(w),length=((unsigned (__cdecl *)(void *))v[0x2b0/8])(w);
      uintptr_t *secondary=*(uintptr_t **)(w+8);if(!secondary||!secondary[1]){failed=1;break;}
      unsigned secondary_skip=((int (__cdecl *)(void *))secondary[1])(w+8)!=0;
+     /* 仅在原函数会访问时遍历来源链，避免假设每类词均持有来源对象。 */
+     unsigned normal_skip=((int (__cdecl *)(void *))v[0x300/8])(w)!=0, span=0, pron_nonempty=0;
+     if(!normal_skip&&*(unsigned *)(w+0xb8)!=1){
+       char *source=*(char **)(w+0x18),*anchor=*(char **)(w+0x20),*end=NULL;
+       if(anchor&&*(void **)(anchor+0x20)){uintptr_t *n=**(uintptr_t ***)(anchor+0x28);if(n)end=(char *)n[2];}
+       while(source&&source!=end&&span<1024){span++;char *next=NULL;if(*(void **)(source+0x20)){uintptr_t *n=**(uintptr_t ***)(source+0x28);if(n)next=(char *)n[2];}source=next;}
+       if(source&&source!=end)failed=1;
+       if(span){const wchar_t *pron=((const wchar_t *(__cdecl *)(void *))v[0xf0/8])(w);pron_nonempty=pron&&*pron;}
+     }
      const wchar_t *attribute=((const wchar_t *(__cdecl *)(void *))v[0x120/8])(w);
      void *group=((void *(__cdecl *)(void *))v[0x130/8])(w);int group_first=-1;
      if(group){void *first=*(void **)group;group_first=-2;for(unsigned i=0;i<index;i++)if(positions[i]==first){group_first=(int)i;break;}if(group_first<0)failed=1;}
-     fprintf(f,"word %u %u %u %u %u %u %d %u ",*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238),lang,tag,start,length,group_first,secondary_skip);
+     fprintf(f,"word %u %u %u %u %u %u %d %u %u %u %u ",*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238),lang,tag,start,length,group_first,secondary_skip,normal_skip,span,pron_nonempty);
      if(!attribute)fprintf(f,"-");else if(!*attribute)fprintf(f,"+");else {unsigned j=0;while(j<513&&attribute[j]){fprintf(f,"%04x",(unsigned)attribute[j]);j++;}if(j>=513)failed=1;}
      fprintf(f," ");unsigned z=0;while(z<2048&&text[z]){fprintf(f,"%04x",(unsigned)text[z]);z++;}if(!z||z>=2048)failed=1;fprintf(f,"\n");it=(uintptr_t *)it[0];}
    uintptr_t *v=*(uintptr_t **)self;
