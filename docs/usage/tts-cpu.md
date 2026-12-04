@@ -4,7 +4,7 @@
 
 ## 桌面服务器准备
 
-- 保留授权模型于 `3rd/tts-server/models/extracted`，需包含三个封装模型和 `phones.txt`；保留 `MSTTSLocZhCN.dat` 可复用原模型的重复词轻声词对；保留 `MSTTSLocEnUS.dat` 自动启用独立原词典和 LTS。缺少该资源时只使用有限规则，资源存在但损坏会明确报错。
+- 保留授权模型于 `3rd/tts-server/models/extracted`，需包含三个封装模型和 `phones.txt`；保留 `MSTTSLocZhCN.dat` 可复用原模型的重复词轻声词对；保留 `MSTTSLocEnUS.dat` 自动启用独立原词典、LTS 和原音节化。缺少该资源时只使用有限规则，资源存在但损坏会明确报错。
 - 在 `3rd/microsoft-tts-vulkan-test/.venv` 安装 `requirements-cpu.txt` 的依赖；自定义解释器用 `TTS_CPU_PYTHON`。
 - 安装 FFmpeg，或以 `TTS_CPU_FFMPEG` 指定可执行文件；非零语速需要它。
 - 有 EnUS 资源时，英语优先原词典/LTS。eSpeak NG（可用 `TTS_CPU_ESPEAK` 指定）用于缺少原资源或原 LTS 不支持的拉丁字符兼容，只输出音素；覆盖文本已在其不可执行时通过实际合成。实际音频始终由晓晓 CPU 模型生成。
@@ -33,3 +33,5 @@ npm run benchmark:tts-cpu
 后两项需要本机正式模型和环境授权；测速会在隔离端口启动 Wine 参考服务，完成后关闭，不修改生产服务。音频、参考张量和报告只保存在独立项目忽略的 `.cache/`，不能提交。独立模型和前处理自测使用 `npm --prefix 3rd/microsoft-tts-vulkan-test test`，先把虚拟环境的 `bin` 加入 `PATH`。
 
 原 DLL 的隔离探针与参考差分命令见 [组件验证说明](../../3rd/microsoft-tts-vulkan-test/docs/usage/dll-frontend-validation.md)。这些命令才使用 Wine，CPU 服务启动和合成不执行探针。
+
+原 LSTM 分词已有独立验证模块，但尚未进入服务；仍需原韵律组词及上下文发音选择。完整规范化/停顿/语速行为没有全部复刻，CPU 不能视为 Wine 的等价替代。

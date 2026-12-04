@@ -1,0 +1,130 @@
+/** 显式隔离参考：原分词/音节化与独立实现比较；所有模型和报告只留本机。 */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { loadNativeWordBreaker, nativeCharacterClass, nativeWordsFromLabels } from './native_wordbreaker.mjs';
+import { loadNativeSyllables } from './native_syllables.mjs';
+import { loadNativeLts } from './native_lts.mjs';
+import { loadLanguageResource } from './language_resources.mjs';
+import { parseNativePhoneDefinitions } from './native_lexicon.mjs';
+
+const project = path.dirname(fileURLToPath(import.meta.url));
+const source = path.resolve(project, '../tts-server');
+const DLL_HASH = '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5';
+const toWine = (file) => `Z:${file.replace(/\//gu, '\\')}`;
+
+function randomGenerator() {
+  let seed = 0x20261204;
+  return (maximum) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % maximum; };
+}
+
+async function runProbe(executable, dll, model, input, args = []) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('wine', [executable, toWine(dll), toWine(model), ...args], {
+      cwd: path.join(source, 'wine/bin'), env: { ...process.env, WINEPREFIX: path.join(source, 'wine/runtime/prefix'), WINEDEBUG: '-all' },
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let output = '', settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      if (error) { child.kill('SIGKILL'); reject(error); } else resolve(output.replace(/\r/gu, ''));
+    };
+    const timer = setTimeout(() => finish(new Error('原前端参考超时')), 60000);
+    child.on('error', () => finish(new Error('原前端参考 Wine 不可用')));
+    child.stdin.on('error', () => finish(new Error('原前端参考通信失败')));
+    child.stderr.on('data', () => {});
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (part) => { output += part; if (output.length > 16 * 1024 * 1024) finish(new Error('原前端参考输出过大')); });
+    child.on('close', (code) => finish(code === 0 ? null : new Error('原前端参考函数失败')));
+    child.stdin.end(input);
+  });
+}
+
+async function wordBreaker(exe, dll, modelDirectory) {
+  const model = loadNativeWordBreaker(modelDirectory);
+  if (!model) throw new Error('缺少原中文 LSTM 分词资源');
+  const random = randomGenerator(), filename = path.join(modelDirectory, 'MSTTSLocZhCN.dat');
+  const texts = ['今天天气很好欢迎来到这里', '研究生命起源', '南京市长江大桥', '中华人民共和国', '重庆银行行长重新开始工作',
+    '请到展览馆看展览', '一不小心就不会了', 'OpenAI', '今天是第一天', "中文 hello-world don't 12.5%", '  你好 世界  ',
+    '①②③中国１２３你好', '今天……明天——昨天--Hello', 'café ÀÜＡＺａｚ 你好'];
+  const chinese = '的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经展览馆你好今天现在北京欢迎重庆银行长';
+  const mixed = "你好吗今天工作是的中国我很欢迎来到这里OpenAIHTTPsAbCdEF0123456789-'.,!?:;%（）<>_/   ①⑨㊿０９ＡＺａｚéàü";
+  for (let index = 0; index < 768; index += 1) {
+    const alphabet = index < 512 ? chinese : mixed;
+    texts.push(Array.from({ length: 1 + random(160) }, () => alphabet[random(alphabet.length)]).join(''));
+  }
+  for (const length of [18, 19, 20, 21, 38, 39, 40, 41, 79, 80, 81, 127, 128, 255, 256, 511, 512, 1024]) {
+    texts.push(Array.from({ length }, () => chinese[random(chinese.length)]).join(''));
+  }
+  const classes = await runProbe(exe, dll, filename, '', ['classes']);
+  if (classes.length !== 65536) throw new Error('原字符分类参考不完整');
+  const classDifferences = [];
+  for (let code = 0; code < 65536; code += 1) if (nativeCharacterClass(code) !== Number(classes[code])) classDifferences.push(code);
+  const reference = (await runProbe(exe, dll, filename, texts.join('\n') + '\n')).trimEnd().split('\n').map(JSON.parse);
+  if (reference.length !== texts.length) throw new Error('原分词参考不完整');
+  const mismatches = [], start = performance.now();
+  for (let index = 0; index < texts.length; index += 1) {
+    const text = texts[index], labels = model.predict(text), words = nativeWordsFromLabels(text, labels);
+    const expected = reference[index], expectedWords = expected.words.map((codes) => String.fromCharCode(...codes));
+    if (expected.status || JSON.stringify(labels) !== JSON.stringify(expected.labels) || JSON.stringify(words) !== JSON.stringify(expectedWords)) {
+      mismatches.push({ text, labels, expectedLabels: expected.labels, words, expectedWords });
+    }
+  }
+  return { cases: texts.length, characterCases: classes.length, classDifferences, elapsedMs: performance.now() - start, mismatches,
+    scope: 'LSTM 标签和原词界后处理；不等于上下文词性、发音及韵律组词完整复刻' };
+}
+
+async function syllables(exe, dll, modelDirectory) {
+  const model = loadNativeSyllables(modelDirectory), lts = loadNativeLts(modelDirectory);
+  if (!model || !lts) throw new Error('缺少原英文音节化/LTS资源');
+  const definitions = loadLanguageResource(modelDirectory, 'MSTTSLocEnUS.dat', '4b58a5296f5a4d4dbc817b524468fe8c', '641b3f15ac812e4c8eab132a1aef81c3', 65536);
+  const names = parseNativePhoneDefinitions(definitions), byName = new Map([...names].map(([code, name]) => [name.toUpperCase(), code]));
+  const inputs = [[23, 7, 29, 7], [7, 1, 14, 7], [7, 35, 36, 7], [7, 37, 35, 36, 7], [7, 5, 31, 14, 7, 6], [7, 2, 8, 2, 9], [7], [14, 31, 37]];
+  const random = randomGenerator(), ids = [...names.keys()];
+  for (let index = 0; index < 2048; index += 1) inputs.push(Array.from({ length: 1 + random(160) }, () => ids[random(ids.length)]));
+  const spellings = ['extraordinary', 'pseudoword', 'OpenAI', 'phonotactic', 'concurrency', 'cancellation', 'multilingual'];
+  for (let index = 0; index < 512; index += 1) spellings.push('a' + Array.from({ length: 1 + random(60) }, () => 'abcdefghijklmnopqrstuvwxyz'[random(26)]).join(''));
+  const tokensToIds = (tokens) => tokens.flatMap((token) => {
+    const key = token.toUpperCase();
+    if (byName.has(key)) return [byName.get(key)];
+    const match = /^([A-Z]+)([12])$/u.exec(key);
+    if (!match || !byName.has(match[1]) || !byName.has(match[2])) throw new Error('参考 LTS 包含未知音素');
+    return [byName.get(match[1]), byName.get(match[2])];
+  });
+  const generated = spellings.map((word) => lts.pronounce(word).trim().split(/\s+/u));
+  inputs.push(...generated.map(tokensToIds));
+  const reference = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocEnUS.dat'), inputs.map((value) => value.join(',')).join('\n') + '\n')).trimEnd().split('\n');
+  if (reference.length !== inputs.length) throw new Error('原音节化参考不完整');
+  const mismatches = [], start = performance.now();
+  for (let index = 0; index < inputs.length; index += 1) {
+    const [status, ...expected] = reference[index].split(' ').map(Number), actual = model.splitIds(inputs[index]);
+    const generatedIndex = index - (inputs.length - generated.length);
+    const namesMatch = generatedIndex < 0 || JSON.stringify(model.syllabify(generated[generatedIndex])) === JSON.stringify(expected.map((code) => names.get(code)));
+    if (status || JSON.stringify(actual) !== JSON.stringify(expected) || !namesMatch) mismatches.push({ input: inputs[index], actual, expected });
+  }
+  return { cases: inputs.length, ltsCases: generated.length, elapsedMs: performance.now() - start, mismatches,
+    scope: '原音素音节化和 LTS 标签转换；不等于完整英文规范化、候选选择或韵律一致' };
+}
+
+async function main() {
+  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables };
+  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker 或 syllables 探针');
+  const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
+  const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
+  if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
+  const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
+  const sourceName = mode === 'syllables' ? 'syllable' : 'wordbreaker';
+  const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
+    path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
+  if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');
+  const report = await actions[mode](executable, dll, modelDirectory);
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: DLL_HASH, ...report }, null, 2));
+  console.log(JSON.stringify({ mode, cases: report.cases, characterCases: report.characterCases,
+    mismatches: report.mismatches.length, classDifferences: report.classDifferences?.length, elapsedMs: Math.round(report.elapsedMs), directory }));
+  if (report.mismatches.length || report.classDifferences?.length) process.exitCode = 1;
+}
+
+main().catch((error) => { console.error(error.message); process.exitCode = 1; });

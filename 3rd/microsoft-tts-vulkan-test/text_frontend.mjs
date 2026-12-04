@@ -8,6 +8,7 @@ import { englishToPhones } from './english_frontend.mjs';
 import { loadChineseToneData } from './language_resources.mjs';
 import { loadNativeLts } from './native_lts.mjs';
 import { loadNativeLexicon } from './native_lexicon.mjs';
+import { loadNativeSyllables } from './native_syllables.mjs';
 import { contextualReadings, resourceNeutralPositions, wordTones, chineseWords, splitProsodyText } from './prosody.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
@@ -41,7 +42,8 @@ export function parsePhoneTable(content) {
 
 export function loadPhoneTable(modelDir) {
   const table = parsePhoneTable(fs.readFileSync(path.join(modelDir, 'phones.txt'), 'utf8'));
-  resources.set(table, { tone: loadChineseToneData(modelDir), nativeLexicon: loadNativeLexicon(modelDir), nativeLts: loadNativeLts(modelDir) });
+  resources.set(table, { tone: loadChineseToneData(modelDir), nativeLexicon: loadNativeLexicon(modelDir), nativeLts: loadNativeLts(modelDir),
+    nativeSyllables: loadNativeSyllables(modelDir) });
   return table;
 }
 

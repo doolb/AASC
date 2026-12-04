@@ -62,3 +62,10 @@
   - 文件：`benchmark.py`、`tests/test_benchmark.py`、`package.json`、`requirements.txt`、README 及 design/spec/task。
   - 验证：真实输入在 Intel HD Graphics 610 / Mesa 上通过 WebGPU/Vulkan 运行，CPU 和 GPU 输出最大绝对误差为 0；预热与 3 次重复的 profiling 共记录 GPU 节点事件 656 次、CPU 节点事件 176 次。最近一次 3 次热态中位数分别为 CPU 13.498 ms、GPU 75.460 ms，仅代表当时负载。
   - 限制：解码器和声码器的自定义流式算子及完整 TTS 未完成。
+
+### 原前端分词与音节化
+
+- ✅ [2026-12-04] 复刻原中文浮点 LSTM 分词和英文音节化，并将原音节化接入 CPU 英语 LTS。
+  - 新增 `native_wordbreaker.mjs`、`native_syllables.mjs`、两项隔离 C 探针、`probe_dll_frontend.mjs` 与 7 项人工资源测试。分词 800 标签/词列表及 65536 字符分类、音节化 2575 序列完全匹配原函数。
+  - 分词尚未接入服务；直接词界映射会回退，已撤回试接。原上下文、规范化、韵律组词和语速仍待复刻；局部 Sonic 等价未通过真实变速 WAV 对照，保留既有 FFmpeg。
+  - 75 项普通测试及正式资源 24 文本/50 次合成、语速/并发/长文本/断连/强杀/原客户端通过。既有整段差分维持 17/22、1/4、2/4；Wine 默认、CPU experimental 保留。

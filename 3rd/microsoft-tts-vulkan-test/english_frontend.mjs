@@ -29,7 +29,7 @@ const nativeNames = new Map(Object.entries({
 }));
 const nativeVowels = new Set('AA AE AH AO AW AX AY EH ER EY IH IY OW OY UH UW'.split(' '));
 
-/** 原词典自带音节和重音；原 LTS 尚需独立音节化，二者不能混用边界。 */
+/** 原词典自带音节和重音；缺原音节化资源时才使用兼容算法，二者不能混用边界。 */
 export function nativeEnglishToPhones(names, inferSyllables = false) {
   const items = [];
   for (const name of names) {
@@ -149,7 +149,8 @@ export async function englishToPhones(text, options = {}) {
         if (native) phones = nativeEnglishToPhones(native);
       }
       if (!phones && options.nativeLts && /^[A-Za-z'-]{1,127}$/u.test(word)) {
-        phones = nativeEnglishToPhones(options.nativeLts.pronounce(word).trim().split(/\s+/u), true);
+        const names = options.nativeLts.pronounce(word).trim().split(/\s+/u);
+        phones = options.nativeSyllables ? nativeEnglishToPhones(options.nativeSyllables.syllabify(names)) : nativeEnglishToPhones(names, true);
       }
       // 原 LTS 会略过未知字符，独立路径保留明确的兼容处理，避免悄悄吞掉重音字母。
       if (!phones) phones = await resolveEnglish(word, options);

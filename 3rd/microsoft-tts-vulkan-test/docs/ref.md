@@ -8,3 +8,5 @@
 
 - 本机原资源 `MSTTSLocEnUS.dat` / `MSTTSLocZhCN.dat`：CCompAttribLex、Huffman/位哈希及 LTS 决策树的只读来源；不提交资源或导出词条。原装载/查询/预测 RVA 与验证数据范围见 DLL 设计和 spec。
 - 本机 Wine `ucrtbase.dll`：LTS 候选排序的实际导入实现。已分析 SHA-256 `fbde963fccc2ed54e63c40cab315ca0dc82d406ee0ae69d412b473f790eab24a`，只复刻排序行为；不进入独立运行时。
+
+- 原 DLL `CBlstmWordBreaker` / `CSyllableSeg` / `CTransducer`：函数、资源 GUID、实际验收范围及待移植调用链见组件设计/spec。只保存算法与人工夹具，不分发原向量、权重、词表、采集音素或音频。

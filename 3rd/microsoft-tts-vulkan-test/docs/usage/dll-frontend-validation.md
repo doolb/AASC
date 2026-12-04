@@ -12,13 +12,15 @@ PATH="$PWD/.venv/bin:$PATH" TMPDIR=/mnt/AASC/tmp npm test
 npm run probe:dll-tones
 npm run probe:dll-lexicon
 npm run probe:dll-lts
+npm run probe:dll-wordbreaker
+npm run probe:dll-syllables
 AASC_TTS_TEXT='我很好，想买两把雨伞。' npm run capture:reference
 npm run compare:reference -- .cache/references.json ../tts-server/models/extracted .cache/comparison.json
 ```
 
 probe 还需要 MinGW；版本不符会在调用内部函数前拒绝。reference 列表为本地 JSON 数组，每项包含 text 和 directory（capture 输出的参考目录）。差分会读取全部编码器分句，完整匹配才退出 0。输出报告区分词界、声调和音素差异；实验不支持某项输入也会报告失败。
 
-模型语言资源仍留在授权模型目录，CPU 服务自动只读加载 ChineseToneData、EnUS 属性词典及 LTS。缺少原资源时保留有限兼容路径，损坏则报错。运行时不执行 DLL，不需要 Wine；FFmpeg 用于非零语速，eSpeak NG 只用于缺资源或未支持拉丁字符的 IPA 兼容。
+模型语言资源仍留在授权模型目录，CPU 服务自动只读加载 ChineseToneData、EnUS 属性词典、LTS 及原音节化。缺少原资源时保留有限兼容路径，损坏则报错。运行时不执行 DLL，不需要 Wine；FFmpeg 用于非零语速，eSpeak NG 只用于缺资源或未支持拉丁字符的 IPA 兼容。
 
 不要提交 .cache 内的工具、探针、反编译、PDB、参考张量或 WAV，不打印环境授权。Ghidra/JDK 仅供本机静态研究，不属于生产依赖。
 
@@ -31,3 +33,5 @@ TTS_CPU_ESPEAK=/missing-espeak-native-validation npm --prefix /mnt/AASC run test
 ```
 
 原目录若无 EnUS 资源，这个特定验证会失败；普通兼容模式仍按部署环境使用 eSpeak。不要将原资源提取为词条 JSON 后提交。
+
+分词 probe 覆盖 800 输入的标签及词列表、全部 65,536 UTF16 字符分类；音节化 probe 覆盖 2575 音素序列（含 519 个原 LTS 输出）。分词独立模块已实现，尚未接入服务，不能把语言词界直接当韵律词界。TN 有限状态网络、词性发音选择、完整韵律和真实 Wine 语速仍未恢复。
