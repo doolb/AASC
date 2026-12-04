@@ -10,12 +10,12 @@ test('CRF前后字符跨词、越过空词并保持UTF16顺序', () => {
   assert.throws(() => nativeCrfCharacterContext(['中'], 1));
 });
 
-test('CRF模板显式接收折叠属性，缺失邻词使用单词范围边界', async () => {
+test('CRF模板显式接收折叠属性，缺失邻词使用原整词链范围边界', async () => {
   const { nativeCrfContextFeatures } = await import('../native_crf_context.mjs');
   const model = { templates: ['U00:Token.PreviousCharacters.GetCharacter(0)', 'U14:Token.PrevToken.CaseInsensitiveText',
     'U18:Token.NextToken.CaseInsensitiveText', 'U20:Token.NextToken.NextToken.NextToken.CaseInsensitiveText'], featureIndex: (text) => text === 'U18:hello' ? 7 : -1 };
   const features = nativeCrfContextFeatures(model, ['中', 'HELLO'], 0, ['中', 'hello']);
-  assert.deepEqual(features.map((feature) => feature.text), ['U00:^', 'U14:_B-1', 'U18:hello', 'U20:_B']);
+  assert.deepEqual(features.map((feature) => feature.text), ['U00:^', 'U14:_B-1', 'U18:hello', 'U20:_B+2']);
   assert.deepEqual(features.map((feature) => feature.index), [-1, -1, 7, -1]);
   assert.throws(() => nativeCrfContextFeatures(model, ['中'], 0, []));
   assert.throws(() => nativeCrfContextFeatures({ ...model, templates: ['U:Token.Unknown'] }, ['中'], 0, ['中']));

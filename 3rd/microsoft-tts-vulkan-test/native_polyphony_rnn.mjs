@@ -36,3 +36,23 @@ export function selectNativePolyphonyCandidate(thresholds, word, prediction) {
   if (Math.fround(prediction.confidence) < Math.fround(threshold)) return null;
   return label.replaceAll('%', ' ');
 }
+
+/** 原12c80c的词到模型序列展开；跨度用于把逐字符预测映射回原词。 */
+export function flattenNativePolyphonyTokens(tokens) {
+  if (!Array.isArray(tokens) || tokens.length > 4096) throw new Error('原多音字词序列无效');
+  const symbols = [], spans = [], characterLanguages = new Set([0x404, 0x411, 0x412, 0x804, 0xc04, 0xd04, 0xe04]);
+  for (const token of tokens) {
+    const { text, language = 0x804, kind = 0 } = token ?? {};
+    if (typeof text !== 'string' || !text.length || text.length > 512 || text.includes('\0') ||
+        !Number.isInteger(language) || language < 0 || language > 65535 ||
+        !Number.isInteger(kind) || kind < 0 || kind > 65535) throw new Error('原多音字词属性无效');
+    const start = symbols.length;
+    if (kind !== 3) {
+      const words = characterLanguages.has(language) ? text.split('') : [text];
+      for (const word of words) symbols.push(word.replace(/[a-z]/gu, (unit) => String.fromCharCode(unit.charCodeAt(0) - 32)));
+    }
+    if (symbols.length > 65536) throw new Error('原多音字模型输入过长');
+    spans.push({ start, count: symbols.length - start });
+  }
+  return { symbols, spans };
+}

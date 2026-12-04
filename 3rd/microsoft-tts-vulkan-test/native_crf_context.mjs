@@ -31,7 +31,8 @@ export function nativeCrfContextFeatures(model, words, index, foldedWords) {
     const count = token[1].split('.').length - 1, offset = token[1].startsWith('Prev') ? -count : count;
     const at = index + offset;
     if (at >= 0 && at < words.length) return foldedWords[at];
-    return Math.abs(offset) <= 2 ? `_B${offset > 0 ? '+' : ''}${offset}` : '_B';
+    const boundary = at < 0 ? at : at - (words.length - 1);
+    return Math.abs(boundary) <= 2 ? `_B${boundary > 0 ? '+' : ''}${boundary}` : '_B';
   };
   return model.templates.map((template) => {
     const split = /^([U][^:]*):(.+)$/u.exec(template);

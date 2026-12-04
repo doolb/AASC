@@ -1,7 +1,8 @@
+import { predictNativeCrfWord, nativeCrfSinglePrediction, selectNativeCrfPronunciation } from './native_crf_decode.mjs';
 import { nativeCaseInsensitiveText } from './native_case.mjs';
 import { nativeCrfCharacterContext, nativeCrfContextFeatures } from './native_crf_context.mjs';
 import { loadNativeCrfModels } from './native_crf.mjs';
-import { loadNativePolyphonyRnn, selectNativePolyphonyCandidate } from './native_polyphony_rnn.mjs';
+import { loadNativePolyphonyRnn, selectNativePolyphonyCandidate, flattenNativePolyphonyTokens } from './native_polyphony_rnn.mjs';
 /** 显式隔离参考：原分词/音节化与独立实现比较；所有模型和报告只留本机。 */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -654,6 +655,41 @@ async function tnEnglish(exe, dll, modelDirectory) {
   return { cases: texts.length, elapsedMs: performance.now() - started, mismatches, records, classDifferences, characterCases: 65536, scope: '英文普通输入无词汇上下文参考；不等于服务英文前端完整复刻' };
 }
 
+async function polyphonyInput(exe, dll, modelDirectory) {
+  const started = performance.now(), sequences = [], mismatches = [];
+  for (const language of [0, 0x409, 0x404, 0x411, 0x412, 0x804, 0xc04, 0xd04, 0xe04]) {
+    for (const kind of [0, 1, 2, 3, 4, 65535]) sequences.push([{ text: '难行乐Abéᾀ😀', language, kind }, { text: 'Hello', language: 0x409 }]);
+  }
+  for (let code = 1; code < 65536; code += 512) sequences.push([{ text: Array.from({ length: Math.min(512, 65536 - code) }, (_, at) => String.fromCharCode(code + at)).join(''), language: 0x409 }]);
+  const hex = (word) => word.split('').map((ch) => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  const input = sequences.map((tokens) => `${tokens.length} ${tokens.map(({ text, language, kind = 0 }) => `${text.length} ${language} ${kind} ${text.split('').map((ch) => ch.charCodeAt(0).toString(16)).join(' ')}`).join(' ')}`).join('\n') + '\n';
+  const reference = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocZhCN.dat'), input, ['0', 'rnn-input'])).trim().split('\n').map(JSON.parse);
+  if (reference.length !== sequences.length) throw new Error('原RNN上游参考不完整');
+  sequences.forEach((tokens, index) => {
+    const actual = flattenNativePolyphonyTokens(tokens).symbols.map(hex);
+    if (JSON.stringify(actual) !== JSON.stringify(reference[index])) mismatches.push({ index, actual, reference: reference[index] });
+  });
+  return { cases: sequences.length, characterCases: 65535, mismatches, elapsedMs: performance.now() - started,
+    scope: '原12c80c词类型过滤、语言拆分及CRT大写；候选回填和完整scope尚未接通' };
+}
+
+async function crfSelect(exe, dll, modelDirectory) {
+  const started = performance.now(), mismatches = [], inputs = [];
+  const probabilities = [0, 0.1, 0.5, 0.5999999642372131, 0.6000000238418579, 0.6000000834465027, 0.99, 1];
+  for (const label of ['GA%A_H%EH_H', 'a%%b%', 'O', 'UNI', 'a b', '中文', '%', 'a'.repeat(512)]) {
+    for (const confidence of probabilities) inputs.push({ label, confidence });
+  }
+  const hex = (text) => text.split('').map((ch) => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  const input = inputs.map(({ label, confidence }) => `${label.length} ${label.split('').map((ch) => ch.charCodeAt(0).toString(16)).join(' ')} ${confidence}`).join('\n') + '\n';
+  const reference = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocZhCN.dat'), input, ['0', 'select'])).trim().split('\n').map(JSON.parse);
+  if (reference.length !== inputs.length) throw new Error('原CRF候选门槛参考不完整');
+  inputs.forEach((input, index) => {
+    const value = selectNativeCrfPronunciation(input), expected = reference[index];
+    if (expected.called !== Number(value !== null) || expected.value !== hex(value ?? '')) mismatches.push({ input, value, reference: expected });
+  });
+  return { cases: inputs.length, mismatches, elapsedMs: performance.now() - started, scope: '原1a3c20概率门槛和转换前名称；最终音素转换器为观察桩，尚非真实发音回填' };
+}
+
 async function crfCase(exe, dll, modelDirectory) {
   const started = performance.now(), mismatches = [], filename = path.join(modelDirectory, 'MSTTSLocZhCN.dat');
   const bmp = (await runProbe(exe, dll, filename, '', ['0', 'fold'])).trim();
@@ -693,6 +729,10 @@ async function crfContext(exe, dll, modelDirectory) {
       words.forEach((word, index) => {
         const actual = nativeCrfCharacterContext(words, index), item = expected[index];
         const features = nativeCrfContextFeatures(model, words, index);
+        const prediction = predictNativeCrfWord(model, words, index);
+        if (item.decoded || prediction.index !== item.label || Math.abs(prediction.confidence - item.confidence) > 1e-8) {
+          mismatches.push({ stage: 'decode', language, words, index, prediction, reference: item });
+        }
         tokenCases += 1; featureCases += features.length;
         if (item.status || hex(actual.previous) !== item.previous || hex(actual.next) !== item.next ||
             JSON.stringify(features.map((feature) => feature.index)) !== JSON.stringify(item.indices)) {
@@ -725,23 +765,25 @@ async function crfModels(exe, dll, modelDirectory) {
       for (const score of reference.scores) {
         scoreCases += 1;
         const unary = model.scoreUnigram(score.indices, score.label), binary = model.scoreBigram(score.binaryIndices, score.prior, score.label);
+        const prediction = nativeCrfSinglePrediction(model.labels.map((label, at) => model.scoreUnigram(score.indices, at)), model.labels);
+        if (prediction.index !== score.prediction || Math.abs(prediction.confidence - score.confidence) > 1e-8) mismatches.push({ stage: 'decode', language, name, prediction, reference: score });
         if (Math.abs(unary - score.unary) > Math.max(1e-6, Math.abs(unary) * 1e-8) || Math.abs(binary - score.binary) > Math.max(1e-6, Math.abs(binary) * 1e-8)) mismatches.push({ stage: 'score', language, name, unary, binary, reference: score });
       }
       index += 1; cases += 1;
     }
     languages.push({ language, models: models.size, features: [...models.values()].reduce((sum, model) => sum + model.featureCount, 0) });
   }
-  return { cases, featureCases, scoreCases, languages, mismatches, elapsedMs: performance.now() - started, scope: 'CRF资源、特征索引及局部评分；尚非完整上下文特征和序列解码' };
+  return { cases, featureCases, scoreCases, languages, mismatches, elapsedMs: performance.now() - started, scope: 'CRF资源、特征索引、局部评分及单词标签/概率；尚非完整多词序列或发音回填' };
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

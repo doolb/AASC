@@ -7,9 +7,24 @@
 static void text(const wchar_t *word) {
     putchar('"'); for (unsigned i = 0; word && word[i] && i < 1024; i++) printf("%04x", word[i]); putchar('"');
 }
+// 局部解码也使用原格分配、评分及1a0dbc，不以手写最大值作为参考。
+static int decode_indices(uintptr_t base, void *manager, int *indices, unsigned count, unsigned *label, float *confidence) {
+    uintptr_t tagger[2] = {0, (uintptr_t)manager}, record[9] = {0}, runtime[9] = {0};
+    uintptr_t records[1] = {(uintptr_t)record};
+    record[1] = (uintptr_t)indices; record[2] = count;
+    runtime[0] = base + 0x2f3118; runtime[4] = (uintptr_t)records; runtime[5] = 1; runtime[6] = 1; runtime[8] = 1;
+    int status = ((int (*)(void *))(base + 0x19fbc4))(runtime);
+    if (!status) status = ((int (*)(void *, unsigned))(base + 0x19fc60))(runtime, *(unsigned *)((unsigned char *)manager + 0x68));
+    if (!status) status = ((int (*)(void *, void *))(base + 0x128784))(tagger, runtime);
+    if (!status) status = ((int (*)(void *))(base + 0x1a0dbc))(runtime);
+    if (!status) { *label = *(unsigned *)runtime[3]; *confidence = *(float *)(runtime[3] + 4); }
+    runtime[4] = 0; runtime[5] = 0; runtime[6] = 0;
+    ((void (*)(void *))(base + 0x19fac4))(runtime);
+    return status;
+}
 // 原词对象和特征提取器只在隔离参考进程存活；不注入运行时。
 static int contexts(uintptr_t base, unsigned char *manager) {
-    uintptr_t tagger[16] = {0}; tagger[1] = (uintptr_t)manager;
+    uintptr_t tagger[16] = {0}; tagger[0] = base + 0x2f3200; tagger[1] = (uintptr_t)manager;
     if (((int (*)(void *, void *))(base + 0x128050))(tagger, manager) < 0) return 10;
     unsigned count;
     while (scanf("%u", &count) == 1) {
@@ -33,22 +48,79 @@ static int contexts(uintptr_t base, unsigned char *manager) {
             ((int (*)(void *, wchar_t *, size_t))(base + 0x03fe48))(words[i] + 0x190, previous, 3);
             ((int (*)(void *, wchar_t *, size_t))(base + 0x03fe48))(words[i] + 0x1b8, next, 3);
             uintptr_t record[12] = {0}; record[0] = (uintptr_t)(words[i] + 0x38);
-            int status = ((int (*)(void *, void *, void *, void *))(base + 0x1a1ba0))((void *)tagger[2], record, words[i] + 0x38, words[i] + 0x38);
+            int status = ((int (*)(void *, void *, void *, void *))(base + 0x1a1ba0))((void *)tagger[2], record, words[0] + 0x38, words[count - 1] + 0x38);
             if (i) putchar(',');
             printf("{\"previous\":"); text(previous); printf(",\"next\":"); text(next);
             printf(",\"folded\":"); text(*(wchar_t **)(words[i] + 0x170));
             printf(",\"status\":%d,\"indices\":[", status);
             if (record[2] > 4096) return 14;
             for (size_t j = 0; j < record[2]; j++) printf("%s%d", j ? "," : "", ((int *)record[1])[j]);
-            printf("]}");
+            uintptr_t runtime[9] = {0}; runtime[0] = base + 0x2f3118; runtime[8] = 1;
+            int decoded = ((int (*)(void *, void *, void *, void *, uint64_t))(base + 0x12823c))(tagger, words[i], words[i], runtime, 1);
+            unsigned label = 65535; float confidence = 0;
+            if (!decoded && runtime[3]) { label = *(unsigned *)runtime[3]; confidence = *(float *)(runtime[3] + 4); }
+            printf("],\"decoded\":%d,\"label\":%u,\"confidence\":%.9g}", decoded, label, confidence);
+            ((void (*)(void *))(base + 0x19fac4))(runtime);
         }
         puts("]");
+    }
+    return 0;
+}
+// 使用真实词对象验证原RNN上游的语言分支和词类型过滤。
+static int rnn_inputs(uintptr_t base) {
+    unsigned count, trials = 0;
+    while (scanf("%u", &count) == 1) {
+        if (!count || count > 64 || ++trials > 1024) return 16;
+        unsigned char words[64][0x500] = {{0}}; uintptr_t nodes[64][3] = {{0}}, list[3] = {(uintptr_t)nodes, (uintptr_t)nodes[count - 1], count};
+        for (unsigned i = 0; i < count; i++) {
+            unsigned length, language, kind; wchar_t value[513] = {0};
+            if (scanf("%u %u %u", &length, &language, &kind) != 3 || !length || length > 512 || language > 65535 || kind > 65535) return 16;
+            for (unsigned j = 0; j < length; j++) { unsigned code; if (scanf("%x", &code) != 1 || !code || code > 65535) return 16; value[j] = (wchar_t)code; }
+            ((void *(*)(void *))(base + 0x0f9478))(words[i]);
+            if (((int (*)(void *, const wchar_t *, size_t))(base + 0x0f89c0))(words[i], value, length) < 0) return 16;
+            *(unsigned short *)(words[i] + 0x80) = (unsigned short)language; *(unsigned *)(words[i] + 0xb8) = kind;
+            *(uintptr_t *)(words[i] + 0x28) = (uintptr_t)list; *(uintptr_t *)(words[i] + 0x30) = (uintptr_t)nodes[i];
+            nodes[i][0] = i + 1 < count ? (uintptr_t)nodes[i + 1] : 0; nodes[i][1] = i ? (uintptr_t)nodes[i - 1] : 0; nodes[i][2] = (uintptr_t)words[i];
+        }
+        uintptr_t strings[4] = {0};
+        int status = ((int (*)(uintptr_t, void *, void *))(base + 0x12c80c))(0, list, strings);
+        if (status < 0 || strings[1] > 32768) return 17;
+        putchar('[');
+        for (size_t i = 0; i < strings[1]; i++) { if (i) putchar(','); text(*(wchar_t **)(strings[0] + i * 40 + 8)); }
+        puts("]");
+    }
+    return 0;
+}
+// 只观察原候选门槛传出的名称；故意令最终转换失败，不虚构已完成音素回填。
+struct observation { uintptr_t *table; unsigned called; wchar_t value[1025]; };
+static int observe_candidate(struct observation *self, const wchar_t *value, void *output, unsigned capacity) {
+    (void)output; (void)capacity; self->called++;
+    size_t length = wcslen(value); if (length > 1024) return (int)0x80070057u;
+    memcpy(self->value, value, (length + 1) * sizeof(wchar_t)); return (int)0x80004005u;
+}
+static int selections(uintptr_t base, unsigned char *manager) {
+    unsigned length, trials = 0;
+    while (scanf("%u", &length) == 1) {
+        if (!length || length > 1024 || ++trials > 4096) return 15;
+        wchar_t value[1025] = {0}; float confidence;
+        for (unsigned i = 0; i < length; i++) { unsigned code; if (scanf("%x", &code) != 1 || !code || code > 65535) return 15; value[i] = (wchar_t)code; }
+        if (scanf("%f", &confidence) != 1 || !(confidence >= 0 && confidence <= 1)) return 15;
+        unsigned char word[0x500] = {0}, result[8] = {0}; uintptr_t runtime[9] = {0}, tagger[12] = {0};
+        uintptr_t table[31] = {0}; table[30] = (uintptr_t)observe_candidate;
+        struct observation observation = {table, 0, {0}};
+        wchar_t *labels[1] = {value}; *(uintptr_t *)(manager + 0x80) = (uintptr_t)labels;
+        tagger[1] = (uintptr_t)manager; tagger[9] = (uintptr_t)&observation;
+        memcpy(result + 4, &confidence, 4); runtime[3] = (uintptr_t)result;
+        ((void *(*)(void *))(base + 0x0f9478))(word);
+        ((int (*)(void *, void *, void *, void *))(base + 0x1a3c20))(tagger, word, word, runtime);
+        printf("{\"called\":%u,\"value\":", observation.called); text(observation.value); puts("}");
     }
     return 0;
 }
 int main(int argc, char **argv) {
     if ((argc != 4 && argc != 5)) return 2;
     HMODULE module = LoadLibraryA(argv[1]); if (!module) return 3;
+    if (argc == 5 && strcmp(argv[4], "rnn-input") == 0) return rnn_inputs((uintptr_t)module);
     if (argc == 5 && strcmp(argv[4], "fold") == 0) {
         for (uintptr_t code = 0; code < 65536; code++) printf("%04x", ((unsigned short (*)(uintptr_t))((uintptr_t)module + 0x053e84))(code));
         putchar('\n'); return 0;
@@ -88,6 +160,7 @@ int main(int argc, char **argv) {
     unsigned char *trie = *(unsigned char **)(manager + 0xe0);
     unsigned features = *(unsigned *)(*(unsigned char **)(trie + 8) + 20);
     if (features > 1000000) return 7;
+    if (argc == 5 && strcmp(argv[4], "select") == 0) return selections((uintptr_t)module, manager);
     if (argc == 5 && strcmp(argv[4], "contexts") == 0) return contexts((uintptr_t)module, manager);
     printf("{\"used\":%llu,\"labels\":[", (unsigned long long)used);
     for (unsigned at = 0; at < *(unsigned *)(manager + 0x68); at++) { if (at) putchar(','); text((*(wchar_t ***)(manager + 0x80))[at]); }
@@ -111,14 +184,16 @@ int main(int argc, char **argv) {
         unsigned length = trial % 16 + 1;
         for (unsigned at = 0; at < length; at++) {
             seed = seed * 1664525u + 1013904223u;
-            indices[at] = at == 0 ? (int)(features - 1 - trial % labels) : (seed % 7 ? (int)(seed % features) : -1);
+            indices[at] = trial == 0 ? -1 : at == 0 ? (int)(features - 1 - trial % labels) : (seed % 7 ? (int)(seed % features) : -1);
         }
         uintptr_t context[2] = {(uintptr_t)indices, length};
         float unary = ((float (*)(void *, void *, int *))((uintptr_t)module + 0x128c88))(tagger, context, &label);
         if (trial) { putchar(','); }
         printf("{\"indices\":[");
         for (unsigned at = 0; at < length; at++) printf("%s%d", at ? "," : "", indices[at]);
-        printf("],\"label\":%d,\"prior\":%d,\"unary\":%.9g,", label, prior, unary);
+        unsigned decoded = 65535; float confidence = 0;
+        if (decode_indices((uintptr_t)module, manager, indices, length, &decoded, &confidence)) return 9;
+        printf("],\"prediction\":%u,\"confidence\":%.9g,\"label\":%d,\"prior\":%d,\"unary\":%.9g,", decoded, confidence, label, prior, unary);
         for (unsigned at = 0; at < length; at++) indices[at] = at % 3 == 0 ? -1 : 0;
         float binary = ((float (*)(void *, void *, int *, int *))((uintptr_t)module + 0x128cd8))(tagger, context, &prior, &label);
         printf("\"binaryIndices\":[");
