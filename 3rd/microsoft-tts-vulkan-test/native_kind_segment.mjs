@@ -33,3 +33,10 @@ export function getNativeKindSegmentPos(words,index,definitions){
   }
   return text||null;
 }
+
+/** 句段起点的词文本和词性名称，无起点时使用原默认词性。 */
+export function getNativeKindSegmentAnchor(words,index,definitions){
+  if(!definitions||!Number.isInteger(definitions.defaultTag))throw invalid();
+  const {start}=getNativeKindSegment(words,index),word=start===null?null:words[start];
+  return Object.freeze({6:word?.text??'',7:getNativeKindPosName(definitions,word===null?definitions.defaultTag:word.tag)});
+}

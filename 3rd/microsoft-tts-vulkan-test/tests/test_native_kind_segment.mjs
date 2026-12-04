@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {getNativeKindSegment,getNativeKindSegmentPos} from '../native_kind_segment.mjs';
+import {getNativeKindSegment,getNativeKindSegmentPos,getNativeKindSegmentAnchor} from '../native_kind_segment.mjs';
 const w=(text,kind=0,subtype=8,groupFirst=-1)=>({text,kind,subtype,groupFirst});
 test('句段在强标点处截断并保留原空格格式',()=>{
   const words=[w('甲'),w('，',1,2),w('乙'),w('。',1,4),w('丙')];
@@ -18,4 +18,11 @@ test('句段词性串按编号映射，空句段返回空指针',()=>{
   assert.equal(getNativeKindSegmentPos(words,2,definitions),'乙/V ');
   assert.equal(getNativeKindSegmentPos([{...w('，',1,2),tag:0}],0,definitions),null);
   assert.throws(()=>getNativeKindSegmentPos([{...w('甲'),tag:5}],0,definitions));
+});
+
+test('句段起点属性在缺词时使用默认词性',()=>{
+  const definitions={defaultTag:1,attributes:[{name:'N'},{name:'unknown'}]};
+  assert.deepEqual(getNativeKindSegmentAnchor([{...w('甲'),tag:0}],0,definitions),{6:'甲',7:'N'});
+  assert.deepEqual(getNativeKindSegmentAnchor([{...w('，',1,2),tag:0}],0,definitions),{6:'',7:'unknown'});
+  assert.throws(()=>getNativeKindSegmentAnchor([w('甲')],0,definitions));
 });

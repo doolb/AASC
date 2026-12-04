@@ -22,4 +22,5 @@ test('邻词性名称使用原编号与边界默认值，未知编号拒绝',()=
   assert.deepEqual(getNativeKindNeighborPos(words,0,definitions),{16:'unknown',17:'B'});
   assert.deepEqual(getNativeKindNeighborPos(words,1,definitions),{16:'A',17:'unknown'});
   assert.throws(()=>getNativeKindNeighborPos([{text:'甲',tag:9},{text:'乙',tag:1}],1,definitions));
+  assert.throws(()=>getNativeKindNeighborPos([{text:'甲'},{text:'乙',tag:1}],1,definitions));
 });

@@ -9,7 +9,7 @@ export function getNativeKindNeighbors(words,index){
 export function getNativeKindNeighborPos(words,index,definitions){
   getNativeKindNeighbors(words,index);
   if(!definitions||!Array.isArray(definitions.attributes)||!Number.isInteger(definitions.defaultTag)||definitions.defaultTag<0||definitions.defaultTag>65535)throw new Error('原类别邻词性定义无效');
-  const name=(word)=>getNativeKindPosName(definitions,word?.tag??definitions.defaultTag);
+  const name=(word)=>getNativeKindPosName(definitions,word===undefined?definitions.defaultTag:word.tag);
   return Object.freeze({16:name(words[index-1]),17:name(words[index+1])});
 }
 
