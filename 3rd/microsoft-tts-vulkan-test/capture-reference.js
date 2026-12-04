@@ -20,13 +20,15 @@ const probePostRule = process.argv.includes('--post-rule');
 const tracePostRewrite = process.argv.includes('--post-rewrite');
 const traceWordPipeline = process.argv.includes('--word-pipeline');
 const traceProsodyPipeline = process.argv.includes('--prosody-pipeline');
-if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline) {
+const probeInputPrepare = process.argv.includes('--input-prepare');
+const traceRawProsodyPipeline = process.argv.includes('--raw-prosody-pipeline');
+if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const defaultText = probePostValidation || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const defaultText = probePostValidation || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
 const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
@@ -53,6 +55,11 @@ if (tracePostRewrite && process.env.AASC_POST_REWRITE_INDEX !== undefined) {
   if (generated.status !== 0) throw new Error(`原词链参考输入生成失败：${generated.stderr || generated.error}`);
   process.stdout.write(generated.stdout);
 }
+if (probeInputPrepare) {
+  const generated=spawnSync(process.execPath,[path.join(project,'input_prepare_samples.mjs'),outputDir],{encoding:'utf8'});
+  if(generated.status!==0)throw new Error(`前置处理参考输入生成失败：${generated.stderr||generated.error}`);
+  process.stdout.write(generated.stdout);
+}
 fs.writeFileSync(path.join(outputDir, 'request.json'), JSON.stringify({ text: testText, speed: testSpeed, voice: testVoice }));
 const runtime = 'Microsoft.CognitiveServices.Speech.extension.onnxruntime.dll';
 const toWindows = (value) => `Z:${path.resolve(value).replace(/\//g, '\\')}`;
@@ -63,12 +70,14 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline) {
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
   const configurations = [
+    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c'], install:'install_raw_prosody_pipeline' },
+    { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
     { enabled:traceProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c'], install:'install_prosody_pipeline' },
     { enabled:traceWordPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c'], install:'install_word_pipeline' },
     { enabled:tracePostRewrite, files:['post-rewrite-trace-hook.c'], install:'install_post_rewrite_trace' },
@@ -88,6 +97,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   let hook=selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
+  if(traceRawProsodyPipeline)hook+='\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace(); }\n';
   if (traceNormalizerCalls) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
@@ -186,20 +196,32 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
       .replace(idle, `${idle} && InterlockedCompareExchange(&post_origin_active, 0, 0) == 0 && InterlockedCompareExchange(&post_rewrite_active, 0, 0) == 0`)
       .replace(footer, replacement);
   }
-  if (traceProsodyPipeline) {
+  if (traceProsodyPipeline || traceRawProsodyPipeline) {
     const completion='static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
     const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if(!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer))throw new Error('参考完整性握手结构不符');
-    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody'];
+    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[])];
     const declarations=names.map((name)=>`static volatile LONG ${name}_active, ${name}_calls, ${name}_saved, ${name}_failed;\n` +
       `static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`).join('');
-    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace'];
+    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[])];
     const format='],'+labels.map((label)=>`"${label}":{"calls":%ld,"saved":%ld,"failed":%ld}`).join(',')+'}\n';
     const values=names.flatMap((name)=>['calls','saved','failed'].map((field)=>`(long)${name}_${field}`)).join(', ');
     proxy=proxy.replace(completion,declarations+completion)
       .replace(idle,`${idle} && `+names.map((name)=>`InterlockedCompareExchange(&${name}_active, 0, 0) == 0`).join(' && '))
       .replace(footer,`if (fprintf(file, ${JSON.stringify(format)}, ${values}) < 0) failed = 1;`);
+  }
+  if (probeInputPrepare) {
+    const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
+    const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
+    const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
+    if (!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer)) throw new Error('参考完整性握手结构不符');
+    const declarations = 'static volatile LONG input_prepare_active, input_prepare_calls, input_prepare_saved, input_prepare_failed;\n' +
+      'static SRWLOCK input_prepare_lock = SRWLOCK_INIT;\n';
+    proxy = proxy.replace(completion, declarations + completion)
+      .replace(idle, `${idle} && InterlockedCompareExchange(&input_prepare_active, 0, 0) == 0`)
+      .replace(footer, 'if (fprintf(file, "],\\\"inputPrepareTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)input_prepare_calls, (long)input_prepare_saved, (long)input_prepare_failed) < 0) failed = 1;');
   }
   proxy = proxy.replace(marker, `${hook}\n${marker}`).replace(init, `${init} if (!${install}()) return FALSE;`);
   proxySource = path.join(outputDir, 'trace-proxy.c');
@@ -289,13 +311,21 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               const { readPostRewriteReference } = await import('./post_rewrite_reference.mjs');
               readPostOriginReference(outputDir); readPostRewriteReference(outputDir);
             }
-            if (traceProsodyPipeline) {
+            if (traceProsodyPipeline || traceRawProsodyPipeline) {
               const { readPostOriginReference } = await import('./post_origin_reference.mjs');
               const { readPostRewriteReference } = await import('./post_rewrite_reference.mjs');
               const { readNormalizerTraceLines } = await import('./normalizer_trace.mjs');
               const { readPostProsodyReference } = await import('./post_prosody_reference.mjs');
               readPostOriginReference(outputDir); readPostRewriteReference(outputDir);
               readNormalizerTraceLines(outputDir,{allowEmpty:true}); readPostProsodyReference(outputDir);
+            }
+            if (probeInputPrepare) {
+              const { readInputPrepareReference } = await import('./input_prepare_reference.mjs');
+              readInputPrepareReference(outputDir);
+            }
+            if (traceRawProsodyPipeline) {
+              const { readInputRawReference } = await import('./input_raw_reference.mjs');
+              readInputRawReference(outputDir);
             }
             verified = true;
             worker.stdin.end();

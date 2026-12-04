@@ -13,9 +13,8 @@ const decode=(hex)=>{
   let text='';for(let at=0;at<hex.length;at+=4)text+=String.fromCharCode(parseInt(hex.slice(at,at+4),16));
   return text;
 };
-try {
-  if(!process.argv[2])throw new Error('请提供隔离参考目录');
-  const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
+export function compareProsodyPipeline(directory,modelDirectory=path.join(project,'../tts-server/models/extracted')) {
+  directory=path.resolve(directory);readReferenceCapture(directory,{requireComplete:true});
   const origin=readPostOriginReference(directory),rewrite=readPostRewriteReference(directory),prosody=readPostProsodyReference(directory);
   const lines=readNormalizerTraceLines(directory,{allowEmpty:true});
   if(origin.length!==1 || rewrite.length!==1 || prosody.length!==1)throw new Error('当前组合仅覆盖同次各一段追踪');
@@ -26,7 +25,7 @@ try {
     if(words.length!==Number(match[5]))throw new Error('原规范化输出词数量不一致');
     return {text:decode(match[4]),scope:decode(match[3]),status:Number(match[1]),words};
   });
-  const pipeline=loadNativePostPipeline(path.resolve(process.argv[3]||path.join(project,'../tts-server/models/extracted')),{otherRecognizersInactive:true});
+  const pipeline=loadNativePostPipeline(path.resolve(modelDirectory),{otherRecognizersInactive:true});
   const result=pipeline.prepareProsody(origin[0].source,{normalizerAttributesAbsent:true}),initial=result.chain.map(({type,text,category,tag})=>({type,text,category,tag}));
   if(JSON.stringify(initial)!==JSON.stringify(origin[0].words))throw new Error('原初始词链与独立重建不一致');
   const base=(rewrite[0].before[0].start-result.before[0].start)>>>0;
@@ -34,6 +33,10 @@ try {
   if(JSON.stringify(shift(result.before))!==JSON.stringify(rewrite[0].before) || JSON.stringify(shift(result.after))!==JSON.stringify(rewrite[0].after))throw new Error('原后分词词链与独立重建不一致');
   if(JSON.stringify(result.normalizations)!==JSON.stringify(expected))throw new Error('原规范化调用与独立重建不一致');
   if(JSON.stringify(result.prosodyWords)!==JSON.stringify(prosody[0]))throw new Error('原韵律入口文本与独立重建不一致');
-  console.log(JSON.stringify({initialWords:result.chain.length,normalizations:expected.length,prosodyWords:prosody[0].length,matched:true,
-    scope:'已规范化输入至韵律入口文本；不代表原始输入转换或完整韵律'}));
-}catch(error){console.error(error.message);process.exitCode=1;}
+  return {initialWords:result.chain.length,normalizations:expected.length,prosodyWords:prosody[0].length,matched:true,
+    scope:'已规范化输入至韵律入口文本；不代表原始输入转换或完整韵律'};
+}
+if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  try{if(!process.argv[2])throw new Error('请提供隔离参考目录');console.log(JSON.stringify(compareProsodyPipeline(process.argv[2],process.argv[3])));}
+  catch(error){console.error(error.message);process.exitCode=1;}
+}

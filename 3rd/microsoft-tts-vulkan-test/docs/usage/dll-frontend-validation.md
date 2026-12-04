@@ -200,3 +200,14 @@ npm run compare:prosody-pipeline -- .cache/reference-<采集目录后缀>
 ```
 
 初始词、后分词、规范化和韵律入口分别核验完成计数；允许明确记录的零次规范化调用。仅验证无额外属性的已覆盖范围，不代表停顿、音素或语速等价。
+
+原输入前置映射与普通请求至韵律入口验证：
+
+```sh
+npm run capture:input-prepare
+npm run compare:input-prepare -- .cache/reference-<采集目录后缀>
+npm run capture:raw-prosody-pipeline
+npm run compare:raw-prosody-pipeline -- .cache/reference-<采集目录后缀>
+```
+
+仅支持本机无额外映射、请求与XML文本一致的单段普通输入；探针与捕获仅保留忽略缓存。结果不代表音素、停顿或语速等价。

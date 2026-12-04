@@ -72,6 +72,10 @@
     "capture:word-pipeline": "node capture-reference.js --word-pipeline",
     "compare:word-pipeline": "node compare_word_pipeline.mjs",
     "capture:prosody-pipeline": "node capture-reference.js --prosody-pipeline",
-    "compare:prosody-pipeline": "node compare_prosody_pipeline.mjs"
+    "compare:prosody-pipeline": "node compare_prosody_pipeline.mjs",
+    "capture:input-prepare": "node capture-reference.js --input-prepare",
+    "compare:input-prepare": "node compare_input_prepare.mjs",
+    "capture:raw-prosody-pipeline": "node capture-reference.js --raw-prosody-pipeline",
+    "compare:raw-prosody-pipeline": "node compare_raw_prosody_pipeline.mjs"
   }
 }

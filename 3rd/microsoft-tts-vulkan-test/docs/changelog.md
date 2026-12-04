@@ -298,3 +298,5 @@
   - `native_word_chain.mjs`、`native_post_origin.mjs`、`native_post_pipeline.mjs`、`post-origin-trace-hook.c`、`post_origin_reference.mjs`、`compare_word_pipeline.mjs`；8句54初始词和改写前后六字段一致，普通音频哈希及Python25、Node154通过。前置转换、其他识别器及韵律继续待办。
 - ✅ [2026-12-05] 串联实体规范化至韵律入口词文本，增加同次四路隔离追踪。
   - `native_post_pipeline.mjs`、`post-prosody-trace-hook.c`、`post_prosody_reference.mjs`、`compare_prosody_pipeline.mjs`；8句10次规范化和63词一致，零调用及既有采集回归、普通音频哈希、Python25、Node156通过。原输入转换及实际韵律仍未完成。
+- ✅ [2026-12-05] 恢复原普通输入前置字符映射并连接至韵律入口文本。
+  - `native_input_prepare.mjs`、`input-prepare-probe-hook.c`、`input_prepare_reference.mjs`、`input-raw-trace-hook.c`、`input_raw_reference.mjs` 及比较工具；65535码元/6118人工文本、五路9句9次规范化及71词一致，普通音频哈希和Python25、Node159通过。XML变形、多段和实际韵律仍未覆盖。
