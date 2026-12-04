@@ -1,8 +1,9 @@
 /** 研究性组合普通词和白名单；调用方必须已确认其他原识别器没有命中。 */
 import { clipNativeWordSpans } from './native_word_spans.mjs';
 
-export function buildNativeWordChain(text, words, matches, { otherRecognizersInactive = false } = {}) {
-  if (otherRecognizersInactive !== true || typeof text !== 'string' || !text.length || text.length > 4096 || !Array.isArray(matches)) {
+export function buildNativeWordChain(text, words, matches, { otherRecognizersInactive = false, findEntity = null, maximumEntities = 256 } = {}) {
+  if (otherRecognizersInactive !== true || typeof text !== 'string' || !text.length || text.length > 4096 || !Array.isArray(matches) ||
+      (findEntity !== null && typeof findEntity !== 'function') || !Number.isInteger(maximumEntities) || maximumEntities < 1 || maximumEntities > 4096) {
     throw new Error('词链研究输入无效或未确认其他识别器状态');
   }
   // 在组合前校验完整普通词列表，避免白名单覆盖了错误输入而漏检。
@@ -20,12 +21,29 @@ export function buildNativeWordChain(text, words, matches, { otherRecognizersIna
       result.push({ type: 0, text: text.slice(word.start, word.start + word.length), category: '' });
     }
   };
+  let entityCount = 0;
+  const appendGap = (start, end) => {
+    while (findEntity && start < end) {
+      const entity = findEntity(text.slice(start, end));
+      if (entity === null) break;
+      if (!entity || !Number.isInteger(entity.start) || !Number.isInteger(entity.length) || entity.start < 0 || entity.length < 1 ||
+          entity.start + entity.length > end - start || typeof entity.category !== 'string' || !entity.category) {
+        throw new Error('实体识别返回无效跨度或类别');
+      }
+      if (++entityCount > maximumEntities) throw new Error('实体词链超出数量预算');
+      const at = start + entity.start;
+      appendOrdinary(start, at);
+      result.push({ type: 1, text: text.slice(at, at + entity.length), category: entity.category });
+      start = at + entity.length;
+    }
+    appendOrdinary(start, end);
+  };
   previous = 0;
   for (const [start, length] of matches) {
-    appendOrdinary(previous, start);
+    appendGap(previous, start);
     result.push({ type: 1, text: text.slice(start, start + length), category: 'WhiteListNER' });
     previous = start + length;
   }
-  appendOrdinary(previous, text.length);
+  appendGap(previous, text.length);
   return result;
 }

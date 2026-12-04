@@ -17,3 +17,17 @@ test('研究词链拒绝未确认的其他识别器及非法白名单范围', ()
   assert.throws(() => buildNativeWordChain('甲乙', words, [[0, 2], [1, 1]], { otherRecognizersInactive: true }));
   assert.throws(() => buildNativeWordChain('甲乙', words, [[2, 1]], { otherRecognizersInactive: true }));
 });
+
+test('白名单间隙中按顺序插入连续实体并校验预算与结果', () => {
+  const text = '甲乙丙丁戊己', words = [{ start: 0, length: 6 }];
+  const findEntity = (input) => { const index = input.indexOf('乙'); return index < 0 ? null : { start: index, length: 1, category: 'sp:test' }; };
+  assert.deepEqual(buildNativeWordChain(text, words, [[3, 1]], { otherRecognizersInactive: true, findEntity }), [
+    { type: 0, text: '甲', category: '' }, { type: 1, text: '乙', category: 'sp:test' },
+    { type: 0, text: '丙', category: '' }, { type: 1, text: '丁', category: 'WhiteListNER' },
+    { type: 0, text: '戊己', category: '' }
+  ]);
+  assert.throws(() => buildNativeWordChain('乙乙', [{ start: 0, length: 2 }], [],
+    { otherRecognizersInactive: true, findEntity, maximumEntities: 1 }), /预算/u);
+  assert.throws(() => buildNativeWordChain('甲', [{ start: 0, length: 1 }], [],
+    { otherRecognizersInactive: true, findEntity: () => ({ start: 0, length: 0, category: 'x' }) }), /无效/u);
+});
