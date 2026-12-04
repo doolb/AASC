@@ -5,6 +5,43 @@
 #include <stdlib.h>
 #include <string.h>
 
+// 原输出可共享子节点；按指针去重传输，避免重复展开造成指数大小。
+static unsigned char *treeNodes[60000], *treeKeys[131072];
+static unsigned treeIds[131072], treeCount;
+static unsigned treeId(unsigned char *node)
+{
+    if (!node) exit(15);
+    size_t slot = (((uintptr_t)node >> 4) * 2654435761U) & 131071;
+    while (treeKeys[slot] && treeKeys[slot] != node) slot = (slot + 1) & 131071;
+    if (treeKeys[slot]) return treeIds[slot];
+    if (treeCount >= 60000) exit(15);
+    treeKeys[slot] = node; treeIds[slot] = treeCount; treeNodes[treeCount] = node;
+    return treeCount++;
+}
+static void printTree(unsigned char *root)
+{
+    if (!root) { printf("null"); return; }
+    memset(treeKeys, 0, sizeof(treeKeys)); treeCount = 0;
+    treeId(root); printf("{\"root\":0,\"nodes\":[");
+    for (unsigned id = 0; id < treeCount; id++) {
+        unsigned char *node = treeNodes[id];
+        uint32_t type = *(uint32_t *)(node + 8);
+        uint16_t count = *(uint16_t *)(node + 0x28);
+        if (type > 2) exit(15);
+        printf("%s{\"type\":%u,\"cost\":%u,\"textHex\":\"", id ? "," : "", type, *(uint16_t *)(node + 0x2a));
+        if (type == 0) {
+            uint16_t *text = *(void **)(node + 0x20);
+            for (unsigned index = 0; index < count; index++) printf("%04x", text[index]);
+        }
+        printf("\",\"children\":[");
+        if (type != 0) for (unsigned index = 0; index < count; index++) {
+            printf("%s%u", index ? "," : "", treeId((*(unsigned char ***)(node + 0x10))[index]));
+        }
+        printf("]}");
+    }
+    printf("]}");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) return 2;
@@ -60,7 +97,8 @@ int main(int argc, char **argv)
         if (status || !tape) return 14;
         typedef uint32_t (*MatchFn)(void *, void *, uint16_t, uint32_t, void *, int, void **, uint16_t *);
         status = ((MatchFn)((uintptr_t)module + 0x14e318))(transducer, tape, 0, 2, L"sp:default", 1, &tree, &consumed);
-        printf("{\"status\":%u,\"consumed\":%u,\"matched\":%s}\n", status, consumed, tree ? "true" : "false");
+        printf("{\"status\":%u,\"consumed\":%u,\"matched\":%s,\"tree\":", status, consumed, tree ? "true" : "false");
+        printTree(tree); printf("}\n");
         fflush(stdout);
         if (tree) ((uint32_t (*)(void *))((uintptr_t)module + 0x1bef8c))(tree);
         // 输入带的虚表第0项是原析构函数；避免批量参考时积累输入对象。

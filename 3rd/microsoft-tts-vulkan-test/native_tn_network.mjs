@@ -5,6 +5,9 @@ const TYPE = 'ab41587d6f51c042a64cc6e3166668d2';
 const INSTANCE = '01078deafdb34642983625c15b96230d';
 const MAGIC = '7890338c86fbeb4084de7fb7add37406';
 const STRIDES = Object.freeze([64, 12, 16, 4, 28, 8, 4, 12]);
+// 与本机原ucrtbase的全部UTF16字符分类核对，JS trim会额外识别BOM且遗漏NEL。
+export const isNativeTnSpace = (code) => (code >= 9 && code <= 13) || (code >= 8192 && code <= 8202) ||
+  [32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288].includes(code);
 const invalid = () => new Error('原文本规范化网络格式无效或布局尚未支持');
 
 export function loadNativeTnNetwork(directory, language = 'ZhCN') {
@@ -117,6 +120,47 @@ export function parseNativeTnNetwork(input) {
       return { arc: tables[2].readUInt16LE(arc), target: tables[2].readUInt16LE(arc + 2), cost, literals };
     });
   };
+  // 输出属性保留原12字节记录，尚不解释其上层语言含义。
+  const attributes = (index) => {
+    if (index === 0xffffffff) return [];
+    if (index >= counts[6]) throw invalid();
+    return listItems(tables[6].readUInt32LE(index * 4)).map((item) => {
+      if (item >= counts[7]) throw invalid();
+      return Array.from(tables[7].subarray(item * 12, item * 12 + 12));
+    });
+  };
+  const space = isNativeTnSpace;
+  const outputLeaf = (offset, text, start, end) => {
+    const mode = tables[4].readUInt32LE(offset), kind = tables[4].readUInt32LE(offset + 4);
+    let value = '';
+    if (mode === 1) {
+      if (start >= text.length) throw invalid();
+      let left = start, right = end;
+      while (right > left && space(text.charCodeAt(right - 1))) right -= 1;
+      while (left < right && space(text.charCodeAt(left))) left += 1;
+      value = text.slice(left, right).replace(/^[a-z]/u, (letter) => letter.toUpperCase());
+    } else {
+      const readers = {
+        1: () => {
+          const at = tables[4].readUInt32LE(offset + 8), length = tables[4].readUInt16LE(offset + 12);
+          if (at === 0) return '';
+          if (at * 2 + length * 2 > pools[0].length) throw invalid();
+          return pools[0].toString('utf16le', at * 2, (at + length) * 2);
+        },
+        2: () => {
+          let left = start;
+          while (left < text.length && space(text.charCodeAt(left))) left += 1;
+          if (left > end) throw invalid();
+          return text.slice(left, end);
+        }
+      };
+      if (!Object.hasOwn(readers, kind)) throw new Error('原TN输出外部函数尚未实现');
+      value = readers[kind]();
+    }
+    return { type: 0, text: value, cost: tables[4].readUInt16LE(offset + 20),
+      break: ({ 3: 1, 4: 2, 5: 3 })[mode] ?? 0, start, end,
+      attributes: attributes(tables[4].readUInt32LE(offset + 24)), children: [] };
+  };
   const foldAscii = (value) => value.replace(/[A-Z]/gu, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
   return Object.freeze({
     counts: Object.freeze(counts), strides: STRIDES, versions: Object.freeze(versions), markers: Object.freeze(markers),
@@ -193,6 +237,25 @@ export function parseNativeTnNetwork(input) {
         }
       }
       return { status: 0, entries };
+    },
+    /** 普通输入弧的输出组编号；结构化/上下文输出尚不支持。 */
+    outputGroupForArc(rule, arc) {
+      const base = ruleBase(rule);
+      if (!Number.isInteger(arc) || arc < 0 || arc >= tables[0].readUInt16LE(base + 16)) throw invalid();
+      const index = tables[0].readUInt32LE(base + 12) + arc;
+      if (index >= counts[2]) throw invalid();
+      if (tables[2].readUInt32LE(index * 16 + 4) !== 1) throw new Error('原TN上下文输出尚未实现');
+      return tables[2].readUInt32LE(index * 16 + 12);
+    },
+    /** 原0x1c0000输出候选，不经过脚本；多候选不能提前只取最小代价。 */
+    outputGroup(group, text, start = 0, end = text?.length) {
+      if (typeof text !== 'string' || text.length > 1024 || text.includes('\0') ||
+          !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > text.length) throw invalid();
+      const items = groupItems(group).filter((item) => tables[4].readUInt16LE(item + 20) !== 65535);
+      const children = items.map((item) => outputLeaf(item, text, start, end));
+      if (children.length === 1) return children[0];
+      return { type: children.length ? 2 : 1, text: '', cost: 0, break: 0,
+        start: 65535, end: 65535, attributes: [], children };
     },
     tableBytes(index) { checkTable(index); return Buffer.from(tables[index]); },
     record(index, row) {

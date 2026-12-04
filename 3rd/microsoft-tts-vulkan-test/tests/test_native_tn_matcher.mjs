@@ -48,3 +48,42 @@ test('TN 前缀识别拒绝无界输入且不吞掉尚未实现的词汇分支',
   const network = grammar(); network.matchLiterals = () => { throw new Error('词汇上下文尚未实现'); };
   assert.throws(() => recognizeTnPrefix(network, 'ab'), /尚未实现/u);
 });
+
+
+test('TN 来源图保留迟到歧义及更贵路径，最小代价只决定队列优先级', () => {
+  const network = {
+    acceptsScope: () => true, canStart: () => true,
+    transitions(rule, state) {
+      if (state !== 0) return { entries: [] };
+      return { entries: rule === 0 ? [{ label: 1, target: 65535, cost: 0 }] :
+        rule === 1 ? [{ label: 2, target: 65535, cost: 0 }] : [] };
+    },
+    matchLiterals(rule) {
+      return { entries: rule === 0 ? [] : [
+        { arc: 1, target: 65535, consumed: 1, cost: 1 },
+        { arc: 2, target: 65535, consumed: 1, cost: 0 },
+        { arc: 3, target: 65535, consumed: 1, cost: 0 }] };
+    }
+  };
+  const result = recognizeTnPrefix(network, 'a', { keepForest: true });
+  assert.equal(result.cost, 0);
+  const complete = result.forest.nodes.find((node) => node.rule === 1 && node.state === 65535);
+  assert.deepEqual(complete.sources.map((source) => source.kind), ['literal', 'literal', 'literal', 'child']);
+  assert.deepEqual(complete.sources.filter((source) => source.kind === 'literal').map((source) => source.arc), [1, 2, 3]);
+  const root = result.forest.nodes.find((node) => node.id === result.forest.root);
+  assert.equal(root.sources[0].child, complete.id);
+  assert.throws(() => recognizeTnPrefix(network, 'a', { keepForest: true, maximumLinks: 1 }), /候选预算/u);
+  assert.equal(recognizeTnPrefix(network, 'a').forest, undefined);
+});
+
+test('TN 来源图保留递归环且可序列化，返回数据冻结并与下一次请求隔离', () => {
+  const result = recognizeTnPrefix(grammar({ recursive: true }), 'ab', { keepForest: true });
+  const nodes = result.forest.nodes;
+  assert.ok(nodes.some((node) => node.sources.some((source) => source.child === node.id)));
+  assert.ok(JSON.stringify(result).length < 10000);
+  assert.throws(() => nodes[0].sources.push({ kind: 'seed' }), TypeError);
+  assert.equal(recognizeTnPrefix(grammar(), 'z', { keepForest: true }).forest.root, null);
+  for (const options of [{ keepForest: 1 }, { maximumLinks: 0 }, { maximumLinks: Infinity }]) {
+    assert.throws(() => recognizeTnPrefix(grammar(), 'ab', options), /输入无效/u);
+  }
+});

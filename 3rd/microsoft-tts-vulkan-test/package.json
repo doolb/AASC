@@ -7,6 +7,7 @@
     "compare:reference": "node reference_compare.mjs",
     "cpu:replay": "python3 cpu-replay.py",
     "probe:operators": "python3 operator-probe.py",
+    "probe:dll-tn-output": "node probe_dll_frontend.mjs tn-output",
     "probe:dll-tn-prefix": "node probe_dll_frontend.mjs tn-prefix",
     "probe:dll-tn-network": "node probe_dll_frontend.mjs tn-network",
     "probe:dll-tones": "node probe_dll_tones.mjs",

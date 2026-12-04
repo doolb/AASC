@@ -90,7 +90,7 @@ function graphFixture() {
   header.write('7890338c86fbeb4084de7fb7add37406', 0, 'hex');
   header.writeUInt32LE(1, 16); header.writeUInt32LE(1, 20); header.writeUInt16LE(1, 24);
   [1, 4, 2, 3, 0, 0, 0].forEach((count, index) => header.writeUInt32LE(count, 28 + index * 4));
-  const rule = Buffer.alloc(64); rule.writeUInt16LE(1, 8);
+  const rule = Buffer.alloc(64); rule.writeUInt16LE(1, 8); rule.writeUInt16LE(4, 16);
   rule.writeUInt32LE(1, 32); rule.writeUInt32LE(17, 24); rule.writeUInt32LE(2, 48);
   const state = Buffer.alloc(12); state.writeUInt32LE(8, 4); state.writeUInt16LE(3, 8);
   const arcs = Buffer.alloc(64);
@@ -104,6 +104,7 @@ function graphFixture() {
   const tokens = Buffer.alloc(84);
   for (let index = 0; index < 3; index += 1) {
     tokens.writeUInt32LE(1, index * 28 + 4); tokens.writeUInt32LE(17, index * 28 + 8);
+    tokens.writeUInt32LE(0xffffffff, index * 28 + 24);
     tokens.writeUInt16LE(9, index * 28 + 12); tokens.writeUInt16LE(12 - index * 3, index * 28 + 20);
   }
   tokens.writeUInt32LE(1, 16);
@@ -119,6 +120,9 @@ function graphFixture() {
 test('TN 子规则边保留低16位索引、禁用代价、双方向及容量不足的部分结果', () => {
   const model = parseNativeTnNetwork(graphFixture());
   assert.equal(model.stateCount(0), 1);
+  assert.equal(model.outputGroupForArc(0, 3), 1);
+  assert.throws(() => model.outputGroupForArc(0, 0), /尚未实现/u);
+  assert.throws(() => model.outputGroupForArc(0, 4), /格式无效/u);
   assert.deepEqual(model.transitions(0, 0), { status: 0, entries: [{ label: 10, target: 65535, cost: 5 }, { label: 12, target: 65535, cost: 7 }] });
   assert.deepEqual(model.transitions(0, 0, true, 1), { status: 122, entries: [{ label: 20, target: 65535, cost: 5 }] });
   assert.deepEqual(model.transitions(0, 0, false, 0), { status: 122, entries: [] });
@@ -160,4 +164,40 @@ test('TN 拒绝跨表坏引用及尚未复刻的上下文分支', () => {
   for (const mutate of mutations) { const bytes = graphFixture(); mutate(bytes); const model = parseNativeTnNetwork(bytes); assert.throws(() => model.transitions(0, 0), /格式无效/u); }
   const bytes = graphFixture(); bytes.writeUInt32LE(2, 60 + 64 + 12 + 64 + 8 + 4);
   assert.throws(() => parseNativeTnNetwork(bytes).matchLiterals(0, 0, 'imaginary'), /尚未实现/u);
+});
+
+
+test('TN 输出组保留有序多候选、各自代价和禁用后的空序列', () => {
+  const bytes = graphFixture(), offset = 60 + 64 + 12 + 64 + 8;
+  const tree = parseNativeTnNetwork(bytes).outputGroup(1, 'x');
+  assert.equal(tree.type, 2); assert.deepEqual(tree.children.map((node) => [node.text, node.cost]), [['imaginary', 9], ['imaginary', 6]]);
+  bytes.writeUInt16LE(65535, offset + 28 + 20);
+  const leaf = parseNativeTnNetwork(bytes).outputGroup(1, '!abc', 1, 3);
+  assert.equal(leaf.type, 0); assert.equal(leaf.start, 1); assert.equal(leaf.end, 3);
+  bytes.writeUInt16LE(65535, offset + 56 + 20);
+  assert.equal(parseNativeTnNetwork(bytes).outputGroup(1, '').type, 1);
+});
+
+test('TN 输出首字母转换及输入复制遵循原UTF16空白，保留特殊停顿与跨度', () => {
+  const bytes = graphFixture(), offset = 60 + 64 + 12 + 64 + 8;
+  bytes.writeUInt32LE(1, offset);
+  assert.equal(parseNativeTnNetwork(bytes).outputGroup(0, ' \tab c\r ').text, 'Ab c');
+  assert.equal(parseNativeTnNetwork(bytes).outputGroup(0, '\u00a0abc').text, 'Abc');
+  assert.equal(parseNativeTnNetwork(bytes).outputGroup(0, ' \t ').text, '');
+  assert.equal(parseNativeTnNetwork(bytes).outputGroup(0, '\u0085abc\u3000').text, 'Abc');
+  assert.equal(parseNativeTnNetwork(bytes).outputGroup(0, '\ufeffabc').text, '\ufeffabc');
+  bytes.writeUInt32LE(5, offset); bytes.writeUInt32LE(2, offset + 4);
+  const leaf = parseNativeTnNetwork(bytes).outputGroup(0, '  abc ');
+  assert.equal(leaf.text, 'abc '); assert.equal(leaf.break, 3);
+  bytes.writeUInt32LE(0, offset + 4);
+  assert.throws(() => parseNativeTnNetwork(bytes).outputGroup(0, 'a'), /尚未实现/u);
+});
+
+test('TN 输出拒绝坏属性引用和非法跨度，每次返回独立结果', () => {
+  const bytes = graphFixture(), model = parseNativeTnNetwork(bytes);
+  const tree = model.outputGroup(1, 'a'); tree.children[0].text = 'changed';
+  assert.equal(model.outputGroup(1, 'a').children[0].text, 'imaginary');
+  for (const args of [[99, 'a'], [0, 'a', 0, 2], [0, 'a', 1, 0], [0, 'a\0']]) assert.throws(() => model.outputGroup(...args), /格式无效/u);
+  bytes.writeUInt32LE(0, 60 + 64 + 12 + 64 + 8 + 24);
+  assert.throws(() => parseNativeTnNetwork(bytes).outputGroup(0, 'a'), /格式无效/u);
 });

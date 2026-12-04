@@ -6,8 +6,9 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadNativeWordBreaker, nativeCharacterClass, nativeWordsFromLabels } from './native_wordbreaker.mjs';
 import { loadNativeSyllables } from './native_syllables.mjs';
+import { collectTnRawCandidates } from './native_tn_output.mjs';
 import { recognizeTnPrefix } from './native_tn_matcher.mjs';
-import { loadNativeTnNetwork } from './native_tn_network.mjs';
+import { loadNativeTnNetwork, isNativeTnSpace } from './native_tn_network.mjs';
 import { loadNativeLts } from './native_lts.mjs';
 import { loadLanguageResource } from './language_resources.mjs';
 import { parseNativePhoneDefinitions } from './native_lexicon.mjs';
@@ -195,11 +196,78 @@ async function tnNetwork(exe, dll, modelDirectory) {
     }
     actual.literals = { cases: literalQueries.length, digest: digest(Buffer.concat(literalParts)) };
     const expected = JSON.parse(await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), literalQueries.join('\n') + '\n'));
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) mismatches.push({ language, actual, expected });
+    hash = 14695981039346656037n;
+    bytes(Buffer.from(Array.from({ length: 65536 }, (_, code) => Number(isNativeTnSpace(code)))));
+    if (hash.toString(16).padStart(16, '0') !== expected.spaceDigest) mismatches.push({ language, field: 'spaceDigest' });
+    if (actual.cases !== expected.cases || actual.digest !== expected.digest) {
+      mismatches.push({ language, actual, expected: { cases: expected.cases, digest: expected.digest },
+        groups: groups.flatMap((digest, index) => digest === expected.groups[index] ? [] : [index]) });
+    }
     languages.push({ language, loadMs, unsupportedStates, ...actual });
   }
   return { cases: 22, filterCases: languages.reduce((sum, item) => sum + item.startFilter.cases, 0), languages, mismatches, elapsedMs,
     scope: '两种语言表/池、起始筛选、子规则转移、域过滤及普通字面匹配；明确排除词汇上下文，不代表完整规范化' };
+}
+
+/** 输出组全部候选与属性逐字节摘要，不将其等同完整规范化树。 */
+async function tnOutput(exe, dll, modelDirectory) {
+  const start = performance.now(), languages = [], mismatches = [];
+  for (const language of ['ZhCN', 'EnUS']) {
+    const model = loadNativeTnNetwork(modelDirectory, language);
+    if (!model) throw new Error('缺少原文本规范化资源');
+    let hash = 14695981039346656037n, cases = 0;
+    const groups = [];
+    const bytes = (buffer) => { for (const byte of buffer) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n); };
+    const number = (value, size) => { const buffer = Buffer.alloc(size); buffer.writeUIntLE(value, 0, size); bytes(buffer); };
+    const digestTree = (tree) => {
+      number(tree.type, 4); number(tree.break, 4); number(tree.cost, 2);
+      number(tree.start, 2); number(tree.end, 2); number(tree.text.length, 2); bytes(Buffer.from(tree.text, 'utf16le'));
+      number(tree.attributes.length, 2); tree.attributes.forEach((attribute) => bytes(Buffer.from(attribute)));
+      number(tree.children.length, 2); tree.children.forEach(digestTree);
+    };
+    for (let group = 0; group < model.counts[3]; group += 1) {
+      const prior = hash; hash = 14695981039346656037n;
+      for (const text of ['x', ' \tab c\r ', '\u00a0abc\u3000']) digestTree(model.outputGroup(group, text));
+      groups.push(hash.toString(16).padStart(16, '0')); hash = prior;
+      for (const text of ['x', ' \tab c\r ', '\u00a0abc\u3000']) { digestTree(model.outputGroup(group, text)); cases += 1; }
+    }
+    const actual = { cases, digest: hash.toString(16).padStart(16, '0') };
+    const expected = JSON.parse(await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), ''));
+    hash = 14695981039346656037n;
+    bytes(Buffer.from(Array.from({ length: 65536 }, (_, code) => Number(isNativeTnSpace(code)))));
+    if (hash.toString(16).padStart(16, '0') !== expected.spaceDigest) mismatches.push({ language, field: 'spaceDigest' });
+    if (actual.cases !== expected.cases || actual.digest !== expected.digest) {
+      mismatches.push({ language, actual, expected: { cases: expected.cases, digest: expected.digest },
+        groups: groups.flatMap((digest, index) => digest === expected.groups[index] ? [] : [index]) });
+    }
+    languages.push({ language, ...actual });
+  }
+  return { cases: languages.reduce((sum, item) => sum + item.cases, 0), languages, mismatches,
+    elapsedMs: performance.now() - start, scope: '输出组候选/叶文本/代价/停顿/跨度/原属性；不含完整森林、脚本及最终规范化读法' };
+}
+
+/** 原树只投影候选文本集合；不把集合相等当作优先级/属性继承/脚本相等。 */
+function projectReferenceTree(graph) {
+  if (!graph) return [];
+  const memo = new Map(), visiting = new Set();
+  const walk = (id, depth) => {
+    if (depth > 512 || visiting.has(id)) throw new Error('原输出图过深或存在递归环');
+    if (memo.has(id)) return memo.get(id);
+    const tree = graph.nodes[id];
+    if (!tree) throw new Error('原输出图引用无效');
+    if (tree.cost === 65535) return [];
+    if (tree.type === 0) return [Array.from(tree.textHex.matchAll(/.{4}/gu), (item) => String.fromCharCode(parseInt(item[0], 16))).join('')];
+    visiting.add(id);
+    const children = tree.children.map((child) => walk(child, depth + 1));
+    const result = tree.type === 2 ? children.flat() : children.reduce((left, right) => {
+      if (left.length * right.length > 65536) throw new Error('原输出候选组合过多');
+      return [...new Set(left.flatMap((a) => right.map((b) => a + b)))];
+    }, ['']);
+    if (result.length > 65536 || result.some((value) => value.length > 8192)) throw new Error('原输出候选过多或过长');
+    const values = [...new Set(result)].sort();
+    visiting.delete(id); memo.set(id, values); return values;
+  };
+  return walk(graph.root, 0);
 }
 
 /** 验证完整普通输入网络的前缀范围；不把跨度相同当作输出树或最终读法相同。 */
@@ -219,36 +287,50 @@ async function tnPrefix(exe, dll, modelDirectory) {
   for (const length of [64, 128, 256, 512, 1024]) {
     for (const prefix of ['', '123', 'CPU']) texts.push(prefix + '你'.repeat(length - prefix.length));
   }
-  const expected = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocZhCN.dat'), texts.join('\n') + '\n')).trimEnd().split('\n').map(JSON.parse);
-  if (expected.length !== texts.length) throw new Error('原TN前缀参考不完整');
-  const start = performance.now(), mismatches = [];
-  let maximumStates = 0, maximumSteps = 0;
-  for (let index = 0; index < texts.length; index += 1) {
-    const actual = recognizeTnPrefix(model, texts[index]), reference = expected[index];
-    maximumStates = Math.max(maximumStates, actual.states); maximumSteps = Math.max(maximumSteps, actual.steps);
-    if (reference.status !== 0 || actual.matched !== reference.matched || actual.consumed !== reference.consumed) {
-      mismatches.push({ text: texts[index], actual, reference });
+  const mismatches = [];
+  let elapsedMs = 0, maximumStates = 0, maximumSteps = 0, maximumForestNodes = 0, maximumForestLinks = 0;
+  // 原树比跨度记录大，分批消费并及时释放，不扩大隔离子进程的输出上限。
+  for (let batchStart = 0; batchStart < texts.length; batchStart += 32) {
+    const batch = texts.slice(batchStart, batchStart + 32);
+    const expected = (await runProbe(exe, dll, path.join(modelDirectory, 'MSTTSLocZhCN.dat'), batch.join('\n') + '\n')).trimEnd().split('\n').map(JSON.parse);
+    if (expected.length !== batch.length) throw new Error('原TN前缀参考不完整');
+    const started = performance.now();
+    for (let local = 0; local < batch.length; local += 1) {
+      const index = batchStart + local;
+      const actual = recognizeTnPrefix(model, texts[index], { keepForest: true }), reference = expected[local];
+      const plain = recognizeTnPrefix(model, texts[index]);
+      if (plain.matched !== actual.matched || plain.consumed !== actual.consumed || plain.cost !== actual.cost) throw new Error('保留候选影响前缀识别结果');
+      maximumForestNodes = Math.max(maximumForestNodes, actual.forest.nodes.length);
+      maximumForestLinks = Math.max(maximumForestLinks, actual.forest.links);
+      const outputs = collectTnRawCandidates(model, texts[index], actual);
+      const referenceOutputs = projectReferenceTree(reference.tree);
+      if (JSON.stringify(outputs) !== JSON.stringify(referenceOutputs)) mismatches.push({ text: texts[index], field: 'rawCandidates', outputs, referenceOutputs });
+      maximumStates = Math.max(maximumStates, actual.states); maximumSteps = Math.max(maximumSteps, actual.steps);
+      if (reference.status !== 0 || actual.matched !== reference.matched || actual.consumed !== reference.consumed) {
+        mismatches.push({ text: texts[index], actual, reference });
+      }
     }
+    elapsedMs += performance.now() - started;
   }
-  return { cases: texts.length, mismatches, elapsedMs: performance.now() - start, maximumStates, maximumSteps,
-    scope: '中文网络普通输入、mode=2、sp:default的前缀匹配范围；不含输出树、脚本、同分候选和最终读法' };
+  return { cases: texts.length, mismatches, elapsedMs, maximumStates, maximumSteps, maximumForestNodes, maximumForestLinks,
+    scope: '中文网络普通输入、mode=2、sp:default的前缀匹配范围；独立脚本前候选与原函数结果树的非禁用候选集合比较；不保证原树结构/排序、属性继承和完整规范化' };
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix };
-  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker、syllables 、tn-network 或 tn-prefix 探针');
+  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput };
+  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker、syllables 、tn-network、tn-prefix 或 tn-output 探针');
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix' }[mode];
+  const sourceName = { syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');
   const report = await actions[mode](executable, dll, modelDirectory);
   fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: DLL_HASH, ...report }, null, 2));
   console.log(JSON.stringify({ mode, cases: report.cases, characterCases: report.characterCases,
-    filterCases: report.filterCases, transitionCases: report.languages?.reduce((sum, item) => sum + item.transitions.cases, 0), scopeCases: report.languages?.reduce((sum, item) => sum + item.scopes.cases, 0), literalCases: report.languages?.reduce((sum, item) => sum + item.literals.cases, 0), unsupportedStates: report.languages?.reduce((sum, item) => sum + item.unsupportedStates.length, 0), mismatches: report.mismatches.length, classDifferences: report.classDifferences?.length, elapsedMs: Math.round(report.elapsedMs), directory }));
+    filterCases: report.filterCases, transitionCases: report.languages?.reduce((sum, item) => sum + (item.transitions?.cases ?? 0), 0), scopeCases: report.languages?.reduce((sum, item) => sum + (item.scopes?.cases ?? 0), 0), literalCases: report.languages?.reduce((sum, item) => sum + (item.literals?.cases ?? 0), 0), unsupportedStates: report.languages?.reduce((sum, item) => sum + (item.unsupportedStates?.length ?? 0), 0), mismatches: report.mismatches.length, classDifferences: report.classDifferences?.length, elapsedMs: Math.round(report.elapsedMs), directory }));
   if (report.mismatches.length || report.classDifferences?.length) process.exitCode = 1;
 }
 
