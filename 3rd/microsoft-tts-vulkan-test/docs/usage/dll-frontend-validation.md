@@ -101,4 +101,4 @@ npm run probe:dll-pos-lexical
 
 `npm run capture:reference` 在原合成结束后等待代理提交编码器运行和保存计数，握手超时或清单校验失败则采集失败；清单只含计数，不含授权或音频。`npm run compare:reference -- <参考清单> <模型目录> [报告] --require-complete` 严格核对结束清单、音素和每次编码器调用的分句；不连续的运行号、多个编码器会话和采集触及第十次会报错。旧代理没有结束清单，普通模式可读但标记完整性未验证；严格模式拒绝旧参考。
 
-`npm run capture:dll-fst-ner` 使用隔离Wine对照本机中文白名单FST容器头与18560组有符号变长整数，并直接采集匹配范围，无需授权或声学模型；报告只保存在 `.cache/dll-fst-ner-*`。匹配范围仍仅采样原DLL，不代表独立FST执行或全句韵律已经通过。
+`npm run capture:dll-fst-ner` 使用隔离Wine对照本机中文白名单FST容器头、18560组有符号变长整数和1024组符号字符串，并直接采集匹配范围，无需授权或声学模型；报告只保存在 `.cache/dll-fst-ner-*`。匹配范围仍仅采样原DLL，不代表独立FST执行或全句韵律已经通过。

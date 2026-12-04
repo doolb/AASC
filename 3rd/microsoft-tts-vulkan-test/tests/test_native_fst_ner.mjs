@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativeFstHeader, readNativeFstInteger } from '../native_fst_ner.mjs';
+import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols } from '../native_fst_ner.mjs';
 
 function header() {
   const bytes = Buffer.alloc(40);
@@ -27,6 +27,17 @@ test('FST变长整数保留符号、32位环绕和游标，并拒绝未终止或
     assert.throws(() => readNativeFstInteger(bytes));
   }
   assert.throws(() => readNativeFstInteger(Buffer.from([0]), -1));
+});
+
+test('FST字符串区分位置修正、符号编码及逻辑位置', () => {
+  assert.deepEqual(readNativeFstSymbols(Buffer.from([1, 1]), 0), { codes: [0], next: 2, position: 2 });
+  assert.deepEqual(readNativeFstSymbols(Buffer.from([1, 0x12, 0x34]), 0, { compression: 0x13, positionDependent: false }),
+    { codes: [0x1234], next: 3, position: 3 });
+  assert.deepEqual(readNativeFstSymbols(Buffer.from([0x7f, 1]), 0, { position: 64 }),
+    { codes: [66], next: 2, position: 66 });
+  for (const bytes of [Buffer.from([0x80]), Buffer.from([1]), Buffer.from([1, 0x12])])
+    assert.throws(() => readNativeFstSymbols(bytes, 0, { compression: 0x13, positionDependent: false }));
+  assert.throws(() => readNativeFstSymbols(Buffer.from([1, 0]), 0, { maximumLength: 0, positionDependent: false }));
 });
 
 test('FST头拒绝截断、错误格式、越界及重叠网络索引', () => {

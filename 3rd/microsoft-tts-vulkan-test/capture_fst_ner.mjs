@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadNativeFstNerHeader, readNativeFstInteger } from './native_fst_ner.mjs';
+import { loadNativeFstNerHeader, readNativeFstInteger, readNativeFstSymbols } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -67,6 +67,36 @@ async function main() {
     const actual = readNativeFstInteger(encoded[index]);
     if (integers[index]?.[0] !== actual.value || integers[index]?.[1] !== actual.next) throw new Error(`FST 整数与原 DLL 不一致：${index}`);
   }
+  const { strings } = records.shift() || {};
+  if (!Array.isArray(strings) || strings.length !== 1024) throw new Error('原 FST 字符串参考不完整');
+  const writeInteger = (value) => {
+    let magnitude = Math.abs(value), tail = [];
+    while (magnitude > 0x3f) { tail.push(magnitude & 0x7f); magnitude = Math.floor(magnitude / 128); }
+    const result = [magnitude | (value < 0 ? 0x40 : 0) | (tail.length ? 0x80 : 0)];
+    while (tail.length) { const item = tail.pop(); result.push(item | (tail.length ? 0x80 : 0)); }
+    return result;
+  };
+  let stringSeed = 0x7a11babe;
+  const stringRandom = () => { stringSeed ^= stringSeed << 13; stringSeed ^= stringSeed >>> 17; stringSeed ^= stringSeed << 5; return stringSeed >>> 0; };
+  for (let index = 0; index < strings.length; index++) {
+    const positionDependent = Boolean(index & 1), compression = index & 2 ? 0x15 : 0x13;
+    const start = index * 17 % 256, count = index % 9, input = [];
+    let position = start;
+    const appendAdjusted = (value) => {
+      const delta = position & 0x7f;
+      const data = writeInteger(positionDependent ? value + (delta < 64 ? delta : -delta) : value);
+      input.push(...data); position += data.length;
+    };
+    appendAdjusted(count);
+    for (let at = 0; at < count; at++) {
+      const value = stringRandom() & 0xffff;
+      if (compression === 0x15) appendAdjusted(value);
+      else { input.push(value >> 8, value & 0xff); position += 2; }
+    }
+    const actual = readNativeFstSymbols(Buffer.from(input), 0, { position: start, compression, positionDependent });
+    if (actual.position !== strings[index].position || actual.next !== strings[index].consumed ||
+        JSON.stringify(actual.codes) !== JSON.stringify(strings[index].codes)) throw new Error(`FST 字符串与原 DLL 不一致：${index}`);
+  }
   const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
@@ -80,10 +110,10 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length,
-    scope: 'FST容器头及变长整数与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length,
-    scope: '容器头及整数已对照；匹配仍仅原DLL采样', directory }));
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length,
+    scope: 'FST容器头、整数和字符串与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length,
+    scope: '容器头、整数及字符串已对照；匹配仍仅原DLL采样', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });

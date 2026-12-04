@@ -30,6 +30,23 @@ static uint32_t nextRandom(uint32_t *state)
     return *state;
 }
 
+static size_t writeInteger(unsigned char *output, int value)
+{
+    uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
+    unsigned char tail[5]; size_t count = 0, written = 0;
+    while (magnitude > 0x3f) { tail[count++] = (unsigned char)(magnitude & 0x7f); magnitude >>= 7; }
+    output[written++] = (unsigned char)(magnitude | (value < 0 ? 0x40 : 0) | (count ? 0x80 : 0));
+    while (count) { count--; output[written++] = (unsigned char)(tail[count] | (count ? 0x80 : 0)); }
+    return written;
+}
+
+static size_t writeAdjusted(unsigned char *output, int value, unsigned position, int dependent)
+{
+    unsigned delta = position & 0x7f;
+    if (dependent) value += delta < 64 ? (int)delta : -(int)delta;
+    return writeInteger(output, value);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) return 2;
@@ -97,6 +114,36 @@ int main(int argc, char **argv)
         emitInteger(base, encoded, width, 0);
     }
     puts("]}");
+    // 真实原上下文只用于隔离对照；运行结束前恢复设置，再采样白名单匹配。
+    unsigned char *network = *(unsigned char **)(networks + 8) + 0x80;
+    unsigned char *context = *(unsigned char **)(network + 0x78);
+    if (!context) return 10;
+    int savedMode = *(int *)(context + 0x20);
+    unsigned char savedCompression = context[0x24];
+    uint32_t stringSeed = 0x7a11babe;
+    printf("{\"strings\":[");
+    for (unsigned index = 0; index < 1024; index++) {
+        int mode = (int)(index & 1), compression = (index & 2) ? 0x15 : 0x13;
+        unsigned start = (index * 17) % 256, pos = start, countSymbols = index % 9;
+        unsigned char input[64]; size_t written = 0, used;
+        used = writeAdjusted(input + written, (int)countSymbols, pos, mode); written += used; pos += (unsigned)used;
+        for (unsigned symbol = 0; symbol < countSymbols; symbol++) {
+            unsigned value = nextRandom(&stringSeed) & 0xffff;
+            if (compression == 0x15) { used = writeAdjusted(input + written, (int)value, pos, mode); written += used; pos += (unsigned)used; }
+            else { input[written++] = (unsigned char)(value >> 8); input[written++] = (unsigned char)value; pos += 2; }
+        }
+        *(int *)(context + 0x20) = mode; context[0x24] = (unsigned char)compression;
+        uintptr_t methods[1] = {(uintptr_t)readBytes};
+        ByteReader reader = {methods, input, written, 0}; unsigned cursor = start;
+        unsigned char *node = ((void *(*)(void *, void *, unsigned *))(base + 0x286f78))(context, &reader, &cursor);
+        if (!node || *(unsigned *)(node + 16) != countSymbols || reader.position != written) return 10;
+        unsigned *codes = *(unsigned **)(node + 24);
+        printf("%s{\"position\":%u,\"consumed\":%zu,\"codes\":[", index ? "," : "", cursor, reader.position);
+        for (unsigned symbol = 0; symbol < countSymbols; symbol++) printf("%s%u", symbol ? "," : "", codes[symbol]);
+        printf("]}");
+    }
+    puts("]}");
+    *(int *)(context + 0x20) = savedMode; context[0x24] = savedCompression;
     fflush(stdout);
     uintptr_t holder[2] = {(uintptr_t)matcher, 0};
     char line[8192];

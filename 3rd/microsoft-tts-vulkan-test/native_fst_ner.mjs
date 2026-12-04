@@ -17,6 +17,30 @@ export function readNativeFstInteger(bytes, offset = 0) {
   return { value: first & 0x40 ? (-value) | 0 : value, next };
 }
 
+/** 读取原 FST 的字符串节点；返回符号编号，不将其误认为 Unicode 字符。 */
+export function readNativeFstSymbols(bytes, offset = 0, options = {}) {
+  const { position = offset, compression = 0x15, positionDependent = true, maximumLength = 8192 } = options;
+  if (!Buffer.isBuffer(bytes) || !Number.isInteger(offset) || offset < 0 || offset >= bytes.length ||
+      !Number.isInteger(position) || position < 0 || position > 0xffffffff || ![0x13, 0x15].includes(compression) ||
+      typeof positionDependent !== 'boolean' || !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 8192) throw invalid();
+  let next = offset, logical = position;
+  const readAdjusted = () => {
+    const previous = logical, decoded = readNativeFstInteger(bytes, next);
+    logical = (logical + decoded.next - next) >>> 0; next = decoded.next;
+    const delta = previous & 0x7f;
+    return (positionDependent ? (delta < 64 ? decoded.value - delta : decoded.value + delta) : decoded.value) >>> 0;
+  };
+  const length = readAdjusted();
+  if (length > maximumLength) throw invalid();
+  const codes = [];
+  for (let index = 0; index < length; index++) {
+    if (compression === 0x15) { codes.push(readAdjusted()); continue; }
+    if (next + 2 > bytes.length) throw invalid();
+    codes.push(bytes.readUInt16BE(next)); next += 2; logical = (logical + 2) >>> 0;
+  }
+  return { codes, next, position: logical };
+}
+
 export function loadNativeFstNerHeader(modelDirectory) {
   const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
   return bytes ? parseNativeFstHeader(bytes) : null;
