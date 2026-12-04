@@ -238,3 +238,12 @@ npm run compare:punctuation-break -- .cache/reference-<采集目录后缀>
 ```
 
 仅验证受控虚方法和非空ASCII属性、配置；不表示原上层标点分类或韵律已完整。
+
+原标点阶段词链前后对照：
+
+```sh
+npm run capture:punctuation-chain
+npm run compare:punctuation-chain -- .cache/reference-<采集目录后缀>
+```
+
+只支持显式核验的空配置表、句子类型0/1和普通句末模式；仅比较采集的11个词字段。

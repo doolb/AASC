@@ -63,6 +63,8 @@
     "compare:post-wordbreaker-match": "node compare_post_wordbreaker_match.mjs",
     "capture:post-template": "node capture-reference.js --post-template",
     "compare:post-template": "node compare_post_template.mjs",
+    "capture:punctuation-chain": "node capture-reference.js --punctuation-chain",
+    "compare:punctuation-chain": "node compare_punctuation_chain.mjs",
     "capture:punctuation-break": "node capture-reference.js --punctuation-break",
     "compare:punctuation-break": "node compare_punctuation_break.mjs",
     "capture:previous-word": "node capture-reference.js --previous-word",
