@@ -44,7 +44,8 @@ static uint16_t *readIds(unsigned maximum, uint64_t *count) {
 }
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4) return 2;
-    int tagging = argc == 4 && strcmp(argv[3], "tag") == 0;
+    int words = argc == 4 && strcmp(argv[3], "words") == 0;
+    int tagging = words || (argc == 4 && strcmp(argv[3], "tag") == 0);
     int pronunciations = argc == 4 && strcmp(argv[3], "pronunciations") == 0;
     int candidates = pronunciations || (argc == 4 && strcmp(argv[3], "candidates") == 0);
     HMODULE module = LoadLibraryA(argv[1]); if (!module) return 3;
@@ -154,6 +155,7 @@ int main(int argc, char **argv) {
         while (scanf("%u %u %u", &count, &context, &preserve) == 3) {
             if (count > 4096 || context > 1 || preserve > 1) return 11;
             Token *tokens = calloc(count + 1, sizeof(Token)); if (!tokens) return 11;
+            void **results = calloc(count + 1, sizeof(void *)); if (!results) return 11;
             for (unsigned i = 0; i < count; i++) {
                 unsigned tag, kind;
                 if (scanf("%u %u", &tag, &kind) != 2 || tag > 65535 || kind > 3) return 11;
@@ -163,14 +165,32 @@ int main(int argc, char **argv) {
                 uint64_t length = 0;
                 tokens[i].word = (wchar_t *)readIds(1024, &length);
                 if (!tokens[i].candidates || !tokens[i].variants || !tokens[i].word) return 11;
+                if (words) {
+                    uint32_t found = ((uint32_t (*)(void *, wchar_t *, uint16_t, uint32_t, int, void **))((uintptr_t)module + 0x206b40))(object, tokens[i].word, 0, 0, 0, &results[i]);
+                    if (found && found != 0x80045019) return 14;
+                    if (results[i] && ((int (*)(void *, void *, void *, uint16_t, void *))((uintptr_t)module + 0x1ef984))(&tokens[i], results[i], mapping, defaultTag, NULL) < 0) return 14;
+                }
                 tokens[i].next = i + 1 < count ? tokens + i + 1 : NULL;
             }
             *(uint32_t *)(tagger + 0x40) = context; *(uint32_t *)(tagger + 0x44) = preserve;
             uint32_t status = ((uint32_t (*)(void *, Token *))((uintptr_t)module + 0x229940))(tagger, count ? tokens : NULL);
             printf("{\"status\":%u,\"tokens\":[", status);
-            for (unsigned i = 0; i < count; i++) printf("%s[%u,%u]", i ? "," : "", tokens[i].tag, tokens[i].kind);
+            for (unsigned i = 0; i < count; i++) {
+                printf("%s[%u,%u", i ? "," : "", tokens[i].tag, tokens[i].kind);
+                if (words) {
+                    wchar_t *phones = NULL;
+                    if (results[i]) ((int (*)(void *, uint16_t, wchar_t **))((uintptr_t)module + 0x175020))(results[i], tokens[i].tag, &phones);
+                    printf(","); if (phones) printText(phones); else printf("null");
+                }
+                printf("]");
+            }
             printf("]}\n");
-            for (unsigned i = 0; i < count; i++) { free(tokens[i].word); free(tokens[i].candidates); free(tokens[i].variants); }
+            for (unsigned i = 0; i < count; i++) {
+                free(tokens[i].word);
+                if (!words) { free(tokens[i].candidates); free(tokens[i].variants); }
+                if (results[i]) ((uint32_t (*)(void *))(*(uintptr_t **)results[i])[2])(results[i]);
+            }
+            free(results);
             free(tokens);
         }
     }

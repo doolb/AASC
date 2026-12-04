@@ -489,3 +489,15 @@ selectPronunciation(tag):
 ```
 
 实现expandNativePronunciations/selectNativePronunciation以及lexicon.pronunciations；1071词例的所有原属性ID和ffff逐项比较通过，Python25+Node79=104项通过。
+
+```text
+analyzeNativePosWords(words, lexicon, definitions, rules):
+  验证最多4096词，每词1..127 UTF16，无控制字符
+  对每词准备variants/candidates，kind=0，tag=unknown
+  执行规则式tagNativePosTokens默认上下文模式
+  对每个输出词，用精确tag选择原词典发音；未命中保留null
+隔离参考输入同词序列：206b40→1ef984→229940→175020
+比较每个词tag/kind/phones及状态；包括歧义、未知、句首尾和长序列
+```
+
+组合入口analyzeNativePosWords的tag/kind/phones与原206b40→1ef984→229940→175020一致：564序列8545词。Python25、Node80共105项通过。

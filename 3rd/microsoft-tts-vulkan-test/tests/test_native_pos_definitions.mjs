@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativePosDefinitions, tagNativePosTokens, prepareNativePosCandidates } from '../native_pos_definitions.mjs';
+import { parseNativePosDefinitions, analyzeNativePosWords, tagNativePosTokens, prepareNativePosCandidates } from '../native_pos_definitions.mjs';
 
 // 人工完整8位Huffman树；词性名称/父链都是夹具，不含私有资源数据。
 function fixture() {
@@ -95,4 +95,22 @@ test('POS候选按属性组最大有效ID选择、保序去重并排除unknown',
   assert.deepEqual(prepareNativePosCandidates(lexicon, 'word', definitions), { variants: [3, 2], candidates: [2] });
   lexicon.lookup = () => null;
   assert.deepEqual(prepareNativePosCandidates(lexicon, 'absent', definitions), { variants: [], candidates: [] });
+});
+
+
+test('同语言词序列保留未知词空发音并验证候选变体到发音的连接', () => {
+  const { bytes, bases } = fixture(), definitions = parseNativePosDefinitions(bytes, bases);
+  const lexicon = {
+    lookup: (word) => word === 'known' ? [{ kind: 3, value: '\u0001' }] : null,
+    attributeGroup: () => [3],
+    pronunciations: (word) => word === 'known' ? [{ phones: 'specific', groups: [[3]] }] : []
+  };
+  const words = ['known', 'absent'], rules = { lexical: [], context: [] };
+  const result = analyzeNativePosWords(words, lexicon, definitions, rules);
+  assert.deepEqual(result.map(({ tag, kind, phones }) => [tag, kind, phones]), [[3, 3, 'specific'], [1, 2, null]]);
+  assert.deepEqual(words, ['known', 'absent']);
+  assert.deepEqual(analyzeNativePosWords([], lexicon, definitions, rules), []);
+  for (const input of [null, [''], ['a'.repeat(128)], ['\u0001'], Array(4097).fill('x')]) {
+    assert.throws(() => analyzeNativePosWords(input, lexicon, definitions, rules), /输入无效/u);
+  }
 });

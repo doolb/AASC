@@ -1,6 +1,18 @@
 /** 直接读取原压缩词典中的词性层级；不执行平台DLL，不保存解码后的资源副本。 */
 import { loadLanguageResource } from './language_resources.mjs';
 import { applyNativePosContext, applyNativePosLexical } from './native_pos_rules.mjs';
+import { selectNativePronunciation } from './native_lexicon.mjs';
+
+/** 已分词的同语言普通词路径；没有匹配发音时保留空值，不能冒充完整前端。 */
+export function analyzeNativePosWords(words, lexicon, definitions, rules) {
+  if (!Array.isArray(words) || words.length > 4096 || words.some((word) =>
+    typeof word !== 'string' || !word.length || word.length > 127 || /[\u0000-\u001f]/u.test(word))) throw new Error('词性词序列输入无效');
+  const tokens = words.map((word) => ({ word, tag: definitions.defaultTag, kind: 0,
+    ...prepareNativePosCandidates(lexicon, word, definitions) }));
+  return tagNativePosTokens(tokens, definitions, rules).map((token) => ({
+    ...token, phones: selectNativePronunciation(lexicon.pronunciations(token.word), token.tag)
+  }));
+}
 
 const invalid = () => new Error('原词性定义格式无效');
 export function loadNativePosDefinitions(directory, language = 'ZhCN') {

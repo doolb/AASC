@@ -11,7 +11,7 @@ import { pruneTnForest } from './native_tn_forest.mjs';
 import { tnForestCases } from './tests/fixtures/tn_forest_cases.mjs';
 import { recognizeTnPrefix } from './native_tn_matcher.mjs';
 import { loadNativeTnNetwork, isNativeTnSpace, isNativeTnAlpha } from './native_tn_network.mjs';
-import { loadNativePosDefinitions, tagNativePosTokens, prepareNativePosCandidates } from './native_pos_definitions.mjs';
+import { loadNativePosDefinitions, analyzeNativePosWords, tagNativePosTokens, prepareNativePosCandidates } from './native_pos_definitions.mjs';
 import { applyNativePosContext, applyNativePosLexical, loadNativePosRules } from './native_pos_rules.mjs';
 import { posContextCases, posLexicalCases } from './tests/fixtures/pos_context_cases.mjs';
 import { loadNativeLts } from './native_lts.mjs';
@@ -409,6 +409,31 @@ async function tnStages(exe, dll, modelDirectory) {
     scope: '真实森林剪枝逐节点及独立构造候选比较；尚非脚本/完整TN' };
 }
 
+async function posWords(exe, dll, modelDirectory) {
+  const mismatches = [], languages = [], random = randomGenerator(), started = performance.now();
+  let count = 0, tokenCount = 0;
+  for (const language of ['ZhCN', 'EnUS']) {
+    const definitions = loadNativePosDefinitions(modelDirectory, language), rules = loadNativePosRules(modelDirectory, language);
+    const lexicon = loadNativeLexicon(modelDirectory, language);
+    const words = language === 'ZhCN' ? ['中国', '银行', '音乐', '重庆', '长大', '行', '你好', '今天', '天气', '很好', '展览馆', '不是', '第一', '一个', '不对', '我', '你', '学习', '了', '的', '完全未登录词'] :
+      ['read', 'record', 'lead', 'wind', 'live', 'close', 'unknown', 'a', 'the', 'running', 'OpenAI', 'Microsoft', 'NASA', 'CPU', 'test', 'bank', 'hello', 'world', 'John', 'Smith', 'I', 'you', 'have', 'book', 'qzxqzx'];
+    const cases = [[], ...words.map((word) => [word]), words, Array.from({ length: 256 }, (_, index) => words[index % words.length])];
+    for (let sample = 0; sample < 256; sample += 1) cases.push(Array.from({ length: 1 + random(30) }, () => words[random(words.length)]));
+    const encode = (word) => [word.length, ...Array.from({ length: word.length }, (_, index) => word.charCodeAt(index))].join(' ');
+    const input = cases.map((tokens) => [tokens.length, 1, 0, ...tokens.map((word) => `${definitions.defaultTag} 0 0 0 ${encode(word)}`)].join(' ')).join('\n') + '\n';
+    const expected = (await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), input, ['words'])).trim().split('\n').map(JSON.parse);
+    if (expected.length !== cases.length) throw new Error('原词序列数量不符');
+    const hex = (text) => text === null ? null : Array.from({ length: text.length }, (_, at) => text.charCodeAt(at).toString(16).padStart(4, '0')).join('');
+    for (let index = 0; index < cases.length; index += 1) {
+      const actual = analyzeNativePosWords(cases[index], lexicon, definitions, rules).map((token) => [token.tag, token.kind, hex(token.phones)]);
+      if (expected[index].status || JSON.stringify(actual) !== JSON.stringify(expected[index].tokens)) mismatches.push({ language, words: cases[index], actual, reference: expected[index] });
+    }
+    count += cases.length; const tokens = cases.reduce((sum, value) => sum + value.length, 0); tokenCount += tokens;
+    languages.push({ language, cases: cases.length, tokens, algorithm: 'rule-based' });
+  }
+  return { cases: count, tokenCount, languages, mismatches, elapsedMs: performance.now() - started };
+}
+
 async function posCandidates(exe, dll, modelDirectory, pronunciations = false) {
   const mismatches = [], languages = [], random = randomGenerator(), started = performance.now();
   let cases = 0;
@@ -565,13 +590,13 @@ async function tnEnglish(exe, dll, modelDirectory) {
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

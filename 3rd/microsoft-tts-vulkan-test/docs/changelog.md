@@ -118,3 +118,7 @@
 - ✅ [2026-12-04] 还原词典发音分组和精确属性候选选择。
   - native_lexicon.mjs、dll-pos-definitions-reference.c、probe_dll_frontend.mjs与测试；重复kind2保留同音素独立候选，不合并其属性。原175020逐属性选择及候选结构1071词例零差异。
   - Python25、Node79共104项通过；本次新增方法不被服务调用，保持Wine默认和CPU实验状态，完整前端验收仍未完成。
+
+- ✅ [2026-12-04] 增加同语言普通词的候选→规则式词性→发音选择组合。
+  - native_pos_definitions.mjs新增analyzeNativePosWords；隔离原函数链564序列8545词对照零差异，含歧义、未知词与256词序列；Python25、Node80共105项通过。
+  - 该入口未接入服务；英文RNN、跨语言、固定读音和整句韵律仍在复刻，现有质量门槛不变。
