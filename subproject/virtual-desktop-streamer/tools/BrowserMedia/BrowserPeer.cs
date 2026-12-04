@@ -23,9 +23,6 @@ internal sealed class BrowserPeer : IDisposable
     private RTCPeerConnection? peer;
     private Task? negotiation;
     private bool needKey = true;
-    private bool directVideo;
-    private long? directTime;
-    private long directRemainder;
     private long videoFrames, audioFrames, previousStats;
     private int disposed;
     private string profile = "";
@@ -42,7 +39,6 @@ internal sealed class BrowserPeer : IDisposable
     public void DirectVideo(byte[] bytes)
     {
         Aasc.Streamer.Media.DirectVideoPacket packet=Aasc.Streamer.Media.DirectVideoPacket.Parse(bytes);
-        directVideo=true;
         Frame(new EncodedVideoSample(packet.Data,packet.Time,packet.Duration,packet.KeyFrame,packet.Width,packet.Height));
     }
     public void Audio(byte[] bytes)
@@ -116,14 +112,8 @@ internal sealed class BrowserPeer : IDisposable
         // 丢弃建联前的采样后必须重新等 IDR，不能把失去参考帧的 P 帧送进浏览器。
         if (needKey && !frame.KeyFrame) return;
         needKey = false;
-        uint duration = checked((uint)Math.Clamp(frame.Duration * 90000 / 10000000, 1, 90000));
-        if(directVideo) {
-            long delta=directTime.HasValue?frame.Time-directTime.Value:frame.Duration;
-            if(delta<=0) throw new InvalidDataException("直接视频时间戳未递增");
-            long scaled=checked(delta*90000+directRemainder);
-            duration=checked((uint)Math.Clamp(scaled/10000000,1,900000)); directRemainder=scaled%10000000;directTime=frame.Time;
-        }
-        else if(bandwidth.Name=="low300")duration=videoClock.Next(System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency);
+        // fMP4的采样时长可能只是标称值，使用相邻PTS差；直接视频沿用同一换算规则。
+        uint duration=videoClock.NextSample(frame.Time,frame.Duration);
         current.SendVideo(duration, frame.Data); videoFrames++;
         long now = Environment.TickCount64;
         if (now - previousStats > 1000)

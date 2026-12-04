@@ -1,5 +1,32 @@
 # 视频传输与呈现诊断伪代码
 
+## 2026-12-04 APK 与网页补齐（已实现）
+
+```text
+已有声明 = Android DirectSession / Client.Core网页中转 / BrowserPeer / VideoClock / 已部署WPF66104fde99ef
+新增定义 = MonotonicVideoTimestamp {时钟频率, 上次提交微秒}；Android诊断 {完整帧数, 切片数, 首末到达时刻}
+Android视频输入 → 读取本机单调到达微秒 → 与上次提交值加1取较大值并记录 → MediaCodec提交；异常按现有接收失败流程取消会话
+Android格式重建 → 清理时序；FrameReceived / SliceReceived分别累计 → 日志标注到达时钟而非源时间
+Android插件fMP4 → 保留容器时间 → 原有MediaCodec路径；APK版本 → 0.4 / versionCode4
+网页原协议H264 → FFmpeg输入use_wallclock_as_timestamps、copyts、start_at_zero，移除输入-r → 每帧fragment且不重新编码 → 检查可变DTS与时间跨度
+网页RTC → 读取有效容器时间差或直接视频时间差 → 换算90000Hz并保留余数 → 推进RTP；首帧使用有效时长
+RTC新会话 → 首帧按有效时长；重复容器时间 → 最小一个100ns输入单位；时间倒退 → 明确拒绝；保留90kHz换算余数
+Android格式变化 → Reset提交时钟；新会话 → 新时序实例，不跨会话复用历史
+验收 → 30与60FPS / 低更新率 / 两秒间隔 / 重连 / 音频 / 实际呈现 / 旧路径兼容
+封装自测 → 记录首次输出就绪时刻 → 使用其后300ms之后发送的采样作为稳态跨度起点 → 稳态媒体与输入跨度误差小于200ms；初始探测批处理误差单独记录，不冒充持续漂移
+封装时钟验收失败 → 保留证据并调整方案，不将FFmpeg解析时间声明为采集时间
+分发 → 签名与版本校验APK → withplugin与61核对摘要；WPF不重发，101保持睡眠，手机不安装
+验证 = 原生视频35 / BrowserMedia35 / 真实H264100帧变速和两秒空档通过；61五组网页短测通过，fMP4仍有呈现丢弃，现场音频及手机未验收
+产物 = APK0.4版本4 / BrowserMedia b4ee4f5961f5含402文件 / WPF66104fde99ef；61无新增备份
+```
+
+```text
+原协议诊断 → 独立累计FrameReceived完整帧包、SliceReceived切片包及接收跨度，不以样本总数当完整FPS
+原协议可变帧 → 每个有效样本记录本机单调到达时刻 → 相对首样本生成100ns PTS → 相同/倒退时刻最少递增1tick
+样本时长 → 首样本使用默认时长，其后使用本次与上次PTS差 → 不再固定按60FPS累加
+探针报告 → 输出整帧/切片计数、观察跨度和时钟来源；到达时钟不表示服务器生成时刻或端到端时延
+```
+
 状态：已实现；本轮仅 WPF 与网页传输及 Compute 卡顿。
 
 ## 已有声明

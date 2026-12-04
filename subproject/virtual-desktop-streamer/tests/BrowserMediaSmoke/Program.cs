@@ -57,7 +57,13 @@ try{control.Update(0,0,0,0,double.NaN,0,240000);throw new Exception("必须拒�
 Check(VirtualDesktopClient.Shared.BrowserBandwidth.Parse("low300").TotalBytesPerSecond==300000,"档位使用十进制300000字节/秒总预算");
 Check(VirtualDesktopClient.Shared.BrowserBandwidth.Parse("standard").FrameRate==60,"标准档位保留旧60fps目标");
 Console.WriteLine("共通过 " + checks + " 项媒体与带宽检查");
-var clock=new VideoClock();long ticks=0,total=0;
-for(int i=0;i<=2160;i++){total+=clock.Next(ticks,36000);ticks+=1000;}
-Check(Math.Abs(total-5403000)<2,"实际36fps与目标30fps不一致时60秒RTP时钟不累计漂移");
+var clock=new VideoClock();long total=0;
+for(int i=0;i<=2160;i++)total+=clock.NextSample(i*10_000_000L/36,10_000_000/36);
+Check(Math.Abs(total-5402500)<2,"实际36fps的60秒RTP时钟含首帧且不累计整数截断漂移");
+var variableClock=new VideoClock();
+Check(variableClock.NextSample(0,333333)==2999&&variableClock.NextSample(333333,166667)==3000,"30FPS实际时间覆盖错误的60FPS标称时长");
+Check(variableClock.NextSample(20_333_333,166667)==180000,"两秒静态保活在RTP时间轴完整保留");
+Check(variableClock.NextSample(20_333_333,166667)>=1,"同刻采样使用最小正RTP步长");
+try{variableClock.NextSample(1,166667);throw new Exception("必须拒绝倒退时间");}catch(InvalidDataException){Check(true,"倒退采样明确报错，不能产生RTP无符号溢出");}
+Check(new VideoClock().NextSample(0,166667)==1500,"新会话使用独立的60FPS首帧时长");
 Console.WriteLine("最终通过 " + checks + " 项媒体与带宽检查");

@@ -217,8 +217,9 @@ void StartLiveDecoder() {
     if (web && format != "h264") throw new NotSupportedException("网页原码流需要宿主选择 H.264；不进行重新编码");
     var ffargs = new List<string> { "-hide_banner", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0", "-fflags", "+genpts" };
     if (directH264) {
-        ffargs.AddRange(new[] { "-r", webFrameRate.ToString(System.Globalization.CultureInfo.InvariantCulture), "-f", "h264", "-i", "pipe:0", "-an", "-c:v", "copy", "-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "33333", "-flush_packets", "1", "-f", "mp4", "pipe:1" });
-        Console.Error.WriteLine("Video output: direct H.264 (fragmented MP4)");
+        // 原协议可能按采集更新跳过编码，不能再用请求帧率合成时间；解析到达时钟只是中转端估计。
+        ffargs.AddRange(new[] { "-use_wallclock_as_timestamps", "1", "-copyts", "-start_at_zero", "-f", "h264", "-i", "pipe:0", "-an", "-c:v", "copy", "-movflags", "+empty_moov+default_base_moof+frag_every_frame", "-flush_packets", "1", "-f", "mp4", "pipe:1" });
+        Console.Error.WriteLine("Video output: direct H.264 (fragmented MP4), clock=relay-demux-arrival-estimate");
     } else {
         bool hardware = false;
         ffargs.AddRange(new[] { "-threads", "1", "-flags", "low_delay" });

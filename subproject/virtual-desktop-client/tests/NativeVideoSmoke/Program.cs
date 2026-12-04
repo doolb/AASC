@@ -7,6 +7,19 @@ using VirtualDesktopClient.Media;
 if(!AnnexB.HasIdr(new byte[]{0,0,1,0x65})||!AnnexB.HasIdr(new byte[]{0,0,0,1,0x65})||AnnexB.HasIdr(new byte[]{0x65,0,0,1})||AnnexB.HasIdr(new byte[]{0,0,1,0x41}))throw new Exception("Annex-B关键帧识别失败");
 int checks = 0;
 void Check(bool value, string name) { if (!value) throw new Exception(name); checks++; Console.WriteLine("通过："+name); }
+var arrival=new VideoArrivalClock(10_000_000);
+Check(arrival.Next(1000)==(0L,166667L),"可变采样首帧从零开始");
+Check(arrival.Next(334333)==(333333L,333333L),"30FPS到达间隔不写成60FPS");
+Check(arrival.Next(334333)==(333334L,1L),"同一到达时刻仍保持时间递增");
+Check(arrival.Next(334332)==(333335L,1L),"异常倒退不会回退PTS");
+Check(arrival.Next(20_001_000)==(20_000_000L,19_666_665L),"静态保活时间保持真实采样跨度");
+Check(Math.Abs(arrival.ElapsedSeconds-2)<.000001,"诊断跨度来自单调时钟");
+var androidClock=new VirtualDesktopClient.Shared.MonotonicVideoTimestamp(10_000_000);
+Check(androidClock.Next(10_000_000)==1_000_000,"Android绝对微秒保留单调时钟基准");
+Check(androidClock.Next(10_333_330)==1_033_333,"Android30FPS间隔不压成60FPS");
+Check(androidClock.Next(10_333_330)==1_033_334&&androidClock.Next(10_333_320)==1_033_335,"Android同刻及倒退提交仍严格递增");
+Check(androidClock.Next(30_333_330)==3_033_333,"Android两秒静态间隔保持真实跨度");
+androidClock.Reset();Check(androidClock.Next(100)==10,"Android格式重建清除旧提交历史");
 byte[] Box(string kind, params byte[][] values)
 {
     byte[] bytes = new byte[8 + values.Sum(value => value.Length)];

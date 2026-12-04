@@ -28,6 +28,8 @@ internal sealed class DirectSession : IDisposable
     private InputBridge? input;
     private bool disposed;
     private int renderGeneration;
+    private readonly MonotonicVideoTimestamp videoClock = new(System.Diagnostics.Stopwatch.Frequency);
+    private long framePackets, slicePackets, firstVideoTicks, lastVideoTicks, lastVideoReport;
 
     public DirectSession(Surface surface, Action<string> report, Action<string, int, int> videoSize, Action<long?> framePresented, Action<int> payloadReceived)
     { this.surface = surface; this.report = report; this.videoSize = videoSize; this.framePresented = framePresented; this.payloadReceived = payloadReceived; }
@@ -133,6 +135,7 @@ internal sealed class DirectSession : IDisposable
             decoder = MediaCodec.CreateDecoderByType(mime) ?? throw new IOException("没有可用的视频解码器");
             using var media = MediaFormat.CreateVideoFormat(mime, width, height);
             decoder.Configure(media, surface, null, MediaCodecConfigFlags.None); decoder.Start();
+            videoClock.Reset();
             generation = ++renderGeneration;
         }
         report($"视频：{codec} {width}×{height}");
@@ -160,21 +163,37 @@ internal sealed class DirectSession : IDisposable
     }
     private void OnVideo(object e, string field)
     {
+        long arrival = System.Diagnostics.Stopwatch.GetTimestamp();
         var header = e.GetType().GetField(field)!.GetValue(e)!; var length = (int)header.GetType().GetField("DataSize")!.GetValue(header)!;
         if (length <= 0 || length > 32 * 1024 * 1024) throw new InvalidDataException("视频包长度无效");
         payloadReceived(length);
         var bytes = new byte[length]; ((System.IO.Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(bytes);
         lock (gate)
         {
+            if (disposed) return;
+            if (framePackets + slicePackets == 0) firstVideoTicks = arrival;
+            lastVideoTicks = Math.Max(lastVideoTicks, arrival);
+            if (field == "Metadata") framePackets++; else slicePackets++;
+            if (lastVideoReport == 0 || arrival - lastVideoReport >= System.Diagnostics.Stopwatch.Frequency * 5)
+            {
+                lastVideoReport = arrival; ReportVideoTiming();
+            }
             if (decoder == null || disposed) return;
             var index = decoder.DequeueInputBuffer(0); if (index < 0) return;
             using var buffer = decoder.GetInputBuffer(index); if (buffer == null) return;
             buffer.Clear();
             if (buffer.Remaining() < length) { decoder.QueueInputBuffer(index, 0, 0, 0, MediaCodecBufferFlags.None); report("视频帧超过解码缓冲区"); return; }
             buffer.Put(bytes);
-            var timestamp = (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (1_000_000d / System.Diagnostics.Stopwatch.Frequency));
+            var timestamp = videoClock.Next(arrival);
             decoder.QueueInputBuffer(index, 0, length, timestamp, MediaCodecBufferFlags.None);
         }
+    }
+    private void ReportVideoTiming()
+    {
+        // 完整帧包和切片独立统计，不能把两者相加当作完整画面FPS；不推算跨机器延迟。
+        double seconds = framePackets + slicePackets < 2 ? 0 :
+            (lastVideoTicks - firstVideoTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
+        global::Android.Util.Log.Info("VDClient", $"video-arrival frames={framePackets} slices={slicePackets} elapsedSeconds={seconds:F3} clock=local-monotonic-microseconds");
     }
     private void OnAudio(object e)
     {
@@ -197,6 +216,7 @@ internal sealed class DirectSession : IDisposable
         lock (gate)
         {
             if (disposed) return; disposed = true; stop.Cancel();
+            ReportVideoTiming();
             ownedChannels = channels.ToArray(); channels.Clear();
             ownedInput = input; input = null;
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose(); decoder = null;

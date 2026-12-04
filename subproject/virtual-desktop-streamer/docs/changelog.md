@@ -1,5 +1,11 @@
 # 变更记录
 
+### 网页可变帧率兼容
+
+- ✅ [2026-12-04] BrowserMedia两种视频来源、标准/低带宽档统一按有效采样时间差推进RTP并保留余数。
+  - `BrowserPeer.cs`、`VideoClock.cs`及BrowserMediaSmoke，35项通过；配套Client.Core移除原协议fMP4固定输入帧率。真实100帧H264变速/两秒空档、61原协议及Compute五组网页短测通过，fMP4仍有呈现丢弃，现场音频未验收。
+  - 配套包 `b4ee4f5961f5` 402文件/172264196字节与APK4同步withplugin/61、核对摘要；WPF保持66104fde99ef，Host/采集补丁未变。61无新增备份，101未唤醒；同步设计、伪代码、自测、使用说明及待办，详细任务位于客户端2026-12-04任务文档。
+
 ### 三端客户端媒体接入修复
 
 - ✅ [2026-12-02] Compute WebSocket/fMP4 也应用宿主保存的 browserBandwidth，WPF/APK 与 WebRTC 使用同一预算；RemoteGamepadPlugin.cs 与 HostTests/DirectVideoChecks.cs 增加传递及回归校验。

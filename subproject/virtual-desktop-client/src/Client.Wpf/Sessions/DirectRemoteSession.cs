@@ -24,7 +24,9 @@ internal sealed class DirectRemoteSession : RemoteSession
     private Assembly? net;
     private Task? monitor,connection;
     private int disposed,width,height;
-    private long bytes,frameIndex;
+    private long bytes,framePackets,slicePackets;
+    private readonly VideoArrivalClock arrivalClock=new();
+    public object VideoDiagnostics { get { lock(gate) return new{framePackets,slicePackets,elapsedSeconds=arrivalClock.ElapsedSeconds,clock="local-monotonic-arrival"}; } }
     private float pointerX,pointerY;
     private bool absolute=true,left,right,middle;
     private static readonly SemaphoreSlim discoveryGate=new(1,1);
@@ -147,7 +149,13 @@ internal sealed class DirectRemoteSession : RemoteSession
         var data=new byte[length];((Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(data);
         Interlocked.Add(ref bytes,length);
         if(width<=0||height<=0)return;
-        Sample?.Invoke(new EncodedVideoSample(data,Interlocked.Increment(ref frameIndex)*166667,166667,AnnexB.HasIdr(data),width,height));
+        (long Time,long Duration) timing;
+        lock(gate)
+        {
+            if(field=="Metadata") framePackets++;else slicePackets++;
+            timing=arrivalClock.Next(System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+        Sample?.Invoke(new EncodedVideoSample(data,timing.Time,timing.Duration,AnnexB.HasIdr(data),width,height));
     }
     private void OnAudio(object e)
     {

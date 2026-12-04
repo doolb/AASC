@@ -1,5 +1,19 @@
 # 变更记录
 
+### APK 与网页可变帧率适配
+
+- ✅ [2026-12-04] APK保证单调微秒严格递增并分开统计整帧/切片，网页中转和RTC适配可变帧时间。
+  - `MonotonicVideoTimestamp.cs`、`DirectSession.cs`、Android版本4、`Client.Core/Program.cs`、BrowserMedia时钟及对应自测；新增 `test:timestamps:browser`。原生视频35项、BrowserMedia35项、真实100帧H264变速/两秒空档与严格解码通过。
+  - 提交前独立暂存快照构建和70项检查通过；封装回归区分启动批处理误差与稳态漂移，正常及人为延迟350ms启动均通过，未改变产品代码。
+  - APK0.4与网页配套 `b4ee4f5961f5` 已同步withplugin/61并核对402文件及APK摘要；WPF保持66104fde99ef。APK签名与旧证书一致，未安装手机；61无备份、101未唤醒。
+  - 61原协议fMP4/RTC两档与Compute两路共五组15秒短测通过，RTC零呈现丢弃，fMP4仍有丢弃；静态桌面不代表游戏帧率，现场音频和手机未验收。同步设计、伪代码、任务、使用说明、自测与待办。
+
+### 原协议可变帧时钟与诊断
+
+- ✅ [2026-12-03] 原协议按本机单调到达时间生成可变PTS，分别记录完整帧和切片。
+  - `VideoArrivalClock.cs`、`DirectRemoteSession.cs`、`NativeVideoWindow.xaml.cs`、`NativeVideoSmoke`；覆盖30FPS、相同/倒退时间和静态长间隔，30项原生视频检查通过。
+  - Release客户端 `66104fde99ef` 已同步61及分发目录；配合服务端采集帧序号，原厂/Compute30FPS接收和呈现P50均约34ms，音频正常。到达时间不代表服务端产生时刻或端到端时延；Lossless Scaling集成仍属后续可选工作。
+
 ### 三端 Compute 视频与编码设置
 
 - ✅ [2026-12-02] WPF、网页、Android 接入来源、七档分辨率/自定义边界、带宽预算、实际编码统计与显式重开。

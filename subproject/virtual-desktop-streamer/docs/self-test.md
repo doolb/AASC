@@ -1,5 +1,13 @@
 # 自测
 
+## 2026-12-04 网页可变帧率兼容
+
+`npm run test:browser-media` 35项通过：实际Opus编解码、有效采样时间与90kHz余数、36FPS长跨度不漂移、错误60FPS标称下按实际30FPS推进、两秒空档、同刻最小步长、倒退拒绝及新会话首帧。BrowserMedia/BrowserCore Release自包含发布成功，包 `b4ee4f5961f5` 含402文件、172264196字节。
+
+客户端 `test:timestamps:browser` 使用产品实际FFmpeg参数封装100帧，约30/5/60FPS与两秒空档的DTS及完整严格解码检查通过。61原协议fMP4、RTC标准/low300、Compute fMP4/RTC共五组15秒短测均出画、正常推进时间、无应用级媒体错误；RTC三组零呈现丢弃，fMP4两组丢弃13/30帧。静态桌面和无活动音源，不作为游戏帧率、实际音频或长期性能验收。详细数据和环境重试见客户端self-test与 `artifacts/client-pacing-20261204/`。
+
+withplugin/61逐项大小和SHA核对402文件及APK4，只切换插件两个工作进程路径、保留其他配置、恢复low300；WPF/Host/Server摘要未变，测试媒体进程退出。61无备份，101未唤醒；Android安装与实际MediaCodec播放尚未验收。
+
 ## RTX2080Ti并行编码验收（2026-12-02）
 
 - `npm run build:dx12-compute`：4354项CPU参考通过，并重建探针/原生DLL；`npm run test:gpu-encoder`：6项生命周期通过。
