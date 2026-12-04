@@ -26,3 +26,14 @@ test('规范化结束握手拒绝缺失调用、写入失败及截断尾行', ()
     }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('显式允许零次调用时仍拒绝多余记录及失败计数', () => {
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'tts-empty-normalizer-test-'));
+  try {
+    const manifest=path.join(directory,'capture-complete.json'),file=path.join(directory,'normalizer-trace.txt');
+    fs.writeFileSync(manifest,JSON.stringify({normalizerTrace:{calls:0,saved:0,failed:0}}));
+    assert.deepEqual(readNormalizerTraceLines(directory,{allowEmpty:true}),[]);
+    assert.throws(()=>readNormalizerTraceLines(directory),/清单/u);
+    fs.writeFileSync(file,'unexpected\n');assert.throws(()=>readNormalizerTraceLines(directory,{allowEmpty:true}),/多余/u);
+  } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});

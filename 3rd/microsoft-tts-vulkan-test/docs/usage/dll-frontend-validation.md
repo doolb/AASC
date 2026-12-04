@@ -191,3 +191,12 @@ npm run compare:word-pipeline -- .cache/reference-<采集目录后缀>
 ```
 
 两种追踪各有结束计数；比较使用原首词位置作为基准，明确要求其他识别器未命中。此流程不验证原文本前置转换或完整韵律。
+
+同次验证已规范化输入到韵律入口词文本：
+
+```sh
+npm run capture:prosody-pipeline
+npm run compare:prosody-pipeline -- .cache/reference-<采集目录后缀>
+```
+
+初始词、后分词、规范化和韵律入口分别核验完成计数；允许明确记录的零次规范化调用。仅验证无额外属性的已覆盖范围，不代表停顿、音素或语速等价。

@@ -70,6 +70,8 @@
     "capture:post-rewrite": "node capture-reference.js --post-rewrite",
     "compare:post-rewrite": "node compare_post_rewrite.mjs",
     "capture:word-pipeline": "node capture-reference.js --word-pipeline",
-    "compare:word-pipeline": "node compare_word_pipeline.mjs"
+    "compare:word-pipeline": "node compare_word_pipeline.mjs",
+    "capture:prosody-pipeline": "node capture-reference.js --prosody-pipeline",
+    "compare:prosody-pipeline": "node compare_prosody_pipeline.mjs"
   }
 }
