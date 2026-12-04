@@ -40,6 +40,40 @@ export function parseNativePostWordbreaker(input) {
       if (!Number.isInteger(index) || index < 0 || index >= count) throw invalid();
       return replacements[index];
     },
+    createTemplateMatcher({ maximumEnumerationSteps = 80000000 } = {}) {
+      if (!Number.isSafeInteger(maximumEnumerationSteps) || maximumEnumerationSteps < 1 || maximumEnumerationSteps > 120000000) throw invalid();
+      const budget = { left: maximumEnumerationSteps }, templates = [];
+      for (let index = 0; index < count; index += 1) {
+        const pattern = trie.wordAt(index, budget), star = pattern.indexOf('*');
+        if (star < 0) continue;
+        if (star !== pattern.lastIndexOf('*') || templates.length >= 2048) throw invalid();
+        const before = pattern.slice(0, star), after = pattern.slice(star + 1);
+        const escape = (part) => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+        templates.push(Object.freeze({ index, pattern, before,
+          expression: new RegExp(`^${escape(before)}(.+)${escape(after)}`, 's') }));
+      }
+      return Object.freeze({
+        templateKeys: () => templates.map(({ pattern }) => pattern),
+        match(key) {
+          if (typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0') || key.includes('*')) throw new Error('原模板查询输入无效');
+          const raw = trie.lookup(key);
+          let best = raw.index < 0 ? null : { index: raw.index, consumed: raw.matched, captures: [], literal: true, specificity: raw.matched };
+          for (const template of templates) {
+            const match = template.expression.exec(key);
+            if (!match) continue;
+            const candidate = { index: template.index, consumed: match[0].length, literal: false,
+              specificity: template.pattern.length - 1,
+              captures: [{ start: template.before.length, end: template.before.length + match[1].length }] };
+            if (!best || candidate.consumed > best.consumed ||
+                candidate.consumed === best.consumed && !best.literal &&
+                  (candidate.specificity > best.specificity || candidate.specificity === best.specificity && candidate.index < best.index)) best = candidate;
+          }
+          if (!best) return null;
+          return Object.freeze({ index: best.index, consumed: best.consumed,
+            captures: Object.freeze(best.captures.map((capture) => Object.freeze(capture))) });
+        }
+      });
+    },
     longest(key) {
       if (typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0')) throw new Error('原分词后处理查询输入无效');
       const result = trie.lookup(key);

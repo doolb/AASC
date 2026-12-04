@@ -144,3 +144,12 @@ npm run compare:post-wordbreaker-match -- .cache/reference-<采集目录后缀>
 ```
 
 比较结果中的 `unverifiedOther` 明确表示尚未核验的调用；不能将其作为模板、上下文或词链等价的证据。
+
+批量比较本机单星模板Trie：
+
+```sh
+npm run capture:post-template
+npm run compare:post-template -- .cache/reference-<采集目录后缀>
+```
+
+样本从本机授权词序在忽略缓存中生成；采集和比较均需枚举资源，当前各需约8秒。输入含星号、多星模板及词链上下文尚未支持。

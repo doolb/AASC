@@ -87,3 +87,38 @@ test('后分词匹配追踪拒绝缺失调用、损坏编码和截断', async ()
     }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('单星模板优先字面匹配，通配至少消耗一个 UTF16 码元', () => {
+  const bytes = fixture(), start = bytes.readUInt32LE(0);
+  // 人工 Trie 为两个同级终结节点：通配符和字面 a。
+  bytes.writeUInt32LE(0x1002a, start + 52); bytes.writeUInt32LE(0x30061, start + 56);
+  const model = parseNativePostWordbreaker(bytes), matcher = model.createTemplateMatcher();
+  assert.deepEqual(matcher.templateKeys(), ['*']);
+  assert.deepEqual(matcher.match('a'), { index: 1, consumed: 1, captures: [] });
+  assert.deepEqual(matcher.match('ab'), { index: 0, consumed: 2, captures: [{ start: 0, end: 2 }] });
+  assert.deepEqual(matcher.match('😀'), { index: 0, consumed: 2, captures: [{ start: 0, end: 2 }] });
+  for (const key of ['', '*', '\0', 'x'.repeat(513), null]) assert.throws(() => matcher.match(key), /无效/u);
+  assert.throws(() => model.createTemplateMatcher({ maximumEnumerationSteps: 1 }), /无效/u);
+});
+
+test('模板参考拒绝输入错位、捕获范围损坏及不完整清单', async () => {
+  const { readPostTemplateReference } = await import('../post_template_reference.mjs');
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-post-template-test-'));
+  try {
+    const manifest = (trace) => fs.writeFileSync(path.join(directory, 'capture-complete.json'), JSON.stringify({ postTemplateTrace: trace }));
+    const input = path.join(directory, 'post-template-input.txt'), output = path.join(directory, 'post-template-reference.txt');
+    const line = 'key=4f60597d index=3 consumed=2 count=1 span=0:2\n';
+    manifest({ calls: 1, saved: 1, failed: 0 }); fs.writeFileSync(input, '4f60597d\n'); fs.writeFileSync(output, line);
+    assert.deepEqual(readPostTemplateReference(directory), [{ key: '你好', result: { index: 3, consumed: 2, captures: [{ start: 0, end: 2 }] } }]);
+    for (const bad of [line.trimEnd(), line.replace('4f60597d', '4f60597e'), line.replace('span=0:2', 'span=1:3'), line.replace('count=1', 'count=0')]) {
+      fs.writeFileSync(output, bad); assert.throws(() => readPostTemplateReference(directory), /无效/u);
+    }
+    fs.writeFileSync(output, line); fs.writeFileSync(input, '4f60597d');
+    assert.throws(() => readPostTemplateReference(directory), /无效/u);
+    fs.writeFileSync(input, '4f60597d\n');
+    for (const trace of [{ calls: 0, saved: 0, failed: 0 }, { calls: 1, saved: 0, failed: 1 }, { calls: 20001, saved: 20001, failed: 0 }]) {
+      manifest(trace); assert.throws(() => readPostTemplateReference(directory), /无效/u);
+    }
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
