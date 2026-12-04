@@ -42,3 +42,24 @@ test('初始词链的显式标签模式传播实体POS并保留其他词的哨�
   assert.throws(() => buildNativeWordChain('乙', [{ start: 0, length: 1 }], [], { otherRecognizersInactive: true,
     findEntity: () => ({ start: 0, length: 1, category: 'sp:test' }), includeTags: true }), /标签/u);
 });
+
+test('显式跨度模式保留裁剪词、实体和白名单的 UTF16 来源位置', async () => {
+  const {buildNativePostOrigin}=await import('../native_post_origin.mjs');
+  const text='甲😀乙丙', words=[{start:0,length:5}];
+  const findEntity=(input)=>input.includes('😀')?{start:input.indexOf('😀'),length:2,category:'sp:test',tag:81}:null;
+  const chain=buildNativeWordChain(text,words,[[4,1]],{otherRecognizersInactive:true,findEntity,includeTags:true,includeOffsets:true});
+  assert.deepEqual(chain,[
+    {type:0,text:'甲',category:'',tag:65535,start:0,length:1},
+    {type:1,text:'😀',category:'sp:test',tag:81,start:1,length:2},
+    {type:0,text:'乙',category:'',tag:65535,start:3,length:1},
+    {type:1,text:'丙',category:'WhiteListNER',tag:65535,start:4,length:1}
+  ]);
+  assert.deepEqual(buildNativePostOrigin(text,chain,{base:100}),[
+    {text:'甲',kind:0,tag:65535,start:100,sourceLength:1,hasAttribute:false},
+    {text:'😀',kind:0,tag:81,start:101,sourceLength:2,hasAttribute:true},
+    {text:'乙',kind:0,tag:65535,start:103,sourceLength:1,hasAttribute:false},
+    {text:'丙',kind:0,tag:65535,start:104,sourceLength:1,hasAttribute:true}
+  ]);
+  assert.throws(()=>buildNativePostOrigin(text,[{...chain[0],start:1}],{base:100}),/无效/u);
+  assert.throws(()=>buildNativePostOrigin(text,[{...chain[0],tag:undefined}],{base:100}),/无效/u);
+});

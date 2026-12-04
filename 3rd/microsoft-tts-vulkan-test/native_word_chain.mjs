@@ -1,9 +1,9 @@
 /** 研究性组合普通词和白名单；调用方必须已确认其他原识别器没有命中。 */
 import { clipNativeWordSpans } from './native_word_spans.mjs';
 
-export function buildNativeWordChain(text, words, matches, { otherRecognizersInactive = false, findEntity = null, includeTags = false, maximumEntities = 256 } = {}) {
+export function buildNativeWordChain(text, words, matches, { otherRecognizersInactive = false, findEntity = null, includeTags = false, includeOffsets = false, maximumEntities = 256 } = {}) {
   if (otherRecognizersInactive !== true || typeof text !== 'string' || !text.length || text.length > 4096 || !Array.isArray(matches) ||
-      (findEntity !== null && typeof findEntity !== 'function') || typeof includeTags !== 'boolean' ||
+      (findEntity !== null && typeof findEntity !== 'function') || typeof includeTags !== 'boolean' || typeof includeOffsets !== 'boolean' ||
       !Number.isInteger(maximumEntities) || maximumEntities < 1 || maximumEntities > 4096) {
     throw new Error('词链研究输入无效或未确认其他识别器状态');
   }
@@ -16,14 +16,15 @@ export function buildNativeWordChain(text, words, matches, { otherRecognizersIna
     previous = item[0] + item[1];
   }
   const result = [];
-  const append = (type, value, category, tag = 65535) => {
+  const append = (type, value, category, tag = 65535, start = 0) => {
     if (includeTags && (!Number.isInteger(tag) || tag < 0 || tag > 65535)) throw new Error('实体词链标签无效');
-    result.push({ type, text: value, category, ...(includeTags ? { tag } : {}) });
+    result.push({ type, text: value, category, ...(includeTags ? { tag } : {}),
+      ...(includeOffsets ? { start, length: value.length } : {}) });
   };
   const appendOrdinary = (start, end) => {
     if (start === end) return;
     for (const word of clipNativeWordSpans(words, text.length, start, end - start)) {
-      append(0, text.slice(word.start, word.start + word.length), '');
+      append(0, text.slice(word.start, word.start + word.length), '', 65535, word.start);
     }
   };
   let entityCount = 0;
@@ -39,7 +40,7 @@ export function buildNativeWordChain(text, words, matches, { otherRecognizersIna
       if (++entityCount > maximumEntities) throw new Error('实体词链超出数量预算');
       const at = start + entity.start;
       appendOrdinary(start, at);
-      append(1, text.slice(at, at + entity.length), entity.category, entity.tag);
+      append(1, text.slice(at, at + entity.length), entity.category, entity.tag, at);
       start = at + entity.length;
     }
     appendOrdinary(start, end);
@@ -47,7 +48,7 @@ export function buildNativeWordChain(text, words, matches, { otherRecognizersIna
   previous = 0;
   for (const [start, length] of matches) {
     appendGap(previous, start);
-    append(1, text.slice(start, start + length), 'WhiteListNER');
+    append(1, text.slice(start, start + length), 'WhiteListNER', 65535, start);
     previous = start + length;
   }
   appendGap(previous, text.length);

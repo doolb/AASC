@@ -294,3 +294,5 @@
   - `native_post_rule.mjs`、`post-rule-probe-hook.c`、`post_rule_samples.mjs`、`post_rule_reference.mjs`、`compare_post_rule.mjs`；3185组/462命中/351捕获与原一致，11句70调用探索一致，同句音频哈希及Python25、Node148通过。
 - ✅ [2026-12-05] 增加研究性后分词词链替换及原对象前后追踪。
   - `native_post_rewrite.mjs`、`post-rewrite-trace-hook.c`、`post_rewrite_sample.mjs`、`post_rewrite_reference.mjs`、`compare_post_rewrite.mjs`；18真实句与16组合成词链探索一致（含16多词输出和8通配），正式三例、普通音频哈希及Python25、Node151通过。其他词字段及整句前端仍待验证。
+- ✅ [2026-12-05] 串联独立初始词、来源跨度和后分词词链，并增加同次双追踪。
+  - `native_word_chain.mjs`、`native_post_origin.mjs`、`native_post_pipeline.mjs`、`post-origin-trace-hook.c`、`post_origin_reference.mjs`、`compare_word_pipeline.mjs`；8句54初始词和改写前后六字段一致，普通音频哈希及Python25、Node154通过。前置转换、其他识别器及韵律继续待办。

@@ -182,3 +182,12 @@ npm run compare:post-rewrite -- .cache/reference-<采集目录后缀>
 ```
 
 编号0–7生成多词样本，8–15生成通配样本；合成样本仅作词链对照，不用于音频等价结论。只验证文本、类型、标签、属性标记及来源位置，不表示其他词对象字段或完整前端一致。
+
+同次验证原已规范化文本至后分词词链：
+
+```sh
+npm run capture:word-pipeline
+npm run compare:word-pipeline -- .cache/reference-<采集目录后缀>
+```
+
+两种追踪各有结束计数；比较使用原首词位置作为基准，明确要求其他识别器未命中。此流程不验证原文本前置转换或完整韵律。
