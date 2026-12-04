@@ -2,3 +2,5 @@
 研究请求文本到范围构造时，可使用 `npm run capture:raw-quote-pipeline` 采集隔离同次参考，再用 `npm run compare:raw-quote-pipeline -- <参考目录>` 进行受限对照。该命令不代表完整韵律或生产可用；弯引号和句首特殊词等尚未覆盖，授权与采集内容留在本机。
 
 普通词文本变换的隔离原函数样本可用 `npm run capture:word-text-probe` 采集，再用 `npm run compare:word-text-probe -- <参考目录>` 校验；该探针只覆盖人工普通词对象，不覆盖完整请求或其他词构造分支。
+
+句首标点样本的范围对照使用同次原韵律入口的空白节点位置；多个空白节点或纯标点拆段当前不支持，不能作为节点已独立生成的证据。
