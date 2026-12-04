@@ -7,10 +7,11 @@ typedef struct {
     void *word,*old_marker;unsigned explicit_value,level,flag,has_attribute,parent,config_null,count,scale,override_value;
     unsigned values[64],result,found,next_kind,next_pron,next_special,before_duration,after_present,after_same,after_duration;
 } SilenceActionEvent;
-static SilenceActionEvent silence_action_events[1024];static unsigned silence_action_count;static int silence_action_capturing,silence_action_bad;
+static SilenceActionEvent silence_action_events[1024];static unsigned silence_action_count;static int silence_action_capturing,silence_action_bad,silence_action_pending;
 static void finish_silence_action_event(void)
 {
-    if(!silence_action_count)return;
+    if(!silence_action_count || !silence_action_pending)return;
+    silence_action_pending=0;
     SilenceActionEvent *e=&silence_action_events[silence_action_count-1];void *marker=*(void **)((char *)e->word+0x3b8);
     e->after_present=marker!=NULL;e->after_same=marker==e->old_marker;
     e->after_duration=marker?*(unsigned *)((char *)marker+0x2e8):0;
@@ -21,7 +22,7 @@ static unsigned __cdecl trace_silence_action_duration(void *word,void *config)
     if(!silence_action_capturing || !module || caller!=(uintptr_t)module+0xfb9cb)return original_silence_action_duration(word,config);
     finish_silence_action_event();
     if(!word || silence_action_count>=1024){silence_action_bad=1;return original_silence_action_duration(word,config);}
-    SilenceActionEvent *e=&silence_action_events[silence_action_count++];memset(e,0,sizeof(*e));e->word=word;char *w=word;uintptr_t *v=*(uintptr_t **)word;
+    SilenceActionEvent *e=&silence_action_events[silence_action_count++];silence_action_pending=1;memset(e,0,sizeof(*e));e->word=word;char *w=word;uintptr_t *v=*(uintptr_t **)word;
     e->old_marker=*(void **)(w+0x3b8);e->before_duration=e->old_marker?*(unsigned *)((char *)e->old_marker+0x2e8):0;e->explicit_value=*(unsigned *)(w+0x2ec);e->level=*(unsigned *)(w+0x334);e->flag=*(unsigned *)(w+0x3c0);
     e->has_attribute=((void *(__cdecl *)(void *))v[0x120/8])(word)!=NULL;void *parent=*(void **)(w+0x268);
     e->parent=parent?(word==*(void **)((char *)parent+8)?1:2):0;e->config_null=config==NULL;
@@ -41,13 +42,45 @@ static unsigned __cdecl trace_silence_action_duration(void *word,void *config)
 static int __cdecl trace_silence_action_stage(void *a,void *b,void *c,void *d,void *e)
 {
     InterlockedIncrement(&silence_action_active);AcquireSRWLockExclusive(&silence_action_lock);
-    LONG number=InterlockedIncrement(&silence_action_calls);silence_action_count=0;silence_action_bad=0;silence_action_capturing=1;
-    int status=original_silence_action_stage(a,b,c,d,e);silence_action_capturing=0;finish_silence_action_event();
+    LONG number=InterlockedIncrement(&silence_action_calls);silence_action_count=0;silence_action_bad=0;silence_action_pending=0;silence_action_capturing=1;
+    int status=original_silence_action_stage(a,b,c,d,e);
+#ifdef AASC_SILENCE_ACTION_REPEAT
+    /* 隔离参考：在已有标记上再次执行原阶段，并恢复重新处理标志。 */
+    finish_silence_action_event();
+    if(status>=0 && a && silence_action_count){
+        unsigned *dirty=(unsigned *)((char *)a+0x68);unsigned saved=*dirty;
+        unsigned *markers[1024],old_values[1024],marker_count=0,steps=0;uintptr_t *node=*(uintptr_t **)a;
+        while(node){
+            char *word=(char *)node[2];if(!word || steps++>=1024){silence_action_bad=1;break;}
+            void *marker=*(void **)(word+0x3b8);
+            if(marker){
+                unsigned *duration=(unsigned *)((char *)marker+0x2e8);
+                for(unsigned i=0;i<marker_count;i++)if(markers[i]==duration)silence_action_bad=1;
+                if(silence_action_bad)break;
+                markers[marker_count]=duration;old_values[marker_count]=*duration;*duration^=1;marker_count++;
+            }
+            node=(uintptr_t *)node[0];
+        }
+        int repeated=0;
+        if(!silence_action_bad){*dirty=1;repeated=original_silence_action_stage(a,b,c,d,e);}
+        finish_silence_action_event();*dirty=saved;
+        for(unsigned i=0;i<marker_count;i++)*markers[i]=old_values[i];
+        if(repeated<0)silence_action_bad=1;
+    }
+    silence_action_capturing=0;
+#else
+    silence_action_capturing=0;finish_silence_action_event();
+#endif
     char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
     int failed=silence_action_bad || !size || size>=sizeof(directory);FILE *file=NULL;
     if(!failed){snprintf(filename,sizeof(filename),"%s\\silence-action-%ld.txt",directory,(long)number);file=fopen(filename,"wb");if(!file)failed=1;}
     if(file){
-        if(fprintf(file,"status=%d count=%u\n",status,silence_action_count)<0)failed=1;
+#ifdef AASC_SILENCE_ACTION_REPEAT
+        const char *mode="repeat";
+#else
+        const char *mode="natural";
+#endif
+        if(fprintf(file,"mode=%s status=%d count=%u\n",mode,status,silence_action_count)<0)failed=1;
         for(unsigned i=0;i<silence_action_count&&!failed;i++){SilenceActionEvent *x=&silence_action_events[i];
             if(fprintf(file,"%u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",i,x->explicit_value,x->level,x->flag,x->has_attribute,x->parent,x->config_null,x->count,x->scale,x->override_value,x->result,x->old_marker!=NULL,x->found,x->next_kind,x->next_pron,x->next_special,x->before_duration,x->after_present,x->after_same,x->after_duration)<0)failed=1;
             for(unsigned j=0;j<x->count;j++)if(fprintf(file," %u",x->values[j])<0)failed=1;

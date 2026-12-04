@@ -63,6 +63,7 @@
     "compare:post-wordbreaker-match": "node compare_post_wordbreaker_match.mjs",
     "capture:post-template": "node capture-reference.js --post-template",
     "compare:post-template": "node compare_post_template.mjs",
+    "capture:silence-action-repeat": "node capture-reference.js --silence-action-repeat",
     "capture:silence-action": "node capture-reference.js --silence-action",
     "compare:silence-action": "node compare_silence_action.mjs",
     "capture:punctuation-chain": "node capture-reference.js --punctuation-chain",

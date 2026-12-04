@@ -20,7 +20,8 @@ const probeSilenceDuration = process.argv.includes('--silence-duration');
 const probePreviousWord = process.argv.includes('--previous-word');
 const probePunctuationBreak = process.argv.includes('--punctuation-break');
 const tracePunctuationChain = process.argv.includes('--punctuation-chain');
-const traceSilenceAction = process.argv.includes('--silence-action');
+const repeatSilenceAction = process.argv.includes('--silence-action-repeat');
+const traceSilenceAction = process.argv.includes('--silence-action') || repeatSilenceAction;
 const probePostRule = process.argv.includes('--post-rule');
 const tracePostRewrite = process.argv.includes('--post-rewrite');
 const traceWordPipeline = process.argv.includes('--word-pipeline');
@@ -105,6 +106,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if(!selected)throw new Error('缺少隔离追踪配置');
   const install=selected.install;
   let hook=selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
+  if(repeatSilenceAction)hook='#define AASC_SILENCE_ACTION_REPEAT 1\n'+hook;
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
   if(traceRawProsodyPipeline)hook+='\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace(); }\n';
@@ -386,7 +388,8 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             }
             if (traceSilenceAction) {
               const { readSilenceActionReference } = await import('./silence_action_reference.mjs');
-              readSilenceActionReference(outputDir);
+              const traces = readSilenceActionReference(outputDir);
+              if (traces.some((trace) => trace.mode !== (repeatSilenceAction ? 'repeat' : 'natural'))) throw new Error('原静音动作追踪模式不符');
             }
             if (probePostRule) {
               const { readPostRuleReference } = await import('./post_rule_reference.mjs');

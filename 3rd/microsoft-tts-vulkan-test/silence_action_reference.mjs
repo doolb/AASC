@@ -9,8 +9,8 @@ export function readSilenceActionReference(directory){
     const file=path.join(directory,`silence-action-${i+1}.txt`),stat=fs.statSync(file);
     if(!stat.isFile()||stat.size<1||stat.size>1024*1024)throw invalid();
     const text=fs.readFileSync(file,'utf8');if(!text.endsWith('\n'))throw invalid();
-    const lines=text.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),header=/^status=(-?\d+) count=(\d+)$/u.exec(lines.shift());
-    if(!header || Number(header[2])>1024 || Number(header[2])!==lines.length)throw invalid();
+    const lines=text.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),header=/^mode=(natural|repeat) status=(-?\d+) count=(\d+)$/u.exec(lines.shift());
+    if(!header || Number(header[3])>1024 || Number(header[3])!==lines.length)throw invalid();
     const events=lines.map((line,index)=>{
       const fields=line.split(' ');if(fields.length<20||fields.some((s)=>!/^\d+$/u.test(s)||Number(s)>0xffffffff))throw invalid();
       const [id,explicitDuration,level,overrideFlag,hasAttribute,parent,configNull,count,scalePercent,overrideDuration,result,hasMarker,found,nextKind,nextPron,nextSpecial,beforeDuration,afterPresent,afterSame,afterDuration,...durations]=fields.map(Number);
@@ -19,6 +19,6 @@ export function readSilenceActionReference(directory){
         config:configNull?null:{durations,scalePercent,overrideDuration},result,hasMarker:!!hasMarker,
         following:found?[{kind:nextKind,hasPron:!!nextPron,special:!!nextSpecial}]:[],beforeDuration,afterPresent:!!afterPresent,afterSame:!!afterSame,afterDuration};
     });
-    return {status:Number(header[1]),events};
+    return {mode:header[1],status:Number(header[2]),events};
   });
 }

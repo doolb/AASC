@@ -256,3 +256,12 @@ npm run compare:silence-action -- .cache/reference-<采集目录后缀>
 ```
 
 当前真实样本未触发已有标记更新或特殊后续节点；结果不表示完整韵律等价。
+
+验证已有标记的人工重复参考：
+
+```sh
+npm run capture:silence-action-repeat
+npm run compare:silence-action -- .cache/reference-<采集目录后缀>
+```
+
+该模式暂改并恢复已有时长及重新处理标志；追踪会标记 `repeat`。新增模式字段前的旧静音动作参考需重新采集。
