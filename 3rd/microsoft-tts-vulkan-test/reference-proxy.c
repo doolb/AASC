@@ -18,7 +18,10 @@ typedef void *(__cdecl *DimsFn)(const void *, int64_t *, size_t);
 typedef void *(__cdecl *DataFn)(void *, void **);
 typedef void (__cdecl *ReleaseFn)(void *);
 
-typedef struct { void *session; volatile LONG runs; } SessionInfo;
+typedef struct {
+    void *session;
+    volatile LONG runs, encoder_runs, encoder_saved, encoder_failed;
+} SessionInfo;
 typedef struct { void **original; void *table[512]; } ApiCopy;
 static SessionInfo sessions[16];
 static ApiCopy copies[32];
@@ -30,6 +33,7 @@ static CreateFn original_create;
 static RunFn original_run;
 static void **api;
 static volatile LONG session_count;
+static volatile LONG active_runs, unknown_encoder_runs;
 
 // ORT 失败状态必须释放；无法读取张量时只跳过采样，不改变被测进程的推理。
 static int ok(void *status)
@@ -39,59 +43,108 @@ static int ok(void *status)
     return 0;
 }
 
-static void save_tensor(LONG session, LONG run, char role, size_t index,
+static int save_tensor(LONG session, LONG run, char role, size_t index,
                         const char *name, const void *value)
 {
     char dir[2048], data_path[2300], meta_path[2300];
     DWORD dir_len = GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR", dir, sizeof(dir));
-    if (!dir_len || dir_len >= sizeof(dir) || !value || !name) return;
+    if (!dir_len || dir_len >= sizeof(dir) || !value || !name) return 0;
     // 名称只写入元数据，拒绝特殊字符以保证输出 JSON 一定可解析。
     for (const char *p = name; *p; ++p)
         if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-              (*p >= '0' && *p <= '9') || *p == '_' || *p == '.' || *p == ':')) return;
+              (*p >= '0' && *p <= '9') || *p == '_' || *p == '.' || *p == ':')) return 0;
     void *shape = NULL, *data = NULL;
     int type = 0;
     size_t ndim = 0, count = 1;
     int64_t dims[8] = {0};
-    if (!ok(((ShapeFn)api[65])(value, &shape))) return;
+    if (!ok(((ShapeFn)api[65])(value, &shape))) return 0;
     int valid = ok(((TypeFn)api[60])(shape, &type)) && ok(((CountFn)api[61])(shape, &ndim));
     if (valid && ndim <= 8 && ndim) valid = ok(((DimsFn)api[62])(shape, dims, ndim));
     ((ReleaseFn)api[99])(shape);
-    if (!valid || ndim > 8 || (type != 1 && type != 6 && type != 7)) return;
+    if (!valid || ndim > 8 || (type != 1 && type != 6 && type != 7)) return 0;
     for (size_t i = 0; i < ndim; ++i)
     {
-        if (dims[i] < 0 || dims[i] > 8000000 || (dims[i] && count > 8000000U / (size_t)dims[i])) return;
+        if (dims[i] < 0 || dims[i] > 8000000 || (dims[i] && count > 8000000U / (size_t)dims[i])) return 0;
         count *= (size_t)dims[i];
     }
-    if (!ok(((DataFn)api[51])((void *)value, &data))) return;
+    if (!ok(((DataFn)api[51])((void *)value, &data))) return 0;
     size_t bytes = count * (type == 7 ? 8 : 4);
     snprintf(data_path, sizeof(data_path), "%s\\s%03ld-r%03ld-%c%02zu.bin", dir, (long)session, (long)run, role, index);
     FILE *raw = fopen(data_path, "wb");
-    if (!raw) return;
+    if (!raw) return 0;
     size_t written = fwrite(data, 1, bytes, raw);
-    if (fclose(raw) != 0 || written != bytes) { remove(data_path); return; }
+    if (fclose(raw) != 0 || written != bytes) { remove(data_path); return 0; }
     snprintf(meta_path, sizeof(meta_path), "%s\\s%03ld-r%03ld-%c%02zu.json", dir, (long)session, (long)run, role, index);
     FILE *meta = fopen(meta_path, "wb");
-    if (!meta) { remove(data_path); return; }
+    if (!meta) { remove(data_path); return 0; }
     fprintf(meta, "{\"name\":\"%s\",\"type\":%d,\"shape\":[", name, type);
     for (size_t i = 0; i < ndim; ++i) fprintf(meta, "%s%lld", i ? "," : "", (long long)dims[i]);
     fprintf(meta, "],\"bytes\":%zu}\n", bytes);
-    fclose(meta);
+    int meta_failed = ferror(meta);
+    if (fclose(meta) != 0) meta_failed = 1;
+    if (meta_failed) { remove(meta_path); remove(data_path); return 0; }
+    return 1;
 }
 
 static void * __cdecl capture_run(void *session, const void *options, const char *const *in_names,
                                   const void *const *inputs, size_t in_count,
                                   const char *const *out_names, size_t out_count, void **outputs)
 {
+    InterlockedIncrement(&active_runs);
     LONG index = -1;
     for (LONG i = 0; i < 16; ++i) if (sessions[i].session == session) { index = i; break; }
     LONG run = index >= 0 ? InterlockedIncrement(&sessions[index].runs) : 0;
+    int encoder = in_count && in_names && in_names[0] && strcmp(in_names[0], "inputs") == 0;
+    if (encoder) {
+        if (index >= 0) InterlockedIncrement(&sessions[index].encoder_runs);
+        else InterlockedIncrement(&unknown_encoder_runs);
+    }
     if (index >= 0 && run <= 10)
-        for (size_t i = 0; i < in_count; ++i) save_tensor(index + 1, run, 'i', i, in_names[i], inputs[i]);
+        for (size_t i = 0; i < in_count; ++i) {
+            int saved = save_tensor(index + 1, run, 'i', i, in_names[i], inputs[i]);
+            if (encoder && i == 0) {
+                if (saved) InterlockedIncrement(&sessions[index].encoder_saved);
+                else InterlockedIncrement(&sessions[index].encoder_failed);
+            }
+        }
+    else if (encoder && index >= 0) InterlockedIncrement(&sessions[index].encoder_failed);
     void *status = original_run(session, options, in_names, inputs, in_count, out_names, out_count, outputs);
     if (!status && index >= 0 && run <= 10)
         for (size_t i = 0; i < out_count; ++i) save_tensor(index + 1, run, 'o', i, out_names[i], outputs[i]);
+    InterlockedDecrement(&active_runs);
     return status;
+}
+
+// 参考进程响应后由采集器触发；在进程仍存活时输出真实计数，避免只靠文件猜测尾段完整性。
+static DWORD WINAPI capture_completion(LPVOID unused)
+{
+    (void)unused;
+    char directory[2048], request[2200], temporary[2200], result[2200];
+    DWORD length = GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR", directory, sizeof(directory));
+    if (!length || length >= sizeof(directory)) return 1;
+    snprintf(request, sizeof(request), "%s\\capture-complete.request", directory);
+    snprintf(temporary, sizeof(temporary), "%s\\capture-complete.tmp", directory);
+    snprintf(result, sizeof(result), "%s\\capture-complete.json", directory);
+    for (;;) {
+        if (GetFileAttributesA(request) != INVALID_FILE_ATTRIBUTES &&
+            InterlockedCompareExchange(&active_runs, 0, 0) == 0) break;
+        Sleep(20);
+    }
+    FILE *file = fopen(temporary, "wb");
+    if (!file) return 2;
+    int failed = fprintf(file, "{\"version\":1,\"unknown\":%ld,\"sessions\":[", (long)unknown_encoder_runs) < 0;
+    int first = 1;
+    for (LONG i = 0; i < 16; ++i) {
+        if (!sessions[i].encoder_runs) continue;
+        if (fprintf(file, "%s{\"session\":%ld,\"runs\":%ld,\"saved\":%ld,\"failed\":%ld}",
+                    first ? "" : ",", (long)(i + 1), (long)sessions[i].encoder_runs,
+                    (long)sessions[i].encoder_saved, (long)sessions[i].encoder_failed) < 0) failed = 1;
+        first = 0;
+    }
+    if (fprintf(file, "]}\n") < 0) failed = 1;
+    if (fclose(file) != 0) failed = 1;
+    if (failed || !MoveFileExA(temporary, result, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 3;
+    return 0;
 }
 
 static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)
@@ -106,6 +159,9 @@ static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context
     original_cpu = cpu.typed;
     if (!base.typed || !original_cpu) return FALSE;
     original_base = base.typed();
+    HANDLE thread = CreateThread(NULL, 0, capture_completion, NULL, 0, NULL);
+    if (!thread) return FALSE;
+    CloseHandle(thread);
     return original_base != NULL;
 }
 

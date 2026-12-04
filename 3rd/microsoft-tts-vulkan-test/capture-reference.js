@@ -40,6 +40,7 @@ const worker = spawn('wine', [path.join(outputDir, 'worker_tts_windows.exe'),
   stdio: ['pipe', 'pipe', 'pipe']
 });
 let success = false;
+let verified = false;
 let reported = false;
 const timeout = setTimeout(() => {
   console.error('参考采集超时');
@@ -60,8 +61,27 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
       const wav = Buffer.from(fields[3], 'base64');
       fs.writeFileSync(path.join(outputDir, 'reference.wav'), wav);
       console.log(`参考 WAV：${wav.length} 字节`);
-    } else if (fields[4]) console.error(Buffer.from(fields[4], 'base64').toString('utf8'));
-    worker.stdin.end();
+      // worker 仍存活时要求代理提交运行计数，不能从文件数量推断末尾是否丢失。
+      fs.writeFileSync(path.join(outputDir, 'capture-complete.request'), '');
+      const deadline = Date.now() + 10000;
+      const check = async () => {
+        try {
+          if (reported) return;
+          if (fs.existsSync(path.join(outputDir, 'capture-complete.json'))) {
+            const { readReferenceCapture } = await import('./reference_compare.mjs');
+            readReferenceCapture(outputDir, { requireComplete: true });
+            verified = true;
+            worker.stdin.end();
+          } else if (Date.now() >= deadline) {
+            success = false; console.error('参考完整性握手超时'); worker.stdin.end();
+          } else setTimeout(check, 25);
+        } catch (error) {
+          success = false; console.error(`参考完整性验证失败：${error.message}`); worker.stdin.end();
+        }
+      };
+      void check();
+    } else if (fields[4]) console.error(Buffer.from(fields[4], 'base64').toString('utf8').replaceAll(match[1], '[已隐藏]'));
+    if (!success) worker.stdin.end();
   }
 });
 function report(code) {
@@ -70,7 +90,7 @@ function report(code) {
   clearTimeout(timeout);
   const captures = fs.readdirSync(outputDir).filter((name) => /^s\d+-r\d+-[io]\d+\.json$/.test(name));
   console.log(`参考目录：${outputDir}\n张量数：${captures.length}`);
-  process.exitCode = success && code === 0 && captures.length > 0 ? 0 : 1;
+  process.exitCode = success && verified && code === 0 && captures.length > 0 ? 0 : 1;
 }
 worker.on('error', (error) => { console.error(error.message); report(null); });
 worker.on('close', report);

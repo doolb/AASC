@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { loadPhoneTable, textToPhonemeChunksAsync } from './text_frontend.mjs';
 
-export function readReferencePhones(directory) {
+export function readReferenceCapture(directory, { requireComplete = false } = {}) {
   const chunks = [];
   const lastRuns = new Map();
   // 编码器可为一个请求执行多次，不能只比较第一句；根据元数据识别输入而非固定会话编号。
@@ -34,8 +34,25 @@ export function readReferencePhones(directory) {
     chunks.push(ids);
   }
   if (!chunks.length || chunks.flat().length > 4096) throw new Error('参考缺少有界编码器输入');
-  return chunks;
+  const completionPath = path.join(directory, 'capture-complete.json');
+  let referenceComplete = false;
+  if (fs.existsSync(completionPath)) {
+    const completion = JSON.parse(fs.readFileSync(completionPath, 'utf8'));
+    const item = completion.sessions?.[0];
+    if (completion.version !== 1 || completion.unknown !== 0 || !Array.isArray(completion.sessions) ||
+        completion.sessions.length !== 1 || !item || !Number.isInteger(item.session) ||
+        !Number.isInteger(item.runs) || !Number.isInteger(item.saved) || !Number.isInteger(item.failed) ||
+        item.session !== Number([...lastRuns.keys()][0]) || item.runs !== chunks.length ||
+        item.runs < 1 || item.runs >= 10 || item.saved !== item.runs || item.failed !== 0) {
+      throw new Error('参考结束清单与编码器采集不一致');
+    }
+    referenceComplete = true;
+  }
+  if (requireComplete && !referenceComplete) throw new Error('参考缺少完整性结束清单');
+  return { chunks, referenceComplete };
 }
+
+export function readReferencePhones(directory) { return readReferenceCapture(directory).chunks; }
 
 export function comparePhones(actual, expected, names = new Map()) {
   if (actual.length > 4096 || expected.length > 4096) throw new Error('比较音素数超过上限');
@@ -92,8 +109,10 @@ export function comparePhoneChunks(actual, expected, names = new Map()) {
 }
 
 async function main() {
-  const [manifest, modelDirectory, output] = process.argv.slice(2);
-  if (!manifest || !modelDirectory) throw new Error('用法：npm run compare:reference -- references.json model-dir [report.json]');
+  const args = process.argv.slice(2);
+  const requireComplete = args.includes('--require-complete');
+  const [manifest, modelDirectory, output] = args.filter((value) => value !== '--require-complete');
+  if (!manifest || !modelDirectory) throw new Error('用法：npm run compare:reference -- references.json model-dir [report.json] [--require-complete]');
   const entries = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   if (!Array.isArray(entries) || !entries.length || entries.length > 100) throw new Error('参考列表必须包含 1 到 100 项');
   const table = loadPhoneTable(modelDirectory);
@@ -102,10 +121,10 @@ async function main() {
   for (const { text, directory } of entries) {
     const begin = performance.now();
     try {
-      const reference = readReferencePhones(directory);
+      const { chunks: reference, referenceComplete } = readReferenceCapture(directory, { requireComplete });
       const actual = await textToPhonemeChunksAsync(text, table);
       const result = comparePhoneChunks(actual, reference, names);
-      report.cases.push({ text, directory, ...result, actualChunks: actual.length, referenceChunks: reference.length,
+      report.cases.push({ text, directory, ...result, referenceComplete, actualChunks: actual.length, referenceChunks: reference.length,
         frontendMs: performance.now() - begin });
       const chunkNote = actual.length !== reference.length ? '（分句数不同）' :
         (!result.chunksExact && result.distance === 0 ? '（分句边界不同）' : '');
@@ -117,8 +136,10 @@ async function main() {
   }
   report.exact = report.cases.filter((item) => item.exact).length;
   report.total = report.cases.length;
+  report.incompleteReferences = report.cases.filter((item) => item.referenceComplete === false).length;
   if (output) fs.writeFileSync(output, JSON.stringify(report, null, 2));
-  console.log(`完整匹配 ${report.exact}/${report.total}`);
+  console.log(`音素及分句匹配 ${report.exact}/${report.total}`);
+  if (report.incompleteReferences) console.log(`旧参考缺少结束清单，完整性未验证 ${report.incompleteReferences}/${report.total}`);
   // 参考差异属于尚未通过的质量项，自动化调用必须能判断失败。
   process.exitCode = report.exact === report.total ? 0 : 1;
 }

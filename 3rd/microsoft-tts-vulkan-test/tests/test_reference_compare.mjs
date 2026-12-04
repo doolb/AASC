@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readReferencePhones, comparePhones, comparePhoneChunks } from '../reference_compare.mjs';
+import { readReferencePhones, readReferenceCapture, comparePhones, comparePhoneChunks } from '../reference_compare.mjs';
 
 test('参考读取包含全部编码器分句，并排除解码器张量', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-reference-test-'));
@@ -46,6 +46,31 @@ test('参考存在多个编码器会话时不能用文件名猜测调用顺序',
       fs.writeFileSync(`${stem}.bin`, Buffer.alloc(4));
     }
     assert.throws(() => readReferencePhones(directory), /多个编码器会话/u);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('结束清单核验实际次数、保存错误和尾段缺失，旧参考仅允许非严格读取', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-reference-complete-test-'));
+  try {
+    const stem = path.join(directory, 's001-r001-i00');
+    fs.writeFileSync(`${stem}.json`, JSON.stringify({ name: 'inputs', type: 6, shape: [1, 1], bytes: 4 }));
+    fs.writeFileSync(`${stem}.bin`, Buffer.alloc(4));
+    assert.equal(readReferenceCapture(directory).referenceComplete, false);
+    assert.throws(() => readReferenceCapture(directory, { requireComplete: true }), /缺少完整性/u);
+    const file = path.join(directory, 'capture-complete.json');
+    const write = (entry, unknown = 0) => fs.writeFileSync(file, JSON.stringify({ version: 1, unknown, sessions: [entry] }));
+    const valid = { session: 1, runs: 1, saved: 1, failed: 0 };
+    write(valid);
+    assert.equal(readReferenceCapture(directory, { requireComplete: true }).referenceComplete, true);
+    for (const entry of [{ ...valid, runs: 2, saved: 2 }, { ...valid, saved: 0, failed: 1 },
+      { ...valid, session: 2 }, { ...valid, runs: 10, saved: 10 }]) {
+      write(entry);
+      assert.throws(() => readReferenceCapture(directory), /结束清单/u);
+    }
+    write(valid, 1);
+    assert.throws(() => readReferenceCapture(directory), /结束清单/u);
+    fs.writeFileSync(file, '{');
+    assert.throws(() => readReferenceCapture(directory));
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
