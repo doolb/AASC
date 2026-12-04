@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { loadNativeFstNerHeader } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -47,7 +48,11 @@ async function main() {
     child.on('close', (code) => finish(code === 0 ? null : new Error('白名单参考函数失败')));
     child.stdin.end(texts.join('\n') + '\n');
   });
-  const results = output.trim().split('\n').map(JSON.parse);
+  const records = output.trim().split('\n').map(JSON.parse);
+  const { header } = records.shift() || {};
+  const independent = loadNativeFstNerHeader(path.dirname(model));
+  if (!independent || JSON.stringify(independent) !== JSON.stringify(header)) throw new Error('白名单 FST 头与原 DLL 不一致');
+  const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
   for (let index = 0; index < results.length; index++) {
@@ -60,9 +65,9 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest,
-    scope: '原DLL隔离采样，未对照独立FST实现', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, scope: '仅原DLL采样，尚无独立FST对照', directory }));
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header,
+    scope: 'FST容器头与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, scope: '容器头已对照；匹配仍仅原DLL采样', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });

@@ -1,0 +1,32 @@
+/** 原白名单 FST 的有界容器头读取；网络节点和匹配执行尚未实现。 */
+import { loadLanguageResource } from './language_resources.mjs';
+
+const TYPE = '32c53426ab703b49bb8429f8dd226a00';
+const invalid = () => new Error('原白名单 FST 头无效或布局尚未支持');
+
+export function loadNativeFstNerHeader(modelDirectory) {
+  const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
+  return bytes ? parseNativeFstHeader(bytes) : null;
+}
+
+export function parseNativeFstHeader(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 20 || bytes.length > 32 * 1024 * 1024) throw invalid();
+  const signature = bytes.readUInt32BE(0), compression = bytes[4], version = bytes[5], extensionEnd = bytes[6];
+  const metadata = bytes.readUInt32BE(7), headerEnd = bytes.readUInt16BE(11);
+  const networkCount = bytes.readUIntBE(13, 3), flag = bytes[16], mode = bytes[17], reserved = bytes.readUInt16BE(18);
+  const marker = metadata & 0xff;
+  const resourceType = flag === 0 ? 0 : marker < 0x81 ? flag - marker : marker - flag;
+  // 原函数允许19/21编码；对未知签名、巨大计数和交叠索引附加严格拒绝，避免猜测执行。
+  if (signature !== 0x00118788 || ![0x13, 0x15].includes(compression) || extensionEnd < 20 ||
+      headerEnd < extensionEnd || headerEnd > bytes.length || resourceType < 0 || resourceType > 1 ||
+      networkCount < 1 || networkCount > 65535 || headerEnd + networkCount * 4 > bytes.length) throw invalid();
+  const offsets = [];
+  for (let index = 0; index < networkCount; index++) {
+    const offset = bytes.readUInt32BE(headerEnd + index * 4);
+    if (offset < headerEnd + networkCount * 4 || offset >= bytes.length ||
+        (index && offset <= offsets[index - 1])) throw invalid();
+    offsets.push(offset);
+  }
+  return Object.freeze({ signature, compression, version, extensionEnd, metadata, headerEnd, networkCount,
+    flag, mode, reserved, resourceType, offsets: Object.freeze(offsets) });
+}

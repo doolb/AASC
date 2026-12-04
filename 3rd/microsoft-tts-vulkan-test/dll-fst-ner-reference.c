@@ -37,6 +37,23 @@ int main(int argc, char **argv)
     uintptr_t *vtable = *(uintptr_t **)loader;
     status = ((int (*)(void *, void *, uint32_t))vtable[2])(loader, resource, (uint32_t)length);
     if (status < 0 || !*(void **)((char *)matcher + 0x38)) return 7;
+    // 装载后的原字段供独立头解析器比较，不输出语言数据或授权。
+    unsigned char *networks = **(unsigned char ***)((char *)matcher + 0x38);
+    if (!networks) return 7;
+    uint32_t count = *(uint32_t *)(networks + 0x428);
+    uint32_t *offsets = *(uint32_t **)(networks + 0x488);
+    uint32_t *offsetsEnd = *(uint32_t **)(networks + 0x490);
+    if (count > 65535 || !offsets || offsetsEnd < offsets || (size_t)(offsetsEnd - offsets) != count) return 7;
+    printf("{\"header\":{\"signature\":%u,\"compression\":%u,\"version\":%u,\"extensionEnd\":%u,"
+           "\"metadata\":%u,\"headerEnd\":%u,\"networkCount\":%u,\"flag\":%u,\"mode\":%u,"
+           "\"reserved\":%u,\"resourceType\":%u,\"offsets\":[",
+           *(uint32_t *)(networks + 0x410), networks[0x414], *(uint32_t *)(networks + 0x418),
+           *(uint32_t *)(networks + 0x41c), *(uint32_t *)(networks + 0x420), *(uint32_t *)(networks + 0x424),
+           count, *(uint32_t *)(networks + 0x42c), *(uint32_t *)(networks + 0x430),
+           *(uint32_t *)(networks + 0x434), *(uint32_t *)(networks + 0x438));
+    for (uint32_t index = 0; index < count; index++) printf("%s%u", index ? "," : "", offsets[index]);
+    puts("]}}");
+    fflush(stdout);
     uintptr_t holder[2] = {(uintptr_t)matcher, 0};
     char line[8192];
     while (fgets(line, sizeof(line), stdin)) {

@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-04] 独立解析中文白名单FST容器头。
+  - `native_fst_ner.mjs` 按原 `284330` 读取大端字段、派生类型和网络偏移，并对截断、错误格式和重叠索引进行有界拒绝；探针与本机原DLL装载字段逐项一致。
+  - Python25、Node108通过；网络节点/匹配仍待移植，139组匹配仅为原参考采样，Wine默认与Offline状态不变。资源、授权和报告不提交。
+
 - ✅ [2026-12-04] 建立原中文白名单FST的隔离参考采样。
   - `dll-fst-ner-reference.c`、`capture_fst_ner.mjs` 与 `npm run capture:dll-fst-ner`：固定DLL指纹，采样139组输入、10处命中，校验UTF16跨度和重复命中；原资源与报告不提交。
   - Python25、Node106通过；当前仅采集原函数行为，独立FST匹配器及完整韵律仍待实现，Wine默认和Offline状态不变。
