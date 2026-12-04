@@ -135,3 +135,12 @@ npm run compare:post-wordbreaker -- .cache/reference-<采集目录后缀>
 ```
 
 采集器核对固定DLL、完成计数及表内容完整性；比较器逐排名核对替换字符串。追踪只放 `.cache/`，不能提交；结果不表示模板匹配或韵律完整。
+
+逐调用检查原已选中的精确匹配及词中前缀：
+
+```sh
+AASC_TTS_TEXT='中国人民银行你好' npm run capture:post-wordbreaker-match
+npm run compare:post-wordbreaker-match -- .cache/reference-<采集目录后缀>
+```
+
+比较结果中的 `unverifiedOther` 明确表示尚未核验的调用；不能将其作为模板、上下文或词链等价的证据。

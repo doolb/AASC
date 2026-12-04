@@ -280,3 +280,5 @@
 
 - ✅ [2026-12-05] 增加 `POSTWORDBREAKER` 授权资源的有界读取、精确键查询与原对象逐排名比较。
   - `native_post_wordbreaker.mjs`、`post-wordbreaker-trace-hook.c`、`post_wordbreaker_trace.mjs`、`compare_post_wordbreaker.mjs` 和人工负例测试；原对象108578项一致，Python25、Node140通过。模板、词链改写及完整韵律继续研究，Wine默认不变。
+- ✅ [2026-12-05] 增加原后分词最长前缀及逐调用隔离追踪。
+  - `post-wordbreaker-match-hook.c`、`post_wordbreaker_match.mjs`、`compare_post_wordbreaker_match.mjs`；三句14次调用中3次原选中精确规则一致、1次词中前缀，另外11次待验证。相同参考音频哈希、规范化追踪回归及Python25、Node141通过。

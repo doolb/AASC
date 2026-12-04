@@ -13,8 +13,9 @@ const traceNeDetector = process.argv.includes('--ne-detector');
 const traceNormalizer = process.argv.includes('--normalizer');
 const traceNormalizerCalls = process.argv.includes('--normalizer-trace');
 const tracePostWordbreaker = process.argv.includes('--post-wordbreaker');
-if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker) {
+const tracePostMatch = process.argv.includes('--post-wordbreaker-match');
+if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
@@ -41,14 +42,14 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker) {
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
-  const hookFile = tracePostWordbreaker ? 'post-wordbreaker-trace-hook.c' : traceNormalizerCalls ? 'normalizer-trace-hook.c' : traceNormalizer ? 'normalizer-reference-hook.c' :
+  const hookFile = tracePostMatch ? 'post-wordbreaker-match-hook.c' : tracePostWordbreaker ? 'post-wordbreaker-trace-hook.c' : traceNormalizerCalls ? 'normalizer-trace-hook.c' : traceNormalizer ? 'normalizer-reference-hook.c' :
     traceNeDetector ? 'ne-detector-reference-hook.c' : 'word-chain-trace-hook.c';
-  const install = tracePostWordbreaker ? 'install_post_wordbreaker_trace' : traceNormalizerCalls ? 'install_normalizer_trace' : traceNormalizer ? 'install_normalizer_reference' :
+  const install = tracePostMatch ? 'install_post_match_trace' : tracePostWordbreaker ? 'install_post_wordbreaker_trace' : traceNormalizerCalls ? 'install_normalizer_trace' : traceNormalizer ? 'install_normalizer_reference' :
     traceNeDetector ? 'install_ne_detector_trace' : 'install_word_chain_trace';
   const hook = fs.readFileSync(path.join(project, hookFile), 'utf8');
   if (traceNormalizerCalls) {
@@ -74,6 +75,18 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
       .replace(idle, `${idle} && InterlockedCompareExchange(&post_trace_active, 0, 0) == 0`)
       .replace(footer, 'if (fprintf(file, "],\\\"postWordbreakerTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
         '(long)post_trace_calls, (long)post_trace_saved, (long)post_trace_failed) < 0) failed = 1;');
+  }
+  if (tracePostMatch) {
+    const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
+    const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
+    const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
+    if (!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer)) throw new Error('参考完整性握手结构不符');
+    const declarations = 'static volatile LONG post_match_active, post_match_calls, post_match_saved, post_match_failed;\n' +
+      'static SRWLOCK post_match_lock = SRWLOCK_INIT;\n';
+    proxy = proxy.replace(completion, declarations + completion)
+      .replace(idle, `${idle} && InterlockedCompareExchange(&post_match_active, 0, 0) == 0`)
+      .replace(footer, 'if (fprintf(file, "],\\\"postMatchTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)post_match_calls, (long)post_match_saved, (long)post_match_failed) < 0) failed = 1;');
   }
   proxy = proxy.replace(marker, `${hook}\n${marker}`).replace(init, `${init} if (!${install}()) return FALSE;`);
   proxySource = path.join(outputDir, 'trace-proxy.c');
@@ -137,6 +150,10 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (tracePostWordbreaker) {
               const { readPostWordbreakerTraces } = await import('./post_wordbreaker_trace.mjs');
               readPostWordbreakerTraces(outputDir);
+            }
+            if (tracePostMatch) {
+              const { readPostMatchTrace } = await import('./post_wordbreaker_match.mjs');
+              readPostMatchTrace(outputDir);
             }
             verified = true;
             worker.stdin.end();

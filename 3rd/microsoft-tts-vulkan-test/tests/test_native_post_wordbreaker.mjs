@@ -22,6 +22,9 @@ test('后处理精确键关联同排名替换，并拒绝部分前缀', () => {
   assert.deepEqual(model.exact('a'), { index: 0, replacement: '甲' });
   assert.deepEqual(model.exact('b'), { index: 1, replacement: '乙' });
   assert.equal(model.exact('ab'), null); assert.equal(model.exact('x'), null);
+  assert.deepEqual(model.longest('ab'), { index: 0, length: 1, pattern: 'a', replacement: '甲', wordBoundary: false });
+  assert.deepEqual(model.longest('a,b'), { index: 0, length: 1, pattern: 'a', replacement: '甲', wordBoundary: true });
+  assert.equal(model.longest('x'), null);
   bytes.fill(0); assert.equal(model.replacementAt(1), '乙');
   for (const value of ['', '\0', 'x'.repeat(513), null]) assert.throws(() => model.exact(value), /无效/u);
   for (const value of [-1, 2, 0.5]) assert.throws(() => model.replacementAt(value), /无效/u);
@@ -61,5 +64,26 @@ test('原替换表追踪校验长度、调用计数和截断', async () => {
     }
     manifest({ calls: 2, saved: 2, failed: 0 });
     assert.throws(() => readPostWordbreakerTraces(directory));
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+
+test('后分词匹配追踪拒绝缺失调用、损坏编码和截断', async () => {
+  const { readPostMatchTrace } = await import('../post_wordbreaker_match.mjs');
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-post-match-test-'));
+  try {
+    const manifest = (trace) => fs.writeFileSync(path.join(directory, 'capture-complete.json'), JSON.stringify({ postMatchTrace: trace }));
+    const filename = path.join(directory, 'post-wordbreaker-match.txt');
+    const valid = 'key=4f60002c597d status=0 index=42 pattern=4f60002c597d\n';
+    manifest({ calls: 1, saved: 1, failed: 0 }); fs.writeFileSync(filename, valid);
+    assert.deepEqual(readPostMatchTrace(directory), [{ key: '你,好', status: 0, index: 42, pattern: '你,好' }]);
+    for (const bad of [valid.trimEnd(), valid.replace('4f60', '4f6'), valid.replace('status=0', 'status=2'), valid + valid]) {
+      fs.writeFileSync(filename, bad); assert.throws(() => readPostMatchTrace(directory), /无效/u);
+    }
+    fs.writeFileSync(filename, valid);
+    for (const trace of [{ calls: 0, saved: 0, failed: 0 }, { calls: 1, saved: 0, failed: 1 }, { calls: 65537, saved: 65537, failed: 0 }]) {
+      manifest(trace); assert.throws(() => readPostMatchTrace(directory), /无效/u);
+    }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

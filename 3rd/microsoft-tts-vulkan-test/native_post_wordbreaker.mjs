@@ -40,6 +40,14 @@ export function parseNativePostWordbreaker(input) {
       if (!Number.isInteger(index) || index < 0 || index >= count) throw invalid();
       return replacements[index];
     },
+    longest(key) {
+      if (typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0')) throw new Error('原分词后处理查询输入无效');
+      const result = trie.lookup(key);
+      if (result.index < 0) return null;
+      return Object.freeze({ index: result.index, length: result.matched,
+        pattern: key.slice(0, result.matched), replacement: replacements[result.index],
+        wordBoundary: result.matched === key.length || key[result.matched] === ',' });
+    },
     exact(key) {
       if (typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0')) throw new Error('原分词后处理查询输入无效');
       const result = trie.lookup(key);
