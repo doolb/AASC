@@ -1,16 +1,42 @@
 /* 隔离参考：独立对象直接调用原句子切分函数，记录内部扫描值与外层结果。 */
 typedef int (__cdecl *SentenceBreakFn)(void *,const wchar_t *,unsigned);
 static SentenceBreakFn original_sentence_break;static volatile LONG sentence_break_started;
+/* 词元追踪只在人工样本调用期间、当前线程内生效。 */
+typedef unsigned (__cdecl *SentenceTokenFn)(void *,void *,unsigned,void *);
+static SentenceTokenFn original_sentence_token;static FILE *sentence_token_file;
+static const wchar_t *sentence_token_text;static unsigned sentence_token_length,sentence_token_sample,sentence_token_events;static DWORD sentence_token_thread;static int sentence_token_failed;
+static unsigned __cdecl trace_sentence_token(void *input,void *output,unsigned mode,void *config){
+  unsigned before=*(unsigned *)((char *)input+0x0c),available=*(unsigned *)((char *)input+8);const wchar_t *view=*(const wchar_t **)input;
+  unsigned status=original_sentence_token(input,output,mode,config);
+  if(sentence_token_file&&GetCurrentThreadId()==sentence_token_thread){
+    uintptr_t base=(uintptr_t)sentence_token_text,pos=(uintptr_t)view;unsigned offset=0;
+    if(pos<base||(pos-base)%sizeof(wchar_t)||(pos-base)/sizeof(wchar_t)>sentence_token_length)sentence_token_failed=1;
+    else {offset=(unsigned)((pos-base)/sizeof(wchar_t));if(available>sentence_token_length-offset)sentence_token_failed=1;}
+    if(fprintf(sentence_token_file,"token %u %u %u %u %u %u %u %u %u %u %u %u %u\n",sentence_token_sample,sentence_token_events++,offset,available,before,mode,status,
+      *(unsigned *)((char *)output+8),*(unsigned *)((char *)output+12),*(unsigned *)((char *)output+16),*(unsigned *)((char *)output+20),*(unsigned *)((char *)output+24),*(unsigned *)((char *)input+16))<0)sentence_token_failed=1;
+  }
+  return status;
+}
+static int install_sentence_token_trace(HMODULE module){
+  unsigned char *entry=(unsigned char *)module+0x1b7018;const unsigned char expected[14]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
+  if(memcmp(entry,expected,14))return 0;
+  unsigned char *tr=VirtualAlloc(NULL,28,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);if(!tr)return 0;
+  memcpy(tr,entry,14);tr[14]=0xff;tr[15]=0x25;memset(tr+16,0,4);uintptr_t back=(uintptr_t)entry+14;memcpy(tr+20,&back,8);original_sentence_token=(SentenceTokenFn)tr;
+  unsigned char patch[14]={0x48,0xb8};uintptr_t target=(uintptr_t)trace_sentence_token;memcpy(patch+2,&target,8);patch[10]=0xff;patch[11]=0xe0;patch[12]=patch[13]=0x90;DWORD old;
+  if(!VirtualProtect(entry,14,PAGE_EXECUTE_READWRITE,&old))return 0;
+  memcpy(entry,patch,14);VirtualProtect(entry,14,old,&old);FlushInstructionCache(GetCurrentProcess(),entry,14);return 1;
+}
 static void run_sentence_break_probe(void *self){
   InterlockedIncrement(&sentence_break_calls);int failed=!self;char dir[2048],input[2200],output[2200];
   DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));if(!size||size>=sizeof(dir))failed=1;
   HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)failed=1;
-  FILE *in=NULL,*out=NULL;if(!failed){snprintf(input,sizeof(input),"%s\\sentence-break-input.txt",dir);snprintf(output,sizeof(output),"%s\\sentence-break-reference.txt",dir);in=fopen(input,"rb");out=fopen(output,"wb");if(!in||!out)failed=1;}
+  FILE *in=NULL,*out=NULL;if(!failed){snprintf(input,sizeof(input),"%s\\sentence-break-input.txt",dir);snprintf(output,sizeof(output),"%s\\sentence-break-reference.txt",dir);in=fopen(input,"rb");out=fopen(output,"wb");
+    snprintf(output,sizeof(output),"%s\\sentence-token-reference.txt",dir);sentence_token_file=fopen(output,"wb");if(!in||!out||!sentence_token_file)failed=1;}
   union {uintptr_t align;unsigned char bytes[0x30];} fake;memset(&fake,0,sizeof(fake));
   if(!failed){memcpy(fake.bytes,self,sizeof(fake.bytes));*(void **)(fake.bytes+0x28)=NULL;typedef int (__cdecl *InitFn)(void *,void *);
     if(((InitFn)((char *)module+0x148520))(fake.bytes,*(void **)((char *)self+8))!=0||!*(void **)(fake.bytes+0x28))failed=1;}
   unsigned count=0;if(!failed&&(fscanf(in,"%u\n",&count)!=1||!count||count>20000))failed=1;
-  if(!failed&&fprintf(out,"cases=%u\n",count)<0)failed=1;
+  if(!failed&&(fprintf(out,"cases=%u\n",count)<0||fprintf(sentence_token_file,"cases=%u\n",count)<0))failed=1;
   for(unsigned index=0;index<count&&!failed;index++){
     char line[2100];wchar_t text[500];if(!fgets(line,sizeof(line),in)){failed=1;break;}size_t n=strcspn(line,"\r\n");
     if(line[n]!='\n'&&line[n]!='\r'){failed=1;break;}line[n]=0;unsigned length=0;
@@ -18,11 +44,16 @@ static void run_sentence_break_probe(void *self){
       unsigned code=0;for(unsigned j=0;j<4;j++){char c=line[i*4+j];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))){failed=1;break;}code=(code<<4)|(unsigned)(c<='9'?c-'0':c-'a'+10);}if(failed||!code){failed=1;break;}text[i]=(wchar_t)code;
     }}
     if(failed)break;
-    text[length]=0;int status=original_sentence_break(fake.bytes,text,length);char *state=*(char **)(fake.bytes+0x28);
+    text[length]=0;sentence_token_text=text;sentence_token_length=length;sentence_token_sample=index;sentence_token_events=0;sentence_token_thread=GetCurrentThreadId();
+    if(fprintf(sentence_token_file,"sample %u\n",index)<0)failed=1;
+    int status=original_sentence_break(fake.bytes,text,length);sentence_token_thread=0;
+    if(fprintf(sentence_token_file,"end %u %u\n",index,sentence_token_events)<0||sentence_token_failed)failed=1;
+    char *state=*(char **)(fake.bytes+0x28);
     if(fprintf(out,"%u %d %u %u %u %u %u\n",index,status,*(unsigned *)(fake.bytes+0x20),*(unsigned *)(fake.bytes+0x24),*(unsigned *)(state+0x2ec),*(unsigned *)(state+0x310),*(unsigned *)(state+0x314))<0)failed=1;
   }
   if(in){if(!failed&&fgetc(in)!=EOF)failed=1;if(ferror(in))failed=1;if(fclose(in))failed=1;}
   if(out){if(ferror(out))failed=1;if(fclose(out))failed=1;}
+  if(sentence_token_file){if(ferror(sentence_token_file))failed=1;if(fclose(sentence_token_file))failed=1;sentence_token_file=NULL;}
   if(failed)InterlockedIncrement(&sentence_break_failed);else InterlockedIncrement(&sentence_break_saved);
 }
 static int __cdecl trace_sentence_break(void *self,const wchar_t *text,unsigned length){
@@ -31,7 +62,7 @@ static int __cdecl trace_sentence_break(void *self,const wchar_t *text,unsigned 
   ReleaseSRWLockExclusive(&sentence_break_lock);int status=original_sentence_break(self,text,length);InterlockedDecrement(&sentence_break_active);return status;
 }
 static int install_sentence_break_probe(void){
-  HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module)return 0;unsigned char *entry=(unsigned char *)module+0x148680;
+  HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");if(!module||!install_sentence_token_trace(module))return 0;unsigned char *entry=(unsigned char *)module+0x148680;
   const unsigned char expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18};if(memcmp(entry,expected,15))return 0;
   unsigned char *tr=VirtualAlloc(NULL,29,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);if(!tr)return 0;memcpy(tr,entry,15);tr[15]=0xff;tr[16]=0x25;memset(tr+17,0,4);uintptr_t back=(uintptr_t)entry+15;memcpy(tr+21,&back,8);original_sentence_break=(SentenceBreakFn)tr;
   unsigned char patch[15]={0x48,0xb8};uintptr_t target=(uintptr_t)trace_sentence_break;memcpy(patch+2,&target,8);patch[10]=0xff;patch[11]=0xe0;patch[12]=patch[13]=patch[14]=0x90;DWORD old;if(!VirtualProtect(entry,15,PAGE_EXECUTE_READWRITE,&old))return 0;

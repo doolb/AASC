@@ -413,3 +413,5 @@
 - ✅ [2026-12-05] 恢复句子扫描空白谓词：`native_sentence_space.mjs` 与无模型隔离探针对原DLL全部65536个UTF-16码元一致，Python 25 / Node 234 项通过。词元及句界状态机仍待复刻，Wine 默认保留。
 
 - ✅ [2026-12-05] 恢复受限句子切分外层：`native_sentence_break.mjs` 和隔离人工对象对照1895组短文本及499码元边界，音频哈希、现有多段链路和 Python 25 / Node 236 项通过。内部扫描字段仍来自原参考，500码元分支和独立拆段待复刻，Wine 默认保留。
+
+- ✅ [2026-12-05] 建立原句子词元隔离追踪：`sentence-break-probe-hook.c` 和 `sentence_token_reference.mjs` 校验1895样本6162事件，重复采集、音频哈希、短句外层回归及 Python 25 / Node 237 项通过。词元和句界状态机仍未独立实现，Wine 默认保留。

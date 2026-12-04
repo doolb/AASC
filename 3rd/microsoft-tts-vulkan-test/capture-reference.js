@@ -739,6 +739,8 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (probeSentenceBreak) {
               const { readSentenceBreakReference } = await import('./sentence_break_reference.mjs');
               readSentenceBreakReference(outputDir);
+              const { readSentenceTokenReference } = await import('./sentence_token_reference.mjs');
+              readSentenceTokenReference(outputDir);
             }
             if (traceKindRawPipeline) {
               const { readKindContextReference } = await import('./kind_context_reference.mjs');

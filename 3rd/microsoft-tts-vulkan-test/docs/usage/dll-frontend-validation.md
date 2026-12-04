@@ -347,3 +347,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 可运行 `npm run probe:dll-sentence-space` 在隔离 Wine 进程中逐码元校验句子空白谓词；此命令不读取模型和授权，不能代表完整拆段。
 
 `npm run capture:sentence-break-probe` 生成受控句子短文本参考，`npm run compare:sentence-break-probe -- .cache/reference-<采集目录后缀>` 核验外层投影；内部扫描偏移和标志仍来自原参考，不能视为独立拆段验收。
+
+新版短句探针同时采集词元事件，执行 `npm run compare:sentence-token-trace -- .cache/reference-<采集目录后缀>` 验证输入、切片、光标及结束计数；旧参考缺少事件文件需重采。此命令仅检查原追踪完整性。
