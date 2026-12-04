@@ -37,3 +37,14 @@ TTS_CPU_ESPEAK=/missing-espeak-native-validation npm --prefix /mnt/AASC run test
 分词 probe 覆盖 800 输入的标签及词列表、全部 65,536 UTF16 字符分类；音节化 probe 覆盖 2575 音素序列（含 519 个原 LTS 输出）。分词独立模块已实现，尚未接入服务，不能把语言词界直接当韵律词界。TN 有限状态网络、词性发音选择、完整韵律和真实 Wine 语速仍未恢复。
 
 新增显式命令 `npm run probe:dll-tn-network`，核对本机 ZhCN/EnUS 网络各8张表、3个池及全部规则的首字符预筛，报告留在 `.cache/dll-tn-network-*`。`filterCases` 是局部预筛判断次数，不是成功规范化的文本数；`elapsedMs` 仅表示两种网络解析加载耗时，不含 Wine 启动、摘要或完整匹配。普通测试使用人工小网络，无 Wine 或模型依赖。TN 模块还没有进入服务，不能用它直接合成或替代现有规范化器。
+
+
+`probe:dll-tn-network` 现在同时对照子规则转移、域过滤和普通字面匹配；`unsupportedStates` 明确列出未实现的词汇上下文状态（本机EnUS为2），不记为成功。新增：
+
+```sh
+npm run probe:dll-tn-prefix
+```
+
+该命令只核对中文普通输入、mode=2、sp:default的前缀存在性和UTF16消费长度，不输出或验证最终规范化读法。556样本含短数字/日期/混合文本、确定性随机输入和最长1024 UTF16边界；长输入匹配到数字前缀不代表整句被正常转换。`elapsedMs` 为独立识别总耗时，不含Wine启动；结果在 `.cache/dll-tn-prefix-*`，不提交。识别器设有状态/步骤限制，明确拒绝超预算和不支持分支；没有重建原同分森林/输出树/脚本或证明原预算行为一致。
+
+本轮普通自测为Python25与Node46项；根目录 `npm run test:tts-cpu` 另验证HTTP/任务16项。服务、实际合成和人工音质未因该研究模块重新验收，Wine仍为默认。

@@ -94,7 +94,80 @@ int main(int argc, char **argv)
             gateDigest = digest(gateDigest, &result, 1); gateCases++;
         }
     }
-    printf("\"cases\":%u,\"digest\":\"%016llx\"}}\n", gateCases, (unsigned long long)gateDigest);
+    printf("\"cases\":%u,\"digest\":\"%016llx\"},", gateCases, (unsigned long long)gateDigest);
+    typedef uint32_t (*TransitionFn)(void *, uint16_t, uint16_t, char, void *, uint64_t, uint16_t *);
+    TransitionFn transitions = (TransitionFn)((uintptr_t)module + 0x1c0b40);
+    uint16_t *output = malloc(65535 * 8);
+    if (!output) return 8;
+    const unsigned capacities[] = {0, 1, 3, 65535};
+    uint64_t transitionDigest = 14695981039346656037ULL, scopeDigest = 14695981039346656037ULL;
+    unsigned transitionCases = 0, scopeCases = 0;
+    typedef uint64_t (*ScopeFn)(void *, uint32_t, const wchar_t *, void *);
+    ScopeFn scope = (ScopeFn)((uintptr_t)module + 0x1c0670);
+    const uint32_t modes[] = {0,1,2,7,0xffffffff};
+    const wchar_t *scopes[] = {NULL,L"",L"sp:default",L"OverallToplevel",L"missing"};
+    for (unsigned rule = 0; rule < ruleCount; rule++) {
+        unsigned char *record = (*(unsigned char ***)(network + 0x40))[rule];
+        unsigned states = *(uint16_t *)(record + 8);
+        for (unsigned state = 0; state < states; state++) {
+            for (unsigned reverse = 0; reverse < 2; reverse++) {
+                for (unsigned capacity = 0; capacity < 4; capacity++) {
+                    uint16_t count = 0;
+                    uint32_t result = transitions(network, (uint16_t)rule, (uint16_t)state, (char)reverse, output, capacities[capacity], &count);
+                    if (count > capacities[capacity] || (result != 0 && result != 122)) return 9;
+                    transitionDigest = digest(transitionDigest, (unsigned char *)&result, 4);
+                    transitionDigest = digest(transitionDigest, (unsigned char *)&count, 2);
+                    transitionDigest = digest(transitionDigest, (unsigned char *)output, count * 6);
+                    transitionCases++;
+                }
+            }
+        }
+        for (unsigned mode = 0; mode < 5; mode++) {
+            for (unsigned domain = 0; domain < 5; domain++) {
+                unsigned char result = scope(record, modes[mode], scopes[domain], network) ? 1 : 0;
+                scopeDigest = digest(scopeDigest, &result, 1); scopeCases++;
+            }
+        }
+    }
+    uint32_t *flags = malloc(65535 * 4);
+    if (!flags) return 8;
+    uint64_t literalDigest = 14695981039346656037ULL;
+    unsigned literalCases = 0;
+    char line[8192], hex[4097];
+    typedef uint32_t (*LiteralFn)(void *, void *, uint16_t, uint16_t, uint16_t, uint32_t, void *, void *, uint16_t, uint16_t *);
+    LiteralFn literal = (LiteralFn)((uintptr_t)module + 0x1c0c3c);
+    while (fgets(line, sizeof(line), stdin)) {
+        unsigned rule, state, offset, capacity;
+        if (sscanf(line, "%u %u %u %u %4096s", &rule, &state, &offset, &capacity, hex) != 5 || rule >= ruleCount || capacity > 65535) return 10;
+        unsigned char *record = (*(unsigned char ***)(network + 0x40))[rule];
+        if (state >= *(uint16_t *)(record + 8)) return 10;
+        size_t digits = strcmp(hex, "-") ? strlen(hex) : 0;
+        if (digits % 4 || digits > 4096 || offset > digits / 4) return 10;
+        uint16_t text[1025] = {0};
+        for (size_t index = 0; index < digits / 4; index++) {
+            char part[5] = {0}; char *end;
+            memcpy(part, hex + index * 4, 4);
+            unsigned long code = strtoul(part, &end, 16);
+            if (*end || !code || code > 65535) return 10;
+            text[index] = (uint16_t)code;
+        }
+        // 普通文本字面分支不调用输入带虚方法；上下文分支由调用方明确排除并记录。
+        memset(tape, 0, sizeof(tape));
+        *(void **)(tape + 0x10) = text;
+        *(uint16_t *)(tape + 0x18) = (uint16_t)(digits / 4);
+        uint16_t count = 0;
+        uint32_t result = literal(network, tape, (uint16_t)offset, (uint16_t)rule, (uint16_t)state, 0, output, flags, (uint16_t)capacity, &count);
+        if (count > capacity || (result != 0 && result != 0x80004005)) return 11;
+        literalDigest = digest(literalDigest, (unsigned char *)&result, 4);
+        literalDigest = digest(literalDigest, (unsigned char *)&count, 2);
+        literalDigest = digest(literalDigest, (unsigned char *)output, count * 8);
+        literalDigest = digest(literalDigest, (unsigned char *)flags, count * 4);
+        literalCases++;
+    }
+    printf("\"transitions\":{\"cases\":%u,\"digest\":\"%016llx\"},\"scopes\":{\"cases\":%u,\"digest\":\"%016llx\"},\"literals\":{\"cases\":%u,\"digest\":\"%016llx\"}}\n",
+        transitionCases, (unsigned long long)transitionDigest, scopeCases, (unsigned long long)scopeDigest, literalCases, (unsigned long long)literalDigest);
+    free(flags);
+    free(output);
     // 原对象持有资源视图；由隔离进程统一回收，避免跨 CRT 释放原对象。
     return 0;
 }

@@ -83,3 +83,81 @@ test('TN 原规则预筛区分UTF16字符、末尾位置和结构化输入', () 
     assert.throws(() => network.canStart(...args), /格式无效/u);
   }
 });
+
+// 人工小图：一个状态，两条子规则边（中间禁用边）及一个字面转移。
+function graphFixture() {
+  const header = Buffer.alloc(60);
+  header.write('7890338c86fbeb4084de7fb7add37406', 0, 'hex');
+  header.writeUInt32LE(1, 16); header.writeUInt32LE(1, 20); header.writeUInt16LE(1, 24);
+  [1, 4, 2, 3, 0, 0, 0].forEach((count, index) => header.writeUInt32LE(count, 28 + index * 4));
+  const rule = Buffer.alloc(64); rule.writeUInt16LE(1, 8);
+  rule.writeUInt32LE(1, 32); rule.writeUInt32LE(17, 24); rule.writeUInt32LE(2, 48);
+  const state = Buffer.alloc(12); state.writeUInt32LE(8, 4); state.writeUInt16LE(3, 8);
+  const arcs = Buffer.alloc(64);
+  for (let index = 0; index < 3; index += 1) {
+    arcs.writeUInt16LE(index, index * 16); arcs.writeUInt16LE(65535, index * 16 + 2);
+    arcs.writeUInt16LE(10 + index, index * 16 + 8); arcs.writeUInt16LE(20 + index, index * 16 + 10);
+    arcs.writeUInt16LE(index === 1 ? 65535 : 5 + index, index * 16 + 12);
+  }
+  arcs.writeUInt16LE(3, 48); arcs.writeUInt16LE(65535, 50); arcs.writeUInt32LE(1, 52); arcs.writeUInt32LE(1, 60);
+  const groups = Buffer.alloc(8); groups.writeUInt32LE(28); groups.writeUInt32LE(36, 4);
+  const tokens = Buffer.alloc(84);
+  for (let index = 0; index < 3; index += 1) {
+    tokens.writeUInt32LE(1, index * 28 + 4); tokens.writeUInt32LE(17, index * 28 + 8);
+    tokens.writeUInt16LE(9, index * 28 + 12); tokens.writeUInt16LE(12 - index * 3, index * 28 + 20);
+  }
+  tokens.writeUInt32LE(1, 16);
+  const strings = Buffer.from('\0OverallToplevel\0imaginary\0', 'utf16le');
+  const lists = Buffer.alloc(48);
+  lists.writeUInt32LE(4, 8); [0x12340000, 1, 2, 3].forEach((value, index) => lists.writeUInt32LE(value, 12 + index * 4));
+  lists.writeUInt32LE(1, 28); lists.writeUInt32LE(0, 32);
+  lists.writeUInt32LE(2, 36); lists.writeUInt32LE(1, 40); lists.writeUInt32LE(2, 44);
+  const frame = (bytes) => { const prefix = Buffer.alloc(8); prefix.writeUInt32LE(1); prefix.writeUInt32LE(bytes.length, 4); return Buffer.concat([prefix, bytes]); };
+  return Buffer.concat([header, rule, state, arcs, groups, tokens, frame(strings), frame(strings), frame(lists), Buffer.alloc(4)]);
+}
+
+test('TN 子规则边保留低16位索引、禁用代价、双方向及容量不足的部分结果', () => {
+  const model = parseNativeTnNetwork(graphFixture());
+  assert.equal(model.stateCount(0), 1);
+  assert.deepEqual(model.transitions(0, 0), { status: 0, entries: [{ label: 10, target: 65535, cost: 5 }, { label: 12, target: 65535, cost: 7 }] });
+  assert.deepEqual(model.transitions(0, 0, true, 1), { status: 122, entries: [{ label: 20, target: 65535, cost: 5 }] });
+  assert.deepEqual(model.transitions(0, 0, false, 0), { status: 122, entries: [] });
+  for (const args of [[1, 0], [0, 1], [0, -1], [0, 0, 1], [0, 0, false, -1], [0, 0, false, 65536]]) assert.throws(() => model.transitions(...args), /格式无效/u);
+});
+
+test('TN 顶层域匹配严格区分模式、空域和空字符串，普通规则直接放行', () => {
+  const bytes = graphFixture(), model = parseNativeTnNetwork(bytes);
+  assert.equal(model.acceptsScope(0, 0, 'imaginary'), true);
+  assert.equal(model.acceptsScope(0, 2, 'imaginary'), true);
+  assert.equal(model.acceptsScope(0, 1, 'imaginary'), false);
+  assert.equal(model.acceptsScope(0, 2, null), true);
+  assert.equal(model.acceptsScope(0, 2, ''), false);
+  assert.equal(model.acceptsScope(0, 2, 'Imaginary'), false);
+  bytes.writeUInt32LE(0, 60 + 32);
+  assert.equal(parseNativeTnNetwork(bytes).acceptsScope(0, 7, 'other'), true);
+  assert.throws(() => model.acceptsScope(0, 1.5), /格式无效/u);
+});
+
+test('TN 字面项保留最小输出代价、ASCII大小写及输入位置和容量', () => {
+  const model = parseNativeTnNetwork(graphFixture());
+  const entry = { arc: 3, target: 65535, consumed: 9, cost: 6, flag: 0 };
+  assert.deepEqual(model.literalInputs(0, 0), ['imaginary']);
+  assert.deepEqual(model.matchLiterals(0, 0, 'IMAGINARY'), { status: 0, entries: [entry] });
+  assert.deepEqual(model.matchLiterals(0, 0, '!imaginary', 1), { status: 0, entries: [entry] });
+  assert.deepEqual(model.matchLiterals(0, 0, 'imaginary', 0, 0), { status: 0x80004005, entries: [] });
+  assert.deepEqual(model.matchLiterals(0, 0, 'imaginar'), { status: 0, entries: [] });
+  assert.deepEqual(model.matchLiterals(0, 0, 'imaginary', 9), { status: 0, entries: [] });
+  for (const args of [[0, 0, 'a\0'], [0, 0, 'a', 2], [0, 0, 'a', 0, -1]]) assert.throws(() => model.matchLiterals(...args), /格式无效/u);
+});
+
+test('TN 拒绝跨表坏引用及尚未复刻的上下文分支', () => {
+  const mutations = [
+    (b) => b.writeUInt32LE(99, 64),
+    (b) => b.writeUInt32LE(999, 72),
+    (b) => b.writeUInt32LE(9, 128),
+    (b) => b.writeUInt16LE(65535, 132)
+  ];
+  for (const mutate of mutations) { const bytes = graphFixture(); mutate(bytes); const model = parseNativeTnNetwork(bytes); assert.throws(() => model.transitions(0, 0), /格式无效/u); }
+  const bytes = graphFixture(); bytes.writeUInt32LE(2, 60 + 64 + 12 + 64 + 8 + 4);
+  assert.throws(() => parseNativeTnNetwork(bytes).matchLiterals(0, 0, 'imaginary'), /尚未实现/u);
+});

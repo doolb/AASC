@@ -72,10 +72,56 @@ export function parseNativeTnNetwork(input) {
   const checkTable = (index) => {
     if (!Number.isInteger(index) || index < 0 || index >= tables.length) throw invalid();
   };
+  const ruleBase = (rule) => {
+    if (!Number.isInteger(rule) || rule < 0 || rule >= counts[0]) throw invalid();
+    return rule * 64;
+  };
+  const stateRecord = (rule, state) => {
+    const base = ruleBase(rule);
+    if (!Number.isInteger(state) || state < 0 || state >= tables[0].readUInt16LE(base + 8)) throw invalid();
+    const index = tables[0].readUInt32LE(base + 4) + state;
+    if (index >= counts[1]) throw invalid();
+    return index * 12;
+  };
+  const listItems = (offset) => {
+    if (!Number.isInteger(offset) || !listStarts.has(offset)) throw invalid();
+    const count = pools[2].readUInt32LE(offset);
+    return Array.from({ length: count }, (_, index) => pools[2].readUInt32LE(offset + 4 + index * 4));
+  };
+  const groupItems = (group) => {
+    if (group >= counts[3]) throw invalid();
+    return listItems(tables[3].readUInt32LE(group * 4)).map((index) => {
+      if (index >= counts[4]) throw invalid();
+      return index * 28;
+    });
+  };
+  const literalArcs = (rule, state) => {
+    const base = ruleBase(rule), offset = stateRecord(rule, state), start = tables[1].readUInt16LE(offset + 8);
+    const items = listItems(tables[1].readUInt32LE(offset + 4));
+    if (start > items.length) throw invalid();
+    return items.slice(start).map((item) => {
+      const index = tables[0].readUInt32LE(base + 12) + (item & 65535);
+      if (index >= counts[2]) throw invalid();
+      const arc = index * 16;
+      if (![1, 2].includes(tables[2].readUInt32LE(arc + 4))) throw invalid();
+      const inputItems = groupItems(tables[2].readUInt32LE(arc + 8));
+      const outputItems = groupItems(tables[2].readUInt32LE(arc + 12));
+      let cost = 65535;
+      for (const output of outputItems) cost = Math.min(cost, tables[4].readUInt16LE(output + 20));
+      const literals = inputItems.map((input) => {
+        if (tables[4].readUInt32LE(input + 4) !== 1) throw new Error('原TN词汇上下文或外部函数匹配尚未实现');
+        const at = tables[4].readUInt32LE(input + 8), length = tables[4].readUInt16LE(input + 12);
+        if (at * 2 + length * 2 > pools[0].length) throw invalid();
+        return { text: pools[0].toString('utf16le', at * 2, (at + length) * 2), ignoreCase: tables[4].readUInt32LE(input + 16) !== 0 };
+      });
+      return { arc: tables[2].readUInt16LE(arc), target: tables[2].readUInt16LE(arc + 2), cost, literals };
+    });
+  };
+  const foldAscii = (value) => value.replace(/[A-Z]/gu, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
   return Object.freeze({
     counts: Object.freeze(counts), strides: STRIDES, versions: Object.freeze(versions), markers: Object.freeze(markers),
     byteLength: bytes.length,
-    /** 原 0x1c18c0 的首字符预筛；后续递归匹配/脚本/输出树尚未实现。 */
+    /** 原 0x1c18c0 的首字符预筛；仅用于判断是否尝试规则，不代表完整规范化。 */
     canStart(rule, text, offset = 0, structured = false) {
       if (!Number.isInteger(rule) || rule < 0 || rule >= counts[0] || typeof text !== 'string' ||
           text.length > 1024 || text.includes('\0') || !Number.isInteger(offset) || offset < 0 || offset > text.length ||
@@ -92,6 +138,61 @@ export function parseNativeTnNetwork(input) {
         if (value === code) return true;
       }
       throw invalid();
+    },
+    stateCount(rule) { return tables[0].readUInt16LE(ruleBase(rule) + 8); },
+    /** 原 0x1c0b40：只展开子规则边，原顺序、方向和容量不足时的部分结果均保留。 */
+    transitions(rule, state, reverse = false, capacity = 65535) {
+      if (typeof reverse !== 'boolean' || !Number.isInteger(capacity) || capacity < 0 || capacity > 65535) throw invalid();
+      const base = ruleBase(rule), offset = stateRecord(rule, state);
+      const list = tables[1].readUInt32LE(offset + 4), count = tables[1].readUInt16LE(offset + 8);
+      if (!listStarts.has(list) || count > pools[2].readUInt32LE(list)) throw invalid();
+      const entries = [];
+      for (let index = 0; index < count; index += 1) {
+        // 原循环每次前进4字节，但只使用低16位编号，不能按完整uint32索引。
+        const arc = tables[0].readUInt32LE(base + 12) + pools[2].readUInt16LE(list + 4 + index * 4);
+        if (arc >= counts[2]) throw invalid();
+        const start = arc * 16, cost = tables[2].readUInt16LE(start + 12);
+        if (cost === 65535) continue;
+        if (entries.length >= capacity) return { status: 122, entries };
+        entries.push({ label: tables[2].readUInt16LE(start + (reverse ? 10 : 8)),
+          target: tables[2].readUInt16LE(start + 2), cost });
+      }
+      return { status: 0, entries };
+    },
+    /** 原 0x1c0670：非顶层规则不受域约束，空域与空字符串是两种不同请求。 */
+    acceptsScope(rule, mode = 0, scope = null) {
+      const base = ruleBase(rule);
+      if (!Number.isInteger(mode) || mode < 0 || mode > 0xffffffff ||
+          (scope !== null && (typeof scope !== 'string' || scope.length > 8192 || scope.includes('\0')))) throw invalid();
+      if (tables[0].readUInt32LE(base + 32) === 0) return true;
+      const ownMode = tables[0].readUInt32LE(base + 48);
+      if (mode !== 0 && ownMode !== 0 && mode !== ownMode) return false;
+      if (scope === null) return true;
+      const offset = tables[0].readUInt32LE(base + 24);
+      if (offset === 0 || offset >= pools[0].length / 2) return false;
+      let end = offset * 2;
+      while (end < pools[0].length && pools[0].readUInt16LE(end) !== 0) end += 2;
+      if (end === pools[0].length) throw invalid();
+      return pools[0].toString('utf16le', offset * 2, end) === scope;
+    },
+    /** 研究查询：列出原普通文本候选；不支持的上下文分支明确报错。 */
+    literalInputs(rule, state) { return literalArcs(rule, state).flatMap((arc) => arc.literals.map((item) => item.text)); },
+    /** 原终结项的普通文本字面分支，不包含结构化输入和词汇上下文。 */
+    matchLiterals(rule, state, text, offset = 0, capacity = 65535) {
+      if (typeof text !== 'string' || text.length > 1024 || text.includes('\0') || !Number.isInteger(offset) ||
+          offset < 0 || offset > text.length || !Number.isInteger(capacity) || capacity < 0 || capacity > 65535) throw invalid();
+      const entries = [];
+      for (const arc of literalArcs(rule, state)) {
+        if (arc.cost === 65535) continue;
+        for (const literal of arc.literals) {
+          const candidate = text.slice(offset, offset + literal.text.length);
+          if (candidate.length !== literal.text.length || (candidate !== literal.text &&
+              (!literal.ignoreCase || foldAscii(candidate) !== foldAscii(literal.text)))) continue;
+          if (entries.length >= capacity) return { status: 0x80004005, entries };
+          entries.push({ arc: arc.arc, target: arc.target, consumed: literal.text.length, cost: arc.cost, flag: 0 });
+        }
+      }
+      return { status: 0, entries };
     },
     tableBytes(index) { checkTable(index); return Buffer.from(tables[index]); },
     record(index, row) {
