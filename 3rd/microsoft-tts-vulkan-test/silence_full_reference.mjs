@@ -17,18 +17,32 @@ export function readSilenceFullReference(directory){
     const header=/^status=(-?\d+) before=(\d+) after=(\d+) first=(\d+) last=(\d+)$/u.exec(lines.shift());if(!header)throw invalid();
     const [,status,beforeCount,afterCount,first,last]=header.map(Number);
     if(beforeCount<1||beforeCount>1024||afterCount<1||afterCount>1024||lines.length!==beforeCount+afterCount||first<1||last>actions.length||first>last+1)throw invalid();
-    const words=lines.map((line)=>{
-      const match=/^(-?\d+) (-?\d+) (\d+) (\d+) (\d+) (\d+) ([01]) ([01]) ([01]) (\d+) ([0-9a-f]+)$/u.exec(line);if(!match||match[11].length%4||match[11].length>2048)throw invalid();
-      const [id,owner,kind,state,level,duration,linked,skip,pronPointer,language]=match.slice(1,11).map(Number);
-      if([id,owner,kind,state,level,duration].some((value)=>!Number.isSafeInteger(value)))throw invalid();
-      if(language>0xffff)throw invalid();
-      return {id,owner,kind,state,level,duration,linked,skip,pronPointer,language,text:match[11]};
+    const words=lines.map((line,wordIndex)=>{
+      const fields=line.split(' '),isBefore=wordIndex<beforeCount;
+      if(fields.length!==(isBefore?17:11))throw invalid();
+      const text=fields.pop();if(!/^[0-9a-f]+$/u.test(text)||text.length%4||text.length>2048)throw invalid();
+      if(fields.some((field)=>!/^[-]?\d+$/u.test(field)||!Number.isSafeInteger(Number(field))))throw invalid();
+      const [id,owner,kind,state,level,duration,linked,skip,pronPointer,language,...extra]=fields.map(Number);
+      if(language<0||language>0xffff||![linked,skip,pronPointer].every((value)=>value===0||value===1))throw invalid();
+      const result={id,owner,kind,state,level,duration,linked,skip,pronPointer,language,text};
+      if(isBefore){
+        const [explicitDuration,overrideFlag,hasAttribute,parent,pronNonempty,special]=extra;
+        if([hasAttribute,pronNonempty,special].some((value)=>value!==0&&value!==1)||parent<0||parent>2)throw invalid();
+        result.input={explicitDuration,overrideFlag,hasAttribute:!!hasAttribute,parent:['none','self','other'][parent],pronNonempty:!!pronNonempty,special:!!special};
+      }
+      return result;
     });
-    const events=[];
+    const events=[];let config;
+    if(first!==last)throw invalid();
     for(let number=first;number<=last;number++){
       if(used.has(number))throw invalid();used.add(number);
       const map=readLines(path.join(directory,`silence-full-map-${number}.txt`));
       const mh=/^final=(\d+) count=(\d+)$/u.exec(map.shift());const action=actions[number-1];
+      const configFields=map.shift()?.split(' ');
+      if(!configFields||configFields.shift()!=='config'||configFields.length<4||configFields.some((field)=>!/^\d+$/u.test(field)||Number(field)>0xffffffff))throw invalid();
+      const [isNull,count,scalePercent,overrideDuration,...durations]=configFields.map(Number);
+      if(isNull>1||count>64||durations.length!==count||(isNull&&count))throw invalid();
+      config=isNull?null:{durations,scalePercent,overrideDuration};
       if(!mh||Number(mh[1])!==index+1||Number(mh[2])!==map.length||map.length!==action.events.length||action.mode!=='natural'||action.status<0)throw invalid();
       for(let i=0;i<map.length;i++){
         if(!/^-?\d+$/u.test(map[i]))throw invalid();const source=Number(map[i]);
@@ -36,7 +50,7 @@ export function readSilenceFullReference(directory){
         events.push({source,...action.events[i]});
       }
     }
-    return {status,before:words.slice(0,beforeCount),after:words.slice(beforeCount),events};
+    return {status,before:words.slice(0,beforeCount),after:words.slice(beforeCount),config,events};
   });
   const files=fs.readdirSync(directory).filter((name)=>/^silence-full-map-\d+\.txt$/u.test(name));
   if(files.length!==used.size||files.some((file)=>!used.has(Number(/^silence-full-map-(\d+)\.txt$/u.exec(file)[1]))))throw invalid();

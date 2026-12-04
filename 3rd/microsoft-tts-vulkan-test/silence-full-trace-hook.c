@@ -1,9 +1,10 @@
 /* 同次隔离参考：将原最终词链与时长事件按对象身份转换成有界索引。 */
 typedef int (__cdecl *SilenceFullFn)(void *,void *,void *);
 static SilenceFullFn original_silence_full;
-typedef struct {void *pointer;int id,owner;unsigned kind,state,level,duration,linked,skip,pron_pointer,language;wchar_t text[513];} SilenceFullWord;
+typedef struct {void *pointer;int id,owner;unsigned kind,state,level,duration,linked,skip,pron_pointer,language,explicit_value,flag,attribute,parent,pron_nonempty,special;wchar_t text[513];} SilenceFullWord;
 static SilenceFullWord silence_full_before[1024];static unsigned silence_full_before_count;
 static LONG silence_full_number;static int silence_full_enabled,silence_full_bad;
+static struct {unsigned is_null,count,scale,override_value,values[64];} silence_full_config;
 static int collect_silence_full(uintptr_t base,void *utterance,SilenceFullWord *words,unsigned *count,int after)
 {
     typedef void *(__cdecl *CastFn)(void *,int,void *,void *,int);
@@ -17,8 +18,12 @@ static int collect_silence_full(uintptr_t base,void *utterance,SilenceFullWord *
         out->kind=*(unsigned *)(word+0xb8);out->state=*(unsigned *)(word+0x328);out->level=*(unsigned *)(word+0x334);
         out->duration=*(unsigned *)(word+0x2e8);out->linked=*(void **)(word+0x3b8)!=NULL;
         uintptr_t *v=*(uintptr_t **)word;out->skip=((int (__cdecl *)(void *))v[0x300/8])(word)!=0;
-        out->pron_pointer=((void *(__cdecl *)(void *))v[0xf0/8])(word)!=NULL;
+        const wchar_t *pron=((const wchar_t *(__cdecl *)(void *))v[0xf0/8])(word);out->pron_pointer=pron!=NULL;
         out->language=((unsigned (__cdecl *)(void *))v[0x38/8])(word)&0xffffu;
+        out->explicit_value=*(unsigned *)(word+0x2ec);out->flag=*(unsigned *)(word+0x3c0);
+        out->attribute=((void *(__cdecl *)(void *))v[0x120/8])(word)!=NULL;
+        void *parent=*(void **)(word+0x268);out->parent=parent?(word==*(void **)((char *)parent+8)?1:2):0;
+        out->pron_nonempty=pron&&*pron?1:0;out->special=((int (__cdecl *)(void *))v[0x308/8])(word)!=0;
         const wchar_t *text=*(const wchar_t **)(word+0xd0);if(!text)return 0;unsigned length=0;
         while(length<513 && text[length]){if(length<512)out->text[length]=text[length];length++;}
         if(!length || length>512)return 0;
@@ -34,6 +39,17 @@ static int collect_silence_full(uintptr_t base,void *utterance,SilenceFullWord *
     }
     return *count>0;
 }
+static void begin_silence_full_action(void *config)
+{
+    if(!silence_full_enabled)return;
+    memset(&silence_full_config,0,sizeof(silence_full_config));silence_full_config.is_null=config==NULL;
+    if(config){
+        char *c=config;size_t count=*(size_t *)(c+0x10);unsigned *values=*(unsigned **)(c+8);
+        if(count>64 || (count&&!values)){silence_full_bad=1;return;}
+        silence_full_config.count=(unsigned)count;silence_full_config.scale=*(unsigned *)(c+0x30);silence_full_config.override_value=*(unsigned *)(c+0x28);
+        for(unsigned i=0;i<count;i++)silence_full_config.values[i]=values[i];
+    }
+}
 static void record_silence_full_action(LONG number,SilenceActionEvent *events,unsigned count)
 {
     if(!silence_full_enabled)return;
@@ -41,6 +57,9 @@ static void record_silence_full_action(LONG number,SilenceActionEvent *events,un
     if(!size || size>=sizeof(directory)){silence_full_bad=1;return;}
     snprintf(filename,sizeof(filename),"%s\\silence-full-map-%ld.txt",directory,(long)number);FILE *file=fopen(filename,"wb");if(!file){silence_full_bad=1;return;}
     if(fprintf(file,"final=%ld count=%u\n",(long)silence_full_number,count)<0)silence_full_bad=1;
+    if(fprintf(file,"config %u %u %u %u",silence_full_config.is_null,silence_full_config.count,silence_full_config.scale,silence_full_config.override_value)<0)silence_full_bad=1;
+    for(unsigned i=0;i<silence_full_config.count;i++)if(fprintf(file," %u",silence_full_config.values[i])<0)silence_full_bad=1;
+    if(fprintf(file,"\n")<0)silence_full_bad=1;
     for(unsigned i=0;i<count;i++){
         int id=-1;for(unsigned j=0;j<silence_full_before_count;j++)if(events[i].word==silence_full_before[j].pointer)id=(int)j;
         if(fprintf(file,"%d\n",id)<0)silence_full_bad=1;
@@ -67,6 +86,7 @@ static int __cdecl trace_silence_full(void *self,void *utterance,void *state)
             SilenceFullWord *items=phase?after:silence_full_before;unsigned count=phase?after_count:silence_full_before_count;
             for(unsigned i=0;i<count;i++){
                 SilenceFullWord *w=&items[i];if(fprintf(file,"%d %d %u %u %u %u %u %u %u %u ",w->id,w->owner,w->kind,w->state,w->level,w->duration,w->linked,w->skip,w->pron_pointer,w->language)<0)silence_full_bad=1;
+                if(!phase && fprintf(file,"%u %u %u %u %u %u ",w->explicit_value,w->flag,w->attribute,w->parent,w->pron_nonempty,w->special)<0)silence_full_bad=1;
                 for(unsigned k=0;w->text[k];k++)if(fprintf(file,"%04x",(unsigned)w->text[k])<0)silence_full_bad=1;
                 if(fprintf(file,"\n")<0)silence_full_bad=1;
             }

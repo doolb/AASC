@@ -6,7 +6,8 @@ export function applyNativeSilenceFull(words,events){
   if(!Array.isArray(words)||!words.length||words.length>1024||!Array.isArray(events)||events.length>1024)throw new Error('原静音词链输入无效');
   const sources=words.map((word,index)=>{
     if(!word||word.id!==index||word.owner!==-1||word.linked!==0||!Number.isInteger(word.kind)||!Number.isInteger(word.state)||!Number.isInteger(word.level)||!Number.isInteger(word.duration)||typeof word.text!=='string')throw new Error('原静音词对象未覆盖');
-    return {...word};
+    const {input,...source}=word;
+    return source;
   });
   const candidates=nativeSilenceCandidates(sources);
   if(JSON.stringify(candidates)!==JSON.stringify(events.map((event)=>event.source)))throw new Error('原静音候选与调用顺序不一致，当前上下文未覆盖');
