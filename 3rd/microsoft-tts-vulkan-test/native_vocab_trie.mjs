@@ -87,6 +87,28 @@ export function parseNativeVocabTrie(input) {
       }
       throw invalid();
     },
+    *words(maximumSteps = 2000000) {
+      if (!Number.isSafeInteger(maximumSteps) || maximumSteps < 1 || maximumSteps > 10000000) throw invalid();
+      // 兄弟游标先入栈，确保孩子先访问，和原排名顺序一致。
+      const stack = [{ cursor: { at: stream, end: 0 }, prefix: '' }];
+      let rank = 0;
+      while (stack.length) {
+        if (--maximumSteps < 0 || stack.length > 1024) throw invalid();
+        const { cursor, prefix } = stack.pop();
+        const item = node(cursor);
+        if (item.flags & 1) {
+          if (rank >= count) throw invalid();
+          yield { index: rank++, word: prefix + item.char };
+        }
+        skip(cursor, item);
+        if (!(item.flags & 2)) stack.push({ cursor: { ...cursor }, prefix });
+        if (item.flags & 0x10) {
+          if (prefix.length >= 511) throw invalid();
+          stack.push({ cursor: { at: child(cursor, item), end: 0 }, prefix: prefix + item.char });
+        }
+      }
+      if (rank !== count) throw invalid();
+    },
     wordAt(rank, budget = { left: 200000 }) {
       if (!Number.isInteger(rank) || rank < 0 || rank >= count) throw new Error('词汇索引无效');
       const cursor = { at: stream, end: 0 }; let word = '';

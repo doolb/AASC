@@ -284,3 +284,5 @@
   - `post-wordbreaker-match-hook.c`、`post_wordbreaker_match.mjs`、`compare_post_wordbreaker_match.mjs`；三句14次调用中3次原选中精确规则一致、1次词中前缀，另外11次待验证。相同参考音频哈希、规范化追踪回归及Python25、Node141通过。
 - ✅ [2026-12-05] 增加独立单星模板Trie匹配及原函数批量比较。
   - `native_post_wordbreaker.mjs`、`post-template-probe-hook.c`、`post_template_samples.mjs`、`post_template_reference.mjs`、`compare_post_template.mjs`；155模板/11701组、11360命中和11022捕获与原DLL一致，同句音频哈希及Python25、Node143通过。启动枚举约8.4秒；多星、输入星号和词链上下文仍待处理。
+- ✅ [2026-12-05] 优化压缩Trie顺序遍历，减少后分词模板准备时间。
+  - `native_vocab_trie.mjs`、`native_post_wordbreaker.mjs`；108578项排名与旧查询全部一致，重采11701组原模板参考通过，三次准备157/86/64毫秒；Python25、Node143通过。

@@ -17,6 +17,11 @@ function trieFixture() {
 test('压缩词序保留终结节点排名，并拒绝越界码与截断', () => {
   const bytes = trieFixture(), trie = parseNativeVocabTrie(bytes);
   assert.equal(trie.count, 2); assert.equal(trie.wordAt(0), 'a'); assert.equal(trie.wordAt(1), 'b');
+  assert.deepEqual([...trie.words()], [{ index: 0, word: 'a' }, { index: 1, word: 'b' }]);
+  assert.throws(() => [...trie.words(1)], /无效/u);
+  assert.throws(() => [...trie.words(0)], /无效/u);
+  const wrongCount = trieFixture(); wrongCount.writeUInt32LE(3, 20);
+  assert.throws(() => [...parseNativeVocabTrie(wrongCount).words()], /无效/u);
   bytes.fill(0); assert.equal(trie.wordAt(1), 'b');
   for (const rank of [-1, 2, 0.5]) assert.throws(() => trie.wordAt(rank), /无效/u);
   const broken = trieFixture(); broken[60] = 2;
@@ -97,4 +102,5 @@ test('压缩Trie直接查询保持最长前缀、兄弟节点和不匹配终止'
   for (const text of ['a', 'ac', 'b']) assert.deepEqual(trie.lookup(text), { index: -1, matched: 0 });
   for (const text of ['', '\0', 'a'.repeat(513), null]) assert.throws(() => trie.lookup(text), /无效/u);
   assert.equal(trie.wordAt(0), 'aa'); assert.equal(trie.wordAt(1), 'ab');
+  assert.deepEqual([...trie.words()], [{ index: 0, word: 'aa' }, { index: 1, word: 'ab' }]);
 });

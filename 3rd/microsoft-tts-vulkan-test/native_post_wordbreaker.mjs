@@ -40,11 +40,11 @@ export function parseNativePostWordbreaker(input) {
       if (!Number.isInteger(index) || index < 0 || index >= count) throw invalid();
       return replacements[index];
     },
-    createTemplateMatcher({ maximumEnumerationSteps = 80000000 } = {}) {
-      if (!Number.isSafeInteger(maximumEnumerationSteps) || maximumEnumerationSteps < 1 || maximumEnumerationSteps > 120000000) throw invalid();
-      const budget = { left: maximumEnumerationSteps }, templates = [];
-      for (let index = 0; index < count; index += 1) {
-        const pattern = trie.wordAt(index, budget), star = pattern.indexOf('*');
+    createTemplateMatcher({ maximumEnumerationSteps = 2000000 } = {}) {
+      if (!Number.isSafeInteger(maximumEnumerationSteps) || maximumEnumerationSteps < 1 || maximumEnumerationSteps > 10000000) throw invalid();
+      const templates = [];
+      for (const { index, word: pattern } of trie.words(maximumEnumerationSteps)) {
+        const star = pattern.indexOf('*');
         if (star < 0) continue;
         if (star !== pattern.lastIndexOf('*') || templates.length >= 2048) throw invalid();
         const before = pattern.slice(0, star), after = pattern.slice(star + 1);
