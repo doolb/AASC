@@ -20,7 +20,7 @@ export function applyNativeSilenceFull(words,events){
     const action=selectNativeSilenceAction(duration,false,event.following);
     if(action==='insert'){
       source.linked=1;
-      inserted.set(event.source,{id:-1,owner:event.source,kind:3,state:source.state,level:source.level,duration,linked:0,skip:1,pronPointer:1,language:source.language,text:'0020'});
+      inserted.set(event.source,{id:-1,owner:event.source,kind:3,state:source.state,level:source.level,duration,linked:0,skip:1,pronPointer:1,language:source.language,marker:0,text:'0020'});
     } else if(action!=='none')throw new Error('原静音动作未覆盖');
   }
   return sources.flatMap((source)=>inserted.has(source.id)?[source,inserted.get(source.id)]:[source]);

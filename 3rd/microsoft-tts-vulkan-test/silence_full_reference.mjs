@@ -19,16 +19,16 @@ export function readSilenceFullReference(directory){
     if(beforeCount<1||beforeCount>1024||afterCount<1||afterCount>1024||lines.length!==beforeCount+afterCount||first<1||last>actions.length||first>last+1)throw invalid();
     const words=lines.map((line,wordIndex)=>{
       const fields=line.split(' '),isBefore=wordIndex<beforeCount;
-      if(fields.length!==(isBefore?17:11))throw invalid();
+      if(fields.length!==(isBefore?21:12))throw invalid();
       const text=fields.pop();if(!/^[0-9a-f]+$/u.test(text)||text.length%4||text.length>2048)throw invalid();
       if(fields.some((field)=>!/^[-]?\d+$/u.test(field)||!Number.isSafeInteger(Number(field))))throw invalid();
-      const [id,owner,kind,state,level,duration,linked,skip,pronPointer,language,...extra]=fields.map(Number);
+      const [id,owner,kind,state,level,duration,linked,skip,pronPointer,language,marker,...extra]=fields.map(Number);
       if(language<0||language>0xffff||![linked,skip,pronPointer].every((value)=>value===0||value===1))throw invalid();
-      const result={id,owner,kind,state,level,duration,linked,skip,pronPointer,language,text};
+      const result={id,owner,kind,state,level,duration,linked,skip,pronPointer,language,marker,text};
       if(isBefore){
-        const [explicitDuration,overrideFlag,hasAttribute,parent,pronNonempty,special]=extra;
+        const [explicitDuration,overrideFlag,hasAttribute,parent,pronNonempty,special,boundary,boundaryLocked,strength]=extra;
         if([hasAttribute,pronNonempty,special].some((value)=>value!==0&&value!==1)||parent<0||parent>2)throw invalid();
-        result.input={explicitDuration,overrideFlag,hasAttribute:!!hasAttribute,parent:['none','self','other'][parent],pronNonempty:!!pronNonempty,special:!!special};
+        result.input={explicitDuration,overrideFlag,hasAttribute:!!hasAttribute,parent:['none','self','other'][parent],pronNonempty:!!pronNonempty,special:!!special,boundary,boundaryLocked,strength};
       }
       return result;
     });

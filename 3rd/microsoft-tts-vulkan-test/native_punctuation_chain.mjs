@@ -8,7 +8,7 @@ export function applyNativePunctuationChain(words, options) {
   for (const word of result) {
     if (!word || ![0,1,3,4].includes(word.kind) || !Number.isInteger(word.subtype) || ![0,1].includes(word.skip) ||
         ![0,1].includes(word.hasPron) || word.special !== 0 || ![0,1].includes(word.guardA) || ![0,1].includes(word.guardB) ||
-        !Number.isInteger(word.state) || !Number.isInteger(word.level) || !Number.isInteger(word.marker) ||
+        word.stateLocked !== 0 || !Number.isInteger(word.state) || !Number.isInteger(word.level) || !Number.isInteger(word.marker) ||
         ((word.kind === 0 || word.kind === 4) && ![-1,0].includes(word.attributeType))) throw new Error('原标点阶段词对象未覆盖');
   }
   for (let index = 0; index < result.length; index += 1) {

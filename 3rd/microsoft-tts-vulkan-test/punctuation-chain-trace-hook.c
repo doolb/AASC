@@ -1,7 +1,7 @@
 /* 隔离参考：采集原标点处理阶段前后的可观察字段。 */
 typedef int (__cdecl *PunctuationChainFn)(void *,void *);
 static PunctuationChainFn original_punctuation_chain;
-typedef struct {unsigned kind;int subtype,skip,special,attribute_type,guard_a,guard_b,has_pron,state,level,marker;} PunctuationChainWord;
+typedef struct {void *pointer;unsigned kind;int subtype,skip,special,attribute_type,guard_a,guard_b,has_pron,state,level,marker,state_locked;} PunctuationChainWord;
 static int collect_punctuation_chain(uintptr_t base,void *utterance,PunctuationChainWord *words,unsigned *count)
 {
     typedef void *(__cdecl *CastFn)(void *,int,void *,void *,int);
@@ -11,17 +11,20 @@ static int collect_punctuation_chain(uintptr_t base,void *utterance,PunctuationC
     while(node){
         if(*count>=1024 || !node[2])return 0;
         unsigned char *word=(unsigned char *)node[2];uintptr_t *v=*(uintptr_t **)word;PunctuationChainWord *out=&words[(*count)++];
-        out->kind=*(unsigned *)(word+0xb8);out->subtype=out->kind==1?((int (__cdecl *)(void *))v[0x168/8])(word):-1;
+        out->pointer=word;out->kind=*(unsigned *)(word+0xb8);out->subtype=out->kind==1?((int (__cdecl *)(void *))v[0x168/8])(word):-1;
         out->skip=((int (__cdecl *)(void *))v[0x300/8])(word);out->special=((int (__cdecl *)(void *))v[0x308/8])(word);
         out->guard_a=((int (__cdecl *)(void *))v[0x250/8])(word);out->guard_b=((int (__cdecl *)(void *))v[0x260/8])(word);
         const wchar_t *pron=((const wchar_t *(__cdecl *)(void *))v[0xf0/8])(word);out->has_pron=pron&&*pron?1:0;
         out->attribute_type=-1;
         if(out->kind==0||out->kind==4){void *attribute=NULL;int status=((int (__cdecl *)(void *,void **))v[0x170/8])(word,&attribute);if(status<0)return 0;if(attribute)out->attribute_type=*(int *)((char *)attribute+0x34);}
-        out->state=*(int *)(word+0x328);out->level=*(int *)(word+0x334);out->marker=*(int *)(word+0x300);
+        out->state_locked=*(int *)(word+0x330);out->state=*(int *)(word+0x328);out->level=*(int *)(word+0x334);out->marker=*(int *)(word+0x300);
         node=(uintptr_t *)node[0];
     }
     return *count>0;
 }
+#ifdef AASC_PUNCTUATION_SILENCE
+static void record_punct_silence_snapshot(LONG number,void *utterance,PunctuationChainWord *words,unsigned count);
+#endif
 static int __cdecl trace_punctuation_chain(void *self,void *utterance)
 {
     InterlockedIncrement(&punctuation_chain_active);AcquireSRWLockExclusive(&punctuation_chain_lock);
@@ -50,12 +53,15 @@ static int __cdecl trace_punctuation_chain(void *self,void *utterance)
         for(int phase=0;phase<2 && !failed;phase++){
             PunctuationChainWord *items=phase?after:before;unsigned count=phase?after_count:before_count;
             for(unsigned i=0;i<count;i++){PunctuationChainWord *w=&items[i];
-                if(fprintf(file,"%u %d %d %d %d %d %d %d %d %d %d\n",w->kind,w->subtype,w->skip,w->special,w->attribute_type,w->guard_a,w->guard_b,w->has_pron,w->state,w->level,w->marker)<0)failed=1;
+                if(fprintf(file,"%u %d %d %d %d %d %d %d %d %d %d %d\n",w->kind,w->subtype,w->skip,w->special,w->attribute_type,w->guard_a,w->guard_b,w->has_pron,w->state,w->level,w->marker,w->state_locked)<0)failed=1;
             }
         }
         if(ferror(file))failed=1;
         if(fclose(file)!=0)failed=1;
     }
+#ifdef AASC_PUNCTUATION_SILENCE
+    if(!failed)record_punct_silence_snapshot(number,utterance,after,after_count);
+#endif
     if(failed)InterlockedIncrement(&punctuation_chain_failed);else InterlockedIncrement(&punctuation_chain_saved);
     ReleaseSRWLockExclusive(&punctuation_chain_lock);InterlockedDecrement(&punctuation_chain_active);return status;
 }

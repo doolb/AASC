@@ -15,10 +15,10 @@ export function readPunctuationChainReference(directory) {
     if(!header)throw invalid();const [,tableCount,sentenceType,endMode,status,beforeCount,afterCount]=header.map(Number);
     if(beforeCount<1 || beforeCount>1024 || afterCount<1 || afterCount>1024 || lines.length!==beforeCount+afterCount)throw invalid();
     const words=lines.map((line)=>{
-      const fields=line.split(' ');if(fields.length!==11 || fields.some((field)=>!/^[-]?\d+$/u.test(field)))throw invalid();
-      const [kind,subtype,skip,special,attributeType,guardA,guardB,hasPron,state,level,marker]=fields.map(Number);
+      const fields=line.split(' ');if(fields.length!==12 || fields.some((field)=>!/^[-]?\d+$/u.test(field)))throw invalid();
+      const [kind,subtype,skip,special,attributeType,guardA,guardB,hasPron,state,level,marker,stateLocked]=fields.map(Number);
       if(fields.some((field)=>!Number.isSafeInteger(Number(field))))throw invalid();
-      return {kind,subtype,skip,special,attributeType,guardA,guardB,hasPron,state,level,marker};
+      return {kind,subtype,skip,special,attributeType,guardA,guardB,hasPron,state,level,marker,stateLocked};
     });
     return {options:{tableCount,sentenceType,endMode},status,before:words.slice(0,beforeCount),after:words.slice(beforeCount)};
   });
