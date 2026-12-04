@@ -11,10 +11,10 @@ test('直接邻词属性按当前词索引和边界返回文本',()=>{
 });
 test('当前词类别写回遵守未命中、子类8和普通结果',()=>{
   const word={text:'甲',kind:0,subtype:4},provider=()=>'';
-  assert.deepEqual(classifyNativeKindCurrent({lookup:()=>-1,findRule:()=>{throw Error('unexpected');}},word,provider),{status:1,kind:0,subtype:4});
-  assert.deepEqual(classifyNativeKindCurrent({lookup:()=>0,findRule:()=>null},word,provider),{status:0,kind:0,subtype:8});
-  assert.deepEqual(classifyNativeKindCurrent({lookup:()=>0,findRule:()=>({value:8})},word,provider),{status:0,kind:0,subtype:8});
-  assert.deepEqual(classifyNativeKindCurrent({lookup:()=>0,findRule:()=>({value:2})},word,provider),{status:0,kind:1,subtype:2});
+  assert.deepEqual(classifyNativeKindCurrent({attributeCount:20,lookup:()=>-1,findRule:()=>{throw Error('unexpected');}},word,provider),{status:1,kind:0,subtype:4});
+  assert.deepEqual(classifyNativeKindCurrent({attributeCount:20,lookup:()=>0,findRule:()=>null},word,provider),{status:0,kind:0,subtype:8});
+  assert.deepEqual(classifyNativeKindCurrent({attributeCount:20,lookup:()=>0,findRule:()=>({value:8})},word,provider),{status:0,kind:0,subtype:8});
+  assert.deepEqual(classifyNativeKindCurrent({attributeCount:20,lookup:()=>0,findRule:()=>({value:2})},word,provider),{status:0,kind:1,subtype:2});
 });
 
 test('邻词性名称使用原编号与边界默认值，未知编号拒绝',()=>{
@@ -23,4 +23,12 @@ test('邻词性名称使用原编号与边界默认值，未知编号拒绝',()=
   assert.deepEqual(getNativeKindNeighborPos(words,1,definitions),{16:'A',17:'unknown'});
   assert.throws(()=>getNativeKindNeighborPos([{text:'甲',tag:9},{text:'乙',tag:1}],1,definitions));
   assert.throws(()=>getNativeKindNeighborPos([{text:'甲'},{text:'乙',tag:1}],1,definitions));
+});
+
+test('分类规则最后槽位使用原固定值，不读取同编号上下文',()=>{
+  const word={text:'甲',kind:0,subtype:8},seen=[];
+  const table={attributeCount:20,lookup:()=>0,findRule:(_key,provider)=>{seen.push(provider(19),provider(18));return null;}};
+  classifyNativeKindCurrent(table,word,(id)=>{assert.equal(id,18);return '上下文';});
+  assert.deepEqual(seen,['W','上下文']);
+  assert.throws(()=>classifyNativeKindCurrent({...table,attributeCount:0},word,()=>''));
 });

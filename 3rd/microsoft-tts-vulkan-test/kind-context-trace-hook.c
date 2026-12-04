@@ -31,7 +31,7 @@ static int __cdecl trace_kind(void *self,void *resource){
      if(!attribute)fprintf(f,"-");else if(!*attribute)fprintf(f,"+");else {unsigned j=0;while(j<513&&attribute[j]){fprintf(f,"%04x",(unsigned)attribute[j]);j++;}if(j>=513)failed=1;}
      fprintf(f," ");unsigned z=0;while(z<2048&&text[z]){fprintf(f,"%04x",(unsigned)text[z]);z++;}if(!z||z>=2048)failed=1;fprintf(f,"\n");it=(uintptr_t *)it[0];}
    uintptr_t *v=*(uintptr_t **)self;
-   for(unsigned i=0;i<19&&!failed;i++){
+   for(unsigned i=0;i<21&&!failed;i++){
      ContextSlot out={0};int status=((int (__cdecl *)(void *,int,void *))v[1])(self,(int)i,&out);
      fprintf(f,"attr %u %d %u ",i,status,out.type);
      if(status<0)fprintf(f,"-");else if(out.type==0)fprintf(f,"%u",(unsigned)out.value);else if(out.type==1){wchar_t *text=(wchar_t *)out.value;if(!text)fprintf(f,"-");else if(!*text)fprintf(f,"+");else {unsigned j=0;while(j<2048&&text[j]){fprintf(f,"%04x",(unsigned)text[j]);j++;}if(j>=2048)failed=1;}}else failed=1;

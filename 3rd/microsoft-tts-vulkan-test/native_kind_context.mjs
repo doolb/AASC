@@ -18,3 +18,9 @@ export function getNativeKindPosName(definitions,tag){
   if(!definitions||!Array.isArray(definitions.attributes)||!Number.isInteger(tag)||tag<0||tag>65535)throw new Error('原类别词性编号无效');
   const value=definitions.attributes[tag]?.name;if(typeof value!=='string'||!value.length||value.includes('\0'))throw new Error('原类别词性编号未覆盖');return value;
 }
+
+/** 原提供者跨两个节点取文本；缺失的节点映射为空串。 */
+export function getNativeKindSecondNeighbors(words,index){
+  getNativeKindNeighbors(words,index);
+  return Object.freeze({19:words[index-2]?.text??'',20:words[index+2]?.text??''});
+}

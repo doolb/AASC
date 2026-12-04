@@ -333,3 +333,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 同一新版 `capture:kind-prior-probe` 还采集原辅助跳过受控输入，可用 `npm run compare:kind-visibility-probe -- .cache/reference-<采集目录后缀>` 检查；真实类别追踪新增入口字段，旧追踪需重采。
 
 新版 `capture:kind-prior-probe` 同时生成句段后续词人工样本，使用 `npm run compare:kind-following-probe -- .cache/reference-<采集目录后缀>` 验证；旧人工参考缺少该文件，需重新采集。
+
+类别追踪现采集属性0至20，二级邻词与规则资源末槽常量分别验证；旧类别追踪缺少属性19/20，需要重采。
