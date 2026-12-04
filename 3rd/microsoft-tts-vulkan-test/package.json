@@ -62,6 +62,8 @@
     "capture:post-wordbreaker-match": "node capture-reference.js --post-wordbreaker-match",
     "compare:post-wordbreaker-match": "node compare_post_wordbreaker_match.mjs",
     "capture:post-template": "node capture-reference.js --post-template",
-    "compare:post-template": "node compare_post_template.mjs"
+    "compare:post-template": "node compare_post_template.mjs",
+    "capture:post-validation": "node capture-reference.js --post-validation",
+    "compare:post-validation": "node compare_post_validation.mjs"
   }
 }

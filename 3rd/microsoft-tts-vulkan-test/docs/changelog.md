@@ -288,3 +288,5 @@
   - `native_vocab_trie.mjs`、`native_post_wordbreaker.mjs`；108578项排名与旧查询全部一致，重采11701组原模板参考通过，三次准备157/86/64毫秒；Python25、Node143通过。
 - ✅ [2026-12-05] 恢复单星模板对输入星号的捕获行为。
   - `native_post_wordbreaker.mjs`、`post_template_samples.mjs`、`post_template_reference.mjs`；18384组正式隔离对照和11697组探索样本与原DLL一致，Python25、Node143通过；多星资源与词链改写仍待验证。
+- ✅ [2026-12-05] 增加原后分词词对象检查的研究实现及隔离组合探针。
+  - `native_post_validation.mjs`、`post-validation-probe-hook.c`、`post_validation_samples.mjs`、`post_validation_reference.mjs`、`compare_post_validation.mjs`；4864组合与原一致，105通过，UTF16、位置回绕及参考音频哈希验证通过；Python25、Node145通过。

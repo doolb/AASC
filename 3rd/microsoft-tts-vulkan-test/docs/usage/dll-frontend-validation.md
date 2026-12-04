@@ -153,3 +153,12 @@ npm run compare:post-template -- .cache/reference-<采集目录后缀>
 ```
 
 样本从本机授权词序在忽略缓存中生成；采集和比较均需枚举资源；本机单独测得模板准备三次约157/86/64毫秒。支持含星号输入；多星模板资源及词链上下文尚未支持。
+
+验证后分词词对象检查：
+
+```sh
+npm run capture:post-validation
+npm run compare:post-validation -- .cache/reference-<采集目录后缀>
+```
+
+该隔离参考暂改并恢复原对象字段，只使用人工样本；比较仅涵盖对象检查，不表示完整候选或改写行为。
