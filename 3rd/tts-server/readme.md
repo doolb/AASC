@@ -13,6 +13,10 @@
 - **API 接口**：提供标准的 RESTful API，方便其他程序调用。
 - **低依赖**：仅需 Node.js 和 Balabolka Console，无需复杂的运行环境。
 
+## Wine 内存模型诊断
+
+从项目根目录运行 `npm --prefix 3rd/tts-server run probe:wine:onnx`。工具需要 Wine、MinGW 编译器、已准备的 Wine 运行时及模型，会在系统临时目录建立隔离环境并尝试一次中文合成，输出捕获模型的路径和数量。可通过 `AASC_ONNX_TIMEOUT_MS` 设置超时毫秒数（默认 90000）。捕获文件仅供本地诊断，不提交到 Git。该工具不提供 Vulkan 推理；模型中含有需要额外支持的自定义算子。
+
 ## Android 离线 TTS APK
 
 `android-tts/` 是独立的 Android TTS 应用，内置 Xiaoxiao 模型，不依赖本服务和网络。构建 debug APK：

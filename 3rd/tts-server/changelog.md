@@ -5,6 +5,12 @@
 - ✅ [2026-12-03] 为主工程复用的ASR/声纹GLES运行时修复共享EGL生命周期，避免释放单个引擎使WebView或另一引擎失效；ASR恢复调用前线程上下文。
   - 声纹GLES新增smooth小批次及低优请求，片元shader抽至vp_gles_shaders.h，供主工程Vulkan graphics MRT4构建复用；独立CPU对照功能保持。数值/双引擎共存与设备结果见主工程本轮GPU集成task。
 
+### Wine TTS 内存模型诊断
+
+- ✅ [2026-12-03] 新增隔离的 ONNX 内存加载探测工具。
+  - 文件：`wine/onnx-memory-proxy.c`、`wine/probe-onnx-memory.js`、`package.json` 及对应 design/spec/task 文档。
+  - 验证：Wine 真实合成捕获 3 个 ONNX 模型及编码器真实输入；现有 Wine TTS 测试 3/3 通过。独立项目完成编码器 Vulkan 对比，另外两个模型依赖自定义流式算子；GPU 不接入 Wine 服务。
+
 ### Android RapidOCR 测试 APK
 
 - ✅ [2026-09-01] 新增独立 Android RapidOCR HTTP 测试 APK。

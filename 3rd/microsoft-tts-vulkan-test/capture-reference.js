@@ -1,0 +1,71 @@
+// 仅为对照采集启动隔离的 Wine worker；独立 CPU 推理不使用 Wine。
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+
+const project = __dirname;
+const source = path.resolve(project, '../tts-server');
+const sourceBin = path.join(source, 'wine/bin');
+const testText = process.env.AASC_TTS_TEXT === undefined ? '你好，这是微软语音合成测试。' : process.env.AASC_TTS_TEXT.trim();
+if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
+const cacheRoot = path.join(project, '.cache');
+fs.mkdirSync(cacheRoot, { recursive: true });
+const outputDir = fs.mkdtempSync(path.join(cacheRoot, 'reference-'));
+const runtime = 'Microsoft.CognitiveServices.Speech.extension.onnxruntime.dll';
+const toWindows = (value) => `Z:${path.resolve(value).replace(/\//g, '\\')}`;
+for (const name of fs.readdirSync(sourceBin)) {
+  const input = path.join(sourceBin, name);
+  if (fs.statSync(input).isFile()) {
+    fs.symlinkSync(input, path.join(outputDir, name === runtime ? 'onnxruntime-original.dll' : name));
+  }
+}
+const build = spawnSync('x86_64-w64-mingw32-gcc', [
+  '-shared', '-O2', '-Wall', '-Wextra', '-Werror', '-o', path.join(outputDir, runtime),
+  path.join(project, 'reference-proxy.c')
+], { encoding: 'utf8', env: { ...process.env, TMPDIR: cacheRoot } });
+if (build.status !== 0) throw new Error(`参考代理编译失败：${build.stderr || build.error}`);
+const configuration = fs.readFileSync(path.join(source, 'tts-wine.js'), 'utf8');
+const match = configuration.match(/const DEFAULT_LICENSE = '([^']+)'/);
+if (!match) throw new Error('无法读取现有 Wine 版 TTS 授权配置');
+const worker = spawn('wine', [path.join(outputDir, 'worker_tts_windows.exe'),
+  '--model', toWindows(path.join(source, 'models/extracted')), '--license', match[1]], {
+  cwd: outputDir,
+  env: { ...process.env, WINEPREFIX: path.join(source, 'wine/runtime/prefix'),
+    WINEARCH: 'win64', WINEDEBUG: '-all', AASC_ONNX_CAPTURE_DIR: toWindows(outputDir) },
+  stdio: ['pipe', 'pipe', 'pipe']
+});
+let success = false;
+let reported = false;
+const timeout = setTimeout(() => {
+  console.error('参考采集超时');
+  worker.kill('SIGKILL');
+  worker.stdin.destroy(); worker.stdout.destroy(); worker.stderr.destroy();
+}, 90000);
+worker.stderr.on('data', (chunk) => process.stderr.write(chunk));
+readline.createInterface({ input: worker.stdout }).on('line', (line) => {
+  if (line === 'READY') {
+    const text = Buffer.from(testText).toString('base64');
+    const voice = Buffer.from('Microsoft Xiaoxiao').toString('base64');
+    worker.stdin.write(`S\treference\t${text}\t${voice}\t0\n`);
+  } else if (line.startsWith('S\treference\t')) {
+    const fields = line.split('\t');
+    success = fields[2] === '1';
+    if (success) {
+      const wav = Buffer.from(fields[3], 'base64');
+      fs.writeFileSync(path.join(outputDir, 'reference.wav'), wav);
+      console.log(`参考 WAV：${wav.length} 字节`);
+    } else if (fields[4]) console.error(Buffer.from(fields[4], 'base64').toString('utf8'));
+    worker.stdin.end();
+  }
+});
+function report(code) {
+  if (reported) return;
+  reported = true;
+  clearTimeout(timeout);
+  const captures = fs.readdirSync(outputDir).filter((name) => /^s\d+-r\d+-[io]\d+\.json$/.test(name));
+  console.log(`参考目录：${outputDir}\n张量数：${captures.length}`);
+  process.exitCode = success && code === 0 && captures.length > 0 ? 0 : 1;
+}
+worker.on('error', (error) => { console.error(error.message); report(null); });
+worker.on('close', report);

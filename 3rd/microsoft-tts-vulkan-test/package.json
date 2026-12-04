@@ -1,0 +1,14 @@
+{
+  "name": "microsoft-tts-vulkan-test",
+  "private": true,
+  "scripts": {
+    "benchmark": "python3 benchmark.py",
+    "capture:reference": "node capture-reference.js",
+    "cpu:replay": "python3 cpu-replay.py",
+    "probe:operators": "python3 operator-probe.py",
+    "decoder:compare": "python3 decoder-compare.py",
+    "cpu:stream": "python3 cpu-stream.py",
+    "vulkan:stream": "python3 vulkan_stream.py",
+    "test": "python3 -m unittest discover -s tests"
+  }
+}
