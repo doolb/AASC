@@ -7,11 +7,20 @@ import { loadPhoneTable, textToPhonemeChunksAsync } from './text_frontend.mjs';
 
 export function readReferencePhones(directory) {
   const chunks = [];
+  const lastRuns = new Map();
   // 编码器可为一个请求执行多次，不能只比较第一句；根据元数据识别输入而非固定会话编号。
   const files = fs.readdirSync(directory).filter((name) => /^s\d+-r\d+-i00\.json$/u.test(name)).sort();
   for (const name of files) {
     const meta = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
     if (meta.name !== 'inputs') continue;
+    // 代理每个会话只保存前十次，触及上限不能证明后续没有被省略。
+    const [, session, runText] = /^s(\d+)-r(\d+)-i00\.json$/u.exec(name);
+    const run = Number(runText);
+    // 不同会话的文件名不能表示跨会话的真实调用顺序。
+    if (lastRuns.size && !lastRuns.has(session)) throw new Error('参考存在多个编码器会话，无法确认调用顺序');
+    if (run >= 10) throw new Error('参考编码器触及采集上限，完整性未知');
+    if (run !== (lastRuns.get(session) || 0) + 1) throw new Error('参考编码器运行序号不连续');
+    lastRuns.set(session, run);
     const count = meta.shape?.[1];
     if (meta.type !== 6 || meta.shape?.length !== 2 || meta.shape[0] !== 1 ||
         !Number.isInteger(count) || count < 1 || count > 4096 || meta.bytes !== count * 4) {
@@ -74,6 +83,14 @@ export function comparePhones(actual, expected, names = new Map()) {
     actualCount: actual.length, referenceCount: expected.length, edits: edits.reverse() };
 }
 
+/** 拼平差分用于定位音素差异，实际验收还必须保留每次编码器调用的分句。 */
+export function comparePhoneChunks(actual, expected, names = new Map()) {
+  const result = comparePhones(actual.flat(), expected.flat(), names);
+  const chunksExact = actual.length === expected.length && actual.every((chunk, index) =>
+    chunk.length === expected[index].length);
+  return { ...result, exact: result.exact && chunksExact, chunksExact };
+}
+
 async function main() {
   const [manifest, modelDirectory, output] = process.argv.slice(2);
   if (!manifest || !modelDirectory) throw new Error('用法：npm run compare:reference -- references.json model-dir [report.json]');
@@ -87,10 +104,12 @@ async function main() {
     try {
       const reference = readReferencePhones(directory);
       const actual = await textToPhonemeChunksAsync(text, table);
-      const result = comparePhones(actual.flat(), reference.flat(), names);
+      const result = comparePhoneChunks(actual, reference, names);
       report.cases.push({ text, directory, ...result, actualChunks: actual.length, referenceChunks: reference.length,
         frontendMs: performance.now() - begin });
-      console.log(`${result.exact ? '匹配' : '差异'} ${result.distance} ${text}`);
+      const chunkNote = actual.length !== reference.length ? '（分句数不同）' :
+        (!result.chunksExact && result.distance === 0 ? '（分句边界不同）' : '');
+      console.log(`${result.exact ? '匹配' : '差异'} ${result.distance}${chunkNote} ${text}`);
     } catch (error) {
       report.cases.push({ text, directory, exact: false, error: error.message });
       console.log(`失败 ${text}：${error.message}`);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readReferencePhones, comparePhones } from '../reference_compare.mjs';
+import { readReferencePhones, comparePhones, comparePhoneChunks } from '../reference_compare.mjs';
 
 test('参考读取包含全部编码器分句，并排除解码器张量', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-reference-test-'));
@@ -21,6 +21,34 @@ test('参考读取包含全部编码器分句，并排除解码器张量', () =>
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('参考缺失中间运行或触及代理上限时拒绝假定完整', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-reference-limit-test-'));
+  const write = (run) => {
+    const stem = path.join(directory, `s001-r${String(run).padStart(3, '0')}-i00`);
+    fs.writeFileSync(`${stem}.json`, JSON.stringify({ name: 'inputs', type: 6, shape: [1, 1], bytes: 4 }));
+    fs.writeFileSync(`${stem}.bin`, Buffer.alloc(4));
+  };
+  try {
+    write(1); write(3);
+    assert.throws(() => readReferencePhones(directory), /序号不连续/u);
+    write(2);
+    for (let run = 4; run <= 10; run += 1) write(run);
+    assert.throws(() => readReferencePhones(directory), /采集上限/u);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('参考存在多个编码器会话时不能用文件名猜测调用顺序', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-reference-sessions-test-'));
+  try {
+    for (const session of [1, 2]) {
+      const stem = path.join(directory, `s00${session}-r001-i00`);
+      fs.writeFileSync(`${stem}.json`, JSON.stringify({ name: 'inputs', type: 6, shape: [1, 1], bytes: 4 }));
+      fs.writeFileSync(`${stem}.bin`, Buffer.alloc(4));
+    }
+    assert.throws(() => readReferencePhones(directory), /多个编码器会话/u);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('参考差分对插入、删除、替换分别对齐，不能因末句遗漏而通过', () => {
   assert.equal(comparePhones([2, 68, 1], [2, 68, 1]).exact, true);
   const names = new Map([[1, '~'], [2, '-bos-'], [3, '-'], [25, 'br1']]);
@@ -31,4 +59,13 @@ test('参考差分对插入、删除、替换分别对齐，不能因末句遗�
   assert.equal(comparePhones([2, 1], [2, 1, 2, 1]).distance, 2);
   assert.equal(comparePhones([2, 1, 2, 1], [2, 1]).distance, 2);
   assert.equal(comparePhones([], [2]).distance, 1);
+});
+
+test('拼平音素相同但分句位置不同不能通过', () => {
+  const actual = [[2, 3], [4, 1]];
+  assert.equal(comparePhoneChunks(actual, [[2, 3], [4, 1]]).exact, true);
+  const result = comparePhoneChunks(actual, [[2], [3, 4, 1]]);
+  assert.equal(result.distance, 0);
+  assert.equal(result.chunksExact, false);
+  assert.equal(result.exact, false);
 });

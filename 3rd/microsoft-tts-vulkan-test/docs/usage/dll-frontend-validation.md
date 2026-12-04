@@ -98,3 +98,5 @@ npm run probe:dll-pos-lexical
 `npm run probe:dll-phones` 验证原语言音素名称转换；`npm run probe:dll-phone-writeback` 使用真实词对象及原音素转换器验证候选写回；`npm run probe:dll-polyphony-scopes` 验证无专属映射作用域。`probe:dll-crf-context` 进一步串联真实单词解码和写回，这些局部探针不代表整句韵律或服务替代验收。
 
 本机正式模型服务可使用 `npm run test:tts-cpu:real` 验证既有HTTP链和故障恢复，`npm run benchmark:tts-cpu` 在隔离端口对照两种引擎。两者需事先通过环境提供授权；报告和音频仅保留忽略目录，不输出授权。通过这些检查不等于任意文本发音及韵律一致。
+
+`npm run compare:reference -- <参考清单> <模型目录> [报告]` 同时核对音素和每次编码器调用的分句；不连续的运行号、多个编码器会话和采集触及第十次会报错。旧代理没有结束清单，低于上限且序号连续也不能排除最后一次文件静默缺失，报告只能说明已读取参考的对照结果。
