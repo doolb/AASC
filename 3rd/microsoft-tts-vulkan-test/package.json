@@ -63,6 +63,8 @@
     "compare:post-wordbreaker-match": "node compare_post_wordbreaker_match.mjs",
     "capture:post-template": "node capture-reference.js --post-template",
     "compare:post-template": "node compare_post_template.mjs",
+    "capture:silence-duration": "node capture-reference.js --silence-duration",
+    "compare:silence-duration": "node compare_silence_duration.mjs",
     "capture:post-validation": "node capture-reference.js --post-validation",
     "compare:post-validation": "node compare_post_validation.mjs",
     "capture:post-rule": "node capture-reference.js --post-rule",

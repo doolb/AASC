@@ -211,3 +211,12 @@ npm run compare:raw-prosody-pipeline -- .cache/reference-<采集目录后缀>
 ```
 
 仅支持本机无额外映射、请求与XML文本一致的单段普通输入；探针与捕获仅保留忽略缓存。结果不代表音素、停顿或语速等价。
+
+隔离验证停顿时长选择（不表示完整韵律等价）：
+
+```sh
+npm run capture:silence-duration
+npm run compare:silence-duration -- .cache/reference-<采集目录后缀>
+```
+
+参考内容仅存本地忽略缓存；研究模块不用于服务。

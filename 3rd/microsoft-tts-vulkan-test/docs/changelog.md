@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 独立复刻原停顿时长选择的受控路径。
+  - `native_silence_duration.mjs` 处理显式时长、等级、上下文比例及覆盖；`capture:silence-duration` 和 `compare:silence-duration` 对照原DLL 32400组，普通参考音频哈希一致，Python25、Node162通过。
+  - 停顿等级、插入及完整韵律仍待验证，Wine默认和Offline状态不变。
+
 - ✅ [2026-12-05] 验证真实句子中的原实体规范化调用。
   - `capture:normalizer-trace` 增加原调用/成功写入/失败计数及结束握手；`compare:normalizer-trace` 对照六条真实句的10次无属性调用与25个输出词。
   - 计数缺失、写入失败、数量不符和尾行截断负例、Python25及Node137通过；属性约束、上游构造与完整韵律仍待完成，Wine默认及Offline状态不变。
