@@ -113,6 +113,8 @@ npm run probe:dll-pos-lexical
 
 执行 `npm run capture:normalizer-reference`，再用 `npm run compare:normalizer-reference -- <参考目录>` 对照人工实体的无额外属性作用域回退及输出词。参考复用隔离Wine的原模型和现有授权，结果、张量和音频仅存 `.cache`；不验证结构化输入、属性约束或完整韵律。
 
+使用 `AASC_TTS_TEXT='2026年12月5日，有123个苹果。' npm run capture:normalizer-trace`，再执行 `npm run compare:normalizer-trace -- <参考目录>`，可比较真实句中原规范化器的逐次无属性调用。工具同时核对编码器和规范化追踪结束计数；带额外属性、缺失记录或写入失败会拒绝比较。
+
 `npm run probe:dll-tn-detector-prefix` 用本机中文语言包与隔离Wine对照特殊识别模式的前缀范围，包含规则掩码；不使用声学模型或授权，也不代表完整实体扫描已通过。
 
 执行 `npm run capture:ne-reference` 后，将输出的目录传给 `npm run compare:ne-reference -- <参考目录>`，可对照人工输入的特殊实体首命中范围、类别和POS标签。采集复用隔离Wine的已初始化原检测器和现有模型/授权，参考、张量和音频只存 `.cache`；比较不验证其他实体属性、连续实体或韵律。

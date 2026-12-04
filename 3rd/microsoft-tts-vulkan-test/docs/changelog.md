@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 验证真实句子中的原实体规范化调用。
+  - `capture:normalizer-trace` 增加原调用/成功写入/失败计数及结束握手；`compare:normalizer-trace` 对照六条真实句的10次无属性调用与25个输出词。
+  - 计数缺失、写入失败、数量不符和尾行截断负例、Python25及Node137通过；属性约束、上游构造与完整韵律仍待完成，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 建立无额外属性的实体规范化研究路径及原版对照。
   - `native_normalizer.mjs` 按原作用域前缀、数字检查、默认回退与拆词处理；`capture:normalizer-reference`、`compare:normalizer-reference` 对照360组人工输入，99组产生293词，含144组留出。
   - 同句批量/非批量参考音频字节一致，Python25、Node136通过；属性约束、结构化输入和完整韵律仍待完成，研究路径未接服务，Wine默认及Offline状态不变。

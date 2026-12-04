@@ -54,6 +54,8 @@
     "probe:dll-ne-attributes": "node probe_dll_ne_attributes.mjs",
     "probe:dll-normalizer-digit": "node probe_dll_normalizer_digit.mjs",
     "capture:normalizer-reference": "node capture-reference.js --normalizer",
-    "compare:normalizer-reference": "node compare_normalizer_reference.mjs"
+    "compare:normalizer-reference": "node compare_normalizer_reference.mjs",
+    "capture:normalizer-trace": "node capture-reference.js --normalizer-trace",
+    "compare:normalizer-trace": "node compare_normalizer_trace.mjs"
   }
 }

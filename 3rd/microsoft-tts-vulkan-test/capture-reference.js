@@ -11,13 +11,14 @@ const sourceBin = path.join(source, 'wine/bin');
 const traceWordChain = process.argv.includes('--word-chain');
 const traceNeDetector = process.argv.includes('--ne-detector');
 const traceNormalizer = process.argv.includes('--normalizer');
-if ([traceWordChain, traceNeDetector, traceNormalizer].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceWordChain || traceNeDetector || traceNormalizer) {
+const traceNormalizerCalls = process.argv.includes('--normalizer-trace');
+if ([traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const defaultText = traceNeDetector ? '😀测试。' : traceNormalizer ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const defaultText = traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
 const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
@@ -39,14 +40,28 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector || traceNormalizer) {
+if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
-  const hookFile = traceNormalizer ? 'normalizer-reference-hook.c' : traceNeDetector ? 'ne-detector-reference-hook.c' : 'word-chain-trace-hook.c';
-  const install = traceNormalizer ? 'install_normalizer_reference' : traceNeDetector ? 'install_ne_detector_trace' : 'install_word_chain_trace';
+  const hookFile = traceNormalizerCalls ? 'normalizer-trace-hook.c' : traceNormalizer ? 'normalizer-reference-hook.c' :
+    traceNeDetector ? 'ne-detector-reference-hook.c' : 'word-chain-trace-hook.c';
+  const install = traceNormalizerCalls ? 'install_normalizer_trace' : traceNormalizer ? 'install_normalizer_reference' :
+    traceNeDetector ? 'install_ne_detector_trace' : 'install_word_chain_trace';
   const hook = fs.readFileSync(path.join(project, hookFile), 'utf8');
+  if (traceNormalizerCalls) {
+    const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
+    const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
+    const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
+    if (!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer)) throw new Error('参考完整性握手结构不符');
+    const declarations = 'static volatile LONG normalizer_trace_active, normalizer_trace_calls, normalizer_trace_saved, normalizer_trace_failed;\n' +
+      'static SRWLOCK normalizer_trace_lock = SRWLOCK_INIT;\n';
+    proxy = proxy.replace(completion, declarations + completion)
+      .replace(idle, `${idle} && InterlockedCompareExchange(&normalizer_trace_active, 0, 0) == 0`)
+      .replace(footer, 'if (fprintf(file, "],\\\"normalizerTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)normalizer_trace_calls, (long)normalizer_trace_saved, (long)normalizer_trace_failed) < 0) failed = 1;');
+  }
   proxy = proxy.replace(marker, `${hook}\n${marker}`).replace(init, `${init} if (!${install}()) return FALSE;`);
   proxySource = path.join(outputDir, 'trace-proxy.c');
   fs.writeFileSync(proxySource, proxy);
@@ -100,6 +115,12 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (traceWordChain && !fs.existsSync(path.join(outputDir, 'word-chain.txt'))) throw new Error('缺少原词链追踪');
             if (traceNeDetector && !fs.existsSync(path.join(outputDir, 'ne-reference.txt'))) throw new Error('缺少原实体参考');
             if (traceNormalizer && !fs.existsSync(path.join(outputDir, 'normalizer-reference.txt'))) throw new Error('缺少原规范化参考');
+            if (traceNormalizerCalls) {
+              const completion = JSON.parse(fs.readFileSync(path.join(outputDir, 'capture-complete.json'), 'utf8'));
+              const trace = completion.normalizerTrace;
+              if (!trace || !Number.isInteger(trace.calls) || trace.calls < 1 || trace.saved !== trace.calls || trace.failed !== 0 ||
+                  !fs.existsSync(path.join(outputDir, 'normalizer-trace.txt'))) throw new Error('原规范化追踪不完整');
+            }
             verified = true;
             worker.stdin.end();
           } else if (Date.now() >= deadline) {
