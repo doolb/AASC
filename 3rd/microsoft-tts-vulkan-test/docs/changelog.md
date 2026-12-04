@@ -356,3 +356,7 @@
   - `native_post_pipeline.mjs`、`post-prosody-trace-hook.c`、`post_prosody_reference.mjs`、`compare_prosody_pipeline.mjs`；8句10次规范化和63词一致，零调用及既有采集回归、普通音频哈希、Python25、Node156通过。原输入转换及实际韵律仍未完成。
 - ✅ [2026-12-05] 恢复原普通输入前置字符映射并连接至韵律入口文本。
   - `native_input_prepare.mjs`、`input-prepare-probe-hook.c`、`input_prepare_reference.mjs`、`input-raw-trace-hook.c`、`input_raw_reference.mjs` 及比较工具；65535码元/6118人工文本、五路9句9次规范化及71词一致，普通音频哈希和Python25、Node159通过。XML变形、多段和实际韵律仍未覆盖。
+
+### 独立 CPU 语音合成研究
+
+- ✅ [2026-12-05] 建立同次请求到引号范围的受限对照：`capture-reference.js`、`compare_raw_quote_pipeline.mjs`、`native_quote_text.mjs` 和测试连接输入映射、词链、规范化与范围构造；13次参考、2个范围、同句音频哈希及 Python 25 / Node 189 项通过。弯引号转换、特殊词及完整音素/韵律仍待实现，Wine 默认不变。
