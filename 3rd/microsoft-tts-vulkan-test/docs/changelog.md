@@ -275,3 +275,8 @@
 - ✅ [2026-12-04] 复测实验CPU服务的正式模型合成和故障恢复。
   - 50次合成、并发、长文本、断连/worker崩溃恢复及AASC客户端通过；现有模拟HTTP10项和任务6项通过。
   - 双短句单worker热请求CPU 251–331ms，Wine 663–752ms；第二句音频长度不同，不能据此切换Wine默认。报告和音频仅保留本机忽略目录。
+
+### 原 DLL 分词后处理研究
+
+- ✅ [2026-12-05] 增加 `POSTWORDBREAKER` 授权资源的有界读取、精确键查询与原对象逐排名比较。
+  - `native_post_wordbreaker.mjs`、`post-wordbreaker-trace-hook.c`、`post_wordbreaker_trace.mjs`、`compare_post_wordbreaker.mjs` 和人工负例测试；原对象108578项一致，Python25、Node140通过。模板、词链改写及完整韵律继续研究，Wine默认不变。

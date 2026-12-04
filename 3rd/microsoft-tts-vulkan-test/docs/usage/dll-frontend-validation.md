@@ -126,3 +126,12 @@ npm run probe:dll-pos-lexical
 需要同时验证普通输入的特殊实体时，在比较命令末尾追加 `--entities`；此模式比较实体词文本与类别，不比较实体标签、其他识别器或韵律。
 
 追加 `--tags` 会启用实体模式并同时比较初始POS标签；必须重新采集包含标签的原词链，旧参考会被严格拒绝。该比较不验证后续上下文词性或韵律。
+
+POSTWORDBREAKER资源比较（仅本机授权数据与Wine隔离参考）：
+
+```sh
+npm run capture:post-wordbreaker
+npm run compare:post-wordbreaker -- .cache/reference-<采集目录后缀>
+```
+
+采集器核对固定DLL、完成计数及表内容完整性；比较器逐排名核对替换字符串。追踪只放 `.cache/`，不能提交；结果不表示模板匹配或韵律完整。

@@ -56,6 +56,8 @@
     "capture:normalizer-reference": "node capture-reference.js --normalizer",
     "compare:normalizer-reference": "node compare_normalizer_reference.mjs",
     "capture:normalizer-trace": "node capture-reference.js --normalizer-trace",
-    "compare:normalizer-trace": "node compare_normalizer_trace.mjs"
+    "compare:normalizer-trace": "node compare_normalizer_trace.mjs",
+    "capture:post-wordbreaker": "node capture-reference.js --post-wordbreaker",
+    "compare:post-wordbreaker": "node compare_post_wordbreaker.mjs"
   }
 }
