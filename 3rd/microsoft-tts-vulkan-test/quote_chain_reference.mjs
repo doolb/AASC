@@ -13,10 +13,14 @@ export function readQuoteChainReference(directory){
     if(!head)throw invalid();const config=Number(head[1]),status=Number(head[2]),count=Number(head[3]),groupCount=Number(head[4]);
     if(config>0xffffffff||count<1||count>1024||groupCount>1024||lines.length!==count*2+groupCount)throw invalid();
     const words=lines.slice(0,count*2).map((line)=>{
-      const fields=line.split(' ');if(fields.length!==8||fields.some((field)=>!/^[-]?\d+$/u.test(field)||!Number.isSafeInteger(Number(field))))throw invalid();
+      const fields=line.split(' ');if(fields.length!==9)throw invalid();
+      const hex=fields.pop();if(hex!=='-'&&(!/^[0-9a-f]+$/u.test(hex)||hex.length%4||hex.length>16384))throw invalid();
+      if(fields.some((field)=>!/^[-]?\d+$/u.test(field)||!Number.isSafeInteger(Number(field))))throw invalid();
       const [kind,pronNonempty,syllables,state,level,marker,stateLocked,guardB]=fields.map(Number);
       if(![0,1].includes(pronNonempty)||syllables<0||syllables>4096)throw invalid();
-      return {kind,pronNonempty,syllables,state,level,marker,stateLocked,guardB};
+      const pronCodes=hex==='-'?[]:Array.from({length:hex.length/4},(_,i)=>parseInt(hex.slice(i*4,i*4+4),16));
+      if(pronCodes.some((code)=>code===0)||Boolean(pronCodes.length)!==Boolean(pronNonempty))throw invalid();
+      return {kind,pronNonempty,syllables,state,level,marker,stateLocked,guardB,pronCodes};
     });
     const groups=lines.slice(count*2).map((line)=>{const m=/^(\d+) (\d+)$/u.exec(line);if(!m||Number(m[1])>=Number(m[2])||Number(m[2])>=count)throw invalid();return {start:Number(m[1]),end:Number(m[2])};});
     return {config,status,before:words.slice(0,count),after:words.slice(count),groups};

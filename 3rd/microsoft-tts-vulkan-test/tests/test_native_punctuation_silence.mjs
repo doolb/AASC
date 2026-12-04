@@ -10,11 +10,11 @@ test('组合标点、句尾和边界生成静音词，拒绝中间状态不一�
     {kind:1,skip:0,pronPointer:0,state:2,level:0,boundary:0,boundaryLocked:0,stateLocked:0},
     {kind:0,skip:0,pronPointer:1,state:5,level:7,boundary:0,boundaryLocked:0,stateLocked:0},
     {kind:1,skip:0,pronPointer:0,state:2,level:0,boundary:0,boundaryLocked:0,stateLocked:0}];
-  const quote=end.map((w,i)=>({kind:w.kind,pronNonempty:w.pronPointer,syllables:w.pronPointer?2:0,state:w.state,level:w.level,marker:[0,1,0,7][i],stateLocked:0,guardB:0}));
+  const quote=end.map((w,i)=>({kind:w.kind,pronNonempty:w.pronPointer,syllables:w.pronPointer?2:0,state:w.state,level:w.level,marker:[0,1,0,7][i],stateLocked:0,guardB:0,pronCodes:w.pronPointer?[3,2,4]:[]}));
   const boundary=end.map((w,i)=>({kind:w.kind,pronNonempty:w.pronPointer,marker:[0,1,0,7][i],boundary:i===2?1002:0,boundaryLocked:0,strength:0}));
   const before=[word(0,0,4,6,0,1002,5),word(1,1,2,0,1,0,0),word(2,0,5,7,0,1002,10),word(3,1,2,0,7,0,0)];
   const options={tableCount:0,sentenceType:0,endMode:0},config={durations:[0,0,0,0,0,0,250,350],scalePercent:100,overrideDuration:200};
-  const result=apply(punctuation,options,quote,[],10000,end,0,boundary,2052,before,config);
+  const result=apply(punctuation,options,quote,[],10000,[1,2],end,0,boundary,2052,before,config);
   assert.equal(result.events.length,2);assert.deepEqual(result.words.filter((w)=>w.id===-1).map((w)=>w.duration),[250,350]);
-  assert.throws(()=>apply(punctuation,options,quote,[],10000,end,0,boundary,2052,[{...before[0],level:0},...before.slice(1)],config));
+  assert.throws(()=>apply(punctuation,options,quote,[],10000,[1,2],end,0,boundary,2052,[{...before[0],level:0},...before.slice(1)],config));
 });

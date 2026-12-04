@@ -1,7 +1,7 @@
 /* 隔离参考：原范围阶段的词、音节数、范围索引及前后状态。 */
 typedef int (__cdecl *QuoteChainFn)(void *,void *);
 static QuoteChainFn original_quote_chain;
-typedef struct {void *pointer;unsigned kind,pron,syllables,state,level,marker,state_locked;int guard_b;} QuoteChainWord;
+typedef struct {void *pointer;unsigned kind,pron,syllables,state,level,marker,state_locked;int guard_b;wchar_t *codes;} QuoteChainWord;
 typedef struct {unsigned start,end;} QuoteChainGroup;
 static int quote_chain_syllables(char *word,unsigned *count)
 {
@@ -24,6 +24,13 @@ static int collect_quote_chain(uintptr_t base,void *utterance,QuoteChainWord *wo
         if(*count>=1024 || !node[2])return 0;
         char *word=(char *)node[2];uintptr_t *v=*(uintptr_t **)word;QuoteChainWord *out=&words[(*count)++];
         const wchar_t *pron=((const wchar_t *(__cdecl *)(void *))v[0xf0/8])(word);
+        memset(out,0,sizeof(*out));
+        if(pron){
+            unsigned length=0;while(length<4097&&pron[length])length++;
+            if(length>4096)return 0;
+            out->codes=malloc((length+1)*sizeof(wchar_t));if(!out->codes)return 0;
+            memcpy(out->codes,pron,(length+1)*sizeof(wchar_t));
+        }
         out->pointer=word;out->kind=*(unsigned *)(word+0xb8);out->pron=pron&&*pron?1:0;
         out->state=*(unsigned *)(word+0x328);out->level=*(unsigned *)(word+0x334);out->marker=*(unsigned *)(word+0x300);
         out->state_locked=*(unsigned *)(word+0x330);out->guard_b=((int (__cdecl *)(void *))v[0x260/8])(word);
@@ -42,7 +49,7 @@ static int __cdecl trace_quote_chain(void *self,void *utterance)
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");uintptr_t base=(uintptr_t)module;
     char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
     if(!module||!size||size>=sizeof(directory))failed=1;
-    QuoteChainWord before[1024],after[1024];QuoteChainGroup groups[1024];unsigned before_count=0,after_count=0,group_count=0;void *derived=NULL,*after_derived=NULL;
+    QuoteChainWord before[1024]={0},after[1024]={0};QuoteChainGroup groups[1024];unsigned before_count=0,after_count=0,group_count=0;void *derived=NULL,*after_derived=NULL;
     if(!failed){
         void *owner=*(void **)((char *)self+0x10),*setting=NULL;if(!owner)failed=1;else {uintptr_t *v=*(uintptr_t **)owner;setting=((void *(__cdecl *)(void *))v[0xd8/8])(owner);}
         if(!setting)failed=1;else {uintptr_t *v=*(uintptr_t **)setting;config_status=((int (__cdecl *)(void *,const wchar_t *,int *))v[0x10/8])(setting,(const wchar_t *)(base+0x3795c0),&config);if(config_status<0||config<0)failed=1;}
@@ -69,12 +76,17 @@ static int __cdecl trace_quote_chain(void *self,void *utterance)
         if(fprintf(file,"config=%d status=%d count=%u groups=%u\n",config,status,before_count,group_count)<0)failed=1;
         for(int phase=0;phase<2&&!failed;phase++)for(unsigned i=0;i<before_count;i++){
             QuoteChainWord *w=phase?&after[i]:&before[i];
-            if(fprintf(file,"%u %u %u %u %u %u %u %d\n",w->kind,w->pron,w->syllables,w->state,w->level,w->marker,w->state_locked,w->guard_b)<0)failed=1;
+            if(fprintf(file,"%u %u %u %u %u %u %u %d ",w->kind,w->pron,w->syllables,w->state,w->level,w->marker,w->state_locked,w->guard_b)<0)failed=1;
+            if(!w->codes || !*w->codes){if(fprintf(file,"-")<0)failed=1;}
+            else for(unsigned k=0;w->codes[k];k++)if(fprintf(file,"%04x",(unsigned)w->codes[k])<0)failed=1;
+            if(fprintf(file,"\n")<0)failed=1;
         }
         for(unsigned i=0;i<group_count;i++)if(fprintf(file,"%u %u\n",groups[i].start,groups[i].end)<0)failed=1;
         if(ferror(file))failed=1;
         if(fclose(file)!=0)failed=1;
     }
+    for(unsigned i=0;i<before_count;i++)free(before[i].codes);
+    for(unsigned i=0;i<after_count;i++)free(after[i].codes);
     if(failed)InterlockedIncrement(&quote_chain_failed);else InterlockedIncrement(&quote_chain_saved);
     ReleaseSRWLockExclusive(&quote_chain_lock);InterlockedDecrement(&quote_chain_active);return status;
 }
