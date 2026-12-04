@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 对照研究词链的初始实体POS标签传播。
+  - `native_word_chain.mjs` 增加显式标签模式，`word-chain-trace-hook.c` 记录原初始词标签，`compare:word-chain -- <目录> --tags` 对照四条完整参考的文本、类别和标签；旧参考缺标签时明确拒绝。
+  - Python25、Node134通过；上下文词性重写、其他属性及韵律仍待完成，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 在研究实体首命中中对照原POS标签。
   - `native_ne_detector.mjs` 从选中顶层简单属性按资源定义的POS编号提取标签；`probe:dll-ne-attributes` 的73组原输出包含20次命中和7项属性对，实体参考522组的336处命中标签一致。
   - 普通模式556组回归、Python25和Node133通过；未知属性标志明确拒绝，属性继承、词对象写回及韵律仍待完成，Wine默认及Offline状态不变。

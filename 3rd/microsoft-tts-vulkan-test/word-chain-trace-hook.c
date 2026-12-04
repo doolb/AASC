@@ -29,7 +29,7 @@ static int __cdecl trace_word_chain(void *self, void *list)
                     for (unsigned at = 0; at < length; at++) fprintf(file, "%04x", (unsigned)text[at]);
                     fprintf(file, " category=");
                     if (category) for (unsigned at = 0; at < 256 && category[at]; at++) fprintf(file, "%04x", (unsigned)category[at]);
-                    fprintf(file, "\n");
+                    fprintf(file, " tag=%u\n", *(const unsigned short *)(item + 0x40));
                 }
             }
             fclose(file);

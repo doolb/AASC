@@ -31,3 +31,14 @@ test('白名单间隙中按顺序插入连续实体并校验预算与结果', ()
   assert.throws(() => buildNativeWordChain('甲', [{ start: 0, length: 1 }], [],
     { otherRecognizersInactive: true, findEntity: () => ({ start: 0, length: 0, category: 'x' }) }), /无效/u);
 });
+
+test('初始词链的显式标签模式传播实体POS并保留其他词的哨兵', () => {
+  const text = '甲乙丙', words = [{ start: 0, length: 3 }];
+  const findEntity = (input) => input.includes('乙') ? { start: input.indexOf('乙'), length: 1, category: 'sp:test', tag: 81 } : null;
+  assert.deepEqual(buildNativeWordChain(text, words, [[2, 1]], { otherRecognizersInactive: true, findEntity, includeTags: true }), [
+    { type: 0, text: '甲', category: '', tag: 65535 }, { type: 1, text: '乙', category: 'sp:test', tag: 81 },
+    { type: 1, text: '丙', category: 'WhiteListNER', tag: 65535 }
+  ]);
+  assert.throws(() => buildNativeWordChain('乙', [{ start: 0, length: 1 }], [], { otherRecognizersInactive: true,
+    findEntity: () => ({ start: 0, length: 1, category: 'sp:test' }), includeTags: true }), /标签/u);
+});
