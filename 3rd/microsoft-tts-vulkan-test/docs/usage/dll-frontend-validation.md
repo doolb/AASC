@@ -35,3 +35,5 @@ TTS_CPU_ESPEAK=/missing-espeak-native-validation npm --prefix /mnt/AASC run test
 原目录若无 EnUS 资源，这个特定验证会失败；普通兼容模式仍按部署环境使用 eSpeak。不要将原资源提取为词条 JSON 后提交。
 
 分词 probe 覆盖 800 输入的标签及词列表、全部 65,536 UTF16 字符分类；音节化 probe 覆盖 2575 音素序列（含 519 个原 LTS 输出）。分词独立模块已实现，尚未接入服务，不能把语言词界直接当韵律词界。TN 有限状态网络、词性发音选择、完整韵律和真实 Wine 语速仍未恢复。
+
+新增显式命令 `npm run probe:dll-tn-network`，核对本机 ZhCN/EnUS 网络各8张表、3个池及全部规则的首字符预筛，报告留在 `.cache/dll-tn-network-*`。`filterCases` 是局部预筛判断次数，不是成功规范化的文本数；`elapsedMs` 仅表示两种网络解析加载耗时，不含 Wine 启动、摘要或完整匹配。普通测试使用人工小网络，无 Wine 或模型依赖。TN 模块还没有进入服务，不能用它直接合成或替代现有规范化器。

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadNativeWordBreaker, nativeCharacterClass, nativeWordsFromLabels } from './native_wordbreaker.mjs';
 import { loadNativeSyllables } from './native_syllables.mjs';
+import { loadNativeTnNetwork } from './native_tn_network.mjs';
 import { loadNativeLts } from './native_lts.mjs';
 import { loadLanguageResource } from './language_resources.mjs';
 import { parseNativePhoneDefinitions } from './native_lexicon.mjs';
@@ -109,21 +110,55 @@ async function syllables(exe, dll, modelDirectory) {
     scope: '原音素音节化和 LTS 标签转换；不等于完整英文规范化、候选选择或韵律一致' };
 }
 
+/** 逐表摘要覆盖每条记录，不把解析通过等同于文本规范化通过。 */
+async function tnNetwork(exe, dll, modelDirectory) {
+  const digest = (bytes) => {
+    let value = 14695981039346656037n;
+    for (const byte of bytes) value = BigInt.asUintN(64, (value ^ BigInt(byte)) * 1099511628211n);
+    return value.toString(16).padStart(16, '0');
+  };
+  const mismatches = [], languages = [];
+  let elapsedMs = 0;
+  for (const language of ['ZhCN', 'EnUS']) {
+    const start = performance.now(), model = loadNativeTnNetwork(modelDirectory, language);
+    const loadMs = performance.now() - start;
+    if (!model) throw new Error('缺少原文本规范化资源');
+    elapsedMs += loadMs;
+    const actual = { status: 0, bytes: model.byteLength, versions: model.versions, markers: model.markers,
+      tables: model.counts.map((count, index) => ({ count, digest: digest(model.tableBytes(index)) })),
+      pools: [0, 1, 2].map((index) => { const bytes = model.poolBytes(index); return { bytes: bytes.length, digest: digest(bytes) }; }) };
+    const codes = [...Array.from({ length: 127 }, (_, index) => index + 1),
+      0xa0, 0xe9, 0x3000, 0x3002, 0x4e00, 0x4e8c, 0x4eba, 0x4f60,
+      0x516b, 0x5929, 0x5e74, 0x91cd, 0xff10, 0xff21, 0xd83d, 0xde00, 0xffff];
+    const decisions = [];
+    for (let rule = 0; rule < model.counts[0]; rule += 1) {
+      for (const code of codes) decisions.push(Number(model.canStart(rule, String.fromCharCode(code))));
+      for (const structured of [false, true]) decisions.push(Number(model.canStart(rule, 'x', 1, structured)));
+    }
+    actual.startFilter = { cases: decisions.length, digest: digest(Buffer.from(decisions)) };
+    const expected = JSON.parse(await runProbe(exe, dll, path.join(modelDirectory, `MSTTSLoc${language}.dat`), ''));
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) mismatches.push({ language, actual, expected });
+    languages.push({ language, loadMs, ...actual });
+  }
+  return { cases: 22, filterCases: languages.reduce((sum, item) => sum + item.startFilter.cases, 0), languages, mismatches, elapsedMs,
+    scope: '两种语言各8张表、3个池及起始字符预筛；未实现完整匹配器/输出树，不代表完整规范化' };
+}
+
 async function main() {
-  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables };
-  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker 或 syllables 探针');
+  const mode = process.argv[2], actions = { wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork };
+  if (!Object.hasOwn(actions, mode)) throw new Error('请选择 wordbreaker、syllables 或 tn-network 探针');
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = mode === 'syllables' ? 'syllable' : 'wordbreaker';
+  const sourceName = { syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');
   const report = await actions[mode](executable, dll, modelDirectory);
   fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: DLL_HASH, ...report }, null, 2));
   console.log(JSON.stringify({ mode, cases: report.cases, characterCases: report.characterCases,
-    mismatches: report.mismatches.length, classDifferences: report.classDifferences?.length, elapsedMs: Math.round(report.elapsedMs), directory }));
+    filterCases: report.filterCases, mismatches: report.mismatches.length, classDifferences: report.classDifferences?.length, elapsedMs: Math.round(report.elapsedMs), directory }));
   if (report.mismatches.length || report.classDifferences?.length) process.exitCode = 1;
 }
 

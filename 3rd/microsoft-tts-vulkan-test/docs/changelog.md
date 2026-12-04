@@ -69,3 +69,11 @@
   - 新增 `native_wordbreaker.mjs`、`native_syllables.mjs`、两项隔离 C 探针、`probe_dll_frontend.mjs` 与 7 项人工资源测试。分词 800 标签/词列表及 65536 字符分类、音节化 2575 序列完全匹配原函数。
   - 分词尚未接入服务；直接词界映射会回退，已撤回试接。原上下文、规范化、韵律组词和语速仍待复刻；局部 Sonic 等价未通过真实变速 WAV 对照，保留既有 FFmpeg。
   - 75 项普通测试及正式资源 24 文本/50 次合成、语速/并发/长文本/断连/强杀/原客户端通过。既有整段差分维持 17/22、1/4、2/4；Wine 默认、CPU experimental 保留。
+
+### 独立 CPU 文本规范化研究
+
+- ✅ [2026-12-04] 通过原 x64 调用指令确认 TN 内存初始化入口为 0x14fde0；继续网络布局和匹配器调查，尚未改变服务行为。
+
+- ✅ [2026-12-04] 新增独立 TN 原网络解析和原起始字符预筛；尚未接入 CPU 服务。
+  - `native_tn_network.mjs`、`dll-tn-network-reference.c`、`probe_dll_frontend.mjs`、`tests/test_native_tn_network.mjs`；新增 `npm run probe:dll-tn-network`。
+  - 两种语言22张表/池摘要和738322次预筛对照一致；Python25、Node39及HTTP/任务16项，共80项通过。完整规范化、上下文候选、韵律及语速仍未完成，不宣称生产可替代。
