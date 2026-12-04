@@ -1,4 +1,4 @@
-/** 原白名单 FST 的有界容器头读取；网络节点和匹配执行尚未实现。 */
+/** 原白名单 FST 的有界容器、符号表和压缩状态图读取。 */
 import { loadLanguageResource } from './language_resources.mjs';
 
 const TYPE = '32c53426ab703b49bb8429f8dd226a00';

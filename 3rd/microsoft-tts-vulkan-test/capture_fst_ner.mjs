@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadNativeFstNerHeader, loadNativeFstNerProperties, loadNativeFstNerAlphabet, loadNativeFstNerGraph, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
+import { createNativeFstWhitelist } from './native_fst_whitelist.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -28,6 +29,36 @@ async function main() {
   let seed = 0x20261204;
   const random = (maximum) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % maximum; };
   for (let index = 0; index < 128; index++) texts.push(Array.from({ length: 1 + random(120) }, () => chars[random(chars.length)]).join(''));
+  const fixedCases = texts.length;
+  // 当前已分析资源使用位置修正；原参考输出后再次验证上下文及完整符号表。
+  const parsedAlphabet = loadNativeFstNerAlphabet(path.dirname(model), { positionDependent: true });
+  const graph = loadNativeFstNerGraph(path.dirname(model), { positionDependent: true });
+  const matcher = createNativeFstWhitelist(graph, parsedAlphabet);
+  for (let attempt = 0; attempt < 50000 && texts.length < fixedCases + 600; attempt++) {
+    let state = 0, word = '';
+    for (let step = 0; step < 32; step++) {
+      const first = graph.firstArc[state], count = graph.degrees[state], edges = [];
+      let terminal = false;
+      for (let index = first; count && index < first + count; index++) {
+        const label = graph.labels[index], target = graph.targets[index];
+        if (label === matcher.end) { terminal = true; continue; }
+        if (label === matcher.alt) { edges.push({ alt: true, target }); continue; }
+        const code = parsedAlphabet.node.items[parsedAlphabet.pairs[label][1] - 2].codes[0];
+        if (code && code !== 10 && code !== 13) edges.push({ code, target });
+      }
+      if (terminal && word && (random(4) === 0 || !edges.length)) {
+        const variant = (texts.length - fixedCases) % 4;
+        texts.push([word, `😀${word}。`, `${word}，${word}`, `前${word}后`][variant]);
+        break;
+      }
+      if (!edges.length) break;
+      const alternatives = edges.filter((edge) => edge.alt);
+      const edge = alternatives.length && random(4) === 0 ? alternatives[random(alternatives.length)] : edges[random(edges.length)];
+      if (!edge.alt) word += String.fromCodePoint(edge.code);
+      state = edge.target;
+    }
+  }
+  if (texts.length !== fixedCases + 600) throw new Error('模型生成的白名单对照样本不足');
   const output = await new Promise((resolve, reject) => {
     const child = spawn('wine', [toWine(executable), toWine(dll), toWine(model)], {
       cwd: path.join(source, 'wine/bin'), env: { ...process.env, WINEPREFIX: path.join(source, 'wine/runtime/prefix'), WINEDEBUG: '-all' },
@@ -137,7 +168,7 @@ async function main() {
         JSON.stringify(actual.value) !== JSON.stringify(objects[index].node)) throw new Error(`FST 属性节点与原 DLL 不一致：${index}`);
   }
   const { network } = records.shift() || {};
-  if (!network || typeof network.positionDependent !== 'boolean') throw new Error('真实 FST 网络上下文缺失');
+  if (!network || network.positionDependent !== true) throw new Error('真实 FST 网络上下文与本次样本不符');
   const properties = loadNativeFstNerProperties(path.dirname(model), { positionDependent: network.positionDependent });
   if (!properties || JSON.stringify(network.prefix) !== JSON.stringify(properties.prefix) ||
       !Array.isArray(network.properties) || network.properties.length !== properties.properties.length) throw new Error('真实 FST 网络属性参考不完整');
@@ -145,12 +176,10 @@ async function main() {
     if (JSON.stringify(properties.properties[index]) !== JSON.stringify(network.properties[index])) throw new Error(`真实 FST 网络属性与原 DLL 不一致：${index}`);
   }
   const { alphabet } = records.shift() || {};
-  const parsedAlphabet = loadNativeFstNerAlphabet(path.dirname(model), { positionDependent: network.positionDependent });
   if (!alphabet || !parsedAlphabet) throw new Error('真实 FST 符号表参考不完整');
   const { next: alphabetEnd, ...comparableAlphabet } = parsedAlphabet;
   if (!Number.isInteger(alphabetEnd) || JSON.stringify(comparableAlphabet) !== JSON.stringify(alphabet)) throw new Error('真实 FST 符号表与原 DLL 不一致');
   const { graph: originalGraph } = records.shift() || {};
-  const graph = loadNativeFstNerGraph(path.dirname(model), { positionDependent: network.positionDependent });
   if (!originalGraph || typeof originalGraph.packed !== 'string' || !graph) throw new Error('真实 FST 状态图参考不完整');
   const packed = Buffer.from(originalGraph.packed, 'base64');
   if (packed.length !== (graph.labels.length + 1) * 8 || (packed.readUInt32LE(0) & 0x7ffffff) !== 0 ||
@@ -158,8 +187,9 @@ async function main() {
   for (let index = 0; index < graph.labels.length; index++) {
     const low = packed.readUInt32LE((index + 1) * 8), high = packed.readUInt32LE((index + 1) * 8 + 4);
     const start = graph.firstArc[graph.targets[index]], target = start === 0xffffffff ? 0 : start + 2;
-    // 当前网络逐条验证局部索引加2的映射；符号分类高位不在本次比较范围。
-    if ((low & 0x7ffffff) !== graph.labels[index] + 2 || high >>> 3 !== target || (high & 7) !== graph.flags[index]) {
+    // 局部索引映射及符号分类仅对当前资源逐条验证，不假设其他模型一致。
+    if ((low & 0x7ffffff) !== graph.labels[index] + 2 || low >>> 27 !== matcher.classification(graph.labels[index]) ||
+        high >>> 3 !== target || (high & 7) !== graph.flags[index]) {
       throw new Error(`真实 FST 转移与原 DLL 不一致：${index}`);
     }
   }
@@ -175,11 +205,12 @@ async function main() {
           item[0] < end || item[1] < 1 || item[0] + item[1] > texts[index].length) throw new Error('白名单参考跨度无效');
       end = item[0] + item[1]; totalMatches++;
     }
+    if (JSON.stringify(matcher.findMatches(texts[index])) !== JSON.stringify(result.matches)) throw new Error(`白名单匹配与原 DLL 不一致：${index}`);
   }
   fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length, states: graph.firstArc.length, arcCases: graph.labels.length,
-    scope: 'FST容器、属性、符号索引及图标签/目标/标志与原DLL对照；符号分类高位未对照，匹配仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+    generatedCases: texts.length - fixedCases, scope: '当前资源FST图全部转移及独立白名单跨度对照；不代表完整前处理', cases: texts.slice(0, fixedCases).map((text, index) => ({ text, ...results[index] })) }, null, 2));
   console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length, alphabetCases: alphabet.pairs.length, states: graph.firstArc.length, arcCases: graph.labels.length,
-    scope: '图标签/目标/标志已对照，符号分类高位及匹配仍待实现', directory }));
+    generatedCases: texts.length - fixedCases, scope: '当前资源图及白名单匹配跨度已对照，完整词链和前处理仍待实现', directory }));
 }
 
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });
