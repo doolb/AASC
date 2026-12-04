@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {getNativeKindNeighbors} from '../native_kind_context.mjs';
+import {getNativeKindNeighbors,getNativeKindNeighborPos} from '../native_kind_context.mjs';
 import {classifyNativeKindCurrent} from '../native_kind_current.mjs';
 test('直接邻词属性按当前词索引和边界返回文本',()=>{
   const words=[{text:'甲'},{text:'“'},{text:'乙'}];
@@ -15,4 +15,11 @@ test('当前词类别写回遵守未命中、子类8和普通结果',()=>{
   assert.deepEqual(classifyNativeKindCurrent({lookup:()=>0,findRule:()=>null},word,provider),{status:0,kind:0,subtype:8});
   assert.deepEqual(classifyNativeKindCurrent({lookup:()=>0,findRule:()=>({value:8})},word,provider),{status:0,kind:0,subtype:8});
   assert.deepEqual(classifyNativeKindCurrent({lookup:()=>0,findRule:()=>({value:2})},word,provider),{status:0,kind:1,subtype:2});
+});
+
+test('邻词性名称使用原编号与边界默认值，未知编号拒绝',()=>{
+  const definitions={defaultTag:2,attributes:[{name:'A'},{name:'B'},{name:'unknown'}]},words=[{text:'甲',tag:0},{text:'乙',tag:1}];
+  assert.deepEqual(getNativeKindNeighborPos(words,0,definitions),{16:'unknown',17:'B'});
+  assert.deepEqual(getNativeKindNeighborPos(words,1,definitions),{16:'A',17:'unknown'});
+  assert.throws(()=>getNativeKindNeighborPos([{text:'甲',tag:9},{text:'乙',tag:1}],1,definitions));
 });

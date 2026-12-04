@@ -16,3 +16,5 @@
 受控属性的类别规则对照使用 `capture:kind-rules-probe` / `compare:kind-rules-probe`，英文人工资源使用 `capture:kind-rules-en` / `compare:kind-rules-en`，比较命令均在 `--` 后传入参考目录。属性为人工构造，并非真实整句上下文；谓词参考会单独统计非ASCII大小写未覆盖样本。
 
 真实词类别的受限追踪使用 `npm run capture:kind-context-trace` 与 `npm run compare:kind-context-trace -- <参考目录>`。对照只独立生成直接前后词文本，其余上下文属性取自原参考，不能说明完整词链已独立运行。
+
+类别上下文追踪目前还从本地词性定义生成前后词性名称，但输入的词性编号仍取自原词对象；缺少编号字段的旧参考需要重新采集。

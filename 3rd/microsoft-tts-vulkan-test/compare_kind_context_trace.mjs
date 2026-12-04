@@ -4,20 +4,24 @@ import {fileURLToPath} from 'node:url';
 import {readReferenceCapture} from './reference_compare.mjs';
 import {readKindContextReference} from './kind_context_reference.mjs';
 import {loadNativeKindTable} from './native_kind_table.mjs';
-import {getNativeKindNeighbors} from './native_kind_context.mjs';
+import {getNativeKindNeighbors,getNativeKindNeighborPos} from './native_kind_context.mjs';
+import {loadNativePosDefinitions} from './native_pos_definitions.mjs';
 import {classifyNativeKindCurrent} from './native_kind_current.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
 try{
   if(!process.argv[2])throw new Error('请提供隔离参考目录');const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
   const models=path.resolve(process.argv[3]||path.join(project,'../tts-server/models/extracted'));
-  const tables=['ZhCN','EnUS'].map((language)=>loadNativeKindTable(models,language)).filter(Boolean),captures=readKindContextReference(directory);
+  const tables=['ZhCN','EnUS'].map((language)=>({table:loadNativeKindTable(models,language),definitions:loadNativePosDefinitions(models,language)})).filter((item)=>item.table&&item.definitions),captures=readKindContextReference(directory);
   let compared=0,unsupported=0;
   for(const item of captures){
     const neighbors=getNativeKindNeighbors(item.words,item.current);
     for(const id of [12,13])if(item.attributes[id].status<0||item.attributes[id].type!==1||item.attributes[id].value!==neighbors[id])throw new Error('原直接相邻词属性不一致');
-    const choices=tables.filter((table)=>table.byteLength===item.modelSize);if(choices.length!==1)throw new Error('原类别资源不匹配或不唯一');
-    const table=choices[0],provider=(id)=>{
-      if(id===19)return 'W';if(id===12||id===13)return neighbors[id];const attr=item.attributes[id];
+    const choices=tables.filter(({table})=>table.byteLength===item.modelSize);if(choices.length!==1)throw new Error('原类别资源不匹配或不唯一');
+    const {table,definitions}=choices[0];if(item.defaultTag!==definitions.defaultTag)throw new Error('原词性默认编号与本地资源不一致');
+    const neighborPos=getNativeKindNeighborPos(item.words,item.current,definitions);
+    for(const id of [16,17])if(item.attributes[id].status<0||item.attributes[id].type!==1||item.attributes[id].value!==neighborPos[id])throw new Error('原直接相邻词性名称不一致');
+    const provider=(id)=>{
+      if(id===19)return 'W';if(id===12||id===13)return neighbors[id];if(id===16||id===17)return neighborPos[id];const attr=item.attributes[id];
       if(!attr||attr.status<0||attr.value===null||attr.type!==table.attributeTypes[id])throw Object.assign(new Error('原上下文属性未覆盖'),{code:'NATIVE_KIND_ATTRIBUTE_UNCOVERED'});
       return attr.value;
     };
@@ -26,6 +30,6 @@ try{
       if(JSON.stringify(actual)!==JSON.stringify(item.result))throw new Error('原当前词类别或子类不一致');compared++;
     }catch(error){if(!['NATIVE_KIND_ATTRIBUTE_UNCOVERED','NATIVE_KIND_CASE_UNCOVERED'].includes(error.code))throw error;unsupported++;}
   }
-  console.log(JSON.stringify({calls:captures.length,neighbors:captures.length*2,compared,unsupported,matched:true,
-    scope:'独立直接邻词和当前类别投影；其余上下文属性来自原DLL，未覆盖前词子类联动'}));
+  console.log(JSON.stringify({calls:captures.length,neighbors:captures.length*2,neighborPos:captures.length*2,compared,unsupported,matched:true,
+    scope:'独立直接邻词文本/词性名称和当前类别投影；词性编号及其余上下文属性来自原DLL，未覆盖前词子类联动'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

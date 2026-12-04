@@ -4,3 +4,14 @@ export function getNativeKindNeighbors(words,index){
       words.some((word)=>!word||typeof word.text!=='string'||!word.text.length||word.text.length>2047||word.text.includes('\0')))throw new Error('原类别相邻词输入无效或未覆盖');
   return Object.freeze({12:words[index-1]?.text??'',13:words[index+1]?.text??''});
 }
+
+/** 原提供者按相邻词编号查词性名称；编号应由上游产生。 */
+export function getNativeKindNeighborPos(words,index,definitions){
+  getNativeKindNeighbors(words,index);
+  if(!definitions||!Array.isArray(definitions.attributes)||!Number.isInteger(definitions.defaultTag)||definitions.defaultTag<0||definitions.defaultTag>65535)throw new Error('原类别邻词性定义无效');
+  const name=(word)=>{
+    const tag=word?.tag??definitions.defaultTag;if(!Number.isInteger(tag)||tag<0||tag>65535)throw new Error('原类别邻词性编号无效');
+    const value=definitions.attributes[tag]?.name;if(typeof value!=='string'||!value.length||value.includes('\0'))throw new Error('原类别邻词性编号未覆盖');return value;
+  };
+  return Object.freeze({16:name(words[index-1]),17:name(words[index+1])});
+}

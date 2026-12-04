@@ -9,9 +9,9 @@ static int __cdecl trace_kind(void *self,void *resource){
  if(f){
    unsigned index=0;int current=-1;uintptr_t *it=node;while(it&&index<1024){if((void *)it[2]==word)current=(int)index;index++;it=(uintptr_t *)it[0];}
    if(it||current<0)failed=1;
-   fprintf(f,"current=%d count=%u model_size=%u\n",current,index,*(unsigned *)data);
+   fprintf(f,"current=%d count=%u model_size=%u default_tag=%u\n",current,index,*(unsigned *)data,(unsigned)*(unsigned short *)((char *)self+0x38));
    it=node;while(it&&!failed){char *w=(char *)it[2];if(!w){failed=1;break;}uintptr_t *v=*(uintptr_t **)w;const wchar_t *text=((const wchar_t *(__cdecl *)(void *))v[0x80/8])(w);unsigned lang=((unsigned (__cdecl *)(void *))v[0x38/8])(w)&0xffffu;
-     if(!text){failed=1;break;}fprintf(f,"word %u %u %u ",*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238),lang);unsigned z=0;while(z<2048&&text[z]){fprintf(f,"%04x",(unsigned)text[z]);z++;}if(!z||z>=2048)failed=1;fprintf(f,"\n");it=(uintptr_t *)it[0];}
+     if(!text){failed=1;break;}unsigned tag=((unsigned (__cdecl *)(void *))v[0x150/8])(w)&0xffffu;fprintf(f,"word %u %u %u %u ",*(unsigned *)(w+0xb8),*(unsigned *)(w+0x238),lang,tag);unsigned z=0;while(z<2048&&text[z]){fprintf(f,"%04x",(unsigned)text[z]);z++;}if(!z||z>=2048)failed=1;fprintf(f,"\n");it=(uintptr_t *)it[0];}
    uintptr_t *v=*(uintptr_t **)self;
    for(unsigned i=0;i<19&&!failed;i++){
      ContextSlot out={0};int status=((int (__cdecl *)(void *,int,void *))v[1])(self,(int)i,&out);
