@@ -274,3 +274,12 @@ npm run compare:silence-action -- .cache/reference-<采集目录后缀>
 ```
 
 该模式暂构造并恢复原词字段，追踪标记 `special`；不代表已实现原特殊节点的生成。
+
+同次原最终静音词链与时长事件对照：
+
+```sh
+npm run capture:silence-full
+npm run compare:silence-full -- .cache/reference-<采集目录后缀>
+```
+
+仅覆盖阶段前无既有标记的受限词链；时长调用事件来自原DLL，不表示其上游选择已独立复刻。

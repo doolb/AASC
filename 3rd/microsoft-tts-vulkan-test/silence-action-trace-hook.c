@@ -21,6 +21,9 @@ typedef struct {
     void *word,*old_marker;unsigned explicit_value,level,flag,has_attribute,parent,config_null,count,scale,override_value;
     unsigned values[64],result,found,next_kind,next_pron,next_special,before_duration,after_present,after_same,after_duration;
 } SilenceActionEvent;
+#ifdef AASC_SILENCE_FULL
+static void record_silence_full_action(LONG number,SilenceActionEvent *events,unsigned count);
+#endif
 static SilenceActionEvent silence_action_events[1024];static unsigned silence_action_count;static int silence_action_capturing,silence_action_pending;
 static void finish_silence_action_event(void)
 {
@@ -123,6 +126,9 @@ static int __cdecl trace_silence_action_stage(void *a,void *b,void *c,void *d,vo
         if(ferror(file))failed=1;
         if(fclose(file)!=0)failed=1;
     }
+#ifdef AASC_SILENCE_FULL
+    record_silence_full_action(number,silence_action_events,silence_action_count);
+#endif
     if(failed)InterlockedIncrement(&silence_action_failed);else InterlockedIncrement(&silence_action_saved);
     ReleaseSRWLockExclusive(&silence_action_lock);InterlockedDecrement(&silence_action_active);return status;
 }
