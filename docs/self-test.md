@@ -1,5 +1,11 @@
 # 自测功能文档
 
+## 独立 CPU TTS 与 Wine DLL 对照（2026-12-04）
+
+`npm run test:tts-cpu` 验证 HTTP/故障及 AASC 任务，共 16 项；独立组件 `npm test` 验证模型与前端/资源，共 45 项。`npm run test:tts-cpu:real` 使用显式环境授权，在隔离端口验证正式模型 22 文本、48 次合成、速度、中文 12 并发/英文 6 并发、长文本、真实断连/强杀和原客户端，不切换生产默认。网页自测不自动启动模型或 Wine。
+
+原 DLL 探针 10,354 组数组变换一致，68 组词对忽略词界后的音素/声调一致；同一 22 组整段音素对照 17 组完全匹配，剩余差异明确返回失败。完整词典/韵律和人工质量仍未通过，CPU 为实验。命令与资料边界见 [组件验证说明](../3rd/microsoft-tts-vulkan-test/docs/usage/dll-frontend-validation.md)。
+
 横屏设备双列：`tests/control-device-columns-browser.test.js` 验证媒体与显示页面在 1440×900、844×390 横屏及 390×844 竖屏的设备列表位置、可见宽度及三套主题；播放与 CPU 控件、媒体卡片回归通过。真实设备操作仍待验收。
 
 媒体库与紧凑布局：`tests/control-compact-media-browser.test.js` 在 1440 横屏及 390 竖屏检查封面铺满、主题、触屏/键盘操作和裁剪展开重算；控制端 15 主题布局、播放/CPU 控制及 B 站入口专项通过。真实设备及外部媒体服务仍需现场验收。

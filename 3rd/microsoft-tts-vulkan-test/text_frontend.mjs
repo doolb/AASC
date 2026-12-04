@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { pinyin } from '../../src/apps/web-mediacenter/ui/public/js/vendor/pinyin-pro/3.29.5/dist/esm/index.mjs';
 import { normalizeText } from './text_normalizer.mjs';
 import { englishToPhones } from './english_frontend.mjs';
-import { contextualReadings, wordTones, splitProsodyText } from './prosody.mjs';
+import { loadChineseToneData } from './language_resources.mjs';
+import { contextualReadings, resourceNeutralPositions, wordTones, chineseWords, splitProsodyText } from './prosody.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const syllables = JSON.parse(fs.readFileSync(path.join(project, 'data/zh-syllables.json'), 'utf8'));
@@ -17,6 +18,7 @@ const punctuation = new Map([
   [';', 'punc;'], [':', null], ['、', 'punc、'], ['…', 'punc.']
 ]);
 const sentenceEnds = new Set(['。', '.', '！', '!', '？', '?']);
+const resources = new WeakMap();
 
 export function parsePhoneTable(content) {
   const table = new Map();
@@ -36,10 +38,12 @@ export function parsePhoneTable(content) {
 }
 
 export function loadPhoneTable(modelDir) {
-  return parsePhoneTable(fs.readFileSync(path.join(modelDir, 'phones.txt'), 'utf8'));
+  const table = parsePhoneTable(fs.readFileSync(path.join(modelDir, 'phones.txt'), 'utf8'));
+  resources.set(table, loadChineseToneData(modelDir));
+  return table;
 }
 
-function wordPhones(word, readings) {
+function wordPhones(word, readings, neutral = []) {
   const characters = Array.from(word);
   if (readings.length !== characters.length) throw new Error('中文拼音数量与输入不一致');
   const items = wordTones(word, readings.map((reading) => {
@@ -48,8 +52,8 @@ function wordPhones(word, readings) {
     return { spelling: match[1], tone: Number(match[2]) };
   }));
   return items.flatMap((item, index) => {
-    // 相邻第三声的前一个读第二声；逐对处理可覆盖连续三个第三声。
-    const tone = item.tone;
+    // 使用已对照原 DLL 的组内声调状态机；词组边界仍由独立前端决定。
+    const tone = neutral[index] ? 0 : item.tone;
     const [initial, first, last] = syllables[item.spelling];
     const result = [initial, `${first}_${pitch[tone][0]}`, `${last}_${pitch[tone][1]}`];
     return index ? ['-', ...result] : result;
@@ -69,25 +73,26 @@ function normalizedToPhonemes(normalized, table, resolvedEnglish = new Map()) {
     if (/^\s+$/u.test(span)) continue;
     if (!/^\p{Script=Han}+$/u.test(span)) { segments.push({ text: span, phones: resolvedEnglish.get(span) }); continue; }
     const readings = contextualReadings(span, pinyin(span, { type: 'array', toneType: 'num', v: true, toneSandhi: true }));
+    const neutral = resourceNeutralPositions(span, resources.get(table));
     let position = 0;
-    for (const { segment } of new Intl.Segmenter('zh-CN', { granularity: 'word' }).segment(span)) {
+    for (const segment of chineseWords(span)) {
       const length = [...segment].length;
-      segments.push({ text: segment, readings: readings.slice(position, position + length) });
+      segments.push({ text: segment, readings: readings.slice(position, position + length),
+        neutral: Array.from({ length }, (_, index) => neutral.has(position + index)) });
       position += length;
     }
   }
   const result = ['-bos-'];
-  // ICU 会把中文长数词拆成多个词；数词内部使用连接标记，日期年月日仍分组。
-  const numeric = /^[零一二三四五六七八九十百千万亿点分秒]+$/u;
+  // 数词在 chineseWords 中已按完整语义分组；这里只修复经参考确认的分词差异。
   for (let index = 0; index < segments.length - 1; index += 1) {
     const item = segments[index];
     const next = segments[index + 1];
     if (!item.readings || !next.readings) continue;
-    const join = (numeric.test(item.text) && (numeric.test(next.text) || /^[年月日]$/u.test(next.text))) ||
-      item.text + next.text === '语速';
+    const join = item.text + next.text === '语速';
     if (!join) continue;
     item.text += next.text;
     item.readings.push(...next.readings);
+    item.neutral.push(...next.neutral);
     segments.splice(index + 1, 1);
     index -= 1;
   }
@@ -101,7 +106,7 @@ function normalizedToPhonemes(normalized, table, resolvedEnglish = new Map()) {
       const words = segment.trim().split(/\s+/u);
       const known = words.every((word) => Object.hasOwn(english, word.toLowerCase())) ? words.flatMap((word, position) =>
         position ? ['br1', ...english[word.toLowerCase()]] : english[word.toLowerCase()]) : null;
-      const phones = segments[index].readings ? wordPhones(segment, segments[index].readings) : (segments[index].phones || known);
+      const phones = segments[index].readings ? wordPhones(segment, segments[index].readings, segments[index].neutral) : (segments[index].phones || known);
       if (!phones) throw new Error('英文片段需要异步发音转换');
       result.push(...phones);
       previousWord = true;

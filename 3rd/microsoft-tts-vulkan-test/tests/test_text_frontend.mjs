@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { parsePhoneTable, textToPhonemes, textToPhonemeChunks, textToPhonemeChunksAsync } from '../text_frontend.mjs';
 import { normalizeText } from '../text_normalizer.mjs';
 import { englishPhoneNames, englishToPhones, ipaToPhones } from '../english_frontend.mjs';
-import { contextualReadings, splitProsodyText } from '../prosody.mjs';
+import { chineseWords, contextualReadings, splitProsodyText } from '../prosody.mjs';
 
 const table = parsePhoneTable([
   '-bos-:2', '~:1', '-:3', 'br0:68', 'br1:25', 'br3:39', 'br4:17',
@@ -39,9 +39,9 @@ const phoneNames = (text) => textToPhonemes(text, fullTable).map((id) => reverse
 test('数值、日期、时间、百分数与前导零有明确读法', () => {
   assert.equal(normalizeText('2026-12-04，12:30，-3.5，25%。'), '二零二六年十二月四日,十二点三十分,负三点五,百分之二十五。');
   assert.equal(normalizeText('0 10 11 101 1001 10001 100010001 00123'), '零 十 十一 一百零一 一千零一 一万零一 一亿零一万零一 零零一二三');
-  assert.equal(normalizeText('１２３ +1.20 12:00'), '一百二十三 正一点二零 十二点整');
+  assert.equal(normalizeText('１２３ +1.20 12:00'), '一百二十三 正一点二零 十二点');
   assert.equal(normalizeText('1,234.50'), '一千二百三十四点五零');
-  for (const text of ['1+2', '1-2', '2026-02-30', '24:61', '你好\u0000', '你'.repeat(513)]) assert.throws(() => normalizeText(text));
+  for (const text of ['1+2', '1*2', '3/0', '2026-02-30', '24:61', '你好\u0000', '你'.repeat(513)]) assert.throws(() => normalizeText(text));
 });
 
 test('数字与对应中文读法产生相同音素', () => {
@@ -90,8 +90,8 @@ test('通用英文覆盖词表外句子、缩合词、缩写、数字与混合�
     assert.ok(chunks.length > 0);
     assert.ok(chunks.flat().every((id) => reverse.has(id)));
   }
-  assert.equal(normalizeText("Don't stop. I have 12 apples."), "Don't stop. I have 12 apples.");
-  assert.equal(normalizeText('Dr. Smith has 3.5 dollars.'), 'Doctor Smith has 3.5 dollars.');
+  assert.equal(normalizeText("Don't stop. I have 12 apples."), "Don't stop. I have 十二 apples.");
+  assert.equal(normalizeText('Dr. Smith has 3.5 dollars.'), 'Doctor Smith has 三点五 dollars.');
 });
 
 test('英语重音、卷舌、音节辅音、缺依赖和取消', async () => {
@@ -108,15 +108,49 @@ test('英语重音、卷舌、音节辅音、缺依赖和取消', async () => {
   const pending = englishToPhones('cancellationpronunciation', { signal: controller.signal });
   controller.abort();
   await assert.rejects(pending, /取消/u);
+  await assert.rejects(englishToPhones('the dog', { signal: controller.signal }), /取消/u);
 });
 
 test('重复动词轻声、序列数字与标点簇、词边界切分', () => {
   assert.deepEqual(contextualReadings('看看', ['kan4', 'kan4']), ['kan4', 'kan0']);
   assert.deepEqual(contextualReadings('一二三四', ['yi2', 'er4', 'san1', 'si4']), ['yi1', 'er4', 'san1', 'si4']);
+  assert.deepEqual(contextualReadings('去不去', ['qu4', 'bu0', 'qu4']), ['qu4', 'bu4', 'qu4']);
   assert.equal(normalizeText('你好！？欢迎……再见。'), '你好?欢迎…再见。');
   const text = '欢迎使用服务'.repeat(10) + '，' + '这是完整词组测试'.repeat(5) + '。';
   const chunks = splitProsodyText(text);
   assert.equal(chunks.join(''), text);
   assert.ok(chunks[0].endsWith('，'));
   assert.equal(splitProsodyText('The version is 3.5 and the price is 2.5 dollars.').length, 1);
+});
+
+test('Wine 数值语义覆盖英文数值、分数、横杠、温度、货币与单位', async () => {
+  assert.equal(normalizeText('version 3.5，12 apples，$3.50，CPU 123。'), 'version 三点五,十二 apples,三点五零美元,CPU 一百二十三。');
+  assert.equal(normalizeText('12:00，12:30:05，3/4，3-5，50%，100元，3.5kg。'),
+    '十二点,十二点三十分零五秒,四分之三,三杠五,百分之五十,一百元,三点五千克。');
+  assert.equal(normalizeText('温度-3.5度，+3度，-5℃，32°F。'), '温度零下三点五度,零上三度,零下五摄氏度,三十二华氏度。');
+  for (const [number, spoken] of [['version 3.5', 'version 三点五'], ['3/4', '四分之三'], ['-3.5℃', '零下三点五摄氏度']]) {
+    assert.deepEqual(await textToPhonemeChunksAsync(number, fullTable), await textToPhonemeChunksAsync(spoken, fullTable));
+  }
+});
+
+test('分词修正避免误变调，同时保留非数词和全部文字', () => {
+  assert.deepEqual(chineseWords('我很好'), ['我', '很', '好']);
+  assert.deepEqual(chineseWords('两把雨伞'), ['两', '把', '雨伞']);
+  assert.deepEqual(chineseWords('第一百零一个'), ['第一百零一', '个']);
+  assert.deepEqual(chineseWords('零下三点五度'), ['零下', '三点五', '度']);
+  assert.deepEqual(chineseWords('三点五千克'), ['三点五', '千克']);
+  for (const text of ['一起一样一般万一零下', '一旦决定千万不要放弃', '分开讨论一分钟和一点点', '一个人第一百零一个']) {
+    assert.equal(chineseWords(text).join(''), text);
+  }
+  assert.deepEqual(chineseWords('一起一样一般万一零下'), ['一起', '一样', '一般', '万一', '零下']);
+  const phones = phoneNames('我很好，想买两把雨伞。');
+  assert.deepEqual(phones.slice(2, 13), ['wu', 'o_l', 'o_h', 'br1', 'h', 'el_l', 'nn_l', 'br1', 'h', 'aa_l', 'o_l']);
+  assert.deepEqual(phoneNames('好好学习').slice(6, 9), ['h', 'aa_m', 'o_m']);
+});
+
+test('已验证英文读法在含未知词的整句中也生效', async () => {
+  const phones = (await textToPhonemeChunksAsync('The quick brown fox jumps over the lazy dog.', fullTable)).flat().map((id) => reverse.get(id));
+  assert.deepEqual(phones.slice(2, 4), ['dh', 'ax1']);
+  assert.deepEqual(phones.slice(-6, -3), ['dd', 'ao1', 'gg']);
+  assert.deepEqual(await englishToPhones("we're testing"), ['wu', 'iy1', 'rr', 'br1', 'tt', 'eh1', '-', 's', 'tt', 'ih', 'ng']);
 });

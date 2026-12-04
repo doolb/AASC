@@ -110,8 +110,32 @@ function knownPhrase(text) {
 }
 
 export async function englishToPhones(text, options = {}) {
+  if (options.signal?.aborted) throw new Error('英文前处理已取消');
   const known = knownPhrase(text);
   if (known) return known;
+  // 已验证词的覆盖在普通句子里同样生效；未知连续片段整体执行 G2P，保留其上下文。
+  const words = text.trim().split(/\s+/u);
+  if (words.some((word) => Object.hasOwn(overrides, word.toLowerCase()))) {
+    const groups = [];
+    let pending = [];
+    const flush = () => { if (pending.length) { groups.push(pending.join(' ')); pending = []; } };
+    for (const word of words) {
+      if (Object.hasOwn(overrides, word.toLowerCase())) { flush(); groups.push(word); }
+      else pending.push(word);
+    }
+    flush();
+    const result = [];
+    for (const group of groups) {
+      const phones = knownPhrase(group) || await resolveEnglish(group, options);
+      if (result.length) result.push('br1');
+      result.push(...phones);
+    }
+    return result;
+  }
+  return resolveEnglish(text, options);
+}
+
+async function resolveEnglish(text, options) {
   const executable = options.executable || process.env.TTS_CPU_ESPEAK || 'espeak-ng';
   const key = `${executable}\0${text}`;
   if (cache.has(key)) { const result = cache.get(key); cache.delete(key); cache.set(key, result); return [...result]; }

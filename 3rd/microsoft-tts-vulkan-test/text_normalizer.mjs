@@ -1,4 +1,4 @@
-/** 有界中文数值规范化；规则尚不等同于微软的领域词法和韵律。 */
+/** 晓晓的有界数值规范化；数字沿用中文音色读法，拉丁词保留英语发音。 */
 const digits = '零一二三四五六七八九';
 
 function integerText(raw) {
@@ -41,16 +41,10 @@ export function normalizeText(text) {
   if (/[\p{Cc}\p{Cf}]/u.test(text.replace(/[\n\r\t]/gu, ''))) throw new Error('文本包含不支持的控制字符');
   let value = text.normalize('NFKC').trim().replace(/−/gu, '-');
   if (/[\uE100-\uE2FF]/u.test(value)) throw new Error('文本包含不支持的占位字符');
-  // 英文片段交给英文前端处理数值/缩合词，避免英文句子里的数字被强制读成中文。
-  const englishSpans = [];
-  value = value.replace(/[\p{Script=Latin}0-9][\p{Script=Latin}0-9 \t'’.,:/%$€£+_-]*/gu, (span) => {
-    if (!/\p{Script=Latin}/u.test(span)) return span;
-    const placeholder = String.fromCharCode(0xE100 + englishSpans.length);
-    const titles = { mr: 'Mister', mrs: 'Missus', ms: 'Miss', dr: 'Doctor', prof: 'Professor' };
-    englishSpans.push(span.replace(/\b(Mr|Mrs|Ms|Dr|Prof)\.(?=\s+[A-Za-z])/giu, (_, title) => titles[title.toLowerCase()])
-      .replace(/\be\.g\./giu, 'for example').replace(/\bi\.e\./giu, 'that is'));
-    return placeholder;
-  });
+  // Wine 的晓晓对英文句子中的数值也使用中文读法；只展开明确的英文缩写，不能屏蔽数字。
+  const titles = { mr: 'Mister', mrs: 'Missus', ms: 'Miss', dr: 'Doctor', prof: 'Professor' };
+  value = value.replace(/\b(Mr|Mrs|Ms|Dr|Prof)\.(?=\s+[A-Za-z])/giu, (_, title) => titles[title.toLowerCase()])
+    .replace(/\be\.g\./giu, 'for example').replace(/\bi\.e\./giu, 'that is');
   value = value.replace(/(\d{4})-(\d{1,2})-(\d{1,2})/gu, (_, year, month, day) => {
     const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
     if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() + 1 !== Number(month) || date.getUTCDate() !== Number(day)) throw new Error('日期无效');
@@ -58,14 +52,32 @@ export function normalizeText(text) {
   });
   value = value.replace(/(\d{1,2}):(\d{2})(?::(\d{2}))?/gu, (_, hour, minute, second) => {
     if (Number(hour) > 23 || Number(minute) > 59 || Number(second || 0) > 59) throw new Error('时间无效');
-    return `${integerText(hour)}点${Number(minute) ? integerText(String(Number(minute))) + '分' : '整'}${second === undefined ? '' : integerText(String(Number(second))) + '秒'}`;
+    const seconds = second === undefined ? '' : `${second.startsWith('0') && Number(second) ? '零' : ''}${integerText(String(Number(second)))}秒`;
+    return `${integerText(hour)}点${Number(minute) ? integerText(String(Number(minute))) + '分' : ''}${seconds}`;
   });
-  if (/\d[+*/=\-]\d/u.test(value)) throw new Error('暂不支持数值表达式或区间');
+  // 明确的分数和横杠编号按 Wine 读法展开；其余算式仍拒绝，避免默读成错误数值。
+  value = value.replace(/(\d+)\/(\d+)/gu, (_, numerator, denominator) => {
+    if (/^0+$/u.test(denominator)) throw new Error('分数分母不能为零');
+    return `${integerText(denominator)}分之${integerText(numerator)}`;
+  });
+  value = value.replace(/(\d+)-(\d+)/gu, (_, left, right) => `${integerText(left)}杠${integerText(right)}`);
+  if (/\d[+*/=]\d/u.test(value)) throw new Error('暂不支持该数值表达式');
   value = value.replace(/[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?/gu, (raw) => raw.replace(/,/gu, ''));
+  value = value.replace(/([+-]?\d+(?:\.\d+)?)\s*(°[CF]|摄氏度|华氏度|度)/gu, (_, raw, unit) => {
+    const prefix = raw[0] === '-' ? '零下' : (raw[0] === '+' ? '零上' : '');
+    const amount = /^[+-]/u.test(raw) ? raw.slice(1) : raw;
+    const spokenUnit = { '°C': '摄氏度', '°F': '华氏度' }[unit] || unit;
+    return `${prefix}${numberText(amount)}${spokenUnit}`;
+  });
+  const currencies = { $: '美元', '€': '欧元', '£': '英镑', '¥': '元' };
+  value = value.replace(/([$€£¥])\s*([+-]?\d+(?:\.\d+)?)/gu, (_, symbol, raw) => `${numberText(raw)}${currencies[symbol]}`);
+  const units = { kg: '千克', g: '克', km: '公里', cm: '厘米', mm: '毫米', m: '米',
+    ml: '毫升', L: '升', GB: '吉字节', MB: '兆字节', KB: '千字节', GHz: '吉赫兹', MHz: '兆赫兹', Hz: '赫兹' };
+  value = value.replace(/([+-]?\d+(?:\.\d+)?)\s*(GHz|MHz|Hz|kg|km|cm|mm|ml|GB|MB|KB|g|m|L)(?!\p{Script=Latin})/gu,
+    (_, raw, unit) => `${numberText(raw)}${units[unit]}`);
   value = value.replace(/([+-]?\d+(?:\.\d+)?)%/gu, (_, raw) => `百分之${numberText(raw)}`);
   value = value.replace(/(\d{2,4})年/gu, (_, year) => `${[...year].map((n) => digits[n]).join('')}年`);
   value = value.replace(/[+-]?\d+(?:\.\d+)?/gu, numberText);
-  value = value.replace(/[\uE100-\uE2FF]/gu, (placeholder) => englishSpans[placeholder.charCodeAt(0) - 0xE100]);
   // 引号不发音，括号作为停顿；省略号合并为句末，换行保留为句边界。
   value = value.replace(/(?<=\p{Script=Latin})[‘’](?=\p{Script=Latin})/gu, "'")
     .replace(/[“”‘’「」『』"]/gu, '').replace(/(?<!\p{Script=Latin})'|'(?!\p{Script=Latin})/gu, '')

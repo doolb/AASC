@@ -465,3 +465,26 @@ main():
         输出汇总结果
         输出服务端峰值与 RSS/External/ArrayBuffers ASCII 曲线
 ```
+
+## 晓晓 Wine 行为对齐增量
+
+```text
+已有声明 = textToPhonemeChunksAsync、normalizeText、contextualReadings、wordTones、CpuPool
+参考输入 = 隔离 Wine 采集的多个中文声调/量词/序数/数字及中英文语境
+读取全部编码器输入，逐段比较规范化、音素内容、声调及边界
+新增定义 = 基于多语境验证的分组/数值规则，以及可重复运行的参考差分自测
+先规范化中文音色的数值和明确单位，再将拉丁词交给独立英语 G2P
+按上下文读音和词法组生成音素；第三声处理使用最终词法组而不是任意 ICU 误分组
+新规则必须同时验证原有样本与新语境；不能覆盖整句、丢弃输入或回退至运行时 Wine
+通过有界前处理进入原 CPU 服务，保持错误、并发、断连及状态契约
+质量门槛未全部通过 -> 默认 engine=wine，CPU 仍 experimental
+```
+
+```text
+解析 PE/RTTI/函数引用 -> 定位 ChineseToneHandler、Lexicon、TextNormalizer 等实现
+以原 DLL 和本机授权资源为只读参考，隔离 Wine 只做验证
+将经过确认的算法或资源读取规则落为独立实现及合成/差分测试
+不导出授权、不修改原 DLL、不在 CPU 运行时加载 DLL 或微软 Linux SDK
+```
+
+独立前端采用已定位 DLL 函数的第三声状态机；通过专用隔离探针验证，仍需区分上游词组边界与该局部算法。详细伪代码见独立项目 spec。

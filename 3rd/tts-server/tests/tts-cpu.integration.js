@@ -68,7 +68,10 @@ async function main() {
       'The quick brown fox jumps over the lazy dog.', "Don't stop, we're testing version 3.5.",
       'Extraordinary opportunities require careful preparation.', 'Dr. Smith bought 12 apples for $3.50.',
       '你好，this is a completely new English sentence！', '妈妈看看孩子的衣服，吃过饭了吗？',
-      'The café serves tea.'];
+      'The café serves tea.', '我很好，想买两把雨伞。', '一百零一个，第一百零一个。',
+      '12:00，12:30:05，3/4，3-5，50%，100元，3.5kg。',
+      '温度-3.5度，+3度，-5℃，32°F。', '五五五五，五五五五五，展览馆。',
+      '安顿安顿，热闹热闹，看看书，聊聊天。', '请你挂挂红，大家碰碰杯，给机器散散热。'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);

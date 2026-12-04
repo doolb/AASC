@@ -27,3 +27,13 @@ worker -> 各句 CPU 推理并拼接 PCM -> 非零语速用 FFmpeg atempo 保持
 两端均等模型 ready -> 同文本预热 -> 记录 HTTP 完整响应时间及进程树 RSS
 测速只生成忽略缓存中的报告，结束关闭两个服务，不更改 AASC 生产 URL
 ```
+
+## 原资源前端增量
+
+```text
+服务初始化 loadPhoneTable -> 有界读取本机 ChineseToneData 小型资源，不导出词典
+请求中文读音 -> 分组 -> 独立 DLL 第三声状态机 -> 原词对轻声 -> 编号
+资源缺失保留明确有限规则；存在但损坏则初始化失败
+全部合成继续走原常驻 CPU worker 和 FIFO，三项 HTTP 契约不变
+私有词典/完整韵律质量未通过 -> 默认 Wine，CPU 继续 experimental
+```

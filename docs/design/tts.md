@@ -166,3 +166,11 @@ system 保留原生成设备与回退策略；云端失败明确报告，不切�
 - 任务系统只创建一个 `tts.server` server service 实例，并根据该实例的 `running` 状态在主服务器启动时自动恢复；重复启动同一 server service scope 会先停止旧实例。
 - 服务就绪后只更新主服务器通用 TTS URL；本阶段保持 `tts.serverEnabled=false`，不启用显示端失败后的服务器 TTS 回退。
 - 主服务器继续使用 `src/external/tts/tts-service.js` 的 HTTP 客户端，不直接调用 Wine worker 或 Linux CLI。
+
+### Wine 行为对齐修复（2026-12-04，阶段实现已完成）
+
+沿用已确认的晓晓独立 CPU 范围，补充参考驱动修复。当前可复现差异包括连续第三声的词组边界、序数/量词边界，以及英文数值被英文前端朗读而 Wine 按中文数词朗读。先采集多个语境的 Wine 编码器输入，分别比较文本规范化、读音、声调和边界，修复可泛化规则；不在运行时调用 Wine，不以整句命中表替代通用前处理。扩大未参与规则推导的验证样本、真实 HTTP 合成和语速/并发回归，剩余差异如实记录。Wine 默认及 experimental 标记继续保留。
+
+用户补充要求检查原 Wine DLL。增加 embedded.tts.dll 的静态/隔离动态分析，定位资源容器、词典、文本规范化和中文声调处理路径；复刻算法与资源解析，不把 DLL 加入独立运行时。
+
+本轮已将原 DLL 的局部第三声算法和原语言资源词对的独立实现接入 CPU 前端；原服务、状态与音色契约不变。61 项自测与扩展正式模型验证通过，质量差分仍未全通过。完整复刻与生产替代继续待验收，详见 [组件 DLL 分析](../../3rd/microsoft-tts-vulkan-test/docs/design/dll-frontend-replica.md) 和本轮任务。
