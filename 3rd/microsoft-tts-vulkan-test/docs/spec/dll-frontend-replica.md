@@ -457,3 +457,20 @@ base(id不存在)=unknown；isBase(id)=存在且base==id
 ```
 
 词性属性262/262，原229940组合1584/1584；英文这里只验证规则式入口，不代表CRNNPOSTagger等价。
+
+```text
+词典kind3每个UTF16值 -> 1基属性组编号 -> 0x70 u32 offset -> 0x80 u16 IDs直至0
+校验属性ID和父ID；每组选择hasBase属性中的最大ID，未命中忽略
+原属性组首次出现顺序 -> 最大ID保序去重 -> 去除unknown
+variants保留具体词性；candidates按base(variant)保序去重
+原词未命中 -> 空候选；跨语言映射未实现，不能冒充混合前端
+```
+
+```text
+prepareNativePosCandidates: 字典未命中返回两个空数组
+原返回未登录词状态80045019；命中则原准备状态必须0
+原属性组首次遇到加入共享结果；重复组不重复生成候选
+hasBase=false属性不参与最大ID选择；选到unknown后整项删除，不改选次大ID
+```
+
+验证1071/1071，普通回归119项通过。

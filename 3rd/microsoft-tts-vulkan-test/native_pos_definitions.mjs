@@ -85,7 +85,38 @@ export function parseNativePosDefinitions(input, baseInput) {
   const lookup = new Map(entries.map((entry) => [entry.id, entry]));
   return Object.freeze({ defaultTag: unknown.id, attributes: Object.freeze(attributes), entries: Object.freeze(entries),
     base: (id) => lookup.get(id)?.base ?? unknown.id,
+    hasBase: (id) => lookup.get(id)?.hasBase ?? false,
     isBase: (id) => lookup.has(id) && lookup.get(id).base === id });
+}
+
+/** 原175c54/1ef984的同语言候选准备；跨语言词性映射由后续上层恢复。 */
+export function prepareNativePosCandidates(lexicon, word, definitions) {
+  if (!lexicon || typeof lexicon.lookup !== 'function' || typeof lexicon.attributeGroup !== 'function' ||
+      !definitions || typeof definitions.hasBase !== 'function' || typeof definitions.base !== 'function') throw invalid();
+  const records = lexicon.lookup(word), variants = [], candidates = [], seen = new Set();
+  if (records === null) return { variants, candidates };
+  if (!Array.isArray(records) || records.length > 512) throw invalid();
+  let steps = 0;
+  for (const record of records) {
+    if (record.kind !== 3) continue;
+    if (typeof record.value !== 'string' || record.value.length > 384) throw invalid();
+    for (let index = 0; index < record.value.length; index += 1) {
+      const group = record.value.charCodeAt(index);
+      if (seen.has(group)) continue;
+      seen.add(group);
+      let selected = null;
+      for (const id of lexicon.attributeGroup(group)) {
+        if (++steps > 200000) throw invalid();
+        if (definitions.hasBase(id) && (selected === null || id > selected)) selected = id;
+      }
+      if (selected === null || selected === definitions.defaultTag || variants.includes(selected)) continue;
+      if (variants.length >= 256) throw invalid();
+      variants.push(selected);
+      const base = definitions.base(selected);
+      if (!candidates.includes(base)) candidates.push(base);
+    }
+  }
+  return { variants, candidates };
 }
 
 /** 原229940的规则式路径；输入为上游准备好的候选，不包含英文RNN预测。 */

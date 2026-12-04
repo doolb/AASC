@@ -96,6 +96,22 @@ export function parseNativeLexicon(bytes, names = new Map()) {
   };
   return Object.freeze({
     language,
+    /** kind3记录是1基属性组编号；必须经过索引表，不能直接当成词性ID。 */
+    attributeGroup(group) {
+      const offsets = u32(0x70), offsetBytes = u32(0x74), values = u32(0x80), valueBytes = u32(0x84);
+      const attributes = u32(0x78), attributeBytes = u32(0x7c);
+      if (offsetBytes % 4 || valueBytes % 2 || attributeBytes % 10 || !Number.isInteger(group) ||
+          group < 1 || group > offsetBytes / 4) throw invalid();
+      const result = [];
+      for (let index = u32(offsets + (group - 1) * 4); index < valueBytes / 2; index += 1) {
+        if (result.length >= 512) throw invalid();
+        const id = bytes.readUInt16LE(values + index * 2);
+        if (!id) return Object.freeze(result);
+        if (id >= attributeBytes / 10 || bytes.readUInt16LE(attributes + id * 10 + 4) === 65535) throw invalid();
+        result.push(id);
+      }
+      throw invalid();
+    },
     lookup(word) {
       if (typeof word !== 'string' || !word.length || word.length > 127 || /[\u0000-\u001f]/u.test(word)) throw new Error('词典查询输入无效');
       const folded = word.toLowerCase();

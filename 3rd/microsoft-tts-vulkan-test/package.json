@@ -25,6 +25,7 @@
     "probe:dll-pos-context": "node probe_dll_frontend.mjs pos-context",
     "probe:dll-pos-lexical": "node probe_dll_frontend.mjs pos-lexical",
     "probe:dll-pos-definitions": "node probe_dll_frontend.mjs pos-definitions",
-    "probe:dll-pos-tagger": "node probe_dll_frontend.mjs pos-tagger"
+    "probe:dll-pos-tagger": "node probe_dll_frontend.mjs pos-tagger",
+    "probe:dll-pos-candidates": "node probe_dll_frontend.mjs pos-candidates"
   }
 }

@@ -45,6 +45,7 @@ static uint16_t *readIds(unsigned maximum, uint64_t *count) {
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4) return 2;
     int tagging = argc == 4 && strcmp(argv[3], "tag") == 0;
+    int candidates = argc == 4 && strcmp(argv[3], "candidates") == 0;
     HMODULE module = LoadLibraryA(argv[1]); if (!module) return 3;
     FILE *file = fopen(argv[2], "rb");
     if (!file || fseek(file, 0, SEEK_END)) return 4;
@@ -78,13 +79,13 @@ int main(int argc, char **argv) {
             memcpy(definitions + definitionCount++ * 24, definition, 24);
             if (name && wcscmp(name, L"unknown") == 0) defaultTag = i;
         }
-        if (!tagging) {
+        if (!tagging && !candidates) {
             printf("{\"id\":%u,\"nameHex\":", i); printText(name);
             printf(",\"status\":%u,\"base\":%u,\"category\":%u,\"hasBase\":%s}\n", status,
                 *(uint16_t *)(definition + 2), u32(definition + 16), u32(definition + 20) ? "true" : "false");
         }
     }
-    if (tagging) {
+    if (tagging || candidates) {
         const unsigned char ruleKey[32] = {0x48,0x18,0xb7,0x0c,0x46,0xb7,0xa8,0x4f,0xb7,0xe2,0x46,0x71,0xbc,0xdd,0xb4,0x83,0xe3,0x32,0x70,0x82,0xb8,0x78,0x8e,0x45,0xb9,0x32,0x0a,0x21,0x63,0xf4,0x83,0x59};
         uint32_t ruleSize = 0;
         unsigned char *rules = resource(bytes, size, ruleKey, &ruleSize);
@@ -99,6 +100,27 @@ int main(int argc, char **argv) {
         *(void **)(tagger + 8) = mapping; *(uint16_t *)(tagger + 16) = defaultTag;
         *(void **)(tagger + 0x20) = rules; *(void **)(tagger + 0x28) = rules;
         *(void **)(tagger + 0x30) = rules + contextOffset; *(uint32_t *)(tagger + 0x3c) = 1;
+        if (candidates) {
+            char line[1024]; unsigned cases = 0;
+            while (fgets(line, sizeof(line), stdin)) {
+                if (++cases > 4096) return 12;
+                line[strcspn(line, "\r\n")] = 0;
+                wchar_t word[128];
+                if (!line[0] || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, word, 128)) return 12;
+                void *result = NULL;
+                uint32_t status = ((uint32_t (*)(void *, wchar_t *, uint16_t, uint32_t, int, void **))((uintptr_t)module + 0x206b40))(object, word, 0, 0, 0, &result);
+                Token token = {0}; token.word = word; token.tag = defaultTag;
+                uint32_t prepared = 0;
+                if (result) prepared = ((uint32_t (*)(void *, void *, void *, uint16_t, void *))((uintptr_t)module + 0x1ef984))(&token, result, mapping, defaultTag, NULL);
+                printf("{\"status\":%u,\"prepared\":%u,\"found\":%s,\"variants\":[", status, prepared, result ? "true" : "false");
+                for (unsigned i = 0; i < token.variantCount; i++) printf("%s%u", i ? "," : "", token.variants[i]);
+                printf("],\"candidates\":[");
+                for (unsigned i = 0; i < token.count; i++) printf("%s%u", i ? "," : "", token.candidates[i]);
+                printf("]}\n");
+                if (result) ((uint32_t (*)(void *))(*(uintptr_t **)result)[2])(result);
+            }
+            return 0;
+        }
         unsigned count, context, preserve;
         while (scanf("%u %u %u", &count, &context, &preserve) == 3) {
             if (count > 4096 || context > 1 || preserve > 1) return 11;

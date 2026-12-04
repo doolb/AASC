@@ -58,3 +58,19 @@ test('音素定义按原 52 字节记录读取，拒绝重复编号、缺终止�
   assert.throws(() => parseNativePhoneDefinitions(unterminated), /格式无效/u);
   assert.throws(() => parseNativePhoneDefinitions(bytes.subarray(0, -1)), /格式无效/u);
 });
+
+test('属性组经1基索引及零终止列表还原，拒绝越界和无终止组', () => {
+  const initial = fixture(), bytes = Buffer.alloc(initial.length + 44); initial.copy(bytes);
+  const offsets = initial.length, attributes = offsets + 4, values = offsets + 36;
+  bytes.writeUInt32LE(bytes.length, 0x24);
+  for (const [field, start, size] of [[0x70, offsets, 4], [0x78, attributes, 30], [0x80, values, 8]]) {
+    bytes.writeUInt32LE(start, field); bytes.writeUInt32LE(size, field + 4);
+  }
+  bytes.writeUInt16LE(2, values); bytes.writeUInt16LE(1, values + 2);
+  assert.deepEqual(parseNativeLexicon(bytes).attributeGroup(1), [2, 1]);
+  for (const group of [0, 2, 1.5]) assert.throws(() => parseNativeLexicon(bytes).attributeGroup(group), /格式无效/u);
+  const invalidId = Buffer.from(bytes); invalidId.writeUInt16LE(3, values);
+  assert.throws(() => parseNativeLexicon(invalidId).attributeGroup(1), /格式无效/u);
+  bytes.writeUInt16LE(1, values + 4); bytes.writeUInt16LE(2, values + 6);
+  assert.throws(() => parseNativeLexicon(bytes).attributeGroup(1), /格式无效/u);
+});

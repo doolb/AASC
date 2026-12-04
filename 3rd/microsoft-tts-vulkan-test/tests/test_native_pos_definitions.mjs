@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativePosDefinitions, tagNativePosTokens } from '../native_pos_definitions.mjs';
+import { parseNativePosDefinitions, tagNativePosTokens, prepareNativePosCandidates } from '../native_pos_definitions.mjs';
 
 // 人工完整8位Huffman树；词性名称/父链都是夹具，不含私有资源数据。
 function fixture() {
@@ -85,4 +85,14 @@ test('规则式POS关闭上下文且保留固定无候选标签，拒绝无效�
   assert.equal(tagNativePosTokens(tokens, definitions, rules, { context: false })[0].tag, 3);
   assert.throws(() => tagNativePosTokens(tokens, definitions, rules, { context: 1 }), /格式无效/u);
   assert.throws(() => tagNativePosTokens([{ ...tokens[0], variants: [-1] }], definitions, rules), /格式无效/u);
+});
+
+test('POS候选按属性组最大有效ID选择、保序去重并排除unknown', () => {
+  const { bytes, bases } = fixture(), definitions = parseNativePosDefinitions(bytes, bases);
+  const groups = [null, [4, 3, 2], [1], [2]];
+  const lexicon = { lookup: () => [{ kind: 1, value: 'phone' }, { kind: 3, value: '\u0001\u0002\u0003\u0001' }],
+    attributeGroup: (id) => groups[id] };
+  assert.deepEqual(prepareNativePosCandidates(lexicon, 'word', definitions), { variants: [3, 2], candidates: [2] });
+  lexicon.lookup = () => null;
+  assert.deepEqual(prepareNativePosCandidates(lexicon, 'absent', definitions), { variants: [], candidates: [] });
 });
