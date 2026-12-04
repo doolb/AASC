@@ -111,6 +111,8 @@ npm run probe:dll-pos-lexical
 
 `npm run probe:dll-normalizer-digit` 对照原规范化数字回退谓词的全部UTF16码元和混合序列；不使用模型或授权，不代表完整规范化已通过。
 
+执行 `npm run capture:normalizer-reference`，再用 `npm run compare:normalizer-reference -- <参考目录>` 对照人工实体的无额外属性作用域回退及输出词。参考复用隔离Wine的原模型和现有授权，结果、张量和音频仅存 `.cache`；不验证结构化输入、属性约束或完整韵律。
+
 `npm run probe:dll-tn-detector-prefix` 用本机中文语言包与隔离Wine对照特殊识别模式的前缀范围，包含规则掩码；不使用声学模型或授权，也不代表完整实体扫描已通过。
 
 执行 `npm run capture:ne-reference` 后，将输出的目录传给 `npm run compare:ne-reference -- <参考目录>`，可对照人工输入的特殊实体首命中范围、类别和POS标签。采集复用隔离Wine的已初始化原检测器和现有模型/授权，参考、张量和音频只存 `.cache`；比较不验证其他实体属性、连续实体或韵律。

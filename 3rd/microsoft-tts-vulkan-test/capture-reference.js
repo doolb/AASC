@@ -10,13 +10,15 @@ const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
 const traceWordChain = process.argv.includes('--word-chain');
 const traceNeDetector = process.argv.includes('--ne-detector');
-if (traceWordChain && traceNeDetector) throw new Error('不能同时启用两种隔离追踪');
-if (traceWordChain || traceNeDetector) {
+const traceNormalizer = process.argv.includes('--normalizer');
+if ([traceWordChain, traceNeDetector, traceNormalizer].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (traceWordChain || traceNeDetector || traceNormalizer) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const testText = process.env.AASC_TTS_TEXT === undefined ? (traceNeDetector ? '😀测试。' : '你好，这是微软语音合成测试。') : process.env.AASC_TTS_TEXT.trim();
+const defaultText = traceNeDetector ? '😀测试。' : traceNormalizer ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
 if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
 const testVoice = process.env.AASC_TTS_VOICE || 'Microsoft Xiaoxiao';
@@ -25,6 +27,8 @@ const cacheRoot = path.join(project, '.cache');
 fs.mkdirSync(cacheRoot, { recursive: true });
 const outputDir = fs.mkdtempSync(path.join(cacheRoot, 'reference-'));
 if (traceNeDetector) fs.writeFileSync(path.join(outputDir, 'ne-inputs.txt'), require('./ne_reference_samples.cjs')().join('\n') + '\n');
+if (traceNormalizer) fs.writeFileSync(path.join(outputDir, 'normalizer-inputs.txt'), require('./normalizer_reference_samples.cjs')()
+  .map(({ text, scope }) => `${scope}\t${text}`).join('\n') + '\n');
 fs.writeFileSync(path.join(outputDir, 'request.json'), JSON.stringify({ text: testText, speed: testSpeed, voice: testVoice }));
 const runtime = 'Microsoft.CognitiveServices.Speech.extension.onnxruntime.dll';
 const toWindows = (value) => `Z:${path.resolve(value).replace(/\//g, '\\')}`;
@@ -35,13 +39,13 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceWordChain || traceNeDetector) {
+if (traceWordChain || traceNeDetector || traceNormalizer) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
-  const hookFile = traceNeDetector ? 'ne-detector-reference-hook.c' : 'word-chain-trace-hook.c';
-  const install = traceNeDetector ? 'install_ne_detector_trace' : 'install_word_chain_trace';
+  const hookFile = traceNormalizer ? 'normalizer-reference-hook.c' : traceNeDetector ? 'ne-detector-reference-hook.c' : 'word-chain-trace-hook.c';
+  const install = traceNormalizer ? 'install_normalizer_reference' : traceNeDetector ? 'install_ne_detector_trace' : 'install_word_chain_trace';
   const hook = fs.readFileSync(path.join(project, hookFile), 'utf8');
   proxy = proxy.replace(marker, `${hook}\n${marker}`).replace(init, `${init} if (!${install}()) return FALSE;`);
   proxySource = path.join(outputDir, 'trace-proxy.c');
@@ -95,6 +99,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             readReferenceCapture(outputDir, { requireComplete: true });
             if (traceWordChain && !fs.existsSync(path.join(outputDir, 'word-chain.txt'))) throw new Error('缺少原词链追踪');
             if (traceNeDetector && !fs.existsSync(path.join(outputDir, 'ne-reference.txt'))) throw new Error('缺少原实体参考');
+            if (traceNormalizer && !fs.existsSync(path.join(outputDir, 'normalizer-reference.txt'))) throw new Error('缺少原规范化参考');
             verified = true;
             worker.stdin.end();
           } else if (Date.now() >= deadline) {

@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 建立无额外属性的实体规范化研究路径及原版对照。
+  - `native_normalizer.mjs` 按原作用域前缀、数字检查、默认回退与拆词处理；`capture:normalizer-reference`、`compare:normalizer-reference` 对照360组人工输入，99组产生293词，含144组留出。
+  - 同句批量/非批量参考音频字节一致，Python25、Node136通过；属性约束、结构化输入和完整韵律仍待完成，研究路径未接服务，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 独立复刻原实体规范化的数字回退谓词。
   - `native_normalizer.mjs` 固定原CRT数字及上/下标UTF16集合；`probe:dll-normalizer-digit` 对照65536码元及1024组人工序列。
   - Python25、Node135通过；完整作用域回退、词输出及韵律仍待完成，Wine默认及Offline状态不变。

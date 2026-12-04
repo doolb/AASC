@@ -1,4 +1,7 @@
-/** 原实体规范化回退条件；字符集合经固定DLL的Windows CRT穷举核验。 */
+/** 原实体规范化研究路径；字符集合经固定DLL的Windows CRT穷举核验。 */
+import { isNativeTnSpace } from './native_tn_network.mjs';
+import { recognizeTnPrefix } from './native_tn_matcher.mjs';
+import { buildTnForest, renderTnForest, selectTnText } from './native_tn_builder.mjs';
 const digitRanges = Object.freeze([
   [0x0030, 0x0039], [0x00b2, 0x00b3], [0x00b9, 0x00b9], [0x0660, 0x0669], [0x06f0, 0x06f9],
   [0x07c0, 0x07c9], [0x0966, 0x096f], [0x09e6, 0x09ef], [0x0a66, 0x0a6f], [0x0ae6, 0x0aef],
@@ -25,4 +28,32 @@ export function containsNativeNormalizerDigit(text) {
     }
   }
   return false;
+}
+
+/** 只处理无额外属性的普通实体输入；未知规则和预算耗尽由底层明确失败。 */
+export function normalizeNativeEntity(network, text, scope, { maximumTotalSteps = 400000 } = {}) {
+  if (!network || typeof text !== 'string' || !text.length || text.length > 1024 || text.includes('\0') ||
+      typeof scope !== 'string' || scope.length > 8192 || scope.includes('\0') ||
+      !Number.isInteger(maximumTotalSteps) || maximumTotalSteps < 1 || maximumTotalSteps > 400000) {
+    throw new Error('实体规范化输入或预算无效');
+  }
+  let steps = 0;
+  const attempt = (activeScope) => {
+    if (steps >= maximumTotalSteps) throw new Error('实体规范化搜索预算耗尽');
+    const candidate = recognizeTnPrefix(network, text, { mode: 2, scope: activeScope, ruleMask: 1, keepForest: true,
+      maximumSteps: Math.min(200000, maximumTotalSteps - steps) });
+    steps += candidate.steps;
+    if (!candidate.matched || !candidate.consumed) return { status: 1, words: [] };
+    const output = selectTnText(renderTnForest(network, text, buildTnForest(candidate)));
+    const prefix = text.slice(0, candidate.consumed), suffix = text.slice(candidate.consumed);
+    let left = 0, right = prefix.length;
+    while (left < right && isNativeTnSpace(prefix.charCodeAt(left))) left++;
+    while (right > left && isNativeTnSpace(prefix.charCodeAt(right - 1))) right--;
+    if ((output === prefix.slice(left, right) && containsNativeNormalizerDigit(output)) || containsNativeNormalizerDigit(suffix)) {
+      return { status: 1, words: [] };
+    }
+    return { status: 0, words: [...output.split(' ').filter(Boolean), ...suffix.split(' ').filter(Boolean)] };
+  };
+  const first = attempt(scope);
+  return first.status === 1 ? attempt('sp:default') : first;
 }
