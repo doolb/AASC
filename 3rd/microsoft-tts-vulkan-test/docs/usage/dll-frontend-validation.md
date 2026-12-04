@@ -229,3 +229,12 @@ npm run compare:previous-word -- .cache/reference-<采集目录后缀>
 ```
 
 对照输入的文本是受控虚方法返回值，并非完整原词对象或韵律。
+
+受控中间标点状态转换参考：
+
+```sh
+npm run capture:punctuation-break
+npm run compare:punctuation-break -- .cache/reference-<采集目录后缀>
+```
+
+仅验证受控虚方法和非空ASCII属性、配置；不表示原上层标点分类或韵律已完整。
