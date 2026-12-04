@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from '../native_fst_ner.mjs';
+import { parseNativeFstHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject, readNativeFstProperties } from '../native_fst_ner.mjs';
 
 function header() {
   const bytes = Buffer.alloc(40);
@@ -51,6 +51,17 @@ test('FST属性节点保留混合列表、同类型列表和原始字节', () =>
     assert.throws(() => readNativeFstObject(Buffer.from(input)));
   assert.throws(() => readNativeFstObject(bytes, 0, { maximumNodes: 1 }));
   assert.throws(() => readNativeFstObject(bytes, 0, { maximumDepth: 0 }));
+});
+
+test('FST网络属性保留网络相对位置并要求明确的位置修正模式', () => {
+  const bytes = header();
+  Buffer.from([1, 2, 3, 1, 1, 42, 0, 42]).copy(bytes, 24);
+  assert.deepEqual(readNativeFstProperties(bytes, { positionDependent: false }), {
+    prefix: [1, 2, 3], properties: [{ key: { type: 2, codes: [42] }, value: { type: 0, value: 42 }, consumed: 8, position: 8 }],
+    next: 32, position: 8 });
+  assert.throws(() => readNativeFstProperties(bytes));
+  assert.throws(() => readNativeFstProperties(bytes, { positionDependent: false, networkIndex: 1 }));
+  assert.throws(() => readNativeFstProperties(bytes.subarray(0, 31), { positionDependent: false }));
 });
 
 test('FST头拒绝截断、错误格式、越界及重叠网络索引', () => {

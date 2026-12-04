@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadNativeFstNerHeader, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
+import { loadNativeFstNerHeader, loadNativeFstNerProperties, readNativeFstInteger, readNativeFstSymbols, readNativeFstObject } from './native_fst_ner.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(project, '../tts-server');
@@ -44,7 +44,7 @@ async function main() {
     child.stdin.on('error', () => finish(new Error('白名单参考通信失败')));
     child.stderr.on('data', () => {});
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (part) => { text += part; if (text.length > 4 * 1024 * 1024) finish(new Error('白名单参考输出过大')); });
+    child.stdout.on('data', (part) => { text += part; if (text.length > 16 * 1024 * 1024) finish(new Error('白名单参考输出过大')); });
     child.on('close', (code) => finish(code === 0 ? null : new Error('白名单参考函数失败')));
     child.stdin.end(texts.join('\n') + '\n');
   });
@@ -136,6 +136,14 @@ async function main() {
     if (actual.position !== objects[index].position || actual.next !== objects[index].consumed ||
         JSON.stringify(actual.value) !== JSON.stringify(objects[index].node)) throw new Error(`FST 属性节点与原 DLL 不一致：${index}`);
   }
+  const { network } = records.shift() || {};
+  if (!network || typeof network.positionDependent !== 'boolean') throw new Error('真实 FST 网络上下文缺失');
+  const properties = loadNativeFstNerProperties(path.dirname(model), { positionDependent: network.positionDependent });
+  if (!properties || JSON.stringify(network.prefix) !== JSON.stringify(properties.prefix) ||
+      !Array.isArray(network.properties) || network.properties.length !== properties.properties.length) throw new Error('真实 FST 网络属性参考不完整');
+  for (let index = 0; index < network.properties.length; index++) {
+    if (JSON.stringify(properties.properties[index]) !== JSON.stringify(network.properties[index])) throw new Error(`真实 FST 网络属性与原 DLL 不一致：${index}`);
+  }
   const results = records;
   if (results.length !== texts.length) throw new Error('白名单参考数量不完整');
   let totalMatches = 0;
@@ -149,9 +157,9 @@ async function main() {
       end = item[0] + item[1]; totalMatches++;
     }
   }
-  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length,
-    scope: 'FST容器头、整数、字符串和属性与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
-  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length,
+  fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ dllSha256: digest, header, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length,
+    scope: 'FST容器头、整数、字符串及真实网络属性与原DLL对照；匹配结果仅原DLL采样', cases: texts.map((text, index) => ({ text, ...results[index] })) }, null, 2));
+  console.log(JSON.stringify({ cases: results.length, totalMatches, headerMatched: true, integerCases: integers.length, stringCases: strings.length, objectCases: objects.length, propertyCases: network.properties.length,
     scope: '容器头及属性原语已对照；匹配仍仅原DLL采样', directory }));
 }
 

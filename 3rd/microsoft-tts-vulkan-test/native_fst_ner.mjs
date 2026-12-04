@@ -22,7 +22,7 @@ export function readNativeFstSymbols(bytes, offset = 0, options = {}) {
   const { position = offset, compression = 0x15, positionDependent = true, maximumLength = 8192 } = options;
   if (!Buffer.isBuffer(bytes) || !Number.isInteger(offset) || offset < 0 || offset >= bytes.length ||
       !Number.isInteger(position) || position < 0 || position > 0xffffffff || ![0x13, 0x15].includes(compression) ||
-      typeof positionDependent !== 'boolean' || !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 8192) throw invalid();
+      typeof positionDependent !== 'boolean' || !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 65536) throw invalid();
   let next = offset, logical = position;
   const readAdjusted = () => {
     const previous = logical, decoded = readNativeFstInteger(bytes, next);
@@ -49,7 +49,7 @@ export function readNativeFstObject(bytes, offset = 0, options = {}) {
       !Number.isInteger(position) || position < 0 || position > 0xffffffff || ![0x13, 0x15].includes(compression) ||
       typeof positionDependent !== 'boolean' || !Number.isInteger(maximumDepth) || maximumDepth < 0 || maximumDepth > 32 ||
       !Number.isInteger(maximumNodes) || maximumNodes < 1 || maximumNodes > 65536 ||
-      !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 8192) throw invalid();
+      !Number.isInteger(maximumLength) || maximumLength < 0 || maximumLength > 65536) throw invalid();
   let next = offset, logical = position, nodes = 0;
   const integer = () => {
     const decoded = readNativeFstInteger(bytes, next);
@@ -83,6 +83,47 @@ export function readNativeFstObject(bytes, offset = 0, options = {}) {
   };
   const value = object(0);
   return { value, next, position: logical };
+}
+
+/** 读取一个网络的属性表；位置修正模式由原网络上下文提供，未知时不得猜测。 */
+export function readNativeFstProperties(bytes, { networkIndex = 0, positionDependent } = {}) {
+  const header = parseNativeFstHeader(bytes);
+  if (!Number.isInteger(networkIndex) || networkIndex < 0 || networkIndex >= header.offsets.length ||
+      typeof positionDependent !== 'boolean') throw invalid();
+  const start = header.offsets[networkIndex], end = header.offsets[networkIndex + 1] ?? bytes.length;
+  const bounded = bytes.subarray(0, end);
+  let next = start, logical = 0, nodes = 0;
+  const integer = () => {
+    const value = readNativeFstInteger(bounded, next);
+    logical = (logical + value.next - next) >>> 0; next = value.next;
+    return value.value;
+  };
+  const prefix = [integer(), integer(), integer()];
+  const count = integer();
+  if (count < 0 || count > 64) throw invalid();
+  const properties = [];
+  for (let index = 0; index < count; index++) {
+    const key = readNativeFstSymbols(bounded, next, { position: logical, compression: header.compression,
+      positionDependent, maximumLength: 65536 });
+    next = key.next; logical = key.position;
+    const object = readNativeFstObject(bounded, next, { position: logical, compression: header.compression,
+      positionDependent, maximumLength: 65536 });
+    next = object.next; logical = object.position;
+    // 每项解析器独立有限，额外限制整张表的总节点，避免多个大列表导致无界内存增长。
+    const pending = [object.value];
+    while (pending.length) {
+      const item = pending.pop();
+      if (++nodes > 100000) throw invalid();
+      if (item.items) for (const child of item.items) pending.push(child);
+    }
+    properties.push({ key: { type: 2, codes: key.codes }, value: object.value, consumed: next - start, position: logical });
+  }
+  return { prefix, properties, next, position: logical };
+}
+
+export function loadNativeFstNerProperties(modelDirectory, options) {
+  const bytes = loadLanguageResource(modelDirectory, 'MSTTSLocZhCN.dat', TYPE, TYPE, 32 * 1024 * 1024);
+  return bytes ? readNativeFstProperties(bytes, options) : null;
 }
 
 export function loadNativeFstNerHeader(modelDirectory) {

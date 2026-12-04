@@ -87,9 +87,10 @@ static void appendObject(ObjectInput *input, unsigned serial, unsigned depth, in
     if (input->length > sizeof(input->bytes) - 32) exit(11);
 }
 
+static unsigned emittedObjects;
 static int emitObject(const unsigned char *node, unsigned depth)
 {
-    if (!node || depth > 8) return 0;
+    if (!node || depth > 16 || ++emittedObjects > 100000) return 0;
     unsigned type = *(const unsigned *)(node + 8);
     if (type == 0 || type == 1) {
         unsigned value = type == 0 ? *(const unsigned *)(node + 16) : *(const unsigned short *)(node + 16);
@@ -99,7 +100,7 @@ static int emitObject(const unsigned char *node, unsigned depth)
     if (type != 2 && type != 3 && type != 5) return 0;
     unsigned count = *(const unsigned *)(node + 16);
     const void *contents = *(void *const *)(node + 24);
-    if (count > 16 || (count && !contents)) return 0;
+    if (count > 65536 || (count && !contents)) return 0;
     printf("{\"type\":%u,\"%s\":[", type, type == 2 ? "codes" : type == 3 ? "items" : "bytes");
     for (unsigned index = 0; index < count; index++) {
         if (index) putchar(',');
@@ -218,11 +219,35 @@ int main(int argc, char **argv)
         const unsigned char *node = ((void *(*)(void *, void *, unsigned *))(base + 0x287618))(context, &reader, &cursor);
         if (!node || reader.position != input.length) return 11;
         printf("%s{\"position\":%u,\"consumed\":%zu,\"node\":", index ? "," : "", cursor, reader.position);
+        emittedObjects = 0;
         if (!emitObject(node, 0)) return 11;
         putchar('}');
     }
     puts("]}");
     *(int *)(context + 0x20) = savedMode; context[0x24] = savedCompression;
+    // 直接从同一实际网络重读属性表，与独立解析器逐节点比较；原资源内容只流经隔离进程。
+    if (!count || offsets[0] >= length) return 12;
+    size_t networkBytes = (count > 1 ? offsets[1] : length) - offsets[0];
+    uintptr_t methods[1] = {(uintptr_t)readBytes};
+    ByteReader realReader = {methods, resource + offsets[0], networkBytes, 0};
+    unsigned realPosition = 0;
+    int prefix[3];
+    for (int index = 0; index < 3; index++)
+        prefix[index] = ((int (*)(void *, unsigned *))(base + 0x286ec8))(&realReader, &realPosition);
+    int propertyCount = ((int (*)(void *, unsigned *))(base + 0x286ec8))(&realReader, &realPosition);
+    if (propertyCount < 0 || propertyCount > 64) return 12;
+    printf("{\"network\":{\"prefix\":[%d,%d,%d],\"positionDependent\":%s,\"properties\":[",
+           prefix[0], prefix[1], prefix[2], savedMode ? "true" : "false");
+    for (int index = 0; index < propertyCount; index++) {
+        const unsigned char *key = ((void *(*)(void *, void *, unsigned *))(base + 0x286f78))(context, &realReader, &realPosition);
+        const unsigned char *value = ((void *(*)(void *, void *, unsigned *))(base + 0x287618))(context, &realReader, &realPosition);
+        printf("%s{\"key\":", index ? "," : "");
+        emittedObjects = 0; if (!emitObject(key, 0)) return 12;
+        printf(",\"value\":");
+        if (!emitObject(value, 0)) return 12;
+        printf(",\"consumed\":%zu,\"position\":%u}", realReader.position, realPosition);
+    }
+    puts("]}}");
     fflush(stdout);
     uintptr_t holder[2] = {(uintptr_t)matcher, 0};
     char line[8192];
