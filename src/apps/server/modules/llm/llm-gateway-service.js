@@ -14,6 +14,22 @@ function normalizeModelId(value) {
     return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+function normalizeUsage(usage) {
+    if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
+    const toCount = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+    const prompt = toCount(usage.prompt_tokens ?? usage.input_tokens);
+    const completion = toCount(usage.completion_tokens ?? usage.output_tokens);
+    const total = toCount(usage.total_tokens);
+    if (prompt === null && completion === null && total === null) return null;
+    const promptTokens = prompt ?? 0;
+    const completionTokens = completion ?? 0;
+    return {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: total ?? (promptTokens + completionTokens)
+    };
+}
+
 function normalizeChunkText(data) {
     const candidates = [
         data?.text,
@@ -476,8 +492,22 @@ class LlmGatewayService {
         };
     }
 
-    createChatResponse(request, result) {
+    createChatUsageChunk(request, result) {
+        const usage = normalizeUsage(result?.usage);
+        if (!usage) return null;
         return {
+            id: request.requestId,
+            object: 'chat.completion.chunk',
+            created: Math.floor(Date.now() / 1000),
+            model: request.requestedModelId || request.modelId,
+            choices: [],
+            usage
+        };
+    }
+
+    createChatResponse(request, result) {
+        const usage = normalizeUsage(result?.usage);
+        const body = {
             id: request.requestId,
             object: 'chat.completion',
             created: Math.floor(Date.now() / 1000),
@@ -488,10 +518,13 @@ class LlmGatewayService {
                 finish_reason: 'stop'
             }]
         };
+        if (usage) body.usage = usage;
+        return body;
     }
 
     createResponsesResponse(request, result) {
-        return {
+        const usage = normalizeUsage(result?.usage);
+        const body = {
             id: request.requestId,
             object: 'response',
             created_at: Math.floor(Date.now() / 1000),
@@ -504,6 +537,14 @@ class LlmGatewayService {
                 content: [{ type: 'output_text', text: result.text || '', annotations: [] }]
             }]
         };
+        if (usage) {
+            body.usage = {
+                input_tokens: usage.prompt_tokens,
+                output_tokens: usage.completion_tokens,
+                total_tokens: usage.total_tokens
+            };
+        }
+        return body;
     }
 }
 
@@ -525,5 +566,6 @@ module.exports = {
     createGatewayError,
     createOpenAiErrorBody,
     normalizeChunkText,
+    normalizeUsage,
     normalizePayload
 };

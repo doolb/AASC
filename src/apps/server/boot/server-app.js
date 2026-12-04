@@ -4044,6 +4044,8 @@ async function handleLlmHttpRequest(req, res, protocol) {
                     model: request.requestedModelId || request.modelId,
                     choices: [{ index: 0, delta: {}, finish_reason: 'stop' }]
                 });
+                const usageChunk = llmGatewayService.createChatUsageChunk(request, result);
+                if (usageChunk) writeLlmSse(res, null, usageChunk);
                 writeLlmSse(res, null, '[DONE]');
             } else {
                 writeLlmSse(res, 'response.completed', {

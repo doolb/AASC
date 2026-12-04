@@ -72,3 +72,25 @@ test('多个网关任务共享执行器，最后一个停止才释放，再启�
     gateway.acquireLocalExecutor(); assert.equal(starts, 2);
     gateway.releaseLocalExecutor(); assert.equal(stops, 2);
 });
+
+test('LLM 网关响应透出真实 usage（流式/非流式 Chat 与 Responses），缺失时不伪造', () => {
+    const gateway = new LlmGatewayService({});
+    const request = { requestId: 'req-usage-1', modelId: MODEL_ID, requestedModelId: MODEL_ID };
+    const result = { text: '1+1=2', usage: { prompt_tokens: 25, completion_tokens: 64, total_tokens: 89 } };
+
+    const chat = gateway.createChatResponse(request, result);
+    assert.deepEqual(chat.usage, { prompt_tokens: 25, completion_tokens: 64, total_tokens: 89 });
+
+    const usageChunk = gateway.createChatUsageChunk(request, result);
+    assert.equal(usageChunk.object, 'chat.completion.chunk');
+    assert.deepEqual(usageChunk.choices, []);
+    assert.deepEqual(usageChunk.usage, { prompt_tokens: 25, completion_tokens: 64, total_tokens: 89 });
+
+    const responses = gateway.createResponsesResponse(request, result);
+    assert.deepEqual(responses.usage, { input_tokens: 25, output_tokens: 64, total_tokens: 89 });
+
+    const emptyChat = gateway.createChatResponse(request, { text: 'ok' });
+    assert.equal('usage' in emptyChat, false);
+    assert.equal(gateway.createChatUsageChunk(request, { text: 'ok' }), null);
+    assert.equal('usage' in gateway.createResponsesResponse(request, { text: 'ok' }), false);
+});

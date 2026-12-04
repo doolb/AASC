@@ -1,5 +1,10 @@
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-04] 修复 `/v1/chat/completions`（流式与非流式）与 `/v1/responses` 未输出 `usage` 导致 Page Assist 显示 `prompt=0 / completion=0` 及无法计算生成速度的问题。
+  - `src/apps/server/modules/llm/llm-gateway-service.js` 新增 `normalizeUsage` 与 `createChatUsageChunk`，在 `createChatResponse` 输出 `usage { prompt_tokens, completion_tokens, total_tokens }`、在 `createResponsesResponse` 输出 `usage { input_tokens, output_tokens, total_tokens }`（缺失时不伪造）。
+  - `src/apps/server/boot/server-app.js` 在流式 `/v1/chat/completions` 的 `finish_reason: 'stop'` 帧之后、`[DONE]` 之前追加标准 `choices: [], usage` SSE 帧。
+  - `tests/gpu-inference-runtime.test.js` 新增 `usage` 回归用例，`npm run test:gpu-inference` 25/25 通过；同步更新 `docs/spec/desktop-gpu-inference.md`。
+
 - ✅ [2026-12-04] 恢复原始 Qwen3.5 Vulkan Compute v2 着色器（四行 `uint32` + `subgroupAdd` GEMV 与 8-token + `subgroupAdd` GEMM）并接入正式桌面服务端，按 Intel 设备与 Vulkan Compute Subgroup 能力自动启用、非 Intel 或失败自动回退 v3。
   - 新增 `3rd/mnn-llm-test/vk_llm/shaders/llm_q4_gemv_v2.comp`、`llm_q4_gemm_v2.comp`，更新 `qwen35_vk.h/.cpp`、`build_linux.sh`、`vk_llm_main.cpp`、`scripts/ops/prepare-gpu-inference.js` 及 `src/native/gpu-inference/llm-worker.cpp`（`ready` 与 `metrics.kernel` 透出实际内核），已通过 `npm run prepare:gpu-inference` 原子更新 `src/native/gpu-inference/runtime/linux-x64`。
   - 独立 CLI 在 Intel HD 610 上与 CPU FP32 对照 `logit cos = 0.9999905 ~ 0.9999976`（6/6 匹配）、`64+32` 达 Prefill `22.83 tok/s` / Decode `15.25 tok/s`；正式 `aasc-llm-worker` 64-token 同输入 A/B 实测 v2 Decode `15.50 tok/s` vs v3 `6.01 tok/s`（2.58×，输出一致），多模态 WebP/双图 Decode 达 `14.33~14.80 tok/s`。

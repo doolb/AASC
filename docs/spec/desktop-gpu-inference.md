@@ -132,6 +132,10 @@ promptIds、图像占位与特征 → 图文embedding与多模态位置编码；
 promptIds、生成预算 → 校验上下文总量与prefill容量 → 分块prefill
 本请求重置状态 → GPU prefill → 逐token decode → 按UTF-8边界输出chunk
 结束token或预算用尽 → completed与usage → 释放请求占用
+HTTP响应出口 → normalizeUsage(result.usage)（缺失时不伪造）
+  → 非流式 Chat: 顶层输出 usage { prompt_tokens, completion_tokens, total_tokens }
+  → 流式 Chat SSE: finish_reason=stop 帧后、[DONE] 前追加 choices:[] + usage 帧
+  → Responses API: 顶层输出 usage { input_tokens, output_tokens, total_tokens }
 客户端断开或活动超时 → cancel(requestId) → 下一个安全边界停止
 取消后的迟到事件 → 忽略；下一个请求 → 独立重置模型状态
 ```
