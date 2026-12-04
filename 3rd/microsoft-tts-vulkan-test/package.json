@@ -51,6 +51,7 @@
     "probe:dll-ne-advance": "node probe_dll_ne_advance.mjs",
     "capture:ne-reference": "node capture-reference.js --ne-detector",
     "compare:ne-reference": "node compare_ne_reference.mjs",
-    "probe:dll-ne-attributes": "node probe_dll_ne_attributes.mjs"
+    "probe:dll-ne-attributes": "node probe_dll_ne_attributes.mjs",
+    "probe:dll-normalizer-digit": "node probe_dll_normalizer_digit.mjs"
   }
 }

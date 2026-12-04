@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 独立复刻原实体规范化的数字回退谓词。
+  - `native_normalizer.mjs` 固定原CRT数字及上/下标UTF16集合；`probe:dll-normalizer-digit` 对照65536码元及1024组人工序列。
+  - Python25、Node135通过；完整作用域回退、词输出及韵律仍待完成，Wine默认及Offline状态不变。
+
 - ✅ [2026-12-05] 对照研究词链的初始实体POS标签传播。
   - `native_word_chain.mjs` 增加显式标签模式，`word-chain-trace-hook.c` 记录原初始词标签，`compare:word-chain -- <目录> --tags` 对照四条完整参考的文本、类别和标签；旧参考缺标签时明确拒绝。
   - Python25、Node134通过；上下文词性重写、其他属性及韵律仍待完成，Wine默认及Offline状态不变。
