@@ -14,6 +14,8 @@ test('受限英文单词连接词典音素、重音和原后端映射',()=>{
   assert.deepEqual(fixture().prepare('NASA').ids,result.ids);
   assert.throws(()=>fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare('NASA'));
   assert.deepEqual(fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('AASC').ids,[1,2,3,8,4,6,7]);
+  assert.throws(()=>fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('OPENAI'));
+  assert.throws(()=>fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('QZXPL'));
   assert.throws(()=>fixture({candidates:2}).prepare('NASA'));
   assert.deepEqual(fixture({candidates:2,upperMulti:()=>[1,2,3,4]}).prepare('NASA').ids,result.ids);
   assert.throws(()=>fixture({candidates:2,upperMulti:()=>[1,0]}).prepare('NASA'));

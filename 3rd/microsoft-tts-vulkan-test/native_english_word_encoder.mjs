@@ -43,7 +43,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
     if(useSpellout){if(!spellout)throw invalid();sourceIds=spellout(word);}
     else {
       const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512)throw invalid();
-      if(upper&&count===0){if(!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
+      if(upper&&count===0){if(word.length>4||!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
       else if(upper&&count>1){if(!upperMulti)throw invalid();sourceIds=upperMulti(word);}
       else if(count===0&&fallback)sourceIds=fallback(word);
       else if(count===1){
