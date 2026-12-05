@@ -155,6 +155,7 @@
     "compare:cross-pron-map": "node compare_cross_pron_map.mjs",
     "compare:english-word-encoder": "node compare_english_word_encoder.mjs",
     "probe:dll-cross-pos": "node probe_dll_frontend.mjs cross-pos",
-    "probe:dll-cross-candidates": "node probe_dll_frontend.mjs cross-candidates"
+    "probe:dll-cross-candidates": "node probe_dll_frontend.mjs cross-candidates",
+    "capture:case-pronunciation-trace": "node capture-reference.js --case-pronunciation-trace"
   }
 }

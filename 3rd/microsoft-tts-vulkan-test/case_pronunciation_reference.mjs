@@ -1,0 +1,28 @@
+/** 验证隔离大小写发音追踪的结束清单及字段边界。 */
+import fs from 'node:fs';
+import path from 'node:path';
+const invalid=()=>new Error('原大小写发音追踪无效或不完整');
+const decode=(hex)=>{
+  if(typeof hex!=='string'||hex.length%4||hex.length>4096||!/^[0-9a-f]*$/u.test(hex))throw invalid();
+  let text='';for(let i=0;i<hex.length;i+=4){const code=parseInt(hex.slice(i,i+4),16);if(!code)throw invalid();text+=String.fromCharCode(code);}return text;
+};
+export function parseCasePronunciationTrace(raw,count){
+  if(typeof raw!=='string'||!Number.isInteger(count)||count<0||count>4096||raw.length>1024*1024)throw invalid();
+  if(count===0){if(raw!=='')throw invalid();return [];}
+  if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');if(lines.length!==count)throw invalid();
+  return lines.map((line)=>{
+    const m=/^call=([01]) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
+    const [call,status,flags,lex,auxiliary,caller]=m.slice(1,7).map(Number);
+    if(!Number.isInteger(status)||status< -2147483648||status>2147483647||!Number.isInteger(flags)||flags<0||flags>0xffffffff||
+      ![lex,auxiliary,caller].every((n)=>Number.isInteger(n)&&n>=-1&&n<0x5b0000))throw invalid();
+    return {call,status,flags,lex,auxiliary,caller,text:decode(m[7]),scope:decode(m[8])};
+  });
+}
+export function readCasePronunciationReference(directory){
+  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8')),trace=manifest.casePronunciationTrace;
+  if(!trace||!Number.isInteger(trace.calls)||trace.calls<0||trace.calls>4096||trace.saved!==trace.calls||trace.failed!==0)throw invalid();
+  const file=path.join(directory,'case-pronunciation-trace.txt');
+  if(trace.calls===0){if(fs.existsSync(file))throw invalid();return [];}
+  const stat=fs.statSync(file);if(!stat.isFile()||stat.size<1||stat.size>1024*1024)throw invalid();
+  return parseCasePronunciationTrace(fs.readFileSync(file,'utf8'),trace.calls);
+}
