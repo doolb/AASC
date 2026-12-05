@@ -339,6 +339,24 @@
   - Host335项、VideoOptions34项、构建通过；61原协议15秒767帧、接收/呈现P50 17ms/P95 19ms，>100ms为0，实际选择native且开关false。
   - Host b91a7318f1d4、SDK a147ea3c0630、RemoteGamepad 30b11d68a3aa、WPF 0cb22e9adb01 已更新61与分发目录并校验；分发changlog.txt同步，101保持睡眠。
 
+### 原协议工作进程输入
+
+- ✅ [2026-12-03] 为插件原协议视频输入加入鼠标实际投递时序保护。
+  - `Client.Core/Program.cs` 与 `Shared/InputTiming.cs` 处理积压的指针状态并在关闭时释放；Core 与 BrowserCore 构建成功，输入回归和共享时序模拟测试通过。61 工作进程部署和真实视频输入测试待完成。
+
+### 原协议帧率与客户端画质评估
+
+- ✅ [2026-12-03] 梳理方案与现状：WPF 原协议固定请求 60 FPS 并使用固定 60 FPS 合成时间戳；规划真实时序校验、有效帧控制与独立程序或自有 GPU 画质处理。设计、伪代码及待办已记录；范围待用户确认，本轮尚无实现或实机验收。
+
+### Lossless Scaling Wine 可行性验证
+
+- ✅ [2026-12-03] 使用独立 Wine 11.17 前缀和 Xvnc 测试 Lossless Scaling 3.2；Intel HD 610 图形硬件加速及动态测试窗口正常，Lossless Scaling 在 Core.Init 抛出 SEHException，DXGI DuplicateOutput1 为 Wine 未实现接口。改 WGC 设置后仍异常且仍有 DXGI 探测；未完成插帧或超采样验证，未修改产品代码。原始日志和截图在 /mnt/AASC/tmp/lossless-wine-test-20261203/。
+
+- ✅ [2026-12-03] 在隔离 Wine 前缀尝试 Windows 11 兼容设置和 build 26100，WGC 模式仍在 Core.Init 异常并记录未实现的 DXGI 接口；该结果不证明 WGC 本身不可用。
+
+### Lossless Scaling 61 原生试验
+
+- ✅ [2026-12-03] 在61独立目录启动 Lossless Scaling 3.2，尝试DXGI、LSFG 3.1 ×2与LS1；程序报告将终末地800×600缩放到1067×800。现有截图和ETW结果不足以确认真实输出或原协议可见性；测试进程已退出，游戏设置已恢复，客户端集成仍待完成。
 ### WPF 原窗口帧生成调查
 
 - ✅ [2026-12-05] 核对 LSFG 参考处理链并修正待办中已验证资源数量；七层 alpha、beta、gamma、delta、生成输出及 WPF 集成仍待实现。

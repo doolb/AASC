@@ -188,3 +188,13 @@ Windows `test:video-options:windows`新增原协议开关往返并恢复，支�
 完成验证：Host 335 项、客户端设置 34 项、Host/SDK/RemoteGamepad 与 WPF 构建通过。61 新版 WPF 0cb22e9adb01 原协议15秒播放767帧，1280×800，接收/呈现 P50=17ms、P95=19ms，>100ms=0；状态 nativeComputeEnabled=false、lastEncoder=native。Host/SDK/RemoteGamepad 及 WPF 已更新61和分发目录并逐文件校验，原厂EXE不变，101保持睡眠。报告 artifacts/vendor-default-20261203。
 
 覆盖新配置、缺字段旧配置、显式true/false跨实例保留、初始化广播、客户端权威值及断线重置。原协议实机报告采用15秒短测，不替代长时性能基准。
+
+## Lossless Scaling Wine 启动探测
+
+2026-12-03：Wine 11.17、独立 Xvnc 1280×720 和 Intel HD 610/Mesa 硬件加速；隔离副本初始化后，25 FPS 测试窗口可绘制，Lossless Scaling 3.2 在 Core.Init 异常退出。DXGI DuplicateOutput1 记录 stub，设置 WGC 后仍有同样异常及 DXGI 探测，未得到可用主界面，故插帧、超采样、性能及客户端窗口集成均未通过实测。首次禁用 mscoree 导致自包含 .NET 依赖错误，正式观察重试已恢复 mscoree。原始文件未修改，测试图形进程退出；日志和截图位于 /mnt/AASC/tmp/lossless-wine-test-20261203/。
+
+WGC 补充：Wine 初始版本配置为 Windows 10 build 19045；仅在隔离前缀中将 winecfg 设为 Windows 11、注册表 build 设为 26100 后再次启动，仍记录 DXGI DuplicateOutput1 stub 和 Core.Init SEHException。此兼容版本设置不等同真实 Windows 11 24H2。日志为 application-wgc-win11.log。
+
+## Lossless Scaling 61 原生启动及目标探测
+
+2026-12-03：Windows 10 build 19044、AMD Custom GPU 0405；Lossless Scaling 3.2 独立副本启动成功，EXE 和 DLL 摘要与用户目录一致。Endfield 临时设为窗口800×600、30 FPS，选择 DXGI、LSFG 3.1 ×2、LS1 后应用界面报告目标800×600 → 1067×800。插件 GDI/DXGI 快照显示黑色背景与未放大的源窗口；PresentMon 观察到大量 ETW 丢失，无有效呈现数据。故实际显示是否放大、生成帧是否可见、原协议是否捕获结果、性能及延迟均未验证。游戏恢复全屏1280×800、60 FPS，测试进程停止。测试目录为 D:\AASC-Data\Tools\LosslessScaling-test-20261203，截图保存在 /mnt/AASC/tmp/secure-capture-build/。
