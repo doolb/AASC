@@ -58,3 +58,5 @@
 跨语言词性单编号隔离对照使用 `npm run probe:dll-cross-pos`；只在参考进程执行原 DLL，独立映射模块不依赖 Wine，词性候选组与整句尚未覆盖。
 
 英文词典到中文词性候选的隔离对照使用 `npm run probe:dll-cross-candidates`；输出对照数、词典命中与未覆盖数，仅验证原候选准备，未覆盖完整句子或生产服务。
+
+受限单小写英文请求可用 `npm run capture:kind-quote-pipeline` 采集后执行 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations --english`，仅研究默认语速下文本不变、无属性的单词；结果不证明 CPU 音频等价。

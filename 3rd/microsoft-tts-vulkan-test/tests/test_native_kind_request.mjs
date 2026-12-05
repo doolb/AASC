@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {collectNativeKindAttributes,loadNativeKindRequestPipeline,splitNativeKindRequest,mapNativeKindPronunciations} from '../native_kind_request.mjs';
+import {collectNativeKindAttributes,loadNativeKindRequestPipeline,splitNativeKindRequest,splitNativeEnglishKindRequest,mapNativeKindPronunciations} from '../native_kind_request.mjs';
 test('仅保留文本未变的唯一实体属性，其余情况拒绝',()=>{
   const result={after:[{text:'欢迎',kind:0,tag:65535,start:0,hasAttribute:false},{text:'这里',kind:0,tag:65535,start:2,hasAttribute:true}],
     prosodyWords:['欢迎','这里'],chain:[{type:1,start:2,text:'这里',category:'WhiteListNER'}],
@@ -34,4 +34,10 @@ test('受限词链只映射有词典候选的汉字词并拒绝缺失结果',()=
   assert.throws(()=>mapNativeKindPronunciations({...result,tagged:[{word:'你好',phones:null},result.tagged[1]]},mapping));
   assert.throws(()=>mapNativeKindPronunciations(result,{convert(){return {status:1,ids:[],truncated:false};}}));
   assert.throws(()=>mapNativeKindPronunciations({...result,post:{after:[{text:'你好'},{text:'？'}]}},mapping));
+});
+
+test('受限英文请求独立扫描单词和 EOF，拒绝大小写、多词和特殊词',()=>{
+  const special={entries:['special'],alternatives:[]};
+  assert.deepEqual(splitNativeEnglishKindRequest('hello',{special}),['hello']);
+  for(const text of ['', 'Hello', 'hello world', 'hello!', 'special', 'a'.repeat(128)])assert.throws(()=>splitNativeEnglishKindRequest(text,{special}));
 });

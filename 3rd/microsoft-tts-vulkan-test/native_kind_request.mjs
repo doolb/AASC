@@ -2,7 +2,10 @@
 import {prepareNativeInputText} from './native_input_prepare.mjs';
 import {loadNativePostPipeline} from './native_post_pipeline.mjs';
 import {loadNativeLexicon} from './native_lexicon.mjs';
-import {loadNativePosDefinitions,analyzeNativePosWords} from './native_pos_definitions.mjs';
+import {loadNativePosDefinitions,analyzeNativePosWords,tagNativePosTokens} from './native_pos_definitions.mjs';
+import {prepareNativeCrossPosCandidates} from './native_cross_pos_candidates.mjs';
+import {loadNativeCrossPosMapping} from './native_cross_pos_mapping.mjs';
+import {loadNativeEnglishWordEncoder} from './native_english_word_encoder.mjs';
 import {loadNativePosRules} from './native_pos_rules.mjs';
 import {loadNativeKindTable} from './native_kind_table.mjs';
 import {classifyNativeKindSentence} from './native_kind_sentence.mjs';
@@ -20,6 +23,12 @@ export function splitNativeKindRequest(text,{special}={}){
   if(first.length===text.length)return [text];
   const head=text.slice(0,first.length),tail=text.slice(first.length),last=/[。！]$/u.test(tail)?projectNativeHanTerminalBreak(tail,{special}):projectNativeSingleWordBreak(tail,{special});
   if(last.length!==tail.length||last.flag!==Number(/[。！]$/u.test(tail)))throw invalid();return [head,tail];
+}
+/** 英文仅覆盖单个小写普通词，并独立核验词元和 EOF。 */
+export function splitNativeEnglishKindRequest(text,{special}={}){
+  if(typeof text!=='string'||text.length>127||!/^[a-z]+$/u.test(text)||!special)throw invalid();
+  const scan=projectNativeSingleWordBreak(text,{special});if(scan.length!==text.length||scan.flag!==0)throw invalid();
+  return [text];
 }
 /** 将独立词性候选转换为原后端码；未覆盖的词对象明确拒绝。 */
 export function mapNativeKindPronunciations(result,mapping){
@@ -64,12 +73,31 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
+  // 英文入口只接受已经证实词链文本与属性均不变的单个小写词；不推广到英文整句。
+  let english=null;
+  const runEnglishRequest=(raw,{voice,speed}={})=>{
+    if(speed!==0)throw invalid();
+    splitNativeEnglishKindRequest(raw,{special});
+    if(!english){
+      const lexicon=loadNativeLexicon(directory,'EnUS'),source=loadNativePosDefinitions(directory,'EnUS'),mapping=loadNativeCrossPosMapping(directory),encoder=loadNativeEnglishWordEncoder(directory);
+      if(!lexicon||!source||!mapping||!encoder)throw invalid();english={lexicon,source,mapping,encoder};
+    }
+    const base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
+    const result=post.prepareProsody(source,{normalizerAttributesAbsent:true}),attributes=collectNativeKindAttributes(result);
+    if(source!==raw||result.after.length!==1||result.prosodyWords.length!==1||result.prosodyWords[0]!==raw||attributes[0]!==null)throw invalid();
+    const candidates=prepareNativeCrossPosCandidates(english.lexicon,raw,english.source,definitions,english.mapping);
+    const tagged=tagNativePosTokens([{word:raw,tag:definitions.defaultTag,kind:0,...candidates}],definitions,rules);
+    if(tagged.length!==1)throw invalid();const encoded=english.encoder.prepare(raw,{speed});
+    const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
+      start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
+    return [{source,base,post:result,tagged,words,encoded,classification:classifyNativeKindSentence(table,definitions,words)}];
+  };
   const runSegments=(segments,{voice,speed}={})=>{
     const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
   };
   return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
     run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},runSegments,
     split(raw){return splitNativeKindRequest(raw,{special});},
-    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);}
+    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest
   });
 }
