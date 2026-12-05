@@ -1,5 +1,32 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## 抑制递增计数复读循环：presence/frequency penalty 与循环熔断（2026-12-05）
+
+```text
+默认模型 config.json（Android MNN 与 PC GPU 共用）
+  → penalty = 1.1
+  → presence_penalty = 1.0
+  → frequency_penalty = 0.15
+  → penalty_window = 256
+  → 同步更新 .manifest.json 与三份模型清单摘要
+
+llm-worker.cpp :: SamplerConfig & sampleNextToken
+  → SamplerConfig { penalty=1.1, presencePenalty=1.0, frequencyPenalty=0.15, temperature=0.6, topK=20, topP=0.95, penaltyWindow=256 }
+  → loadSamplerConfig(configPath): 依次读取 penalty/repetition_penalty、presence_penalty、frequency_penalty、penalty_window、temperature、topK、topP
+  → sampleNextToken(logits, vocabSize, history, cfg, rng):
+      → 统计 history 末尾 penaltyWindow 个 token 的频次 counts[id]
+      → 遍历 vocab：若 count > 0：
+          → 若 penalty > 1.0: score = score > 0 ? score / penalty : score * penalty
+          → score -= presencePenalty + frequencyPenalty * count
+      → Top-K + Temperature + Top-P 采样
+
+llm-worker.cpp :: detectRepetitionLoop(generatedIds)
+  → 在最近 160 个已生成 token 中检测连续高频 4-gram 重复（允许中间夹杂递增数字等短差异）
+  → 若同一 4-gram 在最近 160 token 内出现 >= 6 次且末尾刚再次命中：
+      → 若仍处于 <think> 内且未输出 </think>：向 KV 注入 </think>\n\n（248069 + 换行）强制收束思考并继续生成最终回答（单次请求最多触发一次）
+      → 若已在正文内：直接干净终止生成
+```
+
 ## PC GPU 集成自研 Vulkan ViT 与 Android 端大图降采样（2026-12-05）
 
 ```text

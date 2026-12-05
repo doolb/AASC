@@ -1,5 +1,8 @@
 ### 工程构建日志
 
+- ✅ [2026-12-05] 重新编译 `withserver` APK（含 Android 端 LLM 图片 ≤ `1024×1024` 硬件降采样）并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
+  - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,159 字节，SHA-256 `57924f04cc377b57e529f2c1faeebf2341d70ac0440108c06e23bd0c58385e62`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-05 22:42:57`）；本次为纯构建与安装操作，无新增代码或配置变更。
+
 - ✅ [2026-12-05] 重新编译 `withserver` APK 并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
   - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,151 字节，SHA-256 `1edd45646ed0125fc0661a3668872681f3bf95d35a783758d3f149c183c6b26f`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-05 19:30:57`）；本次为纯构建与安装操作，无代码或配置变更。
 
@@ -11,6 +14,16 @@
   - 更新 `.gitignore`、`docs/design/project-structure.md`、`docs/spec/project-structure.md`。
 
 ### Intel 桌面 LLM v2 推理内核
+
+- ✅ [2026-12-05] 修复 Android 与 PC 端 0.8B 推理模型识图时出现递增计数型复读循环的问题，两端统一启用 `presence_penalty`、`frequency_penalty` 与 `penalty_window`，并在 PC 端增加复读循环熔断。
+  - 修改 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/config.json`（新增 `presence_penalty: 1.0`、`frequency_penalty: 0.15`、`penalty_window: 256`），同步更新 `.manifest.json`、`res/models/llm/manifest.json`、`src/apps/server/modules/model-distribution/llm-model-definitions.json`、`offline-model-catalog.json`（`totalBytes: 551174271`）及单测断言 `tests/llm-local-routing.test.js`、`tests/offline-model-catalog.test.js`，并通过 ADB 同步 `config.json` 至测试机 `192.168.1.6:5555` 的 `files/models/llm/active/config.json`（无需重编 APK）。
+  - 修改 `src/native/gpu-inference/llm-worker.cpp`：采样器升级为 256 窗口频次惩罚（`repetition + presence + frequency`），并新增 `detectRepetitionLoop`（最近 160 token 高频 4-gram 命中 ≥ 6 次时，`<think>` 内自动注入 `</think>\n\n` 收束，正文内干净终止）。
+  - 验收：`npm run prepare:gpu-inference` 编译通过，`npm run test:gpu-inference`（28/28）及 `tests/llm-local-routing.test.js` + `tests/llm-thinking-image.test.js`（20/20）全通过；`aasc-llm-worker` 实测无复读且单 token 耗时无退化。同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`。
+
+- ✅ [2026-12-05] 在既有 ASR/声纹自研 GPU 库基础上新增零 MNN / 零 ONNXRuntime 依赖的自研通用 ONNX → Vulkan Compute 视觉推理引擎，正式为 PC 端 `server-gpu` 接入 YOLO11（`n/s/m/l/x`）与 RapidOCR（PP-OCRv6 `det/cls/rec`）。
+  - 在 `3rd/tts-server/android-asr/vk_onnx/` 新增零依赖 Protobuf 解析与图融合器 `vision_onnx_loader.h/.cpp`（自动完成 `Constant` 提升、`Identity` 消除、`Conv+BN` 折叠、独立 BN 展开、`Conv+SiLU/ReLU/Sigmoid` 融合）、通用动态 Shape Vulkan 运行时 `vision_vk_runtime.h/.cpp`（显存池生命周期复用、5D-to-4D 折叠）及 8 个计算着色器（`shaders/onnx_*.comp`，含 32×32 共享内存分块 FP16 权重 Implicit-GEMM 卷积 + 1×1 快路径）。
+  - 新增 `src/native/gpu-inference/vision-worker.cpp`（支持 YOLO11 letterbox+NMS 与 RapidOCR det/cls/rec+CTC 完整流水线，直接加载 `res/models/yolo11/*.onnx` 与 `res/models/rapidocr/*.onnx`）、`src/apps/server/modules/vision/desktop-vision-executor.js`，并更新 `src/native/gpu-inference/CMakeLists.txt`、`scripts/ops/prepare-gpu-inference.js`、`src/external/gpu/runtime-manifest.js` 与 `src/apps/server/boot/server-app.js`（`/api/vision/yolo`、`/api/vision/ocr` 默认优先本机 `server-gpu` 并无缝兼容 Android 显示端回退，`/api/vision/status` 展示 `server-gpu` 能力）。
+  - Intel HD Graphics 610 实机验收：`yolo11n` 原始输出余弦 `0.99999993`（端到端 `374 ms`）、`yolo11s` `963.8 ms`；RapidOCR 真实文字图端到端精准识别 `"Hello AASC 2026\nVulkan GPU OCR Test"`（置信度 `0.9859 / 0.9990`，稳态 `708 ms`）；`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。同步新增 `docs/design/desktop-vision-inference.md`、`docs/spec/desktop-vision-inference.md`、`docs/task/2026-12-05_PC端自研Vulkan视觉OCR与YOLO11接入.md`；`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
 
 - ✅ [2026-12-05] 将自研 Vulkan ViT 正式集成进桌面 `aasc-llm-worker`（替换视觉编码器的官方 MNN Vulkan），并为 Android 端 LLM 图片增加总像素 ≤ `1024×1024` 硬件降采样。
   - 修改 `3rd/mnn-llm-test/vk_llm/qwen35_vit_vk.h/.cpp`（跳过软件 Vulkan 设备、`buf_rgba_` 初始 `2048×2048` 并按需扩容至 32 MP）、`scripts/ops/prepare-gpu-inference.js`（新增 `vit_shaders_spv` 着色器编译与 `spirv-val` 校验）、`src/native/gpu-inference/CMakeLists.txt` 与 `src/native/gpu-inference/vision-encoder.h/.cpp`（正式 GPU 路径改用 `Qwen35VitModel` + `Qwen35VitVkRuntime`，原图免 CPU 缩放直入 GPU `vit_resize_patchify.comp`）。

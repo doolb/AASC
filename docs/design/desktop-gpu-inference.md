@@ -1,5 +1,11 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## 抑制递增计数复读循环：presence/frequency penalty 与循环熔断（2026-12-05）
+
+- 针对 0.8B 推理模型在视觉不确定场景出现递增计数型复读循环（如列表模板重复、仅序号递增）的问题：
+  - 默认模型 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/config.json` 新增 `presence_penalty: 1.0`、`frequency_penalty: 0.15`、`penalty_window: 256`（保留 `penalty: 1.1`、`temperature: 0.6`、`topP: 0.95`、`topK: 20`），Android 端 MNN 原生 `Sampler::stepPenalty` 直接读取生效，无需重编 APK；同步更新 `.manifest.json`、三份模型清单摘要（`totalBytes: 551174271`）及对应单测断言。
+  - PC 端 `src/native/gpu-inference/llm-worker.cpp` 同步将采样器由二值 `unordered_set` 升级为频次统计 `unordered_map<int, int>`，对齐执行 `repetition_penalty + presence_penalty + frequency_penalty`（窗口 256），并新增轻量 4-gram 高频复读熔断（最近 160 token 内同一 4-gram 连续命中 ≥ 6 次时，思考阶段自动注入 `</think>\n\n` 收束并继续给出结论，正文阶段直接干净停止）。
+
 ## PC GPU 正式集成自研 Vulkan ViT 与 Android 端大图降采样（2026-12-05）
 
 - 正式桌面多模态视觉编码器（`src/native/gpu-inference/vision-encoder.h/.cpp`）由官方 MNN Vulkan 切换为自研 Vulkan Compute ViT（`3rd/mnn-llm-test/vk_llm/qwen35_vit_loader.h/.cpp` + `qwen35_vit_vk.h/.cpp` + 6 个 `vit_*.comp` 着色器，经 `scripts/ops/prepare-gpu-inference.js` 统一编译校验）：

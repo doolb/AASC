@@ -15,7 +15,7 @@
 #include <memory>
 #include <random>
 #include <regex>
-#include <unordered_set>
+#include <unordered_map>
 using nlohmann::json;
 namespace {
 FILE* protocol;
@@ -115,10 +115,12 @@ static std::string resolveTokenizerPath(const std::string& directory, const std:
 
 struct SamplerConfig {
     float penalty = 1.1f;
-    float temperature = 1.0f;
+    float presencePenalty = 1.0f;
+    float frequencyPenalty = 0.15f;
+    float temperature = 0.6f;
     int topK = 20;
     float topP = 0.95f;
-    int penaltyWindow = 128;
+    int penaltyWindow = 256;
 };
 
 static SamplerConfig loadSamplerConfig(const std::string& configPath) {
@@ -129,6 +131,8 @@ static SamplerConfig loadSamplerConfig(const std::string& configPath) {
         const auto raw = json::parse(cfgStream);
         if (raw.contains("penalty") && raw["penalty"].is_number()) cfg.penalty = raw["penalty"].get<float>();
         else if (raw.contains("repetition_penalty") && raw["repetition_penalty"].is_number()) cfg.penalty = raw["repetition_penalty"].get<float>();
+        if (raw.contains("presence_penalty") && raw["presence_penalty"].is_number()) cfg.presencePenalty = raw["presence_penalty"].get<float>();
+        if (raw.contains("frequency_penalty") && raw["frequency_penalty"].is_number()) cfg.frequencyPenalty = raw["frequency_penalty"].get<float>();
         if (raw.contains("temperature") && raw["temperature"].is_number()) cfg.temperature = raw["temperature"].get<float>();
         if (raw.contains("topK") && raw["topK"].is_number_integer()) cfg.topK = raw["topK"].get<int>();
         else if (raw.contains("top_k") && raw["top_k"].is_number_integer()) cfg.topK = raw["top_k"].get<int>();
@@ -141,16 +145,17 @@ static SamplerConfig loadSamplerConfig(const std::string& configPath) {
     return cfg;
 }
 
-// 轻量 CPU 采样器：对最近已生成窗口施加 repetition penalty，再做 Top-K + Temperature + Top-P 采样（单步 < 1ms）
+// 轻量 CPU 采样器：对最近已生成窗口施加 repetition + presence + frequency 惩罚，再做 Top-K + Temperature + Top-P 采样
 static int sampleNextToken(const float* logits, int vocabSize, const std::vector<int>& history,
                            const SamplerConfig& cfg, std::mt19937& rng) {
     if (!logits || vocabSize <= 0) return -1;
-    std::unordered_set<int> seen;
-    if (cfg.penalty > 1.0f && !history.empty()) {
+    std::unordered_map<int, int> counts;
+    const bool usePenalty = (cfg.penalty > 1.0f || cfg.presencePenalty > 0.0f || cfg.frequencyPenalty > 0.0f);
+    if (usePenalty && !history.empty()) {
         const size_t start = history.size() > static_cast<size_t>(cfg.penaltyWindow)
             ? (history.size() - static_cast<size_t>(cfg.penaltyWindow)) : 0;
-        seen.reserve(history.size() - start + 8);
-        for (size_t i = start; i < history.size(); ++i) seen.insert(history[i]);
+        counts.reserve(history.size() - start + 8);
+        for (size_t i = start; i < history.size(); ++i) ++counts[history[i]];
     }
 
     const int k = std::max(1, std::min(cfg.topK > 0 ? cfg.topK : 1, 128));
@@ -162,8 +167,12 @@ static int sampleNextToken(const float* logits, int vocabSize, const std::vector
 
     for (int i = 0; i < vocabSize; ++i) {
         float s = logits[i];
-        if (!seen.empty() && seen.count(i)) {
-            s = (s > 0.0f) ? (s / cfg.penalty) : (s * cfg.penalty);
+        if (!counts.empty()) {
+            const auto it = counts.find(i);
+            if (it != counts.end()) {
+                if (cfg.penalty > 1.0f) s = (s > 0.0f) ? (s / cfg.penalty) : (s * cfg.penalty);
+                s -= cfg.presencePenalty + cfg.frequencyPenalty * static_cast<float>(it->second);
+            }
         }
         if (static_cast<int>(top.size()) < k) {
             top.push_back({i, s});
@@ -213,6 +222,21 @@ static int sampleNextToken(const float* logits, int vocabSize, const std::vector
     }
     return top[keep - 1].id;
 }
+// 检测最近 160 个已生成 token 中是否出现高频 4-gram 模板复读（容忍中间夹杂递增数字等差异）
+static bool detectRepetitionLoop(const std::vector<int>& history) {
+    const size_t n = history.size();
+    if (n < 32) return false;
+    const size_t start = n > 160 ? (n - 160) : 0;
+    const int a = history[n - 4], b = history[n - 3], c = history[n - 2], d = history[n - 1];
+    int hits = 0;
+    for (size_t i = start; i + 4 <= n; ++i) {
+        if (history[i] == a && history[i + 1] == b && history[i + 2] == c && history[i + 3] == d) {
+            if (++hits >= 6) return true;
+        }
+    }
+    return false;
+}
+
 int main() {
     protocol = fdopen(dup(STDOUT_FILENO), "w"); dup2(STDERR_FILENO, STDOUT_FILENO);
     std::string line;
@@ -283,11 +307,9 @@ int main() {
                 if (thinking) chunks.sputn("<think>\n", 8);
                 start = std::chrono::steady_clock::now();
                 int generated = 0;
-                while (generated < maximum && !tokenizer->is_stop(next)) {
-                    generatedIds.push_back(next);
-                    const auto value = tokenizer->decode(next); chunks.sputn(value.data(), value.size()); ++generated;
-                    if (generated == maximum || count + generated >= 262144) break;
-                    // KV 缓存按 token 数寻址；图片后的旋转位置按多模态坐标继续。
+                bool closedThink = !thinking;
+                bool brokeThinkLoop = false;
+                auto advanceOneToken = [&](int tok) -> int {
                     std::vector<float> decodeAngles;
                     if (prompt.images) {
                         const int position = prompt.nextPosition + generated - 1;
@@ -297,10 +319,35 @@ int main() {
                     if (decodePos + 1 > gpu.max_seq() && !gpu.ensure_kv_capacity(decodePos + 1, decodePos)) {
                         throw std::runtime_error("GPU KV缓存扩容失败，显存或驱动缓冲区不足");
                     }
-                    const int rawNext = gpu.forward({next}, decodePos, nullptr, nullptr,
+                    const int rawNext = gpu.forward({tok}, decodePos, nullptr, nullptr,
                         decodeAngles.empty() ? nullptr : decodeAngles.data());
                     if (rawNext < 0) throw std::runtime_error("Qwen GPU decode失败");
-                    next = sampleNextToken(gpu.logits_ptr(), Qwen35Model::VOCAB, generatedIds, reqSampler, rng);
+                    return sampleNextToken(gpu.logits_ptr(), Qwen35Model::VOCAB, generatedIds, reqSampler, rng);
+                };
+                while (generated < maximum && !tokenizer->is_stop(next)) {
+                    generatedIds.push_back(next);
+                    if (next == 248069) closedThink = true;
+                    const auto value = tokenizer->decode(next); chunks.sputn(value.data(), value.size()); ++generated;
+                    if (generated == maximum || count + generated >= 262144) break;
+                    // 检测到高频模板复读时触发熔断：思考中注入 </think>\n\n 收束，正文内直接停止
+                    if (detectRepetitionLoop(generatedIds)) {
+                        if (!closedThink && !brokeThinkLoop) {
+                            brokeThinkLoop = true;
+                            closedThink = true;
+                            next = advanceOneToken(next);
+                            const auto closeTokens = tokenizer->encode("</think>\n\n");
+                            for (const int ct : closeTokens) {
+                                if (generated >= maximum || count + generated >= 262144) break;
+                                generatedIds.push_back(ct);
+                                const auto cv = tokenizer->decode(ct); chunks.sputn(cv.data(), cv.size()); ++generated;
+                                next = advanceOneToken(ct);
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    // KV 缓存按 token 数寻址；图片后的旋转位置按多模态坐标继续。
+                    next = advanceOneToken(next);
                 }
                 chunks.flushComplete();
                 const double decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

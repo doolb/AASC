@@ -33,7 +33,7 @@ test('可信目录保留5种LLM定义及声纹/ASR/TTS，非法路径和重复�
     assert.equal(trusted.models.length, 8);
     const qwen = trusted.models.find(model => model.modelId.startsWith('qwen3.5-'));
     assert.equal(qwen.files.length, 10);
-    assert.equal(qwen.totalBytes, 551174184);
+    assert.equal(qwen.totalBytes, 551174271);
     for (const change of [model => { model.files[0].path = 'llm/../escape'; },
         model => { model.files.push(model.files[0]); }, model => { model.totalBytes++; }]) {
         const corrupt = structuredClone(trusted); change(corrupt.models[0]);

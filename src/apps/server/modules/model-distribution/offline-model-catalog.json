@@ -271,8 +271,8 @@
       "files": [
         {
           "name": "config.json",
-          "size": 692,
-          "sha256": "ea741da1c8e4a3dfca54417a27bcabf68c72d3109bb81f43922ba285901f91cd",
+          "size": 779,
+          "sha256": "ab1298660756b2ef40707a27651978434f60fffbbfe4597627c5b3e797da8e4b",
           "path": "llm/qwen3.5-0.8b-claude-opus-distilled-mnn/config.json"
         },
         {
@@ -330,7 +330,7 @@
           "path": "llm/qwen3.5-0.8b-claude-opus-distilled-mnn/visual.mnn.weight"
         }
       ],
-      "totalBytes": 551174184
+      "totalBytes": 551174271
     },
     {
       "modelId": "ernie-4.5-0.3b-pt-mnn",
