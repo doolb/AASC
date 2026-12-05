@@ -48,3 +48,5 @@
 同次受限请求到后端音素可用 `npm run capture:kind-quote-pipeline` 采集，再用 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations` 对照；该路径要求词典候选存在，且尚未完成声调、完整韵律及声学输入。
 
 受限单汉字编码器实验用 `npm run compare:single-han-encoder -- <同次参考目录>` 对照；入口只接受默认语速、单候选且无实体属性的普通单字，排除数字和“一、不”，仍不构成完整文本或生产接口。
+
+受限多字单词编码器实验用 `npm run compare:han-word-encoder -- <同次参考目录>`；仅默认语速、2–8 字单候选普通词，排除数字、一/不、重复字与轻声。编码器张量一致不代表 CPU 与 Wine 波形数值完全一致。
