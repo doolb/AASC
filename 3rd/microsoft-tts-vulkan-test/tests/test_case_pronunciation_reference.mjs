@@ -13,5 +13,12 @@ test('大小写发音追踪严格校验计数、编码与状态',()=>{
   const mapping=line.replace('call=0','call=8').replace('flags=0','flags=1033').replace('lex=123','lex=2052').replace('scope=','scope=0001').replace('phones=','phones=0002');
   assert.deepEqual(parseCasePronunciationTrace(mapping,1)[0].phones,[2]);
   assert.throws(()=>parseCasePronunciationTrace(mapping.replace('scope=0001','scope='+'0001'.repeat(385)),1));
+  const scan=mapping.replace('call=8','call=9').replace('status=1','status=0').replace('rules=-1','rules=1').replace('phones=0002','phones=').replace('sample=','sample=00123456');
+  assert.equal(parseCasePronunciationTrace(scan,1)[0].rules,1);
+  assert.throws(()=>parseCasePronunciationTrace(scan.replace('rules=1','rules=2'),1));
+  assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=10'),1)[0].call,10);
+  assert.deepEqual(parseCasePronunciationTrace(line.replace('call=0','call=11').replace('status=1','status=0').replace('phones=','phones=0001'),1)[0].phones,[1]);
+  assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=12'),1)[0].call,12);
+  assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=13').replace('sample=','sample=00123456'+'abcdef01'.repeat(4)),1)[0].call,13);
   for(const [text,count] of [[line,0],[line.trimEnd(),1],[line.replace('00410049','004100'),1],[line.replace('lex=123','lex=99999999'),1],[line.replace('phones=','phones=0001'),1],[line,2]])assert.throws(()=>parseCasePronunciationTrace(text,count));
 });

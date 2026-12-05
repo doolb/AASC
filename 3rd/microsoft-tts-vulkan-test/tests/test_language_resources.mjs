@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseChineseToneData, loadChineseToneData } from '../language_resources.mjs';
+import { parseChineseToneData, loadChineseToneData, loadLanguageResource } from '../language_resources.mjs';
 import { resourceNeutralPositions, wordTones } from '../prosody.mjs';
 
 function toneFixture() {
@@ -54,6 +54,10 @@ test('有界资源文件读取正确处理八字节对齐、未知节点、缺�
     const file = path.join(directory, 'MSTTSLocZhCN.dat');
     fs.writeFileSync(file, bytes);
     assert.deepEqual(loadChineseToneData(directory), parseChineseToneData(toneFixture()));
+    const mixed = path.join(directory, 'ZhCN.mixlingual.dat');
+    fs.writeFileSync(mixed, bytes);
+    assert.deepEqual(loadLanguageResource(directory, 'ZhCN.mixlingual.dat', 'a59d5cb854fc194fb222b038efbfc108', 'dca8df1b6e26f14a84f51c7d9763ce6e'), toneFixture());
+    assert.throws(() => loadLanguageResource(directory, '../ZhCN.mixlingual.dat', 'a59d5cb854fc194fb222b038efbfc108', 'dca8df1b6e26f14a84f51c7d9763ce6e'));
     fs.writeFileSync(file, bytes.subarray(0, -2));
     assert.throws(() => loadChineseToneData(directory), /格式无效/u);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }

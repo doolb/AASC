@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 还原原版混语词典的受限查询。
+  - `native_mixlingual_lexicon.mjs` 从本机 `ZhCN.mixlingual.dat` 内存读取压缩词典并精确选择属性 80；`capture:mixlingual-probe` / `compare:mixlingual-probe` 对照 2756 个单/双字母大小写原查询，212 项命中、全部一致，隔离探针前后音频哈希一致；Python 25 / Node 282 回归通过。
+  - 通过 DLL 追踪定位 `mixlingual` 优先覆盖及跳过映射；中英混语读音到编码器输入、其他 scope、完整前端及声学数值仍待验证，研究入口保留 W 保护，Wine 默认与 Offline 状态不变。
+
 - ✅ [2026-12-05] 对照并接入受限英文短词拼读写回。
   - `native_english_word_encoder.mjs` 按原覆盖阶段处理受限单字母和双大写，确认完整表项与容量；专用路径将原分隔码转换为声学音节边界。14 个同次参考的源音素、后端码和编码器/语速输入一致；AI、US、AB 独立 CPU 波形长度相同，相关系数约 0.99999906、0.99841606、0.99999949。
   - 扩展 `case-pronunciation-trace-hook.c` 追踪原拼读、分发与词映射；65558 项拼读对照、音频哈希和 Python 25 / Node 280 回归通过。W、WA、MW 未进入原映射器，研究入口暂时保护 W/w 和含 W 双大写；原完整文本、韵律及声学数值仍未验收，Wine 默认和 Offline 状态保持不变。

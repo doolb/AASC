@@ -53,7 +53,7 @@ export function loadChineseToneData(modelDirectory) {
 
 /** 共享原容器的有界读取，只返回指定 GUID 区段，不把完整语言包载入内存。 */
 export function loadLanguageResource(modelDirectory, filename, type, instance, maximumBytes = 1024 * 1024) {
-  if (!['MSTTSLocZhCN.dat', 'MSTTSLocEnUS.dat'].includes(filename) ||
+  if (!['MSTTSLocZhCN.dat', 'MSTTSLocEnUS.dat', 'ZhCN.mixlingual.dat'].includes(filename) ||
       !/^[a-f0-9]{32}$/u.test(type) || !/^[a-f0-9]{32}$/u.test(instance) ||
       !Number.isInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 32 * 1024 * 1024) throw invalidContainer();
   const file = path.join(modelDirectory, filename);

@@ -241,6 +241,182 @@ static unsigned __cdecl trace_case_word_map(void *self,void *word) {
     if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
     ReleaseSRWLockExclusive(&case_pronunciation_lock);InterlockedDecrement(&case_pronunciation_active);return status;
 }
+typedef int (__cdecl *CaseMapScanFn)(void *,void *,unsigned short);
+static CaseMapScanFn original_case_map_scan;
+static int __cdecl trace_case_map_scan(void *self,void *mapping,unsigned short target_language) {
+    InterlockedIncrement(&case_pronunciation_active);
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    uintptr_t caller=(uintptr_t)__builtin_return_address(0);long long caller_rva=-1;
+    if(module&&caller>=(uintptr_t)module&&caller<(uintptr_t)module+0x5b0000)caller_rva=(long long)(caller-(uintptr_t)module);
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
+    int invalid=!self||!mapping||!module||!size||size>=sizeof(directory);unsigned count=0;
+    void **node=invalid?NULL:*(void ***)((char *)self+0x50);
+    while(node&&!invalid){
+        if(++count>1024){invalid=1;break;}
+        void *word=node[2];uintptr_t *v=word?*(uintptr_t **)word:NULL;
+        if(!v||!v[0x38/8]||!v[0x58/8]||!v[0x80/8]||!v[0xf0/8]){invalid=1;break;}
+        unsigned language=((unsigned (__cdecl *)(void *))v[0x38/8])(word)&0xffffu;
+        const wchar_t *pron=((const wchar_t *(__cdecl *)(void *))v[0xf0/8])(word);
+        long long skip=pron&&(!target_language||language==target_language)?(long long)((unsigned (__cdecl *)(void *))v[0x58/8])(word):-1;
+        long long method=case_method_rva(word,0x58/8,(uintptr_t)module);
+        wchar_t text[1025]={0},before[385]={0};
+        if(skip>=0x5b0000||!copy_case_text(text,1025,((const wchar_t *(__cdecl *)(void *))v[0x80/8])(word))||!copy_case_text(before,385,pron)){invalid=1;break;}
+        InterlockedIncrement(&case_pronunciation_calls);AcquireSRWLockExclusive(&case_pronunciation_lock);
+        snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);FILE *file=fopen(filename,"ab");int failed=!file;
+        if(file){
+            if(fprintf(file,"call=9 status=0 flags=%u lex=%u auxiliary=%lld caller=%lld rules=%u text=",(unsigned)target_language,language,skip,caller_rva,pron?1u:0u)<0)failed=1;
+            for(size_t i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)failed=1;
+            if(fprintf(file," scope=")<0)failed=1;
+            for(size_t i=0;before[i];i++)if(fprintf(file,"%04x",(unsigned)before[i])<0)failed=1;
+            if(fprintf(file," phones= sample=%08x\n",method<0?0xffffffffu:(unsigned)method)<0||ferror(file))failed=1;
+            if(fclose(file))failed=1;
+        }
+        if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
+        ReleaseSRWLockExclusive(&case_pronunciation_lock);node=(void **)node[0];
+    }
+    if(invalid){InterlockedIncrement(&case_pronunciation_calls);InterlockedIncrement(&case_pronunciation_failed);}
+    int status=original_case_map_scan(self,mapping,target_language);InterlockedDecrement(&case_pronunciation_active);return status;
+}
+typedef int (__cdecl *CaseSkipSetterFn)(void *,unsigned);
+static CaseSkipSetterFn original_case_skip_setter;
+static int __cdecl trace_case_skip_setter(void *word,unsigned value) {
+    InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    uintptr_t caller=(uintptr_t)__builtin_return_address(0);long long caller_rva=-1,old=-1;unsigned language=0;
+    int failed=!word||!module;wchar_t text[1025]={0};
+    if(module&&caller>=(uintptr_t)module&&caller<(uintptr_t)module+0x5b0000)caller_rva=(long long)(caller-(uintptr_t)module);
+    if(!failed){
+        unsigned previous=*(unsigned *)((char *)word+0x4fc);if(previous<0x5b0000)old=previous;
+        uintptr_t *v=*(uintptr_t **)word;
+        if(v&&case_method_rva(word,0x38/8,(uintptr_t)module)>=0)language=((unsigned (__cdecl *)(void *))v[0x38/8])(word)&0xffffu;
+        if(v&&case_method_rva(word,0x80/8,(uintptr_t)module)>=0&&!copy_case_text(text,1025,((const wchar_t *(__cdecl *)(void *))v[0x80/8])(word)))failed=1;
+    }
+    int status=original_case_skip_setter(word,value);
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
+    if(!size||size>=sizeof(directory))failed=1;
+    AcquireSRWLockExclusive(&case_pronunciation_lock);FILE *file=NULL;
+    if(!failed){snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);file=fopen(filename,"ab");if(!file)failed=1;}
+    if(file){
+        if(fprintf(file,"call=10 status=%d flags=%u lex=%lld auxiliary=%u caller=%lld rules=-1 text=",status,value,old,language,caller_rva)<0)failed=1;
+        for(size_t i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)failed=1;
+        if(fprintf(file," scope= phones= sample=\n")<0||ferror(file))failed=1;
+        if(fclose(file))failed=1;
+    }
+    if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
+    ReleaseSRWLockExclusive(&case_pronunciation_lock);InterlockedDecrement(&case_pronunciation_active);return status;
+}
+typedef int (__cdecl *CaseMixLookupFn)(void *,const wchar_t *,void *,unsigned short,unsigned,wchar_t *,unsigned,unsigned);
+static CaseMixLookupFn original_case_mix_lookup;
+#ifdef AASC_MIXLINGUAL_PROBE
+static volatile LONG mixlingual_probe_started,mixlingual_probe_running;
+static wchar_t mixlingual_probe_letter(unsigned index){return (wchar_t)((index<26?L'A':L'a')+(index%26));}
+static void probe_case_mix_lookup(void *self,void *scope,unsigned short kind,unsigned mode,unsigned extra) {
+    if(!self||!scope||kind!=80||InterlockedCompareExchange(&mixlingual_probe_started,1,0)!=0)return;
+    InterlockedExchange(&mixlingual_probe_running,1);
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));FILE *file=NULL;int failed=!size||size>=sizeof(directory);
+    if(!failed){snprintf(filename,sizeof(filename),"%s\\mixlingual-probe.txt",directory);file=fopen(filename,"wb");if(!file)failed=1;}
+    if(file&&fprintf(file,"cases=2756\n")<0)failed=1;
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    typedef void *(__cdecl *CopyScopeFn)(void *,void *);CopyScopeFn copy=(CopyScopeFn)((uintptr_t)module+0x4001c);
+    for(unsigned index=0;index<2756&&!failed;index++){
+        wchar_t word[3]={0},output[385]={0};unsigned char copy_scope[40] __attribute__((aligned(8)))={0};
+        if(index<52)word[0]=mixlingual_probe_letter(index);
+        else {unsigned pair=index-52;word[0]=mixlingual_probe_letter(pair/52);word[1]=mixlingual_probe_letter(pair%52);}
+        if(!copy(copy_scope,scope)){failed=1;break;}
+        int status=original_case_mix_lookup(self,word,copy_scope,kind,mode,output,385,extra);unsigned length=0;
+        if(status==0){while(length<385&&output[length])length++;if(!length||length>=385){failed=1;break;}}
+        else if(status!=1){failed=1;break;}
+        if(fprintf(file,"case %u %d %u ",index,status,length)<0){failed=1;break;}
+        if(!length){if(fprintf(file,"-")<0)failed=1;}
+        for(unsigned i=0;i<length;i++)if(fprintf(file,"%04x",(unsigned)output[i])<0)failed=1;
+        if(fprintf(file,"\n")<0)failed=1;
+    }
+    if(file){if(!failed&&fprintf(file,"end=2756\n")<0)failed=1;if(ferror(file))failed=1;if(fclose(file))failed=1;}
+    if(failed)InterlockedIncrement(&case_pronunciation_failed);
+    InterlockedExchange(&mixlingual_probe_running,0);
+}
+#endif
+typedef void *(__cdecl *CaseScopeFindFn)(void *,void *);
+static CaseScopeFindFn original_case_scope_find;
+static void *__cdecl trace_case_scope_find(void *self,void *scope) {
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+    if(!module||caller!=(uintptr_t)module+0x1ee14d
+#ifdef AASC_MIXLINGUAL_PROBE
+        ||InterlockedCompareExchange(&mixlingual_probe_running,0,0)
+#endif
+    )return original_case_scope_find(self,scope);
+    InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
+    wchar_t text[1025]={0};int failed=!self||!scope||!copy_case_text(text,1025,*(const wchar_t **)((char *)scope+8));
+    void *found=original_case_scope_find(self,scope);long long method=case_method_rva(found,3,(uintptr_t)module),inner_method=-1,delegate=-1;unsigned fingerprints[4]={0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu};
+    if(found&&method==0x0b94e0){void *holder=*(void **)((char *)found+0x18);void *inner=holder?*(void **)((char *)holder+0x38):NULL;inner_method=case_method_rva(inner,1,(uintptr_t)module);
+        if(inner&&inner_method==0x1a3380){void *provider=*(void **)((char *)inner+8);delegate=case_method_rva(provider,5,(uintptr_t)module);
+            if(provider&&delegate==0x206b40){unsigned char *resource=*(unsigned char **)((char *)provider+0xa0);MEMORY_BASIC_INFORMATION memory;
+                if(resource&&VirtualQuery(resource,&memory,sizeof(memory))&&memory.State==MEM_COMMIT&&!(memory.Protect&(PAGE_GUARD|PAGE_NOACCESS))&&
+                    (uintptr_t)resource>=(uintptr_t)memory.BaseAddress&&((uintptr_t)resource-(uintptr_t)memory.BaseAddress)<=memory.RegionSize&&
+                    memory.RegionSize-((uintptr_t)resource-(uintptr_t)memory.BaseAddress)>=256){
+                    for(unsigned part=0;part<4;part++){fingerprints[part]=2166136261u;for(unsigned i=0;i<64;i++){fingerprints[part]^=resource[part*64+i];fingerprints[part]*=16777619u;}}
+                }
+            }
+        }}
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
+    if(!size||size>=sizeof(directory))failed=1;
+    AcquireSRWLockExclusive(&case_pronunciation_lock);FILE *file=NULL;
+    if(!failed){snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);file=fopen(filename,"ab");if(!file)failed=1;}
+    if(file){
+        if(fprintf(file,"call=13 status=0 flags=%u lex=%lld auxiliary=%lld caller=%lld rules=-1 text=",found?1u:0u,method,inner_method,(long long)(caller-(uintptr_t)module))<0)failed=1;
+        for(size_t i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)failed=1;
+        if(fprintf(file," scope= phones= sample=%08x%08x%08x%08x%08x\n",delegate<0?0xffffffffu:(unsigned)delegate,fingerprints[0],fingerprints[1],fingerprints[2],fingerprints[3])<0||ferror(file))failed=1;
+        if(fclose(file))failed=1;
+    }
+    if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
+    ReleaseSRWLockExclusive(&case_pronunciation_lock);InterlockedDecrement(&case_pronunciation_active);return found;
+}
+static void trace_case_mix_lexicons(void *manager,const wchar_t *text,unsigned language,uintptr_t module,uintptr_t caller) {
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
+    int failed=!manager||!size||size>=sizeof(directory);unsigned index=0;
+    void **node=failed?NULL:*(void ***)((char *)manager+0x48);
+    while(node&&!failed){
+        if(index>=1024||!node[2]){failed=1;break;}
+        long long method=case_method_rva(node[2],1,module);InterlockedIncrement(&case_pronunciation_calls);
+        AcquireSRWLockExclusive(&case_pronunciation_lock);snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);FILE *file=fopen(filename,"ab");int error=!file;
+        if(file){
+            if(fprintf(file,"call=12 status=0 flags=%u lex=%lld auxiliary=%u caller=%lld rules=-1 text=",index,method,language,(long long)(caller-module))<0)error=1;
+            for(size_t i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)error=1;
+            if(fprintf(file," scope= phones= sample=\n")<0||ferror(file))error=1;
+            if(fclose(file))error=1;
+        }
+        if(error)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
+        ReleaseSRWLockExclusive(&case_pronunciation_lock);index++;node=(void **)node[0];
+    }
+    if(failed){InterlockedIncrement(&case_pronunciation_calls);InterlockedIncrement(&case_pronunciation_failed);}
+}
+static int __cdecl trace_case_mix_lookup(void *self,const wchar_t *word,void *scope,unsigned short kind,unsigned mode,wchar_t *output,unsigned capacity,unsigned extra) {
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+    if(!module||caller!=(uintptr_t)module+0x1df7be)return original_case_mix_lookup(self,word,scope,kind,mode,output,capacity,extra);
+    InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
+    wchar_t text[1025]={0};int failed=!self||!word||!copy_case_text(text,1025,word);long long method=-1;unsigned language=0;
+    if(self){void *manager=*(void **)((char *)self+8);language=*(unsigned short *)((char *)self+0x10);method=case_method_rva(manager,0,(uintptr_t)module);
+        if(!failed)trace_case_mix_lexicons(manager,text,language,(uintptr_t)module,caller);}
+#ifdef AASC_MIXLINGUAL_PROBE
+    if(!failed)probe_case_mix_lookup(self,scope,kind,mode,extra);
+#endif
+    int status=original_case_mix_lookup(self,word,scope,kind,mode,output,capacity,extra);size_t length=0;
+    if(status==0){if(!output||!capacity||capacity>4096)failed=1;else{while(length<capacity&&output[length])length++;if(length>=capacity||length>384)failed=1;}}
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
+    if(!size||size>=sizeof(directory))failed=1;
+    AcquireSRWLockExclusive(&case_pronunciation_lock);FILE *file=NULL;
+    if(!failed){snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);file=fopen(filename,"ab");if(!file)failed=1;}
+    if(file){
+        if(fprintf(file,"call=11 status=%d flags=%u lex=%lld auxiliary=%u caller=%lld rules=-1 text=",status,(unsigned)kind,method,language,(long long)(caller-(uintptr_t)module))<0)failed=1;
+        for(size_t i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)failed=1;
+        if(fprintf(file," scope= phones=")<0)failed=1;
+        for(size_t i=0;i<length;i++)if(fprintf(file,"%04x",(unsigned)output[i])<0)failed=1;
+        if(fprintf(file," sample=\n")<0||ferror(file))failed=1;
+        if(fclose(file))failed=1;
+    }
+    if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
+    ReleaseSRWLockExclusive(&case_pronunciation_lock);InterlockedDecrement(&case_pronunciation_active);return status;
+}
 static int install_case_pronunciation_trace(void) {
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if(!module)return 0;
     const unsigned char expected[18]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xe1};
@@ -251,18 +427,22 @@ static int install_case_pronunciation_trace(void) {
     const unsigned char spell_expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18};
     const unsigned char dispatch_expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x4c,0x89,0x4c,0x24,0x20};
     const unsigned char word_map_expected[12]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x56,0x41,0x57};
-    const uintptr_t offsets[9]={0x1d78a0,0x1de760,0x120d4c,0x126ac0,0x19e448,0x19eeac,0x199ae0,0x126710,0x0d90a0};
-    void *targets[9]={(void *)trace_case_pronunciation_0,(void *)trace_case_pronunciation_1,(void *)trace_case_pronunciation_2,(void *)trace_case_provider_0,(void *)trace_case_provider_1,(void *)trace_case_token,(void *)trace_case_spell,(void *)trace_case_dispatch,(void *)trace_case_word_map};
-    for(unsigned i=0;i<9;i++) {
+    const unsigned char map_scan_expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18};
+    const unsigned char skip_setter_expected[12]={0x89,0x91,0xfc,0x04,0x00,0x00,0x33,0xc0,0xc3,0xcc,0xcc,0xcc};
+    const unsigned char mix_lookup_expected[16]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xf9};
+    const unsigned char scope_find_expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x54,0x24,0x10,0x57,0x48,0x83,0xec,0x50};
+    const uintptr_t offsets[13]={0x1d78a0,0x1de760,0x120d4c,0x126ac0,0x19e448,0x19eeac,0x199ae0,0x126710,0x0d90a0,0x15e7d8,0x0f9460,0x21367c,0x07d4bc};
+    void *targets[13]={(void *)trace_case_pronunciation_0,(void *)trace_case_pronunciation_1,(void *)trace_case_pronunciation_2,(void *)trace_case_provider_0,(void *)trace_case_provider_1,(void *)trace_case_token,(void *)trace_case_spell,(void *)trace_case_dispatch,(void *)trace_case_word_map,(void *)trace_case_map_scan,(void *)trace_case_skip_setter,(void *)trace_case_mix_lookup,(void *)trace_case_scope_find};
+    for(unsigned i=0;i<13;i++) {
 #ifdef AASC_SPELLOUT_PROBE
         if(i==6)continue;
 #endif
-        size_t length=i==8?sizeof(word_map_expected):i==7?sizeof(dispatch_expected):i==6?sizeof(spell_expected):i==5?sizeof(token_expected):i==4?sizeof(internal_expected):i==3?sizeof(provider_expected):i==2?sizeof(parent_expected):sizeof(expected);
-        const unsigned char *prefix=i==8?word_map_expected:i==7?dispatch_expected:i==6?spell_expected:i==5?token_expected:i==4?internal_expected:i==3?provider_expected:i==2?parent_expected:expected;
+        size_t length=i==12?sizeof(scope_find_expected):i==11?sizeof(mix_lookup_expected):i==10?sizeof(skip_setter_expected):i==9?sizeof(map_scan_expected):i==8?sizeof(word_map_expected):i==7?sizeof(dispatch_expected):i==6?sizeof(spell_expected):i==5?sizeof(token_expected):i==4?sizeof(internal_expected):i==3?sizeof(provider_expected):i==2?sizeof(parent_expected):sizeof(expected);
+        const unsigned char *prefix=i==12?scope_find_expected:i==11?mix_lookup_expected:i==10?skip_setter_expected:i==9?map_scan_expected:i==8?word_map_expected:i==7?dispatch_expected:i==6?spell_expected:i==5?token_expected:i==4?internal_expected:i==3?provider_expected:i==2?parent_expected:expected;
         unsigned char *entry=(unsigned char *)module+offsets[i]; if(memcmp(entry,prefix,length))return 0;
         unsigned char *trampoline=VirtualAlloc(NULL,length+14,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE); if(!trampoline)return 0;
         memcpy(trampoline,entry,length); trampoline[length]=0xff; trampoline[length+1]=0x25; memset(trampoline+length+2,0,4);
-        uintptr_t back=(uintptr_t)entry+length; memcpy(trampoline+length+6,&back,8); if(i==8)original_case_word_map=(CaseWordMapFn)trampoline;else if(i==7)original_case_dispatch=(CaseDispatchFn)trampoline;else if(i==6)original_case_spell=(CaseSpellFn)trampoline;else if(i==5)original_case_token=(CaseTokenFn)trampoline;else if(i>=3)original_case_provider[i-3]=(CaseProviderFn)trampoline;else original_case_pronunciation[i]=(CasePronunciationFn)trampoline;
+        uintptr_t back=(uintptr_t)entry+length; memcpy(trampoline+length+6,&back,8); if(i==12)original_case_scope_find=(CaseScopeFindFn)trampoline;else if(i==11)original_case_mix_lookup=(CaseMixLookupFn)trampoline;else if(i==10)original_case_skip_setter=(CaseSkipSetterFn)trampoline;else if(i==9)original_case_map_scan=(CaseMapScanFn)trampoline;else if(i==8)original_case_word_map=(CaseWordMapFn)trampoline;else if(i==7)original_case_dispatch=(CaseDispatchFn)trampoline;else if(i==6)original_case_spell=(CaseSpellFn)trampoline;else if(i==5)original_case_token=(CaseTokenFn)trampoline;else if(i>=3)original_case_provider[i-3]=(CaseProviderFn)trampoline;else original_case_pronunciation[i]=(CasePronunciationFn)trampoline;
         unsigned char patch[21]={0x48,0xb8}; uintptr_t target=(uintptr_t)targets[i]; memcpy(patch+2,&target,8);
         patch[10]=0xff; patch[11]=0xe0; memset(patch+12,0x90,length-12); DWORD previous;
         if(!VirtualProtect(entry,length,PAGE_EXECUTE_READWRITE,&previous))return 0;

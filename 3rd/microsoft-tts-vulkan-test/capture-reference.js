@@ -10,7 +10,9 @@ const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
 const traceWordChain = process.argv.includes('--word-chain');
 const probeSpellout = process.argv.includes('--spellout-probe');
-const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout;
+const probeMixlingual = process.argv.includes('--mixlingual-probe');
+const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout || probeMixlingual;
+if (probeSpellout && probeMixlingual) throw new Error('不能同时启用两种词典人工探针');
 const traceNeDetector = process.argv.includes('--ne-detector');
 const traceNormalizer = process.argv.includes('--normalizer');
 const traceNormalizerCalls = process.argv.includes('--normalizer-trace');
@@ -165,6 +167,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   const install=selected.install;
   let hook=selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
   if(probeSpellout)hook='#define AASC_SPELLOUT_PROBE 1\n'+hook;
+  if(probeMixlingual)hook='#define AASC_MIXLINGUAL_PROBE 1\n'+hook;
   if(repeatSilenceAction)hook='#define AASC_SILENCE_ACTION_REPEAT 1\n'+hook;
   if(specialSilenceAction)hook='#define AASC_SILENCE_ACTION_SPECIAL 1\n'+hook;
   if(traceSilenceFull || tracePunctuationSilence)hook='#define AASC_SILENCE_FULL 1\n'+hook;
@@ -660,6 +663,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               const { readCasePronunciationReference } = await import('./case_pronunciation_reference.mjs');
               readCasePronunciationReference(outputDir);
               if (probeSpellout) { const { readSpelloutProbe } = await import('./spellout_probe_reference.mjs'); readSpelloutProbe(outputDir); }
+              if (probeMixlingual) { const { readMixlingualProbe } = await import('./mixlingual_probe_reference.mjs'); readMixlingualProbe(outputDir); }
             }
             if (traceQuoteChain) {
               const { readQuoteChainReference } = await import('./quote_chain_reference.mjs');

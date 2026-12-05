@@ -160,6 +160,9 @@
     "probe:dll-case-network": "node probe_dll_frontend.mjs case-network",
     "compare:case-pronouncer": "node compare_case_pronouncer.mjs",
     "capture:spellout-probe": "node capture-reference.js --spellout-probe",
-    "compare:spellout-probe": "node compare_spellout_probe.mjs"
+    "compare:spellout-probe": "node compare_spellout_probe.mjs",
+    "compare:mixlingual-lexicon": "node compare_mixlingual_lexicon.mjs",
+    "capture:mixlingual-probe": "node capture-reference.js --mixlingual-probe",
+    "compare:mixlingual-probe": "node compare_mixlingual_probe.mjs"
   }
 }
