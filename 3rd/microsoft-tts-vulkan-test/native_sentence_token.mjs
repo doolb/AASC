@@ -77,6 +77,11 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const matched=matchNativeSentenceSpecial(text.slice(index),special);
     if(matched)return Object.freeze({status:0,type:3,start:index,length:matched,attribute:0x41,flags:0,end:index+matched});
   }
+  // 原句中中文终止标点直接输出，但要排除未知特殊词入口。
+  if(special&&text.length-index>1&&(code===0x3002||code===0xff01||code===0xff1f)&&isNativeSentenceEmoticonText(text)){
+    matchNativeSentenceSpecial('A',special);
+    if(!special.entries.some((entry)=>entry.charCodeAt(0)===code))return Object.freeze({status:0,type:19,start:index,length:1,attribute:0,flags:0,end:index+1});
+  }
   if(text.length===1&&index===0&&code>=0x4e00&&code<=0x9fa5)return Object.freeze({status:0,type:3,start:0,length:1,attribute:1,flags:0,end:1});
   const type=text.length-index===1?types.get(code):undefined;
   if(type===undefined)throw Object.assign(new Error('原句子词元分支未覆盖'),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
