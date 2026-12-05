@@ -145,6 +145,8 @@
     "probe:dll-sentence-emoticon": "node probe_dll_sentence_emoticon.mjs",
     "probe:dll-sentence-special": "node probe_dll_sentence_special.mjs",
     "compare:sentence-special-model": "node compare_sentence_special_model.mjs",
-    "compare:sentence-break-independent": "node compare_sentence_break_independent.mjs"
+    "compare:sentence-break-independent": "node compare_sentence_break_independent.mjs",
+    "capture:pron-map-probe": "node capture-reference.js --pron-map-probe",
+    "compare:pron-map": "node compare_pron_map.mjs"
   }
 }

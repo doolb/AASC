@@ -211,3 +211,11 @@ test('TN 输出拒绝坏属性引用和非法跨度，每次返回独立结果',
   bytes.writeUInt32LE(0, 60 + 64 + 12 + 64 + 8 + 24);
   assert.throws(() => parseNativeTnNetwork(bytes).outputGroup(0, 'a'), /格式无效/u);
 });
+
+test('版本 0 网络必须显式请求，默认规范化网络仍只接受版本 1',()=>{
+  const bytes=fixture();bytes.writeUInt32LE(0,16);bytes.writeUInt32LE(0,20);
+  assert.throws(()=>parseNativeTnNetwork(bytes));
+  assert.deepEqual(parseNativeTnNetwork(bytes,'ZhCN',{expectedVersion:0}).versions,[0,0]);
+  bytes.writeUInt32LE(1,20);assert.throws(()=>parseNativeTnNetwork(bytes,'ZhCN',{expectedVersion:0}));
+  assert.throws(()=>parseNativeTnNetwork(bytes,'ZhCN',{expectedVersion:2}));
+});

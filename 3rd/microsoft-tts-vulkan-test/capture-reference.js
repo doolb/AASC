@@ -20,7 +20,8 @@ const probeSilenceDuration = process.argv.includes('--silence-duration');
 const probePreviousWord = process.argv.includes('--previous-word');
 const probePunctuationBreak = process.argv.includes('--punctuation-break');
 const tracePunctuationChain = process.argv.includes('--punctuation-chain');
-const traceQuoteChain = process.argv.includes('--quote-chain');
+const probePronMap = process.argv.includes('--pron-map-probe');
+const traceQuoteChain = process.argv.includes('--quote-chain') || probePronMap;
 const probeQuoteRanges = process.argv.includes('--quote-ranges-probe');
 const probeWordText = process.argv.includes('--word-text-probe');
 const probeKindPrior = process.argv.includes('--kind-prior-probe');
@@ -129,7 +130,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
     { enabled:probePreviousWord, files:['previous-word-probe-hook.c'], install:'install_previous_word_probe' },
     { enabled:probePunctuationBreak, files:['punctuation-break-probe-hook.c'], install:'install_punctuation_break_probe' },
     { enabled:tracePunctuationChain, files:['punctuation-chain-trace-hook.c'], install:'install_punctuation_chain_trace' },
-    { enabled:traceQuoteChain, files:['quote-chain-trace-hook.c'], install:'install_quote_chain_trace' },
+    { enabled:traceQuoteChain, files:[...(probePronMap?['pron-map-probe-hook.c']:[]),'quote-chain-trace-hook.c'], install:probePronMap?'install_quote_and_pron_map':'install_quote_chain_trace' },
     { enabled:probeQuoteRanges, files:['quote-ranges-probe-hook.c'], install:'install_quote_ranges_probe' },
     { enabled:probeWordText, files:['word-text-probe-hook.c'], install:'install_word_text_probe' },
     { enabled:probeKindKey, files:['kind-key-probe-hook.c'], install:'install_kind_key_probe' },
@@ -167,6 +168,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if(probeInitialZero)hook='#define AASC_INITIAL_ZERO_START 1\n'+hook;
   if(probeKindKeyEn)hook='#define AASC_KIND_KEY_EN 1\n'+hook;
   if(probeKindRulesEn)hook='#define AASC_KIND_RULES_EN 1\n'+hook;
+  if(probePronMap)hook+='\nstatic int install_quote_and_pron_map(void) { return install_quote_chain_trace() && install_pron_map_probe(); }\n';
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
   if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceKindRawPipeline?' && install_kind_context_trace()':''}${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
@@ -283,11 +285,16 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
     const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if (!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer)) throw new Error('参考完整性握手结构不符');
     const declarations = 'static volatile LONG quote_chain_active, quote_chain_calls, quote_chain_saved, quote_chain_failed;\n' +
-      'static SRWLOCK quote_chain_lock = SRWLOCK_INIT;\n';
+      'static SRWLOCK quote_chain_lock = SRWLOCK_INIT;\n' +
+      (probePronMap?'static volatile LONG pron_map_active, pron_map_started, pron_map_calls, pron_map_saved, pron_map_failed;\n':'');
+    const traceFooter=probePronMap
+      ? 'if (fprintf(file, "],\\\"quoteChainTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld},\\\"pronMapTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)quote_chain_calls, (long)quote_chain_saved, (long)quote_chain_failed, (long)pron_map_calls, (long)pron_map_saved, (long)pron_map_failed) < 0) failed = 1;'
+      : 'if (fprintf(file, "],\\\"quoteChainTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)quote_chain_calls, (long)quote_chain_saved, (long)quote_chain_failed) < 0) failed = 1;';
     proxy = proxy.replace(completion, declarations + completion)
-      .replace(idle, `${idle} && InterlockedCompareExchange(&quote_chain_active, 0, 0) == 0`)
-      .replace(footer, 'if (fprintf(file, "],\\\"quoteChainTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
-        '(long)quote_chain_calls, (long)quote_chain_saved, (long)quote_chain_failed) < 0) failed = 1;');
+      .replace(idle, `${idle} && InterlockedCompareExchange(&quote_chain_active, 0, 0) == 0${probePronMap?' && InterlockedCompareExchange(&pron_map_active, 0, 0) == 0':''}`)
+      .replace(footer, traceFooter);
   }
   if (probeQuoteRanges || probeWordText) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
@@ -633,6 +640,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (traceQuoteChain) {
               const { readQuoteChainReference } = await import('./quote_chain_reference.mjs');
               readQuoteChainReference(outputDir);
+              if (probePronMap) { const { readPronMapReference } = await import('./pron_map_reference.mjs'); readPronMapReference(outputDir); }
             }
             if (probeInitialDisabled) {
               const { readInitialSilenceReference } = await import('./initial_silence_reference.mjs');

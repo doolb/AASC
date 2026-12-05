@@ -21,8 +21,8 @@ export function loadNativeTnNetwork(directory, language = 'ZhCN') {
   return bytes ? parseNativeTnNetwork(bytes, language) : null;
 }
 
-export function parseNativeTnNetwork(input, language = 'ZhCN') {
-  if (!['ZhCN', 'EnUS'].includes(language)) throw invalid();
+export function parseNativeTnNetwork(input, language = 'ZhCN', { expectedVersion = 1 } = {}) {
+  if (!['ZhCN', 'EnUS'].includes(language) || ![0, 1].includes(expectedVersion)) throw invalid();
   if (!Buffer.isBuffer(input) || input.length < 76 || input.length > 32 * 1024 * 1024) throw invalid();
   // 独立持有快照，外部调用者修改输入或返回记录均不能改变已校验的网络。
   const bytes = Buffer.from(input);
@@ -37,7 +37,7 @@ export function parseNativeTnNetwork(input, language = 'ZhCN') {
   const u16 = () => take(2).readUInt16LE();
   if (take(16).toString('hex') !== MAGIC) throw invalid();
   const versions = [u32(), u32()];
-  if (versions.some((value) => value !== 1)) throw invalid();
+  if (versions.some((value) => value !== expectedVersion)) throw invalid();
   const counts = [u16()];
   if (u16() !== 0) throw invalid();
   for (let index = 1; index < 8; index += 1) counts.push(u32());
