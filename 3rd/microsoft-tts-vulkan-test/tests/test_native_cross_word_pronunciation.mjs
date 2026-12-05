@@ -22,3 +22,10 @@ test('混语、拼读、空候选和不完整映射均明确拒绝',()=>{
   assert.throws(()=>fixture({lexicon:{pronunciations:()=>[]}}).prepare('unknown',1));
   assert.throws(()=>fixture({mapping:{convert:()=>({status:0,ids:[1],truncated:true})}}).prepare('read',1));
 });
+
+test('大写 3–6 字母只允许未命中混语的单候选',()=>{
+  const single={pronunciations:()=>[{phones:'\x01\x02',groups:[[1,3]]}]};
+  assert.deepEqual(fixture({lexicon:single}).prepare('NASA',3).sourceIds,[1,2]);
+  assert.throws(()=>fixture({lexicon:single}).prepare('ABCDEFG',3));
+  assert.throws(()=>fixture({lexicon:single,mixlingual:{lookup:()=>[1]}}).prepare('NASA',3));
+});
