@@ -1,4 +1,4 @@
-/** 同次核验已独立分解的原片段、词典单候选发音和最终组合。 */
+/** 同次核验已独立分解的原模式1片段发音和最终组合。 */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReferenceCapture } from './reference_compare.mjs';
@@ -22,5 +22,5 @@ try {
     pending=[];calls++;
   }
   if(!calls||pending.length)throw new Error('没有完整的原片段组合调用');
-  console.log(JSON.stringify({calls,fragments,matched:true,scope:'受限单候选片段及组合；通用发音和全文未覆盖'}));
+  console.log(JSON.stringify({calls,fragments,matched:true,scope:'受限模式1片段及组合；通用发音和全文未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

@@ -61,7 +61,7 @@
 
 受限单小写英文请求可用 `npm run capture:kind-quote-pipeline` 采集后执行 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations --english`，仅研究默认语速下文本不变、无属性的单词；结果不证明 CPU 音频等价。
 
-当前研究单词入口受限于单个1–127字符ASCII字母词和默认语速；包含原混语、短拼读、有界复合词、大小写网络、词典单候选及无候选LTS后备。大写多候选仅至10字符；大小写片段多候选和复合词词形片段仍拒绝。它仍不是通用生产前处理入口。
+当前研究单词入口受限于单个1–127字符ASCII字母词和默认语速；包含原混语、短拼读、有界复合词、大小写网络、词典单候选及无候选LTS后备。大写多候选仅至10字符；大小写片段多候选仍拒绝；复合词片段按原固定模式1选择候选0并支持已恢复的词形提供器。它仍不是通用生产前处理入口。
 
 大小写原发音路径可用 `AASC_TTS_TEXT=OpenAI npm run capture:case-pronunciation-trace` 隔离采集，清单校验调用数和落盘完整性；零调用仅表示指定两个原函数未执行。捕获数据不进入 Git。
 
@@ -70,3 +70,5 @@
 原拼读器可用 `AASC_TTS_TEXT=OpenAI npm run capture:spellout-probe` 隔离采集，再执行 `npm run compare:spellout-probe -- <参考目录>` 核验 UTF16、空项、多字符及容量边界；该参考运行 Wine，独立拼读实现不依赖 Wine。
 
 长缩写的同次比较使用 `npm run compare:english-word-encoder -- <参考目录> --source-trace`；大小写注解片段使用 `npm run compare:case-pronouncer -- <参考目录>`。`npm run probe:dll-syllables` 同时核验原音节串验证器和低层重切；独立运行时不加载DLL。新增字母表实际CPU合成仍有300采样时长差异，不能据张量一致替换Wine。
+
+`npm run probe:dll-compound-fragment` 隔离核验原模式1首候选选择、错误和容量复制；`compare:compound-pronouncer` 比较原始片段/组合，`compare:english-word-encoder -- <参考目录> --compound` 同时核验独立原始组合和最终声学输入，组合后可能因原有效性检查而重切音节。

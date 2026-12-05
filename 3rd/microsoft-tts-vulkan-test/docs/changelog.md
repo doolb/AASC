@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 恢复复合词模式1的多候选及词形片段发音。
+  - 新增 `native_compound_fragment.mjs` 复刻原索引0选择、MISS和容量复制；`native_compound_pronouncer.mjs` 连接普通词典/词形提供器，研究编码器补组合后的条件音节化。新增原虚表探针 `probe:dll-compound-fragment` 与2项单测，6890项零差异，原组合10208项回归通过。
+  - 6个新增及4个旧组合的20片段、原始组合和最终声学输入同次一致；Python29 / Node334、CPU HTTP10项/任务6项通过。四个独立CPU样本同长、相关0.8557–0.9912且串行复现一致；整体数值/完整文本仍未等价，Wine默认和Offline状态保持，未提交授权、模型、捕获或音频。
+
 - ✅ [2026-12-05] 复刻长大写词的原优先级、大小写网络发音注解与条件音节化。
   - `native_english_word_encoder.mjs`、`native_case_pronouncer.mjs`、`native_syllables.mjs` 恢复复合词→大小写网络→拼读/LTS后备；支持本地网络生成的 `[...]/PRONUNCIATION`，以原19cd54判定整串是否需重切，替代此前逐组补全推导；较长词典单候选和拼读开放，长多候选继续保护。
   - `dll-syllable-reference.c`、`probe_dll_frontend.mjs` 增加原验证器对照，2851项零差异；16个新增请求源/后端/声学输入、旧19大写词、8后备词和33短句通过，Python29 / Node332通过。四个独立CPU合成三例同长，26字母表少300采样、相关约0.3635，仍未达到替换要求。模型、授权、捕获、音频未提交，Wine默认及Offline状态未变。

@@ -418,4 +418,6 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `compare:english-word-encoder -- <同次参考目录> --compound` 使用同次事件15核验源发音，另核验原词对象、编码器及语速张量。当前仅小写未登录词、独立分解成功、各片段为词典单候选、容量384内且默认语速的研究路径；其他片段、多候选选择和截断继续拒绝，未接正式TTS服务。
 
-研究单词编码器现支持小写与首字母大写未登录词的独立复合词/LTS后备，以及大小写网络中无词典候选片段的原始LTS。精确未命中才继续后备，部分匹配和多候选片段仍拒绝；保留原硬边界补组内音节。`compare:english-word-encoder -- <同次参考目录> --source-trace` 使用原事件8核验源/后端码及既有词对象/声学张量，不要求单独的跨语言映射探针。
+研究单词编码器现支持小写与首字母大写未登录词的独立复合词/LTS后备，以及大小写网络中无词典候选片段的原始LTS。精确未命中才继续后备，部分匹配和多候选片段仍拒绝；按原验证器保留合法音节串；无效串才整词重切。`compare:english-word-encoder -- <同次参考目录> --source-trace` 使用原事件8核验源/后端码及既有词对象/声学张量，不要求单独的跨语言映射探针。
+
+复合词片段的模式1已独立恢复普通词典/词形查询后的索引0选择；仅此固定模式支持多候选首选，不能推广到普通上下文词。`probe:dll-compound-fragment` 使用人工虚表核验原控制流，实际文本仍由 `compare:compound-pronouncer`、`compare:english-word-encoder -- <参考目录> --compound` 和 `--source-trace` 逐阶段验收。原始组合音素与最终声学输入可能不同。

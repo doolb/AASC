@@ -89,7 +89,8 @@ export function loadNativeEnglishWordEncoder(directory){
   };
   const compound=(word)=>{
     if(!compoundPronouncer)compoundPronouncer=loadNativeCompoundPronouncer(directory);if(!compoundPronouncer)throw invalid();
-    const result=compoundPronouncer.prepare(word);if(result.status===1)return null;if(result.status!==0)throw invalid();return result.phones;
+    const result=compoundPronouncer.prepare(word);if(result.status===1)return null;if(result.status!==0)throw invalid();
+    if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!syllables)throw invalid();return syllables.completeIds(result.phones);
   };
   const spellout=(word)=>{
     if(!spellConverter){spellTable=loadNativeSpellout(directory);if(!spellTable)throw invalid();spellConverter=createNativeSpelloutConverter(spellTable,converter.lookup('&'));}
