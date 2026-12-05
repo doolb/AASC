@@ -9,6 +9,14 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-05] 修复 PC GPU 思考模式复读循环与缺少 `</think>` 标签的问题，新增轻量采样器并将默认分词器切回 `tokenizer.txt`。
+  - `3rd/mnn-llm-test/vk_llm/qwen35_vk.h` 暴露只读 `logits_ptr()`；`src/native/gpu-inference/llm-worker.cpp` 新增 `loadSamplerConfig` 与 `sampleNextToken`（最近 128 token repetition penalty + Top-K + Temperature + Top-P，思考模式默认 `temperature=0.6`、非思考模式上限 `0.3`），`src/apps/server/modules/llm/desktop-llm-executor.js` 透传请求 `temperature`/`top_p`。
+  - 针对 MNN 3.6.1 `PipelineTokenizer`（`tokenizer.mtok`）无法解码 `added_tokens` 中 `</think>`（248069）的问题，将默认模型 `config.json` 的 `tokenizer_file` 切回 `"tokenizer.txt"`、`temperature` 调整为 `0.6`，`resolveTokenizerPath` 调整为优先 `tokenizer.txt` → 再回退 `tokenizer.mtok`，并同步更新 `.manifest.json`、三份模型清单及单测断言。
+  - `vk_llm_bench --verify` 核验 Intel HD 610 GPU vs CPU FP32 `logit cos = 0.9999999 ~ 1.0000000`（6/6 匹配）；真机实测 `thinking: true` 完整输出 `<think>...</think>\n\n1+1 = 2`（356 tokens，无复读），`thinking: false` 输出 `1+1=2`（5 tokens）；`npm run prepare:gpu-inference`、`npm run test:gpu-inference`（28/28）与 `tests/llm-local-routing.test.js`（17/17）全通过。同步更新 `docs/design/desktop-gpu-inference.md`、`docs/spec/desktop-gpu-inference.md` 与 `docs/task/2026-12-05_PC_GPU采样器防复读与think标签修复.md`。
+
+- ✅ [2026-12-05] 将桌面 GPU（`desktop-llm-executor.js`、`llm-worker.cpp`）与 Android 端（`MnnLlmModelManager.kt`）的默认单次输出 `max_tokens` 统一调整为 `4096`（可传范围仍为 `1 ~ 131,072`）。
+  - 同步更新 `tests/gpu-inference-runtime.test.js`、`docs/design/desktop-gpu-inference.md`、`docs/spec/desktop-gpu-inference.md`；`npm run prepare:gpu-inference` 重新编译并更新桌面运行时，`npm run test:gpu-inference` 28/28 全通过；`release/offline-release-status.json` 中 `minApk` 与 `servicePackage` 保持 `true`。
+
 - ✅ [2026-12-05] 将桌面 PC GPU（`server-gpu` / `aasc-llm-worker`）的 token 预算与上下文策略对齐 Android 端，新增 `Qwen35VkRuntime` 动态按需 KV Cache 扩容与自动回缩。
   - 修改 `3rd/mnn-llm-test/vk_llm/qwen35_vk.h/.cpp`：新增 `ensure_kv_capacity(needed_seq, valid_seq_to_preserve)` 与 `update_kv_descriptors()`，初始仍按 4096 tokens（96 MB）分配，Prefill 前及 Decode 跨越容量边界时按 2 倍动态扩容（理论上限 262,144 且校验不超过设备 `maxStorageBufferRange`），必要时经 GPU `vkCmdCopyBuffer` 按 6 层无损迁移旧 KV 并原地更新描述符集；下次 `reset_state()` 时若此前扩容超过 8192 自动回缩至 4096，分配失败保留原状态并明确报错。
   - 修改 `src/native/gpu-inference/llm-worker.cpp` 与 `src/apps/server/modules/llm/desktop-llm-executor.js`：单次输出 `max_tokens` / `max_completion_tokens` / `max_output_tokens` 默认值对齐 Android 端为 `1024`，范围放宽至 `1 ~ 131,072`；单条文本上限放宽至 `1,048,576` 字符；移除 4096 硬上下文截断。

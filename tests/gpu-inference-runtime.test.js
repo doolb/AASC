@@ -185,9 +185,11 @@ test('PC GPU Qwen3.5 加载器兼容 MNN 3.6.1 新图(FusedRoPE/q_gate_proj)、F
     assert.match(workerCpp, /tokenizer\.txt/);
     assert.match(vkCpp, /ensure_kv_capacity/);
     assert.match(workerCpp, /131072/);
+    assert.match(workerCpp, /sampleNextToken/);
+    assert.match(workerCpp, /loadSamplerConfig/);
 });
 
-test('桌面 GPU 执行器输出 token 预算对齐 Android 端（默认 1024，上限 131072）', async () => {
+test('桌面 GPU 执行器输出 token 预算对齐 Android 端（默认 4096，上限 131072）', async () => {
     const events = [];
     const received = [];
     const executor = new DesktopLlmExecutor({ modelDirectory: os.tmpdir(), emit: event => events.push(event) });
@@ -198,7 +200,7 @@ test('桌面 GPU 执行器输出 token 预算对齐 Android 端（默认 1024，
         };
         await executor.execute({ requestId: 'tok-default', modelId: MODEL_ID, protocol: 'chat.completions',
             payload: { messages: [{ role: 'user', content: 'hi' }] } });
-        assert.equal(received.at(-1).maxTokens, 1024);
+        assert.equal(received.at(-1).maxTokens, 4096);
 
         await executor.execute({ requestId: 'tok-large', modelId: MODEL_ID, protocol: 'chat.completions',
             payload: { max_tokens: 131072, messages: [{ role: 'user', content: 'hi' }] } });

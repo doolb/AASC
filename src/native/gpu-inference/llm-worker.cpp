@@ -5,13 +5,17 @@
 #include "tokenizer/tokenizer.hpp"
 #include <nlohmann/json.hpp>
 #include <unistd.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <memory>
-#include <fstream>
+#include <random>
 #include <regex>
-#include <chrono>
-#include <array>
+#include <unordered_set>
 using nlohmann::json;
 namespace {
 FILE* protocol;
@@ -89,7 +93,7 @@ static Prompt preparePrompt(const std::string& text, Qwen35Model& model,
     appendText(text.substr(offset)); prompt.nextPosition = nextPosition; return prompt;
 }
 static std::string resolveTokenizerPath(const std::string& directory, const std::string& configPath) {
-    // 优先采用 config.json 声明的 tokenizer_file，缺失时依次回退 tokenizer.mtok 与 tokenizer.txt
+    // 优先采用 config.json 声明的 tokenizer_file；未声明时优先 tokenizer.txt（保留 </think> 等 added_tokens），再回退 tokenizer.mtok
     std::vector<std::string> candidates;
     try {
         std::ifstream cfgStream(configPath);
@@ -101,12 +105,113 @@ static std::string resolveTokenizerPath(const std::string& directory, const std:
             }
         }
     } catch (...) {}
-    candidates.push_back(directory + "/tokenizer.mtok");
     candidates.push_back(directory + "/tokenizer.txt");
+    candidates.push_back(directory + "/tokenizer.mtok");
     for (const auto& candidate : candidates) {
         if (access(candidate.c_str(), R_OK) == 0) return candidate;
     }
     return directory + "/tokenizer.txt";
+}
+
+struct SamplerConfig {
+    float penalty = 1.1f;
+    float temperature = 1.0f;
+    int topK = 20;
+    float topP = 0.95f;
+    int penaltyWindow = 128;
+};
+
+static SamplerConfig loadSamplerConfig(const std::string& configPath) {
+    SamplerConfig cfg;
+    try {
+        std::ifstream cfgStream(configPath);
+        if (!cfgStream.good()) return cfg;
+        const auto raw = json::parse(cfgStream);
+        if (raw.contains("penalty") && raw["penalty"].is_number()) cfg.penalty = raw["penalty"].get<float>();
+        else if (raw.contains("repetition_penalty") && raw["repetition_penalty"].is_number()) cfg.penalty = raw["repetition_penalty"].get<float>();
+        if (raw.contains("temperature") && raw["temperature"].is_number()) cfg.temperature = raw["temperature"].get<float>();
+        if (raw.contains("topK") && raw["topK"].is_number_integer()) cfg.topK = raw["topK"].get<int>();
+        else if (raw.contains("top_k") && raw["top_k"].is_number_integer()) cfg.topK = raw["top_k"].get<int>();
+        if (raw.contains("topP") && raw["topP"].is_number()) cfg.topP = raw["topP"].get<float>();
+        else if (raw.contains("top_p") && raw["top_p"].is_number()) cfg.topP = raw["top_p"].get<float>();
+        if (raw.contains("penalty_window") && raw["penalty_window"].is_number_integer() && raw["penalty_window"].get<int>() > 0) {
+            cfg.penaltyWindow = raw["penalty_window"].get<int>();
+        }
+    } catch (...) {}
+    return cfg;
+}
+
+// 轻量 CPU 采样器：对最近已生成窗口施加 repetition penalty，再做 Top-K + Temperature + Top-P 采样（单步 < 1ms）
+static int sampleNextToken(const float* logits, int vocabSize, const std::vector<int>& history,
+                           const SamplerConfig& cfg, std::mt19937& rng) {
+    if (!logits || vocabSize <= 0) return -1;
+    std::unordered_set<int> seen;
+    if (cfg.penalty > 1.0f && !history.empty()) {
+        const size_t start = history.size() > static_cast<size_t>(cfg.penaltyWindow)
+            ? (history.size() - static_cast<size_t>(cfg.penaltyWindow)) : 0;
+        seen.reserve(history.size() - start + 8);
+        for (size_t i = start; i < history.size(); ++i) seen.insert(history[i]);
+    }
+
+    const int k = std::max(1, std::min(cfg.topK > 0 ? cfg.topK : 1, 128));
+    struct Cand { int id; float score; };
+    std::vector<Cand> top;
+    top.reserve(k);
+    float minTop = -1e30f;
+    size_t minIdx = 0;
+
+    for (int i = 0; i < vocabSize; ++i) {
+        float s = logits[i];
+        if (!seen.empty() && seen.count(i)) {
+            s = (s > 0.0f) ? (s / cfg.penalty) : (s * cfg.penalty);
+        }
+        if (static_cast<int>(top.size()) < k) {
+            top.push_back({i, s});
+            if (static_cast<int>(top.size()) == k) {
+                minIdx = 0;
+                for (size_t j = 1; j < top.size(); ++j) if (top[j].score < top[minIdx].score) minIdx = j;
+                minTop = top[minIdx].score;
+            }
+        } else if (s > minTop) {
+            top[minIdx] = {i, s};
+            minIdx = 0;
+            for (size_t j = 1; j < top.size(); ++j) if (top[j].score < top[minIdx].score) minIdx = j;
+            minTop = top[minIdx].score;
+        }
+    }
+    if (top.empty()) return 0;
+    std::sort(top.begin(), top.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+    if (cfg.temperature <= 1e-5f || top.size() == 1) return top[0].id;
+
+    const float maxScore = top[0].score;
+    const float invTemp = 1.0f / cfg.temperature;
+    std::vector<float> probs(top.size());
+    float sumP = 0.0f;
+    for (size_t i = 0; i < top.size(); ++i) {
+        probs[i] = std::exp((top[i].score - maxScore) * invTemp);
+        sumP += probs[i];
+    }
+    if (sumP <= 0.0f || !std::isfinite(sumP)) return top[0].id;
+
+    // Top-P 核采样截断（至少保留概率最高的 1 个候选）
+    const float pLimit = (cfg.topP > 0.0f && cfg.topP < 1.0f) ? cfg.topP : 1.0f;
+    float cum = 0.0f;
+    size_t keep = top.size();
+    for (size_t i = 0; i < top.size(); ++i) {
+        probs[i] /= sumP;
+        cum += probs[i];
+        if (cum >= pLimit) { keep = i + 1; break; }
+    }
+    float keptSum = 0.0f;
+    for (size_t i = 0; i < keep; ++i) keptSum += probs[i];
+    std::uniform_real_distribution<float> dist(0.0f, keptSum);
+    float r = dist(rng);
+    float acc = 0.0f;
+    for (size_t i = 0; i < keep; ++i) {
+        acc += probs[i];
+        if (r <= acc) return top[i].id;
+    }
+    return top[keep - 1].id;
 }
 int main() {
     protocol = fdopen(dup(STDOUT_FILENO), "w"); dup2(STDERR_FILENO, STDOUT_FILENO);
@@ -126,12 +231,14 @@ int main() {
         std::ifstream configFile(directory + "/llm_config.json"); const auto config = json::parse(configFile);
         tokenizer->set_chat_template(config.at("jinja").at("chat_template"), config.at("jinja").value("eos", "<|im_end|>"));
         aasc_gpu::VisionEncoder vision; vision.load(directory);
+        const SamplerConfig baseSampler = loadSamplerConfig(configPath);
+        std::mt19937 rng(std::random_device{}());
         send({{"type", "ready"}, {"device", gpu.device_name()}, {"backend", "qwen-vulkan+vision-vulkan"}, {"kernel", gpu.kernel_name()}});
         while (std::getline(std::cin, line)) {
             json request;
             try {
                 request = json::parse(line);
-                const int maximum = request.value("maxTokens", 1024);
+                const int maximum = request.value("maxTokens", 4096);
                 if (maximum < 1 || maximum > 131072) throw std::runtime_error("输出token预算必须为1到131072");
                 MNN::Transformer::ChatMessages messages;
                 for (const auto& message : request.at("messages")) messages.emplace_back(message.at("role"), message.at("content"));
@@ -165,11 +272,19 @@ int main() {
                     send({{"type", "chunk"}, {"id", request.at("id")}, {"text", ""}});
                 }
                 const double prefillMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                SamplerConfig reqSampler = baseSampler;
+                if (!thinking && reqSampler.temperature > 0.3f) reqSampler.temperature = 0.3f;
+                if (request.contains("temperature") && request["temperature"].is_number()) reqSampler.temperature = request["temperature"].get<float>();
+                if (request.contains("topP") && request["topP"].is_number()) reqSampler.topP = request["topP"].get<float>();
+                std::vector<int> generatedIds;
+                generatedIds.reserve(std::min(maximum, 4096));
+                next = sampleNextToken(gpu.logits_ptr(), Qwen35Model::VOCAB, generatedIds, reqSampler, rng);
                 Chunks chunks; chunks.id = request.at("id");
                 if (thinking) chunks.sputn("<think>\n", 8);
                 start = std::chrono::steady_clock::now();
                 int generated = 0;
                 while (generated < maximum && !tokenizer->is_stop(next)) {
+                    generatedIds.push_back(next);
                     const auto value = tokenizer->decode(next); chunks.sputn(value.data(), value.size()); ++generated;
                     if (generated == maximum || count + generated >= 262144) break;
                     // KV 缓存按 token 数寻址；图片后的旋转位置按多模态坐标继续。
@@ -182,9 +297,10 @@ int main() {
                     if (decodePos + 1 > gpu.max_seq() && !gpu.ensure_kv_capacity(decodePos + 1, decodePos)) {
                         throw std::runtime_error("GPU KV缓存扩容失败，显存或驱动缓冲区不足");
                     }
-                    next = gpu.forward({next}, decodePos, nullptr, nullptr,
+                    const int rawNext = gpu.forward({next}, decodePos, nullptr, nullptr,
                         decodeAngles.empty() ? nullptr : decodeAngles.data());
-                    if (next < 0) throw std::runtime_error("Qwen GPU decode失败");
+                    if (rawNext < 0) throw std::runtime_error("Qwen GPU decode失败");
+                    next = sampleNextToken(gpu.logits_ptr(), Qwen35Model::VOCAB, generatedIds, reqSampler, rng);
                 }
                 chunks.flushComplete();
                 const double decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

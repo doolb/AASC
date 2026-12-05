@@ -254,7 +254,7 @@ class MnnLlmModelManager(
                 }
                 val maxTokens = payload.optInt(
                     if (payload.optString("protocol") == "responses") "max_output_tokens" else "max_tokens",
-                    1024
+                    4096
                 ).coerceIn(1, 131072)
                 val result = engine.generate(
                     messages.toString(),

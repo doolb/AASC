@@ -93,11 +93,17 @@ class DesktopLlmExecutor {
                 if (text.length > 1048576) throw new Error('输入文本过长');
                 normalized.push({ role: item.role || 'user', content: text });
             }
-            const maximum = payload.max_completion_tokens ?? payload.max_output_tokens ?? payload.max_tokens ?? 1024;
+            const maximum = payload.max_completion_tokens ?? payload.max_output_tokens ?? payload.max_tokens ?? 4096;
             if (!Number.isInteger(maximum) || maximum < 1 || maximum > 131072) throw new Error('输出token预算必须为1到131072');
             if (this.cancelled.has(message.requestId)) throw new Error('请求已取消');
-            const result = await this.client.request({ messages: normalized, maxTokens: maximum,
-                thinking: payload.enable_thinking !== false }, {
+            const requestBody = { messages: normalized, maxTokens: maximum, thinking: payload.enable_thinking !== false };
+            if (typeof payload.temperature === 'number' && Number.isFinite(payload.temperature) && payload.temperature >= 0) {
+                requestBody.temperature = payload.temperature;
+            }
+            if (typeof payload.top_p === 'number' && Number.isFinite(payload.top_p) && payload.top_p > 0 && payload.top_p <= 1) {
+                requestBody.topP = payload.top_p;
+            }
+            const result = await this.client.request(requestBody, {
                 id: message.requestId,
                 onChunk: text => this.emit({ type: 'llm.chunk', requestId: message.requestId, text })
             });

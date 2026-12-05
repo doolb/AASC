@@ -1,11 +1,36 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## PC GPU 轻量采样器防复读与 `</think>` 修复（2026-12-05）
+
+```text
+SamplerConfig { penalty=1.1, temperature=1.0, topK=20, topP=0.95, penaltyWindow=128 }
+  → 初始化时从 config.json 读取 penalty/repetition_penalty、temperature、topK/top_k、topP/top_p
+  → 单次请求可传 temperature / topP 覆盖
+
+sampleNextToken(logits[248320], history, cfg, rng)
+  → 收集 history 末尾 penaltyWindow 个已生成 token 集合 seen
+  → 单趟扫描 vocabSize(248320)：
+      → 若 id 在 seen 且 cfg.penalty > 1.0：
+          score = score > 0 ? (score / cfg.penalty) : (score * cfg.penalty)
+      → 维护大小为 topK 的最大候选列表 top[topK]
+  → 若 cfg.temperature <= 1e-5 或 topK <= 1：返回 top[0].id
+  → 对 top 按 score 降序排列，计算 softmax((score - max) / temperature)
+  → 按累加概率截断至 topP（至少保留 1 个候选），按归一化概率随机采样返回 token id
+
+resolveTokenizerPath(directory, configPath)
+  → 优先 config.json 的 tokenizer_file（若存在）
+  → 否则依次回退 tokenizer.txt → tokenizer.mtok
+
+默认模型 config.json
+  → tokenizer_file = "tokenizer.txt"，同步更新 .manifest.json 与三份模型清单摘要
+```
+
 ## PC GPU 动态 KV Cache 扩容与 token 上限对齐 Android（2026-12-05）
 
 ```text
 DesktopLlmExecutor.execute(message)
   → 单条文本长度 <= 1,048,576 字符
-  → maxTokens = max_completion_tokens ?? max_output_tokens ?? max_tokens ?? 1024
+  → maxTokens = max_completion_tokens ?? max_output_tokens ?? max_tokens ?? 4096
   → 校验 1 <= maxTokens <= 131072
 
 Qwen35VkRuntime { max_seq_, base_max_seq_=4096, max_storage_buffer_range_ }
@@ -26,7 +51,7 @@ Qwen35VkRuntime { max_seq_, base_max_seq_=4096, max_storage_buffer_range_ }
       → vkCmdFillBuffer 清零全部持久状态与 KV Cache
 
 llm-worker.cpp
-  → maxTokens 默认 1024，校验 1 <= maxTokens <= 131072
+  → maxTokens 默认 4096，校验 1 <= maxTokens <= 131072
   → preparePrompt(): 允许输入 <= 262144 tokens
   → prefill 前：ensure_kv_capacity(prompt.ids.size() + 1, 0)
   → decode 每步：pos = count + generated - 1；若 pos + 1 > gpu.max_seq() → ensure_kv_capacity(pos + 1, pos)

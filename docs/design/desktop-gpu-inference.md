@@ -1,8 +1,13 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## PC GPU 轻量采样器防复读与 `</think>` 修复（2026-12-05）
+
+- `Qwen35VkRuntime` 暴露只读 `logits_ptr()`（直接映射 host-visible `buf_logits_`，零拷贝），`src/native/gpu-inference/llm-worker.cpp` 读取模型 `config.json` 的 `penalty`（默认 `1.1`）、`temperature`（沿用模型配置）、`topK`（`20`）、`topP`（`0.95`），在每次 decode 时对最近 128 个已生成 token 施加 repetition penalty 并执行 Top-K + Temperature + Top-P 采样，解决 Qwen3.5-0.8B 思考模式在纯 greedy argmax 下易陷入复读死循环的问题。
+- 由于 MNN 3.6.1 的 `PipelineTokenizer`（`tokenizer.mtok`）未将 `added_tokens` 中的 `</think>`（token `248069`）纳入 `BPEModel::id_to_token_`，导致 `decode(248069)` 返回空串，现将默认模型 `config.json` 的 `tokenizer_file` 切回 `"tokenizer.txt"`，并将 `llm-worker.cpp` 的 `resolveTokenizerPath` 默认回退顺序调整为优先 `tokenizer.txt` → 再回退 `tokenizer.mtok`，同时确保 PC GPU 与 Android 端思考模式完整输出 `</think>`。详见 `docs/task/2026-12-05_PC_GPU采样器防复读与think标签修复.md`。
+
 ## PC GPU 动态 KV Cache 扩容与 token 上限对齐 Android（2026-12-05）
 
-- 桌面 GPU 执行器（`desktop-llm-executor.js`、`llm-worker.cpp`）的单次输出 `max_tokens` / `max_completion_tokens` / `max_output_tokens` 默认值对齐 Android 端为 `1024`，允许范围放宽至 `1 ~ 131,072`；单条文本长度上限放宽至 `1,048,576` 字符。
+- 桌面 GPU 执行器（`desktop-llm-executor.js`、`llm-worker.cpp`）与 Android 端（`MnnLlmModelManager.kt`）的单次输出 `max_tokens` / `max_completion_tokens` / `max_output_tokens` 默认值统一为 `4096`，允许范围 `1 ~ 131,072`；桌面单条文本长度上限放宽至 `1,048,576` 字符。
 - `Qwen35VkRuntime`（`3rd/mnn-llm-test/vk_llm/qwen35_vk.h/.cpp`）改为**按需动态扩容 KV Cache**：
   - 初始仍按 `4096` tokens 分配（仅占 96 MB），短对话或客户端传入大 `max_tokens` 时不预分配超大显存。
   - Prefill 前与 Decode 步进触及容量边界时调用 `ensure_kv_capacity(needed_seq, valid_seq_to_preserve)`：按 2 倍增长（上限 `262,144` 并受设备 `maxStorageBufferRange` 约束），必要时通过 `vkCmdCopyBuffer` 按 6 层无损迁移旧 KV 并原地更新 `ds_qk_` / `ds_gqa_` 描述符集；分配失败时保留原可用状态并明确报错。

@@ -23,6 +23,8 @@ public:
 
     const char* device_name() const { return device_name_; }
     const char* kernel_name() const { return kernel_name_; }
+    // 直接只读访问最近一次 forward 产出的 248320 维 logits（host-visible 零拷贝）
+    const float* logits_ptr() const { return static_cast<const float*>(buf_logits_.mapped); }
 
 private:
     struct Buf {
