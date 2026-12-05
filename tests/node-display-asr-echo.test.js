@@ -57,4 +57,15 @@ test('回显不改写工作角色名或其他原始识别文本', () => {
     assert.equal(formatAsrDisplayText({ status: 'ignored', text }), text);
 });
 
+test('单段服务端 ASR 结果命中声纹时回显说话人前缀，未命中时回显诊断信息', () => {
+    assert.equal(
+        formatAsrDisplayText({ status: 'success', text: '现在几点？', speaker: '琳琳', similarityScore: 0.437, threshold: 0.3 }),
+        '[琳琳] 现在几点？'
+    );
+    assert.equal(
+        formatAsrDisplayText({ status: 'success', text: '陌生人', speaker: null, similarityScore: 0.12, threshold: 0.3 }),
+        '[未识别声纹｜相似度 0.120｜阈值 0.300] 陌生人'
+    );
+});
+
 console.log('node-display-asr-echo.test.js: contract checks passed');

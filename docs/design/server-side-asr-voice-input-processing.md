@@ -78,6 +78,7 @@
 - 配置项：`voiceprint.asrResultDetailLog`，默认值为 `true`。
 - 控制端在声纹识别设置卡片中显示“打印 ASR/声纹详细日志”开关。
 - 开关关闭时保留请求 ID、ASR 总文字和错误摘要；开关开启时额外打印顶层及每个分段的声纹字段。
+- 服务端 ASR 执行器（`@server-gpu`）复用同一 `formatAsrResultLog` 与详细开关，输出与显示端一致的 `<< asrResult {...}` 日志（包含 `speaker`、`similarityScore`、`similarityScores`、`threshold`、`asrElapsedMs`、`voiceprintElapsedMs`）。
 
 ## 实现状态
 
@@ -87,3 +88,4 @@
 - 已完成 `asrResult` 详细日志格式化、控制端开关和配置保存/广播接入。
 - WebSocket 日志使用当前消息的 `logData` 作为格式化输入；完成态消息可先合并流式文字，普通 `asrResult` 保持原消息字段不变。
 - 已增加声纹关闭时可选处理 TTS 期间输入的配置；默认保留服务端回声拦截，开启后沿用既有唤醒和语音会话门控。
+- 已修复网页显示端与 Node 子显示端在单段服务端 ASR 结果命中说话人（`speaker` 非空、无 `segments`）时未回显 `[说话人]` 前缀的问题。

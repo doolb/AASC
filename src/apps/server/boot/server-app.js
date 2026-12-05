@@ -5249,6 +5249,7 @@ const asrExecutorRouter = createAsrExecutorRouter({
     server: {
         ready: () => isServerAsrEnabled() && asr.isReady(),
         async recognize(audio, context, useVoiceprint) {
+            const requestId = 'asr-server-' + Date.now() + '-' + (++pendingAsrRequestId);
             const started = process.hrtime.bigint();
             const text = normalizeAsrText(await asr.recognize(audio));
             const result = { text, ...getAsrTimingPayload({}, getProcessElapsedMs(started)) };
@@ -5258,6 +5259,16 @@ const asrExecutorRouter = createAsrExecutorRouter({
                 Object.assign(result, matchEmbedding(embedding, voiceprintStore.getDb().speakers,
                     config.get('voiceprint.threshold', 0.3)), { voiceprintElapsedMs: getProcessElapsedMs(voiceprintStarted) });
             }
+            // 与显示端 WS asrResult 共用同一格式化函数与详细日志开关，便于排查服务端声纹匹配结果。
+            const logMessage = formatAsrResultLog(
+                { requestId, ...result },
+                config.get('voiceprint.asrResultDetailLog', true)
+            );
+            log('语音', logMessage, {
+                displayId: context?.displayId || undefined,
+                source: 'server:@server-gpu',
+                scope: 'single'
+            });
             return result;
         }
     },

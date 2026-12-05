@@ -3,5 +3,5 @@
   "servicePackage": true,
   "dependenciesPackage": true,
   "taskCodePackage": false,
-  "voiceDisplayNodePackage": false
+  "voiceDisplayNodePackage": true
 }

@@ -59,6 +59,13 @@ function formatAsrResultLog(data = {}, detailed = true) {
 
     if (Array.isArray(data.similarityScores)) {
         payload.similarityScores = data.similarityScores.map(normalizeNumber);
+    } else if (data.similarityScores && typeof data.similarityScores === 'object') {
+        // 服务端声纹匹配返回 { 说话人: 分数 } 映射，逐项规范化后写入诊断日志。
+        const scores = {};
+        for (const [name, score] of Object.entries(data.similarityScores)) {
+            scores[String(name)] = normalizeNumber(score);
+        }
+        payload.similarityScores = scores;
     }
     if (detailed) payload.segments = segments;
 

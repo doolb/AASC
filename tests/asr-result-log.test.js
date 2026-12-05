@@ -79,8 +79,30 @@ test('控制端提供默认开启的 ASR/声纹详细日志开关并接入配置
     assert.match(panel, /asrResultDetailLog:/u);
     assert.match(server, /voiceprint\.asrResultDetailLog/u);
     assert.match(server, /formatAsrResultLog\(\s*logData,/u);
+    assert.match(server, /formatAsrResultLog\(\s*\{\s*requestId,\s*\.\.\.result\s*\},/u);
+    assert.match(server, /source:\s*'server:@server-gpu'/u);
     assert.match(server, /log\('WS',\s*logMessage/u);
     assert.match(config, /asrResultDetailLog:\s*true/u);
+});
+
+test('服务端声纹匹配返回对象形态 similarityScores 时保留各说话人分数', () => {
+    const message = formatAsrResultLog({
+        requestId: 'asr-server-1',
+        text: '现在几点？',
+        speaker: '琳琳',
+        similarityScore: 0.437,
+        similarityScores: { 琳琳: 0.437, 访客: 0.12, 异常: 'NaN' },
+        threshold: 0.3,
+        asrElapsedMs: 112.4,
+        voiceprintElapsedMs: 48.6
+    }, true);
+
+    assert.match(message, /"requestId":"asr-server-1"/u);
+    assert.match(message, /"speaker":"琳琳"/u);
+    assert.match(message, /"similarityScore":0\.437/u);
+    assert.match(message, /"similarityScores":\{"琳琳":0\.437,"访客":0\.12,"异常":null\}/u);
+    assert.match(message, /"asrElapsedMs":112/u);
+    assert.match(message, /"voiceprintElapsedMs":49/u);
 });
 
 console.log('asr-result-log.test.js: passed');

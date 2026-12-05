@@ -24,7 +24,7 @@ function formatAsrDisplayText(response = {}) {
 
     const text = String(response.text || '').trim();
     if (!text) return '';
-    if (response.status === 'success' && response.speaker === null) {
+    if (response.status === 'success' && response.speaker !== undefined) {
         return formatVoiceprintDisplaySegment(response);
     }
     return text;

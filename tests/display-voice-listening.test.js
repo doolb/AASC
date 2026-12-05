@@ -71,6 +71,11 @@ assert.doesNotMatch(recognitionBody, /SherpaASR\.(?:startStreaming|recognizeBuff
 const formatStart = displayHtml.indexOf('function formatVoiceprintDisplaySegment(');
 const formatFeedback = vm.runInNewContext(displayHtml.slice(formatStart, recognitionStart) + '\ngetVoiceAsrDisplayText');
 assert.equal(formatFeedback({ status: 'ignored', text: '  无效识别结果  ' }), '无效识别结果');
+assert.equal(formatFeedback({ status: 'success', text: '现在几点？', speaker: '琳琳', similarityScore: 0.437, threshold: 0.3 }),
+    '[琳琳] 现在几点？');
+assert.equal(formatFeedback({ status: 'success', text: '陌生人说话', speaker: null, similarityScore: 0.12, threshold: 0.3 }),
+    '[未识别声纹｜相似度 0.120｜阈值 0.300] 陌生人说话');
+assert.equal(formatFeedback({ status: 'success', text: '未开声纹文本' }), '未开声纹文本');
 assert.equal(formatFeedback({ status: 'success', segments: [{ text: '有效部分', speaker: '甲' }], ignoredText: '忽略部分' }),
     '[甲] 有效部分\n[未识别有效内容] 忽略部分');
 assert.match(recognitionBody, /updateAsrResultDisplay\(getVoiceAsrDisplayText\(data\)\)/,

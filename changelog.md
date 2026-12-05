@@ -1,5 +1,17 @@
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-05] 修复网页显示端与 Node 子显示端在单段服务端 ASR 命中声纹时回显缺少 `[说话人]` 前缀的问题。
+  - `src/apps/web-mediacenter/ui/public/display.html`（`getVoiceAsrDisplayText`）与 `src/apps/voice-display-node/asr-display.js`（`formatAsrDisplayText`）单段分支条件由 `speaker === null` 改为 `speaker !== undefined`，命中说话人时统一输出 `[说话人] 文本`，未命中输出未识别声纹诊断，未开声纹（`speaker === undefined`）保持纯文本。
+  - `tests/display-voice-listening.test.js` 与 `tests/node-display-asr-echo.test.js` 补充单段命中/未命中/无声纹用例，`display-voice-listening.test.js` 通过、`node-display-asr-echo.test.js` + `display-voice-controls.test.js` 28/28 通过；同步更新 `docs/design/server-side-asr-voice-input-processing.md`、`docs/spec/server-side-asr-voice-input-processing.md`，`release/offline-release-status.json` 中 `voiceDisplayNodePackage` 标记为 `true`、`servicePackage` 保持 `true`。
+
+- ✅ [2026-12-04] 统一服务端 ASR/声纹（`@server-gpu`）识别结果日志格式，与显示端 `<< asrResult` 保持一致。
+  - `src/apps/server/modules/asr/asr-result-log-formatter.js` 新增兼容对象形态 `similarityScores`（服务端各说话人余弦分数映射），同时保留原有数组形态兼容。
+  - `src/apps/server/boot/server-app.js` 在 `asrExecutorRouter.server.recognize` 完成后调用 `formatAsrResultLog` 并复用 `voiceprint.asrResultDetailLog` 开关，以 `source: 'server:@server-gpu'` 输出包含 `requestId`、`text`、`speaker`、`similarityScore`、`similarityScores`、`threshold`、`asrElapsedMs`、`voiceprintElapsedMs` 的日志。
+  - `tests/asr-result-log.test.js` 补充对象形态分数与服务端分支回归用例；`asr-result-log.test.js` + `asr-result-timing.test.js` 9/9、`npm run test:gpu-inference` 25/25 通过；已重启线上 `server-app.js`（PID `1954906`）生效；同步更新 `docs/design/server-side-asr-voice-input-processing.md` 与 `docs/spec/server-side-asr-voice-input-processing.md`，`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
+
+- ✅ [2026-12-04] 编译 `withserver` APK 并通过 ADB 安装至测试机 `192.168.1.6:5555`（SM_N9500）。
+  - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `8508a5cee93727006e10d6f783878a687d2d9a1f6f147e89aa42606d002b93a0`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-04 23:55:42`）；本次为纯构建与安装操作，无代码或配置变更。
+
 - ✅ [2026-12-04] 修复 `/v1/chat/completions`（流式与非流式）与 `/v1/responses` 未输出 `usage` 导致标准 OpenAI 客户端读不到 token 统计的问题，并补齐 Android 显示端 MNN-LLM 的 `usage` 上报链路。
   - `src/apps/server/modules/llm/llm-gateway-service.js` 新增 `normalizeUsage` 与 `createChatUsageChunk`，在 `createChatResponse` 输出 `usage { prompt_tokens, completion_tokens, total_tokens }`、在 `createResponsesResponse` 输出 `usage { input_tokens, output_tokens, total_tokens }`（缺失时不伪造）。
   - `src/apps/server/boot/server-app.js` 在流式 `/v1/chat/completions` 的 `finish_reason: 'stop'` 帧之后、`[DONE]` 之前追加标准 `choices: [], usage` SSE 帧。

@@ -9507,7 +9507,7 @@
                 if (ignoredText) texts.push(`[未识别有效内容] ${ignoredText}`);
                 return texts.join('\n');
             }
-            return data.speaker === null ? formatVoiceprintDisplaySegment(data) : String(data.text || '').trim();
+            return data.speaker !== undefined ? formatVoiceprintDisplaySegment(data) : String(data.text || '').trim();
         }
 
         async function sendAudioForRecognition(audioBlob, timing = {}) {

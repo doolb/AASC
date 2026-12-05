@@ -107,6 +107,13 @@ POST /api/voiceprint/config：
     formatAsrResultLog(logData, false)
     日志只打印 requestId、总文字和错误摘要
   继续执行原有 pending ASR 请求响应，不改变结果处理
+
+服务端 ASR 执行器（@server-gpu）完成识别：
+  生成服务端 requestId（asr-server-<时间戳>-<序号>）
+  读取 voiceprint.asrResultDetailLog
+  调用 formatAsrResultLog({ requestId, ...result }, detailed)
+  similarityScores 兼容数组（显示端合并分段）与对象映射（服务端各说话人余弦分数）
+  以 source=server:@server-gpu 记录与显示端一致的 << asrResult 日志，包含 text、speaker、similarityScore、similarityScores、threshold、asrElapsedMs、voiceprintElapsedMs
 ```
 
 ## 浏览器显示端来源伪代码
@@ -185,7 +192,10 @@ sendAudioForRecognition(audioBlob, timing):
   formData.append(displayId)
   formData.append(timing.speechStartAt/speechEndAt)
   response = POST /api/asr/recognize
-  显示服务端返回的合并分段
+  如果有 segments：逐段调用 formatVoiceprintDisplaySegment 显示
+  如果为单段结果且 response.speaker !== undefined：
+    调用 formatVoiceprintDisplaySegment 显示（命中输出 [说话人] 文本，null 输出未识别声纹诊断）
+  否则直接显示纯文本
   不再发送 voiceInput WebSocket
 ```
 
