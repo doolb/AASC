@@ -411,3 +411,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `probe:dll-compound-candidate` 用人工查词、排除/词尾表及评分对照原缓存和模式，`compare:compound-candidate -- <同次参考目录>` 额外核验实际提供器优先级及缓存评分。`probe:dll-compound-split` 核验原分割点优先级、乘积分数和短段回退；`probe:dll-compound-search` 核验人工候选下的完整原始片段搜索及缓存重置。
 
 `compare:compound-search -- <同次参考目录>` 独立生成单个受限EnUS请求的全部候选调用次序，比较文本、模式、缓存、评分和提供器；原始搜索片段尚未经过原入口、短段合并和最终验证，不用这些原始片段生成生产发音。原最终分解的 `compare:compound-context` 仍只验证原链关联。
+
+`probe:dll-compound-segment` 以人工片段对照原入口、相邻短段合并和最终查词/评分，覆盖最终评分等于门限的分支；`compare:compound-segment -- <同次参考目录>` 从独立资源执行搜索和外围链，对照原最终分解状态、片段及全部候选。当前仅接受默认EnUS的有界ASCII入口；未处理结果不得用于部分发音，生产默认仍为Wine。

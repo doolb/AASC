@@ -57,5 +57,6 @@ export function loadNativeCompoundCandidate(directory) {
     const result=morphology.derive(word);providers.push({method:1,text,status:result.status>=0?0:result.status});
     return{status:result.status>=0?0:result.status===-2147188713?1:result.status,providers};
   };
-  return createNativeCompoundCandidate({lookup,scores:{lookup:text=>text?scores.lookup(text):{status:1,score:null}}});
+  const scoring={lookup:text=>text?scores.lookup(text):{status:1,score:null}};
+  return Object.freeze({...createNativeCompoundCandidate({lookup,scores:scoring}),lookup,score:scoring.lookup});
 }
