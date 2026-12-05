@@ -18,13 +18,13 @@ export function createNativeTwoHanWordsEncoder({pipeline,single,multi,mapPronunc
     const results=pipeline.runRequest(text,{voice:VOICE,speed});
     if(!Array.isArray(results)||results.length!==1)throw invalid();const result=results[0];
     if(!result||result.source!==text||!Array.isArray(result.words)||result.words.length!==2||!Array.isArray(result.tagged)||result.tagged.length!==2||
-      result.words.map((word)=>word.text).join('')!==text||result.words.some((word,index)=>word.attribute!==null||result.tagged[index]?.word!==word.text||typeof result.tagged[index].phones!=='string'))throw invalid();
+      result.words.map((word)=>word.text).join('')!==text||result.words.some((word,index)=>![null,'WhiteListNER'].includes(word.attribute)||word.attribute!==null&&word.text.length<2||result.tagged[index]?.word!==word.text||typeof result.tagged[index].phones!=='string'))throw invalid();
     const mapped=mapPronunciations(result);if(!Array.isArray(mapped)||mapped.length!==2||mapped.some((item,index)=>item?.index!==index||!Array.isArray(item.ids)))throw invalid();
     const parts=result.words.map((word)=>word.text.length===1?single.prepare(word.text,{speed}):multi.prepare(word.text,{speed}));
     for(let index=0;index<parts.length;index++){
       const part=parts[index],source=Array.from({length:result.tagged[index].phones.length},(_,at)=>result.tagged[index].phones.charCodeAt(at));
       if(!part||!Array.isArray(part.ids)||part.ids.length<5||part.ids.length>4096||part.ids[0]!==boundary[0]||part.ids[1]!==boundary[1]||part.ids.at(-2)!==boundary[3]||part.ids.at(-1)!==boundary[4]||part.ids.some((value)=>!Number.isInteger(value)||value<0||value>=192)||
-        !Array.isArray(part.speedRatios)||part.speedRatios.length!==part.ids.length||part.speedRatios.some((value)=>value!==1)||!Array.isArray(part.sourceIds)||JSON.stringify(part.sourceIds)!==JSON.stringify(source)||!Array.isArray(part.backendIds)||!part.backendIds.length||JSON.stringify(part.backendIds)!==JSON.stringify(mapped[index].ids))throw invalid();
+        !Array.isArray(part.speedRatios)||part.speedRatios.length!==part.ids.length||part.speedRatios.some((value)=>value!==1)||(part.attribute??null)!==result.words[index].attribute||!Array.isArray(part.sourceIds)||JSON.stringify(part.sourceIds)!==JSON.stringify(source)||!Array.isArray(part.backendIds)||!part.backendIds.length||JSON.stringify(part.backendIds)!==JSON.stringify(mapped[index].ids))throw invalid();
     }
     // 跨词第三声组合仍未复刻；前词末音节为第三声时拒绝，避免错误变调。
     const labels=parts[0].sourceIds.map((value)=>names.get(value));

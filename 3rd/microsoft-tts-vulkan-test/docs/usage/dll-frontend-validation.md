@@ -378,4 +378,6 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `npm run compare:two-han-words -- <同次参考目录>` 比较受限中文双词的独立词链、发音和编码器输入；前词末尾第三声及其他未覆盖输入会拒绝。实际 CPU 音频仍与原版存在时长及数值差异，不代表生产可用。
 
+`compare:han-word-encoder` 和 `compare:two-han-words` 支持经过独立白名单识别、原样规范化且只有一个词典候选的受限实体；其他实体或被改写的实体仍拒绝。额外使用 `compare:kind-raw-pipeline -- <同次参考目录> --independent --pronunciations` 验证原词链和发音。
+
 用 `AASC_TTS_TEXT='友好旅行' npm run capture:tone-kind-quote-pipeline` 在隔离参考进程中记录原第三声调用，并通过 `npm run compare:tone-group -- <参考目录>` 验证独立状态机。附加 `--quote-single-group` 可对符合受限单组假设的中文参考核对原韵律词音节数；不支持该假设的输入会拒绝，结果不代表完整韵律已恢复。

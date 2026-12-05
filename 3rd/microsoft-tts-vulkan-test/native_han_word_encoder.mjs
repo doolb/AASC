@@ -1,6 +1,6 @@
 /** 受限常用汉字单词的研究性编码器输入；不代表完整前端。 */
 import fs from 'node:fs';import path from 'node:path';
-import {loadNativeKindRequestPipeline,mapNativeKindPronunciations} from './native_kind_request.mjs';
+import {loadNativeKindRequestPipeline,mapNativeKindPronunciations,collectNativeKindAttributes} from './native_kind_request.mjs';
 import {loadNativeLexicon} from './native_lexicon.mjs';import {loadNativePhoneConverter} from './native_phone_converter.mjs';import {loadNativePhoneMapping} from './native_phone_mapping.mjs';import {parsePhoneTable} from './text_frontend.mjs';import {thirdToneSandhi} from './chinese_tone.mjs';
 const invalid=()=>new Error('汉字单词编码器输入无效或未覆盖');
 const excluded=/[一不零二三四五六七八九十百千万亿两〇半第]/u;
@@ -14,7 +14,14 @@ export function createNativeHanWordEncoder({pipeline,lexicon,converter,mapping,p
   return Object.freeze({prepare(text,{speed=0}={}){
     if(typeof text!=='string'||text.length<2||text.length>8||!/^[\u4e00-\u9fa5]+$/u.test(text)||excluded.test(text)||new Set(text).size!==text.length||speed!==0)throw invalid();
     const results=pipeline.runRequest(text,{voice,speed});if(!Array.isArray(results)||results.length!==1)throw invalid();const result=results[0];
-    if(result.source!==text||!Array.isArray(result.words)||result.words.length!==1||result.words[0].attribute!==null||!Array.isArray(result.tagged)||result.tagged.length!==1||result.tagged[0].word!==text)throw invalid();
+    if(result.source!==text||!Array.isArray(result.words)||result.words.length!==1||!Array.isArray(result.tagged)||result.tagged.length!==1||result.tagged[0].word!==text)throw invalid();
+    const attribute=result.words[0].attribute;
+    // 白名单实体只接受词链和规范化均确认原文保持不变的情形。
+    if(attribute!==null){
+      if(attribute!=='WhiteListNER')throw invalid();
+      const attributes=collectNativeKindAttributes(result.post);
+      if(attributes.length!==1||attributes[0]!==attribute)throw invalid();
+    }
     const candidates=lexicon.pronunciations(text),phone=result.tagged[0].phones;
     if(!Array.isArray(candidates)||candidates.length!==1||typeof phone!=='string'||candidates[0].phones!==phone)throw invalid();
     const labels=Array.from({length:phone.length},(_,i)=>names.get(phone.charCodeAt(i)));if(labels.some((label)=>typeof label!=='string'))throw invalid();
@@ -29,7 +36,7 @@ export function createNativeHanWordEncoder({pipeline,lexicon,converter,mapping,p
     const backend=mapNativeKindPronunciations(result,mapping);if(backend.length!==1||backend[0].index!==0)throw invalid();
     const ids=[boundary[0],boundary[1],...voiceIds,boundary[2],boundary[3]];
     const sourceIds=Array.from({length:phone.length},(_,index)=>phone.charCodeAt(index));
-    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),sourceIds:Object.freeze(sourceIds),backendIds:Object.freeze([...backend[0].ids])});
+    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),sourceIds:Object.freeze(sourceIds),backendIds:Object.freeze([...backend[0].ids]),attribute});
   }});
 }
 export function loadNativeHanWordEncoder(directory,{voice}={}){
