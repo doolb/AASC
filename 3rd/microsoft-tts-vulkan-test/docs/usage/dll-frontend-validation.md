@@ -380,7 +380,7 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 使用 `AASC_TTS_TEXT=OpenAI npm run capture:spellout-decision` 生成隔离原判定探针参考，再用 `npm run compare:spellout-decision -- <参考目录>` 比较 8582 个受限大写词判定；模型资源及捕获只保存在本机。该判定尚未连入服务或完整英文发音。
 
-使用 `AASC_TTS_TEXT=helloworld npm run capture:compound-kind-quote-pipeline` 记录同次复合词入口及片段，再用 `npm run compare:compound-context -- <参考目录>` 校验方法地址、返回状态与片段发音调用。参考只存本机；此工具不表示独立复合词分解已实现。
+使用 `AASC_TTS_TEXT=helloworld npm run capture:compound-kind-quote-pipeline` 记录同次复合词入口、片段及有界候选检查，再用 `npm run compare:compound-context -- <参考目录>` 校验方法地址、状态、片段发音调用和候选输入。参考只存本机；此工具不表示独立复合词分解已实现。
 
 `npm run compare:two-han-words -- <同次参考目录>` 比较受限中文双词的独立词链、发音和编码器输入；前词末尾第三声仅接受两个无实体双字词等受限条件，其他未覆盖输入会拒绝。实际 CPU 音频仍与原版存在时长及数值差异，不代表生产可用。
 
