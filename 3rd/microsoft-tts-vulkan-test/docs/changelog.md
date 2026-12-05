@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 还原受限原语速参数并扩展英文类别研究。
+  - `native_rate.py` 以系统 Sonic、原 float32 速度及 PCM WAV 格式提供单段/显式多段实验变速；W 的 21 档、中英数字短文本 15 档和按参考段界拆分的长文本 3 档完整 WAV 与 Wine 逐字节一致；缺库、格式及并发隔离由 `tests/test_native_rate.py` 验证。
+  - `native_kind_request.mjs`、`compare_kind_raw_pipeline.mjs` 支持原拆段下受限英文多词词性和类别比较，19 请求/91 词/1911 属性一致；混语 212 请求回归一致。Python 29 / Node 286 项通过；独立段界、上下文发音、完整韵律和整体服务验收仍未完成，Wine 默认和 Offline 状态不变。
+
 - ✅ [2026-12-05] 连通受限混语词典到研究编码器。
   - `native_mixlingual_encoder.mjs` 恢复已对照的中英音素名称、重音处理及原名称表查找；`capture:case-quote-pipeline` 和 `compare:mixlingual-batch` 对全部 56 个当前支持请求同次核验源查询、词对象、编码器及语速，研究英文入口委托一致；Python 25 / Node 286 回归通过。
   - 额外 10 个混语词 CPU 音频中 8 个长度相同、2 个不同，同长度最低波形相关约 0.97478；W/WA/WW 各有一处时长预测差异，四档 ORT 图优化均未消除。其他输入、完整韵律及服务验收仍未完成，Wine 默认和 Offline 状态不变。

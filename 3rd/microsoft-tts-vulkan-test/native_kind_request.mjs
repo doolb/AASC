@@ -2,7 +2,7 @@
 import {prepareNativeInputText} from './native_input_prepare.mjs';
 import {loadNativePostPipeline} from './native_post_pipeline.mjs';
 import {loadNativeLexicon} from './native_lexicon.mjs';
-import {loadNativePosDefinitions,analyzeNativePosWords,tagNativePosTokens} from './native_pos_definitions.mjs';
+import {loadNativePosDefinitions,analyzeNativePosWords,prepareNativePosCandidates,tagNativePosTokens} from './native_pos_definitions.mjs';
 import {prepareNativeCrossPosCandidates} from './native_cross_pos_candidates.mjs';
 import {loadNativeCrossPosMapping} from './native_cross_pos_mapping.mjs';
 import {loadNativeEnglishWordEncoder} from './native_english_word_encoder.mjs';
@@ -75,24 +75,42 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   };
   // 英文入口只接受已经证实词链文本与属性均不变的单个字母词；不推广到英文整句。
   let english=null;
-  const runEnglishRequest=(raw,{voice,speed}={})=>{
-    if(speed!==0)throw invalid();
-    splitNativeEnglishKindRequest(raw,{special});
+  const getEnglish=()=>{
     if(!english){
       const lexicon=loadNativeLexicon(directory,'EnUS'),source=loadNativePosDefinitions(directory,'EnUS'),mapping=loadNativeCrossPosMapping(directory),encoder=loadNativeEnglishWordEncoder(directory);
       if(!lexicon||!source||!mapping||!encoder)throw invalid();english={lexicon,source,mapping,encoder};
     }
+    return english;
+  };
+  const runEnglishRequest=(raw,{voice,speed}={})=>{
+    if(speed!==0)throw invalid();
+    splitNativeEnglishKindRequest(raw,{special});
+    getEnglish();
     const base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
     const result=post.prepareProsody(source,{normalizerAttributesAbsent:true}),attributes=collectNativeKindAttributes(result);
     if(source!==raw||result.after.length!==1||result.prosodyWords.length!==1||result.prosodyWords[0]!==raw||attributes[0]!==null)throw invalid();
     const candidates=prepareNativeCrossPosCandidates(english.lexicon,raw,english.source,definitions,english.mapping);
     const tagged=tagNativePosTokens([{word:raw,tag:definitions.defaultTag,kind:0,...candidates}],definitions,rules);
     if(tagged.length!==1)throw invalid();const encoded=english.encoder.prepare(raw,{speed});
-    // 混语编码结果尚未关联原词性；此类别链只接收已核验的英文来源。
-    if(!Array.isArray(encoded.sourceIds))throw invalid();
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     return [{source,base,post:result,tagged,words,encoded,classification:classifyNativeKindSentence(table,definitions,words)}];
+  };
+  // 仅处理调用方已拆出的单段，跨词发音、断句和声学输入仍未覆盖。
+  const runEnglishSegment=(raw,{voice,speed}={})=>{
+    if(typeof raw!=='string'||raw.length>127||!/[A-Za-z]/u.test(raw)||!/^[A-Za-z ,.?!]+$/u.test(raw)||speed!==0||voice!=='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)')throw invalid();
+    const english=getEnglish(),base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
+    const result=post.prepareProsody(source,{normalizerAttributesAbsent:true}),attributes=collectNativeKindAttributes(result);
+    if(source!==raw||!result.prosodyWords.length||result.prosodyWords.length>64||attributes.some((attribute)=>attribute!==null))throw invalid();
+    const tokens=result.prosodyWords.map((word)=>{
+      if(!/^(?:[A-Za-z]+|[,.?!])$/u.test(word))throw invalid();
+      const candidates=/^[A-Za-z]+$/u.test(word)?prepareNativeCrossPosCandidates(english.lexicon,word,english.source,definitions,english.mapping):prepareNativePosCandidates(lexicon,word,definitions);
+      return {word,tag:definitions.defaultTag,kind:0,...candidates};
+    });
+    const tagged=tagNativePosTokens(tokens,definitions,rules);
+    const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
+      start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
+    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
   const runSegments=(segments,{voice,speed}={})=>{
     const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
@@ -100,6 +118,6 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
     run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},runSegments,
     split(raw){return splitNativeKindRequest(raw,{special});},
-    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest
+    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest,runEnglishSegment
   });
 }

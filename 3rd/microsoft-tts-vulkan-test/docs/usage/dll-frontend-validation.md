@@ -364,4 +364,8 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `capture:case-quote-pipeline` 在同次隔离请求中采集混语查询及韵律词对象，可用 `compare:mixlingual-encoder` 将同一个参考目录传入两个目录参数验证编码器；`compare:mixlingual-batch` 接收混语探针目录和本机批量参考清单，严格重建并核验受限样本全集。`capture:encoder-callsite` 只记录编码器调用模块与有限相对栈地址，不改变模型输入。
 
-`compare:mixlingual-batch` 可用 `--standalone` 仅核验独立混语编码器，默认还验证英文单词研究入口。已同次对照原探针中 212 个单、双 ASCII 字母大小写命中；类别词链仅完成少量抽样，仍保护性拒绝混语输入。以上均为默认语速的研究结果，不代表整句或服务等价。
+`compare:mixlingual-batch` 可用 `--standalone` 仅核验独立混语编码器，默认还验证英文单词研究入口。已同次对照原探针中 212 个单、双 ASCII 字母大小写命中；类别词链已对同一 212 项逐一核验分词、21 项上下文、写回、发音和编码器输入。以上均为默认语速的研究结果，不代表整句或服务等价。
+
+`native_rate.py` 是独立语速研究封装，要求本机 `libsonic`，支持受限单段或由调用者显式提供段界的多段 WAV；缺库时报错。原短文本 36 个和按原参考段界切分的长文本 3 个完整 WAV 对照一致。段界仍需独立生成，本模块尚未接入服务。
+
+`npm run compare:kind-raw-pipeline -- <同次参考目录> --english-segment` 在原拆段下比较受限英文多词段的输入、词链、分类及上下文；不检查独立断句、发音或韵律。
