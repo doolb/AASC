@@ -7,7 +7,7 @@ export function readSentenceTokenReference(directory){
   const trace=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8')).sentenceBreakTrace;
   if(!trace||trace.calls!==1||trace.saved!==1||trace.failed!==0)throw invalid();
   const samples=buildSentenceBreakSamples(),input=path.join(directory,'sentence-break-input.txt'),file=path.join(directory,'sentence-token-reference.txt');
-  for(const name of [input,file]){const stat=fs.statSync(name);if(!stat.isFile()||stat.size<1||stat.size>16*1024*1024)throw invalid();}
+  for(const name of [input,file]){const stat=fs.statSync(name);if(!stat.isFile()||stat.size<1||stat.size>32*1024*1024)throw invalid();}
   if(fs.readFileSync(input,'utf8')!==encodeSentenceBreakSamples(samples))throw invalid();
   const raw=fs.readFileSync(file,'utf8');if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');let cursor=0;
   if(lines[cursor++]!==`cases=${samples.length}`)throw invalid();

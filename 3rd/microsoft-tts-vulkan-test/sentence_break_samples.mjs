@@ -28,6 +28,12 @@ export function buildSentenceBreakSamples(){
     let word='';for(let i=0;i<length;i++)word+=String.fromCharCode(pattern===0?0x7532:pattern===1?(i%2?0x4e59:0x7532):pattern===2?(i%2?65:0x7532):(i%2?49:0x7532));
     samples.push(word+tail);
   }
+  const contexts=['。甲乙','！ABC','，123',' 乙甲','\nABC','!甲'];
+  for(let code=0x4e00;code<=0x9fa5;code+=83)for(const tail of contexts)samples.push(String.fromCharCode(code)+tail);
+  for(let length=1;length<=50;length++)for(let pattern=0;pattern<4;pattern++)for(const tail of contexts){
+    let word='';for(let i=0;i<length;i++)word+=String.fromCharCode(pattern===0?0x7532:pattern===1?(i%2?0x4e59:0x7532):pattern===2?(i%2?65:0x7532):(i%2?49:0x7532));
+    samples.push(word+tail);
+  }
   return samples;
 }
 
