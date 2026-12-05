@@ -23,13 +23,13 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
   }
   // 已覆盖的中文终止标点后，原扫描器会预读完整的普通后词。
   if(index>0&&special&&(text[index-1]==='。'||text[index-1]==='！')){
-    const context=/^[\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*[。！]([A-Za-z0-9\u4e00-\u9fa5]+)$/u.exec(text);
-    const word=context?.[1];
-    if(word&&index===text.length-word.length){
+    const context=/^[\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*[。！]([A-Za-z0-9\u4e00-\u9fa5]+)([。！]?)$/u.exec(text);
+    const word=context?.[1],tail=context?.[2];
+    if(word&&index===text.length-word.length-tail.length){
       matchNativeSentenceSpecial('A',special);
-      if(!special.entries.some((entry)=>word.startsWith(entry)||entry.startsWith(word))){
+      if(!special.entries.some((entry)=>text.slice(index).startsWith(entry)||entry.startsWith(word))){
         const attribute=(/[A-Za-z\u4e00-\u9fa5]/u.test(word)?1:0)|(/[0-9]/u.test(word)?2:0);
-        return Object.freeze({status:0,type:3,start:index,length:word.length,attribute,flags:0,end:text.length});
+        return Object.freeze({status:0,type:3,start:index,length:word.length,attribute,flags:0,end:index+word.length});
       }
     }
   }
@@ -65,6 +65,17 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
      (text.length<=2||special&&matchNativeSentenceSpecial(text,special)===0)){
     const attribute=(/[A-Za-z]/u.test(text)?1:0)|(/[0-9]/u.test(text)?2:0);
     return Object.freeze({status:0,type:3,start:0,length:text.length,attribute,flags:0,end:text.length});
+  }
+  // 两句均有终止标点时，首词仍只读取第一个边界之前的普通词。
+  if(index===0&&special){
+    const word=/^([\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*)[。！][A-Za-z0-9\u4e00-\u9fa5]+[。！]$/u.exec(text)?.[1];
+    if(word){
+      matchNativeSentenceSpecial('A',special);
+      if(!special.entries.some((entry)=>text.startsWith(entry)||entry.startsWith(word))){
+        const attribute=1|(/[0-9]/u.test(word)?2:0);
+        return Object.freeze({status:0,type:3,start:0,length:word.length,attribute,flags:0,end:word.length});
+      }
+    }
   }
   // 句中边界只覆盖已核对的标点与后续字母数字/汉字，不包含英文句点。
   if(index===0&&special){

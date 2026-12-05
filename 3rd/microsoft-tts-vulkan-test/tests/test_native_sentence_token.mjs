@@ -98,5 +98,5 @@ test('受限中文终止标点后独立预读普通词',()=>{
   assert.deepEqual(projectNativeSentenceToken('甲。乙A1',2,{special}),{status:0,type:3,start:2,length:3,attribute:3,flags:0,end:5});
   assert.deepEqual(projectNativeSentenceToken('甲！123',2,{special}),{status:0,type:3,start:2,length:3,attribute:2,flags:0,end:5});
   assert.throws(()=>projectNativeSentenceToken('甲。特殊',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
-  assert.throws(()=>projectNativeSentenceToken('甲。乙。',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.deepEqual(projectNativeSentenceToken('甲。乙。',2,{special}),{status:0,type:3,start:2,length:1,attribute:1,flags:0,end:3});
 });

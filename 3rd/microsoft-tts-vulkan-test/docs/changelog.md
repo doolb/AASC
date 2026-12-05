@@ -465,3 +465,5 @@
 - ✅ [2026-12-05] 将受限独立中文拆段接入类别词链研究：`native_kind_request.mjs` 独立生成段落和源偏移，`compare_kind_raw_pipeline.mjs --independent` 对照 4 次请求、7 段、11 词和 231 属性（语速 -10/0/10）一致；Python 25 / Node 259 项通过，仍未覆盖完整合成，Wine 默认保留。
 
 - ✅ [2026-12-05] 恢复受限中文句末标点和 EOF：`native_sentence_break.mjs` 独立生成结束状态，`native_kind_request.mjs` 支持带标点单句；129538 个独立句界及两次同次请求对照一致，Python 25 / Node 259 项通过，Wine 默认保留。
+
+- ✅ [2026-12-05] 恢复受限两句中文均带标点的独立拆段：在完整原输入上预读后词并独立扫描末句 EOF，150445 个独立句界、560801 个词元事件和同次请求 2 段/4 词/84 属性对照一致；Python 25 / Node 259 项通过，Wine 默认保留。

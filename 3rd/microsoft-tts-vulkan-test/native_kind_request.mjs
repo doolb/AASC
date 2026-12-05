@@ -12,14 +12,14 @@ import {projectNativeSingleWordBreak,projectNativeHanTerminalBreak} from './nati
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
 /** 不读取原拆段的受限中文请求分段；其他输入明确拒绝。 */
 export function splitNativeKindRequest(text,{special}={}){
-  if(typeof text!=='string'||!special||text.length>499||!/^([\u4e00-\u9fa5]+)(?:[。！][\u4e00-\u9fa5]+|[。！])?$/u.test(text))throw invalid();
+  if(typeof text!=='string'||!special||text.length>499||!/^[\u4e00-\u9fa5]+(?:[。！][\u4e00-\u9fa5]+)?[。！]?$/u.test(text))throw invalid();
   if(/^[\u4e00-\u9fa5]+$/u.test(text)){
     const scan=projectNativeSingleWordBreak(text,{special});if(scan.length!==text.length||scan.flag!==0)throw invalid();return [text];
   }
   const first=projectNativeHanTerminalBreak(text,{special});if(first.flag!==1||first.length<1||first.length>text.length)throw invalid();
   if(first.length===text.length)return [text];
-  const head=text.slice(0,first.length),tail=text.slice(first.length),last=projectNativeSingleWordBreak(tail,{special});
-  if(last.length!==tail.length||last.flag!==0)throw invalid();return [head,tail];
+  const head=text.slice(0,first.length),tail=text.slice(first.length),last=/[。！]$/u.test(tail)?projectNativeHanTerminalBreak(tail,{special}):projectNativeSingleWordBreak(tail,{special});
+  if(last.length!==tail.length||last.flag!==Number(/[。！]$/u.test(tail)))throw invalid();return [head,tail];
 }
 /** 仅接受原文本和词数量保持不变的实体规范化。 */
 export function collectNativeKindAttributes(result){
