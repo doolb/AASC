@@ -1,6 +1,8 @@
 #include "vision-encoder.h"
 #include "vision-attention.h"
 #include "vision-layout.h"
+#include "qwen35_vit_loader.h"
+#include "qwen35_vit_vk.h"
 #include <MNN/expr/ExprCreator.hpp>
 #include <core/TensorUtils.hpp>
 #include <core/Backend.hpp>
@@ -43,58 +45,81 @@ VARP readImage(const std::string& file) {
     return MNN::CV::cvtColor(decoded, MNN::CV::COLOR_RGB2BGR);
 }
 }
+VisionEncoder::VisionEncoder() = default;
+VisionEncoder::~VisionEncoder() = default;
+
 void VisionEncoder::load(const std::string& directory, bool reference) {
     directory_ = directory;
     executor_ = Executor::newExecutor(MNN_FORWARD_CPU, BackendConfig{}, 2);
     ExecutorScope scope(executor_);
-    ScheduleConfig gpu; gpu.type = MNN_FORWARD_VULKAN; gpu.numThread = 2;
-#ifdef AASC_GPU_TEST_REFERENCE
-    reference_ = reference;
-    if (reference) gpu.type = MNN_FORWARD_CPU;
-#else
-    if (reference) throw std::runtime_error("正式视觉执行器不提供CPU模式");
-#endif
-    BackendConfig precision; precision.precision = BackendConfig::Precision_High; gpu.backendConfig = &precision;
-    gpu_.reset(Executor::RuntimeManager::createRuntimeManager(gpu));
-    if (!gpu_) throw std::runtime_error("MNN Vulkan视觉runtime不可用");
-    gpu_->setMode(Interpreter::Session_Debug);
     ScheduleConfig cpu; cpu.type = MNN_FORWARD_CPU; cpu.numThread = 1;
     host_.reset(Executor::RuntimeManager::createRuntimeManager(cpu));
     Module::Config config; config.shapeMutable = true; config.rearrange = true;
-    vision_.reset(reference ? Module::load({}, {}, (directory + "/visual.mnn").c_str(), gpu_, &config)
-        : loadVisionWithExplicitAttention(directory + "/visual.mnn", gpu_, config));
     positions_.reset(Module::load({"position_ids"}, {"/rotary/Gather_output_0"}, (directory + "/llm.mnn").c_str(), host_, &config));
-    if (!vision_ || !positions_) throw std::runtime_error("视觉GPU或位置子图加载失败");
-    executor_->setCallBack([](const std::vector<Tensor*>&, const OperatorInfo*) { return true; },
-        [this](const std::vector<Tensor*>& output, const OperatorInfo* info) {
-            const std::set<std::string> heavy{"Convolution", "ConvolutionDepthwise", "MatMul", "Attention", "Softmax", "LayerNorm", "While"};
-            if (!heavy.count(info->type())) return true;
-            for (auto tensor : output) {
-                auto backend = TensorUtils::getDescribeOrigin(tensor)->getBackend();
-                if (!backend) continue;
-                if (backend->type() == MNN_FORWARD_VULKAN) ++gpuHeavy_; else ++cpuHeavy_;
+    if (!positions_) throw std::runtime_error("视觉位置子图加载失败");
+
 #ifdef AASC_GPU_TEST_REFERENCE
-                if (diagnostic && tensor->getType().code == halide_type_float) {
-                    Tensor host(tensor, Tensor::CAFFE);
-                    if (tensor->copyToHostTensor(&host)) diagnostic(info->name(), std::vector<float>(host.host<float>(), host.host<float>() + host.elementSize()));
-                }
+    reference_ = reference;
+    if (reference) {
+        // 仅用于独立数值对照测试的 MNN CPU 参考路径
+        ScheduleConfig refCfg; refCfg.type = MNN_FORWARD_CPU; refCfg.numThread = 2;
+        BackendConfig precision; precision.precision = BackendConfig::Precision_High; refCfg.backendConfig = &precision;
+        gpu_.reset(Executor::RuntimeManager::createRuntimeManager(refCfg));
+        if (!gpu_) throw std::runtime_error("MNN CPU 视觉参考 runtime 不可用");
+        vision_.reset(Module::load({}, {}, (directory + "/visual.mnn").c_str(), gpu_, &config));
+        if (!vision_) throw std::runtime_error("视觉 CPU 参考模型加载失败");
+        return;
+    }
+#else
+    if (reference) throw std::runtime_error("正式视觉执行器不提供CPU模式");
 #endif
-            }
-            return true;
-        });
+
+    // 正式桌面 GPU 路径：使用自研 Vulkan Compute ViT（含 GPU 双线性缩放 + patchify，不依赖 MNN Vulkan）
+    vitModel_ = std::make_unique<Qwen35VitModel>();
+    if (!vitModel_->load(directory)) throw std::runtime_error("自研 Vulkan 视觉模型 visual.mnn 加载失败");
+    vitVk_ = std::make_unique<Qwen35VitVkRuntime>();
+    if (!vitVk_->init(*vitModel_, 1024, 2048 * 2048)) throw std::runtime_error("自研 Vulkan 视觉运行时初始化失败");
 }
 ImageFeatures VisionEncoder::encode(const std::string& file) {
     ExecutorScope scope(executor_);
     auto image = readImage(file);
     if (image == nullptr) throw std::runtime_error("图片解码失败");
+    const auto imageInfo = image->getInfo();
+    if (!imageInfo || imageInfo->dim.size() != 3) throw std::runtime_error("图片尺寸读取失败");
+    const int srcH = imageInfo->dim[0], srcW = imageInfo->dim[1];
+    const auto target = chooseVisionGrid(srcW, srcH);
+    constexpr int patch = 16, merge = 2;
+    const int gridH = target.height * merge, gridW = target.width * merge, count = gridH * gridW;
+
+    if (!reference_) {
+        if (!vitVk_) throw std::runtime_error("自研 Vulkan 视觉运行时未初始化");
+        // 原图按 NHWC 读取 BGR 像素并打包为线性 RGBA8 送入 GPU，由 vit_resize_patchify.comp 完成 GPU 双线性缩放、归一化与 patch 重排
+        auto bgrNhwc = _Convert(image, NHWC);
+        const auto* bgrPtr = bgrNhwc->readMap<uint8_t>();
+        if (!bgrPtr) throw std::runtime_error("图片像素读取失败");
+        const size_t pixelCount = static_cast<size_t>(srcW) * static_cast<size_t>(srcH);
+        std::vector<uint8_t> rgba(pixelCount * 4);
+        for (size_t i = 0; i < pixelCount; ++i) {
+            rgba[i * 4 + 0] = bgrPtr[i * 3 + 2]; // R
+            rgba[i * 4 + 1] = bgrPtr[i * 3 + 1]; // G
+            rgba[i * 4 + 2] = bgrPtr[i * 3 + 0]; // B
+            rgba[i * 4 + 3] = 255;               // A
+        }
+        ImageFeatures result;
+        result.height = target.height;
+        result.width = target.width;
+        if (!vitVk_->encode_rgba(rgba.data(), srcW, srcH, gridW, gridH, result.embedding)) {
+            throw std::runtime_error("自研 Vulkan 视觉编码执行失败");
+        }
+        const size_t expected = static_cast<size_t>(target.height) * target.width * 1024;
+        if (result.embedding.size() != expected) throw std::runtime_error("视觉特征维度不匹配");
+        for (const auto value : result.embedding) if (!std::isfinite(value)) throw std::runtime_error("GPU视觉输出非有限数值");
+        return result;
+    }
+
     const auto info = vision_->getInfo();
     if (info->inputNames.size() != 5 || info->inputNames[3] != "idx_tensor")
         throw std::runtime_error("当前GPU图像入口要求固定Qwen3.5视觉模型");
-    const auto imageInfo = image->getInfo();
-    if (!imageInfo || imageInfo->dim.size() != 3) throw std::runtime_error("图片尺寸读取失败");
-    const auto target = chooseVisionGrid(imageInfo->dim[1], imageInfo->dim[0]);
-    constexpr int patch = 16, merge = 2;
-    const int gridH = target.height * merge, gridW = target.width * merge, count = gridH * gridW;
     image = MNN::CV::resize(image, {gridW * patch, gridH * patch}, 0, 0, MNN::CV::INTER_LINEAR, MNN::CV::COLOR_BGR2RGB,
         {127.5f, 127.5f, 127.5f}, {1.f / 127.5f, 1.f / 127.5f, 1.f / 127.5f});
     image = _Convert(_Unsqueeze(image, {0}), NCHW);

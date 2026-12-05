@@ -1,5 +1,56 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## PC GPU 集成自研 Vulkan ViT 与 Android 端大图降采样（2026-12-05）
+
+```text
+prepare-gpu-inference.js :: generateShaders()
+  → 新增 vit_shaders_spv 组：编译并 spirv-val 校验 6 个 vit_*.comp 着色器生成 vit_shaders_spv.h
+
+Qwen35VitVkRuntime (3rd/mnn-llm-test/vk_llm/qwen35_vit_vk.h/.cpp)
+  → init(): 跳过 VK_PHYSICAL_DEVICE_TYPE_CPU 软件设备，优先独立/集成硬件 GPU；
+            buf_rgba_ 初始按 2048x2048 (16 MB) 分配
+  → encode_rgba(rgba, src_w, src_h, grid_w, grid_h, out):
+      → 若 src_w * src_h > max_src_pixels_ 且 <= 32,000,000：
+          按需重建扩容 buf_rgba_ 并原地更新 ds_resize_ 描述符
+      → 单次 CommandBuffer 串联：
+          vit_resize_patchify (GPU 双线性缩放 + 归一化 + 2x2 patchify)
+          → patch_embed (32x32 共享内存分块 Q4 GEMM)
+          → vit_pos_embed
+          → 12 × ViT Block (LayerNorm → Q/K/V → 2D RoPE → 零屏障 SIMD8 FlashAttention → O_proj+res → LayerNorm → fc1+GELU → fc2+res)
+          → PatchMerger (LayerNorm → fc1+GELU_exact → fc2 → [merged, 1024])
+
+VisionEncoder (src/native/gpu-inference/vision-encoder.h/.cpp)
+  → load(directory, reference=false):
+      → 正式 GPU 路径加载 Qwen35VitModel + Qwen35VitVkRuntime（不再创建 MNN Vulkan 视觉 RuntimeManager）
+      → 保留 positions_（CPU MNN 轻量 mRoPE 子图）与 AASC_GPU_TEST_REFERENCE 的 MNN CPU 对照路径
+  → encode(file):
+      → readImage(file) 解码原图（PNG/JPEG/WebP）→ cvtColor(BGR2RGBA)
+      → chooseVisionGrid(w, h) 计算目标网格（32px 对齐，最多 169 tokens）
+      → vitVk_.encode_rgba(rgba, w, h, gridW, gridH, embedding)，校验维度与有限数值
+
+Android LlmImageFileStore.materialize(dataUrl) (MnnLlmModelManager.kt)
+  → 解析 data URL Base64 字节
+  → BitmapFactory.Options(inJustDecodeBounds=true) 读取原图宽高
+  → 若 W * H > 1024 * 1024：
+      → 计算 2 的幂次 inSampleSize 硬件降采样解码，再等比 createScaledBitmap 至总像素 <= 1024 * 1024（宽高对齐 >= 1）
+  → 输出压缩 JPEG (quality=90) 临时文件供 MNN imgcodecs 读取，及时 recycle 中间 Bitmap
+```
+
+## 放宽 LLM 网关单图大小上限（2026-12-05）
+
+```text
+server-app.js
+  → express.json({ limit: '100mb' })  // 支持单次最多 4 张大图 + Base64 膨胀
+
+llm-gateway-service.js
+  → LLM_IMAGE_MAX_BYTES = 25 * 1024 * 1024           // 单张原始图片 <= 25 MB
+  → LLM_IMAGE_MAX_DATA_URL_LENGTH = 35 * 1024 * 1024 // Base64 data URL <= 35 MB
+  → 零重编码透传原图，由下游 ViT 推理前直接缩放至目标网格
+
+desktop-llm-executor.js
+  → 单张解码后图片字节数校验放宽至 <= 25 * 1024 * 1024
+```
+
 ## PC GPU 轻量采样器防复读与 `</think>` 修复（2026-12-05）
 
 ```text

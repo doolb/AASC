@@ -539,7 +539,7 @@ function getLlmDefaultModelMappingValidationContext() {
 }
 
 const llmRouter = new LlmRouter({
-    preferredDisplayId: '@server-gpu',
+    preferredDisplayId: 'server-gpu',
     maxQueueLength: config.get('llm.maxQueueLength', 16),
     logger: (event, data) => log('LLM', `${event}: ${JSON.stringify(data)}`)
 });
@@ -3360,7 +3360,7 @@ app.use('/js/lib', (req, res, next) => {
         return express.static(directory)(req, res, next);
     } catch (error) { next(error); }
 });
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({ limit: '100mb' }));
 
 require('../modules/media/user-media-routes').registerUserMediaRoutes(app, { service: userMediaService, getToken: () => config.get('media.userMediaCaptureToken', '') });
 require('../modules/media/browser-media-routes').registerBrowserMediaRoutes(app, { service: require('../modules/media/browser-media-registry').browserMedia, getToken: () => process.env.AASC_BROWSER_MEDIA_API_TOKEN });
@@ -5266,7 +5266,7 @@ const asrExecutorRouter = createAsrExecutorRouter({
             );
             log('语音', logMessage, {
                 displayId: context?.displayId || undefined,
-                source: 'server:@server-gpu',
+                source: 'server:server-gpu',
                 scope: 'single'
             });
             return result;

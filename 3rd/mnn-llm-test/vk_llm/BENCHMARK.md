@@ -36,6 +36,25 @@
 | **自研 OpenGL MRT4-FP16 (Split-K=8)** | **0.999941 ~ 0.999982** | **6 / 6** | 11.79 tok/s (27tok: **23.09 tok/s**) | 1.66 ~ 1.95 tok/s | 511.9 ~ 602.9 ms/tok | 545.8 ~ 662.9 MB |
 | **自研 CPU FP32 (2 线程)** | 1.000000 | 基线 | 1.57 tok/s | 1.10 tok/s | 909.1 ms/tok | — |
 
+### 2.1 Qwen3.5 视觉编码器（`visual.mnn`，12 层 ViT + PatchMerger，63.1 MB）本机实测（2026-12-05）
+
+- 测试输入：`416×416` → `26×26` 网格（`676` patches → `169` merged tokens，输出 `169 × 1024 = 173,056` floats）；另测 `4000×3000`（4K）原图经 GPU 双线性缩放直入 ViT（无 JPEG 重编码）。
+
+| 后端方案 | 余弦相似度 (vs MNN CPU) | 最大绝对误差 | `416×416` 稳态耗时 | 加速比 (vs MNN Vulkan / CPU) |
+| :--- | :---: | :---: | :---: | :---: |
+| **自研 Vulkan ViT（32×32 共享内存分块 GEMM + 零屏障 SIMD8 FlashAttention + GPU 缩放）** | **0.99996694** | **0.041157** | **3,642 ~ 3,656 ms** | **2.66× / 3.05×** |
+| *自研 Vulkan ViT（初版 1×8 GEMV + 64 线程双屏障 Attention）* | *0.9726* | *1.348* | *8,990 ms* | *1.08× / 1.24×* |
+| *自研 Vulkan ViT（4×4 vec4 16 累加器，HD 610 寄存器溢出）* | *0.99996693* | *0.041208* | *4,616 ms* | *2.10× / 2.41×* |
+| **官方 MNN Vulkan（当前正式 `vision-encoder.cpp`，FP32 + Session_Debug）** | 0.9999+ | — | 9,709 ms | 1.00× / 1.14× |
+| **官方 MNN CPU（Celeron 3865U 2 核）** | 1.00000000 | 基线 | 11,116 ms | 0.87× / 1.00× |
+
+- **4K 原图直缩实测**：将 `4000×3000`（48 MB RGBA）直接上传并由 `vit_resize_patchify.comp` 在 GPU 上双线性缩放到 `26×26` 网格，总耗时较 `416×416` 仅增加 **~12 ms**（零 CPU 缩放、零 JPEG 重编码）。
+- **构建与复现**：
+  ```bash
+  bash 3rd/mnn-llm-test/vk_llm/build_vit_linux.sh
+  3rd/mnn-llm-test/vk_llm/build/vk_vit_bench res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn "" 416 416 26 26 5
+  ```
+
 ---
 
 ## 3. 核心架构与工程经验总结

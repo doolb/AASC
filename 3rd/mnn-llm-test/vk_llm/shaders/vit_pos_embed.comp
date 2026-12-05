@@ -1,0 +1,37 @@
+#version 450
+// Qwen3.5 ViT 2D 双线性插值位置编码叠加 (48x48 pos_embed -> [count, dim])
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) buffer          XBuf   { float X[]; };
+layout(set = 0, binding = 1) readonly buffer PosBuf { float Pos[]; };
+layout(set = 0, binding = 2) readonly buffer IdxBuf { int Idx[]; };
+layout(set = 0, binding = 3) readonly buffer WtBuf  { float Wt[]; };
+
+layout(push_constant) uniform PC {
+    int count;
+    int dim;
+} pc;
+
+void main() {
+    int token = int(gl_WorkGroupID.x);
+    int d = int(gl_WorkGroupID.y) * 64 + int(gl_LocalInvocationID.x);
+    if (token >= pc.count || d >= pc.dim) return;
+
+    int i0 = Idx[0 * pc.count + token];
+    int i1 = Idx[1 * pc.count + token];
+    int i2 = Idx[2 * pc.count + token];
+    int i3 = Idx[3 * pc.count + token];
+
+    float w0 = Wt[0 * pc.count + token];
+    float w1 = Wt[1 * pc.count + token];
+    float w2 = Wt[2 * pc.count + token];
+    float w3 = Wt[3 * pc.count + token];
+
+    float pe = Pos[i0 * pc.dim + d] * w0
+             + Pos[i1 * pc.dim + d] * w1
+             + Pos[i2 * pc.dim + d] * w2
+             + Pos[i3 * pc.dim + d] * w3;
+
+    X[token * pc.dim + d] += pe;
+}

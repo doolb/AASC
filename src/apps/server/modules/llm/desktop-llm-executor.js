@@ -71,7 +71,7 @@ class DesktopLlmExecutor {
                     const match = /^data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/]+={0,2})$/iu.exec(url || '');
                     if (!match || ++imageCount > 4) throw new Error('图片数据或数量无效');
                     const bytes = Buffer.from(match[2], 'base64');
-                    if (!bytes.length || bytes.length > 6 * 1024 * 1024) throw new Error('图片大小无效');
+                    if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('图片大小无效');
                     const file = path.join(directory, `${imageCount}.${match[1].split('/')[1]}`);
                     await fs.promises.writeFile(file, bytes);
                     parts.push(`<img>${file}</img>`);

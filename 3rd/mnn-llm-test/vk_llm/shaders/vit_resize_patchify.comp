@@ -1,0 +1,71 @@
+#version 450
+// Qwen3.5 ViT GPU 双线性缩放 + 归一化 + 2x2 merge 块 patch 重排
+// 直接将解码后的 RGBA8 原图在 GPU 上缩放到 (grid_w*16, grid_h*16) 并输出 [count, 1536]
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ImgBuf   { uint RGBA[]; };
+layout(set = 0, binding = 1) writeonly buffer PatchBuf { float P[]; };
+
+layout(push_constant) uniform PC {
+    int src_w;
+    int src_h;
+    int grid_w;
+    int grid_h;
+} pc;
+
+vec3 load_rgb(int x, int y) {
+    int cx = clamp(x, 0, pc.src_w - 1);
+    int cy = clamp(y, 0, pc.src_h - 1);
+    uint px = RGBA[cy * pc.src_w + cx];
+    return vec3(float(px & 255u), float((px >> 8u) & 255u), float((px >> 16u) & 255u));
+}
+
+void main() {
+    int index = int(gl_WorkGroupID.x);
+    int count = pc.grid_w * pc.grid_h;
+    if (index >= count) return;
+
+    int tid = int(gl_LocalInvocationID.x); // 0..255 -> 16x16 patch
+    int py = tid >> 4;
+    int px = tid & 15;
+
+    // 与 vision-encoder.cpp 中 2x2 merge 块顺序严格一致
+    int merge_idx = index >> 2;
+    int sub = index & 3;
+    int half_gw = pc.grid_w >> 1;
+    int bw = merge_idx % half_gw;
+    int bh = merge_idx / half_gw;
+    int h = (bh << 1) + (sub >> 1);
+    int w = (bw << 1) + (sub & 1);
+
+    int dst_w = pc.grid_w << 4;
+    int dst_h = pc.grid_h << 4;
+    int dx = (w << 4) + px;
+    int dy = (h << 4) + py;
+
+    // OpenCV / MNN INTER_LINEAR 半像素中心采样
+    float sx = (float(dx) + 0.5) * float(pc.src_w) / float(dst_w) - 0.5;
+    float sy = (float(dy) + 0.5) * float(pc.src_h) / float(dst_h) - 0.5;
+    int x0 = int(floor(sx));
+    int y0 = int(floor(sy));
+    float fx = sx - float(x0);
+    float fy = sy - float(y0);
+
+    vec3 c00 = load_rgb(x0,     y0);
+    vec3 c10 = load_rgb(x0 + 1, y0);
+    vec3 c01 = load_rgb(x0,     y0 + 1);
+    vec3 c11 = load_rgb(x0 + 1, y0 + 1);
+
+    vec3 rgb = mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+    vec3 norm = (rgb - vec3(127.5)) * (1.0 / 127.5);
+
+    // 输出布局: [index][c in 0..2][t in 0..1][py in 0..15][px in 0..15]
+    int base = index * 1536 + tid;
+    P[base + 0]    = norm.r;
+    P[base + 256]  = norm.r;
+    P[base + 512]  = norm.g;
+    P[base + 768]  = norm.g;
+    P[base + 1024] = norm.b;
+    P[base + 1280] = norm.b;
+}

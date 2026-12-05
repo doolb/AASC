@@ -14,6 +14,21 @@ function normalizeModelId(value) {
     return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+/**
+ * 解析模型名末尾的定向设备后缀 `<modelName>(@<deviceId>)`。
+ * 未携带合法后缀时返回原模型名且 displayId 为 null。
+ */
+function parseModelTarget(rawModelName) {
+    const normalized = normalizeModelId(rawModelName);
+    if (!normalized) return { modelName: null, displayId: null };
+    const match = /^(.*?)\(\s*@([^()]+?)\s*\)$/u.exec(normalized);
+    if (!match) return { modelName: normalized, displayId: null };
+    const modelName = normalizeModelId(match[1]);
+    const displayId = normalizeModelId(match[2]);
+    if (!modelName || !displayId) return { modelName: normalized, displayId: null };
+    return { modelName, displayId };
+}
+
 function normalizeUsage(usage) {
     if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
     const toCount = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
@@ -48,8 +63,9 @@ function getHeader(headers, name) {
     return entry ? entry[1] : null;
 }
 
-const LLM_IMAGE_MAX_DATA_URL_LENGTH = 8 * 1024 * 1024;
-const LLM_IMAGE_MAX_BYTES = 6 * 1024 * 1024;
+// 单张原图上限 25 MB（Base64 膨胀约 4/3，data URL 上限 35 MB），零重编码透传至 ViT 前直接缩放。
+const LLM_IMAGE_MAX_DATA_URL_LENGTH = 35 * 1024 * 1024;
+const LLM_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 const LLM_IMAGE_MAX_COUNT = 4;
 const LLM_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 
@@ -287,7 +303,8 @@ class LlmGatewayService {
 
     validateRequest(protocol, body, headers = {}) {
         const normalized = normalizePayload(protocol, body);
-        const modelId = this.resolveRequestedModelId(normalized.modelId);
+        const parsedTarget = parseModelTarget(normalized.modelId);
+        const modelId = this.resolveRequestedModelId(parsedTarget.modelName);
         if (!modelId || !this.hasModel(modelId)) {
             throw createGatewayError(
                 `未知 LLM 模型: ${normalized.modelId}`,
@@ -295,6 +312,7 @@ class LlmGatewayService {
                 400
             );
         }
+        const headerDisplayId = normalizeModelId(getHeader(headers, 'X-AASC-Display-Id'));
         return {
             requestId: this.generateRequestId(),
             protocol,
@@ -302,7 +320,7 @@ class LlmGatewayService {
             modelId,
             stream: normalized.stream,
             payload: { ...normalized.payload, model: modelId },
-            displayId: normalizeModelId(getHeader(headers, 'X-AASC-Display-Id'))
+            displayId: parsedTarget.displayId || headerDisplayId
         };
     }
 
@@ -463,33 +481,48 @@ class LlmGatewayService {
     createModelsResponse() {
         const manifest = this.modelManifestService.createManifest({ includeIncomplete: true });
         const statuses = this.router.listDisplayStatuses();
-        return {
-            object: 'list',
-            data: manifest.models.map((model) => {
-                const displayIds = statuses
-                    .filter((display) => display.supported && display.selectedModelId === model.modelId)
-                    .map((display) => display.displayId);
-                const readyDisplayIds = statuses
-                    .filter((display) => display.ready && display.selectedModelId === model.modelId)
-                    .map((display) => display.displayId);
-                return {
-                    id: model.modelId,
+        const created = Math.floor(Date.now() / 1000);
+        const data = [];
+        for (const model of manifest.models) {
+            const displayIds = statuses
+                .filter((display) => display.supported && display.selectedModelId === model.modelId)
+                .map((display) => display.displayId);
+            const readyDisplayIds = statuses
+                .filter((display) => display.ready && display.selectedModelId === model.modelId)
+                .map((display) => display.displayId);
+            const baseMetadata = {
+                displayName: model.displayName,
+                engine: model.engine,
+                architecture: model.architecture,
+                revision: model.revision,
+                aliases: model.aliases || [],
+                displayIds,
+                readyDisplayIds,
+                selectedDisplayIds: displayIds
+            };
+            data.push({
+                id: model.modelId,
+                object: 'model',
+                created,
+                owned_by: 'aasc',
+                metadata: baseMetadata
+            });
+            // 为当前已就绪设备追加定向模型项，便于无法设置自定义请求头的 OpenAI 客户端直接选设备。
+            for (const displayId of readyDisplayIds) {
+                data.push({
+                    id: `${model.modelId}(@${displayId})`,
                     object: 'model',
-                    created: Math.floor(Date.now() / 1000),
+                    created,
                     owned_by: 'aasc',
                     metadata: {
-                        displayName: model.displayName,
-                        engine: model.engine,
-                        architecture: model.architecture,
-                        revision: model.revision,
-                        aliases: model.aliases || [],
-                        displayIds,
-                        readyDisplayIds,
-                        selectedDisplayIds: displayIds
+                        ...baseMetadata,
+                        baseModelId: model.modelId,
+                        targetDisplayId: displayId
                     }
-                };
-            })
-        };
+                });
+            }
+        }
+        return { object: 'list', data };
     }
 
     createChatUsageChunk(request, result) {
@@ -567,5 +600,6 @@ module.exports = {
     createOpenAiErrorBody,
     normalizeChunkText,
     normalizeUsage,
-    normalizePayload
+    normalizePayload,
+    parseModelTarget
 };

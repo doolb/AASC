@@ -1,5 +1,21 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## PC GPU 正式集成自研 Vulkan ViT 与 Android 端大图降采样（2026-12-05）
+
+- 正式桌面多模态视觉编码器（`src/native/gpu-inference/vision-encoder.h/.cpp`）由官方 MNN Vulkan 切换为自研 Vulkan Compute ViT（`3rd/mnn-llm-test/vk_llm/qwen35_vit_loader.h/.cpp` + `qwen35_vit_vk.h/.cpp` + 6 个 `vit_*.comp` 着色器，经 `scripts/ops/prepare-gpu-inference.js` 统一编译校验）：
+  - 原图经 `readImage` 解码（PNG/JPEG/WebP）后按 NHWC 打包为线性 RGBA8，**不做 CPU 缩放**，直接由 `vit_resize_patchify.comp` 在 GPU 上完成双线性缩放、归一化与 2×2 merge patch 重排，随后串联 32×32 共享内存分块 INT4 GEMM、2D RoPE 与零屏障 SIMD8 FlashAttention 完成 12 层 ViT + PatchMerger。
+  - `Qwen35VitVkRuntime` 跳过软件 Vulkan（`VK_PHYSICAL_DEVICE_TYPE_CPU`），`buf_rgba_` 初始 16 MB（`2048×2048`）并在遇到超高分辨率原图时按需扩容至最高 32 MP。
+  - 保留 `positions_`（CPU MNN mRoPE 轻量位置子图）与 `aasc-vision-verify` 的 MNN CPU 对照路径；Intel HD Graphics 610 实测 `416×416` `cosine = 0.99979`、`600×400` `cosine = 0.99994`，`aasc-llm-worker` 真实多模态推理 `visionMs = 3,142 ms`（较官方 MNN Vulkan 9.71s 提速 ~3×）。
+- Android 端 `VisionImageCodec.kt` 新增 `decodeDownsampled(maxTargetPixels = 1024*1024, maxBodyBytes = 25MB, maxSourcePixels = 32MP)`：先以 `inSampleSize` 硬件降采样解码，再校正 EXIF 方向并等比缩放到总像素 ≤ `1024×1024`；`MnnLlmModelManager.kt` 的 `LlmImageFileStore` 改为调用 `decodeDownsampled` 并写出压缩 JPEG（quality 90）供 MNN imgcodecs 读取，避免 12MP/48MP 原图在移动端 OOM 与数秒级无损 PNG 写盘。
+
+## 放宽 LLM 网关单图大小上限（2026-12-05）
+
+- 针对高分辨率手机照片/截图触发 `HTTP 400 / LLM_IMAGE_INVALID (LLM 图片数据超过大小限制)` 的问题，保持零 JPEG 重编码透传（由下游 ViT 推理前直接缩放至目标网格），放宽网关与桌面执行器单图大小限制：
+  - `src/apps/server/boot/server-app.js`：`express.json` 请求体上限由 `50mb` 放宽至 `100mb`（覆盖单次最多 4 张大图 + Base64 膨胀）。
+  - `src/apps/server/modules/llm/llm-gateway-service.js`：`LLM_IMAGE_MAX_BYTES` 由 `6 MB` 放宽至 `25 MB`，`LLM_IMAGE_MAX_DATA_URL_LENGTH` 由 `8 MB` 放宽至 `35 MB`。
+  - `src/apps/server/modules/llm/desktop-llm-executor.js`：单张解码后图片字节数上限同步放宽至 `25 MB`。
+- 同时在独立测试目录 `3rd/mnn-llm-test/vk_llm/` 完成 Qwen3.5 视觉编码器（`visual.mnn`）自研 Vulkan Compute 原型（含 ViT 前 GPU 双线性缩放 + patchify、32×32 共享内存分块 INT4 GEMM、零屏障单 Subgroup FlashAttention）的精度对齐与测速验证，见 `3rd/mnn-llm-test/vk_llm/BENCHMARK.md`（本轮尚未替换正式 `vision-encoder.cpp`）。
+
 ## PC GPU 轻量采样器防复读与 `</think>` 修复（2026-12-05）
 
 - `Qwen35VkRuntime` 暴露只读 `logits_ptr()`（直接映射 host-visible `buf_logits_`，零拷贝），`src/native/gpu-inference/llm-worker.cpp` 读取模型 `config.json` 的 `penalty`（默认 `1.1`）、`temperature`（沿用模型配置）、`topK`（`20`）、`topP`（`0.95`），在每次 decode 时对最近 128 个已生成 token 施加 repetition penalty 并执行 Top-K + Temperature + Top-P 采样，解决 Qwen3.5-0.8B 思考模式在纯 greedy argmax 下易陷入复读死循环的问题。

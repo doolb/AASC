@@ -1,0 +1,146 @@
+#version 450
+// Qwen3.5 ViT 32x32 共享内存分块 INT4 GEMM (融合 Bias / Residual / GELU)
+//  - 每个 workgroup (16x8 = 128 线程) 计算 32 输出行 x 32 tokens，每线程 2x4=8 累加器（Intel HD 610 零寄存器溢出）
+//  - 共享内存 sW[32][33] + sX[32][33] 仅约 8.4 KB，高并发占满 12 EU
+
+layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf    { vec4 X4[];  };
+layout(set = 0, binding = 1) buffer          YBuf    { float Y[];  };
+layout(set = 0, binding = 2) readonly buffer WBuf    { uint Wq4[]; };
+layout(set = 0, binding = 3) readonly buffer ZSBuf   { uint Wzs[]; };
+layout(set = 0, binding = 4) readonly buffer BiasBuf { float Bias[]; };
+
+layout(push_constant) uniform PC {
+    int L;
+    int M;
+    int K;
+    int w_u32_off;
+    int zs_off;
+    int bias_off;
+    int group_shift; // 7 for block-128, 6 for block-64
+    int post_op;     // 0=store, 1=add_res, 2=gelu_tanh, 3=gelu_exact
+} pc;
+
+shared float sW[32][33];
+shared float sX[32][33];
+
+float fast_erf(float x) {
+    float s = x < 0.0 ? -1.0 : 1.0;
+    float a = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * a);
+    float poly = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return s * (1.0 - poly * exp(-a * a));
+}
+
+float apply_act(float v, int op) {
+    if (op == 2) {
+        float u = 0.7978845608 * (v + 0.044715 * v * v * v);
+        return 0.5 * v * (1.0 + tanh(u));
+    }
+    if (op == 3) {
+        return 0.5 * v * (1.0 + fast_erf(v * 0.7071067811865475));
+    }
+    return v;
+}
+
+void write_out(int row, int m, float val) {
+    if (row >= pc.L || m >= pc.M) return;
+    int idx = row * pc.M + m;
+    if (pc.post_op == 1) {
+        Y[idx] = Y[idx] + val;
+    } else {
+        Y[idx] = apply_act(val, pc.post_op);
+    }
+}
+
+void main() {
+    int lx = int(gl_LocalInvocationID.x); // 0..15
+    int ly = int(gl_LocalInvocationID.y); // 0..7
+    int tid = (ly << 4) + lx;             // 0..127
+
+    int m0 = int(gl_WorkGroupID.x) * 32;
+    int l0 = int(gl_WorkGroupID.y) * 32;
+
+    int K4 = pc.K >> 2;
+    int K8 = pc.K >> 3;
+    int G  = pc.K >> pc.group_shift;
+    int j_to_g = pc.group_shift - 3;
+
+    int wm = tid >> 2;        // 0..31
+    int wj = tid & 3;         // 0..3 (每线程解包 1 个 uint32 = 8 权重)
+    int w_col = wj << 3;      // 0, 8, 16, 24
+
+    int rm0 = lx << 1;        // 0, 2, ..., 30
+    int rm1 = rm0 + 1;        // 1, 3, ..., 31
+    int rl0 = ly << 2;        // 0, 4, ..., 28
+
+    vec4 acc0 = vec4(0.0);
+    vec4 acc1 = vec4(0.0);
+
+    int gm_load  = m0 + wm;
+    int tok_load = l0 + wm;
+    int rw = pc.w_u32_off + gm_load * K8;
+    int rz = pc.zs_off + gm_load * G;
+
+    for (int k0 = 0; k0 < pc.K; k0 += 32) {
+        if (gm_load < pc.M) {
+            int j = (k0 >> 3) + wj;
+            uint u = Wq4[rw + j];
+            vec2 zs = unpackHalf2x16(Wzs[rz + (j >> j_to_g)]);
+            sW[wm][w_col + 0] = float((u >>  4u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 1] = float((u >>  0u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 2] = float((u >> 12u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 3] = float((u >>  8u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 4] = float((u >> 20u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 5] = float((u >> 16u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 6] = float((u >> 28u) & 15u) * zs.y + zs.x;
+            sW[wm][w_col + 7] = float((u >> 24u) & 15u) * zs.y + zs.x;
+        } else {
+            for (int t = 0; t < 8; ++t) sW[wm][w_col + t] = 0.0;
+        }
+
+        if (tok_load < pc.L) {
+            int base4 = tok_load * K4 + (k0 >> 2) + (wj << 1);
+            vec4 v0 = X4[base4];
+            vec4 v1 = X4[base4 + 1];
+            sX[wm][w_col + 0] = v0.x;
+            sX[wm][w_col + 1] = v0.y;
+            sX[wm][w_col + 2] = v0.z;
+            sX[wm][w_col + 3] = v0.w;
+            sX[wm][w_col + 4] = v1.x;
+            sX[wm][w_col + 5] = v1.y;
+            sX[wm][w_col + 6] = v1.z;
+            sX[wm][w_col + 7] = v1.w;
+        } else {
+            for (int t = 0; t < 8; ++t) sX[wm][w_col + t] = 0.0;
+        }
+
+        barrier();
+
+        for (int kk = 0; kk < 32; ++kk) {
+            float w0 = sW[rm0][kk];
+            float w1 = sW[rm1][kk];
+            vec4 xv = vec4(sX[rl0 + 0][kk], sX[rl0 + 1][kk], sX[rl0 + 2][kk], sX[rl0 + 3][kk]);
+            acc0 += w0 * xv;
+            acc1 += w1 * xv;
+        }
+
+        barrier();
+    }
+
+    int gm0 = m0 + rm0;
+    int gm1 = m0 + rm1;
+    float b0 = (pc.bias_off >= 0 && gm0 < pc.M) ? Bias[pc.bias_off + gm0] : 0.0;
+    float b1 = (pc.bias_off >= 0 && gm1 < pc.M) ? Bias[pc.bias_off + gm1] : 0.0;
+
+    write_out(l0 + rl0 + 0, gm0, acc0.x + b0);
+    write_out(l0 + rl0 + 1, gm0, acc0.y + b0);
+    write_out(l0 + rl0 + 2, gm0, acc0.z + b0);
+    write_out(l0 + rl0 + 3, gm0, acc0.w + b0);
+
+    write_out(l0 + rl0 + 0, gm1, acc1.x + b1);
+    write_out(l0 + rl0 + 1, gm1, acc1.y + b1);
+    write_out(l0 + rl0 + 2, gm1, acc1.z + b1);
+    write_out(l0 + rl0 + 3, gm1, acc1.w + b1);
+}

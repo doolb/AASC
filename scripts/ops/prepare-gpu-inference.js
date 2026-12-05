@@ -45,14 +45,15 @@ async function generateShaders(target) {
             'gfx_ln_apply', 'gfx_qlinear', 'gfx_mha_qk', 'gfx_sm_stats', 'gfx_mha_pv', 'gfx_fsmn', 'gfx_copy', 'gfx_ctc_argmax'],
         vp_shaders_spv: ['vp_conv1x1', 'vp_conv3x3', 'vp_conv1x1_fp16', 'vp_conv3x3_fp16', 'vp_stats_pool'],
         llm_shaders_spv: ['llm_q4_gemv', 'llm_q4_gemm', 'llm_q4_gemv_v2', 'llm_q4_gemm_v2', 'llm_rmsnorm', 'llm_deltanet_conv', 'llm_deltanet_recur',
-            'llm_qk_rope', 'llm_gqa_attn', 'llm_swiglu', 'llm_argmax', 'llm_deepstack']
+            'llm_qk_rope', 'llm_gqa_attn', 'llm_swiglu', 'llm_argmax', 'llm_deepstack'],
+        vit_shaders_spv: ['vit_resize_patchify', 'vit_q4_gemm_v2', 'vit_pos_embed', 'vit_layernorm', 'vit_rope2d', 'vit_attn']
     };
     for (const [header, names] of Object.entries(groups)) {
         let content = '#pragma once\n#include <cstdint>\n';
         for (const name of names) {
             const file = name === 'gfx_fullscreen_vert' ? 'gfx_fullscreen.vert' : `${name}.${name.startsWith('gfx_') ? 'frag' : 'comp'}`;
             const destination = path.join(target, `${name}.spv`);
-            const shaderRoot = name.startsWith('llm_') ? path.join(root, '3rd/mnn-llm-test/vk_llm') : voiceSource;
+            const shaderRoot = (name.startsWith('llm_') || name.startsWith('vit_')) ? path.join(root, '3rd/mnn-llm-test/vk_llm') : voiceSource;
             await run('glslangValidator', ['-V', '--target-env', 'vulkan1.1', '-o', destination, path.join(shaderRoot, 'shaders', file)]);
             await run('spirv-val', ['--target-env', 'vulkan1.1', destination]);
             const bytes = await fs.promises.readFile(destination);

@@ -27,7 +27,9 @@ else()
     if(MNN_DESKTOP_LIBRARY)
         set(MNN_SOURCE "${AASC_ROOT}/build/third_party/MNN")
         set(QWEN_SOURCE "${AASC_ROOT}/3rd/mnn-llm-test/vk_llm")
-        add_executable(aasc-llm-worker llm-worker.cpp vision-encoder.cpp vision-attention.cpp "${QWEN_SOURCE}/qwen35_loader.cpp" "${QWEN_SOURCE}/qwen35_vk.cpp"
+        add_executable(aasc-llm-worker llm-worker.cpp vision-encoder.cpp vision-attention.cpp
+            "${QWEN_SOURCE}/qwen35_loader.cpp" "${QWEN_SOURCE}/qwen35_vk.cpp"
+            "${QWEN_SOURCE}/qwen35_vit_loader.cpp" "${QWEN_SOURCE}/qwen35_vit_vk.cpp"
             "${MNN_SOURCE}/transformers/llm/engine/src/tokenizer/tokenizer.cpp"
             "${MNN_SOURCE}/transformers/llm/engine/src/tokenizer/unicode.cpp"
             "${MNN_SOURCE}/transformers/llm/engine/src/tokenizer/unicode_data.cpp")
@@ -37,10 +39,11 @@ else()
             "${MNN_SOURCE}/transformers/llm/engine/src" "${MNN_SOURCE}/tools/cv/include" "${MNN_SOURCE}/3rd_party" "${QWEN_SOURCE}")
         target_link_libraries(aasc-llm-worker PRIVATE aasc_gpu_audio "${MNN_DESKTOP_LIBRARY}" ${CMAKE_DL_LIBS})
         set_target_properties(aasc-llm-worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" BUILD_RPATH "$ORIGIN/../lib")
-        add_executable(aasc-vision-verify vision-verify.cpp vision-encoder.cpp vision-attention.cpp)
+        add_executable(aasc-vision-verify vision-verify.cpp vision-encoder.cpp vision-attention.cpp
+            "${QWEN_SOURCE}/qwen35_vit_loader.cpp" "${QWEN_SOURCE}/qwen35_vit_vk.cpp")
         target_compile_definitions(aasc-vision-verify PRIVATE AASC_GPU_TEST_REFERENCE=1)
         target_include_directories(aasc-vision-verify PRIVATE "${MNN_SOURCE}/include" "${MNN_SOURCE}/source"
-            "${MNN_SOURCE}/tools/cv/include" "${MNN_SOURCE}/schema/current" "${MNN_SOURCE}/3rd_party/flatbuffers/include")
+            "${MNN_SOURCE}/tools/cv/include" "${MNN_SOURCE}/schema/current" "${MNN_SOURCE}/3rd_party/flatbuffers/include" "${QWEN_SOURCE}")
         target_link_libraries(aasc-vision-verify PRIVATE aasc_gpu_audio "${MNN_DESKTOP_LIBRARY}" ${CMAKE_DL_LIBS})
         set_target_properties(aasc-vision-verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     endif()

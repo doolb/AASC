@@ -1,0 +1,35 @@
+#version 450
+// Qwen3.5 ViT 2D RoPE 原地旋转 Q 和 K ([count, num_heads, 64])
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) buffer          QBuf      { float Q[]; };
+layout(set = 0, binding = 1) buffer          KBuf      { float K[]; };
+layout(set = 0, binding = 2) readonly buffer CosSinBuf { vec2 CS[]; }; // [count, 32] = (cos, sin)
+
+layout(push_constant) uniform PC {
+    int count;
+    int num_heads;
+    int head_dim; // 64
+} pc;
+
+void main() {
+    int token = int(gl_WorkGroupID.x);
+    int head = int(gl_WorkGroupID.y);
+    int d = int(gl_LocalInvocationID.x); // 0..31
+    int half_d = pc.head_dim >> 1;
+    if (token >= pc.count || head >= pc.num_heads || d >= half_d) return;
+
+    vec2 cs = CS[token * half_d + d];
+    int base = (token * pc.num_heads + head) * pc.head_dim;
+
+    float q0 = Q[base + d];
+    float q1 = Q[base + d + half_d];
+    Q[base + d]          = q0 * cs.x - q1 * cs.y;
+    Q[base + d + half_d] = q1 * cs.x + q0 * cs.y;
+
+    float k0 = K[base + d];
+    float k1 = K[base + d + half_d];
+    K[base + d]          = k0 * cs.x - k1 * cs.y;
+    K[base + d + half_d] = k1 * cs.x + k0 * cs.y;
+}

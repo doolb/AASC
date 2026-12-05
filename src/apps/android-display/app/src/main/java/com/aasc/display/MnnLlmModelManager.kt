@@ -1050,7 +1050,7 @@ private class LlmImageException(
     message: String
 ) : IllegalArgumentException(message)
 
-/** 将受信任的 data URL 转成 MNN imgcodecs 可读取的 PNG 临时文件。 */
+/** 将受信任的 data URL 降采样至总像素 <= 1024x1024 并转成 MNN imgcodecs 可读取的 JPEG 临时文件。 */
 private class LlmImageFileStore(
     private val root: File,
     requestId: String
@@ -1060,15 +1060,15 @@ private class LlmImageFileStore(
 
     fun materialize(dataUrl: String): String {
         val bitmap = try {
-            VisionImageCodec.decode(dataUrl)
+            VisionImageCodec.decodeDownsampled(dataUrl)
         } catch (error: Exception) {
             throw LlmImageException("LLM_IMAGE_INVALID", error.message ?: "LLM 图片无法解码")
         }
-        val target = File(directory, "image-${sequence++}.png")
+        val target = File(directory, "image-${sequence++}.jpg")
         try {
             directory.mkdirs()
             FileOutputStream(target).use { output ->
-                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)) {
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, output)) {
                     "LLM 图片转换失败"
                 }
             }

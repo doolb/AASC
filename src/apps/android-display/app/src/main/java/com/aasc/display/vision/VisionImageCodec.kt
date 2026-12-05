@@ -6,6 +6,9 @@ import android.graphics.Matrix
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * 统一处理网页传入的图片 Base64，先限制字节和像素，再把 EXIF 方向应用到 Bitmap。
@@ -49,6 +52,65 @@ object VisionImageCodec {
             bitmap.recycle()
             throw if (error is IllegalArgumentException) error
             else IllegalArgumentException("图片方向信息无法处理", error)
+        }
+    }
+
+    /**
+     * 为本地 LLM 解码并按总像素降采样（默认 <= 1024x1024），避免高分原图在移动端 OOM 或写盘过慢。
+     * 先用 inSampleSize 硬件降采样，再校正 EXIF 方向并等比缩放到目标像素预算内。
+     */
+    fun decodeDownsampled(
+        encodedImage: String,
+        maxTargetPixels: Int = 1024 * 1024,
+        maxBodyBytes: Int = 25 * 1024 * 1024,
+        maxSourcePixels: Long = 32L * 1024L * 1024L
+    ): Bitmap {
+        val (contentType, encoded) = splitDataUrl(encodedImage)
+        contentType?.let(::validateContentType)
+        require(encoded.isNotBlank()) { "图片数据不能为空" }
+
+        val bytes = try {
+            Base64.decode(encoded, Base64.DEFAULT)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("图片 Base64 无效", error)
+        }
+        require(bytes.isNotEmpty()) { "图片数据不能为空" }
+        require(bytes.size <= maxBodyBytes) { "图片请求体不能超过 ${maxBodyBytes / (1024 * 1024)} MiB" }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "图片尺寸无效" }
+        val srcPixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+        require(srcPixels <= maxSourcePixels) { "图片像素不能超过 ${maxSourcePixels / (1024L * 1024L)} MP" }
+
+        var sampleSize = 1
+        while (srcPixels / (sampleSize.toLong() * sampleSize.toLong()) > maxTargetPixels.toLong() * 4L) {
+            sampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+            ?: throw IllegalArgumentException("图片无法解码")
+        val oriented = try {
+            applyExifOrientation(decoded, bytes)
+        } catch (error: Exception) {
+            decoded.recycle()
+            throw if (error is IllegalArgumentException) error
+            else IllegalArgumentException("图片方向信息无法处理", error)
+        }
+
+        val currentPixels = oriented.width.toLong() * oriented.height.toLong()
+        if (currentPixels <= maxTargetPixels.toLong()) return oriented
+
+        val scale = sqrt(maxTargetPixels.toDouble() / currentPixels.toDouble())
+        val targetW = max(1, (oriented.width * scale).roundToInt())
+        val targetH = max(1, (oriented.height * scale).roundToInt())
+        return try {
+            val scaled = Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+            if (scaled !== oriented) oriented.recycle()
+            scaled
+        } catch (error: Exception) {
+            oriented.recycle()
+            throw IllegalArgumentException("图片缩放失败", error)
         }
     }
 

@@ -12,6 +12,16 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-05] 将自研 Vulkan ViT 正式集成进桌面 `aasc-llm-worker`（替换视觉编码器的官方 MNN Vulkan），并为 Android 端 LLM 图片增加总像素 ≤ `1024×1024` 硬件降采样。
+  - 修改 `3rd/mnn-llm-test/vk_llm/qwen35_vit_vk.h/.cpp`（跳过软件 Vulkan 设备、`buf_rgba_` 初始 `2048×2048` 并按需扩容至 32 MP）、`scripts/ops/prepare-gpu-inference.js`（新增 `vit_shaders_spv` 着色器编译与 `spirv-val` 校验）、`src/native/gpu-inference/CMakeLists.txt` 与 `src/native/gpu-inference/vision-encoder.h/.cpp`（正式 GPU 路径改用 `Qwen35VitModel` + `Qwen35VitVkRuntime`，原图免 CPU 缩放直入 GPU `vit_resize_patchify.comp`）。
+  - 修改 `src/apps/android-display/app/src/main/java/com/aasc/display/vision/VisionImageCodec.kt`（新增 `decodeDownsampled`，支持最高 25 MB / 32 MP 输入，先 `inSampleSize` 硬件降采样、校正 EXIF 后等比缩至 ≤ `1024×1024`）与 `MnnLlmModelManager.kt`（`LlmImageFileStore` 改为调用 `decodeDownsampled` 并输出 JPEG 90 临时文件）。
+  - 验收：`npm run prepare:gpu-inference` 编译并更新桌面运行资源清单；`aasc-vision-verify` 实测 `416×416` 红蓝方图 `cosine = 0.999792518`、`600×400` 红蓝长图 `cosine = 0.999936749`；`aasc-llm-worker` 真实多模态推理 `visionMs = 3,142 ms`（`imageGrids: [[15,10]]`，较旧版 MNN Vulkan ~9.7s 提速 ~3×）且准确识别画面颜色；`npm run test:gpu-inference` 28/28 全通过。同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`；`release/offline-release-status.json` 中 `servicePackage` 与 `minApk` 保持 `true`。
+
+- ✅ [2026-12-05] 放宽服务端 LLM 网关单图大小上限（零 JPEG 重编码），并在独立目录 `3rd/mnn-llm-test/vk_llm/` 完成 Qwen3.5 视觉编码器（`visual.mnn`）自研 Vulkan Compute 原型与测速验证。
+  - 修改 `src/apps/server/boot/server-app.js`（`express.json` 上限 `50mb → 100mb`）、`src/apps/server/modules/llm/llm-gateway-service.js`（单图上限 `6 MB / 8 MB → 25 MB / 35 MB`）、`src/apps/server/modules/llm/desktop-llm-executor.js`（单图字节上限同步至 `25 MB`），并在 `tests/llm-thinking-image.test.js` 补充 7 MB 放行与 26 MB 拦截边界测试（3/3 通过）。
+  - 在 `3rd/mnn-llm-test/vk_llm/` 新增独立 ViT 测试原型（`qwen35_vit_loader.h/.cpp`、`qwen35_vit_vk.h/.cpp`、`vk_vit_main.cpp`、`build_vit_linux.sh` 及 6 个 GLSL 着色器，含 `vit_resize_patchify.comp` GPU 双线性缩放、32×32 共享内存分块 INT4 GEMM、零屏障 SIMD8 FlashAttention）；在 Intel HD Graphics 610 上 416×416（169 tokens）实测余弦相似度 `0.99996694`（vs MNN CPU），稳态耗时 `3,642 ~ 3,656 ms`，较官方 MNN Vulkan（`9,709 ms`）提速 **2.66×**、较 CPU（`11,116 ms`）提速 **3.05×**，4000×3000 4K 原图直缩额外开销仅 ~12 ms。
+  - 同步更新 `docs/design/desktop-gpu-inference.md`、`docs/spec/desktop-gpu-inference.md` 与 `3rd/mnn-llm-test/vk_llm/BENCHMARK.md`；`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
+
 - ✅ [2026-12-05] 将默认模型 `llm_config.json` 的 `chat_template` 改为按 `enable_thinking` 条件分支，并对齐 Android 端 `aasc_mnn_jni.cpp` 思考模式的 `<think>\n` 开头输出。
   - 修改 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/llm_config.json`：末尾由无条件 `<|im_start|>assistant\n<think>\n` 改为按 `enable_thinking` 条件注入（关闭时 `<think>\n\n</think>\n\n`，开启时 `<think>\n`），同步更新 `.manifest.json`、三份模型清单及单测断言（`totalBytes: 551174184`）。
   - 修改 `src/apps/android-display/app/src/main/cpp/aasc_mnn_jni.cpp`：开启思考且首个生成片段未以 `<think>` 开头时自动补发 `<think>\n`，与 PC GPU 输出格式保持一致。

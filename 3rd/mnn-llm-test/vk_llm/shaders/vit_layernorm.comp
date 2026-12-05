@@ -1,0 +1,59 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// Qwen3.5 ViT FP32 LayerNorm: [count, dim] -> [count, dim]
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf  { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+layout(set = 0, binding = 2) readonly buffer LNBuf { float LN[]; }; // 打包所有 LayerNorm 的 gamma/beta
+
+layout(push_constant) uniform PC {
+    int count;
+    int dim;
+    int gamma_off;
+    int beta_off;
+    float eps;
+} pc;
+
+shared float s_sum[8];
+shared float s_sq[8];
+
+void main() {
+    int token = int(gl_WorkGroupID.x);
+    int tid = int(gl_LocalInvocationID.x);
+    if (token >= pc.count) return;
+
+    int base = token * pc.dim;
+    float sum = 0.0;
+    for (int d = tid; d < pc.dim; d += 64) {
+        sum += X[base + d];
+    }
+    sum = subgroupAdd(sum);
+    if (gl_NumSubgroups > 1u) {
+        if (subgroupElect()) s_sum[gl_SubgroupID] = sum;
+        barrier();
+        sum = 0.0;
+        for (uint i = 0u; i < gl_NumSubgroups; ++i) sum += s_sum[i];
+    }
+    float mean = sum / float(pc.dim);
+
+    float sq = 0.0;
+    for (int d = tid; d < pc.dim; d += 64) {
+        float diff = X[base + d] - mean;
+        sq += diff * diff;
+    }
+    sq = subgroupAdd(sq);
+    if (gl_NumSubgroups > 1u) {
+        if (subgroupElect()) s_sq[gl_SubgroupID] = sq;
+        barrier();
+        sq = 0.0;
+        for (uint i = 0u; i < gl_NumSubgroups; ++i) sq += s_sq[i];
+    }
+    float inv_std = inversesqrt(sq / float(pc.dim) + pc.eps);
+
+    for (int d = tid; d < pc.dim; d += 64) {
+        float n = (X[base + d] - mean) * inv_std;
+        Y[base + d] = n * LN[pc.gamma_off + d] + LN[pc.beta_off + d];
+    }
+}

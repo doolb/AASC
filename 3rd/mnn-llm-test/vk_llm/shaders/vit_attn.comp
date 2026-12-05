@@ -1,0 +1,55 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// Qwen3.5 ViT 零屏障单 Subgroup 双向 FlashAttention
+// local_size_x = 8（与 Intel SIMD8 精确匹配，全程零 barrier、零共享内存）
+// 每线程负责 head_dim=64 中的 8 维（2 个 vec4）
+
+layout(local_size_x = 8, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QBuf { vec4 Q4[]; };
+layout(set = 0, binding = 1) readonly buffer KBuf { vec4 K4[]; };
+layout(set = 0, binding = 2) readonly buffer VBuf { vec4 V4[]; };
+layout(set = 0, binding = 3) writeonly buffer OBuf { vec4 O4[]; };
+
+layout(push_constant) uniform PC {
+    int count;
+    int num_heads;
+    int head_dim; // 64
+    float scale;  // 0.125
+} pc;
+
+void main() {
+    int qi = int(gl_WorkGroupID.x);
+    int head = int(gl_WorkGroupID.y);
+    int d = int(gl_LocalInvocationID.x); // 0..7
+    if (qi >= pc.count || head >= pc.num_heads) return;
+
+    int stride4 = (pc.num_heads * pc.head_dim) >> 2; // 192
+    int h_off4 = (head * pc.head_dim >> 2) + (d << 1);
+
+    int q_base = qi * stride4 + h_off4;
+    vec4 q0 = Q4[q_base];
+    vec4 q1 = Q4[q_base + 1];
+
+    float m_max = -1e30;
+    float l_sum = 0.0;
+    vec4 acc0 = vec4(0.0);
+    vec4 acc1 = vec4(0.0);
+
+    for (int ki = 0; ki < pc.count; ++ki) {
+        int kv_base = ki * stride4 + h_off4;
+        float partial = dot(q0, K4[kv_base]) + dot(q1, K4[kv_base + 1]);
+        float score = subgroupAdd(partial) * pc.scale;
+        float m_new = max(m_max, score);
+        float alpha = exp(m_max - m_new);
+        float beta = exp(score - m_new);
+        l_sum = l_sum * alpha + beta;
+        acc0 = acc0 * alpha + beta * V4[kv_base];
+        acc1 = acc1 * alpha + beta * V4[kv_base + 1];
+        m_max = m_new;
+    }
+
+    float inv_l = 1.0 / l_sum;
+    O4[q_base]     = acc0 * inv_l;
+    O4[q_base + 1] = acc1 * inv_l;
+}

@@ -71,4 +71,21 @@ test('LLM 图片拒绝远程 URL、无效字段和超出数量', () => {
         }),
         (error) => error.code === 'LLM_IMAGE_INVALID'
     );
+
+    // 超过旧 6 MB 上限但在 25 MB 内的图片应允许通过，超过 25 MB 仍拒绝
+    const largeOk = `data:image/jpeg;base64,${Buffer.alloc(7 * 1024 * 1024, 0xaa).toString('base64')}`;
+    const largeOkPayload = normalizePayload('chat.completions', {
+        model: 'qwen3.5',
+        messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: largeOk } }] }]
+    });
+    assert.equal(largeOkPayload.payload.messages[0].content[0].image_url.url, largeOk);
+
+    const tooLarge = `data:image/jpeg;base64,${Buffer.alloc(26 * 1024 * 1024, 0xaa).toString('base64')}`;
+    assert.throws(
+        () => normalizePayload('chat.completions', {
+            model: 'qwen3.5',
+            messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: tooLarge } }] }]
+        }),
+        (error) => error.code === 'LLM_IMAGE_INVALID'
+    );
 });
