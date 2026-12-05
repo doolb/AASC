@@ -22,5 +22,5 @@ try{
     if(JSON.stringify(actual)!==JSON.stringify({status,type,start,length,attribute,flags,end}))throw new Error(`原句子词元不一致：样本 ${i}`);
     compared++;
   }
-  console.log(JSON.stringify({samples:groups.length,events,compared,uncovered,matched:true,scope:'受限中英表情、单字汉字、受限ASCII字母数字及空白边界、末尾标点与EOF；其余词元及完整句界状态机未覆盖'}));
+  console.log(JSON.stringify({samples:groups.length,events,compared,uncovered,matched:true,scope:'受限中英表情、单字汉字、受限ASCII字母数字和空白词元、末尾标点与EOF；其余词元及完整句界状态机未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

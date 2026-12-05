@@ -44,3 +44,10 @@ test('字母数字首词在受限空白边界停下，并排除特殊词',()=>{
   assert.throws(()=>projectNativeSentenceToken('foo bar',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   assert.throws(()=>projectNativeSentenceToken('123.4',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });
+
+test('受限空格和制表符词元连续合并，换行结束',()=>{
+  const special={entries:[],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('a \t\nB',1,{special}),{status:0,type:1,start:1,length:2,attribute:0,flags:0,end:3});
+  assert.deepEqual(projectNativeSentenceToken('\t\t',0,{special}),{status:0,type:1,start:0,length:2,attribute:0,flags:0,end:2});
+  assert.throws(()=>projectNativeSentenceToken(' 甲',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});

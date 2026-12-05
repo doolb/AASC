@@ -13,6 +13,11 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const matched=matchNativeSentenceEmoticon(text,index);
     if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
   }
+  // 原空白词元合并相邻空格和制表符，换行单独处理。
+  if(special&&/^[A-Za-z0-9 \t\n]+$/u.test(text)&&(text[index]===' '||text[index]==='\t')&&matchNativeSentenceSpecial(text.slice(index),special)===0){
+    let end=index+1;while(end<text.length&&(text[end]===' '||text[end]==='\t'))end++;
+    return Object.freeze({status:0,type:1,start:index,length:end-index,attribute:0,flags:0,end});
+  }
   // 仅处理可验证的 ASCII 空白上下文；特殊词和其他标点保留未覆盖。
   if(index===0&&special&&/^[A-Za-z0-9 \t\n]+$/u.test(text)){
     const first=/^[A-Za-z0-9]+(?=[ \t\n])/u.exec(text)?.[0];
