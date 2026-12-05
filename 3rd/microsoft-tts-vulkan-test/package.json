@@ -153,6 +153,7 @@
     "compare:han-word-encoder": "node compare_han_word_encoder.mjs",
     "capture:cross-pron-map-probe": "node capture-reference.js --cross-pron-map-probe",
     "compare:cross-pron-map": "node compare_cross_pron_map.mjs",
-    "compare:english-word-encoder": "node compare_english_word_encoder.mjs"
+    "compare:english-word-encoder": "node compare_english_word_encoder.mjs",
+    "probe:dll-cross-pos": "node probe_dll_frontend.mjs cross-pos"
   }
 }

@@ -54,3 +54,5 @@
 英文跨语言映射隔离对照可用 `AASC_TTS_TEXT=hello npm run capture:cross-pron-map-probe` 采集，再执行 `npm run compare:cross-pron-map -- <参考目录>`；仅接受小写单英文词，资源、授权及参考数据留在本机。该探针不代表完整英文前处理或生产合成。
 
 受限已分词英文研究对照可用 `npm run compare:english-word-encoder -- <跨语言探针参考目录>`；仅覆盖小写词典词和默认语速。它不验证全文分词或音频等价，实际 CPU 合成已出现长度差异。
+
+跨语言词性单编号隔离对照使用 `npm run probe:dll-cross-pos`；只在参考进程执行原 DLL，独立映射模块不依赖 Wine，词性候选组与整句尚未覆盖。
