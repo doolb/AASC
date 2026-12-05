@@ -1,6 +1,33 @@
 /* 隔离参考：记录原复合词候选检查和缓存字段，不改变原返回。 */
 typedef int (__cdecl *CompoundCandidateFn)(void *, void *, void *, unsigned);
 static CompoundCandidateFn original_compound_candidate;
+typedef int (__cdecl *CompoundProviderFn)(void *, const wchar_t *, unsigned short, unsigned, void *);
+static CompoundProviderFn original_compound_provider0, original_compound_provider1;
+static DWORD compound_provider_tls = TLS_OUT_OF_INDEXES;
+typedef struct { unsigned method, length; int status; wchar_t text[129]; } CompoundProviderEvent;
+typedef struct { unsigned count, characters; int failed; CompoundProviderEvent events[32]; } CompoundProviderContext;
+/* 同一线程上允许嵌套候选；包装器不得额外调用原提供器或触碰其输出。 */
+static int trace_compound_provider(CompoundProviderFn original, unsigned method, void *self, const wchar_t *text, unsigned short language, unsigned flags, void *output) {
+  CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
+  if (!context) return original(self, text, language, flags, output);
+  CompoundProviderEvent *event = NULL;
+  if (!text || context->count >= 32) context->failed = 1;
+  else {
+    event = &context->events[context->count++]; event->method = method;
+    while (event->length < 128 && text[event->length]) { event->text[event->length] = text[event->length]; event->length++; }
+    if (!event->length || text[event->length]) context->failed = 1;
+    context->characters += event->length; if (context->characters > 1200) context->failed = 1;
+  }
+  int status = original(self, text, language, flags, output);
+  if (event) event->status = status;
+  return status;
+}
+static int __cdecl trace_compound_provider0(void *self, const wchar_t *text, unsigned short language, unsigned flags, void *output) {
+  return trace_compound_provider(original_compound_provider0, 0, self, text, language, flags, output);
+}
+static int __cdecl trace_compound_provider1(void *self, const wchar_t *text, unsigned short language, unsigned flags, void *output) {
+  return trace_compound_provider(original_compound_provider1, 1, self, text, language, flags, output);
+}
 /* 链只记录 DLL 内方法偏移；不写出对象地址或词典数据。 */
 static int compound_provider_chain(void *manager, size_t offset, uintptr_t base, char *output, size_t capacity) {
   void *node = *(void **)((char *)manager + offset); size_t used = 0; unsigned count = 0; output[0] = 0;
@@ -44,7 +71,10 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
     before[0] = *(unsigned *)((char *)record + 0x0c); before[1] = *(unsigned *)((char *)record + 0x10); before[2] = *(unsigned *)((char *)record + 0x14);
     memcpy(&threshold, (char *)self + 0x58, sizeof(threshold));
   }
+  CompoundProviderContext context = {0}; void *previous = TlsGetValue(compound_provider_tls);
+  if (!TlsSetValue(compound_provider_tls, &context)) failed = 1;
   int status = original_compound_candidate(self, record, attributes, mode);
+  if (!TlsSetValue(compound_provider_tls, previous) || context.failed) failed = 1;
   if (record) { after[0] = *(unsigned *)((char *)record + 0x0c); after[1] = *(unsigned *)((char *)record + 0x10); after[2] = *(unsigned *)((char *)record + 0x14); memcpy(&score, (char *)record + 0x18, sizeof(score)); }
   char directory[2048], filename[2200]; DWORD size = GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR", directory, sizeof(directory));
   if (!size || size >= sizeof(directory)) failed = 1;
@@ -54,7 +84,14 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
     if (name_length < 0 || (size_t)name_length >= sizeof(filename) || !(file = fopen(filename, "wb"))) failed = 1;
   }
   if (file) {
-    if (fprintf(file, "status=%d mode=%u before=%u,%u,%u after=%u,%u,%u threshold=%016llx score=%016llx language=%u maximum=%u provider=%u,%u scopes=%s providers=%s text=", status, mode, before[0], before[1], before[2], after[0], after[1], after[2], (unsigned long long)threshold, (unsigned long long)score, language, maximum, provider0, provider1, scopes, providers) < 0) failed = 1;
+    if (fprintf(file, "status=%d mode=%u before=%u,%u,%u after=%u,%u,%u threshold=%016llx score=%016llx language=%u maximum=%u provider=%u,%u scopes=%s providers=%s lookups=", status, mode, before[0], before[1], before[2], after[0], after[1], after[2], (unsigned long long)threshold, (unsigned long long)score, language, maximum, provider0, provider1, scopes, providers) < 0) failed = 1;
+    if (!context.count && fprintf(file, "-") < 0) failed = 1;
+    for (unsigned i = 0; i < context.count; i++) {
+      CompoundProviderEvent *event = &context.events[i];
+      if (fprintf(file, "%s%u:%d:", i ? "," : "", event->method, event->status) < 0) failed = 1;
+      for (unsigned j = 0; j < event->length; j++) if (fprintf(file, "%04x", (unsigned)event->text[j]) < 0) failed = 1;
+    }
+    if (fprintf(file, " text=") < 0) failed = 1;
     if (!length && fprintf(file, "-") < 0) failed = 1;
     for (unsigned i = 0; i < length; i++) if (fprintf(file, "%04x", (unsigned)text[i]) < 0) failed = 1;
     if (fprintf(file, "\n") < 0 || ferror(file)) failed = 1;
@@ -65,6 +102,23 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
 }
 static int install_compound_candidate_trace(void) {
   HMODULE module = GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if (!module) return 0;
+  compound_provider_tls = TlsAlloc(); if (compound_provider_tls == TLS_OUT_OF_INDEXES) return 0;
+  unsigned char *provider_entries[2] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590};
+  const unsigned char expected0[16] = {0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
+  const unsigned char expected1[16] = {0x4c,0x8b,0xdc,0x49,0x89,0x5b,0x18,0x49,0x89,0x73,0x20,0x57,0x48,0x83,0xec,0x50};
+  const unsigned char *expectations[2] = {expected0, expected1};
+  uintptr_t targets[2] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1};
+  for (unsigned i = 0; i < 2; i++) {
+    unsigned char *entry = provider_entries[i]; if (memcmp(entry, expectations[i], 16)) return 0;
+    unsigned char *trampoline = VirtualAlloc(NULL, 30, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!trampoline) return 0;
+    memcpy(trampoline, entry, 16); trampoline[16] = 0xff; trampoline[17] = 0x25; memset(trampoline + 18, 0, 4);
+    uintptr_t back = (uintptr_t)entry + 16; memcpy(trampoline + 22, &back, 8);
+    if (i == 0) original_compound_provider0 = (CompoundProviderFn)trampoline; else original_compound_provider1 = (CompoundProviderFn)trampoline;
+    unsigned char patch[16] = {0x48,0xb8}; memcpy(patch + 2, &targets[i], 8);
+    patch[10] = 0xff; patch[11] = 0xe0; patch[12] = patch[13] = patch[14] = patch[15] = 0x90;
+    DWORD old; if (!VirtualProtect(entry, sizeof(patch), PAGE_EXECUTE_READWRITE, &old)) return 0;
+    memcpy(entry, patch, sizeof(patch)); VirtualProtect(entry, sizeof(patch), old, &old); FlushInstructionCache(GetCurrentProcess(), entry, sizeof(patch));
+  }
   unsigned char *entry = (unsigned char *)module + 0x21d31c;
   const unsigned char expected[16] = {0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
   if (memcmp(entry, expected, sizeof(expected))) return 0;
