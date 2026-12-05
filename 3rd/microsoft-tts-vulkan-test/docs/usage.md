@@ -30,3 +30,5 @@
 句子特殊词资源对照使用 `npm run capture:sentence-break-probe` 采集隔离参考，再用 `npm run compare:sentence-special-model -- <参考目录>` 验证实际资源词元。输出仅报告计数和覆盖范围；此为实验验证，未覆盖完整句子切分。
 
 句子词元对照 `npm run compare:sentence-token-trace -- <参考目录> [模型目录]` 会从本机中文模型目录读取特殊词表并与原对象摘要核对；长字母数字串仅在表情未命中、整段未命中特殊词时使用受限分支。
+
+单普通词独立句界使用 `npm run compare:sentence-break-independent -- <参考目录> [模型目录]` 对照；偏移与标志由独立词元计算，其他句型仍未覆盖。

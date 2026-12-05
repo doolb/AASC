@@ -451,3 +451,5 @@
 - ✅ [2026-12-05] 恢复受限汉字句中首词边界：`native_sentence_token.mjs` 在核对特殊词表后支持指定边界及后文，英文句点接数字继续拒绝；100626 短句、302853 适用事件及 Python 25 / Node 251 项通过，12110 项未覆盖，Wine 默认保留。
 
 - ✅ [2026-12-05] 恢复受限句中中文终止标点：`native_sentence_token.mjs` 校验语言特殊词表后输出句号、全角感叹号和全角问号词元；100626 短句中 304552 事件一致、10411 项未覆盖，Python 25 / Node 252 项通过，Wine 默认保留。
+
+- ✅ [2026-12-05] 恢复受限独立单普通词句界：`native_sentence_break.mjs` 从词元及 EOF 自行生成原扫描偏移和标志，`compare_sentence_break_independent.mjs` 对照 52259 项一致、48367 项未覆盖；Python 25 / Node 253 项通过，Wine 默认保留。
