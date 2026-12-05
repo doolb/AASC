@@ -150,6 +150,8 @@
     "compare:pron-map": "node compare_pron_map.mjs",
     "capture:kind-quote-pipeline": "node capture-reference.js --kind-quote-pipeline",
     "compare:single-han-encoder": "node compare_single_han_encoder.mjs",
-    "compare:han-word-encoder": "node compare_han_word_encoder.mjs"
+    "compare:han-word-encoder": "node compare_han_word_encoder.mjs",
+    "capture:cross-pron-map-probe": "node capture-reference.js --cross-pron-map-probe",
+    "compare:cross-pron-map": "node compare_cross_pron_map.mjs"
   }
 }

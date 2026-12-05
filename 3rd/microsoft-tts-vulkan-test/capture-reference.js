@@ -20,7 +20,8 @@ const probeSilenceDuration = process.argv.includes('--silence-duration');
 const probePreviousWord = process.argv.includes('--previous-word');
 const probePunctuationBreak = process.argv.includes('--punctuation-break');
 const tracePunctuationChain = process.argv.includes('--punctuation-chain');
-const probePronMap = process.argv.includes('--pron-map-probe');
+const probeCrossPronMap = process.argv.includes('--cross-pron-map-probe');
+const probePronMap = process.argv.includes('--pron-map-probe') || probeCrossPronMap;
 const traceQuoteChain = process.argv.includes('--quote-chain') || probePronMap;
 const probeQuoteRanges = process.argv.includes('--quote-ranges-probe');
 const probeWordText = process.argv.includes('--word-text-probe');
@@ -167,6 +168,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if(traceInitialQuotePipeline)hook='#define AASC_INITIAL_QUOTE 1\n'+hook;
   if(probeInitialDisabled)hook='#define AASC_INITIAL_PERTURB 1\n'+hook;
   if(probeInitialZero)hook='#define AASC_INITIAL_ZERO_START 1\n'+hook;
+  if(probeCrossPronMap)hook='#define AASC_CROSS_PRON_MAP 1\n'+hook;
   if(probeKindKeyEn)hook='#define AASC_KIND_KEY_EN 1\n'+hook;
   if(probeKindRulesEn)hook='#define AASC_KIND_RULES_EN 1\n'+hook;
   if(probePronMap)hook+='\nstatic int install_quote_and_pron_map(void) { return install_quote_chain_trace() && install_pron_map_probe(); }\n';

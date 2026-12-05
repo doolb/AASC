@@ -14,3 +14,12 @@ test('完整性清单必须确认探针一次成功且无失败',()=>{
     for(const probe of [{calls:0,saved:0,failed:0},{calls:1,saved:0,failed:1},{calls:2,saved:2,failed:0}]){fs.writeFileSync(manifest,JSON.stringify({...good,pronMapTrace:probe}));assert.throws(()=>readPronMapReference(dir));}
   }finally{fs.unlinkSync(file);fs.unlinkSync(manifest);fs.rmdirSync(dir);}
 });
+
+test('跨语言探针验证扩展双码元样本和格式',()=>{
+  const lines=['source 1 0001','cases=3336'];for(let i=0;i<3336;i++)lines.push(`case ${i} 0 0 -`);lines.push('target 1 0002','end=3336');
+  const data=lines.join('\n')+'\n',parsed=parsePronMapReference(data);assert.equal(parsed.cross,true);assert.equal(parsed.cases.length,3336);
+  assert.deepEqual(pronMapProbeCase(1025,1,{cross:true}),{codes:[1,1],capacity:385});
+  assert.deepEqual(pronMapProbeCase(3328,1,{cross:true}),{codes:[48,48],capacity:385});
+  assert.deepEqual(pronMapProbeCase(3335,1,{cross:true}),{codes:[1,255,1],capacity:2});
+  assert.throws(()=>parsePronMapReference(data.replace('case 2000 ','case 2001 ')));
+});

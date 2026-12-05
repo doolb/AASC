@@ -22,11 +22,13 @@ export function createNativePhoneMapping(pairs){
     return {status:0,ids,truncated};
   }});
 }
-/** 仅支持原网络中已核验的单字符 Native 规则，不推广到其他网络结构。 */
-export function parseNativePhoneMapping(bytes){
+/** 从指定原规则提取已核验单字符键值；不导出或持久化资源内容。 */
+export function parseNativePhoneMappingPairs(bytes,{language='Native'}={}){
+  if(!['Native','en-US'].includes(language))throw invalid();
   const network=parseNativeTnNetwork(bytes,'ZhCN',{expectedVersion:0});
+  const name=language==='Native'?'PhoneMapping_Frontend2Backend':'PhoneMapping_en-US';
   const matches=Array.from({length:network.counts[0]},(_,index)=>({index,...network.ruleOutput(index)}))
-    .filter((rule)=>rule.name==='PhoneMapping_Frontend2Backend'&&rule.scope==='Native');
+    .filter((rule)=>rule.name===name&&rule.scope===language);
   if(matches.length!==1||network.stateCount(matches[0].index)!==1)throw invalid();
   const rule=matches[0].index,inputs=network.literalInputs(rule,0),pairs=[];
   if(!inputs.length||inputs.length>255)throw invalid();
@@ -38,11 +40,13 @@ export function parseNativePhoneMapping(bytes){
     if(item.readUInt32LE(0)!==0||item.readUInt32LE(4)!==1||item.readUInt16LE(20)===65535||item.readUInt32LE(24)!==0xffffffff)throw invalid();
     const output=network.outputGroup(group,input,0,1);
     if(output.type!==0||output.children.length!==0||output.text.length!==1||output.text.charCodeAt(0)<0x1000)throw invalid();
-    // 原构建器以输出弧作为前端键，以输入弧作为后端值。
-    pairs.push([(output.text.charCodeAt(0)+0xf000)&0xffff,(input.charCodeAt(0)+0xf000)&0xffff]);
+    const inputId=(input.charCodeAt(0)+0xf000)&0xffff,outputId=(output.text.charCodeAt(0)+0xf000)&0xffff;
+    // Native 构建器反向使用弧；跨语言识别器按输入到输出使用。
+    pairs.push(language==='Native'?[outputId,inputId]:[inputId,outputId]);
   }
-  return createNativePhoneMapping(pairs);
+  return pairs;
 }
+export function parseNativePhoneMapping(bytes){return createNativePhoneMapping(parseNativePhoneMappingPairs(bytes));}
 export function loadNativePhoneMapping(directory){
   const bytes=loadLanguageResource(directory,'MSTTSLocZhCN.dat',TYPE,INSTANCE,1024*1024);
   return bytes?parseNativePhoneMapping(bytes):null;

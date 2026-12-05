@@ -6,7 +6,7 @@ try{
   if(!process.argv[2])throw new Error('请提供隔离参考目录');const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
   const models=path.resolve(process.argv[3]||path.join(path.dirname(fileURLToPath(import.meta.url)),'../tts-server/models/extracted'));
   const mapping=loadNativePhoneMapping(models),reference=readPronMapReference(directory),quotes=readQuoteChainReference(directory),request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));
-  if(!mapping||typeof request.text!=='string'||!/^[\u4e00-\u9fa5]+$/u.test(request.text))throw new Error('仅覆盖单个常用汉字词请求');
+  if(!mapping||reference.cross||typeof request.text!=='string'||!/^[\u4e00-\u9fa5]+$/u.test(request.text))throw new Error('仅覆盖单个常用汉字词请求');
   const lexicon=loadNativeLexicon(models,'ZhCN'),definitions=loadNativePosDefinitions(models,'ZhCN'),rules=loadNativePosRules(models,'ZhCN');
   const word=analyzeNativePosWords([request.text],lexicon,definitions,rules)[0],phones=word.phones;
   if(typeof phones!=='string'||JSON.stringify(Array.from({length:phones.length},(_,i)=>phones.charCodeAt(i)))!==JSON.stringify(reference.source))throw new Error('独立词典候选与原转换入口不一致或未覆盖');
