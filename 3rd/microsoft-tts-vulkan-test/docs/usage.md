@@ -61,8 +61,10 @@
 
 受限单小写英文请求可用 `npm run capture:kind-quote-pipeline` 采集后执行 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations --english`，仅研究默认语速下文本不变、无属性的单词；结果不证明 CPU 音频等价。
 
-当前英文单词研究入口支持单个 ASCII 大小写词，但要求原词典恰有一个发音候选且不含 `&` 分隔符；多候选和特殊分隔符明确拒绝；未知词仅在大小写网络完整匹配且所有片段符合受限规则时支持，历史上单独对照过的多候选词也不再接受。
+当前英文单词研究入口支持单个 ASCII 大小写词，但要求原词典恰有一个发音候选且不含 `&` 分隔符；多候选、特殊分隔符和 1–4 字母全大写词明确拒绝；未知词仅在大小写网络完整匹配且所有片段符合受限规则时支持，历史上单独对照过的多候选词及短全大写词也不再接受。
 
 大小写原发音路径可用 `AASC_TTS_TEXT=OpenAI npm run capture:case-pronunciation-trace` 隔离采集，清单校验调用数和落盘完整性；零调用仅表示指定两个原函数未执行。捕获数据不进入 Git。
 
 原大小写网络可用 `npm run probe:dll-case-network` 与隔离原函数比较；`npm run compare:case-pronouncer -- <case-pronunciation 参考目录>` 验证受限片段及拼读。未登录词仅在网络完整匹配、普通片段唯一词典发音且拼读为单字母时进入实验链，不代表任意英文或音频等价。
+
+原拼读器可用 `AASC_TTS_TEXT=OpenAI npm run capture:spellout-probe` 隔离采集，再执行 `npm run compare:spellout-probe -- <参考目录>` 核验 UTF16、空项、多字符及容量边界；该参考运行 Wine，独立拼读实现不依赖 Wine。

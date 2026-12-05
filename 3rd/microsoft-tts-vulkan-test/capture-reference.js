@@ -9,7 +9,8 @@ const project = __dirname;
 const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
 const traceWordChain = process.argv.includes('--word-chain');
-const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace');
+const probeSpellout = process.argv.includes('--spellout-probe');
+const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout;
 const traceNeDetector = process.argv.includes('--ne-detector');
 const traceNormalizer = process.argv.includes('--normalizer');
 const traceNormalizerCalls = process.argv.includes('--normalizer-trace');
@@ -121,7 +122,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
   const configurations = [
-    { enabled:traceCasePronunciation, files:['case-pronunciation-trace-hook.c'], install:'install_case_pronunciation_trace' },
+    { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),'case-pronunciation-trace-hook.c'], install:'install_case_pronunciation_trace' },
     { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
     { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
@@ -163,6 +164,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   if(!selected)throw new Error('缺少隔离追踪配置');
   const install=selected.install;
   let hook=selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
+  if(probeSpellout)hook='#define AASC_SPELLOUT_PROBE 1\n'+hook;
   if(repeatSilenceAction)hook='#define AASC_SILENCE_ACTION_REPEAT 1\n'+hook;
   if(specialSilenceAction)hook='#define AASC_SILENCE_ACTION_SPECIAL 1\n'+hook;
   if(traceSilenceFull || tracePunctuationSilence)hook='#define AASC_SILENCE_FULL 1\n'+hook;
@@ -657,6 +659,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (traceCasePronunciation) {
               const { readCasePronunciationReference } = await import('./case_pronunciation_reference.mjs');
               readCasePronunciationReference(outputDir);
+              if (probeSpellout) { const { readSpelloutProbe } = await import('./spellout_probe_reference.mjs'); readSpelloutProbe(outputDir); }
             }
             if (traceQuoteChain) {
               const { readQuoteChainReference } = await import('./quote_chain_reference.mjs');

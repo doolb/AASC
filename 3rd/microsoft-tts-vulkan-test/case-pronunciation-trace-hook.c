@@ -134,6 +134,9 @@ static int __cdecl trace_case_token(void *self,wchar_t *word,void *attributes,un
         }
     }
     if(module && caller>=(uintptr_t)module && caller<(uintptr_t)module+0x5b0000)caller_rva=(long long)(caller-(uintptr_t)module);
+#ifdef AASC_SPELLOUT_PROBE
+    probe_original_spellout(self,word);
+#endif
     int status=original_case_token(self,word,attributes,flags,output); size_t length=0;
     if(status==0) { if(!output)failed=1; else {while(length<384 && output[length])length++; if(length>=384)failed=1;} }
     char directory[2048],filename[2200]; DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));

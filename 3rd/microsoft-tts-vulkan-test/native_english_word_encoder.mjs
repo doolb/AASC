@@ -21,7 +21,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,fallback=
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br4','~'].map(id);
   return Object.freeze({prepare(word,{speed=0}={}){
-    if(typeof word!=='string'||word.length>127||!/^[A-Za-z]+$/u.test(word)||speed!==0)throw invalid();
+    if(typeof word!=='string'||word.length>127||!/^[A-Za-z]+$/u.test(word)||/^[A-Z]{1,4}$/u.test(word)||speed!==0)throw invalid();
     const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512)throw invalid();let sourceIds;
     if(count===0&&fallback)sourceIds=fallback(word);
     else if(count===1){
