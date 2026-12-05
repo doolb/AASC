@@ -453,3 +453,5 @@
 - ✅ [2026-12-05] 恢复受限句中中文终止标点：`native_sentence_token.mjs` 校验语言特殊词表后输出句号、全角感叹号和全角问号词元；100626 短句中 304552 事件一致、10411 项未覆盖，Python 25 / Node 252 项通过，Wine 默认保留。
 
 - ✅ [2026-12-05] 恢复受限独立单普通词句界：`native_sentence_break.mjs` 从词元及 EOF 自行生成原扫描偏移和标志，`compare_sentence_break_independent.mjs` 对照 52259 项一致、48367 项未覆盖；Python 25 / Node 253 项通过，Wine 默认保留。
+
+- ✅ [2026-12-05] 扩展受限 ASCII 多词独立句界：`native_sentence_break.mjs` 独立推进普通词、空白和 EOF，63795 样本（含 11536 多词）与原版一致、36831 项未覆盖；Python 25 / Node 254 项通过，Wine 默认保留。

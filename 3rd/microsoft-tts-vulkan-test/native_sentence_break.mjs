@@ -25,3 +25,20 @@ export function projectNativeSingleWordBreak(text,{special}={}){
   const scannerOffset=word.end,flag310=0,flag314=0;
   return Object.freeze({scannerOffset,flag310,flag314,...projectNativeSentenceBreak(text,{scannerOffset,flag310,flag314})});
 }
+
+/** 普通 ASCII 词与空格/制表符交替时，独立推进原扫描器的受限路径。 */
+export function projectNativePlainWordsBreak(text,{special}={}){
+  const uncovered=()=>Object.assign(new Error('原句子独立多词扫描分支未覆盖'),{code:'NATIVE_SENTENCE_BREAK_UNCOVERED'});
+  if(typeof text!=='string'||text.length>499||!special||!/^[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9]+)+$/u.test(text))throw uncovered();
+  matchNativeSentenceSpecial('A',special);let index=0,type=3;
+  while(index<text.length){
+    if(type===3&&special.entries.some((entry)=>text.slice(index).startsWith(entry)))throw uncovered();
+    let token;try{token=projectNativeSentenceToken(text,index,{special});}catch(error){if(error.code==='NATIVE_SENTENCE_TOKEN_UNCOVERED')throw uncovered();throw error;}
+    if(token.status!==0||token.type!==type||token.start!==index||token.end<=index||token.flags!==0||(token.attribute&0x40))throw uncovered();
+    index=token.end;type=type===3?1:3;
+  }
+  if(type!==1)throw uncovered();const eof=projectNativeSentenceToken(text,index,{special});
+  if(eof.type!==17||eof.start!==index||eof.length!==0||eof.flags!==0||eof.status!==0)throw uncovered();
+  const scannerOffset=index,flag310=0,flag314=0;
+  return Object.freeze({scannerOffset,flag310,flag314,...projectNativeSentenceBreak(text,{scannerOffset,flag310,flag314})});
+}
