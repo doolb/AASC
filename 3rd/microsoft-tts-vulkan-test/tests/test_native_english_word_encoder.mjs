@@ -13,6 +13,7 @@ test('受限英文单词连接词典音素、重音和原后端映射',()=>{
   for(const [word,options] of [['',{}],['IT',{}],['ABCDEFG',{}],['two words',{}],['hello',{speed:1}],['x'.repeat(128),{}]])assert.throws(()=>fixture().prepare(word,options));
   assert.deepEqual(fixture().prepare('NASA').ids,result.ids);
   assert.throws(()=>fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare('NASA'));
+  assert.deepEqual(fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('AASC').ids,[1,2,3,8,4,6,7]);
   assert.throws(()=>fixture({candidates:2}).prepare('NASA'));
   assert.deepEqual(fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare('OpenAI').ids,result.ids);
   for(const options of [{candidates:0},{candidates:0,fallback:()=>[1,0]},{phone:''},{phone:'\u0001\u0009'},{phone:'\u0001\u0005'},{candidates:2},{status:1},{backendIds:[5]},{truncated:true},{missing:true}])assert.throws(()=>fixture(options).prepare('hello'));

@@ -36,11 +36,12 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
     }
     const upper=/^[A-Z]{3,}$/u.test(word);if(upper&&word.length>6)throw invalid();
     // 原词写回阶段先处理单字母和双大写；其他词仍使用受限候选路径。
-    const useSpellout=/^[A-Za-z]$/u.test(word)||/^[A-Z]{2}$/u.test(word);let sourceIds;
+    let useSpellout=/^[A-Za-z]$/u.test(word)||/^[A-Z]{2}$/u.test(word),sourceIds;
     if(useSpellout){if(!spellout)throw invalid();sourceIds=spellout(word);}
     else {
-      const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512||upper&&count!==1)throw invalid();
-      if(count===0&&fallback)sourceIds=fallback(word);
+      const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512||upper&&count>1)throw invalid();
+      if(upper&&count===0){if(!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
+      else if(count===0&&fallback)sourceIds=fallback(word);
       else if(count===1){
       const tagged=analyze([word]);
       if(!Array.isArray(tagged)||tagged.length!==1||tagged[0]?.word!==word||typeof tagged[0].phones!=='string'||!tagged[0].phones.length)throw invalid();
