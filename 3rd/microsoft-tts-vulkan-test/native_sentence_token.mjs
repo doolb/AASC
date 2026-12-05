@@ -13,6 +13,14 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const matched=matchNativeSentenceEmoticon(text,index);
     if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
   }
+  // 仅处理可验证的 ASCII 空白上下文；特殊词和其他标点保留未覆盖。
+  if(index===0&&special&&/^[A-Za-z0-9 \t\n]+$/u.test(text)){
+    const first=/^[A-Za-z0-9]+(?=[ \t\n])/u.exec(text)?.[0];
+    if(first&&matchNativeSentenceSpecial(text,special)===0&&matchNativeSentenceSpecial(first,special)===0){
+      const attribute=(/[A-Za-z]/u.test(first)?1:0)|(/[0-9]/u.test(first)?2:0);
+      return Object.freeze({status:0,type:3,start:0,length:first.length,attribute,flags:0,end:first.length});
+    }
+  }
   // 长串必须提供原语言词表，且整段不能命中特殊词分支。
   if(index===0&&/^[A-Za-z0-9]+$/u.test(text)&&
      (text.length<=2||special&&matchNativeSentenceSpecial(text,special)===0)){

@@ -14,6 +14,7 @@ export function buildSentenceBreakSamples(){
     }
     samples.push(text);
   }
+  for(const first of ascii)for(const second of ascii)for(const tail of [' A','\t','\n'])samples.push(first+second+tail);
   return samples;
 }
 

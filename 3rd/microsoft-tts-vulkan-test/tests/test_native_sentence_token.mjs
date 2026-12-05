@@ -35,3 +35,12 @@ test('长 ASCII 串需要语言词表且特殊词命中时拒绝',()=>{
   assert.throws(()=>projectNativeSentenceToken('abc',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   assert.deepEqual(projectNativeSentenceToken('A'.repeat(499),0,{special}).length,499);
 });
+
+test('字母数字首词在受限空白边界停下，并排除特殊词',()=>{
+  const special={entries:['foo','foo bar'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('abc 123',0,{special}),{status:0,type:3,start:0,length:3,attribute:1,flags:0,end:3});
+  assert.deepEqual(projectNativeSentenceToken('123\tA',0,{special}),{status:0,type:3,start:0,length:3,attribute:2,flags:0,end:3});
+  assert.deepEqual(projectNativeSentenceToken('8D ',0,{special}),{status:0,type:18,start:0,length:2,attribute:0,flags:0,end:2});
+  assert.throws(()=>projectNativeSentenceToken('foo bar',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('123.4',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});
