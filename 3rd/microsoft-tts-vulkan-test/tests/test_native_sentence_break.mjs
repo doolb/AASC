@@ -31,5 +31,6 @@ test('受限中文终止标点预读生成独立句界和结束标志',()=>{
   const special={entries:['特殊词'],alternatives:[]};
   assert.deepEqual(projectNativeHanTerminalBreak('你好。世界',{special}),{scannerOffset:3,flag310:1,flag314:0,status:1,length:3,flag:1});
   assert.deepEqual(projectNativeHanTerminalBreak('甲！123',{special}),{scannerOffset:2,flag310:1,flag314:0,status:1,length:2,flag:1});
-  for(const text of ['甲。特殊','甲。乙。','甲，乙','甲。','甲。8D'])assert.throws(()=>projectNativeHanTerminalBreak(text,{special}),{code:'NATIVE_SENTENCE_BREAK_UNCOVERED'});
+  assert.deepEqual(projectNativeHanTerminalBreak('甲。',{special}),{scannerOffset:2,flag310:1,flag314:0,status:1,length:2,flag:1});
+  for(const text of ['甲。特殊','甲。乙。','甲，乙','甲。8D'])assert.throws(()=>projectNativeHanTerminalBreak(text,{special}),{code:'NATIVE_SENTENCE_BREAK_UNCOVERED'});
 });
