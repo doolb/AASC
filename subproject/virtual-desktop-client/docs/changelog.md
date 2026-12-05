@@ -1,7 +1,28 @@
 # 变更记录
 
+### UU 远程 APK 功能与交互调研
+
+- ✅ [2026-12-05] 解包用户提供的 `uuyc_4.48.2.apk`，整理设备、远控连接、画面、输入、文件、安全、网络及云设备功能，并记录主要交互状态、冲突条件和实机验证边界。
+  - 新增 `docs/design/uuyc-apk-functional-interactions.md`、`docs/spec/uuyc-apk-analysis.md` 和任务文档，关联原有 APK 界面参考；资源 17 项与组件 14 项抽查通过，APK 与解包结果不提交 Git。
+  - 静态调研后经用户允许将手机从 4.16.1 覆盖升级至 4.48.2，保留应用数据；再连接 SteamDeck 浏览会话引导、控制中心、显示/安全/外设/网络设置和键盘面板，结束本次连接。实际手势、传输及异常分支仍待实机验证。
+- ✅ [2026-12-05] 按后续接入 virtual-desktop-client 的目标补充功能采集清单；实机浏览映射方案库、预览、编辑器与控件设置，取消编辑并恢复原开关，浏览文件传输入口时拒绝存储权限。
+  - 新增 `docs/design/uuyc-function-collection.md`，按设备、会话、输入、文件、安全及云服务列出功能、证据和待验证事项，并记录客户端代码线索；仅搜集，未改产品功能。
+- ✅ [2026-12-05] 补充 UDP 打洞和中转功能采集，核对 APK 原生库、连接状态及项目现有 RTC 候选交换；记录局域网直连不代表公网 NAT 穿透成功，未修改网络实现或访问第三方服务。
+  - 新增 `docs/design/uuyc-connectivity-research.md`，扩展功能清单、调研伪代码与待验收范围。
+- ✅ [2026-12-05] 补充 UU 网络架构分层，记录信令、WebRTC 相关组件、ICE 打洞、中转、媒体与数据、安全和质量控制证据及未验证边界。
+  - 更新 `docs/design/uuyc-connectivity-research.md`、功能清单、调研伪代码、自测记录和任务文档；抽查原生库源码路径与通道字符串，未改网络代码。
+- ✅ [2026-12-05] 深入整理 UU 的辅助开机、画面兼容、流量提醒、音频、映射、手柄、文件、终端、手机被控、MuMu 及云设备细项。
+  - 新增 `docs/design/uuyc-detailed-feature-research.md`，核对资源键、配置和原生接口并注明条件与待验证边界；更新功能索引、伪代码、任务、待办和自测，不修改客户端功能。
+- ✅ [2026-12-05] 复盘 UU 设备页、横屏会话、控制中心、底部键盘、映射方案库和编辑器、文件传输的布局及交互状态。
+  - 新增 `docs/design/uuyc-ui-layout-interaction-research.md`，以脱敏线框记录页面层次、实机操作与静态线索，补充待验证场景；不修改客户端或复制私人截图入库。
+
 ### 三端文本复制与中文输入转发
 
+- ✅ [2026-12-05] 新增三端画面帧延迟显示并修复方向键与扩展导航键转发。
+  - 帧延迟显示：WPF（`Media/FrameTiming.cs`、`Media/FragmentedMp4Reader.cs`、`Media/NativePlayback.cs`、`NativeVideoWindow.xaml.cs`）使用单调时钟记录 `接收→呈现` 帧处理延迟、解码耗时与源帧间隔并显示于底部 `Metrics.Text` 与探针报告；Web（`web/index.html`）在 `#rtcMetrics` 展示 WebRTC 增量抖动缓冲/解码/RTT 及 fMP4 缓冲延迟；Android（`android/MainActivity.cs`）在顶部状态栏明确标注单调帧延迟。
+  - 方向键/扩展键修复：`Sessions/DirectRemoteSession.cs` 与 `src/Client.Core/Program.cs` 对方向键及 `PgUp/PgDn/End/Home/Ins/Del/Win/Apps/RCtrl/RAlt` 补齐 `0xE000` 扩展扫描码前缀；`Media/D3D11VideoHost.cs` 在 `TranslateAcceleratorCore` 直接派发方向键、导航键与 `Tab` 防止被 WPF 焦点导航截走。
+  - `Client.Core`/`Client.Wpf`（0 错误）、`Client.Android`（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke` 与 4 视口 Chromium UI 回归全部通过；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
+  - 已打包并同步分发目录 `withplugin` 与本机 `61`：WPF `version: 72742c291eab`（578 文件，`Client.Wpf.dll` SHA-256 `94c4d75456a1...`，`install-native-windows.ps1` `passed: true`）、`client-web.html`（`693e0e05609f...`）、Android Release APK（`28198246` 字节，`46d15ce0755b...`，`apksigner verify` 通过并更新 `package.json`）。
 - ✅ [2026-12-05] 打包最新 WPF 原生包与 Android Release APK，同步分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin` 并部署 WPF 到本机 `192.168.1.61`。
   - WPF：`npm run package:native` 产出 `version: 672e584eb184`（578 文件，含 69 个着色器与 15 个直连程序集，`Client.Wpf.dll` SHA-256 `46de65c5977c...`），同步至 `withplugin/AASC/Tools/NativeWpf/client`（原版移至 `previous-client`）、`latest.txt` 与 `client-web.html`（SHA-256 `86f3fa0c96f9...`），并清理临时包目录。
   - Android：`Client.Android` Release APK（`28251494` 字节，SHA-256 `7a575231592f...`，`apksigner verify` 通过且签名证书 `c83a55...` 一致）同步至 `withplugin/AASC/Tools/AndroidClient/virtual-desktop-client-v4.apk` 并更新 `package.json`。

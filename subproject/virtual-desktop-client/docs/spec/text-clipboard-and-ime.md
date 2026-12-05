@@ -24,6 +24,28 @@ WPF IME、长按与剪贴板 (D3D11VideoHost / NativeVideoWindow):
         TranslateAcceleratorCore(ref msg, modifiers):
             若 msg 为 WM_KEYDOWN/WM_KEYUP/WM_SYSKEYDOWN/WM_SYSKEYUP 且 wParam 为 0xE5(VK_PROCESSKEY) 或 0xE7(VK_PACKET):
                 调用 TranslateMessage + DispatchMessage 并返回 true，确保系统 IME/TSF 消息链路完整触发
+            若 msg 为 WM_KEYDOWN/WM_KEYUP 且 wParam 为方向键/导航键 (Tab 0x09, PgUp..Down 0x21..0x28, Ins/Del 0x2D..0x2E) 且无 Alt 修饰:
+                直接 DispatchMessage 返回 true，防止 WPF KeyboardNavigation 截走方向键与 Tab
+
+    扩展扫描码映射 (DirectRemoteSession / Client.Core / NativeMediaBackend):
+        ToScanCode(vk):
+            scan = MapVirtualKey(vk, 4)
+            若 scan != 0 且 (scan & 0xFF00) == 0 且 vk 属于扩展键集合 (0x21..0x28, 0x2D, 0x2E, 0x5B..0x5D, 0x6F, 0xA3, 0xA5):
+                返回 scan | 0xE000
+
+    画面帧延迟统计与展示:
+        FrameTiming: 维护 LastMilliseconds 最近一次采样值
+        NativePlayback:
+            FeedSample 记录到达单调时间戳 ReceivedTimestamp (Stopwatch.GetTimestamp())
+            DecodedFrame 携带 ReceivedTimestamp；PresentLoop 呈现完成后记录 FrameLatency = (now - ReceivedTimestamp) * 1000 / Frequency
+        NativeVideoWindow Metrics.Text:
+            显示 帧延迟 {FrameLatency.LastMilliseconds:F1} ms（解码 {DecodeTime.LastMilliseconds:F1} ms / 间隔 {Presented.LastMilliseconds:F1} ms）
+            WriteProbe 输出 timings.frameLatency
+        Web #rtcMetrics:
+            WebRTC getStats() 按增量计算抖动缓冲、解码耗时与 RTT 并显示
+            fMP4 播放期间每 1s 读取 video.buffered 尾部与 video.currentTime 差值显示缓冲延迟
+        Android MainActivity metricsView:
+            清晰标注 帧延迟 ms（基于 DirectSession 单调时钟接收→渲染耗时）
         TranslateCharCore(ref msg, modifiers):
             转发 WM_CHAR / WM_IME_CHAR / WM_UNICHAR 到统一文本采集逻辑
         WndProc(msg, wParam, lParam):

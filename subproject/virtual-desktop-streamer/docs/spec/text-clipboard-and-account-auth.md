@@ -59,7 +59,7 @@ Unicode 文本注入 (Win32TextClipboard.SendUnicodeText):
                 短暂等待粘贴完成后恢复原剪贴板文本 (lastWrittenSequence 自动抑制回声)
             直接返回
         如果 command.Kind == HostInputKind.KeyDown 或 HostInputKind.KeyUp:
-            将虚拟键映射到 scan
+            将虚拟键映射到 scan (MapVirtualKey(code, 4)，对扩展虚拟键 0x21..0x28 / 0x2D / 0x2E / 0x5B..0x5D / 0x6F / 0xA3 / 0xA5 补齐 0xE000 前缀)
             KeyDown 时 keys.Add(scan)，KeyUp 时 keys.Remove(scan)
             重建 inputState 键盘槽位：
                 当前命令为 KeyDown 且 key == scan -> 状态字节写 3 (Down | Pressed)

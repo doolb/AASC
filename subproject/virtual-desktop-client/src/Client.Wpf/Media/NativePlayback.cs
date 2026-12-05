@@ -14,12 +14,12 @@ internal sealed class NativePlayback : IDisposable
     private readonly Thread thread;
     private readonly nint window;
     private FrameGenerationRequest frameGeneration = new(null, false, false, 60, false, null);
-    private long currentDecodeTimestamp;
+    private long currentDecodeTimestamp,currentReceiveTimestamp;
     public Action<Exception>? Failed;
     public long Frames;
     public long GeneratedFrames;
     public long SkippedInterpolations;
-    public readonly FrameTiming Received=new(), Presented=new(), OutputPresented=new(), DecodeTime=new(), QueueWait=new();
+    public readonly FrameTiming Received=new(), Presented=new(), OutputPresented=new(), DecodeTime=new(), QueueWait=new(), FrameLatency=new();
     public bool DxgiOutput;
     public double DisplayRefreshRate = 60;
     public int LastInterpolationSlots;
@@ -31,7 +31,7 @@ internal sealed class NativePlayback : IDisposable
     public long QueueOverflows => queue.Overflows;
     public int QueueHighWater => queue.HighWater;
     public long ReplacedDecodedFrames => decodedFrames.Replaced;
-    private sealed record DecodedFrame(IMFSample Sample, VideoFrameLayout Layout, long Timestamp) : IDisposable
+    private sealed record DecodedFrame(IMFSample Sample, VideoFrameLayout Layout, long Timestamp, long ReceivedTimestamp) : IDisposable
     {
         public void Dispose() => Sample.Dispose();
     }
@@ -54,7 +54,13 @@ internal sealed class NativePlayback : IDisposable
 
     // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
     public void FeedSample(EncodedVideoSample sample)
-    { Received.Tick();long start=System.Diagnostics.Stopwatch.GetTimestamp();if(!stop.IsCancellationRequested)queue.Add(sample);QueueWait.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds); }
+    {
+        Received.Tick();
+        long start=System.Diagnostics.Stopwatch.GetTimestamp();
+        var stamped=sample.ReceivedTimestamp>0?sample:sample with { ReceivedTimestamp=start };
+        if(!stop.IsCancellationRequested)queue.Add(stamped);
+        QueueWait.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+    }
 
     private void EnqueueDecoded(IMFSample sample, VideoFrameLayout layout)
     {
@@ -66,7 +72,7 @@ internal sealed class NativePlayback : IDisposable
         long timestamp;
         try { timestamp=sample.SampleTime; }
         catch(Exception) { timestamp=currentDecodeTimestamp; } // 部分解码器不向输出采样携带时间戳。
-        decodedFrames.Put(new DecodedFrame(retained,layout,timestamp));
+        decodedFrames.Put(new DecodedFrame(retained,layout,timestamp,currentReceiveTimestamp));
     }
 
     private void PresentLoop(D3D11VideoPresenter presenter)
@@ -83,7 +89,12 @@ internal sealed class NativePlayback : IDisposable
                 presenter.Present(frame.Sample,frame.Layout,request,frame.Timestamp,()=>!stop.IsCancellationRequested&&ReferenceEquals(request,Volatile.Read(ref frameGeneration)),()=>decodedFrames.IsFull);
                 Width=frame.Layout.Width;Height=frame.Layout.Height;DxgiOutput=presenter.DxgiDecoded;DisplayRefreshRate=presenter.RefreshRate;LastInterpolationSlots=presenter.LastInterpolationSlots;LastSourceTimestamp=presenter.LastSourceTimestamp;LayoutDescription=presenter.LayoutDescription;
                 Interlocked.Exchange(ref GeneratedFrames,presenter.Generated);
-                if(presenter.Presented!=Interlocked.Read(ref Frames)){Interlocked.Exchange(ref Frames,presenter.Presented);Presented.Tick();OutputPresented.Tick();}
+                if(presenter.Presented!=Interlocked.Read(ref Frames))
+                {
+                    Interlocked.Exchange(ref Frames,presenter.Presented);
+                    Presented.Tick();OutputPresented.Tick();
+                    if(frame.ReceivedTimestamp>0)FrameLatency.Add(System.Diagnostics.Stopwatch.GetElapsedTime(frame.ReceivedTimestamp).TotalMilliseconds);
+                }
             }
         }
         catch(Exception ex) { if(!stop.IsCancellationRequested) { try { Failed?.Invoke(ex); } finally { stop.Cancel(); } } }
@@ -106,7 +117,7 @@ internal sealed class NativePlayback : IDisposable
                     decoder?.Dispose();inputWidth=frame.Width;inputHeight=frame.Height;
                     decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,EnqueueDecoded);
                 }
-                currentDecodeTimestamp=frame.Time;long started=System.Diagnostics.Stopwatch.GetTimestamp();decoder.Decode(frame);DecodeTime.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                currentDecodeTimestamp=frame.Time;currentReceiveTimestamp=frame.ReceivedTimestamp;long started=System.Diagnostics.Stopwatch.GetTimestamp();decoder.Decode(frame);DecodeTime.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
         }catch(OperationCanceledException) { }
         catch(Exception ex) { if(!stop.IsCancellationRequested)Failed?.Invoke(ex);stop.Cancel(); }

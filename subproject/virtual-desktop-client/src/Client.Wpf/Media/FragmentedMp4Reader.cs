@@ -4,7 +4,7 @@ using System.Text;
 
 namespace VirtualDesktopClient.Media;
 
-internal sealed record EncodedVideoSample(byte[] Data, long Time, long Duration, bool KeyFrame, int Width, int Height);
+internal sealed record EncodedVideoSample(byte[] Data, long Time, long Duration, bool KeyFrame, int Width, int Height, long ReceivedTimestamp = 0);
 
 /// <summary>增量拆分现有插件 fMP4；网络块、MP4 box、NAL 和视频帧边界彼此独立。</summary>
 internal sealed class FragmentedMp4Reader

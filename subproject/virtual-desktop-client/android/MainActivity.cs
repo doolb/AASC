@@ -121,7 +121,7 @@ public sealed class MainActivity : Activity
             session = current;
             monitor = new PerformanceMonitor(ip, (fps, rtt, decode, mbps) => RunOnUiThread(() =>
             {
-                if (ReferenceEquals(session, current)) metricsView.Text = $"{codecName}  {fps:F1} FPS  网络：{(rtt.HasValue ? $"{rtt} ms" : "不可用")}  解码：{(decode.HasValue ? $"{decode:F1} ms" : "--")}  载荷：{mbps:F1} Mbps" + (inputError == null ? "" : "  " + inputError);
+                if (ReferenceEquals(session, current)) metricsView.Text = $"{codecName}  {fps:F1} FPS  网络：{(rtt.HasValue ? $"{rtt} ms" : "不可用")}  帧延迟：{(decode.HasValue ? $"{decode:F1} ms" : "--")}  载荷：{mbps:F1} Mbps" + (inputError == null ? "" : "  " + inputError);
             }));
             metrics = monitor;
             int pluginPort = Intent?.GetIntExtra("port", 38960) ?? 38960;

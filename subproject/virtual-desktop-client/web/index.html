@@ -111,11 +111,12 @@
     localStorage.setItem('vd.transport',byId('videoTransport').value);
     byId('encodingNotice').textContent='连接方式已保存，下次开始视频生效';
   });
-  let rtc = null, rtcId = null, rtcRemoteReady = false, rtcTimer = null, rtcFeedback = null;
+  let rtc = null, rtcId = null, rtcRemoteReady = false, rtcTimer = null, rtcFeedback = null, rtcBaseSummary = '', rtcPrevStats = null, fmp4MetricsTimer = null;
   let localIce = [], remoteIce = [], wantsAudio = false;
   const stopRtc = () => {
     clearTimeout(rtcTimer);rtcTimer=null;rtc?.close();rtc=null;rtcId=null;rtcRemoteReady=false;
-    clearInterval(rtcFeedback);rtcFeedback=null;byId('rtcMetrics').hidden=true;
+    clearInterval(rtcFeedback);rtcFeedback=null;rtcBaseSummary='';rtcPrevStats=null;
+    clearInterval(fmp4MetricsTimer);fmp4MetricsTimer=null;byId('rtcMetrics').hidden=true;
     localIce=[];remoteIce=[];byId('video').srcObject=null;
   };
   const startRtc = async () => {
@@ -143,7 +144,19 @@
             const values=Array.from(stats.values());
             const inbound=values.find(item=>item.type==='inbound-rtp'&&item.kind==='video');
             const pair=values.find(item=>item.type==='candidate-pair'&&item.nominated&&item.state==='succeeded');
-            if(inbound)send({type:'rtc.feedback',id,data:JSON.stringify({lost:Math.max(0,inbound.packetsLost||0),received:inbound.packetsReceived||0,decoded:inbound.framesDecoded||0,bytes:inbound.bytesReceived||0,jitter:inbound.jitter||0,rtt:pair?.currentRoundTripTime||0})});
+            if(inbound){
+              send({type:'rtc.feedback',id,data:JSON.stringify({lost:Math.max(0,inbound.packetsLost||0),received:inbound.packetsReceived||0,decoded:inbound.framesDecoded||0,bytes:inbound.bytesReceived||0,jitter:inbound.jitter||0,rtt:pair?.currentRoundTripTime||0})});
+              const curJbDelay=inbound.jitterBufferDelay||0,curJbCount=inbound.jitterBufferEmittedCount||0,curDecTime=inbound.totalDecodeTime||0,curDecCount=inbound.framesDecoded||0;
+              const prev=rtcPrevStats;
+              const dJbCount=prev?curJbCount-prev.jbCount:curJbCount,dJbDelay=prev?curJbDelay-prev.jbDelay:curJbDelay;
+              const dDecCount=prev?curDecCount-prev.decCount:curDecCount,dDecTime=prev?curDecTime-prev.decTime:curDecTime;
+              rtcPrevStats={jbDelay:curJbDelay,jbCount:curJbCount,decTime:curDecTime,decCount:curDecCount};
+              const parts=[];
+              if(dJbCount>0)parts.push(`缓冲 ${(dJbDelay/dJbCount*1000).toFixed(1)} ms`);
+              if(dDecCount>0)parts.push(`解码 ${(dDecTime/dDecCount*1000).toFixed(1)} ms`);
+              if(pair?.currentRoundTripTime>=0)parts.push(`RTT ${(pair.currentRoundTripTime*1000).toFixed(1)} ms`);
+              if(parts.length){byId('rtcMetrics').hidden=false;byId('rtcMetrics').textContent=(rtcBaseSummary?rtcBaseSummary+' · ':'')+parts.join(' · ');}
+            }
           }catch{ /* 断线或浏览器统计暂不可用时等待下次采样，不能积压旧反馈。 */ }
         },2000);
       }
@@ -297,7 +310,8 @@
             if(message.type==='rtc.error'){send({type:'rtc.stop',id:rtcId});resetVideo();nativeVideo=false;status('WebRTC 协商或媒体失败：'+message.error);}
             if(message.type==='rtc.stats'){
               const media=JSON.parse(message.data);byId('rtcMetrics').hidden=false;
-              byId('rtcMetrics').textContent=`${media.width}×${media.height} / ${media.frameRate} fps目标 / 视频 ${(media.videoBitrate/1000000).toFixed(2)} Mbps / 音频 ${media.audioBitrate/1000} kbps`;
+              rtcBaseSummary=`${media.width}×${media.height} / ${media.frameRate} fps目标 / 视频 ${(media.videoBitrate/1000000).toFixed(2)} Mbps / 音频 ${media.audioBitrate/1000} kbps`;
+              byId('rtcMetrics').textContent=rtcBaseSummary;
             }
           }
           if (message.type === 'video.format' && !rtc) prepareVideo(message.data);
@@ -570,7 +584,18 @@
     try{if(document.fullscreenElement)await document.exitFullscreen();else await byId('workspacePanel').requestFullscreen();}
     catch{status('当前浏览器无法进入全屏');}
   });
-  byId('video').addEventListener('playing',()=>byId('videoPlaceholder').hidden=true);
+  byId('video').addEventListener('playing',()=>{
+    byId('videoPlaceholder').hidden=true;
+    if(!rtc&&!fmp4MetricsTimer){
+      fmp4MetricsTimer=setInterval(()=>{
+        const v=byId('video');
+        if(!v||rtc||v.paused||!v.buffered||v.buffered.length===0)return;
+        const lagMs=Math.max(0,(v.buffered.end(v.buffered.length-1)-v.currentTime)*1000);
+        byId('rtcMetrics').hidden=false;
+        byId('rtcMetrics').textContent=`fMP4 ${v.videoWidth}×${v.videoHeight} · 缓冲延迟 ${lagMs.toFixed(0)} ms`;
+      },1000);
+    }
+  });
   const keys=[['Esc',27],['Tab',9],['Ctrl',162],['Shift',160],['Alt',164],['W',87],['A',65],['S',83],['D',68],['空格',32],['回车',13],['↑',38],['↓',40],['←',37],['→',39]];
   const fragment=document.createDocumentFragment();
   for(const [label,code] of keys){

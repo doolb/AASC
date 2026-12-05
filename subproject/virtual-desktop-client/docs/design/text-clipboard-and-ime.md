@@ -50,3 +50,6 @@
   - Web 在 `#workspacePanel` 内增加离屏 `<textarea id="imeSink">`，在画面与触控板聚焦下直接支持系统中文输入法上屏转发。
   - Android `ImeEditText` 调整最小可见尺寸（`2dp`）与 `NoFullscreen`/`NoExtractUi` 标志，补充 `AfterTextChanged` 与 `DispatchKeyEvent(Multiple)` 提交捕获。
   - 键盘长按：`InputBridge.Key` 对重复 `KeyDown` 重武装 `KeyStateFlags.Pressed | Down (3)`；WPF、Web、Android 均放行非修饰实体键的长按重复，并为屏幕快捷按键增加 400ms 延迟 + 45ms 间隔连发定时器。
+- **画面帧延迟显示与方向键扩展扫描码修复（2026-12-05）**：
+  - 方向键与导航键：`DirectRemoteSession`、`Client.Core` 与服务端 `NativeMediaBackend` 在 `MapVirtualKey(vk, 4)` 基础上对扩展虚拟键（方向键 `37..40`、`PgUp/PgDn/End/Home`、`Insert/Delete`、`LWin/RWin/Apps`、`Numpad /`、`RCtrl/RAlt`）补齐 `0xE000` 前缀，避免 NumLock 开启时被误判为小键盘数字键；WPF `D3D11VideoHost.TranslateAcceleratorCore` 直接派发方向键与 `Tab` 防止被 WPF 焦点导航拦截。
+  - 画面帧延迟显示：WPF 使用 `Stopwatch` 单调时钟记录 `接收→呈现` 帧处理延迟、解码耗时与帧间隔并展示在 `Metrics.Text` 与探针报告；Web 在 `#rtcMetrics` 展示 WebRTC 抖动缓冲/解码/RTT 或 fMP4 缓冲延迟；Android `MainActivity` 明确展示单调时钟接收→渲染帧延迟。

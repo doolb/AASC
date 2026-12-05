@@ -366,7 +366,7 @@ namespace Aasc.Streamer.Plugin.Host
                 {
                     case HostInputKind.KeyDown:
                     case HostInputKind.KeyUp:
-                        ushort scan = (ushort)MapVirtualKey((uint)command.Code, 4);
+                        ushort scan = ToExtendedScanCode(command.Code, (ushort)MapVirtualKey((uint)command.Code, 4));
                         if (scan == 0) throw new ArgumentException("该键没有有效扫描码");
                         if (command.Kind == HostInputKind.KeyDown && keys.Count >= 8 && !keys.Contains(scan)) throw new InvalidOperationException("最多同时按下八个按键");
                         if (command.Kind == HostInputKind.KeyDown) keys.Add(scan); else keys.Remove(scan);
@@ -442,6 +442,14 @@ namespace Aasc.Streamer.Plugin.Host
                     Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(0f));
                 }
             }
+        }
+        private static ushort ToExtendedScanCode(int virtualKey, ushort scan)
+        {
+            if (scan == 0 || (scan & 0xFF00) != 0) return scan;
+            // Win32 MapVirtualKey(vk, 4) 对方向键/导航键返回小键盘扫描码，需补齐 0xE000 扩展前缀。
+            bool extended = (virtualKey >= 0x21 && virtualKey <= 0x28) || virtualKey == 0x2D || virtualKey == 0x2E ||
+                            (virtualKey >= 0x5B && virtualKey <= 0x5D) || virtualKey == 0x6F || virtualKey == 0xA3 || virtualKey == 0xA5;
+            return extended ? (ushort)(scan | 0xE000) : scan;
         }
         private void PasteUnicodeTextViaInputInjection(string text)
         {

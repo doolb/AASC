@@ -2,6 +2,9 @@
 
 ### 文本复制、中文输入与原协议用户名认证
 
+- ✅ [2026-12-05] 修复服务端方向键与扩展导航键缺少 `0xE000` 扩展扫描码前缀的问题，重新打包并同步 `withplugin` 与本机 `61`。
+  - 修改 `src/Plugin.Host/NativeMediaBackend.cs`（`ToExtendedScanCode` 为方向键及 `PgUp/PgDn/End/Home/Ins/Del/Win/Apps/RCtrl/RAlt` 补齐 `0xE000` 前缀，避免 NumLock 开启时被误判为小键盘数字键）；同步 `docs/spec/` 与 `docs/self-test.md`。
+  - `npm run build`（0 错误）与 `npm test`（`HostTests` 400 项）全部通过；同步 `withplugin` 并部署本机 `61`（`Host` `e74d764d12a8`、`Sdk` `85354395b259`、`remote-gamepad.dll` `708e00b8a5bd`），以交互式管理员重启 `VirtualDesktop.Streamer.exe`（PID `16704`），`38890` 三插件均 `running: true`、`38960` HTTP `200`。
 - ✅ [2026-12-05] 修复宿主 `TextInput` 在管理员前台窗口触发 UIPI 拦截（`Win32Exception`）导致中文无法上屏并断开 WebSocket 会话的问题，同步分发目录并部署本机 `61`。
   - 修改 `src/Plugin.Host/Win32TextClipboard.cs`（异常附带 `NativeErrorCode` 与 `sent/batch.Length`）、`src/Plugin.Host/NativeMediaBackend.cs`（`SendUnicodeText` 遇 `Win32Exception` 自动回退临时剪贴板 + `SYSTEM` 级 `Ctrl+V` 并恢复原剪贴板）与 `plugins/RemoteGamepad/RemoteGamepadPlugin.cs`（`input.send` 捕获 `Win32Exception`/`TimeoutException` 返回 `operation.error` 不断连）；同步 `docs/design/`、`docs/spec/`、`docs/self-test.md`。
   - `npm run build`（0 错误）、`npm test`（`HostTests` 400 项）通过；已同步 `withplugin`（`Host` `771317a2d165`、`Sdk` `bc5b71eaa3c9`、`remote-gamepad.dll` `039a128cdc0f`）并部署本机 `61`，以管理员权限重启 `VirtualDesktop.Streamer.exe`，`38890` 三个插件均 `running: true`、`38960` 返回 HTTP 200。

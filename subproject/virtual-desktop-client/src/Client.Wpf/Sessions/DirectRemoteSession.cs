@@ -182,7 +182,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         int Int(string key)=>m.TryGetProperty(key,out var v)?v.GetInt32():0;
         float Float(string key)=>m.TryGetProperty(key,out var v)?v.GetSingle():0;
         switch(m.GetProperty("kind").GetString()) {
-            case "KeyDown":case "KeyUp":input.Key((ushort)MapVirtualKey((uint)Int("code"),4),m.GetProperty("kind").GetString()=="KeyDown");break;
+            case "KeyDown":case "KeyUp":input.Key(ToExtendedScanCode(Int("code")),(m.GetProperty("kind").GetString()=="KeyDown"));break;
             case "MouseMove":pointerX=Float("x");pointerY=Float("y");absolute=true;input.Pointer(pointerX,pointerY,true,left,right,middle);break;
             case "MouseRelative":absolute=false;input.Mouse(Float("x"),Float("y"),left,right,middle);break;
             case "MouseDown":case "MouseUp":
@@ -192,6 +192,14 @@ internal sealed class DirectRemoteSession : RemoteSession
             case "Scroll":input.Mouse(0,0,left,right,middle,(int)Float("y"));break;
             case "Gamepad":input.Gamepad(unchecked((short)Int("buttons")),(short)Int("leftX"),(short)Int("leftY"),(short)Int("rightX"),(short)Int("rightY"),(byte)Int("leftTrigger"),(byte)Int("rightTrigger"));break;
         }
+    }
+    private static ushort ToExtendedScanCode(int code)
+    {
+        ushort scan=(ushort)MapVirtualKey((uint)code,4);
+        if(scan==0||(scan&0xFF00)!=0)return scan;
+        // Win32 MapVirtualKey(vk, 4) 对方向键与导航键未带 0xE000 前缀，补齐以防 NumLock 下误判为小键盘。
+        bool extended=code is (>=0x21 and <=0x28) or 0x2D or 0x2E or (>=0x5B and <=0x5D) or 0x6F or 0xA3 or 0xA5;
+        return extended?(ushort)(scan|0xE000):scan;
     }
     public override Task StopMediaAsync()=>DisposeAsync().AsTask();
     public override async ValueTask DisposeAsync()

@@ -1,5 +1,34 @@
 # 自测
 
+## 2026-12-05 UU 远程 APK 功能与交互调研
+
+对 `/mnt/uuyc_4.48.2.apk` 只读提取，SHA-256 与已有参考记录一致；清单显示 2,155 项、3 个 DEX 和 19 个 arm64 原生库。Android 工具解析 Manifest、资源表与 DEX，归集 1,993 个字符串；自动抽查功能文档涉及的 17 个资源和 14 个组件全部存在。虚拟键位方案与能力表由 JSON 直接读取，平台代码含义未推断。
+
+Android 设备 `192.168.1.6` 上检查到同包名安装，前台为其他应用；本轮未打开、安装、替换或操控该应用。故文档中的流程为静态证据归纳，实际跳转、手势和服务可用性未验收。解包、资源清单与反汇编保留在 `tmp/uuyc-4.48.2-review/`。
+
+后续获用户允许升级后：两版 APK 的签名证书 SHA-256 一致，`adb install -r` 成功，包版本由 4.16.1 升至 4.48.2；启动后设备列表仍显示。实际浏览了设备列表、远程协助、云设备、在线设备主页和更多工具页面，未创建远控会话或执行设备操作。截图保存在 `tmp/uuyc-adb-upgrade-20261205/`，不提交；会话内交互及手势仍未验收。
+
+再次获用户允许后连接 SteamDeck：首次三步引导、会话工具栏、控制中心的显示/安全/外设/更多、网络状态、自动隐藏设置和键盘三标签均可打开；未修改设置或向远端发送输入。通过“退出远控”结束本次连接并返回设备主页。未执行手势、快捷键、传输或性能验证；账号 VIP 标识和显示数值只说明当前会话界面。
+
+按键映射补充：再次连接后临时开启映射，查看方案库、预览、编辑器、单键三分类、2–4 键组合、鼠标/轮盘属性和其他设置；退出编辑时选择取消，未保存方案，并恢复映射开关关闭后退出连接。设备主页文件传输页面显示三类入口和三个空列表；点击下载时出现系统文件权限请求，选择拒绝并取消跳转，未授予权限或传输文件。该拒绝可能影响下次权限提示；实际输入、保存生效和文件传输仍待测。
+
+UDP 补充：原生 `libstreamer.so` 静态字符串包含 ICE、STUN、TURN、P2P punch 和多种 NAT 组合；DEX 有候选交换及全候选/中转配置类型。先前手机会话状态标注“UDP 局域网直连”，没有在不同 NAT 间验证打洞或中转。网页代码在创建 RTC 时传入空 `iceServers`，WPF 构造位置没有显式 STUN/TURN 列表；不能据此排除库默认或其他路径。本次未访问提取出的公网地址。
+
+网络分层补充：只读抽查 `libstreamer.so` 字符串，找到 WebRTC RTP/RTCP、H.264、Opus 源码路径，以及 binary/file data channel 和 DTLS-SRTP 相关文字；其存在不证明当前连接启用对应编解码、通道或加密协议。实机会话页面曾显示 H.264 和应用标注的加密通道；未抓包审计，也未新增跨网测试。
+
+功能细项补充：只读检查资源表、能力版本配置、终端两页键盘 JSON、解码兼容配置和 DEX 控制/文件/音视频接口；81 个文档资源键/前缀抽查均存在，平台能力记录数 47/11/40 及终端两页键数 59/21 核对通过。文档按静态线索和先前实机观察分别标注。未发送输入、开机、执行终端命令、传输文件、改设置或操作模拟器；未做新增端到端验证。
+
+界面复盘：重新查看此前授权采集的设备、会话、控制中心、键盘、映射及文件页面截图，核对脱敏线框与页面状态；31 个截图名称或通配引用均可在本地找到，文档链接和网络地址脱敏检查通过。截图仅存本地临时目录，未复制设备地址、桌面内容或用户文件。本轮没有再次控制设备、修改设置或测试功能。
+
+## 2026-12-05 画面帧延迟显示与方向键扩展扫描码修复
+
+- 在 `192.168.1.39` 执行：
+  - `VD_LAN_ASSEMBLIES=/mnt/AASC/subproject/virtual-desktop-client/artifacts/direct-protocol npm run build`：`Client.Core`（`net6.0` Release）与 `Client.Wpf`（`net10.0-windows` `win-x64` Release）均 `0` 错误。
+  - `DOTNET_ROLL_FORWARD=Major npm test`：`InputBridgeSmoke` 与 `UnifiedSmoke` 全部通过。
+  - `DOTNET_ROLL_FORWARD=Major npm run test:ui`：`PluginSessionSmoke` 与 `scripts/test-ui.cjs` 4 视口 Chromium 回归全部通过（`errors: []`）。
+  - `ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk npm run build:android -- -p:VendorAssembliesDir=/mnt/VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop-LAN-Monitor/simulator-files/assemblies`：`Client.Android` Debug 构建 `0` 错误。
+- 范围说明：WPF 真实视频帧延迟数值与方向键在 NumLock 开启下的宿主响应待打包部署实机验收。
+
 ## 2026-12-05 三端输入法转发修复与键盘长按支持
 
 - 在 `192.168.1.39` 执行：

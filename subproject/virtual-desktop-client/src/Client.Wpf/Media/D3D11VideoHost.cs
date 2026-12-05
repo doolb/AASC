@@ -126,6 +126,13 @@ internal sealed class D3D11VideoHost : HwndHost
             DispatchMessage(ref msg);
             return true;
         }
+        // 方向键、Tab 及导航键直接派发给视频子窗口，避免被 WPF KeyboardNavigation 截走焦点。
+        if (msg.message is 0x100 or 0x101 && (modifiers & ModifierKeys.Alt) == 0 &&
+            (int)msg.wParam is 0x09 or (>= 0x21 and <= 0x28) or 0x2D or 0x2E)
+        {
+            DispatchMessage(ref msg);
+            return true;
+        }
         return base.TranslateAcceleratorCore(ref msg, modifiers);
     }
 

@@ -4,6 +4,7 @@
 
 - 在 `192.168.1.39` 执行 `npm run build`（`net471` + `net10.0` 全工程构建，`0` 错误）与 `npm test`（`HostTests` 共通过 `400` 项检查，新增原协议已有按键槽位透传长按 `Pressed(2)` 标志验证）。
 - `NativeMediaBackend.SendInput` 在 `KeyDown` 时为目标扫描码写入状态 `3`（`Down | Pressed`）并在投递后复位为 `1`；`TextInput` 在 `SendUnicodeText` 遇到 `Win32Exception`（如标准权限宿主向管理员窗口注入被 UIPI 拦截）时自动回退至临时剪贴板 + `SYSTEM` 级 `Ctrl+V` 并恢复原剪贴板；`RemoteGamepadPlugin` 在 `input.send` 遇到租约忙、`Win32Exception`、`TimeoutException` 或参数异常时返回 `operation.error` 而不断开 WebSocket 通道。
+- `NativeMediaBackend.SendInput` 在 `KeyDown`/`KeyUp` 映射虚拟键时对扩展虚拟键（方向键 `37..40`、`PgUp/PgDn/End/Home/Ins/Del/Win/Apps/RCtrl/RAlt`）补齐 `0xE000` 扩展扫描码前缀；`npm run build`（`0` 错误）与 `npm test`（`HostTests` 400 项）全部通过。
 - `61` 实机部署并核对 SHA-256（`Host` `771317a2d165`、`Sdk` `bc5b71eaa3c9`、`remote-gamepad.dll` `039a128cdc0f`），以管理员权限重启 `VirtualDesktop.Streamer.exe`，`38890/plugins` 三个插件均 `running: true`、`38960/` 返回 HTTP 200。
 
 ## 2026-12-05 文本复制、中文输入与用户名认证

@@ -176,6 +176,8 @@ void SendPacket(byte kind, byte[] buffer, int length) {
 void ReportPayload(int size) { var bytes = new byte[8]; BinaryPrimitives.WriteInt64LittleEndian(bytes, size); SendPacket(5, bytes, bytes.Length); }
 async Task ReadInputAsync()
 {
+    var pointerTiming = new PointerInputTiming();
+    try {
     while (await Console.In.ReadLineAsync() is { } line)
     {
         try
@@ -186,7 +188,7 @@ async Task ReadInputAsync()
             bool Flag(string name) => v.TryGetProperty(name, out var p) && p.GetBoolean();
             if (kind == "virtualKey") {
                 if (!OperatingSystem.IsWindows()) throw new NotSupportedException("虚拟键转换需要 Windows");
-                inputBridge?.Key((ushort)NativeKey.MapVirtualKey((uint)Number("code"), 4), Flag("down"));
+                inputBridge?.Key(NativeKey.ToExtendedScanCode((int)Number("code")), Flag("down"));
                 continue;
             }
             switch (kind)
@@ -196,18 +198,25 @@ async Task ReadInputAsync()
                     if(browserProfile?.Name==BrowserBandwidth.Low&&Flag("forceKeyFrame"))RequestKeyFrame();
                     break;
                 case "snapshot": RequestSnapshot(); break;
-                case "release": inputBridge?.ReleaseAll(); break;
-                case "close": inputBridge?.ReleaseAll(); closeRequested.Cancel(); break;
+                case "release": inputBridge?.ReleaseAll(); pointerTiming.Reset(); break;
+                case "close": inputBridge?.ReleaseAll(); pointerTiming.Reset(); closeRequested.Cancel(); return;
                 case "key": inputBridge?.Key((ushort)Number("code"), Flag("down")); break;
-                case "pointer": inputBridge?.Pointer(Number("x"), Number("y"), Flag("active"), Flag("left"), Flag("right"), Flag("middle")); break;
+                case "pointer": {
+                    float x=Number("x"), y=Number("y");
+                    bool active=Flag("active"), left=Flag("left"), right=Flag("right"), middle=Flag("middle");
+                    await pointerTiming.SendAsync(x,y,left,right,middle,()=>inputBridge?.Pointer(x,y,active,left,right,middle),closeRequested.Token);
+                    break;
+                }
                 case "mouse": inputBridge?.Mouse(Number("dx"), Number("dy"), Flag("left"), Flag("right"), Flag("middle"), (int)Number("scroll")); break;
                 case "gamepad": inputBridge?.Gamepad((short)Number("buttons"), (short)Number("lx"), (short)Number("ly"), (short)Number("rx"), (short)Number("ry"), (byte)Number("lt"), (byte)Number("rt")); break;
             }
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { Console.Error.WriteLine("Invalid input: " + ex.Message); }
     }
-    // 管理插件关闭管道时应立即释放原协议输入和连接。
-    inputBridge?.ReleaseAll(); closeRequested.Cancel();
+    } finally {
+        // 管道关闭、取消或解析循环异常时均释放输入，不能留下按住的按钮。
+        inputBridge?.ReleaseAll(); pointerTiming.Reset(); closeRequested.Cancel();
+    }
 }
 string? CodecFormat() => codec.Contains("264", StringComparison.OrdinalIgnoreCase) ? "h264" : codec.Contains("265", StringComparison.OrdinalIgnoreCase) || codec.Contains("HEVC", StringComparison.OrdinalIgnoreCase) ? "hevc" : codec.Contains("AV1", StringComparison.OrdinalIgnoreCase) ? "av1" : null;
 void StartLiveDecoder() {
@@ -358,4 +367,14 @@ try {
     foreach(var c in channels) c.Dispose();
 }
 
-internal static class NativeKey { [DllImport("user32.dll")] internal static extern uint MapVirtualKey(uint code, uint kind); }
+internal static class NativeKey
+{
+    [DllImport("user32.dll")] internal static extern uint MapVirtualKey(uint code, uint kind);
+    internal static ushort ToExtendedScanCode(int code)
+    {
+        ushort scan = (ushort)MapVirtualKey((uint)code, 4);
+        if (scan == 0 || (scan & 0xFF00) != 0) return scan;
+        bool extended = code is (>= 0x21 and <= 0x28) or 0x2D or 0x2E or (>= 0x5B and <= 0x5D) or 0x6F or 0xA3 or 0xA5;
+        return extended ? (ushort)(scan | 0xE000) : scan;
+    }
+}
