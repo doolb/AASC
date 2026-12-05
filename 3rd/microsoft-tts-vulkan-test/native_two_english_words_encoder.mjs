@@ -1,6 +1,6 @@
-/** 保留仅支持两个普通词的既有研究接口。 */
+/** 保留仅支持两个英文词且无标点的研究接口。 */
 import {createNativeEnglishPhraseEncoder,loadNativeEnglishPhraseEncoder} from './native_english_phrase_encoder.mjs';
-const invalid=()=>new Error('双英文普通词编码器输入无效或未覆盖');
+const invalid=()=>new Error('双英文词编码器输入无效或未覆盖');
 function onlyTwo(encoder){
   return Object.freeze({prepare(text,options){
     if(typeof text!=='string'||!/^[A-Za-z]+ [A-Za-z]+$/u.test(text))throw invalid();
