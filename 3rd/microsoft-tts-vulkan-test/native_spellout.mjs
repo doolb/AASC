@@ -14,20 +14,33 @@ export function parseNativeSpellout(input){
     const codes=[];for(let at=pool+offset;at<end;at+=2)codes.push(bytes.readUInt16LE(at));
     const frozen=Object.freeze(codes);strings.set(offset,frozen);return frozen;
   };
-  const entries=new Map();let last=-1;
+  const entries=new Map(),classifications=new Map();let last=-1;
   for(let index=0;index<count;index++){
     const pos=4+index*16,key=bytes.readUInt32LE(pos),flags=bytes.readUInt16LE(pos+4);
     if(key<=last||flags&~5)throw invalid();last=key;
-    readString(bytes.readUInt32LE(pos+8));const phones=readString(bytes.readUInt32LE(pos+12));entries.set(key,phones);
+    readString(bytes.readUInt32LE(pos+8));const phones=readString(bytes.readUInt32LE(pos+12));entries.set(key,phones);classifications.set(key,flags);
   }
   const firstEmptyCode=[...entries].find(([code,phones])=>code>0&&code<=65535&&phones.length===0)?.[0]??null;
   return Object.freeze({size:entries.size,firstEmptyCode,hasCode(code){
     if(!Number.isInteger(code)||code<0||code>65535)throw invalid();return entries.has(code);
   },lookupCode(code){
     if(!Number.isInteger(code)||code<0||code>65535)throw invalid();return [...(entries.get(code)||[])];
+  },flagsCode(code){
+    if(!Number.isInteger(code)||code<0||code>65535||!classifications.has(code))throw invalid();return classifications.get(code);
   },lookup(letter){
     if(typeof letter!=='string'||!/^[A-Z]$/u.test(letter))throw invalid();const phones=entries.get(letter.charCodeAt(0));
     if(!phones||!phones.length)throw invalid();return [...phones];
+  }});
+}
+
+/** 原 199840 在较长 ASCII 大写词上的受限类别决策。 */
+export function createNativeSpelloutDecision(spell){
+  if(!spell||typeof spell.flagsCode!=='function')throw invalid();
+  return Object.freeze({shouldSpell(text){
+    if(typeof text!=='string'||text.length<5||text.length>127||!/^[A-Z]+$/u.test(text))throw invalid();
+    let vowel=false,consonant=false;
+    for(const character of text){const flags=spell.flagsCode(character.charCodeAt(0));if(flags&4)consonant=true;else if(flags&1)vowel=true;}
+    return !(vowel&&consonant);
   }});
 }
 export function loadNativeSpellout(directory){

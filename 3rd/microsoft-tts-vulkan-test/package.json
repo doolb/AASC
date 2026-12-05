@@ -4,6 +4,8 @@
   "scripts": {
     "benchmark": "python3 benchmark.py",
     "capture:reference": "node capture-reference.js",
+    "capture:spellout-decision": "node capture-reference.js --spellout-decision-probe",
+    "compare:spellout-decision": "node compare_spellout_decision.mjs",
     "capture:dll-fst-ner": "node capture_fst_ner.mjs",
     "compare:reference": "node reference_compare.mjs",
     "cpu:replay": "python3 cpu-replay.py",

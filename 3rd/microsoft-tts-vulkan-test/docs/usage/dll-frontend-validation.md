@@ -378,6 +378,8 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 研究性英文入口对未命中混语词典的 3–6 字母全大写词，英文词典有候选时按独立中文词性选择；仅无候选且长度为 3–4 时使用逐字母拼读，5 字母及以上无候选和更长全大写词仍拒绝。单/双字母继续按既有混语优先和拼读分支处理。
 
+使用 `AASC_TTS_TEXT=OpenAI npm run capture:spellout-decision` 生成隔离原判定探针参考，再用 `npm run compare:spellout-decision -- <参考目录>` 比较 8582 个受限大写词判定；模型资源及捕获只保存在本机。该判定尚未连入服务或完整英文发音。
+
 `npm run compare:two-han-words -- <同次参考目录>` 比较受限中文双词的独立词链、发音和编码器输入；前词末尾第三声仅接受两个无实体双字词等受限条件，其他未覆盖输入会拒绝。实际 CPU 音频仍与原版存在时长及数值差异，不代表生产可用。
 
 `compare:han-word-encoder` 和 `compare:two-han-words` 支持经过独立白名单识别、原样规范化且只有一个词典候选的受限实体；其他实体或被改写的实体仍拒绝。额外使用 `compare:kind-raw-pipeline -- <同次参考目录> --independent --pronunciations` 验证原词链和发音。

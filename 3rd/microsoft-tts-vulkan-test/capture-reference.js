@@ -10,11 +10,13 @@ const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
 const traceWordChain = process.argv.includes('--word-chain');
 const probeSpellout = process.argv.includes('--spellout-probe');
+const probeSpellDecision = process.argv.includes('--spellout-decision-probe');
 const probeMixlingual = process.argv.includes('--mixlingual-probe');
 const encoderCallsite = process.argv.includes('--encoder-callsite');
 const traceCaseQuote = process.argv.includes('--case-quote-pipeline');
 const traceCaseKindQuote = process.argv.includes('--case-kind-quote-pipeline');
-const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout || probeMixlingual || traceCaseQuote;
+const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout || probeSpellDecision || probeMixlingual || traceCaseQuote;
+if (probeSpellDecision && (probeSpellout || probeMixlingual || traceCaseQuote)) throw new Error('不能同时启用多种拼读探针');
 if (probeSpellout && probeMixlingual) throw new Error('不能同时启用两种词典人工探针');
 if (traceCaseQuote && (probeSpellout || probeMixlingual)) throw new Error('组合追踪不能同时启用词典人工探针');
 const traceNeDetector = process.argv.includes('--ne-detector');
@@ -129,7 +131,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
   const configurations = [
-    { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),'case-pronunciation-trace-hook.c',...(traceCaseQuote?['quote-chain-trace-hook.c']:[])], install:traceCaseQuote?'install_case_and_quote':'install_case_pronunciation_trace' },
+    { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),...(probeSpellDecision?['spellout-decision-probe-hook.c']:[]),'case-pronunciation-trace-hook.c',...(traceCaseQuote?['quote-chain-trace-hook.c']:[])], install:traceCaseQuote?'install_case_and_quote':'install_case_pronunciation_trace' },
     { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
     { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceToneKindQuote?['tone-group-trace-hook.c']:[]),...(traceCaseKindQuote?['case-pronunciation-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
@@ -172,6 +174,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   const install=selected.install;
   let hook=selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
   if(probeSpellout)hook='#define AASC_SPELLOUT_PROBE 1\n'+hook;
+  if(probeSpellDecision)hook='#define AASC_SPELLOUT_DECISION 1\n'+hook;
   if(probeMixlingual)hook='#define AASC_MIXLINGUAL_PROBE 1\n'+hook;
   if(repeatSilenceAction)hook='#define AASC_SILENCE_ACTION_REPEAT 1\n'+hook;
   if(specialSilenceAction)hook='#define AASC_SILENCE_ACTION_SPECIAL 1\n'+hook;
@@ -676,6 +679,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               const { readCasePronunciationReference } = await import('./case_pronunciation_reference.mjs');
               readCasePronunciationReference(outputDir);
               if (probeSpellout) { const { readSpelloutProbe } = await import('./spellout_probe_reference.mjs'); readSpelloutProbe(outputDir); }
+              if (probeSpellDecision) { const { readSpelloutDecisionProbe } = await import('./spellout_decision_reference.mjs'); readSpelloutDecisionProbe(outputDir); }
               if (probeMixlingual) { const { readMixlingualProbe } = await import('./mixlingual_probe_reference.mjs'); readMixlingualProbe(outputDir); }
               if (traceCaseQuote) { const { readQuoteChainReference } = await import('./quote_chain_reference.mjs'); readQuoteChainReference(outputDir); }
             }
