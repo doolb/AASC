@@ -23,6 +23,11 @@ export function buildSentenceBreakSamples(){
     samples.push(text);
   }
   for(let code=0x4e00;code<=0x9fa5;code+=83){samples.push(String.fromCharCode(code)+'A');samples.push('A'+String.fromCharCode(code));}
+  for(let code=0x4e00;code<=0x9fa5;code++)samples.push(String.fromCharCode(code)+'。');
+  for(let length=1;length<=100;length++)for(let pattern=0;pattern<4;pattern++)for(const tail of ['。','！','？','，',' ','\n','.',',','!']){
+    let word='';for(let i=0;i<length;i++)word+=String.fromCharCode(pattern===0?0x7532:pattern===1?(i%2?0x4e59:0x7532):pattern===2?(i%2?65:0x7532):(i%2?49:0x7532));
+    samples.push(word+tail);
+  }
   return samples;
 }
 

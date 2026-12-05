@@ -40,6 +40,17 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const attribute=(/[A-Za-z]/u.test(text)?1:0)|(/[0-9]/u.test(text)?2:0);
     return Object.freeze({status:0,type:3,start:0,length:text.length,attribute,flags:0,end:text.length});
   }
+  // 仅支持整个输入以一个已核对的标点或空白结尾，且特殊词无前缀冲突。
+  if(index===0&&special){
+    const word=/^([\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*)(?:[。！？ ，\n.,!])$/u.exec(text)?.[1];
+    if(word){
+      matchNativeSentenceSpecial('A',special);
+      if(!special.entries.some((entry)=>text.startsWith(entry)||entry.startsWith(word))){
+        const attribute=1|(/[0-9]/u.test(word)?2:0);
+        return Object.freeze({status:0,type:3,start:0,length:word.length,attribute,flags:0,end:word.length});
+      }
+    }
+  }
   // 汉字连续词只接受已逐字核对的区间与组合，并保守排除任何特殊词前缀。
   if(index===0&&special&&/^[A-Za-z0-9\u4e00-\u9fa5]+$/u.test(text)&&/[\u4e00-\u9fa5]/u.test(text)&&
      (text.charCodeAt(0)>=0x4e00||text.length===2)){

@@ -65,6 +65,14 @@ test('受限汉字连续词检查数字属性和原特殊词前缀',()=>{
   assert.deepEqual(projectNativeSentenceToken('甲乙A1',0,{special}),{status:0,type:3,start:0,length:4,attribute:3,flags:0,end:4});
   assert.deepEqual(projectNativeSentenceToken('A甲',0,{special}),{status:0,type:3,start:0,length:2,attribute:1,flags:0,end:2});
   assert.throws(()=>projectNativeSentenceToken('特殊词',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
-  assert.throws(()=>projectNativeSentenceToken('甲乙。',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('甲乙。X',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   assert.throws(()=>projectNativeSentenceToken('甲乙',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});
+
+test('汉字首词在已验证末尾标点前结束并排除特殊词前缀',()=>{
+  const special={entries:['特殊词'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('甲乙1。',0,{special}),{status:0,type:3,start:0,length:3,attribute:3,flags:0,end:3});
+  assert.deepEqual(projectNativeSentenceToken('甲！',0,{special}),{status:0,type:3,start:0,length:1,attribute:1,flags:0,end:1});
+  assert.throws(()=>projectNativeSentenceToken('特殊。',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('甲。乙',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });
