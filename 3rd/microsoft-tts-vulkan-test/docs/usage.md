@@ -60,3 +60,5 @@
 英文词典到中文词性候选的隔离对照使用 `npm run probe:dll-cross-candidates`；输出对照数、词典命中与未覆盖数，仅验证原候选准备，未覆盖完整句子或生产服务。
 
 受限单小写英文请求可用 `npm run capture:kind-quote-pipeline` 采集后执行 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations --english`，仅研究默认语速下文本不变、无属性的单词；结果不证明 CPU 音频等价。
+
+当前英文单词研究入口支持单个 ASCII 大小写词，但要求原词典恰有一个发音候选且不含 `&` 分隔符；多候选、未知词和特殊分隔符明确拒绝，历史上单独对照过的多候选词也不再接受。

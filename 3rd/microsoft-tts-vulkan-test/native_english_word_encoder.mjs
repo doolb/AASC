@@ -10,8 +10,8 @@ import {loadNativeCrossPhoneMapping} from './native_cross_phone_mapping.mjs';
 import {parsePhoneTable} from './text_frontend.mjs';
 
 const invalid=()=>new Error('英文单词编码器输入无效或未覆盖');
-export function createNativeEnglishWordEncoder({analyze,converter,mapping,phoneTable}={}){
-  if(typeof analyze!=='function'||!converter||!Array.isArray(converter.entries)||!mapping||typeof mapping.convert!=='function'||!(phoneTable instanceof Map))throw invalid();
+export function createNativeEnglishWordEncoder({analyze,candidateCount,converter,mapping,phoneTable}={}){
+  if(typeof analyze!=='function'||typeof candidateCount!=='function'||!converter||!Array.isArray(converter.entries)||!mapping||typeof mapping.convert!=='function'||!(phoneTable instanceof Map))throw invalid();
   const names=new Map();
   for(const entry of converter.entries){
     if(!entry||!Number.isInteger(entry.id)||entry.id<1||entry.id>255||typeof entry.name!=='string'||!entry.name||names.has(entry.id))throw invalid();
@@ -20,11 +20,12 @@ export function createNativeEnglishWordEncoder({analyze,converter,mapping,phoneT
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br4','~'].map(id);
   return Object.freeze({prepare(word,{speed=0}={}){
-    if(typeof word!=='string'||word.length>127||!/^[a-z]+$/u.test(word)||speed!==0)throw invalid();
+    if(typeof word!=='string'||word.length>127||!/^[A-Za-z]+$/u.test(word)||speed!==0)throw invalid();
+    if(candidateCount(word)!==1)throw invalid();
     const tagged=analyze([word]);
     if(!Array.isArray(tagged)||tagged.length!==1||tagged[0]?.word!==word||typeof tagged[0].phones!=='string'||!tagged[0].phones.length)throw invalid();
     const sourceIds=Array.from({length:tagged[0].phones.length},(_,i)=>tagged[0].phones.charCodeAt(i));
-    const labels=sourceIds.map((code)=>names.get(code));if(labels.some((label)=>!label))throw invalid();
+    const labels=sourceIds.map((code)=>names.get(code));if(labels.some((label)=>!label||label==='&'))throw invalid();
     const backend=mapping.convert(sourceIds);
     if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||backend.ids.length!==sourceIds.length||backend.ids.some((code)=>!Number.isInteger(code)||code<1||code>65535))throw invalid();
     const phoneNames=nativeEnglishToPhones(labels),ids=[boundary[0],boundary[1],...phoneNames.map(id),boundary[2],boundary[3]];
@@ -36,5 +37,5 @@ export function loadNativeEnglishWordEncoder(directory){
   const converter=loadNativePhoneConverter(directory,'EnUS'),mapping=loadNativeCrossPhoneMapping(directory);
   if(!lexicon||!definitions||!rules||!converter||!mapping)throw invalid();
   const phoneTable=parsePhoneTable(fs.readFileSync(path.join(directory,'phones.txt'),'utf8'));
-  return createNativeEnglishWordEncoder({analyze:(words)=>analyzeNativePosWords(words,lexicon,definitions,rules),converter,mapping,phoneTable});
+  return createNativeEnglishWordEncoder({analyze:(words)=>analyzeNativePosWords(words,lexicon,definitions,rules),candidateCount:(word)=>lexicon.pronunciations(word).length,converter,mapping,phoneTable});
 }

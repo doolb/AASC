@@ -14,5 +14,5 @@ try{
   const reference=readPronMapReference(directory),native=loadNativeEnglishWordEncoder(models).prepare(request.text);
   if(!reference.cross||JSON.stringify(native.sourceIds)!==JSON.stringify(reference.source)||JSON.stringify(native.backendIds)!==JSON.stringify(reference.target))throw new Error('独立英文候选或后端转换与同次原参考不一致');
   assertNativeEncoderReference(directory,native);
-  console.log(JSON.stringify({characters:request.text.length,sourcePhones:native.sourceIds.length,encoderIds:native.ids.length,matched:true,scope:'已分词小写英文词典词和默认语速；整句切分、规范化、完整韵律和生产验收未覆盖'}));
+  console.log(JSON.stringify({characters:request.text.length,sourcePhones:native.sourceIds.length,encoderIds:native.ids.length,matched:true,scope:'已分词 ASCII 英文词典词和默认语速；整句切分、规范化、完整韵律和生产验收未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

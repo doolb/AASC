@@ -36,8 +36,9 @@ test('受限词链只映射有词典候选的汉字词并拒绝缺失结果',()=
   assert.throws(()=>mapNativeKindPronunciations({...result,post:{after:[{text:'你好'},{text:'？'}]}},mapping));
 });
 
-test('受限英文请求独立扫描单词和 EOF，拒绝大小写、多词和特殊词',()=>{
+test('受限英文请求独立扫描大小写单词和 EOF，拒绝多词和特殊词',()=>{
   const special={entries:['special'],alternatives:[]};
   assert.deepEqual(splitNativeEnglishKindRequest('hello',{special}),['hello']);
-  for(const text of ['', 'Hello', 'hello world', 'hello!', 'special', 'a'.repeat(128)])assert.throws(()=>splitNativeEnglishKindRequest(text,{special}));
+  assert.deepEqual(splitNativeEnglishKindRequest('Hello',{special}),['Hello']);
+  for(const text of ['', 'hello world', 'hello!', 'special', 'a'.repeat(128)])assert.throws(()=>splitNativeEnglishKindRequest(text,{special}));
 });

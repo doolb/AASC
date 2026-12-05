@@ -24,9 +24,9 @@ export function splitNativeKindRequest(text,{special}={}){
   const head=text.slice(0,first.length),tail=text.slice(first.length),last=/[。！]$/u.test(tail)?projectNativeHanTerminalBreak(tail,{special}):projectNativeSingleWordBreak(tail,{special});
   if(last.length!==tail.length||last.flag!==Number(/[。！]$/u.test(tail)))throw invalid();return [head,tail];
 }
-/** 英文仅覆盖单个小写普通词，并独立核验词元和 EOF。 */
+/** 英文仅覆盖单个 ASCII 字母普通词，并独立核验词元和 EOF。 */
 export function splitNativeEnglishKindRequest(text,{special}={}){
-  if(typeof text!=='string'||text.length>127||!/^[a-z]+$/u.test(text)||!special)throw invalid();
+  if(typeof text!=='string'||text.length>127||!/^[A-Za-z]+$/u.test(text)||!special)throw invalid();
   const scan=projectNativeSingleWordBreak(text,{special});if(scan.length!==text.length||scan.flag!==0)throw invalid();
   return [text];
 }
@@ -73,7 +73,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
-  // 英文入口只接受已经证实词链文本与属性均不变的单个小写词；不推广到英文整句。
+  // 英文入口只接受已经证实词链文本与属性均不变的单个字母词；不推广到英文整句。
   let english=null;
   const runEnglishRequest=(raw,{voice,speed}={})=>{
     if(speed!==0)throw invalid();
