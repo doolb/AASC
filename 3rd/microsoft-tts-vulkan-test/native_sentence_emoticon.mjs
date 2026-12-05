@@ -1,14 +1,16 @@
 /** 原1b5eb4表情预识别的ASCII和受限常用汉字路径。 */
 const invalid=()=>new Error('原句子表情识别输入无效或未覆盖');
-const alpha=(code)=>code>=65&&code<=90||code>=97&&code<=122||code>=0x4e00&&code<=0x9fa5;
+const fullwidthAlpha=(code)=>code>=0xff21&&code<=0xff3a||code>=0xff41&&code<=0xff5a;
+const fullwidthDigit=(code)=>code>=0xff10&&code<=0xff19;
+const alpha=(code)=>code>=65&&code<=90||code>=97&&code<=122||code>=0x4e00&&code<=0x9fa5||fullwidthAlpha(code);
 const digit=(code)=>code>=48&&code<=57;
-const alnum=(code)=>alpha(code)||digit(code);
+const alnum=(code)=>alpha(code)||digit(code)||fullwidthDigit(code);
 const mouthMask=0x10008210500081n;
 export const nativeSentenceEmoticonPunctuation=Object.freeze([0x3001,0x3002,0x3008,0x3009,0x300a,0x300b,0x300c,0x300d,0x300e,0x300f,0x3010,0x3011,0xff01,0xff08,0xff09,0xff0c,0xff0e,0xff1a,0xff1b,0xff1f,0x2018,0x2019,0x201c,0x201d,0x2026]);
 const punctuation=new Set(nativeSentenceEmoticonPunctuation);
 export function isNativeSentenceEmoticonText(text){
   if(typeof text!=='string')return false;
-  for(let i=0;i<text.length;i++){const code=text.charCodeAt(i);if(!(code>=1&&code<=127||code>=0x4e00&&code<=0x9fa5||punctuation.has(code)))return false;}
+  for(let i=0;i<text.length;i++){const code=text.charCodeAt(i);if(!(code>=1&&code<=127||code>=0x4e00&&code<=0x9fa5||fullwidthAlpha(code)||fullwidthDigit(code)||punctuation.has(code)))return false;}
   return true;
 }
 export function matchNativeSentenceEmoticon(text,index=0){
