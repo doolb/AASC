@@ -149,6 +149,8 @@
     "capture:pron-map-probe": "node capture-reference.js --pron-map-probe",
     "compare:pron-map": "node compare_pron_map.mjs",
     "capture:kind-quote-pipeline": "node capture-reference.js --kind-quote-pipeline",
+    "capture:tone-kind-quote-pipeline": "node capture-reference.js --tone-kind-quote-pipeline",
+    "compare:tone-group": "node compare_tone_group_reference.mjs",
     "capture:case-kind-quote-pipeline": "node capture-reference.js --case-kind-quote-pipeline",
     "compare:cross-word-pipeline": "node compare_cross_word_pipeline.mjs",
     "compare:two-english-words": "node compare_two_english_words_encoder.mjs",
