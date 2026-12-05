@@ -407,3 +407,7 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `npm run probe:dll-english-inflections` 在无授权/声学模型的隔离进程直接核验末有效音素和S/D追加；`probe:dll-compound-apply` 以人工词性转换核验全部32类规则、多根和多规则组合。独立模块不运行Wine或DLL。
 
 `npm run probe:dll-english-morphology` 保留原词形状态机和拼写助手，仅替换词根提供器构造第N次命中、未命中和错误，比较完整查询词序与候选。`npm run compare:compound-morphology -- <新版同次参考目录>` 则使用独立本机词典核验实际请求中的词形状态、查询顺序、规则链和最终音素/属性；仍限定127字符、16条规则、小写ASCII词根和已加载的本机资源，外层复合词搜索和服务未放行。
+
+`probe:dll-compound-candidate` 用人工查词、排除/词尾表及评分对照原缓存和模式，`compare:compound-candidate -- <同次参考目录>` 额外核验实际提供器优先级及缓存评分。`probe:dll-compound-split` 核验原分割点优先级、乘积分数和短段回退；`probe:dll-compound-search` 核验人工候选下的完整原始片段搜索及缓存重置。
+
+`compare:compound-search -- <同次参考目录>` 独立生成单个受限EnUS请求的全部候选调用次序，比较文本、模式、缓存、评分和提供器；原始搜索片段尚未经过原入口、短段合并和最终验证，不用这些原始片段生成生产发音。原最终分解的 `compare:compound-context` 仍只验证原链关联。

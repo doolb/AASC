@@ -191,6 +191,11 @@
     "compare:mixlingual-batch": "node compare_mixlingual_batch.mjs",
     "probe:dll-compound-apply": "node probe_dll_compound_apply.mjs",
     "probe:dll-english-morphology": "node probe_dll_english_morphology.mjs",
-    "compare:compound-morphology": "node compare_compound_morphology.mjs"
+    "compare:compound-morphology": "node compare_compound_morphology.mjs",
+    "compare:compound-candidate": "node compare_compound_candidate.mjs",
+    "probe:dll-compound-candidate": "node probe_dll_compound_candidate.mjs",
+    "probe:dll-compound-split": "node probe_dll_compound_split.mjs",
+    "probe:dll-compound-search": "node probe_dll_compound_search.mjs",
+    "compare:compound-search": "node compare_compound_search.mjs"
   }
 }
