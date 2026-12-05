@@ -23,22 +23,33 @@ function nativeWordPattern(value,pattern){
   return matchedLast&&pattern.length<=matched;
 }
 export function applyNativeKindPredicate(operator,value,constant){
-  if(operator===1){if(!signedOrUnsigned32(value)||!signedOrUnsigned32(constant))throw invalid();return (value>>>0)===(constant>>>0);}
-  if(![6,9,10,11,12,13,15,20].includes(operator)||typeof value!=='string'||typeof constant!=='string'||
+  if(operator>=1&&operator<=5){
+    if(!signedOrUnsigned32(value)||!signedOrUnsigned32(constant))throw invalid();
+    const left=value|0,right=constant|0;
+    return [null,()=>left===right,()=>left<right,()=>left<=right,()=>left>right,()=>left>=right][operator]();
+  }
+  if(![6,7,8,9,10,11,12,13,14,15,20,21].includes(operator)||typeof value!=='string'||typeof constant!=='string'||
       value.length>2047||constant.length>2047||value.includes('\0')||constant.includes('\0'))throw invalid();
   if(operator===11&&(value.length!==constant.length||value===constant))return value===constant;
   if(operator===12&&(constant.length>value.length||value.startsWith(constant)))return value.startsWith(constant);
   if(operator===13&&(!constant.length||constant.length>value.length||value.includes(constant)))return constant.length>0&&value.includes(constant);
-  if([11,12,13].includes(operator)&&(/[^\x00-\x7f]/u.test(value)||/[^\x00-\x7f]/u.test(constant)))throw uncoveredCase();
+  if(operator===14&&(!value.length||value.length>constant.length||constant.includes(value)))return value.length>0&&constant.includes(value);
+  if(operator===21&&(constant.length>value.length||value.endsWith(constant)))return value.endsWith(constant);
+  // 基本汉字无大小写变化；仅让ASCII参与折叠，其他非ASCII仍保留原未覆盖保护。
+  if([11,12,13,14,21].includes(operator)&&(/[^\x00-\x7f\u4e00-\u9fff]/u.test(value)||/[^\x00-\x7f\u4e00-\u9fff]/u.test(constant)))throw uncoveredCase();
   const operations={
     6:()=>value===constant,
+    7:()=>value.startsWith(constant),
+    8:()=>value.endsWith(constant),
     9:()=>constant.length>0&&value.includes(constant),
     10:()=>value.length>0&&constant.includes(value),
     11:()=>value.toLowerCase()===constant.toLowerCase(),
     12:()=>value.toLowerCase().startsWith(constant.toLowerCase()),
     13:()=>constant.length>0&&value.toLowerCase().includes(constant.toLowerCase()),
+    14:()=>value.length>0&&constant.toLowerCase().includes(value.toLowerCase()),
     15:()=>value!==constant,
-    20:()=>nativeWordPattern(value,constant)
+    20:()=>nativeWordPattern(value,constant),
+    21:()=>value.toLowerCase().endsWith(constant.toLowerCase())
   };
   return operations[operator]();
 }

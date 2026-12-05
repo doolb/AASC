@@ -1,0 +1,39 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {parseNativeFcsTable,parseNativeKindTable} from '../native_kind_table.mjs';
+import {createNativePronunciationAttributes,createNativePronunciationRuleEngine} from '../native_pronunciation_rules.mjs';
+const definitions={defaultTag:0,entries:[{id:0,name:'unknown'},{id:1,name:'noun'},{id:2,name:'verb'}]};
+const words=['甲','乙','丙','丁','戊'].map((text,index)=>({text,tag:index===2?2:1,language:2052,kind:0,normalSkip:0,sourceSpanNodes:0}));
+test('FCS上下文按原相邻词、词性及带空格范围提供，未知属性拒绝',()=>{
+  const p=createNativePronunciationAttributes(words,2,definitions);
+  for(const [id,value] of [[0,'丙'],[1,1],[2,'verb'],[3,'乙'],[4,1],[5,'noun'],[6,'丁'],[7,1],[8,'noun'],[10,' 甲 乙 丙 丁 戊 '],[11,1],[12,' 甲 乙 '],[13,' 丁 戊 '],[25,'甲'],[26,'戊']])assert.equal(p(id),value);
+  const edge=createNativePronunciationAttributes([words[0]],0,definitions);
+  for(const id of [3,6,25,26])assert.equal(edge(id),'');
+  assert.equal(edge(5),'unknown');assert.equal(edge(12),' ');assert.equal(edge(13),' ');assert.equal(edge(10),' 甲 ');
+  assert.equal(edge(17),0);assert.equal(edge(18),0);
+  assert.throws(()=>edge(24),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+});
+test('发音属性读取前词已写回的音素，来源间隙与未知scope分别校验',()=>{
+  const items=words.slice(0,2).map((word,index)=>({...word,start:index===0?10:14,length:1,phones:index===0?'\x01\x02':'\x03'})),names=new Map([[1,'B'],[2,'A_L'],[3,'Y']]);
+  let p=createNativePronunciationAttributes(items,1,definitions,names);assert.equal(p(17),1);assert.equal(p(20),'B A_L');assert.equal(p(19),'A_L');
+  items[0].phones='\x03';assert.equal(p(20),'Y');assert.equal(p(19),'Y');
+  assert.equal(createNativePronunciationAttributes(items,0,definitions,names)(18),1);
+  items[0].scope='name';assert.throws(()=>p(17),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+  delete items[0].phones;assert.throws(()=>p(20),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+});
+test('FCS字符串输出表与数字类别表保持不同契约，且拒绝损坏偏移',()=>{
+  const bytes=Buffer.alloc(100);[100,1,1,20,24].forEach((value,index)=>bytes.writeUInt32LE(value,index*4));bytes.writeUInt32LE(1,20);
+  [1,40,1,48].forEach((value,index)=>bytes.writeUInt32LE(value,24+index*4));bytes.writeUInt16LE(1,40);bytes.writeUInt16LE(0x7532,42);
+  bytes.writeUInt32LE(1,48);bytes.writeUInt32LE(68,52);bytes.writeUInt16LE(3,68);bytes.write('A B',70,'utf16le');
+  const table=parseNativeFcsTable(bytes,{resultType:1});assert.equal(table.lookup('甲'),0);assert.deepEqual(table.findRule(0,()=>{throw Error('不应读取属性');}),{index:0,value:'A B'});
+  assert.throws(()=>parseNativeKindTable(bytes));bytes.writeUInt32LE(99,52);assert.throws(()=>parseNativeFcsTable(bytes,{resultType:1}));
+});
+test('发音覆盖保留初始POS，未命中保持原音素，失败不默选首候选',()=>{
+  const table={attributeCount:27,lookup:text=>text==='乙'?0:-1,findRule(index,provider){assert.equal(provider(3),'甲');assert.equal(provider(6),'丙');return {index:3,value:'B'};}};
+  const converter={convert(value,capacity){assert.equal(value,'B');assert.equal(capacity,384);return {status:0,truncated:false,ids:[7,8]};}};
+  const tagged=words.map(word=>({word:word.text,tag:word.tag,phones:'\x01'}));
+  const engine=createNativePronunciationRuleEngine({table,definitions,converter}),result=engine.prepare(words,tagged);
+  assert.equal(result[0].phones,'\x01');assert.equal(result[0].source,null);assert.equal(result[1].phones,'\x07\x08');assert.equal(result[1].initialPhones,'\x01');assert.equal(result[1].tag,1);assert.equal(result[1].source,13);assert.equal(result[1].ruleIndex,3);
+  assert.deepEqual(result[1].attributes,[{attribute:3,value:'甲'},{attribute:6,value:'丙'}]);assert.equal(tagged[1].phones,'\x01');
+  for(const converted of [{status:1,ids:[],truncated:false},{status:0,ids:[1],truncated:true},{status:0,ids:[],truncated:false}])assert.throws(()=>createNativePronunciationRuleEngine({table,definitions,converter:{convert:()=>converted}}).prepare(words,tagged));
+  assert.throws(()=>engine.prepare(words,tagged.map((word,index)=>index===1?{...word,tag:99}:word)));
+});

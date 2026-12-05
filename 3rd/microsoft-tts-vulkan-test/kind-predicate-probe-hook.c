@@ -11,16 +11,16 @@ static void run_predicate_probe(void){
  for(unsigned length=1;length<=3;length++){unsigned total=1;for(unsigned k=0;k<length;k++)total*=5;
    for(unsigned x=0;x<total;x++){unsigned value=x;for(unsigned k=0;k<length;k++){generated[used][k]=alphabet[value%5];value/=5;}generated[used][length]=0;values[used]=generated[used];used++;}}
  const wchar_t *extra[]={L"A",L"Ab",L"ABC",L"aB",L"B",L"\u4e2d",L"\u4e2d\u6587",L"\u7532\u6587",L"\u4e59\u6587",L"\u00e9",L"\u00c9"};for(unsigned k=0;k<11;k++)values[used++]=extra[k];
- const unsigned ops[]={6,9,10,11,12,13,15,20};const unsigned addresses[]={0x12dd90,0x12dec0,0x12df50,0x12e050,0x12e0b0,0x12e180,0x12e2b0,0x12dff0};
+ const unsigned ops[]={6,7,8,9,10,11,12,13,14,15,20,21};const unsigned addresses[]={0x12dd90,0x12ddf0,0x12de50,0x12dec0,0x12df50,0x12e050,0x12e0b0,0x12e180,0x12e210,0x12e2b0,0x12dff0,0x12e110};
  unsigned char data[2048]={0};uintptr_t wrapper[3]={(uintptr_t)data,0,0};PVar input={1,0,0};unsigned char record[16]={0};*(unsigned *)record=1;*(unsigned *)(record+4)=16;
  if(f&&!failed){
-   fprintf(f,"strings=%zu operators=%zu\n",sizeof(values)/sizeof(values[0]),sizeof(ops)/sizeof(ops[0]));
+   fprintf(f,"strings=%zu operators=%zu numbers=5\n",sizeof(values)/sizeof(values[0]),sizeof(ops)/sizeof(ops[0]));
    for(unsigned op=0;op<sizeof(ops)/sizeof(ops[0])&&!failed;op++)for(unsigned i=0;i<sizeof(values)/sizeof(values[0])&&!failed;i++)for(unsigned j=0;j<sizeof(values)/sizeof(values[0]);j++){
      size_t len=wcslen(values[j]);*(unsigned short *)(data+16)=(unsigned short)len;memcpy(data+18,values[j],len*2);input.value=(uintptr_t)values[i];
      int result=((PredFn)((char *)module+addresses[op]))(wrapper,&input,record);if(fprintf(f,"%u %u %u %d\n",ops[op],i,j,result)<0)failed=1;
    }
    const int numbers[]={(-2147483647-1),-1,0,1,2147483647};input.kind=0;*(unsigned *)record=0;
-   for(unsigned i=0;i<5;i++)for(unsigned j=0;j<5;j++){input.value=(uintptr_t)(unsigned)numbers[i];*(int *)(record+4)=numbers[j];int result=((PredFn)((char *)module+0x12dcb0))(wrapper,&input,record);if(fprintf(f,"1 %u %u %d\n",i,j,result)<0)failed=1;}
+   for(unsigned op=1;op<=5;op++)for(unsigned i=0;i<5;i++)for(unsigned j=0;j<5;j++){input.value=(uintptr_t)(unsigned)numbers[i];*(int *)(record+4)=numbers[j];int result=((PredFn)((char *)module+0x12dcb0+(op-1)*16))(wrapper,&input,record);if(fprintf(f,"%u %u %u %d\n",op,i,j,result)<0)failed=1;}
  }
  if(f){if(ferror(f))failed=1;if(fclose(f))failed=1;}if(failed)InterlockedIncrement(&kind_predicate_failed);else InterlockedIncrement(&kind_predicate_saved);
 }

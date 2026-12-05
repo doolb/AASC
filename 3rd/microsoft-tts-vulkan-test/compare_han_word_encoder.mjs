@@ -6,5 +6,5 @@ try{
   const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));if(request.voice!=='Microsoft Xiaoxiao'||request.speed!==0)throw new Error('仅覆盖晓晓默认语速');
   const raw=readInputRawReference(directory);if(raw.length!==1||raw[0]!==request.text)throw new Error('原请求段落不一致');
   const voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)',native=loadNativeHanWordEncoder(models,{voice}).prepare(request.text);assertNativeEncoderReference(directory,native);
-  console.log(JSON.stringify({characters:request.text.length,backendPhones:native.backendIds.length,encoderIds:native.ids.length,matched:true,scope:'默认语速单候选汉字单词及词内第三声；轻声、任意文本和生产验收未覆盖'}));
+  console.log(JSON.stringify({characters:request.text.length,backendPhones:native.backendIds.length,encoderIds:native.ids.length,matched:true,scope:'默认语速精确POS/FCS选音、MM轻声及词内第三声；任意文本和生产验收未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

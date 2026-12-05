@@ -12,6 +12,11 @@ import {classifyNativeKindSentence} from './native_kind_sentence.mjs';
 import {nativeWorkerSsmlTextOffset,nativeWorkerSsmlSegmentOffsets} from './native_worker_ssml.mjs';
 import {loadNativeSentenceSpecialResource} from './native_sentence_special_resource.mjs';
 import {projectNativeSingleWordBreak,projectNativeHanTerminalBreak} from './native_sentence_break.mjs';
+import {loadNativePronunciationRules,createNativePronunciationRuleEngine} from './native_pronunciation_rules.mjs';
+import {loadNativePhoneConverter} from './native_phone_converter.mjs';
+import {loadNativeCrfModels} from './native_crf.mjs';
+import {loadNativePolyphonyThresholds,loadNativePolyphonyRnn,flattenNativePolyphonyTokens,selectNativePolyphonyCandidate} from './native_polyphony_rnn.mjs';
+import {createNativeContextPronunciation} from './native_context_pronunciation.mjs';
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
 /** 不读取原拆段的受限中文请求分段；其他输入明确拒绝。 */
 export function splitNativeKindRequest(text,{special}={}){
@@ -35,7 +40,8 @@ export function mapNativeKindPronunciations(result,mapping){
   if(!result||!result.post||!Array.isArray(result.post.after)||!Array.isArray(result.tagged)||result.post.after.length!==result.tagged.length||!mapping||typeof mapping.convert!=='function')throw invalid();
   const output=[];
   for(let i=0;i<result.tagged.length;i++){
-    const word=result.tagged[i],text=result.post.after[i]?.text;if(!word||word.word!==text)throw invalid();
+    const initial=result.tagged[i],word=result.pronunciations?.[i]??initial,text=result.post.after[i]?.text;
+    if(!initial||initial.word!==text||!word||word.word!==text||result.pronunciations!==undefined&&(!Array.isArray(result.pronunciations)||result.pronunciations.length!==result.tagged.length||word.tag!==initial.tag||word.initialPhones!==initial.phones))throw invalid();
     if(text==='。'||text==='！'||text==='!')continue;
     if(typeof text!=='string'||!/^[\u4e00-\u9fa5]+$/u.test(text)||typeof word.phones!=='string'||!word.phones.length)throw invalid();
     const source=Array.from({length:word.phones.length},(_,index)=>word.phones.charCodeAt(index)),mapped=mapping.convert(source);
@@ -63,6 +69,28 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   const post=loadNativePostPipeline(directory,{otherRecognizersInactive:true}),lexicon=loadNativeLexicon(directory,'ZhCN');
   const definitions=loadNativePosDefinitions(directory,'ZhCN'),rules=loadNativePosRules(directory,'ZhCN'),table=loadNativeKindTable(directory,'ZhCN'),special=loadNativeSentenceSpecialResource(directory);
   if(!post||!lexicon||!definitions||!rules||!table||!special)throw invalid();
+  // 纯英文词性上下文不需要分配中文发音模型；首次中文请求再加载并串行复用。
+  let pronunciation=null;
+  const getPronunciation=()=>{
+    if(!pronunciation){
+      const table=loadNativePronunciationRules(directory),converter=loadNativePhoneConverter(directory,'ZhCN'),models=loadNativeCrfModels(directory,'ZhCN'),rnnThresholds=loadNativePolyphonyThresholds(directory);
+      if(!table||!converter||!models||!rnnThresholds)throw invalid();
+      let rnn=null;
+      const rnnCandidates=(words)=>{
+        if(words.some(word=>!word||!/^[\u4e00-\u9fa5]+$/u.test(word.text)||word.scope||word.kind!==0||word.language!==2052))throw invalid();
+        rnn??=loadNativePolyphonyRnn(directory);if(!rnn)throw invalid();
+        const flattened=flattenNativePolyphonyTokens(words),predictions=rnn.predictDetails(flattened.symbols);
+        if(predictions.length!==flattened.symbols.length)throw invalid();
+        return words.map((word,index)=>{
+          if(!rnnThresholds.has(word.text))return null;
+          const span=flattened.spans[index];if(span.count!==1)throw invalid();
+          return selectNativePolyphonyCandidate(rnnThresholds,word.text,predictions[span.start]);
+        });
+      };
+      pronunciation={rules:createNativePronunciationRuleEngine({table,definitions,converter}),context:createNativeContextPronunciation({models,rnnThresholds,converter,rnnCandidates})};
+    }
+    return pronunciation;
+  };
   const runSegment=(raw,base)=>{
     if(typeof raw!=='string'||!raw.length||raw.length>500||!/^[\p{Script=Han}\p{P}\s]+$/u.test(raw))throw invalid();
     const source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
@@ -71,7 +99,8 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const tagged=analyzeNativePosWords(result.prosodyWords,lexicon,definitions,rules);
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
-    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
+    const pronunciation=getPronunciation(),fcsPronunciations=pronunciation.rules.prepare(words,tagged);
+    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words),fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
   };
   // 英文入口只接受已经证实词链文本与属性均不变的单个字母词；不推广到英文整句。
   let english=null;

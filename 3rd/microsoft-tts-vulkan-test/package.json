@@ -201,6 +201,7 @@
     "compare:compound-segment": "node compare_compound_segment.mjs",
     "probe:dll-compound-pronouncer": "node probe_dll_compound_pronouncer.mjs",
     "compare:compound-pronouncer": "node compare_compound_pronouncer.mjs",
-    "probe:dll-compound-fragment": "node probe_dll_compound_fragment.mjs"
+    "probe:dll-compound-fragment": "node probe_dll_compound_fragment.mjs",
+    "compare:pronunciation-rules": "node compare_pronunciation_rules.mjs"
   }
 }

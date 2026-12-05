@@ -11,13 +11,21 @@ export function parseCasePronunciationTrace(raw,count){
   if(count===0){if(raw!=='')throw invalid();return [];}
   if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');if(lines.length!==count)throw invalid();
   return lines.map((line)=>{
-    const m=/^call=([0-9]|10|11|12|13|14|15) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
+    const m=/^call=([0-9]|1[0-9]) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
     const [call,status,flags,lex,auxiliary,caller,rules]=m.slice(1,8).map(Number);
     if(!Number.isInteger(status)||status< -2147483648||status>2147483647||!Number.isInteger(flags)||flags<0||flags>0xffffffff||
       ![lex,auxiliary,caller].every((n)=>Number.isInteger(n)&&n>=-1&&n<0x5b0000))throw invalid();
     if(!Number.isInteger(rules)||rules< -1||rules>65535||![4,5,6,9].includes(call)&&rules!==-1||call===9&&![0,1].includes(rules))throw invalid();
     const phoneText=decode(m[10]);if(phoneText.length>384||call<3&&phoneText.length||call>=3&&call!==8&&status!==0&&phoneText.length||[8,9].includes(call)&&decode(m[9]).length>384||call===9&&phoneText.length)throw invalid();
     if(call===15){const text=decode(m[8]),scope=decode(m[9]);if(!text||!scope||scope.split(' ').some(part=>!part)||scope.replace(/ /gu,'')!==text||auxiliary!==0x0df6f0||flags<1||flags>384||status===0&&!phoneText)throw invalid();}
+    if(call===16&&(flags>65535||lex!==-1||auxiliary!==-1||m[8]||m[9])||call===17&&(flags!==0||lex!==-1||auxiliary!==-1||m[8]||m[9])||call===18&&(lex<0||auxiliary<0))throw invalid();
+    if(call===19){
+      if(flags>27||!m[8]||phoneText.length)throw invalid();
+      const value=decode(m[9]);
+      if(status===0){
+        if(![0,1].includes(lex)||![0,1].includes(auxiliary)||lex===0&&(auxiliary!==1||!/^(0|[1-9]\d*)$/u.test(value)||Number(value)>0xffffffff)||lex===1&&auxiliary===0&&value.length)throw invalid();
+      }else if(lex!==-1||auxiliary!==-1||value.length)throw invalid();
+    }
     const sample=m[11];if(call===9||call===13){const method=sample.slice(0,8);if(sample.length!==(call===9?8:40)||parseInt(method,16)>=0x5b0000&&method!=='ffffffff')throw invalid();}
     else if(sample.length!==0&&(call!==5||sample.length!==80||rules<2))throw invalid();
     const phones=Array.from({length:phoneText.length},(_,i)=>phoneText.charCodeAt(i));

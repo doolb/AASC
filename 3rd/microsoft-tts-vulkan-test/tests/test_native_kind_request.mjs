@@ -42,3 +42,9 @@ test('受限英文请求独立扫描大小写单词和 EOF，拒绝多词和特�
   assert.deepEqual(splitNativeEnglishKindRequest('Hello',{special}),['Hello']);
   for(const text of ['', 'hello world', 'hello!', 'special', 'a'.repeat(128)])assert.throws(()=>splitNativeEnglishKindRequest(text,{special}));
 });
+
+test('后端映射读取最终发音且严格核验初始POS身份',()=>{
+ const mapping={convert:codes=>({status:0,ids:codes,truncated:false})},result={post:{after:[{text:'甲'}]},tagged:[{word:'甲',tag:1,phones:'\x01'}],pronunciations:[{word:'甲',tag:1,initialPhones:'\x01',phones:'\x02',source:22}]};
+ assert.deepEqual(mapNativeKindPronunciations(result,mapping),[{index:0,ids:[2]}]);
+ for(const changed of [{pronunciations:[]},{pronunciations:[null]},{pronunciations:[{...result.pronunciations[0],initialPhones:'bad'}]},{pronunciations:[{...result.pronunciations[0],word:'乙'}]}])assert.throws(()=>mapNativeKindPronunciations({...result,...changed},mapping));
+});

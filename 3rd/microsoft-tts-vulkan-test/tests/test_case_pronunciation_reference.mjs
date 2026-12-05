@@ -24,5 +24,21 @@ test('大小写发音追踪严格校验计数、编码与状态',()=>{
   const compose='call=15 status=0 flags=384 lex=1899728 auxiliary=915184 caller=2212980 rules=-1 text=006100620063006400650066 scope=0061006200630020006400650066 phones=00010002 sample=\n';
   assert.deepEqual(parseCasePronunciationTrace(compose,1)[0].phones,[1,2]);
   for(const bad of [compose.replace('auxiliary=915184','auxiliary=1'),compose.replace('flags=384','flags=385'),compose.replace('scope=0061006200630020006400650066','scope=00610062'),compose.replace('phones=00010002','phones=')])assert.throws(()=>parseCasePronunciationTrace(bad,1));
+  const selected='call=16 status=0 flags=21 lex=-1 auxiliary=-1 caller=123 rules=-1 text= scope= phones=00010002 sample=\n';
+  assert.deepEqual(parseCasePronunciationTrace(selected,1)[0].phones,[1,2]);
+  assert.equal(parseCasePronunciationTrace(selected.replace('call=16','call=17').replace('flags=21','flags=0'),1)[0].call,17);
+  const written=selected.replace('call=16','call=18').replace('lex=-1 auxiliary=-1','lex=0 auxiliary=21').replace('text=','text=7532');
+  assert.equal(parseCasePronunciationTrace(written,1)[0].text,'甲');
+  for(const bad of [selected.replace('flags=21','flags=65536'),selected.replace('text=','text=7532'),selected.replace('call=16','call=17'),written.replace('lex=0','lex=-1')])assert.throws(()=>parseCasePronunciationTrace(bad,1));
   for(const [text,count] of [[line,0],[line.trimEnd(),1],[line.replace('00410049','004100'),1],[line.replace('lex=123','lex=99999999'),1],[line.replace('phones=','phones=0001'),1],[line,2]])assert.throws(()=>parseCasePronunciationTrace(text,count));
+});
+
+test('FCS属性事件校验类型、数值和失败状态',()=>{
+  const numeric='call=19 status=0 flags=11 lex=0 auxiliary=1 caller=123 rules=-1 text=7532 scope=0034003200390034003900360037003200390035 phones= sample=\n';
+  assert.equal(parseCasePronunciationTrace(numeric,1)[0].scope,'4294967295');
+  const string=numeric.replace('lex=0','lex=1').replace('scope=0034003200390034003900360037003200390035','scope=4e59');
+  assert.equal(parseCasePronunciationTrace(string,1)[0].scope,'乙');
+  const failed=numeric.replace('status=0','status=-1').replace('lex=0 auxiliary=1','lex=-1 auxiliary=-1').replace('scope=0034003200390034003900360037003200390035','scope=');
+  assert.equal(parseCasePronunciationTrace(failed,1)[0].status,-1);
+  for(const bad of [numeric.replace('flags=11','flags=28'),numeric.replace('auxiliary=1','auxiliary=0'),numeric.replace('0034003200390034003900360037003200390035','0034003200390034003900360037003200390036'),failed.replace('scope=','scope=0030'),string.replace('phones=','phones=0001')])assert.throws(()=>parseCasePronunciationTrace(bad,1));
 });

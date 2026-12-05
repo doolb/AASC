@@ -13,7 +13,10 @@ export function loadNativeKindTable(directory,language='ZhCN'){
   const bytes=loadLanguageResource(directory,`MSTTSLoc${language}.dat`,TYPE,INSTANCE,4*1024*1024);
   return bytes?parseNativeKindTable(bytes):null;
 }
-export function parseNativeKindTable(input){
+export function parseNativeKindTable(input){return parseNativeFcsTable(input,{resultType:0});}
+/** 同格式的FCS发音表返回字符串，类别表仍严格限定数字结果。 */
+export function parseNativeFcsTable(input,{resultType:expectedType}={}){
+  if(![0,1].includes(expectedType))throw invalid();
   if(!Buffer.isBuffer(input)||input.length<20||input.length>4*1024*1024)throw invalid();
   const bytes=Buffer.from(input),size=bytes.readUInt32LE(0),attributeCount=bytes.readUInt32LE(4),count=bytes.readUInt32LE(8),attributeOffset=bytes.readUInt32LE(12),indexOffset=bytes.readUInt32LE(16);
   if(size!==bytes.length||!attributeCount||attributeCount>256||!count||count>65535||attributeOffset<20||attributeOffset+attributeCount*4>size||indexOffset<20||indexOffset+count*16>size)throw invalid();
@@ -34,14 +37,14 @@ export function parseNativeKindTable(input){
     keys.push(key);const parsed=[];
     for(let j=0;j<rules;j++){
       const at=ruleOffset+j*16,resultType=bytes.readUInt32LE(at),result=bytes.readUInt32LE(at+4),predicates=bytes.readUInt32LE(at+8),predicateOffset=bytes.readUInt32LE(at+12);
-      if(resultType!==0||predicates>256||predicateOffset+predicates*16>size)throw invalid();
+      if(resultType!==expectedType||predicates>256||predicateOffset+predicates*16>size)throw invalid();
       const conditions=[];
       for(let k=0;k<predicates;k++){
         const row=predicateOffset+k*16,attribute=bytes.readUInt32LE(row),operator=bytes.readUInt32LE(row+4),type=bytes.readUInt32LE(row+8),raw=bytes.readUInt32LE(row+12);
-        if(attribute>=attributes.length||attributes[attribute]!==type||!(type===0?operator===1:[6,9,10,11,12,13,15,20].includes(operator)))throw invalid();
+        if(attribute>=attributes.length||attributes[attribute]!==type||!(type===0?operator>=1&&operator<=5:[6,7,8,9,10,11,12,13,14,15,20,21].includes(operator)))throw invalid();
         conditions.push(Object.freeze({attribute,operator,value:type===0?raw:decode(raw,2047)}));
       }
-      parsed.push(Object.freeze({value:result,conditions:Object.freeze(conditions)}));
+      parsed.push(Object.freeze({value:resultType===0?result:decode(result,2047),conditions:Object.freeze(conditions)}));
     }
     allRules.push(Object.freeze(parsed));
   }

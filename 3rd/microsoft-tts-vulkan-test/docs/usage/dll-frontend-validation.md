@@ -423,3 +423,19 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 复合词片段的模式1已独立恢复普通词典/词形查询后的索引0选择；仅此固定模式支持多候选首选，不能推广到普通上下文词。`probe:dll-compound-fragment` 使用人工虚表核验原控制流，实际文本仍由 `compare:compound-pronouncer`、`compare:english-word-encoder -- <参考目录> --compound` 和 `--source-trace` 逐阶段验收。原始组合音素与最终声学输入可能不同。
 
 大小写普通片段的原模式7与整词上下文选择分开：模式7先词典/词形候选0，非负空输出才原始LTS；裸单字母优先模式3原表，显式发音注解按原转换器。`compare:case-pronouncer` 只验收实际进入该路径的参考，普通词典直接命中而无大小写调用的品牌词不能计作大小写覆盖。混语委托使用事件11属性80及最终词对象/声学输入对照；`source-trace` 已自动区分普通英语和混语来源。
+
+中文上下文发音新增分层对照（晓晓、默认语速、受限普通词链）：
+
+```sh
+AASC_TTS_TEXT='地道' npm run capture:case-kind-quote-pipeline
+npm run compare:pronunciation-rules -- .cache/reference-实际目录
+npm run compare:han-word-encoder -- .cache/reference-实际目录
+AASC_TTS_TEXT='只' npm run capture:case-kind-quote-pipeline
+npm run compare:single-han-encoder -- .cache/reference-实际目录
+```
+
+`compare:pronunciation-rules` 独立从请求文本构造词链，再严格比较原初始POS、FCS实际属性查询次序/值、来源13规则覆盖、来源22 CRF覆盖和最终后端音素；采集数据仅作对照，不传给运行时求值。使用本地原FCS资源（635键/12984规则），不提交规则内容。事件16/17/18/19分别观察精确选音/首候选/词发音写回/实际FCS属性，严格核验结束清单，不把零调用计作分支成功。
+
+单字/单词研究编码器改为精确POS初选后使用FCS/CRF最终音素，覆盖MM轻声及原第三声。未覆盖FCS属性、实体scope、数字/一不/重复字等仍拒绝。RNN正阈值词不能转普通CRF；当前仅在独立RNN验证不写回时保留原音素，有效候选会明确返回整句回填未覆盖（如当前“难、乐”），不静默给出旧读音。原完整RNN核心仍保留，后续继续接通回填。
+
+本阶段28请求/48词通过103次FCS属性、18次规则覆盖及6次CRF覆盖对照；16个中文单字/单词的后端和声学/速度张量一致。8个正式模型CPU样本均与Wine同长，相关0.98951–0.99999969、无削波，串行重放一致；52–85ms仅为声学推理耗时，不包含前端/资源加载。该结果不消除其他词已存在的300/600采样或同长波形差异，完整前端与生产验收仍未完成，Wine仍默认。

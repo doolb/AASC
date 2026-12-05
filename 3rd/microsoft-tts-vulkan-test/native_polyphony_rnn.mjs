@@ -7,7 +7,13 @@ export function loadNativePolyphonyRnn(directory) {
     '2b8289ed982de94cb1e786809e76e276', 16 * 1024 * 1024);
   return bytes ? parseNativePolyphonyRnn(bytes) : null;
 }
-export function parseNativePolyphonyRnn(bytes) {
+/** CRF优先级仅需要门槛索引，避免为查表构造整套RNN权重与词表。 */
+export function loadNativePolyphonyThresholds(directory){
+  const bytes=loadLanguageResource(directory,'MSTTSLocZhCN.dat','861fe06da80d234a830b3730f0325198','2b8289ed982de94cb1e786809e76e276',16*1024*1024);
+  return bytes?parseNativePolyphonyThresholds(bytes):null;
+}
+export function parseNativePolyphonyThresholds(bytes){return readPolyphonyHeader(bytes).thresholds;}
+function readPolyphonyHeader(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 32 || bytes.length > 16 * 1024 * 1024) throw invalid();
   const modelOffset = bytes.readUInt32LE(), count = bytes.readUInt32LE(4), strings = 8 + count * 8;
   if (count > 256 || strings > modelOffset || modelOffset > bytes.length - 128) throw invalid();
@@ -22,6 +28,10 @@ export function parseNativePolyphonyRnn(bytes) {
     if (!label || thresholds.has(label)) throw invalid();
     thresholds.set(label, threshold);
   }
+  return {modelOffset,thresholds};
+}
+export function parseNativePolyphonyRnn(bytes){
+  const {modelOffset,thresholds}=readPolyphonyHeader(bytes);
   return Object.freeze({ ...parseNativeRnnModel(bytes.subarray(modelOffset), 'polyphony'), thresholds });
 }
 

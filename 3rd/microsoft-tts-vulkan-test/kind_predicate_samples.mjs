@@ -9,3 +9,5 @@ export const kindPredicateValues=(()=>{
 export const kindPredicateOperators=Object.freeze([6,9,10,11,12,13,15,20]);
 export const kindPredicateNumbers=Object.freeze([-2147483648,-1,0,1,2147483647]);
 export const kindPredicateCount=kindPredicateValues.length**2*kindPredicateOperators.length+kindPredicateNumbers.length**2;
+
+export const extendedKindPredicateOperators=Object.freeze([6,7,8,9,10,11,12,13,14,15,20,21]);

@@ -1,0 +1,57 @@
+/** 原19b558的有序上下文发音覆盖；只读取本地语言数据，不调用SDK或参考进程。 */
+import {loadLanguageResource} from './language_resources.mjs';
+import {parseNativeFcsTable} from './native_kind_table.mjs';
+const invalid=()=>new Error('原上下文发音规则输入无效或未覆盖');
+const uncovered=()=>Object.assign(new Error('原上下文发音属性未覆盖'),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+export function loadNativePronunciationRules(directory){
+  const bytes=loadLanguageResource(directory,'MSTTSLocZhCN.dat','1be649e8760dee41bb54e3250cfd21c3','9e693c4a5842584f81d2b7361b927eff',4*1024*1024);
+  if(!bytes)return null;const table=parseNativeFcsTable(bytes,{resultType:1});
+  if(table.attributeCount!==27)throw invalid();return table;
+}
+/** 原19b720的普通词文本、长度、词性及常量属性；未恢复的发音/实体属性明确拒绝。 */
+export function createNativePronunciationAttributes(words,current,definitions,phoneNames=null){
+  if(!Array.isArray(words)||!words.length||words.length>1024||!Number.isInteger(current)||current<0||current>=words.length||
+    !definitions||!Array.isArray(definitions.entries)||!Number.isInteger(definitions.defaultTag)||words.some(word=>!word||typeof word.text!=='string'||!word.text.length||word.text.length>127||word.text.includes('\0')||!Number.isInteger(word.tag)||word.tag<0||word.tag>65535))throw invalid();
+  const names=new Map(definitions.entries.map(entry=>[entry.id,entry.name]));
+  const text=(at)=>words[at]?.text??'';
+  const pos=(at)=>{const value=names.get(words[at]?.tag??definitions.defaultTag);if(typeof value!=='string')throw invalid();return value;};
+  const span=(start,end)=>words.slice(start,end).map(word=>' '+word.text).join('')+' ';
+  const gap=(left,right)=>{
+    const a=words[left],b=words[right];if(!a||!b)return 0;
+    if(a.scope||b.scope||![a.start,a.length,b.start].every(value=>Number.isInteger(value)&&value>=0&&value<=0xffffffff))throw uncovered();
+    return Number(((a.start+a.length)>>>0)<b.start);
+  };
+  const previousPhones=()=>{
+    const previous=words[current-1];if(!previous)return [];
+    if(!Object.hasOwn(previous,'phones'))throw uncovered();
+    const phone=previous.phones;if(phone===null||phone==='')return [];
+    if(typeof phone!=='string'||!(phoneNames instanceof Map))throw uncovered();
+    return [...phone].map(unit=>{const name=phoneNames.get(unit.charCodeAt(0));if(typeof name!=='string')throw uncovered();return name;});
+  };
+  const providers={0:()=>text(current),1:()=>text(current).length,2:()=>pos(current),
+    3:()=>text(current-1),4:()=>text(current-1).length,5:()=>pos(current-1),
+    6:()=>text(current+1),7:()=>text(current+1).length,8:()=>pos(current+1),
+    10:()=>span(0,words.length),11:()=>1,12:()=>span(0,current),13:()=>span(current+1,words.length),
+    17:()=>gap(current-1,current),18:()=>gap(current,current+1),19:()=>previousPhones().at(-1)??'',20:()=>previousPhones().join(' '),25:()=>text(current-2),26:()=>text(current+2)};
+  return (attribute)=>{if(!Number.isInteger(attribute)||!Object.hasOwn(providers,attribute))throw uncovered();return providers[attribute]();};
+}
+export function createNativePronunciationRuleEngine({table,definitions,converter}={}){
+  if(!table||table.attributeCount!==27||typeof table.lookup!=='function'||typeof table.findRule!=='function'||!definitions||!converter||typeof converter.convert!=='function')throw invalid();
+  return Object.freeze({prepare(words,tagged){
+    if(!Array.isArray(words)||!Array.isArray(tagged)||words.length!==tagged.length||!words.length||words.length>1024)throw invalid();
+    const working=words.map((word,index)=>({...word,phones:tagged[index]?.phones})),phoneNames=Array.isArray(converter.entries)?new Map(converter.entries.map(entry=>[entry.id,entry.name])):null;
+    return words.map((word,index)=>{
+      const initial=tagged[index];
+      if(!word||!initial||initial.word!==word.text||initial.tag!==word.tag||initial.phones!==null&&typeof initial.phones!=='string'||word.language!==2052||word.kind!==0||word.normalSkip!==0||word.sourceSpanNodes!==0)throw invalid();
+      const key=table.lookup(word.text),attributes=[];
+      if(key<0)return Object.freeze({word:word.text,tag:word.tag,initialPhones:initial.phones,phones:initial.phones,source:null,ruleIndex:null,attributes:Object.freeze(attributes)});
+      const provider=createNativePronunciationAttributes(working,index,definitions,phoneNames);
+      const rule=table.findRule(key,(attribute)=>{const value=provider(attribute);attributes.push(Object.freeze({attribute,value}));return value;});
+      if(!rule)return Object.freeze({word:word.text,tag:word.tag,initialPhones:initial.phones,phones:initial.phones,source:null,ruleIndex:null,attributes:Object.freeze(attributes)});
+      const converted=converter.convert(rule.value,384);
+      if(!converted||converted.status!==0||converted.truncated||!Array.isArray(converted.ids)||!converted.ids.length||converted.ids.length>383||converted.ids.some(id=>!Number.isInteger(id)||id<1||id>65535))throw invalid();
+      const phones=String.fromCharCode(...converted.ids);working[index].phones=phones;
+      return Object.freeze({word:word.text,tag:word.tag,initialPhones:initial.phones,phones,source:13,ruleIndex:rule.index,attributes:Object.freeze(attributes)});
+    });
+  }});
+}

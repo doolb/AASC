@@ -2,6 +2,14 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 恢复中文FCS上下文发音、普通CRF覆盖及研究编码器的精确多候选/MM轻声。
+  - `native_pronunciation_rules.mjs`、`native_context_pronunciation.mjs` 按原19b558/19b720与1a3c20恢复规则求值/逐词属性及CRF写回；`native_kind_table.mjs` 复用数字/字符串结果解析，`native_kind_request.mjs` 保留初始POS/FCS/最终发音并按需加载。`native_polyphony_rnn.mjs` 分离门槛头解析；RNN只验证已覆盖的不写回分支，有效候选未完成整句回填时明确拒绝。
+  - `native_kind_predicate.mjs` 补数值有符号关系、前后缀及反向包含；原扩展探针334793组中333375组零差异，1418组其他非ASCII大小写仍明确未覆盖。普通汉字大小写谓词不再误拒绝。
+  - `case-pronunciation-trace-hook.c` 新增精确/首项选音、词写回及FCS实际属性事件16–19，安装改为描述表；`compare_pronunciation_rules.mjs` 新增同次POS/属性/写回/后端对照。28请求（27文本）/48词通过103次属性、18次FCS及6次CRF覆盖；地道、朝阳及APPROPRIATE新增追踪前后WAV哈希一致。
+  - `native_single_han_encoder.mjs`、`native_han_word_encoder.mjs`、`native_two_han_words_encoder.mjs` 先严格核验初始精确POS，再投影最终音素及MM轻声；16个中文单字/单词的后端/声学/速度输入一致。18个旧英文和23个旧中文双词共41样本回归通过。
+  - Python29 / Node347及AASC CPU HTTP10、内置任务6项通过。8个正式模型独立CPU样本均同长、相关0.98951–0.99999969、无削波、串行重放一致；52–85ms仅指声学推理。既有其他词300/600采样及波形差异未消除，不代表完整音频等价。
+  - 完整FCS属性/实体scope、RNN有效候选回填、任意文本/规范化/完整韵律及生产验收继续进行；Wine保持默认，不标记生产可用。文档/任务/待办同步，模型/授权/捕获/音频未提交；Offline各产物状态保持原值，未构建或发布APK。
+
 - ✅ [2026-12-05] 恢复一般ASCII词多候选、大小写模式7及较长混语委托。
   - `native_english_word_encoder.mjs`、`native_cross_word_pronunciation.mjs` 将独立中文上下文选音扩展至1–127字符普通词；`native_case_pronouncer.mjs` 复用原模式1词典/词形提供器并恢复裸单字母拼读优先级，`native_spellout.mjs` 保留原字符查询。原词典&按同次原源/后端保留、声学映射为-；`native_mixlingual_encoder.mjs` 移除1–2字符限制，仍要求精确混语命中和唯一名称。
   - `compare_english_word_encoder.mjs` 分别以英文事件8/混语事件11严格核验来源；34个同次请求的词对象、源/后端和声学/语速输入一致，含实际大小写7请求/15片段，零调用不计覆盖。旧33短句、8后备词、8字母表回归及Python29 / Node335通过。
