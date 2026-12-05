@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using Vortice.MediaFoundation;
 
 namespace VirtualDesktopClient.Media;
 
@@ -7,18 +8,33 @@ namespace VirtualDesktopClient.Media;
 internal sealed class NativePlayback : IDisposable
 {
     private readonly VideoSampleQueue queue=new();
+    private readonly LatestFrameQueue<DecodedFrame> decodedFrames=new();
     private readonly CancellationTokenSource stop=new();
     private readonly FragmentedMp4Reader parser=new();
     private readonly Thread thread;
     private readonly nint window;
+    private FrameGenerationRequest frameGeneration = new(null, false, false, 60, false, null);
+    private long currentDecodeTimestamp;
     public Action<Exception>? Failed;
     public long Frames;
-    public readonly FrameTiming Received=new(), Presented=new(), DecodeTime=new(), QueueWait=new();
+    public long GeneratedFrames;
+    public long SkippedInterpolations;
+    public readonly FrameTiming Received=new(), Presented=new(), OutputPresented=new(), DecodeTime=new(), QueueWait=new();
     public bool DxgiOutput;
+    public double DisplayRefreshRate = 60;
+    public int LastInterpolationSlots;
+    public long LastSourceTimestamp;
     public int Width,Height;
     public string LayoutDescription="";
     public int Queued => queue.Count;
     public long Dropped => queue.Dropped;
+    public long QueueOverflows => queue.Overflows;
+    public int QueueHighWater => queue.HighWater;
+    public long ReplacedDecodedFrames => decodedFrames.Replaced;
+    private sealed record DecodedFrame(IMFSample Sample, VideoFrameLayout Layout, long Timestamp) : IDisposable
+    {
+        public void Dispose() => Sample.Dispose();
+    }
     [DllImport("ole32.dll")]private static extern int CoInitializeEx(nint reserved,uint flags);
     [DllImport("ole32.dll")]private static extern void CoUninitialize();
 
@@ -30,31 +46,76 @@ internal sealed class NativePlayback : IDisposable
     }
     public void Feed(ReadOnlyMemory<byte> bytes) => parser.Feed(bytes.Span);
 
+    // 设置快照由播放线程在下一帧读取，图形资源始终由同一个线程创建和释放。
+    public void ConfigureEnhancement(string? directory, bool generate, bool upscale, int targetFps, bool fixedX2, Action<string>? status)
+    {
+        Volatile.Write(ref frameGeneration, new FrameGenerationRequest(directory, generate, upscale, targetFps, fixedX2, status));
+    }
+
     // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
     public void FeedSample(EncodedVideoSample sample)
     { Received.Tick();long start=System.Diagnostics.Stopwatch.GetTimestamp();if(!stop.IsCancellationRequested)queue.Add(sample);QueueWait.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds); }
 
+    private void EnqueueDecoded(IMFSample sample, VideoFrameLayout layout)
+    {
+        // 解码器回调结束即释放自己的引用，呈现线程需独立持有采样。
+        nint pointer=sample.NativePointer;Marshal.AddRef(pointer);
+        IMFSample retained;
+        try { retained=new IMFSample(pointer); }
+        catch { Marshal.Release(pointer);throw; }
+        long timestamp;
+        try { timestamp=sample.SampleTime; }
+        catch(Exception) { timestamp=currentDecodeTimestamp; } // 部分解码器不向输出采样携带时间戳。
+        decodedFrames.Put(new DecodedFrame(retained,layout,timestamp));
+    }
+
+    private void PresentLoop(D3D11VideoPresenter presenter)
+    {
+        int initialized=CoInitializeEx(0,0);
+        try
+        {
+            Marshal.ThrowExceptionForHR(initialized);
+            while (!stop.IsCancellationRequested)
+            {
+                using var frame=decodedFrames.Take(stop.Token);
+                if(frame==null)break;
+                var request=Volatile.Read(ref frameGeneration);
+                presenter.Present(frame.Sample,frame.Layout,request,frame.Timestamp,()=>!stop.IsCancellationRequested&&ReferenceEquals(request,Volatile.Read(ref frameGeneration)),()=>decodedFrames.IsFull);
+                Width=frame.Layout.Width;Height=frame.Layout.Height;DxgiOutput=presenter.DxgiDecoded;DisplayRefreshRate=presenter.RefreshRate;LastInterpolationSlots=presenter.LastInterpolationSlots;LastSourceTimestamp=presenter.LastSourceTimestamp;LayoutDescription=presenter.LayoutDescription;
+                Interlocked.Exchange(ref GeneratedFrames,presenter.Generated);
+                if(presenter.Presented!=Interlocked.Read(ref Frames)){Interlocked.Exchange(ref Frames,presenter.Presented);Presented.Tick();OutputPresented.Tick();}
+            }
+        }
+        catch(Exception ex) { if(!stop.IsCancellationRequested) { try { Failed?.Invoke(ex); } finally { stop.Cancel(); } } }
+        finally { if(initialized>=0)CoUninitialize(); }
+    }
+
     private void Run()
     {
-        int initialized=CoInitializeEx(0,0);MediaFoundationVideoDecoder? decoder=null;D3D11VideoPresenter? presenter=null;
+        int initialized=CoInitializeEx(0,0);MediaFoundationVideoDecoder? decoder=null;D3D11VideoPresenter? presenter=null;Thread? displayThread=null;
         try {
             Marshal.ThrowExceptionForHR(initialized);
             presenter=new D3D11VideoPresenter(window);
+            presenter.GeneratedChanged=value=>{Interlocked.Exchange(ref GeneratedFrames,value);OutputPresented.Tick();};
+            presenter.SkippedChanged=value=>Interlocked.Exchange(ref SkippedInterpolations,value);
+            var activePresenter=presenter;
+            displayThread=new Thread(()=>PresentLoop(activePresenter)){IsBackground=true,Name="AASC Native Present"};displayThread.SetApartmentState(ApartmentState.MTA);displayThread.Start();
             int inputWidth=0,inputHeight=0;
             foreach(var frame in queue.Read(stop.Token)) {
                 if(decoder==null||frame.Width!=inputWidth||frame.Height!=inputHeight) {
                     decoder?.Dispose();inputWidth=frame.Width;inputHeight=frame.Height;
-                    decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,(sample,layout)=>{
-                        presenter.Present(sample,layout);Width=layout.Width;Height=layout.Height;DxgiOutput=presenter.DxgiDecoded;LayoutDescription=presenter.LayoutDescription;
-                        if(presenter.Presented!=Interlocked.Read(ref Frames)){Interlocked.Exchange(ref Frames,presenter.Presented);Presented.Tick();}
-                    });
+                    decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,EnqueueDecoded);
                 }
-                long started=System.Diagnostics.Stopwatch.GetTimestamp();decoder.Decode(frame);DecodeTime.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                currentDecodeTimestamp=frame.Time;long started=System.Diagnostics.Stopwatch.GetTimestamp();decoder.Decode(frame);DecodeTime.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
         }catch(OperationCanceledException) { }
         catch(Exception ex) { if(!stop.IsCancellationRequested)Failed?.Invoke(ex);stop.Cancel(); }
         finally {
-            try { decoder?.Dispose();presenter?.Dispose(); }
+            stop.Cancel();
+            try {
+                if(displayThread!=null&&!displayThread.Join(5000))throw new TimeoutException("视频呈现线程尚未退出");
+                decodedFrames.Dispose();decoder?.Dispose();presenter?.Dispose();
+            }
             catch(Exception ex) { if(!stop.IsCancellationRequested)Failed?.Invoke(ex); }
             finally { if(initialized>=0)CoUninitialize(); }
         }

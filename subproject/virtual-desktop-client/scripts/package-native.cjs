@@ -3,14 +3,35 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 // 每次使用全新目录，防止旧WebView2/网页资源混入原生客户端发行包。
-const root=path.resolve(__dirname,'..');const output=fs.mkdtempSync(path.join(root,'artifacts/native-ui-'));
+const root=path.resolve(__dirname,'..');
+const shaderSource=process.env.AASC_LSFG_RESOURCES;
+if(!shaderSource)throw new Error('请将 AASC_LSFG_RESOURCES 指向已提取的 LS1/LSFG 着色器目录');
+const shaderManifest=JSON.parse(fs.readFileSync(path.join(shaderSource,'manifest.json'),'utf8'));
+if(shaderManifest.include_ls1!==true)throw new Error('着色器资源必须包含 LS1；提取时使用 --include-ls1');
+const shaderCheck=spawnSync(process.execPath,['scripts/check-lsfg-resources.cjs',shaderSource],{cwd:root,stdio:'inherit'});
+if(shaderCheck.error)throw shaderCheck.error;
+if(shaderCheck.status!==0)process.exit(shaderCheck.status||1);
+const output=fs.mkdtempSync(path.join(root,'artifacts/native-ui-'));
 const prepare=spawnSync(process.execPath,['scripts/prepare-direct-protocol.cjs'],{cwd:root,stdio:'inherit'});
 if(prepare.status!==0)process.exit(prepare.status||1);
+const framegen=spawnSync(process.execPath,['scripts/build-lsfg-native.cjs'],{cwd:root,stdio:'inherit'});
+if(framegen.status!==0)process.exit(framegen.status||1);
 // 真实加载协议设置类型，避免遗漏的间接依赖进入发行包。
 const protocol=spawnSync('dotnet',['run','--project','tests/ProtocolDependenciesSmoke/ProtocolDependenciesSmoke.csproj','-c','Release','--','artifacts/direct-protocol'],{cwd:root,stdio:'inherit'});
 if(protocol.status!==0)process.exit(protocol.status||1);
 const result=spawnSync('dotnet',['publish','src/Client.Wpf/Client.Wpf.csproj','-c','Release','-r','win-x64','--self-contained','true','-o',output],{cwd:root,stdio:'inherit'});
 if(result.status!==0)process.exit(result.status||1);
+// 只复制清单对应的资源，不复制原 DLL 或资源目录中的其他文件。
+const shaderOutput=path.join(output,'shaders','lsfg');
+fs.mkdirSync(shaderOutput,{recursive:true});
+for(const name of ['manifest.json',...shaderManifest.shaders.map(item=>`${item.id}.dxbc`)]){
+ const source=path.join(shaderSource,name);
+ if(!fs.lstatSync(source).isFile())throw new Error('着色器必须是普通文件：'+name);
+ fs.copyFileSync(source,path.join(shaderOutput,name));
+}
+const copiedCheck=spawnSync(process.execPath,['scripts/check-lsfg-resources.cjs',shaderOutput],{cwd:root,stdio:'inherit'});
+if(copiedCheck.error)throw copiedCheck.error;
+if(copiedCheck.status!==0)process.exit(copiedCheck.status||1);
 const files=[];
 function visit(directory,prefix=''){
  for(const item of fs.readdirSync(directory,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){

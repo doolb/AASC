@@ -1,5 +1,58 @@
 # 变更记录
 
+### WPF 低源帧率补足目标帧率
+
+- ✅ [2026-12-05] 支持按相邻源帧时间间隔生成多个不同时间位置的画面，默认尽量补足 60 FPS；保留固定 ×2 且不自动降档。输入恢复时可跳过过时插值，目标调整和停止可中断长区间。
+  - `tools/LsfgNative/lsfg-mit.cpp`、`Media/FrameInterpolationScheduler.cs`、`Media/NativeFrameGeneration.cs`、`Media/NativePlayback.cs`、`Media/D3D11VideoHost.cs` 和 `NativeVideoWindow.Enhancement.cs`；原窗口显示、自动读取同目录着色器，不加载 Lossless.dll。
+  - 83 项原生视频测试通过；61 GPU 验证 1/4、1/2、3/4 时刻不同，1–30 FPS 回放、固定 ×2、目标切换和 1→30 FPS 恢复通过。插件复测生成 281 帧、压缩丢帧及溢出均为 0，替换待呈现画面 110。显示器实际 FPS、硬件解码及真实游戏仍待验收。
+  - 固定分发目录 `NativeWpf/client` 已发行，578 文件及 69 个着色器经校验；原版本保留在 `previous-client`，客户端 artifacts 已清空。
+
+
+### WPF 目标帧率与固定 ×2 插帧
+
+- ✅ [2026-12-05] 修复 30 FPS 视频误触发自动降载；增加目标输出帧率选择（默认 60 FPS、自动及 30–360 FPS 常见档位），×2 算法不再自动关闭。
+  - `Media/NativePlayback.cs`、`Media/LatestFrameQueue.cs`、`Media/VideoSampleQueue.cs`、`Media/FrameGenerationPacer.cs`、`Media/D3D11VideoHost.cs`、`NativeVideoWindow.Enhancement.cs`；解码和呈现分线程，最多三个待呈现采样，压缩队列最多 64 帧/64 MiB，目标按显示刷新周期节奏提交。状态栏区分源呈现、生成提交和解码帧替换。
+  - 61 的 30 FPS 普通及三帧突发回放均压缩丢帧和解码帧替换为 0，分别生成 352 帧；60 FPS 输入的 60/30 目标及运行中切换通过。插件回环压缩队列高水位 28、溢出 0、压缩帧丢弃 0、生成 507 帧，输入高于处理预算时替换 432 帧。70 项原生视频测试通过；真实屏幕 FPS、硬件解码与游戏长期表现待验收。
+  - 已更新固定分发目录 `NativeWpf/client`，578 文件逐项校验；着色器随包自动加载，客户端 artifacts 已清空。
+
+
+### WPF 分发目录名称
+
+- ✅ [2026-12-05] 当前分发包使用固定目录 `withplugin/AASC/Tools/NativeWpf/client`，`latest.txt` 指向 `client/Client.Wpf.exe`；578 个文件大小与 SHA-256 验证通过，历史版本保留。
+
+
+### WPF 插帧卡顿修复
+
+- ✅ [2026-12-05] 修复插帧同步等待导致解码积压及关键帧等待；依输入间隔、显示刷新率和队列自动降载，恢复时清除旧历史，并异步初始化原生 GPU 资源。
+  - `Media/FrameGenerationPacer.cs`、`Media/D3D11VideoHost.cs`、`Media/NativePlayback.cs`、`Media/NativeFrameGeneration.cs`；扩展原窗口回放及插件探针和 43 项原生视频自测。
+  - 61 的 60 FPS 12 秒回放由 665 丢帧、最长卡顿 1733 ms 改善至 0 丢帧、最长间隔 33.84 ms；30 FPS 720p 插帧与组合均 0 队列丢帧。插件回环 686 源帧、638 生成帧、4 丢帧，真实游戏与物理显示 FPS 待验收。
+  - 禁止自动探针覆盖设备偏好；前次 61 探针覆盖的设备记录未找到可恢复副本。发行 `eed6e18ba515` 并校验 578 文件，客户端 artifacts 再次清空。
+
+
+### WPF 着色器自动加载与分发
+
+- ✅ [2026-12-05] 将用户提取的 LS1/LSFG 着色器放入程序目录 `shaders/lsfg`，界面自动加载，无需手选，也不加载原 Lossless.dll。
+  - `NativeVideoWindow.Enhancement.cs`、`NativeVideoWindow.InWindowProbe.cs`、`scripts/package-native.cjs`、`scripts/test-frame-enhancement-windows.cjs`；打包验证并复制 69 个资源及清单。
+  - 发行版本 `38ec07d5558d` 已同步 withplugin，578 文件逐一核验大小/SHA-256，并更新 latest；61 三模式自动加载与缺失资源回退测试通过。清空客户端 artifacts，重建所需协议程序集保留在工作区 tmp。
+
+
+### WPF 原窗口画质增强
+
+- ✅ [2026-12-05] 接入 LSFG 3.1 ×2 和 LS1 原窗口处理，支持单独或组合使用；运行时使用预先提取的着色器，不加载用户 DLL。
+  - `tools/LsfgNative/lsfg-mit.cpp`、`Media/NativeFrameGeneration.cs`、`Media/NativeLs1Scaling.cs`、`Media/D3D11VideoHost.cs`、`NativeVideoWindow.Enhancement.cs`；同设备计算与失败回退，尺寸改变重建历史，常规界面不创建独立窗口。
+  - 61 原生纹理测试覆盖 LSFG 与 LS1 的 RGBA/BGRA、标准/性能；播放器 LS1、LSFG、组合回放均通过原 HWND/父窗口和停止恢复检查，组合提交 356 个生成帧。显示 FPS、远端游戏与画质仍待独立验收。
+  - 新增资源提取/校验及原窗口 Windows 自测命令；Release 打包、资源校验、增强选项、原生视频和 UI 测试及原生 GPU 自测程序交叉编译通过。
+
+### WPF 帧生成与上采样实验接入
+
+- ✅ [2026-12-04] 核对用户Lossless.dll的原生导出、托管调用声明、模式枚举和状态回调，形成独立进程接入方案。
+  - 新增frame-enhancement设计/伪代码/任务，更新视频文档入口；未将用户DLL或完整反编译源码加入Git。
+- ✅ [2026-12-04] 接入独立LosslessBridge进程、LS1/FSR和固定LSFG ×2开关、精确DLL摘要校验、本机偏好、原生状态及错误回退。
+  - 新增tools/LosslessBridge、WPF增强部分、独立/生产界面离线回放、LocalVideoReplay和EnhancementSmoke、Node实机测试脚本及npm命令；修改App、项目引用、播放/输入生命周期。
+  - 独立顶层视频窗口临时复用原子HWND，避免主界面提前放大；停止、断线、尺寸/DPI变化恢复，加入视频焦点和系统Ctrl+Alt+F9停止入口。默认关闭，未改变服务端帧序号或APK/网页增强能力。
+  - Release与接口自测、49项输入检查通过；桥接子进程强制退出实测自动恢复并继续播放。61基准/各模式原生状态及DXGI/WGC生产窗口恢复通过。实际图像/FPS和鼠标透传未验收：远程截图黑，ETW丢失且无CSV；不宣称30→60已验证。
+  - 实验包fb1002fb665b（506文件/195328056字节）同步61及withplugin并逐文件SHA-256校验；用户Lossless.dll不随包分发。
+
 ### APK 与网页可变帧率适配
 
 - ✅ [2026-12-04] APK保证单调微秒严格递增并分开统计整帧/切片，网页中转和RTC适配可变帧时间。
@@ -285,3 +338,25 @@
   - 修改 NativeEncoderBridge.cs、IHostNativeEncoderSettings.cs、RemoteFeatures.cs、Shared/VideoOptions.cs 和 NativeVideoWindow.xaml；更新既有默认值/兼容自测。
   - Host335项、VideoOptions34项、构建通过；61原协议15秒767帧、接收/呈现P50 17ms/P95 19ms，>100ms为0，实际选择native且开关false。
   - Host b91a7318f1d4、SDK a147ea3c0630、RemoteGamepad 30b11d68a3aa、WPF 0cb22e9adb01 已更新61与分发目录并校验；分发changlog.txt同步，101保持睡眠。
+
+### WPF 原窗口帧生成调查
+
+- ✅ [2026-12-05] 核对 LSFG 参考处理链并修正待办中已验证资源数量；七层 alpha、beta、gamma、delta、生成输出及 WPF 集成仍待实现。
+
+- ✅ [2026-12-05] 扩展 `tools/lsfg-mipmap-probe.cpp` 以独立回读全部 7 层纹理；61 黑白纯色测试各层均与输入一致，完整插帧链仍待实现。
+
+- ✅ [2026-12-05] 补齐标准与性能模式 LSFG 和 LS1 共 69 个候选 DXBC 资源，新增 `scripts/extract-lsfg-resources.cjs` 及 npm 提取、校验命令，61 上 69 个管线创建成功。新增 `tools/ls1-dx12-probe.cpp`，61 上 LS1 标准和性能模式均通过黑白及棋盘 2 倍输出测试，播放器接入仍待完成。
+
+- ✅ [2026-12-04] 新增 `tools/lsfg-mipmap-probe.cpp`，在 61 运行资源 255 的 DX12 计算并回读亮度金字塔首层，64×64 黑白输入分别得到全 0 和全 255。完整插帧链仍在开发。
+
+- ✅ [2026-12-04] 扩展 `tools/lsfg-dx12-probe.cpp` 的 D3DReflect 信息输出，并在 61 获取 25 个候选着色器的线程组及资源寄存器。实际插帧仍在开发。
+
+- ✅ [2026-12-04] 通过 RemoteGamepad 插件在 192.168.1.61 交互会话运行 DX12 管线探针，25 个候选 LSFG 着色器均成功创建计算管线。实际计算和播放器接入仍待完成。
+
+- ✅ [2026-12-04] 新增 `tools/lsfg-dx12-probe.cpp` 以检查候选着色器的 DX12 管线创建，MinGW 交叉编译通过。Wine 无图形会话导致设备创建失败，尚未验证着色器运行。
+
+- ✅ [2026-12-04] 新增 `scripts/check-lsfg-resources.cjs`，校验候选着色器清单、SHA-256 和 DXBC 分块边界；25 个本地资源检查通过，GPU 执行与插帧尚未完成。
+
+- ✅ [2026-12-04] 将用户本机 Lossless.dll 的 25 个候选 LSFG DXBC 资源提取到临时目录并生成摘要清单；确认资源头，DX12 调度与画面验证仍待完成。
+
+- ✅ [2026-12-04] 核对用户提供的 Lossless.dll 导出表与 PE 资源，确认其包含 DXBC 着色器、LSFG 标识和资源 ID 255、256；参考 LSFG 多阶段处理链，记录原窗口接入设计与待验证事项。未实现插帧或改变播放器行为。

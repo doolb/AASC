@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../tools/LosslessBridge/LosslessBridge.csproj" />
     <!-- 旧直连/JPEG 源码保留供参考，新发行版只提供插件原生播放器。 -->
     <Using Include="System.IO" />
     <Compile Remove="MainWindow.xaml.cs" />
@@ -34,5 +35,7 @@
     <None Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)concentus/2.2.3/LICENSE" Link="licenses/Concentus-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../artifacts/direct-protocol/*" Link="assemblies/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../artifacts/lsfg-native/aasc-lsfg-native.dll" Link="aasc-lsfg-native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../../artifacts/lsfg-native/aasc-lsfg-native.dll')" />
+    <None Include="../../tools/LsfgNative/MIT-lsfg-vk.txt" Link="licenses/lsfg-vk-MIT.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

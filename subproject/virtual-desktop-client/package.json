@@ -21,15 +21,22 @@
     "test:input:messages": "node scripts/check-native-input.cjs",
     "test:input:proxy": "node scripts/native-input-proxy.cjs",
     "prepare:protocol": "node scripts/prepare-direct-protocol.cjs",
-    "prebuild": "npm run prepare:protocol",
-    "prepublish:native": "npm run prepare:protocol",
-    "prepublish:native:single": "npm run prepare:protocol",
-    "prepublish:windows": "npm run prepare:protocol",
+    "prebuild": "npm run prepare:protocol && npm run build:lsfg-native",
+    "prepublish:native": "npm run prepare:protocol && npm run build:lsfg-native",
+    "prepublish:native:single": "npm run prepare:protocol && npm run build:lsfg-native",
+    "prepublish:windows": "npm run prepare:protocol && npm run build:lsfg-native",
     "test:video-options": "dotnet run --project tests/VideoOptionsSmoke/VideoOptionsSmoke.csproj -c Release",
     "test:video-options:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-video-options-windows.ps1",
     "test:encoding:browser": "node scripts/test-encoding-browser.cjs",
     "test:transports:browser": "node scripts/test-transports-browser.cjs",
     "test:timestamps:browser": "node scripts/test-browser-timestamps.cjs",
-    "publish:test:render": "dotnet publish tests/NativeRenderSmoke/NativeRenderSmoke.csproj -c Release -r win-x64 --self-contained true -o artifacts/native-render-smoke"
+    "publish:test:render": "dotnet publish tests/NativeRenderSmoke/NativeRenderSmoke.csproj -c Release -r win-x64 --self-contained true -o artifacts/native-render-smoke",
+    "extract:lsfg": "node scripts/extract-lsfg-resources.cjs",
+    "build:lsfg-native": "node scripts/build-lsfg-native.cjs",
+    "test:lsfg-resources": "node scripts/check-lsfg-resources.cjs",
+    "test:enhancement": "dotnet run --project tests/EnhancementSmoke/EnhancementSmoke.csproj -c Release --",
+    "test:enhancement:windows": "node scripts/test-frame-enhancement-windows.cjs",
+    "test:lsfg-native": "node scripts/test-lsfg-native.cjs",
+    "pretest:lsfg-native": "npm run build:lsfg-native"
   }
 }

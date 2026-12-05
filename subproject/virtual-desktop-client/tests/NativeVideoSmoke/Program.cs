@@ -7,6 +7,36 @@ using VirtualDesktopClient.Media;
 if(!AnnexB.HasIdr(new byte[]{0,0,1,0x65})||!AnnexB.HasIdr(new byte[]{0,0,0,1,0x65})||AnnexB.HasIdr(new byte[]{0x65,0,0,1})||AnnexB.HasIdr(new byte[]{0,0,1,0x41}))throw new Exception("Annex-B关键帧识别失败");
 int checks = 0;
 void Check(bool value, string name) { if (!value) throw new Exception(name); checks++; Console.WriteLine("通过："+name); }
+var pace=new FrameGenerationPacer();
+Check(pace.Next(60,60)==(1,0d),"60 Hz 显示目标 60 FPS 按每刷新呈现");
+Check(pace.Next(120,60)==(2,0d),"120 Hz 显示目标 60 FPS 每两次刷新呈现");
+var fractional=new FrameGenerationPacer();int sumIntervals=0;
+for(int i=0;i<60;i++)sumIntervals+=fractional.Next(144,60).SyncInterval;
+Check(sumIntervals==144,"144 Hz 显示目标 60 FPS 按余数分配刷新周期");
+Check(new FrameGenerationPacer().Next(60,120)==(1,0d),"目标超过显示刷新率时按显示器上限呈现");
+var slowTarget=new FrameGenerationPacer().Next(360,60);
+Check(slowTarget.SyncInterval==4&&Math.Abs(slowTarget.ExtraDelayMilliseconds-1000d/180)<0.001,"刷新周期超过 DXGI 上限时补充等待");
+var third=new SampleLease();var fourth=new SampleLease();
+using(var frames=new LatestFrameQueue<SampleLease>()) {
+    var first=new SampleLease();var second=new SampleLease();
+    frames.Put(first);frames.Put(second);frames.Put(third);
+    Check(!first.Disposed&&frames.Replaced==0&&frames.IsFull,"短时连续到达的三个解码采样均保留");
+    frames.Put(fourth);
+    Check(first.Disposed&&frames.Replaced==1,"呈现积压超过上限时替换并释放最早采样");
+    using var taken=frames.Take(CancellationToken.None);
+    Check(ReferenceEquals(taken,second)&&!frames.IsFull,"呈现线程按顺序获取保留的解码采样");
+}
+Check(third.Disposed&&fourth.Disposed,"停止时释放尚未呈现的采样");
+foreach(int fps in new[]{1,2,5,10,15,20,24,30,45,60}) {
+    var scheduler=new FrameInterpolationScheduler();int total=0;
+    for(int i=0;i<=fps*10;i++)total+=scheduler.Next((long)Math.Round(i*10000000d/fps),60,false);
+    Check(Math.Abs(total-601)<=1,$"{fps} FPS 源按间隔补到 60 FPS，保留非整数余量");
+}
+var fixedX2=new FrameInterpolationScheduler();
+Check(fixedX2.Next(0,60,true)==1&&fixedX2.Next(100000,60,true)==2&&fixedX2.Next(200000,60,true)==2,"固定 ×2 与输入时间无关，不自动降档");
+var longGap=new FrameInterpolationScheduler();longGap.Next(0,60,false);
+Check(longGap.Next(100000000,60,false)==600,"十秒源帧间隔可安排 600 个目标槽位");
+Check(longGap.Next(100000000,60,false)==1,"异常时间戳不生成无效插值");
 var arrival=new VideoArrivalClock(10_000_000);
 Check(arrival.Next(1000)==(0L,166667L),"可变采样首帧从零开始");
 Check(arrival.Next(334333)==(333333L,333333L),"30FPS到达间隔不写成60FPS");
@@ -68,11 +98,22 @@ if (args.Length > 0)
 }
 using(var queue=new VideoSampleQueue()) {
     var key=new EncodedVideoSample([0,0,0,1,0x65],0,333333,true,640,360);
+    queue.Add(key);
+    for(int i=0;i<23;i++)queue.Add(key with{KeyFrame=false});
+    Check(queue.Count==24&&queue.Dropped==0&&queue.HighWater==24,"24 帧压缩数据突发不丢失参考链");
+    using(var reader=queue.Read(CancellationToken.None).GetEnumerator())for(int i=0;i<24;i++)Check(reader.MoveNext()&&reader.Current.KeyFrame==(i==0),"压缩队列保序读取 "+i);
     for(int i=0;i<20;i++)queue.Add(key);
     Check(queue.Count<=2&&queue.Dropped>0,"IDR 积压只保留最新独立画面");
-    for(int i=0;i<12;i++)queue.Add(key with{KeyFrame=false});
-    Check(queue.Count==0,"P 帧队列溢出后等待 IDR，不继续解码坏参考链");
+    for(int i=0;i<VideoSampleQueue.MaximumFrames+2;i++)queue.Add(key with{KeyFrame=false});
+    Check(queue.Count==0&&queue.Overflows==1,"P 帧队列溢出后等待 IDR，不继续解码坏参考链");
     queue.Add(key);Check(queue.Count==1,"下一 IDR 恢复播放");
+}
+using(var byteLimited=new VideoSampleQueue()) {
+    var large=new byte[16*1024*1024];
+    var key=new EncodedVideoSample(large,0,333333,true,640,360);
+    byteLimited.Add(key);
+    for(int i=0;i<4;i++)byteLimited.Add(key with{KeyFrame=false});
+    Check(byteLimited.Count==0&&byteLimited.Overflows==1,"压缩队列字节上限独立于帧数生效");
 }
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",true,true)=="webrtc","自动优先真实 WebRTC 能力");
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",false,true)=="fmp4","旧宿主自动选择 fMP4");
@@ -91,3 +132,5 @@ void SetLittle(byte[] data,int offset,int value)=>BinaryPrimitives.WriteInt32Lit
 bool badLayout=false;try{layout.ValidateSurface(1920,720);}catch(InvalidDataException){badLayout=true;}Check(badLayout,"拒绝读取纹理外区域，不拉伸补齐");
 bool badStride=false;try{layout.RequiredBytes(1919);}catch(InvalidDataException){badStride=true;}Check(badStride,"拒绝小于像素宽的NV12跨度");
 Console.WriteLine($"共通过 {checks} 项原生视频拆封检查");
+
+sealed class SampleLease : IDisposable { public bool Disposed; public void Dispose() => Disposed=true; }

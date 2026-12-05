@@ -27,6 +27,7 @@ public partial class NativeVideoWindow
     private void LocalKeyDown(object sender,KeyEventArgs e)
     {
         Key key=e.Key==Key.System?e.SystemKey:e.Key;
+        if(key==Key.F9&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)){ReleaseInput();_=StopEnhancementAsync();e.Handled=true;return;}
         if(key==Key.Escape&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){ToggleInput();e.Handled=true;return;}
         // 纯控制区中的普通组合键交给远端，只有释放组合键由本地接管。
         if(inputEnabled&&session!=null&&TouchPad.IsKeyboardFocusWithin)return;
@@ -53,8 +54,10 @@ public partial class NativeVideoWindow
     private void ToggleInput(){InputToggle.IsChecked=!inputEnabled;}
     private void HandleInput(int message,nint wParam,nint lParam)
     {
+        enhancementProbeInput?.Invoke(message,wParam,lParam);
+        if(message is 0x100 or 0x104 && (int)wParam==0x78 && (GetKeyState(17)&0x8000)!=0 && (GetKeyState(18)&0x8000)!=0){ReleaseInput();_=StopEnhancementAsync();return;}
         if(message is 0x8 or 0x215 or 0x1f){ReleaseInput();return;}
-        if(session==null||!IsActive)return;
+        if(session==null||!VideoWindowActive)return;
         if(message is 0x100 or 0x104 && (int)wParam==27 && ((GetKeyState(17)&0x8000)!=0||held.Contains(17)||held.Contains(162)||held.Contains(163))){ToggleInput();return;}
         if(!inputEnabled)return;
         switch(message){

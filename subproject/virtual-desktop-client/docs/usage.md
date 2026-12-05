@@ -1,6 +1,6 @@
 # 使用统一入口
 
-原协议探针报告的 `videoPackets.framePackets` 与 `slicePackets` 分开统计；`elapsedSeconds` 是本机单调到达观察跨度。WPF按实际到达间隔生成可变时间戳，适配服务端帧序号控制，不再按固定60FPS累加。`timings.presented` 只有窗口实际可见时才可用于播放评估；统计不能直接当作游戏进程FPS或网络端到端延迟。61及分发目录当前WPF版本为 `66104fde99ef`。
+原协议探针报告的 `videoPackets.framePackets` 与 `slicePackets` 分开统计；`elapsedSeconds` 是本机单调到达观察跨度。WPF按实际到达间隔生成可变时间戳，适配服务端帧序号控制，不再按固定60FPS累加。`timings.presented` 只有窗口实际可见时才可用于播放评估；统计不能直接当作游戏进程FPS或网络端到端延迟。此时序行为保留；增强实验版另见下方说明。
 
 普通网页可选择“300 KB/s（低带宽）”档位，保存后下次启动视频生效；配置会在重连时恢复。视频上限1.5Mbps、声音48kbps、帧率30fps，丢包时降低宿主编码码率；实际分辨率沿用宿主。WPF与Android默认参数不变。网页专用服务端工作组件通过 `npm run publish:browser-core` 构建.NET10自包含版本，与BrowserMedia成套部署。
 
@@ -68,3 +68,27 @@ WPF 和网页在“画面与声音”中选择自动、WebRTC 或 WebSocket＋fM
 先以插件方式连接宿主，打开“画面/声音→宿主编码设置”，修改“原协议使用自研 Compute”并保存，然后断开并重连原协议。默认关闭，使用原厂编码器；旧配置缺字段同样关闭，明确保存的开启或关闭值继续保留。配置为宿主共享值，需插件认证权限，正在运行的原协议不会热切换。刷新状态可查看最近实际选择和回退原因；“最近”不代表此刻仍在运行。该开关也控制插件借用原厂编码链路的native来源，独立DXGI/Compute来源不变。
 
 61本轮1280×800回环中，自研约30FPS、原厂约60FPS；帧率受实际内容与硬件影响，不保证所有环境相同。WPF5cbd2ec93795已更新61与分发目录，101等待唤醒后更新。
+
+## WPF 实验画质增强
+
+客户端发行目录已包含由用户提供的着色器，在控制中心“画面/声音 → 本机画质增强”选择 LS1、勾选 LSFG 帧生成或组合，然后点击启动。需要先开始播放。资源从程序目录 `shaders/lsfg` 自动读取，无需选择文件，也无需原 Lossless.dll。结果显示在原视频区域；停止按钮恢复普通播放。客户端默认不启用，选项保存在 `%LOCALAPPDATA%/AASC/VDClient/inwindow-enhancement.json`；FSR 尚未接入。
+
+重新构建发行包时需要 C++20 的 MinGW-w64 编译器，以及用户提前从自备 DLL 提取的资源。Linux 默认为 `x86_64-w64-mingw32-g++`，Windows 默认为 `g++`，可通过 `AASC_LSFG_CXX` 指定编译器。以下示例中的输出目录须为新目录：
+
+```sh
+npm run extract:lsfg -- "<Lossless.dll路径>" "<新资源目录>" --include-ls1
+npm run test:lsfg-resources -- "<新资源目录>"
+AASC_LSFG_RESOURCES="<资源目录>" npm run package:native
+```
+
+打包前校验 69 个资源及摘要，复制到客户端程序目录并列入发行清单；不复制原 DLL。已清理构建目录时，还需把 `VD_LAN_ASSEMBLIES` 指向用户已有的原协议程序集目录；本机保留副本位于 `/mnt/AASC/tmp/virtual-desktop-client-build-inputs/android-vendor`。资源不提交 Git。
+
+选择帧生成模式“补足目标帧率”和目标输出帧率（默认 60 FPS），客户端按相邻源帧时间间隔生成多张不同时间位置的中间画面；例如 10 FPS 到 60 FPS 在每对源帧间生成 5 张。也可选择“固定 ×2”，每对源帧生成一张；该模式不会自动切换或停用。目标支持自动及 30–360 FPS 常见档位，运行中可以调整，更换算法或上采样需先停止增强。
+
+插值必须等待下一张源帧，因此低源帧率会增加约一个源帧间隔的延迟；没有新源帧时不会凭空预测运动。实际输出受屏幕刷新率、GPU 性能及源画面质量限制。解码与呈现分别运行，处理跟不上时可能替换未处理的解码画面；补足目标模式遇到过期区间时会跳过剩余插值以追赶。状态栏分别显示源画面呈现、生成帧提交、解码画面替换和过期插值计数，提交速率不等于屏幕实际显示 FPS。
+
+61 已完成多档低帧率回放、原生中间位置回读及目标切换测试；物理显示 FPS、硬件解码、真实远程游戏视觉效果及长期性能仍需验收。
+
+Windows GPU 纹理回读：`npm run test:lsfg-native -- <资源目录>`；其他系统可用 `npm run test:lsfg-native -- --build-only` 交叉编译测试程序。
+
+Windows 交互桌面回归：`npm run test:enhancement:windows -- --exe <Client.Wpf.exe> --clip <30FPS-fMP4片段> --output <结果目录>`；可选 `--mode off|ls1|fg|combined|fg60|target30|fgburst|targetswitch|lowswitch|fixedx2|gapchange|low1|low2|low5|low10|low15|low20|low24|all`；`fgburst` 使用 30 FPS 片段模拟三帧成批到达，`targetswitch` 使用 60 FPS 片段检查运行中切换目标，`low10` 和 `lowswitch` 使用 10 FPS 片段，`gapchange` 使用先 1 FPS 后 30 FPS 的片段。自测从程序目录读取资源，不将生成提交计数当作显示 FPS。

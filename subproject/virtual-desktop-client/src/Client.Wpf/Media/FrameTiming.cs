@@ -15,6 +15,8 @@ internal sealed class FrameTiming
         lock(gate){if(previous!=0)AddLocked((now-previous)*1000d/Stopwatch.Frequency);previous=now;}
     }
     public void Add(double milliseconds){lock(gate)AddLocked(milliseconds);}
+    public void Reset(){lock(gate){Array.Clear(histogram);previous=count=over100=over250=over500=0;maximum=0;}}
+    public double MaximumMilliseconds { get { lock(gate)return maximum; } }
     private void AddLocked(double ms)
     {
         histogram[(int)Math.Clamp(Math.Ceiling(ms),0,histogram.Length-1)]++;count++;maximum=Math.Max(maximum,ms);

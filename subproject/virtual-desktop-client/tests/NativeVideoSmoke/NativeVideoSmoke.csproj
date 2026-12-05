@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup><Compile Include="../../src/Client.Wpf/Media/VideoArrivalClock.cs" Link="VideoArrivalClock.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Client.Wpf/Media/FrameGenerationPacer.cs" Link="FrameGenerationPacer.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Client.Wpf/Media/FrameInterpolationScheduler.cs" Link="FrameInterpolationScheduler.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Client.Wpf/Media/LatestFrameQueue.cs" Link="LatestFrameQueue.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Shared/MonotonicVideoTimestamp.cs" Link="MonotonicVideoTimestamp.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Client.Wpf/Media/VideoFrameLayout.cs" Link="VideoFrameLayout.cs" /><Compile Include="../../src/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="FragmentedMp4Reader.cs" /><Compile Include="../../src/Client.Wpf/Media/AnnexB.cs" Link="AnnexB.cs" /><Compile Include="../../src/Client.Wpf/Media/H264Dimensions.cs" Link="H264Dimensions.cs" /><Compile Include="../../src/Client.Wpf/Media/VideoSampleQueue.cs" Link="VideoSampleQueue.cs" /><Compile Include="../../src/Shared/VideoTransport.cs" Link="VideoTransport.cs" /></ItemGroup>
 </Project>

@@ -62,14 +62,59 @@ internal sealed class D3D11VideoPresenter : IDisposable
     private ID3D11Texture2D? backBuffer, upload;
     private ID3D11VideoProcessorOutputView? output;
     private ID3D11RenderTargetView? target;
-    private int width, height, frameWidth, frameHeight;
+    private int width, height, frameWidth, frameHeight, visibleWidth, visibleHeight;
     private VideoFrameLayout? lastLayout;
     private uint lastTextureWidth,lastTextureHeight;
     private bool lastDxgiDecoded;
+    private NativeFrameGeneration? frameGeneration;
+    private Task<NativeFrameGeneration>? pendingFrameGeneration;
+    private NativeLs1Scaling? ls1;
+    private ID3D11Texture2D? sourceColor;
+    private ID3D11VideoProcessorEnumerator? sourceEnumerator;
+    private ID3D11VideoProcessor? sourceProcessor;
+    private ID3D11VideoProcessorOutputView? sourceOutput;
+    private FrameGenerationRequest? appliedFrameGeneration;
+    private bool frameGenerationReported;
+    private readonly FrameGenerationPacer framePacer=new();
+    private readonly FrameInterpolationScheduler interpolationScheduler=new();
+    private bool scalingReported;
+    private int refreshCheck;
+    public double RefreshRate { get; private set; } = 60;
     public bool DxgiDecoded { get; private set; }
     public long Presented { get; private set; }
+    public long Generated { get; private set; }
+    public long SkippedInterpolations { get; private set; }
+    public int LastInterpolationSlots { get; private set; }
+    public long LastSourceTimestamp { get; private set; }
+    public Action<long>? GeneratedChanged;
+    public Action<long>? SkippedChanged;
     public string LayoutDescription { get; private set; }="";
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out RawRect rect);
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public RawRect Monitor, Work;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Device;
+    }
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint window, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="GetMonitorInfoW")] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    [DllImport("gdi32.dll", CharSet=CharSet.Unicode, EntryPoint="CreateDCW")] private static extern nint CreateDisplayDC(string driver, string device, nint output, nint init);
+    [DllImport("gdi32.dll")] private static extern int GetDeviceCaps(nint dc, int index);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+
+    private void UpdateRefreshRate()
+    {
+        // 使用视频窗口所在显示器；查询失败时按 60 Hz 保守处理。
+        var info=new MonitorInfo { Size=(uint)Marshal.SizeOf<MonitorInfo>(), Device=string.Empty };
+        nint monitor=MonitorFromWindow(window,2);
+        if(monitor==0||!GetMonitorInfo(monitor,ref info)) { RefreshRate=60; return; }
+        nint dc=CreateDisplayDC("DISPLAY",info.Device,0,0);
+        if(dc==0) { RefreshRate=60; return; }
+        try { int rate=GetDeviceCaps(dc,116);RefreshRate=rate is >=24 and <=360?rate:60; }
+        finally { DeleteDC(dc); }
+    }
 
     public D3D11VideoPresenter(nint window)
     {
@@ -87,15 +132,18 @@ internal sealed class D3D11VideoPresenter : IDisposable
             SwapEffect=SwapEffect.FlipDiscard,Scaling=Scaling.Stretch,AlphaMode=AlphaMode.Ignore
         });
         using var dxgi=Device.QueryInterface<IDXGIDevice1>();dxgi.MaximumFrameLatency=1;
+        UpdateRefreshRate();
     }
 
-    private void Prepare(int inputWidth,int inputHeight)
+    private void Prepare(int inputWidth,int inputHeight,int nextVisibleWidth,int nextVisibleHeight)
     {
         GetClientRect(window,out var rect);int nextWidth=Math.Max(1,rect.Right),nextHeight=Math.Max(1,rect.Bottom);
-        if(processor!=null && nextWidth==width && nextHeight==height && frameWidth==inputWidth && frameHeight==inputHeight)return;
+        if(processor!=null && nextWidth==width && nextHeight==height && frameWidth==inputWidth && frameHeight==inputHeight && visibleWidth==nextVisibleWidth && visibleHeight==nextVisibleHeight)return;
+        // 源尺寸或输出窗口变化时，历史纹理不能继续用于插帧。
+        ReleaseEnhancement();appliedFrameGeneration=null;frameGenerationReported=false;scalingReported=false;
         output?.Dispose();target?.Dispose();backBuffer?.Dispose();processor?.Dispose();enumerator?.Dispose();
         if(nextWidth!=width||nextHeight!=height){width=nextWidth;height=nextHeight;swap.ResizeBuffers(2,(uint)width,(uint)height,Format.Unknown,SwapChainFlags.None).CheckError();}
-        frameWidth=inputWidth;frameHeight=inputHeight;
+        frameWidth=inputWidth;frameHeight=inputHeight;visibleWidth=nextVisibleWidth;visibleHeight=nextVisibleHeight;
         enumerator=video.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription {
             InputFrameFormat=VideoFrameFormat.Progressive,InputWidth=(uint)inputWidth,InputHeight=(uint)inputHeight,
             OutputWidth=(uint)width,OutputHeight=(uint)height,InputFrameRate=new Rational(60,1),OutputFrameRate=new Rational(60,1),Usage=VideoUsage.PlaybackNormal
@@ -106,7 +154,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
         processing.VideoProcessorSetStreamFrameFormat(processor,0,VideoFrameFormat.Progressive);
     }
 
-    public void Present(IMFSample sample,VideoFrameLayout layout)
+    public void Present(IMFSample sample,VideoFrameLayout layout,FrameGenerationRequest? request,long timestamp,Func<bool> keepProcessing,Func<bool> backlogFull)
     {
         int inputWidth=layout.Width,inputHeight=layout.Height,codedWidth=layout.CodedWidth,codedHeight=layout.CodedHeight;
         using var buffer=sample.GetBufferByIndex(0);
@@ -121,27 +169,216 @@ internal sealed class D3D11VideoPresenter : IDisposable
             Upload(sample,buffer,layout);texture=upload;DxgiDecoded=false;
         }
         try {
+            if(++refreshCheck>=120){refreshCheck=0;UpdateRefreshRate();}
             var description=texture.Description;layout.ValidateSurface((int)description.Width,(int)description.Height);
             // 视频处理器描述实际存储表面，源矩形单独描述有效画面，避免对齐行被缩放进底部。
-            Prepare((int)description.Width,(int)description.Height);
+            Prepare((int)description.Width,(int)description.Height,inputWidth,inputHeight);
+            ApplyFrameGeneration(request);
             if(lastLayout!=layout||lastTextureWidth!=description.Width||lastTextureHeight!=description.Height||lastDxgiDecoded!=DxgiDecoded) {
             string descriptionText=$"{(DxgiDecoded?"DXGI":"NV12")} texture={description.Width}x{description.Height}; coded={codedWidth}x{codedHeight}; visible={layout.Left},{layout.Top},{inputWidth}x{inputHeight}; stride={layout.Stride}; slice={slice}";
             LayoutDescription=descriptionText;lastLayout=layout;lastTextureWidth=description.Width;lastTextureHeight=description.Height;lastDxgiDecoded=DxgiDecoded;
             }
-            using var input=video.CreateVideoProcessorInputView(texture,enumerator!,new VideoProcessorInputViewDescription {
-                ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
-            });
             VideoViewport viewport=VideoViewport.Fit(width,height,inputWidth,inputHeight);
             int drawWidth=viewport.Width,drawHeight=viewport.Height,x=viewport.Left,y=viewport.Top;
             context.ClearRenderTargetView(target!,new Color4(0,0,0,1));
-            processing.VideoProcessorSetStreamSourceRect(processor!,0,true,new RawRect(layout.Left,layout.Top,layout.Left+inputWidth,layout.Top+inputHeight));
-            processing.VideoProcessorSetStreamDestRect(processor!,0,true,new RawRect(x,y,x+drawWidth,y+drawHeight));
-            processing.VideoProcessorSetOutputTargetRect(processor!,true,new RawRect(0,0,width,height));
-            processing.VideoProcessorBlt(processor!,output!,0,new[]{new VideoProcessorStream { Enable=true,InputSurface=input }}).CheckError();
-            var result=swap.Present(0,PresentFlags.DoNotWait);
+            bool scaled = false;
+            if (ls1 != null)
+            {
+                try
+                {
+                    using var sourceInput = video.CreateVideoProcessorInputView(texture, sourceEnumerator!, new VideoProcessorInputViewDescription {
+                        ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
+                    });
+                    processing.VideoProcessorSetStreamSourceRect(sourceProcessor!,0,true,new RawRect(layout.Left,layout.Top,layout.Left+inputWidth,layout.Top+inputHeight));
+                    processing.VideoProcessorSetStreamDestRect(sourceProcessor!,0,true,new RawRect(0,0,inputWidth,inputHeight));
+                    processing.VideoProcessorSetOutputTargetRect(sourceProcessor!,true,new RawRect(0,0,inputWidth,inputHeight));
+                    processing.VideoProcessorBlt(sourceProcessor!,sourceOutput!,0,new[]{new VideoProcessorStream { Enable=true,InputSurface=sourceInput }}).CheckError();
+                    using var resultTexture = ls1.Process();
+                    context.CopySubresourceRegion(backBuffer!,0,checked((uint)x),checked((uint)y),0,resultTexture,0,null);
+                    scaled = true;
+                    if (!scalingReported && request?.FrameGeneration != true) { scalingReported = true; NotifyFrameGeneration("上采样运行中"); }
+                }
+                catch (Exception error)
+                {
+                    ReleaseEnhancement();
+                    NotifyFrameGeneration("画质增强已停止：" + error.GetBaseException().Message);
+                }
+            }
+            if (!scaled)
+            {
+                using var input=video.CreateVideoProcessorInputView(texture,enumerator!,new VideoProcessorInputViewDescription {
+                    ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
+                });
+                processing.VideoProcessorSetStreamSourceRect(processor!,0,true,new RawRect(layout.Left,layout.Top,layout.Left+inputWidth,layout.Top+inputHeight));
+                processing.VideoProcessorSetStreamDestRect(processor!,0,true,new RawRect(x,y,x+drawWidth,y+drawHeight));
+                processing.VideoProcessorSetOutputTargetRect(processor!,true,new RawRect(0,0,width,height));
+                processing.VideoProcessorBlt(processor!,output!,0,new[]{new VideoProcessorStream { Enable=true,InputSurface=input }}).CheckError();
+            }
+            var result=PresentFrame(timestamp,keepProcessing,backlogFull);
             if(result.Code!=unchecked((int)0x887a000a))result.CheckError();
             if(result.Success)Presented++;
         } finally { if(owned)texture.Dispose(); }
+    }
+
+    private void ApplyFrameGeneration(FrameGenerationRequest? request)
+    {
+        if (ReferenceEquals(request, appliedFrameGeneration)) return;
+        if (request != null && appliedFrameGeneration != null && request.Directory == appliedFrameGeneration.Directory &&
+            request.FrameGeneration == appliedFrameGeneration.FrameGeneration && request.Ls1 == appliedFrameGeneration.Ls1)
+        {
+            // 单独调整目标不销毁纹理和历史；下一次呈现直接采用新目标。
+            appliedFrameGeneration=request;
+            if(request.FrameGeneration&&frameGenerationReported)NotifyFrameGeneration(GenerationRunningStatus());
+            else if(!request.FrameGeneration&&scalingReported)NotifyFrameGeneration("上采样运行中");
+            else NotifyFrameGeneration("正在准备画质增强，原视频继续播放");
+            return;
+        }
+        ReleaseEnhancement();
+        appliedFrameGeneration = request;
+        frameGenerationReported = false;
+        scalingReported = false;
+        if (string.IsNullOrWhiteSpace(request?.Directory)) return;
+        try
+        {
+            if (request.Ls1)
+            {
+                var viewport = VideoViewport.Fit(width, height, visibleWidth, visibleHeight);
+                sourceEnumerator = video.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription {
+                    InputFrameFormat=VideoFrameFormat.Progressive,InputWidth=(uint)frameWidth,InputHeight=(uint)frameHeight,
+                    OutputWidth=(uint)visibleWidth,OutputHeight=(uint)visibleHeight,
+                    InputFrameRate=new Rational(60,1),OutputFrameRate=new Rational(60,1),Usage=VideoUsage.PlaybackNormal
+                });
+                sourceProcessor = video.CreateVideoProcessor(sourceEnumerator, 0);
+                processing.VideoProcessorSetStreamFrameFormat(sourceProcessor, 0, VideoFrameFormat.Progressive);
+                sourceColor = Device.CreateTexture2D(new Texture2DDescription {
+                    Width=(uint)visibleWidth,Height=(uint)visibleHeight,MipLevels=1,ArraySize=1,Format=Format.B8G8R8A8_UNorm,
+                    SampleDescription=new SampleDescription(1,0),Usage=ResourceUsage.Default,BindFlags=BindFlags.RenderTarget|BindFlags.ShaderResource
+                });
+                sourceOutput = video.CreateVideoProcessorOutputView(sourceColor, sourceEnumerator,
+                    new VideoProcessorOutputViewDescription { ViewDimension=VideoProcessorOutputViewDimension.Texture2D });
+                ls1 = new NativeLs1Scaling(Device, context, request.Directory, sourceColor, viewport.Width, viewport.Height);
+            }
+            NotifyFrameGeneration("画质增强已就绪，正在等待画面");
+        }
+        catch (Exception error)
+        {
+            ReleaseEnhancement();
+            NotifyFrameGeneration("画质增强不可用：" + error.GetBaseException().Message);
+        }
+    }
+
+    private void NotifyFrameGeneration(string message)
+    {
+        try { appliedFrameGeneration?.Status?.Invoke(message); }
+        catch (Exception) { /* 界面关闭时，状态通知不能中断播放。 */ }
+    }
+
+    private SharpGen.Runtime.Result PresentFrame(long timestamp,Func<bool> keepProcessing,Func<bool> backlogFull)
+    {
+        if (appliedFrameGeneration?.FrameGeneration != true || backBuffer == null) return swap.Present(0, PresentFlags.DoNotWait);
+        try
+        {
+            if (frameGeneration == null)
+            {
+                if (pendingFrameGeneration == null)
+                {
+                    pendingFrameGeneration=CreateFrameGenerationAsync(appliedFrameGeneration.Directory!);
+                    NotifyFrameGeneration("正在准备帧生成，原视频继续播放");
+                }
+                if (!pendingFrameGeneration.IsCompleted) return swap.Present(0, PresentFlags.DoNotWait);
+                frameGeneration=pendingFrameGeneration.GetAwaiter().GetResult();pendingFrameGeneration=null;
+            }
+            int requestedTarget=appliedFrameGeneration.TargetFps;
+            double target=requestedTarget<=0?RefreshRate:Math.Min(requestedTarget,RefreshRate);
+            int slots=interpolationScheduler.Next(timestamp,target,appliedFrameGeneration.FixedX2);
+            LastInterpolationSlots=slots;LastSourceTimestamp=timestamp;
+            if (!frameGeneration.TryAdvance(backBuffer, out var current))
+                return swap.Present(0, PresentFlags.DoNotWait);
+            using (current)
+            {
+                if (current == null) throw new InvalidOperationException("帧生成源纹理不可用");
+                try
+                {
+                    // 同一对源帧在每个目标时间位置分别执行光流重建，不重复提交同一张生成画面。
+                    for(int index=1;index<slots&&keepProcessing();index++)
+                    {
+                        if(!appliedFrameGeneration.FixedX2&&slots>2&&backlogFull())
+                        {
+                            // 后续源画面已排满时，旧时间段已过期；保留模式并记录未提交的位置。
+                            SkippedInterpolations+=(long)slots-index;SkippedChanged?.Invoke(SkippedInterpolations);break;
+                        }
+                        float fraction=(float)(index/(double)slots);
+                        if(fraction>=1)fraction=MathF.BitDecrement(1);
+                        using var generated=frameGeneration.Interpolate(fraction);
+                        context.CopyResource(backBuffer,generated);
+                        PresentGeneratedFrame().CheckError();Generated++;GeneratedChanged?.Invoke(Generated);
+                    }
+                }
+                finally { context.CopyResource(backBuffer, current); }
+                var result = keepProcessing()?PresentGeneratedFrame():swap.Present(0,PresentFlags.DoNotWait);
+                if (!frameGenerationReported && result.Success)
+                {
+                    frameGenerationReported = true;
+                    NotifyFrameGeneration(GenerationRunningStatus());
+                }
+                return result;
+            }
+        }
+        catch (Exception error)
+        {
+            ReleaseEnhancement();
+            NotifyFrameGeneration("画质增强已停止：" + error.GetBaseException().Message);
+            return swap.Present(0, PresentFlags.DoNotWait);
+        }
+    }
+
+    private SharpGen.Runtime.Result PresentGeneratedFrame()
+    {
+        var timing=framePacer.Next(RefreshRate,appliedFrameGeneration?.TargetFps??60);
+        if(timing.ExtraDelayMilliseconds>0)Thread.Sleep(TimeSpan.FromMilliseconds(timing.ExtraDelayMilliseconds));
+        return swap.Present((uint)timing.SyncInterval,PresentFlags.None);
+    }
+
+    private string GenerationRunningStatus()
+    {
+        string status=ls1==null?"帧生成运行中":"上采样及帧生成运行中";
+        int target=appliedFrameGeneration?.TargetFps??0;
+        return target>RefreshRate?status+$"（屏幕 {RefreshRate:F0} Hz，目标受屏幕刷新率限制）":status;
+    }
+
+    private Task<NativeFrameGeneration> CreateFrameGenerationAsync(string directory)
+    {
+        // D3D11 设备创建接口可并行使用；独立 COM 引用保证关闭和尺寸变化时后台任务仍安全。
+        nint devicePointer=Device.NativePointer, contextPointer=context.NativePointer;
+        Marshal.AddRef(devicePointer);Marshal.AddRef(contextPointer);
+        int targetWidth=width,targetHeight=height;
+        try
+        {
+            return Task.Run(() =>
+            {
+                using var retainedDevice=new ID3D11Device(devicePointer);
+                using var retainedContext=new ID3D11DeviceContext(contextPointer);
+                return new NativeFrameGeneration(retainedDevice,retainedContext,directory,targetWidth,targetHeight,Format.B8G8R8A8_UNorm);
+            });
+        }
+        catch { Marshal.Release(contextPointer);Marshal.Release(devicePointer);throw; }
+    }
+
+    private void ReleaseEnhancement()
+    {
+        interpolationScheduler.Reset();
+        var pending=pendingFrameGeneration;pendingFrameGeneration=null;
+        if(pending!=null) _=pending.ContinueWith(task=>
+        {
+            if(task.IsCompletedSuccessfully)task.Result.Dispose();
+            else _=task.Exception; // 已取消的实例不得影响当前播放或留下未观察异常。
+        },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        frameGeneration?.Dispose(); frameGeneration = null;
+        ls1?.Dispose(); ls1 = null;
+        sourceOutput?.Dispose(); sourceOutput = null;
+        sourceColor?.Dispose(); sourceColor = null;
+        sourceProcessor?.Dispose(); sourceProcessor = null;
+        sourceEnumerator?.Dispose(); sourceEnumerator = null;
     }
 
     private void Upload(IMFSample sample,IMFMediaBuffer buffer,VideoFrameLayout layout)
@@ -165,6 +402,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
 
     public void Dispose()
     {
+        ReleaseEnhancement();
         output?.Dispose();target?.Dispose();backBuffer?.Dispose();upload?.Dispose();processor?.Dispose();enumerator?.Dispose();
         swap.Dispose();processing.Dispose();video.Dispose();context.Dispose();Device.Dispose();
     }

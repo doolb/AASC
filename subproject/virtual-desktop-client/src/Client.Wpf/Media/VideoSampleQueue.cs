@@ -1,25 +1,61 @@
-using System.Collections.Concurrent;
-
 namespace VirtualDesktopClient.Media;
 
-// 实时流不能在解码排队时阻塞网络线程。积压时只从独立 IDR 恢复，绝不直接继续依赖丢失帧的 P 帧。
+// 实时流不能在解码排队时阻塞网络线程；队列按帧数和字节双重限额，溢出只从独立 IDR 恢复。
 internal sealed class VideoSampleQueue : IDisposable
 {
-    private readonly BlockingCollection<EncodedVideoSample> frames=new(8);
+    internal const int MaximumFrames=64;
+    internal const long MaximumBytes=64L*1024*1024;
+    private readonly Queue<EncodedVideoSample> frames=new();
     private readonly object gate=new();
-    private bool needKey;
-    public long Dropped { get; private set; }
-    public int Count=>frames.Count;
+    private bool needKey,closed;
+    private long bytes,dropped,overflows;
+    private int highWater;
+    public long Dropped { get { lock(gate)return dropped; } }
+    public long Overflows { get { lock(gate)return overflows; } }
+    public int HighWater { get { lock(gate)return highWater; } }
+    public int Count { get { lock(gate)return frames.Count; } }
+
+    private void ClearLocked()
+    {
+        dropped+=frames.Count;frames.Clear();bytes=0;
+    }
+
     public void Add(EncodedVideoSample frame)
     {
-        lock(gate){
-            if(needKey&&!frame.KeyFrame){Dropped++;return;}
-            if(frame.KeyFrame&&frames.Count>=2){while(frames.TryTake(out _))Dropped++;}
-            if(frames.TryAdd(frame)){needKey=false;return;}
-            while(frames.TryTake(out _))Dropped++;
-            needKey=true;Dropped++;
+        lock(gate)
+        {
+            if(closed)return;
+            if(needKey&&!frame.KeyFrame){dropped++;return;}
+            // 有更新的关键帧时，可安全舍弃先前积压的完整参考链。
+            if(frame.KeyFrame&&frames.Count>=2)ClearLocked();
+            if(frames.Count>=MaximumFrames||frame.Data.LongLength>MaximumBytes-bytes)
+            {
+                ClearLocked();needKey=true;dropped++;overflows++;return;
+            }
+            frames.Enqueue(frame);bytes+=frame.Data.LongLength;needKey=false;
+            highWater=Math.Max(highWater,frames.Count);Monitor.Pulse(gate);
         }
     }
-    public IEnumerable<EncodedVideoSample> Read(CancellationToken token)=>frames.GetConsumingEnumerable(token);
-    public void Dispose()=>frames.Dispose();
+
+    public IEnumerable<EncodedVideoSample> Read(CancellationToken token)
+    {
+        using var registration=token.Register(()=>{lock(gate)Monitor.PulseAll(gate);});
+        while(true)
+        {
+            EncodedVideoSample frame;
+            lock(gate)
+            {
+                while(frames.Count==0&&!closed&&!token.IsCancellationRequested)Monitor.Wait(gate);
+                token.ThrowIfCancellationRequested();
+                if(closed)yield break;
+                frame=frames.Dequeue();bytes-=frame.Data.LongLength;
+            }
+            yield return frame;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock(gate){closed=true;frames.Clear();bytes=0;Monitor.PulseAll(gate);}
+    }
 }

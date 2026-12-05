@@ -38,6 +38,7 @@ public partial class NativeVideoWindow
     }
     private bool SaveDevice()
     {
+        if(probeReport!=null)return true; // 自动探针的临时地址和账号不能覆盖用户设备偏好。
         try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsDirectMode?"direct":"plugin",requestedTransport)));return true; }
         catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
@@ -102,7 +103,7 @@ public partial class NativeVideoWindow
         if(AudioEnabled.IsChecked==true)StartSound();
         VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
         mediaPending=true;SnapshotButton.IsEnabled=false;VideoStartButton.IsEnabled=false;VideoStopButton.IsEnabled=true;
-        metricsTime=Environment.TickCount64;previousFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(probeSeconds>0?probeSeconds:35);
+        metricsTime=Environment.TickCount64;previousFrames=previousGeneratedFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(probeSeconds>0?probeSeconds:35);
         await session.StartMediaAsync(transport,probeReport!=null?Environment.GetEnvironmentVariable("VD_PROBE_SOURCE"):null);
         TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!session.Direct;
     }
@@ -113,6 +114,7 @@ public partial class NativeVideoWindow
     }
     private async Task StopPlaybackAsync()
     {
+        await StopEnhancementAsync();if(enhancementStarting!=null)await enhancementStarting;
         var active=playback;playback=null;active?.Cancel();if(active!=null)await Task.Run(active.Dispose);
         mediaPending=false;TransportStatus.Text="当前：尚未开始";StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
         VideoStartButton.IsEnabled=session!=null&&videoSupported;VideoStopButton.IsEnabled=false;
