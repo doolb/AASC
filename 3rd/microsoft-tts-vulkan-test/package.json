@@ -152,6 +152,7 @@
     "capture:case-kind-quote-pipeline": "node capture-reference.js --case-kind-quote-pipeline",
     "compare:cross-word-pipeline": "node compare_cross_word_pipeline.mjs",
     "compare:two-english-words": "node compare_two_english_words_encoder.mjs",
+    "compare:english-phrase": "node compare_english_phrase_encoder.mjs",
     "compare:single-han-encoder": "node compare_single_han_encoder.mjs",
     "compare:han-word-encoder": "node compare_han_word_encoder.mjs",
     "capture:cross-pron-map-probe": "node capture-reference.js --cross-pron-map-probe",

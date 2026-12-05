@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-05] 扩展受限英文短句和标点研究，并核对 ORT 版本。
+  - `native_english_phrase_encoder.mjs`、`compare_english_phrase_encoder.mjs` 对照 50 个无标点 2–6 词及 23 个两词标点请求，词链、发音和编码器/速度张量 73/73 一致；保留原双词无标点接口。Python 29 / Node 293 回归通过。
+  - 隔离确认 Wine ORT 1.15.1；Linux ORT 1.15.1 与 1.29.0 的三个样本时长差相同，六词及带逗号样本的实际 CPU 音频仍分别少 600、多 300 采样。旧轮子仅在隔离副本清除可执行栈标志；正式依赖、Wine 默认和 Offline 状态未变，完整韵律与服务验收继续进行。
+
 - ✅ [2026-12-05] 恢复受限英文多候选选择和双词声学输入。
   - `native_cross_word_pronunciation.mjs` 按词典首候选及精确词性覆盖复刻普通词选择；`capture:case-kind-quote-pipeline`、`compare:cross-word-pipeline` 在 19 个同次请求中对照 61 词（含 16 多候选），11 个特殊词跳过。
   - `native_two_english_words_encoder.mjs` 对照 27 个双词请求的词链、源发音、后端码及编码器/速度张量；3 个实际 CPU 样本长度相同，波形相关约 0.956–0.984。Python 29 / Node 290 测试和 212 混语回归通过；多词、完整韵律、声学等价及正式服务验收仍未完成，Wine 默认不变。
