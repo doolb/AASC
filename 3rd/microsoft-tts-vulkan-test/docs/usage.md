@@ -53,7 +53,7 @@
 
 英文跨语言映射隔离对照可用 `AASC_TTS_TEXT=hello npm run capture:cross-pron-map-probe` 采集，再执行 `npm run compare:cross-pron-map -- <参考目录>`；仅接受小写单英文词，资源、授权及参考数据留在本机。该探针不代表完整英文前处理或生产合成。
 
-受限已分词英文研究对照可用 `npm run compare:english-word-encoder -- <跨语言探针参考目录>`；仅覆盖小写词典词和默认语速。它不验证全文分词或音频等价，实际 CPU 合成已出现长度差异。
+受限已分词英文研究对照可用 `npm run compare:english-word-encoder -- <跨语言探针参考目录>`；仅覆盖默认语速、唯一词典候选或受限未登录大小写词。它不验证全文分词或音频等价，实际 CPU 合成已出现长度差异。
 
 跨语言词性单编号隔离对照使用 `npm run probe:dll-cross-pos`；只在参考进程执行原 DLL，独立映射模块不依赖 Wine，词性候选组与整句尚未覆盖。
 
@@ -61,6 +61,8 @@
 
 受限单小写英文请求可用 `npm run capture:kind-quote-pipeline` 采集后执行 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations --english`，仅研究默认语速下文本不变、无属性的单词；结果不证明 CPU 音频等价。
 
-当前英文单词研究入口支持单个 ASCII 大小写词，但要求原词典恰有一个发音候选且不含 `&` 分隔符；多候选、未知词和特殊分隔符明确拒绝，历史上单独对照过的多候选词也不再接受。
+当前英文单词研究入口支持单个 ASCII 大小写词，但要求原词典恰有一个发音候选且不含 `&` 分隔符；多候选和特殊分隔符明确拒绝；未知词仅在大小写网络完整匹配且所有片段符合受限规则时支持，历史上单独对照过的多候选词也不再接受。
 
 大小写原发音路径可用 `AASC_TTS_TEXT=OpenAI npm run capture:case-pronunciation-trace` 隔离采集，清单校验调用数和落盘完整性；零调用仅表示指定两个原函数未执行。捕获数据不进入 Git。
+
+原大小写网络可用 `npm run probe:dll-case-network` 与隔离原函数比较；`npm run compare:case-pronouncer -- <case-pronunciation 参考目录>` 验证受限片段及拼读。未登录词仅在网络完整匹配、普通片段唯一词典发音且拼读为单字母时进入实验链，不代表任意英文或音频等价。

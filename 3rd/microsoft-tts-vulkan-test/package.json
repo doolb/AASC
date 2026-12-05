@@ -156,6 +156,8 @@
     "compare:english-word-encoder": "node compare_english_word_encoder.mjs",
     "probe:dll-cross-pos": "node probe_dll_frontend.mjs cross-pos",
     "probe:dll-cross-candidates": "node probe_dll_frontend.mjs cross-candidates",
-    "capture:case-pronunciation-trace": "node capture-reference.js --case-pronunciation-trace"
+    "capture:case-pronunciation-trace": "node capture-reference.js --case-pronunciation-trace",
+    "probe:dll-case-network": "node probe_dll_frontend.mjs case-network",
+    "compare:case-pronouncer": "node compare_case_pronouncer.mjs"
   }
 }

@@ -1,6 +1,7 @@
 import { loadNativePhoneConverter } from './native_phone_converter.mjs';
 import { loadNativeCrossPosMapping } from './native_cross_pos_mapping.mjs';
 import { prepareNativeCrossPosCandidates } from './native_cross_pos_candidates.mjs';
+import { loadNativeCaseNetwork } from './native_case_network.mjs';
 import { predictNativeCrfWord, nativeCrfSinglePrediction, selectNativeCrfPronunciation, writeNativeCrfPronunciation, acceptsNativePolyphonyScope } from './native_crf_decode.mjs';
 import { nativeCaseInsensitiveText } from './native_case.mjs';
 import { nativeCrfCharacterContext, nativeCrfContextFeatures } from './native_crf_context.mjs';
@@ -845,6 +846,30 @@ async function crfModels(exe, dll, modelDirectory) {
   return { cases, featureCases, scoreCases, languages, mismatches, elapsedMs: performance.now() - started, scope: 'CRF资源、特征索引、局部评分及单词标签/概率；尚非完整多词序列或发音回填' };
 }
 
+async function caseNetwork(exe, dll, modelDirectory) {
+  const started=performance.now(),random=randomGenerator(),model=loadNativeCaseNetwork(modelDirectory);
+  if(!model)throw new Error('缺少原大小写网络');
+  const texts=['OpenAI','NASA','iPhone','AI','hello','GitHub','eBay','HTTPs','MacOS','XMLParser','WiFi','COVID19','AB12','ABC123def','fooBar','Dr.','X-Y','abc_def','A','ABC','abc','123','x99A'];
+  const alphabet='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+  for(let i=0;i<512;i+=1)texts.push(Array.from({length:1+random(12)},()=>alphabet[random(alphabet.length)]).join(''));
+  for(const length of [16,32,64,127])texts.push('a'.repeat(length-2)+'AB');
+  const output=await runProbe(exe,dll,path.join(modelDirectory,'MSTTSLocEnUS.dat'),texts.join('\n')+'\n',['case-network']);
+  const lines=output.trimEnd().split('\n');if(lines.length!==texts.length)throw new Error('原大小写网络参考数量不完整');
+  const mismatches=[],unsupported=[];let matched=0;
+  for(let i=0;i<texts.length;i+=1){
+    const reference=JSON.parse(lines[i]);let actual;
+    try{actual=model.match(texts[i]);}catch(error){
+      if(/尚未实现|未覆盖|超出.{0,4}预算/u.test(error.message)){unsupported.push({index:i,reason:error.message});continue;}
+      throw error;
+    }
+    const hex=reference.normalizedHex;if(typeof hex!=='string'||hex.length%4||!/^[0-9a-f]*$/u.test(hex))throw new Error('原大小写网络输出编码无效');
+    let text='';for(let j=0;j<hex.length;j+=4)text+=String.fromCharCode(parseInt(hex.slice(j,j+4),16));
+    if(reference.status!==0||reference.matched!==actual.matched||reference.consumed!==actual.consumed||text!==actual.output)mismatches.push({index:i,actual,reference:{status:reference.status,matched:reference.matched,consumed:reference.consumed,output:text}});else matched++;
+  }
+  return {cases:texts.length,matched,uncovered:unsupported.length,unsupported,mismatches,elapsedMs:performance.now()-started,
+    scope:'原大小写网络的前缀和首输出；/SPELL 发音、整句上下文及生产验收未覆盖'};
+}
+
 async function crossCandidates(exe, dll, modelDirectory) {
   const started = performance.now(), random = randomGenerator(), texts = ['hello','world','record','read','wind','lead','live','close','the','a','unknown','bank','computer','present','OpenAI','Microsoft','NASA','CPU'];
   const alphabet = 'abcdefghijklmnopqrstuvwxyz';
@@ -882,13 +907,13 @@ async function crossPos(exe, dll, modelDirectory) {
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'cross-candidates': crossCandidates, 'cross-pos': crossPos, 'polyphony-scopes': polyphonyScopes, phones, 'phone-writeback': phoneWriteback, 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'case-network': caseNetwork, 'cross-candidates': crossCandidates, 'cross-pos': crossPos, 'polyphony-scopes': polyphonyScopes, phones, 'phone-writeback': phoneWriteback, 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'cross-candidates': 'cross-candidates', 'cross-pos': 'cross-pos', 'polyphony-scopes': 'crf', phones: 'phones', 'phone-writeback': 'phones', 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'case-network': 'tn-prefix', 'cross-candidates': 'cross-candidates', 'cross-pos': 'cross-pos', 'polyphony-scopes': 'crf', phones: 'phones', 'phone-writeback': 'phones', 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

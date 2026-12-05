@@ -159,6 +159,7 @@ int main(int argc, char **argv)
 {
     if (argc != 3 && argc != 4) return 2;
     int stages = argc == 4 && strcmp(argv[3], "stages") == 0;
+    int caseNetwork = argc == 4 && strcmp(argv[3], "case-network") == 0;
     int resultAttributes = argc == 4 && strcmp(argv[3], "detector-attributes") == 0;
     int detector = resultAttributes || (argc == 4 && strcmp(argv[3], "detector") == 0);
     uint16_t language = strstr(argv[2], "MSTTSLocEnUS.dat") ? 0x409 : 0x804;
@@ -185,10 +186,14 @@ int main(int argc, char **argv)
         0xab,0x41,0x58,0x7d,0x6f,0x51,0xc0,0x42,0xa6,0x4c,0xc6,0xe3,0x16,0x66,0x68,0xd2,
         0x01,0x07,0x8d,0xea,0xfd,0xb3,0x46,0x42,0x98,0x36,0x25,0xc1,0x5b,0x96,0x23,0x0d
     };
+    const unsigned char caseKey[32] = {
+        0x9a,0x56,0xa6,0x19,0x1f,0xbf,0x8d,0x4e,0xa1,0x3e,0xf2,0xda,0xf5,0x7d,0xd6,0x6b,
+        0x01,0x07,0x8d,0xea,0xfd,0xb3,0x46,0x42,0x98,0x36,0x25,0xc1,0x5b,0x96,0x23,0x0d
+    };
     unsigned char *resource = NULL;
     uint32_t resourceSize = 0;
     for (long offset = 0; offset + 40 <= size; offset += 8) {
-        if (memcmp(bytes + offset, key, 32)) continue;
+        if (memcmp(bytes + offset, caseNetwork ? caseKey : key, 32)) continue;
         uint64_t length;
         memcpy(&length, bytes + offset + 32, 8);
         if (resource || length > 32 * 1024 * 1024 || length > (uint64_t)(size - offset - 40)) return 5;
@@ -207,7 +212,7 @@ int main(int argc, char **argv)
     // 对照固定中文普通输入：原构造、输入带、匹配和释放均调用原方法。
     void *transducer = NULL;
     typedef uint32_t (*FactoryFn)(uint16_t, int, void *, uint32_t, void *, void *, void **);
-    status = ((FactoryFn)((uintptr_t)module + 0x150230))(language, 1, resource, resourceSize, NULL, NULL, &transducer);
+    status = ((FactoryFn)((uintptr_t)module + 0x150230))(language, caseNetwork ? 0 : 1, resource, resourceSize, NULL, NULL, &transducer);
     if (status || !transducer) return 12;
     if (stages) installPrune(module);
     char line[8192];
@@ -226,12 +231,12 @@ int main(int argc, char **argv)
         typedef uint32_t (*MatchFn)(void *, void *, uint16_t, uint32_t, void *, int, void **, uint16_t *);
         stageCount = 0;
         if (stages) printf("{\"forests\":[");
-        status = ((MatchFn)((uintptr_t)module + 0x14e318))(transducer, tape, 0, detector ? 1 : 2,
-                                                          detector ? NULL : L"sp:default", 1, &tree, &consumed);
+        status = ((MatchFn)((uintptr_t)module + 0x14e318))(transducer, tape, 0, caseNetwork ? 0 : detector ? 1 : 2,
+                                                          caseNetwork || detector ? NULL : L"sp:default", 1, &tree, &consumed);
         if (stages) printf("],"); else printf("{");
         printf("\"status\":%u,\"consumed\":%u,\"matched\":%s,\"tree\":", status, consumed, tree ? "true" : "false");
         printTree(tree);
-        if (stages) printNormalized(module, tree, language);
+        if (stages || caseNetwork) printNormalized(module, tree, language);
         if (resultAttributes) printResultAttributes(module, tree, language);
         printf("}\n");
         fflush(stdout);

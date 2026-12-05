@@ -68,5 +68,5 @@ try{
     }
   }
   if(english)assertNativeEncoderReference(directory,results[0].encoded);
-  console.log(JSON.stringify({segments:groups.length,words,attributes,...(pronunciations?{mappedWords,mappedPhones}:{}),matched:true,scope:english?'独立受限英文词典单词拆段、词链、类别、后端码和编码器输入；完整韵律及音频等价未覆盖':pronunciations?'独立受限拆段、词链、类别及后端音素；完整韵律和声学输入未覆盖':independent?'独立受限拆段、输入、分词、受限实体属性、词性及类别分类':'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
+  console.log(JSON.stringify({segments:groups.length,words,attributes,...(pronunciations?{mappedWords,mappedPhones}:{}),matched:true,scope:english?'独立受限英文单词拆段、词链、类别、后端码和编码器输入；完整韵律及音频等价未覆盖':pronunciations?'独立受限拆段、词链、类别及后端音素；完整韵律和声学输入未覆盖':independent?'独立受限拆段、输入、分词、受限实体属性、词性及类别分类':'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
 }catch(error){console.error(error.message);process.exitCode=1;}
