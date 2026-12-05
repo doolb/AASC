@@ -26,9 +26,11 @@ export function createNativeTwoHanWordsEncoder({pipeline,single,multi,mapPronunc
       if(!part||!Array.isArray(part.ids)||part.ids.length<5||part.ids.length>4096||part.ids[0]!==boundary[0]||part.ids[1]!==boundary[1]||part.ids.at(-2)!==boundary[3]||part.ids.at(-1)!==boundary[4]||part.ids.some((value)=>!Number.isInteger(value)||value<0||value>=192)||
         !Array.isArray(part.speedRatios)||part.speedRatios.length!==part.ids.length||part.speedRatios.some((value)=>value!==1)||(part.attribute??null)!==result.words[index].attribute||!Array.isArray(part.sourceIds)||JSON.stringify(part.sourceIds)!==JSON.stringify(source)||!Array.isArray(part.backendIds)||!part.backendIds.length||JSON.stringify(part.backendIds)!==JSON.stringify(mapped[index].ids))throw invalid();
     }
-    // 跨词第三声组合仍未复刻；前词末音节为第三声时拒绝，避免错误变调。
+    // 前词末第三声仅放行已对照的无实体双字词组合，其他跨词情况仍拒绝。
     const labels=parts[0].sourceIds.map((value)=>names.get(value));
-    if(labels.length<3||labels.some((name)=>typeof name!=='string')||!/_([HML])$/u.test(labels.at(-2))||!/_([HML])$/u.test(labels.at(-1))||labels.at(-2).endsWith('_L')&&labels.at(-1).endsWith('_L'))throw invalid();
+    if(labels.length<3||labels.some((name)=>typeof name!=='string')||!/_([HML])$/u.test(labels.at(-2))||!/_([HML])$/u.test(labels.at(-1)))throw invalid();
+    const third=labels.at(-2).endsWith('_L')&&labels.at(-1).endsWith('_L');
+    if(third&&result.words.some((word)=>word.text.length!==2||word.attribute!==null))throw invalid();
     const ids=[...parts[0].ids.slice(0,-2),boundary[2],...parts[1].ids.slice(2)];if(ids.length>4096)throw invalid();
     return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(result.words.map((word,index)=>Object.freeze({text:word.text,sourceIds:Object.freeze([...parts[index].sourceIds]),backendIds:Object.freeze([...parts[index].backendIds])})))});
   }});

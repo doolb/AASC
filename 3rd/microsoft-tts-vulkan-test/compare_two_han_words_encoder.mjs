@@ -14,5 +14,5 @@ try{
   if(quotes.length!==1)throw new Error('原词对象段数不一致');const words=quotes[0].before.filter((word)=>word.kind===0&&word.pronNonempty);
   if(words.length!==2||native.words.some((word,index)=>JSON.stringify(word.backendIds)!==JSON.stringify(words[index].pronCodes)))throw new Error('原词对象后端码不一致');
   assertNativeEncoderTensors(directory,native);
-  console.log(JSON.stringify({words:2,encoderIds:native.ids.length,matched:true,scope:'独立受限中文双词、原词链、后端码和编码器输入；跨词变调和生产验收未覆盖'}));
+  console.log(JSON.stringify({words:2,encoderIds:native.ids.length,matched:true,scope:'独立受限中文双词、原词链、后端码和编码器输入；一般跨词变调和生产验收未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

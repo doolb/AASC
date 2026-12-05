@@ -26,3 +26,13 @@ test('白名单上下文必须与单词研究结果保持相同实体属性',()=
   assert.equal(create('WhiteListNER').prepare('甲乙丙').words.length,2);
   assert.throws(()=>create(null).prepare('甲乙丙'));
 });
+test('前词末第三声只允许两个无实体双字词的受限组合',()=>{
+  const source='\x01\x02\x03',part={ids:[1,2,6,7,4,5],speedRatios:[1,1,1,1,1,1],sourceIds:[1,2,3],backendIds:[11,12],attribute:null};
+  const make=(attribute)=>createNativeTwoHanWordsEncoder({
+    pipeline:{runRequest:(text)=>[{source:text,words:[{text:'甲乙',attribute:null},{text:'丙丁',attribute}],tagged:[{word:'甲乙',phones:source},{word:'丙丁',phones:source}]}]},
+    single:{prepare:()=>part},multi:{prepare:()=>({...part,attribute})},mapPronunciations:()=>[{index:0,ids:[11,12]},{index:1,ids:[11,12]}],
+    converter:{entries:[{id:1,name:'B'},{id:2,name:'AA_L'},{id:3,name:'AA_L'}]},phoneTable:new Map([['-bos-',1],['br0',2],['br1',3],['br4',4],['~',5]])
+  });
+  assert.equal(make(null).prepare('甲乙丙丁').words.length,2);
+  assert.throws(()=>make('WhiteListNER').prepare('甲乙丙丁'));
+});
