@@ -1,5 +1,8 @@
 ### 工程构建日志
 
+- ✅ [2026-12-05] 重新编译 `withserver` APK 并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
+  - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,151 字节，SHA-256 `1edd45646ed0125fc0661a3668872681f3bf95d35a783758d3f149c183c6b26f`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-05 19:30:57`）；本次为纯构建与安装操作，无代码或配置变更。
+
 - ✅ [2026-12-05] 完成 `qwen35-0.8b-claude-heretic`（Qwen3.5 0.8B Heretic）向 MNN 3.6.1 的完整模型导出与推理验证。
   - 在 `192.168.1.39` 使用 `build/mnn-export-venv` 与 `build/aasc-mnn-export-src/transformers/llm/export/llmexport.py`（`--export mnn --quant_bit 4 --quant_block 64 --scale_bit 32`，并指定 `MKL_ENABLE_INSTRUCTIONS=SSE4_2 MKL_CBWR=SSE4_2 OMP_NUM_THREADS=2` 规避 Celeron 3865U 无 AVX2 导致的 MKL `SIGILL`），由 `res/models/llm-source/qwen35-0.8b-claude-heretic/` 完整导出至 `res/models/llm/qwen35-0.8b-claude-heretic-mnn/`，并同步补齐 `tokenizer.txt`（保留 `tokenizer.mtok`），自动清理临时 `onnx/` 目录与根目录 `.export.log`。
   - 产物包含 `llm.mnn`（2.04 MB）、`llm.mnn.weight`（470.36 MB，`tie_embeddings` fp32 scale）、`llm.mnn.json`（5.13 MB）、`visual.mnn`（250 KB）、`visual.mnn.weight`（63.10 MB）、`tokenizer.mtok`（7.33 MB）、`tokenizer.txt`（2.96 MB）、`config.json`、`llm_config.json`、`export_args.json`；使用官方 PyMNN 3.6.1（`MNN.llm`）实测加载 4.8s、`1+1等于几？只回答一个数字。` 推理输出完整思维链并准确回答 `2` 后正常停止。注：MNN 3.6.1 新图已将 Full Attention 的 `q_proj` 拆分为 `q_proj` + `q_gate_proj` 并将 `q_norm`/`k_norm` 融合进 `FusedRoPE`，与 Android/PyMNN 3.6.1 原生兼容，若需桌面自研 `aasc-llm-worker`（`qwen35_loader.cpp`）直接加载需另行适配新图结构。本次为纯模型导出操作，无代码、功能逻辑或配置变更。
