@@ -6,6 +6,7 @@
   - `native_english_word_encoder.mjs`、`native_cross_word_pronunciation.mjs` 将独立中文上下文选音扩展至1–127字符普通词；`native_case_pronouncer.mjs` 复用原模式1词典/词形提供器并恢复裸单字母拼读优先级，`native_spellout.mjs` 保留原字符查询。原词典&按同次原源/后端保留、声学映射为-；`native_mixlingual_encoder.mjs` 移除1–2字符限制，仍要求精确混语命中和唯一名称。
   - `compare_english_word_encoder.mjs` 分别以英文事件8/混语事件11严格核验来源；34个同次请求的词对象、源/后端和声学/语速输入一致，含实际大小写7请求/15片段，零调用不计覆盖。旧33短句、8后备词、8字母表回归及Python29 / Node335通过。
   - 8个独立CPU样本中6个同长；APPROPRIATE多300采样、KTV少300采样，相关0.6533–0.9992。仍有完整文本/中文/韵律及数值差异，Wine默认、Offline状态保持；模型/授权/捕获/音频未提交。
+  - 整理 `docs/todo.md`，移除已恢复的旧阻断并归并真实剩余任务，历史结果保留在design/task/changelog，不再将已完成组件列为待实现。
 
 - ✅ [2026-12-05] 恢复复合词模式1的多候选及词形片段发音。
   - 新增 `native_compound_fragment.mjs` 复刻原索引0选择、MISS和容量复制；`native_compound_pronouncer.mjs` 连接普通词典/词形提供器，研究编码器补组合后的条件音节化。新增原虚表探针 `probe:dll-compound-fragment` 与2项单测，6890项零差异，原组合10208项回归通过。
