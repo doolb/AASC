@@ -4,6 +4,8 @@ export function buildSentenceBreakSamples(){
   for(const a of chars){samples.push(a);for(const b of chars){samples.push(a+b);for(const c of chars)samples.push(a+b+c);}}
   samples.push('你好！世界。','他说：“你好！”再见。','Dr. Smith.','ABC 123.45!','甲！ 乙','😀你好。',' '.repeat(120)+'甲。',' '.repeat(499),' '.repeat(498)+'甲','甲'.repeat(499),':)',':-)',':(', ';-)', '8-)', '>:) ', '}:(', ':D!', '://abc', ':12', ':\\a', ':)) end', 'hello :) there','你好:) 再见','今天:D 好','甲:\\乙','我笑:)) 再见','你好:)，再见。','他说:D！','欢迎:)《西游记》。','你好:)１！','你好:DＡ甲。','甲:Ｄ！');
   for(let code=0x4e00;code<=0x9fa5;code++)samples.push(String.fromCharCode(code));
+  const ascii='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  for(const first of ascii){samples.push(first);for(const second of ascii)samples.push(first+second);}
   return samples;
 }
 

@@ -20,3 +20,10 @@ test('受限特殊词元先识别表情并保留光标，其他路径拒绝',()=
   assert.throws(()=>projectNativeSentenceToken('A!',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   assert.throws(()=>projectNativeSentenceToken('$ab中',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });
+test('单/双 ASCII 字母数字按原属性合并，表情优先',()=>{
+  assert.deepEqual(projectNativeSentenceToken('A',0),{status:0,type:3,start:0,length:1,attribute:1,flags:0,end:1});
+  assert.deepEqual(projectNativeSentenceToken('12',0),{status:0,type:3,start:0,length:2,attribute:2,flags:0,end:2});
+  assert.deepEqual(projectNativeSentenceToken('a1',0),{status:0,type:3,start:0,length:2,attribute:3,flags:0,end:2});
+  assert.deepEqual(projectNativeSentenceToken('8D',0),{status:0,type:18,start:0,length:2,attribute:0,flags:0,end:2});
+  assert.throws(()=>projectNativeSentenceToken('abc',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});

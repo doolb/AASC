@@ -13,6 +13,11 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const matched=matchNativeSentenceEmoticon(text,index);
     if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
   }
+  // 无上下文的一、两个 ASCII 字母数字按原属性合并；更长输入保留未覆盖。
+  if(index===0&&text.length<=2&&/^[A-Za-z0-9]+$/u.test(text)){
+    const attribute=(/[A-Za-z]/u.test(text)?1:0)|(/[0-9]/u.test(text)?2:0);
+    return Object.freeze({status:0,type:3,start:0,length:text.length,attribute,flags:0,end:text.length});
+  }
   const code=text.charCodeAt(index);
   // 原分支排除字母数字、空白和引号；表情预识别具有更高优先级。
   if(special&&isNativeSentenceEmoticonText(text)&&text.length-index>1&&/^[!#$%&()*+,\-./:;<=>?@[\\\]^_`{|}~][\x01-\x7f]*$/u.test(text.slice(index))){
