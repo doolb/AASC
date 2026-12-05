@@ -87,13 +87,35 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             lock (captureGate)
             {
                 if (disposed) throw new ObjectDisposedException(nameof(DirectScreenCapture));
+#if !SECURE_CAPTURE_WORKER
+                string mode = NormalizeMode(capture);
+                int effectiveQuality = NormalizeQuality(quality);
+                if (IsSupported && NeedsSecureCapture()) return SecureCaptureClient.Capture(mode, effectiveQuality);
+                try { return CaptureDirect(mode, effectiveQuality); }
+                catch (Exception) when (IsSupported && NeedsSecureCapture()) { return SecureCaptureClient.Capture(mode, effectiveQuality); }
+#else
+                return CaptureDirect(capture, quality);
+#endif
+            }
+        }
+
+        private CapturedFrame CaptureDirect(string? capture, int quality)
+        {
                 return CaptureWith(capture, quality, new Dictionary<string, Func<int, CapturedFrame>>
                 {
                     ["dxgi"] = CaptureDxgi,
                     ["gdi"] = CaptureGdi
                 }, IsSupported);
-            }
         }
+
+#if !SECURE_CAPTURE_WORKER
+        private static bool NeedsSecureCapture()
+        {
+            try { string name = InputDesktop.ReadName(); InputDesktop.EnsureThreadOnInputDesktop(name); return false; }
+            catch (Win32Exception) { return true; }
+            catch (InvalidOperationException) { return true; }
+        }
+#endif
 
         internal static CapturedFrame CaptureWith(string? capture, int quality, IReadOnlyDictionary<string, Func<int, CapturedFrame>> backends, bool windowsPlatform)
         {
@@ -120,6 +142,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 
         private static CapturedFrame CaptureGdi(int quality)
         {
+            string inputDesktop = InputDesktop.ReadName();
+            InputDesktop.EnsureThreadOnInputDesktop(inputDesktop);
             int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
             if (width <= 0 || height <= 0 || (long)width * height > MaxPixels)
                 throw new InvalidOperationException("主显示器尺寸无效");
@@ -136,11 +160,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 if (previous == IntPtr.Zero || previous == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
                 if (!BitBlt(memory, 0, 0, width, height, screen, 0, 0, SourceCopy))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
-                return EncodeGdiPlusBitmap(quality, width, height, "gdi", () =>
+                CapturedFrame frame = EncodeGdiPlusBitmap(quality, width, height, "gdi", () =>
                 {
                     CheckGdiPlus(GdipCreateBitmapFromHBITMAP(bitmap, IntPtr.Zero, out image), "转换位图");
                     return image;
                 });
+                if (!string.Equals(inputDesktop, InputDesktop.ReadName(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("截图期间输入桌面已切换，请重试");
+                return frame;
             }
             finally
             {

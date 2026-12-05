@@ -1,12 +1,23 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$WorkersDirectory,
     [Parameter(Mandatory=$true)][string]$ReportPath,
-    [string]$PluginAssemblyPath=(Join-Path (Split-Path $PSScriptRoot -Parent) 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'),
-    [string]$RuntimeRoot='D:\AASC-Data\Tools\BrowserMedia',
+    [string]$PluginAssemblyPath,
+    [string]$AascDataRoot='D:\AASC-Data',
+    [string]$RuntimeRoot,
+    [string]$BackupRoot,
     [string]$PluginHome=(Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer')
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'host-endpoint.ps1')
+$project=Split-Path $PSScriptRoot -Parent
+$isBundle=-not(Test-Path -LiteralPath (Join-Path $project 'src\Plugin.Host\Plugin.Host.csproj') -PathType Leaf)
+if(-not $RuntimeRoot){$RuntimeRoot=Join-Path $AascDataRoot 'Tools\BrowserMedia'}
+if(-not $PluginAssemblyPath){
+    foreach($candidate in @((Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'),(Join-Path $PSScriptRoot 'AASC\VirtualDesktopStreamer\plugins\remote-gamepad.dll'),(Join-Path $project 'AASC\VirtualDesktopStreamer\plugins\remote-gamepad.dll'))){
+        if(Test-Path -LiteralPath $candidate -PathType Leaf){$PluginAssemblyPath=$candidate;break}
+    }
+    if(-not $PluginAssemblyPath){$PluginAssemblyPath=Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'}
+}
 $createdRule=$null;$changed=$false;$backup=$null
 $report=[ordered]@{passed=$false;checkedUtc=[DateTime]::UtcNow.ToString('o')}
 function Reject-Links([string]$path){
@@ -46,7 +57,8 @@ try {
     $base=(Get-HostEndpoint $hostConfig);$headers=@{Authorization='AascToken '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($token))};$token=$null
     $configPath=Join-Path $PluginHome 'data\remote-gamepad\remote-gamepad.json'
     $pluginPath=Join-Path $PluginHome 'plugins\remote-gamepad.dll'
-    $backup=Join-Path $destination 'backup';[IO.Directory]::CreateDirectory($backup)|Out-Null
+    $backup=if($BackupRoot){Join-Path $BackupRoot ('browser-media-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))}elseif($isBundle){Join-Path (Join-Path $PSScriptRoot 'backup') ('browser-media-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))}else{Join-Path $destination 'backup'}
+    Reject-Links $backup;[IO.Directory]::CreateDirectory($backup)|Out-Null
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     & icacls.exe $backup '/inheritance:r' '/grant:r' ('*'+$sid+':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Cannot protect deployment backup'}

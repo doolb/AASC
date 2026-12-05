@@ -11,6 +11,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         /// <summary>主显示器及当前模式组成缓存代次；不依赖可能缓存旧结果的 DXGI 工厂。</summary>
         private static string ReadDisplayTopology()
         {
+            string inputDesktop = InputDesktop.ReadName();
+            InputDesktop.EnsureThreadOnInputDesktop(inputDesktop);
             IntPtr monitor = MonitorFromPoint(new NativePoint(), 1);
             MonitorInfo info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
             if (!GetMonitorInfo(monitor, ref info)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -19,7 +21,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 throw new InvalidOperationException("无法查询主显示器当前模式");
             return string.Join("/", monitor.ToInt64(), info.DeviceName, info.Monitor.Left, info.Monitor.Top,
                 info.Monitor.Right, info.Monitor.Bottom, mode.Width, mode.Height, mode.Orientation,
-                mode.BitsPerPixel, mode.Frequency);
+                mode.BitsPerPixel, mode.Frequency, inputDesktop);
         }
 
         /// <summary>只在截图请求中访问，持有设备/复制会话/staging；帧引用仍逐次归还。</summary>

@@ -36,7 +36,7 @@ namespace Aasc.Streamer.Plugin.Host
                     string root = Environment.GetEnvironmentVariable("VD_PLUGIN_HOME") ??
                         Environment.GetEnvironmentVariable("VD_PLUGIN_HOME",EnvironmentVariableTarget.User) ??
                         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AASC", "VirtualDesktopStreamer");
-                    Storage.RejectLinks(root);
+                    root = Storage.ResolveRoot(root);
                     Directory.CreateDirectory(root);
                     string configPath = Path.Combine(root, "host.json");
                     HostConfig config = File.Exists(configPath) ? Storage.Read<HostConfig>(configPath) : new HostConfig();

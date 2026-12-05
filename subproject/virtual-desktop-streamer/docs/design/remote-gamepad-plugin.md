@@ -59,6 +59,38 @@ WebSocket 首条消息在五秒内提交 `session.authenticate`，使用现有�
 
 2026-12-01 已完成：249 项工作区自测通过，net471/net10.0 构建通过；61 实机 10 次静态截图全部复用同一会话和缓存（本地采集/JPEG 8.6–13.2ms），8 次仅鼠标事件返回原桌面缓存，颜色变化正常替换像素；方向切换、1280×800→160×256 分辨率切换及恢复均产生新会话，方向/分辨率阶段 DXGI 与 GDI 对照逐像素一致。最终恢复1280×800并恢复前台游戏窗口和鼠标；实际WS连续15次截图正确返回来源/尺寸，动态稳定阶段约44.7–69.4ms（含JPEG及LAN，不是GPU耗时）。多物理显示器主屏切换未实测，由模拟状态机覆盖。
 
+## 安装脚本 `AascDataRoot` 参数与分发目录直接运行（2026-12-01）
+
+为适配不同 Windows 机器的数据盘路径与脱离源码目录的统一分发部署：
+
+- **统一参数 `-AascDataRoot`**：`install-dashboard-windows.ps1`、`install-unified-windows.ps1`、`install-browser-media-windows.ps1`、`install-client-web-windows.ps1` 均新增可选参数 `-AascDataRoot`（在后三者中默认 `D:\AASC-Data`）。未显式传入 `-RuntimeRoot` 或 `-BackupRoot` 时，分别自动推导为 `$AascDataRoot\Tools\StreamerPlugins`、`$AascDataRoot\Tools\BrowserMedia` 和 `$AascDataRoot\Tools\StreamerBackups`；显式传入对应参数时仍以显式值为准。
+- **双布局来源探测与分发侧备份**：安装脚本在仓库 `scripts/` 运行时优先读取 `src\`/`plugins\` 的 `bin\Release\net471\` 构建产物；直接放置在分发目录（如 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/` 根目录）时，自动识别同目录下的 `Aasc.Streamer.Plugin.Host.dll`、`Aasc.Streamer.Plugin.Sdk.dll`、`VirtualDesktop.Streamer.exe`、`patch-manifest.json` 及 `AASC\VirtualDesktopStreamer\plugins\*.dll`。在分发目录运行且未显式传 `-BackupRoot` 时，所有安装/升级脚本的备份默认放在分发目录 `$PSScriptRoot\backup` 下，不在目标机安装目录或 `AASC-Data` 生成备份目录。`install-unified-windows.ps1` 新增可选 `-InstallDirectory`、`-FfmpegPath` 与 `-BackupRoot` 并透传至基础安装脚本，减少对固定盘符路径的写死。
+
+## 统一入口、二进制替换与 Data 安装分离（2026-12-01）
+
+为满足分发根目录直接运行时的三种常见场景，新增三个互补的 PowerShell 脚本：
+
+- **`install-data-windows.ps1`（安装 Data）**：从分发种子目录 `AASC\` 初始化/修复目标机的 `-AascDataRoot`（默认 `D:\AASC-Data`，包含 `VDClient`、`VirtualDesktopStreamer` 与 `Tools`，跳过 `Tools\StreamerBackups` 与旧 `logs`）。已有 `host.json` / `admin-token.txt` 默认保留（可由 `-OverwriteConfig` 显式覆盖），并按 `-AascDataRoot` 与 `-InstallDirectory` 自动重写 `data\remote-gamepad\remote-gamepad.json` 中的 `corePath`、`browserMediaPath`、`featuresPath`、`assembliesDirectory` 与 `ffmpegPath`；持久化用户级 `VD_PLUGIN_HOME` 并广播 `WM_SETTINGCHANGE`，配置 `icacls` 权限与 `LocalSubnet` 入站 TCP/UDP 防火墙规则。
+- **`install-binaries-windows.ps1`（替换 SDK 与 DLL）**：仅停服备份并替换安装目录的 `Aasc.Streamer.Plugin.Host.dll`、`Aasc.Streamer.Plugin.Sdk.dll`、插件目录的 `plugin-dashboard.dll`、`remote-gamepad.dll`（传 `-IncludeExe` 时校验 `patch-manifest.json` 并替换 `VirtualDesktop.Streamer.exe`），不改动目标机 `host.json`、`admin-token.txt`、`enabled.json`、`remote-gamepad.json` 或 `Tools`；替换后校验 SHA-256 并重启验证插件健康状态，失败回滚。
+- **`install-windows.ps1`（统一入口）**：支持 `-Mode all|data|binaries`（默认 `all`）。`all` 模式依次执行 `install-data-windows.ps1` 与 `install-binaries-windows.ps1 -IncludeExe`（可通过 `-IncludeExe:$false` 关闭），并输出汇总 JSON 报告；备份统一落在分发目录 `$PSScriptRoot\backup`（未显式传 `-BackupRoot` 时）。
+
 ## 2026-12-02 直接媒体调度和客户端传输
 
 WPF 和网页区分编码来源与传输选择；auto/webrtc/fmp4 为各客户端本地偏好，不写宿主共享配置。网页按真实 RTC/MSE 能力选择并显示实际路径。DirectVideoBridge 同步采集与音频等待使用独立长驻线程，输出仍异步；video.stats 增加捕获间隔、读帧和发送最大耗时。Fmp4Muxer 使用输入片段视图及一次最终负载复制，tfdt 自零连续推进，时长保留发送帧之间的源时间差。周期卡顿根因及锁修复见 plugin-host 设计。
+
+### 脚本点击时序修复
+
+61 实机观察到首次输入初始化期间，已排队的鼠标移动、按下和释放可能集中到达后端；原厂输入使用共享状态，游戏可能看不到短暂的按下状态。插件在输入投递链路保护移动和按键状态的时序，保持长按、拖动、断线释放和控制租约语义；无视频和直接视频使用宿主同步投递时间。原协议视频通过独立进程转发输入，Client.Core 在自身投递处再次保护时序，不能仅以写入进程管道作为游戏已接收的证明。61 已热更新插件；配套工作进程尚未更新，原协议视频实机验证待完成。
+## UAC 安全桌面截图
+
+GDI 和 DXGI 均应在当前交互会话的输入桌面采集，安全桌面应由具备权限的受控辅助程序处理。沿用现有认证和截图协议；桌面切换须丢弃旧画面和复制会话，访问失败返回明确错误。辅助组件本地接口需限制授权用户，部署文件仅管理员可修改。普通桌面保持现有路径，不能改变 UAC 策略。
+
+现状：输入桌面身份校验和 DXGI 缓存失效保护已实现。安装受限 LocalSystem 服务后，切换至安全桌面时由活动控制台会话内的一次性工作进程绑定输入桌面并执行指定采集方式；普通桌面继续直接采集。61 实测标准权限用户经插件 WebSocket 用 GDI 和 DXGI 均取得 UAC 确认框，并验证普通桌面采集与切换恢复。
+
+安全边界：安装时指定的本机账户在活动控制台会话中的进程可以直接调用截图管道，包括获取 UAC 安全桌面画面；远端仍须通过插件现有认证。服务仅支持本地固定格式截图请求，限制模式、质量、数据长度与执行时间，不提供命令执行或输入注入。原协议可操作 UAC。61 实测原协议完整连接占用宿主时插件输入返回 host_unavailable；服务日志记录 `NativeMediaBackend.CheckAvailable` 拒绝原生完整连接使用期间的输入。原协议会话空闲时普通桌面的插件输入被接受；上述旧版独占保护不能仅通过取消检查解决，现已增加输入帧合并路径。
+
+## 原协议与插件输入共存（进行中）
+
+原厂 `StreamerManager` 的输入循环在原协议数据到达后将输入状态写入原厂共享记录；已在版本固定的两个写入点追加受保护回调，合并原协议状态与插件独立状态，继续由原厂输入服务执行。插件不重新连接或释放原厂服务；需分别处理键盘、鼠标、手柄状态与拥有者断开，避免影响原协议按住的键。以原厂帧驱动发布并限制等待时间，不到达或会话切换则明确失败；滚轮、相对位移和连接切换须单独验证。仅在全量补丁审计与实机并存测试通过后视为完成。
+
+当前状态：宿主和补丁已构建，原程序完整性审计及 357 项 HostTests 通过；61 已备份并部署；原协议连接中，系统实际检测到插件 F24 按键，插件点击 UAC 的“否”后弹窗关闭，原协议仍保持连接。原协议按键保持、滚轮、相对鼠标和连接切换长测仍待验证。

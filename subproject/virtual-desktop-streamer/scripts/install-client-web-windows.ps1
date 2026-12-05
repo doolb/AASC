@@ -1,8 +1,22 @@
-﻿param([Parameter(Mandatory=$true)][string]$ReportPath,[string]$PluginHome=(Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer'))
+﻿param(
+    [Parameter(Mandatory=$true)][string]$ReportPath,
+    [string]$AascDataRoot='D:\AASC-Data',
+    [string]$BackupRoot,
+    [string]$PluginAssemblyPath,
+    [string]$PluginHome=(Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer')
+)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $project=Split-Path $PSScriptRoot -Parent
-$source=Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'
+$isBundle=-not(Test-Path -LiteralPath (Join-Path $project 'src\Plugin.Host\Plugin.Host.csproj') -PathType Leaf)
+if(-not $BackupRoot){$BackupRoot=if($isBundle){Join-Path $PSScriptRoot 'backup'}else{Join-Path $AascDataRoot 'Tools\StreamerBackups'}}
+$source=$PluginAssemblyPath
+if(-not $source){
+    foreach($candidate in @((Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'),(Join-Path $PSScriptRoot 'AASC\VirtualDesktopStreamer\plugins\remote-gamepad.dll'),(Join-Path $project 'AASC\VirtualDesktopStreamer\plugins\remote-gamepad.dll'))){
+        if(Test-Path -LiteralPath $candidate -PathType Leaf){$source=$candidate;break}
+    }
+    if(-not $source){$source=Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'}
+}
 $target=Join-Path $PluginHome 'plugins\remote-gamepad.dll'
 $config=Get-Content -Raw -LiteralPath (Join-Path $PluginHome 'host.json')|ConvertFrom-Json
 $options=Join-Path $PluginHome 'data\remote-gamepad\remote-gamepad.json'
@@ -10,7 +24,7 @@ $before=(Get-FileHash -LiteralPath $options -Algorithm SHA256).Hash
 $token=[IO.File]::ReadAllText((Join-Path $PluginHome 'admin-token.txt')).Trim()
 $headers=@{Authorization='Bearer '+$token};$api=(Get-HostEndpoint $config)+'plugins/remote-gamepad'
 $oldBytes=[IO.File]::ReadAllBytes($target);$oldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
-$backup=Join-Path 'D:\AASC-Data\Tools\StreamerBackups' ('client-ui-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
+$backup=Join-Path $BackupRoot ('client-ui-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
 [IO.Directory]::CreateDirectory($backup)|Out-Null
 [IO.File]::WriteAllBytes((Join-Path $backup 'remote-gamepad.dll'),$oldBytes)
 function Put-Plugin([byte[]]$bytes,[string]$hash){$headers['X-Content-SHA256']=$hash;$null=Invoke-WebRequest -UseBasicParsing -Uri $api -Method Put -Headers $headers -ContentType 'application/octet-stream' -Body $bytes -TimeoutSec 20}

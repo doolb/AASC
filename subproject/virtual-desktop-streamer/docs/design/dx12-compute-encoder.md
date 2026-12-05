@@ -377,6 +377,48 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 
 限制：本轮只优化编码，Compute解码仍维持前轮约2–4秒/帧；101真实DXGI首帧超时仍待处理，未用合成纹理替代真实采集验收。本轮没有测试61、修改Offline发布状态、升级在线插件/原厂会话或更改C ABI。
 
+## 2026-12-02 首帧失败证据说明
+
+核对既有101日志与代码：主显示器匹配到DISPLAY1，DuplicateOutput成功，记录的前三次AcquireNextFrame均返回0x887a0027（WAIT_TIMEOUT）；原生调用方最多等待约5秒取得第一张有效纹理，无缓存时失败。失败发生在鼠标帧过滤之前，不能归因为过滤了这三帧；失败调用的零初始化元数据也不能证明收到空画面。交互用户与动态窗口仍失败，静态桌面不是已证实的唯一原因。活动桌面、显示输出映射、显示状态及驱动仍需诊断；本次只复核既有证据，未改代码或重新实测。
+
+参考：[Microsoft AcquireNextFrame](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutputduplication-acquirenextframe)。
+
+## 2026-12-02 101首帧实机诊断
+
+仅101/RTX2080Ti复测：交互会话1的线程桌面与输入桌面均为Default，当前1920×1080主屏DISPLAY1与NVIDIA适配器0的LUID一致（0:74395）。QueryDisplayConfig报告唯一活动路径的nameFlags=2，即friendlyNameForced=1；显示器名称、设备路径及EDID标识为空，当前PnP Monitor枚举无匹配项。此状态表示强制输出但未检测到显示器；NVIDIA display_active=Disabled，安装的GameViewer/Oray虚拟输出均未附着桌面。不能因AttachedToDesktop=true就认定输出有可采集画面。
+
+相同新版NativeEncoderProbe在动态窗口、SetThreadExecutionState保持唤醒，以及既有test-native-dxgi-windows.ps1显示器唤醒消息三种测试中均无首帧。另建临时纯D3D11/DXGI诊断探针，绕过全部编码与过滤逻辑，DuplicateOutput成功而5次200ms获取全部WAIT_TIMEOUT，进一步将故障范围缩至显示输出/驱动采集侧。强制无显示器输出是已确认异常环境，恢复有效实体或虚拟输出后的因果对照尚待执行；未据此宣称已修复或排除所有驱动原因。
+
+报告：artifacts/codec-101/firstframe-diagnosis/。临时任务已注销，测试窗口已关闭，保持唤醒请求已释放；未改显示拓扑、生产程序或分发产物。
+
+参考：[Microsoft friendlyNameForced定义](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name_flags)、[NVIDIA display active定义](https://docs.nvidia.com/deploy/nvidia-smi/)。
+
+## 2026-12-02 有效虚拟屏恢复与持续采集方案
+
+用户启用虚拟屏后，101的活动主输出变为GameViewer DISPLAY5（2400×1080），EDID友好名称S2719DGF，nameFlags=5；该名称来自虚拟驱动，不能当作实体屏接入证据。DXGI仍在RTX2080Ti适配器0上成功DuplicateOutput并获得桌面帧。NVIDIA display_active仍为Disabled，因此该字段不能作为虚拟桌面可采集与否的唯一判据。
+
+短测6帧成功，fresh=4/cached=7（含5预热）、无重建，编码p50/p95=27.3647/28.1421ms。另一次真实DXGI→自研编码→命名管道内存→FFmpeg h264/h264_cuvid解码，6帧framehash逐帧一致；2850486字节码流仅保存在内存，媒体文件写入为0，fresh=1/cached=10，编码p50/p95=27.9133/29.1113ms。此为静态桌面正确性验收，非动态视频质量或原厂会话验收。
+
+两次现有1000帧测试均因第四次ACCESS_LOST退出；独立纯D3D11/DXGI长测在16次获取中11次成功、4次WAIT_TIMEOUT、1次ACCESS_LOST，说明失效不依赖编码。首帧障碍已随有效虚拟输出恢复，持续采集尚未完成。
+
+待用户确认的代码方案：native-session.cpp将生命周期累计3次重建上限改为连续失败预算，取得有效纹理且编码成功后重置；总重建统计单独保留，连续失败/首帧等待仍有限制，不返回旧会话缓存。dxgi-input.h补充失效与输出状态日志；test-native-dxgi-windows.ps1补充持续采集验收信息。仅101测试，至少1000帧并确认跨多次失效恢复，继续NVDEC逐像素验收。
+
+本轮环境操作：尝试启用原有Virtual Desktop Monitor驱动，原厂虚拟屏端点不存在；未重装服务。服务与自带MSI版本均为1.18.58，不能将其与Streamer 1.34.19不同认定为不匹配。用户改回虚拟屏后曾再次启用该驱动，但实际出帧来自GameViewer；测试完成后将未使用的Virtual Desktop Monitor恢复为原先禁用状态，保留用户启动的Streamer与GameViewer虚拟屏。报告位于artifacts/codec-101/firstframe-repair/。
+
+补充恢复验证：独立DXGI探针完成300次获取（115次成功、175次WAIT_TIMEOUT、10次ACCESS_LOST）；10次DuplicateOutput重建全部成功。可恢复失效不应计入整个生命周期终止阈值的方案已有实测依据，生产代码尚未修改。临时测试任务已注销，报告已归档。
+
+## 2026-12-02 原厂虚拟屏能力核对
+
+本地1.34.19原厂契约IVirtualMonitor明确提供Add、Remove、AddIfNecessary，DesktopStreamer根据CanAddMonitor/MonitorCount调用；因此原厂本身具有虚拟显示器功能。101已安装vdvmd驱动（Virtual Desktop Monitor），本次只读检查其仍为原禁用状态22，Service/Streamer运行而Server未运行。此前端点不可用表示原厂控制链尚未打通，不能描述为产品不支持虚拟屏；当前已验收画面来自GameViewer DISPLAY5。未启用/切换输出或修改代码。
+
+## 2026-12-02 原厂vdvmd实机验证
+
+101交互会话通过IServiceManager.Connect使原厂服务创建Server，IVirtualMonitor.Add返回true。活动输出DISPLAY37、Root\vdvmd、LNX0000/Linux FHD，DXGI仍由RTX2080Ti适配器0采集。2560×1440持续1000帧通过，fresh=2、cached=1003、pointerEvents=299、rebuilds=0，编码p50/p95=29.9879/35.8775ms（计数含5预热，分位数仅1000正式帧）。原始测试因探针DPI非感知得到2048×1152而失败；设置仅测试子进程HIGHDPIAWARE并读取物理模式后通过，尚未修改生产探针。
+
+真实DXGI→自研编码→内存管道→h264/h264_cuvid各6帧，像素哈希全部相同，3697120字节码流没有媒体文件写入。先前临时NVDEC脚本逻辑尺寸读取导致管道连接超时，改用物理模式后通过。当前屏已按用户要求设置1920×1080/60Hz。报告归档artifacts/codec-101/vendor-monitor/，保留失败记录。上述是手动原厂Add测试，自动无屏兜底和插件控制接口另见virtual-monitor-control设计/伪代码，尚未实现；模式切换、重启和原厂会话自研编码接入均未据此验收。
+
+- 1080p补测：1920×1080、60Hz，1000正式+5预热通过；p50/p95=20.2853/20.4652ms，fresh=2/cached=1003/pointerEvents=206/rebuilds=0。临时任务AascVendorMonitor20261202已注销，保留原厂虚拟屏和用户Streamer；报告vendor-monitor/native-1080。
+
 ## 2026-12-02 分发后DXGI复测
 
 仅101/RTX2080Ti、原厂DISPLAY49 1920×1080实测。从已安装remote-gamepad.dll加载截图实现，在交互会话验证冷启动、静态缓存、桌面变化和仅鼠标变化；冷启动返回dxgi（163.8802ms），10次静态全部复用同一会话缓存（7.2011–7.8255ms），8次pointerOnly均成功返回；窗口颜色变化替换缓存并改变哈希。原生DXGI→Compute连续1000正式帧通过，p50/p95=16.9909/24.6461ms，fresh=1、cached=1004、pointerEvents=203、rebuilds=0（计数包含5预热）。截图耗时含JPEG编码，原生耗时含采集与编码，均不是纯DXGI耗时。

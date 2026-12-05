@@ -6,6 +6,13 @@
   - `BrowserPeer.cs`、`VideoClock.cs`及BrowserMediaSmoke，35项通过；配套Client.Core移除原协议fMP4固定输入帧率。真实100帧H264变速/两秒空档、61原协议及Compute五组网页短测通过，fMP4仍有呈现丢弃，现场音频未验收。
   - 配套包 `b4ee4f5961f5` 402文件/172264196字节与APK4同步withplugin/61、核对摘要；WPF保持66104fde99ef，Host/采集补丁未变。61无新增备份，101未唤醒；同步设计、伪代码、自测、使用说明及待办，详细任务位于客户端2026-12-04任务文档。
 
+### 原协议采集帧序号控制
+
+- ✅ [2026-12-03] 改用采集更新信号和共享帧序号，在编码前跳过重复输入，不比较像素。
+  - 新增 `src/FrameSignals/*`、`NativeFrameGate.cs`、`CaptureHooks.cs`、`FrameSequenceChecks.cs`；修改 `EncoderHooks.cs`、`NativeEncoderBridge.cs`、`NativeMediaBackend.cs`、构建及二进制安装流程。原厂与Compute保留关键帧、振动、失败重试和保活，旧信号不可用时恢复原提交；仅允许原件及已审计采集补丁输入摘要。
+  - Host 383项、客户端原生视频30项通过；真实元数据、方法体及资源审计和重复构建一致性通过。61原厂30FPS约27秒跳过809/1622次提交，发送813帧、客户端呈现804帧且无丢弃；Compute接收约30FPS，低变化桌面跳过1244/1378次。音频及实际设置点击通过；详见 `docs/self-test.md`。
+  - Release已部署61并同步 `withplugin/capture`、宿主、安装器及WPF `66104fde99ef`，61未创建备份。101保持睡眠；主桌面H.264短测不替代其他后端、外部客户端及长时回归。
+
 ### 三端客户端媒体接入修复
 
 - ✅ [2026-12-02] Compute WebSocket/fMP4 也应用宿主保存的 browserBandwidth，WPF/APK 与 WebRTC 使用同一预算；RemoteGamepadPlugin.cs 与 HostTests/DirectVideoChecks.cs 增加传递及回归校验。
@@ -159,6 +166,82 @@
   - `DirectScreenCapture.cs`、`DesktopFrameCache.cs`、`DxgiCaptureSession.cs`、`RemoteGamepadPlugin.cs`：有缓存零等待；仅鼠标事件沿用已有桌面，冷启动有限等待首个桌面更新，避免61新会话返回的全黑占位纹理；auto保留GDI真实来源，显式dxgi不回退。
   - `DesktopCaptureChecks.cs`、`MediaChecks.cs`、`scripts/test-dxgi-cache-windows.ps1` 与 `test:dxgi:windows`：249项工作区检查和双框架构建通过；61静态10次、鼠标8次、方向/分辨率切换恢复通过，DXGI/GDI对照逐像素一致；本地静态JPEG约8.6–13.2ms，多实体主屏切换待补测。
   - 已部署61并同步 `withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll`，SHA-256 `502c16ed85d7ef39f4d7cafbd95f1441fc4fb37ddabf08122f03d35bad2f4c24`。临时测试插件已停用删除，原显示模式/前台窗口/鼠标已恢复；报告在 `artifacts/dxgi-cache-61/`。独立Windows插件不影响Offline APK产物状态。
+
+- ✅ [2026-12-01] 复测 61 的 DXGI 截图：静态桌面连续超时，触发桌面刷新后抓取成功，1280×800 且方向与 GDI 一致；静态画面可靠性仍待改进。
+
+- ✅ [2026-12-01] 将修复版 remote-gamepad.dll 通过管理接口部署到 192.168.1.61，插件重新启用并正常运行。
+  - 上传 SHA-256 `abe5a59526a25c01bc06e00755929af25aefeef624b1ed178196fa30a1a47bb0`；GDI 实机抓屏为 1280×800，DXGI 多次报告未获取到新桌面帧，方向对照尚未完成。
+
+- ✅ [2026-12-01] 修复 DXGI 旋转屏幕时截图方向和尺寸错误。
+  - `DirectScreenCapture.cs` 根据复制会话方向转换 BGRA；`MediaChecks.cs` 覆盖四种旋转及异常；`npm test` 218 项通过，`npm run build:media` 通过。net471 DLL 已同步到 `withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll` 并核对 SHA-256；61 安装与实机对照待验证。
+
+### 61 AMF 硬件编码诊断
+
+- ✅ [2026-12-01] 完成自研编码 DX12/Vulkan 选型比较：当前 Windows 与 D3D11/DXGI 抓屏场景建议优先 DX12 Compute，跨平台编码端再考虑 Vulkan；选型不代表已证明性能或稳定性优势。
+  - 更新 `docs/design/lan-management.md`、`docs/spec/lan-management.md`、`docs/todo.md`，记录共享资源接入、HLSL 可移植边界及 CPU 参考计算验收建议；未新增产品代码或执行远端变更。
+
+- ✅ [2026-12-01] 完成 61 D3D12 Video Encode、Vulkan Video 与 Vulkan Compute 编码探测，使用临时原生程序及 SHA-256 已核对的 FFmpeg 8.1/master 便携包。
+  - D3D12 普通设备成功但视频接口 E_NOINTERFACE、编码队列 E_INVALIDARG；Vulkan H.264 缺少 video_encode_queue；FFv1 shader 初始化失败；ProRes 两版本虽输出文件但严格解码失败，CPU 对照解码通过。Vulkan scale shader 成功缩放回读 3 帧。
+  - 日志与临时工具保存在本地 `/tmp/aasc-gpu-probe-20261201/`，结果同步 `docs/design/lan-management.md`、`docs/spec/lan-management.md`、`docs/todo.md`。未替换现有程序、安装驱动或重启，未宣称现成 GPU 编码可用。
+
+- ✅ [2026-12-01] 核对 DX12 Compute Shader 自研编码可行性，区分通用 GPU 计算编码与 D3D12 Video Encode 专用硬件入口；将未实现的 H.264 原型路径、能力探测与性能验收边界记录到 design/spec/todo，未新增代码或修改目标机。
+
+- ✅ [2026-12-01] 找到 Ally2Deck-v3 + ASUS 32.0.21025.27003 社区候选，读取适配/安装源码并核对 61 完整硬件 ID；前代项目作者明确报告该版本 OBS 硬件编码成功、新版 32.0.21043.3002 失败。
+  - 同步 design/spec/todo，记录官方包入口、证据边界、根证书导入/强制绑定与重启影响，以及唤醒黑屏和音频问题报告。未取得验证指定旧版驱动二进制，未执行第三方脚本或改动目标机。
+
+- ✅ [2026-12-01] 经 SSH 确认 61 为 Valve Jupiter / LCD、BIOS F7A0116，读取当前驱动 INF；检查 Valve LCD 官方包完整 ZIP 中央目录和显示 INF，确认新版 31.0.21020.1014 匹配目标显卡但没有 amfrt 运行库条目。
+  - 使用 HTTP Range 读取 713232954 字节官方 ZIP 的尾部 1 MiB，解析 304 条目并成功解压校验 u0394729.inf；更新 design/spec/todo 的后续路径。未安装驱动、替换 DLL 或重启，不将官方更新当作 AMF 可用的证明。
+
+- ✅ [2026-12-01] 核对 AMD AMF 与 Valve Windows 驱动官方说明，补充运行库与驱动匹配、型号确认及实际编码验收流程到对应 design/spec/todo；现有 FFmpeg 无需先重新编译，未安装驱动或承诺复制 DLL 即可启用。
+
+- ✅ [2026-12-01] 经 SSH 检查 192.168.1.61 的 AMD Custom GPU 0405（驱动 31.0.14033.2008，设备状态 OK），使用 Virtual Desktop Streamer 自带 FFmpeg 实测 AMF。
+  - h264_amf、hevc_amf、av1_amf 均已编入 FFmpeg，但实际全部报 `DLL amfrt64.dll failed to open`、输出 0 帧；系统、驱动仓库及 Streamer 检查未找到 AMF 运行库，当前环境 AMF 不可用，硬件能力上限未验证。
+  - 更新 `docs/design/lan-management.md`、`docs/spec/lan-management.md`、`docs/todo.md`；未修改产品代码、驱动或远端配置，未记录登录凭据。
+
+### 统一入口与二进制及 Data 分离安装脚本
+
+- ✅ [2026-12-01] 新增统一入口 `install-windows.ps1`、替换 SDK/DLL `install-binaries-windows.ps1` 与安装 Data `install-data-windows.ps1`，并同步放置于 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/` 根目录。
+  - `install-data-windows.ps1`：支持 `-AascDataRoot`（默认 `D:\AASC-Data`），复制 `AASC\VDClient`、`VirtualDesktopStreamer`（不含 `logs`）与 `Tools`（跳过 `StreamerBackups`），默认保留已有 `host.json`/`admin-token.txt`（`-OverwriteConfig` 可覆盖），自动按 `-AascDataRoot` 与 `-InstallDirectory` 重写 `remote-gamepad.json` 路径，持久化用户级 `VD_PLUGIN_HOME` 并配置 `icacls` 与 `LocalSubnet` TCP/UDP 防火墙规则。
+  - `install-binaries-windows.ps1`：仅停服备份并替换 `Host.dll`、`Sdk.dll`、`plugin-dashboard.dll`、`remote-gamepad.dll`（加 `-IncludeExe` 时校验 `patch-manifest.json` 替换 `VirtualDesktop.Streamer.exe`），不改动配置与 Data；备份统一落在分发目录 `$PSScriptRoot\backup`（未显式传 `-BackupRoot` 时），重启后校验插件健康，失败自动回滚。
+  - `install-windows.ps1`：支持 `-Mode all|data|binaries`（默认 `all`），顺序执行 Data 与二进制部署并输出汇总报告。
+  - 全部 3 个脚本保持 UTF-8 BOM 编码，分发根目录与仓库 SHA-256 一致；同步更新 `design`、`spec`、`usage.md` 与 `task` 文档。Windows 实机运行待目标机验证。
+
+
+### 安装脚本 AascData 路径参数与分发
+
+- ✅ [2026-12-01] 为 Windows 安装脚本新增 `-AascDataRoot` 可选参数与分发根目录兼容，并将脚本直接部署至 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+  - 修改 `scripts/install-dashboard-windows.ps1`、`scripts/install-unified-windows.ps1`、`scripts/install-browser-media-windows.ps1` 与 `scripts/install-client-web-windows.ps1`：新增 `-AascDataRoot`（默认 `D:\AASC-Data`）控制 `Tools\StreamerPlugins`、`Tools\BrowserMedia` 与 `Tools\StreamerBackups` 路径；兼容仓库构建产物与分发根目录（`Aasc.Streamer.Plugin.Host.dll`、`Aasc.Streamer.Plugin.Sdk.dll`、`AASC\VirtualDesktopStreamer\plugins\*.dll`）。
+  - 在分发根目录运行且未显式传入 `-BackupRoot` 时，备份统一落在分发目录 `$PSScriptRoot\backup` 下，目标机安装目录与 `AASC-Data` 不生成备份目录。
+  - 已同步将上述 4 个安装脚本及 `host-endpoint.ps1` 保持 UTF-8 BOM 编码复制到 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/` 并核对 SHA-256 一致；同步更新 `design`、`spec`、`usage.md` 与 `task` 文档。Windows 实机脚本运行待目标机验证。
+
+
+### 插件直接 GDI 与 DXGI 抓屏
+
+- ✅ [2026-12-01] `RemoteGamepad` 插件新增不依赖宿主进程（`NativeVideoBridge` / `Client.Core.exe` / `ffmpeg`）的直接抓屏实现，支持 `dxgi` 与 `gdi`。
+  - 新增 `plugins/RemoteGamepad/DirectScreenCapture.cs`，通过纯 Win32/GDI+ 与 D3D11/DXGI COM vtable 在插件单 DLL（`net471;net10.0`）内直接完成桌面截取和内存 JPEG 编码；支持 `auto`（优先 `dxgi`、失败回退 `gdi`）、`dxgi`、`gdi`（及兼容别名 `bitblt`）和画质参数 `1..100`（默认 `85`）。
+  - 修改 `plugins/RemoteGamepad/RemoteGamepadPlugin.cs` 与 `RemoteGamepad.csproj`：`session.ready` 新增 `snapshot` 与 `captures` 能力；`desktop.snapshot` 独立路由至 `HandleSnapshotAsync`，保持 `desktop.pending` → 二进制 `kind=3` 帧 → `desktop.ready`（附带 `capture`/`width`/`height` 元数据）协议；在 `tests/HostTests/MediaChecks.cs` 新增直接抓屏校验、回退与 WebSocket 集成测试。
+  - 验证结果：`npm run build`（0 Error）与 `npm test -- /mnt/VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop.Streamer.exe` 共 224 项检查全部通过；已将 `net471` 编译产物更新至 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll`（SHA-256 `756c8c698576961d73fdc954dc1012b6d74731fed29cd02fc0055b0d5a3ae273`）。Windows 交互桌面实机 DXGI/GDI 像素采集尚待部署到目标机验证。
+
+
+### 新电脑 Host DLL 部署
+
+- ✅ [2026-11-30] 按用户要求无新增备份替换 192.168.1.61 安装目录的 Aasc.Streamer.Plugin.Host.dll，SHA-256 为 487cec57ac46ba999de4e63a4b98a688b5474f5b3a30f3382b5b64f78ccbbea0。
+  - 普通权限写入 Program Files 被拒后，通过 Windows RunAs 提升权限完成替换与重启；EXE 未替换。38890/38960 跨机页面均 200，管理接口无认证 401、正确认证 200；plugin-dashboard 与 remote-gamepad 均 installed/enabled/running，error=null。
+  - 当前 Streamer 继承管理员权限运行，未配置普通用户 URL ACL；未宣称普通权限重启或完整音视频回归通过。临时传输 HTTP 服务已关闭。
+
+
+### 插件主目录联接兼容
+
+- ✅ [2026-11-30] Storage.cs 新增根目录物理路径解析，PluginBootstrap.cs 在初始化时统一使用解析结果，允许用户的根目录及祖先使用目录联接；主目录内文件链接与包越界检查保持。
+  - HostTests/Program.cs 新增 6 项；工作区和兼容候选各 204 项通过，net471/net10 构建通过；.61 独立加载 net471 候选，4 项实际 Windows 联接检查通过。
+  - 新 Host DLL 和匹配实际媒体补丁 EXE 的 patch-manifest.json 已输出到 /mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin；原 EXE/SDK 和配置保留。候选引用原 SDK，并沿用原已验收管理逻辑，不混入未完成插件包 API。HTTP 监听授权和完整宿主启动验收尚待处理。
+
+
+### 新电脑插件服务排查
+
+- ✅ [2026-11-30] 通过 remote-gamepad 检查 192.168.1.61，确认已补丁 EXE、Host/SDK、配置存在；将用户 VD_PLUGIN_HOME 设置为 D:/AASC/VirtualDesktopStreamer 并重启，避开默认目录联接限制。
+  - 当前用户 HttpListener 实测返回拒绝访问，管理和媒体端口尚未恢复；待管理员补 URL ACL 后继续验证。未修改程序代码，未把截图、日志和令牌纳入 Git。
+
 
 ### 监听地址与端口配置
 
@@ -376,6 +459,46 @@
 - ✅ [2026-11-27] 更新 test-unified-client-windows.ps1，覆盖系统命中、真实鼠标和四布局目标点；旧版命中透明可复现，新版真实输入已通过。
   - 补充 usage.md 的新机组件、版本约束和网络配置清单，同步 design/spec；原厂停止媒体超时仍保留 todo，未声称已修复。
 
+### 原厂发现端口诊断
+
+- ✅ [2026-11-30] 确认 101 账户 dwgx、原厂发现套接字为空，IPv6 双栈 UDP 38850 绑定冲突；旧端点 PID 8496 无活动进程，具体残留来源未确定。插件 HTTP 可用，未改服务端产品代码或配置；临时诊断插件已清理。用户选择先不重启，后续恢复与原协议复测保持待办。
+
+### 61 MSYS2 SSH 运维
+
+- ✅ [2026-12-01] 在 192.168.1.61 的 D:\msys64 注册并启动 msys2_sshd，LocalSystem 自动启动，局域网 TCP22 入站。
+  - 独立生成主机密钥、配置禁用的 sshd 账户；39 实际密码登录、SFTP 上传读取删除及 Windows 命令通过，主机名 SteamDeck。
+  - 更新 design/spec/lan-management.md，完成客户端 SSH 待办；临时安装插件已清理。未重启 101，纯原协议问题保持待办。
+
+### DXGI首帧诊断说明
+
+- ✅ [2026-12-02] 复核101既有首帧日志及采集调用顺序：DuplicateOutput成功，AcquireNextFrame等待超时，尚未取得可编码纹理；区分超时与成功后的鼠标帧过滤，明确根因未确认。
+  - 更新design/spec/todo诊断记录；本轮未改程序、未重新运行实机测试。
+
+### 101 DXGI强制显示输出诊断
+
+- ✅ [2026-12-02] 仅在101/RTX2080Ti完成活动桌面、GDI/DXGI/DisplayConfig关联及首帧对照，确认DISPLAY1为friendlyNameForced强制无可检测显示器输出；安装的虚拟输出未启用。
+  - 动态窗口、保持唤醒和显示器唤醒消息均未恢复；独立D3D11/DXGI探针绕过编码后仍5次超时。更新design/spec/todo，记录到firstframe-diagnosis报告目录；尚待有效显示输出恢复后的因果验收，未改生产代码或分发文件。临时任务与窗口已清理。
+
+### 101有效虚拟屏与真实编码验收
+
+- ✅ [2026-12-02] 用户启用GameViewer虚拟屏后确认DISPLAY5可采集，解除原先强制无显示器输出的首帧阻塞；2400×1080真实DXGI短测通过并复用缓存。
+  - 真实桌面经自研编码后，NVDEC与CPU解码6帧像素哈希一致，码流通过命名管道/内存传输，媒体写盘为0。更新design/spec/todo与恢复任务。
+  - 两轮1000帧因ACCESS_LOST累计重建上限退出，独立DXGI也复现失效；持续采集修复待具体方案确认，不能将短测通过写成长期稳定通过。未更改生产源码或分发产物。
+
+- ✅ [2026-12-02] 独立DXGI恢复验证300次获取，10次失效全部成功重建；归档firstframe-repair报告。恢复未使用VD驱动的原禁用状态并注销临时测试任务，保留GameViewer虚拟屏；持续采集源码方案仍待确认。
+
+### 原厂虚拟屏能力核对
+
+- ✅ [2026-12-02] 核对1.34.19的IVirtualMonitor与DesktopStreamer调用，确认原厂具备添加/移除虚拟显示器功能；101原厂驱动已安装但禁用，当前出帧仍来自GameViewer。更新design/spec/todo能力说明，本轮只读核对，未切换显示输出。
+
+### 原厂虚拟屏控制链与插件接口方案
+
+- ✅ [2026-12-02] 101交互会话调用原厂IServiceManager.Connect后成功启动Server，IVirtualMonitor.Add创建vdvmd DISPLAY37；2560×1440真实DXGI持续1000帧、缓存及鼠标覆盖通过，0次重建，p50/p95=29.9879/35.8775ms。
+  - 显式NVDEC与软件解码6帧像素哈希一致，3697120字节码流仅经管道/内存，无媒体写盘。探针缩放尺寸问题用测试进程DPI感知环境验证，生产程序尚未修改。
+  - 当前原厂屏已设为1920×1080、60Hz并回读。新增virtual-monitor-control设计/伪代码/任务方案；自动兜底与插件API仍待确认实现。未将原厂屏验收描述为原厂会话使用自研编码器。
+
+- 1080p补测：1920×1080、60Hz，1000正式+5预热通过；p50/p95=20.2853/20.4652ms，fresh=2/cached=1003/pointerEvents=206/rebuilds=0。临时任务AascVendorMonitor20261202已注销，保留原厂虚拟屏和用户Streamer；报告vendor-monitor/native-1080。
+
 ### 插件原厂虚拟屏控制与双机分发
 
 - ✅ [2026-12-02] 完成可选SDK显示控制能力与认证WS接口，自动模式复用实体/第三方虚拟屏，无有效屏时创建默认1920×1080原厂屏；支持状态、确保、添加、移除及模式设置，删除限制为唯一可确认的自建屏。
@@ -425,6 +548,17 @@
   - 分发目录withplugin更新Host/SDK、remote-gamepad、BrowserMedia 3b8c0cfcdfa2、GPU包1.0.0-b173be5ed492与changlog.txt；文件大小/SHA-256核对通过。101与61安装通过且各自原EXE不变；61仅WS与RTC基本连接（1280×800/RTC15帧），未做性能测试。
   - 原厂来源短回归：两个解码器均正常解码300帧，但像素哈希不一致，独立记录为旧来源待查差异，不影响自研码流已通过的逐像素一致验收。报告：artifacts/direct-stream-verification-20261202/。
 
+### WPF停顿与61入站原协议诊断
+
+- ✅ [2026-12-02] 完成只读核查和修改方案；用户确认卡顿在WPF、原协议失败为其他设备连接61。
+  - 61进程运行、插件监听正常、UDP38850无监听但临时双栈绑定可用；账号已配置，日志有pause-discovery，复查无原厂TCP连接。优先排查退出后发现恢复，尚未修改运行代码或重启。WPF传输选择/阶段耗时方案见客户端design/spec/video-transport-and-pacing.md。
+
+### 61服务重启与发现恢复
+
+- ✅ [2026-12-02] 按用户授权通过SSH重启61的VirtualDesktop.Service.exe与桌面会话中的Streamer，未重启整机、未改代码或配置。
+  - 服务PID由2280变为15596；Streamer由9032变为1716，仍在交互会话1。UDP双栈38850恢复并属于新Streamer；38890插件管理及38960网页正常，gpu-encoder、remote-gamepad、plugin-dashboard均运行无错误。
+  - 通过npm run test:discovery从本机向61发送原协议发现请求，RSA/AES解密与Computer反序列化通过；未执行四通道完整播放验收。EXE SHA-256保持d74c19df75264e150623e37fb484f85da71641eb68d4542ffe669bb1b8cb9274，临时启动任务已清理。发现退出生命周期的代码修复仍待确认。
+
 ### 61入站原协议客户端依赖修复
 
 - ✅ [2026-12-02] 61入站原协议后续诊断确认WPF发行包缺失Xenko.VR，客户端修正版417492bef51d已分发到101/61；清理测试会话并启动61 Streamer后，101→61原协议首次和两次重连均出画并接收音频。宿主EXE未修改；原厂native借用退出恢复仍独立待查。
@@ -466,3 +600,42 @@
   - 修改 NativeEncoderBridge.cs、IHostNativeEncoderSettings.cs、RemoteFeatures.cs、Shared/VideoOptions.cs 和 NativeVideoWindow.xaml；更新既有默认值/兼容自测。
   - Host335项、VideoOptions34项、构建通过；61原协议15秒767帧、接收/呈现P50 17ms/P95 19ms，>100ms为0，实际选择native且开关false。
   - Host b91a7318f1d4、SDK a147ea3c0630、RemoteGamepad 30b11d68a3aa、WPF 0cb22e9adb01 已更新61与分发目录并校验；分发changlog.txt同步，101保持睡眠。
+
+### RemoteGamepad 点击诊断
+
+- ✅ [2026-12-03] 记录 61 脚本点击时序排查及待确认修复方案。
+  - 实测首次输入回执约 1.2 秒后集中返回；等待回执并保持按下后可切换游戏通行证页。设计、伪代码与任务文档记录了验证范围，尚未修改程序。
+
+### RemoteGamepad 输入时序
+
+- ✅ [2026-12-03] 修复脚本连续点击在输入冷启动后可能错过鼠标按下的问题。
+  - `RemoteGamepadPlugin.cs` 及共享 `InputTiming.cs` 在同步投递后计时，无视频回执保留请求 ID；Client.Core 原协议管道读取也在实际指针投递处保护时序。
+  - `MediaChecks.cs` 模拟冷启动积压、连续点击、拖动、多按钮和断线释放；`npm test` 通过 344 项，`npm run build:media` 成功。61 插件已热更新，连续消息回执间隔满足规则；原协议工作进程尚未更新，游戏目标控件响应尚未单独确认。
+### RemoteGamepad 桌面截图
+
+- ✅ [2026-12-03] 排查 61 插件输入不可用：普通桌面原协议空闲时输入被接受；原协议完整连接活动时宿主 `CheckAvailable` 明确拒绝共享媒体能力，插件显示 host_unavailable。共存输入尚未实现。
+
+- ✅ [2026-12-03] 实现 UAC 安全桌面的 GDI/DXGI 截图：新增 `tools/SecureCapture`、受限本地管道和安装脚本，插件识别桌面切换并调用 SYSTEM 工作进程；61 标准账户的实际 UAC 截图、WebSocket 两种采集、普通桌面恢复和非控制台会话拒绝通过，HostTests 350 项通过。原协议可操作 UAC，插件输入路径的一次 host_unavailable 仍待排查。
+- ✅ [2026-12-03] 增加输入桌面与采集线程桌面的身份校验，并将输入桌面纳入 DXGI 帧缓存代次；GDI 采集前后检查桌面变化。`InputDesktop.cs`、`DirectScreenCapture.cs`、`DxgiCaptureSession.cs`、`DesktopCaptureChecks.cs`；Release 构建、HostTests 及 61 普通桌面 GDI/DXGI 单帧通过。
+
+### 原协议与插件输入共存
+
+- ✅ [2026-12-03] 增加版本限定的输入帧副本合并和原协议输入挂钩，构建及完整性审计通过；`NativeInputMerge.cs`、`NativeMediaBackend.cs`、`MediaHooks.cs` 和自测覆盖键盘、鼠标、手柄与超时，HostTests 357 项通过。61 已备份部署；原协议连接中系统检测到插件 F24，插件点击 UAC 的“否”后弹窗关闭且连接保持。原协议按键保持、滚轮、相对移动和切换长测待补。
+
+### 分发目录更新
+
+- ✅ [2026-12-03] 同步原协议与插件输入共存补丁及 UAC 安全桌面截图组件到 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+  - 更新 `VirtualDesktop.Streamer.exe`、Host、SDK、`patch-manifest.json`、`remote-gamepad.dll`，加入 `AASC/Tools/SecureCapture/Aasc.SecureCapture.exe` 与 `install-secure-capture-windows.ps1`，追加分发 `changlog.txt`。全部七个文件的大小及 SHA-256 与已验证源文件一致，EXE/Host/SDK 与清单一致；本次未操作 61 或在其上创建备份。
+
+### 原协议有效帧率评估
+
+- ✅ [2026-12-03] 记录原协议有效帧控制方案与验证边界；显示刷新率、桌面更新和游戏 Present 分开统计，原厂与 Compute 路径分别验证。用户目标及实施方案待确认，本轮未修改程序或部署。
+
+### 原协议实际画面帧率目标确认
+
+- ✅ [2026-12-03] 根据用户说明将待设计的帧率上限明确为实际新画面帧率；显示器刷新率及桌面中其他窗口更新只作为辅助信息，具体检测和编码路径仍待实测，未修改程序。
+### 原协议帧率研究
+
+- ✅ [2026-12-03] 核查原厂采集及编码调用链，确认 DXGI 桌面/鼠标更新时间与 Streamer 共享纹理、原厂/Compute 编码器的位置；61 当前前台无可测游戏帧率。记录研究结果和未完成的受控实测，未启用限帧或替换服务。
+
+- ✅ [2026-12-03] 61 临时将终末地设为30 FPS，开展原协议同机接收时序对照；接收样本P50为17ms，但统计合并帧与切片且窗口被遮挡，需继续区分事件类型。游戏设置已恢复，自动限帧仍进行中。

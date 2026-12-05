@@ -17,6 +17,10 @@ namespace Aasc.Streamer.Plugin.Host
     /// <summary>只针对已审计的原厂程序集版本；复用其 LoopbackCapture 和输入服务。</summary>
     public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend
     {
+        internal static bool IsAuditedInputServer(string hash) =>
+            hash == "a988f15dad6735d1c0c61a65fe83eb8b33bedc74b24fba804e97826c8c163a9c" ||
+            hash == "0f19d2a20abe608197cae60aad5224e13f8b5b77fa9cc002407d15bad75a260b";
+
 #if NETFRAMEWORK
         public event Action? Revoked;
         private readonly object gate = new object();
@@ -37,6 +41,8 @@ namespace Aasc.Streamer.Plugin.Host
         private int keySize;
         private readonly int[] keySlots = new int[8];
         private readonly System.Collections.Generic.Dictionary<int, int> offsets = new System.Collections.Generic.Dictionary<int, int>();
+        private volatile NativeInputMerge? nativeInputMerge;
+        private readonly FieldInfo? nativeInputHook;
         private bool disposed;
         private volatile bool nativePeerOwned;
         private CancellationTokenSource? nativeCancellation;
@@ -50,9 +56,12 @@ namespace Aasc.Streamer.Plugin.Host
             if (vendor?.GetName().Name != "VirtualDesktop.Streamer" || vendor.GetName().Version?.ToString() != "1.34.19.0" ||
                 vendor.ManifestModule.ModuleVersionId != new Guid("6dea84b4-ba87-49a9-9c29-1ffaa8932b17")) { vendor = null; return; }
             hooks = vendor.GetType("Aasc.Streamer.NativeMediaBridgeV1");
+            NativeEncoderBridge.Install();
             if (hooks == null) return;
             hooks.GetField("ReadStandalone")!.SetValue(null, (Action<object>)ReadStandalone);
             hooks.GetField("NativeSessionStarting")!.SetValue(null, (Action)NativeStarting);
+            nativeInputHook = hooks.GetField("NativeInputMerge");
+            nativeInputHook?.SetValue(null, (Func<object, object>)MergeNativeInput);
         }
 
         private FieldInfo Field(int token) => vendor!.ManifestModule.ResolveField(token);
@@ -60,7 +69,8 @@ namespace Aasc.Streamer.Plugin.Host
         public HostMediaCapabilities GetCapabilities()
         {
             bool available = !disposed && hooks != null && !NativeActive;
-            return new HostMediaCapabilities { Audio = available && audioError == null, Input = available, Gamepad = available,
+            bool inputAvailable = available || (!disposed && hooks != null && NativeActive && nativeInputHook != null);
+            return new HostMediaCapabilities { Audio = available && audioError == null, Input = inputAvailable, Gamepad = inputAvailable,
                 Rumble = available, NativePeer=available, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
         }
 
@@ -269,12 +279,24 @@ namespace Aasc.Streamer.Plugin.Host
             Revoked?.Invoke();
         }
 
+        private object MergeNativeInput(object state) => nativeInputMerge?.Apply(state) ?? state;
+
         public void SendInput(HostInputCommand command)
         {
             lock (gate)
             {
-                CheckAvailable();
-                EnsureInput();
+                bool native = NativeActive;
+                if (native)
+                {
+                    if (nativeInputHook == null) throw new InvalidOperationException("原协议输入合并挂钩未安装");
+                    EnsureNativeInput();
+                }
+                else
+                {
+                    if (nativeInputMerge != null) { nativeInputMerge.Clear(); nativeInputMerge = null; inputState = null; keys.Clear(); }
+                    CheckAvailable();
+                    EnsureInput();
+                }
                 switch (command.Kind)
                 {
                     case HostInputKind.KeyDown:
@@ -295,7 +317,7 @@ namespace Aasc.Streamer.Plugin.Host
                             inputState[mouseOffset] = 1;
                             Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(0f));
                             Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(0f));
-                            view!.WriteArray(stateOffset,inputState,0,inputState.Length);
+                            if (native) nativeInputMerge!.Publish(inputState, true); else view!.WriteArray(stateOffset,inputState,0,inputState.Length);
                             VendorMouse(0x8001 | 0x4000, (int)(command.X * 65535), (int)(command.Y * 65535));
                             return;
                         }
@@ -317,7 +339,8 @@ namespace Aasc.Streamer.Plugin.Host
                         inputState[mouseOffset + button] = (byte)(command.Kind == HostInputKind.MouseDown ? 1 : 0);
                         break;
                     case HostInputKind.Scroll:
-                        input!.Call("InjectScrollInput", (int)command.X, (int)command.Y);
+                        if (native) { using (var channel = new VendorChannel(vendor!, "IInputInjection")) channel.Call("InjectScrollInput", (int)command.X, (int)command.Y); }
+                        else input!.Call("InjectScrollInput", (int)command.X, (int)command.Y);
                         return;
                     case HostInputKind.Gamepad:
                         Put(gamepadOffset, BitConverter.GetBytes((ushort)command.Buttons));
@@ -329,10 +352,15 @@ namespace Aasc.Streamer.Plugin.Host
                         break;
                 }
                 // 原厂服务按共享快照处理按键、鼠标与手柄；原子性边界是单控制租约。
-                view!.WriteArray(stateOffset, inputState!, 0, inputState!.Length);
+                if (native)
+                {
+                    try { nativeInputMerge!.Publish(inputState!, command.Kind == HostInputKind.MouseMove || command.Kind == HostInputKind.MouseDown || command.Kind == HostInputKind.MouseUp); }
+                    catch { nativeInputMerge!.Clear(); inputState = null; keys.Clear(); nativeInputMerge = null; throw; }
+                }
+                else view!.WriteArray(stateOffset, inputState!, 0, inputState!.Length);
                 Thread.MemoryBarrier();
                 if(command.Kind==HostInputKind.MouseRelative) VendorMouse(1,(int)command.X,(int)command.Y);
-                if (inputState[controllerOffset + Offset(0x04014ABD)] == 0)
+                if (inputState![controllerOffset + Offset(0x04014ABD)] == 0)
                 {
                     // 相对移动通过原厂包装执行一次，共享状态只保留按钮，避免轮询或下一条按键重放位移。
                     Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(0f));
@@ -388,12 +416,24 @@ namespace Aasc.Streamer.Plugin.Host
             {
                 // 服务端是另一套独立安装的原厂二进制；共享内存布局也必须限定到实测版本。
                 string serverPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Virtual Desktop", "VirtualDesktop.Server.exe");
-                if (!File.Exists(serverPath) || Storage.Hash(File.ReadAllBytes(serverPath)) != "a988f15dad6735d1c0c61a65fe83eb8b33bedc74b24fba804e97826c8c163a9c")
+                if (!File.Exists(serverPath) || !IsAuditedInputServer(Storage.Hash(File.ReadAllBytes(serverPath))))
                     throw new InvalidDataException("原厂输入服务版本不在已审计范围");
                 input = new VendorChannel(vendor!, "IInputInjection");
                 input.Call("Connect", false);
                 inputConnected = true;
                 input.Call("UseGamepadEmulation", true);
+                int recordSize = InitializeInputLayout();
+                int stateSize = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
+                InitializeInputState(stateSize);
+                mapping = MemoryMappedFile.OpenExisting("VirtualDesktop.InputInjection", MemoryMappedFileRights.ReadWrite);
+                view = mapping.CreateViewAccessor(0, recordSize, MemoryMappedFileAccess.ReadWrite);
+                view.WriteArray(stateOffset, inputState, 0, inputState!.Length);
+            }
+            catch { try { ReleaseInput(); } catch (Exception) { } throw; }
+        }
+
+        private int InitializeInputLayout()
+        {
                 int stateSize = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
                 int recordSize = SizeOf(vendor.ManifestModule.ResolveType(0x02003D9D));
                 stateOffset = Offset(0x04014AA8);
@@ -408,6 +448,11 @@ namespace Aasc.Streamer.Plugin.Host
                 if (keySize < 24 || keySize > 32 || keyOffset + keySize > mouseOffset || keySlots.Where((offset, index) => offset != index * 3).Any() ||
                     Offset(0x04014AD5) != 0 || Offset(0x04014AD6) != 2 || Enum.GetUnderlyingType(Field(0x04014AD6).FieldType) != typeof(byte))
                     throw new InvalidDataException("键盘布局异常，实际大小 " + keySize);
+                return recordSize;
+        }
+
+        private void InitializeInputState(int stateSize)
+        {
                 inputState = new byte[stateSize];
                 inputState[controllerOffset + Offset(0x04014ABD)] = 1; // 原厂绝对鼠标模式；服务端接受主屏像素，再缩放为 Win32 绝对坐标。
                 inputState[modelOffset] = Convert.ToByte(Enum.Parse(Field(0x04014ACC).FieldType, "Xbox360"));
@@ -416,16 +461,34 @@ namespace Aasc.Streamer.Plugin.Host
                     Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes((float)Math.Max(0, Math.Min(GetSystemMetrics(0) - 1, cursor.X))));
                     Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes((float)Math.Max(0, Math.Min(GetSystemMetrics(1) - 1, cursor.Y))));
                 }
-                mapping = MemoryMappedFile.OpenExisting("VirtualDesktop.InputInjection", MemoryMappedFileRights.ReadWrite);
-                view = mapping.CreateViewAccessor(0, recordSize, MemoryMappedFileAccess.ReadWrite);
-                view.WriteArray(stateOffset, inputState, 0, inputState.Length);
-            }
-            catch { try { ReleaseInput(); } catch (Exception) { } throw; }
+        }
+
+        private void EnsureNativeInput()
+        {
+            if (nativeInputMerge != null) return;
+            InitializeInputLayout();
+            int size = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
+            InitializeInputState(size);
+            nativeInputMerge = new NativeInputMerge(new NativeInputLayout {
+                Size = size, Keyboard = keyOffset, Keys = (int[])keySlots.Clone(), Mouse = mouseOffset,
+                MouseX = mouseOffset + Offset(0x04014ADD), MouseY = mouseOffset + Offset(0x04014ADE),
+                ControllerMode = controllerOffset + Offset(0x04014ABD), Gamepad = gamepadOffset,
+                TriggerLeft = gamepadOffset + Offset(0x04014ABF), TriggerRight = gamepadOffset + Offset(0x04014AC0),
+                GamepadActive = gamepadOffset + Offset(0x04014AC5),
+                Axes = Enumerable.Range(0, 4).Select(index => gamepadOffset + Offset(0x04014AC1 + index)).ToArray()
+            });
         }
         public void ReleaseInput()
         {
             lock (gate)
             {
+                if (nativeInputMerge != null)
+                {
+                    var previous = nativeInputMerge;
+                    try { if (NativeActive && inputState != null) previous.Publish(new byte[inputState.Length], false); }
+                    finally { previous.Clear(); nativeInputMerge = null; inputState = null; keys.Clear(); }
+                    return;
+                }
                 if (input == null) return;
                 try
                 {
@@ -449,7 +512,7 @@ namespace Aasc.Streamer.Plugin.Host
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
         public void Dispose()
         {
-            try { StopAudio(); } finally { try { ReleaseInput(); } finally { disposed = true; if (hooks != null) { hooks.GetField("ReadStandalone")!.SetValue(null, null); hooks.GetField("NativeSessionStarting")!.SetValue(null, null); } } }
+            try { StopAudio(); } finally { try { ReleaseInput(); } finally { disposed = true; nativeInputHook?.SetValue(null, null); if (hooks != null) { hooks.GetField("ReadStandalone")!.SetValue(null, null); hooks.GetField("NativeSessionStarting")!.SetValue(null, null); } } }
         }
 
         /// <summary>直接使用厂商程序集中的服务契约，避免复制同名契约造成 WCF Action 不一致。</summary>

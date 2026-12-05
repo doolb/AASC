@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net471</TargetFramework>
+    <AssemblyName>Aasc.Streamer.FrameSignals</AssemblyName>
+  </PropertyGroup>
+</Project>

@@ -53,6 +53,8 @@
     "test:dx12-compute:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-compute-windows.ps1",
     "test:dxgi:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dxgi-cache-windows.ps1",
     "build:media": "dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release",
+    "build:secure-capture": "dotnet build tools/SecureCapture/SecureCapture.csproj -c Release",
+    "install:secure-capture:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-secure-capture-windows.ps1",
     "test:browser-media": "dotnet run --project tests/BrowserMediaSmoke/BrowserMediaSmoke.csproj -c Release --",
     "package:browser-media": "node scripts/package-browser-media.cjs",
     "install:browser-media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-browser-media-windows.ps1",
@@ -76,6 +78,9 @@
     "build:dx12-scale": "node scripts/build-dx12-compute.cjs scale",
     "package:dx12-compute": "node scripts/build-dx12-compute.cjs package",
     "build:dx12-native": "node scripts/build-dx12-compute.cjs native",
-    "build:dx12-probe": "node scripts/build-dx12-compute.cjs probe"
+    "build:dx12-probe": "node scripts/build-dx12-compute.cjs probe",
+    "build:frame-signals": "dotnet build src/FrameSignals/FrameSignals.csproj -c Release",
+    "prebuild": "npm run build:frame-signals",
+    "patch:capture": "dotnet run --project tools/StreamerPatch/StreamerPatch.csproj -c Release -- patch-capture"
   }
 }

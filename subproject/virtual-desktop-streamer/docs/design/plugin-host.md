@@ -64,6 +64,42 @@ Windows 实机验证 1 字符、5000 字符、中文首尾空格、错误值拒�
 
 2026-11-27 运行配置操作：按用户明确指定的新值通过现有认证配置消息完成轮换；管理 HTTP 与媒体 WS 新认证成功，旧值返回 401。保存由宿主完成，项目文档不记录令牌原文。
 
+### 新电脑迁移检查（2026-11-30）
+
+192.168.1.61 的已补丁 EXE 哈希与已验收版本一致，Host/SDK 和配置均存在；默认 LOCALAPPDATA/AASC 是指向 D:/AASC 的目录联接，Storage.RejectLinks 会检查祖先并拒绝。应将用户 VD_PLUGIN_HOME 指向无联接的实际插件目录。该机已设置 D:/AASC/VirtualDesktopStreamer 并重启；随后当前用户 HttpListener 对 http://+:38890/ 的实际启动测试返回“拒绝访问”，尚需管理员配置 URL 监听授权并验证媒体端口、防火墙和组件路径。复制程序文件不会复制 Windows URL ACL。
+
+### 主目录联接兼容
+
+允许用户配置的插件主目录及其祖先为目录联接或符号链接，初始化时统一转换为实际目录；保留主目录内文件写入、上传包和删除的原有链接检查。兼容缺失根目录的首次初始化，不修改联接本身。Windows 使用最终目录句柄路径，Linux 使用 realpath；错误不静默回退。
+
+实施结果（2026-11-30）：Storage.ResolveRoot 已接入 PluginBootstrap，工作区与兼容发行候选各通过 204 项检查。net471 候选使用目标包原 SDK 构建，Windows 192.168.1.61 独立加载候选后验证默认祖先联接、缺失子目录、实际目录校验及原始联接拒绝规则均通过；未将候选部署到运行中的 Streamer，也未解决 HTTP URL ACL。
+
+## 2026-11-30 原协议发现故障定位
+
+实机 61 → 101，账户 dwgx。读取 101 Streamer 主 AppDomain：当前进程 17396、Accounts.OculusQuest=dwgx、DynamicSettings.IsConnected=false，原厂发现服务对象存在，但三个 UdpClient 字段均为 null。因此未进入原协议四通道或解码阶段。
+
+系统 MSFT_NetUDPEndpoint 报告 IPv6 [::]:38850 所属 PID 8496，创建于 2026-11-27 22:41:40；Get-Process、Win32_Process、服务枚举均未找到对应活动进程。临时 IPv4 独占绑定成功，按原厂实现创建 IPv6 双栈并绑定同端口则报 AddressAlreadyInUse。不能将 IPv4 成功当作整个端口空闲，也不能将旧 PID 直接视作可结束的活动进程。
+
+原厂发现方法采用 IPv6 双栈绑定；端口冲突和内部空套接字构成当前直接失败原因。旧端点为何未释放尚不确定，疑似遗留端点/句柄状态，尚不能断言具体持有者。使用微软签名有效的 Sysinternals Handle 只读枚举 AFD 句柄，没有强行关闭任何句柄。当前 Streamer 存在较多 AFD 句柄，未证明其与旧端点一一对应。
+
+用户明确选择先不重启，保留诊断结果。没有修改产品代码、账户、防火墙或网络栈；临时诊断插件已停用并删除，101 的插件管理与 remote-gamepad 保持可用。
+
+后续：获得整机重启授权后复查旧端点消失 → 启动 Streamer → 确认其 PID 持有双栈 38850 → 运行 discovery 自测 → 61 WPF --direct-test → 独立核验帧数、音频字节、输入和重连。重启前不承诺纯原协议已可用。
+
+证据：Streamer artifacts/discovery-default-state.txt、discovery-server-state.txt、discovery-afd-handles.txt；微软 Handle 留在 101 D:\AASC-Data\Tools\Diagnostics，仅诊断用途。文档不包含会话密钥或令牌。
+
+## 2026-12-02 61入站发现恢复（待确认）
+
+其他设备连接61时，当前UDP38850未监听；原厂native借用日志存在pause-discovery，复查无四通道TCP连接，端口可正常双栈独占绑定。退出恢复待修复/验证，不改账号或防火墙，不重启设备。
+
+```text
+插件借用 → 记录发现暂停所有权
+失败/取消/停止 → 归还本插件通道 → 等待原厂清理 → 恢复发现 → 验证38850与远端发现
+外部会话活跃 → 不抢占；恢复失败 → 明确上报并保留诊断
+```
+
+2026-12-02 21:30恢复操作：用户授权SSH重启服务及Streamer后，61的UDP38850恢复，局域网原协议发现及响应解密通过；插件均正常。仅恢复运行状态，不代表native借用退出生命周期已修复，也未完成四通道播放验收。
+
 ## 2026-12-02 虚拟屏检查不阻塞 Compute 读帧
 
 HostPluginMediaServices 的虚拟屏查询/修改改用短锁登记、锁外执行及 finally 归还计数。500ms 拓扑稳定性采样不再持有 DesktopLease.ReadFrame 共用的 gate。Dispose 标记关闭并释放锁等待在途显示操作结束，重复 Dispose 等待同一次清理完成。显示控制器内部串行锁保留。用户已明确确认新增宿主文件范围。

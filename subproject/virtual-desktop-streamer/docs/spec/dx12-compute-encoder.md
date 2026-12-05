@@ -492,6 +492,92 @@ Compute每模式仅6正式样本，p95不代表长期尾延迟；表含每帧CPU
 
 限制：本轮只优化编码，Compute解码仍维持前轮约2–4秒/帧；101真实DXGI首帧超时仍待处理，未用合成纹理替代真实采集验收。本轮没有测试61、修改Offline发布状态、升级在线插件/原厂会话或更改C ABI。
 
+## 2026-12-02 首帧诊断判定顺序
+
+```text
+创建Duplication成功 ≠ 已取得首帧
+获取结果 = AcquireNextFrame(缓存存在 ? 0毫秒 : 100毫秒)
+若获取结果为WAIT_TIMEOUT：
+  缓存存在 → 返回缓存
+  缓存不存在 → 返回空，调用方在约5秒总预算内重试
+若获取结果为其他失败：清除缓存并报告错误
+仅获取成功后：检查桌面/鼠标元数据，再决定更新或复用缓存
+101既有证据：前三次记录为WAIT_TIMEOUT，未进入成功帧过滤
+禁止推断：失败调用的零元数据代表真实空帧；动态窗口失败仅由桌面静止造成
+后续诊断：活动桌面/实际显示输出/显示状态/驱动；根因尚未确认
+```
+
+## 2026-12-02 101输出状态验证
+
+```text
+读取交互进程SessionId、线程桌面、活动输入桌面
+实测 = 1 / Default / Default
+枚举GDI输出、QueryDisplayConfig活动路径、DXGI适配器与输出
+按设备名及LUID关联 = DISPLAY1 / NVIDIA RTX2080Ti / 0:74395
+实测nameFlags = 2 → friendlyNameForced = true（强制输出且无可检测显示器）
+实测 = 显示器名称/路径为空；无Present Monitor；NVIDIA display_active Disabled
+测试A = 新版原生采集 + 动态窗口 → 首帧5秒超时
+测试B = A + SetThreadExecutionState → 首帧5秒超时
+测试C = 既有原生DXGI测试脚本的保持唤醒与显示器唤醒消息 → 首帧5秒超时
+独立验证 = D3D11CreateDevice → DuplicateOutput成功 → 5次AcquireNextFrame(200)全部超时
+归因边界 = 采集/显示输出侧；未进入编码，仍需有效显示输出恢复后的对照
+清理 = 关闭测试窗、释放保持唤醒请求、注销临时任务
+后续 = 确认实体屏状态或提供有效虚拟输出 → 复测首帧/缓存/鼠标/编码NVDEC
+```
+
+## 2026-12-02 虚拟屏首帧验收与恢复预算草案
+
+```text
+实际输出 = GameViewer DISPLAY5，2400×1080，nameFlags=5
+采集设备 = RTX2080Ti / DXGI适配器0
+短测 = 6帧成功 + 5预热；有效缓存可复用
+内存验收 = DXGI真实纹理 → Compute编码 → 命名管道 → 内存码流
+解码比较 = h264软件解码 / h264_cuvid硬件解码 → yuv420p framehash
+通过条件 = 两端成功退出且6帧像素哈希全部相同；媒体写盘数=0
+长测现状 = 1000帧两次均因生命周期累计重建超过3次退出
+独立DXGI现状 = 也会ACCESS_LOST；不能将编码器当作失效根因
+
+待确认的新恢复策略（尚未实现）：
+  统计 = 总重建数、连续恢复失败数
+  可恢复错误 → 连续失败数增加 → 未超预算则清旧缓存/重建
+  有效纹理取得且编码完成 → 连续失败数归零，保留总重建数
+  连续错误超过预算或首帧等待超过5秒 → 明确失败退出
+  验收 = 多次真实ACCESS_LOST后仍完成1000帧；连续故障仍有限退出
+```
+
+```text
+补充独立恢复验证 = 300次获取 / 115成功 / 175超时 / 10失效
+重建结果 = 10次DuplicateOutput均成功；可继续取得画面
+清理 = 注销临时任务；未使用的VD显示驱动恢复原禁用；保留GameViewer活动输出
+```
+
+```text
+原厂虚拟屏能力 = IVirtualMonitor.Add / Remove / AddIfNecessary
+原厂桌面调用 = CanAddMonitor许可 → Add → MonitorCount更新
+101当前状态 = vdvmd已安装但禁用；Service/Streamer运行；Server未运行
+解释 = 支持功能 ≠ 控制端点可用 ≠ 已经创建活动输出
+当前真实DXGI验证来源 = GameViewer DISPLAY5，不是vdvmd
+```
+
+## 2026-12-02 原厂屏交互控制实测
+
+```text
+交互会话1 → IServiceManager.Connect(当前Streamer PID) → Service创建Server
+启用已安装vdvmd → IVirtualMonitor.Add返回true → DISPLAY37成为活动原厂屏
+输出归属 = Root\vdvmd / LNX0000 / Linux FHD；DXGI采集 = RTX2080Ti适配器0
+默认测试失败 = 非DPI感知探针获得2048×1152逻辑尺寸，与2560×1440物理尺寸不符
+仅测试子进程HIGHDPIAWARE + 物理模式读取 → 1000帧成功 / 重建0 / fresh2 / cached1003 / pointer299
+内存码流 → h264与h264_cuvid各6帧 → 像素哈希全部相同 / 媒体写盘0
+按最新要求设置当前原厂屏 = 1920×1080 / 60Hz，回读确认
+自动兜底与插件API = 新需求方案，尚未实现，不能将手动Add当作自动策略
+```
+
+```text
+1080p补测 = 1000正式+5预热 / fresh2 / cached1003 / pointer206 / rebuild0
+编码p50/p95 = 20.2853 / 20.4652毫秒
+清理 = 注销临时任务；保留原厂驱动/屏幕及Streamer，不改自动策略
+```
+
 ## 分发后DXGI复测流程（2026-12-02）
 
 ```text

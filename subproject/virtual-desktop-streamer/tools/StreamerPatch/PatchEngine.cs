@@ -151,7 +151,7 @@ public static class PatchEngine
         {
             if (!method.HasBody || method.MetadataToken == startup) continue;
             MethodDefinition copy = modified.LookupToken(method.MetadataToken) as MethodDefinition ?? throw new InvalidDataException("原方法 token 丢失");
-            bool encoderHook=mediaHooks && method.MetadataToken.ToUInt32()==EncoderHooks.ModifiedToken;
+            bool encoderHook=mediaHooks && (method.MetadataToken.ToUInt32()==EncoderHooks.ModifiedToken || method.MetadataToken.ToUInt32()==EncoderHooks.FrameToken);
             bool hooked = mediaHooks && (MediaHooks.ModifiedTokens.Contains(method.MetadataToken.ToUInt32()) || encoderHook);
             Instruction[] originalCode = encoderHook ? EncoderHooks.OriginalInstructions(copy) : hooked ? MediaHooks.OriginalInstructions(copy) : copy.Body.Instructions.ToArray();
             if (!copy.HasBody || !Fingerprints(method.Body.Instructions, hooked).SequenceEqual(Fingerprints(originalCode, hooked)) ||
@@ -209,7 +209,7 @@ public static class PatchEngine
             Index(handler.HandlerStart), Index(handler.HandlerEnd), Index(handler.FilterStart))).ToArray();
     }
 
-    private static void RejectLinks(string path)
+    internal static void RejectLinks(string path)
     {
         string? current = Path.GetFullPath(path);
         while (!string.IsNullOrEmpty(current))

@@ -8,6 +8,7 @@ public static class EncoderHooks
 {
     public const string TypeName="Aasc.Streamer.PluginEncoderV1";
     public const uint ModifiedToken=0x060004A7;
+    public const uint FrameToken=0x0600049D;
     public static void Apply(ModuleDefMD module)
     {
         var baseType=module.ResolveTypeDef(0x3E12);
@@ -25,6 +26,17 @@ public static class EncoderHooks
         var create=new FieldDefUser("Create",new FieldSig(createSig),FieldAttributes.Public|FieldAttributes.Static);
         var dispatch=new FieldDefUser("Dispatch",new FieldSig(dispatchSig),FieldAttributes.Public|FieldAttributes.Static);
         type.Fields.Add(create); type.Fields.Add(dispatch);
+        var capturedSig=new GenericInstSig(new ClassSig(module.CorLibTypes.GetTypeRef("System","Action`2")),obj,obj);
+        var captured=new FieldDefUser("FrameCaptured",new FieldSig(capturedSig),FieldAttributes.Public|FieldAttributes.Static);
+        type.Fields.Add(captured);
+        var notify=new MethodDefUser("NotifyFrame",MethodSig.CreateStatic(module.CorLibTypes.Void,obj,obj),MethodImplAttributes.IL,MethodAttributes.Public|MethodAttributes.Static);
+        notify.Body=new CilBody {MaxStack=3,KeepOldMaxStack=true};
+        var noCapture=Instruction.Create(OpCodes.Pop);
+        foreach(var instruction in new[]{Instruction.Create(OpCodes.Ldsfld,captured),Instruction.Create(OpCodes.Dup),Instruction.Create(OpCodes.Brfalse,noCapture),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg_1),
+            Instruction.Create(OpCodes.Callvirt,new MemberRefUser(module,"Invoke",MethodSig.CreateInstance(module.CorLibTypes.Void,new GenericVar(0),new GenericVar(1)),new TypeSpecUser(capturedSig))),
+            Instruction.Create(OpCodes.Ret),noCapture,Instruction.Create(OpCodes.Ret)}) notify.Body.Instructions.Add(instruction);
+        type.Methods.Add(notify);
         var ctor=new MethodDefUser(".ctor",MethodSig.CreateInstance(module.CorLibTypes.Void),MethodImplAttributes.IL,
             MethodAttributes.Public|MethodAttributes.HideBySig|MethodAttributes.SpecialName|MethodAttributes.RTSpecialName);
         ctor.Body=new CilBody { MaxStack=2,KeepOldMaxStack=true };
@@ -65,9 +77,28 @@ public static class EncoderHooks
         }
         desktop.Body.Instructions.Insert(desktop.Body.Instructions.IndexOf(anchors[0])+1,Instruction.Create(OpCodes.Call,wrap));
         desktop.Body.SimplifyBranches(); desktop.Body.OptimizeBranches();
+        var update=module.ResolveMethod(FrameToken&0xffffff);
+        var releases=update.Body.Instructions.Where(i=>i.Operand is IMethod m && m.FullName=="System.Void SharpDX.DXGI.KeyedMutex::Release(System.Int64)").ToArray();
+        if(releases.Length!=1 || update.Body.Variables.Count<7 || update.Body.Variables[6].Type.FullName!=baseType.FullName)
+            throw new InvalidDataException("共享纹理身份读取锚点不匹配");
+        int position=update.Body.Instructions.IndexOf(releases[0]);
+        // 此处复制已完成，原厂KeyedMutex仍持有；将来源身份绑定到本轮编码对象。
+        foreach(var instruction in new[]{Instruction.Create(OpCodes.Ldloc,update.Body.Variables[6]),Instruction.Create(OpCodes.Ldloc,update.Body.Variables[5]),
+            Instruction.Create(OpCodes.Ldfld,module.ResolveField(0x311)),Instruction.Create(OpCodes.Call,notify)}) update.Body.Instructions.Insert(position++,instruction);
+        update.Body.MaxStack+=2;
+        update.Body.SimplifyBranches();update.Body.OptimizeBranches();
     }
     public static Mono.Cecil.Cil.Instruction[] OriginalInstructions(Mono.Cecil.MethodDefinition method)
     {
+        if(method.MetadataToken.ToUInt32()==FrameToken)
+        {
+            var captures=method.Body.Instructions.Where(i=>i.Operand is Mono.Cecil.MethodReference m && m.DeclaringType.FullName==TypeName && m.Name=="NotifyFrame").ToArray();
+            if(captures.Length!=1 || captures[0].Previous.Operand is not Mono.Cecil.FieldReference field || field.MetadataToken.ToUInt32()!=0x04000311 ||
+                captures[0].Next.Operand is not Mono.Cecil.MethodReference release || release.FullName!="System.Void SharpDX.DXGI.KeyedMutex::Release(System.Int64)")
+                throw new InvalidDataException("共享纹理身份挂钩位置不匹配");
+            var added=new[]{captures[0],captures[0].Previous,captures[0].Previous.Previous,captures[0].Previous.Previous.Previous};
+            return method.Body.Instructions.Except(added).ToArray();
+        }
         var hooks=method.Body.Instructions.Where(i=>i.Operand is Mono.Cecil.MethodReference m && m.DeclaringType.FullName==TypeName && m.Name=="Wrap").ToArray();
         if(hooks.Length!=1 || hooks[0].Previous.Operand is not Mono.Cecil.MethodReference factory || factory.MetadataToken.ToUInt32()!=0x06000464)
             throw new InvalidDataException("编码器挂钩位置不匹配");

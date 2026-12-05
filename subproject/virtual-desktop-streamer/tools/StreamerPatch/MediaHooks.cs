@@ -7,7 +7,7 @@ namespace StreamerPatch;
 public static class MediaHooks
 {
     public const string TypeName = "Aasc.Streamer.NativeMediaBridgeV1";
-    public static readonly uint[] ModifiedTokens = { 0x060001C3, 0x06000467 };
+    public static readonly uint[] ModifiedTokens = { 0x060001C3, 0x06000467, 0x06000469 };
 
     public static void Apply(ModuleDefMD module)
     {
@@ -16,6 +16,7 @@ public static class MediaHooks
         module.Types.Add(type);
         MethodDef standalone = AddForwarder(module, type, "ReadStandalone", module.CorLibTypes.Object);
         MethodDef native = AddForwarder(module, type, "NativeSessionStarting");
+        MethodDef merge = AddInputForwarder(module, type);
         MethodDef callback = module.ResolveMethod(0x1C3);
         MethodDef nativeLoop = module.ResolveMethod(0x467);
         if (callback.DeclaringType.FullName != "VirtualDesktop.Streamer.LoopbackCapture" || callback.MethodSig.Params.Count != 2 || nativeLoop.DeclaringType.FullName != "VirtualDesktop.Streamer.StreamerManager")
@@ -27,12 +28,53 @@ public static class MediaHooks
         callback.Body.Instructions.Add(Instruction.Create(OpCodes.Call, standalone));
         callback.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
         Insert(nativeLoop, 0, Instruction.Create(OpCodes.Call, native));
-        foreach (MethodDef method in new[] { callback, nativeLoop }) { method.Body.MaxStack = 16; method.Body.SimplifyBranches(); method.Body.OptimizeBranches(); }
+        MethodDef inputLoop = module.ResolveMethod(0x469);
+        if (inputLoop.DeclaringType.FullName != "VirtualDesktop.Streamer.StreamerManager") throw new InvalidDataException("原厂输入循环不匹配");
+        TypeDef inputState = module.ResolveTypeDef(0x3DA1);
+        foreach (var branch in new[] { (OpCodes.Ldfld, 0x04014AA8u), (OpCodes.Ldflda, 0x04014ACCu) })
+        {
+            var stores = inputLoop.Body.Instructions.Where(i => i.OpCode == OpCodes.Stfld && i.Operand is IField f && f.MDToken.Raw == branch.Item2).ToArray();
+            int expectedStores = branch.Item2 == 0x04014AA8 ? 1 : 3;
+            if (stores.Length != expectedStores) throw new InvalidDataException("原厂输入写入锚点数量不匹配");
+            int end = inputLoop.Body.Instructions.IndexOf(stores[stores.Length - 1]);
+            var reads = inputLoop.Body.Instructions.Take(end).Where(i => i.OpCode == branch.Item1 && i.Operand is IField f && f.MDToken.Raw == 0x04014B43 &&
+                inputLoop.Body.Instructions.IndexOf(i) > 0 && inputLoop.Body.Instructions[inputLoop.Body.Instructions.IndexOf(i) - 1].OpCode == OpCodes.Ldloc_1).ToArray();
+            if (reads.Length == 0) throw new InvalidDataException("原厂输入帧读取锚点缺失");
+            Instruction read = reads[reads.Length - 1];
+            int index = inputLoop.Body.Instructions.IndexOf(read);
+            // 装箱得到独立副本；第二分支保留受 GC 跟踪的托管引用，不跨回调传递裸地址。
+            if (branch.Item1 == OpCodes.Ldfld)
+                Insert(inputLoop, index + 1, Instruction.Create(OpCodes.Box, inputState), Instruction.Create(OpCodes.Call, merge), Instruction.Create(OpCodes.Unbox_Any, inputState));
+            else
+                Insert(inputLoop, index + 1, Instruction.Create(OpCodes.Ldobj, inputState), Instruction.Create(OpCodes.Box, inputState), Instruction.Create(OpCodes.Call, merge), Instruction.Create(OpCodes.Unbox, inputState));
+        }
+        foreach (MethodDef method in new[] { callback, nativeLoop, inputLoop }) { method.Body.MaxStack = 16; method.Body.SimplifyBranches(); method.Body.OptimizeBranches(); }
     }
 
     private static void Insert(MethodDef method, int index, params Instruction[] instructions)
     {
         foreach (Instruction instruction in instructions) method.Body.Instructions.Insert(index++, instruction);
+    }
+
+    private static MethodDef AddInputForwarder(ModuleDef module, TypeDef owner)
+    {
+        TypeSig obj = module.CorLibTypes.Object;
+        TypeSig func = new GenericInstSig(new ClassSig(module.CorLibTypes.GetTypeRef("System", "Func`2")), obj, obj);
+        FieldDefUser field = new FieldDefUser("NativeInputMerge", new FieldSig(func), FieldAttributes.Public | FieldAttributes.Static);
+        owner.Fields.Add(field);
+        MethodDefUser method = new MethodDefUser("InvokeNativeInputMerge", MethodSig.CreateStatic(obj, obj), MethodImplAttributes.IL | MethodImplAttributes.Managed, MethodAttributes.Public | MethodAttributes.Static);
+        method.Body = new CilBody { MaxStack = 4, KeepOldMaxStack = true };
+        Local result = new Local(obj), handler = new Local(func); method.Body.Variables.Add(result); method.Body.Variables.Add(handler);
+        var code = method.Body.Instructions;
+        Instruction start = Instruction.Create(OpCodes.Ldsfld, field), skip = Instruction.Create(OpCodes.Nop), caught = Instruction.Create(OpCodes.Pop), end = Instruction.Create(OpCodes.Ldloc, result);
+        code.Add(Instruction.Create(OpCodes.Ldarg_0)); code.Add(Instruction.Create(OpCodes.Stloc, result));
+        code.Add(start); code.Add(Instruction.Create(OpCodes.Stloc, handler)); code.Add(Instruction.Create(OpCodes.Ldloc, handler)); code.Add(Instruction.Create(OpCodes.Brfalse, skip));
+        code.Add(Instruction.Create(OpCodes.Ldloc, handler)); code.Add(Instruction.Create(OpCodes.Ldarg_0));
+        code.Add(Instruction.Create(OpCodes.Callvirt, new MemberRefUser(module, "Invoke", MethodSig.CreateInstance(new GenericVar(1), new GenericVar(0)), func.ToTypeDefOrRef())));
+        code.Add(Instruction.Create(OpCodes.Stloc, result)); code.Add(skip); code.Add(Instruction.Create(OpCodes.Leave, end));
+        code.Add(caught); code.Add(Instruction.Create(OpCodes.Leave, end)); code.Add(end); code.Add(Instruction.Create(OpCodes.Ret));
+        method.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch) { TryStart = start, TryEnd = caught, HandlerStart = caught, HandlerEnd = end, CatchType = module.CorLibTypes.GetTypeRef("System", "Exception") });
+        owner.Methods.Add(method); return method;
     }
 
     private static MethodDef AddForwarder(ModuleDef module, TypeDef owner, string name, params TypeSig[] parameters)
@@ -93,6 +135,25 @@ public static class MediaHooks
                 code.RemoveRange(0, 3);
                 break;
             case 0x06000467: Remove("NativeSessionStarting", 0); break;
+            case 0x06000469:
+                var merges = code.Where(instruction => instruction.Operand is Mono.Cecil.MethodReference target && target.DeclaringType.FullName == TypeName && target.Name == "InvokeNativeInputMerge").ToArray();
+                if (merges.Length != 2) throw new InvalidDataException("原厂输入合并挂钩数量错误");
+                foreach (var call in merges)
+                {
+                    int at = code.IndexOf(call);
+                    if (at < 2 || at + 1 >= code.Count || code[at - 1].OpCode != Mono.Cecil.Cil.OpCodes.Box ||
+                        code[at - 1].Operand is not Mono.Cecil.TypeReference boxed || boxed.MetadataToken.ToUInt32() != 0x02003DA1 ||
+                        code[at + 1].Operand is not Mono.Cecil.TypeReference unboxed || unboxed.MetadataToken.ToUInt32() != 0x02003DA1)
+                        throw new InvalidDataException("原厂输入合并挂钩类型不匹配");
+                    if (code[at + 1].OpCode == Mono.Cecil.Cil.OpCodes.Unbox_Any && code[at - 2].OpCode == Mono.Cecil.Cil.OpCodes.Ldfld &&
+                        code[at - 2].Operand is Mono.Cecil.FieldReference first && first.MetadataToken.ToUInt32() == 0x04014B43)
+                        code.RemoveRange(at - 1, 3);
+                    else if (at >= 3 && code[at + 1].OpCode == Mono.Cecil.Cil.OpCodes.Unbox && code[at - 2].OpCode == Mono.Cecil.Cil.OpCodes.Ldobj &&
+                        code[at - 3].OpCode == Mono.Cecil.Cil.OpCodes.Ldflda && code[at - 3].Operand is Mono.Cecil.FieldReference second && second.MetadataToken.ToUInt32() == 0x04014B43)
+                        code.RemoveRange(at - 2, 4);
+                    else throw new InvalidDataException("原厂输入合并挂钩位置不匹配");
+                }
+                break;
         }
         return code.ToArray();
     }

@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Plugin.Sdk/Plugin.Sdk.csproj" />
+    <Compile Include="../FrameSignals/FrameSignalWire.cs" Link="FrameSignalWire.cs" />
+    <InternalsVisibleTo Include="HostTests" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net471'">
     <Reference Include="System.Runtime.Serialization" />

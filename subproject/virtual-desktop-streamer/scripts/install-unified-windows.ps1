@@ -1,12 +1,25 @@
 ﻿param(
-    [Parameter(Mandatory=$true)][string]$MediaDirectory,
+    [string]$MediaDirectory,
     [Parameter(Mandatory=$true)][string]$WorkersDirectory,
     [Parameter(Mandatory=$true)][string]$Account,
     [Parameter(Mandatory=$true)][string]$ReportPath,
-    [string]$RuntimeRoot='D:\AASC-Data\Tools\StreamerPlugins',
+    [string]$AascDataRoot='D:\AASC-Data',
+    [string]$RuntimeRoot,
+    [string]$BackupRoot,
+    [string]$InstallDirectory='C:\Program Files\Virtual Desktop Streamer',
+    [string]$FfmpegPath,
     [string]$PluginHome=(Join-Path $env:LOCALAPPDATA 'AASC\VirtualDesktopStreamer')
 )
 $ErrorActionPreference='Stop'
+$project=Split-Path $PSScriptRoot -Parent
+$isBundle=-not(Test-Path -LiteralPath (Join-Path $project 'src\Plugin.Host\Plugin.Host.csproj') -PathType Leaf)
+if(-not $RuntimeRoot){$RuntimeRoot=Join-Path $AascDataRoot 'Tools\StreamerPlugins'}
+if(-not $BackupRoot){$BackupRoot=if($isBundle){Join-Path $PSScriptRoot 'backup'}else{Join-Path $AascDataRoot 'Tools\StreamerBackups'}}
+if(-not $FfmpegPath){$FfmpegPath=Join-Path $InstallDirectory 'ffmpeg.exe'}
+if(-not $MediaDirectory){
+    if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'patch-manifest.json') -PathType Leaf){$MediaDirectory=$PSScriptRoot}
+    else{throw 'MediaDirectory is required'}
+}
 # 大体积组件仅写入版本目录，既有组件与原始 EXE 由现有部署器备份和回滚。
 $manifestPath=Join-Path $WorkersDirectory 'workers-manifest.json'
 $manifest=[IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
@@ -32,7 +45,7 @@ $backup=Join-Path $destination 'previous-remote-gamepad.json'
 $hadConfig=Test-Path -LiteralPath $configPath
 $config=@{port=38960}
 if($hadConfig){Copy-Item -LiteralPath $configPath -Destination $backup;$config=[IO.File]::ReadAllText($configPath)|ConvertFrom-Json}
-$configValues=@{port=$config.port;corePath=(Join-Path $destination 'core\Client.Core.exe');featuresPath=(Join-Path $destination 'features\PluginFeatures.exe');assembliesDirectory=(Join-Path $destination 'assemblies');ffmpegPath='C:\Program Files\Virtual Desktop Streamer\ffmpeg.exe';account=$Account}
+$configValues=@{port=$config.port;corePath=(Join-Path $destination 'core\Client.Core.exe');featuresPath=(Join-Path $destination 'features\PluginFeatures.exe');assembliesDirectory=(Join-Path $destination 'assemblies');ffmpegPath=$FfmpegPath;account=$Account}
 if(Test-Path -LiteralPath (Join-Path $destination 'browser-media\BrowserMedia.exe')){
     $configValues.browserMediaPath=Join-Path $destination 'browser-media\BrowserMedia.exe'
     if(-not(Test-Path -LiteralPath (Join-Path $destination 'browser-media\core\Client.Core.exe'))){throw 'Browser media requires its paired protocol worker'}
@@ -40,7 +53,7 @@ if(Test-Path -LiteralPath (Join-Path $destination 'browser-media\BrowserMedia.ex
 }
 try {
     [IO.File]::WriteAllText($configPath,($configValues | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-    & (Join-Path $PSScriptRoot 'install-dashboard-windows.ps1') -MediaDirectory $MediaDirectory -RequireMedia -BackupRoot 'D:\AASC-Data\Tools\StreamerBackups' -ReportPath $ReportPath
+    & (Join-Path $PSScriptRoot 'install-dashboard-windows.ps1') -MediaDirectory $MediaDirectory -RequireMedia -InstallDirectory $InstallDirectory -PluginHome $PluginHome -AascDataRoot $AascDataRoot -BackupRoot $BackupRoot -ReportPath $ReportPath
     if(-not ([IO.File]::ReadAllText($ReportPath)|ConvertFrom-Json).passed){throw 'Base installer did not pass'}
     $result=[IO.File]::ReadAllText($ReportPath)|ConvertFrom-Json
     $result | Add-Member NoteProperty runtimeDirectory $destination

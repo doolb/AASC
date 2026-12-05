@@ -7,6 +7,36 @@ internal static class DesktopCaptureChecks
     {
         DesktopPixels first = new(new byte[] { 1, 2, 3, 255 }, 1, 1);
         DesktopPixels second = new(new byte[] { 4, 5, 6, 255, 7, 8, 9, 255 }, 2, 1);
+        using (MemoryStream wire = new())
+        {
+            SecureCaptureWire.WriteRequest(wire, "dxgi", 85); wire.Position = 0;
+            var request = SecureCaptureWire.ReadRequest(wire);
+            check(request.mode == "dxgi" && request.quality == 85, "安全截图协议保留方式和画质");
+        }
+        using (MemoryStream wire = new())
+        {
+            SecureCaptureWire.WriteFrame(wire, new CapturedFrame(new byte[] { 1, 2, 3 }, 1, 1, "gdi")); wire.Position = 0;
+            CapturedFrame frame = SecureCaptureWire.ReadFrame(wire);
+            check(frame.Capture == "gdi" && frame.Width == 1 && frame.Data.SequenceEqual(new byte[] { 1, 2, 3 }), "安全截图协议保留画面与方式");
+        }
+        using (MemoryStream wire = new(new byte[] { 1, 3, 80 }))
+        {
+            bool denied = false; try { SecureCaptureWire.ReadRequest(wire); } catch (InvalidDataException) { denied = true; }
+            check(denied, "安全截图拒绝非法请求");
+        }
+        using (MemoryStream wire = new())
+        {
+            using (BinaryWriter writer = new(wire, System.Text.Encoding.UTF8, true))
+            { writer.Write((byte)0); writer.Write(1); writer.Write(1); writer.Write((byte)1); writer.Write(64 * 1024 * 1024 + 1); }
+            wire.Position = 0;
+            bool denied = false; try { SecureCaptureWire.ReadFrame(wire); } catch (InvalidDataException) { denied = true; }
+            check(denied, "安全截图拒绝超限响应，且不分配超限缓冲区");
+        }
+        using (MemoryStream wire = new(new byte[] { 1, 4, 0, 0, 0, 65 }))
+        {
+            bool denied = false; try { SecureCaptureWire.ReadFrame(wire); } catch (EndOfStreamException) { denied = true; }
+            check(denied, "安全截图拒绝截断的错误响应");
+        }
         int creates = 0;
         string topology = "screen-a/1x1/0";
         Source source = new();
@@ -55,6 +85,17 @@ internal static class DesktopCaptureChecks
             check(missing && old.Disposals == 1 && count == 2, "DXGI 显示变化清空旧缓存：" + changed);
             fresh.Next = _ => second;
             check(ReferenceEquals(cache.Read(), second), "DXGI 显示变化后可接收新模式首帧：" + changed);
+        }
+
+        string desktop = "Default";
+        Source ordinary = new() { Next = _ => first }, secure = new();
+        int desktopCreates = 0;
+        using (DesktopFrameCache cache = new(() => "screen-a/1x1/0/" + desktop, () => ++desktopCreates == 1 ? ordinary : secure))
+        {
+            cache.Read(); desktop = "Winlogon";
+            bool missing = false;
+            try { cache.Read(); } catch (TimeoutException) { missing = true; }
+            check(missing && ordinary.Disposals == 1 && desktopCreates == 2, "切换安全桌面后不能返回普通桌面的 DXGI 缓存");
         }
 
         foreach (int hr in new[] { unchecked((int)0x887A0026), unchecked((int)0x887A0005) })

@@ -72,6 +72,18 @@ DXGI采集 = 每次请求比较显示指纹 → 变化则先清空缓存并释�
 GDI采集 = GetSystemMetrics(0/1) 校验宽高 → GetDC(0) → CreateCompatibleDC → CreateCompatibleBitmap → BitBlt(SRCCOPY) → GdipCreateBitmapFromHBITMAP → 内存 IStream JPEG 编码 → finally 释放 HBITMAP/HDC/GDI+
 ```
 
+```text
+脚本路径参数 = 可选 -AascDataRoot（默认 D:\AASC-Data，dashboard 脚本按需生效）；未显式传 -RuntimeRoot/-BackupRoot 时，运行时取 $AascDataRoot\Tools\{StreamerPlugins|BrowserMedia}，分发目录下备份默认取 $PSScriptRoot\backup（源码目录取 $AascDataRoot\Tools\StreamerBackups 或原位置）；显式参数优先
+来源探测 = 检查仓库构建输出是否存在 → 否则回退 $PSScriptRoot（或上级目录）下的分发布局（Host/SDK/EXE 与 AASC\VirtualDesktopStreamer\plugins\*.dll）
+分发输出 = host-endpoint.ps1 与四个 install-*-windows.ps1 均以 UTF-8 BOM 保存，同步复制至分发根目录
+```
+
+```text
+安装Data = 校验目标路径无联接 → 复制 AASC\VDClient、VirtualDesktopStreamer(不含logs) 及 Tools(不含StreamerBackups) 至 $AascDataRoot → 保留已有 host.json/admin-token.txt(除非 -OverwriteConfig) → 按 $AascDataRoot\Tools 与 $InstallDirectory 自动重写 remote-gamepad.json 路径 → 设用户级 VD_PLUGIN_HOME 并广播变更 → 配置 icacls 权限与 LocalSubnet TCP/UDP 防火墙
+替换二进制 = 定位 Host/SDK/插件DLL(及 -IncludeExe 时校验 patch-manifest.json 替换 EXE) → 停 VirtualDesktop.Streamer → 备份旧文件至 $BackupRoot\binaries-* → 复制并校验 SHA-256 → 启动验证 38890/38960 插件运行健康 → 失败精确回滚
+统一入口 = install-windows.ps1 -Mode all|data|binaries；all 顺序调用 安装Data 与 替换二进制(-IncludeExe) 并汇总报告；所有脚本同步 UTF-8 BOM 复制至分发根目录
+```
+
 ## 2026-12-02 Compute 封装与两端传输
 
 ```text
@@ -87,4 +99,36 @@ Annex-B 输入 → 只记录 NAL 偏移及长度 → SPS/PPS 仅在初始化时�
 同步 DXGI/编码调用与同步音频读取 → 专用长任务线程 → 取消等待句柄控制节奏
 异步网络输出 → 仍使用异步发送 → 不让阻塞读取占用共享线程池
 停止 → 先取消 → 等待捕获/音频/输出任务退出 → 最后释放编码器和媒体租约
+```
+
+### 鼠标点击时序
+
+点击输入 = 按会话顺序接收鼠标移动/按下/释放 → 在实际输入投递处记录单调时钟 → 按下前保证必要的鼠标定位稳定时间 → 释放前保证必要的按下持续时间 → 投递成功后回执并保持请求标识；长按和拖动继续遵循调用方实际操作，不额外合成点击。
+生命周期 = 输入释放、断线、会话关闭或后端失败 → 立即清理会话时序状态与所属输入；不持有宿主控制锁等待时间。
+验证 = 假后端模拟首次输入初始化延迟和连续消息 → 检查实际投递顺序、持续时间、请求标识、拖动和断线释放 → 分别核对无视频、直接视频、原协议视频路径 → 在61安全界面实测；具体保护间隔以验证结果确定。
+
+时序参数 = 移动实际投递后至少 50ms 才投递新按下；同一按钮按下实际投递后至少 120ms 才投递释放；多按钮各自计时，重复按下不重置，主动释放立即清空。原协议视频的工作进程还需在自身 InputBridge 投递处执行相同检查，避免管道积压压缩间隔。
+## UAC 安全桌面截图
+
+```text
+截图请求 → 规范化 capture/quality → 查询输入桌面名称及线程桌面名称 → 匹配则直接截图，否则交给受限助手；直接采集时发生切换则重新判断并路由 → 采集前后输入桌面不一致则丢弃帧
+安全桌面或输入桌面无法访问 → 客户端通过 SCM 核验本地管道服务端 PID、服务账户与受保护的固定程序路径 → 使用仅 SYSTEM 和安装时指定账户可访问的本地管道发送有限模式与画质 → 服务验证本地调用方会话是活动控制台 → 在该会话以 SYSTEM 创建一次性工作进程 → 工作线程绑定输入桌面 → 按指定方式采集 JPEG → 验证输入桌面未切换 → 有界返回；进程及管道超时清理
+DXGI 桌面或显示拓扑变化 → 清除旧帧并释放复制会话 → 在新桌面重新创建；GDI 使用当前已绑定输入桌面的采集线程获取 DC
+访问受限或助手不可用 → 明确返回错误 → 不返回旧桌面截图；不修改 UAC 策略
+权限边界 = 助手二进制与配置仅管理员及 SYSTEM 可写；通信仅允许配置的本机账户和 SYSTEM，校验请求、数据大小及会话；不得提供任意命令或路径执行
+系统助手安装 = 管理员固定安装到 Program Files/AASCSecureCapture，拒绝目录重解析点及非预期文件并重设 ACL → 将允许账户 SID 写入 HKLM 受保护配置 → 注册 LocalSystem 服务；无安装时安全桌面截图明确失败，普通桌面直接截图不依赖服务
+服务访问范围 = 安装指定账户的活动控制台进程可请求截图，NETWORK SID 拒绝、其他会话拒绝；固定三字节请求，仅传方式与质量；内部管道限 SYSTEM，校验工作进程 PID；响应限制 64 MiB、超时回收进程，不接受命令、路径或输入
+61 实测 = 标准权限账户 GDI/DXGI 截图普通桌面 → 触发 UAC → WebSocket 两种方式均返回包含 UAC 的 JPEG → 原协议关闭 UAC 后普通桌面恢复；非控制台会话被拒绝
+插件输入诊断 = 原协议空闲且普通桌面 → KeyUp 请求 input.accepted；原协议完整连接活动 → input=false → 请求 input.send → host_unavailable；宿主日志为 CheckAvailable 的原生完整连接独占保护，未证明安全桌面本身使输入失败
+```
+
+## 原协议与插件输入共存（进行中）
+
+```text
+原厂写入点 = 校验 Streamer 指定版本及输入循环 token 和指令锚点 → 在两条原生输入写入路径各自的写入之前调用宿主回调 → 其余原始 IL 与异常区域必须通过全量审计
+原厂输入帧 → 在两条共享写入分支之前复制并装箱输入状态 → 回调在固定的装箱副本中合并插件状态 → 原厂将副本写入共享记录并继续注入；不修改原始帧，不使用跨垃圾回收的不受管原帧地址
+插件输入 = 原厂完整连接活动时不申请 IServiceManager / IInputInjection、不关闭原厂连接 → 更新单一插件租约状态 → 等待原厂输入帧有界应用 → 无帧/断开时报告失败并清理插件状态
+释放 = 插件断线或切换 → 仅清理插件状态 → 下个原厂输入帧保留原协议独立状态；原协议停止时不能使用过期地址
+安全 = 非活动原厂会话继续原有独立路径；沿用认证和输入校验；截图 SYSTEM 助手不新增输入能力
+验证现状 = 宿主 Release 编译和完整补丁元数据审计通过；npm test 357 项通过；61 原协议连接中插件 F24 被系统检测到，UAC 测试弹窗经插件点击“否”后关闭，连接保持；原协议按键保持、滚轮、相对鼠标及切换长测待验证
 ```

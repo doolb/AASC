@@ -6,6 +6,7 @@ using System.Text.Json;
 using Aasc.Streamer.Plugin.Host;
 using Aasc.Streamer.Plugin.Sdk;
 using Aasc.Streamer.Plugin.RemoteGamepad;
+using VirtualDesktopClient.Shared;
 
 internal static class MediaChecks
 {
@@ -202,6 +203,7 @@ internal static class MediaChecks
                 check(!config.Authenticate("Bearer "+token) && Storage.Read<HostConfig>(authConfig).Authenticate("Bearer "+newToken),"管理认证与持久化同步使用新值");
                 current.Abort();observer.Abort();legacy.Abort();
             }
+            await ClickTimingChecks(port, backend, check);
         }
         finally { plugin.Stop(); }
         plugin.Start(new PluginContext { Id = "remote-gamepad", DataDirectory = data, HostMedia = services });
@@ -274,6 +276,50 @@ internal static class MediaChecks
         try { DirectScreenCapture.CaptureWith("auto", 75, fakeBackends, false); } catch (PlatformNotSupportedException) { nonWinRejected = true; }
         check(explicitDxgiFailed && nonWinRejected, "显式抓屏不回退且非 Windows 平台受控拒绝");
     }
+    private static async Task ClickTimingChecks(int port, FakeBackend backend, Action<bool, string> check)
+    {
+        // 模拟第一条鼠标消息在宿主初始化期间阻塞，后续网络消息已经全部排队。
+        await Task.Delay(150);
+        backend.Events.Clear();
+        backend.DelayNextInputMs = 250;
+        using var timeout = new CancellationTokenSource(5000);
+        using var client = new ClientWebSocket();
+        await client.ConnectAsync(new Uri("ws://127.0.0.1:" + port + "/session"), timeout.Token);
+        await Send(client, new { type = "session.authenticate" }, timeout.Token);
+        check((await Receive(client, timeout.Token)).GetProperty("type").GetString() == "session.ready", "点击时序测试连接成功");
+        await Send(client, new { type = "input.send", kind = "MouseMove", x = .3, y = .4, id = "move" }, timeout.Token);
+        await Send(client, new { type = "input.send", kind = "MouseDown", code = 1, id = "down" }, timeout.Token);
+        await Send(client, new { type = "input.send", kind = "MouseUp", code = 1, id = "up" }, timeout.Token);
+        foreach (string id in new[] { "move", "down", "up" })
+        {
+            var reply = await Receive(client, timeout.Token);
+            check(reply.GetProperty("type").GetString() == "input.accepted" && reply.GetProperty("id").GetString() == id, "连续输入回执保留请求标识 " + id);
+        }
+        var events = backend.Events.ToArray();
+        double Milliseconds(long start, long end) => (end - start) * 1000d / System.Diagnostics.Stopwatch.Frequency;
+        check(events.Length == 3 && events[0].Kind == HostInputKind.MouseMove && events[1].Kind == HostInputKind.MouseDown && events[2].Kind == HostInputKind.MouseUp, "冷启动连续点击按真实投递顺序执行");
+        check(events.Length == 3 && Milliseconds(events[0].Time, events[1].Time) >= 48 && Milliseconds(events[1].Time, events[2].Time) >= 118, "冷启动后鼠标定位和按下状态得到足够保留");
+        int releases = backend.Releases;
+        client.Abort();
+        for (int retry = 0; retry < 50 && backend.Releases == releases; retry++) await Task.Delay(20);
+        check(backend.Releases > releases, "点击连接断开释放输入租约");
+
+        // 原协议工作进程单独计时，覆盖管道积压及多按钮长按。
+        var pointer = new PointerInputTiming();
+        var delivered = new List<long>();
+        void Deliver() => delivered.Add(System.Diagnostics.Stopwatch.GetTimestamp());
+        await pointer.SendAsync(.3f, .4f, false, false, false, Deliver, timeout.Token);
+        await pointer.SendAsync(.3f, .4f, true, false, false, Deliver, timeout.Token);
+        await pointer.SendAsync(.4f, .4f, true, false, false, Deliver, timeout.Token);
+        await pointer.SendAsync(.4f, .4f, false, false, false, Deliver, timeout.Token);
+        check(delivered.Count == 4 && Milliseconds(delivered[0], delivered[1]) >= 48 && Milliseconds(delivered[1], delivered[3]) >= 118, "原协议管道积压时保留点击和拖动状态");
+        pointer.Reset();
+        delivered.Clear();
+        await pointer.SendAsync(.4f, .4f, true, true, false, Deliver, timeout.Token);
+        await pointer.SendAsync(.4f, .4f, false, true, false, Deliver, timeout.Token);
+        await pointer.SendAsync(.4f, .4f, false, false, false, Deliver, timeout.Token);
+        check(delivered.Count == 3 && Milliseconds(delivered[0], delivered[1]) >= 118 && Milliseconds(delivered[0], delivered[2]) >= 118, "多按钮分别保持最短按下时间");
+    }
     private static async Task Send(ClientWebSocket socket, object value, CancellationToken token) => await socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(value)), WebSocketMessageType.Text, true, token);
     private static async Task<JsonElement> Receive(ClientWebSocket socket, CancellationToken token)
     {
@@ -289,6 +335,8 @@ internal static class MediaChecks
         public HostNativePeer StartNativePeer(bool requireH264 = false){H264Requested=requireH264;return new HostNativePeer{Key=new byte[32],IV=new byte[16]};}
         public void StopNativePeer()=>NativeStops++;
         public bool ThrowInput, ThrowRelease;
+        public int DelayNextInputMs;
+        public System.Collections.Concurrent.ConcurrentQueue<(HostInputKind Kind, long Time)> Events = new();
         public HostInputCommand? Last;
         public HostGamepadFeedback? Feedback;
         public HostGamepadFeedback? ReadInputFeedback() { var result=Feedback;Feedback=null;return result; }
@@ -297,7 +345,7 @@ internal static class MediaChecks
         public void StartAudio(Action<byte[], int, int> publish) { Starts++; sink = publish; }
         public void StopAudio() { Stops++; sink = null; }
         public void Emit(byte[] bytes) => sink?.Invoke(bytes, 0, bytes.Length);
-        public void SendInput(HostInputCommand command) { Inputs++; Last = command; if (ThrowInput) throw new InvalidOperationException("input_failed"); }
+        public void SendInput(HostInputCommand command) { int delay = Interlocked.Exchange(ref DelayNextInputMs, 0); if (delay > 0) Thread.Sleep(delay); Inputs++; Last = command; if (ThrowInput) throw new InvalidOperationException("input_failed"); Events.Enqueue((command.Kind, System.Diagnostics.Stopwatch.GetTimestamp())); }
         public void ReleaseInput() { Releases++; if (ThrowRelease) throw new InvalidOperationException("release_failed"); }
         public void Revoke() => Revoked?.Invoke();
         public void Dispose() { }

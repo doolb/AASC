@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Aasc.Streamer.Plugin.Sdk;
+using VirtualDesktopClient.Shared;
 
 namespace Aasc.Streamer.Plugin.RemoteGamepad
 {
@@ -194,6 +195,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             string? rtcRequestId=null;
             Task? mediaOperation=null;
             CancellationTokenSource? mediaCancel=null;
+            InputTiming inputTiming = new InputTiming();
             using (SemaphoreSlim send = new SemaphoreSlim(1, 1))
             using (CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(stop!.Token))
             {
@@ -202,6 +204,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     rtc?.Dispose();
                     if(mediaOperation!=null)try{await mediaOperation.ConfigureAwait(false);}catch(Exception){}
                     video?.Dispose();video=null;rtc=null;rtcRequestId=null;mediaOperation=null;mediaCancel?.Dispose();mediaCancel=null;
+                    inputTiming.Reset();
                 }
                 try
                 {
@@ -416,14 +419,22 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 audioCancel?.Cancel();session.StopAudio();if(audio!=null)try{await audio.ConfigureAwait(false);}catch(Exception){}audio=null;audioCancel?.Dispose();audioCancel=null;break;
                             case "input.send":
                                 if(video != null) {
-                                    if(video.Active)video.Send(request);
-                                    await ReplyAsync(socket,send,new RemoteReply{Type=video.Active?"input.accepted":"input.pending",Id=request.Id},cancel.Token).ConfigureAwait(false);break;
+                                    var source=video;
+                                    bool active=source.Active;
+                                    if(active) {
+                                        await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
+                                        source.Send(request);
+                                        inputTiming.Delivered(request.Kind,request.Code);
+                                    }
+                                    await ReplyAsync(socket,send,new RemoteReply{Type=active?"input.accepted":"input.pending",Id=request.Id},cancel.Token).ConfigureAwait(false);break;
                                 }
                                 if (!Enum.TryParse(request.Kind, false, out HostInputKind kind) || !Enum.IsDefined(typeof(HostInputKind), kind)) throw new InvalidDataException("未知输入类型");
+                                await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
                                 session.SendInput(new HostInputCommand { Kind = kind, VirtualDesktop=request.VirtualDesktop, Code = request.Code, X = request.X, Y = request.Y, Buttons = request.Buttons, LeftTrigger = request.LeftTrigger, RightTrigger = request.RightTrigger, LeftX = request.LeftX, LeftY = request.LeftY, RightX = request.RightX, RightY = request.RightY });
-                                await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted" }, cancel.Token).ConfigureAwait(false);
+                                inputTiming.Delivered(request.Kind,request.Code);
+                                await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted", Id=request.Id }, cancel.Token).ConfigureAwait(false);
                                 break;
-                            case "input.release": if(video?.Active==true) video.Send(request); else session.ReleaseInput(); break;
+                            case "input.release": if(video?.Active==true) video.Send(request); else session.ReleaseInput(); inputTiming.Reset(); break;
                             case "session.ping": await ReplyAsync(socket, send, new RemoteReply { Type = "session.pong",Id=request.Id }, cancel.Token).ConfigureAwait(false); break;
                             default: throw new InvalidDataException("未知消息类型");
                         }

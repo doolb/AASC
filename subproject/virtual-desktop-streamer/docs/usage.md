@@ -2,6 +2,14 @@
 
 2026-12-04网页配套版本为 `b4ee4f5961f5`，已同步withplugin与61。原协议中转采用可变到达时间封装fMP4，WebRTC标准/低带宽按有效采样时间推进，不以目标60FPS合成固定时间。界面不变；中转解析时间不能当作源采集时间，fMP4仍有原有缓存与呈现丢弃边界。配套APK为0.4/versionCode4，WPF保持66104fde99ef，Android尚未进行安装/播放验收。
 
+## 原协议按采集帧序号编码
+
+主桌面原厂和Compute在编码前使用与共享纹理同步的帧序号，序号不变则跳过。来源是整个桌面的采集更新，其他窗口和系统更新也会计入；关键帧、振动和两秒静态保活可单独提交。不读取或比较像素，不将桌面更新率称为游戏独立FPS。
+
+`npm run build:frame-signals` 构建net471发布器；`npm run patch:capture -- <已审计Server原件> src/FrameSignals/bin/Release/net471 <全新输出目录>` 生成Server补丁、发布器DLL和清单。正常生成Streamer媒体补丁后，将采集输出放入其 `capture/` 子目录；运行 `install-binaries-windows.ps1 -IncludeExe` 时自动校验并部署两部分，停止/恢复服务并沿用备份与失败回滚。发布器DLL是采集补丁的必需依赖，不能只复制Server EXE。仅共享信号缺失时，宿主才按原提交流程降级。
+
+诊断日志为 `<VD_PLUGIN_HOME>/logs/plugin-encoder.log` 的 `frame-sequence` 汇总，分别记录检查、跳过、提交、源更新、关键帧、保活、失败及未知信号。排障可在Streamer启动环境设置 `AASC_STREAMER_FRAME_GATE=0`，重启后关闭序号控制。61已部署，未新建备份；分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/` 包含 `capture/` 和WPF新版。不要将视频切片数量当完整FPS。
+
 ## RTX2080Ti并行编码版本（2026-12-02）
 
 插件包`gpu-encoder-1.0.0-1857a19c1a60.zip`沿用现有安装管理接口。编码仍输出相同的固定QP、最多16条带slice全IDR码流；改为组协作预测/重建与宏块并行CAVLC。本版只在101/RTX2080Ti验收，未把61历史结果当作本版结果；分发更新不自动切换在线会话。
@@ -87,6 +95,26 @@ WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面
 修改后重启 Streamer。0.0.0.0 表示监听所有网卡；浏览器仍访问真实 IP，例如 `http://192.168.1.101:38890/`，本机访问 `http://127.0.0.1:38890/`。插件音视频端口由 remote-gamepad.json 的 port 独立设置，当前为 38960。新字段必须一起提供，端口范围 1–65535；支持原先显式私有 IPv4/回环模式。旧 prefix 可读取，HTTP 配置再次保存时转为新字段；旧 HTTPS 保留旧格式，不静默降级。新字段完整时优先于旧 prefix。
 
 SDK 向插件提供管理端口，回环跨端口来源认证随之更新。全网卡模式下，媒体实际地址来自请求本地端点；浏览器、原生工作进程不会连接 0.0.0.0。安装脚本新增 `-ListenAddress 0.0.0.0 -Port 38890 -AllowLanHttp`，旧 `-ListenerPrefix` 参数兼容保留，两种参数不能混用。使用自定义 PluginHome 时传真实目录，避免目录联接触发路径保护。
+
+### `-AascDataRoot` 与分发目录运行（2026-12-01）
+
+`install-dashboard-windows.ps1`、`install-unified-windows.ps1`、`install-browser-media-windows.ps1`、`install-client-web-windows.ps1` 与 `host-endpoint.ps1` 已同步置于分发目录（`withplugin` 根目录），无需源码编译树即可直接运行。在分发目录运行时，未显式传入 `-BackupRoot` 的备份默认统一放在分发目录 `$PSScriptRoot\backup` 下，不会在目标机创建备份目录。各安装脚本新增可选 `-AascDataRoot` 参数（默认 `D:\AASC-Data`），例如：
+
+```powershell
+.\install-dashboard-windows.ps1 -AascDataRoot 'C:\AASC-Data' -PluginHome 'C:\AASC-Data\VirtualDesktopStreamer' -InstallDirectory 'C:\Program Files\Virtual Desktop Streamer' -ListenAddress 0.0.0.0 -Port 38890 -AllowLanHttp -ReportPath 'C:\AASC-Data\Tools\dashboard-install.json'
+.\install-client-web-windows.ps1 -AascDataRoot 'C:\AASC-Data' -PluginHome 'C:\AASC-Data\VirtualDesktopStreamer' -ReportPath 'C:\AASC-Data\Tools\client-web.json'
+```
+
+### 统一入口、替换二进制与安装 Data（2026-12-01）
+
+分发目录根目录新增三个互补脚本（均默认将回滚备份放在分发目录 `$PSScriptRoot\backup`，不占用目标机目录）：
+
+- **统一入口**（默认同时安装 Data 与替换补丁 EXE/SDK/DLL）：
+  `.\install-windows.ps1 -AascDataRoot 'C:\AASC-Data' -InstallDirectory 'C:\Program Files\Virtual Desktop Streamer' -ReportPath '.\install-report.json'`
+- **仅替换 SDK 与插件 DLL**（加 `-IncludeExe` 可同步替换补丁 EXE，不改配置与令牌）：
+  `.\install-binaries-windows.ps1 -AascDataRoot 'C:\AASC-Data' -InstallDirectory 'C:\Program Files\Virtual Desktop Streamer' -ReportPath '.\binaries-report.json'`
+- **仅安装/修复 Data**（初始化/迁移 `VDClient`、`Tools`、`VirtualDesktopStreamer`，自动重写 `remote-gamepad.json` 路径，设 `VD_PLUGIN_HOME` 并开放防火墙）：
+  `.\install-data-windows.ps1 -AascDataRoot 'C:\AASC-Data' -InstallDirectory 'C:\Program Files\Virtual Desktop Streamer' -ReportPath '.\data-report.json'`
 
 ## 直接截图与静态桌面缓存
 
@@ -270,3 +298,20 @@ video.stats的encodingResolution表示选中档位，width/height表示实际输
 GPU插件1.0.0-955ccfe39076默认将元数据和有界码流回读合并提交；码流突然增大时自动补拷贝，不改变现有远端设置、QP或编码分辨率。61和分发目录已更新；101保持睡眠待同步。原协议现默认使用原厂编码（Compute 开关关闭）；显式保存的开关值仍保留，修改后重连生效。61 自研 Compute 本轮原协议仍约29FPS，同步优化不保证其达到60FPS。
 
 探针可用`--packet-readback staged`与默认`combined`比较；`--packet-prefetch-bytes 4`强制覆盖补拷贝，`--sequence burst`验证中途噪声突增。`--packet-stdout on`要求GPU内存编码，stdout输出二进制H264、stderr输出JSON；应使用提供的测试脚本连接二进制管道，避免PowerShell文本管道破坏码流。测试入口`npm run test:dx12-sync:windows -- -ProbeDirectory <目录> -FfmpegPath <ffmpeg.exe> -OutputDirectory <报告目录>`；可追加`-BoundsOnly`单独验证GPU容量错误拒绝。JSON schema 6区分有效字节、实际复制字节、提交次数、CPU事件等待次数与补拷贝次数。
+
+脚本使用 RemoteGamepad 点击时，应保持 WebSocket 会话直到移动、按下和释放各自收到 `input.accepted`，并为每条请求传入不同 `id`；建议设置 60 秒整体超时。首次宿主输入初始化可能超过一秒，不能固定在发送后几百毫秒关闭连接。`input.pending` 表示视频输入尚未投递；回执只表示输入已交给当前后端，并不证明游戏控件已响应，后续应检查画面。
+## UAC 安全桌面截图
+
+普通桌面继续由插件直接抓取。要支持 `desktop.snapshot` 的 `gdi` 和 `dxgi` 抓取 UAC 安全桌面，先运行 `npm run build:secure-capture`，再在 Windows 管理员 PowerShell 中运行：
+
+```powershell
+npm run install:secure-capture:windows -- -AllowedUser '计算机名\用户名'
+```
+
+安装脚本将 `AascSecureCapture` 服务安装到 `%ProgramFiles%\AASCSecureCapture` 并以 LocalSystem 自动启动；可用 `-Source` 指定已构建的 `Aasc.SecureCapture.exe`。需要指定运行 Streamer 的交互用户。只安装插件、未安装助手时，普通桌面截图正常，遇到安全桌面会返回受控错误。
+
+助手允许指定账户在活动控制台会话中的本地程序读取安全桌面截图，包括 UAC 弹窗；不要把此账户授予不可信程序。插件远端访问仍受原有令牌认证控制。当前实现限活动控制台，不覆盖其他远程桌面会话；服务不提供键鼠输入，UAC 操作可以继续使用原协议。
+
+## 原协议与插件输入并存
+
+固定版本的 Streamer 媒体补丁支持原协议连接期间通过 RemoteGamepad 同时发送键盘、鼠标及手柄状态，由原厂输入链路执行。原协议输入帧未及时到达时插件输入会报错；请保持连接，并以截图或实际界面响应确认操作。61 已实测插件按键及 UAC“否”按钮；原协议按键保持、滚轮、相对移动和长时切换仍待进一步验证。

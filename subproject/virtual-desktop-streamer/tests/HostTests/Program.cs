@@ -33,7 +33,38 @@ void Reject(Action action, string name)
 
 try
 {
+    FrameSequenceChecks.Run(Check);
     await DirectVideoChecks.Run(Check,Path.Combine(root,"direct-video"));
+    // 仅根目录与祖先联接被规范化；根目录内上传文件的链接仍由原检查拒绝。
+    string actualRoot = Path.Combine(root, "actual-root");
+    Directory.CreateDirectory(actualRoot);
+    string rootLink = Path.Combine(root, "root-link");
+    if (OperatingSystem.IsWindows())
+    {
+        using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + rootLink + "\" \"" + actualRoot + "\"") { UseShellExecute = false });
+        junction!.WaitForExit();
+        Check(junction.ExitCode == 0, "创建 Windows 目录联接");
+    }
+    else Directory.CreateSymbolicLink(rootLink, actualRoot);
+    try
+    {
+        string canonical = Storage.ResolveRoot(actualRoot);
+        Check(Storage.ResolveRoot(rootLink) == canonical, "插件根目录联接解析为实际目录");
+        string newRoot = Storage.ResolveRoot(Path.Combine(rootLink, "new", "host"));
+        Check(newRoot == Path.Combine(canonical, "new", "host"), "联接祖先下缺失目录保持实际路径");
+        Directory.CreateDirectory(newRoot);
+        Check(Storage.ResolveRoot(Path.Combine(rootLink, "new", "host")) == newRoot, "已有子目录解析祖先联接");
+        string testConfig = Path.Combine(newRoot, "host.json");
+        Storage.Save(testConfig, Storage.Json(new HostConfig { MaxUploadBytes = 4096 }));
+        Check(Storage.Read<HostConfig>(testConfig).MaxUploadBytes == 4096, "联接主目录解析后配置读写成功");
+        Reject(() => Storage.ResolveRoot(testConfig), "普通文件不能用作插件主目录");
+        using var linkedManager = new PluginManager(newRoot, () => new FakeRuntime());
+        byte[] assembly = File.ReadAllBytes(Assembly.GetExecutingAssembly().Location);
+        linkedManager.Upload("root-test", assembly, Storage.Hash(assembly), assembly.Length);
+        Check(File.Exists(Path.Combine(newRoot, "plugins", "root-test.dll")), "联接主目录解析后插件上传成功");
+    }
+    finally { Directory.Delete(rootLink); }
+
     Uri localTarget = new Uri("http://127.0.0.1:38960/session");
     Check(LoopbackAccessPolicy.IsAllowed(IPAddress.Loopback, IPAddress.Loopback, localTarget, "http://127.0.0.1:38960", "same-origin"), "回环策略接受真实本机同源");
     foreach (var input in new[] {
@@ -50,6 +81,7 @@ try
     await ListenerChecks.RunAsync(root, Check);
     await DashboardChecks.RunAsync(root, Check);
     await MediaChecks.RunAsync(root, Check);
+    await NativeInputMergeChecks.Run(Check);
     string token = new string('a', 64);
     HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
     config.Validate();

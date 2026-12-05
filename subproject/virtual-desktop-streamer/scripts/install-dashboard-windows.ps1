@@ -8,12 +8,27 @@
     [switch]$AllowLanHttp,
     [string]$MediaDirectory,
     [switch]$RequireMedia,
+    [string]$AascDataRoot,
     [string]$BackupRoot,
     [switch]$OpenBrowser
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $project = Split-Path $PSScriptRoot -Parent
+$isBundle = -not (Test-Path -LiteralPath (Join-Path $project 'src\Plugin.Host\Plugin.Host.csproj') -PathType Leaf)
+function Resolve-PackageFile([string]$repoRelative, [string]$bundleRelative) {
+    foreach ($candidate in @((Join-Path $project $repoRelative), (Join-Path $PSScriptRoot $bundleRelative), (Join-Path $project $bundleRelative))) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return (Join-Path $project $repoRelative)
+}
+if (-not $BackupRoot) {
+    if ($isBundle) { $BackupRoot = Join-Path $PSScriptRoot 'backup' }
+    elseif ($AascDataRoot) { $BackupRoot = Join-Path $AascDataRoot 'Tools\StreamerBackups' }
+}
+if ($RequireMedia -and -not $MediaDirectory -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'patch-manifest.json') -PathType Leaf)) {
+    $MediaDirectory = $PSScriptRoot
+}
 $exe = Join-Path $InstallDirectory 'VirtualDesktop.Streamer.exe'
 $backup = $null
 $changed = $false
@@ -56,16 +71,16 @@ try {
     if ($configuredHome -and [IO.Path]::GetFullPath($configuredHome) -ne [IO.Path]::GetFullPath($PluginHome)) { throw 'VD_PLUGIN_HOME differs from installation target' }
     if (-not $configuredHome -and [IO.Path]::GetFullPath($PluginHome) -ne [IO.Path]::GetFullPath($defaultHome)) { throw 'Set VD_PLUGIN_HOME before selecting a custom home' }
     $sources = @(
-        @{ Source = (Join-Path $project 'src\Plugin.Host\bin\Release\net471\Aasc.Streamer.Plugin.Host.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Host.dll') },
-        @{ Source = (Join-Path $project 'src\Plugin.Sdk\bin\Release\net471\Aasc.Streamer.Plugin.Sdk.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Sdk.dll') },
-        @{ Source = (Join-Path $project 'plugins\PluginDashboard\bin\Release\net471\Aasc.Streamer.Plugin.Dashboard.dll'); Target = (Join-Path $PluginHome 'plugins\plugin-dashboard.dll') }
+        @{ Source = (Resolve-PackageFile 'src\Plugin.Host\bin\Release\net471\Aasc.Streamer.Plugin.Host.dll' 'Aasc.Streamer.Plugin.Host.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Host.dll') },
+        @{ Source = (Resolve-PackageFile 'src\Plugin.Sdk\bin\Release\net471\Aasc.Streamer.Plugin.Sdk.dll' 'Aasc.Streamer.Plugin.Sdk.dll'); Target = (Join-Path $InstallDirectory 'Aasc.Streamer.Plugin.Sdk.dll') },
+        @{ Source = (Resolve-PackageFile 'plugins\PluginDashboard\bin\Release\net471\Aasc.Streamer.Plugin.Dashboard.dll' 'AASC\VirtualDesktopStreamer\plugins\plugin-dashboard.dll'); Target = (Join-Path $PluginHome 'plugins\plugin-dashboard.dll') }
     )
     if ($mediaExe) {
         $sources[0].Source = Join-Path $MediaDirectory 'Aasc.Streamer.Plugin.Host.dll'
         $sources[1].Source = Join-Path $MediaDirectory 'Aasc.Streamer.Plugin.Sdk.dll'
         $sources += @(
             @{ Source = $mediaExe; Target = $exe },
-            @{ Source = (Join-Path $project 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll'); Target = (Join-Path $PluginHome 'plugins\remote-gamepad.dll') }
+            @{ Source = (Resolve-PackageFile 'plugins\RemoteGamepad\bin\Release\net471\Aasc.Streamer.Plugin.RemoteGamepad.dll' 'AASC\VirtualDesktopStreamer\plugins\remote-gamepad.dll'); Target = (Join-Path $PluginHome 'plugins\remote-gamepad.dll') }
         )
     }
     foreach ($entry in $sources) { $entry.Hash = (Get-FileHash -LiteralPath $entry.Source -Algorithm SHA256).Hash }

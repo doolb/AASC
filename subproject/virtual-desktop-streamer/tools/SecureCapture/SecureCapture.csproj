@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net471</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Aasc.SecureCapture</AssemblyName>
+    <DefineConstants>$(DefineConstants);SECURE_CAPTURE_WORKER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.ServiceProcess" />
+    <Compile Include="../../plugins/RemoteGamepad/DirectScreenCapture.cs" Link="DirectScreenCapture.cs" />
+    <Compile Include="../../plugins/RemoteGamepad/DesktopFrameCache.cs" Link="DesktopFrameCache.cs" />
+    <Compile Include="../../plugins/RemoteGamepad/DxgiCaptureSession.cs" Link="DxgiCaptureSession.cs" />
+    <Compile Include="../../plugins/RemoteGamepad/InputDesktop.cs" Link="InputDesktop.cs" />
+    <Compile Include="../../plugins/RemoteGamepad/SecureCaptureWire.cs" Link="SecureCaptureWire.cs" />
+  </ItemGroup>
+</Project>

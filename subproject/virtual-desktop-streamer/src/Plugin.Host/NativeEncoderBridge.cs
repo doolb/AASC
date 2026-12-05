@@ -56,6 +56,14 @@ namespace Aasc.Streamer.Plugin.Host
             vendor=assembly.ManifestModule;
             type.GetField("Create")!.SetValue(null,new Func<object,object>(Wrap));
             type.GetField("Dispatch")!.SetValue(null,new Func<object,int,object[],object?>(Dispatch));
+            var captureHook=type.GetField("FrameCaptured");
+            NativeFrameGate.Supported=captureHook!=null;
+            captureHook?.SetValue(null,new Action<object,object>(FrameCaptured));
+        }
+        private static void FrameCaptured(object encoder,object source)
+        {
+            if(!States.TryGetValue(encoder,out State? state)) return;
+            lock(state) state.FrameGate?.Capture(source);
         }
         public static object Wrap(object original)
         {
@@ -63,12 +71,17 @@ namespace Aasc.Streamer.Plugin.Host
             // 首阶段只支持主桌面，附加显示器继续使用原厂编码器。
             if(Convert.ToInt32(vendor.ResolveField(0x04014D99)!.GetValue(original))!=0) return original;
             bool enabled;lock(PolicyGate) enabled=computeEnabled;
-            if(!enabled) {Selected("native");Log("original encoder selected: compute disabled");return original;}
-            if(!HostVideoEncoders.Available) {Selected("native","compute_provider_unavailable");Log("original encoder selected: compute provider unavailable");return original;}
+            bool useCompute=enabled && HostVideoEncoders.Available;
+            if(!useCompute)
+            {
+                Selected("native",enabled?"compute_provider_unavailable":"");
+                Log("original encoder selected: "+(enabled?"compute provider unavailable":"compute disabled"));
+                if(!NativeFrameGate.Available) return original;
+            }
             object proxy=Activator.CreateInstance(vendor.Assembly.GetType(AdapterType)!)!;
             CopyBase(original,proxy);
-            States.Add(proxy,new State(original));
-            Log("plugin encoder selected");
+            States.Add(proxy,new State(original,useCompute));
+            Log(useCompute?"plugin encoder selected":"original encoder wrapped with frame-gate");
             return proxy;
         }
         private static void CopyBase(object from,object to)
@@ -84,6 +97,12 @@ namespace Aasc.Streamer.Plugin.Host
                 if(token==0x0602153E)
                 {
                     state.Close();
+                    if(!state.PreferCompute)
+                    {
+                        CopyBase(owner,state.Original);
+                        object? result=InvokeOriginal(state,token,arguments);
+                        CopyBase(state.Original,owner);return result;
+                    }
                     try { state.Start(owner,arguments); }
                     catch(Exception ex)
                     {
@@ -95,12 +114,18 @@ namespace Aasc.Streamer.Plugin.Host
                     return null;
                 }
                 if(token==0x0602154D) { state.Close(); ((IDisposable)state.Original).Dispose(); return null; }
-                if(state.Session==null) return InvokeOriginal(state,token,arguments);
+                if(token==0x06021540)
+                {
+                    var gate=state.FrameGate;
+                    if(gate!=null && !gate.Prepare(arguments[0],(bool)arguments[1])) return true;
+                    bool result=state.Session!=null?state.Submit(owner,arguments[0],(bool)arguments[1]):(bool)ForwardOriginal(owner,state,token,arguments)!;
+                    gate?.Complete(result);return result;
+                }
+                if(state.Session==null) { if(token==0x06021542) state.Close();return ForwardOriginal(owner,state,token,arguments); }
                 switch(token)
                 {
                     case 0x06021533: return state.Texture;
                     case 0x06021534: return state.Target;
-                    case 0x06021540: return state.Submit(owner,arguments[0],(bool)arguments[1]);
                     case 0x06021541: throw new NotSupportedException("插件编码首阶段仅主桌面");
                     case 0x0602153F: return null; // 当前能力固定H264全IDR，不假装支持其他codec或动态码率。
                     case 0x06021542: state.Close(); return null;
@@ -109,6 +134,13 @@ namespace Aasc.Streamer.Plugin.Host
             }
         }
         private static object? InvokeOriginal(State state,int token,object[] arguments) => vendor!.ResolveMethod(token)!.Invoke(state.Original,arguments);
+        private static object? ForwardOriginal(object owner,State state,int token,object[] arguments)
+        {
+            // 厂商非虚基类成员仍在代理对象上更新配置；转发前后同步基类字段。
+            CopyBase(owner,state.Original);
+            object? result=InvokeOriginal(state,token,arguments);
+            CopyBase(state.Original,owner);return result;
+        }
         private static object Call(object target,string name,params object[] arguments)
         {
             var method=target.GetType().GetMethods().Single(m=>m.Name==name && !m.IsGenericMethod &&
@@ -125,6 +157,9 @@ namespace Aasc.Streamer.Plugin.Host
         private sealed class State
         {
             public readonly object Original;
+            public readonly bool PreferCompute;
+            private NativeFrameGate? frameGate;
+            public NativeFrameGate? FrameGate => NativeFrameGate.Available ? frameGate ?? (frameGate=new NativeFrameGate(Log)) : null;
             public IPluginVideoEncoderSession? Session;
             public object? Texture,Target;
             private object? mutex;
@@ -134,7 +169,7 @@ namespace Aasc.Streamer.Plugin.Host
             private object[]? initialization;
             private long timingFrames;
             private double handoffTotal,callTotal,acquireTotal,sendTotal,nativeTotal;
-            public State(object original) { Original=original; }
+            public State(object original,bool preferCompute) { Original=original;PreferCompute=preferCompute; }
             public void Start(object owner,object[] args)
             {
                 initialization=args;
@@ -222,6 +257,7 @@ namespace Aasc.Streamer.Plugin.Host
             }
             public void Close()
             {
+                frameGate?.Dispose();frameGate=null;
                 if(timingFrames>0)
                 {
                     Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
