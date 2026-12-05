@@ -21,6 +21,18 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
       return Object.freeze({status:0,type:1,start:index,length:end-index,attribute:0,flags:0,end});
     }
   }
+  // 已覆盖的中文终止标点后，原扫描器会预读完整的普通后词。
+  if(index>0&&special&&(text[index-1]==='。'||text[index-1]==='！')){
+    const context=/^[\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*[。！]([A-Za-z0-9\u4e00-\u9fa5]+)$/u.exec(text);
+    const word=context?.[1];
+    if(word&&index===text.length-word.length){
+      matchNativeSentenceSpecial('A',special);
+      if(!special.entries.some((entry)=>word.startsWith(entry)||entry.startsWith(word))){
+        const attribute=(/[A-Za-z\u4e00-\u9fa5]/u.test(word)?1:0)|(/[0-9]/u.test(word)?2:0);
+        return Object.freeze({status:0,type:3,start:index,length:word.length,attribute,flags:0,end:text.length});
+      }
+    }
+  }
   // 受限中文后词必须紧接已核对空白，且整个上下文不含标点或其他 Unicode。
   if(index>0&&special&&/[ \t]/u.test(text[index-1])&&/^[A-Za-z0-9\u4e00-\u9fa5 \t]+$/u.test(text)){
     const suffix=text.slice(index),word=/^[\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*(?=$|[ \t])/u.exec(suffix)?.[0];
