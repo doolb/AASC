@@ -179,14 +179,22 @@ Java_com_aasc_display_MnnLlmEngine_nativeGenerate(
         if (baselineConfig.empty()) {
             baselineConfig = json::parse(session->getLlm()->dump_config(), nullptr, false);
         }
+        bool effectiveThinking = true;
         if (!baselineConfig.is_discarded() && !baselineConfig.empty()) {
+            if (baselineConfig.contains("jinja") && baselineConfig["jinja"].is_object()
+                    && baselineConfig["jinja"].contains("context") && baselineConfig["jinja"]["context"].is_object()
+                    && baselineConfig["jinja"]["context"].contains("enable_thinking")
+                    && baselineConfig["jinja"]["context"]["enable_thinking"].is_boolean()) {
+                effectiveThinking = baselineConfig["jinja"]["context"]["enable_thinking"].get<bool>();
+            }
             const bool hasThinkingOption = !generation_options.is_discarded()
                     && generation_options.contains("enable_thinking")
                     && generation_options["enable_thinking"].is_boolean();
+            if (hasThinkingOption) {
+                effectiveThinking = generation_options["enable_thinking"].get<bool>();
+            }
             const json config = hasThinkingOption
-                    ? createThinkingConfig(
-                            baselineConfig,
-                            generation_options["enable_thinking"].get<bool>())
+                    ? createThinkingConfig(baselineConfig, effectiveThinking)
                     : baselineConfig;
             if (!session->getLlm()->set_config(config.dump())) {
                 throw std::runtime_error("MNN-LLM 思考配置应用失败");
@@ -199,11 +207,11 @@ Java_com_aasc_display_MnnLlmEngine_nativeGenerate(
                 ? env->GetMethodID(listenerClass, "onProgress", "(Ljava/lang/String;Z)Z")
                 : nullptr;
         std::string completeText;
-        session->ResponseWithHistory(history, [&](const std::string& chunk, bool isEop) {
-            if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) return true;
-            if (!isEop) completeText += chunk;
+        bool needThinkPrefix = effectiveThinking;
+        auto emitChunk = [&](const std::string& text, bool isEop) -> bool {
+            if (!isEop) completeText += text;
             if (listener && progressMethod) {
-                jstring chunkString = isEop ? nullptr : env->NewStringUTF(chunk.c_str());
+                jstring chunkString = isEop ? nullptr : env->NewStringUTF(text.c_str());
                 const jboolean stop = env->CallBooleanMethod(listener, progressMethod, chunkString, isEop);
                 if (chunkString) env->DeleteLocalRef(chunkString);
                 if (env->ExceptionCheck()) {
@@ -214,6 +222,17 @@ Java_com_aasc_display_MnnLlmEngine_nativeGenerate(
                 return stop == JNI_TRUE;
             }
             return false;
+        };
+        session->ResponseWithHistory(history, [&](const std::string& chunk, bool isEop) {
+            if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) return true;
+            // 思考模式下 prompt 末尾已含 <think>\n，若首个生成片段未带 <think> 则与桌面 GPU 一致补发开头标签
+            if (!isEop && needThinkPrefix && !chunk.empty()) {
+                needThinkPrefix = false;
+                if (chunk.rfind("<think>", 0) != 0) {
+                    if (emitChunk("<think>\n", false)) return true;
+                }
+            }
+            return emitChunk(chunk, isEop);
         });
         return env->NewStringUTF(completeText.c_str());
     } catch (const std::exception& error) {

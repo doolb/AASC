@@ -3,7 +3,8 @@
 ## PC GPU 轻量采样器防复读与 `</think>` 修复（2026-12-05）
 
 - `Qwen35VkRuntime` 暴露只读 `logits_ptr()`（直接映射 host-visible `buf_logits_`，零拷贝），`src/native/gpu-inference/llm-worker.cpp` 读取模型 `config.json` 的 `penalty`（默认 `1.1`）、`temperature`（沿用模型配置）、`topK`（`20`）、`topP`（`0.95`），在每次 decode 时对最近 128 个已生成 token 施加 repetition penalty 并执行 Top-K + Temperature + Top-P 采样，解决 Qwen3.5-0.8B 思考模式在纯 greedy argmax 下易陷入复读死循环的问题。
-- 由于 MNN 3.6.1 的 `PipelineTokenizer`（`tokenizer.mtok`）未将 `added_tokens` 中的 `</think>`（token `248069`）纳入 `BPEModel::id_to_token_`，导致 `decode(248069)` 返回空串，现将默认模型 `config.json` 的 `tokenizer_file` 切回 `"tokenizer.txt"`，并将 `llm-worker.cpp` 的 `resolveTokenizerPath` 默认回退顺序调整为优先 `tokenizer.txt` → 再回退 `tokenizer.mtok`，同时确保 PC GPU 与 Android 端思考模式完整输出 `</think>`。详见 `docs/task/2026-12-05_PC_GPU采样器防复读与think标签修复.md`。
+- 由于 MNN 3.6.1 的 `PipelineTokenizer`（`tokenizer.mtok`）未将 `added_tokens` 中的 `</think>`（token `248069`）纳入 `BPEModel::id_to_token_`，导致 `decode(248069)` 返回空串，现将默认模型 `config.json` 的 `tokenizer_file` 切回 `"tokenizer.txt"`，并将 `llm-worker.cpp` 的 `resolveTokenizerPath` 默认回退顺序调整为优先 `tokenizer.txt` → 再回退 `tokenizer.mtok`，同时确保 PC GPU 与 Android 端思考模式完整输出 `</think>`。
+- 默认模型 `llm_config.json` 的 `jinja.chat_template` 末尾改为按 `enable_thinking` 条件分支（关闭时注入 `<think>\n\n</think>\n\n`，开启时注入 `<think>\n`）；Android 端 `aasc_mnn_jni.cpp` 在开启思考且首个输出不以 `<think>` 开头时与 PC GPU 一致补发 `<think>\n`，确保两端输出格式统一。详见 `docs/task/2026-12-05_PC_GPU采样器防复读与think标签修复.md`。
 
 ## PC GPU 动态 KV Cache 扩容与 token 上限对齐 Android（2026-12-05）
 

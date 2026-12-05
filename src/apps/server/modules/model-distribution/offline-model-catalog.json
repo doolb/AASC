@@ -301,8 +301,8 @@
         },
         {
           "name": "llm_config.json",
-          "size": 5053,
-          "sha256": "4bd043cad1e9e167b483be4cea67d839719087abf6179cb3ff045f970fcf873f",
+          "size": 5221,
+          "sha256": "a51ddf083aead2a591c75f409bdfcff8f39ab6d8208a67ca9887d9c6e5119d51",
           "path": "llm/qwen3.5-0.8b-claude-opus-distilled-mnn/llm_config.json"
         },
         {
@@ -330,7 +330,7 @@
           "path": "llm/qwen3.5-0.8b-claude-opus-distilled-mnn/visual.mnn.weight"
         }
       ],
-      "totalBytes": 551174016
+      "totalBytes": 551174184
     },
     {
       "modelId": "ernie-4.5-0.3b-pt-mnn",

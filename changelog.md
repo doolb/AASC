@@ -9,6 +9,11 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-05] 将默认模型 `llm_config.json` 的 `chat_template` 改为按 `enable_thinking` 条件分支，并对齐 Android 端 `aasc_mnn_jni.cpp` 思考模式的 `<think>\n` 开头输出。
+  - 修改 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/llm_config.json`：末尾由无条件 `<|im_start|>assistant\n<think>\n` 改为按 `enable_thinking` 条件注入（关闭时 `<think>\n\n</think>\n\n`，开启时 `<think>\n`），同步更新 `.manifest.json`、三份模型清单及单测断言（`totalBytes: 551174184`）。
+  - 修改 `src/apps/android-display/app/src/main/cpp/aasc_mnn_jni.cpp`：开启思考且首个生成片段未以 `<think>` 开头时自动补发 `<think>\n`，与 PC GPU 输出格式保持一致。
+  - `npm run test:gpu-inference`（28/28）与 `tests/llm-local-routing.test.js` + `tests/llm-thinking-image.test.js`（20/20）全通过；Intel HD 610 实测新条件模板 `thinking: true`（21 prompt tokens）与 `thinking: false`（23 prompt tokens）均正常解析生效。同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`。
+
 - ✅ [2026-12-05] 修复 PC GPU 思考模式复读循环与缺少 `</think>` 标签的问题，新增轻量采样器并将默认分词器切回 `tokenizer.txt`。
   - `3rd/mnn-llm-test/vk_llm/qwen35_vk.h` 暴露只读 `logits_ptr()`；`src/native/gpu-inference/llm-worker.cpp` 新增 `loadSamplerConfig` 与 `sampleNextToken`（最近 128 token repetition penalty + Top-K + Temperature + Top-P，思考模式默认 `temperature=0.6`、非思考模式上限 `0.3`），`src/apps/server/modules/llm/desktop-llm-executor.js` 透传请求 `temperature`/`top_p`。
   - 针对 MNN 3.6.1 `PipelineTokenizer`（`tokenizer.mtok`）无法解码 `added_tokens` 中 `</think>`（248069）的问题，将默认模型 `config.json` 的 `tokenizer_file` 切回 `"tokenizer.txt"`、`temperature` 调整为 `0.6`，`resolveTokenizerPath` 调整为优先 `tokenizer.txt` → 再回退 `tokenizer.mtok`，并同步更新 `.manifest.json`、三份模型清单及单测断言。

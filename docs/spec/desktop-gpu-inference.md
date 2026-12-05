@@ -21,8 +21,13 @@ resolveTokenizerPath(directory, configPath)
   → 优先 config.json 的 tokenizer_file（若存在）
   → 否则依次回退 tokenizer.txt → tokenizer.mtok
 
-默认模型 config.json
-  → tokenizer_file = "tokenizer.txt"，同步更新 .manifest.json 与三份模型清单摘要
+默认模型 config.json / llm_config.json
+  → config.json: tokenizer_file = "tokenizer.txt", temperature = 0.6
+  → llm_config.json: chat_template 末尾按 enable_thinking 条件分支：
+      → enable_thinking is defined and not enable_thinking → "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+      → 否则 → "<|im_start|>assistant\n<think>\n"
+  → Android aasc_mnn_jni.cpp: 开启思考且首 chunk 未以 "<think>" 开头时先补发 "<think>\n"，与 PC GPU 输出对齐
+  → 同步更新 .manifest.json 与三份模型清单摘要
 ```
 
 ## PC GPU 动态 KV Cache 扩容与 token 上限对齐 Android（2026-12-05）
