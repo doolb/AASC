@@ -112,7 +112,13 @@ namespace Aasc.Streamer.Plugin.Host
                 {
                     int current = layout.Keyboard + other;
                     if (frame[current + 2] == 0) { if (empty < 0) empty = current; continue; }
-                    if (frame[current] == overlay[from] && frame[current + 1] == overlay[from + 1]) { exists = true; break; }
+                    if (frame[current] == overlay[from] && frame[current + 1] == overlay[from + 1])
+                    {
+                        // 透传长按重复 Pressed(2) 标志位，不覆盖原有 Down(1) 状态。
+                        frame[current + 2] |= (byte)(overlay[from + 2] & 2);
+                        exists = true;
+                        break;
+                    }
                 }
                 if (!exists) Buffer.BlockCopy(overlay, from, frame, empty, 3);
             }

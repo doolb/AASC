@@ -26,6 +26,27 @@ namespace Aasc.Streamer.Plugin.Sdk
         HostGamepadFeedback? ReadInputFeedback();
     }
 
+    /// <summary>可选原协议用户名认证接口，供媒体控制端口复用 Streamer 已配置的账号集合。</summary>
+    public interface IHostAccountAuthentication
+    {
+        bool AuthenticateAccount(string account);
+    }
+
+    /// <summary>可选剪贴板会话接口，旧插件与测试替身无需强制实现。</summary>
+    public interface IHostClipboardSession
+    {
+        HostClipboardSnapshot? GetClipboardText();
+        void SetClipboardText(string text);
+        HostClipboardSnapshot? ReadClipboardChange(long lastSequence);
+    }
+
+    [Serializable]
+    public sealed class HostClipboardSnapshot
+    {
+        public long Sequence { get; set; }
+        public string Text { get; set; } = "";
+    }
+
     /// <summary>主域启动原厂本地会话；密钥只在受管插件与本机工作进程之间使用，不发给网络客户端。</summary>
     public interface IHostNativePeerSession
     {
@@ -57,6 +78,8 @@ namespace Aasc.Streamer.Plugin.Sdk
         public bool Gamepad { get; set; }
         public bool Rumble { get; set; }
         public bool NativePeer { get; set; }
+        public bool Clipboard { get; set; }
+        public bool TextInput { get; set; }
         public string ListenAddress { get; set; } = "127.0.0.1";
         public int ManagementPort { get; set; } = 38890;
         public string? UnavailableReason { get; set; }
@@ -71,7 +94,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public string Encoding { get; set; } = "pcm-s16le";
     }
 
-    public enum HostInputKind { KeyDown, KeyUp, MouseMove, MouseDown, MouseUp, Scroll, Gamepad, ReleaseAll, MouseRelative }
+    public enum HostInputKind { KeyDown, KeyUp, MouseMove, MouseDown, MouseUp, Scroll, Gamepad, ReleaseAll, MouseRelative, TextInput }
 
     [Serializable]
     public sealed class HostInputCommand
@@ -88,5 +111,6 @@ namespace Aasc.Streamer.Plugin.Sdk
         public int LeftY { get; set; }
         public int RightX { get; set; }
         public int RightY { get; set; }
+        public string? Text { get; set; }
     }
 }

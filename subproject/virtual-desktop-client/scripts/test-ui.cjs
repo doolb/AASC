@@ -9,17 +9,20 @@ const puppeteer=require('puppeteer');
 (async()=>{
  const html=await fs.readFile(path.join(__dirname,'../web/index.html'));
  const server=http.createServer((_request,response)=>{response.setHeader('Content-Type','text/html; charset=utf-8');response.end(html);});
- const sockets=new WebSocketServer({server});const messages=[];const snapshotReplies=[];let config={autoSleep:false,browserBandwidth:"low300",mediaSource:"auto",encodingResolution:"720p",maxWidth:0,maxHeight:0};
+ const sockets=new WebSocketServer({server});const messages=[];const snapshotReplies=[];let hostClipboard='宿主初始文本';let clipSeq=1;let config={autoSleep:false,browserBandwidth:"low300",mediaSource:"auto",encodingResolution:"720p",maxWidth:0,maxHeight:0};
  sockets.on('connection',socket=>socket.on('message',data=>{
   const message=JSON.parse(String(data));messages.push(message);const send=value=>socket.send(JSON.stringify(value));
   switch(message.type){
-   case 'session.authenticate':send({type:'session.ready',video:true,webrtc:true,audio:true,gamepad:true,power:true,telemetry:true});send({type:'config.current',data:JSON.stringify(config)});break;
+   case 'session.authenticate':hostClipboard='宿主初始文本';clipSeq=1;send({type:'session.ready',video:true,webrtc:true,audio:true,gamepad:true,power:true,telemetry:true,textInput:true,clipboard:true});send({type:'config.current',data:JSON.stringify(config)});break;
    case 'config.set':
     for(const key of Object.keys(config))if(Object.hasOwn(message,key))config[key]=message[key];
     send({type:'config.current',id:'other-client',scope:message.scope,data:JSON.stringify(config)});
     send({type:'config.current',id:message.id,scope:message.scope,data:JSON.stringify(config)});break;
    case 'desktop.snapshot':socket.send(Buffer.from([3,1,2,3]));snapshotReplies.push(()=>send({type:'desktop.ready',id:message.id}));break;
    case 'telemetry.start':send({type:'telemetry.sample',data:JSON.stringify({cpuPercent:12.5,memoryUsedBytes:1024*1024,foregroundApp:'UI Test'})});break;
+   case 'clipboard.get':send({type:'clipboard.text',id:message.id,data:hostClipboard,sequence:clipSeq});break;
+   case 'clipboard.set':hostClipboard=message.data||'';clipSeq++;send({type:'clipboard.accepted',id:message.id,sequence:clipSeq});break;
+   case 'clipboard.subscribe':if(message.enabled!==false)send({type:'clipboard.text',id:message.id,data:hostClipboard,sequence:clipSeq});break;
   }
  }));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;
@@ -51,6 +54,24 @@ const puppeteer=require('puppeteer');
    await page.waitForFunction(()=>document.querySelector('#encodingNotice').textContent.includes('偶数'));
    assert.equal(messages.filter(m=>m.type==='config.set').length,saved);
    await page.click('#snapshot');await page.waitForFunction(()=>!!document.querySelector('#snapshotImage').src);assert.equal(await page.$eval('#videoStart',element=>element.disabled),true);snapshotReplies.shift()();await page.waitForFunction(()=>!document.querySelector('#videoStart').disabled);await page.click('[data-tool="input"]');await page.click('#shortcutKeys button');
+   const imeBefore=messages.length;
+   await page.evaluate(()=>{const input=document.querySelector('#textInput');input.value='你好中文🎉';input.dispatchEvent(new CompositionEvent('compositionend',{data:'你好中文🎉',bubbles:true}));});
+   await page.evaluate(()=>{const sink=document.querySelector('#imeSink');sink.value='画面中文上屏';sink.dispatchEvent(new CompositionEvent('compositionend',{data:'画面中文上屏',bubbles:true}));});
+   await page.click('#sendText');
+   const repeatBefore=messages.length;
+   await page.evaluate(()=>{const btn=Array.from(document.querySelectorAll('#shortcutKeys button')).find(b=>b.textContent==='W');btn.dispatchEvent(new PointerEvent('pointerdown',{pointerId:1,bubbles:true}));});
+   await new Promise(resolve=>setTimeout(resolve,520));
+   await page.evaluate(()=>{const btn=Array.from(document.querySelectorAll('#shortcutKeys button')).find(b=>b.textContent==='W');btn.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));});
+   assert.ok(messages.slice(repeatBefore).filter(m=>m.type==='input.send'&&m.kind==='KeyDown'&&m.code===87).length>=2,'快捷按键长按应触发多次 KeyDown');
+   assert.ok(messages.slice(repeatBefore).some(m=>m.type==='input.send'&&m.kind==='KeyUp'&&m.code===87),'快捷按键松开应发送 KeyUp');
+   await page.click('#clipboardPull');await page.waitForFunction(()=>document.querySelector('#clipboardPreview').value.includes('宿主初始文本'));
+   assert.equal(await page.$eval('#clipboardSync',element=>element.checked),true);
+   await page.evaluate(()=>{const ev=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(ev,'clipboardData',{value:{getData:type=>type==='text'||type==='text/plain'?'网页粘贴自动推宿主':''}});document.dispatchEvent(ev);});
+   await page.waitForFunction(()=>document.querySelector('#clipboardPreview').value.includes('网页粘贴自动推宿主'));
+   await page.evaluate(()=>{document.querySelector('#clipboardPreview').value='客户端回推文本';});
+   await page.click('#clipboardPush');await page.waitForFunction(()=>document.querySelector('#clipboardStatus').textContent.includes('已写入'));
+   assert.ok(messages.slice(imeBefore).some(m=>m.type==='input.send'&&m.kind==='TextInput'&&m.data==='你好中文🎉'));
+   await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Process',keyCode:229,isComposing:true,bubbles:true})));
    await page.click('[data-tool="gamepad"]');await page.click('#gamepad [data-button="4096"]');
    size=await dimensions();assert.ok(size.scroll<=size.width+1,JSON.stringify({viewport,screen:'workspace',size}));assert.ok(size.scrollHeight<=size.height+1,JSON.stringify({viewport,verticalOverflow:size}));
    await page.screenshot({path:path.join(output,`web-workspace-${viewport.width}.png`)});
@@ -69,8 +90,15 @@ const puppeteer=require('puppeteer');
    await page.click('#toggleTools');await page.click('#disconnect');await page.waitForFunction(()=>!document.querySelector('#connect').disabled);
   }
   assert.deepEqual(errors,[]);assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='KeyDown'));assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='KeyUp'));
+  assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='TextInput'&&message.data==='你好中文🎉'));
+  assert.ok(messages.some(message=>message.type==='input.send'&&message.kind==='TextInput'&&message.data==='画面中文上屏'));
+  assert.ok(!messages.some(message=>message.type==='input.send'&&message.kind==='KeyDown'&&message.code===229));
+  assert.ok(messages.some(message=>message.type==='clipboard.subscribe'&&message.enabled===true));
+  assert.ok(messages.some(message=>message.type==='clipboard.get'));
+  assert.ok(messages.some(message=>message.type==='clipboard.set'&&message.data==='网页粘贴自动推宿主'));
+  assert.ok(messages.some(message=>message.type==='clipboard.set'&&message.data==='客户端回推文本'));
   assert.ok(messages.filter(message=>message.type==='input.release').length>=8);assert.ok(!messages.some(message=>message.type==='video.start'||message.type==='rtc.offer'));
-  const report={passed:true,viewports:4,checks:['device-home','workspace-tools','no-page-overflow','token-cleared-not-stored','control-only-auth','shortcuts-gamepad','authoritative-config','seven-resolution-presets','custom-bounds-rejected','telemetry','input-release'],errors};
+  const report={passed:true,viewports:4,checks:['device-home','workspace-tools','no-page-overflow','token-cleared-not-stored','control-only-auth','shortcuts-gamepad','ime-text-input','clipboard-sync','authoritative-config','seven-resolution-presets','custom-bounds-rejected','telemetry','input-release'],errors};
   await fs.writeFile(path.join(output,'browser-ui.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
  }finally{await browser.close();for(const socket of sockets.clients)socket.terminate();await new Promise(resolve=>sockets.close(resolve));await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

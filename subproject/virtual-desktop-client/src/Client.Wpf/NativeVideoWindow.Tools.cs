@@ -2,13 +2,14 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace VirtualDesktopClient;
 
 public partial class NativeVideoWindow
 {
-    private sealed record WindowsPreferences(bool Dark=false,double Zoom=1,bool RelativeMouse=false,int Slot=0);
+    private sealed record WindowsPreferences(bool Dark=false,double Zoom=1,bool RelativeMouse=false,int Slot=0,bool SyncClipboard=true);
     private readonly string windowsPreferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","windows.json");
     private bool darkTheme,windowsToolsReady;
     private double uiZoom=1;
@@ -21,15 +22,15 @@ public partial class NativeVideoWindow
             StackPanel panel=new();panel.Children.Add(new TextBlock{Text=label});panel.Children.Add(value);panel.Children.Add(bar);panel.Children.Add(detail);
             Border card=new(){Child=panel,Padding=new Thickness(12),Margin=new Thickness(0,4,0,4),CornerRadius=new CornerRadius(9)};card.SetResourceReference(Border.BackgroundProperty,"ColorE8F2FF");MetricCards.Children.Add(card);metricCards[key]=(value,bar,detail);
         }
-        try{if(File.Exists(windowsPreferences)){WindowsPreferences? settings=JsonSerializer.Deserialize<WindowsPreferences>(File.ReadAllText(windowsPreferences));if(settings!=null){darkTheme=settings.Dark;uiZoom=double.IsFinite(settings.Zoom)?Math.Clamp(settings.Zoom,0.75,1.5):1;relativeMouse=settings.RelativeMouse;GamepadInput.Slot=(uint)Math.Clamp(settings.Slot,0,3);}}}
+        try{if(File.Exists(windowsPreferences)){WindowsPreferences? settings=JsonSerializer.Deserialize<WindowsPreferences>(File.ReadAllText(windowsPreferences));if(settings!=null){darkTheme=settings.Dark;uiZoom=double.IsFinite(settings.Zoom)?Math.Clamp(settings.Zoom,0.75,1.5):1;relativeMouse=settings.RelativeMouse;GamepadInput.Slot=(uint)Math.Clamp(settings.Slot,0,3);syncClipboard=settings.SyncClipboard;}}}
         catch(Exception){SetStatus("Windows 偏好读取失败，使用默认设置");}
-        GamepadSlot.SelectedIndex=(int)GamepadInput.Slot;RelativeMode.IsChecked=relativeMouse;AbsoluteMode.IsChecked=!relativeMouse;ApplyTheme();ApplyZoom();windowsToolsReady=true;
+        GamepadSlot.SelectedIndex=(int)GamepadInput.Slot;RelativeMode.IsChecked=relativeMouse;AbsoluteMode.IsChecked=!relativeMouse;SyncClipboardToggle.IsChecked=syncClipboard;ApplyTheme();ApplyZoom();UpdateTextClipboardControls();windowsToolsReady=true;
         TouchPad.LostKeyboardFocus+=(_,_)=>ReleaseInput();
         AddLog("客户端就绪；F1 查看操作帮助");
     }
     private void SaveWindowsPreferences()
     {
-        try{Directory.CreateDirectory(Path.GetDirectoryName(windowsPreferences)!);File.WriteAllText(windowsPreferences,JsonSerializer.Serialize(new WindowsPreferences(darkTheme,uiZoom,relativeMouse,(int)GamepadInput.Slot)));}
+        try{Directory.CreateDirectory(Path.GetDirectoryName(windowsPreferences)!);File.WriteAllText(windowsPreferences,JsonSerializer.Serialize(new WindowsPreferences(darkTheme,uiZoom,relativeMouse,(int)GamepadInput.Slot,syncClipboard)));}
         catch(Exception){SetStatus("无法保存 Windows 偏好");}
     }
     private void SaveMacClick(object sender,RoutedEventArgs e)
@@ -89,5 +90,176 @@ public partial class NativeVideoWindow
     {
         if(LeftTrigger==null||RightTrigger==null)return;
         virtualLt=(int)LeftTrigger.Value;virtualRt=(int)RightTrigger.Value;SendVirtualPad();
+    }
+    private async Task ConnectAuxiliaryPluginAsync(string host,int pluginPort,string account,int attempt)
+    {
+        if(string.IsNullOrWhiteSpace(account)||pluginPort is <1024 or >65535)return;
+        var aux=new VirtualDesktopClient.Shared.PluginSessionClient();
+        auxPlugin=aux;
+        aux.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))OnAuxiliaryMessage(message);});
+        aux.Failed=_=>Dispatcher.BeginInvoke(()=>{
+            if(!ReferenceEquals(auxPlugin,aux))return;
+            auxPluginReady=false;textInputSupported=clipboardSupported=false;UpdateTextClipboardControls();
+            ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
+        });
+        try
+        {
+            await aux.ConnectAsync(host,pluginPort,account,startVideo:false);
+            if(attempt!=generation||!ReferenceEquals(auxPlugin,aux)){await aux.DisposeAsync();return;}
+            auxPluginReady=true;OnAuxiliaryMessage(aux.Capabilities);
+        }
+        catch(Exception)
+        {
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
+            try{await aux.DisposeAsync();}catch(Exception){}
+        }
+    }
+    private void OnAuxiliaryMessage(JsonElement message)
+    {
+        try
+        {
+            switch(message.GetProperty("type").GetString())
+            {
+                case "session.ready":
+                    textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
+                    clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
+                    UpdateTextClipboardControls();
+                    if(clipboardSupported&&syncClipboard)_=SendPluginControlAsync(new{type="clipboard.subscribe",enabled=true});
+                    break;
+                case "clipboard.text":HandleRemoteClipboardMessage(message);break;
+                case "clipboard.accepted":ClipboardStatus.Text="已同步到宿主剪贴板";break;
+                case "operation.error":ClipboardStatus.Text="操作失败："+(message.TryGetProperty("error",out var err)?err.GetString():"");break;
+            }
+        }
+        catch(Exception){}
+    }
+    private async Task SendPluginControlAsync(object payload)
+    {
+        try
+        {
+            if(session!=null&&!session.Direct){if(sessionReady)await session.SendAsync(payload);return;}
+            if(auxPlugin!=null&&auxPluginReady)await auxPlugin.SendAsync(payload);
+        }
+        catch(Exception ex){ClipboardStatus.Text="发送失败："+ex.GetBaseException().Message;}
+    }
+    private void UpdateTextClipboardControls()
+    {
+        if(SendTextButton==null)return;
+        SendTextButton.IsEnabled=textInputSupported;
+        PullClipboardButton.IsEnabled=PushClipboardButton.IsEnabled=SyncClipboardToggle.IsEnabled=clipboardSupported;
+        if(!textInputSupported&&!clipboardSupported)
+            ClipboardStatus.Text=session==null?"等待连接宿主文本与剪贴板能力":(session.Direct?"等待辅助插件认证…":"当前宿主版本不支持中文与剪贴板");
+        else ClipboardStatus.Text="中文输入转发与剪贴板已就绪";
+    }
+    private bool textBoxComposing, isClearingTextInputBox;
+
+    private async void SendTextClick(object sender,RoutedEventArgs e)
+    {
+        if(!textInputSupported||string.IsNullOrEmpty(TextInputBox.Text))return;
+        string text=TextInputBox.Text;
+        await SendPluginControlAsync(new{type="input.send",kind="TextInput",data=text});
+        if(ImeLiveToggle?.IsChecked==true)ClearTextInputBox();
+    }
+    private async void TextInputBoxChanged(object sender,TextChangedEventArgs e)
+    {
+        if(isClearingTextInputBox||textBoxComposing||ImeLiveToggle?.IsChecked!=true)return;
+        if(!inputEnabled||!textInputSupported||string.IsNullOrEmpty(TextInputBox.Text))return;
+        string text=TextInputBox.Text;
+        ClearTextInputBox();
+        await SendPluginControlAsync(new{type="input.send",kind="TextInput",data=text});
+    }
+    private async void TextInputBoxPreviewKeyDown(object sender,KeyEventArgs e)
+    {
+        if(textBoxComposing||ImeLiveToggle?.IsChecked!=true||!inputEnabled||session==null)return;
+        if(e.Key==Key.Return&&Keyboard.Modifiers!=ModifierKeys.Shift)
+        {
+            e.Handled=true;
+            if(!string.IsNullOrEmpty(TextInputBox.Text)&&textInputSupported)
+            {
+                string text=TextInputBox.Text;ClearTextInputBox();
+                await SendPluginControlAsync(new{type="input.send",kind="TextInput",data=text});
+            }
+            else { Send(new{type="input.send",kind="KeyDown",code=13});await Task.Delay(30);Send(new{type="input.send",kind="KeyUp",code=13}); }
+        }
+        else if(e.Key==Key.Back&&string.IsNullOrEmpty(TextInputBox.Text))
+        {
+            e.Handled=true;
+            Send(new{type="input.send",kind="KeyDown",code=8});await Task.Delay(30);Send(new{type="input.send",kind="KeyUp",code=8});
+        }
+    }
+    private void ClearTextInputBox()
+    {
+        isClearingTextInputBox=true;
+        try { TextInputBox.Clear(); }
+        finally { isClearingTextInputBox=false; }
+    }
+    private async void PullClipboardClick(object sender,RoutedEventArgs e)
+    {
+        if(!clipboardSupported)return;
+        string id=Guid.NewGuid().ToString("N");pendingClipboardPullId=id;
+        await SendPluginControlAsync(new{type="clipboard.get",id});
+    }
+    private async void PushClipboardClick(object sender,RoutedEventArgs e)
+    {
+        if(!clipboardSupported)return;
+        string text=!string.IsNullOrEmpty(TextInputBox.Text)?TextInputBox.Text:(TryGetLocalClipboardText()??"");
+        if(text.Length==0){ClipboardStatus.Text="没有可发送的文本或剪贴板为空";return;}
+        lastSyncedClipboardText=text;
+        await SendPluginControlAsync(new{type="clipboard.set",id=Guid.NewGuid().ToString("N"),data=text});
+    }
+    private async void SyncClipboardClick(object sender,RoutedEventArgs e)
+    {
+        syncClipboard=SyncClipboardToggle.IsChecked==true;
+        if(windowsToolsReady)SaveWindowsPreferences();
+        if(clipboardSupported)await SendPluginControlAsync(new{type="clipboard.subscribe",enabled=syncClipboard});
+    }
+    private void HandleRemoteClipboardMessage(JsonElement message)
+    {
+        string text=message.TryGetProperty("data",out var value)?value.GetString()??"":"";
+        string? id=message.TryGetProperty("id",out var replyId)?replyId.GetString():null;
+        bool manual=id!=null&&id==pendingClipboardPullId;
+        if(manual)pendingClipboardPullId=null;
+        lastSyncedClipboardText=text;
+        if(manual)TextInputBox.Text=text;
+        if((syncClipboard||manual)&&text.Length>0)SetLocalClipboardText(text);
+        ClipboardStatus.Text=text.Length==0?"宿主剪贴板为空":$"已获取宿主剪贴板（{text.Length} 字）";
+    }
+    private nint WindowClipboardHook(nint hwnd,int msg,nint wParam,nint lParam,ref bool handled)
+    {
+        if(msg==0x031D&&syncClipboard&&clipboardSupported&&!isWritingLocalClipboard)
+            Dispatcher.BeginInvoke(SyncLocalClipboardToHost);
+        return nint.Zero;
+    }
+    private void SyncLocalClipboardToHost()
+    {
+        if(!syncClipboard||!clipboardSupported||isWritingLocalClipboard)return;
+        string? local=TryGetLocalClipboardText();
+        if(string.IsNullOrEmpty(local)||local==lastSyncedClipboardText||local.Length>262144)return;
+        lastSyncedClipboardText=local;
+        _=SendPluginControlAsync(new{type="clipboard.set",data=local});
+    }
+    private static string? TryGetLocalClipboardText()
+    {
+        for(int attempt=0;attempt<5;attempt++)
+        {
+            try{return Clipboard.ContainsText()?Clipboard.GetText():null;}
+            catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
+            catch(Exception){return null;}
+        }
+        return null;
+    }
+    private void SetLocalClipboardText(string text)
+    {
+        isWritingLocalClipboard=true;
+        try
+        {
+            for(int attempt=0;attempt<5;attempt++)
+            {
+                try{Clipboard.SetText(text);return;}
+                catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
+                catch(Exception){return;}
+            }
+        }
+        finally{isWritingLocalClipboard=false;}
     }
 }

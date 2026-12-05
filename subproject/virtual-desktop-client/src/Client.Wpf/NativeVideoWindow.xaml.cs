@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 using VirtualDesktopClient.Shared;
 using NAudio.Wave;
@@ -22,6 +23,9 @@ public partial class NativeVideoWindow : Window
     private WaveOutEvent? soundOutput;
     private bool closing,closed,connecting;
     private int generation;
+    private PluginSessionClient? auxPlugin;
+    private bool auxPluginReady,textInputSupported,clipboardSupported,syncClipboard=true,touchPadImePending,isWritingLocalClipboard;
+    private string? lastSyncedClipboardText,pendingClipboardPullId;
     private bool left,right,middle,x1,x2,padConnected;
     private uint previousPad=uint.MaxValue;
     private long rumbleUntil,metricsTime,previousFrames,previousGeneratedFrames,previousBytes,audioBytes;
@@ -36,21 +40,37 @@ public partial class NativeVideoWindow : Window
     private readonly int[] initialGc=[GC.CollectionCount(0),GC.CollectionCount(1),GC.CollectionCount(2)];
     [DllImport("user32.dll")]private static extern uint MapVirtualKey(uint key,uint mode);
     [DllImport("user32.dll")]private static extern bool GetClientRect(nint window,out Vortice.RawRect rect);
+    [DllImport("user32.dll",SetLastError=true)]private static extern bool AddClipboardFormatListener(nint window);
+    [DllImport("user32.dll",SetLastError=true)]private static extern bool RemoveClipboardFormatListener(nint window);
+    private System.Windows.Interop.HwndSource? windowSource;
+    private bool clipboardListenerAdded;
 
     public NativeVideoWindow(string address="192.168.1.101",int port=38960,string token="",bool automatic=false,string? probeReport=null,string? directAccount=null)
     {
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
-        VideoContainer.Child=video;video.InputMessage=HandleInput;
+        VideoContainer.Child=video;video.InputMessage=HandleInput;video.TextInput=text=>SendTextInput(text);
         if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();
         if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
         UpdateConnectionMode();
         Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
+        Activated+=(_,_)=>SyncLocalClipboardToHost();
         Deactivated+=(_,_)=>ReleaseInput();
+        SourceInitialized+=(_,_)=>{
+            windowSource=PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+            if(windowSource!=null){
+                windowSource.AddHook(WindowClipboardHook);
+                clipboardListenerAdded=AddClipboardFormatListener(windowSource.Handle);
+            }
+        };
         PreviewKeyDown+=LocalKeyDown;
+        PreviewTextInput+=WindowPreviewTextInput;
+        TextCompositionManager.AddPreviewTextInputStartHandler(TextInputBox,(_,__)=>textBoxComposing=true);
+        TextCompositionManager.AddPreviewTextInputHandler(TextInputBox,(_,__)=>textBoxComposing=false);
         Loaded+=async(_,_)=>{poll.Tick+=Poll;poll.Start();if(automatic)await ConnectAsync();};
         Closing+=async(_,e)=>{
             if(closed)return;e.Cancel=true;if(closing)return;closing=true;poll.Stop();
+            if(clipboardListenerAdded&&windowSource!=null){clipboardListenerAdded=false;RemoveClipboardFormatListener(windowSource.Handle);windowSource.RemoveHook(WindowClipboardHook);}
             try { await DisconnectAsync(); }
             catch(Exception error) { WriteProbe(false,error.ToString()); }
             // 清理可能同步完成；必须等 Closing 事件退栈后再发起真正关闭。
@@ -80,7 +100,9 @@ public partial class NativeVideoWindow : Window
             current.Failed=error=>Fail(error,attempt);Status.Text=IsDirectMode?"正在连接原协议…":"正在认证插件…";
             await current.ConnectAsync(Address.Text,port,credential,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(session,current))return;
+            string connectedCredential=credential;
             sessionReady=true;OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=false;
+            if(current.Direct)_=ConnectAuxiliaryPluginAsync(Address.Text.Trim(),int.TryParse(Port.Text,out int pluginPort)&&pluginPort is >=1024 and <=65535?pluginPort:38960,connectedCredential,attempt);
             ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
@@ -100,7 +122,9 @@ public partial class NativeVideoWindow : Window
         SetDeviceConnected(false);
         videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
         ReleaseInput();sessionReady=false;credential="";Token.Clear();
+        auxPluginReady=false;textInputSupported=clipboardSupported=false;lastSyncedClipboardText=pendingClipboardPullId=null;UpdateTextClipboardControls();
         generation++;
+        var aux=auxPlugin;auxPlugin=null;if(aux!=null)try{await aux.DisposeAsync();}catch(Exception){}
         var current=session;session=null;await StopPlaybackAsync();
         if(current!=null)await current.DisposeAsync();
         ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=true;

@@ -1,5 +1,24 @@
 # 变更记录
 
+### 文本复制、中文输入与原协议用户名认证
+
+- ✅ [2026-12-05] 修复宿主 `TextInput` 在管理员前台窗口触发 UIPI 拦截（`Win32Exception`）导致中文无法上屏并断开 WebSocket 会话的问题，同步分发目录并部署本机 `61`。
+  - 修改 `src/Plugin.Host/Win32TextClipboard.cs`（异常附带 `NativeErrorCode` 与 `sent/batch.Length`）、`src/Plugin.Host/NativeMediaBackend.cs`（`SendUnicodeText` 遇 `Win32Exception` 自动回退临时剪贴板 + `SYSTEM` 级 `Ctrl+V` 并恢复原剪贴板）与 `plugins/RemoteGamepad/RemoteGamepadPlugin.cs`（`input.send` 捕获 `Win32Exception`/`TimeoutException` 返回 `operation.error` 不断连）；同步 `docs/design/`、`docs/spec/`、`docs/self-test.md`。
+  - `npm run build`（0 错误）、`npm test`（`HostTests` 400 项）通过；已同步 `withplugin`（`Host` `771317a2d165`、`Sdk` `bc5b71eaa3c9`、`remote-gamepad.dll` `039a128cdc0f`）并部署本机 `61`，以管理员权限重启 `VirtualDesktop.Streamer.exe`，`38890` 三个插件均 `running: true`、`38960` 返回 HTTP 200。
+- ✅ [2026-12-05] 重新构建并打包最新服务端产物（内嵌含 `#imeSink` 与快捷键长按的最新版网页端），同步至分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin` 并部署到本机 `192.168.1.61`。
+  - 产出并核对 SHA-256：`VirtualDesktop.Streamer.exe`（`d00043669e6c`）、`Aasc.Streamer.Plugin.Host.dll`（`1ae5f4fc772b`）、`Aasc.Streamer.Plugin.Sdk.dll`（`0424bc8bebaa`）、`remote-gamepad.dll`（`030bd6b64cc9`）；同步 `patch-manifest.json` 并清理临时 `artifacts/patched-media`。
+  - 已部署本机 `61` 并以非管理员标准用户重启 `VirtualDesktop.Streamer.exe`（PID `20308`），`http://127.0.0.1:38890/plugins` 确认三个插件均 `running: true`，`http://127.0.0.1:38960/` 返回 HTTP 200 且确认包含 `#imeSink`。
+- ✅ [2026-12-05] 补强键盘长按 `Pressed(2)` 连发脉冲与 `input.send` 会话容错。
+  - 修改 `src/Plugin.Host/NativeMediaBackend.cs`（`KeyDown` 为目标扫描码写入 `3` 并在写入/发布后复位为 `1`）、`src/Plugin.Host/NativeInputMerge.cs`（同键已存在槽位按位合并 `Pressed` 标志）、`plugins/RemoteGamepad/RemoteGamepadPlugin.cs`（`input.send` 遇租约忙或参数异常回传 `operation.error` 而不断开控制/辅助 WebSocket 通道）及 `tests/HostTests/NativeInputMergeChecks.cs`；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
+  - `npm run build`（0 错误）与 `npm test`（`HostTests` 400 项）通过；真实 Windows 交互桌面端到端长按与 IME 上屏待部署后验收。
+- ✅ [2026-12-05] 为 `61`（`STEAMDECK\as`）补充 `http://+:38890/` 与 `http://+:38960/` HTTP.sys URL ACL，解决非管理员标准用户启动 `VirtualDesktop.Streamer.exe` 时管理与媒体端口绑定被拒问题；以受限用户重启 `VirtualDesktop.Streamer.exe`（PID `15640`）验证 `38890`/`38960` 正常监听且 `ws://192.168.1.61:38960/session` 使用 `dwgx` 认证成功（同步移除 `todo.md` 中旧的 `61` URL ACL 待办）。
+- ✅ [2026-12-05] 复制最新 Host/SDK/RemoteGamepad、`patch-manifest.json` 到分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin` 并部署到本机 `192.168.1.61`。
+  - 通过 `npm run patch:media` 生成匹配副本（`VirtualDesktop.Streamer.exe` `d00043669e6c` 不变，`Host` `f0a87995fe32`、`Sdk` `4a9d01fec3fd`、`remote-gamepad.dll` `46449b00264d`）；`install-binaries-windows.ps1` 部署到 `61`（备份在 `D:\AASC-Data\Tools\StreamerBackups\binaries-20261205-093404-2dc5bb5e`），`38890` 校验三个插件运行正常。
+  - 在 `61` 实机启动 `VirtualDesktop.Streamer.exe` 验证：`http://127.0.0.1:38960/` 返回 200，`ws://192.168.1.61:38960/session` 拒绝未知账号并接受原协议 `dwgx` 用户名认证，`session.ready` 返回 `clipboard=true`/`textInput=true`，`CF_UNICODETEXT` 剪贴板写入/回读与原值恢复通过（测试用临时进程随后停止）；`Win32 SendInput` 中文窗口注入仍待交互界面实测。
+- ✅ [2026-12-05] 为插件媒体/控制端口（38960）增加 Streamer 原协议用户名认证、宿主 Unicode 中文输入注入（`TextInput`）及文本剪贴板双向读写/按需订阅推送。
+  - 新增 `src/Plugin.Host/Win32TextClipboard.cs`；修改 `src/Plugin.Sdk/IHostMediaServices.cs`、`src/Plugin.Host/HostMediaHub.cs`、`src/Plugin.Host/NativeMediaBackend.cs`、`plugins/RemoteGamepad/RemoteGamepadPlugin.cs` 及 `tests/HostTests/MediaChecks.cs`；`clipboard.set` 同步向其他已订阅端广播而不向发送方回声，Win32 写入序列号在 `CloseClipboard()` 后更新；同步 `docs/design/`、`docs/spec/`、`docs/task/`、`docs/self-test.md`、`docs/usage/unified-client.md` 与 `docs/todo.md`。
+  - `npm run build`（`net471` + `net10.0`，0 错误）与 `npm test`（`HostTests` 399 项）通过；真实 Windows `SendInput`、`CF_UNICODETEXT` 与原协议用户名实连待实机部署后验收。
+
 ### 网页可变帧率兼容
 
 - ✅ [2026-12-04] BrowserMedia两种视频来源、标准/低带宽档统一按有效采样时间差推进RTP并保留余数。

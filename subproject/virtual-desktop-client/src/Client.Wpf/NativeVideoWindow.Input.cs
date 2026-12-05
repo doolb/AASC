@@ -63,7 +63,10 @@ public partial class NativeVideoWindow
         switch(message){
             case 0x100:case 0x104:case 0x101:case 0x105:
                 int code=(int)wParam;bool down=message is 0x100 or 0x104;
-                if(code==0)return;if(down&&!held.Add(code))return;if(!down&&!held.Remove(code))return;
+                if(code is 0 or 0xE5 or 0xE7)return;
+                // 放行非修饰键的系统长按重复 KeyDown，仅修饰键去重维持按住状态。
+                if(down){bool added=held.Add(code);if(!added&&IsModifierVirtualKey(code))return;}
+                else if(!held.Remove(code))return;
                 Send(new{type="input.send",kind=down?"KeyDown":"KeyUp",code});break;
             case 0x201:case 0x203:left=true;Pointer(lParam);break;
             case 0x202:left=false;Pointer(lParam);break;
@@ -103,15 +106,53 @@ public partial class NativeVideoWindow
         }else Send(new{type="input.send",kind="MouseMove",x,y});
         Button(1,left);Button(2,right);Button(3,middle);Button(4,x1);Button(5,x2);
     }
+    private static bool IsModifierVirtualKey(int code)=>code is 0x10 or 0x11 or 0x12 or 0x14 or 0x5B or 0x5C or 0x90 or 0x91 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
+
     private void ControlKeyDown(object sender,KeyEventArgs e)
     {
         if(!inputEnabled||session==null||e.Handled)return;
+        if(e.Key==Key.ImeProcessed){touchPadImePending=true;return;}
         int code=KeyInterop.VirtualKeyFromKey(e.Key==Key.System?e.SystemKey:e.Key);
-        if(held.Add(code))Send(new{type="input.send",kind="KeyDown",code});e.Handled=true;
+        if(code is 0 or 0xE5 or 0xE7)return;
+        bool added=held.Add(code);
+        if(added||!IsModifierVirtualKey(code))Send(new{type="input.send",kind="KeyDown",code});e.Handled=true;
     }
     private void ControlKeyUp(object sender,KeyEventArgs e)
     {
+        if(e.Key==Key.ImeProcessed)return;
         int code=KeyInterop.VirtualKeyFromKey(e.Key==Key.System?e.SystemKey:e.Key);
+        if(code is 0 or 0xE5 or 0xE7)return;
         if(held.Remove(code))Send(new{type="input.send",kind="KeyUp",code});e.Handled=true;
+    }
+    private void ControlPreviewTextInput(object sender,TextCompositionEventArgs e)
+    {
+        if(!inputEnabled||session==null||string.IsNullOrEmpty(e.Text))return;
+        if(touchPadImePending||e.Text.Any(ch=>ch>127))
+        {
+            touchPadImePending=false;
+            SendTextInput(e.Text);
+            e.Handled=true;
+        }
+    }
+    private void WindowPreviewTextInput(object sender,TextCompositionEventArgs e)
+    {
+        if(!inputEnabled||session==null||e.Handled||string.IsNullOrEmpty(e.Text))return;
+        if(Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or System.Windows.Controls.PasswordBox or System.Windows.Controls.ComboBox)return;
+        if(touchPadImePending||e.Text.Any(ch=>ch>127))
+        {
+            touchPadImePending=false;
+            SendTextInput(e.Text);
+            e.Handled=true;
+        }
+    }
+    private async void SendTextInput(string text)
+    {
+        if(!inputEnabled||string.IsNullOrEmpty(text))return;
+        if(!textInputSupported)
+        {
+            if(ClipboardStatus!=null)ClipboardStatus.Text="中文输入未转发：宿主或辅助插件通道未就绪";
+            return;
+        }
+        await SendPluginControlAsync(new{type="input.send",kind="TextInput",data=text});
     }
 }

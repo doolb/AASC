@@ -16,3 +16,4 @@
 - [插件原厂虚拟屏控制伪代码](spec/virtual-monitor-control.md)
 
 - [双传输直接媒体源伪代码](spec/direct-compute-streaming.md)
+- [文本复制、中文输入转发与原协议用户名认证伪代码](spec/text-clipboard-and-account-auth.md)

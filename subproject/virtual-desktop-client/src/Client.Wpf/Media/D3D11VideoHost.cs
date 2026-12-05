@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using Vortice;
 using Vortice.Direct3D;
@@ -10,41 +13,291 @@ using static Vortice.Direct3D11.D3D11;
 
 namespace VirtualDesktopClient.Media;
 
-/// <summary>WPF 内的原生 HWND；图形对象由专用播放线程持有，界面线程只转发窗口输入。</summary>
+/// <summary>WPF 内的原生 HWND；图形对象由专用播放线程持有，界面线程只转发窗口输入与 IME 文本。</summary>
 internal sealed class D3D11VideoHost : HwndHost
 {
-    // STATIC 默认返回 HTTRANSPARENT，真实鼠标会穿过视频；SS_NOTIFY 让其命中客户区。
-    // 保留原有子窗口、可见和 Tab 焦点样式，输入仍沿现有 HWND 消息与视口映射转发。
-    private const int StaticNotify = 0x00000100;
-    private const int VideoWindowStyle = 0x50010000 | StaticNotify;
+    private const string VideoClassName = "AascNativeVideoHost";
+    private const int VideoWindowStyle = 0x50010000; // WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    private const uint CsDblClks = 0x0008;
+    private const int WmGetDlgCode = 0x0087;
+    private const int DlgcWantAll = 0x0085; // DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS
+    private const int WmChar = 0x0102;
+    private const int WmUniChar = 0x0109;
+    private const int UnicodeNoChar = 0xFFFF;
+    private const int WmImeStartComposition = 0x010D;
+    private const int WmImeEndComposition = 0x010E;
+    private const int WmImeComposition = 0x010F;
+    private const int WmImeChar = 0x0286;
+    private const int GcsResultStr = 0x0800;
+    private const uint CfsPoint = 0x0002;
+    private const long ImeDedupWindowMs = 150;
     public nint VideoHandle { get; private set; }
     public Action<int, nint, nint>? InputMessage;
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+    public new Action<string>? TextInput;
+    private delegate nint NativeWndProc(nint hwnd, uint message, nint wParam, nint lParam);
+    private static readonly NativeWndProc DefaultClassProc = DefWindowProc;
+    private static readonly object ClassGate = new();
+    private static bool videoClassRegistered;
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WndClassEx
+    {
+        public uint cbSize, style;
+        public nint lpfnWndProc;
+        public int cbClsExtra, cbWndExtra;
+        public nint hInstance, hIcon, hCursor, hbrBackground;
+        public string? lpszMenuName, lpszClassName;
+        public nint hIconSm;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct CompositionForm { public uint dwStyle; public NativePoint ptCurrentPos; public NativeRect rcArea; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern nint GetModuleHandle(string? moduleName);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClassEx(ref WndClassEx windowClass);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint DefWindowProc(nint hwnd, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern nint LoadCursor(nint instance, nint cursorName);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
     [DllImport("user32.dll")] private static extern nint SetCapture(nint window);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
-    private int mouseButtons;
-    private bool endingCapture;
+    [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint DispatchMessage(ref MSG msg);
+    [DllImport("imm32.dll")] private static extern nint ImmGetContext(nint window);
+    [DllImport("imm32.dll")] private static extern bool ImmReleaseContext(nint window, nint context);
+    [DllImport("imm32.dll")] private static extern bool ImmSetCompositionWindow(nint context, ref CompositionForm form);
+    [DllImport("imm32.dll", CharSet = CharSet.Unicode)] private static extern int ImmGetCompositionString(nint context, int index, byte[]? buffer, int length);
+    private int mouseButtons, lastCursorX = 24, lastCursorY = 24;
+    private bool endingCapture, imeComposing;
+    private char pendingHighSurrogate;
+    private string recentImeResult = "";
+    private long recentImeTick, lastImeEndTick, lastPacketTick;
+
+    public D3D11VideoHost()
+    {
+        Focusable = true;
+        InputMethod.SetIsInputMethodEnabled(this, true);
+    }
+
+    private static nint EnsureVideoWindowClass()
+    {
+        nint instance = GetModuleHandle(null);
+        lock (ClassGate)
+        {
+            if (videoClassRegistered) return instance;
+            var wc = new WndClassEx
+            {
+                cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
+                style = CsDblClks,
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(DefaultClassProc),
+                hInstance = instance,
+                hCursor = LoadCursor(0, 32512),
+                lpszClassName = VideoClassName
+            };
+            // 若进程中已注册同名类（ERROR_CLASS_ALREADY_EXISTS=1410），直接复用。
+            if (RegisterClassEx(ref wc) == 0 && Marshal.GetLastWin32Error() != 1410)
+                throw new System.ComponentModel.Win32Exception();
+            videoClassRegistered = true;
+            return instance;
+        }
+    }
+
     protected override HandleRef BuildWindowCore(HandleRef parent)
     {
-        VideoHandle = CreateWindowEx(0, "static", "NativeVideo", VideoWindowStyle, 0, 0, 100, 100, parent.Handle, 0, 0, 0);
+        nint instance = EnsureVideoWindowClass();
+        VideoHandle = CreateWindowEx(0, VideoClassName, "NativeVideo", VideoWindowStyle, 0, 0, 100, 100, parent.Handle, 0, instance, 0);
         if (VideoHandle == 0) throw new System.ComponentModel.Win32Exception();
         return new HandleRef(this, VideoHandle);
     }
-    protected override void DestroyWindowCore(HandleRef window) { DestroyWindow(window.Handle); VideoHandle=0; }
+    protected override void DestroyWindowCore(HandleRef window) { DestroyWindow(window.Handle); VideoHandle = 0; }
+
+    protected override bool TabIntoCore(TraversalRequest request)
+    {
+        if (VideoHandle != 0) SetFocus(VideoHandle);
+        return true;
+    }
+
+    protected override bool TranslateAcceleratorCore(ref MSG msg, ModifierKeys modifiers)
+    {
+        // 中文输入法激活时 VK_PROCESSKEY(0xE5)/VK_PACKET(0xE7) 必须经 TranslateMessage 进入系统 IME/TSF 上屏链路。
+        if (msg.message is 0x100 or 0x101 or 0x104 or 0x105 && (int)msg.wParam is 0xE5 or 0xE7)
+        {
+            if ((int)msg.wParam == 0xE7) lastPacketTick = Environment.TickCount64;
+            TranslateMessage(ref msg);
+            DispatchMessage(ref msg);
+            return true;
+        }
+        return base.TranslateAcceleratorCore(ref msg, modifiers);
+    }
+
+    protected override bool TranslateCharCore(ref MSG msg, ModifierKeys modifiers)
+    {
+        if (msg.message is WmChar or WmImeChar or WmUniChar)
+        {
+            HandleCharacterMessage(msg.message, msg.wParam);
+            return true;
+        }
+        return base.TranslateCharCore(ref msg, modifiers);
+    }
+
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message is 0x201 or 0x203 or 0x204 or 0x206 or 0x207 or 0x209) { SetFocus(hwnd);SetCapture(hwnd);mouseButtons|=message is 0x201 or 0x203?1:message is 0x204 or 0x206?2:4; }
-        if(message is 0x20b or 0x20d){SetFocus(hwnd);SetCapture(hwnd);mouseButtons|=((long)wParam>>16)==1?8:16;}
+        if (message == WmGetDlgCode)
+        {
+            handled = true;
+            return DlgcWantAll;
+        }
+        // 中文输入法激活时 VK_PROCESSKEY(0xE5)/VK_PACKET(0xE7) 不能当作扫描码拦截，须交由系统 IME 合成上屏。
+        if (message is 0x100 or 0x101 or 0x104 or 0x105 && (int)wParam is 0xE5 or 0xE7)
+        {
+            if ((int)wParam == 0xE7) lastPacketTick = Environment.TickCount64;
+            return base.WndProc(hwnd, message, wParam, lParam, ref handled);
+        }
+        if (message == WmImeStartComposition)
+        {
+            imeComposing = true;
+            PositionImeWindow(hwnd);
+            return base.WndProc(hwnd, message, wParam, lParam, ref handled);
+        }
+        if (message == WmImeEndComposition)
+        {
+            imeComposing = false;
+            lastImeEndTick = Environment.TickCount64;
+            return base.WndProc(hwnd, message, wParam, lParam, ref handled);
+        }
+        if (message == WmImeComposition)
+        {
+            PositionImeWindow(hwnd);
+            if (((long)lParam & GcsResultStr) != 0)
+            {
+                string committed = ReadImeResult(hwnd);
+                if (!string.IsNullOrEmpty(committed))
+                {
+                    RecordRecentImeResult(committed);
+                    TextInput?.Invoke(committed);
+                }
+            }
+            return base.WndProc(hwnd, message, wParam, lParam, ref handled);
+        }
+        if (message is WmChar or WmImeChar or WmUniChar)
+        {
+            if (message == WmUniChar && (int)wParam == UnicodeNoChar) { handled = true; return 1; }
+            HandleCharacterMessage(message, wParam);
+            handled = true;
+            return 0;
+        }
+        if (message == 0x200)
+        {
+            lastCursorX = (short)((long)lParam & 0xFFFF);
+            lastCursorY = (short)(((long)lParam >> 16) & 0xFFFF);
+        }
+        if (message is 0x201 or 0x203 or 0x204 or 0x206 or 0x207 or 0x209)
+        {
+            lastCursorX = (short)((long)lParam & 0xFFFF);
+            lastCursorY = (short)(((long)lParam >> 16) & 0xFFFF);
+            Focus();
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+            mouseButtons |= message is 0x201 or 0x203 ? 1 : message is 0x204 or 0x206 ? 2 : 4;
+        }
+        if (message is 0x20b or 0x20d)
+        {
+            Focus();
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+            mouseButtons |= ((long)wParam >> 16) == 1 ? 8 : 16;
+        }
         // 正常抬键结束捕获不应释放仍按住的 Ctrl/Shift；意外丢失捕获仍通知上层。
-        if(message!=0x215||!endingCapture)InputMessage?.Invoke(message, wParam, lParam);
-        if(message is 0x202 or 0x205 or 0x208){mouseButtons&=~(message==0x202?1:message==0x205?2:4);if(mouseButtons==0){endingCapture=true;try{ReleaseCapture();}finally{endingCapture=false;}}}
-        if(message==0x20c){mouseButtons&=~(((long)wParam>>16)==1?8:16);if(mouseButtons==0){endingCapture=true;try{ReleaseCapture();}finally{endingCapture=false;}}}
-        if(message is 0x8 or 0x1f){mouseButtons=0;ReleaseCapture();}
-        if(message==0x215)mouseButtons=0;
-        if (message is 0x100 or 0x101 or 0x104 or 0x105 or 0x200 or 0x201 or 0x202 or 0x203 or 0x204 or 0x205 or 0x206 or 0x207 or 0x208 or 0x209 or 0x20a or 0x20b or 0x20c or 0x20d or 0x20e) handled=true;
-        return base.WndProc(hwnd,message,wParam,lParam,ref handled);
+        if (message != 0x215 || !endingCapture) InputMessage?.Invoke(message, wParam, lParam);
+        if (message is 0x202 or 0x205 or 0x208) { mouseButtons &= ~(message == 0x202 ? 1 : message == 0x205 ? 2 : 4); if (mouseButtons == 0) { endingCapture = true; try { ReleaseCapture(); } finally { endingCapture = false; } } }
+        if (message == 0x20c) { mouseButtons &= ~(((long)wParam >> 16) == 1 ? 8 : 16); if (mouseButtons == 0) { endingCapture = true; try { ReleaseCapture(); } finally { endingCapture = false; } } }
+        if (message is 0x8 or 0x1f) { mouseButtons = 0; imeComposing = false; pendingHighSurrogate = '\0'; ReleaseCapture(); }
+        if (message == 0x215) mouseButtons = 0;
+        if (message is 0x100 or 0x101 or 0x104 or 0x105 or 0x200 or 0x201 or 0x202 or 0x203 or 0x204 or 0x205 or 0x206 or 0x207 or 0x208 or 0x209 or 0x20a or 0x20b or 0x20c or 0x20d or 0x20e) handled = true;
+        return base.WndProc(hwnd, message, wParam, lParam, ref handled);
+    }
+
+    private void PositionImeWindow(nint hwnd)
+    {
+        nint context = ImmGetContext(hwnd);
+        if (context == 0) return;
+        try
+        {
+            var form = new CompositionForm
+            {
+                dwStyle = CfsPoint,
+                ptCurrentPos = new NativePoint { X = Math.Max(8, lastCursorX), Y = Math.Max(8, lastCursorY) }
+            };
+            ImmSetCompositionWindow(context, ref form);
+        }
+        finally { ImmReleaseContext(hwnd, context); }
+    }
+
+    private void RecordRecentImeResult(string committed)
+    {
+        long now = Environment.TickCount64;
+        if (now - recentImeTick > ImeDedupWindowMs) recentImeResult = "";
+        recentImeResult += committed;
+        recentImeTick = now;
+    }
+
+    private bool ConsumeRecentImeEcho(string text)
+    {
+        if (string.IsNullOrEmpty(recentImeResult)) return false;
+        if (Environment.TickCount64 - recentImeTick > ImeDedupWindowMs) { recentImeResult = ""; return false; }
+        if (recentImeResult.StartsWith(text, StringComparison.Ordinal))
+        {
+            recentImeResult = recentImeResult.Substring(text.Length);
+            return true;
+        }
+        return false;
+    }
+
+    private void HandleCharacterMessage(int message, nint wParam)
+    {
+        string text;
+        if (message == WmUniChar)
+        {
+            int codePoint = (int)wParam;
+            if (codePoint < 0x20 || codePoint > 0x10FFFF || codePoint is >= 0xD800 and <= 0xDFFF) return;
+            text = char.ConvertFromUtf32(codePoint);
+        }
+        else
+        {
+            char ch = (char)((int)wParam & 0xFFFF);
+            if (char.IsHighSurrogate(ch)) { pendingHighSurrogate = ch; return; }
+            if (char.IsLowSurrogate(ch))
+            {
+                if (pendingHighSurrogate == '\0') return;
+                text = new string(new[] { pendingHighSurrogate, ch });
+                pendingHighSurrogate = '\0';
+            }
+            else
+            {
+                pendingHighSurrogate = '\0';
+                if (ch < 0x20) return;
+                text = ch.ToString();
+            }
+        }
+        if (ConsumeRecentImeEcho(text)) return;
+        long now = Environment.TickCount64;
+        bool fromImeOrPacket = message == WmImeChar || text.Length > 1 || text[0] > 0x7F || imeComposing ||
+                               (now - lastPacketTick) <= ImeDedupWindowMs || (now - lastImeEndTick) <= ImeDedupWindowMs;
+        if (fromImeOrPacket) TextInput?.Invoke(text);
+    }
+
+    private static string ReadImeResult(nint hwnd)
+    {
+        nint context = ImmGetContext(hwnd);
+        if (context == 0) return "";
+        try
+        {
+            int byteCount = ImmGetCompositionString(context, GcsResultStr, null, 0);
+            if (byteCount <= 0) return "";
+            byte[] buffer = new byte[byteCount];
+            int copied = ImmGetCompositionString(context, GcsResultStr, buffer, byteCount);
+            return copied > 0 ? Encoding.Unicode.GetString(buffer, 0, copied) : "";
+        }
+        finally { ImmReleaseContext(hwnd, context); }
     }
 }
 

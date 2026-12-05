@@ -17,3 +17,4 @@
 - [插件原厂虚拟屏控制（已分发101/61）](design/virtual-monitor-control.md)
 
 - [双传输直接DXGI/Compute媒体源（已实现）](design/direct-compute-streaming.md)
+- [文本复制、中文输入转发与原协议用户名认证](design/text-clipboard-and-account-auth.md)

@@ -17,7 +17,8 @@
 
 - 原厂完整直连模式补测 Windows 窗口画面/音频、各编码及断开重连，Android 补测更多设备的程序集与解码兼容性。
 - 在实体手柄/振动器与支持 WOL 的网卡上验证实际效果；普通网页的硬件 API 能力取决于浏览器和安全上下文。
-- 原生多点触控、完整中文输入、多显示器选择和长时负载测试。
+- 原生多点触控、多显示器选择和长时负载测试。
+- 待实机：在 Windows（真实微软拼音/第三方输入法候选框、`AascNativeVideoHost` `WM_IME_COMPOSITION`/`WM_CHAR` 上屏、键盘与快捷键长按连发、双向文本剪贴板及原协议直连辅助通道）与 Android 真机（软键盘中文 `CommitText`/`Multiple`、长按连发、`ClipboardManager` 同步及原协议直连 `account` 辅助通道）完成联调验收。
 
 
 

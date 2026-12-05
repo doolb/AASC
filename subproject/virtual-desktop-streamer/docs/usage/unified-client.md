@@ -46,3 +46,9 @@ Token 可在管理页“设置连接令牌”自行修改，服务端持久保�
 组件包括自包含 .NET 10 和锁定的 SIPSorcery/Concentus，无独立 HTTP 服务。现有服务端 Core/厂商 DLL/FFmpeg 仍保留。包版本 3e25971a50e5 已在 101 的 `D:\AASC-Tools\BrowserMedia\3e25971a50e5-81b80976` 安装，211 文件逐项校验。默认图形环境已通过；禁用 GPU 的当前浏览器不提供宿主 High 编码族，不应以修改 SDP 冒充兼容。更多浏览器、弱网与端到端延迟仍待测试。
 
 Windows 实测：`npm run test:webrtc:windows -- <报告.json>`，可用 VD_BROWSER_PATH 指定现有 Chromium。测试会播放十秒低幅度音调，核对实际音频能量，不记录凭据。跨机器传输检查：`npm run test:browser-media -- <ws://宿主:38960/session> <私有Token文件>`，验证真实 UDP/DTLS/SRTP 和完整 H264 帧，不依赖测试机图形能力；浏览器实际解码仍须上述 Windows 测试。
+
+## 中文输入与文本剪贴板同步（2026-12-05）
+
+- 媒体/控制端口（默认 `38960`）除本机回环和管理员令牌外，现已支持以 Streamer 中配置的原协议用户名（`StreamerSettings.Default.Accounts`，忽略大小写）作为认证令牌；管理端口（默认 `38890`）仍严格限制为本机回环或 `admin-token.txt`。
+- 通过 `input.send`（`kind: "TextInput"`，`data` 最长 65536 字符）可将中文及各类 Unicode 字符以 Win32 `SendInput(KEYEVENTF_UNICODE)` 注入宿主前台窗口（含原协议直连活跃期），受单会话输入租约与 Windows UIPI 权限约束（不能注入高于 Streamer 权限的 UAC/管理员窗口）。
+- 通过 `clipboard.get`、`clipboard.set`（最大 262144 字符）与 `clipboard.subscribe` 支持文本剪贴板双向读取、写入及 300ms 按需变化推送；客户端通过 `clipboard.set` 更新宿主剪贴板后会同步推送给其他已订阅客户端，同时通过序列号跳过发送方自身回声。

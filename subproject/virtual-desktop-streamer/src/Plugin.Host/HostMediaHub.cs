@@ -27,6 +27,18 @@ namespace Aasc.Streamer.Plugin.Host
         HostNativePeer StartNativePeer(bool requireH264 = false);
         void StopNativePeer();
     }
+
+    public interface IHostAccountBackend
+    {
+        bool AuthenticateAccount(string account);
+    }
+
+    public interface IHostClipboardBackend
+    {
+        HostClipboardSnapshot? GetClipboardText();
+        void SetClipboardText(string text);
+        HostClipboardSnapshot? ReadClipboardChange(long lastSequence);
+    }
     public sealed class HostMediaHub : IDisposable
     {
         private readonly object gate = new object();
@@ -57,6 +69,25 @@ namespace Aasc.Streamer.Plugin.Host
             return result;
         }
         internal bool Authenticate(string value) => config.Authenticate(value);
+        internal bool AuthenticateAccount(string account) => !string.IsNullOrWhiteSpace(account) && (backend as IHostAccountBackend)?.AuthenticateAccount(account) == true;
+        internal HostClipboardSnapshot? GetClipboardText(HostMediaSession session)
+        {
+            session.CheckOpen();
+            IHostClipboardBackend clipboard = backend as IHostClipboardBackend ?? throw new NotSupportedException("宿主不支持剪贴板读取");
+            return clipboard.GetClipboardText();
+        }
+        internal void SetClipboardText(HostMediaSession session, string text)
+        {
+            session.CheckOpen();
+            if (text == null || text.Length > Win32TextClipboard.MaxClipboardChars) throw new ArgumentException("剪贴板文本长度超出范围");
+            IHostClipboardBackend clipboard = backend as IHostClipboardBackend ?? throw new NotSupportedException("宿主不支持剪贴板写入");
+            clipboard.SetClipboardText(text);
+        }
+        internal HostClipboardSnapshot? ReadClipboardChange(HostMediaSession session, long lastSequence)
+        {
+            session.CheckOpen();
+            return (backend as IHostClipboardBackend)?.ReadClipboardChange(lastSequence);
+        }
         internal void CheckAudio() { if (!backend.GetCapabilities().Audio) throw new InvalidOperationException("宿主音频已不可用"); }
         internal HostMediaSession Open()
         {
@@ -205,6 +236,10 @@ namespace Aasc.Streamer.Plugin.Host
                     if (command.Buttons < 0 || command.Buttons > 65535 || command.LeftTrigger < 0 || command.LeftTrigger > 255 || command.RightTrigger < 0 || command.RightTrigger > 255 ||
                         new[] { command.LeftX, command.LeftY, command.RightX, command.RightY }.Any(value => value < -32768 || value > 32767)) throw new ArgumentException("手柄状态超出范围");
                     break;
+                case HostInputKind.TextInput:
+                    if (string.IsNullOrEmpty(command.Text) || command.Text!.Length > Win32TextClipboard.MaxTextInputChars)
+                        throw new ArgumentException("文本输入长度无效");
+                    break;
             }
         }
         public void Dispose()
@@ -218,7 +253,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -232,6 +267,7 @@ namespace Aasc.Streamer.Plugin.Host
 #endif
         public HostMediaCapabilities GetCapabilities() { lock (gate) { CheckOpen(); return hub.GetCapabilities(); } }
         public bool Authenticate(string authorization) { lock (gate) { CheckOpen(); return hub.Authenticate(authorization); } }
+        public bool AuthenticateAccount(string account) { lock (gate) { CheckOpen(); return hub.AuthenticateAccount(account); } }
         public HostAuthenticationState GetAuthenticationState() { lock (gate) { CheckOpen(); return hub.GetAuthenticationState(); } }
         public HostAuthenticationState SetAuthenticationToken(string token) { lock (gate) { CheckOpen(); return hub.SetAuthenticationToken(token); } }
         public NativeEncoderState GetNativeEncoderState() { lock(gate) {CheckOpen();return NativeEncoderBridge.GetState();} }
@@ -296,7 +332,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
     }
 
-    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostInputFeedbackSession, IHostNativePeerSession
+    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession
     {
         private readonly object gate = new object();
         private readonly Queue<byte[]> audio = new Queue<byte[]>();
@@ -339,6 +375,9 @@ namespace Aasc.Streamer.Plugin.Host
         public HostGamepadFeedback? ReadInputFeedback() => hub.Feedback(this);
         public HostNativePeer StartNativePeer(bool requireH264 = false) => hub.StartNative(this,requireH264);
         public void StopNativePeer() => hub.StopNative(this);
+        public HostClipboardSnapshot? GetClipboardText() => hub.GetClipboardText(this);
+        public void SetClipboardText(string text) => hub.SetClipboardText(this, text);
+        public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => hub.ReadClipboardChange(this, lastSequence);
         public void Close() => hub.Close(this);
     }
 }

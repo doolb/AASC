@@ -1,5 +1,24 @@
 # 自测
 
+## 2026-12-05 三端输入法转发修复与键盘长按支持
+
+- 在 `192.168.1.39` 执行：
+  - `VD_LAN_ASSEMBLIES=/mnt/AASC/subproject/virtual-desktop-client/artifacts/direct-protocol npm run build`：`Client.Core`（`net6.0` Release）与 `Client.Wpf`（`net10.0-windows` `win-x64` Release）均 `0` 错误。
+  - `DOTNET_ROLL_FORWARD=Major npm test`：`InputBridgeSmoke`（新增首次按下 `Pressed|Down`、按住保持 `Down`、长按重复重新置位 `Pressed|Down` 与释放校验）及 `UnifiedSmoke` 通过。
+  - `DOTNET_ROLL_FORWARD=Major npm run test:ui`：`PluginSessionSmoke` 与 `scripts/test-ui.cjs` 4 视口 Chromium 测试通过（`errors: []`，新增离屏 `#imeSink` `compositionend` 转发 `"画面中文上屏"` 及 `#shortcutKeys` 长按 `W` 触发多次 `KeyDown` 与松开 `KeyUp` 校验）。
+  - `ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk npm run build:android -- -p:VendorAssembliesDir=/mnt/VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop-LAN-Monitor/simulator-files/assemblies`：`Client.Android` Debug 构建 `0` 警告、`0` 错误。
+- 范围说明：Linux 构建机无法实操 Windows 微软拼音/搜狗/微信 TSF 候选框与实机按键长按，真实 Windows/Android 端到端输入法与长按体验待部署后实机验收。
+
+## 2026-12-05 三端文本复制与中文输入转发
+
+- 在 `192.168.1.39` 使用 `VD_LAN_ASSEMBLIES=/mnt/AASC/tmp/virtual-desktop-client-build-inputs/android-vendor` 执行：
+  - `npm run build`：`Client.Core`（`net6.0` Release）与 `Client.Wpf`（`net10.0-windows` `win-x64` Release）构建 `0` 错误。
+  - `DOTNET_ROLL_FORWARD=Major npm test`：`InputBridgeSmoke` 与 `UnifiedSmoke` 通过。
+  - `npm run test:ui`：`PluginSessionSmoke`（扩展 `clipboard`/`textInput` 能力解析、`TextInput`、剪贴板收发）与 `scripts/test-ui.cjs` 4 视口（`1440×900`、`1024×768`、`390×844`、`844×390`）真实 Chromium 自动化测试通过（0 错误、无横/纵向页面溢出，覆盖 `keyCode=229`/`isComposing` 过滤、`compositionend` 中文 `TextInput`、默认开启 `#clipboardSync` 自动订阅、页面 `paste` 自动推向宿主及 `#clipboardPull`/`#clipboardPush`/`#clipboardPreview`）。
+  - `npm run build:android -- -p:VendorAssembliesDir=/mnt/AASC/tmp/virtual-desktop-client-build-inputs/android-vendor -p:AndroidSdkDirectory=/opt/android-sdk`：`Client.Android` Debug 构建 `0` 错误。
+  - Windows `61` 部署验收：执行更新后的 `scripts/install-native-windows.ps1`（`-Root D:\AASC\Tools\NativeWpf -UpdateShortcuts`），PowerShell 语法检查无误，逐项校验 578 个文件后轮转 `previous-client` 并部署至固定目录 `D:\AASC\Tools\NativeWpf\client`，更新 `latest.txt`（`client/Client.Wpf.exe`）与桌面快捷方式（`passed: true`）。
+- 范围说明：Linux 环境下无法实操 Windows 真机微软拼音/第三方输入法候选框、`ImmGetCompositionStringW`、`AddClipboardFormatListener`（`WM_CLIPBOARDUPDATE`）、WPF/Android 真实剪贴板双向自动同步及真机直连 `38960` 辅助通道联调，以上真实硬件端到端交互仍待实机验收。
+
 ## 2026-12-05 WPF 多时刻目标补帧
 
 `npm run test:native` 共 83 项通过，覆盖 1、2、5、10、15、20、24、30、45、60 FPS 源时序、非整数余量、固定 ×2、十秒长间隔和异常时间戳。61 的 D3D11 原生计算在 RGBA/BGRA、标准/性能四组回读中，运动图案在 1/4、1/2、3/4 时刻位置依次为 79、82、85 像素，验证计算出的时间位置不同。

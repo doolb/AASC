@@ -1,5 +1,26 @@
 # 变更记录
 
+### 三端文本复制与中文输入转发
+
+- ✅ [2026-12-05] 打包最新 WPF 原生包与 Android Release APK，同步分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin` 并部署 WPF 到本机 `192.168.1.61`。
+  - WPF：`npm run package:native` 产出 `version: 672e584eb184`（578 文件，含 69 个着色器与 15 个直连程序集，`Client.Wpf.dll` SHA-256 `46de65c5977c...`），同步至 `withplugin/AASC/Tools/NativeWpf/client`（原版移至 `previous-client`）、`latest.txt` 与 `client-web.html`（SHA-256 `86f3fa0c96f9...`），并清理临时包目录。
+  - Android：`Client.Android` Release APK（`28251494` 字节，SHA-256 `7a575231592f...`，`apksigner verify` 通过且签名证书 `c83a55...` 一致）同步至 `withplugin/AASC/Tools/AndroidClient/virtual-desktop-client-v4.apk` 并更新 `package.json`。
+  - 本机 `61`：通过 `install-native-windows.ps1` 部署到 `D:\AASC\Tools\NativeWpf\client`（`passed: true`，578 文件逐项校验通过，旧版轮转至 `previous-client` 并更新桌面快捷方式），`Client.Wpf.dll` SHA-256 与分发目录一致。
+- ✅ [2026-12-05] 修复三端中文输入法转发并全面支持键盘与屏幕快捷键长按连发。
+  - 共享层：`src/Shared/InputBridge.cs` 在重复 `Key(code, true)` 时重新置位 `KeyStateFlags.Pressed | Down (3)`，并在 `tests/InputBridgeSmoke/Program.cs` 增加长按重武装校验。
+  - WPF：`src/Client.Wpf/Media/D3D11VideoHost.cs` 注册独立原生子窗口类（`AascNativeVideoHost`）替代 `"static"`，响应 `WM_GETDLGCODE`、定位 IME 候选框、同步 WPF 键盘焦点、覆写 `TranslateAcceleratorCore`/`TranslateCharCore`/`TabIntoCore`，统一采集 `GCS_RESULTSTR`/`WM_IME_CHAR`/`WM_CHAR`/`WM_UNICHAR` 并做短窗口去重；`NativeVideoWindow.xaml`/`xaml.cs`/`Input.cs`/`Tools.cs`/`Ui.cs` 启用 `TouchPad` IME、增加窗口 `PreviewTextInput` 兜底与 `ImeLiveToggle`（中文上屏即转发），放行非修饰键长按重复并为屏幕快捷键增加 400ms/45ms 连发定时器。
+  - Web：`web/index.html` 在 `#workspacePanel` 新增离屏 `<textarea id="imeSink">` 支持画面/触控板聚焦下直接输入法上屏，并为 `#shortcutKeys` 非修饰按键增加 400ms/45ms 长按连发定时器；`scripts/test-ui.cjs` 补充 `#imeSink` 与长按校验。
+  - Android：`android/ImeEditText.cs` 补齐 `ClassText`/`NoFullscreen`/`NoExtractUi` 与 `AfterTextChanged`/`DispatchKeyEvent(Multiple)` 捕获；`MainActivity.cs`、`UnifiedActivity.cs`、`NativeUi.cs` 调整 `ime` 为 `2dp×2dp`、放行非修饰实体键长按重复并为屏幕快捷键启用 400ms/45ms 连发。
+  - `Client.Core`/`Client.Wpf`（0 错误）、`Client.Android`（0 警告 0 错误）、`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke` 及 4 视口 Chromium UI 测试全部通过；已同步 `docs/design/`、`docs/spec/`、`docs/task/`、`docs/self-test.md` 与 `docs/todo.md`。
+- ✅ [2026-12-05] 打包新版 WPF 原生包与 Android APK，同步分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin` 并部署 WPF 客户端到本机 `192.168.1.61`。
+  - `npm run package:native` 生成并验证（578 文件、含 69 个着色器与 15 个直连程序集），已同步固定目录 `withplugin/AASC/Tools/NativeWpf/client`（原版本移至 `previous-client`）、`client-web.html` 与 `latest.txt`；Android `com.aasc.virtualdesktopclient-Signed.apk`（`24593493` 字节，SHA-256 `bd21cb9e7d0a2a0ebf6b4bc1b39fecac39b42333515e52dfc3e8922a7dcf9ef9`，`apksigner verify` 通过且签名证书 `c83a55...` 与旧包一致）已更新到 `withplugin/AASC/Tools/AndroidClient/virtual-desktop-client-v4.apk` 与 `package.json`；清理客户端 `artifacts` 临时包。
+  - 已将 WPF 部署到本机固定目录 `D:\AASC\Tools\NativeWpf\client`（逐文件 SHA-256 校验 578 项通过），更新 `D:\AASC\Tools\NativeWpf\latest.txt`（`client/Client.Wpf.exe`）与桌面 `Virtual Desktop Native.lnk` / `Virtual Desktop Unified.lnk` 快捷方式；按历史规则不安装或切换连接手机的 APK。
+- ✅ [2026-12-05] 将 [install-native-windows.ps1](scripts/install-native-windows.ps1) 安装目标从 `$manifest.version`（12 位哈希目录）改为固定目录 `client`（可选 `-Root` 参数），先写入临时 `client.new-*` 校验 578 文件及禁用依赖，再轮转 `previous-client` 并更新 `latest.txt` 与快捷方式；在本机 `61` 通过 PowerShell 解析器检查与实际脚本执行校验（`passed: true`、`destination: D:\AASC\Tools\NativeWpf\client`、`previous: D:\AASC\Tools\NativeWpf\previous-client`）。
+- ✅ [2026-12-05] 为 Windows WPF、Web 与 Android 三端（含插件模式及原协议直连模式）接入中文/Unicode 输入转发（`TextInput`）与宿主文本剪贴板双向复制/自动同步能力。
+  - 修改 WPF（`Media/D3D11VideoHost.cs`、`NativeVideoWindow.xaml`、`NativeVideoWindow.xaml.cs`、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.Tools.cs`，接入 `AddClipboardFormatListener` 实时监听本机变化）、Web（`web/index.html`，默认自动订阅并在 `paste`/`focus` 同步宿主）与 Android（`ImeEditText.cs`、`UnifiedActivity.cs`、`MainActivity.cs`，默认开启双向同步并在回到前台时推送变化剪贴板），并扩展 `tests/PluginSessionSmoke/Program.cs` 与 `scripts/test-ui.cjs`。
+  - 修复 WPF 与 Web 中文输入法触发 `VK_PROCESSKEY (229)` 报错，支持输入框与视频焦点上屏转发，并在原协议直连模式下使用原协议用户名自动建立后台控制辅助会话；Web 在非 HTTPS 局域网提供 `execCommand('copy')` 回退。
+  - `Client.Core`/`Client.Wpf`（0 错误）、`Client.Android`（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke` 及 4 视口 Chromium UI 自动化测试（`ime-text-input`、`clipboard-sync`）通过；Windows 与 Android 真机输入法上屏、双向剪贴板同步及直连辅助联调待实机验收。
+
 ### WPF 低源帧率补足目标帧率
 
 - ✅ [2026-12-05] 支持按相邻源帧时间间隔生成多个不同时间位置的画面，默认尽量补足 60 FPS；保留固定 ×2 且不自动降档。输入恢复时可跳过过时插值，目标调整和停止可中断长区间。

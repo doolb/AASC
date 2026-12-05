@@ -10,13 +10,13 @@ Windows 使用桌面的 `Virtual Desktop Unified` 或 `Virtual Desktop Native`�
 
 WPF 经现有插件 WS v2 接收 H.264/fMP4 与 PCM，继续使用 Media Foundation、D3D11 和 NAudio。停止视频保留控制连接；失焦、切换工具、断开和关闭释放输入。独立截图显示后，界面等待服务端 `desktop.ready` 归还临时媒体租约，再允许启动视频。真实设备睡眠有确认框。
 
-Android 0.2（versionCode 2）入口使用 .NET Android 原生控件，设备页可连接插件控制中心，独立播放声音使用 AudioTrack。原生视频单独填写原厂账号，进入原生工作台后继续 DirectSession、MediaCodec/AudioTrack 及既有协议程序集。开始原生视频前，通过插件停止媒体并等待心跳同步回执，再关闭插件会话；不跨 Activity 传递 Token。视频工作台按画面/声音、键鼠、手柄、设备分组，工具可收起，返回或后台释放输入。键盘中文、原生多点触控及更多设备兼容仍待后续。
+Android 0.2（versionCode 2）入口使用 .NET Android 原生控件，设备页可连接插件控制中心，独立播放声音使用 AudioTrack。原生视频单独填写原厂账号，进入原生工作台后继续 DirectSession、MediaCodec/AudioTrack 及既有协议程序集。开始原生视频前，通过插件停止媒体并等待心跳同步回执，再关闭插件会话；不跨 Activity 传递 Token。视频工作台按画面/声音、键鼠、手柄、设备分组，工具可收起，返回或后台释放输入。三端现已接入文本复制与中文输入转发（Windows/Android 真机物理 IME 与双向剪切板体验待实机验收），原生多点触控及更多设备兼容仍待后续。
 
 Token 只存在客户端会话内存，重新打开需再次输入；服务端把用户设置保存到私有目录，重启仍使用同一个。设置入口在管理页“设置连接令牌”，支持短值、长值和中文，首尾空格属于令牌内容；没有业务层 min/max，仍受通用消息和 HTTP 容量约束。空字符串暂按未设置处理，LAN 仍需非空 Token。本机 `127.0.0.1:38890` 自动显示插件，可主动查看/复制/隐藏当前 Token；`127.0.0.1:38960` 可留空连接。本机指访问者所在机器，远程即使认证也不能读取 Token。
 
 构建：`npm run package:native` 在全新 `artifacts/native-ui-*` 目录发布并生成逐项 SHA-256 清单，避免旧 WebView2 文件混入；`npm run publish:native` 保留原发布入口。UI自测：`npm run test:ui`；拆封自测：`npm run test:native -- <宿主fMP4>`；共享输入等：`npm test`（仅装 .NET 10 的 Linux 可加 `DOTNET_ROLL_FORWARD=Major`）。Android 构建继续用 `npm run build:android` 与已有 VendorAssembliesDir/AndroidSdkDirectory。运行时、厂商 DLL、APK、ZIP 和凭据不提交 Git。
 
-Windows 安装可用 `npm run install:native:windows -- -Source <全新包目录> -ReportPath <报告>`，验证后加 `-UpdateShortcuts` 更新桌面入口；按版本目录安装并保留旧包。仅更新网页资源时，Streamer 提供 `npm run install:client-web:windows -- -ReportPath <报告>`，备份旧插件并在失败时恢复，不改变媒体配置。
+Windows 安装可用 `npm run install:native:windows -- -Source <全新包目录> -ReportPath <报告>`（可选 `-Root` 指定工具目录、`-UpdateShortcuts` 更新桌面入口）；脚本先校验并暂存，再将现行版本轮转至 `previous-client`，新版本放入固定目录 `client` 并写入 `latest.txt`（`client/Client.Wpf.exe`）。仅更新网页资源时，Streamer 提供 `npm run install:client-web:windows -- -ReportPath <报告>`，备份旧插件并在失败时恢复，不改变媒体配置。
 
 服务端构建、部署和真实回归见 [Streamer 使用说明](../../virtual-desktop-streamer/docs/usage/unified-client.md)。
 
@@ -92,3 +92,15 @@ AASC_LSFG_RESOURCES="<资源目录>" npm run package:native
 Windows GPU 纹理回读：`npm run test:lsfg-native -- <资源目录>`；其他系统可用 `npm run test:lsfg-native -- --build-only` 交叉编译测试程序。
 
 Windows 交互桌面回归：`npm run test:enhancement:windows -- --exe <Client.Wpf.exe> --clip <30FPS-fMP4片段> --output <结果目录>`；可选 `--mode off|ls1|fg|combined|fg60|target30|fgburst|targetswitch|lowswitch|fixedx2|gapchange|low1|low2|low5|low10|low15|low20|low24|all`；`fgburst` 使用 30 FPS 片段模拟三帧成批到达，`targetswitch` 使用 60 FPS 片段检查运行中切换目标，`low10` 和 `lowswitch` 使用 10 FPS 片段，`gapchange` 使用先 1 FPS 后 30 FPS 的片段。自测从程序目录读取资源，不将生成提交计数当作显示 FPS。
+
+## 中文输入转发与文本剪贴板同步（2026-12-05）
+
+- **Windows WPF**：
+  - 视频窗口与控制触控区（`TouchPad`）不再误发中文输入法 `VK_PROCESSKEY (229)` 键码；本地中文输入法选词上屏结果自动经 `TextInput` 转发到宿主前台焦点，不影响英文游戏扫描码按键。
+  - “键盘 / 鼠标”面板提供多行中文/文本输入框与“发送文本”按钮，以及“读取宿主剪贴板”“发送本机剪贴板”“自动同步剪贴板”（默认开启并保存到 `windows.json` 的 `SyncClipboard`）。开启自动同步时，宿主剪贴板变更自动写入本机剪贴板，且窗口通过 Win32 `AddClipboardFormatListener`（`WM_CLIPBOARDUPDATE`）及 `Activated` 实时捕获本机剪贴板变更并自动推回宿主。
+  - 切换到“原协议直连”模式时，客户端使用已输入的 `Account`（Streamer 原协议用户名）自动在后台连接同地址 `38960` 插件控制端口，同样支持中文输入与双向文本剪贴板同步；插件服务未开启或网络不可达时不影响原有直连音视频。
+- **Web 网页端**：
+  - “键盘与鼠标”面板新增中文/文本输入区与“中文上屏即转发”开关（默认开启）：支持浏览器中文输入法选词上屏即时发送、整段粘贴发送，全局键盘模式过滤 `isComposing`/`229`。
+  - 新增“发送到宿主剪贴板”“读取宿主剪贴板”“自动双向同步剪贴板”开关（默认勾选并在支持 `clipboard` 时自动订阅）、只读预览区及“复制宿主文本”按钮（非 HTTPS 局域网自动回退 `execCommand('copy')`）；支持非编辑态页面 `paste` 事件与窗口 `focus` 权限允许时自动将本机剪贴板同步到宿主。
+- **Android 端**：
+  - 插件工作台（`UnifiedActivity`）与原协议直连工作台（`MainActivity`）的“键盘 / 鼠标”面板均提供中文输入转发、“读取宿主剪贴板并复制”“发送本机剪贴板到宿主”及“自动双向同步剪贴板”开关（默认开启）：连接后自动接收宿主剪贴板写入系统 `ClipboardManager`，并在应用切回前台获焦（`OnWindowFocusChanged`）时自动把手机端新复制文本推给宿主。原协议直连 `MainActivity` 自动用原厂 `account` 后台建立 `38960` 控制辅助连接，不可用时回退旧有字符映射。

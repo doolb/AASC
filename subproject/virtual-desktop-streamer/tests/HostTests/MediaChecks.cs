@@ -116,7 +116,8 @@ internal static class MediaChecks
                 foreach(var peer in new[]{current,observer}) {
                     await peer.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
                     await Send(peer,new{type="session.authenticate",token,protocol=2},timeout.Token);
-                    check((await Receive(peer,timeout.Token)).GetProperty("protocol").GetInt32()==2,"协商 v2 类型化数据帧");
+                    var ready = await Receive(peer, timeout.Token);
+                    check(ready.GetProperty("protocol").GetInt32()==2 && ready.GetProperty("clipboard").GetBoolean() && ready.GetProperty("textInput").GetBoolean(),"协商 v2 类型化数据帧并通告文本与剪贴板能力");
                     check((await Receive(peer,timeout.Token)).GetProperty("type").GetString()=="config.current","重连补发权威配置");
                     var native=await Receive(peer,timeout.Token);
                     check(native.GetProperty("scope").GetString()=="video.nativeEncoder"&&!System.Text.Json.JsonDocument.Parse(native.GetProperty("data").GetString()!).RootElement.GetProperty("nativeComputeEnabled").GetBoolean(),"初始化补发原协议开关默认关闭");
@@ -201,11 +202,63 @@ internal static class MediaChecks
                     renewed.Abort();
                 }
                 check(!config.Authenticate("Bearer "+token) && Storage.Read<HostConfig>(authConfig).Authenticate("Bearer "+newToken),"管理认证与持久化同步使用新值");
+                await Send(current,new{type="input.send",kind="TextInput",id="text-ok",data="中文输入转发测试🎉"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("type").GetString()=="input.accepted" && backend.Last?.Kind==HostInputKind.TextInput && backend.Last.Text=="中文输入转发测试🎉","插件协议转发 Unicode 中文 TextInput");
+                await Send(current,new{type="input.send",kind="TextInput",id="text-empty",data=""},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_text_input","空文本输入返回操作错误并保持会话");
+                await Send(current,new{type="clipboard.get",id="clip-get"},timeout.Token);
+                var clipGetReply = await Receive(current,timeout.Token);
+                check(clipGetReply.GetProperty("type").GetString()=="clipboard.text" && clipGetReply.GetProperty("data").GetString()=="初始剪贴板","clipboard.get 返回最新宿主剪贴板");
+                await Send(observer,new{type="clipboard.subscribe",enabled=true,id="clip-sub"},timeout.Token);
+                var clipSubReply = await Receive(observer,timeout.Token);
+                check(clipSubReply.GetProperty("type").GetString()=="clipboard.text" && clipSubReply.GetProperty("data").GetString()=="初始剪贴板","clipboard.subscribe 立即返回当前剪贴板");
+                await Send(current,new{type="clipboard.set",id="clip-set",data="控制端推送中文📋"},timeout.Token);
+                var clipSetReply = await Receive(current,timeout.Token);
+                check(clipSetReply.GetProperty("type").GetString()=="clipboard.accepted" && backend.GetClipboardText()?.Text=="控制端推送中文📋","clipboard.set 更新宿主剪贴板并返回回执");
+                var forwardedClip = await Receive(observer, timeout.Token);
+                check(forwardedClip.GetProperty("type").GetString()=="clipboard.text" && forwardedClip.GetProperty("data").GetString()=="控制端推送中文📋","clipboard.set 同步广播给其他已订阅控制端");
+                await Send(current,new{type="session.ping",id="no-echo"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("id").GetString()=="no-echo","clipboard.set 不向发送方回声广播");
+                await Task.Delay(450, timeout.Token);
+                backend.SimulateHostClipboardChange("宿主主动复制新内容🚀");
+                var pushedClip = await Receive(observer, timeout.Token);
+                check(pushedClip.GetProperty("type").GetString()=="clipboard.text" && pushedClip.GetProperty("data").GetString()=="宿主主动复制新内容🚀","订阅端收到宿主剪贴板变化主动推送");
+                using(var accountAuth = new ClientWebSocket()) {
+                    accountAuth.Options.SetRequestHeader("Origin","https://untrusted.invalid");
+                    await accountAuth.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                    await Send(accountAuth,new{type="session.authenticate",protocol=2,token="alice"},timeout.Token);
+                    var acctReady = await Receive(accountAuth,timeout.Token);
+                    check(acctReady.GetProperty("type").GetString()=="session.ready" && acctReady.GetProperty("clipboard").GetBoolean(),"远端 38960 端口接受已配置原协议用户名认证");
+                    accountAuth.Abort();
+                }
+                using(var badAccountAuth = new ClientWebSocket()) {
+                    badAccountAuth.Options.SetRequestHeader("Origin","https://untrusted.invalid");
+                    await badAccountAuth.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                    await Send(badAccountAuth,new{type="session.authenticate",protocol=2,token="not-a-user"},timeout.Token);
+                    check((await Receive(badAccountAuth,timeout.Token)).GetProperty("error").GetString()=="unauthorized","远端 38960 端口拒绝未配置用户名");
+                    badAccountAuth.Abort();
+                }
                 current.Abort();observer.Abort();legacy.Abort();
             }
             await ClickTimingChecks(port, backend, check);
         }
         finally { plugin.Stop(); }
+        check(((IHostAccountAuthentication)services).AuthenticateAccount("Alice") && ((IHostAccountAuthentication)services).AuthenticateAccount("中文用户") && !((IHostAccountAuthentication)services).AuthenticateAccount("unknown"), "插件宿主账号认证忽略大小写并拒绝未知账号");
+        check(!config.Authenticate("Bearer Alice"), "管理认证不接受原协议用户名");
+        IHostMediaSession textSession = services.OpenSession();
+        try
+        {
+            textSession.SendInput(new HostInputCommand { Kind = HostInputKind.TextInput, Text = "你好世界🎉" });
+            check(backend.Last?.Kind == HostInputKind.TextInput && backend.Last.Text == "你好世界🎉", "宿主输入会话保留 UTF-16 中文与代理对文本");
+            bool invalidText = false;
+            try { textSession.SendInput(new HostInputCommand { Kind = HostInputKind.TextInput, Text = "" }); } catch (ArgumentException) { invalidText = true; }
+            check(invalidText, "空 TextInput 在进入宿主前被拒绝");
+            IHostClipboardSession clipSession = (IHostClipboardSession)textSession;
+            check(clipSession.GetClipboardText()?.Text == "宿主主动复制新内容🚀", "读取宿主剪贴板快照");
+            clipSession.SetClipboardText("剪贴板同步测试✅");
+            check(clipSession.GetClipboardText()?.Text == "剪贴板同步测试✅", "写入并回读宿主剪贴板文本");
+        }
+        finally { textSession.Close(); }
         plugin.Start(new PluginContext { Id = "remote-gamepad", DataDirectory = data, HostMedia = services });
         plugin.Stop();
         check(true, "插件重复启停可重新绑定端口且不遗留工作线程");
@@ -327,7 +380,7 @@ internal static class MediaChecks
         WebSocketReceiveResult result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes), token);
         using JsonDocument document = JsonDocument.Parse(bytes.AsMemory(0, result.Count)); return document.RootElement.Clone();
     }
-    private sealed class FakeBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend
+    private sealed class FakeBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend
     {
         public event Action? Revoked;
         public int Starts, Stops, Inputs, Releases, NativeStops;
@@ -340,8 +393,16 @@ internal static class MediaChecks
         public HostInputCommand? Last;
         public HostGamepadFeedback? Feedback;
         public HostGamepadFeedback? ReadInputFeedback() { var result=Feedback;Feedback=null;return result; }
+        private readonly List<string> accounts = new() { "alice", "中文用户" };
+        private string clipboardText = "初始剪贴板";
+        private long clipboardSequence = 1;
+        public bool AuthenticateAccount(string account) => !string.IsNullOrWhiteSpace(account) && accounts.Contains(account.Trim(), StringComparer.OrdinalIgnoreCase);
+        public HostClipboardSnapshot? GetClipboardText() => new HostClipboardSnapshot { Sequence = clipboardSequence, Text = clipboardText };
+        public void SetClipboardText(string text) { clipboardText = text ?? string.Empty; clipboardSequence++; }
+        public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => clipboardSequence != lastSequence ? new HostClipboardSnapshot { Sequence = clipboardSequence, Text = clipboardText } : null;
+        public void SimulateHostClipboardChange(string text) { clipboardText = text ?? string.Empty; clipboardSequence++; }
         private Action<byte[], int, int>? sink;
-        public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = true, Gamepad = true };
+        public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = true, Gamepad = true, Clipboard = true, TextInput = true };
         public void StartAudio(Action<byte[], int, int> publish) { Starts++; sink = publish; }
         public void StopAudio() { Stops++; sink = null; }
         public void Emit(byte[] bytes) => sink?.Invoke(bytes, 0, bytes.Length);

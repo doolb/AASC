@@ -34,6 +34,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "token")] public string? Token { get; set; }
         [DataMember(Name = "virtualDesktop")] public bool VirtualDesktop { get; set; }
         [DataMember(Name = "autoSleep")] public bool AutoSleep { get; set; }
+        [DataMember(Name = "enabled", EmitDefaultValue = false)] public bool? Enabled { get; set; }
         [DataMember(Name = "browserBandwidth",EmitDefaultValue=false)] public string? BrowserBandwidth { get; set; }
         [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
         [DataMember(Name = "quality")] public int Quality { get; set; }
@@ -80,6 +81,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "input")] public bool Input { get; set; }
         [DataMember(Name = "gamepad")] public bool Gamepad { get; set; }
         [DataMember(Name = "rumble")] public bool Rumble { get; set; }
+        [DataMember(Name = "clipboard")] public bool Clipboard { get; set; }
+        [DataMember(Name = "textInput")] public bool TextInput { get; set; }
+        [DataMember(Name = "sequence", EmitDefaultValue = false)] public long Sequence { get; set; }
         [DataMember(Name = "sampleRate")] public int SampleRate { get; set; }
         [DataMember(Name = "channels")] public int Channels { get; set; }
         [DataMember(Name = "bitsPerSample")] public int BitsPerSample { get; set; }
@@ -122,6 +126,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private DirectScreenCapture? screenCapture;
         private VirtualMonitorControl? monitors;
         private readonly HashSet<WebSocket> monitorPeers = new HashSet<WebSocket>();
+        private readonly Dictionary<WebSocket, IHostClipboardSession> clipboardPeers = new Dictionary<WebSocket, IHostClipboardSession>();
+        private Task? clipboardWatcher;
+        private long lastClipboardSequence = -1;
 
         public void Start(PluginContext context)
         {
@@ -230,8 +237,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         auth.CancelAfter(5000);
                         first = await ReceiveAsync(socket, auth.Token).ConfigureAwait(false);
                     }
-                    bool authenticated = first.Type == "session.authenticate" &&
-                        ((first.Token != null && host!.Authenticate("Bearer " + first.Token)) || LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort));
+                    bool authenticated = first.Type == "session.authenticate" && (
+                        LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort) ||
+                        (first.Token != null && host!.Authenticate("Bearer " + first.Token)) ||
+                        (!string.IsNullOrWhiteSpace(first.Token) && (host as IHostAccountAuthentication)?.AuthenticateAccount(first.Token!) == true));
                     first.Token = null;
                     if (!authenticated) { await ReplyAsync(socket, send, new RemoteReply { Type = "session.error", Error = "unauthorized" }, cancel.Token).ConfigureAwait(false); return; }
                     mediaAddress = ListenerAddress.MediaAddress(host!.GetCapabilities().ListenAddress, context.Request.LocalEndPoint?.Address);
@@ -246,7 +255,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         Video=VideoAvailable,
                         Snapshot=DirectScreenCapture.IsSupported,
                         Captures=DirectScreenCapture.SupportedCaptures,
-                        Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble }, cancel.Token).ConfigureAwait(false);
+                        Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble, Clipboard = capabilities.Clipboard, TextInput = capabilities.TextInput }, cancel.Token).ConfigureAwait(false);
                     if(protocol==2) await ReplyAsync(socket,send,new RemoteReply { Type="config.current",Data=Json(options!.Read()) },cancel.Token).ConfigureAwait(false);
                     if(protocol==2 && host is IHostNativeEncoderSettings nativeSettings)
                         await ReplyAsync(socket,send,new RemoteReply {Type="config.current",Scope="video.nativeEncoder",Data=Json(nativeSettings.GetNativeEncoderState())},cancel.Token).ConfigureAwait(false);
@@ -418,23 +427,161 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             case "audio.stop":
                                 audioCancel?.Cancel();session.StopAudio();if(audio!=null)try{await audio.ConfigureAwait(false);}catch(Exception){}audio=null;audioCancel?.Dispose();audioCancel=null;break;
                             case "input.send":
+                                if (request.Kind == "TextInput")
+                                {
+                                    if (string.IsNullOrEmpty(request.Data) || request.Data!.Length > 65536)
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_text_input" }, cancel.Token).ConfigureAwait(false);
+                                        break;
+                                    }
+                                    try
+                                    {
+                                        session.SendInput(new HostInputCommand { Kind = HostInputKind.TextInput, Text = request.Data });
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted", Id = request.Id }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (ArgumentException)
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_text_input" }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (InvalidOperationException)
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "input_busy" }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (System.ComponentModel.Win32Exception ex)
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "text_input_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (TimeoutException ex)
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "text_input_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    break;
+                                }
                                 if(video != null) {
                                     var source=video;
                                     bool active=source.Active;
                                     if(active) {
-                                        await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
-                                        source.Send(request);
-                                        inputTiming.Delivered(request.Kind,request.Code);
+                                        try
+                                        {
+                                            await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
+                                            source.Send(request);
+                                            inputTiming.Delivered(request.Kind,request.Code);
+                                        }
+                                        catch (ArgumentException)
+                                        {
+                                            await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_input" }, cancel.Token).ConfigureAwait(false);
+                                            break;
+                                        }
+                                        catch (InvalidOperationException)
+                                        {
+                                            await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "input_busy" }, cancel.Token).ConfigureAwait(false);
+                                            break;
+                                        }
                                     }
                                     await ReplyAsync(socket,send,new RemoteReply{Type=active?"input.accepted":"input.pending",Id=request.Id},cancel.Token).ConfigureAwait(false);break;
                                 }
                                 if (!Enum.TryParse(request.Kind, false, out HostInputKind kind) || !Enum.IsDefined(typeof(HostInputKind), kind)) throw new InvalidDataException("未知输入类型");
-                                await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
-                                session.SendInput(new HostInputCommand { Kind = kind, VirtualDesktop=request.VirtualDesktop, Code = request.Code, X = request.X, Y = request.Y, Buttons = request.Buttons, LeftTrigger = request.LeftTrigger, RightTrigger = request.RightTrigger, LeftX = request.LeftX, LeftY = request.LeftY, RightX = request.RightX, RightY = request.RightY });
-                                inputTiming.Delivered(request.Kind,request.Code);
-                                await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted", Id=request.Id }, cancel.Token).ConfigureAwait(false);
+                                try
+                                {
+                                    await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
+                                    session.SendInput(new HostInputCommand { Kind = kind, VirtualDesktop=request.VirtualDesktop, Code = request.Code, X = request.X, Y = request.Y, Buttons = request.Buttons, LeftTrigger = request.LeftTrigger, RightTrigger = request.RightTrigger, LeftX = request.LeftX, LeftY = request.LeftY, RightX = request.RightX, RightY = request.RightY });
+                                    inputTiming.Delivered(request.Kind,request.Code);
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted", Id=request.Id }, cancel.Token).ConfigureAwait(false);
+                                }
+                                catch (ArgumentException)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_input" }, cancel.Token).ConfigureAwait(false);
+                                }
+                                catch (InvalidOperationException)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "input_busy" }, cancel.Token).ConfigureAwait(false);
+                                }
+                                catch (System.ComponentModel.Win32Exception ex)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "input_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
+                                }
+                                catch (TimeoutException ex)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "input_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
+                                }
                                 break;
                             case "input.release": if(video?.Active==true) video.Send(request); else session.ReleaseInput(); inputTiming.Reset(); break;
+                            case "clipboard.get":
+                            {
+                                if (!(session is IHostClipboardSession clipboard))
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "clipboard_unavailable" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                HostClipboardSnapshot? snapshot = clipboard.GetClipboardText();
+                                await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.text", Id = request.Id, Data = snapshot?.Text ?? "", Sequence = snapshot?.Sequence ?? 0 }, cancel.Token).ConfigureAwait(false);
+                                break;
+                            }
+                            case "clipboard.set":
+                            {
+                                if (!(session is IHostClipboardSession clipboard))
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "clipboard_unavailable" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                if (request.Data == null || request.Data.Length > 262144)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_clipboard_text" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                clipboard.SetClipboardText(request.Data);
+                                HostClipboardSnapshot? snapshot = clipboard.GetClipboardText();
+                                long seq = snapshot?.Sequence ?? 0;
+                                KeyValuePair<WebSocket, SemaphoreSlim>[] otherPeers;
+                                lock (gate)
+                                {
+                                    lastClipboardSequence = seq;
+                                    otherPeers = clipboardPeers.Keys
+                                        .Where(peer => !ReferenceEquals(peer, socket) && this.authenticated.ContainsKey(peer))
+                                        .Select(peer => new KeyValuePair<WebSocket, SemaphoreSlim>(peer, this.authenticated[peer]))
+                                        .ToArray();
+                                }
+                                await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.accepted", Id = request.Id, Sequence = seq }, cancel.Token).ConfigureAwait(false);
+                                if (otherPeers.Length > 0)
+                                {
+                                    string syncedText = snapshot?.Text ?? request.Data;
+                                    RemoteReply syncReply = new RemoteReply { Type = "clipboard.text", Data = syncedText, Sequence = seq };
+                                    await Task.WhenAll(otherPeers.Select(async peer =>
+                                    {
+                                        try { await ReplyAsync(peer.Key, peer.Value, syncReply, cancel.Token).ConfigureAwait(false); }
+                                        catch (Exception) { }
+                                    })).ConfigureAwait(false);
+                                }
+                                break;
+                            }
+                            case "clipboard.subscribe":
+                            {
+                                if (!(session is IHostClipboardSession clipboard))
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "clipboard_unavailable" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                bool subscribe = request.Enabled ?? true;
+                                lock (gate)
+                                {
+                                    if (subscribe)
+                                    {
+                                        clipboardPeers[socket] = clipboard;
+                                        EnsureClipboardWatcher();
+                                    }
+                                    else clipboardPeers.Remove(socket);
+                                }
+                                if (subscribe)
+                                {
+                                    HostClipboardSnapshot? snapshot = clipboard.GetClipboardText();
+                                    if (snapshot != null)
+                                    {
+                                        lock (gate) if (lastClipboardSequence < 0) lastClipboardSequence = snapshot.Sequence;
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.text", Id = request.Id, Data = snapshot.Text, Sequence = snapshot.Sequence }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                }
+                                break;
+                            }
                             case "session.ping": await ReplyAsync(socket, send, new RemoteReply { Type = "session.pong",Id=request.Id }, cancel.Token).ConfigureAwait(false); break;
                             default: throw new InvalidDataException("未知消息类型");
                         }
@@ -453,7 +600,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     cancel.Cancel();
                     await StopVideoAsync().ConfigureAwait(false);
                     if(counted) {
-                        lock(gate) { authenticated.Remove(socket!);modernPeers.Remove(socket!);monitorPeers.Remove(socket!); }
+                        lock(gate) { authenticated.Remove(socket!);modernPeers.Remove(socket!);monitorPeers.Remove(socket!);clipboardPeers.Remove(socket!); }
                         await RemoveTelemetryAsync(socket!).ConfigureAwait(false);
                         power!.Disconnect();
                     }
@@ -519,6 +666,65 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             try { using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)) { timeout.CancelAfter(2000);await socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Binary,true,timeout.Token).ConfigureAwait(false); } }
             finally { send.Release(); }
         }
+        private void EnsureClipboardWatcher()
+        {
+            if (clipboardWatcher != null && !clipboardWatcher.IsCompleted) return;
+            clipboardWatcher = Task.Run(WatchClipboardAsync);
+        }
+
+        private async Task WatchClipboardAsync()
+        {
+            try
+            {
+                while (!stop!.IsCancellationRequested)
+                {
+                    await Task.Delay(300, stop.Token).ConfigureAwait(false);
+                    IHostClipboardSession? reader = null;
+                    long seen;
+                    lock (gate)
+                    {
+                        if (clipboardPeers.Count == 0) { clipboardWatcher = null; return; }
+                        reader = clipboardPeers.Values.FirstOrDefault();
+                        seen = lastClipboardSequence;
+                    }
+                    if (reader == null) continue;
+                    HostClipboardSnapshot? changed = null;
+                    try { changed = reader.ReadClipboardChange(seen); }
+                    catch (ObjectDisposedException) { continue; }
+                    catch (Exception) { continue; }
+                    if (changed == null) continue;
+                    KeyValuePair<WebSocket, SemaphoreSlim>[] targets;
+                    lock (gate)
+                    {
+                        lastClipboardSequence = changed.Sequence;
+                        targets = clipboardPeers.Keys
+                            .Where(peer => authenticated.ContainsKey(peer))
+                            .Select(peer => new KeyValuePair<WebSocket, SemaphoreSlim>(peer, authenticated[peer]))
+                            .ToArray();
+                    }
+                    if (targets.Length == 0) continue;
+                    RemoteReply reply = new RemoteReply { Type = "clipboard.text", Data = changed.Text, Sequence = changed.Sequence };
+                    await Task.WhenAll(targets.Select(async peer =>
+                    {
+                        try
+                        {
+                            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                            {
+                                timeout.CancelAfter(2000);
+                                await ReplyAsync(peer.Key, peer.Value, reply, timeout.Token).ConfigureAwait(false);
+                            }
+                        }
+                        catch (Exception) { peer.Key.Abort(); }
+                    })).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                lock (gate) clipboardWatcher = null;
+            }
+        }
+
         private async Task BroadcastAsync(RemoteReply reply,CancellationToken token,bool telemetryOnly=false) {
             KeyValuePair<WebSocket,SemaphoreSlim>[] peers;lock(gate) peers=authenticated.Where(peer=>(reply.Type!="config.current"||modernPeers.Contains(peer.Key))&&(reply.Type!="monitor.current"||monitorPeers.Contains(peer.Key))&&(!telemetryOnly||telemetryPeers.Contains(peer.Key))).ToArray();
             await Task.WhenAll(peers.Select(async peer => { try { using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)) { timeout.CancelAfter(2000);await ReplyAsync(peer.Key,peer.Value,reply,timeout.Token).ConfigureAwait(false); } } catch(Exception) { peer.Key.Abort(); } })).ConfigureAwait(false);
@@ -645,6 +851,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             listener.Close();
             lock (gate) foreach (WebSocket socket in connections) socket.Abort();
             try { accept?.GetAwaiter().GetResult(); } catch (Exception) { }
+            try { clipboardWatcher?.GetAwaiter().GetResult(); } catch (Exception) { }
             Task[] pending;
             lock (gate) pending = workers.ToArray();
             if (!Task.WaitAll(pending, 10000)) throw new TimeoutException("插件会话清理超时");

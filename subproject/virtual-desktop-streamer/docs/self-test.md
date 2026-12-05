@@ -1,5 +1,18 @@
 # 自测
 
+## 2026-12-05 输入法转发容错、UIPI 回退与键盘长按支持
+
+- 在 `192.168.1.39` 执行 `npm run build`（`net471` + `net10.0` 全工程构建，`0` 错误）与 `npm test`（`HostTests` 共通过 `400` 项检查，新增原协议已有按键槽位透传长按 `Pressed(2)` 标志验证）。
+- `NativeMediaBackend.SendInput` 在 `KeyDown` 时为目标扫描码写入状态 `3`（`Down | Pressed`）并在投递后复位为 `1`；`TextInput` 在 `SendUnicodeText` 遇到 `Win32Exception`（如标准权限宿主向管理员窗口注入被 UIPI 拦截）时自动回退至临时剪贴板 + `SYSTEM` 级 `Ctrl+V` 并恢复原剪贴板；`RemoteGamepadPlugin` 在 `input.send` 遇到租约忙、`Win32Exception`、`TimeoutException` 或参数异常时返回 `operation.error` 而不断开 WebSocket 通道。
+- `61` 实机部署并核对 SHA-256（`Host` `771317a2d165`、`Sdk` `bc5b71eaa3c9`、`remote-gamepad.dll` `039a128cdc0f`），以管理员权限重启 `VirtualDesktop.Streamer.exe`，`38890/plugins` 三个插件均 `running: true`、`38960/` 返回 HTTP 200。
+
+## 2026-12-05 文本复制、中文输入与用户名认证
+
+- 在 `192.168.1.39` 执行 `npm run build`（含 `net471` 与 `net10.0` 全工程构建）`0` 错误通过，已重新嵌入最新版 `virtual-desktop-client/web/index.html`。
+- `npm test`（`HostTests`）共通过 `399` 项检查：覆盖 `IHostAccountAuthentication`（忽略大小写且不放行 `38890` 管理认证）、`session.authenticate` 在 `38960` 接受已配置原协议用户名并拒绝未知用户名、`HostInputKind.TextInput` 参数校验与 UTF-16 中文/代理对保留，以及 `clipboard.get`/`clipboard.set`/`clipboard.subscribe` 主动推送、多订阅端同步广播与发送方防回声（未订阅连接握手顺序不变）。
+- `61`（Windows 本机）实机部署与活体校验通过：`install-binaries-windows.ps1` 部署并确认 `gpu-encoder`/`plugin-dashboard`/`remote-gamepad` 均正常启用运行；实机补充 `http://+:38890/` 与 `http://+:38960/` 对 `STEAMDECK\as` 的 URL ACL 并以非管理员标准用户重启 `VirtualDesktop.Streamer.exe`（PID `15640`），确认 `38890`/`38960` 正常监听，连接 `http://127.0.0.1:38960/` 返回 200，连接 `ws://192.168.1.61:38960/session` 拒绝未配置用户名并接受真实 `StreamerSettings` 账号 `dwgx`（返回 `clipboard=true`、`textInput=true`），实机 `CF_UNICODETEXT` 剪贴板 `clipboard.set("61实机双向复制测试✅")` + `clipboard.get` 回读及原剪贴板恢复通过；真实桌面窗口 `SendInput(KEYEVENTF_UNICODE)` 与 WPF/Android 真机物理 IME 仍待交互式窗口实测。
+- 范围说明：Linux 自测环境使用 `FakeBackend`，真实桌面窗口 `SendInput(KEYEVENTF_UNICODE)`（含 UAC/管理员窗口 UIPI 限制）待 Windows 交互界面实测验收。
+
 ## 2026-12-04 网页可变帧率兼容
 
 `npm run test:browser-media` 35项通过：实际Opus编解码、有效采样时间与90kHz余数、36FPS长跨度不漂移、错误60FPS标称下按实际30FPS推进、两秒空档、同刻最小步长、倒退拒绝及新会话首帧。BrowserMedia/BrowserCore Release自包含发布成功，包 `b4ee4f5961f5` 含402文件、172264196字节。

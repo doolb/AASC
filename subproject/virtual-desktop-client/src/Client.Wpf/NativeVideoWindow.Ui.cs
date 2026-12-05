@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using NAudio.Wave;
 using VirtualDesktopClient.Media;
 using VirtualDesktopClient.Shared;
@@ -51,7 +52,15 @@ public partial class NativeVideoWindow
                     videoSupported=ClientUi.Capability(message,"video")||ClientUi.Capability(message,"webrtc");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
-                    AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");break;
+                    AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
+                    if(session?.Direct!=true){
+                        textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");
+                        UpdateTextClipboardControls();
+                        if(clipboardSupported&&syncClipboard)Send(new{type="clipboard.subscribe",enabled=true});
+                    }
+                    break;
+                case "clipboard.text":HandleRemoteClipboardMessage(message);break;
+                case "clipboard.accepted":ClipboardStatus.Text="已同步到宿主剪贴板";break;
                 case "video.stats":EncodingStats.Text=VideoOptionsState.Statistics(message);break;
                 case "config.current":
                     if(!videoOptions.Busy)RenderVideoOptions();
@@ -167,16 +176,33 @@ public partial class NativeVideoWindow
     private void PadWheel(object sender,MouseWheelEventArgs e){if(!inputEnabled)return;Send(new{type="input.send",kind="Scroll",y=Math.Sign(e.Delta)});e.Handled=true;}
     private void BuildInputTools()
     {
-        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(inputEnabled)Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey});},()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}));ShortcutKeys.Children.Add(button);}
+        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(inputEnabled)Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey});},()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}),repeat:!IsModifierVirtualKey(key.VirtualKey));ShortcutKeys.Children.Add(button);}
         foreach(var key in ClientUi.PadButtons){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{virtualButtons|=key.Bit;SendVirtualPad();},()=>{virtualButtons&=~key.Bit;SendVirtualPad();});PadButtons.Children.Add(button);}
         foreach(var key in new[]{("L ↑",0,0,32767),("L ↓",0,0,-32767),("L ←",0,-32767,0),("L →",0,32767,0),("R ↑",1,0,32767),("R ↓",1,0,-32767),("R ←",1,-32767,0),("R →",1,32767,0)}){var button=new Button{Content=key.Item1,Padding=new Thickness(9,8,9,8)};Hold(button,()=>SetStick(key.Item2,key.Item3,key.Item4),()=>SetStick(key.Item2,0,0));StickButtons.Children.Add(button);}
     }
     private void SetStick(int side,int x,int y){if(side==0){virtualLx=x;virtualLy=y;}else{virtualRx=x;virtualRy=y;}SendVirtualPad();}
     private void SendVirtualPad()=>Send(new{type="input.send",kind="Gamepad",buttons=virtualButtons,leftTrigger=virtualLt,rightTrigger=virtualRt,leftX=virtualLx,leftY=virtualLy,rightX=virtualRx,rightY=virtualRy});
-    private static void Hold(Button button,Action down,Action up)
+    private static void Hold(Button button,Action down,Action up,bool repeat=false)
     {
-        bool pressed=false;button.PreviewMouseLeftButtonDown+=(_,e)=>{pressed=true;button.CaptureMouse();down();e.Handled=true;};
-        void Release(){if(!pressed)return;pressed=false;up();}
-        button.PreviewMouseLeftButtonUp+=(_,e)=>{Release();button.ReleaseMouseCapture();e.Handled=true;};button.LostMouseCapture+=(_,_)=>Release();
+        bool pressed=false;
+        DispatcherTimer? timer=null;
+        if(repeat)
+        {
+            timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(400)};
+            timer.Tick+=(_,_)=>{
+                if(!pressed){timer.Stop();return;}
+                if(timer.Interval.TotalMilliseconds>100)timer.Interval=TimeSpan.FromMilliseconds(45);
+                down();
+            };
+        }
+        button.PreviewMouseLeftButtonDown+=(_,e)=>{
+            pressed=true;button.CaptureMouse();down();
+            if(timer!=null){timer.Interval=TimeSpan.FromMilliseconds(400);timer.Start();}
+            e.Handled=true;
+        };
+        void Release(){if(!pressed)return;pressed=false;timer?.Stop();up();}
+        button.PreviewMouseLeftButtonUp+=(_,e)=>{Release();button.ReleaseMouseCapture();e.Handled=true;};
+        button.LostMouseCapture+=(_,_)=>Release();
+        button.Unloaded+=(_,_)=>Release();
     }
 }

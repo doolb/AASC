@@ -73,7 +73,8 @@ internal sealed class InputBridge : IDisposable
     public void Key(ushort code, bool down)
     {
         if (code == 0) return;
-        lock (gate) { if (closed) return; if (down) { if (!keys.ContainsKey(code)) keys[code] = true; } else keys.Remove(code); TrySend(); }
+        // 每次 KeyDown（含长按重复）均重武装 Pressed|Down(3)，SendState 发出后复位为 Down(1)。
+        lock (gate) { if (closed) return; if (down) keys[code] = true; else keys.Remove(code); TrySend(); }
     }
     public void SetBounds(int x, int y, int width, int height)
     { lock (gate) { boundsX = x; boundsY = y; boundsWidth = width; boundsHeight = height; } }

@@ -15,7 +15,7 @@ using System.ServiceModel;
 namespace Aasc.Streamer.Plugin.Host
 {
     /// <summary>只针对已审计的原厂程序集版本；复用其 LoopbackCapture 和输入服务。</summary>
-    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend
+    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend
     {
         internal static bool IsAuditedInputServer(string hash) =>
             hash == "a988f15dad6735d1c0c61a65fe83eb8b33bedc74b24fba804e97826c8c163a9c" ||
@@ -70,8 +70,54 @@ namespace Aasc.Streamer.Plugin.Host
         {
             bool available = !disposed && hooks != null && !NativeActive;
             bool inputAvailable = available || (!disposed && hooks != null && NativeActive && nativeInputHook != null);
+            bool clipboardAvailable = !disposed && hooks != null;
             return new HostMediaCapabilities { Audio = available && audioError == null, Input = inputAvailable, Gamepad = inputAvailable,
-                Rumble = available, NativePeer=available, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
+                Rumble = available, NativePeer=available, Clipboard = clipboardAvailable, TextInput = clipboardAvailable, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
+        }
+
+        public bool AuthenticateAccount(string account)
+        {
+            if (disposed || vendor == null || string.IsNullOrWhiteSpace(account)) return false;
+            try
+            {
+                object? settings = vendor.GetType("VirtualDesktop.Streamer.StreamerSettings", false)
+                    ?.GetProperty("Default", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
+                    ?.GetValue(null);
+                object? accounts = settings?.GetType().GetProperty("Accounts", BindingFlags.Public | BindingFlags.Instance)?.GetValue(settings);
+                if (accounts == null) return false;
+                FieldInfo? mapField = accounts.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .FirstOrDefault(field => typeof(System.Collections.IDictionary).IsAssignableFrom(field.FieldType));
+                if (!(mapField?.GetValue(accounts) is System.Collections.IDictionary map)) return false;
+                foreach (object? entry in map.Values)
+                {
+                    if (!(entry is System.Collections.IEnumerable items)) continue;
+                    foreach (object? value in items)
+                    {
+                        if (value is string id && !string.IsNullOrWhiteSpace(id) && string.Equals(id, account, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                }
+                return false;
+            }
+            catch (Exception) { return false; }
+        }
+
+        public HostClipboardSnapshot? GetClipboardText()
+        {
+            lock (gate) { if (disposed || hooks == null) throw new InvalidOperationException("当前 EXE 缺少已验证的媒体挂钩"); }
+            return Win32TextClipboard.GetText();
+        }
+
+        public void SetClipboardText(string text)
+        {
+            lock (gate) { if (disposed || hooks == null) throw new InvalidOperationException("当前 EXE 缺少已验证的媒体挂钩"); }
+            Win32TextClipboard.SetText(text);
+        }
+
+        public HostClipboardSnapshot? ReadClipboardChange(long lastSequence)
+        {
+            lock (gate) { if (disposed || hooks == null) return null; }
+            return Win32TextClipboard.ReadChange(lastSequence);
         }
 
         private void NativeStage(string message) {
@@ -283,6 +329,24 @@ namespace Aasc.Streamer.Plugin.Host
 
         public void SendInput(HostInputCommand command)
         {
+            if (command.Kind == HostInputKind.TextInput)
+            {
+                lock (gate)
+                {
+                    if (disposed || hooks == null) throw new InvalidOperationException("当前 EXE 缺少已验证的媒体挂钩");
+                    if (string.IsNullOrEmpty(command.Text)) throw new ArgumentException("文本输入不能为空");
+                }
+                try
+                {
+                    Win32TextClipboard.SendUnicodeText(command.Text!);
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // 普通权限宿主向管理员窗口调用 SendInput 会触发 UIPI 拦截，回退至 SYSTEM 级共享输入注入 Ctrl+V。
+                    PasteUnicodeTextViaInputInjection(command.Text!);
+                }
+                return;
+            }
             lock (gate)
             {
                 bool native = NativeActive;
@@ -297,6 +361,7 @@ namespace Aasc.Streamer.Plugin.Host
                     CheckAvailable();
                     EnsureInput();
                 }
+                int pressedSlotOffset = -1;
                 switch (command.Kind)
                 {
                     case HostInputKind.KeyDown:
@@ -307,7 +372,16 @@ namespace Aasc.Streamer.Plugin.Host
                         if (command.Kind == HostInputKind.KeyDown) keys.Add(scan); else keys.Remove(scan);
                         Array.Clear(inputState!, keyOffset, keySize);
                         int index = 0;
-                        foreach (ushort key in keys) { Put(keyOffset + keySlots[index], BitConverter.GetBytes(key)); inputState![keyOffset + keySlots[index] + 2] = 1; index++; }
+                        foreach (ushort key in keys)
+                        {
+                            int slotOffset = keyOffset + keySlots[index];
+                            Put(slotOffset, BitConverter.GetBytes(key));
+                            // KeyDown 为本次目标扫描码写入 Down|Pressed(3) 以支持长按连发，其余保持 Down(1)。
+                            bool isPressed = command.Kind == HostInputKind.KeyDown && key == scan;
+                            inputState![slotOffset + 2] = (byte)(isPressed ? 3 : 1);
+                            if (isPressed) pressedSlotOffset = slotOffset;
+                            index++;
+                        }
                         break;
                     case HostInputKind.MouseMove:
                         if (command.VirtualDesktop)
@@ -358,6 +432,7 @@ namespace Aasc.Streamer.Plugin.Host
                     catch { nativeInputMerge!.Clear(); inputState = null; keys.Clear(); nativeInputMerge = null; throw; }
                 }
                 else view!.WriteArray(stateOffset, inputState!, 0, inputState!.Length);
+                if (pressedSlotOffset >= 0 && inputState != null) inputState[pressedSlotOffset + 2] = 1;
                 Thread.MemoryBarrier();
                 if(command.Kind==HostInputKind.MouseRelative) VendorMouse(1,(int)command.X,(int)command.Y);
                 if (inputState![controllerOffset + Offset(0x04014ABD)] == 0)
@@ -365,6 +440,33 @@ namespace Aasc.Streamer.Plugin.Host
                     // 相对移动通过原厂包装执行一次，共享状态只保留按钮，避免轮询或下一条按键重放位移。
                     Put(mouseOffset + Offset(0x04014ADD), BitConverter.GetBytes(0f));
                     Put(mouseOffset + Offset(0x04014ADE), BitConverter.GetBytes(0f));
+                }
+            }
+        }
+        private void PasteUnicodeTextViaInputInjection(string text)
+        {
+            HostClipboardSnapshot? previous = null;
+            try { previous = Win32TextClipboard.GetText(); } catch (Exception) { }
+            Win32TextClipboard.SetText(text);
+            const int VkLeftControl = 0xA2;
+            const int VkV = 0x56;
+            bool ctrlDown = false, vDown = false;
+            try
+            {
+                SendInput(new HostInputCommand { Kind = HostInputKind.KeyDown, Code = VkLeftControl });
+                ctrlDown = true;
+                SendInput(new HostInputCommand { Kind = HostInputKind.KeyDown, Code = VkV });
+                vDown = true;
+                Thread.Sleep(40);
+            }
+            finally
+            {
+                if (vDown) try { SendInput(new HostInputCommand { Kind = HostInputKind.KeyUp, Code = VkV }); } catch (Exception) { }
+                if (ctrlDown) try { SendInput(new HostInputCommand { Kind = HostInputKind.KeyUp, Code = VkLeftControl }); } catch (Exception) { }
+                if (!string.IsNullOrEmpty(previous?.Text) && previous!.Text != text)
+                {
+                    Thread.Sleep(80);
+                    try { Win32TextClipboard.SetText(previous.Text); } catch (Exception) { }
                 }
             }
         }
@@ -555,6 +657,10 @@ namespace Aasc.Streamer.Plugin.Host
         public HostGamepadFeedback? ReadInputFeedback() => null;
         public HostNativePeer StartNativePeer(bool requireH264 = false) => throw new PlatformNotSupportedException();
         public void StopNativePeer() { }
+        public bool AuthenticateAccount(string account) => false;
+        public HostClipboardSnapshot? GetClipboardText() => throw new PlatformNotSupportedException();
+        public void SetClipboardText(string text) => throw new PlatformNotSupportedException();
+        public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => null;
         public void ReleaseInput() { }
         public void Dispose() { }
 #endif

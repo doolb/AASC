@@ -1,0 +1,120 @@
+# 三端文本复制与中文输入转发伪代码
+
+```text
+辅助插件连接 (WPF 直连 / Android MainActivity):
+    SendTextOrClipboard(message):
+        如果 主插件会话存在且支持对应能力 -> 经主插件会话发送
+        否则如果 辅助插件会话存在且已认证且支持对应能力 -> 经辅助插件会话发送
+        否则 -> 提示当前模式或宿主不支持
+
+    ConnectAuxiliaryPluginAsync(address, port, account):
+        如果 account 为空或 port 无效 -> 返回
+        创建 PluginSessionClient(startVideo = false)
+        使用 token = account 连接 ws://{address}:{port}/session
+        监听 clipboard.text 与失败回调；连接失败仅更新局部状态，不中断原协议会话
+```
+
+```text
+WPF IME、长按与剪贴板 (D3D11VideoHost / NativeVideoWindow):
+    D3D11VideoHost:
+        BuildWindowCore:
+            注册独立 Win32 窗口类 (DefWindowProc + CS_DBLCLKS) 创建子窗口替代 "static"，设置 Focusable=true
+        TabIntoCore / MouseDown:
+            同步 WPF Focus() 与 Win32 SetFocus(hwnd)
+        TranslateAcceleratorCore(ref msg, modifiers):
+            若 msg 为 WM_KEYDOWN/WM_KEYUP/WM_SYSKEYDOWN/WM_SYSKEYUP 且 wParam 为 0xE5(VK_PROCESSKEY) 或 0xE7(VK_PACKET):
+                调用 TranslateMessage + DispatchMessage 并返回 true，确保系统 IME/TSF 消息链路完整触发
+        TranslateCharCore(ref msg, modifiers):
+            转发 WM_CHAR / WM_IME_CHAR / WM_UNICHAR 到统一文本采集逻辑
+        WndProc(msg, wParam, lParam):
+            WM_GETDLGCODE(0x0087) -> 返回 0x0085 (DLGC_WANTALLKEYS|DLGC_WANTCHARS|DLGC_WANTARROWS), handled=true
+            WM_IME_SETCONTEXT(0x0281) -> 保留候选 UI 显示
+            WM_IME_STARTCOMPOSITION / WM_IME_ENDCOMPOSITION -> 维护 imeComposing 状态并用 ImmSetCompositionWindow 定位候选框
+            WM_IME_COMPOSITION(0x010F) 且 (lParam & GCS_RESULTSTR) != 0 -> ReadImeResult 读取并记录短窗口去重后触发 TextInput
+            WM_IME_CHAR(0x0286) / WM_CHAR(0x0102) / WM_UNICHAR(0x0109) -> 拼装代理项对、跳过控制符与 GCS_RESULTSTR 短窗口回声，对非 ASCII 或 VK_PACKET/IME 上屏文本触发 TextInput
+
+    NativeVideoWindow.HandleInput / ControlKeyDown / ShortcutKeys:
+        过滤 0xE5 / 0xE7 按键，不发送扫描码
+        普通非修饰键放行系统长按重复 KeyDown (修饰键 Ctrl/Shift/Alt/Win/锁定键去重保持按住)
+        屏幕 ShortcutKeys 非修饰按钮 Hold 增加长按定时器 (400ms 延迟 + 45ms 连发 KeyDown，松开/失焦停止并 KeyUp)
+        TouchPad 启用 InputMethod.IsInputMethodEnabled="True"；窗口与 TouchPad PreviewTextInput 兜底转发 IME 上屏文本 (排除本地配置框)
+        TextInputBox 旁增加 ImeLiveToggle (默认勾选)，实时转发输入及 Enter/Backspace
+        SendTextInput 若 !textInputSupported -> 在 ClipboardStatus 给出提示而非静默返回
+
+    InputBridge (Direct 模式与 Client.Core 共用):
+        Key(code, down):
+            down 时 keys[code] = true (每次长按重复均重武装 Pressed|Down=3，SendState 发送后复位为 1)
+            up 时 keys.Remove(code)
+
+    WPF 剪贴板双向同步:
+        SourceInitialized -> AddClipboardFormatListener(hwnd)，Closing -> RemoveClipboardFormatListener(hwnd)
+        HwndHook 收到 WM_CLIPBOARDUPDATE(0x031D) 或 Window.Activated -> SyncLocalClipboardToHost()
+        连接且 clipboardSupported && SyncClipboard == true -> 发送 clipboard.subscribe(true)
+        收到 clipboard.text -> 保存 lastRemoteClipboard 与 sequence -> 若 SyncClipboard 为真则设 isWritingLocalClipboard=true 并重试写入本机 Clipboard.SetText
+        SyncLocalClipboardToHost():
+            若 !SyncClipboard 或 !clipboardSupported 或 isWritingLocalClipboard -> 返回
+            若 本地 Clipboard.GetText() 非空且 != lastRemoteClipboard -> 记录 lastRemoteClipboard 并发送 clipboard.set
+```
+
+```text
+Web 中文输入、长按与剪贴板 (web/index.html):
+    离屏输入法宿主 #imeSink:
+        位于 #workspacePanel 内无视觉占位；当 #keyboard 与 #imeLive 开启且支持 textInputSupported 时：
+            点击/聚焦 #video 或 #pad（或文档收到 229/Process）自动聚焦 #imeSink (preventScroll: true，不抢占工具抽屉表单)
+        #imeSink 监听 compositionstart / compositionend / input -> 实时发送 TextInput 并清空
+        非组合态按键在 #imeSink 或文档上均触发 KeyDown/KeyUp 转发（含 event.repeat 长按连发）
+
+    屏幕快捷按键 #shortcutKeys:
+        非修饰键 pointerdown 立即发 KeyDown，并启动 400ms 延迟 + 45ms 间隔连发定时器；pointerup/cancel 清理并发送 KeyUp
+
+    #textInput (中文输入转发):
+        compositionstart -> composing = true
+        compositionend -> composing = false; 如果 #imeLive.checked 且 data 非空 -> sendTextInput(data) 并清空 #textInput
+        input -> 如果 !composing && #imeLive.checked 且 value 非空 -> sendTextInput(value) 并清空 #textInput
+        keydown -> 如果 !composing && #imeLive.checked:
+            Enter (无 Shift) -> 阻止默认并发送 KeyDown(13)/KeyUp(13)
+            Backspace (输入框为空) -> 阻止默认并发送 KeyDown(8)/KeyUp(8)
+
+    双向剪贴板同步与操作:
+        session.ready (clipboard == true):
+            默认勾选 #clipboardSync 并自动发送 { type: 'clipboard.subscribe', enabled: true }
+        收到 clipboard.text -> 记录 lastSyncedClipboard 并更新 #clipboardPreview.value；若由主动拉取或 #clipboardSync.checked 触发，调用 copyLocalText 尝试写入本机剪贴板
+        document 'paste' (焦点不在输入/编辑框且 clipboardSupported):
+            读取 event.clipboardData.getData('text') -> 若非空且 != lastSyncedClipboard -> 阻止默认，记录 lastSyncedClipboard 并发送 clipboard.set 同步宿主
+        window 'focus' (clipboardSupported && #clipboardSync.checked):
+            如果 navigator.clipboard?.readText 可用 -> 异步读取文本，若非空且 != lastSyncedClipboard -> 记录并发送 clipboard.set
+        #clipboardPull -> 发送 { type: 'clipboard.get', id }
+        #clipboardPush -> 取 #textInput.value || #clipboardPreview.value 发送 { type: 'clipboard.set', id, data }
+        #clipboardSync -> 发送 { type: 'clipboard.subscribe', enabled }
+        #clipboardCopyLocal -> 优先 navigator.clipboard.writeText，失败/不可用时 select() + execCommand('copy')
+```
+
+```text
+Android 中文输入、长按与剪贴板 (UnifiedActivity / MainActivity / ImeEditText / NativeUi):
+    ImeEditText:
+        设置 InputTypes.ClassText 与 ImeFlags.NoFullscreen | ImeFlags.NoExtractUi
+        CommitText(text) -> 若非空触发 TextCommitted(text)
+        AfterTextChanged / DispatchKeyEvent(Multiple) -> 捕获经 Editable 或 Characters 提交的文本并安全清空防递归
+        DeleteSurroundingText -> 触发 DeleteRequested()
+        SendKeyEvent(KeyEvent) -> 拦截 Enter / Del 分别转发或回退
+
+    NativeUi.Hold(view, down, up, repeat):
+        repeat=true 时：按下后 400ms 启动每 45ms 触发 down() 的定时连发，Up/Cancel/Detach 取消并触发 up()
+
+    MainActivity (原协议直连):
+        ime 尺寸 2dp x 2dp (Alpha=0.05f) 避免 OEM 输入法抑制
+        DispatchKeyEvent 放行非修饰实体键的 e.RepeatCount > 0 长按连发
+        非修饰屏幕快捷键启用 NativeUi.Hold(..., repeat: true)
+        读取 Intent extra: address, port(默认38960), account
+        建立 DirectSession 后后台尝试 ConnectAuxiliaryPluginAsync(address, port, account)
+        辅助会话 session.ready 且 clipboardSupported -> 若 syncClipboard 默认为真，自动发送 clipboard.subscribe(true)
+        OnWindowFocusChanged(hasFocus == true) -> 若 auxClipboardSupported && syncClipboard -> 读取 ClipboardManager，若非空且 != lastSyncedClipboard 则自动发送 clipboard.set
+        SendText(text):
+            如果 辅助会话已就绪且支持 textInput -> 发送 input.send(kind="TextInput", data=text)
+            否则 -> 沿用 AndroidKeyMap.Character 并对不支持字符给出提示
+        提供读取/发送宿主剪贴板按钮及自动双向同步开关 (经辅助会话完成)
+
+    UnifiedActivity:
+        非修饰屏幕快捷键启用 NativeUi.Hold(..., repeat: true)
+        键盘/鼠标面板：ime 输入框 + 发送按钮 + 系统键盘按钮 + 剪贴板同步按钮与开关
+```

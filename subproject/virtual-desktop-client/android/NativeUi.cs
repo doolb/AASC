@@ -43,8 +43,33 @@ internal sealed class NativeUi(Activity owner)
     {
         grid.AddView(child,new GridLayout.LayoutParams{Width=Dp(width),Height=Dp(48),RightMargin=Dp(5),BottomMargin=Dp(6)});
     }
-    public static void Hold(View view,Action down,Action up)
+    public static void Hold(View view,Action down,Action up,bool repeat=false)
     {
-        bool pressed=false;view.Touch+=(_,args)=>{if(args.Event==null)return;switch(args.Event.ActionMasked){case MotionEventActions.Down:pressed=true;view.Parent?.RequestDisallowInterceptTouchEvent(true);down();break;case MotionEventActions.Up:case MotionEventActions.Cancel:if(pressed){pressed=false;up();}view.Parent?.RequestDisallowInterceptTouchEvent(false);break;}args.Handled=true;};
+        bool pressed=false;
+        Java.Lang.Runnable? repeater=null;
+        if(repeat)
+        {
+            repeater=new Java.Lang.Runnable(()=>{
+                if(!pressed)return;
+                down();
+                if(pressed)view.PostDelayed(repeater!,45);
+            });
+        }
+        void Stop(){if(repeater!=null)view.RemoveCallbacks(repeater);if(!pressed)return;pressed=false;up();}
+        view.ViewDetachedFromWindow+=(_,_)=>Stop();
+        view.Touch+=(_,args)=>{
+            if(args.Event==null)return;
+            switch(args.Event.ActionMasked){
+                case MotionEventActions.Down:
+                    pressed=true;view.Parent?.RequestDisallowInterceptTouchEvent(true);down();
+                    if(repeater!=null){view.RemoveCallbacks(repeater);view.PostDelayed(repeater,400);}
+                    break;
+                case MotionEventActions.Up:
+                case MotionEventActions.Cancel:
+                    Stop();view.Parent?.RequestDisallowInterceptTouchEvent(false);
+                    break;
+            }
+            args.Handled=true;
+        };
     }
 }

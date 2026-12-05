@@ -16,6 +16,9 @@ internal static class NativeInputMergeChecks
         native[56] = 1; overlay[56] = 2; native[58] = 20; overlay[58] = 30;
         BitConverter.GetBytes((short)-100).CopyTo(native, 60); BitConverter.GetBytes((short)200).CopyTo(overlay, 60);
         check(NativeInputMerge.Merge(native, overlay, layout, false) && native[0] == 10 && native[3] == 11 && native[6] == 12 && native[8] == 1, "原协议与插件键盘状态去重合并");
+        overlay[2] = 3;
+        check(NativeInputMerge.Merge(native, overlay, layout, false) && native[2] == 3, "原协议已有按键槽位时应透传长按 Pressed(2) 标志");
+        overlay[2] = 1;
         check(native[33] == 1 && native[34] == 1 && native[40] == 20 && native[56] == 3 && native[58] == 30 && BitConverter.ToInt16(native, 60) == 200, "鼠标按钮和手柄合并且保留原指针");
         check(NativeInputMerge.Merge(native, overlay, layout, true) && native[40] == 40, "插件操作时使用插件指针坐标");
         byte[] full = new byte[104];
