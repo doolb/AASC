@@ -46,7 +46,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
     if(useSpellout){if(!spellout)throw invalid();sourceIds=spellout(word);}
     else {
       const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512)throw invalid();
-      const compoundIds=count===0&&compound&&/^[a-z]+$/u.test(word)?compound(word):null;
+      const compoundIds=count===0&&compound&&/^[A-Z]?[a-z]+$/u.test(word)?compound(word):null;
       if(compoundIds!==null){sourceIds=compoundIds;useCompound=true;}
       else if(upper&&count===0){
         if(word.length<=4){if(!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
@@ -75,7 +75,18 @@ export function loadNativeEnglishWordEncoder(directory){
   if(!lexicon||!definitions||!rules||!converter||!mapping||!mixed)throw invalid();
   const phoneTable=parsePhoneTable(fs.readFileSync(path.join(directory,'phones.txt'),'utf8'));
   let casePronouncer=null,compoundPronouncer=null,spellTable=null,spellConverter=null,mixedEncoder=null,upperContext=null,spellDecision=null,lts=null,syllables=null;
-  const fallback=(word)=>{if(!casePronouncer)casePronouncer=loadNativeCasePronouncer(directory);return casePronouncer.prepare(word).phones;};
+  const ltsSource=(word)=>{
+    if(!lts)lts=loadNativeLts(directory);if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!lts||!syllables)throw invalid();
+    const pronunciation=lts.pronounce(word).trim();if(!pronunciation)throw invalid();
+    return syllables.syllabify(pronunciation.split(/\s+/u)).map((name)=>converter.lookup(name));
+  };
+  const fallback=(word)=>{
+    if(/^[a-z]+$/u.test(word))return ltsSource(word);
+    if(!casePronouncer)casePronouncer=loadNativeCasePronouncer(directory);
+    const result=casePronouncer.tryPrepare(word);if(!result)return ltsSource(word);
+    // 原大小写提供者先组合片段，后续才整词重建音节；复合词分界不走此分支。
+    if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!syllables)throw invalid();return syllables.completeIds([...result.phones]);
+  };
   const compound=(word)=>{
     if(!compoundPronouncer)compoundPronouncer=loadNativeCompoundPronouncer(directory);if(!compoundPronouncer)throw invalid();
     const result=compoundPronouncer.prepare(word);if(result.status===1)return null;if(result.status!==0)throw invalid();return result.phones;
@@ -104,10 +115,7 @@ export function loadNativeEnglishWordEncoder(directory){
     if(!spellTable){spellTable=loadNativeSpellout(directory);if(!spellTable)throw invalid();}
     if(!spellDecision)spellDecision=createNativeSpelloutDecision(spellTable);
     if(spellDecision.shouldSpell(word))return {spellout:true,sourceIds:spellout(word)};
-    if(!lts)lts=loadNativeLts(directory);if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!lts||!syllables)throw invalid();
-    const pronunciation=lts.pronounce(word).trim();if(!pronunciation)throw invalid();
-    const sourceIds=syllables.syllabify(pronunciation.split(/\s+/u)).map((name)=>converter.lookup(name));
-    return {spellout:false,sourceIds};
+    return {spellout:false,sourceIds:ltsSource(word)};
   };
   return createNativeEnglishWordEncoder({analyze:(words)=>analyzeNativePosWords(words,lexicon,definitions,rules),candidateCount:(word)=>lexicon.pronunciations(word).length,mixlingual:(word)=>mixed.lookup(word),mixEncoder,fallback,compound,spellout,upperMulti,upperUnknown,converter,mapping,phoneTable});
 }

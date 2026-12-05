@@ -24,6 +24,11 @@ function fixture() {
 test('原音节化保留重音并从右向左使用资源辅音组合', () => {
   const { bytes, definitions } = fixture(), model = parseNativeSyllables(bytes, definitions);
   assert.deepEqual(model.syllabify(['AA1', 'P', 'R', 'EH2']), ['AA', '1', '-', 'P', 'R', 'EH', '2']);
+  assert.deepEqual(model.encodeIds(['AA1','P','R','EH2']),[3,8,5,6,4,9]);
+  assert.deepEqual(model.completeIds([3,6,2,4]),[3,6,2,4]);
+  assert.deepEqual(model.splitIds([3,6,2,4]),[3,2,6,4]);
+  assert.deepEqual(model.completeIds([3,8,5,6,4,9]),[3,8,2,5,6,4,9]);
+  for(const codes of [[2,3],[3,2],[3,2,2,4]])assert.throws(()=>model.completeIds(codes));
   assert.deepEqual(model.splitIds([3, 5, 7, 4]), [3, 5, '-', 7, 4].map((value) => value === '-' ? 2 : value));
   assert.deepEqual(model.syllabify(['AA', '-', 'EH']), ['AA', '-', 'EH']);
   assert.deepEqual(model.syllabify(['P', 'R', 'EH']), ['P', 'R', 'EH']);

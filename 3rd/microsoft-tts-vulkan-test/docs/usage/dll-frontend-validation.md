@@ -417,3 +417,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 新版 `capture:compound-kind-quote-pipeline` 通过case事件15记录原片段组合、筛选/追加方法及成功输出；`compare:compound-pronouncer -- <同次参考目录>` 核验独立单候选词典片段和组合。`probe:dll-compound-pronouncer` 注入人工发音和筛选，保留原计数与追加，测试失败顺序及特殊音素标记。
 
 `compare:english-word-encoder -- <同次参考目录> --compound` 使用同次事件15核验源发音，另核验原词对象、编码器及语速张量。当前仅小写未登录词、独立分解成功、各片段为词典单候选、容量384内且默认语速的研究路径；其他片段、多候选选择和截断继续拒绝，未接正式TTS服务。
+
+研究单词编码器现支持小写与首字母大写未登录词的独立复合词/LTS后备，以及大小写网络中无词典候选片段的原始LTS。精确未命中才继续后备，部分匹配和多候选片段仍拒绝；保留原硬边界补组内音节。`compare:english-word-encoder -- <同次参考目录> --source-trace` 使用原事件8核验源/后端码及既有词对象/声学张量，不要求单独的跨语言映射探针。

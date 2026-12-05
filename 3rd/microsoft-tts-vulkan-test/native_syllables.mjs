@@ -57,10 +57,8 @@ export function parseNativeSyllables(bytes, definitions, language = 'EnUS') {
     }
     return result;
   };
-  return Object.freeze({
-    splitIds,
-    /** LTS 把重音附在元音标签后，先还原为原音素编号，分音节后保留独立重音标记。 */
-    syllabify(input) {
+  // 原始LTS阶段只转换标签，不能提前插入属于后续整词音节化的边界。
+  const encodeIds=(input)=>{
       if (!Array.isArray(input) || !input.length || input.length > 1536) throw new Error('音节化输入无效');
       const ids = input.flatMap((name) => {
         if (typeof name !== 'string' || name.length > 32) throw new Error('音节化音素无效');
@@ -70,7 +68,21 @@ export function parseNativeSyllables(bytes, definitions, language = 'EnUS') {
         if (!match || !byName.has(match[1]) || !byName.has(match[2]) || !(flags.get(byName.get(match[1])) & 1)) throw new Error('音节化音素未映射');
         return [byName.get(match[1]), byName.get(match[2])];
       });
-      return splitIds(ids).map((code) => names.get(code));
+      return ids;
+  };
+  // 高层大小写片段已有的分隔符是硬边界，只补组内音节，避免将尾辅音移入下一拼读项。
+  const completeIds=(input)=>{
+    if(!Array.isArray(input)||!input.length||input.length>1536||input.some(code=>!Number.isInteger(code)||!names.has(code)))throw new Error('音节补全输入无效');
+    const output=[];let group=[];
+    for(const code of input) {
+      if(!(flags.get(code)&0x40000000)){group.push(code);continue;}
+      if(!group.length)throw new Error('音节补全空组未覆盖');output.push(...splitIds(group),code);group=[];
     }
+    if(!group.length)throw new Error('音节补全空组未覆盖');output.push(...splitIds(group));return output;
+  };
+  return Object.freeze({
+    splitIds,encodeIds,completeIds,
+    /** LTS 把重音附在元音标签后，先还原为原音素编号，分音节后保留独立重音标记。 */
+    syllabify(input) {return splitIds(encodeIds(input)).map((code) => names.get(code));}
   });
 }

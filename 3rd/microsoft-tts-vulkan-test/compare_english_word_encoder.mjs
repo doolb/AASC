@@ -7,7 +7,8 @@ import {assertNativeEncoderReference} from './native_encoder_reference.mjs';
 import {loadNativeEnglishWordEncoder} from './native_english_word_encoder.mjs';
 import {readCasePronunciationReference} from './case_pronunciation_reference.mjs';
 try{
-  const args=process.argv.slice(2),compound=args.includes('--compound'),positional=args.filter(value=>value!=='--compound');
+  const args=process.argv.slice(2),compound=args.includes('--compound'),sourceTrace=args.includes('--source-trace'),positional=args.filter(value=>!['--compound','--source-trace'].includes(value));
+  if(compound&&sourceTrace)throw new Error('请选择一种源发音参考格式');
   if(!positional[0])throw new Error('请提供隔离参考目录');
   const directory=path.resolve(positional[0]);
   const models=path.resolve(positional[1]||path.join(path.dirname(fileURLToPath(import.meta.url)),'../tts-server/models/extracted'));
@@ -17,6 +18,9 @@ try{
   if(compound){
     const events=readCasePronunciationReference(directory).filter(event=>event.call===15&&event.text===request.text&&event.status===0);
     if(events.length!==1||JSON.stringify(native.sourceIds)!==JSON.stringify(events[0].phones))throw new Error('独立复合词源发音与原版不一致');
+  }else if(sourceTrace){
+    const events=readCasePronunciationReference(directory).filter(event=>event.call===8&&event.text===request.text&&event.status===0);
+    if(events.length!==1||String.fromCharCode(...native.sourceIds)!==events[0].scope||JSON.stringify(native.backendIds)!==JSON.stringify(events[0].phones))throw new Error('独立源发音或后端码与原词映射不一致');
   }else{
     const reference=readPronMapReference(directory);
     if(!reference.cross||JSON.stringify(native.sourceIds)!==JSON.stringify(reference.source)||JSON.stringify(native.backendIds)!==JSON.stringify(reference.target))throw new Error('独立英文候选或后端转换与同次原参考不一致');
