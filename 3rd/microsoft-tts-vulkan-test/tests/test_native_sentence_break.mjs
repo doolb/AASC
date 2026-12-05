@@ -20,3 +20,9 @@ test('ASCII 多普通词独立扫描空白和 EOF，排除表情、特殊词和�
   assert.deepEqual(projectNativePlainWordsBreak('abc  12\txyz',{special}),{scannerOffset:11,flag310:0,flag314:0,status:1,length:11,flag:0});
   for(const text of ['8D 12','A special','A\nB','A B!',' A B','A '])assert.throws(()=>projectNativePlainWordsBreak(text,{special}),{code:'NATIVE_SENTENCE_BREAK_UNCOVERED'});
 });
+
+test('受限中文双词句界由独立词元生成并拒绝未知句型',()=>{
+  const special={entries:['特殊词'],alternatives:[]};
+  assert.deepEqual(projectNativePlainWordsBreak('甲A 乙1',{special}),{scannerOffset:5,flag310:0,flag314:0,status:1,length:5,flag:0});
+  for(const text of ['甲 特殊','甲 乙 丙','甲\n乙','甲 乙。'])assert.throws(()=>projectNativePlainWordsBreak(text,{special}),{code:'NATIVE_SENTENCE_BREAK_UNCOVERED'});
+});

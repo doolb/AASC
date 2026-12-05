@@ -26,10 +26,12 @@ export function projectNativeSingleWordBreak(text,{special}={}){
   return Object.freeze({scannerOffset,flag310,flag314,...projectNativeSentenceBreak(text,{scannerOffset,flag310,flag314})});
 }
 
-/** 普通 ASCII 词与空格/制表符交替时，独立推进原扫描器的受限路径。 */
+/** 普通 ASCII 多词或受限中文双词，独立推进原扫描器的受限路径。 */
 export function projectNativePlainWordsBreak(text,{special}={}){
   const uncovered=()=>Object.assign(new Error('原句子独立多词扫描分支未覆盖'),{code:'NATIVE_SENTENCE_BREAK_UNCOVERED'});
-  if(typeof text!=='string'||text.length>499||!special||!/^[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9]+)+$/u.test(text))throw uncovered();
+  const asciiWords=typeof text==='string'&&/^[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9]+)+$/u.test(text);
+  const hanPair=typeof text==='string'&&/^[\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]* [\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*$/u.test(text);
+  if(typeof text!=='string'||text.length>499||!special||!(asciiWords||hanPair))throw uncovered();
   matchNativeSentenceSpecial('A',special);let index=0,type=3;
   while(index<text.length){
     if(type===3&&special.entries.some((entry)=>text.slice(index).startsWith(entry)))throw uncovered();
