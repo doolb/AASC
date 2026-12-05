@@ -1,6 +1,6 @@
 /** 对ASCII组合及逐字中英混合输入核对原表情预识别。 */
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {createHash} from 'node:crypto';import {spawnSync} from 'node:child_process';
-import {matchNativeSentenceEmoticon} from './native_sentence_emoticon.mjs';
+import {matchNativeSentenceEmoticon,nativeSentenceEmoticonPunctuation} from './native_sentence_emoticon.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url)),source=path.resolve(project,'../tts-server'),dll=path.join(source,'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
 const toWine=(value)=>`Z:${value.replace(/\//gu,'\\')}`;
 try{
@@ -18,6 +18,14 @@ try{
     const han=String.fromCharCode(code);
     for(const [text,index] of [[`${han}:)`,1],[`:D${han}`,0],[`:)${han}`,0],[`:))${han}`,0],[`:\\${han}`,0],[`:D${han}甲`,0],[`${han}:D${han}`,1],[`:${han})`,0],[`8/${han}`,0]])cases.push({text,index});
   }
+  for(let code=0x4e00;code<=0x9fa5;code++){
+    const han=String.fromCharCode(code);
+    for(const [text,index] of [[`${han}:) ，`,1],[`:D${han}。`,0],[`:)${han}，`,0],[`${han}:))！`,1],[`${han}:\\。`,1]])cases.push({text,index});
+  }
+  for(const code of nativeSentenceEmoticonPunctuation)for(const han of ['甲','乙','一','国']){
+    const mark=String.fromCharCode(code);
+    for(const [text,index] of [[`${han}:)${mark}`,1],[`:D${han}${mark}`,0],[`${mark}:)${han}`,1],[`:))${mark}`,0],[`:\\${mark}`,0]])cases.push({text,index});
+  }
   for(const text of [':-))','x:-) ','x://a','x:12','x:DA','x>:) ','x8/2','x;-)!'])cases.push({text,index:1});
   const hex=(text)=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i).toString(16).padStart(4,'0')).join('');
   const input=cases.map(({text,index})=>`${index} ${hex(text)}`).join('\n')+'\n';
@@ -27,5 +35,5 @@ try{
     const m=/^([01]) (\d+)$/u.exec(lines[i]);if(!m)throw new Error('句子表情参考格式无效');const expected=Number(m[1])?Number(m[2]):0,actual=matchNativeSentenceEmoticon(cases[i].text,cases[i].index);
     if(actual!==expected)throw new Error(`原句子表情不一致：样本 ${i} 输入 ${JSON.stringify(cases[i])} 预期 ${expected} 实际 ${actual}`);
   }
-  console.log(JSON.stringify({cases:cases.length,hanCodeUnits:20902,matched:true,scope:'ASCII与常用汉字的表情预识别；其他字符和完整句子词元未覆盖'}));
+  console.log(JSON.stringify({cases:cases.length,hanCodeUnits:20902,punctuationCodeUnits:nativeSentenceEmoticonPunctuation.length,matched:true,scope:'ASCII、常用汉字和指定标点的表情预识别；其他字符和完整句子词元未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}
