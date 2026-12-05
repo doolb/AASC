@@ -13,4 +13,10 @@ test('普通词形应用按属性去重并在无映射时使用首词根回退',
   assert.throws(() => applyNativeCompoundRules([{phones:'x',attribute:1}], [29], rules));
   rules[11].phones = 'a';
   assert.deepEqual(applyNativeCompoundRules([{phones:'x',attribute:1}], [11], rules).outputs, [{phones:'xa',attribute:2}]);
+  const inflections = { append: (phones,kind) => ({status:0,phones:phones+kind}), replaceFinalWithS: (phones) => phones.slice(0,-1)+'S' };
+  rules[0].phones = 's';
+  assert.equal(applyNativeCompoundRules([{phones:'x',attribute:1}], [0], rules, inflections).outputs[0].phones, 'xS');
+  assert.equal(applyNativeCompoundRules([{phones:'x',attribute:8}], [0], rules, inflections).outputs[0].phones, 'xs');
+  assert.equal(applyNativeCompoundRules([{phones:'xyz',attribute:1}], [29], rules, inflections).outputs[0].phones, 'xySab');
+  assert.equal(applyNativeCompoundRules([{phones:'xyz',attribute:8}], [29], rules, inflections).outputs[0].phones, 'xyzab');
 });

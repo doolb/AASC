@@ -392,9 +392,9 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `npm run compare:compound-stems -- <新版同次参考目录>` 核验受限小写英语词根的查询、筛选和最终保留发音/词性编号；旧参考缺少保留链时不能通过成功词根验收。该工具不代表完整词形变换、复合词搜索或主服务器已可替换 Wine。
 
-`npm run compare:compound-morphology-rules -- <新版同次参考目录>` 核验32类 EnUS 静态词形规则经本机定义转换后的编号、标志与词性转换；`npm run compare:compound-morphology-trace -- <新版同次参考目录>` 核验原完整词形调用的输入、返回及输出链完整性。后者只验证原调用关联，完整独立词形状态机尚未实现。
+`npm run compare:compound-morphology-rules -- <新版同次参考目录>` 核验32类 EnUS 静态词形规则经本机定义转换后的编号、标志与词性转换；`npm run compare:compound-morphology-trace -- <新版同次参考目录>` 核验原完整词形调用的输入、返回及输出链完整性。后者只验证原调用关联；独立状态机应另用 `compare:compound-morphology` 核验。
 
-`npm run compare:compound-apply -- <新版同次参考目录>` 比较受限普通规则应用的输入、输出、属性转换和回退；类别0/1/3/4/29/30仍拒绝，实际多规则序列尚待原调用对照。成功只代表该组件，不代表独立请求已能生成正确规则序列。
+`npm run compare:compound-apply -- <新版同次参考目录>` 比较有界规则应用的输入、输出、属性转换和回退，支持已对照的全部32类及多规则序列。成功只代表该组件，不代表独立请求已能生成正确规则序列。
 
 `npm run compare:compound-scores -- <同次参考目录>` 从本机授权语言容器在内存读取复合词评分，与原评分及已评分候选门限逐项比较；无评分事件或未覆盖输入会拒绝，尚不代表完整搜索或服务可用。
 
@@ -403,3 +403,7 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `compare:han-word-encoder` 和 `compare:two-han-words` 支持经过独立白名单识别、原样规范化且只有一个词典候选的受限实体；其他实体或被改写的实体仍拒绝。额外使用 `compare:kind-raw-pipeline -- <同次参考目录> --independent --pronunciations` 验证原词链和发音。
 
 用 `AASC_TTS_TEXT='友好旅行' npm run capture:tone-kind-quote-pipeline` 在隔离参考进程中记录原第三声调用，并通过 `npm run compare:tone-group -- <参考目录>` 验证独立状态机。附加 `--quote-single-group` 可对符合受限单组假设的中文参考核对原韵律词音节数；不支持该假设的输入会拒绝，结果不代表完整韵律已恢复。
+
+`npm run probe:dll-english-inflections` 在无授权/声学模型的隔离进程直接核验末有效音素和S/D追加；`probe:dll-compound-apply` 以人工词性转换核验全部32类规则、多根和多规则组合。独立模块不运行Wine或DLL。
+
+`npm run probe:dll-english-morphology` 保留原词形状态机和拼写助手，仅替换词根提供器构造第N次命中、未命中和错误，比较完整查询词序与候选。`npm run compare:compound-morphology -- <新版同次参考目录>` 则使用独立本机词典核验实际请求中的词形状态、查询顺序、规则链和最终音素/属性；仍限定127字符、16条规则、小写ASCII词根和已加载的本机资源，外层复合词搜索和服务未放行。

@@ -23,6 +23,7 @@
     "probe:dll-syllables": "node probe_dll_frontend.mjs syllables",
     "probe:dll-english-suffix": "node probe_dll_english_suffix.mjs",
     "probe:dll-pronunciation-selector": "node probe_dll_pronunciation_selector.mjs",
+    "probe:dll-english-inflections": "node probe_dll_english_inflections.mjs",
     "decoder:compare": "python3 decoder-compare.py",
     "cpu:stream": "python3 cpu-stream.py",
     "vulkan:stream": "python3 vulkan_stream.py",
@@ -187,6 +188,9 @@
     "capture:encoder-callsite": "node capture-reference.js --encoder-callsite",
     "compare:mixlingual-encoder": "node compare_mixlingual_encoder.mjs",
     "capture:case-quote-pipeline": "node capture-reference.js --case-quote-pipeline",
-    "compare:mixlingual-batch": "node compare_mixlingual_batch.mjs"
+    "compare:mixlingual-batch": "node compare_mixlingual_batch.mjs",
+    "probe:dll-compound-apply": "node probe_dll_compound_apply.mjs",
+    "probe:dll-english-morphology": "node probe_dll_english_morphology.mjs",
+    "compare:compound-morphology": "node compare_compound_morphology.mjs"
   }
 }
