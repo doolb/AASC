@@ -375,3 +375,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `compare:english-phrase -- <同次参考目录>` 核验受限 2–6 英文普通词及受限两词标点的词链、源发音、后端码和编码器输入；双词旧入口仍拒绝标点。仅覆盖已声明语法，不代表独立断句、任意文本或服务等价。
 
 `compare:cross-word-pipeline -- <参考目录> --include-special` 还核验已支持的混语、拼读和大小写回退；`compare:english-phrase` 自动启用此核验。未知长混语及未支持缩写仍拒绝，绝不把跳过当作成功发音。
+
+`npm run compare:two-han-words -- <同次参考目录>` 比较受限中文双词的独立词链、发音和编码器输入；前词末尾第三声及其他未覆盖输入会拒绝。实际 CPU 音频仍与原版存在时长及数值差异，不代表生产可用。

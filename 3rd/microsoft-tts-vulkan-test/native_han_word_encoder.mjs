@@ -28,7 +28,8 @@ export function createNativeHanWordEncoder({pipeline,lexicon,converter,mapping,p
     }
     const backend=mapNativeKindPronunciations(result,mapping);if(backend.length!==1||backend[0].index!==0)throw invalid();
     const ids=[boundary[0],boundary[1],...voiceIds,boundary[2],boundary[3]];
-    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),backendIds:Object.freeze([...backend[0].ids])});
+    const sourceIds=Array.from({length:phone.length},(_,index)=>phone.charCodeAt(index));
+    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),sourceIds:Object.freeze(sourceIds),backendIds:Object.freeze([...backend[0].ids])});
   }});
 }
 export function loadNativeHanWordEncoder(directory,{voice}={}){

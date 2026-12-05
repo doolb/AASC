@@ -1,0 +1,18 @@
+/** 对照同次参考中的受限中文双词及编码器输入。 */
+import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {spawnSync} from 'node:child_process';
+import {readReferenceCapture} from './reference_compare.mjs';import {readQuoteChainReference} from './quote_chain_reference.mjs';import {assertNativeEncoderTensors} from './native_encoder_reference.mjs';
+import {loadNativeTwoHanWordsEncoder} from './native_two_han_words_encoder.mjs';
+const project=path.dirname(fileURLToPath(import.meta.url));
+try{
+  if(!process.argv[2])throw new Error('请提供同次组合参考目录');
+  const directory=path.resolve(process.argv[2]),models=path.resolve(process.argv[3]||path.join(project,'../tts-server/models/extracted'));
+  readReferenceCapture(directory,{requireComplete:true});const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));
+  if(request.voice!=='Microsoft Xiaoxiao'||request.speed!==0)throw new Error('仅覆盖晓晓默认语速');
+  const comparison=spawnSync(process.execPath,[path.join(project,'compare_kind_raw_pipeline.mjs'),directory,models,'--independent','--pronunciations'],{encoding:'utf8',timeout:60000});
+  if(comparison.status!==0)throw new Error('原独立词链及发音对照失败');
+  const native=loadNativeTwoHanWordsEncoder(models).prepare(request.text),quotes=readQuoteChainReference(directory);
+  if(quotes.length!==1)throw new Error('原词对象段数不一致');const words=quotes[0].before.filter((word)=>word.kind===0&&word.pronNonempty);
+  if(words.length!==2||native.words.some((word,index)=>JSON.stringify(word.backendIds)!==JSON.stringify(words[index].pronCodes)))throw new Error('原词对象后端码不一致');
+  assertNativeEncoderTensors(directory,native);
+  console.log(JSON.stringify({words:2,encoderIds:native.ids.length,matched:true,scope:'独立受限中文双词、原词链、后端码和编码器输入；跨词变调和生产验收未覆盖'}));
+}catch(error){console.error(error.message);process.exitCode=1;}

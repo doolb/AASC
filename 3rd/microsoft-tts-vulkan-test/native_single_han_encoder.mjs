@@ -23,7 +23,8 @@ export function createNativeSingleHanEncoder({pipeline,lexicon,converter,mapping
     if(!labels.every((label)=>typeof label==='string')||!/^[A-Z]+$/u.test(labels[0])||!labels.slice(1).every((label)=>/^[A-Z]+_[HML]$/u.test(label)))throw invalid();
     const backend=mapNativeKindPronunciations(result,mapping);if(backend.length!==1||backend[0].index!==0)throw invalid();
     const ids=[boundary[0],boundary[1],...labels.map((label)=>id(label.toLowerCase())),boundary[2],boundary[3]];
-    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),backendIds:Object.freeze([...backend[0].ids])});
+    const sourceIds=Array.from({length:phone.length},(_,index)=>phone.charCodeAt(index));
+    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),sourceIds:Object.freeze(sourceIds),backendIds:Object.freeze([...backend[0].ids])});
   }});
 }
 export function loadNativeSingleHanEncoder(directory,{voice}={}){

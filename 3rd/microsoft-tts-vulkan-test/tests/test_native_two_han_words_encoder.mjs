@@ -1,0 +1,18 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {createNativeTwoHanWordsEncoder} from '../native_two_han_words_encoder.mjs';
+const fixture=({third=false,diverge=false}={})=>{
+  const source='\x01\x02\x03',part={ids:[1,2,6,7,4,5],speedRatios:[1,1,1,1,1,1],sourceIds:diverge?[1,2,4]:[1,2,3],backendIds:[11,12]};
+  return createNativeTwoHanWordsEncoder({
+    pipeline:{runRequest:(text)=>[{source:text,words:[{text:'甲',attribute:null},{text:'乙',attribute:null}],tagged:[{word:'甲',phones:source},{word:'乙',phones:source}]}]},
+    single:{prepare:()=>part},multi:{prepare:()=>part},mapPronunciations:()=>[{index:0,ids:[11,12]},{index:1,ids:[11,12]}],
+    converter:{entries:[{id:1,name:'B'},{id:2,name:third?'AA_L':'AA_H'},{id:3,name:third?'AA_L':'AA_H'}]},
+    phoneTable:new Map([['-bos-',1],['br0',2],['br1',3],['br4',4],['~',5]])
+  });
+};
+test('中文双词校验上下文后连接词间边界',()=>{
+  const result=fixture().prepare('甲乙');assert.deepEqual(result.ids,[1,2,6,7,3,6,7,4,5]);assert.equal(result.words.length,2);assert.ok(result.speedRatios.every((value)=>value===1));
+});
+test('跨词第三声、上下文发音不一致与范围外输入均拒绝',()=>{
+  assert.throws(()=>fixture({third:true}).prepare('甲乙'));assert.throws(()=>fixture({diverge:true}).prepare('甲乙'));
+  for(const text of ['甲','甲乙。','abc','甲乙丙'])assert.throws(()=>fixture().prepare(text));assert.throws(()=>fixture().prepare('甲乙',{speed:1}));
+});
