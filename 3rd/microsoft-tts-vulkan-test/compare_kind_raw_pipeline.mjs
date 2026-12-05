@@ -13,14 +13,17 @@ import {loadNativeKindRequestPipeline} from './native_kind_request.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
 const decode=(hex)=>{if(hex.length%4||hex.length>32768||/[^0-9a-f]/u.test(hex))throw new Error('原规范化追踪编码无效');let text='';for(let i=0;i<hex.length;i+=4)text+=String.fromCharCode(parseInt(hex.slice(i,i+4),16));return text;};
 try{
-  if(!process.argv[2])throw new Error('请提供隔离参考目录');const directory=path.resolve(process.argv[2]);readReferenceCapture(directory,{requireComplete:true});
-  const models=path.resolve(process.argv[3]||path.join(project,'../tts-server/models/extracted'));
+  const independent=process.argv.includes('--independent'),args=process.argv.slice(2).filter((arg)=>arg!=='--independent');
+  if(!args[0])throw new Error('请提供隔离参考目录');const directory=path.resolve(args[0]);readReferenceCapture(directory,{requireComplete:true});
+  const models=path.resolve(args[1]||path.join(project,'../tts-server/models/extracted'));
   const raw=readInputRawReference(directory),origin=readPostOriginReference(directory),rewrite=readPostRewriteReference(directory),prosody=readPostProsodyReference(directory),captures=readKindContextReference(directory);
   const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));if(raw.join('')!==request.text||raw.length!==origin.length||raw.length!==rewrite.length||raw.length!==prosody.length)throw new Error('原请求段落不连续或各阶段数量不一致');
   const groups=[];for(const item of captures){if(item.current===0)groups.push([]);if(!groups.length)throw new Error('原类别词链缺少首调用');groups.at(-1).push(item);}
   if(groups.length!==raw.length)throw new Error('原类别词链与请求段落数量不一致');
   const voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)';if(request.voice!=='Microsoft Xiaoxiao')throw new Error('仅覆盖已解析的晓晓音色');
-  const pipeline=loadNativeKindRequestPipeline(models,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true}),results=pipeline.runSegments(raw,{voice,speed:request.speed});
+  const pipeline=loadNativeKindRequestPipeline(models,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true});
+  if(independent&&JSON.stringify(pipeline.split(request.text))!==JSON.stringify(raw))throw new Error('独立拆段与原请求不一致');
+  const results=independent?pipeline.runRequest(request.text,{voice,speed:request.speed}):pipeline.runSegments(raw,{voice,speed:request.speed});
   const expectedNormalizations=readNormalizerTraceLines(directory,{allowEmpty:true}).map((line)=>{
     const m=/^status=(-?\d+) attrs=(\d+) scope=([0-9a-f]*) text=([0-9a-f]*) count=(\d+)((?: word=[0-9a-f]*)*)$/u.exec(line);
     if(!m||![0,1].includes(Number(m[1]))||Number(m[2])!==0)throw new Error('原规范化含未覆盖状态或属性');
@@ -47,5 +50,5 @@ try{
     }
     words+=result.words.length;attributes+=refGroup.length*21;
   }
-  console.log(JSON.stringify({segments:groups.length,words,attributes,matched:true,scope:'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
+  console.log(JSON.stringify({segments:groups.length,words,attributes,matched:true,scope:independent?'独立受限拆段、输入、分词、受限实体属性、词性及类别分类':'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

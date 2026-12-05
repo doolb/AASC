@@ -7,7 +7,19 @@ import {loadNativePosRules} from './native_pos_rules.mjs';
 import {loadNativeKindTable} from './native_kind_table.mjs';
 import {classifyNativeKindSentence} from './native_kind_sentence.mjs';
 import {nativeWorkerSsmlTextOffset,nativeWorkerSsmlSegmentOffsets} from './native_worker_ssml.mjs';
+import {loadNativeSentenceSpecialResource} from './native_sentence_special_resource.mjs';
+import {projectNativeSingleWordBreak,projectNativeHanTerminalBreak} from './native_sentence_break.mjs';
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
+/** 不读取原拆段的受限中文请求分段；其他输入明确拒绝。 */
+export function splitNativeKindRequest(text,{special}={}){
+  if(typeof text!=='string'||!special||text.length>499||!/^([\u4e00-\u9fa5]+)(?:[。！][\u4e00-\u9fa5]+)?$/u.test(text))throw invalid();
+  if(/^[\u4e00-\u9fa5]+$/u.test(text)){
+    const scan=projectNativeSingleWordBreak(text,{special});if(scan.length!==text.length||scan.flag!==0)throw invalid();return [text];
+  }
+  const first=projectNativeHanTerminalBreak(text,{special});if(first.flag!==1||first.length<1||first.length>=text.length)throw invalid();
+  const head=text.slice(0,first.length),tail=text.slice(first.length),last=projectNativeSingleWordBreak(tail,{special});
+  if(last.length!==tail.length||last.flag!==0)throw invalid();return [head,tail];
+}
 /** 仅接受原文本和词数量保持不变的实体规范化。 */
 export function collectNativeKindAttributes(result){
   if(!result||!Array.isArray(result.after)||!Array.isArray(result.prosodyWords)||!Array.isArray(result.chain)||!Array.isArray(result.normalizations)||
@@ -25,8 +37,8 @@ export function collectNativeKindAttributes(result){
 export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsent=false,otherRecognizersInactive=false,normalizerAttributesAbsent=false}={}){
   if(additionalMappingsAbsent!==true||otherRecognizersInactive!==true||normalizerAttributesAbsent!==true)throw invalid();
   const post=loadNativePostPipeline(directory,{otherRecognizersInactive:true}),lexicon=loadNativeLexicon(directory,'ZhCN');
-  const definitions=loadNativePosDefinitions(directory,'ZhCN'),rules=loadNativePosRules(directory,'ZhCN'),table=loadNativeKindTable(directory,'ZhCN');
-  if(!post||!lexicon||!definitions||!rules||!table)throw invalid();
+  const definitions=loadNativePosDefinitions(directory,'ZhCN'),rules=loadNativePosRules(directory,'ZhCN'),table=loadNativeKindTable(directory,'ZhCN'),special=loadNativeSentenceSpecialResource(directory);
+  if(!post||!lexicon||!definitions||!rules||!table||!special)throw invalid();
   const runSegment=(raw,base)=>{
     if(typeof raw!=='string'||!raw.length||raw.length>500||!/^[\p{Script=Han}\p{P}\s]+$/u.test(raw))throw invalid();
     const source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
@@ -37,10 +49,12 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     return {source,base,post:result,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
+  const runSegments=(segments,{voice,speed}={})=>{
+    const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
+  };
   return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
-    run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},
-    runSegments(segments,{voice,speed}={}){
-      const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
-    }
+    run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},runSegments,
+    split(raw){return splitNativeKindRequest(raw,{special});},
+    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);}
   });
 }

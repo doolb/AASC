@@ -461,3 +461,5 @@
 - ✅ [2026-12-05] 扩展受限中文双词独立句界：`native_sentence_break.mjs` 从独立词元生成偏移与标志，85154 样本（含 21359 中文双词）与原版一致、36379 项未覆盖；Python 25 / Node 256 项通过，Wine 默认保留。
 
 - ✅ [2026-12-05] 恢复受限中文终止标点独立扫描：`native_sentence_token.mjs` 预读后词，`native_sentence_break.mjs` 独立生成终止偏移及标志；22662 终止样本、107816 独立句界和 498081 词元事件与原版一致，Python 25 / Node 258 项通过；其他句型未覆盖，Wine 默认保留。
+
+- ✅ [2026-12-05] 将受限独立中文拆段接入类别词链研究：`native_kind_request.mjs` 独立生成段落和源偏移，`compare_kind_raw_pipeline.mjs --independent` 对照 4 次请求、7 段、11 词和 231 属性（语速 -10/0/10）一致；Python 25 / Node 259 项通过，仍未覆盖完整合成，Wine 默认保留。
