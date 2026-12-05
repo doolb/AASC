@@ -5,6 +5,8 @@ typedef int (__cdecl *CompoundProviderFn)(void *, const wchar_t *, unsigned shor
 static CompoundProviderFn original_compound_provider0, original_compound_provider1;
 typedef int (__cdecl *CompoundStemFn)(void *, const wchar_t *, unsigned, unsigned, void *);
 static CompoundStemFn original_compound_stem;
+typedef int (__cdecl *CompoundMorphFn)(void *, const wchar_t *, unsigned, void *);
+static CompoundMorphFn original_compound_morph;
 typedef int (__cdecl *CompoundStemLexFn)(void *, const wchar_t *, unsigned short, unsigned, unsigned, void *);
 static CompoundStemLexFn original_compound_stem_lex;
 typedef int (__cdecl *CompoundSelectFn)(void *, const wchar_t *, const wchar_t *);
@@ -13,6 +15,7 @@ static DWORD compound_provider_tls = TLS_OUT_OF_INDEXES;
 typedef struct { unsigned method, length, inner, filter, language, select; uint64_t ratio; int status; wchar_t text[129]; } CompoundProviderEvent;
 typedef struct { unsigned count, characters; int failed; CompoundProviderEvent events[32]; } CompoundProviderContext;
 static int compound_selector_rules_saved;
+static int compound_morphology_rules_saved;
 static int compound_write_wide(FILE *file, const wchar_t *text, unsigned maximum) {
   if (!text || !*text) return fprintf(file, "-") >= 0;
   unsigned length = 0;
@@ -52,6 +55,37 @@ static int compound_save_selector_rules(void *self) {
   }
   ReleaseSRWLockExclusive(&compound_candidate_lock); return ok;
 }
+/* 只采集已初始化的 EnUS 静态规则，文件不供独立运行时读取。 */
+static int compound_save_morphology_rules(void *self) {
+  int ok = 1; AcquireSRWLockExclusive(&compound_candidate_lock);
+  if (!compound_morphology_rules_saved) {
+    HMODULE module = GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    unsigned char *rules = self ? *(unsigned char **)((char *)self + 0x40) : NULL;
+    char directory[2048], filename[2200]; DWORD size = GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR", directory, sizeof(directory)); FILE *file = NULL;
+    if (!module || rules != (unsigned char *)module + 0x56dbb0 || !size || size >= sizeof(directory)) ok = 0;
+    if (ok) {
+      int n = snprintf(filename, sizeof(filename), "%s\\compound-morphology-rules.txt", directory);
+      if (n < 0 || (size_t)n >= sizeof(filename) || !(file = fopen(filename, "wb"))) ok = 0;
+    }
+    if (file) {
+      if (fprintf(file, "rules=32\n") < 0) ok = 0;
+      for (unsigned i = 0; i < 32 && ok; i++) {
+        unsigned char *row = rules + i * 0x90; unsigned count = *(unsigned short *)(row + 0x88), flags = *(unsigned *)(row + 0x8c);
+        if (count > 4 || flags > 31) { ok = 0; break; }
+        if (fprintf(file, "rule=%u flags=%u transitions=%u phones=", i, flags, count) < 0 || !compound_write_wide(file, (const wchar_t *)row, 20) || fprintf(file, "\n") < 0) { ok = 0; break; }
+        for (unsigned j = 0; j < count; j++) {
+          unsigned from = *(unsigned short *)(row + 0x38 + j * 0x18), to = *(unsigned short *)(row + 0x3a + j * 0x18);
+          if (fprintf(file, "transition=%u,%u from=%u to=%u\n", i, j, from, to) < 0) ok = 0;
+        }
+      }
+      if (ok && fprintf(file, "end=32\n") < 0) ok = 0;
+      if (ferror(file)) ok = 0;
+      if (fclose(file)) ok = 0;
+    }
+    if (ok) compound_morphology_rules_saved = 1;
+  }
+  ReleaseSRWLockExclusive(&compound_candidate_lock); return ok;
+}
 /* 同一线程上允许嵌套候选；包装器不得额外调用原提供器或触碰其输出。 */
 static int trace_compound_provider(CompoundProviderFn original, unsigned method, void *self, const wchar_t *text, unsigned short language, unsigned flags, void *output) {
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
@@ -72,7 +106,39 @@ static int __cdecl trace_compound_provider0(void *self, const wchar_t *text, uns
   return trace_compound_provider(original_compound_provider0, 0, self, text, language, flags, output);
 }
 static int __cdecl trace_compound_provider1(void *self, const wchar_t *text, unsigned short language, unsigned flags, void *output) {
+  CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
+  if (context && (language != 1033 || !compound_save_morphology_rules(self))) context->failed = 1;
   return trace_compound_provider(original_compound_provider1, 1, self, text, language, flags, output);
+}
+static void compound_record_output_chain(CompoundProviderContext *context, void *output, unsigned method) {
+  void *node = output ? *(void **)((char *)output + 0x10) : NULL; unsigned count = 0;
+  if (!output || !node) context->failed = 1;
+  while (node) {
+    if (++count > 16 || context->count >= 32) { context->failed = 1; break; }
+    CompoundProviderEvent *kept = &context->events[context->count++]; kept->method = method;
+    unsigned attribute = *(unsigned *)((char *)node + 0x10); if (attribute > 65535) context->failed = 1; kept->status = (int)attribute;
+    const wchar_t *source = (const wchar_t *)((char *)node + 0x14);
+    while (kept->length < 128 && source[kept->length]) { kept->text[kept->length] = source[kept->length]; kept->length++; }
+    if (!kept->length || source[kept->length]) context->failed = 1;
+    context->characters += kept->length; if (context->characters > 1200) context->failed = 1;
+    node = *(void **)node;
+  }
+}
+static int __cdecl trace_compound_morph(void *self, const wchar_t *text, unsigned flags, void *output) {
+  CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
+  if (!context) return original_compound_morph(self, text, flags, output);
+  CompoundProviderEvent *event = NULL;
+  if (!text || context->count >= 32) context->failed = 1;
+  else {
+    event = &context->events[context->count++]; event->method = 7;
+    while (event->length < 128 && text[event->length]) { event->text[event->length] = text[event->length]; event->length++; }
+    if (!event->length || text[event->length]) context->failed = 1;
+    context->characters += event->length; if (context->characters > 1200) context->failed = 1;
+  }
+  int status = original_compound_morph(self, text, flags, output);
+  if (event) event->status = status;
+  if (status >= 0) compound_record_output_chain(context, output, 8);
+  return status;
 }
 static int __cdecl trace_compound_stem(void *self, const wchar_t *text, unsigned length, unsigned flags, void *output) {
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
@@ -106,20 +172,7 @@ static int __cdecl trace_compound_stem(void *self, const wchar_t *text, unsigned
   }
   int status = original_compound_stem(self, text, length, flags, output);
   if (event) event->status = status;
-  if (status >= 0) {
-    void *node = output ? *(void **)((char *)output + 0x10) : NULL; unsigned count = 0;
-    if (!output || !node) context->failed = 1;
-    while (node) {
-      if (++count > 16 || context->count >= 32) { context->failed = 1; break; }
-      CompoundProviderEvent *kept = &context->events[context->count++]; kept->method = 6;
-      unsigned attribute = *(unsigned *)((char *)node + 0x10); if (attribute > 65535) context->failed = 1; kept->status = (int)attribute;
-      const wchar_t *source = (const wchar_t *)((char *)node + 0x14);
-      while (kept->length < 128 && source[kept->length]) { kept->text[kept->length] = source[kept->length]; kept->length++; }
-      if (!kept->length || source[kept->length]) context->failed = 1;
-      context->characters += kept->length; if (context->characters > 1200) context->failed = 1;
-      node = *(void **)node;
-    }
-  }
+  if (status >= 0) compound_record_output_chain(context, output, 6);
   return status;
 }
 static int __cdecl trace_compound_stem_lex(void *self, const wchar_t *text, unsigned short language, unsigned flags, unsigned filter, void *output) {
@@ -248,19 +301,23 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
 static int install_compound_candidate_trace(void) {
   HMODULE module = GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if (!module) return 0;
   compound_provider_tls = TlsAlloc(); if (compound_provider_tls == TLS_OUT_OF_INDEXES) return 0;
-  unsigned char *provider_entries[3] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590, (unsigned char *)module + 0x1f3b10};
+  unsigned char *provider_entries[4] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590, (unsigned char *)module + 0x1f3b10, (unsigned char *)module + 0x1f32d4};
   const unsigned char expected0[16] = {0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
   const unsigned char expected1[16] = {0x4c,0x8b,0xdc,0x49,0x89,0x5b,0x18,0x49,0x89,0x73,0x20,0x57,0x48,0x83,0xec,0x50};
-  const unsigned char *expectations[3] = {expected0, expected1, expected0};
-  uintptr_t targets[3] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1, (uintptr_t)trace_compound_stem};
-  for (unsigned i = 0; i < 3; i++) {
+  const unsigned char expected_morph[16] = {0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
+  const unsigned char *expectations[4] = {expected0, expected1, expected0, expected_morph};
+  uintptr_t targets[4] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1, (uintptr_t)trace_compound_stem, (uintptr_t)trace_compound_morph};
+  for (unsigned i = 0; i < 4; i++) {
     unsigned char *entry = provider_entries[i]; if (memcmp(entry, expectations[i], 16)) return 0;
     unsigned char *trampoline = VirtualAlloc(NULL, 30, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!trampoline) return 0;
     memcpy(trampoline, entry, 16); trampoline[16] = 0xff; trampoline[17] = 0x25; memset(trampoline + 18, 0, 4);
     uintptr_t back = (uintptr_t)entry + 16; memcpy(trampoline + 22, &back, 8);
-    if (i == 0) original_compound_provider0 = (CompoundProviderFn)trampoline;
-    else if (i == 1) original_compound_provider1 = (CompoundProviderFn)trampoline;
-    else original_compound_stem = (CompoundStemFn)trampoline;
+    switch (i) {
+      case 0: original_compound_provider0 = (CompoundProviderFn)trampoline; break;
+      case 1: original_compound_provider1 = (CompoundProviderFn)trampoline; break;
+      case 2: original_compound_stem = (CompoundStemFn)trampoline; break;
+      default: original_compound_morph = (CompoundMorphFn)trampoline; break;
+    }
     unsigned char patch[16] = {0x48,0xb8}; memcpy(patch + 2, &targets[i], 8);
     patch[10] = 0xff; patch[11] = 0xe0; patch[12] = patch[13] = patch[14] = patch[15] = 0x90;
     DWORD old; if (!VirtualProtect(entry, sizeof(patch), PAGE_EXECUTE_READWRITE, &old)) return 0;

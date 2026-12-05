@@ -18,7 +18,7 @@ function parseLookupMetadata(method, parts, finiteDouble) {
   return result;
 }
 function parseLookup(raw, finiteDouble) {
-  const match = /^([0-6]):(-?\d+):(-|[0-9a-f]+)(?:@(\d+-\d+-\d+(?:-[0-9a-f]+)?))?$/u.exec(raw);
+  const match = /^([0-8]):(-?\d+):(-|[0-9a-f]+)(?:@(\d+-\d+-\d+(?:-[0-9a-f]+)?))?$/u.exec(raw);
   if (!match) throw invalid();
   const method = Number(match[1]), status = Number(match[2]), hex = match[3];
   if (!Number.isInteger(status) || status < -2147483648 || status > 2147483647 || hex !== '-' && (hex.length % 4 || hex.length > 512)) throw invalid();
