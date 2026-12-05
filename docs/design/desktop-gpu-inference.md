@@ -1,5 +1,13 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## PC GPU 动态 KV Cache 扩容与 token 上限对齐 Android（2026-12-05）
+
+- 桌面 GPU 执行器（`desktop-llm-executor.js`、`llm-worker.cpp`）的单次输出 `max_tokens` / `max_completion_tokens` / `max_output_tokens` 默认值对齐 Android 端为 `1024`，允许范围放宽至 `1 ~ 131,072`；单条文本长度上限放宽至 `1,048,576` 字符。
+- `Qwen35VkRuntime`（`3rd/mnn-llm-test/vk_llm/qwen35_vk.h/.cpp`）改为**按需动态扩容 KV Cache**：
+  - 初始仍按 `4096` tokens 分配（仅占 96 MB），短对话或客户端传入大 `max_tokens` 时不预分配超大显存。
+  - Prefill 前与 Decode 步进触及容量边界时调用 `ensure_kv_capacity(needed_seq, valid_seq_to_preserve)`：按 2 倍增长（上限 `262,144` 并受设备 `maxStorageBufferRange` 约束），必要时通过 `vkCmdCopyBuffer` 按 6 层无损迁移旧 KV 并原地更新 `ds_qk_` / `ds_gqa_` 描述符集；分配失败时保留原可用状态并明确报错。
+  - 下次请求 `reset_state()` 时，若此前扩容超过 `8192`，自动回缩到 `4096`，避免超长上下文后长期占用宿主机内存。详见 `docs/task/2026-12-05_PC_GPU动态KV扩容与token上限对齐Android.md`。
+
 ## PC GPU 兼容 MNN 3.6.1 新图结构与 FP16/FP32 Scale（2026-12-05）
 
 - `Qwen35Model`（`3rd/mnn-llm-test/vk_llm/qwen35_loader.h/.cpp`）在保持对既有旧版 MNN Qwen3.5 导出图（合并 `q_proj 1024→4096` + 独立 `q_norm`/`k_norm` `LayerNorm` + FP32 scale）完全兼容的基础上，新增兼容 MNN 3.6.1（`d407447`）新图格式：

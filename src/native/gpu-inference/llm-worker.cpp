@@ -60,7 +60,7 @@ static Prompt preparePrompt(const std::string& text, Qwen35Model& model,
             if (deep) std::copy(deep + (layer * imageCount + imageIndex) * 1024,
                 deep + (layer * imageCount + imageIndex + 1) * 1024, prompt.deepstack[layer].data() + offset);
         }
-        if (prompt.ids.size() > 4096) throw std::runtime_error("输入超过4096 token上下文");
+        if (prompt.ids.size() > 262144) throw std::runtime_error("输入超过262144 token上下文");
     };
     auto appendText = [&](const std::string& value) {
         for (const auto token : tokenizer.encode(value)) {
@@ -131,8 +131,8 @@ int main() {
             json request;
             try {
                 request = json::parse(line);
-                const int maximum = request.value("maxTokens", 256);
-                if (maximum < 1 || maximum > 2048) throw std::runtime_error("输出token预算必须为1到2048");
+                const int maximum = request.value("maxTokens", 1024);
+                if (maximum < 1 || maximum > 131072) throw std::runtime_error("输出token预算必须为1到131072");
                 MNN::Transformer::ChatMessages messages;
                 for (const auto& message : request.at("messages")) messages.emplace_back(message.at("role"), message.at("content"));
                 const bool thinking = request.value("thinking", true);
@@ -141,9 +141,13 @@ int main() {
                 if (!thinking && text.size() >= 8 && text.substr(text.size() - 8) == "<think>\n") text += "</think>\n\n";
                 auto start = std::chrono::steady_clock::now();
                 auto prompt = preparePrompt(text, model, *tokenizer, vision);
-                if (prompt.ids.empty() || prompt.ids.size() + maximum > 4096) throw std::runtime_error("输入与输出预算超过4096 token上下文");
+                if (prompt.ids.empty() || prompt.ids.size() > 262144) throw std::runtime_error("输入超过262144 token上下文");
                 const double visionMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-                gpu.reset_state(); int next = -1;
+                gpu.reset_state();
+                if (!gpu.ensure_kv_capacity(static_cast<int>(prompt.ids.size()) + 1, 0)) {
+                    throw std::runtime_error("GPU KV缓存扩容失败，显存或驱动缓冲区不足");
+                }
+                int next = -1;
                 const int count = prompt.ids.size();
                 start = std::chrono::steady_clock::now();
                 for (int offset = 0; offset < count; offset += 128) {
@@ -167,14 +171,18 @@ int main() {
                 int generated = 0;
                 while (generated < maximum && !tokenizer->is_stop(next)) {
                     const auto value = tokenizer->decode(next); chunks.sputn(value.data(), value.size()); ++generated;
-                    if (generated == maximum) break;
+                    if (generated == maximum || count + generated >= 262144) break;
                     // KV 缓存按 token 数寻址；图片后的旋转位置按多模态坐标继续。
                     std::vector<float> decodeAngles;
                     if (prompt.images) {
                         const int position = prompt.nextPosition + generated - 1;
                         decodeAngles = vision.angles({position, position, position}, 1);
                     }
-                    next = gpu.forward({next}, count + generated - 1, nullptr, nullptr,
+                    const int decodePos = count + generated - 1;
+                    if (decodePos + 1 > gpu.max_seq() && !gpu.ensure_kv_capacity(decodePos + 1, decodePos)) {
+                        throw std::runtime_error("GPU KV缓存扩容失败，显存或驱动缓冲区不足");
+                    }
+                    next = gpu.forward({next}, decodePos, nullptr, nullptr,
                         decodeAngles.empty() ? nullptr : decodeAngles.data());
                     if (next < 0) throw std::runtime_error("Qwen GPU decode失败");
                 }

@@ -9,6 +9,12 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-05] 将桌面 PC GPU（`server-gpu` / `aasc-llm-worker`）的 token 预算与上下文策略对齐 Android 端，新增 `Qwen35VkRuntime` 动态按需 KV Cache 扩容与自动回缩。
+  - 修改 `3rd/mnn-llm-test/vk_llm/qwen35_vk.h/.cpp`：新增 `ensure_kv_capacity(needed_seq, valid_seq_to_preserve)` 与 `update_kv_descriptors()`，初始仍按 4096 tokens（96 MB）分配，Prefill 前及 Decode 跨越容量边界时按 2 倍动态扩容（理论上限 262,144 且校验不超过设备 `maxStorageBufferRange`），必要时经 GPU `vkCmdCopyBuffer` 按 6 层无损迁移旧 KV 并原地更新描述符集；下次 `reset_state()` 时若此前扩容超过 8192 自动回缩至 4096，分配失败保留原状态并明确报错。
+  - 修改 `src/native/gpu-inference/llm-worker.cpp` 与 `src/apps/server/modules/llm/desktop-llm-executor.js`：单次输出 `max_tokens` / `max_completion_tokens` / `max_output_tokens` 默认值对齐 Android 端为 `1024`，范围放宽至 `1 ~ 131,072`；单条文本上限放宽至 `1,048,576` 字符；移除 4096 硬上下文截断。
+  - 更新 `tests/gpu-inference-runtime.test.js` 补充预算边界与动态扩容契约测试；`npm run prepare:gpu-inference` 与 `bash 3rd/mnn-llm-test/vk_llm/build_linux.sh` 一次编过，`npm run test:gpu-inference` 28/28 全通过。
+  - Intel HD Graphics 610 真机实测：短对话传 `maxTokens: 131072` 输出 `1+1=2`（Prefill 1062 ms / Decode 331 ms，不预分配超大显存）；4223-token 长上下文触发 `4096 → 8192` 动态扩容后准确输出 `2+3等于**5**。`（`total_tokens: 4230`，Decode 851 ms）；后续短对话恢复 `3 + 4 = 7`（Prefill 1060 ms）。同步更新 `docs/design/desktop-gpu-inference.md`、`docs/spec/desktop-gpu-inference.md`、`docs/task/2026-12-05_PC_GPU动态KV扩容与token上限对齐Android.md` 与 `3rd/mnn-llm-test/docs/changelog.md`，`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
+
 - ✅ [2026-12-05] 将工程默认模型目录 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/` 原地替换为新导出的 Qwen3.5-0.8B Heretic MNN 3.6.1（FP32 scale）模型，保持原 `modelId` 不变并同步全部清单摘要。
   - 原目录已备份至 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn.bak-20261205/`；新目录保留原 `configuration.json` 与 `config.json` 采样/思考配置（增补 `"tokenizer_file": "tokenizer.mtok"`），同时包含 `tokenizer.mtok` 与 `tokenizer.txt` 共 10 文件（551,174,015 字节，`revision: heretic-20261205-fp32-mnn361`），并重新生成目录内 `.manifest.json`。
   - 同步更新 `res/models/llm/manifest.json`、`src/apps/server/modules/model-distribution/llm-model-definitions.json`、`src/apps/server/modules/model-distribution/offline-model-catalog.json` 及单测断言 `tests/llm-local-routing.test.js`、`tests/offline-model-catalog.test.js`；`llm-local-routing` + `gpu-inference-runtime` 24/24 全通过，`LlmModelManifestService` 核验 `ready: true`，Intel HD 610（`v2-intel-subgroup`）加载替换后目录实测 `1+1=2` 通过。同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`，`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。

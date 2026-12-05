@@ -183,4 +183,31 @@ test('PC GPU Qwen3.5 加载器兼容 MNN 3.6.1 新图(FusedRoPE/q_gate_proj)、F
     assert.match(workerCpp, /resolveTokenizerPath/);
     assert.match(workerCpp, /tokenizer\.mtok/);
     assert.match(workerCpp, /tokenizer\.txt/);
+    assert.match(vkCpp, /ensure_kv_capacity/);
+    assert.match(workerCpp, /131072/);
+});
+
+test('桌面 GPU 执行器输出 token 预算对齐 Android 端（默认 1024，上限 131072）', async () => {
+    const events = [];
+    const received = [];
+    const executor = new DesktopLlmExecutor({ modelDirectory: os.tmpdir(), emit: event => events.push(event) });
+    try {
+        executor.client.request = async payload => {
+            received.push(payload);
+            return { text: 'ok' };
+        };
+        await executor.execute({ requestId: 'tok-default', modelId: MODEL_ID, protocol: 'chat.completions',
+            payload: { messages: [{ role: 'user', content: 'hi' }] } });
+        assert.equal(received.at(-1).maxTokens, 1024);
+
+        await executor.execute({ requestId: 'tok-large', modelId: MODEL_ID, protocol: 'chat.completions',
+            payload: { max_tokens: 131072, messages: [{ role: 'user', content: 'hi' }] } });
+        assert.equal(received.at(-1).maxTokens, 131072);
+
+        await executor.execute({ requestId: 'tok-overflow', modelId: MODEL_ID, protocol: 'chat.completions',
+            payload: { max_tokens: 131073, messages: [{ role: 'user', content: 'hi' }] } });
+        assert.match(events.find(e => e.requestId === 'tok-overflow' && e.type === 'llm.error')?.error || '', /1到131072/);
+    } finally {
+        executor.destroy();
+    }
 });

@@ -11,6 +11,8 @@ public:
     ~Qwen35VkRuntime();
 
     bool init(const Qwen35Model& model, int max_seq = 512, int max_prefill = 128, const char* force_kernel = nullptr);
+    bool ensure_kv_capacity(int needed_seq, int valid_seq_to_preserve = 0);
+    int max_seq() const { return max_seq_; }
     void reset_state();
     void destroy();
 
@@ -60,14 +62,17 @@ private:
     bool upload_dev_local(const void* data, VkDeviceSize sz, Buf& dst);
     bool create_pipe(const uint32_t* spv, size_t bytes, VkDescriptorSetLayout dsl, uint32_t pc_sz, VkPipelineLayout& pl, VkPipeline& p);
     VkDescriptorSet alloc_ds(VkDescriptorSetLayout dsl, const std::vector<VkBuffer>& bufs);
+    void update_kv_descriptors();
 
     void barrier(VkCommandBuffer cmd);
     void cmd_linear(VkCommandBuffer cmd, const GpuQ4& W, VkDescriptorSet ds_gemv, VkDescriptorSet ds_gemm,
                     int L, bool add_res, int x_row_off_for_l1 = 0);
 
     const Qwen35Model* model_ = nullptr;
+    int base_max_seq_ = 512;
     int max_seq_ = 512;
     int max_prefill_ = 128;
+    uint64_t max_storage_buffer_range_ = 0;
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice phys_dev_ = VK_NULL_HANDLE;

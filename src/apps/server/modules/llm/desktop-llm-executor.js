@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DesktopGpuClient } = require('../../../../external/gpu/desktop-gpu-client');
 
-const LOCAL_GPU_ID = '@server-gpu';
+const LOCAL_GPU_ID = 'server-gpu';
 const MODEL_ID = 'qwen3.5-0.8b-claude-opus-distilled-mnn';
 
 // 复用网关已有llm.request/chunk/completed协议，原生执行器不另开HTTP端口。
@@ -90,11 +90,11 @@ class DesktopLlmExecutor {
             const normalized = [];
             for (const item of messages || []) {
                 const text = await content(item.content);
-                if (text.length > 64000) throw new Error('输入文本过长');
+                if (text.length > 1048576) throw new Error('输入文本过长');
                 normalized.push({ role: item.role || 'user', content: text });
             }
-            const maximum = payload.max_completion_tokens ?? payload.max_output_tokens ?? payload.max_tokens ?? 512;
-            if (!Number.isInteger(maximum) || maximum < 1 || maximum > 2048) throw new Error('输出token预算必须为1到2048');
+            const maximum = payload.max_completion_tokens ?? payload.max_output_tokens ?? payload.max_tokens ?? 1024;
+            if (!Number.isInteger(maximum) || maximum < 1 || maximum > 131072) throw new Error('输出token预算必须为1到131072');
             if (this.cancelled.has(message.requestId)) throw new Error('请求已取消');
             const result = await this.client.request({ messages: normalized, maxTokens: maximum,
                 thinking: payload.enable_thinking !== false }, {

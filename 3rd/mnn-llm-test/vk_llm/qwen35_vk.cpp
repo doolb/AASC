@@ -156,6 +156,7 @@ VkDescriptorSet Qwen35VkRuntime::alloc_ds(VkDescriptorSetLayout dsl, const std::
 bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefill, const char* force_kernel) {
     destroy();
     model_ = &model;
+    base_max_seq_ = max_seq;
     max_seq_ = max_seq;
     max_prefill_ = max_prefill;
     strncpy(kernel_name_, "v3-uvec4", sizeof(kernel_name_) - 1);
@@ -174,6 +175,7 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(phys_dev_, &props);
     strncpy(device_name_, props.deviceName, sizeof(device_name_) - 1);
+    max_storage_buffer_range_ = props.limits.maxStorageBufferRange;
 
     uint32_t qc = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(phys_dev_, &qc, nullptr);
@@ -415,8 +417,106 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     return true;
 }
 
+void Qwen35VkRuntime::update_kv_descriptors() {
+    if (!device_ || !ds_qk_ || !ds_gqa_) return;
+    VkDescriptorBufferInfo bi_k{buf_k_cache_.buf, 0, VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo bi_v{buf_v_cache_.buf, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet ws[4] = {
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds_qk_, 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &bi_k, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds_qk_, 6, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &bi_v, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds_gqa_, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &bi_k, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds_gqa_, 3, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &bi_v, nullptr},
+    };
+    vkUpdateDescriptorSets(device_, 4, ws, 0, nullptr);
+}
+
+bool Qwen35VkRuntime::ensure_kv_capacity(int needed_seq, int valid_seq_to_preserve) {
+    if (!device_) return false;
+    if (needed_seq <= max_seq_) return true;
+    constexpr int kMaxModelContext = 262144;
+    if (needed_seq > kMaxModelContext) return false;
+
+    int target = std::max(max_seq_, 1);
+    while (target < needed_seq) {
+        target = (target >= kMaxModelContext / 2) ? kMaxModelContext : (target * 2);
+    }
+
+    const VkDeviceSize token_bytes = VkDeviceSize(2) * 256 * sizeof(float);
+    const VkDeviceSize new_bytes = VkDeviceSize(6) * target * token_bytes;
+    if (max_storage_buffer_range_ > 0 && new_bytes > max_storage_buffer_range_) {
+        fprintf(stderr, "KV cache size %llu exceeds maxStorageBufferRange %llu\n",
+                static_cast<unsigned long long>(new_bytes),
+                static_cast<unsigned long long>(max_storage_buffer_range_));
+        return false;
+    }
+
+    Buf new_k, new_v;
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if (!create_buf(new_bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, new_k) ||
+        !create_buf(new_bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, new_v)) {
+        destroy_buf(new_k);
+        destroy_buf(new_v);
+        return false;
+    }
+
+    // 仅在 decode 期间扩容时迁移已有 KV，prefill 前直接重建清零
+    const int preserve = std::min(std::max(valid_seq_to_preserve, 0), max_seq_);
+    if (preserve > 0) {
+        VkBufferCopy regions[6];
+        const VkDeviceSize old_layer_bytes = VkDeviceSize(max_seq_) * token_bytes;
+        const VkDeviceSize new_layer_bytes = VkDeviceSize(target) * token_bytes;
+        const VkDeviceSize copy_bytes = VkDeviceSize(preserve) * token_bytes;
+        for (int fa = 0; fa < 6; fa++) {
+            regions[fa] = {VkDeviceSize(fa) * old_layer_bytes, VkDeviceSize(fa) * new_layer_bytes, copy_bytes};
+        }
+        vkResetCommandBuffer(cmd_buf_, 0);
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+        if (vkBeginCommandBuffer(cmd_buf_, &bi) != VK_SUCCESS) {
+            destroy_buf(new_k); destroy_buf(new_v);
+            return false;
+        }
+        vkCmdCopyBuffer(cmd_buf_, buf_k_cache_.buf, new_k.buf, 6, regions);
+        vkCmdCopyBuffer(cmd_buf_, buf_v_cache_.buf, new_v.buf, 6, regions);
+        vkEndCommandBuffer(cmd_buf_);
+        vkResetFences(device_, 1, &fence_);
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd_buf_, 0, nullptr};
+        if (vkQueueSubmit(queue_, 1, &si, fence_) != VK_SUCCESS ||
+            vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
+            destroy_buf(new_k); destroy_buf(new_v);
+            return false;
+        }
+    }
+
+    destroy_buf(buf_k_cache_);
+    destroy_buf(buf_v_cache_);
+    buf_k_cache_ = new_k;
+    buf_v_cache_ = new_v;
+    max_seq_ = target;
+    update_kv_descriptors();
+    return true;
+}
+
 void Qwen35VkRuntime::reset_state() {
     if (!device_) return;
+    // 上一次若因超长上下文扩容超过 8192，在下次请求开始时自动回缩至基础容量，释放多余显存
+    const int shrink_threshold = std::max(base_max_seq_, 8192);
+    if (max_seq_ > shrink_threshold) {
+        const VkDeviceSize base_bytes = VkDeviceSize(6) * base_max_seq_ * 2 * 256 * sizeof(float);
+        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        Buf shrunk_k, shrunk_v;
+        if (create_buf(base_bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shrunk_k) &&
+            create_buf(base_bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shrunk_v)) {
+            destroy_buf(buf_k_cache_);
+            destroy_buf(buf_v_cache_);
+            buf_k_cache_ = shrunk_k;
+            buf_v_cache_ = shrunk_v;
+            max_seq_ = base_max_seq_;
+            update_kv_descriptors();
+        } else {
+            destroy_buf(shrunk_k);
+            destroy_buf(shrunk_v);
+        }
+    }
     vkResetCommandBuffer(cmd_buf_, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
     vkBeginCommandBuffer(cmd_buf_, &bi);
@@ -457,7 +557,8 @@ void Qwen35VkRuntime::cmd_linear(VkCommandBuffer cmd, const GpuQ4& W, VkDescript
 int Qwen35VkRuntime::forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits,
                               const float* embeddings, const float* angles, const float* deepstack) {
     int L = static_cast<int>(token_ids.size());
-    if (L <= 0 || L > max_prefill_ || start_pos + L > max_seq_) return -1;
+    if (L <= 0 || L > max_prefill_) return -1;
+    if (start_pos + L > max_seq_ && !ensure_kv_capacity(start_pos + L, start_pos)) return -1;
 
     // 1. Dequantize input token embeddings directly into host staging buffer (4 KB per token!)
     float* x_ptr = static_cast<float*>(buf_x_host_.mapped);

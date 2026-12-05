@@ -1,5 +1,37 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## PC GPU 动态 KV Cache 扩容与 token 上限对齐 Android（2026-12-05）
+
+```text
+DesktopLlmExecutor.execute(message)
+  → 单条文本长度 <= 1,048,576 字符
+  → maxTokens = max_completion_tokens ?? max_output_tokens ?? max_tokens ?? 1024
+  → 校验 1 <= maxTokens <= 131072
+
+Qwen35VkRuntime { max_seq_, base_max_seq_=4096, max_storage_buffer_range_ }
+  → init(): 记录设备 maxStorageBufferRange；按 base_max_seq_ 分配 buf_k_cache_ / buf_v_cache_
+  → ensure_kv_capacity(needed_seq, valid_seq_to_preserve):
+      → needed_seq <= max_seq_ → 直接返回 true
+      → needed_seq > 262144 → 返回 false
+      → target_seq = 从 max_seq_ 翻倍直至 >= needed_seq（封顶 262144）
+      → 校验单 buffer 字节数 6 * target_seq * 2 * 256 * 4 <= max_storage_buffer_range_
+      → 分配新 new_k / new_v；若失败则清理新 buffer 并保留旧 buffer 返回 false
+      → 若 valid_seq_to_preserve > 0：
+          → 通过 vkCmdCopyBuffer 将 6 层各自的 [0..valid_seq_to_preserve) 拷贝至新 buffer 对应层偏移
+      → 若 valid_seq_to_preserve < target_seq：仅新分配零初始化区域或由后续写入覆盖
+      → 替换 buf_k_cache_ / buf_v_cache_，更新 max_seq_ = target_seq
+      → 原地 vkUpdateDescriptorSets 更新 ds_qk_ (bindings 5,6) 与 ds_gqa_ (bindings 2,3)
+  → reset_state():
+      → 若 max_seq_ > 8192：重建回缩至 base_max_seq_ (4096) 并更新 ds_qk_ / ds_gqa_
+      → vkCmdFillBuffer 清零全部持久状态与 KV Cache
+
+llm-worker.cpp
+  → maxTokens 默认 1024，校验 1 <= maxTokens <= 131072
+  → preparePrompt(): 允许输入 <= 262144 tokens
+  → prefill 前：ensure_kv_capacity(prompt.ids.size() + 1, 0)
+  → decode 每步：pos = count + generated - 1；若 pos + 1 > gpu.max_seq() → ensure_kv_capacity(pos + 1, pos)
+```
+
 ## PC GPU 兼容 MNN 3.6.1 新图结构与 FP16/FP32 Scale（2026-12-05）
 
 ```text

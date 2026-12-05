@@ -1,5 +1,7 @@
 ### 正式GPU集成共享内核
 
+- ✅ [2026-12-05] `Qwen35VkRuntime`（`qwen35_vk.h/.cpp`）新增动态按需 KV Cache 扩容（`ensure_kv_capacity`，按 2 倍增长至理论上限 262,144，Decode 跨边界时 6 层 GPU `vkCmdCopyBuffer` 无损迁移并更新描述符集）与 `reset_state()` 自动回缩至基础容量，零 shader 改动；Intel HD 610 实测 4223-token 长上下文动态扩容正常通过。
+
 - ✅ [2026-12-05] 扩展 `vk_llm`（`qwen35_loader.h/.cpp`、`qwen35_vk.cpp`、`qwen35_cpu.cpp`、`qwen35_gles.cpp`）兼容 MNN 3.6.1 新图结构（`FusedRoPE` 内联 `q_norm`/`k_norm` 与拆分 `q_proj`+`q_gate_proj` 交错合并）及 FP16/FP32 scale 读取，零 shader 改动。
   - `build_linux.sh` 编出 `vk_llm_bench`（371K）无误；正式 `aasc-llm-worker` 在 Intel HD 610（`v2-intel-subgroup`）实测新模型 `qwen35-0.8b-claude-heretic-mnn`（FP32 scale）Decode `14.72~14.85 tok/s` 输出正常，旧模型 `qwen3.5-0.8b-claude-opus-distilled-mnn` 回归 `15.13 tok/s` 无退化。
 
