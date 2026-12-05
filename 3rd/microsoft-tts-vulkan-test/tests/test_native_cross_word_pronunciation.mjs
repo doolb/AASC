@@ -16,16 +16,17 @@ test('跨语言候选保留首项，精确词性匹配时覆盖',()=>{
 
 test('混语、拼读、空候选和不完整映射均明确拒绝',()=>{
   const pronouncer=fixture();
-  for(const word of ['a','AI','NASA','not-a-word',''])assert.throws(()=>pronouncer.prepare(word,1));
+  for(const word of ['a','AI','not-a-word',''])assert.throws(()=>pronouncer.prepare(word,1));
   for(const tag of [-1,65536,1.5,'1'])assert.throws(()=>pronouncer.prepare('read',tag));
   assert.throws(()=>fixture({mixlingual:{lookup:()=>[5]}}).prepare('live',1));
   assert.throws(()=>fixture({lexicon:{pronunciations:()=>[]}}).prepare('unknown',1));
   assert.throws(()=>fixture({mapping:{convert:()=>({status:0,ids:[1],truncated:true})}}).prepare('read',1));
 });
 
-test('大写 3–6 字母只允许未命中混语的单候选',()=>{
+test('大写 3–6 字母使用独立上下文选择且不能跳过混语',()=>{
   const single={pronunciations:()=>[{phones:'\x01\x02',groups:[[1,3]]}]};
   assert.deepEqual(fixture({lexicon:single}).prepare('NASA',3).sourceIds,[1,2]);
+  assert.deepEqual(fixture().prepare('READ',21).sourceIds,[3,4]);
   assert.throws(()=>fixture({lexicon:single}).prepare('ABCDEFG',3));
   assert.throws(()=>fixture({lexicon:single,mixlingual:{lookup:()=>[1]}}).prepare('NASA',3));
 });
