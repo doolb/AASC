@@ -6,6 +6,14 @@ export function buildSentenceBreakSamples(){
   for(let code=0x4e00;code<=0x9fa5;code++)samples.push(String.fromCharCode(code));
   const ascii='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
   for(const first of ascii){samples.push(first);for(const second of ascii)samples.push(first+second);}
+  for(let length=1;length<=499;length++)for(let pattern=0;pattern<6;pattern++){
+    let seed=length*97+pattern,text='';
+    for(let i=0;i<length;i++){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      text+=pattern===0?'A':pattern===1?'a':pattern===2?'1':pattern===3?(i%2?'a':'1'):pattern===4?ascii[i%62]:ascii[seed%62];
+    }
+    samples.push(text);
+  }
   return samples;
 }
 

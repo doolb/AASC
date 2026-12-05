@@ -27,3 +27,11 @@ test('单/双 ASCII 字母数字按原属性合并，表情优先',()=>{
   assert.deepEqual(projectNativeSentenceToken('8D',0),{status:0,type:18,start:0,length:2,attribute:0,flags:0,end:2});
   assert.throws(()=>projectNativeSentenceToken('abc',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });
+
+test('长 ASCII 串需要语言词表且特殊词命中时拒绝',()=>{
+  const special={entries:['foo'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('abc123',0,{special}),{status:0,type:3,start:0,length:6,attribute:3,flags:0,end:6});
+  assert.throws(()=>projectNativeSentenceToken('foo',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('abc',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.deepEqual(projectNativeSentenceToken('A'.repeat(499),0,{special}).length,499);
+});

@@ -13,8 +13,9 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const matched=matchNativeSentenceEmoticon(text,index);
     if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
   }
-  // 无上下文的一、两个 ASCII 字母数字按原属性合并；更长输入保留未覆盖。
-  if(index===0&&text.length<=2&&/^[A-Za-z0-9]+$/u.test(text)){
+  // 长串必须提供原语言词表，且整段不能命中特殊词分支。
+  if(index===0&&/^[A-Za-z0-9]+$/u.test(text)&&
+     (text.length<=2||special&&matchNativeSentenceSpecial(text,special)===0)){
     const attribute=(/[A-Za-z]/u.test(text)?1:0)|(/[0-9]/u.test(text)?2:0);
     return Object.freeze({status:0,type:3,start:0,length:text.length,attribute,flags:0,end:text.length});
   }
