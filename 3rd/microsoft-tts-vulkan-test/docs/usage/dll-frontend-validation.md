@@ -369,3 +369,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `native_rate.py` 是独立语速研究封装，要求本机 `libsonic`，支持受限单段或由调用者显式提供段界的多段 WAV；缺库时报错。原短文本 36 个和按原参考段界切分的长文本 3 个完整 WAV 对照一致。段界仍需独立生成，本模块尚未接入服务。
 
 `npm run compare:kind-raw-pipeline -- <同次参考目录> --english-segment` 在原拆段下比较受限英文多词段的输入、词链、分类及上下文；不检查独立断句、发音或韵律。
+
+`capture:case-kind-quote-pipeline` 在一个隔离参考中同时记录输入、词链、类别、混语查询和原词对象；`compare:cross-word-pipeline -- <参考目录>` 对受限多候选普通词核验独立词性、源发音与后端码，`compare:two-english-words -- <参考目录>` 额外核验受限双词编码器及速度张量。覆盖范围外输入拒绝或跳过，不代表整句和服务等价。

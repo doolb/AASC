@@ -3,6 +3,10 @@ import fs from 'node:fs';import path from 'node:path';import {readReferenceCaptu
 export function assertNativeEncoderReference(directory,native){
   const quote=readQuoteChainReference(directory);if(quote.length!==1)throw new Error('原韵律入口段数不一致');const words=quote[0].before.filter((word)=>word.kind===0);
   if(words.length!==1||!words[0].pronNonempty||JSON.stringify(words[0].pronCodes)!==JSON.stringify(native.backendIds))throw new Error('原词对象后端音素不一致');
+  assertNativeEncoderTensors(directory,native);
+}
+/** 单独核验同一原会话中的编码器编号与速度张量。 */
+export function assertNativeEncoderTensors(directory,native){
   const capture=readReferenceCapture(directory,{requireComplete:true});if(capture.chunks.length!==1||JSON.stringify(capture.chunks[0])!==JSON.stringify(native.ids))throw new Error('原编码器音素输入不一致');
   const matches=fs.readdirSync(directory).filter((name)=>/^s\d+-r\d+-i\d+\.json$/u.test(name)).map((name)=>({name,meta:JSON.parse(fs.readFileSync(path.join(directory,name),'utf8'))})).filter((item)=>item.meta.name==='speed_ratios');
   if(matches.length!==1)throw new Error('原编码器速度张量缺失或不唯一');const {name,meta}=matches[0];
