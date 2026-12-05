@@ -10,13 +10,14 @@ function fixture({phone='\u0001\u0002\u0003\u0004',status=0,backendIds=[5,6,7,8]
 test('受限英文单词连接词典音素、重音和原后端映射',()=>{
   const result=fixture().prepare('Hello');assert.deepEqual(result.ids,[1,2,3,4,5,6,7]);assert.deepEqual(result.sourceIds,[1,2,3,4]);
   assert.deepEqual(result.backendIds,[5,6,7,8]);assert.ok(result.speedRatios.every((value)=>value===1));
-  for(const [word,options] of [['',{}],['IT',{}],['ABCDEFG',{}],['two words',{}],['hello',{speed:1}],['x'.repeat(128),{}]])assert.throws(()=>fixture().prepare(word,options));
+  for(const [word,options] of [['',{}],['IT',{}],['ABCDEFGHIJK',{}],['two words',{}],['hello',{speed:1}],['x'.repeat(128),{}]])assert.throws(()=>fixture().prepare(word,options));
   assert.deepEqual(fixture().prepare('NASA').ids,result.ids);
   assert.throws(()=>fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare('NASA'));
   assert.deepEqual(fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('AASC').ids,[1,2,3,8,4,6,7]);
   assert.throws(()=>fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('OPENAI'));
   assert.throws(()=>fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('QZXPL'));
   assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:false,sourceIds:[1,2,3,4]})}).prepare('OPENAI').ids,result.ids);
+  assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:false,sourceIds:[1,2,3,4]})}).prepare('CHATGPT').ids,result.ids);
   assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:true,sourceIds:[1,5,2,3]})}).prepare('QZXPL').ids,[1,2,3,8,4,6,7]);
   assert.throws(()=>fixture({candidates:0,upperUnknown:()=>({sourceIds:[1,2,3,4]})}).prepare('OPENAI'));
   assert.throws(()=>fixture({candidates:0,upperUnknown:()=>({spellout:false,sourceIds:[1,5,2,3]})}).prepare('OPENAI'));

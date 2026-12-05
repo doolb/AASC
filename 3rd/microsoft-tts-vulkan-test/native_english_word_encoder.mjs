@@ -39,7 +39,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
         result.ids.some((value)=>!Number.isInteger(value)||value<0||value>=192)||!Array.isArray(result.speedRatios)||result.speedRatios.length!==result.ids.length||result.speedRatios.some((value)=>value!==1))throw invalid();
       return Object.freeze({ids:Object.freeze([...result.ids]),speedRatios:Object.freeze([...result.speedRatios]),backendIds:Object.freeze([...result.backendIds])});
     }
-    const upper=/^[A-Z]{3,}$/u.test(word);if(upper&&word.length>6)throw invalid();
+    const upper=/^[A-Z]{3,}$/u.test(word);if(upper&&word.length>10)throw invalid();
     // 原词写回阶段先处理单字母和双大写；其他词仍使用受限候选路径。
     let useSpellout=/^[A-Za-z]$/u.test(word)||/^[A-Z]{2}$/u.test(word),sourceIds;
     if(useSpellout){if(!spellout)throw invalid();sourceIds=spellout(word);}
