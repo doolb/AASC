@@ -88,6 +88,8 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const candidates=prepareNativeCrossPosCandidates(english.lexicon,raw,english.source,definitions,english.mapping);
     const tagged=tagNativePosTokens([{word:raw,tag:definitions.defaultTag,kind:0,...candidates}],definitions,rules);
     if(tagged.length!==1)throw invalid();const encoded=english.encoder.prepare(raw,{speed});
+    // 混语编码结果尚未关联原词性；此类别链只接收已核验的英文来源。
+    if(!Array.isArray(encoded.sourceIds))throw invalid();
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     return [{source,base,post:result,tagged,words,encoded,classification:classifyNativeKindSentence(table,definitions,words)}];

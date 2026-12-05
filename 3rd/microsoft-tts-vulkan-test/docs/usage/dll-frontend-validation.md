@@ -363,3 +363,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 用 `AASC_TTS_TEXT=W npm run capture:mixlingual-probe` 生成隔离参考，再执行 `npm run compare:mixlingual-probe -- <参考目录>`，可核对混语词典的 2756 个单/双字母大小写查询；捕获文件仅保留在本机忽略目录。需要已安装的 `ZhCN.mixlingual.dat`，不复制或提交词典；该探针不代表混语声学输入或服务可用。
 
 `capture:case-quote-pipeline` 在同次隔离请求中采集混语查询及韵律词对象，可用 `compare:mixlingual-encoder` 将同一个参考目录传入两个目录参数验证编码器；`compare:mixlingual-batch` 接收混语探针目录和本机批量参考清单，严格重建并核验受限样本全集。`capture:encoder-callsite` 只记录编码器调用模块与有限相对栈地址，不改变模型输入。
+
+`compare:mixlingual-batch` 可用 `--standalone` 仅核验独立混语编码器，默认还验证英文单词研究入口。已同次对照原探针中 212 个单、双 ASCII 字母大小写命中；类别词链仅完成少量抽样，仍保护性拒绝混语输入。以上均为默认语速的研究结果，不代表整句或服务等价。

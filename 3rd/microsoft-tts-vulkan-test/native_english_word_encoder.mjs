@@ -28,7 +28,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
     // 原混语范围优先覆盖发音；不能在未覆盖或委托失败时落回普通英文路径。
     const mixed=mixlingual(word);
     if(mixed!==null){
-      if(!Array.isArray(mixed)||!mixed.length||mixed.length>384||!mixEncoder)throw invalid();
+      if(!Array.isArray(mixed)||!mixed.length||mixed.length>384||mixed.some((value)=>!Number.isInteger(value)||value<1||value>65535)||!mixEncoder)throw invalid();
       const result=mixEncoder(word,{speed});
       if(!result||!Array.isArray(result.backendIds)||JSON.stringify(result.backendIds)!==JSON.stringify(mixed)||!Array.isArray(result.ids)||!result.ids.length||result.ids.length>4096||
         result.ids.some((value)=>!Number.isInteger(value)||value<0||value>=192)||!Array.isArray(result.speedRatios)||result.speedRatios.length!==result.ids.length||result.speedRatios.some((value)=>value!==1))throw invalid();

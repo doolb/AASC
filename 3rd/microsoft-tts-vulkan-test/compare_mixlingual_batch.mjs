@@ -25,19 +25,20 @@ export function assertMixlingualBatchIndices(expected,rows){
   if(expected.some((item)=>!index.has(item.index)))throw invalid();return index;
 }
 function main(){
-  if(!process.argv[2]||!process.argv[3])throw new Error('请提供混语探针目录及批量参考清单');
-  const models=path.resolve(process.argv[4]||path.join(path.dirname(fileURLToPath(import.meta.url)),'../tts-server/models/extracted'));
-  const cases=readMixlingualProbe(path.resolve(process.argv[2])),engine=loadNativeMixlingualEncoder(models),entry=loadNativeEnglishWordEncoder(models);
-  const expected=selectEligibleMixlingualCases(cases,(word)=>engine.prepare(word)),rows=JSON.parse(fs.readFileSync(path.resolve(process.argv[3]),'utf8'));
+  const standalone=process.argv.includes('--standalone'),args=process.argv.slice(2).filter((value)=>value!=='--standalone');
+  if(!args[0]||!args[1])throw new Error('请提供混语探针目录及批量参考清单');
+  const models=path.resolve(args[2]||path.join(path.dirname(fileURLToPath(import.meta.url)),'../tts-server/models/extracted'));
+  const cases=readMixlingualProbe(path.resolve(args[0])),engine=loadNativeMixlingualEncoder(models),entry=standalone?null:loadNativeEnglishWordEncoder(models);
+  const expected=selectEligibleMixlingualCases(cases,(word)=>engine.prepare(word)),rows=JSON.parse(fs.readFileSync(path.resolve(args[1]),'utf8'));
   const references=assertMixlingualBatchIndices(expected,rows);
   for(const item of expected){
     const directory=path.resolve(references.get(item.index)),request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));
     if(request.text!==item.word||request.voice!=='Microsoft Xiaoxiao'||request.speed!==0)throw invalid();
     const events=readCasePronunciationReference(directory).filter((event)=>event.call===11&&event.text===item.word);
     if(events.length!==1||events[0].status!==0||events[0].flags!==80||events[0].auxiliary!==2052)throw invalid();
-    const actual=engine.prepare(item.word);if(JSON.stringify(actual.backendIds)!==JSON.stringify(events[0].phones)||JSON.stringify(actual)!==JSON.stringify(entry.prepare(item.word)))throw invalid();
+    const actual=engine.prepare(item.word);if(JSON.stringify(actual.backendIds)!==JSON.stringify(events[0].phones)||entry&&JSON.stringify(actual)!==JSON.stringify(entry.prepare(item.word)))throw invalid();
     assertNativeEncoderReference(directory,actual);
   }
-  console.log(JSON.stringify({probeCases:cases.length,eligible:expected.length,matched:expected.length,scope:'单字母大小写及双大写默认语速同次原链；其他大小写、整句和生产验收未覆盖'}));
+  console.log(JSON.stringify({probeCases:cases.length,eligible:expected.length,matched:expected.length,standalone,scope:'单、双字母大小写默认语速同次原链；整句和生产验收未覆盖'}));
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))try{main();}catch(error){console.error(error.message);process.exitCode=1;}

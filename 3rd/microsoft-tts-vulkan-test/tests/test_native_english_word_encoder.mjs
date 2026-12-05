@@ -19,7 +19,9 @@ test('原混语词典命中优先委托，失败不回退英文候选或拼读',
   assert.throws(()=>fixture({mixlingual:()=>[1]}).prepare('hello'),/未覆盖/u);
   const delegated=fixture({mixlingual:()=>[1],mixEncoder:()=>({ids:[1,2,3],speedRatios:[1,1,1],backendIds:[1]})}).prepare('AI');
   assert.deepEqual(delegated.ids,[1,2,3]);assert.deepEqual(delegated.backendIds,[1]);
+  for(const word of ['ai','Ai','aI'])assert.deepEqual(fixture({mixlingual:()=>[1],mixEncoder:()=>delegated}).prepare(word).ids,delegated.ids);
   for(const invalid of [{ids:[1],speedRatios:[1],backendIds:[2]},{ids:[192],speedRatios:[1],backendIds:[1]},{ids:[1],speedRatios:[0],backendIds:[1]}])assert.throws(()=>fixture({mixlingual:()=>[1],mixEncoder:()=>invalid}).prepare('AI'));
+  assert.throws(()=>fixture({mixlingual:()=>[0],mixEncoder:()=>({ids:[1],speedRatios:[1],backendIds:[0]})}).prepare('AI'));
   const mixed=fixture({mixlingual:(word)=>['W','w','WA','MW','WW'].includes(word)?[1]:null,spellout:()=>[1,5,2,3]});
   for(const word of ['W','w','WA','MW','WW'])assert.throws(()=>mixed.prepare(word));
   for(const word of ['AW','EW','WI'])assert.deepEqual(mixed.prepare(word).ids,[1,2,3,8,4,6,7]);
