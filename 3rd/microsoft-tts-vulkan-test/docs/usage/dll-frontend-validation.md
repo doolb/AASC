@@ -413,3 +413,7 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 `compare:compound-search -- <同次参考目录>` 独立生成单个受限EnUS请求的全部候选调用次序，比较文本、模式、缓存、评分和提供器；原始搜索片段尚未经过原入口、短段合并和最终验证，不用这些原始片段生成生产发音。原最终分解的 `compare:compound-context` 仍只验证原链关联。
 
 `probe:dll-compound-segment` 以人工片段对照原入口、相邻短段合并和最终查词/评分，覆盖最终评分等于门限的分支；`compare:compound-segment -- <同次参考目录>` 从独立资源执行搜索和外围链，对照原最终分解状态、片段及全部候选。当前仅接受默认EnUS的有界ASCII入口；未处理结果不得用于部分发音，生产默认仍为Wine。
+
+新版 `capture:compound-kind-quote-pipeline` 通过case事件15记录原片段组合、筛选/追加方法及成功输出；`compare:compound-pronouncer -- <同次参考目录>` 核验独立单候选词典片段和组合。`probe:dll-compound-pronouncer` 注入人工发音和筛选，保留原计数与追加，测试失败顺序及特殊音素标记。
+
+`compare:english-word-encoder -- <同次参考目录> --compound` 使用同次事件15核验源发音，另核验原词对象、编码器及语速张量。当前仅小写未登录词、独立分解成功、各片段为词典单候选、容量384内且默认语速的研究路径；其他片段、多候选选择和截断继续拒绝，未接正式TTS服务。

@@ -198,6 +198,8 @@
     "probe:dll-compound-search": "node probe_dll_compound_search.mjs",
     "compare:compound-search": "node compare_compound_search.mjs",
     "probe:dll-compound-segment": "node probe_dll_compound_segment.mjs",
-    "compare:compound-segment": "node compare_compound_segment.mjs"
+    "compare:compound-segment": "node compare_compound_segment.mjs",
+    "probe:dll-compound-pronouncer": "node probe_dll_compound_pronouncer.mjs",
+    "compare:compound-pronouncer": "node compare_compound_pronouncer.mjs"
   }
 }

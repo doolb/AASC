@@ -5,14 +5,22 @@ import {fileURLToPath} from 'node:url';
 import {readPronMapReference} from './pron_map_reference.mjs';
 import {assertNativeEncoderReference} from './native_encoder_reference.mjs';
 import {loadNativeEnglishWordEncoder} from './native_english_word_encoder.mjs';
+import {readCasePronunciationReference} from './case_pronunciation_reference.mjs';
 try{
-  if(!process.argv[2])throw new Error('请提供隔离参考目录');
-  const directory=path.resolve(process.argv[2]);
-  const models=path.resolve(process.argv[3]||path.join(path.dirname(fileURLToPath(import.meta.url)),'../tts-server/models/extracted'));
+  const args=process.argv.slice(2),compound=args.includes('--compound'),positional=args.filter(value=>value!=='--compound');
+  if(!positional[0])throw new Error('请提供隔离参考目录');
+  const directory=path.resolve(positional[0]);
+  const models=path.resolve(positional[1]||path.join(path.dirname(fileURLToPath(import.meta.url)),'../tts-server/models/extracted'));
   const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));
   if(request.voice!=='Microsoft Xiaoxiao'||request.speed!==0)throw new Error('仅覆盖晓晓默认语速');
-  const reference=readPronMapReference(directory),native=loadNativeEnglishWordEncoder(models).prepare(request.text);
-  if(!reference.cross||JSON.stringify(native.sourceIds)!==JSON.stringify(reference.source)||JSON.stringify(native.backendIds)!==JSON.stringify(reference.target))throw new Error('独立英文候选或后端转换与同次原参考不一致');
+  const native=loadNativeEnglishWordEncoder(models).prepare(request.text);
+  if(compound){
+    const events=readCasePronunciationReference(directory).filter(event=>event.call===15&&event.text===request.text&&event.status===0);
+    if(events.length!==1||JSON.stringify(native.sourceIds)!==JSON.stringify(events[0].phones))throw new Error('独立复合词源发音与原版不一致');
+  }else{
+    const reference=readPronMapReference(directory);
+    if(!reference.cross||JSON.stringify(native.sourceIds)!==JSON.stringify(reference.source)||JSON.stringify(native.backendIds)!==JSON.stringify(reference.target))throw new Error('独立英文候选或后端转换与同次原参考不一致');
+  }
   assertNativeEncoderReference(directory,native);
   console.log(JSON.stringify({characters:request.text.length,sourcePhones:native.sourceIds.length,encoderIds:native.ids.length,matched:true,scope:'受限 ASCII 英文单词和默认语速；整句切分、规范化、完整韵律和生产验收未覆盖'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

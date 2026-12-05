@@ -21,5 +21,8 @@ test('大小写发音追踪严格校验计数、编码与状态',()=>{
   assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=12'),1)[0].call,12);
   assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=13').replace('sample=','sample=00123456'+'abcdef01'.repeat(4)),1)[0].call,13);
   assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=14'),1)[0].call,14);
+  const compose='call=15 status=0 flags=384 lex=1899728 auxiliary=915184 caller=2212980 rules=-1 text=006100620063006400650066 scope=0061006200630020006400650066 phones=00010002 sample=\n';
+  assert.deepEqual(parseCasePronunciationTrace(compose,1)[0].phones,[1,2]);
+  for(const bad of [compose.replace('auxiliary=915184','auxiliary=1'),compose.replace('flags=384','flags=385'),compose.replace('scope=0061006200630020006400650066','scope=00610062'),compose.replace('phones=00010002','phones=')])assert.throws(()=>parseCasePronunciationTrace(bad,1));
   for(const [text,count] of [[line,0],[line.trimEnd(),1],[line.replace('00410049','004100'),1],[line.replace('lex=123','lex=99999999'),1],[line.replace('phones=','phones=0001'),1],[line,2]])assert.throws(()=>parseCasePronunciationTrace(text,count));
 });

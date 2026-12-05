@@ -444,6 +444,52 @@ static void *__cdecl trace_case_phone_copy(void *destination,void *source) {
     if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
     ReleaseSRWLockExclusive(&case_pronunciation_lock);InterlockedDecrement(&case_pronunciation_active);return result;
 }
+typedef int (__cdecl *CaseCompoundComposeFn)(void *,void *,void *,wchar_t *,unsigned);
+static CaseCompoundComposeFn original_case_compound_compose;
+/* 片段组合仅作原输出和方法定位，不把原音素写回独立运行时。 */
+static int __cdecl trace_case_compound_compose(void *self,void *parts,void *attributes,wchar_t *output,unsigned capacity) {
+    InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
+    wchar_t text[1025]={0},scope[1025]={0},phones[385]={0};void *seen[128];unsigned count=0,length=0,scope_length=0;
+    int failed=!self||!parts;long long selector=-1,append=-1,caller=-1;
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");uintptr_t return_address=(uintptr_t)__builtin_return_address(0);
+    if(!module)failed=1;
+    if(!failed) {
+        void *filter=*(void **)((char *)self+0x60),*phoneme=*(void **)((char *)self+0x28);
+        selector=case_method_rva(filter,14,(uintptr_t)module);append=case_method_rva(phoneme,39,(uintptr_t)module);
+        if((filter&&selector<0)||append<0||return_address<(uintptr_t)module||return_address>=(uintptr_t)module+0x5b0000)failed=1;
+        else caller=(long long)(return_address-(uintptr_t)module);
+        void **node=*(void ***)parts;
+        while(node&&!failed) {
+            if(count>=128||!node[2]){failed=1;break;}
+            for(unsigned i=0;i<count;i++)if(seen[i]==node)failed=1;
+            if(failed)break;
+            seen[count]=node;
+            const wchar_t *word=node[2];if(count){if(scope_length>=1024){failed=1;break;}scope[scope_length++]=L' ';}
+            unsigned position=0;
+            while(word[position]&&!failed){if(length>=1024||scope_length>=1024){failed=1;break;}text[length++]=word[position];scope[scope_length++]=word[position++];}
+            if(!position)failed=1;
+            count++;node=node[0];
+        }
+        if(!count)failed=1;
+    }
+    int status=original_case_compound_compose(self,parts,attributes,output,capacity);
+    if(status==0&&(!output||!copy_case_text(phones,385,output)||!phones[0]))failed=1;
+    char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));if(!size||size>=sizeof(directory))failed=1;
+    AcquireSRWLockExclusive(&case_pronunciation_lock);FILE *file=NULL;
+    if(!failed){snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);file=fopen(filename,"ab");if(!file)failed=1;}
+    if(file) {
+        if(fprintf(file,"call=15 status=%d flags=%u lex=%lld auxiliary=%lld caller=%lld rules=-1 text=",status,capacity,selector,append,caller)<0)failed=1;
+        for(unsigned i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)failed=1;
+        if(fprintf(file," scope=")<0)failed=1;
+        for(unsigned i=0;scope[i];i++)if(fprintf(file,"%04x",(unsigned)scope[i])<0)failed=1;
+        if(fprintf(file," phones=")<0)failed=1;
+        for(unsigned i=0;phones[i];i++)if(fprintf(file,"%04x",(unsigned)phones[i])<0)failed=1;
+        if(fprintf(file," sample=\n")<0||ferror(file))failed=1;
+        if(fclose(file))failed=1;
+    }
+    if(failed)InterlockedIncrement(&case_pronunciation_failed);else InterlockedIncrement(&case_pronunciation_saved);
+    ReleaseSRWLockExclusive(&case_pronunciation_lock);InterlockedDecrement(&case_pronunciation_active);return status;
+}
 static int install_case_pronunciation_trace(void) {
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if(!module)return 0;
     const unsigned char expected[18]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xe1};
@@ -459,18 +505,19 @@ static int install_case_pronunciation_trace(void) {
     const unsigned char mix_lookup_expected[16]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xf9};
     const unsigned char scope_find_expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x54,0x24,0x10,0x57,0x48,0x83,0xec,0x50};
     const unsigned char phone_copy_expected[13]={0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
-    const uintptr_t offsets[14]={0x1d78a0,0x1de760,0x120d4c,0x126ac0,0x19e448,0x19eeac,0x199ae0,0x126710,0x0d90a0,0x15e7d8,0x0f9460,0x21367c,0x07d4bc,0x04001c};
-    void *targets[14]={(void *)trace_case_pronunciation_0,(void *)trace_case_pronunciation_1,(void *)trace_case_pronunciation_2,(void *)trace_case_provider_0,(void *)trace_case_provider_1,(void *)trace_case_token,(void *)trace_case_spell,(void *)trace_case_dispatch,(void *)trace_case_word_map,(void *)trace_case_map_scan,(void *)trace_case_skip_setter,(void *)trace_case_mix_lookup,(void *)trace_case_scope_find,(void *)trace_case_phone_copy};
-    for(unsigned i=0;i<14;i++) {
+    const unsigned char compose_expected[13]={0x40,0x53,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
+    const uintptr_t offsets[15]={0x1d78a0,0x1de760,0x120d4c,0x126ac0,0x19e448,0x19eeac,0x199ae0,0x126710,0x0d90a0,0x15e7d8,0x0f9460,0x21367c,0x07d4bc,0x04001c,0x21a9a0};
+    void *targets[15]={(void *)trace_case_pronunciation_0,(void *)trace_case_pronunciation_1,(void *)trace_case_pronunciation_2,(void *)trace_case_provider_0,(void *)trace_case_provider_1,(void *)trace_case_token,(void *)trace_case_spell,(void *)trace_case_dispatch,(void *)trace_case_word_map,(void *)trace_case_map_scan,(void *)trace_case_skip_setter,(void *)trace_case_mix_lookup,(void *)trace_case_scope_find,(void *)trace_case_phone_copy,(void *)trace_case_compound_compose};
+    for(unsigned i=0;i<15;i++) {
 #ifdef AASC_SPELLOUT_PROBE
         if(i==6)continue;
 #endif
-        size_t length=i==13?sizeof(phone_copy_expected):i==12?sizeof(scope_find_expected):i==11?sizeof(mix_lookup_expected):i==10?sizeof(skip_setter_expected):i==9?sizeof(map_scan_expected):i==8?sizeof(word_map_expected):i==7?sizeof(dispatch_expected):i==6?sizeof(spell_expected):i==5?sizeof(token_expected):i==4?sizeof(internal_expected):i==3?sizeof(provider_expected):i==2?sizeof(parent_expected):sizeof(expected);
-        const unsigned char *prefix=i==13?phone_copy_expected:i==12?scope_find_expected:i==11?mix_lookup_expected:i==10?skip_setter_expected:i==9?map_scan_expected:i==8?word_map_expected:i==7?dispatch_expected:i==6?spell_expected:i==5?token_expected:i==4?internal_expected:i==3?provider_expected:i==2?parent_expected:expected;
+        size_t length=i==14?sizeof(compose_expected):i==13?sizeof(phone_copy_expected):i==12?sizeof(scope_find_expected):i==11?sizeof(mix_lookup_expected):i==10?sizeof(skip_setter_expected):i==9?sizeof(map_scan_expected):i==8?sizeof(word_map_expected):i==7?sizeof(dispatch_expected):i==6?sizeof(spell_expected):i==5?sizeof(token_expected):i==4?sizeof(internal_expected):i==3?sizeof(provider_expected):i==2?sizeof(parent_expected):sizeof(expected);
+        const unsigned char *prefix=i==14?compose_expected:i==13?phone_copy_expected:i==12?scope_find_expected:i==11?mix_lookup_expected:i==10?skip_setter_expected:i==9?map_scan_expected:i==8?word_map_expected:i==7?dispatch_expected:i==6?spell_expected:i==5?token_expected:i==4?internal_expected:i==3?provider_expected:i==2?parent_expected:expected;
         unsigned char *entry=(unsigned char *)module+offsets[i]; if(memcmp(entry,prefix,length))return 0;
         unsigned char *trampoline=VirtualAlloc(NULL,length+14,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE); if(!trampoline)return 0;
         memcpy(trampoline,entry,length); trampoline[length]=0xff; trampoline[length+1]=0x25; memset(trampoline+length+2,0,4);
-        uintptr_t back=(uintptr_t)entry+length; memcpy(trampoline+length+6,&back,8); if(i==13)original_case_phone_copy=(CasePhoneCopyFn)trampoline;else if(i==12)original_case_scope_find=(CaseScopeFindFn)trampoline;else if(i==11)original_case_mix_lookup=(CaseMixLookupFn)trampoline;else if(i==10)original_case_skip_setter=(CaseSkipSetterFn)trampoline;else if(i==9)original_case_map_scan=(CaseMapScanFn)trampoline;else if(i==8)original_case_word_map=(CaseWordMapFn)trampoline;else if(i==7)original_case_dispatch=(CaseDispatchFn)trampoline;else if(i==6)original_case_spell=(CaseSpellFn)trampoline;else if(i==5)original_case_token=(CaseTokenFn)trampoline;else if(i>=3)original_case_provider[i-3]=(CaseProviderFn)trampoline;else original_case_pronunciation[i]=(CasePronunciationFn)trampoline;
+        uintptr_t back=(uintptr_t)entry+length; memcpy(trampoline+length+6,&back,8); if(i==14)original_case_compound_compose=(CaseCompoundComposeFn)trampoline;else if(i==13)original_case_phone_copy=(CasePhoneCopyFn)trampoline;else if(i==12)original_case_scope_find=(CaseScopeFindFn)trampoline;else if(i==11)original_case_mix_lookup=(CaseMixLookupFn)trampoline;else if(i==10)original_case_skip_setter=(CaseSkipSetterFn)trampoline;else if(i==9)original_case_map_scan=(CaseMapScanFn)trampoline;else if(i==8)original_case_word_map=(CaseWordMapFn)trampoline;else if(i==7)original_case_dispatch=(CaseDispatchFn)trampoline;else if(i==6)original_case_spell=(CaseSpellFn)trampoline;else if(i==5)original_case_token=(CaseTokenFn)trampoline;else if(i>=3)original_case_provider[i-3]=(CaseProviderFn)trampoline;else original_case_pronunciation[i]=(CasePronunciationFn)trampoline;
         unsigned char patch[21]={0x48,0xb8}; uintptr_t target=(uintptr_t)targets[i]; memcpy(patch+2,&target,8);
         patch[10]=0xff; patch[11]=0xe0; memset(patch+12,0x90,length-12); DWORD previous;
         if(!VirtualProtect(entry,length,PAGE_EXECUTE_READWRITE,&previous))return 0;
