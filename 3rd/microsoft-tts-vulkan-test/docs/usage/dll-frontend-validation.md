@@ -357,3 +357,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 可运行 `npm run probe:dll-sentence-special` 对人工ASCII特殊词表直接核对原函数；此参考不加载实际语言资源，不代表完整词元。
 
 新版 `capture:sentence-break-probe` 同时记录原中文特殊词表摘要和索引结果；`npm run compare:sentence-special-model -- .cache/reference-<采集目录后缀>` 仅从本机模型内存解析词表并验证，非ASCII查询仍未覆盖。旧参考缺少该结果需重采。
+
+`capture:case-pronunciation-trace` 同时记录真实拼读、模式分发及词映射前后状态；人工 `capture:spellout-probe` 会跳过真实拼读钩子，防止其 65558 次人工调用污染追踪。研究编码器支持已对照的受限单字母与双大写路径，W/w 和含 W 的双大写仍拒绝；`compare:english-word-encoder` 需要完整的同次跨语言映射参考。以上均不代表完整英文、原韵律或生产验收。

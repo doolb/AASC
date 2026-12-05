@@ -11,12 +11,12 @@ export function parseCasePronunciationTrace(raw,count){
   if(count===0){if(raw!=='')throw invalid();return [];}
   if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');if(lines.length!==count)throw invalid();
   return lines.map((line)=>{
-    const m=/^call=([012345]) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
+    const m=/^call=([012345678]) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
     const [call,status,flags,lex,auxiliary,caller,rules]=m.slice(1,8).map(Number);
     if(!Number.isInteger(status)||status< -2147483648||status>2147483647||!Number.isInteger(flags)||flags<0||flags>0xffffffff||
       ![lex,auxiliary,caller].every((n)=>Number.isInteger(n)&&n>=-1&&n<0x5b0000))throw invalid();
-    if(!Number.isInteger(rules)||rules< -1||rules>65535||![4,5].includes(call)&&rules!==-1)throw invalid();
-    const phoneText=decode(m[10]);if(phoneText.length>384||call<3&&phoneText.length||call>=3&&status!==0&&phoneText.length)throw invalid();
+    if(!Number.isInteger(rules)||rules< -1||rules>65535||![4,5,6].includes(call)&&rules!==-1)throw invalid();
+    const phoneText=decode(m[10]);if(phoneText.length>384||call<3&&phoneText.length||call>=3&&call!==8&&status!==0&&phoneText.length||call===8&&decode(m[9]).length>384)throw invalid();
     const sample=m[11];if(sample.length!==0&&(call!==5||sample.length!==80||rules<2))throw invalid();
     const phones=Array.from({length:phoneText.length},(_,i)=>phoneText.charCodeAt(i));
     return {call,status,flags,lex,auxiliary,caller,rules,text:decode(m[8]),scope:decode(m[9]),phones,sample};
