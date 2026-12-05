@@ -1,9 +1,9 @@
-/** 原句子特殊词表匹配的受限ASCII实现；词表由调用方提供。 */
+/** 原句子特殊词表匹配的受限ASCII输入实现；词表由调用方提供。 */
 const invalid=()=>new Error('原句子特殊词表输入无效或未覆盖');
 const alphaNumeric=(code)=>code>=48&&code<=57||code>=65&&code<=90||code>=97&&code<=122;
 function validateEntries(entries){
   if(!Array.isArray(entries)||entries.length>1024)throw invalid();
-  for(let i=0;i<entries.length;i++)if(typeof entries[i]!=='string'||!entries[i].length||entries[i].length>128||/[^\x01-\x7f]/u.test(entries[i])||i>0&&entries[i-1]>=entries[i])throw invalid();
+  for(let i=0;i<entries.length;i++)if(typeof entries[i]!=='string'||!entries[i].length||entries[i].length>128||entries[i].includes('\0')||i>0&&entries[i-1]>=entries[i])throw invalid();
 }
 /** 原二分搜索会保存候选区间，并按找到的区间扫描；不能简单选最长前缀。 */
 function baseMatch(text,entries,minPrefix){

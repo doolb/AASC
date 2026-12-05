@@ -741,6 +741,8 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               readSentenceBreakReference(outputDir);
               const { readSentenceTokenReference } = await import('./sentence_token_reference.mjs');
               readSentenceTokenReference(outputDir);
+              const { readSentenceSpecialModelReference } = await import('./sentence_special_model_reference.mjs');
+              readSentenceSpecialModelReference(outputDir);
             }
             if (traceKindRawPipeline) {
               const { readKindContextReference } = await import('./kind_context_reference.mjs');

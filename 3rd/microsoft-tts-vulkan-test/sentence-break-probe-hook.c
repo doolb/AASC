@@ -5,8 +5,44 @@ static SentenceBreakFn original_sentence_break;static volatile LONG sentence_bre
 typedef unsigned (__cdecl *SentenceTokenFn)(void *,void *,unsigned,void *);
 static SentenceTokenFn original_sentence_token;static FILE *sentence_token_file;
 static const wchar_t *sentence_token_text;static unsigned sentence_token_length,sentence_token_sample,sentence_token_events;static DWORD sentence_token_thread;static int sentence_token_failed;
+static int sentence_special_done,sentence_special_failed;
+typedef uintptr_t (__cdecl *SentenceSpecialFn)(const wchar_t *,unsigned,unsigned,void *,void *);
+static uint64_t sentence_list_hash(const wchar_t **words,unsigned count){
+  uint64_t hash=UINT64_C(14695981039346656037);for(unsigned i=0;i<count;i++){
+    const wchar_t *word=words[i];if(!word){sentence_special_failed=1;break;}unsigned j=0;
+    do {unsigned code=(unsigned)word[j++];hash=(hash^(code&255u))*UINT64_C(1099511628211);hash=(hash^((code>>8)&255u))*UINT64_C(1099511628211);if(!code)break;}while(j<=256);
+    if(j>256)sentence_special_failed=1;
+  }return hash;
+}
+static void run_sentence_special_model_probe(void *input){
+  sentence_special_done=1;HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+  void *language=input?*(void **)((char *)input+0x80):NULL;uintptr_t *v=language?*(uintptr_t **)language:NULL;char dir[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));
+  if(!module||!v||!size||size>=sizeof(dir)){sentence_special_failed=1;return;}
+  typedef void *(__cdecl *GetFn)(void *);void *primary=((GetFn)v[0x58/8])(language),*alternative=((GetFn)v[0x50/8])(language);
+  if(!primary||!alternative){sentence_special_failed=1;return;}
+  const wchar_t **words=*(const wchar_t ***)primary,**extras=*(const wchar_t ***)alternative;uintptr_t count=*(uintptr_t *)((char *)primary+8),extra_count=*(uintptr_t *)((char *)alternative+8);
+  if(!words||!extras||!count||count>1024||!extra_count||extra_count>1024){sentence_special_failed=1;return;}
+  uint64_t hash1=sentence_list_hash(words,(unsigned)count),hash2=sentence_list_hash(extras,(unsigned)extra_count);if(sentence_special_failed)return;
+  snprintf(filename,sizeof(filename),"%s\\sentence-special-model-reference.txt",dir);FILE *f=fopen(filename,"wb");if(!f){sentence_special_failed=1;return;}
+  if(fprintf(f,"entries=%u alternatives=%u hash1=%016llx hash2=%016llx cases=%u\n",(unsigned)count,(unsigned)extra_count,(unsigned long long)hash1,(unsigned long long)hash2,(unsigned)count*5)<0)sentence_special_failed=1;
+  SentenceSpecialFn original=(SentenceSpecialFn)((char *)module+0x1b61e4);
+  for(unsigned i=0;i<count&&!sentence_special_failed;i++)for(unsigned variant=0;variant<5;variant++){
+    wchar_t text[512];unsigned length=0;int supported=1;
+    for(const wchar_t *p=words[i];*p;p++){if(*p>127)supported=0;if(length>=250){sentence_special_failed=1;break;}text[length++]=*p;}
+    if(variant==1)text[length++]=L'.';
+    if(variant==2)text[length++]=L'A';
+    if(variant==3)text[length++]=L'_';
+    if(variant==4){text[length++]=L'(';for(const wchar_t *p=extras[0];*p;p++){if(*p>127)supported=0;if(length>=500){sentence_special_failed=1;break;}text[length++]=*p;}text[length++]=L')';}
+    if(sentence_special_failed)break;
+    text[length]=0;long long result=supported?(long long)original(text,length,1,primary,alternative):-1;
+    if(result>(long long)length||fprintf(f,"%u %u %lld\n",i,variant,result)<0)sentence_special_failed=1;
+  }
+  if(ferror(f))sentence_special_failed=1;
+  if(fclose(f))sentence_special_failed=1;
+}
 static unsigned __cdecl trace_sentence_token(void *input,void *output,unsigned mode,void *config){
   unsigned before=*(unsigned *)((char *)input+0x0c),available=*(unsigned *)((char *)input+8);const wchar_t *view=*(const wchar_t **)input;
+  if(sentence_token_file&&GetCurrentThreadId()==sentence_token_thread&&!sentence_special_done)run_sentence_special_model_probe(input);
   unsigned status=original_sentence_token(input,output,mode,config);
   if(sentence_token_file&&GetCurrentThreadId()==sentence_token_thread){
     uintptr_t base=(uintptr_t)sentence_token_text,pos=(uintptr_t)view;unsigned offset=0;
@@ -54,6 +90,7 @@ static void run_sentence_break_probe(void *self){
   if(in){if(!failed&&fgetc(in)!=EOF)failed=1;if(ferror(in))failed=1;if(fclose(in))failed=1;}
   if(out){if(ferror(out))failed=1;if(fclose(out))failed=1;}
   if(sentence_token_file){if(ferror(sentence_token_file))failed=1;if(fclose(sentence_token_file))failed=1;sentence_token_file=NULL;}
+  if(!sentence_special_done||sentence_special_failed)failed=1;
   if(failed)InterlockedIncrement(&sentence_break_failed);else InterlockedIncrement(&sentence_break_saved);
 }
 static int __cdecl trace_sentence_break(void *self,const wchar_t *text,unsigned length){

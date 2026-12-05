@@ -5,5 +5,6 @@ test('特殊词表尊重词边界、精确命中和括号扩展',()=>{
   assert.equal(matchNativeSentenceSpecial('A(x)!',options),4);assert.equal(matchNativeSentenceSpecial('A(xyz)',options),1);
   assert.equal(matchNativeSentenceSpecial('A',{...options,minPrefix:5}),1);
   assert.equal(matchNativeSentenceSpecial('A.A',{entries:['A','A!','A.'],minPrefix:0}),0);
+  assert.equal(matchNativeSentenceSpecial('A.',{entries:['A','甲']}),1);
   assert.throws(()=>matchNativeSentenceSpecial('A',{entries:['B','A']}));assert.throws(()=>matchNativeSentenceSpecial('中文',options));
 });
