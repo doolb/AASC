@@ -523,3 +523,5 @@
 - ✅ [2026-12-05] 修复未登录大写词拼读范围：原版 `OPENAI`/`CHATGPT` 的最终模式 4 输出并非逐字母拼读，`native_english_word_encoder.mjs` 改为拒绝 5 字母及以上无候选大写词，防止错误发音。真实输入保护及 Python 29 / Node 302 测试通过；继续追踪规则发音与拼读回退，Wine 默认保留。
 
 - ✅ [2026-12-05] 恢复受限大写拼读判定：`native_spellout.mjs` 从本机资源读取类别位，隔离 `spellout-decision-probe-hook.c` 和比较器对照原 `199840` 的 8582 项；既有拼读 65558 项、参考音频哈希和 Python 29 / Node 304 测试通过。判定尚未接入完整发音，Wine 默认保留。
+
+- ✅ [2026-12-05] 连接受限大写模式 4 发音：`native_english_word_encoder.mjs` 按原类别判定选择拼读或独立 LTS 和音节切分；19 个请求、六个旧分支和十个短大写拼读同次对照及 Python 29 / Node 304 测试通过。OPENAI/QZXPL 的 CPU 输出仍多 300/600 采样，Wine 默认保留。

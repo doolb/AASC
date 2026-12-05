@@ -376,7 +376,7 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `compare:cross-word-pipeline -- <参考目录> --include-special` 还核验已支持的混语、拼读和大小写回退；`compare:english-phrase` 自动启用此核验。未知长混语及未支持缩写仍拒绝，绝不把跳过当作成功发音。
 
-研究性英文入口对未命中混语词典的 3–6 字母全大写词，英文词典有候选时按独立中文词性选择；仅无候选且长度为 3–4 时使用逐字母拼读，5 字母及以上无候选和更长全大写词仍拒绝。单/双字母继续按既有混语优先和拼读分支处理。
+研究性英文入口对未命中混语词典的 3–6 字母全大写词，英文词典有候选时按独立中文词性选择；无候选时 3–4 字母按原拼读，5–6 字母按原类别判定选择拼读或 LTS。更长全大写词仍拒绝，单/双字母继续按既有混语优先和拼读分支处理。
 
 使用 `AASC_TTS_TEXT=OpenAI npm run capture:spellout-decision` 生成隔离原判定探针参考，再用 `npm run compare:spellout-decision -- <参考目录>` 比较 8582 个受限大写词判定；模型资源及捕获只保存在本机。该判定尚未连入服务或完整英文发音。
 

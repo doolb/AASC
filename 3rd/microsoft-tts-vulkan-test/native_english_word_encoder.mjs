@@ -11,14 +11,16 @@ import {loadNativeCrossPosMapping} from './native_cross_pos_mapping.mjs';
 import {loadNativeCrossWordPronouncer} from './native_cross_word_pronunciation.mjs';
 import {loadNativePhoneConverter} from './native_phone_converter.mjs';
 import {loadNativeCrossPhoneMapping} from './native_cross_phone_mapping.mjs';
-import {loadNativeSpellout,createNativeSpelloutConverter} from './native_spellout.mjs';
+import {loadNativeSpellout,createNativeSpelloutConverter,createNativeSpelloutDecision} from './native_spellout.mjs';
+import {loadNativeLts} from './native_lts.mjs';
+import {loadNativeSyllables} from './native_syllables.mjs';
 import {loadNativeMixlingualLexicon} from './native_mixlingual_lexicon.mjs';
 import {loadNativeMixlingualEncoder} from './native_mixlingual_encoder.mjs';
 import {parsePhoneTable} from './text_frontend.mjs';
 
 const invalid=()=>new Error('英文单词编码器输入无效或未覆盖');
-export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingual,mixEncoder=null,fallback=null,spellout=null,upperMulti=null,converter,mapping,phoneTable}={}){
-  if(typeof analyze!=='function'||typeof candidateCount!=='function'||typeof mixlingual!=='function'||mixEncoder!==null&&typeof mixEncoder!=='function'||fallback!==null&&typeof fallback!=='function'||spellout!==null&&typeof spellout!=='function'||upperMulti!==null&&typeof upperMulti!=='function'||!converter||!Array.isArray(converter.entries)||!mapping||typeof mapping.convert!=='function'||!(phoneTable instanceof Map))throw invalid();
+export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingual,mixEncoder=null,fallback=null,spellout=null,upperMulti=null,upperUnknown=null,converter,mapping,phoneTable}={}){
+  if(typeof analyze!=='function'||typeof candidateCount!=='function'||typeof mixlingual!=='function'||mixEncoder!==null&&typeof mixEncoder!=='function'||fallback!==null&&typeof fallback!=='function'||spellout!==null&&typeof spellout!=='function'||upperMulti!==null&&typeof upperMulti!=='function'||upperUnknown!==null&&typeof upperUnknown!=='function'||!converter||!Array.isArray(converter.entries)||!mapping||typeof mapping.convert!=='function'||!(phoneTable instanceof Map))throw invalid();
   const names=new Map();
   for(const entry of converter.entries){
     if(!entry||!Number.isInteger(entry.id)||entry.id<1||entry.id>255||typeof entry.name!=='string'||!entry.name||names.has(entry.id))throw invalid();
@@ -43,7 +45,10 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
     if(useSpellout){if(!spellout)throw invalid();sourceIds=spellout(word);}
     else {
       const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512)throw invalid();
-      if(upper&&count===0){if(word.length>4||!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
+      if(upper&&count===0){
+        if(word.length<=4){if(!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
+        else {if(!upperUnknown)throw invalid();const result=upperUnknown(word);if(!result||typeof result.spellout!=='boolean')throw invalid();useSpellout=result.spellout;sourceIds=result.sourceIds;}
+      }
       else if(upper&&count>1){if(!upperMulti)throw invalid();sourceIds=upperMulti(word);}
       else if(count===0&&fallback)sourceIds=fallback(word);
       else if(count===1){
@@ -66,7 +71,7 @@ export function loadNativeEnglishWordEncoder(directory){
   const converter=loadNativePhoneConverter(directory,'EnUS'),mapping=loadNativeCrossPhoneMapping(directory),mixed=loadNativeMixlingualLexicon(directory);
   if(!lexicon||!definitions||!rules||!converter||!mapping||!mixed)throw invalid();
   const phoneTable=parsePhoneTable(fs.readFileSync(path.join(directory,'phones.txt'),'utf8'));
-  let casePronouncer=null,spellTable=null,spellConverter=null,mixedEncoder=null,upperContext=null;
+  let casePronouncer=null,spellTable=null,spellConverter=null,mixedEncoder=null,upperContext=null,spellDecision=null,lts=null,syllables=null;
   const fallback=(word)=>{if(!casePronouncer)casePronouncer=loadNativeCasePronouncer(directory);return casePronouncer.prepare(word).phones;};
   const spellout=(word)=>{
     if(!spellConverter){spellTable=loadNativeSpellout(directory);if(!spellTable)throw invalid();spellConverter=createNativeSpelloutConverter(spellTable,converter.lookup('&'));}
@@ -87,5 +92,15 @@ export function loadNativeEnglishWordEncoder(directory){
     if(!Array.isArray(tagged)||tagged.length!==1||tagged[0].word!==word||!Number.isInteger(tagged[0].tag))throw invalid();
     return pronouncer.prepare(word,tagged[0].tag).sourceIds;
   };
-  return createNativeEnglishWordEncoder({analyze:(words)=>analyzeNativePosWords(words,lexicon,definitions,rules),candidateCount:(word)=>lexicon.pronunciations(word).length,mixlingual:(word)=>mixed.lookup(word),mixEncoder,fallback,spellout,upperMulti,converter,mapping,phoneTable});
+  const upperUnknown=(word)=>{
+    // 模式 4 先按原资源类别选择拼读，否则使用 LTS 及原音节切分。
+    if(!spellTable){spellTable=loadNativeSpellout(directory);if(!spellTable)throw invalid();}
+    if(!spellDecision)spellDecision=createNativeSpelloutDecision(spellTable);
+    if(spellDecision.shouldSpell(word))return {spellout:true,sourceIds:spellout(word)};
+    if(!lts)lts=loadNativeLts(directory);if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!lts||!syllables)throw invalid();
+    const pronunciation=lts.pronounce(word).trim();if(!pronunciation)throw invalid();
+    const sourceIds=syllables.syllabify(pronunciation.split(/\s+/u)).map((name)=>converter.lookup(name));
+    return {spellout:false,sourceIds};
+  };
+  return createNativeEnglishWordEncoder({analyze:(words)=>analyzeNativePosWords(words,lexicon,definitions,rules),candidateCount:(word)=>lexicon.pronunciations(word).length,mixlingual:(word)=>mixed.lookup(word),mixEncoder,fallback,spellout,upperMulti,upperUnknown,converter,mapping,phoneTable});
 }

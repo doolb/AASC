@@ -59,7 +59,7 @@ export function loadNativeEnglishPhraseEncoder(directory){
   const specialKind=(word)=>{
     if(mixlingual.lookup(word)!==null)return 'mixed';
     if(/^[A-Za-z]$/u.test(word)||/^[A-Z]{2}$/u.test(word))return 'spellout';
-    if(lexicon.pronunciations(word).length===0)return /^[A-Z]{3,6}$/u.test(word)?'spellout':'fallback';
+    if(lexicon.pronunciations(word).length===0)return /^[A-Z]{3,4}$/u.test(word)?'spellout':'fallback';
     return null;
   };
   return createNativeEnglishPhraseEncoder({classify:(text,options)=>pipeline.runEnglishSegment(text,options),pronouncer,converter,

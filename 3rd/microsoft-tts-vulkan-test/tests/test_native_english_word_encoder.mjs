@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createNativeEnglishWordEncoder} from '../native_english_word_encoder.mjs';
-function fixture({phone='\u0001\u0002\u0003\u0004',status=0,backendIds=[5,6,7,8],truncated=false,missing=false,candidates=1,fallback=null,spellout=null,mixlingual=()=>null,mixEncoder=null,upperMulti=null}={}){
+function fixture({phone='\u0001\u0002\u0003\u0004',status=0,backendIds=[5,6,7,8],truncated=false,missing=false,candidates=1,fallback=null,spellout=null,mixlingual=()=>null,mixEncoder=null,upperMulti=null,upperUnknown=null}={}){
   const analyze=(words)=>[{word:words[0],phones:phone}],converter={entries:[{id:1,name:'H'},{id:2,name:'EH'},{id:3,name:'1'},{id:4,name:'L'},{id:5,name:'&'}]};
   const mapping={convert(){return {status,ids:backendIds,truncated};}};
   const phoneTable=new Map([['-bos-',1],['br0',2],['hh',3],['eh1',4],['l',5],['br4',6],['~',7],['-',8]]);
-  if(missing)phoneTable.delete('eh1');return createNativeEnglishWordEncoder({analyze,candidateCount:()=>candidates,mixlingual,mixEncoder,fallback,spellout,upperMulti,converter,mapping,phoneTable});
+  if(missing)phoneTable.delete('eh1');return createNativeEnglishWordEncoder({analyze,candidateCount:()=>candidates,mixlingual,mixEncoder,fallback,spellout,upperMulti,upperUnknown,converter,mapping,phoneTable});
 }
 test('受限英文单词连接词典音素、重音和原后端映射',()=>{
   const result=fixture().prepare('Hello');assert.deepEqual(result.ids,[1,2,3,4,5,6,7]);assert.deepEqual(result.sourceIds,[1,2,3,4]);
@@ -16,6 +16,10 @@ test('受限英文单词连接词典音素、重音和原后端映射',()=>{
   assert.deepEqual(fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('AASC').ids,[1,2,3,8,4,6,7]);
   assert.throws(()=>fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('OPENAI'));
   assert.throws(()=>fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('QZXPL'));
+  assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:false,sourceIds:[1,2,3,4]})}).prepare('OPENAI').ids,result.ids);
+  assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:true,sourceIds:[1,5,2,3]})}).prepare('QZXPL').ids,[1,2,3,8,4,6,7]);
+  assert.throws(()=>fixture({candidates:0,upperUnknown:()=>({sourceIds:[1,2,3,4]})}).prepare('OPENAI'));
+  assert.throws(()=>fixture({candidates:0,upperUnknown:()=>({spellout:false,sourceIds:[1,5,2,3]})}).prepare('OPENAI'));
   assert.throws(()=>fixture({candidates:2}).prepare('NASA'));
   assert.deepEqual(fixture({candidates:2,upperMulti:()=>[1,2,3,4]}).prepare('NASA').ids,result.ids);
   assert.throws(()=>fixture({candidates:2,upperMulti:()=>[1,0]}).prepare('NASA'));
