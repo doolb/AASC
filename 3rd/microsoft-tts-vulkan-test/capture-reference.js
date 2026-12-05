@@ -14,7 +14,8 @@ const probeSpellDecision = process.argv.includes('--spellout-decision-probe');
 const probeMixlingual = process.argv.includes('--mixlingual-probe');
 const encoderCallsite = process.argv.includes('--encoder-callsite');
 const traceCaseQuote = process.argv.includes('--case-quote-pipeline');
-const traceCaseKindQuote = process.argv.includes('--case-kind-quote-pipeline');
+const traceCompoundKindQuote = process.argv.includes('--compound-kind-quote-pipeline');
+const traceCaseKindQuote = process.argv.includes('--case-kind-quote-pipeline') || traceCompoundKindQuote;
 const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout || probeSpellDecision || probeMixlingual || traceCaseQuote;
 if (probeSpellDecision && (probeSpellout || probeMixlingual || traceCaseQuote)) throw new Error('不能同时启用多种拼读探针');
 if (probeSpellout && probeMixlingual) throw new Error('不能同时启用两种词典人工探针');
@@ -133,7 +134,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   const configurations = [
     { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),...(probeSpellDecision?['spellout-decision-probe-hook.c']:[]),'case-pronunciation-trace-hook.c',...(traceCaseQuote?['quote-chain-trace-hook.c']:[])], install:traceCaseQuote?'install_case_and_quote':'install_case_pronunciation_trace' },
     { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
-    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceToneKindQuote?['tone-group-trace-hook.c']:[]),...(traceCaseKindQuote?['case-pronunciation-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
+    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceToneKindQuote?['tone-group-trace-hook.c']:[]),...(traceCompoundKindQuote?['compound-context-trace-hook.c']:[]),...(traceCaseKindQuote?['case-pronunciation-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
     { enabled:traceProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c'], install:'install_prosody_pipeline' },
     { enabled:traceWordPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c'], install:'install_word_pipeline' },
@@ -175,6 +176,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   let hook=selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
   if(probeSpellout)hook='#define AASC_SPELLOUT_PROBE 1\n'+hook;
   if(probeSpellDecision)hook='#define AASC_SPELLOUT_DECISION 1\n'+hook;
+  if(traceCompoundKindQuote)hook='#define AASC_COMPOUND_CONTEXT 1\n'+hook;
   if(probeMixlingual)hook='#define AASC_MIXLINGUAL_PROBE 1\n'+hook;
   if(repeatSilenceAction)hook='#define AASC_SILENCE_ACTION_REPEAT 1\n'+hook;
   if(specialSilenceAction)hook='#define AASC_SILENCE_ACTION_SPECIAL 1\n'+hook;
@@ -560,10 +562,10 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
     const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
     const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if(!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer))throw new Error('参考完整性握手结构不符');
-    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[]),...(traceKindRawPipeline?['kind_context']:[]),...(traceKindQuotePipeline?['quote_chain']:[]),...(traceToneKindQuote?['tone_group']:[]),...(traceCaseKindQuote?['case_pronunciation']:[])];
+    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[]),...(traceKindRawPipeline?['kind_context']:[]),...(traceKindQuotePipeline?['quote_chain']:[]),...(traceToneKindQuote?['tone_group']:[]),...(traceCompoundKindQuote?['compound_context']:[]),...(traceCaseKindQuote?['case_pronunciation']:[])];
     const declarations=names.map((name)=>`static volatile LONG ${name}_active, ${name}_calls, ${name}_saved, ${name}_failed;\n` +
       `static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`).join('');
-    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[]),...(traceKindRawPipeline?['kindContextTrace']:[]),...(traceKindQuotePipeline?['quoteChainTrace']:[]),...(traceToneKindQuote?['toneGroupTrace']:[]),...(traceCaseKindQuote?['casePronunciationTrace']:[])];
+    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[]),...(traceKindRawPipeline?['kindContextTrace']:[]),...(traceKindQuotePipeline?['quoteChainTrace']:[]),...(traceToneKindQuote?['toneGroupTrace']:[]),...(traceCompoundKindQuote?['compoundContextTrace']:[]),...(traceCaseKindQuote?['casePronunciationTrace']:[])];
     const format='],'+labels.map((label)=>`"${label}":{"calls":%ld,"saved":%ld,"failed":%ld}`).join(',')+'}\n';
     const values=names.flatMap((name)=>['calls','saved','failed'].map((field)=>`(long)${name}_${field}`)).join(', ');
     proxy=proxy.replace(completion,declarations+completion)
@@ -806,6 +808,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               if (traceKindQuotePipeline) { const { readQuoteChainReference } = await import('./quote_chain_reference.mjs'); readQuoteChainReference(outputDir); }
               if (traceToneKindQuote) { const { readToneGroupReference } = await import('./tone_group_reference.mjs'); readToneGroupReference(outputDir); }
               if (traceCaseKindQuote) { const { readCasePronunciationReference } = await import('./case_pronunciation_reference.mjs'); readCasePronunciationReference(outputDir); }
+              if (traceCompoundKindQuote) { const { readCompoundContextReference } = await import('./compound_context_reference.mjs'); readCompoundContextReference(outputDir); }
             }
             verified = true;
             worker.stdin.end();

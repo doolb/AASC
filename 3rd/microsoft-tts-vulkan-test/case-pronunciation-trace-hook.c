@@ -40,6 +40,9 @@ static int trace_case_pronunciation(unsigned which, void *self, void *word, void
         }
     } else failed=1;
     int status=original_case_pronunciation[which](self,word,output,flags);
+#ifdef AASC_COMPOUND_CONTEXT
+    if(which==1) trace_compound_context(self,text,status);
+#endif
     char directory[2048], filename[2200]; DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
     if (!size || size>=sizeof(directory)) failed=1;
     AcquireSRWLockExclusive(&case_pronunciation_lock);
