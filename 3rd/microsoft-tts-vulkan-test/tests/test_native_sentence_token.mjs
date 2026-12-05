@@ -49,7 +49,7 @@ test('受限空格和制表符词元连续合并，换行结束',()=>{
   const special={entries:[],alternatives:[]};
   assert.deepEqual(projectNativeSentenceToken('a \t\nB',1,{special}),{status:0,type:1,start:1,length:2,attribute:0,flags:0,end:3});
   assert.deepEqual(projectNativeSentenceToken('\t\t',0,{special}),{status:0,type:1,start:0,length:2,attribute:0,flags:0,end:2});
-  assert.throws(()=>projectNativeSentenceToken(' 甲',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.deepEqual(projectNativeSentenceToken(' 甲',0,{special}),{status:0,type:1,start:0,length:1,attribute:0,flags:0,end:1});
 });
 
 test('空白后 ASCII 词从非零光标开始，检查语言特殊词',()=>{
@@ -83,4 +83,12 @@ test('句中中文终止标点单独输出并检查特殊词首字符',()=>{
   assert.deepEqual(projectNativeSentenceToken('甲。乙',1,{special}),{status:0,type:19,start:1,length:1,attribute:0,flags:0,end:2});
   assert.deepEqual(projectNativeSentenceToken('！A',0,{special}),{status:0,type:19,start:0,length:1,attribute:0,flags:0,end:1});
   assert.throws(()=>projectNativeSentenceToken('。甲',0,{special:{entries:['。甲'],alternatives:[]}}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});
+
+test('中文空白后的词使用非零光标并排除特殊词前缀',()=>{
+  const special={entries:['特殊词'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('甲 乙A1',2,{special}),{status:0,type:3,start:2,length:3,attribute:3,flags:0,end:5});
+  assert.deepEqual(projectNativeSentenceToken('甲 \t乙',1,{special}),{status:0,type:1,start:1,length:2,attribute:0,flags:0,end:3});
+  assert.throws(()=>projectNativeSentenceToken('甲 特殊',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('甲 乙。',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });

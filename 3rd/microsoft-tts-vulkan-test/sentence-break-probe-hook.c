@@ -81,7 +81,7 @@ static void run_sentence_break_probe(void *self){
   union {uintptr_t align;unsigned char bytes[0x30];} fake;memset(&fake,0,sizeof(fake));
   if(!failed){memcpy(fake.bytes,self,sizeof(fake.bytes));*(void **)(fake.bytes+0x28)=NULL;typedef int (__cdecl *InitFn)(void *,void *);
     if(((InitFn)((char *)module+0x148520))(fake.bytes,*(void **)((char *)self+8))!=0||!*(void **)(fake.bytes+0x28))failed=1;}
-  unsigned count=0;if(!failed&&(fscanf(in,"%u\n",&count)!=1||!count||count>120000))failed=1;
+  unsigned count=0;if(!failed&&(fscanf(in,"%u\n",&count)!=1||!count||count>150000))failed=1;
   if(!failed&&(fprintf(out,"cases=%u\n",count)<0||fprintf(sentence_token_file,"cases=%u\n",count)<0))failed=1;
   for(unsigned index=0;index<count&&!failed;index++){
     char line[2100];wchar_t text[500];if(!fgets(line,sizeof(line),in)){failed=1;break;}size_t n=strcspn(line,"\r\n");

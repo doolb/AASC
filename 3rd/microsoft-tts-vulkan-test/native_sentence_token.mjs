@@ -14,9 +14,23 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
   }
   // 原空白词元合并相邻空格和制表符，换行单独处理。
-  if(special&&/^[A-Za-z0-9 \t\n]+$/u.test(text)&&(text[index]===' '||text[index]==='\t')&&matchNativeSentenceSpecial(text.slice(index),special)===0){
-    let end=index+1;while(end<text.length&&(text[end]===' '||text[end]==='\t'))end++;
-    return Object.freeze({status:0,type:1,start:index,length:end-index,attribute:0,flags:0,end});
+  if(special&&/^[A-Za-z0-9\u4e00-\u9fa5 \t\n]+$/u.test(text)&&(text[index]===' '||text[index]==='\t')){
+    matchNativeSentenceSpecial('A',special);
+    if(!special.entries.some((entry)=>entry[0]===text[index])){
+      let end=index+1;while(end<text.length&&(text[end]===' '||text[end]==='\t'))end++;
+      return Object.freeze({status:0,type:1,start:index,length:end-index,attribute:0,flags:0,end});
+    }
+  }
+  // 受限中文后词必须紧接已核对空白，且整个上下文不含标点或其他 Unicode。
+  if(index>0&&special&&/[ \t]/u.test(text[index-1])&&/^[A-Za-z0-9\u4e00-\u9fa5 \t]+$/u.test(text)){
+    const suffix=text.slice(index),word=/^[\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5]*(?=$|[ \t])/u.exec(suffix)?.[0];
+    if(word){
+      matchNativeSentenceSpecial('A',special);
+      if(!special.entries.some((entry)=>suffix.startsWith(entry)||entry.startsWith(word))){
+        const attribute=1|(/[0-9]/u.test(word)?2:0);
+        return Object.freeze({status:0,type:3,start:index,length:word.length,attribute,flags:0,end:index+word.length});
+      }
+    }
   }
   // 空白后的词有前文，仍须用原语言词表排除特殊词。
   if(index>0&&special&&/[ \t\n]/u.test(text[index-1])&&/^[A-Za-z0-9 \t\n]+$/u.test(text)){

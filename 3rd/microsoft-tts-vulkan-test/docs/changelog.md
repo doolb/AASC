@@ -455,3 +455,5 @@
 - ✅ [2026-12-05] 恢复受限独立单普通词句界：`native_sentence_break.mjs` 从词元及 EOF 自行生成原扫描偏移和标志，`compare_sentence_break_independent.mjs` 对照 52259 项一致、48367 项未覆盖；Python 25 / Node 253 项通过，Wine 默认保留。
 
 - ✅ [2026-12-05] 扩展受限 ASCII 多词独立句界：`native_sentence_break.mjs` 独立推进普通词、空白和 EOF，63795 样本（含 11536 多词）与原版一致、36831 项未覆盖；Python 25 / Node 254 项通过，Wine 默认保留。
+
+- ✅ [2026-12-05] 恢复受限中文空白及后词：`native_sentence_token.mjs` 支持常用汉字上下文和非零光标，20902 后词及 121533 短句对照通过，431891 事件一致、8516 项未覆盖；Python 25 / Node 255 项通过，Wine 默认保留。

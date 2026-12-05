@@ -34,6 +34,8 @@ export function buildSentenceBreakSamples(){
     let word='';for(let i=0;i<length;i++)word+=String.fromCharCode(pattern===0?0x7532:pattern===1?(i%2?0x4e59:0x7532):pattern===2?(i%2?65:0x7532):(i%2?49:0x7532));
     samples.push(word+tail);
   }
+  for(let code=0x4e00;code<=0x9fa5;code++)samples.push('甲 '+String.fromCharCode(code));
+  for(const text of ['甲  乙','甲\t乙','甲A 乙1','甲 乙 A','甲 乙1 甲'])samples.push(text);
   return samples;
 }
 
