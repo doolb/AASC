@@ -1,5 +1,8 @@
 ### 正式GPU集成共享内核
 
+- ✅ [2026-12-05] 扩展 `vk_llm`（`qwen35_loader.h/.cpp`、`qwen35_vk.cpp`、`qwen35_cpu.cpp`、`qwen35_gles.cpp`）兼容 MNN 3.6.1 新图结构（`FusedRoPE` 内联 `q_norm`/`k_norm` 与拆分 `q_proj`+`q_gate_proj` 交错合并）及 FP16/FP32 scale 读取，零 shader 改动。
+  - `build_linux.sh` 编出 `vk_llm_bench`（371K）无误；正式 `aasc-llm-worker` 在 Intel HD 610（`v2-intel-subgroup`）实测新模型 `qwen35-0.8b-claude-heretic-mnn`（FP32 scale）Decode `14.72~14.85 tok/s` 输出正常，旧模型 `qwen3.5-0.8b-claude-opus-distilled-mnn` 回归 `15.13 tok/s` 无退化。
+
 - ✅ [2026-12-03] 扩展vk_llm的外部embedding、模型位置角度与可选deepstack输入，原CLI默认文本调用保持；当前固定Qwen3.5无deepstack，不启用该可选分支。
   - 修改qwen35_vk.cpp/.h、llm_qk_rope.comp，新增llm_deepstack.comp并纳入Linux构建。位置数据复用既有缓冲，保持旧Adreno SSBO限制。
   - 独立APK的CMake显式关闭正式GPU音频编译；共享JNI固定CPU语言/视觉并提供实际配置查询。Node测试6/6通过，主工程正式GPU文本/图片验收通过；原CLI回归结果见主工程本轮task。

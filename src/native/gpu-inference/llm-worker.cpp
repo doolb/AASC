@@ -88,6 +88,26 @@ static Prompt preparePrompt(const std::string& text, Qwen35Model& model,
     }
     appendText(text.substr(offset)); prompt.nextPosition = nextPosition; return prompt;
 }
+static std::string resolveTokenizerPath(const std::string& directory, const std::string& configPath) {
+    // 优先采用 config.json 声明的 tokenizer_file，缺失时依次回退 tokenizer.mtok 与 tokenizer.txt
+    std::vector<std::string> candidates;
+    try {
+        std::ifstream cfgStream(configPath);
+        if (cfgStream.good()) {
+            const auto cfg = json::parse(cfgStream);
+            const std::string declared = cfg.value("tokenizer_file", std::string());
+            if (!declared.empty() && declared.find('/') == std::string::npos && declared.find("..") == std::string::npos) {
+                candidates.push_back(directory + "/" + declared);
+            }
+        }
+    } catch (...) {}
+    candidates.push_back(directory + "/tokenizer.mtok");
+    candidates.push_back(directory + "/tokenizer.txt");
+    for (const auto& candidate : candidates) {
+        if (access(candidate.c_str(), R_OK) == 0) return candidate;
+    }
+    return directory + "/tokenizer.txt";
+}
 int main() {
     protocol = fdopen(dup(STDOUT_FILENO), "w"); dup2(STDERR_FILENO, STDOUT_FILENO);
     std::string line;
@@ -100,7 +120,8 @@ int main() {
         if (!model.load(directory)) throw std::runtime_error("Qwen GPU模型解析失败");
         Qwen35VkRuntime gpu;
         if (!gpu.init(model, 4096, 128)) throw std::runtime_error("Qwen Vulkan初始化失败");
-        std::unique_ptr<MNN::Transformer::Tokenizer> tokenizer(MNN::Transformer::Tokenizer::createTokenizer(directory + "/tokenizer.txt"));
+        const std::string tokenizerPath = resolveTokenizerPath(directory, configPath);
+        std::unique_ptr<MNN::Transformer::Tokenizer> tokenizer(MNN::Transformer::Tokenizer::createTokenizer(tokenizerPath));
         if (!tokenizer) throw std::runtime_error("分词器加载失败");
         std::ifstream configFile(directory + "/llm_config.json"); const auto config = json::parse(configFile);
         tokenizer->set_chat_template(config.at("jinja").at("chat_template"), config.at("jinja").value("eos", "<|im_end|>"));

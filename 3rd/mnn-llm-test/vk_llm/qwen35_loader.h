@@ -1,16 +1,62 @@
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+// 将 IEEE 754 半精度浮点(FP16)解码为单精度浮点(FP32)，供 FP16 scale 模型读取
+inline float q4_f16_to_f32(uint16_t h) {
+    uint32_t s = static_cast<uint32_t>(h & 0x8000u) << 16;
+    uint32_t e = (h >> 10) & 0x1Fu;
+    uint32_t m = h & 0x03FFu;
+    uint32_t bits = 0;
+    if (e == 0) {
+        if (m == 0) {
+            bits = s;
+        } else {
+            e = 1;
+            while ((m & 0x0400u) == 0) { m <<= 1; e--; }
+            m &= 0x03FFu;
+            bits = s | ((e + 127 - 15) << 23) | (m << 13);
+        }
+    } else if (e == 31) {
+        bits = s | 0x7F800000u | (m << 13);
+    } else {
+        bits = s | ((e + 127 - 15) << 23) | (m << 13);
+    }
+    float out = 0.0f;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
 struct Q4Linear {
     int in_c = 0;
     int out_c = 0;
-    uint64_t q4_off = 0;     // byte offset in llm.mnn.weight (past IDST header)
-    uint64_t q4_bytes = 0;   // out_c * in_c / 2
-    uint64_t alpha_off = 0;  // byte offset in llm.mnn.weight for float32 [offset, scale] pairs
-    uint64_t alpha_bytes = 0;// out_c * (in_c / 64) * 2 * 4
+    uint64_t q4_off = 0;       // llm.mnn.weight 内字节偏移（跳过 IDST 头）
+    uint64_t q4_bytes = 0;     // out_c * in_c / 2
+    uint64_t alpha_off = 0;    // llm.mnn.weight 内 alpha [offset, scale] 字节偏移
+    uint64_t alpha_bytes = 0;  // out_c * (in_c / 64) * (alpha_fp16 ? 4 : 8)
+    const uint8_t* q4_data = nullptr;    // 优先直接指针（mmap 零拷贝或拼接缓冲）
+    const uint8_t* alpha_data = nullptr; // 优先直接指针（mmap 零拷贝或拼接缓冲）
+    bool alpha_fp16 = false;   // true: FP16 [offset, scale] (4B/group); false: FP32 (8B/group)
+
+    inline const uint8_t* q4_ptr(const uint8_t* base) const {
+        return q4_data ? q4_data : (base + q4_off);
+    }
+
+    inline void read_alpha(const uint8_t* base, size_t group_idx, float& offset, float& scale) const {
+        const uint8_t* raw = alpha_data ? alpha_data : (base + alpha_off);
+        if (alpha_fp16) {
+            const uint16_t* p = reinterpret_cast<const uint16_t*>(raw) + group_idx * 2;
+            offset = q4_f16_to_f32(p[0]);
+            scale = q4_f16_to_f32(p[1]);
+        } else {
+            const float* p = reinterpret_cast<const float*>(raw) + group_idx * 2;
+            offset = p[0];
+            scale = p[1];
+        }
+    }
 };
 
 struct Qwen35Layer {
@@ -32,7 +78,8 @@ struct Qwen35Layer {
     std::vector<float> la_norm;         // [128] (per-head RMSNorm)
 
     // Full GQA Attention weights (6 layers)
-    Q4Linear q_proj;                    // 1024 -> 4096 (8 heads x 256 Q + 256 Gate)
+    Q4Linear q_proj;                    // 合并后统一为 1024 -> 4096 (8 heads x [256 Q, 256 Gate])
+    Q4Linear q_gate_proj;               // MNN 3.6.1 拆分图临时承载 1024 -> 2048 Gate 权重
     Q4Linear k_proj;                    // 1024 -> 512  (2 heads x 256)
     Q4Linear v_proj;                    // 1024 -> 512  (2 heads x 256)
     Q4Linear o_proj;                    // 2048 -> 1024
@@ -88,6 +135,8 @@ private:
     int fd_ = -1;
     uint8_t* mapped_ = nullptr;
     size_t mapped_size_ = 0;
+    // MNN 3.6.1 拆分 q_proj/q_gate_proj 交错合并后的本地只读权重存储
+    std::vector<uint8_t> fused_qg_storage_;
 };
 
 class Qwen35Tokenizer {

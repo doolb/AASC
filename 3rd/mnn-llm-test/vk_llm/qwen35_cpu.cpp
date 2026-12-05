@@ -50,19 +50,18 @@ void Qwen35CpuRuntime::q4_matmul(const Q4Linear& W, const float* X, int L, float
     const int K = W.in_c;
     const int M = W.out_c;
     const int G = K / 64;
-    const uint8_t* q4_base = model_->weight_base() + W.q4_off;
-    const float* alpha_base = reinterpret_cast<const float*>(model_->weight_base() + W.alpha_off);
+    const uint8_t* q4_base = W.q4_ptr(model_->weight_base());
 
     auto worker = [&](int m0, int m1) {
         for (int m = m0; m < m1; m++) {
             const uint8_t* wrow = q4_base + size_t(m) * (K / 2);
-            const float* arow = alpha_base + size_t(m) * G * 2;
+            const size_t group_base = size_t(m) * G;
             for (int l = 0; l < L; l++) {
                 const float* xl = X + size_t(l) * K;
                 float acc = 0.0f;
                 for (int g = 0; g < G; g++) {
-                    float offset = arow[g * 2 + 0];
-                    float scale = arow[g * 2 + 1];
+                    float offset = 0.0f, scale = 0.0f;
+                    W.read_alpha(model_->weight_base(), group_base + g, offset, scale);
                     float zero = offset - 8.0f * scale;
                     const uint8_t* gp = wrow + g * 32;
                     const float* xp = xl + g * 64;

@@ -32,8 +32,8 @@ test('可信目录保留5种LLM定义及声纹/ASR/TTS，非法路径和重复�
     const trusted = await readOfflineModelCatalog(path.resolve(__dirname, '..'));
     assert.equal(trusted.models.length, 8);
     const qwen = trusted.models.find(model => model.modelId.startsWith('qwen3.5-'));
-    assert.equal(qwen.files.length, 9);
-    assert.equal(qwen.totalBytes, 544130168);
+    assert.equal(qwen.files.length, 10);
+    assert.equal(qwen.totalBytes, 551174015);
     for (const change of [model => { model.files[0].path = 'llm/../escape'; },
         model => { model.files.push(model.files[0]); }, model => { model.totalBytes++; }]) {
         const corrupt = structuredClone(trusted); change(corrupt.models[0]);

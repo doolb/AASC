@@ -39,13 +39,13 @@ test('图像临时目录默认位于稳定数据根，请求结束后清理', as
 });
 
 test('桌面默认优先GPU，显式手机目标仍使用手机', () => {
-    const router = new LlmRouter({ preferredDisplayId: '@server-gpu' });
+    const router = new LlmRouter({ preferredDisplayId: 'server-gpu' });
     router.registerDisplay('phone', { supported: true, ready: true, selectedModelId: 'model' });
-    router.registerDisplay('@server-gpu', { supported: true, ready: true, selectedModelId: 'model', activeRequests: 1,
+    router.registerDisplay('server-gpu', { supported: true, ready: true, selectedModelId: 'model', activeRequests: 1,
         engine: 'qwen-vulkan+vision-vulkan', backend: 'vulkan', device: 'hardware' });
-    assert.equal(router.resolveTarget({ modelId: 'model' }).displayId, '@server-gpu');
+    assert.equal(router.resolveTarget({ modelId: 'model' }).displayId, 'server-gpu');
     assert.equal(router.resolveTarget({ modelId: 'model', displayId: 'phone' }).displayId, 'phone');
-    assert.equal(router.getDisplayStatus('@server-gpu').device, 'hardware');
+    assert.equal(router.getDisplayStatus('server-gpu').device, 'hardware');
 });
 
 test('正式资源拒绝损坏文件和跨平台运行库', () => {
@@ -93,4 +93,94 @@ test('LLM 网关响应透出真实 usage（流式/非流式 Chat 与 Responses�
     assert.equal('usage' in emptyChat, false);
     assert.equal(gateway.createChatUsageChunk(request, { text: 'ok' }), null);
     assert.equal('usage' in gateway.createResponsesResponse(request, { text: 'ok' }), false);
+});
+
+test('LLM 网关支持 模型名(@设备名) 指定路由、/v1/models 分设备列出与离线报错', () => {
+    const { LlmGatewayService, parseModelTarget } = require('../src/apps/server/modules/llm/llm-gateway-service');
+    assert.deepEqual(parseModelTarget('qwen3.5(@server-gpu)'), { modelName: 'qwen3.5', displayId: 'server-gpu' });
+    assert.deepEqual(parseModelTarget('qwen3.5(@display-1)'), { modelName: 'qwen3.5', displayId: 'display-1' });
+    assert.deepEqual(parseModelTarget('qwen3.5'), { modelName: 'qwen3.5', displayId: null });
+    assert.deepEqual(parseModelTarget('qwen3.5(@)'), { modelName: 'qwen3.5(@)', displayId: null });
+
+    const router = new LlmRouter({ preferredDisplayId: 'server-gpu' });
+    router.registerDisplay('server-gpu', { supported: true, ready: true, selectedModelId: 'model-a' });
+    router.registerDisplay('display-phone', { supported: true, ready: true, selectedModelId: 'model-a' });
+    router.registerDisplay('display-offline', { supported: true, ready: false, selectedModelId: 'model-a' });
+
+    const sentMessages = [];
+    const gateway = new LlmGatewayService({
+        modelManifestService: {
+            resolveModelId: (name) => (name === 'model-a' || name === 'alias-a' ? 'model-a' : null),
+            createManifest: () => ({
+                models: [{ modelId: 'model-a', displayName: 'Model A', engine: 'mnn', architecture: 'qwen', revision: '1', aliases: ['alias-a'], ready: true }]
+            })
+        },
+        router,
+        sendToDisplay: (displayId, message) => { sentMessages.push({ displayId, message }); return true; },
+        getDefaultModelMappings: () => [{ externalModelName: 'gpt-4o', modelId: 'model-a' }]
+    });
+
+    const modelsResp = gateway.createModelsResponse();
+    assert.deepEqual(modelsResp.data.map((m) => m.id), [
+        'model-a',
+        'model-a(@server-gpu)',
+        'model-a(@display-phone)'
+    ]);
+    assert.equal(modelsResp.data[1].metadata.targetDisplayId, 'server-gpu');
+    assert.equal(modelsResp.data[2].metadata.targetDisplayId, 'display-phone');
+
+    // 模型名后缀优先于请求头，下发规范 modelId，响应保留原始 requestedModelId
+    const reqPhone = gateway.validateRequest('chat.completions', {
+        model: 'gpt-4o(@display-phone)',
+        messages: [{ role: 'user', content: 'hi' }]
+    }, { 'X-AASC-Display-Id': 'server-gpu' });
+    assert.equal(reqPhone.modelId, 'model-a');
+    assert.equal(reqPhone.displayId, 'display-phone');
+    assert.equal(reqPhone.payload.model, 'model-a');
+    assert.equal(reqPhone.requestedModelId, 'gpt-4o(@display-phone)');
+    const startedPhone = gateway.startRequest(reqPhone);
+    assert.equal(startedPhone.displayId, 'display-phone');
+    assert.equal(sentMessages.at(-1).displayId, 'display-phone');
+    assert.equal(sentMessages.at(-1).message.modelId, 'model-a');
+    assert.equal(gateway.createChatResponse(reqPhone, { text: 'ok' }).model, 'gpt-4o(@display-phone)');
+    gateway.handleDisplayMessage('display-phone', { type: 'llm.completed', requestId: reqPhone.requestId, text: 'ok' });
+
+    // 指定 server-gpu
+    const reqServer = gateway.validateRequest('chat.completions', {
+        model: 'alias-a(@server-gpu)',
+        messages: [{ role: 'user', content: 'hi' }]
+    });
+    assert.equal(reqServer.displayId, 'server-gpu');
+    const startedServer = gateway.startRequest(reqServer);
+    assert.equal(startedServer.displayId, 'server-gpu');
+    gateway.handleDisplayMessage('server-gpu', { type: 'llm.completed', requestId: reqServer.requestId, text: 'ok' });
+
+    // 指定未就绪设备直接报错，不静默切设备
+    const reqOffline = gateway.validateRequest('chat.completions', {
+        model: 'model-a(@display-offline)',
+        messages: [{ role: 'user', content: 'hi' }]
+    });
+    assert.throws(() => gateway.startRequest(reqOffline), (err) => err.code === 'LLM_TARGET_UNAVAILABLE' && err.statusCode === 503);
+});
+
+test('PC GPU Qwen3.5 加载器兼容 MNN 3.6.1 新图(FusedRoPE/q_gate_proj)、FP16/FP32 scale 及 tokenizer 回退', () => {
+    const root = path.resolve(__dirname, '..');
+    const loaderH = fs.readFileSync(path.join(root, '3rd/mnn-llm-test/vk_llm/qwen35_loader.h'), 'utf8');
+    const loaderCpp = fs.readFileSync(path.join(root, '3rd/mnn-llm-test/vk_llm/qwen35_loader.cpp'), 'utf8');
+    const vkCpp = fs.readFileSync(path.join(root, '3rd/mnn-llm-test/vk_llm/qwen35_vk.cpp'), 'utf8');
+    const workerCpp = fs.readFileSync(path.join(root, 'src/native/gpu-inference/llm-worker.cpp'), 'utf8');
+
+    assert.match(loaderH, /bool alpha_fp16 = false;/);
+    assert.match(loaderH, /Q4Linear q_gate_proj;/);
+    assert.match(loaderH, /q4_f16_to_f32/);
+    assert.match(loaderCpp, /scaleStorage/);
+    assert.match(loaderCpp, /\/self_attn\/q_gate_proj\//);
+    assert.match(loaderCpp, /type == "RoPE"/);
+    assert.match(loaderCpp, /fused_qg_storage_/);
+    assert.match(loaderCpp, /L\.q_norm\.size\(\) != FA_HEAD_DIM/);
+    assert.match(vkCpp, /src\.q4_ptr\(/);
+    assert.match(vkCpp, /src\.read_alpha\(/);
+    assert.match(workerCpp, /resolveTokenizerPath/);
+    assert.match(workerCpp, /tokenizer\.mtok/);
+    assert.match(workerCpp, /tokenizer\.txt/);
 });

@@ -278,15 +278,14 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
 
         size_t old_w = wb.size();
         wb.resize(old_w + src.q4_bytes);
-        memcpy(wb.data() + old_w, model.weight_base() + src.q4_off, src.q4_bytes);
+        memcpy(wb.data() + old_w, src.q4_ptr(model.weight_base()), src.q4_bytes);
 
         size_t num_groups = size_t(src.out_c) * (src.in_c / 64);
-        const float* alpha = reinterpret_cast<const float*>(model.weight_base() + src.alpha_off);
         size_t old_z = zsb.size();
         zsb.resize(old_z + num_groups);
         for (size_t i = 0; i < num_groups; i++) {
-            float offset = alpha[i * 2 + 0];
-            float scale = alpha[i * 2 + 1];
+            float offset = 0.0f, scale = 0.0f;
+            src.read_alpha(model.weight_base(), i, offset, scale);
             zsb[old_z + i] = pack_h2(offset - 8.0f * scale, scale);
         }
         return g;

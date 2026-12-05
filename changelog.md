@@ -1,4 +1,28 @@
+### 工程构建日志
+
+- ✅ [2026-12-05] 完成 `qwen35-0.8b-claude-heretic`（Qwen3.5 0.8B Heretic）向 MNN 3.6.1 的完整模型导出与推理验证。
+  - 在 `192.168.1.39` 使用 `build/mnn-export-venv` 与 `build/aasc-mnn-export-src/transformers/llm/export/llmexport.py`（`--export mnn --quant_bit 4 --quant_block 64 --scale_bit 32`，并指定 `MKL_ENABLE_INSTRUCTIONS=SSE4_2 MKL_CBWR=SSE4_2 OMP_NUM_THREADS=2` 规避 Celeron 3865U 无 AVX2 导致的 MKL `SIGILL`），由 `res/models/llm-source/qwen35-0.8b-claude-heretic/` 完整导出至 `res/models/llm/qwen35-0.8b-claude-heretic-mnn/`，并同步补齐 `tokenizer.txt`（保留 `tokenizer.mtok`），自动清理临时 `onnx/` 目录与根目录 `.export.log`。
+  - 产物包含 `llm.mnn`（2.04 MB）、`llm.mnn.weight`（470.36 MB，`tie_embeddings` fp32 scale）、`llm.mnn.json`（5.13 MB）、`visual.mnn`（250 KB）、`visual.mnn.weight`（63.10 MB）、`tokenizer.mtok`（7.33 MB）、`tokenizer.txt`（2.96 MB）、`config.json`、`llm_config.json`、`export_args.json`；使用官方 PyMNN 3.6.1（`MNN.llm`）实测加载 4.8s、`1+1等于几？只回答一个数字。` 推理输出完整思维链并准确回答 `2` 后正常停止。注：MNN 3.6.1 新图已将 Full Attention 的 `q_proj` 拆分为 `q_proj` + `q_gate_proj` 并将 `q_norm`/`k_norm` 融合进 `FusedRoPE`，与 Android/PyMNN 3.6.1 原生兼容，若需桌面自研 `aasc-llm-worker`（`qwen35_loader.cpp`）直接加载需另行适配新图结构。本次为纯模型导出操作，无代码、功能逻辑或配置变更。
+
+- ✅ [2026-12-05] 将根目录 `build/*.log` 加入 Git 忽略规则，保留本地日志；通过 `git check-ignore` 核对示例日志，其他目录及非日志文件不受此规则影响。
+  - 更新 `.gitignore`、`docs/design/project-structure.md`、`docs/spec/project-structure.md`。
+
 ### Intel 桌面 LLM v2 推理内核
+
+- ✅ [2026-12-05] 将工程默认模型目录 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/` 原地替换为新导出的 Qwen3.5-0.8B Heretic MNN 3.6.1（FP32 scale）模型，保持原 `modelId` 不变并同步全部清单摘要。
+  - 原目录已备份至 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn.bak-20261205/`；新目录保留原 `configuration.json` 与 `config.json` 采样/思考配置（增补 `"tokenizer_file": "tokenizer.mtok"`），同时包含 `tokenizer.mtok` 与 `tokenizer.txt` 共 10 文件（551,174,015 字节，`revision: heretic-20261205-fp32-mnn361`），并重新生成目录内 `.manifest.json`。
+  - 同步更新 `res/models/llm/manifest.json`、`src/apps/server/modules/model-distribution/llm-model-definitions.json`、`src/apps/server/modules/model-distribution/offline-model-catalog.json` 及单测断言 `tests/llm-local-routing.test.js`、`tests/offline-model-catalog.test.js`；`llm-local-routing` + `gpu-inference-runtime` 24/24 全通过，`LlmModelManifestService` 核验 `ready: true`，Intel HD 610（`v2-intel-subgroup`）加载替换后目录实测 `1+1=2` 通过。同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`，`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
+
+- ✅ [2026-12-05] 修复桌面 PC GPU Qwen3.5 推理引擎（`aasc-llm-worker` / `vk_llm`）对 MNN 3.6.1 新图结构、FP16/FP32 scale 与 `tokenizer.mtok` 的兼容性，并在本机 Intel HD Graphics 610 完成新旧双模型实测回归。
+  - 修改 `3rd/mnn-llm-test/vk_llm/qwen35_loader.h/.cpp`：新增解析 MNN 3.6.1 `FusedRoPE`（`type == "RoPE"`）内联的 `q_norm.gamma`/`k_norm.gamma` 与拆分后的 `q_gate_proj`（2048），在 `load()` 阶段按 `8 heads × [256 Q 行, 256 Gate 行]` 无损交错拼接为标准 `1024→4096` 布局（零 shader 改动、零额外 GPU dispatch），显式校验全部 6 个 Full Attention 层的 norm 齐全；`Q4Linear` 新增 `q4_ptr()` 与 `read_alpha()` 统一接口，同时兼容 FP32 scale（8 字节/block）与 FP16 scale（4 字节/block）。
+  - 同步更新 `3rd/mnn-llm-test/vk_llm/qwen35_vk.cpp`、`qwen35_cpu.cpp`、`qwen35_gles.cpp` 使用统一接口读取权重与 scale；更新 `src/native/gpu-inference/llm-worker.cpp` 新增 `resolveTokenizerPath`，按 `config.json` 的 `tokenizer_file` → `tokenizer.mtok` → `tokenizer.txt` 顺序加载分词器。
+  - 更新 `tests/gpu-inference-runtime.test.js` 补充契约回归用例；在 `192.168.1.39` 执行 `npm run prepare:gpu-inference`（同步更新 `src/native/gpu-inference/runtime/linux-x64`）与 `bash 3rd/mnn-llm-test/vk_llm/build_linux.sh` 均一次编过；`npm run test:gpu-inference` 27/27 全通过。
+  - Intel HD Graphics 610（`v2-intel-subgroup`）双模型实测：保留当前已导出 FP32 scale 新模型 `res/models/llm/qwen35-0.8b-claude-heretic-mnn/`，`thinking: false` 问答 `1+1=2`（Decode `14.72 tok/s`）、`thinking: true` 思维链正常（`14.85 tok/s`）、中文问答正常（`14.79 tok/s`）；旧模型 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/` 回归 `1+1=2`（Decode `15.13 tok/s`）无退化。同步更新 `docs/design/desktop-gpu-inference.md`、`docs/spec/desktop-gpu-inference.md`、`docs/task/2026-12-05_PC_GPU兼容MNN361新图与FP16_Scale.md` 与 `3rd/mnn-llm-test/docs/changelog.md`，`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
+
+- ✅ [2026-12-05] 统一服务器 GPU 执行器 ID 为 `server-gpu`，并在 LLM 网关新增 `模型名(@设备名)` 定向路由与 `/v1/models` 分设备列表。
+  - `src/apps/server/modules/llm/desktop-llm-executor.js`、`src/apps/server/modules/asr/asr-executor-router.js` 与 `src/apps/server/boot/server-app.js` 将 `@server-gpu` 统一更名为 `server-gpu`。
+  - `src/apps/server/modules/llm/llm-gateway-service.js` 新增 `parseModelTarget`，支持在模型 ID/别名/默认映射名后追加 `(@设备名)`（优先于 `X-AASC-Display-Id`）；下发执行器使用规范 `modelId`，响应 `model` 保留客户端原请求值；`createModelsResponse` 在基础模型后为每个当前就绪设备追加 `<modelId>(@<displayId>)`（如 `qwen3.5-0.8b-claude-opus-distilled-mnn(@server-gpu)`）。
+  - 同步更新 `tests/gpu-inference-runtime.test.js`（新增定向路由、`/v1/models` 分设备条目与离线报错用例）、`tests/gpu-inference-routing.test.js`、`tests/server-llm-control.test.js`、`tests/device-speech-http.test.js`、`tests/asr-result-log.test.js` 及 `scripts/test-runners/run-*.js`；`test:gpu-inference` 26/26、`server-llm-control` + `device-speech-http` + `asr-result-log` 12/12 全部通过，已重启本机 `server-app.js` 并核验 `/v1/models`；同步更新 `docs/design/` 与 `docs/spec/`，`release/offline-release-status.json` 中 `servicePackage` 保持 `true`。
 
 - ✅ [2026-12-05] 修复网页显示端与 Node 子显示端在单段服务端 ASR 命中声纹时回显缺少 `[说话人]` 前缀的问题。
   - `src/apps/web-mediacenter/ui/public/display.html`（`getVoiceAsrDisplayText`）与 `src/apps/voice-display-node/asr-display.js`（`formatAsrDisplayText`）单段分支条件由 `speaker === null` 改为 `speaker !== undefined`，命中说话人时统一输出 `[说话人] 文本`，未命中输出未识别声纹诊断，未开声纹（`speaker === undefined`）保持纯文本。

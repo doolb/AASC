@@ -151,7 +151,7 @@
       "engine": "mnn-llm",
       "architecture": "qwen3_5",
       "multimodal": true,
-      "revision": "c1bc31b15286afa708f37f690099d10f21d1cc74",
+      "revision": "heretic-20261205-fp32-mnn361",
       "directory": "qwen3.5-0.8b-claude-opus-distilled-mnn",
       "source": {
         "provider": "modelscope",
@@ -161,8 +161,8 @@
       "files": [
         {
           "name": "config.json",
-          "size": 652,
-          "sha256": "92853033efe602f95efca3e1c05cd8b108f973c8beed417843a9671f8147ed8d"
+          "size": 691,
+          "sha256": "b46f1879a485f9743ba3cebd1c5ed07571458001c21118639709f89a21ec23da"
         },
         {
           "name": "configuration.json",
@@ -171,23 +171,28 @@
         },
         {
           "name": "llm.mnn",
-          "size": 2148136,
-          "sha256": "4f7c7399a78e3983ee112a42a771eed05e8eb3406c67bbd2e8cd647897c85070"
+          "size": 2040824,
+          "sha256": "979755e9c12981d95bc4519d7f1c82fcc6aeae4a74369568306b0520d5a0ed17"
         },
         {
           "name": "llm.mnn.json",
-          "size": 5343877,
-          "sha256": "055d38f38e131f8eef9dbdcf39795c955c7f48672246247acbe1c9427942765d"
+          "size": 5127629,
+          "sha256": "d2667bc4689dcc9992756d35417663444807e2848596d055d73232e4e92b53dd"
         },
         {
           "name": "llm.mnn.weight",
-          "size": 470382614,
-          "sha256": "55aad7cb6c019c8db59163f99f0a1bbbfb170bdf40da1b8a4ceac5b87f64b4f4"
+          "size": 470358170,
+          "sha256": "7cc2090390a3d4870741ff783355ac96d399267698278014efe52ea10a94fc0d"
         },
         {
           "name": "llm_config.json",
-          "size": 4900,
-          "sha256": "e57ac01268d6ffd706ead31182420d42451ec53fef99ac977972123fd3690051"
+          "size": 5053,
+          "sha256": "4bd043cad1e9e167b483be4cea67d839719087abf6179cb3ff045f970fcf873f"
+        },
+        {
+          "name": "tokenizer.mtok",
+          "size": 7334481,
+          "sha256": "225e1e9e1778789e4387b5812a2727f8bffe6744f804e58c7985298e2331a5d7"
         },
         {
           "name": "tokenizer.txt",
@@ -196,13 +201,13 @@
         },
         {
           "name": "visual.mnn",
-          "size": 251528,
-          "sha256": "dd3da9d6d7e090394b7d6fba4240288621f3e105488d8cca600ff4a095b2ee4f"
+          "size": 250360,
+          "sha256": "63fe49adaba4a5d02e69816822bbc5fef9e44181f8dc4be1797d6775f3623dfa"
         },
         {
           "name": "visual.mnn.weight",
-          "size": 63043212,
-          "sha256": "4c03fcac0d164d014e5cd1a1d7ab4fc95babbec724a268f3ba486c5db3511161"
+          "size": 63101558,
+          "sha256": "7fdb4eaf4af61d4fc3247f2728835d3cc606bda6c199b813605adc29ab768f15"
         }
       ]
     },

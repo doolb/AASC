@@ -164,7 +164,7 @@ std::string b64_decode(const std::string& in) {
     return out;
 }
 
-bool parse_q4_conv(const JVal& op, Q4Linear& out) {
+bool parse_q4_conv(const JVal& op, const uint8_t* mapped, size_t mapped_sz, Q4Linear& out) {
     const JVal* m = op.get("main");
     if (!m) return false;
     const JVal* common = m->get("common");
@@ -174,18 +174,43 @@ bool parse_q4_conv(const JVal& op, Q4Linear& out) {
 
     out.in_c = common->get("inputCount")->as_int();
     out.out_c = common->get("outputCount")->as_int();
+    if (out.in_c <= 0 || out.out_c <= 0 || (out.in_c % 64) != 0) return false;
     bool shape32 = qp->get("shapeInt32") && qp->get("shapeInt32")->as_bool();
     uint64_t hdr = shape32 ? 26 : 22;
     uint64_t base_off = static_cast<uint64_t>(ext->arr[0].as_i64());
     uint64_t w_total = static_cast<uint64_t>(ext->arr[1].as_i64());
     uint64_t a_bytes = static_cast<uint64_t>(ext->arr[2].as_i64());
+    if (w_total < hdr || base_off + w_total + a_bytes > mapped_sz) return false;
 
     out.q4_off = base_off + hdr;
     out.q4_bytes = w_total - hdr;
     out.alpha_off = base_off + w_total;
     out.alpha_bytes = a_bytes;
-    return out.q4_bytes == uint64_t(out.out_c) * out.in_c / 2 &&
-           out.alpha_bytes == uint64_t(out.out_c) * (out.in_c / 64) * 8;
+
+    const uint64_t groups = uint64_t(out.out_c) * (out.in_c / 64);
+    const JVal* storage = qp->get("scaleStorage");
+    const bool explicit_fp16 = storage && storage->as_str() == "FP16";
+    const bool explicit_fp32 = storage && storage->as_str() == "FP32";
+    if (explicit_fp16 || (!explicit_fp32 && out.alpha_bytes == groups * 4)) {
+        out.alpha_fp16 = true;
+    } else {
+        out.alpha_fp16 = false;
+    }
+
+    const uint64_t expected_alpha = groups * (out.alpha_fp16 ? 4 : 8);
+    if (out.q4_bytes != uint64_t(out.out_c) * out.in_c / 2 || out.alpha_bytes != expected_alpha) {
+        return false;
+    }
+    out.q4_data = mapped + out.q4_off;
+    out.alpha_data = mapped + out.alpha_off;
+    return true;
+}
+
+bool read_json_f32_array(const JVal* arr, std::vector<float>& out, int expected_dim) {
+    if (!arr || arr->type != JVal::J_ARR || static_cast<int>(arr->arr.size()) != expected_dim) return false;
+    out.resize(expected_dim);
+    for (int i = 0; i < expected_dim; i++) out[i] = static_cast<float>(arr->arr[i].num);
+    return true;
 }
 
 bool read_norm_gamma(const JVal& op, const uint8_t* mapped, size_t mapped_sz, std::vector<float>& out, int expected_dim) {
@@ -216,6 +241,8 @@ bool read_inline_f32(const JVal& op, std::vector<float>& out, size_t expected) {
 Qwen35Model::~Qwen35Model() { close(); }
 
 void Qwen35Model::close() {
+    fused_qg_storage_.clear();
+    fused_qg_storage_.shrink_to_fit();
     if (mapped_ && mapped_ != MAP_FAILED) {
         munmap(mapped_, mapped_size_);
     }
@@ -273,6 +300,26 @@ bool Qwen35Model::load(const std::string& model_dir) {
         rope_inv_freq[i] = static_cast<float>(1.0 / std::pow(10000000.0, double(2 * i) / double(FA_ROPE_DIM)));
     }
 
+    struct ConvBinding {
+        const char* token;
+        Q4Linear Qwen35Layer::*field;
+    };
+    static const ConvBinding kConvBindings[] = {
+        {"/self_attn/in_proj_qkv/", &Qwen35Layer::in_proj_qkv},
+        {"/self_attn/in_proj_a/",   &Qwen35Layer::in_proj_a},
+        {"/self_attn/in_proj_b/",   &Qwen35Layer::in_proj_b},
+        {"/self_attn/in_proj_z/",   &Qwen35Layer::in_proj_z},
+        {"/self_attn/out_proj/",    &Qwen35Layer::out_proj},
+        {"/self_attn/q_proj/",      &Qwen35Layer::q_proj},
+        {"/self_attn/q_gate_proj/", &Qwen35Layer::q_gate_proj},
+        {"/self_attn/k_proj/",      &Qwen35Layer::k_proj},
+        {"/self_attn/v_proj/",      &Qwen35Layer::v_proj},
+        {"/self_attn/o_proj/",      &Qwen35Layer::o_proj},
+        {"/mlp/gate_proj/",         &Qwen35Layer::gate_proj},
+        {"/mlp/up_proj/",           &Qwen35Layer::up_proj},
+        {"/mlp/down_proj/",         &Qwen35Layer::down_proj},
+    };
+
     int parsed_convs = 0;
     for (const auto& op : oplists->arr) {
         const std::string& type = op.get("type") ? op.get("type")->as_str() : "";
@@ -280,29 +327,22 @@ bool Qwen35Model::load(const std::string& model_dir) {
 
         if (type == "Convolution") {
             if (name == "/lm/lm_head/Linear") {
-                if (!parse_q4_conv(op, lm_head)) { fprintf(stderr, "Bad lm_head\n"); return false; }
+                if (!parse_q4_conv(op, mapped_, mapped_size_, lm_head)) { fprintf(stderr, "Bad lm_head\n"); return false; }
                 parsed_convs++;
                 continue;
             }
             int l = -1;
             if (sscanf(name.c_str(), "/layers.%d/", &l) == 1 && l >= 0 && l < NUM_LAYERS) {
                 auto& L = layers[l];
-                Q4Linear* dst = nullptr;
-                if (name.find("/self_attn/in_proj_qkv/") != std::string::npos) dst = &L.in_proj_qkv;
-                else if (name.find("/self_attn/in_proj_a/") != std::string::npos) dst = &L.in_proj_a;
-                else if (name.find("/self_attn/in_proj_b/") != std::string::npos) dst = &L.in_proj_b;
-                else if (name.find("/self_attn/in_proj_z/") != std::string::npos) dst = &L.in_proj_z;
-                else if (name.find("/self_attn/out_proj/") != std::string::npos) dst = &L.out_proj;
-                else if (name.find("/self_attn/q_proj/") != std::string::npos) dst = &L.q_proj;
-                else if (name.find("/self_attn/k_proj/") != std::string::npos) dst = &L.k_proj;
-                else if (name.find("/self_attn/v_proj/") != std::string::npos) dst = &L.v_proj;
-                else if (name.find("/self_attn/o_proj/") != std::string::npos) dst = &L.o_proj;
-                else if (name.find("/mlp/gate_proj/") != std::string::npos) dst = &L.gate_proj;
-                else if (name.find("/mlp/up_proj/") != std::string::npos) dst = &L.up_proj;
-                else if (name.find("/mlp/down_proj/") != std::string::npos) dst = &L.down_proj;
-                if (dst) {
-                    if (!parse_q4_conv(op, *dst)) { fprintf(stderr, "Bad conv %s\n", name.c_str()); return false; }
-                    parsed_convs++;
+                for (const auto& binding : kConvBindings) {
+                    if (name.find(binding.token) != std::string::npos) {
+                        if (!parse_q4_conv(op, mapped_, mapped_size_, L.*(binding.field))) {
+                            fprintf(stderr, "Bad conv %s\n", name.c_str());
+                            return false;
+                        }
+                        parsed_convs++;
+                        break;
+                    }
                 }
             }
         } else if (type == "LayerNorm") {
@@ -323,6 +363,23 @@ bool Qwen35Model::load(const std::string& model_dir) {
                     if (!read_norm_gamma(op, mapped_, mapped_size_, L.q_norm, FA_HEAD_DIM)) return false;
                 } else if (name.find("/self_attn/k_norm/") != std::string::npos) {
                     if (!read_norm_gamma(op, mapped_, mapped_size_, L.k_norm, FA_HEAD_DIM)) return false;
+                }
+            }
+        } else if (type == "RoPE") {
+            // MNN 3.6.1 将 Full Attention 的 q_norm / k_norm 内联在 FusedRoPE 节点的 main 字段中
+            int l = -1;
+            if (sscanf(name.c_str(), "/layers.%d/", &l) == 1 && l >= 0 && l < NUM_LAYERS) {
+                auto& L = layers[l];
+                const JVal* m = op.get("main");
+                if (m) {
+                    const JVal* qn = m->get("q_norm");
+                    if (qn && L.q_norm.empty()) {
+                        if (!read_json_f32_array(qn->get("gamma"), L.q_norm, FA_HEAD_DIM)) return false;
+                    }
+                    const JVal* kn = m->get("k_norm");
+                    if (kn && L.k_norm.empty()) {
+                        if (!read_json_f32_array(kn->get("gamma"), L.k_norm, FA_HEAD_DIM)) return false;
+                    }
                 }
             }
         } else if (type == "LinearAttention") {
@@ -348,20 +405,91 @@ bool Qwen35Model::load(const std::string& model_dir) {
         }
     }
 
-    if (parsed_convs != 187 || final_norm.size() != HIDDEN || lm_head.out_c != VOCAB) {
-        fprintf(stderr, "Incomplete Qwen3.5 parse: convs=%d (expect 187)\n", parsed_convs);
+    // 若为 MNN 3.6.1 拆分图（q_proj 2048 + q_gate_proj 2048），按 8 heads x [256 Q, 256 Gate] 无损交错合并为 4096 行
+    size_t fused_total_bytes = 0;
+    int split_qg_layers = 0;
+    for (const auto& L : layers) {
+        if (!L.is_full_attn) continue;
+        if (L.q_gate_proj.out_c > 0) {
+            if (L.q_proj.in_c != HIDDEN || L.q_proj.out_c != FA_Q_HEADS * FA_HEAD_DIM ||
+                L.q_gate_proj.in_c != HIDDEN || L.q_gate_proj.out_c != FA_Q_HEADS * FA_HEAD_DIM ||
+                L.q_proj.alpha_fp16 != L.q_gate_proj.alpha_fp16) {
+                fprintf(stderr, "Invalid split q_proj/q_gate_proj in layer %d\n", L.index);
+                return false;
+            }
+            fused_total_bytes += size_t(L.q_proj.q4_bytes + L.q_gate_proj.q4_bytes);
+            fused_total_bytes += size_t(L.q_proj.alpha_bytes + L.q_gate_proj.alpha_bytes);
+            split_qg_layers++;
+        }
+    }
+    if (split_qg_layers > 0) {
+        if (split_qg_layers != 6) {
+            fprintf(stderr, "Inconsistent split q_gate_proj layers: %d (expect 6)\n", split_qg_layers);
+            return false;
+        }
+        // 一次性分配，确保各层写入的指针在模型生命周期内保持稳定
+        fused_qg_storage_.resize(fused_total_bytes);
+        size_t cursor = 0;
+        const size_t q4_row_bytes = size_t(HIDDEN) / 2;
+        const size_t head_q4_bytes = size_t(FA_HEAD_DIM) * q4_row_bytes;
+        for (auto& L : layers) {
+            if (!L.is_full_attn) continue;
+            const size_t alpha_row_bytes = size_t(HIDDEN / GROUP_SIZE) * (L.q_proj.alpha_fp16 ? 4 : 8);
+            const size_t head_alpha_bytes = size_t(FA_HEAD_DIM) * alpha_row_bytes;
+
+            const uint8_t* q_w = L.q_proj.q4_ptr(mapped_);
+            const uint8_t* g_w = L.q_gate_proj.q4_ptr(mapped_);
+            const uint8_t* q_a = L.q_proj.alpha_data ? L.q_proj.alpha_data : (mapped_ + L.q_proj.alpha_off);
+            const uint8_t* g_a = L.q_gate_proj.alpha_data ? L.q_gate_proj.alpha_data : (mapped_ + L.q_gate_proj.alpha_off);
+
+            uint8_t* dst_w = fused_qg_storage_.data() + cursor;
+            const size_t total_w = size_t(L.q_proj.q4_bytes + L.q_gate_proj.q4_bytes);
+            cursor += total_w;
+            uint8_t* dst_a = fused_qg_storage_.data() + cursor;
+            const size_t total_a = size_t(L.q_proj.alpha_bytes + L.q_gate_proj.alpha_bytes);
+            cursor += total_a;
+
+            for (int h = 0; h < FA_Q_HEADS; h++) {
+                memcpy(dst_w + size_t(h * 2 + 0) * head_q4_bytes, q_w + size_t(h) * head_q4_bytes, head_q4_bytes);
+                memcpy(dst_w + size_t(h * 2 + 1) * head_q4_bytes, g_w + size_t(h) * head_q4_bytes, head_q4_bytes);
+                memcpy(dst_a + size_t(h * 2 + 0) * head_alpha_bytes, q_a + size_t(h) * head_alpha_bytes, head_alpha_bytes);
+                memcpy(dst_a + size_t(h * 2 + 1) * head_alpha_bytes, g_a + size_t(h) * head_alpha_bytes, head_alpha_bytes);
+            }
+
+            L.q_proj.out_c = FA_Q_HEADS * FA_HEAD_DIM * 2;
+            L.q_proj.q4_off = 0;
+            L.q_proj.q4_bytes = total_w;
+            L.q_proj.q4_data = dst_w;
+            L.q_proj.alpha_off = 0;
+            L.q_proj.alpha_bytes = total_a;
+            L.q_proj.alpha_data = dst_a;
+        }
+    }
+
+    const int expect_convs = (split_qg_layers == 6) ? 193 : 187;
+    if (parsed_convs != expect_convs || final_norm.size() != HIDDEN || lm_head.out_c != VOCAB) {
+        fprintf(stderr, "Incomplete Qwen3.5 parse: convs=%d (expect %d)\n", parsed_convs, expect_convs);
         return false;
+    }
+    for (const auto& L : layers) {
+        if (!L.is_full_attn) continue;
+        if (L.q_proj.out_c != FA_Q_HEADS * FA_HEAD_DIM * 2 ||
+            L.q_norm.size() != FA_HEAD_DIM || L.k_norm.size() != FA_HEAD_DIM) {
+            fprintf(stderr, "Incomplete Full Attention layer %d: q_out=%d q_norm=%zu k_norm=%zu\n",
+                    L.index, L.q_proj.out_c, L.q_norm.size(), L.k_norm.size());
+            return false;
+        }
     }
     return true;
 }
 
 void Qwen35Model::embed_token(int token_id, float* out_1024) const {
     if (token_id < 0 || token_id >= lm_head.out_c) token_id = 0;
-    const uint8_t* q4 = mapped_ + lm_head.q4_off + size_t(token_id) * (HIDDEN / 2);
-    const float* alpha = reinterpret_cast<const float*>(mapped_ + lm_head.alpha_off) + size_t(token_id) * (HIDDEN / GROUP_SIZE) * 2;
+    const uint8_t* q4 = lm_head.q4_ptr(mapped_) + size_t(token_id) * (HIDDEN / 2);
+    const size_t group_base = size_t(token_id) * (HIDDEN / GROUP_SIZE);
     for (int g = 0; g < HIDDEN / GROUP_SIZE; g++) {
-        float offset = alpha[g * 2 + 0];
-        float scale = alpha[g * 2 + 1];
+        float offset = 0.0f, scale = 0.0f;
+        lm_head.read_alpha(mapped_, group_base + g, offset, scale);
         float zero = offset - 8.0f * scale;
         const uint8_t* gp = q4 + g * (GROUP_SIZE / 2);
         float* dst = out_1024 + g * GROUP_SIZE;

@@ -1,5 +1,21 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## PC GPU 兼容 MNN 3.6.1 新图结构与 FP16/FP32 Scale（2026-12-05）
+
+- `Qwen35Model`（`3rd/mnn-llm-test/vk_llm/qwen35_loader.h/.cpp`）在保持对既有旧版 MNN Qwen3.5 导出图（合并 `q_proj 1024→4096` + 独立 `q_norm`/`k_norm` `LayerNorm` + FP32 scale）完全兼容的基础上，新增兼容 MNN 3.6.1（`d407447`）新图格式：
+  - 解析 `type == "RoPE"`（`/layers.%d/self_attn/FusedRoPE`）内联的 `q_norm.gamma` 与 `k_norm.gamma`（256 维），并在加载末尾显式校验全部 6 个 Full Attention 层的 `q_norm`/`k_norm` 齐全，避免静默缺失导致乱码输出。
+  - 解析拆分后的 `q_proj`（2048）与 `q_gate_proj`（2048），在 `load()` 阶段按 8 heads × `[256 Q 行, 256 Gate 行]` 无损交错拼接进模型内部缓冲，使对外呈现仍为标准 `1024→4096` 布局；Vulkan shader、推理算子与 GPU dispatch 次数均保持不变。
+  - `Q4Linear` 统一封装权重与 `alpha`（`zero + scale`）读取接口，同时支持 FP32 scale（8 字节/block）与 FP16 scale（4 字节/block，对应 `scaleStorage: "FP16"`），供 Vulkan、CPU、GLES 三端复用。
+- `src/native/gpu-inference/llm-worker.cpp` 加载分词器时优先读取 `config.json` 中声明的 `tokenizer_file`，缺失或不存在时依次回退 `tokenizer.mtok` → `tokenizer.txt`，兼容 MNN 3.6.1 默认 `.mtok` 与旧版 `.txt` 模型目录。详见 `docs/task/2026-12-05_PC_GPU兼容MNN361新图与FP16_Scale.md`。
+- 同日已将默认模型目录 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/` 原地替换为新导出的 Qwen3.5-0.8B Heretic MNN 3.6.1（FP32 scale，保留原 `modelId`，`revision: heretic-20261205-fp32-mnn361`，共 10 文件 / 551,174,015 字节，含 `tokenizer.mtok` 与 `tokenizer.txt`），原目录备份为 `.bak-20261205`，并同步更新三份模型清单摘要。
+
+## LLM 网关按模型名指定设备与 `server-gpu` 命名统一（2026-12-05）
+
+- 服务端本机 GPU 执行器 ID（LLM 与 ASR/声纹日志来源）统一由 `@server-gpu` 改为 `server-gpu`。
+- OpenAI 兼容网关支持在模型 ID、别名或默认映射名末尾追加 `(@设备名)`（如 `qwen3.5-0.8b-claude-opus-distilled-mnn(@server-gpu)`、`qwen3.5-0.8b-claude-opus-distilled-mnn(@display-xxx)`）指定目标推理设备，优先级高于 `X-AASC-Display-Id` 请求头；未带后缀时维持原有自动路由（优先 `server-gpu`）。
+- 下发给目标执行器的 `llm.request` 剥离后缀并传递规范 `modelId`；OpenAI 响应 `model` 保留客户端请求的原值；目标不可用/未加载模型/队列满时直接报错，不静默切设备。
+- `GET /v1/models` 在原有基础模型项（自动路由）之后，为每个当前就绪设备追加 `<modelId>(@<displayId>)` 条目；Android 子服务器复用同一套网关代码，因不启用桌面 GPU 执行器，仅列出自身已就绪显示端。
+
 ## Intel 桌面 v2 推理内核（2026-12-04）
 
 2026-12-04：已从本轮历史会话记录中完整恢复原始 v2 着色器（`llm_q4_gemv_v2.comp` 四行 `uint32` + `subgroupAdd`、`llm_q4_gemm_v2.comp` 8-token + `subgroupAdd`，`local_size_x=32`），并在 `Qwen35VkRuntime` 中按设备能力自动选核：Intel 设备（`vendorID == 0x8086`）且支持 Compute Subgroup Basic/Arithmetic 且 `subgroupSize >= 8` 时启用 `v2-intel-subgroup`，其他 GPU、能力不足、管线创建失败或显式设置 `AASC_LLM_KERNEL=v3` 时自动回退 `v3-uvec4`；原图处理、视觉特征及三轴 mRoPE 逻辑保持不变，并通过 `llm-worker` 的 `ready` 与 `metrics.kernel` 报告实际生效内核。详见 `docs/task/2026-12-04_Intel桌面LLM的v2内核.md`。

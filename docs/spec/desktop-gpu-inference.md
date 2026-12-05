@@ -1,5 +1,55 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## PC GPU 兼容 MNN 3.6.1 新图结构与 FP16/FP32 Scale（2026-12-05）
+
+```text
+Q4Linear { in_c, out_c, q4_off, q4_bytes, alpha_off, alpha_bytes, q4_data, alpha_data, alpha_fp16 }
+  → q4_ptr() 返回 q4_data（非空）否则 mapped_ + q4_off
+  → read_alpha(group_idx, offset, scale)
+      → alpha_fp16=true: 从 uint16_t[2] 解码 IEEE754 FP16 → float offset, scale
+      → alpha_fp16=false: 从 float[2] 直接读取 offset, scale
+
+parse_q4_conv(op, mapped, out)
+  → 识别 quanParameter.scaleStorage == "FP16" 或 alpha_bytes == out_c*(in_c/64)*4 → alpha_fp16 = true
+  → 否则校验 alpha_bytes == out_c*(in_c/64)*8 → alpha_fp16 = false
+  → 校验 q4_bytes == out_c*in_c/2 且偏移在 mapped 范围内，绑定 q4_data / alpha_data 指向 mmap
+
+Qwen35Model::load(model_dir)
+  → 遍历 oplists：
+      → Convolution:
+          → /lm/lm_head/Linear → lm_head
+          → /layers.<l>/self_attn/q_gate_proj/ → L.q_gate_proj（新图拆分项）
+          → 其他既有线性层映射保持不变
+      → LayerNorm: 原有 input_norm / post_attn_norm / la_norm / q_norm / k_norm / final_norm 保持不变
+      → RoPE (/layers.<l>/self_attn/FusedRoPE):
+          → 读取 main.q_norm.gamma[256] → L.q_norm
+          → 读取 main.k_norm.gamma[256] → L.k_norm
+      → LinearAttention: 原有 conv1d_w / neg_A / dt_bias 保持不变
+  → 拆分 Q/Gate 合并：
+      → 若全部 6 个 Full Attention 层均为 q_proj(2048) + q_gate_proj(2048) 且同 scale 精度：
+          → 分配 fused_qg_storage_（每层 8 heads × [256 Q 行, 256 Gate 行] 交错拷贝 Q4 行与 alpha 行）
+          → 将 L.q_proj 更新为 out_c=4096 并指向交错缓冲
+      → 否则要求旧图布局：全部 Full Attention 层 q_proj(4096) 且无 q_gate_proj
+  → 严格校验：
+      → 旧图 parsed_convs == 187 或新图 parsed_convs == 193
+      → final_norm.size() == 1024 && lm_head.out_c == 248320
+      → 全部 6 个 Full Attention 层 q_norm.size() == 256 && k_norm.size() == 256
+
+Qwen35VkRuntime / Qwen35CpuRuntime / Qwen35GlesRuntime
+  → 所有 Q4 权重与 alpha 访问统一改走 Q4Linear.q4_ptr() 与 Q4Linear.read_alpha()
+  → 不改动任何 Vulkan/GLES shader 与推理前向流程
+
+llm-worker.cpp 分词器加载
+  → resolveTokenizerPath(directory, configPath):
+      → 若 config.json 含非空 tokenizer_file 且文件存在 → 使用 directory + "/" + tokenizer_file
+      → 否则依次检查 tokenizer.mtok、tokenizer.txt，取首个存在文件
+  → MNN::Transformer::Tokenizer::createTokenizer(tokenizerPath)
+
+默认 Qwen3.5 MNN 模型目录（qwen3.5-0.8b-claude-opus-distilled-mnn）
+  → revision = "heretic-20261205-fp32-mnn361"，10 文件 / 551,174,015 字节（含 tokenizer.mtok 与 tokenizer.txt）
+  → 同步更新 res/models/llm/manifest.json、llm-model-definitions.json、offline-model-catalog.json 与目录内 .manifest.json
+```
+
 ## Intel 桌面 v2 推理内核（2026-12-04）
 
 ```text
@@ -119,10 +169,14 @@ embedding → 检查512维、有限数值和有效范数 → 普通数组
 ## 本机 LLM
 
 ```text
-llm-server任务启动、本机模型清单 → DesktopLlmExecutor → 原有网关执行节点
-Chat或Responses请求 → 现有validateRequest → 模型、目标与内容能力匹配
-显式Android目标 → 原有显示端路由；本机目标 → 已就绪的桌面GPU执行器
-桌面未指定目标且本机GPU就绪 → 优先本机GPU；原Android显式路由及其CPU能力保持
+llm-server任务启动、本机模型清单 → DesktopLlmExecutor(displayId="server-gpu") → 原有网关执行节点
+GET /v1/models → 返回基础模型项（自动路由）+ 当前就绪设备分项 "<modelId>(@<displayId>)"（如 "<modelId>(@server-gpu)"）
+Chat或Responses请求 → parseModelTarget(body.model) 解析末尾 "(@<displayId>)" → validateRequest
+  → modelName 解析规范 modelId；目标设备优先取模型名后缀，其次取 X-AASC-Display-Id，缺省走自动路由
+  → 下发执行器的 llm.request 使用规范 modelId；OpenAI 响应 model 字段保留客户端原请求名
+  → 指定设备离线/未就绪/未加载该模型 → 直接返回明确错误（503/409/429），不静默切换设备
+显式Android目标 → 原有显示端路由；本机目标(server-gpu) → 已就绪的桌面GPU执行器
+桌面未指定目标且本机GPU就绪 → 优先本机GPU(server-gpu)；原Android显式路由及其CPU能力保持
 不支持的模型或无效图片 → 明确能力错误；有效图片 → GPU视觉链路；不得丢弃内容或回退CPU
 文本消息、system角色、思考选项 → 模型聊天模板 → tokenizer → promptIds
 图片data URL → 格式与大小验证 → 请求独占图像资源 → 按模型规则预处理

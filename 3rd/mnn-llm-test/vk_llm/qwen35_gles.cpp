@@ -917,15 +917,14 @@ Qwen35GlesRuntime::GlQ4 Qwen35GlesRuntime::upload_q4(const Q4Linear& src, int ti
     int row_bytes = src.in_c / 2;       // K/2 bytes = (K/8) RGBA8UI texels
     int row_groups = src.in_c / 64;     // K/64 RG16F texels
 
-    const uint8_t* w_base = model_->weight_base() + src.q4_off;
-    const float* a_base = reinterpret_cast<const float*>(model_->weight_base() + src.alpha_off);
+    const uint8_t* w_base = src.q4_ptr(model_->weight_base());
 
     if (tiles == 1) {
         q.tex_w = mk_tex2d(src.in_c / 8, src.out_c, GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, w_base);
         std::vector<uint16_t> zs(size_t(src.out_c) * row_groups * 2);
         for (size_t i = 0; i < size_t(src.out_c) * row_groups; i++) {
-            float off = a_base[i * 2 + 0];
-            float sc  = a_base[i * 2 + 1];
+            float off = 0.0f, sc = 0.0f;
+            src.read_alpha(model_->weight_base(), i, off, sc);
             zs[i * 2 + 0] = f32_to_f16(off - 8.0f * sc);
             zs[i * 2 + 1] = f32_to_f16(sc);
         }
@@ -941,10 +940,10 @@ Qwen35GlesRuntime::GlQ4 Qwen35GlesRuntime::upload_q4(const Q4Linear& src, int ti
                 memcpy(w_pack.data() + size_t(ry) * tex_w_bytes + size_t(tx) * row_bytes,
                        w_base + size_t(r) * row_bytes, row_bytes);
                 uint16_t* zd = zs_pack.data() + (size_t(ry) * tiles + tx) * row_groups * 2;
-                const float* as = a_base + size_t(r) * row_groups * 2;
+                const size_t group_base = size_t(r) * row_groups;
                 for (int g = 0; g < row_groups; g++) {
-                    float off = as[g * 2 + 0];
-                    float sc  = as[g * 2 + 1];
+                    float off = 0.0f, sc = 0.0f;
+                    src.read_alpha(model_->weight_base(), group_base + g, off, sc);
                     zd[g * 2 + 0] = f32_to_f16(off - 8.0f * sc);
                     zd[g * 2 + 1] = f32_to_f16(sc);
                 }

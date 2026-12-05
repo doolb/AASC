@@ -95,7 +95,7 @@ test('ModelScope 远端清单提供固定仓库和逐文件校验信息', () => 
         'Qwen3.5-0.8B-Claude-4.6-Opus-Reasoning-Distilled-MNN'
     ]);
     assert.equal(visionModel.ready, false);
-    assert.equal(visionModel.totalBytes, 544130168);
+    assert.equal(visionModel.totalBytes, 551174015);
     assert.deepEqual(visionModel.files.map((file) => file.name), [
         'config.json',
         'configuration.json',
@@ -103,6 +103,7 @@ test('ModelScope 远端清单提供固定仓库和逐文件校验信息', () => 
         'llm.mnn.json',
         'llm.mnn.weight',
         'llm_config.json',
+        'tokenizer.mtok',
         'tokenizer.txt',
         'visual.mnn',
         'visual.mnn.weight'
