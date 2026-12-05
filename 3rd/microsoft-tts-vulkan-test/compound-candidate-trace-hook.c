@@ -3,6 +3,8 @@ typedef int (__cdecl *CompoundCandidateFn)(void *, void *, void *, unsigned);
 static CompoundCandidateFn original_compound_candidate;
 typedef int (__cdecl *CompoundProviderFn)(void *, const wchar_t *, unsigned short, unsigned, void *);
 static CompoundProviderFn original_compound_provider0, original_compound_provider1;
+typedef int (__cdecl *CompoundStemFn)(void *, const wchar_t *, unsigned, unsigned, void *);
+static CompoundStemFn original_compound_stem;
 static DWORD compound_provider_tls = TLS_OUT_OF_INDEXES;
 typedef struct { unsigned method, length; int status; wchar_t text[129]; } CompoundProviderEvent;
 typedef struct { unsigned count, characters; int failed; CompoundProviderEvent events[32]; } CompoundProviderContext;
@@ -27,6 +29,20 @@ static int __cdecl trace_compound_provider0(void *self, const wchar_t *text, uns
 }
 static int __cdecl trace_compound_provider1(void *self, const wchar_t *text, unsigned short language, unsigned flags, void *output) {
   return trace_compound_provider(original_compound_provider1, 1, self, text, language, flags, output);
+}
+static int __cdecl trace_compound_stem(void *self, const wchar_t *text, unsigned length, unsigned flags, void *output) {
+  CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
+  if (!context) return original_compound_stem(self, text, length, flags, output);
+  CompoundProviderEvent *event = NULL;
+  if (!text || !length || length > 128 || context->count >= 32) context->failed = 1;
+  else {
+    event = &context->events[context->count++]; event->method = 2; event->length = length;
+    for (unsigned i = 0; i < length; i++) { event->text[i] = text[i]; if (!text[i]) context->failed = 1; }
+    context->characters += length; if (context->characters > 1200) context->failed = 1;
+  }
+  int status = original_compound_stem(self, text, length, flags, output);
+  if (event) event->status = status;
+  return status;
 }
 /* 链只记录 DLL 内方法偏移；不写出对象地址或词典数据。 */
 static int compound_provider_chain(void *manager, size_t offset, uintptr_t base, char *output, size_t capacity) {
@@ -103,17 +119,19 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
 static int install_compound_candidate_trace(void) {
   HMODULE module = GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if (!module) return 0;
   compound_provider_tls = TlsAlloc(); if (compound_provider_tls == TLS_OUT_OF_INDEXES) return 0;
-  unsigned char *provider_entries[2] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590};
+  unsigned char *provider_entries[3] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590, (unsigned char *)module + 0x1f3b10};
   const unsigned char expected0[16] = {0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
   const unsigned char expected1[16] = {0x4c,0x8b,0xdc,0x49,0x89,0x5b,0x18,0x49,0x89,0x73,0x20,0x57,0x48,0x83,0xec,0x50};
-  const unsigned char *expectations[2] = {expected0, expected1};
-  uintptr_t targets[2] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1};
-  for (unsigned i = 0; i < 2; i++) {
+  const unsigned char *expectations[3] = {expected0, expected1, expected0};
+  uintptr_t targets[3] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1, (uintptr_t)trace_compound_stem};
+  for (unsigned i = 0; i < 3; i++) {
     unsigned char *entry = provider_entries[i]; if (memcmp(entry, expectations[i], 16)) return 0;
     unsigned char *trampoline = VirtualAlloc(NULL, 30, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!trampoline) return 0;
     memcpy(trampoline, entry, 16); trampoline[16] = 0xff; trampoline[17] = 0x25; memset(trampoline + 18, 0, 4);
     uintptr_t back = (uintptr_t)entry + 16; memcpy(trampoline + 22, &back, 8);
-    if (i == 0) original_compound_provider0 = (CompoundProviderFn)trampoline; else original_compound_provider1 = (CompoundProviderFn)trampoline;
+    if (i == 0) original_compound_provider0 = (CompoundProviderFn)trampoline;
+    else if (i == 1) original_compound_provider1 = (CompoundProviderFn)trampoline;
+    else original_compound_stem = (CompoundStemFn)trampoline;
     unsigned char patch[16] = {0x48,0xb8}; memcpy(patch + 2, &targets[i], 8);
     patch[10] = 0xff; patch[11] = 0xe0; patch[12] = patch[13] = patch[14] = patch[15] = 0x90;
     DWORD old; if (!VirtualProtect(entry, sizeof(patch), PAGE_EXECUTE_READWRITE, &old)) return 0;
