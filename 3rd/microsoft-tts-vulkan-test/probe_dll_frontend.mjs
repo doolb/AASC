@@ -102,6 +102,8 @@ async function syllables(exe, dll, modelDirectory) {
   const names = parseNativePhoneDefinitions(definitions), byName = new Map([...names].map(([code, name]) => [name.toUpperCase(), code]));
   const inputs = [[23, 7, 29, 7], [7, 1, 14, 7], [7, 35, 36, 7], [7, 37, 35, 36, 7], [7, 5, 31, 14, 7, 6], [7, 2, 8, 2, 9], [7], [14, 31, 37]];
   const random = randomGenerator(), ids = [...names.keys()];
+  // 验证元音/辅音/特殊属性和空音节组，不能仅使用未音节化的LTS输入。
+  for(const code of ids)for(const input of [[code],[code,2,code],[7,7,code,2,7],[2,code],[code,2],[code,2,2,7]])inputs.push(input);
   for (let index = 0; index < 2048; index += 1) inputs.push(Array.from({ length: 1 + random(160) }, () => ids[random(ids.length)]));
   const spellings = ['extraordinary', 'pseudoword', 'OpenAI', 'phonotactic', 'concurrency', 'cancellation', 'multilingual'];
   for (let index = 0; index < 512; index += 1) spellings.push('a' + Array.from({ length: 1 + random(60) }, () => 'abcdefghijklmnopqrstuvwxyz'[random(26)]).join(''));
@@ -118,10 +120,11 @@ async function syllables(exe, dll, modelDirectory) {
   if (reference.length !== inputs.length) throw new Error('原音节化参考不完整');
   const mismatches = [], start = performance.now();
   for (let index = 0; index < inputs.length; index += 1) {
-    const [status, ...expected] = reference[index].split(' ').map(Number), actual = model.splitIds(inputs[index]);
+    const [status, valid, ...expected] = reference[index].split(' ').map(Number), actual = model.splitIds(inputs[index]);
     const generatedIndex = index - (inputs.length - generated.length);
     const namesMatch = generatedIndex < 0 || JSON.stringify(model.syllabify(generated[generatedIndex])) === JSON.stringify(expected.map((code) => names.get(code)));
-    if (status || JSON.stringify(actual) !== JSON.stringify(expected) || !namesMatch) mismatches.push({ input: inputs[index], actual, expected });
+    const complete=valid===1?inputs[index]:expected;
+    if (status || ![0,1].includes(valid) || Number(model.isComplete(inputs[index]))!==valid || JSON.stringify(model.completeIds(inputs[index]))!==JSON.stringify(complete) || JSON.stringify(actual) !== JSON.stringify(expected) || !namesMatch) mismatches.push({ input: inputs[index], actual, expected,valid });
   }
   return { cases: inputs.length, ltsCases: generated.length, elapsedMs: performance.now() - start, mismatches,
     scope: '原音素音节化和 LTS 标签转换；不等于完整英文规范化、候选选择或韵律一致' };

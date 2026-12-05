@@ -7,7 +7,7 @@ import { loadNativeSyllables, parseNativeSyllables } from '../native_syllables.m
 
 // 人工音素属性与辅音组合，不包含原词典或采集输出。
 function fixture() {
-  const entries = [['&', 0x40000000], ['-', 0x40000000], ['AA', 1], ['EH', 1], ['P', 0], ['R', 0], ['T', 0], ['1', 0x10000000], ['2', 0x20000000]];
+  const entries = [['&', 0x40000000], ['-', 0x40000000], ['AA', 1], ['EH', 1], ['P', 0], ['R', 0], ['T', 0], ['1', 0x10000000], ['2', 0x20000000], ['N',6], ['B',2]];
   const definitions = Buffer.alloc(8 + entries.length * 52);
   definitions.writeUInt32LE(52); definitions.writeUInt32LE(entries.length, 4);
   entries.forEach(([name, flags], index) => {
@@ -28,7 +28,11 @@ test('原音节化保留重音并从右向左使用资源辅音组合', () => {
   assert.deepEqual(model.completeIds([3,6,2,4]),[3,6,2,4]);
   assert.deepEqual(model.splitIds([3,6,2,4]),[3,2,6,4]);
   assert.deepEqual(model.completeIds([3,8,5,6,4,9]),[3,8,2,5,6,4,9]);
-  for(const codes of [[2,3],[3,2],[3,2,2,4]])assert.throws(()=>model.completeIds(codes));
+  for(const codes of [[2,3],[3,2],[3,2,2,4]]){assert.equal(model.isComplete(codes),false);assert.deepEqual(model.completeIds(codes),model.splitIds(codes));}
+  // 某组缺少音节时原版整串重切，其他组的旧边界也会重新定位。
+  assert.deepEqual(model.completeIds([3,3,6,2,4]),[3,2,3,2,6,4]);
+  assert.equal(model.isComplete([3,6,2,4]),true);
+  assert.equal(model.isComplete([10]),false);assert.equal(model.isComplete([10,11]),true);
   assert.deepEqual(model.splitIds([3, 5, 7, 4]), [3, 5, '-', 7, 4].map((value) => value === '-' ? 2 : value));
   assert.deepEqual(model.syllabify(['AA', '-', 'EH']), ['AA', '-', 'EH']);
   assert.deepEqual(model.syllabify(['P', 'R', 'EH']), ['P', 'R', 'EH']);

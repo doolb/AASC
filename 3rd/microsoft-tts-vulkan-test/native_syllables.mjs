@@ -70,18 +70,21 @@ export function parseNativeSyllables(bytes, definitions, language = 'EnUS') {
       });
       return ids;
   };
-  // 高层大小写片段已有的分隔符是硬边界，只补组内音节，避免将尾辅音移入下一拼读项。
-  const completeIds=(input)=>{
+  // 原19cd54逐组验证已有音节；任一组失效才整词重切，不能逐组重切或无条件移动边界。
+  const isComplete=(input)=>{
     if(!Array.isArray(input)||!input.length||input.length>1536||input.some(code=>!Number.isInteger(code)||!names.has(code)))throw new Error('音节补全输入无效');
-    const output=[];let group=[];
-    for(const code of input) {
-      if(!(flags.get(code)&0x40000000)){group.push(code);continue;}
-      if(!group.length)throw new Error('音节补全空组未覆盖');output.push(...splitIds(group),code);group=[];
+    let count=0,vowels=0,consonants=0,special=0;
+    const valid=()=>count>0&&(vowels>0?vowels<(language==='ZhCN'?3:2):special>0&&consonants!==1);
+    for(const code of input){
+      const value=flags.get(code);
+      if(value&0x40000000){if(!valid())return false;count=0;vowels=0;consonants=0;special=0;continue;}
+      count++;vowels+=Number(Boolean(value&1));consonants+=Number(Boolean(value&2));special+=Number(Boolean(value&4));
     }
-    if(!group.length)throw new Error('音节补全空组未覆盖');output.push(...splitIds(group));return output;
+    return valid();
   };
+  const completeIds=(input)=>isComplete(input)?[...input]:splitIds(input);
   return Object.freeze({
-    splitIds,encodeIds,completeIds,
+    splitIds,encodeIds,isComplete,completeIds,
     /** LTS 把重音附在元音标签后，先还原为原音素编号，分音节后保留独立重音标记。 */
     syllabify(input) {return splitIds(encodeIds(input)).map((code) => names.get(code));}
   });

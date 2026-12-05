@@ -7,6 +7,7 @@
 
 typedef uint32_t (*InitFn)(void *, uint16_t, void *, void *, uint32_t);
 typedef uint32_t (*RunFn)(void *, uint16_t *, uint32_t, uint16_t *, uint32_t, uint32_t *);
+typedef uint32_t (*ValidateFn)(void *, uint16_t *, uint32_t);
 
 static unsigned char *resource(unsigned char *bytes, long size, const unsigned char *guid, uint32_t *length)
 {
@@ -70,8 +71,9 @@ int main(int argc, char **argv)
         }
         if (token || !count) return 8;
         input[count] = 0;
+        uint32_t valid = ((ValidateFn)((uintptr_t)module + 0x19cd54))(segmenter, input, count);
         status = ((RunFn)((uintptr_t)module + 0x19c70c))(segmenter, input, count, output, 3074, &required);
-        printf("%x", status);
+        printf("%x %u", status, valid);
         for (uint32_t index = 0; output[index] && index < 3073; index++) printf(" %u", output[index]);
         putchar('\n'); fflush(stdout);
     }

@@ -40,19 +40,19 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
         result.ids.some((value)=>!Number.isInteger(value)||value<0||value>=192)||!Array.isArray(result.speedRatios)||result.speedRatios.length!==result.ids.length||result.speedRatios.some((value)=>value!==1))throw invalid();
       return Object.freeze({ids:Object.freeze([...result.ids]),speedRatios:Object.freeze([...result.speedRatios]),backendIds:Object.freeze([...result.backendIds])});
     }
-    const upper=/^[A-Z]{3,}$/u.test(word);if(upper&&word.length>10)throw invalid();
+    const upper=/^[A-Z]{3,}$/u.test(word);
     // 原词写回阶段先处理单字母和双大写；其他词仍使用受限候选路径。
     let useSpellout=/^[A-Za-z]$/u.test(word)||/^[A-Z]{2}$/u.test(word),useCompound=false,sourceIds;
     if(useSpellout){if(!spellout)throw invalid();sourceIds=spellout(word);}
     else {
       const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512)throw invalid();
-      const compoundIds=count===0&&compound&&/^[A-Z]?[a-z]+$/u.test(word)?compound(word):null;
+      const compoundIds=count===0&&compound&&/^(?:[A-Z]+|[A-Z]?[a-z]+)$/u.test(word)?compound(word):null;
       if(compoundIds!==null){sourceIds=compoundIds;useCompound=true;}
       else if(upper&&count===0){
-        if(word.length<=4){if(!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
-        else {if(!upperUnknown)throw invalid();const result=upperUnknown(word);if(!result||typeof result.spellout!=='boolean')throw invalid();useSpellout=result.spellout;sourceIds=result.sourceIds;}
+        if(!upperUnknown){if(word.length>4||!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
+        else {const result=upperUnknown(word);if(!result||typeof result.spellout!=='boolean')throw invalid();useSpellout=result.spellout;sourceIds=result.sourceIds;}
       }
-      else if(upper&&count>1){if(!upperMulti)throw invalid();sourceIds=upperMulti(word);}
+      else if(upper&&count>1){if(!upperMulti||word.length>10)throw invalid();sourceIds=upperMulti(word);}
       else if(count===0&&fallback)sourceIds=fallback(word);
       else if(count===1){
       const tagged=analyze([word]);
@@ -111,7 +111,12 @@ export function loadNativeEnglishWordEncoder(directory){
     return pronouncer.prepare(word,tagged[0].tag).sourceIds;
   };
   const upperUnknown=(word)=>{
-    // 模式 4 先按原资源类别选择拼读，否则使用 LTS 及原音节切分。
+    // 原大小写网络优先于模式4；显式发音注解和拼读片段必须先组合，再补齐组内音节。
+    if(!casePronouncer)casePronouncer=loadNativeCasePronouncer(directory);
+    const result=casePronouncer.tryPrepare(word);
+    if(result){if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!syllables)throw invalid();return {spellout:false,sourceIds:syllables.completeIds([...result.phones])};}
+    if(word.length<=4)return {spellout:true,sourceIds:spellout(word)};
+    // 网络精确未命中时，模式4按原资源类别选择拼读，否则使用LTS及原音节切分。
     if(!spellTable){spellTable=loadNativeSpellout(directory);if(!spellTable)throw invalid();}
     if(!spellDecision)spellDecision=createNativeSpelloutDecision(spellTable);
     if(spellDecision.shouldSpell(word))return {spellout:true,sourceIds:spellout(word)};

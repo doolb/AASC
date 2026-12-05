@@ -10,7 +10,10 @@ function fixture({phone='\u0001\u0002\u0003\u0004',status=0,backendIds=[5,6,7,8]
 test('受限英文单词连接词典音素、重音和原后端映射',()=>{
   const result=fixture().prepare('Hello');assert.deepEqual(result.ids,[1,2,3,4,5,6,7]);assert.deepEqual(result.sourceIds,[1,2,3,4]);
   assert.deepEqual(result.backendIds,[5,6,7,8]);assert.ok(result.speedRatios.every((value)=>value===1));
-  for(const [word,options] of [['',{}],['IT',{}],['ABCDEFGHIJK',{}],['two words',{}],['hello',{speed:1}],['x'.repeat(128),{}]])assert.throws(()=>fixture().prepare(word,options));
+  for(const [word,options] of [['',{}],['IT',{}],['two words',{}],['hello',{speed:1}],['x'.repeat(128),{}]])assert.throws(()=>fixture().prepare(word,options));
+  assert.deepEqual(fixture().prepare('ABCDEFGHIJK').ids,result.ids);
+  assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:false,sourceIds:[1,2,3,4]})}).prepare('ABCDEFGHIJK').ids,result.ids);
+  assert.deepEqual(fixture({candidates:0,upperUnknown:()=>({spellout:true,sourceIds:[1,5,2,3]})}).prepare('Q'.repeat(40)).ids,[1,2,3,8,4,6,7]);
   assert.deepEqual(fixture().prepare('NASA').ids,result.ids);
   assert.throws(()=>fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare('NASA'));
   assert.deepEqual(fixture({candidates:0,spellout:()=>[1,5,2,3]}).prepare('AASC').ids,[1,2,3,8,4,6,7]);
@@ -50,6 +53,7 @@ test('单字母及双大写按原覆盖路径拼读，特殊分隔符仅限该�
 test('小写未登录复合词优先独立组合，未处理才进入后备并保留分界',()=>{
   const encoder=fixture({candidates:0,compound:()=>[1,5,2,3],fallback:()=>{throw new Error('不应回退');}});
   assert.deepEqual(encoder.prepare('helloworld').ids,[1,2,3,8,4,6,7]);
+  assert.deepEqual(encoder.prepare('HELLOWORLD').ids,[1,2,3,8,4,6,7]);
   assert.deepEqual(fixture({candidates:0,compound:()=>null,fallback:()=>[1,2,3,4]}).prepare('helloworld').ids,[1,2,3,4,5,6,7]);
   assert.deepEqual(fixture({candidates:0,compound:()=>{throw new Error('不应查询');},fallback:()=>[1,2,3,4]}).prepare('OpenAI').ids,[1,2,3,4,5,6,7]);
   assert.throws(()=>fixture({candidates:0,compound:()=>[]}).prepare('helloworld'));

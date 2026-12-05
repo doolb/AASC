@@ -6,9 +6,9 @@ import {loadNativePhoneConverter} from './native_phone_converter.mjs';
 import {loadNativeLts} from './native_lts.mjs';
 import {loadNativeSyllables} from './native_syllables.mjs';
 const invalid=()=>new Error('原大小写发音组合无效或未覆盖');
-export function createNativeCasePronouncer({network,spell,lexicon,delimiter,wordDelimiter,unknown=null}={}){
+export function createNativeCasePronouncer({network,spell,lexicon,delimiter,wordDelimiter,unknown=null,pronunciation=null}={}){
   if(!network||typeof network.match!=='function'||!spell||typeof spell.lookup!=='function'||!lexicon||typeof lexicon.pronunciations!=='function'||
-    unknown!==null&&typeof unknown!=='function'||!Number.isInteger(delimiter)||delimiter<1||delimiter>255||!Number.isInteger(wordDelimiter)||wordDelimiter<1||wordDelimiter>255||delimiter===wordDelimiter)throw invalid();
+    unknown!==null&&typeof unknown!=='function'||pronunciation!==null&&typeof pronunciation!=='function'||!Number.isInteger(delimiter)||delimiter<1||delimiter>255||!Number.isInteger(wordDelimiter)||wordDelimiter<1||wordDelimiter>255||delimiter===wordDelimiter)throw invalid();
   const prepare=(text,optional=false)=>{
     if(typeof text!=='string'||!/^[A-Za-z]+$/u.test(text)||text.length>127)throw invalid();
     const result=network.match(text);if(!result||typeof result.matched!=='boolean'||typeof result.output!=='string')throw invalid();
@@ -16,8 +16,12 @@ export function createNativeCasePronouncer({network,spell,lexicon,delimiter,word
     if(result.consumed!==text.length)throw invalid();
     const tokens=result.output.split(' ');if(!tokens.length||tokens.length>127||tokens.some((x)=>!x))throw invalid();
     const fragments=tokens.map((token)=>{
-      const match=/^([A-Z])\/SPELL$/u.exec(token);let phones;
+      const match=/^([A-Z])\/SPELL$/u.exec(token),annotation=/^\[([^\[\]]+)\]\/PRONUNCIATION$/u.exec(token);let phones;
       if(match)phones=spell.lookup(match[1]);
+      else if(annotation){
+        // 原19eeac将网络的显式发音中所有加号换为空格，再调用原音素表转换。
+        if(!pronunciation)throw invalid();phones=pronunciation(annotation[1].replace(/\+/gu,' '));
+      }
       else {
         if(!/^[A-Za-z]+$/u.test(token))throw invalid();const choices=lexicon.pronunciations(token);
         if(!Array.isArray(choices)||choices.length>1)throw invalid();
@@ -42,5 +46,6 @@ export function loadNativeCasePronouncer(directory){
     if(!lts)lts=loadNativeLts(directory);if(!syllables)syllables=loadNativeSyllables(directory,'EnUS');if(!lts||!syllables)throw invalid();
     const phones=lts.pronounce(word).trim();if(!phones)throw invalid();return syllables.encodeIds(phones.split(/\s+/u));
   };
-  return createNativeCasePronouncer({network,spell,lexicon,delimiter:converter.lookup('-'),wordDelimiter:converter.lookup('&'),unknown});
+  const pronunciation=(text)=>{const result=converter.convert(text,384);if(result.status!==0||result.truncated)throw invalid();return result.ids;};
+  return createNativeCasePronouncer({network,spell,lexicon,delimiter:converter.lookup('-'),wordDelimiter:converter.lookup('&'),unknown,pronunciation});
 }
