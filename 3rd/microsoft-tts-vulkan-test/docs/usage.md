@@ -61,7 +61,7 @@
 
 受限单小写英文请求可用 `npm run capture:kind-quote-pipeline` 采集后执行 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations --english`，仅研究默认语速下文本不变、无属性的单词；结果不证明 CPU 音频等价。
 
-当前研究单词入口受限于单个1–127字符ASCII字母词和默认语速；包含原混语、短拼读、有界复合词、大小写网络、词典单候选及无候选LTS后备。大写多候选仅至10字符；大小写片段多候选仍拒绝；复合词片段按原固定模式1选择候选0并支持已恢复的词形提供器。它仍不是通用生产前处理入口。
+当前研究单词入口受限于单个1–127字符ASCII字母词和默认语速；包含原混语、短拼读、有界复合词、大小写网络、词典单候选及无候选LTS后备。整词多候选按独立中文上下文选择；大小写普通片段按原模式7执行词典/词形模式1及空输出后备，复合词片段按原固定模式1选择候选0并支持已恢复的词形提供器。它仍不是通用生产前处理入口。
 
 大小写原发音路径可用 `AASC_TTS_TEXT=OpenAI npm run capture:case-pronunciation-trace` 隔离采集，清单校验调用数和落盘完整性；零调用仅表示指定两个原函数未执行。捕获数据不进入 Git。
 
@@ -72,3 +72,5 @@
 长缩写的同次比较使用 `npm run compare:english-word-encoder -- <参考目录> --source-trace`；大小写注解片段使用 `npm run compare:case-pronouncer -- <参考目录>`。`npm run probe:dll-syllables` 同时核验原音节串验证器和低层重切；独立运行时不加载DLL。新增字母表实际CPU合成仍有300采样时长差异，不能据张量一致替换Wine。
 
 `npm run probe:dll-compound-fragment` 隔离核验原模式1首候选选择、错误和容量复制；`compare:compound-pronouncer` 比较原始片段/组合，`compare:english-word-encoder -- <参考目录> --compound` 同时核验独立原始组合和最终声学输入，组合后可能因原有效性检查而重切音节。
+
+研究单词入口的混语委托已扩大至原127字符上限，仍要求属性80精确词典命中及唯一名称映射。`compare:english-word-encoder -- <参考目录> --source-trace` 对普通英语用事件8，对混语委托用事件11验证原来源，最终都核验同次词对象与模型输入；来源缺失或无调用仍失败。裸单字母大小写片段优先原拼读表，不作普通词典选音。

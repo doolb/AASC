@@ -376,7 +376,7 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `compare:cross-word-pipeline -- <参考目录> --include-special` 还核验已支持的混语、拼读和大小写回退；`compare:english-phrase` 自动启用此核验。未知长混语及未支持缩写仍拒绝，绝不把跳过当作成功发音。
 
-研究性英文入口对未命中混语词典的 3–10 字母全大写词，英文词典有候选时按独立中文词性选择；无候选时 3–4 字母按原拼读，5–10 字母按原类别判定选择拼读或 LTS。更长全大写词仍拒绝，单/双字母继续按既有混语优先和拼读分支处理。
+研究性英文单词入口接受1–127个ASCII字母和默认语速。原混语优先，单/双字母拼读优先级保留；普通词典多候选不再按全大写限制，沿独立中文上下文选择；未登录词依原复合词、大小写网络及拼读/LTS后备优先级处理，未覆盖的网络分支继续拒绝。
 
 使用 `AASC_TTS_TEXT=OpenAI npm run capture:spellout-decision` 生成隔离原判定探针参考，再用 `npm run compare:spellout-decision -- <参考目录>` 比较 8582 个受限大写词判定；模型资源及捕获只保存在本机。该判定尚未连入服务或完整英文发音。
 
@@ -416,8 +416,10 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 新版 `capture:compound-kind-quote-pipeline` 通过case事件15记录原片段组合、筛选/追加方法及成功输出；`compare:compound-pronouncer -- <同次参考目录>` 核验独立单候选词典片段和组合。`probe:dll-compound-pronouncer` 注入人工发音和筛选，保留原计数与追加，测试失败顺序及特殊音素标记。
 
-`compare:english-word-encoder -- <同次参考目录> --compound` 使用同次事件15核验源发音，另核验原词对象、编码器及语速张量。当前仅小写未登录词、独立分解成功、各片段为词典单候选、容量384内且默认语速的研究路径；其他片段、多候选选择和截断继续拒绝，未接正式TTS服务。
+`compare:english-word-encoder -- <同次参考目录> --compound` 使用事件15核验独立原始组合，再核验最终原词对象、编码器及语速张量。当前覆盖有界小写、Titlecase及全大写未登录复合词，片段沿原模式1词典/词形查询选候选0；组合后的无效音节串会按原条件整词重切。组合溢出兼容仍拒绝，未接正式TTS服务。
 
-研究单词编码器现支持小写与首字母大写未登录词的独立复合词/LTS后备，以及大小写网络中无词典候选片段的原始LTS。精确未命中才继续后备，部分匹配和多候选片段仍拒绝；按原验证器保留合法音节串；无效串才整词重切。`compare:english-word-encoder -- <同次参考目录> --source-trace` 使用原事件8核验源/后端码及既有词对象/声学张量，不要求单独的跨语言映射探针。
+研究单词编码器现支持小写与首字母大写未登录词的独立复合词/LTS后备，以及大小写网络中无词典候选片段的原始LTS。精确未命中才继续后备，部分匹配和未覆盖标记继续拒绝；普通多候选/词形片段按原模式7处理；按原验证器保留合法音节串；无效串才整词重切。`compare:english-word-encoder -- <同次参考目录> --source-trace` 使用原事件8核验源/后端码及既有词对象/声学张量，不要求单独的跨语言映射探针。
 
 复合词片段的模式1已独立恢复普通词典/词形查询后的索引0选择；仅此固定模式支持多候选首选，不能推广到普通上下文词。`probe:dll-compound-fragment` 使用人工虚表核验原控制流，实际文本仍由 `compare:compound-pronouncer`、`compare:english-word-encoder -- <参考目录> --compound` 和 `--source-trace` 逐阶段验收。原始组合音素与最终声学输入可能不同。
+
+大小写普通片段的原模式7与整词上下文选择分开：模式7先词典/词形候选0，非负空输出才原始LTS；裸单字母优先模式3原表，显式发音注解按原转换器。`compare:case-pronouncer` 只验收实际进入该路径的参考，普通词典直接命中而无大小写调用的品牌词不能计作大小写覆盖。混语委托使用事件11属性80及最终词对象/声学输入对照；`source-trace` 已自动区分普通英语和混语来源。

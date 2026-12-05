@@ -28,7 +28,7 @@ export function parseNativeSpellout(input){
   },flagsCode(code){
     if(!Number.isInteger(code)||code<0||code>65535||!classifications.has(code))throw invalid();return classifications.get(code);
   },lookup(letter){
-    if(typeof letter!=='string'||!/^[A-Z]$/u.test(letter))throw invalid();const phones=entries.get(letter.charCodeAt(0));
+    if(typeof letter!=='string'||!/^[A-Za-z]$/u.test(letter))throw invalid();const phones=entries.get(letter.charCodeAt(0));
     if(!phones||!phones.length)throw invalid();return [...phones];
   }});
 }

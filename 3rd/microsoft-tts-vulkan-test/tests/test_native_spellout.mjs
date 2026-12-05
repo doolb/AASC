@@ -10,6 +10,7 @@ test('拼读表校验原记录顺序、偏移和终止符并隔离外部修改',
   const bytes=fixture(),model=parseNativeSpellout(bytes);assert.equal(model.size,2);assert.deepEqual(model.lookup('A'),[2,3]);
   bytes.fill(0);const first=model.lookup('A');first[0]=99;assert.deepEqual(model.lookup('A'),[2,3]);assert.deepEqual(model.lookup('B'),[4]);
   for(const letter of ['C','a','AB','',null])assert.throws(()=>model.lookup(letter));
+  const lower=fixture();lower.writeUInt32LE(97,20);assert.deepEqual(parseNativeSpellout(lower).lookup('a'),[4]);
   const badOrder=fixture();badOrder.writeUInt32LE(65,20);assert.throws(()=>parseNativeSpellout(badOrder));
   const badOffset=fixture();badOffset.writeUInt32LE(3,16);assert.throws(()=>parseNativeSpellout(badOffset));
   const noTerminator=fixture();noTerminator.writeUInt16LE(4,46);assert.throws(()=>parseNativeSpellout(noTerminator));

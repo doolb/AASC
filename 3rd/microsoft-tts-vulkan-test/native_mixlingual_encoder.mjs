@@ -41,7 +41,7 @@ export function createNativeMixlingualEncoder({lexicon,mapping,phoneTable}={}){
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br4','~'].map(id);
   return Object.freeze({prepare(word,{speed=0}={}){
-    if(typeof word!=='string'||!/^[A-Za-z]{1,2}$/u.test(word)||speed!==0)throw invalid();
+    if(typeof word!=='string'||!/^[A-Za-z]{1,127}$/u.test(word)||speed!==0)throw invalid();
     const backendIds=lexicon.lookup(word);if(!Array.isArray(backendIds)||!backendIds.length||backendIds.length>384)throw invalid();
     const tokens=[];for(const code of backendIds){
       let name=mapping.resolve(code);if(typeof name!=='string'||!/^[a-z0-9_&-]+$/u.test(name))throw invalid();

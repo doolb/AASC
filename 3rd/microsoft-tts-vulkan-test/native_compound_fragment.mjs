@@ -1,4 +1,4 @@
-/** 原复合词模式1片段发音；仅此模式按175a50选择索引0，不代替上下文发音选择。 */
+/** 原模式1片段发音；供复合词和大小写模式7复用，不代替普通词的上下文选择。 */
 import {loadNativeLexicon} from './native_lexicon.mjs';
 import {loadNativeEnglishMorphology} from './native_english_morphology.mjs';
 const MISS=-2147188713;
