@@ -382,6 +382,8 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 使用 `AASC_TTS_TEXT=helloworld npm run capture:compound-kind-quote-pipeline` 记录同次复合词入口、片段及有界候选检查，再用 `npm run compare:compound-context -- <参考目录>` 校验方法地址、状态、片段发音调用和候选输入。参考只存本机；此工具不表示独立复合词分解已实现。
 
+`npm run compare:compound-scores -- <同次参考目录>` 从本机授权语言容器在内存读取复合词评分，与原评分及已评分候选门限逐项比较；无评分事件或未覆盖输入会拒绝，尚不代表完整搜索或服务可用。
+
 `npm run compare:two-han-words -- <同次参考目录>` 比较受限中文双词的独立词链、发音和编码器输入；前词末尾第三声仅接受两个无实体双字词等受限条件，其他未覆盖输入会拒绝。实际 CPU 音频仍与原版存在时长及数值差异，不代表生产可用。
 
 `compare:han-word-encoder` 和 `compare:two-han-words` 支持经过独立白名单识别、原样规范化且只有一个词典候选的受限实体；其他实体或被改写的实体仍拒绝。额外使用 `compare:kind-raw-pipeline -- <同次参考目录> --independent --pronunciations` 验证原词链和发音。

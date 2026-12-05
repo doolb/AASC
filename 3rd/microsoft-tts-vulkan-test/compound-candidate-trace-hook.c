@@ -5,15 +5,16 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
   InterlockedIncrement(&compound_candidate_active);
   LONG number = InterlockedIncrement(&compound_candidate_calls);
   int failed = !self || !record || mode > 2 || number > 8192;
-  wchar_t text[501] = {0}; unsigned length = 0, before[3] = {0}, after[3] = {0};
+  wchar_t text[501] = {0}; unsigned length = 0, before[3] = {0}, after[3] = {0}; uint64_t threshold = 0, score = 0;
   if (!failed) {
     const wchar_t *source = *(const wchar_t **)record; length = *(unsigned *)((char *)record + 8);
     if (length > 500 || (length && !source)) failed = 1;
     else for (unsigned i = 0; i < length; i++) { text[i] = source[i]; if (!text[i]) failed = 1; }
     before[0] = *(unsigned *)((char *)record + 0x0c); before[1] = *(unsigned *)((char *)record + 0x10); before[2] = *(unsigned *)((char *)record + 0x14);
+    memcpy(&threshold, (char *)self + 0x58, sizeof(threshold));
   }
   int status = original_compound_candidate(self, record, attributes, mode);
-  if (record) { after[0] = *(unsigned *)((char *)record + 0x0c); after[1] = *(unsigned *)((char *)record + 0x10); after[2] = *(unsigned *)((char *)record + 0x14); }
+  if (record) { after[0] = *(unsigned *)((char *)record + 0x0c); after[1] = *(unsigned *)((char *)record + 0x10); after[2] = *(unsigned *)((char *)record + 0x14); memcpy(&score, (char *)record + 0x18, sizeof(score)); }
   char directory[2048], filename[2200]; DWORD size = GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR", directory, sizeof(directory));
   if (!size || size >= sizeof(directory)) failed = 1;
   AcquireSRWLockExclusive(&compound_candidate_lock); FILE *file = NULL;
@@ -22,7 +23,7 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
     if (name_length < 0 || (size_t)name_length >= sizeof(filename) || !(file = fopen(filename, "wb"))) failed = 1;
   }
   if (file) {
-    if (fprintf(file, "status=%d mode=%u before=%u,%u,%u after=%u,%u,%u text=", status, mode, before[0], before[1], before[2], after[0], after[1], after[2]) < 0) failed = 1;
+    if (fprintf(file, "status=%d mode=%u before=%u,%u,%u after=%u,%u,%u threshold=%016llx score=%016llx text=", status, mode, before[0], before[1], before[2], after[0], after[1], after[2], (unsigned long long)threshold, (unsigned long long)score) < 0) failed = 1;
     if (!length && fprintf(file, "-") < 0) failed = 1;
     for (unsigned i = 0; i < length; i++) if (fprintf(file, "%04x", (unsigned)text[i]) < 0) failed = 1;
     if (fprintf(file, "\n") < 0 || ferror(file)) failed = 1;

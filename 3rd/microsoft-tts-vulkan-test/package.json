@@ -156,6 +156,7 @@
     "capture:case-kind-quote-pipeline": "node capture-reference.js --case-kind-quote-pipeline",
     "capture:compound-kind-quote-pipeline": "node capture-reference.js --compound-kind-quote-pipeline",
     "compare:compound-context": "node compare_compound_context.mjs",
+    "compare:compound-scores": "node compare_compound_scores.mjs",
     "compare:cross-word-pipeline": "node compare_cross_word_pipeline.mjs",
     "compare:two-english-words": "node compare_two_english_words_encoder.mjs",
     "compare:english-phrase": "node compare_english_phrase_encoder.mjs",
