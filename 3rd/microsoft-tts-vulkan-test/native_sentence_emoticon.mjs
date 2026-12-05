@@ -1,11 +1,11 @@
-/** 原1b5eb4表情符号预识别的ASCII路径。 */
+/** 原1b5eb4表情预识别的ASCII和受限常用汉字路径。 */
 const invalid=()=>new Error('原句子表情识别输入无效或未覆盖');
-const alpha=(code)=>code>=65&&code<=90||code>=97&&code<=122;
+const alpha=(code)=>code>=65&&code<=90||code>=97&&code<=122||code>=0x4e00&&code<=0x9fa5;
 const digit=(code)=>code>=48&&code<=57;
 const alnum=(code)=>alpha(code)||digit(code);
 const mouthMask=0x10008210500081n;
 export function matchNativeSentenceEmoticon(text,index=0){
-  if(typeof text!=='string'||!text.length||text.length>499||/[^\x01-\x7f]/u.test(text)||!Number.isInteger(index)||index<0||index>=text.length)throw invalid();
+  if(typeof text!=='string'||!text.length||text.length>499||/[^\x01-\x7f\u4e00-\u9fa5]/u.test(text)||!Number.isInteger(index)||index<0||index>=text.length)throw invalid();
   let remaining=text.length-index,current=text.charCodeAt(index),cursor=index+1;
   if(remaining<3||current!==0x3a){
     if(current===0x3e||current===0x7d){remaining--;if(!remaining)return 0;current=text.charCodeAt(cursor++);}
