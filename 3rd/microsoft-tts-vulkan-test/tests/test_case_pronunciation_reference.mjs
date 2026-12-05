@@ -20,5 +20,6 @@ test('大小写发音追踪严格校验计数、编码与状态',()=>{
   assert.deepEqual(parseCasePronunciationTrace(line.replace('call=0','call=11').replace('status=1','status=0').replace('phones=','phones=0001'),1)[0].phones,[1]);
   assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=12'),1)[0].call,12);
   assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=13').replace('sample=','sample=00123456'+'abcdef01'.repeat(4)),1)[0].call,13);
+  assert.equal(parseCasePronunciationTrace(line.replace('call=0','call=14'),1)[0].call,14);
   for(const [text,count] of [[line,0],[line.trimEnd(),1],[line.replace('00410049','004100'),1],[line.replace('lex=123','lex=99999999'),1],[line.replace('phones=','phones=0001'),1],[line,2]])assert.throws(()=>parseCasePronunciationTrace(text,count));
 });

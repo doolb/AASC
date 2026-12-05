@@ -163,6 +163,10 @@
     "compare:spellout-probe": "node compare_spellout_probe.mjs",
     "compare:mixlingual-lexicon": "node compare_mixlingual_lexicon.mjs",
     "capture:mixlingual-probe": "node capture-reference.js --mixlingual-probe",
-    "compare:mixlingual-probe": "node compare_mixlingual_probe.mjs"
+    "compare:mixlingual-probe": "node compare_mixlingual_probe.mjs",
+    "capture:encoder-callsite": "node capture-reference.js --encoder-callsite",
+    "compare:mixlingual-encoder": "node compare_mixlingual_encoder.mjs",
+    "capture:case-quote-pipeline": "node capture-reference.js --case-quote-pipeline",
+    "compare:mixlingual-batch": "node compare_mixlingual_batch.mjs"
   }
 }

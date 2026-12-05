@@ -35,6 +35,44 @@ static void **api;
 static volatile LONG session_count;
 static volatile LONG active_runs, unknown_encoder_runs;
 
+#ifdef AASC_ENCODER_CALLSITE
+// 只记录模块名及相对地址，绝不保存进程地址或修改原编码器输入。
+static int save_encoder_caller(LONG session,LONG run,void *caller)
+{
+    HMODULE module=NULL;char directory[2048],filename[2300],module_path[2048],name[128]="unknown";uintptr_t relative=0;
+    DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
+    if(!size||size>=sizeof(directory)||!caller)return 0;
+    if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCSTR)caller,&module)){
+        DWORD length=GetModuleFileNameA(module,module_path,sizeof(module_path));
+        if(!length||length>=sizeof(module_path))return 0;
+        const char *base=strrchr(module_path,'\\');base=base?base+1:module_path;size_t count=strlen(base);
+        if(!count||count>=sizeof(name)||(uintptr_t)caller<(uintptr_t)module)return 0;
+        for(size_t i=0;i<count;i++)if(!((base[i]>='a'&&base[i]<='z')||(base[i]>='A'&&base[i]<='Z')||(base[i]>='0'&&base[i]<='9')||base[i]=='_'||base[i]=='-'||base[i]=='.'))return 0;
+        memcpy(name,base,count+1);relative=(uintptr_t)caller-(uintptr_t)module;
+    }
+    snprintf(filename,sizeof(filename),"%s\\encoder-caller-s%03ld-r%03ld.txt",directory,(long)session,(long)run);
+    FILE *file=fopen(filename,"wb");if(!file)return 0;
+    int failed=fprintf(file,"module=%s relative=%llx\n",name,(unsigned long long)relative)<0;
+    typedef USHORT (WINAPI *BacktraceFn)(ULONG,ULONG,PVOID *,PULONG);
+    union {FARPROC raw;BacktraceFn typed;} backtrace;
+    HMODULE ntdll=GetModuleHandleA("ntdll.dll"),embedded=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    backtrace.raw=ntdll?GetProcAddress(ntdll,"RtlCaptureStackBackTrace"):NULL;
+    if(!backtrace.typed||!embedded){if(fprintf(file,"stack=unavailable\n")<0)failed=1;}
+    else {
+        PVOID frames[32]={0};USHORT count=backtrace.typed(0,32,frames,NULL);int first=1;
+        if(fprintf(file,"stack=")<0)failed=1;
+        for(USHORT i=0;i<count;i++){
+            uintptr_t address=(uintptr_t)frames[i],base=(uintptr_t)embedded;
+            if(address>=base&&address<base+0x5b0000){if(fprintf(file,"%s%llx",first?"":",",(unsigned long long)(address-base))<0)failed=1;first=0;}
+        }
+        if(fprintf(file,"\n")<0)failed=1;
+    }
+    if(ferror(file))failed=1;
+    if(fclose(file))failed=1;
+    return !failed;
+}
+#endif
+
 // ORT 失败状态必须释放；无法读取张量时只跳过采样，不改变被测进程的推理。
 static int ok(void *status)
 {
@@ -98,6 +136,9 @@ static void * __cdecl capture_run(void *session, const void *options, const char
     if (encoder) {
         if (index >= 0) InterlockedIncrement(&sessions[index].encoder_runs);
         else InterlockedIncrement(&unknown_encoder_runs);
+#ifdef AASC_ENCODER_CALLSITE
+        if(index>=0&&!save_encoder_caller(index+1,run,__builtin_return_address(0)))InterlockedIncrement(&sessions[index].encoder_failed);
+#endif
     }
     if (index >= 0 && run <= 10)
         for (size_t i = 0; i < in_count; ++i) {

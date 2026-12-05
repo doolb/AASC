@@ -11,7 +11,7 @@ export function parseCasePronunciationTrace(raw,count){
   if(count===0){if(raw!=='')throw invalid();return [];}
   if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');if(lines.length!==count)throw invalid();
   return lines.map((line)=>{
-    const m=/^call=([0-9]|10|11|12|13) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
+    const m=/^call=([0-9]|10|11|12|13|14) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
     const [call,status,flags,lex,auxiliary,caller,rules]=m.slice(1,8).map(Number);
     if(!Number.isInteger(status)||status< -2147483648||status>2147483647||!Number.isInteger(flags)||flags<0||flags>0xffffffff||
       ![lex,auxiliary,caller].every((n)=>Number.isInteger(n)&&n>=-1&&n<0x5b0000))throw invalid();

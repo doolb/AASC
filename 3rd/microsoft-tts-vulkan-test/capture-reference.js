@@ -11,8 +11,11 @@ const sourceBin = path.join(source, 'wine/bin');
 const traceWordChain = process.argv.includes('--word-chain');
 const probeSpellout = process.argv.includes('--spellout-probe');
 const probeMixlingual = process.argv.includes('--mixlingual-probe');
-const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout || probeMixlingual;
+const encoderCallsite = process.argv.includes('--encoder-callsite');
+const traceCaseQuote = process.argv.includes('--case-quote-pipeline');
+const traceCasePronunciation = process.argv.includes('--case-pronunciation-trace') || probeSpellout || probeMixlingual || traceCaseQuote;
 if (probeSpellout && probeMixlingual) throw new Error('不能同时启用两种词典人工探针');
+if (traceCaseQuote && (probeSpellout || probeMixlingual)) throw new Error('组合追踪不能同时启用词典人工探针');
 const traceNeDetector = process.argv.includes('--ne-detector');
 const traceNormalizer = process.argv.includes('--normalizer');
 const traceNormalizerCalls = process.argv.includes('--normalizer-trace');
@@ -124,7 +127,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   let proxy = fs.readFileSync(proxySource, 'utf8');
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
   const configurations = [
-    { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),'case-pronunciation-trace-hook.c'], install:'install_case_pronunciation_trace' },
+    { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),'case-pronunciation-trace-hook.c',...(traceCaseQuote?['quote-chain-trace-hook.c']:[])], install:traceCaseQuote?'install_case_and_quote':'install_case_pronunciation_trace' },
     { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
     { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
@@ -179,6 +182,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   if(probeKindKeyEn)hook='#define AASC_KIND_KEY_EN 1\n'+hook;
   if(probeKindRulesEn)hook='#define AASC_KIND_RULES_EN 1\n'+hook;
   if(probePronMap)hook+='\nstatic int install_quote_and_pron_map(void) { return install_quote_chain_trace() && install_pron_map_probe(); }\n';
+  if(traceCaseQuote)hook+='\nstatic int install_case_and_quote(void) { return install_case_pronunciation_trace() && install_quote_chain_trace(); }\n';
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
   if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceKindRawPipeline?' && install_kind_context_trace()':''}${traceKindQuotePipeline?' && install_quote_chain_trace()':''}${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
@@ -188,11 +192,16 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
     const footer = 'if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if (!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer)) throw new Error('参考完整性握手结构不符');
     const declarations = 'static volatile LONG case_pronunciation_active, case_pronunciation_calls, case_pronunciation_saved, case_pronunciation_failed;\n' +
-      'static SRWLOCK case_pronunciation_lock = SRWLOCK_INIT;\n';
+      'static SRWLOCK case_pronunciation_lock = SRWLOCK_INIT;\n' + (traceCaseQuote?
+        'static volatile LONG quote_chain_active, quote_chain_calls, quote_chain_saved, quote_chain_failed;\nstatic SRWLOCK quote_chain_lock = SRWLOCK_INIT;\n':'');
+    const traceFooter=traceCaseQuote
+      ? 'if (fprintf(file, "],\\\"casePronunciationTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld},\\\"quoteChainTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)case_pronunciation_calls, (long)case_pronunciation_saved, (long)case_pronunciation_failed, (long)quote_chain_calls, (long)quote_chain_saved, (long)quote_chain_failed) < 0) failed = 1;'
+      : 'if (fprintf(file, "],\\\"casePronunciationTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
+        '(long)case_pronunciation_calls, (long)case_pronunciation_saved, (long)case_pronunciation_failed) < 0) failed = 1;';
     proxy = proxy.replace(completion, declarations + completion)
-      .replace(idle, `${idle} && InterlockedCompareExchange(&case_pronunciation_active, 0, 0) == 0`)
-      .replace(footer, 'if (fprintf(file, "],\\\"casePronunciationTrace\\\":{\\\"calls\\\":%ld,\\\"saved\\\":%ld,\\\"failed\\\":%ld}}\\n", ' +
-        '(long)case_pronunciation_calls, (long)case_pronunciation_saved, (long)case_pronunciation_failed) < 0) failed = 1;');
+      .replace(idle, `${idle} && InterlockedCompareExchange(&case_pronunciation_active, 0, 0) == 0${traceCaseQuote?' && InterlockedCompareExchange(&quote_chain_active, 0, 0) == 0':''}`)
+      .replace(footer, traceFooter);
   }
   if (traceNormalizerCalls) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
@@ -574,6 +583,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
 }
 const build = spawnSync('x86_64-w64-mingw32-gcc', [
   '-shared', '-O2', '-Wall', '-Wextra', '-Werror', '-o', path.join(outputDir, runtime),
+  ...(encoderCallsite?['-DAASC_ENCODER_CALLSITE=1']:[]),
   proxySource
 ], { encoding: 'utf8', env: { ...process.env, TMPDIR: cacheRoot } });
 if (build.status !== 0) throw new Error(`参考代理编译失败：${build.stderr || build.error}`);
@@ -618,6 +628,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
           if (fs.existsSync(path.join(outputDir, 'capture-complete.json'))) {
             const { readReferenceCapture } = await import('./reference_compare.mjs');
             readReferenceCapture(outputDir, { requireComplete: true });
+            if (encoderCallsite) { const { readEncoderCallsites } = await import('./encoder_callsite_reference.mjs'); readEncoderCallsites(outputDir); }
             if (traceWordChain && !fs.existsSync(path.join(outputDir, 'word-chain.txt'))) throw new Error('缺少原词链追踪');
             if (traceNeDetector && !fs.existsSync(path.join(outputDir, 'ne-reference.txt'))) throw new Error('缺少原实体参考');
             if (traceNormalizer && !fs.existsSync(path.join(outputDir, 'normalizer-reference.txt'))) throw new Error('缺少原规范化参考');
@@ -664,6 +675,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               readCasePronunciationReference(outputDir);
               if (probeSpellout) { const { readSpelloutProbe } = await import('./spellout_probe_reference.mjs'); readSpelloutProbe(outputDir); }
               if (probeMixlingual) { const { readMixlingualProbe } = await import('./mixlingual_probe_reference.mjs'); readMixlingualProbe(outputDir); }
+              if (traceCaseQuote) { const { readQuoteChainReference } = await import('./quote_chain_reference.mjs'); readQuoteChainReference(outputDir); }
             }
             if (traceQuoteChain) {
               const { readQuoteChainReference } = await import('./quote_chain_reference.mjs');
