@@ -51,3 +51,11 @@ test('受限空格和制表符词元连续合并，换行结束',()=>{
   assert.deepEqual(projectNativeSentenceToken('\t\t',0,{special}),{status:0,type:1,start:0,length:2,attribute:0,flags:0,end:2});
   assert.throws(()=>projectNativeSentenceToken(' 甲',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });
+
+test('空白后 ASCII 词从非零光标开始，检查语言特殊词',()=>{
+  const special={entries:['foo'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('A abc 1',2,{special}),{status:0,type:3,start:2,length:3,attribute:1,flags:0,end:5});
+  assert.deepEqual(projectNativeSentenceToken('A 12',2,{special}),{status:0,type:3,start:2,length:2,attribute:2,flags:0,end:4});
+  assert.throws(()=>projectNativeSentenceToken('A foo',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('A,abc',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});

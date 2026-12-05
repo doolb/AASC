@@ -18,6 +18,14 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     let end=index+1;while(end<text.length&&(text[end]===' '||text[end]==='\t'))end++;
     return Object.freeze({status:0,type:1,start:index,length:end-index,attribute:0,flags:0,end});
   }
+  // 空白后的词有前文，仍须用原语言词表排除特殊词。
+  if(index>0&&special&&/[ \t\n]/u.test(text[index-1])&&/^[A-Za-z0-9 \t\n]+$/u.test(text)){
+    const suffix=text.slice(index),word=/^[A-Za-z0-9]+(?=$|[ \t\n])/u.exec(suffix)?.[0];
+    if(word&&matchNativeSentenceSpecial(suffix,special)===0&&matchNativeSentenceSpecial(word,special)===0){
+      const attribute=(/[A-Za-z]/u.test(word)?1:0)|(/[0-9]/u.test(word)?2:0);
+      return Object.freeze({status:0,type:3,start:index,length:word.length,attribute,flags:0,end:index+word.length});
+    }
+  }
   // 仅处理可验证的 ASCII 空白上下文；特殊词和其他标点保留未覆盖。
   if(index===0&&special&&/^[A-Za-z0-9 \t\n]+$/u.test(text)){
     const first=/^[A-Za-z0-9]+(?=[ \t\n])/u.exec(text)?.[0];
