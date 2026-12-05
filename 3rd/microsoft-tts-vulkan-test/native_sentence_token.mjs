@@ -1,11 +1,12 @@
 /** 原句子词元函数的受限表情、末尾标点和EOF分支。 */
 import {matchNativeSentenceEmoticon,isNativeSentenceEmoticonText} from './native_sentence_emoticon.mjs';
+import {matchNativeSentenceSpecial} from './native_sentence_special.mjs';
 const question=[0x21,0x3f,0x1c3,0x37e,0x55c,0x55e,0x61f,0x203c,0x2762,0xfe56,0xfe57];
 const terminal=[0x589,0x964,0x3002,0xff01,0xff1f,0xff61];
 const newline=[0x0a,0x0b,0x0d,0x8d];
 export const nativeSentenceSpecialCodeUnits=Object.freeze([...question,...terminal,0x2026,...newline]);
 const types=new Map([...question.map((code)=>[code,12]),...terminal.map((code)=>[code,19]),[0x2026,8],...newline.map((code)=>[code,16])]);
-export function projectNativeSentenceToken(text,index,{mode=0}={}){
+export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
   if(typeof text!=='string'||text.length>499||text.includes('\0')||!Number.isInteger(index)||index<0||index>text.length||mode!==0)throw new Error('原句子词元入口无效或未覆盖');
   if(index===text.length)return Object.freeze({status:0,type:17,start:index,length:0,attribute:0,flags:0,end:index});
   if(isNativeSentenceEmoticonText(text)){
@@ -13,6 +14,11 @@ export function projectNativeSentenceToken(text,index,{mode=0}={}){
     if(matched)return Object.freeze({status:0,type:18,start:index,length:matched,attribute:0,flags:0,end:index+matched});
   }
   const code=text.charCodeAt(index);
+  // 原分支排除字母数字、空白和引号；表情预识别具有更高优先级。
+  if(special&&isNativeSentenceEmoticonText(text)&&text.length-index>1&&/^[!#$%&()*+,\-./:;<=>?@[\\\]^_`{|}~][\x01-\x7f]*$/u.test(text.slice(index))){
+    const matched=matchNativeSentenceSpecial(text.slice(index),special);
+    if(matched)return Object.freeze({status:0,type:3,start:index,length:matched,attribute:0x41,flags:0,end:index+matched});
+  }
   if(text.length===1&&index===0&&code>=0x4e00&&code<=0x9fa5)return Object.freeze({status:0,type:3,start:0,length:1,attribute:1,flags:0,end:1});
   const type=text.length-index===1?types.get(code):undefined;
   if(type===undefined)throw Object.assign(new Error('原句子词元分支未覆盖'),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});

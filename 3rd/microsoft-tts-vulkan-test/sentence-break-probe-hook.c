@@ -14,7 +14,7 @@ static uint64_t sentence_list_hash(const wchar_t **words,unsigned count){
     if(j>256)sentence_special_failed=1;
   }return hash;
 }
-static void run_sentence_special_model_probe(void *input){
+static void run_sentence_special_model_probe(void *input,unsigned token_mode,void *token_config){
   sentence_special_done=1;HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
   void *language=input?*(void **)((char *)input+0x80):NULL;uintptr_t *v=language?*(uintptr_t **)language:NULL;char dir[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));
   if(!module||!v||!size||size>=sizeof(dir)){sentence_special_failed=1;return;}
@@ -25,6 +25,8 @@ static void run_sentence_special_model_probe(void *input){
   uint64_t hash1=sentence_list_hash(words,(unsigned)count),hash2=sentence_list_hash(extras,(unsigned)extra_count);if(sentence_special_failed)return;
   snprintf(filename,sizeof(filename),"%s\\sentence-special-model-reference.txt",dir);FILE *f=fopen(filename,"wb");if(!f){sentence_special_failed=1;return;}
   if(fprintf(f,"entries=%u alternatives=%u hash1=%016llx hash2=%016llx cases=%u\n",(unsigned)count,(unsigned)extra_count,(unsigned long long)hash1,(unsigned long long)hash2,(unsigned)count*5)<0)sentence_special_failed=1;
+  snprintf(filename,sizeof(filename),"%s\\sentence-special-token-reference.txt",dir);FILE *tokens=fopen(filename,"wb");if(!tokens){fclose(f);sentence_special_failed=1;return;}
+  if(fprintf(tokens,"cases=%u\n",(unsigned)count*5)<0)sentence_special_failed=1;
   SentenceSpecialFn original=(SentenceSpecialFn)((char *)module+0x1b61e4);
   for(unsigned i=0;i<count&&!sentence_special_failed;i++)for(unsigned variant=0;variant<5;variant++){
     wchar_t text[512];unsigned length=0;int supported=1;
@@ -36,13 +38,21 @@ static void run_sentence_special_model_probe(void *input){
     if(sentence_special_failed)break;
     text[length]=0;long long result=supported?(long long)original(text,length,1,primary,alternative):-1;
     if(result>(long long)length||fprintf(f,"%u %u %lld\n",i,variant,result)<0)sentence_special_failed=1;
+    if(!supported){if(fprintf(tokens,"%u %u -1\n",i,variant)<0)sentence_special_failed=1;continue;}
+    /* 仅复制隔离探针的已初始化上下文并调用原词元入口；不写入词表或输入文本。 */
+    union {uintptr_t align;unsigned char bytes[0x100];} state,token;
+    memcpy(state.bytes,input,sizeof(state.bytes));memset(&token,0,sizeof(token));
+    *(const wchar_t **)state.bytes=text;*(unsigned *)(state.bytes+8)=length;*(unsigned *)(state.bytes+12)=0;*(unsigned *)(state.bytes+16)=0;
+    unsigned status=original_sentence_token(state.bytes,token.bytes,token_mode,token_config);
+    if(fprintf(tokens,"%u %u %u %u %u %u %u %u %u\n",i,variant,status,*(unsigned *)(token.bytes+8),*(unsigned *)(token.bytes+12),*(unsigned *)(token.bytes+16),*(unsigned *)(token.bytes+20),*(unsigned *)(token.bytes+24),*(unsigned *)(state.bytes+16))<0)sentence_special_failed=1;
   }
-  if(ferror(f))sentence_special_failed=1;
+  if(ferror(f)||ferror(tokens))sentence_special_failed=1;
   if(fclose(f))sentence_special_failed=1;
+  if(fclose(tokens))sentence_special_failed=1;
 }
 static unsigned __cdecl trace_sentence_token(void *input,void *output,unsigned mode,void *config){
   unsigned before=*(unsigned *)((char *)input+0x0c),available=*(unsigned *)((char *)input+8);const wchar_t *view=*(const wchar_t **)input;
-  if(sentence_token_file&&GetCurrentThreadId()==sentence_token_thread&&!sentence_special_done)run_sentence_special_model_probe(input);
+  if(sentence_token_file&&GetCurrentThreadId()==sentence_token_thread&&!sentence_special_done)run_sentence_special_model_probe(input,mode,config);
   unsigned status=original_sentence_token(input,output,mode,config);
   if(sentence_token_file&&GetCurrentThreadId()==sentence_token_thread){
     uintptr_t base=(uintptr_t)sentence_token_text,pos=(uintptr_t)view;unsigned offset=0;

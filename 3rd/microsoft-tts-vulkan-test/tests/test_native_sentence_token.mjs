@@ -12,3 +12,11 @@ test('受限句末词元及EOF，其他字符或多码元后续拒绝',()=>{
   assert.throws(()=>projectNativeSentenceToken('！甲',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   assert.throws(()=>projectNativeSentenceToken('甲',2));
 });
+test('受限特殊词元先识别表情并保留光标，其他路径拒绝',()=>{
+  const special={entries:['$ab',':)','A'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('$ab!',0,{special}),{status:0,type:3,start:0,length:3,attribute:65,flags:0,end:3});
+  assert.deepEqual(projectNativeSentenceToken('X$ab!',1,{special}),{status:0,type:3,start:1,length:3,attribute:65,flags:0,end:4});
+  assert.deepEqual(projectNativeSentenceToken(':)',0,{special}),{status:0,type:18,start:0,length:2,attribute:0,flags:0,end:2});
+  assert.throws(()=>projectNativeSentenceToken('A!',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('$ab中',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});
