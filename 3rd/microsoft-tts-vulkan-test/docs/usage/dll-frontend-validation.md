@@ -353,3 +353,5 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 可运行 `npm run probe:dll-sentence-token` 对原末尾标点及EOF进行隔离直接对照；未覆盖其他词元。
 
 可运行 `npm run probe:dll-sentence-emoticon` 对ASCII、常用汉字、全角字母数字及指定中文标点的表情预识别对照原函数；新版词元追踪会验证受限中英混合上下文中的表情分支，旧样本参考需重采。
+
+可运行 `npm run probe:dll-sentence-special` 对人工ASCII特殊词表直接核对原函数；此参考不加载实际语言资源，不代表完整词元。
