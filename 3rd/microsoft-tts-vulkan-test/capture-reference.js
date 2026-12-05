@@ -50,7 +50,8 @@ const traceProsodyPipeline = process.argv.includes('--prosody-pipeline');
 const probeInputPrepare = process.argv.includes('--input-prepare');
 const probeInitialZero = process.argv.includes('--initial-silence-zero-start');
 const probeInitialDisabled = process.argv.includes('--initial-silence-disabled') || probeInitialZero;
-const traceKindRawPipeline = process.argv.includes('--kind-raw-pipeline');
+const traceKindQuotePipeline = process.argv.includes('--kind-quote-pipeline');
+const traceKindRawPipeline = process.argv.includes('--kind-raw-pipeline') || traceKindQuotePipeline;
 const traceInitialQuotePipeline = process.argv.includes('--initial-quote-pipeline');
 const traceRawQuotePipeline = process.argv.includes('--raw-quote-pipeline') || traceInitialQuotePipeline;
 const traceRawProsodyPipeline = process.argv.includes('--raw-prosody-pipeline') || traceRawQuotePipeline || traceKindRawPipeline;
@@ -119,7 +120,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if (!proxy.includes(marker) || !proxy.includes(init)) throw new Error('参考代理结构不符');
   const configurations = [
     { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
-    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
+    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
     { enabled:traceProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c'], install:'install_prosody_pipeline' },
     { enabled:traceWordPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c'], install:'install_word_pipeline' },
@@ -171,7 +172,7 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
   if(probePronMap)hook+='\nstatic int install_quote_and_pron_map(void) { return install_quote_chain_trace() && install_pron_map_probe(); }\n';
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
-  if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceKindRawPipeline?' && install_kind_context_trace()':''}${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
+  if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceKindRawPipeline?' && install_kind_context_trace()':''}${traceKindQuotePipeline?' && install_quote_chain_trace()':''}${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
   if (traceNormalizerCalls) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
@@ -524,10 +525,10 @@ if (traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls
     const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
     const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if(!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer))throw new Error('参考完整性握手结构不符');
-    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[]),...(traceKindRawPipeline?['kind_context']:[])];
+    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[]),...(traceKindRawPipeline?['kind_context']:[]),...(traceKindQuotePipeline?['quote_chain']:[])];
     const declarations=names.map((name)=>`static volatile LONG ${name}_active, ${name}_calls, ${name}_saved, ${name}_failed;\n` +
       `static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`).join('');
-    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[]),...(traceKindRawPipeline?['kindContextTrace']:[])];
+    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[]),...(traceKindRawPipeline?['kindContextTrace']:[]),...(traceKindQuotePipeline?['quoteChainTrace']:[])];
     const format='],'+labels.map((label)=>`"${label}":{"calls":%ld,"saved":%ld,"failed":%ld}`).join(',')+'}\n';
     const values=names.flatMap((name)=>['calls','saved','failed'].map((field)=>`(long)${name}_${field}`)).join(', ');
     proxy=proxy.replace(completion,declarations+completion)
@@ -757,6 +758,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
             if (traceKindRawPipeline) {
               const { readKindContextReference } = await import('./kind_context_reference.mjs');
               readKindContextReference(outputDir);
+              if (traceKindQuotePipeline) { const { readQuoteChainReference } = await import('./quote_chain_reference.mjs'); readQuoteChainReference(outputDir); }
             }
             verified = true;
             worker.stdin.end();

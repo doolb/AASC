@@ -44,3 +44,5 @@
 受限独立请求拆段也支持两句常用汉字串均以中文句号或全角感叹号结尾；更多句子、其他标点和完整合成仍未覆盖。
 
 中文原音素映射可用 `AASC_TTS_TEXT=你好 npm run capture:pron-map-probe` 采集隔离参考，再运行 `npm run compare:pron-map -- <参考目录>`；资源与参考仅保留本机，单词对照不代表完整合成。
+
+同次受限请求到后端音素可用 `npm run capture:kind-quote-pipeline` 采集，再用 `npm run compare:kind-raw-pipeline -- <参考目录> --independent --pronunciations` 对照；该路径要求词典候选存在，且尚未完成声调、完整韵律及声学输入。

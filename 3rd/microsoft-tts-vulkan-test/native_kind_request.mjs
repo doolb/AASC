@@ -21,6 +21,20 @@ export function splitNativeKindRequest(text,{special}={}){
   const head=text.slice(0,first.length),tail=text.slice(first.length),last=/[。！]$/u.test(tail)?projectNativeHanTerminalBreak(tail,{special}):projectNativeSingleWordBreak(tail,{special});
   if(last.length!==tail.length||last.flag!==Number(/[。！]$/u.test(tail)))throw invalid();return [head,tail];
 }
+/** 将独立词性候选转换为原后端码；未覆盖的词对象明确拒绝。 */
+export function mapNativeKindPronunciations(result,mapping){
+  if(!result||!result.post||!Array.isArray(result.post.after)||!Array.isArray(result.tagged)||result.post.after.length!==result.tagged.length||!mapping||typeof mapping.convert!=='function')throw invalid();
+  const output=[];
+  for(let i=0;i<result.tagged.length;i++){
+    const word=result.tagged[i],text=result.post.after[i]?.text;if(!word||word.word!==text)throw invalid();
+    if(text==='。'||text==='！'||text==='!')continue;
+    if(typeof text!=='string'||!/^[\u4e00-\u9fa5]+$/u.test(text)||typeof word.phones!=='string'||!word.phones.length)throw invalid();
+    const source=Array.from({length:word.phones.length},(_,index)=>word.phones.charCodeAt(index)),mapped=mapping.convert(source);
+    if(!mapped||mapped.status!==0||mapped.truncated||!Array.isArray(mapped.ids)||!mapped.ids.length)throw invalid();
+    output.push({index:i,ids:mapped.ids});
+  }
+  return output;
+}
 /** 仅接受原文本和词数量保持不变的实体规范化。 */
 export function collectNativeKindAttributes(result){
   if(!result||!Array.isArray(result.after)||!Array.isArray(result.prosodyWords)||!Array.isArray(result.chain)||!Array.isArray(result.normalizations)||
@@ -48,7 +62,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const tagged=analyzeNativePosWords(result.prosodyWords,lexicon,definitions,rules);
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
-    return {source,base,post:result,words,classification:classifyNativeKindSentence(table,definitions,words)};
+    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
   const runSegments=(segments,{voice,speed}={})=>{
     const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));

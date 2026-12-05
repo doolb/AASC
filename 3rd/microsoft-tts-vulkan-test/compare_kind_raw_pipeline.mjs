@@ -9,11 +9,13 @@ import {readPostRewriteReference} from './post_rewrite_reference.mjs';
 import {readPostProsodyReference} from './post_prosody_reference.mjs';
 import {readNormalizerTraceLines} from './normalizer_trace.mjs';
 import {readKindContextReference} from './kind_context_reference.mjs';
-import {loadNativeKindRequestPipeline} from './native_kind_request.mjs';
+import {loadNativeKindRequestPipeline,mapNativeKindPronunciations} from './native_kind_request.mjs';
+import {loadNativePhoneMapping} from './native_phone_mapping.mjs';import {readQuoteChainReference} from './quote_chain_reference.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
 const decode=(hex)=>{if(hex.length%4||hex.length>32768||/[^0-9a-f]/u.test(hex))throw new Error('原规范化追踪编码无效');let text='';for(let i=0;i<hex.length;i+=4)text+=String.fromCharCode(parseInt(hex.slice(i,i+4),16));return text;};
 try{
-  const independent=process.argv.includes('--independent'),args=process.argv.slice(2).filter((arg)=>arg!=='--independent');
+  const independent=process.argv.includes('--independent'),pronunciations=process.argv.includes('--pronunciations'),args=process.argv.slice(2).filter((arg)=>arg!=='--independent'&&arg!=='--pronunciations');
+  if(pronunciations&&!independent)throw new Error('音素对照要求独立拆段');
   if(!args[0])throw new Error('请提供隔离参考目录');const directory=path.resolve(args[0]);readReferenceCapture(directory,{requireComplete:true});
   const models=path.resolve(args[1]||path.join(project,'../tts-server/models/extracted'));
   const raw=readInputRawReference(directory),origin=readPostOriginReference(directory),rewrite=readPostRewriteReference(directory),prosody=readPostProsodyReference(directory),captures=readKindContextReference(directory);
@@ -50,5 +52,17 @@ try{
     }
     words+=result.words.length;attributes+=refGroup.length*21;
   }
-  console.log(JSON.stringify({segments:groups.length,words,attributes,matched:true,scope:independent?'独立受限拆段、输入、分词、受限实体属性、词性及类别分类':'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
+  let mappedWords=0,mappedPhones=0;
+  if(pronunciations){
+    const mapping=loadNativePhoneMapping(models),quotes=readQuoteChainReference(directory);if(!mapping||quotes.length!==results.length)throw new Error('原发音阶段段落不一致');
+    for(let i=0;i<results.length;i++){
+      const actual=mapNativeKindPronunciations(results[i],mapping),expected=quotes[i].before.filter((word)=>word.kind===0);
+      if(actual.length!==expected.length)throw new Error(`原发音词数量不一致：段 ${i}`);
+      for(let j=0;j<actual.length;j++){
+        if(!expected[j].pronNonempty||JSON.stringify(actual[j].ids)!==JSON.stringify(expected[j].pronCodes))throw new Error(`原发音不一致：段 ${i} 词 ${j}`);
+        mappedWords++;mappedPhones+=actual[j].ids.length;
+      }
+    }
+  }
+  console.log(JSON.stringify({segments:groups.length,words,attributes,...(pronunciations?{mappedWords,mappedPhones}:{}),matched:true,scope:pronunciations?'独立受限拆段、词链、类别及后端音素；完整韵律和声学输入未覆盖':independent?'独立受限拆段、输入、分词、受限实体属性、词性及类别分类':'原拆段下独立输入、分词、受限实体属性、词性及类别分类；拆段边界仍取原参考'}));
 }catch(error){console.error(error.message);process.exitCode=1;}
