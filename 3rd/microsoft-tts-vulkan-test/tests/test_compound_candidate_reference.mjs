@@ -12,5 +12,8 @@ test('复合词候选追踪校验模式、缓存和片段编码',()=>{
   assert.deepEqual(parseCompoundCandidate(withLookups.replace('1:0:00620063','3:0:00620063@16384-0-1033')).lookups[1],{method:3,status:0,text:'bc',flags:16384,filter:0,language:1033});
   assert.equal(parseCompoundCandidate(withLookups.replace('1:0:00620063','2:0:00620063@123-0-1033-456')).lookups[1].select,456);
   assert.deepEqual(parseCompoundCandidate(withLookups.replace('1:0:00620063','4:1:00620063@3-123-456-3fe0000000000000')).lookups[1],{method:4,status:1,text:'bc',rules:3,classifier:[123,456],ratio:0.5});
+  const events = (count) => withLookups.replace(/lookups=[^ ]+/u, 'lookups=' + Array(count).fill('11:0:0001').join(','));
+  assert.equal(parseCompoundCandidate(events(64)).lookups.length, 64);
+  assert.throws(()=>parseCompoundCandidate(events(65)));
   for(const bad of [raw.slice(0,-1),raw.replace('mode=2','mode=3'),raw.replace('00610062','00610000'),raw.replace('after=1','after=4294967296')])assert.throws(()=>parseCompoundCandidate(bad));
 });

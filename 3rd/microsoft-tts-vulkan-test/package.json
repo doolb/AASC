@@ -164,6 +164,7 @@
     "compare:compound-stems": "node compare_compound_stems.mjs",
     "compare:compound-morphology-rules": "node compare_compound_morphology_rules.mjs",
     "compare:compound-morphology-trace": "node compare_compound_morphology_trace.mjs",
+    "compare:compound-apply": "node compare_compound_apply.mjs",
     "compare:cross-word-pipeline": "node compare_cross_word_pipeline.mjs",
     "compare:two-english-words": "node compare_two_english_words_encoder.mjs",
     "compare:english-phrase": "node compare_english_phrase_encoder.mjs",

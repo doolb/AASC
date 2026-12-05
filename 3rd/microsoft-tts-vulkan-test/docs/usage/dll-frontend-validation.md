@@ -394,6 +394,8 @@ npm run compare:kind-context-trace -- .cache/reference-<采集目录后缀>
 
 `npm run compare:compound-morphology-rules -- <新版同次参考目录>` 核验32类 EnUS 静态词形规则经本机定义转换后的编号、标志与词性转换；`npm run compare:compound-morphology-trace -- <新版同次参考目录>` 核验原完整词形调用的输入、返回及输出链完整性。后者只验证原调用关联，完整独立词形状态机尚未实现。
 
+`npm run compare:compound-apply -- <新版同次参考目录>` 比较受限普通规则应用的输入、输出、属性转换和回退；类别0/1/3/4/29/30仍拒绝，实际多规则序列尚待原调用对照。成功只代表该组件，不代表独立请求已能生成正确规则序列。
+
 `npm run compare:compound-scores -- <同次参考目录>` 从本机授权语言容器在内存读取复合词评分，与原评分及已评分候选门限逐项比较；无评分事件或未覆盖输入会拒绝，尚不代表完整搜索或服务可用。
 
 `npm run compare:two-han-words -- <同次参考目录>` 比较受限中文双词的独立词链、发音和编码器输入；前词末尾第三声仅接受两个无实体双字词等受限条件，其他未覆盖输入会拒绝。实际 CPU 音频仍与原版存在时长及数值差异，不代表生产可用。

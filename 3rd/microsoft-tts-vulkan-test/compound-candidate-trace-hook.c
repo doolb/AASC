@@ -7,13 +7,15 @@ typedef int (__cdecl *CompoundStemFn)(void *, const wchar_t *, unsigned, unsigne
 static CompoundStemFn original_compound_stem;
 typedef int (__cdecl *CompoundMorphFn)(void *, const wchar_t *, unsigned, void *);
 static CompoundMorphFn original_compound_morph;
+typedef int (__cdecl *CompoundApplyFn)(void *, void *, void *);
+static CompoundApplyFn original_compound_apply;
 typedef int (__cdecl *CompoundStemLexFn)(void *, const wchar_t *, unsigned short, unsigned, unsigned, void *);
 static CompoundStemLexFn original_compound_stem_lex;
 typedef int (__cdecl *CompoundSelectFn)(void *, const wchar_t *, const wchar_t *);
 static CompoundSelectFn original_compound_select;
 static DWORD compound_provider_tls = TLS_OUT_OF_INDEXES;
 typedef struct { unsigned method, length, inner, filter, language, select; uint64_t ratio; int status; wchar_t text[129]; } CompoundProviderEvent;
-typedef struct { unsigned count, characters; int failed; CompoundProviderEvent events[32]; } CompoundProviderContext;
+typedef struct { unsigned count, characters; int failed; CompoundProviderEvent events[64]; } CompoundProviderContext;
 static int compound_selector_rules_saved;
 static int compound_morphology_rules_saved;
 static int compound_write_wide(FILE *file, const wchar_t *text, unsigned maximum) {
@@ -91,12 +93,12 @@ static int trace_compound_provider(CompoundProviderFn original, unsigned method,
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
   if (!context) return original(self, text, language, flags, output);
   CompoundProviderEvent *event = NULL;
-  if (!text || context->count >= 32) context->failed = 1;
+  if (!text || context->count >= 64) context->failed = 1;
   else {
     event = &context->events[context->count++]; event->method = method;
     while (event->length < 128 && text[event->length]) { event->text[event->length] = text[event->length]; event->length++; }
     if (!event->length || text[event->length]) context->failed = 1;
-    context->characters += event->length; if (context->characters > 1200) context->failed = 1;
+    context->characters += event->length; if (context->characters > 2400) context->failed = 1;
   }
   int status = original(self, text, language, flags, output);
   if (event) event->status = status;
@@ -114,13 +116,13 @@ static void compound_record_output_chain(CompoundProviderContext *context, void 
   void *node = output ? *(void **)((char *)output + 0x10) : NULL; unsigned count = 0;
   if (!output || !node) context->failed = 1;
   while (node) {
-    if (++count > 16 || context->count >= 32) { context->failed = 1; break; }
+    if (++count > 16 || context->count >= 64) { context->failed = 1; break; }
     CompoundProviderEvent *kept = &context->events[context->count++]; kept->method = method;
     unsigned attribute = *(unsigned *)((char *)node + 0x10); if (attribute > 65535) context->failed = 1; kept->status = (int)attribute;
     const wchar_t *source = (const wchar_t *)((char *)node + 0x14);
     while (kept->length < 128 && source[kept->length]) { kept->text[kept->length] = source[kept->length]; kept->length++; }
     if (!kept->length || source[kept->length]) context->failed = 1;
-    context->characters += kept->length; if (context->characters > 1200) context->failed = 1;
+    context->characters += kept->length; if (context->characters > 2400) context->failed = 1;
     node = *(void **)node;
   }
 }
@@ -128,27 +130,49 @@ static int __cdecl trace_compound_morph(void *self, const wchar_t *text, unsigne
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
   if (!context) return original_compound_morph(self, text, flags, output);
   CompoundProviderEvent *event = NULL;
-  if (!text || context->count >= 32) context->failed = 1;
+  if (!text || context->count >= 64) context->failed = 1;
   else {
     event = &context->events[context->count++]; event->method = 7;
     while (event->length < 128 && text[event->length]) { event->text[event->length] = text[event->length]; event->length++; }
     if (!event->length || text[event->length]) context->failed = 1;
-    context->characters += event->length; if (context->characters > 1200) context->failed = 1;
+    context->characters += event->length; if (context->characters > 2400) context->failed = 1;
   }
   int status = original_compound_morph(self, text, flags, output);
   if (event) event->status = status;
   if (status >= 0) compound_record_output_chain(context, output, 8);
   return status;
 }
+static int __cdecl trace_compound_apply(void *self, void *rules, void *output) {
+  CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
+  if (!context) return original_compound_apply(self, rules, output);
+  CompoundProviderEvent *event = NULL;
+  if (!self || !rules || context->count >= 64) context->failed = 1;
+  else {
+    event = &context->events[context->count++]; event->method = 11;
+    uintptr_t table = (uintptr_t)*(void **)((char *)self + 0x40); void *node = *(void **)rules;
+    while (node) {
+      uintptr_t row = (uintptr_t)*(void **)((char *)node + 0x10);
+      if (event->length >= 16 || row < table || row >= table + 32 * 0x90 || (row - table) % 0x90) { context->failed = 1; break; }
+      event->text[event->length++] = (wchar_t)(1 + (row - table) / 0x90); node = *(void **)node;
+    }
+    if (!event->length) context->failed = 1;
+    context->characters += event->length; if (context->characters > 2400) context->failed = 1;
+  }
+  compound_record_output_chain(context, output, 9);
+  int status = original_compound_apply(self, rules, output);
+  if (event) event->status = status;
+  if (status >= 0) compound_record_output_chain(context, output, 10);
+  return status;
+}
 static int __cdecl trace_compound_stem(void *self, const wchar_t *text, unsigned length, unsigned flags, void *output) {
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
   if (!context) return original_compound_stem(self, text, length, flags, output);
   CompoundProviderEvent *event = NULL;
-  if (!self || !text || !length || length > 128 || context->count >= 32) context->failed = 1;
+  if (!self || !text || !length || length > 128 || context->count >= 64) context->failed = 1;
   else {
     event = &context->events[context->count++]; event->method = 2; event->length = length;
     for (unsigned i = 0; i < length; i++) { event->text[i] = text[i]; if (!text[i]) context->failed = 1; }
-    context->characters += length; if (context->characters > 1200) context->failed = 1;
+    context->characters += length; if (context->characters > 2400) context->failed = 1;
     /* 只记录内部虚方法相对偏移及数值参数，禁止写出对象地址。 */
     HMODULE module = GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
     uintptr_t base = (uintptr_t)module; void *inner = *(void **)((char *)self + 0x28);
@@ -181,12 +205,12 @@ static int __cdecl trace_compound_stem_lex(void *self, const wchar_t *text, unsi
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
   if (!context || !module || (caller != base + 0x1f3c32 && caller != base + 0x1f3d2a)) return original_compound_stem_lex(self, text, language, flags, filter, output);
   CompoundProviderEvent *event = NULL;
-  if (!text || context->count >= 32) context->failed = 1;
+  if (!text || context->count >= 64) context->failed = 1;
   else {
     event = &context->events[context->count++]; event->method = 3;
     while (event->length < 128 && text[event->length]) { event->text[event->length] = text[event->length]; event->length++; }
     if (!event->length || text[event->length]) context->failed = 1;
-    context->characters += event->length; if (context->characters > 1200) context->failed = 1;
+    context->characters += event->length; if (context->characters > 2400) context->failed = 1;
     event->inner = flags; event->filter = filter; event->language = language;
   }
   int status = original_compound_stem_lex(self, text, language, flags, filter, output);
@@ -199,7 +223,7 @@ static int __cdecl trace_compound_select(void *self, const wchar_t *word, const 
   CompoundProviderContext *context = compound_provider_tls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue(compound_provider_tls);
   if (!context || !module || caller != base + 0x1f3e40) return original_compound_select(self, word, phones);
   CompoundProviderEvent *word_event = NULL, *phone_event = NULL;
-  if (!self || !word || !phones || context->count > 30) context->failed = 1;
+  if (!self || !word || !phones || context->count > 62) context->failed = 1;
   else {
     word_event = &context->events[context->count++]; word_event->method = 4;
     phone_event = &context->events[context->count++]; phone_event->method = 5;
@@ -216,7 +240,7 @@ static int __cdecl trace_compound_select(void *self, const wchar_t *word, const 
     while (word_event->length < 128 && word[word_event->length]) { word_event->text[word_event->length] = word[word_event->length]; word_event->length++; }
     while (phone_event->length < 128 && phones[phone_event->length]) { phone_event->text[phone_event->length] = phones[phone_event->length]; phone_event->length++; }
     if (!word_event->length || word[word_event->length] || phones[phone_event->length]) context->failed = 1;
-    context->characters += word_event->length + phone_event->length; if (context->characters > 1200) context->failed = 1;
+    context->characters += word_event->length + phone_event->length; if (context->characters > 2400) context->failed = 1;
   }
   int status = original_compound_select(self, word, phones);
   if (word_event) { word_event->status = status; phone_event->status = status; }
@@ -301,13 +325,13 @@ static int __cdecl trace_compound_candidate(void *self, void *record, void *attr
 static int install_compound_candidate_trace(void) {
   HMODULE module = GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if (!module) return 0;
   compound_provider_tls = TlsAlloc(); if (compound_provider_tls == TLS_OUT_OF_INDEXES) return 0;
-  unsigned char *provider_entries[4] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590, (unsigned char *)module + 0x1f3b10, (unsigned char *)module + 0x1f32d4};
+  unsigned char *provider_entries[5] = {(unsigned char *)module + 0x1a3190, (unsigned char *)module + 0x1f5590, (unsigned char *)module + 0x1f3b10, (unsigned char *)module + 0x1f32d4, (unsigned char *)module + 0x1f4254};
   const unsigned char expected0[16] = {0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
   const unsigned char expected1[16] = {0x4c,0x8b,0xdc,0x49,0x89,0x5b,0x18,0x49,0x89,0x73,0x20,0x57,0x48,0x83,0xec,0x50};
   const unsigned char expected_morph[16] = {0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
-  const unsigned char *expectations[4] = {expected0, expected1, expected0, expected_morph};
-  uintptr_t targets[4] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1, (uintptr_t)trace_compound_stem, (uintptr_t)trace_compound_morph};
-  for (unsigned i = 0; i < 4; i++) {
+  const unsigned char *expectations[5] = {expected0, expected1, expected0, expected_morph, expected0};
+  uintptr_t targets[5] = {(uintptr_t)trace_compound_provider0, (uintptr_t)trace_compound_provider1, (uintptr_t)trace_compound_stem, (uintptr_t)trace_compound_morph, (uintptr_t)trace_compound_apply};
+  for (unsigned i = 0; i < 5; i++) {
     unsigned char *entry = provider_entries[i]; if (memcmp(entry, expectations[i], 16)) return 0;
     unsigned char *trampoline = VirtualAlloc(NULL, 30, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!trampoline) return 0;
     memcpy(trampoline, entry, 16); trampoline[16] = 0xff; trampoline[17] = 0x25; memset(trampoline + 18, 0, 4);
@@ -316,7 +340,8 @@ static int install_compound_candidate_trace(void) {
       case 0: original_compound_provider0 = (CompoundProviderFn)trampoline; break;
       case 1: original_compound_provider1 = (CompoundProviderFn)trampoline; break;
       case 2: original_compound_stem = (CompoundStemFn)trampoline; break;
-      default: original_compound_morph = (CompoundMorphFn)trampoline; break;
+      case 3: original_compound_morph = (CompoundMorphFn)trampoline; break;
+      default: original_compound_apply = (CompoundApplyFn)trampoline; break;
     }
     unsigned char patch[16] = {0x48,0xb8}; memcpy(patch + 2, &targets[i], 8);
     patch[10] = 0xff; patch[11] = 0xe0; patch[12] = patch[13] = patch[14] = patch[15] = 0x90;
