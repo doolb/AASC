@@ -17,6 +17,12 @@ export function buildSentenceBreakSamples(){
   for(const first of ascii)for(const second of ascii)for(const tail of [' A','\t','\n'])samples.push(first+second+tail);
   for(const prefix of ['', 'a', '12'])for(const spaces of [' ', '\t', '  ', ' \t', '\t ', '\t\t'])for(const suffix of ['', 'a', '\n', '\nA'])samples.push(prefix+spaces+suffix);
   for(const first of ascii)for(const second of ascii){samples.push('A '+first+second);samples.push('A '+first+second+' Z');}
+  for(let code=0x4e00;code<=0x9fa5;code++)samples.push(String.fromCharCode(code)+'甲');
+  for(let length=1;length<=499;length++)for(let pattern=0;pattern<6;pattern++){
+    let text='';for(let i=0;i<length;i++)text+=String.fromCharCode(pattern===0?0x7532:pattern===1?(i%2?0x4e59:0x7532):pattern===2?(i%2?65:0x7532):pattern===3?(i%2?49:0x7532):pattern===4?(i%3===0?0x7532:i%3===1?65:49):0x4e00+(i*131)%20902);
+    samples.push(text);
+  }
+  for(let code=0x4e00;code<=0x9fa5;code+=83){samples.push(String.fromCharCode(code)+'A');samples.push('A'+String.fromCharCode(code));}
   return samples;
 }
 

@@ -10,7 +10,7 @@ export function readSentenceBreakReference(directory){
   const raw=fs.readFileSync(file,'utf8');if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n'),samples=buildSentenceBreakSamples();
   if(lines.shift()!==`cases=${samples.length}`||lines.length!==samples.length)throw invalid();
   const input=path.join(directory,'sentence-break-input.txt'),inputStat=fs.statSync(input);
-  if(!inputStat.isFile()||inputStat.size<1||inputStat.size>4*1024*1024||fs.readFileSync(input,'utf8')!==encodeSentenceBreakSamples(samples))throw invalid();
+  if(!inputStat.isFile()||inputStat.size<1||inputStat.size>16*1024*1024||fs.readFileSync(input,'utf8')!==encodeSentenceBreakSamples(samples))throw invalid();
   return lines.map((line,index)=>{
     const m=/^(\d+) (-?\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$/u.exec(line);if(!m||Number(m[1])!==index)throw invalid();
     const [status,length,flag,scannerOffset,flag310,flag314]=m.slice(2).map(Number);

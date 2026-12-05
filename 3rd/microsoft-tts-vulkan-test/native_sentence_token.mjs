@@ -40,6 +40,15 @@ export function projectNativeSentenceToken(text,index,{mode=0,special=null}={}){
     const attribute=(/[A-Za-z]/u.test(text)?1:0)|(/[0-9]/u.test(text)?2:0);
     return Object.freeze({status:0,type:3,start:0,length:text.length,attribute,flags:0,end:text.length});
   }
+  // 汉字连续词只接受已逐字核对的区间与组合，并保守排除任何特殊词前缀。
+  if(index===0&&special&&/^[A-Za-z0-9\u4e00-\u9fa5]+$/u.test(text)&&/[\u4e00-\u9fa5]/u.test(text)&&
+     (text.charCodeAt(0)>=0x4e00||text.length===2)){
+    matchNativeSentenceSpecial('A',special); // 同时校验两组词表的格式和排序。
+    if(!special.entries.some((entry)=>text.startsWith(entry))){
+      const attribute=1|(/[0-9]/u.test(text)?2:0);
+      return Object.freeze({status:0,type:3,start:0,length:text.length,attribute,flags:0,end:text.length});
+    }
+  }
   const code=text.charCodeAt(index);
   // 原分支排除字母数字、空白和引号；表情预识别具有更高优先级。
   if(special&&isNativeSentenceEmoticonText(text)&&text.length-index>1&&/^[!#$%&()*+,\-./:;<=>?@[\\\]^_`{|}~][\x01-\x7f]*$/u.test(text.slice(index))){

@@ -59,3 +59,12 @@ test('空白后 ASCII 词从非零光标开始，检查语言特殊词',()=>{
   assert.throws(()=>projectNativeSentenceToken('A foo',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
   assert.throws(()=>projectNativeSentenceToken('A,abc',2,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
 });
+
+test('受限汉字连续词检查数字属性和原特殊词前缀',()=>{
+  const special={entries:['特殊'],alternatives:[]};
+  assert.deepEqual(projectNativeSentenceToken('甲乙A1',0,{special}),{status:0,type:3,start:0,length:4,attribute:3,flags:0,end:4});
+  assert.deepEqual(projectNativeSentenceToken('A甲',0,{special}),{status:0,type:3,start:0,length:2,attribute:1,flags:0,end:2});
+  assert.throws(()=>projectNativeSentenceToken('特殊词',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('甲乙。',0,{special}),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+  assert.throws(()=>projectNativeSentenceToken('甲乙',0),{code:'NATIVE_SENTENCE_TOKEN_UNCOVERED'});
+});
