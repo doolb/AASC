@@ -52,3 +52,5 @@
 受限多字单词编码器实验用 `npm run compare:han-word-encoder -- <同次参考目录>`；仅默认语速、2–8 字单候选普通词，排除数字、一/不、重复字与轻声。编码器张量一致不代表 CPU 与 Wine 波形数值完全一致。
 
 英文跨语言映射隔离对照可用 `AASC_TTS_TEXT=hello npm run capture:cross-pron-map-probe` 采集，再执行 `npm run compare:cross-pron-map -- <参考目录>`；仅接受小写单英文词，资源、授权及参考数据留在本机。该探针不代表完整英文前处理或生产合成。
+
+受限已分词英文研究对照可用 `npm run compare:english-word-encoder -- <跨语言探针参考目录>`；仅覆盖小写词典词和默认语速。它不验证全文分词或音频等价，实际 CPU 合成已出现长度差异。
