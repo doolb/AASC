@@ -1,5 +1,8 @@
 ### 工程构建日志
 
+- ✅ [2026-12-06] 重新编译 `withserver` APK（含 `RemoteModelManager` 按文件 SHA-256 硬链接增量复用）并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
+  - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,687 字节，SHA-256 `a6557a7fb7fafe13f0c7aceb8c4e40add370b15dcc45a18951328e7b3dc80b86`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-06 11:07:06`）；本次为纯构建与安装操作，无新增代码或配置变更。
+
 - ✅ [2026-12-06] 重新编译 `withserver` APK（含 Android 端 `<think>` 过滤期间 5 秒空心跳防网关超时）并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
   - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,700 字节，SHA-256 `aa137b2d8827f3cc27833b35972a46b6ab0d5c9729169f5e74a993258efcaebd`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-06 09:31:09`）；本次为纯构建与安装操作，无新增代码或配置变更。
 
@@ -17,6 +20,10 @@
   - 更新 `.gitignore`、`docs/design/project-structure.md`、`docs/spec/project-structure.md`。
 
 ### Intel 桌面 LLM v2 推理内核
+
+- ✅ [2026-12-06] 修复服务端 `aasc-vision-worker` OCR 前后处理与 Android 显示端不一致导致大图边缘裁字、碎框的问题。
+  - 修改 `src/native/gpu-inference/vision-worker.cpp`：`det` 缩放对齐 Android `OcrImageScale` + `detectorScale`（`shortSide=0` 时短边 `< 736` 放大至 736，大图保持原分辨率做 32 对齐不再压成 960）；`db_extract_boxes` 补齐 `2×2` 形态学膨胀、8-连通域与框内概率均值 `>= 0.5` 过滤；`rec` 固定为与 Android 一致的 `48×320` 右补 0（消除 Vulkan 显存池反复重建）。
+  - 验收：`npm run prepare:gpu-inference` 编译并更新正式运行资源；实测 `1080×2220` 真实云游戏截图（38 框），完整精准识别 `"删除"`、`"按游玩时长"`、`"异环-1.2版本"`、`"云手机"`、`"原神-至冬开放"` 及全部 `"上次打开：..."` 行；`npm run test:gpu-inference`（28/28）通过。同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
 
 - ✅ [2026-12-06] Android 端 `RemoteModelManager` 支持按文件 SHA-256 增量复用未变更权重，避免修改 `config.json` / `llm_config.json` 等小配置时触发 500 MB+ 整包重下。
   - 修改 `src/apps/android-display/app/src/main/java/com/aasc/display/RemoteModelManager.kt`：新增 `tryReuseExistingFile`，准备 `staging` 目录时对当前 `directory` 中大小与 SHA-256 匹配的未变更文件优先经 `Files.createLink` 硬链接复用（失败降级 `copyTo`），跳过网络下载并保留完整原子回滚能力。

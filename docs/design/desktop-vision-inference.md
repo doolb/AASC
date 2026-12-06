@@ -33,6 +33,7 @@
     - `ocr_rec 48×320`：**`84.9 ms`**（提速 **1.90×**，`cosine = 1.000000`）。
   - **自研 OpenGL ES 3.0/3.2 MRT4-FP16**（`backend: "opengl-mrt4-fp16"`，供 PC 及后续移动端复用）：
     - `yolo11n 640` `357.6 ms`（`cos = 0.999999`）、`yolo11s 640` `821.3 ms`、`ocr_det 640` `470.7 ms`（`cos = 0.998077`）、`ocr_cls` `18.8 ms`、`ocr_rec 320` `250.7 ms`；端到端准确识别 `"Hello AASC 2026\nOpenGL MRT4 OCR Test"`。
+  - **2026-12-06 OCR 前后处理对齐 Android 显示端**：`vision-worker.cpp` 对齐 `OcrImageScale`/`detectorScale`（大图不强压 960）、`2×2` 膨胀 + 8-连通域 DB 后处理与固定 `48×320` `rec` 输入；实测 `1080×2220` 云游戏历史长截图（38 个文本框），完整精准识别 `"删除"`、`"按游玩时长"`、`"异环-1.2版本"`、`"云手机"`、`"无限暖暖PC（高配)"`、`"原神-至冬开放"` 及全部 `"上次打开：..."` 时间行。
 - **2026-12-05 初版 NCHW Vulkan 验收**：
   - `yolo11n.onnx` `349.5 ms`（`cosine = 0.99999993`）、`yolo11s.onnx` `963.8 ms`；RapidOCR 真实文字图端到端精准识别 `"Hello AASC 2026\nVulkan GPU OCR Test"`（稳态 `708 ms`）。
 - **回归测试**：`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。

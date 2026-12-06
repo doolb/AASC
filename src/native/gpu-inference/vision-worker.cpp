@@ -255,40 +255,60 @@ void rgb_to_ocr_nchw(const uint8_t* rgb, int w, int h, int pad_w, std::vector<fl
 
 struct OcrRect { int x0, y0, x1, y1; float score; };
 
-// 基于连通域的轻量 DB 后处理与多边形外扩（unclip_ratio=1.6）
+// 与 Android DbPostProcessor.kt 对齐的轻量 DB 后处理（2x2 形态学膨胀 + 8-连通域 + unclip_ratio=1.6）
 std::vector<OcrRect> db_extract_boxes(const std::vector<float>& prob, int w, int h, int orig_w, int orig_h) {
+    const float thresh = 0.3f;
+    std::vector<uint8_t> bin(size_t(w) * h, 0);
+    for (size_t i = 0; i < bin.size(); ++i) bin[i] = (prob[i] > thresh) ? 1 : 0;
+
+    // 2x2 膨胀（对齐 OpenCV Imgproc.dilate(ones(2,2))，连接同行字符间 1px 弱概率缝隙）
+    std::vector<uint8_t> dil(size_t(w) * h, 0);
+    for (int y = 0; y < h; ++y) {
+        int y1 = std::min(y + 1, h - 1);
+        for (int x = 0; x < w; ++x) {
+            int x1 = std::min(x + 1, w - 1);
+            dil[size_t(y) * w + x] = (bin[size_t(y) * w + x] | bin[size_t(y) * w + x1] |
+                                      bin[size_t(y1) * w + x] | bin[size_t(y1) * w + x1]);
+        }
+    }
+
     std::vector<uint8_t> vis(size_t(w) * h, 0);
     std::vector<OcrRect> rects;
     std::vector<int> q;
-    const float thresh = 0.3f;
-    const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
+    const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+    const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             int idx = y * w + x;
-            if (vis[idx] || prob[idx] <= thresh) continue;
+            if (vis[idx] || !dil[idx]) continue;
             q.clear();
             q.push_back(idx);
             vis[idx] = 1;
             int min_x = x, max_x = x, min_y = y, max_y = y;
-            double sum_p = 0.0;
             for (size_t head = 0; head < q.size(); ++head) {
                 int cur = q[head];
                 int cy = cur / w, cx = cur - cy * w;
-                sum_p += prob[cur];
                 if (cx < min_x) min_x = cx;
                 if (cx > max_x) max_x = cx;
                 if (cy < min_y) min_y = cy;
                 if (cy > max_y) max_y = cy;
-                for (int d = 0; d < 4; ++d) {
-                    int nx = cx + dx4[d], ny = cy + dy4[d];
+                for (int d = 0; d < 8; ++d) {
+                    int nx = cx + dx8[d], ny = cy + dy8[d];
                     if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                     int ni = ny * w + nx;
-                    if (!vis[ni] && prob[ni] > thresh) { vis[ni] = 1; q.push_back(ni); }
+                    if (!vis[ni] && dil[ni]) { vis[ni] = 1; q.push_back(ni); }
                 }
             }
             int bw = max_x - min_x + 1, bh = max_y - min_y + 1;
-            float mean_p = static_cast<float>(sum_p / std::max<size_t>(1, q.size()));
-            if (bw < 3 || bh < 3 || mean_p < 0.5f) continue;
+            if (bw < 3 || bh < 3) continue;
+            // 按包围盒区域内原始概率均值过滤（对齐 DbPostProcessor.scoreBox >= 0.5）
+            double sum_p = 0.0;
+            for (int by = min_y; by <= max_y; ++by) {
+                const float* row = prob.data() + size_t(by) * w;
+                for (int bx = min_x; bx <= max_x; ++bx) sum_p += row[bx];
+            }
+            float mean_p = static_cast<float>(sum_p / double(bw * bh));
+            if (mean_p < 0.5f) continue;
             // DB unclip 膨胀距离 = area * unclip_ratio / perimeter
             float area = float(bw * bh);
             float perim = 2.0f * float(bw + bh);
@@ -492,17 +512,17 @@ int main() {
                 std::string derr;
                 if (!decode_image_file(image_path, img, derr)) throw std::runtime_error(derr);
 
-                // 1. 计算 32 对齐的检测尺寸
+                // 1. 对齐 Android OcrImageScale + RapidOcrEngine.detectorScale 计算 32 对齐检测尺寸
                 float scale = 1.0f;
+                int smin = std::min(img.width, img.height);
                 if (short_side > 0) {
-                    int smin = std::min(img.width, img.height);
                     if (smin > short_side) scale = float(short_side) / float(smin);
                 } else {
-                    int smax = std::max(img.width, img.height);
-                    if (smax > 960) scale = 960.0f / float(smax);
+                    // 自动模式：仅短边 < 736 时放大到 736，大图保持原分辨率做 32 对齐，避免压小导致边缘裁字
+                    if (smin < 736) scale = 736.0f / float(smin);
                 }
-                int det_w = std::max(32, (static_cast<int>(std::round(img.width * scale)) + 16) / 32 * 32);
-                int det_h = std::max(32, (static_cast<int>(std::round(img.height * scale)) + 16) / 32 * 32);
+                int det_w = std::max(32, static_cast<int>(std::round(img.width * scale / 32.0f)) * 32);
+                int det_h = std::max(32, static_cast<int>(std::round(img.height * scale / 32.0f)) * 32);
 
                 std::vector<uint8_t> det_rgb;
                 resize_rgb_bilinear(img, det_w, det_h, det_rgb);
@@ -549,17 +569,17 @@ int main() {
                         crop.rgb.swap(rot);
                     }
 
-                    // 3. 文本识别 rec (48 高动态宽，宽度向上对齐 16)
-                    int rec_rw = std::clamp(static_cast<int>(std::ceil(48.0f * cw / std::max(1, ch))), 8, 1024);
-                    int rec_pw = std::max(32, ((rec_rw + 15) / 16) * 16);
+                    // 3. 文本识别 rec（对齐 Android RecognitionDecoder：固定 48x320 右侧补 0，且复用 Vulkan 显存池零重建）
+                    constexpr int REC_W = 320;
+                    int rec_rw = std::clamp(static_cast<int>(std::ceil(48.0f * cw / std::max(1, ch))), 1, REC_W);
                     std::vector<uint8_t> rec_rgb;
                     resize_rgb_bilinear(crop, rec_rw, 48, rec_rgb);
                     std::vector<float> rec_in, rec_out;
                     std::vector<int64_t> rec_odims;
-                    rgb_to_ocr_nchw(rec_rgb.data(), rec_rw, 48, rec_pw, rec_in);
+                    rgb_to_ocr_nchw(rec_rgb.data(), rec_rw, 48, REC_W, rec_in);
                     bool rec_ok = use_gles
-                        ? ocr_rec_gl->run(rec_in.data(), {1, 3, 48, rec_pw}, rec_out, rec_odims)
-                        : ocr_rec_vk->run(rec_in.data(), {1, 3, 48, rec_pw}, rec_out, rec_odims);
+                        ? ocr_rec_gl->run(rec_in.data(), {1, 3, 48, REC_W}, rec_out, rec_odims)
+                        : ocr_rec_vk->run(rec_in.data(), {1, 3, 48, REC_W}, rec_out, rec_odims);
                     if (!rec_ok || rec_odims.size() != 3) continue;
 
                     // 4. CTC 贪心解码（index 0 为 blank）
