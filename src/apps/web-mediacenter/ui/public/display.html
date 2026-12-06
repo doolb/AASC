@@ -407,8 +407,7 @@
 
     <label class="display-mmd-lighting-shadow" data-mmd-production-only=""><input id="mmdArCameraMotionPlayback" type="checkbox" checked=""><span>相机动作</span></label>
     <label class="display-mmd-lighting-field" data-mmd-production-only=""><span>相机动作进度 <output id="mmdArCameraMotionTime">--:-- / --:--</output></span><progress id="mmdArCameraMotionProgress" max="1" value="0"></progress></label>
-    <label class="mind-basic-field" data-mmd-production-only=""><span>刚体求解器</span><select id="mmdArPhysicsSolver"><option value="ammo">Ammo（默认）</option><option value="xpbd">XPBD</option></select></label>
-    <p id="mmdArPhysicsSolverStatus" class="mind-basic-note" role="status" data-mmd-production-only="">Ammo</p>
+    <p id="mmdArPhysicsSolverStatus" class="mind-basic-note" role="status" data-mmd-production-only="">WASM SIMD（高速PGS）</p>
     <label class="mind-basic-field" data-mmd-production-only=""><span>纠错基准 Hz <output id="mmdArPhysicsStabilityReferenceValue">45 Hz</output></span><input id="mmdArPhysicsStabilityReference" type="range" min="3" max="180" step="1" value="45"></label>
     <p id="mmdArPhysicsStabilityReferenceHint" class="mind-basic-note" data-mmd-production-only="">Ammo 使用纠错频率，XPBD 使用每帧子步数。</p>
 

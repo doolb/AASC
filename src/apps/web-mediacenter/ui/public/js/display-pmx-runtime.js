@@ -421,10 +421,8 @@ export function createDisplayPmxRuntime({ canvas, onStatus = () => {}, onProgres
     let pendingInitialMotionHelper = null;
     let motionSwitchMesh = null;
     let physicsEnabled = true;
-    let physicsSolver = 'ammo';
-    function normalizePhysicsSolver(value) {
-    return ['xpbd', 'three-xpbd'].includes(value) ? 'xpbd' : 'ammo';
-}
+    let physicsSolver = 'wasm-pgs';
+    function normalizePhysicsSolver() { return 'wasm-pgs'; }
     const setPhysicsSolver = (value) => { physicsSolver = normalizePhysicsSolver(value); return physicsSolver; };
     const getPhysicsSolverState = () => {
         const physics = helper.current?.objects?.get(currentMesh)?.physics;

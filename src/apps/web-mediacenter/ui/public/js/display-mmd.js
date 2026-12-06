@@ -663,10 +663,8 @@
         return state.motionPlaybackEnabled;
     }
 
-    let physicsSolver = 'ammo';
-    function normalizePhysicsSolver(value) {
-    return ['xpbd', 'three-xpbd'].includes(value) ? 'xpbd' : 'ammo';
-}
+    let physicsSolver = 'wasm-pgs';
+    function normalizePhysicsSolver() { return 'wasm-pgs'; }
     // 初始偏好在首次加载前读取，面板恢复无需异步重载，避免和“启用物理”恢复互相抢锁。
     try {
         const key = 'aasc.display.mmd.physicsSolver.v1', saved = localStorage.getItem(key);

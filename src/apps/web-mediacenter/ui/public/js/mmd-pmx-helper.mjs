@@ -7,6 +7,7 @@ import { instrumentPhysics } from './mmd-performance.mjs';
  * 使用完全相同的 VMD、IK、grant 更新流程。
  */
 import { hasMmdPhysics } from './mmd-ammo-physics.mjs';
+import { ensureWasmPgsPhysics } from './mmd-wasm-pgs-physics.mjs';
 
 const DEFAULT_PMX_PHYSICS_FPS = 90;
 
@@ -176,7 +177,7 @@ export async function createPmxMotionHelper({
     ensurePhysics,
     physicsEnabled = true,
     physicsFps = DEFAULT_PMX_PHYSICS_FPS,
-    physicsSolver = 'ammo'
+    physicsSolver = 'wasm-pgs'
 }) {
     const commonOptions = {
         mesh,
@@ -197,18 +198,17 @@ export async function createPmxMotionHelper({
     }
 
     try {
-        if (physicsSolver !== 'xpbd') await ensurePhysics();
+        await ensureWasmPgsPhysics();
         return {
-            helper: buildMotionHelper({ ...commonOptions, physics: true }),
+            helper: buildMotionHelper({ ...commonOptions, physicsSolver: 'wasm-pgs', physics: true }),
             physicsEnabled: true,
             physicsError: null
         };
     } catch (error) {
-        if (physicsSolver !== 'ammo') throw error;
         return {
             helper: buildMotionHelper({ ...commonOptions, physics: false }),
             physicsEnabled: false,
-            physicsError: error instanceof Error ? error : new Error('Ammo 物理初始化失败')
+            physicsError: error instanceof Error ? error : new Error('WASM PGS 物理初始化失败')
         };
     }
 }

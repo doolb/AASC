@@ -2,62 +2,31 @@
 (function exposeMmdPhysicsControls(root) {
     'use strict';
     function initialize() {
-        const select = document.getElementById('mmdArPhysicsSolver');
         const status = document.getElementById('mmdArPhysicsSolverStatus');
         const toggle = document.getElementById('displayMmdPhysicsEnabled');
         const baseline = document.getElementById('mmdArPhysicsStabilityReference');
         const baselineOutput = document.getElementById('mmdArPhysicsStabilityReferenceValue');
         const fps = document.getElementById('displayMmdPhysicsFps');
         const hint = document.getElementById('mmdArPhysicsStabilityReferenceHint');
-        if (!select || !toggle || !status) return;
-        const key = 'aasc.display.mmd.physicsSolver.v1';
-        let switching = false;
+        if (!toggle || !status) return;
         const refresh = () => {
-            const solver = root.DisplayMmd?.getPhysicsSolver?.() || 'ammo';
-            const xpbd = solver === 'xpbd';
-            select.value = solver;
-            if (fps) fps.disabled = xpbd;
+            if (fps) fps.disabled = false;
             if (baseline) {
-                baseline.setAttribute('aria-label', xpbd ? '每帧子步数' : '关节纠错基准频率');
+                baseline.setAttribute('aria-label', '关节纠错基准频率');
                 const heading = baselineOutput?.parentElement?.firstChild;
-                if (heading?.nodeType === 3) heading.nodeValue = xpbd ? '每帧子步数 ' : '纠错基准 Hz ';
-                if (baselineOutput) baselineOutput.textContent = baseline.value + (xpbd ? ' 子步' : ' Hz');
+                if (heading?.nodeType === 3) heading.nodeValue = '纠错基准 Hz ';
+                if (baselineOutput) baselineOutput.textContent = baseline.value + ' Hz';
             }
-            if (hint) hint.textContent = xpbd
-                ? '基准数值作为每帧子步数，每子步 1 轮；物理 Hz 不参与 XPBD。'
-                : '按基准频率换算关节纠错强度；弹簧、质量、阻尼沿用 PMX。';
+            if (hint) hint.textContent = '按基准频率换算关节纠错强度；弹簧、质量、阻尼沿用 PMX。';
             const solverState = root.DisplayMmd?.getPhysicsSolverState?.();
-            const name = xpbd ? 'XPBD · 每帧 ' + (baseline?.value || '--') + ' 子步' : 'Ammo';
+            const name = solverState?.backend === 'scalar' ? 'WASM 标量（PGS）' : 'WASM SIMD（高速PGS）';
             const running = solverState?.running === true;
             status.textContent = name + (running
-                ? ' · 物理耗时 ' + Number(solverState.frameMs || 0).toFixed(2) + ' ms'
+                ? ' · ' + Number(solverState.bodyCount || 0) + ' 刚体 · 物理耗时 ' + Number(solverState.frameMs || 0).toFixed(2) + ' ms'
                 : toggle.checked ? ' · 物理未运行' : ' · 物理已关闭');
         };
         document.getElementById('displayMmdCanvas')?.addEventListener('mmd-performance', () => {
-            if (!switching && !toggle.disabled && !select.disabled) refresh();
-        });
-        select.addEventListener('change', async () => {
-            if (switching) return;
-            switching = true;
-            const enabled = toggle.disabled;
-            const localControls = [...document.querySelectorAll('#mmdArLocalAssets button, #mmdArLocalAssets input, #mmdArLocalAssets select')];
-            const previousDisabled = localControls.map(control => control.disabled);
-            localControls.forEach(control => { control.disabled = true; });
-            select.disabled = true; toggle.disabled = true;
-            status.textContent = '正在重建物理…';
-            try {
-                const next = select.value === 'xpbd' ? 'xpbd' : 'ammo';
-                if (await root.DisplayMmd?.setPhysicsSolver?.(next) !== true) throw new Error('切换失败，已保留原方式');
-                try { root.localStorage.setItem(key, next); }
-                catch (error) { /* 本次选择仍可使用。 */ }
-                refresh();
-            } catch (error) {
-                refresh();
-                status.textContent += ' · ' + (error.message || '切换失败');
-            } finally {
-                localControls.forEach((control, index) => { control.disabled = previousDisabled[index]; });
-                select.disabled = false; toggle.disabled = enabled; switching = false;
-            }
+            if (!toggle.disabled) refresh();
         });
         baseline?.addEventListener('input', () => queueMicrotask(refresh));
         baseline?.addEventListener('change', () => queueMicrotask(refresh));
@@ -77,7 +46,7 @@
             let current = input.checked;
             input.addEventListener('change', async () => {
                 const next = input.checked;
-                const controls = [input, select, ...document.querySelectorAll('#mmdArLocalAssets button, #mmdArLocalAssets input, #mmdArLocalAssets select')];
+                const controls = [input, ...document.querySelectorAll('#mmdArLocalAssets button, #mmdArLocalAssets input, #mmdArLocalAssets select')];
                 const disabled = controls.map(control => control.disabled);
                 controls.forEach(control => { control.disabled = true; });
                 try {

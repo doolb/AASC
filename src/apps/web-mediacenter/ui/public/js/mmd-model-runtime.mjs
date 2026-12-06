@@ -1,3 +1,4 @@
+import { ensureWasmPgsPhysics } from './mmd-wasm-pgs-physics.mjs';
 /* PMX 运行时模块：状态由主实例访问器持有，资源不复制。 */
 export function createPmxModelResources(context) {
     const { MMDAnimationHelper, THREE, applyShadowFlags, clearFallback, clearPmxPhysicsMotion, configureLocalLoader, createModelRotationPivot, createPmxMotionHelper, disposeCurrentModel, disposeObject, ensureAmmoPhysics, fitCameraToModel, fitShadowCamera, getWebPhysicsStepOptions, helper, isSameOriginMmdAsset, lightingState, normalizeModel, onProgress, onStatus, physicsGate, prepareMotionSwitch, preparePmxLightingMaterial, resetModelRotation, scene, setPmxFillShadowMode, setPmxMotionPlaybackEnabled, setPmxRimLights, stagePmxMesh, startRendering, stopMotion, syncPhysicsWind, validateLocalModel, waitForManagedLoad } = context;
@@ -247,7 +248,7 @@ export function createPmxModelResources(context) {
             const prepared = await prepareMotionSwitch({
                 mesh, oldHelper: previousHelper,
                 createHelper: () => createMotionHelper(mesh, clip, profile.playMode, false),
-                ensurePhysics: context.physicsSolver === 'xpbd' ? async () => {} : ensureAmmoPhysics, physicsEnabled: context.physicsEnabled, physicsSolver: context.physicsSolver,
+                ensurePhysics: ensureWasmPgsPhysics, physicsEnabled: context.physicsEnabled, physicsSolver: 'wasm-pgs',
                 physicsFps: lightingState.physicsFps, playbackEnabled: context.motionPlaybackEnabled,
                 isCurrent, canRestore: () => !context.disposed && mesh === context.currentMesh && helper.current === previousHelper,
                 onStage: (phase) => report({ phase, indeterminate: true })

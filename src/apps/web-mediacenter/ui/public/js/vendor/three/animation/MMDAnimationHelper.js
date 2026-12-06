@@ -1,4 +1,4 @@
-import { XpbdPmxPhysics } from '../../../mmd-xpbd-physics.mjs';
+import { WasmPgsPmxPhysics } from '../../../mmd-wasm-pgs-physics.mjs';
 import {
 	AnimationMixer,
 	Object3D,
@@ -6,7 +6,6 @@ import {
 	Vector3
 } from 'three';
 import { CCDIKSolver } from '../animation/CCDIKSolver.js';
-import { MMDPhysics } from '../animation/MMDPhysics.js';
 
 /**
  * MMDAnimationHelper handles animation of MMD assets loaded by MMDLoader
@@ -718,22 +717,11 @@ class MMDAnimationHelper {
 	}
 
 	_createMMDPhysics( mesh, params ) {
-        if (params.physicsSolver === 'xpbd') return new XpbdPmxPhysics(mesh,
-            mesh.geometry.userData.MMD.rigidBodies, mesh.geometry.userData.MMD.constraints, params);
-
-
-		if ( MMDPhysics === undefined ) {
-
-			throw new Error( 'THREE.MMDPhysics: Import MMDPhysics.' );
-
-		}
-
-		return new MMDPhysics(
-			mesh,
-			mesh.geometry.userData.MMD.rigidBodies,
-			mesh.geometry.userData.MMD.constraints,
-			params );
-
+        return new WasmPgsPmxPhysics(
+            mesh,
+            mesh.geometry.userData.MMD.rigidBodies,
+            mesh.geometry.userData.MMD.constraints,
+            params );
 	}
 
 	/*
