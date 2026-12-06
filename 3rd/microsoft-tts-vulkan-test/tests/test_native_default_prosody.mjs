@@ -38,3 +38,12 @@ test('首停顿插在首个发音词前，保留引号/冒号的原链顺序和�
   if(text==='"')assert.deepEqual(result.groups,[{start:0,end:4}]);
  }
 });
+
+test('提供停顿配置后独立投影第3次0fb704后续静音词位置与时长',()=>{
+ const silenceConfig={durations:[0,0,10000,70,120,350,250,350],scalePercent:100,overrideDuration:0};
+ const result=projectNativeDefaultProsody([word('甲'),word(',',1,1),word('乙'),word('?',1,6)],[1,0,1,0],{silenceConfig});
+ assert.deepEqual(result.subsequentSilences,[
+  {index:2,owner:1,level:6,duration:250},
+  {index:5,owner:3,level:7,duration:350}
+ ]);
+});

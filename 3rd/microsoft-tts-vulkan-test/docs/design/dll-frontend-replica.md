@@ -1209,3 +1209,7 @@ plain多段已接通后，继续完整韵律目标。只读原0f2100/0f2284/0f28
 原URL/email规范化输出11/5词，原POS对子词使用主语言词典（T/P可命中，H/S/example/com为空），不能继续使用原文本英文跨语言候选。应分离原文本POS识别、规范化子词候选语言与最终发音语言，先主词典、再原外语/大小写/混语提供器，并保持FCS读取的初始来源。
 
 原词典折叠0x053f30已穷举全BMP 65535码元对照：拉丁块仅U+0130（İ）与JS toLowerCase不同（原函数保长映射为i，JS展开为i+0307），其余70处差异为较新Unicode区块。工作线程`native_han_frontend_worker.mjs`统一收敛到单一`loadNativeMixedContextEncoder`实例承载单段与plain多段，消除旧`native_english_phrase_encoder.mjs`漂移；服务准入同步放开已6/6严格对照通过的重音拉丁、连字符词、内部点号缩写及URL/email，保留超长单段/表情/XML拒绝保护。独立运行仍只读模型资源、不调用Wine/DLL/SDK；模型、授权和采样不提交。
+
+### 后续静音配置加载与阶段位置/时长独立投影
+
+原每段4次 `0fb704` 调用对应固定语义：第1次（`ready=0, pending=0`）在首个发音词前插入首静音；第2次（`ready=1, pending=1`）在标点/句尾定级前无新增；第3次（`ready=1, pending=1`）在 `applyNativeSentenceEnd` 定级后，按模型目录 `2052.INI` 的 `[SilenceLength]` 配置（`start=100`、`values=[0,0,10000,70,120,350,250,350,0]`）经 `buildNativeSilenceEvents` 与 `applyNativeSilenceFull` 在每个非零时长词后插入 `kind=3` 静音词；第4次（`ready=1, pending=0`）无新增。新增 `native_silence_config.mjs` 独立解析 `2052.INI`，将后续静音位置与时长接入 `native_default_prosody.mjs`、`native_mixed_context_encoder.mjs` 和 `compare_plain_request_encoder.mjs` 严格核验。

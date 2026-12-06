@@ -1,11 +1,13 @@
-/** 原普通晓晓模板的标点/句尾状态连接；不接受锁、special或结构化对象。 */
+/** 原普通晓晓模板的标点/句尾状态与后续静音位置/时长连接；不接受锁、special或结构化对象。 */
 import {applyNativePunctuationChain}from'./native_punctuation_chain.mjs';
 import {applyNativeQuoteChain}from'./native_quote_chain.mjs';
 import {applyNativeSentenceEnd}from'./native_sentence_end.mjs';
 import{buildNativeQuoteRanges}from'./native_quote_ranges.mjs';
 import{isNativeNormalizedHanAttribute}from'./native_normalized_origins.mjs';
+import{buildNativeSilenceEvents}from'./native_silence_events.mjs';
+import{applyNativeSilenceFull}from'./native_silence_full.mjs';
 const invalid=()=>new Error('默认中文韵律入口无效或未覆盖');
-export function projectNativeDefaultProsody(classified,syllables,{normalizedOrigins=false,quotePatterns=[]}={}){
+export function projectNativeDefaultProsody(classified,syllables,{normalizedOrigins=false,quotePatterns=[],silenceConfig=null}={}){
   if(!Array.isArray(classified)||!classified.length||classified.length>127||!Array.isArray(syllables)||syllables.length!==classified.length)throw invalid();
   const prefix={kind:3,subtype:-1,skip:1,special:0,attributeType:-1,guardA:0,guardB:0,hasPron:1,state:5,level:7,marker:0,stateLocked:0};
   const lexical=classified.map((word,index)=>{
@@ -21,5 +23,16 @@ export function projectNativeDefaultProsody(classified,syllables,{normalizedOrig
   const beforeQuote=processed.map((word,index)=>({kind:word.kind,pronNonempty:word.hasPron,syllables:syllableSequence[index],state:word.state,level:word.level,marker:word.marker,stateLocked:word.stateLocked,guardB:word.guardB}));
   const groups=buildNativeQuoteRanges(quoteWords,quotePatterns),quoted=applyNativeQuoteChain(beforeQuote,groups,10000);
   const ended=applyNativeSentenceEnd(processed.map((word,index)=>({...word,...quoted[index],pronPointer:word.hasPron,boundary:0,boundaryLocked:0})),0);
-  return {beforeQuote,afterQuote:quoted,groups,initialSilenceIndex,words:ended.filter((_,index)=>index!==initialSilenceIndex),initial,processed,options};
+  let subsequentSilences=null;
+  if(silenceConfig!==null){
+    // 原第3次0fb704在句尾定级后按2052.INI配置为非零时长词追加kind=3静音词。
+    const silenceWords=ended.map((word,index)=>({
+      id:index,owner:-1,kind:word.kind,state:word.state,level:word.level,duration:0,linked:0,
+      skip:word.skip,pronPointer:word.pronPointer,language:2052,marker:word.marker,text:quoteWords[index].text,
+      input:{explicitDuration:0,overrideFlag:0,hasAttribute:false,parent:'none',pronNonempty:Boolean(word.hasPron),special:false}
+    }));
+    const events=buildNativeSilenceEvents(silenceWords,silenceConfig),afterSilence=applyNativeSilenceFull(silenceWords,events);
+    subsequentSilences=Object.freeze(afterSilence.map((word,index)=>word.id<0?Object.freeze({index,owner:word.owner,level:word.level,duration:word.duration}):null).filter(Boolean));
+  }
+  return {beforeQuote,afterQuote:quoted,groups,initialSilenceIndex,subsequentSilences,words:ended.filter((_,index)=>index!==initialSilenceIndex),initial,processed,options};
 }

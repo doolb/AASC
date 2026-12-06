@@ -29,22 +29,35 @@ export function compareNativePlainRequest(directory,models=path.join(project,'..
  assert.deepEqual(readCasePronunciationReference(directory).filter(event=>event.call===19).map(event=>{assert.equal(event.status,0);return{text:event.text,attribute:event.flags,value:event.lex===0?Number(event.scope):event.scope};}),segments.flatMap(segment=>segment.fcsAttributes));
  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8'));
  if(manifest.initialSilenceTrace){
-  const stages=readInitialSilenceReference(directory),fresh=stages.filter(stage=>stage.ready===0&&stage.pending===0&&stage.aux===0),fields=({kind,skip,pronPointer,language,text})=>({kind,skip,pronPointer,language,text});
-  assert.equal(fresh.length,segments.length,'原首次静音调用段数不一致');
-  for(let index=0;index<fresh.length;index++){
-   const stage=fresh[index],n=segments[index];assert.equal(stage.mode,0);assert.equal(stage.status,0);assert.equal(stage.config.start,100);assert.equal(stage.config.values[7],350);
-   assert.deepEqual(stage.before.map(fields),n.initialSilenceInput,'原首次静音实际候选字段不一致');
-   const expected=[...n.initialSilenceInput];expected.splice(n.initialSilenceIndex,0,{kind:3,skip:1,pronPointer:1,language:2052,text:' '});
-   assert.deepEqual(stage.after.map(fields),expected,'原首停顿插入位置或词链不一致');
-  }
-  for(const stage of stages)if(!fresh.includes(stage)){
-   assert.equal(stage.mode,0);assert.equal(stage.status,0);
-   assert.deepEqual(stage.after.filter(word=>word.id>=0),stage.before,'原后续静音调用改变已有词身份或字段');
-   for(const word of stage.after.filter(word=>word.id<0))assert.deepEqual(fields(word),{kind:3,skip:1,pronPointer:1,language:2052,text:' '},'原后续静音插入了未知种类');
+  const stages=readInitialSilenceReference(directory),freshIdx=stages.map((stage,index)=>stage.ready===0&&stage.pending===0&&stage.aux===0?index:-1).filter(index=>index>=0),fields=({kind,skip,pronPointer,language,text})=>({kind,skip,pronPointer,language,text});
+  assert.equal(freshIdx.length,segments.length,'原首次静音调用段数不一致');
+  for(let index=0;index<segments.length;index++){
+   const startIdx=freshIdx[index],endIdx=index+1<freshIdx.length?freshIdx[index+1]:stages.length,segStages=stages.slice(startIdx,endIdx),n=segments[index];
+   assert.equal(segStages.length,4,`原第${index}段0fb704调用次数不是4次`);
+   const [s0,s1,s2,s3]=segStages;
+   assert.equal(s0.mode,0);assert.equal(s0.status,0);
+   if(n.silenceConfig){assert.equal(s0.config.start,n.silenceConfig.start);assert.deepEqual(s0.config.values,n.silenceConfig.values);}
+   else {assert.equal(s0.config.start,100);assert.equal(s0.config.values[7],350);}
+   assert.deepEqual(s0.before.map(fields),n.initialSilenceInput,'原首次静音实际候选字段不一致');
+   const afterInitial=[...n.initialSilenceInput];afterInitial.splice(n.initialSilenceIndex,0,{kind:3,skip:1,pronPointer:1,language:2052,text:' '});
+   assert.deepEqual(s0.after.map(fields),afterInitial,'原首停顿插入位置或词链不一致');
+   // stage 1 (定级前) 与 stage 3 (pending=0) 均不得插入新静音词。
+   assert.equal(s1.mode,0);assert.equal(s1.status,0);assert.equal(s1.ready,1);assert.equal(s1.pending,1);
+   assert.deepEqual(s1.after,s1.before,`原第${index}段第2次静音调用出现意外插入`);
+   // stage 2 (句尾定级后) 严格核验每个后续静音词的精确插入位置与配置。
+   assert.equal(s2.mode,0);assert.equal(s2.status,0);assert.equal(s2.ready,1);assert.equal(s2.pending,1);
+   if(n.silenceConfig){assert.equal(s2.config.start,n.silenceConfig.start);assert.deepEqual(s2.config.values,n.silenceConfig.values);}
+   assert.deepEqual(s2.before.map(fields),afterInitial,`原第${index}段第3次静音入口词链不一致`);
+   assert.ok(Array.isArray(n.subsequentSilences),`原第${index}段缺少独立后续静音投影`);
+   const expectedStage2=[...afterInitial];
+   for(const silence of n.subsequentSilences)expectedStage2.splice(silence.index,0,{kind:3,skip:1,pronPointer:1,language:2052,text:' '});
+   assert.deepEqual(s2.after.map(fields),expectedStage2,`原第${index}段后续静音插入位置不一致`);
+   assert.equal(s3.mode,0);assert.equal(s3.status,0);assert.equal(s3.ready,1);assert.equal(s3.pending,0);
+   assert.deepEqual(s3.after,s3.before,`原第${index}段第4次静音调用出现意外插入`);
   }
  }
  assertNativeEncoderChunks(directory,segments);
- return{segments:segments.length,codeUnits:request.text.length,encoderIds:segments.reduce((sum,segment)=>sum+segment.ids.length,0),matched:true,scope:'原plain请求独立DOM/分段、来源、完整POS、类别、发音/默认韵律/变调及逐段编号和速度张量；后续静音节点位置尚未独立投影，完整结构与音频差异继续复刻'};
+ return{segments:segments.length,codeUnits:request.text.length,encoderIds:segments.reduce((sum,segment)=>sum+segment.ids.length,0),matched:true,scope:'原plain请求独立DOM/分段、来源、完整POS、类别、发音/默认韵律/变调、首/后续静音位置与时长及逐段编号和速度张量；复杂结构/锁与音频差异继续复刻'};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{if(!process.argv[2])throw new Error('请提供同次完整参考目录');console.log(JSON.stringify(compareNativePlainRequest(process.argv[2],process.argv[3])));}

@@ -3794,4 +3794,39 @@ POS规范化子词：
   同次原全部POS入口/出口、候选、来源写回/FCS、后端、韵律及声学张量
   既有188参考、28请求多段/引号、真实服务回归必须保留
   完整质量前保留Wine默认与CPU experimental
+
+### 后续静音配置与位置/时长投影伪代码
+
+```text
+loadNativeSilenceConfig(directory):
+  读取 directory/2052.INI 的 [SilenceLength] 区段
+  解析并校验 8 个非负 uint32 键：
+    WordBoundary, IntermPhraseBoundary, NonPuncIntonationPhraseBoundary,
+    ParalStructIntonationPhraseBoundary, IntonationPhraseBoundary,
+    SentenceBoundary, SpeakSessionStart, SpeakSessionEnd
+  返回冻结对象：
+    start = SpeakSessionStart
+    end = SpeakSessionEnd
+    values = [WordBoundary, IntermPhraseBoundary, 10000, NonPuncIntonationPhraseBoundary,
+              ParalStructIntonationPhraseBoundary, SentenceBoundary, IntonationPhraseBoundary,
+              SentenceBoundary, 0]
+    durations = values.slice(0, 8)
+    scalePercent = SpeakSessionStart
+    overrideDuration = 0
+
+projectNativeDefaultProsody(classified, syllables, { normalizedOrigins, quotePatterns, silenceConfig }):
+  ...（保持首静音、标点链、引号链、句尾链）
+  若提供 silenceConfig：
+    由 ended 构造带 id/skip/pronPointer/language/level/input 的词链
+    events = buildNativeSilenceEvents(words, silenceConfig)
+    afterSilence = applyNativeSilenceFull(words, events)
+    subsequentSilences = afterSilence 中 id < 0 的 { index, owner, level, duration }
+
+compareNativePlainRequest 后续静音严格核验：
+  每段必须恰好对应 4 次 0fb704 调用（ready/pending 依次为 0/0, 1/1, 1/1, 1/0）
+  stage 0：核验 config.start/values、before 及首静音插入位置
+  stage 1：核验 0 新增且词链不变
+  stage 2：核验 config.start/values 及 after 与由 subsequentSilences 构造的期望词链逐项一致
+  stage 3：核验 0 新增且词链不变
+```
 ```

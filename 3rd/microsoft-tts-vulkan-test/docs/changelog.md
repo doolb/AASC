@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-06] 独立加载 `2052.INI` 停顿时长表并恢复每段 4 次 `0fb704` 后续静音词精确位置与时长投影。
+  - 新增 `native_silence_config.mjs` 解析模型目录 `2052.INI` 的 `[SilenceLength]` 区段（`SpeakSessionStart=100`、`values=[0,0,10000,70,120,350,250,350,0]`），拒绝缺键、越界与控制字符。
+  - `native_default_prosody.mjs` 与 `native_mixed_context_encoder.mjs` 在 `applyNativeSentenceEnd` 定级后经 `buildNativeSilenceEvents` / `applyNativeSilenceFull` 独立投影第 3 次 `0fb704` 后续静音词的位置、归属词、等级与时长。
+  - `compare_plain_request_encoder.mjs` 升级为严格核验每段 4 次 `0fb704` 调用：stage 0（首静音）、stage 1（0 新增）、stage 2（配置表与后续静音精确位置逐项一致）、stage 3（0 新增）。
+  - 新采集多子句含逗号/分号/引号/圆括号参考 `reference-m2PzwF`（3 段 / 12 阶段 / 8 处后续静音）与既有 5 组首停顿参考（6 段 / 24 阶段 / 7 处后续静音）全部严格一致；6 组新英文 **6/6**、188 基线 **188/188**、Python **31/31**、Node **455/455**、AASC HTTP **10/10** 与内置任务 **6/6** 全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-06] 复刻英文重音/连字符词形、主词典优先级、规范化子词语言与拉丁NLS折叠，统一工作线程主链并扩展服务准入。
   - 新增 `native_english_word_text.mjs`，解耦原始词跨语言POS条件与最终外语发音词形；`native_kind_request.mjs` 对规范化子词固定走主ZhCN词典候选并保留原两阶段POS顺序，主词典已有读音（`U/K/N/T/P` 等）优先保留，混语词典命中仍可后写回；`native_han_phone_codec.mjs` / `native_mixed_context_encoder.mjs` 补齐主语言ASCII读音桥。
   - 修复 `native_english_word_encoder.mjs` 单候选分支孤立重跑EnUS POS导致 `café`（`50:unknown`）失败的问题，统一走跨语言 `contextual(word, tag)` 并回退首候选；`native_case_pronouncer.mjs` / `native_cross_word_pronunciation.mjs` 支持重音与连字符词形。
