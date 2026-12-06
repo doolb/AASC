@@ -87,8 +87,8 @@ aasc-vision-worker (src/native/gpu-inference/vision-worker.cpp)
       → {"type":"ocr","id":"...","imagePath":"...","shortSide":0}
           → 懒加载并缓存 det/cls/rec .onnx 的 VisionVkRuntime + ppocrv6_dict.txt
           → det 对齐 Android OcrImageScale + detectorScale（shortSide=0 时短边 < 736 放大至 736、否则保持原图 32 对齐；shortSide>0 时按短边上限缩小再 32 对齐）
-          → DB 后处理：prob>0.3 二值化 → 2×2 形态学膨胀 → 8-连通域提取 → 框内概率均值>=0.5 过滤 → 中心等比 1.6× 外扩（完全对齐 Android DbPostProcessor.expandAroundCenter）并还原原图坐标
-          → cls 48×192 0/180 方向分类 → rec 固定 48×320 右补 0（对齐 Android RecognitionDecoder，且零重建复用显存池）+ CTC 解码 → 返回与 VisionJson.ocrResult 一致的 JSON
+          → DB 后处理：prob>0.3 二值化 → 2×2 形态学膨胀 → 8-连通域提取 → 凸包 + 最小外接旋转矩形（minAreaRect）→ 旋转四边形内原始概率均值>=0.5 过滤 → 中心等比 1.6× 外扩并还原原图 4 点坐标（完全对齐 Android DbPostProcessor）
+          → 4 点透视裁剪拉正（对齐 Android PerspectiveCropper）→ cls 48×192 0/180 方向分类 → rec 固定 48×320 右补 0（对齐 Android RecognitionDecoder，且零重建复用显存池）+ CTC 解码 → 返回与 VisionJson.ocrResult 一致的 JSON
 
 DesktopVisionExecutor (src/apps/server/modules/vision/desktop-vision-executor.js)
   → 管理 aasc-vision-worker 常驻进程（懒启动、串行队列、超时/崩溃重建、临时图片自动清理）

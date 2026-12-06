@@ -21,9 +21,9 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
-- ✅ [2026-12-06] 修复服务端 `aasc-vision-worker` OCR 前后处理与 Android 显示端不一致导致大图边缘裁字、碎框及 `--chafa` 框高偏大超框的问题。
-  - 修改 `src/native/gpu-inference/vision-worker.cpp`：`det` 缩放对齐 Android `OcrImageScale` + `detectorScale`（`shortSide=0` 时短边 `< 736` 放大至 736，大图保持原分辨率做 32 对齐不再压成 960）；`db_extract_boxes` 补齐 `2×2` 形态学膨胀、8-连通域、框内概率均值 `>= 0.5` 过滤，以及与 Android `DbPostProcessor.expandAroundCenter` 完全一致的中心 1.6× 等比外扩；`rec` 固定为与 Android 一致的 `48×320` 右补 0（消除 Vulkan 显存池反复重建）。
-  - 验收：`npm run prepare:gpu-inference` 编译并更新正式运行资源；实测 `1080×2220` 真实云游戏截图（38 框），框高由 ~70px 恢复为与显示端一致的 `22~42px`，完整精准识别 `"删除"`、`"按游玩时长"`、`"异环-1.2版本"`、`"云手机"`、`"原神-至冬开放"` 及全部 `"上次打开：..."` 行；`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
+- ✅ [2026-12-06] 修复服务端 `aasc-vision-worker` OCR 前后处理与 Android 显示端不一致导致大图边缘裁字、碎框、`--chafa` 框高偏大及斜向图标误检大框的问题。
+  - 修改 `src/native/gpu-inference/vision-worker.cpp`：`det` 缩放对齐 Android `OcrImageScale` + `detectorScale`（`shortSide=0` 时短边 `< 736` 放大至 736，大图保持原分辨率做 32 对齐不再压成 960）；`db_extract_boxes` 补齐 `2×2` 形态学膨胀、8-连通域、纯 C++ 凸包 + 最小外接旋转矩形（`minAreaRect`）、旋转四边形内原始概率均值 `>= 0.5` 过滤、中心 1.6× 等比外扩（完全对齐 Android `DbPostProcessor`）与 4 点双线性透视裁剪拉正（对齐 `PerspectiveCropper`）；`rec` 固定为与 Android 一致的 `48×320` 右补 0（消除 Vulkan 显存池反复重建）。
+  - 验收：`npm run prepare:gpu-inference` 编译并更新正式运行资源；实测 `1080×2220` 真实云游戏截图（37 框），左下角原神图标误检大框彻底消除，框高恢复为与显示端一致的 `22~42px`，完整精准识别 `"删除"`、`"按游玩时长"`、`"异环-1.2版本"`、`"云手机"`、`"原神-至冬开放"` 及全部 `"上次打开：..."` 行；`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
 
 - ✅ [2026-12-06] Android 端 `RemoteModelManager` 支持按文件 SHA-256 增量复用未变更权重，避免修改 `config.json` / `llm_config.json` 等小配置时触发 500 MB+ 整包重下。
   - 修改 `src/apps/android-display/app/src/main/java/com/aasc/display/RemoteModelManager.kt`：新增 `tryReuseExistingFile`，准备 `staging` 目录时对当前 `directory` 中大小与 SHA-256 匹配的未变更文件优先经 `Files.createLink` 硬链接复用（失败降级 `copyTo`），跳过网络下载并保留完整原子回滚能力。

@@ -253,10 +253,124 @@ void rgb_to_ocr_nchw(const uint8_t* rgb, int w, int h, int pad_w, std::vector<fl
     }
 }
 
-struct OcrRect { int x0, y0, x1, y1; float score; };
+struct OcrPt { float x, y; };
+struct OcrQuad { OcrPt pts[4]; float score; };
 
-// 与 Android DbPostProcessor.kt 对齐的轻量 DB 后处理（2x2 形态学膨胀 + 8-连通域 + unclip_ratio=1.6）
-std::vector<OcrRect> db_extract_boxes(const std::vector<float>& prob, int w, int h, int orig_w, int orig_h) {
+static std::vector<OcrPt> convex_hull(std::vector<OcrPt>& pts) {
+    if (pts.size() <= 2) return pts;
+    std::sort(pts.begin(), pts.end(), [](const OcrPt& a, const OcrPt& b) {
+        return a.x != b.x ? a.x < b.x : a.y < b.y;
+    });
+    auto cross = [](const OcrPt& o, const OcrPt& a, const OcrPt& b) {
+        return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    };
+    std::vector<OcrPt> h;
+    h.reserve(pts.size() * 2);
+    for (const auto& p : pts) {
+        while (h.size() >= 2 && cross(h[h.size() - 2], h.back(), p) <= 0.0f) h.pop_back();
+        h.push_back(p);
+    }
+    size_t lower = h.size();
+    for (int i = static_cast<int>(pts.size()) - 2; i >= 0; --i) {
+        const auto& p = pts[i];
+        while (h.size() > lower && cross(h[h.size() - 2], h.back(), p) <= 0.0f) h.pop_back();
+        h.push_back(p);
+    }
+    if (h.size() > 1) h.pop_back();
+    return h;
+}
+
+// 对齐 Android OcrGeometry.orderClockwise：按左上、右上、右下、左下排列
+static void order_clockwise_quad(OcrPt pts[4]) {
+    float cx = 0.25f * (pts[0].x + pts[1].x + pts[2].x + pts[3].x);
+    float cy = 0.25f * (pts[0].y + pts[1].y + pts[2].y + pts[3].y);
+    std::sort(pts, pts + 4, [&](const OcrPt& a, const OcrPt& b) {
+        return std::atan2(a.y - cy, a.x - cx) < std::atan2(b.y - cy, b.x - cx);
+    });
+    int tl = 0;
+    for (int i = 1; i < 4; ++i) {
+        float si = pts[i].x + pts[i].y, st = pts[tl].x + pts[tl].y;
+        if (si < st || (si == st && (pts[i].y < pts[tl].y || (pts[i].y == pts[tl].y && pts[i].x < pts[tl].x)))) {
+            tl = i;
+        }
+    }
+    OcrPt tmp[4];
+    for (int i = 0; i < 4; ++i) tmp[i] = pts[(tl + i) % 4];
+    for (int i = 0; i < 4; ++i) pts[i] = tmp[i];
+}
+
+// 零 OpenCV 依赖最小外接旋转矩形（对凸包每条边投影求最小面积）
+static bool min_area_rect(const std::vector<OcrPt>& hull, OcrPt out_pts[4], float& out_w, float& out_h) {
+    if (hull.size() < 3) return false;
+    float best_area = 1e30f;
+    size_t m = hull.size();
+    for (size_t i = 0; i < m; ++i) {
+        const OcrPt& p0 = hull[i];
+        const OcrPt& p1 = hull[(i + 1) % m];
+        float dx = p1.x - p0.x, dy = p1.y - p0.y;
+        float len = std::hypot(dx, dy);
+        if (len < 1e-5f) continue;
+        float ux = dx / len, uy = dy / len;
+        float vx = -uy, vy = ux;
+        float min_u = 1e30f, max_u = -1e30f, min_v = 1e30f, max_v = -1e30f;
+        for (const auto& p : hull) {
+            float u = p.x * ux + p.y * uy;
+            float v = p.x * vx + p.y * vy;
+            if (u < min_u) min_u = u;
+            if (u > max_u) max_u = u;
+            if (v < min_v) min_v = v;
+            if (v > max_v) max_v = v;
+        }
+        float rw = max_u - min_u, rh = max_v - min_v;
+        float area = rw * rh;
+        if (area < best_area) {
+            best_area = area;
+            out_w = rw;
+            out_h = rh;
+            out_pts[0] = {min_u * ux + min_v * vx, min_u * uy + min_v * vy};
+            out_pts[1] = {max_u * ux + min_v * vx, max_u * uy + min_v * vy};
+            out_pts[2] = {max_u * ux + max_v * vx, max_u * uy + max_v * vy};
+            out_pts[3] = {min_u * ux + max_v * vx, min_u * uy + max_v * vy};
+        }
+    }
+    return best_area < 1e29f;
+}
+
+// 计算旋转四边形内部原始概率均值（对齐 Android DbPostProcessor.scoreBox）
+static float score_quad(const std::vector<float>& prob, int w, int h, const OcrPt pts[4]) {
+    int x0 = w - 1, x1 = 0, y0 = h - 1, y1 = 0;
+    for (int i = 0; i < 4; ++i) {
+        x0 = std::min(x0, std::clamp(static_cast<int>(std::floor(pts[i].x)), 0, w - 1));
+        x1 = std::max(x1, std::clamp(static_cast<int>(std::ceil(pts[i].x)), 0, w - 1));
+        y0 = std::min(y0, std::clamp(static_cast<int>(std::floor(pts[i].y)), 0, h - 1));
+        y1 = std::max(y1, std::clamp(static_cast<int>(std::ceil(pts[i].y)), 0, h - 1));
+    }
+    double sum = 0.0;
+    int cnt = 0;
+    for (int py = y0; py <= y1; ++py) {
+        float fy = float(py);
+        const float* row = prob.data() + size_t(py) * w;
+        for (int px = x0; px <= x1; ++px) {
+            float fx = float(px);
+            bool pos = false, neg = false;
+            for (int e = 0; e < 4; ++e) {
+                const OcrPt& a = pts[e];
+                const OcrPt& b = pts[(e + 1) & 3];
+                float c = (b.x - a.x) * (fy - a.y) - (b.y - a.y) * (fx - a.x);
+                if (c > 0.0f) pos = true;
+                else if (c < 0.0f) neg = true;
+            }
+            if (!(pos && neg)) {
+                sum += row[px];
+                cnt++;
+            }
+        }
+    }
+    return cnt > 0 ? static_cast<float>(sum / cnt) : 0.0f;
+}
+
+// 与 Android DbPostProcessor.kt 完全对齐的 DB 后处理（2x2 膨胀 + 8-连通域 + minAreaRect + 中心 1.6x 外扩）
+std::vector<OcrQuad> db_extract_boxes(const std::vector<float>& prob, int w, int h, int orig_w, int orig_h) {
     const float thresh = 0.3f;
     std::vector<uint8_t> bin(size_t(w) * h, 0);
     for (size_t i = 0; i < bin.size(); ++i) bin[i] = (prob[i] > thresh) ? 1 : 0;
@@ -273,8 +387,9 @@ std::vector<OcrRect> db_extract_boxes(const std::vector<float>& prob, int w, int
     }
 
     std::vector<uint8_t> vis(size_t(w) * h, 0);
-    std::vector<OcrRect> rects;
+    std::vector<OcrQuad> quads;
     std::vector<int> q;
+    std::vector<OcrPt> boundary;
     const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
     const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     for (int y = 0; y < h; ++y) {
@@ -282,56 +397,103 @@ std::vector<OcrRect> db_extract_boxes(const std::vector<float>& prob, int w, int
             int idx = y * w + x;
             if (vis[idx] || !dil[idx]) continue;
             q.clear();
+            boundary.clear();
             q.push_back(idx);
             vis[idx] = 1;
-            int min_x = x, max_x = x, min_y = y, max_y = y;
             for (size_t head = 0; head < q.size(); ++head) {
                 int cur = q[head];
                 int cy = cur / w, cx = cur - cy * w;
-                if (cx < min_x) min_x = cx;
-                if (cx > max_x) max_x = cx;
-                if (cy < min_y) min_y = cy;
-                if (cy > max_y) max_y = cy;
+                bool is_edge = (cx == 0 || cx == w - 1 || cy == 0 || cy == h - 1);
                 for (int d = 0; d < 8; ++d) {
                     int nx = cx + dx8[d], ny = cy + dy8[d];
                     if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                     int ni = ny * w + nx;
-                    if (!vis[ni] && dil[ni]) { vis[ni] = 1; q.push_back(ni); }
+                    if (!dil[ni]) { if (d < 4) is_edge = true; }
+                    else if (!vis[ni]) { vis[ni] = 1; q.push_back(ni); }
                 }
+                if (is_edge) boundary.push_back({float(cx), float(cy)});
             }
-            int bw = max_x - min_x + 1, bh = max_y - min_y + 1;
-            if (bw < 3 || bh < 3) continue;
-            // 按包围盒区域内原始概率均值过滤（对齐 DbPostProcessor.scoreBox >= 0.5）
-            double sum_p = 0.0;
-            for (int by = min_y; by <= max_y; ++by) {
-                const float* row = prob.data() + size_t(by) * w;
-                for (int bx = min_x; bx <= max_x; ++bx) sum_p += row[bx];
-            }
-            float mean_p = static_cast<float>(sum_p / double(bw * bh));
+            if (q.size() < 9 || boundary.size() < 4) continue;
+            auto hull = convex_hull(boundary);
+            OcrPt rect_pts[4];
+            float rw = 0.0f, rh = 0.0f;
+            if (!min_area_rect(hull, rect_pts, rw, rh)) continue;
+            if (std::min(rw, rh) < 3.0f) continue;
+            order_clockwise_quad(rect_pts);
+            float mean_p = score_quad(prob, w, h, rect_pts);
             if (mean_p < 0.5f) continue;
-            // 与 Android DbPostProcessor.expandAroundCenter 完全一致的中心 1.6x 等比外扩（保持框高宽比不变）
-            float cx = 0.5f * float(min_x + max_x + 1);
-            float cy = 0.5f * float(min_y + max_y + 1);
-            float half_w = 0.5f * float(bw) * 1.6f;
-            float half_h = 0.5f * float(bh) * 1.6f;
-            float x0_m = std::clamp(cx - half_w, 0.0f, float(w - 1));
-            float y0_m = std::clamp(cy - half_h, 0.0f, float(h - 1));
-            float x1_m = std::clamp(cx + half_w, 0.0f, float(w - 1));
-            float y1_m = std::clamp(cy + half_h, 0.0f, float(h - 1));
+
+            // 中心 1.6x 等比外扩并还原到原图坐标（完全对齐 DbPostProcessor.expandAroundCenter）
+            float cx = 0.25f * (rect_pts[0].x + rect_pts[1].x + rect_pts[2].x + rect_pts[3].x);
+            float cy = 0.25f * (rect_pts[0].y + rect_pts[1].y + rect_pts[2].y + rect_pts[3].y);
             float sx = float(orig_w) / float(w);
             float sy = float(orig_h) / float(h);
-            int ox0 = std::clamp(static_cast<int>(std::round(x0_m * sx)), 0, orig_w - 1);
-            int oy0 = std::clamp(static_cast<int>(std::round(y0_m * sy)), 0, orig_h - 1);
-            int ox1 = std::clamp(static_cast<int>(std::round(x1_m * sx)), ox0 + 1, orig_w);
-            int oy1 = std::clamp(static_cast<int>(std::round(y1_m * sy)), oy0 + 1, orig_h);
-            if (ox1 - ox0 >= 4 && oy1 - oy0 >= 4) rects.push_back({ox0, oy0, ox1, oy1, mean_p});
+            OcrQuad out_q;
+            out_q.score = mean_p;
+            for (int i = 0; i < 4; ++i) {
+                float ex = std::clamp(cx + (rect_pts[i].x - cx) * 1.6f, 0.0f, float(w - 1));
+                float ey = std::clamp(cy + (rect_pts[i].y - cy) * 1.6f, 0.0f, float(h - 1));
+                out_q.pts[i] = {ex * sx, ey * sy};
+            }
+            quads.push_back(out_q);
+            if (quads.size() >= 1000) break;
+        }
+        if (quads.size() >= 1000) break;
+    }
+    auto min_y_of = [](const OcrQuad& q) {
+        return std::min({q.pts[0].y, q.pts[1].y, q.pts[2].y, q.pts[3].y});
+    };
+    auto min_x_of = [](const OcrQuad& q) {
+        return std::min({q.pts[0].x, q.pts[1].x, q.pts[2].x, q.pts[3].x});
+    };
+    std::sort(quads.begin(), quads.end(), [&](const OcrQuad& a, const OcrQuad& b) {
+        float ay = min_y_of(a) / 10.0f, by = min_y_of(b) / 10.0f;
+        if (ay != by) return ay < by;
+        return min_x_of(a) < min_x_of(b);
+    });
+    return quads;
+}
+
+// 4 点双线性透视裁剪拉正（对齐 Android PerspectiveCropper.crop，矩形四边形等价于 warpPerspective）
+static RgbImage perspective_crop_quad(const RgbImage& src, const OcrQuad& q) {
+    auto dist = [](const OcrPt& a, const OcrPt& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+    int cw = std::max(1, static_cast<int>(std::max(dist(q.pts[0], q.pts[1]), dist(q.pts[2], q.pts[3]))));
+    int ch = std::max(1, static_cast<int>(std::max(dist(q.pts[0], q.pts[3]), dist(q.pts[1], q.pts[2]))));
+    RgbImage out{cw, ch, std::vector<uint8_t>(size_t(cw) * ch * 3, 0)};
+    const OcrPt& p0 = q.pts[0];
+    const OcrPt& p1 = q.pts[1];
+    const OcrPt& p2 = q.pts[2];
+    const OcrPt& p3 = q.pts[3];
+    float inv_w = (cw > 1) ? (1.0f / float(cw - 1)) : 0.0f;
+    float inv_h = (ch > 1) ? (1.0f / float(ch - 1)) : 0.0f;
+    for (int y = 0; y < ch; ++y) {
+        float v = float(y) * inv_h;
+        float lx = p0.x + (p3.x - p0.x) * v;
+        float ly = p0.y + (p3.y - p0.y) * v;
+        float rx = p1.x + (p2.x - p1.x) * v;
+        float ry = p1.y + (p2.y - p1.y) * v;
+        for (int x = 0; x < cw; ++x) {
+            float u = float(x) * inv_w;
+            float sx = lx + (rx - lx) * u;
+            float sy = ly + (ry - ly) * u;
+            int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+            float fx = sx - float(x0), fy = sy - float(y0);
+            int cx0 = std::clamp(x0, 0, src.width - 1), cx1 = std::clamp(x0 + 1, 0, src.width - 1);
+            int cy0 = std::clamp(y0, 0, src.height - 1), cy1 = std::clamp(y0 + 1, 0, src.height - 1);
+            const uint8_t* s00 = src.rgb.data() + (size_t(cy0) * src.width + cx0) * 3;
+            const uint8_t* s10 = src.rgb.data() + (size_t(cy0) * src.width + cx1) * 3;
+            const uint8_t* s01 = src.rgb.data() + (size_t(cy1) * src.width + cx0) * 3;
+            const uint8_t* s11 = src.rgb.data() + (size_t(cy1) * src.width + cx1) * 3;
+            float w00 = (1.0f - fx) * (1.0f - fy), w10 = fx * (1.0f - fy);
+            float w01 = (1.0f - fx) * fy,          w11 = fx * fy;
+            uint8_t* dp = out.rgb.data() + (size_t(y) * cw + x) * 3;
+            for (int c = 0; c < 3; ++c) {
+                float val = w00 * s00[c] + w10 * s10[c] + w01 * s01[c] + w11 * s11[c];
+                dp[c] = static_cast<uint8_t>(std::clamp(std::round(val), 0.0f, 255.0f));
+            }
         }
     }
-    std::sort(rects.begin(), rects.end(), [](const OcrRect& a, const OcrRect& b) {
-        if (std::abs(a.y0 - b.y0) > 12) return a.y0 < b.y0;
-        return a.x0 < b.x0;
-    });
-    return rects;
+    return out;
 }
 
 void emit_json(const json& j) {
@@ -539,18 +701,13 @@ int main() {
                     : ocr_det_vk->run(det_in.data(), {1, 3, det_h, det_w}, det_out, det_odims);
                 if (!det_ok) throw std::runtime_error("RapidOCR 检测推理失败");
 
-                auto rects = db_extract_boxes(det_out, det_w, det_h, img.width, img.height);
+                auto quads = db_extract_boxes(det_out, det_w, det_h, img.width, img.height);
                 json boxes_json = json::array();
                 std::string full_text;
 
-                for (const auto& r : rects) {
-                    int cw = r.x1 - r.x0, ch = r.y1 - r.y0;
-                    RgbImage crop{cw, ch, std::vector<uint8_t>(size_t(cw) * ch * 3)};
-                    for (int y = 0; y < ch; ++y) {
-                        std::memcpy(crop.rgb.data() + size_t(y) * cw * 3,
-                                    img.rgb.data() + (size_t(r.y0 + y) * img.width + r.x0) * 3,
-                                    size_t(cw) * 3);
-                    }
+                for (const auto& q : quads) {
+                    RgbImage crop = perspective_crop_quad(img, q);
+                    int cw = crop.width, ch = crop.height;
 
                     // 2. 方向分类 cls (48x192)
                     int cls_rw = std::clamp(static_cast<int>(std::ceil(48.0f * cw / std::max(1, ch))), 1, 192);
@@ -614,7 +771,12 @@ int main() {
                     boxes_json.push_back({
                         {"text", text},
                         {"score", score},
-                        {"points", {{r.x0, r.y0}, {r.x1, r.y0}, {r.x1, r.y1}, {r.x0, r.y1}}}
+                        {"points", {
+                            {q.pts[0].x, q.pts[0].y},
+                            {q.pts[1].x, q.pts[1].y},
+                            {q.pts[2].x, q.pts[2].y},
+                            {q.pts[3].x, q.pts[3].y}
+                        }}
                     });
                 }
 
