@@ -6,13 +6,14 @@
 typedef unsigned(__cdecl *TokenFn)(void *,void *,unsigned,void *);
 static uintptr_t empty_list[2];
 static void *__cdecl get_empty(void *self){(void)self;return empty_list;}
+static unsigned short __cdecl get_language(void *self){(void)self;return 2052;}
 static unsigned char __cdecl get_false(void *self){(void)self;return 0;}
 int main(int argc,char **argv){
  if(argc!=2)return 2;
  HMODULE dll=LoadLibraryA(argv[1]);if(!dll)return 3;
  TokenFn scan=(TokenFn)((char *)dll+0x1b7018);
  uintptr_t methods[24];for(unsigned i=0;i<24;i++)methods[i]=(uintptr_t)get_empty;
- methods[0x60/8]=(uintptr_t)get_false;
+ methods[0x60/8]=(uintptr_t)get_false;methods[0x68/8]=(uintptr_t)get_language;
  uintptr_t language[2]={(uintptr_t)methods,0};
  unsigned index,mode,brackets;char hex[4097];
  while(scanf("%u %u %u %4096s",&index,&mode,&brackets,hex)==4){

@@ -45,7 +45,7 @@ function scanDots(text,start){
  }
  throw invalid();
 }
-export function projectNativeSentenceTokenMachine(text,index,{mode=0,special=null,groupBrackets=false,caseState={upper:0,lower:0}}={}){
+export function projectNativeSentenceTokenMachine(text,index,{mode=0,special=null,groupBrackets=false,caseState={upper:0,lower:0},abbreviation=null,otherListsAbsent=false}={}){
  if(typeof text!=='string'||text.length>65536||!Number.isInteger(index)||index<0||index>text.length||!Number.isInteger(mode)||mode<0||mode>15||typeof groupBrackets!=='boolean'||!caseState||![caseState.upper,caseState.lower].every(value=>value===0||value===1))throw invalid();
  if(index===text.length)return token(index,0,17);
  const code=text.charCodeAt(index);
@@ -83,6 +83,6 @@ export function projectNativeSentenceTokenMachine(text,index,{mode=0,special=nul
  if(nativeSentenceDot(code))return scanDots(text,index);
  if(ordinary.has(code))return token(index,1,ordinary.get(code));
  if(isNativeSentenceSymbol(code))return token(index,1,27,code===0xa7?128:0);
- if(alnum)return scanNativeSentenceWord(text,index,{mode,special,caseState});
+ if(alnum)return scanNativeSentenceWord(text,index,{mode,special,caseState,abbreviation,otherListsAbsent});
  return token(index,1,[0x2024,0x2025,0x203d].includes(code)?12:15);
 }

@@ -3402,3 +3402,103 @@ projectSentenceToken(text,index,mode,resource,state):
     不能将所有type3都当status0；记录fallbackIndex并保留状态语义
     分隔符回退使end==fallbackIndex时不触发该出口查询
 ```
+
+```text
+原sentenceBreak隔离探针首次token调用：
+    已验证input+80语言接口，读取其虚表0..60共13个已存在方法指针
+    指针必须落在固定原DLL映像内，记录相对RVA；不额外调用任何未知方法
+    记录input+88括号开关，另存sentence-language-reference.txt
+    文件写入错误并入既有sentence_special_failed，完整结束清单仍拒绝失败
+    原primary/alternative真实查询和摘要流程保持，追踪前后音频必须一致
+静态分析按实际虚表实现恢复词表groups与getter映射，避免猜错CSentSepInfo接口层
+```
+
+```text
+真实语言虚表确认0..58十二项均为返回已初始化只读词表结构的leaf getter；60=169a0恒false
+    新隔离metadata允许调用上述已逐项静态确认的getter（不是未知getter）
+    每项核验count<=1024，记录count及UTF16哈希，不输出词条内容
+    同时记录token_config是否为空，不记录其地址或内容
+    原primary=58对应原资源非空group9，alternative=50对应group11；其他空组不能凭布局猜索引
+    新严格reader同时核验完整结束计数、13方法、12词表及开关，缺失/残留/非法计数均拒绝
+```
+
+```text
+晓晓真实接口已核验：其他十张词表为空，primary99项/alternative4项，wordMode=false，括号开关=true
+    token_config实际非空，不能把人工空配置当真实Unicode元音语义
+1b6650独立缩写研究（先验收空的Unicode元音配置）：
+    跳过前置数字及单个ASCII逗号/点后的数字，保留原剩余长度条件
+    剩余>=128拒绝；首大写且长度>=3时，原Latin1元音/Y及小写标志决定否定分支
+    Unicode>=256仅在调用方显式提供原配置元音查询时读取；显式null表示人工空配置
+    长度>3且偶数：按字母/原三种点号交替匹配；全大写时写caps标记
+    其他语言/非空额外词表及原大小写词表分支保持未覆盖，不能视为原真实配置全部还原
+```
+
+```text
+1b6650首大写的混合小写/无元音分支纠正：
+    原1b6a72跳转1b6d18，明确将eax设为1，不是识别失败
+    !vowel且含lower -> matched=true，caps保持false，可能没有点号
+    示例BBb、B.c.均属于该肯定分支；不能只凭辅助反编译void返回推断
+    修改后重新严格对照全部人工ASCII及Unicode组合，不筛除初轮1524项差异
+```
+
+```text
+真实Unicode元音配置继续定位1ee684：
+    token_config+8为记录数，+10为20字节记录表，+18字符串池，+20类型GUID
+    隔离记录只保存记录数/类型GUID/记录表摘要，不输出记录或字符串
+    在固定DLL实际配置上逐BMP码元调用原1ee684，记录present/vowel布尔位到忽略缓存
+    采集失败并入既有结束计数；未知容量或缺失配置明确失败
+    后续从现有本地语言资源找到同一类型/表并独立查询，不在运行时读DLL或参考文件
+```
+
+```text
+parseSentenceUnicode(payload):
+    count=u32(0)，随后count条16字节记录，剩余为UTF16字符串池
+    每条codepoint:u32、flags:u16、reserved:u16(必须0)、primaryOffset:u32、secondaryOffset:u32
+    UTF16打包uint32键严格递增，高低代理结构有效；数量/偏移/偶数对齐/NUL终止均有界验证
+    原内存记录为上述16字节后加零u32，逐字节FNV得到原recordHash
+    只在内存解析现有授权语言资源，query(code)有界二分返回冻结值或null，不读DLL/参考
+全BMP参考reader：核验结束计数、原非空配置、263记录/类型GUID/摘要和65536个present/vowel值
+    每码元value=存在位1|元音位2；不允许无存在却有元音，不跳过未知项
+独立缩写unicodeVowel = code => (unicode.query(code)?.flags & 1) != 0
+    晓晓这份配置的全部BMP元音标志为0；仍按实际资源查询，不硬编码全false
+```
+
+```text
+资源键语义纠正：原记录是uint32 UTF16键，不是普通Unicode标量
+    <=ffff为单码元；补充平面为highSurrogate<<16 | lowSurrogate
+    原263条中25条是该打包键，不能按<=10ffff拒绝它们
+    解析验证高/低代理结构；query接受uint32键，未知键返回null，不自动做标量转换
+    原1ee670按uint32比较，顺序及摘要仍严格核验
+```
+
+```text
+真实配置缩写批次：
+    人工样本生成器共享ASCII组合、全非零BMP双上下文和容量边界，共150692项
+    现有句子采集写入独立有界hex输入；原hook复制现有输入上下文
+    原1b6650使用实际语言指针和token_config，逐项保存matched/caps及顺序
+    格式/容量/写入/计数错误并入既有失败标志，不接受半批次
+    比较器要求完整结束清单和相同人工输入，再加载现有语言资源
+    核验额外词表确实为空、语言2052、真实Unicode元音查询，逐项比较且不跳过失败
+```
+
+```text
+词内mode0状态续接（真实晓晓额外词表为空）：
+    对每一码元先按原delimiter/点/撇号谓词尝试一次primary/alternative保护
+    保存原首次内部回退位置和属性，不将探测位置当最终词界
+    状态10普通、20点后、30点内、40撇号、50缩写、60/61数字、66数字后、70/71括号
+    20/50必须注入已验证缩写器；额外词表为空需明确校验，未知配置不得默认通过
+    括号内仅字母且命中实际alternative时含右括号，否则光标回到左括号
+    出口分别保持普通/缩写/数字末点类型、内部标点status1及撇号status2
+    词内大小写观察保留预读副作用；500容量、尾下划线及撇号后重启子串单独处理
+    mode非0的额外回滚保留未覆盖，先与真实mode0全批次逐字段核验
+```
+
+```text
+词内专项批次 = 原150692条缩写输入 + 字母/数字/点/撇号/横线/括号1..4长度组合及人工边界
+    现有隔离writer另写sentence-word-input.txt；原hook用真实语言/config调用原1b7018
+    每项从index0和空大小写状态开始，核验status/type/start/length/attribute/flags/end/upper/lower
+    额外词表/Unicode/primary/alternative由原同次摘要与本地语言资源校验
+    人工空资源同组另走standalone入口；全部输入比较，未知状态计失败，不跳过
+```
+
+本阶段结果：13方法/12词表及实际括号配置严格核验；Unicode263记录摘要和65536查询一致；缩写空/真实配置各150692项，词内专项双路各184080项，真实568417词元事件和旧314419项回归均通过。Python31/Node420及HTTP10/任务6通过。原同文本参考WAV哈希未改变。新mode0词元仅研究入口，外层句界、其他模式、完整服务和音频质量继续实施，不能标记完整复刻或生产可用。

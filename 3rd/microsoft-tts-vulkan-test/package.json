@@ -213,6 +213,13 @@
     "compare:mixed-context-encoder": "node compare_mixed_context_encoder.mjs",
     "prepare:sentence-unicode": "node build_sentence_unicode.mjs",
     "probe:dll-sentence-character": "node probe_dll_sentence_character.mjs",
-    "probe:dll-sentence-machine": "node probe_dll_sentence_machine.mjs"
+    "probe:dll-sentence-machine": "node probe_dll_sentence_machine.mjs",
+    "compare:sentence-language": "node compare_sentence_language.mjs",
+    "probe:dll-sentence-abbreviation": "node probe_dll_sentence_abbreviation.mjs",
+    "compare:sentence-unicode": "node compare_sentence_unicode.mjs",
+    "compare:sentence-abbreviation": "node compare_sentence_abbreviation.mjs",
+    "compare:sentence-machine": "node compare_sentence_machine.mjs",
+    "probe:dll-sentence-words": "node probe_dll_sentence_machine.mjs --words",
+    "compare:sentence-words": "node compare_sentence_words.mjs"
   }
 }

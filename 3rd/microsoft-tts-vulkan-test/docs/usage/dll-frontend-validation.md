@@ -485,4 +485,19 @@ npm run probe:dll-sentence-special
 npm run probe:dll-sentence-machine
 ```
 
-后三项包含全部非零BMP字符的人工上下文，首项字符探针覆盖65536码元和三个分支值。词元机器当前核验人工空资源、普通字符/数字分隔和固定符号；非空模型资源、字母点号、撇号和复杂句界继续移植，尚未接服务拆段。不会因某组样本通过而跳过未覆盖分支；模型、授权和参考产物都仅留本机忽略缓存。
+后三项包含全部非零BMP字符的人工上下文，首项字符探针覆盖65536码元和三个分支值。词元机器当前已核验晓晓实际资源mode0的点号、撇号、缩写和括号状态；复杂外层句界及其他模式继续移植，尚未接服务拆段。不会因某组样本通过而跳过未覆盖分支；模型、授权和参考产物都仅留本机忽略缓存。
+
+真实语言/Unicode/词内专项：
+
+```sh
+npm run probe:dll-sentence-abbreviation
+npm run probe:dll-sentence-words
+npm run capture:sentence-break-probe
+npm run compare:sentence-language -- <同次参考目录>
+npm run compare:sentence-unicode -- <同次参考目录>
+npm run compare:sentence-abbreviation -- <同次参考目录>
+npm run compare:sentence-words -- <同次参考目录>
+npm run compare:sentence-machine -- <同次参考目录>
+```
+
+本阶段Python31/Node420及HTTP10/任务6通过。原旧词元比较器的未覆盖统计仍如实保留，新machine比较器对568417事件及184080词内专项不跳过任何失败。实际Unicode263记录、全BMP及缩写150692项严格通过；不能把这些结果当成外层句界、任意文本或严格音频等价已经完成。

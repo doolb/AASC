@@ -14,10 +14,121 @@ static uint64_t sentence_list_hash(const wchar_t **words,unsigned count){
     if(j>256)sentence_special_failed=1;
   }return hash;
 }
+/* 原1ee684只读配置查询的全BMP参考，数据只留隔离缓存，不参与独立运行。 */
+static void run_sentence_unicode_probe(HMODULE module,void *config,const char *directory){
+  if(!config)return;
+  unsigned count=*(unsigned *)((char *)config+8);unsigned char *records=*(unsigned char **)((char *)config+0x10);
+  if(count>65536||(count&&!records)){sentence_special_failed=1;return;}
+  uint64_t hash=UINT64_C(14695981039346656037);
+  for(unsigned index=0;index<count*20;index++)hash=(hash^records[index])*UINT64_C(1099511628211);
+  char file[2200];snprintf(file,sizeof(file),"%s\\sentence-unicode-reference.txt",directory);FILE *output=fopen(file,"wb");
+  if(!output){sentence_special_failed=1;return;}
+  if(fprintf(output,"records=%u hash=%016llx guid=",count,(unsigned long long)hash)<0)sentence_special_failed=1;
+  for(unsigned index=0;index<16;index++)if(fprintf(output,"%02x",((unsigned char *)config)[0x20+index])<0)sentence_special_failed=1;
+  if(fprintf(output," cases=65536\n")<0)sentence_special_failed=1;
+  typedef unsigned(__cdecl *QueryFn)(void *,unsigned,void *);QueryFn query=(QueryFn)((char *)module+0x1ee684);
+  for(unsigned code=0;code<65536&&!sentence_special_failed;code++){
+    unsigned result[8]={0};unsigned found=query(config,code,result);
+    if(found>1){sentence_special_failed=1;break;}
+    unsigned value=found?(1u|((result[1]&1u)?2u:0u)):0u;
+    if(fputc((int)('0'+value),output)==EOF)sentence_special_failed=1;
+  }
+  if(fputc('\n',output)==EOF||ferror(output))sentence_special_failed=1;
+  if(fclose(output))sentence_special_failed=1;
+}
+/* 使用真实语言及Unicode配置；仅处理共享生成的人工有界输入。 */
+static void run_sentence_abbreviation_probe(HMODULE module,void *input,void *config,const char *directory){
+  char filename[2200];snprintf(filename,sizeof(filename),"%s\\sentence-abbreviation-input.txt",directory);FILE *in=fopen(filename,"rb");
+  snprintf(filename,sizeof(filename),"%s\\sentence-abbreviation-live-reference.txt",directory);FILE *out=fopen(filename,"wb");
+  if(!in||!out){if(in)fclose(in);if(out)fclose(out);sentence_special_failed=1;return;}
+  unsigned count=0;if(fscanf(in,"%u\n",&count)!=1||!count||count>200000)sentence_special_failed=1;
+  if(!sentence_special_failed&&fprintf(out,"cases=%u\n",count)<0)sentence_special_failed=1;
+  typedef unsigned(__cdecl *AbbrFn)(void *,const wchar_t *,unsigned,void *,unsigned char *);
+  AbbrFn match=(AbbrFn)((char *)module+0x1b6650);
+  for(unsigned index=0;index<count&&!sentence_special_failed;index++){
+    char line[2100];wchar_t text[501]={0};if(!fgets(line,sizeof(line),in)){sentence_special_failed=1;break;}
+    size_t n=strcspn(line,"\r\n");if(line[n]!='\n'&&line[n]!='\r'){sentence_special_failed=1;break;}line[n]=0;
+    unsigned length=0;if(strcmp(line,"-")){
+      if(!n||n%4||n/4>500){sentence_special_failed=1;break;}length=(unsigned)(n/4);
+      for(unsigned at=0;at<length;at++){
+        unsigned code=0;for(unsigned digit=0;digit<4;digit++){
+          char c=line[at*4+digit];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))){sentence_special_failed=1;break;}
+          code=(code<<4)|(unsigned)(c<='9'?c-'0':c-'a'+10);
+        }
+        if(sentence_special_failed||!code){sentence_special_failed=1;break;}text[at]=(wchar_t)code;
+      }
+    }
+    if(sentence_special_failed)break;
+    union {uintptr_t align;unsigned char bytes[0x100];} state;memcpy(state.bytes,input,sizeof(state.bytes));
+    unsigned char caps=0;unsigned result=match(state.bytes,text,length,config,&caps);
+    if(result>1||caps>1||fprintf(out,"%u %u %u\n",index,result,caps)<0)sentence_special_failed=1;
+  }
+  if(!sentence_special_failed&&fgetc(in)!=EOF)sentence_special_failed=1;
+  if(ferror(in)||ferror(out))sentence_special_failed=1;
+  if(fclose(in))sentence_special_failed=1;
+  if(fclose(out))sentence_special_failed=1;
+}
+/* 词内人工批次从相同空状态开始；真实语言和配置保持，不保存模型记录。 */
+static void run_sentence_word_probe(void *input,void *config,const char *directory){
+  char filename[2200];snprintf(filename,sizeof(filename),"%s\\sentence-word-input.txt",directory);FILE *in=fopen(filename,"rb");
+  snprintf(filename,sizeof(filename),"%s\\sentence-word-live-reference.txt",directory);FILE *out=fopen(filename,"wb");
+  if(!in||!out){if(in)fclose(in);if(out)fclose(out);sentence_special_failed=1;return;}
+  unsigned count=0;if(fscanf(in,"%u\n",&count)!=1||!count||count>200000)sentence_special_failed=1;
+  if(!sentence_special_failed&&fprintf(out,"cases=%u\n",count)<0)sentence_special_failed=1;
+  for(unsigned index=0;index<count&&!sentence_special_failed;index++){
+    char line[2100];wchar_t text[501]={0};if(!fgets(line,sizeof(line),in)){sentence_special_failed=1;break;}
+    size_t n=strcspn(line,"\r\n");if(line[n]!='\n'&&line[n]!='\r'){sentence_special_failed=1;break;}line[n]=0;
+    unsigned length=0;if(strcmp(line,"-")){
+      if(!n||n%4||n/4>500){sentence_special_failed=1;break;}length=(unsigned)(n/4);
+      for(unsigned at=0;at<length;at++){
+        unsigned code=0;for(unsigned digit=0;digit<4;digit++){
+          char c=line[at*4+digit];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))){sentence_special_failed=1;break;}
+          code=(code<<4)|(unsigned)(c<='9'?c-'0':c-'a'+10);
+        }
+        if(sentence_special_failed||!code){sentence_special_failed=1;break;}text[at]=(wchar_t)code;
+      }
+    }
+    if(sentence_special_failed)break;
+    union {uintptr_t align;unsigned char bytes[0x100];} state,token;memcpy(state.bytes,input,sizeof(state.bytes));memset(&token,0,sizeof(token));
+    *(const wchar_t **)state.bytes=text;*(unsigned *)(state.bytes+8)=length;*(unsigned *)(state.bytes+12)=0;*(unsigned *)(state.bytes+16)=0;
+    *(unsigned *)(state.bytes+0x74)=0;*(unsigned *)(state.bytes+0x78)=0;
+    unsigned status=original_sentence_token(state.bytes,token.bytes,0,config);
+    if(fprintf(out,"%u %u %u %u %u %u %u %u %u %u\n",index,status,*(unsigned *)(token.bytes+8),*(unsigned *)(token.bytes+12),*(unsigned *)(token.bytes+16),*(unsigned *)(token.bytes+20),*(unsigned *)(token.bytes+24),*(unsigned *)(state.bytes+16),*(unsigned *)(state.bytes+0x74),*(unsigned *)(state.bytes+0x78))<0)sentence_special_failed=1;
+  }
+  if(!sentence_special_failed&&fgetc(in)!=EOF)sentence_special_failed=1;
+  if(ferror(in)||ferror(out))sentence_special_failed=1;
+  if(fclose(in))sentence_special_failed=1;
+  if(fclose(out))sentence_special_failed=1;
+}
 static void run_sentence_special_model_probe(void *input,unsigned token_mode,void *token_config){
   sentence_special_done=1;HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
   void *language=input?*(void **)((char *)input+0x80):NULL;uintptr_t *v=language?*(uintptr_t **)language:NULL;char dir[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));
   if(!module||!v||!size||size>=sizeof(dir)){sentence_special_failed=1;return;}
+  /* 只记录已存在虚表的模块内方法偏移，不额外调用未知getter，不输出地址。 */
+  snprintf(filename,sizeof(filename),"%s\\sentence-language-reference.txt",dir);
+  FILE *language_file=fopen(filename,"wb");if(!language_file){sentence_special_failed=1;return;}
+  uintptr_t module_start=(uintptr_t)module;
+  if(fprintf(language_file,"methods=13 lists=12 brackets=%u phoneConfig=%u\n",*(unsigned *)((char *)input+0x88),token_config?1u:0u)<0)sentence_special_failed=1;
+  for(unsigned index=0;index<13;index++){
+    if(v[index]<module_start||v[index]-module_start>=0x5b0000){sentence_special_failed=1;break;}
+    if(fprintf(language_file,"%u %llx\n",index*8,(unsigned long long)(v[index]-module_start))<0)sentence_special_failed=1;
+  }
+  /* 前十二项已逐一反汇编确认是返回只读词表结构的leaf getter。 */
+  typedef void *(__cdecl *ListGetterFn)(void *);
+  for(unsigned index=0;index<12&&!sentence_special_failed;index++){
+    void *list=((ListGetterFn)v[index])(language);
+    if(!list){sentence_special_failed=1;break;}
+    uintptr_t count=*(uintptr_t *)((char *)list+8);const wchar_t **words=*(const wchar_t ***)list;
+    if(count>1024||(count&&!words)){sentence_special_failed=1;break;}
+    uint64_t hash=sentence_list_hash(words,(unsigned)count);
+    if(fprintf(language_file,"list %u %u %016llx\n",index*8,(unsigned)count,(unsigned long long)hash)<0)sentence_special_failed=1;
+  }
+  if(ferror(language_file))sentence_special_failed=1;
+  if(fclose(language_file))sentence_special_failed=1;
+  if(sentence_special_failed)return;
+  run_sentence_unicode_probe(module,token_config,dir);if(sentence_special_failed)return;
+  run_sentence_abbreviation_probe(module,input,token_config,dir);if(sentence_special_failed)return;
+  run_sentence_word_probe(input,token_config,dir);if(sentence_special_failed)return;
   typedef void *(__cdecl *GetFn)(void *);void *primary=((GetFn)v[0x58/8])(language),*alternative=((GetFn)v[0x50/8])(language);
   if(!primary||!alternative){sentence_special_failed=1;return;}
   const wchar_t **words=*(const wchar_t ***)primary,**extras=*(const wchar_t ***)alternative;uintptr_t count=*(uintptr_t *)((char *)primary+8),extra_count=*(uintptr_t *)((char *)alternative+8);
