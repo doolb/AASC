@@ -3,7 +3,7 @@
 ### 局域网设备目录与 STUN
 
 - ✅ [2026-12-06] WPF 新增可选证书目录查询与宿主内网 STUN 配置；目录仅提供可见设备及候选地址，连接仍需宿主现有认证。
-  - 更新 `NativeVideoWindow`、`PluginSessionClient`、`RtcVideoReceiver`、`RemoteSession`，新增 `RelayDirectoryClient.cs` 与 design/spec。WPF Release 构建、插件会话及 UI 回归和 .NET 证书目录互通通过；Windows 视频及宿主身份绑定仍待验证/实现。
+  - 更新 `NativeVideoWindow`、`PluginSessionClient`、`RtcVideoReceiver`、`RemoteSession`，新增 `RelayDirectoryClient.cs` 与 design/spec。WPF 可设置宿主单会话媒体 UDP 端口；Release 构建、插件会话及 UI 回归和 .NET 证书目录互通通过；Windows 视频及宿主身份绑定仍待验证/实现。
 
 ### UU 远程 APK 功能与交互调研
 
@@ -23,6 +23,9 @@
 
 ### 三端文本复制与中文输入转发
 
+- ✅ [2026-12-06] 提升三端转发滚轮速度并改为单帧累加防丢步进，完成打包、分发同步与本机 `61` 部署。
+  - 修改 `src/Shared/InputBridge.cs`（`scrollY` 累加并限幅 `[-127, 127]`）、`src/Client.Wpf/NativeVideoWindow.Input.cs`、`NativeVideoWindow.Ui.cs`（视频区与控制区每格 `120` 统一映射为 `±15` 并在相对模式下直接转发）、`web/index.html`（`#video` 滚轮改为 `×15` 并在相对模式下跳过绝对坐标）、`android/MainActivity.cs`（鼠标滚轮与 `滚↑`/`滚↓` 按钮统一发送 `±15`）及 `tests/InputBridgeSmoke/Program.cs`；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
+  - 全量构建、冒烟、4 视口 UI 回归与 Android Release 签名通过；同步 `withplugin` 与本机 `61`：WPF `version: 2ded42690085`（578 文件，`Client.Wpf.dll` `efa5f8921fd6...`）、`client-web.html`（`4c65b808f268...`）、Android APK（`28202342` 字节，`402559602b4a...`）及 `remote-gamepad.dll`（`224483fdd2a4...`）。
 - ✅ [2026-12-06] 三端新增绝对指针“普通鼠标 / Windows 触屏”切换并修复视频区域相对鼠标模式。
   - 绝对指针切换：WPF（`NativeVideoWindow.xaml`/`Input.cs`/`Tools.cs`/`Ui.cs`）、Web（`web/index.html` `#absolutePointerMode`）与 Android（`MainActivity.cs`/`UnifiedActivity.cs`）在“键盘与鼠标”面板新增“普通鼠标 / Windows 触屏”切换（仅绝对模式启用），接入 `config.set(scope: "input.pointerMode")` 与 `config.current` 权威同步（直连模式经 `auxPlugin` 同步）。
   - 视频区相对鼠标修复：WPF `Media/D3D11VideoHost.cs` 注册前台窗口鼠标原始输入 `WM_INPUT`（`RAWMOUSE`），经 `RawMouseMove` 直接转发硬件相对位移，消除 `WM_MOUSEMOVE` 与 `SetCursorPos` 回中竞态；Web `#video` 响应 `#relative` 复选框，启用 Pointer Lock 并发送 `MouseRelative`。

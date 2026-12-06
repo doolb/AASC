@@ -219,7 +219,7 @@ public partial class NativeVideoWindow
     }
     private void PadDown(object sender,MouseButtonEventArgs e){if(!inputEnabled)return;TouchPad.Focus();padPosition=e.GetPosition(TouchPad);TouchPad.CaptureMouse();e.Handled=true;}
     private void PadUp(object sender,MouseButtonEventArgs e){TouchPad.ReleaseMouseCapture();padPosition=null;e.Handled=true;}
-    private void PadWheel(object sender,MouseWheelEventArgs e){if(!inputEnabled)return;Send(new{type="input.send",kind="Scroll",y=Math.Sign(e.Delta)});e.Handled=true;}
+    private void PadWheel(object sender,MouseWheelEventArgs e){if(!inputEnabled)return;float scaled=ScaleWheelDelta(e.Delta);if(scaled!=0)Send(new{type="input.send",kind="Scroll",y=scaled});e.Handled=true;}
     private void BuildInputTools()
     {
         foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(inputEnabled)Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey});},()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}),repeat:!IsModifierVirtualKey(key.VirtualKey));ShortcutKeys.Children.Add(button);}

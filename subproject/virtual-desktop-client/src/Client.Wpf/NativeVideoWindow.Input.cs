@@ -100,10 +100,16 @@ public partial class NativeVideoWindow
                 Pointer(lParam);break;
             case 0x200:Pointer(lParam);break;
             case 0x20a:case 0x20e:
-                // WM_MOUSEWHEEL 使用屏幕坐标，必须转换，不能直接套用客户区坐标。
+                // WM_MOUSEWHEEL 使用屏幕坐标，必须转换；标准一格 120 映射为 ±15，与触控板及原协议滚轮步进一致。
                 NativePoint point=new(){X=(short)(long)lParam,Y=(short)((long)lParam>>16)};
                 ScreenToClient(video.VideoHandle,ref point);
-                if(CurrentViewport().Map(point.X,point.Y,false,out _,out _))Send(new{type="input.send",kind="Scroll",x=message==0x20e?(short)((long)wParam>>16)/120f:0,y=message==0x20a?(short)((long)wParam>>16)/120f:0});break;
+                if(relativeMouse||CurrentViewport().Map(point.X,point.Y,false,out _,out _))
+                {
+                    short rawDelta=(short)((long)wParam>>16);
+                    float scaled=ScaleWheelDelta(rawDelta);
+                    if(scaled!=0)Send(new{type="input.send",kind="Scroll",x=message==0x20e?scaled:0,y=message==0x20a?scaled:0});
+                }
+                break;
         }
     }
     private VideoViewport CurrentViewport()
@@ -126,6 +132,13 @@ public partial class NativeVideoWindow
             }
         }else Send(new{type="input.send",kind="MouseMove",x,y});
         Button(1,left);Button(2,right);Button(3,middle);Button(4,x1);Button(5,x2);
+    }
+    private static float ScaleWheelDelta(int delta)
+    {
+        if(delta==0)return 0;
+        int scaled=(int)Math.Round(delta/120d*15d);
+        if(scaled==0)scaled=Math.Sign(delta);
+        return Math.Clamp(scaled,-120,120);
     }
     private static bool IsModifierVirtualKey(int code)=>code is 0x10 or 0x11 or 0x12 or 0x14 or 0x5B or 0x5C or 0x90 or 0x91 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
 

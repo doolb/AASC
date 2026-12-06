@@ -91,7 +91,7 @@ internal sealed class InputBridge : IDisposable
     }
     public void Mouse(float dx, float dy, bool left, bool right, bool middle, int scroll = 0)
     {
-        lock (gate) { if (closed) return; pointerActive = pointerLeft = pointerRight = pointerMiddle = false; mouseActive = true; mouseX += dx; mouseY += dy; mouseLeft = left; mouseRight = right; mouseMiddle = middle; scrollY = (sbyte)Math.Clamp(scroll, -127, 127); TrySend(); }
+        lock (gate) { if (closed) return; pointerActive = pointerLeft = pointerRight = pointerMiddle = false; mouseActive = true; mouseX += dx; mouseY += dy; mouseLeft = left; mouseRight = right; mouseMiddle = middle; scrollY = (sbyte)Math.Clamp(scrollY + scroll, -127, 127); TrySend(); }
     }
     public void Gamepad(short buttons, short leftX, short leftY, short rightX, short rightY, byte leftTrigger, byte rightTrigger)
     {

@@ -84,7 +84,7 @@ public sealed class MainActivity : Activity
         keyBar=new ScrollView(this){Visibility=ViewStates.Gone};var keyPanel=ui.Column();keyPanel.SetPadding(ui.Dp(12),ui.Dp(6),ui.Dp(12),ui.Dp(6));var keyRow=ui.Grid(keyPanel,4);
         foreach(var pair in ClientUi.Keys){var key=ui.Button(pair.Label,()=>{});bool isModifier=pair.Scan is 29 or 42 or 54 or 56 or 58 or 57373 or 57400;NativeUi.Hold(key,()=>session?.Key(pair.Scan,true),()=>session?.Key(pair.Scan,false),repeat:!isModifier);ui.Cell(keyRow,key,64);}
         foreach(var pair in new[]{("左键",1),("右键",2),("中键",3)}){var button=ui.Button(pair.Item1,()=>{});NativeUi.Hold(button,()=>session?.Mouse(0,0,pair.Item2==1,pair.Item2==2,pair.Item2==3),()=>session?.Mouse(0,0,false,false,false));ui.Cell(keyRow,button,64);}
-        foreach(var pair in new[]{("滚↑",1),("滚↓",-1)})ui.Cell(keyRow,ui.Button(pair.Item1,()=>session?.Mouse(0,0,false,false,false,pair.Item2)),64);
+        foreach(var pair in new[]{("滚↑",15),("滚↓",-15)})ui.Cell(keyRow,ui.Button(pair.Item1,()=>session?.Mouse(0,0,false,false,false,pair.Item2)),64);
         keyBar.AddView(keyPanel);root.AddView(keyBar,new LinearLayout.LayoutParams(-1,ui.Dp(170)));
         ime=new ImeEditText(this){Alpha=.05f,FocusableInTouchMode=true};root.AddView(ime,new LinearLayout.LayoutParams(ui.Dp(2),ui.Dp(2)));SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);
         inputManager = GetSystemService(InputService) as InputManager;
@@ -391,7 +391,7 @@ public sealed class MainActivity : Activity
             float x=(e.RawX-location[0])/Math.Max(1,surface.Width*surface.ScaleX),y=(e.RawY-location[1])/Math.Max(1,surface.Height*surface.ScaleY);
             // 工具面板和黑边不向宿主发鼠标，防止点击本地按钮时误操作远端。
             if(centerScroll.Visibility==ViewStates.Visible||x<0||x>1||y<0||y>1)return base.DispatchGenericMotionEvent(e);
-            if(e.ActionMasked==MotionEventActions.Scroll){session?.Mouse(0,0,false,false,false,Math.Sign(e.GetAxisValue(Axis.Vscroll)));return true;}
+            if(e.ActionMasked==MotionEventActions.Scroll){session?.Mouse(0,0,false,false,false,Math.Sign(e.GetAxisValue(Axis.Vscroll))*15);return true;}
             if(e.ActionMasked is MotionEventActions.HoverMove or MotionEventActions.Move or MotionEventActions.ButtonPress or MotionEventActions.ButtonRelease){int flags=(int)e.ButtonState;session?.Pointer(x,y,true,(flags&1)!=0,(flags&2)!=0);return true;}
         }
         if (connected && e != null && e.ActionMasked == MotionEventActions.Move && (e.Source & InputSourceType.Joystick) == InputSourceType.Joystick)

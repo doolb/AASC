@@ -60,6 +60,16 @@ WPF IME、长按与剪贴板 (D3D11VideoHost / NativeVideoWindow):
         Web 视频区相对鼠标 (web/index.html):
             #relative 勾选时点击 #video 调用 requestPointerLock()；pointermove 发送 MouseRelative (movementX/Y) 不发送绝对 MouseMove
             取消 #relative / Escape / release() 时调用 exitPointerLock()
+
+    三端滚轮缩放与增量累加:
+        InputBridge.Mouse(..., scroll):
+            scrollY = Clamp(scrollY + scroll, -127, 127) // 单帧内多次滚轮事件累加不覆盖
+        WPF (NativeVideoWindow.Input.cs / Ui.cs):
+            标准每格 120 映射为 ±15（限幅 [-120, 120]，非零小步进至少保留 ±1）；相对模式下直接转发滚轮
+        Web (#video / #pad):
+            统一发送 Math.sign(-event.deltaY) * 15；#relative 勾选时 #video 滚轮不触发绝对 videoPointer
+        Android (MainActivity):
+            实体鼠标滚轮与 滚↑/滚↓ 快捷按钮统一发送 ±15
         TranslateCharCore(ref msg, modifiers):
             转发 WM_CHAR / WM_IME_CHAR / WM_UNICHAR 到统一文本采集逻辑
         WndProc(msg, wParam, lParam):

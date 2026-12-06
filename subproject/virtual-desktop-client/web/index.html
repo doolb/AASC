@@ -669,7 +669,7 @@
   for(const name of ['pointercancel','lostpointercapture'])picture.addEventListener(name,releaseVideoPointer);
   window.addEventListener('blur',releaseVideoPointer);document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseVideoPointer();});
   picture.addEventListener('contextmenu',event=>event.preventDefault());
-  picture.addEventListener('wheel',event=>{if(!videoPointer(event))return;event.preventDefault();input('Scroll',{y:Math.sign(-event.deltaY)});},{passive:false});
+  picture.addEventListener('wheel',event=>{if(!ready)return;if(!byId('relative').checked&&!videoPointer(event))return;event.preventDefault();input('Scroll',{y:Math.sign(-event.deltaY)*15});},{passive:false});
   let lastPhysical='',physicalActive=false;
   setInterval(()=>{
     if(!ready||document.hidden||!document.hasFocus()||window.chrome?.webview||window.AascPlatform)return;

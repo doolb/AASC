@@ -56,3 +56,4 @@
 - **绝对指针普通鼠标/Windows 触屏切换与视频区相对鼠标修复（2026-12-06）**：
   - 绝对指针模式：三端（WPF、Web、Android）均提供“普通鼠标 / Windows 触屏”切换（仅绝对模式可用，默认普通鼠标），复用 `config.set(scope: "input.pointerMode")` 与 `config.current` 同步宿主 `IInputInjection.UseTouchInput`（直连模式经 `auxPlugin` 同步）。
   - 视频区相对鼠标：WPF `D3D11VideoHost` 改用 Win32 `WM_INPUT`（`RAWMOUSE`）读取硬件相对位移，彻底消除 `WM_MOUSEMOVE` 与 `SetCursorPos` 回中竞态；Web `#video` 响应 `#relative` 开关，结合 Pointer Lock 发送 `MouseRelative`。
+  - 滚轮速度优化：`InputBridge.Mouse` 改为累加 `scrollY` 防单帧覆盖；WPF 视频区/控制区、Web `#video` 及 Android 滚轮与快捷按钮统一按每格 `±15` 缩放（与 Web `#pad` 一致）。

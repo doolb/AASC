@@ -24,6 +24,11 @@ UDP 补充：原生 `libstreamer.so` 静态字符串包含 ICE、STUN、TURN、P
 
 界面复盘：重新查看此前授权采集的设备、会话、控制中心、键盘、映射及文件页面截图，核对脱敏线框与页面状态；31 个截图名称或通配引用均可在本地找到，文档链接和网络地址脱敏检查通过。截图仅存本地临时目录，未复制设备地址、桌面内容或用户文件。本轮没有再次控制设备、修改设置或测试功能。
 
+## 2026-12-06 三端滚轮速度提升与增量累加
+
+- 在 `192.168.1.39` 执行 `npm run build`、`DOTNET_ROLL_FORWARD=Major npm test`（`InputBridgeSmoke` 新增 `ScrollY == 15` 校验）、`DOTNET_ROLL_FORWARD=Major npm run test:ui`（4 视口 Chromium `errors: []`）、`npm run package:native`（`version: 2ded42690085`，578 文件）及 Android Release APK 构建签名（`apksigner verify` 通过）。
+- 已同步分发目录 `withplugin` 并部署本机 `61`（`install-native-windows.ps1` `passed: true`，`Client.Wpf.dll` SHA-256 `efa5f8921fd6...` 一致）。
+
 ## 2026-12-06 绝对指针触屏切换与视频区相对鼠标修复
 
 - 在 `192.168.1.39` 执行：

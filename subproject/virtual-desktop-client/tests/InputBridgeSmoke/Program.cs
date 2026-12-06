@@ -16,6 +16,8 @@ if (client.Last.InputState.KeyboardState.Value != KeyStateFlags.None) throw new 
 bridge.SetBounds(-1920, 0, 1920, 1080);
 bridge.Pointer(0.5f, 1, true, true);
 if (!client.Last.InputState.LeftPointerState.LeftDown || client.Last.InputState.LeftPointerState.X != -960 || client.Last.InputState.LeftPointerState.Y != 1079) throw new Exception("指针映射不正确");
+bridge.Mouse(0, 0, false, false, false, 15);
+if (client.Last.InputState.MouseState.ScrollY != 15) throw new Exception("滚轮增量未发送");
 bridge.Gamepad(4096, 20000, 0, 0, 0, 0, 0);
 if ((short)client.Last.InputState.GamepadState.Buttons != 4096 || client.Last.InputState.GamepadState.LeftThumbX != 20000) throw new Exception("手柄状态不正确");
 bridge.ReleaseAll();
