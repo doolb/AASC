@@ -117,3 +117,26 @@ Responses.decide(角色, 任务):
 
 会话续接异常伪代码:
     请求或工具批次状态不确定 → 保留当前证据并停止循环 → 用户显式创建新会话后才可继续；不反复请求高层
+
+## 通用游戏导航宿主伪代码（基于 AASC-HIE + 新 Vulkan OCR/YOLO）
+
+```text
+createGameNavAgent(config, options):
+    底层绑定:
+        ocrClient = options.ocrClient ?? new OcrClient({ baseUrl, shortSide })
+        yoloDetector = options.yoloDetector ?? new YoloDetector({ models, backends: [new VisionApiYoloBackend({ baseUrl })] })
+        terrainObserver = options.terrainObserver ?? new TerrainObserver()
+        localizer = options.localizer ?? new Localizer()
+    中层执行 runMiddle():
+        1. 采集当前帧 → 并行或顺序执行 OCR + YOLO（按配置启用）+ TerrainObserver + Localizer
+        2. 若绑定了 NavigationRuntime / 导航包，调用中层规划并生成下一步动作（UI 点击 / 2.5D-3D 摇杆 / 转向 / 绕障）
+        3. 中层可验证动作且非 planOnly → 执行并采集动作后帧验证变化；目标完成则标记 completed=true
+        4. 若页面未知、无匹配步骤、动作无效或连续卡住 → 输出结构化 gap（含 fingerprint, ocrBoxes, detections, terrain, localization, screenshotBase64）
+
+runGameNavLoop(agent, { planOnly, maxRounds, retryGap }):
+    每轮先执行 agent.runMiddle():
+        completed=true 或 (planOnly 且计划就绪) → 直接结束，不调用高层模型
+        存在 gap → 计算现场指纹（页面状态 + 归一化 OCR 文本 + YOLO 类别 + 原因）
+        指纹未变且无新工具结果 → 停止重复上报高层
+        指纹为新缺口 → 上报高层模型，单轮仅接受一个合法受限工具调用（run / tap / back / wait / camera_turn），执行后交还中层复核；planOnly 禁止实机动作
+```

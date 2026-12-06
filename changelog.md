@@ -1,4 +1,14 @@
+### AASC-Agent 与 AASC-HIE 视觉导航
+
+- ✅ [2026-12-06] 为 `aasc-hie` 接入新 Vulkan GPU YOLO 后端（`VisionApiYoloBackend`），增强 3D / 2.5D 地形感知与定位导航（`Localizer`、`TerrainObserver`、`Spatial3dNavigator`），并在 `aasc-agent` 新增通用游戏导航宿主（`game-nav-host.js` / `game-nav-cli.js`）。
+  - 改动文件：`subproject/aasc-hie/src/recognition/yolo-client.js`、`subproject/aasc-hie/src/recognition/terrain-observer.js`、`subproject/aasc-hie/src/recognition/index.js`、`subproject/aasc-hie/src/computation/navigation/localizer.js`、`subproject/aasc-hie/src/computation/navigation/map-navigator.js`、`subproject/aasc-agent/src/game-nav-host.js`、`subproject/aasc-agent/src/game-nav-cli.js`、`subproject/aasc-agent/src/index.js`，同步更新 `subproject/aasc-hie/docs/spec/subprojects-hie.md`、`subproject/aasc-hie/docs/design/subprojects-hie.md`、`subproject/aasc-agent/docs/spec/aasc-agent.md`、`subproject/aasc-agent/docs/design/aasc-agent.md` 与 `goal/aasc-agent.md`。
+  - 验证结果：`aasc-hie` 新增单测 5/5 通过（`test/recognition/vision-api-yolo.test.js`、`test/computation/spatial-3d-localization.test.js`），`aasc-agent` 全量单测 59/59 通过（含新增 `test/game-nav-host.test.js`），`node src/game-nav-cli.js --image /mnt/tmp/infinity_nikki_loading_check.png --short-side 736 --plan-only` 真实串联 `/api/vision/ocr` 与 `/api/vision/yolo` 检出 34 个文本框并输出地形扇区与定位状态。
+
 ### 自研 Vulkan 视觉推理（PC + Android）
+
+- ✅ [2026-12-06] 将 Vulkan 视觉运行时中 `Pow / Div / Sqrt / Erf` 与 FP32 链路标量 `Add(eps)` 保持 NCHW-FP32 执行，规避 Adreno 540 FP16 FTZ 对 `LayerNorm` 的精度折损。
+  - 改动文件：`3rd/tts-server/android-asr/vk_onnx/vision_vk_runtime.cpp`，同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
+  - 回归验证：`node --test tests/desktop-vision-executor.test.js`（1/1）、`npm run test:gpu-inference`（28/28）全通过；`npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `8e3ae0ca12cf33ee99bb3f27444d21e9237918f719f57a30689831ed547569d6`）并安装至 `192.168.1.6:5555`。
 
 - ✅ [2026-12-06] 修复 Android 端原分辨率大图（`1088×2208`）Vulkan OCR 触发高通 Adreno KGSL 2 秒 GPU 看门狗导致 `Vulkan 视觉推理执行失败` 的问题。
   - 改动文件：`3rd/tts-server/android-asr/vk_onnx/vision_vk_runtime.cpp`（当输入 `numel >= 3*512*512` 时每 16 个算子分段提交 CommandBuffer 并同步 Fence，同时重置 DescriptorPool；小图继续单次提交），同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。

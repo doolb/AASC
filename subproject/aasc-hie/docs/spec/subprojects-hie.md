@@ -35,3 +35,44 @@ GameTaskBridge.run(inspectOnly=true) → 向固定游戏脚本传入 --inspect-o
     捕获首屏与候选 → 固定中层适配器匹配同关历史胜利证据及完全一致的棋盘像素
     有可信历史复核布局 → 绑定当前截图摘要，固定求解并独立重放
     识别冲突、未知物件、未验证机制或搜索失败 → 保留证据并报告结构化缺口；不可将候选伪造为已复核
+
+## 新 Vulkan YOLO 后端与 3D/2.5D 地形定位导航伪代码
+
+```text
+VisionApiYoloBackend (src/recognition/yolo-client.js):
+    id = 'vision-api-yolo11'
+    detect(frameBuffer, model, options):
+        POST {AASC_URL || 'https://127.0.0.1:8081'}/api/vision/yolo
+            body = { imageBase64, model: model.modelId || model.id || 'yolo11n', confidence, iou, displayId? }
+        校验 HTTP 2xx 且 payload.status !== 'error'
+        将 detections[{classId, className, confidence, left, top, right, bottom}] 映射为标准检测框:
+            { label, classId, confidence, bbox: [x, y, w, h], center: [cx, cy] }
+
+Localizer (src/computation/navigation/localizer.js):
+    update(observation, map):
+        1. 若 observation.position 有效 → 直接定位，同时更新 yaw（若提供）并检测卡墙
+        2. 否则若 observation.landmarks 命中 map.landmarks（支持多地标置信度加权平均；若含相对偏移 offset 则按 known.position - offset 反推自身位置）→ 定位并更新 yaw
+        3. 否则若 observation.motion 可用 → 按速度 × durationMs 航位推算
+        4. 卡墙检测（stuck）: 若 observation.moving === true 且连续 >= stuckFrameLimit 帧位移 < stuckEpsilon → stuck = true, stuckFrames 递增；否则重置
+        5. 均不可用 → lostFrames++，超过 lostFrameLimit 时 requiresStop = true
+
+TerrainObserver (src/recognition/terrain-observer.js):
+    observe({ detections, depthMap?, imageWidth, imageHeight, position?, yaw?, obstacleLabels? }):
+        1. 将 YOLO 检测框中属于障碍物类别的框按底边 y 占比估算近景距离（越靠底边越近）与水平角度，投影到 [left, center, right] 三个扇区占据度
+        2. 若注入了可选 depthMap（DepthSource 输出的 2D/行均值深度或悬崖/近障标记），融合更新三扇区最小距离与悬崖阻断标记
+        3. 输出:
+            sectors: { left, center, right }（各含 blocked, clearance, obstacleCount）
+            preferredTurn: 'straight' | 'left' | 'right' | 'back'
+            obstacles: 基于当前位置/朝向（若可用）投影出的世界坐标障碍观测数组（可直接传入 NavMeshBuilder）
+
+Spatial3dNavigator (src/computation/navigation/map-navigator.js):
+    generateInstruction(worldState, plan):
+        1. 继承基类世界路径向量 vector = (dx, dz, dy?)
+        2. 若 worldState.localization.stuck === true 或 worldState.terrain.sectors.center.blocked === true:
+            按 terrain.preferredTurn 输出局部绕障/脱困指令（action='avoid', control='left-joystick', vector, reason='avoid-obstacle' 或 'unstuck'）
+        3. 若 worldState.self.yaw / worldState.map.yaw 有效:
+            计算目标世界航向 targetYaw = atan2(dx, dz) 与航向差 deltaYaw = normalizeAngle(targetYaw - yaw)
+            若 |deltaYaw| > cameraTurnThresholdRad → 先输出 action='camera-turn', control='right-drag', deltaYaw, direction='left'|'right'
+            否则按 yaw 旋转世界向量至相机局部坐标系 (localX, localZ) 并输出 control='left-joystick'
+        4. 若 3D 高度差 dy > jumpHeightThreshold 且 <= maxClimbHeight → 附带 verticalAction='jump'；若 dy > maxClimbHeight → verticalAction='climb-or-detour'
+```

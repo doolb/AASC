@@ -936,7 +936,11 @@ bool VisionVkSession::rebuild_plan(const std::vector<int64_t>& input_dims) {
                 bool a_ok = is_4d_b1(a->dims) || a_scalar;
                 bool b_ok = is_4d_b1(b->dims) || b_scalar;
                 bool ch_ok = a_scalar || b_scalar || (a->dims[1] == b->dims[1] || a->dims[1] == 1 || b->dims[1] == 1);
-                bool nc4 = use_nc4 && is_4d_b1(od) && a_ok && b_ok && ch_ok;
+                // Pow / Div 以及 FP32 链路上的标量 Add（如 LayerNorm 的 var + eps=1e-5）保持 FP32，
+                // 避免 Adreno 540 FP16 FTZ 将 <6.1e-5 的 eps 或极小方差清零导致 rec 置信度折损
+                bool fp32_sensitive = (op == "Div" || op == "Pow") ||
+                                      (op == "Add" && (a_scalar || b_scalar) && !a->is_nc4 && !b->is_nc4);
+                bool nc4 = use_nc4 && !fp32_sensitive && is_4d_b1(od) && a_ok && b_ok && ch_ok;
                 node_use_nc4_[i] = nc4;
                 ensure_layout(n.inputs[0], nc4, i);
                 ensure_layout(n.inputs[1], nc4, i);
@@ -951,7 +955,7 @@ bool VisionVkSession::rebuild_plan(const std::vector<int64_t>& input_dims) {
             if (op == "Cast" && s0->is_int_const) {
                 slots_[n.outputs[0]] = *s0;
             } else {
-                bool nc4 = use_nc4 && op != "Softmax" && op != "Cast" && is_4d_b1(s0->dims);
+                bool nc4 = use_nc4 && op != "Softmax" && op != "Cast" && op != "Sqrt" && op != "Erf" && is_4d_b1(s0->dims);
                 node_use_nc4_[i] = nc4;
                 ensure_layout(n.inputs[0], nc4, i);
                 s0 = get_slot(0);

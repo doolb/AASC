@@ -41,3 +41,8 @@
 单步试探的 `observed` 表示前后画面已采集，不能代表目标已离场；宿主拒绝连续两次试探同一坐标并返回现有证据。请求状态不确定时不自动恢复。
 
 2026-11-20 已实现中层接管：游戏中层先执行经独立重放的可验证阶段，高层一次合法工具完成后重新交回中层；同一缺口没有确认进展时不重复上报，观察不等于推进，模型或执行状态不确定时停止并保存证据。临时启动器此前强制重复注入说明，该设置已取消；ResponsesModel 首轮发送说明、正常续接发送增量，并保留显式兼容配置。模型批次含多个工具时全部拒绝，默认不授予模型脚本写入权限。
+
+## 通用游戏导航宿主（2026-12-06）
+
+- 新增 `src/game-nav-host.js`（`createGameNavAgent` / `runGameNavLoop` / `gameNavGapFingerprint`）与 `src/game-nav-cli.js`：将 AASC-HIE 的 `OcrClient`（新 Vulkan GPU OCR）、`VisionApiYoloBackend`（新 Vulkan GPU YOLO）、`TerrainObserver`（双输入地形扇区观测）与 `Localizer`（多地标 + `yaw` + 卡墙检测）统一接入 `aasc-agent` 三层循环。
+- 中层优先采集与执行可验证规划，仅遇未知页面、导航缺口或卡墙时按稳定指纹去重后上报高层；高层单轮仅允许返回一个合法受限动作（`run` / `tap` / `camera_turn` / `back` / `wait`），`plan-only` 禁止一切真实点击。

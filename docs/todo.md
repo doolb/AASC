@@ -1,3 +1,4 @@
+- 可选优化 [2026-12-06] Android 显示端（Adreno 540）Vulkan RapidOCR 在部分短按钮（如“秒玩”）上受 `ocr_det` 边缘框微差与 `ocr_rec` 卷积主干 FP16 舍入影响，置信度在 `0.88~0.999` 间波动（文本识别正确、PC 端稳定 `0.999+`）；若后续需要强制拉齐至 `0.999+`，可为 `ocr_rec` 提供单独的 NCHW-FP32 开关（约增 2 秒/页）。见 `docs/design/desktop-vision-inference.md`。
 - 待客户端验收 [2026-12-04] 在用户实际 Page Assist 1.5.94 中验证上传原图及截图；桌面 GPU、网关图文链路已自测，见 docs/task/2026-12-04_Qwen原图多模态处理.md。
 - 待签名出包 [2026-12-04] 在持有密钥的出包机生成覆盖桌面GPU、设备级语音/统一ASR、服务器LLM开关及媒体索引搜索的Offline min APK、服务代码包与生产依赖包；状态见release/offline-release-status.json。完整Offline APK仅按明确需求构建。见docs/task/2026-12-03_桌面正式服务端GPU推理接入.md、docs/task/2026-12-03_设备级移动语音与统一识别接口.md及docs/task/2026-12-04_服务端LLM开关与媒体库索引搜索.md。
 - 待按需同步 [2026-11-30] 本轮跨子项目源码/文档已整理本地Git提交；远端推送尚未执行，发布与设备验收沿用各子项目待办。
