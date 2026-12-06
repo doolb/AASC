@@ -1,5 +1,10 @@
 ### 自研 Vulkan 视觉推理（PC + Android）
 
+- ✅ [2026-12-06] 修复 Android 端原分辨率大图（`1088×2208`）Vulkan OCR 触发高通 Adreno KGSL 2 秒 GPU 看门狗导致 `Vulkan 视觉推理执行失败` 的问题。
+  - 改动文件：`3rd/tts-server/android-asr/vk_onnx/vision_vk_runtime.cpp`（当输入 `numel >= 3*512*512` 时每 16 个算子分段提交 CommandBuffer 并同步 Fence，同时重置 DescriptorPool；小图继续单次提交），同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
+  - 真机实测验证（`node scripts/api/vision-ocr.js --image /mnt/tmp/infinity_nikki_loading_check.png --display display-umwo5k6l`）：冷启 `11,006 ms`、热态 `10,112 ms`（34 框，`Vulkan GPU (Adreno (TM) 540)`），零 `IOCTL_KGSL_GPU_COMMAND` 超时。
+  - 回归验证：`node --test tests/desktop-vision-executor.test.js`（1/1）、`npm run test:gpu-inference`（28/28）全通过；`npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `f772cdc8eb8ec993c06b6e5f43b123b97b24c3cd45a5c8944bc12f097507fef4`）并成功 `adb install -r` 安装至 `192.168.1.6:5555`。
+
 - ✅ [2026-12-06] 为 PC 与 Android RapidOCR `rec` 阶段实现 4 档宽度（`96 / 160 / 256 / 320`）连续分组推理，并重新编译部署验证。
   - 改动文件：`src/native/gpu-inference/vision-worker.cpp`、`src/apps/android-display/app/src/main/java/com/aasc/display/vision/ocr/RapidOcrEngine.kt`，同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
   - 实图端到端实测（`infinity_nikki_loading_check.png`，`1080×2220`，`shortSide=736`，两端均检出 35 框）：PC OCR 热态由 `4,723 ms` 降至 **`4,378 ms`**；Android `SM-N9500`（Adreno 540）端到端热态由 `8,880 ms` 降至 **`8,466 ms`**（引擎内耗时 `7,907~8,140 ms`）。

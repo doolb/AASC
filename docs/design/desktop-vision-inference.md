@@ -48,4 +48,4 @@
   - **OCR `rec` 4 档分组推理（`96 / 160 / 256 / 320`）**：PC `vision-worker.cpp` 与 Android `RapidOcrEngine.kt` 均按 `ceil(48*cw/ch)` 将文本框分为 `96 / 160 / 256 / 320` 四个宽度档位并按档位连续分组执行，结果按原阅读顺序还原。
   - **实图端到端实测（`infinity_nikki_loading_check.png`，`1080×2220`，`shortSide=736`，35 个文本框）**：
     - PC `aasc-vision-worker`：YOLO11n 热态 `266 ms`（推理 `247 ms`），RapidOCR 热态由 `4,723 ms` 降至 **`4,378 ms`**（35 框）；
-    - Android `SM-N9500`（Adreno 540，`display-umwo5k6l`）：YOLO11n 推理 `369 ms`（端到端 `735 ms`），RapidOCR 端到端热态由 `8,880 ms` 降至 **`8,466 ms`**（推理内耗 `7,907~8,140 ms`，35 框）。
+    - Android `SM-N9500`（Adreno 540，`display-umwo5k6l`）：YOLO11n 推理 `369 ms`（端到端 `735 ms`），RapidOCR（`shortSide=736`）端到端热态 `8,466 ms`（35 框）；原分辨率（`1088×2208`，无 `--short-side`）通过大图每 16 算子分段提交规避 KGSL 2 秒看门狗后热态 `10,112 ms`（34 框，零 `VK_ERROR_DEVICE_LOST`）。

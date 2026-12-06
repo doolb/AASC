@@ -51,7 +51,7 @@ VisionVkRuntime.init(model)
 VisionVkRuntime.run(input_data, input_shape, output_data, output_shape)
   → 静态/动态 shape 推导：按节点拓扑推导每个中间张量维度与布局（NCHW_F32 / NC4HW4_F16），按需扩容激活缓冲池
   → 在 NC4HW4-FP16 路径下，4D 主干算子全程以 NC4HW4 f16vec4 直连；仅在输入、输出或非 4D 算子（Reshape/Transpose/MatMul/Softmax/非 4 通道对齐 Concat/Split）边界自动插入 pack/unpack
-  → 单次 CommandBuffer 顺序录制所有算子 + compute barrier → 提交等待 Fence → 回读输出张量
+  → CommandBuffer 顺序录制所有算子 + compute barrier；当输入为大图（numel >= 3*512*512）时每 16 个算子分段提交并等待 Fence（规避 Adreno KGSL / 桌面 TDR 2 秒看门狗），小图继续单次提交 → 回读输出张量
 ```
 
 ## 2.1 OpenGL ES 3.0/3.2 MRT4-FP16 视觉运行时（`vision_gles_runtime.h/.cpp` + `vision_gles_shaders.h`）

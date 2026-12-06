@@ -1144,6 +1144,22 @@ bool VisionVkSession::run(const float* input_data, const std::vector<int64_t>& i
         return s.vk_buf_alt;
     };
 
+    VkFence fence = ctx_->fence();
+    auto flush_cmd = [&]() -> bool {
+        if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return false;
+        vkResetFences(ctx_->device(), 1, &fence);
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &cmd;
+        if (vkQueueSubmit(ctx_->queue(), 1, &si, fence) != VK_SUCCESS) return false;
+        if (vkWaitForFences(ctx_->device(), 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
+        return true;
+    };
+
+    // 大图推理按 16 个算子分段提交，避免单次提交超过移动端 KGSL / 桌面 TDR 的 2 秒看门狗
+    const bool chunked_submit = (shape_numel(input_dims) >= size_t(3) * 512 * 512);
+    int submitted_ops = 0;
+
     size_t layout_cursor = 0;
     for (size_t i = 0; i < model_.nodes.size(); ++i) {
         // 先执行挂在本节点前的 NCHW <-> NC4HW4 布局转换
@@ -1628,6 +1644,14 @@ bool VisionVkSession::run(const float* input_data, const std::vector<int64_t>& i
             vkCmdCopyBuffer(cmd, in0_buf, so.vk_buf, 1, &region);
             cmd_barrier(cmd);
         }
+
+        if (chunked_submit && ++submitted_ops >= 16) {
+            if (!flush_cmd()) return false;
+            vkResetDescriptorPool(ctx_->device(), desc_pool_, 0);
+            vkResetCommandBuffer(cmd, 0);
+            vkBeginCommandBuffer(cmd, &bi);
+            submitted_ops = 0;
+        }
     }
 
     // 拷贝或直接解包最终输出至 host-visible 缓冲
@@ -1647,15 +1671,7 @@ bool VisionVkSession::run(const float* input_data, const std::vector<int64_t>& i
         VkBufferCopy out_copy{0, 0, cached_output_numel_ * 4};
         vkCmdCopyBuffer(cmd, out_slot.vk_buf, buf_io_out_.buf, 1, &out_copy);
     }
-    vkEndCommandBuffer(cmd);
-
-    VkFence fence = ctx_->fence();
-    vkResetFences(ctx_->device(), 1, &fence);
-    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    si.commandBufferCount = 1;
-    si.pCommandBuffers = &cmd;
-    if (vkQueueSubmit(ctx_->queue(), 1, &si, fence) != VK_SUCCESS) return false;
-    vkWaitForFences(ctx_->device(), 1, &fence, VK_TRUE, UINT64_MAX);
+    if (!flush_cmd()) return false;
 
     output_dims = cached_output_dims_;
     output_data.resize(cached_output_numel_);
