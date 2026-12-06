@@ -10,6 +10,7 @@ import {loadNativePosDefinitions,analyzeNativePosWords,prepareNativePosCandidate
 import {prepareNativeCrossPosCandidates} from './native_cross_pos_candidates.mjs';
 import {loadNativeCrossPosMapping} from './native_cross_pos_mapping.mjs';
 import {loadNativeEnglishWordEncoder} from './native_english_word_encoder.mjs';
+import {projectNativeEnglishContextSource} from './native_english_context_source.mjs';
 import {loadNativePosRules} from './native_pos_rules.mjs';
 import {loadNativeKindTable} from './native_kind_table.mjs';
 import {classifyNativeKindSentence} from './native_kind_sentence.mjs';
@@ -91,7 +92,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       const rnnWriteback=createNativeRnnPronunciationWriter({lexicon,converter,comparator});
       let rnn=null;
       const rnnCandidates=(words)=>{
-        if(words.some(word=>!word||!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)||word.scope||word.kind!==0||word.language!==2052))throw invalid();
+        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)&&!(word.english===true&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word.text)))||word.scope||word.kind!==0||word.language!==2052))throw invalid();
         rnn??=loadNativePolyphonyRnn(directory);if(!rnn)throw invalid();
         const flattened=flattenNativePolyphonyTokens(words),predictions=rnn.predictDetails(flattened.symbols);
         if(predictions.length!==flattened.symbols.length)throw invalid();
@@ -156,24 +157,46 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
   // 规范化来源桥先作为研究入口，不能用原分类词链充当独立输入。
-  const runNormalizedSegment=(raw,{voice,speed,withPronunciations=false}={})=>{
-    if(typeof raw!=='string'||!raw.length||raw.length>127||!/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u.test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
+  const runPreparedSegment=(raw,{voice,speed,withPronunciations=false}={},mixed=false)=>{
+    if(typeof raw!=='string'||!raw.length||raw.length>127||!(mixed?/^[A-Za-z\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%$]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
     const base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
-    const origins=projectNativeNormalizedOrigins(result);
-    const tokens=origins.map(word=>({word:word.text,tag:word.tag===65535?definitions.defaultTag:word.tag,kind:word.tag===65535?0:3,...prepareNativePosCandidates(lexicon,word.text,definitions)}));
-    const tagged=tagNativePosTokens(tokens,definitions,rules).map(token=>({...token,phones:selectNativePronunciation(lexicon.pronunciations(token.word),token.tag)}));
-    const words=origins.map((word,index)=>({...word,language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
-    const output={source,base,post:result,origins,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
+    const isEnglish=word=>mixed&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word);
+    const tokenize=items=>items.map(word=>{
+      const foreign=isEnglish(word.text),en=foreign?getEnglish():null;
+      const candidates=foreign?prepareNativeCrossPosCandidates(en.lexicon,word.text,en.source,definitions,en.mapping):prepareNativePosCandidates(lexicon,word.text,definitions);
+      return {word:word.text,tag:word.tag===65535?definitions.defaultTag:word.tag,kind:word.tag===65535||word.tag===definitions.defaultTag?0:3,...candidates};
+    });
+    const posPasses=[],tagPass=items=>{
+      const tokens=tokenize(items),after=tagNativePosTokens(tokens,definitions,rules),fields=token=>({word:token.word,tag:token.tag,kind:token.kind,variants:[...token.variants],candidates:[...token.candidates]});
+      posPasses.push({before:tokens.map(fields),after:after.map(fields)});return after;
+    };
+    const rawTagged=tagPass(result.after),origins=projectNativeNormalizedOrigins(result,{sourceTags:rawTagged.map(token=>token.tag)}),selected=[];
+    for(let index=0;index<origins.length;){
+      const origin=origins[index];
+      if(!origin.normalizedOrigin){
+        const sourceIndex=result.after.findIndex(word=>word.start===origin.start&&word.sourceLength===origin.length&&word.text===origin.text);
+        if(sourceIndex<0)throw invalid();selected.push({...rawTagged[sourceIndex],word:origin.text});index++;continue;
+      }
+      let end=index;while(origins[end]?.normalizedContinues===true)end++;
+      if(!origins[end]||origins.slice(index,end+1).some(word=>!word.normalizedOrigin||word.start!==origin.start||word.length!==origin.length||word.attribute!==origin.attribute))throw invalid();
+      selected.push(...tagPass(origins.slice(index,end+1)));index=end+1;
+    }
+    const englishEncodings=selected.map(token=>withPronunciations&&isEnglish(token.word)?getEnglish().encoder.prepare(token.word,{speed,tag:token.tag}):null);
+    const englishContextSources=selected.map((token,index)=>withPronunciations&&isEnglish(token.word)?projectNativeEnglishContextSource(getEnglish().lexicon,token.word,token.tag,englishEncodings[index]):null);
+    const tagged=selected.map((token,index)=>({...token,phones:isEnglish(token.word)?englishContextSources[index]?String.fromCharCode(...englishContextSources[index]):null:selectNativePronunciation(lexicon.pronunciations(token.word),token.tag)}));
+    const words=origins.map((word,index)=>({...word,...(isEnglish(word.text)?{english:true,englishSourceReady:englishContextSources[index]!==null}:{}),language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
+    const output={source,base,post:result,origins,rawTagged,tagged,words,englishEncodings,englishContextSources,posPasses,classification:classifyNativeKindSentence(table,definitions,words)};
     if(!withPronunciations)return output;
     const pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(words,tagged),fcsPronunciations=pronunciation.rules.prepare(words,lexicalPronunciations);
     return {...output,lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
   };
+  const runNormalizedSegment=(raw,options)=>runPreparedSegment(raw,options),runMixedSegment=(raw,options)=>runPreparedSegment(raw,options,true);
   const runSegments=(segments,{voice,speed}={})=>{
     const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
   };
   return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
     run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},runSegments,
     split(raw){return splitNativeKindRequest(raw,{special});},
-    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest,runEnglishSegment,runNormalizedSegment
+    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest,runEnglishSegment,runNormalizedSegment,runMixedSegment
   });
 }

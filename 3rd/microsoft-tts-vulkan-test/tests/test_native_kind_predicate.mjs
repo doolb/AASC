@@ -12,9 +12,12 @@ test('原星号只扫描词内且遇斜线停止',()=>{
   assert.equal(apply(20,'ab/c','a*'),true);assert.equal(apply(20,'x ab/c','a*'),true);
   assert.equal(apply(20,'Ax','a*'),false);assert.equal(apply(20,'','*'),false);
 });
-test('谓词拒绝未知运算、类型错误和未经验证的非ASCII大小写',()=>{
-  assert.equal(apply(11,'中文','中文'),true);assert.equal(apply(11,'中文','甲'),false);assert.equal(apply(11,'甲文','乙文'),false);assert.throws(()=>apply(11,'é','É'));assert.throws(()=>apply(11,'a',3));
+test('谓词保留原C locale非ASCII码元并拒绝类型错误',()=>{
+  assert.equal(apply(11,'中文','中文'),true);assert.equal(apply(11,'中文','甲'),false);assert.equal(apply(11,'甲文','乙文'),false);assert.equal(apply(11,'é','É'),false);assert.throws(()=>apply(11,'a',3));
   assert.throws(()=>apply(1,0x100000000,0));assert.throws(()=>apply(6,'a\0','a'));assert.throws(()=>apply(99,'a','a'));
+});
+test('原大小写包含在混语标点中仍折叠ASCII，不扩展非ASCII或代理对',()=>{
+ for(const [op,a,b,expected] of [[11,'Hello。','hello。',true],[12,'ÉHi。','éhi',false],[13,'你好 HELLO。','hello',true],[14,'É','éÉ',true],[21,'😀Hello。','HELLO。',true],[11,'İ','i',false],[13,'ß','ss',false]])assert.equal(apply(op,a,b),expected);
 });
 
 test('FCS新增谓词保留有符号关系、前后缀和反向包含',()=>{

@@ -11,7 +11,7 @@ export function parseCasePronunciationTrace(raw,count){
   if(count===0){if(raw!=='')throw invalid();return [];}
   if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');if(lines.length!==count)throw invalid();
   return lines.map((line)=>{
-    const m=/^call=([0-9]|1[0-9]|2[012]) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
+    const m=/^call=([0-9]|1[0-9]|2[0-4]) status=(-?\d+) flags=(\d+) lex=(-?\d+) auxiliary=(-?\d+) caller=(-?\d+) rules=(-?\d+) text=([0-9a-f]*) scope=([0-9a-f]*) phones=([0-9a-f]*) sample=([0-9a-f]*)$/u.exec(line);if(!m)throw invalid();
     const [call,status,flags,lex,auxiliary,caller,rules]=m.slice(1,8).map(Number);
     if(!Number.isInteger(status)||status< -2147483648||status>2147483647||!Number.isInteger(flags)||flags<0||flags>0xffffffff||
       ![lex,auxiliary,caller].every((n)=>Number.isInteger(n)&&n>=-1&&n<0x5b0000))throw invalid();
@@ -29,6 +29,7 @@ export function parseCasePronunciationTrace(raw,count){
     if(call===20&&(status!==0||flags>1||![0,1].includes(lex)||auxiliary!==-1||caller!==0x12ceb5||m[8]||decode(m[9]).length>384))throw invalid();
     if(call===21&&(!m[8]||!m[9]||decode(m[9]).length>384||flags>30||lex<0||lex>30||auxiliary!==-1))throw invalid();
     if(call===22&&(flags!==65535||auxiliary!==2052||caller!==0x21354e||!m[8]||m[9]))throw invalid();
+    if([23,24].includes(call)&&(status!==0||flags>65535||lex<0||lex>3||auxiliary<0||auxiliary>256||!m[8]||phoneText.length!==auxiliary||decode(m[9]).length>256))throw invalid();
     const sample=m[11];if(call===9||call===13){const method=sample.slice(0,8);if(sample.length!==(call===9?8:40)||parseInt(method,16)>=0x5b0000&&method!=='ffffffff')throw invalid();}
     else if(sample.length!==0&&(call!==5||sample.length!==80||rules<2))throw invalid();
     const phones=Array.from({length:phoneText.length},(_,i)=>phoneText.charCodeAt(i));

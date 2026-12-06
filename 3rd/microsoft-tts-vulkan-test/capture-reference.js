@@ -174,7 +174,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   const selected=configurations.find((item)=>item.enabled);
   if(!selected)throw new Error('缺少隔离追踪配置');
   const install=selected.install;
-  let hook=(traceFullFrontend?'#define AASC_TRACE_NORMALIZER_CALLSITE\n':'')+selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
+  let hook=(traceFullFrontend?'#define AASC_TRACE_NORMALIZER_CALLSITE\n#define AASC_TRACE_FULL_POS\n':'')+selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
   if(probeSpellout)hook='#define AASC_SPELLOUT_PROBE 1\n'+hook;
   if(probeSpellDecision)hook='#define AASC_SPELLOUT_DECISION 1\n'+hook;
   if(traceCompoundKindQuote)hook='#define AASC_COMPOUND_CONTEXT 1\n'+hook;
@@ -807,7 +807,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               const { readKindContextReference } = await import('./kind_context_reference.mjs');
               readKindContextReference(outputDir);
               if (traceKindQuotePipeline) { const { readQuoteChainReference } = await import('./quote_chain_reference.mjs'); readQuoteChainReference(outputDir); }
-              if (traceToneKindQuote) { const { readToneGroupReference } = await import('./tone_group_reference.mjs'); readToneGroupReference(outputDir,{allowEmpty:traceFullFrontend&&/^[A-Za-z ,.?!]+$/u.test(testText)}); }
+              if (traceToneKindQuote) { const { readToneGroupReference } = await import('./tone_group_reference.mjs'); readToneGroupReference(outputDir,{allowEmpty:traceFullFrontend&&/^[A-Za-z ',.?!]+$/u.test(testText)}); }
               if (traceFullFrontend) {
                 const {readPunctuationChainReference}=await import('./punctuation_chain_reference.mjs');readPunctuationChainReference(outputDir);
                 const count=JSON.parse(fs.readFileSync(path.join(outputDir,'capture-complete.json'),'utf8')).normalizerTrace.calls;

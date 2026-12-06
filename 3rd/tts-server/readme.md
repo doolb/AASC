@@ -85,6 +85,6 @@ curl -X POST -H 'Content-Type: image/png' --data-binary @sample.png http://设�
 
 ## 独立CPU晓晓实验服务
 
-`npm run start:cpu`使用已有HTTP契约，需部署Python CPU依赖、系统Sonic、正式授权模型和`AASC_TTS_MODEL_LICENSE`。启动会检查Sonic，授权不写入命令或日志。AASC `tts.server`显式选`cpu`才启动，Wine仍默认。127码元内的普通汉字/标点、汉字/数字普通单句及ASCII英文单句已使用独立原上下文、TN来源和默认韵律，在同一个可取消线程中复用。各文本段用原21档float32 Sonic/quality1独立变速后拼接WAV。未知状态明确422；完整混语、结构化输入、原拆段、声音数值和长期质量仍未全部验收。
+`npm run start:cpu`使用已有HTTP契约，需部署Python CPU依赖、系统Sonic、正式授权模型和`AASC_TTS_MODEL_LICENSE`。启动会检查Sonic，授权不写入命令或日志。AASC `tts.server`显式选`cpu`才启动，Wine仍默认。127码元内的普通汉字/标点、汉字/数字普通单句、ASCII英文单句及普通混语/缩合词已使用独立原上下文、原文/规范化组POS、TN来源和默认韵律，在同一个可取消线程中复用。各文本段用原21档float32 Sonic/quality1独立变速后拼接WAV。未知状态明确422；完整混语、结构化输入、原拆段、声音数值和长期质量仍未全部验收。
 
 `npm run test:cpu` 校验HTTP机制；`npm run test:cpu:real` 使用环境授权做正式模型回归，报告和音频仅保留本机缓存。完整复刻进度与隔离对照说明见[独立项目使用文档](../microsoft-tts-vulkan-test/docs/usage.md)。

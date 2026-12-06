@@ -593,8 +593,39 @@ static int __cdecl trace_case_rnn_write(void *self,void *word,const wchar_t *mod
     save_case_selection(21,status,after,before,-1,(uintptr_t)__builtin_return_address(0),text,input,output,failed);
     InterlockedDecrement(&case_pronunciation_active);return status;
 }
+#ifdef AASC_TRACE_FULL_POS
+/* 仅完整原链采集：观察真实POS链入口/出口，不改候选、类型或词序。 */
+typedef int (__cdecl *CasePosFn)(void *,void *);
+static CasePosFn original_case_pos;
+static void save_case_pos_chain(void *first,unsigned event,int status,uintptr_t caller){
+    unsigned count=0;unsigned char *token=first;
+    while(token){
+        InterlockedIncrement(&case_pronunciation_calls);
+        wchar_t word[1025]={0},variants[257]={0},candidates[257]={0};
+        uint64_t size=*(uint64_t *)(token+0x18),variant_size=*(uint64_t *)(token+0x38);
+        unsigned kind=*(unsigned *)(token+0x0c),tag=*(unsigned short *)(token+8);
+        unsigned short *values=*(unsigned short **)(token+0x10),*choices=*(unsigned short **)(token+0x30);
+        int failed=status!=0||count++>=1024||kind>3||size>256||variant_size>256||(!values&&size)||(!choices&&variant_size)||!copy_case_text(word,1025,*(const wchar_t **)token);
+        if(!failed){
+            for(unsigned i=0;i<size;i++){if(values[i]==65535){failed=1;break;}candidates[i]=(wchar_t)(values[i]+1);}
+            for(unsigned i=0;i<variant_size;i++){if(choices[i]==65535){failed=1;break;}variants[i]=(wchar_t)(choices[i]+1);}
+        }
+        save_case_selection(event,0,tag,kind,(long long)size,caller,word,variants,candidates,failed);
+        if(failed)break;
+        token=*(unsigned char **)(token+0x50);
+    }
+}
+static int __cdecl trace_case_pos(void *self,void *first){
+    InterlockedIncrement(&case_pronunciation_active);uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+    save_case_pos_chain(first,23,0,caller);int status=original_case_pos(self,first);
+    save_case_pos_chain(first,24,status,caller);InterlockedDecrement(&case_pronunciation_active);return status;
+}
+#endif
 static int install_case_pronunciation_trace(void) {
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if(!module)return 0;
+#ifdef AASC_TRACE_FULL_POS
+    const unsigned char pos_expected[15]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20};
+#endif
     const unsigned char expected[18]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xe1};
     const unsigned char parent_expected[16]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
     const unsigned char provider_expected[17]={0x48,0x89,0x5c,0x24,0x10,0x4c,0x89,0x44,0x24,0x18,0x55,0x56,0x57,0x48,0x83,0xec,0x60};
@@ -620,6 +651,9 @@ static int install_case_pronunciation_trace(void) {
     struct CaseTraceEntry { uintptr_t offset;const unsigned char *prefix;size_t length;void *target;void *original; };
 #define CASE_TRACE_ENTRY(offset,prefix,target,slot) {offset,prefix,sizeof(prefix),(void *)target,(void *)&slot}
     const struct CaseTraceEntry entries[]={
+#ifdef AASC_TRACE_FULL_POS
+        CASE_TRACE_ENTRY(0x229940,pos_expected,trace_case_pos,original_case_pos),
+#endif
         CASE_TRACE_ENTRY(0x1d78a0,expected,trace_case_pronunciation_0,original_case_pronunciation[0]),
         CASE_TRACE_ENTRY(0x1de760,expected,trace_case_pronunciation_1,original_case_pronunciation[1]),
         CASE_TRACE_ENTRY(0x120d4c,parent_expected,trace_case_pronunciation_2,original_case_pronunciation[2]),

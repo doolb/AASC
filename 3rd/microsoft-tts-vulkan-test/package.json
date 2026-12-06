@@ -209,6 +209,7 @@
     "probe:dll-han-fallback": "node probe_dll_frontend.mjs han-fallback",
     "compare:native-rate": "node compare_native_rate.mjs",
     "compare:default-prosody": "node compare_default_prosody.mjs",
-    "capture:full-frontend": "node capture-reference.js --full-frontend-trace"
+    "capture:full-frontend": "node capture-reference.js --full-frontend-trace",
+    "compare:mixed-context-encoder": "node compare_mixed_context_encoder.mjs"
   }
 }

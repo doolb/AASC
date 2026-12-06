@@ -60,6 +60,7 @@ test('中英文普通单句共用同一串行线程和取消协议',async()=>{
   const first=client.prepare('hello, world.'),second=client.prepare('你好，世界。');
   workers[0].reply([1]);assert.deepEqual(await first,[1]);assert.equal(workers.length,1);
   assert.equal(workers[0].sent[1].text,'你好，世界。');workers[0].reply([2]);assert.deepEqual(await second,[2]);
+  const third=client.prepare("Don't stop，继续测试。");workers[0].reply([3]);assert.deepEqual(await third,[3]);assert.equal(workers.length,1);
   await assert.rejects(client.prepare('hello. world'),{status:422});
  }finally{await client.close();}
 });

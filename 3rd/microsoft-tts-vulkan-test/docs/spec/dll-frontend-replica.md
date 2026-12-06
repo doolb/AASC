@@ -3234,3 +3234,105 @@ isNativeNormalizedHanText：<=127、含ASCII/全角数字的普通单句
     单线程沿用有界队列、超时、取消、异常重建和关闭，无新增HTTP配置
 runNormalizedSegment输入允许全角数字，原prepareNativeInputText负责实际字符映射
 ```
+
+### 2026-12-06 混语原上下文伪代码
+
+```text
+runMixedSegment(raw):
+    原输入映射/post/TN -> normalizedOrigins，保持来源/POS继承及连续保护
+    英文字母词 -> 原EnUS到ZhCN的POS候选；汉字/标点 -> ZhCN候选
+    对整个混语链执行原POS规则；已提供POS仍按固定词处理
+    中文词在全链上下文中进行词典/FCS/RNN/CRF；英文词标记外部发音尚待声学编码器处理
+    中文FCS若实际读取尚未恢复的英文前词发音属性，明确拒绝，不能把它当空发音
+    RNN保留整条真实词文本、语言和类型，允许经明确标记的ASCII英文上下文
+英文单词编码器接受调用方独立算出的整句tag：
+    多候选普通词直接按该tag原精确选择；未提供tag时保持原单词上下文求解
+    已知词典缩合词允许ASCII撇号；无词典缩合词仍拒绝未知大小写/LTS语义
+混语声学编码器：
+    中文词使用同一独立三声/一不音素转换器；英文词保留原单词编码器内部音节，去掉外层BOS/br0/br4/stop
+    独立后端码和音节数 -> 原默认韵律 -> 依实际state串联各词和标点
+    同次原全词来源/分类/后端/完整beforeQuote/中文声调组/声学与速度张量全部一致后才扩大服务入口
+```
+
+```text
+混语单句服务准入（通过原阶段对照后）：
+    <=127码元，包含ASCII英文，限中文/字母/数字/弱标点/横向空白/数值符号和单个终止符
+    中途ASCII点只允许数字间；撇号只允许位于ASCII字母间，不能把引号结构误作缩合词
+    英文连字符词仍走既有路径，未恢复前不伪装普通词；换行/多终止符留待原完整拆段
+    原简单英文单句仍使用已验证英文入口，其余命中混语入口lazy加载混语编码器
+    复用相同请求id/单位语速张量/取消/超时/重建/close，不新增接口
+```
+
+```text
+真实并发回归发现1/2前词英文发音属性未覆盖，不能删除保护来伪造通过
+原同次追踪：request先以source10写EnUS源编号，FCS属性20发生在映射全局后端之前
+    原19c528读取词源发音，经175150再用当前ZhCN音素定义输出字符串
+    EnUS源编号按ZhCN名字解释得到的字符串与原属性20逐字一致，不能替换成英文ARPA名称
+runMixedSegment在中文FCS前根据整句POS准备英文单词编码，保存englishEncodings
+    有sourceIds -> tagged.phones为同一源编号串，word.englishSourceReady=true
+    混语委托尚无源编号 -> 保留null/未就绪；若FCS实际读取仍明确拒绝
+FCS前词英文仅在englishSourceReady且有真实phones时使用共享当前语言音素名字
+混语声学编码复用预先计算的同一英文结果并核验源身份，不重复孤立选择
+```
+
+```text
+美元实体POS差异继续定位，不以模型输入偶然相同跳过上游不一致：
+    fullFrontend隔离钩住原229940，逐链记录调用前/后Token文字、tag、kind、variants/candidates
+    沿next有界遍历<=1024；候选有界256；只记录模型相对调用点，不输出指针或授权
+    事件23/24分别为入口/出口，复用原完整性计数；ID加1编码以保存零值并严格解码
+    仅fullFrontend宏启用，比较器核验计数及数组长度；读取原真实初始化，而不是猜测unknown词性来源
+```
+
+```text
+原真实229940追踪确认POS顺序：先对整个未规范化词链做POS，再分别对每个成功规范化输出组做POS
+    例美元：原整链先处理$I金额，得到tag80；单个规范化输出继承80并保持kind3，不能在全文规范化链重新推成NOM1
+runPreparedSegment修正：
+    rawTagged = 原post.after文本/初始POS -> 全链原POS（英文候选仍映射ZhCN）
+    origins = projectNormalizedOrigins(post,sourceTags=rawTagged.tag)
+        普通/未命中词保留rawTag；单输出继承rawTag；多输出初始tag65535
+    对每个成功规范化来源组单独构造候选并运行POS，保留组外rawTagged结果
+    合并后的最终tag进入原classification/FCS/RNN/CRF，不再对全文规范化结果重跑POS
+    后续比较同时核验原23/24实际入口/出口和原类别词链，先前同样本通过仍需回归
+```
+
+```text
+每次独立POS调用保存posPasses(beforeTokens,afterTokens)，不会改变原可变token数组
+readNativePosChainReference：从完整case事件23/24按调用连续分组
+    每组完整入口/出口数量、文字顺序、caller一致；数组ID减1还原，零值不丢失
+    不允许出口前无入口、跨组穿插、缺尾项、额外项或未知字段
+混语/规范化原词链比较器若同次存在POS事件：
+    对比全部posPasses入口/出口的word/tag/kind/variants/candidates，不只核验最终POS
+```
+
+```text
+原1ef73e..1ef789判定已提供POS：tag既不等于65535也不等于definitions.defaultTag才设kind3
+    显式defaultTag仍按未知候选构造；不能把所有非65535一律冻结
+```
+
+```text
+混语编码器返回按独立实际求值顺序保存的FCS属性列表；只供比较及线程内验证，不出HTTP响应
+    同次case事件19逐项核验word/attribute/value，包含英文前词源编号经当前语言名字查询的属性20
+    不能仅因后端或声学偶然相同而忽略FCS真实属性差异
+```
+
+```text
+原英文FCS前词阶段：
+    查询EnUS词典，按整句原tag精确候选；未匹配则使用原首候选
+    该阶段音素与最终拼读/混语/大小写音素分别保存，不能以最终编号逆推
+    缺字/未知词必须从原调用时序确认其提前提供器，确认前仍拒绝而非伪造空发音
+原不区分大小写的字符串谓词：
+    逐UTF16单元调用原C locale towlower等价操作（仅A-Z转a-z）
+    保留非ASCII码元、代理对和长度，按原方向执行相等/包含/前后缀
+    不用JS Unicode小写，也不因中文标点或未变化码元拒绝
+```
+
+```text
+projectEnglishContextSource(lexicon,word,tag,encoded):
+    有词典候选 -> 精确整句POS命中，否则原首候选；保存源编号
+    无词典候选 -> 已验证前置提供器encoded.sourceIds；缺源返回未恢复状态，不能当空发音
+runMixedSegment在FCS前分别保存englishContextSources和最终englishEncodings
+    tagged.phones仅取contextSources，englishSourceReady也据其设置
+mixedContextEncoder使用最终ids/backendIds，分别核验初始phones与contextSources一致
+原1a812c/1a83xx谓词：仅ASCII A-Z折叠，非ASCII保持原码元
+    人工原参考334793项全部严格比较，移除旧未覆盖跳过逻辑
+```

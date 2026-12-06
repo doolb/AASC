@@ -1,7 +1,9 @@
 /** 原词类别表使用的受限谓词；不负责构造上下文属性。 */
 const invalid=()=>new Error('原类别谓词输入无效或未覆盖');
-const uncoveredCase=()=>Object.assign(new Error('原类别谓词非ASCII大小写未覆盖'),{code:'NATIVE_KIND_CASE_UNCOVERED'});
 const signedOrUnsigned32=(value)=>Number.isInteger(value)&&value>=-2147483648&&value<=0xffffffff;
+// 原1a812c/1a83xx逐码元调用CRT towlower；当前C locale仅折叠ASCII。
+// 中文标点、非ASCII字母和代理对均保持原值，不能使用Unicode整串小写。
+const fold=(value)=>value.replace(/[A-Z]/gu,(unit)=>String.fromCharCode(unit.charCodeAt(0)+32));
 /** 原1a82e0按空格跳过候选词，星号匹配至空格或斜线；不是正则或常规glob。 */
 function nativeWordPattern(value,pattern){
   let inputIndex=0,matched=0,matchedLast=false,wordStart=0,patternIndex=0,scan=0;
@@ -35,21 +37,19 @@ export function applyNativeKindPredicate(operator,value,constant){
   if(operator===13&&(!constant.length||constant.length>value.length||value.includes(constant)))return constant.length>0&&value.includes(constant);
   if(operator===14&&(!value.length||value.length>constant.length||constant.includes(value)))return value.length>0&&constant.includes(value);
   if(operator===21&&(constant.length>value.length||value.endsWith(constant)))return value.endsWith(constant);
-  // 基本汉字无大小写变化；仅让ASCII参与折叠，其他非ASCII仍保留原未覆盖保护。
-  if([11,12,13,14,21].includes(operator)&&(/[^\x00-\x7f\u4e00-\u9fff]/u.test(value)||/[^\x00-\x7f\u4e00-\u9fff]/u.test(constant)))throw uncoveredCase();
   const operations={
     6:()=>value===constant,
     7:()=>value.startsWith(constant),
     8:()=>value.endsWith(constant),
     9:()=>constant.length>0&&value.includes(constant),
     10:()=>value.length>0&&constant.includes(value),
-    11:()=>value.toLowerCase()===constant.toLowerCase(),
-    12:()=>value.toLowerCase().startsWith(constant.toLowerCase()),
-    13:()=>constant.length>0&&value.toLowerCase().includes(constant.toLowerCase()),
-    14:()=>value.length>0&&constant.toLowerCase().includes(value.toLowerCase()),
+    11:()=>fold(value)===fold(constant),
+    12:()=>fold(value).startsWith(fold(constant)),
+    13:()=>constant.length>0&&fold(value).includes(fold(constant)),
+    14:()=>value.length>0&&fold(constant).includes(fold(value)),
     15:()=>value!==constant,
     20:()=>nativeWordPattern(value,constant),
-    21:()=>value.toLowerCase().endsWith(constant.toLowerCase())
+    21:()=>fold(value).endsWith(fold(constant))
   };
   return operations[operator]();
 }

@@ -1,10 +1,12 @@
 /** 原1eb6c4/1e4238的无内嵌注解规范化词来源投影；不读取参考数据。 */
 const invalid=()=>new Error('规范化词来源输入无效或未覆盖');
 export const isNativeNormalizedHanAttribute=value=>typeof value==='string'&&/^sp:[A-Za-z][A-Za-z0-9_:.-]{0,100}$/u.test(value);
-export function projectNativeNormalizedOrigins(result){
+export function projectNativeNormalizedOrigins(result,{sourceTags=null}={}){
   if(!result||!Array.isArray(result.after)||!result.after.length||result.after.length>1024||!Array.isArray(result.prosodyWords)||!Array.isArray(result.chain)||!Array.isArray(result.normalizations))throw invalid();
+  if(sourceTags!==null&&(!Array.isArray(sourceTags)||sourceTags.length!==result.after.length||sourceTags.some(tag=>!Number.isInteger(tag)||tag<0||tag>65535)))throw invalid();
   const origins=[];let normalizationIndex=0;
-  for(const word of result.after){
+  for(let sourceIndex=0;sourceIndex<result.after.length;sourceIndex++){
+    const original=result.after[sourceIndex],word=sourceTags===null?original:{...original,tag:sourceTags[sourceIndex]};
     if(!word||word.kind!==0||!Number.isInteger(word.tag)||word.tag<0||word.tag>65535||typeof word.text!=='string'||!word.text.length||!Number.isInteger(word.start)||word.start<0||word.start>0xffffffff||!Number.isInteger(word.sourceLength)||word.sourceLength<1||typeof word.hasAttribute!=='boolean')throw invalid();
     const append=(text,attribute,tag,normalizedContinues=false,normalizedOrigin=false)=>{
       if(typeof text!=='string'||!text.length||text.length>127||/[\u0000-\u001f\[\]<>]/u.test(text)||origins.length>=1024)throw invalid();

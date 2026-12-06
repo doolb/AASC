@@ -18,3 +18,10 @@ test('注解、来源不匹配、缺失或多余调用及输出不一致保持�
   const f=fixture();change(f);assert.throws(()=>projectNativeNormalizedOrigins(f));
  }
 });
+
+test('来源桥显式使用原文先求出的词性，单输出继承而多输出仍待组内求解',()=>{
+ const f=fixture();f.normalizations[0].words=['数字'];f.prosodyWords=['甲','数字'];
+ assert.deepEqual(projectNativeNormalizedOrigins(f,{sourceTags:[21,80]}).map(w=>w.tag),[21,80]);
+ assert.throws(()=>projectNativeNormalizedOrigins(f,{sourceTags:[80]}));
+ assert.throws(()=>projectNativeNormalizedOrigins(f,{sourceTags:[21,65536]}));
+});

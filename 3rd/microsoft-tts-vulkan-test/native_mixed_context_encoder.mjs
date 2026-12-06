@@ -1,0 +1,53 @@
+/** 有界混语单段研究编码器；独立生成全链上下文，不加载DLL或参考数据。 */
+import fs from'node:fs';import path from'node:path';
+import{loadNativeKindRequestPipeline}from'./native_kind_request.mjs';
+import{loadNativePhoneConverter}from'./native_phone_converter.mjs';import{loadNativePhoneMapping}from'./native_phone_mapping.mjs';
+import{createNativeHanPhoneCodec}from'./native_han_phone_codec.mjs';
+import{projectNativeDefaultProsody}from'./native_default_prosody.mjs';import{projectNativeNormalizedOrigins}from'./native_normalized_origins.mjs';
+import{prepareNativeInputText}from'./native_input_prepare.mjs';
+import{parsePhoneTable}from'./text_frontend.mjs';
+const invalid=()=>new Error('混语上下文编码器输入无效或未覆盖');
+export function createNativeMixedContextEncoder({pipeline,converter,mapping,english=null,phoneTable,voice}={}){
+ if(!pipeline||typeof pipeline.runMixedSegment!=='function'||!mapping||typeof mapping.convert!=='function'||english!==null&&typeof english.prepare!=='function'||!(phoneTable instanceof Map)||typeof voice!=='string'||!voice)throw invalid();
+ const codec=createNativeHanPhoneCodec({converter,phoneTable}),id=name=>{const code=phoneTable.get(name);if(!Number.isInteger(code)||code<0||code>=192)throw invalid();return code;};
+ const [bos,start,finalBreak,stop,delimiter]=['-bos-','br0','br4','~','-'].map(id);
+ return Object.freeze({prepare(text,{speed=0}={}){
+  if(typeof text!=='string'||!text.length||text.length>127||speed!==0)throw invalid();
+  const result=pipeline.runMixedSegment(text,{voice,speed,withPronunciations:true}),origins=projectNativeNormalizedOrigins(result.post,{sourceTags:result.rawTagged?.map(token=>token.tag)??null}),classified=result.classification?.words;
+  if(result.source!==prepareNativeInputText(text,{additionalMappingsAbsent:true})||!Array.isArray(result.words)||result.words.length!==origins.length||JSON.stringify(origins)!==JSON.stringify(result.origins)||!Array.isArray(classified)||classified.length!==origins.length||!Array.isArray(result.pronunciations)||result.pronunciations.length!==origins.length)throw invalid();
+  const parts=result.words.map((word,index)=>{
+   if(word.text!==origins[index].text||word.tag!==classified[index].tag||word.text!==classified[index].text)throw invalid();
+   const initial=result.tagged[index],pronunciation=result.pronunciations[index];
+   if(!initial||initial.word!==word.text||initial.tag!==word.tag||!pronunciation||pronunciation.word!==word.text||pronunciation.tag!==word.tag||pronunciation.initialPhones!==initial.phones)throw invalid();
+   if(classified[index].kind===1||word.text==='.'){
+    if(!/^[,.!?;:、。]$/u.test(word.text)||initial.phones!==null||pronunciation.phones!==null)throw invalid();return null;
+   }
+   if(classified[index].kind!==0)throw invalid();
+   if(word.english===true){
+    if(pronunciation.phones!==initial.phones)throw invalid();
+    const encoded=result.englishEncodings?.[index]??english?.prepare(word.text,{speed,tag:word.tag}),values=encoded?.ids,ratios=encoded?.speedRatios,backend=encoded?.backendIds;
+    if(!Array.isArray(values)||values.length<5||values.length>4096||values[0]!==bos||values[1]!==start||values.at(-2)!==finalBreak||values.at(-1)!==stop||values.some(value=>!Number.isInteger(value)||value<0||value>=192)||!Array.isArray(ratios)||ratios.length!==values.length||ratios.some(value=>value!==1)||!Array.isArray(backend)||!backend.length||backend.length>384||backend.some(value=>!Number.isInteger(value)||value<1||value>65535))throw invalid();
+    if(result.englishContextSources&&initial.phones!==(result.englishContextSources[index]?String.fromCharCode(...result.englishContextSources[index]):null))throw invalid();
+    const phones=values.slice(2,-2);return {english:true,ids:phones,syllableCount:1+phones.filter(value=>value===delimiter).length,backendIds:[...backend],tones:[]};
+   }
+   if(!/^[\u4e00-\u9fa5]+$/u.test(word.text))throw invalid();
+   const part=codec.parse(pronunciation.phones,word.text.length),backend=mapping.convert(part.sourceIds);
+   if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||!backend.ids.length)throw invalid();
+   return {...part,english:false,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
+  });
+  const prosody=projectNativeDefaultProsody(classified,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true}),ids=[bos,start],toneGroups=[],words=[];
+  for(let index=0;index<parts.length;index++){
+   const part=parts[index],word=result.words[index];
+   if(!part){if(word.text!==':')ids.push(id(`punc${word.text}`));if(parts.slice(index+1).some(Boolean))ids.push(start);continue;}
+   const rendered=part.english?part:codec.encode(word.text,part,parts[index+1]?.tones[0]??0);
+   if(!part.english)toneGroups.push(rendered.toneGroup);
+   const state=prosody.words[index].state;if(![2,3,4,5].includes(state))throw invalid();ids.push(...rendered.ids,id(`br${state-1}`));
+   words.push({text:word.text,english:part.english,backendIds:[...part.backendIds],tones:[...rendered.tones]});
+  }
+  ids.push(stop);if(ids.length>4096)throw invalid();
+  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),prosodyBeforeQuote:prosody.beforeQuote,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
+ }});
+}
+export function loadNativeMixedContextEncoder(directory,{voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)'}={}){
+ return createNativeMixedContextEncoder({pipeline:loadNativeKindRequestPipeline(directory,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true}),converter:loadNativePhoneConverter(directory,'ZhCN'),mapping:loadNativePhoneMapping(directory),phoneTable:parsePhoneTable(fs.readFileSync(path.join(directory,'phones.txt'),'utf8')),voice});
+}

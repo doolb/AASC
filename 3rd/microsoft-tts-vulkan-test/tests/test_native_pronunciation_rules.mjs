@@ -44,3 +44,9 @@ test('FCS之前读取source16回退，保留原始POS空值和未覆盖来源',(
  const result=createNativePronunciationRuleEngine({table,definitions,converter:{entries:[{id:2,name:'A_L'}],convert(){throw Error('不应转换');}}}).prepare(subset,initial);
  assert.equal(result[0].initialPhones,null);assert.equal(result[0].source,16);assert.equal(result[0].fallback,fallback);assert.equal(result[1].source,null);
 });
+
+test('英文前词的真实源编号仍按当前语言定义查询属性，未就绪不当空发音',()=>{
+ const items=[{...words[0],text:'request',english:true,englishSourceReady:true,phones:'\x01\x02'},words[1]],names=new Map([[1,'H'],[2,'EL_L']]);
+ const attributes=createNativePronunciationAttributes(items,1,definitions,names);assert.equal(attributes(20),'H EL_L');assert.equal(attributes(19),'EL_L');
+ items[0].englishSourceReady=false;assert.throws(()=>attributes(20),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+});

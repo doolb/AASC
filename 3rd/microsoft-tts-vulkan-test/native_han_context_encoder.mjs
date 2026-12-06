@@ -2,32 +2,24 @@
 import fs from 'node:fs';import path from 'node:path';
 import {loadNativeKindRequestPipeline,mapNativeKindPronunciations,collectNativeKindAttributes} from './native_kind_request.mjs';
 import {loadNativeLexicon,selectNativePronunciation} from './native_lexicon.mjs';import {loadNativePhoneConverter} from './native_phone_converter.mjs';import {loadNativePhoneMapping} from './native_phone_mapping.mjs';
-import {thirdToneSandhi,yiBuToneSandhi} from './chinese_tone.mjs';import {parsePhoneTable} from './text_frontend.mjs';
+import{createNativeHanPhoneCodec}from'./native_han_phone_codec.mjs';import {parsePhoneTable} from './text_frontend.mjs';
 import {projectNativeDefaultProsody}from'./native_default_prosody.mjs';
 import {prepareNativeInputText}from'./native_input_prepare.mjs';
 import{projectNativeNormalizedOrigins,isNativeNormalizedHanAttribute}from'./native_normalized_origins.mjs';
 import {isNativeHanContextText}from'./native_han_request_text.mjs';
 const invalid=()=>new Error('上下文汉字编码器输入无效或未覆盖');
-const toneByPitch=new Map([['HH',1],['LH',2],['LL',3],['HL',4],['MM',5]]),pitchByTone=new Map([[1,'HH'],[2,'LH'],[3,'LL'],[4,'HL'],[5,'MM']]);
+
 export function createNativeHanContextEncoder({pipeline,lexicon,converter,mapping,phoneTable,voice}={}){
   if(!pipeline||typeof pipeline.runRequest!=='function'||!lexicon||typeof lexicon.pronunciations!=='function'||!converter||!Array.isArray(converter.entries)||!mapping||typeof mapping.convert!=='function'||!(phoneTable instanceof Map)||typeof voice!=='string'||!voice.length)throw invalid();
-  const names=new Map();for(const entry of converter.entries){if(!entry||!Number.isInteger(entry.id)||entry.id<1||entry.id>65535||typeof entry.name!=='string'||names.has(entry.id))throw invalid();names.set(entry.id,entry.name);}
+  const codec=createNativeHanPhoneCodec({converter,phoneTable}),parse=codec.parse;
   const id=name=>{const code=phoneTable.get(name);if(!Number.isInteger(code)||code<0||code>=192)throw invalid();return code;};
-  const [bos,start,stop,delimiter]=['-bos-','br0','~','-'].map(id);
-  const parse=(phone,length)=>{
-    if(typeof phone!=='string'||!phone.length||phone.length>384)throw invalid();
-    const sourceIds=Array.from({length:phone.length},(_,index)=>phone.charCodeAt(index)),syllables=[[]];
-    for(const code of sourceIds){const name=names.get(code);if(typeof name!=='string')throw invalid();if(name==='-')syllables.push([]);else syllables.at(-1).push(name);}
-    if(syllables.length!==length||syllables.some(part=>part.length!==3||!/^[A-Z]+$/u.test(part[0])||part.slice(1).some(name=>!/^[A-Z]+_[HML]$/u.test(name))))throw invalid();
-    const tones=syllables.map(part=>toneByPitch.get(part[1].at(-1)+part[2].at(-1)));if(tones.some(tone=>tone===undefined))throw invalid();
-    return {sourceIds,syllables,tones};
-  };
+  const [bos,start,stop]=['-bos-','br0','~'].map(id);
   const prepare=(text,{speed=0}={},normalized=false)=>{
     if((normalized?typeof text!=='string'||!text.length||text.length>127:!isNativeHanContextText(text))||speed!==0)throw invalid();
     const results=normalized?[pipeline.runNormalizedSegment(text,{voice,speed,withPronunciations:true})]:pipeline.runRequest(text,{voice,speed});if(!Array.isArray(results)||results.length!==1)throw invalid();const result=results[0];
     if(!result||result.source!==prepareNativeInputText(text,{additionalMappingsAbsent:true})||!Array.isArray(result.words)||!result.words.length||result.words.length>127||!Array.isArray(result.tagged)||!Array.isArray(result.pronunciations)||result.tagged.length!==result.words.length||result.pronunciations.length!==result.words.length||!normalized&&result.words.map(word=>word.text).join('')!==result.source)throw invalid();
     const classified=result.classification?.words;if(!Array.isArray(classified)||classified.length!==result.words.length||classified.some((word,index)=>word.text!==result.words[index].text||word.tag!==result.words[index].tag))throw invalid();
-    const origins=normalized?projectNativeNormalizedOrigins(result.post):null;
+    const origins=normalized?projectNativeNormalizedOrigins(result.post,{sourceTags:result.rawTagged?.map(token=>token.tag)??null}):null;
     if(normalized&&JSON.stringify(origins)!==JSON.stringify(result.origins))throw invalid();
     const attributes=origins?origins.map(word=>word.attribute):collectNativeKindAttributes(result.post);if(attributes.length!==result.words.length)throw invalid();
     const parsed=result.words.map((word,index)=>{
@@ -50,16 +42,10 @@ export function createNativeHanContextEncoder({pipeline,lexicon,converter,mappin
       if(!part){
         if(word.text!==':')ids.push(id(`punc${word.text}`));if(parsed.slice(index+1).some(Boolean))ids.push(start);continue;
       }
-      const third=thirdToneSandhi(part.tones,[part.tones.length]);
-      toneGroups.push({lengths:[part.tones.length],before:[...part.tones],after:[...third],status:0});
-      const following=word.text==='一'?(parsed[index+1]?.tones[0]??0):0;
-      const tones=yiBuToneSandhi([{text:word.text,type:0,language:2052,scope:''}],third,following);
-      for(let syllable=0;syllable<part.syllables.length;syllable++){
-        if(syllable)ids.push(delimiter);const labels=part.syllables[syllable],pitch=pitchByTone.get(tones[syllable]);if(!pitch)throw invalid();
-        ids.push(id(labels[0].toLowerCase()));for(let position=1;position<3;position++)ids.push(id(labels[position].replace(/_[HML]$/u,`_${pitch[position-1]}`).toLowerCase()));
-      }
+      const rendered=codec.encode(word.text,part,parsed[index+1]?.tones[0]??0);
+      toneGroups.push(rendered.toneGroup);ids.push(...rendered.ids);
       if(![2,3,4,5].includes(state.state))throw invalid();ids.push(id(`br${state.state-1}`));
-      words.push({text:word.text,sourceIds:[...part.sourceIds],backendIds:[...backends.get(index)],tones});
+      words.push({text:word.text,sourceIds:[...part.sourceIds],backendIds:[...backends.get(index)],tones:rendered.tones});
     }
     ids.push(stop);if(ids.length>4096)throw invalid();
     return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),prosodyBeforeQuote:prosody.beforeQuote,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});

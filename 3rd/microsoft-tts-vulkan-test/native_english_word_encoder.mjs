@@ -29,8 +29,8 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
   }
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br4','~'].map(id);
-  return Object.freeze({prepare(word,{speed=0}={}){
-    if(typeof word!=='string'||word.length>127||!/^[A-Za-z]+$/u.test(word)||speed!==0)throw invalid();
+  return Object.freeze({prepare(word,{speed=0,tag=undefined}={}){
+    if(typeof word!=='string'||word.length>127||!/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word)||speed!==0||tag!==undefined&&(!Number.isInteger(tag)||tag<0||tag>65535))throw invalid();
     // 原混语范围优先覆盖发音；不能在未覆盖或委托失败时落回普通英文路径。
     const mixed=mixlingual(word);
     if(mixed!==null){
@@ -47,13 +47,14 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
     else {
       const count=candidateCount(word);if(!Number.isInteger(count)||count<0||count>512)throw invalid();
       useLexical=count>0;
+      if(word.includes("'")&&count===0)throw invalid();
       const compoundIds=count===0&&compound&&/^(?:[A-Z]+|[A-Z]?[a-z]+)$/u.test(word)?compound(word):null;
       if(compoundIds!==null){sourceIds=compoundIds;useCompound=true;}
       else if(upper&&count===0){
         if(!upperUnknown){if(word.length>4||!spellout)throw invalid();useSpellout=true;sourceIds=spellout(word);}
         else {const result=upperUnknown(word);if(!result||typeof result.spellout!=='boolean')throw invalid();useSpellout=result.spellout;sourceIds=result.sourceIds;}
       }
-      else if(count>1){if(!contextual)throw invalid();sourceIds=contextual(word);}
+      else if(count>1){if(!contextual)throw invalid();sourceIds=contextual(word,tag);}
       else if(count===0&&fallback)sourceIds=fallback(word);
       else if(count===1){
       const tagged=analyze([word]);
@@ -101,13 +102,15 @@ export function loadNativeEnglishWordEncoder(directory){
     const result=spellConverter.convert(word,384);if(result.status!==0||result.ids.length!==expected)throw invalid();return result.ids;
   };
   const mixEncoder=(word,options)=>{if(!mixedEncoder)mixedEncoder=loadNativeMixlingualEncoder(directory);return mixedEncoder.prepare(word,options);};
-  const contextual=(word)=>{
+  const contextual=(word,providedTag)=>{
     // 原英文候选须先映射中文词性，再按单词上下文选择；不使用英文词性代替。
     if(!upperContext){
       const target=loadNativePosDefinitions(directory,'ZhCN'),targetRules=loadNativePosRules(directory,'ZhCN'),posMapping=loadNativeCrossPosMapping(directory),pronouncer=loadNativeCrossWordPronouncer(directory);
       if(!target||!targetRules||!posMapping||!pronouncer)throw invalid();upperContext={target,targetRules,posMapping,pronouncer};
     }
-    const {target,targetRules,posMapping,pronouncer}=upperContext,candidates=prepareNativeCrossPosCandidates(lexicon,word,definitions,target,posMapping);
+    const {target,targetRules,posMapping,pronouncer}=upperContext;
+    if(providedTag!==undefined)return pronouncer.prepare(word,providedTag).sourceIds;
+    const candidates=prepareNativeCrossPosCandidates(lexicon,word,definitions,target,posMapping);
     const tagged=tagNativePosTokens([{word,tag:target.defaultTag,kind:0,...candidates}],target,targetRules);
     if(!Array.isArray(tagged)||tagged.length!==1||tagged[0].word!==word||!Number.isInteger(tagged[0].tag))throw invalid();
     return pronouncer.prepare(word,tagged[0].tag).sourceIds;

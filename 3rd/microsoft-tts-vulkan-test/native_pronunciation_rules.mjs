@@ -23,6 +23,7 @@ export function createNativePronunciationAttributes(words,current,definitions,ph
   };
   const previousPhones=()=>{
     const previous=words[current-1];if(!previous)return [];
+    if(previous.english===true&&previous.englishSourceReady!==true)throw uncovered();
     if(!Object.hasOwn(previous,'phones'))throw uncovered();
     const phone=previous.phones;if(phone===null||phone==='')return [];
     if(typeof phone!=='string'||!(phoneNames instanceof Map))throw uncovered();

@@ -63,3 +63,11 @@ test('小写未登录复合词优先独立组合，未处理才进入后备并�
   assert.throws(()=>fixture({candidates:0,compound:()=>[]}).prepare('helloworld'));
   assert.throws(()=>fixture({compound:1}));
 });
+
+test('整句POS显式传入多候选选择，不重新求孤立词性；已知缩合词保留词典路径',()=>{
+ const calls=[],encoder=fixture({candidates:2,contextual:(word,tag)=>{calls.push({word,tag});return [1,2,3,4];}});
+ encoder.prepare('record',{tag:21});encoder.prepare("don't",{tag:1});
+ assert.deepEqual(calls,[{word:'record',tag:21},{word:"don't",tag:1}]);
+ for(const tag of [-1,65536,1.5,'21'])assert.throws(()=>encoder.prepare('record',{tag}));
+ assert.throws(()=>fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare("unknown'word"));
+});

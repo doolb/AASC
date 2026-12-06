@@ -1,23 +1,24 @@
-/** 句内中文前处理工作线程；有界排队、取消和故障重建，不阻塞HTTP线程。 */
+import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
+/** 句内原文本前处理工作线程；有界排队、取消和故障重建，不阻塞HTTP线程。 */
 import {Worker} from 'node:worker_threads';
 import {isNativeHanContextText,isNativeNormalizedHanText}from'./native_han_request_text.mjs';
 import {isNativeEnglishPhraseText}from'./native_english_request_text.mjs';
 const failure=(message,status=422)=>Object.assign(new Error(message),{status});
 export class NativeHanFrontendClient{
   constructor(modelDirectory,{timeoutMs=20000,maxQueue=32,createWorker=(url,options)=>new Worker(url,options)}={}){
-    if(typeof modelDirectory!=='string'||!modelDirectory||!Number.isInteger(timeoutMs)||timeoutMs<1||!Number.isInteger(maxQueue)||maxQueue<1||typeof createWorker!=='function')throw failure('中文前处理配置无效');
+    if(typeof modelDirectory!=='string'||!modelDirectory||!Number.isInteger(timeoutMs)||timeoutMs<1||!Number.isInteger(maxQueue)||maxQueue<1||typeof createWorker!=='function')throw failure('原文本前处理配置无效');
     this.modelDirectory=modelDirectory;this.timeoutMs=timeoutMs;this.maxQueue=maxQueue;this.createWorker=createWorker;
     this.queue=[];this.active=null;this.worker=null;this.sequence=0;this.closed=false;
   }
   prepare(text,{signal}={}){
-    if(this.closed)return Promise.reject(failure('中文前处理已关闭',503));
-    if(!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text))return Promise.reject(failure('句内中文前处理输入未覆盖'));
-    if(signal?.aborted)return Promise.reject(failure('中文前处理已取消'));
-    if(this.queue.length>=this.maxQueue)return Promise.reject(failure('中文前处理队列已满',503));
+    if(this.closed)return Promise.reject(failure('原文本前处理已关闭',503));
+    if(!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text)&&!isNativeMixedContextText(text))return Promise.reject(failure('句内原文本前处理输入未覆盖'));
+    if(signal?.aborted)return Promise.reject(failure('原文本前处理已取消'));
+    if(this.queue.length>=this.maxQueue)return Promise.reject(failure('原文本前处理队列已满',503));
     return new Promise((resolve,reject)=>{
       const entry={id:++this.sequence,text,signal,resolve,reject,done:false};
-      entry.cancel=()=>this.cancel(entry,failure('中文前处理已取消'));
-      entry.timer=setTimeout(()=>this.cancel(entry,failure('中文前处理超时',503)),this.timeoutMs);
+      entry.cancel=()=>this.cancel(entry,failure('原文本前处理已取消'));
+      entry.timer=setTimeout(()=>this.cancel(entry,failure('原文本前处理超时',503)),this.timeoutMs);
       signal?.addEventListener('abort',entry.cancel,{once:true});this.queue.push(entry);this.pump();
     });
   }
@@ -38,12 +39,12 @@ export class NativeHanFrontendClient{
   }
   failed(worker){
     if(worker!==this.worker)return;const entry=this.active;this.active=null;this.reset();
-    this.finish(entry,failure('中文前处理线程异常',503));this.pump();
+    this.finish(entry,failure('原文本前处理线程异常',503));this.pump();
   }
   receive(worker,message){
     if(worker!==this.worker)return;const entry=this.active;
     if(!entry||!message||message.id!==entry.id){this.failed(worker);return;}
-    if(message.error===true){this.active=null;this.finish(entry,failure('原中文前处理暂未覆盖此输入'));worker.unref();this.pump();return;}
+    if(message.error===true){this.active=null;this.finish(entry,failure('原原文本前处理暂未覆盖此输入'));worker.unref();this.pump();return;}
     const ids=message.ids;
     if(!Array.isArray(ids)||!ids.length||ids.length>4096||ids.some(id=>!Number.isInteger(id)||id<0||id>=192)||message.unitSpeed!==true){this.failed(worker);return;}
     this.active=null;this.finish(entry,null,[...ids]);worker.unref();this.pump();
@@ -57,10 +58,10 @@ export class NativeHanFrontendClient{
         this.worker=worker;worker.on('message',message=>this.receive(worker,message));worker.on('error',()=>this.failed(worker));worker.on('messageerror',()=>this.failed(worker));worker.on('exit',()=>this.failed(worker));
       }
       this.worker.ref();this.worker.postMessage({id:entry.id,text:entry.text});
-    }catch{const worker=this.worker;if(worker)this.failed(worker);else{this.active=null;this.finish(entry,failure('中文前处理线程启动失败',503));this.pump();}}
+    }catch{const worker=this.worker;if(worker)this.failed(worker);else{this.active=null;this.finish(entry,failure('原文本前处理线程启动失败',503));this.pump();}}
   }
   async close(){
     this.closed=true;const pending=[this.active,...this.queue];this.active=null;this.queue=[];
-    for(const entry of pending)this.finish(entry,failure('中文前处理已关闭',503));await this.reset();
+    for(const entry of pending)this.finish(entry,failure('原文本前处理已关闭',503));await this.reset();
   }
 }

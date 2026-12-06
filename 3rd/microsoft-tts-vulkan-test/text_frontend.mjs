@@ -1,3 +1,4 @@
+import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
 /** 独立 CPU 中英文音素和韵律前端；模型质量仍需持续对照验收。 */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -174,7 +175,7 @@ function chunksToIds(chunks, table, resolved) {
 export async function textToPhonemeChunksAsync(text, table, options = {}) {
   const local=resources.get(table);
   if(local?.closed)throw Object.assign(new Error('文本前处理已关闭'),{status:503});
-  if(local?.modelDirectory&&(isNativeHanContextText(text)||isNativeNormalizedHanText(text)||isNativeEnglishPhraseText(text))){
+  if(local?.modelDirectory&&(isNativeHanContextText(text)||isNativeNormalizedHanText(text)||isNativeEnglishPhraseText(text)||isNativeMixedContextText(text))){
     local.hanContext??=new NativeHanFrontendClient(local.modelDirectory);
     return [await local.hanContext.prepare(text,options)];
   }
