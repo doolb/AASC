@@ -462,6 +462,7 @@ export class WasmPgsPmxPhysics {
                 this.physicsRemainder = Math.max(0, this.physicsRemainder - due * h);
                 if (steps <= 0) {
                     this.frameSubsteps = 0;
+                    this._updateBones();
                     return;
                 }
             }
