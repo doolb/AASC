@@ -1,3 +1,4 @@
+import{readInitialSilenceReference}from'./initial_silence_reference.mjs';
 /** 同次原请求核验完整独立分段、来源、各段韵律、上下文发音及全部模型输入。 */
 import fs from'node:fs';import path from'node:path';import{fileURLToPath}from'node:url';import assert from'node:assert/strict';import{spawnSync}from'node:child_process';
 import{loadNativePlainRequestEncoder}from'./native_plain_request_encoder.mjs';
@@ -20,13 +21,30 @@ export function compareNativePlainRequest(directory,models=path.join(project,'..
  for(let index=0;index<segments.length;index++){
   const n=segments[index],q=quotes[index],p=punctuation[index];
   assert.deepEqual(q.before.map(({pronCodes,...word})=>word),n.prosodyBeforeQuote,`原第${index}段韵律入口不一致`);
+  assert.deepEqual(q.groups,n.prosodyQuoteRanges,`原第${index}段引号范围不一致`);assert.deepEqual(q.after.map(({pronCodes,...word})=>word),n.prosodyAfterQuote,`原第${index}段引号出口不一致`);
   assert.deepEqual(q.before.filter(word=>word.kind===0&&word.pronNonempty).map(word=>word.pronCodes),n.words.map(word=>word.backendIds),`原第${index}段后端不一致`);
   assert.equal(p.status,0);assert.deepEqual(p.options,n.punctuationOptions);assert.deepEqual(p.before,n.punctuationEntry);assert.deepEqual(p.after,n.punctuationAfter);
  }
  assert.deepEqual(readToneGroupReference(directory,{allowEmpty:true}),segments.flatMap(segment=>segment.toneGroups));
  assert.deepEqual(readCasePronunciationReference(directory).filter(event=>event.call===19).map(event=>{assert.equal(event.status,0);return{text:event.text,attribute:event.flags,value:event.lex===0?Number(event.scope):event.scope};}),segments.flatMap(segment=>segment.fcsAttributes));
+ const manifest=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8'));
+ if(manifest.initialSilenceTrace){
+  const stages=readInitialSilenceReference(directory),fresh=stages.filter(stage=>stage.ready===0&&stage.pending===0&&stage.aux===0),fields=({kind,skip,pronPointer,language,text})=>({kind,skip,pronPointer,language,text});
+  assert.equal(fresh.length,segments.length,'原首次静音调用段数不一致');
+  for(let index=0;index<fresh.length;index++){
+   const stage=fresh[index],n=segments[index];assert.equal(stage.mode,0);assert.equal(stage.status,0);assert.equal(stage.config.start,100);assert.equal(stage.config.values[7],350);
+   assert.deepEqual(stage.before.map(fields),n.initialSilenceInput,'原首次静音实际候选字段不一致');
+   const expected=[...n.initialSilenceInput];expected.splice(n.initialSilenceIndex,0,{kind:3,skip:1,pronPointer:1,language:2052,text:' '});
+   assert.deepEqual(stage.after.map(fields),expected,'原首停顿插入位置或词链不一致');
+  }
+  for(const stage of stages)if(!fresh.includes(stage)){
+   assert.equal(stage.mode,0);assert.equal(stage.status,0);
+   assert.deepEqual(stage.after.filter(word=>word.id>=0),stage.before,'原后续静音调用改变已有词身份或字段');
+   for(const word of stage.after.filter(word=>word.id<0))assert.deepEqual(fields(word),{kind:3,skip:1,pronPointer:1,language:2052,text:' '},'原后续静音插入了未知种类');
+  }
+ }
  assertNativeEncoderChunks(directory,segments);
- return{segments:segments.length,codeUnits:request.text.length,encoderIds:segments.reduce((sum,segment)=>sum+segment.ids.length,0),matched:true,scope:'原plain请求独立DOM/分段、来源、完整POS、类别、发音/默认韵律/变调及逐段编号和速度张量；未覆盖结构与音频差异仍需继续复刻'};
+ return{segments:segments.length,codeUnits:request.text.length,encoderIds:segments.reduce((sum,segment)=>sum+segment.ids.length,0),matched:true,scope:'原plain请求独立DOM/分段、来源、完整POS、类别、发音/默认韵律/变调及逐段编号和速度张量；后续静音节点位置尚未独立投影，完整结构与音频差异继续复刻'};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{if(!process.argv[2])throw new Error('请提供同次完整参考目录');console.log(JSON.stringify(compareNativePlainRequest(process.argv[2],process.argv[3])));}

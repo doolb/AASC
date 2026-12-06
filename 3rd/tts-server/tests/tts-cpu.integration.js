@@ -83,7 +83,12 @@ async function main() {
       'A zygomorphic phonotactic pseudoword, quorvexial.', 'Read the record and record the result.', '很难', '难啊', '我很', '今天下雨明天天晴', '一不小心',
       '今天天气很好欢迎来到这里', '我们正在测试中文语音合成的完整上下文发音和连续声调', '我想你'.repeat(33), '我想你'.repeat(42) + '我', 'I bought 12 apples for $3.50.',
       "Don't stop，继续测试。", '你好，OpenAI。', '请记录version 3.5，并完成25%。', 'W 一。', 'WA 二。', 'florp 一。',
-      '你好。世界。', 'Hello world. Next one.', '今天使用OpenAI 123元。明天去银行。', '  甲。\n\n乙。  ', '甲！\r\n乙？\t 丙。'];
+      '你好。世界。', 'Hello world. Next one.', '今天使用OpenAI 123元。明天去银行。', '  甲。\n\n乙。  ', '甲！\r\n乙？\t 丙。',
+      'He said "hello beautiful world" today.', '他说：“今天下雨，明天天晴。”再见。',
+      'Hello (beautiful world) today.', '甲，；乙。', '甲！？乙。', 'Hello... Next.', '甲……乙。', '甲：乙。',
+      '"hello beautiful world" today.', '，乙。', '甲，！：乙。',
+      '他说：“（今天下雨）明天天晴。”再见。', 'He said "hello beautiful world today.',
+      "John's mother said 'hello beautiful world'.", '：乙。'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);

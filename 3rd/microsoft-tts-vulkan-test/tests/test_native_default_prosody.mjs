@@ -22,3 +22,19 @@ test('显式规范化来源桥保留实体类别和原连续边界保护',()=>{
  assert.deepEqual(result.initial.slice(1).map(w=>w.guardA),[1,0]);
  assert.throws(()=>projectNativeDefaultProsody([{...words[0],normalizedOrigin:false}],[5],{normalizedOrigins:true}));
 });
+
+test('引号范围按完整词链索引生成，并在真实音节计数后设置锁和边界',()=>{
+ const classified=[word('甲'),word('"',1,0),word('乙'),word('丙'),word('"',1,0),word('丁')],patterns=[{left:34,right:34,flag:0}];
+ const result=projectNativeDefaultProsody(classified,[1,0,2,2,0,1],{quotePatterns:patterns});
+ assert.deepEqual(result.groups,[{start:2,end:5}]);assert.equal(result.afterQuote[2].marker,10);assert.equal(result.afterQuote[5].marker,11);
+ for(const index of[1,4]){assert.equal(result.beforeQuote[index].state,2);assert.equal(result.afterQuote[index].state,3);assert.equal(result.afterQuote[index].stateLocked,1);}
+ assert.equal(result.words.at(-1).state,5);
+});
+
+test('首停顿插在首个发音词前，保留引号/冒号的原链顺序和正确范围索引',()=>{
+ for(const text of ['"',':']){
+  const source=[word(text,1,text===':'?2:0),word('甲'),word('乙'),word('"',1,0)],result=projectNativeDefaultProsody(source,[0,2,2,0],{quotePatterns:[{left:34,right:34,flag:0}]});
+  assert.equal(result.initialSilenceIndex,1);assert.deepEqual(result.beforeQuote.map(w=>w.kind),[1,3,0,0,1]);assert.equal(result.words.length,4);assert.equal(result.words[0].kind,1);
+  if(text==='"')assert.deepEqual(result.groups,[{start:0,end:4}]);
+ }
+});

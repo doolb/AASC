@@ -520,3 +520,9 @@ npm run compare:sentence-special-model -- <同次参考目录>
 `npm run capture:sentence-producer` 保存原实际DOM/接口/游标及最终输入；`npm run capture:full-frontend` 现在同次包含这些记录和既有完整前端追踪。文本通过既有 `AASC_TTS_TEXT` 设置，保留首尾空白和CR/LF，最多1024码元。仅隔离参考使用Windows SDK/Wine；CPU运行时不加载DLL/SDK。
 
 `npm run compare:sentence-producer -- <目录>` 核验独立plain DOM与全部游标；`npm run compare:plain-request-encoder -- <完整参考目录>` 逐段核验来源/POS/韵律、音素及速度。零调用、半文件、缺段或到达声明采集上限均拒绝，不把原失败合成计为通过。其他音色/DOM/非默认分段配置仍在研究。
+
+### 原声学标点和引号范围
+
+`npm run capture:full-frontend` 进一步包含声学映射表、名称表、连续标点消费和自然首静音完整调用。`npm run compare:acoustic-punctuation -- <目录>` 严格比较同次实际有序24项映射、193项声学名称及逐次原结果；旧缺声学名称文件的采集不能算加载器通过。所有资源仍只从既有模型目录读取，不将模型或原输出表提交。
+
+`compare:plain-request-encoder` 新增quote范围/after状态与原首停顿候选/位置核验；后续静音调用仅核对已有身份、新增种类及最终张量，scope明确其位置尚未独立投影。只用带结束清单的同次参考，不能用尾行缺失或多余文件补成通过。

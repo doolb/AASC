@@ -225,6 +225,7 @@
     "compare:sentence-scanner-expanded": "node compare_sentence_scanner_expanded.mjs",
     "capture:sentence-producer": "node capture-reference.js --sentence-producer-trace",
     "compare:sentence-producer": "node compare_sentence_producer.mjs",
-    "compare:plain-request-encoder": "node compare_plain_request_encoder.mjs"
+    "compare:plain-request-encoder": "node compare_plain_request_encoder.mjs",
+    "compare:acoustic-punctuation": "node compare_acoustic_punctuation.mjs"
   }
 }

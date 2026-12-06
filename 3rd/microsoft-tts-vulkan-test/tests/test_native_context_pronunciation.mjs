@@ -32,3 +32,10 @@ test('RNN实际回填保留上下文预测与词典选择记录，不再进入�
  const [r]=createNativeContextPronunciation(options).prepare(words,[entry]);assert.equal(r.source,21);assert.equal(r.phones,'\x02\x03');assert.equal(r.initialPhones,'\x01');assert.equal(r.model.confidence,0.9);assert.equal(r.model.candidateIndex,1);assert.equal(calls.length,1);
  const [unchanged]=createNativeContextPronunciation({...options,rnnWriteback:()=>({status:0,source:1,ids:[1],written:false,candidateIndex:null,fallback:false,modelIds:[2],comparisons:[]})}).prepare(words,[entry]);assert.equal(unchanged.source,null);assert.equal(unchanged.phones,'\x01');
 });
+
+
+test('已分类标点即使资源存在同名模型也不执行普通RNN或CRF',()=>{
+ const punctuation={...words[0],text:':',kind:1},initial={...entry,word:':',phones:null};
+ const engine=createNativeContextPronunciation({models:new Map([[':',{bad:true}]]),rnnThresholds:new Map([[':',0.7]]),converter:{convert(){throw Error('标点不得转换');}},rnnCandidates(){throw Error('标点不得预测');}});
+ const [r]=engine.prepare([punctuation],[initial]);assert.equal(r.model,null);assert.equal(r.phones,null);
+});

@@ -4,7 +4,8 @@ import path from 'node:path';
 const invalid=()=>new Error('原首静音参考无效或不完整');
 export function readInitialSilenceReference(directory){
   const trace=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8')).initialSilenceTrace;
-  if(!trace||!Number.isInteger(trace.calls)||trace.calls<1||trace.calls>64||trace.saved!==trace.calls||trace.failed!==0)throw invalid();
+  if(!trace||!Number.isInteger(trace.calls)||trace.calls<1||trace.calls>2048||trace.saved!==trace.calls||trace.failed!==0)throw invalid();
+  const files=fs.readdirSync(directory).filter(name=>name.startsWith('initial-silence-')&&name.endsWith('.txt'));if(files.length!==trace.calls)throw invalid();
   return Array.from({length:trace.calls},(_,index)=>{
     const file=path.join(directory,`initial-silence-${index+1}.txt`),stat=fs.statSync(file);
     if(!stat.isFile()||stat.size<1||stat.size>4*1024*1024)throw invalid();

@@ -50,3 +50,10 @@ test('英文前词的真实源编号仍按当前语言定义查询属性，未�
  const attributes=createNativePronunciationAttributes(items,1,definitions,names);assert.equal(attributes(20),'H EL_L');assert.equal(attributes(19),'EL_L');
  items[0].englishSourceReady=false;assert.throws(()=>attributes(20),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
 });
+
+
+test('已分类标点跳过普通FCS查询，但在相邻词上下文中保留位置',()=>{
+ const items=[{...words[0],text:':',kind:1}],tagged=[{word:':',tag:items[0].tag,phones:null}];
+ const engine=createNativePronunciationRuleEngine({table:{attributeCount:27,lookup(){throw Error('标点不得查普通FCS');},findRule(){throw Error('标点不得求值');}},definitions,converter:{convert(){throw Error('不得转换');}}});
+ const [r]=engine.prepare(items,tagged);assert.equal(r.phones,null);assert.deepEqual(r.attributes,[]);
+});

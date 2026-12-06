@@ -98,7 +98,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       const rnnWriteback=createNativeRnnPronunciationWriter({lexicon,converter,comparator});
       let rnn=null;
       const rnnCandidates=(words)=>{
-        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)&&!(word.english===true&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word.text)))||word.scope||word.kind!==0||word.language!==2052))throw invalid();
+        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)&&!(word.english===true&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word.text)))||word.scope||![0,1].includes(word.kind)||word.language!==2052))throw invalid();
         rnn??=loadNativePolyphonyRnn(directory);if(!rnn)throw invalid();
         const flattened=flattenNativePolyphonyTokens(words),predictions=rnn.predictDetails(flattened.symbols);
         if(predictions.length!==flattened.symbols.length)throw invalid();
@@ -120,8 +120,9 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const tagged=analyzeNativePosWords(result.prosodyWords,lexicon,definitions,rules);
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
-    const pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(words,tagged),fcsPronunciations=pronunciation.rules.prepare(words,lexicalPronunciations);
-    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words),lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
+    const classification=classifyNativeKindSentence(table,definitions,words),pronunciationWords=classification.words;
+    const pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(pronunciationWords,tagged),fcsPronunciations=pronunciation.rules.prepare(pronunciationWords,lexicalPronunciations);
+    return {source,base,post:result,tagged,words,classification,lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(pronunciationWords,fcsPronunciations)};
   };
   // 英文入口只接受已经证实词链文本与属性均不变的单个字母词；不推广到英文整句。
   let english=null;
@@ -193,8 +194,8 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const words=origins.map((word,index)=>({...word,...(isEnglish(word.text)?{english:true,englishSourceReady:englishContextSources[index]!==null}:{}),language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     const output={source,base,post:result,origins,rawTagged,tagged,words,englishEncodings,englishContextSources,posPasses,classification:classifyNativeKindSentence(table,definitions,words)};
     if(!withPronunciations)return output;
-    const pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(words,tagged),fcsPronunciations=pronunciation.rules.prepare(words,lexicalPronunciations);
-    return {...output,lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
+    const pronunciationWords=output.classification.words,pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(pronunciationWords,tagged),fcsPronunciations=pronunciation.rules.prepare(pronunciationWords,lexicalPronunciations);
+    return {...output,lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(pronunciationWords,fcsPronunciations)};
   };
   const runNormalizedSegment=(raw,options)=>runPreparedSegment(raw,options),runMixedSegment=(raw,options)=>runPreparedSegment(raw,options,true);
   const runSegments=(segments,{voice,speed}={})=>{

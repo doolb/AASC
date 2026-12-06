@@ -43,10 +43,10 @@ export function createNativePronunciationRuleEngine({table,definitions,converter
     const working=words.map((word,index)=>({...word,phones:tagged[index]?.phones})),phoneNames=Array.isArray(converter.entries)?new Map(converter.entries.map(entry=>[entry.id,entry.name])):null;
     return words.map((word,index)=>{
       const initial=tagged[index];
-      if(!word||!initial||initial.word!==word.text||initial.tag!==word.tag||initial.phones!==null&&typeof initial.phones!=='string'||word.language!==2052||word.kind!==0||word.normalSkip!==0||word.sourceSpanNodes!==0)throw invalid();
-      const key=table.lookup(word.text),attributes=[],base={word:word.text,tag:word.tag,initialPhones:Object.hasOwn(initial,'initialPhones')?initial.initialPhones:initial.phones,phones:initial.phones,source:initial.source??null,...(initial.fallback?{fallback:initial.fallback}:{}),ruleIndex:null,attributes};
+      if(!word||!initial||initial.word!==word.text||initial.tag!==word.tag||initial.phones!==null&&typeof initial.phones!=='string'||word.language!==2052||![0,1].includes(word.kind)||word.normalSkip!==0||word.sourceSpanNodes!==0)throw invalid();
+      const key=word.kind===0?table.lookup(word.text):-1,attributes=[],base={word:word.text,tag:word.tag,initialPhones:Object.hasOwn(initial,'initialPhones')?initial.initialPhones:initial.phones,phones:initial.phones,source:initial.source??null,...(initial.fallback?{fallback:initial.fallback}:{}),ruleIndex:null,attributes};
       const finish=value=>Object.freeze({...value,attributes:Object.freeze(attributes)});
-      if(key<0)return finish(base);
+      if(word.kind!==0||key<0)return finish(base);
       const provider=createNativePronunciationAttributes(working,index,definitions,phoneNames);
       const rule=table.findRule(key,(attribute)=>{const value=provider(attribute);attributes.push(Object.freeze({attribute,value}));return value;});
       if(!rule)return finish(base);

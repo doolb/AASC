@@ -8,7 +8,8 @@ export function createNativeContextPronunciation({models,rnnThresholds,converter
     const text=words.map(word=>word.text);
     let candidates=null;
     return initial.map((entry,index)=>{
-      const word=words[index];if(!entry||entry.word!==word.text||entry.tag!==word.tag||word.language!==2052||word.kind!==0||word.normalSkip!==0||word.sourceSpanNodes!==0||entry.phones!==null&&typeof entry.phones!=='string')throw invalid();
+      const word=words[index];if(!entry||entry.word!==word.text||entry.tag!==word.tag||word.language!==2052||![0,1].includes(word.kind)||word.normalSkip!==0||word.sourceSpanNodes!==0||entry.phones!==null&&typeof entry.phones!=='string')throw invalid();
+      if(word.kind!==0)return Object.freeze({...entry,model:null});
       const threshold=rnnThresholds.get(word.text),model=models.get(word.text);
       // 原12b650..12b67c按正阈值存在性阻止普通CRF，不以RNN是否实际改写决定后备。
       if(threshold!==undefined&&(!Number.isFinite(threshold)||threshold<=0||threshold>1))throw invalid();
