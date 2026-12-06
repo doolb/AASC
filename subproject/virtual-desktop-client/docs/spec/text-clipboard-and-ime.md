@@ -53,13 +53,10 @@ WPF IME、长按与剪贴板 (D3D11VideoHost / NativeVideoWindow):
             切换发送 config.set (scope="input.pointerMode", absolutePointerMode)
             接收 config.current 同步权威值到控件 (断线/未收到时本地默认 "mouse")
         WPF 视频区相对鼠标 (NativeVideoWindow / D3D11VideoHost):
-            SourceInitialized 在顶层窗口 windowSource.Handle 注册鼠标原始输入 RegisterRawInputDevices (WM_INPUT / RAWMOUSE)
-            顶层窗口消息钩子收到 WM_INPUT 且 relativeMouse && inputEnabled && GetFocus()==VideoHandle:
-                读取 RAWMOUSE.lLastX / lLastY (MOUSE_MOVE_RELATIVE) 发送 MouseRelative
-            视频区聚焦且开启相对模式时调用 UpdateRelativeCursorLock(true):
-                ClipCursor 将本地光标锁定在视口中心 1×1 屏幕像素区域，并置 video.HideCursor=true（WM_SETCURSOR 返回 1 并 SetCursor(0) 隐藏本地光标），不再调用 SetCursorPos 回中
-            ReleaseInput / 失焦 / 切回绝对模式 / Ctrl+Esc / 失活 / 断开 / 关闭窗口时调用 UpdateRelativeCursorLock(false):
-                ClipCursor(0) 解除锁定并恢复本地箭头光标
+            复用键盘/相对鼠标控制区 (TouchPad) 增量坐标方式，不使用 WM_INPUT、ClipCursor 或 SetCursorPos 回中
+            D3D11VideoHost 在 WM_MOUSEMOVE 时注册 TrackMouseEvent(TME_LEAVE)，收到 WM_MOUSELEAVE(0x02A3) 转发给上层
+            相对模式下视频区收到鼠标移动时按 (px - lastX, py - lastY) 发送 MouseRelative 并更新 relativePoint=(px, py)
+            首次进入视口仅记录起点不发跳变位移；离开视口、收到 WM_MOUSELEAVE 或 ReleaseInput 时重置 relativePoint=null
         Web 视频区相对鼠标 (web/index.html):
             #relative 勾选时点击 #video 调用 requestPointerLock()；pointermove 发送 MouseRelative (movementX/Y) 不发送绝对 MouseMove
             取消 #relative / Escape / release() 时调用 exitPointerLock()

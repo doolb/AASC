@@ -28,6 +28,11 @@ UDP 补充：原生 `libstreamer.so` 静态字符串包含 ICE、STUN、TURN、P
 
 界面复盘：重新查看此前授权采集的设备、会话、控制中心、键盘、映射及文件页面截图，核对脱敏线框与页面状态；31 个截图名称或通配引用均可在本地找到，文档链接和网络地址脱敏检查通过。截图仅存本地临时目录，未复制设备地址、桌面内容或用户文件。本轮没有再次控制设备、修改设置或测试功能。
 
+## 2026-12-06 WPF 视频区相对鼠标复用控制区增量方式
+
+- 在 `192.168.1.39` 执行 `npm run build`（`Client.Core` 与 `Client.Wpf` 0 错误）、`DOTNET_ROLL_FORWARD=Major npm test`（`InputBridgeSmoke` 与 `UnifiedSmoke` 通过）及 `npm run package:native`（`version: 098b77273bb0`，578 文件，`Client.Wpf.dll` SHA-256 `06ab92549d14...`）。
+- 已同步分发目录 `withplugin/AASC/Tools/NativeWpf/client` 并部署至本机 `61`（`install-native-windows.ps1` `passed: true`，578 文件校验通过，`D:\AASC\Tools\NativeWpf\client\Client.Wpf.dll` SHA-256 `06ab92549d14d5d869b26bd6708b2328b8940e2e60cbce77d7a7d7448d883e67` 一致）。
+
 ## 2026-12-06 WPF 视频区相对鼠标 ClipCursor 锁定与隐藏本地光标
 
 - 在 `192.168.1.39` 执行 `npm run build`（`Client.Core` 与 `Client.Wpf` 0 错误）、`DOTNET_ROLL_FORWARD=Major npm test`（`InputBridgeSmoke` 与 `UnifiedSmoke` 通过）及 `npm run package:native`（`version: 0dd738e8b096`，578 文件，`Client.Wpf.dll` SHA-256 `c767df9e4fb8...`）。

@@ -20,7 +20,8 @@ internal sealed class D3D11VideoHost : HwndHost
     private const int VideoWindowStyle = 0x50010000; // WS_CHILD | WS_VISIBLE | WS_TABSTOP
     private const uint CsDblClks = 0x0008;
     private const int WmGetDlgCode = 0x0087;
-    private const int WmSetCursor = 0x0020;
+    private const int WmMouseLeave = 0x02A3;
+    private const uint TmeLeave = 0x00000002;
     private const int DlgcWantAll = 0x0085; // DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS
     private const int WmChar = 0x0102;
     private const int WmUniChar = 0x0109;
@@ -33,7 +34,6 @@ internal sealed class D3D11VideoHost : HwndHost
     private const uint CfsPoint = 0x0002;
     private const long ImeDedupWindowMs = 150;
     public nint VideoHandle { get; private set; }
-    public bool HideCursor { get; set; }
     public Action<int, nint, nint>? InputMessage;
     public new Action<string>? TextInput;
     private delegate nint NativeWndProc(nint hwnd, uint message, nint wParam, nint lParam);
@@ -53,11 +53,12 @@ internal sealed class D3D11VideoHost : HwndHost
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct CompositionForm { public uint dwStyle; public NativePoint ptCurrentPos; public NativeRect rcArea; }
+    [StructLayout(LayoutKind.Sequential)] private struct TrackMouseEventData { public uint cbSize, dwFlags; public nint hwndTrack; public uint dwHoverTime; }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern nint GetModuleHandle(string? moduleName);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClassEx(ref WndClassEx windowClass);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint DefWindowProc(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint LoadCursor(nint instance, nint cursorName);
-    [DllImport("user32.dll")] private static extern nint SetCursor(nint cursor);
+    [DllImport("user32.dll")] private static extern bool TrackMouseEvent(ref TrackMouseEventData data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
@@ -70,7 +71,7 @@ internal sealed class D3D11VideoHost : HwndHost
     [DllImport("imm32.dll")] private static extern bool ImmSetCompositionWindow(nint context, ref CompositionForm form);
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)] private static extern int ImmGetCompositionString(nint context, int index, byte[]? buffer, int length);
     private int mouseButtons, lastCursorX = 24, lastCursorY = 24;
-    private bool endingCapture, imeComposing;
+    private bool endingCapture, imeComposing, trackingMouseLeave;
     private char pendingHighSurrogate;
     private string recentImeResult = "";
     private long recentImeTick, lastImeEndTick, lastPacketTick;
@@ -156,12 +157,6 @@ internal sealed class D3D11VideoHost : HwndHost
             handled = true;
             return DlgcWantAll;
         }
-        if (message == WmSetCursor && HideCursor)
-        {
-            SetCursor(0);
-            handled = true;
-            return 1;
-        }
         // 中文输入法激活时 VK_PROCESSKEY(0xE5)/VK_PACKET(0xE7) 不能当作扫描码拦截，须交由系统 IME 合成上屏。
         if (message is 0x100 or 0x101 or 0x104 or 0x105 && (int)wParam is 0xE5 or 0xE7)
         {
@@ -205,6 +200,18 @@ internal sealed class D3D11VideoHost : HwndHost
         {
             lastCursorX = (short)((long)lParam & 0xFFFF);
             lastCursorY = (short)(((long)lParam >> 16) & 0xFFFF);
+            if (!trackingMouseLeave)
+            {
+                var track = new TrackMouseEventData { cbSize = (uint)Marshal.SizeOf<TrackMouseEventData>(), dwFlags = TmeLeave, hwndTrack = hwnd };
+                trackingMouseLeave = TrackMouseEvent(ref track);
+            }
+        }
+        if (message == WmMouseLeave)
+        {
+            trackingMouseLeave = false;
+            InputMessage?.Invoke(message, wParam, lParam);
+            handled = true;
+            return 0;
         }
         if (message is 0x201 or 0x203 or 0x204 or 0x206 or 0x207 or 0x209)
         {

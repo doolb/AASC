@@ -30,6 +30,9 @@
 
 ### 三端文本复制与中文输入转发
 
+- ✅ [2026-12-06] WPF 视频区相对鼠标改为直接复用控制区（`TouchPad`）的增量坐标差值方式，移除 `WM_INPUT`、`ClipCursor` 与 `SetCursorPos` 回中逻辑，完成打包、分发同步与本机 `61` 部署。
+  - 修改 `src/Client.Wpf/Media/D3D11VideoHost.cs`（移除 `HideCursor`/`WM_SETCURSOR`，增加 `TrackMouseEvent(TME_LEAVE)` 与 `WM_MOUSELEAVE(0x02A3)` 转发）、`NativeVideoWindow.Input.cs`（移除 `WM_INPUT` 与 `ClipCursor`，按 `relativePoint` 增量发送 `MouseRelative` 并在离开视口/`WM_MOUSELEAVE`/`ReleaseInput` 时重置）、`NativeVideoWindow.xaml.cs`、`NativeVideoWindow.Tools.cs` 及 `docs/spec/text-clipboard-and-ime.md`、`docs/self-test.md`。
+  - `Client.Core`/`Client.Wpf` Release 构建（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke` 与 `npm run package:native`（`version: 098b77273bb0`，578 文件）全部通过；同步 `withplugin` 并部署本机 `61`（`install-native-windows.ps1` `passed: true`，`Client.Wpf.dll` SHA-256 `06ab92549d14d5d869b26bd6708b2328b8940e2e60cbce77d7a7d7448d883e67` 一致）。
 - ✅ [2026-12-06] 修复 WPF 相对鼠标模式在视频区反复回中跳闪问题，改为 `ClipCursor` 中心 `1×1` 锁定与 `WM_SETCURSOR` 隐藏本地光标，完成打包、分发同步与本机 `61` 部署。
   - 修改 `src/Client.Wpf/Media/D3D11VideoHost.cs`（新增 `HideCursor` 与 `WM_SETCURSOR` 隐藏本地光标）、`NativeVideoWindow.Input.cs`（移除 `SetCursorPos` 回中，改用 `UpdateRelativeCursorLock` 执行 `ClipCursor` 锁定与释放）、`NativeVideoWindow.xaml.cs`（`ReleaseInput`、`LocationChanged`、`SizeChanged` 及时解锁）及 `docs/spec/text-clipboard-and-ime.md`、`docs/self-test.md`。
   - `Client.Core`/`Client.Wpf` Release 构建（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke` 与 `npm run package:native`（`version: 0dd738e8b096`，578 文件）全部通过；同步 `withplugin` 并部署本机 `61`（`install-native-windows.ps1` `passed: true`，`Client.Wpf.dll` SHA-256 `c767df9e4fb8d12fc714472ec06ff1fd850d70a008e6934ddc19977d6e01bbaa` 一致）。

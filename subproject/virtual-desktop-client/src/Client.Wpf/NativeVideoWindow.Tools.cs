@@ -233,7 +233,6 @@ public partial class NativeVideoWindow
     }
     private nint WindowClipboardHook(nint hwnd,int msg,nint wParam,nint lParam,ref bool handled)
     {
-        if(msg==0x00FF)TryHandleRawMouseMessage(lParam);
         if(msg==0x031D&&syncClipboard&&clipboardSupported&&!isWritingLocalClipboard)
             Dispatcher.BeginInvoke(SyncLocalClipboardToHost);
         return nint.Zero;
