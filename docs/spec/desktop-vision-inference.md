@@ -31,12 +31,13 @@ VisionVkRuntime.init(model)
           → Conv 权重转 FP16（packHalf2x16），激活保持 NCHW FP32
       → 上传至设备本地缓冲
   → 编译并创建核心 Compute 管线（均经 glslangValidator + spirv-val）：
-      → NC4HW4-FP16 快速路径着色器（全程 f16vec4 激活，vec4 FP32 累加）：
-          → onnx_pack_nc4hw4.comp            : NCHW FP32 ↔ NC4HW4 f16vec4 互转（仅用于模型输入/输出与非 4D 算子边界）
-          → onnx_conv2d_nc4hw4_f16.comp      : NC4HW4 f16vec4 通用卷积（单线程算 4 像素×4 通道，无整数除法，FP32 vec4 累加 + 融合 ReLU/SiLU/Sigmoid）
-          → onnx_conv2d_dw_nc4hw4_f16.comp   : NC4HW4 f16vec4 Depthwise 卷积（groups == C，零除法直卷 + 融合激活）
-          → onnx_conv_transpose_nc4hw4_f16.comp : NC4HW4 f16vec4 ConvTranspose2D（OCR det 2x 上采样）
-          → onnx_elem_pool_resize_nc4hw4_f16.comp : NC4HW4 f16vec4 逐元素二元广播/一元激活、MaxPool/AvgPool/GlobalAvgPool、Resize(nearest/bilinear) 与 4 通道对齐 Concat/Split
+      → NC4HW4-FP16 快速路径着色器（全程 uvec2 packHalf2x16 激活，vec4 FP32 累加）：
+          → onnx_pack_nc4hw4.comp            : NCHW FP32 ↔ NC4HW4 uvec2 互转（仅用于模型输入/输出与非 4D 算子边界）
+          → onnx_conv2d_nc4hw4_f16.comp      : NC4HW4 uvec2 大特征图卷积（oh*ow > 2048 且 oc4 > 2，单线程算 2 oc4 × 4 ow = 8 输出通道 × 4 像素，dispatch.z = ceil(oc4/2)，w0..w3 寄存器复用，含 1×1 s1p0 快路径）
+          → onnx_conv2d_nc4hw4_f16_s1.comp   : NC4HW4 uvec2 小特征图低寄存器卷积（oh*ow <= 2048 或 oc4 <= 2，单线程算 1 oc4 × 4 ow，dispatch.z = oc4，保持移动端高并发 wave 数，适配 ocr_cls/ocr_rec 与深层小图）
+          → onnx_conv2d_dw_nc4hw4_f16.comp   : NC4HW4 uvec2 Depthwise 卷积（groups == C，单线程算 4 像素，dispatch.x = ceil(ceil(ow/4)/8)，含 3×3 s1p1d1 6 像素滑窗快路径 + 融合激活）
+          → onnx_conv_transpose_nc4hw4_f16.comp : NC4HW4 uvec2 ConvTranspose2D（OCR det 2x 上采样）
+          → onnx_elem_pool_resize_nc4hw4_f16.comp : NC4HW4 uvec2 逐元素二元广播/一元激活、MaxPool/AvgPool/GlobalAvgPool、Resize(nearest/bilinear) 与 4 通道对齐 Concat/Split
       → NCHW FP32 通用/回退着色器：
           → onnx_conv2d_tiled.comp : 32x32 共享内存分块 Implicit-GEMM（local_size=(16,8)，2x4 寄存器分块，支持 1x1/3x3/5x5、stride、pad、dilation 与融合 SiLU/ReLU/Sigmoid）
           → onnx_conv2d_dw.comp    : Depthwise 卷积专用内核（groups == C）
@@ -88,7 +89,7 @@ aasc-vision-worker (src/native/gpu-inference/vision-worker.cpp)
           → 懒加载并缓存 det/cls/rec .onnx 的 VisionVkRuntime + ppocrv6_dict.txt
           → det 对齐 Android OcrImageScale + detectorScale（shortSide=0 时短边 < 736 放大至 736、否则保持原图 32 对齐；shortSide>0 时按短边上限缩小再 32 对齐）
           → DB 后处理：prob>0.3 二值化 → 2×2 形态学膨胀 → 8-连通域提取 → 凸包 + 最小外接旋转矩形（minAreaRect）→ 旋转四边形内原始概率均值>=0.5 过滤 → 中心等比 1.6× 外扩并还原原图 4 点坐标（完全对齐 Android DbPostProcessor）
-          → 4 点透视裁剪拉正（对齐 Android PerspectiveCropper）→ cls 48×192 0/180 方向分类 → rec 固定 48×320 右补 0（对齐 Android RecognitionDecoder，且零重建复用显存池）+ CTC 解码 → 返回与 VisionJson.ocrResult 一致的 JSON
+          → 4 点透视裁剪拉正（对齐 Android PerspectiveCropper）→ cls 48×192 0/180 方向分类 → rec 按 ceil(48*cw/ch) 分为 4 档宽度（96 / 160 / 256 / 320）并按档位连续分组推理（整页最多切 3 次输入尺寸，结果按原阅读顺序写回，对齐 Android RapidOcrEngine）+ CTC 解码 → 返回与 VisionJson.ocrResult 一致的 JSON
 
 DesktopVisionExecutor (src/apps/server/modules/vision/desktop-vision-executor.js)
   → 管理 aasc-vision-worker 常驻进程（懒启动、串行队列、超时/崩溃重建、临时图片自动清理）

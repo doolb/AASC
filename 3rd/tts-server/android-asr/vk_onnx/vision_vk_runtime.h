@@ -52,6 +52,7 @@ public:
     // NC4HW4-FP16 快速路径管线（硬件支持 shaderFloat16 + storageBuffer16BitAccess 时启用）
     VisionVkPipeline p_pack_nc4;
     VisionVkPipeline p_conv2d_nc4;
+    VisionVkPipeline p_conv2d_nc4_s1;
     VisionVkPipeline p_conv2d_dw_nc4;
     VisionVkPipeline p_conv_tr_nc4;
     VisionVkPipeline p_elem_nc4;

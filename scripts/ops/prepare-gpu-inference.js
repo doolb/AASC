@@ -49,7 +49,7 @@ async function generateShaders(target) {
         vit_shaders_spv: ['vit_resize_patchify', 'vit_q4_gemm_v2', 'vit_pos_embed', 'vit_layernorm', 'vit_rope2d', 'vit_attn'],
         vision_onnx_shaders_spv: ['onnx_conv2d_tiled', 'onnx_conv2d_dw', 'onnx_matmul_tiled', 'onnx_pool',
             'onnx_elementwise', 'onnx_reduce_softmax', 'onnx_tensor_ops', 'onnx_conv_transpose',
-            'onnx_pack_nc4hw4', 'onnx_conv2d_nc4hw4_f16', 'onnx_conv2d_dw_nc4hw4_f16',
+            'onnx_pack_nc4hw4', 'onnx_conv2d_nc4hw4_f16', 'onnx_conv2d_nc4hw4_f16_s1', 'onnx_conv2d_dw_nc4hw4_f16',
             'onnx_conv_transpose_nc4hw4_f16', 'onnx_elem_pool_resize_nc4hw4_f16']
     };
     for (const [header, names] of Object.entries(groups)) {

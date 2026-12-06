@@ -42,3 +42,10 @@
 - **2026-12-05 初版 NCHW Vulkan 验收**：
   - `yolo11n.onnx` `349.5 ms`（`cosine = 0.99999993`）、`yolo11s.onnx` `963.8 ms`；RapidOCR 真实文字图端到端精准识别 `"Hello AASC 2026\nVulkan GPU OCR Test"`（稳态 `708 ms`）。
 - **回归测试**：`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。
+- **自研卷积内核自适应分流优化（大图双通道块 + 小图低寄存器 + Depthwise 4 像素分块）**：
+  - `onnx_conv2d_nc4hw4_f16.comp`（`2 oc4 × 4 ow`，`oh*ow > 2048 && oc4 > 2` 大特征图省一半输入访存）与 `onnx_conv2d_nc4hw4_f16_s1.comp`（`1 oc4 × 4 ow`，`oh*ow <= 2048 || oc4 <= 2` 小/扁特征图保持移动端并发 wave 数）按层自适应分流；`onnx_conv2d_dw_nc4hw4_f16.comp` 升级为 `4 ow` 水平分块 + `3×3 s1p1d1` 6 像素滑窗。
+  - **PC Intel HD 610 实测（3 次稳态均值）**：`yolo11n 640` `209.9 → 154.6 ms`（**-26.3%**，`cos=1.000000`）、`ocr_det 640` `365.4 → 303.3 ms`（**-17.0%**，`cos=0.999990`）、`ocr_cls 48×192` `6.1 ms`（`cos=1.000000`）、`ocr_rec 48×320` `85.1 → 78.0 ms`（**-8.3%**，`cos=0.999999`）。
+  - **OCR `rec` 4 档分组推理（`96 / 160 / 256 / 320`）**：PC `vision-worker.cpp` 与 Android `RapidOcrEngine.kt` 均按 `ceil(48*cw/ch)` 将文本框分为 `96 / 160 / 256 / 320` 四个宽度档位并按档位连续分组执行，结果按原阅读顺序还原。
+  - **实图端到端实测（`infinity_nikki_loading_check.png`，`1080×2220`，`shortSide=736`，35 个文本框）**：
+    - PC `aasc-vision-worker`：YOLO11n 热态 `266 ms`（推理 `247 ms`），RapidOCR 热态由 `4,723 ms` 降至 **`4,378 ms`**（35 框）；
+    - Android `SM-N9500`（Adreno 540，`display-umwo5k6l`）：YOLO11n 推理 `369 ms`（端到端 `735 ms`），RapidOCR 端到端热态由 `8,880 ms` 降至 **`8,466 ms`**（推理内耗 `7,907~8,140 ms`，35 框）。

@@ -320,12 +320,14 @@ bool VisionVkContext::init() {
     if (has_fp16_) {
         if (!create_pipeline(spv_onnx_pack_nc4hw4, sizeof(spv_onnx_pack_nc4hw4), 2, 20, p_pack_nc4) ||
             !create_pipeline(spv_onnx_conv2d_nc4hw4_f16, sizeof(spv_onnx_conv2d_nc4hw4_f16), 4, 64, p_conv2d_nc4) ||
+            !create_pipeline(spv_onnx_conv2d_nc4hw4_f16_s1, sizeof(spv_onnx_conv2d_nc4hw4_f16_s1), 4, 64, p_conv2d_nc4_s1) ||
             !create_pipeline(spv_onnx_conv2d_dw_nc4hw4_f16, sizeof(spv_onnx_conv2d_dw_nc4hw4_f16), 4, 60, p_conv2d_dw_nc4) ||
             !create_pipeline(spv_onnx_conv_transpose_nc4hw4_f16, sizeof(spv_onnx_conv_transpose_nc4hw4_f16), 4, 52, p_conv_tr_nc4) ||
             !create_pipeline(spv_onnx_elem_pool_resize_nc4hw4_f16, sizeof(spv_onnx_elem_pool_resize_nc4hw4_f16), 3, 68, p_elem_nc4)) {
             fprintf(stderr, "[vision_vk] NC4HW4-FP16 pipeline creation failed, falling back to NCHW FP32\n");
             destroy_pipeline(p_pack_nc4);
             destroy_pipeline(p_conv2d_nc4);
+            destroy_pipeline(p_conv2d_nc4_s1);
             destroy_pipeline(p_conv2d_dw_nc4);
             destroy_pipeline(p_conv_tr_nc4);
             destroy_pipeline(p_elem_nc4);
@@ -348,6 +350,7 @@ void VisionVkContext::destroy() {
         destroy_pipeline(p_conv_tr);
         destroy_pipeline(p_pack_nc4);
         destroy_pipeline(p_conv2d_nc4);
+        destroy_pipeline(p_conv2d_nc4_s1);
         destroy_pipeline(p_conv2d_dw_nc4);
         destroy_pipeline(p_conv_tr_nc4);
         destroy_pipeline(p_elem_nc4);
@@ -1197,17 +1200,21 @@ bool VisionVkSession::run(const float* input_data, const std::vector<int64_t>& i
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx_->p_conv2d_dw_nc4.pipe);
                     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx_->p_conv2d_dw_nc4.pl, 0, 1, &ds, 0, nullptr);
                     vkCmdPushConstants(cmd, ctx_->p_conv2d_dw_nc4.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-                    vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, oc4);
+                    int ow4 = (ow + 3) / 4;
+                    vkCmdDispatch(cmd, (ow4 + 7) / 8, (oh + 7) / 8, oc4);
                 } else {
-                    VkDescriptorSet ds = alloc_ds_ranges(ctx_->p_conv2d_nc4.dsl, infos);
+                    // 小/扁特征图走低寄存器 1 oc4 × 4 ow 保持并发 wave 数，大特征图走 2 oc4 × 4 ow 省一半输入访存
+                    const bool use_s1 = (int64_t(oh) * ow <= 2048 || oc4 <= 2);
+                    const auto& pipe = use_s1 ? ctx_->p_conv2d_nc4_s1 : ctx_->p_conv2d_nc4;
+                    VkDescriptorSet ds = alloc_ds_ranges(pipe.dsl, infos);
                     struct PC { int ih, iw, ic4, oh, ow, oc4, kh, kw, sh, sw, ph, pw, dh, dw, has_bias, act; } pc{
                         ih, iw, ic4, oh, ow, oc4, ci.kh, ci.kw, sh, sw, ph, pw, dh, dw, ci.has_bias ? 1 : 0, int(n.fused_act)
                     };
-                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx_->p_conv2d_nc4.pipe);
-                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx_->p_conv2d_nc4.pl, 0, 1, &ds, 0, nullptr);
-                    vkCmdPushConstants(cmd, ctx_->p_conv2d_nc4.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipe);
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pl, 0, 1, &ds, 0, nullptr);
+                    vkCmdPushConstants(cmd, pipe.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
                     int ow4 = (ow + 3) / 4;
-                    vkCmdDispatch(cmd, (ow4 + 7) / 8, (oh + 7) / 8, oc4);
+                    vkCmdDispatch(cmd, (ow4 + 7) / 8, (oh + 7) / 8, use_s1 ? oc4 : (oc4 + 1) / 2);
                 }
             } else if (ci.group == ic && ci.group == oc && ci.group > 1) {
                 VkDescriptorSet ds = alloc_ds(ctx_->p_conv2d_dw.dsl, {in0_buf, so.vk_buf, buf_w16_.buf, buf_bias_.buf});

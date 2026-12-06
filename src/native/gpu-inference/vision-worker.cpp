@@ -702,10 +702,32 @@ int main() {
                 if (!det_ok) throw std::runtime_error("RapidOCR 检测推理失败");
 
                 auto quads = db_extract_boxes(det_out, det_w, det_h, img.width, img.height);
-                json boxes_json = json::array();
-                std::string full_text;
+                // 按文本框缩放到高 48 后的实际宽度分 4 档（96/160/256/320）并按档位分组，减少空白填充算力且整页最多切 3 次尺寸
+                auto rec_bucket_for_quad = [](const OcrQuad& q) -> int {
+                    auto dist = [](const OcrPt& a, const OcrPt& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+                    int cw = std::max(1, static_cast<int>(std::max(dist(q.pts[0], q.pts[1]), dist(q.pts[2], q.pts[3]))));
+                    int ch = std::max(1, static_cast<int>(std::max(dist(q.pts[0], q.pts[3]), dist(q.pts[1], q.pts[2]))));
+                    int scaled = static_cast<int>(std::ceil(48.0f * float(cw) / float(ch)));
+                    if (scaled <= 96) return 96;
+                    if (scaled <= 160) return 160;
+                    if (scaled <= 256) return 256;
+                    return 320;
+                };
+                std::vector<int> bucket_widths(quads.size(), 320);
+                std::vector<size_t> order(quads.size());
+                for (size_t qi = 0; qi < quads.size(); ++qi) {
+                    bucket_widths[qi] = rec_bucket_for_quad(quads[qi]);
+                    order[qi] = qi;
+                }
+                std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                    return bucket_widths[a] < bucket_widths[b];
+                });
 
-                for (const auto& q : quads) {
+                struct OcrBoxResult { bool ok = false; std::string text; float score = 0.0f; };
+                std::vector<OcrBoxResult> results(quads.size());
+
+                for (size_t qi : order) {
+                    const auto& q = quads[qi];
                     RgbImage crop = perspective_crop_quad(img, q);
                     int cw = crop.width, ch = crop.height;
 
@@ -731,17 +753,17 @@ int main() {
                         crop.rgb.swap(rot);
                     }
 
-                    // 3. 文本识别 rec（对齐 Android RecognitionDecoder：固定 48x320 右侧补 0，且复用 Vulkan 显存池零重建）
-                    constexpr int REC_W = 320;
-                    int rec_rw = std::clamp(static_cast<int>(std::ceil(48.0f * cw / std::max(1, ch))), 1, REC_W);
+                    // 3. 文本识别 rec（按 96/160/256/320 分档宽度右侧补 0，同档位连续分组复用显存池）
+                    int rec_w = bucket_widths[qi];
+                    int rec_rw = std::clamp(static_cast<int>(std::ceil(48.0f * cw / std::max(1, ch))), 1, rec_w);
                     std::vector<uint8_t> rec_rgb;
                     resize_rgb_bilinear(crop, rec_rw, 48, rec_rgb);
                     std::vector<float> rec_in, rec_out;
                     std::vector<int64_t> rec_odims;
-                    rgb_to_ocr_nchw(rec_rgb.data(), rec_rw, 48, REC_W, rec_in);
+                    rgb_to_ocr_nchw(rec_rgb.data(), rec_rw, 48, rec_w, rec_in);
                     bool rec_ok = use_gles
-                        ? ocr_rec_gl->run(rec_in.data(), {1, 3, 48, REC_W}, rec_out, rec_odims)
-                        : ocr_rec_vk->run(rec_in.data(), {1, 3, 48, REC_W}, rec_out, rec_odims);
+                        ? ocr_rec_gl->run(rec_in.data(), {1, 3, 48, rec_w}, rec_out, rec_odims)
+                        : ocr_rec_vk->run(rec_in.data(), {1, 3, 48, rec_w}, rec_out, rec_odims);
                     if (!rec_ok || rec_odims.size() != 3) continue;
 
                     // 4. CTC 贪心解码（index 0 为 blank）
@@ -765,12 +787,20 @@ int main() {
                         prev_idx = best;
                     }
                     if (text.empty()) continue;
-                    float score = emitted > 0 ? static_cast<float>(conf_sum / emitted) : 0.0f;
+                    results[qi] = {true, std::move(text), emitted > 0 ? static_cast<float>(conf_sum / emitted) : 0.0f};
+                }
+
+                // 按原阅读顺序还原输出
+                json boxes_json = json::array();
+                std::string full_text;
+                for (size_t qi = 0; qi < quads.size(); ++qi) {
+                    if (!results[qi].ok) continue;
+                    const auto& q = quads[qi];
                     if (!full_text.empty()) full_text += "\n";
-                    full_text += text;
+                    full_text += results[qi].text;
                     boxes_json.push_back({
-                        {"text", text},
-                        {"score", score},
+                        {"text", results[qi].text},
+                        {"score", results[qi].score},
                         {"points", {
                             {q.pts[0].x, q.pts[0].y},
                             {q.pts[1].x, q.pts[1].y},

@@ -1,3 +1,16 @@
+### 自研 Vulkan 视觉推理（PC + Android）
+
+- ✅ [2026-12-06] 为 PC 与 Android RapidOCR `rec` 阶段实现 4 档宽度（`96 / 160 / 256 / 320`）连续分组推理，并重新编译部署验证。
+  - 改动文件：`src/native/gpu-inference/vision-worker.cpp`、`src/apps/android-display/app/src/main/java/com/aasc/display/vision/ocr/RapidOcrEngine.kt`，同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
+  - 实图端到端实测（`infinity_nikki_loading_check.png`，`1080×2220`，`shortSide=736`，两端均检出 35 框）：PC OCR 热态由 `4,723 ms` 降至 **`4,378 ms`**；Android `SM-N9500`（Adreno 540）端到端热态由 `8,880 ms` 降至 **`8,466 ms`**（引擎内耗时 `7,907~8,140 ms`）。
+  - 回归验证：`node --test tests/desktop-vision-executor.test.js`（1/1）、`npm run test:gpu-inference`（28/28）全通过；`npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `0fd4b363cf1d6ce720c89775e6427d802afd62015bc070c68dc8bf67925abc02`）并成功 `adb install -r` 安装至 `192.168.1.6:5555`。
+
+- ✅ [2026-12-06] 优化自研 Vulkan `NC4HW4-FP16(uvec2)` 卷积内核（大图 `2 oc4 × 4 ow` + 小图低寄存器 `1 oc4 × 4 ow` 自适应分流 + Depthwise `4 ow` 水平分块），重新构建 PC `aasc-vision-worker` 与 Android `withserver` APK 并用实图验证。
+  - 改动文件：`3rd/tts-server/android-asr/vk_onnx/shaders/onnx_conv2d_nc4hw4_f16.comp`、`3rd/tts-server/android-asr/vk_onnx/shaders/onnx_conv2d_nc4hw4_f16_s1.comp`、`3rd/tts-server/android-asr/vk_onnx/shaders/onnx_conv2d_dw_nc4hw4_f16.comp`、`3rd/tts-server/android-asr/vk_onnx/vision_vk_runtime.h/.cpp`、`scripts/ops/prepare-gpu-inference.js`，同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。
+  - 基准实测（PC Intel HD 610）：`yolo11n 640` `209.9 → 154.6 ms`（-26.3%，`cos=1.000000`）、`ocr_det 640` `365.4 → 303.3 ms`（-17.0%，`cos=0.999990`）、`ocr_cls 48×192` `6.1 ms`、`ocr_rec 48×320` `85.1 → 78.0 ms`（-8.3%）。
+  - 实图端到端实测（`infinity_nikki_loading_check.png`，`1080×2220`）：PC YOLO11n 热态 `266 ms`（推理 `247 ms`）、PC OCR（`shortSide=736`）热态 `4,723 ms`；Android `SM-N9500`（Adreno 540）YOLO11n 推理 `369 ms`（端到端 `735 ms`）、OCR（`shortSide=736`）冷启由 `12.8 s` 降至 `10.85 s`、热态 **`8.88 s`**。
+  - 回归验证：`node --test tests/desktop-vision-executor.test.js`（1/1）、`npm run test:gpu-inference`（28/28）全通过；`npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `4591cc3af78eae7873767e1ff995caca2f1020c6886a783728c6b476ca5b493d`）并成功 `adb install -r` 安装至 `192.168.1.6:5555`。
+
 ### 独立 CPU TTS 交接
 
 - ✅ [2026-12-06] 按用户要求将完整复刻任务移交到 `goal/tts.md`，供新会话继续。

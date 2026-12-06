@@ -112,7 +112,14 @@ class RapidOcrEngine {
         return try {
             // 显式设置尺寸时，工作图已经是目标尺寸，不再由检测器自动放大到 736。
             val boxes = detect(workingBitmap, normalizedShortSide > OcrImageScale.AUTO_SHORT_SIDE)
-            val recognized = boxes.mapNotNull { box -> recognizeBox(workingBitmap, box) }
+            // 按 4 档宽度（96/160/256/320）连续分组执行 rec，减少短文本空白填充算力并按原阅读顺序还原
+            val bucketWidths = boxes.map { recBucketWidth(it) }
+            val order = boxes.indices.sortedBy { bucketWidths[it] }
+            val orderedResults = arrayOfNulls<OcrBox>(boxes.size)
+            for (idx in order) {
+                orderedResults[idx] = recognizeBox(workingBitmap, boxes[idx], bucketWidths[idx])
+            }
+            val recognized = orderedResults.filterNotNull()
             val scaleX = workingBitmap.width.toFloat() / bitmap.width.toFloat()
             val scaleY = workingBitmap.height.toFloat() / bitmap.height.toFloat()
             val mapped = recognized.map { box ->
@@ -204,7 +211,24 @@ class RapidOcrEngine {
         }
     }
 
-    private fun recognizeBox(bitmap: Bitmap, box: List<OcrPoint>): OcrBox? {
+    private fun recBucketWidth(box: List<OcrPoint>): Int {
+        if (box.size < 4) return 320
+        val w1 = kotlin.math.hypot((box[1].x - box[0].x).toDouble(), (box[1].y - box[0].y).toDouble())
+        val w2 = kotlin.math.hypot((box[2].x - box[3].x).toDouble(), (box[2].y - box[3].y).toDouble())
+        val h1 = kotlin.math.hypot((box[3].x - box[0].x).toDouble(), (box[3].y - box[0].y).toDouble())
+        val h2 = kotlin.math.hypot((box[2].x - box[1].x).toDouble(), (box[2].y - box[1].y).toDouble())
+        val cw = maxOf(1, maxOf(w1, w2).toInt())
+        val ch = maxOf(1, maxOf(h1, h2).toInt())
+        val scaled = kotlin.math.ceil(48.0 * cw / ch).toInt()
+        return when {
+            scaled <= 96 -> 96
+            scaled <= 160 -> 160
+            scaled <= 256 -> 256
+            else -> 320
+        }
+    }
+
+    private fun recognizeBox(bitmap: Bitmap, box: List<OcrPoint>, recWidth: Int = 320): OcrBox? {
         val crop = PerspectiveCropper.crop(bitmap, box)
         var corrected = crop
         return try {
@@ -221,8 +245,8 @@ class RapidOcrEngine {
                     crop.recycle()
                     corrected = rotated
                 }
-                val recIn = RapidOcrOrtUtils.bitmapToPaddedNchw(corrected, 48, 320)
-                val recOut = currentVkRec.run(recIn, longArrayOf(1, 3, 48, 320))
+                val recIn = RapidOcrOrtUtils.bitmapToPaddedNchw(corrected, 48, recWidth)
+                val recOut = currentVkRec.run(recIn, longArrayOf(1, 3, 48, recWidth.toLong()))
                 val classCount = recOut.shape.lastOrNull()?.toInt() ?: 0
                 val timeSteps = recOut.shape.getOrNull(recOut.shape.lastIndex - 1)?.toInt() ?: 0
                 require(classCount > 0 && timeSteps > 0) { "文字识别输出形状无效" }

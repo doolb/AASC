@@ -1,0 +1,123 @@
+#version 450
+
+// NC4HW4 FP16(uvec2) 小特征图低寄存器 2D 卷积（零扩展依赖，兼容 Adreno 540 与桌面 Vulkan）
+// 单线程计算 1 oc4 × 4 ow（4 输出通道 × 4 水平像素），用于 oh*ow <= 2048 或 oc4 <= 2 的小/扁特征图，
+// 保持移动端高并发 wave 数（ocr_cls / ocr_rec / 深层特征图）。
+// 输入/输出张量: [C4, H, W] of uvec2 (2x packHalf2x16 = 4 个 FP16)
+// 权重预排布局: [oc4, kh, kw, ic4, 4_ic] of uvec2
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufIn   { uvec2 d[]; } X;
+layout(set = 0, binding = 1) readonly  buffer BufW    { uvec2 d[]; } W;
+layout(set = 0, binding = 2) readonly  buffer BufBias { uvec2 d[]; } B;
+layout(set = 0, binding = 3) writeonly buffer BufOut  { uvec2 d[]; } Y;
+
+layout(push_constant) uniform PC {
+    int ih, iw, ic4;
+    int oh, ow, oc4;
+    int kh, kw, sh, sw;
+    int ph, pw, dh, dw;
+    int has_bias, act; // act: 0=none, 1=ReLU, 2=SiLU, 3=Sigmoid
+} pc;
+
+vec4 unpack4(uvec2 u) { return vec4(unpackHalf2x16(u.x), unpackHalf2x16(u.y)); }
+uvec2 pack4(vec4 v) { return uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
+
+vec4 apply_act(vec4 v, int act) {
+    if (act == 1) return max(v, vec4(0.0));
+    if (act == 2) return v / (vec4(1.0) + exp(-v));
+    if (act == 3) return vec4(1.0) / (vec4(1.0) + exp(-v));
+    return v;
+}
+
+void main() {
+    int ox0 = int(gl_GlobalInvocationID.x) * 4;
+    int oy  = int(gl_GlobalInvocationID.y);
+    int oc  = int(gl_GlobalInvocationID.z);
+    if (ox0 >= pc.ow || oy >= pc.oh || oc >= pc.oc4) return;
+
+    vec4 bias = (pc.has_bias != 0) ? unpack4(B.d[oc]) : vec4(0.0);
+    vec4 a0 = bias, a1 = bias, a2 = bias, a3 = bias;
+
+    int ihw = pc.ih * pc.iw;
+
+    if (pc.kh == 1 && pc.kw == 1 && pc.sh == 1 && pc.sw == 1 && pc.ph == 0 && pc.pw == 0) {
+        int row_off = oy * pc.iw;
+        int ox1 = min(ox0 + 1, pc.iw - 1);
+        int ox2 = min(ox0 + 2, pc.iw - 1);
+        int ox3 = min(ox0 + 3, pc.iw - 1);
+        int w_idx = oc * pc.ic4 * 4;
+        int x_base = row_off;
+        for (int iz = 0; iz < pc.ic4; ++iz) {
+            vec4 x0 = unpack4(X.d[x_base + ox0]);
+            vec4 x1 = unpack4(X.d[x_base + ox1]);
+            vec4 x2 = unpack4(X.d[x_base + ox2]);
+            vec4 x3 = unpack4(X.d[x_base + ox3]);
+            x_base += ihw;
+
+            vec4 w0 = unpack4(W.d[w_idx + 0]);
+            vec4 w1 = unpack4(W.d[w_idx + 1]);
+            vec4 w2 = unpack4(W.d[w_idx + 2]);
+            vec4 w3 = unpack4(W.d[w_idx + 3]);
+            w_idx += 4;
+
+            a0 = fma(w0, vec4(x0.x), fma(w1, vec4(x0.y), fma(w2, vec4(x0.z), fma(w3, vec4(x0.w), a0))));
+            a1 = fma(w0, vec4(x1.x), fma(w1, vec4(x1.y), fma(w2, vec4(x1.z), fma(w3, vec4(x1.w), a1))));
+            a2 = fma(w0, vec4(x2.x), fma(w1, vec4(x2.y), fma(w2, vec4(x2.z), fma(w3, vec4(x2.w), a2))));
+            a3 = fma(w0, vec4(x3.x), fma(w1, vec4(x3.y), fma(w2, vec4(x3.z), fma(w3, vec4(x3.w), a3))));
+        }
+    } else {
+        int iy_start = oy * pc.sh - pc.ph;
+        int ix0_start = (ox0 + 0) * pc.sw - pc.pw;
+        int ix1_start = (ox0 + 1) * pc.sw - pc.pw;
+        int ix2_start = (ox0 + 2) * pc.sw - pc.pw;
+        int ix3_start = (ox0 + 3) * pc.sw - pc.pw;
+        int w_oc_base = oc * pc.kh * pc.kw * pc.ic4 * 4;
+
+        for (int ky = 0; ky < pc.kh; ++ky) {
+            int iy = iy_start + ky * pc.dh;
+            if (iy < 0 || iy >= pc.ih) continue;
+            int row_off = iy * pc.iw;
+            int w_ky_base = w_oc_base + ky * pc.kw * pc.ic4 * 4;
+
+            for (int kx = 0; kx < pc.kw; ++kx) {
+                int ix0 = ix0_start + kx * pc.dw;
+                int ix1 = ix1_start + kx * pc.dw;
+                int ix2 = ix2_start + kx * pc.dw;
+                int ix3 = ix3_start + kx * pc.dw;
+                bool v0 = (ix0 >= 0 && ix0 < pc.iw);
+                bool v1 = (ix1 >= 0 && ix1 < pc.iw);
+                bool v2 = (ix2 >= 0 && ix2 < pc.iw);
+                bool v3 = (ix3 >= 0 && ix3 < pc.iw);
+                if (!v0 && !v1 && !v2 && !v3) continue;
+
+                int w_idx = w_ky_base + kx * pc.ic4 * 4;
+                int x_base = row_off;
+                for (int iz = 0; iz < pc.ic4; ++iz) {
+                    vec4 x0 = v0 ? unpack4(X.d[x_base + ix0]) : vec4(0.0);
+                    vec4 x1 = v1 ? unpack4(X.d[x_base + ix1]) : vec4(0.0);
+                    vec4 x2 = v2 ? unpack4(X.d[x_base + ix2]) : vec4(0.0);
+                    vec4 x3 = v3 ? unpack4(X.d[x_base + ix3]) : vec4(0.0);
+                    x_base += ihw;
+
+                    vec4 w0 = unpack4(W.d[w_idx + 0]);
+                    vec4 w1 = unpack4(W.d[w_idx + 1]);
+                    vec4 w2 = unpack4(W.d[w_idx + 2]);
+                    vec4 w3 = unpack4(W.d[w_idx + 3]);
+                    w_idx += 4;
+
+                    a0 = fma(w0, vec4(x0.x), fma(w1, vec4(x0.y), fma(w2, vec4(x0.z), fma(w3, vec4(x0.w), a0))));
+                    a1 = fma(w0, vec4(x1.x), fma(w1, vec4(x1.y), fma(w2, vec4(x1.z), fma(w3, vec4(x1.w), a1))));
+                    a2 = fma(w0, vec4(x2.x), fma(w1, vec4(x2.y), fma(w2, vec4(x2.z), fma(w3, vec4(x2.w), a2))));
+                    a3 = fma(w0, vec4(x3.x), fma(w1, vec4(x3.y), fma(w2, vec4(x3.z), fma(w3, vec4(x3.w), a3))));
+                }
+            }
+        }
+    }
+
+    int out_base = (oc * pc.oh + oy) * pc.ow + ox0;
+    Y.d[out_base + 0] = pack4(apply_act(a0, pc.act));
+    if (ox0 + 1 < pc.ow) Y.d[out_base + 1] = pack4(apply_act(a1, pc.act));
+    if (ox0 + 2 < pc.ow) Y.d[out_base + 2] = pack4(apply_act(a2, pc.act));
+    if (ox0 + 3 < pc.ow) Y.d[out_base + 3] = pack4(apply_act(a3, pc.act));
+}
