@@ -31,10 +31,10 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
     if(result.englishContextSources&&initial.phones!==(result.englishContextSources[index]?String.fromCharCode(...result.englishContextSources[index]):null))throw invalid();
     const phones=values.slice(2,-2);return {english:true,ids:phones,syllableCount:1+phones.filter(value=>value===delimiter).length,backendIds:[...backend],tones:[]};
    }
-   if(!/^[\u4e00-\u9fa5]+$/u.test(word.text))throw invalid();
+   if(!/^[\u4e00-\u9fa5]+$/u.test(word.text)&&!(word.primaryLatin===true&&/^[A-Za-z]+$/u.test(word.text)))throw invalid();
    const part=codec.parse(pronunciation.phones,word.text.length),backend=mapping.convert(part.sourceIds);
    if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||!backend.ids.length)throw invalid();
-   return {...part,english:false,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
+   return {...part,english:false,primaryLatin:word.primaryLatin===true,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
   });
   const prosody=projectNativeDefaultProsody(classified,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns}),ids=[bos,start],toneGroups=[],words=[];
   for(let index=0;index<parts.length;index++){
@@ -49,7 +49,7 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
     }
     continue;
    }
-   const rendered=part.english?part:codec.encode(word.text,part,parts[index+1]?.tones[0]??0);
+   const rendered=part.english?part:(part.primaryLatin?codec.encodePrimary:codec.encode)(word.text,part,parts[index+1]?.tones[0]??0);
    if(!part.english)toneGroups.push(rendered.toneGroup);
    const state=prosody.words[index].state;if(![2,3,4,5].includes(state))throw invalid();ids.push(...rendered.ids,id(`br${state-1}`));
    words.push({text:word.text,english:part.english,backendIds:[...part.backendIds],tones:[...rendered.tones]});

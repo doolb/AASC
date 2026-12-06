@@ -1,3 +1,4 @@
+import{isNativeEnglishPronunciationWord}from'./native_english_word_text.mjs';
 /** 受限大小写网络片段及拼读组合；不覆盖完整请求或生产路径。 */
 import {loadNativeCaseNetwork} from './native_case_network.mjs';
 import {loadNativeSpellout} from './native_spellout.mjs';
@@ -11,7 +12,7 @@ export function createNativeCasePronouncer({network,spell,lexicon,delimiter,word
   if(!network||typeof network.match!=='function'||!spell||typeof spell.lookup!=='function'||!lexicon||typeof lexicon.pronunciations!=='function'||
     unknown!==null&&typeof unknown!=='function'||pronunciation!==null&&typeof pronunciation!=='function'||lexical!==null&&typeof lexical!=='function'||!Number.isInteger(delimiter)||delimiter<1||delimiter>255||!Number.isInteger(wordDelimiter)||wordDelimiter<1||wordDelimiter>255||delimiter===wordDelimiter)throw invalid();
   const prepare=(text,optional=false)=>{
-    if(typeof text!=='string'||!/^[A-Za-z]+$/u.test(text)||text.length>127)throw invalid();
+    if(typeof text!=='string'||!isNativeEnglishPronunciationWord(text)||text.length>127)throw invalid();
     const result=network.match(text);if(!result||typeof result.matched!=='boolean'||typeof result.output!=='string')throw invalid();
     if(!result.matched){if(optional&&result.consumed===0&&result.output==='')return null;throw invalid();}
     if(result.consumed!==text.length)throw invalid();

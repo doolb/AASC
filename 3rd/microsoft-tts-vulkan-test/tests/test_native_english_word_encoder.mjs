@@ -71,3 +71,9 @@ test('整句POS显式传入多候选选择，不重新求孤立词性；已知�
  for(const tag of [-1,65536,1.5,'21'])assert.throws(()=>encoder.prepare('record',{tag}));
  assert.throws(()=>fixture({candidates:0,fallback:()=>[1,2,3,4]}).prepare("unknown'word"));
 });
+
+test('单候选重音词与连字符词复用跨语言上下文选择，不再因孤立EnUS词性空输出失败',()=>{
+ const calls=[],encoder=fixture({candidates:1,phone:'',contextual:(word,tag)=>{calls.push({word,tag});return [1,2,3,4];}});
+ assert.deepEqual(encoder.prepare('café',{tag:80}).sourceIds,[1,2,3,4]);
+ assert.deepEqual(calls,[{word:'café',tag:80}]);
+});

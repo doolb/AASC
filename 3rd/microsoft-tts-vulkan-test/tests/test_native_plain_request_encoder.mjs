@@ -20,8 +20,8 @@ test('后段失败或非单位速度拒绝整请求，下一次不继承旧scann
  for(const bad of [{ids:[192],speedRatios:[1]},{ids:[1],speedRatios:[0.5]},{ids:[],speedRatios:[]}])assert.throws(()=>createNativePlainRequestEncoder({language,encoder:{prepare:()=>bad}}).prepare('甲。'));
  const oversized=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(2049).fill(1),speedRatios:Array(2049).fill(1)})}});assert.throws(()=>oversized.prepare('甲。乙。'));
 });
-test('服务准入保留已验证逐段范围，不把缩写/长单段冒充已支持',()=>{
- for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。','Hello (beautiful world) today.','甲……乙。','He said "hello".'])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
- for(const text of ['Dr. Smith bought 12 apples for $3.50.','甲'.repeat(128),'😀','\0',''])assert.equal(canPrepareNativePlainRequest(text,language),false,text);
+test('服务准入保留已验证逐段范围，覆盖重音/连字符/缩写/URL并拒绝超长与非法输入',()=>{
+ for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。','Hello (beautiful world) today.','甲……乙。','He said "hello".','Dr. Smith bought 12 apples for $3.50.','The café serves tea.','A well-known mother-in-law arrived.','U.S.A. and U.K. joined the U.N.','Visit https://example.com or email test@example.com.'])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
+ for(const text of ['甲'.repeat(128),'😀','<speak>hi</speak>','\0',''])assert.equal(canPrepareNativePlainRequest(text,language),false,text);
  assert.throws(()=>splitNativePlainRequest('甲'.repeat(1025),language));
 });

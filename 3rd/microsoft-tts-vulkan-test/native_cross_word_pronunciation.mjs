@@ -1,3 +1,4 @@
+import{isNativeEnglishPronunciationWord}from'./native_english_word_text.mjs';
 /** 受限跨语言普通词发音研究；不承担断句、韵律或服务。 */
 import {loadNativeLexicon,selectNativePronunciation} from './native_lexicon.mjs';
 import {loadNativeMixlingualLexicon} from './native_mixlingual_lexicon.mjs';
@@ -8,7 +9,7 @@ const invalid=()=>new Error('跨语言普通词发音输入无效或未覆盖');
 export function createNativeCrossWordPronouncer({lexicon,mixlingual,mapping}={}){
   if(!lexicon||typeof lexicon.pronunciations!=='function'||!mixlingual||typeof mixlingual.lookup!=='function'||!mapping||typeof mapping.convert!=='function')throw invalid();
   return Object.freeze({prepare(word,tag){
-    if(typeof word!=='string'||word.length<2||word.length>127||!/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word)||/^[A-Z]{2}$/u.test(word)||!Number.isInteger(tag)||tag<0||tag>65535)throw invalid();
+    if(typeof word!=='string'||word.length<2||word.length>127||!isNativeEnglishPronunciationWord(word)||/^[A-Z]{2}$/u.test(word)||!Number.isInteger(tag)||tag<0||tag>65535)throw invalid();
     // 原混语词典可能命中任意长度；命中时必须转交已核验的混语路径。
     if(mixlingual.lookup(word)!==null)throw invalid();
     const candidates=lexicon.pronunciations(word);

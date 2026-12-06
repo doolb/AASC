@@ -1,3 +1,5 @@
+import{isNativeEnglishPronunciationWord,isNativeEnglishPosWord}from'./native_english_word_text.mjs';
+import{loadNativeMixlingualLexicon}from'./native_mixlingual_lexicon.mjs';
 import {createNativeHanLexicalFallback} from './native_han_lexical_fallback.mjs';
 import {projectNativeNormalizedOrigins}from'./native_normalized_origins.mjs';
 import {selectNativePronunciation}from'./native_lexicon.mjs';
@@ -98,7 +100,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       const rnnWriteback=createNativeRnnPronunciationWriter({lexicon,converter,comparator});
       let rnn=null;
       const rnnCandidates=(words)=>{
-        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)&&!(word.english===true&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word.text)))||word.scope||![0,1].includes(word.kind)||word.language!==2052))throw invalid();
+        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)&&!((word.english===true||word.primaryLatin===true)&&isNativeEnglishPronunciationWord(word.text)))||word.scope||![0,1].includes(word.kind)||word.language!==2052))throw invalid();
         rnn??=loadNativePolyphonyRnn(directory);if(!rnn)throw invalid();
         const flattened=flattenNativePolyphonyTokens(words),predictions=rnn.predictDetails(flattened.symbols);
         if(predictions.length!==flattened.symbols.length)throw invalid();
@@ -129,7 +131,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   const getEnglish=()=>{
     if(!english){
       const lexicon=loadNativeLexicon(directory,'EnUS'),source=loadNativePosDefinitions(directory,'EnUS'),mapping=loadNativeCrossPosMapping(directory),encoder=loadNativeEnglishWordEncoder(directory);
-      if(!lexicon||!source||!mapping||!encoder)throw invalid();english={lexicon,source,mapping,encoder};
+      const mixlingual=loadNativeMixlingualLexicon(directory);if(!lexicon||!source||!mapping||!encoder||!mixlingual)throw invalid();english={lexicon,source,mapping,encoder,mixlingual};
     }
     return english;
   };
@@ -165,11 +167,11 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   };
   // 规范化来源桥先作为研究入口，不能用原分类词链充当独立输入。
   const runPreparedSegment=(raw,{voice,speed,sourceBase,withPronunciations=false}={},mixed=false)=>{
-    if(typeof raw!=='string'||!raw.length||raw.length>127||!(mixed?/^[A-Za-z\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%$]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
+    if(typeof raw!=='string'||!raw.length||raw.length>127||!(mixed?/^[\p{Script=Latin}\p{M}\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%$@]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
     const base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
-    const isEnglish=word=>mixed&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word);
+    const isEnglish=word=>mixed&&isNativeEnglishPronunciationWord(word);
     const tokenize=items=>items.map(word=>{
-      const foreign=isEnglish(word.text),en=foreign?getEnglish():null;
+      const foreign=mixed&&word.normalizedOrigin!==true&&isNativeEnglishPosWord(word.text),en=foreign?getEnglish():null;
       const candidates=foreign?prepareNativeCrossPosCandidates(en.lexicon,word.text,en.source,definitions,en.mapping):prepareNativePosCandidates(lexicon,word.text,definitions);
       return {word:word.text,tag:word.tag===65535?definitions.defaultTag:word.tag,kind:word.tag===65535||word.tag===definitions.defaultTag?0:3,...candidates};
     });
@@ -188,10 +190,17 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       if(!origins[end]||origins.slice(index,end+1).some(word=>!word.normalizedOrigin||word.start!==origin.start||word.length!==origin.length||word.attribute!==origin.attribute))throw invalid();
       selected.push(...tagPass(origins.slice(index,end+1)));index=end+1;
     }
-    const englishEncodings=selected.map(token=>withPronunciations&&isEnglish(token.word)?getEnglish().encoder.prepare(token.word,{speed,tag:token.tag}):null);
-    const englishContextSources=selected.map((token,index)=>withPronunciations&&isEnglish(token.word)?projectNativeEnglishContextSource(getEnglish().lexicon,token.word,token.tag,englishEncodings[index]):null);
-    const tagged=selected.map((token,index)=>({...token,phones:isEnglish(token.word)?englishContextSources[index]?String.fromCharCode(...englishContextSources[index]):null:selectNativePronunciation(lexicon.pronunciations(token.word),token.tag)}));
-    const words=origins.map((word,index)=>({...word,...(isEnglish(word.text)?{english:true,englishSourceReady:englishContextSources[index]!==null}:{}),language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
+    const primaryPhones=selected.map(token=>selectNativePronunciation(lexicon.pronunciations(token.word),token.tag));
+    // 主词典已有读音先保留；混语后写回仍可覆盖，但不能把所有ASCII词都改为EnUS。
+    const external=selected.map((token,index)=>isEnglish(token.word)&&(primaryPhones[index]===null||getEnglish().mixlingual.lookup(token.word)!==null));
+    const englishEncodings=selected.map((token,index)=>withPronunciations&&external[index]?getEnglish().encoder.prepare(token.word,{speed,tag:token.tag}):null);
+    const englishContextSources=selected.map((token,index)=>{
+      if(!withPronunciations||!isEnglish(token.word))return null;
+      if(primaryPhones[index]!==null)return Array.from(primaryPhones[index],unit=>unit.charCodeAt(0));
+      return projectNativeEnglishContextSource(getEnglish().lexicon,token.word,token.tag,englishEncodings[index]);
+    });
+    const tagged=selected.map((token,index)=>({...token,phones:isEnglish(token.word)?englishContextSources[index]?String.fromCharCode(...englishContextSources[index]):null:primaryPhones[index]}));
+    const words=origins.map((word,index)=>({...word,...(external[index]?{english:true,englishSourceReady:englishContextSources[index]!==null}:isEnglish(word.text)?{primaryLatin:true}:{}),language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     const output={source,base,post:result,origins,rawTagged,tagged,words,englishEncodings,englishContextSources,posPasses,classification:classifyNativeKindSentence(table,definitions,words)};
     if(!withPronunciations)return output;
     const pronunciationWords=output.classification.words,pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(pronunciationWords,tagged),fcsPronunciations=pronunciation.rules.prepare(pronunciationWords,lexicalPronunciations);

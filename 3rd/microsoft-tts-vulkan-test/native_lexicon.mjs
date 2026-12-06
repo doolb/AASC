@@ -149,7 +149,9 @@ export function parseNativeLexicon(bytes, names = new Map()) {
     },
     lookup(word) {
       if (typeof word !== 'string' || !word.length || word.length > 127 || /[\u0000-\u001f]/u.test(word)) throw new Error('词典查询输入无效');
-      const folded = word.toLowerCase();
+      // 原0x053f30在拉丁块(<0x0250)仅U+0130保长映射为单码元i，避免JS toLowerCase展开为i+0307。
+      const fold = (value) => value.replace(/\u0130/gu, 'i').toLowerCase();
+      const folded = fold(word);
       let hash = folded.charCodeAt(0), previous = hash;
       for (let index = 1; index < folded.length; index += 1) {
         const code = folded.charCodeAt(index);
@@ -166,7 +168,7 @@ export function parseNativeLexicon(bytes, names = new Map()) {
         }
         if (position === 2 ** width - 1) return null;
         const cursor = { position };
-        if (string(tables[0], cursor, budget, 127).toLowerCase() !== folded) { slot = (slot + 1) % slots; continue; }
+        if (fold(string(tables[0], cursor, budget, 127)) !== folded) { slot = (slot + 1) % slots; continue; }
         const records = [];
         for (let index = 0; index < 512; index += 1) {
           let tag = 0;

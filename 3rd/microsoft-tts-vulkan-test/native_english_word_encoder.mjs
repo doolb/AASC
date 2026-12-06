@@ -1,3 +1,4 @@
+import{isNativeEnglishPronunciationWord}from'./native_english_word_text.mjs';
 /** 受限已分词英文的研究性编码器输入；不包含全文分词或生产入口。 */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +31,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br4','~'].map(id);
   return Object.freeze({prepare(word,{speed=0,tag=undefined}={}){
-    if(typeof word!=='string'||word.length>127||!/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word)||speed!==0||tag!==undefined&&(!Number.isInteger(tag)||tag<0||tag>65535))throw invalid();
+    if(typeof word!=='string'||word.length>127||!isNativeEnglishPronunciationWord(word)||speed!==0||tag!==undefined&&(!Number.isInteger(tag)||tag<0||tag>65535))throw invalid();
     // 原混语范围优先覆盖发音；不能在未覆盖或委托失败时落回普通英文路径。
     const mixed=mixlingual(word);
     if(mixed!==null){
@@ -57,9 +58,13 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
       else if(count>1){if(!contextual)throw invalid();sourceIds=contextual(word,tag);}
       else if(count===0&&fallback)sourceIds=fallback(word);
       else if(count===1){
-      const tagged=analyze([word]);
-      if(!Array.isArray(tagged)||tagged.length!==1||tagged[0]?.word!==word||typeof tagged[0].phones!=='string'||!tagged[0].phones.length)throw invalid();
-      sourceIds=Array.from({length:tagged[0].phones.length},(_,i)=>tagged[0].phones.charCodeAt(i));
+        // 原source10对单候选同样按跨语言词性匹配并回退首候选；不再对café等unknown(50)词孤立重跑EnUS词性。
+        if(contextual)sourceIds=contextual(word,tag);
+        else {
+          const tagged=analyze([word]);
+          if(!Array.isArray(tagged)||tagged.length!==1||tagged[0]?.word!==word||typeof tagged[0].phones!=='string'||!tagged[0].phones.length)throw invalid();
+          sourceIds=Array.from({length:tagged[0].phones.length},(_,i)=>tagged[0].phones.charCodeAt(i));
+        }
       } else throw invalid();
     }
     if(!Array.isArray(sourceIds)||!sourceIds.length||sourceIds.length>384||sourceIds.some((code)=>!Number.isInteger(code)||code<1||code>255))throw invalid();

@@ -12,11 +12,13 @@ test('跨语言候选保留首项，精确词性匹配时覆盖',()=>{
   assert.deepEqual(pronouncer.prepare('record',21).sourceIds,[3,4]);
   assert.deepEqual(pronouncer.prepare('record',32).sourceIds,[1,2]);
   assert.deepEqual(pronouncer.prepare('record',21).backendIds,[103,104]);
+  assert.deepEqual(pronouncer.prepare('café',80).sourceIds,[1,2]);
+  assert.deepEqual(pronouncer.prepare('well-known',1).sourceIds,[1,2]);
 });
 
 test('混语、拼读、空候选和不完整映射均明确拒绝',()=>{
   const pronouncer=fixture();
-  for(const word of ['a','AI','not-a-word',''])assert.throws(()=>pronouncer.prepare(word,1));
+  for(const word of ['a','AI','not_a_word','-bad','bad-',''])assert.throws(()=>pronouncer.prepare(word,1));
   for(const tag of [-1,65536,1.5,'1'])assert.throws(()=>pronouncer.prepare('read',tag));
   assert.throws(()=>fixture({mixlingual:{lookup:()=>[5]}}).prepare('live',1));
   assert.throws(()=>fixture({lexicon:{pronunciations:()=>[]}}).prepare('unknown',1));

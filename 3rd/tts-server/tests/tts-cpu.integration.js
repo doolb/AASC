@@ -88,7 +88,9 @@ async function main() {
       'Hello (beautiful world) today.', '甲，；乙。', '甲！？乙。', 'Hello... Next.', '甲……乙。', '甲：乙。',
       '"hello beautiful world" today.', '，乙。', '甲，！：乙。',
       '他说：“（今天下雨）明天天晴。”再见。', 'He said "hello beautiful world today.',
-      "John's mother said 'hello beautiful world'.", '：乙。'];
+      "John's mother said 'hello beautiful world'.", '：乙。',
+      'A well-known mother-in-law arrived.', 'U.S.A. and U.K. joined the U.N.',
+      'Visit https://example.com or email test@example.com.', "I can't believe John's iPhone is ready."];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);

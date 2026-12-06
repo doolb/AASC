@@ -2,6 +2,13 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-06] 复刻英文重音/连字符词形、主词典优先级、规范化子词语言与拉丁NLS折叠，统一工作线程主链并扩展服务准入。
+  - 新增 `native_english_word_text.mjs`，解耦原始词跨语言POS条件与最终外语发音词形；`native_kind_request.mjs` 对规范化子词固定走主ZhCN词典候选并保留原两阶段POS顺序，主词典已有读音（`U/K/N/T/P` 等）优先保留，混语词典命中仍可后写回；`native_han_phone_codec.mjs` / `native_mixed_context_encoder.mjs` 补齐主语言ASCII读音桥。
+  - 修复 `native_english_word_encoder.mjs` 单候选分支孤立重跑EnUS POS导致 `café`（`50:unknown`）失败的问题，统一走跨语言 `contextual(word, tag)` 并回退首候选；`native_case_pronouncer.mjs` / `native_cross_word_pronunciation.mjs` 支持重音与连字符词形。
+  - 隔离调用原 `0x053f30` 穷举全BMP 65,535码元对照JS `toLowerCase()`：拉丁块（`<0x0250`）仅 `U+0130`（`İ`）不同（原函数保长映射单码元 `i`，JS展开为 `i+0307`），已在 `native_lexicon.mjs` 对齐并通过 `probe:dll-lexicon`（EnUS 2775 / ZhCN 2779 词条零差异）。
+  - 收敛 `native_han_frontend_worker.mjs` 单段与 `plain` 多段统一复用单一 `loadNativeMixedContextEncoder` 实例，移除旧 `native_english_phrase_encoder.mjs` 漂移与重复加载；`native_plain_request_text.mjs` 放开已验证的重音拉丁、连字符词、内部点号缩写及URL/email，继续拒绝超127单段/表情/XML。
+  - 6组新英文完整请求对照 **6/6** 通过（含 `café`、`well-known`/`mother-in-law`、`Dr.`、`U.S.A./U.K./U.N.`、`https://example.com`/`test@example.com`、`John's iPhone`）；188份基线参考与5组首停顿参考全部通过；Python **31/31**、Node **452/452**、AASC HTTP **10/10**、内置任务 **6/6** 通过；`3rd/tts-server/tests/tts-cpu.integration.js` 正式模型 **99次合成**（含12并发、6英文并发、74.5秒长文本、断连/强杀恢复与原客户端）通过。Wine继续默认、CPU保持experimental，后续静音位置/时长与声学数值差继续推进。
+
 - ✅ [2026-12-06] 恢复原声学标点加载/连续消费、plain引号韵律及真实首停顿位置，接回现有CPU实验前端。
   - `native_acoustic_punctuation.mjs` / `native_acoustic_phones.mjs` 按原0f0350/0eff4c/0f2100/0f2284/0f1e50解析现有本地资源；实际24条有序标点和193条声学名称一致，保留重复首匹配、MISS丢弃、逐项比较原首priority及每行EF删3字节行为。原punc::88实际名为punc，不能为冒号臆造声学编号。
   - `native_default_prosody.mjs` / `native_mixed_context_encoder.mjs` 接原quote patterns、完整范围/锁/边界和标点连续消费；首停顿插在首个发音词前，保留前导引号/冒号及原范围索引。`native_kind_request.mjs` 在类别写回后执行普通发音规则，已分类标点不再误查FCS/RNN/CRF；同次冒号属性轨迹已核对。
