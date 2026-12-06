@@ -256,6 +256,7 @@ class MnnLlmModelManager(
                     if (payload.optString("protocol") == "responses") "max_output_tokens" else "max_tokens",
                     4096
                 ).coerceIn(1, 131072)
+                var lastChunkSentAt = System.currentTimeMillis()
                 val result = engine.generate(
                     messages.toString(),
                     maxTokens,
@@ -265,7 +266,15 @@ class MnnLlmModelManager(
                             if (isRequestCancelled(requestId)) return true
                             if (!text.isNullOrEmpty() && !endOfPrompt) {
                                 val output = thinkingFilter?.push(text) ?: text
-                                if (output.isNotEmpty()) onChunk(output)
+                                val now = System.currentTimeMillis()
+                                if (output.isNotEmpty()) {
+                                    onChunk(output)
+                                    lastChunkSentAt = now
+                                } else if (now - lastChunkSentAt >= 5_000L) {
+                                    // 过滤 <think> 期间定时发送空心跳 chunk，防止网关误判空闲超时。
+                                    onChunk("")
+                                    lastChunkSentAt = now
+                                }
                             }
                             return isRequestCancelled(requestId)
                         }

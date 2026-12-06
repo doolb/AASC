@@ -1,5 +1,21 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## 修复长批推理队列误判超时与 Android 思考过滤心跳（2026-12-06）
+
+```text
+LlmGatewayService (src/apps/server/modules/llm/llm-gateway-service.js)
+  → 默认空闲超时 requestTimeoutMs = 300000（5 分钟）
+  → renewDevicePendingTimeouts(displayId):
+      → 遍历 this.pending 中 targetDisplayId === displayId 的全部在途/排队请求，逐一续期 scheduleRequestTimeout
+  → handleDisplayMessage(displayId, data):
+      → 收到 llm.chunk 时：调用 renewDevicePendingTimeouts(displayId)，前序任务正常推进时同设备排队请求不被误杀；设备真正静默后仍按时超时取消
+      → 收到 llm.completed 时：先 finish 当前请求，再调用 renewDevicePendingTimeouts(displayId) 给下一个刚出队的请求完整空闲窗口
+
+Android MnnLlmModelManager.kt
+  → generate 回调中若 thinkingFilter 正在过滤 <think> 导致 output 为空，且距上次发送 chunk >= 5000 ms：
+      → 回调 onChunk("") 发送空心跳，网关仅续期不向客户端输出文本
+```
+
 ## 抑制递增计数复读循环：presence/frequency penalty 与循环熔断（2026-12-05）
 
 ```text

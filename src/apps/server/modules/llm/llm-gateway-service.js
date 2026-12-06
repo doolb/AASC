@@ -216,7 +216,7 @@ class LlmGatewayService {
         router,
         sendToDisplay,
         logger = () => {},
-        requestTimeoutMs = 120000,
+        requestTimeoutMs = 300000,
         getDefaultModelMappings = () => [],
         startLocalExecutor = () => {},
         stopLocalExecutor = () => {},
@@ -293,6 +293,15 @@ class LlmGatewayService {
             // 超时必须复用 cancel()，让 APK 收到 llm.cancel，不能只清理服务端 pending。
             this.cancel(pending.requestId, timeoutError);
         }, this.requestTimeoutMs);
+    }
+
+    /** 同设备上任意请求仍在推进时，为该设备排队中的所有在途请求一并续期空闲超时。 */
+    renewDevicePendingTimeouts(displayId) {
+        for (const item of this.pending.values()) {
+            if (item.targetDisplayId === displayId) {
+                this.scheduleRequestTimeout(item);
+            }
+        }
     }
 
     hasModel(modelId) {
@@ -411,8 +420,8 @@ class LlmGatewayService {
         const pending = this.pending.get(data.requestId);
         if (!pending || pending.targetDisplayId !== displayId) return true;
         if (data.type === 'llm.chunk') {
-            // chunk 表示目标端仍在推进推理；长回答只要持续有输出就不触发空闲超时。
-            this.scheduleRequestTimeout(pending);
+            // chunk 表示目标端仍在推进推理；长回答与同设备排队请求只要该设备持续有输出就不触发空闲超时。
+            this.renewDevicePendingTimeouts(displayId);
             const text = normalizeChunkText(data);
             if (!text) return true;
             pending.text += text;
@@ -437,6 +446,8 @@ class LlmGatewayService {
             return true;
         }
         pending.finish(data);
+        // 当前请求完成后，给同设备刚出队的下一条请求重新计满空闲超时窗口。
+        this.renewDevicePendingTimeouts(displayId);
         return true;
     }
 

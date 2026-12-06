@@ -341,6 +341,44 @@ test('LLM 网关收到 chunk 后续期空闲超时', async () => {
     assert.deepEqual(sent.map((item) => item.message.type), ['llm.request']);
 });
 
+test('同设备前序请求持续输出 chunk 时，排队请求同步续期不被误判超时', async () => {
+    const router = new LlmRouter();
+    router.registerDisplay('display-a', {
+        supported: true,
+        ready: true,
+        selectedModelId: 'qwen-test'
+    });
+    const gateway = new LlmGatewayService({
+        modelManifestService: {
+            resolveModelId: (modelName) => modelName,
+            createManifest: () => ({ models: [{ modelId: 'qwen-test', ready: true }] })
+        },
+        router,
+        sendToDisplay: () => true,
+        requestTimeoutMs: 80
+    });
+    const reqA = gateway.validateRequest('chat.completions', {
+        model: 'qwen-test',
+        messages: [{ role: 'user', content: '任务A' }]
+    });
+    const reqB = gateway.validateRequest('chat.completions', {
+        model: 'qwen-test',
+        messages: [{ role: 'user', content: '任务B（排队）' }]
+    });
+    const startedA = gateway.startRequest(reqA);
+    const startedB = gateway.startRequest(reqB);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    gateway.handleDisplayMessage('display-a', { type: 'llm.chunk', requestId: reqA.requestId, text: 'A1' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    gateway.handleDisplayMessage('display-a', { type: 'llm.completed', requestId: reqA.requestId, finishReason: 'stop' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    gateway.handleDisplayMessage('display-a', { type: 'llm.chunk', requestId: reqB.requestId, text: 'B1' });
+    gateway.handleDisplayMessage('display-a', { type: 'llm.completed', requestId: reqB.requestId, finishReason: 'stop' });
+    const [resA, resB] = await Promise.all([startedA.promise, startedB.promise]);
+    assert.equal(resA.text, 'A1');
+    assert.equal(resB.text, 'B1');
+});
+
 test('LLM 网关把外部模型名映射为内部 modelId 后再路由', () => {
     const router = new LlmRouter();
     router.registerDisplay('display-a', {

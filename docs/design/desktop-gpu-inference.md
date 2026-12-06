@@ -1,5 +1,11 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## 修复长批推理队列误判超时与 Android 思考过滤心跳（2026-12-06）
+
+- 针对长时间并发批处理（如 `xargs`）或老手机 CPU 大图思考期间偶发 `LLM_REQUEST_TIMEOUT` 的问题：
+  - `src/apps/server/modules/llm/llm-gateway-service.js`：将默认空闲超时 `requestTimeoutMs` 由 `120000`（2 分钟）放宽至 `300000`（5 分钟），并新增 `renewDevicePendingTimeouts(displayId)`，在收到某设备的 `llm.chunk` 或 `llm.completed` 时一并为该设备排队中的其他在途请求续期（设备真正卡死无输出时仍按时触发 `LLM_REQUEST_TIMEOUT` 并下发 `llm.cancel`）。
+  - `src/apps/android-display/app/src/main/java/com/aasc/display/MnnLlmModelManager.kt`：在关闭思考（`ThinkOutputFilter` 过滤 `<think>` 内容）导致输出为空期间，每 5 秒发送一次空心跳 `onChunk("")` 给网关续期，防止长思考阶段被误判为空闲超时。
+
 ## 抑制递增计数复读循环：presence/frequency penalty 与循环熔断（2026-12-05）
 
 - 针对 0.8B 推理模型在视觉不确定场景出现递增计数型复读循环（如列表模板重复、仅序号递增）的问题：

@@ -15,6 +15,11 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-06] 修复长批推理排队期间概率触发 `LLM_REQUEST_TIMEOUT` 与 Android 端思考过滤无心跳的问题。
+  - 修改 `src/apps/server/modules/llm/llm-gateway-service.js`：默认空闲超时 `requestTimeoutMs` 由 `120000` 放宽至 `300000`（5 分钟），新增 `renewDevicePendingTimeouts(displayId)`，收到同设备 `llm.chunk` 或 `llm.completed` 时同步为该设备排队中的请求续期空闲超时。
+  - 修改 `src/apps/android-display/app/src/main/java/com/aasc/display/MnnLlmModelManager.kt`：`ThinkOutputFilter` 过滤 `<think>` 导致输出为空期间每 5 秒发送空心跳 `onChunk("")` 给网关续期。
+  - 验收：`tests/llm-local-routing.test.js` 新增“同设备前序请求持续输出 chunk 时排队请求同步续期不被误判超时”单测，21/21 全通过；`npm run test:gpu-inference` 28/28 全通过。同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`；`release/offline-release-status.json` 中 `servicePackage` 与 `minApk` 保持 `true`。
+
 - ✅ [2026-12-05] 修复 Android 与 PC 端 0.8B 推理模型识图时出现递增计数型复读循环的问题，两端统一启用 `presence_penalty`、`frequency_penalty` 与 `penalty_window`，并在 PC 端增加复读循环熔断。
   - 修改 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn/config.json`（新增 `presence_penalty: 1.0`、`frequency_penalty: 0.15`、`penalty_window: 256`），同步更新 `.manifest.json`、`res/models/llm/manifest.json`、`src/apps/server/modules/model-distribution/llm-model-definitions.json`、`offline-model-catalog.json`（`totalBytes: 551174271`）及单测断言 `tests/llm-local-routing.test.js`、`tests/offline-model-catalog.test.js`，并通过 ADB 同步 `config.json` 至测试机 `192.168.1.6:5555` 的 `files/models/llm/active/config.json`（无需重编 APK）。
   - 修改 `src/native/gpu-inference/llm-worker.cpp`：采样器升级为 256 窗口频次惩罚（`repetition + presence + frequency`），并新增 `detectRepetitionLoop`（最近 160 token 高频 4-gram 命中 ≥ 6 次时，`<think>` 内自动注入 `</think>\n\n` 收束，正文内干净终止）。
