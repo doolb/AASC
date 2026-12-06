@@ -7,8 +7,9 @@ namespace VirtualDesktopClient;
 
 public partial class NativeVideoWindow
 {
-    private bool inputEnabled=true,relativeMouse,syncPointerModeUi;
+    private bool inputEnabled=true,relativeMouse,relativeCursorLocked,syncPointerModeUi;
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct RawInputDevice { public ushort usUsagePage,usUsage; public uint dwFlags; public nint hwndTarget; }
     [StructLayout(LayoutKind.Sequential)] private struct RawInputHeader { public uint dwType,dwSize; public nint hDevice,wParam; }
     [StructLayout(LayoutKind.Explicit)] private struct RawMouse
@@ -25,7 +26,10 @@ public partial class NativeVideoWindow
     [DllImport("user32.dll")] private static extern nint GetFocus();
     [DllImport("user32.dll")] private static extern short GetKeyState(int key);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window,ref NativePoint point);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern bool ClipCursor(ref NativeRect rect);
+    [DllImport("user32.dll")] private static extern bool ClipCursor(nint rect);
+    [DllImport("user32.dll")] private static extern nint SetCursor(nint cursor);
+    [DllImport("user32.dll")] private static extern nint LoadCursor(nint instance,nint cursorName);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint window,ref NativePoint point);
     [DllImport("user32.dll",SetLastError=true)] private static extern bool RegisterRawInputDevices(RawInputDevice[] devices,uint count,uint size);
     [DllImport("user32.dll",SetLastError=true)] private static extern uint GetRawInputData(nint hRawInput,uint uiCommand,out RawInputMouse data,ref uint size,uint headerSize);
@@ -69,6 +73,33 @@ public partial class NativeVideoWindow
            raw.header.dwType==0&&(raw.mouse.usFlags&0x0001)==0&&(raw.mouse.lLastX!=0||raw.mouse.lLastY!=0))
         {
             Send(new{type="input.send",kind="MouseRelative",x=(double)raw.mouse.lLastX,y=(double)raw.mouse.lLastY});
+        }
+    }
+    private void UpdateRelativeCursorLock(bool locked)
+    {
+        if(!locked)
+        {
+            if(relativeCursorLocked||video.HideCursor)
+            {
+                relativeCursorLocked=false;
+                video.HideCursor=false;
+                ClipCursor(0);
+                SetCursor(LoadCursor(0,32512));
+            }
+            return;
+        }
+        if(relativeCursorLocked||video.VideoHandle==0)return;
+        VideoViewport viewport=CurrentViewport();
+        if(viewport.Width<=0||viewport.Height<=0)return;
+        // 锁定到视频视口中心 1×1 屏幕像素并隐藏本地光标，WM_INPUT 仍可接收无边界原始硬件位移，避免 SetCursorPos 反复回中闪动。
+        NativePoint center=new(){X=viewport.Left+viewport.Width/2,Y=viewport.Top+viewport.Height/2};
+        if(!ClientToScreen(video.VideoHandle,ref center))return;
+        NativeRect clip=new(){Left=center.X,Top=center.Y,Right=center.X+1,Bottom=center.Y+1};
+        if(ClipCursor(ref clip))
+        {
+            relativeCursorLocked=true;
+            video.HideCursor=true;
+            SetCursor(0);
         }
     }
     private void LocalKeyDown(object sender,KeyEventArgs e)
@@ -147,16 +178,15 @@ public partial class NativeVideoWindow
     {
         int px=(short)(long)coordinates,py=(short)((long)coordinates>>16);
         VideoViewport viewport=CurrentViewport();
-        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){left=right=middle=x1=x2=false;return;}
         if(relativeMouse){
-            if(GetFocus()!=video.VideoHandle)return;
-            // 相对位移已由 WM_INPUT(RAWMOUSE) 直接转发；此处仅在光标偏离中心较远时静默回中，避免触边停滞。
-            int cx=viewport.Left+viewport.Width/2,cy=viewport.Top+viewport.Height/2;
-            if(Math.Abs(px-cx)>32||Math.Abs(py-cy)>32){
-                NativePoint screen=new(){X=cx,Y=cy};ClientToScreen(video.VideoHandle,ref screen);
-                SetCursorPos(screen.X,screen.Y);
-            }
-        }else Send(new{type="input.send",kind="MouseMove",x,y});
+            if(GetFocus()!=video.VideoHandle){UpdateRelativeCursorLock(false);return;}
+            if(!relativeCursorLocked&&!viewport.Map(px,py,false,out _,out _)){left=right=middle=x1=x2=false;return;}
+            UpdateRelativeCursorLock(true);
+        }else{
+            UpdateRelativeCursorLock(false);
+            if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){left=right=middle=x1=x2=false;return;}
+            Send(new{type="input.send",kind="MouseMove",x,y});
+        }
         Button(1,left);Button(2,right);Button(3,middle);Button(4,x1);Button(5,x2);
     }
     private static float ScaleWheelDelta(int delta)

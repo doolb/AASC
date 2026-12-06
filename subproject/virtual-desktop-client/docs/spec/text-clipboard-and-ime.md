@@ -55,8 +55,11 @@ WPF IME、长按与剪贴板 (D3D11VideoHost / NativeVideoWindow):
         WPF 视频区相对鼠标 (NativeVideoWindow / D3D11VideoHost):
             SourceInitialized 在顶层窗口 windowSource.Handle 注册鼠标原始输入 RegisterRawInputDevices (WM_INPUT / RAWMOUSE)
             顶层窗口消息钩子收到 WM_INPUT 且 relativeMouse && inputEnabled && GetFocus()==VideoHandle:
-                读取 RAWMOUSE.lLastX / lLastY (MOUSE_MOVE_RELATIVE) 调用 HandleRawMouse -> 发送 MouseRelative
-            WM_MOUSEMOVE 在相对模式下不计算差值，仅当光标偏离视口中心 >32px 时静默 SetCursorPos 回中
+                读取 RAWMOUSE.lLastX / lLastY (MOUSE_MOVE_RELATIVE) 发送 MouseRelative
+            视频区聚焦且开启相对模式时调用 UpdateRelativeCursorLock(true):
+                ClipCursor 将本地光标锁定在视口中心 1×1 屏幕像素区域，并置 video.HideCursor=true（WM_SETCURSOR 返回 1 并 SetCursor(0) 隐藏本地光标），不再调用 SetCursorPos 回中
+            ReleaseInput / 失焦 / 切回绝对模式 / Ctrl+Esc / 失活 / 断开 / 关闭窗口时调用 UpdateRelativeCursorLock(false):
+                ClipCursor(0) 解除锁定并恢复本地箭头光标
         Web 视频区相对鼠标 (web/index.html):
             #relative 勾选时点击 #video 调用 requestPointerLock()；pointermove 发送 MouseRelative (movementX/Y) 不发送绝对 MouseMove
             取消 #relative / Escape / release() 时调用 exitPointerLock()

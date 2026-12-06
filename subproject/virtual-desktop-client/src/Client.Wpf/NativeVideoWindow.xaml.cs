@@ -56,6 +56,8 @@ public partial class NativeVideoWindow : Window
         Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
         Activated+=(_,_)=>SyncLocalClipboardToHost();
         Deactivated+=(_,_)=>ReleaseInput();
+        LocationChanged+=(_,_)=>UpdateRelativeCursorLock(false);
+        SizeChanged+=(_,_)=>UpdateRelativeCursorLock(false);
         SourceInitialized+=(_,_)=>{
             windowSource=PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
             if(windowSource!=null){
@@ -140,6 +142,7 @@ public partial class NativeVideoWindow : Window
     }
     private void ReleaseInput()
     {
+        UpdateRelativeCursorLock(false);
         virtualLt=virtualRt=0;held.Clear();virtualButtons=virtualLx=virtualLy=virtualRx=virtualRy=0;Array.Clear(sentButtons);left=right=middle=x1=x2=padConnected=false;previousPad=uint.MaxValue;rumbleUntil=0;GamepadInput.Vibrate(0,0);
         Send(new{type="input.release"});
     }

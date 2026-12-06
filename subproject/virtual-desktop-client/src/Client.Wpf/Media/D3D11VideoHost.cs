@@ -20,6 +20,7 @@ internal sealed class D3D11VideoHost : HwndHost
     private const int VideoWindowStyle = 0x50010000; // WS_CHILD | WS_VISIBLE | WS_TABSTOP
     private const uint CsDblClks = 0x0008;
     private const int WmGetDlgCode = 0x0087;
+    private const int WmSetCursor = 0x0020;
     private const int DlgcWantAll = 0x0085; // DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS
     private const int WmChar = 0x0102;
     private const int WmUniChar = 0x0109;
@@ -32,6 +33,7 @@ internal sealed class D3D11VideoHost : HwndHost
     private const uint CfsPoint = 0x0002;
     private const long ImeDedupWindowMs = 150;
     public nint VideoHandle { get; private set; }
+    public bool HideCursor { get; set; }
     public Action<int, nint, nint>? InputMessage;
     public new Action<string>? TextInput;
     private delegate nint NativeWndProc(nint hwnd, uint message, nint wParam, nint lParam);
@@ -55,6 +57,7 @@ internal sealed class D3D11VideoHost : HwndHost
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClassEx(ref WndClassEx windowClass);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint DefWindowProc(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint LoadCursor(nint instance, nint cursorName);
+    [DllImport("user32.dll")] private static extern nint SetCursor(nint cursor);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
@@ -152,6 +155,12 @@ internal sealed class D3D11VideoHost : HwndHost
         {
             handled = true;
             return DlgcWantAll;
+        }
+        if (message == WmSetCursor && HideCursor)
+        {
+            SetCursor(0);
+            handled = true;
+            return 1;
         }
         // 中文输入法激活时 VK_PROCESSKEY(0xE5)/VK_PACKET(0xE7) 不能当作扫描码拦截，须交由系统 IME 合成上屏。
         if (message is 0x100 or 0x101 or 0x104 or 0x105 && (int)wParam is 0xE5 or 0xE7)

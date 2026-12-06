@@ -30,6 +30,9 @@
 
 ### 三端文本复制与中文输入转发
 
+- ✅ [2026-12-06] 修复 WPF 相对鼠标模式在视频区反复回中跳闪问题，改为 `ClipCursor` 中心 `1×1` 锁定与 `WM_SETCURSOR` 隐藏本地光标，完成打包、分发同步与本机 `61` 部署。
+  - 修改 `src/Client.Wpf/Media/D3D11VideoHost.cs`（新增 `HideCursor` 与 `WM_SETCURSOR` 隐藏本地光标）、`NativeVideoWindow.Input.cs`（移除 `SetCursorPos` 回中，改用 `UpdateRelativeCursorLock` 执行 `ClipCursor` 锁定与释放）、`NativeVideoWindow.xaml.cs`（`ReleaseInput`、`LocationChanged`、`SizeChanged` 及时解锁）及 `docs/spec/text-clipboard-and-ime.md`、`docs/self-test.md`。
+  - `Client.Core`/`Client.Wpf` Release 构建（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke` 与 `npm run package:native`（`version: 0dd738e8b096`，578 文件）全部通过；同步 `withplugin` 并部署本机 `61`（`install-native-windows.ps1` `passed: true`，`Client.Wpf.dll` SHA-256 `c767df9e4fb8d12fc714472ec06ff1fd850d70a008e6934ddc19977d6e01bbaa` 一致）。
 - ✅ [2026-12-06] 修复 WPF 相对鼠标模式在视频区域移动无效的问题，将 `RegisterRawInputDevices`（`WM_INPUT` / `RAWMOUSE`）从子窗口 `D3D11VideoHost` 迁移至顶层窗口 `NativeVideoWindow` `HwndSource`，完成打包、分发同步与本机 `61` 部署。
   - 修改 `src/Client.Wpf/Media/D3D11VideoHost.cs`、`NativeVideoWindow.xaml.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.Tools.cs` 及 `docs/spec/text-clipboard-and-ime.md`、`docs/self-test.md`；移除未使用的 `relativePoint` 字段与 `D3D11VideoHost` 子窗口 Raw Input 注册，由顶层窗口钩子接收 `WM_INPUT(0x00FF)` 并在视频子窗口持焦点且开启相对模式时转发 `MouseRelative`。
   - `Client.Core`/`Client.Wpf` Release 构建（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke` 与 `npm run package:native`（`version: 4e3913cebeec`，578 文件）全部通过；同步 `withplugin` 并部署本机 `61`（`install-native-windows.ps1` `passed: true`，`Client.Wpf.dll` SHA-256 `117d1fb2fbde85dcd38521d372d8faa5328e172a6c7a1069a0dc9db496a956ee` 一致）。
