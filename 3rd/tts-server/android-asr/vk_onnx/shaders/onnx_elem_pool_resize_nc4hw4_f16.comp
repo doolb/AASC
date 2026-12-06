@@ -1,26 +1,23 @@
 #version 450
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#extension GL_EXT_shader_16bit_storage : enable
 
-// NC4HW4 f16vec4 统一 4D 算子内核（逐元素广播/激活、池化、Resize、4 通道对齐拷贝）
-// kind == 0: 逐元素二元广播 / 一元激活 (op: 0=Add,1=Sub,2=Mul,3=Div,4=Pow, 10=Relu,11=Sigmoid,12=HardSigmoid,13=Clip,14=Erf,15=Sqrt)
-// kind == 1: 池化 (op: 0=MaxPool, 1=AvgPool, 2=GlobalAvgPool)
-// kind == 2: Resize (op: 0=nearest, 1=linear; p0_i: 0=asymmetric, 1=half_pixel)
-// kind == 3: 4 通道对齐切片拷贝 (Concat / Split; p0_i=src_c4_off, p1_i=dst_c4_off)
+// NC4HW4 FP16(uvec2) 统一 4D 算子内核（零扩展依赖，兼容 Adreno 540 与桌面 Vulkan）
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) readonly  buffer BufA   { f16vec4 d[]; } A;
-layout(set = 0, binding = 1) readonly  buffer BufB   { f16vec4 d[]; } B;
-layout(set = 0, binding = 2) writeonly buffer BufOut { f16vec4 d[]; } Y;
+layout(set = 0, binding = 0) readonly  buffer BufA   { uvec2 d[]; } A;
+layout(set = 0, binding = 1) readonly  buffer BufB   { uvec2 d[]; } B;
+layout(set = 0, binding = 2) writeonly buffer BufOut { uvec2 d[]; } Y;
 
 layout(push_constant) uniform PC {
     int kind, op;
     int oh, ow, oc4;
-    int ah, aw, ac1;   // 对于 Pool/Resize: ah=ih, aw=iw
-    int bh, bw, bc1;   // 对于 Pool: bh=kh, bw=kw, bc1=sh
-    int p0_i, p1_i, p2_i; // Pool: sw, ph, pw; Resize: coord_mode; Copy: src_c4_off, dst_c4_off
+    int ah, aw, ac1;
+    int bh, bw, bc1;
+    int p0_i, p1_i, p2_i;
     float p0_f, p1_f;
 } pc;
+
+vec4 unpack4(uvec2 u) { return vec4(unpackHalf2x16(u.x), unpackHalf2x16(u.y)); }
+uvec2 pack4(vec4 v) { return uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
 
 vec4 fast_erf4(vec4 x) {
     vec4 s = mix(vec4(1.0), vec4(-1.0), lessThan(x, vec4(0.0)));
@@ -49,7 +46,7 @@ void main() {
         int ax = (pc.aw == 1) ? 0 : ox;
         int ay = (pc.ah == 1) ? 0 : oy;
         int az = (pc.ac1 != 0) ? 0 : z;
-        vec4 av = vec4(A.d[(az * pc.ah + ay) * pc.aw + ax]);
+        vec4 av = unpack4(A.d[(az * pc.ah + ay) * pc.aw + ax]);
         if (pc.ac1 != 0) av = vec4(av.x);
 
         vec4 res = av;
@@ -64,15 +61,20 @@ void main() {
             int bx = (pc.bw == 1) ? 0 : ox;
             int by = (pc.bh == 1) ? 0 : oy;
             int bz = (pc.bc1 != 0) ? 0 : z;
-            vec4 bv = vec4(B.d[(bz * pc.bh + by) * pc.bw + bx]);
+            vec4 bv = unpack4(B.d[(bz * pc.bh + by) * pc.bw + bx]);
             if (pc.bc1 != 0) bv = vec4(bv.x);
             if (pc.op == 0) res = av + bv;
             else if (pc.op == 1) res = av - bv;
             else if (pc.op == 2) res = av * bv;
             else if (pc.op == 3) res = av / bv;
-            else if (pc.op == 4) res = pow(av, bv);
+            else if (pc.op == 4) {
+                // GLSL pow(x, y) 在 x < 0 时于 Adreno 驱动返回 NaN，LayerNorm 的 (x-mean)^2 必须显式走 av * av
+                res = (abs(bv.x - 2.0) < 1e-5 && abs(bv.y - 2.0) < 1e-5 && abs(bv.z - 2.0) < 1e-5 && abs(bv.w - 2.0) < 1e-5)
+                    ? (av * av)
+                    : pow(max(abs(av), vec4(1e-12)), bv);
+            }
         }
-        Y.d[out_idx] = f16vec4(res);
+        Y.d[out_idx] = pack4(res);
         return;
     }
 
@@ -82,8 +84,8 @@ void main() {
         if (pc.op == 2) {
             vec4 s = vec4(0.0);
             int n = ih * iw;
-            for (int i = 0; i < n; ++i) s += vec4(A.d[base + i]);
-            Y.d[out_idx] = f16vec4(s / float(n));
+            for (int i = 0; i < n; ++i) s += unpack4(A.d[base + i]);
+            Y.d[out_idx] = pack4(s / float(n));
             return;
         }
         int kh = pc.bh, kw = pc.bw, sh = pc.bc1, sw = pc.p0_i, ph = pc.p1_i, pw = pc.p2_i;
@@ -96,10 +98,10 @@ void main() {
                 for (int kx = 0; kx < kw; ++kx) {
                     int ix = ox * sw - pw + kx;
                     if (ix < 0 || ix >= iw) continue;
-                    m = max(m, vec4(A.d[row + ix]));
+                    m = max(m, unpack4(A.d[row + ix]));
                 }
             }
-            Y.d[out_idx] = f16vec4(m);
+            Y.d[out_idx] = pack4(m);
         } else {
             vec4 s = vec4(0.0);
             int cnt = 0;
@@ -110,11 +112,11 @@ void main() {
                 for (int kx = 0; kx < kw; ++kx) {
                     int ix = ox * sw - pw + kx;
                     if (ix < 0 || ix >= iw) continue;
-                    s += vec4(A.d[row + ix]);
+                    s += unpack4(A.d[row + ix]);
                     cnt += 1;
                 }
             }
-            Y.d[out_idx] = f16vec4((cnt > 0) ? (s / float(cnt)) : vec4(0.0));
+            Y.d[out_idx] = pack4((cnt > 0) ? (s / float(cnt)) : vec4(0.0));
         }
         return;
     }
@@ -133,11 +135,11 @@ void main() {
             float fy = sy - float(y0), fx = sx - float(x0);
             int cy0 = clamp(y0, 0, ih - 1), cy1 = clamp(y0 + 1, 0, ih - 1);
             int cx0 = clamp(x0, 0, iw - 1), cx1 = clamp(x0 + 1, 0, iw - 1);
-            vec4 v00 = vec4(A.d[base + cy0 * iw + cx0]);
-            vec4 v10 = vec4(A.d[base + cy0 * iw + cx1]);
-            vec4 v01 = vec4(A.d[base + cy1 * iw + cx0]);
-            vec4 v11 = vec4(A.d[base + cy1 * iw + cx1]);
-            Y.d[out_idx] = f16vec4(mix(mix(v00, v10, fx), mix(v01, v11, fx), fy));
+            vec4 v00 = unpack4(A.d[base + cy0 * iw + cx0]);
+            vec4 v10 = unpack4(A.d[base + cy0 * iw + cx1]);
+            vec4 v01 = unpack4(A.d[base + cy1 * iw + cx0]);
+            vec4 v11 = unpack4(A.d[base + cy1 * iw + cx1]);
+            Y.d[out_idx] = pack4(mix(mix(v00, v10, fx), mix(v01, v11, fx), fy));
         }
     }
 }

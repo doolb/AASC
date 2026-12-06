@@ -44,6 +44,11 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-06] 将自研 Vulkan `NC4HW4-FP16` 升级为零扩展 `uvec2`（`packHalf2x16/unpackHalf2x16`）并正式接入 Android 显示端 APK（`SM-N9500` / Adreno 540 实机验收通过）。
+  - 修改 5 个 `NC4HW4-FP16` 着色器（`onnx_pack_nc4hw4.comp`、`onnx_conv2d_nc4hw4_f16.comp`、`onnx_conv2d_dw_nc4hw4_f16.comp`、`onnx_conv_transpose_nc4hw4_f16.comp`、`onnx_elem_pool_resize_nc4hw4_f16.comp`）与 `onnx_elementwise.comp`、`vision_vk_runtime.cpp`：去除 `VK_KHR_16bit_storage` 扩展依赖使旧 Adreno 540 也能原生跑 `NC4HW4-FP16`，并修复 LayerNorm 中 `pow(负数, 2.0)` 在 Adreno 驱动返回 `NaN` 的问题。
+  - 修改 `src/native/gpu-inference/CMakeLists.txt`、`android-jni.cpp` 与 Android 端 `VisionVulkanNative.kt`、`YoloDetector.kt`、`RapidOcrEngine.kt`：将自研 Vulkan 视觉引擎编入 `libaasc_gpu_jni.so`，优先走 `Vulkan GPU`（无硬件 Vulkan 时自动无缝回退单小核 ONNX Runtime CPU，保持原有前后处理与 JSON 协议 100% 一致）。
+  - 实机验收：Intel HD 610 `yolo11n` `209.9 ms`、`ocr_det` `365.4 ms`、`ocr_rec` `85.1 ms`（余弦 `0.99995~1.00000`）；SM-N9500（Adreno 540）`yolo11n` `360.0 ms`（2.0× 提速）、`ocr_det` `546.9 ms`、`ocr_cls` `9.2 ms`（5.2×）、`ocr_rec` `157.9 ms`（2.27×）；`npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `d140b95bf745b3e85ced3381082a000f035a7d3abe6d62529a9674fb4f58a057`）安装至 `192.168.1.6:5555`，线上 `--display display-umwo5k6l` 命中 `Vulkan GPU (Adreno (TM) 540)`，YOLO11n 端到端 `398 ms`，RapidOCR 35 框长图准确识别。同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`；`release/offline-release-status.json` 中 `minApk` 与 `servicePackage` 保持 `true`。
+
 - ✅ [2026-12-06] 修复服务端 `aasc-vision-worker` OCR 前后处理与 Android 显示端不一致导致大图边缘裁字、碎框、`--chafa` 框高偏大及斜向图标误检大框的问题。
   - 修改 `src/native/gpu-inference/vision-worker.cpp`：`det` 缩放对齐 Android `OcrImageScale` + `detectorScale`（`shortSide=0` 时短边 `< 736` 放大至 736，大图保持原分辨率做 32 对齐不再压成 960）；`db_extract_boxes` 补齐 `2×2` 形态学膨胀、8-连通域、纯 C++ 凸包 + 最小外接旋转矩形（`minAreaRect`）、旋转四边形内原始概率均值 `>= 0.5` 过滤、中心 1.6× 等比外扩（完全对齐 Android `DbPostProcessor`）与 4 点双线性透视裁剪拉正（对齐 `PerspectiveCropper`）；`rec` 固定为与 Android 一致的 `48×320` 右补 0（消除 Vulkan 显存池反复重建）。
   - 验收：`npm run prepare:gpu-inference` 编译并更新正式运行资源；实测 `1080×2220` 真实云游戏截图（37 框），左下角原神图标误检大框彻底消除，框高恢复为与显示端一致的 `22~42px`，完整精准识别 `"删除"`、`"按游玩时长"`、`"异环-1.2版本"`、`"云手机"`、`"原神-至冬开放"` 及全部 `"上次打开：..."` 行；`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。同步更新 `docs/spec/desktop-vision-inference.md` 与 `docs/design/desktop-vision-inference.md`。

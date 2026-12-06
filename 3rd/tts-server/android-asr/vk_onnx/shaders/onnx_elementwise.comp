@@ -59,6 +59,6 @@ void main() {
     else if (pc.op == 1) outv = a - b;
     else if (pc.op == 2) outv = a * b;
     else if (pc.op == 3) outv = a / b;
-    else if (pc.op == 4) outv = pow(a, b);
+    else if (pc.op == 4) outv = (abs(b - 2.0) < 1e-5) ? (a * a) : pow(max(abs(a), 1e-12), b);
     Y[idx] = outv;
 }

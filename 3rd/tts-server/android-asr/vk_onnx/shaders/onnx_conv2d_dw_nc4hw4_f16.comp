@@ -1,15 +1,12 @@
 #version 450
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#extension GL_EXT_shader_16bit_storage : enable
 
-// NC4HW4 f16vec4 Depthwise 卷积（groups == C）
-// 权重预排布局: [c4, kh, kw] of f16vec4
+// NC4HW4 FP16(uvec2) Depthwise 卷积（groups == C，零扩展依赖）
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) readonly  buffer BufIn   { f16vec4 d[]; } X;
-layout(set = 0, binding = 1) readonly  buffer BufW    { f16vec4 d[]; } W;
-layout(set = 0, binding = 2) readonly  buffer BufBias { f16vec4 d[]; } B;
-layout(set = 0, binding = 3) writeonly buffer BufOut  { f16vec4 d[]; } Y;
+layout(set = 0, binding = 0) readonly  buffer BufIn   { uvec2 d[]; } X;
+layout(set = 0, binding = 1) readonly  buffer BufW    { uvec2 d[]; } W;
+layout(set = 0, binding = 2) readonly  buffer BufBias { uvec2 d[]; } B;
+layout(set = 0, binding = 3) writeonly buffer BufOut  { uvec2 d[]; } Y;
 
 layout(push_constant) uniform PC {
     int ih, iw, c4;
@@ -18,6 +15,9 @@ layout(push_constant) uniform PC {
     int ph, pw, dh, dw;
     int has_bias, act;
 } pc;
+
+vec4 unpack4(uvec2 u) { return vec4(unpackHalf2x16(u.x), unpackHalf2x16(u.y)); }
+uvec2 pack4(vec4 v) { return uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
 
 vec4 apply_act(vec4 v, int act) {
     if (act == 1) return max(v, vec4(0.0));
@@ -32,7 +32,7 @@ void main() {
     int c  = int(gl_GlobalInvocationID.z);
     if (ox >= pc.ow || oy >= pc.oh || c >= pc.c4) return;
 
-    vec4 acc = (pc.has_bias != 0) ? vec4(B.d[c]) : vec4(0.0);
+    vec4 acc = (pc.has_bias != 0) ? unpack4(B.d[c]) : vec4(0.0);
     int iy0 = oy * pc.sh - pc.ph;
     int ix0 = ox * pc.sw - pc.pw;
     int in_c_base = c * pc.ih * pc.iw;
@@ -46,9 +46,9 @@ void main() {
         for (int kx = 0; kx < pc.kw; ++kx) {
             int ix = ix0 + kx * pc.dw;
             if (ix < 0 || ix >= pc.iw) continue;
-            acc = fma(vec4(X.d[row + ix]), vec4(W.d[w_row + kx]), acc);
+            acc = fma(unpack4(X.d[row + ix]), unpack4(W.d[w_row + kx]), acc);
         }
     }
 
-    Y.d[(c * pc.oh + oy) * pc.ow + ox] = f16vec4(apply_act(acc, pc.act));
+    Y.d[(c * pc.oh + oy) * pc.ow + ox] = pack4(apply_act(acc, pc.act));
 }

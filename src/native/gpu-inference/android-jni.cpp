@@ -1,9 +1,24 @@
 #include "audio-runtime.h"
+#include "vision_vk_runtime.h"
 #include <jni.h>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <vector>
 
 namespace {
+std::mutex g_vision_vk_mutex;
+std::unique_ptr<VisionVkContext> g_vision_vk_ctx;
+bool g_vision_vk_tried = false;
+
+VisionVkContext* get_vision_vk_context() {
+    if (!g_vision_vk_tried) {
+        g_vision_vk_tried = true;
+        auto ctx = std::make_unique<VisionVkContext>();
+        if (ctx->init()) g_vision_vk_ctx = std::move(ctx);
+    }
+    return g_vision_vk_ctx.get();
+}
 std::string text(JNIEnv* env, jstring value) {
     if (!value) return "";
     const char* bytes = env->GetStringUTFChars(value, nullptr);
@@ -66,4 +81,69 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_aasc_display_GpuAudioNative_voicep
 }
 extern "C" JNIEXPORT void JNICALL Java_com_aasc_display_GpuAudioNative_releaseVoiceprint(JNIEnv*, jobject, jlong pointer) {
     delete reinterpret_cast<aasc_gpu::VoiceprintRuntime*>(pointer);
+}
+
+// ===================== 自研 Vulkan NC4HW4-FP16(uvec2) 视觉推理 JNI =====================
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_aasc_display_vision_VisionVulkanNative_nativeCreateSession(
+    JNIEnv* env, jclass, jstring modelPath) {
+    try {
+        std::lock_guard<std::mutex> lock(g_vision_vk_mutex);
+        VisionVkContext* ctx = get_vision_vk_context();
+        if (!ctx) return 0;
+        auto sess = std::make_unique<VisionVkSession>();
+        if (!sess->load(ctx, text(env, modelPath))) return 0;
+        return reinterpret_cast<jlong>(sess.release());
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_aasc_display_vision_VisionVulkanNative_nativeRunSession(
+    JNIEnv* env, jclass, jlong pointer, jfloatArray input, jlongArray dims, jlongArray shapeOut) {
+    try {
+        if (!pointer || !input || !dims || !shapeOut) return nullptr;
+        std::lock_guard<std::mutex> lock(g_vision_vk_mutex);
+        auto* sess = reinterpret_cast<VisionVkSession*>(pointer);
+
+        const jsize inLen = env->GetArrayLength(input);
+        std::vector<float> inVec(static_cast<size_t>(inLen));
+        env->GetFloatArrayRegion(input, 0, inLen, inVec.data());
+
+        const jsize dimLen = env->GetArrayLength(dims);
+        std::vector<jlong> rawDims(static_cast<size_t>(dimLen));
+        env->GetLongArrayRegion(dims, 0, dimLen, rawDims.data());
+        std::vector<int64_t> inDims(rawDims.begin(), rawDims.end());
+
+        std::vector<float> outVec;
+        std::vector<int64_t> outDims;
+        if (!sess->run(inVec.data(), inDims, outVec, outDims)) return nullptr;
+
+        jlong shapeBuf[8] = {0};
+        const size_t rank = std::min<size_t>(outDims.size(), 7);
+        shapeBuf[0] = static_cast<jlong>(rank);
+        for (size_t i = 0; i < rank; ++i) shapeBuf[i + 1] = static_cast<jlong>(outDims[i]);
+        env->SetLongArrayRegion(shapeOut, 0, std::min<jsize>(env->GetArrayLength(shapeOut), 8), shapeBuf);
+
+        jfloatArray outArr = env->NewFloatArray(static_cast<jsize>(outVec.size()));
+        if (!outArr) return nullptr;
+        env->SetFloatArrayRegion(outArr, 0, static_cast<jsize>(outVec.size()), outVec.data());
+        return outArr;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_aasc_display_vision_VisionVulkanNative_nativeDeviceName(
+    JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(g_vision_vk_mutex);
+    VisionVkContext* ctx = get_vision_vk_context();
+    return env->NewStringUTF(ctx ? ctx->device_name().c_str() : "");
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_aasc_display_vision_VisionVulkanNative_nativeReleaseSession(
+    JNIEnv*, jclass, jlong pointer) {
+    if (!pointer) return;
+    std::lock_guard<std::mutex> lock(g_vision_vk_mutex);
+    delete reinterpret_cast<VisionVkSession*>(pointer);
 }

@@ -266,34 +266,10 @@ bool VisionVkContext::init() {
     device_name_ = props.deviceName;
     ssbo_align_ = std::max<VkDeviceSize>(props.limits.minStorageBufferOffsetAlignment, 16);
 
-    // 探测 VK_KHR_shader_float16_int8 + VK_KHR_16bit_storage 硬件支持（支持环境变量 AASC_VISION_VK_FP16=0 强制关闭）
-    has_fp16_ = false;
-    bool allow_fp16 = true;
+    // NC4HW4-FP16 着色器采用标准 Vulkan 1.0/1.1 uvec2 + packHalf2x16/unpackHalf2x16（零扩展依赖，兼容 Adreno 540 与桌面 GPU）
+    has_fp16_ = true;
     if (const char* env = std::getenv("AASC_VISION_VK_FP16")) {
-        if (env[0] == '0') allow_fp16 = false;
-    }
-    std::vector<const char*> dev_exts;
-    VkPhysicalDeviceShaderFloat16Int8Features f16_feat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
-    VkPhysicalDevice16BitStorageFeatures s16_feat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
-    if (allow_fp16) {
-        uint32_t ext_cnt = 0;
-        vkEnumerateDeviceExtensionProperties(phys_, nullptr, &ext_cnt, nullptr);
-        std::vector<VkExtensionProperties> exts(ext_cnt);
-        vkEnumerateDeviceExtensionProperties(phys_, nullptr, &ext_cnt, exts.data());
-        bool has_f16_ext = false, has_s16_ext = false;
-        for (const auto& e : exts) {
-            if (std::strcmp(e.extensionName, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME) == 0) has_f16_ext = true;
-            if (std::strcmp(e.extensionName, VK_KHR_16BIT_STORAGE_EXTENSION_NAME) == 0) has_s16_ext = true;
-        }
-        VkPhysicalDeviceFeatures2 feat2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-        f16_feat.pNext = &s16_feat;
-        feat2.pNext = &f16_feat;
-        vkGetPhysicalDeviceFeatures2(phys_, &feat2);
-        if (has_f16_ext && has_s16_ext && f16_feat.shaderFloat16 && s16_feat.storageBuffer16BitAccess) {
-            has_fp16_ = true;
-            dev_exts.push_back(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
-            dev_exts.push_back(VK_KHR_16BIT_STORAGE_EXTENSION_NAME);
-        }
+        if (env[0] == '0') has_fp16_ = false;
     }
 
     uint32_t qcount = 0;
@@ -312,19 +288,9 @@ bool VisionVkContext::init() {
     qci.queueCount = 1;
     qci.pQueuePriorities = &prio;
 
-    VkPhysicalDeviceShaderFloat16Int8Features en_f16{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
-    VkPhysicalDevice16BitStorageFeatures en_s16{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    if (has_fp16_) {
-        en_f16.shaderFloat16 = VK_TRUE;
-        en_s16.storageBuffer16BitAccess = VK_TRUE;
-        en_f16.pNext = &en_s16;
-        dci.pNext = &en_f16;
-        dci.enabledExtensionCount = static_cast<uint32_t>(dev_exts.size());
-        dci.ppEnabledExtensionNames = dev_exts.data();
-    }
     if (vkCreateDevice(phys_, &dci, nullptr, &dev_) != VK_SUCCESS) return false;
     vkGetDeviceQueue(dev_, qfamily_, 0, &queue_);
 

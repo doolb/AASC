@@ -22,8 +22,8 @@ VisionOnnxModel.load(onnx_path)
 ```text
 VisionVkRuntime.init(model)
   → 选择硬件 Vulkan GPU（拒绝 VK_PHYSICAL_DEVICE_TYPE_CPU）
-  → 探测设备特性 VK_KHR_16bit_storage (storageBuffer16BitAccess) + VK_KHR_shader_float16_int8 (shaderFloat16)：
-      → 若支持，启用 NC4HW4-FP16 快速路径（默认）；不支持则自动回退 NCHW FP32 路径
+  → NC4HW4-FP16 快速路径（默认在所有硬件 Vulkan GPU 启用，支持 AASC_VISION_VK_FP16=0 回退 NCHW FP32）：
+      → 5 个 NC4HW4-FP16 着色器统一采用标准 Vulkan 1.0/1.1 内置 uvec2 + packHalf2x16/unpackHalf2x16（8 字节/4 通道，零扩展依赖，兼容 Adreno 540 等旧移动端 GPU 与桌面 GPU）
   → 打包全部 Conv / MatMul / Constant 权重：
       → NC4HW4-FP16 路径：
           → 普通 Conv 权重预排为 [oc4, kh, kw, ic4, 4_ic, 4_oc]（f16vec4 连续存储），DW Conv 权重预排为 [c4, kh, kw]（f16vec4），ConvTranspose 权重预排为 [oc4, kh, kw, ic4, 4_ic, 4_oc]（f16vec4），Bias 预排为 [oc4]（f16vec4）
@@ -98,4 +98,20 @@ DesktopVisionExecutor (src/apps/server/modules/vision/desktop-vision-executor.js
       → 否则保持原有 Android 显示端 WebSocket 转发链路
   → GET /api/vision/status
       → serverInference 反映本机就绪状态，displays 列出 server-gpu 能力条目
+
+## 4. Android 显示端 Vulkan 视觉 JNI 接入
+
+```text
+libaasc_gpu_jni.so (src/native/gpu-inference/CMakeLists.txt + android-jni.cpp)
+  → 复用同一套 vision_onnx_loader.cpp + vision_vk_runtime.cpp（零扩展 uvec2 NC4HW4-FP16 着色器）
+  → 进程级共享 VisionVkContext + 互斥保护，暴露 JNI：
+      → VisionVulkanNative.nativeCreateSession(modelPath) -> SessionHandle
+      → VisionVulkanNative.nativeRunSession(ptr, input, dims, shapeOut) -> FloatArray
+      → VisionVulkanNative.nativeDeviceName() -> String
+      → VisionVulkanNative.nativeReleaseSession(ptr)
+
+Yolo11nDetector / RapidOcrEngine (Kotlin)
+  → 加载时优先尝试 VisionVulkanNative.openSession(...)，成功则标记 affinityStatus = "Vulkan GPU (<device>)"
+  → 前后处理（YoloPreprocessor/YoloPostprocessor、DbPostProcessor/PerspectiveCropper/CtcDecoder）保持原逻辑不变
+  → 若设备无硬件 Vulkan 或加载失败，自动无缝回退既有单小核 ONNX Runtime CPU
 ```

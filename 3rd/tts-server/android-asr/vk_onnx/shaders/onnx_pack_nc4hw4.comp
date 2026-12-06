@@ -1,14 +1,12 @@
 #version 450
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#extension GL_EXT_shader_16bit_storage : enable
 
-// NCHW FP32 <-> NC4HW4 f16vec4 布局互转着色器
-// mode == 0: NCHW FP32 (buf0) -> NC4HW4 f16vec4 (buf1)
-// mode == 1: NC4HW4 f16vec4 (buf1) -> NCHW FP32 (buf0)
+// NCHW FP32 <-> NC4HW4 FP16(uvec2) 布局互转着色器（零扩展依赖，兼容 Adreno 540 与桌面 Vulkan）
+// mode == 0: NCHW FP32 (buf0) -> NC4HW4 uvec2 (buf1)
+// mode == 1: NC4HW4 uvec2 (buf1) -> NCHW FP32 (buf0)
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) buffer BufNchw { float d[]; } NCHW;
-layout(set = 0, binding = 1) buffer BufNc4  { f16vec4 d[]; } NC4;
+layout(set = 0, binding = 1) buffer BufNc4  { uvec2 d[]; } NC4;
 
 layout(push_constant) uniform PC {
     int mode;
@@ -17,6 +15,14 @@ layout(push_constant) uniform PC {
     int W;
     int C4;
 } pc;
+
+uvec2 pack4(vec4 v) {
+    return uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw));
+}
+
+vec4 unpack4(uvec2 u) {
+    return vec4(unpackHalf2x16(u.x), unpackHalf2x16(u.y));
+}
 
 void main() {
     int x = int(gl_GlobalInvocationID.x);
@@ -35,13 +41,12 @@ void main() {
         if (c0 + 1 < pc.C) v.y = NCHW.d[(c0 + 1) * hw + pix];
         if (c0 + 2 < pc.C) v.z = NCHW.d[(c0 + 2) * hw + pix];
         if (c0 + 3 < pc.C) v.w = NCHW.d[(c0 + 3) * hw + pix];
-        // 若为标量 [1,1,1,1]，广播至 xyzw 方便逐元素广播直接读取
         if (pc.C == 1 && pc.H == 1 && pc.W == 1) {
             v = vec4(v.x);
         }
-        NC4.d[nc4_idx] = f16vec4(v);
+        NC4.d[nc4_idx] = pack4(v);
     } else {
-        vec4 v = vec4(NC4.d[nc4_idx]);
+        vec4 v = unpack4(NC4.d[nc4_idx]);
         if (c0 + 0 < pc.C) NCHW.d[(c0 + 0) * hw + pix] = v.x;
         if (c0 + 1 < pc.C) NCHW.d[(c0 + 1) * hw + pix] = v.y;
         if (c0 + 2 < pc.C) NCHW.d[(c0 + 2) * hw + pix] = v.z;

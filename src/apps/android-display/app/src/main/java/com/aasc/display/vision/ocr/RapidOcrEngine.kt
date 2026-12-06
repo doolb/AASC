@@ -6,6 +6,7 @@ import ai.onnxruntime.OrtSession
 import com.aasc.display.CpuAffinity
 import com.aasc.display.CpuPolicy
 import com.aasc.display.vision.VisionCpuPolicy
+import com.aasc.display.vision.VisionVulkanNative
 import java.io.File
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
@@ -19,13 +20,17 @@ class RapidOcrEngine {
     private var detectorSession: OrtSession? = null
     private var classifierSession: OrtSession? = null
     private var recognizerSession: OrtSession? = null
+    private var vkDet: VisionVulkanNative.SessionHandle? = null
+    private var vkCls: VisionVulkanNative.SessionHandle? = null
+    private var vkRec: VisionVulkanNative.SessionHandle? = null
     private var dictionary: List<String> = emptyList()
     private var activeModelDir: File? = null
     private var activePolicy: CpuPolicy? = null
     private var affinityStatus = "未执行"
 
     val isLoaded: Boolean
-        get() = detectorSession != null && classifierSession != null && recognizerSession != null
+        get() = (vkDet != null && vkCls != null && vkRec != null) ||
+            (detectorSession != null && classifierSession != null && recognizerSession != null)
 
     val currentAffinityStatus: String
         get() = affinityStatus
@@ -34,11 +39,38 @@ class RapidOcrEngine {
     fun load(modelDir: File, policy: CpuPolicy) {
         require(com.aasc.display.vision.VisionModelFiles.isRapidOcrComplete(modelDir)) { "RapidOCR 模型文件不完整" }
         if (isLoaded && activeModelDir == modelDir && activePolicy == policy) {
-            affinityStatus = applyAffinity(policy)
+            if (vkDet == null) affinityStatus = applyAffinity(policy)
             return
         }
         releaseSessions()
         check(OpenCVLoader.initLocal()) { "OpenCV 初始化失败" }
+        val newDictionary = modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[3]).useLines { lines ->
+            lines.map { it.removeSuffix("\r") }.toList()
+        } + " "
+        require(newDictionary.isNotEmpty()) { "RapidOCR 字典为空" }
+
+        // 优先尝试自研 Vulkan NC4HW4-FP16(uvec2) GPU 三模型串联
+        val detPath = modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[0]).absolutePath
+        val clsPath = modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[1]).absolutePath
+        val recPath = modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[2]).absolutePath
+        val newVkDet = VisionVulkanNative.openSession(detPath)
+        val newVkCls = if (newVkDet != null) VisionVulkanNative.openSession(clsPath) else null
+        val newVkRec = if (newVkCls != null) VisionVulkanNative.openSession(recPath) else null
+        if (newVkDet != null && newVkCls != null && newVkRec != null) {
+            vkDet = newVkDet
+            vkCls = newVkCls
+            vkRec = newVkRec
+            dictionary = newDictionary
+            activeModelDir = modelDir
+            activePolicy = policy
+            val gpuName = VisionVulkanNative.deviceName().ifBlank { "Vulkan" }
+            affinityStatus = "Vulkan GPU ($gpuName)"
+            return
+        }
+        newVkRec?.close()
+        newVkCls?.close()
+        newVkDet?.close()
+
         val newEnvironment = environment ?: OrtEnvironment.getEnvironment().also { environment = it }
         var newOptions: OrtSession.SessionOptions? = null
         var newDetector: OrtSession? = null
@@ -51,13 +83,9 @@ class RapidOcrEngine {
                 setInterOpNumThreads(VisionCpuPolicy.ORT_INTER_OP_THREADS)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             }
-            newDetector = newEnvironment.createSession(modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[0]).absolutePath, newOptions)
-            newClassifier = newEnvironment.createSession(modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[1]).absolutePath, newOptions)
-            newRecognizer = newEnvironment.createSession(modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[2]).absolutePath, newOptions)
-            val newDictionary = modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[3]).useLines { lines ->
-                lines.map { it.removeSuffix("\r") }.toList()
-            } + " "
-            require(newDictionary.isNotEmpty()) { "RapidOCR 字典为空" }
+            newDetector = newEnvironment.createSession(detPath, newOptions)
+            newClassifier = newEnvironment.createSession(clsPath, newOptions)
+            newRecognizer = newEnvironment.createSession(recPath, newOptions)
             sessionOptions = newOptions
             detectorSession = newDetector
             classifierSession = newClassifier
@@ -110,6 +138,12 @@ class RapidOcrEngine {
     }
 
     private fun releaseSessions() {
+        vkRec?.close()
+        vkCls?.close()
+        vkDet?.close()
+        vkRec = null
+        vkCls = null
+        vkDet = null
         recognizerSession?.close()
         classifierSession?.close()
         detectorSession?.close()
@@ -143,6 +177,13 @@ class RapidOcrEngine {
             val rgbBytes = ByteArray(resizedWidth * resizedHeight * 3)
             resized.get(0, 0, rgbBytes)
             val input = OcrTensorPreprocessor.toNchwRgb(rgbBytes, resizedWidth, resizedHeight)
+            val currentVkDet = vkDet
+            if (currentVkDet != null) {
+                val out = currentVkDet.run(input, longArrayOf(1, 3, resizedHeight.toLong(), resizedWidth.toLong()))
+                val outputHeight = out.shape.getOrNull(out.shape.lastIndex - 1)?.toInt()?.takeIf { it > 0 } ?: resizedHeight
+                val outputWidth = out.shape.lastOrNull()?.toInt()?.takeIf { it > 0 } ?: resizedWidth
+                return DbPostProcessor.extractBoxes(out.values, outputWidth, outputHeight, bitmap.width, bitmap.height)
+            }
             val session = detectorSession ?: error("检测模型未加载")
             val runtime = environment ?: error("ONNX Runtime 未加载")
             val inputTensor = RapidOcrOrtUtils.createInput(runtime, input, longArrayOf(1, 3, resizedHeight.toLong(), resizedWidth.toLong()))
@@ -167,6 +208,29 @@ class RapidOcrEngine {
         val crop = PerspectiveCropper.crop(bitmap, box)
         var corrected = crop
         return try {
+            val currentVkCls = vkCls
+            val currentVkRec = vkRec
+            if (currentVkCls != null && currentVkRec != null) {
+                val clsIn = RapidOcrOrtUtils.bitmapToPaddedNchw(crop, 48, 192)
+                val clsScores = currentVkCls.run(clsIn, longArrayOf(1, 3, 48, 192)).values
+                if (clsScores.getOrElse(1) { 0f } >= 0.9f) {
+                    val rotated = Bitmap.createBitmap(
+                        crop, 0, 0, crop.width, crop.height,
+                        android.graphics.Matrix().apply { postRotate(180f) }, true
+                    )
+                    crop.recycle()
+                    corrected = rotated
+                }
+                val recIn = RapidOcrOrtUtils.bitmapToPaddedNchw(corrected, 48, 320)
+                val recOut = currentVkRec.run(recIn, longArrayOf(1, 3, 48, 320))
+                val classCount = recOut.shape.lastOrNull()?.toInt() ?: 0
+                val timeSteps = recOut.shape.getOrNull(recOut.shape.lastIndex - 1)?.toInt() ?: 0
+                require(classCount > 0 && timeSteps > 0) { "文字识别输出形状无效" }
+                val decoded = CtcDecoder.decode(Array(timeSteps) { time ->
+                    recOut.values.copyOfRange(time * classCount, (time + 1) * classCount)
+                }, dictionary)
+                return if (decoded.text.trim().isEmpty()) null else OcrBox(decoded.text, decoded.score, box)
+            }
             val runtime = environment ?: error("ONNX Runtime 未加载")
             val classifier = classifierSession ?: error("方向分类模型未加载")
             val recognizer = recognizerSession ?: error("文字识别模型未加载")
