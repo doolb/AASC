@@ -8,13 +8,27 @@ namespace VirtualDesktopClient;
 public partial class NativeVideoWindow
 {
     private bool inputEnabled=true,relativeMouse,syncPointerModeUi;
-    private Point? relativePoint;
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct RawInputDevice { public ushort usUsagePage,usUsage; public uint dwFlags; public nint hwndTarget; }
+    [StructLayout(LayoutKind.Sequential)] private struct RawInputHeader { public uint dwType,dwSize; public nint hDevice,wParam; }
+    [StructLayout(LayoutKind.Explicit)] private struct RawMouse
+    {
+        [FieldOffset(0)] public ushort usFlags;
+        [FieldOffset(4)] public ushort usButtonFlags;
+        [FieldOffset(6)] public ushort usButtonData;
+        [FieldOffset(8)] public uint ulRawButtons;
+        [FieldOffset(12)] public int lLastX;
+        [FieldOffset(16)] public int lLastY;
+        [FieldOffset(20)] public uint ulExtraInformation;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct RawInputMouse { public RawInputHeader header; public RawMouse mouse; }
     [DllImport("user32.dll")] private static extern nint GetFocus();
     [DllImport("user32.dll")] private static extern short GetKeyState(int key);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window,ref NativePoint point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint window,ref NativePoint point);
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool RegisterRawInputDevices(RawInputDevice[] devices,uint count,uint size);
+    [DllImport("user32.dll",SetLastError=true)] private static extern uint GetRawInputData(nint hRawInput,uint uiCommand,out RawInputMouse data,ref uint size,uint headerSize);
 
     private void InputToggleClick(object sender,RoutedEventArgs e)
     {
@@ -39,11 +53,23 @@ public partial class NativeVideoWindow
         try { PointerTouchMode.IsChecked=mode=="touch"; PointerMouseMode.IsChecked=mode!="touch"; }
         finally { syncPointerModeUi=false; }
     }
-    private void HandleRawMouse(int dx,int dy)
+    private void RegisterTopLevelRawMouse(nint hwnd)
+    {
+        // WM_INPUT 仅向顶层前台窗口投递，因此注册在 NativeVideoWindow 的 HwndSource 上。
+        var devices=new[]{new RawInputDevice{usUsagePage=0x01,usUsage=0x02,dwFlags=0,hwndTarget=hwnd}};
+        RegisterRawInputDevices(devices,1,(uint)Marshal.SizeOf<RawInputDevice>());
+    }
+    private void TryHandleRawMouseMessage(nint lParam)
     {
         if(!inputEnabled||!relativeMouse||session==null||!sessionReady||!VideoWindowActive)return;
         if(GetFocus()!=video.VideoHandle)return;
-        if(dx!=0||dy!=0)Send(new{type="input.send",kind="MouseRelative",x=(double)dx,y=(double)dy});
+        uint size=(uint)Marshal.SizeOf<RawInputMouse>();
+        uint headerSize=(uint)Marshal.SizeOf<RawInputHeader>();
+        if(GetRawInputData(lParam,0x10000003,out RawInputMouse raw,ref size,headerSize)!=uint.MaxValue&&
+           raw.header.dwType==0&&(raw.mouse.usFlags&0x0001)==0&&(raw.mouse.lLastX!=0||raw.mouse.lLastY!=0))
+        {
+            Send(new{type="input.send",kind="MouseRelative",x=(double)raw.mouse.lLastX,y=(double)raw.mouse.lLastY});
+        }
     }
     private void LocalKeyDown(object sender,KeyEventArgs e)
     {
@@ -121,7 +147,7 @@ public partial class NativeVideoWindow
     {
         int px=(short)(long)coordinates,py=(short)((long)coordinates>>16);
         VideoViewport viewport=CurrentViewport();
-        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){left=right=middle=x1=x2=false;relativePoint=null;return;}
+        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){left=right=middle=x1=x2=false;return;}
         if(relativeMouse){
             if(GetFocus()!=video.VideoHandle)return;
             // 相对位移已由 WM_INPUT(RAWMOUSE) 直接转发；此处仅在光标偏离中心较远时静默回中，避免触边停滞。

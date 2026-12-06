@@ -1,5 +1,12 @@
 # 变更记录
 
+### 浏览器 WebRTC ICE 配置
+
+- ✅ [2026-12-06] WPF 固定媒体 UDP 端口表单同步限制为偶数，避免保存 SIPSorcery 无法绑定的奇数端口；WPF Release 构建通过。
+
+- ✅ [2026-12-06] 网页接收宿主的 `network.ice` 权威 STUN 设置并应用于新 WebRTC 会话；断线后清空，旧宿主缺字段时保持空列表。
+  - 修改 `web/index.html`、`scripts/test-ui.cjs`，新增相应任务记录并更新 design/spec；`npm run test:ui` 通过四视口、配置广播及重连测试。该测试模拟 PeerConnection，不代表真实外网打洞或原协议适配完成。
+
 ### 局域网设备目录与 STUN
 
 - ✅ [2026-12-06] WPF 新增可选证书目录查询与宿主内网 STUN 配置；目录仅提供可见设备及候选地址，连接仍需宿主现有认证。
@@ -23,6 +30,9 @@
 
 ### 三端文本复制与中文输入转发
 
+- ✅ [2026-12-06] 修复 WPF 相对鼠标模式在视频区域移动无效的问题，将 `RegisterRawInputDevices`（`WM_INPUT` / `RAWMOUSE`）从子窗口 `D3D11VideoHost` 迁移至顶层窗口 `NativeVideoWindow` `HwndSource`，完成打包、分发同步与本机 `61` 部署。
+  - 修改 `src/Client.Wpf/Media/D3D11VideoHost.cs`、`NativeVideoWindow.xaml.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.Tools.cs` 及 `docs/spec/text-clipboard-and-ime.md`、`docs/self-test.md`；移除未使用的 `relativePoint` 字段与 `D3D11VideoHost` 子窗口 Raw Input 注册，由顶层窗口钩子接收 `WM_INPUT(0x00FF)` 并在视频子窗口持焦点且开启相对模式时转发 `MouseRelative`。
+  - `Client.Core`/`Client.Wpf` Release 构建（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke` 与 `npm run package:native`（`version: 4e3913cebeec`，578 文件）全部通过；同步 `withplugin` 并部署本机 `61`（`install-native-windows.ps1` `passed: true`，`Client.Wpf.dll` SHA-256 `117d1fb2fbde85dcd38521d372d8faa5328e172a6c7a1069a0dc9db496a956ee` 一致）。
 - ✅ [2026-12-06] 提升三端转发滚轮速度并改为单帧累加防丢步进，完成打包、分发同步与本机 `61` 部署。
   - 修改 `src/Shared/InputBridge.cs`（`scrollY` 累加并限幅 `[-127, 127]`）、`src/Client.Wpf/NativeVideoWindow.Input.cs`、`NativeVideoWindow.Ui.cs`（视频区与控制区每格 `120` 统一映射为 `±15` 并在相对模式下直接转发）、`web/index.html`（`#video` 滚轮改为 `×15` 并在相对模式下跳过绝对坐标）、`android/MainActivity.cs`（鼠标滚轮与 `滚↑`/`滚↓` 按钮统一发送 `±15`）及 `tests/InputBridgeSmoke/Program.cs`；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
   - 全量构建、冒烟、4 视口 UI 回归与 Android Release 签名通过；同步 `withplugin` 与本机 `61`：WPF `version: 2ded42690085`（578 文件，`Client.Wpf.dll` `efa5f8921fd6...`）、`client-web.html`（`4c65b808f268...`）、Android APK（`28202342` 字节，`402559602b4a...`）及 `remote-gamepad.dll`（`224483fdd2a4...`）。

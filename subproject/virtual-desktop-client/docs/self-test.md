@@ -1,5 +1,9 @@
 # 自测
 
+## 2026-12-06 浏览器 ICE 配置
+
+`npm run test:ui` 四视口回归通过，模拟 PeerConnection 构造验证初始 STUN 权威配置、运行中广播对新会话生效及断线后旧宿主默认空列表；未使用上述模拟结果声称真实媒体和跨 NAT 已通过。
+
 ## 2026-12-06 设备目录和内网 STUN
 
 WPF Release 构建通过（两个既有编译警告）；`npm run test:ui` 的插件会话与四视口网页 UI 回归通过。relay 的 `npm run test:directory:interop` 使用 WPF 同一目录客户端验证双向 TLS、授权设备查询及服务端指纹错误拒绝。尚未部署 Windows 端进行播放器联调，目录可见性不提供宿主操作授权。
@@ -23,6 +27,11 @@ UDP 补充：原生 `libstreamer.so` 静态字符串包含 ICE、STUN、TURN、P
 功能细项补充：只读检查资源表、能力版本配置、终端两页键盘 JSON、解码兼容配置和 DEX 控制/文件/音视频接口；81 个文档资源键/前缀抽查均存在，平台能力记录数 47/11/40 及终端两页键数 59/21 核对通过。文档按静态线索和先前实机观察分别标注。未发送输入、开机、执行终端命令、传输文件、改设置或操作模拟器；未做新增端到端验证。
 
 界面复盘：重新查看此前授权采集的设备、会话、控制中心、键盘、映射及文件页面截图，核对脱敏线框与页面状态；31 个截图名称或通配引用均可在本地找到，文档链接和网络地址脱敏检查通过。截图仅存本地临时目录，未复制设备地址、桌面内容或用户文件。本轮没有再次控制设备、修改设置或测试功能。
+
+## 2026-12-06 WPF 视频区相对鼠标顶层窗口 Raw Input 修复
+
+- 在 `192.168.1.39` 执行 `npm run build`（`Client.Core` 与 `Client.Wpf` 0 错误，消除 `relativePoint` 未使用字段警告）、`DOTNET_ROLL_FORWARD=Major npm test`（`InputBridgeSmoke` 与 `UnifiedSmoke` 通过）及 `npm run package:native`（`version: 4e3913cebeec`，578 文件，`Client.Wpf.dll` SHA-256 `117d1fb2fbde...`）。
+- 已同步分发目录 `withplugin/AASC/Tools/NativeWpf/client` 并部署至本机 `61`（`install-native-windows.ps1` `passed: true`，578 文件校验通过，`D:\AASC\Tools\NativeWpf\client\Client.Wpf.dll` SHA-256 `117d1fb2fbde85dcd38521d372d8faa5328e172a6c7a1069a0dc9db496a956ee` 与分发目录一致）。
 
 ## 2026-12-06 三端滚轮速度提升与增量累加
 

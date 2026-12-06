@@ -49,7 +49,7 @@ public partial class NativeVideoWindow : Window
     {
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
-        VideoContainer.Child=video;video.InputMessage=HandleInput;video.RawMouseMove=HandleRawMouse;video.TextInput=text=>SendTextInput(text);
+        VideoContainer.Child=video;video.InputMessage=HandleInput;video.TextInput=text=>SendTextInput(text);
         if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();
         if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
         UpdateConnectionMode();
@@ -61,6 +61,7 @@ public partial class NativeVideoWindow : Window
             if(windowSource!=null){
                 windowSource.AddHook(WindowClipboardHook);
                 clipboardListenerAdded=AddClipboardFormatListener(windowSource.Handle);
+                RegisterTopLevelRawMouse(windowSource.Handle);
             }
         };
         PreviewKeyDown+=LocalKeyDown;
@@ -139,7 +140,7 @@ public partial class NativeVideoWindow : Window
     }
     private void ReleaseInput()
     {
-        relativePoint=null;virtualLt=virtualRt=0;held.Clear();virtualButtons=virtualLx=virtualLy=virtualRx=virtualRy=0;Array.Clear(sentButtons);left=right=middle=x1=x2=padConnected=false;previousPad=uint.MaxValue;rumbleUntil=0;GamepadInput.Vibrate(0,0);
+        virtualLt=virtualRt=0;held.Clear();virtualButtons=virtualLx=virtualLy=virtualRx=virtualRy=0;Array.Clear(sentButtons);left=right=middle=x1=x2=padConnected=false;previousPad=uint.MaxValue;rumbleUntil=0;GamepadInput.Vibrate(0,0);
         Send(new{type="input.release"});
     }
 
