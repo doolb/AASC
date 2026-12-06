@@ -140,16 +140,15 @@ static void run_sentence_special_model_probe(void *input,unsigned token_mode,voi
   if(fprintf(tokens,"cases=%u\n",(unsigned)count*5)<0)sentence_special_failed=1;
   SentenceSpecialFn original=(SentenceSpecialFn)((char *)module+0x1b61e4);
   for(unsigned i=0;i<count&&!sentence_special_failed;i++)for(unsigned variant=0;variant<5;variant++){
-    wchar_t text[512];unsigned length=0;int supported=1;
-    for(const wchar_t *p=words[i];*p;p++){if(*p>127)supported=0;if(length>=250){sentence_special_failed=1;break;}text[length++]=*p;}
+    wchar_t text[512];unsigned length=0;
+    for(const wchar_t *p=words[i];*p;p++){if(length>=250){sentence_special_failed=1;break;}text[length++]=*p;}
     if(variant==1)text[length++]=L'.';
     if(variant==2)text[length++]=L'A';
     if(variant==3)text[length++]=L'_';
-    if(variant==4){text[length++]=L'(';for(const wchar_t *p=extras[0];*p;p++){if(*p>127)supported=0;if(length>=500){sentence_special_failed=1;break;}text[length++]=*p;}text[length++]=L')';}
+    if(variant==4){text[length++]=L'(';for(const wchar_t *p=extras[0];*p;p++){if(length>=500){sentence_special_failed=1;break;}text[length++]=*p;}text[length++]=L')';}
     if(sentence_special_failed)break;
-    text[length]=0;long long result=supported?(long long)original(text,length,1,primary,alternative):-1;
+    text[length]=0;long long result=(long long)original(text,length,1,primary,alternative);
     if(result>(long long)length||fprintf(f,"%u %u %lld\n",i,variant,result)<0)sentence_special_failed=1;
-    if(!supported){if(fprintf(tokens,"%u %u -1\n",i,variant)<0)sentence_special_failed=1;continue;}
     /* 仅复制隔离探针的已初始化上下文并调用原词元入口；不写入词表或输入文本。 */
     union {uintptr_t align;unsigned char bytes[0x100];} state,token;
     memcpy(state.bytes,input,sizeof(state.bytes));memset(&token,0,sizeof(token));
@@ -183,6 +182,7 @@ static int install_sentence_token_trace(HMODULE module){
   if(!VirtualProtect(entry,14,PAGE_EXECUTE_READWRITE,&old))return 0;
   memcpy(entry,patch,14);VirtualProtect(entry,14,old,&old);FlushInstructionCache(GetCurrentProcess(),entry,14);return 1;
 }
+static void run_sentence_scanner_probe(void *self,HMODULE module,const char *directory);
 static void run_sentence_break_probe(void *self){
   InterlockedIncrement(&sentence_break_calls);int failed=!self;char dir[2048],input[2200],output[2200];
   DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",dir,sizeof(dir));if(!size||size>=sizeof(dir))failed=1;
@@ -208,6 +208,7 @@ static void run_sentence_break_probe(void *self){
     char *state=*(char **)(fake.bytes+0x28);
     if(fprintf(out,"%u %d %u %u %u %u %u\n",index,status,*(unsigned *)(fake.bytes+0x20),*(unsigned *)(fake.bytes+0x24),*(unsigned *)(state+0x2ec),*(unsigned *)(state+0x310),*(unsigned *)(state+0x314))<0)failed=1;
   }
+  if(!failed)run_sentence_scanner_probe(self,module,dir);
   if(in){if(!failed&&fgetc(in)!=EOF)failed=1;if(ferror(in))failed=1;if(fclose(in))failed=1;}
   if(out){if(ferror(out))failed=1;if(fclose(out))failed=1;}
   if(sentence_token_file){if(ferror(sentence_token_file))failed=1;if(fclose(sentence_token_file))failed=1;sentence_token_file=NULL;}

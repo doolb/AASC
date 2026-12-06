@@ -156,7 +156,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
     { enabled:probeKindBoundary, files:['kind-boundary-probe-hook.c'], install:'install_kind_boundary_probe' },
     { enabled:probeKindSegment, files:['kind-segment-probe-hook.c'], install:'install_kind_segment_probe' },
     { enabled:probeKindPrior, files:['kind-prior-probe-hook.c'], install:'install_kind_prior_probe' },
-    { enabled:probeSentenceBreak, files:['sentence-break-probe-hook.c'], install:'install_sentence_break_probe' },
+    { enabled:probeSentenceBreak, files:['sentence-break-probe-hook.c','sentence-scanner-probe-hook.c'], install:'install_sentence_break_probe' },
     { enabled:traceQuoteRanges, files:['quote-ranges-trace-hook.c'], install:'install_quote_ranges_trace' },
     { enabled:traceSentenceEnd, files:['sentence-end-trace-hook.c'], install:'install_sentence_end_trace' },
     { enabled:traceBoundaryChain, files:['boundary-chain-trace-hook.c'], install:'install_boundary_chain_trace' },

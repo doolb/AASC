@@ -220,6 +220,8 @@
     "compare:sentence-abbreviation": "node compare_sentence_abbreviation.mjs",
     "compare:sentence-machine": "node compare_sentence_machine.mjs",
     "probe:dll-sentence-words": "node probe_dll_sentence_machine.mjs --words",
-    "compare:sentence-words": "node compare_sentence_words.mjs"
+    "compare:sentence-words": "node compare_sentence_words.mjs",
+    "compare:sentence-scanner": "node compare_sentence_scanner.mjs",
+    "compare:sentence-scanner-expanded": "node compare_sentence_scanner_expanded.mjs"
   }
 }

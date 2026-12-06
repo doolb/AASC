@@ -2,9 +2,12 @@
 import {nativeSentenceCharacter} from './native_sentence_character.mjs';
 const invalid=()=>new Error('原句子特殊词表输入无效或未覆盖');
 const alphaNumeric=(code)=>Number.isInteger(code)&&code>=0&&code<=65535&&(nativeSentenceCharacter(code)&20)!==0;
+const validatedEntries=new WeakSet();
 function validateEntries(entries){
+  if(Array.isArray(entries)&&Object.isFrozen(entries)&&validatedEntries.has(entries))return;
   if(!Array.isArray(entries)||entries.length>1024)throw invalid();
   for(let i=0;i<entries.length;i++)if(typeof entries[i]!=='string'||!entries[i].length||entries[i].length>128||entries[i].includes('\0')||i>0&&entries[i-1]>=entries[i])throw invalid();
+  if(Object.isFrozen(entries))validatedEntries.add(entries);
 }
 /** 原二分搜索会保存候选区间，并按找到的区间扫描；不能简单选最长前缀。 */
 function baseMatch(text,entries,minPrefix){

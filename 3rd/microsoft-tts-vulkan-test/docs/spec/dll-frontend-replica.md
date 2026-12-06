@@ -3502,3 +3502,107 @@ parseSentenceUnicode(payload):
 ```
 
 本阶段结果：13方法/12词表及实际括号配置严格核验；Unicode263记录摘要和65536查询一致；缩写空/真实配置各150692项，词内专项双路各184080项，真实568417词元事件和旧314419项回归均通过。Python31/Node420及HTTP10/任务6通过。原同文本参考WAV哈希未改变。新mode0词元仅研究入口，外层句界、其他模式、完整服务和音频质量继续实施，不能标记完整复刻或生产可用。
+
+```text
+createNativeSentenceScanner(已核验晓晓语言资源及Unicode配置):
+    prepareToken = 原mode0词元入口，brackets=true，wordMode=false
+    每次scan初始化current/previous/previous2、queue、长度计数和标志；实例持有bracketStack和quoteCounters，reset明确清空
+    advance(): 移动三词元历史 -> 原token -> 合并大小写观察 -> 更新词数/长度/换行/分号 -> queue
+    scan状态 -1开头、-2普通、-3终止标点后、-4右括号/引号后、-5下一词判定、-6中式句末、-7结束
+    分支按原实际语言2052和空额外词表执行；其他语言配置拒绝
+    save/restore恢复原预读位置、三词元、计数、括号/引号和queue，保留原未回退字段
+    finalize(): 换行额外advance -> 当前词元起点 -> 去原空白 -> 原scannerOffset/flag310/flag314
+    外层148680：跳过最多500前导空白，处理总长/超500回退，返回原status/length/flag
+    比较器对同次全部原scannerOffset、flag310/314、外层status/length/flag逐项核验，未覆盖计失败
+```
+
+```text
+句界同时使用两套字符语义：原0d57b0宽空白与原CRT导入iswdigit/iswspace
+    扩展已有字符隔离探针，调用当前DLL实际IAT目标，全65536码元逐项核验
+    独立CRT谓词按实际C locale分支恢复，不能复用广义旧Unicode数字/空白
+    反编译的安全cookie会抹掉返回值推导；仅分析副本将cookie调用视为不改eax
+    绝不修改原DLL/运行时，以原返回赋值和完整动态结果验证负状态
+```
+
+```text
+CRT初轮ASCII假设被全BMP对照推翻（首差0085）；不延用该假设：
+    实际digit = 公开Unicode Decimal_Number + b2/b3/b9
+    实际space = 公开Unicode White_Space；与原0d57b0广义空白不同
+    使用公开Unicode属性谓词后重跑全部65536项，不将原输出表用于运行时
+```
+
+```text
+外层专项扩展：
+    新增独立人工集合：短缩写/点/撇号/引号/括号组合，全非零BMP上下文、500/1024容量
+    另写sentence-scanner-input.txt；同一原函数分别执行reset=0连续调用和reset=1每项148850重置
+    每项保存status/length/flag/scannerOffset/flag310/314，严格末尾/索引/计数验证
+    1bbf28不清空括号栈；148850会显式重置，扫描器须区分两种生命周期
+    148680跳过500前导空白时不执行内部扫描，内部参考字段保留上次值，外层flag固定0
+    原参考只作比较；独立scanner不接收参考词元或任何原扫描字段
+```
+
+```text
+loadNativeSentenceLanguage(本地资源目录):
+    只加载ZhCN句界12组资源和同语言Unicode263记录，不读取任何参考目录或DLL
+    校验除group9/11外其余组为空，创建language2052/mode0/括号开启的缩写及扫描配置
+    其他语言、非空额外组、缺少资源和未知类型拒绝，后续需另行复刻
+    scanner.reset依原148850清空括号及内部flag310/314，scannerOffset仍保留
+```
+
+```text
+既有capture-reference配置按顺序拼接sentence-break-probe-hook.c和sentence-scanner-probe-hook.c
+    前者声明后者函数并沿用同一结束失败计数，避免依赖隔离目录之外的C include搜索
+```
+
+```text
+原164203句界基线还须核验内部实际词元调用轨迹：
+    独立advance回调只供测试，记录before/status/type/start/length/attribute/flags/end
+    原同次offset/available必须等于原前导空白切片；逐项核验事件顺序和重复预读次数
+    不把原词元注入独立scanner，任何调用路径差异计失败，不能只核对最终长度
+```
+
+```text
+扩展差异修复依据原控制流：
+    -5后词判定默认返回-7；只有实际执行到小写/非保护词分支时才设置-2，不能无条件默认-2
+    1ba310状态30的强边界转-4（右括号/引号后处理），不是直接-7；仅EOF等明确返回-7
+    扩展批次全部保留，不筛除首轮71399项差异
+```
+
+```text
+外层扩展第二轮修复按原索引与跳转：
+    括号top>=0表示存在未闭合项，不可当成空栈；Closing的空白出口先advance再返回负状态
+    句首状态70遇非点号type12先转80，不提前advance（数字序号/感叹号会受影响）
+    -5符号后读的是2c0 dotted，不是2b8 closing；晓晓lang&3ff=4的闭引号条件保留
+```
+
+```text
+validateEntries(entries):
+    若entries是已验证冻结数组且WeakSet包含，则直接返回
+    否则逐项验证类型、数量、长度、NUL及严格排序
+    仅冻结数组加入WeakSet；可变数组绝不缓存，后续修改仍需拒绝非法值
+    不缓存匹配结果或参考数据，只省略不可变约束的重复检查
+```
+
+```text
+句界生命周期补充核验括号深度：隔离专项逐项保存调用前后failed/top，不输出模型内容
+    独立scanner可通过仅测试回调报告相同值，连续调用的首个状态差异用于定位回退遗漏
+    状态40遇11/12同样转-4，不能直接-7，需让右括号/标点处理消费后续词元
+```
+
+```text
+连续调用残余差异定位：1bbf28同样不清298..2b4八项引号状态，只有148850清空
+    scanner实例持有共享quote数组及bracketStack；每次scan只初始化当前词元/计数/句末flag
+    restore用快照覆盖共享quote内容，不能换成脱离实例的临时数组
+    reset同时清空quote和bracket，内部scannerOffset仍保持；500前导空白不触碰上述状态
+    本轮首个栈差2255是更早引号历史丢失的后果，不能按该单句特判
+```
+
+```text
+扩展已通过199073双路专项后继续覆盖所有原特殊词：
+    原special模型探针移除已失效ASCII限制，99词*5变体均实际调用原匹配/词元
+    严格比较器改用当前真实mode0机器，不再用旧受限词元投影或跳过Unicode记录
+    句界专项新增原括号/引号对0..51嵌套与不同后词、倒问号/省略号队列回退
+    1ba310恢复上一历史词元时，必须按原linked-list节点读取队列，不按直觉猜索引
+```
+
+本阶段句界验证完成：实际164203条六字段及568417次词元轨迹一致；新增214061条双生命周期共428122次句界及调用前后括号栈全部一致，包含全BMP/0–51层嵌套和500–1024边界。实际CRT327680值及99特殊词495变体无跳过通过。Python31/Node428、HTTP10/任务6通过；同文本WAV哈希不变。完整原请求生产器/DOM分段及服务接入仍继续，不能把独立scanner通过当成任意文本、完整韵律或生产质量已完成。

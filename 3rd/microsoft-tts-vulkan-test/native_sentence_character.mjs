@@ -32,3 +32,7 @@ export const nativeSentenceDashes=Object.freeze([0x2d,0x2010,0x2012,0x2013,0x201
 const delimiters=new Set([...symbols,...nativeSentenceTerminals,...nativeSentenceOperators,...nativeSentenceShapes,...nativeSentenceCurrencies,...nativeSentenceDashes,0xa1,0xbf,0x2c,0x2f,0x3a,0x3b]);
 export function isNativeSentenceSymbol(code){if(!Number.isInteger(code)||code<0||code>65535)throw invalid();return symbols.has(code);}
 export function isNativeSentenceDelimiter(code){if(!Number.isInteger(code)||code<0||code>65535)throw invalid();return delimiters.has(code);}
+
+/** 原CRT实际导入按公开Unicode十进制数字/White_Space判定，另含三种上标数字。 */
+export function isNativeSentenceCrtDigit(code){if(!Number.isInteger(code)||code<0||code>65535)throw invalid();return code===0xb2||code===0xb3||code===0xb9||/^\p{Decimal_Number}$/u.test(String.fromCharCode(code));}
+export function isNativeSentenceCrtSpace(code){if(!Number.isInteger(code)||code<0||code>65535)throw invalid();return /^\p{White_Space}$/u.test(String.fromCharCode(code));}

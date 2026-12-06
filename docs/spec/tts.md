@@ -582,3 +582,9 @@ CPU worker启动：校验Sonic必要符号 -> 正式模型内存加载 -> ready
     实际语言/Unicode和mode0词内状态已研究验证；外层及其他模式继续恢复 -> 不替换服务分段
     原服务实验开关、三项HTTP契约、Wine默认保持
 ```
+
+```text
+独立mode0 scanner研究：原六字段、全部词元轨迹、连续/reset引号括号与500边界严格对照通过
+    仍需恢复原请求生产器/DOM来源范围与其他前端 -> 尚不替换服务拆段
+    API/远端配置、Wine默认和CPU experimental保持
+```

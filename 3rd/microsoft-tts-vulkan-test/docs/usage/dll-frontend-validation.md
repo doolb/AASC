@@ -501,3 +501,16 @@ npm run compare:sentence-machine -- <同次参考目录>
 ```
 
 本阶段Python31/Node420及HTTP10/任务6通过。原旧词元比较器的未覆盖统计仍如实保留，新machine比较器对568417事件及184080词内专项不跳过任何失败。实际Unicode263记录、全BMP及缩写150692项严格通过；不能把这些结果当成外层句界、任意文本或严格音频等价已经完成。
+
+### 原mode0句界的独立研究验收
+
+```sh
+npm run capture:sentence-break-probe
+npm run compare:sentence-scanner -- <同次参考目录>
+npm run compare:sentence-scanner-expanded -- <同次参考目录>
+npm run compare:sentence-special-model -- <同次参考目录>
+```
+
+全部句界结果及原词元轨迹由独立算法生成，不接收参考输出。当前基线164203条/568417词元及专项214061条连续/reset双路全通过，括号调用前后状态也逐项核验；99特殊词495变体没有Unicode跳过项。scanner实例保留引号和括号历史，reset依原148850清空；500前导空白会保留原内部偏移。Python31/Node428及HTTP10/任务6通过。
+
+这仍是研究入口；原plain/DOM请求生产器、完整混语规范化/韵律和服务拆段继续实施。Wine仍默认，CPU仍experimental，没有构建或发布Offline产物。
