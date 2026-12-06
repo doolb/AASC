@@ -1,0 +1,59 @@
+#version 450
+// 通用 ONNX Depthwise Conv2D (groups == C，FP16 打包权重 + 融合激活)
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+layout(set = 0, binding = 2) readonly buffer WBuf { uint W16[]; };
+layout(set = 0, binding = 3) readonly buffer BBuf { float B[]; };
+
+layout(push_constant) uniform PC {
+    int c, ih, iw;
+    int oh, ow;
+    int kh, kw;
+    int sh, sw;
+    int ph, pw;
+    int dh, dw;
+    int w_off;
+    int b_off;
+    int act;
+    int batch_idx;
+} pc;
+
+float apply_act(float v, int act) {
+    if (act == 1) return max(v, 0.0);
+    if (act == 2) return v / (1.0 + exp(-v));
+    if (act == 3) return 1.0 / (1.0 + exp(-v));
+    if (act == 4) return clamp(v * 0.2 + 0.5, 0.0, 1.0);
+    return v;
+}
+
+void main() {
+    int ox = int(gl_GlobalInvocationID.x);
+    int oy = int(gl_GlobalInvocationID.y);
+    int ch = int(gl_GlobalInvocationID.z);
+    if (ox >= pc.ow || oy >= pc.oh || ch >= pc.c) return;
+
+    int khw = pc.kh * pc.kw;
+    int K2 = (khw + 1) >> 1;
+    int w_row = pc.w_off + ch * K2;
+    int x_base = (pc.batch_idx * pc.c + ch) * pc.ih * pc.iw;
+
+    float sum = (pc.b_off >= 0) ? B[pc.b_off + ch] : 0.0;
+    for (int ky = 0; ky < pc.kh; ++ky) {
+        int iy = oy * pc.sh - pc.ph + ky * pc.dh;
+        if (iy < 0 || iy >= pc.ih) continue;
+        for (int kx = 0; kx < pc.kw; ++kx) {
+            int ix = ox * pc.sw - pc.pw + kx * pc.dw;
+            if (ix < 0 || ix >= pc.iw) continue;
+            int kk = ky * pc.kw + kx;
+            vec2 pair = unpackHalf2x16(W16[w_row + (kk >> 1)]);
+            float w = ((kk & 1) == 0) ? pair.x : pair.y;
+            sum += X[x_base + iy * pc.iw + ix] * w;
+        }
+    }
+
+    int y_idx = ((pc.batch_idx * pc.c + ch) * pc.oh + oy) * pc.ow + ox;
+    Y[y_idx] = apply_act(sum, pc.act);
+}

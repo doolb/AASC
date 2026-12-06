@@ -1,5 +1,8 @@
 ### 工程构建日志
 
+- ✅ [2026-12-06] 重新编译 `withserver` APK（含 Android 端 `<think>` 过滤期间 5 秒空心跳防网关超时）并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
+  - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,700 字节，SHA-256 `aa137b2d8827f3cc27833b35972a46b6ab0d5c9729169f5e74a993258efcaebd`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-06 09:31:09`）；本次为纯构建与安装操作，无新增代码或配置变更。
+
 - ✅ [2026-12-05] 重新编译 `withserver` APK（含 Android 端 LLM 图片 ≤ `1024×1024` 硬件降采样）并通过 ADB 覆盖安装至测试机 `192.168.1.6:5555`（SM_N9500）。
   - 执行 `npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M / 280,394,159 字节，SHA-256 `57924f04cc377b57e529f2c1faeebf2341d70ac0440108c06e23bd0c58385e62`），`adb -s 192.168.1.6:5555 install -r` 安装成功（`com.aasc.display` `versionCode=2`、`versionName=0.1.1`、`lastUpdateTime=2026-12-05 22:42:57`）；本次为纯构建与安装操作，无新增代码或配置变更。
 
@@ -14,6 +17,11 @@
   - 更新 `.gitignore`、`docs/design/project-structure.md`、`docs/spec/project-structure.md`。
 
 ### Intel 桌面 LLM v2 推理内核
+
+- ✅ [2026-12-06] 将自研视觉 Vulkan Compute 运行时升级为 `NC4HW4 + f16vec4` 布局（MNN VK-FP16 同款架构），同步补齐 OpenGL ES MRT4-FP16 后端与 ONNX `auto_pad`（`SAME_UPPER`/`SAME_LOWER`）支持。
+  - 新增 5 个 `NC4HW4-FP16` Vulkan Compute 着色器：`3rd/tts-server/android-asr/vk_onnx/shaders/onnx_pack_nc4hw4.comp`、`onnx_conv2d_nc4hw4_f16.comp`（单线程 4 像素×4 通道权重复用 + 1×1 极速分支 + 零除法 + FP32 累加）、`onnx_conv2d_dw_nc4hw4_f16.comp`、`onnx_conv_transpose_nc4hw4_f16.comp`、`onnx_elem_pool_resize_nc4hw4_f16.comp`，并在 `scripts/ops/prepare-gpu-inference.js` 纳入 SPIR-V 编译与 `spirv-val` 校验。
+  - 更新 `vision_vk_runtime.h/.cpp`（探测 `VK_KHR_shader_float16_int8` + `VK_KHR_16bit_storage`，支持则自动启用 `NC4HW4-FP16` 并仅在非 4D 算子边界按需 `pack/unpack`，旧硬件自动回退 NCHW FP32）、`vision_onnx_loader.h/.cpp`（解析 `auto_pad`）与 `vision_gles_runtime.cpp`（修复无内置 bias 卷积的 `uBias` 纹理单元冲突及 `auto_pad` 计算）。
+  - Intel HD Graphics 610 实机验收（对比 NCHW-FP32 参考）：`yolo11n 640` `353.7 → 218.0 ms`（**1.62×**，`cos=1.000000`，端到端 `241 ms`）、`yolo11s 640` `975.9 → 767.5 ms`（**1.27×**，`cos=1.000000`）、`ocr_det 640` `829.8 → 393.9 ms`（**2.11×**，`cos=0.999950`）、`ocr_cls` `11.7 → 5.4 ms`（**2.16×**，`cos=0.999995`）、`ocr_rec 320` `161.0 → 84.9 ms`（**1.90×**，`cos=1.000000`）；`aasc-vision-worker` 真实文字图端到端稳态 OCR **`501 ms`**（精准识别 `"Hello AASC 2026\nVulkan NC4HW4 FP16"`，置信度 `0.9869 / 0.9945`）；OpenGL ES MRT4-FP16 `ocr_det 640` `470.7 ms`（`cos=0.998077`）。`tests/desktop-vision-executor.test.js`（1/1）与 `npm run test:gpu-inference`（28/28）全通过。同步更新 `docs/design/desktop-vision-inference.md` 与 `docs/spec/desktop-vision-inference.md`。
 
 - ✅ [2026-12-06] 修复长批推理排队期间概率触发 `LLM_REQUEST_TIMEOUT` 与 Android 端思考过滤无心跳的问题。
   - 修改 `src/apps/server/modules/llm/llm-gateway-service.js`：默认空闲超时 `requestTimeoutMs` 由 `120000` 放宽至 `300000`（5 分钟），新增 `renewDevicePendingTimeouts(displayId)`，收到同设备 `llm.chunk` 或 `llm.completed` 时同步为该设备排队中的请求续期空闲超时。

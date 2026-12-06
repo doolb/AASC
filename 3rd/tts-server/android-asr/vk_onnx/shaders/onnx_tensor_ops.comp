@@ -1,0 +1,82 @@
+#version 450
+// 通用 ONNX 张量搬运/重排/缩放内核:
+//   mode=0: 4D 切片拷贝（统一支持 Concat / Split / Slice）
+//   mode=1: 4D 任意轴转置 Transpose
+//   mode=2: 2D Resize（nearest floor / bilinear half_pixel & asymmetric）
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) buffer          YBuf { float Y[]; };
+
+layout(push_constant) uniform PC {
+    int mode;
+    int total;
+    int p0, p1, p2, p3; // copy: c0..c3 (copy shape); transpose: out_d0..d3; resize: C_total, ih, iw, oh
+    int p4, p5, p6, p7; // copy: in_s0..s3;             transpose: in_s0..s3 (permuted); resize: ow, resize_mode(0=nearest,1=linear), coord_mode(0=asymmetric,1=half_pixel), 0
+    int p8, p9, p10, p11; // copy: out_s0..s3
+    int in_base;
+    int out_base;
+} pc;
+
+void main() {
+    int idx = int(gl_GlobalInvocationID.x);
+    if (idx >= pc.total) return;
+
+    if (pc.mode == 0) {
+        int rem = idx;
+        int i3 = rem % pc.p3; rem /= pc.p3;
+        int i2 = rem % pc.p2; rem /= pc.p2;
+        int i1 = rem % pc.p1; rem /= pc.p1;
+        int i0 = rem;
+        int src = pc.in_base  + i0 * pc.p4 + i1 * pc.p5 + i2 * pc.p6 + i3 * pc.p7;
+        int dst = pc.out_base + i0 * pc.p8 + i1 * pc.p9 + i2 * pc.p10 + i3 * pc.p11;
+        Y[dst] = X[src];
+        return;
+    }
+
+    if (pc.mode == 1) {
+        int rem = idx;
+        int i3 = rem % pc.p3; rem /= pc.p3;
+        int i2 = rem % pc.p2; rem /= pc.p2;
+        int i1 = rem % pc.p1; rem /= pc.p1;
+        int i0 = rem;
+        int src = i0 * pc.p4 + i1 * pc.p5 + i2 * pc.p6 + i3 * pc.p7;
+        Y[idx] = X[src];
+        return;
+    }
+
+    // mode == 2: Resize2D
+    int ih = pc.p1, iw = pc.p2, oh = pc.p3, ow = pc.p4;
+    int rmode = pc.p5, cmode = pc.p6;
+    int rem = idx;
+    int ox = rem % ow; rem /= ow;
+    int oy = rem % oh; rem /= oh;
+    int ch = rem;
+
+    int x_base = ch * ih * iw;
+    if (rmode == 0) {
+        int iy = clamp(int(floor(float(oy) * float(ih) / float(oh))), 0, ih - 1);
+        int ix = clamp(int(floor(float(ox) * float(iw) / float(ow))), 0, iw - 1);
+        Y[idx] = X[x_base + iy * iw + ix];
+        return;
+    }
+
+    float sy = (cmode == 1)
+        ? ((float(oy) + 0.5) * float(ih) / float(oh) - 0.5)
+        : (float(oy) * float(ih) / float(oh));
+    float sx = (cmode == 1)
+        ? ((float(ox) + 0.5) * float(iw) / float(ow) - 0.5)
+        : (float(ox) * float(iw) / float(ow));
+    int y0 = int(floor(sy));
+    int x0 = int(floor(sx));
+    float fy = sy - float(y0);
+    float fx = sx - float(x0);
+    int cy0 = clamp(y0, 0, ih - 1), cy1 = clamp(y0 + 1, 0, ih - 1);
+    int cx0 = clamp(x0, 0, iw - 1), cx1 = clamp(x0 + 1, 0, iw - 1);
+    float v00 = X[x_base + cy0 * iw + cx0];
+    float v10 = X[x_base + cy0 * iw + cx1];
+    float v01 = X[x_base + cy1 * iw + cx0];
+    float v11 = X[x_base + cy1 * iw + cx1];
+    Y[idx] = mix(mix(v00, v10, fx), mix(v01, v11, fx), fy);
+}

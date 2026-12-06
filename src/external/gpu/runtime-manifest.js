@@ -12,7 +12,7 @@ function verifyRuntime(directory, kind, platform = `${process.platform}-${proces
     const required = [`bin/aasc-${kind}-worker`, ...(kind === 'llm' ? ['lib/libMNN.so'] : [])];
     for (const name of required) if (!manifest.files.some(file => file.name === name)) throw new Error(`GPU资源清单缺少${name}`);
     for (const entry of manifest.files) {
-        if (!/^(?:bin\/aasc-(?:asr|voiceprint|llm)-worker|lib\/libMNN\.so)$/.test(entry.name)) throw new Error('GPU资源路径无效');
+        if (!/^(?:bin\/aasc-(?:asr|voiceprint|llm|vision)-worker|lib\/libMNN\.so)$/.test(entry.name)) throw new Error('GPU资源路径无效');
         const file = path.join(directory, entry.name);
         const stat = fs.lstatSync(file);
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== entry.size) throw new Error(`GPU资源尺寸无效: ${entry.name}`);

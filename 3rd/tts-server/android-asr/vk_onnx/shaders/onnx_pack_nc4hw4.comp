@@ -1,0 +1,50 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
+#extension GL_EXT_shader_16bit_storage : enable
+
+// NCHW FP32 <-> NC4HW4 f16vec4 布局互转着色器
+// mode == 0: NCHW FP32 (buf0) -> NC4HW4 f16vec4 (buf1)
+// mode == 1: NC4HW4 f16vec4 (buf1) -> NCHW FP32 (buf0)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) buffer BufNchw { float d[]; } NCHW;
+layout(set = 0, binding = 1) buffer BufNc4  { f16vec4 d[]; } NC4;
+
+layout(push_constant) uniform PC {
+    int mode;
+    int C;
+    int H;
+    int W;
+    int C4;
+} pc;
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x);
+    int y = int(gl_GlobalInvocationID.y);
+    int z = int(gl_GlobalInvocationID.z);
+    if (x >= pc.W || y >= pc.H || z >= pc.C4) return;
+
+    int hw = pc.H * pc.W;
+    int pix = y * pc.W + x;
+    int nc4_idx = (z * pc.H + y) * pc.W + x;
+    int c0 = z * 4;
+
+    if (pc.mode == 0) {
+        vec4 v = vec4(0.0);
+        if (c0 + 0 < pc.C) v.x = NCHW.d[(c0 + 0) * hw + pix];
+        if (c0 + 1 < pc.C) v.y = NCHW.d[(c0 + 1) * hw + pix];
+        if (c0 + 2 < pc.C) v.z = NCHW.d[(c0 + 2) * hw + pix];
+        if (c0 + 3 < pc.C) v.w = NCHW.d[(c0 + 3) * hw + pix];
+        // 若为标量 [1,1,1,1]，广播至 xyzw 方便逐元素广播直接读取
+        if (pc.C == 1 && pc.H == 1 && pc.W == 1) {
+            v = vec4(v.x);
+        }
+        NC4.d[nc4_idx] = f16vec4(v);
+    } else {
+        vec4 v = vec4(NC4.d[nc4_idx]);
+        if (c0 + 0 < pc.C) NCHW.d[(c0 + 0) * hw + pix] = v.x;
+        if (c0 + 1 < pc.C) NCHW.d[(c0 + 1) * hw + pix] = v.y;
+        if (c0 + 2 < pc.C) NCHW.d[(c0 + 2) * hw + pix] = v.z;
+        if (c0 + 3 < pc.C) NCHW.d[(c0 + 3) * hw + pix] = v.w;
+    }
+}

@@ -1,0 +1,64 @@
+#version 450
+// 通用 ONNX 4D 广播二元算子 + 一元算子
+// op: 0=Add, 1=Sub, 2=Mul, 3=Div, 4=Pow,
+//     10=Relu, 11=Sigmoid, 12=HardSigmoid, 13=Clip, 14=Erf, 15=Sqrt, 16=SiLU
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ABuf { float A[]; };
+layout(set = 0, binding = 1) readonly buffer BBuf { float B[]; };
+layout(set = 0, binding = 2) writeonly buffer YBuf { float Y[]; };
+
+layout(push_constant) uniform PC {
+    int op;
+    int total;
+    int d0, d1, d2, d3;
+    int as0, as1, as2, as3;
+    int bs0, bs1, bs2, bs3;
+    float p0; // alpha / clip_min
+    float p1; // beta  / clip_max
+} pc;
+
+float fast_erf(float x) {
+    float s = x < 0.0 ? -1.0 : 1.0;
+    float a = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * a);
+    float poly = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return s * (1.0 - poly * exp(-a * a));
+}
+
+void main() {
+    int idx = int(gl_GlobalInvocationID.x);
+    if (idx >= pc.total) return;
+
+    if (pc.op >= 10) {
+        float x = A[idx];
+        float outv = x;
+        if (pc.op == 10) outv = max(x, 0.0);
+        else if (pc.op == 11) outv = 1.0 / (1.0 + exp(-x));
+        else if (pc.op == 12) outv = clamp(x * pc.p0 + pc.p1, 0.0, 1.0);
+        else if (pc.op == 13) outv = clamp(x, pc.p0, pc.p1);
+        else if (pc.op == 14) outv = fast_erf(x);
+        else if (pc.op == 15) outv = sqrt(max(x, 0.0));
+        else if (pc.op == 16) outv = x / (1.0 + exp(-x));
+        Y[idx] = outv;
+        return;
+    }
+
+    int rem = idx;
+    int i3 = rem % pc.d3; rem /= pc.d3;
+    int i2 = rem % pc.d2; rem /= pc.d2;
+    int i1 = rem % pc.d1; rem /= pc.d1;
+    int i0 = rem;
+
+    float a = A[i0 * pc.as0 + i1 * pc.as1 + i2 * pc.as2 + i3 * pc.as3];
+    float b = B[i0 * pc.bs0 + i1 * pc.bs1 + i2 * pc.bs2 + i3 * pc.bs3];
+
+    float outv = 0.0;
+    if (pc.op == 0) outv = a + b;
+    else if (pc.op == 1) outv = a - b;
+    else if (pc.op == 2) outv = a * b;
+    else if (pc.op == 3) outv = a / b;
+    else if (pc.op == 4) outv = pow(a, b);
+    Y[idx] = outv;
+}

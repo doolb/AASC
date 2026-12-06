@@ -1,0 +1,57 @@
+#version 450
+// 通用 ONNX ConvTranspose2D（用于 OCR det 2x 上采样转置卷积，FP16 权重）
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+layout(set = 0, binding = 2) readonly buffer WBuf { uint W16[]; }; // [IC, OC, KH, KW] 按 OC 优先重排为 [OC, IC*KH*KW]
+layout(set = 0, binding = 3) readonly buffer BBuf { float B[]; };
+
+layout(push_constant) uniform PC {
+    int ic, ih, iw;
+    int oc, oh, ow;
+    int kh, kw;
+    int sh, sw;
+    int ph, pw;
+    int w_off;
+    int b_off;
+    int batch_idx;
+} pc;
+
+void main() {
+    int ox = int(gl_GlobalInvocationID.x);
+    int oy = int(gl_GlobalInvocationID.y);
+    int c_out = int(gl_GlobalInvocationID.z);
+    if (ox >= pc.ow || oy >= pc.oh || c_out >= pc.oc) return;
+
+    int khw = pc.kh * pc.kw;
+    int K = pc.ic * khw;
+    int K2 = (K + 1) >> 1;
+    int w_row = pc.w_off + c_out * K2;
+    int x_batch_off = pc.batch_idx * pc.ic * pc.ih * pc.iw;
+
+    float sum = (pc.b_off >= 0) ? B[pc.b_off + c_out] : 0.0;
+    for (int ky = 0; ky < pc.kh; ++ky) {
+        int ty = oy + pc.ph - ky;
+        if (ty < 0 || (ty % pc.sh) != 0) continue;
+        int iy = ty / pc.sh;
+        if (iy >= pc.ih) continue;
+        for (int kx = 0; kx < pc.kw; ++kx) {
+            int tx = ox + pc.pw - kx;
+            if (tx < 0 || (tx % pc.sw) != 0) continue;
+            int ix = tx / pc.sw;
+            if (ix >= pc.iw) continue;
+            int k_sub = ky * pc.kw + kx;
+            for (int c_in = 0; c_in < pc.ic; ++c_in) {
+                int kk = c_in * khw + k_sub;
+                vec2 pair = unpackHalf2x16(W16[w_row + (kk >> 1)]);
+                float w = ((kk & 1) == 0) ? pair.x : pair.y;
+                sum += X[x_batch_off + (c_in * pc.ih + iy) * pc.iw + ix] * w;
+            }
+        }
+    }
+
+    int y_idx = ((pc.batch_idx * pc.oc + c_out) * pc.oh + oy) * pc.ow + ox;
+    Y[y_idx] = sum;
+}

@@ -1,0 +1,57 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
+#extension GL_EXT_shader_16bit_storage : enable
+
+// NC4HW4 f16vec4 ConvTranspose2D（OCR det 2x 上采样）
+// 权重预排布局: [oc4, kh, kw, ic4, 4_ic] of f16vec4
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufIn   { f16vec4 d[]; } X;
+layout(set = 0, binding = 1) readonly  buffer BufW    { f16vec4 d[]; } W;
+layout(set = 0, binding = 2) readonly  buffer BufBias { f16vec4 d[]; } B;
+layout(set = 0, binding = 3) writeonly buffer BufOut  { f16vec4 d[]; } Y;
+
+layout(push_constant) uniform PC {
+    int ih, iw, ic4;
+    int oh, ow, oc4;
+    int kh, kw, sh, sw;
+    int ph, pw, has_bias;
+} pc;
+
+void main() {
+    int ox = int(gl_GlobalInvocationID.x);
+    int oy = int(gl_GlobalInvocationID.y);
+    int oc = int(gl_GlobalInvocationID.z);
+    if (ox >= pc.ow || oy >= pc.oh || oc >= pc.oc4) return;
+
+    vec4 acc = (pc.has_bias != 0) ? vec4(B.d[oc]) : vec4(0.0);
+    int ihw = pc.ih * pc.iw;
+    int w_oc_base = oc * pc.kh * pc.kw * pc.ic4 * 4;
+
+    for (int ky = 0; ky < pc.kh; ++ky) {
+        int ty = oy + pc.ph - ky;
+        if (ty < 0 || (ty % pc.sh) != 0) continue;
+        int iy = ty / pc.sh;
+        if (iy >= pc.ih) continue;
+        int w_ky_base = w_oc_base + ky * pc.kw * pc.ic4 * 4;
+        for (int kx = 0; kx < pc.kw; ++kx) {
+            int tx = ox + pc.pw - kx;
+            if (tx < 0 || (tx % pc.sw) != 0) continue;
+            int ix = tx / pc.sw;
+            if (ix >= pc.iw) continue;
+            int w_idx = w_ky_base + kx * pc.ic4 * 4;
+            int x_idx = iy * pc.iw + ix;
+            for (int iz = 0; iz < pc.ic4; ++iz) {
+                vec4 xv = vec4(X.d[x_idx]);
+                x_idx += ihw;
+                acc = fma(vec4(W.d[w_idx + 0]), vec4(xv.x), acc);
+                acc = fma(vec4(W.d[w_idx + 1]), vec4(xv.y), acc);
+                acc = fma(vec4(W.d[w_idx + 2]), vec4(xv.z), acc);
+                acc = fma(vec4(W.d[w_idx + 3]), vec4(xv.w), acc);
+                w_idx += 4;
+            }
+        }
+    }
+
+    Y.d[(oc * pc.oh + oy) * pc.ow + ox] = f16vec4(acc);
+}

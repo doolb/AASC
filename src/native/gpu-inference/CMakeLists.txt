@@ -23,6 +23,17 @@ else()
     add_executable(aasc-audio-worker audio-worker.cpp)
     target_link_libraries(aasc-audio-worker PRIVATE aasc_gpu_audio)
     set_target_properties(aasc-audio-worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    # 独立自研 ONNX-Vulkan / OpenGL ES MRT4-FP16 视觉 Worker（零 MNN / 零 ONNXRuntime 依赖）
+    set(VISION_HEADER_VENDOR "${AASC_ROOT}/3rd/android-mnnllm-prebuilt/d407447ed56c4121a11ccbd266dc184ca1ead0c2")
+    add_executable(aasc-vision-worker vision-worker.cpp
+        "${VOICE_SOURCE}/vision_onnx_loader.cpp" "${VOICE_SOURCE}/vision_vk_runtime.cpp" "${VOICE_SOURCE}/vision_gles_runtime.cpp")
+    target_compile_definitions(aasc-vision-worker PRIVATE ENABLE_GLES=1)
+    target_include_directories(aasc-vision-worker PRIVATE "${VOICE_SOURCE}" "${GPU_GENERATED}"
+        "${VISION_HEADER_VENDOR}/3rd_party/imageHelper"
+        "${VISION_HEADER_VENDOR}/apps/Android/MnnLlmChat/app/src/main/cpp/third_party")
+    target_link_libraries(aasc-vision-worker PRIVATE vulkan EGL GLESv2 ${CMAKE_DL_LIBS} pthread)
+    target_compile_options(aasc-vision-worker PRIVATE -O3)
+    set_target_properties(aasc-vision-worker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     set(MNN_DESKTOP_LIBRARY "" CACHE FILEPATH "Pinned MNN Vulkan multimodal library")
     if(MNN_DESKTOP_LIBRARY)
         set(MNN_SOURCE "${AASC_ROOT}/build/third_party/MNN")

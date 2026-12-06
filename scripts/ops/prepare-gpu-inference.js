@@ -46,7 +46,11 @@ async function generateShaders(target) {
         vp_shaders_spv: ['vp_conv1x1', 'vp_conv3x3', 'vp_conv1x1_fp16', 'vp_conv3x3_fp16', 'vp_stats_pool'],
         llm_shaders_spv: ['llm_q4_gemv', 'llm_q4_gemm', 'llm_q4_gemv_v2', 'llm_q4_gemm_v2', 'llm_rmsnorm', 'llm_deltanet_conv', 'llm_deltanet_recur',
             'llm_qk_rope', 'llm_gqa_attn', 'llm_swiglu', 'llm_argmax', 'llm_deepstack'],
-        vit_shaders_spv: ['vit_resize_patchify', 'vit_q4_gemm_v2', 'vit_pos_embed', 'vit_layernorm', 'vit_rope2d', 'vit_attn']
+        vit_shaders_spv: ['vit_resize_patchify', 'vit_q4_gemm_v2', 'vit_pos_embed', 'vit_layernorm', 'vit_rope2d', 'vit_attn'],
+        vision_onnx_shaders_spv: ['onnx_conv2d_tiled', 'onnx_conv2d_dw', 'onnx_matmul_tiled', 'onnx_pool',
+            'onnx_elementwise', 'onnx_reduce_softmax', 'onnx_tensor_ops', 'onnx_conv_transpose',
+            'onnx_pack_nc4hw4', 'onnx_conv2d_nc4hw4_f16', 'onnx_conv2d_dw_nc4hw4_f16',
+            'onnx_conv_transpose_nc4hw4_f16', 'onnx_elem_pool_resize_nc4hw4_f16']
     };
     for (const [header, names] of Object.entries(groups)) {
         let content = '#pragma once\n#include <cstdint>\n';
@@ -125,7 +129,7 @@ async function prepare({ shadersOnly = false, audioOnly = false } = {}) {
     await fs.promises.mkdir(path.join(runtime, 'bin'), { recursive: true });
     await fs.promises.mkdir(path.join(runtime, 'lib'), { recursive: true });
     const files = [];
-    for (const kind of ['asr', 'voiceprint', ...(!audioOnly ? ['llm'] : [])]) {
+    for (const kind of ['asr', 'voiceprint', 'vision', ...(!audioOnly ? ['llm'] : [])]) {
         const name = `aasc-${kind}-worker`;
         const destination = path.join(runtime, 'bin', name);
         await atomicCopy(path.join(bin, name), destination, true);

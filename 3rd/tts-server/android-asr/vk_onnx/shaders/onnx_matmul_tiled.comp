@@ -1,0 +1,95 @@
+#version 450
+// 通用 ONNX 批量 32x32 共享内存分块 MatMul: C[b, M, N] = A[b%Ba, M, K] * B[b%Bb, K, N]
+
+layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ABuf { float A[]; };
+layout(set = 0, binding = 1) readonly buffer BBuf { float B[]; };
+layout(set = 0, binding = 2) writeonly buffer CBuf { float C[]; };
+
+layout(push_constant) uniform PC {
+    int B_total;
+    int Ba;
+    int Bb;
+    int M;
+    int N;
+    int K;
+} pc;
+
+shared float sA[32][33];
+shared float sB[32][33];
+
+void main() {
+    int lx = int(gl_LocalInvocationID.x); // 0..15
+    int ly = int(gl_LocalInvocationID.y); // 0..7
+    int tid = (ly << 4) + lx;
+
+    int m0 = int(gl_WorkGroupID.x) * 32;
+    int n0 = int(gl_WorkGroupID.y) * 32;
+    int b  = int(gl_WorkGroupID.z);
+    if (b >= pc.B_total) return;
+
+    int a_off = (b % pc.Ba) * pc.M * pc.K;
+    int b_off = (b % pc.Bb) * pc.K * pc.N;
+    int c_off = b * pc.M * pc.N;
+
+    int row_load = tid >> 2;
+    int col_base = (tid & 3) << 3;
+    int gm_load = m0 + row_load;
+    int gn_load = n0 + row_load;
+
+    int rm0 = lx << 1;
+    int rm1 = rm0 + 1;
+    int rn0 = ly << 2;
+
+    vec4 acc0 = vec4(0.0);
+    vec4 acc1 = vec4(0.0);
+
+    for (int k0 = 0; k0 < pc.K; k0 += 32) {
+        if (gm_load < pc.M) {
+            for (int t = 0; t < 8; ++t) {
+                int kk = k0 + col_base + t;
+                sA[row_load][col_base + t] = (kk < pc.K) ? A[a_off + gm_load * pc.K + kk] : 0.0;
+            }
+        } else {
+            for (int t = 0; t < 8; ++t) sA[row_load][col_base + t] = 0.0;
+        }
+
+        // 转置存储 sB[n][k] 以便内循环连续读取
+        if (gn_load < pc.N) {
+            for (int t = 0; t < 8; ++t) {
+                int kk = k0 + col_base + t;
+                sB[row_load][col_base + t] = (kk < pc.K) ? B[b_off + kk * pc.N + gn_load] : 0.0;
+            }
+        } else {
+            for (int t = 0; t < 8; ++t) sB[row_load][col_base + t] = 0.0;
+        }
+
+        barrier();
+
+        for (int kk = 0; kk < 32; ++kk) {
+            float a0 = sA[rm0][kk];
+            float a1 = sA[rm1][kk];
+            vec4 bv = vec4(sB[rn0 + 0][kk], sB[rn0 + 1][kk], sB[rn0 + 2][kk], sB[rn0 + 3][kk]);
+            acc0 += a0 * bv;
+            acc1 += a1 * bv;
+        }
+
+        barrier();
+    }
+
+    int m_a = m0 + rm0;
+    int m_b = m0 + rm1;
+    if (m_a < pc.M) {
+        if (n0 + rn0 + 0 < pc.N) C[c_off + m_a * pc.N + n0 + rn0 + 0] = acc0.x;
+        if (n0 + rn0 + 1 < pc.N) C[c_off + m_a * pc.N + n0 + rn0 + 1] = acc0.y;
+        if (n0 + rn0 + 2 < pc.N) C[c_off + m_a * pc.N + n0 + rn0 + 2] = acc0.z;
+        if (n0 + rn0 + 3 < pc.N) C[c_off + m_a * pc.N + n0 + rn0 + 3] = acc0.w;
+    }
+    if (m_b < pc.M) {
+        if (n0 + rn0 + 0 < pc.N) C[c_off + m_b * pc.N + n0 + rn0 + 0] = acc1.x;
+        if (n0 + rn0 + 1 < pc.N) C[c_off + m_b * pc.N + n0 + rn0 + 1] = acc1.y;
+        if (n0 + rn0 + 2 < pc.N) C[c_off + m_b * pc.N + n0 + rn0 + 2] = acc1.z;
+        if (n0 + rn0 + 3 < pc.N) C[c_off + m_b * pc.N + n0 + rn0 + 3] = acc1.w;
+    }
+}

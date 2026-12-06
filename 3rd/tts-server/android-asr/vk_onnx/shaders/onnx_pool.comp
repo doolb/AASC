@@ -1,0 +1,64 @@
+#version 450
+// 通用 ONNX 池化内核: mode 0=MaxPool, 1=AveragePool, 2=GlobalAveragePool
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+
+layout(push_constant) uniform PC {
+    int mode; // 0=max, 1=avg, 2=global_avg
+    int total_c; // B * C
+    int ih, iw;
+    int oh, ow;
+    int kh, kw;
+    int sh, sw;
+    int ph, pw;
+} pc;
+
+void main() {
+    int ox = int(gl_GlobalInvocationID.x);
+    int oy = int(gl_GlobalInvocationID.y);
+    int ch = int(gl_GlobalInvocationID.z);
+    if (ox >= pc.ow || oy >= pc.oh || ch >= pc.total_c) return;
+
+    int x_base = ch * pc.ih * pc.iw;
+    int y_idx  = (ch * pc.oh + oy) * pc.ow + ox;
+
+    if (pc.mode == 2) {
+        float sum = 0.0;
+        int n = pc.ih * pc.iw;
+        for (int i = 0; i < n; ++i) sum += X[x_base + i];
+        Y[y_idx] = sum / float(n);
+        return;
+    }
+
+    if (pc.mode == 0) {
+        float mval = -3.402823466e+38;
+        for (int ky = 0; ky < pc.kh; ++ky) {
+            int iy = oy * pc.sh - pc.ph + ky;
+            if (iy < 0 || iy >= pc.ih) continue;
+            for (int kx = 0; kx < pc.kw; ++kx) {
+                int ix = ox * pc.sw - pc.pw + kx;
+                if (ix < 0 || ix >= pc.iw) continue;
+                mval = max(mval, X[x_base + iy * pc.iw + ix]);
+            }
+        }
+        Y[y_idx] = mval;
+        return;
+    }
+
+    float sum = 0.0;
+    int cnt = 0;
+    for (int ky = 0; ky < pc.kh; ++ky) {
+        int iy = oy * pc.sh - pc.ph + ky;
+        if (iy < 0 || iy >= pc.ih) continue;
+        for (int kx = 0; kx < pc.kw; ++kx) {
+            int ix = ox * pc.sw - pc.pw + kx;
+            if (ix < 0 || ix >= pc.iw) continue;
+            sum += X[x_base + iy * pc.iw + ix];
+            cnt += 1;
+        }
+    }
+    Y[y_idx] = (cnt > 0) ? (sum / float(cnt)) : 0.0;
+}

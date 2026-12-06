@@ -1,0 +1,47 @@
+#version 450
+// 通用 ONNX 沿任意轴 Softmax (mode=0) 与 ReduceMean (mode=1)
+// 将张量视作 [outer, axis_len, inner]
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+
+layout(push_constant) uniform PC {
+    int mode; // 0=softmax, 1=reduce_mean
+    int outer_n;
+    int axis_len;
+    int inner_n;
+} pc;
+
+void main() {
+    int gid = int(gl_GlobalInvocationID.x);
+    int total_lines = pc.outer_n * pc.inner_n;
+    if (gid >= total_lines) return;
+
+    int o = gid / pc.inner_n;
+    int i = gid - o * pc.inner_n;
+    int base = o * pc.axis_len * pc.inner_n + i;
+
+    if (pc.mode == 1) {
+        float sum = 0.0;
+        for (int a = 0; a < pc.axis_len; ++a) {
+            sum += X[base + a * pc.inner_n];
+        }
+        Y[gid] = sum / float(pc.axis_len);
+        return;
+    }
+
+    float mval = -3.402823466e+38;
+    for (int a = 0; a < pc.axis_len; ++a) {
+        mval = max(mval, X[base + a * pc.inner_n]);
+    }
+    float s = 0.0;
+    for (int a = 0; a < pc.axis_len; ++a) {
+        s += exp(X[base + a * pc.inner_n] - mval);
+    }
+    float inv_s = 1.0 / s;
+    for (int a = 0; a < pc.axis_len; ++a) {
+        Y[base + a * pc.inner_n] = exp(X[base + a * pc.inner_n] - mval) * inv_s;
+    }
+}

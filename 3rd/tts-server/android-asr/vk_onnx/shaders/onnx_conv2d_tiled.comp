@@ -1,0 +1,156 @@
+#version 450
+// 通用 ONNX 32x32 共享内存分块 Implicit-GEMM Conv2D (FP16 打包权重 + FP32 累加 + 融合激活)
+// local_size = (16, 8) = 128 线程，每线程计算 2 输出通道 x 4 空间像素 (8 累加器，Intel HD 610 零溢出)
+
+layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { float X[]; };
+layout(set = 0, binding = 1) writeonly buffer YBuf { float Y[]; };
+layout(set = 0, binding = 2) readonly buffer WBuf { uint W16[]; }; // FP16 打包权重 [OC, K2]
+layout(set = 0, binding = 3) readonly buffer BBuf { float B[]; };
+
+layout(push_constant) uniform PC {
+    int ic, ih, iw;
+    int oc, oh, ow;
+    int kh, kw;
+    int sh, sw;
+    int ph, pw;
+    int dh, dw;
+    int w_off;    // uint32 偏移
+    int b_off;    // float 偏移 (<0 表示无 bias)
+    int act;      // 0=none, 1=relu, 2=silu, 3=sigmoid, 4=hardsigmoid
+    int batch_idx;
+} pc;
+
+shared float sW[32][33];
+shared float sX[32][33];
+
+float apply_act(float v, int act) {
+    if (act == 1) return max(v, 0.0);
+    if (act == 2) return v / (1.0 + exp(-v));
+    if (act == 3) return 1.0 / (1.0 + exp(-v));
+    if (act == 4) return clamp(v * 0.2 + 0.5, 0.0, 1.0);
+    return v;
+}
+
+void main() {
+    int lx = int(gl_LocalInvocationID.x); // 0..15
+    int ly = int(gl_LocalInvocationID.y); // 0..7
+    int tid = (ly << 4) + lx;             // 0..127
+
+    int oc0 = int(gl_WorkGroupID.x) * 32;
+    int sp0 = int(gl_WorkGroupID.y) * 32;
+
+    int total_sp = pc.oh * pc.ow;
+    int khw = pc.kh * pc.kw;
+    int K = pc.ic * khw;
+    int K2 = (K + 1) >> 1; // 每行按 uint32 对齐的 FP16 对数
+
+    int row_load = tid >> 2;   // 0..31
+    int col_grp  = tid & 3;    // 0..3 (每线程加载 8 个元素)
+    int col_base = col_grp << 3;
+
+    int g_oc = oc0 + row_load;
+    int g_sp = sp0 + row_load;
+    int g_oy = g_sp / pc.ow;
+    int g_ox = g_sp - g_oy * pc.ow;
+
+    int rm0 = lx << 1;
+    int rm1 = rm0 + 1;
+    int rn0 = ly << 2;
+
+    vec4 acc0 = vec4(0.0);
+    vec4 acc1 = vec4(0.0);
+
+    int x_batch_off = pc.batch_idx * pc.ic * pc.ih * pc.iw;
+    int y_batch_off = pc.batch_idx * pc.oc * total_sp;
+    int ihw = pc.ih * pc.iw;
+    int iy0 = g_oy * pc.sh - pc.ph;
+    int ix0 = g_ox * pc.sw - pc.pw;
+    int sp1x1 = iy0 * pc.iw + ix0;
+    bool is_1x1 = (pc.kh == 1 && pc.kw == 1 && pc.ph == 0 && pc.pw == 0);
+
+    for (int k0 = 0; k0 < K; k0 += 32) {
+        // 1. 协作加载 32x32 FP16 权重块
+        if (g_oc < pc.oc) {
+            int w_row = pc.w_off + g_oc * K2;
+            int k_start = k0 + col_base;
+            for (int t = 0; t < 4; ++t) {
+                int kk = k_start + (t << 1);
+                if (kk < K) {
+                    vec2 pair = unpackHalf2x16(W16[w_row + (kk >> 1)]);
+                    sW[row_load][col_base + (t << 1)]     = pair.x;
+                    sW[row_load][col_base + (t << 1) + 1] = (kk + 1 < K) ? pair.y : 0.0;
+                } else {
+                    sW[row_load][col_base + (t << 1)]     = 0.0;
+                    sW[row_load][col_base + (t << 1) + 1] = 0.0;
+                }
+            }
+        } else {
+            for (int t = 0; t < 8; ++t) sW[row_load][col_base + t] = 0.0;
+        }
+
+        // 2. 协作隐式 im2col 加载 32x32 输入块（1x1 卷积走无除法快路径）
+        if (g_sp < total_sp) {
+            int k_start = k0 + col_base;
+            if (is_1x1) {
+                int x_sp = x_batch_off + sp1x1;
+                for (int t = 0; t < 8; ++t) {
+                    int kk = k_start + t;
+                    sX[row_load][col_base + t] = (kk < K) ? X[x_sp + kk * ihw] : 0.0;
+                }
+            } else {
+                for (int t = 0; t < 8; ++t) {
+                    int kk = k_start + t;
+                    float val = 0.0;
+                    if (kk < K) {
+                        int c = kk / khw;
+                        int rem = kk - c * khw;
+                        int ky = rem / pc.kw;
+                        int kx = rem - ky * pc.kw;
+                        int iy = iy0 + ky * pc.dh;
+                        int ix = ix0 + kx * pc.dw;
+                        if (iy >= 0 && iy < pc.ih && ix >= 0 && ix < pc.iw) {
+                            val = X[x_batch_off + c * ihw + iy * pc.iw + ix];
+                        }
+                    }
+                    sX[row_load][col_base + t] = val;
+                }
+            }
+        } else {
+            for (int t = 0; t < 8; ++t) sX[row_load][col_base + t] = 0.0;
+        }
+
+        barrier();
+
+        for (int kk = 0; kk < 32; ++kk) {
+            float w0 = sW[rm0][kk];
+            float w1 = sW[rm1][kk];
+            vec4 xv = vec4(sX[rn0 + 0][kk], sX[rn0 + 1][kk], sX[rn0 + 2][kk], sX[rn0 + 3][kk]);
+            acc0 += w0 * xv;
+            acc1 += w1 * xv;
+        }
+
+        barrier();
+    }
+
+    int c0 = oc0 + rm0;
+    int c1 = oc0 + rm1;
+    float b0 = (pc.b_off >= 0 && c0 < pc.oc) ? B[pc.b_off + c0] : 0.0;
+    float b1 = (pc.b_off >= 0 && c1 < pc.oc) ? B[pc.b_off + c1] : 0.0;
+
+    if (c0 < pc.oc) {
+        int base = y_batch_off + c0 * total_sp;
+        if (sp0 + rn0 + 0 < total_sp) Y[base + sp0 + rn0 + 0] = apply_act(acc0.x + b0, pc.act);
+        if (sp0 + rn0 + 1 < total_sp) Y[base + sp0 + rn0 + 1] = apply_act(acc0.y + b0, pc.act);
+        if (sp0 + rn0 + 2 < total_sp) Y[base + sp0 + rn0 + 2] = apply_act(acc0.z + b0, pc.act);
+        if (sp0 + rn0 + 3 < total_sp) Y[base + sp0 + rn0 + 3] = apply_act(acc0.w + b0, pc.act);
+    }
+    if (c1 < pc.oc) {
+        int base = y_batch_off + c1 * total_sp;
+        if (sp0 + rn0 + 0 < total_sp) Y[base + sp0 + rn0 + 0] = apply_act(acc1.x + b1, pc.act);
+        if (sp0 + rn0 + 1 < total_sp) Y[base + sp0 + rn0 + 1] = apply_act(acc1.y + b1, pc.act);
+        if (sp0 + rn0 + 2 < total_sp) Y[base + sp0 + rn0 + 2] = apply_act(acc1.z + b1, pc.act);
+        if (sp0 + rn0 + 3 < total_sp) Y[base + sp0 + rn0 + 3] = apply_act(acc1.w + b1, pc.act);
+    }
+}

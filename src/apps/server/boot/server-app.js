@@ -544,7 +544,22 @@ const llmRouter = new LlmRouter({
     logger: (event, data) => log('LLM', `${event}: ${JSON.stringify(data)}`)
 });
 const { DesktopLlmExecutor, LOCAL_GPU_ID, MODEL_ID: DESKTOP_GPU_MODEL_ID } = require('../modules/llm/desktop-llm-executor');
+const { DesktopVisionExecutor } = require('../modules/vision/desktop-vision-executor');
 let desktopLlmExecutor = null;
+let desktopVisionExecutor = null;
+
+function getDesktopVisionExecutor() {
+    if (ANDROID_NODE_POLICY.enabled || process.platform !== 'linux') return null;
+    if (!desktopVisionExecutor) {
+        desktopVisionExecutor = new DesktopVisionExecutor({
+            yoloDir: path.join(RES_DIR, 'models', 'yolo11'),
+            rapidocrDir: path.join(RES_DIR, 'models', 'rapidocr'),
+            temporaryRoot: path.join(HTTP_UPLOAD_TEMP_DIR, 'desktop-vision'),
+            ocrEnabled: true
+        });
+    }
+    return desktopVisionExecutor;
+}
 let desktopLlmGeneration = 0;
 const llmGatewayService = new LlmGatewayService({
     modelManifestService: llmModelManifestService,
@@ -3848,6 +3863,38 @@ async function handleVisionRoute(kind, req, res) {
         }
         const capabilityName = kind === 'ocr' ? 'ocrAvailable' : 'yolo11nAvailable';
         const preferredDisplayId = req.body?.displayId || req.body?.targetDisplay || null;
+        const requestId = `vision-${kind}-${Date.now()}-${++pendingVisionRequestId}`;
+
+        // 未显式指定手机端或显式指定 server-gpu 时，优先尝试本机自研 Vulkan 视觉执行器
+        const localVision = (!preferredDisplayId || preferredDisplayId === LOCAL_GPU_ID)
+            ? getDesktopVisionExecutor()
+            : null;
+        if (localVision && localVision.supports(kind, modelId)) {
+            try {
+                const result = await localVision.execute({ kind, imageBase64, modelId, shortSide, requestId });
+                const payload = result && typeof result === 'object' ? result : { data: result };
+                return res.json({
+                    ...payload,
+                    status: 'success',
+                    displayId: LOCAL_GPU_ID,
+                    requestId
+                });
+            } catch (localError) {
+                logError('视觉', `本机 server-gpu ${kind.toUpperCase()} 执行失败: ${localError.message}`);
+                if (preferredDisplayId === LOCAL_GPU_ID) {
+                    return res.status(503).json({
+                        status: 'error',
+                        message: `本机 server-gpu ${kind.toUpperCase()} 不可用: ${localError.message}`
+                    });
+                }
+            }
+        } else if (preferredDisplayId === LOCAL_GPU_ID) {
+            return res.status(503).json({
+                status: 'error',
+                message: `本机 server-gpu 不支持或未准备好 ${kind.toUpperCase()}`
+            });
+        }
+
         const display = findDisplayWithVision(capabilityName, preferredDisplayId, modelId);
         if (!display) {
             return res.status(503).json({
@@ -3858,7 +3905,6 @@ async function handleVisionRoute(kind, req, res) {
             });
         }
 
-        const requestId = `vision-${kind}-${Date.now()}-${++pendingVisionRequestId}`;
         const result = await sendVisionToDisplay(display, kind, imageBase64, requestId, { shortSide, modelId });
         const payload = result && typeof result === 'object' ? result : { data: result };
         return res.json({
@@ -4090,9 +4136,25 @@ app.get('/api/vision/status', (req, res) => {
         yolo11nAvailable: display.capabilities?.yolo11nAvailable === true,
         cpuStatus: display.cpuStatus || null
     }));
+    const localVision = getDesktopVisionExecutor();
+    const localStatus = localVision ? localVision.status() : null;
+    const serverInference = Boolean(localStatus && (localStatus.yolo11nAvailable || localStatus.ocrAvailable));
+    if (serverInference) {
+        displays.unshift({
+            id: LOCAL_GPU_ID,
+            online: true,
+            ocrAvailable: localStatus.ocrAvailable,
+            yolo11nAvailable: localStatus.yolo11nAvailable,
+            yoloModels: localStatus.yoloModels,
+            backend: localStatus.backend,
+            device: localStatus.device,
+            ready: localStatus.ready,
+            cpuStatus: null
+        });
+    }
     res.json({
         status: 'success',
-        serverInference: false,
+        serverInference,
         routes: {
             ocr: '/api/vision/ocr',
             yolo: '/api/vision/yolo',

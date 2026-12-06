@@ -1,0 +1,143 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
+#extension GL_EXT_shader_16bit_storage : enable
+
+// NC4HW4 f16vec4 统一 4D 算子内核（逐元素广播/激活、池化、Resize、4 通道对齐拷贝）
+// kind == 0: 逐元素二元广播 / 一元激活 (op: 0=Add,1=Sub,2=Mul,3=Div,4=Pow, 10=Relu,11=Sigmoid,12=HardSigmoid,13=Clip,14=Erf,15=Sqrt)
+// kind == 1: 池化 (op: 0=MaxPool, 1=AvgPool, 2=GlobalAvgPool)
+// kind == 2: Resize (op: 0=nearest, 1=linear; p0_i: 0=asymmetric, 1=half_pixel)
+// kind == 3: 4 通道对齐切片拷贝 (Concat / Split; p0_i=src_c4_off, p1_i=dst_c4_off)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufA   { f16vec4 d[]; } A;
+layout(set = 0, binding = 1) readonly  buffer BufB   { f16vec4 d[]; } B;
+layout(set = 0, binding = 2) writeonly buffer BufOut { f16vec4 d[]; } Y;
+
+layout(push_constant) uniform PC {
+    int kind, op;
+    int oh, ow, oc4;
+    int ah, aw, ac1;   // 对于 Pool/Resize: ah=ih, aw=iw
+    int bh, bw, bc1;   // 对于 Pool: bh=kh, bw=kw, bc1=sh
+    int p0_i, p1_i, p2_i; // Pool: sw, ph, pw; Resize: coord_mode; Copy: src_c4_off, dst_c4_off
+    float p0_f, p1_f;
+} pc;
+
+vec4 fast_erf4(vec4 x) {
+    vec4 s = mix(vec4(1.0), vec4(-1.0), lessThan(x, vec4(0.0)));
+    vec4 a = abs(x);
+    vec4 t = vec4(1.0) / (vec4(1.0) + 0.3275911 * a);
+    vec4 poly = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return s * (vec4(1.0) - poly * exp(-a * a));
+}
+
+void main() {
+    int ox = int(gl_GlobalInvocationID.x);
+    int oy = int(gl_GlobalInvocationID.y);
+    int z  = int(gl_GlobalInvocationID.z);
+    if (ox >= pc.ow || oy >= pc.oh || z >= pc.oc4) return;
+
+    if (pc.kind == 3) {
+        int src_idx = ((pc.p0_i + z) * pc.oh + oy) * pc.ow + ox;
+        int dst_idx = ((pc.p1_i + z) * pc.oh + oy) * pc.ow + ox;
+        Y.d[dst_idx] = A.d[src_idx];
+        return;
+    }
+
+    int out_idx = (z * pc.oh + oy) * pc.ow + ox;
+
+    if (pc.kind == 0) {
+        int ax = (pc.aw == 1) ? 0 : ox;
+        int ay = (pc.ah == 1) ? 0 : oy;
+        int az = (pc.ac1 != 0) ? 0 : z;
+        vec4 av = vec4(A.d[(az * pc.ah + ay) * pc.aw + ax]);
+        if (pc.ac1 != 0) av = vec4(av.x);
+
+        vec4 res = av;
+        if (pc.op >= 10) {
+            if (pc.op == 10) res = max(av, vec4(0.0));
+            else if (pc.op == 11) res = vec4(1.0) / (vec4(1.0) + exp(-av));
+            else if (pc.op == 12) res = clamp(av * pc.p0_f + pc.p1_f, vec4(0.0), vec4(1.0));
+            else if (pc.op == 13) res = clamp(av, vec4(pc.p0_f), vec4(pc.p1_f));
+            else if (pc.op == 14) res = fast_erf4(av);
+            else if (pc.op == 15) res = sqrt(max(av, vec4(0.0)));
+        } else {
+            int bx = (pc.bw == 1) ? 0 : ox;
+            int by = (pc.bh == 1) ? 0 : oy;
+            int bz = (pc.bc1 != 0) ? 0 : z;
+            vec4 bv = vec4(B.d[(bz * pc.bh + by) * pc.bw + bx]);
+            if (pc.bc1 != 0) bv = vec4(bv.x);
+            if (pc.op == 0) res = av + bv;
+            else if (pc.op == 1) res = av - bv;
+            else if (pc.op == 2) res = av * bv;
+            else if (pc.op == 3) res = av / bv;
+            else if (pc.op == 4) res = pow(av, bv);
+        }
+        Y.d[out_idx] = f16vec4(res);
+        return;
+    }
+
+    if (pc.kind == 1) {
+        int ih = pc.ah, iw = pc.aw;
+        int base = z * ih * iw;
+        if (pc.op == 2) {
+            vec4 s = vec4(0.0);
+            int n = ih * iw;
+            for (int i = 0; i < n; ++i) s += vec4(A.d[base + i]);
+            Y.d[out_idx] = f16vec4(s / float(n));
+            return;
+        }
+        int kh = pc.bh, kw = pc.bw, sh = pc.bc1, sw = pc.p0_i, ph = pc.p1_i, pw = pc.p2_i;
+        if (pc.op == 0) {
+            vec4 m = vec4(-65000.0);
+            for (int ky = 0; ky < kh; ++ky) {
+                int iy = oy * sh - ph + ky;
+                if (iy < 0 || iy >= ih) continue;
+                int row = base + iy * iw;
+                for (int kx = 0; kx < kw; ++kx) {
+                    int ix = ox * sw - pw + kx;
+                    if (ix < 0 || ix >= iw) continue;
+                    m = max(m, vec4(A.d[row + ix]));
+                }
+            }
+            Y.d[out_idx] = f16vec4(m);
+        } else {
+            vec4 s = vec4(0.0);
+            int cnt = 0;
+            for (int ky = 0; ky < kh; ++ky) {
+                int iy = oy * sh - ph + ky;
+                if (iy < 0 || iy >= ih) continue;
+                int row = base + iy * iw;
+                for (int kx = 0; kx < kw; ++kx) {
+                    int ix = ox * sw - pw + kx;
+                    if (ix < 0 || ix >= iw) continue;
+                    s += vec4(A.d[row + ix]);
+                    cnt += 1;
+                }
+            }
+            Y.d[out_idx] = f16vec4((cnt > 0) ? (s / float(cnt)) : vec4(0.0));
+        }
+        return;
+    }
+
+    if (pc.kind == 2) {
+        int ih = pc.ah, iw = pc.aw;
+        int base = z * ih * iw;
+        if (pc.op == 0) {
+            int iy = clamp(int(floor(float(oy) * float(ih) / float(pc.oh))), 0, ih - 1);
+            int ix = clamp(int(floor(float(ox) * float(iw) / float(pc.ow))), 0, iw - 1);
+            Y.d[out_idx] = A.d[base + iy * iw + ix];
+        } else {
+            float sy = (pc.p0_i == 1) ? ((float(oy) + 0.5) * float(ih) / float(pc.oh) - 0.5) : (float(oy) * float(ih) / float(pc.oh));
+            float sx = (pc.p0_i == 1) ? ((float(ox) + 0.5) * float(iw) / float(pc.ow) - 0.5) : (float(ox) * float(iw) / float(pc.ow));
+            int y0 = int(floor(sy)), x0 = int(floor(sx));
+            float fy = sy - float(y0), fx = sx - float(x0);
+            int cy0 = clamp(y0, 0, ih - 1), cy1 = clamp(y0 + 1, 0, ih - 1);
+            int cx0 = clamp(x0, 0, iw - 1), cx1 = clamp(x0 + 1, 0, iw - 1);
+            vec4 v00 = vec4(A.d[base + cy0 * iw + cx0]);
+            vec4 v10 = vec4(A.d[base + cy0 * iw + cx1]);
+            vec4 v01 = vec4(A.d[base + cy1 * iw + cx0]);
+            vec4 v11 = vec4(A.d[base + cy1 * iw + cx1]);
+            Y.d[out_idx] = f16vec4(mix(mix(v00, v10, fx), mix(v01, v11, fx), fy));
+        }
+    }
+}
