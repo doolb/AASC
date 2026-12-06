@@ -1,0 +1,27 @@
+/** 请求原子性、真实来源与准入边界；使用虚拟编码器避免测试依赖授权模型。 */
+import test from'node:test';import assert from'node:assert/strict';
+import{createNativePlainRequestEncoder,splitNativePlainRequest}from'../native_plain_request_encoder.mjs';
+import{canPrepareNativePlainRequest}from'../native_plain_request_text.mjs';
+import{createNativeSentenceAbbreviation}from'../native_sentence_abbreviation.mjs';
+import{nativeWorkerSsmlTextOffset}from'../native_worker_ssml.mjs';
+const language={language:2052,mode:0,groupBrackets:true,otherListsAbsent:true,special:{entries:[],alternatives:[]},abbreviation:createNativeSentenceAbbreviation({language:2052,otherListsAbsent:true,unicodeVowel:null})};
+const base=nativeWorkerSsmlTextOffset('Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)',0);
+test('原段保留空白与CR到空格转换，跳过LF后仍传真实来源位置',()=>{
+ const seen=[],encoder=createNativePlainRequestEncoder({language,encoder:{prepare(text,options){seen.push({text,...options});return{ids:[1,2],speedRatios:[1,1]};}}});
+ const result=encoder.prepare('甲！\r\n乙？\t 丙。');
+ assert.deepEqual(result.segments.map(({text,start,end})=>({text,start,end})),[{text:'甲！ ',start:0,end:3},{text:'乙？\t ',start:4,end:8},{text:'丙。',start:8,end:10}]);
+ assert.deepEqual(seen,[{text:'甲！ ',sourceBase:base},{text:'乙？\t ',sourceBase:base+4},{text:'丙。',sourceBase:base+8}]);
+ assert.equal(result.unitSpeed,true);assert.ok(Object.isFrozen(result.segments));
+});
+test('后段失败或非单位速度拒绝整请求，下一次不继承旧scanner',()=>{
+ let calls=0;const encoder=createNativePlainRequestEncoder({language,encoder:{prepare(){if(++calls===2)throw new Error('后段未覆盖');return{ids:[1],speedRatios:[1]};}}});
+ assert.throws(()=>encoder.prepare('甲。乙。'),/后段未覆盖/u);
+ assert.equal(encoder.prepare('丙。').segments.length,1);
+ for(const bad of [{ids:[192],speedRatios:[1]},{ids:[1],speedRatios:[0.5]},{ids:[],speedRatios:[]}])assert.throws(()=>createNativePlainRequestEncoder({language,encoder:{prepare:()=>bad}}).prepare('甲。'));
+ const oversized=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(2049).fill(1),speedRatios:Array(2049).fill(1)})}});assert.throws(()=>oversized.prepare('甲。乙。'));
+});
+test('服务准入保留已验证逐段范围，不把缩写/长单段冒充已支持',()=>{
+ for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。'])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
+ for(const text of ['Dr. Smith bought 12 apples for $3.50.','甲'.repeat(128),'He said "hello".','😀','\0',''])assert.equal(canPrepareNativePlainRequest(text,language),false,text);
+ assert.throws(()=>splitNativePlainRequest('甲'.repeat(1025),language));
+});

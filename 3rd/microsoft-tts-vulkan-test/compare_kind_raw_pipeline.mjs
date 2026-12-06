@@ -1,5 +1,8 @@
 /** 原拆段下，对照普通中文请求至各段类别词链。 */
 import assert from'node:assert/strict';
+import{splitNativePlainRequest}from'./native_plain_request_encoder.mjs';
+import{loadNativeSentenceLanguage}from'./native_sentence_language.mjs';
+import{nativeWorkerSsmlTextOffset}from'./native_worker_ssml.mjs';
 import{readCasePronunciationReference}from'./case_pronunciation_reference.mjs';
 import{parseNativePosChainReference}from'./native_pos_chain_reference.mjs';
 import fs from 'node:fs';
@@ -18,7 +21,8 @@ import {assertNativeEncoderReference} from './native_encoder_reference.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
 const decode=(hex)=>{if(hex.length%4||hex.length>32768||/[^0-9a-f]/u.test(hex))throw new Error('原规范化追踪编码无效');let text='';for(let i=0;i<hex.length;i+=4)text+=String.fromCharCode(parseInt(hex.slice(i,i+4),16));return text;};
 try{
-  const mixedSegment=process.argv.includes('--mixed-segment'),normalizedSegment=process.argv.includes('--normalized-segment'),independent=process.argv.includes('--independent'),pronunciations=process.argv.includes('--pronunciations'),english=process.argv.includes('--english'),englishSegment=process.argv.includes('--english-segment'),args=process.argv.slice(2).filter((arg)=>!['--independent','--pronunciations','--english','--english-segment','--normalized-segment','--mixed-segment'].includes(arg));
+  const plainRequest=process.argv.includes('--plain-request'),mixedSegment=process.argv.includes('--mixed-segment'),normalizedSegment=process.argv.includes('--normalized-segment'),independent=process.argv.includes('--independent'),pronunciations=process.argv.includes('--pronunciations'),english=process.argv.includes('--english'),englishSegment=process.argv.includes('--english-segment'),args=process.argv.slice(2).filter((arg)=>!['--independent','--pronunciations','--english','--english-segment','--normalized-segment','--mixed-segment','--plain-request'].includes(arg));
+  if(plainRequest&&(mixedSegment||english||independent||pronunciations||englishSegment||normalizedSegment))throw new Error('plain请求比较不能叠加单段模式');
   if(mixedSegment&&(english||independent||pronunciations||englishSegment||normalizedSegment))throw new Error('混语比较仅覆盖单段词链');
   if(normalizedSegment&&(english||independent||pronunciations||englishSegment))throw new Error('规范化比较仅覆盖单段词链');
   if(englishSegment&&(english||independent||pronunciations))throw new Error('英文单段比较不包含独立断句或发音');
@@ -27,7 +31,7 @@ try{
   if(!args[0])throw new Error('请提供隔离参考目录');const directory=path.resolve(args[0]);readReferenceCapture(directory,{requireComplete:true});
   const models=path.resolve(args[1]||path.join(project,'../tts-server/models/extracted'));
   const raw=readInputRawReference(directory),origin=readPostOriginReference(directory),rewrite=readPostRewriteReference(directory),prosody=readPostProsodyReference(directory),captures=readKindContextReference(directory);
-  const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));if(raw.join('')!==request.text||raw.length!==origin.length||raw.length!==rewrite.length||raw.length!==prosody.length)throw new Error('原请求段落不连续或各阶段数量不一致');
+  const request=JSON.parse(fs.readFileSync(path.join(directory,'request.json'),'utf8'));if(!plainRequest&&raw.join('')!==request.text||raw.length!==origin.length||raw.length!==rewrite.length||raw.length!==prosody.length)throw new Error('原请求段落不连续或各阶段数量不一致');
   const groups=[];for(const item of captures){if(item.current===0)groups.push([]);if(!groups.length)throw new Error('原类别词链缺少首调用');groups.at(-1).push(item);}
   if(groups.length!==raw.length)throw new Error('原类别词链与请求段落数量不一致');
   const voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)';if(request.voice!=='Microsoft Xiaoxiao')throw new Error('仅覆盖已解析的晓晓音色');
@@ -36,8 +40,10 @@ try{
   if(english&&(raw.length!==1||raw[0]!==request.text))throw new Error('原英文请求段落不一致');
   if(englishSegment&&(raw.length!==1||raw[0]!==request.text))throw new Error('原英文单段请求不一致');
   if((normalizedSegment||mixedSegment)&&(raw.length!==1||raw[0]!==request.text))throw new Error('原规范化请求不是单段');
-  const results=mixedSegment?[pipeline.runMixedSegment(raw[0],{voice,speed:request.speed})]:normalizedSegment?[pipeline.runNormalizedSegment(raw[0],{voice,speed:request.speed})]:englishSegment?[pipeline.runEnglishSegment(raw[0],{voice,speed:request.speed})]:english?pipeline.runEnglishRequest(request.text,{voice,speed:request.speed}):independent?pipeline.runRequest(request.text,{voice,speed:request.speed}):pipeline.runSegments(raw,{voice,speed:request.speed});
-  if(normalizedSegment||mixedSegment){
+  const ranges=plainRequest?splitNativePlainRequest(request.text,loadNativeSentenceLanguage(models)):null;
+  if(plainRequest)assert.deepEqual(ranges.map(segment=>segment.text),raw,'独立plain请求段落不一致');
+  const results=plainRequest?ranges.map(segment=>pipeline.runMixedSegment(segment.text,{voice,speed:request.speed,sourceBase:nativeWorkerSsmlTextOffset(voice,request.speed)+segment.start})):mixedSegment?[pipeline.runMixedSegment(raw[0],{voice,speed:request.speed})]:normalizedSegment?[pipeline.runNormalizedSegment(raw[0],{voice,speed:request.speed})]:englishSegment?[pipeline.runEnglishSegment(raw[0],{voice,speed:request.speed})]:english?pipeline.runEnglishRequest(request.text,{voice,speed:request.speed}):independent?pipeline.runRequest(request.text,{voice,speed:request.speed}):pipeline.runSegments(raw,{voice,speed:request.speed});
+  if(plainRequest||normalizedSegment||mixedSegment){
     const manifest=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8'));
     if(manifest.casePronunciationTrace){const events=readCasePronunciationReference(directory);
       if(events.some(event=>event.call===23))assert.deepEqual(parseNativePosChainReference(events).map(({before,after})=>({before,after})),results.flatMap(result=>result.posPasses),'原POS完整入口/出口不一致');}

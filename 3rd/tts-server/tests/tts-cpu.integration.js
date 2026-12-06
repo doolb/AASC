@@ -82,7 +82,8 @@ async function main() {
       '安顿安顿，热闹热闹，看看书，聊聊天。', '请你挂挂红，大家碰碰杯，给机器散散热。',
       'A zygomorphic phonotactic pseudoword, quorvexial.', 'Read the record and record the result.', '很难', '难啊', '我很', '今天下雨明天天晴', '一不小心',
       '今天天气很好欢迎来到这里', '我们正在测试中文语音合成的完整上下文发音和连续声调', '我想你'.repeat(33), '我想你'.repeat(42) + '我', 'I bought 12 apples for $3.50.',
-      "Don't stop，继续测试。", '你好，OpenAI。', '请记录version 3.5，并完成25%。', 'W 一。', 'WA 二。', 'florp 一。'];
+      "Don't stop，继续测试。", '你好，OpenAI。', '请记录version 3.5，并完成25%。', 'W 一。', 'WA 二。', 'florp 一。',
+      '你好。世界。', 'Hello world. Next one.', '今天使用OpenAI 123元。明天去银行。', '  甲。\n\n乙。  ', '甲！\r\n乙？\t 丙。'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);
@@ -93,6 +94,13 @@ async function main() {
     for (const speed of [-10, -5, 0, 5, 10]) speeds[speed] = (await synth('你好，这是语速测试。', speed)).record.seconds;
     assert.ok(speeds[-10] > speeds[-5] && speeds[-5] > speeds[0] && speeds[0] > speeds[5] && speeds[5] > speeds[10]);
     report.speedDurations = speeds;
+    const multiSpeeds={};
+    for(const speed of [-10,-5,0,5,10])multiSpeeds[speed]=(await synth('你好。世界。',speed)).record.seconds;
+    assert.ok(multiSpeeds[-10]>multiSpeeds[-5]&&multiSpeeds[-5]>multiSpeeds[0]&&multiSpeeds[0]>multiSpeeds[5]&&multiSpeeds[5]>multiSpeeds[10]);
+    report.multiSpeedDurations=multiSpeeds;
+    const multiConcurrent=await Promise.all(Array.from({length:4},()=>synth('今天使用OpenAI 123元。明天去银行。')));
+    assert.ok(multiConcurrent.every(({audio})=>audio.equals(multiConcurrent[0].audio)));
+    report.concurrentMulti4Identical=true;
     const concurrentStart = performance.now();
     const concurrent = await Promise.all(Array.from({ length: 12 }, () => synth(texts[0])));
     assert.ok(concurrent.every(({ audio }) => audio.equals(baseline)));

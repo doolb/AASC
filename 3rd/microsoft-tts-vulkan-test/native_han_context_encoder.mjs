@@ -14,9 +14,9 @@ export function createNativeHanContextEncoder({pipeline,lexicon,converter,mappin
   const codec=createNativeHanPhoneCodec({converter,phoneTable}),parse=codec.parse;
   const id=name=>{const code=phoneTable.get(name);if(!Number.isInteger(code)||code<0||code>=192)throw invalid();return code;};
   const [bos,start,stop]=['-bos-','br0','~'].map(id);
-  const prepare=(text,{speed=0}={},normalized=false)=>{
+  const prepare=(text,{speed=0,sourceBase}={},normalized=false)=>{
     if((normalized?typeof text!=='string'||!text.length||text.length>127:!isNativeHanContextText(text))||speed!==0)throw invalid();
-    const results=normalized?[pipeline.runNormalizedSegment(text,{voice,speed,withPronunciations:true})]:pipeline.runRequest(text,{voice,speed});if(!Array.isArray(results)||results.length!==1)throw invalid();const result=results[0];
+    const results=normalized?[pipeline.runNormalizedSegment(text,{voice,speed,sourceBase,withPronunciations:true})]:sourceBase===undefined?pipeline.runRequest(text,{voice,speed}):[pipeline.run(text,{voice,speed,sourceBase})];if(!Array.isArray(results)||results.length!==1)throw invalid();const result=results[0];
     if(!result||result.source!==prepareNativeInputText(text,{additionalMappingsAbsent:true})||!Array.isArray(result.words)||!result.words.length||result.words.length>127||!Array.isArray(result.tagged)||!Array.isArray(result.pronunciations)||result.tagged.length!==result.words.length||result.pronunciations.length!==result.words.length||!normalized&&result.words.map(word=>word.text).join('')!==result.source)throw invalid();
     const classified=result.classification?.words;if(!Array.isArray(classified)||classified.length!==result.words.length||classified.some((word,index)=>word.text!==result.words[index].text||word.tag!==result.words[index].tag))throw invalid();
     const origins=normalized?projectNativeNormalizedOrigins(result.post,{sourceTags:result.rawTagged?.map(token=>token.tag)??null}):null;

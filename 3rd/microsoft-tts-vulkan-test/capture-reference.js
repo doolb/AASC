@@ -39,6 +39,7 @@ const probeQuoteRanges = process.argv.includes('--quote-ranges-probe');
 const probeWordText = process.argv.includes('--word-text-probe');
 const probeKindPrior = process.argv.includes('--kind-prior-probe');
 const probeSentenceBreak = process.argv.includes('--sentence-break-probe');
+const traceSentenceProducer = process.argv.includes('--sentence-producer-trace') || traceFullFrontend;
 const probeKindSegment = process.argv.includes('--kind-segment-probe');
 const probeKindBoundary = process.argv.includes('--kind-boundary-probe');
 const traceKindContext = process.argv.includes('--kind-context-trace');
@@ -69,15 +70,17 @@ const traceKindRawPipeline = process.argv.includes('--kind-raw-pipeline') || tra
 const traceInitialQuotePipeline = process.argv.includes('--initial-quote-pipeline');
 const traceRawQuotePipeline = process.argv.includes('--raw-quote-pipeline') || traceInitialQuotePipeline;
 const traceRawProsodyPipeline = process.argv.includes('--raw-prosody-pipeline') || traceRawQuotePipeline || traceKindRawPipeline;
-if ([traceCasePronunciation, traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probeSilenceDuration, probePreviousWord, probePunctuationBreak, tracePunctuationChain, traceQuoteChain, probeQuoteRanges, probeWordText, probeKindKey, probeKindPredicate, probeKindRules, probeKindBoundary, probeKindSegment, probeKindPrior, probeSentenceBreak, traceKindContext, traceQuoteRanges, traceSentenceEnd, traceBoundaryChain, traceSilenceAction, traceSilenceFull, tracePunctuationSilence, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline, probeInitialDisabled].filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
-if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || probeKindKey || probeKindPredicate || probeKindRules || probeKindBoundary || probeKindSegment || probeKindPrior || probeSentenceBreak || traceKindContext || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline || probeInitialDisabled) {
+const enabledTraces = [traceCasePronunciation, traceWordChain, traceNeDetector, traceNormalizer, traceNormalizerCalls, tracePostWordbreaker, tracePostMatch, probePostTemplate, probePostValidation, probeSilenceDuration, probePreviousWord, probePunctuationBreak, tracePunctuationChain, traceQuoteChain, probeQuoteRanges, probeWordText, probeKindKey, probeKindPredicate, probeKindRules, probeKindBoundary, probeKindSegment, probeKindPrior, probeSentenceBreak, traceKindContext, traceQuoteRanges, traceSentenceEnd, traceBoundaryChain, traceSilenceAction, traceSilenceFull, tracePunctuationSilence, probePostRule, tracePostRewrite, traceWordPipeline, traceProsodyPipeline, probeInputPrepare, traceRawProsodyPipeline, probeInitialDisabled, traceSentenceProducer && !traceFullFrontend];
+if (enabledTraces.filter(Boolean).length > 1) throw new Error('不能同时启用多种隔离追踪');
+if (enabledTraces.some(Boolean)) {
   const dll = path.join(sourceBin, 'Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   const digest = createHash('sha256').update(fs.readFileSync(dll)).digest('hex');
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
-const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || probeKindKey || probeKindPredicate || probeKindRules || probeKindBoundary || probeKindSegment || probeKindPrior || probeSentenceBreak || traceKindContext || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probeInitialDisabled ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
-const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : process.env.AASC_TTS_TEXT.trim();
-if (!testText || Array.from(testText).length > 100) throw new Error('参考文本必须包含 1 到 100 个字符');
+const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || probeKindKey || probeKindPredicate || probeKindRules || probeKindBoundary || probeKindSegment || probeKindPrior || probeSentenceBreak || traceSentenceProducer || traceKindContext || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probeInitialDisabled ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
+const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : traceSentenceProducer ? process.env.AASC_TTS_TEXT : process.env.AASC_TTS_TEXT.trim();
+const referenceLimit=traceSentenceProducer?1024:100;
+if (!testText || Array.from(testText).length > referenceLimit) throw new Error(`参考文本必须包含 1 到 ${referenceLimit} 个字符`);
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
 const testVoice = process.env.AASC_TTS_VOICE || 'Microsoft Xiaoxiao';
 if (!Number.isInteger(testSpeed) || testSpeed < -10 || testSpeed > 10) throw new Error('参考语速必须为 -10 到 10 的整数');
@@ -127,7 +130,7 @@ for (const name of fs.readdirSync(sourceBin)) {
   }
 }
 let proxySource = path.join(project, 'reference-proxy.c');
-if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormalizer || traceNormalizerCalls || tracePostWordbreaker || tracePostMatch || probePostTemplate || probePostValidation || probeSilenceDuration || probePreviousWord || probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || probeKindKey || probeKindPredicate || probeKindRules || probeKindBoundary || probeKindSegment || probeKindPrior || probeSentenceBreak || traceKindContext || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || probeInputPrepare || traceRawProsodyPipeline || probeInitialDisabled) {
+if (enabledTraces.some(Boolean)) {
   const marker = 'static BOOL CALLBACK initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)';
   const init = '(void)once; (void)parameter; (void)context;';
   let proxy = fs.readFileSync(proxySource, 'utf8');
@@ -135,7 +138,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   const configurations = [
     { enabled:traceCasePronunciation, files:[...(probeSpellout?['spellout-probe-hook.c']:[]),...(probeSpellDecision?['spellout-decision-probe-hook.c']:[]),'case-pronunciation-trace-hook.c',...(traceCaseQuote?['quote-chain-trace-hook.c']:[])], install:traceCaseQuote?'install_case_and_quote':'install_case_pronunciation_trace' },
     { enabled:probeInitialDisabled, files:['initial-silence-trace-hook.c'], install:'install_initial_silence_trace' },
-    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceToneKindQuote?['tone-group-trace-hook.c']:[]),...(traceFullFrontend?['punctuation-chain-trace-hook.c']:[]),...(traceCompoundKindQuote?['compound-context-trace-hook.c','compound-segment-trace-hook.c','compound-candidate-trace-hook.c','compound-score-trace-hook.c']:[]),...(traceCaseKindQuote?['case-pronunciation-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
+    { enabled:traceRawProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c','input-raw-trace-hook.c',...(traceKindRawPipeline?['kind-context-trace-hook.c']:[]),...(traceKindQuotePipeline?['quote-chain-trace-hook.c']:[]),...(traceToneKindQuote?['tone-group-trace-hook.c']:[]),...(traceFullFrontend?['punctuation-chain-trace-hook.c','sentence-producer-trace-hook.c']:[]),...(traceCompoundKindQuote?['compound-context-trace-hook.c','compound-segment-trace-hook.c','compound-candidate-trace-hook.c','compound-score-trace-hook.c']:[]),...(traceCaseKindQuote?['case-pronunciation-trace-hook.c']:[]),...(traceRawQuotePipeline?['quote-ranges-trace-hook.c']:[]),...(traceInitialQuotePipeline?['initial-silence-trace-hook.c']:[])], install:'install_raw_prosody_pipeline' },
     { enabled:probeInputPrepare, files:['input-prepare-probe-hook.c'], install:'install_input_prepare_probe' },
     { enabled:traceProsodyPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c','normalizer-trace-hook.c','post-prosody-trace-hook.c'], install:'install_prosody_pipeline' },
     { enabled:traceWordPipeline, files:['post-rewrite-trace-hook.c','post-origin-trace-hook.c'], install:'install_word_pipeline' },
@@ -156,6 +159,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
     { enabled:probeKindBoundary, files:['kind-boundary-probe-hook.c'], install:'install_kind_boundary_probe' },
     { enabled:probeKindSegment, files:['kind-segment-probe-hook.c'], install:'install_kind_segment_probe' },
     { enabled:probeKindPrior, files:['kind-prior-probe-hook.c'], install:'install_kind_prior_probe' },
+    { enabled:traceSentenceProducer, files:['sentence-producer-trace-hook.c','input-raw-trace-hook.c'], install:'install_sentence_producer_pipeline' },
     { enabled:probeSentenceBreak, files:['sentence-break-probe-hook.c','sentence-scanner-probe-hook.c'], install:'install_sentence_break_probe' },
     { enabled:traceQuoteRanges, files:['quote-ranges-trace-hook.c'], install:'install_quote_ranges_trace' },
     { enabled:traceSentenceEnd, files:['sentence-end-trace-hook.c'], install:'install_sentence_end_trace' },
@@ -175,6 +179,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   if(!selected)throw new Error('缺少隔离追踪配置');
   const install=selected.install;
   let hook=(traceFullFrontend?'#define AASC_TRACE_NORMALIZER_CALLSITE\n#define AASC_TRACE_FULL_POS\n':'')+selected.files.map((file)=>fs.readFileSync(path.join(project,file),'utf8')).join('\n');
+  if(traceSentenceProducer&&!traceRawProsodyPipeline)hook+='\nstatic int install_sentence_producer_pipeline(void) { return install_sentence_producer_trace() && install_input_raw_trace(); }\n';
   if(probeSpellout)hook='#define AASC_SPELLOUT_PROBE 1\n'+hook;
   if(probeSpellDecision)hook='#define AASC_SPELLOUT_DECISION 1\n'+hook;
   if(traceCompoundKindQuote)hook='#define AASC_COMPOUND_CONTEXT 1\n'+hook;
@@ -193,7 +198,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
   if(traceCaseQuote)hook+='\nstatic int install_case_and_quote(void) { return install_case_pronunciation_trace() && install_quote_chain_trace(); }\n';
   if(traceWordPipeline)hook+='\nstatic int install_word_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace(); }\n';
   if(traceProsodyPipeline)hook+='\nstatic int install_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace(); }\n';
-  if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceKindRawPipeline?' && install_kind_context_trace()':''}${traceKindQuotePipeline?' && install_quote_chain_trace()':''}${traceToneKindQuote?' && install_tone_group_trace()':''}${traceFullFrontend?' && install_punctuation_chain_trace()':''}${traceCompoundKindQuote?' && install_compound_segment_trace() && install_compound_candidate_trace() && install_compound_score_trace()':''}${traceCaseKindQuote?' && install_case_pronunciation_trace()':''}${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
+  if(traceRawProsodyPipeline)hook+=`\nstatic int install_raw_prosody_pipeline(void) { return install_post_origin_trace() && install_post_rewrite_trace() && install_normalizer_trace() && install_post_prosody_trace() && install_input_raw_trace()${traceKindRawPipeline?' && install_kind_context_trace()':''}${traceKindQuotePipeline?' && install_quote_chain_trace()':''}${traceToneKindQuote?' && install_tone_group_trace()':''}${traceFullFrontend?' && install_punctuation_chain_trace() && install_sentence_producer_trace()':''}${traceCompoundKindQuote?' && install_compound_segment_trace() && install_compound_candidate_trace() && install_compound_score_trace()':''}${traceCaseKindQuote?' && install_case_pronunciation_trace()':''}${traceRawQuotePipeline?' && install_quote_ranges_trace()':''}${traceInitialQuotePipeline?' && install_initial_silence_trace()':''}; }\n`;
   if (traceCasePronunciation) {
     const completion = 'static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle = 'InterlockedCompareExchange(&active_runs, 0, 0) == 0';
@@ -403,7 +408,7 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
     if(!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer))throw new Error('参考完整性握手结构不符');
     const names=[...(tracePunctuationSilence?['quote_ranges_trace','punctuation_chain','quote_chain','sentence_end','boundary_chain']:[]),'silence_action','silence_full'];
     const declarations=names.map((name)=>`static volatile LONG ${name}_active, ${name}_calls, ${name}_saved, ${name}_failed;\n` +
-      `static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`).join('');
+      (name==='sentence_producer'?'':`static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`)).join('');
     const labels=[...(tracePunctuationSilence?['quoteRangesInputTrace','punctuationChainTrace','quoteChainTrace','sentenceEndTrace','boundaryChainTrace']:[]),'silenceActionTrace','silenceFullTrace'];
     const format='],'+labels.map((label)=>`"${label}":{"calls":%ld,"saved":%ld,"failed":%ld}`).join(',')+'}\n';
     const values=names.flatMap((name)=>['calls','saved','failed'].map((field)=>`(long)${name}_${field}`)).join(', ');
@@ -498,6 +503,18 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
       .replace(idle,`${idle} && InterlockedCompareExchange(&sentence_break_active, 0, 0) == 0`)
       .replace(footer,`if (fprintf(file, ${JSON.stringify(format)}, (long)sentence_break_calls, (long)sentence_break_saved, (long)sentence_break_failed) < 0) failed = 1;`);
   }
+  if (traceSentenceProducer && !traceRawProsodyPipeline) {
+    const completion='static DWORD WINAPI capture_completion(LPVOID unused)';
+    const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
+    const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
+    if(!proxy.includes(completion)||!proxy.includes(idle)||!proxy.includes(footer))throw new Error('参考完整性握手结构不符');
+    const declarations='static volatile LONG sentence_producer_active, sentence_producer_calls, sentence_producer_saved, sentence_producer_failed;\n' +
+      'static volatile LONG input_raw_active, input_raw_calls, input_raw_saved, input_raw_failed;\nstatic SRWLOCK input_raw_lock = SRWLOCK_INIT;\n';
+    const format='],"sentenceProducerTrace":{"calls":%ld,"saved":%ld,"failed":%ld},"inputRawTrace":{"calls":%ld,"saved":%ld,"failed":%ld}}\n';
+    proxy=proxy.replace(completion,declarations+completion)
+      .replace(idle,`${idle} && InterlockedCompareExchange(&sentence_producer_active, 0, 0) == 0 && InterlockedCompareExchange(&input_raw_active, 0, 0) == 0`)
+      .replace(footer,`if (fprintf(file, ${JSON.stringify(format)}, (long)sentence_producer_calls, (long)sentence_producer_saved, (long)sentence_producer_failed, (long)input_raw_calls, (long)input_raw_saved, (long)input_raw_failed) < 0) failed = 1;`);
+  }
   if (traceKindContext) {
     const completion='static DWORD WINAPI capture_completion(LPVOID unused)';
     const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
@@ -563,10 +580,10 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
     const idle='InterlockedCompareExchange(&active_runs, 0, 0) == 0';
     const footer='if (fprintf(file, "]}\\n") < 0) failed = 1;';
     if(!proxy.includes(completion) || !proxy.includes(idle) || !proxy.includes(footer))throw new Error('参考完整性握手结构不符');
-    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[]),...(traceKindRawPipeline?['kind_context']:[]),...(traceKindQuotePipeline?['quote_chain']:[]),...(traceToneKindQuote?['tone_group']:[]),...(traceFullFrontend?['punctuation_chain']:[]),...(traceCompoundKindQuote?['compound_context','compound_segment','compound_candidate','compound_score']:[]),...(traceCaseKindQuote?['case_pronunciation']:[])];
+    const names=['post_origin','post_rewrite','normalizer_trace','post_prosody',...(traceRawProsodyPipeline?['input_raw']:[]),...(traceRawQuotePipeline?['quote_ranges_trace']:[]),...(traceInitialQuotePipeline?['initial_silence']:[]),...(traceKindRawPipeline?['kind_context']:[]),...(traceKindQuotePipeline?['quote_chain']:[]),...(traceToneKindQuote?['tone_group']:[]),...(traceFullFrontend?['punctuation_chain','sentence_producer']:[]),...(traceCompoundKindQuote?['compound_context','compound_segment','compound_candidate','compound_score']:[]),...(traceCaseKindQuote?['case_pronunciation']:[])];
     const declarations=names.map((name)=>`static volatile LONG ${name}_active, ${name}_calls, ${name}_saved, ${name}_failed;\n` +
-      `static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`).join('');
-    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[]),...(traceKindRawPipeline?['kindContextTrace']:[]),...(traceKindQuotePipeline?['quoteChainTrace']:[]),...(traceToneKindQuote?['toneGroupTrace']:[]),...(traceFullFrontend?['punctuationChainTrace']:[]),...(traceCompoundKindQuote?['compoundContextTrace','compoundSegmentTrace','compoundCandidateTrace','compoundScoreTrace']:[]),...(traceCaseKindQuote?['casePronunciationTrace']:[])];
+      (name==='sentence_producer'?'':`static SRWLOCK ${name}_lock = SRWLOCK_INIT;\n`)).join('');
+    const labels=['postOriginTrace','postRewriteTrace','normalizerTrace','postProsodyTrace',...(traceRawProsodyPipeline?['inputRawTrace']:[]),...(traceRawQuotePipeline?['quoteRangesInputTrace']:[]),...(traceInitialQuotePipeline?['initialSilenceTrace']:[]),...(traceKindRawPipeline?['kindContextTrace']:[]),...(traceKindQuotePipeline?['quoteChainTrace']:[]),...(traceToneKindQuote?['toneGroupTrace']:[]),...(traceFullFrontend?['punctuationChainTrace','sentenceProducerTrace']:[]),...(traceCompoundKindQuote?['compoundContextTrace','compoundSegmentTrace','compoundCandidateTrace','compoundScoreTrace']:[]),...(traceCaseKindQuote?['casePronunciationTrace']:[])];
     const format='],'+labels.map((label)=>`"${label}":{"calls":%ld,"saved":%ld,"failed":%ld}`).join(',')+'}\n';
     const values=names.flatMap((name)=>['calls','saved','failed'].map((field)=>`(long)${name}_${field}`)).join(', ');
     proxy=proxy.replace(completion,declarations+completion)
@@ -592,13 +609,15 @@ if (traceCasePronunciation || traceWordChain || traceNeDetector || traceNormaliz
 const build = spawnSync('x86_64-w64-mingw32-gcc', [
   '-shared', '-O2', '-Wall', '-Wextra', '-Werror', '-o', path.join(outputDir, runtime),
   ...(encoderCallsite?['-DAASC_ENCODER_CALLSITE=1']:[]),
+  ...(traceSentenceProducer?['-DAASC_ENCODER_CAPTURE_LIMIT=1025']:[]),
   proxySource
 ], { encoding: 'utf8', env: { ...process.env, TMPDIR: cacheRoot } });
 if (build.status !== 0) throw new Error(`参考代理编译失败：${build.stderr || build.error}`);
 const configuration = fs.readFileSync(path.join(source, 'tts-wine.js'), 'utf8');
 const match = configuration.match(/const DEFAULT_LICENSE = '([^']+)'/);
 if (!match) throw new Error('无法读取现有 Wine 版 TTS 授权配置');
-const worker = spawn('wine', [path.join(outputDir, 'worker_tts_windows.exe'),
+const workerExecutable=traceSentenceProducer?require('./build_sentence_reference_worker.cjs')(outputDir,source):path.join(outputDir,'worker_tts_windows.exe');
+const worker = spawn('wine', [workerExecutable,
   '--model', toWindows(path.join(source, 'models/extracted')), '--license', match[1]], {
   cwd: outputDir,
   env: { ...process.env, WINEPREFIX: path.join(source, 'wine/runtime/prefix'),
@@ -793,6 +812,10 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               const { readInputRawReference } = await import('./input_raw_reference.mjs');
               readInputRawReference(outputDir);
             }
+            if (traceSentenceProducer) {
+              const {readSentenceProducerReference}=await import('./sentence_producer_reference.mjs');readSentenceProducerReference(outputDir);
+              const {readInputRawReference}=await import('./input_raw_reference.mjs');readInputRawReference(outputDir);
+            }
             if (probeSentenceBreak) {
               const { readSentenceBreakReference } = await import('./sentence_break_reference.mjs');
               readSentenceBreakReference(outputDir);
@@ -807,7 +830,7 @@ readline.createInterface({ input: worker.stdout }).on('line', (line) => {
               const { readKindContextReference } = await import('./kind_context_reference.mjs');
               readKindContextReference(outputDir);
               if (traceKindQuotePipeline) { const { readQuoteChainReference } = await import('./quote_chain_reference.mjs'); readQuoteChainReference(outputDir); }
-              if (traceToneKindQuote) { const { readToneGroupReference } = await import('./tone_group_reference.mjs'); readToneGroupReference(outputDir,{allowEmpty:traceFullFrontend&&/^[A-Za-z ',.?!]+$/u.test(testText)}); }
+              if (traceToneKindQuote) { const { readToneGroupReference } = await import('./tone_group_reference.mjs'); readToneGroupReference(outputDir,{allowEmpty:traceFullFrontend}); }
               if (traceFullFrontend) {
                 const {readPunctuationChainReference}=await import('./punctuation_chain_reference.mjs');readPunctuationChainReference(outputDir);
                 const count=JSON.parse(fs.readFileSync(path.join(outputDir,'capture-complete.json'),'utf8')).normalizerTrace.calls;

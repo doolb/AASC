@@ -94,3 +94,19 @@ test('拼平音素相同但分句位置不同不能通过', () => {
   assert.equal(result.chunksExact, false);
   assert.equal(result.exact, false);
 });
+
+test('长请求上限必须由同次清单显式声明，并按数值次序读取全部后段',()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'tts-reference-long-'));
+ try{
+  for(let run=1;run<=12;run++){
+   const stem=path.join(directory,`s1-r${run}-i00`),bytes=Buffer.alloc(4);bytes.writeInt32LE(run);
+   fs.writeFileSync(stem+'.json',JSON.stringify({name:'inputs',type:6,shape:[1,1],bytes:4}));fs.writeFileSync(stem+'.bin',bytes);
+  }
+  const file=path.join(directory,'capture-complete.json'),manifest={version:1,encoderLimit:20,unknown:0,sessions:[{session:1,runs:12,saved:12,failed:0}]};
+  fs.writeFileSync(file,JSON.stringify(manifest));assert.deepEqual(readReferenceCapture(directory,{requireComplete:true}).chunks,Array.from({length:12},(_,i)=>[i+1]));
+  for(const encoderLimit of [10,12,9,1026,'20']){
+   fs.writeFileSync(file,JSON.stringify({...manifest,encoderLimit}));assert.throws(()=>readReferenceCapture(directory,{requireComplete:true}),/采集上限/u);
+  }
+  fs.writeFileSync(file,JSON.stringify({...manifest,sessions:[{session:1,runs:13,saved:13,failed:0}]}));assert.throws(()=>readReferenceCapture(directory,{requireComplete:true}),/结束清单/u);
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});

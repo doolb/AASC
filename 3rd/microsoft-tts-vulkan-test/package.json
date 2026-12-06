@@ -222,6 +222,9 @@
     "probe:dll-sentence-words": "node probe_dll_sentence_machine.mjs --words",
     "compare:sentence-words": "node compare_sentence_words.mjs",
     "compare:sentence-scanner": "node compare_sentence_scanner.mjs",
-    "compare:sentence-scanner-expanded": "node compare_sentence_scanner_expanded.mjs"
+    "compare:sentence-scanner-expanded": "node compare_sentence_scanner_expanded.mjs",
+    "capture:sentence-producer": "node capture-reference.js --sentence-producer-trace",
+    "compare:sentence-producer": "node compare_sentence_producer.mjs",
+    "compare:plain-request-encoder": "node compare_plain_request_encoder.mjs"
   }
 }

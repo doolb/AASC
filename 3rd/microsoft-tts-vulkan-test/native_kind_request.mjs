@@ -25,6 +25,12 @@ import {createNativeContextPronunciation} from './native_context_pronunciation.m
 import {loadNativePhoneComparator} from './native_phone_compare.mjs';
 import {createNativeRnnPronunciationWriter} from './native_rnn_writeback.mjs';
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
+const segmentBase=(voice,speed,sourceBase)=>{
+  const normal=nativeWorkerSsmlTextOffset(voice,speed);
+  if(sourceBase===undefined)return normal;
+  if(!Number.isInteger(sourceBase)||sourceBase<normal||sourceBase>0xffffffff-65536)throw invalid();
+  return sourceBase;
+};
 /** 不读取原拆段的受限中文请求分段；其他输入明确拒绝。 */
 export function splitNativeKindRequest(text,{special}={}){
   // 默认短中文单段的普通标点不触发中途拆句；特殊词分支仍由原词表保护。
@@ -126,11 +132,11 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     }
     return english;
   };
-  const runEnglishRequest=(raw,{voice,speed}={})=>{
+  const runEnglishRequest=(raw,{voice,speed,sourceBase}={})=>{
     if(speed!==0)throw invalid();
     splitNativeEnglishKindRequest(raw,{special});
     getEnglish();
-    const base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
+    const base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
     const result=post.prepareProsody(source,{normalizerAttributesAbsent:true}),attributes=collectNativeKindAttributes(result);
     if(source!==raw||result.after.length!==1||result.prosodyWords.length!==1||result.prosodyWords[0]!==raw||attributes[0]!==null)throw invalid();
     const candidates=prepareNativeCrossPosCandidates(english.lexicon,raw,english.source,definitions,english.mapping);
@@ -141,9 +147,9 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     return [{source,base,post:result,tagged,words,encoded,classification:classifyNativeKindSentence(table,definitions,words)}];
   };
   // 仅处理调用方已拆出的单段，跨词发音、断句和声学输入仍未覆盖。
-  const runEnglishSegment=(raw,{voice,speed}={})=>{
+  const runEnglishSegment=(raw,{voice,speed,sourceBase}={})=>{
     if(typeof raw!=='string'||raw.length>127||!/[A-Za-z]/u.test(raw)||!/^[A-Za-z ,.?!]+$/u.test(raw)||speed!==0||voice!=='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)')throw invalid();
-    const english=getEnglish(),base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
+    const english=getEnglish(),base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true});
     const result=post.prepareProsody(source,{normalizerAttributesAbsent:true}),attributes=collectNativeKindAttributes(result);
     if(source!==raw||!result.prosodyWords.length||result.prosodyWords.length>64||attributes.some((attribute)=>attribute!==null))throw invalid();
     const tokens=result.prosodyWords.map((word)=>{
@@ -157,9 +163,9 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
   // 规范化来源桥先作为研究入口，不能用原分类词链充当独立输入。
-  const runPreparedSegment=(raw,{voice,speed,withPronunciations=false}={},mixed=false)=>{
+  const runPreparedSegment=(raw,{voice,speed,sourceBase,withPronunciations=false}={},mixed=false)=>{
     if(typeof raw!=='string'||!raw.length||raw.length>127||!(mixed?/^[A-Za-z\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%$]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
-    const base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
+    const base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
     const isEnglish=word=>mixed&&/^[A-Za-z]+(?:'[A-Za-z]+)*$/u.test(word);
     const tokenize=items=>items.map(word=>{
       const foreign=isEnglish(word.text),en=foreign?getEnglish():null;
@@ -195,7 +201,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
   };
   return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
-    run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},runSegments,
+    run(raw,{voice,speed,sourceBase}={}){return runSegment(raw,segmentBase(voice,speed,sourceBase));},runSegments,
     split(raw){return splitNativeKindRequest(raw,{special});},
     runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest,runEnglishSegment,runNormalizedSegment,runMixedSegment
   });

@@ -64,3 +64,23 @@ test('中英文普通单句共用同一串行线程和取消协议',async()=>{
   await assert.rejects(client.prepare('hello. world'),{status:422});
  }finally{await client.close();}
 });
+
+test('多段与单段共用队列，后段损坏不能交付部分结果并会重建线程',async()=>{
+ const {workers,client}=fixture();try{
+  const a=client.prepareChunks('甲。\n乙。'),b=client.prepare('丙');
+  assert.equal(workers[0].sent[0].chunks,true);const chunks=[[1,2],[3,4]];
+  workers[0].emit('message',{id:workers[0].sent[0].id,chunks,unitSpeed:true});assert.deepEqual(await a,[[1,2],[3,4]]);chunks[0][0]=9;
+  workers[0].reply([5]);assert.deepEqual(await b,[5]);
+  const c=client.prepareChunks('甲。乙。');workers[0].emit('message',{id:workers[0].sent.at(-1).id,chunks:[[1],[192]],unitSpeed:true});await assert.rejects(c,{status:503});
+  const d=client.prepareChunks('甲。乙。');workers[1].emit('message',{id:workers[1].sent[0].id,chunks:[[1],[2]],unitSpeed:true});assert.deepEqual(await d,[[1],[2]]);
+ }finally{await client.close();}
+});
+
+test('取消多段活跃请求销毁整个线程，下一多段请求不接收旧尾包',async()=>{
+ const {workers,client}=fixture();try{
+  const controller=new AbortController(),first=client.prepareChunks('甲。乙。',{signal:controller.signal}),rejected=assert.rejects(first,/已取消/u),second=client.prepareChunks('丙。丁。');
+  controller.abort();await rejected;assert.equal(workers[0].terminations,1);
+  workers[0].emit('message',{id:workers[0].sent[0].id,chunks:[[9]],unitSpeed:true});
+  workers[1].emit('message',{id:workers[1].sent[0].id,chunks:[[1],[2]],unitSpeed:true});assert.deepEqual(await second,[[1],[2]]);
+ }finally{await client.close();}
+});

@@ -1,3 +1,5 @@
+import{canPrepareNativePlainRequest}from'./native_plain_request_text.mjs';
+import{loadNativeSentenceLanguage}from'./native_sentence_language.mjs';
 import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
 /** 独立 CPU 中英文音素和韵律前端；模型质量仍需持续对照验收。 */
 import fs from 'node:fs';
@@ -47,7 +49,7 @@ export function parsePhoneTable(content) {
 export function loadPhoneTable(modelDir) {
   const table = parsePhoneTable(fs.readFileSync(path.join(modelDir, 'phones.txt'), 'utf8'));
   resources.set(table, { tone: loadChineseToneData(modelDir), nativeLexicon: loadNativeLexicon(modelDir), nativeLts: loadNativeLts(modelDir),
-    nativeSyllables: loadNativeSyllables(modelDir),modelDirectory:path.resolve(modelDir),hanContext:null });
+    nativeSyllables: loadNativeSyllables(modelDir),modelDirectory:path.resolve(modelDir),hanContext:null,sentenceLanguage:null });
   return table;
 }
 
@@ -178,6 +180,10 @@ export async function textToPhonemeChunksAsync(text, table, options = {}) {
   if(local?.modelDirectory&&(isNativeHanContextText(text)||isNativeNormalizedHanText(text)||isNativeEnglishPhraseText(text)||isNativeMixedContextText(text))){
     local.hanContext??=new NativeHanFrontendClient(local.modelDirectory);
     return [await local.hanContext.prepare(text,options)];
+  }
+  if(local?.modelDirectory&&canPrepareNativePlainRequest(text,local.sentenceLanguage??=loadNativeSentenceLanguage(local.modelDirectory))){
+    local.hanContext??=new NativeHanFrontendClient(local.modelDirectory);
+    return local.hanContext.prepareChunks(text,options);
   }
   const chunks = splitChunks(normalizeText(text));
   if (chunks.some((chunk) => /[^\p{Script=Han}\p{Script=Latin}0-9\s'.,!?;:。、…+$€£/%-]/u.test(chunk))) {

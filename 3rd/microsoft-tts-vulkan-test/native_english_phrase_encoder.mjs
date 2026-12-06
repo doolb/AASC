@@ -22,9 +22,9 @@ export function createNativeEnglishPhraseEncoder({classify,pronouncer,converter,
   }
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br1','br4','~'].map(id);
-  return Object.freeze({prepare(text,{voice=VOICE,speed=0}={}){
+  return Object.freeze({prepare(text,{voice=VOICE,speed=0,sourceBase}={}){
     if(!isNativeEnglishPhraseText(text)||voice!==VOICE||speed!==0)throw invalid();
-    const expected=text.match(/[A-Za-z]+|[,.!?]/gu),result=classify(text,{voice,speed});
+    const expected=text.match(/[A-Za-z]+|[,.!?]/gu),result=classify(text,{voice,speed,sourceBase});
     if(!result||!Array.isArray(result.words)||result.words.length!==expected.length||result.words.some((word,index)=>word.text!==expected[index]||!Number.isInteger(word.tag)||word.tag<0||word.tag>65535))throw invalid();
     const classified=result.classification?.words;
     if(!Array.isArray(classified)||classified.length!==expected.length||classified.some((word,index)=>word.text!==expected[index]||word.tag!==result.words[index].tag))throw invalid();

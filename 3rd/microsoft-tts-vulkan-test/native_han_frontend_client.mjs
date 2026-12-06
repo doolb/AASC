@@ -1,3 +1,4 @@
+import{isNativePlainContextRequest}from'./native_plain_request_text.mjs';
 import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
 /** 句内原文本前处理工作线程；有界排队、取消和故障重建，不阻塞HTTP线程。 */
 import {Worker} from 'node:worker_threads';
@@ -10,13 +11,15 @@ export class NativeHanFrontendClient{
     this.modelDirectory=modelDirectory;this.timeoutMs=timeoutMs;this.maxQueue=maxQueue;this.createWorker=createWorker;
     this.queue=[];this.active=null;this.worker=null;this.sequence=0;this.closed=false;
   }
-  prepare(text,{signal}={}){
+  prepare(text,options={}){return this.enqueue(text,options,false);}
+  prepareChunks(text,options={}){return this.enqueue(text,options,true);}
+  enqueue(text,{signal}={},multiple=false){
     if(this.closed)return Promise.reject(failure('原文本前处理已关闭',503));
-    if(!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text)&&!isNativeMixedContextText(text))return Promise.reject(failure('句内原文本前处理输入未覆盖'));
+    if(multiple?!isNativePlainContextRequest(text):!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text)&&!isNativeMixedContextText(text))return Promise.reject(failure('句内原文本前处理输入未覆盖'));
     if(signal?.aborted)return Promise.reject(failure('原文本前处理已取消'));
     if(this.queue.length>=this.maxQueue)return Promise.reject(failure('原文本前处理队列已满',503));
     return new Promise((resolve,reject)=>{
-      const entry={id:++this.sequence,text,signal,resolve,reject,done:false};
+      const entry={id:++this.sequence,text,signal,resolve,reject,multiple,done:false};
       entry.cancel=()=>this.cancel(entry,failure('原文本前处理已取消'));
       entry.timer=setTimeout(()=>this.cancel(entry,failure('原文本前处理超时',503)),this.timeoutMs);
       signal?.addEventListener('abort',entry.cancel,{once:true});this.queue.push(entry);this.pump();
@@ -45,9 +48,9 @@ export class NativeHanFrontendClient{
     if(worker!==this.worker)return;const entry=this.active;
     if(!entry||!message||message.id!==entry.id){this.failed(worker);return;}
     if(message.error===true){this.active=null;this.finish(entry,failure('原原文本前处理暂未覆盖此输入'));worker.unref();this.pump();return;}
-    const ids=message.ids;
-    if(!Array.isArray(ids)||!ids.length||ids.length>4096||ids.some(id=>!Number.isInteger(id)||id<0||id>=192)||message.unitSpeed!==true){this.failed(worker);return;}
-    this.active=null;this.finish(entry,null,[...ids]);worker.unref();this.pump();
+    const chunks=entry.multiple?message.chunks:[message.ids];
+    if(!Array.isArray(chunks)||!chunks.length||chunks.length>1024||chunks.some(ids=>!Array.isArray(ids)||!ids.length||ids.length>4096||ids.some(id=>!Number.isInteger(id)||id<0||id>=192))||chunks.reduce((sum,ids)=>sum+ids.length,0)>4096||message.unitSpeed!==true){this.failed(worker);return;}
+    this.active=null;this.finish(entry,null,entry.multiple?chunks.map(ids=>[...ids]):[...chunks[0]]);worker.unref();this.pump();
   }
   pump(){
     if(this.closed||this.active||!this.queue.length)return;
@@ -57,7 +60,7 @@ export class NativeHanFrontendClient{
         const worker=this.createWorker(new URL('./native_han_frontend_worker.mjs',import.meta.url),{workerData:{modelDirectory:this.modelDirectory},execArgv:process.execArgv.filter(arg=>!arg.startsWith('--input-type'))});
         this.worker=worker;worker.on('message',message=>this.receive(worker,message));worker.on('error',()=>this.failed(worker));worker.on('messageerror',()=>this.failed(worker));worker.on('exit',()=>this.failed(worker));
       }
-      this.worker.ref();this.worker.postMessage({id:entry.id,text:entry.text});
+      this.worker.ref();this.worker.postMessage({id:entry.id,text:entry.text,...(entry.multiple?{chunks:true}:{})});
     }catch{const worker=this.worker;if(worker)this.failed(worker);else{this.active=null;this.finish(entry,failure('原文本前处理线程启动失败',503));this.pump();}}
   }
   async close(){

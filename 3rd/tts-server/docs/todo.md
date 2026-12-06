@@ -19,3 +19,5 @@
   - 相关实现：`design/android-voiceprint-test-apk.md`；`spec/android-voiceprint-test-apk.md`；`task/2026-09-11_ASR测试APK原生页面接入Sherpa声纹UI.md`。
 
 - [ ] 独立 ASR 项目：Android 真机麦克风和 VAD、网页真实麦克风体验验收。
+
+- 进行中：普通plain多段80次真实回归已通过，继续复杂引号/标点、其他DOM、完整规范化/韵律、声学数值与长期稳定性验收；完成前保留Wine默认及CPU experimental。

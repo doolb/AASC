@@ -514,3 +514,9 @@ npm run compare:sentence-special-model -- <同次参考目录>
 全部句界结果及原词元轨迹由独立算法生成，不接收参考输出。当前基线164203条/568417词元及专项214061条连续/reset双路全通过，括号调用前后状态也逐项核验；99特殊词495变体没有Unicode跳过项。scanner实例保留引号和括号历史，reset依原148850清空；500前导空白会保留原内部偏移。Python31/Node428及HTTP10/任务6通过。
 
 这仍是研究入口；原plain/DOM请求生产器、完整混语规范化/韵律和服务拆段继续实施。Wine仍默认，CPU仍experimental，没有构建或发布Offline产物。
+
+### 原plain请求全段对照
+
+`npm run capture:sentence-producer` 保存原实际DOM/接口/游标及最终输入；`npm run capture:full-frontend` 现在同次包含这些记录和既有完整前端追踪。文本通过既有 `AASC_TTS_TEXT` 设置，保留首尾空白和CR/LF，最多1024码元。仅隔离参考使用Windows SDK/Wine；CPU运行时不加载DLL/SDK。
+
+`npm run compare:sentence-producer -- <目录>` 核验独立plain DOM与全部游标；`npm run compare:plain-request-encoder -- <完整参考目录>` 逐段核验来源/POS/韵律、音素及速度。零调用、半文件、缺段或到达声明采集上限均拒绝，不把原失败合成计为通过。其他音色/DOM/非默认分段配置仍在研究。

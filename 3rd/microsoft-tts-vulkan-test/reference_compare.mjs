@@ -6,19 +6,23 @@ import { performance } from 'node:perf_hooks';
 import { loadPhoneTable, textToPhonemeChunksAsync } from './text_frontend.mjs';
 
 export function readReferenceCapture(directory, { requireComplete = false } = {}) {
+  const completionPath = path.join(directory, 'capture-complete.json');
+  const completion=fs.existsSync(completionPath)?JSON.parse(fs.readFileSync(completionPath,'utf8')):null;
+  const encoderLimit=completion?.encoderLimit??10;
+  if(!Number.isInteger(encoderLimit)||encoderLimit<10||encoderLimit>1025)throw new Error('参考编码器采集上限无效');
   const chunks = [];
   const lastRuns = new Map();
   // 编码器可为一个请求执行多次，不能只比较第一句；根据元数据识别输入而非固定会话编号。
-  const files = fs.readdirSync(directory).filter((name) => /^s\d+-r\d+-i00\.json$/u.test(name)).sort();
+  const files = fs.readdirSync(directory).filter((name) => /^s\d+-r\d+-i00\.json$/u.test(name)).sort((a,b)=>Number(/^s(\d+)/u.exec(a)[1])-Number(/^s(\d+)/u.exec(b)[1])||Number(/-r(\d+)/u.exec(a)[1])-Number(/-r(\d+)/u.exec(b)[1]));
   for (const name of files) {
     const meta = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
     if (meta.name !== 'inputs') continue;
-    // 代理每个会话只保存前十次，触及上限不能证明后续没有被省略。
+    // 采集上限必须由同次完成清单声明；旧参考仍按十次保护。
     const [, session, runText] = /^s(\d+)-r(\d+)-i00\.json$/u.exec(name);
     const run = Number(runText);
     // 不同会话的文件名不能表示跨会话的真实调用顺序。
     if (lastRuns.size && !lastRuns.has(session)) throw new Error('参考存在多个编码器会话，无法确认调用顺序');
-    if (run >= 10) throw new Error('参考编码器触及采集上限，完整性未知');
+    if (run >= encoderLimit) throw new Error('参考编码器触及采集上限，完整性未知');
     if (run !== (lastRuns.get(session) || 0) + 1) throw new Error('参考编码器运行序号不连续');
     lastRuns.set(session, run);
     const count = meta.shape?.[1];
@@ -34,16 +38,14 @@ export function readReferenceCapture(directory, { requireComplete = false } = {}
     chunks.push(ids);
   }
   if (!chunks.length || chunks.flat().length > 4096) throw new Error('参考缺少有界编码器输入');
-  const completionPath = path.join(directory, 'capture-complete.json');
   let referenceComplete = false;
   if (fs.existsSync(completionPath)) {
-    const completion = JSON.parse(fs.readFileSync(completionPath, 'utf8'));
     const item = completion.sessions?.[0];
     if (completion.version !== 1 || completion.unknown !== 0 || !Array.isArray(completion.sessions) ||
         completion.sessions.length !== 1 || !item || !Number.isInteger(item.session) ||
         !Number.isInteger(item.runs) || !Number.isInteger(item.saved) || !Number.isInteger(item.failed) ||
         item.session !== Number([...lastRuns.keys()][0]) || item.runs !== chunks.length ||
-        item.runs < 1 || item.runs >= 10 || item.saved !== item.runs || item.failed !== 0) {
+        item.runs < 1 || item.runs >= encoderLimit || item.saved !== item.runs || item.failed !== 0) {
       throw new Error('参考结束清单与编码器采集不一致');
     }
     referenceComplete = true;

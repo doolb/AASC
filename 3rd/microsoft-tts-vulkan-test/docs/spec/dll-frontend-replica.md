@@ -3606,3 +3606,98 @@ validateEntries(entries):
 ```
 
 本阶段句界验证完成：实际164203条六字段及568417次词元轨迹一致；新增214061条双生命周期共428122次句界及调用前后括号栈全部一致，包含全BMP/0–51层嵌套和500–1024边界。实际CRT327680值及99特殊词495变体无跳过通过。Python31/Node428、HTTP10/任务6通过；同文本WAV哈希不变。完整原请求生产器/DOM分段及服务接入仍继续，不能把独立scanner通过当成任意文本、完整韵律或生产质量已完成。
+
+```text
+新增capture:sentence-producer隔离追踪：
+    验证固定DLL和0d7d40入口字节，记录每次真实调用的HRESULT
+    保存oldInterface(+68)/alternate(+88)布尔、当前节点kind、长度、当前文本偏移及afterSame
+    只按静态确认字段读取已初始化对象，不输出内存地址/文本/模型/授权
+    每调用独立编号文件，包含begin/end及complete尾部，active/calls/saved/failed并入结束握手
+    严格reader拒绝零调用、半文件、残留文件、坏范围和未结束清单
+    模式只可单独启用；复用既有capture-reference脚本，原有其他模式行为不变
+    为生产器长文本采集单独放宽1024码点上限，其他模式仍100
+后续按实际选择恢复0d7d40纯文本分段，再验证原前端来源/模型输入和现有CPU服务
+```
+
+```text
+生产器完整首调用参考：
+    新build_sentence_reference_worker.cjs复制现有Windows worker源码至当前隔离capture目录
+    在COM初始化后、speech config创建前显式LoadLibrary embedded/ORT并调用OrtGetApiBase
+    只用于sentence-producer参考模式，使用已有Windows SDK头/库编译独立副本
+    不修改原worker，不重置模型或运行计数，不混入预热请求；无授权写入源码/日志
+    proxy及所有hook初始化完成后才开始原SDK配置/首段预读，完整记录真实调用
+    对照原worker相同请求的WAV哈希，其他捕获模式继续既有worker路径
+```
+
+```text
+真实DOM链补充：
+    每次生产器调用前从self+38沿node+d8遍历，限制1024并拒绝环
+    保存kind、c4文本长度及仅对0/4/9文本节点保存b8 UTF16文本
+    对0/4/9静态确认的attribute-name只保存address/name/media枚举，不导出未知属性值
+    记录after节点在调用前链中的序号（或null），严格尾部计数及前后首节点一致性
+    两种启动方式元数据和WAV一致；先前初始化时机只是待排除假设，不能计漏采或完成
+```
+
+```text
+原生产器旧接口真实虚表：只记录0..30七个方法的模块内RVA，不调用未知方法
+    0d7d40实际调用+30仅清外层长度/结束标志、+08扫描、+10取长度、+18取结束标志
+    不能将无符号/虚表下标猜成函数0；已确认scan=148680，+30=148840只写20/24；真正reset=148850在虚表+20，不能混用
+    DOM链afterIndex与after状态分别保存，避免合并对象时覆盖after状态
+```
+
+```text
+生产器参考同时复用input-raw-trace，在实际消费者15e180读取最终每段原始XML文本
+    inputRawTrace独立active/calls/saved/failed完整握手，缺失/零调用不放行
+    原生产器自身DOM模式/游标与实际消费者文本分别核验，不能只看DLL局部函数输出
+```
+
+```text
+真实接口方法确认：[148520,148680,148820,148830,148850,1484d0,148840]
+    原worker每次synthesize新建synthesizer；请求间新初始化，单请求各段共享scanner引号/括号
+    0d7d40每次仅调用148840清外层length/flag，不清内部q/stack
+    独立producer每请求创建新scanner，并在next各次保持其状态，不把reset误放在每段
+```
+
+```text
+createNativeSentenceProducer(nodes,已核验晓晓语言):
+    当前先接受实际plain worker的0文本、6/7控制节点，其他DOM/attribute明确未覆盖
+    每请求新scanner，next各次保留其内部状态；+30只清外层，不调用真正reset
+    next入口仅跳过当前文本节点开头的LF/VT/CR/8d，再保存输出范围起点
+    遍历控制节点；文本调用原独立scanner，按结束标志追加非换行空白，限制总长500
+    结束标志或原剩余>=500即切段；跨节点总长>500时回退整个本节点贡献
+    段后节点为空/kind7/当前位置换行时写breakFlag=1，否则0
+    输出范围对应的纯文本和原decoded字符起止，入口已空返回status1
+    不读取任何参考输出；比较器核验每次before/after/afterSame/status、DOM后节点及实际inputRaw文本
+```
+
+### 多段原来源与原子返回伪代码
+
+```text
+CAPTURE full_frontend:
+  同次安装原producer + inputRaw + 既有词链/POS/发音/韵律追踪
+  校验每类calls=saved、failed=0及全部输出文件
+PREPARE plain_request(text):
+  nodes ← 原plain模板解码后的控制节点和文本节点
+  producer ← 每请求新建scanner；下段保持scanner状态
+  segments ← producer逐次返回非空范围，保留start/end和原空白
+  FOR segment IN segments:
+    sourceBase ← 原SSML前缀长度 + segment.start
+    若已验证段语法不覆盖：拒绝整个请求
+    encoded ← 对应原编码器(segment.text, sourceBase)
+  校验各段编号/速度及总音素数；一次返回完整chunks
+WORKER:
+  在原队列中执行整个请求，取消时终止线程并重新创建
+  保持已有单段返回契约；新增多段响应严格验证每段及总数
+```
+
+```text
+长请求参考完整性:
+  默认旧采集上限仍为10；多段参考编译时显式提高仅encoder的上限
+  完成清单写encoderLimit；reader验证范围、逐次连续编号、runs=saved=实际张量数、failed=0
+  decoder捕获仍限前10轮，不能随长请求倍增保存历史张量
+  到达任一声明上限不得当成完整对照通过
+```
+
+原plain多段验收（2026-12-06）：实际old接口为148520/148680/148820/148830/148850/1484d0/148840，old=1/alternate=0。结构前缀kind7、kind6再进入kind0文本；不是丢失首调用。实际CR逐码元转空格、LF保留，实体还原为原字符。生产器7成功请求（含500前导空白）通过；完整前端6请求/61段包括250码元/50段的来源、POS、类别、FCS、后端、韵律、第三声与全部编号/速度张量均一致。引号样本尚未覆盖；499个甲的500字首段原SDK自身返回80048028，不能计为质量通过。
+
+多段服务已接现有可取消线程和HTTP链，来源基址允许显式传入，单段接口兼容。正式模型80次回归通过，长文本74.5秒音频耗时10.87秒；单次本机观测不代表部署保证。Python31/Node441及HTTP10/任务6通过。普通多段完成项已移出待办，复杂韵律、未覆盖输入和声学差仍阻止Wine默认切换。

@@ -1,3 +1,7 @@
+/* 长文本只扩展编码器参考；解码器历史张量仍保持原采集上限。 */
+#ifndef AASC_ENCODER_CAPTURE_LIMIT
+#define AASC_ENCODER_CAPTURE_LIMIT 10
+#endif
 // 隔离参考进程使用的 ONNX Runtime 代理；记录每个模型前几次执行的输入输出。
 #include <windows.h>
 #include <stdint.h>
@@ -140,7 +144,7 @@ static void * __cdecl capture_run(void *session, const void *options, const char
         if(index>=0&&!save_encoder_caller(index+1,run,__builtin_return_address(0)))InterlockedIncrement(&sessions[index].encoder_failed);
 #endif
     }
-    if (index >= 0 && run <= 10)
+    if (index >= 0 && run <= (encoder ? AASC_ENCODER_CAPTURE_LIMIT : 10))
         for (size_t i = 0; i < in_count; ++i) {
             int saved = save_tensor(index + 1, run, 'i', i, in_names[i], inputs[i]);
             if (encoder && i == 0) {
@@ -150,7 +154,7 @@ static void * __cdecl capture_run(void *session, const void *options, const char
         }
     else if (encoder && index >= 0) InterlockedIncrement(&sessions[index].encoder_failed);
     void *status = original_run(session, options, in_names, inputs, in_count, out_names, out_count, outputs);
-    if (!status && index >= 0 && run <= 10)
+    if (!status && index >= 0 && run <= (encoder ? AASC_ENCODER_CAPTURE_LIMIT : 10))
         for (size_t i = 0; i < out_count; ++i) save_tensor(index + 1, run, 'o', i, out_names[i], outputs[i]);
     InterlockedDecrement(&active_runs);
     return status;
@@ -173,7 +177,7 @@ static DWORD WINAPI capture_completion(LPVOID unused)
     }
     FILE *file = fopen(temporary, "wb");
     if (!file) return 2;
-    int failed = fprintf(file, "{\"version\":1,\"unknown\":%ld,\"sessions\":[", (long)unknown_encoder_runs) < 0;
+    int failed = fprintf(file, "{\"version\":1,\"encoderLimit\":%d,\"unknown\":%ld,\"sessions\":[", AASC_ENCODER_CAPTURE_LIMIT, (long)unknown_encoder_runs) < 0;
     int first = 1;
     for (LONG i = 0; i < 16; ++i) {
         if (!sessions[i].encoder_runs) continue;
