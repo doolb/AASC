@@ -309,16 +309,21 @@ std::vector<OcrRect> db_extract_boxes(const std::vector<float>& prob, int w, int
             }
             float mean_p = static_cast<float>(sum_p / double(bw * bh));
             if (mean_p < 0.5f) continue;
-            // DB unclip 膨胀距离 = area * unclip_ratio / perimeter
-            float area = float(bw * bh);
-            float perim = 2.0f * float(bw + bh);
-            float pad = area * 1.6f / std::max(perim, 1.0f);
+            // 与 Android DbPostProcessor.expandAroundCenter 完全一致的中心 1.6x 等比外扩（保持框高宽比不变）
+            float cx = 0.5f * float(min_x + max_x + 1);
+            float cy = 0.5f * float(min_y + max_y + 1);
+            float half_w = 0.5f * float(bw) * 1.6f;
+            float half_h = 0.5f * float(bh) * 1.6f;
+            float x0_m = std::clamp(cx - half_w, 0.0f, float(w - 1));
+            float y0_m = std::clamp(cy - half_h, 0.0f, float(h - 1));
+            float x1_m = std::clamp(cx + half_w, 0.0f, float(w - 1));
+            float y1_m = std::clamp(cy + half_h, 0.0f, float(h - 1));
             float sx = float(orig_w) / float(w);
             float sy = float(orig_h) / float(h);
-            int ox0 = std::clamp(static_cast<int>(std::floor((min_x - pad) * sx)), 0, orig_w - 1);
-            int oy0 = std::clamp(static_cast<int>(std::floor((min_y - pad) * sy)), 0, orig_h - 1);
-            int ox1 = std::clamp(static_cast<int>(std::ceil((max_x + 1 + pad) * sx)), ox0 + 1, orig_w);
-            int oy1 = std::clamp(static_cast<int>(std::ceil((max_y + 1 + pad) * sy)), oy0 + 1, orig_h);
+            int ox0 = std::clamp(static_cast<int>(std::round(x0_m * sx)), 0, orig_w - 1);
+            int oy0 = std::clamp(static_cast<int>(std::round(y0_m * sy)), 0, orig_h - 1);
+            int ox1 = std::clamp(static_cast<int>(std::round(x1_m * sx)), ox0 + 1, orig_w);
+            int oy1 = std::clamp(static_cast<int>(std::round(y1_m * sy)), oy0 + 1, orig_h);
             if (ox1 - ox0 >= 4 && oy1 - oy0 >= 4) rects.push_back({ox0, oy0, ox1, oy1, mean_p});
         }
     }
