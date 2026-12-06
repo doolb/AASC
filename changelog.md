@@ -18,6 +18,11 @@
 
 ### Intel 桌面 LLM v2 推理内核
 
+- ✅ [2026-12-06] Android 端 `RemoteModelManager` 支持按文件 SHA-256 增量复用未变更权重，避免修改 `config.json` / `llm_config.json` 等小配置时触发 500 MB+ 整包重下。
+  - 修改 `src/apps/android-display/app/src/main/java/com/aasc/display/RemoteModelManager.kt`：新增 `tryReuseExistingFile`，准备 `staging` 目录时对当前 `directory` 中大小与 SHA-256 匹配的未变更文件优先经 `Files.createLink` 硬链接复用（失败降级 `copyTo`），跳过网络下载并保留完整原子回滚能力。
+  - 更新 `src/apps/android-display/app/src/test/java/com/aasc/display/RemoteModelManagerTest.kt` 新增 `incrementalUpdateReusesUnchangedWeightAndPreservesRollback` 单测，`./gradlew :app:testDebugUnitTest --tests "com.aasc.display.RemoteModelManagerTest"` 全部通过。
+  - 已从 `docs/todo.md` 移除对应待办条目，同步更新 `docs/design/desktop-gpu-inference.md` 与 `docs/spec/desktop-gpu-inference.md`；`release/offline-release-status.json` 中 `minApk` 保持 `true`。
+
 - ✅ [2026-12-06] 将自研视觉 Vulkan Compute 运行时升级为 `NC4HW4 + f16vec4` 布局（MNN VK-FP16 同款架构），同步补齐 OpenGL ES MRT4-FP16 后端与 ONNX `auto_pad`（`SAME_UPPER`/`SAME_LOWER`）支持。
   - 新增 5 个 `NC4HW4-FP16` Vulkan Compute 着色器：`3rd/tts-server/android-asr/vk_onnx/shaders/onnx_pack_nc4hw4.comp`、`onnx_conv2d_nc4hw4_f16.comp`（单线程 4 像素×4 通道权重复用 + 1×1 极速分支 + 零除法 + FP32 累加）、`onnx_conv2d_dw_nc4hw4_f16.comp`、`onnx_conv_transpose_nc4hw4_f16.comp`、`onnx_elem_pool_resize_nc4hw4_f16.comp`，并在 `scripts/ops/prepare-gpu-inference.js` 纳入 SPIR-V 编译与 `spirv-val` 校验。
   - 更新 `vision_vk_runtime.h/.cpp`（探测 `VK_KHR_shader_float16_int8` + `VK_KHR_16bit_storage`，支持则自动启用 `NC4HW4-FP16` 并仅在非 4D 算子边界按需 `pack/unpack`，旧硬件自动回退 NCHW FP32）、`vision_onnx_loader.h/.cpp`（解析 `auto_pad`）与 `vision_gles_runtime.cpp`（修复无内置 bias 卷积的 `uBias` 纹理单元冲突及 `auto_pad` 计算）。

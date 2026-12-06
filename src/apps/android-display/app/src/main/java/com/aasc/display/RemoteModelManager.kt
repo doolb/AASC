@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import java.nio.file.Files
 
 private val SHA256_PATTERN = Regex("[0-9a-fA-F]{64}")
 
@@ -112,6 +113,10 @@ class RemoteModelManager {
         try {
             model.files.forEach { modelFile ->
                 val destination = File(stagingDirectory, modelFile.name)
+                // 优先复用当前已安装目录中大小与 SHA-256 完全一致的文件，避免修改小配置时整包重下大权重。
+                if (tryReuseExistingFile(File(directory, modelFile.name), destination, modelFile)) {
+                    return@forEach
+                }
                 val relativePath = buildDownloadPath(
                     downloadPath,
                     encodePathSegment(model.id),
@@ -175,6 +180,26 @@ class RemoteModelManager {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun tryReuseExistingFile(existing: File, destination: File, modelFile: RemoteModelFile): Boolean {
+        if (!existing.isFile || existing.length() != modelFile.size || existing.length() <= 0L) return false
+        if (!ModelHash.matches(existing, modelFile.sha256)) return false
+        return try {
+            // staging 与当前目录位于同一父目录/文件系统，优先使用硬链接实现零拷贝与零额外磁盘占用，
+            // 同时不破坏旧目录引用，确保 replaceDirectory / rollbackInstall 原子回滚仍然安全。
+            Files.createLink(destination.toPath(), existing.toPath())
+            true
+        } catch (_: Exception) {
+            try {
+                destination.delete()
+                existing.copyTo(destination, overwrite = true)
+                destination.isFile && destination.length() == modelFile.size
+            } catch (_: Exception) {
+                destination.delete()
+                false
+            }
         }
     }
 

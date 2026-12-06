@@ -1,5 +1,10 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## Android 模型按文件 SHA-256 增量复用（2026-12-06）
+
+- `src/apps/android-display/app/src/main/java/com/aasc/display/RemoteModelManager.kt` 在 `ensureModel` 准备 `staging` 目录时新增 `tryReuseExistingFile`：对 `directory`（如 `active/`）中已存在且大小与 SHA-256 与远端清单完全一致的文件，跳过网络下载，优先使用 `Files.createLink` 创建同文件系统硬链接（零额外存储占用、毫秒级完成、不破坏旧目录 inode 以确保 `replaceDirectory`/`rollbackInstall`/`finalizeInstall` 原子回滚安全），底层文件系统不支持硬链接时自动降级为 `copyTo`。
+- 修改 `config.json` / `llm_config.json` 等小配置文件时，仅增量下载变更文件，不再触发 500 MB+ 大权重整包重下与持续 `llm.status` 进度回传；同时覆盖 LLM、ASR、声纹、YOLO 等所有走 `RemoteModelManager` 的模型。
+
 ## 修复长批推理队列误判超时与 Android 思考过滤心跳（2026-12-06）
 
 - 针对长时间并发批处理（如 `xargs`）或老手机 CPU 大图思考期间偶发 `LLM_REQUEST_TIMEOUT` 的问题：

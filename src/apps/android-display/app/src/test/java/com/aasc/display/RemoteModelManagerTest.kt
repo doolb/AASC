@@ -85,6 +85,85 @@ class RemoteModelManagerTest {
     }
 
     @Test
+    fun incrementalUpdateReusesUnchangedWeightAndPreservesRollback() {
+        val root = Files.createTempDirectory("aasc-remote-model-inc-").toFile()
+        val weightDownloads = AtomicInteger(0)
+        val configDownloads = AtomicInteger(0)
+        var weightBody = "large-llm-weight-payload-unchanged"
+        var configBody = """{"penalty":1.1}"""
+        val helper = ModelServerState(weightBody)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val path = exchange.requestURI.path
+            val bodyBytes = when (path) {
+                "/manifest" -> """
+                    {"status":"success","models":[{"id":"qwen","files":[
+                      {"name":"llm.mnn.weight","size":${weightBody.toByteArray().size},"sha256":"${helper.sha256(weightBody)}"},
+                      {"name":"config.json","size":${configBody.toByteArray().size},"sha256":"${helper.sha256(configBody)}"}
+                    ]}]}
+                """.trimIndent().toByteArray()
+                "/model/qwen/llm.mnn.weight" -> {
+                    weightDownloads.incrementAndGet()
+                    weightBody.toByteArray()
+                }
+                "/model/qwen/config.json" -> {
+                    configDownloads.incrementAndGet()
+                    configBody.toByteArray()
+                }
+                else -> null
+            }
+            if (bodyBytes == null) {
+                exchange.sendResponseHeaders(404, 0)
+                exchange.responseBody.close()
+            } else {
+                exchange.sendResponseHeaders(200, bodyBytes.size.toLong())
+                exchange.responseBody.use { it.write(bodyBytes) }
+            }
+        }
+        server.start()
+        try {
+            val manager = RemoteModelManager()
+            val directory = File(root, "active")
+            val first = manager.ensureModel(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                manifestPath = "/manifest",
+                downloadPath = "/model",
+                modelId = "qwen",
+                directory = directory
+            )
+            assertTrue(first.changed)
+            manager.finalizeInstall(first)
+            assertEquals(1, weightDownloads.get())
+            assertEquals(1, configDownloads.get())
+
+            // 仅修改 config.json，llm.mnn.weight 未变更，应直接复用而不触发重新下载
+            configBody = """{"penalty":1.1,"presence_penalty":1.0}"""
+            val second = manager.ensureModel(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                manifestPath = "/manifest",
+                downloadPath = "/model",
+                modelId = "qwen",
+                directory = directory
+            )
+            assertTrue(second.changed)
+            assertEquals(1, weightDownloads.get())
+            assertEquals(2, configDownloads.get())
+            assertEquals(weightBody, File(directory, "llm.mnn.weight").readText())
+            assertEquals(configBody, File(directory, "config.json").readText())
+
+            // 回滚后旧版 config.json 与复用过的 llm.mnn.weight 均保持完好
+            val restored = manager.rollbackInstall(second)
+            assertTrue(restored != null)
+            assertEquals("""{"penalty":1.1}""", File(directory, "config.json").readText())
+            assertEquals(weightBody, File(directory, "llm.mnn.weight").readText())
+        } finally {
+            server.stop(0)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsNonLoopbackHttpModelServer() {
         val manager = RemoteModelManager()
         val root = Files.createTempDirectory("aasc-remote-model-").toFile()

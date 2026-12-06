@@ -1,5 +1,21 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## Android 模型增量复用（按文件 SHA-256 硬链接复用未变更权重，2026-12-06）
+
+```text
+RemoteModelManager.ensureModel(...) (RemoteModelManager.kt)
+  → 准备同级 stagingDirectory (.active.staging)
+  → 遍历 model.files:
+      → existing = File(directory, modelFile.name)
+      → 若 tryReuseExistingFile(existing, destination, modelFile) 返回 true：
+          → 校验 existing.isFile && existing.length() == modelFile.size && ModelHash.matches(existing, modelFile.sha256)
+          → 优先 Files.createLink(destination.toPath(), existing.toPath())（零额外空间、毫秒级、保留原目录 inode 供原子回滚）
+          → 若文件系统不支持硬链接：降级 existing.copyTo(destination, overwrite = true)
+          → 跳过网络下载，不触发冗余进度回调
+      → 否则：仅增量下载变更文件 ModelDownloader.download(...)
+  → 校验 stagingDirectory 完整后原子 replaceDirectory；加载失败时 rollbackInstall 仍可无损恢复旧目录
+```
+
 ## 修复长批推理队列误判超时与 Android 思考过滤心跳（2026-12-06）
 
 ```text
