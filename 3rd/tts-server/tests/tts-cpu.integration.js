@@ -54,7 +54,15 @@ async function main() {
     const audio = Buffer.from(await response.arrayBuffer());
     assert.equal(audio.toString('ascii', 0, 4), 'RIFF');
     assert.equal(audio.readUInt32LE(24), 24000); assert.equal(audio.readUInt16LE(22), 1);
-    const record = { text, speed, ms: performance.now() - start, seconds: (audio.length - 44) / 48000 };
+    let dataBytes = null;
+    for (let offset = 12; offset + 8 <= audio.length;) {
+      const size = audio.readUInt32LE(offset + 4);
+      assert.ok(offset + 8 + size <= audio.length);
+      if (audio.toString('ascii', offset, offset + 4) === 'data') { dataBytes = size; break; }
+      offset += 8 + size + (size & 1);
+    }
+    assert.ok(Number.isInteger(dataBytes) && dataBytes > 0 && dataBytes % 2 === 0);
+    const record = { text, speed, ms: performance.now() - start, seconds: dataBytes / 48000 };
     report.cases.push(record);
     return { audio, record };
   };

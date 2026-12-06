@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const invalid = () => new Error('原第三声组参考无效或不完整');
-export function readToneGroupReference(directory) {
+export function readToneGroupReference(directory, {allowEmpty = false} = {}) {
   const trace = JSON.parse(fs.readFileSync(path.join(directory, 'capture-complete.json'), 'utf8')).toneGroupTrace;
-  if (!trace || !Number.isInteger(trace.calls) || trace.calls < 1 || trace.calls > 1024 || trace.saved !== trace.calls || trace.failed !== 0) throw invalid();
+  if (!trace || !Number.isInteger(trace.calls) || trace.calls < (allowEmpty === true ? 0 : 1) || trace.calls > 1024 || trace.saved !== trace.calls || trace.failed !== 0) throw invalid();
   const files = fs.readdirSync(directory).filter((name) => /^tone-group-\d+\.txt$/u.test(name));
   if (files.length !== trace.calls) throw invalid();
   return Array.from({length: trace.calls}, (_, index) => {

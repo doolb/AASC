@@ -3074,3 +3074,163 @@ closePhoneTable(table):
 关闭表先标记closed -> 阻止未创建/已关闭线程再次接单；15项前处理专项通过
 以上仍不证明任意文本、完整韵律、原Sonic或波形等价
 ```
+
+### 2026-12-06 原Sonic接回常驻worker伪代码
+
+```text
+validateRequest -> 1..64段音素，speed为-10..10整数，音素总数<=4096
+synthesizeRequest(engine,chunks,speed):
+    segments = 对各独立文本段串行engine.synthesize -> PCM WAV
+    原始音频总长>120秒 -> 明确错误
+    每段各自change_native_rate(segment,speed)，独立Sonic流/quality=1/原float32比例
+    拼接各段PCM，写原18字节fmt WAV；输出>16MiB -> 错误
+    不经FFmpeg、不拼接后整体变速、不从捕获推断正式段界
+mainWorker -> 调用同一合成入口，沿用id/WAV协议、固定失败错误和故障后退出重建
+同输入音频的21档/多段原版对照及并发独立流验证全部通过后保留实际结果
+未贯通原完整拆段/前处理或声音数值仍不同 -> 不改Wine默认
+```
+
+```text
+compareNativeRate(referencesManifest):
+    每条原参考必须完成清单有效，request.text/speed/voice与清单一致
+    同文本默认语速为base，编码器各段及所有速度张量必须相同
+    读取base声码器wave帧数与control(0/1/2)，按2闭合为段
+    段数必须等于编码器段数，帧数和必须等于base WAV帧数
+    仅在隔离比较器按这些原段界切base PCM，再各段Sonic并拼接
+    核验目标完整WAV字节；缺失/截断/模型输入变化/字节不同均失败
+    参考段界不进入正式CPU运行，仅用于验证语速分发算法
+```
+
+```text
+普通中文标点单段入口：汉字串 + 若干“中间标点/汉字串” + 可选单一终止标点
+    限127码元且排除原特殊词前缀；保留既有两句拆段及其拒绝边界
+    原输入映射后文本可变化（全角标点等长转换），词链拼接必须等于映射后文本
+    FCS/RNN读取包含标点的全部上下文，RNN按原展开把标点保留为模型符号
+    原分类kind=1且无发音 -> 标点；kind=0且每字音节对应 -> 普通汉字词
+projectDefaultProsody(classified,syllableCounts):
+    仅默认无锁/无special词，首静音固定由已验证模板构造
+    原applyNativePunctuationChain(tableCount0,sentenceType=终止问句判定,endMode0)
+    原applyNativeQuoteChain(emptyGroups,config10000)；保存beforeQuote供同次完整对照
+    原applyNativeSentenceEnd(endMode0) -> 最终每词state/level
+encoder：BOS/br0 -> 各普通词音节+br(state-1) -> 原标点符号+有后词时br0 -> stop
+    中文第三声/一不依旧按真实词作用范围，标点不混入音节组
+    同次核验原分类、后端、beforeQuote全部字段、第三声组及完整模型输入
+```
+
+```text
+原标点补充：冒号仍使前词br3并在后词前br0，但不输出punc:符号
+ASCII句点在原类别中保持kind0/无发音，韵律统计为0音节，声学仍输出punc.
+    不能强制把句点改成kind1来绕过原分类；句尾回退跳过其无发音指针
+尾部逗号原marker7、前词state5，仍保留punc,；按同次参考验证后纳入输入语法
+```
+
+```text
+原0dd1ec真实入口补查：首静音skip1/subtype=-1/attributeType=-1
+    普通词（含无发音ASCII句点）skip0/subtype=-1/attributeType=0
+    标点kind1 skip0/subtype取原分类值/attributeType=-1
+    sentenceType由本段终止问号判为1，其余普通声明句为0；需同次原入口验证
+    保留initial/processed/options供原标点阶段逐字段比较，不只对照最终声学结果
+```
+
+```text
+isNativeHanContextText：唯一的有界中文/普通标点语法，供请求拆段、编码器、线程客户端和异步前端共同复用
+    已通过原状态/模型对照的语法进入native线程，未知语法仍由现有路径或明确错误处理
+compareDefaultProsody：固定同次request/完整原编码器会话 -> 独立句内入口
+    逐字段比较原0dd1ec的options、before全部12字段、after全部12字段
+fullFrontendTrace：扩展既有raw管线一次同时采集kind/quote/tone/case/punctuation-chain
+    独立安装、计数、失败和结束清单一并校验；仅隔离Wine参考使用
+```
+
+```text
+Sonic系统库按进程缓存函数签名，音频流仍每段独立创建/销毁，不能缓存流状态
+    缺库异常不缓存；不让逐段find_library反复启动系统库查询进程
+```
+
+### 2026-12-06 英文普通单句状态桥伪代码
+
+```text
+isNativeEnglishPhraseText = <=127码元的ASCII字母词，以单空格或逗号加单空格分隔，可有一个末尾.!?
+prepareEnglishPhrase(text):
+    独立post/TN/跨语言POS -> 实际分类词链；文本与词元必须完整一致
+    普通英文词按整句POS取发音；混语/拼读/未知词委托原独立单词分支，失败不降级猜测
+    音节数 = 声学词内分隔符数+1；无发音标点为0
+    同一projectNativeDefaultProsody(classified,syllables) -> 全字段beforeQuote及最终state
+    BOS/br0 -> 每词phones/br(state-1) -> 实际标点/有后词时br0 -> stop
+    同次完整参考对照全词后端、全部beforeQuote字段、编码器与速度张量
+    先扩大研究器与回归覆盖，成功后再将该语法分发到现有可取消工作线程
+```
+
+```text
+既有可取消工作线程新增lazy英文单句编码器，与中文编码器共享请求排队/取消/故障重建协议
+    接收前由中英文普通单句共同谓词校验，返回仍为原ids/unitSpeed协议
+    同一音素表close销毁同一线程；英文取消不遗留独立子进程或模型实例
+    异步textToPhonemeChunksAsync只在已验证的普通单句语法命中时采用原路径
+```
+
+```text
+组合参考允许纯ASCII英文请求没有中文第三声函数调用：
+    仅显式allowEmpty，calls=0/saved=0/failed=0时返回空组；默认比较器仍要求正调用
+    组合采集的纯ASCII字母/空格/标点文本启用该选项，含汉字请求仍严格要求第三声记录
+    未保存、失败计数、损坏文件仍拒绝；不删除真实差异、不把失败清单改成成功
+```
+
+```text
+定位规范化结果写回的原函数：fullFrontend采集在1eff30钩子入口保存返回地址
+    原调用后在现有锁中追加模块内调用点RVA到独立文件，禁止记录绝对地址/授权
+    模块内范围与行数必须严格等于normalizerTrace完成计数；写入失败同计数失败
+    只在隔离组合采集启用，用调用点反汇编追查来源跨度/POS/实体属性继承
+```
+
+### 2026-12-06 规范化来源桥伪代码
+
+```text
+projectNativeNormalizedOrigins(post):
+    逐post.after严格关联原chain实体和normalization调用；保留完整来源start/sourceLength
+    无属性词 -> 复制text/tag，attribute=null
+    status1 -> 保留原词及实体attribute，不替换文本
+    status0 -> 每个无注解输出词建立新记录，复制来源与attribute
+        输出仅1词 -> 复制原tag；多词 -> tag=65535
+        非最后输出词记录normalizedContinues=true；最后为false
+    严格核验拼出的输出文本数组等于prosodyWords，所有调用恰消费一次
+runNormalizedSegment(raw):
+    原输入映射/post/TN -> 独立origins
+    有已提供tag的普通词保持固定候选；其余正常词典候选/原POS上下文
+    用最终tag查词典初始发音；保持原来源跨度构造完整kind词链
+    从同次参考比较每词全部字段、分类状态与0..20上下文属性
+    仅在此链及后续发音/韵律/声学均通过后才接入现有CPU前端
+```
+
+```text
+规范化汉字发音桥（先限已验证sp:cardinal/sp:date/sp:currency）：
+    每个成功输出带normalizedOrigin标记，未知实体不能借标记跳过校验
+    runNormalizedSegment(withPronunciations=true) -> 同一词典分段/FCS/RNN/CRF链
+    mapNativeKindPronunciations以独立origins逐项身份为依据，不能再按原post.after数量映射
+    默认韵律显式normalizedOrigins模式才允许上述实体属性；guardA来自原非最后输出保护
+    上下文汉字编码器prepareNormalized复用同一变调和声学构造；原始普通汉字入口不放宽
+    先比较同次原词链/后端/全部韵律字段/第三声组/模型输入，再扩大实际接口语法
+```
+
+```text
+CPU进程在模型分配前initialize_native_rate：校验本机Sonic及必要符号
+    缺库/符号错误 -> 固定fatal并退出，不发ready、不泄漏底层异常
+    成功 -> 原模型内存初始化 -> ready；请求继续每段独立创建音频流
+真实接口时长从实际WAV data块字节数计算，不能假定所有WAV头均44字节
+```
+
+```text
+原1e4662..1e4688无条件复制实体类别，不按cardinal/date/currency硬编码分支
+    成功原TN输出带normalizedOrigin时，接受其有界sp类别；不是任意外部scope授权
+    首三个类别验证后扩展measurement/time/ordinal等同一数据驱动路径，逐类原请求继续对照
+    缺失TN来源标记或非sp类别不能进入该发音桥，结构化注解仍明确拒绝
+```
+
+```text
+isNativeNormalizedHanText：<=127、含ASCII/全角数字的普通单句
+    仅汉字/数字/数值符号与普通弱标点，最多一个终止符；非末尾ASCII句点必须位于数字之间
+    请求拆段尚未完整恢复，该语法只进入单段prepareNormalized，不按模型参考猜段
+异步前处理/客户端/工作线程共用谓词：
+    数字普通单句 -> lazy中文编码器.prepareNormalized
+    原普通汉字 -> 同一编码器.prepare；普通英文 -> 英文编码器.prepare
+    单线程沿用有界队列、超时、取消、异常重建和关闭，无新增HTTP配置
+runNormalizedSegment输入允许全角数字，原prepareNativeInputText负责实际字符映射
+```

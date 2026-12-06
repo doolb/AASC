@@ -33,3 +33,13 @@ test('受限单组对照严格核验韵律词音节数和调用顺序', () => {
   assert.throws(() => assertToneQuoteSingleGroups([{lengths: [2, 1]}], quotes));
   assert.throws(() => assertToneQuoteSingleGroups([...calls].reverse(), quotes));
 });
+
+test('只有显式允许的完整零调用可为空，不接受残留文件或失败',()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aasc-tone-empty-'));
+ try{
+  const manifest={toneGroupTrace:{calls:0,saved:0,failed:0}},save=()=>fs.writeFileSync(path.join(directory,'capture-complete.json'),JSON.stringify(manifest));save();
+  assert.throws(()=>readToneGroupReference(directory));assert.deepEqual(readToneGroupReference(directory,{allowEmpty:true}),[]);
+  manifest.toneGroupTrace.failed=1;save();assert.throws(()=>readToneGroupReference(directory,{allowEmpty:true}));
+  manifest.toneGroupTrace.failed=0;save();fs.writeFileSync(path.join(directory,'tone-group-1.txt'),'unexpected');assert.throws(()=>readToneGroupReference(directory,{allowEmpty:true}));
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});

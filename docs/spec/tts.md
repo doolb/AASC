@@ -547,3 +547,15 @@ closeCpuService:
 42条原中文模型输入对照通过；127字HTTP边界/取消恢复通过
 任意规范化/完整韵律/原语速/音频数值及长期门槛未通过 -> 保留wine默认/experimental
 ```
+
+### 2026-12-06 普通单句与原语速服务接入伪代码
+
+```text
+现有textToPhonemeChunksAsync：正式资源且命中有界普通中文/数字/ASCII英文单句
+    -> 同一可取消工作线程 -> 独立原分词/TN来源/POS/发音/默认韵律 -> 原编号队列
+数字入口排除中途句号，内部ASCII小数点必须位于数字之间；未知分支明确422
+CPU worker启动：校验Sonic必要符号 -> 正式模型内存加载 -> ready
+各独立文本段推理 -> 分别Sonic quality1/原21档float32比例 -> 拼接PCM -> fmt18 WAV
+缺库/符号或模型初始化失败 -> 固定fatal，不回传底层诊断或授权
+原默认Wine及CPU experimental保持；任意文本/复杂拆段/音频质量未全部通过不切换默认
+```

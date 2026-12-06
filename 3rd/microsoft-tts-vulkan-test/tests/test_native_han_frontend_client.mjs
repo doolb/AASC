@@ -54,3 +54,12 @@ test('关闭回收活跃和排队请求，不再接受输入',async()=>{
  const checks=[assert.rejects(a,{status:503}),assert.rejects(b,{status:503})];await client.close();await Promise.all(checks);
  assert.equal(workers.length,1);assert.equal(workers[0].terminations,1);await assert.rejects(client.prepare('丙'),{status:503});
 });
+
+test('中英文普通单句共用同一串行线程和取消协议',async()=>{
+ const {workers,client}=fixture();try{
+  const first=client.prepare('hello, world.'),second=client.prepare('你好，世界。');
+  workers[0].reply([1]);assert.deepEqual(await first,[1]);assert.equal(workers.length,1);
+  assert.equal(workers[0].sent[1].text,'你好，世界。');workers[0].reply([2]);assert.deepEqual(await second,[2]);
+  await assert.rejects(client.prepare('hello. world'),{status:422});
+ }finally{await client.close();}
+});

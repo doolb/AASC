@@ -1,6 +1,7 @@
 """受限原版语速研究；使用系统 Sonic，不调用 Wine 或微软 Linux SDK。"""
 import ctypes
 import ctypes.util
+from functools import lru_cache
 import io
 import struct
 import sys
@@ -18,6 +19,7 @@ _RATES = tuple(map(float.fromhex, (
 _MAX_FRAMES = 24000 * 60 * 30
 
 
+@lru_cache(maxsize=1)
 def _load_sonic():
     """只加载本机共享库；缺少库或必要符号时报告可处理的错误。"""
     name = ctypes.util.find_library('sonic')
@@ -41,6 +43,11 @@ def _load_sonic():
         return library
     except (AttributeError, OSError) as error:
         raise RuntimeError('Sonic 动态库不可用或缺少必要函数') from error
+
+
+def initialize_native_rate():
+    """在服务就绪之前核验系统语速依赖，不分配共享的音频流。"""
+    _load_sonic()
 
 
 def _read_pcm(audio, max_frames=_MAX_FRAMES):

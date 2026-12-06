@@ -1,10 +1,10 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {createNativeTwoEnglishWordsEncoder} from '../native_two_english_words_encoder.mjs';
 const fixture=(overrides={})=>createNativeTwoEnglishWordsEncoder({
-  classify:(text)=>({words:text.split(' ').map((word)=>({text:word,tag:1}))}),
+  classify:(text)=>{const words=text.split(' ').map(word=>({text:word,tag:1,kind:0,subtype:8,normalSkip:0,sourceSpanNodes:0,groupFirst:-1,attribute:null}));return {words,classification:{words}};},
   pronouncer:{prepare:()=>({sourceIds:[1,2,3,4],backendIds:[5,6,7,8]})},
   converter:{entries:[{id:1,name:'H'},{id:2,name:'EH'},{id:3,name:'1'},{id:4,name:'L'}]},
-  phoneTable:new Map([['-bos-',1],['br0',2],['hh',3],['eh1',4],['l',5],['br1',6],['br4',7],['~',8]]),...overrides
+  phoneTable:new Map([['-bos-',1],['br0',2],['hh',3],['eh1',4],['l',5],['br1',6],['br4',7],['~',8],['-',9]]),...overrides
 });
 test('两个独立词连接原边界与全一速度',()=>{
   const result=fixture().prepare('hello world');

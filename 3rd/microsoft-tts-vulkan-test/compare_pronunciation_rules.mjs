@@ -33,6 +33,6 @@ try{
     }
     assert.equal(at,calls.length,'原RNN结束事件缺少');assert.equal(pending.length,0,'原RNN比较未闭合');
   }
-  const quote=readQuoteChainReference(directory);assert.equal(quote.length,1);const actual=quote[0].before.filter(word=>word.kind===0).map(word=>word.pronCodes),mapped=mapNativeKindPronunciations(result,loadNativePhoneMapping(models)).map(word=>word.ids);assert.deepEqual(actual,mapped,'原最终后端音素不一致');
+  const quote=readQuoteChainReference(directory);assert.equal(quote.length,1);const actual=quote[0].before.filter(word=>word.kind===0&&word.pronNonempty).map(word=>word.pronCodes),mapped=mapNativeKindPronunciations(result,loadNativePhoneMapping(models)).map(word=>word.ids);assert.deepEqual(actual,mapped,'原最终后端音素不一致');
   console.log(JSON.stringify({words:result.words.length,attributes:attributes.length,rewrites:writes.length,crfRewrites:crf.length,rnnRewrites:rnn.length,rnnTrace,fallbackTrace,fallbackRewrites:fallback.length,matched:true,scope:'同次POS/FCS属性/写回/后端；未据此验收任意韵律或音频等价'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

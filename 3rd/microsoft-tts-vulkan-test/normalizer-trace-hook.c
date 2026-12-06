@@ -4,6 +4,9 @@ static NormalizerTraceFn original_normalizer_trace;
 
 static int __cdecl trace_normalizer_call(void *self, const wchar_t *text, const wchar_t *scope, void *attributes, void *list)
 {
+#ifdef AASC_TRACE_NORMALIZER_CALLSITE
+    uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+#endif
     InterlockedIncrement(&normalizer_trace_active);
     InterlockedIncrement(&normalizer_trace_calls);
     int status = original_normalizer_trace(self, text, scope, attributes, list);
@@ -45,6 +48,18 @@ static int __cdecl trace_normalizer_call(void *self, const wchar_t *text, const 
         if (ferror(file)) failed = 1;
         if (fclose(file) != 0) failed = 1;
     }
+#ifdef AASC_TRACE_NORMALIZER_CALLSITE
+    if(!failed){
+        uintptr_t base=(uintptr_t)GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+        if(!base||caller<base+0x1000||caller>=base+0x2e0000)failed=1;
+        else{
+            snprintf(filename,sizeof(filename),"%s\\normalizer-callsites.txt",directory);
+            FILE *site=fopen(filename,"ab");
+            if(!site)failed=1;
+            else{if(fprintf(site,"rva=%lx\n",(unsigned long)(caller-base))<0||ferror(site))failed=1;if(fclose(site)!=0)failed=1;}
+        }
+    }
+#endif
     if (failed) InterlockedIncrement(&normalizer_trace_failed);
     else InterlockedIncrement(&normalizer_trace_saved);
     ReleaseSRWLockExclusive(&normalizer_trace_lock);

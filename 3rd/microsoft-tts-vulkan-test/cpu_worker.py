@@ -4,13 +4,13 @@ import base64
 import io
 import json
 import os
-import subprocess
 import sys
 import wave
 
 import numpy as np
 
 from cpu_engine import CpuEngine, prepare_inputs
+from native_rate import change_native_rate, change_native_rate_segments, initialize_native_rate
 
 
 def wav_bytes(samples):
@@ -25,22 +25,26 @@ def wav_bytes(samples):
 
 
 def change_speed(audio, speed):
-    """参考表明速度在模型之后生效；用有界 atempo 链保留音高。"""
-    if speed == 0:
-        return audio
-    factor = max(1 / 3, 1 + speed / 10)
-    filters = []
-    while factor < 0.5:
-        filters.append('atempo=0.5')
-        factor /= 0.5
-    filters.append(f'atempo={factor:.9f}')
-    result = subprocess.run(
-        [os.environ.get('TTS_CPU_FFMPEG', 'ffmpeg'), '-v', 'error', '-nostdin', '-i', 'pipe:0',
-         '-af', ','.join(filters), '-f', 's16le', '-ac', '1', '-ar', '24000', 'pipe:1'],
-        input=audio, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
-    if not result.stdout or len(result.stdout) > 16 * 1024 * 1024 - 44:
+    """同一PCM段使用原float32 Sonic参数；不调用外部变速进程。"""
+    result = change_native_rate(audio, speed)
+    if not result or len(result) > 16 * 1024 * 1024:
         raise ValueError('语速处理输出无效')
-    return wav_bytes(np.frombuffer(result.stdout, dtype='<i2').astype(np.float32) / 32767)
+    return result
+
+
+def synthesize_request(engine, chunks, speed):
+    """每个独立声码器段各自变速；拼接时保留原段界和原WAV格式。"""
+    segments, frames = [], 0
+    for chunk in chunks:
+        samples = engine.synthesize(chunk)
+        frames += samples.size
+        if frames > 24000 * 120:
+            raise ValueError('音频长度超过限制')
+        segments.append(wav_bytes(samples))
+    result = change_native_rate_segments(segments, speed)
+    if len(result) > 16 * 1024 * 1024:
+        raise ValueError('语速处理输出无效')
+    return result
 
 
 def validate_request(request):
@@ -67,9 +71,10 @@ def emit(value):
 def main():
     # 不回显异常、环境、底层库诊断，防止授权和模型路径进入服务日志。
     try:
+        initialize_native_rate()
         engine = CpuEngine(os.environ['TTS_CPU_MODEL_DIR'], os.environ['AASC_TTS_MODEL_LICENSE'])
     except Exception:
-        emit({'type': 'fatal', 'error': 'CPU 模型初始化失败，请检查模型、环境授权和 Python 依赖'})
+        emit({'type': 'fatal', 'error': 'CPU 初始化失败，请检查模型、环境授权和 Python/Sonic 依赖'})
         return 1
     emit({'type': 'ready'})
     while True:
@@ -82,11 +87,7 @@ def main():
         try:
             request = json.loads(line)
             chunks, speed = validate_request(request)
-            audio = [engine.synthesize(chunk) for chunk in chunks]
-            samples = np.concatenate(audio)
-            if samples.size > 24000 * 120:
-                raise ValueError('音频长度超过限制')
-            result = change_speed(wav_bytes(samples), speed)
+            result = synthesize_request(engine, chunks, speed)
             emit({'id': request['id'], 'audio': base64.b64encode(result).decode('ascii')})
         except Exception:
             # 模型异常后重建整个进程，确保下个请求不继承任何损坏状态。

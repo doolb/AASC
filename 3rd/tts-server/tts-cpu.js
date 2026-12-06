@@ -140,7 +140,7 @@ class CpuWorker {
     const child = this.child;
     if (!child || this.killTimer) return;
     const terminate = (signal) => {
-      // Linux 上同时清理语速处理的 FFmpeg 子进程；Windows 使用子进程句柄。
+      // Linux 上回收独立 worker 的进程组；Windows 使用子进程句柄。
       try {
         if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal);
         else child.kill(signal);

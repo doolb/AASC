@@ -1,5 +1,7 @@
 /** 句内中文前处理工作线程；有界排队、取消和故障重建，不阻塞HTTP线程。 */
 import {Worker} from 'node:worker_threads';
+import {isNativeHanContextText,isNativeNormalizedHanText}from'./native_han_request_text.mjs';
+import {isNativeEnglishPhraseText}from'./native_english_request_text.mjs';
 const failure=(message,status=422)=>Object.assign(new Error(message),{status});
 export class NativeHanFrontendClient{
   constructor(modelDirectory,{timeoutMs=20000,maxQueue=32,createWorker=(url,options)=>new Worker(url,options)}={}){
@@ -9,7 +11,7 @@ export class NativeHanFrontendClient{
   }
   prepare(text,{signal}={}){
     if(this.closed)return Promise.reject(failure('中文前处理已关闭',503));
-    if(typeof text!=='string'||!text.length||text.length>127||!/^[\u4e00-\u9fa5]+$/u.test(text))return Promise.reject(failure('句内中文前处理输入未覆盖'));
+    if(!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text))return Promise.reject(failure('句内中文前处理输入未覆盖'));
     if(signal?.aborted)return Promise.reject(failure('中文前处理已取消'));
     if(this.queue.length>=this.maxQueue)return Promise.reject(failure('中文前处理队列已满',503));
     return new Promise((resolve,reject)=>{

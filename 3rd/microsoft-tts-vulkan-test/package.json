@@ -206,6 +206,9 @@
     "probe:dll-phone-compare": "node probe_dll_frontend.mjs phone-compare",
     "probe:dll-rnn-writeback": "node probe_dll_frontend.mjs rnn-writeback",
     "compare:han-context-encoder": "node compare_han_context_encoder.mjs",
-    "probe:dll-han-fallback": "node probe_dll_frontend.mjs han-fallback"
+    "probe:dll-han-fallback": "node probe_dll_frontend.mjs han-fallback",
+    "compare:native-rate": "node compare_native_rate.mjs",
+    "compare:default-prosody": "node compare_default_prosody.mjs",
+    "capture:full-frontend": "node capture-reference.js --full-frontend-trace"
   }
 }

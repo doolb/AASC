@@ -15,7 +15,8 @@ import {assertNativeEncoderReference} from './native_encoder_reference.mjs';
 const project=path.dirname(fileURLToPath(import.meta.url));
 const decode=(hex)=>{if(hex.length%4||hex.length>32768||/[^0-9a-f]/u.test(hex))throw new Error('原规范化追踪编码无效');let text='';for(let i=0;i<hex.length;i+=4)text+=String.fromCharCode(parseInt(hex.slice(i,i+4),16));return text;};
 try{
-  const independent=process.argv.includes('--independent'),pronunciations=process.argv.includes('--pronunciations'),english=process.argv.includes('--english'),englishSegment=process.argv.includes('--english-segment'),args=process.argv.slice(2).filter((arg)=>!['--independent','--pronunciations','--english','--english-segment'].includes(arg));
+  const normalizedSegment=process.argv.includes('--normalized-segment'),independent=process.argv.includes('--independent'),pronunciations=process.argv.includes('--pronunciations'),english=process.argv.includes('--english'),englishSegment=process.argv.includes('--english-segment'),args=process.argv.slice(2).filter((arg)=>!['--independent','--pronunciations','--english','--english-segment','--normalized-segment'].includes(arg));
+  if(normalizedSegment&&(english||independent||pronunciations||englishSegment))throw new Error('规范化比较仅覆盖单段词链');
   if(englishSegment&&(english||independent||pronunciations))throw new Error('英文单段比较不包含独立断句或发音');
   if(english&&(!independent||!pronunciations))throw new Error('英文对照要求独立拆段和音素核验');
   if(pronunciations&&!independent)throw new Error('音素对照要求独立拆段');
@@ -30,7 +31,8 @@ try{
   if(independent&&!english&&JSON.stringify(pipeline.split(request.text))!==JSON.stringify(raw))throw new Error('独立拆段与原请求不一致');
   if(english&&(raw.length!==1||raw[0]!==request.text))throw new Error('原英文请求段落不一致');
   if(englishSegment&&(raw.length!==1||raw[0]!==request.text))throw new Error('原英文单段请求不一致');
-  const results=englishSegment?[pipeline.runEnglishSegment(raw[0],{voice,speed:request.speed})]:english?pipeline.runEnglishRequest(request.text,{voice,speed:request.speed}):independent?pipeline.runRequest(request.text,{voice,speed:request.speed}):pipeline.runSegments(raw,{voice,speed:request.speed});
+  if(normalizedSegment&&(raw.length!==1||raw[0]!==request.text))throw new Error('原规范化请求不是单段');
+  const results=normalizedSegment?[pipeline.runNormalizedSegment(raw[0],{voice,speed:request.speed})]:englishSegment?[pipeline.runEnglishSegment(raw[0],{voice,speed:request.speed})]:english?pipeline.runEnglishRequest(request.text,{voice,speed:request.speed}):independent?pipeline.runRequest(request.text,{voice,speed:request.speed}):pipeline.runSegments(raw,{voice,speed:request.speed});
   const expectedNormalizations=readNormalizerTraceLines(directory,{allowEmpty:true}).map((line)=>{
     const m=/^status=(-?\d+) attrs=(\d+) scope=([0-9a-f]*) text=([0-9a-f]*) count=(\d+)((?: word=[0-9a-f]*)*)$/u.exec(line);
     if(!m||![0,1].includes(Number(m[1]))||Number(m[2])!==0)throw new Error('原规范化含未覆盖状态或属性');

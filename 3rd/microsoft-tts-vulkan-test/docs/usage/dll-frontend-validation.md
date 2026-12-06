@@ -20,7 +20,7 @@ npm run compare:reference -- .cache/references.json ../tts-server/models/extract
 
 probe 还需要 MinGW；版本不符会在调用内部函数前拒绝。reference 列表为本地 JSON 数组，每项包含 text 和 directory（capture 输出的参考目录）。差分会读取全部编码器分句，完整匹配才退出 0。输出报告区分词界、声调和音素差异；实验不支持某项输入也会报告失败。
 
-模型语言资源仍留在授权模型目录，CPU 服务自动只读加载 ChineseToneData、EnUS 属性词典、LTS 及原音节化。缺少原资源时保留有限兼容路径，损坏则报错。运行时不执行 DLL，不需要 Wine；FFmpeg 用于非零语速，eSpeak NG 只用于缺资源或未支持拉丁字符的 IPA 兼容。
+模型语言资源仍留在授权模型目录，CPU 服务自动只读加载 ChineseToneData、EnUS 属性词典、LTS 及原音节化。缺少原资源时保留有限兼容路径，损坏则报错。运行时不执行 DLL，不需要 Wine；系统libsonic用于原21档语速，启动时校验必要函数，eSpeak NG 只用于缺资源或未支持拉丁字符的 IPA 兼容。
 
 不要提交 .cache 内的工具、探针、反编译、PDB、参考张量或 WAV，不打印环境授权。Ghidra/JDK 仅供本机静态研究，不属于生产依赖。
 
@@ -439,3 +439,24 @@ npm run compare:single-han-encoder -- .cache/reference-实际目录
 单字/单词研究编码器改为精确POS初选后使用FCS/CRF最终音素，覆盖MM轻声及原第三声。未覆盖FCS属性、实体scope、数字/一不/重复字等仍拒绝。RNN正阈值词不能转普通CRF；当前仅在独立RNN验证不写回时保留原音素，有效候选会明确返回整句回填未覆盖（如当前“难、乐”），不静默给出旧读音。原完整RNN核心仍保留，后续继续接通回填。
 
 本阶段28请求/48词通过103次FCS属性、18次规则覆盖及6次CRF覆盖对照；16个中文单字/单词的后端和声学/速度张量一致。8个正式模型CPU样本均与Wine同长，相关0.98951–0.99999969、无削波，串行重放一致；52–85ms仅为声学推理耗时，不包含前端/资源加载。该结果不消除其他词已存在的300/600采样或同长波形差异，完整前端与生产验收仍未完成，Wine仍默认。
+
+### 2026-12-06 普通单句与原语速
+
+CPU实验服务已将普通中文标点、普通ASCII英文单句以及数字普通单句接到同一个可取消原上下文线程，限127码元；支持范围由独立来源及状态校验约束。数字输入使用原TN和规范化来源，不能把规范化后的词重新当作原文分词。未覆盖的实体注解、缩写标点、非ASCII英文、复杂混语与结构化语法仍需继续恢复。
+
+语速依赖系统`libsonic`，服务在ready前检查必要函数，每文本段使用独立Sonic流及原21档float32比例/quality1，随后拼接PCM。参考工具保留在隔离Wine环境，运行时不调用DLL。
+
+```sh
+AASC_TTS_TEXT='很难，行不行？' npm run capture:full-frontend
+npm run compare:han-context-encoder -- <同次参考目录>
+npm run compare:default-prosody -- <同次参考目录>
+AASC_TTS_TEXT='今天是2026年12月5日。' npm run capture:full-frontend
+npm run compare:kind-raw-pipeline -- <同次参考目录> --normalized-segment
+npm run compare:han-context-encoder -- <同次参考目录> --normalized
+npm run compare:default-prosody -- <同次参考目录> --normalized
+AASC_TTS_TEXT='Read the record and record the result.' npm run capture:full-frontend
+npm run compare:english-phrase -- <同次参考目录>
+npm run compare:native-rate -- <本机参考清单JSON>
+```
+
+组合参考对纯英文允许中文第三声零调用，但完整性计数、残留文件和其他阶段仍严格核验；含汉字输入继续要求第三声调用。规范化调用点仅保存模块内RVA，用于阅读原写回函数。所有参考/模型/授权/音频只保留忽略缓存。完整默认韵律或模型输入一致不等于波形等价，Wine仍默认。

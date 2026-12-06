@@ -10,6 +10,8 @@ import { loadNativeLts } from './native_lts.mjs';
 import { loadNativeLexicon } from './native_lexicon.mjs';
 import { loadNativeSyllables } from './native_syllables.mjs';
 import {NativeHanFrontendClient} from './native_han_frontend_client.mjs';
+import {isNativeHanContextText,isNativeNormalizedHanText}from'./native_han_request_text.mjs';
+import {isNativeEnglishPhraseText}from'./native_english_request_text.mjs';
 import { contextualReadings, resourceNeutralPositions, wordTones, chineseWords, splitProsodyText } from './prosody.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
@@ -172,7 +174,7 @@ function chunksToIds(chunks, table, resolved) {
 export async function textToPhonemeChunksAsync(text, table, options = {}) {
   const local=resources.get(table);
   if(local?.closed)throw Object.assign(new Error('文本前处理已关闭'),{status:503});
-  if(local?.modelDirectory&&typeof text==='string'&&text.length>0&&text.length<=127&&/^[\u4e00-\u9fa5]+$/u.test(text)){
+  if(local?.modelDirectory&&(isNativeHanContextText(text)||isNativeNormalizedHanText(text)||isNativeEnglishPhraseText(text))){
     local.hanContext??=new NativeHanFrontendClient(local.modelDirectory);
     return [await local.hanContext.prepare(text,options)];
   }

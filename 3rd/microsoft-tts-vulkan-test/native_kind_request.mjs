@@ -1,4 +1,7 @@
 import {createNativeHanLexicalFallback} from './native_han_lexical_fallback.mjs';
+import {projectNativeNormalizedOrigins}from'./native_normalized_origins.mjs';
+import {selectNativePronunciation}from'./native_lexicon.mjs';
+import {isNativeHanContextText}from'./native_han_request_text.mjs';
 /** 普通中文请求到类别词链的研究组合；按原工作者SSML模板计算来源起点。 */
 import {prepareNativeInputText} from './native_input_prepare.mjs';
 import {loadNativePostPipeline} from './native_post_pipeline.mjs';
@@ -23,6 +26,11 @@ import {createNativeRnnPronunciationWriter} from './native_rnn_writeback.mjs';
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
 /** 不读取原拆段的受限中文请求分段；其他输入明确拒绝。 */
 export function splitNativeKindRequest(text,{special}={}){
+  // 默认短中文单段的普通标点不触发中途拆句；特殊词分支仍由原词表保护。
+  if(isNativeHanContextText(text)&&special){
+    const words=text.match(/[\u4e00-\u9fa5]+/gu);if(!words||special.entries.some(entry=>words.some(word=>word.startsWith(entry))))throw invalid();
+    return [text];
+  }
   if(typeof text!=='string'||!special||text.length>499||!/^[\u4e00-\u9fa5]+(?:[。！][\u4e00-\u9fa5]+)?[。！]?$/u.test(text))throw invalid();
   if(/^[\u4e00-\u9fa5]+$/u.test(text)){
     const scan=projectNativeSingleWordBreak(text,{special});if(scan.length!==text.length||scan.flag!==0)throw invalid();return [text];
@@ -40,12 +48,14 @@ export function splitNativeEnglishKindRequest(text,{special}={}){
 }
 /** 将独立词性候选转换为原后端码；未覆盖的词对象明确拒绝。 */
 export function mapNativeKindPronunciations(result,mapping){
-  if(!result||!result.post||!Array.isArray(result.post.after)||!Array.isArray(result.tagged)||result.post.after.length!==result.tagged.length||!mapping||typeof mapping.convert!=='function')throw invalid();
-  const output=[];
+  if(!result||!result.post||!Array.isArray(result.post.after)||!Array.isArray(result.tagged)||(result.origins??result.post.after).length!==result.tagged.length||!mapping||typeof mapping.convert!=='function')throw invalid();
+  const output=[],sourceWords=result.origins??result.post.after;
+  if(!Array.isArray(sourceWords)||sourceWords.length!==result.tagged.length)throw invalid();
   for(let i=0;i<result.tagged.length;i++){
-    const initial=result.tagged[i],word=result.pronunciations?.[i]??initial,text=result.post.after[i]?.text;
+    const initial=result.tagged[i],word=result.pronunciations?.[i]??initial,text=sourceWords[i]?.text;
     if(!initial||initial.word!==text||!word||word.word!==text||result.pronunciations!==undefined&&(!Array.isArray(result.pronunciations)||result.pronunciations.length!==result.tagged.length||word.tag!==initial.tag||word.initialPhones!==initial.phones))throw invalid();
     if(text==='。'||text==='！'||text==='!')continue;
+    if(/^[,.!?;:、…]$/u.test(text)&&result.classification?.words?.[i]?.text===text&&(result.classification.words[i].kind===1||text==='.'&&result.classification.words[i].kind===0)&&word.phones===null)continue;
     if(typeof text!=='string'||!/^[\u4e00-\u9fa5]+$/u.test(text)||typeof word.phones!=='string'||!word.phones.length)throw invalid();
     const source=Array.from({length:word.phones.length},(_,index)=>word.phones.charCodeAt(index)),mapped=mapping.convert(source);
     if(!mapped||mapped.status!==0||mapped.truncated||!Array.isArray(mapped.ids)||!mapped.ids.length)throw invalid();
@@ -81,7 +91,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       const rnnWriteback=createNativeRnnPronunciationWriter({lexicon,converter,comparator});
       let rnn=null;
       const rnnCandidates=(words)=>{
-        if(words.some(word=>!word||!/^[\u4e00-\u9fa5]+$/u.test(word.text)||word.scope||word.kind!==0||word.language!==2052))throw invalid();
+        if(words.some(word=>!word||!/^(?:[\u4e00-\u9fa5]+|[\p{P}])$/u.test(word.text)||word.scope||word.kind!==0||word.language!==2052))throw invalid();
         rnn??=loadNativePolyphonyRnn(directory);if(!rnn)throw invalid();
         const flattened=flattenNativePolyphonyTokens(words),predictions=rnn.predictDetails(flattened.symbols);
         if(predictions.length!==flattened.symbols.length)throw invalid();
@@ -145,12 +155,25 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
+  // 规范化来源桥先作为研究入口，不能用原分类词链充当独立输入。
+  const runNormalizedSegment=(raw,{voice,speed,withPronunciations=false}={})=>{
+    if(typeof raw!=='string'||!raw.length||raw.length>127||!/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u.test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
+    const base=nativeWorkerSsmlTextOffset(voice,speed),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
+    const origins=projectNativeNormalizedOrigins(result);
+    const tokens=origins.map(word=>({word:word.text,tag:word.tag===65535?definitions.defaultTag:word.tag,kind:word.tag===65535?0:3,...prepareNativePosCandidates(lexicon,word.text,definitions)}));
+    const tagged=tagNativePosTokens(tokens,definitions,rules).map(token=>({...token,phones:selectNativePronunciation(lexicon.pronunciations(token.word),token.tag)}));
+    const words=origins.map((word,index)=>({...word,language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
+    const output={source,base,post:result,origins,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
+    if(!withPronunciations)return output;
+    const pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(words,tagged),fcsPronunciations=pronunciation.rules.prepare(words,lexicalPronunciations);
+    return {...output,lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
+  };
   const runSegments=(segments,{voice,speed}={})=>{
     const offsets=nativeWorkerSsmlSegmentOffsets(segments,voice,speed);return segments.map((raw,index)=>runSegment(raw,offsets[index]));
   };
   return Object.freeze({modelSize:table.byteLength,defaultTag:definitions.defaultTag,
     run(raw,{voice,speed}={}){return runSegment(raw,nativeWorkerSsmlTextOffset(voice,speed));},runSegments,
     split(raw){return splitNativeKindRequest(raw,{special});},
-    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest,runEnglishSegment
+    runRequest(raw,options){return runSegments(splitNativeKindRequest(raw,{special}),options);},runEnglishRequest,runEnglishSegment,runNormalizedSegment
   });
 }

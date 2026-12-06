@@ -1,5 +1,7 @@
-/** 受限英文短句的声学输入研究；不承担完整韵律或服务。 */
+/** 普通英文单句的独立分类、上下文发音及默认韵律；结构化输入仍需独立验证。 */
 import fs from 'node:fs';import path from 'node:path';
+import {projectNativeDefaultProsody}from'./native_default_prosody.mjs';
+import {isNativeEnglishPhraseText}from'./native_english_request_text.mjs';
 import {nativeEnglishToPhones} from './english_frontend.mjs';
 import {loadNativeKindRequestPipeline} from './native_kind_request.mjs';
 import {loadNativeCrossWordPronouncer} from './native_cross_word_pronunciation.mjs';
@@ -21,11 +23,11 @@ export function createNativeEnglishPhraseEncoder({classify,pronouncer,converter,
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br1','br4','~'].map(id);
   return Object.freeze({prepare(text,{voice=VOICE,speed=0}={}){
-    if(typeof text!=='string'||text.length>127||voice!==VOICE||speed!==0)throw invalid();
-    const plain=/^[A-Za-z]+(?: [A-Za-z]+){1,5}$/u.test(text),punctuation=plain?null:/^([A-Za-z]+)(,?) ([A-Za-z]+)([.!?]?)$/u.exec(text);
-    if(!plain&&!punctuation)throw invalid();
-    const expected=plain?text.split(' '):[punctuation[1],...(punctuation[2]?[punctuation[2]]:[]),punctuation[3],...(punctuation[4]?[punctuation[4]]:[])],result=classify(text,{voice,speed});
+    if(!isNativeEnglishPhraseText(text)||voice!==VOICE||speed!==0)throw invalid();
+    const expected=text.match(/[A-Za-z]+|[,.!?]/gu),result=classify(text,{voice,speed});
     if(!result||!Array.isArray(result.words)||result.words.length!==expected.length||result.words.some((word,index)=>word.text!==expected[index]||!Number.isInteger(word.tag)||word.tag<0||word.tag>65535))throw invalid();
+    const classified=result.classification?.words;
+    if(!Array.isArray(classified)||classified.length!==expected.length||classified.some((word,index)=>word.text!==expected[index]||word.tag!==result.words[index].tag))throw invalid();
     const words=[],phones=[];
     for(const word of result.words.filter((item)=>/^[A-Za-z]+$/u.test(item.text))){
       const kind=specialKind?specialKind(word.text):null;if(![null,'mixed','spellout','fallback'].includes(kind))throw invalid();
@@ -43,12 +45,19 @@ export function createNativeEnglishPhraseEncoder({classify,pronouncer,converter,
       let converted;try{converted=nativeEnglishToPhones(labels);}catch{throw invalid();}
       phones.push(converted.map(id));words.push(Object.freeze({text:word.text,tag:word.tag,kind:'ordinary',sourceIds:Object.freeze([...selected.sourceIds]),backendIds:Object.freeze([...selected.backendIds])}));
     }
-    const ids=[boundary[0],boundary[1]];for(let index=0;index<phones.length;index++){
-      if(index){if(punctuation?.[2])ids.push(id('br3'),id('punc,'),boundary[1]);else ids.push(boundary[2]);}ids.push(...phones[index]);
+    let spokenIndex=0;
+    const syllables=expected.map((word)=>/^[A-Za-z]+$/u.test(word)?1+phones[spokenIndex++].filter(value=>value===id('-')).length:0);
+    const prosody=projectNativeDefaultProsody(classified,syllables),ids=[boundary[0],boundary[1]];
+    spokenIndex=0;
+    for(let index=0;index<expected.length;index++){
+      if(syllables[index]){
+        const state=prosody.words[index].state;if(![2,3,4,5].includes(state))throw invalid();
+        ids.push(...phones[spokenIndex++],id(`br${state-1}`));continue;
+      }
+      ids.push(id(`punc${expected[index]}`));if(syllables.slice(index+1).some(Boolean))ids.push(boundary[1]);
     }
-    ids.push(boundary[3]);if(punctuation?.[4])ids.push(id(`punc${punctuation[4]}`));ids.push(boundary[4]);
-    if(ids.length>4096)throw invalid();
-    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words)});
+    ids.push(boundary[4]);if(ids.length>4096)throw invalid();
+    return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),prosodyBeforeQuote:prosody.beforeQuote,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
   }});
 }
 export function loadNativeEnglishPhraseEncoder(directory){
