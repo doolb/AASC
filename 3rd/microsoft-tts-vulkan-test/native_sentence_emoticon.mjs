@@ -1,10 +1,11 @@
-/** 原1b5eb4表情预识别的ASCII和受限常用汉字路径。 */
+/** 原1b5eb4表情预识别；只查询原实际读取位置的旧版字符类。 */
+import {nativeSentenceCharacter} from './native_sentence_character.mjs';
 const invalid=()=>new Error('原句子表情识别输入无效或未覆盖');
 const fullwidthAlpha=(code)=>code>=0xff21&&code<=0xff3a||code>=0xff41&&code<=0xff5a;
 const fullwidthDigit=(code)=>code>=0xff10&&code<=0xff19;
-const alpha=(code)=>code>=65&&code<=90||code>=97&&code<=122||code>=0x4e00&&code<=0x9fa5||fullwidthAlpha(code);
+const alpha=(code)=>Number.isInteger(code)&&code>=0&&code<=65535&&(nativeSentenceCharacter(code)&16)!==0;
 const digit=(code)=>code>=48&&code<=57;
-const alnum=(code)=>alpha(code)||digit(code)||fullwidthDigit(code);
+const alnum=(code)=>Number.isInteger(code)&&code>=0&&code<=65535&&(nativeSentenceCharacter(code)&20)!==0;
 const mouthMask=0x10008210500081n;
 export const nativeSentenceEmoticonPunctuation=Object.freeze([0x3001,0x3002,0x3008,0x3009,0x300a,0x300b,0x300c,0x300d,0x300e,0x300f,0x3010,0x3011,0xff01,0xff08,0xff09,0xff0c,0xff0e,0xff1a,0xff1b,0xff1f,0x2018,0x2019,0x201c,0x201d,0x2026]);
 const punctuation=new Set(nativeSentenceEmoticonPunctuation);
@@ -14,7 +15,7 @@ export function isNativeSentenceEmoticonText(text){
   return true;
 }
 export function matchNativeSentenceEmoticon(text,index=0){
-  if(typeof text!=='string'||!text.length||text.length>499||!isNativeSentenceEmoticonText(text)||!Number.isInteger(index)||index<0||index>=text.length)throw invalid();
+  if(typeof text!=='string'||!text.length||text.length>65536||text.includes('\0')||!Number.isInteger(index)||index<0||index>=text.length)throw invalid();
   let remaining=text.length-index,current=text.charCodeAt(index),cursor=index+1;
   if(remaining<3||current!==0x3a){
     if(current===0x3e||current===0x7d){remaining--;if(!remaining)return 0;current=text.charCodeAt(cursor++);}

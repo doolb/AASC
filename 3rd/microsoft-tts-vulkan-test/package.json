@@ -210,6 +210,9 @@
     "compare:native-rate": "node compare_native_rate.mjs",
     "compare:default-prosody": "node compare_default_prosody.mjs",
     "capture:full-frontend": "node capture-reference.js --full-frontend-trace",
-    "compare:mixed-context-encoder": "node compare_mixed_context_encoder.mjs"
+    "compare:mixed-context-encoder": "node compare_mixed_context_encoder.mjs",
+    "prepare:sentence-unicode": "node build_sentence_unicode.mjs",
+    "probe:dll-sentence-character": "node probe_dll_sentence_character.mjs",
+    "probe:dll-sentence-machine": "node probe_dll_sentence_machine.mjs"
   }
 }

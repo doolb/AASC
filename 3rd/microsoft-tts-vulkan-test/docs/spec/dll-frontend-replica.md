@@ -3336,3 +3336,69 @@ mixedContextEncoder使用最终ids/backendIds，分别核验初始phones与conte
 原1a812c/1a83xx谓词：仅ASCII A-Z折叠，非ASCII保持原码元
     人工原参考334793项全部严格比较，移除旧未覆盖跳过逻辑
 ```
+
+### 原句子词元状态机伪代码（继续实施）
+
+```text
+projectSentenceToken(text,index,mode,resource,state):
+    验证有界UTF16输入、当前位置、模式与资源
+    按原1b7018顺序处理EOF、NUL、500位置、完整代理对、换行和表情
+    非字母数字/引号等条件下先查原特殊词资源，优先级不能改为全串最长前缀
+    原固定字符类/空白/私有标志、括号、引号、点号、运算符/货币等先于普通词
+    普通词调用独立词内状态机：保存起点、候选边界、属性、回退位置及原资源查询
+    保持end与token.length不同情况（预读/回退/EOF），不得只按文本切片猜测
+    未覆盖状态仍明确拒绝；未验证前不将研究入口用于正式服务分段
+原对照：每项status/type/start/length/attribute/flags/end及实际调用mode都严格一致
+    原参考不进入独立运行；原追踪有失败、缺尾或未覆盖项均单独记录
+```
+
+```text
+公开Unicode3.0属性生成（非微软模型/捕获资源）：
+    校验UnicodeData-3.0.0和PropList-3.0.0的固定SHA256，解析First/Last范围
+    upper=Lu|Lt；lower=Ll|Lt；alphabetic=PropList Alphabetic|Ideographic
+    digit=PropList Decimal Digit；space=PropList White space
+    仅保存上述公开属性的合并范围和来源摘要，附Unicode版权许可
+独立句子字符分类：
+    >=256使用公开属性；alpha增加泰文e46/e48-e4c/e4e；digit增加b2/b3/b9
+    <256按原ASCII/Latin1范围分别判定大写/小写/数字(包含分数)/空白
+    原数字表和ASCII数值前缀谓词不同，不混用
+    逐65536码元与原真实分支位及1b5bc4/1b5c6c符号谓词对照
+```
+
+```text
+表情与特殊词查找共享独立旧字符类：
+    表情不再按整串字符白名单阻止调用，只在原实际读取位置查询alpha/alnum
+    数值前缀排除仅接受低256短表的十进制digit（排除分数/上标），保留原0x14掩码区别
+    特殊词baseMatch的边界以原codeClass的alpha|digit判断，UTF16不改变
+    保持原二分区间/最长已匹配和括号alternative逻辑，不用JS正则或最长前缀重写
+    隔离探针加入全部非零BMP码元的字母/数字/边界上下文，逐项比较
+```
+
+```text
+研究词元入口与旧受限投影并存，完整逐状态验收前不改变服务分段：
+    newMachine(text,index,{mode,special,groupBrackets,caseState})
+    先实现入口及全部固定符号；普通词委托wordMachine，未覆盖状态明确抛错
+    caseState记录原输入74/78的大写/小写观察值，不混同输出属性
+    独立人工语言对象探针提供有界固定词表/布尔选项，直接调用原1b7018
+    同时核验token七字段和输入大小写状态；探针仅在隔离参考进程运行
+点号路径1b917e：
+    保存fallbackEnd，按原四状态推进相邻点/旧字符类空白与预读
+    保持2/3点与间隔点串的原回退位置、type12/8/9，不用简单重复标点正则
+```
+
+```text
+人工空资源词内状态继续：state0/10普通字、state60数字、61数字分隔后、66数字转字母
+    state60读数字保持，点/逗号/短横/冒号保存边界后进入61；其他进入66重看同一码元
+    state61读数字回60；连续点按原预读，否则退一个码元进入66
+    state66读字母/下划线转10；读点消费后返回type4/status1；其他终止或明确未覆盖
+    state10保留数字属性、软连字/不换行连字、下划线及原大小写观察优先级
+    字母点号、撇号和括号依赖后续尚未移植状态，继续明确拒绝
+    人工空资源路径不冒充实际非空特殊词资源语义；后者待原提供器/回退顺序复刻后验收
+```
+
+```text
+数字扩展对照定位原出口状态：内部首分隔符fallbackIndex在start与end之间时
+    原8ee*尝试完整特殊词查找；空资源未命中返回status1，即使type仍为3
+    不能将所有type3都当status0；记录fallbackIndex并保留状态语义
+    分隔符回退使end==fallbackIndex时不触发该出口查询
+```

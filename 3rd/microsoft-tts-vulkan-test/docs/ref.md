@@ -30,3 +30,5 @@
 - 原输出可共享节点；`dll-tn-prefix-reference.c`按指针去重为有界节点图，避免重复展开。独立来源图是语义研究结构，不声称复刻原内存布局或候选顺序。
 
 进一步静态核对0x14ef8c（空来源）、0x14f064/0x14f3b4（共享森林构造）、0x1515cc（后序节点列表）、0x151734（展开规模）、0x1518f0（代价窗口）、0x151990（代价比较）及0x1519b4（总剪枝）。x64指令确认目标规模1500..2000、最多10轮；常量0x4ae0d8为float32 2，0x4adf3c为0.5。原先仅保留同分来源的理解已修正：0x14bf40/0x14baac保留不同前驱的高代价替代路径。静态定位不等于剪枝已通过独立动态验收。
+
+- [Unicode3.0 UnicodeData](https://www.unicode.org/Public/3.0-Update/UnicodeData-3.0.0.txt) 与 [PropList](https://www.unicode.org/Public/3.0-Update/PropList-3.0.0.txt)：独立句子字符属性的公开来源，SHA-256固定在生成器及生成数据中；仅取旧版公开属性范围，附带data/UNICODE-LICENSE.txt。分类差异以本机原DLL全65536码元对照为准，不保存其私有原表或捕获输出。

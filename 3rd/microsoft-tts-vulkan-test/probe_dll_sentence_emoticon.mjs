@@ -31,6 +31,11 @@ try{
     for(const [text,index] of [[`:${wide}a`,0],[`:D${wide}甲`,0],[`:)${wide}！`,0],[`:)${wide}甲`,0],[`:\\${wide}`,0],[`8/${wide}`,0],[`甲:)${wide}。`,1],[`${wide}:)甲`,1]])cases.push({text,index});
   }
   for(const text of [':-))','x:-) ','x://a','x:12','x:DA','x>:) ','x8/2','x;-)!'])cases.push({text,index:1});
+  // 全码元边界覆盖旧版字母/数字与补充平面代理单元；不依赖宿主Unicode推断。
+  for(let code=1;code<=65535;code++){
+    const unit=String.fromCharCode(code);
+    for(const text of [`:D${unit}a`,`:D${unit}!`,`:\\${unit}`,`:${unit}2`,`8/${unit}`,`:)${unit}`])cases.push({text,index:0});
+  }
   const hex=(text)=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i).toString(16).padStart(4,'0')).join('');
   const input=cases.map(({text,index})=>`${index} ${hex(text)}`).join('\n')+'\n';
   const run=spawnSync('wine',[toWine(executable),toWine(dll)],{cwd:path.join(source,'wine/bin'),env:{...process.env,WINEPREFIX:path.join(source,'wine/runtime/prefix'),WINEDEBUG:'-all'},input,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024});
@@ -39,5 +44,5 @@ try{
     const m=/^([01]) (\d+)$/u.exec(lines[i]);if(!m)throw new Error('句子表情参考格式无效');const expected=Number(m[1])?Number(m[2]):0,actual=matchNativeSentenceEmoticon(cases[i].text,cases[i].index);
     if(actual!==expected)throw new Error(`原句子表情不一致：样本 ${i} 输入 ${JSON.stringify(cases[i])} 预期 ${expected} 实际 ${actual}`);
   }
-  console.log(JSON.stringify({cases:cases.length,hanCodeUnits:20902,punctuationCodeUnits:nativeSentenceEmoticonPunctuation.length,fullwidthCodeUnits:62,matched:true,scope:'ASCII、常用汉字、全角字母数字和指定标点的表情预识别；其他字符和完整句子词元未覆盖'}));
+  console.log(JSON.stringify({cases:cases.length,bmpCodeUnits:65535,matched:true,scope:'原表情预识别及全部非零BMP码元上下文；完整词元和句界另验收'}));
 }catch(error){console.error(error.message);process.exitCode=1;}

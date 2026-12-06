@@ -11,7 +11,7 @@ int main(int argc,char **argv){
   unsigned mask,extra_mask,min_prefix,index;char hex[2001];
   while(scanf("%u %u %u %u %2000s",&mask,&extra_mask,&min_prefix,&index,hex)==5){
     size_t n=strlen(hex);if(!n||n%4||n/4>499||mask>2047||extra_mask>7||min_prefix>128)return 4;
-    wchar_t text[500];unsigned length=(unsigned)(n/4);for(unsigned i=0;i<length;i++){unsigned code=0;for(unsigned j=0;j<4;j++){char c=hex[i*4+j];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return 4;code=(code<<4)|(unsigned)(c<='9'?c-'0':c-'a'+10);}if(!code||code>127)return 4;text[i]=(wchar_t)code;}
+    wchar_t text[500];unsigned length=(unsigned)(n/4);for(unsigned i=0;i<length;i++){unsigned code=0;for(unsigned j=0;j<4;j++){char c=hex[i*4+j];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return 4;code=(code<<4)|(unsigned)(c<='9'?c-'0':c-'a'+10);}if(!code)return 4;text[i]=(wchar_t)code;}
     if(index>=length)return 4;
     text[length]=0;const wchar_t *a[11],*b[3];unsigned ac=0,bc=0;
     for(unsigned i=0;i<11;i++)if(mask&(1u<<i))a[ac++]=all[i];

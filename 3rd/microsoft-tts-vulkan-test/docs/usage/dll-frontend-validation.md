@@ -472,3 +472,17 @@ npm run compare:kind-raw-pipeline -- <同次参考目录> --mixed-segment
 ```
 
 组合采集新增真实229940入口/出口（事件23/24），严格比较每次完整词性链，而不是只看最终标签；同时核验FCS实际属性。英文前词源编号按原当前语言定义查询，即使其属性字符串不同于英文音素名称也保持原行为。新26条严格对照和原150条回归通过；Python31/Node394及63次正式模型服务合成通过。两个正确英文ASR配置下的CPU/Wine对照文本均识别一致；中文日期/百分数/时间/温度亦完成独立ASR复核。波形数值和整体生产验收仍未完成。
+
+### 原句子字符与词元状态机研究入口
+
+旧字符属性来自公开Unicode3.0文件，不是原DLL私有表或模型。需要复现生成时，先按docs/ref.md获取固定版本并核对生成器记录的摘要：
+
+```sh
+npm run prepare:sentence-unicode -- /本机路径/UnicodeData-3.0.0.txt /本机路径/PropList-3.0.0.txt
+npm run probe:dll-sentence-character
+npm run probe:dll-sentence-emoticon
+npm run probe:dll-sentence-special
+npm run probe:dll-sentence-machine
+```
+
+后三项包含全部非零BMP字符的人工上下文，首项字符探针覆盖65536码元和三个分支值。词元机器当前核验人工空资源、普通字符/数字分隔和固定符号；非空模型资源、字母点号、撇号和复杂句界继续移植，尚未接服务拆段。不会因某组样本通过而跳过未覆盖分支；模型、授权和参考产物都仅留本机忽略缓存。

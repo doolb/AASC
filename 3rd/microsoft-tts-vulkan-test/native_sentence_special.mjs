@@ -1,6 +1,7 @@
-/** 原句子特殊词表匹配的受限ASCII输入实现；词表由调用方提供。 */
+/** 原句子特殊词表匹配；词边界使用原旧版字符类，词表由调用方提供。 */
+import {nativeSentenceCharacter} from './native_sentence_character.mjs';
 const invalid=()=>new Error('原句子特殊词表输入无效或未覆盖');
-const alphaNumeric=(code)=>code>=48&&code<=57||code>=65&&code<=90||code>=97&&code<=122;
+const alphaNumeric=(code)=>Number.isInteger(code)&&code>=0&&code<=65535&&(nativeSentenceCharacter(code)&20)!==0;
 function validateEntries(entries){
   if(!Array.isArray(entries)||entries.length>1024)throw invalid();
   for(let i=0;i<entries.length;i++)if(typeof entries[i]!=='string'||!entries[i].length||entries[i].length>128||entries[i].includes('\0')||i>0&&entries[i-1]>=entries[i])throw invalid();
@@ -38,7 +39,7 @@ function baseMatch(text,entries,minPrefix){
   }
 }
 export function matchNativeSentenceSpecial(text,{entries,alternatives=[],minPrefix=1}={}){
-  if(typeof text!=='string'||!text.length||text.length>499||/[^\x01-\x7f]/u.test(text)||!Number.isInteger(minPrefix)||minPrefix<0||minPrefix>128)throw invalid();
+  if(typeof text!=='string'||!text.length||text.length>65536||text.includes('\0')||!Number.isInteger(minPrefix)||minPrefix<0||minPrefix>128)throw invalid();
   validateEntries(entries);validateEntries(alternatives);
   const found=baseMatch(text,entries,minPrefix);let result=found.value;
   if(found.scanned&&alternatives.length&&text.length>=result+3&&text.charCodeAt(result)===0x28){

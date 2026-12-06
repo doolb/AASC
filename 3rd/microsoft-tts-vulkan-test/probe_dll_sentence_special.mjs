@@ -14,6 +14,10 @@ try{
   const masks=[0,1,2,3,7,15,31,85,170,255,511,1023,2047],altMasks=[0,1,3,7],cases=[];
   for(const mask of masks)for(const extraMask of altMasks)for(let minPrefix=0;minPrefix<=3;minPrefix++)for(const text of texts)cases.push({mask,extraMask,minPrefix,text,index:0});
   for(const mask of masks)for(const extraMask of altMasks)for(let minPrefix=0;minPrefix<=3;minPrefix++)for(const text of texts.slice(-13))cases.push({mask,extraMask,minPrefix,text:`!${text}`,index:1});
+  for(let code=1;code<=65535;code++){
+    const unit=String.fromCharCode(code);
+    for(const text of [`A${unit}`,`A${unit}!`,`A(${unit})`])cases.push({mask:2047,extraMask:7,minPrefix:1,text,index:0});
+  }
   const hex=(text)=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i).toString(16).padStart(4,'0')).join('');
   const input=cases.map(({mask,extraMask,minPrefix,text,index})=>`${mask} ${extraMask} ${minPrefix} ${index} ${hex(text)}`).join('\n')+'\n';
   const run=spawnSync('wine',[toWine(executable),toWine(dll)],{cwd:path.join(source,'wine/bin'),env:{...process.env,WINEPREFIX:path.join(source,'wine/runtime/prefix'),WINEDEBUG:'-all'},input,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024});
@@ -23,5 +27,5 @@ try{
     const actual=matchNativeSentenceSpecial(text.slice(index),{entries,alternatives,minPrefix}),expected=Number(lines[i]);
     if(actual!==expected)throw new Error(`原特殊词不一致：样本 ${i} ${JSON.stringify(cases[i])} 预期 ${expected} 实际 ${actual}`);
   }
-  console.log(JSON.stringify({cases:cases.length,matched:true,scope:'人工ASCII词表匹配；实际模型词表和其他字符未覆盖'}));
+  console.log(JSON.stringify({cases:cases.length,bmpCodeUnits:65535,matched:true,scope:'人工词表及全非零BMP边界上下文；实际模型词表和完整词元另验收'}));
 }catch(error){console.error(error.message);process.exitCode=1;}
