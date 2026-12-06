@@ -128,6 +128,13 @@ public partial class NativeVideoWindow
                     break;
                 case "clipboard.text":HandleRemoteClipboardMessage(message);break;
                 case "clipboard.accepted":ClipboardStatus.Text="已同步到宿主剪贴板";break;
+                case "config.current":
+                    if(message.TryGetProperty("data",out var cfgData)&&cfgData.ValueKind==JsonValueKind.String){
+                        using var cfg=JsonDocument.Parse(cfgData.GetString()??"{}");
+                        if(cfg.RootElement.TryGetProperty("absolutePointerMode",out var ptrMode)&&ptrMode.ValueKind==JsonValueKind.String)
+                            ApplyAuthoritativePointerMode(ptrMode.GetString());
+                    }
+                    break;
                 case "operation.error":ClipboardStatus.Text="操作失败："+(message.TryGetProperty("error",out var err)?err.GetString():"");break;
             }
         }

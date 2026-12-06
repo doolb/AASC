@@ -11,6 +11,9 @@ SDK 扩展 (IHostMediaServices.cs):
         GetClipboardText() -> HostClipboardSnapshot?
         SetClipboardText(text)
         ReadClipboardChange(lastSequence) -> HostClipboardSnapshot?
+    可选接口 IHostPointerModeSettings:
+        GetTouchInputEnabled() -> bool
+        SetTouchInputEnabled(enabled) -> bool
 ```
 
 ```text
@@ -111,6 +114,13 @@ Win32 剪贴板 (Win32TextClipboard):
                 回传 { type: "operation.error", id, error: "input_busy" 或 "text_input_failed", data: ex.Message } // 不中断 WebSocket 辅助通道
             结束当前分支
         其他输入转发同样捕获 InvalidOperationException / ArgumentException 回传 operation.error 而不强断会话
+
+    config.set (scope == "input.pointerMode"):
+        校验并规范化 request.AbsolutePointerMode 仅为 "mouse" 或 "touch" (非法返回 operation.error: invalid_pointer_mode)
+        通过 OptionStore.SetAbsolutePointerMode 持久化到 remote-options.json
+        调用 (host as IHostPointerModeSettings)?.SetTouchInputEnabled(mode == "touch"):
+            NativeMediaBackend 同步写入 StreamerSettings.Default.UseTouchInput 并调用 IInputInjection.UseTouchInput(enabled)
+        广播权威 config.current (scope = "input.pointerMode", data = Json(normalized))
 
     clipboard.get:
         校验 session as IHostClipboardSession 可用

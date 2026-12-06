@@ -7,7 +7,7 @@ namespace VirtualDesktopClient;
 
 public partial class NativeVideoWindow
 {
-    private bool inputEnabled=true,relativeMouse;
+    private bool inputEnabled=true,relativeMouse,syncPointerModeUi;
     private Point? relativePoint;
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
     [DllImport("user32.dll")] private static extern nint GetFocus();
@@ -22,7 +22,28 @@ public partial class NativeVideoWindow
     }
     private void MouseModeClick(object sender,RoutedEventArgs e)
     {
-        if(RelativeMode==null)return;ReleaseInput();relativeMouse=RelativeMode.IsChecked==true;if(windowsToolsReady)SaveWindowsPreferences();
+        if(RelativeMode==null)return;ReleaseInput();relativeMouse=RelativeMode.IsChecked==true;
+        if(AbsolutePointerModePanel!=null)AbsolutePointerModePanel.IsEnabled=!relativeMouse;
+        if(windowsToolsReady)SaveWindowsPreferences();
+    }
+    private void AbsolutePointerModeClick(object sender,RoutedEventArgs e)
+    {
+        if(syncPointerModeUi||PointerMouseMode==null||PointerTouchMode==null)return;
+        string mode=PointerTouchMode.IsChecked==true?"touch":"mouse";
+        _=SendPluginControlAsync(new{type="config.set",scope="input.pointerMode",id="pointer-mode-"+Guid.NewGuid().ToString("N"),absolutePointerMode=mode});
+    }
+    internal void ApplyAuthoritativePointerMode(string? mode)
+    {
+        if(PointerMouseMode==null||PointerTouchMode==null||string.IsNullOrEmpty(mode))return;
+        syncPointerModeUi=true;
+        try { PointerTouchMode.IsChecked=mode=="touch"; PointerMouseMode.IsChecked=mode!="touch"; }
+        finally { syncPointerModeUi=false; }
+    }
+    private void HandleRawMouse(int dx,int dy)
+    {
+        if(!inputEnabled||!relativeMouse||session==null||!sessionReady||!VideoWindowActive)return;
+        if(GetFocus()!=video.VideoHandle)return;
+        if(dx!=0||dy!=0)Send(new{type="input.send",kind="MouseRelative",x=(double)dx,y=(double)dy});
     }
     private void LocalKeyDown(object sender,KeyEventArgs e)
     {
@@ -97,12 +118,12 @@ public partial class NativeVideoWindow
         if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){left=right=middle=x1=x2=false;relativePoint=null;return;}
         if(relativeMouse){
             if(GetFocus()!=video.VideoHandle)return;
-            if(relativePoint is Point previous){double dx=px-previous.X,dy=py-previous.Y;if(dx!=0||dy!=0)Send(new{type="input.send",kind="MouseRelative",x=dx,y=dy});}
-            // 回到画面中心可持续移动；回位事件与中心相同，不产生远端位移。
+            // 相对位移已由 WM_INPUT(RAWMOUSE) 直接转发；此处仅在光标偏离中心较远时静默回中，避免触边停滞。
             int cx=viewport.Left+viewport.Width/2,cy=viewport.Top+viewport.Height/2;
-            relativePoint=new Point(cx,cy);
-            NativePoint screen=new(){X=cx,Y=cy};ClientToScreen(video.VideoHandle,ref screen);
-            if(px!=cx||py!=cy)SetCursorPos(screen.X,screen.Y);
+            if(Math.Abs(px-cx)>32||Math.Abs(py-cy)>32){
+                NativePoint screen=new(){X=cx,Y=cy};ClientToScreen(video.VideoHandle,ref screen);
+                SetCursorPos(screen.X,screen.Y);
+            }
         }else Send(new{type="input.send",kind="MouseMove",x,y});
         Button(1,left);Button(2,right);Button(3,middle);Button(4,x1);Button(5,x2);
     }

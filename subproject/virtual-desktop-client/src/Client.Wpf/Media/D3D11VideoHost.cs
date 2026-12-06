@@ -21,6 +21,10 @@ internal sealed class D3D11VideoHost : HwndHost
     private const uint CsDblClks = 0x0008;
     private const int WmGetDlgCode = 0x0087;
     private const int DlgcWantAll = 0x0085; // DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS
+    private const int WmInput = 0x00FF;
+    private const uint RidInput = 0x10000003;
+    private const uint RimTypeMouse = 0;
+    private const ushort MouseMoveAbsolute = 0x0001;
     private const int WmChar = 0x0102;
     private const int WmUniChar = 0x0109;
     private const int UnicodeNoChar = 0xFFFF;
@@ -33,6 +37,7 @@ internal sealed class D3D11VideoHost : HwndHost
     private const long ImeDedupWindowMs = 150;
     public nint VideoHandle { get; private set; }
     public Action<int, nint, nint>? InputMessage;
+    public Action<int, int>? RawMouseMove;
     public new Action<string>? TextInput;
     private delegate nint NativeWndProc(nint hwnd, uint message, nint wParam, nint lParam);
     private static readonly NativeWndProc DefaultClassProc = DefWindowProc;
@@ -51,7 +56,22 @@ internal sealed class D3D11VideoHost : HwndHost
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct CompositionForm { public uint dwStyle; public NativePoint ptCurrentPos; public NativeRect rcArea; }
+    [StructLayout(LayoutKind.Sequential)] private struct RawInputDevice { public ushort usUsagePage, usUsage; public uint dwFlags; public nint hwndTarget; }
+    [StructLayout(LayoutKind.Sequential)] private struct RawInputHeader { public uint dwType, dwSize; public nint hDevice, wParam; }
+    [StructLayout(LayoutKind.Explicit)] private struct RawMouse
+    {
+        [FieldOffset(0)] public ushort usFlags;
+        [FieldOffset(4)] public ushort usButtonFlags;
+        [FieldOffset(6)] public ushort usButtonData;
+        [FieldOffset(8)] public uint ulRawButtons;
+        [FieldOffset(12)] public int lLastX;
+        [FieldOffset(16)] public int lLastY;
+        [FieldOffset(20)] public uint ulExtraInformation;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct RawInputMouse { public RawInputHeader header; public RawMouse mouse; }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern nint GetModuleHandle(string? moduleName);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, uint size);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint GetRawInputData(nint hRawInput, uint uiCommand, out RawInputMouse data, ref uint size, uint headerSize);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClassEx(ref WndClassEx windowClass);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint DefWindowProc(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint LoadCursor(nint instance, nint cursorName);
@@ -106,6 +126,9 @@ internal sealed class D3D11VideoHost : HwndHost
         nint instance = EnsureVideoWindowClass();
         VideoHandle = CreateWindowEx(0, VideoClassName, "NativeVideo", VideoWindowStyle, 0, 0, 100, 100, parent.Handle, 0, instance, 0);
         if (VideoHandle == 0) throw new System.ComponentModel.Win32Exception();
+        // 注册前台窗口级鼠标原始输入，为相对模式提供无 SetCursorPos 竞态的硬件位移增量。
+        var devices = new[] { new RawInputDevice { usUsagePage = 0x01, usUsage = 0x02, dwFlags = 0, hwndTarget = VideoHandle } };
+        RegisterRawInputDevices(devices, 1, (uint)Marshal.SizeOf<RawInputDevice>());
         return new HandleRef(this, VideoHandle);
     }
     protected override void DestroyWindowCore(HandleRef window) { DestroyWindow(window.Handle); VideoHandle = 0; }
@@ -148,6 +171,18 @@ internal sealed class D3D11VideoHost : HwndHost
 
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
+        if (message == WmInput)
+        {
+            uint size = (uint)Marshal.SizeOf<RawInputMouse>();
+            uint headerSize = (uint)Marshal.SizeOf<RawInputHeader>();
+            if (GetRawInputData(lParam, RidInput, out RawInputMouse raw, ref size, headerSize) != uint.MaxValue &&
+                raw.header.dwType == RimTypeMouse && (raw.mouse.usFlags & MouseMoveAbsolute) == 0 &&
+                (raw.mouse.lLastX != 0 || raw.mouse.lLastY != 0))
+            {
+                RawMouseMove?.Invoke(raw.mouse.lLastX, raw.mouse.lLastY);
+            }
+            return base.WndProc(hwnd, message, wParam, lParam, ref handled);
+        }
         if (message == WmGetDlgCode)
         {
             handled = true;

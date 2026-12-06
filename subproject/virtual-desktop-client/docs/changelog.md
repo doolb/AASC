@@ -1,5 +1,10 @@
 # 变更记录
 
+### 局域网设备目录与 STUN
+
+- ✅ [2026-12-06] WPF 新增可选证书目录查询与宿主内网 STUN 配置；目录仅提供可见设备及候选地址，连接仍需宿主现有认证。
+  - 更新 `NativeVideoWindow`、`PluginSessionClient`、`RtcVideoReceiver`、`RemoteSession`，新增 `RelayDirectoryClient.cs` 与 design/spec。WPF Release 构建、插件会话及 UI 回归和 .NET 证书目录互通通过；Windows 视频及宿主身份绑定仍待验证/实现。
+
 ### UU 远程 APK 功能与交互调研
 
 - ✅ [2026-12-05] 解包用户提供的 `uuyc_4.48.2.apk`，整理设备、远控连接、画面、输入、文件、安全、网络及云设备功能，并记录主要交互状态、冲突条件和实机验证边界。
@@ -18,6 +23,11 @@
 
 ### 三端文本复制与中文输入转发
 
+- ✅ [2026-12-06] 三端新增绝对指针“普通鼠标 / Windows 触屏”切换并修复视频区域相对鼠标模式。
+  - 绝对指针切换：WPF（`NativeVideoWindow.xaml`/`Input.cs`/`Tools.cs`/`Ui.cs`）、Web（`web/index.html` `#absolutePointerMode`）与 Android（`MainActivity.cs`/`UnifiedActivity.cs`）在“键盘与鼠标”面板新增“普通鼠标 / Windows 触屏”切换（仅绝对模式启用），接入 `config.set(scope: "input.pointerMode")` 与 `config.current` 权威同步（直连模式经 `auxPlugin` 同步）。
+  - 视频区相对鼠标修复：WPF `Media/D3D11VideoHost.cs` 注册前台窗口鼠标原始输入 `WM_INPUT`（`RAWMOUSE`），经 `RawMouseMove` 直接转发硬件相对位移，消除 `WM_MOUSEMOVE` 与 `SetCursorPos` 回中竞态；Web `#video` 响应 `#relative` 复选框，启用 Pointer Lock 并发送 `MouseRelative`。
+  - `Client.Core`/`Client.Wpf`（0 错误）、`Client.Android`（0 错误）、`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke` 及 4 视口 Chromium UI 回归（新增 `#absolutePointerMode` 校验）全部通过；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
+  - 已打包并同步分发目录 `withplugin` 与本机 `61`：WPF `version: 8b0aeb12febf`（578 文件，`Client.Wpf.dll` SHA-256 `8133c606b69b...`，`install-native-windows.ps1` `passed: true`）、`client-web.html`（`ff0a140a1708...`）、Android Release APK（`28202342` 字节，`5ffb454736ef...`，`apksigner verify` 通过并更新 `package.json`）。
 - ✅ [2026-12-05] 新增三端画面帧延迟显示并修复方向键与扩展导航键转发。
   - 帧延迟显示：WPF（`Media/FrameTiming.cs`、`Media/FragmentedMp4Reader.cs`、`Media/NativePlayback.cs`、`NativeVideoWindow.xaml.cs`）使用单调时钟记录 `接收→呈现` 帧处理延迟、解码耗时与源帧间隔并显示于底部 `Metrics.Text` 与探针报告；Web（`web/index.html`）在 `#rtcMetrics` 展示 WebRTC 增量抖动缓冲/解码/RTT 及 fMP4 缓冲延迟；Android（`android/MainActivity.cs`）在顶部状态栏明确标注单调帧延迟。
   - 方向键/扩展键修复：`Sessions/DirectRemoteSession.cs` 与 `src/Client.Core/Program.cs` 对方向键及 `PgUp/PgDn/End/Home/Ins/Del/Win/Apps/RCtrl/RAlt` 补齐 `0xE000` 扩展扫描码前缀；`Media/D3D11VideoHost.cs` 在 `TranslateAcceleratorCore` 直接派发方向键、导航键与 `Tab` 防止被 WPF 焦点导航截走。

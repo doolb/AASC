@@ -1,4 +1,7 @@
 using System.IO;
+using System.Security.Cryptography.X509Certificates;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -64,17 +67,60 @@ public partial class NativeVideoWindow
                 case "video.stats":EncodingStats.Text=VideoOptionsState.Statistics(message);break;
                 case "config.current":
                     if(!videoOptions.Busy)RenderVideoOptions();
-                    using(var config=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}"))
+                    using(var config=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}")) {
                         if(config.RootElement.TryGetProperty("autoSleep",out var enabled))AutoSleep.IsChecked=enabled.GetBoolean();
+                        if(config.RootElement.TryGetProperty("absolutePointerMode",out var ptrMode)&&ptrMode.ValueKind==JsonValueKind.String)
+                            ApplyAuthoritativePointerMode(ptrMode.GetString());
+                        if(config.RootElement.TryGetProperty("stunServer",out var stun)&&stun.ValueKind==JsonValueKind.String) {
+                            StunSettings.IsEnabled=session?.Direct==false;
+                            StunAddress.Text=stun.GetString()??"";
+                            MediaUdpPort.IsEnabled=config.RootElement.TryGetProperty("mediaUdpPort",out var udpPort)&&udpPort.TryGetInt32(out int udpValue);
+                            if(MediaUdpPort.IsEnabled)MediaUdpPort.Text=udpPort.GetInt32().ToString();
+                            StunNotice.Text="宿主权威配置已同步，新的视频会话生效";
+                        }
+                    }
                     break;
                 case "telemetry.sample":UpdateTelemetry(message);break;
                 case "desktop.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;Status.Text="已收到宿主截图";break;
                 case "video.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;break;
-                case "operation.error":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
+                case "operation.error":
+                    if(message.TryGetProperty("id",out var operationId)&&operationId.GetString()?.StartsWith("network-ice-",StringComparison.Ordinal)==true)
+                        StunNotice.Text="STUN 配置失败："+(message.TryGetProperty("error",out var reason)?reason.GetString():"未知错误");
+                    mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
                 case "power.accepted":Status.Text="宿主已接受睡眠请求";break;
                 case "desktop.pending":Status.Text="正在获取宿主截图…";break;
             }
         }catch(Exception){Status.Text="无法读取宿主状态";}
+    }
+    private async void SaveStunClick(object sender,RoutedEventArgs e)
+    {
+        try {
+            if(session==null||session.Direct||!StunSettings.IsEnabled)return;
+            if(MediaUdpPort.IsEnabled && (!int.TryParse(MediaUdpPort.Text.Trim(),out int port) || (port!=0 && (port<1024 || port>65535)))) {StunNotice.Text="UDP 端口必须为 0 或 1024–65535";return;}
+            StunNotice.Text="正在等待宿主确认配置…";
+            await session.SendAsync(new{type="config.set",scope="network.ice",id="network-ice-"+Guid.NewGuid().ToString("N"),stunServer=StunAddress.Text.Trim(),mediaUdpPort=MediaUdpPort.IsEnabled?int.Parse(MediaUdpPort.Text.Trim()):(int?)null});
+        } catch(Exception error) {StunNotice.Text="STUN 配置发送失败："+error.Message;}
+    }
+    private async void LoadRelayDevicesClick(object sender,RoutedEventArgs e)
+    {
+        try {
+            RelayLoadButton.IsEnabled=false;RelayNotice.Text="正在验证设备目录证书…";
+            using var certificate=X509CertificateLoader.LoadPkcs12FromFile(RelayPfx.Text.Trim(),RelayPfxPassword.Password,X509KeyStorageFlags.EphemeralKeySet);
+            var devices=await RelayDirectoryClient.ListAsync(new Uri(RelayUrl.Text.Trim()),RelayFingerprint.Text,certificate,CancellationToken.None);
+            RelayDevices.ItemsSource=devices.Where(device=>device.Role=="host").ToArray();
+            RelayNotice.Text=$"已取得 {RelayDevices.Items.Count} 台授权可见设备；连接仍使用宿主原有认证";
+        } catch(Exception error) {RelayNotice.Text="设备目录查询失败："+error.GetBaseException().Message;}
+        finally {RelayPfxPassword.Clear();RelayLoadButton.IsEnabled=true;}
+    }
+    private void UseRelayDeviceClick(object sender,RoutedEventArgs e)
+    {
+        if(RelayDevices.SelectedItem is not RelayDevice device || device.Endpoint is not { } endpoint) {RelayNotice.Text="请选择有局域网地址的在线设备";return;}
+        if(!device.Online){RelayNotice.Text="设备目录未报告该设备在线";return;}
+        if(!IPAddress.TryParse(endpoint.Address,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||IPAddress.IsLoopback(ip)||endpoint.Port<1||endpoint.Port>65535){RelayNotice.Text="设备目录返回的候选地址无效";return;}
+        byte[] address=ip.GetAddressBytes();
+        if(!(address[0]==10 || (address[0]==172&&address[1]>=16&&address[1]<=31) || (address[0]==192&&address[1]==168) || (address[0]==169&&address[1]==254))){RelayNotice.Text="设备目录未返回内网候选地址";return;}
+        Address.Text=endpoint.Address;Port.Text=endpoint.Port.ToString();ConnectionMode.SelectedIndex=0;
+        RelayNotice.Text="已填入候选地址，请使用宿主令牌单独认证；目录尚未验证宿主身份";
     }
     private void ShowSnapshot(byte[] bytes)
     {

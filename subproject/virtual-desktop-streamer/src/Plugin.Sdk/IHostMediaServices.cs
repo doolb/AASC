@@ -40,6 +40,13 @@ namespace Aasc.Streamer.Plugin.Sdk
         HostClipboardSnapshot? ReadClipboardChange(long lastSequence);
     }
 
+    /// <summary>可选绝对指针模式接口，支持在普通鼠标与 Windows 触屏输入之间实时切换。</summary>
+    public interface IHostPointerModeSettings
+    {
+        bool GetTouchInputEnabled();
+        bool SetTouchInputEnabled(bool enabled);
+    }
+
     [Serializable]
     public sealed class HostClipboardSnapshot
     {

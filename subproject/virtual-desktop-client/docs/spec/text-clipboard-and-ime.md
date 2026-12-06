@@ -46,6 +46,20 @@ WPF IME、长按与剪贴板 (D3D11VideoHost / NativeVideoWindow):
             fMP4 播放期间每 1s 读取 video.buffered 尾部与 video.currentTime 差值显示缓冲延迟
         Android MainActivity metricsView:
             清晰标注 帧延迟 ms（基于 DirectSession 单调时钟接收→渲染耗时）
+
+    绝对指针模式切换与视频区相对鼠标:
+        绝对指针方式 (WPF / Web / Android):
+            仅在绝对模式下启用 "普通鼠标" ("mouse") / "Windows 触屏" ("touch") 切换
+            切换发送 config.set (scope="input.pointerMode", absolutePointerMode)
+            接收 config.current 同步权威值到控件 (断线/未收到时本地默认 "mouse")
+        WPF 视频区相对鼠标 (D3D11VideoHost / NativeVideoWindow.Input.cs):
+            BuildWindowCore 注册前台窗口鼠标原始输入 RegisterRawInputDevices (WM_INPUT / RAWMOUSE)
+            收到 WM_INPUT 且 relativeMouse && inputEnabled && GetFocus()==VideoHandle:
+                读取 RAWMOUSE.lLastX / lLastY (MOUSE_MOVE_RELATIVE) 直接触发 RawMouseMove -> 发送 MouseRelative
+            WM_MOUSEMOVE 在相对模式下不计算差值，仅当光标偏离视口中心 >32px 时静默 SetCursorPos 回中
+        Web 视频区相对鼠标 (web/index.html):
+            #relative 勾选时点击 #video 调用 requestPointerLock()；pointermove 发送 MouseRelative (movementX/Y) 不发送绝对 MouseMove
+            取消 #relative / Escape / release() 时调用 exitPointerLock()
         TranslateCharCore(ref msg, modifiers):
             转发 WM_CHAR / WM_IME_CHAR / WM_UNICHAR 到统一文本采集逻辑
         WndProc(msg, wParam, lParam):

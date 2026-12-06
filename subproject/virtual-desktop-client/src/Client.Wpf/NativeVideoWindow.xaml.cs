@@ -49,7 +49,7 @@ public partial class NativeVideoWindow : Window
     {
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
-        VideoContainer.Child=video;video.InputMessage=HandleInput;video.TextInput=text=>SendTextInput(text);
+        VideoContainer.Child=video;video.InputMessage=HandleInput;video.RawMouseMove=HandleRawMouse;video.TextInput=text=>SendTextInput(text);
         if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();
         if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
         UpdateConnectionMode();
@@ -121,7 +121,7 @@ public partial class NativeVideoWindow : Window
     {
         SetDeviceConnected(false);
         videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
-        ReleaseInput();sessionReady=false;credential="";Token.Clear();
+        ReleaseInput();sessionReady=false;credential="";Token.Clear();StunSettings.IsEnabled=false;StunNotice.Text="等待支持 STUN 配置的宿主";
         auxPluginReady=false;textInputSupported=clipboardSupported=false;lastSyncedClipboardText=pendingClipboardPullId=null;UpdateTextClipboardControls();
         generation++;
         var aux=auxPlugin;auxPlugin=null;if(aux!=null)try{await aux.DisposeAsync();}catch(Exception){}

@@ -53,3 +53,6 @@
 - **画面帧延迟显示与方向键扩展扫描码修复（2026-12-05）**：
   - 方向键与导航键：`DirectRemoteSession`、`Client.Core` 与服务端 `NativeMediaBackend` 在 `MapVirtualKey(vk, 4)` 基础上对扩展虚拟键（方向键 `37..40`、`PgUp/PgDn/End/Home`、`Insert/Delete`、`LWin/RWin/Apps`、`Numpad /`、`RCtrl/RAlt`）补齐 `0xE000` 前缀，避免 NumLock 开启时被误判为小键盘数字键；WPF `D3D11VideoHost.TranslateAcceleratorCore` 直接派发方向键与 `Tab` 防止被 WPF 焦点导航拦截。
   - 画面帧延迟显示：WPF 使用 `Stopwatch` 单调时钟记录 `接收→呈现` 帧处理延迟、解码耗时与帧间隔并展示在 `Metrics.Text` 与探针报告；Web 在 `#rtcMetrics` 展示 WebRTC 抖动缓冲/解码/RTT 或 fMP4 缓冲延迟；Android `MainActivity` 明确展示单调时钟接收→渲染帧延迟。
+- **绝对指针普通鼠标/Windows 触屏切换与视频区相对鼠标修复（2026-12-06）**：
+  - 绝对指针模式：三端（WPF、Web、Android）均提供“普通鼠标 / Windows 触屏”切换（仅绝对模式可用，默认普通鼠标），复用 `config.set(scope: "input.pointerMode")` 与 `config.current` 同步宿主 `IInputInjection.UseTouchInput`（直连模式经 `auxPlugin` 同步）。
+  - 视频区相对鼠标：WPF `D3D11VideoHost` 改用 Win32 `WM_INPUT`（`RAWMOUSE`）读取硬件相对位移，彻底消除 `WM_MOUSEMOVE` 与 `SetCursorPos` 回中竞态；Web `#video` 响应 `#relative` 开关，结合 Pointer Lock 发送 `MouseRelative`。

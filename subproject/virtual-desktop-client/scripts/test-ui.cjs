@@ -9,7 +9,7 @@ const puppeteer=require('puppeteer');
 (async()=>{
  const html=await fs.readFile(path.join(__dirname,'../web/index.html'));
  const server=http.createServer((_request,response)=>{response.setHeader('Content-Type','text/html; charset=utf-8');response.end(html);});
- const sockets=new WebSocketServer({server});const messages=[];const snapshotReplies=[];let hostClipboard='宿主初始文本';let clipSeq=1;let config={autoSleep:false,browserBandwidth:"low300",mediaSource:"auto",encodingResolution:"720p",maxWidth:0,maxHeight:0};
+ const sockets=new WebSocketServer({server});const messages=[];const snapshotReplies=[];let hostClipboard='宿主初始文本';let clipSeq=1;let config={autoSleep:false,browserBandwidth:"low300",mediaSource:"auto",encodingResolution:"720p",maxWidth:0,maxHeight:0,absolutePointerMode:"mouse"};
  sockets.on('connection',socket=>socket.on('message',data=>{
   const message=JSON.parse(String(data));messages.push(message);const send=value=>socket.send(JSON.stringify(value));
   switch(message.type){
@@ -54,6 +54,11 @@ const puppeteer=require('puppeteer');
    await page.waitForFunction(()=>document.querySelector('#encodingNotice').textContent.includes('偶数'));
    assert.equal(messages.filter(m=>m.type==='config.set').length,saved);
    await page.click('#snapshot');await page.waitForFunction(()=>!!document.querySelector('#snapshotImage').src);assert.equal(await page.$eval('#videoStart',element=>element.disabled),true);snapshotReplies.shift()();await page.waitForFunction(()=>!document.querySelector('#videoStart').disabled);await page.click('[data-tool="input"]');await page.click('#shortcutKeys button');
+   await page.select('#absolutePointerMode','touch');
+   await page.waitForFunction(()=>document.querySelector('#absolutePointerMode').value==='touch');
+   assert.equal(config.absolutePointerMode,'touch');
+   await page.select('#absolutePointerMode','mouse');
+   assert.equal(config.absolutePointerMode,'mouse');
    const imeBefore=messages.length;
    await page.evaluate(()=>{const input=document.querySelector('#textInput');input.value='你好中文🎉';input.dispatchEvent(new CompositionEvent('compositionend',{data:'你好中文🎉',bubbles:true}));});
    await page.evaluate(()=>{const sink=document.querySelector('#imeSink');sink.value='画面中文上屏';sink.dispatchEvent(new CompositionEvent('compositionend',{data:'画面中文上屏',bubbles:true}));});

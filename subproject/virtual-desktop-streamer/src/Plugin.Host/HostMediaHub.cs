@@ -39,6 +39,12 @@ namespace Aasc.Streamer.Plugin.Host
         void SetClipboardText(string text);
         HostClipboardSnapshot? ReadClipboardChange(long lastSequence);
     }
+
+    public interface IHostPointerModeBackend
+    {
+        bool GetTouchInputEnabled();
+        bool SetTouchInputEnabled(bool enabled);
+    }
     public sealed class HostMediaHub : IDisposable
     {
         private readonly object gate = new object();
@@ -70,6 +76,8 @@ namespace Aasc.Streamer.Plugin.Host
         }
         internal bool Authenticate(string value) => config.Authenticate(value);
         internal bool AuthenticateAccount(string account) => !string.IsNullOrWhiteSpace(account) && (backend as IHostAccountBackend)?.AuthenticateAccount(account) == true;
+        internal bool GetTouchInputEnabled() => (backend as IHostPointerModeBackend)?.GetTouchInputEnabled() == true;
+        internal bool SetTouchInputEnabled(bool enabled) => (backend as IHostPointerModeBackend)?.SetTouchInputEnabled(enabled) ?? enabled;
         internal HostClipboardSnapshot? GetClipboardText(HostMediaSession session)
         {
             session.CheckOpen();
@@ -253,7 +261,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IHostPointerModeSettings, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -272,6 +280,8 @@ namespace Aasc.Streamer.Plugin.Host
         public HostAuthenticationState SetAuthenticationToken(string token) { lock (gate) { CheckOpen(); return hub.SetAuthenticationToken(token); } }
         public NativeEncoderState GetNativeEncoderState() { lock(gate) {CheckOpen();return NativeEncoderBridge.GetState();} }
         public NativeEncoderState SetNativeComputeEnabled(bool enabled) { lock(gate) {CheckOpen();return NativeEncoderBridge.Configure(enabled);} }
+        public bool GetTouchInputEnabled() { lock (gate) { CheckOpen(); return hub.GetTouchInputEnabled(); } }
+        public bool SetTouchInputEnabled(bool enabled) { lock (gate) { CheckOpen(); return hub.SetTouchInputEnabled(enabled); } }
         public VirtualMonitorState GetVirtualMonitorState() => MonitorOperation(() => hub.Monitors.GetVirtualMonitorState());
         public VirtualMonitorState EnsureVirtualMonitor(int width, int height) => MonitorOperation(() => hub.Monitors.EnsureVirtualMonitor(width, height));
         public VirtualMonitorState AddVirtualMonitor(int width, int height) => MonitorOperation(() => hub.Monitors.AddVirtualMonitor(width, height));

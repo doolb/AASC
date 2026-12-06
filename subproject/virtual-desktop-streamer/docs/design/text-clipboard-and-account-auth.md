@@ -47,5 +47,6 @@
 ## 异常与兼容边界
 - `SendInput` 返回计数不足或剪贴板被长期锁定时抛出显式异常（附带 `NativeErrorCode` 与 `sent/batch.Length`）；`NativeMediaBackend` 在 `TextInput` 遭遇 `Win32Exception`（如标准权限宿主向管理员窗口注入被 UIPI 拦截）时，自动回退为临时写入剪贴板并通过 `SYSTEM` 级 `VirtualDesktop.InputInjection` / `NativeInputMerge` 注入 `Ctrl+V` 后恢复原剪贴板。插件在 `input.send` 捕获 `InvalidOperationException` / `ArgumentException` / `Win32Exception` / `TimeoutException` 并回传 `operation.error`，不断开控制/辅助 WebSocket 会话。
 - `NativeMediaBackend.SendInput` 处理 `KeyDown` 时对本次目标扫描码写入状态 `3`（`Down | Pressed`）并在投递后复位为 `1`（`Down`），`NativeInputMerge.Merge` 在已存在同键槽位时按位合并 `Pressed (2)` 标志，支持键盘长按连发脉冲。
+- 绝对指针模式（`absolutePointerMode`: `"mouse"` | `"touch"`，默认 `"mouse"`）复用 AASC WebSocket `config.set`（`scope: "input.pointerMode"`）与 `config.current` 持久化并广播，宿主经可选接口 `IHostPointerModeSettings` 同步 `StreamerSettings.Default.UseTouchInput` 与 `IInputInjection.UseTouchInput(bool)`，支持普通鼠标与 Windows 触屏实时切换。
 - 未订阅 `clipboard.subscribe` 的旧客户端或既有自测收到的初始消息流完全不变。
 - 非 Windows 宿主环境（如 Linux 自测）`NativeMediaBackend` 报告不可用，可通过假后端验证协议、校验、租约与订阅推送逻辑。

@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Collections.Generic;
 using Aasc.Streamer.Plugin.Sdk;
 using System.Diagnostics;
@@ -24,6 +26,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="autoSleep")] public bool AutoSleep { get; set; }
         [DataMember(Name="virtualMonitor")] public VirtualMonitorOptions? VirtualMonitor { get; set; } = new VirtualMonitorOptions();
         [DataMember(Name="browserBandwidth")] public string BrowserBandwidth { get; set; } = VirtualDesktopClient.Shared.BrowserBandwidth.Low;
+        [DataMember(Name="stunServer")] public string StunServer { get; set; } = "";
+        [DataMember(Name="mediaUdpPort")] public int MediaUdpPort { get; set; }
+        [DataMember(Name="absolutePointerMode")] public string AbsolutePointerMode { get; set; } = "mouse";
     }
 
     /// <summary>配置只经已认证 WebSocket 修改；写盘成功才替换内存权威状态。</summary>
@@ -44,6 +49,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     if(value.EncodingResolution!="custom") { value.MaxWidth=0;value.MaxHeight=0; }
                     value.VirtualMonitor = value.VirtualMonitor == null ? new VirtualMonitorOptions() : VirtualMonitorOptions.Normalize(value.VirtualMonitor.Mode, value.VirtualMonitor.Width, value.VirtualMonitor.Height);
                     value.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(value.BrowserBandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Low).Name;
+                    value.StunServer=NormalizeStun(value.StunServer??"");
+                    NormalizeMediaUdpPort(value.MediaUdpPort);
+                    value.AbsolutePointerMode=NormalizePointerMode(value.AbsolutePointerMode??"mouse");
                     return value;
                 }
             }
@@ -51,6 +59,23 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public static string NormalizeSource(string source)
         {
             switch(source) {case "auto":case "compute":case "native":return source;default:throw new ArgumentException("invalid_media_source");}
+        }
+        public static string NormalizePointerMode(string mode)
+        {
+            switch(mode) { case "mouse": case "touch": return mode; default: throw new ArgumentException("invalid_pointer_mode"); }
+        }
+        // 第一阶段只允许明确的内网 IPv4，避免配置消息引导宿主访问任意公网服务。
+        public static string NormalizeStun(string value)
+        {
+            value=(value??"").Trim();
+            if(value.Length==0)return "";
+            if(!value.StartsWith("stun:",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("invalid_stun_server");
+            string[] fields=value.Substring(5).Split(':');
+            if(fields.Length!=2 || !IPAddress.TryParse(fields[0],out IPAddress? ip) || ip.AddressFamily!=AddressFamily.InterNetwork || !int.TryParse(fields[1],out int port) || port<1 || port>65535)throw new ArgumentException("invalid_stun_server");
+            byte[] bytes=ip.GetAddressBytes();
+            bool local=bytes[0]==127 || bytes[0]==10 || (bytes[0]==172&&bytes[1]>=16&&bytes[1]<=31) || (bytes[0]==192&&bytes[1]==168) || (bytes[0]==169&&bytes[1]==254);
+            if(!local)throw new ArgumentException("invalid_stun_server");
+            return "stun:"+ip+":"+port;
         }
         // 预设集中映射；0边界保留旧SDK原尺寸语义，不使用多层分支选择档位。
         private static readonly Dictionary<string,int[]> Resolutions=new Dictionary<string,int[]> {
@@ -89,6 +114,19 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public RemoteOptions SetBrowserBandwidth(string name)
         {
             lock(gate) { var options=Read();options.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(name).Name;return Save(options); }
+        }
+        public RemoteOptions SetAbsolutePointerMode(string mode)
+        {
+            string normalized=NormalizePointerMode(mode);
+            lock(gate) { var options=Read();options.AbsolutePointerMode=normalized;return Save(options); }
+        }
+        public static int NormalizeMediaUdpPort(int value)
+        { if(value!=0 && (value<1024 || value>65535))throw new ArgumentException("invalid_media_udp_port");return value; }
+        public RemoteOptions SetIce(string value,int? mediaUdpPort)
+        {
+            string stun=NormalizeStun(value);
+            if(mediaUdpPort.HasValue)NormalizeMediaUdpPort(mediaUdpPort.Value);
+            lock(gate) { var options=Read();options.StunServer=stun;if(mediaUdpPort.HasValue)options.MediaUdpPort=mediaUdpPort.Value;return Save(options); }
         }
         public VirtualMonitorOptions SetVirtualMonitor(string mode, int width, int height)
         {

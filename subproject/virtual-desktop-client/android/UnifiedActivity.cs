@@ -19,10 +19,10 @@ public sealed partial class UnifiedActivity : Activity
     private EditText address=null!,port=null!,token=null!,account=null!,mac=null!,textInput=null!;
     private TextView status=null!,badge=null!,hostMetrics=null!,clipboardPreview=null!;
     private LinearLayout home=null!,workspace=null!,tools=null!,navigation=null!;
-    private Button connect=null!,disconnect=null!,snapshot=null!,telemetry=null!,sleep=null!,sendText=null!,clipboardPull=null!,clipboardPush=null!;
+    private Button connect=null!,disconnect=null!,snapshot=null!,telemetry=null!,sleep=null!,sendText=null!,clipboardPull=null!,clipboardPush=null!,pointerModeButton=null!;
     private Switch audio=null!,autoSleep=null!,clipboardSync=null!;
     private ImeEditText ime=null!;
-    private bool textInputSupported,clipboardSupported;
+    private bool textInputSupported,clipboardSupported,pointerTouchMode;
     private string? lastSyncedClipboard,pendingClipboardPullId;
     private ImageView snapshotImage=null!;
     private Bitmap? bitmap;
@@ -69,6 +69,7 @@ public sealed partial class UnifiedActivity : Activity
         var pad=ui.Text("相对鼠标触控区",16,ClientUi.Brand);pad.Gravity=GravityFlags.Center;pad.SetBackgroundColor(Color.ParseColor("#E8F2FF"));input.AddView(pad,new LinearLayout.LayoutParams(-1,ui.Dp(135)));
         pad.Touch+=(_,args)=>{var e=args.Event;if(e==null)return;switch(e.ActionMasked){case MotionEventActions.Down:lastX=e.GetX();lastY=e.GetY();pad.Parent?.RequestDisallowInterceptTouchEvent(true);break;case MotionEventActions.Move:Send(new{type="input.send",kind="MouseRelative",x=e.GetX()-lastX,y=e.GetY()-lastY});lastX=e.GetX();lastY=e.GetY();break;case MotionEventActions.Up:case MotionEventActions.Cancel:pad.Parent?.RequestDisallowInterceptTouchEvent(false);break;}args.Handled=true;};
         var mouse=ui.Grid(input);foreach(var item in new[]{("左键",1),("右键",2),("中键",3)}){var button=ui.Button(item.Item1,()=>{});NativeUi.Hold(button,()=>Input("MouseDown",item.Item2),()=>Input("MouseUp",item.Item2));ui.Cell(mouse,button);}input.AddView(ui.Button("释放输入",Release));
+        pointerModeButton=ui.Button("绝对指针：普通鼠标",()=>{if(session==null)return;string next=pointerTouchMode?"mouse":"touch";Send(new{type="config.set",scope="input.pointerMode",id="pointer-mode-"+Guid.NewGuid().ToString("N"),absolutePointerMode=next});});pointerModeButton.Enabled=false;input.AddView(pointerModeButton);
         ime=new ImeEditText(this){Alpha=.05f,FocusableInTouchMode=true};
         ime.TextCommitted=SendTextInput;ime.DeleteRequested=()=>_ = TapVirtualKey(8);ime.EnterRequested=()=>_ = TapVirtualKey(13);
         input.AddView(ime,new LinearLayout.LayoutParams(ui.Dp(2),ui.Dp(2)));
@@ -111,7 +112,7 @@ public sealed partial class UnifiedActivity : Activity
         snapshot.Enabled=Flag("video");telemetry.Enabled=Flag("telemetry");sleep.Enabled=autoSleep.Enabled=Flag("power");audio.Enabled=Flag("audio");
         bool hadClipboard=clipboardSupported;
         textInputSupported=Flag("textInput");clipboardSupported=Flag("clipboard");
-        sendText.Enabled=textInputSupported;clipboardPull.Enabled=clipboardPush.Enabled=clipboardSync.Enabled=clipboardSupported;
+        sendText.Enabled=textInputSupported;clipboardPull.Enabled=clipboardPush.Enabled=clipboardSync.Enabled=clipboardSupported;pointerModeButton.Enabled=session!=null;
         if(clipboardSupported&&!hadClipboard&&clipboardSync.Checked&&session!=null)Send(new{type="clipboard.subscribe",enabled=true});
     }
     private void OnMessage(JsonElement message)
@@ -119,7 +120,7 @@ public sealed partial class UnifiedActivity : Activity
         try{if(videoOptions.Receive(message))return;switch(message.GetProperty("type").GetString()){
             case "session.ready":SetCapabilities(message);break;
             case "operation.error":if(pluginPlayback!=null)_=StopPluginVideoAsync();break;
-            case "config.current":using(var data=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}")){if(data.RootElement.TryGetProperty("autoSleep",out var value)){updating=true;autoSleep.Checked=value.GetBoolean();updating=false;}}break;
+            case "config.current":using(var data=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}")){if(data.RootElement.TryGetProperty("autoSleep",out var value)){updating=true;autoSleep.Checked=value.GetBoolean();updating=false;}if(data.RootElement.TryGetProperty("absolutePointerMode",out var pm)&&pm.ValueKind==JsonValueKind.String){pointerTouchMode=pm.GetString()=="touch";pointerModeButton.Text=pointerTouchMode?"绝对指针：Windows 触屏":"绝对指针：普通鼠标";}}break;
             case "telemetry.sample":hostMetrics.Text=ClientUi.Telemetry(message);break;
             case "desktop.ready":status.Text="已收到宿主截图";break;
             case "power.accepted":status.Text="宿主已接受睡眠请求";break;

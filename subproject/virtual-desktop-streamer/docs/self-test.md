@@ -1,5 +1,14 @@
 # 自测
 
+## 2026-12-06 局域网 STUN 配置
+
+`npm test` 通过 406 项检查，覆盖已认证配置的规范化、持久化、多客户端广播、拒绝公网地址和清空；`npm run build:media` 成功构建 net471/net10.0，BrowserMedia 单独构建通过。SIPSorcery 与本机 STUN 服务互通；尚未对 Windows 宿主和远端播放器执行完整视频及跨 NAT 验证。
+
+## 2026-12-06 绝对指针普通鼠标/Windows 触屏切换
+
+- 在 `192.168.1.39` 执行 `npm run build`（`net471` + `net10.0` 全工程构建，`0` 错误）与 `npm test`（`HostTests` 全量通过）。
+- 新增 `IHostPointerModeSettings` / `IHostPointerModeBackend` 与 `config.set(scope: "input.pointerMode")` 规范化持久化及广播；真实 Windows `IInputInjection.UseTouchInput(true/false)` 触屏手势表现待打包部署后实机验收。
+
 ## 2026-12-05 输入法转发容错、UIPI 回退与键盘长按支持
 
 - 在 `192.168.1.39` 执行 `npm run build`（`net471` + `net10.0` 全工程构建，`0` 错误）与 `npm test`（`HostTests` 共通过 `400` 项检查，新增原协议已有按键槽位透传长按 `Pressed(2)` 标志验证）。

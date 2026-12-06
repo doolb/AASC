@@ -1,7 +1,15 @@
 # 变更记录
 
+### 局域网 WebRTC STUN
+
+- ✅ [2026-12-06] 宿主通过现有认证 WebSocket 配置内网 STUN，保存并广播权威值，在新媒体会话传入 BrowserMedia。
+  - 更新 `RemoteGamepad`、`BrowserMedia`、`HostTests/MediaChecks.cs` 及相应 design/spec/task；`npm test` 通过 406 项检查，`npm run build:media` 和 BrowserMedia 构建通过。Windows 两端视频及跨 NAT 尚待实测。
+
 ### 文本复制、中文输入与原协议用户名认证
 
+- ✅ [2026-12-06] 绝对指针转发新增“普通鼠标 / Windows 触屏”实时切换（复用 AASC `config.set` / `config.current`）。
+  - 修改 `src/Plugin.Sdk/IHostMediaServices.cs`（新增可选 `IHostPointerModeSettings`）、`src/Plugin.Host/HostMediaHub.cs`、`src/Plugin.Host/NativeMediaBackend.cs`（同步写入 `StreamerSettings.Default.UseTouchInput` 并实时调用 `IInputInjection.UseTouchInput(bool)`，支持插件模式与原协议直连活跃模式）、`plugins/RemoteGamepad/RemoteFeatures.cs`（`RemoteOptions.absolutePointerMode`，仅允许 `"mouse"`/`"touch"`，默认 `"mouse"`）与 `plugins/RemoteGamepad/RemoteGamepadPlugin.cs`（`config.set` `scope: "input.pointerMode"` 落盘、应用宿主并广播权威 `config.current`）；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
+  - `npm run build`（`0` 错误）与 `npm test`（`HostTests`）全部通过；同步 `withplugin` 并部署本机 `61`（`Host` `56d5710f3cb7`、`Sdk` `4171a726b89a`、`remote-gamepad.dll` `66f1fa166210`），以交互式管理员重启 `VirtualDesktop.Streamer.exe`（PID `14952`），`38890` 三插件均 `running: true`、`38960` HTTP `200`。
 - ✅ [2026-12-05] 修复服务端方向键与扩展导航键缺少 `0xE000` 扩展扫描码前缀的问题，重新打包并同步 `withplugin` 与本机 `61`。
   - 修改 `src/Plugin.Host/NativeMediaBackend.cs`（`ToExtendedScanCode` 为方向键及 `PgUp/PgDn/End/Home/Ins/Del/Win/Apps/RCtrl/RAlt` 补齐 `0xE000` 前缀，避免 NumLock 开启时被误判为小键盘数字键）；同步 `docs/spec/` 与 `docs/self-test.md`。
   - `npm run build`（0 错误）与 `npm test`（`HostTests` 400 项）全部通过；同步 `withplugin` 并部署本机 `61`（`Host` `e74d764d12a8`、`Sdk` `85354395b259`、`remote-gamepad.dll` `708e00b8a5bd`），以交互式管理员重启 `VirtualDesktop.Streamer.exe`（PID `16704`），`38890` 三插件均 `running: true`、`38960` HTTP `200`。

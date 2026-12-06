@@ -43,9 +43,9 @@ public sealed class MainActivity : Activity
     private DeviceListener? deviceListener;
     private readonly HashSet<ushort> physicalKeys = new();
     private PluginSessionClient? auxPlugin;
-    private Button clipPullButton = null!, clipPushButton = null!;
+    private Button clipPullButton = null!, clipPushButton = null!, pointerModeButton = null!;
     private Switch clipSyncSwitch = null!;
-    private bool auxPluginReady, auxTextSupported, auxClipboardSupported;
+    private bool auxPluginReady, auxTextSupported, auxClipboardSupported, pointerTouchMode;
     private string? lastSyncedClipboard, pendingClipboardPullId;
 
     protected override void OnCreate(Bundle? state)
@@ -76,8 +76,9 @@ public sealed class MainActivity : Activity
         clipSyncSwitch = new Switch(this) { Text = "自动双向同步剪贴板", Checked = true };
         clipSyncSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
         clipSyncSwitch.CheckedChange += (_, e) => { if (!auxClipboardSupported) return; _ = SendAuxAsync(new { type = "clipboard.subscribe", enabled = e.IsChecked }); if (e.IsChecked) SyncLocalClipboardToHost(); };
-        clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = false;
-        groups["input"].AddView(keyboard);groups["input"].AddView(keys);groups["input"].AddView(mode);groups["input"].AddView(clipPullButton);groups["input"].AddView(clipPushButton);groups["input"].AddView(clipSyncSwitch);groups["gamepad"].AddView(ui.Text("实体手柄自动接入；可按需开启屏幕手柄。",12,"#66758C"));groups["gamepad"].AddView(pad);
+        pointerModeButton = ui.Button("绝对指针：普通鼠标", () => { if (!auxPluginReady) return; string next = pointerTouchMode ? "mouse" : "touch"; _ = SendAuxAsync(new { type = "config.set", scope = "input.pointerMode", id = "pointer-mode-" + Guid.NewGuid().ToString("N"), absolutePointerMode = next }); });
+        clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false;
+        groups["input"].AddView(keyboard);groups["input"].AddView(keys);groups["input"].AddView(mode);groups["input"].AddView(pointerModeButton);groups["input"].AddView(clipPullButton);groups["input"].AddView(clipPushButton);groups["input"].AddView(clipSyncSwitch);groups["gamepad"].AddView(ui.Text("实体手柄自动接入；可按需开启屏幕手柄。",12,"#66758C"));groups["gamepad"].AddView(pad);
         // 控制中心限定高度并独立滚动，不将视频挤到页面外，也不盖住SurfaceView。
         centerScroll=new ScrollView(this);centerScroll.AddView(controls);root.AddView(centerScroll,new LinearLayout.LayoutParams(-1,ui.Dp(Resources?.Configuration?.Orientation==global::Android.Content.Res.Orientation.Landscape?160:280)));
         keyBar=new ScrollView(this){Visibility=ViewStates.Gone};var keyPanel=ui.Column();keyPanel.SetPadding(ui.Dp(12),ui.Dp(6),ui.Dp(12),ui.Dp(6));var keyRow=ui.Grid(keyPanel,4);
@@ -275,7 +276,7 @@ public sealed class MainActivity : Activity
         var aux = new PluginSessionClient();
         auxPlugin = aux;
         aux.Message = message => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(message); });
-        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = false; clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = false; } });
+        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = false; clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
         try
         {
             await aux.ConnectAsync(host, pluginPort, username, startVideo: false);
@@ -299,7 +300,19 @@ public sealed class MainActivity : Activity
                     auxTextSupported = ClientUi.Capability(message, "textInput");
                     auxClipboardSupported = ClientUi.Capability(message, "clipboard");
                     clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = auxClipboardSupported;
+                    pointerModeButton.Enabled = true;
                     if (auxClipboardSupported && clipSyncSwitch.Checked) _ = SendAuxAsync(new { type = "clipboard.subscribe", enabled = true });
+                    break;
+                case "config.current":
+                    if (message.TryGetProperty("data", out var cfgData) && cfgData.ValueKind == JsonValueKind.String)
+                    {
+                        using var cfg = JsonDocument.Parse(cfgData.GetString() ?? "{}");
+                        if (cfg.RootElement.TryGetProperty("absolutePointerMode", out var pm) && pm.ValueKind == JsonValueKind.String)
+                        {
+                            pointerTouchMode = pm.GetString() == "touch";
+                            pointerModeButton.Text = pointerTouchMode ? "绝对指针：Windows 触屏" : "绝对指针：普通鼠标";
+                        }
+                    }
                     break;
                 case "clipboard.text":
                 {

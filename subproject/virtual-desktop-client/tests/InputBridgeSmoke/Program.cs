@@ -7,7 +7,7 @@ var client = new NetDataClient(); var assembly = typeof(NetDataClient).Assembly;
 using var bridge = new InputBridge(client, assembly, assembly, assembly, message => throw new Exception(message));
 bridge.Key(30, true);
 if (client.Last.InputState.KeyboardState.Value != (KeyStateFlags.Down | KeyStateFlags.Pressed)) throw new Exception("按键首次按下未携带 Pressed 标志");
-bridge.Pointer(0.1f, 0.1f, false, false);
+bridge.Mouse(1, 0, false, false, false);
 if (client.Last.InputState.KeyboardState.Value != KeyStateFlags.Down) throw new Exception("按键按住期间应保持 Down 标志");
 bridge.Key(30, true);
 if (client.Last.InputState.KeyboardState.Value != (KeyStateFlags.Down | KeyStateFlags.Pressed)) throw new Exception("按键长按重复未重新置位 Pressed 标志");

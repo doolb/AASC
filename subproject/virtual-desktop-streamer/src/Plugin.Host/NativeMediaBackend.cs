@@ -15,7 +15,7 @@ using System.ServiceModel;
 namespace Aasc.Streamer.Plugin.Host
 {
     /// <summary>只针对已审计的原厂程序集版本；复用其 LoopbackCapture 和输入服务。</summary>
-    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend
+    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend, IHostPointerModeBackend
     {
         internal static bool IsAuditedInputServer(string hash) =>
             hash == "a988f15dad6735d1c0c61a65fe83eb8b33bedc74b24fba804e97826c8c163a9c" ||
@@ -43,7 +43,7 @@ namespace Aasc.Streamer.Plugin.Host
         private readonly System.Collections.Generic.Dictionary<int, int> offsets = new System.Collections.Generic.Dictionary<int, int>();
         private volatile NativeInputMerge? nativeInputMerge;
         private readonly FieldInfo? nativeInputHook;
-        private bool disposed;
+        private bool disposed, touchInputEnabled;
         private volatile bool nativePeerOwned;
         private CancellationTokenSource? nativeCancellation;
         private object? codecSettings, previousCodec;
@@ -443,6 +443,29 @@ namespace Aasc.Streamer.Plugin.Host
                 }
             }
         }
+        public bool GetTouchInputEnabled() { lock (gate) return touchInputEnabled; }
+        public bool SetTouchInputEnabled(bool enabled)
+        {
+            lock (gate)
+            {
+                touchInputEnabled = enabled;
+                if (vendor == null) return touchInputEnabled;
+                try
+                {
+                    Type? settingsType = vendor.GetType("VirtualDesktop.Streamer.StreamerSettings", false);
+                    object? settings = settingsType?.GetProperty("Default", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)?.GetValue(null, null);
+                    settingsType?.GetProperty("UseTouchInput", BindingFlags.Public | BindingFlags.Instance)?.SetValue(settings, enabled, null);
+                }
+                catch (Exception) { }
+                try
+                {
+                    if (input != null) input.Call("UseTouchInput", enabled);
+                    else if (NativeActive) { using (var channel = new VendorChannel(vendor, "IInputInjection")) channel.Call("UseTouchInput", enabled); }
+                }
+                catch (Exception) { }
+                return touchInputEnabled;
+            }
+        }
         private static ushort ToExtendedScanCode(int virtualKey, ushort scan)
         {
             if (scan == 0 || (scan & 0xFF00) != 0) return scan;
@@ -532,6 +555,7 @@ namespace Aasc.Streamer.Plugin.Host
                 input.Call("Connect", false);
                 inputConnected = true;
                 input.Call("UseGamepadEmulation", true);
+                try { input.Call("UseTouchInput", touchInputEnabled); } catch (Exception) { }
                 int recordSize = InitializeInputLayout();
                 int stateSize = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
                 InitializeInputState(stateSize);
@@ -669,6 +693,8 @@ namespace Aasc.Streamer.Plugin.Host
         public HostClipboardSnapshot? GetClipboardText() => throw new PlatformNotSupportedException();
         public void SetClipboardText(string text) => throw new PlatformNotSupportedException();
         public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => null;
+        public bool GetTouchInputEnabled() => false;
+        public bool SetTouchInputEnabled(bool enabled) => enabled;
         public void ReleaseInput() { }
         public void Dispose() { }
 #endif

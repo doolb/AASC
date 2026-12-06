@@ -36,6 +36,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "autoSleep")] public bool AutoSleep { get; set; }
         [DataMember(Name = "enabled", EmitDefaultValue = false)] public bool? Enabled { get; set; }
         [DataMember(Name = "browserBandwidth",EmitDefaultValue=false)] public string? BrowserBandwidth { get; set; }
+        [DataMember(Name = "stunServer",EmitDefaultValue=false)] public string? StunServer { get; set; }
+        [DataMember(Name = "mediaUdpPort",EmitDefaultValue=false)] public int? MediaUdpPort { get; set; }
         [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
         [DataMember(Name = "quality")] public int Quality { get; set; }
         [DataMember(Name = "kind")] public string? Kind { get; set; }
@@ -49,6 +51,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "leftY")] public int LeftY { get; set; }
         [DataMember(Name = "rightX")] public int RightX { get; set; }
         [DataMember(Name = "rightY")] public int RightY { get; set; }
+        [DataMember(Name = "absolutePointerMode")] public string? AbsolutePointerMode { get; set; }
     }
 
     [DataContract]
@@ -142,6 +145,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             power = new SleepCoordinator(async () => { if(host!.GetCapabilities().UnavailableReason=="native_session_active")return; try { await PowerControl.SleepAsync().ConfigureAwait(false); } catch(Exception ex) { File.WriteAllText(Path.Combine(dataDirectory!, "last-power-error.log"),ex.GetType().Name); } });
             power.Configure(options.Read().AutoSleep);
             (host as IHostNativeEncoderSettings)?.SetNativeComputeEnabled(options.Read().NativeComputeEnabled);
+            try { (host as IHostPointerModeSettings)?.SetTouchInputEnabled(options.Read().AbsolutePointerMode == "touch"); } catch (Exception) { }
             string path = Path.Combine(context.DataDirectory, "remote-gamepad.json");
             if (File.Exists(path)) using (var reader=new StreamReader(path,Encoding.UTF8,true)) using (var stream=new MemoryStream(Encoding.UTF8.GetBytes(reader.ReadToEnd()))) config=(RemoteConfig)new DataContractJsonSerializer(typeof(RemoteConfig)).ReadObject(stream)!;
             // 完整插件包以 Host 传入的版本目录为准；用户数据仍保留端口、账号和业务配置。
@@ -331,11 +335,24 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                             Data=Json(new HostAuthenticationReply{Supported=authState.Supported,Configured=authState.Configured,Revision=authState.Revision,AutoSleep=options!.Read().AutoSleep}) },cancel.Token).ConfigureAwait(false);
                                         break;
                                     }
+                                    if(request.Scope=="network.ice") {
+                                        RemoteOptions iceOptions;
+                                        try { iceOptions=options!.SetIce(request.StunServer??throw new ArgumentException("invalid_stun_server"),request.MediaUdpPort); }
+                                        catch(ArgumentException ex) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error=ex.Message},cancel.Token).ConfigureAwait(false);break; }
+                                        await BroadcastAsync(new RemoteReply{Type="config.current",Scope="network.ice",Id=request.Id,Data=Json(iceOptions)},cancel.Token).ConfigureAwait(false);break;
+                                    }
                                     if(request.Scope=="browser.media") {
                                         RemoteOptions browserOptions;
                                         try { browserOptions=options!.SetBrowserBandwidth(request.BrowserBandwidth??""); }
                                         catch(ArgumentException) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_bandwidth_profile"},cancel.Token).ConfigureAwait(false);break; }
                                         await BroadcastAsync(new RemoteReply{Type="config.current",Scope="browser.media",Id=request.Id,Data=Json(browserOptions)},cancel.Token).ConfigureAwait(false);break;
+                                    }
+                                    if(request.Scope=="input.pointerMode") {
+                                        RemoteOptions pointerOptions;
+                                        try { pointerOptions=options!.SetAbsolutePointerMode(request.AbsolutePointerMode??""); }
+                                        catch(ArgumentException) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_pointer_mode"},cancel.Token).ConfigureAwait(false);break; }
+                                        try { (host as IHostPointerModeSettings)?.SetTouchInputEnabled(pointerOptions.AbsolutePointerMode=="touch"); } catch (Exception) { }
+                                        await BroadcastAsync(new RemoteReply{Type="config.current",Scope="input.pointerMode",Id=request.Id,Data=Json(pointerOptions)},cancel.Token).ConfigureAwait(false);break;
                                     }
                                     if(!string.IsNullOrEmpty(request.Scope)) throw new InvalidDataException("不支持的配置范围");
                                     var authoritative=options!.Set(request.AutoSleep);power!.Configure(authoritative.AutoSleep);
@@ -389,6 +406,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     bool failed=false,cleaned=false;
                                     try {
                                         if(useRtc) {
+                                            var ice=options!.Read();
                                             currentRtc=rtc=new WebRtcBridge(config.BrowserMediaPath,mediaAddress,
                                                 message=>{
                                                     if(message.Type=="rtc.encoding") {
@@ -396,7 +414,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                                         currentVideo.ConfigureMedia(encoding.Bitrate,encoding.ForceKeyFrame);return Task.CompletedTask;
                                                     }
                                                     message.Id=requestId;return ReplyAsync(socket,send,message,operationToken);
-                                                },operationToken,bandwidth!);
+                                                },operationToken,bandwidth!,ice.StunServer,ice.MediaUdpPort);
                                             await currentRtc.SignalAsync(request).ConfigureAwait(false);
                                         }
                                         await currentVideo.StartAsync(config,mediaAddress,dataDirectory!,async (kind, bytes) => {

@@ -1,5 +1,9 @@
 # 自测
 
+## 2026-12-06 设备目录和内网 STUN
+
+WPF Release 构建通过（两个既有编译警告）；`npm run test:ui` 的插件会话与四视口网页 UI 回归通过。relay 的 `npm run test:directory:interop` 使用 WPF 同一目录客户端验证双向 TLS、授权设备查询及服务端指纹错误拒绝。尚未部署 Windows 端进行播放器联调，目录可见性不提供宿主操作授权。
+
 ## 2026-12-05 UU 远程 APK 功能与交互调研
 
 对 `/mnt/uuyc_4.48.2.apk` 只读提取，SHA-256 与已有参考记录一致；清单显示 2,155 项、3 个 DEX 和 19 个 arm64 原生库。Android 工具解析 Manifest、资源表与 DEX，归集 1,993 个字符串；自动抽查功能文档涉及的 17 个资源和 14 个组件全部存在。虚拟键位方案与能力表由 JSON 直接读取，平台代码含义未推断。
@@ -19,6 +23,15 @@ UDP 补充：原生 `libstreamer.so` 静态字符串包含 ICE、STUN、TURN、P
 功能细项补充：只读检查资源表、能力版本配置、终端两页键盘 JSON、解码兼容配置和 DEX 控制/文件/音视频接口；81 个文档资源键/前缀抽查均存在，平台能力记录数 47/11/40 及终端两页键数 59/21 核对通过。文档按静态线索和先前实机观察分别标注。未发送输入、开机、执行终端命令、传输文件、改设置或操作模拟器；未做新增端到端验证。
 
 界面复盘：重新查看此前授权采集的设备、会话、控制中心、键盘、映射及文件页面截图，核对脱敏线框与页面状态；31 个截图名称或通配引用均可在本地找到，文档链接和网络地址脱敏检查通过。截图仅存本地临时目录，未复制设备地址、桌面内容或用户文件。本轮没有再次控制设备、修改设置或测试功能。
+
+## 2026-12-06 绝对指针触屏切换与视频区相对鼠标修复
+
+- 在 `192.168.1.39` 执行：
+  - `VD_LAN_ASSEMBLIES=/mnt/AASC/subproject/virtual-desktop-client/artifacts/direct-protocol npm run build`：`Client.Core`（`net6.0` Release）与 `Client.Wpf`（`net10.0-windows` `win-x64` Release）均 `0` 错误。
+  - `DOTNET_ROLL_FORWARD=Major npm test`：`InputBridgeSmoke`（修正 `Mouse` 帧触发以验证按住态 `Down` 与长按重武装 `Pressed|Down`）及 `UnifiedSmoke` 全部通过。
+  - `DOTNET_ROLL_FORWARD=Major npm run test:ui`：`PluginSessionSmoke` 与 `scripts/test-ui.cjs` 4 视口 Chromium 回归全部通过（`errors: []`，新增 `#absolutePointerMode` 切换 `"touch"`/`"mouse"` 与权威回填校验）。
+  - `ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk npm run build:android -- -p:VendorAssembliesDir=/mnt/VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop-LAN-Monitor/simulator-files/assemblies`：`Client.Android` Debug 构建 `0` 错误。
+- 范围说明：WPF `WM_INPUT(RAWMOUSE)` 相对鼠标手感与 Windows 触屏模式实机效果待打包部署后验收。
 
 ## 2026-12-05 画面帧延迟显示与方向键扩展扫描码修复
 
