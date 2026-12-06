@@ -74,3 +74,25 @@
 `npm run probe:dll-compound-fragment` 隔离核验原模式1首候选选择、错误和容量复制；`compare:compound-pronouncer` 比较原始片段/组合，`compare:english-word-encoder -- <参考目录> --compound` 同时核验独立原始组合和最终声学输入，组合后可能因原有效性检查而重切音节。
 
 研究单词入口的混语委托已扩大至原127字符上限，仍要求属性80精确词典命中及唯一名称映射。`compare:english-word-encoder -- <参考目录> --source-trace` 对普通英语用事件8，对混语委托用事件11验证原来源，最终都核验同次词对象与模型输入；来源缺失或无调用仍失败。裸单字母大小写片段优先原拼读表，不作普通词典选音。
+
+## 2026-12-06 当前句内中文路径
+
+CPU实验服务使用正式本地资源时，`textToPhonemeChunksAsync` 对1–127字纯汉字请求使用独立原词典/POS/FCS/RNN/CRF和词内声调，不再使用这类输入的通用拼音。前处理在工作线程中惰性复用，支持取消、超时和异常重建；服务停止会回收其拥有的线程。未覆盖词状态返回422，不静默换读法；同步辅助接口及其他混语/数字/标点仍属于既有实验路径。Wine仍默认，尚未完整复刻。
+
+隔离对照（只有参考采集/探针运行Wine）：
+
+```sh
+npm run probe:dll-phone-compare
+npm run probe:dll-rnn-writeback
+npm run probe:dll-han-fallback
+AASC_TTS_TEXT=今天下雨明天天晴 npm run capture:case-kind-quote-pipeline
+npm run compare:pronunciation-rules -- <参考目录> --rnn-trace --fallback-trace
+AASC_TTS_TEXT=今天天气很好欢迎来到这里 npm run capture:tone-kind-quote-pipeline
+npm run compare:han-context-encoder -- <参考目录>
+```
+
+RNN普通有效候选已恢复原首匹配/词典MISS/命中无匹配语义；“难、乐、很难、难啊、行不行”等不再因有效候选一律拒绝。source16词典回退保留原POS空值；“明天天”由“明天＋天”获得原首候选发音，缺字和容量截断明确拒绝。29条中文请求的整句模型输入一致，59次真实服务合成机制通过，均不等于任意文本或波形等价；两条新音频仍有±300采样差，完整规范化、韵律、原Sonic语速和数值差异继续待处理。
+
+边界补测：99字/99词请求与Wine的后端、第三声组和模型输入一致；127字/127词请求通过实际HTTP合成，未沿用旧64词保护。旧69项中英文/FCS回归通过。边界长句音频仍少300采样，不能把输入对齐记为音频等价。
+
+追加日期、序数、叠词及专名对照后，累计42条中文输入通过同次原张量核验，包括99字长句；正式模型专项含99/127字两条常驻回归，共59次合成通过。支持范围仍由实际词状态校验约束，不据样本通过声明任意文本完成。

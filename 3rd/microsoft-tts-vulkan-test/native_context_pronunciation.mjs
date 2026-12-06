@@ -1,7 +1,7 @@
-/** 默认中文普通词的FCS之后CRF覆盖；RNN有效候选的整句回填未覆盖时明确拒绝。 */
+/** 默认中文普通词的FCS之后RNN/CRF覆盖；未覆盖词属性和提供器明确拒绝。 */
 import {predictNativeCrfWord,writeNativeCrfPronunciation} from './native_crf_decode.mjs';
 const invalid=()=>new Error('中文上下文模型发音输入无效或未覆盖');
-export function createNativeContextPronunciation({models,rnnThresholds,converter,rnnCandidates}={}){
+export function createNativeContextPronunciation({models,rnnThresholds,converter,rnnCandidates,rnnWriteback}={}){
   if(!(models instanceof Map)||!(rnnThresholds instanceof Map)||!converter||typeof converter.convert!=='function')throw invalid();
   return Object.freeze({prepare(words,initial){
     if(!Array.isArray(words)||!Array.isArray(initial)||words.length!==initial.length||!words.length||words.length>1024)throw invalid();
@@ -17,13 +17,20 @@ export function createNativeContextPronunciation({models,rnnThresholds,converter
         if(typeof rnnCandidates!=='function')throw invalid();
         candidates??=rnnCandidates(words);
         if(!Array.isArray(candidates)||candidates.length!==words.length)throw invalid();
-        if(candidates[index]!==null)throw Object.assign(new Error('原多音字RNN有效候选的整句回填未覆盖'),{code:'NATIVE_POLYPHONY_WRITEBACK_UNCOVERED'});
-        return Object.freeze({...entry,model:Object.freeze({kind:'rnn',status:1})});
+        const prediction=candidates[index];
+        if(!prediction||typeof prediction.label!=='string'||!prediction.label.length||!Number.isFinite(prediction.confidence)||prediction.confidence<0||prediction.confidence>1||prediction.text!==null&&typeof prediction.text!=='string')throw invalid();
+        const model={kind:'rnn',status:1,label:prediction.label,confidence:prediction.confidence};
+        if(prediction.text===null)return Object.freeze({...entry,model:Object.freeze(model)});
+        if(typeof rnnWriteback!=='function')throw Object.assign(new Error('原多音字RNN回填提供器未覆盖'),{code:'NATIVE_POLYPHONY_WRITEBACK_UNCOVERED'});
+        const ids=entry.phones?Array.from({length:entry.phones.length},(_,at)=>entry.phones.charCodeAt(at)):[],written=rnnWriteback(word,prediction.text,{source:entry.source??1,ids});
+        if(!written||written.status!==0||!Array.isArray(written.ids)||typeof written.written!=='boolean')throw invalid();
+        return Object.freeze({...entry,phones:String.fromCharCode(...written.ids),source:written.written?21:entry.source,
+          model:Object.freeze({...model,status:written.status,written:written.written,candidateIndex:written.candidateIndex,fallback:written.fallback,modelIds:written.modelIds,comparisons:written.comparisons})});
       }
       if(!model)return Object.freeze({...entry,model:null});
-      if(entry.source!==null||word.scope)throw invalid();
+      if(![null,16].includes(entry.source)||word.scope)throw invalid();
       const prediction=predictNativeCrfWord(model,text,index),ids=entry.phones?[...entry.phones].map(unit=>unit.charCodeAt(0)):[];
-      const written=writeNativeCrfPronunciation(prediction,{source:1,ids},converter);
+      const written=writeNativeCrfPronunciation(prediction,{source:entry.source??1,ids},converter);
       if(written.status<0||written.status>1||written.truncated)throw invalid();
       return Object.freeze({...entry,phones:String.fromCharCode(...written.ids),source:written.source===22?22:entry.source,
         model:Object.freeze({kind:'crf',index:prediction.index,confidence:prediction.confidence,status:written.status})});

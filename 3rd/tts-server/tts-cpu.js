@@ -305,6 +305,7 @@ async function createCpuService(overrides = {}) {
     async close() {
       for (const controller of preprocessing) controller.abort();
       await pool.close();
+      if (!options.phoneTable) await frontend.closePhoneTable(table);
       if (!server) return;
       server.closeIdleConnections?.();
       await new Promise((resolve) => server.close(resolve));

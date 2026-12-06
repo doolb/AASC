@@ -398,13 +398,14 @@ static void trace_case_mix_lexicons(void *manager,const wchar_t *text,unsigned l
 }
 static int __cdecl trace_case_mix_lookup(void *self,const wchar_t *word,void *scope,unsigned short kind,unsigned mode,wchar_t *output,unsigned capacity,unsigned extra) {
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");uintptr_t caller=(uintptr_t)__builtin_return_address(0);
-    if(!module||caller!=(uintptr_t)module+0x1df7be)return original_case_mix_lookup(self,word,scope,kind,mode,output,capacity,extra);
+    unsigned fallback=module&&caller==(uintptr_t)module+0x21354e;
+    if(!module||(!fallback&&caller!=(uintptr_t)module+0x1df7be))return original_case_mix_lookup(self,word,scope,kind,mode,output,capacity,extra);
     InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
     wchar_t text[1025]={0};int failed=!self||!word||!copy_case_text(text,1025,word);long long method=-1;unsigned language=0;
     if(self){void *manager=*(void **)((char *)self+8);language=*(unsigned short *)((char *)self+0x10);method=case_method_rva(manager,0,(uintptr_t)module);
-        if(!failed)trace_case_mix_lexicons(manager,text,language,(uintptr_t)module,caller);}
+        if(!failed&&!fallback)trace_case_mix_lexicons(manager,text,language,(uintptr_t)module,caller);}
 #ifdef AASC_MIXLINGUAL_PROBE
-    if(!failed)probe_case_mix_lookup(self,scope,kind,mode,extra);
+    if(!failed&&!fallback)probe_case_mix_lookup(self,scope,kind,mode,extra);
 #endif
     int status=original_case_mix_lookup(self,word,scope,kind,mode,output,capacity,extra);size_t length=0;
     if(status==0){if(!output||!capacity||capacity>4096)failed=1;else{while(length<capacity&&output[length])length++;if(length>=capacity||length>384)failed=1;}}
@@ -413,7 +414,7 @@ static int __cdecl trace_case_mix_lookup(void *self,const wchar_t *word,void *sc
     AcquireSRWLockExclusive(&case_pronunciation_lock);FILE *file=NULL;
     if(!failed){snprintf(filename,sizeof(filename),"%s\\case-pronunciation-trace.txt",directory);file=fopen(filename,"ab");if(!file)failed=1;}
     if(file){
-        if(fprintf(file,"call=11 status=%d flags=%u lex=%lld auxiliary=%u caller=%lld rules=-1 text=",status,(unsigned)kind,method,language,(long long)(caller-(uintptr_t)module))<0)failed=1;
+        if(fprintf(file,"call=%u status=%d flags=%u lex=%lld auxiliary=%u caller=%lld rules=-1 text=",fallback?22u:11u,status,(unsigned)kind,method,language,(long long)(caller-(uintptr_t)module))<0)failed=1;
         for(size_t i=0;text[i];i++)if(fprintf(file,"%04x",(unsigned)text[i])<0)failed=1;
         if(fprintf(file," scope= phones=")<0)failed=1;
         for(size_t i=0;i<length;i++)if(fprintf(file,"%04x",(unsigned)output[i])<0)failed=1;
@@ -499,6 +500,10 @@ static CaseFirstFn original_case_first;
 static CaseWriteFn original_case_write;
 typedef int (__cdecl *CaseAttributeFn)(void *,unsigned,void *);
 static CaseAttributeFn original_case_attribute;
+typedef int (__cdecl *CasePhoneCompareFn)(const wchar_t *,const wchar_t *,unsigned,void *);
+typedef int (__cdecl *CaseRnnWriteFn)(void *,void *,const wchar_t *);
+static CasePhoneCompareFn original_case_phone_compare;
+static CaseRnnWriteFn original_case_rnn_write;
 static void save_case_selection(unsigned call,int status,unsigned flags,long long before,long long after,uintptr_t caller,
                                 const wchar_t *text,const wchar_t *scope,const wchar_t *phones,int failed) {
     char directory[2048],filename[2200];DWORD size=GetEnvironmentVariableA("AASC_ONNX_CAPTURE_DIR",directory,sizeof(directory));
@@ -564,6 +569,30 @@ static int __cdecl trace_case_attribute(void *self,unsigned attribute,void *outp
     save_case_selection(19,status,attribute,kind,present,(uintptr_t)__builtin_return_address(0),text,value,L"",failed);
     InterlockedDecrement(&case_pronunciation_active);return status;
 }
+/* 只观察原RNN回填调用者的音素比较，不扩大到其他内部比较路径。 */
+static int __cdecl trace_case_phone_compare(const wchar_t *left,const wchar_t *right,unsigned mode,void *phoneme){
+    uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+    HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");
+    if(!module||caller!=(uintptr_t)module+0x12ceb5)return original_case_phone_compare(left,right,mode,phoneme);
+    InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
+    wchar_t a[385]={0},b[385]={0};int failed=!copy_case_text(a,385,left)||!copy_case_text(b,385,right);
+    int result=original_case_phone_compare(left,right,mode,phoneme);if(result!=0&&result!=1)failed=1;
+    save_case_selection(20,0,(unsigned)result,mode,-1,caller,L"",b,a,failed);
+    InterlockedDecrement(&case_pronunciation_active);return result;
+}
+static int __cdecl trace_case_rnn_write(void *self,void *word,const wchar_t *model){
+    InterlockedIncrement(&case_pronunciation_active);InterlockedIncrement(&case_pronunciation_calls);
+    wchar_t text[1025]={0},input[385]={0},output[385]={0};int failed=!word||!copy_case_text(input,385,model);unsigned before=0,after=0;
+    uintptr_t *table=word?*(uintptr_t **)word:NULL;
+    if(!table||!table[0x80/8]||!table[0xf0/8])failed=1;
+    else if(!copy_case_text(text,1025,((const wchar_t *(__cdecl *)(void *))table[0x80/8])(word)))failed=1;
+    if(word)before=*(unsigned *)((char *)word+0x380);
+    int status=original_case_rnn_write(self,word,model);
+    if(word)after=*(unsigned *)((char *)word+0x380);
+    if(status==0&&table&&!copy_case_text(output,385,((const wchar_t *(__cdecl *)(void *))table[0xf0/8])(word)))failed=1;
+    save_case_selection(21,status,after,before,-1,(uintptr_t)__builtin_return_address(0),text,input,output,failed);
+    InterlockedDecrement(&case_pronunciation_active);return status;
+}
 static int install_case_pronunciation_trace(void) {
     HMODULE module=GetModuleHandleA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll"); if(!module)return 0;
     const unsigned char expected[18]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xe1};
@@ -584,6 +613,8 @@ static int install_case_pronunciation_trace(void) {
     const unsigned char first_expected[15]={0x48,0x89,0x5c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57,0x48,0x83,0xec,0x40};
     const unsigned char write_expected[15]={0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18,0x48,0x89,0x74,0x24,0x20};
     const unsigned char attribute_expected[16]={0x48,0x89,0x5c,0x24,0x10,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
+    const unsigned char phone_compare_expected[16]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
+    const unsigned char rnn_write_expected[17]={0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xc9};
     /* x64固定版本的函数指针槽通过描述表写入跳板，避免按索引增长条件链。 */
     _Static_assert(sizeof(void *)==8 && sizeof(CaseAttributeFn)==8,"需要x64指针表示");
     struct CaseTraceEntry { uintptr_t offset;const unsigned char *prefix;size_t length;void *target;void *original; };
@@ -607,7 +638,9 @@ static int install_case_pronunciation_trace(void) {
         CASE_TRACE_ENTRY(0x175020,exact_expected,trace_case_exact,original_case_exact),
         CASE_TRACE_ENTRY(0x175a50,first_expected,trace_case_first,original_case_first),
         CASE_TRACE_ENTRY(0x0fa2f0,write_expected,trace_case_write,original_case_write),
-        CASE_TRACE_ENTRY(0x19b720,attribute_expected,trace_case_attribute,original_case_attribute)
+        CASE_TRACE_ENTRY(0x19b720,attribute_expected,trace_case_attribute,original_case_attribute),
+        CASE_TRACE_ENTRY(0x1737a0,phone_compare_expected,trace_case_phone_compare,original_case_phone_compare),
+        CASE_TRACE_ENTRY(0x12cce0,rnn_write_expected,trace_case_rnn_write,original_case_rnn_write)
     };
 #undef CASE_TRACE_ENTRY
     for(unsigned i=0;i<sizeof(entries)/sizeof(entries[0]);i++) {

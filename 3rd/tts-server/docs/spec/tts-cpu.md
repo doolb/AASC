@@ -52,3 +52,24 @@ HTTP、语速、并发、断连、恢复和原客户端继续验证；完整质�
 原分词独立模块不进入服务，等待原韵律组词通过；无新增HTTP契约或运行配置
 75项普通/50次正式合成通过；完整质量不通过 -> engine默认wine
 ```
+
+### 2026-12-06 前处理生命周期与真实模型回归伪代码
+
+```text
+createCpuService:
+    table = 借入options.phoneTable或loadPhoneTable(modelDirectory)
+    继续传递每个HTTP请求的AbortSignal到既有异步前处理
+close:
+    abort所有前处理控制器；await pool.close()
+    if table由本服务创建: await frontend.closePhoneTable(table)
+    关闭HTTP；借入表保持由原调用方管理
+真实模型回归文本追加：
+    很难、难啊、我很、今天下雨明天天晴、一不小心
+    今天天气很好欢迎来到这里、长句“我们正在测试…”
+    复用原队列/并发/断连/强杀/客户端回归，不以机制通过声称音频等价
+```
+
+```text
+真实模型回归同时覆盖99字/99词和127字/127词边界
+    确保完整汉字路径经过现有HTTP及CPU worker，不因64词保护退回或拒绝
+```

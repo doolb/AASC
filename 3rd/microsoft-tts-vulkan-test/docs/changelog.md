@@ -2,6 +2,14 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-06] 恢复普通中文RNN实际回填、未登录词原词典回退，并接回现有CPU实验服务。
+  - `native_phone_compare.mjs`、`native_rnn_writeback.mjs` 按原1737a0/12cce0执行音素属性比较、候选原序首匹配、MISS回填和命中无匹配保留；47,252组比较与4,576组实际写回原函数对照零差异。同次真实RNN事件20/21核验输入、比较顺序和source21；9条新增追踪前后WAV哈希一致。
+  - `native_han_lexical_fallback.mjs` 按原2132ac/21367c/175a50恢复最长前缀/首候选/source16；588组人工词典原函数对照一致。保留原POS空值，补回退后供FCS前词音素读取，缺字/容量截断不静默合成；真实“明天天”按“明天＋天”回退并核验完整查询及写回。
+  - `native_han_context_encoder.mjs` 直接使用整句最终发音，恢复普通词的第三声与一/不作用范围，包含重复字和保持原文的WhiteListNER。42条中文请求的后端、原第三声组、编码器及速度张量一致；工作线程异步服务入口再次对42条原张量逐项核验。
+  - `native_han_frontend_client.mjs`/`native_han_frontend_worker.mjs` 和 `text_frontend.mjs` 将正式资源1–127字纯汉字请求接入现有CPU实验前处理；串行复用、排队/活跃取消、超时、错误重建和关闭有6项专项自测。中文前处理冷启动约2.36秒，29条集内热请求最高82.5毫秒；范围限本机样本。
+  - Python29/Node372全量自测、AASC HTTP10/内置任务6通过，含容量回退和127词边界用例。真实兼容服务59次合成及12路并发、长文本、断连/强杀恢复、原客户端通过，另13次新中文HTTP合成无削波且重复字节一致。
+  - 新音频“一不小心”+300采样、“今天天气很好欢迎来到这里”-300采样；同长“音乐的乐”相关度约0.89755，其余同长新样本约0.94191–0.99999981。原完整规范化/韵律/语速及数值差异未完成；Wine继续默认，CPU继续experimental。没有实现已排除的16位饱和乘加；模型、授权、参考数据/音频/二进制不提交，未构建或发布Offline产物。
+
 - ✅ [2026-12-05] 恢复中文FCS上下文发音、普通CRF覆盖及研究编码器的精确多候选/MM轻声。
   - `native_pronunciation_rules.mjs`、`native_context_pronunciation.mjs` 按原19b558/19b720与1a3c20恢复规则求值/逐词属性及CRF写回；`native_kind_table.mjs` 复用数字/字符串结果解析，`native_kind_request.mjs` 保留初始POS/FCS/最终发音并按需加载。`native_polyphony_rnn.mjs` 分离门槛头解析；RNN只验证已覆盖的不写回分支，有效候选未完成整句回填时明确拒绝。
   - `native_kind_predicate.mjs` 补数值有符号关系、前后缀及反向包含；原扩展探针334793组中333375组零差异，1418组其他非ASCII大小写仍明确未覆盖。普通汉字大小写谓词不再误拒绝。

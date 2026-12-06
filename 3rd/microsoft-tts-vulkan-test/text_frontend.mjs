@@ -9,6 +9,7 @@ import { loadChineseToneData } from './language_resources.mjs';
 import { loadNativeLts } from './native_lts.mjs';
 import { loadNativeLexicon } from './native_lexicon.mjs';
 import { loadNativeSyllables } from './native_syllables.mjs';
+import {NativeHanFrontendClient} from './native_han_frontend_client.mjs';
 import { contextualReadings, resourceNeutralPositions, wordTones, chineseWords, splitProsodyText } from './prosody.mjs';
 
 const project = path.dirname(fileURLToPath(import.meta.url));
@@ -43,8 +44,14 @@ export function parsePhoneTable(content) {
 export function loadPhoneTable(modelDir) {
   const table = parsePhoneTable(fs.readFileSync(path.join(modelDir, 'phones.txt'), 'utf8'));
   resources.set(table, { tone: loadChineseToneData(modelDir), nativeLexicon: loadNativeLexicon(modelDir), nativeLts: loadNativeLts(modelDir),
-    nativeSyllables: loadNativeSyllables(modelDir) });
+    nativeSyllables: loadNativeSyllables(modelDir),modelDirectory:path.resolve(modelDir),hanContext:null });
   return table;
+}
+
+/** 回收本地音素表拥有的前处理线程；已取消请求不会遗留活跃模型。 */
+export async function closePhoneTable(table){
+  const local=resources.get(table);if(!local)return;
+  local.closed=true;await local.hanContext?.close();
 }
 
 function wordPhones(word, readings, neutral = []) {
@@ -163,6 +170,12 @@ function chunksToIds(chunks, table, resolved) {
 }
 
 export async function textToPhonemeChunksAsync(text, table, options = {}) {
+  const local=resources.get(table);
+  if(local?.closed)throw Object.assign(new Error('文本前处理已关闭'),{status:503});
+  if(local?.modelDirectory&&typeof text==='string'&&text.length>0&&text.length<=127&&/^[\u4e00-\u9fa5]+$/u.test(text)){
+    local.hanContext??=new NativeHanFrontendClient(local.modelDirectory);
+    return [await local.hanContext.prepare(text,options)];
+  }
   const chunks = splitChunks(normalizeText(text));
   if (chunks.some((chunk) => /[^\p{Script=Han}\p{Script=Latin}0-9\s'.,!?;:。、…+$€£/%-]/u.test(chunk))) {
     throw new Error('实验前处理暂不支持该字符');

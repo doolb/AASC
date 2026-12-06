@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parsePhoneTable, textToPhonemes, textToPhonemeChunks, textToPhonemeChunksAsync } from '../text_frontend.mjs';
+import os from 'node:os';import path from 'node:path';
+import { parsePhoneTable, textToPhonemes, textToPhonemeChunks, textToPhonemeChunksAsync,loadPhoneTable,closePhoneTable } from '../text_frontend.mjs';
 import { normalizeText } from '../text_normalizer.mjs';
 import { englishPhoneNames, englishToPhones, ipaToPhones, nativeEnglishToPhones } from '../english_frontend.mjs';
 import { chineseWords, contextualReadings, splitProsodyText } from '../prosody.mjs';
@@ -10,6 +11,15 @@ const table = parsePhoneTable([
   '-bos-:2', '~:1', '-:3', 'br0:68', 'br1:25', 'br3:39', 'br4:17',
   'ni:48', 'i_l:165', 'i_h:6', 'h:166', 'aa_l:118', 'o_l:101', 'punc!:125'
 ].join('\n'));
+
+test('关闭尚未创建线程的资源表也阻止新请求，重复关闭幂等',async()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'tts-phone-close-')),file=path.join(directory,'phones.txt');
+ try{
+  fs.writeFileSync(file,'-bos-:2\n');const local=loadPhoneTable(directory);
+  await closePhoneTable(local);await closePhoneTable(local);
+  for(const text of ['你好','hello','你好。'])await assert.rejects(textToPhonemeChunksAsync(text,local),{status:503});
+ }finally{fs.unlinkSync(file);fs.rmdirSync(directory);}
+});
 
 test('你好与 Wine 采集的音素编号一致，且处理第三声变调', () => {
   assert.deepEqual(textToPhonemes('你好', table), [2, 68, 48, 165, 6, 3, 166, 118, 101, 17, 1]);

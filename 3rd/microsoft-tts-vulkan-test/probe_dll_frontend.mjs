@@ -1,3 +1,6 @@
+import {probeHanFallback} from './probe_dll_han_fallback.mjs';
+import {writeNativeRnnPronunciation} from './native_rnn_writeback.mjs';
+import {loadNativePhoneComparator} from './native_phone_compare.mjs';
 import { loadNativePhoneConverter } from './native_phone_converter.mjs';
 import { loadNativeCrossPosMapping } from './native_cross_pos_mapping.mjs';
 import { prepareNativeCrossPosCandidates } from './native_cross_pos_candidates.mjs';
@@ -676,6 +679,55 @@ async function polyphonyScopes(exe, dll, modelDirectory) {
   return { cases: inputs.length, mismatches, elapsedMs: performance.now() - started, scope: '原12d608无专属映射的作用域分支；专属模型查询尚未对照' };
 }
 
+/** 原1737a0直接参考；人工组合覆盖完整词表单项及重音/边界干预。 */
+/** 保留原12cce0全部选择/写回控制流，人工词典提供有界候选和状态。 */
+async function rnnWritebackProbe(exe,dll,modelDirectory){
+ const started=performance.now(),mismatches=[],languages=[];let cases=0;
+ for(const language of ['ZhCN','EnUS']){
+  const comparator=loadNativePhoneComparator(modelDirectory,language),entries=comparator.entries,ids=entries.map(x=>x.id),random=randomGenerator(),inputs=[];
+  const stress=entries.filter(x=>x.flags&0x30000000).map(x=>x.id),boundaries=entries.filter(x=>x.flags&0x40000000).map(x=>x.id);
+  const add=(source,status,model,candidates)=>inputs.push({source,status,model,candidates});
+  for(const source of [0,1,13,20,22])for(const status of [0,0x80048017,0x80004005])for(const model of [[],[ids[0]],[ids.at(-1)],[ids[0],ids.at(-1)]])for(const candidates of [[],[[]],[[ids[0]]],[[ids.at(-1)],[ids[0]],[ids.at(-1)]]])add(source,status,model,candidates);
+  for(let i=0;i<2048;i++){
+   const source=[0,1,13,20,22][i%5],status=i%17===0?0x80004005:i%11===0?0x80048017:0,model=Array.from({length:random(10)},()=>ids[random(ids.length)]),candidates=Array.from({length:random(7)},()=>Array.from({length:random(10)},()=>ids[random(ids.length)]));
+   if(candidates.length&&i%2===0){const copy=[...model];if(stress.length)copy.splice(random(copy.length+1),0,stress[random(stress.length)]);for(let j=0;j<copy.length;j++)if(boundaries.includes(copy[j]))copy[j]=boundaries[random(boundaries.length)];candidates[random(candidates.length)]=copy;}
+   add(source,status,model,candidates);
+  }
+  const input=inputs.map(x=>`${x.source} ${x.status|0} ${x.model.length} ${x.candidates.length} ${x.model.join(' ')} ${x.candidates.map(v=>`${v.length} ${v.join(' ')}`).join(' ')}`).join('\n')+'\n';
+  const raw=(await runProbe(exe,dll,path.join(modelDirectory,`MSTTSLoc${language}.dat`),input,['rnn-writeback'])).trim().split('\n').map(JSON.parse);
+  if(raw.length!==inputs.length)throw new Error('原RNN回填参考不完整');
+  inputs.forEach((x,index)=>{
+   const query={status:x.status,candidates:x.status&0x80000000?null:x.candidates},actual=writeNativeRnnPronunciation(x.model,{source:x.source,ids:[ids[0]]},query,comparator),expected=raw[index];
+   if(expected.queries!==1||actual.status!==expected.status||actual.source!==expected.source||JSON.stringify(actual.ids)!==JSON.stringify(expected.ids))mismatches.push({language,index,actual,expected});
+  });
+  cases+=inputs.length;languages.push({language,cases:inputs.length});
+ }
+ return {cases,mismatches,languages,elapsedMs:performance.now()-started,scope:'原12cce0人工词典查询、候选比较/顺序和CTTSWord来源21回填；真实scope及词典提供器另验收'};
+}
+
+async function phoneCompare(exe,dll,modelDirectory){
+ const started=performance.now(),mismatches=[],languages=[];let cases=0;
+ for(const language of ['ZhCN','EnUS']){
+  const comparator=loadNativePhoneComparator(modelDirectory,language);if(!comparator)throw new Error('缺少原音素属性');
+  const entries=comparator.entries,ids=entries.map(entry=>entry.id),sequences=[[],...ids.map(id=>[id])],inputs=[],random=randomGenerator();
+  for(const strict of [false,true])for(const left of sequences)for(const right of sequences)inputs.push({left,right,strict});
+  const stress=entries.filter(entry=>entry.flags&0x30000000).map(entry=>entry.id),boundaries=entries.filter(entry=>entry.flags&0x40000000).map(entry=>entry.id);
+  for(let i=0;i<4096;i++){
+   const left=Array.from({length:random(17)},()=>ids[random(ids.length)]),right=[...left];
+   if(i%3===0&&stress.length)right.splice(random(right.length+1),0,stress[random(stress.length)]);
+   else if(i%3===1&&boundaries.length){for(let j=0;j<right.length;j++)if(boundaries.includes(right[j]))right[j]=boundaries[random(boundaries.length)];}
+   else if(right.length)right[random(right.length)]=ids[random(ids.length)];
+   for(const strict of [false,true])inputs.push({left,right,strict});
+  }
+  const input=inputs.map(({left,right,strict})=>`${Number(strict)} ${left.length} ${right.length} ${[...left,...right].join(' ')}`).join('\n')+'\n';
+  const raw=(await runProbe(exe,dll,path.join(modelDirectory,`MSTTSLoc${language}.dat`),input,['compare'])).trim().split('\n');
+  if(raw.length!==inputs.length||raw.some(value=>!['0','1'].includes(value)))throw new Error('原音素比较参考不完整');
+  inputs.forEach(({left,right,strict},index)=>{const actual=comparator.matches(left,right,strict);if(Number(actual)!==Number(raw[index]))mismatches.push({language,index,left,right,strict,actual,expected:Number(raw[index])});});
+  cases+=inputs.length;languages.push({language,cases:inputs.length});
+ }
+ return {cases,mismatches,languages,elapsedMs:performance.now()-started,scope:'原1737a0默认/严格模式音素比较；不据此验收RNN查询和实际回填'};
+}
+
 async function phoneWriteback(exe, dll, modelDirectory) {
   const started = performance.now(), mismatches = [], languages = []; let cases = 0;
   for (const language of ['ZhCN', 'EnUS']) {
@@ -910,13 +962,13 @@ async function crossPos(exe, dll, modelDirectory) {
 }
 
 async function main() {
-  const mode = process.argv[2], actions = { 'case-network': caseNetwork, 'cross-candidates': crossCandidates, 'cross-pos': crossPos, 'polyphony-scopes': polyphonyScopes, phones, 'phone-writeback': phoneWriteback, 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
+  const mode = process.argv[2], actions = { 'han-fallback':(exe,dll,models)=>probeHanFallback(exe,dll,models,{runProbe,randomGenerator}), 'case-network': caseNetwork, 'cross-candidates': crossCandidates, 'cross-pos': crossPos, 'polyphony-scopes': polyphonyScopes, phones, 'phone-writeback': phoneWriteback, 'phone-compare':phoneCompare,'rnn-writeback':rnnWritebackProbe, 'rnn-polyphony-input': polyphonyInput, 'crf-select': crfSelect, 'crf-case': crfCase, 'crf-context': crfContext, 'crf-models': crfModels, 'rnn-polyphony': (exe, dll, models) => rnnPos(exe, dll, models, true), 'rnn-pos-words': (exe, dll, models) => posWords(exe, dll, models, true), 'rnn-pos': rnnPos, 'pos-words': posWords, 'pronunciations': (exe, dll, models) => posCandidates(exe, dll, models, true), 'pos-candidates': posCandidates, 'pos-tagger': posTagger, 'pos-definitions': posDefinitions, 'pos-lexical': (exe, dll, models) => posContext(exe, dll, models, true), 'pos-context': posContext, wordbreaker: wordBreaker, syllables, 'tn-network': tnNetwork, 'tn-prefix': tnPrefix, 'tn-output': tnOutput, 'tn-forest': tnForest, 'tn-stages': tnStages, 'tn-english': tnEnglish };
   if (!Object.hasOwn(actions, mode)) throw new Error(`请选择探针：${Object.keys(actions).join('、')}`);
   const modelDirectory = path.resolve(process.argv[3] || path.join(source, 'models/extracted'));
   const dll = path.join(source, 'wine/bin/Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll');
   if (createHash('sha256').update(fs.readFileSync(dll)).digest('hex') !== DLL_HASH) throw new Error('原前端 DLL 与已分析版本不符');
   const directory = fs.mkdtempSync(path.join(project, `.cache/dll-${mode}-`)), executable = path.join(directory, 'reference.exe');
-  const sourceName = { 'case-network': 'tn-prefix', 'cross-candidates': 'cross-candidates', 'cross-pos': 'cross-pos', 'polyphony-scopes': 'crf', phones: 'phones', 'phone-writeback': 'phones', 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
+  const sourceName = { 'han-fallback':'phones', 'case-network': 'tn-prefix', 'cross-candidates': 'cross-candidates', 'cross-pos': 'cross-pos', 'polyphony-scopes': 'crf', phones: 'phones', 'phone-writeback': 'phones', 'phone-compare':'phones','rnn-writeback':'phones', 'rnn-polyphony-input': 'crf', 'crf-select': 'crf', 'crf-case': 'crf', 'crf-context': 'crf', 'crf-models': 'crf', 'rnn-polyphony': 'rnn-pos', 'rnn-pos-words': 'pos-definitions', 'rnn-pos': 'rnn-pos', 'pos-words': 'pos-definitions', 'pronunciations': 'pos-definitions', 'pos-candidates': 'pos-definitions', 'pos-tagger': 'pos-definitions', 'pos-definitions': 'pos-definitions', 'pos-lexical': 'pos', 'pos-context': 'pos', syllables: 'syllable', wordbreaker: 'wordbreaker', 'tn-network': 'tn-network', 'tn-prefix': 'tn-prefix', 'tn-output': 'tn-output', 'tn-forest': 'tn-forest', 'tn-stages': 'tn-prefix', 'tn-english': 'tn-prefix' }[mode];
   const build = spawnSync('x86_64-w64-mingw32-gcc', ['-O2', '-Wall', '-Wextra', '-Werror', '-o', executable,
     path.join(project, `dll-${sourceName}-reference.c`)], { encoding: 'utf8', timeout: 60000, env: { ...process.env, TMPDIR: directory } });
   if (build.status !== 0) throw new Error('原前端参考编译失败，请检查 MinGW');

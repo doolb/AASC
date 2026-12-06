@@ -1,3 +1,4 @@
+import {createNativeHanLexicalFallback} from './native_han_lexical_fallback.mjs';
 /** 普通中文请求到类别词链的研究组合；按原工作者SSML模板计算来源起点。 */
 import {prepareNativeInputText} from './native_input_prepare.mjs';
 import {loadNativePostPipeline} from './native_post_pipeline.mjs';
@@ -17,6 +18,8 @@ import {loadNativePhoneConverter} from './native_phone_converter.mjs';
 import {loadNativeCrfModels} from './native_crf.mjs';
 import {loadNativePolyphonyThresholds,loadNativePolyphonyRnn,flattenNativePolyphonyTokens,selectNativePolyphonyCandidate} from './native_polyphony_rnn.mjs';
 import {createNativeContextPronunciation} from './native_context_pronunciation.mjs';
+import {loadNativePhoneComparator} from './native_phone_compare.mjs';
+import {createNativeRnnPronunciationWriter} from './native_rnn_writeback.mjs';
 const invalid=()=>new Error('请求到类别词链输入无效或未覆盖');
 /** 不读取原拆段的受限中文请求分段；其他输入明确拒绝。 */
 export function splitNativeKindRequest(text,{special}={}){
@@ -73,8 +76,9 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   let pronunciation=null;
   const getPronunciation=()=>{
     if(!pronunciation){
-      const table=loadNativePronunciationRules(directory),converter=loadNativePhoneConverter(directory,'ZhCN'),models=loadNativeCrfModels(directory,'ZhCN'),rnnThresholds=loadNativePolyphonyThresholds(directory);
-      if(!table||!converter||!models||!rnnThresholds)throw invalid();
+      const table=loadNativePronunciationRules(directory),converter=loadNativePhoneConverter(directory,'ZhCN'),models=loadNativeCrfModels(directory,'ZhCN'),rnnThresholds=loadNativePolyphonyThresholds(directory),comparator=loadNativePhoneComparator(directory,'ZhCN');
+      if(!table||!converter||!models||!rnnThresholds||!comparator)throw invalid();
+      const rnnWriteback=createNativeRnnPronunciationWriter({lexicon,converter,comparator});
       let rnn=null;
       const rnnCandidates=(words)=>{
         if(words.some(word=>!word||!/^[\u4e00-\u9fa5]+$/u.test(word.text)||word.scope||word.kind!==0||word.language!==2052))throw invalid();
@@ -84,10 +88,10 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
         return words.map((word,index)=>{
           if(!rnnThresholds.has(word.text))return null;
           const span=flattened.spans[index];if(span.count!==1)throw invalid();
-          return selectNativePolyphonyCandidate(rnnThresholds,word.text,predictions[span.start]);
+          const prediction=predictions[span.start];return {...prediction,text:selectNativePolyphonyCandidate(rnnThresholds,word.text,prediction)};
         });
       };
-      pronunciation={rules:createNativePronunciationRuleEngine({table,definitions,converter}),context:createNativeContextPronunciation({models,rnnThresholds,converter,rnnCandidates})};
+      pronunciation={fallback:createNativeHanLexicalFallback({lexicon,converter}),rules:createNativePronunciationRuleEngine({table,definitions,converter}),context:createNativeContextPronunciation({models,rnnThresholds,converter,rnnCandidates,rnnWriteback})};
     }
     return pronunciation;
   };
@@ -99,8 +103,8 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const tagged=analyzeNativePosWords(result.prosodyWords,lexicon,definitions,rules);
     const words=result.after.map((word,i)=>({text:word.text,language:2052,kind:0,subtype:8,tag:tagged[i].tag,
       start:(base+word.start)>>>0,length:word.sourceLength,attribute:attributes[i],groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
-    const pronunciation=getPronunciation(),fcsPronunciations=pronunciation.rules.prepare(words,tagged);
-    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words),fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
+    const pronunciation=getPronunciation(),lexicalPronunciations=pronunciation.fallback.prepare(words,tagged),fcsPronunciations=pronunciation.rules.prepare(words,lexicalPronunciations);
+    return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words),lexicalPronunciations,fcsPronunciations,pronunciations:pronunciation.context.prepare(words,fcsPronunciations)};
   };
   // 英文入口只接受已经证实词链文本与属性均不变的单个字母词；不推广到英文整句。
   let english=null;

@@ -82,3 +82,9 @@ curl -X POST -H 'Content-Type: image/png' --data-binary @sample.png http://设�
 
 1. 将项目代码下载到本地。
 2. 在项目根目录下打开命令行，安装依赖：
+
+## 独立CPU晓晓实验服务
+
+`npm run start:cpu` 使用已有HTTP契约，需部署环境提供正式模型及`AASC_TTS_MODEL_LICENSE`；不在命令或日志打印授权。AASC `tts.server` 显式选择`cpu`才启动，Wine仍默认。正式资源的1–127字纯汉字请求已使用独立句内词典/POS/FCS/RNN/CRF及词内声调，在工作线程中复用，支持取消、超时、异常重建与关闭回收。未覆盖状态返回422。其他数字、混语和标点仍为实验路径；非零语速仍用既有atempo，完整原Sonic行为及波形等价尚未完成。
+
+`npm run test:cpu` 校验HTTP机制；`npm run test:cpu:real` 使用环境授权做正式模型回归，报告和音频仅保留本机缓存。完整复刻进度与隔离对照说明见[独立项目使用文档](../microsoft-tts-vulkan-test/docs/usage.md)。

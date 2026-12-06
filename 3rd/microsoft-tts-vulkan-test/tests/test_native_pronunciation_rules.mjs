@@ -37,3 +37,10 @@ test('发音覆盖保留初始POS，未命中保持原音素，失败不默选�
   for(const converted of [{status:1,ids:[],truncated:false},{status:0,ids:[1],truncated:true},{status:0,ids:[],truncated:false}])assert.throws(()=>createNativePronunciationRuleEngine({table,definitions,converter:{convert:()=>converted}}).prepare(words,tagged));
   assert.throws(()=>engine.prepare(words,tagged.map((word,index)=>index===1?{...word,tag:99}:word)));
 });
+
+test('FCS之前读取source16回退，保留原始POS空值和未覆盖来源',()=>{
+ const subset=words.slice(0,2),fallback={status:0,complete:true,ids:[2]},initial=[{word:'甲',tag:1,phones:'\x02',initialPhones:null,source:16,fallback},{word:'乙',tag:1,phones:'\x03'}];
+ const table={attributeCount:27,lookup:text=>text==='乙'?0:-1,findRule(index,provider){assert.equal(provider(19),'A_L');return null;}};
+ const result=createNativePronunciationRuleEngine({table,definitions,converter:{entries:[{id:2,name:'A_L'}],convert(){throw Error('不应转换');}}}).prepare(subset,initial);
+ assert.equal(result[0].initialPhones,null);assert.equal(result[0].source,16);assert.equal(result[0].fallback,fallback);assert.equal(result[1].source,null);
+});

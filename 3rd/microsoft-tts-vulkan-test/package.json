@@ -202,6 +202,10 @@
     "probe:dll-compound-pronouncer": "node probe_dll_compound_pronouncer.mjs",
     "compare:compound-pronouncer": "node compare_compound_pronouncer.mjs",
     "probe:dll-compound-fragment": "node probe_dll_compound_fragment.mjs",
-    "compare:pronunciation-rules": "node compare_pronunciation_rules.mjs"
+    "compare:pronunciation-rules": "node compare_pronunciation_rules.mjs",
+    "probe:dll-phone-compare": "node probe_dll_frontend.mjs phone-compare",
+    "probe:dll-rnn-writeback": "node probe_dll_frontend.mjs rnn-writeback",
+    "compare:han-context-encoder": "node compare_han_context_encoder.mjs",
+    "probe:dll-han-fallback": "node probe_dll_frontend.mjs han-fallback"
   }
 }

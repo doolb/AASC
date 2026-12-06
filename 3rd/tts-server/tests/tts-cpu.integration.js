@@ -72,7 +72,8 @@ async function main() {
       '12:00，12:30:05，3/4，3-5，50%，100元，3.5kg。',
       '温度-3.5度，+3度，-5℃，32°F。', '五五五五，五五五五五，展览馆。',
       '安顿安顿，热闹热闹，看看书，聊聊天。', '请你挂挂红，大家碰碰杯，给机器散散热。',
-      'A zygomorphic phonotactic pseudoword, quorvexial.', 'Read the record and record the result.'];
+      'A zygomorphic phonotactic pseudoword, quorvexial.', 'Read the record and record the result.', '很难', '难啊', '我很', '今天下雨明天天晴', '一不小心',
+      '今天天气很好欢迎来到这里', '我们正在测试中文语音合成的完整上下文发音和连续声调', '我想你'.repeat(33), '我想你'.repeat(42) + '我'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);

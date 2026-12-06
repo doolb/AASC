@@ -42,3 +42,17 @@ test('FCS属性事件校验类型、数值和失败状态',()=>{
   assert.equal(parseCasePronunciationTrace(failed,1)[0].status,-1);
   for(const bad of [numeric.replace('flags=11','flags=28'),numeric.replace('auxiliary=1','auxiliary=0'),numeric.replace('0034003200390034003900360037003200390035','0034003200390034003900360037003200390036'),failed.replace('scope=','scope=0030'),string.replace('phones=','phones=0001')])assert.throws(()=>parseCasePronunciationTrace(bad,1));
 });
+
+test('RNN比较及回填结束事件严格核验调用者、模式、来源和输入界限',()=>{
+ const compare='call=20 status=0 flags=1 lex=0 auxiliary=-1 caller=1232565 rules=-1 text= scope=00010002 phones=00010002 sample=\n';
+ assert.equal(parseCasePronunciationTrace(compare,1)[0].flags,1);
+ const done='call=21 status=0 flags=21 lex=1 auxiliary=-1 caller=1231928 rules=-1 text=7532 scope=00010002 phones=00010002 sample=\n';
+ assert.equal(parseCasePronunciationTrace(done,1)[0].text,'甲');
+ for(const value of [compare.replace('flags=1','flags=2'),compare.replace('caller=1232565','caller=1'),compare.replace('lex=0','lex=2'),done.replace('flags=21','flags=31'),done.replace('scope=00010002','scope='),done.replace('scope=00010002','scope='+'0001'.repeat(385))])assert.throws(()=>parseCasePronunciationTrace(value,1));
+});
+
+test('分段回退事件22只接受实际调用点、原POS和语言',()=>{
+ const line='call=22 status=0 flags=65535 lex=123 auxiliary=2052 caller=2176334 rules=-1 text=7532 scope= phones=0001 sample=\n';
+ assert.equal(parseCasePronunciationTrace(line,1)[0].call,22);
+ for(const invalid of [line.replace('flags=65535','flags=80'),line.replace('auxiliary=2052','auxiliary=1033'),line.replace('caller=2176334','caller=0')])assert.throws(()=>parseCasePronunciationTrace(invalid,1));
+});

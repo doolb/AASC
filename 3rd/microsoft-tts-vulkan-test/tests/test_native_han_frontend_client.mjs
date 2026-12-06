@@ -1,0 +1,56 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';
+import {NativeHanFrontendClient} from '../native_han_frontend_client.mjs';
+class FakeWorker extends EventEmitter{
+  constructor(){super();this.sent=[];this.terminations=0;}
+  ref(){}unref(){}
+  postMessage(message){this.sent.push(message);}
+  terminate(){this.terminations++;return Promise.resolve(0);}
+  reply(ids=[1,2]){this.emit('message',{id:this.sent.at(-1).id,ids,unitSpeed:true});}
+}
+function fixture(options={}){
+ const workers=[],client=new NativeHanFrontendClient('/local-model',{...options,createWorker(){const worker=new FakeWorker();workers.push(worker);return worker;}});
+ return {workers,client};
+}
+test('串行复用同一模型线程并按请求id交付，不共享可变输出',async()=>{
+ const {workers,client}=fixture();try{
+  const a=client.prepare('甲'),b=client.prepare('乙');assert.equal(workers.length,1);assert.equal(workers[0].sent.length,1);
+  const ids=[1,2];workers[0].reply(ids);assert.deepEqual(await a,[1,2]);ids[0]=9;
+  assert.equal(workers[0].sent.length,2);assert.notEqual(workers[0].sent[0].id,workers[0].sent[1].id);
+  workers[0].reply([3]);assert.deepEqual(await b,[3]);
+ }finally{await client.close();}
+});
+test('取消排队请求不影响活跃任务，队列满和已取消输入有明确状态',async()=>{
+ const {workers,client}=fixture({maxQueue:1});try{
+  const a=client.prepare('甲'),controller=new AbortController(),b=client.prepare('乙',{signal:controller.signal});
+  const rejected=assert.rejects(b,/已取消/u);await assert.rejects(client.prepare('丙'),{status:503});controller.abort();await rejected;
+  workers[0].reply();await a;assert.equal(workers[0].sent.length,1);assert.equal(workers[0].terminations,0);
+  await assert.rejects(client.prepare('丁',{signal:controller.signal}),/已取消/u);
+ }finally{await client.close();}
+});
+test('取消活跃请求销毁线程，下一请求重建且忽略旧线程尾包',async()=>{
+ const {workers,client}=fixture();try{
+  const controller=new AbortController(),a=client.prepare('甲',{signal:controller.signal}),b=client.prepare('乙'),rejected=assert.rejects(a,/已取消/u);
+  controller.abort();await rejected;assert.equal(workers[0].terminations,1);assert.equal(workers.length,2);
+  workers[0].reply([9]);workers[1].reply([3]);assert.deepEqual(await b,[3]);
+ }finally{await client.close();}
+});
+test('活跃超时销毁线程并恢复下一请求，底层错误不泄漏',async()=>{
+ const {workers,client}=fixture({timeoutMs:20});try{
+  const a=client.prepare('甲'),rejected=assert.rejects(a,/超时/u);await rejected;assert.equal(workers[0].terminations,1);
+  const b=client.prepare('乙');workers[1].emit('error',new Error('private runtime diagnostic'));await assert.rejects(b,error=>error.status===503&&!error.message.includes('private'));
+  const c=client.prepare('丙');workers[2].reply([3]);assert.deepEqual(await c,[3]);
+ }finally{await client.close();}
+});
+test('输入未覆盖保持线程可复用，损坏或错id回包重建',async()=>{
+ const {workers,client}=fixture();try{
+  const a=client.prepare('甲');workers[0].emit('message',{id:workers[0].sent[0].id,error:true});await assert.rejects(a,{status:422});
+  const b=client.prepare('乙');assert.equal(workers.length,1);workers[0].emit('message',{id:999,ids:[1],unitSpeed:true});await assert.rejects(b,{status:503});
+  const c=client.prepare('丙');workers[1].reply([192]);await assert.rejects(c,{status:503});
+  const d=client.prepare('丁');workers[2].reply([1]);assert.deepEqual(await d,[1]);
+ }finally{await client.close();}
+});
+test('关闭回收活跃和排队请求，不再接受输入',async()=>{
+ const {workers,client}=fixture(),a=client.prepare('甲'),b=client.prepare('乙');
+ const checks=[assert.rejects(a,{status:503}),assert.rejects(b,{status:503})];await client.close();await Promise.all(checks);
+ assert.equal(workers.length,1);assert.equal(workers[0].terminations,1);await assert.rejects(client.prepare('丙'),{status:503});
+});
