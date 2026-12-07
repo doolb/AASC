@@ -29,9 +29,28 @@ export function createNativePronunciationAttributes(words,current,definitions,ph
     if(typeof phone!=='string'||!(phoneNames instanceof Map))throw uncovered();
     return [...phone].map(unit=>{const name=phoneNames.get(unit.charCodeAt(0));if(typeof name!=='string')throw uncovered();return name;});
   };
-  const providers={0:()=>text(current),1:()=>text(current).length,2:()=>pos(current),
-    3:()=>text(current-1),4:()=>text(current-1).length,5:()=>pos(current-1),
-    6:()=>text(current+1),7:()=>text(current+1).length,8:()=>pos(current+1),
+  const isUpper=(ch)=>/^\p{Lu}$/u.test(ch),isLower=(ch)=>/^\p{Ll}$/u.test(ch);
+  // 原 18019c2c8 词大小写类别：-1空、120全大写、110大写+末小写、90首大写混合、70首大写其余小写、50全小写、30首小写混合、5其他。
+  const caseClass=(word)=>{
+    if(!word)return -1;
+    let i=0;
+    if(isUpper(word[0])){
+      while(i<word.length&&isUpper(word[i]))i++;
+      if(i===word.length)return 120;
+      if(i===word.length-1&&isLower(word[i]))return 110;
+      if(i>1)return 90;
+      while(i<word.length&&isLower(word[i]))i++;
+      return i===word.length?70:90;
+    }
+    if(isLower(word[0])){
+      while(i<word.length&&isLower(word[i]))i++;
+      return i===word.length?50:30;
+    }
+    return 5;
+  };
+  const providers={0:()=>text(current),1:()=>caseClass(text(current)),2:()=>pos(current),
+    3:()=>text(current-1),4:()=>caseClass(text(current-1)),5:()=>pos(current-1),
+    6:()=>text(current+1),7:()=>caseClass(text(current+1)),8:()=>pos(current+1),
     10:()=>span(0,words.length),11:()=>1,12:()=>span(0,current),13:()=>span(current+1,words.length),
     17:()=>gap(current-1,current),18:()=>gap(current,current+1),19:()=>previousPhones().at(-1)??'',20:()=>previousPhones().join(' '),25:()=>text(current-2),26:()=>text(current+2)};
   return (attribute)=>{if(!Number.isInteger(attribute)||!Object.hasOwn(providers,attribute))throw uncovered();return providers[attribute]();};

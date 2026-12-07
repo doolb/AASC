@@ -3829,4 +3829,20 @@ compareNativePlainRequest 后续静音严格核验：
   stage 2：核验 config.start/values 及 after 与由 subsequentSilences 构造的期望词链逐项一致
   stage 3：核验 0 新增且词链不变
 ```
+
+### 全角标点、符号与 500 字符单段伪代码
+
+```text
+runPreparedSegment(..., mixed=true):
+  单段长度上限由 127 扩展至原版 500；字符集允许 Latin/Han/数字/\p{P}/\p{S}/\s
+  rnnCandidates 与 default_prosody/mixed_context_encoder 对未规范化的无读音符号词按 [\p{P}\p{S}] 静音处理；对主ZhCN词典已有读音且 kind===0 的符号词（如 `&`->与、`+`->加）经主语言音素桥编码，不再误判为静音标点
+projectNativeDefaultProsody:
+  词链上限由 127 扩展至 512（覆盖 500 字符单段）
+isNativePlainContextRequest / isNativeStructuredPlainSegment / canPrepareNativePlainRequest:
+  单段上限扩展至 500；字符集放开全角括号/书名号/方括号/破折号/中间点及常见温度货币运算符号（℃°￥¥€£=~～#&*），继续拒绝表情、XML尖括号与控制字符
+selectTnText（原 1801c7b48 队列插入）：
+  choice 节点（type===2）在子分支代价相等时使用 b.cost <= a.cost 保留后入队分支（对应原反向扫描 <= 插入队首）
+createNativePronunciationAttributes（原 18019b720 + 18019c2c8）：
+  属性 1/4/7 为当前词/前词/后词的大小写类别（非字长）：空串=-1、全大写=120、大写+末位小写=110、多大写混合或首大写混合=90、首大写其余小写=70、全小写=50、首小写混合=30、其余（汉字/数字/符号）=5
+```
 ```

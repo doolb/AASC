@@ -90,7 +90,11 @@ async function main() {
       '他说：“（今天下雨）明天天晴。”再见。', 'He said "hello beautiful world today.',
       "John's mother said 'hello beautiful world'.", '：乙。',
       'A well-known mother-in-law arrived.', 'U.S.A. and U.K. joined the U.N.',
-      'Visit https://example.com or email test@example.com.', "I can't believe John's iPhone is ready."];
+      'Visit https://example.com or email test@example.com.', "I can't believe John's iPhone is ready.",
+      '我读了《三体》这本书，【重点】是（黑暗森林）——非常精彩！',
+      '今天温度是36.5℃，价格￥100，大约3~5天。',
+      '迈克尔·杰克逊和A&B公司，2+3=5，价格€20或£15。',
+      '这是一段超过一百二十七个字符的连续中文长句，没有句号只有逗号，用来测试原版句子生产器与混语前处理在五百字符以内单段上的真实表现，看看当前独立前端会在哪一层被人为长度上限拦截，以及解除后能否直接输出完整且正确的音素序列，继续补充一些常见中文词汇和数字2026年12月6日，确保长度超过一百五十个字。'];
     let baseline;
     for (let index = 0; index < texts.length; index += 1) {
       const { audio } = await synth(texts[index]);

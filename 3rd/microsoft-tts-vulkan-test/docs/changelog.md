@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 通过阅读原 DLL 关键代码还原 TN 同代价分支与 FCS 属性 1/4/7 大小写类别，扩展全角符号、主词典发声符号词与 500 字符单段支持。
+  - 按 `tn-render.c` `FUN_1801c7b48` 将 `native_tn_builder.mjs` 的 `selectTnText` 同代价分支比较由 `<` 修正为 `<=`，还原同代价后分支优先出队（如 `sp:math` 中 `2+3=5` 的 `+` 优先于 `加`）。
+  - 按 `embedded-full.asm` `0x18019b720`/`0x18019c2c8` 将 `native_pronunciation_rules.mjs` 属性 1/4/7 从误猜字长修正为原大小写类别函数（`-1/120/110/90/70/50/30/5`），并补充全类别单测。
+  - `native_mixed_context_encoder.mjs` / `native_han_phone_codec.mjs` 支持主 ZhCN 词典已有读音且 `kind===0` 的符号词（如 `&`→与、`+`→加）；`native_kind_request.mjs` / `native_default_prosody.mjs` / `native_plain_request_text.mjs` 解除 127 字符单段上限至原版 500 字符（`classified.length <= 512`），放开全角书名号/括号/破折号/中间点及 `\p{S}` 常见温度/货币/运算符号。
+  - 4 组真实场景新 Wine 参考（`reference-KHZAxR`、`reference-XxG9Vn`、`reference-VX0v9Y`、`reference-yTyYtX`）**4/4** 严格一致；既有 6 组英文 **6/6**、188 基线 **188/188**、5 首停顿 **5/5**、多子句 `reference-m2PzwF`、Python **31/31**、Node **455/455**、AASC HTTP **10/10**、内置任务 **6/6** 及正式模型 **103 次真实合成**（含 12 并发、6 英文并发、74.5 秒长文本、断连/强杀恢复与原客户端）全部通过。Wine 继续默认、CPU 保持 experimental。
+
 - ✅ [2026-12-06] 独立加载 `2052.INI` 停顿时长表并恢复每段 4 次 `0fb704` 后续静音词精确位置与时长投影。
   - 新增 `native_silence_config.mjs` 解析模型目录 `2052.INI` 的 `[SilenceLength]` 区段（`SpeakSessionStart=100`、`values=[0,0,10000,70,120,350,250,350,0]`），拒绝缺键、越界与控制字符。
   - `native_default_prosody.mjs` 与 `native_mixed_context_encoder.mjs` 在 `applyNativeSentenceEnd` 定级后经 `buildNativeSilenceEvents` / `applyNativeSilenceFull` 独立投影第 3 次 `0fb704` 后续静音词的位置、归属词、等级与时长。

@@ -16,7 +16,7 @@ export function createNativeHanPhoneCodec({converter,phoneTable}={}){
   return {sourceIds,syllables,tones};
  };
  const encode=(text,part,followingTone=0,primaryLatin=false)=>{
-  if(typeof text!=='string'||!(primaryLatin?/^[A-Za-z]+$/u:/^[\u4e00-\u9fa5]+$/u).test(text)||!part||!Array.isArray(part.tones)||!Array.isArray(part.syllables)||part.syllables.length!==text.length||part.tones.length!==text.length||!Number.isInteger(followingTone)||followingTone<0||followingTone>5)throw invalid();
+  if(typeof text!=='string'||!(primaryLatin?/^(?:[A-Za-z]+|[\p{P}\p{S}])$/u:/^[\u4e00-\u9fa5]+$/u).test(text)||!part||!Array.isArray(part.tones)||!Array.isArray(part.syllables)||part.syllables.length!==text.length||part.tones.length!==text.length||!Number.isInteger(followingTone)||followingTone<0||followingTone>5)throw invalid();
   const third=thirdToneSandhi(part.tones,[part.tones.length]),toneGroup={lengths:[part.tones.length],before:[...part.tones],after:[...third],status:0};
   const tones=yiBuToneSandhi([{text,type:0,language:2052,scope:''}],third,text==='一'?followingTone:0),ids=[];
   for(let syllable=0;syllable<part.syllables.length;syllable++){

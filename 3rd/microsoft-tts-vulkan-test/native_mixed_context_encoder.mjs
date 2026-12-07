@@ -14,14 +14,14 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
  const codec=createNativeHanPhoneCodec({converter,phoneTable}),id=name=>{const code=phoneTable.get(name);if(!Number.isInteger(code)||code<0||code>=192)throw invalid();return code;};
  const [bos,start,finalBreak,stop,delimiter]=['-bos-','br0','br4','~','-'].map(id);
  return Object.freeze({prepare(text,{speed=0,sourceBase}={}){
-  if(typeof text!=='string'||!text.length||text.length>127||speed!==0)throw invalid();
+  if(typeof text!=='string'||!text.length||text.length>500||speed!==0)throw invalid();
   const result=pipeline.runMixedSegment(text,{voice,speed,sourceBase,withPronunciations:true}),origins=projectNativeNormalizedOrigins(result.post,{sourceTags:result.rawTagged?.map(token=>token.tag)??null}),classified=result.classification?.words;
   if(result.source!==prepareNativeInputText(text,{additionalMappingsAbsent:true})||!Array.isArray(result.words)||result.words.length!==origins.length||JSON.stringify(origins)!==JSON.stringify(result.origins)||!Array.isArray(classified)||classified.length!==origins.length||!Array.isArray(result.pronunciations)||result.pronunciations.length!==origins.length)throw invalid();
   const parts=result.words.map((word,index)=>{
    if(word.text!==origins[index].text||word.tag!==classified[index].tag||word.text!==classified[index].text)throw invalid();
    const initial=result.tagged[index],pronunciation=result.pronunciations[index];
    if(!initial||initial.word!==word.text||initial.tag!==word.tag||!pronunciation||pronunciation.word!==word.text||pronunciation.tag!==word.tag||pronunciation.initialPhones!==initial.phones)throw invalid();
-   if(classified[index].kind===1||/^\p{P}+$/u.test(word.text)){
+   if(classified[index].kind===1||pronunciation.phones===null&&/^[\p{P}\p{S}]+$/u.test(word.text)){
     if(initial.phones!==null||pronunciation.phones!==null)throw invalid();return null;
    }
    if(classified[index].kind!==0)throw invalid();
@@ -32,10 +32,11 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
     if(result.englishContextSources&&initial.phones!==(result.englishContextSources[index]?String.fromCharCode(...result.englishContextSources[index]):null))throw invalid();
     const phones=values.slice(2,-2);return {english:true,ids:phones,syllableCount:1+phones.filter(value=>value===delimiter).length,backendIds:[...backend],tones:[]};
    }
-   if(!/^[\u4e00-\u9fa5]+$/u.test(word.text)&&!(word.primaryLatin===true&&/^[A-Za-z]+$/u.test(word.text)))throw invalid();
+   const primarySymbol=pronunciation.phones!==null&&/^[\p{P}\p{S}]$/u.test(word.text);
+   if(!/^[\u4e00-\u9fa5]+$/u.test(word.text)&&!(word.primaryLatin===true&&/^[A-Za-z]+$/u.test(word.text))&&!primarySymbol)throw invalid();
    const part=codec.parse(pronunciation.phones,word.text.length),backend=mapping.convert(part.sourceIds);
    if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||!backend.ids.length)throw invalid();
-   return {...part,english:false,primaryLatin:word.primaryLatin===true,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
+   return {...part,english:false,primaryLatin:word.primaryLatin===true||primarySymbol,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
   });
   const prosody=projectNativeDefaultProsody(classified,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig}),ids=[bos,start],toneGroups=[],words=[];
   for(let index=0;index<parts.length;index++){

@@ -212,7 +212,8 @@ export function selectTnText(graph) {
       for (const child of children) { cost += child.cost; leaves.push(...child.leaves); }
     }
     if (node.type === 2 && children.length) {
-      const best = children.reduce((a, b) => b.cost < a.cost ? b : a);
+      // 原 1801c7b48 队列插入在代价相等时用 <= 往前排，使同代价后分支优先出队。
+      const best = children.reduce((a, b) => b.cost <= a.cost ? b : a);
       cost += best.cost; leaves = [...best.leaves];
     }
     if (leaves.length > 20000 || !Number.isSafeInteger(cost)) throw new Error('TN选择超出预算');

@@ -1213,3 +1213,7 @@ plain多段已接通后，继续完整韵律目标。只读原0f2100/0f2284/0f28
 ### 后续静音配置加载与阶段位置/时长独立投影
 
 原每段4次 `0fb704` 调用对应固定语义：第1次（`ready=0, pending=0`）在首个发音词前插入首静音；第2次（`ready=1, pending=1`）在标点/句尾定级前无新增；第3次（`ready=1, pending=1`）在 `applyNativeSentenceEnd` 定级后，按模型目录 `2052.INI` 的 `[SilenceLength]` 配置（`start=100`、`values=[0,0,10000,70,120,350,250,350,0]`）经 `buildNativeSilenceEvents` 与 `applyNativeSilenceFull` 在每个非零时长词后插入 `kind=3` 静音词；第4次（`ready=1, pending=0`）无新增。新增 `native_silence_config.mjs` 独立解析 `2052.INI`，将后续静音位置与时长接入 `native_default_prosody.mjs`、`native_mixed_context_encoder.mjs` 和 `compare_plain_request_encoder.mjs` 严格核验。
+
+### 全角标点、符号与 500 字符单段 Wine 功能对齐
+
+解除混语/plain 链中人为的 127 字符单段上限，按原版句界生产器上限扩展至 500 字符单段（`classified.length <= 512`），并放开全角书名号/括号/破折号/中间点（`（）《》【】——·`）及常见符号 `\p{S}`（`℃°￥¥€£=~～` 等），使真实中文/混语长句与符号文本直接进入原版独立前处理链，不再回退旧兼容前端。

@@ -3,14 +3,17 @@ import {parseNativeFcsTable,parseNativeKindTable} from '../native_kind_table.mjs
 import {createNativePronunciationAttributes,createNativePronunciationRuleEngine} from '../native_pronunciation_rules.mjs';
 const definitions={defaultTag:0,entries:[{id:0,name:'unknown'},{id:1,name:'noun'},{id:2,name:'verb'}]};
 const words=['甲','乙','丙','丁','戊'].map((text,index)=>({text,tag:index===2?2:1,language:2052,kind:0,normalSkip:0,sourceSpanNodes:0}));
-test('FCS上下文按原相邻词、词性及带空格范围提供，未知属性拒绝',()=>{
+test('FCS上下文按原相邻词、词性、0x19c2c8大小写类别及带空格范围提供，未知属性拒绝',()=>{
   const p=createNativePronunciationAttributes(words,2,definitions);
-  for(const [id,value] of [[0,'丙'],[1,1],[2,'verb'],[3,'乙'],[4,1],[5,'noun'],[6,'丁'],[7,1],[8,'noun'],[10,' 甲 乙 丙 丁 戊 '],[11,1],[12,' 甲 乙 '],[13,' 丁 戊 '],[25,'甲'],[26,'戊']])assert.equal(p(id),value);
+  for(const [id,value] of [[0,'丙'],[1,5],[2,'verb'],[3,'乙'],[4,5],[5,'noun'],[6,'丁'],[7,5],[8,'noun'],[10,' 甲 乙 丙 丁 戊 '],[11,1],[12,' 甲 乙 '],[13,' 丁 戊 '],[25,'甲'],[26,'戊']])assert.equal(p(id),value);
   const edge=createNativePronunciationAttributes([words[0]],0,definitions);
   for(const id of [3,6,25,26])assert.equal(edge(id),'');
+  assert.equal(edge(4),-1);assert.equal(edge(7),-1);
   assert.equal(edge(5),'unknown');assert.equal(edge(12),' ');assert.equal(edge(13),' ');assert.equal(edge(10),' 甲 ');
   assert.equal(edge(17),0);assert.equal(edge(18),0);
   assert.throws(()=>edge(24),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+  const cases=[['USA',120],['USa',110],['USaB',90],['McDonald',90],['Hello',70],['hello',50],['iPhone',30],['丙',5]];
+  for(const [text,expected] of cases)assert.equal(createNativePronunciationAttributes([{...words[0],text}],0,definitions)(1),expected,text);
 });
 test('发音属性读取前词已写回的音素，来源间隙与未知scope分别校验',()=>{
   const items=words.slice(0,2).map((word,index)=>({...word,start:index===0?10:14,length:1,phones:index===0?'\x01\x02':'\x03'})),names=new Map([[1,'B'],[2,'A_L'],[3,'Y']]);
