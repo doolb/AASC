@@ -19,7 +19,7 @@ const dot = (left, right) => left.x * right.x + left.z * right.z;
 const axes = ['x', 'z'];
 const minimumMotion = 1.4;
 
-const polygonLookup = (map) => {
+export const polygonLookup = (map) => {
   const polygons = map.tiles.flatMap((tile) => tile.polygons
     .filter((polygon) => polygon.walkable !== false && !polygon.blocked)
     .map((polygon) => ({
@@ -29,7 +29,7 @@ const polygonLookup = (map) => {
   return (point) => polygons.find((polygon) => containsPoint(polygon, point, axes))?.id;
 };
 
-const selectStep = (position, vector, path, lookup, graph) => {
+export const selectEndfieldStep = (position, vector, path, lookup, graph, { mustCross = false } = {}) => {
   const from = path.polygonIds[0];
   const next = graph[from]?.includes(path.polygonIds[1]) ? path.polygonIds[1] : undefined;
   const candidates = [];
@@ -44,6 +44,7 @@ const selectStep = (position, vector, path, lookup, graph) => {
     }
     if (!corridor.every((id) => id && (id === from || id === next))) continue;
     const to = corridor.at(-1);
+    if (mustCross && to === from) continue;
     candidates.push({ keys: movement.keys, durationMs: Math.round(seconds * 1000), vector: candidate, from, to, next, distance });
   }
   candidates.sort((left, right) => left.distance - right.distance);
@@ -111,16 +112,10 @@ export function confirmEndfieldStep({ movement, start, end, step, afterPolygon }
   return { status: 'progress' };
 }
 
-export async function runEndfieldMapPatrol({ remote, tracker, map, waypoints, maxSteps = 32 }) {
-  const targets = waypoints.map((id) => {
-    const landmark = map.landmarks.find((item) => item.id === id && item.type !== 'map-anchor');
-    if (!landmark) throw new Error('unknown-endfield-waypoint:' + id);
-    return { id, target: landmark.position };
-  });
-  const result = { status: 'blocked', mapId: map.mapId, revision: map.revision, visited: [], steps: [], blockedTransitions: [] };
-  const lookup = polygonLookup(map);
+// 普通巡游与未测格试探共享一次地图会话。每次移动先核实 HUD，再读取独立的新落脚帧。
+export async function withEndfieldMapSession({ remote, tracker, map }, run) {
+  const result = { status: 'blocked', mapId: map.mapId, revision: map.revision, steps: [], blockedTransitions: [] };
   const localizer = new Localizer();
-  const navigator = new MapNavigator('endfield-map', 'map', { map, arrivalRadius: 2 });
   const initial = await remote.next();
   let fix = tracker.mapFix(initial);
   let mapOpen = Boolean(fix);
@@ -147,52 +142,79 @@ export async function runEndfieldMapPatrol({ remote, tracker, map, waypoints, ma
     if (!fix) return { ...result, reason: 'big-map-unconfirmed' };
     const startPose = localizer.update(fix, map);
     result.start = startPose.position;
-    let world = { self: { position: startPose.position }, confidence: startPose.confidence };
-    for (const target of targets) {
-      while (true) {
-        const pathOptions = { blockedTransitions: result.blockedTransitions };
-        const plan = navigator.plan(world, { ...target, pathOptions });
-        if (plan.reached && lookup(world.self.position)) {
-          result.visited.push({ id: target.id, position: world.self.position, distance: length(subtract(target.target, world.self.position)) });
-          break;
-        }
-        if (plan.status !== 'complete') return { ...result, reason: plan.reason };
-        if (result.steps.length >= maxSteps) return { ...result, reason: 'step-budget-exhausted' };
-        const instruction = navigator.generateInstruction(world, plan);
-        if (instruction.action !== 'move') return { ...result, reason: 'safe-movement-instruction-unavailable' };
-        const start = world.self.position;
-        const step = selectStep(start, instruction.vector, plan.path, lookup, buildPolygonGraph(map, pathOptions));
-        if (!step) return { ...result, reason: 'safe-short-step-unavailable' };
-        await toggleMap();
-        const movement = await observeStep(remote, tracker, step);
-        if (movement.reason === 'gameplay-hud-unconfirmed') {
-          mapOpen = false;
-          return { ...result, reason: movement.reason };
-        }
-        await toggleMap();
-        fix = await readMap(remote, tracker, 4);
-        const receipt = { target: target.id, ...step, start, movement };
-        result.steps.push(receipt);
-        if (!fix) return { ...result, reason: 'big-map-after-step-unconfirmed' };
-        const observation = localizer.update(fix, map);
-        world = { self: { position: observation.position }, confidence: observation.confidence };
-        receipt.end = observation.position;
-        receipt.mapConfidence = observation.confidence;
-        receipt.endPolygon = lookup(receipt.end);
-        result.position = receipt.end;
-        receipt.verification = confirmEndfieldStep({ movement, start, end: receipt.end, step, afterPolygon: receipt.endPolygon });
-        if (receipt.verification.blockedTransition) {
-          result.blockedTransitions.push(receipt.verification.blockedTransition);
-          continue;
-        }
-        if (receipt.verification.status !== 'progress') {
-          return { ...result, reason: receipt.verification.reason ?? receipt.verification.status };
-        }
+    result.position = startPose.position;
+    const move = async (step, lookup, target) => {
+      const start = result.position;
+      await toggleMap();
+      const movement = await observeStep(remote, tracker, step);
+      const receipt = { target, ...step, start, movement };
+      result.steps.push(receipt);
+      if (movement.reason === 'gameplay-hud-unconfirmed') {
+        receipt.verification = movement;
+        return receipt;
       }
-    }
-    return { ...result, status: 'complete', position: world.self.position };
+      await toggleMap();
+      fix = await readMap(remote, tracker, 4);
+      if (!fix) {
+        receipt.verification = { status: 'unknown', reason: 'big-map-after-step-unconfirmed' };
+        return receipt;
+      }
+      const observation = localizer.update(fix, map);
+      receipt.end = observation.position;
+      receipt.mapConfidence = observation.confidence;
+      receipt.endPolygon = lookup(receipt.end);
+      result.position = receipt.end;
+      receipt.verification = confirmEndfieldStep({ movement, start, end: receipt.end, step, afterPolygon: receipt.endPolygon });
+      return receipt;
+    };
+    return await run({ result, move });
   } finally {
     // 从野外开始时只在最后一帧已确认大地图的情况下恢复野外界面。
     if (restoreWorld && mapOpen && fix) await remote.tap(77, 130);
   }
+}
+
+export async function followEndfieldTarget({ map, result, move, target, maxSteps, arrivalRadius = 2 }) {
+  const lookup = polygonLookup(map);
+  const navigator = new MapNavigator('endfield-map', 'map', { map, arrivalRadius });
+  while (true) {
+    const position = result.position;
+    const world = { self: { position } };
+    const pathOptions = { blockedTransitions: result.blockedTransitions };
+    const currentPolygon = lookup(position);
+    const requireCrossing = target.polygon && currentPolygon !== target.polygon;
+    const plan = navigator.plan(world, { ...target, pathOptions, ...(requireCrossing ? { arrivalRadius: 0 } : {}) });
+    if (plan.reached && currentPolygon) {
+      return { status: 'reached', id: target.id, position, distance: length(subtract(target.target, position)) };
+    }
+    if (plan.status !== 'complete') return { status: 'blocked', reason: plan.reason };
+    if (result.steps.length >= maxSteps) return { status: 'blocked', reason: 'step-budget-exhausted' };
+    const instruction = navigator.generateInstruction(world, plan);
+    if (instruction.action !== 'move') return { status: 'blocked', reason: 'safe-movement-instruction-unavailable' };
+    const step = selectEndfieldStep(position, instruction.vector, plan.path, lookup, buildPolygonGraph(map, pathOptions));
+    if (!step) return { status: 'blocked', reason: 'safe-short-step-unavailable' };
+    const { verification } = await move(step, lookup, target.id);
+    if (verification.blockedTransition) {
+      result.blockedTransitions.push(verification.blockedTransition);
+      continue;
+    }
+    if (verification.status !== 'progress') return { status: 'blocked', reason: verification.reason ?? verification.status };
+  }
+}
+
+export async function runEndfieldMapPatrol({ remote, tracker, map, waypoints, maxSteps = 32 }) {
+  const targets = waypoints.map((id) => {
+    const landmark = map.landmarks.find((item) => item.id === id && item.type !== 'map-anchor');
+    if (!landmark) throw new Error('unknown-endfield-waypoint:' + id);
+    return { id, target: landmark.position };
+  });
+  return await withEndfieldMapSession({ remote, tracker, map }, async ({ result, move }) => {
+    result.visited = [];
+    for (const target of targets) {
+      const { status, reason, ...visit } = await followEndfieldTarget({ map, result, move, target, maxSteps });
+      if (status !== 'reached') return { ...result, reason };
+      result.visited.push(visit);
+    }
+    return { ...result, status: 'complete' };
+  });
 }

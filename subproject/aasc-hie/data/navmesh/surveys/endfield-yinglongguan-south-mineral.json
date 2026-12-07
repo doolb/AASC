@@ -1365,6 +1365,196 @@
         }
       ],
       "blockedTransitions": []
+    },
+    {
+      "id": "endfield-frontier-2026-12-07T09:44:55.607Z",
+      "date": "2026-12-07T09:44:55.607Z",
+      "platform": "windows",
+      "navigationRevision": 4,
+      "probes": [
+        {
+          "from": "poly:134:88",
+          "to": "poly:134:87",
+          "status": "verified",
+          "landing": {
+            "x": 538.2823529411764,
+            "z": 351.6823529411765
+          },
+          "returned": {
+            "x": 538.7142857142857,
+            "z": 352.3809523809524
+          }
+        }
+      ],
+      "returnedPosition": {
+        "x": 538.7142857142857,
+        "z": 352.3809523809524
+      },
+      "movementSteps": [
+        {
+          "target": "frontier-probe",
+          "start": {
+            "x": 538.2758620689655,
+            "z": 352.60919540229884
+          },
+          "end": {
+            "x": 538.2823529411764,
+            "z": 351.6823529411765
+          },
+          "mapConfidence": 0.9795559644699097,
+          "verification": {
+            "status": "progress"
+          },
+          "sampleCount": 8,
+          "peakProgress": 2.0453146571217413,
+          "settledProgress": 2.0453146571217413
+        },
+        {
+          "target": "frontier-return",
+          "start": {
+            "x": 538.3411764705883,
+            "z": 351.70588235294116
+          },
+          "end": {
+            "x": 538.7142857142857,
+            "z": 352.3809523809524
+          },
+          "mapConfidence": 0.9965574145317078,
+          "verification": {
+            "status": "progress"
+          },
+          "sampleCount": 7,
+          "peakProgress": 2.136187178934006,
+          "settledProgress": 2.136187178934006
+        }
+      ],
+      "verifiedGridExtension": {
+        "observations": [
+          {
+            "position": {
+              "x": 538.2823529411764,
+              "z": 351.6823529411765
+            },
+            "region": "walkable",
+            "confidence": 0.9795559644699097
+          }
+        ],
+        "transitions": [
+          {
+            "from": "poly:134:88",
+            "to": "poly:134:87"
+          },
+          {
+            "from": "poly:134:87",
+            "to": "poly:134:88"
+          }
+        ],
+        "blockedTransitions": []
+      }
+    },
+    {
+      "id": "endfield-frontier-2026-12-07T09:45:57.632Z",
+      "date": "2026-12-07T09:45:57.632Z",
+      "platform": "windows",
+      "navigationRevision": 5,
+      "probes": [
+        {
+          "from": "poly:134:88",
+          "to": "poly:135:88",
+          "status": "verified",
+          "landing": {
+            "x": 540.875,
+            "z": 352.03409090909093
+          },
+          "returned": {
+            "x": 538.1428571428571,
+            "z": 353.67857142857144
+          }
+        }
+      ],
+      "returnedPosition": {
+        "x": 538.1428571428571,
+        "z": 353.67857142857144
+      },
+      "movementSteps": [
+        {
+          "target": "frontier-probe",
+          "start": {
+            "x": 538.6436781609195,
+            "z": 352.2528735632184
+          },
+          "end": {
+            "x": 540.875,
+            "z": 352.03409090909093
+          },
+          "mapConfidence": 0.999734103679657,
+          "verification": {
+            "status": "progress"
+          },
+          "sampleCount": 8,
+          "peakProgress": 1.8289810529859982,
+          "settledProgress": 1.8289810529859982
+        },
+        {
+          "target": "frontier-return",
+          "start": {
+            "x": 540.875,
+            "z": 352.03409090909093
+          },
+          "end": {
+            "x": 540.2352941176471,
+            "z": 353.22352941176473
+          },
+          "mapConfidence": 0.9981774091720581,
+          "verification": {
+            "status": "progress"
+          },
+          "sampleCount": 8,
+          "peakProgress": 2.2839295194816094,
+          "settledProgress": 2.2839295194816094
+        },
+        {
+          "target": "frontier-return",
+          "start": {
+            "x": 540.2352941176471,
+            "z": 353.22352941176473
+          },
+          "end": {
+            "x": 538.1428571428571,
+            "z": 353.67857142857144
+          },
+          "mapConfidence": 0.9992271065711975,
+          "verification": {
+            "status": "progress"
+          },
+          "sampleCount": 8,
+          "peakProgress": 2.0210170850413984,
+          "settledProgress": 2.0210170850413984
+        }
+      ],
+      "verifiedGridExtension": {
+        "observations": [
+          {
+            "position": {
+              "x": 540.875,
+              "z": 352.03409090909093
+            },
+            "region": "walkable",
+            "confidence": 0.999734103679657
+          }
+        ],
+        "transitions": [
+          {
+            "from": "poly:134:88",
+            "to": "poly:135:88"
+          },
+          {
+            "from": "poly:135:88",
+            "to": "poly:134:88"
+          }
+        ],
+        "blockedTransitions": []
+      }
     }
   ]
 }

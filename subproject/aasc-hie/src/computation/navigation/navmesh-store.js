@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
@@ -61,7 +61,7 @@ export class NavMeshStore {
     const tiles = current.tiles.filter((candidate) => candidate.id !== tile.id).concat([clone(tile)]).sort((a, b) => a.id.localeCompare(b.id));
     const spaceModel = tile.spaceModel ?? current.spaceModel ?? 'spatial-3d';
     const next = { ...current, schemaVersion: spaceModel === 'moba-25d' ? 2 : current.schemaVersion, mapId, spaceModel, tiles, revision: current.revision + 1, updatedAt: this.now() };
-    await this.writeMap(next);
+    await this.writeMap(next, expectedRevision);
     return clone(next);
   }
 
@@ -72,11 +72,11 @@ export class NavMeshStore {
     const current = await this.load(mapId);
     if (current.revision !== expectedRevision) throw new NavMeshRevisionConflict(mapId, expectedRevision, current.revision);
     const next = { ...clone(document), mapId, revision: current.revision + 1, updatedAt: this.now() };
-    await this.writeMap(next);
+    await this.writeMap(next, expectedRevision);
     return clone(next);
   }
 
-  async save(mapId) { const current = await this.load(mapId); await this.writeMap(current); return clone(current); }
+  async save(mapId) { const current = await this.load(mapId); await this.writeMap(current, current.revision); return clone(current); }
   async get(mapId) { return this.load(mapId); }
 
   validateMap(value, mapId) {
@@ -93,11 +93,37 @@ export class NavMeshStore {
     if (tile.spaceModel !== undefined && !SPACE_MODELS.has(tile.spaceModel)) throw new Error(`invalid NavMesh tile space model: ${tile.spaceModel}`);
   }
 
-  async writeMap(map) {
+  async writeMap(map, expectedRevision) {
     await mkdir(this.rootDir, { recursive: true });
     const destination = this.filePath(map.mapId);
+    const lock = destination + '.lock';
+    let handle;
+    try {
+      handle = await open(lock, 'wx', 0o600);
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        throw Object.assign(new Error(`NavMesh is being written: ${map.mapId}`), { code: 'NAVMESH_WRITE_IN_PROGRESS' });
+      }
+      throw error;
+    }
     const temporary = join(this.rootDir, `.${map.mapId}.${randomUUID()}.tmp`);
-    try { await writeFile(temporary, `${JSON.stringify(map, null, 2)}\n`, 'utf8'); await rename(temporary, destination); }
-    finally { try { await unlink(temporary); } catch (error) { if (!missing(error)) throw error; } }
+    try {
+      // 持有排他锁后重查版本，避免两个进程分别读到旧版本后相互覆盖勘测。
+      if (expectedRevision !== undefined) {
+        const current = await this.load(map.mapId);
+        if (current.revision !== expectedRevision) {
+          throw new NavMeshRevisionConflict(map.mapId, expectedRevision, current.revision);
+        }
+      }
+      await writeFile(temporary, `${JSON.stringify(map, null, 2)}\n`, 'utf8');
+      await rename(temporary, destination);
+    } finally {
+      try {
+        await unlink(temporary).catch((error) => { if (!missing(error)) throw error; });
+      } finally {
+        await handle.close();
+        await unlink(lock).catch((error) => { if (!missing(error)) throw error; });
+      }
+    }
   }
 }

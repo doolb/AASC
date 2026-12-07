@@ -104,3 +104,15 @@ node subproject/aasc-agent/src/game-nav-cli.js --endfield-map --remote-gamepad w
 ```
 
 默认导航到矿区入口，再回浅水弯。可用 `--waypoints mine-edge,origin` 指定已勘测导航点。程序自动限时按键，核对小地图连续位移和大地图落脚，定位失证时停步。JSON 输出到达点、实际位置、逐步证据与停止原因，可重定向用于回放。回退封锁记录在当次运行中用于重规划。
+
+### 自主勘测相邻未知区
+
+在已经标定的应龙关南侧，保留 `AASC_GAMEPAD_TOKEN` 环境变量，从仓库根目录运行。
+
+```sh
+node subproject/aasc-agent/src/game-nav-cli.js --endfield-explore --remote-gamepad ws://192.168.1.61:38960/session --execute
+```
+
+每轮最多试探 3 个方向和执行 18 个移动短步，核验 1 个新格后结束。程序从当前位置选取可达的未知边，核对进入和回撤后写入 NavMesh，报告包含已验证的 `newCells`、`savedRevision` 和 `returnedToStart`。目前勘测范围由应龙关大地图角色定位区决定。
+
+若结果记录了暂存落脚点且回撤被中断，可保留 JSON 报告，并在同一命令后追加 `--resume-frontier <报告路径>`。中层会复核地图版本及角色当前位置，再继续验证回撤。

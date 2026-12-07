@@ -97,10 +97,13 @@ export class NavMeshBuilder {
     if (typeof input.mapId !== 'string' || !ID_PATTERN.test(input.mapId) || input.mapId === '.' || input.mapId === '..') throw new Error(`invalid NavMesh map id: ${input.mapId}`);
     if (!Array.isArray(input.observations)) throw new Error('NavMesh observations must be an array');
     if (this.spaceModel === 'spatial-3d') return this.buildVolumes(input);
+    const extensions = (input.sourceSessions ?? []).map((session) => session.verifiedGridExtension).filter(Boolean);
+    const additions = extensions.flatMap((extension) => extension.observations);
+    const observations = [...input.observations, ...additions];
     const cells = new Map();
     let sourcePointCount = 0;
     let confidenceTotal = 0;
-    for (const observation of input.observations) {
+    for (const [index, observation] of observations.entries()) {
       const position = observation?.position ?? observation;
       const region = String(observation?.region ?? observation?.semanticLabel ?? 'unknown').trim().toLowerCase();
       const axes = this.coordinateSystem.horizontal;
@@ -109,6 +112,7 @@ export class NavMeshBuilder {
       const z = Math.floor(Number(position[axes[1]]) / this.cellSize);
       const key = cellKey(x, z);
       const value = cells.get(key) ?? { x, z, count: 0, confidenceTotal: 0, regions: new Map() };
+      if (index >= input.observations.length && !cells.has(key)) value.surveyed = true;
       const confidence = Number.isFinite(Number(observation.confidence)) ? Math.max(0, Math.min(1, Number(observation.confidence))) : 1;
       const up = this.coordinateSystem.up;
       value.upTotal = (value.upTotal ?? 0) + (Number.isFinite(Number(position?.[up])) ? Number(position[up]) : 0);
@@ -121,7 +125,7 @@ export class NavMeshBuilder {
     const sortedCells = [...cells.values()].sort((a, b) => a.z - b.z || a.x - b.x);
     const polygons = sortedCells.map((cell) => {
       const region = [...cell.regions.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'unknown';
-      return { id: `poly:${cellKey(cell.x, cell.z)}`, vertices: [vertexId(cell.x, cell.z, cell), vertexId(cell.x + 1, cell.z, cell), vertexId(cell.x + 1, cell.z + 1, cell), vertexId(cell.x, cell.z + 1, cell)], neighbors: neighbours(cell.x, cell.z).filter((key) => cells.has(key)).map((key) => `poly:${key}`), region, cost: Number(input.costs?.[region] ?? 1), confidence: cell.confidenceTotal / cell.count };
+      return { id: `poly:${cellKey(cell.x, cell.z)}`, vertices: [vertexId(cell.x, cell.z, cell), vertexId(cell.x + 1, cell.z, cell), vertexId(cell.x + 1, cell.z + 1, cell), vertexId(cell.x, cell.z + 1, cell)], neighbors: neighbours(cell.x, cell.z).filter((key) => cells.has(key)).map((key) => `poly:${key}`), region, cost: Number(input.costs?.[region] ?? 1), confidence: cell.confidenceTotal / cell.count, ...(cell.surveyed ? { surveyed: true } : {}) };
     });
     return {
       schemaVersion: this.spaceModel === 'moba-25d' ? 2 : 1,
@@ -133,6 +137,10 @@ export class NavMeshBuilder {
       landmarks: clone(input.landmarks ?? []),
       motionSamples: motionSamplesFor(input),
       sourceSessions: clone(input.sourceSessions ?? []),
+      ...(extensions.length ? { verifiedTransitions: clone(extensions.flatMap((extension) => extension.transitions)) } : {}),
+      ...((input.blockedTransitions?.length || extensions.some((extension) => extension.blockedTransitions?.length))
+        ? { blockedTransitions: clone([...(input.blockedTransitions ?? []), ...extensions.flatMap((extension) => extension.blockedTransitions ?? [])]) }
+        : {}),
       tiles: [{ id: input.tileId ?? 'tile-0-0', version: input.tileVersion ?? 1, spaceModel: this.spaceModel, coordinateSystem: clone(this.coordinateSystem), cellSize: this.cellSize, sourcePointCount, confidence: sourcePointCount ? confidenceTotal / sourcePointCount : 0, vertices, polygons }],
       updatedAt: this.now(),
     };
@@ -141,7 +149,13 @@ export class NavMeshBuilder {
   async buildAndStore(store, mapId, input = {}) {
     if (!store?.load || !store?.replaceDocument) throw new Error('NavMesh store with load() and replaceDocument() is required');
     const current = await store.load(mapId);
-    return store.replaceDocument(mapId, this.build({ ...input, mapId, revision: current.revision + 1 }), current.revision);
+    const sessions = input.sourceSessions ?? [];
+    // 从基础勘测文件重建时，继续带上实机追加且已核验的网格证据。
+    const knownIds = new Set(sessions.map((session) => session.id));
+    const extensions = (current.sourceSessions ?? []).filter((session) => session.verifiedGridExtension && !knownIds.has(session.id));
+    return store.replaceDocument(mapId, this.build({
+      ...input, sourceSessions: [...sessions, ...extensions], mapId, revision: current.revision + 1,
+    }), current.revision);
   }
 }
 

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { OcrClient } from '../../aasc-hie/src/recognition/ocr-client.js';
@@ -10,7 +11,45 @@ import { TerrainObserver } from '../../aasc-hie/src/recognition/terrain-observer
 import { Localizer } from '../../aasc-hie/src/computation/navigation/localizer.js';
 import { createConfiguredAgent } from './configured-agent.js';
 
-export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge', 'origin'] } = {}) {
+async function saveEndfieldExploration(store, map, result) {
+  const surveyUrl = new URL('../../aasc-hie/data/navmesh/surveys/endfield-yinglongguan-south-mineral.json', import.meta.url);
+  const [{ NavMeshBuilder }, source] = await Promise.all([
+    import('../../aasc-hie/src/computation/navigation/navmesh-builder.js'),
+    readFile(surveyUrl, 'utf8'),
+  ]);
+  const base = JSON.parse(source);
+  const now = new Date().toISOString();
+  const session = {
+    id: 'endfield-frontier-' + now,
+    date: now,
+    platform: 'windows',
+    navigationRevision: map.revision,
+    probes: result.probes,
+    returnedPosition: result.position,
+    movementSteps: result.steps.map(({ target, start, end, mapConfidence, verification, movement }) => ({
+      target, start, end, mapConfidence, verification,
+      sampleCount: movement.samples?.length ?? 0,
+      peakProgress: movement.peakProgress,
+      settledProgress: movement.progress,
+    })),
+    verifiedGridExtension: {
+      observations: result.newCells.map(({ position, mapConfidence }) => ({ position, region: 'walkable', confidence: mapConfidence })),
+      transitions: result.newCells.flatMap(({ from, id }) => [{ from, to: id }, { from: id, to: from }]),
+      blockedTransitions: result.blockedTransitions,
+    },
+  };
+  const next = new NavMeshBuilder(base.builderOptions).build({
+    ...base, mapId: map.mapId, sourceSessions: [...map.sourceSessions, session], revision: map.revision + 1,
+  });
+  try {
+    const saved = await store.replaceDocument(map.mapId, next, map.revision);
+    return { ...result, savedRevision: saved.revision };
+  } catch (error) {
+    return { ...result, status: 'blocked', reason: error.code ?? 'frontier-map-save-failed' };
+  }
+}
+
+export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge', 'origin'], explore = false, resume } = {}) {
   const [{ RemoteGamepadClient }, { EndfieldMapTracker }, { NavMeshStore }, { runEndfieldMapPatrol }] = await Promise.all([
     import('../../aasc-hie/src/execution/remote-gamepad-client.js'),
     import('../../aasc-hie/src/recognition/endfield-map-tracker.js'),
@@ -18,12 +57,17 @@ export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge'
     import('../../aasc-hie/src/execution/endfield-map-patrol.js'),
   ]);
   const rootDir = fileURLToPath(new URL('../../aasc-hie/data/navmesh/maps/', import.meta.url));
-  const map = await new NavMeshStore({ rootDir }).load('endfield-yinglongguan-south-mineral');
+  const store = new NavMeshStore({ rootDir });
+  const map = await store.load('endfield-yinglongguan-south-mineral');
   const tracker = await EndfieldMapTracker.create();
   let remote;
   try {
     remote = await RemoteGamepadClient.connect({ endpoint, token, timeoutMs: 16000 });
-    return await runEndfieldMapPatrol({ remote, tracker, map, waypoints });
+    if (!explore) return await runEndfieldMapPatrol({ remote, tracker, map, waypoints });
+    const { runEndfieldMapExplore } = await import('../../aasc-hie/src/execution/endfield-map-explore.js');
+    const result = await runEndfieldMapExplore({ remote, tracker, map, resume });
+    if (!result.returnedToStart || (!result.newCells.length && !result.blockedTransitions.length)) return result;
+    return await saveEndfieldExploration(store, map, result);
   } finally {
     remote?.close();
     tracker.close();

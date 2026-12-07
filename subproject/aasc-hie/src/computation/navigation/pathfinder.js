@@ -202,7 +202,7 @@ const findVolumePath = (map, startPosition, targetPosition, options, axes) => {
   return { ...empty, reason: 'no-3d-path' };
 };
 
-const neighboursFor = (polygons, polygonById, axes, blockedTransitions) => {
+const neighboursFor = (polygons, polygonById, axes, map, options) => {
   const adjacency = new Map(polygons.map((polygon) => [polygon.id, new Set()]));
   const edgeOwners = new Map();
   for (const polygon of polygons) {
@@ -224,12 +224,20 @@ const neighboursFor = (polygons, polygonById, axes, blockedTransitions) => {
       if (owner !== neighbour) adjacency.get(owner)?.add(neighbour);
     }
   }
-  // 先合并显式邻接和共边邻接，再移除有回退证据的方向。反方向独立保留。
-  for (const { from, to } of blockedTransitions) adjacency.get(String(from))?.delete(String(to));
+  // 勘测新增格的每个方向都须有实测证据，共边只用于生成候选邻接。
+  const verified = new Set((map?.verifiedTransitions ?? []).map(({ from, to }) => JSON.stringify([from, to])));
+  for (const [from, neighbours] of adjacency) {
+    for (const to of neighbours) {
+      if ((polygonById.get(from).surveyed || polygonById.get(to).surveyed) && !verified.has(JSON.stringify([from, to]))) {
+        neighbours.delete(to);
+      }
+    }
+  }
+  for (const { from, to } of [...(map?.blockedTransitions ?? []), ...(options.blockedTransitions ?? [])]) {
+    adjacency.get(String(from))?.delete(String(to));
+  }
   return adjacency;
 };
-
-const blockedTransitionsFor = (map, options) => [...(map?.blockedTransitions ?? []), ...(options.blockedTransitions ?? [])];
 
 const reconstruct = (cameFrom, current) => {
   const result = [current];
@@ -267,7 +275,7 @@ export const findPolygonPath = (map, startPosition, targetPosition, options = {}
   };
 
   const centers = new Map(polygons.map((polygon) => [polygon.id, centroid(polygon, axes)]));
-  const adjacency = neighboursFor(polygons, polygonById, axes, blockedTransitionsFor(map, options));
+  const adjacency = neighboursFor(polygons, polygonById, axes, map, options);
   const open = [startPolygon.id];
   const openSet = new Set(open);
   const cameFrom = new Map();
@@ -305,7 +313,7 @@ export const buildPolygonGraph = (map, options = {}) => {
   const axes = horizontalAxes(map, options);
   const polygons = polygonData(map, axes);
   const polygonById = new Map(polygons.map((polygon) => [polygon.id, polygon]));
-  const adjacency = neighboursFor(polygons, polygonById, axes, blockedTransitionsFor(map, options));
+  const adjacency = neighboursFor(polygons, polygonById, axes, map, options);
   return Object.fromEntries([...adjacency.entries()].map(([id, neighbours]) => [id, [...neighbours].sort()]));
 };
 

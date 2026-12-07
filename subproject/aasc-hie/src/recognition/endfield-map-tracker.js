@@ -8,6 +8,13 @@ const mapAnchors = [
   { name: 'map-landmark-2', x: 582, y: 286, width: 53, height: 36 },
 ];
 const hud = { name: 'world-hud', x: 47, y: 24, width: 95, height: 23 };
+const playerArea = { x: 513, z: 341, width: 42, height: 40 };
+const playerMargin = 9;
+
+export const isEndfieldProbePosition = ({ x, z }) => x >= playerArea.x + playerMargin
+  && x <= playerArea.x + playerArea.width - playerMargin
+  && z >= playerArea.z + playerMargin
+  && z <= playerArea.z + playerArea.height - playerMargin;
 const minimapPatches = [];
 for (const y of [68, 80, 93, 119, 132, 144]) {
   for (const x of [65, 78, 91, 104, 117, 130, 143]) {
@@ -84,9 +91,8 @@ const inRange = (cv, frame, from, to) => {
 };
 
 const findPlayer = (cv, rgb, shift) => {
-  const left = 513 + shift.x;
-  const top = 341 + shift.z;
-  const roi = rgb.roi(new cv.Rect(left, top, 42, 40));
+  const { x: mapX, z: mapZ, width: areaWidth, height: areaHeight } = playerArea;
+  const roi = rgb.roi(new cv.Rect(mapX + shift.x, mapZ + shift.z, areaWidth, areaHeight));
   const hsv = new cv.Mat();
   const labels = new cv.Mat();
   const stats = new cv.Mat();
@@ -104,10 +110,10 @@ const findPlayer = (cv, rgb, shift) => {
       if (area < 55 || area > 155 || width < 9 || height < 9) continue;
       const x1 = Math.max(0, x - 3);
       const y1 = Math.max(0, y - 3);
-      const tile = gold.roi(new cv.Rect(x1, y1, Math.min(42, x + width + 3) - x1, Math.min(40, y + height + 3) - y1));
+      const tile = gold.roi(new cv.Rect(x1, y1, Math.min(areaWidth, x + width + 3) - x1, Math.min(areaHeight, y + height + 3) - y1));
       try {
         if (cv.countNonZero(tile) >= 60) {
-          players.push({ x: centers.data64F[2 * index] + 513, z: centers.data64F[2 * index + 1] + 341 });
+          players.push({ x: centers.data64F[2 * index] + mapX, z: centers.data64F[2 * index + 1] + mapZ });
         }
       } finally {
         tile.delete();

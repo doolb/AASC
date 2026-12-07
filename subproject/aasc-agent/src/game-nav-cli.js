@@ -10,17 +10,25 @@ const readArg = (flag, fallback) => {
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : fallback;
 };
 
-if (args.includes('--endfield-map')) {
+const exploreEndfield = args.includes('--endfield-explore');
+const patrolEndfield = args.includes('--endfield-map');
+if (patrolEndfield || exploreEndfield) {
   const endpoint = readArg('--remote-gamepad', process.env.AASC_GAMEPAD_URL);
   const token = process.env.AASC_GAMEPAD_TOKEN;
+  const resumePath = readArg('--resume-frontier', '');
   const waypoints = readArg('--waypoints', 'mine-edge,origin').split(',').map((id) => id.trim());
-  if (!endpoint || !token || !args.includes('--execute') || args.includes('--plan-only') || waypoints.some((id) => !id)) {
-    console.error('用法：设置 AASC_GAMEPAD_TOKEN，再运行 node src/game-nav-cli.js --endfield-map --remote-gamepad <WebSocket 地址> --execute [--waypoints mine-edge,origin]');
+  if (!endpoint || !token || !args.includes('--execute') || args.includes('--plan-only') || waypoints.some((id) => !id)
+    || (exploreEndfield && (patrolEndfield || args.includes('--waypoints')))
+    || (args.includes('--resume-frontier') && (!exploreEndfield || !resumePath || resumePath.startsWith('--')))) {
+    console.error('用法：设置 AASC_GAMEPAD_TOKEN，再运行 node src/game-nav-cli.js --endfield-map 或 --endfield-explore，附加 --remote-gamepad <WebSocket 地址> --execute');
     process.exit(1);
   }
   try {
-    const result = await runEndfieldMap({ endpoint, token, waypoints });
-    console.log(JSON.stringify(result, null, 2));
+    const resume = resumePath ? JSON.parse(await readFile(resumePath, 'utf8')) : undefined;
+    const result = await runEndfieldMap({ endpoint, token, waypoints, explore: exploreEndfield, resume });
+    await new Promise((resolve, reject) => {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n', (error) => error ? reject(error) : resolve());
+    });
     process.exit(result.status === 'complete' ? 0 : 2);
   } catch (error) {
     console.error(error.message);
