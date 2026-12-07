@@ -116,3 +116,13 @@ node subproject/aasc-agent/src/game-nav-cli.js --endfield-explore --remote-gamep
 每轮最多试探 3 个方向和执行 18 个移动短步，核验 1 个新格后结束。程序从当前位置选取可达的未知边，核对进入和回撤后写入 NavMesh，报告包含已验证的 `newCells`、`savedRevision` 和 `returnedToStart`。目前勘测范围由应龙关大地图角色定位区决定。
 
 若结果记录了暂存落脚点且回撤被中断，可保留 JSON 报告，并在同一命令后追加 `--resume-frontier <报告路径>`。中层会复核地图版本及角色当前位置，再继续验证回撤。
+
+### 小地图连续勘测
+
+设置 `AASC_GAMEPAD_TOKEN` 后，从仓库根目录启动。
+
+```sh
+node subproject/aasc-agent/src/game-nav-cli.js --endfield-train --remote-gamepad ws://192.168.1.61:38960/session --execute
+```
+
+先在已知格附近在线标定位移比例，之后普通移动优先使用小地图。新格进入和回撤仍会打开大地图独立核验。每轮保存后自动选下一条边，标准错误输出校准与探索进度，标准输出保留最终 JSON。Ctrl+C 或 SIGTERM 在当前限时动作松键后退出。候选耗尽或定位无法恢复也会结束。当前使用已标定的应龙关、固定视角与 1280 × 800 游戏画面。

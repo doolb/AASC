@@ -88,7 +88,7 @@ const finishExploration = async ({ map, move, result }) => {
   return { ...result, status: 'complete' };
 };
 
-export async function exploreEndfieldFrontier({ map, result, move, resume }) {
+export async function exploreEndfieldFrontier({ map, result, move, resume, excluded = [] }) {
   const lookup = polygonLookup(map);
   const sizes = new Set(map.tiles.map((tile) => tile.cellSize));
   const [size] = sizes;
@@ -119,7 +119,7 @@ export async function exploreEndfieldFrontier({ map, result, move, resume }) {
   result.newCells = [];
   for (let count = 0; count < attemptsLimit && result.steps.length < stepLimit - retreatLimit - 2; count += 1) {
     const frontier = chooseEndfieldFrontier({
-      map, position: result.position, size, excluded: probes, blockedTransitions: result.blockedTransitions,
+      map, position: result.position, size, excluded: [...excluded, ...probes], blockedTransitions: result.blockedTransitions,
     });
     if (!frontier) break;
     const { from, to, launch, target } = frontier;

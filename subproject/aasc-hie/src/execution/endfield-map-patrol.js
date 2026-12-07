@@ -3,6 +3,7 @@ import { Localizer } from '../computation/navigation/localizer.js';
 import { MapNavigator } from '../computation/navigation/map-navigator.js';
 import { buildPolygonGraph, containsPoint } from '../computation/navigation/pathfinder.js';
 import { verifyMovement } from '../computation/navigation/movement-verifier.js';
+import { EndfieldMinimapLocalizer } from '../recognition/endfield-minimap-localizer.js';
 
 // 当前固定视角下，每秒键盘输入在标定大地图坐标中的估计位移。
 const cardinal = [
@@ -60,14 +61,23 @@ const readMap = async (remote, tracker, tries) => {
   return undefined;
 };
 
-const observeStep = async (remote, tracker, step) => {
-  const first = await remote.next();
-  const reference = tracker.worldImage(first);
+const observeStep = async (remote, tracker, step, observeFrame = () => {}) => {
+  let first;
+  let reference;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    first = await remote.next();
+    reference = tracker.worldImage(first);
+    if (reference) break;
+    await sleep(160);
+  }
   if (!reference) return { status: 'unknown', reason: 'gameplay-hud-unconfirmed' };
   try {
+    observeFrame(first);
+    const second = await remote.next();
+    observeFrame(second);
     const samples = [
       { position: { x: 0, z: 0 }, confidence: 1, observedAt: first.observedAt },
-      tracker.minimapPosition(reference, await remote.next()),
+      tracker.minimapPosition(reference, second),
     ].filter(Boolean);
     if (samples.length < 2 || length(samples[1].position) > minimumMotion / 2) {
       return { status: 'unknown', reason: 'minimap-baseline-unconfirmed' };
@@ -78,6 +88,7 @@ const observeStep = async (remote, tracker, step) => {
       let settled = 0;
       while (Date.now() < deadline && settled < 3) {
         const frame = await remote.next();
+        observeFrame(frame);
         const sample = tracker.minimapPosition(reference, frame);
         if (!sample) continue;
         samples.push(sample);
@@ -112,10 +123,26 @@ export function confirmEndfieldStep({ movement, start, end, step, afterPolygon }
   return { status: 'progress' };
 }
 
+const verifiedObservedCorridor = (map, start, end, blockedTransitions) => {
+  const lookup = polygonLookup(map);
+  const graph = buildPolygonGraph(map, { blockedTransitions });
+  let prior = lookup(start);
+  if (!prior) return false;
+  for (let index = 1; index <= 24; index += 1) {
+    const id = lookup({ x: start.x + (end.x - start.x) * index / 24, z: start.z + (end.z - start.z) * index / 24 });
+    if (!id || (prior !== id && !graph[prior]?.includes(id))) return false;
+    prior = id;
+  }
+  return true;
+};
+
 // 普通巡游与未测格试探共享一次地图会话。每次移动先核实 HUD，再读取独立的新落脚帧。
-export async function withEndfieldMapSession({ remote, tracker, map }, run) {
+export async function withEndfieldMapSession({ remote, tracker, map, minimap = false, signal }, run) {
   const result = { status: 'blocked', mapId: map.mapId, revision: map.revision, steps: [], blockedTransitions: [] };
   const localizer = new Localizer();
+  const minimapLocalizer = new EndfieldMinimapLocalizer(tracker);
+  let anchorPending = true;
+  result.localization = { minimapSteps: 0, mapChecks: 0, calibrationSamples: 0 };
   const initial = await remote.next();
   let fix = tracker.mapFix(initial);
   let mapOpen = Boolean(fix);
@@ -144,31 +171,66 @@ export async function withEndfieldMapSession({ remote, tracker, map }, run) {
     result.start = startPose.position;
     result.position = startPose.position;
     const move = async (step, lookup, target) => {
+      if (signal?.aborted) throw new Error('endfield-training-stopped');
       const start = result.position;
-      await toggleMap();
-      const movement = await observeStep(remote, tracker, step);
+      if (mapOpen) await toggleMap();
+      let miniFix;
+      let trackingLost = false;
+      const movement = await observeStep(remote, tracker, step, (frame) => {
+        if (!minimap) return;
+        if (anchorPending) {
+          anchorPending = !minimapLocalizer.anchor(frame, start);
+          return;
+        }
+        const observation = minimapLocalizer.update(frame);
+        if (observation) miniFix = observation;
+        else if (minimapLocalizer.transform) trackingLost = true;
+      });
       const receipt = { target, ...step, start, movement };
       result.steps.push(receipt);
       if (movement.reason === 'gameplay-hud-unconfirmed') {
         receipt.verification = movement;
         return receipt;
       }
-      await toggleMap();
-      fix = await readMap(remote, tracker, 4);
-      if (!fix) {
-        receipt.verification = { status: 'unknown', reason: 'big-map-after-step-unconfirmed' };
-        return receipt;
+      const checkpoint = !minimap || !minimapLocalizer.transform || trackingLost || !miniFix
+        || movement.status !== 'progress' || target === 'frontier-probe' || target === 'frontier-return';
+      let observation = miniFix;
+      if (checkpoint) {
+        await toggleMap();
+        fix = await readMap(remote, tracker, 6);
+        result.localization.mapChecks += 1;
+        if (!fix) {
+          receipt.verification = { status: 'unknown', reason: 'big-map-after-step-unconfirmed' };
+          return receipt;
+        }
+        observation = localizer.update(fix, map);
+        receipt.localizationMethod = 'map';
+        if (minimap && !minimapLocalizer.transform && !trackingLost && movement.status === 'progress') {
+          minimapLocalizer.calibrate(movement, start, observation.position);
+        }
+        anchorPending = true;
+      } else {
+        result.localization.minimapSteps += 1;
+        receipt.localizationMethod = 'minimap';
       }
-      const observation = localizer.update(fix, map);
+      result.localization.calibrationSamples = minimapLocalizer.samples.length;
+      result.localization.calibrated = Boolean(minimapLocalizer.transform);
       receipt.end = observation.position;
       receipt.mapConfidence = observation.confidence;
       receipt.endPolygon = lookup(receipt.end);
       result.position = receipt.end;
       receipt.verification = confirmEndfieldStep({ movement, start, end: receipt.end, step, afterPolygon: receipt.endPolygon });
+      if (minimap && receipt.verification.reason === 'outside-planned-corridor'
+        && verifiedObservedCorridor(map, start, receipt.end, result.blockedTransitions)) {
+        receipt.verification = confirmEndfieldStep({
+          movement, start, end: receipt.end, step: { ...step, next: receipt.endPolygon }, afterPolygon: receipt.endPolygon,
+        });
+      }
       return receipt;
     };
     return await run({ result, move });
   } finally {
+    minimapLocalizer.close();
     // 从野外开始时只在最后一帧已确认大地图的情况下恢复野外界面。
     if (restoreWorld && mapOpen && fix) await remote.tap(77, 130);
   }

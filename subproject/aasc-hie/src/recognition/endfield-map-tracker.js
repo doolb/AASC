@@ -163,11 +163,17 @@ export class EndfieldMapTracker {
   }
 
   worldImage(frame) {
+    // 同一帧会供短步核验和多个关键帧匹配共用，只解码一次以保持步中采样频率。
+    if (this.worldCache?.buffer === frame.buffer) return this.worldCache.image?.clone();
+    this.worldCache?.image?.delete();
+    this.worldCache = { buffer: frame.buffer };
     const image = frameImage(frame);
     const mono = gray(this.cv, image);
     try {
       const { confidence } = match(this.cv, mono, this.templates[2], hud, 2);
-      return confidence >= 0.92 ? mono.clone() : undefined;
+      if (confidence < 0.92) return undefined;
+      this.worldCache.image = mono.clone();
+      return mono.clone();
     } finally {
       mono.delete();
     }
@@ -208,6 +214,8 @@ export class EndfieldMapTracker {
   }
 
   close() {
+    this.worldCache?.image?.delete();
+    this.worldCache = undefined;
     for (const template of this.templates) template.delete();
   }
 }

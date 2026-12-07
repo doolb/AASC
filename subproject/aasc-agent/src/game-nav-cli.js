@@ -12,20 +12,30 @@ const readArg = (flag, fallback) => {
 
 const exploreEndfield = args.includes('--endfield-explore');
 const patrolEndfield = args.includes('--endfield-map');
-if (patrolEndfield || exploreEndfield) {
+const trainEndfield = args.includes('--endfield-train');
+if (patrolEndfield || exploreEndfield || trainEndfield) {
   const endpoint = readArg('--remote-gamepad', process.env.AASC_GAMEPAD_URL);
   const token = process.env.AASC_GAMEPAD_TOKEN;
   const resumePath = readArg('--resume-frontier', '');
   const waypoints = readArg('--waypoints', 'mine-edge,origin').split(',').map((id) => id.trim());
   if (!endpoint || !token || !args.includes('--execute') || args.includes('--plan-only') || waypoints.some((id) => !id)
     || (exploreEndfield && (patrolEndfield || args.includes('--waypoints')))
-    || (args.includes('--resume-frontier') && (!exploreEndfield || !resumePath || resumePath.startsWith('--')))) {
-    console.error('用法：设置 AASC_GAMEPAD_TOKEN，再运行 node src/game-nav-cli.js --endfield-map 或 --endfield-explore，附加 --remote-gamepad <WebSocket 地址> --execute');
+    || (args.includes('--resume-frontier') && (!exploreEndfield || !resumePath || resumePath.startsWith('--')))
+    || (trainEndfield && (patrolEndfield || exploreEndfield || args.includes('--waypoints') || resumePath))) {
+    console.error('用法：设置 AASC_GAMEPAD_TOKEN，再运行 node src/game-nav-cli.js --endfield-map、--endfield-explore 或 --endfield-train，附加 --remote-gamepad <WebSocket 地址> --execute');
     process.exit(1);
   }
   try {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
     const resume = resumePath ? JSON.parse(await readFile(resumePath, 'utf8')) : undefined;
-    const result = await runEndfieldMap({ endpoint, token, waypoints, explore: exploreEndfield, resume });
+    const result = await runEndfieldMap({
+      endpoint, token, waypoints, explore: exploreEndfield, train: trainEndfield, resume,
+      signal: controller.signal,
+      onProgress: (progress) => process.stderr.write(JSON.stringify(progress) + '\n'),
+    });
     await new Promise((resolve, reject) => {
       process.stdout.write(JSON.stringify(result, null, 2) + '\n', (error) => error ? reject(error) : resolve());
     });

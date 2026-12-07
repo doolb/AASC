@@ -49,7 +49,7 @@ async function saveEndfieldExploration(store, map, result) {
   }
 }
 
-export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge', 'origin'], explore = false, resume } = {}) {
+export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge', 'origin'], explore = false, train = false, resume, signal, onProgress } = {}) {
   const [{ RemoteGamepadClient }, { EndfieldMapTracker }, { NavMeshStore }, { runEndfieldMapPatrol }] = await Promise.all([
     import('../../aasc-hie/src/execution/remote-gamepad-client.js'),
     import('../../aasc-hie/src/recognition/endfield-map-tracker.js'),
@@ -63,6 +63,12 @@ export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge'
   let remote;
   try {
     remote = await RemoteGamepadClient.connect({ endpoint, token, timeoutMs: 16000 });
+    if (train) {
+      const { runEndfieldMapTraining } = await import('../../aasc-hie/src/execution/endfield-map-training.js');
+      const save = async (current, result) => await saveEndfieldExploration(store, current, result);
+      const loadMap = async () => await store.load(map.mapId);
+      return await runEndfieldMapTraining({ remote, tracker, map, save, loadMap, signal, onProgress });
+    }
     if (!explore) return await runEndfieldMapPatrol({ remote, tracker, map, waypoints });
     const { runEndfieldMapExplore } = await import('../../aasc-hie/src/execution/endfield-map-explore.js');
     const result = await runEndfieldMapExplore({ remote, tracker, map, resume });
