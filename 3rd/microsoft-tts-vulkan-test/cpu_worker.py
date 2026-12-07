@@ -51,7 +51,7 @@ def validate_request(request):
     if not isinstance(request, dict) or not isinstance(request.get('id'), str) or len(request['id']) > 64:
         raise ValueError('请求编号无效')
     chunks, speed = request.get('chunks'), request.get('speed', 0)
-    if not isinstance(chunks, list) or not 1 <= len(chunks) <= 64:
+    if not isinstance(chunks, list) or not 1 <= len(chunks) <= 256:
         raise ValueError('音素分句无效')
     if not isinstance(speed, int) or isinstance(speed, bool) or not -10 <= speed <= 10:
         raise ValueError('语速无效')
@@ -59,7 +59,7 @@ def validate_request(request):
     for chunk in chunks:
         prepare_inputs(chunk)
         total += len(chunk)
-    if total > 4096:
+    if total > 16384:
         raise ValueError('音素总数过多')
     return chunks, speed
 

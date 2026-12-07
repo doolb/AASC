@@ -2,6 +2,17 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 将 `StreamingConv` 升级为 $O(N)$ 精确滑动窗口流式卷积，消除解码器长单段 $O(N^2)$ 历史重复计算。
+  - `streaming_ops.py`：`StreamingConv` 改用基于全局 padded 坐标的滑动窗口上下文缓存（流进行中缓存长度严格小于 `effective = (kernel - 1) * dilation + 1`），仅对新产出窗口对应的精确切片执行卷积，支持任意 `kernel`/`stride`/`dilation`/`pads`/`groups` 及极短 1 帧分段（含 `stride > chunk_len` 跨帧跳过）。
+  - `tests/test_streaming_ops.py`：新增 5 组不同核尺寸、步长、膨胀率、分组与极短分段在 `numpy`/`onnxruntime` 双后端与全量 ONNX Conv 的等价断言与缓存上界断言。
+  - 验证通过：Python **32/32**（原 31）、Node **455/455**、AASC HTTP **10/10**、内置任务 **6/6** 及正式模型 **105 次真实合成**（`.cache/service-EFrcKD`）。与优化前 `.cache/service-J0eiAb` 的全部 **71/71 个 WAV 文件逐字节完全一致**；本机观测 148 字长单段（29.16 秒）耗时由 3832ms 降至 2859ms（-25.4%），74.5 秒长文由 7731ms 降至 7265ms，101.3 秒超 1024 字符混语长文由 12479ms 降至 11591ms。Wine 默认与 CPU experimental 保持。
+
+- ✅ [2026-12-07] 打通超 1024 字符长文本原生前处理与多段合成链路（最高 8192 字符 / 256 段 / 16384 总音素），并通过真实 Wine 超 1024 字符全阶段严格对照。
+  - `native_plain_request_text.mjs` 与 `native_plain_request_encoder.mjs` 将 plain 请求长度上限由 1024 扩展至 8192、最大分句数设为 256、跨段总音素上限由 4096 扩展至 16384，同时保持单段 500 字符与 4096 音素上限不变。
+  - `native_han_frontend_client.mjs` 与 `cpu_worker.py` 同步支持 `<= 256` 段与 `<= 16384` 总音素（仍保留单段 `<= 4096`、总时长 `<= 120s`、`MAX_AUDIO = 16 MiB` 及 HTTP `16 KiB` 保护），避免超 1024 字符中英混语/全角符号长文回退旧前端或报 422。
+  - `capture-reference.js`、`reference_compare.mjs`、`case_pronunciation_reference.mjs`、`native_pos_chain_reference.mjs` 同步扩展离线长文本参考采集与解析上限；新采集超 1024 字符真实 Wine 参考 `reference-9xoCs0`（14 段 / 1064 码元 / 1778 编码器 ID / 56 次 `0fb704` 静音 / 5474 条大小写与 POS 事件）经 `compare:plain-request-encoder` 逐项严格一致。
+  - 验证通过：Python **31/31**、Node **455/455**、AASC HTTP **10/10**、内置任务 **6/6** 及正式模型 **105 次真实合成**（含新增 1064 字符 / 101.3 秒混语全角符号长文 12.48s 合成、并发、断连/强杀恢复与原客户端；输出 `.cache/service-J0eiAb`）。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 扩展主词典多音节非汉字词编码，打通上标单位、数学乘除、罗马数字、希腊字母跨语言 POS 及 Emoji 编码器对齐。
   - `native_han_phone_codec.mjs` / `native_mixed_context_encoder.mjs` 解除非汉字主词典词的 `syllables.length === word.text.length` 限制（并跳过非汉字词的一/不变调校验），支持 `÷`（2 音节“除以”）、`×`（“乘”）、`Ⅱ`（“二”）、`😀`（4 音节“咧嘴笑脸”）等原 ZhCN 词典词。
   - `native_english_word_text.mjs` 将跨语言 POS 条件扩展至拉丁与希腊字母词（如 `α`→NOM）并排除 `\p{N}`（防止罗马数字 `Ⅱ` 误落入 EnUS 空候选）；`native_kind_request.mjs` 与 `native_plain_request_text.mjs` 放开上标数字、罗马数字、希腊字母及 `×÷±≤≥` 符号。

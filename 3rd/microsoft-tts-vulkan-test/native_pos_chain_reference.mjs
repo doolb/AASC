@@ -2,7 +2,7 @@
 import{readCasePronunciationReference}from'./case_pronunciation_reference.mjs';
 const invalid=()=>new Error('原完整词性链参考无效或不完整');
 export function parseNativePosChainReference(events){
- if(!Array.isArray(events)||!events.length||events.length>4096)throw invalid();
+ if(!Array.isArray(events)||!events.length||events.length>65536)throw invalid();
  const groups=[];let current=null;
  const finish=()=>{if(current&&current.before.length!==current.after.length)throw invalid();};
  for(const event of events){

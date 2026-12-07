@@ -123,6 +123,11 @@ async function main() {
     const long = await synth('欢迎使用语音服务，这是长文本合成测试。'.repeat(20));
     report.longText = long.record;
     fs.writeFileSync(path.join(output, 'long.wav'), long.audio);
+    const over1024Text = 'The quick brown fox jumps over the lazy dog, reading《三体》at 36.5℃ for $3.50. '.repeat(14);
+    assert.ok(over1024Text.length > 1024);
+    const over1024 = await synth(over1024Text);
+    report.over1024Text = over1024.record;
+    fs.writeFileSync(path.join(output, 'over1024.wav'), over1024.audio);
     report.phase = 'active-disconnect';
     const beforeDisconnectIds = nativeIds();
     const controller = new AbortController();

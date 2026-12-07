@@ -246,3 +246,52 @@ wordTones 使用已确认的单组处理；跨组处理在上游组边界尚未�
 整个资源/前端实现仅运行 JS，不加载 DLL；探针命令与服务调用链隔离
 原词性选择、大小写拆分、中文 LSTM 与完整韵律尚未完成，默认 Wine
 ```
+
+## StreamingConv O(N) 滑动窗口流式卷积伪代码
+
+```text
+状态字段：
+  buf        // 当前保留的 padded 上下文张量 [B, C, M]，初始为 None
+  buf_start  // buf[:, :, 0] 对应的全局 padded 坐标，初始 0
+  next_pos   // 下一个待产出输出窗口的全局 padded 起点，初始 0
+  shape_bc   // 已锁定的 (batch, channels)，用于跨段一致性校验
+  finished   // 是否已收到 control == 2
+
+StreamingConv.reset():
+  buf = None; buf_start = 0; next_pos = 0; shape_bc = None; finished = False
+
+StreamingConv.run(value, control):
+  校验 value 为非空 3D float32、control ∈ {0, 1, 2}、通道数 == in_per_group * groups
+  若 control == 0: reset()
+  若 finished 或 (buf is None 且 control == 1): 抛 ValueError('需要先开始新的流')
+  若 buf is None:
+    shape_bc = (B, C)
+    buf = zeros(B, C, left, float32)
+    buf_start = 0; next_pos = 0
+  否则校验 (B, C) == shape_bc
+
+  work = concat([buf, value, (zeros(B, C, right) 若 control == 2 且 right > 0)], axis=-1)
+  effective = (kernel - 1) * dilation + 1
+  rel_start = next_pos - buf_start
+  avail = work.shape[-1] - rel_start
+  若 avail >= effective:
+    count = (avail - effective) // stride + 1
+    slice_end = rel_start + (count - 1) * stride + effective
+    sub = work[:, :, rel_start:slice_end]
+    output = run_conv(sub)   // onnxruntime 会话或 numpy 分组 einsum + bias
+    next_pos += count * stride
+  否则:
+    output = zeros(B, out_channels, 0, float32)
+
+  若 control == 2:
+    buf = empty(B, C, 0, float32); buf_start = next_pos; finished = True
+  否则:
+    keep_from = next_pos - buf_start
+    buf = work[:, :, keep_from:].copy()   // 若 keep_from > work.shape[-1]，保留空并记录 buf_start = work 末尾
+    若 keep_from <= work.shape[-1]:
+      buf_start = next_pos
+    否则:
+      buf = empty(B, C, 0, float32)
+      buf_start = buf_start + work.shape[-1]
+  返回 output
+```

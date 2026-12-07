@@ -79,7 +79,7 @@ if (enabledTraces.some(Boolean)) {
 }
 const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || probeKindKey || probeKindPredicate || probeKindRules || probeKindBoundary || probeKindSegment || probeKindPrior || probeSentenceBreak || traceSentenceProducer || traceKindContext || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probeInitialDisabled ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
 const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : traceSentenceProducer ? process.env.AASC_TTS_TEXT : process.env.AASC_TTS_TEXT.trim();
-const referenceLimit=traceSentenceProducer?1024:100;
+const referenceLimit=traceSentenceProducer?8192:100;
 if (!testText || Array.from(testText).length > referenceLimit) throw new Error(`参考文本必须包含 1 到 ${referenceLimit} 个字符`);
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
 const testVoice = process.env.AASC_TTS_VOICE || 'Microsoft Xiaoxiao';

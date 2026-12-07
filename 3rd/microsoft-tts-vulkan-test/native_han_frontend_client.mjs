@@ -49,7 +49,7 @@ export class NativeHanFrontendClient{
     if(!entry||!message||message.id!==entry.id){this.failed(worker);return;}
     if(message.error===true){this.active=null;this.finish(entry,failure('原原文本前处理暂未覆盖此输入'));worker.unref();this.pump();return;}
     const chunks=entry.multiple?message.chunks:[message.ids];
-    if(!Array.isArray(chunks)||!chunks.length||chunks.length>1024||chunks.some(ids=>!Array.isArray(ids)||!ids.length||ids.length>4096||ids.some(id=>!Number.isInteger(id)||id<0||id>=192))||chunks.reduce((sum,ids)=>sum+ids.length,0)>4096||message.unitSpeed!==true){this.failed(worker);return;}
+    if(!Array.isArray(chunks)||!chunks.length||chunks.length>256||chunks.some(ids=>!Array.isArray(ids)||!ids.length||ids.length>4096||ids.some(id=>!Number.isInteger(id)||id<0||id>=192))||chunks.reduce((sum,ids)=>sum+ids.length,0)>16384||message.unitSpeed!==true){this.failed(worker);return;}
     this.active=null;this.finish(entry,null,entry.multiple?chunks.map(ids=>[...ids]):[...chunks[0]]);worker.unref();this.pump();
   }
   pump(){

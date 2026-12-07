@@ -18,10 +18,14 @@ test('后段失败或非单位速度拒绝整请求，下一次不继承旧scann
  assert.throws(()=>encoder.prepare('甲。乙。'),/后段未覆盖/u);
  assert.equal(encoder.prepare('丙。').segments.length,1);
  for(const bad of [{ids:[192],speedRatios:[1]},{ids:[1],speedRatios:[0.5]},{ids:[],speedRatios:[]}])assert.throws(()=>createNativePlainRequestEncoder({language,encoder:{prepare:()=>bad}}).prepare('甲。'));
- const oversized=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(2049).fill(1),speedRatios:Array(2049).fill(1)})}});assert.throws(()=>oversized.prepare('甲。乙。'));
+ const singleOversized=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(4097).fill(1),speedRatios:Array(4097).fill(1)})}});assert.throws(()=>singleOversized.prepare('甲。'));
+ const totalAllowed=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(4096).fill(1),speedRatios:Array(4096).fill(1)})}});assert.equal(totalAllowed.prepare('甲。乙。丙。丁。').segments.length,4);
+ const totalOversized=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(4096).fill(1),speedRatios:Array(4096).fill(1)})}});assert.throws(()=>totalOversized.prepare('甲。乙。丙。丁。戊。'));
 });
-test('服务准入保留已验证逐段范围，覆盖重音/连字符/缩写/URL/全角符号/500字单段并拒绝超长与非法输入',()=>{
- for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。','Hello (beautiful world) today.','甲……乙。','He said "hello".','Dr. Smith bought 12 apples for $3.50.','The café serves tea.','A well-known mother-in-law arrived.','U.S.A. and U.K. joined the U.N.','Visit https://example.com or email test@example.com.','我读了《三体》这本书，【重点】是（黑暗森林）——非常精彩！','今天温度是36.5℃，价格￥100，大约3~5天。','迈克尔·杰克逊和A&B公司，2+3=5，价格€20或£15。','面积10m²，计算2×3÷6，第Ⅱ章和α测试。','甲'.repeat(150)])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
- for(const text of ['😀','<speak>hi</speak>','\0',''])assert.equal(canPrepareNativePlainRequest(text,language),false,text);
- assert.throws(()=>splitNativePlainRequest('甲'.repeat(1025),language));
+test('服务准入保留已验证逐段范围，覆盖重音/连字符/缩写/URL/全角符号/500字单段/超1024字符长文并拒绝超限与非法输入',()=>{
+ for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。','Hello (beautiful world) today.','甲……乙。','He said "hello".','Dr. Smith bought 12 apples for $3.50.','The café serves tea.','A well-known mother-in-law arrived.','U.S.A. and U.K. joined the U.N.','Visit https://example.com or email test@example.com.','我读了《三体》这本书，【重点】是（黑暗森林）——非常精彩！','今天温度是36.5℃，价格￥100，大约3~5天。','迈克尔·杰克逊和A&B公司，2+3=5，价格€20或£15。','面积10m²，计算2×3÷6，第Ⅱ章和α测试。','甲'.repeat(150),'今天使用OpenAI 123元，阅读《三体》。'.repeat(60)])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
+ for(const text of ['😀','<speak>hi</speak>','\0','','甲。'.repeat(257),'甲'.repeat(8193)])assert.equal(canPrepareNativePlainRequest(text,language),false,text.slice(0,20));
+ assert.equal(splitNativePlainRequest('甲'.repeat(1025),language).length,3);
+ assert.throws(()=>splitNativePlainRequest('甲'.repeat(8193),language));
+ assert.throws(()=>splitNativePlainRequest('甲。'.repeat(257),language));
 });

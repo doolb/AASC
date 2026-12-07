@@ -65,14 +65,19 @@ test('中英文普通单句共用同一串行线程和取消协议',async()=>{
  }finally{await client.close();}
 });
 
-test('多段与单段共用队列，后段损坏不能交付部分结果并会重建线程',async()=>{
+test('多段与单段共用队列，支持超1024字符与最高16384总音素，后段损坏或超限重建线程',async()=>{
  const {workers,client}=fixture();try{
   const a=client.prepareChunks('甲。\n乙。'),b=client.prepare('丙');
   assert.equal(workers[0].sent[0].chunks,true);const chunks=[[1,2],[3,4]];
   workers[0].emit('message',{id:workers[0].sent[0].id,chunks,unitSpeed:true});assert.deepEqual(await a,[[1,2],[3,4]]);chunks[0][0]=9;
   workers[0].reply([5]);assert.deepEqual(await b,[5]);
-  const c=client.prepareChunks('甲。乙。');workers[0].emit('message',{id:workers[0].sent.at(-1).id,chunks:[[1],[192]],unitSpeed:true});await assert.rejects(c,{status:503});
-  const d=client.prepareChunks('甲。乙。');workers[1].emit('message',{id:workers[1].sent[0].id,chunks:[[1],[2]],unitSpeed:true});assert.deepEqual(await d,[[1],[2]]);
+  const longText='Hello world. '.repeat(90);assert.ok(longText.length>1024);
+  const longReq=client.prepareChunks(longText);
+  workers[0].emit('message',{id:workers[0].sent.at(-1).id,chunks:[Array(4096).fill(1),Array(4096).fill(2)],unitSpeed:true});
+  assert.equal((await longReq).length,2);
+  const overTotal=client.prepareChunks('甲。乙。');workers[0].emit('message',{id:workers[0].sent.at(-1).id,chunks:Array.from({length:5},()=>Array(4096).fill(1)),unitSpeed:true});await assert.rejects(overTotal,{status:503});
+  const c=client.prepareChunks('甲。乙。');workers[1].emit('message',{id:workers[1].sent.at(-1).id,chunks:[[1],[192]],unitSpeed:true});await assert.rejects(c,{status:503});
+  const d=client.prepareChunks('甲。乙。');workers[2].emit('message',{id:workers[2].sent[0].id,chunks:[[1],[2]],unitSpeed:true});assert.deepEqual(await d,[[1],[2]]);
  }finally{await client.close();}
 });
 

@@ -103,6 +103,48 @@ class StreamingOpsTest(unittest.TestCase):
                                      for start, control in ((0, 0), (4, 1), (8, 2))], axis=-1)
             np.testing.assert_allclose(actual, reference, rtol=1e-6, atol=1e-6)
 
+    def test_sliding_window_conv_matches_whole_sequence_across_params_and_tiny_chunks(self):
+        rng = np.random.default_rng(20261207)
+        configs = [
+            # (kernel, stride, dilation, pads, groups, channels, length, chunk_sizes)
+            (1, 3, 1, (0, 0), 1, 2, 11, [1] * 11),
+            (3, 1, 1, (1, 1), 4, 8, 64, [1, 2, 1, 5, 3, 17, 1, 34]),
+            (5, 2, 1, (2, 3), 2, 4, 25, [1, 1, 2, 1, 3, 1, 4, 12]),
+            (3, 1, 2, (2, 2), 2, 4, 20, [1] * 20),
+            (5, 3, 2, (4, 1), 1, 3, 29, [2, 1, 3, 1, 2, 5, 1, 14]),
+        ]
+        for kernel, stride, dilation, pads, groups, channels, length, sizes in configs:
+            data = rng.standard_normal((2, channels, length)).astype(np.float32)
+            weights = rng.standard_normal((channels, channels // groups, kernel)).astype(np.float32)
+            bias = rng.standard_normal((channels,)).astype(np.float32)
+            graph = helper.make_graph(
+                [helper.make_node('Conv', ['x', 'w', 'b'], ['out'],
+                                  group=groups, pads=[pads[0], pads[1]], strides=[stride], dilations=[dilation])],
+                'conv_ref',
+                [helper.make_tensor_value_info('x', TensorProto.FLOAT, [2, channels, length])],
+                [helper.make_tensor_value_info('out', TensorProto.FLOAT, None)],
+                [numpy_helper.from_array(weights, 'w'), numpy_helper.from_array(bias, 'b')],
+            )
+            model = helper.make_model(graph, opset_imports=[helper.make_opsetid('', 12)], ir_version=8)
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 1
+            reference = ort.InferenceSession(model.SerializeToString(), sess_options=options,
+                                             providers=['CPUExecutionProvider']).run(None, {'x': data})[0]
+            effective = (kernel - 1) * dilation + 1
+            for backend in ('numpy', 'onnxruntime'):
+                with self.subTest(kernel=kernel, stride=stride, dilation=dilation, pads=pads, backend=backend):
+                    op = StreamingConv(weights, bias, pads=pads, stride=stride, dilation=dilation,
+                                       groups=groups, backend=backend)
+                    outputs, offset = [], 0
+                    for idx, width in enumerate(sizes):
+                        control = 2 if idx == len(sizes) - 1 else (0 if idx == 0 else 1)
+                        outputs.append(op.run(data[:, :, offset:offset + width], control))
+                        offset += width
+                        if control != 2:
+                            self.assertLess(op._buf.shape[-1], effective)
+                    actual = np.concatenate(outputs, axis=-1)
+                    np.testing.assert_allclose(actual, reference, rtol=1e-5, atol=1e-5)
+
 
 if __name__ == '__main__':
     unittest.main()

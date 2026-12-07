@@ -51,7 +51,7 @@ class StreamingConv:
                 min(stride, dilation, groups) < 1 or self.weights.shape[0] % groups or
                 (self.bias is not None and self.bias.shape != (self.weights.shape[0],))):
             raise ValueError('卷积参数无效')
-        self.state = _Sequence()
+        self.reset()
         if backend == 'onnxruntime':
             # 卷积在补齐上下文后使用 ORT CPU 内核，保持与微软运行库相同的浮点累加顺序。
             import onnxruntime as ort
@@ -76,21 +76,46 @@ class StreamingConv:
                                                     providers=['CPUExecutionProvider'])
 
     def run(self, value, control):
-        x = self.state.append(value, control)
+        # 仅保留下一输出窗口所需的 padded 尾部上下文，避免每段重算全部历史。
+        value = np.asarray(value, dtype=np.float32)
+        if value.ndim != 3 or value.shape[-1] == 0:
+            raise ValueError('需要非空 [batch, channels, time] 张量')
+        if control not in (0, 1, 2):
+            raise ValueError('控制值必须是 0、1 或 2')
         out_channels, in_per_group, kernel = self.weights.shape
-        if x.shape[1] != in_per_group * self.groups:
+        if value.shape[1] != in_per_group * self.groups:
             raise ValueError('输入通道和分组不匹配')
-        pad_right = self.right if control == 2 else 0
-        padded = np.pad(x, ((0, 0), (0, 0), (self.left, pad_right)))
+        if control == 0:
+            self.reset()
+        if self._finished or (self._buf is None and control == 1):
+            raise ValueError('需要先开始新的流')
+        batch, channels = value.shape[:2]
+        if self._buf is None:
+            self._shape_bc = (batch, channels)
+            self._buf = np.zeros((batch, channels, self.left), dtype=np.float32)
+            self._buf_start = 0
+            self._next_pos = 0
+        elif (batch, channels) != self._shape_bc:
+            raise ValueError('流的 batch 和通道数不能改变')
+
+        parts = [self._buf, value]
+        if control == 2 and self.right > 0:
+            parts.append(np.zeros((batch, channels, self.right), dtype=np.float32))
+        work = parts[1] if len(parts) == 2 and parts[0].shape[-1] == 0 else np.concatenate(parts, axis=-1)
+
         effective = (kernel - 1) * self.dilation + 1
-        count = max(0, (padded.shape[-1] - effective) // self.stride + 1)
-        output = np.zeros((x.shape[0], out_channels, count), dtype=np.float32)
-        if count:
+        rel_start = self._next_pos - self._buf_start
+        avail = work.shape[-1] - rel_start
+        if avail >= effective:
+            count = (avail - effective) // self.stride + 1
+            slice_end = rel_start + (count - 1) * self.stride + effective
+            sub = np.ascontiguousarray(work[:, :, rel_start:slice_end])
             if self.session is not None:
-                output = self.session.run(None, {'x': padded})[0]
+                output = self.session.run(None, {'x': sub})[0]
             else:
-                windows = np.lib.stride_tricks.sliding_window_view(padded, effective, axis=2)
+                windows = np.lib.stride_tricks.sliding_window_view(sub, effective, axis=2)
                 windows = windows[:, :, ::self.stride, ::self.dilation][:, :, :count, :]
+                output = np.zeros((batch, out_channels, count), dtype=np.float32)
                 out_per_group = out_channels // self.groups
                 for group in range(self.groups):
                     src = slice(group * in_per_group, (group + 1) * in_per_group)
@@ -98,11 +123,31 @@ class StreamingConv:
                     output[:, dst, :] = np.einsum('bcik,ock->boi', windows[:, src], self.weights[dst])
                 if self.bias is not None:
                     output += self.bias[None, :, None]
-        return self.state.take(output)
+            self._next_pos += count * self.stride
+        else:
+            output = np.zeros((batch, out_channels, 0), dtype=np.float32)
+
+        if control == 2:
+            self._buf = np.empty((batch, channels, 0), dtype=np.float32)
+            self._buf_start = self._next_pos
+            self._finished = True
+        else:
+            keep_from = self._next_pos - self._buf_start
+            if keep_from <= work.shape[-1]:
+                self._buf = work[:, :, keep_from:].copy()
+                self._buf_start = self._next_pos
+            else:
+                self._buf = np.empty((batch, channels, 0), dtype=np.float32)
+                self._buf_start = self._buf_start + work.shape[-1]
+        return output
 
     def reset(self):
         """独立请求之间不能沿用上一段流的缓存或结束标记。"""
-        self.state = _Sequence()
+        self._buf = None
+        self._buf_start = 0
+        self._next_pos = 0
+        self._shape_bc = None
+        self._finished = False
 
 
 class StreamingConvTranspose:

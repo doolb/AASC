@@ -3845,4 +3845,40 @@ selectTnText（原 1801c7b48 队列插入）：
 createNativePronunciationAttributes（原 18019b720 + 18019c2c8）：
   属性 1/4/7 为当前词/前词/后词的大小写类别（非字长）：空串=-1、全大写=120、大写+末位小写=110、多大写混合或首大写混合=90、首大写其余小写=70、全小写=50、首小写混合=30、其余（汉字/数字/符号）=5
 ```
+
+### 超 1024 字符长文本原生分段与多段合成伪代码
+
+```text
+常量边界：
+  MAX_PLAIN_REQUEST_LENGTH = 8192        // 匹配 HTTP 16 KiB 请求体，远小于原 0d7d40 65536 上限
+  MAX_PLAIN_SEGMENT_LENGTH = 500         // 原 0d7d40 单段上限
+  MAX_PLAIN_SEGMENTS = 256               // 跨段最大分句数（与 cpu_worker 对齐）
+  MAX_SEGMENT_PHONEMES = 4096            // 单段编码器音素上限（与 cpu_engine.prepare_inputs 对齐）
+  MAX_TOTAL_PHONEMES = 16384             // 跨段总音素上限
+
+isNativePlainContextRequest(text):
+  校验 0 < text.length <= 8192 及已核验字符集（不含表情、XML 尖括号、控制字符）
+
+canPrepareNativePlainRequest(text, language):
+  以 createNativePlainSentenceProducer(text, language) 逐段切分
+  校验每段 0 < range.text.length <= 500、总段数 1..256，且每段均落入已验证单段语法
+
+splitNativePlainRequest(text, language):
+  校验 0 < text.length <= 8192 且无 '\0'
+  逐段收集非空范围，总段数超过 256 或为空时拒绝
+
+createNativePlainRequestEncoder.prepare(text):
+  对 ranges 逐段调用 encoder.prepare(range.text, { sourceBase: ssmlOffset + range.start })
+  每段严格校验 1 <= ids.length <= 4096、合法音素 ID [0..191]、全单位速度 1
+  全部段合计音素数超过 16384 时拒绝
+
+NativeHanFrontendClient.receive(worker, message):
+  校验 1 <= chunks.length <= 256
+  每段 1 <= ids.length <= 4096 且合法音素 ID
+  全部段总音素数 <= 16384 且 unitSpeed === true
+
+cpu_worker.validate_request(request):
+  校验 1 <= len(chunks) <= 256
+  逐段调用 prepare_inputs(chunk)（单段 <= 4096）
+  总音素数 <= 16384；合成阶段仍保持总采样 <= 24000 * 120 及 WAV <= 16 MiB
 ```

@@ -29,10 +29,14 @@ class CpuWorkerTest(unittest.TestCase):
         for request in [None, {}, {'id': '1', 'chunks': []}, {'id': '1', 'chunks': [[True]]},
                         {'id': '1', 'chunks': [[192]]}, {'id': '1', 'chunks': [[1]], 'speed': True},
                         {'id': '1', 'chunks': [[1]], 'speed': 11},
-                        {'id': '1', 'chunks': [[1] * 3000, [1] * 3000]}]:
+                        {'id': '1', 'chunks': [[1] * 4097]},
+                        {'id': '1', 'chunks': [[1] * 4096] * 5},
+                        {'id': '1', 'chunks': [[1]] * 257}]:
             with self.subTest(request=str(request)[:50]), self.assertRaises(ValueError):
                 validate_request(request)
         self.assertEqual(validate_request({'id': '1', 'chunks': [[2, 68, 1]], 'speed': -5}), ([[2, 68, 1]], -5))
+        self.assertEqual(len(validate_request({'id': '2', 'chunks': [[1] * 3000, [1] * 3000], 'speed': 0})[0]), 2)
+        self.assertEqual(len(validate_request({'id': '3', 'chunks': [[1]] * 128, 'speed': 0})[0]), 128)
 
     def test_speed_changes_duration_and_preserves_pitch(self):
         try:

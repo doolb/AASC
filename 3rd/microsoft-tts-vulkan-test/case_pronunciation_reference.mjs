@@ -7,7 +7,7 @@ const decode=(hex)=>{
   let text='';for(let i=0;i<hex.length;i+=4){const code=parseInt(hex.slice(i,i+4),16);if(!code)throw invalid();text+=String.fromCharCode(code);}return text;
 };
 export function parseCasePronunciationTrace(raw,count){
-  if(typeof raw!=='string'||!Number.isInteger(count)||count<0||count>4096||raw.length>1024*1024)throw invalid();
+  if(typeof raw!=='string'||!Number.isInteger(count)||count<0||count>65536||raw.length>8*1024*1024)throw invalid();
   if(count===0){if(raw!=='')throw invalid();return [];}
   if(!raw.endsWith('\n'))throw invalid();const lines=raw.replace(/\r\n/gu,'\n').slice(0,-1).split('\n');if(lines.length!==count)throw invalid();
   return lines.map((line)=>{
@@ -38,9 +38,9 @@ export function parseCasePronunciationTrace(raw,count){
 }
 export function readCasePronunciationReference(directory){
   const manifest=JSON.parse(fs.readFileSync(path.join(directory,'capture-complete.json'),'utf8')),trace=manifest.casePronunciationTrace;
-  if(!trace||!Number.isInteger(trace.calls)||trace.calls<0||trace.calls>4096||trace.saved!==trace.calls||trace.failed!==0)throw invalid();
+  if(!trace||!Number.isInteger(trace.calls)||trace.calls<0||trace.calls>65536||trace.saved!==trace.calls||trace.failed!==0)throw invalid();
   const file=path.join(directory,'case-pronunciation-trace.txt');
   if(trace.calls===0){if(fs.existsSync(file))throw invalid();return [];}
-  const stat=fs.statSync(file);if(!stat.isFile()||stat.size<1||stat.size>1024*1024)throw invalid();
+  const stat=fs.statSync(file);if(!stat.isFile()||stat.size<1||stat.size>8*1024*1024)throw invalid();
   return parseCasePronunciationTrace(fs.readFileSync(file,'utf8'),trace.calls);
 }

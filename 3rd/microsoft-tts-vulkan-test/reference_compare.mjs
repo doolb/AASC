@@ -37,7 +37,7 @@ export function readReferenceCapture(directory, { requireComplete = false } = {}
     if (ids.some((id) => id < 0 || id >= 192)) throw new Error('参考音素越界');
     chunks.push(ids);
   }
-  if (!chunks.length || chunks.flat().length > 4096) throw new Error('参考缺少有界编码器输入');
+  if (!chunks.length || chunks.flat().length > 16384) throw new Error('参考缺少有界编码器输入');
   let referenceComplete = false;
   if (fs.existsSync(completionPath)) {
     const item = completion.sessions?.[0];
