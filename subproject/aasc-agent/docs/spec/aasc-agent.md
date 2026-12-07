@@ -153,4 +153,11 @@ runGameNavLoop(agent, { planOnly, maxRounds, retryGap }):
 若 CLI 收到 --endfield-collection：
     加载已有终末地导航包
     将 --image 作为宿主帧源，读取一次 collectionPrompt 并输出 JSON
+
+终末地宿主截图导出：
+    对原帧执行识别
+    按采集导航包 screenshotExport 生成脱敏截图副本
+    标定有效 → screenshotBase64 使用副本
+    脱敏无法确认 → 返回 screenshotExport 结果，略过图像字段
+    CLI 收到 --evidence-dir → 将同一副本和观察结果写入独立回放目录
 ```

@@ -1,4 +1,4 @@
-import { decodeImage } from './image-decoder.js';
+import { decodeCapturedImage, decodeImage } from './image-decoder.js';
 import { getOpenCv } from './opencv-runtime.js';
 
 const noMatch = (method) => ({ score: 0, rect: null, matched: false, method });
@@ -103,7 +103,7 @@ export class OpenCvImageMatcher {
 
   async match(frameBuffer, template, method = 'template') {
     const cv = await getOpenCv();
-    const frame = toGrayMat(cv, decodeImage(frameBuffer, 'frame.png'));
+    const frame = toGrayMat(cv, decodeCapturedImage(frameBuffer));
     try {
       return await this.matchWithFrameMat(cv, frame, template, method);
     } finally {
@@ -113,7 +113,7 @@ export class OpenCvImageMatcher {
 
   async matchAll(frameBuffer, templates, method = 'template') {
     const cv = await getOpenCv();
-    const frame = toGrayMat(cv, decodeImage(frameBuffer, 'frame.png'));
+    const frame = toGrayMat(cv, decodeCapturedImage(frameBuffer));
     try {
       return await Promise.all(templates.map((template) => this.matchWithFrameMat(cv, frame, template, method)));
     } finally {

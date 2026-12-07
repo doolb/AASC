@@ -133,6 +133,17 @@ Windows 1280 × 800 简体中文实机画面。萤壳虫使用现场提示，中
 
 ```navigation-json
 {
+  "screenshotExport": {
+    "profiles": [
+      {
+        "width": 1280,
+        "height": 800,
+        "regions": [
+          { "x": 62, "y": 775, "width": 128, "height": 25 }
+        ]
+      }
+    ]
+  },
   "states": [
     {
       "id": "pickup-glowbug",

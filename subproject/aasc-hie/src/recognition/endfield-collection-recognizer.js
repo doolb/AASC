@@ -1,6 +1,5 @@
-import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
-import { decodeImage } from './image-decoder.js';
+import { decodeCapturedImage } from './image-decoder.js';
 import { OpenCvImageMatcher } from './image-matcher.js';
 
 const FRAME_SIZE = { width: 1280, height: 800 };
@@ -29,9 +28,7 @@ export class EndfieldCollectionRecognizer {
   async observe(frameBuffer) {
     let image;
     try {
-      const buffer = Buffer.isBuffer(frameBuffer) ? frameBuffer : Buffer.from(frameBuffer);
-      const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8;
-      image = isJpeg ? jpeg.decode(buffer) : decodeImage(buffer, 'frame.png');
+      image = decodeCapturedImage(frameBuffer);
     } catch (error) {
       return { status: 'unconfirmed', reason: 'frame-decode-failed', error: errorText(error) };
     }
@@ -63,7 +60,7 @@ export class EndfieldCollectionRecognizer {
     if (hits.length > 1) return { status: 'unconfirmed', reason: 'ambiguous-template', frameSize, evidence: { templates: hits } };
 
     const [template] = hits;
-    const evidence = { template };
+    const evidence = { template, ocrRegion: { ...PROMPT_REGION } };
     if (!this.ocrClient) return { status: 'unconfirmed', reason: 'ocr-disabled', frameSize, evidence };
 
     let boxes;

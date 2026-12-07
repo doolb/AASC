@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { NavigationPackageRepository } from '../../aasc-hie/src/package/package-repository.js';
+import { writeReplayEvidence } from '../../aasc-hie/src/recognition/screenshot-export.js';
 import { createGameNavAgent, runGameNavLoop } from './game-nav-host.js';
 
 const args = process.argv.slice(2);
@@ -15,10 +16,13 @@ const shortSide = Number(readArg('--short-side', '736'));
 const yoloModel = readArg('--yolo-model', 'yolo11n');
 const displayId = readArg('--display', undefined);
 const endfieldCollection = args.includes('--endfield-collection');
+const evidenceDir = readArg('--evidence-dir', undefined);
+const debugOverlay = args.includes('--debug-overlay');
 const planOnly = endfieldCollection || args.includes('--plan-only') || !args.includes('--execute');
 
-if (!imagePath) {
-  console.error('用法: node src/game-nav-cli.js --image <图片路径> [--endfield-collection] [--base-url https://127.0.0.1:8081] [--short-side 736] [--yolo-model yolo11n] [--display server-gpu] [--plan-only]');
+if (!imagePath || (args.includes('--evidence-dir') && (!endfieldCollection || !evidenceDir || evidenceDir.startsWith('--')))
+  || (debugOverlay && !evidenceDir)) {
+  console.error('用法: node src/game-nav-cli.js --image <图片路径> [--endfield-collection [--evidence-dir <目录> [--debug-overlay]]] [--base-url https://127.0.0.1:8081] [--short-side 736] [--yolo-model yolo11n] [--display server-gpu] [--plan-only]');
   process.exit(1);
 }
 
@@ -37,8 +41,24 @@ const agent = createGameNavAgent(null, {
 });
 
 if (endfieldCollection) {
-  const { collectionPrompt } = await agent.observeScene();
-  console.log(JSON.stringify(collectionPrompt, null, 2));
+  const { collectionPrompt, screenshotExport, screenshotBase64, source_sha256, observedAt } = await agent.observeScene();
+  const evidence = collectionPrompt.evidence ?? {};
+  const templates = evidence.templates ?? (evidence.template ? [evidence.template] : []);
+  const overlayRegions = debugOverlay ? [
+    ...templates.map((template) => ({ bounds: template.bounds, label: template.stateId, confidence: template.confidence })),
+    ...(evidence.ocrRegion ? [{
+      bounds: evidence.ocrRegion,
+      label: evidence.ocr?.map(({ text, confidence }) => `${text} ${confidence.toFixed(3)}`).join(' / ') || 'OCR 区域',
+    }] : []),
+  ] : undefined;
+  const replayEvidence = evidenceDir ? await writeReplayEvidence(evidenceDir, {
+    screenshot: { ...screenshotExport, buffer: screenshotBase64 ? Buffer.from(screenshotBase64, 'base64') : undefined },
+    sourceSha256: source_sha256,
+    navigationPackage: endfieldCollectionPackage,
+    observation: { observedAt, collectionPrompt },
+    overlayRegions,
+  }) : undefined;
+  console.log(JSON.stringify({ ...collectionPrompt, ...(replayEvidence ? { replayEvidence } : {}) }, null, 2));
 } else {
   const result = await runGameNavLoop(agent, { planOnly, maxRounds: 1 });
   const obs = result.middle;

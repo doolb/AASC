@@ -10,6 +10,7 @@
     "test:watch": "vitest",
     "start": "node src/index.js",
     "nav-check": "node src/cli.js nav-check",
+    "nav-observe": "node scripts/nav-observe.js",
     "nav-chain": "node src/cli.js nav-chain",
     "nav-serve": "node src/cli.js nav-serve",
     "nav-map-build": "node src/cli.js nav-map-build",
@@ -20,6 +21,7 @@
   "dependencies": {
     "@techstark/opencv-js": "5.0.0-release.1",
     "bmp-js": "0.1.0",
+    "jpeg-js": "0.4.4",
     "onnxruntime-web": "1.26.0",
     "pngjs": "7.0.0"
   },

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { OcrClient } from '../../aasc-hie/src/recognition/ocr-client.js';
 import { EndfieldCollectionRecognizer } from '../../aasc-hie/src/recognition/endfield-collection-recognizer.js';
+import { prepareScreenshot } from '../../aasc-hie/src/recognition/screenshot-export.js';
 import { VisionApiYoloBackend } from '../../aasc-hie/src/recognition/yolo-client.js';
 import { YoloDetector } from '../../aasc-hie/src/recognition/yolo-detector.js';
 import { TerrainObserver } from '../../aasc-hie/src/recognition/terrain-observer.js';
@@ -79,6 +80,7 @@ export function createGameNavAgent(config, options = {}) {
       return { ok: false, reason: 'frame-unavailable' };
     }
     const imageHash = createHash('sha256').update(frame.buffer).digest('hex');
+    const observedAt = frame.observedAt ?? Date.now();
     const [ocr, detections, collectionPrompt] = await Promise.all([
       enableOcr && !collectionRecognizer ? ocrClient.read(frame.buffer, { shortSide }) : { boxes: [] },
       enableYolo ? yoloDetector.detect(frame.buffer, yoloModel) : Promise.resolve([]),
@@ -89,7 +91,7 @@ export function createGameNavAgent(config, options = {}) {
     const localization = localizer.update({
       ...(frame.pose ?? {}),
       ...poseHint,
-      observedAt: frame.observedAt ?? Date.now(),
+      observedAt,
     }, map ?? {});
     const terrain = terrainObserver.observe({
       detections,
@@ -99,9 +101,13 @@ export function createGameNavAgent(config, options = {}) {
       position: localization.position,
       yaw: localization.yaw,
     });
+    const { buffer: screenshot, ...screenshotExport } = collectionRecognizer
+      ? prepareScreenshot(frame.buffer, endfieldCollectionPackage.screenshotExport ?? null)
+      : { buffer: frame.buffer };
     latestObservation = {
       ok: true,
       source_sha256: imageHash,
+      observedAt,
       imageWidth,
       imageHeight,
       ocr,
@@ -109,7 +115,8 @@ export function createGameNavAgent(config, options = {}) {
       localization,
       terrain,
       ...(collectionPrompt ? { collectionPrompt } : {}),
-      screenshotBase64: Buffer.from(frame.buffer).toString('base64'),
+      ...(collectionRecognizer ? { screenshotExport } : {}),
+      ...(screenshot ? { screenshotBase64: Buffer.from(screenshot).toString('base64') } : {}),
     };
     return latestObservation;
   };
@@ -227,6 +234,7 @@ function compactObservation(obs) {
     localization: obs.localization,
     terrain: obs.terrain,
     ...(obs.collectionPrompt ? { collectionPrompt: obs.collectionPrompt } : {}),
+    ...(obs.screenshotExport ? { screenshotExport: obs.screenshotExport } : {}),
   };
 }
 

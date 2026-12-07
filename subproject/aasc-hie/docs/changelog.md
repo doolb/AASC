@@ -1,5 +1,12 @@
 # 变更日志
 
+### 导航调试与回放
+
+- ✅ [2026-12-07] 截图 UID 遮挡方案调整到 AASC 的截图产物链路。参考 ok-script 的运行记录和回放工作流，整理 [调试方案](design/navigation-debug-and-replay.md) 与伪代码草案。
+- ✅ [2026-12-07] 完成导航调试截图脱敏与单帧证据导出。
+  - `screenshot-export.js` 按终末地导航包给 AASC 截图副本打黑框。HIE `nav-observe`、Agent 采集 CLI 支持 `--evidence-dir` 和 `--debug-overlay`，按次保存回放 PNG、JSON 和可选叠图。Agent 终末地附件使用同一脱敏规则。
+  - 四张 Windows 实机正负样本通过逐像素检查，萤壳虫和中黯石脱敏回放结果一致。HIE 相关 43 项、Agent 59 项、构建与导航包校验通过。
+
 ### 终末地图采集
 
 - ✅ [2026-12-07] 终末地采集提示接入 OpenCV 模板与局部 OCR 联合确认。

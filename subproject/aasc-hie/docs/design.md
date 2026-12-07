@@ -1,5 +1,7 @@
 # 设计文档索引
 
+- [AASC 导航调试、回放与截图脱敏](design/navigation-debug-and-replay.md)
+
 - [终末地应龙关南侧采集路线](design/endfield-yinglongguan-south-mineral.md)
 
 - [网易云游戏广告时长目标](design/netease-cloud-ad-time.md)

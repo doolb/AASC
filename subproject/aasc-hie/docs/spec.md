@@ -1,5 +1,7 @@
 # 实现文档索引
 
+- [导航调试与截图脱敏伪代码](spec/navigation-debug-and-replay.md)
+
 - [终末地应龙关南侧采集导航伪代码](spec/endfield-yinglongguan-south-mineral.md)
 
 - [网易云游戏广告时长伪代码（中层已实现）](spec/netease-cloud-ad-time.md)

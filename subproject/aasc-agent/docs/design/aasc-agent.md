@@ -48,3 +48,5 @@
 - 中层优先采集与执行可验证规划，仅遇未知页面、导航缺口或卡墙时按稳定指纹去重后上报高层；高层单轮仅允许返回一个合法受限动作（`run` / `tap` / `camera_turn` / `back` / `wait`），`plan-only` 禁止一切真实点击。
 
 2026-12-07 加入终末地采集观察模式。宿主收到终末地导航包后，通过 HIE 对同一局部帧执行模板匹配和 OCR，发布 `collectionPrompt`。命令 `game-nav-cli.js --endfield-collection` 提供 PNG 或 JPEG 单帧回放入口。详见 [应龙关采集提示](../../../aasc-hie/docs/design/endfield-yinglongguan-south-mineral.md)。
+
+终末地宿主的截图附件按导航包配置在 AASC 导出副本中遮挡 UID。采集 CLI 可用 `--evidence-dir` 保存脱敏图和观察结果，再用 `--debug-overlay` 叠加模板框和 OCR 区域。详见 [导航调试与回放](../../../aasc-hie/docs/design/navigation-debug-and-replay.md)。
