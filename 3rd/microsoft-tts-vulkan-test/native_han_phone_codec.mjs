@@ -8,17 +8,17 @@ export function createNativeHanPhoneCodec({converter,phoneTable}={}){
  const id=name=>{const code=phoneTable.get(name);if(!Number.isInteger(code)||code<0||code>=192)throw invalid();return code;};
  const delimiter=id('-');
  const parse=(phone,length)=>{
-  if(typeof phone!=='string'||!phone.length||phone.length>384||!Number.isInteger(length)||length<1||length>127)throw invalid();
+  if(typeof phone!=='string'||!phone.length||phone.length>384||length!==null&&(!Number.isInteger(length)||length<1||length>127))throw invalid();
   const sourceIds=Array.from({length:phone.length},(_,index)=>phone.charCodeAt(index)),syllables=[[]];
   for(const code of sourceIds){const name=names.get(code);if(typeof name!=='string')throw invalid();if(name==='-')syllables.push([]);else syllables.at(-1).push(name);}
-  if(syllables.length!==length||syllables.some(part=>part.length!==3||!/^[A-Z]+$/u.test(part[0])||part.slice(1).some(name=>!/^[A-Z]+_[HML]$/u.test(name))))throw invalid();
+  if(!syllables.length||length!==null&&syllables.length!==length||syllables.some(part=>part.length!==3||!/^[A-Z]+$/u.test(part[0])||part.slice(1).some(name=>!/^[A-Z]+_[HML]$/u.test(name))))throw invalid();
   const tones=syllables.map(part=>toneByPitch.get(part[1].at(-1)+part[2].at(-1)));if(tones.some(tone=>tone===undefined))throw invalid();
   return {sourceIds,syllables,tones};
  };
- const encode=(text,part,followingTone=0,primaryLatin=false)=>{
-  if(typeof text!=='string'||!(primaryLatin?/^(?:[A-Za-z]+|[\p{P}\p{S}])$/u:/^[\u4e00-\u9fa5]+$/u).test(text)||!part||!Array.isArray(part.tones)||!Array.isArray(part.syllables)||part.syllables.length!==text.length||part.tones.length!==text.length||!Number.isInteger(followingTone)||followingTone<0||followingTone>5)throw invalid();
+ const encode=(text,part,followingTone=0,primaryNonHan=false)=>{
+  if(typeof text!=='string'||!text.length||(!primaryNonHan&&!/^[\u4e00-\u9fa5]+$/u.test(text))||!part||!Array.isArray(part.tones)||!Array.isArray(part.syllables)||!part.syllables.length||(!primaryNonHan&&part.syllables.length!==text.length)||part.tones.length!==part.syllables.length||!Number.isInteger(followingTone)||followingTone<0||followingTone>5)throw invalid();
   const third=thirdToneSandhi(part.tones,[part.tones.length]),toneGroup={lengths:[part.tones.length],before:[...part.tones],after:[...third],status:0};
-  const tones=yiBuToneSandhi([{text,type:0,language:2052,scope:''}],third,text==='一'?followingTone:0),ids=[];
+  const tones=primaryNonHan?third:yiBuToneSandhi([{text,type:0,language:2052,scope:''}],third,text==='一'?followingTone:0),ids=[];
   for(let syllable=0;syllable<part.syllables.length;syllable++){
    if(syllable)ids.push(delimiter);const labels=part.syllables[syllable],pitch=pitchByTone.get(tones[syllable]);if(!pitch)throw invalid();
    ids.push(id(labels[0].toLowerCase()));for(let position=1;position<3;position++)ids.push(id(labels[position].replace(/_[HML]$/u,`_${pitch[position-1]}`).toLowerCase()));

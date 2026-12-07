@@ -21,7 +21,7 @@ test('后段失败或非单位速度拒绝整请求，下一次不继承旧scann
  const oversized=createNativePlainRequestEncoder({language,encoder:{prepare:()=>({ids:Array(2049).fill(1),speedRatios:Array(2049).fill(1)})}});assert.throws(()=>oversized.prepare('甲。乙。'));
 });
 test('服务准入保留已验证逐段范围，覆盖重音/连字符/缩写/URL/全角符号/500字单段并拒绝超长与非法输入',()=>{
- for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。','Hello (beautiful world) today.','甲……乙。','He said "hello".','Dr. Smith bought 12 apples for $3.50.','The café serves tea.','A well-known mother-in-law arrived.','U.S.A. and U.K. joined the U.N.','Visit https://example.com or email test@example.com.','我读了《三体》这本书，【重点】是（黑暗森林）——非常精彩！','今天温度是36.5℃，价格￥100，大约3~5天。','迈克尔·杰克逊和A&B公司，2+3=5，价格€20或£15。','甲'.repeat(150)])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
+ for(const text of ['甲。乙。','Hello world. Next one.','  甲。\n\n乙。  ','甲！\r\n乙？\t 丙。','今天使用OpenAI 123元。明天去银行。','Hello (beautiful world) today.','甲……乙。','He said "hello".','Dr. Smith bought 12 apples for $3.50.','The café serves tea.','A well-known mother-in-law arrived.','U.S.A. and U.K. joined the U.N.','Visit https://example.com or email test@example.com.','我读了《三体》这本书，【重点】是（黑暗森林）——非常精彩！','今天温度是36.5℃，价格￥100，大约3~5天。','迈克尔·杰克逊和A&B公司，2+3=5，价格€20或£15。','面积10m²，计算2×3÷6，第Ⅱ章和α测试。','甲'.repeat(150)])assert.equal(canPrepareNativePlainRequest(text,language),true,text);
  for(const text of ['😀','<speak>hi</speak>','\0',''])assert.equal(canPrepareNativePlainRequest(text,language),false,text);
  assert.throws(()=>splitNativePlainRequest('甲'.repeat(1025),language));
 });

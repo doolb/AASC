@@ -4,7 +4,7 @@ import{isNativeEnglishPhraseText}from'./native_english_request_text.mjs';
 import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
 /** 原plain多段线程的候选准入；实际每段、来源与韵律仍由原编码器严格验收。 */
 export function isNativePlainContextRequest(text){
- return typeof text==='string'&&text.length>0&&text.length<=1024&&/[\p{Script=Latin}\u4e00-\u9fa50-9\uff10-\uff19]/u.test(text)&&/^[\p{Script=Latin}\p{M}\u4e00-\u9fa50-9\uff10-\uff19 \t\r\n.,，;；:：、/$%@+\-.'’"()（）《》【】\[\]“”‘…—–·~～℃°￥¥€£=#&*。！？!?]+$/u.test(text);
+ return typeof text==='string'&&text.length>0&&text.length<=1024&&/[\p{Script=Latin}\p{Script=Greek}\u4e00-\u9fa5\p{N}]/u.test(text)&&/^[\p{Script=Latin}\p{Script=Greek}\p{M}\u4e00-\u9fa5\p{N} \t\r\n.,，;；:：、/$%@+\-.'’"()（）《》【】\[\]“”‘…—–·~～℃°￥¥€£=#&*×÷±≤≥。！？!?]+$/u.test(text);
 }
 
 /** 已验证引号/圆括号、点串、带点缩写、连字符复合词、重音拉丁、全角标点符号及500字符内单段。 */

@@ -3834,8 +3834,8 @@ compareNativePlainRequest 后续静音严格核验：
 
 ```text
 runPreparedSegment(..., mixed=true):
-  单段长度上限由 127 扩展至原版 500；字符集允许 Latin/Han/数字/\p{P}/\p{S}/\s
-  rnnCandidates 与 default_prosody/mixed_context_encoder 对未规范化的无读音符号词按 [\p{P}\p{S}] 静音处理；对主ZhCN词典已有读音且 kind===0 的符号词（如 `&`->与、`+`->加）经主语言音素桥编码，不再误判为静音标点
+  单段长度上限由 127 扩展至原版 500；字符集允许 [\p{L}\p{M}\p{N}\p{P}\p{S}\s]（覆盖上标数字²³、罗马数字ⅠⅡⅢ、希腊字母αβ及×÷等数学符号）
+  rnnCandidates 与 default_prosody/mixed_context_encoder 对未规范化的无读音符号词按 [\p{P}\p{S}] 静音处理；对主ZhCN词典已有读音且 kind===0 的非汉字词（如 `&`->与、`+`->加、`÷`->除以 2 音节、`Ⅱ`->二、`U/K/N`）经主语言音素桥按实际音节数编码，不再假定 syllables.length === word.text.length
 projectNativeDefaultProsody:
   词链上限由 127 扩展至 512（覆盖 500 字符单段）
 isNativePlainContextRequest / isNativeStructuredPlainSegment / canPrepareNativePlainRequest:

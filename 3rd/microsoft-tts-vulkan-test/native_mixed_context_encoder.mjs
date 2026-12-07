@@ -32,11 +32,12 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
     if(result.englishContextSources&&initial.phones!==(result.englishContextSources[index]?String.fromCharCode(...result.englishContextSources[index]):null))throw invalid();
     const phones=values.slice(2,-2);return {english:true,ids:phones,syllableCount:1+phones.filter(value=>value===delimiter).length,backendIds:[...backend],tones:[]};
    }
-   const primarySymbol=pronunciation.phones!==null&&/^[\p{P}\p{S}]$/u.test(word.text);
-   if(!/^[\u4e00-\u9fa5]+$/u.test(word.text)&&!(word.primaryLatin===true&&/^[A-Za-z]+$/u.test(word.text))&&!primarySymbol)throw invalid();
-   const part=codec.parse(pronunciation.phones,word.text.length),backend=mapping.convert(part.sourceIds);
+   const isHan=/^[\u4e00-\u9fa5]+$/u.test(word.text);
+   const primaryNonHan=!isHan&&pronunciation.phones!==null&&(word.primaryLatin===true&&/^[A-Za-z]+$/u.test(word.text)||/^[\p{N}\p{P}\p{S}]+$/u.test(word.text));
+   if(!isHan&&!primaryNonHan)throw invalid();
+   const part=codec.parse(pronunciation.phones,isHan?word.text.length:null),backend=mapping.convert(part.sourceIds);
    if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||!backend.ids.length)throw invalid();
-   return {...part,english:false,primaryLatin:word.primaryLatin===true||primarySymbol,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
+   return {...part,english:false,primaryLatin:primaryNonHan,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
   });
   const prosody=projectNativeDefaultProsody(classified,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig}),ids=[bos,start],toneGroups=[],words=[];
   for(let index=0;index<parts.length;index++){

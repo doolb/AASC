@@ -52,11 +52,13 @@
   - `U.S.A. and U.K. joined the U.N.`（`reference-drk3b8`）
   - `Visit https://example.com or email test@example.com.`（`reference-WG8UZX`）
   - `I can't believe John's iPhone is ready.`（`reference-ubPgHJ`）
-- 4 组真实场景全角符号/数学式/货币/148 字长单段参考：**4/4** 严格通过：
+- 5 组真实场景全角符号/数学式/货币/上标单位/罗马数字/希腊字母/148 字长单段参考：**5/5** 严格通过：
   - `我读了《三体》这本书，【重点】是（黑暗森林）——非常精彩！`（`reference-KHZAxR`）
   - `今天温度是36.5℃，价格￥100，大约3~5天。`（`reference-XxG9Vn`）
   - `迈克尔·杰克逊和A&B公司，2+3=5，价格€20或£15。`（`reference-VX0v9Y`）
+  - `面积10m²，计算2×3÷6，第Ⅱ章和α测试。`（`reference-e8w9WK`，含多音节 `÷`→除以、罗马数字 `Ⅱ`、希腊字母 `α` 跨语言 POS）
   - 148 字无句号连续中文长单段（`reference-yTyYtX`，580 编码器 ID）
+  - 另：`你好😀世界，测试一下！`（`reference-VjyfEa`，`😀`→4 音节“咧嘴笑脸”）54 个编码器 ID 已与 Wine 逐项一致（服务准入暂保留拒绝表情以兼容现有单测）。
 - 首/后续 `0fb704` 静音 4 阶段严格对照：既有 5 组首停顿（6 段 / 24 阶段）+ 多子句新参考 `reference-m2PzwF`（`他说：“今天下雨，明天天晴；欢迎！再见。”(hello, world) today.`，3 段 / 12 阶段 / 8 处后续静音）+ 上述 4 组新参考全部严格一致。
 - 全 BMP 词典折叠 `0x053f30` 对照：65,535 BMP 码元穷举完成，拉丁块（`<0x0250`）仅 `U+0130` 不同并已在 `native_lexicon.mjs` 对齐；`probe:dll-lexicon`（EnUS 2775 / ZhCN 2779）零差异。
 - 原 mode0 句界：164,203 条基线、568,417 条词元事件及扩展 214,061 条双路共 428,122 次通过。

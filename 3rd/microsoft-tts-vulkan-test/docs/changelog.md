@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 扩展主词典多音节非汉字词编码，打通上标单位、数学乘除、罗马数字、希腊字母跨语言 POS 及 Emoji 编码器对齐。
+  - `native_han_phone_codec.mjs` / `native_mixed_context_encoder.mjs` 解除非汉字主词典词的 `syllables.length === word.text.length` 限制（并跳过非汉字词的一/不变调校验），支持 `÷`（2 音节“除以”）、`×`（“乘”）、`Ⅱ`（“二”）、`😀`（4 音节“咧嘴笑脸”）等原 ZhCN 词典词。
+  - `native_english_word_text.mjs` 将跨语言 POS 条件扩展至拉丁与希腊字母词（如 `α`→NOM）并排除 `\p{N}`（防止罗马数字 `Ⅱ` 误落入 EnUS 空候选）；`native_kind_request.mjs` 与 `native_plain_request_text.mjs` 放开上标数字、罗马数字、希腊字母及 `×÷±≤≥` 符号。
+  - `reference-e8w9WK`（`面积10m²，计算2×3÷6，第Ⅱ章和α测试。`）全链严格一致，`reference-VjyfEa`（`你好😀世界，测试一下！`）54 个编码器 ID 与原 Wine 逐项一致；既有 6 英文 **6/6**、188 基线 **188/188**、5 首停顿 **5/5**、Python **31/31**、Node **455/455**、AASC HTTP **10/10** 与内置任务 **6/6** 全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 通过阅读原 DLL 关键代码还原 TN 同代价分支与 FCS 属性 1/4/7 大小写类别，扩展全角符号、主词典发声符号词与 500 字符单段支持。
   - 按 `tn-render.c` `FUN_1801c7b48` 将 `native_tn_builder.mjs` 的 `selectTnText` 同代价分支比较由 `<` 修正为 `<=`，还原同代价后分支优先出队（如 `sp:math` 中 `2+3=5` 的 `+` 优先于 `加`）。
   - 按 `embedded-full.asm` `0x18019b720`/`0x18019c2c8` 将 `native_pronunciation_rules.mjs` 属性 1/4/7 从误猜字长修正为原大小写类别函数（`-1/120/110/90/70/50/30/5`），并补充全类别单测。

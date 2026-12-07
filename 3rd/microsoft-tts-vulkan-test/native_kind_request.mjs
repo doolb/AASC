@@ -100,7 +100,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       const rnnWriteback=createNativeRnnPronunciationWriter({lexicon,converter,comparator});
       let rnn=null;
       const rnnCandidates=(words)=>{
-        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{P}\p{S}])$/u.test(word.text)&&!((word.english===true||word.primaryLatin===true)&&isNativeEnglishPronunciationWord(word.text)))||word.scope||![0,1].includes(word.kind)||word.language!==2052))throw invalid();
+        if(words.some(word=>!word||(!/^(?:[\u4e00-\u9fa5]+|[\p{N}\p{P}\p{S}])$/u.test(word.text)&&!((word.english===true||word.primaryLatin===true)&&isNativeEnglishPronunciationWord(word.text)))||word.scope||![0,1].includes(word.kind)||word.language!==2052))throw invalid();
         rnn??=loadNativePolyphonyRnn(directory);if(!rnn)throw invalid();
         const flattened=flattenNativePolyphonyTokens(words),predictions=rnn.predictDetails(flattened.symbols);
         if(predictions.length!==flattened.symbols.length)throw invalid();
@@ -167,7 +167,7 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
   };
   // 规范化来源桥先作为研究入口，不能用原分类词链充当独立输入。
   const runPreparedSegment=(raw,{voice,speed,sourceBase,withPronunciations=false}={},mixed=false)=>{
-    if(typeof raw!=='string'||!raw.length||raw.length>(mixed?500:127)||!(mixed?/^[\p{Script=Latin}\p{M}\p{Script=Han}0-9\uff10-\uff19\p{P}\p{S}\s]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
+    if(typeof raw!=='string'||!raw.length||raw.length>(mixed?500:127)||!(mixed?/^[\p{L}\p{M}\p{N}\p{P}\p{S}\s]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
     const base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
     const isEnglish=word=>mixed&&isNativeEnglishPronunciationWord(word);
     const tokenize=items=>items.map(word=>{
