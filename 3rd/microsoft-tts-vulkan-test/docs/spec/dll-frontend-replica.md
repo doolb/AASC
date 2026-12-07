@@ -3882,3 +3882,108 @@ cpu_worker.validate_request(request):
   逐段调用 prepare_inputs(chunk)（单段 <= 4096）
   总音素数 <= 16384；合成阶段仍保持总采样 <= 24000 * 120 及 WAV <= 16 MiB
 ```
+
+### 停顿预处理 `0dca80` 剩余阶段与非零状态锁伪代码
+
+```text
+applyNativeExplicitBreak(words, { isParagraphBreak = false } = {})  // 原 0x1800dcd40 第一遍
+  校验 words 非空且 <= 1024，深拷贝词对象
+  遍历每个词 word（索引 index）：
+    若 word.kind !== 3 或 !word.explicitBreak: 跳过
+    prevIndex = previousPronounceableWord(words, index)
+    若 prevIndex < 0: 跳过
+    prev = result[prevIndex]
+    按 word.explicitBreak.strength（整数 -6..-1）分派：
+      -1: prev.state = 1
+      -2: prev.state = 2
+      -3: prev.state = 3; prev.level = 1
+      -4: prev.state = 4; prev.level = 3
+      -5: prev.state = 5; prev.level = 7
+      -6: prev.state = isParagraphBreak ? 6 : 5
+      其他值: 跳过（不加锁）
+    prev.stateLocked = 1; prev.guardB = 1
+    若 explicitBreak.boundary !== 0:
+      prev.boundary = explicitBreak.boundary
+      prev.boundaryLocked = 1
+  返回 result
+
+applyNativePunctuationChain(words, options)  // 原 0x1800dd1ec
+  校验 stateLocked ∈ {0, 1} 且 guardB === stateLocked（允许前置阶段传入非零状态锁）
+  middle()/ending() 仅在 previous.guardB === 0 时更新 previous.state / previous.level
+
+applyNativeBreakFlag(words)  // 原 0x1800dd694
+  校验 words 非空且 <= 1024
+  遍历每个词 word：
+    若 word.hasBreakFlag === 1 && word.stateLocked === 0:
+      word.state = 4; word.level = 4
+  返回 result
+
+applyNativeGroupBind(words)  // 原 0x1800de1a4
+  校验 words 非空且 <= 1024
+  遍历相邻词对 (cur = result[i], next = result[i + 1])：
+    若 cur.groupId !== null && cur.groupId !== 0 && cur.groupId === next.groupId:
+      cur.state = 1
+      cur.stateLocked = 1; cur.guardB = 1
+  返回 result
+
+projectNativeDefaultProsody(...)
+  在 applyNativeSentenceEnd 之后依次执行 applyNativeBreakFlag 与 applyNativeGroupBind
+```
+
+### 非实体含数字词 `sp:default` 规范化与跨语言 POS 回退伪代码
+
+```text
+buildNativePostOrigin(source, chain, { base = 0, defaultTag = null }):
+  对 type === 0 且 defaultTag !== null 且 containsNativeNormalizerDigit(text) 的普通词：
+    自动提升 hasAttribute = true、tag = defaultTag（对应原 1e9014/1e3890 默认数字属性）
+
+native_post_pipeline.prepareProsody(source, options):
+  对 hasAttribute === true 的词：
+    若在 result.chain 中存在匹配 type === 1 实体则取 entity.category；
+    否则若 containsNativeNormalizerDigit(word.text) 则取 scope = 'sp:default'
+    调用 normalizeNativeEntity(network, word.text, scope) 并记录结果
+
+projectNativeNormalizedOrigins(result, { sourceTags }):
+  对 hasAttribute === true 的词：
+    若无 type === 1 实体且下一条 normalization 为 scope === 'sp:default' 且文本匹配，
+    按 attribute = 'sp:default' 展开子词（normalizedOrigin = true）
+
+native_kind_request.tokenize(items) (mixed=true):
+  raw 词（normalizedOrigin !== true）：
+    若 isNativeEnglishPosWord(word.text) 则直接取 EnUS 跨语言候选
+    否则先取主 ZhCN 词典候选；若候选为空且词不含汉字（!/\p{Script=Han}/u），回退取 EnUS 跨语言候选
+
+native_han_phone_codec.encode(text, part, followingTone, primaryNonHan, { beforeChars, afterChars, scope }):
+  对单字 '一' 拼入左右至多 2 个连续中文邻字（来自同段无标点间隔的相邻汉字词）调用 yiBuToneSandhi，
+  使版本号/小数等跨词模式（如 二 点 一 点 零）保留原第一声，不影响跨词 '不' 或多字数词
+```
+
+### TN 内嵌 `[break=Nms]` 静音词展开与句中停顿伪代码
+
+```text
+stripInlineBreakTokens(rawWords):
+  输出 items = []
+  遍历 rawWords 中每项 raw：
+    按 /\[break=(\d+)ms\]/g 拆分：
+      普通非空文本段 -> 追加 { text: part, inlineBreakMs: 0 }
+      匹配到 [break=Nms] -> 若 items 非空，给 items.at(-1).inlineBreakMs = N
+  返回 items
+
+native_post_pipeline.prepareProsody:
+  normalizations 保留原始 normalized.words（供原规范化追踪对照）
+  prosodyWords 使用 stripInlineBreakTokens(normalized.words).map(item => item.text)
+
+projectNativeNormalizedOrigins:
+  对规范化展开后的 items = stripInlineBreakTokens(normalization.words)：
+    每项 normalizedContinues = (index + 1 < items.length) && !(item.inlineBreakMs > 0)
+    保留 inlineBreakMs 字段（> 0 时随 origin 传递至分类与默认韵律）
+
+projectNativeDefaultProsody(classified, syllables, { normalizedOrigins, quotePatterns, silenceConfig }):
+  构造词链：
+    在 initialSilenceIndex 插入首静音词 prefix（kind=3, state=5, level=7, skip=1）
+    对每个 inlineBreakMs > 0 的词，设置 hasBreakFlag = 1，并在其后插入句中静音词
+      inlineSilence（kind=3, state=2, level=0, skip=1, hasPron=1, text=' '）
+  顺序执行 0dd1ec -> 0dd92c -> 0dd7b0 -> 0dd694(applyNativeBreakFlag) -> 0de1a4(applyNativeGroupBind)
+  构造 0fb704 第 3 阶段 silenceWords 时，已有 kind=3 静音词标记 special = true，避免重复插入
+  返回 stage0Silences（全部首阶段插入的 kind=3 索引，含首静音与句中内嵌停顿）与 words（过滤所有插入的 kind=3）
+```

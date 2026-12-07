@@ -1225,3 +1225,22 @@ plain多段已接通后，继续完整韵律目标。只读原0f2100/0f2284/0f28
 在保持单段严格约束（单段 `<= 500` 字符、单段 `<= 4096` 音素、仍拒绝表情/XML/控制字符）及声学音频安全边界（总时长 `<= 120` 秒、WAV `<= 16 MiB`、HTTP JSON body `<= 16 KiB`）的前提下，将 plain 请求准入与分段上限扩展至 `8192` 字符、`<= 256` 段、跨段总音素 `<= 16384`，并同步更新 `native_han_frontend_client.mjs`、`cpu_worker.py` 及离线参考对照工具，以同次 > 1024 字符真实 Wine 参考逐段核验来源偏移、POS、类别、韵律、4 阶段静音及编码器张量。
 
 本阶段验收（2026-12-07）：新采集超 1024 字符混语含全角书名号/温度/货币参考 `reference-9xoCs0`（14 段 / 1064 码元 / 1778 编码器 ID / 56 次 `0fb704` 静音 / 5474 条大小写与 POS 事件）经 `compare:plain-request-encoder` 全链逐项一致；Python 31/31、Node 455/455、AASC HTTP 10/10、内置任务 6/6 及正式模型 105 次真实合成（含 1064 字符 101.3 秒长文 12.48 秒合成）全部通过。另静态反汇编核实 `0dca80` 全部 7 个子函数分工：已复刻 `0dd1ec`（标点链）、`0dd92c`（引号链）、`0dd7b0`（句尾定级）；剩余 4 项为 `0dcd40`（SSML `<break>` 属性 `-6..-1`）、`0ddcc8`（特定 style 词链）、`0dd694`（特殊标志 `vtable+0x2d8` 无锁设 `state=4, level=4`）与 `0de1a4`（同词组 `[0x408]` 相邻词设 `state=1, stateLocked=1`），为后续词组/状态锁与 SSML 扩展提供直接依据。
+
+### 停顿预处理 `0dca80` 剩余阶段与非零状态锁复刻
+
+按原 DLL `0x1800dca80` 反汇编顺序（`0dcd40 → 0dd1ec → 0dd92c → 0ddcc8 → 0dd7b0 → 0dd694 → 0de1a4`），新增独立模块 `native_break_preprocess.mjs` 复刻 `0dcd40`（显式 `<break>` 强度 `-6..-1` 与边界锁）、`0dd694`（标志 `vtable+0x2d8` 无锁设 `state=4, level=4`）与 `0de1a4`（同词组 `[0x408]` 相邻词设 `state=1` 并锁定状态）；同步放开 `native_punctuation_chain.mjs` 对 `stateLocked === 1 && guardB === 1` 的合法输入（已锁定词不被标点覆盖 `state`/`level`），并将 `0dd694`、`0de1a4` 接入 `native_default_prosody.mjs` 句尾定级之后。`0ddcc8` 仅在特定非默认 style 生效，当前默认普通晓晓 style 为空操作，后续如接入 SSML style 再扩展。
+
+### 非实体含数字词 `sp:default` 规范化与非汉字无候选跨语言 POS 回退
+
+真实复杂英文/版本号参考 `reference-9BjCUr`（`On Dec. 7th, 2026, Mr. O'Connor's state-of-the-art AI/ML system ran at 99.9% uptime (v2.1.0-beta).`）暴露两处与原 DLL 的差异：
+1. 未被 NE 识别为实体的含数字词（如版本号中的 `2.`、`.0`），原 DLL 仍以 `scope = 'sp:default'` 调用规范化器，并在成功规范化（`status === 0`）后将展开子词的 `attribute` 置为 `'sp:default'` 参与后续 POS 与类别分类。
+2. 混语原始词中，主 ZhCN 词典无 POS 候选的非汉字词（如 `AI/ML` 中的 `/`），原 DLL 会回退到 EnUS 跨语言 POS 候选映射（`/` → `80:SYM`），而规范化子词仍固定主语言。
+
+同步在 `native_post_pipeline.mjs`、`native_normalized_origins.mjs` 与 `native_kind_request.mjs` 还原上述两处原逻辑。
+
+### TN 规范化内嵌 `[break=Nms]` 静音词展开与句中停顿联动
+
+真实电话号码/订单号参考 `reference-3dxLsw`（`请于2026-12-07 09:30拨打400-800-1234，订单号NO.2026001，折扣3/4（约75%）。`）证实 `sp:telephone` 规范化输出可包含独立或粘连词尾的 `[break=<N>ms]` 停顿标记（如 `四零零`、`[break=100ms]`、`八零零` 及 `二零二[break=100ms]`）：
+1. 在进入 POS 与类别分类前，原 DLL 剥离 `[break=<N>ms]` 标记，使 POS 与类别词链只包含真实词汇，并将前词的连续保护 `guardA`（`normalizedContinues`）清零，同时记录该词携带内嵌停顿 `inlineBreakMs`。
+2. 在 `0fb704` 第 1 阶段（首停顿阶段），除首个可读词前的首静音词外，还会在每个带 `inlineBreakMs` 的词后插入 `kind=3, skip=1, state=2, level=0, text=' '` 的句中静音词。
+3. 在 `0dca80` 句尾定级后的 `0dd694`（`applyNativeBreakFlag`）阶段，带内嵌停顿的前词（无锁）被置为 `state=4, level=4`，声学输出 `br3`；在 `0fb704` 第 3 阶段，紧邻已有 `kind=3` 静音词的前词因 `special=true` 不重复插入静音词。

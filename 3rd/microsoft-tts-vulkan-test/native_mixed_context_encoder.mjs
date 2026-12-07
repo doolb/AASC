@@ -39,7 +39,8 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||!backend.ids.length)throw invalid();
    return {...part,english:false,primaryLatin:primaryNonHan,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
   });
-  const prosody=projectNativeDefaultProsody(classified,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig}),ids=[bos,start],toneGroups=[],words=[];
+  const prosodyInput=classified.map((word,index)=>origins[index].inlineBreakMs>0?{...word,inlineBreakMs:origins[index].inlineBreakMs}:word);
+  const prosody=projectNativeDefaultProsody(prosodyInput,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig}),ids=[bos,start],toneGroups=[],words=[];
   for(let index=0;index<parts.length;index++){
    const part=parts[index],word=result.words[index];
    if(!part){
@@ -52,13 +53,24 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
     }
     continue;
    }
-   const rendered=part.english?part:(part.primaryLatin?codec.encodePrimary:codec.encode)(word.text,part,parts[index+1]?.tones[0]??0);
+   let beforeChars='',afterChars='';
+   if(!part.english&&!part.primaryLatin){
+    for(let p=index-1;p>=0&&beforeChars.length<2;p--){
+     const prev=parts[p];if(!prev||prev.english||prev.primaryLatin)break;
+     beforeChars=result.words[p].text+beforeChars;
+    }
+    for(let n=index+1;n<parts.length&&afterChars.length<2;n++){
+     const next=parts[n];if(!next||next.english||next.primaryLatin)break;
+     afterChars+=result.words[n].text;
+    }
+   }
+   const rendered=part.english?part:(part.primaryLatin?codec.encodePrimary:codec.encode)(word.text,part,parts[index+1]?.tones[0]??0,false,{beforeChars,afterChars,scope:word.attribute||''});
    if(!part.english)toneGroups.push(rendered.toneGroup);
    const state=prosody.words[index].state;if(![2,3,4,5].includes(state))throw invalid();ids.push(...rendered.ids,id(`br${state-1}`));
    words.push({text:word.text,english:part.english,backendIds:[...part.backendIds],tones:[...rendered.tones]});
   }
   ids.push(stop);if(ids.length>4096)throw invalid();
-  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),initialSilenceIndex:prosody.initialSilenceIndex,silenceConfig,subsequentSilences:prosody.subsequentSilences,initialSilenceInput:result.words.map((word,index)=>({kind:classified[index].kind,skip:0,pronPointer:Number(parts[index]!==null),language:2052,text:word.text})),prosodyBeforeQuote:prosody.beforeQuote,prosodyAfterQuote:prosody.afterQuote,prosodyQuoteRanges:prosody.groups,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
+  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),initialSilenceIndex:prosody.initialSilenceIndex,stage0Silences:prosody.stage0Silences,silenceConfig,subsequentSilences:prosody.subsequentSilences,initialSilenceInput:result.words.map((word,index)=>({kind:classified[index].kind,skip:0,pronPointer:Number(parts[index]!==null),language:2052,text:word.text})),prosodyBeforeQuote:prosody.beforeQuote,prosodyAfterQuote:prosody.afterQuote,prosodyQuoteRanges:prosody.groups,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
  }});
 }
 export function loadNativeMixedContextEncoder(directory,{voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)'}={}){

@@ -8,7 +8,8 @@ import {loadNativePosDefinitions} from './native_pos_definitions.mjs';
 import {buildNativePostOrigin} from './native_post_origin.mjs';
 import {loadNativePostWordbreaker} from './native_post_wordbreaker.mjs';
 import {rewriteNativePostWords} from './native_post_rewrite.mjs';
-import {normalizeNativeEntity} from './native_normalizer.mjs';
+import {normalizeNativeEntity,containsNativeNormalizerDigit} from './native_normalizer.mjs';
+import {stripNativeInlineBreaks} from './native_normalized_origins.mjs';
 const invalid=()=>new Error('原后分词组合输入无效或未覆盖');
 const nonSpace=/[^\u0000-\u0020\u007f-\u009f\u2000-\u200b\u3000]/u;
 export function loadNativePostPipeline(directory,{otherRecognizersInactive=false}={}) {
@@ -34,7 +35,7 @@ export function loadNativePostPipeline(directory,{otherRecognizersInactive=false
         otherRecognizersInactive:true,includeTags:true,includeOffsets:true,
         findEntity:(text)=>findNativeNe(network,text,{posAttributeId:pos.id})
       });
-      const before=buildNativePostOrigin(source,chain,{base});
+      const before=buildNativePostOrigin(source,chain,{base,defaultTag:definitions.defaultTag});
       const result=rewriteNativePostWords(model,matcher,before,forbidden.id);
       return Object.freeze({chain,before,after:result.words,replacements:result.replacements});
   };
@@ -45,10 +46,11 @@ export function loadNativePostPipeline(directory,{otherRecognizersInactive=false
       for(const word of result.after) {
         if(!word.hasAttribute) { words.push(word.text); continue; }
         const entity=result.chain.find((item)=>item.type===1 && ((base+item.start)>>>0)===word.start && item.text===word.text);
-        if(!entity)throw invalid();
-        const normalized=normalizeNativeEntity(network,word.text,entity.category);
-        normalizations.push(Object.freeze({text:word.text,scope:entity.category,status:normalized.status,words:normalized.words}));
-        if(normalized.status===0)words.push(...normalized.words);else words.push(word.text);
+        const scope=entity?entity.category:(containsNativeNormalizerDigit(word.text)?'sp:default':null);
+        if(!scope)throw invalid();
+        const normalized=normalizeNativeEntity(network,word.text,scope);
+        normalizations.push(Object.freeze({text:word.text,scope,status:normalized.status,words:normalized.words}));
+        if(normalized.status===0)words.push(...stripNativeInlineBreaks(normalized.words).map(item=>item.text));else words.push(word.text);
         if(words.length>1024)throw invalid();
       }
       return Object.freeze({...result,prosodyWords:Object.freeze(words),normalizations:Object.freeze(normalizations)});

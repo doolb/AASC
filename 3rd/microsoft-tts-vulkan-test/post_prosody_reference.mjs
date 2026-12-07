@@ -22,7 +22,7 @@ export function readPostProsodyWordReference(directory){
       // 原版纯标点段可不插入哨兵；仅接受全部为标点类别的词链。
       if(words.some((word)=>word.kind!==1))throw invalid();
     }else if(words[sentinelIndex].text!==' ' || words.slice(0,sentinelIndex).some((word)=>word.kind!==1) ||
-       words.slice(sentinelIndex+1).some((word)=>![0,1].includes(word.kind)) || !words.slice(sentinelIndex+1).some((word)=>word.kind===0))throw invalid();
+       words.slice(sentinelIndex+1).some((word)=>![0,1].includes(word.kind) && !(word.kind===3 && word.text===' ')) || !words.slice(sentinelIndex+1).some((word)=>word.kind===0))throw invalid();
     return words;
   });
 }

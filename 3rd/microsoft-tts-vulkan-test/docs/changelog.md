@@ -2,6 +2,23 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 还原 TN 规范化内嵌 `[break=Nms]` 静音词展开与句中停顿全链路（打通电话号码 `400-800-1234` 与长编号 `2026001`）。
+  - `native_normalized_origins.mjs` / `native_post_pipeline.mjs`：新增 `stripNativeInlineBreaks` 剥离独立或粘连词尾的 `[break=<N>ms]` 标记，将停顿时长 `inlineBreakMs` 附加到紧邻前词，保持 POS 规范化子词分组完整性的同时在默认韵律清零该前词 `guardA`。
+  - `native_default_prosody.mjs` / `native_mixed_context_encoder.mjs`：在 `0fb704` 首阶段除首静音外按 `inlineBreakMs` 插入句中 `kind=3` 静音词，并标记前词 `hasBreakFlag=1` 经 `0dd694`（`applyNativeBreakFlag`）输出 `state=4, level=4`（声学 `br3`）；第 3 阶段静音投影对已有 `kind=3` 标 `special=true` 避免重复插入。
+  - `post_prosody_reference.mjs` / `compare_plain_request_encoder.mjs`：允许并严格核验首阶段句中 `kind=3` 静音词位置与全 4 阶段静音变化。
+  - 验证通过：`reference-3dxLsw`（`请于2026-12-07 09:30拨打400-800-1234，订单号NO.2026001，折扣3/4（约75%）。`，1 段 / 59 码元 / 223 编码器 ID / 4 阶段静音 `29→33→33→37→37`）全阶段严格一致；4 组高密度日常场景 **4/4**、188 基线 **188/188**、6 组英文 **6/6**、5 组首停顿 **5/5**、Python **32/32**、Node **459/459**、AASC HTTP **10/10**、内置任务 **6/6** 及正式模型 **109 次真实合成**（`.cache/service-BuiZJP`）全部通过。Wine 默认与 CPU experimental 保持。
+
+- ✅ [2026-12-07] 还原非实体含数字词 `sp:default` 规范化、非汉字无候选跨语言 POS 回退及单字 `一` 跨词小数变调上下文。
+  - `native_post_origin.mjs` / `native_post_pipeline.mjs` / `native_normalized_origins.mjs`：对未命中 NE 但含数字的普通词（如版本号 `v2.1.0-beta` 中的 `2.`、`.0`）自动附加 `sp:default` 属性与默认词性，经 `normalizeNativeEntity(network, word.text, 'sp:default')` 规范化并投影 `attribute='sp:default'`。
+  - `native_kind_request.mjs`：混语原始词中主 ZhCN 词典无 POS 候选的非汉字词（如 `AI/ML` 中的 `/`）回退 EnUS 跨语言 POS 候选映射（`/` → `80:SYM`）。
+  - `native_han_phone_codec.mjs` / `native_mixed_context_encoder.mjs`：为单字 `一` 提供左右至多 2 个无标点间隔的连续中文邻字上下文（如 `二 点 一 点 零`），使跨词小数/版本号中的 `一` 保留第一声且不影响跨词 `不` 与多字数词。
+  - 验证通过：3 组高密度真实日常场景 Wine 参考（`reference-9BjCUr` 复杂英文序数/撇号/连字符/斜杠/版本号、`reference-EfxONF` 多音字/儿化/轻声/一不、`reference-9q0NGF` 中文引号/书名号/破折号/省略号/感叹问号换行）**3/3** 全阶段严格一致；既有 188 基线 **188/188**、6 组英文 **6/6**、Python **32/32**、Node **459/459**、AASC HTTP **10/10** 与内置任务 **6/6** 全部通过。另定位 `reference-3dxLsw`（电话号码 `400-800-1234` / 订单号 `2026001`）中 `sp:telephone` 规范化内嵌 `[break=100ms]` 生成句中 `kind=3` 静音词，列入下一轮推进。Wine 默认与 CPU experimental 保持。
+
+- ✅ [2026-12-07] 复刻原 DLL `0x1800dca80` 停顿预处理剩余阶段（`0dcd40` 显式停顿、`0dd694` 标志停顿、`0de1a4` 同词组绑定）并打通 `0dd1ec` 标点链非零状态锁支持。
+  - 新增 `native_break_preprocess.mjs`，实现 `applyNativeExplicitBreak`（覆盖 `-6..-1` 强度与边界锁）、`applyNativeBreakFlag`（`hasBreakFlag=1 && stateLocked=0` 设 `state=4, level=4`）与 `applyNativeGroupBind`（同非零 `groupId` 相邻词设 `state=1` 并锁定状态）。
+  - `native_punctuation_chain.mjs` 放开 `stateLocked ∈ {0, 1}` 且 `guardB === stateLocked` 的非零状态锁输入，已锁定词不被中间/句末标点覆盖 `state`/`level`；`native_default_prosody.mjs` 在句尾定级之后依次接入 `applyNativeBreakFlag` 与 `applyNativeGroupBind`。
+  - 新增 `tests/test_native_break_preprocess.mjs`（4 组专项用例覆盖全分支与 6 阶段串联）；Python **32/32**、Node **459/459**、AASC HTTP **10/10**、内置任务 **6/6** 及真实 Wine 参考 `reference-9xoCs0` / `reference-m2PzwF` 全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 将 `StreamingConv` 升级为 $O(N)$ 精确滑动窗口流式卷积，消除解码器长单段 $O(N^2)$ 历史重复计算。
   - `streaming_ops.py`：`StreamingConv` 改用基于全局 padded 坐标的滑动窗口上下文缓存（流进行中缓存长度严格小于 `effective = (kernel - 1) * dilation + 1`），仅对新产出窗口对应的精确切片执行卷积，支持任意 `kernel`/`stride`/`dilation`/`pads`/`groups` 及极短 1 帧分段（含 `stride > chunk_len` 跨帧跳过）。
   - `tests/test_streaming_ops.py`：新增 5 组不同核尺寸、步长、膨胀率、分组与极短分段在 `numpy`/`onnxruntime` 双后端与全量 ONNX Conv 的等价断言与缓存上界断言。

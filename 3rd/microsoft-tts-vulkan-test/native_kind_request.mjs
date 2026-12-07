@@ -172,7 +172,11 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     const isEnglish=word=>mixed&&isNativeEnglishPronunciationWord(word);
     const tokenize=items=>items.map(word=>{
       const foreign=mixed&&word.normalizedOrigin!==true&&isNativeEnglishPosWord(word.text),en=foreign?getEnglish():null;
-      const candidates=foreign?prepareNativeCrossPosCandidates(en.lexicon,word.text,en.source,definitions,en.mapping):prepareNativePosCandidates(lexicon,word.text,definitions);
+      let candidates=foreign?prepareNativeCrossPosCandidates(en.lexicon,word.text,en.source,definitions,en.mapping):prepareNativePosCandidates(lexicon,word.text,definitions);
+      if(mixed&&word.normalizedOrigin!==true&&!foreign&&!candidates.candidates.length&&!/\p{Script=Han}/u.test(word.text)){
+        const fallback=getEnglish();
+        candidates=prepareNativeCrossPosCandidates(fallback.lexicon,word.text,fallback.source,definitions,fallback.mapping);
+      }
       return {word:word.text,tag:word.tag===65535?definitions.defaultTag:word.tag,kind:word.tag===65535||word.tag===definitions.defaultTag?0:3,...candidates};
     });
     const posPasses=[],tagPass=items=>{

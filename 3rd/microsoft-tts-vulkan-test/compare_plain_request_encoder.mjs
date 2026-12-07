@@ -39,7 +39,8 @@ export function compareNativePlainRequest(directory,models=path.join(project,'..
    if(n.silenceConfig){assert.equal(s0.config.start,n.silenceConfig.start);assert.deepEqual(s0.config.values,n.silenceConfig.values);}
    else {assert.equal(s0.config.start,100);assert.equal(s0.config.values[7],350);}
    assert.deepEqual(s0.before.map(fields),n.initialSilenceInput,'原首次静音实际候选字段不一致');
-   const afterInitial=[...n.initialSilenceInput];afterInitial.splice(n.initialSilenceIndex,0,{kind:3,skip:1,pronPointer:1,language:2052,text:' '});
+   const afterInitial=[...n.initialSilenceInput];
+   for(const pos of (n.stage0Silences??[n.initialSilenceIndex]))afterInitial.splice(pos,0,{kind:3,skip:1,pronPointer:1,language:2052,text:' '});
    assert.deepEqual(s0.after.map(fields),afterInitial,'原首停顿插入位置或词链不一致');
    // stage 1 (定级前) 与 stage 3 (pending=0) 均不得插入新静音词。
    assert.equal(s1.mode,0);assert.equal(s1.status,0);assert.equal(s1.ready,1);assert.equal(s1.pending,1);
