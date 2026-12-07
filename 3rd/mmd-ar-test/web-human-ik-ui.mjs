@@ -116,7 +116,7 @@ function initIKPanel() {
     toggle.addEventListener('click', event => { event.stopPropagation(); setOpen(panel.hidden); });
     document.getElementById('mmdArIKClose').addEventListener('click', () => setOpen(false));
     panel.addEventListener('click', event => event.stopPropagation());
-    document.addEventListener('click', event => {
+    if (window.MmdArTestKeepPanelsOpen !== true) document.addEventListener('click', event => {
         if (!panel.hidden && !panel.contains(event.target) && !toggle.contains(event.target)) setOpen(false);
     });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') setOpen(false); });

@@ -14,7 +14,7 @@ function initCharacterPanel() {
     button.addEventListener('click', event => { event.stopPropagation(); setOpen(panel.hidden); });
     document.getElementById('mmdArCharacterClose').addEventListener('click', () => setOpen(false));
     panel.addEventListener('click', event => event.stopPropagation());
-    document.addEventListener('click', event => { if (!panel.contains(event.target) && !button.contains(event.target)) setOpen(false); });
+    if (window.MmdArTestKeepPanelsOpen !== true) document.addEventListener('click', event => { if (!panel.contains(event.target) && !button.contains(event.target)) setOpen(false); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') setOpen(false); });
     for (const id of ['displayMmdLightingToggle', 'mmdArMotionToggle', 'displayArTargetToggle', 'mmdArIKToggle']) {
         document.getElementById(id)?.addEventListener('click', () => setOpen(false));

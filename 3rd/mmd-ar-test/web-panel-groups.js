@@ -443,7 +443,7 @@ const WEB_PANEL_GROUP_JS = `
       for (const buttonId of ['displayMmdLightingToggle', 'displayArTargetToggle', 'mmdArIKToggle']) {
         document.getElementById(buttonId)?.addEventListener('click', () => setOpen(false));
       }
-      document.addEventListener('click', (event) => {
+      if (window.MmdArTestKeepPanelsOpen !== true) document.addEventListener('click', (event) => {
         if (panel.hidden || panel.contains(event.target) || button.contains(event.target)) return;
         setOpen(false);
       });

@@ -72,9 +72,14 @@ function log(message) {
   process.stdout.write(`[mmd-ar-${WEB_MODE ? 'web' : 'apk'}] ${message}\n`);
 }
 // 只重写网页输出副本；APK 的本地 HTTP 路由和正式显示端源码保持原样。
-function webAssetText(source) {
+function webAssetText(source, fileName) {
   if (!WEB_MODE) return source;
-  return source
+  const preservePanel = ['display-mmd-lighting.js', 'display-mmd-ar.js'].includes(fileName);
+  const panelSource = preservePanel
+    ? source.replace("document.addEventListener('click', () => setPanelOpen(false));",
+      "if (window.MmdArTestKeepPanelsOpen !== true) document.addEventListener('click', () => setPanelOpen(false));")
+    : source;
+  return panelSource
     .replaceAll('DisplayMmdLipSyncPreview', 'MmdArLipSyncPreview')
     .replaceAll('aasc.display.mmd.handAvoidance.v1', 'aasc.mmdArTest.handAvoidance.v1')
     .replaceAll("'/mmd/motions/miya-idle.vmd'", "'./mmd/motions/miya-idle.vmd'")
@@ -507,7 +512,7 @@ async function stageTextAssets() {
   for (const [sourcePath, destinationPath] of assets) {
     await fs.mkdir(path.dirname(destinationPath), { recursive: true });
     if (WEB_MODE && /\.(?:js|mjs|css)$/u.test(sourcePath)) {
-      await fs.writeFile(destinationPath, webAssetText(await fs.readFile(sourcePath, 'utf8')), 'utf8');
+      await fs.writeFile(destinationPath, webAssetText(await fs.readFile(sourcePath, 'utf8'), path.basename(sourcePath)), 'utf8');
     } else {
       await fs.copyFile(sourcePath, destinationPath);
     }
@@ -686,6 +691,13 @@ async function stageTextAssets() {
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#111318">
   <title>MMD AR 独立测试</title>
+  ${WEB_MODE ? `  <script>
+    window.addEventListener('contextmenu', (event) => {
+      const editable = event.target instanceof Element
+        && event.target.closest('input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"])');
+      if (!editable) event.preventDefault();
+    }, { capture: true, passive: false });
+  </script>` : ''}
   <link rel="stylesheet" href="/css/display-mmd.css">
   <script src="/js/vendor/aframe-1.5.0/aframe.min.js"></script><script src="/js/vendor/mind-ar-1.2.5/mindar-image-aframe.prod.js"></script>
   <script type="importmap">{"imports":{"three":"/js/vendor/three/three.module.js","three/addons/":"/js/vendor/three/"${`,"three/addons/animation/MMDAnimationHelper.js":"/js/vendor/three/animation/MMDAnimationHelper.js?v=${webPhysicsHelperVersion}"`}${webExpressionLoaderVersion ? `,"three/addons/loaders/MMDLoader.js":"/js/vendor/three/loaders/MMDLoader.js?v=${webExpressionLoaderVersion}"` : ''}}}</script>
@@ -817,7 +829,7 @@ async function stageTextAssets() {
   </div>
   ${'<script>window.MmdArTestWebFillShadow = true;</script>'}
   <script>window.MmdArPhysicsDebug = true;</script>
-  ${WEB_MODE ? '<script>window.MmdArLightingPresetGroups = Object.create(null);</script>' : ''}
+  ${WEB_MODE ? '<script>window.MmdArLightingPresetGroups = Object.create(null); window.MmdArTestKeepPanelsOpen = true;</script>' : ''}
   <script src="${scriptUrl('display-mmd-settings.js')}"></script>
   <script src="${scriptUrl('display-mmd.js')}"></script>
   <script src="${scriptUrl('display-mmd-performance.js')}"></script>
