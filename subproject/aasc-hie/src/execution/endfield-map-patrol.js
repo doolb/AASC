@@ -1,0 +1,198 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Localizer } from '../computation/navigation/localizer.js';
+import { MapNavigator } from '../computation/navigation/map-navigator.js';
+import { buildPolygonGraph, containsPoint } from '../computation/navigation/pathfinder.js';
+import { verifyMovement } from '../computation/navigation/movement-verifier.js';
+
+// 当前固定视角下，每秒键盘输入在标定大地图坐标中的估计位移。
+const cardinal = [
+  { keys: [87], x: -4.4, z: 2.8 }, { keys: [68], x: -1.42, z: -4.36 },
+  { keys: [83], x: 4.4, z: -2.8 }, { keys: [65], x: 1.42, z: 4.36 },
+];
+const movements = [...cardinal, ...cardinal.map((item, index) => {
+  const next = cardinal[(index + 1) % cardinal.length];
+  return { keys: [...item.keys, ...next.keys], x: (item.x + next.x) / Math.SQRT2, z: (item.z + next.z) / Math.SQRT2 };
+})];
+const subtract = (left, right) => ({ x: left.x - right.x, z: left.z - right.z });
+const length = ({ x, z }) => Math.hypot(x, z);
+const dot = (left, right) => left.x * right.x + left.z * right.z;
+const axes = ['x', 'z'];
+const minimumMotion = 1.4;
+
+const polygonLookup = (map) => {
+  const polygons = map.tiles.flatMap((tile) => tile.polygons
+    .filter((polygon) => polygon.walkable !== false && !polygon.blocked)
+    .map((polygon) => ({
+      ...polygon,
+      vertices: polygon.vertices.map((vertex) => typeof vertex === 'object' ? vertex : tile.vertices[vertex]),
+    })));
+  return (point) => polygons.find((polygon) => containsPoint(polygon, point, axes))?.id;
+};
+
+const selectStep = (position, vector, path, lookup, graph) => {
+  const from = path.polygonIds[0];
+  const next = graph[from]?.includes(path.polygonIds[1]) ? path.polygonIds[1] : undefined;
+  const candidates = [];
+  for (const movement of movements) {
+    const seconds = Math.max(0.4, Math.min(0.66, dot(vector, movement) / dot(movement, movement)));
+    const candidate = { x: movement.x * seconds, z: movement.z * seconds };
+    const distance = length(subtract(vector, candidate));
+    if (length(vector) - distance < 0.13) continue;
+    const corridor = [];
+    for (let index = 1; index <= 8; index += 1) {
+      corridor.push(lookup({ x: position.x + candidate.x * index / 8, z: position.z + candidate.z * index / 8 }));
+    }
+    if (!corridor.every((id) => id && (id === from || id === next))) continue;
+    const to = corridor.at(-1);
+    candidates.push({ keys: movement.keys, durationMs: Math.round(seconds * 1000), vector: candidate, from, to, next, distance });
+  }
+  candidates.sort((left, right) => left.distance - right.distance);
+  return candidates[0];
+};
+
+const readMap = async (remote, tracker, tries) => {
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    const fix = tracker.mapFix(await remote.next());
+    if (fix) return fix;
+    if (attempt + 1 < tries) await sleep(130);
+  }
+  return undefined;
+};
+
+const observeStep = async (remote, tracker, step) => {
+  const first = await remote.next();
+  const reference = tracker.worldImage(first);
+  if (!reference) return { status: 'unknown', reason: 'gameplay-hud-unconfirmed' };
+  try {
+    const samples = [
+      { position: { x: 0, z: 0 }, confidence: 1, observedAt: first.observedAt },
+      tracker.minimapPosition(reference, await remote.next()),
+    ].filter(Boolean);
+    if (samples.length < 2 || length(samples[1].position) > minimumMotion / 2) {
+      return { status: 'unknown', reason: 'minimap-baseline-unconfirmed' };
+    }
+    const timing = await remote.hold(step.keys, step.durationMs, async ({ until }) => {
+      // 松键后再观察三帧。处于地图过渡或遮挡后的位姿一律不沿用。
+      const deadline = until + 1300;
+      let settled = 0;
+      while (Date.now() < deadline && settled < 3) {
+        const frame = await remote.next();
+        const sample = tracker.minimapPosition(reference, frame);
+        if (!sample) continue;
+        samples.push(sample);
+        if (sample.observedAt >= until + 100) settled += 1;
+      }
+    });
+    return {
+      ...verifyMovement(samples, { ...timing, direction: step.vector, minProgress: minimumMotion, maxGapMs: 570 }),
+      timing,
+      samples,
+    };
+  } finally {
+    reference.delete();
+  }
+};
+
+export function confirmEndfieldStep({ movement, start, end, step, afterPolygon }) {
+  if (movement.status === 'rollback') {
+    if (length(subtract(end, start)) > 1.35) return { status: 'unknown', reason: 'map-position-disagrees-with-rollback' };
+    const blockedTransition = afterPolygon === step.from && step.from !== step.to ? { from: step.from, to: step.to } : undefined;
+    return { status: 'rollback', blockedTransition };
+  }
+  if (movement.status !== 'progress') return { status: movement.status, reason: movement.reason ?? 'movement-not-confirmed' };
+  const displacement = subtract(end, start);
+  if (!afterPolygon || (afterPolygon !== step.from && afterPolygon !== step.next)) {
+    return { status: 'unknown', reason: 'outside-planned-corridor' };
+  }
+  // 方向和落脚格必须一致，位移上限留出加速与角色箭头质心的实机偏差。
+  if (dot(displacement, step.vector) / length(step.vector) < 0.25 || length(displacement) > length(step.vector) + 1.65) {
+    return { status: 'unknown', reason: 'map-position-disagrees-with-step' };
+  }
+  return { status: 'progress' };
+}
+
+export async function runEndfieldMapPatrol({ remote, tracker, map, waypoints, maxSteps = 32 }) {
+  const targets = waypoints.map((id) => {
+    const landmark = map.landmarks.find((item) => item.id === id && item.type !== 'map-anchor');
+    if (!landmark) throw new Error('unknown-endfield-waypoint:' + id);
+    return { id, target: landmark.position };
+  });
+  const result = { status: 'blocked', mapId: map.mapId, revision: map.revision, visited: [], steps: [], blockedTransitions: [] };
+  const lookup = polygonLookup(map);
+  const localizer = new Localizer();
+  const navigator = new MapNavigator('endfield-map', 'map', { map, arrivalRadius: 2 });
+  const initial = await remote.next();
+  let fix = tracker.mapFix(initial);
+  let mapOpen = Boolean(fix);
+  let restoreWorld = false;
+  if (!fix) {
+    const world = tracker.worldImage(initial);
+    if (!world) return { ...result, reason: 'endfield-scene-unconfirmed' };
+    world.delete();
+    restoreWorld = true;
+  }
+  await remote.activate();
+  await sleep(250);
+  const toggleMap = async () => {
+    fix = undefined;
+    await remote.tap(77, 130);
+    mapOpen = !mapOpen;
+    await sleep(900);
+  };
+  try {
+    if (!fix) {
+      await toggleMap();
+      fix = await readMap(remote, tracker, 4);
+    }
+    if (!fix) return { ...result, reason: 'big-map-unconfirmed' };
+    const startPose = localizer.update(fix, map);
+    result.start = startPose.position;
+    let world = { self: { position: startPose.position }, confidence: startPose.confidence };
+    for (const target of targets) {
+      while (true) {
+        const pathOptions = { blockedTransitions: result.blockedTransitions };
+        const plan = navigator.plan(world, { ...target, pathOptions });
+        if (plan.reached && lookup(world.self.position)) {
+          result.visited.push({ id: target.id, position: world.self.position, distance: length(subtract(target.target, world.self.position)) });
+          break;
+        }
+        if (plan.status !== 'complete') return { ...result, reason: plan.reason };
+        if (result.steps.length >= maxSteps) return { ...result, reason: 'step-budget-exhausted' };
+        const instruction = navigator.generateInstruction(world, plan);
+        if (instruction.action !== 'move') return { ...result, reason: 'safe-movement-instruction-unavailable' };
+        const start = world.self.position;
+        const step = selectStep(start, instruction.vector, plan.path, lookup, buildPolygonGraph(map, pathOptions));
+        if (!step) return { ...result, reason: 'safe-short-step-unavailable' };
+        await toggleMap();
+        const movement = await observeStep(remote, tracker, step);
+        if (movement.reason === 'gameplay-hud-unconfirmed') {
+          mapOpen = false;
+          return { ...result, reason: movement.reason };
+        }
+        await toggleMap();
+        fix = await readMap(remote, tracker, 4);
+        const receipt = { target: target.id, ...step, start, movement };
+        result.steps.push(receipt);
+        if (!fix) return { ...result, reason: 'big-map-after-step-unconfirmed' };
+        const observation = localizer.update(fix, map);
+        world = { self: { position: observation.position }, confidence: observation.confidence };
+        receipt.end = observation.position;
+        receipt.mapConfidence = observation.confidence;
+        receipt.endPolygon = lookup(receipt.end);
+        result.position = receipt.end;
+        receipt.verification = confirmEndfieldStep({ movement, start, end: receipt.end, step, afterPolygon: receipt.endPolygon });
+        if (receipt.verification.blockedTransition) {
+          result.blockedTransitions.push(receipt.verification.blockedTransition);
+          continue;
+        }
+        if (receipt.verification.status !== 'progress') {
+          return { ...result, reason: receipt.verification.reason ?? receipt.verification.status };
+        }
+      }
+    }
+    return { ...result, status: 'complete', position: world.self.position };
+  } finally {
+    // 从野外开始时只在最后一帧已确认大地图的情况下恢复野外界面。
+    if (restoreWorld && mapOpen && fix) await remote.tap(77, 130);
+  }
+}

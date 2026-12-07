@@ -9,6 +9,10 @@
 
 ### 终末地图采集
 
+- ✅ [2026-12-07] 接入终末地应龙关中层实机导航与位置回退判定。
+  - Agent `game-nav-cli.js` 提供实机入口。HIE `remote-gamepad-client.js` 和 `endfield-map-tracker.js` 接入限时键盘、大地图双地标与小地图连续位移，`movement-verifier.js` 与 `pathfinder.js` 核验回退和有向封锁。
+  - 61 实机最终版本自动往返 13 步，矿区入口和回程起点偏差 0.82 与 1.80 地图像素。写入 13 个核验落脚点，导航 revision 4 保持 11 个格。相关 45 项 HIE 自测、Agent 59 项自测与 HIE 构建通过，真实回退待实机验证。
+
 - ✅ [2026-12-07] 终末地采集提示接入 OpenCV 模板与局部 OCR 联合确认。
   - `endfield-collection-recognizer.js` 复用现有提示模板，命中后对同一局部图 OCR。Agent 宿主输出 `collectionPrompt`，CLI 提供 `--endfield-collection`。
   - Windows 新 JPEG 确认萤壳虫，历史 PNG 确认中黯石。未击碎矿石、拾取回执及日常页未触发。HIE 相关 33 项测试、Agent 59 项测试及构建通过。

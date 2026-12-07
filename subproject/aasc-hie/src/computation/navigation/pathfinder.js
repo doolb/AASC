@@ -202,7 +202,7 @@ const findVolumePath = (map, startPosition, targetPosition, options, axes) => {
   return { ...empty, reason: 'no-3d-path' };
 };
 
-const neighboursFor = (polygons, polygonById, axes) => {
+const neighboursFor = (polygons, polygonById, axes, blockedTransitions) => {
   const adjacency = new Map(polygons.map((polygon) => [polygon.id, new Set()]));
   const edgeOwners = new Map();
   for (const polygon of polygons) {
@@ -224,8 +224,12 @@ const neighboursFor = (polygons, polygonById, axes) => {
       if (owner !== neighbour) adjacency.get(owner)?.add(neighbour);
     }
   }
+  // 先合并显式邻接和共边邻接，再移除有回退证据的方向。反方向独立保留。
+  for (const { from, to } of blockedTransitions) adjacency.get(String(from))?.delete(String(to));
   return adjacency;
 };
+
+const blockedTransitionsFor = (map, options) => [...(map?.blockedTransitions ?? []), ...(options.blockedTransitions ?? [])];
 
 const reconstruct = (cameFrom, current) => {
   const result = [current];
@@ -263,7 +267,7 @@ export const findPolygonPath = (map, startPosition, targetPosition, options = {}
   };
 
   const centers = new Map(polygons.map((polygon) => [polygon.id, centroid(polygon, axes)]));
-  const adjacency = neighboursFor(polygons, polygonById, axes);
+  const adjacency = neighboursFor(polygons, polygonById, axes, blockedTransitionsFor(map, options));
   const open = [startPolygon.id];
   const openSet = new Set(open);
   const cameFrom = new Map();
@@ -301,7 +305,7 @@ export const buildPolygonGraph = (map, options = {}) => {
   const axes = horizontalAxes(map, options);
   const polygons = polygonData(map, axes);
   const polygonById = new Map(polygons.map((polygon) => [polygon.id, polygon]));
-  const adjacency = neighboursFor(polygons, polygonById, axes);
+  const adjacency = neighboursFor(polygons, polygonById, axes, blockedTransitionsFor(map, options));
   return Object.fromEntries([...adjacency.entries()].map(([id, neighbours]) => [id, [...neighbours].sort()]));
 };
 

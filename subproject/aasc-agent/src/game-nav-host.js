@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { OcrClient } from '../../aasc-hie/src/recognition/ocr-client.js';
 import { EndfieldCollectionRecognizer } from '../../aasc-hie/src/recognition/endfield-collection-recognizer.js';
 import { prepareScreenshot } from '../../aasc-hie/src/recognition/screenshot-export.js';
@@ -8,6 +9,26 @@ import { YoloDetector } from '../../aasc-hie/src/recognition/yolo-detector.js';
 import { TerrainObserver } from '../../aasc-hie/src/recognition/terrain-observer.js';
 import { Localizer } from '../../aasc-hie/src/computation/navigation/localizer.js';
 import { createConfiguredAgent } from './configured-agent.js';
+
+export async function runEndfieldMap({ endpoint, token, waypoints = ['mine-edge', 'origin'] } = {}) {
+  const [{ RemoteGamepadClient }, { EndfieldMapTracker }, { NavMeshStore }, { runEndfieldMapPatrol }] = await Promise.all([
+    import('../../aasc-hie/src/execution/remote-gamepad-client.js'),
+    import('../../aasc-hie/src/recognition/endfield-map-tracker.js'),
+    import('../../aasc-hie/src/computation/navigation/navmesh-store.js'),
+    import('../../aasc-hie/src/execution/endfield-map-patrol.js'),
+  ]);
+  const rootDir = fileURLToPath(new URL('../../aasc-hie/data/navmesh/maps/', import.meta.url));
+  const map = await new NavMeshStore({ rootDir }).load('endfield-yinglongguan-south-mineral');
+  const tracker = await EndfieldMapTracker.create();
+  let remote;
+  try {
+    remote = await RemoteGamepadClient.connect({ endpoint, token, timeoutMs: 16000 });
+    return await runEndfieldMapPatrol({ remote, tracker, map, waypoints });
+  } finally {
+    remote?.close();
+    tracker.close();
+  }
+}
 
 const TOOL_DESCRIPTION = '通用游戏导航工具输入为 JSON 对象。action=run 执行中层观察与自动推进；action=tap 提交 point=[x,y] 与 reason 点击屏幕坐标；action=camera_turn 提交 direction(left|right) 与 deltaYaw 旋转 3D 视角；action=back 返回上一页；action=wait 提交 durationMs 等待动画。plan-only 禁止真实执行动作。';
 

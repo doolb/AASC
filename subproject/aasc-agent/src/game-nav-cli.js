@@ -2,13 +2,31 @@
 import { readFile } from 'node:fs/promises';
 import { NavigationPackageRepository } from '../../aasc-hie/src/package/package-repository.js';
 import { writeReplayEvidence } from '../../aasc-hie/src/recognition/screenshot-export.js';
-import { createGameNavAgent, runGameNavLoop } from './game-nav-host.js';
+import { createGameNavAgent, runEndfieldMap, runGameNavLoop } from './game-nav-host.js';
 
 const args = process.argv.slice(2);
 const readArg = (flag, fallback) => {
   const idx = args.indexOf(flag);
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : fallback;
 };
+
+if (args.includes('--endfield-map')) {
+  const endpoint = readArg('--remote-gamepad', process.env.AASC_GAMEPAD_URL);
+  const token = process.env.AASC_GAMEPAD_TOKEN;
+  const waypoints = readArg('--waypoints', 'mine-edge,origin').split(',').map((id) => id.trim());
+  if (!endpoint || !token || !args.includes('--execute') || args.includes('--plan-only') || waypoints.some((id) => !id)) {
+    console.error('用法：设置 AASC_GAMEPAD_TOKEN，再运行 node src/game-nav-cli.js --endfield-map --remote-gamepad <WebSocket 地址> --execute [--waypoints mine-edge,origin]');
+    process.exit(1);
+  }
+  try {
+    const result = await runEndfieldMap({ endpoint, token, waypoints });
+    console.log(JSON.stringify(result, null, 2));
+    process.exit(result.status === 'complete' ? 0 : 2);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
 
 const imagePath = readArg('--image', '');
 const baseUrl = readArg('--base-url', process.env.AASC_URL || 'https://127.0.0.1:8081');

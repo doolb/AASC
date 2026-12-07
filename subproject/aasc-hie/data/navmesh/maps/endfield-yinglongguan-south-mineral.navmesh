@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "mapId": "endfield-yinglongguan-south-mineral",
   "spaceModel": "moba-25d",
-  "revision": 1,
+  "revision": 4,
   "coordinateSystem": {
     "horizontal": [
       "x",
@@ -183,6 +183,752 @@
         "distanceInMapPixels": 1,
         "arrivalRadius": 2
       }
+    },
+    {
+      "id": "endfield-yinglongguan-south-automap-2026-12-07",
+      "date": "2026-12-07",
+      "platform": "windows",
+      "surveyMethod": "bounded-steps-with-registered-map-frames",
+      "directedApproach": {
+        "status": "observed-one-way",
+        "samples": [
+          {
+            "position": {
+              "x": 526.4,
+              "z": 364.5
+            },
+            "confidence": 0.999,
+            "mapShift": [
+              0,
+              0
+            ],
+            "frameSha256": "8433b2c528786e04f2f434a442fe8bbadb0a9890af072fe39b3a7cec6e53f58e"
+          },
+          {
+            "position": {
+              "x": 528.61,
+              "z": 362.15
+            },
+            "confidence": 0.999,
+            "mapShift": [
+              0,
+              0
+            ],
+            "frameSha256": "e8026ddbcb07c4ab633ce7c1262300590a2ca87014ff903d00fe109b85fb7ad7"
+          },
+          {
+            "position": {
+              "x": 531.9,
+              "z": 360.23
+            },
+            "confidence": 0.999,
+            "mapShift": [
+              0,
+              0
+            ],
+            "frameSha256": "94dc8fc77f7143aeefd879ea51ffbaf900bd1cedc6a579e08d71b78fdfde2298"
+          },
+          {
+            "position": {
+              "x": 535.64,
+              "z": 357.85
+            },
+            "confidence": 0.999,
+            "mapShift": [
+              0,
+              0
+            ],
+            "frameSha256": "1b6e6519fd5fb7c29e481b4905ed2df8b3f266817073fcff02d7800f316faca7"
+          }
+        ]
+      },
+      "navigatorReturn": {
+        "status": "target-reached",
+        "arrivalRadius": 2,
+        "steps": [
+          {
+            "from": {
+              "x": 535.64,
+              "z": 357.85
+            },
+            "to": {
+              "x": 534.73,
+              "z": 355.06
+            },
+            "vector": {
+              "x": -1.6399999999999864,
+              "z": -3.8500000000000227
+            },
+            "plannedMs": 640,
+            "projectedProgress": 2.92,
+            "confirmed": {
+              "position": {
+                "x": 534.73,
+                "z": 355.06
+              },
+              "confidence": 0.999,
+              "mapShift": [
+                0,
+                0
+              ],
+              "frameSha256": "b1379ddd8fb8f45e7224150aa469421843b8f2f70c3c322924f052e2af7ed4c1"
+            }
+          },
+          {
+            "from": {
+              "x": 534.73,
+              "z": 355.06
+            },
+            "to": {
+              "x": 536.57,
+              "z": 353.13
+            },
+            "vector": {
+              "x": 3.269999999999982,
+              "z": -2.0600000000000023
+            },
+            "plannedMs": 640,
+            "projectedProgress": 2.59,
+            "confirmed": {
+              "position": {
+                "x": 536.57,
+                "z": 353.13
+              },
+              "confidence": 0.999,
+              "mapShift": [
+                0,
+                0
+              ],
+              "frameSha256": "93dc8f1d24a53775c3517d1345f95d1ad8ab448ddde5d4fde4894c0e1873b4fc"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "endfield-yinglongguan-south-unattended-map-2026-12-07",
+      "date": "2026-12-07",
+      "platform": "windows",
+      "surveyMethod": "program-registered-map-with-hie-replanning",
+      "navigationRevision": 2,
+      "initialPosition": {
+        "x": 536.57,
+        "z": 353.13
+      },
+      "initialFrameSha256": "bf8f97043fc6df274c56602cb0e1f71d9b91d3ee8d153d8b610d40c861dd591e",
+      "movementSteps": [
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 536.57,
+            "z": 353.13
+          },
+          "to": {
+            "x": 535.68,
+            "z": 353.6
+          },
+          "ms": 505,
+          "keys": [
+            87
+          ],
+          "progress": 0.99,
+          "confidence": 0.999,
+          "frameSha256": "9ee9b51594f77484825d2c5c4826f349196912f5df66d33b0f331a8996d4075e"
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 535.68,
+            "z": 353.6
+          },
+          "to": {
+            "x": 533.83,
+            "z": 356.82
+          },
+          "ms": 660,
+          "keys": [
+            87,
+            65
+          ],
+          "progress": 3.67,
+          "confidence": 0.999,
+          "frameSha256": "a93ca396218796d7172d64b2ee847df81761f4d6cf9f9c6f8f9c5b5425b41a1f"
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 533.83,
+            "z": 356.82
+          },
+          "to": {
+            "x": 533.8,
+            "z": 360.36
+          },
+          "ms": 660,
+          "keys": [
+            87,
+            65
+          ],
+          "progress": 3.54,
+          "confidence": 0.999,
+          "frameSha256": "f066c05b13ca168ee4ee7cf6622f81d459b030dd0a70727839700cbf75cd72e2"
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 533.8,
+            "z": 360.36
+          },
+          "to": {
+            "x": 532.88,
+            "z": 364.08
+          },
+          "ms": 660,
+          "keys": [
+            87,
+            65
+          ],
+          "progress": 3.69,
+          "confidence": 0.999,
+          "frameSha256": "21d322ef1efb86639dc92c2e34569685979ba339d2afd3b5034dcea569338d78"
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 532.88,
+            "z": 364.08
+          },
+          "to": {
+            "x": 534.41,
+            "z": 367.15
+          },
+          "ms": 660,
+          "keys": [
+            65
+          ],
+          "progress": 3.3,
+          "confidence": 0.999,
+          "frameSha256": "46577be11d8251b9f85e7565bacc38affdec79af2103a026dd45227da775a87e"
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 534.41,
+            "z": 367.15
+          },
+          "to": {
+            "x": 534.68,
+            "z": 369.43
+          },
+          "ms": 509,
+          "keys": [
+            87,
+            65
+          ],
+          "progress": 2.22,
+          "confidence": 0.999,
+          "frameSha256": "43032a59c0bb9c0b1994d3fe54df0e94da285682851c4f002245c6160cb1bf61"
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 534.68,
+            "z": 369.43
+          },
+          "to": {
+            "x": 533.25,
+            "z": 368.51
+          },
+          "ms": 660,
+          "keys": [
+            68
+          ],
+          "progress": 1.18,
+          "confidence": 0.999,
+          "frameSha256": "b9574680700f5d4323ff78eef1fbf477deba311a3c9386aabb8b1a066fcbda61"
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 533.25,
+            "z": 368.51
+          },
+          "to": {
+            "x": 532.89,
+            "z": 365.94
+          },
+          "ms": 475,
+          "keys": [
+            83,
+            68
+          ],
+          "progress": 2.36,
+          "confidence": 0.999,
+          "frameSha256": "1d26b050023ebb142593ab3476cf4ad3bf440fe848c693169a823fa23961323a"
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 532.89,
+            "z": 365.94
+          },
+          "to": {
+            "x": 533.72,
+            "z": 362.35
+          },
+          "ms": 660,
+          "keys": [
+            83,
+            68
+          ],
+          "progress": 3.68,
+          "confidence": 0.999,
+          "frameSha256": "9f06f1db5ac6be672d5d445bd600a61cea622f849b22d1345082f39fed2a3d72"
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 533.72,
+            "z": 362.35
+          },
+          "to": {
+            "x": 533.82,
+            "z": 358.47
+          },
+          "ms": 660,
+          "keys": [
+            83,
+            68
+          ],
+          "progress": 3.88,
+          "confidence": 0.999,
+          "frameSha256": "7984af49190921ab8d55b1ea2de6014a38b9e3b1742141ebc4658b3cd9bdc05b"
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 533.82,
+            "z": 358.47
+          },
+          "to": {
+            "x": 534.75,
+            "z": 354.85
+          },
+          "ms": 660,
+          "keys": [
+            83,
+            68
+          ],
+          "progress": 3.65,
+          "confidence": 0.999,
+          "frameSha256": "f4ee0d492ce0a67c6b45d073baf376618adfe581a2127d42d660480169cff5db"
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 534.75,
+            "z": 354.85
+          },
+          "to": {
+            "x": 537.5,
+            "z": 352.38
+          },
+          "ms": 660,
+          "keys": [
+            83
+          ],
+          "progress": 3.61,
+          "confidence": 0.999,
+          "frameSha256": "ed2451724e4abd60220b27b0974bd030a59126c0b8933d9d05c8151d365135f6"
+        }
+      ],
+      "completed": [
+        {
+          "target": "mine-edge",
+          "status": "target-reached",
+          "position": {
+            "x": 534.68,
+            "z": 369.43
+          }
+        },
+        {
+          "target": "origin",
+          "status": "target-reached",
+          "position": {
+            "x": 537.5,
+            "z": 352.38
+          }
+        }
+      ]
+    },
+    {
+      "id": "endfield-yinglongguan-south-live-minimap-2026-12-07",
+      "date": "2026-12-07",
+      "platform": "windows",
+      "surveyMethod": "program-registered-map-and-live-minimap",
+      "navigationRevision": 3,
+      "initialPosition": {
+        "x": 536.306,
+        "z": 352.071
+      },
+      "visited": [
+        {
+          "id": "mine-edge",
+          "position": {
+            "x": 534.012,
+            "z": 369.176
+          },
+          "distance": 0.824
+        },
+        {
+          "id": "origin",
+          "position": {
+            "x": 536.376,
+            "z": 353.788
+          },
+          "distance": 1.805
+        }
+      ],
+      "samples": {
+        "minimapFrameCount": 113,
+        "medianStepFrameGapMs": 199
+      },
+      "movementSteps": [
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 536.306,
+            "z": 352.071
+          },
+          "to": {
+            "x": 534.976,
+            "z": 352.6
+          },
+          "fromPolygon": "poly:134:88",
+          "toPolygon": "poly:133:88",
+          "durationMs": 572,
+          "keys": [
+            87
+          ],
+          "mapConfidence": 0.9991,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 2.476,
+            "settledProgress": 2.476,
+            "peakOffsetMs": 1240,
+            "settledOffsetMs": 1240
+          }
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 534.976,
+            "z": 352.6
+          },
+          "to": {
+            "x": 533.655,
+            "z": 356.274
+          },
+          "fromPolygon": "poly:133:88",
+          "toPolygon": "poly:133:89",
+          "durationMs": 660,
+          "keys": [
+            65,
+            87
+          ],
+          "mapConfidence": 0.9993,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.579,
+            "settledProgress": 3.579,
+            "peakOffsetMs": 1229,
+            "settledOffsetMs": 1229
+          }
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 533.655,
+            "z": 356.274
+          },
+          "to": {
+            "x": 534.862,
+            "z": 359.356
+          },
+          "fromPolygon": "poly:133:89",
+          "toPolygon": "poly:133:89",
+          "durationMs": 660,
+          "keys": [
+            65
+          ],
+          "mapConfidence": 0.9993,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.214,
+            "settledProgress": 3.214,
+            "peakOffsetMs": 1297,
+            "settledOffsetMs": 1297
+          }
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 534.862,
+            "z": 359.356
+          },
+          "to": {
+            "x": 535.035,
+            "z": 361.835
+          },
+          "fromPolygon": "poly:133:89",
+          "toPolygon": "poly:133:90",
+          "durationMs": 505,
+          "keys": [
+            65,
+            87
+          ],
+          "mapConfidence": 0.9998,
+          "minimap": {
+            "sampleCount": 8,
+            "peakProgress": 2.055,
+            "settledProgress": 2.055,
+            "peakOffsetMs": 1128,
+            "settledOffsetMs": 1389
+          }
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 535.035,
+            "z": 361.835
+          },
+          "to": {
+            "x": 534.326,
+            "z": 365.36
+          },
+          "fromPolygon": "poly:133:90",
+          "toPolygon": "poly:133:91",
+          "durationMs": 660,
+          "keys": [
+            65,
+            87
+          ],
+          "mapConfidence": 0.9994,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.136,
+            "settledProgress": 3.136,
+            "peakOffsetMs": 1383,
+            "settledOffsetMs": 1383
+          }
+        },
+        {
+          "target": "mine-edge",
+          "from": {
+            "x": 534.326,
+            "z": 365.36
+          },
+          "to": {
+            "x": 534.012,
+            "z": 369.176
+          },
+          "fromPolygon": "poly:133:91",
+          "toPolygon": "poly:133:92",
+          "durationMs": 660,
+          "keys": [
+            65,
+            87
+          ],
+          "mapConfidence": 0.9973,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.096,
+            "settledProgress": 3.096,
+            "peakOffsetMs": 1219,
+            "settledOffsetMs": 1219
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 534.012,
+            "z": 369.176
+          },
+          "to": {
+            "x": 532.207,
+            "z": 368
+          },
+          "fromPolygon": "poly:133:92",
+          "toPolygon": "poly:133:92",
+          "durationMs": 659,
+          "keys": [
+            68
+          ],
+          "mapConfidence": 0.9993,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 2.579,
+            "settledProgress": 2.579,
+            "peakOffsetMs": 1252,
+            "settledOffsetMs": 1252
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 532.207,
+            "z": 368
+          },
+          "to": {
+            "x": 533.494,
+            "z": 366.207
+          },
+          "fromPolygon": "poly:133:92",
+          "toPolygon": "poly:133:91",
+          "durationMs": 496,
+          "keys": [
+            83
+          ],
+          "mapConfidence": 0.9994,
+          "minimap": {
+            "sampleCount": 8,
+            "peakProgress": 2.573,
+            "settledProgress": 2.573,
+            "peakOffsetMs": 1075,
+            "settledOffsetMs": 1075
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 533.494,
+            "z": 366.207
+          },
+          "to": {
+            "x": 534.548,
+            "z": 362.595
+          },
+          "fromPolygon": "poly:133:91",
+          "toPolygon": "poly:133:90",
+          "durationMs": 660,
+          "keys": [
+            68,
+            83
+          ],
+          "mapConfidence": 0.9995,
+          "minimap": {
+            "sampleCount": 8,
+            "peakProgress": 3.008,
+            "settledProgress": 3.008,
+            "peakOffsetMs": 1147,
+            "settledOffsetMs": 1147
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 534.548,
+            "z": 362.595
+          },
+          "to": {
+            "x": 532.812,
+            "z": 359.447
+          },
+          "fromPolygon": "poly:133:90",
+          "toPolygon": "poly:133:89",
+          "durationMs": 660,
+          "keys": [
+            68
+          ],
+          "mapConfidence": 0.9996,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.293,
+            "settledProgress": 3.293,
+            "peakOffsetMs": 1301,
+            "settledOffsetMs": 1301
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 532.812,
+            "z": 359.447
+          },
+          "to": {
+            "x": 533.174,
+            "z": 356.093
+          },
+          "fromPolygon": "poly:133:89",
+          "toPolygon": "poly:133:89",
+          "durationMs": 660,
+          "keys": [
+            68,
+            83
+          ],
+          "mapConfidence": 0.9992,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.08,
+            "settledProgress": 3.08,
+            "peakOffsetMs": 1310,
+            "settledOffsetMs": 1310
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 533.174,
+            "z": 356.093
+          },
+          "to": {
+            "x": 533.465,
+            "z": 353.709
+          },
+          "fromPolygon": "poly:133:89",
+          "toPolygon": "poly:133:88",
+          "durationMs": 410,
+          "keys": [
+            68,
+            83
+          ],
+          "mapConfidence": 0.9991,
+          "minimap": {
+            "sampleCount": 8,
+            "peakProgress": 2.057,
+            "settledProgress": 2.057,
+            "peakOffsetMs": 1002,
+            "settledOffsetMs": 1002
+          }
+        },
+        {
+          "target": "origin",
+          "from": {
+            "x": 533.465,
+            "z": 353.709
+          },
+          "to": {
+            "x": 536.376,
+            "z": 353.788
+          },
+          "fromPolygon": "poly:133:88",
+          "toPolygon": "poly:134:88",
+          "durationMs": 660,
+          "keys": [
+            83,
+            65
+          ],
+          "mapConfidence": 0.9976,
+          "minimap": {
+            "sampleCount": 9,
+            "peakProgress": 3.106,
+            "settledProgress": 3.106,
+            "peakOffsetMs": 1299,
+            "settledOffsetMs": 1299
+          }
+        }
+      ],
+      "blockedTransitions": []
     }
   ],
   "tiles": [
@@ -198,8 +944,8 @@
         "up": "y"
       },
       "cellSize": 4,
-      "sourcePointCount": 14,
-      "confidence": 0.8107142857142859,
+      "sourcePointCount": 42,
+      "confidence": 0.9009023809523807,
       "vertices": [
         {
           "x": 532,
@@ -332,7 +1078,7 @@
           ],
           "region": "walkable",
           "cost": 1,
-          "confidence": 0.65
+          "confidence": 0.8913666666666668
         },
         {
           "id": "poly:134:88",
@@ -347,7 +1093,7 @@
           ],
           "region": "walkable",
           "cost": 1,
-          "confidence": 0.9
+          "confidence": 0.91952
         },
         {
           "id": "poly:133:89",
@@ -363,7 +1109,7 @@
           ],
           "region": "walkable",
           "cost": 1,
-          "confidence": 0.9
+          "confidence": 0.9441555555555554
         },
         {
           "id": "poly:133:90",
@@ -380,7 +1126,7 @@
           ],
           "region": "walkable",
           "cost": 1,
-          "confidence": 0.65
+          "confidence": 0.88986
         },
         {
           "id": "poly:134:90",
@@ -411,7 +1157,7 @@
           ],
           "region": "walkable",
           "cost": 1,
-          "confidence": 0.65
+          "confidence": 0.8914666666666666
         },
         {
           "id": "poly:133:92",
@@ -427,7 +1173,7 @@
           ],
           "region": "walkable",
           "cost": 1,
-          "confidence": 0.9
+          "confidence": 0.9327666666666666
         },
         {
           "id": "poly:133:93",
@@ -497,5 +1243,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-07T07:27:05.649Z"
+  "updatedAt": "2026-12-07T09:28:29.816Z"
 }

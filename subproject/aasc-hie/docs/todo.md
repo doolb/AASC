@@ -1,5 +1,8 @@
 # 待处理
 
+- 待验证 [2026-12-07] 采集应龙关真实位置回退的连续小地图与大地图样本，验收松键、回退确认及重新规划。见 [设计](design/endfield-yinglongguan-south-mineral.md)。
+- 待验证 [2026-12-07] 应龙关以外的地图定位标定、未知地区自动扩网及拾取执行。见 [设计](design/endfield-yinglongguan-south-mineral.md)。
+
 - 待处理 [2026-12-07] 将现有导航单步核验与后续候选包切换接入前后帧证据；终末地其他画面尺寸需补截图脱敏标定。见 [方案](design/navigation-debug-and-replay.md)。
 
 - 可选验证 [2026-12-07] 应龙关南侧采集路线在矿物刷新、更换分辨率或地图缩放后能否按双地标复用，见 [路线](design/endfield-yinglongguan-south-mineral.md)。

@@ -23,7 +23,8 @@
     "bmp-js": "0.1.0",
     "jpeg-js": "0.4.4",
     "onnxruntime-web": "1.26.0",
-    "pngjs": "7.0.0"
+    "pngjs": "7.0.0",
+    "ws": "8.18.3"
   },
   "devDependencies": {
     "vitest": "4.1.11"
