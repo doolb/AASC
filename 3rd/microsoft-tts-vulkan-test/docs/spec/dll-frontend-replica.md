@@ -4020,3 +4020,21 @@ native_han_phone_codec.encode(text, part, followingTone, primaryNonHan, { before
     否则:
       tones = yiBuToneSandhi([{ text, type: 0, language: 2052, scope }], third, followingTone)
 ```
+
+### FCS 空词无符号类别与 EnUS 符号词典回退伪代码
+
+```text
+caseClass(word):
+  若 !word: 返回 0xffffffff (4294967295)
+
+native_kind_request (mixed=true):
+  external[index] =
+    isEnglish(word) ? (primaryPhones[index] === null || mixlingual.lookup(word) !== null)
+                    : (primaryPhones[index] === null && /^[\p{P}\p{S}]$/u.test(word) && mixlingual.lookup(word) !== null)
+
+native_english_word_encoder.prepare(word, options):
+  允许 isNativeEnglishPronunciationWord(word) 或 (/^[\p{P}\p{S}]$/u.test(word) && candidateCount(word) > 0)
+
+compareNativePlainRequest:
+  校验 p.status ∈ {0, 1}（0=含句末终止符，1=换行等非句末终止段）
+```

@@ -42,9 +42,9 @@ export function createNativePronunciationAttributes(words,current,definitions,ph
     return [...phone].map(unit=>{const name=phoneNames.get(unit.charCodeAt(0));if(typeof name!=='string')throw uncovered();return name;});
   };
   const isUpper=(ch)=>/^\p{Lu}$/u.test(ch),isLower=(ch)=>/^\p{Ll}$/u.test(ch);
-  // 原 18019c2c8 词大小写类别：-1空、120全大写、110大写+末小写、90首大写混合、70首大写其余小写、50全小写、30首小写混合、5其他。
+  // 原 18019c2c8 词大小写类别：0xffffffff空、120全大写、110大写+末小写、90首大写混合、70首大写其余小写、50全小写、30首小写混合、5其他。
   const caseClass=(word)=>{
-    if(!word)return -1;
+    if(!word)return 0xffffffff;
     let i=0;
     if(isUpper(word[0])){
       while(i<word.length&&isUpper(word[i]))i++;

@@ -31,7 +31,7 @@ export function createNativeEnglishWordEncoder({analyze,candidateCount,mixlingua
   const id=(name)=>{const value=phoneTable.get(name);if(!Number.isInteger(value)||value<0||value>=192)throw invalid();return value;};
   const boundary=['-bos-','br0','br4','~'].map(id);
   return Object.freeze({prepare(word,{speed=0,tag=undefined}={}){
-    if(typeof word!=='string'||word.length>127||!isNativeEnglishPronunciationWord(word)||speed!==0||tag!==undefined&&(!Number.isInteger(tag)||tag<0||tag>65535))throw invalid();
+    if(typeof word!=='string'||word.length>127||(!isNativeEnglishPronunciationWord(word)&&!(/^[\p{P}\p{S}]$/u.test(word)&&candidateCount(word)>0))||speed!==0||tag!==undefined&&(!Number.isInteger(tag)||tag<0||tag>65535))throw invalid();
     // 原混语范围优先覆盖发音；不能在未覆盖或委托失败时落回普通英文路径。
     const mixed=mixlingual(word);
     if(mixed!==null){

@@ -23,7 +23,7 @@ export function compareNativePlainRequest(directory,models=path.join(project,'..
   assert.deepEqual(q.before.map(({pronCodes,...word})=>word),n.prosodyBeforeQuote,`原第${index}段韵律入口不一致`);
   assert.deepEqual(q.groups,n.prosodyQuoteRanges,`原第${index}段引号范围不一致`);assert.deepEqual(q.after.map(({pronCodes,...word})=>word),n.prosodyAfterQuote,`原第${index}段引号出口不一致`);
   assert.deepEqual(q.before.filter(word=>word.kind===0&&word.pronNonempty).map(word=>word.pronCodes),n.words.map(word=>word.backendIds),`原第${index}段后端不一致`);
-  assert.equal(p.status,0);assert.deepEqual(p.options,n.punctuationOptions);assert.deepEqual(p.before,n.punctuationEntry);assert.deepEqual(p.after,n.punctuationAfter);
+  assert.ok([0,1].includes(p.status));assert.deepEqual(p.options,n.punctuationOptions);assert.deepEqual(p.before,n.punctuationEntry);assert.deepEqual(p.after,n.punctuationAfter);
  }
  assert.deepEqual(readToneGroupReference(directory,{allowEmpty:true}),segments.flatMap(segment=>segment.toneGroups));
  assert.deepEqual(readCasePronunciationReference(directory).filter(event=>event.call===19).map(event=>{assert.equal(event.status,0);return{text:event.text,attribute:event.flags,value:event.lex===0?Number(event.scope):event.scope};}),segments.flatMap(segment=>segment.fcsAttributes));

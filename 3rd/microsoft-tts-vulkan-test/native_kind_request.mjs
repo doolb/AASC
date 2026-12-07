@@ -195,15 +195,15 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
       selected.push(...tagPass(origins.slice(index,end+1)));index=end+1;
     }
     const primaryPhones=selected.map(token=>selectNativePronunciation(lexicon.pronunciations(token.word),token.tag));
-    // 主词典已有读音先保留；混语后写回仍可覆盖，但不能把所有ASCII词都改为EnUS。
-    const external=selected.map((token,index)=>isEnglish(token.word)&&(primaryPhones[index]===null||getEnglish().mixlingual.lookup(token.word)!==null));
+    // 主词典已有读音先保留；混语词典（ZhCN.mixlingual.dat）命中后写回，含单字符混语符号（如@）。
+    const external=selected.map((token,index)=>isEnglish(token.word)?(primaryPhones[index]===null||getEnglish().mixlingual.lookup(token.word)!==null):(mixed&&primaryPhones[index]===null&&/^[\p{P}\p{S}]$/u.test(token.word)&&getEnglish().mixlingual.lookup(token.word)!==null));
     const englishEncodings=selected.map((token,index)=>withPronunciations&&external[index]?getEnglish().encoder.prepare(token.word,{speed,tag:token.tag}):null);
     const englishContextSources=selected.map((token,index)=>{
-      if(!withPronunciations||!isEnglish(token.word))return null;
+      if(!withPronunciations||!(isEnglish(token.word)||external[index]))return null;
       if(primaryPhones[index]!==null)return Array.from(primaryPhones[index],unit=>unit.charCodeAt(0));
       return projectNativeEnglishContextSource(getEnglish().lexicon,token.word,token.tag,englishEncodings[index]);
     });
-    const tagged=selected.map((token,index)=>({...token,phones:isEnglish(token.word)?englishContextSources[index]?String.fromCharCode(...englishContextSources[index]):null:primaryPhones[index]}));
+    const tagged=selected.map((token,index)=>({...token,phones:(isEnglish(token.word)||external[index])?englishContextSources[index]?String.fromCharCode(...englishContextSources[index]):null:primaryPhones[index]}));
     const words=origins.map((word,index)=>({...word,...(external[index]?{english:true,englishSourceReady:englishContextSources[index]!==null}:isEnglish(word.text)?{primaryLatin:true}:{}),language:2052,kind:0,subtype:8,tag:tagged[index].tag,start:(base+word.start)>>>0,groupFirst:-1,normalSkip:0,sourceSpanNodes:0,pronNonempty:0}));
     const output={source,base,post:result,origins,rawTagged,tagged,words,englishEncodings,englishContextSources,posPasses,classification:classifyNativeKindSentence(table,definitions,words)};
     if(!withPronunciations)return output;

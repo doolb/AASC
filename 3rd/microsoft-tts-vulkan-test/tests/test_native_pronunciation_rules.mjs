@@ -8,7 +8,7 @@ test('FCS上下文按原相邻词、词性、0x19c2c8大小写类别及带空格
   for(const [id,value] of [[0,'丙'],[1,5],[2,'verb'],[3,'乙'],[4,5],[5,'noun'],[6,'丁'],[7,5],[8,'noun'],[10,' 甲 乙 丙 丁 戊 '],[11,1],[12,' 甲 乙 '],[13,' 丁 戊 '],[25,'甲'],[26,'戊']])assert.equal(p(id),value);
   const edge=createNativePronunciationAttributes([words[0]],0,definitions);
   for(const id of [3,6,25,26])assert.equal(edge(id),'');
-  assert.equal(edge(4),-1);assert.equal(edge(7),-1);
+  assert.equal(edge(4),0xffffffff);assert.equal(edge(7),0xffffffff);
   assert.equal(edge(5),'unknown');assert.equal(edge(12),' ');assert.equal(edge(13),' ');assert.equal(edge(10),' 甲 ');
   assert.equal(edge(17),0);assert.equal(edge(18),0);
   assert.throws(()=>edge(24),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});

@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 完成第三批 6 组真实场景 Wine 对照，修正 FCS 空词无符号类别、`ZhCN.mixlingual.dat` 单字符符号回退（`@`）及 `0dd1ec` 换行分段状态校验。
+  - `native_pronunciation_rules.mjs` & `tests/test_native_pronunciation_rules.mjs`：将 `0x18019c2c8` 空词大小写类别由 `-1` 对齐为原 DLL `uint32` `0xffffffff`（`4294967295`）。
+  - `native_kind_request.mjs`、`native_english_word_encoder.mjs`、`native_mixlingual_encoder.mjs`：对主 ZhCN 词典无读音但命中 `ZhCN.mixlingual.dat` 的单字符符号词（如 `2560×1440@144Hz` 中的 `@`→`at`）走混语编码，不影响未命中符号（如 `AI/ML` 中的 `/`）。
+  - `compare_plain_request_encoder.mjs`：接受 `0dd1ec` 对因换行在非句末终止标点（`：`、`；`）切分段落返回的 `S_FALSE(1)`。
+  - 验证通过：第三批 6 组真实场景（`reference-f20Sks`、`reference-pxDGN3`、`reference-BcyUQZ`、`reference-PmgXM0`、`reference-kpnwAi`、`reference-4GztHF`）**6/6** 全阶段严格一致；累计 16 组高密度/极限日常场景 **16/16**、188 基线 **188/188**、6 组英文 **6/6**、5 组首停顿 **5/5**、Python **32/32**、Node **459/459**、AASC HTTP **10/10**、内置任务 **6/6** 及正式模型 **121 次真实合成**（`.cache/service-Ag7eMw`）全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 还原域专属 FCS 发音规则表（`ZhCN.address.dat` / `ZhCN.name.dat` / `ZhCN.message.dat`）、FCS 空发音静音词与单字“一”跨词小数变调规则。
   - `language_resources.mjs` & `native_pronunciation_rules.mjs`：按原 `0x18019b476..0x18019b558` 加载 `address`/`name`/`message` 域专属 FCS 规则表（`source=14`），域表存在键时优先执行且不回退默认表；同时支持 `rule.value === ''` 空发音规则生成静音词（如 `增速-12.5%~+8.3%` 中的 `#负数标识#`）。
   - `native_mixed_context_encoder.mjs` & `native_default_prosody.mjs`：支持 FCS 空发音静音词（`kind=0, syllables=0, fcsSilent=true`）。
