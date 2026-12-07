@@ -1,3 +1,24 @@
+### 通用增强版 CSI 低模
+
+- ✅ [2026-12-06] 按用户反馈停用 QuadriFlow 后端，回归纯本地零依赖浏览器路线，升级旧版 CSI 为**通用增强版 CSI 低模**（保留“结构分区 + 大面省面 + 整洁轮廓面带”风格，补齐泛用性与稳定性）。
+  - 新增 `web/contour-lab-3d/csi-partition.js`、`web/contour-lab-3d/tests/universal-csi.cjs`；修改 `web/contour-lab-3d/engine.js`（接入 `universal-repair.js` 多壳体隔离、双策略结构分区、P95 保形门禁与结构保留分块省面回退）、`web/contour-lab-3d/csi-surface.js`（增加 2.5s `structuredPlan` 超时熔断防止复杂分区假死）、`web/contour-lab-3d/low-only.html`、`web/contour-lab-3d/low-only.js`；重建 `dist/low-only.html`（892,223 字节）；同步 `docs/design/universal-csi-low.md`、`docs/spec/universal-csi-low.md`、`docs/task/2026-12-06_通用增强版CSI低模改造.md`。
+  - 验证：`tests/universal-csi.cjs` 8 组跨品类模型全部通过（`shoulder.json` 完整保持 `native-area-curvature / csi-surface` P95 1.15%；均匀高密方盒与 `gap-slab.json` 均走通 `geometric-crease / csi-surface` 100% 四边、0.00% 误差；圆环、有机球体、开放薄壳、多壳体与脏拓扑均 P95 ≤ 0.80%）；`low-only.cjs`、`low-budget.cjs`、`guided-low.cjs`、`four-view.cjs` 全部通过。
+
+### 通用纯 JS 方向场全四边重拓扑
+
+- ✅ [2026-12-06] 修复 QuadriFlow 后端返回结果缺少 `boundary`/`guides`/`settings` 字段导致 `viewer.setData` 渲染报错的问题（[low-only.js](file:///z:/AASC/subproject/retop/web/contour-lab-3d/low-only.js) 并重建 `dist/low-only.html`）。
+- ✅ [2026-12-06] 在 `192.168.1.39` 独立编译开源 QuadriFlow C++ 引擎并接入单档低模网页，实现工业级低奇点/低畸变通用全四边重拓扑，支持三引擎（QuadriFlow C++ / 纯 JS 方向场 / 旧版 CSI）同屏切换对照。
+  - 独立编译 `/home/as/tools/quadriflow/build/quadriflow`（不在 Git 仓库内）；新增 `web/contour-lab-3d/server/quadriflow-server.mjs`、`web/contour-lab-3d/tests/quadriflow-server.cjs`；更新 `low-only.html`、`low-only.js`、`dist/low-only.html`（919,826 字节）及 `design`/`spec`/`task`。
+  - 验证：`GET /health` 与 `tests/quadriflow-server.cjs` 5 组跨品类模型全部通过（100% 全四边、流形有效）；`shoulder.json`（4600 三角）降至 328 全四边面，奇点 16（4.8%）、畸变内角仅 0.6%、P95 1.16%、耗时 1.13s，较旧版 `legacy-csi`（畸变角 9.4%、奇点率 66.4%、P95 1.23%）显著提升；`low-only.cjs`、`low-budget.cjs` 回归通过。
+
+- ✅ [2026-12-06] 改造 `web/contour-lab-3d/` 单档低模生成，移除硬编码资产配置，新增通用输入清洗与纯 JS 4-RoSy/4-PoSy 全四边重拓扑引擎。
+  - 新增 `web/contour-lab-3d/universal-repair.js`、`web/contour-lab-3d/quad-remesh.js`、`web/contour-lab-3d/tests/quad-remesh.cjs`；修改 `web/contour-lab-3d/engine.js`、`web/contour-lab-3d/low-only.js`、`web/contour-lab-3d/low-only.html`、`web/contour-lab-3d/tests/low-budget.cjs`；同步新增 `docs/design/universal-quad-remesh.md`、`docs/spec/universal-quad-remesh.md`、`docs/task/2026-12-06_通用纯JS方向场全四边重拓扑.md`。
+  - 验证：`node --check` 通过；跨品类自测 `tests/quad-remesh.cjs`（硬表面方盒、带孔圆环、有机起伏球体、开放薄壳、多壳体组合、含非流形/重面/退化面/翻转脏网格、`shoulder.json` 4600 三角→446 全四边 P95 1.59%、`gap-slab.json`）及既有回归 `low-only.cjs`、`low-budget.cjs`、`guided-low.cjs`、`four-view.cjs` 全部通过；`node web/contour-lab-3d/build.mjs` 重新打包离线单文件 `dist/low-only.html`（915,698 字节）。
+
+# Retop 训练启动预检
+
+- ✅ [2026-11-30] 重新检查192.168.1.101 GPU与已同步代码；核实生成入口尚缺失，本地150件Objaverse资产及120/15/15划分可用，仅有名称弱条件。
+  - 新增生成design/spec/task，准备文件级确认；150件数据本地哈希/划分通过并同步到远端独立目录。没有启动训练或宣称生成模型就绪。
 ### 源码与文档归档提交
 
 - ✅ [2026-11-30] 按用户推送指令整理本机 Retop 改动：独立低模/四视图工具、参考布线与拆件代码、现有测试、SQuadGen preparation-overlay 及配套设计、伪代码、任务和实验记录。
@@ -12,6 +33,22 @@
   - 本机改动保留为未提交状态，同步前 stash 继续保留作备份；未安装依赖、未启动训练、未发布产物。
 
 # Retop 变更日志
+
+### Qwen无DiT生成训练入口
+
+- ✅ [2026-11-30] 实现文字条件连续latent生成、完整4096×64缓存、FP16/LoRA及可恢复训练，并部署到192.168.1.101独立环境。
+  - 新增qwen_generation.py、qwen_generation_run.py、prepare_dataset.py、run_first_training.py、qwen-generation.json与test_qwen_generation.py；扩展official_meshvae_adapter.py，固定trimesh5.2.2，同步design/spec/task/usage/goal。
+  - 130件AI形状描述全部完成官方VAE编码，划分103/14/13；保留弱监督来源、原模型和既有结构修复。Qwen0.8B固定revision，VAE-only只提取官方参数，不加载DiT。
+  - Windows生成专项10项通过，包括真实CUDA FP16异常梯度重试；Linux早期完整89项通过。保留两个旧Windows后处理兼容问题，未将它们隐去或改写算法。
+  - 最终Linux完整回归91通过、1项无CUDA跳过（165.30秒），Windows已覆盖对应CUDA测试；语法与git diff --check通过。
+  - 修复无编号cuda设备索引与零起始向量FP16反向溢出；v3单资产8步通过：loss2.08174→1.29757、有效槽位MSE1.13616→0.92049，峰值allocated4156314624/reserved4968153088字节，可恢复检查点已写入。8资产32步也通过（loss2.23921→1.17602、MSE1.24390→0.93567、AMP重试2次），13:40启动103资产20轮阶段，13:41确认首个真实优化步及稳定显存；整批完成及生成质量尚未验收。
+
+### Objaverse逐件视觉标注
+
+- ✅ [2026-11-30] 对150个网格逐件查看五个方向并核对来源，完成AI视觉标注及独立JSONL、CSV和HTML复核页。
+  - 新增objaverse-visual-annotations设计/spec/task；完整预览150张、联系表15张，4件辅助放大图。高/中/低100/41/9，语义候选59、形状描述候选130；原150件SHA与120/15/15划分保持一致。
+  - AI来源、人工确认0、顶点分割0，保留名称不符和两组顶点集合重复候选；未改训练代码、未启动训练。清除已完成推送的过期待办，之前版本已推到5ee6be2d。
+  - 标注包5939766字节，SHA256=b4c2c712bea61ea9334ff79d175a5981a72775ebd064d6bceffda758a1fc9e95；同步到192.168.1.101的I:/ai/retop-qwen-20261130/ai-mesh/outputs/annotation-review-20261130。远端验证178个清单内文件及150个原模型绑定；包共179个文件（含manifest）。打开index.html离线复核。
 
 ### 本地版本状态检查
 
@@ -580,3 +617,64 @@
 - ✅ [2026-11-27] 完成原件重建候选及面部/躯干定向投影。
   - 从原高模独立生成3200三角候选（1598顶点、1359四边面），20 UV岛、2048颜色图，颜色覆盖100%，104个角法线回退；原OBJ哈希未变。LOW及lOW.tga只在独立对照程序读取。正侧背斜视已复核，脸部比2122基线更接近参考，胸袋扣带错色条块通过正面局部复投影改善；头发外缘、眼部与胡须手绘层次仍有差异。
   - 修改texture-transfer.js、app.js、README、dist；新增moxing-artist-rebuild/compare/package与portrait-projection测试。人物模板、投影兼容、抗锯齿、真实浏览器法线导出回归通过。候选几何12.031秒，烘焙501.752秒，局部复投影14.984秒。未提交Git。
+
+### Qwen训练运行状态复核
+
+- ✅ [2026-11-30] 2026-11-30 14:34:54（Asia/Shanghai）远端状态复核：训练进程仍在运行，日志更新至14:34:51；整批第3/20轮、222/2060步，最新loss1.18193。GPU利用率90%，总显存7767MiB；训练allocated峰值4158077952字节、reserved峰值7165968384字节。last指向checkpoint-000206-0005；尚无完成或失败报告。本次仅查询状态，没有重启或修改训练。
+
+- ✅ [2026-11-30] 2026-11-30 16:46:08（Asia/Shanghai）复核：训练进程存在、日志16:46:01更新，整批第8/20轮、764/2060步（37.1%）；第7轮验证平均loss0.98868121，最新单样本loss1.04519022，last为checkpoint-000750-0021。GPU利用率98%、总显存7767MiB，无完成/失败报告；按已耗11113秒粗估剩余约5.2小时，不含后续生成评估。本次仅查询，未重启或修改训练。
+
+- ✅ [2026-11-30] 2026-11-30 20:04:41（Asia/Shanghai）复核：训练进程存在、日志20:04:39更新，第16/20轮1582/2060步（76.8%）；第15轮验证平均loss1.14474791，高于第7轮0.98868121，后续按best验证快照评估而非直接采用末轮。last为checkpoint-001550-0045。GPU利用率84%、总显存7766MiB，无完成/失败报告；按23030.641秒/1582步估算训练剩余约1.93小时，后续生成解码另计。仅查询，未修改或重启训练。
+
+- ✅ [2026-11-30] 2026-11-30 21:05:04（Asia/Shanghai）复核：训练进程存在、日志21:04:59更新，第18/20轮1846/2060步（89.6%）；最新完成的第17轮验证loss1.19387667，历史最优为第6轮0.98691397，best指向checkpoint-000618-0017，last指向checkpoint-001800-0052。GPU利用率96%、总显存7336MiB；pipeline仍为full/running，尚未开始条件对照、自由生成或解码，无完成/失败报告。按累计26649.938秒估算剩余训练约52分钟，后续测试另计。本次仅查询，未修改或重启训练。
+
+- ✅ [2026-11-30] 2026-11-30 21:17:17（Asia/Shanghai）复核：训练进程存在、日志21:17:09更新，第19/20轮1917/2060步（93.1%）；第18轮验证loss1.27459540，best仍为第6轮0.98691397（checkpoint-000618-0017），last为checkpoint-001900-0055。GPU利用率96%、总显存7324MiB；full/running，无完成/失败报告，尚未进入生成解码。按累计27380.266秒粗估训练剩余约34分钟，生成评估另计；仅查询，未修改或重启训练。
+
+### Qwen首轮训练完成与生成评估
+
+- ✅ [2026-11-30] 2026-11-30 22:18复核：正式训练已完成20轮2060步，耗时28854.61秒（约8.02小时），日志最后更新21:41:32；当前训练进程已退出、GPU利用率0%。last=checkpoint-002060-0061，best=checkpoint-000618-0017（第6轮验证loss0.98691397）；末轮验证loss1.38082072。summary中的训练前8件均值loss2.23921210→0.51446979、有效槽位MSE1.24389568→0.34995213，不是全验证集结果。训练后条件对照和4096×64自由latent生成已完成，但官方VAE解码预测3869个有效顶点，超过1024提取容量，未进入面提取且未输出candidate.obj；原始free-generated.npz、free-candidate/decoded.npz及report.json保留，pipeline标记failed指后续解码提取阶段，不是训练失败。14件val条件/无描述/错配描述平均loss分别0.98691397/0.98758506/0.98712916，差异很小，尚无可靠文字控制证据。13件test未使用；未自动扩容上限、截断输出、重训或修改代码。
+
+### Qwen生成顶点膨胀原因调查
+
+- ✅ [2026-12-01] 完成生成/训练/官方VAE数据流静态核查，确认1024保护发生在解码后、未参与预测；记录teacher-forcing与自由反馈差异、解码监督及验收缺口。
+  - 新增诊断task并更新design/spec/todo；保留原权重、源码与既有结构修复。远端SSH三次超时，实际权重对照待连接恢复；未宣称已确定唯一根因，未重训或提高提取上限。
+  - CPU基线已完成：同一首个val长方体资产796731dfeb094157a7c89068ff10ba24，预处理后8顶点12面，真实latent直接解码仍8个有效顶点，假阳性0、假阴性0；有效槽mask均值30.27059、无效槽-44.80568，耗时268.56秒。结果位于ai-mesh/outputs/qwen-diagnosis-20261201-cpu/report.json及target.npz/decoded.npz。说明本地基线能正确区分真实与填充槽位，问题更集中于生成latent及其解码表现；因CPU重新编码与远端环境不同，不能替代同一远端缓存的严格排查。没有执行面提取，不宣称网格拓扑通过。
+
+### WOL唤醒与同环境生成诊断
+
+- ✅ [2026-12-01] 用户授权WOL后成功唤醒192.168.1.101（网卡30:9c:23:6d:0d:be，br0 UDP7/9广播），恢复SSH/GPU并完成同环境对照236.656秒。真实缓存长方体8→8、锯片78→78均无mask误报漏报；真实历史预测均值分别9、79，唯一误报都是第一个填充槽。长方体自由生成温度0为4096有效顶点，原温度0.5为3869；零温后续latent趋于重复。主要故障环节定位为自反馈生成无法维持有效到填充阶段转换，不能只归因于随机噪声或1024上限。实际Qwen前64步KV对照MSE1.14e-7，全4096给定生成历史cached/整序列对照MSE3.05e-5，存在小幅FP16差异，未声称完全排除数值因素。未训练、修改运行代码、改变上限或执行面提取。
+  - 诊断包8332021字节，SHA256 a77d88ee726145ea2f6bc671516c309883cb514d529ae32691890bff85d8086c；本地验证15项清单，原始证据包3538708字节单独保留。更新design/spec/task/todo/goal，不提交模型、数据或实验日志。
+
+### Qwen v2阶段条件与生成验收
+
+- ✅ [2026-12-01] 按“不用兼容旧的”直接实现v2，增加文本顶点数量预测、阶段条件、填充起始参数与短自反馈训练，旧适配器明确拒绝加载。
+  - 改动qwen_generation.py、qwen_generation_run.py、qwen-generation.json、run_first_training.py与test_qwen_generation.py，新增qwen_generation_gate.py；同步design/spec/task/usage/README/goal/todo。不截断完整latent，不覆盖VAE有效mask，保留原修复/合面。
+  - 修复no_grad自反馈与AMP缓存导致的梯度检查点重算错误；Windows全回归98通过，2个既有后处理兼容失败保留记录；新增生成专项18项均通过。
+  - 已核验58个部署文件并在192.168.1.101启动独立64步单模型试训，首步13秒、allocated3.89GiB；仅实际自由生成网格验收通过后允许后续阶段，尚未宣称形状或语义改善。未提交/推送、未改原权重与原高模。
+
+本机Linux完整回归：99通过、1项CUDA测试因无GPU跳过（133.53秒）；Windows同一CUDA项已通过。最新训练已到single第8/64步，loss2.59955、有效槽位MSE0.98776、训练资产数量误差0；峰值allocated3.93GiB/reserved4.66GiB，last=checkpoint-000008-0008。独立val数量误差仍为70，不能将单资产过拟合当泛化。后台继续运行，尚未进入自由生成门槛。
+
+### Qwen v2试训耗时与停止原因核实
+
+- ✅ [2026-12-01] 核实单资产64步训练已完成，用时13.48分钟；后续网格验收因官方Mesh无export接口报错并自动停止，8资产及整批未启动。
+  - 更新design/spec/task/todo/goal；仅查询并记录，未修改运行代码、未重启训练，不将接口错误解释为几何质量判定。
+
+### Qwen官方Mesh导出接口修复
+
+- ✅ [2026-12-01] 修复qwen_generation_gate.py、qwen_generation_run.py把官方Mesh当成Trimesh导致export异常及后续统计接口错误，统一调用官方to_trimesh()，不改变几何/权重/阈值。
+  - test_qwen_generation.py新增两个完整入口契约测试；Windows专项20通过，源码与真实验收产物6个SHA核对一致。
+  - 复用原生成latent成功导出锯片候选：78顶点621面、数量与mask正确，但Chamfer0.3903、344非流形边、51绕序冲突未通过验收；后续训练继续停止。结果与原失败日志分别保留，无重新训练，无提交/推送。
+
+导出修复最终验证：Linux生成专项19通过、1 CUDA跳过（143.60秒），服务器相同专项20通过；3个Python文件语法检查与git diff --check通过。GPU真实验收正常完成但几何评分不通过，后续训练保持停止。
+
+### Qwen单资产继续训练
+
+- ✅ [2026-12-01] 按用户要求启动同一锯片64→128步续训，追加64步，沿用已有CLI和原优化器/配置/数据身份。
+  - PID16948，独立续训日志与验收目录qwen-single-resume-128-20261201；保存64步元数据，完成后自动生成并验收同一资产，不启动多资产训练。当前只记录启动，128步质量待验收。
+
+启动核验：已实际完成第65步（恢复后首步11.64秒），loss0.52346、有效槽MSE0.29233、数量误差0；GPU利用率62%、进程显存约5198MiB。不是仅创建后台进程，确认已继续优化；128步生成结果仍待完成。
+
+### Qwen单资产128步结果核实
+
+- ✅ [2026-12-01] 单资产追加64步已完成，耗时802秒，随后自动生成验收完成且未通过。
+  - 数量头78、解码51/目标78，Chamfer0.34779，335非流形边、3绕序冲突；loss下降不代表自主生成合格。训练停止，GPU0%，无后续多模型训练。保存128步报告/候选并更新design/spec/task/todo/goal；未改代码或重启训练。

@@ -6,18 +6,19 @@
   const status=text=>{$('status').textContent=text;};
   const factories=['createContour3D','createContourUVUnwrap','createContourSymmetry','createContourCheck','createContourSilhouetteMatch','createContourCharacterVolumes','createContourPrimitiveAssembly','createContourPrimitives','createContourHierarchy','createContourBoundaryGuides','createContourSurfaceFit','createContourCurvatureNetwork','createContourStructureGrid','createContourFeaturePatches','createContourProfileSurface','createContourFaceTemplate','createContourCSISurface','createContourTextureTransfer'];
   function workerSource(){
-    return [...factories,'createContourLowBudget','createContourLowSourceRepair','createContourGuidedLow','createContourReferenceAssembly'].map(name=>`const ${name}=(${window[name].toString()});`).join('\n')+`
+    return [...factories,'createContourUniversalRepair','createContourCSIPartition','createContourLowBudget','createContourLowSourceRepair','createContourGuidedLow','createContourReferenceAssembly'].map(name=>`const ${name}=(${window[name].toString()});`).join('\n')+`
       const E=createContour3D(),T=createContourTextureTransfer(E);
       onmessage=async event=>{
-        const {file,kind,budget,image,guideProfile}=event.data,progress=text=>postMessage({progress:text});
+        const {file,kind,budget,creaseAngle,image}=event.data,progress=text=>postMessage({progress:text});
         let model,raw;
         try{
           const parsers={obj:()=>E.parseOBJ(model),stl:()=>E.parseSTL(model),json:()=>{const value=JSON.parse(model);return value.mesh||value.source||value;}};
           model=kind==='stl'?await file.arrayBuffer():await file.text();raw=parsers[kind]();model=null;
           // 几何阶段释放逐角属性；烘焙阶段重新读取原件，避免百万面高模与拓扑缓存同时驻留。
           for(const name of ['sourceUV','sourceNormals','sourceSmoothingGroups','faceMaterials','materialLibraries'])delete raw[name];
-          const result=E.processLow(raw,budget,progress,{guideProfile});raw=null;
+          const result=E.processLow(raw,budget,progress,{creaseAngle});
           result.source=result.analysisSource;
+          raw=null;
           postMessage({result});
           if(image&&result.levels[0].uv){
             try{progress('读取原高模UV进行颜色烘焙');model=kind==='stl'?await file.arrayBuffer():await file.text();raw=parsers[kind]();model=null;const texture=T.bake(raw,result.levels[0],image,{size:1024,padding:8,supersample:2,normalDetail:result.levels[0].mesh.assemblyReport?0:null},progress);postMessage({texture},[texture.data.buffer]);}
@@ -35,12 +36,15 @@
     for(const id of ['exportPNG','exportMTL'])$(id).disabled=!result?.levels[0].texture;
     $('uvView').disabled=!result?.levels[0].uv;
   }
-  function finish(){worker?.terminate();worker=null;$('generate').disabled=false;$('files').disabled=false;$('budget').disabled=false;buttons();}
+  function finish(){worker?.terminate();worker=null;for(const id of ['generate','files','budget','creaseAngle'])if($(id))$(id).disabled=false;buttons();}
   function refresh(){
     // 共享查看器以显式第0档显示真正的单档数组，不伪造其他档位。
     viewer.setData(result,0);viewer.options({split:false,textured:!!result.levels[0].texture,wire:$('wire').checked,boundary:false});
     const level=result.levels[0];
-    $('summary').textContent=`${level.audit.triangles.toLocaleString()} 三角面 · ${level.audit.vertices.toLocaleString()} 顶点 · ${level.uv?`${level.uv.report.islands} 个 UV 岛`:'UV 未生成'}`;
+    const quadRatio=level.audit.faces?(level.audit.quads/level.audit.faces*100).toFixed(1):'0.0';
+    const errText=level.error?` · 误差 P95 ${(level.error.p95Relative*100).toFixed(2)}% / Max ${(level.error.maxRelative*100).toFixed(2)}%`:'';
+    const badText=Number.isFinite(level.badAngleRate)?` · 畸变角 ${(level.badAngleRate*100).toFixed(1)}%`:'';
+    $('summary').textContent=`${level.audit.triangles.toLocaleString()} 三角面（${level.audit.quads.toLocaleString()} 四边 / ${quadRatio}%）· ${level.audit.vertices.toLocaleString()} 顶点${badText}${errText} · ${level.uv?`${level.uv.report.islands} 个 UV 岛`:'UV 未生成'}`;
     buttons();
   }
   async function readImage(file){
@@ -55,8 +59,11 @@
       if(models.length!==1)throw Error('请选择一个 OBJ、STL 或网格 JSON，可同时选择一张贴图。');
       const images=files.filter(f=>/\.(png|jpe?g|webp)$/i.test(f.name));if(images.length>1)throw Error('一次请选择一张颜色贴图。');
       const budget=Number($('budget').value);if(!Number.isInteger(budget)||budget<48||budget>65536)throw Error('目标三角面数须为48～65536的整数。');
+      const creaseAngle=$('creaseAngle')?Number($('creaseAngle').value):35;
+      if(!Number.isFinite(creaseAngle)||creaseAngle<10||creaseAngle>85)throw Error('结构硬边角度须为10～85度。');
       result=null;buttons();$('summary').textContent='正在生成…';$('warnings').textContent='';
-      $('generate').disabled=true;$('files').disabled=true;$('budget').disabled=true;status('读取模型和贴图…');
+      for(const id of ['generate','files','budget','creaseAngle'])if($(id))$(id).disabled=true;
+      status('读取模型和贴图…');
       image=await readImage(images[0]);const file=models[0],kind=file.name.split('.').pop().toLowerCase();
       const url=URL.createObjectURL(new Blob([workerSource()],{type:'text/javascript'}));
       try{worker=new Worker(url);}finally{URL.revokeObjectURL(url);}
@@ -69,10 +76,10 @@
           if(message.result){result=message.result;refresh();viewer.view('front');if(result.stages.uv.status==='failed')$('warnings').textContent='UV 失败，仍可导出低模：'+result.stages.uv.error;return;}
           if(message.texture){const level=result.levels[0];level.texture=message.texture;level.mesh.surfaceNormals=message.texture.surfaceNormals;if(message.texture.targetUV)level.uv=message.texture.targetUV;result.stages.texture={status:'ready'};refresh();$('warnings').textContent+=message.texture.report.paintedPixels?' 底板保留原色和金字投射，饰件使用独立玉石配色。':' 颜色投射命中 '+(message.texture.report.coverage*100).toFixed(2)+'%，抗锯齿采样 '+message.texture.report.supersample+'×。';return;}
           if(message.textureError){result.stages.texture={status:'failed',error:message.textureError};$('warnings').textContent='贴图生成失败，低模和 UV 已保留：'+message.textureError;return;}
-          if(message.done){if(result?.levels[0].mesh.assemblyReport)$('warnings').textContent+=' 已按原件轮廓构面：'+result.levels[0].mesh.assemblyReport.parts.length+' 个封闭部件；文字仅贴图，面数按结构决定，未使用输入预算硬减面。';if(result?.levels[0].mesh.guidedLowReport)$('warnings').textContent+=' 已应用参考分区约束：'+result.levels[0].mesh.guidedLowReport.constraintEdges+' 条真实分区边。';if(result?.repairReport)$('warnings').textContent+=' 工作副本已修复 '+result.repairReport.removedFaces+' 个冲突面，原件保留。';status('低模已生成。请检查轮廓、UV 和贴图效果。');finish();}
+          if(message.done){if(result?.repairReport){const r=result.repairReport;const fixed=(r.droppedNonManifoldFaces||0)+(r.splitNonManifoldVertices||0)+(r.cutOrientationConflictEdges||0);if(fixed>0)$('warnings').textContent+=` 已在工作副本修复 ${fixed} 处非流形/定向异常（${r.shellCount} 个壳体），原件未改。`;}status('通用 CSI 低模已生成。请检查结构面带、UV 和贴图效果。');finish();}
         }catch(error){status('显示结果失败：'+error.message);finish();}
       };
-      worker.postMessage({file,kind,budget,image,guideProfile:CONTOUR_LOW_GUIDE_PROFILE});
+      worker.postMessage({file,kind,budget,creaseAngle,image});
     }catch(error){status(error.message);finish();}
   });
   function download(data,name,type='text/plain'){

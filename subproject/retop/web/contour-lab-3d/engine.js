@@ -574,11 +574,134 @@ function createContour3D(){
     const transfer=(typeof createContourTextureTransfer==='function'?createContourTextureTransfer:require('./texture-transfer.js'))(api);
     transfer.restoreLevels(source,levels.slice(2),progress);
   }
-  // 单档入口只复用低模构建；UV失败不得撤销已经通过检查的几何。
+  /**
+   * 计算网格内角畸变率（<45° 或 >135°），便于量化评估布线质量。
+   */
+  function badAngleRate(mesh){
+    let bad=0,total=0;
+    for(const f of mesh.faces){
+      for(let i=0;i<f.length;i++){
+        const p=mesh.vertices[f[i]];
+        const a1=unit(sub(mesh.vertices[f[(i+1)%f.length]],p));
+        const a2=unit(sub(mesh.vertices[f[(i+f.length-1)%f.length]],p));
+        const ang=Math.acos(clamp(dot(a1,a2),-1,1))*180/Math.PI;
+        total++;
+        if(ang<45||ang>135)bad++;
+      }
+    }
+    return total?bad/total:0;
+  }
+  /**
+   * 通用增强版 CSI 低模：前置通用清洗与多壳体隔离 + 双策略结构分区 + 原生 CSI 经纬构面 + 结构保留大面省面回退。
+   */
+  function universalCSILow(raw,triangleBudget=500,progress=()=>{},runOptions={}){
+    if(!Number.isInteger(triangleBudget)||triangleBudget<48||triangleBudget>65536)throw Error('目标三角面数须为48～65536的整数。');
+    const original=validate(raw),signature=fingerprint(raw);
+    const creaseAngle=Number.isFinite(runOptions.creaseAngle)?runOptions.creaseAngle:35;
+    const repairAPI=(typeof createContourUniversalRepair==='function'?createContourUniversalRepair:require('./universal-repair.js'))(api);
+    const partAPI=(typeof createContourCSIPartition==='function'?createContourCSIPartition:require('./csi-partition.js'))(api);
+    const budgetAPI=(typeof createContourLowBudget==='function'?createContourLowBudget:require('./low-budget.js'))(api);
+
+    progress('通用清洗与多壳体隔离');
+    const repaired=repairAPI.repairAndSplit(original);
+    const totalArea=repaired.shells.reduce((s,sh)=>s+sh.area,0)||1;
+    const minShellBudget=repaired.shells.length>1?12:Math.min(48,triangleBudget);
+    const rawBudgets=repaired.shells.map(sh=>Math.max(minShellBudget,Math.round((sh.area/totalArea)*triangleBudget)));
+    // 若多壳体保底之和略超总预算，按比例收敛确保合计不超上限
+    let budgetSum=rawBudgets.reduce((s,v)=>s+v,0);
+    if(budgetSum>triangleBudget&&repaired.shells.length>1){
+      const scale=triangleBudget/budgetSum;
+      for(let i=0;i<rawBudgets.length;i++)rawBudgets[i]=Math.max(8,Math.floor(rawBudgets[i]*scale));
+    }
+
+    const outShells=[];
+    const shellReports=[];
+    let lastBoundary={levels:[]},lastGuides={scales:[]};
+    for(let i=0;i<repaired.shells.length;i++){
+      const shell=repaired.shells[i].mesh;
+      const shellBudget=Math.max(8,rawBudgets[i]);
+      const diag=bounds(shell).diagonal;
+      const work=shell.faces.length>30000?orient(fastQEM(shell,30000,diag,{cosLimit:.05,maxError:.25})):shell;
+      const options=settingsFor({lowTriangleBudget:Math.max(48,shellBudget),characterTemplate:false,guideRegularization:0,guideCornerMergeDistance:0});
+      progress(`结构分区 · 壳体 ${i+1}/${repaired.shells.length}`);
+      const parted=partAPI.detectUniversalBoundary(work,{...options,creaseAngle},progress);
+      lastBoundary=parted.boundary;
+      let mesh=null,usedPath='csi-surface';
+      try{
+        const guides=analyzeBoundaryGuides(work,parted.boundary,options,progress);
+        lastGuides=guides;
+        mesh=csiLow(work,guides,options,progress);
+        if(audit(mesh).triangles>shellBudget)throw Object.assign(Error('超壳体预算'),{code:'LOW_BUDGET_EXCEEDED'});
+        if(measure(work,mesh).p95Relative>0.035)throw Error('CSI 补片贴面偏差过大，切换结构保形分块省面');
+      }catch(error){
+        // CSI 补片不支持或超预算时，先走保留结构分区骨架的大面省面回退
+        progress(`结构保留分块省面 · 壳体 ${i+1}/${repaired.shells.length}`);
+        try{
+          mesh=partAPI.structuredPatchSimplify(work,parted.groups,parted.accepted,shellBudget,{creaseAngle});
+          usedPath='structured-patch-simplify';
+          const h=audit(mesh);
+          if(!h.valid||h.triangles>shellBudget)mesh=null;
+        }catch{mesh=null;}
+        if(!mesh){
+          progress(`低预算细节归并 · 壳体 ${i+1}/${repaired.shells.length}`);
+          mesh=budgetAPI.generate(work,work,shellBudget,progress);
+          usedPath='low-budget-fallback';
+        }
+      }
+      outShells.push(mesh);
+      shellReports.push({shell:i,partitionMode:parted.mode,groups:parted.groupCount,path:usedPath,triangles:audit(mesh).triangles,quads:audit(mesh).quads});
+    }
+
+    const merged=outShells.length===1?outShells[0]:repairAPI.mergeShells(outShells);
+    if(outShells.length>1){
+      // 多壳体合并时拼接各壳体的平滑分区标签
+      const allGroups=[];
+      let groupOffset=0;
+      let hasGroups=true;
+      for(const m of outShells){
+        if(!m.csiPatchGroups||m.csiPatchGroups.length!==m.faces.length){hasGroups=false;break;}
+        let maxG=0;
+        for(const g of m.csiPatchGroups){allGroups.push(g+groupOffset);if(g>maxG)maxG=g;}
+        groupOffset+=maxG+1;
+      }
+      if(hasGroups)merged.csiPatchGroups=allGroups;
+    }
+    applyAutoSmooth(merged,60);
+    const health=audit(merged);
+    if(!health.valid)throw Error('通用 CSI 低模未通过拓扑检查，停止导出。');
+    const cleanRef=repairAPI.mergeShells(repaired.shells.map(s=>s.mesh));
+    const error=measure(cleanRef,merged);
+    const badAngle=badAngleRate(merged);
+    merged.universalCSIReport={shells:shellReports,repair:repaired.report,badAngleRate:badAngle,surfaceError:error};
+    if(fingerprint(raw)!==signature)throw Error('原始输入意外改变，停止输出。');
+    return {mesh:merged,audit:health,error,badAngleRate:badAngle,repairReport:repaired.report,boundary:lastBoundary,guides:lastGuides,shellReports};
+  }
+  // 通用方向场全四边重拓扑入口（保留 API 供专项测试调用）。
+  function universalQuadRemesh(raw,runOptions={},progress=()=>{}){
+    const original=validate(raw),signature=fingerprint(raw);
+    const quadAPI=(typeof createContourQuadRemesh==='function'?createContourQuadRemesh:require('./quad-remesh.js'))(api);
+    const result=quadAPI.remesh(original,runOptions,progress);
+    const error=measure(original,result.mesh);
+    result.mesh.quadRemeshReport={...result.mesh.quadRemeshReport,surfaceError:error};
+    if(fingerprint(raw)!==signature)throw Error('原始输入意外改变，停止输出。');
+    return {...result,error};
+  }
+  // 单档入口：默认采用通用增强版 CSI 低模（结构分区 + 大面省面 + 轮廓面带），保留显式参考图/旧CSI兼容分支；UV失败不撤销已通过检查的几何。
   function processLow(raw,triangleBudget=500,progress=()=>{},runOptions={}){
     if(!Number.isInteger(triangleBudget)||triangleBudget<48||triangleBudget>65536)throw Error('目标三角面数须为48～65536的整数。');
     const original=validate(raw),signature=fingerprint(raw),options=settingsFor({lowTriangleBudget:triangleBudget,characterTemplate:false,guideRegularization:0,guideCornerMergeDistance:0});
     const profile=runOptions.guideProfile?.sourceFingerprint===signature?runOptions.guideProfile:null;
+    const useLegacy=runOptions.mode==='legacy-csi'||!!profile;
+    if(!useLegacy){
+      const res=universalCSILow(original,triangleBudget,progress,runOptions);
+      const level={id:'low',label:'通用 CSI 低模',mesh:res.mesh,audit:res.audit,error:res.error,badAngleRate:res.badAngleRate,candidate:true};
+      const stages={geometry:{status:'ready'},uv:{status:'pending'},texture:{status:'absent'}};
+      progress('展开低模UV');
+      try{level.uv=(typeof createContourUVUnwrap==='function'?createContourUVUnwrap:require('./uv-unwrap.js'))(api).atlas(res.mesh,{maxStretch:8});stages.uv={status:'ready'};}
+      catch(error){stages.uv={status:'failed',error:error.message};progress('UV未通过，保留低模几何');}
+      if(fingerprint(raw)!==signature)throw Error('原始输入意外改变，停止输出。');
+      return {version:2,processingModel:'universal-csi-low',repairReport:res.repairReport,source:original,sourceFingerprint:signature,analysisSource:original,boundary:res.boundary,guides:res.guides,settings:{...options,creaseAngle:runOptions.creaseAngle??35},levels:[level],stages};
+    }
     let work;
     if(profile?.assembly){
       progress('按参考图重建独立底板、边框和卷纹');
@@ -794,7 +917,7 @@ function createContour3D(){
   function cube(){return {name:'硬体方盒 · 手动卡线参考',vertices:[[-1,-.6,-.8],[1,-.6,-.8],[1,.6,-.8],[-1,.6,-.8],[-1,-.6,.8],[1,-.6,.8],[1,.6,.8],[-1,.6,.8]],faces:[[0,3,2,1],[4,5,6,7],[0,1,5,4],[3,7,6,2],[0,4,7,3],[1,2,6,5]]};}
   function torus(){const vertices=[],faces=[],n=40,k=12;for(let i=0;i<n;i++)for(let j=0;j<k;j++){const a=i*2*Math.PI/n,b=j*2*Math.PI/k,r=1+.3*Math.cos(b);vertices.push([r*Math.cos(a),.3*Math.sin(b),r*Math.sin(a)]);}for(let i=0;i<n;i++)for(let j=0;j<k;j++)faces.push([i*k+j,((i+1)%n)*k+j,((i+1)%n)*k+(j+1)%k,i*k+(j+1)%k]);return orient({name:'带孔圆环',vertices,faces});}
   const symmetryAPI=()=> (typeof createContourSymmetry==='function'?createContourSymmetry:require('./symmetry.js'))(api);
-  const api={buildCharacterCandidate,add,sub,mul,dot,cross,len,unit,dist,clamp,key,copy,bounds,faceData,topology,audit,validate,orient,frame,box,detect,prepareWorkingSource,triangulate,cleanSculptMesh,fastQEM,simplify,pairQuads,matchQuads,supportEdges,bevel,uvAtlas,rebuildUV,measure,settingsFor,process,processLow,rebuildHierarchy,rebuildCSILow,analyzeBoundaryGuides,lowTriangleBudgetFor,obj,parseOBJ,parseSTL,cube,torus,fingerprint,structuralRuns,autoSmooth,applyAutoSmooth,cornerNormals,quadShell,characterUVDensity,primitiveTypes:()=>primitiveAPI?.types||{},primitiveLevel(source,options={}){if(!primitiveAPI)throw Error('解析体模块未加载。');const mesh=hierarchyAPI.quadify(primitiveAPI.fit(orient(validate(source)),options));applyAutoSmooth(mesh);const a=audit(mesh),health=audit(source);return {id:'far-mid',label:'中远 · 解析体大形',mesh,audit:a,topologyPreserved:a.components===health.components&&JSON.stringify(a.euler)===JSON.stringify(health.euler)&&a.boundaryLoops===health.boundaryLoops,error:mesh.csiReport?.csiOnly?mesh.csiReport.boundaryError:measure(source,mesh),uv:uvAtlas(mesh),candidate:true};}};
+  const api={buildCharacterCandidate,universalCSILow,universalQuadRemesh,add,sub,mul,dot,cross,len,unit,dist,clamp,key,copy,bounds,faceData,topology,audit,validate,orient,frame,box,detect,prepareWorkingSource,triangulate,cleanSculptMesh,fastQEM,simplify,pairQuads,matchQuads,supportEdges,bevel,uvAtlas,rebuildUV,measure,settingsFor,process,processLow,rebuildHierarchy,rebuildCSILow,analyzeBoundaryGuides,lowTriangleBudgetFor,obj,parseOBJ,parseSTL,cube,torus,fingerprint,structuralRuns,autoSmooth,applyAutoSmooth,cornerNormals,quadShell,characterUVDensity,primitiveTypes:()=>primitiveAPI?.types||{},primitiveLevel(source,options={}){if(!primitiveAPI)throw Error('解析体模块未加载。');const mesh=hierarchyAPI.quadify(primitiveAPI.fit(orient(validate(source)),options));applyAutoSmooth(mesh);const a=audit(mesh),health=audit(source);return {id:'far-mid',label:'中远 · 解析体大形',mesh,audit:a,topologyPreserved:a.components===health.components&&JSON.stringify(a.euler)===JSON.stringify(health.euler)&&a.boundaryLoops===health.boundaryLoops,error:mesh.csiReport?.csiOnly?mesh.csiReport.boundaryError:measure(source,mesh),uv:uvAtlas(mesh),candidate:true};}};
   if(typeof createContourPrimitives==='function')primitiveAPI=createContourPrimitives(api);else if(typeof require==='function')primitiveAPI=require('./primitives.js')(api);if(typeof createContourHierarchy==='function')hierarchyAPI=createContourHierarchy(api);else if(typeof require==='function')hierarchyAPI=require('./hierarchy.js')(api);if(typeof createContourBoundaryGuides==='function')guideAPI=createContourBoundaryGuides(api);else if(typeof require==='function')guideAPI=require('./boundary-guides.js')(api);if(typeof createContourCSISurface==='function')csiSurfaceAPI=createContourCSISurface(api,hierarchyAPI);else if(typeof require==='function')csiSurfaceAPI=require('./csi-surface.js')(api,hierarchyAPI);return api;
 }
 if(typeof module!=='undefined')module.exports=createContour3D;

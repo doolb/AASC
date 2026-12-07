@@ -11,7 +11,7 @@ console.log('PASS 稠密开边界简化、500面、明显孔洞与源件只读')
 const surfacePath=require.resolve('../csi-surface.js'),surfaceFactory=require(surfacePath);
 try{
  require.cache[surfacePath].exports=()=>({generate:()=>({supported:false,reason:'测试混合回退'})});
- const single=require('../engine.js')().processLow(disk(60),48);
+ const single=require('../engine.js')().processLow(disk(60),48,()=>{},{mode:'legacy-csi'});
  assert.equal(single.levels.length,1);assert.ok(single.levels[0].audit.triangles<=48);
  assert.ok(single.levels[0].mesh.lowBudgetReport);
 }finally{require.cache[surfacePath].exports=surfaceFactory;}

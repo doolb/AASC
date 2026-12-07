@@ -308,7 +308,7 @@ function untangle(mesh,progress){const m=structuredClone(mesh),D=E.bounds(m).dia
         for(const q of candidates){const x=M.map(row=>Math.round(dot(row,q)));if(x.every(v=>v>=1)&&rows.every(row=>Math.abs(dot(row,x))<1e-7)&&faceCount(plans,x)*2<=limit&&widthCountsValid(plans,x))return {x,M,free};}
       }return null;
     }
-    let queue=[lists.map(()=>0)],seen=new Set(),found=null,attempts=0;for(;attempts<1000&&queue.length;attempts++){queue.sort((a,b)=>a.reduce((sum,v,i)=>sum+lists[i][v].score,0)-b.reduce((sum,v,i)=>sum+lists[i][v].score,0));const index=queue.shift(),plans=lists.map((l,i)=>l[index[i]]),solution=solve(plans);if(solution){found={plans,...solution};break;}for(let i=0;i<index.length;i++)if(index[i]+1<lists[i].length){const next=index.slice();next[i]++;const k=next.join(':');if(!seen.has(k)){seen.add(k);queue.push(next);}}}
+    let queue=[lists.map(()=>0)],seen=new Set(),found=null,attempts=0;const planDeadline=Date.now()+2500;for(;attempts<1000&&queue.length&&Date.now()<planDeadline;attempts++){queue.sort((a,b)=>a.reduce((sum,v,i)=>sum+lists[i][v].score,0)-b.reduce((sum,v,i)=>sum+lists[i][v].score,0));const index=queue.shift(),plans=lists.map((l,i)=>l[index[i]]),solution=solve(plans);if(solution){found={plans,...solution};break;}for(let i=0;i<index.length;i++)if(index[i]+1<lists[i].length){const next=index.slice();next[i]++;const k=next.join(':');if(!seen.has(k)){seen.add(k);queue.push(next);}}}
     if(!found){
       const error=Error('当前CSI分区不能在三角面预算内协调纵横面带，请提高上限或调整分区。');
       error.code='CSI_STRIP_BUDGET';
