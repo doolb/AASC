@@ -3987,3 +3987,36 @@ projectNativeDefaultProsody(classified, syllables, { normalizedOrigins, quotePat
   构造 0fb704 第 3 阶段 silenceWords 时，已有 kind=3 静音词标记 special = true，避免重复插入
   返回 stage0Silences（全部首阶段插入的 kind=3 索引，含首静音与句中内嵌停顿）与 words（过滤所有插入的 kind=3）
 ```
+
+### 域专属 FCS 发音规则表、空发音静音词与单字“一”跨词小数伪代码
+
+```text
+loadNativePronunciationRules(directory):
+  加载默认表 MSTTSLocZhCN.dat 的 FCS (1be649e8... / 9e693c4a...)
+  同时按需加载域表：address -> ZhCN.address.dat、name -> ZhCN.name.dat、message -> ZhCN.message.dat
+  挂载 table.scoped = Map<domain, fcsTable>
+
+createNativePronunciationRuleEngine.prepare(words, tagged):
+  对每个 kind === 0 的词 word：
+    domain = word.attribute 以 'sp:' 开头 ? word.attribute.slice(3) : null
+    scopedTable = domain ? table.scoped?.get(domain) : null
+    scopedKey = scopedTable ? scopedTable.lookup(word.text) : -1
+    若 scopedKey >= 0:
+      activeTable = scopedTable; activeKey = scopedKey; activeSource = 14
+    否则:
+      activeTable = table; activeKey = table.lookup(word.text); activeSource = 13
+    若 activeKey < 0: 保持原发音
+    rule = activeTable.findRule(activeKey, provider)
+    若 !rule: 保持原发音（域表有键时不回退默认表）
+    若 rule.value === '':
+      working[index].phones = null
+      返回 { phones: null, source: activeSource, ruleIndex: rule.index, attributes }
+    否则按 converter.convert(rule.value, 384) 写入新发音与 activeSource
+
+native_han_phone_codec.encode(text, part, followingTone, primaryNonHan, { beforeChars, afterChars, scope }):
+  若 !primaryNonHan && text === '一':
+    若 /[零一二三四五六七八九十][点點]$/.test(beforeChars) || /^[点點][零一二三四五六七八九十]/.test(afterChars):
+      tones = [1]
+    否则:
+      tones = yiBuToneSandhi([{ text, type: 0, language: 2052, scope }], third, followingTone)
+```

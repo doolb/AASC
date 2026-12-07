@@ -21,8 +21,10 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    if(word.text!==origins[index].text||word.tag!==classified[index].tag||word.text!==classified[index].text)throw invalid();
    const initial=result.tagged[index],pronunciation=result.pronunciations[index];
    if(!initial||initial.word!==word.text||initial.tag!==word.tag||!pronunciation||pronunciation.word!==word.text||pronunciation.tag!==word.tag||pronunciation.initialPhones!==initial.phones)throw invalid();
-   if(classified[index].kind===1||pronunciation.phones===null&&/^[\p{P}\p{S}]+$/u.test(word.text)){
-    if(initial.phones!==null||pronunciation.phones!==null)throw invalid();return null;
+   if(classified[index].kind===1||pronunciation.phones===null&&(/^[\p{P}\p{S}]+$/u.test(word.text)||[13,14].includes(pronunciation.source))){
+    if(classified[index].kind===1&&(initial.phones!==null||pronunciation.phones!==null))throw invalid();
+    if(classified[index].kind!==1&&pronunciation.phones!==null)throw invalid();
+    return null;
    }
    if(classified[index].kind!==0)throw invalid();
    if(word.english===true){
@@ -39,7 +41,12 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    if(!backend||backend.status!==0||backend.truncated||!Array.isArray(backend.ids)||!backend.ids.length)throw invalid();
    return {...part,english:false,primaryLatin:primaryNonHan,syllableCount:part.syllables.length,backendIds:[...backend.ids]};
   });
-  const prosodyInput=classified.map((word,index)=>origins[index].inlineBreakMs>0?{...word,inlineBreakMs:origins[index].inlineBreakMs}:word);
+  const prosodyInput=classified.map((word,index)=>{
+   const extra={};
+   if(origins[index].inlineBreakMs>0)extra.inlineBreakMs=origins[index].inlineBreakMs;
+   if(parts[index]===null&&word.kind===0&&[13,14].includes(result.pronunciations[index].source))extra.fcsSilent=true;
+   return Object.keys(extra).length?{...word,...extra}:word;
+  });
   const prosody=projectNativeDefaultProsody(prosodyInput,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig}),ids=[bos,start],toneGroups=[],words=[];
   for(let index=0;index<parts.length;index++){
    const part=parts[index],word=result.words[index];

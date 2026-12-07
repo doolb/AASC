@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 还原域专属 FCS 发音规则表（`ZhCN.address.dat` / `ZhCN.name.dat` / `ZhCN.message.dat`）、FCS 空发音静音词与单字“一”跨词小数变调规则。
+  - `language_resources.mjs` & `native_pronunciation_rules.mjs`：按原 `0x18019b476..0x18019b558` 加载 `address`/`name`/`message` 域专属 FCS 规则表（`source=14`），域表存在键时优先执行且不回退默认表；同时支持 `rule.value === ''` 空发音规则生成静音词（如 `增速-12.5%~+8.3%` 中的 `#负数标识#`）。
+  - `native_mixed_context_encoder.mjs` & `native_default_prosody.mjs`：支持 FCS 空发音静音词（`kind=0, syllables=0, fcsSilent=true`）。
+  - `native_han_phone_codec.mjs`：精确限定单字 `一` 跨词固定第一声仅在邻接小数点 `<digit>点` / `点<digit>` 时生效，修复 `1号院`（`yi2`）与 `192.168.1.100`（`192` 的 `yi4` 与 `.1` 的 `yi1`）。
+  - 验证通过：第二批 6 组高难度真实场景（`reference-w56BHk`、`reference-aEEDfN`、`reference-sPMAUO`、`reference-cJnX9L`、`reference-hSy87p`、`reference-qtkBXv`）**6/6** 全阶段严格一致；第一批 4 场景 **4/4**、188 基线 **188/188**、6 组英文 **6/6**、5 组首停顿 **5/5**、Python **32/32**、Node **459/459**、AASC HTTP **10/10**、内置任务 **6/6** 及正式模型 **115 次真实合成**（`.cache/service-pI3f2D`）全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 还原 TN 规范化内嵌 `[break=Nms]` 静音词展开与句中停顿全链路（打通电话号码 `400-800-1234` 与长编号 `2026001`）。
   - `native_normalized_origins.mjs` / `native_post_pipeline.mjs`：新增 `stripNativeInlineBreaks` 剥离独立或粘连词尾的 `[break=<N>ms]` 标记，将停顿时长 `inlineBreakMs` 附加到紧邻前词，保持 POS 规范化子词分组完整性的同时在默认韵律清零该前词 `guardA`。
   - `native_default_prosody.mjs` / `native_mixed_context_encoder.mjs`：在 `0fb704` 首阶段除首静音外按 `inlineBreakMs` 插入句中 `kind=3` 静音词，并标记前词 `hasBreakFlag=1` 经 `0dd694`（`applyNativeBreakFlag`）输出 `state=4, level=4`（声学 `br3`）；第 3 阶段静音投影对已有 `kind=3` 标 `special=true` 避免重复插入。

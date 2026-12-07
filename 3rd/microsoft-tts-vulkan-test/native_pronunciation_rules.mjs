@@ -3,10 +3,22 @@ import {loadLanguageResource} from './language_resources.mjs';
 import {parseNativeFcsTable} from './native_kind_table.mjs';
 const invalid=()=>new Error('原上下文发音规则输入无效或未覆盖');
 const uncovered=()=>Object.assign(new Error('原上下文发音属性未覆盖'),{code:'NATIVE_PRONUNCIATION_ATTRIBUTE_UNCOVERED'});
+const FCS_TYPE='1be649e8760dee41bb54e3250cfd21c3',FCS_INSTANCE='9e693c4a5842584f81d2b7361b927eff';
+const DOMAIN_CONTAINERS=Object.freeze([['address','ZhCN.address.dat'],['name','ZhCN.name.dat'],['message','ZhCN.message.dat']]);
 export function loadNativePronunciationRules(directory){
-  const bytes=loadLanguageResource(directory,'MSTTSLocZhCN.dat','1be649e8760dee41bb54e3250cfd21c3','9e693c4a5842584f81d2b7361b927eff',4*1024*1024);
+  const bytes=loadLanguageResource(directory,'MSTTSLocZhCN.dat',FCS_TYPE,FCS_INSTANCE,4*1024*1024);
   if(!bytes)return null;const table=parseNativeFcsTable(bytes,{resultType:1});
-  if(table.attributeCount!==27)throw invalid();return table;
+  if(table.attributeCount!==27)throw invalid();
+  // 原 0x18019b495 [rbx+0x1958] 域专属 FCS 发音规则表（address/name/message）。
+  const scoped=new Map();
+  for(const [domain,container] of DOMAIN_CONTAINERS){
+    const domainBytes=loadLanguageResource(directory,container,FCS_TYPE,FCS_INSTANCE,4*1024*1024);
+    if(!domainBytes)continue;
+    const domainTable=parseNativeFcsTable(domainBytes,{resultType:1});
+    if(domainTable.attributeCount!==27)throw invalid();
+    scoped.set(domain,domainTable);
+  }
+  return Object.freeze({...table,scoped});
 }
 /** 原19b720的普通词文本、长度、词性及常量属性；未恢复的发音/实体属性明确拒绝。 */
 export function createNativePronunciationAttributes(words,current,definitions,phoneNames=null){
@@ -63,16 +75,26 @@ export function createNativePronunciationRuleEngine({table,definitions,converter
     return words.map((word,index)=>{
       const initial=tagged[index];
       if(!word||!initial||initial.word!==word.text||initial.tag!==word.tag||initial.phones!==null&&typeof initial.phones!=='string'||word.language!==2052||![0,1].includes(word.kind)||word.normalSkip!==0||word.sourceSpanNodes!==0)throw invalid();
-      const key=word.kind===0?table.lookup(word.text):-1,attributes=[],base={word:word.text,tag:word.tag,initialPhones:Object.hasOwn(initial,'initialPhones')?initial.initialPhones:initial.phones,phones:initial.phones,source:initial.source??null,...(initial.fallback?{fallback:initial.fallback}:{}),ruleIndex:null,attributes};
+      const domain=word.kind===0&&typeof word.attribute==='string'&&word.attribute.startsWith('sp:')?word.attribute.slice(3):null;
+      const scopedTable=domain&&table.scoped instanceof Map?table.scoped.get(domain)??null:null;
+      const scopedKey=scopedTable?scopedTable.lookup(word.text):-1;
+      const activeTable=scopedKey>=0?scopedTable:table;
+      const activeKey=scopedKey>=0?scopedKey:(word.kind===0?table.lookup(word.text):-1);
+      const activeSource=scopedKey>=0?14:13;
+      const attributes=[],base={word:word.text,tag:word.tag,initialPhones:Object.hasOwn(initial,'initialPhones')?initial.initialPhones:initial.phones,phones:initial.phones,source:initial.source??null,...(initial.fallback?{fallback:initial.fallback}:{}),ruleIndex:null,attributes};
       const finish=value=>Object.freeze({...value,attributes:Object.freeze(attributes)});
-      if(word.kind!==0||key<0)return finish(base);
+      if(word.kind!==0||activeKey<0)return finish(base);
       const provider=createNativePronunciationAttributes(working,index,definitions,phoneNames);
-      const rule=table.findRule(key,(attribute)=>{const value=provider(attribute);attributes.push(Object.freeze({attribute,value}));return value;});
+      const rule=activeTable.findRule(activeKey,(attribute)=>{const value=provider(attribute);attributes.push(Object.freeze({attribute,value}));return value;});
       if(!rule)return finish(base);
+      if(rule.value===''){
+        working[index].phones=null;
+        return finish({...base,phones:null,source:activeSource,ruleIndex:rule.index});
+      }
       const converted=converter.convert(rule.value,384);
       if(!converted||converted.status!==0||converted.truncated||!Array.isArray(converted.ids)||!converted.ids.length||converted.ids.length>383||converted.ids.some(id=>!Number.isInteger(id)||id<1||id>65535))throw invalid();
       const phones=String.fromCharCode(...converted.ids);working[index].phones=phones;
-      return finish({...base,phones,source:13,ruleIndex:rule.index});
+      return finish({...base,phones,source:activeSource,ruleIndex:rule.index});
     });
   }});
 }

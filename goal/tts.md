@@ -1,6 +1,6 @@
 # 独立 CPU 微软 TTS：完整复刻 Wine 晓晓并接入 AASC
 
-更新时间：2026-12-07。最新已推送检查点：`490776403`（远端 `origion/master`）。
+更新时间：2026-12-07。最新已推送检查点：`bfdde6a7a`（远端 `origion/master`）。
 
 ## 目标与当前判断
 
@@ -10,10 +10,10 @@
 
 | 剩余块 | 具体缺口 | 当前进度 |
 |---|---|---|
-| 1. 任意文本及完整规范化 | 剩余复杂实体作用域/注解/附加识别器、非拉丁较新 Unicode 词典折叠、未知词边界 | **超 1024 字符长文本原生链已贯通**（最高 8192 字符 / 256 段 / 16384 总音素）；已还原**TN 内嵌 `[break=Nms]` 静音词展开**（电话号码/长编号）、非实体含数字词 `sp:default` 规范化、非汉字无候选跨语言 POS 回退与单字 `一` 跨词小数变调；新增 4 组高密度日常场景（`reference-3dxLsw`、`reference-9BjCUr`、`reference-EfxONF`、`reference-9q0NGF`）**4/4** + 6 组新英文 **6/6** + 5 组符号/长单段 **5/5** + 188 基线 **188/188** 全部严格通过 |
+| 1. 任意文本及完整规范化 | 剩余复杂实体作用域/注解/附加识别器、非拉丁较新 Unicode 词典折叠、未知词边界 | **超 1024 字符长文本原生链已贯通**（最高 8192 字符 / 256 段 / 16384 总音素）；已还原**域专属 FCS 规则表（`address`/`name`/`message`）**、FCS 空发音静音词（`#负数标识#`）、**TN 内嵌 `[break=Nms]` 静音词展开**、非实体含数字词 `sp:default` 规范化、非汉字无候选跨语言 POS 回退与单字 `一` 跨词小数变调；新增 10 组高密度/极限日常场景 **10/10** + 6 组新英文 **6/6** + 5 组符号/长单段 **5/5** + 188 基线 **188/188** 全部严格通过 |
 | 2. 完整韵律与停顿 | `0ddcc8` 非默认 style、真实 SSML `<break>` / 词组 / 非零状态锁同次 Wine 采集核验、其他 DOM/SSML 分段模式及语速边界 | 首停顿与**后续 `0fb704` 静音词位置/时长**已从 `2052.INI` 独立加载并在每段 4 阶段严格核验通过；**`0dca80` 核心 6 子函数**（`0dcd40`/`0dd1ec`/`0dd92c`/`0dd7b0`/`0dd694`/`0de1a4`）与标点链非零状态锁已独立复刻并接入默认韵律链 |
 | 3. 声学数值、流式性能和质量 | 编码器时长预测、解码/声码器差异；听感/ASR 和长期性能 | **`StreamingConv` 已升级为 $O(N)$ 滑动窗口**，消除解码器 $O(N^2)$ 历史重复计算（71/71 真实 WAV 逐字节一致，148 字长单段 29.16s 耗时 3832ms→2859ms）；仍有约 ±300/600 采样及同长波形差异（主因已排除的 Windows 16 位饱和量化乘加），模型输入一致不等于音频等价 |
-| 4. 最终替换验收 | 在上述修复后扩大任意文本、全语速、持续并发、断连、故障恢复及原客户端回归，再决定默认切换 | 最新版本 **109 次真实合成**（含 4 组高密度日常场景 + 1064 字符混语长文）、并发、长文本与故障恢复测试通过；默认仍 Wine，CPU 仍 experimental |
+| 4. 最终替换验收 | 在上述修复后扩大任意文本、全语速、持续并发、断连、故障恢复及原客户端回归，再决定默认切换 | 最新版本 **115 次真实合成**（含 10 组高密度/极限日常场景 + 1064 字符混语长文）、并发、长文本与故障恢复测试通过；默认仍 Wine，CPU 仍 experimental |
 
 ## 必须保持的约束
 
@@ -32,6 +32,7 @@
 
 远端为 `origion`，不要误拼为 origin。
 
+- `bfdde6a7a` — `Restore native TTS 0dca80 stages, non-NE sp:default, cross-POS fallback, and inline TN breaks`
 - `490776403` — `Extend native TTS plain path beyond 1024 chars and optimize StreamingConv to O(N)`
 - `d4edc621` — `Restore native TTS TN tie-break, FCS 0x19c2c8 case-class, spoken symbols, and 500-char segments`
 - `bbcb5ec6` — `Restore native TTS 2052.INI silence config and subsequent 0fb704 silence projection`
@@ -44,8 +45,8 @@
 ## 已提交版本的验证证据（本轮更新 2026-12-07）
 
 - 单元测试：Python **32/32**、Node **459/459** 通过；AASC HTTP **10/10**、内置任务 **6/6** 通过。
-- 正式模型服务回归（`npm run test:tts-cpu:real`）：**109 次真实合成**通过（含 4 组高密度日常场景、1064 字符 / 101.3 秒混语长文、12 并发、6 英文并发、74.5 秒长音频、活跃断连恢复、原生强杀恢复及 AASC 原客户端；输出目录 `.cache/service-BuiZJP`）。
-- 4 组高密度日常场景真实 Wine 全阶段对照：**4/4** 严格通过（`reference-3dxLsw` 电话/订单号/内嵌 `[break=100ms]`、`reference-9BjCUr` 英文序数/撇号/连字符/斜杠/版本号、`reference-EfxONF` 多音字/儿化/轻声/一不、`reference-9q0NGF` 中文引号/书名号/破折号/省略号/换行）。
+- 正式模型服务回归（`npm run test:tts-cpu:real`）：**115 次真实合成**通过（含 10 组高密度/极限日常场景、1064 字符 / 101.3 秒混语长文、12 并发、6 英文并发、74.5 秒长音频、活跃断连恢复、原生强杀恢复及 AASC 原客户端；输出目录 `.cache/service-pI3f2D`）。
+- 10 组高密度/极限日常场景真实 Wine 全阶段对照：**10/10** 严格通过（含地址/门牌/航班/高铁/时间区间 `reference-w56BHk`、千分位/负数/范围/比率/单位 `reference-aEEDfN`、带参数 IP URL/路径 `reference-sPMAUO`、C++/Node.js/重音英文 `reference-cJnX9L`、全角英数/不等式 `reference-hSy87p`、体育比分/大数字 `reference-qtkBXv`、电话/订单号/内嵌 `[break=100ms]` `reference-3dxLsw`、英文序数/撇号/连字符/斜杠/版本号 `reference-9BjCUr`、多音字/儿化/轻声/一不 `reference-EfxONF`、中文引号/书名号/破折号/省略号/换行 `reference-9q0NGF`）。
 - 超 1024 字符真实 Wine 完整请求对照：`reference-9xoCs0`（14 段 / 1064 码元 / 1778 编码器 ID / 56 次 `0fb704` 静音 / 5474 条大小写与 POS 事件）经 `compare:plain-request-encoder` 全阶段逐项一致。
 - 既有 188 份基线参考：**188/188** 通过（57 汉字、20 数字、74 英文、37 混语）。
 - 6 组新英文完整请求对照：**6/6** 通过：
