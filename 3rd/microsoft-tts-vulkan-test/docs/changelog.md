@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-07] 完成全语速 `-10..10`（全部 21 档）多段中英混语独立 CPU 服务与 Wine 端到端对比验收，并将全 21 档语速曲线校验接入正式集成测试。
+  - 采集 `今天天气很好，欢迎来到这里。Hello world, 2026年12月7日！` 全 21 档 Wine 参考（`.cache/rate-e2e-UitFES`），确认 21 档编码器输入与 `speed=0` 完全一致、全部 21 档 WAV `fmt ` 头部与 Wine 逐档一致。
+  - 独立 CPU 服务全 21 档输出与 Wine 逐档对比：`-10..-7` 均与原版一致钳位至 1/3 倍速（Wine 17.3386s / CPU 17.3747s），`-7..10` 严格单调加速（至 `speed=10` Wine 2.8813s / CPU 2.8875s），全 21 档相对时长差稳定在 `+0.09%..+0.26%`（对应 `speed=0` 时因已排除的 16 位饱和乘加多 1 帧 12.5ms 按各档倍速等比缩放）。
+  - `3rd/tts-server/tests/tts-cpu.integration.js` 将语速校验由 5 档扩展至全部 21 档 `-10..10`，正式模型服务回归 **137 次真实合成**（`.cache/service-7OWAG3`）全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 完成第三批 6 组真实场景 Wine 对照，修正 FCS 空词无符号类别、`ZhCN.mixlingual.dat` 单字符符号回退（`@`）及 `0dd1ec` 换行分段状态校验。
   - `native_pronunciation_rules.mjs` & `tests/test_native_pronunciation_rules.mjs`：将 `0x18019c2c8` 空词大小写类别由 `-1` 对齐为原 DLL `uint32` `0xffffffff`（`4294967295`）。
   - `native_kind_request.mjs`、`native_english_word_encoder.mjs`、`native_mixlingual_encoder.mjs`：对主 ZhCN 词典无读音但命中 `ZhCN.mixlingual.dat` 的单字符符号词（如 `2560×1440@144Hz` 中的 `@`→`at`）走混语编码，不影响未命中符号（如 `AI/ML` 中的 `/`）。

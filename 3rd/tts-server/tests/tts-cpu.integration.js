@@ -119,8 +119,10 @@ async function main() {
       if (!index) baseline = audio;
     }
     const speeds = {};
-    for (const speed of [-10, -5, 0, 5, 10]) speeds[speed] = (await synth('你好，这是语速测试。', speed)).record.seconds;
-    assert.ok(speeds[-10] > speeds[-5] && speeds[-5] > speeds[0] && speeds[0] > speeds[5] && speeds[5] > speeds[10]);
+    for (let speed = -10; speed <= 10; speed += 1) speeds[speed] = (await synth('你好，这是语速测试。', speed)).record.seconds;
+    // 原 Wine/Sonic 在 speed <= -7 时统一钳位至 1/3 倍速，-7..10 严格单调加速。
+    for (const speed of [-10, -9, -8]) assert.equal(speeds[speed], speeds[-7]);
+    for (let speed = -7; speed < 10; speed += 1) assert.ok(speeds[speed] > speeds[speed + 1], `语速 ${speed} 应慢于 ${speed + 1}`);
     report.speedDurations = speeds;
     const multiSpeeds={};
     for(const speed of [-10,-5,0,5,10])multiSpeeds[speed]=(await synth('你好。世界。',speed)).record.seconds;
