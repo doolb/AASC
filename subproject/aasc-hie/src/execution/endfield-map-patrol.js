@@ -192,7 +192,9 @@ export async function withEndfieldMapSession({ remote, tracker, map, minimap = f
         receipt.verification = movement;
         return receipt;
       }
-      const checkpoint = !minimap || !minimapLocalizer.transform || trackingLost || !miniFix
+      const estimatedPolygon = miniFix ? lookup(miniFix.position) : undefined;
+      const estimatedOutside = !estimatedPolygon || (estimatedPolygon !== step.from && estimatedPolygon !== step.next);
+      const checkpoint = !minimap || !minimapLocalizer.transform || trackingLost || !miniFix || estimatedOutside
         || movement.status !== 'progress' || target === 'frontier-probe' || target === 'frontier-return';
       let observation = miniFix;
       if (checkpoint) {
@@ -205,6 +207,10 @@ export async function withEndfieldMapSession({ remote, tracker, map, minimap = f
         }
         observation = localizer.update(fix, map);
         receipt.localizationMethod = 'map';
+        if (miniFix) {
+          receipt.minimapEstimate = miniFix.position;
+          receipt.mapCorrectionDistance = length(subtract(observation.position, miniFix.position));
+        }
         if (minimap && !minimapLocalizer.transform && !trackingLost && movement.status === 'progress') {
           minimapLocalizer.calibrate(movement, start, observation.position);
         }
