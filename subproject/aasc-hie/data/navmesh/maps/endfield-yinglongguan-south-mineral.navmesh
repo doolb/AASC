@@ -1,0 +1,501 @@
+{
+  "schemaVersion": 2,
+  "mapId": "endfield-yinglongguan-south-mineral",
+  "spaceModel": "moba-25d",
+  "revision": 1,
+  "coordinateSystem": {
+    "horizontal": [
+      "x",
+      "z"
+    ],
+    "up": "y"
+  },
+  "projection": {
+    "kind": "fixed-map-image",
+    "region": "武陵 / 应龙关",
+    "width": 960,
+    "height": 600,
+    "sourceWidth": 1280,
+    "sourceHeight": 800,
+    "units": "map-pixel",
+    "xDirection": "right",
+    "zDirection": "down",
+    "zoom": "lowest",
+    "hasCalibratedHeight": false
+  },
+  "landmarks": [
+    {
+      "id": "rare-mineral-zone",
+      "label": "应龙关南侧稀有矿物区",
+      "position": {
+        "x": 536,
+        "z": 384
+      },
+      "type": "map-anchor",
+      "resource": {
+        "label": "中黯石",
+        "routeWaypointIds": [
+          "mine-east",
+          "mine-west"
+        ],
+        "interaction": "普通攻击后按 F 或核对自动拾取"
+      }
+    },
+    {
+      "id": "shidong-cliff-beacon",
+      "label": "石涧崖东南传送点图标",
+      "position": {
+        "x": 612,
+        "z": 371
+      },
+      "type": "map-anchor"
+    },
+    {
+      "id": "origin",
+      "position": {
+        "x": 538,
+        "z": 353
+      },
+      "type": "route-waypoint"
+    },
+    {
+      "id": "first-bend",
+      "position": {
+        "x": 535,
+        "z": 358
+      },
+      "type": "route-waypoint"
+    },
+    {
+      "id": "mine-edge",
+      "position": {
+        "x": 534,
+        "z": 370
+      },
+      "type": "route-waypoint"
+    },
+    {
+      "id": "mine-east",
+      "position": {
+        "x": 538,
+        "z": 378
+      },
+      "type": "route-waypoint",
+      "label": "中黯石矿区东侧接近点"
+    },
+    {
+      "id": "mine-west",
+      "position": {
+        "x": 533,
+        "z": 379
+      },
+      "type": "route-waypoint",
+      "label": "中黯石矿区西侧接近点"
+    },
+    {
+      "id": "glowbug-water",
+      "position": {
+        "x": 535,
+        "z": 359
+      },
+      "label": "萤壳虫 · 水边",
+      "type": "resource",
+      "interaction": "F"
+    },
+    {
+      "id": "glowbug-rock",
+      "position": {
+        "x": 537,
+        "z": 362
+      },
+      "label": "萤壳虫 · 岩脚",
+      "type": "resource",
+      "interaction": "F"
+    }
+  ],
+  "motionSamples": [],
+  "sourceSessions": [
+    {
+      "id": "endfield-yinglongguan-south-2026-12-07",
+      "date": "2026-12-07",
+      "timeZone": "Asia/Shanghai",
+      "platform": "windows",
+      "surveyMethod": "reviewed-fixed-map-frames",
+      "routeWaypointIds": [
+        "origin",
+        "first-bend",
+        "mine-edge",
+        "mine-east",
+        "mine-west",
+        "glowbug-water",
+        "glowbug-rock",
+        "origin"
+      ],
+      "collection": [
+        {
+          "resource": "中黯石",
+          "site": "rare-mineral-zone",
+          "observedAvailability": {
+            "before": 4,
+            "after": 0,
+            "capacity": 8
+          },
+          "verifiedPickupMinimum": 2,
+          "evidence": [
+            {
+              "type": "pickup-toast",
+              "count": 1,
+              "frameSha256": "4b30292175b1d289336748efae1ba694fe2164e84ee7a1314506847832d9fe9a"
+            },
+            {
+              "type": "inventory-delta",
+              "before": 60,
+              "after": 61,
+              "beforeFrameSha256": "6f6da36e26427bdc29d40f47eda6e7dd121c21ec0ab26ef560d379584df6ab6c",
+              "afterFrameSha256": "a77a382df611e8d9eb8da4d342a7847fda1c4322bd9c57d4172e59c029e1764a"
+            }
+          ]
+        },
+        {
+          "resource": "萤壳虫",
+          "verifiedPickupMinimum": 6,
+          "evidence": [
+            {
+              "type": "pickup-toast",
+              "site": "glowbug-water",
+              "count": 3,
+              "frameSha256": "571eba00b9f108e3c230ccb5029e33ee186f09e706218e0731428289966b7622"
+            },
+            {
+              "type": "pickup-toast",
+              "site": "glowbug-rock",
+              "count": 3,
+              "frameSha256": "0769e3da0b805ccf599e7de51b922437d871db9d9604e754123f16bd7170b416"
+            }
+          ]
+        }
+      ],
+      "returnedToOrigin": {
+        "position": {
+          "x": 538,
+          "z": 354
+        },
+        "distanceInMapPixels": 1,
+        "arrivalRadius": 2
+      }
+    }
+  ],
+  "tiles": [
+    {
+      "id": "tile-0-0",
+      "version": 1,
+      "spaceModel": "moba-25d",
+      "coordinateSystem": {
+        "horizontal": [
+          "x",
+          "z"
+        ],
+        "up": "y"
+      },
+      "cellSize": 4,
+      "sourcePointCount": 14,
+      "confidence": 0.8107142857142859,
+      "vertices": [
+        {
+          "x": 532,
+          "z": 352,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 352,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 356,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 356,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 352,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 356,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 360,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 360,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 364,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 364,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 360,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 364,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 368,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 368,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 372,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 372,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 376,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 376,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 372,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 376,
+          "y": 0
+        },
+        {
+          "x": 536,
+          "z": 380,
+          "y": 0
+        },
+        {
+          "x": 532,
+          "z": 380,
+          "y": 0
+        },
+        {
+          "x": 540,
+          "z": 380,
+          "y": 0
+        }
+      ],
+      "polygons": [
+        {
+          "id": "poly:133:88",
+          "vertices": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "neighbors": [
+            "poly:134:88",
+            "poly:133:89"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.65
+        },
+        {
+          "id": "poly:134:88",
+          "vertices": [
+            1,
+            4,
+            5,
+            2
+          ],
+          "neighbors": [
+            "poly:133:88"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.9
+        },
+        {
+          "id": "poly:133:89",
+          "vertices": [
+            3,
+            2,
+            6,
+            7
+          ],
+          "neighbors": [
+            "poly:133:88",
+            "poly:133:90"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.9
+        },
+        {
+          "id": "poly:133:90",
+          "vertices": [
+            7,
+            6,
+            8,
+            9
+          ],
+          "neighbors": [
+            "poly:134:90",
+            "poly:133:89",
+            "poly:133:91"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.65
+        },
+        {
+          "id": "poly:134:90",
+          "vertices": [
+            6,
+            10,
+            11,
+            8
+          ],
+          "neighbors": [
+            "poly:133:90"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.9
+        },
+        {
+          "id": "poly:133:91",
+          "vertices": [
+            9,
+            8,
+            12,
+            13
+          ],
+          "neighbors": [
+            "poly:133:90",
+            "poly:133:92"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.65
+        },
+        {
+          "id": "poly:133:92",
+          "vertices": [
+            13,
+            12,
+            14,
+            15
+          ],
+          "neighbors": [
+            "poly:133:91",
+            "poly:133:93"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.9
+        },
+        {
+          "id": "poly:133:93",
+          "vertices": [
+            15,
+            14,
+            16,
+            17
+          ],
+          "neighbors": [
+            "poly:134:93",
+            "poly:133:92",
+            "poly:133:94"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.65
+        },
+        {
+          "id": "poly:134:93",
+          "vertices": [
+            14,
+            18,
+            19,
+            16
+          ],
+          "neighbors": [
+            "poly:133:93",
+            "poly:134:94"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.65
+        },
+        {
+          "id": "poly:133:94",
+          "vertices": [
+            17,
+            16,
+            20,
+            21
+          ],
+          "neighbors": [
+            "poly:134:94",
+            "poly:133:93"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.9
+        },
+        {
+          "id": "poly:134:94",
+          "vertices": [
+            16,
+            19,
+            22,
+            20
+          ],
+          "neighbors": [
+            "poly:133:94",
+            "poly:134:93"
+          ],
+          "region": "walkable",
+          "cost": 1,
+          "confidence": 0.9
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-12-07T07:27:05.649Z"
+}

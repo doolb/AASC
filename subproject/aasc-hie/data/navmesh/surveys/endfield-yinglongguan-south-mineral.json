@@ -1,0 +1,329 @@
+{
+  "builderOptions": {
+    "cellSize": 4,
+    "spaceModel": "moba-25d",
+    "walkableLabels": [
+      "walkable"
+    ]
+  },
+  "projection": {
+    "kind": "fixed-map-image",
+    "region": "武陵 / 应龙关",
+    "width": 960,
+    "height": 600,
+    "sourceWidth": 1280,
+    "sourceHeight": 800,
+    "units": "map-pixel",
+    "xDirection": "right",
+    "zDirection": "down",
+    "zoom": "lowest",
+    "hasCalibratedHeight": false
+  },
+  "landmarks": [
+    {
+      "id": "rare-mineral-zone",
+      "label": "应龙关南侧稀有矿物区",
+      "position": {
+        "x": 536,
+        "z": 384
+      },
+      "type": "map-anchor",
+      "resource": {
+        "label": "中黯石",
+        "routeWaypointIds": [
+          "mine-east",
+          "mine-west"
+        ],
+        "interaction": "普通攻击后按 F 或核对自动拾取"
+      }
+    },
+    {
+      "id": "shidong-cliff-beacon",
+      "label": "石涧崖东南传送点图标",
+      "position": {
+        "x": 612,
+        "z": 371
+      },
+      "type": "map-anchor"
+    },
+    {
+      "id": "origin",
+      "position": {
+        "x": 538,
+        "z": 353
+      },
+      "type": "route-waypoint"
+    },
+    {
+      "id": "first-bend",
+      "position": {
+        "x": 535,
+        "z": 358
+      },
+      "type": "route-waypoint"
+    },
+    {
+      "id": "mine-edge",
+      "position": {
+        "x": 534,
+        "z": 370
+      },
+      "type": "route-waypoint"
+    },
+    {
+      "id": "mine-east",
+      "position": {
+        "x": 538,
+        "z": 378
+      },
+      "type": "route-waypoint",
+      "label": "中黯石矿区东侧接近点"
+    },
+    {
+      "id": "mine-west",
+      "position": {
+        "x": 533,
+        "z": 379
+      },
+      "type": "route-waypoint",
+      "label": "中黯石矿区西侧接近点"
+    },
+    {
+      "id": "glowbug-water",
+      "position": {
+        "x": 535,
+        "z": 359
+      },
+      "label": "萤壳虫 · 水边",
+      "type": "resource",
+      "interaction": "F"
+    },
+    {
+      "id": "glowbug-rock",
+      "position": {
+        "x": 537,
+        "z": 362
+      },
+      "label": "萤壳虫 · 岩脚",
+      "type": "resource",
+      "interaction": "F"
+    }
+  ],
+  "observations": [
+    {
+      "id": "origin",
+      "position": {
+        "x": 538,
+        "z": 353
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "7e9dd5480e0dcd2476eca0b28245a73d438b09f27ab7fc51ad354ef80b7b6892"
+    },
+    {
+      "id": "first-bend",
+      "position": {
+        "x": 535,
+        "z": 358
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "62c2db07425c1547b4739be0fd7f0499fa7bc789c2bd22c89ebf1cc9dd1b9316"
+    },
+    {
+      "id": "mine-edge",
+      "position": {
+        "x": 534,
+        "z": 370
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "83882774481f65600b05c8d2af7ed8dfac20bfdbf448e8d499d36df5b818c7ce"
+    },
+    {
+      "id": "mine-east",
+      "position": {
+        "x": 538,
+        "z": 378
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "6f6da36e26427bdc29d40f47eda6e7dd121c21ec0ab26ef560d379584df6ab6c"
+    },
+    {
+      "id": "mine-west",
+      "position": {
+        "x": 533,
+        "z": 379
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "a77a382df611e8d9eb8da4d342a7847fda1c4322bd9c57d4172e59c029e1764a"
+    },
+    {
+      "position": {
+        "x": 535.8,
+        "z": 355.8
+      },
+      "region": "walkable",
+      "method": "interpolated-walked-corridor",
+      "confidence": 0.65
+    },
+    {
+      "position": {
+        "x": 535,
+        "z": 362
+      },
+      "region": "walkable",
+      "method": "interpolated-walked-corridor",
+      "confidence": 0.65
+    },
+    {
+      "position": {
+        "x": 534.5,
+        "z": 366
+      },
+      "region": "walkable",
+      "method": "interpolated-walked-corridor",
+      "confidence": 0.65
+    },
+    {
+      "position": {
+        "x": 535,
+        "z": 373
+      },
+      "region": "walkable",
+      "method": "interpolated-walked-corridor",
+      "confidence": 0.65
+    },
+    {
+      "position": {
+        "x": 537,
+        "z": 375
+      },
+      "region": "walkable",
+      "method": "interpolated-walked-corridor",
+      "confidence": 0.65
+    },
+    {
+      "id": "return-midpoint",
+      "position": {
+        "x": 533,
+        "z": 371
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "fc82fa6fadada43a9baa6022da68f79276e3ad30af9d38cf1b8f8716ea353175"
+    },
+    {
+      "id": "glowbug-water",
+      "position": {
+        "x": 535,
+        "z": 359
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "639b68c05d9e36b461feaa997c8e84da5f2c180208d59d9035f2c61fa49365a2"
+    },
+    {
+      "id": "glowbug-rock",
+      "position": {
+        "x": 537,
+        "z": 362
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "b64ed63451ca1de8e2073fc710397d71c775b1e8f600262f28e9a913fc4d4a79"
+    },
+    {
+      "id": "verified-return",
+      "position": {
+        "x": 538,
+        "z": 354
+      },
+      "region": "walkable",
+      "method": "reviewed-player-map-marker",
+      "confidence": 0.9,
+      "frameSha256": "f21fc9ae34d4db697df4412d5b7f19315572d5f07c1b3c5f70b94a3687594509"
+    }
+  ],
+  "sourceSessions": [
+    {
+      "id": "endfield-yinglongguan-south-2026-12-07",
+      "date": "2026-12-07",
+      "timeZone": "Asia/Shanghai",
+      "platform": "windows",
+      "surveyMethod": "reviewed-fixed-map-frames",
+      "routeWaypointIds": [
+        "origin",
+        "first-bend",
+        "mine-edge",
+        "mine-east",
+        "mine-west",
+        "glowbug-water",
+        "glowbug-rock",
+        "origin"
+      ],
+      "collection": [
+        {
+          "resource": "中黯石",
+          "site": "rare-mineral-zone",
+          "observedAvailability": {
+            "before": 4,
+            "after": 0,
+            "capacity": 8
+          },
+          "verifiedPickupMinimum": 2,
+          "evidence": [
+            {
+              "type": "pickup-toast",
+              "count": 1,
+              "frameSha256": "4b30292175b1d289336748efae1ba694fe2164e84ee7a1314506847832d9fe9a"
+            },
+            {
+              "type": "inventory-delta",
+              "before": 60,
+              "after": 61,
+              "beforeFrameSha256": "6f6da36e26427bdc29d40f47eda6e7dd121c21ec0ab26ef560d379584df6ab6c",
+              "afterFrameSha256": "a77a382df611e8d9eb8da4d342a7847fda1c4322bd9c57d4172e59c029e1764a"
+            }
+          ]
+        },
+        {
+          "resource": "萤壳虫",
+          "verifiedPickupMinimum": 6,
+          "evidence": [
+            {
+              "type": "pickup-toast",
+              "site": "glowbug-water",
+              "count": 3,
+              "frameSha256": "571eba00b9f108e3c230ccb5029e33ee186f09e706218e0731428289966b7622"
+            },
+            {
+              "type": "pickup-toast",
+              "site": "glowbug-rock",
+              "count": 3,
+              "frameSha256": "0769e3da0b805ccf599e7de51b922437d871db9d9604e754123f16bd7170b416"
+            }
+          ]
+        }
+      ],
+      "returnedToOrigin": {
+        "position": {
+          "x": 538,
+          "z": 354
+        },
+        "distanceInMapPixels": 1,
+        "arrivalRadius": 2
+      }
+    }
+  ]
+}

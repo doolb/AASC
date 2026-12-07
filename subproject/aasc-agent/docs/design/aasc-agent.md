@@ -46,3 +46,5 @@
 
 - 新增 `src/game-nav-host.js`（`createGameNavAgent` / `runGameNavLoop` / `gameNavGapFingerprint`）与 `src/game-nav-cli.js`：将 AASC-HIE 的 `OcrClient`（新 Vulkan GPU OCR）、`VisionApiYoloBackend`（新 Vulkan GPU YOLO）、`TerrainObserver`（双输入地形扇区观测）与 `Localizer`（多地标 + `yaw` + 卡墙检测）统一接入 `aasc-agent` 三层循环。
 - 中层优先采集与执行可验证规划，仅遇未知页面、导航缺口或卡墙时按稳定指纹去重后上报高层；高层单轮仅允许返回一个合法受限动作（`run` / `tap` / `camera_turn` / `back` / `wait`），`plan-only` 禁止一切真实点击。
+
+2026-12-07 加入终末地采集观察模式。宿主收到终末地导航包后，通过 HIE 对同一局部帧执行模板匹配和 OCR，发布 `collectionPrompt`。命令 `game-nav-cli.js --endfield-collection` 提供 PNG 或 JPEG 单帧回放入口。详见 [应龙关采集提示](../../../aasc-hie/docs/design/endfield-yinglongguan-south-mineral.md)。

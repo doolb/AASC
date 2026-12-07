@@ -1,0 +1,19 @@
+# 自测记录
+
+## 应龙关南侧采集与建图（2026-12-07）
+
+- 按 [路线](design/endfield-yinglongguan-south-mineral.md) 实机采集与返回。矿区 4/8→0/8，中黯石至少到账 ×2，两处萤壳虫各到账 ×3。
+- `npm run nav-map-build` 生成 11 个网格。加载持久化 NavMesh，核对四个接近或交互点到起点双向可达，越界时拒绝。
+- 使用实机末帧和人工复核的两个地标偏移，通过通用导航宿主回放双地标定位。距起点 1 地图像素，输出停止指令。
+- `npm test -- test/computation/navigation/pathfinder.test.js test/computation/navigation/localizer.test.js test/computation/navigation/navigation-chain.test.js` 共 16 项通过，`npm run build` 通过。
+
+## 应龙关野外采集提示（2026-12-07）
+
+- `nav-observe` 在 1280 × 800 当前实机新帧识别 `pickup-glowbug`，相似度约 0.989。换视角采样也能识别。中黯石历史帧回放识别 `pickup-mid-onyx`，预计刷新后需补一个独立实机样本。
+- 五张负样本包含未击碎结晶、三张拾取回执及领奖后的日常页，均未识别为采集提示。两个已识别状态输出的可点击项为空。
+- `nav-check` 通过。`npm test -- test/recognition/navigation-page-recognizer.test.js test/integration/package-step.test.js test/runtime/navigation-runtime.test.js` 共 28 项通过，`npm run build` 通过。
+
+## 应龙关采集提示的模板与 OCR 联合确认（2026-12-07）
+
+- 通过 Agent CLI 回放现场新 JPEG 的萤壳虫和矿石击碎后 PNG 的中黯石，均返回 `confirmed`，并携带模板边界及文字证据。未击碎矿石、萤壳虫拾取回执及日常页均返回 `absent`。
+- 新增 5 项测试覆盖模板歧义、OCR 矛盾和异常、图片尺寸与同帧裁剪。HIE 相关共 33 项通过、导航包校验和构建通过。AASC Agent 全量 59 项通过。

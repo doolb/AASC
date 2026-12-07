@@ -140,3 +140,17 @@ runGameNavLoop(agent, { planOnly, maxRounds, retryGap }):
         指纹未变且无新工具结果 → 停止重复上报高层
         指纹为新缺口 → 上报高层模型，单轮仅接受一个合法受限工具调用（run / tap / back / wait / camera_turn），执行后交还中层复核；planOnly 禁止实机动作
 ```
+
+### 终末地采集观察模式
+
+```text
+若宿主收到终末地采集导航包：
+    从当前帧提取采集交互区域
+    使用 HIE 采集识别器先匹配提示模板、后调用同帧局部 OCR
+    将采集状态和证据加入 collectionPrompt
+    该模式默认使用局部 OCR，常规全帧 OCR 路径保持独立
+
+若 CLI 收到 --endfield-collection：
+    加载已有终末地导航包
+    将 --image 作为宿主帧源，读取一次 collectionPrompt 并输出 JSON
+```

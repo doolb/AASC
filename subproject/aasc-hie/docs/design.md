@@ -1,5 +1,7 @@
 # 设计文档索引
 
+- [终末地应龙关南侧采集路线](design/endfield-yinglongguan-south-mineral.md)
+
 - [网易云游戏广告时长目标](design/netease-cloud-ad-time.md)
 
 - [三款云游戏每日导航包](design/cloud-games-daily-navigation.md)

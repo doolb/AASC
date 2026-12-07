@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { OcrClient } from '../../aasc-hie/src/recognition/ocr-client.js';
+import { EndfieldCollectionRecognizer } from '../../aasc-hie/src/recognition/endfield-collection-recognizer.js';
 import { VisionApiYoloBackend } from '../../aasc-hie/src/recognition/yolo-client.js';
 import { YoloDetector } from '../../aasc-hie/src/recognition/yolo-detector.js';
 import { TerrainObserver } from '../../aasc-hie/src/recognition/terrain-observer.js';
@@ -41,8 +42,9 @@ export function createGameNavAgent(config, options = {}) {
     baseUrl,
     shortSide = 736,
     yoloModel = 'yolo11n',
+    endfieldCollectionPackage,
     enableOcr = true,
-    enableYolo = true,
+    enableYolo = !endfieldCollectionPackage,
     displayId,
     allowExecution = true,
     frameSource,
@@ -64,6 +66,10 @@ export function createGameNavAgent(config, options = {}) {
     throw new Error('通用游戏导航宿主需要提供 frameSource.next()');
   }
 
+  const collectionRecognizer = endfieldCollectionPackage && new EndfieldCollectionRecognizer({
+    navigationPackage: endfieldCollectionPackage,
+    ocrClient: enableOcr ? ocrClient : undefined,
+  });
   let latestObservation = null;
   const claimedGaps = new Set();
 
@@ -73,12 +79,13 @@ export function createGameNavAgent(config, options = {}) {
       return { ok: false, reason: 'frame-unavailable' };
     }
     const imageHash = createHash('sha256').update(frame.buffer).digest('hex');
-    const [ocr, detections] = await Promise.all([
-      enableOcr ? ocrClient.read(frame.buffer, { shortSide }) : Promise.resolve({ boxes: [] }),
+    const [ocr, detections, collectionPrompt] = await Promise.all([
+      enableOcr && !collectionRecognizer ? ocrClient.read(frame.buffer, { shortSide }) : { boxes: [] },
       enableYolo ? yoloDetector.detect(frame.buffer, yoloModel) : Promise.resolve([]),
+      collectionRecognizer?.observe(frame.buffer),
     ]);
-    const imageWidth = ocr.imageWidth ?? frame.width ?? 1080;
-    const imageHeight = ocr.imageHeight ?? frame.height ?? 1920;
+    const imageWidth = ocr.imageWidth ?? collectionPrompt?.frameSize?.width ?? frame.width ?? 1080;
+    const imageHeight = ocr.imageHeight ?? collectionPrompt?.frameSize?.height ?? frame.height ?? 1920;
     const localization = localizer.update({
       ...(frame.pose ?? {}),
       ...poseHint,
@@ -101,6 +108,7 @@ export function createGameNavAgent(config, options = {}) {
       detections,
       localization,
       terrain,
+      ...(collectionPrompt ? { collectionPrompt } : {}),
       screenshotBase64: Buffer.from(frame.buffer).toString('base64'),
     };
     return latestObservation;
@@ -136,6 +144,11 @@ export function createGameNavAgent(config, options = {}) {
         pageId: plan?.pageId ?? 'unknown',
         reason: plan?.reason ?? 'no-middle-plan',
       };
+    }
+
+    if (obs.collectionPrompt) {
+      const { stateId, reason } = obs.collectionPrompt;
+      return { ...obs, completed: false, pageId: stateId ?? 'unknown', reason };
     }
 
     // 未注入外部 planner 时，若地形阻断或卡墙直接返回结构化避障建议，否则作为中层缺口等待高层决策
@@ -213,6 +226,7 @@ function compactObservation(obs) {
     detections: (obs.detections ?? []).map((d) => ({ label: d.label, confidence: d.confidence, bbox: d.bbox })),
     localization: obs.localization,
     terrain: obs.terrain,
+    ...(obs.collectionPrompt ? { collectionPrompt: obs.collectionPrompt } : {}),
   };
 }
 
