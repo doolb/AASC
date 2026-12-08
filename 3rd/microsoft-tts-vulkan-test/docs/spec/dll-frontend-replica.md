@@ -4107,6 +4107,7 @@ text_frontend.ssmlToPhonemeChunksAsync(ssml, table, options):
 ```text
 native_plain_request_text.isNativePlainContextRequest(text):
   汉字范围由 \u4e00-\u9fa5 扩展为 \p{Script=Han}（含扩展 A/B 等生僻汉字，如 U+20BB7 𠮷）
+  同时放开 \p{Extended_Pictographic}（Emoji 表情符号，交由原 ZhCN 词典与编码器按原 DLL 读音处理，如 😀 -> 咧嘴笑脸）
 native_mixed_context_encoder & native_han_phone_codec:
   对主词典命中的非 BMP / 扩展区汉字词按字符数（Array.from(text).length）或 primaryNonHan 规则编码，
   保留基本区 U+4E00-9FA5 原有一/不与三声变调逻辑不变

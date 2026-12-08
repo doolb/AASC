@@ -2,6 +2,9 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 放开 HTTP `/api/tts` 原生 plain 路径的 Emoji（`\p{Extended_Pictographic}`）准入。
+  - 修改 `native_plain_request_text.mjs`、`tests/test_native_plain_request_encoder.mjs`；实测 HTTP `POST /api/tts` 请求 `你好😀世界，测试一下！`（免授权原生 C++ worker）返回 126,646 字节 WAV，与 Wine 参考 `.cache/reference-VjyfEa` **0 采样差**；前端 18/18、AASC HTTP 12/12、内置任务 6/6 全通过。
+
 - ✅ [2026-12-08] 统一 plain/SSML 后端 PCM 规则（原 DLL `0f68d8` + `0f5e00`）、放开原生 C++ 256 段上限并补齐扩展区汉字（如 `𠮷`）支持。
   - `native_cpu_worker.cpp`、`cpu_worker.py`、`tests/test_ssml_audio.py`、`3rd/tts-server/tests/tts-cpu-native.test.js`：统一所有请求的向零截断 int16 转换与段首尾 300 采样清零（`plain` 与 `ssml` 输出逐字节一致），并将 `native_cpu_worker.cpp` 合成段数上限由 `64` 对齐为 `256`（新增 65 段测试）。全 21 档语速 `-10..10` 对照 Wine 精确等长档位由 `3/21` 增至 **`11/21`**，最大采样差由 `144` 降至 **`21`（0.875ms）**，最低相关系数升至 **`0.999758`**。
   - `native_plain_request_text.mjs`、`native_mixed_context_encoder.mjs`、`native_han_lexical_fallback.mjs`、`native_han_phone_codec.mjs`、`tests/test_native_plain_request_encoder.mjs`：汉字范围扩展为 `\p{Script=Han}` 并兼容代理对长度，`我叫张𠮷，你好！` 与 Wine 参考 `.cache/reference-2bpzZm` **30/30 编码器 ID 完全一致**。
