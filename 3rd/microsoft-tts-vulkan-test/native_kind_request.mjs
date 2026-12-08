@@ -1,3 +1,4 @@
+import {prepareNativeSsmlPost} from './native_ssml_context.mjs';
 import{isNativeEnglishPronunciationWord,isNativeEnglishPosWord}from'./native_english_word_text.mjs';
 import{loadNativeMixlingualLexicon}from'./native_mixlingual_lexicon.mjs';
 import {createNativeHanLexicalFallback} from './native_han_lexical_fallback.mjs';
@@ -166,9 +167,9 @@ export function loadNativeKindRequestPipeline(directory,{additionalMappingsAbsen
     return {source,base,post:result,tagged,words,classification:classifyNativeKindSentence(table,definitions,words)};
   };
   // 规范化来源桥先作为研究入口，不能用原分类词链充当独立输入。
-  const runPreparedSegment=(raw,{voice,speed,sourceBase,withPronunciations=false}={},mixed=false)=>{
+  const runPreparedSegment=(raw,{voice,speed,sourceBase,withPronunciations=false,ssmlContext=null}={},mixed=false)=>{
     if(typeof raw!=='string'||!raw.length||raw.length>(mixed?500:127)||!(mixed?/^[\p{L}\p{M}\p{N}\p{P}\p{S}\s]+$/u:/^[\p{Script=Han}0-9\uff10-\uff19\p{P}\s+%]+$/u).test(raw)||speed!==0||typeof withPronunciations!=='boolean')throw invalid();
-    const base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=post.prepareProsody(source,{normalizerAttributesAbsent:true});
+    const base=segmentBase(voice,speed,sourceBase),source=prepareNativeInputText(raw,{additionalMappingsAbsent:true}),result=ssmlContext===null?post.prepareProsody(source,{normalizerAttributesAbsent:true}):prepareNativeSsmlPost(post,source,ssmlContext.nodes);
     const isEnglish=word=>mixed&&isNativeEnglishPronunciationWord(word);
     const tokenize=items=>items.map(word=>{
       const foreign=mixed&&word.normalizedOrigin!==true&&isNativeEnglishPosWord(word.text),en=foreign?getEnglish():null;

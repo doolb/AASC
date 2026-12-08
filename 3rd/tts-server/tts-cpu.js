@@ -272,8 +272,11 @@ async function createCpuService(overrides = {}) {
     preprocessing.add(controller);
     res.once('close', cancel);
     try {
-      const { text, voice = VOICE, speed = 0 } = req.body || {};
-      if (typeof text !== 'string' || !text.trim()) { sendError(res, 400, 'text 必须为非空文本'); return; }
+      const { text, ssml, voice = VOICE, speed = 0 } = req.body || {};
+      const hasText = Object.hasOwn(req.body || {}, 'text'), hasSsml = Object.hasOwn(req.body || {}, 'ssml');
+      if (hasText === hasSsml) { sendError(res, 400, 'text 和 ssml 必须且只能提供一个'); return; }
+      if (hasSsml && (typeof ssml !== 'string' || !ssml.trim())) { sendError(res, 400, 'ssml 必须为非空文本'); return; }
+      if (hasText && (typeof text !== 'string' || !text.trim())) { sendError(res, 400, 'text 必须为非空文本'); return; }
       if (voice !== VOICE) { sendError(res, 422, 'CPU 实验仅支持 Microsoft Xiaoxiao 音色'); return; }
       if ((typeof speed !== 'number' && typeof speed !== 'string') || String(speed).trim() === '' ||
           !Number.isInteger(Number(speed)) || Number(speed) < -10 || Number(speed) > 10) {
@@ -283,7 +286,9 @@ async function createCpuService(overrides = {}) {
       preparing += 1;
       preparationTimer = setTimeout(() => { preparationExpired = true; controller.abort(); }, options.queueTimeoutMs);
       let chunks;
-      try { chunks = await frontend.textToPhonemeChunksAsync(text, table, { signal: controller.signal }); }
+      try { chunks = hasSsml
+        ? await frontend.ssmlToPhonemeChunksAsync(ssml, table, { signal: controller.signal })
+        : await frontend.textToPhonemeChunksAsync(text, table, { signal: controller.signal }); }
       finally { preparing -= 1; }
       if (!res.destroyed) pool.enqueue(res, chunks, Number(speed));
     } catch (error) {

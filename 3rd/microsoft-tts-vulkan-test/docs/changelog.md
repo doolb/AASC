@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 打通独立 CPU SSML 主链（共享工作线程 + HTTP `/api/tts` `ssml` 入口）并通过 8/8 组真实 Wine SSML 编码器对照验收。
+  - `build_sentence_reference_worker.cjs`、`capture-reference.js`：增加离线隔离 `--raw-ssml` 采集模式（不改生产 `worker_tts_windows.cpp`），采集 `break-strengths`、`break-time`、`p-s-segments`、`prosody-rate`、`style-default`、`style-cheerful`、`say-as-chars`、`mixed-ssml` 共 8 组真实 Wine SSML 参考（`.cache/ssml-refs-manifest.json`）。
+  - 新增 `native_ssml_request_encoder.mjs`、`native_ssml_context.mjs`、`tests/test_native_ssml_request_encoder.mjs`，修改 `native_default_prosody.mjs`、`native_kind_request.mjs`、`native_mixed_context_encoder.mjs`、`native_han_frontend_worker.mjs`、`native_han_frontend_client.mjs`、`text_frontend.mjs`：接通 `<break>`、`<p>/<s>`、`<say-as>` 拼读、`<prosody rate>` 与 `<mstts:express-as style>`（`0ddcc8`）上下文，复用单一工作线程实例提供 `prepareSsml` / `ssmlToPhonemeChunksAsync`。
+  - `3rd/tts-server/tts-cpu.js`、`3rd/tts-server/tests/tts-cpu.test.js`：`POST /api/tts` 支持显式 `ssml` 字段（与 `text` 互斥，`text` 继续保持原 plain 契约，含 `{ text: '<speak>你好</speak>' }` 返回 422）。
+  - 验证通过：Wine 真实 SSML 对照 **8/8 组、11/11 段** 音素 ID 与速度张量 100% 一致；Python **45/45**、Node **498/498**、AASC HTTP **11/11**、内置任务 **6/6**、188 基线 **188/188**、6 组英文 **6/6**、5 组首停顿 **5/5** 及真实 HTTP `/api/tts` SSML 合成冒烟（24kHz WAV / 3.188s）全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-08] 获用户授权实现参数化 Windows 16 位饱和量化乘加（默认开启），并补齐 SSML/韵律桥接、全 65,535 BMP 词典折叠与 FCS 剩余属性 `9/14–16/21–24`。
   - `win_sat_encoder.py`、`cpu_engine.py`、`cpu_worker.py`、`tests/test_win_sat_encoder.py`、`3rd/tts-server/tts-cpu.js`：新增 `WinSatEncoder`（NumPy 整数归约 + 稀疏高风险相邻对逐对 int16 饱和修正，激活复用 ORT），支持 `win_saturate` 参数与 `TTS_CPU_WIN_SATURATE` 环境变量控制（默认开启 `True`），并在 `/api/tts/status` 暴露 `winSaturate`。8 个 Wine 缓存编码器样本最大绝对误差 **`2.38418579e-7`**、时长差 **`0`**、推理 **19.5–130.4 ms**；全语速 `-10..10`（`.cache/rate-e2e-UitFES`）端到端对比消除此前 `+300` 采样（+1 帧）偏差，`speed=0` 采样差 **`0`**、波形相关系数 **`1.000000`**、平均绝对 PCM 误差 **`0.68`**，`speed=-5/+10` 同样 `0` 采样差，全 21 档相对时长差收敛至 **`-0.062%..+0.033%`**。
   - `native_ssml_parser.mjs`、`native_ssml_prosody.mjs`、`tests/test_native_ssml.mjs`：新增独立 SSML/XML 解析器（覆盖 `<speak>`/`<voice>`/`<p>`/`<s>`/`<prosody>`/`<break>`/`<say-as>`/`<phoneme>`/`<mstts:express-as>`、实体与作用域继承，拒绝 DTD/畸形 XML/超限输入）及 `0dcd40`/`0ddcc8`/`0fb704` 停顿与 style 韵律桥接（15 项专项测试全通过）。

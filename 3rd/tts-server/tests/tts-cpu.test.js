@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
 const test = require('node:test');
 const { createCpuService } = require('../tts-cpu');
 
@@ -66,7 +67,10 @@ test('未就绪的 worker 不报告健康，初始化超时可关闭', async (t)
 test('输入类型、音色、语速、不支持字符、超长请求和坏 JSON 明确失败', async (t) => {
   const { base, ready, post } = await setup(t);
   await ready();
-  for (const [body, code] of [[{}, 400], [{ text: 3 }, 400], [{ text: '你好', voice: 'other' }, 422],
+  for (const [body, code] of [[{}, 400], [{ text: 3 }, 400], [{ text: '你好', ssml: '<speak>你好</speak>' }, 400],
+    [{ text: null, ssml: '<speak>你好</speak>' }, 400], [{ ssml: 3 }, 400], [{ ssml: '' }, 400],
+    [{ ssml: '<speak>你好' }, 422], [{ ssml: '<speak><break time="bad"/>你好</speak>' }, 422],
+    [{ text: '你好', voice: 'other' }, 422],
     [{ text: '你好', speed: false }, 400], [{ text: '你好', speed: 11 }, 400],
     [{ text: '你好', speed: 0.5 }, 400], [{ text: '<speak>你好</speak>' }, 422], [{ text: '你'.repeat(513) }, 422]]) {
     const response = await post(body); assert.equal(response.status, code); assert.equal((await response.json()).success, false);
@@ -74,6 +78,25 @@ test('输入类型、音色、语速、不支持字符、超长请求和坏 JSON
   const bad = await fetch(`${base}/api/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
   assert.equal(bad.status, 400);
   const huge = await post({ text: '你'.repeat(20000) }); assert.equal(huge.status, 413);
+});
+
+test('显式 SSML 经真实前处理线程返回 WAV，非法请求后继续处理 plain', async (t) => {
+  const models = path.resolve(__dirname, '../models/extracted');
+  if (!fs.existsSync(path.join(models, 'phones.txt'))) { t.skip('本地模型未安装'); return; }
+  const frontend = await import('../../microsoft-tts-vulkan-test/text_frontend.mjs');
+  const localTable = frontend.loadPhoneTable(models);
+  t.after(() => frontend.closePhoneTable(localTable));
+  const { ready, post } = await setup(t, { phoneTable: localTable });
+  await ready();
+  const response = await post({ ssml: '<speak><p>你好<break time="300ms"/>世界。</p><p><say-as interpret-as="characters">ABC</say-as></p></speak>' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'audio/wav');
+  assert.equal(Buffer.from(await response.arrayBuffer()).toString('ascii', 0, 4), 'RIFF');
+  for (const ssml of ['<speak>你好', '<speak><unknown>你好</unknown></speak>', '<speak><prosody rate="bad">你好</prosody></speak>']) {
+    const bad = await post({ ssml }); assert.equal(bad.status, 422); assert.equal((await bad.json()).success, false);
+  }
+  assert.equal((await post({ text: '<speak>你好</speak>' })).status, 422);
+  assert.equal((await post({ text: '你好' })).status, 200);
 });
 
 test('队列满和排队超时有界返回，停止释放活动请求', async (t) => {

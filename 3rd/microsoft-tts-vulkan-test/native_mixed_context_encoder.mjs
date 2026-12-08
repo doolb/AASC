@@ -1,3 +1,4 @@
+import {loadNativeSsmlSpellout} from './native_ssml_context.mjs';
 import{loadNativeAcousticPhones}from'./native_acoustic_phones.mjs';
 import{loadNativeQuotePatterns}from'./native_quote_ranges.mjs';
 import{loadNativeAcousticPunctuation}from'./native_acoustic_punctuation.mjs';
@@ -9,17 +10,20 @@ import{createNativeHanPhoneCodec}from'./native_han_phone_codec.mjs';
 import{projectNativeDefaultProsody}from'./native_default_prosody.mjs';import{projectNativeNormalizedOrigins}from'./native_normalized_origins.mjs';
 import{prepareNativeInputText}from'./native_input_prepare.mjs';
 const invalid=()=>new Error('混语上下文编码器输入无效或未覆盖');
-export function createNativeMixedContextEncoder({pipeline,converter,mapping,english=null,punctuation=null,quotePatterns=[],silenceConfig=null,phoneTable,voice}={}){
+export function createNativeMixedContextEncoder({pipeline,converter,mapping,english=null,punctuation=null,quotePatterns=[],silenceConfig=null,phoneTable,voice,spellout=null}={}){
  if(!pipeline||typeof pipeline.runMixedSegment!=='function'||!mapping||typeof mapping.convert!=='function'||english!==null&&typeof english.prepare!=='function'||!(phoneTable instanceof Map)||typeof voice!=='string'||!voice)throw invalid();
  const codec=createNativeHanPhoneCodec({converter,phoneTable}),id=name=>{const code=phoneTable.get(name);if(!Number.isInteger(code)||code<0||code>=192)throw invalid();return code;};
  const [bos,start,finalBreak,stop,delimiter]=['-bos-','br0','br4','~','-'].map(id);
- return Object.freeze({prepare(text,{speed=0,sourceBase}={}){
+ return Object.freeze({prepare(text,{speed=0,sourceBase,ssmlContext=null}={}){
   if(typeof text!=='string'||!text.length||text.length>500||speed!==0)throw invalid();
-  const result=pipeline.runMixedSegment(text,{voice,speed,sourceBase,withPronunciations:true}),origins=projectNativeNormalizedOrigins(result.post,{sourceTags:result.rawTagged?.map(token=>token.tag)??null}),classified=result.classification?.words;
+  const result=pipeline.runMixedSegment(text,{voice,speed,sourceBase,withPronunciations:true,ssmlContext}),origins=projectNativeNormalizedOrigins(result.post,{sourceTags:result.rawTagged?.map(token=>token.tag)??null}),classified=result.classification?.words;
   if(result.source!==prepareNativeInputText(text,{additionalMappingsAbsent:true})||!Array.isArray(result.words)||result.words.length!==origins.length||JSON.stringify(origins)!==JSON.stringify(result.origins)||!Array.isArray(classified)||classified.length!==origins.length||!Array.isArray(result.pronunciations)||result.pronunciations.length!==origins.length)throw invalid();
   const parts=result.words.map((word,index)=>{
    if(word.text!==origins[index].text||word.tag!==classified[index].tag||word.text!==classified[index].text)throw invalid();
    const initial=result.tagged[index],pronunciation=result.pronunciations[index];
+   if(ssmlContext?.nodes.some(node=>node.kind===4&&origins[index].start>=node.start&&origins[index].start<node.start+node.length)){
+    if(typeof spellout!=='function')throw invalid();return spellout(word.text);
+   }
    if(!initial||initial.word!==word.text||initial.tag!==word.tag||!pronunciation||pronunciation.word!==word.text||pronunciation.tag!==word.tag||pronunciation.initialPhones!==initial.phones)throw invalid();
    if(classified[index].kind===1||pronunciation.phones===null&&(/^[\p{P}\p{S}]+$/u.test(word.text)||[13,14].includes(pronunciation.source))){
     if(classified[index].kind===1&&(initial.phones!==null||pronunciation.phones!==null))throw invalid();
@@ -47,13 +51,13 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    if(parts[index]===null&&word.kind===0&&[13,14].includes(result.pronunciations[index].source))extra.fcsSilent=true;
    return Object.keys(extra).length?{...word,...extra}:word;
   });
-  const prosody=projectNativeDefaultProsody(prosodyInput,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig}),ids=[bos,start],toneGroups=[],words=[];
+  const prosody=projectNativeDefaultProsody(prosodyInput,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig,ssmlContext:ssmlContext===null?null:{...ssmlContext,starts:origins.map(word=>word.start)}}),ids=[bos,start],toneGroups=[],words=[];
   for(let index=0;index<parts.length;index++){
    const part=parts[index],word=result.words[index];
    if(!part){
     if(punctuation){
      const group=punctuation.consume(classified,index);index=group.end;
-     if(words.length&&group.output){const mapped=phoneTable.get(group.output);if(mapped!==undefined){if(!Number.isInteger(mapped)||mapped<0||mapped>=192)throw invalid();ids.push(mapped);}if(index+1<parts.length)ids.push(start);}
+     if(words.length&&group.output){const mapped=phoneTable.get(group.output);if(mapped!==undefined){if(!Number.isInteger(mapped)||mapped<0||mapped>=192)throw invalid();ids.push(mapped);}if(index+1<parts.length||ssmlContext?.followingBoundary)ids.push(start);}
     }else{
      if(!/^[,.!?;:、。]$/u.test(word.text))throw invalid();
      if(word.text!==':')ids.push(id(`punc${word.text}`));if(parts.slice(index+1).some(Boolean))ids.push(start);
@@ -73,13 +77,16 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    }
    const rendered=part.english?part:(part.primaryLatin?codec.encodePrimary:codec.encode)(word.text,part,parts[index+1]?.tones[0]??0,false,{beforeChars,afterChars,scope:word.attribute||''});
    if(!part.english)toneGroups.push(rendered.toneGroup);
-   const state=prosody.words[index].state;if(![2,3,4,5].includes(state))throw invalid();ids.push(...rendered.ids,id(`br${state-1}`));
+   const state=prosody.words[index].state;if(![1,2,3,4,5,6].includes(state)||ssmlContext===null&&![2,3,4,5].includes(state))throw invalid();
+   const ssmlBreak=prosody.ssmlAcousticBreaks?.get(index);
+   ids.push(...rendered.ids,id(`br${ssmlBreak??Math.max(1,Math.min(4,state-1))}`));
    words.push({text:word.text,english:part.english,backendIds:[...part.backendIds],tones:[...rendered.tones]});
   }
   ids.push(stop);if(ids.length>4096)throw invalid();
-  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),initialSilenceIndex:prosody.initialSilenceIndex,stage0Silences:prosody.stage0Silences,silenceConfig,subsequentSilences:prosody.subsequentSilences,initialSilenceInput:result.words.map((word,index)=>({kind:classified[index].kind,skip:0,pronPointer:Number(parts[index]!==null),language:2052,text:word.text})),prosodyBeforeQuote:prosody.beforeQuote,prosodyAfterQuote:prosody.afterQuote,prosodyQuoteRanges:prosody.groups,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
+  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),...(ssmlContext===null?{}:{ssmlSilenceEvents:prosody.ssmlSilenceEvents}),initialSilenceIndex:prosody.initialSilenceIndex,stage0Silences:prosody.stage0Silences,silenceConfig,subsequentSilences:prosody.subsequentSilences,initialSilenceInput:result.words.map((word,index)=>({kind:classified[index].kind,skip:0,pronPointer:Number(parts[index]!==null),language:2052,text:word.text})),prosodyBeforeQuote:prosody.beforeQuote,prosodyAfterQuote:prosody.afterQuote,prosodyQuoteRanges:prosody.groups,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
  }});
 }
 export function loadNativeMixedContextEncoder(directory,{voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)'}={}){
- return createNativeMixedContextEncoder({punctuation:loadNativeAcousticPunctuation(directory),quotePatterns:loadNativeQuotePatterns(directory),silenceConfig:loadNativeSilenceConfig(directory),pipeline:loadNativeKindRequestPipeline(directory,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true}),converter:loadNativePhoneConverter(directory,'ZhCN'),mapping:loadNativePhoneMapping(directory),phoneTable:loadNativeAcousticPhones(directory).table,voice});
+ const phoneTable=loadNativeAcousticPhones(directory).table;let spellout=null;
+ return createNativeMixedContextEncoder({spellout:text=>(spellout??=loadNativeSsmlSpellout(directory,phoneTable))(text),punctuation:loadNativeAcousticPunctuation(directory),quotePatterns:loadNativeQuotePatterns(directory),silenceConfig:loadNativeSilenceConfig(directory),pipeline:loadNativeKindRequestPipeline(directory,{additionalMappingsAbsent:true,otherRecognizersInactive:true,normalizerAttributesAbsent:true}),converter:loadNativePhoneConverter(directory,'ZhCN'),mapping:loadNativePhoneMapping(directory),phoneTable,voice});
 }

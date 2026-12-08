@@ -1,3 +1,4 @@
+import {parseNativeSsml} from './native_ssml_parser.mjs';
 import{isNativePlainContextRequest}from'./native_plain_request_text.mjs';
 import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
 /** 句内原文本前处理工作线程；有界排队、取消和故障重建，不阻塞HTTP线程。 */
@@ -13,13 +14,15 @@ export class NativeHanFrontendClient{
   }
   prepare(text,options={}){return this.enqueue(text,options,false);}
   prepareChunks(text,options={}){return this.enqueue(text,options,true);}
-  enqueue(text,{signal}={},multiple=false){
+  prepareSsml(ssml,options={}){return this.enqueue(ssml,options,true,true);}
+  enqueue(text,{signal}={},multiple=false,ssml=false){
     if(this.closed)return Promise.reject(failure('原文本前处理已关闭',503));
-    if(multiple?!isNativePlainContextRequest(text):!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text)&&!isNativeMixedContextText(text))return Promise.reject(failure('句内原文本前处理输入未覆盖'));
+    if(ssml){try{parseNativeSsml(text);}catch{return Promise.reject(failure('SSML 输入无效'));}}
+    if(!ssml&&(multiple?!isNativePlainContextRequest(text):!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text)&&!isNativeMixedContextText(text)))return Promise.reject(failure('句内原文本前处理输入未覆盖'));
     if(signal?.aborted)return Promise.reject(failure('原文本前处理已取消'));
     if(this.queue.length>=this.maxQueue)return Promise.reject(failure('原文本前处理队列已满',503));
     return new Promise((resolve,reject)=>{
-      const entry={id:++this.sequence,text,signal,resolve,reject,multiple,done:false};
+      const entry={id:++this.sequence,text,signal,resolve,reject,multiple,ssml,done:false};
       entry.cancel=()=>this.cancel(entry,failure('原文本前处理已取消'));
       entry.timer=setTimeout(()=>this.cancel(entry,failure('原文本前处理超时',503)),this.timeoutMs);
       signal?.addEventListener('abort',entry.cancel,{once:true});this.queue.push(entry);this.pump();
@@ -57,10 +60,11 @@ export class NativeHanFrontendClient{
     const entry=this.queue.shift();this.active=entry;
     try{
       if(!this.worker){
-        const worker=this.createWorker(new URL('./native_han_frontend_worker.mjs',import.meta.url),{workerData:{modelDirectory:this.modelDirectory},execArgv:process.execArgv.filter(arg=>!arg.startsWith('--input-type'))});
+        // 前端使用标准 ESM，不继承主进程测试器、调试器等仅对进程有效的参数。
+        const worker=this.createWorker(new URL('./native_han_frontend_worker.mjs',import.meta.url),{workerData:{modelDirectory:this.modelDirectory},execArgv:[]});
         this.worker=worker;worker.on('message',message=>this.receive(worker,message));worker.on('error',()=>this.failed(worker));worker.on('messageerror',()=>this.failed(worker));worker.on('exit',()=>this.failed(worker));
       }
-      this.worker.ref();this.worker.postMessage({id:entry.id,text:entry.text,...(entry.multiple?{chunks:true}:{})});
+      this.worker.ref();this.worker.postMessage({id:entry.id,text:entry.text,...(entry.multiple?{chunks:true}:{}),...(entry.ssml?{ssml:true}:{})});
     }catch{const worker=this.worker;if(worker)this.failed(worker);else{this.active=null;this.finish(entry,failure('原文本前处理线程启动失败',503));this.pump();}}
   }
   async close(){

@@ -1,3 +1,4 @@
+import {parseNativeSsml} from './native_ssml_parser.mjs';
 import{canPrepareNativePlainRequest}from'./native_plain_request_text.mjs';
 import{loadNativeSentenceLanguage}from'./native_sentence_language.mjs';
 import{isNativeMixedContextText}from'./native_mixed_request_text.mjs';
@@ -194,4 +195,14 @@ export async function textToPhonemeChunksAsync(text, table, options = {}) {
   const native = resources.get(table);
   for (const span of spans) resolved.set(span, await englishToPhones(span, { ...native, ...options }));
   return chunksToIds(chunks, table, resolved);
+}
+
+/** 显式 SSML 只进入统一原生工作线程，保持 text 接口的 plain 校验契约。 */
+export async function ssmlToPhonemeChunksAsync(ssml, table, options = {}) {
+  parseNativeSsml(ssml);
+  const local = resources.get(table);
+  if (local?.closed) throw Object.assign(new Error('文本前处理已关闭'), { status: 503 });
+  if (!local?.modelDirectory) throw new Error('SSML 需要本地原生模型资源');
+  local.hanContext ??= new NativeHanFrontendClient(local.modelDirectory);
+  return local.hanContext.prepareSsml(ssml, options);
 }

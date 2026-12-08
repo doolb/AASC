@@ -1,6 +1,6 @@
 # 独立 CPU 微软 TTS：完整复刻 Wine 晓晓并接入 AASC
 
-更新时间：2026-12-08。最新已推送检查点：待本轮提交推送（前一检查点 `64fa7f171`，远端 `origion/master`）。
+更新时间：2026-12-08。最新已推送检查点：待本轮提交推送（前一检查点 `c479d9f11`，远端 `origion/master`）。
 
 ## 目标与当前判断
 
@@ -11,7 +11,7 @@
 | 剩余块 | 具体缺口 | 当前进度 |
 |---|---|---|
 | 1. 任意文本及完整规范化 | 剩余复杂实体作用域/注解/附加识别器、未知词边界 | **全 65,535 非零 BMP 码元 `0x053f30` 词典折叠零差异**、**FCS 剩余属性 `9/14–16/21–24` 全部补齐**；超 1024 字符长文本原生链已贯通（最高 8192 字符 / 256 段 / 16384 总音素）；已还原域专属 FCS 规则表（`address`/`name`/`message`）、空发音静音词、空词无符号类别 `0xffffffff`、混语单字符符号（`@`）、TN 内嵌 `[break=Nms]` 静音词展开、非实体含数字词 `sp:default` 规范化、非汉字无候选跨语言 POS 回退与单字 `一` 跨词小数变调；新增 **16 组高密度/极限日常场景 16/16** + 6 组新英文 **6/6** + 5 组符号/长单段 **5/5** + 188 基线 **188/188** 全部严格通过 |
-| 2. 完整韵律与停顿 | 真实 SSML `<break>` / `0ddcc8` style 同次 Wine 采集核验、按需接入服务端 SSML 入口及其他 DOM 分段模式 | 已独立实现 `native_ssml_parser.mjs` 与 `native_ssml_prosody.mjs`（覆括 `<speak>`/`<voice>`/`<p>`/`<s>`/`<prosody>`/`<break>`/`<say-as>`/`<phoneme>`/`<mstts:express-as>` 及 `0dcd40`/`0ddcc8`/`0fb704` 桥接，15 项单测通过）；首/后续 `0fb704` 静音与 `0dca80` 核心 6 子函数及标点链非零状态锁均已复刻 |
+| 2. 完整韵律与停顿 | SSML 显式毫秒静音时长合成层插入、`<prosody rate>` 段级变速联动与复杂嵌套/非零状态锁同次 Wine 采集核验 | **SSML 主链已打通并通过 8/8 组（11/11 段）真实 Wine SSML 编码器对照**（覆盖 `<break strength/time>`、`<p>/<s>`、`<prosody rate>`、`<mstts:express-as style>`、`<say-as>` 与混排 SSML），HTTP `/api/tts` 支持显式 `ssml` 字段且已通过真实 24kHz WAV 合成冒烟；首/后续 `0fb704` 静音与 `0dca80` 核心 6 子函数及标点链非零状态锁均已复刻 |
 | 3. 声学数值、流式性能和质量 | 听感/ASR 抽检与长期稳定性、可选性能优化 | **参数化 Windows 16 位饱和量化乘加（`WinSatEncoder` / `TTS_CPU_WIN_SATURATE`，默认开启）已实现**：8 样本编码器对照最大绝对误差 **`2.38418579e-7`**、时长差 **`0`**；全语速 21 档对照消除 `+300` 采样偏差，`speed=0` 采样差 `0`、波形相关系数 **`1.000000`**（平均绝对 PCM 误差 `0.68`），全 21 档相对时长差 `-0.062%..+0.033%`；`StreamingConv` 已升级为 $O(N)$ 滑动窗口 |
 | 4. 最终替换验收 | 扩大听感/ASR 抽检、持续并发、断连、故障恢复及原客户端回归，再决定默认切换 | 开启 `win_saturate=True` 下最新版本 **137 次真实合成**（`.cache/service-PCxeI5`）、全语速 21 档、并发、长文本与故障恢复测试全部通过；默认仍 Wine，CPU 仍 experimental |
 
@@ -46,7 +46,8 @@
 
 ## 已提交版本的验证证据（本轮更新 2026-12-08）
 
-- 单元测试：Python **45/45**、Node **483/483** 通过；AASC HTTP **10/10**、内置任务 **6/6** 通过。
+- 单元测试：Python **45/45**、Node **498/498** 通过；AASC HTTP **11/11**、内置任务 **6/6** 通过。
+- Wine 真实 SSML 对照（`.cache/ssml-refs-manifest.json`）：**8/8 组、11/11 段**音素 ID 与速度张量 100% 一致；真实 HTTP `/api/tts` `ssml` 合成冒烟通过（24kHz WAV / 3.188s）。
 - 正式模型服务回归（`npm run test:tts-cpu:real`，默认开启 `win_saturate=True`）：**137 次真实合成**通过（含全语速 `-10..10` 全部 21 档曲线校验、16 组高密度/极限日常场景、1064 字符 / 101.3 秒混语长文、12 并发 4.78s、6 英文并发 2.39s、74.5 秒长音频 11.39s、活跃断连恢复、原生强杀恢复及 AASC 原客户端；输出目录 `.cache/service-PCxeI5`）。
 - 参数化 Windows 16 位饱和编码器与全语速 `-10..10`（21 档）端到端对比（`.cache/rate-e2e-UitFES`）：8 个 Wine 缓存编码器样本最大绝对误差 **`2.38418579e-7`**、时长差 **`0`**；两段原声采样数与 Wine 完全一致（`[63300, 75000]`）；`speed=0` 采样差 **`0`**、波形相关系数 **`1.000000`**（平均绝对 PCM 差 **`0.68`**）；`speed=-5/+10` 采样差 `0`；全 21 档相对时长差收敛至 **`-0.062%..+0.033%`**。
 - 16 组高密度/极限日常场景真实 Wine 全阶段对照：**16/16** 严格通过（涵盖多音姓氏/地名 `reference-f20Sks`、手机号/验证码/车牌/股票代码 `reference-pxDGN3`、英文多句长段落 `reference-BcyUQZ`、12 多音字密集句 `reference-PmgXM0`、硬件规格/化学式/`@` `reference-kpnwAi`、多行编号列表 `reference-4GztHF`、地址/门牌/航班/高铁/时间区间 `reference-w56BHk`、千分位/负数/范围/比率/单位 `reference-aEEDfN`、带参数 IP URL/路径 `reference-sPMAUO`、C++/Node.js/重音英文 `reference-cJnX9L`、全角英数/不等式 `reference-hSy87p`、体育比分/大数字 `reference-qtkBXv`、电话/订单号/内嵌 `[break=100ms]` `reference-3dxLsw`、英文序数/撇号/连字符/斜杠/版本号 `reference-9BjCUr`、多音字/儿化/轻声/一不 `reference-EfxONF`、中文引号/书名号/破折号/省略号/换行 `reference-9q0NGF`）。

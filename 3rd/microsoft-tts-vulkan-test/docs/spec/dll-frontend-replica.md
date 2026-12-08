@@ -4064,3 +4064,34 @@ projectNativeSsmlBreaks(nodes, lexicalWords) & applyNativeXmlStyle(words, styleC
   段/句边界重置前词回溯，不跨段回写
   0ddcc8：default/空/未配置为 no-op；逐词分支跳过标点回溯、比对属性对象身份并仅对 state=4 置 level=5；范围分支分别处理内部/末词/末词前可发音词
 ```
+
+### SSML 主链请求编码、工作线程与 HTTP `ssml` 入口伪代码
+
+```text
+createNativeSsmlRequestEncoder({ language, encoder }):
+  prepare(ssml):
+    校验 ssml 为非空字符串、长度 <= 16384、不含 '\0'
+    nodes = parseNativeSsml(ssml)
+    按 <p>/<s> 边界与原句界扫描切分段落，每段保留：
+      - 文本片段、原 UTF-16 起点偏移、isParagraphBreak
+      - 段内 <break> 节点（相对段起点的 UTF-16 偏移、strength、timeMs、boundary）
+      - 作用域属性（voice、rate、style、say-as、phoneme）
+    逐段调用 encoder.prepare(segment.text, { sourceBase, ssmlBreaks, ssmlStyle, isParagraphBreak }):
+      - 若存在 ssmlBreaks：在 0dca80 停顿链前按 UTF-16 起点插入 kind=3 break 词，
+        依次执行 0dcd40 显式停顿（写入 state/level/stateLocked/boundaryLocked）与后续标点链/句尾/标志/词组阶段
+      - 若存在 ssmlStyle：在对应位置执行 applyNativeStyleBreakChain（0ddcc8）
+      - 在 0fb704 静音投影阶段，将显式 timeMs 投影为静音时长并避免重复插入默认静音
+    校验每段音素 <= 4096、总段数 <= 256、总音素 <= 16384
+    返回 { segments, unitSpeed }
+
+NativeHanFrontendClient / native_han_frontend_worker:
+  新增 prepareSsml(ssml, options) -> 工作线程复用单一 mixed 实例调用 createNativeSsmlRequestEncoder
+
+text_frontend.ssmlToPhonemeChunksAsync(ssml, table, options):
+  通过 local.hanContext.prepareSsml(ssml, options) 返回多段音素编号数组
+
+3rd/tts-server/tts-cpu.js POST /api/tts:
+  接受 { text, voice, speed } 或 { ssml, voice, speed }（两者互斥，不能同时为空或同时提供）
+  - 传 text 时保持既有 plain 规则（含 '<speak>...' 返回 422）
+  - 传 ssml 时校验非空字符串后调用 frontend.ssmlToPhonemeChunksAsync(ssml, table, { signal })
+```

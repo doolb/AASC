@@ -8,6 +8,7 @@ const { createHash } = require('crypto');
 const project = __dirname;
 const source = path.resolve(project, '../tts-server');
 const sourceBin = path.join(source, 'wine/bin');
+const rawSsml = process.argv.includes('--raw-ssml');
 const traceWordChain = process.argv.includes('--word-chain');
 const probeSpellout = process.argv.includes('--spellout-probe');
 const probeSpellDecision = process.argv.includes('--spellout-decision-probe');
@@ -78,8 +79,8 @@ if (enabledTraces.some(Boolean)) {
   if (digest !== '83a48ebc4d19c633ee961a248125965887a95175d8bc5ffbdb8c8bbd865b04d5') throw new Error('原 DLL 与词链追踪版本不符');
 }
 const defaultText = probePunctuationBreak || tracePunctuationChain || traceQuoteChain || probeQuoteRanges || probeWordText || probeKindKey || probeKindPredicate || probeKindRules || probeKindBoundary || probeKindSegment || probeKindPrior || probeSentenceBreak || traceSentenceProducer || traceKindContext || traceQuoteRanges || traceSentenceEnd || traceBoundaryChain || traceSilenceAction || traceSilenceFull || tracePunctuationSilence || probeInitialDisabled ? '今天下雨，明天天晴。' : probePostValidation || probeSilenceDuration || probePreviousWord || probePostRule || tracePostRewrite || traceWordPipeline || traceProsodyPipeline || traceRawProsodyPipeline ? 'ABC 123 你好。' : traceNeDetector ? '😀测试。' : traceNormalizer || traceNormalizerCalls ? '2026年12月5日，有123个苹果。' : '你好，这是微软语音合成测试。';
-const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : traceSentenceProducer ? process.env.AASC_TTS_TEXT : process.env.AASC_TTS_TEXT.trim();
-const referenceLimit=traceSentenceProducer?8192:100;
+const testText = process.env.AASC_TTS_TEXT === undefined ? defaultText : (traceSentenceProducer || rawSsml) ? process.env.AASC_TTS_TEXT : process.env.AASC_TTS_TEXT.trim();
+const referenceLimit=rawSsml?16384:traceSentenceProducer?8192:100;
 if (!testText || Array.from(testText).length > referenceLimit) throw new Error(`参考文本必须包含 1 到 ${referenceLimit} 个字符`);
 const testSpeed = Number(process.env.AASC_TTS_SPEED || 0);
 const testVoice = process.env.AASC_TTS_VOICE || 'Microsoft Xiaoxiao';
@@ -616,7 +617,7 @@ if (build.status !== 0) throw new Error(`参考代理编译失败：${build.stde
 const configuration = fs.readFileSync(path.join(source, 'tts-wine.js'), 'utf8');
 const match = configuration.match(/const DEFAULT_LICENSE = '([^']+)'/);
 if (!match) throw new Error('无法读取现有 Wine 版 TTS 授权配置');
-const workerExecutable=traceSentenceProducer?require('./build_sentence_reference_worker.cjs')(outputDir,source):path.join(outputDir,'worker_tts_windows.exe');
+const workerExecutable=(traceSentenceProducer||rawSsml)?require('./build_sentence_reference_worker.cjs')(outputDir,source,{rawSsml}):path.join(outputDir,'worker_tts_windows.exe');
 const worker = spawn('wine', [workerExecutable,
   '--model', toWindows(path.join(source, 'models/extracted')), '--license', match[1]], {
   cwd: outputDir,

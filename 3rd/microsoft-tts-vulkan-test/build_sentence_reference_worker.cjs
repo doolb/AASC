@@ -1,9 +1,15 @@
 // 仅编译隔离参考worker：提前初始化已确认的代理入口，不改生产worker或独立CPU运行时。
 const fs=require('node:fs');const path=require('node:path');const {spawnSync}=require('node:child_process');
-module.exports=function buildSentenceReferenceWorker(directory,source){
+module.exports=function buildSentenceReferenceWorker(directory,source,{rawSsml=false}={}){
  const sdk=path.resolve(process.env.SDK_ROOT||path.join(source,'wine/runtime/sdk-win41'));
- const input=path.join(source,'wine/worker_tts_windows.cpp'),text=fs.readFileSync(input,'utf8'),marker='    SPXSPEECHCONFIGHANDLE hconfig = NULL;';
- if(text.split(marker).length!==2)throw new Error('原参考worker初始化结构不符');
+ const input=path.join(source,'wine/worker_tts_windows.cpp'),rawText=fs.readFileSync(input,'utf8'),marker='    SPXSPEECHCONFIGHANDLE hconfig = NULL;';
+ if(rawText.split(marker).length!==2)throw new Error('原参考worker初始化结构不符');
+ let text=rawText;
+ if(rawSsml){
+  const ssmlMarker='    std::string ssml = build_ssml(text, voice, speed);';
+  if(text.split(ssmlMarker).length!==2)throw new Error('原参考worker SSML构建位置不符');
+  text=text.replace(ssmlMarker,'    (void)voice; (void)speed; std::string ssml = text;');
+ }
  const bootstrap=`    // 隔离参考专用：在首段预读之前安装代理hook；不修改输入或SDK配置。\n`+
  `    HMODULE reference_embedded = LoadLibraryA("Microsoft.CognitiveServices.Speech.extension.embedded.tts.dll");\n`+
  `    HMODULE reference_ort = LoadLibraryA("Microsoft.CognitiveServices.Speech.extension.onnxruntime.dll");\n`+
