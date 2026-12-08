@@ -1,0 +1,2184 @@
+{
+  "version": 1,
+  "sampleRate": 24000,
+  "samplesPerFrame": 300,
+  "encoder": {
+    "raw": "encoder_raw.onnx",
+    "inputs": [
+      "inputs",
+      "speed_ratios"
+    ],
+    "outputs": [
+      "decoder_inputs",
+      "prediction_durations"
+    ],
+    "steps": [
+      {
+        "type": "ort",
+        "file": "enc_part_00.onnx",
+        "inputs": [
+          "inputs"
+        ],
+        "outputs": [
+          "input.19",
+          "onnx::Add_95",
+          "onnx::LSTM_105",
+          "onnx::LSTM_112",
+          "onnx::LSTM_113"
+        ]
+      },
+      {
+        "type": "lstm",
+        "inputs": [
+          "onnx::LSTM_113",
+          "onnx::LSTM_943_quantized",
+          "onnx::LSTM_944_quantized",
+          "onnx::LSTM_942",
+          "",
+          "onnx::LSTM_105",
+          "onnx::LSTM_112",
+          "",
+          "onnx::LSTM_943_scale",
+          "onnx::LSTM_943_zero_point",
+          "onnx::LSTM_944_scale",
+          "onnx::LSTM_944_zero_point"
+        ],
+        "outputs": [
+          "onnx::Transpose_230",
+          "231",
+          "232"
+        ],
+        "hidden": 128,
+        "direction": "bidirectional",
+        "gateOrder": "IOFC",
+        "inputForget": 0,
+        "gate": "enc_part_01.onnx",
+        "w": [
+          {
+            "weights": {
+              "file": "weight_000_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                512
+              ],
+              "bytes": 131072
+            },
+            "sums": {
+              "file": "weight_001_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_002_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                32,
+                2
+              ],
+              "bytes": 256
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_003_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                512
+              ],
+              "bytes": 131072
+            },
+            "sums": {
+              "file": "weight_004_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_005_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                25,
+                2
+              ],
+              "bytes": 200
+            }
+          }
+        ],
+        "r": [
+          {
+            "weights": {
+              "file": "weight_006_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                128,
+                512
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_007_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_008_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                28,
+                2
+              ],
+              "bytes": 224
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_009_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                128,
+                512
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_010_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_011_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                10,
+                2
+              ],
+              "bytes": 80
+            }
+          }
+        ],
+        "bias": {
+          "file": "weight_012_bias.bin",
+          "dtype": "<f4",
+          "shape": [
+            2,
+            512
+          ],
+          "bytes": 4096
+        },
+        "ws": {
+          "file": "weight_013_ws.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "wz": {
+          "file": "weight_014_wz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        },
+        "rs": {
+          "file": "weight_015_rs.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "rz": {
+          "file": "weight_016_rz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        }
+      },
+      {
+        "type": "ort",
+        "file": "enc_part_02.onnx",
+        "inputs": [
+          "input.19",
+          "onnx::Add_95",
+          "onnx::Transpose_230"
+        ],
+        "outputs": [
+          "input.47",
+          "onnx::Add_256",
+          "onnx::LSTM_266",
+          "onnx::LSTM_273",
+          "onnx::LSTM_274"
+        ]
+      },
+      {
+        "type": "lstm",
+        "inputs": [
+          "onnx::LSTM_274",
+          "onnx::LSTM_990_quantized",
+          "onnx::LSTM_991_quantized",
+          "onnx::LSTM_989",
+          "",
+          "onnx::LSTM_266",
+          "onnx::LSTM_273",
+          "",
+          "onnx::LSTM_990_scale",
+          "onnx::LSTM_990_zero_point",
+          "onnx::LSTM_991_scale",
+          "onnx::LSTM_991_zero_point"
+        ],
+        "outputs": [
+          "onnx::Transpose_391",
+          "392",
+          "393"
+        ],
+        "hidden": 128,
+        "direction": "bidirectional",
+        "gateOrder": "IOFC",
+        "inputForget": 0,
+        "gate": "enc_part_01.onnx",
+        "w": [
+          {
+            "weights": {
+              "file": "weight_017_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                512
+              ],
+              "bytes": 131072
+            },
+            "sums": {
+              "file": "weight_018_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_019_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                16,
+                2
+              ],
+              "bytes": 128
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_020_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                512
+              ],
+              "bytes": 131072
+            },
+            "sums": {
+              "file": "weight_021_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_022_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                14,
+                2
+              ],
+              "bytes": 112
+            }
+          }
+        ],
+        "r": [
+          {
+            "weights": {
+              "file": "weight_023_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                128,
+                512
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_024_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_025_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                19,
+                2
+              ],
+              "bytes": 152
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_026_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                128,
+                512
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_027_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_028_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                4,
+                2
+              ],
+              "bytes": 32
+            }
+          }
+        ],
+        "bias": {
+          "file": "weight_029_bias.bin",
+          "dtype": "<f4",
+          "shape": [
+            2,
+            512
+          ],
+          "bytes": 4096
+        },
+        "ws": {
+          "file": "weight_030_ws.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "wz": {
+          "file": "weight_031_wz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        },
+        "rs": {
+          "file": "weight_032_rs.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "rz": {
+          "file": "weight_033_rz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        }
+      },
+      {
+        "type": "ort",
+        "file": "enc_part_03.onnx",
+        "inputs": [
+          "input.47",
+          "onnx::Add_256",
+          "onnx::Transpose_391"
+        ],
+        "outputs": [
+          "input.75",
+          "onnx::Add_417",
+          "onnx::LSTM_427",
+          "onnx::LSTM_434",
+          "onnx::LSTM_435"
+        ]
+      },
+      {
+        "type": "lstm",
+        "inputs": [
+          "onnx::LSTM_435",
+          "onnx::LSTM_1037_quantized",
+          "onnx::LSTM_1038_quantized",
+          "onnx::LSTM_1036",
+          "",
+          "onnx::LSTM_427",
+          "onnx::LSTM_434",
+          "",
+          "onnx::LSTM_1037_scale",
+          "onnx::LSTM_1037_zero_point",
+          "onnx::LSTM_1038_scale",
+          "onnx::LSTM_1038_zero_point"
+        ],
+        "outputs": [
+          "onnx::Transpose_552",
+          "553",
+          "554"
+        ],
+        "hidden": 128,
+        "direction": "bidirectional",
+        "gateOrder": "IOFC",
+        "inputForget": 0,
+        "gate": "enc_part_01.onnx",
+        "w": [
+          {
+            "weights": {
+              "file": "weight_034_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                512
+              ],
+              "bytes": 131072
+            },
+            "sums": {
+              "file": "weight_035_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_036_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                1,
+                2
+              ],
+              "bytes": 8
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_037_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                512
+              ],
+              "bytes": 131072
+            },
+            "sums": {
+              "file": "weight_038_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_039_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                1,
+                2
+              ],
+              "bytes": 8
+            }
+          }
+        ],
+        "r": [
+          {
+            "weights": {
+              "file": "weight_040_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                128,
+                512
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_041_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_042_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                6,
+                2
+              ],
+              "bytes": 48
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_043_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                128,
+                512
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_044_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            },
+            "pairs": {
+              "file": "weight_045_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                1,
+                2
+              ],
+              "bytes": 8
+            }
+          }
+        ],
+        "bias": {
+          "file": "weight_046_bias.bin",
+          "dtype": "<f4",
+          "shape": [
+            2,
+            512
+          ],
+          "bytes": 4096
+        },
+        "ws": {
+          "file": "weight_047_ws.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "wz": {
+          "file": "weight_048_wz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        },
+        "rs": {
+          "file": "weight_049_rs.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "rz": {
+          "file": "weight_050_rz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        }
+      },
+      {
+        "type": "ort",
+        "file": "enc_part_04.onnx",
+        "inputs": [
+          "input.75",
+          "onnx::Add_417",
+          "onnx::Transpose_552"
+        ],
+        "outputs": [
+          "input.107",
+          "input.87_quantized",
+          "input.87_scale",
+          "input.87_zero_point",
+          "onnx::Add_580",
+          "onnx::LSTM_590",
+          "onnx::LSTM_597",
+          "onnx::LSTM_598"
+        ]
+      },
+      {
+        "type": "lstm",
+        "inputs": [
+          "onnx::LSTM_598",
+          "onnx::LSTM_1084_quantized",
+          "onnx::LSTM_1085_quantized",
+          "onnx::LSTM_1083",
+          "",
+          "onnx::LSTM_590",
+          "onnx::LSTM_597",
+          "",
+          "onnx::LSTM_1084_scale",
+          "onnx::LSTM_1084_zero_point",
+          "onnx::LSTM_1085_scale",
+          "onnx::LSTM_1085_zero_point"
+        ],
+        "outputs": [
+          "onnx::Transpose_715",
+          "716",
+          "717"
+        ],
+        "hidden": 64,
+        "direction": "bidirectional",
+        "gateOrder": "IOFC",
+        "inputForget": 0,
+        "gate": "enc_part_05.onnx",
+        "w": [
+          {
+            "weights": {
+              "file": "weight_051_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                256
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_052_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                256
+              ],
+              "bytes": 1024
+            },
+            "pairs": {
+              "file": "weight_053_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                1,
+                2
+              ],
+              "bytes": 8
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_054_lstm_w.bin",
+              "dtype": "|i1",
+              "shape": [
+                256,
+                256
+              ],
+              "bytes": 65536
+            },
+            "sums": {
+              "file": "weight_055_lstm_w_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                256
+              ],
+              "bytes": 1024
+            },
+            "pairs": {
+              "file": "weight_056_lstm_w_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                1,
+                2
+              ],
+              "bytes": 8
+            }
+          }
+        ],
+        "r": [
+          {
+            "weights": {
+              "file": "weight_057_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                64,
+                256
+              ],
+              "bytes": 16384
+            },
+            "sums": {
+              "file": "weight_058_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                256
+              ],
+              "bytes": 1024
+            },
+            "pairs": {
+              "file": "weight_059_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                0,
+                2
+              ],
+              "bytes": 0
+            }
+          },
+          {
+            "weights": {
+              "file": "weight_060_lstm_r.bin",
+              "dtype": "|i1",
+              "shape": [
+                64,
+                256
+              ],
+              "bytes": 16384
+            },
+            "sums": {
+              "file": "weight_061_lstm_r_sums.bin",
+              "dtype": "<i4",
+              "shape": [
+                256
+              ],
+              "bytes": 1024
+            },
+            "pairs": {
+              "file": "weight_062_lstm_r_pairs.bin",
+              "dtype": "<i4",
+              "shape": [
+                0,
+                2
+              ],
+              "bytes": 0
+            }
+          }
+        ],
+        "bias": {
+          "file": "weight_063_bias.bin",
+          "dtype": "<f4",
+          "shape": [
+            2,
+            256
+          ],
+          "bytes": 2048
+        },
+        "ws": {
+          "file": "weight_064_ws.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "wz": {
+          "file": "weight_065_wz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        },
+        "rs": {
+          "file": "weight_066_rs.bin",
+          "dtype": "<f4",
+          "shape": [
+            2
+          ],
+          "bytes": 8
+        },
+        "rz": {
+          "file": "weight_067_rz.bin",
+          "dtype": "|i1",
+          "shape": [
+            2
+          ],
+          "bytes": 2
+        }
+      },
+      {
+        "type": "ort",
+        "file": "enc_part_06.onnx",
+        "inputs": [
+          "input.107",
+          "input.87_quantized",
+          "input.87_scale",
+          "input.87_zero_point",
+          "onnx::Add_580",
+          "onnx::Transpose_715",
+          "speed_ratios"
+        ],
+        "outputs": [
+          "decoder_inputs",
+          "prediction_durations"
+        ]
+      }
+    ]
+  },
+  "decoder": {
+    "blocks": [
+      {
+        "lstm": "dec_part_lstm_0.onnx",
+        "input": "onnx::LSTM_97",
+        "hidden": 128,
+        "source": "decoder_inputs",
+        "output": "block_0_output",
+        "alpha": {
+          "file": "weight_068_alpha.bin",
+          "dtype": "<f4",
+          "shape": [
+            256
+          ],
+          "bytes": 1024
+        },
+        "conv": [
+          {
+            "file": "dec_part_conv_0_0.onnx",
+            "pads": [
+              1,
+              1
+            ],
+            "stride": 1,
+            "dilation": 1,
+            "groups": 32,
+            "weights": {
+              "file": "weight_069_conv.bin",
+              "dtype": "<f4",
+              "shape": [
+                512,
+                8,
+                3
+              ],
+              "bytes": 49152
+            },
+            "bias": {
+              "file": "weight_070_conv_bias.bin",
+              "dtype": "<f4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            }
+          },
+          {
+            "file": "dec_part_conv_0_2.onnx",
+            "pads": [
+              1,
+              1
+            ],
+            "stride": 1,
+            "dilation": 1,
+            "groups": 32,
+            "weights": {
+              "file": "weight_071_conv.bin",
+              "dtype": "<f4",
+              "shape": [
+                512,
+                8,
+                3
+              ],
+              "bytes": 49152
+            },
+            "bias": {
+              "file": "weight_072_conv_bias.bin",
+              "dtype": "<f4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            }
+          },
+          {
+            "file": "dec_part_conv_0_4.onnx",
+            "pads": [
+              1,
+              1
+            ],
+            "stride": 1,
+            "dilation": 1,
+            "groups": 32,
+            "weights": {
+              "file": "weight_073_conv.bin",
+              "dtype": "<f4",
+              "shape": [
+                512,
+                8,
+                3
+              ],
+              "bytes": 49152
+            },
+            "bias": {
+              "file": "weight_074_conv_bias.bin",
+              "dtype": "<f4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            }
+          }
+        ],
+        "adds": [
+          {
+            "axis": 1,
+            "inputs": [
+              "ffn",
+              "lstm"
+            ]
+          },
+          {
+            "axis": 1,
+            "inputs": [
+              "add0",
+              "residual"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "type": "Mul",
+            "inputs": [
+              "value",
+              "alpha"
+            ],
+            "output": "residual"
+          },
+          {
+            "type": "Transpose",
+            "input": "value",
+            "perm": [
+              1,
+              0,
+              2
+            ],
+            "output": "lstm_input"
+          },
+          {
+            "type": "ORT",
+            "file": "dec_part_lstm_0.onnx",
+            "stateInputs": [
+              "h1",
+              "c1"
+            ]
+          },
+          {
+            "type": "SqueezeTransposeTile",
+            "input": "lstm_output",
+            "squeeze": 1,
+            "perm": [
+              1,
+              0,
+              2
+            ],
+            "repeats": [
+              1,
+              1,
+              2
+            ],
+            "output": "lstm"
+          },
+          {
+            "type": "Transpose",
+            "input": "value",
+            "perm": [
+              0,
+              2,
+              1
+            ],
+            "output": "ffn"
+          },
+          {
+            "type": "StreamingConvGLU",
+            "convIndex": 0,
+            "input": "ffn",
+            "output": "ffn",
+            "splitAxis": 1,
+            "gateClip": [
+              -80,
+              80
+            ],
+            "activation": "first/(1+exp(-gate))"
+          },
+          {
+            "type": "StreamingConvGLU",
+            "convIndex": 1,
+            "input": "ffn",
+            "output": "ffn",
+            "splitAxis": 1,
+            "gateClip": [
+              -80,
+              80
+            ],
+            "activation": "first/(1+exp(-gate))"
+          },
+          {
+            "type": "StreamingConvGLU",
+            "convIndex": 2,
+            "input": "ffn",
+            "output": "ffn",
+            "splitAxis": 1,
+            "gateClip": [
+              -80,
+              80
+            ],
+            "activation": "first/(1+exp(-gate))"
+          },
+          {
+            "type": "Transpose",
+            "input": "ffn",
+            "perm": [
+              0,
+              2,
+              1
+            ],
+            "output": "ffn"
+          },
+          {
+            "type": "StreamingAdd",
+            "axis": 1,
+            "inputs": [
+              "ffn",
+              "lstm"
+            ],
+            "output": "add0"
+          },
+          {
+            "type": "StreamingAdd",
+            "axis": 1,
+            "inputs": [
+              "add0",
+              "residual"
+            ],
+            "output": "block_0_output"
+          }
+        ]
+      },
+      {
+        "lstm": "dec_part_lstm_1.onnx",
+        "input": "onnx::LSTM_185",
+        "hidden": 128,
+        "source": "block_0_output",
+        "output": "block_1_output",
+        "alpha": {
+          "file": "weight_075_alpha.bin",
+          "dtype": "<f4",
+          "shape": [
+            256
+          ],
+          "bytes": 1024
+        },
+        "conv": [
+          {
+            "file": "dec_part_conv_1_0.onnx",
+            "pads": [
+              1,
+              1
+            ],
+            "stride": 1,
+            "dilation": 1,
+            "groups": 32,
+            "weights": {
+              "file": "weight_076_conv.bin",
+              "dtype": "<f4",
+              "shape": [
+                512,
+                8,
+                3
+              ],
+              "bytes": 49152
+            },
+            "bias": {
+              "file": "weight_077_conv_bias.bin",
+              "dtype": "<f4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            }
+          },
+          {
+            "file": "dec_part_conv_1_2.onnx",
+            "pads": [
+              1,
+              1
+            ],
+            "stride": 1,
+            "dilation": 1,
+            "groups": 32,
+            "weights": {
+              "file": "weight_078_conv.bin",
+              "dtype": "<f4",
+              "shape": [
+                512,
+                8,
+                3
+              ],
+              "bytes": 49152
+            },
+            "bias": {
+              "file": "weight_079_conv_bias.bin",
+              "dtype": "<f4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            }
+          },
+          {
+            "file": "dec_part_conv_1_4.onnx",
+            "pads": [
+              1,
+              1
+            ],
+            "stride": 1,
+            "dilation": 1,
+            "groups": 32,
+            "weights": {
+              "file": "weight_080_conv.bin",
+              "dtype": "<f4",
+              "shape": [
+                512,
+                8,
+                3
+              ],
+              "bytes": 49152
+            },
+            "bias": {
+              "file": "weight_081_conv_bias.bin",
+              "dtype": "<f4",
+              "shape": [
+                512
+              ],
+              "bytes": 2048
+            }
+          }
+        ],
+        "adds": [
+          {
+            "axis": 1,
+            "inputs": [
+              "ffn",
+              "lstm"
+            ]
+          },
+          {
+            "axis": 1,
+            "inputs": [
+              "add0",
+              "residual"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "type": "Mul",
+            "inputs": [
+              "value",
+              "alpha"
+            ],
+            "output": "residual"
+          },
+          {
+            "type": "Transpose",
+            "input": "value",
+            "perm": [
+              1,
+              0,
+              2
+            ],
+            "output": "lstm_input"
+          },
+          {
+            "type": "ORT",
+            "file": "dec_part_lstm_1.onnx",
+            "stateInputs": [
+              "h2",
+              "c2"
+            ]
+          },
+          {
+            "type": "SqueezeTransposeTile",
+            "input": "lstm_output",
+            "squeeze": 1,
+            "perm": [
+              1,
+              0,
+              2
+            ],
+            "repeats": [
+              1,
+              1,
+              2
+            ],
+            "output": "lstm"
+          },
+          {
+            "type": "Transpose",
+            "input": "value",
+            "perm": [
+              0,
+              2,
+              1
+            ],
+            "output": "ffn"
+          },
+          {
+            "type": "StreamingConvGLU",
+            "convIndex": 0,
+            "input": "ffn",
+            "output": "ffn",
+            "splitAxis": 1,
+            "gateClip": [
+              -80,
+              80
+            ],
+            "activation": "first/(1+exp(-gate))"
+          },
+          {
+            "type": "StreamingConvGLU",
+            "convIndex": 1,
+            "input": "ffn",
+            "output": "ffn",
+            "splitAxis": 1,
+            "gateClip": [
+              -80,
+              80
+            ],
+            "activation": "first/(1+exp(-gate))"
+          },
+          {
+            "type": "StreamingConvGLU",
+            "convIndex": 2,
+            "input": "ffn",
+            "output": "ffn",
+            "splitAxis": 1,
+            "gateClip": [
+              -80,
+              80
+            ],
+            "activation": "first/(1+exp(-gate))"
+          },
+          {
+            "type": "Transpose",
+            "input": "ffn",
+            "perm": [
+              0,
+              2,
+              1
+            ],
+            "output": "ffn"
+          },
+          {
+            "type": "StreamingAdd",
+            "axis": 1,
+            "inputs": [
+              "ffn",
+              "lstm"
+            ],
+            "output": "add0"
+          },
+          {
+            "type": "StreamingAdd",
+            "axis": 1,
+            "inputs": [
+              "add0",
+              "residual"
+            ],
+            "output": "block_1_output"
+          }
+        ]
+      }
+    ],
+    "projection": "dec_part_projection.onnx",
+    "bias": {
+      "file": "weight_082_mel_bias.bin",
+      "dtype": "<f4",
+      "shape": [
+        80
+      ],
+      "bytes": 320
+    },
+    "biasAdd": {
+      "axis": 1,
+      "broadcast": true
+    },
+    "steps": [
+      {
+        "type": "Block",
+        "index": 0
+      },
+      {
+        "type": "Block",
+        "index": 1
+      },
+      {
+        "type": "ORT",
+        "file": "dec_part_projection.onnx",
+        "input": "input.52",
+        "output": "onnx::Add_273"
+      },
+      {
+        "type": "StreamingAdd",
+        "axis": 1,
+        "inputs": [
+          "bias",
+          "onnx::Add_273"
+        ],
+        "output": "output_mels"
+      }
+    ]
+  },
+  "vocoder": "vocoder.onnx",
+  "audio": {
+    "melTranspose": [
+      0,
+      2,
+      1
+    ],
+    "melScale": 0.25,
+    "edgeMuteSamples": 300,
+    "ssmlPcm": "truncate",
+    "plainPcm": "roundTiesToEven",
+    "wavFmtBytes": 18
+  },
+  "graphs": {
+    "dec_part_conv_0_0.onnx": {
+      "inputs": [
+        {
+          "name": "x",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_conv_0_2.onnx": {
+      "inputs": [
+        {
+          "name": "x",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_conv_0_4.onnx": {
+      "inputs": [
+        {
+          "name": "x",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_conv_1_0.onnx": {
+      "inputs": [
+        {
+          "name": "x",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_conv_1_2.onnx": {
+      "inputs": [
+        {
+          "name": "x",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_conv_1_4.onnx": {
+      "inputs": [
+        {
+          "name": "x",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_lstm_0.onnx": {
+      "inputs": [
+        {
+          "name": "onnx::LSTM_97",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            256
+          ]
+        },
+        {
+          "name": "h1",
+          "type": 1,
+          "shape": [
+            1,
+            1,
+            128
+          ]
+        },
+        {
+          "name": "c1",
+          "type": 1,
+          "shape": [
+            1,
+            1,
+            128
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "onnx::Squeeze_155",
+          "type": 1,
+          "shape": []
+        },
+        {
+          "name": "h1_new",
+          "type": 1,
+          "shape": []
+        },
+        {
+          "name": "c1_new",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_lstm_1.onnx": {
+      "inputs": [
+        {
+          "name": "onnx::LSTM_185",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            256
+          ]
+        },
+        {
+          "name": "h2",
+          "type": 1,
+          "shape": [
+            1,
+            1,
+            128
+          ]
+        },
+        {
+          "name": "c2",
+          "type": 1,
+          "shape": [
+            1,
+            1,
+            128
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "onnx::Squeeze_243",
+          "type": 1,
+          "shape": []
+        },
+        {
+          "name": "h2_new",
+          "type": 1,
+          "shape": []
+        },
+        {
+          "name": "c2_new",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "dec_part_projection.onnx": {
+      "inputs": [
+        {
+          "name": "input.52",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "onnx::Add_273",
+          "type": 1,
+          "shape": []
+        }
+      ]
+    },
+    "enc_part_00.onnx": {
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": 6,
+          "shape": [
+            1,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "input.19",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "onnx::Add_95",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::LSTM_105",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_112",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_113",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            256
+          ]
+        }
+      ]
+    },
+    "enc_part_01.onnx": {
+      "inputs": [
+        {
+          "name": "gates",
+          "type": 1,
+          "shape": [
+            null,
+            512
+          ]
+        },
+        {
+          "name": "bias",
+          "type": 1,
+          "shape": [
+            null,
+            512
+          ]
+        },
+        {
+          "name": "cell",
+          "type": 1,
+          "shape": [
+            null,
+            128
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "new_hidden",
+          "type": 1,
+          "shape": [
+            null,
+            128
+          ]
+        },
+        {
+          "name": "new_cell",
+          "type": 1,
+          "shape": [
+            null,
+            128
+          ]
+        }
+      ]
+    },
+    "enc_part_02.onnx": {
+      "inputs": [
+        {
+          "name": "input.19",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "onnx::Add_95",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::Transpose_230",
+          "type": 1,
+          "shape": [
+            null,
+            2,
+            1,
+            128
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "input.47",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "onnx::Add_256",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::LSTM_266",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_273",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_274",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            256
+          ]
+        }
+      ]
+    },
+    "enc_part_03.onnx": {
+      "inputs": [
+        {
+          "name": "input.47",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "onnx::Add_256",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::Transpose_391",
+          "type": 1,
+          "shape": [
+            null,
+            2,
+            1,
+            128
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "input.75",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "onnx::Add_417",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::LSTM_427",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_434",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_435",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            256
+          ]
+        }
+      ]
+    },
+    "enc_part_04.onnx": {
+      "inputs": [
+        {
+          "name": "input.75",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "onnx::Add_417",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::Transpose_552",
+          "type": 1,
+          "shape": [
+            null,
+            2,
+            1,
+            128
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "input.107",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "input.87_quantized",
+          "type": 2,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "input.87_scale",
+          "type": 1,
+          "shape": []
+        },
+        {
+          "name": "input.87_zero_point",
+          "type": 2,
+          "shape": []
+        },
+        {
+          "name": "onnx::Add_580",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::LSTM_590",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_597",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "onnx::LSTM_598",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            256
+          ]
+        }
+      ]
+    },
+    "enc_part_05.onnx": {
+      "inputs": [
+        {
+          "name": "gates",
+          "type": 1,
+          "shape": [
+            null,
+            256
+          ]
+        },
+        {
+          "name": "bias",
+          "type": 1,
+          "shape": [
+            null,
+            256
+          ]
+        },
+        {
+          "name": "cell",
+          "type": 1,
+          "shape": [
+            null,
+            64
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "new_hidden",
+          "type": 1,
+          "shape": [
+            null,
+            64
+          ]
+        },
+        {
+          "name": "new_cell",
+          "type": 1,
+          "shape": [
+            null,
+            64
+          ]
+        }
+      ]
+    },
+    "enc_part_06.onnx": {
+      "inputs": [
+        {
+          "name": "input.107",
+          "type": 1,
+          "shape": [
+            1,
+            512,
+            null
+          ]
+        },
+        {
+          "name": "input.87_quantized",
+          "type": 2,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "input.87_scale",
+          "type": 1,
+          "shape": []
+        },
+        {
+          "name": "input.87_zero_point",
+          "type": 2,
+          "shape": []
+        },
+        {
+          "name": "onnx::Add_580",
+          "type": 1,
+          "shape": [
+            1,
+            null,
+            256
+          ]
+        },
+        {
+          "name": "onnx::Transpose_715",
+          "type": 1,
+          "shape": [
+            null,
+            2,
+            1,
+            64
+          ]
+        },
+        {
+          "name": "speed_ratios",
+          "type": 1,
+          "shape": [
+            1,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "decoder_inputs",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "prediction_durations",
+          "type": 6,
+          "shape": [
+            1,
+            null
+          ]
+        }
+      ]
+    },
+    "encoder_raw.onnx": {
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": 6,
+          "shape": [
+            1,
+            null
+          ]
+        },
+        {
+          "name": "speed_ratios",
+          "type": 1,
+          "shape": [
+            1,
+            null
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "decoder_inputs",
+          "type": 1,
+          "shape": [
+            null,
+            null,
+            null
+          ]
+        },
+        {
+          "name": "prediction_durations",
+          "type": 6,
+          "shape": [
+            1,
+            null
+          ]
+        }
+      ]
+    },
+    "vocoder.onnx": {
+      "inputs": [
+        {
+          "name": "mel",
+          "type": 1,
+          "shape": [
+            1,
+            80,
+            null
+          ]
+        },
+        {
+          "name": "state1_in",
+          "type": 1,
+          "shape": [
+            1,
+            128
+          ]
+        },
+        {
+          "name": "state2_in",
+          "type": 1,
+          "shape": [
+            1,
+            64
+          ]
+        },
+        {
+          "name": "streaming_control",
+          "type": 7,
+          "shape": []
+        }
+      ],
+      "outputs": [
+        {
+          "name": "wave",
+          "type": 1,
+          "shape": [
+            null,
+            1,
+            null
+          ]
+        },
+        {
+          "name": "state1_out",
+          "type": 1,
+          "shape": [
+            null,
+            128
+          ]
+        },
+        {
+          "name": "state2_out",
+          "type": 1,
+          "shape": [
+            null,
+            64
+          ]
+        }
+      ]
+    }
+  }
+}

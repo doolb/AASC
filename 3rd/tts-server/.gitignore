@@ -1,8 +1,8 @@
 ttslive/outputs/
 ttslive/models/sensevoice/
 
-# 预解密 CPU ONNX 模型包与原生 C++ worker 构建产物
-models/onnx-cpu/
+# 原生 C++ worker 编译产物（纯预解密模型文件 *.onnx/*.bin/bundle.json 由仓库跟踪）
+models/onnx-cpu/native_cpu_worker
 
 # Wine TTS 运行时临时目录和压测产物
 wine/.tmp/

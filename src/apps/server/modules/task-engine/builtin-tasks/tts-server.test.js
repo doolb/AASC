@@ -102,11 +102,12 @@ test('拒绝不支持的引擎和实例端口', async () => {
   );
 });
 
-test('CPU 显式启动独立入口、继承环境授权，默认仍为 Wine', async () => {
+test('CPU 为默认引擎并启动独立入口，Wine 保留回退能力', async () => {
   const config = task.resolveRuntimeConfig({ engine: 'cpu', port: 3214 }, '/project');
   assert.equal(config.entryPath, '/project/3rd/tts-server/tts-cpu.js');
   assert.deepEqual(config.environment, { PORT: '3214', TTS_CPU_MODEL_DIR: '/project/3rd/tts-server/models/extracted' });
-  assert.equal(task.resolveRuntimeConfig({}, '/project').engine, 'wine');
+  assert.equal(task.resolveRuntimeConfig({}, '/project').engine, 'cpu');
+  assert.equal(task.resolveRuntimeConfig({ engine: 'wine' }, '/project').engine, 'wine');
   const child = createFakeChild();
   const urls = [];
   const runtime = await task.run({

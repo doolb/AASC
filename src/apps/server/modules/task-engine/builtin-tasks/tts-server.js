@@ -3,7 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
-const DEFAULT_ENGINE = 'wine';
+const DEFAULT_ENGINE = 'cpu';
 const DEFAULT_PORT = 3001;
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
@@ -262,12 +262,12 @@ function buildWidgetData(status) {
 module.exports = {
   id: 'tts.server',
   name: 'TTS 服务',
-  description: '启动本机 Wine/Linux TTS 或独立 CPU 实验服务',
+  description: '启动本机独立 CPU TTS 服务（支持切换回 Wine/Linux）',
   target: 'server',
   mode: 'service',
   sidebar: { group: 'voiceService', tab: 'announce', label: 'TTS服务', icon: '🗣️', priority: 20 },
   params: [
-    { name: 'engine', type: 'select', required: false, default: DEFAULT_ENGINE, options: ['wine', 'linux', 'cpu'], label: 'TTS引擎（cpu 为实验）' },
+    { name: 'engine', type: 'select', required: false, default: DEFAULT_ENGINE, options: ['cpu', 'wine', 'linux'], label: 'TTS引擎' },
     { name: 'port', type: 'number', required: false, default: DEFAULT_PORT, label: 'HTTP端口' }
   ],
   widget: {

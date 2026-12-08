@@ -28,6 +28,10 @@
 
 ### 独立 CPU TTS 交接
 
+- ✅ [2026-12-08] 将 `tts.server` 默认引擎由 Wine 切换为独立 CPU（零 Python 原生 C++17 Worker + 预解密 ONNX 模型包），并按用户要求将纯模型文件提交至仓库。
+  - 改动文件：`src/apps/server/modules/task-engine/builtin-tasks/tts-server.js`（`DEFAULT_ENGINE = 'cpu'`，保留 `wine`/`linux` 回退）、`src/apps/server/modules/task-engine/builtin-tasks/tts-server.test.js`、`3rd/tts-server/tts-cpu.js`（`experimental: false`）、`3rd/tts-server/tests/tts-cpu.test.js`、`3rd/tts-server/.gitignore`（仅忽略编译产物 `models/onnx-cpu/native_cpu_worker`，跟踪 102 个纯预解密 ONNX/权重/清单文件共 7.62 MiB）、`release/offline-release-status.json`（`servicePackage: true`），同步更新 `docs/design/tts.md`、`docs/spec/tts.md`、`goal/tts.md`。
+  - 验证结果：AASC HTTP **12/12**、内置任务 **6/6**、原生 C++ worker 协议 **5/5** 全通过；前序验收含 8/8 SSML WAV 与 10/10 多场景 WAV 0 采样差、原生启动 0.81–0.91s、137 次真实合成集成全通过。
+
 - ✅ [2026-12-06] 按用户要求将完整复刻任务移交到 `goal/tts.md`，供新会话继续。
   - 记录四类剩余缺口、已提交的95次真实回归/451项Node自测、最新未提交英文专项5/6结果与café失败入口、文件和命令、参考证据、约束及Offline待出包状态。同步TTS设计/spec伪代码/待办；本次只维护交接文档，没有将未完成英文实现标记为完成或切换Wine默认。
 

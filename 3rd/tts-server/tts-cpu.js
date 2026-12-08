@@ -1,4 +1,4 @@
-/** 实验性独立 CPU TTS；HTTP 契约复用现有服务，默认生产引擎仍为 Wine。 */
+/** 独立 CPU TTS 服务；HTTP 契约复用现有服务，支持原生 C++ worker 与 Python 回退。 */
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -253,7 +253,7 @@ class CpuPool {
   status() {
     const readyWorkers = this.workers.filter((worker) => worker.ready).length;
     return {
-      engine: 'cpu', experimental: true, winSaturate: this.options.winSaturate, instanceId: this.options.instanceId, ready: !this.closed && readyWorkers > 0,
+      engine: 'cpu', experimental: false, winSaturate: this.options.winSaturate, instanceId: this.options.instanceId, ready: !this.closed && readyWorkers > 0,
       queueLength: this.queue.length, workerCount: this.workers.length, readyWorkers,
       maxQueueLength: this.options.maxQueueLength, queueTimeoutMs: this.options.queueTimeoutMs,
       workers: this.workers.map((worker) => ({
@@ -352,7 +352,7 @@ async function main() {
   if (!nativeReady(runtimeOptions()) && !process.env.AASC_TTS_MODEL_LICENSE) throw new Error('CPU 服务缺少环境授权 AASC_TTS_MODEL_LICENSE');
   const service = await createCpuService();
   const address = await service.start();
-  console.log(`CPU TTS 实验服务监听 ${address.address}:${address.port}，生产默认仍为 Wine`);
+  console.log(`独立 CPU TTS 服务监听 ${address.address}:${address.port}`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => { await service.close(); process.exit(0); });
 }
 

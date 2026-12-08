@@ -12,18 +12,19 @@
 用户已取消多音色扩展，其他音色校验维持原行为
 ```
 
-## 独立 CPU 替换 Wine 的 AASC 接入（实验已接入，替换待验收）
+## 独立 CPU 替换 Wine 的 AASC 接入（已验收并切换默认，2026-12-08）
 
 ```text
-加载经验证的文本前处理和独立 CPU 模型服务
-复用现有 tts.server 的任务调度、健康检查及 TTS URL 交接
-提供兼容的合成、音色及状态接口，保持错误和队列边界明确
-文本转模型输入，独立 CPU 生成音频，按原契约返回 WAV
-在晓晓文本质量、语速、并发、断连、长文本及性能测试通过后再切换默认服务
-验证未完成或独立模型不可用时，不将实验路径宣称为可替代 Wine
+tts.server 内置任务：
+  DEFAULT_ENGINE = 'cpu'（options = ['cpu', 'wine', 'linux']，保留 wine/linux 回退）
+  cpu 实例启动 3rd/tts-server/tts-cpu.js：
+    - 优先使用预解密 ONNX 模型包（3rd/tts-server/models/onnx-cpu/）与原生 C++17 worker（native_cpu_worker），
+      运行时零 Python、零 AASC_TTS_MODEL_LICENSE 依赖；未编译原生二进制时自动回退 Python cpu_worker.py
+    - /api/tts/status 返回 { engine: 'cpu', experimental: false, winSaturate, ready, ... }
+    - /api/tts 同时支持 plain text 与显式 ssml 字段（互斥），沿用 /api/voices 与主服务器 TTS 客户端
 ```
 
-显式 CPU 入口、通用英文及主要韵律规则已实现；完整韵律和人工质量仍待验收，Wine 继续默认。用户取消其他音色扩展。独立模型和前处理伪代码见 `3rd/microsoft-tts-vulkan-test/docs/spec/cpu-wine-model-replay.md`；队列与进程协议见 `3rd/tts-server/docs/spec/tts-cpu.md`。
+独立模型和前处理伪代码见 `3rd/microsoft-tts-vulkan-test/docs/spec/cpu-wine-model-replay.md`；队列与进程协议见 `3rd/tts-server/docs/spec/tts-cpu.md`。
 
 ## 2026-09-30 内存音频下发（已实现）
 

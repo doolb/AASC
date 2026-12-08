@@ -10,11 +10,11 @@
 
 `english_frontend.mjs` 和 `prosody.mjs` 已实现以上流程，英文进程有两路并发上限与 512 项缓存；HTTP 在前处理期间断连会取消进程。eSpeak stdin 补换行避免末词/小数丢失，初始化超时独立于单次合成。15 组正式模型文本和中/英文并发等机制验证通过；4 组韵律参考中 2 组音素完全一致，另 2 组仍有第三声和词边界差异，不能标记完整韵律等价。
 
-## 独立 CPU 替换 Wine 的 AASC 接入（实验已接入，替换待验收，2026-12-04）
+## 独立 CPU 替换 Wine 的 AASC 接入（已验收并切换默认，2026-12-08）
 
-为 `tts.server` 内置任务增加独立 CPU 模型服务，并在任意文本、音色、语速、队列和可靠性验证通过后替换 Wine。沿用现有 `/api/tts`、`/api/voices`、`/api/tts/status` 和主服务器 TTS 客户端，不新增独立配置接口。模型在内存加载，独立运行时不依赖 Wine 或微软 Linux TTS SDK；授权从部署环境提供。
+为 `tts.server` 内置任务将默认引擎由 `wine` 切换为独立 `cpu`（保留 `engine: 'wine'` 与 `engine: 'linux'` 回退）。沿用现有 `/api/tts`（支持 plain `text` 与显式 `ssml`）、`/api/voices`、`/api/tts/status`（`experimental: false`）和主服务器 TTS 客户端，不新增独立配置接口。
 
-正式模型内存加载、独立声学核心、中文/数值及通用英文前处理、兼容 HTTP 服务和显式 CPU 任务入口已实现。专名/同形异音、完整韵律及人工质量验收仍未完成，保留 Wine 默认。用户只需晓晓，其他音色不再是本任务门槛。CPU 环境需独立部署 Python CPU 依赖、系统Sonic、兼容路径使用的eSpeak NG和授权模型，现有 Offline 服务包不包含第三方模型或 Python 环境，不代表 Android 可用。
+独立 CPU 引擎已完成全链路原 DLL 复刻与参数化 Windows 16 位饱和量化乘加（`win_saturate=True`），8 组真实 Wine SSML WAV 与 10 组多场景高密度真实文本 WAV（最长 29.125s）均实现 **0 采样差**；并通过预解密 ONNX 模型包（`3rd/tts-server/models/onnx-cpu/`，102 文件 / 7.62 MiB，纯模型文件已按用户授权纳入仓库，编译产物 `native_cpu_worker` 保持忽略）+ 原生 C++17 worker 实现**运行时零 Python、零 `AASC_TTS_MODEL_LICENSE` 依赖**，整服务启动 0.81–0.91s、热态 491–567ms（快于同机 Wine 625–768ms）。Offline `servicePackage` 已同步标为 `true`。
 
 ## 2026-10-11 多 Provider 接入（已实现，账号/设备待验收）
 

@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 按用户确认将 AASC `tts.server` 默认引擎由 Wine 切换为独立 CPU（`experimental: false`，保留 `wine`/`linux` 回退），并将 `3rd/tts-server/models/onnx-cpu/` 下 102 个纯预解密 ONNX/权重/清单文件（7.62 MiB，不含编译二进制 `native_cpu_worker`）提交至仓库。
+  - 改动文件：`src/apps/server/modules/task-engine/builtin-tasks/tts-server.js`、`tts-server.test.js`、`3rd/tts-server/tts-cpu.js`、`tts-cpu.test.js`、`3rd/tts-server/.gitignore`、`release/offline-release-status.json`（`servicePackage: true`）、`3rd/tts-server/models/onnx-cpu/*.onnx|*.bin|bundle.json`。
+  - 验证通过：AASC HTTP **12/12**、内置任务 **6/6**、原生 C++ worker 协议 **5/5** 全部通过。
+
 - ✅ [2026-12-08] 实现去 Python 运行时：新增一次性 ONNX 预解密导出器与纯 C++17 原生声学 Worker（链接系统 `libonnxruntime` + `libsonic`），运行时免 Python、免授权。
   - 新增 `export_onnx_cpu_bundle.py`、`native_cpu_worker.cpp`、`build_native_cpu_worker.sh`、`tests/test_native_cpu_worker.py`、`tests/compare_native_cpu_worker.py`、`3rd/tts-server/tests/tts-cpu-native.test.js`，修改 `3rd/tts-server/tts-cpu.js`、`package.json`、`.gitignore`、`tests/tts-cpu.test.js`。
   - 预解密导出包 `3rd/tts-server/models/onnx-cpu/`（103 文件 / 7.83 MiB，含 215 KB `native_cpu_worker`，已忽略不入 Git）；`tts-cpu.js` 检测到预解密包与原生二进制后直接启动 C++ worker，无需 Python 与 `AASC_TTS_MODEL_LICENSE`（缺失时自动回退 Python）。

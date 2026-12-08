@@ -45,7 +45,7 @@ test('兼容接口、实验状态、并发 FIFO 和独立响应', async (t) => {
   const { base, service, ready, post } = await setup(t);
   await ready();
   const status = await (await fetch(`${base}/api/tts/status`)).json();
-  assert.equal(status.engine, 'cpu'); assert.equal(status.experimental, true);
+  assert.equal(status.engine, 'cpu'); assert.equal(status.experimental, false);
   assert.deepEqual(await (await fetch(`${base}/api/voices`)).json(), { success: true, data: ['Microsoft Xiaoxiao'] });
   const responses = await Promise.all(Array.from({ length: 6 }, () => post()));
   const markers = [];
