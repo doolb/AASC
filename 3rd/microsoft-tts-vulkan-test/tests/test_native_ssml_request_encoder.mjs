@@ -118,3 +118,22 @@ test('真实线程 SSML/文本复用、非法 SSML 失败后恢复和资源关�
   } finally { await closePhoneTable(table); }
   await assert.rejects(ssmlToPhonemeChunksAsync('<speak>甲</speak>', table), { status: 503 });
 });
+
+test('真实 SSML 静音计划精确映射词尾 br 与句首 br0，线程新旧接口兼容', { skip: !cases.length }, async () => {
+  const encoder = realEncoder ??= loadNativeSsmlRequestEncoder(models);
+  const timed = encoder.prepare(cases.find(item => item.name === 'break-time').ssml).segments[0];
+  assert.deepEqual(timed.silences, [{ phoneIndex: 13, durationMs: 300 }, { phoneIndex: 25, durationMs: 1000 }]);
+  const strengths = encoder.prepare(cases.find(item => item.name === 'break-strengths').ssml).segments[0];
+  assert.deepEqual(strengths.silences.map(item => item.durationMs), [0, 500, 750, 1000, 1250]);
+  const initial = encoder.prepare('<speak><break time="300ms"/>你好<break strength="x-weak"/>世界</speak>').segments[0];
+  assert.deepEqual(initial.silences[0], { phoneIndex: 1, durationMs: 300 });
+  assert.equal(initial.silences[1].durationMs, 250);
+  const client = new NativeHanFrontendClient(models);
+  try {
+    const item = cases.find(item => item.name === 'prosody-rate');
+    const plan = await client.prepareSsmlRequest(item.ssml);
+    assert.deepEqual(plan.segmentRates, [1.2]);
+    assert.deepEqual(plan.silences, [[]]);
+    assert.deepEqual(await client.prepareSsml(item.ssml), plan.chunks);
+  } finally { await client.close(); }
+});

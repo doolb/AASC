@@ -128,7 +128,7 @@ class CpuWorker {
     task.worker = this;
     this.requestTimer = setTimeout(() => this.recycle('CPU 合成超时', 504), this.pool.options.requestTimeoutMs);
     try {
-      this.child.stdin.write(`${JSON.stringify({ id: task.id, chunks: task.chunks, speed: task.speed })}\n`);
+      this.child.stdin.write(`${JSON.stringify({ id: task.id, chunks: task.chunks, speed: task.speed, ...task.audioOptions })}\n`);
     } catch (error) { this.recycle('CPU worker 通信失败'); }
   }
 
@@ -202,10 +202,10 @@ class CpuPool {
     this.clear(task);
   }
 
-  enqueue(res, chunks, speed) {
+  enqueue(res, chunks, speed, audioOptions = {}) {
     if (this.closed) { sendError(res, 503, 'CPU 服务正在停止'); return; }
     if (this.queue.length >= this.options.maxQueueLength) { sendError(res, 503, 'TTS 队列已满'); return; }
-    const task = { id: String(++this.sequence), res, chunks, speed };
+    const task = { id: String(++this.sequence), res, chunks, speed, audioOptions };
     task.disconnect = () => {
       if (task.worker?.active === task) task.worker.recycle('请求连接已断开');
       else this.remove(task);
@@ -287,10 +287,13 @@ async function createCpuService(overrides = {}) {
       preparationTimer = setTimeout(() => { preparationExpired = true; controller.abort(); }, options.queueTimeoutMs);
       let chunks;
       try { chunks = hasSsml
-        ? await frontend.ssmlToPhonemeChunksAsync(ssml, table, { signal: controller.signal })
+        ? await (frontend.ssmlToSynthesisPlanAsync || frontend.ssmlToPhonemeChunksAsync)(ssml, table, { signal: controller.signal })
         : await frontend.textToPhonemeChunksAsync(text, table, { signal: controller.signal }); }
       finally { preparing -= 1; }
-      if (!res.destroyed) pool.enqueue(res, chunks, Number(speed));
+      const plan = Array.isArray(chunks) ? { chunks } : chunks;
+      const audioOptions = hasSsml ? { ...(plan.silences === undefined ? {} : { silences: plan.silences }),
+        ...(plan.segmentRates === undefined ? {} : { segmentRates: plan.segmentRates }) } : {};
+      if (!res.destroyed) pool.enqueue(res, plan.chunks, Number(speed), audioOptions);
     } catch (error) {
       // 前处理错误只含输入规则或缺失音素，不包含模型授权和运行库异常。
       sendError(res, pool.closed || preparationExpired ? 503 : (error.status || 422), preparationExpired ? 'TTS 前处理排队超时' : error.message);

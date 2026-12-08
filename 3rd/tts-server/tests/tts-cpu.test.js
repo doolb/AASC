@@ -86,17 +86,31 @@ test('显式 SSML 经真实前处理线程返回 WAV，非法请求后继续处�
   const frontend = await import('../../microsoft-tts-vulkan-test/text_frontend.mjs');
   const localTable = frontend.loadPhoneTable(models);
   t.after(() => frontend.closePhoneTable(localTable));
-  const { ready, post } = await setup(t, { phoneTable: localTable });
+  const { service, ready, post } = await setup(t, { phoneTable: localTable });
+  const requests = [];
+  for (const worker of service.pool.workers) {
+    const write = worker.child.stdin.write.bind(worker.child.stdin);
+    worker.child.stdin.write = (line, ...args) => { requests.push(JSON.parse(line)); return write(line, ...args); };
+  }
   await ready();
   const response = await post({ ssml: '<speak><p>你好<break time="300ms"/>世界。</p><p><say-as interpret-as="characters">ABC</say-as></p></speak>' });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'audio/wav');
   assert.equal(Buffer.from(await response.arrayBuffer()).toString('ascii', 0, 4), 'RIFF');
+  assert.deepEqual(requests[0].silences.map(events => events.map(event => event.durationMs)), [[300], []]);
+  assert.deepEqual(requests[0].segmentRates, [1, 1]);
+  const rated = await post({ ssml: '<speak><prosody rate="+20%">你好</prosody></speak>', speed: 2 });
+  assert.equal(rated.status, 200);
+  await rated.arrayBuffer();
+  assert.deepEqual(requests[1].segmentRates, [1.2]);
+  assert.equal(requests[1].speed, 2);
   for (const ssml of ['<speak>你好', '<speak><unknown>你好</unknown></speak>', '<speak><prosody rate="bad">你好</prosody></speak>']) {
     const bad = await post({ ssml }); assert.equal(bad.status, 422); assert.equal((await bad.json()).success, false);
   }
   assert.equal((await post({ text: '<speak>你好</speak>' })).status, 422);
   assert.equal((await post({ text: '你好' })).status, 200);
+  assert.equal(Object.hasOwn(requests.at(-1), 'silences'), false);
+  assert.equal(Object.hasOwn(requests.at(-1), 'segmentRates'), false);
 });
 
 test('队列满和排队超时有界返回，停止释放活动请求', async (t) => {
@@ -159,4 +173,50 @@ test('CLI 缺少授权立即失败，启动错误不泄露运行参数', () => {
     assert.ok(!`${result.stdout}${result.stderr}`.includes(secret));
     assert.match(result.stderr, /CPU TTS 服务启动失败/u);
   }
+});
+
+test('SSML 合成计划经 HTTP 处理器和 worker 写入完整透传，plain 省略可选字段', async (t) => {
+  const models = path.resolve(__dirname, '../models/extracted');
+  if (!fs.existsSync(path.join(models, 'phones.txt'))) { t.skip('本地模型未安装'); return; }
+  const { EventEmitter } = require('node:events');
+  const express = require('express');
+  const frontend = await import('../../microsoft-tts-vulkan-test/text_frontend.mjs');
+  const table = frontend.loadPhoneTable(models);
+  let application;
+  // 直接执行真实路由和协议写入；本用例不依赖本机端口监听权限。
+  t.mock.method(express.application, 'listen', function (port, host, ready) {
+    application = this;
+    const server = new EventEmitter();
+    server.address = () => ({ port: 0 });
+    server.close = (done) => done();
+    queueMicrotask(ready);
+    return server;
+  });
+  const service = await createCpuService({ phoneTable: table });
+  for (const worker of service.pool.workers) worker.start = () => {};
+  try {
+    await service.start();
+    const handler = application._router.stack.find(layer => layer.route?.path === '/api/tts').route.stack[0].handle;
+    const plans = [];
+    service.pool.enqueue = (res, chunks, speed, audioOptions) => plans.push({ chunks, speed, audioOptions });
+    const response = () => Object.assign(new EventEmitter(), { destroyed: false });
+    await handler({ body: { ssml: '<speak><prosody rate="+20%">你好<break time="300ms"/>世界</prosody></speak>', speed: 2 } }, response());
+    assert.deepEqual(plans[0].audioOptions.segmentRates, [1.2]);
+    assert.equal(plans[0].audioOptions.silences[0][0].durationMs, 300);
+    await handler({ body: { text: '你好' } }, response());
+    assert.deepEqual(plans[1].audioOptions, {});
+    const worker = service.pool.workers[0], sent = [];
+    worker.child = { stdin: { write: line => sent.push(JSON.parse(line)) } };
+    try {
+      for (const [index, plan] of plans.entries()) {
+        worker.run({ id: String(index), ...plan, res: response() });
+        clearTimeout(worker.requestTimer);
+      }
+      assert.deepEqual(sent[0].segmentRates, [1.2]);
+      assert.deepEqual(sent[0].silences, plans[0].audioOptions.silences);
+      assert.equal(sent[0].speed, 2);
+      assert.equal(Object.hasOwn(sent[1], 'segmentRates'), false);
+      assert.equal(Object.hasOwn(sent[1], 'silences'), false);
+    } finally { clearTimeout(worker.requestTimer); worker.child = null; worker.active = null; }
+  } finally { await service.close(); await frontend.closePhoneTable(table); }
 });

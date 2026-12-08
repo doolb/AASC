@@ -51,7 +51,7 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    if(parts[index]===null&&word.kind===0&&[13,14].includes(result.pronunciations[index].source))extra.fcsSilent=true;
    return Object.keys(extra).length?{...word,...extra}:word;
   });
-  const prosody=projectNativeDefaultProsody(prosodyInput,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig,ssmlContext:ssmlContext===null?null:{...ssmlContext,starts:origins.map(word=>word.start)}}),ids=[bos,start],toneGroups=[],words=[];
+  const prosody=projectNativeDefaultProsody(prosodyInput,parts.map(part=>part?.syllableCount??0),{normalizedOrigins:true,quotePatterns,silenceConfig,ssmlContext:ssmlContext===null?null:{...ssmlContext,starts:origins.map(word=>word.start)}}),ids=[bos,start],toneGroups=[],words=[],wordBoundaries=new Map();
   for(let index=0;index<parts.length;index++){
    const part=parts[index],word=result.words[index];
    if(!part){
@@ -80,10 +80,23 @@ export function createNativeMixedContextEncoder({pipeline,converter,mapping,engl
    const state=prosody.words[index].state;if(![1,2,3,4,5,6].includes(state)||ssmlContext===null&&![2,3,4,5].includes(state))throw invalid();
    const ssmlBreak=prosody.ssmlAcousticBreaks?.get(index);
    ids.push(...rendered.ids,id(`br${ssmlBreak??Math.max(1,Math.min(4,state-1))}`));
+   wordBoundaries.set(index,ids.length-1);
    words.push({text:word.text,english:part.english,backendIds:[...part.backendIds],tones:[...rendered.tones]});
   }
   ids.push(stop);if(ids.length>4096)throw invalid();
-  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),...(ssmlContext===null?{}:{ssmlSilenceEvents:prosody.ssmlSilenceEvents}),initialSilenceIndex:prosody.initialSilenceIndex,stage0Silences:prosody.stage0Silences,silenceConfig,subsequentSilences:prosody.subsequentSilences,initialSilenceInput:result.words.map((word,index)=>({kind:classified[index].kind,skip:0,pronPointer:Number(parts[index]!==null),language:2052,text:word.text})),prosodyBeforeQuote:prosody.beforeQuote,prosodyAfterQuote:prosody.afterQuote,prosodyQuoteRanges:prosody.groups,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
+  // 显式 break 归属前一个可读词；句首使用 br0。时长优先复用 0fb704 的显式时长结果。
+  const silences=(ssmlContext?.nodes??[]).flatMap((node,nodeIndex)=>{
+   if(node.kind!==1)return [];
+   const event=prosody.ssmlSilenceEvents.find(item=>item.nodeIndex===nodeIndex);
+   // -7 是未指定 strength/time 的原始标记，保留原 level=0 的配置时长；
+   // 六种显式 strength 的音频层时长为 0、250、500、750、1000、1250ms。
+   const strength=node.explicitBreak.strength;
+   const durationMs=event?.result??(strength===-7?(silenceConfig?.values[0]??0):(-strength-1)*250);
+   let phoneIndex=1;
+   for(const [index,boundary] of wordBoundaries){if(origins[index].start<node.start)phoneIndex=boundary;}
+   return [{phoneIndex,durationMs}];
+  });
+  return Object.freeze({ids:Object.freeze(ids),speedRatios:Object.freeze(ids.map(()=>1)),words:Object.freeze(words),toneGroups:Object.freeze(toneGroups),fcsAttributes:Object.freeze(result.fcsPronunciations.flatMap(word=>word.attributes.map(attribute=>({text:word.word,...attribute})))),...(ssmlContext===null?{}:{ssmlSilenceEvents:prosody.ssmlSilenceEvents,silences:Object.freeze(silences.map(Object.freeze))}),initialSilenceIndex:prosody.initialSilenceIndex,stage0Silences:prosody.stage0Silences,silenceConfig,subsequentSilences:prosody.subsequentSilences,initialSilenceInput:result.words.map((word,index)=>({kind:classified[index].kind,skip:0,pronPointer:Number(parts[index]!==null),language:2052,text:word.text})),prosodyBeforeQuote:prosody.beforeQuote,prosodyAfterQuote:prosody.afterQuote,prosodyQuoteRanges:prosody.groups,punctuationEntry:prosody.initial,punctuationAfter:prosody.processed,punctuationOptions:prosody.options});
  }});
 }
 export function loadNativeMixedContextEncoder(directory,{voice='Microsoft Xiaoxiao (Natural) - Chinese (Simplified, China)'}={}){

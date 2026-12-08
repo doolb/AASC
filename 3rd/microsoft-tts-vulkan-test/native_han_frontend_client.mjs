@@ -14,15 +14,16 @@ export class NativeHanFrontendClient{
   }
   prepare(text,options={}){return this.enqueue(text,options,false);}
   prepareChunks(text,options={}){return this.enqueue(text,options,true);}
+  prepareSsmlRequest(ssml,options={}){return this.enqueue(ssml,options,true,true,true);}
   prepareSsml(ssml,options={}){return this.enqueue(ssml,options,true,true);}
-  enqueue(text,{signal}={},multiple=false,ssml=false){
+  enqueue(text,{signal}={},multiple=false,ssml=false,plan=false){
     if(this.closed)return Promise.reject(failure('原文本前处理已关闭',503));
     if(ssml){try{parseNativeSsml(text);}catch{return Promise.reject(failure('SSML 输入无效'));}}
     if(!ssml&&(multiple?!isNativePlainContextRequest(text):!isNativeHanContextText(text)&&!isNativeNormalizedHanText(text)&&!isNativeEnglishPhraseText(text)&&!isNativeMixedContextText(text)))return Promise.reject(failure('句内原文本前处理输入未覆盖'));
     if(signal?.aborted)return Promise.reject(failure('原文本前处理已取消'));
     if(this.queue.length>=this.maxQueue)return Promise.reject(failure('原文本前处理队列已满',503));
     return new Promise((resolve,reject)=>{
-      const entry={id:++this.sequence,text,signal,resolve,reject,multiple,ssml,done:false};
+      const entry={id:++this.sequence,text,signal,resolve,reject,multiple,ssml,plan,done:false};
       entry.cancel=()=>this.cancel(entry,failure('原文本前处理已取消'));
       entry.timer=setTimeout(()=>this.cancel(entry,failure('原文本前处理超时',503)),this.timeoutMs);
       signal?.addEventListener('abort',entry.cancel,{once:true});this.queue.push(entry);this.pump();
@@ -53,7 +54,14 @@ export class NativeHanFrontendClient{
     if(message.error===true){this.active=null;this.finish(entry,failure('原原文本前处理暂未覆盖此输入'));worker.unref();this.pump();return;}
     const chunks=entry.multiple?message.chunks:[message.ids];
     if(!Array.isArray(chunks)||!chunks.length||chunks.length>256||chunks.some(ids=>!Array.isArray(ids)||!ids.length||ids.length>4096||ids.some(id=>!Number.isInteger(id)||id<0||id>=192))||chunks.reduce((sum,ids)=>sum+ids.length,0)>16384||message.unitSpeed!==true){this.failed(worker);return;}
-    this.active=null;this.finish(entry,null,entry.multiple?chunks.map(ids=>[...ids]):[...chunks[0]]);worker.unref();this.pump();
+    // 新计划接口在跨线程边界验证元数据，旧数组接口仍只消费音素。
+    if(entry.plan){
+      const silences=message.silences, rates=message.segmentRates;
+      if(silences!==undefined&&(!Array.isArray(silences)||silences.length!==chunks.length||silences.some((events,index)=>!Array.isArray(events)||events.length>4096||events.some(event=>!event||!Number.isInteger(event.phoneIndex)||event.phoneIndex<0||event.phoneIndex>=chunks[index].length||typeof event.durationMs!=='number'||!Number.isFinite(event.durationMs)||event.durationMs<0||event.durationMs>120000)))){this.failed(worker);return;}
+      if(rates!==undefined&&(!Array.isArray(rates)||rates.length!==chunks.length||rates.some(rate=>typeof rate!=='number'||!Number.isFinite(rate)||rate<0.1||rate>10))){this.failed(worker);return;}
+    }
+    const value=entry.plan?{chunks:chunks.map(ids=>[...ids]),silences:message.silences??chunks.map(()=>[]),segmentRates:message.segmentRates??chunks.map(()=>1)}:(entry.multiple?chunks.map(ids=>[...ids]):[...chunks[0]]);
+    this.active=null;this.finish(entry,null,value);worker.unref();this.pump();
   }
   pump(){
     if(this.closed||this.active||!this.queue.length)return;

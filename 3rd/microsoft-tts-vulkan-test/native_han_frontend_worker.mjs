@@ -12,7 +12,7 @@ parentPort.on('message',request=>{
     mixed??=loadNativeMixedContextEncoder(workerData.modelDirectory);
     if(request.ssml===true){
       ssml??=createNativeSsmlRequestEncoder({language:language??=loadNativeSentenceLanguage(workerData.modelDirectory),encoder:mixed});
-      const result=ssml.prepare(request.text);parentPort.postMessage({id:request.id,chunks:result.segments.map(segment=>segment.ids),unitSpeed:true});return;
+      const result=ssml.prepare(request.text);parentPort.postMessage({id:request.id,chunks:result.segments.map(segment=>segment.ids),silences:result.segments.map(segment=>segment.silences),segmentRates:result.segments.map(segment=>segment.rateRatio),unitSpeed:true});return;
     }
     if(request.chunks===true){
       plain??=createNativePlainRequestEncoder({language:language??=loadNativeSentenceLanguage(workerData.modelDirectory),encoder:mixed});

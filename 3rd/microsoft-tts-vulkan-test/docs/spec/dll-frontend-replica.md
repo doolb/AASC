@@ -4082,16 +4082,22 @@ createNativeSsmlRequestEncoder({ language, encoder }):
       - 若存在 ssmlStyle：在对应位置执行 applyNativeStyleBreakChain（0ddcc8）
       - 在 0fb704 静音投影阶段，将显式 timeMs 投影为静音时长并避免重复插入默认静音
     校验每段音素 <= 4096、总段数 <= 256、总音素 <= 16384
+    每段另输出音频层元数据：
+      - silences: [{ phoneIndex, durationMs }]（将每处 <break> 映射到对应 br* 音素在 ids 中的索引，
+        显式 timeMs 优先，否则按 2052.INI 强度映射 none=0 / x-weak=250 / weak=500 / medium=750 / strong=1000 / x-strong=1250）
+      - rateRatio: 段级 <prosody rate> 倍率（默认 1.0）
     返回 { segments, unitSpeed }
 
 NativeHanFrontendClient / native_han_frontend_worker:
-  新增 prepareSsml(ssml, options) -> 工作线程复用单一 mixed 实例调用 createNativeSsmlRequestEncoder
+  新增 prepareSsml(ssml, options) -> 工作线程复用单一 mixed 实例调用 createNativeSsmlRequestEncoder，
+  返回 { chunks, silences, segmentRates }
 
 text_frontend.ssmlToPhonemeChunksAsync(ssml, table, options):
-  通过 local.hanContext.prepareSsml(ssml, options) 返回多段音素编号数组
+  通过 local.hanContext.prepareSsml(ssml, options) 返回多段音素编号及音频层元数据
 
 3rd/tts-server/tts-cpu.js POST /api/tts:
   接受 { text, voice, speed } 或 { ssml, voice, speed }（两者互斥，不能同时为空或同时提供）
   - 传 text 时保持既有 plain 规则（含 '<speak>...' 返回 422）
-  - 传 ssml 时校验非空字符串后调用 frontend.ssmlToPhonemeChunksAsync(ssml, table, { signal })
+  - 传 ssml 时校验非空字符串后调用 frontend.ssmlToPhonemeChunksAsync(ssml, table, { signal })，
+    并将可选 silences 与 segmentRates 透传给 cpu_worker.py
 ```

@@ -45,6 +45,47 @@ def prepare_inputs(phonemes, speed_ratios=None):
             'speed_ratios': np.ascontiguousarray(speeds.reshape(1, -1))}
 
 
+def validate_silences(silences, phone_count):
+    """限制显式静音的索引、时长和总量，返回按音素排序的独立副本。"""
+    if silences is None:
+        return []
+    if not isinstance(silences, list) or len(silences) > 4096:
+        raise ValueError('静音列表无效')
+    result = []
+    for item in silences:
+        if not isinstance(item, dict):
+            raise ValueError('静音事件无效')
+        index, duration = item.get('phoneIndex'), item.get('durationMs')
+        if type(index) is not int or not 0 <= index < phone_count:
+            raise ValueError('静音音素索引无效')
+        if type(duration) not in (int, float) or not np.isfinite(duration) or not 0 <= duration <= 120000:
+            raise ValueError('静音时长无效')
+        result.append({'phoneIndex': index, 'durationMs': duration})
+    if sum(item['durationMs'] for item in result) > 120000:
+        raise ValueError('静音总时长超限')
+    return sorted(result, key=lambda item: item['phoneIndex'])
+
+
+def insert_silences(samples, durations, silences, phone_count):
+    """以原声学帧累计位置插入零样本；累计偏移由切片拼接自然保留。"""
+    events = validate_silences(silences, phone_count)
+    if not events:
+        return samples
+    counts = np.asarray(durations)
+    if counts.shape not in ((phone_count,), (1, phone_count)) or counts.dtype.kind not in 'iuf' or not np.isfinite(counts).all() or np.any(counts < 0) or np.any(counts != np.floor(counts)):
+        raise ValueError('编码器音素时长无效')
+    positions = np.cumsum(counts.reshape(-1), dtype=np.int64) * 300
+    if positions[-1] != samples.size:
+        raise ValueError('编码器时长与音频长度不一致')
+    output, previous = [], 0
+    for event in events:
+        position = int(positions[event['phoneIndex']])
+        output.extend((samples[previous:position], np.zeros(int(np.floor(event['durationMs'] * 24 + 0.5)), dtype=np.float32)))
+        previous = position
+    output.append(samples[previous:])
+    return np.concatenate(output).astype(np.float32, copy=False)
+
+
 class CpuEngine:
     """会话可在单线程串行复用；每个请求均显式清空流状态。"""
 
@@ -67,9 +108,13 @@ class CpuEngine:
         self.vocoder = ort.InferenceSession(cpu.convert_model(encoded[2])[0], sess_options=options,
                                             providers=['CPUExecutionProvider'])
 
-    def synthesize(self, phonemes, speed_ratios=None):
+    def synthesize(self, phonemes, speed_ratios=None, silences=None):
         inputs = prepare_inputs(phonemes, speed_ratios)
-        features = self.encoder.run(None, inputs)[0]
+        events = validate_silences(silences, inputs['inputs'].size)
+        encoded = self.encoder.run(None, inputs)
+        features = encoded[0]
+        if events and len(encoded) < 2:
+            raise ValueError('显式静音需要编码器音素时长输出')
         if features.ndim != 3 or features.shape[0] != 1 or features.shape[2] != 256 or not np.isfinite(features).all():
             raise ValueError('编码器输出形状或数值无效')
         self.decoder.reset()
@@ -94,4 +139,4 @@ class CpuEngine:
                                           'streaming_control': np.array([2], dtype=np.int64)})[0].reshape(-1)
         if not samples.size or not np.isfinite(samples).all():
             raise ValueError('声码器输出为空或包含非有限值')
-        return samples
+        return insert_silences(samples, encoded[1] if events else None, events, inputs['inputs'].size)

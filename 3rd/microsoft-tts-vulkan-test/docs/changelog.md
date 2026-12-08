@@ -2,6 +2,13 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 补齐 SSML 音频层静音插入与段级语速联动，并完成同机 CPU vs Wine 基准与最终替换验收。
+  - `cpu_engine.py`、`native_rate.py`、`cpu_worker.py`、`native_mixed_context_encoder.mjs`、`native_ssml_request_encoder.mjs`、`native_han_frontend_worker.mjs`、`native_han_frontend_client.mjs`、`text_frontend.mjs`、`3rd/tts-server/tts-cpu.js`、`tests/test_ssml_audio.py`、`3rd/tts-server/tests/tts-cpu.test.js`：前端透传每段 `silences: [{ phoneIndex, durationMs }]` 与 `segmentRates`，声学引擎基于编码器第 2 输出 `durations` 在精确帧边界插入 `round(durationMs * 24)` 零样本，并还原原 DLL Sonic 前 PCM 截断转换与段首尾 300 采样清零，支持段级 Sonic 浮点倍率变速。
+  - **8 组真实 Wine SSML WAV 对照**：**8/8 全部 `0` 采样差**，波形相关系数 **`0.99865–0.9999999998`**（含 `break-strengths`、`break-time`、`prosody-rate`、`mixed-ssml` 等）。
+  - **10 组多场景高密度真实文本 WAV 对照（最长 29.125s / 699,000 采样）**：**10/10 全部 `0` 采样差**，波形相关系数 **`0.9772–0.99999997`**。
+  - **同机基准（`npm run benchmark:tts-cpu`，默认 `win_saturate=True`）**：就绪 CPU **1.41s** vs Wine **12.14s**（快 8.6 倍）；2.64–2.79s 音频热态 CPU **399–480ms** vs Wine **625–732ms**（快 32%–39%）。
+  - 验证通过：Python **50/50**、Node **499/499**、AASC HTTP **12/12**、内置任务 **6/6** 及正式模型 **137 次真实合成**（`.cache/service-bYwioy`）全部通过。Wine 默认与 CPU experimental 暂保持，等待用户确认是否切换默认。
+
 - ✅ [2026-12-08] 打通独立 CPU SSML 主链（共享工作线程 + HTTP `/api/tts` `ssml` 入口）并通过 8/8 组真实 Wine SSML 编码器对照验收。
   - `build_sentence_reference_worker.cjs`、`capture-reference.js`：增加离线隔离 `--raw-ssml` 采集模式（不改生产 `worker_tts_windows.cpp`），采集 `break-strengths`、`break-time`、`p-s-segments`、`prosody-rate`、`style-default`、`style-cheerful`、`say-as-chars`、`mixed-ssml` 共 8 组真实 Wine SSML 参考（`.cache/ssml-refs-manifest.json`）。
   - 新增 `native_ssml_request_encoder.mjs`、`native_ssml_context.mjs`、`tests/test_native_ssml_request_encoder.mjs`，修改 `native_default_prosody.mjs`、`native_kind_request.mjs`、`native_mixed_context_encoder.mjs`、`native_han_frontend_worker.mjs`、`native_han_frontend_client.mjs`、`text_frontend.mjs`：接通 `<break>`、`<p>/<s>`、`<say-as>` 拼读、`<prosody rate>` 与 `<mstts:express-as style>`（`0ddcc8`）上下文，复用单一工作线程实例提供 `prepareSsml` / `ssmlToPhonemeChunksAsync`。

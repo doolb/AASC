@@ -206,3 +206,13 @@ export async function ssmlToPhonemeChunksAsync(ssml, table, options = {}) {
   local.hanContext ??= new NativeHanFrontendClient(local.modelDirectory);
   return local.hanContext.prepareSsml(ssml, options);
 }
+
+/** 返回音素、显式静音和段级语速；旧的音素数组接口保持兼容。 */
+export async function ssmlToSynthesisPlanAsync(ssml, table, options = {}) {
+  parseNativeSsml(ssml);
+  const local = resources.get(table);
+  if (local?.closed) throw Object.assign(new Error('文本前处理已关闭'), { status: 503 });
+  if (!local?.modelDirectory) throw new Error('SSML 需要本地原生模型资源');
+  local.hanContext ??= new NativeHanFrontendClient(local.modelDirectory);
+  return local.hanContext.prepareSsmlRequest(ssml, options);
+}

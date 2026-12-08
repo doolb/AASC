@@ -154,6 +154,32 @@ WinSatEncoder(model_bytes, sess_options):
 
 `tts-cpu.js` 在 `runtimeOptions` 中解析 `TTS_CPU_WIN_SATURATE`（默认 `true`），向子进程显式透传 `TTS_CPU_WIN_SATURATE=1/0` 并在 `/api/tts/status` 报告 `winSaturate`。实测 8 个 Wine 缓存编码器样本最大绝对误差 `2.38418579e-7`、时长差异 `0`；全语速 `-10..10` 21 档对照中 `speed=0` 采样数差 `0`、相关系数 `1.000000`、平均绝对 PCM 差 `0.68`。
 
+## SSML 音频层静音插入与段级语速伪代码
+
+```text
+CpuEngine.synthesize(phonemes, speed_ratios=None, silences=None):
+  features, durations = self.encoder.run(None, inputs)[:2]
+  samples = vocoder(decoder(features))
+  若 silences 非空:
+    # durations 为每个输入音素占用的声学帧数（每帧 300 采样 = 12.5ms）
+    按 phoneIndex 升序遍历每个 { phoneIndex, durationMs }:
+      校验 0 <= phoneIndex < len(phonemes), 0 <= durationMs <= 65535
+      pos = clamp(sum(durations[:phoneIndex + 1]) * 300, 0, len(samples))
+      在 pos 处插入 round(durationMs * 24) 个 float32 零样本（累计后续偏移）
+  返回 samples
+
+native_rate.change_native_rate_segments(segments, speed, segment_ratios=None):
+  对每段 (audio, ratio):
+    effective_speed = float32(_RATES[speed + 10] * ratio)
+    若 effective_speed == 1.0: 直接保留原 PCM
+    否则调用 Sonic stream (quality=1, speed=effective_speed) 变速
+  按原 WAV fmt 扩展头拼接所有段 PCM
+
+cpu_worker.validate_request / synthesize_request:
+  兼容可选字段 silences（每段静音列表）与 segmentRates（每段正浮点语速倍率）
+  未提供时与原 plain 请求 100% 等价
+```
+
 ## Android SDK 运行库对照记录
 
 ```text

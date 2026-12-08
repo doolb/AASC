@@ -15,7 +15,7 @@ export function parseNativeSsmlRate(value) {
   if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%?$/u.test(value)) throw invalid('prosody rate 无效');
   const number = Number(value.replace(/%$/u, ''));
   const ratio = value.endsWith('%') ? number / 100 + Number(/^[+-]/u.test(value)) : number;
-  if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 10) throw invalid('prosody rate 超出范围');
+  if (!Number.isFinite(ratio) || ratio < 0.1 || ratio > 10) throw invalid('prosody rate 超出范围');
   return ratio;
 }
 
@@ -55,6 +55,8 @@ export function createNativeSsmlRequestEncoder({ language, encoder } = {}) {
         if (!Array.isArray(result?.ids) || !result.ids.length || result.ids.length > 4096 || result.ids.some(id => !Number.isInteger(id) || id < 0 || id >= 192) ||
             !Array.isArray(result.speedRatios) || result.speedRatios.length !== result.ids.length || result.speedRatios.some(value => value !== 1)) throw invalid('编码器输出无效');
         segments.push(Object.freeze({ ...result, ...range, start: base + range.start, end: base + range.end,
+          silences: result.silences ?? Object.freeze([]),
+          rateRatio: parseNativeSsmlRate(nodes.find(node => node.length && node.text.trim())?.rate),
           rates: Object.freeze(nodes.filter(node => node.length).map(node => Object.freeze({ start: node.start, length: node.length, ratio: parseNativeSsmlRate(node.rate) }))) }));
         if (segments.length > 256) throw invalid('段数超过 256');
       }

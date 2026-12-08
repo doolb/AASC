@@ -3,6 +3,7 @@ import ctypes
 import ctypes.util
 from functools import lru_cache
 import io
+import math
 import struct
 import sys
 import wave
@@ -79,8 +80,12 @@ def change_native_rate(audio, speed):
     """处理有界单段 PCM WAV；调用方仍须验证文本、韵律及完整服务链。"""
     if type(speed) is not int or not -10 <= speed <= 10:
         raise ValueError('语速无效')
+    return _change_rate_ratio(audio, _RATES[speed + 10])
+
+
+def _change_rate_ratio(audio, ratio):
     pcm, frames = _read_pcm(audio)
-    if speed == 0 or frames == 0:
+    if ratio == 1.0 or frames == 0:
         return audio
     if sys.byteorder != 'little':
         raise RuntimeError('实验语速处理仅支持小端序 PCM')
@@ -90,12 +95,12 @@ def change_native_rate(audio, speed):
         raise RuntimeError('无法创建 Sonic 音频流')
     try:
         library.sonicSetQuality(stream, 1)
-        library.sonicSetSpeed(stream, _RATES[speed + 10])
+        library.sonicSetSpeed(stream, ratio)
         samples = (ctypes.c_short * frames).from_buffer_copy(pcm)
         if not library.sonicWriteShortToStream(stream, samples, frames) or not library.sonicFlushStream(stream):
             raise RuntimeError('Sonic 处理失败')
         available = library.sonicSamplesAvailable(stream)
-        if available < 0 or available > _MAX_FRAMES * 4:
+        if available < 0 or available > _MAX_FRAMES * 10:
             raise RuntimeError('Sonic 返回无效音频长度')
         output = (ctypes.c_short * available)()
         count = library.sonicReadShortFromStream(stream, output, available)
@@ -107,7 +112,25 @@ def change_native_rate(audio, speed):
     return _make_wav(data)
 
 
-def change_native_rate_segments(segments, speed):
+def segment_rate_values(speed, segment_ratios, count):
+    """先验证全部倍率，再以 float32 乘积作为 Sonic 的权威速度。"""
+    if type(speed) is not int or not -10 <= speed <= 10:
+        raise ValueError('语速无效')
+    ratios = [1.0] * count if segment_ratios is None else segment_ratios
+    if not isinstance(ratios, (list, tuple)) or len(ratios) != count:
+        raise ValueError('段级语速数量无效')
+    values = []
+    for ratio in ratios:
+        if type(ratio) not in (int, float) or not math.isfinite(ratio) or not 0.1 <= ratio <= 10:
+            raise ValueError('段级语速无效')
+        value = ctypes.c_float(_RATES[speed + 10] * ratio).value
+        if not 0.1 <= value <= 10:
+            raise ValueError('有效语速超限')
+        values.append(value)
+    return values
+
+
+def change_native_rate_segments(segments, speed, segment_ratios=None):
     """按调用方提供的独立声码器段分别变速；不从参考数据推断段界。"""
     if not isinstance(segments, (list, tuple)) or not 1 <= len(segments) <= 64:
         raise ValueError('音频段列表无效')
@@ -115,8 +138,9 @@ def change_native_rate_segments(segments, speed):
         raise ValueError('语速无效')
     if sum(_read_pcm(segment)[1] for segment in segments) > _MAX_FRAMES:
         raise ValueError('音频段总长度超出实验限制')
+    rates = segment_rate_values(speed, segment_ratios, len(segments))
     result = []
-    for segment in segments:
-        pcm, _ = _read_pcm(change_native_rate(segment, speed), _MAX_FRAMES * 4)
+    for segment, ratio in zip(segments, rates):
+        pcm, _ = _read_pcm(_change_rate_ratio(segment, ratio), _MAX_FRAMES * 10)
         result.append(pcm)
     return _make_wav(b''.join(result))
