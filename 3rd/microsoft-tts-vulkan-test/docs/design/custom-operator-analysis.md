@@ -50,7 +50,11 @@
 
 该位置的两个无符号量化输入为 `[239,116]`，对应有符号权重为 `[122,36]`，相邻两项乘积之和为 33334。Windows 结果与将该两项和截到有符号 16 位上限 32767 的计算一致；普通独立 CPU 路径保留 33334，最终该矩阵结果相差 567。量化输入和零点在两边一致，输入矩阵乘法对照也一致。这解释了首个已定位的数值偏差，尚需验证其是否解释整个模型及其他输入的全部偏差。
 
-当前暂不实现 Windows 饱和乘加兼容量化 LSTM；如后续需要严格对齐，可再以微软 Windows 原始结果逐层和多文本验证。
+当前已获用户授权实现参数化开关：新增 `win_sat_encoder.py`（`WinSatEncoder`），在 `CpuEngine.__init__(..., win_saturate=None)` 与 `3rd/tts-server/tts-cpu.js` 中通过 `win_saturate` / `TTS_CPU_WIN_SATURATE` 控制（默认开启 `True`，传入 `False` 或 `TTS_CPU_WIN_SATURATE=0/false/off` 可切回标准 Linux ORT 编码器）。`WinSatEncoder` 将编码器中的 `DynamicQuantizeLSTM` 与有符号权重 `MatMulInteger` 拆为边界，采用“NumPy 整数归约 + 稀疏高风险相邻对（`|w0 + w1| > 128`）逐对 int16 饱和修正”精确还原 Windows `pmaddubsw` 语义，其余卷积、uint8×uint8 节点及 LSTM 门激活继续交由 ORT 执行。
+
+实测验证（2026-12-08）：
+- 8 个 Wine 缓存编码器样本：最大绝对误差 **`2.38418579e-7`**（float32 精度级），时长预测差异 **`0`**，单次编码器推理 **19.5–130.4 ms**。
+- 全语速 `-10..10`（21 档）多段中英混语端到端对照（`.cache/rate-e2e-UitFES`）：开启 `win_saturate=True` 后两段原声采样数与 Wine **完全一致（`[63300, 75000]`，消除此前关闭时的 `+300` 采样 / `+1` 帧差）**；`speed=0`、`speed=-5`、`speed=+10` 采样数差为 **`0`**，`speed=0` 波形相关系数 **`1.000000`**（平均绝对 PCM 差仅 **`0.68`** int16 单位）；全 21 档相对时长差由 `+0.09%..+0.26%` 收敛至 **`-0.062%..+0.033%`**。
 
 ### Android ARM64 实测（2026-12-04）
 

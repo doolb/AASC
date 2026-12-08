@@ -48,6 +48,7 @@ def synthesize_request(engine, chunks, speed):
 
 
 def validate_request(request):
+    # 饱和兼容属于进程级模型参数；请求校验不改写环境或切换共享会话。
     if not isinstance(request, dict) or not isinstance(request.get('id'), str) or len(request['id']) > 64:
         raise ValueError('请求编号无效')
     chunks, speed = request.get('chunks'), request.get('speed', 0)
@@ -72,7 +73,9 @@ def main():
     # 不回显异常、环境、底层库诊断，防止授权和模型路径进入服务日志。
     try:
         initialize_native_rate()
-        engine = CpuEngine(os.environ['TTS_CPU_MODEL_DIR'], os.environ['AASC_TTS_MODEL_LICENSE'])
+        # 交由引擎读取 TTS_CPU_WIN_SATURATE，保留缺省值及环境透传语义。
+        engine = CpuEngine(os.environ['TTS_CPU_MODEL_DIR'], os.environ['AASC_TTS_MODEL_LICENSE'],
+                           win_saturate=None)
     except Exception:
         emit({'type': 'fatal', 'error': 'CPU 初始化失败，请检查模型、环境授权和 Python/Sonic 依赖'})
         return 1

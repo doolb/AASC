@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 获用户授权实现参数化 Windows 16 位饱和量化乘加（默认开启），并补齐 SSML/韵律桥接、全 65,535 BMP 词典折叠与 FCS 剩余属性 `9/14–16/21–24`。
+  - `win_sat_encoder.py`、`cpu_engine.py`、`cpu_worker.py`、`tests/test_win_sat_encoder.py`、`3rd/tts-server/tts-cpu.js`：新增 `WinSatEncoder`（NumPy 整数归约 + 稀疏高风险相邻对逐对 int16 饱和修正，激活复用 ORT），支持 `win_saturate` 参数与 `TTS_CPU_WIN_SATURATE` 环境变量控制（默认开启 `True`），并在 `/api/tts/status` 暴露 `winSaturate`。8 个 Wine 缓存编码器样本最大绝对误差 **`2.38418579e-7`**、时长差 **`0`**、推理 **19.5–130.4 ms**；全语速 `-10..10`（`.cache/rate-e2e-UitFES`）端到端对比消除此前 `+300` 采样（+1 帧）偏差，`speed=0` 采样差 **`0`**、波形相关系数 **`1.000000`**、平均绝对 PCM 误差 **`0.68`**，`speed=-5/+10` 同样 `0` 采样差，全 21 档相对时长差收敛至 **`-0.062%..+0.033%`**。
+  - `native_ssml_parser.mjs`、`native_ssml_prosody.mjs`、`tests/test_native_ssml.mjs`：新增独立 SSML/XML 解析器（覆盖 `<speak>`/`<voice>`/`<p>`/`<s>`/`<prosody>`/`<break>`/`<say-as>`/`<phoneme>`/`<mstts:express-as>`、实体与作用域继承，拒绝 DTD/畸形 XML/超限输入）及 `0dcd40`/`0ddcc8`/`0fb704` 停顿与 style 韵律桥接（15 项专项测试全通过）。
+  - `native_lexicon.mjs`、`native_pronunciation_rules.mjs`、`tests/test_native_lexicon_bmp_fold.mjs`、`tests/test_native_pronunciation_rules.mjs`：按原 `0x053f30` NLS 表补齐全部 71 处 BMP 差异，全 65,535 非零 BMP 码元逐项零差异；按 `0x18019b720` 补齐 FCS 剩余属性 `9/14–16/21–24`。
+  - 验证通过：Python **45/45**、Node **483/483**、AASC HTTP **10/10**、内置任务 **6/6**、Wine 188 基线 **188/188**、6 组英文 **6/6**、5 组首停顿 **5/5** 及正式模型 **137 次真实合成**（`.cache/service-PCxeI5`，含 12 并发 4.78s、6 英文并发 2.39s、74.5s 长文 11.39s、断连/强杀恢复与原客户端）全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-07] 完成全语速 `-10..10`（全部 21 档）多段中英混语独立 CPU 服务与 Wine 端到端对比验收，并将全 21 档语速曲线校验接入正式集成测试。
   - 采集 `今天天气很好，欢迎来到这里。Hello world, 2026年12月7日！` 全 21 档 Wine 参考（`.cache/rate-e2e-UitFES`），确认 21 档编码器输入与 `speed=0` 完全一致、全部 21 档 WAV `fmt ` 头部与 Wine 逐档一致。
   - 独立 CPU 服务全 21 档输出与 Wine 逐档对比：`-10..-7` 均与原版一致钳位至 1/3 倍速（Wine 17.3386s / CPU 17.3747s），`-7..10` 严格单调加速（至 `speed=10` Wine 2.8813s / CPU 2.8875s），全 21 档相对时长差稳定在 `+0.09%..+0.26%`（对应 `speed=0` 时因已排除的 16 位饱和乘加多 1 帧 12.5ms 按各档倍速等比缩放）。

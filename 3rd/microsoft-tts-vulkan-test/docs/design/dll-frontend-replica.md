@@ -1258,3 +1258,9 @@ plain多段已接通后，继续完整韵律目标。只读原0f2100/0f2284/0f28
 1. `native_pronunciation_rules.mjs`：`0x18019c2c8` 空词大小写类别在原 DLL 中以 `uint32` `0xffffffff`（`4294967295`）传递，与 `call=19` 追踪一致。
 2. `native_kind_request.mjs` / `native_english_word_encoder.mjs`：混语模式下主 ZhCN 词典无读音的单字符符号词（如 `2560×1440@144Hz` 中的 `@`），若 EnUS 词典有读音候选（`at`），则回退至 EnUS 词典编码。
 3. `compare_plain_request_encoder.mjs`：原 `0dd1ec` 对因换行在非句末终止标点（如 `：`、`；`）切分的段落返回 `S_FALSE(1)`，对正常终止段返回 `S_OK(0)`，均属合法完成状态。
+
+### 全 BMP `0x053f30` 词典折叠、FCS 剩余属性 `9/14–16/21–24` 与 SSML/韵律桥接（2026-12-08）
+
+1. **全 BMP 词典折叠（`native_lexicon.mjs`）**：依据原 DLL `0x180053f30` 的 Windows NLS 折叠表，实现 `foldNativeLexiconWord`，补齐全部 71 处相对 JS `toLowerCase()` 的差异（包括 `U+0130` 单码元映射 `i` 及格鲁吉亚语 Mtavruli 等 70 处较新 Unicode 保持原值），全 65,535 个非零 BMP 码元逐项零差异，并贯通真实 `lookup` 哈希与解码词面比较。
+2. **FCS 剩余属性 `9/14–16/21–24`（`native_pronunciation_rules.mjs`）**：按 `0x18019b720` switch 分支补齐：属性 `9` 取后词首音素名称的首码元；属性 `14–16` 按当前/前/后词的精确源发音首候选展开全部属性组并保留重复及尾空格；属性 `21` 返回后词全部音素名及原序；属性 `22–24` 独立读取前/当前/后词原 `0x384` 字段并以非零转 `1`。
+3. **SSML / XML 解析与 `0dcd40`/`0ddcc8`/`0fb704` 韵律桥接（`native_ssml_parser.mjs`、`native_ssml_prosody.mjs`）**：独立解析受支持的 SSML 标签（`<speak>`、`<voice>`、`<p>`、`<s>`、`<prosody>`、`<break>`、`<say-as>`、`<phoneme>`、`<mstts:express-as>` 等）、实体与作用域属性继承，拒绝 DTD、实体声明、畸形 XML、非法码点及超限输入（16384 UTF-16 码元 / 深度 32）；并将 `<break>` 六档强度映射至 `0dcd40`、显式时间投影为 `0fb704` 静音事件，同时按 `0ddcc8` 两条分支（配置命中逐词分支 / 范围分支）处理 XML style（`default`/空/未配置保持 no-op）。

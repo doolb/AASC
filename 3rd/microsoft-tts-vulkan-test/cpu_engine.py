@@ -1,6 +1,7 @@
 """独立 CPU 声学实验：从音素编号推理，不承担文本前处理。"""
 
 import importlib.util
+import os
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ import onnxruntime as ort
 
 from model_loader import load_model
 from streaming_decoder import StreamingDecoder
+from win_sat_encoder import WinSatEncoder
 
 
 ROOT = Path(__file__).resolve().parent
@@ -46,14 +48,21 @@ def prepare_inputs(phonemes, speed_ratios=None):
 class CpuEngine:
     """会话可在单线程串行复用；每个请求均显式清空流状态。"""
 
-    def __init__(self, model_dir, license_key):
+    def __init__(self, model_dir, license_key, *, win_saturate=None):
+        # 显式参数优先；默认兼容原 Windows DLL 的成对 int16 饱和。
+        if win_saturate is None:
+            win_saturate = os.environ.get('TTS_CPU_WIN_SATURATE', '1').strip().lower() not in ('0', 'false', 'off')
+        if not isinstance(win_saturate, bool):
+            raise ValueError('win_saturate 必须为布尔值或 None')
+        self.win_saturate = win_saturate
         directory = Path(model_dir)
         encoded = [load_model(directory / name, license_key) for name in
                    ('am_v5_encoder.bin', 'am_v5_decoder.bin', 'device_vocoder_v6_streaming.bin')]
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.log_severity_level = 3
-        self.encoder = ort.InferenceSession(encoded[0], sess_options=options, providers=['CPUExecutionProvider'])
+        self.encoder = (WinSatEncoder(encoded[0], sess_options=options) if win_saturate else
+                        ort.InferenceSession(encoded[0], sess_options=options, providers=['CPUExecutionProvider']))
         self.decoder = StreamingDecoder(encoded[1])
         self.vocoder = ort.InferenceSession(cpu.convert_model(encoded[2])[0], sess_options=options,
                                             providers=['CPUExecutionProvider'])

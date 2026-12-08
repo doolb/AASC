@@ -14,6 +14,11 @@ function bounded(value, fallback, min, max, name) {
   return number;
 }
 
+function parseBoolFlag(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback;
+  return !['0', 'false', 'off'].includes(String(value).trim().toLowerCase());
+}
+
 function runtimeOptions(environment = process.env) {
   const venv = path.join(CPU_ROOT, '.venv/bin/python3');
   return {
@@ -22,6 +27,7 @@ function runtimeOptions(environment = process.env) {
     instanceId: environment.TTS_CPU_INSTANCE_ID || null,
     modelDir: environment.TTS_CPU_MODEL_DIR || path.join(__dirname, 'models/extracted'),
     python: environment.TTS_CPU_PYTHON || (fs.existsSync(venv) ? venv : 'python3'),
+    winSaturate: parseBoolFlag(environment.TTS_CPU_WIN_SATURATE, true),
     workerCount: bounded(environment.TTS_CPU_WORKERS, 1, 1, 4, 'workers'),
     maxQueueLength: bounded(environment.TTS_CPU_MAX_QUEUE, 32, 1, 1000, 'maxQueue'),
     queueTimeoutMs: bounded(environment.TTS_CPU_QUEUE_TIMEOUT_MS, 20000, 1, 300000, 'queueTimeout'),
@@ -56,7 +62,7 @@ class CpuWorker {
     try {
       const child = (options.spawnProcess || spawn)(options.python, ['-u', path.join(CPU_ROOT, 'cpu_worker.py')], {
         cwd: CPU_ROOT,
-        env: { ...process.env, TTS_CPU_MODEL_DIR: options.modelDir },
+        env: { ...process.env, TTS_CPU_MODEL_DIR: options.modelDir, TTS_CPU_WIN_SATURATE: options.winSaturate ? '1' : '0' },
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe']
       });
@@ -227,7 +233,7 @@ class CpuPool {
   status() {
     const readyWorkers = this.workers.filter((worker) => worker.ready).length;
     return {
-      engine: 'cpu', experimental: true, instanceId: this.options.instanceId, ready: !this.closed && readyWorkers > 0,
+      engine: 'cpu', experimental: true, winSaturate: this.options.winSaturate, instanceId: this.options.instanceId, ready: !this.closed && readyWorkers > 0,
       queueLength: this.queue.length, workerCount: this.workers.length, readyWorkers,
       maxQueueLength: this.options.maxQueueLength, queueTimeoutMs: this.options.queueTimeoutMs,
       workers: this.workers.map((worker) => ({

@@ -4038,3 +4038,29 @@ native_english_word_encoder.prepare(word, options):
 compareNativePlainRequest:
   校验 p.status ∈ {0, 1}（0=含句末终止符，1=换行等非句末终止段）
 ```
+
+### 全 BMP 词典折叠、FCS 属性 `9/14–16/21–24` 与 SSML/韵律桥接伪代码
+
+```text
+foldNativeLexiconWord(value):
+  对 value 中每个 UTF-16 码元 code:
+    在原 DLL 0x053f30 Windows NLS 分段折叠表二分查找 (start, end, step, delta)
+    若命中且 (code - start) % step === 0: folded = code + delta
+    否则保持原码元（含 70 处较新 Unicode 大写码元；U+0130 -> 'i'）
+  返回拼接后的等长 UTF-16 字符串（供 lookup 哈希与词面比较共同使用）
+
+createNativePronunciationAttributes (补齐 0x18019b720 剩余分支):
+  attr 9  -> 取后词首音素名称的首 UTF-16 码元（区分空指针与空串）
+  attr 14/15/16 -> 取当前/前/后词精确源发音首候选，按当前语言完整属性定义展开全部属性组（保留重复与尾空格）
+  attr 21 -> 返回后词全部音素名列表（保留原序）
+  attr 22/23/24 -> 读取前/当前/后词原 0x384 字段，非零转 1，其余 0（处理链边界）
+
+parseNativeSsml(xml):
+  拒绝 DTD / ENTITY / 非法码点 / 重复属性 / 未知标签 / 超 16384 UTF-16 码元或深度 > 32
+  递归维护 voice/rate/say-as/phoneme/style 作用域栈，输出带 UTF-16 偏移与属性的节点列表（兼容原 worker 7/6/0 节点）
+
+projectNativeSsmlBreaks(nodes, lexicalWords) & applyNativeXmlStyle(words, styleConfig):
+  将 <break> 6 档强度映射至 0dcd40（state/level/stateLocked/boundaryLocked），显式 time 投影为 0fb704 静音事件
+  段/句边界重置前词回溯，不跨段回写
+  0ddcc8：default/空/未配置为 no-op；逐词分支跳过标点回溯、比对属性对象身份并仅对 state=4 置 level=5；范围分支分别处理内部/末词/末词前可发音词
+```

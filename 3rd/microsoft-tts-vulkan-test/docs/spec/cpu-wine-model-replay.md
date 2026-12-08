@@ -130,19 +130,29 @@ StreamingAdd 低维偏置向量 -> 对三维输入使用普通广播
 
 固定样本实测：编码器 1 段、解码器 4 段、声码器 7 段。完整模型直接替换普通算子的早期版本解码器最大误差 0.1627；流式研究解码器在两段参考输入下均通过 1e-4 容差。声学特征乘 0.25 后，采用参考编码器输出时声码器原始波形通过 1e-4；采用独立 CPU 编码器时仍不等价，命令返回 2。两个测试文本的独立 CPU WAV 未截幅，SenseVoice 均识别出对应测试文本。标准 ONNX Runtime 1.15.1 的编码器偏差不变；首个双向 `DynamicQuantizeLSTM` 的一处差异已定位到乘加饱和，其他差异仍待验证。
 
-## 可选：Windows 兼容量化乘加（当前暂不实施）
+## 参数化 Windows 16 位饱和量化乘加（`win_sat_encoder.py`，默认开启）
 
 ```text
-读取动态量化输入、零点和有符号权重
-按量化内核实际排列配对相邻输入和权重
-每对乘积先相加，再限制到有符号 16 位范围
-以 32 位累加饱和后的各对结果，应用零点补偿和原模型缩放
-将兼容乘加用于双向量化 LSTM 的输入矩阵和循环矩阵
-逐步对照 Wine 的 LSTM 状态、编码器输出和最终音频
-仅在多个样本通过容差且性能可接受时标记修复完成
+CpuEngine.__init__(model_dir, license_key, win_saturate=None):
+  若 win_saturate is None:
+    win_saturate = env('TTS_CPU_WIN_SATURATE', '1').lower() not in ('0', 'false', 'off')
+  若 win_saturate 为 True:
+    self.encoder = WinSatEncoder(encoded_encoder_bytes, sess_options=options)
+  否则:
+    self.encoder = ort.InferenceSession(encoded_encoder_bytes, ...)
+
+WinSatEncoder(model_bytes, sess_options):
+  在内存中加载 ONNX 图并补足 DynamicQuantizeLSTM 输出 shape，执行 shape_inference
+  按 DynamicQuantizeLSTM 与 int8 权重 MatMulInteger 切分图：
+    - 普通子图（卷积、uint8×uint8 节点等）仍由 ORT InferenceSession 执行
+    - _SaturatingWeights 预扫描相邻权重对 (w[2k], w[2k+1])，提取 |w[2k] + w[2k+1]| > 128 的稀疏高风险索引
+    - 前向乘加：先计算标准 int32 整数矩阵乘积，再仅对高风险对计算 pair = x0*w0 + x1*w1，
+      叠加 clip(pair, -32768, 32767) - pair，随后执行标准零点补偿与浮点缩放
+    - DynamicQuantizeLSTM 门激活继续复用 ORT 子图以保持与原版浮点一致
+  接口兼容 ort.InferenceSession.run(output_names, input_feed, run_options)
 ```
 
-已证实一个循环矩阵实例出现 33334 到 32767 的饱和，造成整数输出差 567；上述完整实现仍待开发和验证。
+`tts-cpu.js` 在 `runtimeOptions` 中解析 `TTS_CPU_WIN_SATURATE`（默认 `true`），向子进程显式透传 `TTS_CPU_WIN_SATURATE=1/0` 并在 `/api/tts/status` 报告 `winSaturate`。实测 8 个 Wine 缓存编码器样本最大绝对误差 `2.38418579e-7`、时长差异 `0`；全语速 `-10..10` 21 档对照中 `speed=0` 采样数差 `0`、相关系数 `1.000000`、平均绝对 PCM 差 `0.68`。
 
 ## Android SDK 运行库对照记录
 
