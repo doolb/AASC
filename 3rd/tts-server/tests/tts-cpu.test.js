@@ -167,7 +167,7 @@ test('CLI 缺少授权立即失败，启动错误不泄露运行参数', () => {
   for (const license of ['', secret]) {
     const result = spawnSync(process.execPath, [path.resolve(__dirname, '../tts-cpu.js')], {
       encoding: 'utf8', timeout: 4000,
-      env: { ...process.env, AASC_TTS_MODEL_LICENSE: license, TTS_CPU_MODEL_DIR: '/missing-test-model-dir' }
+      env: { ...process.env, AASC_TTS_MODEL_LICENSE: license, TTS_CPU_NATIVE_WORKER: '', TTS_CPU_MODEL_DIR: '/missing-test-model-dir' }
     });
     assert.equal(result.status, 1);
     assert.ok(!`${result.stdout}${result.stderr}`.includes(secret));

@@ -21,11 +21,17 @@ function parseBoolFlag(value, fallback) {
 
 function runtimeOptions(environment = process.env) {
   const venv = path.join(CPU_ROOT, '.venv/bin/python3');
+  const bundleDir = environment.TTS_CPU_BUNDLE_DIR || path.join(__dirname, 'models/onnx-cpu');
   return {
     port: bounded(environment.PORT, 3001, 0, 65535, 'PORT'),
     host: '127.0.0.1',
     instanceId: environment.TTS_CPU_INSTANCE_ID || null,
     modelDir: environment.TTS_CPU_MODEL_DIR || path.join(__dirname, 'models/extracted'),
+    bundleDir,
+    // 显式空路径或 FORCE_PYTHON 可用于诊断、兼容测试和保留 Python 回退。
+    nativeWorker: environment.TTS_CPU_NATIVE_WORKER === undefined
+      ? path.join(bundleDir, 'native_cpu_worker') : environment.TTS_CPU_NATIVE_WORKER,
+    forcePython: parseBoolFlag(environment.TTS_CPU_FORCE_PYTHON, false),
     python: environment.TTS_CPU_PYTHON || (fs.existsSync(venv) ? venv : 'python3'),
     winSaturate: parseBoolFlag(environment.TTS_CPU_WIN_SATURATE, true),
     workerCount: bounded(environment.TTS_CPU_WORKERS, 1, 1, 4, 'workers'),
@@ -34,6 +40,14 @@ function runtimeOptions(environment = process.env) {
     requestTimeoutMs: bounded(environment.TTS_CPU_TIMEOUT_MS, 60000, 1, 300000, 'timeout'),
     startupTimeoutMs: bounded(environment.TTS_CPU_START_TIMEOUT_MS, 30000, 1, 300000, 'startupTimeout')
   };
+}
+
+function nativeReady(options) {
+  try {
+    return !options.forcePython && Boolean(options.nativeWorker) &&
+      fs.statSync(options.nativeWorker).isFile() &&
+      fs.statSync(path.join(options.bundleDir, 'bundle.json')).isFile();
+  } catch (error) { return false; }
 }
 
 function sendError(response, status, message) {
@@ -60,9 +74,15 @@ class CpuWorker {
     this.ready = false;
     this.buffer = '';
     try {
-      const child = (options.spawnProcess || spawn)(options.python, ['-u', path.join(CPU_ROOT, 'cpu_worker.py')], {
+      const native = nativeReady(options);
+      const environment = { ...process.env, TTS_CPU_MODEL_DIR: options.modelDir,
+        TTS_CPU_BUNDLE_DIR: options.bundleDir, TTS_CPU_WIN_SATURATE: options.winSaturate ? '1' : '0' };
+      // 原生进程只需要预解密包，避免将无用的模型授权继承到其环境中。
+      if (native) delete environment.AASC_TTS_MODEL_LICENSE;
+      const child = (options.spawnProcess || spawn)(native ? options.nativeWorker : options.python,
+        native ? [] : ['-u', path.join(CPU_ROOT, 'cpu_worker.py')], {
         cwd: CPU_ROOT,
-        env: { ...process.env, TTS_CPU_MODEL_DIR: options.modelDir, TTS_CPU_WIN_SATURATE: options.winSaturate ? '1' : '0' },
+        env: environment,
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe']
       });
@@ -329,7 +349,7 @@ async function createCpuService(overrides = {}) {
 }
 
 async function main() {
-  if (!process.env.AASC_TTS_MODEL_LICENSE) throw new Error('CPU 服务缺少环境授权 AASC_TTS_MODEL_LICENSE');
+  if (!nativeReady(runtimeOptions()) && !process.env.AASC_TTS_MODEL_LICENSE) throw new Error('CPU 服务缺少环境授权 AASC_TTS_MODEL_LICENSE');
   const service = await createCpuService();
   const address = await service.start();
   console.log(`CPU TTS 实验服务监听 ${address.address}:${address.port}，生产默认仍为 Wine`);
@@ -337,4 +357,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(() => { console.error('CPU TTS 服务启动失败，请检查配置和依赖'); process.exitCode = 1; });
-module.exports = { createCpuService, runtimeOptions };
+module.exports = { createCpuService, runtimeOptions, nativeReady };

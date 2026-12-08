@@ -59,6 +59,10 @@
   - **8 组真实 Wine SSML WAV**：**8/8 全部 `0` 采样差**，波形相关系数 **`0.99865–0.9999999998`**（含 `break-strengths`、`break-time`、`prosody-rate`、`mixed-ssml` 等）。
   - **10 组多场景高密度真实文本 WAV（最高 29.125s / 699,000 采样）**：**10/10 全部 `0` 采样差**，波形相关系数 **`0.9772–0.99999997`**。
   - **同机 CPU vs Wine 基准（`npm run benchmark:tts-cpu`）**：服务就绪 CPU **1.41s** vs Wine **12.14s**（快 8.6 倍）；2.64–2.79s 音频热态合成 CPU **399–480ms** vs Wine **625–732ms**（快 32%–39%）。
+- 去 Python 运行时与预解密 ONNX 包（2026-12-08）：
+  - 新增 `export_onnx_cpu_bundle.py`（一次性离线导出 `3rd/tts-server/models/onnx-cpu/`，103 文件共 7.83 MiB，已加入 `.gitignore`）与原生 C++17 worker `native_cpu_worker.cpp`（215 KB，直接链接系统 `-lonnxruntime -lsonic`，支持 `TTS_CPU_WIN_SATURATE=1/0`）。
+  - `3rd/tts-server/tts-cpu.js` 检测到预解密包与原生二进制后直接启动 C++ worker，**运行时零 Python、零 `AASC_TTS_MODEL_LICENSE` 依赖**（未就绪时自动回退 Python worker）。
+  - 实测：原生 C++ worker 独立启动 **191.3ms**，整服务启动 **0.81–0.91s**，峰值 RSS 降至 **474 MB**（较 Python 553 MB 下降 ~79 MB）；与 Python 两种模式共 **16/16 WAV 逐字节完全一致**（float32 误差 0）；8 组 Wine SSML WAV 全部 **0 采样差**；137 次真实服务集成回归（`.cache/service-L4bmgT`）全部通过。
 
 ### Android ARM64 实测（2026-12-04）
 

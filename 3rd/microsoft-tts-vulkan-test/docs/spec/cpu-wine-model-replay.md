@@ -180,6 +180,37 @@ cpu_worker.validate_request / synthesize_request:
   未提供时与原 plain 请求 100% 等价
 ```
 
+## 去 Python 运行时：预解密 ONNX 包与原生 C++ 声学 Worker 伪代码
+
+```text
+export_onnx_cpu_bundle.py (离线一次性准备，产物写入忽略目录 models/onnx-cpu/，不入 Git):
+  读取加密模型 am_v5_encoder.bin / am_v5_decoder.bin / device_vocoder_v6_streaming.bin 与授权
+  1. 导出 encoder_raw.onnx（供 TTS_CPU_WIN_SATURATE=0 直接加载）
+  2. 按 WinSatEncoder 切分编码器子图 enc_part_*.onnx，并导出各 DynamicQuantizeLSTM / int8 MatMulInteger 的
+     量化权重（int8/float32 原始二进制 .bin）与稀疏高风险相邻对索引（|w0 + w1| > 128）
+  3. 按 StreamingDecoder 切分解码器子图 dec_part_*.onnx，并导出各 StreamingConv / StreamingAdd 的
+     拓扑参数与权重二进制 .bin
+  4. 导出已转换自定义算子的 vocoder.onnx
+  5. 写出 bundle.json 清单（记录所有子图路径、输入输出名、层参数与权重文件名）
+
+native_cpu_worker.cpp (g++ -O3 链接系统 -lonnxruntime -lsonic，零 Python 运行时):
+  启动时读取 TTS_CPU_BUNDLE_DIR/bundle.json 与 TTS_CPU_WIN_SATURATE（默认 1）：
+    - 创建单线程 ORT 会话（intra_op_num_threads=1）加载各预切分 .onnx 子图与二进制权重
+    - 输出 {"type":"ready"}
+  主循环逐行读取 stdin JSON 请求（兼容 { id, chunks, speed, silences, segmentRates }）：
+    - 编码器：win_saturate=1 执行预切分子图 + C++ 稀疏 int16 饱和量化 LSTM；win_saturate=0 执行 encoder_raw.onnx
+    - 解码器：按 frame_chunks(T) 驱动 StreamingDecoder（C++ O(N) 滑动窗口流式卷积 + ORT 子图）
+    - 声码器：mel 转置乘 0.25 送入 vocoder.onnx
+    - 音频后处理：按 durations 精确帧边界插入 SSML 零样本静音 -> 段首尾 300 采样清零 ->
+      原 DLL PCM 截断转 int16 -> libsonic 21 档/段级倍率变速 -> 拼接 WAV（含 18 字节 fmt 扩展头）
+    - 输出 {"id":...,"audio":"<base64>"}；发生异常输出 error 并退出 1 交由父进程回收重启
+
+3rd/tts-server/tts-cpu.js:
+  runtimeOptions 检测 TTS_CPU_NATIVE_WORKER / models/onnx-cpu/native_cpu_worker 与 bundle.json：
+    - 存在原生 C++ worker 与预解密 bundle 时直接启动原生二进制，运行时零 Python、零 AASC_TTS_MODEL_LICENSE 依赖
+    - 否则回退旧 Python cpu_worker.py（保留向后兼容）
+```
+
 ## Android SDK 运行库对照记录
 
 ```text

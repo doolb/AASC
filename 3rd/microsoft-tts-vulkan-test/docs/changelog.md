@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 实现去 Python 运行时：新增一次性 ONNX 预解密导出器与纯 C++17 原生声学 Worker（链接系统 `libonnxruntime` + `libsonic`），运行时免 Python、免授权。
+  - 新增 `export_onnx_cpu_bundle.py`、`native_cpu_worker.cpp`、`build_native_cpu_worker.sh`、`tests/test_native_cpu_worker.py`、`tests/compare_native_cpu_worker.py`、`3rd/tts-server/tests/tts-cpu-native.test.js`，修改 `3rd/tts-server/tts-cpu.js`、`package.json`、`.gitignore`、`tests/tts-cpu.test.js`。
+  - 预解密导出包 `3rd/tts-server/models/onnx-cpu/`（103 文件 / 7.83 MiB，含 215 KB `native_cpu_worker`，已忽略不入 Git）；`tts-cpu.js` 检测到预解密包与原生二进制后直接启动 C++ worker，无需 Python 与 `AASC_TTS_MODEL_LICENSE`（缺失时自动回退 Python）。
+  - 验证通过：原生 C++ vs Python 双模式 **16/16 WAV 逐字节完全一致**（float32 误差 0）；8 组 Wine SSML WAV 全部 **0 采样差**（相关系数 `0.99865–1.000000`）；原生 worker 独立启动 **191.3ms**、整服务启动 **0.81–0.91s**、峰值 RSS 降至 **474 MB**（-79 MB）；AASC HTTP **12/12**、内置任务 **6/6**、原生协议 **5/5** 及 **137 次真实合成**（`.cache/service-L4bmgT`）全部通过。Wine 默认与 CPU experimental 保持。
+
 - ✅ [2026-12-08] 补齐 SSML 音频层静音插入与段级语速联动，并完成同机 CPU vs Wine 基准与最终替换验收。
   - `cpu_engine.py`、`native_rate.py`、`cpu_worker.py`、`native_mixed_context_encoder.mjs`、`native_ssml_request_encoder.mjs`、`native_han_frontend_worker.mjs`、`native_han_frontend_client.mjs`、`text_frontend.mjs`、`3rd/tts-server/tts-cpu.js`、`tests/test_ssml_audio.py`、`3rd/tts-server/tests/tts-cpu.test.js`：前端透传每段 `silences: [{ phoneIndex, durationMs }]` 与 `segmentRates`，声学引擎基于编码器第 2 输出 `durations` 在精确帧边界插入 `round(durationMs * 24)` 零样本，并还原原 DLL Sonic 前 PCM 截断转换与段首尾 300 采样清零，支持段级 Sonic 浮点倍率变速。
   - **8 组真实 Wine SSML WAV 对照**：**8/8 全部 `0` 采样差**，波形相关系数 **`0.99865–0.9999999998`**（含 `break-strengths`、`break-time`、`prosody-rate`、`mixed-ssml` 等）。
