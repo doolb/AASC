@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 统一 plain/SSML 后端 PCM 规则（原 DLL `0f68d8` + `0f5e00`）、放开原生 C++ 256 段上限并补齐扩展区汉字（如 `𠮷`）支持。
+  - `native_cpu_worker.cpp`、`cpu_worker.py`、`tests/test_ssml_audio.py`、`3rd/tts-server/tests/tts-cpu-native.test.js`：统一所有请求的向零截断 int16 转换与段首尾 300 采样清零（`plain` 与 `ssml` 输出逐字节一致），并将 `native_cpu_worker.cpp` 合成段数上限由 `64` 对齐为 `256`（新增 65 段测试）。全 21 档语速 `-10..10` 对照 Wine 精确等长档位由 `3/21` 增至 **`11/21`**，最大采样差由 `144` 降至 **`21`（0.875ms）**，最低相关系数升至 **`0.999758`**。
+  - `native_plain_request_text.mjs`、`native_mixed_context_encoder.mjs`、`native_han_lexical_fallback.mjs`、`native_han_phone_codec.mjs`、`tests/test_native_plain_request_encoder.mjs`：汉字范围扩展为 `\p{Script=Han}` 并兼容代理对长度，`我叫张𠮷，你好！` 与 Wine 参考 `.cache/reference-2bpzZm` **30/30 编码器 ID 完全一致**。
+  - 验证通过：Python **52/52**、Node **499/499**、AASC HTTP **12/12**、内置任务 **6/6**、原生 C++ 协议 **5/5** 全部通过。
+
 - ✅ [2026-12-08] 按用户确认将 AASC `tts.server` 默认引擎由 Wine 切换为独立 CPU（`experimental: false`，保留 `wine`/`linux` 回退），并将 `3rd/tts-server/models/onnx-cpu/` 下 102 个纯预解密 ONNX/权重/清单文件（7.62 MiB，不含编译二进制 `native_cpu_worker`）提交至仓库。
   - 改动文件：`src/apps/server/modules/task-engine/builtin-tasks/tts-server.js`、`tts-server.test.js`、`3rd/tts-server/tts-cpu.js`、`tts-cpu.test.js`、`3rd/tts-server/.gitignore`、`release/offline-release-status.json`（`servicePackage: true`）、`3rd/tts-server/models/onnx-cpu/*.onnx|*.bin|bundle.json`。
   - 验证通过：AASC HTTP **12/12**、内置任务 **6/6**、原生 C++ worker 协议 **5/5** 全部通过。

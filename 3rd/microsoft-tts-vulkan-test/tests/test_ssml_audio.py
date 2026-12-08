@@ -35,11 +35,12 @@ class SsmlAudioTest(unittest.TestCase):
             with self.subTest(durations=durations), self.assertRaises(ValueError):
                 insert_silences(samples, durations, events, 3)
 
-    def test_ssml_pcm_truncation_and_edge_mute_preserve_plain(self):
+    def test_ssml_pcm_truncation_and_edge_mute_unified(self):
         samples = np.full(1200, 1.9 / 32767, dtype=np.float32)
         plain, ssml = pcm(wav_bytes(samples)), pcm(wav_bytes(samples, ssml=True))
-        np.testing.assert_array_equal(plain, np.full(1200, 2))
-        np.testing.assert_array_equal(ssml, np.r_[np.zeros(300), np.ones(600), np.zeros(300)])
+        expected = np.r_[np.zeros(300), np.ones(600), np.zeros(300)]
+        np.testing.assert_array_equal(plain, expected)
+        np.testing.assert_array_equal(ssml, expected)
         # 合并倍率必须只做一次 float32 转换，不能把段倍率再量化成整数档。
         with patch('native_rate._change_rate_ratio', side_effect=lambda audio, ratio: audio) as change:
             audio = wav_bytes(samples)

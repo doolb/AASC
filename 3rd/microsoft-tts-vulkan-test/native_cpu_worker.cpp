@@ -909,19 +909,19 @@ std::string synthesize(Engine &engine, const Json &request, const std::vector<fl
     std::vector<int16_t> output;
     size_t total = 0;
     auto &chunks = request["chunks"];
-    require(chunks.array.size() <= 64);
-    bool ssml = request["silences"].kind != Json::Null || request["segmentRates"].kind != Json::Null;
+    require(chunks.array.size() <= 256);
     for (size_t index = 0; index < chunks.array.size(); ++index) {
         auto &silence = request["silences"].kind == Json::Null ? request["silences"] : request["silences"][index];
         auto samples = engine.synthesize(chunks[index], silence, 24000 * 120 - total);
         total += samples.size();
         require(total <= 24000 * 120);
         std::vector<int16_t> pcm(samples.size());
+        // 统一按原 DLL 0f68d8 向零截断转 int16，并在 0f5e00 段首尾各清零 1 帧（300 采样）。
         for (size_t i = 0; i < samples.size(); ++i) {
             float scaled = std::clamp(samples[i], -1.f, 1.f) * 32767.f;
-            pcm[i] = int16_t(ssml ? scaled : std::nearbyint(scaled));
+            pcm[i] = int16_t(scaled);
         }
-        if (ssml && pcm.size() >= 300) {
+        if (pcm.size() >= 300) {
             std::fill_n(pcm.begin(), 300, 0);
             std::fill(pcm.end() - 300, pcm.end(), 0);
         }

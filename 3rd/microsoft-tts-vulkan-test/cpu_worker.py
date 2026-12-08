@@ -13,10 +13,10 @@ from cpu_engine import CpuEngine, prepare_inputs, validate_silences
 from native_rate import change_native_rate, change_native_rate_segments, initialize_native_rate, segment_rate_values
 
 
-def wav_bytes(samples, *, ssml=False):
+def wav_bytes(samples, *, ssml=True):
     output = io.BytesIO()
     scaled = np.clip(samples, -1, 1) * 32767
-    # 原 SSML 的 0f68d8 转换向零截断；0f5e00 在段首尾各清零一个 300 采样帧。
+    # 统一按原 DLL 0f68d8 向零截断转换；0f5e00 在段首尾各清零一个 300 采样帧。
     # 必须在 Sonic 前执行，低幅样本的取整差异也会改变周期搜索结果。
     pcm = (scaled if ssml else np.rint(scaled)).astype('<i2')
     if ssml and pcm.size >= 300:
@@ -48,7 +48,7 @@ def synthesize_request(engine, chunks, speed, silences=None, segment_rates=None)
         frames += samples.size
         if frames > 24000 * 120:
             raise ValueError('音频长度超过限制')
-        segments.append(wav_bytes(samples, ssml=silences is not None or segment_rates is not None))
+        segments.append(wav_bytes(samples))
     result = change_native_rate_segments(segments, speed, segment_rates)
     if len(result) > 16 * 1024 * 1024:
         raise ValueError('语速处理输出无效')

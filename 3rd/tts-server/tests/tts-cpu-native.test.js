@@ -70,9 +70,13 @@ test('原生无授权常驻、重复请求隔离、SSML 静音、WAV 格式和�
     assert.deepEqual(await run({ ...valid, id: '😀'.repeat(64) }), plain);
     assert.deepEqual(await run({ ...valid, chunks: [[false, 1, 2, 3]] }), plain);
     const ssml = await run({ ...valid, silences: [[]], segmentRates: [1] });
-    assert.equal(ssml.length, plain.length);
-    assert.ok(ssml.subarray(46, 646).every(n => n === 0));
-    assert.ok(ssml.subarray(-600).every(n => n === 0));
+    // plain 与 SSML 统一按原 DLL 0f68d8 截断转 int16 并清零段首尾各 300 采样。
+    assert.deepEqual(ssml, plain);
+    assert.ok(plain.subarray(46, 646).every(n => n === 0));
+    assert.ok(plain.subarray(-600).every(n => n === 0));
+    // 验证超过旧 64 段上限的 65 段请求正常合成。
+    const multi65 = await run({ ...valid, chunks: Array(65).fill(valid.chunks[0]) });
+    assert.equal(multi65.length - 46, (plain.length - 46) * 65);
     const silence = await run({ ...valid, silences: [[{ phoneIndex: 1, durationMs: 100 }]], segmentRates: [1] });
     assert.equal(silence.length - ssml.length, 4800);
     const faster = await run({ ...valid, silences: [[]], segmentRates: [1.2] });

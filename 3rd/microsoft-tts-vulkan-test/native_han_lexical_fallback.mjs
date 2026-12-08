@@ -3,7 +3,7 @@ import{isNativeNormalizedHanAttribute}from'./native_normalized_origins.mjs';
 const invalid=()=>new Error('中文词典分段回退输入无效或未覆盖');
 const MISS=0x80048017,BAD=0x80070057;
 export function segmentNativeHanPronunciation(text,{query,separator,secondaryBoundary=separator,capacity=384}={}){
-  if(typeof text!=='string'||text.length>127||!/^[\u4e00-\u9fa5]*$/u.test(text)||typeof query!=='function'||![separator,secondaryBoundary].every(id=>Number.isInteger(id)&&id>=1&&id<=65535)||!Number.isInteger(capacity)||capacity<0||capacity>4096)throw invalid();
+  if(typeof text!=='string'||text.length>127||!/^\p{Script=Han}*$/u.test(text)||typeof query!=='function'||![separator,secondaryBoundary].every(id=>Number.isInteger(id)&&id>=1&&id<=65535)||!Number.isInteger(capacity)||capacity<0||capacity>4096)throw invalid();
   const ids=[],queries=[];let start=0,status=0,hit=false,covered=0,truncated=false;
   while(start<text.length&&status<0x80000000){
     let end=text.length;
@@ -44,7 +44,7 @@ export function createNativeHanLexicalFallback({lexicon,converter}={}){
     return tagged.map((entry,index)=>{
       const word=words[index];if(!entry||!word||entry.word!==word.text||entry.tag!==word.tag)throw invalid();
       if(entry.phones!==null&&entry.phones!=='')return entry;
-      if(!/^[\u4e00-\u9fa5]+$/u.test(word.text))return entry;
+      if(!/^\p{Script=Han}+$/u.test(word.text))return entry;
       if(word.language!==2052||word.kind!==0||word.scope||word.normalSkip!==0||word.sourceSpanNodes!==0||word.attribute!==null&&word.attribute!=='WhiteListNER'&&!(word.normalizedOrigin===true&&isNativeNormalizedHanAttribute(word.attribute)))throw invalid();
       const fallback=segmentNativeHanPronunciation(word.text,{separator,secondaryBoundary,query(part){
         const candidates=lexicon.pronunciations(part);if(!Array.isArray(candidates)||candidates.length>512)throw invalid();

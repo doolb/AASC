@@ -197,12 +197,13 @@ native_cpu_worker.cpp (g++ -O3 链接系统 -lonnxruntime -lsonic，零 Python �
   启动时读取 TTS_CPU_BUNDLE_DIR/bundle.json 与 TTS_CPU_WIN_SATURATE（默认 1）：
     - 创建单线程 ORT 会话（intra_op_num_threads=1）加载各预切分 .onnx 子图与二进制权重
     - 输出 {"type":"ready"}
-  主循环逐行读取 stdin JSON 请求（兼容 { id, chunks, speed, silences, segmentRates }）：
+  主循环逐行读取 stdin JSON 请求（兼容 { id, chunks, speed, silences, segmentRates }，段数上限 256）：
     - 编码器：win_saturate=1 执行预切分子图 + C++ 稀疏 int16 饱和量化 LSTM；win_saturate=0 执行 encoder_raw.onnx
     - 解码器：按 frame_chunks(T) 驱动 StreamingDecoder（C++ O(N) 滑动窗口流式卷积 + ORT 子图）
     - 声码器：mel 转置乘 0.25 送入 vocoder.onnx
-    - 音频后处理：按 durations 精确帧边界插入 SSML 零样本静音 -> 段首尾 300 采样清零 ->
-      原 DLL PCM 截断转 int16 -> libsonic 21 档/段级倍率变速 -> 拼接 WAV（含 18 字节 fmt 扩展头）
+    - 音频后处理（plain 与 SSML 统一）：按 durations 精确帧边界插入 SSML 零样本静音 ->
+      原 DLL 0f68d8 向零截断转 int16 -> 0f5e00 段首尾各 300 采样清零（长度 >= 300）->
+      libsonic 21 档/段级倍率变速 -> 拼接 WAV（含 18 字节 fmt 扩展头）
     - 输出 {"id":...,"audio":"<base64>"}；发生异常输出 error 并退出 1 交由父进程回收重启
 
 3rd/tts-server/tts-cpu.js:

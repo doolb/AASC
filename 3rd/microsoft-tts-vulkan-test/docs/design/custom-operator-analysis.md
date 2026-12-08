@@ -63,6 +63,7 @@
   - 新增 `export_onnx_cpu_bundle.py`（一次性离线导出 `3rd/tts-server/models/onnx-cpu/`，103 文件共 7.83 MiB，已加入 `.gitignore`）与原生 C++17 worker `native_cpu_worker.cpp`（215 KB，直接链接系统 `-lonnxruntime -lsonic`，支持 `TTS_CPU_WIN_SATURATE=1/0`）。
   - `3rd/tts-server/tts-cpu.js` 检测到预解密包与原生二进制后直接启动 C++ worker，**运行时零 Python、零 `AASC_TTS_MODEL_LICENSE` 依赖**（未就绪时自动回退 Python worker）。
   - 实测：原生 C++ worker 独立启动 **191.3ms**，整服务启动 **0.81–0.91s**，峰值 RSS 降至 **474 MB**（较 Python 553 MB 下降 ~79 MB）；与 Python 两种模式共 **16/16 WAV 逐字节完全一致**（float32 误差 0）；8 组 Wine SSML WAV 全部 **0 采样差**；137 次真实服务集成回归（`.cache/service-L4bmgT`）全部通过。
+  - 统一 plain/SSML 后端 PCM 规则与 256 段上限（2026-12-08）：`native_cpu_worker.cpp` 与 `cpu_worker.py` 对所有请求统一执行原 DLL `0f68d8` 向零截断转 int16 与 `0f5e00` 段首尾 300 采样清零，并放开 `native_cpu_worker.cpp` 合成段数上限至 `256`（与前端一致）；全 21 档语速 `-10..10` 端到端对照精确等长档位由 `3/21` 增至 **`11/21`**，最大采样差由 `144` 降至 **`21`（0.875ms）**，等长档最低相关系数由 `0.2386` 升至 **`0.999758`**。
 
 ### Android ARM64 实测（2026-12-04）
 

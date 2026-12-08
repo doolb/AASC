@@ -16,10 +16,11 @@ export function createNativeHanPhoneCodec({converter,phoneTable}={}){
   return {sourceIds,syllables,tones};
  };
  const encode=(text,part,followingTone=0,primaryNonHan=false,{beforeChars='',afterChars='',scope=''}={})=>{
-  if(typeof text!=='string'||!text.length||(!primaryNonHan&&!/^[\u4e00-\u9fa5]+$/u.test(text))||!part||!Array.isArray(part.tones)||!Array.isArray(part.syllables)||!part.syllables.length||(!primaryNonHan&&part.syllables.length!==text.length)||part.tones.length!==part.syllables.length||!Number.isInteger(followingTone)||followingTone<0||followingTone>5)throw invalid();
+  const chars=Array.from(text);
+  if(typeof text!=='string'||!text.length||(!primaryNonHan&&!/^\p{Script=Han}+$/u.test(text))||!part||!Array.isArray(part.tones)||!Array.isArray(part.syllables)||!part.syllables.length||(!primaryNonHan&&part.syllables.length!==chars.length)||part.tones.length!==part.syllables.length||!Number.isInteger(followingTone)||followingTone<0||followingTone>5)throw invalid();
   const third=thirdToneSandhi(part.tones,[part.tones.length]),toneGroup={lengths:[part.tones.length],before:[...part.tones],after:[...third],status:0};
   let tones=third;
-  if(!primaryNonHan){
+  if(!primaryNonHan&&chars.length===text.length){
    if(text==='一'&&(/[零一二三四五六七八九十][点點]$/u.test(beforeChars)||/^[点點][零一二三四五六七八九十]/u.test(afterChars))){
     tones=[1];
    }else{
