@@ -2,6 +2,10 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 完成 Intel HD 610 Vulkan GPU 声码器测速原型及 Wine / 原生 C++ CPU / Vulkan GPU 三方基准实测。
+  - 新增离线实验文件 `export_vocoder_vk_weights.py`、`vulkan_vocoder_bench.cpp`、`build_vulkan_vocoder_bench.sh`、`shaders/vocoder_{conv,element,gru_project,gru_recur}.comp`（构建产物与导出数据位于 `.cache/vocoder-vk/`，不影响生产服务）。
+  - 实测结论（Intel Celeron 3865U + Intel HD 610）：Vulkan FP32 完整跑通 `vocoder.onnx` 且与 ORT CPU `corr >= 0.9999999999`（`maxAbsError <= 2.19e-5`），但短/中/长句（2.79s/10.35s/29.13s）Vulkan 耗时 563.9 / 2176.7 / 6289.1 ms 慢于单线程 ORT CPU（320.6 / 907.2 / 2512.8 ms）；端到端短句原生 C++ CPU（555.6 ms）快于 Wine（720.3 ms），中/长句 Wine（1484.7 / 3384.3 ms）快于当前单线程原生 CPU（2192.5 / 5348.3 ms）。确认该核显不宜切 GPU，保留原生 CPU 为默认。
+
 - ✅ [2026-12-08] 放开 HTTP `/api/tts` 原生 plain 路径的 Emoji（`\p{Extended_Pictographic}`）准入。
   - 修改 `native_plain_request_text.mjs`、`tests/test_native_plain_request_encoder.mjs`；实测 HTTP `POST /api/tts` 请求 `你好😀世界，测试一下！`（免授权原生 C++ worker）返回 126,646 字节 WAV，与 Wine 参考 `.cache/reference-VjyfEa` **0 采样差**；前端 18/18、AASC HTTP 12/12、内置任务 6/6 全通过。
 

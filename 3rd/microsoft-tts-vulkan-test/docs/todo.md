@@ -14,4 +14,4 @@
 - 进行中：继续评估 `WinSatEncoder` 在多文本与流式推理下的性能优化（如缓存/算子融合），同时保留 `TTS_CPU_WIN_SATURATE=0` 切换能力；保持Wine默认，不将模型输入一致等同于音频等价。
 - 进行中：重采缺少结束清单的旧Wine参考，持续严格校验会话、调用数、尾部完整性和实际分支覆盖；追查英文前处理3秒超时及无诊断采集退出，零调用不得计作对应分支通过。
 - 进行中：继续评估流式算子（`StreamingConvTranspose`/`StreamingPad`）在其余参数下的原版对照、模型会话复用与生产性能；`StreamingConv` 已升级为 $O(N)$ 滑动窗口并通过 71/71 真实 WAV 逐字节一致验收。
-- 可选：研究量化LSTM的GPU支持和流式子图数据搬运，评估当前核显混合推理性能。
+- 可选：研究原生 C++ 后端 CPU 多线程（`intra_op_num_threads`）与 `WinSatEncoder` SIMD 优化以进一步提升中/长单段合成速度（已实测 Intel HD 610 12 EU 核显 Vulkan 声码器慢于单线程 CPU，该低功耗核显不建议切 GPU）。

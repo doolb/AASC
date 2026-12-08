@@ -1,0 +1,49 @@
+#version 450
+// 单个存储缓冲区承载全部张量，偏移和布局由主机在录制命令前校验。
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) buffer Arena { float d[]; };
+layout(push_constant) uniform Params { int p[32]; };
+float weight(int base, int i) {
+#ifdef FP16_WEIGHTS
+    vec2 pair=unpackHalf2x16(floatBitsToUint(d[base+i/2]));
+    return (i%2==0) ? pair.x : pair.y;
+#else
+    return d[base+i];
+#endif
+}
+int address(int base, int i, int strideBase) {
+    for(int j=3;j>=0;--j) { base+=(i%p[6+j])*p[strideBase+j]; i/=p[6+j]; }
+    return base;
+}
+void main() {
+    // 长句的 32 通道张量超过 65535 个工作组，以二维网格展开一维元素。
+    int i=int((gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64+gl_LocalInvocationID.x);
+    if(i>=p[2]) return;
+    int op=p[0], dst=p[1]+i, a=p[3], b=p[4];
+    switch(op) {
+    case 0: d[dst]=d[a+i]; break;
+    case 1: d[dst]=d[address(a,i,10)]+d[address(b,i,14)]; break;
+    case 2: d[dst]=d[address(a,i,10)]*d[address(b,i,14)]; break;
+    case 3: d[dst]=d[address(a,i,10)]/d[address(b,i,14)]; break;
+    case 4: d[dst]=abs(d[a+i]); break;
+    case 5: d[dst]=d[address(a,i,10)]; break;
+    case 6: {
+        int t=i%p[7]-p[8];
+        if(p[5]==0 && (t<0 || t>=p[6])) { d[dst]=intBitsToFloat(p[9]); break; }
+        if(p[5]==1) t=clamp(t,0,p[6]-1);
+        if(p[5]==2) { int period=2*(p[6]-1); t=((t%period)+period)%period; t=min(t,period-t); }
+        d[dst]=d[a+(i/p[7])*p[6]+t]; break;
+    }
+    case 7: {
+        int block=p[5]*p[6];
+        d[p[1]+(i/block)*p[5]*p[7]+p[8]*p[5]+i%block]=d[a+i]; break;
+    }
+    case 8: {
+        int row=i/p[6], col=i%p[6];
+        precise float sum=0;
+        for(int k=0;k<p[5];++k) sum+=d[a+row*p[5]+k]*weight(b,k*p[6]+col);
+        d[dst]=sum; break;
+    }
+    case 9: { float v=d[a+i]; d[dst]=v>=0 ? v : v*intBitsToFloat(p[5]); break; }
+    }
+}

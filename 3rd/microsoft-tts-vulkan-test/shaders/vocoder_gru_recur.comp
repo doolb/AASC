@@ -1,0 +1,43 @@
+#version 450
+// 单组内以屏障严格分离隐藏态读取和写入。分段 dispatch 防止长句独占队列。
+// ONNX 门顺序 z,r,h；linear_before_reset=1，候选门的递归偏置在 reset 内。
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) buffer Arena { float d[]; };
+layout(push_constant) uniform Params { int p[32]; };
+shared float previous[128];
+shared float nextState[128];
+float weight(int base,int i) {
+#ifdef FP16_WEIGHTS
+    vec2 pair=unpackHalf2x16(floatBitsToUint(d[base+i/2]));
+    return (i%2==0) ? pair.x : pair.y;
+#else
+    return d[base+i];
+#endif
+}
+float sigmoid(float v) { return 1.0/(1.0+exp(-v)); }
+void main() {
+    int h=int(gl_LocalInvocationID.x), H=p[6];
+    if(h<H) previous[h]=d[p[3]+h];
+    barrier();
+    for(int t=p[7];t<p[8];++t) {
+        if(h<H) {
+            precise float zsum=d[p[2]+3*H+h];
+            precise float rsum=d[p[2]+4*H+h];
+            precise float nsum=d[p[2]+5*H+h];
+            for(int j=0;j<H;++j) {
+                float value=previous[j];
+                zsum+=weight(p[1],h*H+j)*value;
+                rsum+=weight(p[1],(H+h)*H+j)*value;
+                nsum+=weight(p[1],(2*H+h)*H+j)*value;
+            }
+            int proj=p[0]+t*3*H+h;
+            float z=sigmoid(d[proj]+zsum), r=sigmoid(d[proj+H]+rsum);
+            float candidate=tanh(d[proj+2*H]+r*nsum);
+            nextState[h]=(1.0-z)*candidate+z*previous[h];
+        }
+        barrier();
+        if(h<H) { previous[h]=nextState[h]; d[p[4]+t*H+h]=nextState[h]; }
+        barrier();
+    }
+    if(h<H) d[p[5]+h]=previous[h];
+}

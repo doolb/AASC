@@ -1,0 +1,24 @@
+#version 450
+// 将所有时间步的输入投影并行化，递归内核只处理小型隐藏状态矩阵。
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) buffer Arena { float d[]; };
+layout(push_constant) uniform Params { int p[32]; };
+shared float w[256];
+float weight(int base,int i) {
+#ifdef FP16_WEIGHTS
+    vec2 pair=unpackHalf2x16(floatBitsToUint(d[base+i/2]));
+    return (i%2==0) ? pair.x : pair.y;
+#else
+    return d[base+i];
+#endif
+}
+void main() {
+    int lane=int(gl_LocalInvocationID.x), t=int(gl_WorkGroupID.x)*64+lane;
+    int gate=int(gl_WorkGroupID.y), width=p[4], gates=3*p[5];
+    for(int j=lane;j<width;j+=64) w[j]=weight(p[2],gate*width+j);
+    barrier();
+    if(t>=p[6]) return;
+    precise float sum=d[p[3]+gate];
+    for(int j=0;j<width;++j) sum+=d[p[1]+t*width+j]*w[j];
+    d[p[0]+t*gates+gate]=sum;
+}

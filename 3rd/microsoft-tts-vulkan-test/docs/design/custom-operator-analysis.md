@@ -64,6 +64,10 @@
   - `3rd/tts-server/tts-cpu.js` 检测到预解密包与原生二进制后直接启动 C++ worker，**运行时零 Python、零 `AASC_TTS_MODEL_LICENSE` 依赖**（未就绪时自动回退 Python worker）。
   - 实测：原生 C++ worker 独立启动 **191.3ms**，整服务启动 **0.81–0.91s**，峰值 RSS 降至 **474 MB**（较 Python 553 MB 下降 ~79 MB）；与 Python 两种模式共 **16/16 WAV 逐字节完全一致**（float32 误差 0）；8 组 Wine SSML WAV 全部 **0 采样差**；137 次真实服务集成回归（`.cache/service-L4bmgT`）全部通过。
   - 统一 plain/SSML 后端 PCM 规则与 256 段上限（2026-12-08）：`native_cpu_worker.cpp` 与 `cpu_worker.py` 对所有请求统一执行原 DLL `0f68d8` 向零截断转 int16 与 `0f5e00` 段首尾 300 采样清零，并放开 `native_cpu_worker.cpp` 合成段数上限至 `256`（与前端一致）；全 21 档语速 `-10..10` 端到端对照精确等长档位由 `3/21` 增至 **`11/21`**，最大采样差由 `144` 降至 **`21`（0.875ms）**，等长档最低相关系数由 `0.2386` 升至 **`0.999758`**。
+- Intel HD 610 Vulkan GPU 声码器测速原型与三方对比（2026-12-08，离线实验，不改动生产服务）：
+  - 新增 `export_vocoder_vk_weights.py`、`vulkan_vocoder_bench.cpp`、`build_vulkan_vocoder_bench.sh` 与 `shaders/vocoder_*.comp`，在 `Intel(R) HD Graphics 610 (KBL GT1)`（Vulkan 1.4.357）上完整运行 `vocoder.onnx` 全部 277 节点（含 2 个 GRU）。
+  - **纯声码器对比**：FP32 精度极佳（3 组实测 `maxAbsError <= 2.19e-5`，`corr >= 0.9999999999`），但 HD 610（12 EU）上短/中/长句（2.79s / 10.35s / 29.13s）Vulkan FP32 耗时分别为 **563.9 / 2176.7 / 6289.1 ms**（FP16 权重 600.6 / 2320.8 / 6780.4 ms），较单线程 ORT CPU（**320.6 / 907.2 / 2512.8 ms**）慢 1.76×–2.50×，不适合在该低功耗核显启用 GPU 推理。
+  - **端到端对比（原生 C++ CPU 单线程 vs Wine）**：短句（2.79s）原生 CPU **555.6 ms** 快于 Wine **720.3 ms**（快 23%）；中句（10.35s）原生 CPU 2192.5 ms vs Wine 1484.7 ms；长单段（27.19s）原生 CPU 5348.3 ms vs Wine 3384.3 ms。后续提速应优先从 CPU 多线程（`intra_op_num_threads`）与 `WinSatEncoder` SIMD 优化入手，而非低功耗核显。
 
 ### Android ARM64 实测（2026-12-04）
 

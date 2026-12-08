@@ -212,6 +212,21 @@ native_cpu_worker.cpp (g++ -O3 链接系统 -lonnxruntime -lsonic，零 Python �
     - 否则回退旧 Python cpu_worker.py（保留向后兼容）
 ```
 
+## 独立 Vulkan GPU 声码器测速原型伪代码（实验对照）
+
+```text
+export_vocoder_vk_weights.py (离线导出至 .cache/vocoder-vk/，不入 Git):
+  解析 3rd/tts-server/models/onnx-cpu/vocoder.onnx 的全部 Conv/ConvTranspose/GRU/MatMul/Pad/LeakyRelu/Add/Mul 拓扑
+  导出所有 float32 权重 .bin 与 vocoder_plan.json
+
+vulkan_vocoder_bench.cpp (g++ -std=c++17 -O3 -lvulkan，着色器由 glslc 编译 SPIR-V):
+  在 Intel HD 610 Vulkan 设备上批量提交 vocoder.onnx 1D 卷积/转置卷积/激活/PQMF 计算着色器
+  （支持 FP32 与可选 FP16；2 个小 GRU 按原精确顺序执行）
+  输出：
+    - 与 ORT CPU vocoder 的最大绝对误差与波形相关系数
+    - 短/中/长句下 Wine vs Native C++ CPU vs CPU+Vulkan GPU 三方耗时对比
+```
+
 ## Android SDK 运行库对照记录
 
 ```text

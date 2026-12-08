@@ -1,0 +1,40 @@
+#version 450
+// 每个工作组计算同一输出通道的 64 个连续时刻，共享该通道全部卷积核。
+// 转置卷积采用反向索引求和，各线程只写自己的输出，避免浮点原子和竞态。
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) buffer Arena { float d[]; };
+layout(push_constant) uniform Params { int p[32]; };
+shared float kernel[1024];
+float weight(int base,int i) {
+#ifdef FP16_WEIGHTS
+    vec2 pair=unpackHalf2x16(floatBitsToUint(d[base+i/2]));
+    return (i%2==0) ? pair.x : pair.y;
+#else
+    return d[base+i];
+#endif
+}
+void main() {
+    int lane=int(gl_LocalInvocationID.x), t=int(gl_WorkGroupID.x)*64+lane;
+    int oc=int(gl_WorkGroupID.y), ci=p[6]/p[12], co=p[7]/p[12], ksize=p[8];
+    int group=oc/co, kernelSize=ci*ksize;
+    for(int j=lane;j<kernelSize;j+=64) {
+        int ic=j/ksize, k=j%ksize;
+        int wi=(p[13]==0) ? oc*kernelSize+j : ((group*ci+ic)*co+oc%co)*ksize+k;
+        kernel[j]=weight(p[2],wi);
+    }
+    barrier();
+    if(t>=p[5]) return;
+    precise float sum=(p[14]!=0) ? d[p[3]+oc] : 0;
+    for(int ic=0;ic<ci;++ic) {
+        for(int k=0;k<ksize;++k) {
+            int x=t*p[9]-p[11]+k*p[10];
+            if(p[13]!=0) {
+                int numerator=t+p[11]-k*p[10];
+                if(numerator<0 || numerator%p[9]!=0) continue;
+                x=numerator/p[9];
+            }
+            if(x>=0 && x<p[4]) sum+=d[p[1]+(group*ci+ic)*p[4]+x]*kernel[ic*ksize+k];
+        }
+    }
+    d[p[0]+oc*p[5]+t]=sum;
+}
