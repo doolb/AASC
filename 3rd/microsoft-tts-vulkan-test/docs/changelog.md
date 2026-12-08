@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-08] 优化原生 C++ CPU 声学引擎：启用硬件 SSSE3 `pmaddubsw` 4 列展开向量化与 LSTM 缓冲复用，保持 `floatMaxAbsError = 0.0` 且全场景提速 16%–22%。
+  - `native_cpu_worker.cpp`、`build_native_cpu_worker.sh`：x86-64 编译增加 `-mssse3`，`Matrix::multiplyInto` 使用硬件 `_mm_maddubs_epi16` + `_mm_madd_epi16` 4 列展开，预分配 LSTM 循环缓冲，并新增 `TTS_CPU_THREADS` 声码器线程数参数（默认 `1`，多线程时自动关闭 `allow_spinning`）。
+  - 实测对比：短句（2.79s）`555.6 → 442.0 ms`（**-20.4%**，比 Wine `720.3 ms` **快 39%**）；中句（10.35s）`2192.5 → 1840.1 ms`（**-16.1%**）；长单段（27.19s）`5348.3 → 4174.1 ms`（**-22.0%**）。
+  - 验证通过：`test_native_cpu_worker.py` 双模式 `floatMaxAbsError = 0.0`、`tts-cpu-native.test.js` 5/5 全部通过。
+
 - ✅ [2026-12-08] 完成 Intel HD 610 Vulkan GPU 声码器测速原型及 Wine / 原生 C++ CPU / Vulkan GPU 三方基准实测。
   - 新增离线实验文件 `export_vocoder_vk_weights.py`、`vulkan_vocoder_bench.cpp`、`build_vulkan_vocoder_bench.sh`、`shaders/vocoder_{conv,element,gru_project,gru_recur}.comp`（构建产物与导出数据位于 `.cache/vocoder-vk/`，不影响生产服务）。
   - 实测结论（Intel Celeron 3865U + Intel HD 610）：Vulkan FP32 完整跑通 `vocoder.onnx` 且与 ORT CPU `corr >= 0.9999999999`（`maxAbsError <= 2.19e-5`），但短/中/长句（2.79s/10.35s/29.13s）Vulkan 耗时 563.9 / 2176.7 / 6289.1 ms 慢于单线程 ORT CPU（320.6 / 907.2 / 2512.8 ms）；端到端短句原生 C++ CPU（555.6 ms）快于 Wine（720.3 ms），中/长句 Wine（1484.7 / 3384.3 ms）快于当前单线程原生 CPU（2192.5 / 5348.3 ms）。确认该核显不宜切 GPU，保留原生 CPU 为默认。

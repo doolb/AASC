@@ -194,8 +194,10 @@ export_onnx_cpu_bundle.py (离线一次性准备，产物写入忽略目录 mode
   5. 写出 bundle.json 清单（记录所有子图路径、输入输出名、层参数与权重文件名）
 
 native_cpu_worker.cpp (g++ -O3 链接系统 -lonnxruntime -lsonic，零 Python 运行时):
-  启动时读取 TTS_CPU_BUNDLE_DIR/bundle.json 与 TTS_CPU_WIN_SATURATE（默认 1）：
-    - 创建单线程 ORT 会话（intra_op_num_threads=1）加载各预切分 .onnx 子图与二进制权重
+  启动时读取环境变量 TTS_CPU_BUNDLE_DIR、TTS_CPU_WIN_SATURATE（默认 1）与 TTS_CPU_THREADS（默认 1，仅作用于 vocoder 且多线程时关闭 allow_spinning）：
+    - 创建 ORT 会话（编码器/解码器固定 1 线程，vocoder 使用 TTS_CPU_THREADS）加载各预切分 .onnx 子图与二进制权重
+    - 编码器 WinSatEncoder：x86-64 SSSE3 平台使用硬件 _mm_maddubs_epi16 (pmaddubsw) + _mm_madd_epi16 4 列展开向量化内积
+      （硬件原生 16 位饱和，非 SSSE3 平台保留标量 + 稀疏对修正回退），LSTM 复用缓冲并保留 ORT MLAS 门激活以维持 0.0 误差
     - 输出 {"type":"ready"}
   主循环逐行读取 stdin JSON 请求（兼容 { id, chunks, speed, silences, segmentRates }，段数上限 256）：
     - 编码器：win_saturate=1 执行预切分子图 + C++ 稀疏 int16 饱和量化 LSTM；win_saturate=0 执行 encoder_raw.onnx

@@ -17,7 +17,11 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+#if defined(__SSSE3__)
+#include <tmmintrin.h>
+#endif
 
 namespace {
 void require(bool value) {
@@ -388,13 +392,74 @@ struct Matrix {
     size_t k, n;
     std::vector<int8_t> transposed;
     std::vector<int32_t> sums, pairs;
-    // 普通整数内积之后仅修正包中记录的高风险相邻对；零点补偿必须在饱和之后。
-    std::vector<int32_t> multiply(const std::vector<uint8_t> &a, int az, int bz) const {
-        require(a.size() % k == 0);
-        size_t m = a.size() / k;
-        std::vector<int32_t> out(m * n);
+    // SSSE3 平台直接使用硬件 _mm_maddubs_epi16 (pmaddubsw) 16 路并行饱和乘加 + 4 列展开；
+    // 非 SSSE3 平台回退标量整数内积 + 高风险相邻对修正；零点补偿均在饱和之后执行。
+    void multiplyInto(const uint8_t *a, size_t m, int az, int bz, std::vector<int32_t> &out) const {
+        out.resize(m * n);
+#if defined(__SSSE3__)
+        const __m128i ones16 = _mm_set1_epi16(1);
+        auto hsum32 = [](__m128i v) -> int32_t {
+            __m128i t = _mm_add_epi32(v, _mm_shuffle_epi32(v, _MM_SHUFFLE(2, 3, 0, 1)));
+            t = _mm_add_epi32(t, _mm_shuffle_epi32(t, _MM_SHUFFLE(1, 0, 3, 2)));
+            return _mm_cvtsi128_si32(t);
+        };
+        const int32_t kAzBz = int32_t(k) * az * bz;
         for (size_t row = 0; row < m; ++row) {
-            const uint8_t *x = a.data() + row * k;
+            const uint8_t *x = a + row * k;
+            int32_t sum = 0;
+            for (size_t j = 0; j < k; ++j) sum += x[j];
+            const int32_t rowBias = -sum * bz + kAzBz;
+            int32_t *dst = out.data() + row * n;
+            size_t col = 0;
+            for (; col + 4 <= n; col += 4) {
+                const int8_t *w0 = transposed.data() + col * k;
+                const int8_t *w1 = w0 + k;
+                const int8_t *w2 = w1 + k;
+                const int8_t *w3 = w2 + k;
+                __m128i a0 = _mm_setzero_si128(), a1 = _mm_setzero_si128();
+                __m128i a2 = _mm_setzero_si128(), a3 = _mm_setzero_si128();
+                size_t j = 0;
+                for (; j + 16 <= k; j += 16) {
+                    __m128i vx = _mm_loadu_si128(reinterpret_cast<const __m128i *>(x + j));
+                    a0 = _mm_add_epi32(a0, _mm_madd_epi16(_mm_maddubs_epi16(vx, _mm_loadu_si128(reinterpret_cast<const __m128i *>(w0 + j))), ones16));
+                    a1 = _mm_add_epi32(a1, _mm_madd_epi16(_mm_maddubs_epi16(vx, _mm_loadu_si128(reinterpret_cast<const __m128i *>(w1 + j))), ones16));
+                    a2 = _mm_add_epi32(a2, _mm_madd_epi16(_mm_maddubs_epi16(vx, _mm_loadu_si128(reinterpret_cast<const __m128i *>(w2 + j))), ones16));
+                    a3 = _mm_add_epi32(a3, _mm_madd_epi16(_mm_maddubs_epi16(vx, _mm_loadu_si128(reinterpret_cast<const __m128i *>(w3 + j))), ones16));
+                }
+                int32_t s0 = hsum32(a0), s1 = hsum32(a1), s2 = hsum32(a2), s3 = hsum32(a3);
+                for (; j + 1 < k; j += 2) {
+                    s0 += std::clamp(int(x[j]) * w0[j] + int(x[j + 1]) * w0[j + 1], -32768, 32767);
+                    s1 += std::clamp(int(x[j]) * w1[j] + int(x[j + 1]) * w1[j + 1], -32768, 32767);
+                    s2 += std::clamp(int(x[j]) * w2[j] + int(x[j + 1]) * w2[j + 1], -32768, 32767);
+                    s3 += std::clamp(int(x[j]) * w3[j] + int(x[j + 1]) * w3[j + 1], -32768, 32767);
+                }
+                if (j < k) {
+                    s0 += int32_t(x[j]) * w0[j]; s1 += int32_t(x[j]) * w1[j];
+                    s2 += int32_t(x[j]) * w2[j]; s3 += int32_t(x[j]) * w3[j];
+                }
+                dst[col] = s0 - az * sums[col] + rowBias;
+                dst[col + 1] = s1 - az * sums[col + 1] + rowBias;
+                dst[col + 2] = s2 - az * sums[col + 2] + rowBias;
+                dst[col + 3] = s3 - az * sums[col + 3] + rowBias;
+            }
+            for (; col < n; ++col) {
+                const int8_t *w = transposed.data() + col * k;
+                __m128i acc = _mm_setzero_si128();
+                size_t j = 0;
+                for (; j + 16 <= k; j += 16) {
+                    __m128i vx = _mm_loadu_si128(reinterpret_cast<const __m128i *>(x + j));
+                    __m128i vw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(w + j));
+                    acc = _mm_add_epi32(acc, _mm_madd_epi16(_mm_maddubs_epi16(vx, vw), ones16));
+                }
+                int32_t v = hsum32(acc);
+                for (; j + 1 < k; j += 2) v += std::clamp(int(x[j]) * w[j] + int(x[j + 1]) * w[j + 1], -32768, 32767);
+                if (j < k) v += int32_t(x[j]) * w[j];
+                dst[col] = v - az * sums[col] + rowBias;
+            }
+        }
+#else
+        for (size_t row = 0; row < m; ++row) {
+            const uint8_t *x = a + row * k;
             int32_t sum = 0;
             for (size_t j = 0; j < k; ++j) sum += x[j];
             for (size_t col = 0; col < n; ++col) {
@@ -409,6 +474,12 @@ struct Matrix {
                 out[row * n + c] -= v - std::clamp(v, -32768, 32767);
             }
         }
+#endif
+    }
+    std::vector<int32_t> multiply(const std::vector<uint8_t> &a, int az, int bz) const {
+        require(a.size() % k == 0);
+        std::vector<int32_t> out;
+        multiplyInto(a.data(), a.size() / k, az, bz, out);
         return out;
     }
 };
@@ -443,13 +514,13 @@ class Engine {
     std::string directory;
     Json bundle;
     Ort::Env env{ORT_LOGGING_LEVEL_ERROR, "native-cpu"};
-    Ort::SessionOptions opts;
+    Ort::SessionOptions opts, vocoderOpts;
     std::map<std::string, std::unique_ptr<Session>> sessions;
     std::vector<Step> steps;
     bool saturate;
-    Session &session(const std::string &file) {
+    Session &session(const std::string &file, bool isVocoder = false) {
         auto &item = sessions[file];
-        if (!item) item = std::make_unique<Session>(env, directory + "/" + file, opts);
+        if (!item) item = std::make_unique<Session>(env, directory + "/" + file, isVocoder ? vocoderOpts : opts);
         return *item;
     }
     Tensor load(const Json &desc) {
@@ -503,27 +574,35 @@ class Engine {
         auto q = quantize(f(x), elements(x));
         auto out = zeros({int64_t(length), 2, 1, int64_t(h)}), fh = zeros({2, 1, int64_t(h)}),
              fc = zeros({2, 1, int64_t(h)});
+        std::vector<int32_t> recurrent;
+        std::vector<float> rScales(4 * h);
         for (size_t dir = 0; dir < 2; ++dir) {
             auto projected = step.w[dir].multiply(q.data, q.zero, step.weights.at("wz")->GetTensorData<int8_t>()[dir]);
             std::vector<float> projection(projected.size());
-            for (size_t i = 0; i < projection.size(); ++i)
-                projection[i] =
-                    float(projected[i]) * (q.scale * scaleAt(step.weights.at("ws"), dir, i % (4 * h), 4 * h));
-            auto hidden = zeros({1, int64_t(h)}), cell = zeros({1, int64_t(h)}), bias = zeros({1, int64_t(4 * h)});
+            const auto &wsTensor = step.weights.at("ws");
+            for (size_t j = 0; j < 4 * h; ++j) rScales[j] = q.scale * scaleAt(wsTensor, dir, j, 4 * h);
+            for (size_t t = 0; t < length; ++t) {
+                const int32_t *src = projected.data() + t * 4 * h;
+                float *dst = projection.data() + t * 4 * h;
+                for (size_t j = 0; j < 4 * h; ++j) dst[j] = float(src[j]) * rScales[j];
+            }
+            const auto &rsTensor = step.weights.at("rs");
+            for (size_t j = 0; j < 4 * h; ++j) rScales[j] = scaleAt(rsTensor, dir, j, 4 * h);
+            const int8_t rzVal = step.weights.at("rz")->GetTensorData<int8_t>()[dir];
+            auto hidden = zeros({1, int64_t(h)}), cell = zeros({1, int64_t(h)}), bias = zeros({1, int64_t(4 * h)}),
+                 gates = zeros({1, int64_t(4 * h)});
             std::copy_n(f(h0) + dir * h, h, f(hidden));
             std::copy_n(f(c0) + dir * h, h, f(cell));
             std::copy_n(f(step.weights.at("bias")) + dir * 4 * h, 4 * h, f(bias));
+            auto &gateSession = session(conf["gate"].s());
             for (size_t time = 0; time < length; ++time) {
                 size_t t = dir == 0 ? time : length - 1 - time;
                 auto qh = quantize(f(hidden), h);
-                auto recurrent =
-                    step.r[dir].multiply(qh.data, qh.zero, step.weights.at("rz")->GetTensorData<int8_t>()[dir]);
-                auto gates = zeros({1, int64_t(4 * h)});
-                for (size_t j = 0; j < 4 * h; ++j) {
-                    float r = float(recurrent[j]) * (qh.scale * scaleAt(step.weights.at("rs"), dir, j, 4 * h));
-                    f(gates)[j] = projection[t * 4 * h + j] + r;
-                }
-                auto result = session(conf["gate"].s()).run({{"gates", gates}, {"bias", bias}, {"cell", cell}});
+                step.r[dir].multiplyInto(qh.data.data(), 1, qh.zero, rzVal, recurrent);
+                const float *proj = projection.data() + t * 4 * h;
+                float *gPtr = f(gates);
+                for (size_t j = 0; j < 4 * h; ++j) gPtr[j] = proj[j] + float(recurrent[j]) * (qh.scale * rScales[j]);
+                auto result = gateSession.run({{"gates", gates}, {"bias", bias}, {"cell", cell}});
                 hidden = result[0];
                 cell = result[1];
                 std::copy_n(f(hidden), h, f(out) + (t * 2 + dir) * h);
@@ -685,7 +764,7 @@ class Engine {
         auto mel = zeros({1, 80, total});
         for (int64_t t = 0; t < total; ++t)
             for (int c = 0; c < 80; ++c) f(mel)[c * total + t] = mels[t * 80 + c] * .25f;
-        auto samples = session(bundle["vocoder"].s())
+        auto samples = session(bundle["vocoder"].s(), true)
                            .run({{"mel", mel},
                                  {"state1_in", zeros({1, 128})},
                                  {"state2_in", zeros({1, 64})},
@@ -698,7 +777,16 @@ class Engine {
 
   public:
     Engine(const std::string &dir, bool win) : directory(dir), saturate(win) {
+        // 默认单线程避免与 Node 前处理线程在双核机上争抢；4 核以上可通过 TTS_CPU_THREADS 调高声码器线程数。
+        int vocoderThreads = 1;
+        if (const char *envThreads = std::getenv("TTS_CPU_THREADS"); envThreads && *envThreads) {
+            char *end = nullptr;
+            long parsed = std::strtol(envThreads, &end, 10);
+            if (end != envThreads && *end == '\0' && parsed >= 1 && parsed <= 16) vocoderThreads = int(parsed);
+        }
         opts.SetIntraOpNumThreads(1);
+        vocoderOpts.SetIntraOpNumThreads(vocoderThreads);
+        if (vocoderThreads > 1) vocoderOpts.AddConfigEntry("session.intra_op.allow_spinning", "0");
         opts.SetLogSeverityLevel(3);
         auto data = readFile(dir + "/bundle.json");
         bundle = Parser{data}.parse();

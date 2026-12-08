@@ -4,4 +4,6 @@ set -eu
 src_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out=${1:-"$src_dir/../tts-server/models/onnx-cpu/native_cpu_worker"}
 mkdir -p -- "$(dirname -- "$out")"
-g++ -std=c++17 -O3 -I/usr/include/onnxruntime "$src_dir/native_cpu_worker.cpp" -lonnxruntime -lsonic -o "$out"
+arch_flags=""
+if [ "$(uname -m)" = "x86_64" ]; then arch_flags="-mssse3"; fi
+g++ -std=c++17 -O3 $arch_flags -I/usr/include/onnxruntime "$src_dir/native_cpu_worker.cpp" -lonnxruntime -lsonic -o "$out"

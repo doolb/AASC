@@ -68,6 +68,9 @@
   - 新增 `export_vocoder_vk_weights.py`、`vulkan_vocoder_bench.cpp`、`build_vulkan_vocoder_bench.sh` 与 `shaders/vocoder_*.comp`，在 `Intel(R) HD Graphics 610 (KBL GT1)`（Vulkan 1.4.357）上完整运行 `vocoder.onnx` 全部 277 节点（含 2 个 GRU）。
   - **纯声码器对比**：FP32 精度极佳（3 组实测 `maxAbsError <= 2.19e-5`，`corr >= 0.9999999999`），但 HD 610（12 EU）上短/中/长句（2.79s / 10.35s / 29.13s）Vulkan FP32 耗时分别为 **563.9 / 2176.7 / 6289.1 ms**（FP16 权重 600.6 / 2320.8 / 6780.4 ms），较单线程 ORT CPU（**320.6 / 907.2 / 2512.8 ms**）慢 1.76×–2.50×，不适合在该低功耗核显启用 GPU 推理。
   - **端到端对比（原生 C++ CPU 单线程 vs Wine）**：短句（2.79s）原生 CPU **555.6 ms** 快于 Wine **720.3 ms**（快 23%）；中句（10.35s）原生 CPU 2192.5 ms vs Wine 1484.7 ms；长单段（27.19s）原生 CPU 5348.3 ms vs Wine 3384.3 ms。后续提速应优先从 CPU 多线程（`intra_op_num_threads`）与 `WinSatEncoder` SIMD 优化入手，而非低功耗核显。
+- 原生 C++ CPU SSSE3 `pmaddubsw` 向量化与缓冲复用优化（2026-12-08）：
+  - `native_cpu_worker.cpp` + `build_native_cpu_worker.sh`：x86-64 启用 `-mssse3`，`Matrix::multiplyInto` 改用硬件 `_mm_maddubs_epi16`（16 路并行 + 原生 16 位饱和）与 4 列展开，LSTM 复用缓冲并保留 ORT MLAS 门激活；支持 `TTS_CPU_THREADS` 控制 `vocoder` 线程数（双核机实测默认 `1` 最优，避免与 Node 争核）。
+  - 实测（`floatMaxAbsError = 0.0` 双模式零误差）：短句（2.79s）`555.6 → 442.0 ms`（**-20.4%**，比 Wine `720.3 ms` **快 39%**）；中句（10.35s）`2192.5 → 1840.1 ms`（**-16.1%**）；长单段（27.19s）`5348.3 → 4174.1 ms`（**-22.0%**）。
 
 ### Android ARM64 实测（2026-12-04）
 
