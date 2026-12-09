@@ -4112,3 +4112,23 @@ native_mixed_context_encoder & native_han_phone_codec:
   对主词典命中的非 BMP / 扩展区汉字词按字符数（Array.from(text).length）或 primaryNonHan 规则编码，
   保留基本区 U+4E00-9FA5 原有一/不与三声变调逻辑不变
 ```
+
+### 纯 C++17 前端阶段 1（`cpp_frontend/`）伪代码
+
+```text
+cpp_frontend/language_resources.hpp:
+  使用 POSIX mmap(PROT_READ, MAP_PRIVATE) 只读映射 MSTTSLoc*.dat / ZhCN.*.dat 语言容器
+  提供零拷贝视图 ResourceSlice { const uint8_t* data; size_t size } 按 (typeGuid, instanceGuid) 定位区段
+
+cpp_frontend/lexicon.hpp:
+  按原 DLL 0x053f30 Windows NLS 表实现全 65,535 BMP 码元 UTF-16 折叠 foldLexiconWord(u16string_view)
+  直接在 mmap ResourceSlice 上解码位哈希槽位、Huffman 词面与发音/属性组记录（零大块拷贝）
+
+cpp_frontend/wordbreaker.hpp:
+  从 mmap 容器读取中文 BLSTM 分词权重，纯 C++17 浮点向量化前向/后向 LSTM 与边界解码
+  输入 UTF-16 文本 -> 输出与 native_wordbreaker.mjs 完全一致的分词跨度序列
+
+cpp_frontend/fst_whitelist.hpp:
+  单次解析白名单 FST 容器头、属性表、符号表与压缩转移图
+  所有状态与 282,208 条边存储于紧凑 uint32_t 平面数组（零堆对象碎片），提供根索引最长非重叠匹配
+```

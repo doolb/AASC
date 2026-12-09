@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-09] 完成纯 C++17 零外部依赖文本前端阶段 1（`mmap` 语言资源容器 + 全 65,535 BMP 折叠 Huffman 词典 + BLSTM 分词器 + 扁平数组 FST 白名单），RSS 降至 25.3 MiB。
+  - 新增 `cpp_frontend/language_resources.hpp`、`cpp_frontend/lexicon.hpp`、`cpp_frontend/wordbreaker.hpp`、`cpp_frontend/fst_whitelist.hpp`、`cpp_frontend/test_stage1.cpp`、`cpp_frontend/build_stage1.sh`，同步更新 `docs/spec/dll-frontend-replica.md` 与 `docs/design/dll-frontend-replica.md`。
+  - 逐项零差异对照 JS 前端：BMP 折叠 **65,535/65,535**、字符类 **65,536/65,536**、ZhCN+EnUS 词典 **202/202** + **44/44** 属性组 + **68** 变调词对、BLSTM **119/119** 句（**4,877/4,877** 标签 + 128/128 修复）、FST **160,994** 状态 / **282,208** 转移及 **241/241** 句 **653/653** 跨度全通过。
+  - 实测：全量加载后 RSS 仅 **25.328 MiB**（对比 Node.js 前端 ~414 MB），148 字长句中位数 BLSTM **13.131 ms** + FST **0.153 ms** = **13.296 ms**；通过 ASan/UBSan 及 Android ARM64 (API 24) NDK 交叉编译验证。
+
 - ✅ [2026-12-09] 完成全自研零外部依赖纯 C++17 声学引擎（去 `libonnxruntime.so` / `libsonic.so`，PC x86-64 + Android ARM64 通用）并接入默认 `tts-cpu.js`。
   - 新增 `export_pure_cpp_weights.py`、`aasc_tts_engine.hpp`、`aasc_tts_worker.cpp`、`build_aasc_tts_worker.sh`，修改 `3rd/tts-server/tts-cpu.js`、`.gitignore`、`tests/tts-cpu-native.test.js`、`tests/tts-cpu.integration.js`。
   - 产物 `weights.bin` 仅 **5.08 MiB**、二进制 **350 KB**，`ldd` 零第三方库依赖且通过 Android ARM64 NDK 编译验证；独立启动 **49.1 ms**（比 ORT 快 6.2 倍）；内联纯 C++ Sonic 与 `libsonic` **68/68 字节一致**。
