@@ -229,6 +229,33 @@ vulkan_vocoder_bench.cpp (g++ -std=c++17 -O3 -lvulkan，着色器由 glslc 编�
     - 短/中/长句下 Wine vs Native C++ CPU vs CPU+Vulkan GPU 三方耗时对比
 ```
 
+## 全自研零依赖纯 C++17 声学引擎伪代码（PC x86-64 + Android ARM64 通用）
+
+```text
+export_pure_cpp_weights.py (离线一次性导出至 models/pure-cpp/，不依赖运行时 ONNX):
+  解析已预解密的 encoder_raw.onnx / dec_part_*.onnx / vocoder.onnx 全部权重与拓扑
+  将全部张量权重按 16 字节对齐打包至单一 weights.bin，并输出 manifest.json
+
+aasc_tts_engine.hpp (纯 C++17 标准库头文件，零 libonnxruntime、零 libsonic):
+  SIMD 内核：
+    - x86-64 (__SSSE3__): _mm_maddubs_epi16 (pmaddubsw) + _mm_madd_epi16 4 列展开定点乘加，
+      SSE2 4 路浮点卷积/激活；精确对齐 ORT MLAS Sigmoid/Tanh 多项式近似
+    - ARM64 (__aarch64__): NEON 向量化内积与浮点卷积
+    - 其他平台: 标准 C++ 标量回退（支持 win_saturate=1/0 开关）
+  AascTtsEngine:
+    - load(bundleDir, winSaturate): 读取 manifest.json + weights.bin，零 ORT 会话初始化
+    - runEncoder(phonemes): Embedding -> 4x (Conv1d + GLU + Bi-DynamicQuantizeLSTM + Residual) ->
+      Duration Predictor -> Length Regulator -> 返回 (features[T,256], durations[N])
+    - runDecoder(features): 按 frame_chunks(T) 流式执行 2x (Uni-DynamicQuantizeLSTM + 3x StreamingConv1d/GLU) ->
+      MatMulInteger 投影 -> mel[80, T] * 0.25
+    - runVocoder(mel): 融合执行 12x Conv1d + 4x ConvTranspose1d + 2x GRU + 4x MatMul/softsign + PQMF -> wave[300*T]
+    - postprocess(wave, durations, silences, speedRatio):
+      帧边界零样本静音插入 -> 向零截断转 int16 -> 首尾 300 采样清零 -> 内联纯 C++ Sonic 变速 -> WAV 封装
+
+aasc_tts_worker.cpp (g++ -std=c++17 -O3 [-mssse3]，ldd 仅依赖 libc/libstdc++/libm):
+  100% 兼容 native_cpu_worker stdin/stdout JSON 行协议，支持 TTS_CPU_PURE_BUNDLE_DIR / TTS_CPU_WIN_SATURATE
+```
+
 ## Android SDK 运行库对照记录
 
 ```text

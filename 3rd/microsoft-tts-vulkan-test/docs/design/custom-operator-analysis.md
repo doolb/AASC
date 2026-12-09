@@ -71,6 +71,10 @@
 - 原生 C++ CPU SSSE3 `pmaddubsw` 向量化与缓冲复用优化（2026-12-08）：
   - `native_cpu_worker.cpp` + `build_native_cpu_worker.sh`：x86-64 启用 `-mssse3`，`Matrix::multiplyInto` 改用硬件 `_mm_maddubs_epi16`（16 路并行 + 原生 16 位饱和）与 4 列展开，LSTM 复用缓冲并保留 ORT MLAS 门激活；支持 `TTS_CPU_THREADS` 控制 `vocoder` 线程数（双核机实测默认 `1` 最优，避免与 Node 争核）。
   - 实测（`floatMaxAbsError = 0.0` 双模式零误差）：短句（2.79s）`555.6 → 442.0 ms`（**-20.4%**，比 Wine `720.3 ms` **快 39%**）；中句（10.35s）`2192.5 → 1840.1 ms`（**-16.1%**）；长单段（27.19s）`5348.3 → 4174.1 ms`（**-22.0%**）。
+- 全自研零外部依赖纯 C++17 声学引擎（2026-12-09，PC x86-64 + Android ARM64 通用）：
+  - 新增 `export_pure_cpp_weights.py`、`aasc_tts_engine.hpp`（717 行）、`aasc_tts_worker.cpp`（102 行）与 `build_aasc_tts_worker.sh`；彻底去掉 `libonnxruntime.so` 与 `libsonic.so` 依赖（`ldd` 仅依赖系统 `libc / libstdc++ / libm / libgcc_s`），并已通过 Android ARM64 NDK 交叉编译验证。
+  - 纯权重包 `models/pure-cpp/weights.bin` 仅 **5.08 MiB** + `manifest.json` 128 KB，二进制 **350 KB**；`tts-cpu.js` 自动优先启动 `aasc_tts_worker`（未编译时平滑回退 ORT `native_cpu_worker` / Python）。
+  - 实测：独立启动中位耗时 **49.1 ms**（比 ORT 303.5 ms 快 6.2 倍）；8 组 Wine SSML WAV 与 3 组短/中/长真实 WAV 均保持 **0 采样差**；内联纯 C++ Sonic 与 `libsonic` **68/68 字节一致**；纯声学短/中/长句中位耗时 **388.8 / 1408.8 / 4067.4 ms**（全线快于 ORT 444.4 / 1648.0 / 4530.5 ms，中句亦快于 Wine 1484.7 ms）；HTTP 端到端热态短句 **346–414 ms**（快于 Wine ~45%），峰值 RSS 降至 **432 MB**（较 Python 553 MB 下降 121 MB）。
 
 ### Android ARM64 实测（2026-12-04）
 

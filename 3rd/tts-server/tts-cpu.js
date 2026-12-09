@@ -19,9 +19,18 @@ function parseBoolFlag(value, fallback) {
   return !['0', 'false', 'off'].includes(String(value).trim().toLowerCase());
 }
 
+function hasFile(file) {
+  try { return fs.statSync(file).isFile(); } catch { return false; }
+}
+
 function runtimeOptions(environment = process.env) {
   const venv = path.join(CPU_ROOT, '.venv/bin/python3');
-  const bundleDir = environment.TTS_CPU_BUNDLE_DIR || path.join(__dirname, 'models/onnx-cpu');
+  const pureDir = path.join(__dirname, 'models/pure-cpp');
+  const pureWorker = path.join(pureDir, 'aasc_tts_worker');
+  const pureAvailable = hasFile(pureWorker) && hasFile(path.join(pureDir, 'manifest.json'));
+  const defaultBundleDir = pureAvailable ? pureDir : path.join(__dirname, 'models/onnx-cpu');
+  const defaultWorker = pureAvailable ? pureWorker : path.join(defaultBundleDir, 'native_cpu_worker');
+  const bundleDir = environment.TTS_CPU_BUNDLE_DIR || defaultBundleDir;
   return {
     port: bounded(environment.PORT, 3001, 0, 65535, 'PORT'),
     host: '127.0.0.1',
@@ -30,7 +39,8 @@ function runtimeOptions(environment = process.env) {
     bundleDir,
     // 显式空路径或 FORCE_PYTHON 可用于诊断、兼容测试和保留 Python 回退。
     nativeWorker: environment.TTS_CPU_NATIVE_WORKER === undefined
-      ? path.join(bundleDir, 'native_cpu_worker') : environment.TTS_CPU_NATIVE_WORKER,
+      ? (environment.TTS_CPU_BUNDLE_DIR ? path.join(bundleDir, 'native_cpu_worker') : defaultWorker)
+      : environment.TTS_CPU_NATIVE_WORKER,
     forcePython: parseBoolFlag(environment.TTS_CPU_FORCE_PYTHON, false),
     python: environment.TTS_CPU_PYTHON || (fs.existsSync(venv) ? venv : 'python3'),
     winSaturate: parseBoolFlag(environment.TTS_CPU_WIN_SATURATE, true),
@@ -46,7 +56,7 @@ function nativeReady(options) {
   try {
     return !options.forcePython && Boolean(options.nativeWorker) &&
       fs.statSync(options.nativeWorker).isFile() &&
-      fs.statSync(path.join(options.bundleDir, 'bundle.json')).isFile();
+      (hasFile(path.join(options.bundleDir, 'manifest.json')) || hasFile(path.join(options.bundleDir, 'bundle.json')));
   } catch (error) { return false; }
 }
 

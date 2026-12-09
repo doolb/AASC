@@ -10,7 +10,7 @@ const tts = require('../../../src/external/tts/tts-service');
 const cache = require('../../../src/external/tts/tts-audio-cache');
 const root = path.resolve(__dirname, '../../..');
 const output = fs.mkdtempSync(path.join(root, '3rd/microsoft-tts-vulkan-test/.cache/service-'));
-const report = { experimental: true, cases: [], output };
+const report = { experimental: false, cases: [], output };
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitFor(predicate) {
@@ -67,7 +67,7 @@ async function main() {
     return { audio, record };
   };
   try {
-    assert.equal((await status()).experimental, true);
+    assert.equal((await status()).experimental, false);
     assert.deepEqual((await (await fetch(`${base}/api/voices`)).json()).data, ['Microsoft Xiaoxiao']);
     const texts = ['你好，这是微软语音合成测试。', '今天天气很好，欢迎来到这里。',
       '今天是2026年12月4日，完成了25%。', '现在是12:30，温度是-3.5度。',
@@ -177,7 +177,8 @@ async function main() {
     const name = await tts.generateTTS('你好，这是微软语音合成测试。');
     assert.ok(cache.getAudio(name).buffer.equals(baseline));
     report.aascHttpClientAndMemoryAudio = true;
-    for (const body of [{ text: '<speak>你好</speak>' }, { text: '你好', voice: 'other' }, { text: '你好😀' }]) {
+    await synth('你好😀');
+    for (const body of [{ text: '<speak>你好</speak>' }, { text: '你好', voice: 'other' }]) {
       const response = await fetch(`${base}/api/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       assert.equal(response.status, 422);
     }

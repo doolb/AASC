@@ -8,9 +8,12 @@ const readline = require('node:readline');
 const test = require('node:test');
 const { createCpuService, runtimeOptions, nativeReady } = require('../tts-cpu');
 
-const bundleDir = path.resolve(__dirname, '../models/onnx-cpu');
-const binary = path.join(bundleDir, 'native_cpu_worker');
-const available = fs.existsSync(binary) && fs.existsSync(path.join(bundleDir, 'bundle.json'));
+const pureDir = path.resolve(__dirname, '../models/pure-cpp');
+const pureBinary = path.join(pureDir, 'aasc_tts_worker');
+const pureReady = fs.existsSync(pureBinary) && fs.existsSync(path.join(pureDir, 'manifest.json'));
+const bundleDir = pureReady ? pureDir : path.resolve(__dirname, '../models/onnx-cpu');
+const binary = pureReady ? pureBinary : path.join(bundleDir, 'native_cpu_worker');
+const available = pureReady || (fs.existsSync(binary) && fs.existsSync(path.join(bundleDir, 'bundle.json')));
 const env = { ...process.env, TTS_CPU_BUNDLE_DIR: bundleDir };
 delete env.AASC_TTS_MODEL_LICENSE;
 // 独立 CLI 不应继承 Node test runner 的序列化通道，否则 stderr 会被测试协议接管。

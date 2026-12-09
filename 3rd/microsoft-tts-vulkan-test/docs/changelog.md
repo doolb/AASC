@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-09] 完成全自研零外部依赖纯 C++17 声学引擎（去 `libonnxruntime.so` / `libsonic.so`，PC x86-64 + Android ARM64 通用）并接入默认 `tts-cpu.js`。
+  - 新增 `export_pure_cpp_weights.py`、`aasc_tts_engine.hpp`、`aasc_tts_worker.cpp`、`build_aasc_tts_worker.sh`，修改 `3rd/tts-server/tts-cpu.js`、`.gitignore`、`tests/tts-cpu-native.test.js`、`tests/tts-cpu.integration.js`。
+  - 产物 `weights.bin` 仅 **5.08 MiB**、二进制 **350 KB**，`ldd` 零第三方库依赖且通过 Android ARM64 NDK 编译验证；独立启动 **49.1 ms**（比 ORT 快 6.2 倍）；内联纯 C++ Sonic 与 `libsonic` **68/68 字节一致**。
+  - 实测：8 组 Wine SSML 与 3 组短/中/长真实 WAV 全部 **0 采样差**；纯声学短/中/长句 **388.8 / 1408.8 / 4067.4 ms**（全线快于 ORT 444.4 / 1648.0 / 4530.5 ms，中句快于 Wine 1484.7 ms）；HTTP 热态短句 **346–414 ms**（快于 Wine ~45%），峰值 RSS 降至 **432 MB**；AASC HTTP **12/12**、内置任务 **6/6**、原生协议 **5/5** 与 138 次真实服务集成回归全通过。
+
 - ✅ [2026-12-08] 优化原生 C++ CPU 声学引擎：启用硬件 SSSE3 `pmaddubsw` 4 列展开向量化与 LSTM 缓冲复用，保持 `floatMaxAbsError = 0.0` 且全场景提速 16%–22%。
   - `native_cpu_worker.cpp`、`build_native_cpu_worker.sh`：x86-64 编译增加 `-mssse3`，`Matrix::multiplyInto` 使用硬件 `_mm_maddubs_epi16` + `_mm_madd_epi16` 4 列展开，预分配 LSTM 循环缓冲，并新增 `TTS_CPU_THREADS` 声码器线程数参数（默认 `1`，多线程时自动关闭 `allow_spinning`）。
   - 实测对比：短句（2.79s）`555.6 → 442.0 ms`（**-20.4%**，比 Wine `720.3 ms` **快 39%**）；中句（10.35s）`2192.5 → 1840.1 ms`（**-16.1%**）；长单段（27.19s）`5348.3 → 4174.1 ms`（**-22.0%**）。
