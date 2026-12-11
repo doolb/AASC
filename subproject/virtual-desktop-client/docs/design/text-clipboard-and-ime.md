@@ -57,3 +57,12 @@
   - 绝对指针模式：三端（WPF、Web、Android）均提供“普通鼠标 / Windows 触屏”切换（仅绝对模式可用，默认普通鼠标），复用 `config.set(scope: "input.pointerMode")` 与 `config.current` 同步宿主 `IInputInjection.UseTouchInput`（直连模式经 `auxPlugin` 同步）。
   - 视频区相对鼠标：WPF `D3D11VideoHost` 改用 Win32 `WM_INPUT`（`RAWMOUSE`）读取硬件相对位移，彻底消除 `WM_MOUSEMOVE` 与 `SetCursorPos` 回中竞态；Web `#video` 响应 `#relative` 开关，结合 Pointer Lock 发送 `MouseRelative`。
   - 滚轮速度优化：`InputBridge.Mouse` 改为累加 `scrollY` 防单帧覆盖；WPF 视频区/控制区、Web `#video` 及 Android 滚轮与快捷按钮统一按每格 `±15` 缩放（与 Web `#pad` 一致）。
+
+
+## 图片双向复制扩展（WPF / Web / Android）
+
+- 协议通道：复用插件 WebSocket（直连模式经 `auxPlugin`），通过 `session.ready.clipboardImage` 探测能力；使用 Binary 帧类型 `4` 传输原始 PNG（上限 8 MiB），并配合 `clipboard.image.get` / `clipboard.image` / `clipboard.image.accepted` 元信息消息。
+- 防回声：各端记录最近一次同步图片的 SHA-256 摘要，仅当本地或远端图片摘要变化时才同步。
+- **WPF**：`WM_CLIPBOARDUPDATE` 与窗口激活时检测 `Clipboard.ContainsImage()`，用 `PngBitmapEncoder` 编码上传；收到宿主 Binary 帧 `4` 时用 `PngBitmapDecoder` 解码并 `Clipboard.SetImage` 写入本机；工具面板提供“发送图片 / 读取图片”按钮及状态显示。
+- **Web**：监听 `paste` 事件直接读取图片项（经 Canvas 转 PNG）发送 Binary 帧 `4`；面板提供“读取宿主图片 / 发送剪贴板图片”按钮、接收图片缩略图预览与一键“复制图片到本机”（安全上下文走 `ClipboardItem`，非安全上下文降级下载/右键复制）。
+- **Android**：新增无第三方依赖的 `ClipboardImageProvider`（`ContentProvider`，`content://com.aasc.virtualdesktopclient.clipboard/latest.png`）将收到的 PNG 写入缓存并通过 `ClipData.NewUri` 写入系统剪贴板；支持从系统剪贴板读取图片 URI 转 PNG 上传至宿主，工具面板提供读写按钮与缩略图预览。

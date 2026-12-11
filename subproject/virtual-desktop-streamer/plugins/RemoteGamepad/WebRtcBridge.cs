@@ -17,10 +17,22 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int disposed;
         public Task Completion { get; }
 
-        public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard")
+        public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard", string stunServer = "", int mediaUdpPort = 0)
+            : this(executable,address,reply,token,bandwidth,stunServer,mediaUdpPort,false) { }
+
+        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort)
+        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true); }
+
+        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original)
         {
+            string normalizedStun=OptionStore.NormalizeStun(stunServer);
+            string port=OptionStore.NormalizeMediaUdpPort(mediaUdpPort).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string arguments=original
+                ? "--original-tunnel "+LocalWorker.Quote(address)+" "+port+" "+LocalWorker.Quote(normalizedStun)
+                : LocalWorker.Quote(address)+" "+LocalWorker.Quote(VirtualDesktopClient.Shared.BrowserBandwidth.Parse(bandwidth).Name)+" "+LocalWorker.Quote(normalizedStun)+" "+port;
             stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-            process = LocalWorker.Start(executable, LocalWorker.Quote(address)+" "+LocalWorker.Quote(VirtualDesktopClient.Shared.BrowserBandwidth.Parse(bandwidth).Name));
+            try {process = LocalWorker.Start(executable, arguments);}
+            catch {stop.Dispose();throw;}
             Completion = Task.Run(async () => {
                 while (!stop.IsCancellationRequested)
                 {

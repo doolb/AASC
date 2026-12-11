@@ -12,7 +12,9 @@ namespace Aasc.Streamer.Plugin.Host
     {
         internal const int MaxTextInputChars = 65536;
         internal const int MaxClipboardChars = 262144;
+        private const uint CF_DIB = 8;
         private const uint CF_UNICODETEXT = 13;
+        private const uint CF_DIBV5 = 17;
         private const uint GMEM_MOVEABLE = 0x0002;
         private const uint INPUT_KEYBOARD = 1;
         private const uint KEYEVENTF_KEYUP = 0x0002;
@@ -93,6 +95,12 @@ namespace Aasc.Streamer.Plugin.Host
 
         [DllImport("user32.dll")]
         private static extern uint GetClipboardSequenceNumber();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint RegisterClipboardFormatW(string format);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern UIntPtr GlobalSize(IntPtr memory);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
@@ -295,6 +303,143 @@ namespace Aasc.Streamer.Plugin.Host
                     return null;
             }
             return GetText();
+        }
+
+        public static HostClipboardSnapshot? GetImage()
+        {
+            EnsureWindows();
+            lock (ClipboardGate)
+            {
+                uint sequence = GetClipboardSequenceNumber();
+                uint pngFormat = RegisterClipboardFormatW("PNG");
+                bool hasPng = pngFormat != 0 && IsClipboardFormatAvailable(pngFormat);
+                bool hasDibV5 = IsClipboardFormatAvailable(CF_DIBV5);
+                bool hasDib = IsClipboardFormatAvailable(CF_DIB);
+                if (!hasPng && !hasDibV5 && !hasDib)
+                    return new HostClipboardSnapshot { Sequence = sequence, Kind = HostClipboardKind.None };
+
+                OpenClipboardWithRetry();
+                try
+                {
+                    if (hasPng)
+                    {
+                        byte[]? rawPng = ReadClipboardBytes(pngFormat, ClipboardImageCodec.MaxImageBytes);
+                        if (ClipboardImageCodec.IsValidPng(rawPng))
+                            return new HostClipboardSnapshot { Sequence = GetClipboardSequenceNumber(), Kind = HostClipboardKind.Image, ImagePng = rawPng };
+                    }
+                    uint dibFormat = hasDib ? CF_DIB : CF_DIBV5;
+                    byte[]? dibBytes = ReadClipboardBytes(dibFormat, 64 * 1024 * 1024);
+                    if (dibBytes == null || dibBytes.Length < 40)
+                        return new HostClipboardSnapshot { Sequence = GetClipboardSequenceNumber(), Kind = HostClipboardKind.None };
+                    byte[] encoded = ClipboardImageCodec.EncodeDibToPng(dibBytes);
+                    return new HostClipboardSnapshot { Sequence = GetClipboardSequenceNumber(), Kind = HostClipboardKind.Image, ImagePng = encoded };
+                }
+                finally
+                {
+                    CloseClipboard();
+                }
+            }
+        }
+
+        public static void SetImage(byte[] pngBytes)
+        {
+            EnsureWindows();
+            if (!ClipboardImageCodec.IsValidPng(pngBytes))
+                throw new ArgumentException("剪贴板图片格式或大小无效");
+            byte[] dibBytes = ClipboardImageCodec.DecodePngToDib(pngBytes);
+
+            lock (ClipboardGate)
+            {
+                uint pngFormat = RegisterClipboardFormatW("PNG");
+                IntPtr dibMem = AllocGlobalBytes(dibBytes);
+                IntPtr pngMem = pngFormat != 0 ? AllocGlobalBytes(pngBytes) : IntPtr.Zero;
+                bool dibOwned = false, pngOwned = false;
+                try
+                {
+                    OpenClipboardWithRetry();
+                    try
+                    {
+                        if (!EmptyClipboard())
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "清空剪贴板失败");
+                        if (SetClipboardData(CF_DIB, dibMem) == IntPtr.Zero)
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "写入 DIB 剪贴板失败");
+                        dibOwned = true;
+                        if (pngMem != IntPtr.Zero && SetClipboardData(pngFormat, pngMem) != IntPtr.Zero)
+                            pngOwned = true;
+                    }
+                    finally
+                    {
+                        CloseClipboard();
+                    }
+                    lastWrittenSequence = GetClipboardSequenceNumber();
+                }
+                finally
+                {
+                    if (!dibOwned && dibMem != IntPtr.Zero) GlobalFree(dibMem);
+                    if (!pngOwned && pngMem != IntPtr.Zero) GlobalFree(pngMem);
+                }
+            }
+        }
+
+        public static HostClipboardSnapshot? ReadAnyChange(long lastSequence)
+        {
+            EnsureWindows();
+            uint current;
+            lock (ClipboardGate)
+            {
+                current = GetClipboardSequenceNumber();
+                if (current == 0 || current == lastSequence || current == lastWrittenSequence)
+                    return null;
+            }
+            if (IsClipboardFormatAvailable(CF_UNICODETEXT))
+                return GetText();
+            uint pngFormat = RegisterClipboardFormatW("PNG");
+            if ((pngFormat != 0 && IsClipboardFormatAvailable(pngFormat)) || IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_DIBV5))
+                return GetImage();
+            return null;
+        }
+
+        private static byte[]? ReadClipboardBytes(uint format, int maxBytes)
+        {
+            IntPtr handle = GetClipboardData(format);
+            if (handle == IntPtr.Zero) return null;
+            ulong rawSize = GlobalSize(handle).ToUInt64();
+            if (rawSize == 0 || rawSize > (ulong)maxBytes) return null;
+            IntPtr pointer = GlobalLock(handle);
+            if (pointer == IntPtr.Zero) return null;
+            try
+            {
+                byte[] buffer = new byte[(int)rawSize];
+                Marshal.Copy(pointer, buffer, 0, buffer.Length);
+                return buffer;
+            }
+            finally
+            {
+                GlobalUnlock(handle);
+            }
+        }
+
+        private static IntPtr AllocGlobalBytes(byte[] bytes)
+        {
+            IntPtr memory = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes.Length);
+            if (memory == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "分配剪贴板内存失败");
+            IntPtr pointer = GlobalLock(memory);
+            if (pointer == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                GlobalFree(memory);
+                throw new Win32Exception(err, "锁定剪贴板内存失败");
+            }
+            try
+            {
+                Marshal.Copy(bytes, 0, pointer, bytes.Length);
+                return memory;
+            }
+            finally
+            {
+                GlobalUnlock(memory);
+            }
         }
 
         private static void OpenClipboardWithRetry()

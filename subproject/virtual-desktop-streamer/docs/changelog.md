@@ -1,6 +1,51 @@
 # 变更记录
 
+### 图片双向复制与原协议隧道健壮性修复
+
+- ✅ [2026-12-07] 新增宿主图片剪贴板双向复制能力（无损 PNG、8 MiB 上限、Binary 帧 `4`），并修复 `rtc.original.ice`、DataChannel 背压/伪 FIN 与反向 Relay 重复邀请处理。
+  - 图片双向复制：新增 `src/Plugin.Host/ClipboardImageCodec.cs`（纯 C# PNG ↔ 24/32-bit `CF_DIB` 编解码，兼容 `net471`/`net10.0`），扩展 `IHostClipboardImageSession`/`HostClipboardKind`、`Win32TextClipboard`（同时写入 `CF_DIB` 与 `"PNG"` 格式及文本/图片统一变更监听）、`HostMediaHub`、`NativeMediaBackend`、`RemoteGamepadPlugin`（`clipboardImage` 能力位、`clipboard.image.get`、Binary 帧 `4` 读写与广播）及 `tests/HostTests/MediaChecks.cs` 4 项编解码测试。
+  - 隧道修复：`RemoteGamepadPlugin.cs` 在 `rtc.original.ice` 分支校验非空与 `<=65536` 长度并捕获写入异常返回 `operation.error`；`OriginalTunnelPeer.cs` 背压超时/通道关闭立即调用 `Fail(...)` 且 `StopAsync` 吞除清理期异常；`OriginalProtocolBridge.cs` 仅在真正读到 TCP EOF 时发 FIN 避免伪 FIN；`OriginalReverseAgent.cs` 对 500ms 后仍活跃的旧路由直接忽略重复 `route.offer`，不打断健康会话与控制连接。
+  - 全量 7 工程构建（0 错误）与 `npm test`（446 项检查）全部通过；同步 `docs/design/`、`docs/spec/` 与 `docs/self-test.md`。
+  - 已打包并同步分发目录 `withplugin` 与本机 `61`：`Aasc.Streamer.Plugin.Sdk.dll`（`3750364cf867...`）、`Aasc.Streamer.Plugin.Host.dll`（`c39aee606aca...`）、`remote-gamepad.dll`（`7aa7f2283197...`）、`BrowserMedia` 版本 `6486ac19f501`（402 文件，`BrowserMedia.dll` `3e6d0b711d47...`）；本机 `61` 已重启 `VirtualDesktop.Streamer.exe`（Session 1，`38890` 三插件全部 `running: true`，`38960` HTTP `200`）。
+
+### 原协议反向 Relay 网关
+
+- ✅ [2026-12-06] 修复反向 Relay 快速重连时旧路由尚未收尾导致宿主断开整条控制连接的问题。
+  - 修改 `tools/BrowserMedia/OriginalReverseAgent.cs`（收到合法新 `route.offer` 且旧路由任务尚未退出时，先短暂等待并按需取消旧路由任务，不再抛 `invalid_reverse_offer` 断开 Relay 控制连接）；同步 `docs/spec/original-protocol-udp-bridge.md` 与 `docs/self-test.md`。
+  - `BrowserMedia` Release 构建（0 警告 0 错误）及 `npm test`（442 项检查）全部通过。
+- ✅ [2026-12-06] 网关 WebSocket 升级兼容服务端证书 SAN 中的精确 DNS 名称，保留监听地址、端口、双向 TLS 和授权校验。
+  - 更新 `tools/BrowserMedia/OriginalTlsGateway.cs`；`npm run build:browser-media` 和 Relay `test:udp:original-gateway` 隔离联调通过，错误 Host、端口、证书名称和指纹被拒绝。真实 Streamer 和跨 NAT 仍待验证。
+
+### 反向安全信令
+
+- ✅ [2026-12-06] 增加默认关闭、按本机配置托管的 Relay 反向代理，只连接既有本机原协议网关并转发 TLS 密文。
+  - 新增 `OriginalReverseService.cs`、`OriginalReverseAgent.cs`；宿主 442 项检查和单命名空间 Relay/客户端五通道及授权撤销联调通过。真实原厂、跨 NAT 和公网仍待验证。
+
+### 原协议通道开通时序
+
+- ✅ [2026-12-06] 原协议聚合发现通道先行，TCP 通道改为客户端按需 OPEN，并在本机监听尚未就绪时限时重试；发送 READY 后才转发原厂数据。
+  - 更新 `OriginalProtocolBridge.cs`、`OriginalTunnelPeer.cs`、`OriginalTlsGateway.cs`，升级试验协议为 2；假原厂在收到 hello 后才监听 TCP 的测试、真实 Relay/插件网关客户端互通及连接释放通过。原厂主机时序与跨 NAT 仍待验证，局域网原直连不变。
+
+### 原协议连接授权
+
+- ✅ [2026-12-06] 原协议网关可选验证 Relay 设备授权及每次连接随机挑战，未启用时保留局域网证书模式。
+  - 更新 `OriginalGatewayService.cs`、`OriginalTlsGateway.cs`，新增 `OriginalConnectionGrant.cs` 和配置说明；隔离网络中的真实 Relay 签发、错误凭证、重放和五通道往返测试通过。真实 Streamer、客户端和公网仍待验证。
+
+### 原协议 UDP 聚合宿主原语
+
+- ✅ [2026-12-06] 增加默认关闭、由插件按本机配置托管的局域网双向 TLS 原协议信令网关；只允许登记证书和原协议协商消息。
+  - 新增 `OriginalGatewayService.cs`、`OriginalTlsGateway.cs` 与 `docs/usage/original-tunnel-lan.md`，插件经显式本机令牌控制 UDP 工作进程；`npm test` 439 项通过，隔离网络网关实测通过证书、Origin、畸形握手、命令限制、五通道、突然断线与停止回收。未部署公网或验证真实原厂、Android 与跨 NAT。
+
+- ✅ [2026-12-06] 插件增加仅本机回环、必须提供有效宿主令牌的原协议 UDP 聚合试验入口，使用独立 WebRTC 工作组件和原有媒体租约。
+  - 新增 `OriginalProtocolTunnel.cs`、`OriginalTunnelSession.cs`、`OriginalTunnelPeer.cs`、`OriginalTunnelProgram.cs`，更新 `RemoteGamepadPlugin.cs`、`WebRtcBridge.cs`；隔离网络实际插件测试通过令牌/来源限制、四路 TCP、UDP 发现、FIN、租约冲突和停止释放。客户端、真实原厂和跨 NAT 尚未完成。
+
+- ✅ [2026-12-06] 新增仅限本机固定端口的原协议桥接原语，四路 TCP 独立读取与写入，发现 UDP 保留报文边界；大块数据受限，断线和退出回收连接。
+  - 新增 `plugins/RemoteGamepad/OriginalProtocolBridge.cs`、`tests/HostTests/OriginalProtocolBridgeChecks.cs` 及 design/spec/task；`npm test` 通过 439 项，覆盖 TCP 半关闭和认证边界，`npm run build:media` 成功构建 net471/net10.0。WPF/Android 客户端与 relay 授权联动尚未接入。
+
 ### 局域网 WebRTC STUN
+
+- ✅ [2026-12-06] 修复固定媒体 UDP 端口允许奇数、实际绑定失败的问题。
+  - 更新 `RemoteFeatures.cs`、`BrowserMedia/Program.cs` 和 `HostTests/MediaChecks.cs`；新配置只接受 0 或 1024–65534 的偶数，旧奇数配置仍可读取并修改；WPF 同步验证输入。
 
 - ✅ [2026-12-06] 宿主通过现有认证 WebSocket 配置内网 STUN，保存并广播权威值，在新媒体会话传入 BrowserMedia。
   - 更新 `RemoteGamepad`、`BrowserMedia`、`HostTests/MediaChecks.cs` 及相应 design/spec/task；可配置单会话媒体 UDP 端口，旧客户端不传时保留已有值；`npm test` 通过 408 项检查，`npm run build:media` 和 BrowserMedia 构建通过。Windows 两端视频及跨 NAT 尚待实测。

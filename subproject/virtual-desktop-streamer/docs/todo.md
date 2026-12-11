@@ -1,5 +1,11 @@
 # 待处理
 
+- 进行中：插件托管的原协议反向信令代理及本机网关绑定已通过单命名空间双向 TLS、证书 SAN 名称与授权撤销联调；待补充真实原厂、跨 NAT 和长时进程清理验证，默认仍关闭。
+
+- 进行中：原协议桥接及可选双向 TLS 信令网关支持 Relay 短期连接授权，WPF/Android 已接试验入口；待完成即时撤销与细粒度授权、两端实机验收、真实原厂时序和跨 NAT 验证，见 `design/original-protocol-udp-bridge.md`。
+
+- 待实机：Windows Streamer 与 WPF 验证新 WebRTC 会话使用宿主权威 STUN、固定 UDP 端口、画面音频及断线恢复；隔离 NAT 打洞与控制聚合尚未实现，见 `design/rtc-lan-stun.md`。
+
 - 待实机：在 Windows Streamer 交互式桌面验收 Win32 `SendInput` 中文输入注入（含 UIPI 限制边界）以及 WPF/Android 端到端实时双向剪贴板联动与 `38960` 辅助连接体验。
 
 

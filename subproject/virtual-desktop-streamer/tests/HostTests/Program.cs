@@ -34,6 +34,8 @@ void Reject(Action action, string name)
 try
 {
     FrameSequenceChecks.Run(Check);
+    OriginalGatewayChecks.Run(root,Check);
+    await OriginalProtocolBridgeChecks.Run(Check);
     await DirectVideoChecks.Run(Check,Path.Combine(root,"direct-video"));
     // 仅根目录与祖先联接被规范化；根目录内上传文件的链接仍由原检查拒绝。
     string actualRoot = Path.Combine(root, "actual-root");

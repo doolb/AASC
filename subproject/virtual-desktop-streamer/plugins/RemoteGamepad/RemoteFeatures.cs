@@ -50,7 +50,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     value.VirtualMonitor = value.VirtualMonitor == null ? new VirtualMonitorOptions() : VirtualMonitorOptions.Normalize(value.VirtualMonitor.Mode, value.VirtualMonitor.Width, value.VirtualMonitor.Height);
                     value.BrowserBandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(value.BrowserBandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Low).Name;
                     value.StunServer=NormalizeStun(value.StunServer??"");
-                    NormalizeMediaUdpPort(value.MediaUdpPort);
+                    // 兼容旧版本已保存但实际上无法绑定的奇数端口，允许读取以便用户修正。
+                    ValidateMediaUdpPortRange(value.MediaUdpPort);
                     value.AbsolutePointerMode=NormalizePointerMode(value.AbsolutePointerMode??"mouse");
                     return value;
                 }
@@ -120,8 +121,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             string normalized=NormalizePointerMode(mode);
             lock(gate) { var options=Read();options.AbsolutePointerMode=normalized;return Save(options); }
         }
+        private static void ValidateMediaUdpPortRange(int value)
+        { if(value!=0 && (value<1024 || value>65535))throw new ArgumentException("invalid_media_udp_port"); }
         public static int NormalizeMediaUdpPort(int value)
-        { if(value!=0 && (value<1024 || value>65535))throw new ArgumentException("invalid_media_udp_port");return value; }
+        { ValidateMediaUdpPortRange(value);if((value&1)!=0)throw new ArgumentException("invalid_media_udp_port");return value; }
         public RemoteOptions SetIce(string value,int? mediaUdpPort)
         {
             string stun=NormalizeStun(value);

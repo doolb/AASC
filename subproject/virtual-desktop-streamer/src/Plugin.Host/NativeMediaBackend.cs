@@ -15,7 +15,7 @@ using System.ServiceModel;
 namespace Aasc.Streamer.Plugin.Host
 {
     /// <summary>只针对已审计的原厂程序集版本；复用其 LoopbackCapture 和输入服务。</summary>
-    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend, IHostPointerModeBackend
+    public sealed class NativeMediaBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend, IHostClipboardImageBackend, IHostPointerModeBackend
     {
         internal static bool IsAuditedInputServer(string hash) =>
             hash == "a988f15dad6735d1c0c61a65fe83eb8b33bedc74b24fba804e97826c8c163a9c" ||
@@ -72,7 +72,7 @@ namespace Aasc.Streamer.Plugin.Host
             bool inputAvailable = available || (!disposed && hooks != null && NativeActive && nativeInputHook != null);
             bool clipboardAvailable = !disposed && hooks != null;
             return new HostMediaCapabilities { Audio = available && audioError == null, Input = inputAvailable, Gamepad = inputAvailable,
-                Rumble = available, NativePeer=available, Clipboard = clipboardAvailable, TextInput = clipboardAvailable, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
+                Rumble = available, NativePeer=available, Clipboard = clipboardAvailable, ClipboardImage = clipboardAvailable, TextInput = clipboardAvailable, UnavailableReason = hooks == null ? "media_patch_required" : NativeActive ? "native_session_active" : audioError };
         }
 
         public bool AuthenticateAccount(string account)
@@ -118,6 +118,24 @@ namespace Aasc.Streamer.Plugin.Host
         {
             lock (gate) { if (disposed || hooks == null) return null; }
             return Win32TextClipboard.ReadChange(lastSequence);
+        }
+
+        public HostClipboardSnapshot? GetClipboardImage()
+        {
+            lock (gate) { if (disposed || hooks == null) throw new InvalidOperationException("当前 EXE 缺少已验证的媒体挂钩"); }
+            return Win32TextClipboard.GetImage();
+        }
+
+        public void SetClipboardImage(byte[] pngBytes)
+        {
+            lock (gate) { if (disposed || hooks == null) throw new InvalidOperationException("当前 EXE 缺少已验证的媒体挂钩"); }
+            Win32TextClipboard.SetImage(pngBytes);
+        }
+
+        public HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence)
+        {
+            lock (gate) { if (disposed || hooks == null) return null; }
+            return Win32TextClipboard.ReadAnyChange(lastSequence);
         }
 
         private void NativeStage(string message) {
@@ -693,6 +711,9 @@ namespace Aasc.Streamer.Plugin.Host
         public HostClipboardSnapshot? GetClipboardText() => throw new PlatformNotSupportedException();
         public void SetClipboardText(string text) => throw new PlatformNotSupportedException();
         public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => null;
+        public HostClipboardSnapshot? GetClipboardImage() => throw new PlatformNotSupportedException();
+        public void SetClipboardImage(byte[] pngBytes) => throw new PlatformNotSupportedException();
+        public HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence) => null;
         public bool GetTouchInputEnabled() => false;
         public bool SetTouchInputEnabled(bool enabled) => enabled;
         public void ReleaseInput() { }

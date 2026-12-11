@@ -16,6 +16,8 @@ namespace VirtualDesktopClient.Sessions;
 internal sealed class DirectRemoteSession : RemoteSession
 {
     private readonly CancellationTokenSource stop=new();
+    private readonly OriginalTunnelOptions? tunnelOptions;
+    private OriginalTunnelClient? tunnel;
     private readonly List<IDisposable> channels=[];
     private readonly List<(object Target,EventInfo Event,Delegate Handler)> subscriptions=[];
     private readonly object gate=new();
@@ -30,6 +32,7 @@ internal sealed class DirectRemoteSession : RemoteSession
     private float pointerX,pointerY;
     private bool absolute=true,left,right,middle;
     private static readonly SemaphoreSlim discoveryGate=new(1,1);
+    public DirectRemoteSession(OriginalTunnelOptions? tunnelOptions=null){this.tunnelOptions=tunnelOptions;}
     public override bool Direct=>true;
     public override long BytesReceived=>Interlocked.Read(ref bytes);
     public override JsonElement Capabilities=>JsonSerializer.SerializeToElement(new{type="session.ready",video=true,audio=true,input=true,telemetry=false,power=false});
@@ -77,13 +80,18 @@ internal sealed class DirectRemoteSession : RemoteSession
         var platform=Enum.Parse(interfaces.GetType("VirtualDesktop.Interfaces.Platform")!,"OculusQuest");
         var token=Activator.CreateInstance(interfaces.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!,platform,credential)!;
         IPAddress ip=IPAddress.Parse(address);object? computer;
+        if(tunnelOptions!=null){
+            Status?.Invoke("正在认证原协议 UDP 聚合网关…");
+            tunnel=await OriginalTunnelClient.ConnectAsync(tunnelOptions,error=>{if(!stop.IsCancellationRequested)Failed?.Invoke(error);},stop.Token);
+            ip=IPAddress.Loopback;
+        }
         Status?.Invoke("正在通过原协议查找 Streamer…");
         // 原厂发现工具使用静态 RSA/token 字段，进程内串行创建发现请求。
         await discoveryGate.WaitAsync(stop.Token);
-        try{computer=await LocalDiscovery.FindAsync(net,ip,token).WaitAsync(stop.Token);}
-        catch(SocketException e){throw new IOException("原协议发现被目标拒绝，请确认 Streamer 已启动且允许 UDP 38850",e);}
+        try{computer=await LocalDiscovery.FindAsync(net,ip,token,tunnel?.DiscoveryPort??38850).WaitAsync(stop.Token);}
+        catch(SocketException e){throw new IOException(tunnel==null?"原协议发现被目标拒绝，请确认 Streamer 已启动且允许 UDP 38850":"UDP 聚合中的原协议发现失败，请检查网关及宿主发现服务",e);}
         finally{discoveryGate.Release();}
-        if(computer==null)throw new IOException("未发现 Streamer，请检查 IP、账户及 UDP 38850");
+        if(computer==null)throw new IOException(tunnel==null?"未发现 Streamer，请检查 IP、账户及 UDP 38850":"UDP 聚合已连接但未发现 Streamer，请检查宿主原协议服务及账户");
         object Get(string name)=>computer.GetType().GetProperty(name)!.GetValue(computer)!;
         using var aes=Aes.Create();aes.Key=(byte[])Get("Key");aes.IV=(byte[])Get("IV");aes.Padding=PaddingMode.None;
         object New(string name) {var c=(IDisposable)Activator.CreateInstance(net.GetType("VirtualDesktop.Net."+name)!,new IPEndPoint(IPAddress.IPv6Any,0))!;channels.Add(c);return c;}
@@ -105,11 +113,11 @@ internal sealed class DirectRemoteSession : RemoteSession
         Listen(video,"FrameReceived",e=>{var metadata=e.GetType().GetField("Metadata")!.GetValue(e)!;var feedback=FrameFeedback.Read(metadata);Feedback?.Invoke(feedback.Left,feedback.Right);OnVideo(e,"Metadata");});
         Listen(video,"SliceReceived",e=>OnVideo(e,"Header"));Listen(audio,"SampleReceived",OnAudio);
         bool encrypted=(bool)Get("EncryptLocalTraffic");
-        var connections=Task.WhenAll(LocalPeer.ConnectAsync(messaging,aes,ip,38810,true),LocalPeer.ConnectAsync(video,aes,ip,38830,encrypted),LocalPeer.ConnectAsync(audio,aes,ip,38840,encrypted),LocalPeer.ConnectAsync(data,aes,ip,38820,encrypted));
+        var connections=Task.WhenAll(LocalPeer.ConnectAsync(messaging,aes,ip,tunnel?.Port("Messaging")??38810,true),LocalPeer.ConnectAsync(video,aes,ip,tunnel?.Port("Video")??38830,encrypted),LocalPeer.ConnectAsync(audio,aes,ip,tunnel?.Port("Audio")??38840,encrypted),LocalPeer.ConnectAsync(data,aes,ip,tunnel?.Port("Input")??38820,encrypted));
         using var udp=new UdpClient(AddressFamily.InterNetwork);
         var hello=new byte[17];Array.Copy((byte[])Get("ConnectionID"),hello,16);hello[16]=Convert.ToByte(platform);
         await udp.SendAsync(hello,(IPEndPoint)Get("UdpEndPoint"));
-        await connections;stop.Token.ThrowIfCancellationRequested();
+        await connections;if(tunnel!=null)await tunnel.WaitForTcpAsync(stop.Token);stop.Token.ThrowIfCancellationRequested();
         input=new InputBridge(data,net,shared,interfaces,s=>Failed?.Invoke(new IOException(s)));
         // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪。
         startReceiving=()=>{video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile,100_000_000);RequestKeyframe();};
@@ -211,6 +219,8 @@ internal sealed class DirectRemoteSession : RemoteSession
         foreach(var entry in subscriptions)entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
         subscriptions.Clear();
         await Task.Run(()=>{foreach(var channel in channels)channel.Dispose();channels.Clear();});
+        if(tunnel!=null)await tunnel.DisposeAsync();
+        tunnelOptions?.Certificate.Dispose();
         if(monitor!=null)await monitor;
     }
 }

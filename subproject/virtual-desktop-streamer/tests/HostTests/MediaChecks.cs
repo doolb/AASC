@@ -93,6 +93,27 @@ internal static class MediaChecks
                 check((await Receive(local, timeout.Token)).GetProperty("type").GetString() == "session.ready", "本机工具及两个本机网页免令牌");
                 local.Abort();
             }
+            using(var localWithoutToken=new ClientWebSocket()) {
+                await localWithoutToken.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                await Send(localWithoutToken,new{type="session.authenticate",protocol=2},timeout.Token);
+                var localReady=await Receive(localWithoutToken,timeout.Token);
+                check(!localReady.TryGetProperty("originalTunnel",out var allowed)||!allowed.GetBoolean(),"回环免令牌会话不具备原协议隧道能力");
+                await Receive(localWithoutToken,timeout.Token);await Receive(localWithoutToken,timeout.Token);
+                await Send(localWithoutToken,new{type="rtc.original.offer",id="no-token",data="{}"},timeout.Token);
+                check((await Receive(localWithoutToken,timeout.Token)).GetProperty("error").GetString()=="original_not_authorized","回环免令牌不能发起原协议隧道");
+                localWithoutToken.Abort();
+            }
+            using(var externalOrigin=new ClientWebSocket()) {
+                externalOrigin.Options.SetRequestHeader("Origin","http://outside.example");
+                await externalOrigin.ConnectAsync(new Uri("ws://127.0.0.1:"+port+"/session"),timeout.Token);
+                await Send(externalOrigin,new{type="session.authenticate",protocol=2,token},timeout.Token);
+                var remoteReady=await Receive(externalOrigin,timeout.Token);
+                check(!remoteReady.TryGetProperty("originalTunnel",out var allowed)||!allowed.GetBoolean(),"外部来源即使令牌正确也不具备原协议隧道能力");
+                await Receive(externalOrigin,timeout.Token);await Receive(externalOrigin,timeout.Token);
+                await Send(externalOrigin,new{type="rtc.original.offer",id="outside",data="{}"},timeout.Token);
+                check((await Receive(externalOrigin,timeout.Token)).GetProperty("error").GetString()=="original_not_authorized","外部来源拒绝原协议隧道");
+                externalOrigin.Abort();
+            }
             using (ClientWebSocket client = new ClientWebSocket())
             {
                 await client.ConnectAsync(new Uri("ws://127.0.0.1:" + port + "/session"), timeout.Token);
@@ -138,6 +159,22 @@ internal static class MediaChecks
                 }
                 await Send(current,new{type="config.set",scope="video.source",mediaSource="unsafe",id="source-bad"},timeout.Token);
                 check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_media_source","非法媒体源返回操作错误并保留控制会话");
+                await Send(current,new{type="config.set",scope="network.ice",stunServer=" STUN:192.168.1.2:3478 ",mediaUdpPort=38960,id="ice-1"},timeout.Token);
+                foreach(var peer in new[]{current,observer}) {
+                    var ice=await Receive(peer,timeout.Token);
+                    var iceState=System.Text.Json.JsonDocument.Parse(ice.GetProperty("data").GetString()!).RootElement;
+                    check(ice.GetProperty("scope").GetString()=="network.ice"&&iceState.GetProperty("stunServer").GetString()=="stun:192.168.1.2:3478"&&iceState.GetProperty("mediaUdpPort").GetInt32()==38960,"内网 STUN 和 UDP 端口权威配置规范化并广播");
+                }
+                await Send(current,new{type="config.set",scope="network.ice",stunServer="",mediaUdpPort=80,id="ice-port-bad"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_media_udp_port","非法 UDP 端口被拒绝");
+                await Send(current,new{type="config.set",scope="network.ice",stunServer="",mediaUdpPort=38961,id="ice-port-odd"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_media_udp_port","固定 UDP 奇数端口被拒绝");
+                await Send(current,new{type="config.set",scope="network.ice",stunServer="stun:8.8.8.8:3478",id="ice-bad"},timeout.Token);
+                check((await Receive(current,timeout.Token)).GetProperty("error").GetString()=="invalid_stun_server","拒绝公网 STUN 配置且保留会话");
+                check(new OptionStore(data).Read().StunServer=="stun:192.168.1.2:3478","非法配置不覆盖持久化 STUN 地址");
+                await Send(current,new{type="config.set",scope="network.ice",stunServer="",id="ice-clear"},timeout.Token);
+                foreach(var peer in new[]{current,observer})check((await Receive(peer,timeout.Token)).GetProperty("scope").GetString()=="network.ice","清空 STUN 地址广播权威配置");
+                check(new OptionStore(data).Read().MediaUdpPort==38960,"旧客户端不传 UDP 端口时保留持久值");
                 await Send(current,new{type="config.set",scope="video.resolution",encodingResolution="custom",maxWidth=1024,maxHeight=768,id="resolution-1"},timeout.Token);
                 foreach(var peer in new[]{current,observer}) {
                     var reply=await Receive(peer,timeout.Token);
@@ -265,6 +302,10 @@ internal static class MediaChecks
         var store=new OptionStore(data);check(!store.Read().AutoSleep,"自动睡眠默认关闭");store.Set(true);check(new OptionStore(data).Read().AutoSleep,"权威配置跨实例持久化");store.Set(false);
         string oldOptions=Path.Combine(root,"legacy-options");Directory.CreateDirectory(oldOptions);File.WriteAllText(Path.Combine(oldOptions,"remote-options.json"),"{\"autoSleep\":false}");
         check(new OptionStore(oldOptions).Read().BrowserBandwidth=="low300","旧配置缺失网页档位时使用300KB/s明确默认值");
+        File.WriteAllText(Path.Combine(oldOptions,"remote-options.json"),"{\"mediaUdpPort\":38961}");
+        var legacyIce=new OptionStore(oldOptions);
+        check(legacyIce.Read().MediaUdpPort==38961,"旧奇数 UDP 端口仍可读取以便修正");
+        check(legacyIce.SetIce("",38960).MediaUdpPort==38960,"旧奇数 UDP 端口可修正为偶数");
         store.SetBrowserBandwidth("standard");store.Set(true);
         check(new OptionStore(data).Read().BrowserBandwidth=="standard","旧自动睡眠配置修改不覆盖网页带宽档位");
         store.SetBrowserBandwidth("low300");check(store.Read().AutoSleep,"网页带宽修改保留其他权威配置");store.Set(false);
@@ -372,6 +413,32 @@ internal static class MediaChecks
         await pointer.SendAsync(.4f, .4f, false, true, false, Deliver, timeout.Token);
         await pointer.SendAsync(.4f, .4f, false, false, false, Deliver, timeout.Token);
         check(delivered.Count == 3 && Milliseconds(delivered[0], delivered[1]) >= 118 && Milliseconds(delivered[0], delivered[2]) >= 118, "多按钮分别保持最短按下时间");
+        // 图片剪贴板纯 C# DIB ↔ PNG 往返编解码及非法载荷校验。
+        byte[] dib32 = new byte[40 + 2 * 2 * 4];
+        BitConverter.GetBytes(40).CopyTo(dib32, 0);
+        BitConverter.GetBytes(2).CopyTo(dib32, 4);
+        BitConverter.GetBytes(2).CopyTo(dib32, 8);
+        BitConverter.GetBytes((ushort)1).CopyTo(dib32, 12);
+        BitConverter.GetBytes((ushort)32).CopyTo(dib32, 14);
+        // bottom-up: row 0 = bottom (y=1), row 1 = top (y=0); BGRA
+        byte[] pixels = { 10, 20, 30, 255, 40, 50, 60, 128, 70, 80, 90, 255, 100, 110, 120, 200 };
+        Buffer.BlockCopy(pixels, 0, dib32, 40, pixels.Length);
+        byte[] encodedPng = ClipboardImageCodec.EncodeDibToPng(dib32);
+        check(ClipboardImageCodec.IsValidPng(encodedPng), "32-bit DIB 编码为有效 PNG");
+        byte[] decodedDib = ClipboardImageCodec.DecodePngToDib(encodedPng);
+        check(decodedDib.Length == dib32.Length && decodedDib.AsSpan(40).SequenceEqual(pixels), "PNG 解码回 32-bit DIB 像素逐字节一致");
+        check(!ClipboardImageCodec.IsValidPng(new byte[] { 1, 2, 3, 4 }), "拒绝非法 PNG 签名");
+        // 24-bit BGR top-down DIB 测试
+        byte[] dib24 = new byte[40 + 2 * 8]; // 2px * 3 = 6 -> stride 8
+        BitConverter.GetBytes(40).CopyTo(dib24, 0);
+        BitConverter.GetBytes(2).CopyTo(dib24, 4);
+        BitConverter.GetBytes(-2).CopyTo(dib24, 8);
+        BitConverter.GetBytes((ushort)1).CopyTo(dib24, 12);
+        BitConverter.GetBytes((ushort)24).CopyTo(dib24, 14);
+        dib24[40] = 1; dib24[41] = 2; dib24[42] = 3;
+        byte[] png24 = ClipboardImageCodec.EncodeDibToPng(dib24);
+        byte[] decoded24 = ClipboardImageCodec.DecodePngToDib(png24);
+        check(decoded24[40 + 8] == 1 && decoded24[40 + 9] == 2 && decoded24[40 + 10] == 3 && decoded24[40 + 11] == 255, "24-bit 自顶向下 DIB 往返像素正确");
     }
     private static async Task Send(ClientWebSocket socket, object value, CancellationToken token) => await socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(value)), WebSocketMessageType.Text, true, token);
     private static async Task<JsonElement> Receive(ClientWebSocket socket, CancellationToken token)
@@ -380,7 +447,7 @@ internal static class MediaChecks
         WebSocketReceiveResult result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes), token);
         using JsonDocument document = JsonDocument.Parse(bytes.AsMemory(0, result.Count)); return document.RootElement.Clone();
     }
-    private sealed class FakeBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend
+    private sealed class FakeBackend : IHostMediaBackend, IHostInputFeedbackBackend, IHostNativePeerBackend, IHostAccountBackend, IHostClipboardBackend, IHostClipboardImageBackend
     {
         public event Action? Revoked;
         public int Starts, Stops, Inputs, Releases, NativeStops;
@@ -395,14 +462,19 @@ internal static class MediaChecks
         public HostGamepadFeedback? ReadInputFeedback() { var result=Feedback;Feedback=null;return result; }
         private readonly List<string> accounts = new() { "alice", "中文用户" };
         private string clipboardText = "初始剪贴板";
+        private byte[]? clipboardImage;
+        private HostClipboardKind clipboardKind = HostClipboardKind.Text;
         private long clipboardSequence = 1;
         public bool AuthenticateAccount(string account) => !string.IsNullOrWhiteSpace(account) && accounts.Contains(account.Trim(), StringComparer.OrdinalIgnoreCase);
-        public HostClipboardSnapshot? GetClipboardText() => new HostClipboardSnapshot { Sequence = clipboardSequence, Text = clipboardText };
-        public void SetClipboardText(string text) { clipboardText = text ?? string.Empty; clipboardSequence++; }
-        public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => clipboardSequence != lastSequence ? new HostClipboardSnapshot { Sequence = clipboardSequence, Text = clipboardText } : null;
-        public void SimulateHostClipboardChange(string text) { clipboardText = text ?? string.Empty; clipboardSequence++; }
+        public HostClipboardSnapshot? GetClipboardText() => new HostClipboardSnapshot { Sequence = clipboardSequence, Kind = HostClipboardKind.Text, Text = clipboardText };
+        public void SetClipboardText(string text) { clipboardText = text ?? string.Empty; clipboardKind = HostClipboardKind.Text; clipboardSequence++; }
+        public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => clipboardSequence != lastSequence ? new HostClipboardSnapshot { Sequence = clipboardSequence, Kind = HostClipboardKind.Text, Text = clipboardText } : null;
+        public HostClipboardSnapshot? GetClipboardImage() => new HostClipboardSnapshot { Sequence = clipboardSequence, Kind = clipboardImage != null ? HostClipboardKind.Image : HostClipboardKind.None, ImagePng = clipboardImage };
+        public void SetClipboardImage(byte[] pngBytes) { clipboardImage = pngBytes; clipboardKind = HostClipboardKind.Image; clipboardSequence++; }
+        public HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence) => clipboardSequence != lastSequence ? new HostClipboardSnapshot { Sequence = clipboardSequence, Kind = clipboardKind, Text = clipboardText, ImagePng = clipboardImage } : null;
+        public void SimulateHostClipboardChange(string text) { clipboardText = text ?? string.Empty; clipboardKind = HostClipboardKind.Text; clipboardSequence++; }
         private Action<byte[], int, int>? sink;
-        public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = true, Gamepad = true, Clipboard = true, TextInput = true };
+        public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = true, Gamepad = true, Clipboard = true, ClipboardImage = true, TextInput = true };
         public void StartAudio(Action<byte[], int, int> publish) { Starts++; sink = publish; }
         public void StopAudio() { Stops++; sink = null; }
         public void Emit(byte[] bytes) => sink?.Invoke(bytes, 0, bytes.Length);

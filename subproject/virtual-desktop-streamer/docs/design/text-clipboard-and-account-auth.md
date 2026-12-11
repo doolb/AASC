@@ -50,3 +50,19 @@
 - 绝对指针模式（`absolutePointerMode`: `"mouse"` | `"touch"`，默认 `"mouse"`）复用 AASC WebSocket `config.set`（`scope: "input.pointerMode"`）与 `config.current` 持久化并广播，宿主经可选接口 `IHostPointerModeSettings` 同步 `StreamerSettings.Default.UseTouchInput` 与 `IInputInjection.UseTouchInput(bool)`，支持普通鼠标与 Windows 触屏实时切换。
 - 未订阅 `clipboard.subscribe` 的旧客户端或既有自测收到的初始消息流完全不变。
 - 非 Windows 宿主环境（如 Linux 自测）`NativeMediaBackend` 报告不可用，可通过假后端验证协议、校验、租约与订阅推送逻辑。
+
+
+## 图片双向复制扩展
+
+### 协议与容量
+- 能力位：`session.ready` 新增 `clipboardImage: true`（旧客户端忽略未知字段）。
+- 传输格式：统一使用无损 PNG 字节流，单张上限 **8 MiB**（`8 * 1024 * 1024`），强制校验 PNG 签名（`89 50 4E 47 0D 0A 1A 0A`）及解码尺寸上限（最大 `8192×8192` 且总像素不超过 `64M`），防止解压炸弹与内存溢出。
+- 帧类型：
+  - 客户端拉取宿主图片：发送 JSON `{ type: "clipboard.image.get", id }`；宿主有图片时先回发元信息 `{ type: "clipboard.image", id, sequence, size }`，再发送 WebSocket Binary 帧（首字节 `4` + PNG 原始字节）；无图片时回发 `{ type: "clipboard.image", id, sequence, size: 0 }`。
+  - 客户端发送图片到宿主：直接发送 WebSocket Binary 帧（首字节 `4` + PNG 原始字节，上限 `8 MiB + 1`）；宿主校验并同时写入 `CF_DIB` 与注册格式 `"PNG"`，回发 `{ type: "clipboard.image.accepted", sequence, size }`，并向其余已订阅客户端广播元信息与 Binary 帧 `4`。
+  - 宿主剪贴板变更监听：`WatchClipboardAsync` 检测到序列号变化且非本进程写入回声时，按变化类型（文本或图片）分别推送 `clipboard.text` 或 `clipboard.image` + Binary 帧 `4`。
+
+### 纯 C# PNG ↔ DIB 编解码
+- 新增 `ClipboardImageCodec`（无第三方依赖，兼容 `net471` 与 `net10.0`）：
+  - 读取宿主剪贴板时，优先直读 `"PNG"` 格式，否则读取 `CF_DIB` / `CF_DIBV5`（支持 24-bit BGR / 32-bit BGRA、`BI_RGB` 与常见 `BI_BITFIELDS`、自底向上与自顶向下）编码为标准 PNG。
+  - 写入宿主剪贴板时，将 PNG 解码为 32-bit BGRA `CF_DIB`（支持 PNG 8-bit 非隔行色型 0/2/3/4/6 与 5 种行滤波）并与原始 PNG 字节一同写入系统剪贴板。

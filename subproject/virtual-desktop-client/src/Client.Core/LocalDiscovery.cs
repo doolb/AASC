@@ -8,7 +8,7 @@ using System.Xml;
 // 同机宿主已经占用 38850；保留原发现消息与加密，只使用临时本地源端口接收响应。
 internal static class LocalDiscovery
 {
-    public static async Task<object?> FindAsync(Assembly net,IPAddress address,object token)
+    public static async Task<object?> FindAsync(Assembly net,IPAddress address,object token,int destinationPort=38850)
     {
         LocalPeer.Validate(net);
         var type=net.GetType("VirtualDesktop.Net.ComputerDiscoveryClient")!;
@@ -17,7 +17,7 @@ internal static class LocalDiscovery
         var request=(byte[])type.GetMethod("CreateBroadcastMessage",flags)!.Invoke(null,null)!;
         var rsa=(RSACryptoServiceProvider)type.GetField("_rsa",flags)!.GetValue(null)!;
         using var socket=new UdpClient(AddressFamily.InterNetwork);
-        await socket.SendAsync(request,new IPEndPoint(address,38850));
+        await socket.SendAsync(request,new IPEndPoint(address,destinationPort));
         using var timeout=new CancellationTokenSource(5000);
         try {
             while(!timeout.IsCancellationRequested) {

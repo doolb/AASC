@@ -1,5 +1,54 @@
 # 变更记录
 
+### 三端图片双向复制
+
+- ✅ [2026-12-07] 为 WPF、Web 与 Android 三端（含插件模式及原协议辅助通道）新增剪贴板图片双向复制能力（PNG、8 MiB 上限、Binary 帧 `4`、SHA-256 去重）。
+  - 共享层：`src/Shared/PluginSessionClient.cs` 新增 `ClipboardImage` 回调（Binary 帧 `4`）与 `SendBinaryAsync`；`src/Client.Wpf/Sessions/RemoteSession.cs` 透传图片回调与二进制发送。
+  - WPF：`NativeVideoWindow.xaml`/`xaml.cs`/`Ui.cs`/`Tools.cs` 新增“读取宿主图片 / 发送本机图片”按钮，复用 `WM_CLIPBOARDUPDATE` 与自动双向同步开关，使用 `PngBitmapEncoder`/`PngBitmapDecoder` 与 `Clipboard.SetImage` 双向同步。
+  - Web：`web/index.html` 与 `scripts/test-ui.cjs` 新增图片读写/预览/复制按钮，支持 `paste` 事件直接拦截图片转 PNG 发送与 Binary 帧 `4` 预览展示。
+  - Android：新增 `android/ClipboardImageProvider.cs`（无第三方依赖 `ContentProvider`），在 `MainActivity.cs` 与 `UnifiedActivity.cs` 接入 `ClipData.NewUri` 写入、剪贴板图片 URI 读取上传及预览。
+  - `Client.Core`/`Client.Wpf`/`Client.Android` 全量 0 错误，`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke`、`KeyMappingSmoke` 及 4 视口 UI 回归全部通过；同步 `docs/design/`、`docs/spec/`、`docs/task/` 与 `docs/self-test.md`。
+  - 已打包并同步分发目录 `withplugin` 与本机 `61`：WPF `version: d701f7d165ac`（582 文件，`Client.Wpf.dll` SHA-256 `8b8e8d61dd15...`，`install-native-windows.ps1` `passed: true`）、`client-web.html`（`df51d0001cb1...`）、Android Release APK（`35445342` 字节，SHA-256 `8cb11d913cd0...`，`apksigner verify` 证书 `c83a55...` 一致并更新 `package.json`）。
+
+### 连接隔离、聚合隧道与网页快捷键多触点修复
+
+- ✅ [2026-12-06] 修复 WPF 连接握手期间切换模式误发辅助连接、聚合 TCP 单向异常挂死及网页同键双触点互相释放问题。
+  - 修改 `src/Client.Wpf/NativeVideoWindow.xaml.cs`（发起连接前快照模式/地址/端口/凭据并立即锁定表单，握手后辅助连接复用同一快照）、`src/Shared/OriginalTunnelClient.cs`（`RunTcp` 使用局部 linked `CancellationTokenSource`，任一方向抛错立即取消另一方向，保留正常 FIN 半关闭继续传输）、`web/index.html`（快捷按键改为 `activePointers` `Set<pointerId>` 追踪，仅最后一个触点抬起才停连发并发 `KeyUp`）与 `scripts/test-ui.cjs`（补充同键双触点回归用例）；同步 `docs/spec/` 与 `docs/self-test.md`。
+  - `Client.Core`/`Client.Wpf` Release 0 错误，`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke` 及 4 视口 UI 回归全部通过。
+
+### 网页快捷键释放调查
+
+- ✅ [2026-12-06] 修复网页快捷键失焦、切换工具和断线后连发定时器仍可能重新按下的问题，并消除松键测试等待 WebSocket 的竞态。
+  - 更新 `web/index.html` 与 `scripts/test-ui.cjs`；四视口验证普通长按、松键、释放后停止连发及重连，真实远端输入仍待验收。
+- ✅ [2026-12-06] 排查网页快捷键测试偶发失败：确认测试未等待 WebSocket 消息，另以本机浏览器四视口复现失焦后释放命令仍被长按 `KeyDown` 覆盖。
+  - 该条记录调查时的状态；后续修复见上一条。
+
+### WPF 反向 Relay 入口
+
+- ✅ [2026-12-06] 原协议 UDP 聚合增加显式反向 Relay 选择，宿主无需可直连 IPv4，继续以证书名称及指纹验证网关。
+  - 更新 `NativeVideoWindow.xaml`、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.xaml.cs`，为 `OriginalTunnelClient.cs` 补充 HTTP 引用；WPF Release 与 Android Debug 构建成功。隔离测试以不可解析的证书 DNS 名称验证真实 Relay、宿主网关、假原协议五通道，错误名称、指纹与端口被拒绝；Windows 界面、真实 Streamer 和跨 NAT 尚未实测。
+
+### 原协议反向信令内核
+
+- ✅ [2026-12-06] 增加 Relay 认证字节流及其中独立双向 TLS 的客户端适配，保留原有局域网直接连接。
+  - 新增 `RelayWebSocketStream.cs`、扩展 `OriginalTunnelClient.cs`；单命名空间真实 Relay/插件及假原协议服务的五通道、错误网关指纹和撤销联调通过。WPF/Android 用户入口和跨 NAT 实测仍待完成，需重新构建客户端。
+
+### Android 屏幕按键映射
+
+- ✅ [2026-12-06] 在 Android 原协议与插件视频增加本地映射编辑、保存及使用，支持键盘单键、最多四键组合与 WASD 方向摇杆。
+  - 新增 `KeyMapping.cs`、`KeyMappingView.cs`、`KeyMappingController.cs` 和 `test:key-mapping`；多触点重叠、实体键盘与映射按键合并、组合释放、摇杆斜向、保存恢复及非法方案测试通过，Android Debug 构建成功。Waydroid 因既有 DNS 端口占用未启动，真实触摸和远端输入尚未验收。
+
+### 原协议 UDP 聚合客户端
+
+- ✅ [2026-12-06] WPF 与 Android 增加独立的原协议 UDP 聚合试验入口，复用原窗口播放；保留原有无需 Relay/STUN 的局域网直接连接。
+  - 新增 `OriginalTunnelClient.cs`，更新目录授权、WPF 原协议会话与设备页、Android 原生播放器及证书选择；真实 Relay/插件网关与假原协议服务的认证、发现、四路 TCP、FIN 和释放经隔离网络测试。WPF 构建成功，Android Debug 构建成功；真机与跨 NAT 待验收。
+- ✅ [2026-12-06] 调查 `192.168.1.61` 原协议局域网发现：该机可达且插件 HTTP 返回 200，但测试未收到有效发现响应；未重启或修改远端，原因继续排查。
+
+### UU 远程功能还原目标
+
+- ✅ [2026-12-06] 根据用户补充，将 UU 远程功能与交互从调研清单转为持续还原目标，包含键位映射、网络、设备、音视频和文件等已采集功能。
+  - 新增 `goal/virtual-desktop-uuyc.md`、客户端 design/spec/task，并更新待办；本次为目标记录，未宣称功能已实现。
+
 ### 浏览器 WebRTC ICE 配置
 
 - ✅ [2026-12-06] WPF 固定媒体 UDP 端口表单同步限制为偶数，避免保存 SIPSorcery 无法绑定的奇数端口；WPF Release 构建通过。

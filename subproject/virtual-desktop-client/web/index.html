@@ -20,7 +20,7 @@
 <section id="workspacePanel" class="workspace" aria-label="远控工作台" hidden><textarea id="imeSink" aria-hidden="true" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none"></textarea><div class="display"><div class="picture" id="picture"><div id="videoPlaceholder" class="placeholder"><span aria-hidden="true">▣</span>准备好后，点击「开始视频」<br>也可以只使用声音与控制</div><video id="video" autoplay playsinline style="display:none" aria-label="宿主画面" tabindex="0"></video></div><p id="rtcMetrics" hidden></p><div class="session-handle"><button id="toggleTools" aria-expanded="false" aria-controls="toolDrawer">☰ 控制中心</button></div></div>
 <aside id="toolDrawer" class="drawer" aria-label="控制中心" hidden><div class="drawer-header"><h2>控制中心</h2><button id="closeTools" aria-label="收起控制中心">收起</button></div><div class="toolbar" aria-label="会话工具"><button id="videoStart" class="primary" disabled>开始视频</button><button id="videoStop" disabled>停止视频</button><button id="audio" disabled>播放声音</button><button id="fullscreen">全屏</button><button id="disconnect" disabled>断开</button></div><button id="sessionBack">返回设备</button><div class="tool-tabs" role="tablist" aria-label="工具分组"><button role="tab" id="tabMedia" data-tool="media" aria-controls="toolMedia" aria-selected="true">画面 / 声音</button><button role="tab" id="tabInput" data-tool="input" aria-controls="toolInput" aria-selected="false">键盘 / 鼠标</button><button role="tab" id="tabGamepad" data-tool="gamepad" aria-controls="toolGamepad" aria-selected="false">手柄</button><button role="tab" id="tabDevice" data-tool="device" aria-controls="toolDevice" aria-selected="false">设备</button></div>
 <section class="tool-panel" id="toolMedia" role="tabpanel" aria-labelledby="tabMedia"><h3>画面与声音</h3><label>连接方式（此客户端）<select id="videoTransport"><option value="auto">自动</option><option value="webrtc">WebRTC</option><option value="fmp4">WebSocket＋fMP4</option></select></label><p id="transportStatus" class="small muted">当前：尚未开始</p><fieldset id="encodingFields" disabled><label>视频来源<select id="encodingSource"><option value="auto">自动</option><option value="compute">自研 GPU（Compute）</option><option value="native">原厂</option></select></label><label>编码分辨率（仅 Compute）<select id="encodingResolution"><option value="source">原尺寸</option><option>1080p</option><option>900p</option><option selected>720p</option><option>540p</option><option>360p</option><option value="custom">自定义边界</option></select></label><div id="encodingCustom" hidden><label>最大宽<input id="encodingWidth" type="number" min="16" max="4096" step="2" value="1280"></label><label>最大高<input id="encodingHeight" type="number" min="16" max="4096" step="2" value="720"></label></div><label id="browserBandwidthLabel">带宽预算<select id="browserBandwidth"><option value="low300">低带宽（目标 300 KB/s，非硬上限）</option><option value="standard">标准</option></select></label><button id="saveEncoding">保存编码设置</button></fieldset><p id="encodingNotice" class="small muted">等待宿主配置；旧宿主需升级才能设置</p><button id="restartEncoding" disabled>按已保存设置重新开始视频</button><p id="encodingStats" class="small muted">尚未收到当前编码统计</p><button id="snapshot" disabled>获取宿主截图</button><img id="snapshotImage" alt="宿主截图" style="display:none"><p class="small muted">通过宿主获取画面。声音可以独立开启，也可以与视频一起播放。</p></section>
-<section class="tool-panel" id="toolInput" role="tabpanel" aria-labelledby="tabInput" hidden><h3>键盘与鼠标</h3><label><input id="keyboard" type="checkbox">发送实体键盘</label><p class="small muted">离开网页、切换工具或失焦时释放输入。</p><div id="shortcutKeys" class="shortcut-keys"></div><div id="pad" tabindex="0">相对 / 绝对鼠标控制区</div><label><input id="relative" type="checkbox">相对鼠标</label><label>绝对指针方式<select id="absolutePointerMode" disabled><option value="mouse">普通鼠标</option><option value="touch">Windows 触屏</option></select></label><label><input id="virtualDesktop" type="checkbox">虚拟桌面绝对坐标</label><div class="row"><button id="left">左键单击</button><button id="right">右键单击</button><button id="releaseInput">释放输入</button></div><hr style="border:0;border-top:1px solid var(--line)"><h3>中文输入与剪贴板</h3><textarea id="textInput" rows="2" placeholder="输入中文或粘贴文本（开启上屏即转发后自动输入）"></textarea><label><input id="imeLive" type="checkbox" checked>中文上屏即转发</label><div class="row"><button id="sendText" disabled>发送文本</button><button id="clipboardPush" disabled>发送到宿主剪贴板</button><button id="clipboardPull" disabled>读取宿主剪贴板</button></div><label><input id="clipboardSync" type="checkbox" checked disabled>自动双向同步剪贴板</label><textarea id="clipboardPreview" rows="2" readonly placeholder="宿主剪贴板内容"></textarea><div class="row"><button id="clipboardCopyLocal" disabled>复制宿主文本</button><span id="clipboardStatus" class="small muted">等待连接</span></div></section>
+<section class="tool-panel" id="toolInput" role="tabpanel" aria-labelledby="tabInput" hidden><h3>键盘与鼠标</h3><label><input id="keyboard" type="checkbox">发送实体键盘</label><p class="small muted">离开网页、切换工具或失焦时释放输入。</p><div id="shortcutKeys" class="shortcut-keys"></div><div id="pad" tabindex="0">相对 / 绝对鼠标控制区</div><label><input id="relative" type="checkbox">相对鼠标</label><label>绝对指针方式<select id="absolutePointerMode" disabled><option value="mouse">普通鼠标</option><option value="touch">Windows 触屏</option></select></label><label><input id="virtualDesktop" type="checkbox">虚拟桌面绝对坐标</label><div class="row"><button id="left">左键单击</button><button id="right">右键单击</button><button id="releaseInput">释放输入</button></div><hr style="border:0;border-top:1px solid var(--line)"><h3>中文输入与剪贴板</h3><textarea id="textInput" rows="2" placeholder="输入中文或粘贴文本（开启上屏即转发后自动输入）"></textarea><label><input id="imeLive" type="checkbox" checked>中文上屏即转发</label><div class="row"><button id="sendText" disabled>发送文本</button><button id="clipboardPush" disabled>发送到宿主剪贴板</button><button id="clipboardPull" disabled>读取宿主剪贴板</button></div><label><input id="clipboardSync" type="checkbox" checked disabled>自动双向同步剪贴板</label><textarea id="clipboardPreview" rows="2" readonly placeholder="宿主剪贴板内容"></textarea><div class="row"><button id="clipboardCopyLocal" disabled>复制宿主文本</button><span id="clipboardStatus" class="small muted">等待连接</span></div><div class="row"><button id="clipboardImagePull" disabled>读取宿主图片</button><button id="clipboardImagePush" disabled>发送本机图片</button><button id="clipboardImageCopyLocal" disabled>复制图片到本机</button></div><img id="clipboardImagePreview" alt="宿主剪贴板图片" style="display:none;max-width:100%;max-height:140px;object-fit:contain;border-radius:8px;margin-top:6px"></section>
 <section class="tool-panel" id="toolGamepad" role="tabpanel" aria-labelledby="tabGamepad" hidden><h3>手柄</h3><p class="small muted">可使用虚拟手柄或浏览器支持的实体手柄。</p><fieldset id="gamepad" disabled><legend class="small muted">虚拟手柄</legend><div class="buttons"><button data-button="1">↑</button><button data-button="2">↓</button><button data-button="4">←</button><button data-button="8">→</button><button data-button="4096">A</button><button data-button="8192">B</button><button data-button="16384">X</button><button data-button="32768">Y</button></div><div class="buttons" style="margin:8px 0"><button data-button="256">LB</button><button data-button="512">RB</button><button data-button="32">Back</button><button data-button="16">Start</button><button data-button="64">L3</button><button data-button="128">R3</button></div><div id="sticks"><div class="stick" id="leftStick">左摇杆<span class="thumb"></span></div><div class="stick" id="rightStick">右摇杆<span class="thumb"></span></div></div><div class="triggers"><label>LT<input id="leftTrigger" type="range" min="0" max="255" value="0"></label><label>RT<input id="rightTrigger" type="range" min="0" max="255" value="0"></label></div></fieldset></section>
 <section class="tool-panel" id="toolDevice" role="tabpanel" aria-labelledby="tabDevice" hidden><h3>设备</h3><button id="telemetry" disabled>查看宿主性能</button><pre id="metrics"></pre><label><input id="autoSleep" type="checkbox" disabled>最后一个客户端断开 60 秒后睡眠</label><button id="sleep" disabled>宿主睡眠…</button><details><summary>局域网唤醒</summary><label class="field">网卡 MAC<input id="mac" placeholder="AA:BB:CC:DD:EE:FF"></label><button id="wake">局域网唤醒</button><p id="platformStatus"></p></details></section>
 </aside></section></main></div>
@@ -112,7 +112,7 @@
     byId('encodingNotice').textContent='连接方式已保存，下次开始视频生效';
   });
   let rtc = null, rtcId = null, rtcRemoteReady = false, rtcTimer = null, rtcFeedback = null, rtcBaseSummary = '', rtcPrevStats = null, fmp4MetricsTimer = null;
-  let localIce = [], remoteIce = [], wantsAudio = false;
+  let localIce = [], remoteIce = [], wantsAudio = false, stunServer = '';
   const stopRtc = () => {
     clearTimeout(rtcTimer);rtcTimer=null;rtc?.close();rtc=null;rtcId=null;rtcRemoteReady=false;
     clearInterval(rtcFeedback);rtcFeedback=null;rtcBaseSummary='';rtcPrevStats=null;
@@ -121,7 +121,7 @@
   };
   const startRtc = async () => {
     resetVideo();
-    const current = rtc = new RTCPeerConnection({iceServers:[]});
+    const current = rtc = new RTCPeerConnection({iceServers:stunServer?[{urls:stunServer}]:[]});
     const id = rtcId = 'rtc-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
     const stream = new MediaStream();const video = byId('video');
     video.muted=!wantsAudio;video.srcObject=stream;video.style.display='block';nativeVideo=true;
@@ -176,7 +176,7 @@
   let nativeHandoff = null;
   let nativePlayerActive = false;
   let nextAudio = 0;
-  let ready = false, powerSupported=false, videoSupported=false, snapshotPending=false, textInputSupported=false, clipboardSupported=false, pendingClipboardPull=null, lastSyncedClipboard='';
+  let ready = false, powerSupported=false, videoSupported=false, snapshotPending=false, textInputSupported=false, clipboardSupported=false, clipboardImageSupported=false, pendingClipboardPull=null, pendingClipboardImagePull=false, lastSyncedClipboard='', clipboardImageBlob=null, clipboardImageUrl=null;
   let ping = null;
   const gamepad = {buttons:0,leftTrigger:0,rightTrigger:0,leftX:0,leftY:0,rightX:0,rightY:0};
   const status = (text) => { byId('status').textContent = text; };
@@ -249,7 +249,10 @@
 
   const input = (kind, extra = {}) => { if(!nativePlayerActive)send({type:'input.send', kind, ...extra}); };
   const sendGamepad = () => input('Gamepad',gamepad);
+  const shortcutResets = new Set();
   const release = () => {
+    // 先停止本地连发，防止远端释放之后旧定时器重新按下快捷键。
+    for (const reset of shortcutResets) reset();
     for (const key of Object.keys(gamepad)) gamepad[key] = 0;
     document.querySelectorAll('[data-button]').forEach((button) => button.classList.remove('pressed'));
     document.querySelectorAll('.thumb').forEach((thumb) => { thumb.style.transform = ''; });
@@ -257,8 +260,9 @@
     send({type:'input.release'}); stopRumble();
   };
   const close = async () => {
-    release(); resetVideo(); wantsAudio=false;ready = false; nativeVideo=false; nativeCredentials=null;nativeHandoff=null;nativePlayerActive=false;textInputSupported=false;clipboardSupported=false;pendingClipboardPull=null;lastSyncedClipboard='';
-    resetEncoding();snapshotPending=false;clearInterval(ping); ping = null;
+    release(); resetVideo(); wantsAudio=false;ready = false; nativeVideo=false; nativeCredentials=null;nativeHandoff=null;nativePlayerActive=false;textInputSupported=false;clipboardSupported=false;clipboardImageSupported=false;pendingClipboardPull=null;pendingClipboardImagePull=false;lastSyncedClipboard='';clipboardImageBlob=null;if(clipboardImageUrl){URL.revokeObjectURL(clipboardImageUrl);clipboardImageUrl=null;}
+    byId('clipboardImagePreview').style.display='none';for(const id of ['clipboardImagePull','clipboardImagePush','clipboardImageCopyLocal'])byId(id).disabled=true;
+    resetEncoding();stunServer='';snapshotPending=false;clearInterval(ping); ping = null;
     if (socket) socket.close();
     socket = null;
     if (audioContext) await audioContext.close();
@@ -281,15 +285,20 @@
       if (typeof event.data === 'string') {
         try {
           const message = JSON.parse(event.data);
+          if(message.type==='config.current'&&(!message.scope||message.scope==='network.ice')){
+            const values=JSON.parse(message.data||'{}');
+            if(typeof values.stunServer==='string')stunServer=values.stunServer;
+          }
           if(receiveEncoding(message))return;
           if (message.type === 'session.ready') {
-            powerSupported=!!message.power;transportCapabilities={webrtc:!!message.webrtc,video:!!message.video};videoSupported=!!message.webrtc||!!message.video;textInputSupported=!!message.textInput;clipboardSupported=!!message.clipboard;
+            powerSupported=!!message.power;transportCapabilities={webrtc:!!message.webrtc,video:!!message.video};videoSupported=!!message.webrtc||!!message.video;textInputSupported=!!message.textInput;clipboardSupported=!!message.clipboard;clipboardImageSupported=!!message.clipboardImage;
             if (window.chrome?.webview) nativeCredentials={address:byId('address').value.trim(),port,token};
             localStorage.setItem('vd.address',byId('address').value.trim());
             for(const id of ['videoStart','snapshot'])byId(id).disabled=!message.video;byId('videoStart').disabled=!videoSupported;byId('telemetry').disabled=!message.telemetry;for(const id of ['autoSleep','sleep'])byId(id).disabled=!message.power;
             byId('sendText').disabled=!textInputSupported;for(const id of ['clipboardPush','clipboardPull','clipboardSync'])byId(id).disabled=!clipboardSupported;
+            for(const id of ['clipboardImagePull','clipboardImagePush'])byId(id).disabled=!clipboardImageSupported;
             byId('absolutePointerMode').disabled=byId('relative').checked;
-            byId('clipboardStatus').textContent=clipboardSupported?'剪贴板已就绪':'当前宿主不支持剪贴板';
+            byId('clipboardStatus').textContent=clipboardImageSupported?'文本与图片剪贴板已就绪':(clipboardSupported?'剪贴板已就绪':'当前宿主不支持剪贴板');
             ready = true;byId('connectionBadge').textContent='已连接';byId('address').disabled=byId('port').disabled=true;byId('deviceAddress').textContent=byId('address').value;showScreen('workspace'); byId('disconnect').disabled = false; byId('audio').disabled = !message.audio; byId('gamepad').disabled = !message.gamepad;
             if(clipboardSupported&&byId('clipboardSync').checked)send({type:'clipboard.subscribe',enabled:true});
 
@@ -364,6 +373,8 @@
             else byId('clipboardStatus').textContent=text?`宿主剪贴板已更新（${text.length} 字）`:'宿主剪贴板为空';
           }
           if(message.type==='clipboard.accepted')byId('clipboardStatus').textContent='已写入宿主剪贴板';
+          if(message.type==='clipboard.image'&&(!message.size||message.size<=0)){pendingClipboardImagePull=false;byId('clipboardStatus').textContent='宿主剪贴板暂无图片';}
+          if(message.type==='clipboard.image.accepted')byId('clipboardStatus').textContent='图片已同步到宿主剪贴板';
           if (message.type === 'audio.ready') status(`音频已启动：${message.sampleRate} Hz / ${message.channels} 声道 / ${message.bitsPerSample} bit`);
           if (message.type === 'session.error') status(`连接失败：${message.error}`);
         } catch { status('收到无效响应'); }
@@ -372,6 +383,22 @@
       const framed=new Uint8Array(event.data);const kind=framed[0];const data=event.data.slice(1);
       if(kind===2){videoQueue.push(data);videoBytes+=data.byteLength;if(videoBytes>8*1024*1024){status('视频缓冲过大，已停止');send({type:'video.stop'});resetVideo();return;}drainVideo();return;}
       if(kind===3){if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));byId('snapshotImage').src=imageUrl;byId('snapshotImage').style.display='block';if(!snapshotPending)byId('snapshot').disabled=!ready;return;}
+      if(kind===4){
+        const manual=pendingClipboardImagePull;pendingClipboardImagePull=false;
+        clipboardImageBlob=new Blob([data],{type:'image/png'});
+        if(clipboardImageUrl)URL.revokeObjectURL(clipboardImageUrl);
+        clipboardImageUrl=URL.createObjectURL(clipboardImageBlob);
+        const imgEl=byId('clipboardImagePreview');imgEl.src=clipboardImageUrl;imgEl.style.display='block';
+        byId('clipboardImageCopyLocal').disabled=false;
+        const kb=Math.max(1,Math.round(data.byteLength/1024));
+        if((manual||byId('clipboardSync').checked)&&navigator.clipboard?.write&&typeof ClipboardItem!=='undefined'){
+          navigator.clipboard.write([new ClipboardItem({'image/png':clipboardImageBlob})]).then(
+            ()=>{byId('clipboardStatus').textContent=`已同步宿主图片剪贴板（${kb} KB）`;},
+            ()=>{byId('clipboardStatus').textContent=`已收到宿主图片（${kb} KB），请点击「复制图片到本机」或右键复制`;}
+          );
+        }else byId('clipboardStatus').textContent=`已收到宿主图片（${kb} KB），可点击「复制图片到本机」或右键复制`;
+        return;
+      }
       if(kind!==1 || !audioContext) return;
       const pcm = new DataView(data);
       const frames = pcm.byteLength / 4;
@@ -486,8 +513,42 @@
   };
   window.addEventListener('focus',syncWebClipboardToHost);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncWebClipboardToHost();});
+  const sendBinary=(kind,arrayBuffer)=>{
+    if(!socket||socket.readyState!==1)return false;
+    const framed=new Uint8Array(1+arrayBuffer.byteLength);
+    framed[0]=kind;framed.set(new Uint8Array(arrayBuffer),1);
+    socket.send(framed);return true;
+  };
+  const blobToPngBuffer=async(blob)=>{
+    if(blob.type==='image/png')return await blob.arrayBuffer();
+    const bitmap=await createImageBitmap(blob);
+    try{
+      const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap,0,0);
+      const pngBlob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!pngBlob)throw new Error('PNG 编码失败');
+      return await pngBlob.arrayBuffer();
+    }finally{bitmap.close?.();}
+  };
+  const pushLocalClipboardImage=async(blob)=>{
+    if(!ready||!clipboardImageSupported||!blob)return false;
+    try{
+      const png=await blobToPngBuffer(blob);
+      if(png.byteLength<33||png.byteLength>8*1024*1024){byId('clipboardStatus').textContent='图片超过 8 MiB 上限或无效';return false;}
+      sendBinary(4,png);
+      byId('clipboardStatus').textContent=`正在发送图片到宿主（${Math.max(1,Math.round(png.byteLength/1024))} KB）…`;
+      return true;
+    }catch{byId('clipboardStatus').textContent='图片转换失败';return false;}
+  };
   document.addEventListener('paste',(event)=>{
-    if(!ready||!clipboardSupported||event.target?.closest?.('input,textarea,[contenteditable]'))return;
+    if(!ready||event.target?.closest?.('input,textarea,[contenteditable]'))return;
+    const items=Array.from(event.clipboardData?.items||[]);
+    const imageItem=items.find(item=>item.kind==='file'&&item.type.startsWith('image/'));
+    if(imageItem&&clipboardImageSupported){
+      const file=imageItem.getAsFile();
+      if(file){event.preventDefault();pushLocalClipboardImage(file);return;}
+    }
+    if(!clipboardSupported)return;
     const text=event.clipboardData?.getData('text');if(!text)return;
     event.preventDefault();pushLocalClipboard(text,true);
   });
@@ -509,6 +570,30 @@
   byId('clipboardCopyLocal').addEventListener('click',async()=>{
     const copied=await copyLocalText(byId('clipboardPreview').value);
     byId('clipboardStatus').textContent=copied?'已复制到本机剪贴板':'复制失败，请手动选中上方文本复制';
+  });
+  byId('clipboardImagePull').addEventListener('click',()=>{
+    if(!clipboardImageSupported)return;
+    pendingClipboardImagePull=true;
+    send({type:'clipboard.image.get',id:'img-'+Date.now().toString(36)});
+  });
+  byId('clipboardImagePush').addEventListener('click',async()=>{
+    if(!clipboardImageSupported)return;
+    if(!navigator.clipboard?.read){byId('clipboardStatus').textContent='当前非安全上下文，请直接在页面按 Ctrl+V 粘贴图片';return;}
+    try{
+      const entries=await navigator.clipboard.read();
+      for(const entry of entries){
+        const imgType=entry.types.find(t=>t.startsWith('image/'));
+        if(imgType){const blob=await entry.getType(imgType);await pushLocalClipboardImage(blob);return;}
+      }
+      byId('clipboardStatus').textContent='本机剪贴板暂无图片';
+    }catch{byId('clipboardStatus').textContent='无法读取剪贴板图片，请直接按 Ctrl+V 粘贴图片';}
+  });
+  byId('clipboardImageCopyLocal').addEventListener('click',async()=>{
+    if(!clipboardImageBlob)return;
+    if(navigator.clipboard?.write&&typeof ClipboardItem!=='undefined'){
+      try{await navigator.clipboard.write([new ClipboardItem({'image/png':clipboardImageBlob})]);byId('clipboardStatus').textContent='图片已复制到本机剪贴板';return;}catch{}
+    }
+    byId('clipboardStatus').textContent='当前浏览器限制写入图片剪贴板，请右键上方预览图复制或另存';
   });
   byId('keyboard').addEventListener('change', release);
   window.addEventListener('blur',release); window.addEventListener('pagehide',release);
@@ -607,20 +692,31 @@
   const fragment=document.createDocumentFragment();
   for(const [label,code] of keys){
     const button=document.createElement('button');button.textContent=label;
-    let held=false, delayTimer=null, repeatTimer=null;
+    const activePointers=new Set(); let delayTimer=null, repeatTimer=null;
     const stopRepeat=()=>{ clearTimeout(delayTimer); clearInterval(repeatTimer); delayTimer=repeatTimer=null; };
+    const reset=()=>{stopRepeat();activePointers.clear();};
+    shortcutResets.add(reset);
     button.addEventListener('pointerdown',event=>{
-      event.preventDefault();held=true;button.setPointerCapture(event.pointerId);input('KeyDown',{code});
+      event.preventDefault();
+      if(activePointers.has(event.pointerId))return;
+      const wasEmpty=activePointers.size===0;
+      activePointers.add(event.pointerId);
+      try{button.setPointerCapture(event.pointerId);}catch{}
+      if(!wasEmpty)return;
+      input('KeyDown',{code});
       if(!modifierCodes.has(code)){
         stopRepeat();
         delayTimer=setTimeout(()=>{
-          if(!held)return;
+          if(activePointers.size===0)return;
           input('KeyDown',{code});
-          repeatTimer=setInterval(()=>{ if(held)input('KeyDown',{code}); else stopRepeat(); },45);
+          repeatTimer=setInterval(()=>{ if(activePointers.size>0)input('KeyDown',{code}); else stopRepeat(); },45);
         },400);
       }
     });
-    for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>{stopRepeat();if(!held)return;held=false;input('KeyUp',{code});});
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,event=>{
+      if(!activePointers.delete(event.pointerId))return;
+      if(activePointers.size===0){stopRepeat();input('KeyUp',{code});}
+    });
     fragment.append(button);
   }
   byId('shortcutKeys').append(fragment);

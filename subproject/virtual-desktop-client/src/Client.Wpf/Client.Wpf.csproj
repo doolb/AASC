@@ -17,6 +17,9 @@
     <Compile Include="../Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" />
     <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
+    <Compile Include="../Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
+    <Compile Include="../Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
     <Compile Include="../Shared/VideoTransport.cs" Link="VideoTransport.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />

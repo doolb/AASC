@@ -1,5 +1,35 @@
 # 自测
 
+## 2026-12-07 三端图片双向复制（WPF / Web / Android）
+
+- 在 `192.168.1.39` 执行：`Client.Core`、`Client.Wpf`、`Client.Android`（含无依赖 `ClipboardImageProvider`）均 0 错误；`InputBridgeSmoke`、`UnifiedSmoke`、`PluginSessionSmoke`、`KeyMappingSmoke` 与 4 视口 Chromium `test-ui.cjs`（新增 `clipboardImage` 能力位、`#clipboardImagePull` 接收 Binary 帧 `4` 展示 `#clipboardImagePreview` 与启用 `#clipboardImageCopyLocal` 校验，`errors: []`）全部通过。
+
+## 2026-12-06 WPF 连接快照、聚合 TCP 单向异常退出与网页快捷键多触点修复
+
+- 在 `192.168.1.39` 执行 `npm run build`（`Client.Core` 与 `Client.Wpf` 0 错误）、`DOTNET_ROLL_FORWARD=Major npm test`（`InputBridgeSmoke` 与 `UnifiedSmoke` 通过）及 `DOTNET_ROLL_FORWARD=Major npm run test:ui`（`PluginSessionSmoke` 与 4 视口 Chromium 回归全部通过，`errors: []`，新增同键双触点 `pointerId: 11/12` 仅抬起一指不发 `KeyUp` 且不中断连发校验）。
+
+## 2026-12-06 网页快捷键释放调查
+
+临时浏览器探针在四个视口按住 W 后触发 `blur`，记录均为 `KeyDown → input.release → 多次 KeyDown`，证明释放命令后长按定时器仍工作。原测试在 `pointerup` 后立即检查异步 WebSocket 接收数组，存在竞态；单独重跑通过不代表已修复。探针使用本地假服务与合成失焦事件，未验证真实远端系统输入。
+
+修复后 `npm run test:ui` 通过：四视口覆盖正常长按及松键、连发前和连发中失焦、切换工具及断线重连；验证释放后没有旧定时器重新发按下。松键断言先等待假宿主实际收到 KeyUp。回归仍使用假宿主和合成触点，真实远端输入待验收。
+
+## 2026-12-06 WPF 反向 Relay 入口
+
+以 `VD_LAN_ASSEMBLIES=/mnt/VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop-LAN-Monitor/simulator-files/assemblies npm run build` 编译 WPF Release 成功；Android Debug 使用本机 VendorAssembliesDir 和 AndroidSdkDirectory 构建成功。Relay 的 `npm run test:udp:original-gateway` 在隔离网络中以不可解析的网关证书 DNS 名称验证反向信令、发现及四路 TCP、释放和授权撤销，拒绝错误 TLS 证书名称、指纹及非法 Host/端口；宿主 BrowserMedia Release 构建成功。WPF 实际窗口及真实 Streamer、跨 NAT 和媒体回退未验证；该测试不代表公网部署可用。
+
+`npm run test:ui` 与其他构建并行运行时曾出现一次网页快捷键释放断言失败，随后单独运行通过四视口和插件会话回归；原因尚未确认，不能据此宣称已修复该失败。
+
+## 2026-12-06 Android 屏幕按键映射
+
+`npm run test:key-mapping` 验证单键/组合引用计数、物理与映射同时持键、实体键盘重复、摇杆死区/斜向和方向切换、取消释放、非法方案和保存恢复。`npm run build:android -- -p:VendorAssembliesDir=/mnt/VirtualDesktop_1.34.19.0_dwgx/VirtualDesktop-LAN-Monitor/simulator-files/assemblies -p:AndroidSdkDirectory=/opt/android-sdk` Debug 构建成功（七项现有 Android API 弃用警告）。本机 Waydroid 会话启动失败：DNS 53 端口已有服务占用；未停止该服务，独立测试用 headless Weston 已退出。未安装 APK 到手机，映射画布、多指/旋转和真实远端按键效果尚未验证。
+
+## 2026-12-06 原协议 UDP 聚合客户端
+
+Relay 的 `npm run test:udp:original-gateway` 使用真实 Relay、TLS 网关、插件工作进程和假原协议服务，验证共享客户端的局域网证书模式与 Relay 短期授权模式、错误网关指纹、发现和 hello 报文边界、四路 TCP 往返与 FIN、主动及异常断线的资源回收。`npm run test:udp:original-worker` 额外在 hello 后才开启假 TCP 监听，并校验 READY 先于服务端首批数据。WPF Release 和 Android Debug 构建成功；`npm run test:ui` 四视口与插件会话回归通过。Android 包没有安装，未验证系统证书选择、实际原厂会话、音画输入、不同 NAT 或独立安全审计。
+
+从 `192.168.1.39` 执行 `npm run test:discovery -- artifacts/direct-protocol 192.168.1.61 <账户>` 时未收到有效原协议发现响应；同机 ping 通，`38890/TCP` 和 `38960/TCP` 可连接、`38960` HTTP 返回 200，`38961/TCP` 未监听。未部署、重启或更改该主机；不能据此确定原厂发现、账户或防火墙的具体故障。
+
 ## 2026-12-06 浏览器 ICE 配置
 
 `npm run test:ui` 四视口回归通过，模拟 PeerConnection 构造验证初始 STUN 权威配置、运行中广播对新会话生效及断线后旧宿主默认空列表；未使用上述模拟结果声称真实媒体和跨 NAT 已通过。

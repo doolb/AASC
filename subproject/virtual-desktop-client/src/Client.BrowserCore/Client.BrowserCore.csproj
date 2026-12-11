@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Client.Core/*.cs" Link="%(Filename)%(Extension)" />
-    <Compile Include="../Shared/InputBridge.cs;../Shared/FrameFeedback.cs;../Shared/StreamRead.cs;../Shared/BrowserBandwidth.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../Shared/InputBridge.cs;../Shared/InputTiming.cs;../Shared/FrameFeedback.cs;../Shared/StreamRead.cs;../Shared/BrowserBandwidth.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

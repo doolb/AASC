@@ -33,11 +33,13 @@ internal sealed class RtcVideoReceiver : IAsyncDisposable
     private long time;
     private Task? icePump;
 
-    public RtcVideoReceiver(string host,Func<object,Task> send,Action<EncodedVideoSample> video,Action<ReadOnlyMemory<byte>> audio,Action<Exception> failed)
+    public RtcVideoReceiver(string host,Func<object,Task> send,Action<EncodedVideoSample> video,Action<ReadOnlyMemory<byte>> audio,Action<Exception> failed,string stunServer="")
     {
         this.send=send;this.video=video;this.audio=audio;this.failed=failed;
         using var route=new UdpClient();route.Connect(host,38960);
-        peer=new RTCPeerConnection(new RTCConfiguration{X_BindAddress=((IPEndPoint)route.Client.LocalEndPoint!).Address,X_UseRtpFeedbackProfile=true});
+        var config=new RTCConfiguration{X_BindAddress=((IPEndPoint)route.Client.LocalEndPoint!).Address,X_UseRtpFeedbackProfile=true};
+        if(!string.IsNullOrEmpty(stunServer))config.iceServers=new List<RTCIceServer>{new RTCIceServer{urls=stunServer}};
+        peer=new RTCPeerConnection(config);
         peer.addTrack(new MediaStreamTrack(new List<VideoFormat>{
             new(VideoCodecsEnum.H264,96,90000,"packetization-mode=1;profile-level-id=42e02a;level-asymmetry-allowed=1"),
             new(VideoCodecsEnum.H264,97,90000,"packetization-mode=1;profile-level-id=4d002a;level-asymmetry-allowed=1"),
@@ -86,7 +88,9 @@ internal sealed class RtcVideoReceiver : IAsyncDisposable
                 case "rtc.ice":
                     var ice=JsonSerializer.Deserialize<RTCIceCandidateInit>(message.GetProperty("data").GetString()!,Json)??throw new IOException("ICE 数据无效");
                     if(answered)peer.addIceCandidate(ice);else if(remoteIce.Count<128)remoteIce.Add(ice);break;
-                case "rtc.error":throw new IOException("WebRTC："+message.GetProperty("error").GetString());
+                case "rtc.error":
+                    string? reason=message.GetProperty("error").GetString();
+                    throw new IOException(reason=="media_udp_start_failed_check_port"?"WebRTC 媒体启动失败，请检查宿主 UDP 端口是否已占用":"WebRTC："+reason);
             }
         }catch(Exception error){Fail(error);}finally{signal.Release();}
     }

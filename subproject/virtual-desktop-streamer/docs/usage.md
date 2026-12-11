@@ -1,5 +1,7 @@
 # 使用说明
 
+- [原协议 UDP 聚合局域网服务端试用](usage/original-tunnel-lan.md)
+
 2026-12-04网页配套版本为 `b4ee4f5961f5`，已同步withplugin与61。原协议中转采用可变到达时间封装fMP4，WebRTC标准/低带宽按有效采样时间推进，不以目标60FPS合成固定时间。界面不变；中转解析时间不能当作源采集时间，fMP4仍有原有缓存与呈现丢弃边界。配套APK为0.4/versionCode4，WPF保持66104fde99ef，Android尚未进行安装/播放验收。
 
 ## 原协议按采集帧序号编码
@@ -70,7 +72,7 @@ WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面
 
 先安装版本受限补丁对应的原版 Streamer 1.34.19.0（仍校验 README 所列原始 SHA-256），以便安装服务、驱动和资源；孤立复制修改版 EXE 不足以运行。部署补丁 EXE、Host/SDK DLL、patch-manifest.json、plugins/plugin-dashboard.dll 与 plugins/remote-gamepad.dll，以及当前有效的 StreamerPlugins、BrowserMedia 成套运行目录。插件宿主目标 .NET Framework 4.7.1，辅助组件使用当前自包含发布，无需开发 SDK/Node.js。
 
-配置放在新用户的 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`；更新 host.json 的新 IP、remote-gamepad.json 中组件实际路径及账号、插件 enabled.json，设置局域网令牌。开放 TCP 38890/38960；网页 WebRTC 按 BrowserMedia 程序和 LocalSubnet 开放 UDP，端口由 ICE 协商。不要迁移旧日志、临时测试插件、历史版本；备份原文件。当前脚本主要用于已补丁安装的升级，首次安装必须补齐原版安装和初始补丁步骤，不能把现有升级脚本描述为全新机器的一键安装器。
+配置放在新用户的 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`；更新 host.json 的新 IP、remote-gamepad.json 中组件实际路径及账号、插件 enabled.json，设置局域网令牌。开放 TCP 38890/38960；WebRTC 按 BrowserMedia 程序和 LocalSubnet 开放 UDP，媒体 UDP 端口默认自动分配，也可通过 WPF 宿主网络配置为 38960。固定端口目前为单会话独占，控制仍使用 WebSocket。不要迁移旧日志、临时测试插件、历史版本；备份原文件。当前脚本主要用于已补丁安装的升级，首次安装必须补齐原版安装和初始补丁步骤，不能把现有升级脚本描述为全新机器的一键安装器。
 
 ### 101 的 AASC 数据位置（2026-11-27）
 

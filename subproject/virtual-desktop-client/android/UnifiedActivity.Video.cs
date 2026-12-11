@@ -8,6 +8,7 @@ namespace VirtualDesktopClient.Android;
 public sealed partial class UnifiedActivity
 {
     private AspectSurfaceView pluginSurface=null!;
+    private FrameLayout pluginVideoArea=null!;
     private PluginVideoPlayback? pluginPlayback;
     private VideoOptionsPanel videoOptions=null!;
     private TextView pluginVideoStatus=null!;
@@ -18,7 +19,7 @@ public sealed partial class UnifiedActivity
     private void BuildPluginVideo(LinearLayout parent)
     {
         parent.AddView(ui.Text("插件视频 · H.264",21,"#FFFFFF"));
-        var area=new FrameLayout(this);area.SetBackgroundColor(Color.Black);pluginSurface=new AspectSurfaceView(this);
+        var area=pluginVideoArea=new FrameLayout(this);area.SetBackgroundColor(Color.Black);pluginSurface=new AspectSurfaceView(this);
         area.AddView(pluginSurface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));parent.AddView(area,new LinearLayout.LayoutParams(-1,ui.Dp(240)));
         surfaceLifetime=new SurfaceLifetime(()=>_ = StopPluginVideoAsync());pluginSurface.Holder!.AddCallback(surfaceLifetime);
         pluginVideoStatus=ui.Text("连接插件后开始视频，无需原厂账号",12,"#A4B2C9");parent.AddView(pluginVideoStatus);
@@ -49,6 +50,7 @@ public sealed partial class UnifiedActivity
     {await pluginMediaGate.WaitAsync();try{await StopPluginVideoCoreAsync(notify);}finally{pluginMediaGate.Release();}}
     private async Task StopPluginVideoCoreAsync(bool notify=true)
     {
+        keyMapping?.ReleaseAll();
         var player=pluginPlayback;pluginPlayback=null;pluginStop.Enabled=false;
         try{if(player!=null&&notify&&session!=null){await session.StopMediaAsync();if(audio.Checked)Send(new{type="audio.start"});}}
         catch(Exception error){if(!IsDestroyed)pluginVideoStatus.Text="停止视频："+error.Message;}

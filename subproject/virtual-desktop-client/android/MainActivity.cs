@@ -8,6 +8,8 @@ using Android.Hardware.Input;
 using Android.Widget;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using VirtualDesktopClient.Shared;
 
@@ -29,6 +31,8 @@ public sealed class MainActivity : Activity
     private ImeEditText ime = null!;
     private ScaleGestureDetector? scaleDetector;
     private DirectSession? session;
+    private KeyMappingController? keyMapping;
+    private KeyInputArbiter? keyArbiter;
     private PerformanceMonitor? metrics;
     private bool connected;
     private bool allowFeedback;
@@ -43,14 +47,22 @@ public sealed class MainActivity : Activity
     private DeviceListener? deviceListener;
     private readonly HashSet<ushort> physicalKeys = new();
     private PluginSessionClient? auxPlugin;
-    private Button clipPullButton = null!, clipPushButton = null!, pointerModeButton = null!;
+    private Button clipPullButton = null!, clipPushButton = null!, clipImagePullButton = null!, clipImagePushButton = null!, pointerModeButton = null!;
     private Switch clipSyncSwitch = null!;
-    private bool auxPluginReady, auxTextSupported, auxClipboardSupported, pointerTouchMode;
-    private string? lastSyncedClipboard, pendingClipboardPullId;
+    private bool auxPluginReady, auxTextSupported, auxClipboardSupported, auxClipboardImageSupported, pendingClipboardImagePull, pointerTouchMode;
+    private string? lastSyncedClipboard, lastSyncedClipboardImageHash, pendingClipboardPullId;
+    private bool tunnelMode;
+    private bool tunnelPreparing;
+    private EditText? tunnelPort,tunnelFingerprint,tunnelPassword,tunnelRelayUrl,tunnelRelayFingerprint,tunnelHostId,tunnelStun;
+    private TextView? tunnelCertificateStatus;
+    private global::Android.Net.Uri? tunnelCertificateUri;
+    private const int SelectTunnelCertificate=47091;
 
     protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
+        keyArbiter=new KeyInputArbiter((code,down)=>session?.Key((ushort)code,down));
+        tunnelMode=Intent?.GetBooleanExtra("tunnel",false)==true;
         ActionBar?.Hide();var ui=new NativeUi(this);
         var root=new LinearLayout(this){Orientation=Orientation.Vertical};root.SetBackgroundColor(Color.ParseColor(ClientUi.Background));
         var header=ui.Row();header.SetPadding(ui.Dp(10),ui.Dp(5),ui.Dp(10),ui.Dp(5));
@@ -68,21 +80,38 @@ public sealed class MainActivity : Activity
             ui.Cell(tabs,ui.Button(pair.Item1,()=>{ReleaseControls();foreach(var group in groups)group.Value.Visibility=group.Key==pair.Item2?ViewStates.Visible:ViewStates.Gone;}),136);
         foreach(string name in new[]{"media","input","gamepad","device"}){var panel=ui.Column();panel.Visibility=name=="media"?ViewStates.Visible:ViewStates.Gone;groups[name]=panel;controls.AddView(panel);}
         var devicePanel=groups["device"];address=ui.Field(devicePanel,"宿主地址",Intent?.GetStringExtra("address")??"");account=ui.Field(devicePanel,"原厂账号",Intent?.GetStringExtra("account")??"");
+        if(tunnelMode){
+            devicePanel.AddView(ui.Text("原协议 UDP 聚合认证",16));
+            tunnelPort=ui.Field(devicePanel,"聚合网关 TCP 端口","38961");tunnelPort.InputType=global::Android.Text.InputTypes.ClassNumber;
+            tunnelFingerprint=ui.Field(devicePanel,"网关证书 SHA-256 指纹");
+            devicePanel.AddView(ui.Button("选择设备证书 PFX",()=>{
+                var picker=new Intent(Intent.ActionOpenDocument);picker.AddCategory(Intent.CategoryOpenable);picker.SetType("*/*");StartActivityForResult(picker,SelectTunnelCertificate);
+            }));
+            tunnelCertificateStatus=ui.Text("尚未选择设备证书",12,"#66758C");devicePanel.AddView(tunnelCertificateStatus);
+            tunnelPassword=ui.Field(devicePanel,"证书密码（不保存）",secret:true);
+            tunnelRelayUrl=ui.Field(devicePanel,"Relay 目录 WSS 地址（可选）");
+            tunnelRelayFingerprint=ui.Field(devicePanel,"Relay 证书 SHA-256 指纹（可选）");
+            tunnelHostId=ui.Field(devicePanel,"宿主设备证书 SHA-256 指纹（Relay 授权时填写）");
+            tunnelStun=ui.Field(devicePanel,"STUN 地址（内网可留空）");
+        }
         var buttons=ui.Row();var connect=ui.Button("连接",()=>{},true);var disconnect=ui.Button("断开",()=>{});buttons.AddView(connect,new LinearLayout.LayoutParams(0,-2,1));buttons.AddView(disconnect,new LinearLayout.LayoutParams(0,-2,1));devicePanel.AddView(buttons);
         var keyboard=ui.Button("系统键盘",()=>{});var keys=ui.Button("快捷键",()=>{});var pad=ui.Button("虚拟手柄",()=>{});var mode=ui.Button("模式：触控",()=>{});var resetZoom=ui.Button("重置缩放",()=>{});
         groups["media"].AddView(ui.Text("声音通过系统音量调节，视频使用原协议原生播放。",12,"#66758C"));groups["media"].AddView(resetZoom);
         clipPullButton = ui.Button("读取宿主剪贴板并复制", () => { pendingClipboardPullId = Guid.NewGuid().ToString("N"); _ = SendAuxAsync(new { type = "clipboard.get", id = pendingClipboardPullId }); });
         clipPushButton = ui.Button("发送本机剪贴板到宿主", PushLocalClipboard);
+        clipImagePullButton = ui.Button("读取宿主图片并复制", () => { if (!auxClipboardImageSupported) return; pendingClipboardImagePull = true; _ = SendAuxAsync(new { type = "clipboard.image.get", id = Guid.NewGuid().ToString("N") }); });
+        clipImagePushButton = ui.Button("发送本机图片到宿主", PushLocalClipboardImage);
         clipSyncSwitch = new Switch(this) { Text = "自动双向同步剪贴板", Checked = true };
         clipSyncSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
         clipSyncSwitch.CheckedChange += (_, e) => { if (!auxClipboardSupported) return; _ = SendAuxAsync(new { type = "clipboard.subscribe", enabled = e.IsChecked }); if (e.IsChecked) SyncLocalClipboardToHost(); };
         pointerModeButton = ui.Button("绝对指针：普通鼠标", () => { if (!auxPluginReady) return; string next = pointerTouchMode ? "mouse" : "touch"; _ = SendAuxAsync(new { type = "config.set", scope = "input.pointerMode", id = "pointer-mode-" + Guid.NewGuid().ToString("N"), absolutePointerMode = next }); });
-        clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false;
-        groups["input"].AddView(keyboard);groups["input"].AddView(keys);groups["input"].AddView(mode);groups["input"].AddView(pointerModeButton);groups["input"].AddView(clipPullButton);groups["input"].AddView(clipPushButton);groups["input"].AddView(clipSyncSwitch);groups["gamepad"].AddView(ui.Text("实体手柄自动接入；可按需开启屏幕手柄。",12,"#66758C"));groups["gamepad"].AddView(pad);
+        clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false;
+        groups["input"].AddView(keyboard);groups["input"].AddView(keys);groups["input"].AddView(mode);groups["input"].AddView(pointerModeButton);groups["input"].AddView(clipPullButton);groups["input"].AddView(clipPushButton);groups["input"].AddView(clipImagePullButton);groups["input"].AddView(clipImagePushButton);groups["input"].AddView(clipSyncSwitch);groups["gamepad"].AddView(ui.Text("实体手柄自动接入；可按需开启屏幕手柄。",12,"#66758C"));groups["gamepad"].AddView(pad);
+        keyMapping=new KeyMappingController(this,ui,picture,groups["input"],(key,down)=>SendKey("mapping",(ushort)key.ScanCode,down),()=>connected&&session!=null,ReleaseControls,text=>status.Text=text);menu.BringToFront();
         // 控制中心限定高度并独立滚动，不将视频挤到页面外，也不盖住SurfaceView。
         centerScroll=new ScrollView(this);centerScroll.AddView(controls);root.AddView(centerScroll,new LinearLayout.LayoutParams(-1,ui.Dp(Resources?.Configuration?.Orientation==global::Android.Content.Res.Orientation.Landscape?160:280)));
         keyBar=new ScrollView(this){Visibility=ViewStates.Gone};var keyPanel=ui.Column();keyPanel.SetPadding(ui.Dp(12),ui.Dp(6),ui.Dp(12),ui.Dp(6));var keyRow=ui.Grid(keyPanel,4);
-        foreach(var pair in ClientUi.Keys){var key=ui.Button(pair.Label,()=>{});bool isModifier=pair.Scan is 29 or 42 or 54 or 56 or 58 or 57373 or 57400;NativeUi.Hold(key,()=>session?.Key(pair.Scan,true),()=>session?.Key(pair.Scan,false),repeat:!isModifier);ui.Cell(keyRow,key,64);}
+        foreach(var pair in ClientUi.Keys){var key=ui.Button(pair.Label,()=>{});bool isModifier=pair.Scan is 29 or 42 or 54 or 56 or 58 or 57373 or 57400;NativeUi.Hold(key,()=>SendKey("shortcut",pair.Scan,true,!isModifier),()=>SendKey("shortcut",pair.Scan,false),repeat:!isModifier);ui.Cell(keyRow,key,64);}
         foreach(var pair in new[]{("左键",1),("右键",2),("中键",3)}){var button=ui.Button(pair.Item1,()=>{});NativeUi.Hold(button,()=>session?.Mouse(0,0,pair.Item2==1,pair.Item2==2,pair.Item2==3),()=>session?.Mouse(0,0,false,false,false));ui.Cell(keyRow,button,64);}
         foreach(var pair in new[]{("滚↑",15),("滚↓",-15)})ui.Cell(keyRow,ui.Button(pair.Item1,()=>session?.Mouse(0,0,false,false,false,pair.Item2)),64);
         keyBar.AddView(keyPanel);root.AddView(keyBar,new LinearLayout.LayoutParams(-1,ui.Dp(170)));
@@ -100,11 +129,18 @@ public sealed class MainActivity : Activity
         surface.Touch += HandleSurfaceTouch;
         connect.Click += async (_, _) =>
         {
-            if (session != null) return;
+            if (session != null || tunnelPreparing) return;
             if (!IPAddress.TryParse(address.Text, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork || string.IsNullOrWhiteSpace(account.Text))
             { status.Text = "请填写 IPv4 地址和账号"; return; }
             if (surface.Holder?.Surface is not { IsValid: true } target) { status.Text = "画面尚未准备好"; return; }
             var username = account.Text!.Trim();
+            OriginalTunnelOptions? tunnelOptions=null;
+            if(tunnelMode){
+                tunnelPreparing=true;connect.Enabled=false;
+                try{tunnelOptions=await LoadTunnelOptionsAsync(ip);}catch(Exception error){status.Text="聚合认证设置失败："+error.GetBaseException().Message;return;}
+                finally{tunnelPreparing=false;connect.Enabled=true;}
+                if(IsFinishing||IsDestroyed){tunnelOptions.Certificate.Dispose();return;}
+            }
             inputError = null;
             DirectSession? current = null;
             var codecName = "--";
@@ -117,7 +153,7 @@ public sealed class MainActivity : Activity
                     codecName = codec; surface.SetVideoSize(width, height); SetConnected(true);
                 }),
                 decodeUs => monitor?.FramePresented(decodeUs),
-                bytes => monitor?.AddPayload(bytes));
+                bytes => monitor?.AddPayload(bytes),tunnelOptions);
             current.Feedback = (left, right) => RunOnUiThread(() => { if(ReferenceEquals(session,current))ApplyVibration(left,right); });
             session = current;
             monitor = new PerformanceMonitor(ip, (fps, rtt, decode, mbps) => RunOnUiThread(() =>
@@ -126,15 +162,39 @@ public sealed class MainActivity : Activity
             }));
             metrics = monitor;
             int pluginPort = Intent?.GetIntExtra("port", 38960) ?? 38960;
-            _ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
+            if(!tunnelMode)_ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
             try { await Task.Run(async () => { VendorLoader.Initialize(Assets!, CacheDir!.AbsolutePath, FilesDir!.AbsolutePath); await current.RunAsync(ip, username); }); }
             catch (System.OperationCanceledException) { }
             catch (Exception ex) { if (ReferenceEquals(session, current)) status.Text = "连接结束：" + ex.GetBaseException().Message; }
             finally { if (ReferenceEquals(session, current)) StopSession(); }
         };
         disconnect.Click += (_, _) => { StopSession(); status.Text = "已断开"; };
-        if(Intent?.GetBooleanExtra("automatic",false)==true)surface.PostDelayed(()=>connect.PerformClick(),600);
+        if(!tunnelMode&&Intent?.GetBooleanExtra("automatic",false)==true)surface.PostDelayed(()=>connect.PerformClick(),600);
         else foreach(var group in groups)group.Value.Visibility=group.Key=="device"?ViewStates.Visible:ViewStates.Gone;
+    }
+
+    protected override void OnActivityResult(int requestCode,Result resultCode,Intent? data)
+    {
+        base.OnActivityResult(requestCode,resultCode,data);
+        if(requestCode!=SelectTunnelCertificate)return;
+        tunnelCertificateUri=resultCode==Result.Ok?data?.Data:null;
+        if(tunnelCertificateStatus!=null)tunnelCertificateStatus.Text=tunnelCertificateUri==null?"未选择设备证书":"已选择设备证书";
+    }
+
+    private async Task<OriginalTunnelOptions> LoadTunnelOptionsAsync(IPAddress addressValue)
+    {
+        if(tunnelCertificateUri==null)throw new InvalidOperationException("请先选择设备证书 PFX");
+        if(!int.TryParse(tunnelPort?.Text,out int gatewayPort)||gatewayPort<1024||gatewayPort>65535)throw new ArgumentException("聚合网关端口无效");
+        Uri? relay=string.IsNullOrWhiteSpace(tunnelRelayUrl?.Text)?null:new Uri(tunnelRelayUrl!.Text!.Trim());
+        using var source=ContentResolver?.OpenInputStream(tunnelCertificateUri)??throw new IOException("无法读取设备证书");
+        using var buffer=new MemoryStream();var chunk=new byte[8192];byte[]? bytes=null;X509Certificate2? certificate=null;
+        try {
+            while(true){int count=await source.ReadAsync(chunk);if(count==0)break;if(buffer.Length+count>1024*1024)throw new IOException("设备证书文件过大");buffer.Write(chunk,0,count);}
+            bytes=buffer.ToArray();
+            certificate=X509CertificateLoader.LoadPkcs12(bytes,tunnelPassword?.Text??"",X509KeyStorageFlags.EphemeralKeySet);
+            var options=new OriginalTunnelOptions(new UriBuilder("wss",addressValue.ToString(),gatewayPort,"/original").Uri,tunnelFingerprint?.Text?.Trim()??"",certificate,relay,tunnelRelayFingerprint?.Text?.Trim()??"",tunnelHostId?.Text?.Trim()??"",tunnelStun?.Text?.Trim()??"");
+            certificate=null;return options;
+        } finally {if(bytes!=null)CryptographicOperations.ZeroMemory(bytes);CryptographicOperations.ZeroMemory(chunk);if(buffer.TryGetBuffer(out var memory))CryptographicOperations.ZeroMemory(memory.AsSpan());if(tunnelPassword!=null)tunnelPassword.Text="";certificate?.Dispose();}
     }
 
     private void SetConnected(bool value)
@@ -150,20 +210,21 @@ public sealed class MainActivity : Activity
 
     private void ReleaseControls()
     {
-        touchGeneration++;virtualPad.Reset();session?.ReleaseInput();physicalKeys.Clear();physicalButtons=virtualButtons=physicalLx=physicalLy=physicalRx=physicalRy=virtualLx=virtualLy=virtualRx=virtualRy=0;physicalLt=physicalRt=virtualLt=virtualRt=0;ApplyVibration(0,0);
+        touchGeneration++;keyMapping?.ReleaseAll();keyArbiter?.Clear();virtualPad.Reset();session?.ReleaseInput();physicalKeys.Clear();physicalButtons=virtualButtons=physicalLx=physicalLy=physicalRx=physicalRy=virtualLx=virtualLy=virtualRx=virtualRy=0;physicalLt=physicalRt=virtualLt=virtualRt=0;ApplyVibration(0,0);
     }
     public override void OnBackPressed()
     {
         ReleaseControls();
+        if(keyMapping?.IsEditing==true){keyMapping.CancelEdit();return;}
         if(connected&&(centerScroll.Visibility==ViewStates.Visible||keyBar.Visibility==ViewStates.Visible||virtualPad.Visibility==ViewStates.Visible)){centerScroll.Visibility=keyBar.Visibility=virtualPad.Visibility=ViewStates.Gone;return;}
         StopSession();Finish();
     }
     private void StopSession()
     {
         ReleaseControls();var current = session; session = null; metrics?.Dispose(); metrics = null;
-        auxPluginReady = auxTextSupported = auxClipboardSupported = false;
-        lastSyncedClipboard = pendingClipboardPullId = null;
-        clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = false;
+        auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = pendingClipboardImagePull = false;
+        lastSyncedClipboard = lastSyncedClipboardImageHash = pendingClipboardPullId = null;
+        clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = false;
         var aux = auxPlugin; auxPlugin = null; if (aux != null) _ = aux.DisposeAsync();
         physicalKeys.Clear(); physicalButtons = virtualButtons = physicalLx = physicalLy = physicalRx = physicalRy = virtualLx = virtualLy = virtualRx = virtualRy = 0;
         physicalLt = physicalRt = virtualLt = virtualRt = 0;
@@ -178,7 +239,7 @@ public sealed class MainActivity : Activity
         public void OnInputDeviceChanged(int deviceId) { }
         public void OnInputDeviceRemoved(int deviceId)
         {
-            foreach (var code in owner.physicalKeys) owner.session?.Key(code, false);
+            foreach (var code in owner.physicalKeys) owner.SendKey("physical",code,false);
             owner.physicalKeys.Clear(); owner.physicalButtons = owner.physicalLx = owner.physicalLy = owner.physicalRx = owner.physicalRy = 0;
             owner.physicalLt = owner.physicalRt = 0; owner.SendGamepad();
         }
@@ -252,9 +313,10 @@ public sealed class MainActivity : Activity
     }
     private async Task TapKey(ushort code)
     {
-        var current = session; current?.Key(code, true); await Task.Delay(50);
-        if (ReferenceEquals(session, current)) current?.Key(code, false);
+        var current = session; if(current==null)return;SendKey("text",code,true); await Task.Delay(50);
+        if (ReferenceEquals(session, current)) SendKey("text",code,false);
     }
+    private void SendKey(string source,ushort code,bool down,bool repeat=false){if(session!=null)keyArbiter?.Set(source,code,down,repeat);}
     private async void SendText(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -267,7 +329,7 @@ public sealed class MainActivity : Activity
         {
             var (code, shift) = AndroidKeyMap.Character(character);
             if (code == 0) { RunOnUiThread(() => Toast.MakeText(this, "当前软键盘仅支持 PC 基础字符（辅助插件未连接）", ToastLength.Short)?.Show()); continue; }
-            if (shift) session?.Key(42, true); await TapKey(code); if (shift) session?.Key(42, false);
+            if (shift) SendKey("text-shift",42,true); await TapKey(code); if (shift) SendKey("text-shift",42,false);
         }
     }
     private async Task ConnectAuxiliaryPluginAsync(string host, int pluginPort, string username)
@@ -276,7 +338,8 @@ public sealed class MainActivity : Activity
         var aux = new PluginSessionClient();
         auxPlugin = aux;
         aux.Message = message => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(message); });
-        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = false; clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
+        aux.ClipboardImage = bytes => { var copy = bytes.ToArray(); RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxClipboardImage(copy); }); };
+        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false; clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
         try
         {
             await aux.ConnectAsync(host, pluginPort, username, startVideo: false);
@@ -299,7 +362,9 @@ public sealed class MainActivity : Activity
                 case "session.ready":
                     auxTextSupported = ClientUi.Capability(message, "textInput");
                     auxClipboardSupported = ClientUi.Capability(message, "clipboard");
+                    auxClipboardImageSupported = ClientUi.Capability(message, "clipboardImage");
                     clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = auxClipboardSupported;
+                    clipImagePullButton.Enabled = clipImagePushButton.Enabled = auxClipboardImageSupported;
                     pointerModeButton.Enabled = true;
                     if (auxClipboardSupported && clipSyncSwitch.Checked) _ = SendAuxAsync(new { type = "clipboard.subscribe", enabled = true });
                     break;
@@ -330,6 +395,14 @@ public sealed class MainActivity : Activity
                     break;
                 }
                 case "clipboard.accepted": Toast.MakeText(this, "已同步到宿主剪贴板", ToastLength.Short)?.Show(); break;
+                case "clipboard.image":
+                    if (!message.TryGetProperty("size", out var sz) || sz.GetInt32() <= 0)
+                    {
+                        pendingClipboardImagePull = false;
+                        Toast.MakeText(this, "宿主剪贴板暂无图片", ToastLength.Short)?.Show();
+                    }
+                    break;
+                case "clipboard.image.accepted": Toast.MakeText(this, "图片已同步到宿主剪贴板", ToastLength.Short)?.Show(); break;
             }
         }
         catch (Exception) { }
@@ -341,6 +414,33 @@ public sealed class MainActivity : Activity
         try { await aux.SendAsync(payload); }
         catch (Exception error) { RunOnUiThread(() => Toast.MakeText(this, "辅助控制发送失败：" + error.Message, ToastLength.Short)?.Show()); }
     }
+    private async Task SendAuxBinaryAsync(byte kind, ReadOnlyMemory<byte> payload)
+    {
+        var aux = auxPlugin;
+        if (aux == null || !auxPluginReady) return;
+        try { await aux.SendBinaryAsync(kind, payload); }
+        catch (Exception error) { RunOnUiThread(() => Toast.MakeText(this, "图片发送失败：" + error.Message, ToastLength.Short)?.Show()); }
+    }
+    private void OnAuxClipboardImage(byte[] png)
+    {
+        bool manual = pendingClipboardImagePull;
+        pendingClipboardImagePull = false;
+        if (png.Length < 33 || png.Length > 8 * 1024 * 1024) return;
+        string hash = ClipboardImageProvider.HashBytes(png);
+        if (!manual && hash == lastSyncedClipboardImageHash) return;
+        lastSyncedClipboardImageHash = hash;
+        if (manual || clipSyncSwitch.Checked)
+        {
+            try
+            {
+                ClipboardImageProvider.WriteLatestPng(this, png);
+                var manager = GetSystemService(ClipboardService) as ClipboardManager;
+                if (manager != null) manager.PrimaryClip = ClipData.NewUri(ContentResolver, "VirtualDesktop Image", ClipboardImageProvider.LatestUri);
+                Toast.MakeText(this, $"已同步宿主图片剪贴板（{Math.Max(1, png.Length / 1024)} KB）", ToastLength.Short)?.Show();
+            }
+            catch (Exception) { }
+        }
+    }
     private string? ReadAndroidClipboard()
     {
         try { var manager = GetSystemService(ClipboardService) as ClipboardManager; var item = manager?.PrimaryClip?.ItemCount > 0 ? manager.PrimaryClip.GetItemAt(0) : null; return item?.CoerceToText(this)?.ToString(); } catch (Exception) { return null; }
@@ -348,6 +448,20 @@ public sealed class MainActivity : Activity
     private void SyncLocalClipboardToHost()
     {
         if (!auxClipboardSupported || !clipSyncSwitch.Checked || auxPlugin == null || !auxPluginReady) return;
+        if (auxClipboardImageSupported)
+        {
+            byte[]? png = ClipboardImageProvider.ReadClipboardImagePng(this, out _);
+            if (png != null)
+            {
+                string hash = ClipboardImageProvider.HashBytes(png);
+                if (hash != lastSyncedClipboardImageHash)
+                {
+                    lastSyncedClipboardImageHash = hash;
+                    _ = SendAuxBinaryAsync(4, png);
+                }
+                return;
+            }
+        }
         string? text = ReadAndroidClipboard();
         if (string.IsNullOrEmpty(text) || text == lastSyncedClipboard || text.Length > 262144) return;
         lastSyncedClipboard = text;
@@ -360,6 +474,14 @@ public sealed class MainActivity : Activity
         if (string.IsNullOrEmpty(text)) { Toast.MakeText(this, "本机剪贴板为空", ToastLength.Short)?.Show(); return; }
         lastSyncedClipboard = text;
         _ = SendAuxAsync(new { type = "clipboard.set", id = Guid.NewGuid().ToString("N"), data = text });
+    }
+    private void PushLocalClipboardImage()
+    {
+        if (!auxClipboardImageSupported) return;
+        byte[]? png = ClipboardImageProvider.ReadClipboardImagePng(this, out string? error);
+        if (png == null) { Toast.MakeText(this, error ?? "本机剪贴板没有图片", ToastLength.Short)?.Show(); return; }
+        lastSyncedClipboardImageHash = ClipboardImageProvider.HashBytes(png);
+        _ = SendAuxBinaryAsync(4, png);
     }
     private static short AxisValue(float value) => Math.Abs(value) < .12f ? (short)0 : (short)(Math.Clamp(value, -1, 1) * short.MaxValue);
     private void SendGamepad() => session?.Gamepad(unchecked((short)(physicalButtons | virtualButtons)), virtualLx != 0 ? virtualLx : physicalLx, virtualLy != 0 ? virtualLy : physicalLy, virtualRx != 0 ? virtualRx : physicalRx, virtualRy != 0 ? virtualRy : physicalRy, Math.Max(physicalLt, virtualLt), Math.Max(physicalRt, virtualRt));
@@ -378,7 +500,7 @@ public sealed class MainActivity : Activity
             {
                 var code = AndroidKeyMap.Scan(e.KeyCode);
                 bool isModifier = e.KeyCode is Keycode.CtrlLeft or Keycode.CtrlRight or Keycode.ShiftLeft or Keycode.ShiftRight or Keycode.AltLeft or Keycode.AltRight or Keycode.MetaLeft or Keycode.MetaRight or Keycode.CapsLock;
-                if (code != 0) { if (e.RepeatCount == 0 || !down || !isModifier) { if (down) physicalKeys.Add(code); else physicalKeys.Remove(code); session?.Key(code, down); } return true; }
+                if (code != 0) { if (e.RepeatCount == 0 || !down || !isModifier) { if (down) physicalKeys.Add(code); else physicalKeys.Remove(code); SendKey("physical",code,down,down&&e.RepeatCount>0); } return true; }
             }
         }
         return base.DispatchKeyEvent(e);
@@ -404,10 +526,10 @@ public sealed class MainActivity : Activity
         return base.DispatchGenericMotionEvent(e);
     }
     public override void OnWindowFocusChanged(bool hasFocus) { base.OnWindowFocusChanged(hasFocus); if (hasFocus) SyncLocalClipboardToHost(); }
-    protected override void OnResume(){base.OnResume();allowFeedback=true;}
+    protected override void OnResume(){base.OnResume();allowFeedback=true;keyMapping?.Reload();}
     protected override void OnPause()
     {
-        allowFeedback=false;ApplyVibration(0,0);
+        allowFeedback=false;keyMapping?.ReleaseAll();keyArbiter?.Clear();ApplyVibration(0,0);
         if (connected) { session?.ReleaseInput(); physicalKeys.Clear(); physicalButtons = virtualButtons = physicalLx = physicalLy = physicalRx = physicalRy = virtualLx = virtualLy = virtualRx = virtualRy = 0; physicalLt = physicalRt = virtualLt = virtualRt = 0; }
         base.OnPause();
     }

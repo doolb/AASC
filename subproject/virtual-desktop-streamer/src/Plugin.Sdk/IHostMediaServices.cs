@@ -40,6 +40,21 @@ namespace Aasc.Streamer.Plugin.Sdk
         HostClipboardSnapshot? ReadClipboardChange(long lastSequence);
     }
 
+    /// <summary>可选图片剪贴板扩展接口，支持 PNG 原始字节的读写与文本/图片统一变更监听。</summary>
+    public interface IHostClipboardImageSession
+    {
+        HostClipboardSnapshot? GetClipboardImage();
+        void SetClipboardImage(byte[] pngBytes);
+        HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence);
+    }
+
+    public enum HostClipboardKind
+    {
+        None = 0,
+        Text = 1,
+        Image = 2
+    }
+
     /// <summary>可选绝对指针模式接口，支持在普通鼠标与 Windows 触屏输入之间实时切换。</summary>
     public interface IHostPointerModeSettings
     {
@@ -51,7 +66,9 @@ namespace Aasc.Streamer.Plugin.Sdk
     public sealed class HostClipboardSnapshot
     {
         public long Sequence { get; set; }
+        public HostClipboardKind Kind { get; set; } = HostClipboardKind.Text;
         public string Text { get; set; } = "";
+        public byte[]? ImagePng { get; set; }
     }
 
     /// <summary>主域启动原厂本地会话；密钥只在受管插件与本机工作进程之间使用，不发给网络客户端。</summary>
@@ -86,6 +103,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public bool Rumble { get; set; }
         public bool NativePeer { get; set; }
         public bool Clipboard { get; set; }
+        public bool ClipboardImage { get; set; }
         public bool TextInput { get; set; }
         public string ListenAddress { get; set; } = "127.0.0.1";
         public int ManagementPort { get; set; } = 38890;

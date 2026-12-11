@@ -40,6 +40,13 @@ namespace Aasc.Streamer.Plugin.Host
         HostClipboardSnapshot? ReadClipboardChange(long lastSequence);
     }
 
+    public interface IHostClipboardImageBackend
+    {
+        HostClipboardSnapshot? GetClipboardImage();
+        void SetClipboardImage(byte[] pngBytes);
+        HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence);
+    }
+
     public interface IHostPointerModeBackend
     {
         bool GetTouchInputEnabled();
@@ -94,6 +101,25 @@ namespace Aasc.Streamer.Plugin.Host
         internal HostClipboardSnapshot? ReadClipboardChange(HostMediaSession session, long lastSequence)
         {
             session.CheckOpen();
+            return (backend as IHostClipboardBackend)?.ReadClipboardChange(lastSequence);
+        }
+        internal HostClipboardSnapshot? GetClipboardImage(HostMediaSession session)
+        {
+            session.CheckOpen();
+            IHostClipboardImageBackend clipboard = backend as IHostClipboardImageBackend ?? throw new NotSupportedException("宿主不支持图片剪贴板读取");
+            return clipboard.GetClipboardImage();
+        }
+        internal void SetClipboardImage(HostMediaSession session, byte[] pngBytes)
+        {
+            session.CheckOpen();
+            if (!ClipboardImageCodec.IsValidPng(pngBytes)) throw new ArgumentException("剪贴板图片格式或大小无效");
+            IHostClipboardImageBackend clipboard = backend as IHostClipboardImageBackend ?? throw new NotSupportedException("宿主不支持图片剪贴板写入");
+            clipboard.SetClipboardImage(pngBytes);
+        }
+        internal HostClipboardSnapshot? ReadClipboardAnyChange(HostMediaSession session, long lastSequence)
+        {
+            session.CheckOpen();
+            if (backend is IHostClipboardImageBackend imageBackend) return imageBackend.ReadClipboardAnyChange(lastSequence);
             return (backend as IHostClipboardBackend)?.ReadClipboardChange(lastSequence);
         }
         internal void CheckAudio() { if (!backend.GetCapabilities().Audio) throw new InvalidOperationException("宿主音频已不可用"); }
@@ -342,7 +368,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
     }
 
-    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession
+    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession, IHostClipboardImageSession
     {
         private readonly object gate = new object();
         private readonly Queue<byte[]> audio = new Queue<byte[]>();
@@ -388,6 +414,9 @@ namespace Aasc.Streamer.Plugin.Host
         public HostClipboardSnapshot? GetClipboardText() => hub.GetClipboardText(this);
         public void SetClipboardText(string text) => hub.SetClipboardText(this, text);
         public HostClipboardSnapshot? ReadClipboardChange(long lastSequence) => hub.ReadClipboardChange(this, lastSequence);
+        public HostClipboardSnapshot? GetClipboardImage() => hub.GetClipboardImage(this);
+        public void SetClipboardImage(byte[] pngBytes) => hub.SetClipboardImage(this, pngBytes);
+        public HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence) => hub.ReadClipboardAnyChange(this, lastSequence);
         public void Close() => hub.Close(this);
     }
 }

@@ -17,6 +17,7 @@
     "package:native": "node scripts/package-native.cjs",
     "install:native:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-native-windows.ps1",
     "test:input": "dotnet run --project tests/NativeInputSmoke/NativeInputSmoke.csproj -c Release",
+    "test:key-mapping": "dotnet run --project tests/KeyMappingSmoke/KeyMappingSmoke.csproj -c Release",
     "publish:native:single": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/native-single",
     "test:input:messages": "node scripts/check-native-input.cjs",
     "test:input:proxy": "node scripts/native-input-proxy.cjs",

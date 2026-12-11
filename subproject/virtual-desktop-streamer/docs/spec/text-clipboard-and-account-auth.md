@@ -149,3 +149,53 @@ Win32 剪贴板 (Win32TextClipboard):
         若有新内容 -> 更新 lastObservedSequence -> 向所有 clipboardPeers 广播 clipboard.text
         连接断开/停用时从 clipboardPeers 移除并终止空轮询
 ```
+
+
+```text
+图片双向复制 (IHostClipboardSession / Win32TextClipboard / ClipboardImageCodec / RemoteGamepadPlugin):
+    HostClipboardSnapshot:
+        Sequence: long
+        Kind: HostClipboardKind (None | Text | Image)
+        Text: string
+        ImagePng: byte[]?
+
+    IHostClipboardImageSession (可选扩展接口，保持 IHostClipboardSession 二进制兼容):
+        GetClipboardImage() -> HostClipboardSnapshot?
+        SetClipboardImage(byte[] png) -> void
+        ReadClipboardAnyChange(long lastSequence) -> HostClipboardSnapshot?
+
+    ClipboardImageCodec (纯 C#，net471/net10.0 共用):
+        IsValidPng(bytes):
+            长度 in [33, 8 MiB] && 前 8 字节 == PNG 签名
+        EncodeDibToPng(dibBytes):
+            解析 BITMAPINFOHEADER (biSize>=40, biBitCount 24/32, |w|<=8192, |h|<=8192)
+            提取 RGBA 扫描行 -> zlib(DeflateStream + Adler32) -> 封装 IHDR/IDAT/IEND PNG
+        DecodePngToDib(pngBytes):
+            校验 PNG 签名与 IHDR (bitDepth==8, interlace==0, w<=8192, h<=8192, w*h<=64M)
+            合并 IDAT -> zlib 解压 -> 反滤波 (None/Sub/Up/Average/Paeth) -> 生成 32-bit BGRA bottom-up CF_DIB
+
+    Win32TextClipboard 图片操作:
+        GetImage():
+            若注册格式 "PNG" 可用且合法 <=8 MiB -> 直接返回原始 PNG 字节
+            否则若 CF_DIB(8) / CF_DIBV5(17) 可用 -> EncodeDibToPng 返回 PNG
+        SetImage(png):
+            校验 IsValidPng(png) 并 DecodePngToDib(png)
+            OpenClipboardWithRetry -> EmptyClipboard -> 同时写入 CF_DIB 与 "PNG" 格式 -> CloseClipboard -> 更新 lastWrittenSequence
+        ReadAnyChange(lastSequence):
+            current = GetClipboardSequenceNumber()
+            若 current==0 || current==lastSequence || current==lastWrittenSequence -> 返回 null
+            若 CF_UNICODETEXT 可用 -> GetText()
+            否则若 "PNG"/CF_DIB/CF_DIBV5 可用 -> GetImage()
+
+    RemoteGamepadPlugin WebSocket 协议:
+        ReceiveMessageAsync(socket):
+            支持 Text 帧 (<= 1 MiB JSON) 与 Binary 帧 (首字节 4, <= 8 MiB + 1 PNG)
+        收到 Binary 帧 (kind == 4):
+            校验 clipboardImage 可用且 IsValidPng -> SetClipboardImage(png)
+            回发 clipboard.image.accepted(sequence, size)，并向其余已订阅客户端广播 clipboard.image + Binary 帧 4
+        收到 JSON clipboard.image.get:
+            读取 GetClipboardImage() -> 回发 clipboard.image(id, sequence, size) + 若非空发送 Binary 帧 4
+        WatchClipboardAsync:
+            优先调用 IHostClipboardImageSession.ReadClipboardAnyChange(seen)
+            Text -> 广播 clipboard.text；Image -> 广播 clipboard.image + Binary 帧 4
+```

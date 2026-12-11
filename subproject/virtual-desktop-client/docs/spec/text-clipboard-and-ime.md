@@ -111,7 +111,7 @@ Web 中文输入、长按与剪贴板 (web/index.html):
         非组合态按键在 #imeSink 或文档上均触发 KeyDown/KeyUp 转发（含 event.repeat 长按连发）
 
     屏幕快捷按键 #shortcutKeys:
-        非修饰键 pointerdown 立即发 KeyDown，并启动 400ms 延迟 + 45ms 间隔连发定时器；pointerup/cancel 清理并发送 KeyUp
+        每个按钮以 activePointers(Set<pointerId>) 追踪活跃触点：0→1 时发 KeyDown 并对非修饰键启动 400ms 延迟 + 45ms 间隔连发定时器；pointerup/cancel/lostpointercapture 仅移除对应 pointerId，待最后一个触点释放(size===0)才停连发并发送 KeyUp
 
     #textInput (中文输入转发):
         compositionstart -> composing = true
@@ -163,4 +163,38 @@ Android 中文输入、长按与剪贴板 (UnifiedActivity / MainActivity / ImeE
     UnifiedActivity:
         非修饰屏幕快捷键启用 NativeUi.Hold(..., repeat: true)
         键盘/鼠标面板：ime 输入框 + 发送按钮 + 系统键盘按钮 + 剪贴板同步按钮与开关
+```
+
+
+```text
+三端图片双向复制 (PluginSessionClient / WPF / Web / Android):
+    PluginSessionClient:
+        事件: Action<ReadOnlyMemory<byte>>? ClipboardImage
+        SendBinaryAsync(byte kind, ReadOnlyMemory<byte> payload): 发送首字节 kind + payload 的 Binary 帧
+        接收 Binary 帧: case 4 -> ClipboardImage?.Invoke(payload)
+
+    WPF (NativeVideoWindow.Tools.cs / xaml.cs / xaml):
+        session.ready 读取 clipboardImage -> 更新图片按钮可用状态
+        SyncLocalClipboardToHost():
+            先检查本地文本变化；若无文本但 Clipboard.ContainsImage() && clipboardImageSupported:
+                PngBitmapEncoder 编码 <=8 MiB，计算 SHA-256，与 lastSyncedClipboardImageHash 不同则发送 Binary 帧 4
+        HandleRemoteClipboardImage(pngBytes):
+            校验非空 <=8 MiB，记录 lastSyncedClipboardImageHash；若 syncClipboard 或手动拉取则 PngBitmapDecoder 解码并 Clipboard.SetImage
+        面板新增“读取宿主图片”(#PullClipboardImageButton)与“发送本机图片”(#PushClipboardImageButton)
+
+    Web (web/index.html):
+        session.ready 读取 clipboardImage -> 启用 #clipboardImagePull / #clipboardImagePush
+        Binary 帧首字节 4 -> 生成 image/png Blob 展示到 #clipboardImagePreview，并按需写入本机剪贴板
+        document 'paste' 检测到 image/* item -> Canvas 转 PNG Blob -> 发送 Binary 帧 4
+        #clipboardImagePull -> 发送 { type: 'clipboard.image.get', id }
+        #clipboardImagePush -> navigator.clipboard.read() 读取 image/* 转 PNG 发送 Binary 帧 4
+        #clipboardImageCopyLocal -> navigator.clipboard.write([ClipboardItem({'image/png': blob})]) 或降级提示/下载
+
+    Android (ClipboardImageProvider / MainActivity / UnifiedActivity):
+        ClipboardImageProvider (ContentProvider, authority=com.aasc.virtualdesktopclient.clipboard):
+            提供只读 latest.png (image/png) 供 ClipData.NewUri 跨应用粘贴
+        收到 Binary 帧 4:
+            校验 PNG <=8 MiB、SHA-256 去重 -> 保存到 CacheDir/clipboard-latest.png -> 更新 ImageView 缩略图 -> 若自动同步开启或手动拉取则 ClipData.NewUri 写入 ClipboardManager
+        发送本机图片:
+            从 ClipboardManager 读取图片 URI -> BitmapFactory 解码并 Compress(Png) <=8 MiB -> 发送 Binary 帧 4
 ```

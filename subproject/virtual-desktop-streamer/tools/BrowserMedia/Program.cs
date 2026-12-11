@@ -3,9 +3,14 @@ using System.Net;
 using System.Text.Json;
 using Aasc.Streamer.BrowserMedia;
 
+if(args.Length>0 && args[0]=="--original-tunnel")return await OriginalTunnelProgram.Run(args);
+if(args.Length>0 && args[0]=="--original-gateway")return await OriginalTlsGateway.Run(args);
+if(args.Length>0 && args[0]=="--original-relay")return await OriginalReverseAgent.Run(args);
 // 组件只接收所属插件的标准输入；不创建 HTTP 或额外控制端口。
-if (args.Length < 1 || args.Length>2 || !IPAddress.TryParse(args[0], out var bind)) return 2;
-var bandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(args.Length==2?args[1]:"standard");
+if (args.Length < 1 || args.Length>4 || !IPAddress.TryParse(args[0], out var bind)) return 2;
+int mediaUdpPort=0;
+if(args.Length==4 && (!int.TryParse(args[3],out mediaUdpPort) || (mediaUdpPort!=0 && (mediaUdpPort<1024 || mediaUdpPort>65534 || (mediaUdpPort&1)!=0))))return 2;
+var bandwidth=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(args.Length>=2?args[1]:"standard");
 using var stop = new CancellationTokenSource();
 object outputGate = new();
 void Reply(string type, object? data = null, string? error = null)
@@ -13,7 +18,7 @@ void Reply(string type, object? data = null, string? error = null)
     string? value = data == null ? null : data is string text ? text : JsonSerializer.Serialize(data);
     lock (outputGate) Console.WriteLine(JsonSerializer.Serialize(new {type, data = value, error}));
 }
-using var peer = new BrowserPeer(bind, Reply, stop,bandwidth);
+using var peer = new BrowserPeer(bind, Reply, stop,bandwidth,args.Length>=3?args[2]:"",mediaUdpPort);
 var input = Console.OpenStandardInput();
 try
 {

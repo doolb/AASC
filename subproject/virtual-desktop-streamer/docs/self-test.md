@@ -1,8 +1,41 @@
 # 自测
 
+## 2026-12-07 图片双向复制与 3 项服务端隧道健壮性修复
+
+- 在 `192.168.1.39` 执行 `npm run build`（全部 7 个工程 `net471`/`net10.0` 0 错误）与 `DOTNET_ROLL_FORWARD=Major npm test`（共 **446 项检查**全部通过，新增 32-bit/24-bit DIB ↔ PNG 往返编解码与非法签名校验）。
+- 范围说明：纯 C# `ClipboardImageCodec` 与插件协议已通过自动化验证；Windows 系统剪贴板 `CF_DIB`/`"PNG"` 实机读写与跨应用粘贴待打包部署实机验收。
+
+## 2026-12-06 反向 Relay 快速重连控制连接保护
+
+- 在 `192.168.1.39` 执行 `dotnet build tools/BrowserMedia/BrowserMedia.csproj -c Release`（0 警告 0 错误）与 `DOTNET_ROLL_FORWARD=Major npm test`（共 442 项检查全部通过）。
+
+2026-12-06 WPF 反向 Relay 入口：`npm run build:browser-media` 成功；Relay `npm run test:udp:original-gateway` 验证服务器证书 SAN DNS 名称无需解析即可通过反向路径，错误 TLS 名称及指纹、错误 Host 和端口被拒绝，发现与四路 TCP 往返及释放通过。未在真实 Windows Streamer 或不同 NAT 实测。
+
+## 2026-12-06 反向信令阶段
+
+插件 `npm test` 通过 442 项，新增反向代理默认关闭、关闭时无凭据和未配置本机网关时拒绝启动。Relay 独立路由测试通过；`npm run test:udp:original-gateway` 在单个隔离网络命名空间验证真实 Relay、插件托管代理、客户端内层双向 TLS、五通道和在线撤销。尚未验证不同 NAT、真实原厂和公网部署。
+
+## 2026-12-06 原协议聚合按需开通
+
+Relay `npm run test:udp:original-worker` 验证发现、hello 后才开始监听四路假 TCP 的时序、拒绝 OPEN 之前业务数据、服务端首包在 READY 后送达和 FIN；`npm run test:udp:original-gateway` 串接真实 Relay、插件网关及共享客户端验证授权、五通道和异常清理。WPF/Android 各自构建成功。原厂真实发现、音画及跨 NAT 尚未验证。
+
+## 2026-12-06 Relay 原协议连接授权
+
+Relay `npm run test:udp:original-gateway` 在隔离网络中串接真实 Relay、插件托管的网关、WebRTC 工作进程和假原协议服务；通过短期授权、伪造签名、身份/目标/挑战不匹配、过期、跨连接重放、授权前发送业务命令、五通道以及断线释放验证。旧局域网证书模式同测。`npm test` 通过 439 项，`npm run build:media` 的 net471/net10.0 构建成功（后者有三条既有 Windows 平台 API 警告），BrowserMedia 构建成功；未验证公网、真实 Streamer、Android 和独立安全审计。
+
+## 2026-12-06 原协议聚合宿主桥接原语
+
+`npm test` 共 439 项通过，包含网关默认关闭与非法本地配置拒绝、四个回环假 TCP 服务的双向通道隔离、25,000 字节有界分段和顺序、背压、重复/未知/超限拒绝、UDP 发现报文往返、TCP 双方向半关闭、停止释放及回环试验入口的授权拒绝；`npm run build:media` 的 net471/net10.0 均成功。此为本机假服务测试，没有连接真实 Streamer、APK 或不同 NAT。
+
+relay 子项目 `npm run test:udp:original-plugin` 在独立网络命名空间启动真实插件、工作进程和假原协议服务：校验回环免令牌、原厂账号名、外部 Origin、非回环均拒绝；回环令牌会话使用 38960/UDP 完成五通道、FIN、并发租约拒绝及停止后归还。`npm run test:udp:original-worker` 覆盖服务端主动创建通道、未知/无序客户端通道与非法帧拒绝。测试不代表公网信令或设备级认证已完成。
+
+`npm run test:udp:original-gateway` 使用独立网络命名空间、临时证书和假原协议服务，验证插件托管网关、未登记/缺少客户端证书、错误服务端指纹、错误 Origin、非法 WebSocket 握手及无关命令拒绝，验证双向 TLS 信令、同一 38960/UDP 上的五通道、FIN、租约归还及插件停止关闭网关；额外验证信令突然断开后 TCP 连接关闭、租约归还和 UDP 端口重新绑定。未进行真实 Streamer、Android APK、双 NAT 或独立安全审计。
+
 ## 2026-12-06 局域网 STUN 配置
 
-`npm test` 通过 406 项检查，覆盖已认证配置的规范化、持久化、多客户端广播、拒绝公网地址和清空；`npm run build:media` 成功构建 net471/net10.0，BrowserMedia 单独构建通过。SIPSorcery 与本机 STUN 服务互通；尚未对 Windows 宿主和远端播放器执行完整视频及跨 NAT 验证。
+补充：真实 SIPSorcery 实验确认固定奇数端口无法绑定，配置层现在拒绝奇数；旧的奇数配置允许读取以便修正，不得推断已完成 Windows 端到端验收。
+
+`npm test` 通过 408 项检查，覆盖配置的规范化、持久化、多客户端广播、拒绝公网地址、端口非法值及旧客户端更新兼容；`npm run build:media` 成功构建 net471/net10.0，BrowserMedia 单独构建通过。SIPSorcery 与本机 STUN 服务互通，实验验证单个 PeerConnection 可与 TCP 同号绑定，第二个 PeerConnection 争用被拒绝、关闭后释放；尚未对 Windows 宿主和远端播放器执行完整视频及跨 NAT 验证。
 
 ## 2026-12-06 绝对指针普通鼠标/Windows 触屏切换
 

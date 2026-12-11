@@ -21,6 +21,11 @@ internal sealed class DirectSession : IDisposable
     private readonly Action<long?> framePresented;
     private readonly Action<int> payloadReceived;
     private readonly CancellationTokenSource stop = new();
+    private readonly OriginalTunnelOptions? tunnelOptions;
+    private OriginalTunnelClient? tunnel;
+    private static readonly SemaphoreSlim discoveryGate = new(1, 1);
+    private readonly TaskCompletionSource runEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int runStarted;
     private readonly List<IDisposable> channels = new();
     private readonly object gate = new();
     private MediaCodec? decoder;
@@ -31,8 +36,8 @@ internal sealed class DirectSession : IDisposable
     private readonly MonotonicVideoTimestamp videoClock = new(System.Diagnostics.Stopwatch.Frequency);
     private long framePackets, slicePackets, firstVideoTicks, lastVideoTicks, lastVideoReport;
 
-    public DirectSession(Surface surface, Action<string> report, Action<string, int, int> videoSize, Action<long?> framePresented, Action<int> payloadReceived)
-    { this.surface = surface; this.report = report; this.videoSize = videoSize; this.framePresented = framePresented; this.payloadReceived = payloadReceived; }
+    public DirectSession(Surface surface, Action<string> report, Action<string, int, int> videoSize, Action<long?> framePresented, Action<int> payloadReceived, OriginalTunnelOptions? tunnelOptions = null)
+    { this.surface = surface; this.report = report; this.videoSize = videoSize; this.framePresented = framePresented; this.payloadReceived = payloadReceived; this.tunnelOptions = tunnelOptions; }
 
     private void Listen(object target, string name, Action<object> callback)
     {
@@ -52,19 +57,45 @@ internal sealed class DirectSession : IDisposable
 
     public async Task RunAsync(IPAddress address, string account)
     {
+        if (Interlocked.Exchange(ref runStarted, 1) != 0) throw new InvalidOperationException("会话已经启动");
+        try { stop.Token.ThrowIfCancellationRequested(); await RunCoreAsync(address, account); }
+        finally { runEnded.TrySetResult(); }
+    }
+
+    private async Task RunCoreAsync(IPAddress address, string account)
+    {
         var intf = Assembly.Load("VirtualDesktop.Interfaces");
         var net = Assembly.Load("VirtualDesktop.Net");
         var shared = Assembly.Load("VirtualDesktop.Mobile.Shared");
         var platform = Enum.Parse(intf.GetType("VirtualDesktop.Interfaces.Platform")!, "OculusQuest");
         var token = Activator.CreateInstance(intf.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!, platform, account);
+        if (tunnelOptions != null)
+        {
+            report("正在认证原协议 UDP 聚合网关…");
+            var created = await OriginalTunnelClient.ConnectAsync(tunnelOptions, error => { if (!stop.IsCancellationRequested) { report("UDP 聚合连接失败：" + error.Message); stop.Cancel(); } }, stop.Token);
+            bool rejected; lock (gate) { rejected = disposed; if (!rejected) tunnel = created; }
+            if (rejected) { await created.DisposeAsync(); throw new OperationCanceledException(); }
+            address = IPAddress.Loopback;
+        }
         using var discovery = (IDisposable)Activator.CreateInstance(net.GetType("VirtualDesktop.Net.ComputerDiscoveryClient")!)!;
-        ((IPEndPoint)discovery.GetType().GetField("IPv4BroadcastEP", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Address = address;
         report("正在查找 Streamer…");
-        var find = (Task)discovery.GetType().GetMethod("FindComputersAsync")!.Invoke(discovery, new[] { token })!;
-        await find.WaitAsync(TimeSpan.FromSeconds(15), stop.Token);
-        var results = (IEnumerable)find.GetType().GetProperty("Result")!.GetValue(find)!;
         object? computer = null;
-        foreach (var c in results) if (((IPEndPoint)c.GetType().GetProperty("UdpEndPoint")!.GetValue(c)!).Address.Equals(address)) { computer = c; break; }
+        await discoveryGate.WaitAsync(stop.Token);
+        try
+        {
+            var broadcast = (IPEndPoint)discovery.GetType().GetField("IPv4BroadcastEP", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            var previousAddress = broadcast.Address; int previousPort = broadcast.Port;
+            try
+            {
+                broadcast.Address = address; if (tunnel != null) broadcast.Port = tunnel.DiscoveryPort;
+                var find = (Task)discovery.GetType().GetMethod("FindComputersAsync")!.Invoke(discovery, new[] { token })!;
+                await find.WaitAsync(TimeSpan.FromSeconds(15), stop.Token);
+                var results = (IEnumerable)find.GetType().GetProperty("Result")!.GetValue(find)!;
+                foreach (var c in results) if (((IPEndPoint)c.GetType().GetProperty("UdpEndPoint")!.GetValue(c)!).Address.Equals(address)) { computer = c; break; }
+            }
+            finally { if (tunnel != null) { broadcast.Address = previousAddress; broadcast.Port = previousPort; } }
+        }
+        finally { discoveryGate.Release(); }
         if (computer == null) throw new IOException("未找到 Streamer");
         object Get(string name) => computer.GetType().GetProperty(name)!.GetValue(computer)!;
         var endpoint = (IPEndPoint)Get("UdpEndPoint");
@@ -100,9 +131,10 @@ internal sealed class DirectSession : IDisposable
             await task.WaitAsync(TimeSpan.FromSeconds(12), stop.Token);
             if (channel.GetType().GetProperty("Status")!.GetValue(channel)?.ToString() != "ConnectedToPeer") throw new IOException($"端口 {port} 连接失败");
         }
-        await Connect(messaging, 38810, true);
+        await Connect(messaging, tunnel?.Port("Messaging") ?? 38810, true);
         var encrypt = (bool)Get("EncryptLocalTraffic");
-        await Connect(video, 38830, encrypt); await Connect(audioClient, 38840, encrypt); await Connect(data, 38820, encrypt);
+        await Connect(video, tunnel?.Port("Video") ?? 38830, encrypt); await Connect(audioClient, tunnel?.Port("Audio") ?? 38840, encrypt); await Connect(data, tunnel?.Port("Input") ?? 38820, encrypt);
+        if (tunnel != null) await tunnel.WaitForTcpAsync(stop.Token);
         lock (gate) { if (!disposed) input = new InputBridge(data, net, shared, intf, report); }
         video.GetType().GetMethod("StartReceiving")!.Invoke(video, null); audioClient.GetType().GetMethod("StartReceiving")!.Invoke(audioClient, null);
         mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile, 100_000_000);
@@ -225,6 +257,12 @@ internal sealed class DirectSession : IDisposable
         // 释放网络连接可能等待回调线程，必须在退出锁之后进行。
         ownedInput?.Dispose();
         foreach (var channel in ownedChannels) channel.Dispose();
+        // 等待后台 RunAsync 退出后再释放证书，避免 TLS 握手与页面关闭并发使用。
+        _ = Task.Run(async () => {
+            if (Volatile.Read(ref runStarted) != 0) await runEnded.Task;
+            if (tunnel != null) await tunnel.DisposeAsync();
+            tunnelOptions?.Certificate.Dispose();
+        });
     }
 
     public void Key(ushort code, bool down) => input?.Key(code, down);

@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using NAudio.Wave;
 using VirtualDesktopClient.Media;
 using VirtualDesktopClient.Shared;
+using VirtualDesktopClient.Sessions;
 
 namespace VirtualDesktopClient;
 
@@ -23,7 +24,9 @@ public partial class NativeVideoWindow
     private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
     private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin",string Transport="auto");
     private string requestedTransport="auto";
-    private bool IsDirectMode=>ConnectionMode.SelectedIndex==1;
+    private bool IsDirectMode=>ConnectionMode.SelectedIndex is 1 or 2;
+    private bool IsTunnelMode=>ConnectionMode.SelectedIndex==2;
+    private bool IsReverseRelayMode=>IsTunnelMode&&TunnelReverseRelay.IsChecked==true;
     private void ConnectionModeChanged(object sender,SelectionChangedEventArgs e){if(Account!=null)UpdateConnectionMode();}
     private void UpdateConnectionMode()
     {
@@ -31,19 +34,41 @@ public partial class NativeVideoWindow
         EncodingPanel.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
         PluginFields.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
         DirectFields.Visibility=direct?Visibility.Visible:Visibility.Collapsed;
+        TunnelFields.Visibility=IsTunnelMode?Visibility.Visible:Visibility.Collapsed;
         PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
-        ConnectionHint.Text=direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
+        ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
+    }
+    private RemoteSession CreateRemoteSession(IPAddress address)
+    {
+        if(!IsDirectMode)return new PluginRemoteSession();
+        if(!IsTunnelMode)return new DirectRemoteSession();
+        if(!int.TryParse(TunnelPort.Text.Trim(),out int port)||port<1024||port>65535)throw new ArgumentException("请输入有效的聚合网关端口");
+        Uri? relay=string.IsNullOrWhiteSpace(TunnelRelayUrl.Text)?null:new Uri(TunnelRelayUrl.Text.Trim());
+        string gatewayHost=address.ToString();
+        if(IsReverseRelayMode){
+            if(relay==null)throw new ArgumentException("反向 Relay 需要目录 WSS 地址");
+            gatewayHost=TunnelGatewayName.Text.Trim();
+            if(Uri.CheckHostName(gatewayHost)==UriHostNameType.Unknown)throw new ArgumentException("请输入网关证书中的有效 DNS 名称或 IP 地址");
+            string hostId=TunnelHostId.Text.Trim().Replace(":","",StringComparison.Ordinal);
+            if(hostId.Length!=64||!hostId.All(Uri.IsHexDigit))throw new ArgumentException("请输入宿主设备证书 SHA-256 指纹");
+        }
+        X509Certificate2? certificate=null;
+        try {
+            certificate=X509CertificateLoader.LoadPkcs12FromFile(TunnelPfx.Text.Trim(),TunnelPfxPassword.Password,X509KeyStorageFlags.EphemeralKeySet);
+            var options=new OriginalTunnelOptions(new UriBuilder("wss",gatewayHost,port,"/original").Uri,TunnelFingerprint.Text.Trim(),certificate,relay,TunnelRelayFingerprint.Text.Trim(),TunnelHostId.Text.Trim(),TunnelStun.Text.Trim(),IsReverseRelayMode);
+            var session=new DirectRemoteSession(options);certificate=null;return session;
+        } finally {TunnelPfxPassword.Clear();certificate?.Dispose();}
     }
     private void LoadDevice()
     {
-        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode=="direct"?1:0;requestedTransport=VideoTransport.Normalize(device.Transport);}} }
+        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode switch {"direct"=>1,"tunnel"=>2,_=>0};requestedTransport=VideoTransport.Normalize(device.Transport);}} }
         catch(Exception){Status.Text="本地设备记录不可用，请重新填写地址";}
     }
     private bool SaveDevice()
     {
         if(probeReport!=null)return true; // 自动探针的临时地址和账号不能覆盖用户设备偏好。
-        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsDirectMode?"direct":"plugin",requestedTransport)));return true; }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsTunnelMode?"tunnel":IsDirectMode?"direct":"plugin",requestedTransport)));return true; }
         catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
     private void OnMessage(JsonElement message)
@@ -57,13 +82,15 @@ public partial class NativeVideoWindow
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
                     if(session?.Direct!=true){
-                        textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");
+                        textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");clipboardImageSupported=ClientUi.Capability(message,"clipboardImage");
                         UpdateTextClipboardControls();
                         if(clipboardSupported&&syncClipboard)Send(new{type="clipboard.subscribe",enabled=true});
                     }
                     break;
                 case "clipboard.text":HandleRemoteClipboardMessage(message);break;
                 case "clipboard.accepted":ClipboardStatus.Text="已同步到宿主剪贴板";break;
+                case "clipboard.image":HandleRemoteClipboardImageMeta(message);break;
+                case "clipboard.image.accepted":ClipboardStatus.Text="图片已同步到宿主剪贴板";break;
                 case "video.stats":EncodingStats.Text=VideoOptionsState.Statistics(message);break;
                 case "config.current":
                     if(!videoOptions.Busy)RenderVideoOptions();
@@ -96,7 +123,7 @@ public partial class NativeVideoWindow
     {
         try {
             if(session==null||session.Direct||!StunSettings.IsEnabled)return;
-            if(MediaUdpPort.IsEnabled && (!int.TryParse(MediaUdpPort.Text.Trim(),out int port) || (port!=0 && (port<1024 || port>65535)))) {StunNotice.Text="UDP 端口必须为 0 或 1024–65535";return;}
+            if(MediaUdpPort.IsEnabled && (!int.TryParse(MediaUdpPort.Text.Trim(),out int port) || (port!=0 && (port<1024 || port>65534 || (port&1)!=0)))) {StunNotice.Text="UDP 端口必须为 0 或 1024–65534 的偶数";return;}
             StunNotice.Text="正在等待宿主确认配置…";
             await session.SendAsync(new{type="config.set",scope="network.ice",id="network-ice-"+Guid.NewGuid().ToString("N"),stunServer=StunAddress.Text.Trim(),mediaUdpPort=MediaUdpPort.IsEnabled?int.Parse(MediaUdpPort.Text.Trim()):(int?)null});
         } catch(Exception error) {StunNotice.Text="STUN 配置发送失败："+error.Message;}

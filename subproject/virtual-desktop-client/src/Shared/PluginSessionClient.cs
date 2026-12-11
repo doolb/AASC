@@ -16,6 +16,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     public Action<ReadOnlyMemory<byte>>? Video { get; set; }
     public Action<ReadOnlyMemory<byte>>? Audio { get; set; }
     public Action<ReadOnlyMemory<byte>>? Snapshot { get; set; }
+    public Action<ReadOnlyMemory<byte>>? ClipboardImage { get; set; }
     public Action<JsonElement>? Message { get; set; }
     public Action<float,float>? Feedback { get; set; }
     public Action<string>? Status { get; set; }
@@ -24,6 +25,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     private int disposing;
     private readonly ConcurrentDictionary<string,TaskCompletionSource> barriers=new();
     public JsonElement Capabilities { get; private set; }
+    public string StunServer { get; private set; }="";
 
     public async Task ConnectAsync(string address,int port,string token,bool startVideo=true)
     {
@@ -46,6 +48,16 @@ internal sealed class PluginSessionClient : IAsyncDisposable
         var data=JsonSerializer.SerializeToUtf8Bytes(value);
         await send.WaitAsync(stop.Token);
         try { await socket.SendAsync(data,WebSocketMessageType.Text,true,stop.Token); }
+        finally { send.Release(); }
+    }
+
+    public async Task SendBinaryAsync(byte kind,ReadOnlyMemory<byte> payload)
+    {
+        var framed=new byte[payload.Length+1];
+        framed[0]=kind;
+        payload.Span.CopyTo(framed.AsSpan(1));
+        await send.WaitAsync(stop.Token);
+        try { await socket.SendAsync(framed,WebSocketMessageType.Binary,true,stop.Token); }
         finally { send.Release(); }
     }
 
@@ -74,10 +86,16 @@ internal sealed class PluginSessionClient : IAsyncDisposable
                 if(part.MessageType==WebSocketMessageType.Binary) {
                     if(bytes.Length<1)continue;
                     var payload=bytes.AsMemory(1);
-                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break; }
+                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break;case 4:ClipboardImage?.Invoke(payload);break; }
                     continue;
                 }
                 using var json=JsonDocument.Parse(bytes);var root=json.RootElement;
+                if(root.TryGetProperty("type",out var kind)&&kind.GetString()=="config.current" &&
+                    (!root.TryGetProperty("scope",out var scope)||scope.ValueKind==JsonValueKind.Null||scope.GetString()=="network.ice") &&
+                    root.TryGetProperty("data",out var configData)&&configData.ValueKind==JsonValueKind.String) {
+                    using var config=JsonDocument.Parse(configData.GetString()??"{}");
+                    if(config.RootElement.TryGetProperty("stunServer",out var stun)&&stun.ValueKind==JsonValueKind.String)StunServer=stun.GetString()??"";
+                }
                 // JsonDocument离开本次循环即释放；界面回调可异步切回主线程，必须传递独立快照。
                 Message?.Invoke(root.Clone());
                 switch(root.GetProperty("type").GetString()) {

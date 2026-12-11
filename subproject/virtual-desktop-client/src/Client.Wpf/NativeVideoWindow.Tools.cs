@@ -97,9 +97,10 @@ public partial class NativeVideoWindow
         var aux=new VirtualDesktopClient.Shared.PluginSessionClient();
         auxPlugin=aux;
         aux.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))OnAuxiliaryMessage(message);});
+        aux.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))HandleRemoteClipboardImage(copy);});};
         aux.Failed=_=>Dispatcher.BeginInvoke(()=>{
             if(!ReferenceEquals(auxPlugin,aux))return;
-            auxPluginReady=false;textInputSupported=clipboardSupported=false;UpdateTextClipboardControls();
+            auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;UpdateTextClipboardControls();
             ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
         });
         try
@@ -123,11 +124,14 @@ public partial class NativeVideoWindow
                 case "session.ready":
                     textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
                     clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
+                    clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");
                     UpdateTextClipboardControls();
                     if(clipboardSupported&&syncClipboard)_=SendPluginControlAsync(new{type="clipboard.subscribe",enabled=true});
                     break;
                 case "clipboard.text":HandleRemoteClipboardMessage(message);break;
                 case "clipboard.accepted":ClipboardStatus.Text="已同步到宿主剪贴板";break;
+                case "clipboard.image":HandleRemoteClipboardImageMeta(message);break;
+                case "clipboard.image.accepted":ClipboardStatus.Text="图片已同步到宿主剪贴板";break;
                 case "config.current":
                     if(message.TryGetProperty("data",out var cfgData)&&cfgData.ValueKind==JsonValueKind.String){
                         using var cfg=JsonDocument.Parse(cfgData.GetString()??"{}");
@@ -149,14 +153,25 @@ public partial class NativeVideoWindow
         }
         catch(Exception ex){ClipboardStatus.Text="发送失败："+ex.GetBaseException().Message;}
     }
+    private async Task SendPluginBinaryAsync(byte kind,ReadOnlyMemory<byte> payload)
+    {
+        try
+        {
+            if(session!=null&&!session.Direct){if(sessionReady)await session.SendBinaryAsync(kind,payload);return;}
+            if(auxPlugin!=null&&auxPluginReady)await auxPlugin.SendBinaryAsync(kind,payload);
+        }
+        catch(Exception ex){ClipboardStatus.Text="图片发送失败："+ex.GetBaseException().Message;}
+    }
     private void UpdateTextClipboardControls()
     {
         if(SendTextButton==null)return;
         SendTextButton.IsEnabled=textInputSupported;
         PullClipboardButton.IsEnabled=PushClipboardButton.IsEnabled=SyncClipboardToggle.IsEnabled=clipboardSupported;
+        if(PullClipboardImageButton!=null)PullClipboardImageButton.IsEnabled=clipboardImageSupported;
+        if(PushClipboardImageButton!=null)PushClipboardImageButton.IsEnabled=clipboardImageSupported;
         if(!textInputSupported&&!clipboardSupported)
             ClipboardStatus.Text=session==null?"等待连接宿主文本与剪贴板能力":(session.Direct?"等待辅助插件认证…":"当前宿主版本不支持中文与剪贴板");
-        else ClipboardStatus.Text="中文输入转发与剪贴板已就绪";
+        else ClipboardStatus.Text=clipboardImageSupported?"中文输入、文本与图片剪贴板已就绪":"中文输入转发与剪贴板已就绪";
     }
     private bool textBoxComposing, isClearingTextInputBox;
 
@@ -214,6 +229,20 @@ public partial class NativeVideoWindow
         lastSyncedClipboardText=text;
         await SendPluginControlAsync(new{type="clipboard.set",id=Guid.NewGuid().ToString("N"),data=text});
     }
+    private async void PullClipboardImageClick(object sender,RoutedEventArgs e)
+    {
+        if(!clipboardImageSupported)return;
+        pendingClipboardImagePull=true;
+        await SendPluginControlAsync(new{type="clipboard.image.get",id=Guid.NewGuid().ToString("N")});
+    }
+    private async void PushClipboardImageClick(object sender,RoutedEventArgs e)
+    {
+        if(!clipboardImageSupported)return;
+        byte[]? png=TryGetLocalClipboardImagePng(out string? error);
+        if(png==null){ClipboardStatus.Text=error??"本机剪贴板没有图片";return;}
+        lastSyncedClipboardImageHash=HashBytes(png);
+        await SendPluginBinaryAsync(4,png);
+    }
     private async void SyncClipboardClick(object sender,RoutedEventArgs e)
     {
         syncClipboard=SyncClipboardToggle.IsChecked==true;
@@ -231,6 +260,30 @@ public partial class NativeVideoWindow
         if((syncClipboard||manual)&&text.Length>0)SetLocalClipboardText(text);
         ClipboardStatus.Text=text.Length==0?"宿主剪贴板为空":$"已获取宿主剪贴板（{text.Length} 字）";
     }
+    private void HandleRemoteClipboardImageMeta(JsonElement message)
+    {
+        int size=message.TryGetProperty("size",out var value)&&value.ValueKind==JsonValueKind.Number?value.GetInt32():0;
+        if(size<=0)
+        {
+            pendingClipboardImagePull=false;
+            ClipboardStatus.Text="宿主剪贴板暂无图片";
+        }
+    }
+    private void HandleRemoteClipboardImage(byte[] png)
+    {
+        bool manual=pendingClipboardImagePull;
+        pendingClipboardImagePull=false;
+        if(png.Length<33||png.Length>8*1024*1024)return;
+        string hash=HashBytes(png);
+        if(!manual&&hash==lastSyncedClipboardImageHash)return;
+        lastSyncedClipboardImageHash=hash;
+        if(syncClipboard||manual)
+        {
+            if(SetLocalClipboardImagePng(png))
+                ClipboardStatus.Text=$"已同步宿主图片剪贴板（{png.Length/1024} KB）";
+            else ClipboardStatus.Text="写入本机图片剪贴板失败";
+        }
+    }
     private nint WindowClipboardHook(nint hwnd,int msg,nint wParam,nint lParam,ref bool handled)
     {
         if(msg==0x031D&&syncClipboard&&clipboardSupported&&!isWritingLocalClipboard)
@@ -241,9 +294,64 @@ public partial class NativeVideoWindow
     {
         if(!syncClipboard||!clipboardSupported||isWritingLocalClipboard)return;
         string? local=TryGetLocalClipboardText();
-        if(string.IsNullOrEmpty(local)||local==lastSyncedClipboardText||local.Length>262144)return;
-        lastSyncedClipboardText=local;
-        _=SendPluginControlAsync(new{type="clipboard.set",data=local});
+        if(!string.IsNullOrEmpty(local))
+        {
+            if(local==lastSyncedClipboardText||local.Length>262144)return;
+            lastSyncedClipboardText=local;
+            _=SendPluginControlAsync(new{type="clipboard.set",data=local});
+            return;
+        }
+        if(!clipboardImageSupported)return;
+        byte[]? png=TryGetLocalClipboardImagePng(out _);
+        if(png==null)return;
+        string hash=HashBytes(png);
+        if(hash==lastSyncedClipboardImageHash)return;
+        lastSyncedClipboardImageHash=hash;
+        _=SendPluginBinaryAsync(4,png);
+    }
+    private static string HashBytes(byte[] bytes)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    private static byte[]? TryGetLocalClipboardImagePng(out string? error)
+    {
+        error=null;
+        for(int attempt=0;attempt<5;attempt++)
+        {
+            try
+            {
+                if(!Clipboard.ContainsImage())return null;
+                var image=Clipboard.GetImage();
+                if(image==null)return null;
+                var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+                using var ms=new MemoryStream();
+                encoder.Save(ms);
+                if(ms.Length>8*1024*1024){error="图片超过 8 MiB 上限";return null;}
+                return ms.ToArray();
+            }
+            catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
+            catch(Exception ex){error="读取本机图片失败："+ex.Message;return null;}
+        }
+        return null;
+    }
+    private bool SetLocalClipboardImagePng(byte[] png)
+    {
+        isWritingLocalClipboard=true;
+        try
+        {
+            using var ms=new MemoryStream(png,false);
+            var decoder=new System.Windows.Media.Imaging.PngBitmapDecoder(ms,System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            if(decoder.Frames.Count==0)return false;
+            var frame=decoder.Frames[0];
+            frame.Freeze();
+            for(int attempt=0;attempt<5;attempt++)
+            {
+                try{Clipboard.SetImage(frame);return true;}
+                catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
+                catch(Exception){return false;}
+            }
+            return false;
+        }
+        catch(Exception){return false;}
+        finally{isWritingLocalClipboard=false;}
     }
     private static string? TryGetLocalClipboardText()
     {

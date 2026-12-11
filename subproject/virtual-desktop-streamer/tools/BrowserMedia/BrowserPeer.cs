@@ -11,6 +11,8 @@ namespace Aasc.Streamer.BrowserMedia;
 internal sealed class BrowserPeer : IDisposable
 {
     private readonly IPAddress bind;
+    private readonly string stunServer;
+    private readonly int mediaUdpPort;
     private readonly Action<string, object?, string?> reply;
     private readonly CancellationTokenSource stop;
     private readonly FragmentedMp4Reader reader = new();
@@ -29,9 +31,9 @@ internal sealed class BrowserPeer : IDisposable
     private static readonly JsonSerializerOptions Json = new() {IncludeFields = true};
     public bool Failed { get; private set; }
 
-    public BrowserPeer(IPAddress bind, Action<string, object?, string?> reply, CancellationTokenSource stop,VirtualDesktopClient.Shared.BrowserBandwidth? bandwidth=null)
+    public BrowserPeer(IPAddress bind, Action<string, object?, string?> reply, CancellationTokenSource stop,VirtualDesktopClient.Shared.BrowserBandwidth? bandwidth=null,string stunServer="",int mediaUdpPort=0)
     {
-        this.bind = bind; this.reply = reply; this.stop = stop;
+        this.bind = bind; this.reply = reply; this.stop = stop;this.stunServer=stunServer;this.mediaUdpPort=mediaUdpPort;
         this.bandwidth=bandwidth??VirtualDesktopClient.Shared.BrowserBandwidth.Parse("standard");opus=new OpusAudio(this.bandwidth.AudioBitrate);
         reader.SampleReady += Frame;
     }
@@ -81,7 +83,14 @@ internal sealed class BrowserPeer : IDisposable
             var key = await firstKey.Task.WaitAsync(TimeSpan.FromSeconds(25), stop.Token);
             profile = H264Profile(key.Data);
             var formats = OfferedH264(offer.sdp, profile);
-            var current = new RTCPeerConnection(new RTCConfiguration {X_BindAddress = bind, X_UseRtpFeedbackProfile = true});
+            var rtcConfig=new RTCConfiguration {X_BindAddress = bind, X_UseRtpFeedbackProfile = true};
+            if(stunServer.Length>0)rtcConfig.iceServers=new List<RTCIceServer>{new RTCIceServer{urls=stunServer}};
+            RTCPeerConnection current;
+            try { current = new RTCPeerConnection(rtcConfig,mediaUdpPort); }
+            catch(ApplicationException) when(mediaUdpPort!=0) {
+                // SIPSorcery 固定端口绑定失败使用 ApplicationException；返回稳定错误码，避免用户误以为正在自动换端口。
+                Failed=true;reply("rtc.error",null,"media_udp_start_failed_check_port");stop.Cancel();return;
+            }
             peer = current;
             current.onicecandidate += candidate => reply("rtc.ice", candidate.toJSON(), null);
             current.onconnectionstatechange += state => {

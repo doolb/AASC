@@ -38,6 +38,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "browserBandwidth",EmitDefaultValue=false)] public string? BrowserBandwidth { get; set; }
         [DataMember(Name = "stunServer",EmitDefaultValue=false)] public string? StunServer { get; set; }
         [DataMember(Name = "mediaUdpPort",EmitDefaultValue=false)] public int? MediaUdpPort { get; set; }
+        [DataMember(Name = "originalBind",EmitDefaultValue=false)] public string? OriginalBind { get; set; }
         [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
         [DataMember(Name = "quality")] public int Quality { get; set; }
         [DataMember(Name = "kind")] public string? Kind { get; set; }
@@ -52,6 +53,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "rightX")] public int RightX { get; set; }
         [DataMember(Name = "rightY")] public int RightY { get; set; }
         [DataMember(Name = "absolutePointerMode")] public string? AbsolutePointerMode { get; set; }
+        [IgnoreDataMember] public byte[]? BinaryData { get; set; }
     }
 
     [DataContract]
@@ -76,6 +78,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "error", EmitDefaultValue = false)] public string? Error { get; set; }
         [DataMember(Name = "video")] public bool Video { get; set; }
         [DataMember(Name = "webrtc")] public bool WebRtc { get; set; }
+        [DataMember(Name = "originalTunnel", EmitDefaultValue=false)] public bool OriginalTunnel { get; set; }
+        [DataMember(Name = "originalGatewayRunning", EmitDefaultValue=false)] public bool OriginalGatewayRunning { get; set; }
+        [DataMember(Name = "originalGatewayError", EmitDefaultValue=false)] public string? OriginalGatewayError { get; set; }
+        [DataMember(Name = "originalRelayRunning", EmitDefaultValue=false)] public bool OriginalRelayRunning { get; set; }
+        [DataMember(Name = "originalRelayConnected", EmitDefaultValue=false)] public bool OriginalRelayConnected { get; set; }
+        [DataMember(Name = "originalRelayError", EmitDefaultValue=false)] public string? OriginalRelayError { get; set; }
         [DataMember(Name = "snapshot")] public bool Snapshot { get; set; }
         [DataMember(Name = "captures", EmitDefaultValue = false)] public string[]? Captures { get; set; }
         [DataMember(Name = "telemetry")] public bool Telemetry { get; set; }
@@ -85,8 +93,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "gamepad")] public bool Gamepad { get; set; }
         [DataMember(Name = "rumble")] public bool Rumble { get; set; }
         [DataMember(Name = "clipboard")] public bool Clipboard { get; set; }
+        [DataMember(Name = "clipboardImage")] public bool ClipboardImage { get; set; }
         [DataMember(Name = "textInput")] public bool TextInput { get; set; }
         [DataMember(Name = "sequence", EmitDefaultValue = false)] public long Sequence { get; set; }
+        [DataMember(Name = "size", EmitDefaultValue = false)] public int Size { get; set; }
         [DataMember(Name = "sampleRate")] public int SampleRate { get; set; }
         [DataMember(Name = "channels")] public int Channels { get; set; }
         [DataMember(Name = "bitsPerSample")] public int BitsPerSample { get; set; }
@@ -111,6 +121,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly HashSet<WebSocket> connections = new HashSet<WebSocket>();
         private readonly HashSet<Task> workers = new HashSet<Task>();
         private HttpListener? listener;
+        private OriginalGatewayService? originalGateway;
+        private string? originalGatewayError;
+        private OriginalReverseService? originalRelay;
+        private string? originalRelayError;
         private CancellationTokenSource? stop;
         private Task? accept;
         private IHostMediaServices? host;
@@ -170,6 +184,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     () => options!.Read().VirtualMonitor ?? new VirtualMonitorOptions(),
                     state => BroadcastAsync(new RemoteReply { Type="monitor.current", Data=Json(state), Error=state.Error }, stop.Token));
                 monitors.Start(); accept = Task.Run(AcceptAsync);
+                originalGatewayError=null;
+                try {originalGateway=OriginalGatewayService.Start(context.DataDirectory,config.BrowserMediaPath,config.Port);}
+                catch(Exception){originalGatewayError="gateway_start_failed";}
+                originalRelayError=null;
+                try {originalRelay=OriginalReverseService.Start(context.DataDirectory,config.BrowserMediaPath,originalGateway);}
+                catch(Exception){originalRelayError="reverse_start_failed";}
             }
             catch { monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
         }
@@ -203,6 +223,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             int protocol = 1;
             IMediaSource? video = null;
             WebRtcBridge? rtc = null;
+            OriginalTunnelSession? original = null;
+            Task? originalWatch = null;
+            string? originalId = null;
             string? rtcRequestId=null;
             Task? mediaOperation=null;
             CancellationTokenSource? mediaCancel=null;
@@ -210,6 +233,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             using (SemaphoreSlim send = new SemaphoreSlim(1, 1))
             using (CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(stop!.Token))
             {
+                async Task StopOriginalAsync() {
+                    var current=original;var watch=originalWatch;original=null;originalWatch=null;originalId=null;
+                    current?.Dispose();
+                    if(watch!=null)try{await watch.ConfigureAwait(false);}catch(Exception){}
+                }
                 async Task StopVideoAsync() {
                     mediaCancel?.Cancel();
                     rtc?.Dispose();
@@ -241,14 +269,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         auth.CancelAfter(5000);
                         first = await ReceiveAsync(socket, auth.Token).ConfigureAwait(false);
                     }
+                    bool bearerAuthenticated=first.Type=="session.authenticate" && first.Token!=null && host!.Authenticate("Bearer "+first.Token);
+                    bool localAllowed=LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort);
                     bool authenticated = first.Type == "session.authenticate" && (
-                        LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort) ||
-                        (first.Token != null && host!.Authenticate("Bearer " + first.Token)) ||
+                        localAllowed || bearerAuthenticated ||
                         (!string.IsNullOrWhiteSpace(first.Token) && (host as IHostAccountAuthentication)?.AuthenticateAccount(first.Token!) == true));
                     first.Token = null;
                     if (!authenticated) { await ReplyAsync(socket, send, new RemoteReply { Type = "session.error", Error = "unauthorized" }, cancel.Token).ConfigureAwait(false); return; }
                     mediaAddress = ListenerAddress.MediaAddress(host!.GetCapabilities().ListenAddress, context.Request.LocalEndPoint?.Address);
                     protocol = first.Protocol == 2 ? 2 : 1;
+                    bool originalAllowed=protocol==2 && localAllowed && bearerAuthenticated;
                     session = host!.OpenSession();
                     lock(gate) { this.authenticated.Add(socket, send); if(protocol==2)modernPeers.Add(socket); }
                     power!.Connect(); counted=true;
@@ -256,10 +286,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
                         Authentication=(host as IHostAuthenticationSettings)?.GetAuthenticationState(),
                         WebRtc=File.Exists(config.BrowserMediaPath)&&VideoAvailable,
+                        OriginalTunnel=originalAllowed && File.Exists(config.BrowserMediaPath),
+                        OriginalGatewayRunning=originalGateway?.Running==true,OriginalGatewayError=originalGatewayError??(originalGateway!=null && !originalGateway.Running?"gateway_stopped":null),
+                        OriginalRelayRunning=originalRelay?.Running==true,OriginalRelayConnected=originalRelay?.Connected==true,OriginalRelayError=originalRelayError??(originalRelay!=null && !originalRelay.Running?"reverse_stopped":null),
                         Video=VideoAvailable,
                         Snapshot=DirectScreenCapture.IsSupported,
                         Captures=DirectScreenCapture.SupportedCaptures,
-                        Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble, Clipboard = capabilities.Clipboard, TextInput = capabilities.TextInput }, cancel.Token).ConfigureAwait(false);
+                        Telemetry=File.Exists(config.FeaturesPath),Power=Environment.OSVersion.Platform==PlatformID.Win32NT, Audio = capabilities.Audio, Input = capabilities.Input, Gamepad = capabilities.Gamepad, Rumble = capabilities.Rumble, Clipboard = capabilities.Clipboard, ClipboardImage = capabilities.ClipboardImage, TextInput = capabilities.TextInput }, cancel.Token).ConfigureAwait(false);
                     if(protocol==2) await ReplyAsync(socket,send,new RemoteReply { Type="config.current",Data=Json(options!.Read()) },cancel.Token).ConfigureAwait(false);
                     if(protocol==2 && host is IHostNativeEncoderSettings nativeSettings)
                         await ReplyAsync(socket,send,new RemoteReply {Type="config.current",Scope="video.nativeEncoder",Data=Json(nativeSettings.GetNativeEncoderState())},cancel.Token).ConfigureAwait(false);
@@ -369,6 +402,47 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 if(rtc==null) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Error="rtc_not_started",Id=request.Id},cancel.Token).ConfigureAwait(false);break; }
                                 if(request.Id!=rtcRequestId) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Error="rtc_stale_session",Id=request.Id},cancel.Token).ConfigureAwait(false);break; }
                                 await rtc.SignalAsync(request).ConfigureAwait(false);break;
+                            case "rtc.original.offer":
+                            {
+                                if(!originalAllowed) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="original_not_authorized"},cancel.Token).ConfigureAwait(false);break;}
+                                if(string.IsNullOrWhiteSpace(request.Id) || request.Id!.Length>128 || string.IsNullOrEmpty(request.Data) || request.Data!.Length>65536) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_original_offer"},cancel.Token).ConfigureAwait(false);break;}
+                                if(!File.Exists(config.BrowserMediaPath)) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="webrtc_unavailable"},cancel.Token).ConfigureAwait(false);break;}
+                                if(host!.GetCapabilities().UnavailableReason=="native_session_active") {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="native_session_active"},cancel.Token).ConfigureAwait(false);break;}
+                                string originalBind=request.OriginalBind??"127.0.0.1";
+                                if(!IsLocalOriginalBind(originalBind)) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_original_bind"},cancel.Token).ConfigureAwait(false);break;}
+                                if(originalWatch?.IsCompleted==true)await StopOriginalAsync().ConfigureAwait(false);
+                                if(original!=null) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="original_already_started"},cancel.Token).ConfigureAwait(false);break;}
+                                string originalRequestId=request.Id!;
+                                OriginalTunnelSession current;
+                                try {
+                                    var ice=options!.Read();
+                                    current=OriginalTunnelSession.Start(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,ice.StunServer,ice.MediaUdpPort);
+                                } catch(Exception ex) when(ex is ArgumentException || ex is InvalidOperationException || ex is IOException) {
+                                    await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=originalRequestId,Error="original_start_failed",Data=ex.Message},cancel.Token).ConfigureAwait(false);break;
+                                }
+                                original=current;originalId=originalRequestId;
+                                originalWatch=Task.Run(async()=>{
+                                    try {await current.Completion.ConfigureAwait(false);if(!cancel.IsCancellationRequested && !current.IsStopped)throw new IOException("original_worker_stopped");}
+                                    catch(Exception) {if(!cancel.IsCancellationRequested && !current.IsStopped)try{await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=originalRequestId,Error="original_worker_stopped"},cancel.Token).ConfigureAwait(false);}catch(Exception){}}
+                                    finally {current.Dispose();}
+                                });
+                                try {await current.SignalAsync("rtc.offer",originalRequestId,request.Data).ConfigureAwait(false);}
+                                catch(Exception) {await StopOriginalAsync().ConfigureAwait(false);await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=originalRequestId,Error="original_signal_failed"},cancel.Token).ConfigureAwait(false);}
+                                break;
+                            }
+                            case "rtc.original.ice":
+                            {
+                                var activeOriginal=original;
+                                if(activeOriginal==null || request.Id!=originalId || activeOriginal.IsStopped) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="rtc_stale_session"},cancel.Token).ConfigureAwait(false);break;}
+                                if(string.IsNullOrEmpty(request.Data) || request.Data!.Length>65536) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_original_ice"},cancel.Token).ConfigureAwait(false);break;}
+                                try {await activeOriginal.SignalAsync("rtc.ice",request.Id,request.Data).ConfigureAwait(false);}
+                                catch(Exception ex) when(ex is ObjectDisposedException || ex is IOException || ex is InvalidDataException || ex is InvalidOperationException)
+                                {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="original_signal_failed"},cancel.Token).ConfigureAwait(false);}
+                                break;
+                            }
+                            case "rtc.original.stop":
+                                if(original==null || request.Id!=originalId) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="rtc_stale_session"},cancel.Token).ConfigureAwait(false);break;}
+                                await StopOriginalAsync().ConfigureAwait(false);await ReplyAsync(socket,send,new RemoteReply{Type="original.stopped",Id=request.Id},cancel.Token).ConfigureAwait(false);break;
                             case "rtc.stop": await StopVideoAsync().ConfigureAwait(false);await WaitNativeIdleAsync(cancel.Token).ConfigureAwait(false);break;
                             case "desktop.snapshot":
                                 if (protocol != 2) throw new InvalidDataException("视频和截图要求协议 v2");
@@ -535,6 +609,81 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.text", Id = request.Id, Data = snapshot?.Text ?? "", Sequence = snapshot?.Sequence ?? 0 }, cancel.Token).ConfigureAwait(false);
                                 break;
                             }
+                            case "clipboard.image.get":
+                            {
+                                if (!(session is IHostClipboardImageSession imageClipboard))
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "clipboard_image_unavailable" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                HostClipboardSnapshot? snapshot;
+                                try { snapshot = imageClipboard.GetClipboardImage(); }
+                                catch (Exception ex) when (ex is InvalidDataException || ex is ArgumentException || ex is System.ComponentModel.Win32Exception || ex is NotSupportedException)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "clipboard_image_read_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                byte[]? png = snapshot?.ImagePng;
+                                if (png != null && png.Length > 0)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.image", Id = request.Id, Sequence = snapshot!.Sequence, Size = png.Length }, cancel.Token).ConfigureAwait(false);
+                                    await BinaryAsync(socket, send, png, 4, protocol, cancel.Token).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.image", Id = request.Id, Sequence = snapshot?.Sequence ?? 0, Size = 0 }, cancel.Token).ConfigureAwait(false);
+                                }
+                                break;
+                            }
+                            case "clipboard.image.binary":
+                            {
+                                if (!(session is IHostClipboardImageSession imageClipboard))
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Error = "clipboard_image_unavailable" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                byte[]? png = request.BinaryData;
+                                if (png == null || png.Length < 33 || png.Length > 8 * 1024 * 1024 ||
+                                    png[0] != 0x89 || png[1] != 0x50 || png[2] != 0x4E || png[3] != 0x47 ||
+                                    png[4] != 0x0D || png[5] != 0x0A || png[6] != 0x1A || png[7] != 0x0A)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Error = "invalid_clipboard_image" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                try { imageClipboard.SetClipboardImage(png); }
+                                catch (Exception ex) when (ex is InvalidDataException || ex is ArgumentException || ex is System.ComponentModel.Win32Exception || ex is NotSupportedException)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Error = "clipboard_image_write_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                HostClipboardSnapshot? snapshot = null;
+                                try { snapshot = imageClipboard.GetClipboardImage(); } catch (Exception) { }
+                                long seq = snapshot?.Sequence ?? 0;
+                                KeyValuePair<WebSocket, SemaphoreSlim>[] otherPeers;
+                                lock (gate)
+                                {
+                                    lastClipboardSequence = seq;
+                                    otherPeers = clipboardPeers.Keys
+                                        .Where(peer => !ReferenceEquals(peer, socket) && this.authenticated.ContainsKey(peer))
+                                        .Select(peer => new KeyValuePair<WebSocket, SemaphoreSlim>(peer, this.authenticated[peer]))
+                                        .ToArray();
+                                }
+                                await ReplyAsync(socket, send, new RemoteReply { Type = "clipboard.image.accepted", Sequence = seq, Size = png.Length }, cancel.Token).ConfigureAwait(false);
+                                if (otherPeers.Length > 0)
+                                {
+                                    RemoteReply syncReply = new RemoteReply { Type = "clipboard.image", Sequence = seq, Size = png.Length };
+                                    await Task.WhenAll(otherPeers.Select(async peer =>
+                                    {
+                                        try
+                                        {
+                                            await ReplyAsync(peer.Key, peer.Value, syncReply, cancel.Token).ConfigureAwait(false);
+                                            await BinaryAsync(peer.Key, peer.Value, png, 4, 2, cancel.Token).ConfigureAwait(false);
+                                        }
+                                        catch (Exception) { }
+                                    })).ConfigureAwait(false);
+                                }
+                                break;
+                            }
                             case "clipboard.set":
                             {
                                 if (!(session is IHostClipboardSession clipboard))
@@ -616,6 +765,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 finally
                 {
                     cancel.Cancel();
+                    await StopOriginalAsync().ConfigureAwait(false);
                     await StopVideoAsync().ConfigureAwait(false);
                     if(counted) {
                         lock(gate) { authenticated.Remove(socket!);modernPeers.Remove(socket!);monitorPeers.Remove(socket!);clipboardPeers.Remove(socket!); }
@@ -669,6 +819,15 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             catch (Exception) when (cancel.IsCancellationRequested) { }
             catch (Exception) { cancel.Cancel(); socket.Abort(); }
         }
+        internal static bool IsLocalOriginalBind(string text)
+        {
+            if(!IPAddress.TryParse(text,out var ip) || ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork)return false;
+            byte[] b=ip.GetAddressBytes();
+            bool local=b[0]==127 || b[0]==10 || (b[0]==172 && b[1]>=16 && b[1]<=31) || (b[0]==192 && b[1]==168) || (b[0]==169 && b[1]==254);
+            if(!local)return false;
+            if(IPAddress.IsLoopback(ip))return true;
+            return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(n=>n.GetIPProperties().UnicastAddresses).Any(a=>a.Address.Equals(ip));
+        }
         private async Task WaitNativeIdleAsync(CancellationToken token) {
             for(int retry=0;retry<50&&host!.GetCapabilities().UnavailableReason=="native_session_active";retry++)await Task.Delay(100,token).ConfigureAwait(false);
         }
@@ -681,7 +840,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private static async Task BinaryAsync(WebSocket socket,SemaphoreSlim send,byte[] bytes,byte kind,int protocol,CancellationToken token) {
             if(protocol==2) { var framed=new byte[bytes.Length+1];framed[0]=kind;Buffer.BlockCopy(bytes,0,framed,1,bytes.Length);bytes=framed; }
             await send.WaitAsync(token).ConfigureAwait(false);
-            try { using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)) { timeout.CancelAfter(2000);await socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Binary,true,timeout.Token).ConfigureAwait(false); } }
+            try { using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)) { timeout.CancelAfter(kind==4?10000:2000);await socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Binary,true,timeout.Token).ConfigureAwait(false); } }
             finally { send.Release(); }
         }
         private void EnsureClipboardWatcher()
@@ -707,10 +866,15 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     }
                     if (reader == null) continue;
                     HostClipboardSnapshot? changed = null;
-                    try { changed = reader.ReadClipboardChange(seen); }
+                    try
+                    {
+                        changed = reader is IHostClipboardImageSession imageReader
+                            ? imageReader.ReadClipboardAnyChange(seen)
+                            : reader.ReadClipboardChange(seen);
+                    }
                     catch (ObjectDisposedException) { continue; }
                     catch (Exception) { continue; }
-                    if (changed == null) continue;
+                    if (changed == null || changed.Kind == HostClipboardKind.None) continue;
                     KeyValuePair<WebSocket, SemaphoreSlim>[] targets;
                     lock (gate)
                     {
@@ -721,19 +885,40 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             .ToArray();
                     }
                     if (targets.Length == 0) continue;
-                    RemoteReply reply = new RemoteReply { Type = "clipboard.text", Data = changed.Text, Sequence = changed.Sequence };
-                    await Task.WhenAll(targets.Select(async peer =>
+                    if (changed.Kind == HostClipboardKind.Image && changed.ImagePng != null && changed.ImagePng.Length > 0)
                     {
-                        try
+                        byte[] png = changed.ImagePng;
+                        RemoteReply meta = new RemoteReply { Type = "clipboard.image", Sequence = changed.Sequence, Size = png.Length };
+                        await Task.WhenAll(targets.Select(async peer =>
                         {
-                            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                            try
                             {
-                                timeout.CancelAfter(2000);
-                                await ReplyAsync(peer.Key, peer.Value, reply, timeout.Token).ConfigureAwait(false);
+                                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                                {
+                                    timeout.CancelAfter(10000);
+                                    await ReplyAsync(peer.Key, peer.Value, meta, timeout.Token).ConfigureAwait(false);
+                                    await BinaryAsync(peer.Key, peer.Value, png, 4, 2, timeout.Token).ConfigureAwait(false);
+                                }
                             }
-                        }
-                        catch (Exception) { peer.Key.Abort(); }
-                    })).ConfigureAwait(false);
+                            catch (Exception) { peer.Key.Abort(); }
+                        })).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        RemoteReply reply = new RemoteReply { Type = "clipboard.text", Data = changed.Text, Sequence = changed.Sequence };
+                        await Task.WhenAll(targets.Select(async peer =>
+                        {
+                            try
+                            {
+                                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                                {
+                                    timeout.CancelAfter(2000);
+                                    await ReplyAsync(peer.Key, peer.Value, reply, timeout.Token).ConfigureAwait(false);
+                                }
+                            }
+                            catch (Exception) { peer.Key.Abort(); }
+                        })).ConfigureAwait(false);
+                    }
                 }
             }
             catch (OperationCanceledException) { }
@@ -777,18 +962,31 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
         private static async Task<RemoteRequest> ReceiveAsync(WebSocket socket, CancellationToken token)
         {
-            byte[] bytes = new byte[4096];
+            byte[] bytes = new byte[16384];
             using (var message = new MemoryStream()) {
             WebSocketReceiveResult result;
+            WebSocketMessageType firstType = WebSocketMessageType.Close;
+            bool started = false;
             do
             {
                 result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes), token).ConfigureAwait(false);
-                if(result.MessageType != WebSocketMessageType.Text) throw new InvalidDataException("需要文本消息");
-                message.Write(bytes,0,result.Count);
-                // 此为所有配置/控制消息共用的容器上限，不再对令牌设置专用的 256 字符门槛。
-                if(message.Length > 1024*1024) throw new InvalidDataException("消息过大");
+                if (result.MessageType == WebSocketMessageType.Close) throw new IOException("客户端已关闭连接");
+                if (!started) { firstType = result.MessageType; started = true; }
+                else if (result.MessageType != firstType) throw new InvalidDataException("消息帧类型不一致");
+                message.Write(bytes, 0, result.Count);
+                // 文本控制消息上限 1 MiB；图片剪贴板二进制帧（前缀 4 + PNG）上限 8 MiB + 1。
+                int limit = firstType == WebSocketMessageType.Binary ? (8 * 1024 * 1024 + 1) : (1024 * 1024);
+                if (message.Length > limit) throw new InvalidDataException("消息过大");
             } while (!result.EndOfMessage);
-            message.Position=0;
+            if (firstType == WebSocketMessageType.Binary)
+            {
+                byte[] raw = message.ToArray();
+                if (raw.Length < 1 || raw[0] != 4) throw new InvalidDataException("不支持的二进制消息类型");
+                byte[] payload = new byte[raw.Length - 1];
+                Buffer.BlockCopy(raw, 1, payload, 0, payload.Length);
+                return new RemoteRequest { Type = "clipboard.image.binary", BinaryData = payload };
+            }
+            message.Position = 0;
             return (RemoteRequest)new DataContractJsonSerializer(typeof(RemoteRequest)).ReadObject(message)!;
             }
         }
@@ -864,6 +1062,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if (listener == null) return;
             power?.Dispose();
             stop!.Cancel();
+            originalRelay?.Dispose();originalRelay=null;originalRelayError=null;
+            originalGateway?.Dispose();originalGateway=null;originalGatewayError=null;
             monitors?.Dispose(); monitors = null;
             screenCapture?.Dispose(); screenCapture = null;
             listener.Close();

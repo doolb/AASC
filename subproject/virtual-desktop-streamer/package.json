@@ -56,6 +56,7 @@
     "build:secure-capture": "dotnet build tools/SecureCapture/SecureCapture.csproj -c Release",
     "install:secure-capture:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-secure-capture-windows.ps1",
     "test:browser-media": "dotnet run --project tests/BrowserMediaSmoke/BrowserMediaSmoke.csproj -c Release --",
+    "test:original-worker:pipe": "node scripts/test-original-worker-pipe.cjs",
     "package:browser-media": "node scripts/package-browser-media.cjs",
     "install:browser-media:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-browser-media-windows.ps1",
     "test:webrtc:windows": "node scripts/test-webrtc-windows.cjs",

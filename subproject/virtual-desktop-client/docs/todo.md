@@ -1,5 +1,20 @@
 # 待处理
 
+- 进行中：原协议聚合反向 Relay 已增加 WPF 试验入口，Android 界面尚未提供该路径；需验证 Windows 实机、真实原厂、NAT、回退和关闭释放，保留原有局域网直连。
+
+- 进行中：WPF 与 Android 原协议 UDP 聚合新增试验入口及 Relay 短期授权，尚待真实 Windows Streamer 与 Android 音画输入验收；浏览器仍需适配，外网信令、双 NAT 验证和 TURN 待完成，详见 `design/original-tunnel-client.md`。
+
+- 待诊断：2026-12-06 从 192.168.1.39 向 192.168.1.61 的原协议 UDP 发现未收到有效响应；该机插件 HTTP 38960 返回 200、管理 TCP 38890 可连接，原因尚未确定，未重启或修改远端。需在不影响现有连接的条件下确认原厂 UDP 发现监听、账户及防火墙，再验收直接连接和聚合实际原厂时序。
+
+- 待实机与实现：Windows WPF 连接真实宿主验证目录、STUN 和固定 UDP 端口视频会话；宿主设备身份绑定、细粒度操作授权及控制聚合尚未完成，见 `design/rtc-lan-stun.md` 和 relay 设备认证设计。
+
+- 待实机：继续验证 UU 远程 4.48.2 的浮动工具栏拖动与吸边、真实输入手势、键位方案保存/生效、文件传输冲突及异常分支；SteamDeck 会话的控制中心、方案库和映射编辑器已浏览，见 `design/uuyc-apk-functional-interactions.md`。
+- 待实机：核对 `design/uuyc-ui-layout-interaction-research.md` 中页面返回、旋转/后台恢复、状态持久化、映射控件输入释放和文件传输任务界面；现有复盘只覆盖此前一台手机和一场会话。
+- 进行中：按用户要求还原 UU 远程已采集功能与交互，先逐项对照 `design/uuyc-function-collection.md`、各端实际实现和依赖，建立平台状态与验收；持续目标见 `../../../goal/virtual-desktop-uuyc.md`，键位映射、文件及设备能力均需实际实现而非只做入口。
+- 进行中：Android 已实现本地单键/组合键/WASD 摇杆映射编辑与引用计数；待在真实手机验证画布触摸、横竖屏、同时操作原画面及真实输入，继续实现鼠标/滚轮、宏、3D 视角、多方案库与导入分享，见 `design/android-key-mapping.md`。
+- 待实机：核对 `design/uuyc-detailed-feature-research.md` 中辅助唤醒、音频驱动、手柄桌面映射、终端认证、多屏恢复与模拟器管理等静态线索及平台/版本条件。
+- 待受控采集：分别验证 UU 远程及本项目在跨 NAT、不同网络和 UDP 受限环境下的候选交换、打洞、中转与断线恢复；确认媒体、数据、加密及质量控制的实际协商和启用情况。当前只有 UU 原生库静态线索和局域网直连观察，见 `design/uuyc-connectivity-research.md`。
+
 - 待验收：WPF 原窗口 LS1/LSFG 多时间位置补帧和固定 ×2 调度后，在真实远端游戏流中的图像质量、独立显示 FPS、延迟、输入、硬件 DXGI 解码、长时间稳定性及跨 GPU 兼容；1–30 FPS 回放和 GPU 多时刻纹理自测通过，生成提交数不等于显示 FPS。
 
 - 待实现：DX12 着色器资源绑定和计算调度；候选 DXBC 的摘要与容器边界已通过本地检查，尚未验证 GPU 执行。
