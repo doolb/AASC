@@ -15826,3 +15826,9 @@ TTS最终构建进度（2026-10-14）：code-v75.zip 17,721,484字节，SHA256 1
 
 - ✅ [2026-12-12] mmd-human-ik.mjs 为独立页图片拟合提供当前绑定与批量控制点提交。目标不足或数值无效时保留旧姿态。独立页接入同源的 28 个动作、混合器和 WASM SIMD 人体物理。
   - 正式人体专项 14 项、独立物理和姿态等 59 项通过，新增无效四元数检查后定向复测 6 项通过。test:mmd-production 通过 216 项，跳过 1 项，失败 11 项。用提交 0f7021b57 单独复测同样 11 项均复现，涉及 PMX 默认后端、Ammo 生命周期和 VRM 的 AR 脚部锚点夹具。
+
+### 全身 IK 仅使用 WASM SIMD
+
+- ✅ [2026-12-12] 正式端和独立页全身 IK 统一使用自研 WASM SIMD，移除人体 Ammo 对照和 PBD 回退。
+  - 更新 mmd-human-ik.mjs、mmd-human-interface.mjs、mmd-human-ik-ui.mjs 和 mmd-human-wasm.mjs，拆分 mmd-human-body-settings.mjs。异常时释放目标并显示原因，保留衣物及顶点物理配置。
+  - 人体专项 13 项和独立页浏览器与构建 2 项通过。动作、交互及阻尼回归 48 项通过。正式端 Chromium 验证到真实拖动，重置恢复阶段通信超时，关闭后头眼跟随待验收。 Android 真机待验收，servicePackage 保持 true，未出包。

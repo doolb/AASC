@@ -470,6 +470,8 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
             if (bodyReady()) return;
             ikFailure = interactiveIK.getState().reason || '身体IK运行失败';
             warning = ikFailure;
+            // 求解异常已恢复原骨架，避免下一帧将最后一次牵引姿态写回。
+            heldBody.clear();
             stop();
         }
         // 初始化中、失败或显式关闭时保持身体，不让旧VMD/MPL绕过求解器写最终身体。
@@ -622,12 +624,17 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
             ikLoadEpoch++; ikPending = false; actionEpoch++;
             if (value) { stop(); window.DisplayMmdChatActions?.stop?.(); }
             armAvoidance.restore();
-            const result = interactiveIK.setEnabled(value, bound); wake(); return result;
+            try {
+                const result = interactiveIK.setEnabled(value, bound); wake(); return result;
+            } catch (error) {
+                ikWanted = false; ikFailure = error.message; wake(); throw error;
+            }
         },
         resetInteractiveIK() { requireModel(); armAvoidance.restore(); interactiveIK.resetTargets(); wake(); return interactiveIK.getState(); },
         setInteractiveMarkerDiameter(value) { const result = interactiveIK.setMarkerDiameter(value); wake(); return result; },
         setInteractiveMarkersVisible(value) { ikMarkersVisible = value === true; interactiveIK.setMarkersVisible(ikMarkersVisible); wake(); },
         async setInteractiveIKMode(value) {
+            if (value !== 'physics') throw new Error('全身 IK 仅支持 WASM SIMD');
             const bound = requireModel(), epoch = ++ikLoadEpoch;
             ikFailure = ''; ikInitialization = null;
             ikPending = true; actionEpoch++; stop(); window.DisplayMmdChatActions?.stop?.(); armAvoidance.restore();

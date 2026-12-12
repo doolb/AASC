@@ -1,9 +1,8 @@
 import { createHumanIK as createSharedIK } from '../../src/apps/web-mediacenter/ui/public/js/mmd-human-ik.mjs';
-export { getJointCorrectionLimit, clampIKBoneRotation } from '../../src/apps/web-mediacenter/ui/public/js/mmd-human-ik.mjs';
 import { retargetImagePose } from './web-human-pose-retarget.mjs';
 import { fitImagePose2DAsync, needsImagePoseFit } from './web-human-pose-lift.mjs';
 
-// 仅扩展测试页的图片重定向，拖动、关节、碰撞与后端切换均交给共享控制器。
+// 仅扩展测试页的图片重定向，拖动、关节、碰撞与 WASM 求解均交给共享控制器。
 export function createHumanIK({ getCamera, onChange = () => {}, ...options } = {}) {
     let imagePoseEpoch = 0;
     const controller = createSharedIK({ ...options, getCamera, onChange() { imagePoseEpoch++; onChange(); } });

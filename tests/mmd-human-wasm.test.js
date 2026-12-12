@@ -78,25 +78,30 @@ test('独立实例的非相邻球体碰撞使重叠减小，不影响另一实�
     assert.equal(a.k.step(9,0,0), -1);
 });
 
-test('自动加载失败回退 Ammo，可主动切换和取消过时的 SIMD 加载', async () => {
+test('加载失败关闭 IK，拒绝旧模式，取消后可重新加载，建模失败释放资源', async () => {
     const { createHumanIK } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-ik.mjs');
     const original = global.window;
     global.window = { addEventListener() {}, removeEventListener() {} };
     let load = async () => { throw new Error('SIMD 不可用'); };
-    const api = createHumanIK({ loadWasm: () => load(), loadAmmo: async () => ({}) });
+    const api = createHumanIK({ loadWasm: () => load() });
     try {
-        const state = await api.setMode('physics');
-        assert.equal(state.backend, 'ammo');
-        assert.match(state.fallbackReason, /SIMD/);
+        await assert.rejects(api.setMode('physics'), /SIMD 不可用/u);
+        assert.equal(api.getState().enabled, false);
+        assert.match(api.getState().reason, /SIMD 不可用/u);
+        for (const name of ['pbd', 'ammo']) await assert.rejects(api.setMode(name), /仅支持 WASM SIMD/u);
         let resolve;
         load = () => new Promise(done => { resolve = done; });
         const pending = api.setMode('physics');
-        await api.setMode('ammo');
+        api.setEnabled(false);
         resolve(wasm);
         await pending;
-        assert.equal(api.getState().backend, 'ammo');
+        assert.equal(api.getState().mode, null);
         load = async () => wasm;
-        assert.equal((await api.setMode('physics')).backend, 'physics');
+        assert.equal((await api.setMode('physics')).backend, 'wasm-simd');
+        assert.throws(() => api.setEnabled(true, {}), /场景/u);
+        assert.equal(api.getState().enabled, false);
+        assert.equal(api.getState().physics, null);
+        assert.equal(api.getState().targets, 0);
     } finally {
         api.dispose();
         if (original === undefined) delete global.window;

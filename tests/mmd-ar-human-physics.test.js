@@ -4,15 +4,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-let ammoPromise;
-function realAmmo() {
-    ammoPromise ||= require('../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.js')({
-        wasmBinary: fs.readFileSync(path.resolve(__dirname, '../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.wasm')) });
-    return ammoPromise;
-}
+const { measuredDrive, wasm } = require('./helpers/mmd-measured-drive');
 
 test('人体重力缺省关闭，只有显式true开启，面板缺省不勾选', async () => {
-    const { normalizeBodySettings } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
+    const { normalizeBodySettings } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-body-settings.mjs');
     for (const value of [{}, { gravity: false }, { gravity: null }, { gravity: 'true' }]) {
         assert.equal(normalizeBodySettings(value).gravity, false);
     }
@@ -24,10 +19,9 @@ test('人体重力缺省关闭，只有显式true开启，面板缺省不勾选'
 test('真实PMX单点On→Off及全Off静置，重力开关下全身摆幅和角速度收敛', async t => {
     const { makeModel } = require('./helpers/mmd-human-real-pmx');
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
     for (const gravity of [false, true]) for (const semantic of ['none', 'leftWrist', 'leftAnkle', 'head', 'hips']) {
         const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
-        const drive = createHumanPhysicsDrive(await realAmmo(), rig), allocations = drive.getState().allocations;
+        const drive = await measuredDrive(rig), allocations = drive.getState().allocations;
         const node = rig.nodes.find(item => item.semantic === semantic);
         const target = node && { node, target: model.bindings['bones:' + semantic].bone.getWorldPosition(new T.Vector3())
             .add(new T.Vector3(0, 3, 3)), positionState: 'On', rotationState: 'Off' };
@@ -38,11 +32,11 @@ test('真实PMX单点On→Off及全Off静置，重力开关下全身摆幅和角
             for (let frame = 0; frame < 780; frame++) {
                 rig.restore();
                 const poses = drive.step(1 / 60, rig.animatedPoses(), frame < 180 && target ? [target] : [], { gravity });
-                const motion = [...poses.values()].reduce((sum, pose) => sum + pose.omega.lengthSq(), 0);
+                const motion = [...poses.values()].reduce((sum, pose) => sum + pose.angularSpeed ** 2, 0);
                 if (frame >= 180 && frame < 240) earlySpeeds.push(motion);
                 if (frame >= 720) {
                     tail.push(rig.animatedPoses()); tailSpeeds.push(motion);
-                    tailOmega = Math.max(tailOmega, ...[...poses.values()].map(pose => pose.omega.length()));
+                    tailOmega = Math.max(tailOmega, ...[...poses.values()].map(pose => pose.angularSpeed));
                 }
             }
             let span = 0, angle = 0;
@@ -72,9 +66,8 @@ test('真实PMX单点On→Off及全Off静置，重力开关下全身摆幅和角
 test('真实PMX自由骨盆释放后惯性衰减，保持释放的整体位置而不重置身体', async () => {
     const { makeModel } = require('./helpers/mmd-human-real-pmx');
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
     const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
-    const drive = createHumanPhysicsDrive(await realAmmo(), rig);
+    const drive = await measuredDrive(rig);
     const initial = rig.animatedPoses().get(rig.pelvis).position.clone();
     const target = { node: rig.pelvis, target: model.bindings['bones:hips'].bone.getWorldPosition(new T.Vector3())
         .add(new T.Vector3(0, 3, 3)), positionState: 'On', rotationState: 'Off' };
@@ -83,7 +76,7 @@ test('真实PMX自由骨盆释放后惯性衰减，保持释放的整体位置�
         for (let frame = 0; frame < 780; frame++) {
             rig.restore();
             const poses = drive.step(1 / 60, rig.animatedPoses(), frame < 180 ? [target] : [], { gravity: false, freePelvis: true });
-            const speed = Math.max(...[...poses.values()].map(pose => pose.velocity.length()));
+            const speed = Math.max(...[...poses.values()].map(pose => pose.speed));
             if (frame === 180) firstSpeed = speed;
             if (frame === 779) finalSpeed = speed;
             if (frame >= 720) tail.push(rig.animatedPoses());
@@ -128,12 +121,11 @@ test('默认肘铰链超过90度保持真实屈曲，不发生Y轴Euler折返', 
 test('真实米娅无重力手脚头骨盆单点保持10秒，全身位置与转角稳定且骨长不变', async t => {
     const { makeModel } = require('./helpers/mmd-human-real-pmx');
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
     for (const semantic of ['leftWrist', 'leftAnkle', 'head', 'hips']) {
         const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
         const original = JSON.stringify(model.mesh.geometry.userData.MMD);
         const locals = model.bones.map(item => item.bone.position.clone());
-        const drive = createHumanPhysicsDrive(await realAmmo(), rig), allocations = drive.getState().allocations;
+        const drive = await measuredDrive(rig), allocations = drive.getState().allocations;
         const node = rig.nodes.find(item => item.semantic === semantic);
         const goal = model.bindings['bones:' + semantic].bone.getWorldPosition(new T.Vector3()).add(new T.Vector3(0, 3, 3));
         const target = { node, target: goal.clone(), positionState: 'On', rotationState: 'Off' };
@@ -143,7 +135,7 @@ test('真实米娅无重力手脚头骨盆单点保持10秒，全身位置与转
                 rig.restore();
                 const poses = drive.step(1 / 60, rig.animatedPoses(), [target], { gravity: false, freePelvis: false });
                 times.push(drive.getState().frameMs);
-                for (const pose of poses.values()) peakOmega = Math.max(peakOmega, pose.omega.length());
+                for (const pose of poses.values()) peakOmega = Math.max(peakOmega, pose.angularSpeed);
                 if (frame >= 540) tail.push(rig.animatedPoses());
             }
             let positionSpan = 0, angleSpan = 0;
@@ -155,11 +147,24 @@ test('真实米娅无重力手脚头骨盆单点保持10秒，全身位置与转
             // 米制1.6米人体：末秒全部主要骨骼跨度最多2厘米/约3.4度；不能只验目标点或finite。
             assert.ok(positionSpan < 0.02, `${semantic}全身摆幅${positionSpan}m`);
             assert.ok(angleSpan < 0.06, `${semantic}全身角跨度${angleSpan}rad`);
-            assert.ok(peakOmega <= 8.00001, `${semantic}角速度失控${peakOmega}`);
+            // 父链旋转与位置约束都能改变世界朝向，检查每帧可见转角。
+            assert.ok(peakOmega / 60 < Math.PI / 4, `${semantic}角速度失控${peakOmega}`);
             assert.ok(tail.at(-1).get(rig.pelvis).quaternion.angleTo(rig.initial.get(rig.pelvis).quaternion) < 1e-7);
             assert.deepEqual(target.target.toArray(), goal.toArray(), '不可达包络不得改写用户目标');
             const error = model.bindings['bones:' + semantic].bone.getWorldPosition(new T.Vector3()).distanceTo(goal) * rig.metersPerUnit;
-            if (semantic !== 'head') assert.ok(error < 0.02, `${semantic}可达目标误差${error}m`);
+            // On 使用共享 SIMD 牵引验收范围，额外检查脚踝切换到 Hold 后的固定精度。
+            // 头部目标高于伸展极限，验证在关节限位内靠近目标。
+            const tolerance = { head: Math.hypot(3, 3) * rig.metersPerUnit, leftAnkle: 0.035 };
+            assert.ok(error < (tolerance[semantic] ?? 0.02), `${semantic}牵引误差${error}m`);
+            if (semantic === 'leftAnkle') {
+                target.positionState = 'Hold';
+                for (let frame = 0; frame < 60; frame++) {
+                    rig.restore();
+                    drive.step(1 / 60, rig.animatedPoses(), [target], {});
+                }
+                const held = node.bone.getWorldPosition(new T.Vector3()).distanceTo(goal) * rig.metersPerUnit;
+                assert.ok(held < 0.02, `脚踝固定误差${held}m`);
+            }
             model.bones.forEach((item, index) => {
                 if (item.bone !== model.bindings['bones:center'].bone) assert.ok(item.bone.position.distanceTo(locals[index]) < 1e-8);
             });
@@ -175,11 +180,10 @@ test('真实米娅无重力手脚头骨盆单点保持10秒，全身位置与转
 test('真实PMX反复改变单点目标，在30/60/120fps等物理时长下结果一致', async () => {
     const { makeModel } = require('./helpers/mmd-human-real-pmx');
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
     const results = [];
     for (const fps of [30, 60, 120]) {
         const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
-        const drive = createHumanPhysicsDrive(await realAmmo(), rig), node = rig.nodes.find(item => item.semantic === 'leftWrist');
+        const drive = await measuredDrive(rig), node = rig.nodes.find(item => item.semantic === 'leftWrist');
         const initial = model.bindings['bones:leftWrist'].bone.getWorldPosition(new T.Vector3());
         const target = { node, target: initial.clone(), positionState: 'On', rotationState: 'Off' };
         try {
@@ -199,7 +203,7 @@ test('真实PMX反复改变单点目标，在30/60/120fps等物理时长下结�
     }
 });
 
-async function fixture(loadAmmo = realAmmo) {
+async function fixture(loadWasm = async () => wasm) {
     const T = await import('three');
     const { createHumanIK } = await import('../3rd/mmd-ar-test/web-human-ik.mjs');
     const scene = new T.Scene(), mesh = new T.Group(), bones = [], bindings = {};
@@ -229,7 +233,7 @@ async function fixture(loadAmmo = realAmmo) {
         getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 600 }) };
     const camera = new T.PerspectiveCamera(55, 1, 0.1, 50); camera.position.set(0, 1, 4); camera.lookAt(0, 1, 0); camera.updateMatrixWorld();
     globalThis.window ||= { addEventListener() {}, removeEventListener() {} };
-    const controller = createHumanIK({ getScene: () => scene, getCamera: () => camera, canvas, loadAmmo });
+    const controller = createHumanIK({ getScene: () => scene, getCamera: () => camera, canvas, loadWasm });
     const initial = bones.map(bone => ({ position: bone.position.clone(), rotation: bone.quaternion.clone() }));
     const point = key => bindings['bones:' + key].bone.getWorldPosition(new T.Vector3());
     const run = (frames, dt = 1 / 60) => { for (let i = 0; i < frames; i++) controller.apply(model, dt); };
@@ -242,7 +246,7 @@ async function fixture(loadAmmo = realAmmo) {
     return { T, model, controller, bones, bindings, initial, point, run, enable, camera, pointerHandlers, canvas };
 }
 
-test('部位设置连续局部合并，状态快照与输入不能改写内部，切换模式保留设置', async () => {
+test('部位设置连续局部合并，状态快照与输入不能改写内部，重新启用保留设置', async () => {
     const f = await fixture();
     try {
         await f.enable();
@@ -258,8 +262,9 @@ test('部位设置连续局部合并，状态快照与输入不能改写内部�
         assert.equal(snapshot.settings.dampingMultipliers.knee, defaults.knee);
         snapshot.settings.dampingMultipliers.wrist = 2;
         assert.equal(f.controller.getState().settings.dampingMultipliers.wrist, 0.6);
-        await f.controller.setMode('pbd', f.model);
-        await f.controller.setMode('physics', f.model);
+        f.controller.setEnabled(false);
+        f.controller.setEnabled(true, f.model);
+        assert.equal(f.controller.getState().settings.gravity, true);
         assert.equal(f.controller.getState().settings.dampingMultipliers.wrist, 0.6);
     } finally { f.controller.dispose(); }
 });
@@ -379,7 +384,7 @@ test('位置Off仍保留显式旋转驱动，标记立即跟随骨骼；放开�
     } finally { f.controller.dispose(); }
 });
 
-test('真Ammo人体牵引手腕带动躯干、缩小误差且原生分配不随帧增长', async () => {
+test('WASM SIMD 人体牵引手腕带动躯干、缩小误差且原生分配不随帧增长', async () => {
     const f = await fixture();
     try {
         await f.enable(); const c = f.controller;
@@ -398,7 +403,7 @@ test('真Ammo人体牵引手腕带动躯干、缩小误差且原生分配不随�
     } finally { f.controller.dispose(); }
 });
 
-test('真Ammo膝脚多目标产生深屈膝，PMX旋转范围及骨长保持', async () => {
+test('WASM SIMD 膝脚多目标产生深屈膝，PMX旋转范围及骨长保持', async () => {
     const f = await fixture();
     try {
         await f.enable();
@@ -438,7 +443,7 @@ test('On固定目标、Hold拒绝修改、Comply让步，旋转目标产生实�
     } finally { f.controller.dispose(); }
 });
 
-test('骨盆目标移动center，重置/关闭/模式切换恢复全部人体增量', async () => {
+test('骨盆目标移动center，重置/关闭/再次关闭恢复全部人体增量', async () => {
     const f = await fixture();
     try {
         await f.enable(); const c = f.controller;
@@ -450,8 +455,8 @@ test('骨盆目标移动center，重置/关闭/模式切换恢复全部人体增
             assert.ok(bone.quaternion.angleTo(f.initial[index].rotation) < 1e-8);
         });
         c.setTarget('leftHand', f.point('leftWrist').add(new f.T.Vector3(0, 0.2, 0))); f.run(60);
-        await c.setMode('pbd', f.model);
-        assert.equal(c.getState().physics, null); assert.equal(c.getState().targets, 7);
+        c.setEnabled(false);
+        assert.equal(c.getState().physics, null); assert.equal(c.getState().targets, 0);
         f.bones.forEach((bone, index) => assert.ok(bone.quaternion.angleTo(f.initial[index].rotation) < 1e-8));
         c.setEnabled(false); assert.equal(c.getState().targets, 0);
     } finally { f.controller.dispose(); }
@@ -470,22 +475,19 @@ test('相同物理时间在30/60/120fps下保持接近结果', async () => {
     assert.ok(points[1].distanceTo(points[2]) < 0.04, `60/120fps偏差：${points[1].distanceTo(points[2])}`);
 });
 
-test('关闭期间迟到Ammo加载不重新接管，加载失败保留可用PBD', async () => {
+test('关闭期间迟到 WASM 加载不重新接管，加载失败不创建控制点', async () => {
     let complete;
     const f = await fixture(() => new Promise(resolve => { complete = resolve; }));
     try {
         const request = f.controller.setMode('physics', f.model);
-        f.controller.setEnabled(false); complete(await realAmmo()); await request;
-        assert.equal(f.controller.getState().mode, 'pbd'); assert.equal(f.controller.getState().physics, null);
-        f.controller.setEnabled(true, f.model);
-        const oldModelRequest = f.controller.setMode('physics', f.model);
-        f.controller.apply({ ...f.model }); complete(await realAmmo()); await oldModelRequest;
-        assert.equal(f.controller.getState().mode, 'pbd', '迟到初始化重新接管了旧模型');
+        f.controller.setEnabled(false); complete(wasm); await request;
+        assert.equal(f.controller.getState().mode, null);
+        assert.equal(f.controller.getState().physics, null);
         const failure = await fixture(async () => { throw new Error('fixture unavailable'); });
         try {
-            failure.controller.setEnabled(true, failure.model);
-            await assert.rejects(failure.controller.setMode('physics', failure.model), /unavailable/u);
-            assert.equal(failure.controller.getState().mode, 'pbd'); assert.equal(failure.controller.getState().available, true);
+            await assert.rejects(failure.enable(), /unavailable/u);
+            assert.equal(failure.controller.getState().available, false);
+            assert.equal(failure.controller.getState().targets, 0);
         } finally { failure.controller.dispose(); }
     } finally { f.controller.dispose(); }
 });
@@ -493,9 +495,8 @@ test('关闭期间迟到Ammo加载不重新接管，加载失败保留可用PBD'
 test('人体世界释放所有分配并保持原PMX配置', async () => {
     const f = await fixture();
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
     const original = JSON.stringify(f.model.mesh.geometry.userData.MMD), rig = createHumanPhysicsRig(f.model);
-    const drive = createHumanPhysicsDrive(await realAmmo(), rig);
+    const drive = await measuredDrive(rig);
     try { assert.ok(drive.getState().allocations > 0); }
     finally { rig.restore(); drive.dispose(); f.controller.dispose(); }
     assert.equal(drive.getState().allocations, 0); assert.equal(drive.getState().bodyCount, 0);
@@ -594,4 +595,25 @@ test('强档保持与多点对抗在重力下持续稳定并保留PMX限位', as
         }
         assert.equal(f.controller.getState().physics.allocations, allocations);
     } finally { f.controller.dispose(); }
+});
+
+test('步进异常释放控制点并恢复骨架，重新启用建立新世界', async () => {
+    const f = await fixture();
+    const c = f.controller;
+    try {
+        await f.enable();
+        c.setTarget('leftHand', f.point('leftWrist').add(new f.T.Vector3(0, 0.25, 0)));
+        f.run(8);
+        c.poseBinding().rig.animatedPoses = () => { throw new Error('step failed'); };
+        f.run(1);
+        const failed = c.getState();
+        assert.equal(failed.enabled, false);
+        assert.equal(failed.physics, null);
+        assert.equal(failed.targets, 0);
+        assert.match(failed.reason, /step failed/u);
+        f.bones.forEach((bone, i) => assert.ok(bone.quaternion.angleTo(f.initial[i].rotation) < 1e-8));
+        await f.enable();
+        assert.equal(c.getState().physics.backend, 'wasm-simd');
+        assert.equal(c.getState().activeTargets, 0);
+    } finally { c.dispose(); }
 });

@@ -4,15 +4,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-let ammoPromise;
-function realAmmo() {
-    ammoPromise ||= require('../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.js')({
-        wasmBinary: fs.readFileSync(path.resolve(__dirname, '../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.wasm')) });
-    return ammoPromise;
-}
+const { measuredDrive, wasm } = require('./helpers/mmd-measured-drive');
 
 test('分部位默认值具有支撑和活动差异，旧设置可直接使用且各实例字典独立', async () => {
-    const { normalizeBodySettings } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
+    const { normalizeBodySettings } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-body-settings.mjs');
     const settings = normalizeBodySettings();
     assert.ok(settings.dampingMultipliers, '缺少分部位阻尼设置');
     const keys = ['pelvis', 'torso', 'neck', 'head', 'shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle'];
@@ -25,7 +20,7 @@ test('分部位默认值具有支撑和活动差异，旧设置可直接使用�
 });
 
 test('部位阻尼拒绝字符串/非有限值，逐项回退并限幅，不接收未知部位', async () => {
-    const { normalizeBodySettings } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
+    const { normalizeBodySettings } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-body-settings.mjs');
     const defaults = normalizeBodySettings().dampingMultipliers;
     assert.ok(defaults, '缺少分部位阻尼设置');
     for (const invalid of [null, [], 'bad', 1]) {
@@ -39,40 +34,35 @@ test('部位阻尼拒绝字符串/非有限值，逐项回退并限幅，不接�
     input.elbow = 2; assert.equal(result.elbow, 0.8, '保留了输入引用');
 });
 
-test('真实Ammo中较大头部系数确实耗散更多角运动，全局低档不吞掉部位差异', async () => {
-    const { Vector3, Quaternion } = await import('three');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
-    const Ammo = await realAmmo(), speeds = [];
+test('真实 WASM 头部阻尼系数影响目标响应', async () => {
+    const { makeModel } = require('./helpers/mmd-human-real-pmx');
+    const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
+    const { createWasmHumanDrive } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-wasm.mjs');
+    const distances = [];
     for (const head of [0.4, 1.8]) {
-        // 单一自由刚体排除关节/接触差异，验证力矩和原生耗散的真实作用。
-        const node = { semantic: 'head', position: new Vector3(0, 1, 0), quaternion: new Quaternion(),
-            offset: new Vector3(), length: 0, radius: 0.075, mass: 3.5, parentNode: null };
-        const rig = { nodes: [node], pelvis: node, write: () => [], restore() {} };
-        const animated = new Map([[node, { position: node.position.clone(), quaternion: node.quaternion.clone() }]]);
-        const drive = createHumanPhysicsDrive(Ammo, rig), settings = { freePelvis: true, damping: 0.2, dampingMultipliers: { head } };
-        const impulse = new Ammo.btVector3(0, 1, 0);
+        const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
+        const node = rig.nodes.find(item => item.semantic === 'head');
+        const drive = createWasmHumanDrive(wasm, rig);
+        const target = { node, target: rig.targetToWorld(node.position).add(new T.Vector3(0.4, 0, 0)),
+            positionState: 'On', rotationState: 'Off' };
         try {
-            drive.step(0, animated, [], settings).get(node).body.setAngularVelocity(impulse);
-            const allocations = drive.getState().allocations;
-            const pose = drive.step(1 / 90, animated, [], settings).get(node);
-            speeds.push(pose.omega.length());
-            assert.equal(drive.getState().allocations, allocations);
-        } finally { drive.dispose(); Ammo.destroy(impulse); }
+            drive.step(1 / 60, rig.animatedPoses(), [target], { dampingMultipliers: { head } });
+            distances.push(rig.animatedPoses().get(node).position.distanceTo(node.position));
+        } finally { drive.dispose(); }
     }
-    assert.ok(speeds[1] < speeds[0] * 0.8, `部位系数未真正影响耗散：${speeds}`);
+    assert.ok(distances[1] < distances[0], String(distances));
 });
 
 test('真实PMX十组默认系数逐部位牵引保持与Off释放，末段收敛且不增加原生分配', async t => {
     const { makeModel } = require('./helpers/mmd-human-real-pmx');
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
     const { BODY_DAMPING_PARTS } = await import('../3rd/mmd-ar-test/web-human-body-damping.mjs');
     const semantics = ['hips', 'chest', 'neck', 'head', 'leftArm', 'leftElbow', 'leftWrist', 'leftLeg', 'leftKnee', 'leftAnkle'];
     for (const [index, semantic] of semantics.entries()) {
         const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
         const node = rig.nodes.find(item => item.semantic === semantic);
         assert.ok(node, '真实骨架缺少' + semantic);
-        const drive = createHumanPhysicsDrive(await realAmmo(), rig), allocations = drive.getState().allocations;
+        const drive = await measuredDrive(rig), allocations = drive.getState().allocations;
         const target = { node, target: rig.targetToWorld(node.position).add(new T.Vector3(0, 0.4, 0.4)),
             positionState: 'On', rotationState: 'Off' };
         const tail = [], elapsed = []; let heldError = 0, tailOmega = 0;
@@ -85,7 +75,7 @@ test('真实PMX十组默认系数逐部位牵引保持与Off释放，末段收�
                 if (frame === 179) heldError = rig.animatedPoses().get(node).position.distanceTo(rig.targetToLocal(target.target));
                 if (frame >= 540) {
                     tail.push(rig.animatedPoses());
-                    tailOmega = Math.max(tailOmega, ...[...poses.values()].map(pose => pose.omega.length()));
+                    tailOmega = Math.max(tailOmega, ...[...poses.values()].map(pose => pose.angularSpeed));
                 }
             }
             let span = 0;
@@ -106,10 +96,10 @@ test('真实PMX十组默认系数逐部位牵引保持与Off释放，末段收�
 test('全局与部位阻尼范围端点在真实PMX多目标及释放期间保持有界', async () => {
     const { makeModel } = require('./helpers/mmd-human-real-pmx');
     const { createHumanPhysicsRig } = await import('../3rd/mmd-ar-test/web-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive, normalizeBodySettings } = await import('../3rd/mmd-ar-test/web-human-physics-drive.mjs');
+    const { normalizeBodySettings } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-body-settings.mjs');
     for (const damping of [0.2, 2.5]) for (const multiplier of [0.2, 2.5]) {
         const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model);
-        const drive = createHumanPhysicsDrive(await realAmmo(), rig);
+        const drive = await measuredDrive(rig);
         const settings = { damping, dampingMultipliers: Object.fromEntries(Object.keys(normalizeBodySettings().dampingMultipliers).map(key => [key, multiplier])) };
         const targets = ['leftWrist', 'leftAnkle', 'head'].map((semantic, index) => {
             const node = rig.nodes.find(item => item.semantic === semantic);
@@ -124,7 +114,9 @@ test('全局与部位阻尼范围端点在真实PMX多目标及释放期间保�
                 const poses = drive.step(1 / 60, rig.animatedPoses(), targets, settings);
                 for (const pose of poses.values()) {
                     assert.ok([...pose.position.toArray(), ...pose.quaternion.toArray()].every(Number.isFinite));
-                    assert.ok(pose.velocity.length() <= 4.00001 && pose.omega.length() <= 8.00001);
+                    // 世界质心随整条父链移动，约束投影后的可见步幅与内核预测速度分别计量。
+                    assert.ok(pose.speed / 60 < 0.25 && pose.angularSpeed / 60 < Math.PI / 2,
+                        `第${frame}帧质心步幅${pose.speed / 60}m，转角${pose.angularSpeed / 60}rad`);
                 }
             }
             assert.equal(drive.getState().allocations, allocations);

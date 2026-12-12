@@ -7,7 +7,7 @@ const prefix = '../../src/apps/web-mediacenter/ui/public/js/';
 const sourceRoot = path.resolve(__dirname, prefix);
 
 // 只复制共享入口实际依赖的模块。叶子先写入，依赖变动会逐级刷新浏览器缓存。
-async function stageSharedIK(folder, ammoVersion) {
+async function stageSharedIK(folder) {
     const directory = path.join(folder, 'shared-ik');
     const binary = 'vendor/human-ik/human-ik-simd.wasm';
     await fs.mkdir(path.join(directory, path.dirname(binary)), { recursive: true });
@@ -21,9 +21,7 @@ async function stageSharedIK(folder, ammoVersion) {
         source = source.replace(/human-ik-simd\.wasm\?v=\w+/u, 'human-ik-simd.wasm?v=' + binaryHash);
         const imports = new Set([...source.matchAll(/['"]\.\/(mmd-[\w-]+\.mjs)['"]/gu)].map(match => match[1]));
         for (const dependency of imports) {
-            // Ammo 加载器沿用独立页已处理的子目录路径，与 PMX 共用同一个实例。
-            const url = dependency === 'mmd-ammo-physics.mjs'
-                ? '../' + dependency + '?v=' + ammoVersion : './' + dependency + '?v=' + await copy(dependency);
+            const url = './' + dependency + '?v=' + await copy(dependency);
             source = source.replaceAll('./' + dependency, url);
         }
         await fs.writeFile(path.join(directory, file), source);

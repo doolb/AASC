@@ -1,13 +1,13 @@
 import { Quaternion, Vector3 } from 'three';
 import { bodyDamping } from './mmd-human-body-damping.mjs';
-import { normalizeBodySettings } from './mmd-human-physics-drive.mjs';
+import { normalizeBodySettings } from './mmd-human-body-settings.mjs';
 
 const STRIDE = 48;
 const STEP = 1 / 90;
 const DRIVE = { Off: 0, Comply: 0.42, On: 1, Hold: 1.4 };
 let compiled;
 
-// 仅共享编译结果。设备缺少 SIMD、资源未部署或编译失败时由上层选择 Ammo。
+// 仅共享编译结果。加载或编译失败交给控制器提示，下一次启用可以重试。
 export async function loadHumanWasm() {
     if (compiled) return compiled;
     const url = new URL('./vendor/human-ik/human-ik-simd.wasm?v=2', import.meta.url);

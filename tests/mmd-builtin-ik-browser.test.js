@@ -95,17 +95,14 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         assert.equal(await page.evaluate(id => {
             const h = window.DisplayMmd.getHumanInterface(); h.stop('test:lower'); return h.getRequest(id).active;
         }, bounceId), false);
-        for (const [mode, expected] of [['ammo', 'ammo'], ['physics', 'wasm-simd']]) {
-            await page.evaluate(mode => {
-                const select = document.querySelector('#mmdArIKPanel [data-body="mode"]');
-                select.value = mode;
-                select.dispatchEvent(new Event('change', { bubbles: true }));
-            }, mode);
-            await page.waitForFunction(expected => {
-                const ik = window.DisplayMmd.getHumanInterface().getInteractiveIKState();
-                return ik.available && ik.physics?.backend === expected;
-            }, {}, expected);
-        }
+        assert.deepEqual(await page.evaluate(async () => {
+            const api = window.DisplayMmd.getHumanInterface();
+            const panel = document.querySelector('#mmdArIKPanel');
+            let rejected = false;
+            try { await api.setInteractiveIKMode('ammo'); } catch { rejected = true; }
+            return [panel.querySelector('[data-body="mode"]') === null,
+                panel.querySelector('[data-body="backend"]').textContent, api.getInteractiveIKState().physics.backend, rejected];
+        }), [true, 'WASM SIMD 全身 IK', 'wasm-simd', true]);
         assert.deepEqual(errors, []);
     } finally {
         server.closeAllConnections();
@@ -123,7 +120,7 @@ test('独立页构建使用正式 IK 模块和同一份 WASM，所有共享依�
     const folder = path.join(temp, 'shared-ik');
     const digest = data => createHash('sha256').update(data).digest('hex').slice(0, 12);
     try {
-        const adapt = await stageSharedIK(temp, 'test-ammo');
+        const adapt = await stageSharedIK(temp);
         const entry = ['web-human-interface.mjs', 'web-human-ik.mjs'].map(file =>
             adapt(fs.readFileSync(path.join(__dirname, '../3rd/mmd-ar-test', file), 'utf8'))).join('\n');
         assert.doesNotMatch(entry, /\.\.\/\.\.\/src\//u);
@@ -139,7 +136,9 @@ test('独立页构建使用正式 IK 模块和同一份 WASM，所有共享依�
         const binary = 'vendor/human-ik/human-ik-simd.wasm';
         assert.deepEqual(fs.readFileSync(path.join(folder, binary)),
             fs.readFileSync(path.join(__dirname, '../src/apps/web-mediacenter/ui/public/js', binary)));
-        assert.match(fs.readFileSync(path.join(folder, 'mmd-human-ik.mjs'), 'utf8'), /\.\.\/mmd-ammo-physics\.mjs\?v=test-ammo/u);
+        for (const name of fs.readdirSync(folder).filter(name => name.endsWith('.mjs'))) {
+            assert.doesNotMatch(fs.readFileSync(path.join(folder, name), 'utf8'), /mmd-ammo-physics|human-physics-drive|human-ik-pbd/u);
+        }
     } finally {
         await fs.promises.rm(temp, { recursive: true, force: true });
     }

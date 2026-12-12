@@ -36,7 +36,7 @@ async function sampleMotion(page, phase) {
     }); } catch (error) { throw new Error(phase + '：' + error.message); }
 }
 
-test('真实米娅默认关重力、实际拖点与Off释放稳定、多目标和模式/重置回归', {
+test('真实米娅默认关重力、实际拖点与Off释放稳定、多目标和重置回归', {
     skip: !fs.existsSync(CHROME) || !fs.existsSync(path.join(ROOT, 'index.html')), timeout: 600000
 }, async t => {
     const errors = [], transportErrors = [], server = http.createServer((request, response) => {
@@ -76,10 +76,9 @@ test('真实米娅默认关重力、实际拖点与Off释放稳定、多目标�
             await api.physiology.set({ breathing: false, blinking: false });
             await api.gaze.set({ head: false, eyes: false });
         });
-        await page.select('#mmdArIKPanel [data-body="mode"]', 'physics');
-        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().mode === 'physics', { timeout: 20000 });
         await page.waitForFunction(() => !document.querySelector('#mmdArIKPanel [data-ik-action="enable"]').disabled);
         await page.click('#mmdArIKPanel [data-ik-action="enable"]');
+        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().physics?.backend === 'wasm-simd');
         const initial = await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState());
         assert.equal(initial.available, true, initial.reason); assert.equal(initial.targets, 11); assert.ok(initial.physics.bodyCount >= 15);
         assert.equal(initial.settings.strength, 0.85); assert.equal(initial.markerDiameter, 32);
@@ -173,12 +172,9 @@ test('真实米娅默认关重力、实际拖点与Off释放稳定、多目标�
         assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().activeTargets), after.activeTargets);
         await page.click('#mmdArIKPanel [data-ik-action="reset"]');
         assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().activeTargets), 0);
-        assert.deepEqual(await page.$$eval('#mmdArIKPanel [data-body="mode"] option', options => options.map(option => option.value)), ['physics']);
-        // 页面暂时屏蔽PBD；底层切换仍保留，供将来恢复及生命周期回归。
-        await page.evaluate(() => window.DisplayMmd.getHumanInterface().setInteractiveIKMode('pbd'));
-        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().mode === 'pbd');
-        const pbd = await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState());
-        assert.equal(pbd.physics, null); assert.equal(pbd.targets, 7);
+        assert.equal(await page.$('#mmdArIKPanel [data-body="mode"]'), null);
+        await assert.rejects(page.evaluate(() => window.DisplayMmd.getHumanInterface().setInteractiveIKMode('pbd')), /仅支持 WASM SIMD/u);
+        assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().physics.backend), 'wasm-simd');
         await page.waitForFunction(() => !document.querySelector('#mmdArIKPanel [data-ik-action="enable"]').disabled);
         await page.click('#mmdArIKPanel [data-ik-action="enable"]');
         assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().enabled), false);

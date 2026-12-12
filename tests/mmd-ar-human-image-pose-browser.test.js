@@ -55,7 +55,8 @@ test('全身IK唯一图片入口：真ONNX本地识别、预览、自动启用Va
         await page.waitForSelector('[data-pose-panel]');
         assert.equal(await page.$$eval('[data-pose-panel]', elements => elements.length), 1);
         assert.equal(await page.$eval('[data-pose-panel]', element => element.closest('section').id), 'mmdArIKPanel');
-        assert.deepEqual(await page.$$eval('[data-body="mode"] option', elements => elements.map(element => element.value)), ['physics']);
+        assert.equal(await page.$('[data-body="mode"]'), null);
+        assert.equal(await page.$eval('[data-body="backend"]', element => element.textContent), 'WASM SIMD 全身 IK');
         assert.ok(!requests.some(request => request.url.includes('/vendor/pose/')), '图片识别资源不应首屏加载');
         await page.click('#mmdArIKToggle');
         await page.$eval('[data-pose-panel]', element => { element.open = true; });

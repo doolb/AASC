@@ -321,7 +321,11 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
     }
     function avoidArms(mesh, delta, physics) {
         if (mesh !== model?.mesh || !ready || suspended || disposed) return;
+        const driving = interactiveIK.isPhysicsEnabled();
         interactiveIK.apply(model, delta, { targets: mixer.ikTargets() });
+        if (driving && !interactiveIK.isPhysicsEnabled()) {
+            stop(); warning = interactiveIK.getState().reason; wake(); return;
+        }
         // 人体代理在物理世界处理自身碰撞；原几何手臂避让不能再覆写同一批身体骨骼。
         if (interactiveIK.isPhysicsEnabled()) return;
         armAvoidance.apply(model, physics, delta, armAvoidanceEnabled, { paused: helperBound?.enabled.physics === false });
@@ -465,7 +469,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
             wake(); return armAvoidanceEnabled;
         },
         getArmAvoidanceState: () => ({ enabled: armAvoidanceEnabled, ...armAvoidance.getState(),
-            ...(interactiveIK.isPhysicsEnabled() ? { reason: '身体物理模式使用人体代理碰撞；此开关在PBD模式生效' } : {}) }),
+            ...(interactiveIK.isPhysicsEnabled() ? { reason: '身体物理模式使用人体代理碰撞；关闭全身 IK 后此开关生效' } : {}) }),
         setInteractiveIKEnabled(value) {
             const bound = requireModel();
             armAvoidance.restore();
@@ -496,6 +500,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         },
         setInteractiveMarkerDiameter(value) { const result = interactiveIK.setMarkerDiameter(value); wake(); return result; },
         async setInteractiveIKMode(value) {
+            if (value !== 'physics') throw new Error('全身 IK 仅支持 WASM SIMD');
             const bound = requireModel(); armAvoidance.restore();
             const result = await interactiveIK.setMode(value, bound); wake(); return result;
         },
