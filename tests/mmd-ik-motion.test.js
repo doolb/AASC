@@ -355,3 +355,19 @@ test(backend + '30/60fps下半身有实际位移/屈膝，脚保持站姿范围�
     }
 });
 }
+
+test('挥手换腕向、猫爪左右错峰、思考留停顿，回拨采样稳定', async () => {
+    const { model } = await makeModel();
+    const { createBuiltinIKSampler } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-reply-ik-gestures.mjs');
+    const build = name => createBuiltinIKSampler({ name, duration: 4 }, model);
+    const wave = build('挥手'), paw = build('猫爪').plan.frames;
+    const wrist = wave.tracks.find(track => track.key === 'rightHand' && track.property === 'rotation');
+    const times = wave.plan.frames.map(frame => frame.time);
+    const first = wrist.evaluate(times[2]);
+    assert.ok(first[2] * wrist.evaluate(times[3])[2] < 0);
+    assert.deepEqual(wrist.evaluate(times[2]), first);
+    const height = frame => frame.targets.leftHand.position[1] - frame.targets.rightHand.position[1];
+    assert.ok(height(paw[2]) * height(paw[3]) < 0);
+    const thinking = build('思考').plan.frames;
+    assert.ok(thinking[3].time - thinking[2].time > times[3] - times[2]);
+});

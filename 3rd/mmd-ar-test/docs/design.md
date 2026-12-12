@@ -11,3 +11,7 @@
 - [MMD AR 独立测试 APK / HTTPS 网页设计](design/mmd-ar-test-apk.md)
 - [MMD-AR VAM角色接入可行性（待明确，尚未实现）](design/mmd-ar-vam-models.md)
 - [MMD刚体XPBD WebGL2后端设计（测试版已实现）](design/mmd-xpbd-webgl.md)
+
+## 2026-12-12 顶点卡顿恢复
+
+网页启动参数在首次恢复求解器前生效。physics=0 跳过 PMX 和顶点物理，physics=wasm 指定 PGS，ik=0 关闭人体控制，safe=1 同时关闭物理、IK、阴影及 AO，safePhysics=1 兼容原有 Ammo 入口。去除参数恢复原偏好。

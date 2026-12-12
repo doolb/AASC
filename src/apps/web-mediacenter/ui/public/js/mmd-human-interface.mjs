@@ -615,6 +615,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         },
         getInteractiveIKState: () => interactiveIK.getState(),
         setInteractiveIKEnabled(value) {
+            if (value && window.DisplayMmd?.startup?.ikDisabled) throw new Error('本页 URL 已关闭人体 IK');
             const bound = requireModel();
             if (value) { ikMarkersVisible = true; interactiveIK.setMarkersVisible(true); }
             ikWanted = value === true; ikFailure = ''; ikInitialization = null;

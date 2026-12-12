@@ -648,6 +648,7 @@ async function stageTextAssets() {
     const arScriptPath = path.join(GENERATED_ASSETS, 'js/display-mmd-ar.js');
     await fs.writeFile(arScriptPath, WEB_GRAVITY_MODE.addGravityControls(await fs.readFile(arScriptPath, 'utf8')));
   }
+  await fs.cp(path.join(SOURCE_PUBLIC, 'js/vendor/wasm-pgs'), path.join(GENERATED_ASSETS, 'js/vendor/wasm-pgs'), { recursive: true });
   await fs.cp(VENDOR_THREE_SOURCE, path.join(GENERATED_ASSETS, 'js/vendor/three'), { recursive: true });
   const webExpressionLoaderVersion = await require('./web-expressions-build').stageVendor(GENERATED_ASSETS, { webMode: WEB_MODE });
   // MPL表情编码依赖已复制的MMDParser，再生成Worker/UI与入口指纹。
@@ -665,8 +666,13 @@ async function stageTextAssets() {
     await fs.writeFile(physicsPath, WEB_PHYSICS_WIND.addPhysicsWind(
       await fs.readFile(physicsPath, 'utf8'), `../../../web-physics-wind.mjs?v=${windVersion}`));
     const physicsVersion = (await hashFile(physicsPath)).sha256.slice(0, 12);
+    // 初始化模块和构造器必须使用相同的 URL，确保共享已编译的 PGS 实例。
+    const pgsVersion = (await hashFile(path.join(GENERATED_ASSETS, 'js/mmd-wasm-pgs-physics.mjs'))).sha256.slice(0, 12);
+    const animationSource = (await fs.readFile(helperPath, 'utf8'))
+      .replace('mmd-wasm-pgs-physics.mjs', `mmd-wasm-pgs-physics.mjs?v=${pgsVersion}`);
     await fs.writeFile(helperPath, WEB_PHYSICS_LIFECYCLE.addAnimationLifecycle(
-      await fs.readFile(helperPath, 'utf8'), `../animation/MMDPhysics.js?v=${physicsVersion}`));
+      "import { MMDPhysics } from '../animation/MMDPhysics.js';\n" + animationSource,
+      `../animation/MMDPhysics.js?v=${physicsVersion}`));
     await fs.writeFile(helperPath, WEB_PHYSICS_SOLVER.addSolverAnimationHelper(
       await fs.readFile(helperPath, 'utf8'), `../../../web-xpbd-physics.mjs?v=${xpbdPhysicsVersion}`, vertexClothUrl, webglUrl.replace('./', '../../../')));
     await require('./web-human-build').stage(GENERATED_ASSETS, { webMode: WEB_MODE });

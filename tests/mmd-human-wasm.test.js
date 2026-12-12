@@ -130,3 +130,32 @@ test('双手位置和旋转可独立保持，柔顺目标向实际姿态让步',
         assert.ok(rotation.angleTo(prevRotation) > 0.001);
     } finally { drive.dispose(); }
 });
+
+test('手动牵引首步限速，阻尼影响跟随，30/60 帧固定步一致且释放后能重新抓取', async () => {
+    const { drive, rig, node, T, position } = await setup();
+    try {
+        const wrist = node('leftWrist'), start = wrist.position.clone();
+        const target = { node: wrist, positionState: 'On', rotationState: 'Off',
+            target: rig.targetToWorld(start.clone().add(new T.Vector3(-0.12, 0.14, 0.18))) };
+        function sample(fps, frames, damping) {
+            rig.restore();
+            drive.reset();
+            for (let i = 0; i < frames; i++) {
+                rig.restore();
+                drive.step(1 / fps, rig.animatedPoses(), [target], { damping });
+            }
+            return position('leftWrist');
+        }
+        const first = sample(90, 1, 1).distanceTo(start);
+        assert.ok(first > 0 && first < 0.05, String(first));
+        assert.ok(sample(60, 3, 0.3).distanceTo(start) > sample(60, 3, 2.5).distanceTo(start));
+        assert.ok(sample(30, 6, 1).distanceTo(sample(60, 12, 1)) < 1e-5);
+        rig.restore();
+        drive.step(1 / 30, rig.animatedPoses(), []);
+        const current = position('leftWrist');
+        target.target = rig.targetToWorld(start);
+        rig.restore();
+        drive.step(1 / 90, rig.animatedPoses(), [target]);
+        assert.ok(position('leftWrist').distanceTo(current) < 0.05);
+    } finally { drive.dispose(); }
+});

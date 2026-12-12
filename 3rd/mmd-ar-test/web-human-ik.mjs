@@ -379,6 +379,7 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         resizeMarkers();
     }
     function setEnabled(value, model) {
+        if (value && globalThis.window?.DisplayMmd?.startup?.ikDisabled) throw new Error('本页 URL 已关闭人体 IK');
         loadEpoch++; restore(); stopDrag();
         enabled = value === true;
         if (!enabled) {
@@ -392,6 +393,7 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         notifyChange(); return getState();
     }
     async function setMode(value, model = bound) {
+        if (globalThis.window?.DisplayMmd?.startup?.ikDisabled) throw new Error('本页 URL 已关闭人体 IK');
         if (!['pbd', 'physics'].includes(value)) throw new Error('不支持的人体控制模式');
         const epoch = ++loadEpoch;
         if (value === 'physics' && !ammoModule) {

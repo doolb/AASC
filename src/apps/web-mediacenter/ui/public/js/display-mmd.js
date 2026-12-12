@@ -6,6 +6,17 @@
  * 任何动作计划都必须经过 display-mmd-command-adapter.js。
  */
 (function exposeDisplayMmd(root) {
+    // 首次加载前解析，覆盖仅在本页有效，避免恢复顶点偏好后才有机会关物理。
+    const query = typeof URLSearchParams === 'function' ? new URLSearchParams(root.location?.search || '') : null;
+    const safe = query?.get('safe') === '1';
+    const physics = query?.get('physics');
+    const startup = Object.freeze({
+        safe,
+        ikDisabled: safe || query?.get('ik') === '0',
+        physicsEnabled: safe || physics === '0' ? false : physics === 'wasm' ? true : null,
+        solver: safe || physics === '0' || physics === 'wasm' ? 'wasm-pgs'
+            : query?.get('safePhysics') === '1' ? 'ammo' : null
+    });
     const DEFAULT_STATIC_MODEL_FILE = 'default-vroid.vrm.zst';
     const STATIC_MODEL_FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:vrm|glb)(?:\.zst)?$/u;
     const DEFAULT_MMD_RESOURCE_ID = 'miya-default';
@@ -161,7 +172,7 @@
         devicePixelRatio: 1,
         modelReady: false,
         motionPlaybackEnabled: true,
-        physicsEnabled: true,
+        physicsEnabled: startup.physicsEnabled ?? true,
         modelProfile: null,
         pressedPoint: null,
         pointerRect: null,
@@ -572,14 +583,19 @@
                     : current.keyDirection
         });
         if (state.runtime && typeof state.runtime.setLighting === 'function') {
-            state.runtime.setLighting(state.lighting);
+            state.runtime.setLighting(effectiveLighting());
         }
         return getLighting();
     }
 
+    function effectiveLighting() {
+        return startup.safe ? { ...state.lighting, shadowSource: 'none', shadowEnabled: false,
+            keyShadowEnabled: false, pmxAoEnabled: false } : state.lighting;
+    }
+
     function getLighting() {
         return {
-            ...state.lighting,
+            ...effectiveLighting(),
             keyDirection: { ...state.lighting.keyDirection },
             fillDirection: { ...state.lighting.fillDirection },
             rimLights: state.lighting.rimLights.map((rim) => ({ ...rim, direction: { ...rim.direction } })),
@@ -679,11 +695,12 @@
     try {
         const key = 'aasc.display.mmd.physicsSolver.v1', saved = localStorage.getItem(key);
         physicsSolver = normalizePhysicsSolver(saved);
-        if (saved === 'three-xpbd') localStorage.setItem(key, physicsSolver);
+        if (!startup.solver && saved === 'three-xpbd') localStorage.setItem(key, physicsSolver);
     } catch (error) { /* 保留已读取的选择；无法读取时默认Ammo。 */ }
+    if (startup.solver) physicsSolver = normalizePhysicsSolver(startup.solver);
     let physicsConfigurationBusy = false;
     async function setPhysicsSolver(value) {
-        const next = normalizePhysicsSolver(value);
+        const next = normalizePhysicsSolver(startup.solver ?? value);
         if (physicsConfigurationBusy) return false;
         if (next === physicsSolver) return true;
         const previous = physicsSolver;
@@ -707,7 +724,7 @@
         finally { physicsConfigurationBusy = false; }
     }
     async function setPhysicsEnabledBase(enabled) {
-        const nextEnabled = enabled === true;
+        const nextEnabled = startup.physicsEnabled ?? (enabled === true);
         if (nextEnabled === state.physicsEnabled) return true;
         const previousEnabled = state.physicsEnabled;
         state.physicsEnabled = nextEnabled;
@@ -760,7 +777,7 @@
                 state.runtime.setCameraMotionPlaybackEnabled?.(state.cameraMotionPlaybackEnabled === true);
                 state.runtime.setPhysicsSolver?.(physicsSolver);
                 state.runtime.setPhysicsEnabled?.(state.physicsEnabled);
-                state.runtime.setLighting?.(state.lighting);
+                state.runtime.setLighting?.(effectiveLighting());
                 if (state.arCameraSettings) state.runtime.setArCameraSettings?.(state.arCameraSettings);
                 state.runtime.setPhysicsStabilityReference?.(mmdSettings.physicsStabilityReference);
                 state.runtime.setWindSettings?.(mmdSettings.windSettings);
@@ -967,6 +984,7 @@
     }
 
     root.DisplayMmd = Object.freeze({
+        startup,
         setLipSyncExpressions: (token, weights) => state.modelReady && state.runtimeType === 'pmx'
             && state.runtime?.setLipSyncExpressions?.(token, weights),
         getHumanInterface: () => state.modelReady && state.runtimeType === 'pmx' ? state.runtime?.getHumanInterface?.() : null,

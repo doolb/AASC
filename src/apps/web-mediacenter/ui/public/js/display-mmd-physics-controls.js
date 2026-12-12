@@ -42,6 +42,12 @@
             const storageKey = 'aasc.display.mmd.' + setting + '.v1';
             try { input.checked = root.localStorage.getItem(storageKey) !== 'false'; }
             catch (error) { input.checked = true; }
+            const forced = root.DisplayMmd?.startup?.physicsEnabled;
+            if (setting === 'physicsEnabled' && forced != null) {
+                input.checked = forced;
+                input.disabled = true;
+                continue;
+            }
             void apply(input.checked);
             let current = input.checked;
             input.addEventListener('change', async () => {

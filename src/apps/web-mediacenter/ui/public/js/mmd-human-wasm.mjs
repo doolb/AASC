@@ -10,7 +10,7 @@ let compiled;
 // 仅共享编译结果。设备缺少 SIMD、资源未部署或编译失败时由上层选择 Ammo。
 export async function loadHumanWasm() {
     if (compiled) return compiled;
-    const url = new URL('./vendor/human-ik/human-ik-simd.wasm?v=1', import.meta.url);
+    const url = new URL('./vendor/human-ik/human-ik-simd.wasm?v=2', import.meta.url);
     const response = await fetch(url);
     if (!response.ok) throw new Error('人体内核下载失败 HTTP ' + response.status);
     compiled = await WebAssembly.compile(await response.arrayBuffer());
@@ -66,7 +66,7 @@ export function createWasmHumanDrive(module, rig) {
     }
     function updateTargets(seconds, targets, settings) {
         for (const [node, start] of indices) {
-            data[start + 36] = data[start + 37] = 0;
+            data[start + 36] = data[start + 37] = data[start + 39] = 0;
             data[start + 38] = bodyDamping(settings, node.semantic);
         }
         for (const goal of targets) {
@@ -81,6 +81,8 @@ export function createWasmHumanDrive(module, rig) {
                 }
                 rig.targetToLocal(goal.target).toArray(data, start + 28);
                 data[start + 36] = gain * DRIVE[goal.positionState];
+                // drive.w 仅标记手动 On，保持和脚支撑不引入额外延迟。
+                data[start + 39] = !goal.automatic && goal.positionState === 'On' ? 1 : 0;
             }
             if (DRIVE[goal.rotationState]) {
                 if (goal.rotationState === 'Comply') {

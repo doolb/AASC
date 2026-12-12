@@ -15815,3 +15815,9 @@ TTS最终构建进度（2026-10-14）：code-v75.zip 17,721,484字节，SHA256 1
 - ✅ [2026-12-06] 恢复晓晓mode0句界预读/回退、500上限及跨调用引号/括号生命周期。
   - 独立组件新增scanner/状态处理器和本地资源入口；164203条原句界及568417词元轨迹一致，214061条专项在连续/reset双路共428122次句界和调用前后括号状态全部通过。全BMP实际CRT327680值、99特殊词495变体无跳过通过。
   - Python31/Node428、HTTP10/任务6通过；同文本探针前后WAV哈希相同。原请求生产器/DOM及完整服务贯通仍继续，Wine仍默认、CPU仍experimental。设计/伪代码/任务/待办同步；模型/授权/捕获/音频/二进制未提交，未构建或发布Offline产物。
+
+### MMD 安全启动与全身 IK 牵引
+
+- ✅ [2026-12-12] 在 display-mmd.js、display-mmd-physics-controls.js 和人体控制器中加入临时 URL 覆盖。physics=0 关闭 PMX 物理，ik=0 关闭人体 IK，safe=1 同时关闭物理、阴影及 AO，physics=wasm 指定 PGS。
+- ✅ [2026-12-12] solver.cpp、mmd-human-wasm.mjs 和 human-ik-simd.wasm 用 90 Hz 阻尼弹簧限制手动牵引速度，按距离分配上游关节参与。mmd-reply-ik-gestures.mjs 和 mmd-ik-plan.mjs 调整腕向、错峰、躯干和节奏，复用采样区间。
+  - test:mmd-human-ik 14 项、mmd-ik-motion.test.js 15 项、mmd-builtin-ik-browser.test.js 1 项通过。真实 PMX 在 30/60 FPS 下比心、庆祝、鞠躬的 WASM 脚漂移最大 5.97 毫米，未做 Android 真机测帧。服务包待构建。

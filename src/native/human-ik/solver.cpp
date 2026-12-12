@@ -73,6 +73,8 @@ struct Body {
     int parent, hinge;
     float mobility;
     V arm, local, rest, omega, previous, basis, start, end;
+    V guide, guideVelocity;
+    bool guided;
 };
 static Row rows[CAP];
 static Body bones[CAP];
@@ -159,6 +161,7 @@ extern "C" int init(int n, float level) {
             return 0;
         b.mobility = 1.f / (.35f + info[1]);
         b.omega = V{};
+        b.guided = false;
     }
     animate();
     for (int i = 0; i < n; i++)
@@ -168,7 +171,7 @@ extern "C" int init(int n, float level) {
 }
 
 // 对位置约束沿祖先链计算雅可比。躯干质量较大，优先弯曲肘膝，余量再分给肩和脊柱。
-void pull(int i, V point, V diff, float gain, int stop = -1) {
+void pull(int i, V point, V diff, float gain, int stop = -1, float upstream = 1.f) {
     float distance = length(diff);
     if (distance < .00005f)
         return;
@@ -176,7 +179,7 @@ void pull(int i, V point, V diff, float gain, int stop = -1) {
     float weight[CAP];
     bool translate = movable && stop < 0;
     float linear = translate ? .035f : 0, den = .00035f + linear;
-    int first = i;
+    int first = i, depth = 0;
     for (int k = first; k > stop; k = bones[k].parent) {
         auto &b = bones[k];
         V g = rotate(inv(b.basis), cross(point - rows[k].position, dir));
@@ -187,6 +190,8 @@ void pull(int i, V point, V diff, float gain, int stop = -1) {
         }
         gradient[k] = g;
         weight[k] = (!k && !turnable) ? 0 : b.mobility;
+        if (depth++ >= 2)
+            weight[k] *= upstream;
         // 近伸直时径向误差不能沿切向放大，加入与力臂长度相关的正则项。
         V lever = point - rows[k].position;
         den += weight[k] * (dot(g, g) + .32f * dot(lever, lever));
@@ -276,6 +281,29 @@ void bend(int i, V goal, float strength) {
     V target = axisQ(axis, clamp(flex, r.low[axis], r.high[axis]));
     b.local = limited(k, mul(increment(bound(error(target, b.local) * strength, .12f)), b.local));
 }
+// 固定步隐式弹簧。指针跳变时限制引导点速度，沿关节链传力仍由约束求解。
+void guideTarget(int i) {
+    auto &b = bones[i];
+    const auto &r = rows[i];
+    if (!r.drive[3] || !r.drive[0]) {
+        b.guided = false;
+        b.guide = r.goal;
+        return;
+    }
+    if (!b.guided) {
+        b.guide = r.position;
+        b.guideVelocity = V{};
+        b.guided = true;
+    }
+    float frequency = 32.f + 20.f * clamp(r.drive[0], 0, 2);
+    float damping = clamp(.58f + .34f * r.drive[2], .6f, 1.6f);
+    float spring = dt * frequency * frequency;
+    b.guideVelocity = bound((b.guideVelocity + (r.goal - b.guide) * spring) /
+                                (1.f + dt * (2.f * damping * frequency + spring)),
+                            3.5f);
+    b.guide += b.guideVelocity * dt;
+}
+
 extern "C" int step(int steps, int gravity, int freeRoot) {
     if (!count || steps < 0 || steps > 8)
         return -1;
@@ -285,6 +313,8 @@ extern "C" int step(int steps, int gravity, int freeRoot) {
     movable = freeRoot && !base.drive[0];
     turnable = freeRoot || base.drive[1] > 0;
     for (int sub = 0; sub < steps; sub++) {
+        for (int i = 0; i < count; i++)
+            guideTarget(i);
         V old = root;
         if (movable) {
             velocity *= 1.f / (1.f + dt * base.drive[2] * 3);
@@ -292,7 +322,7 @@ extern "C" int step(int steps, int gravity, int freeRoot) {
                 velocity -= Y * (9.81f * dt);
             root += velocity * dt;
         } else if (base.drive[0])
-            root += bound((base.goal - root) * clamp(.23f * base.drive[0]), .028f);
+            root += bound((bones[0].guide - root) * clamp(.23f * base.drive[0]), .028f);
         else
             root = base.base;
         for (int i = 0; i < count; i++) {
@@ -310,7 +340,7 @@ extern "C" int step(int steps, int gravity, int freeRoot) {
         forward();
         for (int i = 1; i < count; i++)
             if (rows[i].drive[0] > 0)
-                bend(i, rows[i].goal, clamp(rows[i].drive[0] * .38f));
+                bend(i, bones[i].guide, clamp(rows[i].drive[0] * .38f));
         for (int pass = 0; pass < 5; pass++) {
             forward();
             for (int z = 0; z < count; z++) {
@@ -318,8 +348,10 @@ extern "C" int step(int steps, int gravity, int freeRoot) {
                 auto &r = rows[i];
                 auto &b = bones[i];
                 // 非显式动画目标在容差内不再反复重算整条骨架。
-                if (i && r.drive[0] > 0 && length(r.goal - r.position) > .00005f) {
-                    pull(b.parent, r.position, r.goal - r.position, clamp(.65f * r.drive[0], 0, .9f));
+                if (i && r.drive[0] > 0 && length(b.guide - r.position) > .00005f) {
+                    // 小范围调整以末端两级关节为主，拉远时逐渐调动肩胸。
+                    float upstream = b.guided ? .55f + .85f * clamp(length(r.goal - r.position) / .18f) : 1.f;
+                    pull(b.parent, r.position, b.guide - r.position, clamp(.65f * r.drive[0], 0, .9f), -1, upstream);
                     forward();
                 }
                 if (r.drive[1] > 0) {

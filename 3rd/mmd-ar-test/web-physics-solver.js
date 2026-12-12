@@ -9,7 +9,7 @@ function once(source, anchor, replacement) {
 
 // THREE刚体后端已移除；旧偏好迁移自写XPBD，TMP14顶点模式使用独立选项。
 function normalizePhysicsSolver(value) {
-    if (['vertex-cloth', 'vertex-cloth-gpu', 'xpbd-webgl'].includes(value)) return value;
+    if (['wasm-pgs', 'vertex-cloth', 'vertex-cloth-gpu', 'xpbd-webgl'].includes(value)) return value;
     return ['xpbd', 'three-xpbd'].includes(value) ? 'xpbd' : 'ammo';
 }
 
@@ -127,7 +127,7 @@ function addSolverDisplay(source) {
 const SOLVER_CONTROL_IDS = Object.freeze(['mmdArPhysicsSolver', 'mmdArPhysicsSolverStatus',
     'mmdArGpuBoneTexture', 'mmdArGpuBoneTextureStatus', ...CLOTH.CLOTH_CONTROL_IDS]);
 const SOLVER_PANEL_HTML = `<label class="mind-basic-field"><span>布料计算</span>
-    <select id="mmdArPhysicsSolver" aria-label="布料计算求解器"><option value="ammo" selected>Ammo（原方式）</option>
+    <select id="mmdArPhysicsSolver" aria-label="布料计算求解器"><option value="wasm-pgs">WASM SIMD（高速 PGS）</option><option value="ammo" selected>Ammo（原方式）</option>
     <option value="xpbd">XPBD（CPU）</option><option value="xpbd-webgl">XPBD（WebGL2）</option><option value="vertex-cloth">顶点布料（CPU）</option><option value="vertex-cloth-gpu">顶点布料 GPU（WebGL2）</option></select></label>
     <p id="mmdArPhysicsSolverStatus" class="mind-basic-note" role="status">Ammo · 等待模型</p>
     <label class="display-mmd-lighting-field"><input id="mmdArGpuBoneTexture" type="checkbox"><span>GPU 物理直连骨骼纹理（仅XPBD WebGL2）</span></label>
@@ -173,9 +173,11 @@ const SOLVER_PANEL_JS = `
         if (!select || !label) return;
         const key = 'aasc.mmdArTest.physicsSolver.v1';
         let timer = null;
+        const startup = window.DisplayMmd?.startup;
         let requested = 'ammo';
         try { const saved = localStorage.getItem(key); requested = saved === 'vertex-cloth-gpu' || new URLSearchParams(location.search).get('safePhysics') === '1' ? 'ammo' : normalizePhysicsSolver(saved); }
         catch (error) { /* 存储受限按原方式启动。 */ }
+        requested = startup?.solver ?? requested;
         const update = () => {
             const human = window.DisplayMmd?.getHumanInterface?.();
             if (avoidanceRow) avoidanceRow.hidden = !human;
@@ -213,7 +215,7 @@ const SOLVER_PANEL_JS = `
                             : state.directActive ? 'GPU直连生效 · 本帧完整读回 0 · 累计按需/兼容读回 ' + Number(state.readbacks || 0)
                                 : '同步兼容 · ' + (state.directCompatibilityReason || state.directReason || state.fallbackReason || '等待直连帧');
             }
-            const name = { ammo: 'Ammo', xpbd: 'XPBD（CPU）', 'xpbd-webgl': 'XPBD（WebGL2）', 'vertex-cloth': '顶点布料CPU', 'vertex-cloth-gpu': '顶点布料GPU' }[solver] || 'Ammo';
+            const name = { ammo: 'Ammo', 'wasm-pgs': 'WASM SIMD（高速 PGS）', xpbd: 'XPBD（CPU）', 'xpbd-webgl': 'XPBD（WebGL2）', 'vertex-cloth': '顶点布料CPU', 'vertex-cloth-gpu': '顶点布料GPU' }[solver] || 'Ammo';
             const particleInfo = ['vertex-cloth', 'vertex-cloth-gpu'].includes(solver) ? ' · ' + state?.particleCount + ' 粒子 / ' + state?.constraintCount + ' 约束' : '';
             label.textContent = !state?.active ? name + ' · 物理未运行'
                 : name + ' · ' + state.bodyCount + ' 个刚体'
@@ -237,7 +239,7 @@ const SOLVER_PANEL_JS = `
             } catch (error) {
                 update(); label.textContent += ' · ' + (error.message || '切换失败');
                 console.warn('[MmdArTest] 切换布料计算失败:', error);
-            } finally { select.disabled = false; if (toggle) toggle.disabled = false; }
+            } finally { select.disabled = !!startup?.solver; if (toggle) toggle.disabled = startup?.physicsEnabled != null; }
         };
         select.addEventListener('change', () => apply(normalizePhysicsSolver(select.value), true));
         // 基准保存模块在本段之后绑定事件，微任务等待其更新当前实例及输出，再同步状态行。

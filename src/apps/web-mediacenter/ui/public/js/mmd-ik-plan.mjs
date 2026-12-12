@@ -86,22 +86,29 @@ export function createIKSampler(source, model, parameters = {}) {
     const plan = parseIKSource(source, { ikTargets: available, morphs: model.morphs });
     const cycle = parameters.duration ?? plan.duration, count = parameters.count ?? 1;
     if (!Number.isFinite(cycle) || cycle < 0.2 || cycle > 15 || !Number.isInteger(count) || count < 1 || count > 8) throw new Error('IK动作时长或次数无效');
-    const interpolate = (time, read) => {
-        const t = Math.min(plan.duration, Math.max(0, (time >= cycle * count ? cycle : time % cycle) / cycle * plan.duration));
-        const index = Math.max(1, plan.frames.findIndex(frame => frame.time >= t));
-        const a = plan.frames[index - 1], b = plan.frames[index];
-        const fraction = Math.max(0, Math.min(1, (t - a.time) / (b.time - a.time)));
-        const blend = fraction * fraction * (3 - 2 * fraction), first = read(a), next = read(b);
-        return first.map((value, axis) => value + (next[axis] - value) * blend);
+    // 同一时刻各轨共享区间和权重，倒播、跳帧和循环回绕时重新定位。
+    let lastTime = NaN, index = 1, blend = 0;
+    const evaluator = values => time => {
+        if (time !== lastTime) {
+            lastTime = time;
+            const t = Math.min(plan.duration, Math.max(0, (time >= cycle * count ? cycle : time % cycle) / cycle * plan.duration));
+            while (index > 1 && plan.frames[index - 1].time >= t) index--;
+            while (index < plan.frames.length - 1 && plan.frames[index].time < t) index++;
+            const a = plan.frames[index - 1], b = plan.frames[index];
+            const fraction = Math.max(0, Math.min(1, (t - a.time) / (b.time - a.time)));
+            blend = fraction * fraction * (3 - 2 * fraction);
+        }
+        const next = values[index];
+        return values[index - 1].map((value, axis) => value + (next[axis] - value) * blend);
     };
     const tracks = [];
     for (const [key, channels] of Object.entries(plan.frames[0].targets)) {
         for (const property of Object.keys(channels)) tracks.push({ kind: 'ik', key, property,
             index: model.bindings['bones:' + IK_TARGET_BONES[key]].index,
-            evaluate: time => interpolate(time, frame => frame.targets[key][property]) });
+            evaluate: evaluator(plan.frames.map(frame => frame.targets[key][property])) });
     }
     for (const name of Object.keys(plan.frames[0].morphs)) tracks.push({ kind: 'morph',
         index: model.morphs.find(item => item.name === name).index,
-        evaluate: time => interpolate(time, frame => [frame.morphs[name]]) });
+        evaluate: evaluator(plan.frames.map(frame => [frame.morphs[name]])) });
     return { duration: cycle * count, tracks, warnings: [], format: 'ik-targets', plan };
 }

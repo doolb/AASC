@@ -223,3 +223,59 @@ test('正式人体物理在真实PMX骨架上求解并完整释放Ammo分配', a
     } finally { drive.dispose(); }
     assert.equal(drive.getState().allocations, 0); assert.equal(drive.getState().disposed, true);
 });
+
+test('首载 URL 覆盖物理和光照，不改写偏好，受限存储也支持安全入口', async () => {
+    const vm = require('node:vm');
+    const launch = (search, blocked = false) => {
+        const window = { location: { search } }, writes = [];
+        const localStorage = {
+            getItem() { if (blocked) throw new Error('禁止存储'); return 'vertex-cloth'; },
+            setItem(key) { writes.push(key); }
+        };
+        const context = vm.createContext({ window, URLSearchParams, localStorage, console });
+        for (const file of ['display-mmd-settings.js', 'display-mmd.js']) {
+            const source = readSource('src/apps/web-mediacenter/ui/public/js/' + file);
+            vm.runInContext(source.split("\nimport('./mmd-lipsync-ui.mjs")[0], context);
+        }
+        assert.deepEqual(writes, []);
+        return window.DisplayMmd;
+    };
+    const off = launch('?physics=0');
+    await off.setPhysicsEnabled(true);
+    assert.equal(off.getState().physicsEnabled, false);
+    assert.equal(off.startup.ikDisabled, false);
+    const safe = launch('?physics=wasm&safe=1', true);
+    safe.setLighting({ shadowSource: 'key', keyShadowEnabled: true, pmxAoEnabled: true });
+    assert.equal(safe.getLighting().shadowEnabled, false);
+    assert.equal(safe.getLighting().pmxAoEnabled, false);
+    assert.equal(safe.getState().physicsEnabled, false);
+    assert.equal(safe.startup.ikDisabled, true);
+    const wasm = launch('?physics=wasm&ik=0');
+    await wasm.setPhysicsEnabled(false);
+    assert.equal(wasm.getState().physicsEnabled, true);
+    assert.equal(wasm.getPhysicsSolver(), 'wasm-pgs');
+    assert.equal(wasm.startup.ikDisabled, true);
+    assert.equal(launch('').startup.physicsEnabled, null);
+});
+
+test('禁用人体 IK 时正式和独立控制器均跳过求解器加载', async () => {
+    const original = global.window;
+    global.window = { DisplayMmd: { startup: { ikDisabled: true } }, addEventListener() {}, removeEventListener() {} };
+    try {
+        for (const file of ['../src/apps/web-mediacenter/ui/public/js/mmd-human-ik.mjs', '../3rd/mmd-ar-test/web-human-ik.mjs']) {
+            const { createHumanIK } = await import(file);
+            let loads = 0;
+            const load = async () => { loads++; return {}; };
+            const api = createHumanIK({ loadWasm: load, loadAmmo: load });
+            try {
+                assert.throws(() => api.setEnabled(true), /URL/);
+                await assert.rejects(api.setMode('physics'), /URL/);
+                assert.equal(api.getState().enabled, false);
+                assert.equal(loads, 0);
+            } finally { api.dispose(); }
+        }
+    } finally {
+        if (original === undefined) delete global.window;
+        else global.window = original;
+    }
+});

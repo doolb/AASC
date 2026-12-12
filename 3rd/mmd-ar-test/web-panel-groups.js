@@ -565,7 +565,9 @@ const WEB_PANEL_GROUP_JS = `
       const storageKey = 'aasc.mmdArTest.physicsEnabled.v1';
       let enabled = true;
       try { enabled = localStorage.getItem(storageKey) !== 'false'; } catch (error) { /* 隐私模式按默认值运行。 */ }
-      toggle.checked = enabled;
+      const forced = window.DisplayMmd?.startup?.physicsEnabled;
+      toggle.checked = forced ?? enabled;
+      if (forced != null) { toggle.disabled = true; return; }
       window.DisplayMmd?.setPhysicsEnabled?.(enabled);
       toggle.addEventListener('change', async () => {
         toggle.disabled = true;

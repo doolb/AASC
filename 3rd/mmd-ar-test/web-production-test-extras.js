@@ -7,8 +7,26 @@ const once = (source, anchor, replacement) => {
 };
 
 function addClothSupport(source, operation, args) {
+    source = source.replace("function normalizePhysicsSolver() { return 'wasm-pgs'; }",
+        "function normalizePhysicsSolver(value) { return ['ammo', 'xpbd', 'xpbd-webgl', 'wasm-pgs'].includes(value) ? value : 'ammo'; }");
     source = source.replace('function normalizePhysicsSolver(value) {',
         "function normalizePhysicsSolver(value) {\n    if (['vertex-cloth', 'vertex-cloth-gpu'].includes(value)) return value;");
+    // 正式版只保留 PGS。测试副本按本次选择初始化后端，切 VMD 时也沿用同一求解器。
+    if (operation === 'addSolverHelper' && source.includes('await ensureWasmPgsPhysics();')) {
+        source = once(source, 'await ensureWasmPgsPhysics();',
+            "if (physicsSolver === 'wasm-pgs') await ensureWasmPgsPhysics();\n        else if (!['xpbd', 'xpbd-webgl'].includes(physicsSolver)) await ensurePhysics();");
+        source = once(source, "physicsSolver: 'wasm-pgs', physics: true", 'physics: true');
+    }
+    if (operation === 'addSolverRuntime' && source.includes('ensurePhysics: ensureWasmPgsPhysics')) {
+        source = "import { ensureWasmPgsPhysics } from './mmd-wasm-pgs-physics.mjs';\n" +
+            once(source, "ensurePhysics: ensureWasmPgsPhysics, physicsEnabled: physicsEnabled, physicsSolver: 'wasm-pgs'",
+                "ensurePhysics: physicsSolver === 'wasm-pgs' ? ensureWasmPgsPhysics : ensureAmmoPhysics, physicsEnabled, physicsSolver");
+    }
+    if (operation === 'addSolverAnimationHelper' && source.includes('return new WasmPgsPmxPhysics(')) {
+        source = `import { XpbdPmxPhysics } from '${args[0]}';\n` +
+            once(source, 'return new WasmPgsPmxPhysics(', `const Solver = { ammo: MMDPhysics, xpbd: XpbdPmxPhysics }[params.physicsSolver] || WasmPgsPmxPhysics;
+        return new Solver(`);
+    }
     const handlers = {
         addSolverHelper: text => text.replace("physics.engine === 'xpbd'", "physics.engine === 'xpbd' || ['vertex-cloth', 'vertex-cloth-gpu'].includes(physics.engine)"),
         addSolverAnimationHelper: text => `import { VertexClothPmxPhysics } from '${args[1]}';\n` +
