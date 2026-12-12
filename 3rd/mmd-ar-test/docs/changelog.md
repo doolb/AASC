@@ -8,3 +8,9 @@
 
 - ✅ [2026-12-12] web-panel-groups.js、web-physics-solver.js、web-human-ik.mjs 在首载采用共享 URL 选项，build.js 与 web-production-test-extras.js 保留求解器选择并统一 PGS 模块指纹。
   - Chromium 预存 vertex-cloth 后验证 safe=1、physics=0、physics=wasm&ik=0 和 safePhysics=1。安全模式模型就绪后物理未运行，IK 加载被拦截，保留原偏好。独立网页脚本在临时目录生成并通过语法检查，复用已构建的 Blender 模块。测试服务器提示 AR 定位图不可用，未验证定位。
+
+### 独立页共用人体物理和内置动作
+
+- ✅ [2026-12-12] web-human-build.js 和 web-shared-ik-build.js 按依赖复制正式动作、混合器、人体内核和 WASM。web-human-interface.mjs、web-human-model.mjs 和 web-human-ik.mjs 保留图片姿态及本地动作优先级，内置动作按需启用全身 IK。web-human-ik-ui.mjs 和 web-human-ik-mode.mjs 支持切换 WASM SIMD 与 Ammo。
+  - web-mpl-ui.mjs、web-reply-ui.mjs 按实际格式预览及下载。独立页真实浏览器检查 28 个动作、点击挥手、比心、庆祝、脚部支撑、暂停、取消和双后端切换。比心、猫爪、猫咪撒娇、晚安、开心和赞同的自动动作与编辑器计划逐帧一致。
+  - test:mmd-production:independent 独立运行通过。临时目录重新生成页面脚本并复用本机模型与 Blender 模块，mmd-builtin-ik-browser.test.js 的真实面板和依赖指纹两项通过。未做手机测帧或 APK 发布。

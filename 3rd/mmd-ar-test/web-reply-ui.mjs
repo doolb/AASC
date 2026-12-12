@@ -94,7 +94,7 @@ function initReply() {
         const current = () => !closed && !document.hidden && request === sourceRequest
             && human === api()?.getHumanInterface?.() && token === human?.getState?.().token
             && revision === editor.getSourceRevision();
-        sourceStatus('正在读取' + name + '的MPL源码…');
+        sourceStatus('正在读取' + name + '的动作源码…');
         try {
             const source = await getAdvancedMpl(options, human, serverActions);
             // 新选择、用户输入和模型token均高于迟到结果；替换完整代码，不拼接多个main块。

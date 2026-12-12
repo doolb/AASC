@@ -5,19 +5,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const puppeteer = require('puppeteer-core');
-const root = path.resolve(__dirname, '../3rd/mmd-ar-test/web-dist');
-const formal = path.resolve(__dirname, '../src/apps/web-mediacenter/ui/public/js');
+const root = process.env.AASC_MMD_TEST_WEB_ROOT || path.resolve(__dirname, '../3rd/mmd-ar-test/web-dist');
 
 test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚锚定、暂停与取消', {
-    timeout: 120000, skip: !fs.existsSync('/usr/bin/chromium') || !fs.existsSync(path.join(root, 'index.html'))
+    timeout: 210000, skip: !fs.existsSync('/usr/bin/chromium') || !fs.existsSync(path.join(root, 'index.html'))
 }, async () => {
     const errors = [];
     const server = http.createServer((request, response) => {
         const relative = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).slice(1) || 'index.html';
-        // 仅测试服务覆盖Human装配；正式模板原样提供，不改变独立实验页的默认实现或产物。
-        const alias = relative === 'js/web-human-interface.mjs' ? 'mmd-human-interface.mjs'
-            : (relative.startsWith('js/mmd-') || relative.startsWith('js/vendor/human-ik/')) ? relative.slice(3) : null;
-        const directory = alias ? formal : root, file = path.resolve(directory, alias || relative);
+        // 只提供独立页原始文件，防止测试替换正式模块后掩盖实际装配错误。
+        const directory = root, file = path.resolve(directory, relative);
         if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
             response.writeHead(404).end(); return;
         }
@@ -38,17 +35,26 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.DisplayMmd?.setLighting);
         await page.evaluate(() => window.DisplayMmd.setLighting({ pmxAoEnabled: false, keyShadowEnabled: false, shadowSource: 'none' }));
-        await page.waitForFunction(() => window.DisplayMmd?.getHumanInterface()?.getState().ready, { timeout: 90000 });
-        await page.evaluate(async () => { const h = window.DisplayMmd.getHumanInterface(); await h.setInteractiveIKMode('physics'); h.setInteractiveIKEnabled(true); });
-        assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().physics.backend), 'wasm-simd');
+        await page.waitForFunction(() => window.DisplayMmd?.getHumanInterface()?.getState().ready, { timeout: 125000 });
+        // 从实际按钮启动，覆盖独立页目录、回复播放器和按需加载路径。
+        const templates = await page.evaluate(() => {
+            const h = window.DisplayMmd.getHumanInterface();
+            const buttons = [...document.querySelectorAll('[data-builtin-actions] [data-advanced]')];
+            return buttons.map(button => JSON.parse(h.mpl.advancedSource({ name: button.dataset.advanced })).format);
+        });
+        assert.deepEqual(templates, Array(28).fill('ik-targets'));
+        await page.evaluate(() => document.querySelector('[data-advanced="挥手"]').click());
+        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().physics?.backend === 'wasm-simd');
+        await page.waitForFunction(() => document.querySelector('#mmdArMplSource').value.trimStart().startsWith('{'));
+        await page.evaluate(() => window.MmdArReplyPreview.stop());
         const initial = await page.evaluate(async () => {
             const h = window.DisplayMmd.getHumanInterface();
             window.DisplayMmd.setMotionPlaybackEnabled(false);
             const hand = h.getInteractiveIKState().controls.find(c => c.key === 'leftHand');
             const controls = h.getInteractiveIKState().controls.map(c => ({ key: c.key, position: c.achieved }));
             window.builtinClock = 0;
-            const prepared = await h.prepare({ action: '比心', duration: 4, strength: 0.7, owner: 'test:builtin' });
-            const request = h.startPrepared(prepared, { owner: 'test:builtin', clock: () => window.builtinClock });
+            const request = await h.perform({ action: '比心', duration: 4, strength: 0.7, owner: 'test:builtin',
+                clock: () => window.builtinClock });
             return { y: hand.achieved[1], id: request.id, controls,
                 source: JSON.parse(h.mpl.advancedSource({ name: '比心' })).format };
         });
@@ -74,8 +80,8 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         }, initial.id), false);
         const bounceId = await page.evaluate(async () => {
             const h = window.DisplayMmd.getHumanInterface(); window.builtinClock = 0;
-            const prepared = await h.prepare({ action: '庆祝', duration: 4, strength: 0.7, owner: 'test:lower' });
-            return h.startPrepared(prepared, { owner: 'test:lower', clock: () => window.builtinClock }).id;
+            return (await h.perform({ action: '庆祝', duration: 4, strength: 0.7, owner: 'test:lower',
+                clock: () => window.builtinClock })).id;
         });
         await page.evaluate(() => { window.builtinClock = 1.52; });
         await page.waitForFunction(({ baseline, height }) => {
@@ -89,6 +95,17 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         assert.equal(await page.evaluate(id => {
             const h = window.DisplayMmd.getHumanInterface(); h.stop('test:lower'); return h.getRequest(id).active;
         }, bounceId), false);
+        for (const [mode, expected] of [['ammo', 'ammo'], ['physics', 'wasm-simd']]) {
+            await page.evaluate(mode => {
+                const select = document.querySelector('#mmdArIKPanel [data-body="mode"]');
+                select.value = mode;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            }, mode);
+            await page.waitForFunction(expected => {
+                const ik = window.DisplayMmd.getHumanInterface().getInteractiveIKState();
+                return ik.available && ik.physics?.backend === expected;
+            }, {}, expected);
+        }
         assert.deepEqual(errors, []);
     } finally {
         server.closeAllConnections();
@@ -96,5 +113,34 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         const timer = setTimeout(() => browser?.process()?.kill('SIGKILL'), 5000);
         try { await browser?.close(); } finally { clearTimeout(timer); }
         await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('独立页构建使用正式 IK 模块和同一份 WASM，所有共享依赖的指纹对应文件内容', async () => {
+    const { stageSharedIK } = require('../3rd/mmd-ar-test/web-shared-ik-build');
+    const { createHash } = require('node:crypto');
+    const temp = await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(), 'mmd-shared-ik-'));
+    const folder = path.join(temp, 'shared-ik');
+    const digest = data => createHash('sha256').update(data).digest('hex').slice(0, 12);
+    try {
+        const adapt = await stageSharedIK(temp, 'test-ammo');
+        const entry = ['web-human-interface.mjs', 'web-human-ik.mjs'].map(file =>
+            adapt(fs.readFileSync(path.join(__dirname, '../3rd/mmd-ar-test', file), 'utf8'))).join('\n');
+        assert.doesNotMatch(entry, /\.\.\/\.\.\/src\//u);
+        for (const file of ['mmd-human-ik.mjs', 'mmd-reply-ik-gestures.mjs', 'mmd-ik-plan.mjs', 'mmd-human-mixer.mjs']) {
+            assert.ok(entry.includes('./shared-ik/' + file + '?v=' + digest(fs.readFileSync(path.join(folder, file)))));
+        }
+        for (const file of fs.readdirSync(folder).filter(name => name.endsWith('.mjs'))) {
+            const code = fs.readFileSync(path.join(folder, file), 'utf8');
+            for (const [, dependency, hash] of code.matchAll(/['"]\.\/([\w/-]+\.(?:mjs|wasm))(?:\?v=(\w+))?['"]/gu)) {
+                assert.equal(hash, digest(fs.readFileSync(path.join(folder, dependency))), dependency);
+            }
+        }
+        const binary = 'vendor/human-ik/human-ik-simd.wasm';
+        assert.deepEqual(fs.readFileSync(path.join(folder, binary)),
+            fs.readFileSync(path.join(__dirname, '../src/apps/web-mediacenter/ui/public/js', binary)));
+        assert.match(fs.readFileSync(path.join(folder, 'mmd-human-ik.mjs'), 'utf8'), /\.\.\/mmd-ammo-physics\.mjs\?v=test-ammo/u);
+    } finally {
+        await fs.promises.rm(temp, { recursive: true, force: true });
     }
 });

@@ -493,6 +493,29 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         }
         handle.active = true; selected = key; notifyChange(); return getState();
     }
+    // 图片拟合可在异步任务结束时核对绑定，全部目标校验完再一次性提交。
+    function poseBinding() {
+        if (!enabled || mode !== 'physics' || !bodyRig || !bodyDrive) return null;
+        return { model: bound, rig: bodyRig };
+    }
+    function submitPoseTargets(targets) {
+        const proposed = targets.map(target => ({ ...target, handle: handles.find(handle => handle.key === target.key) })).filter(target => target.handle);
+        if (new Set(proposed.map(item => item.handle)).size < 3) throw new Error('当前模型可用的图片姿态控制点不足');
+        for (const { position, rotation } of proposed) {
+            if (position?.length !== 3 || !position.every(Number.isFinite)) throw new Error('图片姿态目标位置无效');
+            if (rotation && (rotation.length !== 4 || !rotation.every(Number.isFinite) || Math.hypot(...rotation) < 1e-8))
+                throw new Error('图片姿态目标旋转无效');
+        }
+        stopDrag();
+        for (const handle of handles) { handle.positionState = 'Off'; handle.rotationState = 'Off'; handle.active = false; }
+        for (const target of proposed) {
+            const handle = target.handle;
+            handle.target.fromArray(target.position); handle.positionState = 'On'; handle.active = true;
+            if (target.rotation) { handle.targetRotation.fromArray(target.rotation).normalize(); handle.rotationState = 'On'; }
+        }
+        state = { ...state, unreachable: 0, reason: '' };
+        selected = proposed[0].key; updateMarkers(); notifyChange(); return getState();
+    }
     function setMarkerDiameter(value) {
         markerDiameter = normalizeMarkerDiameter(value); resizeMarkers(); notifyChange(); return getState();
     }
@@ -524,7 +547,7 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
     window.addEventListener('pointercancel', pointerUp, true);
 
     return {
-        apply, restore, reset, resetTargets, setEnabled, setMode, setBodySettings, setTargetState, setTarget, setMarkerDiameter, setMarkersVisible, getState,
+        apply, restore, reset, resetTargets, setEnabled, setMode, setBodySettings, setTargetState, setTarget, setMarkerDiameter, setMarkersVisible, getState, poseBinding, submitPoseTargets,
         isPhysicsEnabled: () => enabled && mode === 'physics' && bodyDrive !== null,
         isAvailable: () => state.available,
         hasManualTargets: () => handles.some(handle => handle.active) || !!drag,

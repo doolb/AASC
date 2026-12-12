@@ -10,7 +10,8 @@ const ROOT = process.env.AASC_MMD_TEST_WEB_ROOT || path.resolve(__dirname, '../3
 const CHROME = '/usr/bin/chromium';
 
 test('真实米娅默认待机、动态服务器动作、原时长/本地优先与物理开关刷新/后端重建', {
-    skip: !fs.existsSync(CHROME) || !fs.existsSync(path.join(ROOT, 'index.html')), timeout: 300000
+    // 包含首载、刷新和切换求解器三次装配，分别保留软件渲染的加载预算。
+    skip: !fs.existsSync(CHROME) || !fs.existsSync(path.join(ROOT, 'index.html')), timeout: 480000
 }, async () => {
     const errors = [], timing = [];
     const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'aasc-mmd-source-download-'));
@@ -44,11 +45,15 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
                 console.log('浏览器诊断：', message.text());
             }
         });
+        // 软件渲染使用与独立 IK 实机模型用例相同的画布比例，保留完整的物理与动作流程。
+        await page.evaluateOnNewDocument(() => {
+            localStorage.setItem('aasc.mmdArTest.render.v1', JSON.stringify({ canvasScale: 0.25, taaEnabled: false }));
+        });
         await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
         const ready = async () => {
             await page.waitForFunction(() => window.DisplayMmd?.setLighting);
             await page.evaluate(() => window.DisplayMmd.setLighting({ pmxAoEnabled: false, keyShadowEnabled: false }));
-            try { await page.waitForFunction(() => window.DisplayMmd?.getHumanInterface?.()?.getState().ready, { timeout: 90000 }); }
+            try { await page.waitForFunction(() => window.DisplayMmd?.getHumanInterface?.()?.getState().ready, { timeout: 125000, polling: 500 }); }
             catch (error) {
                 console.log('初始化诊断：', await page.evaluate(() => ({ display: window.DisplayMmd?.getState(),
                     humanReady: window.DisplayMmd?.getHumanInterface?.()?.getState().ready,
@@ -56,7 +61,7 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
                 throw error;
             }
             // Human绑定可能早于基础VMD加载完成；等模型可见后再验证默认姿态并截图。
-            await page.waitForFunction(() => window.DisplayMmd.getState().modelReady && window.DisplayMmd.getState().visible, { timeout: 90000 });
+            await page.waitForFunction(() => window.DisplayMmd.getState().modelReady && window.DisplayMmd.getState().visible, { timeout: 125000, polling: 500 });
         };
         await ready();
         assert.match(await page.evaluate(() => window.DisplayMmd.getModelProfile().motionUrl), /miya-idle\.vmd$/u);
@@ -91,10 +96,10 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
         assert.deepEqual(catalogSymbols.events.map(event => event.name), ['比心', '猫爪', '猫咪撒娇', '比心', '开心', '摊手']);
         await page.evaluate(() => {
             window.__emojiOriginalMpl = window.MmdArMplPlayback; window.__emojiRuns = [];
-            // 仍调用真实Human/Worker，只观察自动按钮实际编译结果，随后与编辑器预览逐字节比较。
+            // 记录独立页面板提交给混合器的真实计划，与编辑器预览逐帧比对。
             window.MmdArMplPlayback = Object.freeze({ ...window.__emojiOriginalMpl, async perform(event, owner) {
                 const result = await window.__emojiOriginalMpl.perform(event, owner);
-                window.__emojiRuns.push({ name: event.name, buffer: result.buffer, warnings: result.warnings });
+                window.__emojiRuns.push({ name: event.name, plan: result.plan, warnings: result.warnings });
                 return result;
             } });
             for (const [key, value] of [['duration', 2.4], ['strength', 0.4], ['count', 2]]) {
@@ -137,13 +142,13 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
                 const exactSource = source === human.mpl.advancedSource({ name, duration: 2.4, strength: 0.4, count: 2 });
                 const actual = window.__emojiRuns.find(run => run.name === name);
                 const preview = await window.MmdArMplPlayback.play(source, 'browser:emoji-source', true);
-                const before = new Uint8Array(actual.buffer), after = new Uint8Array(preview.buffer);
-                const identical = before.length > 0 && before.length === after.length && before.every((byte, index) => byte === after[index]);
+                const identical = actual.plan?.format === 'ik-targets' && JSON.stringify(actual.plan) === source
+                    && JSON.stringify(preview.plan) === source;
                 await window.MmdArMplPlayback.stop(); await window.MmdArReplyPreview.stop();
-                return { exactSource, identical, bytes: before.length, warnings: actual.warnings };
+                return { exactSource, identical, frames: actual.plan.frames.length, warnings: actual.warnings };
             }, name);
             assert.ok(comparison.exactSource && comparison.identical, name + '实际播放与编辑预览不一致');
-            console.log('Emoji自动源码与真实Worker一致：', name, JSON.stringify(comparison));
+            console.log('Emoji 自动动作与源码预览一致：', name, JSON.stringify(comparison));
         }
         // 延迟服务器源码期间快切、输入和停止，都必须保留较新的编辑状态。
         sourceDelay = 450;
@@ -151,9 +156,11 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
             document.querySelector('[data-advanced="待机"]').click();
             document.querySelector('[data-advanced="猫爪"]').click();
         });
-        await page.waitForFunction(() => document.getElementById('mmdArMplSource').value.includes('elbow_l bend forward 48;'));
+        const pawSource = await page.evaluate(() => window.DisplayMmd.getHumanInterface().mpl.advancedSource({
+            name: '猫爪', duration: 2.4, strength: 0.4, count: 2 }));
+        await page.waitForFunction(source => document.getElementById('mmdArMplSource').value === source, {}, pawSource);
         await new Promise(resolve => setTimeout(resolve, 750));
-        assert.match(await page.$eval('#mmdArMplSource', element => element.value), /elbow_l bend forward 48;/u);
+        assert.equal(await page.$eval('#mmdArMplSource', element => element.value), pawSource);
         await page.evaluate(() => {
             document.querySelector('[data-advanced="待机"]').click();
             const input = document.getElementById('mmdArMplSource'); input.value = '自动请求期间的用户编辑'; input.dispatchEvent(new Event('input'));
@@ -176,7 +183,7 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
         for (const name of ['点头', '摇头', '挥手', '鞠躬', '歪头']) {
             await page.evaluate(name => document.querySelector('[data-advanced="' + name + '"]').click(), name);
             await page.waitForFunction(name => document.getElementById('mmdArMplSource').value === window.DisplayMmd.getHumanInterface().mpl.advancedSource({ name }), {}, name);
-            assert.match(await page.$eval('#mmdArMplSource', element => element.value), /@animation gesture/u);
+            assert.equal(await page.$eval('#mmdArMplSource', element => JSON.parse(element.value).format), 'ik-targets');
             await page.evaluate(() => window.MmdArReplyPreview.stop());
         }
         await page.evaluate(() => {
@@ -214,6 +221,8 @@ test('真实米娅默认待机、动态服务器动作、原时长/本地优先�
             const input = document.getElementById('mmdArMplSource'); input.value += '\n'; input.dispatchEvent(new Event('input'));
         });
         await page.waitForFunction(() => document.querySelector('[data-mpl="save"]').disabled);
+        // 自动动作会按需启用人体物理。先交还手臂控制权，再单独验证几何避让。
+        await page.evaluate(() => window.DisplayMmd.getHumanInterface().setInteractiveIKEnabled(false));
         // 关闭面板再观察真实风吹，避免大文本面板遮挡模型。
         await page.evaluate(() => { const button = document.getElementById('mmdArMotionToggle'); if (button.getAttribute('aria-expanded') === 'true') button.click(); });
         const wind = await page.evaluate(async () => {

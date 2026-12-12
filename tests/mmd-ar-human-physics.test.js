@@ -272,6 +272,9 @@ test('图片姿态批量应用生成可编辑物理目标，坏输入不部分�
         f.controller.setTarget('leftHand', f.point('leftWrist').add(new f.T.Vector3(0, 0.1, 0)));
         const before = f.controller.getState().controls.map(({ key, target, positionState }) => ({ key, target, positionState }));
         assert.throws(() => f.controller.applyImagePose({ landmarks: [], confidence: 1 }), /关键点/u);
+        const targets = before.map(({ key, target }) => ({ key, position: target }));
+        targets.at(-1).rotation = [0, 0, NaN, 0];
+        assert.throws(() => f.controller.submitPoseTargets(targets), /目标旋转无效/u);
         assert.deepEqual(f.controller.getState().controls.map(({ key, target, positionState }) => ({ key, target, positionState })), before);
         const landmarks = Array.from({ length: 33 }, () => ({ world: [0, -1.5, 0], visibility: 1, presence: 1 }));
         for (const [i, value] of [[11, [0.2, -1, 0]], [12, [-0.2, -1, 0]], [13, [0.5, -1, 0]], [14, [-0.5, -1, 0]],

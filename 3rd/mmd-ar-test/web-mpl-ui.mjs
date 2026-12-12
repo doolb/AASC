@@ -13,6 +13,7 @@ function initMpl() {
     downloadSource.type = 'button'; downloadSource.className = 'display-mmd-ar-action';
     downloadSource.dataset.mpl = 'download-source'; downloadSource.textContent = '下载 MPL';
     buttons.save.after(downloadSource);
+    const isIK = () => input.value.trimStart().startsWith('{');
     const human = () => window.DisplayMmd?.getHumanInterface?.();
     const status = text => { message.textContent = text; };
     const getState = () => {
@@ -84,18 +85,19 @@ function initMpl() {
         buttons.stop.textContent = phase ? '取消准备' : '停止MPL层';
         buttons.save.disabled = !lastResult || lastResult.source !== input.value;
         downloadSource.disabled = !input.value.trim();
+        downloadSource.textContent = isIK() ? '下载 IK JSON' : '下载 MPL';
         panel.setAttribute('aria-busy', String(!!phase));
     }
     function editSource(source, name, blend = null) {
         if (closed || typeof source !== 'string' || !source.trim() || new TextEncoder().encode(source).length > 65536) throw new Error('MPL需要1–64KiB代码');
         automatic = false; input.value = source; sourceName = name; sourceRevision++; sourceBlend = blend;
         // 静默填入源码并更新编辑状态，保留分类折叠、滚动和焦点；由用户手动打开预览。
-        status('已载入「' + name + '」MPL。修改后可编译预览、下载；暂不保存高级动作。');
+        status('已载入「' + name + '」' + (isIK() ? 'IK JSON' : 'MPL') + '，可编辑、预览和下载。');
         sync();
     }
     window.MmdArMplPlayback = Object.freeze({ play, perform, stop: stopOwned, getState, editSource, getSourceRevision: () => sourceRevision });
     window.dispatchEvent(new Event('mmd-ar-mpl-ready'));
-    input.addEventListener('input', () => { automatic = false; sourceRevision++; downloadSource.disabled = !input.value.trim(); });
+    input.addEventListener('input', () => { automatic = false; sourceRevision++; sync(); });
     buttons.play.addEventListener('click', () => {
         const once = window.DisplayMmd?.getModelProfile?.()?.playMode === 'once';
         void play(input.value, 'manual:mpl', once).catch(error => status(error.message));
@@ -111,9 +113,9 @@ function initMpl() {
     });
     downloadSource.addEventListener('click', () => {
         if (!input.value.trim()) return;
-        const url = URL.createObjectURL(new Blob([input.value], { type: 'text/plain;charset=utf-8' }));
+        const url = URL.createObjectURL(new Blob([input.value], { type: isIK() ? 'application/json' : 'text/plain;charset=utf-8' }));
         const link = document.createElement('a'); link.href = url;
-        link.download = (sourceName || 'advanced-motion').replace(/[^\p{L}\p{N}_-]/gu, '_') + '.mpl'; link.click();
+        link.download = (sourceName || 'advanced-motion').replace(/[^\p{L}\p{N}_-]/gu, '_') + (isIK() ? '.json' : '.mpl'); link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     const timer = setInterval(() => { if (!document.hidden) sync(); }, 1000);

@@ -1,6 +1,6 @@
-import { GESTURES } from './web-reply-gestures.mjs';
+import { createBuiltinIKPlan, createBuiltinIKSampler } from '../../src/apps/web-mediacenter/ui/public/js/mmd-reply-ik-gestures.mjs';
 import { createHumanModel } from './web-human-model.mjs';
-import { createHumanMixer } from './web-human-mixer.mjs';
+import { createHumanMixer } from '../../src/apps/web-mediacenter/ui/public/js/mmd-human-mixer.mjs';
 import { createHumanPhysiology } from './web-human-physiology.mjs';
 import { createHumanGaze, normalizeHumanGaze, DEFAULT_GAZE, attachHumanGazePointer } from './web-human-gaze.mjs';
 import { createHumanReflex, DEFAULT_REFLEXES, normalizeHumanReflex } from './web-human-reflex.mjs';
@@ -8,7 +8,7 @@ import { compileHumanMpl } from './web-human-compiler.mjs';
 import { createHumanSampler, readHumanVmd, inspectHumanVmd } from './web-human-vmd.mjs';
 import { emptyHumanLibrary, loadHumanLibrary, saveHumanLibrary, validateHumanLibrary,
     exportHumanLibrary, importHumanLibrary } from './web-human-storage.mjs';
-import { createHighLevelMpl } from './web-reply-actions.mjs';
+import { createIKSampler, isIKSource } from '../../src/apps/web-mediacenter/ui/public/js/mmd-ik-plan.mjs';
 import { serverActions } from './web-human-server-actions.mjs';
 import { createHumanArmAvoidance, readArmAvoidancePreference, ARM_AVOIDANCE_KEY } from './web-human-arm-avoidance.mjs';
 import { createHumanIK } from './web-human-ik.mjs';
@@ -79,7 +79,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
     const gaze = createHumanGaze();
     const armAvoidance = createHumanArmAvoidance();
     let armAvoidanceEnabled = readArmAvoidancePreference();
-    let frameDelta = 0;
+    let frameDelta = 0, initializing = null;
     const pending = new Map(), cache = new Map();
     let model = null, library = emptyHumanLibrary(), generation = 0, revision = 0, ready = false;
     let warning = '', disposed = false, helperBound = null, motionKey = '', suspended = false, rendererVisible = true, saveQueue = Promise.resolve();
@@ -116,6 +116,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         if (helperBound?.onHumanPose === mixPose) delete helperBound.onHumanPose;
         if (helperBound?.onHumanAfterIK === avoidArms) delete helperBound.onHumanAfterIK;
         if (helperBound?.onHumanAfterPhysics === observeArms) delete helperBound.onHumanAfterPhysics;
+        initializing = null;
         armAvoidance.reset(); interactiveIK.reset();
         helperBound = null;
     }
@@ -172,6 +173,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
     }
     async function mplSampler(source, bound, signal, check) {
         validateSource(source);
+        if (isIKSource(source)) return { sampler: createIKSampler(source, bound) };
         const key = 'mpl:' + source, cached = cache.get(key);
         if (cached) return cached;
         const compiled = await compileHumanMpl(source, bound.morphs, signal);
@@ -212,11 +214,28 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         if (resolved.missing) throw new Error(resolved.reason);
         return { duration, tracks: resolved.weights.map(([index, value]) => ({ kind: 'morph', index, evaluate: () => [value] })) };
     }
+    // 自动动作首次使用时加载共享内核。并发请求复用加载，取消后不得启用旧模型。
+    async function prepareIK(layers, bound, check) {
+        if (!layers.some(item => item.strength > 0 && item.sampler.format === 'ik-targets')) return;
+        if (interactiveIK.hasManualTargets()) throw new Error('请先释放手动全身 IK 目标');
+        if (interactiveIK.isPhysicsEnabled() && interactiveIK.isAvailable()) return;
+        if (interactiveIK.getState().mode !== 'physics') {
+            const loading = initializing ??= interactiveIK.setMode('physics', bound);
+            try { await loading; } finally { if (initializing === loading) initializing = null; }
+        }
+        check();
+        if (interactiveIK.getState().mode !== 'physics') throw new Error('人体求解器初始化已取消');
+        if (!interactiveIK.isPhysicsEnabled()) {
+            interactiveIK.setMarkersVisible(document.getElementById('mmdArIKPanel')?.hidden === false);
+            interactiveIK.setEnabled(true, bound);
+        }
+        if (!interactiveIK.isAvailable()) throw new Error(interactiveIK.getState().reason || '当前模型无法启用全身 IK');
+    }
     async function perform(intent = {}) {
         const owner = name(intent.owner || 'ai');
         return operation(owner, async (bound, signal, check) => {
             const layers = [], warnings = [];
-            let buffer, baseDuration = number(intent.duration, 2, 1 / 30, 3600, '动作时长');
+            let buffer, plan, baseDuration = number(intent.duration, 2, 1 / 30, 3600, '动作时长');
             const action = intent.action && library.actions.find(a => a.actionId === intent.action);
             const version = action?.versions.find(v => v.id === (intent.version || action.active));
             // 本地登记优先；目录失败不阻止内置模板。异步目录结果仍受当前operation令牌约束。
@@ -252,15 +271,12 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
                 layers.push(base); baseDuration = base.duration; warnings.push(...sampler.warnings);
             }
             if (intent.action && !version && !remote) {
-                const source = createHighLevelMpl({ name: intent.action, duration: Math.min(15, baseDuration), strength: intent.strength ?? 0.7, count: intent.count ?? 1 }, bound.morphs);
-                const gesture = GESTURES.get(intent.action);
-                if (gesture?.expression && gesture.expression !== '平静' && bound.expression(gesture.expression).missing) {
-                    warnings.push('当前PMX缺少' + gesture.expression + '表情，仅播放骨骼动作');
-                }
-                const result = await mplSampler(source, bound, signal, check); check(); buffer = result.buffer;
-                layers.push(layer(result.sampler, { ...intent, strength: (intent.strength ?? 0.7) > 0 ? 1 : 0,
+                const sampler = createBuiltinIKSampler({ name: intent.action, duration: Math.min(15, baseDuration),
+                    strength: intent.strength ?? 0.7, count: intent.count ?? 1 }, bound);
+                layers.push(layer(sampler, { ...intent, strength: (intent.strength ?? 0.7) > 0 ? 1 : 0,
                     gazeStrength: intent.strength ?? 0.7, duration: baseDuration }));
-                warnings.push(...result.sampler.warnings);
+                plan = sampler.plan;
+                warnings.push(...sampler.warnings);
             }
             const cycleDuration = Math.max(baseDuration, ...layers.map(l => l.start + l.duration));
             const count = number(intent.count, remote?.count ?? 1, 1, 8, '重复次数');
@@ -274,10 +290,11 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
             if (expression) layers.push(layer(expressionSampler(expression, duration),
                 { strength: intent.strength ?? 1, mask: ['face'], duration }));
             if (!layers.length) throw new Error('需要动作或表情');
+            await prepareIK(layers, bound, check);
             check();
-            const result = mixer.start({ owner, layers, duration, loop: intent.loop ?? version?.loop ?? false,
+            const result = mixer.start({ owner, layers, duration, clock: intent.clock, loop: intent.loop ?? version?.loop ?? false,
                 priority: number(intent.priority, 50, 0, 100, '优先级') });
-            wake(); return { ...result, buffer, warnings };
+            wake(); return { ...result, buffer, plan, warnings };
         });
     }
     async function playMpl(source, options = {}) {
@@ -285,9 +302,11 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         return operation(owner, async (bound, signal, check) => {
             const result = await mplSampler(source, bound, signal, check); check();
             const patch = layer(result.sampler, options);
+            await prepareIK([patch], bound, check);
+            check();
             const request = mixer.start({ owner, layers: [patch], duration: patch.start + patch.duration,
                 loop: !!options.loop, priority: number(options.priority, 100, 0, 100, '优先级') });
-            wake(); return { ...request, buffer: result.buffer, warnings: result.sampler.warnings };
+            wake(); return { ...request, buffer: result.buffer, plan: result.sampler.plan, warnings: result.sampler.warnings };
         });
     }
     function mixPose(mesh) {
@@ -302,7 +321,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
     }
     function avoidArms(mesh, delta, physics) {
         if (mesh !== model?.mesh || !ready || suspended || disposed) return;
-        interactiveIK.apply(model, delta);
+        interactiveIK.apply(model, delta, { targets: mixer.ikTargets() });
         // 人体代理在物理世界处理自身碰撞；原几何手臂避让不能再覆写同一批身体骨骼。
         if (interactiveIK.isPhysicsEnabled()) return;
         armAvoidance.apply(model, physics, delta, armAvoidanceEnabled, { paused: helperBound?.enabled.physics === false });
@@ -437,7 +456,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         },
         reflex, learn, serverActions, perform, mpl: { play: playMpl,
             // 使用与实际播放相同的模型能力，编辑器不根据缺少英文别名的能力摘要再次猜表情。
-            advancedSource: options => createHighLevelMpl(options, requireModel().morphs)
+            advancedSource: options => JSON.stringify(createBuiltinIKPlan(options, requireModel()).plan)
         }, stop, getRequest: mixer.state,
         setArmAvoidanceEnabled(value) {
             armAvoidanceEnabled = value === true;
@@ -450,9 +469,12 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         setInteractiveIKEnabled(value) {
             const bound = requireModel();
             armAvoidance.restore();
+            if (!value) stop();
+            interactiveIK.setMarkersVisible(true);
             const result = interactiveIK.setEnabled(value, bound);
             wake(); return result;
         },
+        setInteractiveMarkersVisible(value) { interactiveIK.setMarkersVisible(value); wake(); },
         resetInteractiveIK() { requireModel(); armAvoidance.restore(); interactiveIK.resetTargets(); wake(); return interactiveIK.getState(); },
         getInteractiveIKState: () => interactiveIK.getState(),
         getImagePoseSnapshot() {

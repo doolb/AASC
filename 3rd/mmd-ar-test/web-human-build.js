@@ -60,11 +60,12 @@ async function stage(root, { webMode = false } = {}) {
     for (const file of ['web-reply-gestures.mjs', 'web-reply-actions.mjs', 'web-reply-expressions.mjs', 'web-local-assets.mjs',
         'mmd-mpl-worker.mjs', 'vendor/three/libs/mmdparser.module.js', 'web-xpbd-collision.mjs',
         'web-rigid-body-debug.mjs', 'mmd-ammo-physics.mjs']) versions.set(file, await version(file));
+    const useSharedIK = await require('./web-shared-ik-build').stageSharedIK(folder, versions.get('mmd-ammo-physics.mjs'));
     const names = ['server-actions', 'rigid-snapshot', 'arm-avoidance', 'model', 'compiler', 'vmd', 'mixer', 'storage', 'physiology', 'reflex', 'gaze', 'ik-pbd', 'ik-markers', 'joint-limits', 'physics-rig', 'body-damping', 'physics-drive', 'pose-core', 'pose-rtmpose', 'pose-semantic', 'hmr2-client', 'pose-fk', 'pose-prior', 'depth-core', 'depth-worker', 'depth-client', 'depth-ui', 'pose-worker', 'pose-client', 'pose-lift', 'pose-retarget', 'pose-projection', 'pose-camera', 'camera-control', 'pose-overlay', 'ik', 'interface', 'pose-ui', 'ik-mode', 'ik-ui', 'ui'];
     names.splice(names.indexOf('hmr2-client') + 1, 0, 'hmr2-web-resources', 'hmr2-web-core', 'hmr2-web-worker', 'hmr2-web-client');
     for (const suffix of names) {
         const file = 'web-human-' + suffix + '.mjs';
-        let source = await fs.readFile(path.join(__dirname, file), 'utf8');
+        let source = useSharedIK(await fs.readFile(path.join(__dirname, file), 'utf8'));
         for (const [dependency, hash] of versions) source = source.replaceAll('./' + dependency, './' + dependency + '?v=' + hash);
         await fs.writeFile(path.join(folder, file), source); versions.set(file, await version(file));
     }

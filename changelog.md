@@ -15821,3 +15821,8 @@ TTS最终构建进度（2026-10-14）：code-v75.zip 17,721,484字节，SHA256 1
 - ✅ [2026-12-12] 在 display-mmd.js、display-mmd-physics-controls.js 和人体控制器中加入临时 URL 覆盖。physics=0 关闭 PMX 物理，ik=0 关闭人体 IK，safe=1 同时关闭物理、阴影及 AO，physics=wasm 指定 PGS。
 - ✅ [2026-12-12] solver.cpp、mmd-human-wasm.mjs 和 human-ik-simd.wasm 用 90 Hz 阻尼弹簧限制手动牵引速度，按距离分配上游关节参与。mmd-reply-ik-gestures.mjs 和 mmd-ik-plan.mjs 调整腕向、错峰、躯干和节奏，复用采样区间。
   - test:mmd-human-ik 14 项、mmd-ik-motion.test.js 15 项、mmd-builtin-ik-browser.test.js 1 项通过。真实 PMX 在 30/60 FPS 下比心、庆祝、鞠躬的 WASM 脚漂移最大 5.97 毫米，未做 Android 真机测帧。服务包待构建。
+
+### 共享人体 IK 与图片姿态
+
+- ✅ [2026-12-12] mmd-human-ik.mjs 为独立页图片拟合提供当前绑定与批量控制点提交。目标不足或数值无效时保留旧姿态。独立页接入同源的 28 个动作、混合器和 WASM SIMD 人体物理。
+  - 正式人体专项 14 项、独立物理和姿态等 59 项通过，新增无效四元数检查后定向复测 6 项通过。test:mmd-production 通过 216 项，跳过 1 项，失败 11 项。用提交 0f7021b57 单独复测同样 11 项均复现，涉及 PMX 默认后端、Ammo 生命周期和 VRM 的 AR 脚部锚点夹具。
