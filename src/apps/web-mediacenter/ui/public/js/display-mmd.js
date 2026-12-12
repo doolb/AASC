@@ -164,6 +164,7 @@
         physicsEnabled: true,
         modelProfile: null,
         pressedPoint: null,
+        pointerRect: null,
         rotationDrag: null,
         translationDrag: null,
         activeTouchPointers: new Map(),
@@ -198,6 +199,7 @@
     }
     function resizeCanvas(width = window.innerWidth, height = window.innerHeight) {
         if (!state.canvas) return;
+        state.pointerRect = null;
         state.width = Math.max(1, Math.round(width));
         state.height = Math.max(1, Math.round(height));
         state.devicePixelRatio = Math.min(2, Math.max(1, Number(window.devicePixelRatio) || 1));
@@ -238,8 +240,7 @@
         context.restore();
         if (pulsing) state.animationFrame = requestAnimationFrame(drawFallback);
     }
-    function getCanvasPoint(event) {
-        const rect = state.canvas.getBoundingClientRect();
+    function getCanvasPoint(event, rect = state.canvas.getBoundingClientRect()) {
         const geometry = root.DisplayStage?.getRotationGeometry?.();
         if (geometry && typeof root.DisplayStage?.mapViewportPointToStage === 'function') {
             return root.DisplayStage.mapViewportPointToStage(event.clientX, event.clientY, rect, geometry);
@@ -327,9 +328,8 @@
         state.pressedPoint = null;
     }
     function beginRotationDrag(event, point) {
-        const hitPart = raycast(point);
-        // IK开启时空白区域拖动相机；命中IK控制点的事件已由Human捕获阶段截断。
-        state.pressedPoint = hitPart ? { point, hitPart, pointerId: event.pointerId } : null;
+        // 蒙皮网格的射线检测开销很高，等抬手确认是轻点后再检测。
+        state.pressedPoint = { point, pointerId: event.pointerId };
         state.rotationDrag = {
             pointerId: event.pointerId,
             startPoint: point,
@@ -364,7 +364,8 @@
     }
     function handlePointerDown(event) {
         if (!state.pointerEnabled || !state.visible) return;
-        const point = getCanvasPoint(event);
+        state.pointerRect = state.canvas.getBoundingClientRect();
+        const point = getCanvasPoint(event, state.pointerRect);
         if (event.pointerType === 'touch') {
             state.activeTouchPointers.set(event.pointerId, point);
             state.canvas.setPointerCapture?.(event.pointerId);
@@ -415,8 +416,14 @@
     }
     function handlePointerMove(event) {
         if (!state.pointerEnabled || !state.visible) return;
-        const point = getCanvasPoint(event);
-        if (event.pointerType === 'touch' && state.activeTouchPointers.has(event.pointerId)) {
+        const trackedTouch = event.pointerType === 'touch' && state.activeTouchPointers.has(event.pointerId);
+        const translation = state.translationDrag;
+        const drag = state.rotationDrag;
+        // 先过滤悬停和无关指针，手势期间仅在画布尺寸改变后重新读取布局。
+        if (!trackedTouch && translation?.pointerId !== event.pointerId && drag?.pointerId !== event.pointerId) return;
+        state.pointerRect ??= state.canvas.getBoundingClientRect();
+        const point = getCanvasPoint(event, state.pointerRect);
+        if (trackedTouch) {
             state.activeTouchPointers.set(event.pointerId, point);
             if (state.touchGesture?.pointerIds.includes(event.pointerId)) {
                 updateTouchGesture();
@@ -424,7 +431,6 @@
             }
             if (state.suppressedTouchPointers.has(event.pointerId)) return;
         }
-        const translation = state.translationDrag;
         if (translation && translation.pointerId === event.pointerId) {
             const travelled = Math.hypot(point.x - translation.startPoint.x, point.y - translation.startPoint.y);
             if (!translation.didTranslate && travelled < POINTER_DRAG_THRESHOLD) return;
@@ -432,15 +438,16 @@
             const deltaY = point.y - translation.lastPoint.y;
             translation.lastPoint = point;
             state.pressedPoint = null;
-            translation.didTranslate = true;
-            state.canvas.classList.add('is-translating');
+            if (!translation.didTranslate) {
+                translation.didTranslate = true;
+                state.canvas.classList.add('is-translating');
+            }
             if (Math.abs(deltaX) >= Number.EPSILON || Math.abs(deltaY) >= Number.EPSILON) {
                 if (translation.cameraControl) state.runtime?.panCameraByPixels?.(deltaX, deltaY);
                 else state.runtime?.translateModelByPixels?.(deltaX, deltaY);
             }
             return;
         }
-        const drag = state.rotationDrag;
         if (!drag || drag.pointerId !== event.pointerId) return;
         const travelled = Math.hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y);
         if (!drag.didRotate && travelled < POINTER_DRAG_THRESHOLD) return;
@@ -449,8 +456,10 @@
         drag.lastPoint = point;
         // 一旦确认为拖动，松手也不能再触发角色触摸。
         state.pressedPoint = null;
-        drag.didRotate = true;
-        state.canvas.classList.add('is-dragging');
+        if (!drag.didRotate) {
+            drag.didRotate = true;
+            state.canvas.classList.add('is-dragging');
+        }
         if (Math.abs(deltaX) < Number.EPSILON && Math.abs(deltaY) < Number.EPSILON) return;
         if (drag.cameraControl) {
             rotateCameraViewByPixels(deltaX, deltaY);
@@ -491,7 +500,8 @@
         state.pressedPoint = null;
         if (distance >= POINTER_DRAG_THRESHOLD) return;
         releasePointerCapture(event.pointerId);
-        triggerInteraction(pressedPoint.hitPart, point);
+        const hitPart = raycast(point);
+        if (hitPart) triggerInteraction(hitPart, point);
     }
 
     function handlePointerCancel(event) {

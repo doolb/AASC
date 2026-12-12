@@ -564,9 +564,15 @@ export function createDisplayPmxRuntime({ canvas, onStatus = () => {}, onProgres
         rotationState.fitShadowWhenSettled = false;
         physicsGate.paused = false;
     }
+    // 临时对象仅由当前运行时使用，每帧覆盖，不修改相机和重力滤波器的四元数。
+    const previousRotation = new THREE.Quaternion();
+    const manualEuler = new THREE.Euler();
+    const manualQuaternion = new THREE.Quaternion();
+    const inverseCamera = new THREE.Quaternion();
+    const worldGravity = new THREE.Quaternion();
     function updateModelRotation(delta) {
         if (!currentRotationPivot) return false;
-        const previous = currentRotationPivot.quaternion.clone();
+        previousRotation.copy(currentRotationPivot.quaternion);
         const yawDistance = rotationState.targetYaw + (arCameraState.active ? 0 : holographicTilt.modelYaw) - manualRotation.yaw;
         const pitchDistance = rotationState.targetPitch + (arCameraState.active ? 0 : holographicTilt.modelPitch) - manualRotation.pitch;
         const manualSettled = Math.abs(yawDistance) < ROTATION_SETTLE_EPSILON
@@ -576,13 +582,12 @@ export function createDisplayPmxRuntime({ canvas, onStatus = () => {}, onProgres
         manualRotation.pitch += pitchDistance * easing;
         const gravityQuaternion = gravityFilter.update(delta);
         const settled = manualSettled && gravityFilter.isSettled();
-        const manual = new THREE.Quaternion().setFromEuler(
-            new THREE.Euler(manualRotation.pitch, manualRotation.yaw, 0, 'XYZ'));
+        manualQuaternion.setFromEuler(manualEuler.set(manualRotation.pitch, manualRotation.yaw, 0, 'XYZ'));
         // 相机方向已经在本帧更新，倾斜先转到世界坐标，再左乘手动角度。
-        const worldGravity = camera.quaternion.clone().multiply(gravityQuaternion)
-            .multiply(camera.quaternion.clone().invert());
-        currentRotationPivot.quaternion.copy(worldGravity.multiply(manual)).normalize();
-        const moved = previous.angleTo(currentRotationPivot.quaternion);
+        inverseCamera.copy(camera.quaternion).invert();
+        worldGravity.copy(camera.quaternion).multiply(gravityQuaternion).multiply(inverseCamera);
+        currentRotationPivot.quaternion.copy(worldGravity.multiply(manualQuaternion)).normalize();
+        const moved = previousRotation.angleTo(currentRotationPivot.quaternion);
         if (moved > Number.EPSILON) {
             keyLight.shadow.needsUpdate = true;
             fillLight.shadow.needsUpdate = true;

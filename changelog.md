@@ -1,3 +1,10 @@
+### 显示端 MMD
+
+- ✅ [2026-12-12] 修复正式端按下角色时同步检测蒙皮网格造成的起拖卡顿。
+  - `display-mmd.js` 仅在轻点抬起时检测，复用画布边界并跳过无关移动。`display-pmx-runtime.js` 复用旋转对象，保留物理参数。服务包待出包标记已为 true。
+  - `tests/display-chat-mmd.test.js` 手势和旋转 10 项通过，1000 帧旋转结果一致。正式 WebView 独立画布模拟 4 次拖动，按下耗时从 252.4～280.5 ms 降至 0.1～0.7 ms。可见场景连续帧率待测。
+  - 扩展测试 119 项中 95 通过、1 跳过、23 失败，失败项均在旧代码复现。另跑的 IK 浏览器测试打开面板时超时。详见 `docs/task/20261212_正式端角色拖动卡顿.md`。
+
 ### AASC-Agent 与 AASC-HIE 视觉导航
 
 - ✅ [2026-12-06] 为 `aasc-hie` 接入新 Vulkan GPU YOLO 后端（`VisionApiYoloBackend`），增强 3D / 2.5D 地形感知与定位导航（`Localizer`、`TerrainObserver`、`Spatial3dNavigator`），并在 `aasc-agent` 新增通用游戏导航宿主（`game-nav-host.js` / `game-nav-cli.js`）。

@@ -314,7 +314,9 @@ function createMmdPointerHarness(hitPart) {
     const instrumented = source.replace(marker,
         '    root.__pointerTest = { state, handlePointerDown, handlePointerMove, handlePointerUp, handlePointerCancel, cancelPointerInteraction, handleWheel: typeof handleWheel === "function" ? handleWheel : null, handleContextMenu: typeof handleContextMenu === "function" ? handleContextMenu : null };\n' + marker);
     const window = {};
-    vm.runInNewContext(instrumented, { window, console });
+    // 按正式页面顺序加载设置模块，截去独立的口型面板动态导入。
+    vm.runInNewContext(readPublic('js/display-mmd-settings.js'), { window, console });
+    vm.runInNewContext(instrumented.split("import('./mmd-lipsync-ui.mjs')")[0], { window, console });
     const { state, handlePointerDown, handlePointerMove, handlePointerUp, handlePointerCancel, cancelPointerInteraction, handleWheel, handleContextMenu } = window.__pointerTest;
     const events = [];
     const captures = new Set();
@@ -339,6 +341,31 @@ function createMmdPointerHarness(hitPart) {
     return { state, events, captures, handlePointerDown, handlePointerMove, handlePointerUp, handlePointerCancel, cancelPointerInteraction, handleWheel, handleContextMenu };
 }
 
+
+test('MMD 连续拖动只读一次布局，只有轻点抬起才检测网格', () => {
+    const h = createMmdPointerHarness('body');
+    let reads = 0;
+    let hits = 0;
+    const rect = h.state.canvas.getBoundingClientRect;
+    h.state.canvas.getBoundingClientRect = () => { reads++; return rect(); };
+    h.state.runtime.raycast = () => { hits++; return 'body'; };
+    const point = x => ({ pointerId: 5, pointerType: 'touch', button: 0, clientX: x, clientY: 90 });
+    h.handlePointerMove(point(0));
+    h.handlePointerDown(point(10));
+    for (let x = 11; x <= 210; x++) h.handlePointerMove(point(x));
+    h.handlePointerUp(point(210));
+    assert.equal(reads, 1);
+    assert.equal(h.events.filter(item => item === 'class:is-dragging').length, 1);
+    h.handlePointerDown(point(10));
+    h.handlePointerCancel(point(10));
+    h.handlePointerDown(point(10));
+    h.handlePointerUp(point(18));
+    h.handlePointerDown(point(10));
+    assert.equal(hits, 0);
+    h.handlePointerUp(point(12));
+    assert.equal(hits, 1);
+    assert.equal(h.events.filter(item => item.type === 'mmd.interaction').length, 1);
+});
 
 test('MMD 右键拖动平移角色，不旋转或触发角色互动', () => {
     const harness = createMmdPointerHarness('body');
@@ -455,10 +482,12 @@ test('MMD 空白区域上下拖动以受限俯仰角旋转 PMX 和 VRM 角色', 
 test('PMX 和 VRM 以模型中心枢轴缓动旋转，并在静止后更新阴影范围', () => {
     const pmx = readPublic('js/display-pmx-runtime.js');
     const vrm = readPublic('js/display-vrm-runtime.js');
-    assert.match(pmx, /function createModelRotationPivot\(model\)[\s\S]*bounds\.getCenter[\s\S]*pivot\.attach\(model\)/u);
+    assert.match(readPublic('js/mmd-runtime-utils.mjs'), /function createModelRotationPivot\(model\)[\s\S]*bounds\.getCenter[\s\S]*pivot\.attach\(model\)/u);
     assert.match(pmx, /ROTATION_EASING_PER_SECOND/u);
     assert.match(pmx, /function updateModelRotation\(delta\)[\s\S]*Math\.exp\(-ROTATION_EASING_PER_SECOND \* delta\)/u);
-    assert.match(pmx, /currentRotationPivot\.rotation\.x/u);
+    const rotation = pmx.split('function updateModelRotation(delta) {')[1].split('return moved;')[0];
+    assert.match(rotation, /currentRotationPivot\.quaternion\.copy\(worldGravity\.multiply\(manualQuaternion\)\)/u);
+    assert.doesNotMatch(rotation, /new THREE\.(Euler|Quaternion)|\.clone\(/u);
     assert.match(pmx, /finishModelRotation[\s\S]*fitShadowWhenSettled/u);
     assert.match(vrm, /function createModelRotationPivot\(model\)[\s\S]*bounds\.getCenter[\s\S]*pivot\.attach\(model\)/u);
     assert.match(vrm, /ROTATION_EASING_PER_SECOND/u);

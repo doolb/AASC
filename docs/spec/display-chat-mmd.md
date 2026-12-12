@@ -273,12 +273,13 @@ DisplayStage 创建初始状态
     返回
   如果 MMD 当前不可见
     返回
-  计算 Canvas 内部坐标和受限 devicePixelRatio
+  若非同一指针轻点抬起则返回
+  计算抬起位置的 Canvas 内部坐标
   如果本地 three-vrm 运行时已就绪，使用 Raycaster 检测当前模型可交互网格
   否则使用受限的 Canvas 占位命中区，不读取外部资源
   如果没有命中模型
     返回
-  根据网格/骨骼映射得到 hitPart，作为按下时的触摸候选
+  根据网格/骨骼映射得到 hitPart
   仅在 pointerup 且未达到拖动阈值时执行 hitPart 对应的本地预置动作或表情
   此时发布 mmd.interaction，包含 roleId、hitPart、gesture 和时间戳
 ```
@@ -287,18 +288,16 @@ DisplayStage 创建初始状态
 过程 handleMmdPointerDown(event)
   如果 MMD Canvas 不可交互或不可见
     返回
-  startPoint = 计算 Canvas 坐标
-  hitPart = Raycaster(startPoint)
-  如果 hitPart 存在
-    保存 hitPart 和 startPoint 作为触摸候选，暂不触发角色互动
-  否则清空触摸候选
+  缓存画布边界，resizeCanvas 时失效
+  startPoint = 用边界和舞台旋转映射计算坐标
+  保存 pointerId 和 startPoint 作为轻点候选，不检测网格
   无论是否命中角色，都保存旋转拖动的 pointerId、startPoint、lastPoint、didRotate=false
   捕获当前 pointerId，保证移出 Canvas 后仍可结束拖动
 
 过程 handleMmdPointerMove(event)
-  如果 event.pointerId 不属于当前旋转拖动
-    返回
-  currentPoint = 计算 Canvas 坐标
+  若不是已跟踪的触点、平移或旋转指针，在读取布局前返回
+  currentPoint = 复用缓存边界计算坐标，失效时重新读取
+  双指和平移沿用原手势处理后返回，只有首次进入拖动时添加样式
   deltaX = currentPoint.x - lastPoint.x
   deltaY = currentPoint.y - lastPoint.y
   总位移未达到 8 像素拖动阈值
@@ -309,6 +308,7 @@ DisplayStage 创建初始状态
   调用 runtime.rotateModelBy(yawRadians, pitchRadians)
   runtime 更新旋转枢轴的目标 Y 轴与受限 X 轴俯仰，X 轴限制在 -45° 到 45°
   更新 lastPoint
+  PMX 每帧复用局部 Euler 和四元数，依次计算相机空间重力转世界、叠加手动旋转及角度差
 
 过程 handleMmdPointerUpOrCancel(event)
   如果 event.pointerId 属于当前旋转拖动
@@ -318,7 +318,7 @@ DisplayStage 创建初始状态
       清空拖动和触摸候选，不发布 mmd.interaction
       返回
     清空拖动状态
-  如果事件是 pointerup，且按下时命中角色、总位移未达到拖动阈值
+  如果事件是 pointerup，同一指针仍有候选且总位移小于 8 像素，检测抬起点一次，命中时
     执行既有角色触摸互动
   如果事件是 pointercancel，不触发角色触摸互动
   清空按下状态
