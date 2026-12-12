@@ -1,5 +1,9 @@
 ### 显示端 MMD
 
+- ✅ [2026-12-12] 正式端增加自研 WASM SIMD 全身 IK，支持关节限位、胶囊自碰撞、地面接触和脚部支撑。保留 Ammo 对照与回退。
+  - 新增 `src/native/human-ik/solver.cpp`、`scripts/ops/build-human-ik.sh`、`mmd-human-wasm.mjs` 和 `human-ik-simd.wasm`，更新 `mmd-human-ik*.mjs` 与人体驱动、骨架及测试。服务代码包待出包。
+  - 专项 11 项通过。扩展套件 22/23 通过，正式端关闭 IK 后的头眼跟随未通过，按帧复测超时。安卓 WebView 独立内核实测平均 0.224 ms，不含渲染。见 `docs/task/20261212_全身IK自研物理.md`。
+
 - ✅ [2026-12-12] 修复正式端按下角色时同步检测蒙皮网格造成的起拖卡顿。
   - `display-mmd.js` 仅在轻点抬起时检测，复用画布边界并跳过无关移动。`display-pmx-runtime.js` 复用旋转对象，保留物理参数。服务包待出包标记已为 true。
   - `tests/display-chat-mmd.test.js` 手势和旋转 10 项通过，1000 帧旋转结果一致。正式 WebView 独立画布模拟 4 次拖动，按下耗时从 252.4～280.5 ms 降至 0.1～0.7 ms。可见场景连续帧率待测。

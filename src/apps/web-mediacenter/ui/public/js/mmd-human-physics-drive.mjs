@@ -404,7 +404,7 @@ export function createHumanPhysicsDrive(Ammo, rig) {
             write(record, pose.position.clone().add(nodeOffset(node, pose.quaternion)), pose.quaternion, true);
         }
     }
-    return { step, reset, dispose, getState: () => ({ bodyCount: bodies.size, jointCount: constraints.length,
+    return { step, reset, dispose, getState: () => ({ backend: 'ammo', bodyCount: bodies.size, jointCount: constraints.length,
         frameMs, substeps, disposed, allocations: owned.length }),
         snapshot: () => new Map([...bodies].map(([node, record]) => [node, { position: read(record).position.clone(), quaternion: record.quaternion.clone() }])) };
 }

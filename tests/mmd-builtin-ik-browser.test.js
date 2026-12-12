@@ -16,7 +16,7 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         const relative = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).slice(1) || 'index.html';
         // 仅测试服务覆盖Human装配；正式模板原样提供，不改变独立实验页的默认实现或产物。
         const alias = relative === 'js/web-human-interface.mjs' ? 'mmd-human-interface.mjs'
-            : relative.startsWith('js/mmd-') ? relative.slice(3) : null;
+            : (relative.startsWith('js/mmd-') || relative.startsWith('js/vendor/human-ik/')) ? relative.slice(3) : null;
         const directory = alias ? formal : root, file = path.resolve(directory, alias || relative);
         if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
             response.writeHead(404).end(); return;
@@ -40,6 +40,7 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         await page.evaluate(() => window.DisplayMmd.setLighting({ pmxAoEnabled: false, keyShadowEnabled: false, shadowSource: 'none' }));
         await page.waitForFunction(() => window.DisplayMmd?.getHumanInterface()?.getState().ready, { timeout: 90000 });
         await page.evaluate(async () => { const h = window.DisplayMmd.getHumanInterface(); await h.setInteractiveIKMode('physics'); h.setInteractiveIKEnabled(true); });
+        assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().physics.backend), 'wasm-simd');
         const initial = await page.evaluate(async () => {
             const h = window.DisplayMmd.getHumanInterface();
             window.DisplayMmd.setMotionPlaybackEnabled(false);
@@ -91,7 +92,9 @@ test('MMD-AR真实米娅同一内置IK模板，抬手/重心切换/屈膝及脚�
         assert.deepEqual(errors, []);
     } finally {
         server.closeAllConnections();
-        await browser?.close();
+        // 避免软件渲染进程在所有断言结束后卡住，超时仅回收当前测试实例。
+        const timer = setTimeout(() => browser?.process()?.kill('SIGKILL'), 5000);
+        try { await browser?.close(); } finally { clearTimeout(timer); }
         await new Promise(resolve => server.close(resolve));
     }
 });

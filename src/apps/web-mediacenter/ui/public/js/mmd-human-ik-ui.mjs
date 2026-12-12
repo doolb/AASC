@@ -22,7 +22,7 @@ function initIKPanel() {
     }
     // 专用IK面板直接同步当前Human实例，收起界面不解除目标或关闭物理。
     const bodyPanel = document.createElement('div');
-    bodyPanel.innerHTML = `<label>求解模式 <select data-body="mode"><option value="physics">身体物理（VaM式）</option></select></label>
+    bodyPanel.innerHTML = `<label>求解模式 <select data-body="mode"><option value="physics">自研 WASM SIMD</option><option value="ammo">Ammo 对照</option></select></label>
         <div data-body="settings" hidden>
         <label>牵引强度 <input data-body="strength" type="range" min="0.05" max="1" step="0.05" value="0.85"></label>
         <label>全局阻尼 <input data-body="damping" type="range" min="0.2" max="2.5" step="0.1" value="1"></label>
@@ -51,7 +51,8 @@ function initIKPanel() {
         } finally { busy = false; sync(); }
     }
     function syncBody(ik, ready) {
-        bodyField('mode').value = 'physics'; bodyField('mode').disabled = true;
+        bodyField('mode').value = ik.backend === 'ammo' ? 'ammo' : 'physics';
+        bodyField('mode').disabled = busy || !ready || !ik.enabled;
         bodyField('settings').hidden = false;
         if (!ik.settings) return;
         for (const key of ['strength', 'damping']) if (document.activeElement !== bodyField(key)) bodyField(key).value = ik.settings[key];
@@ -79,7 +80,7 @@ function initIKPanel() {
             field.disabled = busy || !selected || ['Off', 'Hold'].includes(selected.rotationState);
             if (euler && document.activeElement !== field) field.value = (euler[axis.toLowerCase()] * 180 / Math.PI).toFixed(1);
         }
-        bodyField('status').textContent = ik.physics ? '人体刚体：' + ik.physics.bodyCount + ' · 本帧 ' + ik.physics.frameMs.toFixed(2) + ' ms' : '启用全身 IK 后建立人体物理';
+        bodyField('status').textContent = ik.physics ? (ik.fallbackReason ? '已回退 Ammo · ' : '') + '人体刚体：' + ik.physics.bodyCount + ' · 本帧 ' + ik.physics.frameMs.toFixed(2) + ' ms' : '启用全身 IK 后建立人体物理';
     }
     function sync() {
         if (closed) return;
@@ -140,7 +141,7 @@ function initIKPanel() {
         } catch (error) { report(error.message); }
     });
     bodyField('mode').addEventListener('change', async () => {
-        try { busy = true; const mode = bodyField('mode').value; sync(); await human().setInteractiveIKMode(mode); report('已切换人体控制模式'); }
+        try { busy = true; const mode = bodyField('mode').value; sync(); await human().setInteractiveIKMode(mode); report('已重建人体物理，原控制目标已清空'); }
         catch (error) { report(error.message); }
         finally { busy = false; sync(); }
     });

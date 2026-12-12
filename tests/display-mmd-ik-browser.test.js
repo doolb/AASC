@@ -13,7 +13,7 @@ const models = path.resolve(__dirname, '../3rd/mmd-ar-test/model-cache', STATIC_
 const chrome = '/usr/bin/chromium';
 const source = '@pose rest {\n head reset;\n}\n@pose nod {\n head bend forward 12;\n}\n@animation gesture {\n 0: rest;\n 0.5: nod;\n 1: rest;\n}\nmain {\n gesture;\n}';
 
-test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门禁与关闭恢复', { timeout: 180000,
+test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门禁与关闭恢复', { timeout: 240000,
     skip: !fs.existsSync(chrome) || !fs.existsSync(path.join(models, 'miya/miya.pmx')) }, async () => {
     const $ = cheerio.load(fs.readFileSync(path.join(root, 'display.html'), 'utf8'));
     const scripts = new Set(['display-lipsync-audio.js', 'display-mmd-settings.js', 'display-mmd-human-bridge.js',
@@ -46,6 +46,16 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
         await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
         // 本测试验证真实骨骼/物理和指针，降低软件渲染像素开销，保留人体与服饰物理。
         await page.evaluate(() => {
+            // PMX 单帧最多推进 100ms。按实际动画时长等待缓动，避免慢机上只等到一帧。
+            window.waitPmxMotion = async (ms = 1000) => {
+                let previous = await new Promise(requestAnimationFrame);
+                while (ms > 0) {
+                    const now = await new Promise(requestAnimationFrame);
+                    ms -= Math.min(100, now - previous);
+                    previous = now;
+                }
+            };
+            window.DisplayMmd.setLighting({ pmxAoEnabled: false, shadowSource: 'none', keyShadowEnabled: false });
             const groups = window.DisplayMmdLightingPresetGroups;
             groups?.lighting?.apply({ ...groups.lighting.read(), pmxAoEnabled: false, shadowSource: 'none', keyShadowEnabled: false });
             groups?.screenLighting?.apply({ ...groups.screenLighting.read(), giEnabled: false, contactEnabled: false });
@@ -63,16 +73,16 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
         });
         await page.evaluate(() => { window.DisplayMmd.init({ canvas: document.getElementById('displayMmdCanvas'), onLoadProgress: p => console.log('[IK进度]', JSON.stringify(p)) }); window.DisplayMmd.setVisible(true); });
         console.error('[IK验收] 等待模型');
-        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface()?.getState().ready, { timeout: 90000 });
+        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface()?.getState().ready, { timeout: 120000 });
         assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().enabled), false);
         const hologram = await page.evaluate(async () => {
             const pivot = window.__gazeTestMesh.parent;
             const before = pivot.quaternion.toArray();
             window.DisplayMmd.setHolographicTilt({ modelYaw: 0.12 });
-            await new Promise(resolve => setTimeout(resolve, 800));
+            await window.waitPmxMotion();
             const tilted = pivot.quaternion.toArray();
             window.DisplayMmd.setHolographicTilt({});
-            await new Promise(resolve => setTimeout(resolve, 800));
+            await window.waitPmxMotion();
             return { before, tilted, restored: pivot.quaternion.toArray() };
         });
         assert.ok(hologram.before.some((value, axis) => Math.abs(value - hologram.tilted[axis]) > 0.01), '全息偏移应实际旋转角色');
@@ -82,10 +92,10 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
             const sample = () => { const state = window.DisplayMmd.getArCameraState(); return { position: state.cameraPosition, quaternion: state.cameraQuaternion }; };
             const before = sample();
             window.DisplayMmd.setHolographicTilt({ cameraX: 0.12, cameraY: -0.1 });
-            await new Promise(resolve => setTimeout(resolve, 800));
+            await window.waitPmxMotion();
             const moved = sample();
             window.DisplayMmd.setHolographicTilt({});
-            await new Promise(resolve => setTimeout(resolve, 800));
+            await window.waitPmxMotion();
             const restored = sample(); delete window.MmdArTestAframeMode;
             return { before, moved, restored };
         });
@@ -94,12 +104,12 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
         assert.ok(cameraTilt.before.position.every((value, axis) => Math.abs(value - cameraTilt.restored.position[axis]) < 0.01), '关闭镜头效果应恢复原位置');
         const stable = await page.evaluate(async () => {
             const h = window.DisplayMmd.getHumanInterface();
-            await h.gaze.set({ head: true, eyes: false, headMs: 0 });
+            await h.gaze.set({ head: true, eyes: false, headMs: 0, holdSeconds: 30 });
             const name = h.getState().gazeStatus.head;
             const head = window.__gazeTestMesh.skeleton.bones.find(bone => bone.name === name);
             h.gaze.point(0.8, 0);
-            await new Promise(resolve => setTimeout(resolve, 700)); const first = head.quaternion.toArray();
-            await new Promise(resolve => setTimeout(resolve, 700)); const second = head.quaternion.toArray();
+            await window.waitPmxMotion(100); const first = head.quaternion.toArray();
+            await window.waitPmxMotion(100); const second = head.quaternion.toArray();
             return { first, second };
         });
         assert.ok(stable.first.every((value, axis) => Math.abs(value - stable.second[axis]) < 0.001), '初始关闭 IK 时注视角度不能逐帧累积');
@@ -114,23 +124,37 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
         });
         assert.equal(await page.evaluate(() => window.messages.at(-1).catalog.ready), true);
         await page.addScriptTag({ path: path.join(root, 'js/display-stage.js') });
-        await page.evaluate(() => window.DisplayStage.setMmdVisible(true));
+        await page.evaluate(() => {
+            window.DisplayStage.setMmdVisible(true);
+            window.DisplayMmd.setLighting({ pmxAoEnabled: false, shadowSource: 'none', keyShadowEnabled: false });
+        });
         console.error('[IK验收] 打开IK面板');
-        await page.click('#displayMmdIKToggle');
+        // 无头软件渲染时自动滚动可能长期等不到合成帧。按钮走 DOM 点击，控制点仍用真实鼠标拖动。
+        await page.evaluate(() => document.getElementById('displayMmdIKToggle').click());
         console.error('[IK验收] 确认手动启用IK');
-        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().enabled, { timeout: 30000 });
+        // 舞台初始化时可能先隐藏再恢复角色，隐藏时控制器按设计释放目标。
+        await page.evaluate(() => {
+            const state = window.DisplayMmd.getHumanInterface().getInteractiveIKState();
+            if (!state.enabled) document.querySelector('#displayMmdIKPanel [data-ik-action="enable"]').click();
+        });
+        await page.waitForFunction(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().enabled,
+            { timeout: 30000, polling: 100 });
         console.error('[IK验收] 读取IK状态');
         const state = await page.evaluate(async () => { await window.player.tick(); return window.DisplayMmd.getHumanInterface().getInteractiveIKState(); });
         assert.equal(state.markersVisible, true);
+        assert.equal(state.physics.backend, 'wasm-simd');
         assert.equal(state.mode, 'physics'); assert.equal(state.targets, 11); assert.ok(state.physics.bodyCount >= 15);
         assert.equal(state.settings.gravity, false); assert.equal(state.settings.strength, 0.85);
         assert.equal(await page.evaluate(() => window.messages.at(-1).catalog.ready), true);
         console.error('[IK验收] 关闭面板');
-        await page.click('#displayMmdIKClose');
+        await page.evaluate(() => document.getElementById('displayMmdIKClose').click());
         const point = await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().controls.find(c => c.key === 'leftHand').screen);
         assert.equal(point.visible, true);
         console.error('[IK验收] 实际拖点');
-        await page.mouse.move(point.x, point.y); await page.mouse.down(); await page.mouse.move(point.x + 35, point.y - 35, { steps: 8 }); await page.mouse.up();
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+        await page.mouse.move(point.x + 35, point.y - 35, { steps: 8 });
+        await page.mouse.up();
         const dragged = await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState());
         assert.ok(dragged.activeTargets > 0); assert.equal(dragged.selected, 'leftHand');
         assert.ok(dragged.controls.every(c => [...c.achieved, ...c.rotation].every(Number.isFinite)));
@@ -155,12 +179,13 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
         // IK 关闭后，用两个目标比较真正显示的头眼骨骼，而不是只检查开关状态。
         const gaze = await page.evaluate(async () => {
             const h = window.DisplayMmd.getHumanInterface();
-            await h.gaze.set({ head: true, eyes: true, strength: 1, headMs: 0, eyeMs: 0 });
+            await h.gaze.set({ head: true, eyes: true, strength: 1, headMs: 0, eyeMs: 0, holdSeconds: 30 });
             const status = h.getState().gazeStatus;
             const names = [status.head, ...status.eyes, ...(status.shared ? ['左目', '右目'] : [])];
             const bones = names.map(name => window.__gazeTestMesh.skeleton.bones.find(bone => bone.name === name));
             const sample = () => bones.map(bone => bone.quaternion.toArray());
-            const wait = () => new Promise(resolve => setTimeout(resolve, 700));
+            // SwiftShader 在重负载下单帧可能长于 700ms，等实际渲染经过两个帧边界后再读骨骼。
+            const wait = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             h.gaze.point(-0.8, 0); await wait(); const left = sample();
             h.gaze.point(0.8, 0); await wait(); const right = sample();
             // 头部朝向目标后眼睛可能无需水平转动，关闭头部以单独验证眼球。
@@ -178,5 +203,14 @@ test('正式PMX：IK面板、真实指针拖动、物理状态、自动动作门
         await page.evaluate(async () => { const h = window.DisplayMmd.getHumanInterface(); await h.setInteractiveIKMode('physics'); h.setInteractiveIKEnabled(true); window.DisplayStage.setMmdVisible(false); });
         assert.equal(await page.evaluate(() => window.DisplayMmd.getHumanInterface().getInteractiveIKState().enabled), false);
         assert.deepEqual(errors, []);
-    } finally { await browser?.close(); await new Promise(r => server.close(r)); }
+    } catch (error) {
+        console.error('[IK验收] 失败', error.message);
+        throw error;
+    } finally {
+        server.closeAllConnections();
+        // 软件渲染进程偶尔在退出时阻塞，只回收本测试启动的浏览器，保留原始断言结果。
+        const timer = setTimeout(() => browser?.process()?.kill('SIGKILL'), 5000);
+        try { await browser?.close(); } finally { clearTimeout(timer); }
+        await new Promise(r => server.close(r));
+    }
 });

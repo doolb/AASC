@@ -264,14 +264,27 @@ test('正式Human默认关闭IK，手动开启后隐藏恢复、手动接管和�
     }
 });
 
-test('真实Ammo在30/60fps统一求解旧姿态和新IK目标，限位/有限姿态/释放/内存不累积', { timeout: 30000 }, async t => {
-    const { createHumanPhysicsRig } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-physics-rig.mjs');
+// 使用完全相同的 PMX 动作、采样时钟和通过阈值比较两套内核。
+async function loadDrive(backend) {
+    if (backend === 'WASM SIMD') {
+        const { createWasmHumanDrive } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-wasm.mjs');
+        const module = await WebAssembly.compile(fs.readFileSync(path.resolve(__dirname,
+            '../src/apps/web-mediacenter/ui/public/js/vendor/human-ik/human-ik-simd.wasm')));
+        return rig => createWasmHumanDrive(module, rig);
+    }
     const { createHumanPhysicsDrive } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-physics-drive.mjs');
-    const { createAutomaticIKTargets } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-ik-targets.mjs');
     const Ammo = await require('../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.js')({
         wasmBinary: fs.readFileSync(path.resolve(__dirname, '../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.wasm')) });
+    return rig => createHumanPhysicsDrive(Ammo, rig);
+}
+
+for (const backend of ['真实Ammo', 'WASM SIMD']) {
+test(backend + '在30/60fps统一求解旧姿态和新IK目标，限位/有限姿态/释放/内存不累积', { timeout: 30000 }, async t => {
+    const { createHumanPhysicsRig } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-physics-rig.mjs');
+    const { createAutomaticIKTargets } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-ik-targets.mjs');
+    const createDrive = await loadDrive(backend);
     for (const fps of [30, 60]) {
-        const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model), drive = createHumanPhysicsDrive(Ammo, rig);
+        const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model), drive = createDrive(rig);
         const allocations = drive.getState().allocations, timings = [];
         const wrist = rig.nodes.find(node => node.semantic === 'leftWrist');
         let peakLift = 0, remaining = Infinity;
@@ -291,21 +304,19 @@ test('真实Ammo在30/60fps统一求解旧姿态和新IK目标，限位/有限�
             }
             assert.ok(peakLift > 0.02, `目标没有实际抬高手腕：${peakLift}`);
             assert.ok(remaining < peakLift, `释放后没有回到基准附近：${remaining} / ${peakLift}`);
-            t.diagnostic(`${fps}fps求解平均${(timings.reduce((a, b) => a + b, 0) / timings.length).toFixed(2)}ms，${allocations}项原生分配固定`);
+            t.diagnostic(`${fps}fps求解平均${(timings.reduce((a, b) => a + b, 0) / timings.length).toFixed(2)}ms，${allocations}项内核分配固定`);
         } finally { drive.dispose(); rig.restore(); }
         assert.equal(drive.getState().allocations, 0);
     }
 });
 
-test('真实Ammo30/60fps下半身有实际位移/屈膝，脚保持站姿范围且取消后释放，不累积原生分配', { timeout: 30000 }, async t => {
+test(backend + '30/60fps下半身有实际位移/屈膝，脚保持站姿范围且取消后释放，不累积原生分配', { timeout: 30000 }, async t => {
     const { createBuiltinIKSampler } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-reply-ik-gestures.mjs');
     const { createHumanPhysicsRig } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-physics-rig.mjs');
-    const { createHumanPhysicsDrive } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-physics-drive.mjs');
     const { createAutomaticIKTargets } = await import('../src/apps/web-mediacenter/ui/public/js/mmd-human-ik-targets.mjs');
-    const Ammo = await require('../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.js')({
-        wasmBinary: fs.readFileSync(path.resolve(__dirname, '../src/apps/web-mediacenter/ui/public/js/vendor/three/libs/ammo.wasm.wasm')) });
+    const createDrive = await loadDrive(backend);
     for (const fps of [30, 60]) for (const name of ['比心', '庆祝', '鞠躬']) {
-        const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model), drive = createHumanPhysicsDrive(Ammo, rig);
+        const { T, model } = await makeModel(), rig = createHumanPhysicsRig(model), drive = createDrive(rig);
         const sampler = createBuiltinIKSampler({ name, duration: 4, strength: 0.7 }, model), allocations = drive.getState().allocations;
         const node = semantic => rig.nodes.find(item => item.semantic === semantic);
         const position = semantic => rig.targetToLocal(node(semantic).bone.getWorldPosition(new T.Vector3()));
@@ -343,3 +354,4 @@ test('真实Ammo30/60fps下半身有实际位移/屈膝，脚保持站姿范围�
         assert.equal(drive.getState().allocations, 0);
     }
 });
+}

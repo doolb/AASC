@@ -1,3 +1,4 @@
+import { createWasmHumanDrive, loadHumanWasm } from './mmd-human-wasm.mjs';
 import { Euler, Group, Mesh, MeshBasicMaterial, Plane, Quaternion, Raycaster, SphereGeometry, Vector2, Vector3 } from 'three';
 import { calculateInverseRotationalMass, calculateKneePoleTarget, calculatePbdAngularCorrections,
     KNEE_POLE_STRENGTH, PBD_MAX_ITERATIONS, PBD_TARGET_EPSILON } from './mmd-human-ik-pbd.mjs';
@@ -55,6 +56,7 @@ export function clampIKBoneRotation(rotation, original, maximumCorrection, limit
 
 // PMX 控制点使用原骨架姿态作为每帧基准，不把 IK 修正累计到 VMD 或物理骨骼。
 export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {},
+    loadWasm = typeof window !== 'undefined' && window.location ? loadHumanWasm : null,
     loadAmmo = async () => (await import('./mmd-ammo-physics.mjs')).ensureAmmoPhysics() } = {}) {
     const raycaster = new Raycaster(), pointer = new Vector2(), plane = new Plane();
     const planeNormal = new Vector3(), intersection = new Vector3();
@@ -63,6 +65,7 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
     const baseline = new Map(), linkLimits = new Map(), kneeIndices = new Set();
     let enabled = false, bound = null, helperRoot = null, handles = [], drag = null;
     const notifyChange = () => onChange();
+    let wasmModule = null, backend = 'physics', fallbackReason = '';
     let mode = 'pbd', ammoModule = null, bodyRig = null, bodyDrive = null, loadEpoch = 0, selected = '';
     let bodySettings = normalizeBodySettings(), markerDiameter = normalizeMarkerDiameter();
     let automaticTargetCount = 0;
@@ -138,6 +141,13 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         }
         return chain;
     }
+    // 异常回退也走原有加载代次，不能在换模型或关闭后重新打开面板。
+    async function fallback(error) {
+        try {
+            await setMode('ammo');
+            if (backend === 'ammo') { fallbackReason = error.message; notifyChange(); }
+        } catch (failure) { console.warn('人体物理回退失败', failure); }
+    }
     function bind(model) {
         if (bound === model) return;
         loadEpoch++;
@@ -156,11 +166,14 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         }
         if (mode === 'physics') {
             try {
-                if (!ammoModule) throw new Error('请先选择身体物理模式，等待Ammo就绪');
-                bodyRig = createHumanPhysicsRig(model); bodyDrive = createHumanPhysicsDrive(ammoModule, bodyRig);
+                bodyRig = createHumanPhysicsRig(model);
+                bodyDrive = backend === 'physics' ? createWasmHumanDrive(wasmModule, bodyRig)
+                    : createHumanPhysicsDrive(ammoModule, bodyRig);
             } catch (error) {
+                const retry = bodyRig && backend === 'physics';
                 bodyRig?.restore(); bodyDrive?.dispose(); bodyDrive = null; bodyRig = null;
                 state = { enabled, available: false, targets: 0, activeTargets: 0, unreachable: 0, reason: error.message };
+                if (retry) void fallback(error);
                 return;
             }
         }
@@ -236,7 +249,13 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         const camera = getCamera();
         camera.getWorldDirection(planeNormal).normalize();
         plane.setFromNormalAndCoplanarPoint(planeNormal, handle.target);
-        drag = { handle, pointerId: event.pointerId, start: new Vector2(event.clientX, event.clientY) };
+        // 以真实抓取点为基准，避免在标记边缘按下后目标跳到鼠标中心。
+        const offset = new Vector3();
+        if (ndc(event)) {
+            raycaster.setFromCamera(pointer, camera);
+            if (raycaster.ray.intersectPlane(plane, intersection)) offset.subVectors(handle.target, intersection);
+        }
+        drag = { handle, offset, moved: false, pointerId: event.pointerId, start: new Vector2(event.clientX, event.clientY) };
         let captured = false;
         try {
             if (canvas.setPointerCapture) {
@@ -254,14 +273,14 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         if (!drag || drag.pointerId !== event.pointerId) return;
         if (drag.fallback ? event.currentTarget !== window : event.currentTarget !== canvas) return;
         event.stopImmediatePropagation(); event.preventDefault();
-        if (Math.hypot(event.clientX - drag.start.x, event.clientY - drag.start.y) > MAX_DRAG_DISTANCE) {
+        if (drag.moved || Math.hypot(event.clientX - drag.start.x, event.clientY - drag.start.y) > MAX_DRAG_DISTANCE) {
+            drag.moved = true;
             const camera = getCamera();
             if (!camera || !ndc(event)) return;
             raycaster.setFromCamera(pointer, camera);
-            if (raycaster.ray.intersectPlane(plane, intersection)) drag.handle.target.copy(intersection);
+            if (raycaster.ray.intersectPlane(plane, intersection)) drag.handle.target.copy(intersection).add(drag.offset);
         } else return;
         drag.handle.mesh.position.copy(drag.handle.target);
-        state.activeTargets = handles.filter(item => item.active).length;
         notifyChange();
     }
     function pointerUp(event) {
@@ -362,6 +381,7 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
             } catch (error) {
                 restore(); bodyDrive?.dispose(); bodyDrive = null;
                 state.available = false; state.reason = error.message;
+                if (backend === 'physics') void fallback(error);
             }
             updateMarkers(); return;
         }
@@ -400,9 +420,21 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         notifyChange(); return getState();
     }
     async function setMode(value, model = bound) {
-        if (!['pbd', 'physics'].includes(value)) throw new Error('不支持的人体控制模式');
+        if (!['pbd', 'physics', 'ammo'].includes(value)) throw new Error('不支持的人体控制模式');
         const epoch = ++loadEpoch;
-        if (value === 'physics' && !ammoModule) {
+        let reason = '';
+        if (value === 'physics' && !wasmModule && loadWasm) {
+            try {
+                const loaded = await loadWasm();
+                if (epoch !== loadEpoch) return getState();
+                wasmModule = loaded;
+            } catch (error) {
+                if (epoch !== loadEpoch) return getState();
+                reason = error.message;
+            }
+        }
+        if (value === 'physics' && !wasmModule) value = 'ammo';
+        if (value === 'ammo' && !ammoModule) {
             state.reason = '正在加载人体物理…'; notifyChange();
             let loaded;
             try { loaded = await loadAmmo(); }
@@ -415,7 +447,9 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
         }
         if (epoch !== loadEpoch) return getState();
         restore(); bodyDrive?.dispose(); bodyDrive = null; bodyRig = null; disposeHelpers(); bound = null;
-        mode = value;
+        backend = value;
+        fallbackReason = reason;
+        mode = value === 'ammo' ? 'physics' : value;
         if (enabled) bind(model);
         notifyChange(); return getState();
     }
@@ -467,7 +501,7 @@ export function createHumanIK({ getScene, getCamera, canvas, onChange = () => {}
     }
     function getState() {
         const camera = getCamera?.(), rect = canvas?.getBoundingClientRect?.();
-        return { ...state, mode, markerDiameter, markersVisible, automaticTargets: automaticTargetCount, settings: { ...bodySettings, dampingMultipliers: { ...bodySettings.dampingMultipliers } }, selected, enabled, targets: handles.length,
+        return { ...state, mode, backend, fallbackReason, markerDiameter, markersVisible, automaticTargets: automaticTargetCount, settings: { ...bodySettings, dampingMultipliers: { ...bodySettings.dampingMultipliers } }, selected, enabled, targets: handles.length,
             activeTargets: handles.filter(handle => handle.active).length, physics: bodyDrive?.getState() || null,
             controls: handles.map(handle => {
                 const achieved = handle.endpoint.bone.getWorldPosition(new Vector3());

@@ -3893,3 +3893,14 @@ probe:dll-syllables -> 固定指纹 -> 2575序列及LTS标签转换一致
 原LTS音节化接入 -> 75项普通回归 + 正式资源50次合成/可靠性
 整段17/22、1/4、2/4仍有差异 -> 保留Wine默认，不宣称三组整体完成
 ```
+
+## 正式全身 IK 双后端验收
+
+```text
+npm run build:mmd-human-ik → clang++ 编译 wasm32 SIMD → wasm-ld 或 Android NDK lld 链接固定内存模块
+npm run test:mmd-human-ik → 测试牵引联动、稳态误差、地面接触、代理自碰撞、实例隔离及异常回退
+npm run test:mmd-production:ik → 正式面板及实际鼠标拖点 → 内置动作浏览器测试
+  对 Ammo 和 WASM SIMD 使用相同 PMX、目标、时钟、释放时刻与误差上限
+  分别采集 30/60 FPS 输入的求解耗时、骨盆位移、脚漂移和膝角变化
+  浏览器断言实际后端，防止资源缺失时仅覆盖回退路径
+```

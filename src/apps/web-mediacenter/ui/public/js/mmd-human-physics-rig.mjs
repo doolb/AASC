@@ -142,10 +142,12 @@ export function createHumanPhysicsRig(model) {
             const unrestrictedRoot = node === pelvis && !node.hasModelLimits;
             const mapped = basis ? parentRotation.clone().invert().multiply(worldRotation).multiply(basis).multiply(limited) : limited;
             node.bone.quaternion.copy(unrestrictedRoot ? rotation : mapped);
-            node.bone.updateWorldMatrix(false, true);
+            // 父链由 getWorldQuaternion 按需更新，全部写入后统一刷新子树。
+            node.bone.updateWorldMatrix(false, false);
             if (!unrestrictedRoot && limited.angleTo(constraintRotation) > 1e-5) projected.push({ node,
                 basis: basis || worldRotation.clone().invert().multiply(parentRotation), rotation: limited });
         }
+        mesh.updateWorldMatrix(false, true);
         return projected;
     }
     function targetToLocal(target) { return mesh.worldToLocal(target.clone()).multiplyScalar(metersPerUnit); }
