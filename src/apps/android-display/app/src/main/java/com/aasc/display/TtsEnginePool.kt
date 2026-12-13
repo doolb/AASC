@@ -1,11 +1,5 @@
 package com.aasc.display
 
-import com.microsoft.cognitiveservices.speech.EmbeddedSpeechConfig
-import com.microsoft.cognitiveservices.speech.ResultReason
-import com.microsoft.cognitiveservices.speech.SpeechSynthesisCancellationDetails
-import com.microsoft.cognitiveservices.speech.SpeechSynthesisOutputFormat
-import com.microsoft.cognitiveservices.speech.SpeechSynthesisResult
-import com.microsoft.cognitiveservices.speech.SpeechSynthesizer
 import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -15,6 +9,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -54,8 +49,8 @@ class TtsEnginePool private constructor(
             policy: CpuPolicy,
             modelDir: File,
             voiceName: String,
-            embeddedKey: String,
-            synthesizerFactory: SynthesizerFactory = MicrosoftSynthesizerFactory,
+            embeddedKey: String = "",
+            synthesizerFactory: SynthesizerFactory = NativeSynthesizerFactory(),
             affinityApplier: (Long) -> Boolean = CpuAffinity::applyCurrentThread
         ): TtsEnginePool {
             val createdSlots = mutableListOf<Slot>()
@@ -221,37 +216,57 @@ class TtsEnginePool private constructor(
         }
     }
 
-    private object MicrosoftSynthesizerFactory : SynthesizerFactory {
-        override fun create(request: SynthesizerRequest): Synthesizer {
-            val config = EmbeddedSpeechConfig.fromPath(request.modelDir.absolutePath)
-            config.setSpeechSynthesisOutputFormat(SpeechSynthesisOutputFormat.Riff24Khz16BitMonoPcm)
-            config.setSpeechSynthesisVoice(request.voiceName, request.embeddedKey)
-            // 生成端只拿 WAV 数据，必须显式传 null AudioConfig，禁止 SDK 连接默认扬声器。
-            return MicrosoftSynthesizer(SpeechSynthesizer(config, null), request.voiceName)
+    // 同一个池内的多个槽位共享同一份只读 mmap 的原生前端与声学权重句柄，最后一个槽位释放时销毁句柄。
+    private class SharedNativeRuntime(
+        private val handle: Long
+    ) {
+        private val refCount = AtomicInteger(0)
+
+        fun retain() {
+            refCount.incrementAndGet()
+        }
+
+        fun synthesize(text: String, speed: Int): ByteArray {
+            return NativeTtsBridge.nativeSynthesize(handle, text, speed)
+        }
+
+        fun release() {
+            if (refCount.decrementAndGet() == 0) {
+                NativeTtsBridge.nativeDestroy(handle)
+            }
         }
     }
 
-    private class MicrosoftSynthesizer(
-        private val synthesizer: SpeechSynthesizer,
-        private val voiceName: String
+    private class NativeSynthesizerFactory : SynthesizerFactory {
+        private var sharedRuntime: SharedNativeRuntime? = null
+
+        override fun create(request: SynthesizerRequest): Synthesizer {
+            val runtime = sharedRuntime ?: SharedNativeRuntime(
+                NativeTtsBridge.nativeCreate(
+                    modelDir = request.modelDir.absolutePath,
+                    weightsDir = request.modelDir.absolutePath,
+                    winSaturate = true
+                )
+            ).also { sharedRuntime = it }
+            runtime.retain()
+            return NativeSynthesizer(runtime)
+        }
+    }
+
+    private class NativeSynthesizer(
+        private val runtime: SharedNativeRuntime
     ) : Synthesizer {
+        private val released = AtomicBoolean(false)
+
         override fun synthesize(text: String, speed: Int): ByteArray {
             if (speed !in -10..10) throw IllegalArgumentException("原生 TTS 语速参数无效")
-            val result: SpeechSynthesisResult = if (speed == 0) synthesizer.SpeakText(text)
-                else synthesizer.SpeakSsml(createTtsSpeedSsml(text, voiceName, speed))
-            try {
-                if (result.getReason() != ResultReason.SynthesizingAudioCompleted) {
-                    val details = SpeechSynthesisCancellationDetails.fromResult(result)
-                    throw RuntimeException("语音合成取消: $details")
-                }
-                return result.getAudioData()
-            } finally {
-                result.close()
-            }
+            return runtime.synthesize(text, speed)
         }
 
         override fun release() {
-            synthesizer.close()
+            if (released.compareAndSet(false, true)) {
+                runtime.release()
+            }
         }
     }
 }

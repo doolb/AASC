@@ -5100,7 +5100,8 @@ const TTS_MODEL_FILES = [
     '2052.INI', 'MSTTSLocEnUS.dat', 'MSTTSLocZhCN.dat', 'MSTTSLocZhCN.ini',
     'Tokens.xml', 'ZhCN.address.dat', 'ZhCN.message.dat', 'ZhCN.mixlingual.dat',
     'ZhCN.name.dat', 'am_v5_decoder.bin', 'am_v5_encoder.bin',
-    'device_vocoder_v6_streaming.bin', 'phones.txt', 'punc.txt', 'manifest.json'
+    'device_vocoder_v6_streaming.bin', 'phones.txt', 'punc.txt',
+    'weights.bin', 'weights-manifest.json', 'manifest.json'
 ];
 
 // 模型清单（APK 按此清单逐文件下载并校验 SHA-256）

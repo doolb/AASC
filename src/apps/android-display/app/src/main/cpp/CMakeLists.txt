@@ -13,6 +13,14 @@ endif()
 add_library(cpu_affinity SHARED cpu_affinity.cpp)
 target_link_libraries(cpu_affinity log)
 
+# 自研纯 C++17 零外部依赖晓晓 TTS 原生库（与 PC 端共享源码，替代微软闭源 Speech SDK）
+get_filename_component(AASC_TTS_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../../../3rd/microsoft-tts-vulkan-test" ABSOLUTE)
+add_library(aasc_tts SHARED aasc_tts_jni.cpp)
+target_include_directories(aasc_tts PRIVATE "${AASC_TTS_ROOT}")
+target_compile_features(aasc_tts PRIVATE cxx_std_17)
+target_compile_options(aasc_tts PRIVATE -O2 -fvisibility=hidden)
+target_link_libraries(aasc_tts log)
+
 # 默认使用 Git 内置、固定 revision 的 MNN 自包含预编译包。
 # 显式源码构建时仍可通过 AASC_MNN_ROOT 指向官方 MNN checkout。
 # 缺少库、头文件或 bridge 源文件时直接失败，禁止生成没有本地 LLM 能力的 APK。

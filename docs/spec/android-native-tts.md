@@ -556,3 +556,52 @@ restart(display)
 assert actor("display-ec4p3r2z").capabilities contains "voice-generation"
 ```
 ```
+
+
+## 2026-12-13：自研纯 C++17 `libaasc_tts.so` JNI 与去 OpenCV OCR 伪代码
+
+```pseudo
+// aasc_tts_jni.cpp (libaasc_tts.so)
+struct AascTtsRuntime:
+    frontend: XiaoxiaoFrontend(modelDir)   // 只读 mmap 语言资源
+    engine:   AascTtsEngine(weightsDir, winSaturate) // 优先读取 weights-manifest.json，回退 manifest.json
+
+function nativeCreate(modelDir, weightsDir, winSaturate) -> jlong:
+    return pointer_to_jlong(new AascTtsRuntime(modelDir, weightsDir, winSaturate))
+
+function nativeSynthesize(handle, text, speed) -> jbyteArray:
+    assert handle != 0 and speed in [-10..10]
+    u16 = jstringToUtf16(text)
+    encoded = looksLikeSsml(u16) ? rt.frontend.prepareSsml(u16) : rt.frontend.preparePlain(u16)
+    synthReq = buildJson(encoded.segments, speed, includeSilencesAndRates = isSsml)
+    speedRatios = aasc_tts.validate(synthReq)
+    wavBytes = aasc_tts.synthesize(rt.engine, synthReq, speedRatios)
+    return newJByteArray(wavBytes)
+
+function nativeDestroy(handle):
+    if handle != 0: delete reinterpret_cast<AascTtsRuntime*>(handle)
+
+// TtsEnginePool.kt (SharedNativeRuntime)
+class SharedNativeRuntime(handle):
+    refCount = AtomicInteger(0)
+    retain(): refCount.incrementAndGet()
+    synthesize(text, speed): return NativeTtsBridge.nativeSynthesize(handle, text, speed)
+    release(): if refCount.decrementAndGet() == 0: NativeTtsBridge.nativeDestroy(handle)
+
+// DbPostProcessor.kt (纯 Kotlin，无 OpenCV)
+function extractBoxes(probMap, mapW, mapH, origW, origH):
+    dilated = dilate2x2(probMap > 0.3f)
+    for each 8-connected component in dilated (up to 1000):
+        hull = andrewMonotoneChainConvexHull(boundaryPixels)
+        rect = minAreaRectOverHullEdges(hull)
+        if min(rect.w, rect.h) < 3.0: continue
+        ordered = orderClockwise(rect.corners)
+        if meanInPolygon(probMap, ordered) < 0.5: continue
+        emit scaleToOriginal(expandAroundCenter(ordered, 1.6f), mapW, mapH, origW, origH)
+
+// PerspectiveCropper.kt (Android 原生 Matrix + Canvas，无 OpenCV)
+function crop(bitmap, box):
+    matrix = Matrix().apply { setPolyToPoly(ordered4Points, dstRect4Points) }
+    Canvas(outBitmap).drawBitmap(bitmap, matrix, Paint(FILTER_BITMAP_FLAG))
+    return outBitmap
+```

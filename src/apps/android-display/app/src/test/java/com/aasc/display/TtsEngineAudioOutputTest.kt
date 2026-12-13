@@ -8,30 +8,26 @@ import org.junit.Test
 class TtsEngineAudioOutputTest {
 
     @Test
-    fun ttsEngine生成阶段必须关闭默认扬声器输出() {
-        val source = locateSource("TtsEngine.kt").readText() + "\n" + locateSource("TtsEnginePool.kt").readText()
+    fun ttsEngine已切换为自研纯Cpp原生引擎且不引用微软闭源SDK或授权密钥() {
+        val engineSrc = locateSource("TtsEngine.kt").readText()
+        val poolSrc = locateSource("TtsEnginePool.kt").readText()
+        val combined = "$engineSrc\n$poolSrc"
 
-        assertTrue(
-            "TtsEngine/TtsEnginePool 必须使用带 AudioConfig 的构造函数并显式传入 null",
-            source.contains("SpeechSynthesizer(config, null)")
+        assertFalse(
+            "TtsEngine/TtsEnginePool 不得再引用微软闭源 Speech SDK",
+            combined.contains("com.microsoft.cognitiveservices.speech")
         )
         assertFalse(
-            "TtsEngine/TtsEnginePool 不得使用会默认连接扬声器的单参数构造函数",
-            source.contains("SpeechSynthesizer(config)")
-        )
-    }
-
-    @Test
-    fun probeVoice必须关闭声线结果对象和探测合成器() {
-        val source = locateSource("TtsEngine.kt").readText()
-
-        assertTrue(
-            "probeVoice 必须关闭 SynthesisVoicesResult，避免 SDK 结果对象泄漏",
-            source.contains("result.close()")
+            "TtsEngine 不得硬编码嵌入式语音授权密钥",
+            engineSrc.contains("TTS_KEY")
         )
         assertTrue(
-            "probeVoice 必须继续关闭探测用 SpeechSynthesizer",
-            source.contains("probe.close()")
+            "TtsEnginePool 必须通过 NativeTtsBridge 静默生成 WAV 字节",
+            poolSrc.contains("NativeTtsBridge.nativeSynthesize")
+        )
+        assertTrue(
+            "TtsEnginePool 释放最后一个槽位时必须销毁原生句柄",
+            poolSrc.contains("NativeTtsBridge.nativeDestroy")
         )
     }
 

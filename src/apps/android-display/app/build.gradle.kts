@@ -254,14 +254,10 @@ dependencies {
     // 来源: https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.35/sherpa-onnx-1.12.35.aar
     // SHA-256: 43cfb818461da559016bd10647c95192f4683c02792b9d9116aba30e2324858e
    implementation(files(sharedAsrAar))
-    // Microsoft Cognitive Services Speech SDK（嵌入式离线 TTS）：vendored AAR
-    // 来源：Microsoft Cognitive Services Speech Embedded SDK 1.51.2，AAR 已归档到 app/libs/
-    implementation(files("libs/client-sdk-embedded-1.51.2.aar"))
-    // SDK 依赖 azure-core（仅传输层，不传递其他 azure 依赖以减小体积）
-    implementation("com.azure:azure-core:1.58.1")
+    // 离线 TTS 已切换为自研纯 C++17 原生库 libaasc_tts.so（CMake 构建），不再依赖微软 Speech SDK AAR 与 azure-core。
+    // RapidOCR 预处理/透视裁剪/DB 后处理已改为纯 Kotlin/Android 实现，不再依赖 OpenCV。
     // RapidOCR/YOLO11n 通过同一 ORT Java API 执行；native 重复库由 APK 打包阶段验证。
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
-    implementation("org.opencv:opencv:4.9.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
    testImplementation("junit:junit:4.13.2")
     // JVM 单元测试中 android.jar 的 org.json 是 stub（抛 "not mocked"），

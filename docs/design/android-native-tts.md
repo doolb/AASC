@@ -330,3 +330,16 @@ offline APK 解包后，`TtsModelManager` 直接读取 `files/aasc-server/res/mo
 | `.../js/websocket.js` / `main.js` | `ttsDeviceChanged` 处理与初始化 |
 | `.../js/display-list.js` / `device-list.js` / `device-tree.js` | `ttsGeneration` 能力展示 |
 | `res/models/tts/`（新增） | Xiaoxiao 嵌入式模型 14 个文件 + `manifest.json` |
+
+
+## 2026-12-13：替换为自研纯 C++17 `libaasc_tts.so` 并移除 OpenCV 依赖
+
+1. **移除微软闭源 Speech SDK（12 个 `.so` 共 51.1 MiB）与 `azure-core`**：
+   - 新增 `src/apps/android-display/app/src/main/cpp/aasc_tts_jni.cpp` 与 `NativeTtsBridge.kt`，在 `CMakeLists.txt` 中编译零第三方依赖的 `libaasc_tts.so`（strip 后 **1.86 MiB**），直接复用 `3rd/microsoft-tts-vulkan-test/aasc_tts_engine.hpp` 与 `cpp_frontend/prosody_encoder.hpp`。
+   - `TtsEnginePool` 改为多槽位共享同一只读 `mmap` 原生句柄（`SharedNativeRuntime` 引用计数释放），保留原有 `CpuPolicy` 绑核、`Semaphore` 限流与 `retire()` 语义；`TtsEngine` 移除硬编码 `TTS_KEY` 与 `probeVoice`。
+   - `TtsModelFiles` 校验清单替换为 11 个语言资源 + `weights.bin`（5.08 MiB）+ `weights-manifest.json`（126 KiB）；服务端 `server-app.js` 白名单、`offline-model-catalog.json` 与 `res/models/tts/manifest.json` 同步补充新文件并保留旧 `.bin` 以兼容旧版 APK。
+   - `build.gradle.kts` 移除 `client-sdk-embedded-1.51.2.aar` 与 `com.azure:azure-core:1.58.1` 引用（本地 AAR 文件暂保留）。
+2. **移除 OpenCV（`libopencv_java4.so`，19.3 MiB）**：
+   - `RapidOcrEngine.kt` 改用 Android `Bitmap.createScaledBitmap` + `getPixels`；`PerspectiveCropper.kt` 改用 `android.graphics.Matrix.setPolyToPoly` + `Canvas`；`DbPostProcessor.kt` 改为纯 Kotlin 2×2 膨胀 + 8-邻域连通域 + Andrew 凸包 + 最小外接旋转矩形 + 凸多边形均值打分（新增 `DbPostProcessorTest` JVM 单测）。
+   - `build.gradle.kts` 移除 `org.opencv:opencv:4.9.0`。
+3. **验证结果**：`:app:testDebugUnitTest`（含 `TtsEngineAudioOutputTest`、`TtsEnginePoolTest`、`DbPostProcessorTest`）全部通过；`:app:assembleDebug`（`noserver` profile）构建产物仅 **21 MiB**，非 Node 原生 `.so` 从 24 个 / 110.0 MiB 降至 10 个 / 41.2 MiB（**净减 68.8 MiB / -62.5%**）。

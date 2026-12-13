@@ -126,9 +126,21 @@
           "path": "tts/punc.txt",
           "size": 207,
           "sha256": "560272f2c8abf8a09b0c0f591fe3150822719fcba297d18bdd596253f13320f7"
+        },
+        {
+          "name": "weights.bin",
+          "path": "tts/weights.bin",
+          "size": 5330800,
+          "sha256": "ab66c418934c64d2d4a6842d48131d3a7f3b8cdfaa0da53b281af6f563b6b2bc"
+        },
+        {
+          "name": "weights-manifest.json",
+          "path": "tts/weights-manifest.json",
+          "size": 128532,
+          "sha256": "bf390fb773f778c901c1b84f7fcfd67fd231111d57905ba495bbd856d440944d"
         }
       ],
-      "totalBytes": 77726160
+      "totalBytes": 83185492
     },
     {
       "modelId": "minicpm4-0.5b-mnn",

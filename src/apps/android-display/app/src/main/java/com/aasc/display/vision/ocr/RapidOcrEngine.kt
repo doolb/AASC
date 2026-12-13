@@ -8,10 +8,6 @@ import com.aasc.display.CpuPolicy
 import com.aasc.display.vision.VisionCpuPolicy
 import com.aasc.display.vision.VisionVulkanNative
 import java.io.File
-import org.opencv.android.OpenCVLoader
-import org.opencv.android.Utils
-import org.opencv.core.Mat
-import org.opencv.imgproc.Imgproc
 
 /** RapidOCR 三模型串联引擎；实例只允许一个 recognize 调用同时运行。 */
 class RapidOcrEngine {
@@ -43,7 +39,6 @@ class RapidOcrEngine {
             return
         }
         releaseSessions()
-        check(OpenCVLoader.initLocal()) { "OpenCV 初始化失败" }
         val newDictionary = modelDir.resolve(com.aasc.display.vision.VisionModelFiles.RAPID_OCR_FILE_NAMES[3]).useLines { lines ->
             lines.map { it.removeSuffix("\r") }.toList()
         } + " "
@@ -171,18 +166,26 @@ class RapidOcrEngine {
     }
 
     private fun detect(bitmap: Bitmap, keepInputSize: Boolean): List<List<OcrPoint>> {
-        val source = Mat()
-        val rgb = Mat()
-        val resized = Mat()
+        val ratio = if (keepInputSize) 1f else detectorScale(bitmap.width, bitmap.height)
+        val resizedWidth = roundTo32(bitmap.width * ratio)
+        val resizedHeight = roundTo32(bitmap.height * ratio)
+        val scaled = if (bitmap.width == resizedWidth && bitmap.height == resizedHeight) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, resizedWidth, resizedHeight, true)
+        }
         return try {
-            Utils.bitmapToMat(bitmap, source)
-            Imgproc.cvtColor(source, rgb, Imgproc.COLOR_RGBA2RGB)
-            val ratio = if (keepInputSize) 1f else detectorScale(bitmap.width, bitmap.height)
-            val resizedWidth = roundTo32(bitmap.width * ratio)
-            val resizedHeight = roundTo32(bitmap.height * ratio)
-            Imgproc.resize(rgb, resized, org.opencv.core.Size(resizedWidth.toDouble(), resizedHeight.toDouble()))
-            val rgbBytes = ByteArray(resizedWidth * resizedHeight * 3)
-            resized.get(0, 0, rgbBytes)
+            val pixelCount = resizedWidth * resizedHeight
+            val pixels = IntArray(pixelCount)
+            scaled.getPixels(pixels, 0, resizedWidth, 0, 0, resizedWidth, resizedHeight)
+            val rgbBytes = ByteArray(pixelCount * 3)
+            var outIdx = 0
+            for (i in 0 until pixelCount) {
+                val p = pixels[i]
+                rgbBytes[outIdx++] = ((p ushr 16) and 0xFF).toByte()
+                rgbBytes[outIdx++] = ((p ushr 8) and 0xFF).toByte()
+                rgbBytes[outIdx++] = (p and 0xFF).toByte()
+            }
             val input = OcrTensorPreprocessor.toNchwRgb(rgbBytes, resizedWidth, resizedHeight)
             val currentVkDet = vkDet
             if (currentVkDet != null) {
@@ -205,9 +208,9 @@ class RapidOcrEngine {
                 inputTensor.close()
             }
         } finally {
-            resized.release()
-            rgb.release()
-            source.release()
+            if (scaled !== bitmap) {
+                scaled.recycle()
+            }
         }
     }
 

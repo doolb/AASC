@@ -53,6 +53,10 @@
 
 ### 独立 CPU TTS 交接
 
+- ✅ [2026-12-13] Android 正式端离线 TTS 替换为自研纯 C++17 `libaasc_tts.so`（1.86 MiB，移除 51.1 MiB 微软 Speech SDK 与 `azure-core` 依赖及硬编码授权密钥），并同步移除 OCR 的 OpenCV 依赖（19.3 MiB），非 Node 原生 `.so` 总计净减 **68.8 MiB（-62.5%）**。
+  - 改动文件：`src/apps/android-display/app/src/main/cpp/aasc_tts_jni.cpp`、`CMakeLists.txt`、`NativeTtsBridge.kt`、`TtsEngine.kt`、`TtsEnginePool.kt`、`TtsModelFiles.kt`、`TtsEngineAudioOutputTest.kt`、`RapidOcrEngine.kt`、`PerspectiveCropper.kt`、`DbPostProcessor.kt`、`DbPostProcessorTest.kt`、`app/build.gradle.kts`、`3rd/microsoft-tts-vulkan-test/aasc_tts_engine.hpp`、`src/apps/server/boot/server-app.js`、`offline-model-catalog.json`、`release/offline-release-status.json`（`minApk: true`、`servicePackage: true`），同步更新 `docs/design/android-native-tts.md` 与 `docs/spec/android-native-tts.md`。
+  - 验证结果：Android `:app:testDebugUnitTest` 全通过（含 `TtsEngineAudioOutputTest`、`TtsEnginePoolTest`、`DbPostProcessorTest`）；`:app:assembleDebug`（`noserver`）产物 **21 MiB**，`libaasc_tts.so` 仅 1.86 MiB，微软 Speech 12 个 `.so` 与 `libopencv_java4.so` 均已从 APK 清除。
+
 - ✅ [2026-12-13] 完成晓晓 TTS 文本前端全 5 阶段纯 C++17 零外部依赖迁移并与自研纯 C++ 声学引擎融合为单一进程 `aasc_tts_worker`（1.2 MiB，支持 PC x86-64 与 Android ARM64 NDK），接入 `3rd/tts-server/tts-cpu.js` 消除 Node.js 文本前端高内存占用。
   - 改动文件：`3rd/microsoft-tts-vulkan-test/cpp_frontend/*.hpp`、`3rd/microsoft-tts-vulkan-test/aasc_tts_worker.cpp`、`3rd/microsoft-tts-vulkan-test/build_aasc_tts_worker.sh`、`3rd/tts-server/tts-cpu.js`、`release/offline-release-status.json`（`servicePackage: true`），同步更新 `3rd/microsoft-tts-vulkan-test/docs/{design,spec}/dll-frontend-replica.md`、`3rd/microsoft-tts-vulkan-test/docs/changelog.md` 与 `goal/tts.md`。
   - 验证结果：阶段 4 29/29 全场景（21 plain + 8 SSML）零差异且 ASan/UBSan 零错误；`aasc_tts_worker --self-test` 27,324 项、原生协议 5/5、`npm run test:tts-cpu` 18/18、`npm run test:tts-cpu:real` 138/138 真实合成全通过；短句/148 字长句/SSML WAV 与旧 JS 前端逐字节一致；一体化 Android ARM64 (API 24, NDK r28c) 零警告交叉编译通过；完整服务总 RSS 由 564.58 MiB 降至 **212.22 MiB**（独立 C++ 进程 55.22–87.75 MiB），启动 590.2 ms、短句热态 407.5 ms。
