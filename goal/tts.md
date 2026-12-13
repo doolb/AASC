@@ -1,10 +1,10 @@
 # 独立 CPU 微软 TTS：完整复刻 Wine 晓晓并接入 AASC
 
-更新时间：2026-12-13。最新已推送检查点：待本轮阶段 2 提交推送（前一检查点 `fd0b83092`，远端 `origion/master`）。
+更新时间：2026-12-13。最新已推送检查点：待本轮阶段 3 提交推送（前一检查点 `02d48a55d`，远端 `origion/master`）。
 
 ## 目标与当前判断
 
-只需要晓晓音色。独立完成模型加载、文本前处理和 CPU 推理，复用 AASC 现有 TTS 调用链，**已完成核心目标并按用户确认将 `tts.server` 默认引擎由 Wine 切换为独立 CPU（全自研零依赖纯 C++17 声学引擎 `aasc_tts_worker` + `weights.bin`，保留 `engine: 'wine'` 回退），当前正在将 Node.js 文本前端分 5 阶段迁移为纯 C++17（已完成阶段 1–2，目标总 RSS ~80–120 MB 且 PC/Android 统一）**。
+只需要晓晓音色。独立完成模型加载、文本前处理和 CPU 推理，复用 AASC 现有 TTS 调用链，**已完成核心目标并按用户确认将 `tts.server` 默认引擎由 Wine 切换为独立 CPU（全自研零依赖纯 C++17 声学引擎 `aasc_tts_worker` + `weights.bin`，保留 `engine: 'wine'` 回退），当前正在将 Node.js 文本前端分 5 阶段迁移为纯 C++17（已完成阶段 1–3，目标总 RSS ~80–120 MB 且 PC/Android 统一）**。
 
 **已完成替换默认。** 预解密纯模型文件（`3rd/tts-server/models/onnx-cpu/`，102 文件 / 7.62 MiB，不含编译产物）已提交至仓库，`tts-cpu.js` 去掉 `experimental` 标记，`release/offline-release-status.json` 已标记 `servicePackage: true`。
 
@@ -13,7 +13,7 @@
 | 1. 任意文本及完整规范化 | 剩余复杂实体作用域/注解/附加识别器、未知词边界 | **全 65,535 非零 BMP 码元 `0x053f30` 词典折叠零差异**、**FCS 剩余属性 `9/14–16/21–24` 全部补齐**；超 1024 字符长文本原生链已贯通（最高 8192 字符 / 256 段 / 16384 总音素）；已还原域专属 FCS 规则表（`address`/`name`/`message`）、空发音静音词、空词无符号类别 `0xffffffff`、混语单字符符号（`@`）、TN 内嵌 `[break=Nms]` 静音词展开、非实体含数字词 `sp:default` 规范化、非汉字无候选跨语言 POS 回退与单字 `一` 跨词小数变调；新增 **16 组高密度/极限日常场景 16/16** + 6 组新英文 **6/6** + 5 组符号/长单段 **5/5** + 188 基线 **188/188** 全部严格通过 |
 | 2. 完整韵律与停顿 | 可选：复杂嵌套/非零状态锁同次 Wine 采集核验 | **SSML 编码器与音频层均已打通并通过 8/8 真实 Wine SSML WAV `0` 采样差验收**（相关系数 `0.99865–0.9999999998`，含 `<break>` 帧边界零样本插入与 `<prosody rate>` 段级 Sonic 变速）；HTTP `/api/tts` 支持显式 `ssml` 字段 |
 | 3. 声学数值、流式性能和质量 | 已完成 100% 全自研零依赖纯 C++17 声学引擎 | **零 `libonnxruntime.so`、零 `libsonic.so`、零 Python、免授权**（`weights.bin` 5.08 MiB + 二进制 350 KB，支持 x86-64 SSSE3 与 Android ARM64 NEON）；启动 **49.1 ms**，HTTP 热态短句 **346–414 ms**（快于 Wine ~45%），`aasc_tts_worker` 仅占 **33 MB RSS**；8/8 SSML 与短/中/长真实 WAV 均 `0` 采样差，内联 Sonic 68/68 字节一致 |
-| 4. 纯 C++17 文本前端迁移（5 阶段） | 阶段 3–5（POS/Polyphony/CRF/FCS → 英文/变调/韵律/SSML → 前后端融合） | **阶段 1–2 已完成**：`cpp_frontend/` 共享 `mmap` 资源容器 + 全 BMP 折叠 Huffman 词典 + BLSTM 分词器 + 扁平数组 FST 白名单 + `0d7d40` 句界/引号 + 只读 TN 网络/匹配/原 CRT 排序剪枝 + `CNEDetector` + `CVocabTrie`/`POSTWORDBREAKER` 管线全部逐项零差异通过；阶段 1+2 全量加载 **76.2 ms**、RSS 仅 **19.70 MiB**，148 字长句分句+后分词规范化 **22.39 ms**，通过 ASan/UBSan 及 Android ARM64 NDK 交叉编译验证 |
+| 4. 纯 C++17 文本前端迁移（5 阶段） | 阶段 4–5（英文/变调/韵律/SSML → 前后端融合） | **阶段 1–3 已完成**：`cpp_frontend/` 已全部迁移资源容器、词典、BLSTM 分词、FST 白名单、0d7d40 句界、TN 网络/匹配/剪枝、CNEDetector、POSTWORDBREAKER、中英文 POS/RNN、中文多音字 RNN、87+13 CRF、CPhoneme 与 27 属性/3 域表 FCS 发音规则，全部逐项零差异通过（RNN/CRF 置信度误差 `0.00e+00`），阶段 3 加载 **39.0 ms**、RSS **11.34 MiB**、20 词多音字句 **1.67 ms**，通过 ASan/UBSan 及 Android ARM64 NDK 交叉编译验证 |
 | 5. 最终替换验收 | 已完成默认切换（保留 `engine: 'wine'` 回退） | Python **50/50**、Node **499/499**、AASC HTTP **12/12**、内置任务 **6/6**、原生协议 **5/5**、全自研声学 **138 次真实合成**（`.cache/service-GLqLC8`）全部通过；`tts.server` 默认已切为 `cpu`，`experimental: false` |
 
 ## 必须保持的约束

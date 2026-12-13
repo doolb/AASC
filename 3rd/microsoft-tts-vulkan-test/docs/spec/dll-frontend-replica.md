@@ -4158,3 +4158,25 @@ cpp_frontend/ne_detector.hpp & cpp_frontend/post_wordbreaker.hpp:
   复刻 native_word_spans.mjs（1e59bc 普通词裁剪）、native_word_chain.mjs 初始词链组合
   复刻 native_post_wordbreaker.mjs / native_post_rule.mjs / native_post_rewrite.mjs / native_post_pipeline.mjs（POSTWORDBREAKER 规则重写、非实体含数字词 sp:default 规范化、[break=Nms] 剥离与 origin 追踪）
 ```
+
+### 纯 C++17 前端阶段 3（`cpp_frontend/`）伪代码
+
+```text
+cpp_frontend/pos_tagger.hpp:
+  复刻 native_pos_definitions.mjs / native_pos_rules.mjs / native_cross_pos_mapping.mjs / native_cross_pos_candidates.mjs / native_rnn_pos.mjs
+  从 mmap 词典属性表和基础词性表解析完整词性层级（ZhCN 199 / EnUS 63 属性），支持候选准备、基础词性映射与变体回填
+  实现规则式中文 POS（407 条词法转换 + 30 类上下文规则，按资源顺序就地更新）及 EnUS→ZhCN 跨语言词性映射（22af5c）
+  实现 EnUS 浮点循环 RNN POS 解码器（CVocabTrie 特征词典 + 浮点矩阵 + 受候选约束的预测写回）
+
+cpp_frontend/polyphony.hpp:
+  复刻 native_polyphony_rnn.mjs / native_crf.mjs / native_crf_context.mjs / native_crf_decode.mjs / native_rnn_writeback.mjs / native_phone_converter.mjs / native_case.mjs
+  解析中文多音字浮点 RNN（4746 词 / 34 标签 / 18 维隐层 + 候选阈值）与 12c80c 东亚按 UTF-16 拆字展开
+  直接在 mmap 资源上解析 87 个中文 CRF（及 13 个英文 CRF）模型目录、模板、压缩特征 Trie、单元/转移浮点权重
+  复刻 0x053e84 全 Unicode 等长大写折叠、词链窗口模板、float32 格解码与 0.6 置信度阈值写回
+  复刻 0dee10 / 0deda0 CPhoneme 52 字节 PhoneDefs 音素名转换
+
+cpp_frontend/fcs_rules.hpp:
+  复刻 native_pronunciation_rules.mjs / native_pronunciation_selector.mjs
+  从 mmap 容器加载默认 MSTTSLocZhCN.dat 及域专属 ZhCN.{address,name,message}.dat FCS 规则表
+  实现全部属性 0..26 评估（含 0x19c2c8 空词 0xffffffff 无符号大小写类别、空发音静音词、域表命中拦截与默认表回退）
+```

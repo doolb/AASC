@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-13] 完成纯 C++17 零外部依赖文本前端阶段 3（中英文 POS/英文 RNN + 中文多音字 RNN + 87 中文/13 英文只读 `mmap` CRF + `CPhoneme` + 27 属性/3 域表 FCS 发音规则），全量加载仅 39.0 ms、RSS 11.3 MiB。
+  - 新增 `cpp_frontend/pos_tagger.hpp`、`cpp_frontend/polyphony.hpp`、`cpp_frontend/fcs_rules.hpp`、`cpp_frontend/test_stage3.cpp`、`cpp_frontend/build_stage3.sh`，同步更新 `docs/spec/dll-frontend-replica.md` 与 `docs/design/dll-frontend-replica.md`。
+  - 逐项零差异对照 JS 前端：`0x053e84` 大写与 `Lu`/`Ll` **65,536/65,536**、跨语言 POS **256/256**、ZhCN POS **7** 句/**55** 词、EnUS RNN POS **5** 句/**51** 词、ZhCN 多音字 RNN **5** 序列/**50** 符号（`maxConfDiff=0.00e+00`）、87+13 CRF **13/13**（`maxConfDiff=0.00e+00`）、FCS 发音规则 **5** 组/**33** 词/**8** 次命中全通过。
+  - 实测：加载 **39.002 ms**、加载后 RSS **11.336 MiB**（峰值 HWM 28.203 MiB）、20 词多音字密集句（POS+RNN+CRF+FCS）中位数 **1.672 ms**；通过 ASan/UBSan 及 Android ARM64 (API 24, NDK r28c) 交叉编译验证。
+
 - ✅ [2026-12-13] 完成纯 C++17 零外部依赖文本前端阶段 2（`0d7d40` 句界/引号 + 只读 `mmap` TN 网络/匹配/原 CRT 排序剪枝 + `CNEDetector` + `CVocabTrie`/`POSTWORDBREAKER` 管线），阶段 1+2 全量加载 RSS 仅 19.7 MiB。
   - 新增 `cpp_frontend/sentence_producer.hpp`、`cpp_frontend/tn_network.hpp`、`cpp_frontend/tn_matcher.hpp`、`cpp_frontend/ne_detector.hpp`、`cpp_frontend/post_wordbreaker.hpp`、`cpp_frontend/test_stage2.cpp`、`cpp_frontend/build_stage2.sh`，同步更新 `docs/spec/dll-frontend-replica.md` 与 `docs/design/dll-frontend-replica.md`。
   - 逐项零差异对照 JS 前端：8 项全 BMP 字符谓词 **65,536/65,536**、`0d7d40` 句界 **14** 请求/**28** 段、ZhCN+EnUS TN **17/17**、完整 `PostPipeline` + `NormalizedOriginWord` **18** 句/**384** 词来源/**42** 规范化（含 `[break=100ms]` 与 `sp:default`）、跨度合并 **4/4** 全部通过。
