@@ -42,6 +42,7 @@ function runtimeOptions(environment = process.env) {
       ? (environment.TTS_CPU_BUNDLE_DIR ? path.join(bundleDir, 'native_cpu_worker') : defaultWorker)
       : environment.TTS_CPU_NATIVE_WORKER,
     forcePython: parseBoolFlag(environment.TTS_CPU_FORCE_PYTHON, false),
+    forceJsFrontend: parseBoolFlag(environment.TTS_CPU_FORCE_JS_FRONTEND, false),
     python: environment.TTS_CPU_PYTHON || (fs.existsSync(venv) ? venv : 'python3'),
     winSaturate: parseBoolFlag(environment.TTS_CPU_WIN_SATURATE, true),
     workerCount: bounded(environment.TTS_CPU_WORKERS, 1, 1, 4, 'workers'),
@@ -70,6 +71,7 @@ class CpuWorker {
     this.pool = pool;
     this.name = `cpu-${index}`;
     this.ready = false;
+    this.nativeFrontend = false;
     this.active = null;
     this.completedRequests = 0;
     this.failures = 0;
@@ -82,6 +84,7 @@ class CpuWorker {
     if (this.pool.closed) return;
     const options = this.pool.options;
     this.ready = false;
+    this.nativeFrontend = false;
     this.buffer = '';
     try {
       const native = nativeReady(options);
@@ -128,11 +131,20 @@ class CpuWorker {
     if (message.type === 'ready' && !this.ready && !this.active) {
       clearTimeout(this.initTimer);
       this.ready = true;
+      this.nativeFrontend = Boolean(message.nativeFrontend);
       this.failures = 0;
       this.pool.drain();
       return;
     }
     const active = this.active;
+    if (active && message.id === active.id && message.error && (message.status === 422 || message.status === 400)) {
+      clearTimeout(this.requestTimer);
+      this.active = null;
+      this.pool.clear(active);
+      sendError(active.res, message.status, message.error);
+      this.pool.drain();
+      return;
+    }
     if (!active || message.id !== active.id || message.error || typeof message.audio !== 'string') {
       this.recycle('CPU worker 合成或协议失败'); return;
     }
@@ -158,12 +170,16 @@ class CpuWorker {
     task.worker = this;
     this.requestTimer = setTimeout(() => this.recycle('CPU 合成超时', 504), this.pool.options.requestTimeoutMs);
     try {
-      this.child.stdin.write(`${JSON.stringify({ id: task.id, chunks: task.chunks, speed: task.speed, ...task.audioOptions })}\n`);
+      const payload = task.rawRequest
+        ? { id: task.id, ...task.rawRequest, speed: task.speed }
+        : { id: task.id, chunks: task.chunks, speed: task.speed, ...task.audioOptions };
+      this.child.stdin.write(`${JSON.stringify(payload)}\n`);
     } catch (error) { this.recycle('CPU worker 通信失败'); }
   }
 
   recycle(reason, status = 503) {
     this.ready = false;
+    this.nativeFrontend = false;
     clearTimeout(this.initTimer);
     clearTimeout(this.requestTimer);
     if (this.active) {
@@ -232,6 +248,26 @@ class CpuPool {
     this.clear(task);
   }
 
+  hasNativeFrontend() {
+    return this.workers.some((worker) => worker.ready && worker.nativeFrontend);
+  }
+
+  enqueueRaw(res, rawRequest, speed) {
+    if (this.closed) { sendError(res, 503, 'CPU 服务正在停止'); return; }
+    if (this.queue.length >= this.options.maxQueueLength) { sendError(res, 503, 'TTS 队列已满'); return; }
+    const task = { id: String(++this.sequence), res, rawRequest, speed };
+    task.disconnect = () => {
+      if (task.worker?.active === task) task.worker.recycle('请求连接已断开');
+      else this.remove(task);
+    };
+    res.once('close', task.disconnect);
+    task.timer = setTimeout(() => {
+      this.remove(task); sendError(res, 503, 'TTS 排队超时');
+    }, this.options.queueTimeoutMs);
+    this.queue.push(task);
+    this.drain();
+  }
+
   enqueue(res, chunks, speed, audioOptions = {}) {
     if (this.closed) { sendError(res, 503, 'CPU 服务正在停止'); return; }
     if (this.queue.length >= this.options.maxQueueLength) { sendError(res, 503, 'TTS 队列已满'); return; }
@@ -263,7 +299,7 @@ class CpuPool {
   status() {
     const readyWorkers = this.workers.filter((worker) => worker.ready).length;
     return {
-      engine: 'cpu', experimental: false, winSaturate: this.options.winSaturate, instanceId: this.options.instanceId, ready: !this.closed && readyWorkers > 0,
+      engine: 'cpu', experimental: false, winSaturate: this.options.winSaturate, nativeFrontend: this.hasNativeFrontend(), instanceId: this.options.instanceId, ready: !this.closed && readyWorkers > 0,
       queueLength: this.queue.length, workerCount: this.workers.length, readyWorkers,
       maxQueueLength: this.options.maxQueueLength, queueTimeoutMs: this.options.queueTimeoutMs,
       workers: this.workers.map((worker) => ({
@@ -282,8 +318,17 @@ class CpuPool {
 
 async function createCpuService(overrides = {}) {
   const options = { ...runtimeOptions(), ...overrides };
-  const frontend = await import('../microsoft-tts-vulkan-test/text_frontend.mjs');
-  const table = options.phoneTable || frontend.loadPhoneTable(options.modelDir);
+  let frontend = null;
+  let table = options.phoneTable || null;
+  async function ensureJsFrontend() {
+    if (!frontend) frontend = await import('../microsoft-tts-vulkan-test/text_frontend.mjs');
+    if (!table) table = frontend.loadPhoneTable(options.modelDir);
+    return { frontend, table };
+  }
+  // 非原生或显式指定 JS 前端时，启动即校验模型目录与音素表，保持原有启动失败契约
+  if (!options.phoneTable && (!nativeReady(options) || options.forceJsFrontend)) {
+    await ensureJsFrontend();
+  }
   const pool = new CpuPool(options);
   const app = express();
   app.use(express.json({ limit: '16kb' }));
@@ -313,12 +358,22 @@ async function createCpuService(overrides = {}) {
         sendError(res, 400, 'speed 必须为 -10 到 10 的整数'); return;
       }
       if (preparing + pool.queue.length >= options.maxQueueLength + options.workerCount) { sendError(res, 503, 'TTS 队列已满'); return; }
+      if (!options.forceJsFrontend && !options.phoneTable && pool.hasNativeFrontend()) {
+        if (hasText && (/[<>]/u.test(text) || text.length > 8192 || text.includes('\0'))) {
+          sendError(res, 422, '实验前处理暂不支持该字符'); return;
+        }
+        if (!res.destroyed) pool.enqueueRaw(res, hasSsml ? { ssml } : { text }, Number(speed));
+        return;
+      }
       preparing += 1;
       preparationTimer = setTimeout(() => { preparationExpired = true; controller.abort(); }, options.queueTimeoutMs);
       let chunks;
-      try { chunks = hasSsml
-        ? await (frontend.ssmlToSynthesisPlanAsync || frontend.ssmlToPhonemeChunksAsync)(ssml, table, { signal: controller.signal })
-        : await frontend.textToPhonemeChunksAsync(text, table, { signal: controller.signal }); }
+      try {
+        const js = await ensureJsFrontend();
+        chunks = hasSsml
+          ? await (js.frontend.ssmlToSynthesisPlanAsync || js.frontend.ssmlToPhonemeChunksAsync)(ssml, js.table, { signal: controller.signal })
+          : await js.frontend.textToPhonemeChunksAsync(text, js.table, { signal: controller.signal });
+      }
       finally { preparing -= 1; }
       const plan = Array.isArray(chunks) ? { chunks } : chunks;
       const audioOptions = hasSsml ? { ...(plan.silences === undefined ? {} : { silences: plan.silences }),
@@ -349,7 +404,7 @@ async function createCpuService(overrides = {}) {
     async close() {
       for (const controller of preprocessing) controller.abort();
       await pool.close();
-      if (!options.phoneTable) await frontend.closePhoneTable(table);
+      if (!options.phoneTable && frontend && table) await frontend.closePhoneTable(table);
       if (!server) return;
       server.closeIdleConnections?.();
       await new Promise((resolve) => server.close(resolve));

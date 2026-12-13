@@ -9,6 +9,20 @@
   - `tests/display-chat-mmd.test.js` 手势和旋转 10 项通过，1000 帧旋转结果一致。正式 WebView 独立画布模拟 4 次拖动，按下耗时从 252.4～280.5 ms 降至 0.1～0.7 ms。可见场景连续帧率待测。
   - 扩展测试 119 项中 95 通过、1 跳过、23 失败，失败项均在旧代码复现。另跑的 IK 浏览器测试打开面板时超时。详见 `docs/task/20261212_正式端角色拖动卡顿.md`。
 
+### 批量播放
+
+- ✅ [2026-12-11] Android 显示端对符合条件的无透明、全帧有损动画 WebP 尝试 VP8 硬解，并为失败、局部帧和不支持设备保留图片回退。
+  - 新增 `display-webp-vp8.js` 无重编码封装，更新 `display-image-preloader.js`、`display.html` 和播放列表备用地址，支持媒体切换垫帧；设置服务代码待打包。真实设备确认 `OMX.qcom.video.decoder.vp8`，5 秒 303 帧中丢弃 64 帧，仍需性能优化；真实 Chromium 验证回退和切换。
+
+- ✅ [2026-12-08] 动态 WebP 批量播放一轮后停在末帧，等待设定间隔再切换。
+  - `display.html` 与 `display-image-preloader.js` 复用现有图片预加载与媒体代理。真实 Chromium 验证了无限循环 WebP 的末帧画面、动画与间隔时长、在途请求复用。网页服务代码待打包状态为 `servicePackage: true`。
+
+### MMD-AR 刚体物理（WASM SIMD PGS）
+
+- ✅ [2026-12-08] 修复 MMD-AR 正式显示端与独立测试端 WASM SIMD PGS 物理在角色快速旋转时穿模的问题。
+  - 改动文件：`3rd/mmd-ar-test/wasm-pgs/ammo_pgs_simd.cpp`、`3rd/mmd-ar-test/wasm-pgs/build.sh`、`3rd/mmd-ar-test/wasm-pgs/test-fast-rotation.mjs`、`3rd/mmd-ar-test/web-dist/js/web-wasm-pgs-physics.mjs`、`3rd/mmd-ar-test/web-dist/js/vendor/wasm-pgs/ammo-pgs-{simd,scalar}.wasm`、`src/apps/web-mediacenter/ui/public/js/mmd-wasm-pgs-physics.mjs`、`src/apps/web-mediacenter/ui/public/js/vendor/wasm-pgs/ammo-pgs-{simd,scalar}.wasm`，同步新增 `3rd/mmd-ar-test/docs/design/mmd-wasm-pgs-physics.md`、`3rd/mmd-ar-test/docs/spec/mmd-wasm-pgs-physics.md` 并更新索引；`release/offline-release-status.json` 保持 `servicePackage: true`。
+  - 验证结果：`node 3rd/mmd-ar-test/wasm-pgs/test-fast-rotation.mjs` 4 个 WASM 二进制（测试端/正式端 × SIMD/Scalar）全部通过（45°/帧超高速旋转最大穿透 `0.0000`，OBB 内部最近面法线与 Speculative Contact 预测拦截全部通过），两端 JS `node --check` 通过。
+
 ### AASC-Agent 与 AASC-HIE 视觉导航
 
 - ✅ [2026-12-06] 为 `aasc-hie` 接入新 Vulkan GPU YOLO 后端（`VisionApiYoloBackend`），增强 3D / 2.5D 地形感知与定位导航（`Localizer`、`TerrainObserver`、`Spatial3dNavigator`），并在 `aasc-agent` 新增通用游戏导航宿主（`game-nav-host.js` / `game-nav-cli.js`）。
@@ -38,6 +52,10 @@
   - 回归验证：`node --test tests/desktop-vision-executor.test.js`（1/1）、`npm run test:gpu-inference`（28/28）全通过；`npm run build:apk` 生成 `release/apkbuild/withserver/output/aasc-display.apk`（268M，SHA-256 `4591cc3af78eae7873767e1ff995caca2f1020c6886a783728c6b476ca5b493d`）并成功 `adb install -r` 安装至 `192.168.1.6:5555`。
 
 ### 独立 CPU TTS 交接
+
+- ✅ [2026-12-13] 完成晓晓 TTS 文本前端全 5 阶段纯 C++17 零外部依赖迁移并与自研纯 C++ 声学引擎融合为单一进程 `aasc_tts_worker`（1.2 MiB，支持 PC x86-64 与 Android ARM64 NDK），接入 `3rd/tts-server/tts-cpu.js` 消除 Node.js 文本前端高内存占用。
+  - 改动文件：`3rd/microsoft-tts-vulkan-test/cpp_frontend/*.hpp`、`3rd/microsoft-tts-vulkan-test/aasc_tts_worker.cpp`、`3rd/microsoft-tts-vulkan-test/build_aasc_tts_worker.sh`、`3rd/tts-server/tts-cpu.js`、`release/offline-release-status.json`（`servicePackage: true`），同步更新 `3rd/microsoft-tts-vulkan-test/docs/{design,spec}/dll-frontend-replica.md`、`3rd/microsoft-tts-vulkan-test/docs/changelog.md` 与 `goal/tts.md`。
+  - 验证结果：阶段 4 29/29 全场景（21 plain + 8 SSML）零差异且 ASan/UBSan 零错误；`aasc_tts_worker --self-test` 27,324 项、原生协议 5/5、`npm run test:tts-cpu` 18/18、`npm run test:tts-cpu:real` 138/138 真实合成全通过；短句/148 字长句/SSML WAV 与旧 JS 前端逐字节一致；一体化 Android ARM64 (API 24, NDK r28c) 零警告交叉编译通过；完整服务总 RSS 由 564.58 MiB 降至 **212.22 MiB**（独立 C++ 进程 55.22–87.75 MiB），启动 590.2 ms、短句热态 407.5 ms。
 
 - ✅ [2026-12-08] 将 `tts.server` 默认引擎由 Wine 切换为独立 CPU（零 Python 原生 C++17 Worker + 预解密 ONNX 模型包），并按用户要求将纯模型文件提交至仓库。
   - 改动文件：`src/apps/server/modules/task-engine/builtin-tasks/tts-server.js`（`DEFAULT_ENGINE = 'cpu'`，保留 `wine`/`linux` 回退）、`src/apps/server/modules/task-engine/builtin-tasks/tts-server.test.js`、`3rd/tts-server/tts-cpu.js`（`experimental: false`）、`3rd/tts-server/tests/tts-cpu.test.js`、`3rd/tts-server/.gitignore`（仅忽略编译产物 `models/onnx-cpu/native_cpu_worker`，跟踪 102 个纯预解密 ONNX/权重/清单文件共 7.62 MiB）、`release/offline-release-status.json`（`servicePackage: true`），同步更新 `docs/design/tts.md`、`docs/spec/tts.md`、`goal/tts.md`。

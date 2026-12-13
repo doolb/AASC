@@ -2,6 +2,12 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-13] 完成纯 C++17 文本前端阶段 4–5 全量收官：实现完整晓晓 plain/SSML 文本前端并与自研声学引擎融合为单一零依赖可执行文件 `aasc_tts_worker`（1.2 MiB），接入 `tts-cpu.js` 彻底消除 Node.js 文本前端常驻内存（总 RSS 564.6 → 212.2 MiB，-62.4%）。
+  - 新增 `cpp_frontend/chinese_tone.hpp`、`cpp_frontend/english_pronouncer.hpp`、`cpp_frontend/ssml_parser.hpp`、`cpp_frontend/prosody_encoder.hpp`、`cpp_frontend/test_stage4.cpp`、`cpp_frontend/build_stage4.sh`，更新 `aasc_tts_worker.cpp`、`build_aasc_tts_worker.sh`、`3rd/tts-server/tts-cpu.js`、`release/offline-release-status.json`（`servicePackage: true`）及 `docs/spec/dll-frontend-replica.md`、`docs/design/dll-frontend-replica.md`、`goal/tts.md`。
+  - **阶段 4 验证**：29/29 全场景用例（21 plain + 8 SSML）与 JS 基准 100% 零差异通过；完整 `XiaoxiaoFrontend` 加载 131.97 ms、初始 RSS 25.62 MiB、148 字中位数 31.94 ms；ASan/UBSan（29/29 零错误）与 Android ARM64 (API 24, NDK r28c) 交叉编译通过。
+  - **阶段 5 端到端验证**：`aasc_tts_worker --self-test`（27,324 项）、原生协议 5/5、`npm run test:tts-cpu`（HTTP 12/12 + 内置任务 6/6）、`npm run test:tts-cpu:real`（138 次真实合成）全部通过；短句/148 字长句/SSML 输出 WAV 与旧 JS 前端路径 **100% 逐字节一致**；一体化 Android ARM64 `aasc_tts_worker_android` 零警告编译通过。
+  - **实测收益**：独立纯 C++ 进程 RSS 仅 **55.22 MiB**（合成后 **87.75 MiB**）；完整 HTTP 服务启动 **590.2 ms**（vs 旧 1152.9 ms）、总 RSS **212.22 MiB**（vs 旧 564.58 MiB，净降 352.36 MiB）、短句热态 **407.5 ms**（vs 旧 966.6 ms）。
+
 - ✅ [2026-12-13] 完成纯 C++17 零外部依赖文本前端阶段 3（中英文 POS/英文 RNN + 中文多音字 RNN + 87 中文/13 英文只读 `mmap` CRF + `CPhoneme` + 27 属性/3 域表 FCS 发音规则），全量加载仅 39.0 ms、RSS 11.3 MiB。
   - 新增 `cpp_frontend/pos_tagger.hpp`、`cpp_frontend/polyphony.hpp`、`cpp_frontend/fcs_rules.hpp`、`cpp_frontend/test_stage3.cpp`、`cpp_frontend/build_stage3.sh`，同步更新 `docs/spec/dll-frontend-replica.md` 与 `docs/design/dll-frontend-replica.md`。
   - 逐项零差异对照 JS 前端：`0x053e84` 大写与 `Lu`/`Ll` **65,536/65,536**、跨语言 POS **256/256**、ZhCN POS **7** 句/**55** 词、EnUS RNN POS **5** 句/**51** 词、ZhCN 多音字 RNN **5** 序列/**50** 符号（`maxConfDiff=0.00e+00`）、87+13 CRF **13/13**（`maxConfDiff=0.00e+00`）、FCS 发音规则 **5** 组/**33** 词/**8** 次命中全通过。
