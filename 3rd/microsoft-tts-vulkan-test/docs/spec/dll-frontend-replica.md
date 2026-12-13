@@ -4180,3 +4180,34 @@ cpp_frontend/fcs_rules.hpp:
   从 mmap 容器加载默认 MSTTSLocZhCN.dat 及域专属 ZhCN.{address,name,message}.dat FCS 规则表
   实现全部属性 0..26 评估（含 0x19c2c8 空词 0xffffffff 无符号大小写类别、空发音静音词、域表命中拦截与默认表回退）
 ```
+
+### 纯 C++17 前端阶段 4–5（`cpp_frontend/` 与 `aasc_tts_worker` 融合）伪代码
+
+```text
+cpp_frontend/english_pronouncer.hpp:
+  复刻 native_lts.mjs（决策树 + 32 候选束搜索 + 原 CRT 排序）、native_syllables.mjs（从右向左音节化）、
+  native_case_network.mjs / native_case_pronouncer.mjs（37 规则大小写拆分与缩略词发音）、
+  native_english_morphology*.mjs / native_english_inflections.mjs / native_english_suffix.mjs / native_english_word_encoder.mjs、
+  native_mixlingual_lexicon.mjs / native_mixlingual_encoder.mjs / native_cross_phone_mapping.mjs / native_phone_mapping.mjs（ZhCN 声学映射）
+
+cpp_frontend/chinese_tone.hpp:
+  复刻 chinese_tone.mjs（0x2256a0 第三声状态机 + 0x224a40 一/不变调含跨词小数规则）与 0x1e08a0 双音节重复/动宾轻声
+  复刻 native_han_phone_codec.mjs / native_han_lexical_fallback.mjs / native_han_word_encoder.mjs（含扩展区汉字代理对）
+
+cpp_frontend/prosody_encoder.hpp:
+  复刻 native_kind_*.mjs（词类别表 + 上下文属性 + 段分类）、native_punctuation_*.mjs（0dd1ec 标点链/静音）、
+  native_quote_*.mjs（0dd92c 引号链/范围）、native_sentence_end.mjs（0dd7b0 句尾定级）、
+  native_break_preprocess.mjs（0dcd40/0dd694/0de1a4）、native_silence_*.mjs（2052.INI 配置 + 0fb704 四阶段静音投影）、
+  native_default_prosody.mjs / native_mixed_context_encoder.mjs / native_plain_request_encoder.mjs
+  输入 UTF-16 纯文本 -> 输出多段声学编码器音素 ID、每段 silences 与 segmentRates
+
+cpp_frontend/ssml_parser.hpp:
+  复刻 native_ssml_parser.mjs / native_ssml_prosody.mjs / native_ssml_context.mjs / native_ssml_request_encoder.mjs
+  独立解析 SSML/XML（<speak>/<voice>/<p>/<s>/<prosody>/<break>/<say-as>/<phoneme>/<mstts:express-as>）并输出多段编码器输入
+
+阶段 5（aasc_tts_worker.cpp + 3rd/tts-server/tts-cpu.js 融合瘦身）：
+  aasc_tts_worker 同时支持既定 chunks 协议及新增原生文本/SSML 协议（{"text": "..."} / {"ssml": "..."}）
+  单一纯 C++17 进程内完成 文本前端 -> 声学模型 -> 声码器 -> 内联 Sonic 变速 -> 24kHz PCM/WAV
+  tts-cpu.js 在检测到支持原生文本前端的 aasc_tts_worker 时，不再加载 Node.js 文本前端工作线程与 70MB dat 词典，
+  将整套服务 RSS 由 ~432 MB 降至 ~80-120 MB，同时提供跨平台 C++17/Android ARM64 统一库接口
+```
