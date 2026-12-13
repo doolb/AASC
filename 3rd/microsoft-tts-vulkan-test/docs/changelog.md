@@ -2,6 +2,11 @@
 
 ### 微软 TTS Vulkan 独立测试
 
+- ✅ [2026-12-13] 完成纯 C++17 零外部依赖文本前端阶段 2（`0d7d40` 句界/引号 + 只读 `mmap` TN 网络/匹配/原 CRT 排序剪枝 + `CNEDetector` + `CVocabTrie`/`POSTWORDBREAKER` 管线），阶段 1+2 全量加载 RSS 仅 19.7 MiB。
+  - 新增 `cpp_frontend/sentence_producer.hpp`、`cpp_frontend/tn_network.hpp`、`cpp_frontend/tn_matcher.hpp`、`cpp_frontend/ne_detector.hpp`、`cpp_frontend/post_wordbreaker.hpp`、`cpp_frontend/test_stage2.cpp`、`cpp_frontend/build_stage2.sh`，同步更新 `docs/spec/dll-frontend-replica.md` 与 `docs/design/dll-frontend-replica.md`。
+  - 逐项零差异对照 JS 前端：8 项全 BMP 字符谓词 **65,536/65,536**、`0d7d40` 句界 **14** 请求/**28** 段、ZhCN+EnUS TN **17/17**、完整 `PostPipeline` + `NormalizedOriginWord` **18** 句/**384** 词来源/**42** 规范化（含 `[break=100ms]` 与 `sp:default`）、跨度合并 **4/4** 全部通过。
+  - 实测：阶段 1+2 全量加载 **76.225 ms**、RSS **19.699 MiB**（峰值 HWM 28.941 MiB）；148 字长句中位数分句 **0.028 ms** + 后分词规范化管线 **22.357 ms**；通过 ASan/UBSan 及 Android ARM64 (API 24, NDK r28c) 交叉编译验证。
+
 - ✅ [2026-12-09] 完成纯 C++17 零外部依赖文本前端阶段 1（`mmap` 语言资源容器 + 全 65,535 BMP 折叠 Huffman 词典 + BLSTM 分词器 + 扁平数组 FST 白名单），RSS 降至 25.3 MiB。
   - 新增 `cpp_frontend/language_resources.hpp`、`cpp_frontend/lexicon.hpp`、`cpp_frontend/wordbreaker.hpp`、`cpp_frontend/fst_whitelist.hpp`、`cpp_frontend/test_stage1.cpp`、`cpp_frontend/build_stage1.sh`，同步更新 `docs/spec/dll-frontend-replica.md` 与 `docs/design/dll-frontend-replica.md`。
   - 逐项零差异对照 JS 前端：BMP 折叠 **65,535/65,535**、字符类 **65,536/65,536**、ZhCN+EnUS 词典 **202/202** + **44/44** 属性组 + **68** 变调词对、BLSTM **119/119** 句（**4,877/4,877** 标签 + 128/128 修复）、FST **160,994** 状态 / **282,208** 转移及 **241/241** 句 **653/653** 跨度全通过。

@@ -4132,3 +4132,29 @@ cpp_frontend/fst_whitelist.hpp:
   单次解析白名单 FST 容器头、属性表、符号表与压缩转移图
   所有状态与 282,208 条边存储于紧凑 uint32_t 平面数组（零堆对象碎片），提供根索引最长非重叠匹配
 ```
+
+### 纯 C++17 前端阶段 2（`cpp_frontend/`）伪代码
+
+```text
+cpp_frontend/sentence_producer.hpp:
+  复刻 native_sentence_producer.mjs / native_sentence_scanner.mjs / native_sentence_*.mjs 及 native_quote_text.mjs
+  从 mmap 语言容器加载原句界特殊资源（缩写/表情/字符类别/空白/语言分类），不复制大表
+  实现原 0d7d40 句子切分器（单段 <= 500 UTF-16，全请求 <= 65536 UTF-16）及跨段持久引号状态机
+  输出与 JS produceNativePlainSentences / scanNativeSentences 完全一致的分段文本、UTF-16 偏移、词元事件及引号状态
+
+cpp_frontend/tn_network.hpp:
+  直接在 mmap ResourceSlice 上零拷贝解析 ZhCN / EnUS CTransducerNetwork（8 张定长表、2 个 UTF-16 字符串池、变长 uint32 列表池）
+  复刻 0x1c18c0 首字符预筛、0x1c0b40 子规则转移、0x1c0670 规则域过滤、0x1c0c3c 字面消费及 0x1c0000/0x1bf9bc 输出组与叶属性
+  复刻 0x1be8f0 UTF-16 词边界谓词（空白/控制/东亚范围/标点位图）与 0x14aa20 零消费推进
+
+cpp_frontend/tn_matcher.hpp:
+  复刻 native_tn_matcher.mjs / native_tn_builder.mjs / native_tn_forest.mjs / native_tn_output.mjs
+  有界优先队列 + 规则掩码（普通 mode=2 / 特殊 mode=1）+ 最低代价合并 + 全替代来源图
+  森林构造（0x14f064/0x14f3b4）、空来源过滤（0x14ef8c）、原 CRT 排序与剪枝（0x1519b4，1500/2000 阈值与代价窗口）
+  输出投影与 sp:default / 域规范化，保留内嵌 [break=Nms] 静音标记与属性展开
+
+cpp_frontend/ne_detector.hpp & cpp_frontend/post_wordbreaker.hpp:
+  复刻 native_ne_detector.mjs（CNEDetector 首命中与间隙连续实体扫描）、native_span_merge.mjs（15d718 uint32 跨度合并）
+  复刻 native_word_spans.mjs（1e59bc 普通词裁剪）、native_word_chain.mjs 初始词链组合
+  复刻 native_post_wordbreaker.mjs / native_post_rule.mjs / native_post_rewrite.mjs / native_post_pipeline.mjs（POSTWORDBREAKER 规则重写、非实体含数字词 sp:default 规范化、[break=Nms] 剥离与 origin 追踪）
+```
