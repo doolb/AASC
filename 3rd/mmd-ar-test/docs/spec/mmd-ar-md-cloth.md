@@ -427,7 +427,9 @@ STOCKING_HEIGHT_PRESETS.pantyhose:
 //   0 黑丝 / 1 丝绸 / 2 棉布 / 3 毛线 / 4 氨纶 / 5 毛绒 / 6 皮革 / 7 乳胶各自拥有独立
 //   { complianceScale, maxPullScale, toughnessScale, reboundScale, audioKind }；
 //   叠加花纹各向异性倍率：verticalStripe(warp×0.55, weft×1.35)、fineNet/wideNet(shear×1.6, maxPull×1.18)、lace(toughness×0.88)。
-// md-siwa-hosiery.mjs -> setMechanicsProfile(profile): 按 edgeKind(0=纬/1=经/2=剪/3=弯) 动态缩放边柔度、maxPull 与回弹速率。
+// md-siwa-hosiery.mjs -> setMechanicsProfile(profile, side='both'): 按腿（left/right/both）独立缩放各腿边柔度、maxPull 与回弹速率。
+// md-cloth-ui.mjs -> 编辑目标（双脚同步 | 仅左脚 | 仅右脚）+ legPrefs: { left, right } 持久化：
+//   左右脚独立应用款式、花纹、材质 ID、染色、丹数、哑光、光泽、毛绒档位/长度、投射阴影深度材质、力学与摩擦音色。
 // md-material-layers.mjs 着色器：vStretch 联动条纹缝隙撑开与法线拉平、皮革/乳胶绷紧高光增强、毛绒受拉稀疏倒伏。
 ```
 

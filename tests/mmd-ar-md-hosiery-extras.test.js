@@ -491,4 +491,33 @@ test('丝袜体验补齐：WebAudio 安全回退、破洞边缘应力与单步�
   assert.equal(mat.uniforms.uCuffV.value, 1.0);
   assert.equal(mat.uniforms.uRolled.value, 0.0);
   mat.dispose();
+
+  // 8. 左右脚独立款式/材质持久化 + 单脚独立力学隔离校验
+  const { normalizeMdClothPrefs } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-cloth-ui.mjs')).href
+  );
+  const { resolveClothMechanics } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-material-layers.mjs')).href
+  );
+  const mixedPrefs = normalizeMdClothPrefs({
+    editTarget: 'right',
+    legPrefs: {
+      left: { style: 'milk-white', materialId: 5, furPreset: 'long' },
+      right: { style: 'vertical-stripe', materialId: 6, furPreset: 'short' },
+    },
+  });
+  assert.equal(mixedPrefs.editTarget, 'right');
+  assert.equal(mixedPrefs.legPrefs.left.materialId, 5);
+  assert.equal(mixedPrefs.legPrefs.left.style, 'milk-white');
+  assert.equal(mixedPrefs.legPrefs.right.materialId, 6);
+  assert.equal(mixedPrefs.legPrefs.right.style, 'vertical-stripe');
+
+  pantyhose.setMechanicsProfile(resolveClothMechanics(6, null), 'left');
+  pantyhose.setMechanicsProfile(resolveClothMechanics(0, 'wideNet'), 'right');
+  const legMechs = pantyhose.getMechanicsProfile('both');
+  assert.equal(legMechs.left.materialId, 6);
+  assert.equal(legMechs.right.materialId, 0);
+  assert.ok(legMechs.left.maxPullScale < legMechs.right.maxPullScale, '左右脚最大拉距应完全独立');
+  assert.equal(legMechs.left.audioKind, 'heavy');
+  assert.equal(legMechs.right.audioKind, 'nylon');
 });

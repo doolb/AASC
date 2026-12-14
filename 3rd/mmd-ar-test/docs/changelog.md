@@ -26,6 +26,10 @@
 
 ### 通用 MD 布料与分层材质/液体设计
 
+- ✅ [2026-12-14] 支持左右脚独立混搭不同材质与款式（含独立力学、毛绒、花纹投影与音色及本地持久化），同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - `md-siwa-hosiery.mjs`：`setMechanicsProfile(profile, side)` 升级为按 `left`/`right`/`both` 独立更新对应腿边柔度、最大拉距上限、回弹速率与抗撕裂韧性；
+  - `md-cloth-ui.mjs`：新增「材质/款式目标（双脚同步 / 仅左脚 / 仅右脚）」切换与 `legPrefs: { left, right }` `localStorage` 持久化，切换单脚自动回显该脚外观并独立应用材质 ID、16 款款式、染色、丹数、哑光、光泽、毛绒档位/长度与摩擦音色；
+  - 回归测试 **6/6 通过**，公网 SHA-256 全量校验一致。
 - ✅ [2026-12-14] 实现材质与条纹/花纹差异化拉扯力学与视觉响应，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
   - `md-material-layers.mjs`：为 8 槽内置材质补充专属 `mechanics`（黑丝/乳胶高弹快回弹、棉布/毛线/毛绒厚实低弹高韧、皮革极硬挺难拉动难撕破）及 `resolveClothMechanics(materialId, patternKind)`（竖条纹经向加硬 `0.55×`/纬向易撑开 `1.35×`，渔网对角剪切柔度 `1.6–1.75×`）；着色器联动 `vStretch` 呈现条纹缝隙撑透与浮雕拉平、皮革/乳胶绷紧高光增强、毛绒受拉稀疏倒伏；
   - `md-siwa-hosiery.mjs` 新增 `setMechanicsProfile` 动态调制经纬/剪切/弯曲边柔度、`maxPull` 与回弹速率，`md-cloth-ui.mjs` 实时同步材质与花纹韧性及摩擦音色（`nylon`/`cotton`/`heavy`）；

@@ -101,7 +101,28 @@ export const DEFAULT_MD_CLOTH_PREFS = Object.freeze({
   soundEnabled: true,
   pullReflex: true,
   backendMode: 'auto',
+  editTarget: 'both',
 });
+
+function normalizeLegAppearance(raw, fallback) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const f = fallback || DEFAULT_MD_CLOTH_PREFS;
+  const validStyle = SIWA_HOSIERY_STYLES.some((s) => s.key === src.style) ? src.style : f.style;
+  return {
+    style: validStyle,
+    materialId: Math.round(clampNum(src.materialId, 0, 7, f.materialId)),
+    idMapPreset: MATERIAL_ID_MAP_PRESETS[src.idMapPreset] ? src.idMapPreset : f.idMapPreset,
+    color: normalizeHexColor(src.color, f.color),
+    colorOverride: src.colorOverride != null ? Boolean(src.colorOverride) : Boolean(f.colorOverride),
+    denier: Math.round(clampNum(src.denier, 8, 100, f.denier)),
+    matte: Math.round(clampNum(src.matte, 0, 100, f.matte)),
+    stretch: Math.round(clampNum(src.stretch, 0, 200, f.stretch)),
+    opaqueLock: src.opaqueLock != null ? Boolean(src.opaqueLock) : Boolean(f.opaqueLock),
+    furPreset: FUR_LENGTH_PRESETS[src.furPreset] ? src.furPreset : f.furPreset,
+    furLen: Math.round(clampNum(src.furLen, 10, 200, f.furLen)),
+    gloss: Math.round(clampNum(src.gloss, 0, 220, f.gloss)),
+  };
+}
 
 function clampNum(val, min, max, fallback) {
   const n = Number(val);
@@ -126,23 +147,29 @@ export function normalizeMdClothPrefs(raw = {}) {
   const validBackend = ['auto', 'wasm-simd', 'wasm-scalar', 'js-cpu'].includes(src.backendMode)
     ? src.backendMode
     : d.backendMode;
+  const validEditTarget = ['both', 'left', 'right'].includes(src.editTarget) ? src.editTarget : 'both';
+  const baseAppearance = normalizeLegAppearance(src, d);
+  const legPrefs = {
+    left: normalizeLegAppearance(src.legPrefs?.left, baseAppearance),
+    right: normalizeLegAppearance(src.legPrefs?.right, baseAppearance),
+  };
 
   return {
     worn: Boolean(src.worn),
     preset: STOCKING_HEIGHT_PRESETS[src.preset] ? src.preset : d.preset,
     density: MESH_DENSITY_PRESETS[src.density] ? src.density : d.density,
-    style: validStyle,
-    materialId: Math.round(clampNum(src.materialId, 0, 7, d.materialId)),
-    idMapPreset: MATERIAL_ID_MAP_PRESETS[src.idMapPreset] ? src.idMapPreset : d.idMapPreset,
-    color: normalizeHexColor(src.color, d.color),
-    colorOverride: Boolean(src.colorOverride),
-    denier: Math.round(clampNum(src.denier, 8, 100, d.denier)),
-    matte: Math.round(clampNum(src.matte, 0, 100, d.matte)),
-    stretch: Math.round(clampNum(src.stretch, 0, 200, d.stretch)),
-    opaqueLock: Boolean(src.opaqueLock),
-    furPreset: FUR_LENGTH_PRESETS[src.furPreset] ? src.furPreset : d.furPreset,
-    furLen: Math.round(clampNum(src.furLen, 10, 200, d.furLen)),
-    gloss: Math.round(clampNum(src.gloss, 0, 220, d.gloss)),
+    style: baseAppearance.style,
+    materialId: baseAppearance.materialId,
+    idMapPreset: baseAppearance.idMapPreset,
+    color: baseAppearance.color,
+    colorOverride: baseAppearance.colorOverride,
+    denier: baseAppearance.denier,
+    matte: baseAppearance.matte,
+    stretch: baseAppearance.stretch,
+    opaqueLock: baseAppearance.opaqueLock,
+    furPreset: baseAppearance.furPreset,
+    furLen: baseAppearance.furLen,
+    gloss: baseAppearance.gloss,
     shadowStrength: Math.round(clampNum(src.shadowStrength, 0, 150, d.shadowStrength)),
     indent: Math.round(clampNum(src.indent, 0, 100, d.indent)),
     shrink: Math.round(clampNum(src.shrink, 82, 96, d.shrink)),
@@ -161,6 +188,8 @@ export function normalizeMdClothPrefs(raw = {}) {
     soundEnabled: src.soundEnabled !== false,
     pullReflex: src.pullReflex !== false,
     backendMode: validBackend,
+    editTarget: validEditTarget,
+    legPrefs,
   };
 }
 
@@ -248,6 +277,14 @@ export function mountMdClothPanel({ button, panel }) {
         丝袜耗时：未穿上
       </div>
       <hr style="border:0;border-top:1px solid #758bff44;margin:2px 0">
+      <label style="display:flex;justify-content:space-between;align-items:center;font-size:13px">
+        <span>材质/款式目标</span>
+        <select id="mmdArMdClothEditTarget" style="background:#1c2434;color:#8cf7e5;border:1px solid #45e0d088;border-radius:6px;padding:4px 8px">
+          <option value="both" selected>双脚同步</option>
+          <option value="left">仅左脚（可混搭）</option>
+          <option value="right">仅右脚（可混搭）</option>
+        </select>
+      </label>
       <label style="display:flex;justify-content:space-between;align-items:center;font-size:13px">
         <span>丝袜款式（16款）</span>
         <select id="mmdArMdClothStyle" style="background:#1c2434;color:#fff;border:1px solid #758bff66;border-radius:6px;padding:4px 8px">
@@ -414,6 +451,7 @@ export function mountMdClothPanel({ button, panel }) {
   const densitySel = panel.querySelector('#mmdArMdClothDensity');
   const backendSel = panel.querySelector('#mmdArMdClothBackend');
   const perfEl = panel.querySelector('#mmdArMdClothPerf');
+  const editTargetSel = panel.querySelector('#mmdArMdClothEditTarget');
   const styleSel = panel.querySelector('#mmdArMdClothStyle');
   const matIdSel = panel.querySelector('#mmdArMdClothMatId');
   const idMapPresetSel = panel.querySelector('#mmdArMdClothIdMapPreset');
@@ -621,11 +659,13 @@ export function mountMdClothPanel({ button, panel }) {
   /**
    * 将当前面板的材质 ID、分区贴图、丹数、哑光与不透锁定同步到活跃 PBR 材质
    */
-  function readPrefsFromUi() {
+  let legAppearances = {
+    left: normalizeLegAppearance(DEFAULT_MD_CLOTH_PREFS, DEFAULT_MD_CLOTH_PREFS),
+    right: normalizeLegAppearance(DEFAULT_MD_CLOTH_PREFS, DEFAULT_MD_CLOTH_PREFS),
+  };
+
+  function readAppearanceFromUi() {
     return {
-      worn: active,
-      preset: presetSel.value,
-      density: densitySel.value,
       style: styleSel.value,
       materialId: Number(matIdSel.value) || 0,
       idMapPreset: idMapPresetSel.value,
@@ -638,6 +678,49 @@ export function mountMdClothPanel({ button, panel }) {
       furPreset: furPresetSel.value,
       furLen: Number(furLenInput.value),
       gloss: Number(glossInput.value),
+    };
+  }
+
+  function writeAppearanceToUi(app) {
+    styleSel.value = app.style;
+    matIdSel.value = String(app.materialId);
+    idMapPresetSel.value = app.idMapPreset;
+    colorInput.value = app.color;
+    colorOnCheckbox.checked = app.colorOverride;
+    denierInput.value = String(app.denier);
+    denierVal.textContent = `${app.denier} D`;
+    matteInput.value = String(app.matte);
+    matteVal.textContent = `${app.matte}%`;
+    stretchInput.value = String(app.stretch);
+    stretchVal.textContent = `${app.stretch}%`;
+    opaqueLockCheckbox.checked = app.opaqueLock;
+    furPresetSel.value = app.furPreset;
+    furLenInput.value = String(app.furLen);
+    furLenVal.textContent = `${app.furLen}%`;
+    glossInput.value = String(app.gloss);
+    glossVal.textContent = `${app.gloss}%`;
+  }
+
+  function commitUiToLegAppearances() {
+    const cur = readAppearanceFromUi();
+    const target = editTargetSel.value;
+    if (target === 'left') {
+      legAppearances.left = cur;
+    } else if (target === 'right') {
+      legAppearances.right = cur;
+    } else {
+      legAppearances.left = { ...cur };
+      legAppearances.right = { ...cur };
+    }
+  }
+
+  function readPrefsFromUi() {
+    const curApp = readAppearanceFromUi();
+    return {
+      worn: active,
+      preset: presetSel.value,
+      density: densitySel.value,
+      ...curApp,
       shadowStrength: Number(shadowInput.value),
       indent: Number(indentInput.value),
       shrink: Number(shrinkInput.value),
@@ -656,6 +739,11 @@ export function mountMdClothPanel({ button, panel }) {
       soundEnabled: soundCheckbox.checked,
       pullReflex: reflexCheckbox.checked,
       backendMode: backendSel.value,
+      editTarget: editTargetSel.value,
+      legPrefs: {
+        left: { ...legAppearances.left },
+        right: { ...legAppearances.right },
+      },
     };
   }
 
@@ -666,23 +754,13 @@ export function mountMdClothPanel({ button, panel }) {
   function applyPrefsToUi(prefs) {
     presetSel.value = prefs.preset;
     densitySel.value = prefs.density;
-    styleSel.value = prefs.style;
-    matIdSel.value = String(prefs.materialId);
-    idMapPresetSel.value = prefs.idMapPreset;
-    colorInput.value = prefs.color;
-    colorOnCheckbox.checked = prefs.colorOverride;
-    denierInput.value = String(prefs.denier);
-    denierVal.textContent = `${prefs.denier} D`;
-    matteInput.value = String(prefs.matte);
-    matteVal.textContent = `${prefs.matte}%`;
-    stretchInput.value = String(prefs.stretch);
-    stretchVal.textContent = `${prefs.stretch}%`;
-    opaqueLockCheckbox.checked = prefs.opaqueLock;
-    furPresetSel.value = prefs.furPreset;
-    furLenInput.value = String(prefs.furLen);
-    furLenVal.textContent = `${prefs.furLen}%`;
-    glossInput.value = String(prefs.gloss);
-    glossVal.textContent = `${prefs.gloss}%`;
+    editTargetSel.value = prefs.editTarget || 'both';
+    legAppearances = {
+      left: normalizeLegAppearance(prefs.legPrefs?.left, prefs),
+      right: normalizeLegAppearance(prefs.legPrefs?.right, prefs),
+    };
+    const shownApp = editTargetSel.value === 'right' ? legAppearances.right : legAppearances.left;
+    writeAppearanceToUi(shownApp);
     shadowInput.value = String(prefs.shadowStrength);
     shadowVal.textContent = `${prefs.shadowStrength}%`;
     indentInput.value = String(prefs.indent);
@@ -755,45 +833,49 @@ export function mountMdClothPanel({ button, panel }) {
     return Math.max(0, Math.min(0.88, 1 - ratioV));
   }
 
-  function applyMaterialControls() {
+  function applyMaterialControls({ skipCommit = false } = {}) {
+    if (!skipCommit) commitUiToLegAppearances();
     persistCurrentPrefs();
     const runtimes = Object.values(session?.legRuntimes || {});
     if (runtimes.length === 0) return;
 
-    const matId = Math.max(0, Math.min(7, Number(matIdSel.value) || 0));
-    const [r, g, b] = hexToLinearRgb(colorInput.value);
     const indentStrength = Number(indentInput.value) / 100;
-    const style = getSiwaHosieryStyle(styleSel.value);
-    const patTex = style.pattern ? session.patternLib?.getTexture?.(style.pattern) : null;
-    const activeMechanics = resolveClothMechanics(matId, style.pattern || null);
-    session.activeMechanics = activeMechanics;
-    session.solver?.setMechanicsProfile?.(activeMechanics);
-    const furEnabled = Boolean(uploadedIdImage)
-      || idMapPresetSel.value === 'plush-cuff-sheer'
-      || (idMapPresetSel.value === 'none' && matId === 5);
     const modelHeight = session.collider?.modelHeight || 16.5;
     const filmDepth = computeLiquidFilmDepth(Number(liqViscInput.value), Number(liqTensInput.value), modelHeight);
 
     session.cuffIndent?.apply?.(session.solver.getCuffStates?.(), indentStrength);
 
-    // 将样式与物理参数同步到左/右脚各自独立的材质与流体实例（两脚运行态互不干扰）
+    // 将左/右脚各自独立的款式、材质 ID、毛绒、力学与流体参数分别同步（支持左右脚完全混搭）
     for (const lr of runtimes) {
+      const sideApp = legAppearances[lr.id] || legAppearances.left;
+      const matId = Math.max(0, Math.min(7, Number(sideApp.materialId) || 0));
+      const [r, g, b] = hexToLinearRgb(sideApp.color);
+      const style = getSiwaHosieryStyle(sideApp.style);
+      const patTex = style.pattern ? session.patternLib?.getTexture?.(style.pattern) : null;
+      const sideMechanics = resolveClothMechanics(matId, style.pattern || null);
+      lr.mechanics = sideMechanics;
+      session.solver?.setMechanicsProfile?.(sideMechanics, lr.id);
+
+      const furEnabled = Boolean(uploadedIdImage)
+        || sideApp.idMapPreset === 'plush-cuff-sheer'
+        || (sideApp.idMapPreset === 'none' && matId === 5);
+
       const mat = lr.renderObj.material;
       const u = mat.uniforms;
       u.uActiveMaterialId.value = matId;
-      u.uUseColorOverride.value = colorOnCheckbox.checked ? 1.0 : 0.0;
+      u.uUseColorOverride.value = sideApp.colorOverride ? 1.0 : 0.0;
       u.uColorOverride.value.set(r, g, b);
       u.uUseDenierOverride.value = 1.0;
-      u.uDenierOverride.value = Number(denierInput.value);
+      u.uDenierOverride.value = Number(sideApp.denier);
       u.uUseMatteOverride.value = 1.0;
-      u.uMatteOverride.value = Number(matteInput.value) / 100;
-      u.uStretchSenseOverride.value = Number(stretchInput.value) / 100;
-      u.uGlobalOpaqueLock.value = opaqueLockCheckbox.checked ? 1.0 : 0.0;
-      u.uGlossBoost.value = Number(glossInput.value) / 100;
+      u.uMatteOverride.value = Number(sideApp.matte) / 100;
+      u.uStretchSenseOverride.value = Number(sideApp.stretch) / 100;
+      u.uGlobalOpaqueLock.value = sideApp.opaqueLock ? 1.0 : 0.0;
+      u.uGlossBoost.value = Number(sideApp.gloss) / 100;
       u.uShadowStrength.value = Number(shadowInput.value) / 100;
       u.uCuffIndentVisual.value = indentStrength;
 
-      if (!colorOnCheckbox.checked && idMapPresetSel.value === 'none' && matId === 0) {
+      if (!sideApp.colorOverride && sideApp.idMapPreset === 'none' && matId === 0) {
         u.uUseColorOverride.value = 1.0;
         u.uColorOverride.value.set(style.dye[0], style.dye[1], style.dye[2]);
       }
@@ -803,14 +885,14 @@ export function mountMdClothPanel({ button, panel }) {
         const tex = new session.THREE.Texture(uploadedIdImage);
         mat.setMaterialIdTexture(tex);
       } else {
-        const builtinTex = createBuiltinMaterialIdTexture(session.THREE, idMapPresetSel.value);
+        const builtinTex = createBuiltinMaterialIdTexture(session.THREE, sideApp.idMapPreset);
         mat.setMaterialIdTexture(builtinTex);
       }
 
       lr.renderObj.setFurConfig?.({
         enabled: furEnabled,
-        preset: furPresetSel.value,
-        lengthScale: Number(furLenInput.value) / 100,
+        preset: sideApp.furPreset,
+        lengthScale: Number(sideApp.furLen) / 100,
         modelHeight,
       });
 
@@ -922,7 +1004,7 @@ export function mountMdClothPanel({ button, panel }) {
         cuffIndent, patternLib, liquidParticles,
       };
       syncRollUniforms();
-      applyMaterialControls();
+      applyMaterialControls({ skipCommit: true });
       attachPointerEvents();
       lastTime = performance.now();
       session.detachFrame = attachClothFrame(editorBridge.context, tick);
@@ -1239,15 +1321,16 @@ export function mountMdClothPanel({ button, panel }) {
             localPt.z - activeGrab.anchorRest[2]
           );
           const modelHeight = session.collider?.modelHeight || 16.5;
-          const mech = session.activeMechanics || resolveClothMechanics(Number(matIdSel.value) || 0, null);
-          const toughness = (Number(toughInput.value) / 100) * (mech.toughnessScale ?? 1.0);
           const lr = session.legRuntimes[activeGrab.legSide];
+          const sideApp = legAppearances[activeGrab.legSide] || legAppearances.left;
+          const mech = lr?.mechanics || resolveClothMechanics(sideApp.materialId, null);
+          const toughness = (Number(toughInput.value) / 100) * (mech.toughnessScale ?? 1.0);
           // 检测已有破洞边缘应力：顺着原裂口拉扯更容易二次撕大
           const edgeStress = lr?.damageMap?.sampleEdgeStress?.(activeGrab.anchorUv[0], activeGrab.anchorUv[1]) || 0;
           const tearThreshold = Math.max(1e-4, modelHeight * 0.075 * toughness * (1 - 0.45 * edgeStress));
           const tension = Math.max(0, Math.min(1, pullDist / tearThreshold));
           clothAudio.drag(Math.min(1, Math.hypot(dx, dy) / 140), tension, {
-            denier: Number(denierInput.value),
+            denier: Number(sideApp.denier),
             kind: mech.audioKind || 'nylon',
           });
           syncHumanPullReflex({ active: true, side: activeGrab.legSide, tension });
@@ -1397,6 +1480,18 @@ export function mountMdClothPanel({ button, panel }) {
     persistCurrentPrefs();
   });
 
+  editTargetSel.addEventListener('change', () => {
+    const t = editTargetSel.value;
+    if (t === 'left' || t === 'right') {
+      writeAppearanceToUi(legAppearances[t]);
+      persistCurrentPrefs();
+      setStatus(`已切换编辑目标：仅${t === 'left' ? '左脚' : '右脚'}（另一脚保持不变）`);
+    } else {
+      commitUiToLegAppearances();
+      applyMaterialControls({ skipCommit: true });
+      setStatus('已切换编辑目标：双脚同步');
+    }
+  });
   styleSel.addEventListener('change', () => {
     const s = getSiwaHosieryStyle(styleSel.value);
     matIdSel.value = '0';
