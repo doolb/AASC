@@ -447,6 +447,15 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
             set(value) {
                 requireModel(); const next = structuredClone(library);
                 next.physiology = physiology.set(value); return persist(next);
+            },
+            setPullReflex(input) {
+                const state = physiology.setPullReflex(input);
+                if (input?.active || input?.tearPulse) wake();
+                return state;
+            },
+            clearPullReflex() {
+                physiology.clearPullReflex();
+                wake();
             }
         },
         gaze: {

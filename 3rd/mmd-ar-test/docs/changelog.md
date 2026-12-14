@@ -26,6 +26,10 @@
 
 ### 通用 MD 布料与分层材质/液体设计
 
+- ✅ [2026-12-14] 接入骨骼关节肌肉衰减、上移对齐袜口压痕并经 `HumanInterfaceElement` 生理层实现原 `siwa` 骨骼拉扯反射，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - `md-hosiery-extras.mjs`：基于 `mesh.skeleton.bones`（左右大腿/膝盖/脚踝骨骼坐标）与 `skinIndex`/`skinWeight` 混合权重预计算每顶点 `jointSoftness[i]`，膝盖/脚踝关节处衰减至 `0.18×`；袜口压痕峰值上移精准对齐 `targetY`（带宽 `0.011 H`、上方微鼓 `0.08`、默认 `25%`），松手回弹振幅收敛至 `0.0042 H`；
+  - `web-human-physiology.mjs` & `web-human-interface.mjs`：在生理层新增 `setPullReflex` / `clearPullReflex`，以原 `siwa` 临界阻尼弹簧（`ω=18/8.7`）与撕裂脉冲输出腿/膝/踝/上半身骨骼增量贡献，由 `web-human-mixer.mjs` 统一混合并逐帧无损 `restore()`；
+  - `md-cloth-ui.mjs`：通过 `window.displayMmd.getHumanInterface().physiology` 驱动拉扯反射并新增「骨骼拉扯反射」持久化开关；单测 **5/5 通过**，公网 SHA-256 全量校验一致。
 - ✅ [2026-12-14] 修复毛绒方向歪斜并将丝袜交互音效替换为原 `siwa` 工程本地 WAV 真实采样，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
   - 修复 `md-siwa-hosiery.mjs` 腿部正交切面基叉乘方向（`fx = rx × axis`），恢复标准右手系与朝外三角面绕序（顶点法线由反向 `-0.9996` 修复为严格朝外），并在 `md-material-layers.mjs` 的 `FUR_SHELL_VERTEX_SHADER` 中对法线显式归一化、按世界垂直方向施加 `h²` 重力垂坠，彻底消除毛绒凹陷与歪斜；
   - 将原 `siwa` 工程 5 组 24 kHz 16-bit 单声道真实采样预置为本地 WAV（`3rd/mmd-ar-test/md-cloth/audio/{nylon,cotton,heavy,rip,snap}.wav`，共 216 KB），重写 `md-cloth-audio.mjs` 完整还原 3-take 随机防重复、`lowpass` 滤波与摩擦/撕裂/弹回包络，并在 `md-cloth-ui.mjs` 按材质自动区分 `cotton`/`nylon`；

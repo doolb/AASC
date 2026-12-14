@@ -82,7 +82,7 @@ export const DEFAULT_MD_CLOTH_PREFS = Object.freeze({
   furLen: 10,
   gloss: 100,
   shadowStrength: 150,
-  indent: 35,
+  indent: 25,
   shrink: 88,
   toughness: 100,
   gesture: 'smart',
@@ -97,6 +97,7 @@ export const DEFAULT_MD_CLOTH_PREFS = Object.freeze({
   liqDry: 12,
   liqStayWet: false,
   soundEnabled: true,
+  pullReflex: true,
   backendMode: 'auto',
 });
 
@@ -156,6 +157,7 @@ export function normalizeMdClothPrefs(raw = {}) {
     liqDry: Math.round(clampNum(src.liqDry, 0, 100, d.liqDry)),
     liqStayWet: Boolean(src.liqStayWet),
     soundEnabled: src.soundEnabled !== false,
+    pullReflex: src.pullReflex !== false,
     backendMode: validBackend,
   };
 }
@@ -316,8 +318,8 @@ export function mountMdClothPanel({ button, panel }) {
         <input id="mmdArMdClothRoll" type="range" min="0" max="88" step="1" value="0">
       </label>
       <label style="display:grid;gap:4px;font-size:13px">
-        <span>袜口勒肉压痕：<strong id="mmdArMdClothIndentVal">35%</strong></span>
-        <input id="mmdArMdClothIndent" type="range" min="0" max="100" step="5" value="35">
+        <span>袜口勒肉压痕：<strong id="mmdArMdClothIndentVal">25%</strong></span>
+        <input id="mmdArMdClothIndent" type="range" min="0" max="100" step="5" value="25">
       </label>
       <label style="display:grid;gap:4px;font-size:13px">
         <span>预张力（越小越紧）：<strong id="mmdArMdClothShrinkVal">88%</strong></span>
@@ -389,6 +391,10 @@ export function mountMdClothPanel({ button, panel }) {
         <input id="mmdArMdClothSound" type="checkbox" checked>
         <span>开启交互音效与震动（拉扯/撕裂/回弹）</span>
       </label>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+        <input id="mmdArMdClothReflex" type="checkbox" checked>
+        <span>骨骼拉扯反射（生理层响应）</span>
+      </label>
       <button type="button" id="mmdArMdClothResetPrefs" style="min-height:30px;border:1px solid #758bff44;border-radius:6px;background:#18213280;color:#d6deff;cursor:pointer;font-size:12px">恢复默认选项</button>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
         <input id="mmdArMdClothDebugZones" type="checkbox">
@@ -458,6 +464,7 @@ export function mountMdClothPanel({ button, panel }) {
   const undoTearBtn = panel.querySelector('#mmdArMdClothUndoTear');
   const repairBtn = panel.querySelector('#mmdArMdClothRepair');
   const soundCheckbox = panel.querySelector('#mmdArMdClothSound');
+  const reflexCheckbox = panel.querySelector('#mmdArMdClothReflex');
   const resetPrefsBtn = panel.querySelector('#mmdArMdClothResetPrefs');
   const debugCheckbox = panel.querySelector('#mmdArMdClothDebugZones');
   const statusEl = panel.querySelector('#mmdArMdClothStatus');
@@ -563,6 +570,22 @@ export function mountMdClothPanel({ button, panel }) {
     button.setAttribute('aria-expanded', String(open));
   }
 
+  function getHumanPhysiology() {
+    return typeof window !== 'undefined'
+      ? (window.displayMmd?.getHumanInterface?.()?.physiology || null)
+      : null;
+  }
+
+  function syncHumanPullReflex(input) {
+    const phys = getHumanPhysiology();
+    if (!phys?.setPullReflex) return;
+    if (!reflexCheckbox.checked) {
+      phys.clearPullReflex?.();
+      return;
+    }
+    phys.setPullReflex(input);
+  }
+
   function releaseSession() {
     generation++;
     session?.detachFrame?.();
@@ -570,6 +593,7 @@ export function mountMdClothPanel({ button, panel }) {
     activeSmartDrag = null;
     activeLiquidDrag = null;
     updateHandHud({ visible: false });
+    getHumanPhysiology()?.clearPullReflex?.();
     if (!session) return;
     detachPointerEvents();
     // 脱下丝袜或换角色时 100% 无损还原腿部皮肤压痕顶点
@@ -628,6 +652,7 @@ export function mountMdClothPanel({ button, panel }) {
       liqDry: Number(liqDryInput.value),
       liqStayWet: liqStayWetCheckbox.checked,
       soundEnabled: soundCheckbox.checked,
+      pullReflex: reflexCheckbox.checked,
       backendMode: backendSel.value,
     };
   }
@@ -684,6 +709,7 @@ export function mountMdClothPanel({ button, panel }) {
     liqStayWetCheckbox.checked = prefs.liqStayWet;
     soundCheckbox.checked = prefs.soundEnabled !== false;
     clothAudio.setEnabled(soundCheckbox.checked);
+    reflexCheckbox.checked = prefs.pullReflex !== false;
     backendSel.value = prefs.backendMode || 'auto';
   }
 
@@ -1174,6 +1200,7 @@ export function mountMdClothPanel({ button, panel }) {
             denier: Number(denierInput.value),
             kind: matKind,
           });
+          syncHumanPullReflex({ active: true, side: activeGrab.legSide, tension });
           updateHandHud({
             visible: true,
             x: event.clientX,
@@ -1199,8 +1226,9 @@ export function mountMdClothPanel({ button, panel }) {
             session.cuffIndent?.triggerBounce?.({
               legSide: activeGrab.legSide,
               center: activeGrab.anchorRest,
-              amplitude: modelHeight * 0.0075,
+              amplitude: modelHeight * 0.0046,
             });
+            syncHumanPullReflex({ active: false, side: activeGrab.legSide, tension: 0, tearPulse: true });
             activeGrab = null;
             activeSmartDrag = null;
             updateHandHud({ visible: false });
@@ -1242,7 +1270,7 @@ export function mountMdClothPanel({ button, panel }) {
       if (pullDist > modelHeight * 0.012) {
         const liftRatio = Math.min(1, pullDist / (modelHeight * 0.09));
         clothAudio.snap(liftRatio);
-        const amp = Math.min(modelHeight * 0.008, pullDist * 0.095);
+        const amp = Math.min(modelHeight * 0.0048, pullDist * 0.065);
         session?.cuffIndent?.triggerBounce?.({
           legSide: activeGrab.legSide,
           center: activeGrab.anchorRest,
@@ -1251,6 +1279,7 @@ export function mountMdClothPanel({ button, panel }) {
       } else {
         clothAudio.stopDrag();
       }
+      syncHumanPullReflex({ active: false, side: activeGrab.legSide, tension: 0 });
       activeGrab = null;
     }
     if (activeSmartDrag && event.pointerId === activeSmartDrag.pointerId) activeSmartDrag = null;
@@ -1478,6 +1507,12 @@ export function mountMdClothPanel({ button, panel }) {
   });
   soundCheckbox.addEventListener('change', () => {
     clothAudio.setEnabled(soundCheckbox.checked);
+    persistCurrentPrefs();
+  });
+  reflexCheckbox.addEventListener('change', () => {
+    if (!reflexCheckbox.checked) {
+      getHumanPhysiology()?.clearPullReflex?.();
+    }
     persistCurrentPrefs();
   });
   backendSel.addEventListener('change', async () => {

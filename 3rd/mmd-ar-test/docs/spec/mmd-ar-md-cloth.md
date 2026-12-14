@@ -391,6 +391,18 @@ createLiquidParticles(THREE):
 // 4. 连裤袜腰臀段（md-pattern-editor.mjs + md-siwa-hosiery.mjs）
 STOCKING_HEIGHT_PRESETS.pantyhose:
   除左右腿（大腿根 0.96）外，沿 pelvis + 下段 torso 环向投射生成 waist 独立裤身段（legParts 新增 'waist'）
+
+// 5. 骨骼关节肌肉衰减、袜口压痕精准对齐与 HumanInterfaceElement 生理层拉扯反射
+// md-hosiery-extras.mjs -> createCuffSkinIndentController(mesh, collider):
+//   基于 mesh.skeleton.bones（左/右大腿、膝盖、脚踝真实骨骼坐标）与顶点 skinIndex/skinWeight 混合权重，
+//   预计算每顶点 jointSoftness[i]：膝盖与脚踝关节核衰减至 0.18x，大腿/小腿肚肌肉区 1.0x（无骨架时回退腿长比例）。
+//   袜口压痕峰值上移精准对齐袜口上缘 targetY（带宽 0.011 H，上方微鼓 0.08，默认 25%）；松手回弹振幅 0.0042 H。
+//
+// web-human-physiology.mjs + web-human-interface.mjs -> human.physiology:
+//   setPullReflex({ active, side, tension, tearPulse }) / clearPullReflex():
+//   在 physiology.sample(model, clock, ...) 中运行原 siwa tickReflex 临界阻尼弹簧（ω=18/8.7），
+//   输出 bones:leftLeg/rightLeg/leftKnee/rightKnee/leftAnkle/rightAnkle/upperBody/hips 的
+//   { kind: 'bone', index, axis, angle } 生理层贡献，由 web-human-mixer.mjs 自动混合并逐帧无损 restore()。
 ```
 
 ## 14. WASM SIMD / Scalar 加速内核（`md-cloth/wasm/md_cloth_simd.cpp` & `md-cloth-wasm.mjs`）

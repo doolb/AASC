@@ -205,6 +205,107 @@ export function createCuffSkinIndentController(mesh, collider) {
     baseCoords[i * 3 + 2] = posArr[vo + 2];
   }
 
+  // 基于 PMX 骨骼关节坐标 + skinIndex/skinWeight 混合权重预计算每顶点关节软度系数（零每帧开销）
+  // 膝盖与脚踝关节核衰减至 0.18x，大腿中段与小腿肚肌肉区保持 1.0x
+  const jointSoftness = new Float32Array(legVerts.length).fill(1.0);
+  const bones = mesh?.skeleton?.bones || [];
+  const mmdBones = mesh?.geometry?.userData?.MMD?.bones || null;
+  const findLegBone = (aliases) => {
+    for (const alias of aliases) {
+      const target = alias.toLowerCase();
+      for (let bi = 0; bi < bones.length; bi++) {
+        const bn = String(bones[bi]?.name || '').trim().toLowerCase();
+        if (bn === target) {
+          let pos = null;
+          if (Array.isArray(mmdBones?.[bi]?.pos)) {
+            pos = mmdBones[bi].pos;
+          } else {
+            let x = 0, y = 0, z = 0;
+            let cur = bones[bi];
+            while (cur && cur !== mesh) {
+              x += cur.position?.x || 0;
+              y += cur.position?.y || 0;
+              z += cur.position?.z || 0;
+              cur = cur.parent;
+            }
+            pos = [x, y, z];
+          }
+          return { index: bi, pos };
+        }
+      }
+    }
+    return null;
+  };
+
+  const legJointData = {
+    [BODY_ZONE_CODE['leg-l']]: {
+      hip: findLegBone(['左足', 'leftupleg', 'thigh_l', 'l_thigh']),
+      knee: findLegBone(['左ひざ', 'leftleg', 'knee_l', 'calf_l', 'shin_l', 'l_knee']),
+      ankle: findLegBone(['左足首', 'leftfoot', 'ankle_l', 'foot_l', 'l_ankle']),
+    },
+    [BODY_ZONE_CODE['leg-r']]: {
+      hip: findLegBone(['右足', 'rightupleg', 'thigh_r', 'r_thigh']),
+      knee: findLegBone(['右ひざ', 'rightleg', 'knee_r', 'calf_r', 'shin_r', 'r_knee']),
+      ankle: findLegBone(['右足首', 'rightfoot', 'ankle_r', 'foot_r', 'r_ankle']),
+    },
+  };
+
+  const skinIdxArr = mesh?.geometry?.attributes?.skinIndex?.array || null;
+  const skinWgtArr = mesh?.geometry?.attributes?.skinWeight?.array || null;
+  const kneeRadius = collider.modelHeight * 0.052;
+  const ankleRadius = collider.modelHeight * 0.042;
+  let jointBoneDetected = false;
+
+  for (let i = 0; i < legVertIndices.length; i++) {
+    const z = legVertZones[i];
+    const jd = legJointData[z];
+    if (!jd || (!jd.knee && !jd.ankle)) continue;
+    jointBoneDetected = true;
+    const bo = i * 3;
+    const vx = baseCoords[bo];
+    const vy = baseCoords[bo + 1];
+    const vz = baseCoords[bo + 2];
+
+    let distFactor = 1.0;
+    if (jd.knee) {
+      const dk = Math.hypot(vx - jd.knee.pos[0], vy - jd.knee.pos[1], vz - jd.knee.pos[2]);
+      if (dk < kneeRadius) {
+        const q = dk / kneeRadius;
+        const s = q * q * (3 - 2 * q);
+        distFactor = Math.min(distFactor, 0.18 + 0.82 * s);
+      }
+    }
+    if (jd.ankle) {
+      const da = Math.hypot(vx - jd.ankle.pos[0], vy - jd.ankle.pos[1], vz - jd.ankle.pos[2]);
+      if (da < ankleRadius) {
+        const q = da / ankleRadius;
+        const s = q * q * (3 - 2 * q);
+        distFactor = Math.min(distFactor, 0.18 + 0.82 * s);
+      }
+    }
+
+    let blendFactor = 1.0;
+    if (skinIdxArr && skinWgtArr) {
+      const v = legVertIndices[i];
+      const so = v * 4;
+      let wHip = 0;
+      let wKnee = 0;
+      let wAnkle = 0;
+      for (let k = 0; k < 4; k++) {
+        const bIdx = skinIdxArr[so + k];
+        const w = skinWgtArr[so + k];
+        if (w <= 1e-4) continue;
+        if (jd.hip && bIdx === jd.hip.index) wHip += w;
+        else if (jd.knee && bIdx === jd.knee.index) wKnee += w;
+        else if (jd.ankle && bIdx === jd.ankle.index) wAnkle += w;
+      }
+      const jointBlend = Math.min(1, 4 * (wHip * wKnee + wKnee * wAnkle));
+      blendFactor = 1.0 - 0.82 * jointBlend;
+    }
+
+    jointSoftness[i] = Math.max(0.18, Math.min(distFactor, blendFactor));
+  }
+
   let dirtyList = [];
   let lastKey = '';
   let cachedCuffStates = [];
@@ -248,8 +349,8 @@ export function createCuffSkinIndentController(mesh, collider) {
 
     restore();
 
-    const maxCuffDepth = collider.modelHeight * 0.0045 * s;
-    const bandHalf = collider.modelHeight * 0.014;
+    const maxCuffDepth = collider.modelHeight * 0.0028 * s;
+    const bandHalf = collider.modelHeight * 0.011;
     const bodyPos = collider.currPositions;
 
     // 预计算每个活跃回弹脉冲当前时刻的欠阻尼位移因子（先压陷后弹起再阻尼收敛）
@@ -277,16 +378,22 @@ export function createCuffSkinIndentController(mesh, collider) {
       const vo = v * 3;
       let offset = 0;
 
-      // 1. 袜口勒肉压痕
+      // 1. 袜口勒肉压痕（峰值上移精准对齐袜口实际边缘 targetY，上方紧贴极轻柔鼓起，并乘以骨骼关节软度权重）
       if (hasCuff) {
         const targetY = z === BODY_ZONE_CODE['leg-l'] ? leftCuff : rightCuff;
         if (Number.isFinite(targetY)) {
           const dy = bodyPos[vo + 1] - targetY;
-          if (Math.abs(dy) < bandHalf) {
-            const t = dy / bandHalf;
-            const factor = t <= 0
-              ? Math.cos((t * Math.PI) * 0.5) ** 2
-              : -0.15 * Math.sin(t * Math.PI);
+          if (dy >= -bandHalf * 0.85 && dy <= bandHalf * 1.25) {
+            let factor = 0;
+            if (dy <= bandHalf * 0.35) {
+              // 压陷中心精准落在 dy = 0（袜口上缘），不再整体偏下
+              const t = dy <= 0 ? (dy / (bandHalf * 0.85)) : (dy / (bandHalf * 0.35));
+              factor = Math.cos(Math.min(1, Math.abs(t)) * Math.PI * 0.5) ** 2;
+            } else {
+              // 袜口正上方微弱肌肉挤出
+              const u = (dy - bandHalf * 0.35) / (bandHalf * 0.90);
+              factor = -0.08 * Math.sin(Math.min(1, u) * Math.PI);
+            }
             offset += -maxCuffDepth * factor;
           }
         }
@@ -307,6 +414,7 @@ export function createCuffSkinIndentController(mesh, collider) {
         }
       }
 
+      offset *= jointSoftness[i];
       if (Math.abs(offset) <= 1e-6) continue;
       const nx = nrmArr ? nrmArr[vo] : 0;
       const ny = nrmArr ? nrmArr[vo + 1] : 0;
@@ -338,8 +446,8 @@ export function createCuffSkinIndentController(mesh, collider) {
   function triggerBounce({ legSide = 'left', center, radius, amplitude } = {}) {
     if (!Array.isArray(center) || !Number.isFinite(center[0] + center[1] + center[2])) return;
     const zoneCode = legSide === 'right' ? BODY_ZONE_CODE['leg-r'] : BODY_ZONE_CODE['leg-l'];
-    const r = Math.max(collider.modelHeight * 0.04, radius ?? (collider.modelHeight * 0.095));
-    const amp = Math.max(0, Math.min(collider.modelHeight * 0.0085, amplitude ?? (collider.modelHeight * 0.0065)));
+    const r = Math.max(collider.modelHeight * 0.04, radius ?? (collider.modelHeight * 0.085));
+    const amp = Math.max(0, Math.min(collider.modelHeight * 0.0055, amplitude ?? (collider.modelHeight * 0.0042)));
     if (amp <= 1e-5) return;
     if (bounces.length >= 6) bounces.shift();
     bounces.push({
@@ -378,6 +486,17 @@ export function createCuffSkinIndentController(mesh, collider) {
     restore,
     getModifiedCount: () => dirtyList.length,
     getBounceCount: () => bounces.length,
+    getJointSoftnessInfo: () => {
+      let minSoft = 1;
+      let maxSoft = 0;
+      let attenuatedCount = 0;
+      for (let i = 0; i < jointSoftness.length; i++) {
+        if (jointSoftness[i] < minSoft) minSoft = jointSoftness[i];
+        if (jointSoftness[i] > maxSoft) maxSoft = jointSoftness[i];
+        if (jointSoftness[i] < 0.6) attenuatedCount++;
+      }
+      return { jointBoneDetected, minSoft, maxSoft, attenuatedCount, total: jointSoftness.length };
+    },
   };
 }
 

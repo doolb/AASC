@@ -419,4 +419,47 @@ test('丝袜体验补齐：WebAudio 安全回退、破洞边缘应力与单步�
   for (let i = 0; i < pantyhose.garment.positions.length; i++) {
     assert.ok(Number.isFinite(pantyhose.garment.positions[i]));
   }
+
+  // 5. 骨骼关节软度判定（真实 Miya 骨骼与 skinWeight 衰减膝盖/脚踝关节肌肉形变）
+  const { createCuffSkinIndentController } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-hosiery-extras.mjs')).href
+  );
+  const indentCtrl = createCuffSkinIndentController(mesh, collider);
+  const softInfo = indentCtrl.getJointSoftnessInfo();
+  assert.equal(softInfo.jointBoneDetected, true, '应从 Miya 骨架识别到膝盖/脚踝骨骼');
+  assert.ok(softInfo.minSoft <= 0.25, `关节核心软度应 <= 0.25，实际 ${softInfo.minSoft}`);
+  assert.ok(softInfo.maxSoft >= 0.95, `非关节肌肉区软度应 >= 0.95，实际 ${softInfo.maxSoft}`);
+  assert.ok(softInfo.attenuatedCount > 50, `应有足够关节顶点受到衰减，实际 ${softInfo.attenuatedCount}`);
+  indentCtrl.restore();
+
+  // 6. HumanInterfaceElement 生理层（web-human-physiology.mjs）拉扯骨骼反射响应与无损归零
+  const { createHumanPhysiology } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/web-human-physiology.mjs')).href
+  );
+  const phys = createHumanPhysiology();
+  phys.set({ breathing: false, blinking: false, strength: 0.35 });
+  const fakeModel = {
+    bindings: {
+      'bones:leftLeg': { index: 1, dynamic: false },
+      'bones:leftKnee': { index: 2, dynamic: false },
+      'bones:leftAnkle': { index: 3, dynamic: false },
+      'bones:rightLeg': { index: 4, dynamic: false },
+      'bones:rightKnee': { index: 5, dynamic: false },
+      'bones:rightAnkle': { index: 6, dynamic: false },
+      'bones:upperBody': { index: 7, dynamic: false },
+      'bones:hips': { index: 8, dynamic: false },
+    },
+    morphs: [],
+    mesh: { morphTargetInfluences: [] },
+  };
+  phys.setPullReflex({ active: true, side: 'left', tension: 0.8 });
+  let contribs = [];
+  for (let f = 0; f < 20; f++) {
+    contribs = phys.sample(fakeModel, f * (1 / 60), false, []);
+  }
+  assert.ok(contribs.some((c) => c.kind === 'bone' && c.index === 2 && Math.abs(c.angle) > 0.01), '拉扯左腿应输出左膝盖生理层骨骼贡献');
+  assert.ok(contribs.some((c) => c.kind === 'bone' && c.index === 7 && Math.abs(c.angle) > 0.002), '拉扯应输出上半身重心微偏贡献');
+  phys.clearPullReflex();
+  const afterClear = phys.sample(fakeModel, 1.0, false, []);
+  assert.equal(afterClear.length, 0, 'clearPullReflex 后生理层拉扯骨骼贡献必须严格归零');
 });
