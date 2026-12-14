@@ -146,7 +146,13 @@ class PlaylistManager {
             if (!MEDIA_TYPES.includes(item.mediaType)) throw new Error(`第 ${index + 1} 项媒体类型无效`);
             if (item.mediaType === 'text' && item.format !== undefined && !['plain', 'markdown'].includes(item.format)) throw new Error(`第 ${index + 1} 项文本格式无效`);
             if (item.fileName !== undefined && typeof item.fileName !== 'string') throw new Error(`第 ${index + 1} 项文件名无效`);
-            return { url: url.href, fileName: (item.fileName || `媒体 ${index + 1}`).trim().slice(0, 200) || `媒体 ${index + 1}`, mediaType: item.mediaType, ...(item.mediaType === 'text' && item.format ? { format: item.format } : {}) };
+            let fallbackUrl;
+            if (item.fallbackUrl !== undefined) {
+                if (typeof item.fallbackUrl !== 'string' || item.fallbackUrl.length > 16384) throw new Error(`第 ${index + 1} 项备用地址无效`);
+                try { fallbackUrl = new URL(item.fallbackUrl); } catch { throw new Error(`第 ${index + 1} 项备用地址无效`); }
+                if (!['http:', 'https:'].includes(fallbackUrl.protocol) || fallbackUrl.username || fallbackUrl.password) throw new Error(`第 ${index + 1} 项备用地址无效`);
+            }
+            return { url: url.href, ...(fallbackUrl && { fallbackUrl: fallbackUrl.href }), fileName: (item.fileName || `媒体 ${index + 1}`).trim().slice(0, 200) || `媒体 ${index + 1}`, mediaType: item.mediaType, ...(item.mediaType === 'text' && item.format ? { format: item.format } : {}) };
         });
     }
 

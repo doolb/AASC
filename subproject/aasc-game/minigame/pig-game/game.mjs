@@ -1,7 +1,5 @@
 import levels from 'minigame:levels';
-import config from 'minigame:config';
 import { createPlatform } from './platform.mjs';
-import { createRewardedAds } from './ads.mjs';
 import { createSession } from './session.mjs';
 import { createHud } from './hud.mjs';
 import { createView } from './view.mjs';
@@ -13,8 +11,7 @@ try {
     // 主上屏 Canvas 已由平台首先创建，后续 Canvas 全部只作纹理或 UI 离屏缓存。
     const hud = createHud({ platform, levels, onAction });
     view = createView({ platform, hud });
-    const ads = createRewardedAds({ wx: platform.wx, adUnitId: config.adUnitId });
-    session = createSession({ levels, storage: platform.storage, ads, onChange: value => view.sync(value), transitionLevel: view.transitionLevel });
+    session = createSession({ levels, storage: platform.storage, onChange: value => view.sync(value), transitionLevel: view.transitionLevel });
     session.start();
     let firstFrame = true, renderElapsed = 0;
     platform.onPointer(({ x, y }) => {
@@ -35,7 +32,7 @@ try {
         frameId = platform.frame(frame);
     }
     frameId = platform.frame(frame);
-    // 开发预览仅暴露可观测信息；生产包没有跳过广告或直接写入解锁记录的入口。
+    // 开发预览仅暴露可观测信息。
     if (!platform.native) globalThis.__mituMini = {
         getState: () => session.get(), controls: hud.controls, project: view.project,
         renderer: view.renderer, camera: view.camera, diagnostics: view.diagnostics,
@@ -58,7 +55,6 @@ function onAction(action) {
     const handlers = {
         pause: () => session.pause(), close: () => session.close(), restart: () => session.restart(), recover: () => session.recover(),
         levels: () => session.panel('levels'), environment: () => session.panel('environment'), redraw: () => view.redraw(),
-        answer: () => session.requestAnswer(), 'answer-prev': () => session.answerStep(-1), 'answer-next': () => session.answerStep(1),
         'next-level': () => { const index = levels.indexOf(session.get().level); session.changeLevel(levels[(index + 1) % levels.length].id); }
     };
     handlers[action]?.();

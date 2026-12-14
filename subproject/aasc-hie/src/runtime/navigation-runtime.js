@@ -11,6 +11,7 @@ import { ActiveGoalController } from './active-goal.js';
 import { buildNavigationChain } from '../computation/navigation/navigation-chain.js';
 import { CommandValidator } from '../execution/command.js';
 import { NavigationGapQueue } from './navigation-gap-queue.js';
+import { UiNavigator } from '../computation/navigation/ui-navigator.js';
 
 const clone = (value) => {
   if (Array.isArray(value)) return value.map(clone);
@@ -72,6 +73,9 @@ export class NavigationRuntime {
     this.running = false;
     this.tickInFlight = false;
     this.runGeneration = 0;
+    this.packageNavigator = options.packageNavigator ?? new UiNavigator();
+    this.packageFrameMaxAgeMs = Number(options.packageFrameMaxAgeMs ?? 5000);
+    if (!Number.isFinite(this.packageFrameMaxAgeMs) || this.packageFrameMaxAgeMs <= 0) throw new Error('invalid packageFrameMaxAgeMs');
   }
 
   status() { return { running: this.running, session: this.session.snapshot(), stateVersion: this.worldStateStore.current().stateVersion }; }
@@ -183,6 +187,49 @@ export class NavigationRuntime {
   }
 
   ingestObservation(observation) { return this.acceptObservation(observation); }
+
+  /** 显式执行一次导航包页面切换，并用后续新帧核验；不会自动重试。 */
+  async executePackageGoal(navigationPackage, goalId) {
+    if (this.tickInFlight || this.running) return { executed: false, reason: 'runtime-busy' };
+    if (!this.config.execution.enabled || !this.commandExecutor) return { executed: false, reason: 'execution-disabled' };
+    if (this.recognizer.package && this.recognizer.package !== navigationPackage) return { executed: false, reason: 'recognizer-package-mismatch' };
+    const generation = this.runGeneration;
+    this.tickInFlight = true;
+    try {
+      const observe = async () => {
+        const frame = await this.frameSource.next();
+        const observation = await this.recognizer.observe(frame);
+        const now = Number(this.monotonicNow());
+        if (!Number.isFinite(observation?.observedAt) || observation.observedAt > now + 1000
+          || now - observation.observedAt > this.packageFrameMaxAgeMs) throw new Error('stale-frame');
+        return observation;
+      };
+      const before = await observe();
+      const accepted = await this.acceptObservation(before);
+      const plan = this.packageNavigator.planPackageStep(accepted.worldState, before, navigationPackage, goalId);
+      if (plan.status !== 'complete') return { executed: false, reason: plan.reason, plan };
+      if (this.running || this.runGeneration !== generation) return { executed: false, reason: 'runtime-state-changed', plan };
+      let result;
+      try { result = await this.commandExecutor.execute(plan.action, { worldState: accepted.worldState }); }
+      catch (error) { return { executed: null, verified: false, reason: 'execution-unknown', message: error.message, plan }; }
+      if (!result.executed) return { executed: false, reason: result.reason, plan, commandResult: result };
+      const completedAt = Number(this.monotonicNow());
+      try {
+        const after = await observe();
+        if (after.observedAt <= before.observedAt || after.observedAt < completedAt) return { executed: true, verified: false, reason: 'verification-frame-not-new', plan, commandResult: result };
+        await this.acceptObservation(after);
+        if (!plan.action.nextStateId) return { executed: true, verified: false, reason: 'manual-handoff', plan, commandResult: result, observation: after };
+        const verified = after.ui?.length === 1 && after.topmost === plan.action.nextStateId && !after.unknowns?.length;
+        return { executed: true, verified, reason: verified ? 'verified' : 'unexpected-page', plan, commandResult: result, observation: after };
+      } catch (error) {
+        return { executed: true, verified: false, reason: 'verification-failed', message: error.message, plan, commandResult: result };
+      }
+    } catch (error) {
+      return { executed: false, reason: 'observation-or-execution-failed', message: error.message };
+    } finally {
+      this.tickInFlight = false;
+    }
+  }
 
   async tickOnce() {
     if (this.tickInFlight) return { skipped: true, reason: 'tick-in-flight', stateVersion: this.worldStateStore.current().stateVersion };

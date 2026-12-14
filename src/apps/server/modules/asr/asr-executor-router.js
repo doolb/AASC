@@ -15,7 +15,7 @@ function createAsrExecutorRouter({ server, displays, enabled, prefer, requiresVo
                     && (caps.nativeAudioCapture !== true || runtime.voiceprint?.ready === true));
             })
             .map(([id, display]) => ({ id, kind: 'display', display, needVoiceprint }));
-        const local = server.ready() ? [{ id: '@server-gpu', kind: 'server', needVoiceprint }] : [];
+        const local = server.ready() ? [{ id: 'server-gpu', kind: 'server', needVoiceprint }] : [];
         return prefer() === 'display' ? [...deviceCandidates, ...local] : [...local, ...deviceCandidates];
     }
     function select(context) {

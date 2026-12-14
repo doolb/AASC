@@ -330,6 +330,16 @@ prefetchNextPlaylistImage(ps):
         调用 DisplayImagePreloader.prefetchNext({ listId, index: nextIndex, item: nextItem })
         按 directUrl -> fallbackUrl 后台加载并 decode()，供切项直接命中
 
+批量 WebP 一轮播放:
+    从文件名、媒体 MIME 或媒体地址（含代理参数）识别 WebP
+    预加载时只读取 WebP 字节，复用现有备用代理与在途请求
+    校验 RIFF/WEBP 分块并累加 ANMF 帧时长（Chromium 将 0～10 毫秒按 100 毫秒播放）
+    若为动图: 仅在显示副本中将 ANIM 循环次数设为 1
+    切到该项时创建新的对象地址，让显示图从首帧开始播放
+    当主图可见: 下一项等待时间 = 本轮剩余时间 + interval
+    暂停时清除切图计时，恢复时重新等待剩余动画时间与 interval
+    若读取字节失败: 沿用原图加载及普通 interval；静态图的动画时间为 0
+
 playlistNext():
     如果非 active: 返回
     如果 index+1 >= length:

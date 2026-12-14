@@ -42,6 +42,7 @@
     }
   },
   "asr": {
+    "backend": "vulkan-compute-fp32",
     "mode": "isolated",
     "maxQueueLength": 8,
     "mallocTrimEnabled": true,
@@ -57,6 +58,7 @@
     "device": "display"
   },
   "llm": {
+    "desktopGpuEnabled": false,
     "maxQueueLength": 16,
     "requestTimeoutMs": 120000,
     "defaultModelMappings": [
@@ -81,12 +83,12 @@
   "cpuAffinity": {
     "asr": {
       "bigCoreCount": 1,
-      "littleCoreCount": 2,
+      "littleCoreCount": 1,
       "preferBigCores": true
     },
     "tts": {
-      "bigCoreCount": 1,
-      "littleCoreCount": 1,
+      "bigCoreCount": 0,
+      "littleCoreCount": 2,
       "preferBigCores": false
     },
     "llm": {
@@ -277,6 +279,16 @@
   "chat2api": {
     "remoteLogin": {
       "fps": 30
+    }
+  },
+  "gpuInference": {
+    "asr": {
+      "backend": "opengl-mrt4-fp16",
+      "smooth": false
+    },
+    "voiceprint": {
+      "backend": "opengl-mrt4-fp16",
+      "smooth": false
     }
   }
 }

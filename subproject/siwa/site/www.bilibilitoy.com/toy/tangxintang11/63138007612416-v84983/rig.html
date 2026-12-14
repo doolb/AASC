@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>角色工作台 · 布料实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11151c;color:#ebf1f8;font:14px/1.55 system-ui,sans-serif;display:grid;height:100dvh;grid-template-columns:300px 1fr}
+aside{padding:22px;overflow:auto;background:#1b212c;border-right:1px solid #ffffff16}
+a,output{color:#98dcd3}h1{font-size:23px;margin:15px 0 0}h2{margin:0 0 10px;font-size:15px}
+section{padding:17px 0;border-bottom:1px solid #ffffff1a}
+.row,label{display:flex;gap:9px;align-items:center;margin:8px 0}label{white-space:nowrap}
+select,button,.file{border-radius:7px;background:#293442;border:1px solid #ffffff21;padding:8px;color:inherit;cursor:pointer;font:inherit;min-width:0}
+select,input[type=range],button,.file{flex:1}input{min-width:0;accent-color:#9fdcd3}
+button:hover,.file:hover,select:hover{border-color:#9fdcd3}
+.file{justify-content:center;margin:0}.file input{display:none}
+#fit,.active{background:#a5ded1;color:#12262b;font-weight:600}
+main{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#3f495a 0%,#232a37 58%,#161b24)}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+small,#status{font-size:12px;color:#abbaCD;display:block;overflow-wrap:anywhere}
+#status{color:#a5ded1}#legend{pointer-events:none;position:absolute;bottom:15px;left:16px;background:#151820d9;padding:7px 12px;border-radius:9px}
+@media(max-width:700px){body{grid-template-columns:1fr;grid-template-rows:55dvh 45dvh}main{grid-row:1}aside{padding:12px 18px}section{padding:11px 0}h1{font-size:18px}}
+</style></head>
+<body><aside><a href="index.html">← 返回布料与天气</a>
+<h1>角色工作台</h1><small id="summary">正在加载内置人物…</small>
+<section><h2>01　模型与动作</h2>
+<div class="row"><label class="file">PMX 与贴图<input type="file" multiple id="files"></label><label class="file">载入 VMD<input type="file" accept=".vmd" id="motion"></label></div>
+<small>同时选择模型和所需贴图。文件仅在本机读取。</small>
+<div class="row"><button id="play" disabled>播放</button><output id="frame">0 / 0</output></div>
+<label><input aria-label="动作帧" type="range" id="timeline" min="0" max="0" value="0"></label>
+<div id="status" role="status"></div></section>
+<section><h2>02　姿势与关节</h2>
+<label>骨骼<select id="joint"></select></label>
+<label>X<input type="range" min="-180" max="180" value="0" id="rx"></label>
+<label>Y<input type="range" min="-180" max="180" value="0" id="ry"></label>
+<label>Z<input type="range" min="-180" max="180" value="0" id="rz"></label>
+<div class="row"><button id="ik">拖动 IK</button><button id="reset">还原姿势</button></div>
+<label><input type="checkbox" id="bones">显示骨架</label>
+</section>
+<section><h2>03　自动贴身布料</h2>
+<label>选区<select id="region"></select></label>
+<div class="row"><select id="profile" aria-label="布料"></select><input id="tint" type="color" value="#394360" aria-label="颜色"></div>
+<label>法向偏移<input id="gap" type="range" min="1" max="45" value="8"></label>
+<div class="row"><button id="fit">生成贴身层</button><button id="clear">移除</button></div>
+<small>按选区的原始网格和骨骼权重生成一层布料，间距按身高缩放。</small></section>
+<section><h2>04　骨骼挂件 · XPBD</h2>
+<label>模拟<select id="sample"><option value="">关闭</option><option value="cloth">挂布</option><option value="hair">发束</option><option value="volume">软体四面体</option></select></label>
+<small>跟随当前骨骼与上方布料参数。开启 IK 后拖动关节可观察惯性。</small></section></aside><main><canvas></canvas><small id="legend">拖动旋转 · 滚轮缩放 · 右键平移</small></main>
+<script src="js/three.min.js"></script><script src="js/profiles.js"></script><script src="js/motion.js"></script><script src="js/dynamics.js"></script><script src="js/samples.js"></script><script src="js/rig.js"></script></body></html>

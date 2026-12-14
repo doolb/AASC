@@ -1,5 +1,7 @@
 # 纯 3D Triangle Mesh Codec 原型
 
+Qwen直接生成完整MeshVAE latent的新入口见[生成训练与恢复](../docs/usage/meshvae-qwen-generation.md)：文字→因果Qwen→4096×64连续latent→冻结VAE，不使用DiT。支持完整缓存、FP16/梯度检查点、独立LoRA与优化器恢复；首轮使用AI视觉描述弱监督，效果以真实训练记录为准，不等于已具备通用重拓扑能力。
+
 官方 MeshVAE → Qwen3.5 的第一阶段入口见 [网格缓存、桥训练与文字问答](../docs/usage/meshvae-qwen.md)。使用独立可选依赖和本地语言底模，支持输入桥及可选语言 LoRA；尚无完成语义对齐的权重，不能通过此入口输出低模。
 
 独立 Python/PyTorch 工程，不调用 SQuadGen、不需要图片编码器、不改 Blender 环境。输入标准三角 OBJ 或数值 NPZ，全部顶点/三角面参加编码；输出连续几何 latent，解码器预测共享顶点及三角索引。附带可选识别头、LLM 双向桥和独立 LoRA。
@@ -161,3 +163,5 @@ GPU 可在子命令前加 `--device cuda`；未指定时为 CPU。`--input` 在 
 输出 `evaluation.json` 包括实际面数、重复/非流形、闲置点、规范槽位面精确率/召回、归一化坐标 MSE 和双向面积采样表面距离。采样距离非精确 Hausdorff；自交、动画、UV/贴图未验收。资源上限触发写明确提取失败，可能没有候选 OBJ；latent 和 checkpoint 仍保留。训练集过拟合不是泛化评估。
 
 详细记录见 [自研 MeshVAE 任务](../docs/task/2026-11-28_独立MeshVAE原型与肩甲测试.md)。
+
+Qwen连续生成已改用v2阶段条件与文本数量头，不兼容旧生成适配器；单资产/8资产试训各64步，实际自由生成闭环通过才进入整批。见[使用说明](../docs/usage/meshvae-qwen-generation.md)。

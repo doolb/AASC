@@ -105,6 +105,7 @@ doubao-signatures.json.*.tmp
 **/references/
 
 # 正式GPU构建输出与平台运行资源（源码和模型输入继续跟踪）
+/build/*.log
 build/desktop-gpu/
 build/mnn-desktop-gpu/
 build/mnn-desktop-gpu-gcc14/

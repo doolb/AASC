@@ -89,6 +89,47 @@ def load_latent(path, codec_id=None, width=64):
     return torch.from_numpy(values.copy()), info
 
 
+def save_generation_latent(path, latent, mask, metadata):
+    """独立完整缓存保留padding编码，不允许拿识别缓存补零代替。"""
+    values = latent.detach().float().cpu().numpy()
+    valid = mask.detach().cpu().numpy()
+    if (values.ndim != 2 or not len(values) or not np.isfinite(values).all()
+            or valid.dtype != np.bool_ or valid.shape != (len(values),) or not valid.any()):
+        raise ValueError("完整latent或有效mask无效")
+    info = dict(metadata, format="official-meshvae-generation-v2", shape=list(values.shape),
+                values_sha256=hashlib.sha256(values.tobytes()).hexdigest(),
+                mask_sha256=hashlib.sha256(valid.tobytes()).hexdigest(), latent_space="raw-posterior-mean")
+    info["cache_id"] = object_id(info)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        np.savez_compressed(stream, latent=values, valid_mask=valid,
+                            metadata=np.array(json.dumps(info, ensure_ascii=False, allow_nan=False)))
+    return info
+
+
+def load_generation_latent(path, codec_id=None, slots=4096, width=64):
+    with np.load(path, allow_pickle=False) as data:
+        if set(data.files) != {"latent", "valid_mask", "metadata"}:
+            raise ValueError("需要完整生成v2缓存，不能使用识别缓存")
+        values, mask = data["latent"], data["valid_mask"]
+        info = json.loads(str(data["metadata"].item()))
+    if (info.get("format") != "official-meshvae-generation-v2"
+            or info.get("latent_space") != "raw-posterior-mean"
+            or info.get("cache_id") != object_id({k: v for k, v in info.items() if k != "cache_id"})):
+        raise ValueError("生成缓存格式/指纹不匹配")
+    if codec_id is not None and info.get("codec_id") != codec_id:
+        raise ValueError("生成缓存codec身份不匹配")
+    if (values.dtype != np.float32 or values.shape != (slots, width) or not np.isfinite(values).all()
+            or mask.dtype != np.bool_ or mask.shape != (slots,) or not mask.any()
+            or info.get("shape") != [slots, width]):
+        raise ValueError("生成缓存完整形状/mask无效")
+    if (hashlib.sha256(values.tobytes()).hexdigest() != info.get("values_sha256")
+            or hashlib.sha256(mask.tobytes()).hexdigest() != info.get("mask_sha256")):
+        raise ValueError("生成缓存数值指纹不匹配")
+    return torch.from_numpy(values.copy()), torch.from_numpy(mask.copy()), info
+
+
 class OfficialMeshVAEAdapter:
     """每进程使用一个显式官方副本，要求已应用获准的输入坐标修正。"""
 
@@ -137,7 +178,7 @@ class OfficialMeshVAEAdapter:
         self.model.to(self.device).eval().requires_grad_(False)
 
     @torch.no_grad()
-    def encode(self, source, output):
+    def encode(self, source, output, full=False):
         if Path(output).exists():
             raise FileExistsError(f"拒绝覆盖缓存：{output}")
         mesh = self.mesh_type.load_mesh(str(source), normalize=False, preprocess=False)
@@ -190,4 +231,6 @@ class OfficialMeshVAEAdapter:
                 "raw": raw, "processed": {"vertices": len(mesh.verts), "faces": len(mesh.faces)},
                 "normalization": {"center": center.tolist(), "radius": float(radius)},
                 "topology_sha256": topology_hash, "seed": self.seed, "alignment": alignment}
+        if full:
+            return save_generation_latent(output, encoded["z"][0], mask[0], info)
         return save_latent(output, latent, info)

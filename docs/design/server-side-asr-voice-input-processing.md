@@ -78,7 +78,7 @@
 - 配置项：`voiceprint.asrResultDetailLog`，默认值为 `true`。
 - 控制端在声纹识别设置卡片中显示“打印 ASR/声纹详细日志”开关。
 - 开关关闭时保留请求 ID、ASR 总文字和错误摘要；开关开启时额外打印顶层及每个分段的声纹字段。
-- 服务端 ASR 执行器（`@server-gpu`）复用同一 `formatAsrResultLog` 与详细开关，输出与显示端一致的 `<< asrResult {...}` 日志（包含 `speaker`、`similarityScore`、`similarityScores`、`threshold`、`asrElapsedMs`、`voiceprintElapsedMs`）。
+- 服务端 ASR 执行器（`server-gpu`）复用同一 `formatAsrResultLog` 与详细开关，输出与显示端一致的 `<< asrResult {...}` 日志（包含 `speaker`、`similarityScore`、`similarityScores`、`threshold`、`asrElapsedMs`、`voiceprintElapsedMs`）。
 
 ## 实现状态
 

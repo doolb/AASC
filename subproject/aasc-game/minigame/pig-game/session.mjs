@@ -12,7 +12,7 @@ const identity = level => {
 const ended = state => state.failed || state.pigs.every(p => p.gone) && !state.ducks.length;
 
 // 业务会话不依赖 UI 或 URL；构建器将同一套网页规则打包进入小游戏。
-export function createSession({ levels, storage, ads, onChange = () => {}, transitionLevel = null }) {
+export function createSession({ levels, storage, ads, answerEnabled = false, onChange = () => {}, transitionLevel = null }) {
     let level = levels[0], state, previous = null, used = false, generation = 0;
     let analysis = null, idle = 0, hint = null, message = '', overlay = null, steps = 0;
     let answer = null, paused = new Set(), pending = false;
@@ -127,11 +127,11 @@ export function createSession({ levels, storage, ads, onChange = () => {}, trans
     }
     function hasAnswer() { return level.steps.length > 0 && verifyPlan(level); }
     function openAnswer() {
-        if (pending || transitioning || !unlocks.has(identity(level)) || !hasAnswer()) return false;
+        if (!answerEnabled || pending || transitioning || !unlocks.has(identity(level)) || !hasAnswer()) return false;
         answer = { cursor: 0, state: createState(level) }; overlay = 'answer'; touch(); emit(); return true;
     }
     async function requestAnswer() {
-        if (pending || transitioning) return false;
+        if (!answerEnabled || pending || transitioning) return false;
         if (unlocks.has(identity(level))) return openAnswer();
         if (!hasAnswer()) { message = '本关暂无完整标准答案'; emit(); return false; }
         if (!ads.available()) { message = '广告暂不可用，稍后再试'; emit(); return false; }
@@ -193,5 +193,5 @@ export function createSession({ levels, storage, ads, onChange = () => {}, trans
         touchInput() { touch(); emit(); },
         panel(type) { if (!pending && (!transitioning || type === 'levels') && ['levels', 'environment'].includes(type)) { panelReturn = overlay; overlay = type; touch(); emit(); } },
         pause() { if (!overlay && !pending && !transitioning) { overlay = 'pause'; touch(); emit(); } },
-        dispose() { disposed = true; cancelLevelChange(); generation++; ads.dispose?.(); save(); } };
+        dispose() { disposed = true; cancelLevelChange(); generation++; ads?.dispose?.(); save(); } };
 }

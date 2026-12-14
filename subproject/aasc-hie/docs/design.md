@@ -4,6 +4,10 @@
 
 - [终末地应龙关南侧采集路线](design/endfield-yinglongguan-south-mineral.md)
 
+- [晶树采集中层自动执行（方案待确认）](design/local-star-collection.md)
+
+- [无限暖暖每日导航补充](design/cloud-infinity-nikki-daily.md)
+
 - [网易云游戏广告时长目标](design/netease-cloud-ad-time.md)
 
 - [三款云游戏每日导航包](design/cloud-games-daily-navigation.md)
@@ -17,3 +21,5 @@
 - [关卡任务桥接与子工程迁移](design/game-task-bridge.md)
 - [既有 HIE 架构](superpowers/specs/2026-09-05-aasc-hie-architecture-design.md)
 - [HIE 子工程与游戏任务桥接](design/subprojects-hie.md)
+
+- [云游戏导航资料与中层页面识别](design/cloud-game-page-recognition.md)

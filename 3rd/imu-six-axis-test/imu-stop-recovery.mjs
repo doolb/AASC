@@ -67,11 +67,13 @@ export class StopRecovery {
         this.gyroMeanError = distance(gyro.mean, noise?.gyroMean || [0, 0, 0]);
         this.gyroVariation = gyro.variation; this.accelVariation = accel.variation;
         const meanForce = [...accel.mean]; meanForce[1] += frame.gravityMagnitude;
+        const gyroVarLimit = noise ? bounded(1.2 * gyroNoise, .012, .045) : .008;
+        const accelVarLimit = noise ? bounded(1.0 * (noise.forceVariation || 0), .05, .18) : .03;
         if (!(frame.gravityMagnitude >= 9 && frame.gravityMagnitude <= 10.4)
             || norm(accel.mean) > .2 || Math.abs(norm(meanForce) - frame.gravityMagnitude) > .15
             || this.gyroMeanError > bounded(3 * gyroNoise / Math.sqrt(future.length), .015, .03)
-            || gyro.variation > bounded(.5 * gyroNoise, .008, .02)
-            || accel.variation > bounded(.4 * (noise?.forceVariation || 0), .03, .08)) return false;
+            || gyro.variation > gyroVarLimit
+            || accel.variation > accelVarLimit) return false;
         this.active = true; this.state = 'rest'; this.source = 'future'; this.reason = '减速后未来强静稳，清除残速';
         this.decisionTime = frame.time; this.evidenceEndTime = future.at(-1).frame.time; this.corrections += 1;
         this.reference = { acceleration: accel.mean, rate: gyro.mean,

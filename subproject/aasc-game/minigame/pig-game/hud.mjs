@@ -76,21 +76,8 @@ export function createHud({ platform, levels, onAction }) {
         text('迷途猪', 28, top + 23, 22); text(`第 ${value.level.id} 关 · 新版`, 28, top + 48, 17);
         text(`剩余 ${value.state.pigs.filter(p => !p.gone).length + value.state.ducks.length} 只 · ${value.steps} 步`, 28, top + 69, 14);
         button('Ⅱ 暂停', 14, top + 94, 100, 'pause'); clock(w - 58, top + 44);
-        const answerLabel = !value.hasAnswer ? '暂无标准答案' : value.answerUnlocked ? '查看本关答案' : '看广告 · 解锁答案';
-        button(answerLabel, 14, h - bottom - 48, Math.max(155, w - 126), 'answer', { primary: true, enabled: value.hasAnswer && !value.pending });
         button('关卡', w - 100, h - bottom - 48, 86, 'levels', { enabled: !value.pending });
         if (value.message) { panel(14, h - bottom - 107, w - 28, 46); text(value.message, w / 2, h - bottom - 84, 14, undefined, 'center', w - 48); }
-        if (value.pending) modal('广告正在准备', '完整观看后，可解锁本关的完整标准答案。', []);
-        if (value.overlay === 'answer') {
-            panel(14, top, w - 28, 90); text('本关标准答案', w / 2, top + 25, 23, undefined, 'center');
-            text(`第 ${value.answerCursor} / ${value.level.steps.length} 步 · 不影响当前棋盘`, w / 2, top + 62, 14, undefined, 'center');
-            panel(8, h - bottom - 118, w - 16, 118);
-            const bw = (w - 52) / 3, y = h - bottom - 72;
-            buttons = [];
-            button('上一步', 14, y, bw, 'answer-prev', { enabled: value.answerCursor > 0 });
-            button('下一步', 26 + bw, y, bw, 'answer-next', { primary: true, enabled: value.answerCursor < value.level.steps.length });
-            button('返回游玩', 38 + bw * 2, y, bw, 'close');
-        }
         if (value.overlay === 'pause') modal('歇一会儿', '旅途已保存，准备好后继续出发。', [['继续旅途', 'close'], ['重开本关', 'restart'], ['选择关卡', 'levels']]);
         if (['stuck', 'failed'].includes(value.overlay)) modal(value.overlay === 'failed' ? '挑战未完成' : '暂时没有出路', value.canRecover ? '可以免费回退一步一次，或重开本关。' : '本次挑战无法再回退，重开后次数恢复。', [
             ...(value.canRecover ? [['免费回退一步', 'recover']] : []), ['重开本关', 'restart'], ['选择关卡', 'levels']]);

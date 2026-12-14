@@ -1,0 +1,13 @@
+#liquidControls summary {cursor:pointer;font-weight:600;padding:4px 2px}
+#liquidControls .tools {display:flex;gap:8px;justify-content:space-between;align-items:center;margin:9px 0}
+#liquidControls button,#liquidControls select,#modelControls select {background:#444453;color:white;border:1px solid #ffffff30;border-radius:7px;padding:6px;cursor:pointer;font:inherit}
+#liquidControls select {flex:1}
+#liquidControls input {accent-color:#93cdf8;max-width:100%}
+#liquidControls small,#liquidControls p {color:#c2d4e3;font-size:12px}
+#liquidControls #tune {border-block:1px solid #ffffff25;padding:5px 0;margin:10px 0}
+#liquidControls button:hover {background:#506688}
+#liquidControls:not([open]) {width:auto!important;padding:5px 10px!important}
+#liquidControls input[type=range]{display:block;width:100%;height:16px;margin:3px 0 6px}
+#liquidControls output {float:right;color:#a9d9ff}
+#liquidControls[open]{scrollbar-width:thin;scrollbar-color:#86869b transparent}
+#cuffReadout{position:fixed;z-index:110;pointer-events:none;background:#171923ed;color:white;border:1px solid #ffffff47;border-radius:16px;padding:5px 11px;font:600 13px/1.5 system-ui;box-shadow:0 2px 12px #0003;font-variant-numeric:tabular-nums}

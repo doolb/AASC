@@ -2,8 +2,25 @@
 
 此包由当前 ADB 实机截图手动整理。图片资源已以内嵌 Base64 保存；运行时直接加载本文件，不再依赖旧的 `flows/tower-of-fantasy/` 目录。
 
+## 幻塔旧周常包衔接（2026-12-01）
+
+- **衔接**：云幻塔每日优先参考cloud-huanta-daily.nav.md的米娅、签到与单次代理规则；本包保留旧周常入口模板，勿将旧进度当作本周完成。
+
+中层接入：`NavigationPageRecognizer` 读取已有 markers；下述流程知识不会自动生成点击动作。缺少稳定截图的页面仍需采样。
+
 ```navigation-json
 {
+  "operationalKnowledge": {
+  "updatedAt": "2026-12-01",
+  "source": "goal与本会话实机记录；历史结果不代表今日完成",
+  "items": [
+    {
+      "id": "daily-package",
+      "evidence": "衔接",
+      "description": "云幻塔每日优先参考cloud-huanta-daily.nav.md的米娅、签到与单次代理规则；本包保留旧周常入口模板，勿将旧进度当作本周完成。"
+    }
+  ]
+},
   "metadata": {
     "id": "tower-of-fantasy-weekly-ui",
     "name": "幻塔每周 UI 导航",

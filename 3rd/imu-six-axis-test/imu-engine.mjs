@@ -7,9 +7,11 @@ import { integrateSignal } from './imu-conservative-denoise.mjs';
 export const GRAVITY = 9.80665;
 export const REST_ORIENTATION = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 const UP = new Vector3(0, 1, 0);
+const RAD = Math.PI / 180;
 const finite3 = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const vector = value => new Vector3().fromArray(value);
 const average = values => values.reduce((sum, value) => sum + value, 0) / values.length;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const confidencePart = (value, good, bad) => Math.max(0, Math.min(1, (bad - value) / (bad - good)));
 
 /** 指数映射保留大角度组合旋转；不是将三个欧拉角直接相加。 */
@@ -38,11 +40,12 @@ export class ImuEngine {
         this.inputWorldAcceleration = [0, 0, 0]; this.denoiseRate = [0, 0, 0]; this.outputHold = false;
         this.q = REST_ORIENTATION.clone();
         this.p = new Vector3(); this.v = new Vector3();
-        this.gyroBias = [0, 0, 0]; this.accelBias = [0, 0, 0]; this.accelScale = [1, 1, 1];
+        this.gyroBias = [0, 0, 0]; this.remoteGyroBias = [0, 0, 0]; this.accelBias = [0, 0, 0]; this.accelScale = [1, 1, 1];
         this.gyroNoise = [0, 0, 0]; this.faces = {};
         this.gyroCalibrated = false; this.accelCalibrated = false;
         this.lastTime = null; this.initialized = false;
         this.filteredGyro = null; this.filteredAcceleration = null;
+        this.lastTiltWorldForce = null;
         this.calibration = null; this.samples = 0; this.gaps = 0; this.rejected = 0; this.zeroCorrections = 0;
         this.deadzoneCalibration = null; this.deadzoneMessage = ''; this.deadzoneRevision = 0;
         this.quietSince = null; this.simulatorRestActive = false; this.simulatorBraking = false;
@@ -95,8 +98,8 @@ export class ImuEngine {
             gyroMeanError: null, gyroVariation: null, gyroVariationLimit: null };
     }
 
-    /** APK观察端用原始六轴识别静稳，学习本机有效重力模长；不依赖平台线性加速度。 */
-    updateRemoteRest(time, gyro, force) {
+    /** APK观察端用原始六轴识别静稳，学习本机有效重力模长与在线零偏；不依赖平台线性加速度。 */
+    updateRemoteRest(time, gyro, force, dt = 0) {
         const last = this.remoteRestWindow.at(-1);
         const noise = this.restNoise, gyroNoise = noise ? Math.hypot(...noise.gyroDeviation) : 0;
         const centered = noise ? gyro.clone().sub(vector(noise.gyroMean)).length() : gyro.length();
@@ -129,10 +132,14 @@ export class ImuEngine {
         const gyroVariation = Math.sqrt(Math.max(0, totals.gyroSq / count - gyroMean.lengthSq()));
         const gyroMeanError = noise ? gyroMean.clone().sub(vector(noise.gyroMean)).length() : null;
         const gyroVariationLimit = noise ? Math.max(baseGyroLimit, gyroNoise * 1.5) : null;
+        // 比较旋转到世界系后的水平残差，防止持续恒定水平加速被误判为静稳并吸收进重力基准。
+        const worldMeanForce = meanForce.clone().applyQuaternion(this.q);
+        const horizontalForce = Math.hypot(worldMeanForce.x, worldMeanForce.z);
+        const horizontalLimit = Math.max(0.35, (noise?.forceVariation || 0) * 1.5);
         // 均值和波动分别检查：大噪声不直接冒充持续旋转，持续旋转也不能因均方根门槛放大而被清零。
         const gyroStable = noise ? gyroMeanError < gyroLimit && gyroVariation < gyroVariationLimit : gyroRms < gyroLimit;
         const stable = gyroStable && forceVariation < variationLimit
-            && meanMagnitude > 9 && meanMagnitude < 10.4;
+            && meanMagnitude > 9 && meanMagnitude < 10.4 && horizontalForce <= horizontalLimit;
         this.remoteRestSince = stable ? this.remoteRestSince ?? time : null;
         const stopped = this.remoteRestSince !== null && time - this.remoteRestSince >= 0.7;
         this.remoteRestDiagnostics = { state: stopped ? 'rest' : stable ? 'settling' : 'moving',
@@ -142,8 +149,13 @@ export class ImuEngine {
         if (!this.remoteRestActive) this.zeroCorrections += 1;
         // 单朝向不能求完整三轴零偏，但可由静稳力模长去除本机垂直残差，并用方向校正倾斜。
         this.gravityMagnitude = meanMagnitude;
-        const measuredUp = meanForce.applyQuaternion(this.q).normalize();
+        const measuredUp = worldMeanForce.normalize();
         this.q.premultiply(new Quaternion().setFromUnitVectors(measuredUp, UP)).normalize();
+        // 未做显式陀螺校准时，在确认真静稳期间慢速跟踪在线零偏以抑制温漂，单轴限幅防止吸收慢转。
+        if (!this.gyroCalibrated && dt > 0 && gyroMean.length() < 0.05) {
+            const alpha = 1 - Math.exp(-dt / 2);
+            this.remoteGyroBias = this.remoteGyroBias.map((value, axis) => clamp(value + alpha * gyroMean.getComponent(axis), -0.05, 0.05));
+        }
         this.v.set(0, 0, 0); this.filteredAcceleration = null; this.remoteRestActive = true;
         return true;
     }
@@ -230,7 +242,13 @@ export class ImuEngine {
         const forceVariation = Math.hypot(...forceStats.deviation);
         const reliable = sample.kind === 'gravity' && Math.hypot(...forceStats.mean) > 9 && Math.hypot(...forceStats.mean) < 10.4
             && Math.hypot(...gyroStats.mean) < 0.05 && Math.hypot(...gyroStats.deviation) < 0.3 && forceVariation < 0.8;
-        this.restNoise = reliable ? { gyroMean: gyroStats.mean, gyroDeviation: gyroStats.deviation,
+        if (reliable && this.profile.remoteAutoRest && !this.gyroCalibrated) {
+            // 保留不修改显式 gyroBias 的契约，用独立在线零偏消除默认流程的姿态穿透漂移。
+            this.remoteGyroBias = gyroStats.mean.map(value => clamp(value, -0.05, 0.05));
+        }
+        const residualGyroMean = this.profile.remoteAutoRest && !this.gyroCalibrated
+            ? gyroStats.mean.map((value, axis) => value - this.remoteGyroBias[axis]) : gyroStats.mean;
+        this.restNoise = reliable ? { gyroMean: residualGyroMean, gyroDeviation: gyroStats.deviation,
             forceVariation, sampleCount: capture.samples.length, sampleRateHz: (capture.samples.length - 1) / elapsed } : null;
         this.q.copy(candidate); this.filteredAcceleration = null; this.quietSince = null; this.resetSimulatorRest();
         this.resetRemoteRest();
@@ -272,7 +290,7 @@ export class ImuEngine {
                 } else this.message = '六面结果不一致，请重新采集';
             }
         } else {
-            this.gyroBias = gyro.mean; this.gyroNoise = gyro.deviation; this.gyroCalibrated = true;
+            this.gyroBias = gyro.mean; this.remoteGyroBias = [0, 0, 0]; this.gyroNoise = gyro.deviation; this.gyroCalibrated = true;
             const measured = vector(accel.mean.map((value, axis) => (value - this.accelBias[axis]) * this.accelScale[axis]))
                 .applyQuaternion(this.q).normalize();
             this.q.premultiply(new Quaternion().setFromUnitVectors(measured, UP)).normalize();
@@ -289,7 +307,7 @@ export class ImuEngine {
         this.magnetic.reset();
         this.resetOrigin(); this.calibration = null; this.deadzoneMessage = '';
         this.q.copy(REST_ORIENTATION); this.initialized = false; this.lastTime = null;
-        this.filteredAcceleration = null; this.filteredGyro = null; this.quietSince = null;
+        this.filteredAcceleration = null; this.filteredGyro = null; this.lastTiltWorldForce = null; this.quietSince = null;
         this.clearProcessed(); this.status = 'waiting';
         this.message = '实验已重置，等待下一条六轴重新对齐重力';
         this.resetDenoise('实验重置，重新预热', { origin: true, stop: true });
@@ -319,7 +337,7 @@ export class ImuEngine {
     }
     pause() { this.cancelDeadzoneCalibration(); this.lastTime = null; this.v.set(0, 0, 0); this.filteredGyro = null;
         this.magnetic.suspend();
-        this.filteredAcceleration = null; this.quietSince = null; this.resetSimulatorRest(); this.resetRemoteRest();
+        this.filteredAcceleration = null; this.lastTiltWorldForce = null; this.quietSince = null; this.resetSimulatorRest(); this.resetRemoteRest();
         this.clearProcessed();
         this.status = 'paused'; this.message = '数据中断，冻结位置；恢复时速度从零开始';
         this.resetDenoise('数据暂停，等待恢复', { stop: true, state: 'paused' }); }
@@ -404,7 +422,7 @@ export class ImuEngine {
             this.magnetic.suspend('断流，等待稳定观测恢复');
             if (this.deadzoneCalibration) this.beginDeadzoneCalibration();
             this.gaps += 1; this.v.set(0, 0, 0); this.filteredGyro = null; this.filteredAcceleration = null;
-            this.quietSince = null; this.resetSimulatorRest(); this.resetRemoteRest();
+            this.lastTiltWorldForce = null; this.quietSince = null; this.resetSimulatorRest(); this.resetRemoteRest();
             this.clearProcessed();
             this.status = 'gap'; this.message = '断流：未跨空白区积分，速度重新初始化'; return true;
         }
@@ -420,7 +438,9 @@ export class ImuEngine {
         }
         if (interrupted) this.message = '数据已恢复，速度从零重新估计';
         if (!this.calibration && !this.gyroCalibrated && !interrupted) this.message = '死区处理中；零偏校准可选';
-        const gyro = vector(sample.gyro.map((value, axis) => value - this.gyroBias[axis]));
+        const effectiveBias = this.gyroCalibrated ? this.gyroBias
+            : this.profile.remoteAutoRest ? this.remoteGyroBias : this.gyroBias;
+        const gyro = vector(sample.gyro.map((value, axis) => value - effectiveBias[axis]));
         // 延迟支路已确认静稳后，当前原始观测的新运动须先撤销旧静稳窗口，避免旧hold吞掉重启动作。
         // 此处只撤销原链路的窗口；快停本身仍在对应的延迟源中心到来时才退出。
         if (this.profile.denoiseEnabled && this.profile.stopRecoveryEnabled && this.denoiser.stopRecovery.active) {
@@ -429,7 +449,7 @@ export class ImuEngine {
             if (this.denoiser.stopRecovery.isMoving(worldLinear.toArray(), gyro.toArray())) this.resetRemoteRest();
         }
         const remoteStopped = this.profile.remoteAutoRest && !this.calibration && sample.kind === 'gravity'
-            ? this.updateRemoteRest(sample.time, gyro, force) : false;
+            ? this.updateRemoteRest(sample.time, gyro, force, dt) : false;
         const blend = this.profile.filterHz <= 0 ? 1 : 1 - Math.exp(-2 * Math.PI * this.profile.filterHz * dt);
         // 姿态必须与当前加速度属于同一采样区间；单独低通角速度会把重力投影成虚假平移。
         // 降噪在扣除重力后的世界线性加速度上进行，避免混用不同延迟的六轴数据。
@@ -454,6 +474,26 @@ export class ImuEngine {
             this.q.premultiply(correction).normalize(); midpoint.premultiply(correction).normalize();
         }
         const acceleration = force.clone().applyQuaternion(convention === 'instantaneous' ? this.q : midpoint);
+        // 磁力计不可用或未激活时，远端观察模式仍需在低动态间歇独立执行重力倾斜互补纠偏，
+        // 避免俯仰/横滚长期纯陀螺开环漂移造成水平重力泄漏；高水平加速时跳过，防止吸收真实平移。
+        if (this.profile.remoteAutoRest && !this.calibration && sample.kind === 'gravity' && dt > 0 && forceNorm > 1) {
+            const forceJump = this.lastTiltWorldForce ? acceleration.distanceTo(this.lastTiltWorldForce) : 0;
+            this.lastTiltWorldForce = acceleration.clone();
+            if (this.magnetic.diagnostics.state !== 'active' && !remoteStopped) {
+                const direction = acceleration.clone().normalize();
+                const tiltAngle = Math.acos(clamp(direction.dot(UP), -1, 1));
+                const horizontalForce = Math.hypot(acceleration.x, acceleration.z);
+                if (Math.abs(forceNorm - this.gravityMagnitude) <= 0.35 && forceJump <= 0.4
+                    && tiltAngle <= 12 * RAD && horizontalForce <= 0.5 && tiltAngle > 1e-6) {
+                    const step = Math.min(tiltAngle * (1 - Math.exp(-0.25 * dt)), 1.5 * RAD * dt);
+                    const fullTilt = new Quaternion().setFromUnitVectors(direction, UP);
+                    const tilt = new Quaternion().slerp(fullTilt, step / tiltAngle);
+                    this.q.premultiply(tilt).normalize(); midpoint.premultiply(tilt).normalize();
+                    acceleration.applyQuaternion(tilt);
+                    this.lastTiltWorldForce.applyQuaternion(tilt);
+                }
+            }
+        }
         if (this.profile.simulatorAutoRest && sample.kind === 'gravity' && dt > 0) {
             const gravityError = Math.abs(forceNorm - GRAVITY);
             const apparentLinear = acceleration.clone().addScaledVector(UP, -GRAVITY).length();

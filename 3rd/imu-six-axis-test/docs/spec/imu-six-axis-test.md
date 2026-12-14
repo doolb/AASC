@@ -850,3 +850,69 @@ Android样本 -> WebView保留最新待发样本 -> WebSocket约25Hz发送
   服务端接收每条消息 -> 按每连接令牌预算检查平均50条/秒 -> 接受正常短时抖动
   状态/轨迹诊断 -> 用实际收到的源时间与消息时间核对采样率和消息率
 ```
+
+## 2026-12-06 远端观察端漂移与持续加速误停修复（伪代码）
+
+```text
+新增状态 := remoteGyroBias 三轴数组(默认[0,0,0])；lastTiltWorldForce 三维向量或null
+生命周期 := 显式calibrate完成、resetExperiment或断流/pause只清lastTiltWorldForce；显式calibrate清remoteGyroBias；resetExperiment保留已学remoteGyroBias
+有效角速度 := rawGyro - (gyroCalibrated ? gyroBias : (remoteAutoRest ? remoteGyroBias : [0,0,0]))
+死区校准初始化 := captureDeadzone窗口reliable且!gyroCalibrated时，若remoteAutoRest则remoteGyroBias = gyroStats.mean(限幅单轴<=0.05)
+
+updateRemoteRest(time, rawMinusUserBiasGyro, force, dt):
+  原有窗口与单点运动撤销不变
+  计算 meanForce, meanMagnitude, forceVariation, gyroMean, gyroVariation, gyroMeanError
+  worldMeanForce := meanForce 经当前 q 旋转到世界系
+  horizontalForce := hypot(worldMeanForce.x, worldMeanForce.z)
+  horizontalLimit := max(0.35, (noise?.forceVariation || 0) * 1.5)
+  stable := gyroStable && forceVariation < variationLimit
+            && meanMagnitude > 9 && meanMagnitude < 10.4
+            && horizontalForce <= horizontalLimit
+  若确认 stopped (持续 >= 0.7s):
+    gravityMagnitude := meanMagnitude
+    对齐倾斜(meanForce -> UP)，清零速度与滤波，remoteRestActive = true
+    若 !gyroCalibrated && dt > 0:
+      alpha := 1 - exp(-dt / 2)
+      remoteGyroBias 逐轴向 gyroMean 按 alpha 平滑逼近并限幅绝对值 <= 0.05
+
+独立低动态重力纠偏(remoteAutoRest && kind==='gravity' && !calibration && dt > 0 && magnetic.state !== 'active'):
+  worldForce := force 经当前姿态旋转到世界系
+  forceJump := lastTiltWorldForce ? worldForce.distanceTo(lastTiltWorldForce) : 0
+  lastTiltWorldForce := worldForce
+  horizontalForce := hypot(worldForce.x, worldForce.z)
+  tiltAngle := angle(worldForce.normalize(), UP)
+  若 |forceNorm - gravityMagnitude| <= 0.35 && forceJump <= 0.4 && tiltAngle <= 12° && horizontalForce <= 0.5:
+    step := min(tiltAngle * (1 - exp(-0.25 * dt)), (1.5°/s) * dt)
+    tilt := slerp(I, setFromUnitVectors(worldForce.normalize(), UP), step / tiltAngle)
+    q := (tilt * q).normalize()；midpoint := (tilt * midpoint).normalize()
+    acceleration 重新用更新后的姿态计算
+
+StopRecovery.update 波动门槛:
+  若 frame.restNoise 存在:
+    gyroVarLimit := bounded(1.2 * gyroNoise, 0.012, 0.045)
+    accelVarLimit := bounded(1.0 * noise.forceVariation, 0.05, 0.18)
+  否则(未学习噪声):
+    gyroVarLimit := 0.008
+    accelVarLimit := 0.03
+```
+
+## 2026-12-06 远端平移误判复现伪代码（历史基线）
+
+```text
+建立远端观察估计器，开启默认固定延迟降噪
+以 50 Hz 生成同刻加速度和角速度端点，角速度恒为零，竖直比力恒为标准重力
+从 0 到 10 秒，水平加速度依次取 0、+1、−1、0 m/s²，切换时刻为 3、5、7 秒
+读取 4.9 秒的原始静稳标志和延迟输出速度，再读取 10 秒的位置
+观测：持续加速中进入静稳且输出速度为零，最终位置约为 (0.027, −0.213, 0) 米
+对照：理想连续运动终点为 (4, 0, 0) 米
+```
+
+## 2026-12-06 旧手机样本回放伪代码
+
+```text
+读取 20261024 备份中的 500 个六轴样本，保留约 20.18 秒的源时间
+对两个估计器都开启降噪并请求三秒死区校准，仅切换 remoteAutoRest
+依次输入相同样本，读取 restNoise 和最后输出速度
+两个分支均无有效学习模型，远端分支末速度归零，另一分支末速度模长约 0.70 m/s
+保留原始样本缺少静止真值的限制
+```

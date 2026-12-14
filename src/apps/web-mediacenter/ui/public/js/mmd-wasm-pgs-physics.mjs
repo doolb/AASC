@@ -2,8 +2,8 @@ import { Bone, Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { normalizeWindSettings, windFlowDirection, createWindState, advanceWindState } from './mmd-physics-wind.mjs';
 import { normalizeWebStabilityReference } from './mmd-physics-rate.mjs';
 
-const WASM_SIMD_URL = './js/vendor/wasm-pgs/ammo-pgs-simd.wasm?v=5';
-const WASM_SCALAR_URL = './js/vendor/wasm-pgs/ammo-pgs-scalar.wasm?v=5';
+const WASM_SIMD_URL = './js/vendor/wasm-pgs/ammo-pgs-simd.wasm?v=6';
+const WASM_SCALAR_URL = './js/vendor/wasm-pgs/ammo-pgs-scalar.wasm?v=6';
 // Standard minimal WASM v128.const probe (supported in Chrome 91+, Safari 16.4+, Firefox 89+)
 const WASM_SIMD_PROBE = new Uint8Array([
     0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123,
@@ -467,17 +467,22 @@ export class WasmPgsPmxPhysics {
                 }
             }
 
-            // Sample kinematic & position-driven bone anchors once per frame
+            // 采样 Kinematic 与位置驱动锚点，同时监测单帧最大旋转角用于快速旋转自适应子步
+            let minAbsDot = 1;
             for (const i of this.anchorIndices) {
                 const body = this.bodies[i];
                 const i4 = i * 4;
+                const prevQx = this.wAnchorCurrQuat[i4];
+                const prevQy = this.wAnchorCurrQuat[i4 + 1];
+                const prevQz = this.wAnchorCurrQuat[i4 + 2];
+                const prevQw = this.wAnchorCurrQuat[i4 + 3];
                 this.wAnchorPrevPos[i4] = this.wAnchorCurrPos[i4];
                 this.wAnchorPrevPos[i4 + 1] = this.wAnchorCurrPos[i4 + 1];
                 this.wAnchorPrevPos[i4 + 2] = this.wAnchorCurrPos[i4 + 2];
-                this.wAnchorPrevQuat[i4] = this.wAnchorCurrQuat[i4];
-                this.wAnchorPrevQuat[i4 + 1] = this.wAnchorCurrQuat[i4 + 1];
-                this.wAnchorPrevQuat[i4 + 2] = this.wAnchorCurrQuat[i4 + 2];
-                this.wAnchorPrevQuat[i4 + 3] = this.wAnchorCurrQuat[i4 + 3];
+                this.wAnchorPrevQuat[i4] = prevQx;
+                this.wAnchorPrevQuat[i4 + 1] = prevQy;
+                this.wAnchorPrevQuat[i4 + 2] = prevQz;
+                this.wAnchorPrevQuat[i4 + 3] = prevQw;
                 this._bonePose(body, body.position, body.quaternion);
                 this.wAnchorCurrPos[i4] = body.position.x;
                 this.wAnchorCurrPos[i4 + 1] = body.position.y;
@@ -486,15 +491,33 @@ export class WasmPgsPmxPhysics {
                 this.wAnchorCurrQuat[i4 + 1] = body.quaternion.y;
                 this.wAnchorCurrQuat[i4 + 2] = body.quaternion.z;
                 this.wAnchorCurrQuat[i4 + 3] = body.quaternion.w;
+                if (body.params.type === 0) {
+                    const absDot = Math.abs(
+                        prevQx * body.quaternion.x + prevQy * body.quaternion.y
+                        + prevQz * body.quaternion.z + prevQw * body.quaternion.w
+                    );
+                    if (absDot < minAbsDot) minAbsDot = absDot;
+                }
             }
 
-            // Compute Ammo-compatible stopErp from stabilityReferenceHz
-            const stopErp = 1 - Math.pow(1 - 0.475, this.stabilityReferenceHz * h);
+            // 快速旋转时（单帧转角 > ~8°）按每子步 <= ~8° 自动细分，静止/慢速保持原 steps 零额外开销
+            const totalDt = steps * h;
+            let effectiveSteps = steps;
+            let effectiveH = h;
+            if (this.mode !== 'xpbd' && minAbsDot < 0.9975) {
+                const maxAngle = 2 * Math.acos(Math.min(1, minAbsDot));
+                const rotSteps = Math.ceil(maxAngle / 0.14);
+                effectiveSteps = Math.min(8, Math.max(steps, rotSteps));
+                effectiveH = totalDt / effectiveSteps;
+            }
+
+            // 按实际子步步长计算与 Bullet 兼容的 stopErp
+            const stopErp = 1 - Math.pow(1 - 0.475, this.stabilityReferenceHz * effectiveH);
 
             let windOn = 0;
             let windStr = 0;
             if (this.windSettings.enabled) {
-                windStr = advanceWindState(this.windState, steps * h, this.windSettings, false);
+                windStr = advanceWindState(this.windState, totalDt, this.windSettings, false);
                 if (windStr > 0) {
                     windOn = 1;
                     this.frameRotation.copy(this.windSceneRotation).invert();
@@ -515,20 +538,21 @@ export class WasmPgsPmxPhysics {
                     windStr, this.windSettings.gust || 0, this.simTime
                 );
                 this.simTime += cappedDelta;
+                this.frameSubsteps = steps;
             } else {
                 this.wasm.exports.step_world(
-                    steps,
+                    effectiveSteps,
                     this.pgsIters,
-                    h,
+                    effectiveH,
                     this.gravity.x, this.gravity.y, this.gravity.z,
                     stopErp,
                     windOn,
                     this.windVector.x, this.windVector.y, this.windVector.z,
                     windStr, this.windSettings.gust || 0, this.simTime
                 );
-                this.simTime += steps * h;
+                this.simTime += totalDt;
+                this.frameSubsteps = effectiveSteps;
             }
-            this.frameSubsteps = steps;
             this._updateBones();
         });
         this.frameMs = performance.now() - started;

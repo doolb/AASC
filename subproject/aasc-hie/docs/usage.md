@@ -95,6 +95,24 @@ node src/cli.js netease-ad-time --serial 设备序列号 --ocr-url https://127.0
 
 2026-11-25 修复后实机连续完成4次广告，达到今日次数上限并核对余额；冷启动和其他素材仍待验证，建议先 dry-run 并观察停止原因。导航包为目标说明和控制器交接点，通用导航链不会自行启动此控制器。
 
+## 四款云游戏导航包的中层页面识别
+
+`NavigationPageRecognizer` 可读取异环、幻塔（含旧周常包）、终末地、暖暖的已有模板。调用方明确选择当前游戏包，避免跨游戏同名按钮混淆。以下示例从当前截图读取页面及本页按钮，不执行输入：
+
+```sh
+npm run nav-observe -- data/packages/cloud-huanta-daily.nav.md /tmp/current-frame.png
+```
+
+也可从 `./src/recognition/index.js` 导入 `NavigationPageRecognizer`，传入经 `NavigationPackageRepository.load` 读取的 `navigationPackage`，再调用 `observe({buffer, observedAt, source})`。使用完调用 `dispose()` 释放模板缓存。将该实例作为 `NavigationRuntime` 的 `recognizer` 参数可接入现有运行时；帧源由 ADB 或外部插件提供。
+
+页面置信度为全部标记中的最低分，前两候选差距小于默认0.03时返回未知。返回按钮矩形只在当前确认页面内有效，点击前仍需核对新截图和结果。
+
+模板按原像素尺度匹配，手机素材尚未经过Windows 1280×800适配验收。网易广告包没有模板，继续使用原 `netease-ad-time` 控制器；最新小圆X广告布局仍待采样。各包 `operationalKnowledge` 保存流程与证据等级，不直接驱动动作。缺少每日最终页模板的状态仍未知，不把打开入口当成领奖完成。
+
+显式单步调用：使用 `NavigationPackageRepository.load` 加载包，以同一个包对象构造 `NavigationPageRecognizer`；为 `NavigationRuntime` 注入每次都重新截屏的 `frameSource`、该 recognizer、已配置的 `CommandExecutor`，并显式设置 `execution: { enabled: true }`。调用 `await runtime.executePackageGoal(navigationPackage, goalId)`。例如异环入口目标 ID 为 `open-guide-daily`。执行器本身也须启用，支持先设置 `dryRun: true` 验证命令。
+
+该入口只接受一个 action 后紧接 manual handoff 的包流程，验证源页面与该页面声明的按钮后最多输入一次，再采新帧；`verified: true` 仅表示明确的下一页面匹配成功。没有声明下一页面时返回 `manual-handoff`，执行异常可能返回 `executed: null`，必须人工核查现场，不可据此重试。当前仅支持同尺度模板及 ADB 注入，尚未验收 Windows 插件帧的适配，也不自动循环完成每日。
+
 ## 终末地应龙关实机导航
 
 在 Windows 已登录终末地并保持标定视角、1280 × 800 游戏画面及最低地图缩放时，从仓库根目录运行以下命令。先通过临时环境变量 `AASC_GAMEPAD_TOKEN` 提供当前会话令牌。
@@ -126,3 +144,5 @@ node subproject/aasc-agent/src/game-nav-cli.js --endfield-train --remote-gamepad
 ```
 
 先在已知格附近在线标定位移比例，之后普通移动优先使用小地图。新格进入和回撤仍会打开大地图独立核验。每轮保存后自动选下一条边，标准错误输出校准与探索进度，标准输出保留最终 JSON。Ctrl+C 或 SIGTERM 在当前限时动作松键后退出。候选耗尽或定位无法恢复也会结束。当前使用已标定的应龙关、固定视角与 1280 × 800 游戏画面。
+
+无限暖暖导航包的 `operationalKnowledge` 已同步 Windows 人工实测的快速挑战、图册点赞、摇铃、摆饰、委托和领奖路线；这些知识不新增自动执行或页面识别，需以当前任务、费用和完成状态核验。

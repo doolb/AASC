@@ -130,9 +130,92 @@ alignas(16) static float g_kinMaxZ[MAX_COLLIDERS];
 struct Contact {
     int32_t d4, c4;
     float nx, ny, nz;
+    float vx, vy, vz;             // 碰撞体表面接触速度 v_c + omega_c x r_c
     float bias, invM, fric, lamN;
 };
 static Contact g_contacts[MAX_CONTACTS];
+
+// 计算动态刚体球心 pW 到 Kinematic 碰撞体 c4 的带符号距离、世界法线及接触臂 rC
+// signedDist < 0 表示穿透深度 (-signedDist)，>= 0 表示表面间隙
+static inline float compute_kin_sdf(
+    Vec3 pW, float dynR, int32_t c4,
+    Vec3& outNW, Vec3& outRC
+) {
+    Vec3 cPos = {g_pos[c4+0], g_pos[c4+1], g_pos[c4+2]};
+    Quat cQuat = {g_quat[c4+0], g_quat[c4+1], g_quat[c4+2], g_quat[c4+3]};
+    Vec3 loc = q_rot_inv(cQuat, {pW.x - cPos.x, pW.y - cPos.y, pW.z - cPos.z});
+    int32_t cShape = g_meta[c4 + 1];
+    float cw = g_shape[c4+0], ch = g_shape[c4+1], cd = g_shape[c4+2];
+    Vec3 closest = {0.0f, 0.0f, 0.0f};
+    Vec3 nLoc = {0.0f, 1.0f, 0.0f};
+    float signedDist = 0.0f;
+
+    if (cShape == 0) {
+        // 球体碰撞体
+        float d2 = v_dot(loc, loc);
+        if (d2 > 1e-10f) {
+            float dist = f_sqrt(d2);
+            nLoc = v_mul(loc, 1.0f / dist);
+            signedDist = dist - (dynR + cw);
+        } else {
+            nLoc = {0.0f, 1.0f, 0.0f};
+            signedDist = -(dynR + cw);
+        }
+        closest = v_mul(nLoc, cw);
+    } else if (cShape == 2) {
+        // 胶囊碰撞体（沿局部 Y 轴）
+        float halfH = ch * 0.5f;
+        closest.y = f_clamp(loc.y, -halfH, halfH);
+        Vec3 diff = v_sub(loc, closest);
+        float d2 = v_dot(diff, diff);
+        if (d2 > 1e-10f) {
+            float dist = f_sqrt(d2);
+            nLoc = v_mul(diff, 1.0f / dist);
+            signedDist = dist - (dynR + cw);
+        } else {
+            // 落在胶囊中轴线上时沿径向推出，避免沿 Y 轴推入躯干
+            nLoc = {1.0f, 0.0f, 0.0f};
+            signedDist = -(dynR + cw);
+        }
+        closest = v_add(closest, v_mul(nLoc, cw));
+    } else {
+        // OBB 盒碰撞体
+        closest.x = f_clamp(loc.x, -cw, cw);
+        closest.y = f_clamp(loc.y, -ch, ch);
+        closest.z = f_clamp(loc.z, -cd, cd);
+        Vec3 diff = v_sub(loc, closest);
+        float d2 = v_dot(diff, diff);
+        if (d2 > 1e-10f) {
+            float dist = f_sqrt(d2);
+            nLoc = v_mul(diff, 1.0f / dist);
+            signedDist = dist - dynR;
+        } else {
+            // 中心已落入盒体内部：按 6 个面中距离最近的面推出
+            float dx = cw - f_abs(loc.x);
+            float dy = ch - f_abs(loc.y);
+            float dz = cd - f_abs(loc.z);
+            if (dx <= dy && dx <= dz) {
+                float sx = loc.x >= 0.0f ? 1.0f : -1.0f;
+                nLoc = {sx, 0.0f, 0.0f};
+                closest.x = sx * cw;
+                signedDist = -(dx + dynR);
+            } else if (dy <= dz) {
+                float sy = loc.y >= 0.0f ? 1.0f : -1.0f;
+                nLoc = {0.0f, sy, 0.0f};
+                closest.y = sy * ch;
+                signedDist = -(dy + dynR);
+            } else {
+                float sz = loc.z >= 0.0f ? 1.0f : -1.0f;
+                nLoc = {0.0f, 0.0f, sz};
+                closest.z = sz * cd;
+                signedDist = -(dz + dynR);
+            }
+        }
+    }
+    outNW = q_rot(cQuat, nLoc);
+    outRC = q_rot(cQuat, closest);
+    return signedDist;
+}
 
 static int32_t g_numBodies = 0;
 static int32_t g_numJoints = 0;
@@ -209,12 +292,18 @@ int32_t step_world(
                 g_vel[i4+1] = (py - g_pos[i4+1]) * invH;
                 g_vel[i4+2] = (pz - g_pos[i4+2]) * invH;
                 g_pos[i4+0] = px; g_pos[i4+1] = py; g_pos[i4+2] = pz;
+                Quat qOld = {g_quat[i4+0], g_quat[i4+1], g_quat[i4+2], g_quat[i4+3]};
                 Quat qn = q_nlerp(
                     {g_anchorPrevQuat[i4+0], g_anchorPrevQuat[i4+1], g_anchorPrevQuat[i4+2], g_anchorPrevQuat[i4+3]},
                     {g_anchorCurrQuat[i4+0], g_anchorCurrQuat[i4+1], g_anchorCurrQuat[i4+2], g_anchorCurrQuat[i4+3]},
                     alpha);
                 g_quat[i4+0] = qn.x; g_quat[i4+1] = qn.y; g_quat[i4+2] = qn.z; g_quat[i4+3] = qn.w;
-                g_ang[i4+0] = 0.0f; g_ang[i4+1] = 0.0f; g_ang[i4+2] = 0.0f;
+                // 计算 Kinematic 碰撞体的子步旋转角速度，用于接触点表面速度 v_c + w_c x r_c
+                Quat dq = q_mul(qn, {-qOld.x, -qOld.y, -qOld.z, qOld.w});
+                float wScale = (dq.w < 0.0f) ? (-2.0f * invH) : (2.0f * invH);
+                g_ang[i4+0] = f_clamp(dq.x * wScale, -80.0f, 80.0f);
+                g_ang[i4+1] = f_clamp(dq.y * wScale, -80.0f, 80.0f);
+                g_ang[i4+2] = f_clamp(dq.z * wScale, -80.0f, 80.0f);
             } else {
                 const float invM = g_pos[i4 + 3];
                 if (type == 2) {
@@ -262,7 +351,7 @@ int32_t step_world(
             }
         }
 
-        // 2. SIMD AABB Broadphase + Narrowphase
+        // 2. SIMD AABB Broadphase + Speculative Narrowphase
         for (int32_t k = 0; k < g_numKin; k++) {
             int32_t ki = g_kinIdx[k] * 4;
             float r = g_shape[ki + 3];
@@ -284,10 +373,14 @@ int32_t step_world(
             const float px = g_pos[i4+0], py = g_pos[i4+1], pz = g_pos[i4+2];
             const float dr = g_shape[i4+3];
             const int32_t dGrp = g_meta[i4+2], dMask = g_meta[i4+3];
+            // 预测性接触前瞻边距：结合当前速度估计与基础安全边距，避免高速单步冲穿表面
+            const float spdEst = f_abs(g_vel[i4+0]) + f_abs(g_vel[i4+1]) + f_abs(g_vel[i4+2]);
+            const float specMargin = f_clamp(spdEst * h + 0.08f, 0.08f, 0.6f);
+            const float queryR = dr + specMargin;
 
-            const float bMinXf = px - dr, bMaxXf = px + dr;
-            const float bMinYf = py - dr, bMaxYf = py + dr;
-            const float bMinZf = pz - dr, bMaxZf = pz + dr;
+            const float bMinXf = px - queryR, bMaxXf = px + queryR;
+            const float bMinYf = py - queryR, bMaxYf = py + queryR;
+            const float bMinZf = pz - queryR, bMaxZf = pz + queryR;
 #ifdef __wasm_simd128__
             v128_t bMinX = wasm_f32x4_splat(bMinXf), bMaxX = wasm_f32x4_splat(bMaxXf);
             v128_t bMinY = wasm_f32x4_splat(bMinYf), bMaxY = wasm_f32x4_splat(bMaxYf);
@@ -323,29 +416,22 @@ int32_t step_world(
                     float dynR = (g_meta[i4+1] == 1) ? f_min(g_shape[i4+0], f_min(g_shape[i4+1], g_shape[i4+2])) : g_shape[i4+0];
                     if (dynR < 0.005f) dynR = 0.02f;
 
-                    Vec3 cPos = {g_pos[c4+0], g_pos[c4+1], g_pos[c4+2]};
-                    Quat cQuat = {g_quat[c4+0], g_quat[c4+1], g_quat[c4+2], g_quat[c4+3]};
-                    Vec3 loc = q_rot_inv(cQuat, {px - cPos.x, py - cPos.y, pz - cPos.z});
-                    int32_t cShape = g_meta[c4 + 1];
-                    float cw = g_shape[c4+0], ch = g_shape[c4+1], cd = g_shape[c4+2];
-                    Vec3 closest = {0.0f, 0.0f, 0.0f};
-                    float colR = 0.0f;
-                    if (cShape == 0) { colR = cw; }
-                    else if (cShape == 2) { closest.y = f_clamp(loc.y, -ch * 0.5f, ch * 0.5f); colR = cw; }
-                    else { closest.x = f_clamp(loc.x, -cw, cw); closest.y = f_clamp(loc.y, -ch, ch); closest.z = f_clamp(loc.z, -cd, cd); }
-
-                    Vec3 diff = v_sub(loc, closest);
-                    float d2 = v_dot(diff, diff);
-                    float minD = dynR + colR;
-                    if (d2 < minD * minD && numContacts < MAX_CONTACTS) {
-                        float dist = d2 > 1e-10f ? f_sqrt(d2) : 0.0f;
-                        Vec3 nLoc = dist > 0.0f ? v_mul(diff, 1.0f / dist) : Vec3{0.0f, 1.0f, 0.0f};
-                        float pen = f_min(minD - dist, 0.15f);
-                        Vec3 nW = q_rot(cQuat, nLoc);
+                    Vec3 nW, rC;
+                    float signedDist = compute_kin_sdf({px, py, pz}, dynR, c4, nW, rC);
+                    if (signedDist < specMargin && numContacts < MAX_CONTACTS) {
+                        // 碰撞体表面接触点速度 = 质心线速度 + 角速度 x 接触臂
+                        Vec3 wC = {g_ang[c4+0], g_ang[c4+1], g_ang[c4+2]};
+                        Vec3 wCr = v_cross(wC, rC);
+                        float svx = g_vel[c4+0] + wCr.x;
+                        float svy = g_vel[c4+1] + wCr.y;
+                        float svz = g_vel[c4+2] + wCr.z;
+                        float bias = (signedDist < 0.0f)
+                            ? (0.45f * invH * f_max(0.0f, f_min(-signedDist, 2.0f) - 0.002f))
+                            : (-signedDist * invH);
                         g_contacts[numContacts++] = {
                             i4, c4, nW.x, nW.y, nW.z,
-                            0.2f * invH * f_max(0.0f, pen - 0.002f),
-                            g_pos[i4 + 3], f_sqrt(g_fric[i] * g_fric[col]), 0.0f
+                            svx, svy, svz,
+                            bias, g_pos[i4 + 3], f_sqrt(g_fric[i] * g_fric[col]), 0.0f
                         };
                     }
                 }
@@ -486,9 +572,9 @@ int32_t step_world(
 
             for (int32_t c = 0; c < numContacts; c++) {
                 Contact& ct = g_contacts[c];
-                const int32_t d4 = ct.d4, c4 = ct.c4;
+                const int32_t d4 = ct.d4;
                 const float invM = ct.invM;
-                float rvx = g_vel[d4+0] - g_vel[c4+0], rvy = g_vel[d4+1] - g_vel[c4+1], rvz = g_vel[d4+2] - g_vel[c4+2];
+                float rvx = g_vel[d4+0] - ct.vx, rvy = g_vel[d4+1] - ct.vy, rvz = g_vel[d4+2] - ct.vz;
                 float vn = rvx * ct.nx + rvy * ct.ny + rvz * ct.nz;
                 float newLam = f_max(0.0f, ct.lamN + (ct.bias - vn) / invM);
                 float dLam = newLam - ct.lamN;
@@ -497,7 +583,7 @@ int32_t step_world(
                 g_vel[d4+0] += ct.nx * imp; g_vel[d4+1] += ct.ny * imp; g_vel[d4+2] += ct.nz * imp;
 
                 if (ct.fric > 0.0f && newLam > 0.0f) {
-                    rvx = g_vel[d4+0] - g_vel[c4+0]; rvy = g_vel[d4+1] - g_vel[c4+1]; rvz = g_vel[d4+2] - g_vel[c4+2];
+                    rvx = g_vel[d4+0] - ct.vx; rvy = g_vel[d4+1] - ct.vy; rvz = g_vel[d4+2] - ct.vz;
                     float vn2 = rvx * ct.nx + rvy * ct.ny + rvz * ct.nz;
                     float vtx = rvx - ct.nx * vn2, vty = rvy - ct.ny * vn2, vtz = rvz - ct.nz * vn2;
                     float vtL = f_sqrt(vtx*vtx + vty*vty + vtz*vtz);
@@ -509,18 +595,18 @@ int32_t step_world(
             }
         }
 
-        // 5. Integrate transforms (with gentle safety speed clamp)
+        // 5. Integrate transforms (放宽快速旋转速度上限，防止外围裙摆掉队穿模)
         for (int32_t i = 0; i < g_numBodies; i++) {
             const int32_t i4 = i * 4;
             const int32_t type = g_meta[i4 + 0];
             if (type == 0) continue;
-            float vx = f_clamp(g_vel[i4+0], -60.0f, 60.0f);
-            float vy = f_clamp(g_vel[i4+1], -60.0f, 60.0f);
-            float vz = f_clamp(g_vel[i4+2], -60.0f, 60.0f);
+            float vx = f_clamp(g_vel[i4+0], -150.0f, 150.0f);
+            float vy = f_clamp(g_vel[i4+1], -150.0f, 150.0f);
+            float vz = f_clamp(g_vel[i4+2], -150.0f, 150.0f);
             g_vel[i4+0] = vx; g_vel[i4+1] = vy; g_vel[i4+2] = vz;
-            float wx = f_clamp(g_ang[i4+0], -40.0f, 40.0f);
-            float wy = f_clamp(g_ang[i4+1], -40.0f, 40.0f);
-            float wz = f_clamp(g_ang[i4+2], -40.0f, 40.0f);
+            float wx = f_clamp(g_ang[i4+0], -80.0f, 80.0f);
+            float wy = f_clamp(g_ang[i4+1], -80.0f, 80.0f);
+            float wz = f_clamp(g_ang[i4+2], -80.0f, 80.0f);
             g_ang[i4+0] = wx; g_ang[i4+1] = wy; g_ang[i4+2] = wz;
 
             if (type == 1) {
@@ -536,6 +622,72 @@ int32_t step_world(
             Quat p = q_mul({0.5f * wx * h, 0.5f * wy * h, 0.5f * wz * h, 0.0f}, q);
             Quat qn = q_norm({q.x + p.x, q.y + p.y, q.z + p.z, q.w + p.w});
             g_quat[i4+0] = qn.x; g_quat[i4+1] = qn.y; g_quat[i4+2] = qn.z; g_quat[i4+3] = qn.w;
+        }
+
+        // 6. Post-Step Kinematic Depenetration（积分后硬位置推出，阻断深度穿透与法线翻转）
+        for (int32_t i = 0; i < g_numBodies; i++) {
+            const int32_t i4 = i * 4;
+            if (g_meta[i4 + 0] != 1) continue;
+            float px = g_pos[i4+0], py = g_pos[i4+1], pz = g_pos[i4+2];
+            const float dr = g_shape[i4+3];
+            const int32_t dGrp = g_meta[i4+2], dMask = g_meta[i4+3];
+            const float bMinXf = px - dr, bMaxXf = px + dr;
+            const float bMinYf = py - dr, bMaxYf = py + dr;
+            const float bMinZf = pz - dr, bMaxZf = pz + dr;
+#ifdef __wasm_simd128__
+            v128_t bMinX = wasm_f32x4_splat(bMinXf), bMaxX = wasm_f32x4_splat(bMaxXf);
+            v128_t bMinY = wasm_f32x4_splat(bMinYf), bMaxY = wasm_f32x4_splat(bMaxYf);
+            v128_t bMinZ = wasm_f32x4_splat(bMinZf), bMaxZ = wasm_f32x4_splat(bMaxZf);
+            for (int32_t k = 0; k < kinPad; k += 4) {
+                v128_t ox = wasm_v128_and(wasm_f32x4_le(bMinX, wasm_v128_load(&g_kinMaxX[k])),
+                                          wasm_f32x4_ge(bMaxX, wasm_v128_load(&g_kinMinX[k])));
+                v128_t oy = wasm_v128_and(wasm_f32x4_le(bMinY, wasm_v128_load(&g_kinMaxY[k])),
+                                          wasm_f32x4_ge(bMaxY, wasm_v128_load(&g_kinMinY[k])));
+                v128_t oz = wasm_v128_and(wasm_f32x4_le(bMinZ, wasm_v128_load(&g_kinMaxZ[k])),
+                                          wasm_f32x4_ge(bMaxZ, wasm_v128_load(&g_kinMinZ[k])));
+                int32_t hitMask = wasm_i32x4_bitmask(wasm_v128_and(wasm_v128_and(ox, oy), oz));
+                if (!hitMask) continue;
+#else
+            for (int32_t k = 0; k < kinPad; k += 4) {
+                int32_t hitMask = 0;
+                for (int lane = 0; lane < 4; lane++) {
+                    int32_t idx = k + lane;
+                    if (bMinXf <= g_kinMaxX[idx] && bMaxXf >= g_kinMinX[idx] &&
+                        bMinYf <= g_kinMaxY[idx] && bMaxYf >= g_kinMinY[idx] &&
+                        bMinZf <= g_kinMaxZ[idx] && bMaxZf >= g_kinMinZ[idx]) hitMask |= (1 << lane);
+                }
+                if (!hitMask) continue;
+#endif
+                for (int lane = 0; lane < 4; lane++) {
+                    if (!(hitMask & (1 << lane))) continue;
+                    int32_t col = g_kinIdx[k + lane];
+                    int32_t c4 = col * 4;
+                    if (!((dMask & g_meta[c4+2]) && (g_meta[c4+3] & dGrp))) continue;
+
+                    float dynR = (g_meta[i4+1] == 1) ? f_min(g_shape[i4+0], f_min(g_shape[i4+1], g_shape[i4+2])) : g_shape[i4+0];
+                    if (dynR < 0.005f) dynR = 0.02f;
+
+                    Vec3 nW, rC;
+                    float signedDist = compute_kin_sdf({px, py, pz}, dynR, c4, nW, rC);
+                    if (signedDist < -0.001f) {
+                        float push = f_min(-signedDist, 1.5f) * 0.9f;
+                        px += nW.x * push; py += nW.y * push; pz += nW.z * push;
+                        g_pos[i4+0] = px; g_pos[i4+1] = py; g_pos[i4+2] = pz;
+                        // 消除残留的朝向碰撞体内部的法向相对速度
+                        Vec3 wC = {g_ang[c4+0], g_ang[c4+1], g_ang[c4+2]};
+                        Vec3 wCr = v_cross(wC, rC);
+                        float rvx = g_vel[i4+0] - (g_vel[c4+0] + wCr.x);
+                        float rvy = g_vel[i4+1] - (g_vel[c4+1] + wCr.y);
+                        float rvz = g_vel[i4+2] - (g_vel[c4+2] + wCr.z);
+                        float vn = rvx * nW.x + rvy * nW.y + rvz * nW.z;
+                        if (vn < 0.0f) {
+                            g_vel[i4+0] -= nW.x * vn;
+                            g_vel[i4+1] -= nW.y * vn;
+                            g_vel[i4+2] -= nW.z * vn;
+                        }
+                    }
+                }
+            }
         }
     }
     return lastContacts;
@@ -640,12 +792,18 @@ int32_t step_world_xpbd(
                 g_vel[i4+1] = (py - g_pos[i4+1]) * invH;
                 g_vel[i4+2] = (pz - g_pos[i4+2]) * invH;
                 g_pos[i4+0] = px; g_pos[i4+1] = py; g_pos[i4+2] = pz;
+                Quat qOld = {g_quat[i4+0], g_quat[i4+1], g_quat[i4+2], g_quat[i4+3]};
                 Quat qn = q_nlerp(
                     {g_anchorPrevQuat[i4+0], g_anchorPrevQuat[i4+1], g_anchorPrevQuat[i4+2], g_anchorPrevQuat[i4+3]},
                     {g_anchorCurrQuat[i4+0], g_anchorCurrQuat[i4+1], g_anchorCurrQuat[i4+2], g_anchorCurrQuat[i4+3]},
                     alpha);
                 g_quat[i4+0] = qn.x; g_quat[i4+1] = qn.y; g_quat[i4+2] = qn.z; g_quat[i4+3] = qn.w;
-                g_ang[i4+0] = 0.0f; g_ang[i4+1] = 0.0f; g_ang[i4+2] = 0.0f;
+                // 计算 Kinematic 碰撞体的子步旋转角速度，用于接触点表面速度 v_c + w_c x r_c
+                Quat dq = q_mul(qn, {-qOld.x, -qOld.y, -qOld.z, qOld.w});
+                float wScale = (dq.w < 0.0f) ? (-2.0f * invH) : (2.0f * invH);
+                g_ang[i4+0] = f_clamp(dq.x * wScale, -80.0f, 80.0f);
+                g_ang[i4+1] = f_clamp(dq.y * wScale, -80.0f, 80.0f);
+                g_ang[i4+2] = f_clamp(dq.z * wScale, -80.0f, 80.0f);
             } else {
                 const float invM = g_pos[i4 + 3];
                 if (type == 2) {

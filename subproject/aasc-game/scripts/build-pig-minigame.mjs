@@ -10,9 +10,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = path.join(root, 'minigame/pig-game');
 const out = path.join(root, 'dist/pig-minigame');
 const appid = process.env.PIG_MINIGAME_APPID || 'touristappid';
-const adUnitId = process.env.PIG_MINIGAME_AD_UNIT_ID || '';
 if (appid !== 'touristappid' && !/^wx[\da-f]{16}$/i.test(appid)) throw new Error('PIG_MINIGAME_APPID 格式不正确');
-if (adUnitId && !/^adunit-[\da-z]+$/i.test(adUnitId)) throw new Error('PIG_MINIGAME_AD_UNIT_ID 格式不正确');
 const files = (await fs.readdir(path.join(root, 'web/pig-level'))).filter(name => /^level-\d+\.json$/.test(name)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
 const levels = [];
 for (const filename of files) {
@@ -25,7 +23,7 @@ await fs.mkdir(out, { recursive: true });
 const plugin = {
     name: 'mini-platform', setup(builder) {
         builder.onResolve({ filter: /^minigame:/ }, args => ({ path: args.path, namespace: 'mini-data' }));
-        builder.onLoad({ filter: /.*/, namespace: 'mini-data' }, args => ({ contents: `export default ${JSON.stringify(args.path === 'minigame:levels' ? levels : { adUnitId })}`, loader: 'js' }));
+        builder.onLoad({ filter: /.*/, namespace: 'mini-data' }, () => ({ contents: `export default ${JSON.stringify(levels)}`, loader: 'js' }));
         // 共享网页缓存参数不参与模块身份；打包后同一引擎/Three 仅存在一份。
         builder.onResolve({ filter: /\?v=/ }, args => ({ path: path.resolve(path.dirname(args.importer), args.path.split('?')[0]) }));
     }
@@ -44,7 +42,7 @@ await fs.writeFile(path.join(out, 'index.html'), `<!doctype html><html lang="zh-
 const javascript = await fs.readFile(path.join(out, 'game.js'));
 const mainBytes = javascript.length + (await fs.stat(path.join(out, 'game.json'))).size + (await fs.stat(path.join(out, 'FONT-LICENSE.txt'))).size + (await fs.stat(path.join(out, 'mitu-rounded.woff2'))).size;
 if (mainBytes > 4 * 1024 * 1024) throw new Error(`小游戏主包超过 4MiB：${mainBytes}`);
-const manifest = { levels: levels.map(level => level.id), answerUnavailable: levels.filter(level => !level.steps.length).map(level => level.id), appidConfigured: appid !== 'touristappid', adConfigured: Boolean(adUnitId), mainBytes,
+const manifest = { levels: levels.map(level => level.id), answerUnavailable: levels.filter(level => !level.steps.length).map(level => level.id), appidConfigured: appid !== 'touristappid', adConfigured: false, mainBytes,
     sha256: createHash('sha256').update(javascript).digest('hex') };
 await fs.writeFile(path.join(out, 'build-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 console.log(JSON.stringify({ output: out, ...manifest, levels: manifest.levels.length }, null, 2));

@@ -4,6 +4,10 @@
 
 - [终末地应龙关南侧采集导航伪代码](spec/endfield-yinglongguan-south-mineral.md)
 
+- [晶树采集中层自动执行伪代码（待实现）](spec/local-star-collection.md)
+
+- [无限暖暖每日导航伪代码](spec/cloud-infinity-nikki-daily.md)
+
 - [网易云游戏广告时长伪代码（中层已实现）](spec/netease-cloud-ad-time.md)
 
 - [三款云游戏每日导航包伪代码](spec/cloud-games-daily-navigation.md)
@@ -16,3 +20,5 @@
 
 - [关卡任务桥接伪代码](spec/game-task-bridge.md)
 - [HIE 子工程与游戏任务桥接伪代码](spec/subprojects-hie.md)
+
+- [云游戏中层页面识别伪代码](spec/cloud-game-page-recognition.md)

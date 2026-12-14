@@ -1,6 +1,6 @@
 # AASC 游戏
 
-迷途猪现有独立微信小游戏工程：自动开始/继续，仅新版关卡，激励视频解锁完整答案，每次挑战一次卡死回退（重开或重新进入恢复），切关只刷新地图、不修改 URL。运行 `npm run build:pig-minigame`，在微信开发者工具导入 `dist/pig-minigame/`；AppID 和广告位暂未配置，详见 [小游戏说明](minigame/pig-game/README.md)。
+迷途猪现有独立微信小游戏工程：自动开始/继续，仅新版关卡，每次挑战一次卡死回退（重开或重新进入恢复），切关只刷新地图、不修改 URL。上架版暂时隐藏广告及答案。运行 `npm run build:pig-minigame`，在微信开发者工具导入 `dist/pig-minigame/`；AppID 配置详见 [小游戏说明](minigame/pig-game/README.md)。
 
 局域网五子棋原型：Android APK 和浏览器共用网页界面；APK 可开启房主服务并向其他设备分发网页。支持两人对弈、房主配置尺寸、扫码打开房间和断线恢复。仅限同一局域网，公网中转和热更新尚未实现。
 

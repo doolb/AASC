@@ -47,6 +47,52 @@
         return type === 'image' || type === 'gif';
     }
 
+    // 外部媒体服务的代理地址可能把扩展名放在 url 或 path 查询参数里。
+    function isWebPSource(data) {
+        if (data.mimeType === 'image/webp' || /\.webp$/i.test(data.fileName || '')) return true;
+        return [data.url, data.fallbackUrl].some(value => {
+            if (!value) return false;
+            try {
+                const url = new URL(value, 'http://aasc.local');
+                return /\.webp$/i.test(url.pathname)
+                    || ['url', 'path'].some(key => /\.webp(?:[?#]|$)/i.test(url.searchParams.get(key) || ''));
+            } catch {
+                return false;
+            }
+        });
+    }
+
+    function prepareWebP(buffer) {
+        const view = new DataView(buffer);
+        const fourCC = (offset, tag) => [...tag].every((char, index) => view.getUint8(offset + index) === char.charCodeAt(0));
+        if (view.byteLength < 12 || !fourCC(0, 'RIFF') || !fourCC(8, 'WEBP')) return null;
+        const end = view.getUint32(4, true) + 8;
+        if (end < 12 || end > view.byteLength) return null;
+
+        let duration = 0;
+        let loopOffset = -1;
+        for (let offset = 12; offset + 8 <= end;) {
+            const size = view.getUint32(offset + 4, true);
+            const payload = offset + 8;
+            const next = payload + size + (size % 2);
+            if (next > end) return null;
+            if (size >= 6 && fourCC(offset, 'ANIM')) loopOffset = payload + 4;
+            if (size >= 16 && fourCC(offset, 'ANMF')) {
+                const frameDuration = view.getUint16(payload + 12, true) + view.getUint8(payload + 14) * 65536;
+                // Chromium/WebView 将太短的帧按 100 毫秒显示，切图计时也按同样的规则累加。
+                duration += frameDuration <= 10 ? 100 : frameDuration;
+            }
+            offset = next;
+        }
+        // 只调整显示副本，保留来源文件，切换前持续循环动画。
+        if (loopOffset >= 0 && duration > 0) view.setUint16(loopOffset, 0, true);
+        let vp8 = null;
+        try {
+            if (loopOffset >= 0 && root.NativeDisplay && root.WebpVp8Webm && !root.NativeDisplay.isWallpaperActive?.()) vp8 = root.WebpVp8Webm.remux(buffer);
+        } catch { /* 不支持或封装失败时继续使用原图片路径。 */ }
+        return { blob: new Blob([buffer], { type: 'image/webp' }), duration: loopOffset >= 0 ? duration : 0, vp8 };
+    }
+
     /**
      * 将当前正在显示的媒体图片帧绘制到同位过渡垫底画布，避免切 src 期间露出容器背景。
      * @param {HTMLImageElement} imageEl - 当前主图片元素
@@ -55,8 +101,8 @@
      */
     function captureHold(imageEl, holdCanvas) {
         if (!imageEl || !holdCanvas || typeof holdCanvas.getContext !== 'function') return false;
-        const naturalWidth = imageEl.naturalWidth || 0;
-        const naturalHeight = imageEl.naturalHeight || 0;
+        const naturalWidth = imageEl.naturalWidth || imageEl.videoWidth || 0;
+        const naturalHeight = imageEl.naturalHeight || imageEl.videoHeight || 0;
         if (naturalWidth <= 0 || naturalHeight <= 0) return false;
         try {
             const computed = typeof getComputedStyle === 'function' ? getComputedStyle(imageEl) : null;
@@ -188,6 +234,42 @@
             return { cancel };
         }
 
+        function loadPlaylistImage(directUrl, fallbackUrl, data, handlers) {
+            if (!data || !isWebPSource(data) || typeof root.fetch !== 'function') {
+                return loadImageCandidate(directUrl, fallbackUrl, handlers);
+            }
+
+            const controller = new AbortController();
+            let fallbackLoad;
+            // HTTPS 显示页上的 HTTP 媒体优先通过已下发的同源备用地址读取字节。
+            const urls = root.location?.protocol === 'https:' && /^http:\/\//i.test(directUrl) && fallbackUrl
+                ? [fallbackUrl] : [...new Set([directUrl, fallbackUrl].filter(Boolean))];
+            const read = async () => {
+                for (const url of urls) {
+                    if (controller.signal.aborted) break;
+                    try {
+                        const response = await root.fetch(url, { signal: controller.signal });
+                        if (!response.ok) continue;
+                        const webp = prepareWebP(await response.arrayBuffer());
+                        if (webp && !controller.signal.aborted) return { url, webp };
+                    } catch { /* 跨域或读取失败时，保留原图片元素的直连和回退流程 */ }
+                }
+            };
+            const timeout = setTimeout(() => controller.abort(), 30000);
+            let cancelled = false;
+            read().then(found => {
+                if (cancelled) return;
+                if (found) handlers.onSuccess(found.url, null, found.webp);
+                else fallbackLoad = loadImageCandidate(directUrl, fallbackUrl, handlers);
+            }).finally(() => clearTimeout(timeout));
+            return { cancel() {
+                cancelled = true;
+                controller.abort();
+                clearTimeout(timeout);
+                fallbackLoad?.cancel();
+            } };
+        }
+
         function buildPrefetchKey(listId, index, directUrl, fallbackUrl) {
             return `${listId || ''}::${index}::${directUrl}::${fallbackUrl}`;
         }
@@ -245,22 +327,24 @@
                 status: 'loading',
                 resolvedUrl: '',
                 img: null,
+                webp: null,
                 waiters: [],
                 cancel: null
             };
             prefetched = entry;
 
-            const task = loadImageCandidate(directUrl, fallbackUrl, {
-                onSuccess: (resolvedUrl, img) => {
-                    if (prefetched !== entry) return;
+            const task = loadPlaylistImage(directUrl, fallbackUrl, item, {
+                onSuccess: (resolvedUrl, img, webp) => {
+                    if (prefetched !== entry && !entry.waiters.length) return;
                     entry.status = 'ready';
                     entry.resolvedUrl = resolvedUrl;
                     entry.img = img;
+                    entry.webp = webp;
                     const waiters = entry.waiters.splice(0);
-                    waiters.forEach((waiter) => waiter.onSuccess(resolvedUrl, img));
+                    waiters.forEach((waiter) => waiter.onSuccess(resolvedUrl, img, webp));
                 },
                 onFailure: () => {
-                    if (prefetched !== entry) return;
+                    if (prefetched !== entry && !entry.waiters.length) return;
                     entry.status = 'failed';
                     const waiters = entry.waiters.splice(0);
                     waiters.forEach((waiter) => waiter.onFailure());
@@ -294,7 +378,7 @@
                     Promise.resolve().then(() => {
                         if (cancelled || staleCheck()) return;
                         currentLoad = null;
-                        onReady?.(entry.resolvedUrl, entry.img);
+                        onReady?.(entry.resolvedUrl, entry.img, entry.webp);
                     });
                     return;
                 }
@@ -314,10 +398,10 @@
                     prefetched = null;
                     let cancelled = false;
                     const waiter = {
-                        onSuccess: (resolvedUrl, img) => {
+                        onSuccess: (resolvedUrl, img, webp) => {
                             if (cancelled || staleCheck()) return;
                             currentLoad = null;
-                            onReady?.(resolvedUrl, img);
+                            onReady?.(resolvedUrl, img, webp);
                         },
                         onFailure: () => {
                             if (cancelled || staleCheck()) return;
@@ -339,11 +423,11 @@
 
             clearPrefetch();
             let cancelled = false;
-            const task = loadImageCandidate(directUrl, fallbackUrl, {
-                onSuccess: (resolvedUrl, img) => {
+            const task = loadPlaylistImage(directUrl, fallbackUrl, listId ? data : null, {
+                onSuccess: (resolvedUrl, img, webp) => {
                     if (cancelled || staleCheck()) return;
                     currentLoad = null;
-                    onReady?.(resolvedUrl, img);
+                    onReady?.(resolvedUrl, img, webp);
                 },
                 onFailure: () => {
                     if (cancelled || staleCheck()) return;
@@ -378,6 +462,8 @@
         captureHold,
         hideHold,
         isImageMediaItem,
+        isWebPSource,
+        prepareWebP,
         normalizeUrl,
         resolveSources
     };

@@ -1,4 +1,8 @@
+- [Qwen无DiT生成（单资产几何验收未通过）](spec/meshvae-qwen-generation.md)
+
 # subproject/retop 实现文档索引
+
+- [Objaverse逐件视觉标注数据流程](spec/objaverse-visual-annotations.md)
 
 - [MeshFlow输出局部四边面合并](spec/meshflow-quad-postprocess.md)
 

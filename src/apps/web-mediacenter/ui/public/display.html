@@ -786,6 +786,7 @@
     <script src="js/video-black-borders.js"></script>
     <script src="js/display-video-black-borders.js"></script>
     <script src="js/media-loop.js"></script>
+    <script src="js/display-webp-vp8.js"></script>
     <script src="js/display-image-preloader.js"></script>
     <script src="js/quark-cache-progress.js"></script>
     <script src="js/sherpa-asr.js"></script>
@@ -901,6 +902,10 @@
         });
         // 每次换媒体或清空都会失效旧加载，避免迟到的 MHTML 内容和临时信息回填。
         let mediaLoadSequence = 0;
+        let playlistImageObjectUrl = '';
+        let webpHardwareVideo = false;
+        let webpPreviousMuted = false;
+        let webpHardwareCleanup = null;
         let bilibiliDashPlayer = null;
         let bilibiliDashLoader = null;
         function stopBilibiliDash() {
@@ -4217,8 +4222,8 @@
                     duration = Number.isFinite(mediaVideo.duration) ? mediaVideo.duration : 0;
                 } else {
                     const isImageLoading = (!item.mediaType || item.mediaType === 'image' || item.mediaType === 'gif') && ps.imageLoadingIndex === ps.index;
-                    width = isImageLoading ? undefined : (mediaImage.naturalWidth || undefined);
-                    height = isImageLoading ? undefined : (mediaImage.naturalHeight || undefined);
+                    width = isImageLoading ? undefined : ((webpHardwareVideo ? mediaVideo.videoWidth : mediaImage.naturalWidth) || undefined);
+                    height = isImageLoading ? undefined : ((webpHardwareVideo ? mediaVideo.videoHeight : mediaImage.naturalHeight) || undefined);
                     if (item.mediaType === 'audio') {
                         currentTime = Number.isFinite(mediaAudio.currentTime) ? mediaAudio.currentTime : 0;
                         duration = Number.isFinite(mediaAudio.duration) ? mediaAudio.duration : 0;
@@ -4353,6 +4358,7 @@
             }
             ps.cacheReadyIndex = null;
             ps.imageLoadingIndex = null;
+            ps.imageAnimationEndsAt = 0;
             mediaLoopPlayers.forEach(player => player.reset());
             // 清除上一项残留的定时器/ended 监听/加载失败回调，
             // 防止切换时重复触发 next 跳过媒体项
@@ -4425,7 +4431,7 @@
             const scheduleImageNext = () => {
                 if (playlistState !== ps || !ps.active || ps.paused || isSleepPaused() || ps.index !== itemIndex) return;
                 if (ps.timer) clearTimeout(ps.timer);
-                ps.timer = setTimeout(playlistNext, ps.interval);
+                ps.timer = setTimeout(playlistNext, ps.interval + Math.max(0, ps.imageAnimationEndsAt - Date.now()));
             };
             const prefetchNextImage = () => {
                 if (typeof imagePreloader === 'undefined' || !imagePreloader) return;
@@ -4448,10 +4454,11 @@
                 }
                 if (playlistState) playlistState.resumeTime = null;
             };
-            const finishImageReady = () => {
+            const finishImageReady = (animationDuration = 0) => {
                 if (imageSettled || playlistState !== ps || !ps.active || ps.index !== itemIndex) return;
                 imageSettled = true;
                 ps.imageLoadingIndex = null;
+                ps.imageAnimationEndsAt = Date.now() + animationDuration;
                 reportSizeOnce();
                 if (!ps.paused && !isSleepPaused()) {
                     scheduleImageNext();
@@ -4636,8 +4643,7 @@
             mediaVideo.onerror = null;
             mediaAudio.onerror = null;
             if (typeof imagePreloader !== 'undefined' && imagePreloader) imagePreloader.clearPrefetch();
-            const hasPendingSwap = typeof imagePreloader !== 'undefined' && imagePreloader && imagePreloader.getState().hasCurrentLoad;
-            if (!hasPendingSwap) mediaImage.onerror = null;
+            if (ps.imageLoadingIndex !== ps.index) mediaImage.onerror = null;
             sendPlaylistProgress('paused');
         }
 
@@ -4673,14 +4679,14 @@
                 };
                 mediaAudio.addEventListener('ended', ps.audioEndedHandler);
             } else if (item && (!item.mediaType || item.mediaType === 'image' || item.mediaType === 'gif')
-                && ps.imageLoadingIndex === ps.index
-                && typeof imagePreloader !== 'undefined' && imagePreloader && imagePreloader.getState().hasCurrentLoad) {
-                // 后台切图加载尚未完成：等待加载就绪或失败回调再启动唯一间隔定时器
+                && ps.imageLoadingIndex === ps.index) {
+                // 当前图加载尚未完成：等待就绪或失败回调再启动唯一间隔定时器
             } else {
                 // 图片或间隔等待中 → 重新计时
                 if (ps.timer) clearTimeout(ps.timer);
                 ps.imageLoadingIndex = null;
-                ps.timer = setTimeout(playlistNext, ps.interval);
+                const animationRemaining = Math.max(0, (ps.imageAnimationEndsAt || 0) - Date.now());
+                ps.timer = setTimeout(playlistNext, ps.interval + animationRemaining);
                 if (item && (!item.mediaType || item.mediaType === 'image' || item.mediaType === 'gif')
                     && typeof imagePreloader !== 'undefined' && imagePreloader && !isSleepPaused()) {
                     const nextIndex = ps.index + 1 < ps.playlist.length
@@ -5535,8 +5541,8 @@
                     w = mediaVideo.videoWidth;
                     h = mediaVideo.videoHeight;
                 } else if (data.mediaType !== 'html' && data.mediaType !== 'audio') {
-                    w = mediaImage.naturalWidth;
-                    h = mediaImage.naturalHeight;
+                    w = webpHardwareVideo ? mediaVideo.videoWidth : mediaImage.naturalWidth;
+                    h = webpHardwareVideo ? mediaVideo.videoHeight : mediaImage.naturalHeight;
                 }
                 displayWs.send(JSON.stringify({
                     type: 'tempMediaInfo',
@@ -5733,6 +5739,18 @@
             window.DisplayMediaLibrary?.setCurrentMedia(data);
             mediaLoopPlayers.forEach(player => player.reset());
             const loadSequence = ++mediaLoadSequence;
+            const previousHardwareHold = Boolean(webpHardwareVideo && !['text', 'html', 'audio', 'video'].includes(data.mediaType) && window.DisplayImagePreloader?.captureHold?.(mediaVideo, typeof mediaImageHold !== 'undefined' ? mediaImageHold : null));
+            webpHardwareCleanup?.();
+            if (webpHardwareVideo) {
+                mediaVideo.pause();
+                mediaVideo.muted = webpPreviousMuted;
+                mediaVideo.style.visibility = '';
+                webpHardwareVideo = false;
+            }
+            if (playlistImageObjectUrl) {
+                URL.revokeObjectURL(playlistImageObjectUrl);
+                playlistImageObjectUrl = '';
+            }
             if (typeof imagePreloader !== 'undefined' && imagePreloader) {
                 imagePreloader.cancelCurrentLoad();
             }
@@ -5860,7 +5878,8 @@
 
             const applyImageMedia = () => {
                 const hasPreloader = typeof imagePreloader !== 'undefined' && imagePreloader && window.DisplayImagePreloader;
-                const canHoldCurrentImage = Boolean(
+                const preparePlaylistWebP = hasPreloader && window.DisplayImagePreloader.isWebPSource(data);
+                const canHoldCurrentImage = previousHardwareHold || Boolean(
                     hasPreloader
                     && (previousMediaType === 'image' || previousMediaType === 'gif')
                     && mediaImage.style.display !== 'none'
@@ -5868,7 +5887,7 @@
                     && mediaImage.naturalWidth > 0
                 );
                 data._imageHandledByShowMedia = true;
-                if (!canHoldCurrentImage) {
+                if (!canHoldCurrentImage && !preparePlaylistWebP) {
                     window.DisplayImagePreloader?.hideHold?.(typeof mediaImageHold !== 'undefined' ? mediaImageHold : null);
                     mediaImage.style.visibility = '';
                     mediaVideo.style.display = 'none';
@@ -5909,12 +5928,21 @@
                     index: Number.isFinite(data.playlistIndex) ? data.playlistIndex : -1,
                     data,
                     isStale: () => loadSequence !== mediaLoadSequence,
-                    onReady: (resolvedUrl) => {
+                    onReady: (resolvedUrl, _preloadedImage, webp) => {
                         if (loadSequence !== mediaLoadSequence) return;
                         const holdEl = typeof mediaImageHold !== 'undefined' ? mediaImageHold : null;
-                        window.DisplayImagePreloader.captureHold(mediaImage, holdEl);
+                        if (canHoldCurrentImage) window.DisplayImagePreloader.captureHold(mediaImage, holdEl);
                         mediaVideo.style.display = 'none';
                         mediaImage.style.display = 'block';
+
+                        const showWebpAsImage = () => {
+                        if (loadSequence !== mediaLoadSequence) return;
+                        mediaImage.style.display = 'block';
+                        if (webp) {
+                            // 每次出场都用新的对象地址，避免预加载或循环回到同一项时从旧帧开始。
+                            playlistImageObjectUrl = URL.createObjectURL(webp.blob);
+                            resolvedUrl = playlistImageObjectUrl;
+                        }
 
                         let finalized = false;
                         const finalizeSwap = () => {
@@ -5923,7 +5951,7 @@
                             restartDynamicFitAfterMediaLoad();
                             mediaImage.style.visibility = '';
                             window.DisplayImagePreloader.hideHold(holdEl);
-                            data.onImageReady?.();
+                            data.onImageReady?.(webp?.duration || 0);
                             data._onTempImageReady?.();
                         };
 
@@ -5940,7 +5968,7 @@
                             return;
                         }
 
-                        mediaImage.style.visibility = 'hidden';
+                        if (canHoldCurrentImage) mediaImage.style.visibility = 'hidden';
                         mediaImage.onload = () => {
                             if (loadSequence !== mediaLoadSequence) return;
                             const waitDecode = typeof mediaImage.decode === 'function'
@@ -5956,6 +5984,55 @@
                             return false;
                         };
                         mediaImage.src = resolvedUrl;
+                        };
+
+                        // 只对 Android 显示端明确支持且节能的全帧有损动画启用 VP8 视频路径。
+                        const vp8 = webp?.vp8;
+                        if (!vp8 || !navigator.mediaCapabilities?.decodingInfo) { showWebpAsImage(); return; }
+                        void (async () => {
+                            let caps;
+                            try {
+                                caps = await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: {
+                                    contentType: 'video/webm; codecs="vp8"', width: vp8.width, height: vp8.height,
+                                    bitrate: Math.max(1, Math.ceil(vp8.blob.size * 8000 / vp8.duration)),
+                                    framerate: Math.max(1, vp8.frameCount * 1000 / vp8.duration)
+                                } });
+                            } catch { showWebpAsImage(); return; }
+                            if (loadSequence !== mediaLoadSequence) return;
+                            if (!caps.supported || !caps.powerEfficient) { showWebpAsImage(); return; }
+                            const videoUrl = URL.createObjectURL(vp8.blob);
+                            playlistImageObjectUrl = videoUrl;
+                            webpPreviousMuted = mediaVideo.muted;
+                            webpHardwareVideo = true;
+                            mediaVideo.muted = true; mediaVideo.loop = true;
+                            mediaVideo.style.visibility = 'hidden'; mediaVideo.style.display = 'block';
+                            let stopped = false, started = false;
+                            let timer;
+                            const cleanup = () => { clearTimeout(timer); mediaVideo.removeEventListener('loadeddata', loaded); mediaVideo.removeEventListener('error', failed); if (webpHardwareCleanup === cleanup) webpHardwareCleanup = null; };
+                            const failed = () => {
+                                if (stopped) return; stopped = true; cleanup();
+                                if (loadSequence !== mediaLoadSequence) return;
+                                mediaVideo.pause(); mediaVideo.removeAttribute('src'); mediaVideo.load();
+                                mediaVideo.muted = webpPreviousMuted; mediaVideo.style.visibility = ''; mediaVideo.style.display = 'none';
+                                webpHardwareVideo = false;
+                                URL.revokeObjectURL(videoUrl); if (playlistImageObjectUrl === videoUrl) playlistImageObjectUrl = '';
+                                showWebpAsImage();
+                            };
+                            const loaded = () => {
+                                if (stopped || started) return; started = true; clearTimeout(timer); mediaVideo.removeEventListener('loadeddata', loaded);
+                                if (loadSequence !== mediaLoadSequence) return;
+                                mediaImage.style.display = 'none'; mediaImage.removeAttribute('src'); mediaVideo.style.visibility = '';
+                                restartDynamicFitAfterMediaLoad();
+                                window.DisplayImagePreloader?.hideHold?.(holdEl);
+                                data.onImageReady?.(webp.duration || 0);
+                                data._onTempImageReady?.();
+                            };
+                            webpHardwareCleanup = cleanup;
+                            mediaVideo.addEventListener('loadeddata', loaded); mediaVideo.addEventListener('error', failed);
+                            timer = setTimeout(failed, 10000);
+                            mediaVideo.src = videoUrl; mediaVideo.load();
+                            Promise.resolve(mediaVideo.play()).catch(failed);
+                        })().catch(() => showWebpAsImage());
                     },
                     onError: () => {
                         if (loadSequence !== mediaLoadSequence) return;
@@ -6109,6 +6186,12 @@
             videoBlackBorders.setActive(false);
             mediaLoopPlayers.forEach(player => player.reset());
             mediaLoadSequence += 1;
+            webpHardwareCleanup?.();
+            if (webpHardwareVideo) { mediaVideo.muted = webpPreviousMuted; mediaVideo.style.visibility = ''; webpHardwareVideo = false; }
+            if (playlistImageObjectUrl) {
+                URL.revokeObjectURL(playlistImageObjectUrl);
+                playlistImageObjectUrl = '';
+            }
             stopBilibiliDash();
             stopBilibiliDanmaku();
             htmlMediaAbortController?.abort();
@@ -6407,7 +6490,9 @@
                 return;
             }
             if (item.mediaType !== 'video' && item.mediaType !== 'audio') {
-                ps.timer = setTimeout(playlistNext, ps.interval);
+                if (ps.imageLoadingIndex === ps.index) return;
+                const animationRemaining = Math.max(0, (ps.imageAnimationEndsAt || 0) - Date.now());
+                ps.timer = setTimeout(playlistNext, ps.interval + animationRemaining);
                 if (item.mediaType !== 'html' && item.mediaType !== 'text'
                     && typeof imagePreloader !== 'undefined' && imagePreloader) {
                     const nextIndex = ps.index + 1 < ps.playlist.length

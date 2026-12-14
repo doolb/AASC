@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN"><head><base href="./www.bilibilitoy.com/toy/tangxintang11/63138007612416-v84983/"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1b1924"><link rel="icon" href="favicon.ico"><link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"><title>撕袜派对</title><style>* { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+:root {
+ --panel:rgba(24, 21, 30, 0.78); --panel-soft:rgba(255,255,255,0.08);
+ --ink:#f7f3f5; --muted:rgba(242, 234, 238, 0.68); --line:rgba(255,255,255,0.14);
+ --accent:#f3c4cf; --accent-ink:#1f161b;
+ --glass:rgba(20, 18, 24, 0.28); --glass-hover:rgba(26, 23, 32, 0.50);
+ --glass-border:rgba(255, 255, 255, 0.24);
+ --safe-top:max(18px, env(safe-area-inset-top, 0px));
+ --safe-bottom:max(20px, env(safe-area-inset-bottom, 0px));
+ --safe-right:max(16px, env(safe-area-inset-right, 0px));
+ --safe-left:max(16px, env(safe-area-inset-left, 0px));
+ font-family:"PingFang SC","SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif;
+ color:var(--ink);
+}
+html,body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#191722; overscroll-behavior:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none }
+button,input { font:inherit }
+button { color:inherit; cursor:pointer; border:0; background:none }
+[hidden] { display:none!important }
+a:focus-visible,button:focus-visible,input:focus-visible,canvas:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+svg:not(.symbols) { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
+.symbols { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+
+/* Stage & adaptive life-scene backdrop */
+.stage { position:relative; isolation:isolate; overflow:hidden; width:100vw; height:100vh; height:100dvh; color:var(--ink); background:radial-gradient(ellipse at 42% 68%, #636278 0%, #413f54 34%, #272536 66%, #14121d 100%) }
+.stage-bg {
+ position:absolute; inset:-2%; width:104%; height:104%; pointer-events:none; z-index:0;
+ background-size:cover; background-position:50% 50%; background-repeat:no-repeat;
+ opacity:0; transition:opacity .35s ease; will-change:background-position,opacity;
+}
+.stage-bg.active { opacity:1 }
+.stage::before { content:""; position:absolute; inset:0; pointer-events:none; z-index:1; background:linear-gradient(180deg,rgba(12,10,18,.24),transparent 20%,transparent 75%,rgba(10,9,16,.42) 100%) }
+.stage.expand-fallback,.stage:fullscreen { position:fixed; inset:0; z-index:4 }
+#scene { position:relative; z-index:1; width:100%; height:100%; display:block; touch-action:none; cursor:grab; outline-offset:-4px }
+#scene.pointer-focus { outline:0 }
+
+/* Unified Right-Side Vertical Floating Rail (Liquid Glass) */
+.ui-rail {
+ position:absolute; right:var(--safe-right); top:50%; transform:translateY(-50%);
+ display:flex; flex-direction:column; align-items:center; gap:10px;
+ pointer-events:none; z-index:3;
+}
+.ui-rail > * { pointer-events:auto }
+.rail-divider { width:20px; height:1px; background:rgba(255,255,255,0.22); margin:2px 0; pointer-events:none }
+
+/* Sheer liquid-glass circular controls that melt into any room backdrop */
+.round,.action,#materials {
+ position:relative; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+ background:var(--glass); border:1px solid var(--glass-border);
+ backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+ box-shadow:0 4px 18px rgba(10, 8, 16, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+ color:rgba(255,255,255,0.92); text-shadow:0 1px 4px rgba(0,0,0,0.35);
+ opacity:.88; transition:background .18s, transform .14s, opacity .18s, border-color .18s, box-shadow .18s;
+}
+.round { width:44px; height:44px; border-radius:50%; flex:0 0 auto }
+.round:hover,.action:hover,#materials:hover {
+ opacity:1; background:var(--glass-hover); border-color:rgba(255,255,255,0.46);
+ box-shadow:0 6px 22px rgba(10, 8, 16, 0.28), inset 0 1px 0 rgba(255,255,255,0.36);
+}
+button:active { transform:scale(.94) }
+
+.round[aria-pressed=true], #zoom[aria-expanded=true], #materials[aria-expanded=true] {
+ opacity:1; background:rgba(255, 245, 248, 0.86); color:#241920; border-color:rgba(255,255,255,0.92);
+ text-shadow:none; box-shadow:0 6px 20px rgba(15, 10, 20, 0.26);
+}
+
+/* Circular Wardrobe Swatch Medallion */
+#materials {
+ width:48px; height:48px; padding:3px; border-radius:50%;
+}
+.chip {
+ width:38px; height:38px; display:block; border-radius:50%;
+ border:1.5px solid rgba(255,255,255,0.65); box-shadow:0 2px 8px rgba(0,0,0,0.28);
+}
+#materials .fab-badge {
+ position:absolute; bottom:-6px; left:50%; transform:translateX(-50%);
+ padding:1px 6px; border-radius:999px; font-size:9px; font-weight:650; line-height:1.35;
+ background:rgba(24, 20, 28, 0.72); border:1px solid rgba(255,255,255,0.28);
+ color:#fff; white-space:nowrap; max-width:64px; overflow:hidden; text-overflow:ellipsis;
+ backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+ pointer-events:none; letter-spacing:.02em;
+}
+#materials small, #materials svg { display:none }
+
+/* Compact pill actions in the same vertical rail */
+.action {
+ width:44px; height:44px; padding:0; border-radius:50%; font-size:11px; font-weight:600;
+}
+.action span { font-size:10px; line-height:1; letter-spacing:-.02em }
+#repair {
+ background:rgba(255, 244, 247, 0.84); color:#241820; border-color:rgba(255,255,255,0.9);
+ text-shadow:none; opacity:.95;
+}
+#repair:hover { background:rgba(255, 250, 252, 0.96) }
+#repair svg { width:16px; height:16px }
+
+/* Grab hint, 2D hand & toast */
+.grab-hint { position:absolute; display:flex; align-items:center; pointer-events:none; transform:translate(-9px,-50%); transition:opacity .35s; z-index:2 }
+.grab-hint.gone { opacity:0 }
+.grab-hint span { width:16px; height:16px; border:2px solid #fff; border-radius:50%; box-shadow:0 0 12px rgba(255,255,255,.55); background:rgba(243,196,207,.9) }
+.grab-hint i { width:16px; border-top:1.5px dashed rgba(255,255,255,.7) }
+.grab-hint b { font-size:12px; white-space:nowrap; font-weight:550; border-radius:999px; padding:5px 12px; background:rgba(20,18,26,.45); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border:1px solid rgba(255,255,255,.26); color:#fff }
+
+#hand2d {
+ position:absolute; left:0; top:0; width:108px; height:70px; pointer-events:none; z-index:3;
+ opacity:0; will-change:transform,opacity; transition:opacity .12s ease;
+ filter:drop-shadow(0 5px 12px rgba(12,7,18,.42));
+}
+#hand2d.show { opacity:1 }
+#hand2d img { display:block; width:100%; height:100%; object-fit:contain; user-select:none; -webkit-user-drag:none }
+#hand2d::before {
+ content:""; position:absolute; left:0; top:14px; width:14px; height:14px; border-radius:50%;
+ border:1.8px solid var(--accent); box-shadow:0 0 10px rgba(243,196,207,.6);
+ opacity:.75; transform:translate(-50%,-50%); transition:border-color .12s, transform .12s;
+}
+#hand2d.hot::before { border-color:#ff6b7a; box-shadow:0 0 14px rgba(255,107,122,.85); opacity:1; transform:translate(-50%,-50%) scale(1.22) }
+
+.stage-toast,#error {
+ position:absolute; left:50%; bottom:calc(var(--safe-bottom) + 18px); transform:translateX(-50%);
+ background:rgba(22, 19, 28, 0.62); border:1px solid rgba(255,255,255,0.22);
+ backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
+ color:#fff; padding:8px 16px; border-radius:999px; font-size:12.5px; white-space:nowrap;
+ max-width:calc(100vw - 88px); overflow:hidden; text-overflow:ellipsis;
+ box-shadow:0 8px 24px rgba(0,0,0,.28); z-index:45;
+}
+.stage-toast { pointer-events:none; opacity:0; transition:opacity .16s }
+.stage-toast.show { opacity:1 }
+
+/* Liquid-Glass Dialogs & Drawers (docked cleanly to the left of the right rail on PC/landscape) */
+dialog {
+ position:fixed; z-index:30;
+ color:var(--ink); background:var(--panel); border:1px solid rgba(255,255,255,0.20);
+ backdrop-filter:blur(26px) saturate(1.25); -webkit-backdrop-filter:blur(26px) saturate(1.25);
+ border-radius:22px; padding:22px; width:min(380px,calc(100vw - 28px));
+ max-height:84dvh; overflow:auto; box-shadow:0 18px 50px rgba(8,6,14,.55);
+ -webkit-overflow-scrolling:touch;
+}
+dialog::backdrop { background:rgba(10,8,16,.38) }
+#materialPanel::backdrop { background:rgba(10,8,16,.14) }
+#materialPanel {
+ position:fixed; inset:auto calc(var(--safe-right) + 64px) auto auto; top:50%; transform:translateY(-50%);
+ margin:0; width:min(340px,calc(100vw - 92px)); max-height:min(82dvh, 580px);
+}
+.x { position:absolute; right:14px; top:14px; width:32px; height:32px; display:grid; place-items:center; border-radius:50%; color:var(--muted) }
+.x:hover { background:rgba(255,255,255,.14); color:#fff }
+.panel-title h1 { font-size:17px; font-weight:650; margin:0 0 14px; letter-spacing:.02em }
+.group { border-top:1px solid var(--line); padding:13px 0 4px }
+.group h2 { font-size:11.5px; margin:0 0 9px; font-weight:600; color:var(--muted); letter-spacing:.08em }
+.garments { display:flex; gap:4px; background:rgba(255,255,255,.10); border-radius:999px; padding:3px; margin:0 0 13px }
+.garments button { flex:1; min-height:34px; border-radius:999px; color:var(--muted); font-size:12.5px; font-weight:550; transition:background .16s, color .16s }
+.garments [aria-selected=true] { color:var(--accent-ink); background:rgba(255,244,247,.92); font-weight:650; box-shadow:0 2px 10px rgba(0,0,0,.18) }
+
+.swatches { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-bottom:10px; max-height:250px; overflow-y:auto; padding-right:2px }
+.swatches::-webkit-scrollbar { width:4px }
+.swatches::-webkit-scrollbar-thumb { background:rgba(255,255,255,.26); border-radius:4px }
+.swatch { position:relative; padding:4px; border-radius:11px; text-align:left; background:rgba(255,255,255,.07); border:1px solid transparent; transition:border-color .16s, background .16s }
+.swatch:hover { background:rgba(255,255,255,.13) }
+.swatch canvas { object-fit:cover; width:100%; height:42px; display:block; border-radius:8px }
+.swatch span { display:block; margin-top:5px; padding:0 2px; font-size:11.5px; color:#f2ecf0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.swatch i { display:none }
+.swatch[aria-pressed=true] { border-color:rgba(255,240,245,.75); background:rgba(255,235,242,.16) }
+.swatch[aria-pressed=true] i { display:grid; place-items:center; position:absolute; right:8px; top:8px; background:rgba(255,246,249,.95); color:var(--accent-ink); border-radius:50%; width:17px; height:17px; box-shadow:0 2px 6px rgba(0,0,0,.35) }
+.swatch i svg { width:11px; stroke-width:2.4 }
+
+.settings label,.tension-title { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#eee8ef }
+.settings input { width:100%; accent-color:var(--accent); margin:5px 0 11px; cursor:pointer }
+output { font-variant-numeric:tabular-nums; color:var(--accent); font-weight:600 }
+.tension-title h2 { margin:0 }
+.meter { display:flex; gap:3px; margin:8px 0 }
+.meter i { flex:1; height:5px; background:rgba(255,255,255,.16); border-radius:3px; transition:background .12s }
+.meter .on { background:var(--accent) }
+.meter .hot { background:#ff6b7a; box-shadow:0 0 8px #ff6b7a88 }
+#condition { font-size:11.5px; color:var(--muted); margin:0 }
+
+dialog h2 { font-size:17px; margin:0 0 12px }
+dialog dt { font-weight:600; font-size:13px; margin-top:11px; color:var(--accent) }
+dialog dd { margin:4px 0; font-size:12.5px; line-height:1.6; color:#e6dee8 }
+.guide-views { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap }
+.guide-views button { border:1px solid rgba(255,255,255,.26); background:rgba(255,255,255,.10); color:#fff; border-radius:999px; padding:5px 12px; font-size:12px }
+.guide-views button:hover { border-color:var(--accent); color:var(--accent) }
+.repair { width:100%; padding:11px; border-radius:999px; background:rgba(255,244,247,.92); color:var(--accent-ink); font-weight:650; margin-top:14px }
+
+/* Settings Panel (opens neatly beside right rail on PC/landscape) */
+#zoomPanel {
+ position:fixed; right:calc(var(--safe-right) + 64px); top:50%; transform:translateY(-50%);
+ width:min(248px,calc(100vw - 88px)); max-height:calc(100dvh - 48px); overflow-y:auto;
+ padding:16px 18px 14px; border-radius:20px; background:var(--panel); border:1px solid rgba(255,255,255,.20);
+ backdrop-filter:blur(26px) saturate(1.25); -webkit-backdrop-filter:blur(26px) saturate(1.25);
+ color:var(--ink); box-shadow:0 14px 40px rgba(8,6,14,.55); z-index:30;
+}
+#zoomPanel div { display:flex; justify-content:space-between; align-items:center; font-size:12.5px }
+#zoomValue { font-variant-numeric:tabular-nums; color:var(--accent) }
+#magnification { width:100%; height:24px; accent-color:var(--accent); cursor:pointer; margin:4px 0 }
+#resetZoom { display:block; margin-left:auto; font-size:12px; padding:4px 0 4px 9px; color:var(--accent) }
+.scene-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:8px 0 4px }
+.scene-grid button {
+ height:32px; border-radius:999px; font-size:12px; font-weight:550;
+ background:rgba(255,255,255,.09); color:#ece5ee; border:1px solid transparent; transition:background .15s, border-color .15s, color .15s;
+}
+.scene-grid button:hover { background:rgba(255,255,255,.16) }
+.scene-grid button[aria-pressed=true] { background:rgba(255,244,247,.90); color:var(--accent-ink); font-weight:650 }
+.inspect-options { border:0; border-top:1px solid var(--line); padding:10px 0 0; margin:10px 0 0; display:grid; grid-template-columns:1fr 1fr; gap:4px }
+.inspect-options legend { font-size:11px; color:var(--muted); padding-right:8px; letter-spacing:.06em }
+.inspect-options label { display:flex; gap:6px; align-items:center; min-height:30px; font-size:12px; color:#eee8ef }
+.inspect-options input { accent-color:var(--accent) }
+#zoomPanel .preferences { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; display:grid; gap:5px }
+.preferences button,.preferences #musicToggle { width:100%; height:36px; border:0; border-radius:999px; padding:0 12px; display:flex; align-items:center; justify-content:flex-start; gap:8px; background:rgba(255,255,255,.09); color:var(--ink); font-size:12.5px }
+.preferences button:hover,.preferences #musicToggle:hover { background:rgba(255,255,255,.16) }
+.preferences #musicToggle::after { content:'已关'; margin-left:auto; font-size:11.5px; color:var(--muted) }
+.preferences #musicToggle[aria-pressed=true] { background:rgba(255,244,247,.90); color:var(--accent-ink) }
+.preferences #musicToggle[aria-pressed=true]::after { content:'播放中'; color:var(--accent-ink) }
+
+/* Pure / Immersive mode */
+.immersive-face { display:inline-flex; align-items:center; justify-content:center }
+.immersive-face span { display:none }
+.immersive .ui-rail,.immersive .grab-hint,.immersive .stage-toast { display:none }
+.stage:not(.immersive) > #immersiveToggle { display:none }
+.immersive #immersiveToggle {
+ position:absolute; top:50%; right:env(safe-area-inset-right,0px); transform:translateY(-50%);
+ --edge-hit:32px; width:var(--edge-hit); height:48px; overflow:hidden; pointer-events:auto; padding:0; border:0; border-radius:0;
+ background:transparent; backdrop-filter:none; box-shadow:none; transition:width .18s ease; z-index:4
+}
+.immersive .immersive-face {
+ position:absolute; left:calc(var(--edge-hit) - 16px); top:3px; bottom:3px; width:114px; justify-content:flex-start; gap:9px;
+ background:rgba(20,18,26,.65); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+ border:1px solid rgba(255,255,255,.28); border-radius:999px 0 0 999px; color:#fff
+}
+.immersive .immersive-face::before { content:""; width:3px; height:16px; margin-left:7px; background:var(--accent); border-radius:3px }
+.immersive .immersive-face span { display:inline; font-size:12.5px; white-space:nowrap }
+.immersive #immersiveToggle:focus-visible { width:calc(var(--edge-hit) + 98px); outline-offset:-2px }
+@media(hover:hover){ .immersive #immersiveToggle:hover { width:calc(var(--edge-hit) + 98px) } }
+@media(pointer:coarse){ .immersive #immersiveToggle { --edge-hit:44px } }
+
+/* Mobile Portrait & Narrow Screens (BilibiliToy Safe-Area Ready: right-thumb zone below top-right capsule) */
+@media (max-width: 768px) and (orientation: portrait), (max-width: 560px) {
+ :root {
+  --safe-right: max(12px, env(safe-area-inset-right, 0px));
+  --safe-bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+ }
+ .ui-rail {
+  top:auto; bottom:calc(var(--safe-bottom) + 10px); transform:none; gap:9px;
+ }
+ .round,.action { width:40px; height:40px }
+ #materials { width:44px; height:44px }
+ .chip { width:34px; height:34px }
+ .grab-hint { transform:translate(calc(-100% + 9px),-50%); flex-direction:row-reverse }
+
+ /* Bottom-sheet drawers on mobile portrait */
+ #materialPanel {
+  inset:auto 0 0 0; top:auto; transform:none; width:100%; max-width:none;
+  border-radius:24px 24px 0 0; padding:20px 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
+  max-height:min(70dvh, 520px);
+ }
+ .swatches { max-height:215px }
+ #zoomPanel {
+  left:0; right:0; top:auto; bottom:0; transform:none; width:100%; max-width:none;
+  border-radius:24px 24px 0 0; padding:18px 18px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  max-height:min(66dvh, 440px);
+ }
+}
+
+/* Mobile Landscape / Short Embedded Window */
+@media (max-height: 520px) and (orientation: landscape) {
+ :root {
+  --safe-right: max(12px, env(safe-area-inset-right, 0px));
+  --safe-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+ }
+ .ui-rail { gap:6px }
+ .round,.action { width:36px; height:36px }
+ #materials { width:40px; height:40px }
+ .chip { width:30px; height:30px }
+ #materialPanel {
+  right:calc(var(--safe-right) + 52px); width:min(310px, 48vw); max-height:calc(100dvh - 20px); padding:15px 16px;
+ }
+ .swatches { max-height:145px }
+ #zoomPanel {
+  right:calc(var(--safe-right) + 52px); width:min(238px, 40vw); max-height:calc(100dvh - 20px); padding:12px 14px;
+ }
+}
+
+@media(prefers-reduced-motion:reduce){ *, .immersive #immersiveToggle { transition:none!important } }
+
+/* Repair >= 10% ready pulse & damage badge */
+#repair.ready {
+ background:linear-gradient(135deg,#ffd0dc,#f498b2); color:#241219; border-color:#fff;
+ box-shadow:0 0 18px rgba(244,152,178,.65), inset 0 1px 0 rgba(255,255,255,.8);
+}
+#repair .dmg-tag {
+ position:absolute; top:-7px; right:-5px; padding:1px 5px; border-radius:999px;
+ font-size:8.5px; font-weight:700; background:#231926; color:var(--accent);
+ border:1px solid rgba(255,255,255,.3); line-height:1.25; white-space:nowrap;
+}
+#repair.ready .dmg-tag { background:#ff4d79; color:#fff; border-color:#fff }
+
+/* Locked swatch styling */
+.swatch.locked canvas { filter:brightness(.62) saturate(.75) }
+.swatch .lock-mark {
+ display:none; position:absolute; right:8px; top:8px; width:20px; height:20px;
+ border-radius:50%; background:rgba(16,13,22,.78); border:1px solid rgba(255,255,255,.28);
+ color:var(--accent); place-items:center;
+}
+.swatch.locked .lock-mark { display:grid }
+.swatch .lock-mark svg { width:11px; height:11px }
+
+/* Leaderboard & Cloud Save Panel */
+.rank-stats { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin:4px 0 14px }
+.stat-card {
+ background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.12);
+ border-radius:12px; padding:10px 8px; text-align:center;
+}
+.stat-card b { display:block; font-size:18px; color:var(--accent); font-variant-numeric:tabular-nums; line-height:1.25 }
+.stat-card span { display:block; font-size:10.5px; color:var(--muted); margin-top:3px }
+.cloud-bar {
+ display:flex; align-items:center; justify-content:space-between; gap:8px;
+ font-size:11.5px; color:var(--muted); padding:8px 11px; border-radius:12px;
+ background:rgba(255,255,255,.06); margin-bottom:12px;
+}
+.cloud-bar button {
+ padding:4px 10px; border-radius:999px; font-size:11px; font-weight:600;
+ background:rgba(255,255,255,.12); color:#fff;
+}
+.cloud-bar button:hover { background:rgba(255,255,255,.22) }
+.rank-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; max-height:240px; overflow-y:auto }
+.rank-item {
+ display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:12px;
+ background:rgba(255,255,255,.06); font-size:13px;
+}
+.rank-item.me { background:rgba(243,196,207,.18); border:1px solid rgba(243,196,207,.55) }
+.rank-num { width:22px; text-align:center; font-weight:700; color:var(--muted); font-variant-numeric:tabular-nums }
+.rank-item:nth-child(1) .rank-num { color:#ffd66b }
+.rank-item:nth-child(2) .rank-num { color:#dce4ec }
+.rank-item:nth-child(3) .rank-num { color:#e5a97c }
+.rank-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.rank-score { font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums }
+.rank-tip { font-size:11.5px; color:var(--muted); margin:12px 0 0; line-height:1.5 }
+
+/* Unlock Modal (Locked Video Gate + Password 7890) */
+.unlock-box { display:grid; gap:12px; margin-top:6px }
+.unlock-card {
+ background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12);
+ border-radius:14px; padding:13px 14px;
+}
+.unlock-card h3 { margin:0 0 6px; font-size:13px; color:#fff; display:flex; align-items:center; gap:6px }
+.unlock-card p { margin:0 0 10px; font-size:12px; color:var(--muted); line-height:1.5 }
+.video-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.video-gate-btn {
+ width:100%; padding:10px 10px; border-radius:10px; font-size:12.5px; font-weight:650;
+ display:flex; align-items:center; justify-content:center; gap:5px;
+ background:linear-gradient(135deg,#ff8cb0,#fb7299); color:#fff; border:0;
+ box-shadow:0 4px 14px rgba(251,114,153,.35); transition:filter .15s, transform .12s;
+}
+.video-gate-btn:hover { filter:brightness(1.06) }
+.video-verify-btn {
+ width:100%; padding:10px 10px; border-radius:10px; font-size:12.5px; font-weight:650;
+ display:flex; align-items:center; justify-content:center; gap:5px;
+ background:rgba(255,244,247,.92); color:var(--accent-ink); border:0;
+ transition:background .15s, transform .12s;
+}
+.video-verify-btn:hover { background:#fff }
+.video-verify-btn:disabled { opacity:.6; cursor:wait }
+.tri-checks { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:10px 0 6px }
+.tri-pill {
+ padding:5px 4px; border-radius:8px; text-align:center; font-size:11px; font-weight:600;
+ background:rgba(255,255,255,.08); color:var(--muted); border:1px solid rgba(255,255,255,.12);
+}
+.tri-pill.ok { background:rgba(120,224,162,.18); color:#8ff0b8; border-color:rgba(120,224,162,.52) }
+.tri-msg { font-size:11.5px; color:var(--accent); margin:4px 0 0; min-height:16px; line-height:1.45 }
+.pwd-row { display:flex; gap:8px }
+.pwd-row input {
+ flex:1; min-width:0; height:38px; padding:0 12px; border-radius:10px;
+ background:rgba(0,0,0,.32); border:1px solid rgba(255,255,255,.22); color:#fff;
+ font-size:14px; letter-spacing:.14em; outline:none;
+}
+.pwd-row input:focus { border-color:var(--accent) }
+.pwd-row button {
+ padding:0 16px; height:38px; border-radius:10px; font-size:13px; font-weight:650;
+ background:rgba(255,244,247,.92); color:var(--accent-ink); white-space:nowrap;
+}
+.pwd-err { font-size:11.5px; color:#ff7b8a; margin:6px 0 0; min-height:16px }
+</style></head>
+<body>
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="loom" viewBox="0 0 36 34"><g fill="none" stroke="currentColor" stroke-width="1.65"><path d="M2 26C8 26 9 7 16 7s6 19 12 19c3 0 5-4 6-8M2 21C8 21 9 2 16 2s6 19 12 19c3 0 5-4 6-8M2 31C8 31 9 12 16 12s6 19 12 19c3 0 5-4 6-8"/></g></symbol>
+<symbol id="helpIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.3a2.3 2.3 0 0 1 4.5.6c0 1.9-2.3 2-2.3 4m0 2v.2"/></symbol>
+<symbol id="expandIcon" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+<symbol id="stitchIcon" viewBox="0 0 24 24"><path d="M4 20c1-4 8-12 13-16 3-2 5 1 2 4C14 13 7 19 4 20Z"/><path d="m16.5 7.5 1-1M20 4c2 2 1 5-1 7s-2 4 0 5"/></symbol>
+<symbol id="viewIcon" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M4 7.5l8 4.5v9"/></symbol>
+<symbol id="handIcon" viewBox="0 0 24 24"><path d="M7.5 12V6.5a1.4 1.4 0 0 1 2.8 0v4.2-6a1.4 1.4 0 0 1 2.8 0v6-4.6a1.4 1.4 0 0 1 2.8 0v5.2-3a1.4 1.4 0 0 1 2.8 0v5.9c0 3.9-2 6.4-5.8 6.4h-.9c-2.2 0-3.9-1.2-5.1-3l-3.1-4.8a1.4 1.4 0 0 1 2.2-1.7L8 13"/></symbol>
+<symbol id="checkIcon" viewBox="0 0 24 24"><path d="m5.5 12 4.2 4.2L18.5 7"/></symbol>
+<symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="wrenchIcon" viewBox="0 0 24 24"><path d="M14.2 5.1a5.2 5.2 0 0 0-6.5 6.6l-4.8 4.8a2.3 2.3 0 0 0 3.3 3.3l4.8-4.8a5.2 5.2 0 0 0 6.6-6.5l-3.2 3.1-2.9-2.9 3.1-3.2Z"/></symbol>
+<symbol id="moreIcon" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></symbol>
+<symbol id="xSocial" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.64 7.584H.47l8.6-9.835L0 1.154h7.594l5.243 6.932 6.064-6.933Zm-1.29 19.491h2.039L6.486 3.24H4.298l13.313 17.404Z"/></symbol>
+<symbol id="mailIcon" viewBox="0 0 24 24"><rect x="2.8" y="5" width="18.4" height="14" rx="2.4"/><path d="m3.8 6.5 8.2 6.3 8.2-6.3"/></symbol>
+<symbol id="lockIcon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="trophyIcon" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5a2 2 0 0 0 0 4h3M16 6h3a2 2 0 0 1 0 4h-3M12 13v5M8.5 20h7"/></symbol>
+<symbol id="immersiveIcon" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5.5a11 11 0 0 1 2-.2c5.1 0 8.5 4.8 9.5 6.7a17 17 0 0 1-3 3.9M15.4 18.1c-1 .4-2.2.6-3.4.6-5.1 0-8.5-4.8-9.5-6.7a17 17 0 0 1 4.1-4.8M9.9 10A3 3 0 0 0 14 14.1"/></symbol>
+</defs></svg>
+<main><section id="stage" class="stage" aria-label="互动场景">
+<div id="stageBg" class="stage-bg" aria-hidden="true"></div>
+<canvas id="scene" tabindex="0" aria-label="拖动丝袜或裙摆，滑动背景旋转。按住空格配合方向键拉伸。"></canvas>
+<audio id="musicPlayer" data-src="./audio/bgm.mp3" preload="none" loop hidden></audio>
+<div class="grab-hint" id="grabHint"><span></span><i></i><b>竖拖调袜高 · 横拖拉扯</b></div>
+<div id="hand2d" aria-hidden="true"><img alt="" src="img/hand.png"></div>
+<aside class="ui-rail" aria-label="游戏控制栏">
+ <button id="materials" aria-expanded="false" aria-haspopup="dialog" aria-controls="materialPanel" title="时尚衣橱"><canvas class="chip" width="64" height="68" aria-hidden="true"></canvas><span class="fab-badge" id="activeFabric">20 D</span></button>
+ <button id="repair" class="action" hidden title="一键换新袜（破损≥5%计入战绩+1）" aria-label="一键换新袜"><svg><use href="#stitchIcon"/></svg><span>换新</span><em class="dmg-tag" id="dmgTag">0%</em></button>
+ <button id="undoTear" class="action" hidden title="撤销上一次破损（Ctrl / ⌘ + Z）" aria-label="撤销上一次破损"><span>↶</span></button>
+ <button id="unpin" class="action" hidden title="松开固定手" aria-label="松开固定手"><span>松手</span></button>
+ <i class="rail-divider" aria-hidden="true"></i>
+ <button id="sceneToggle" class="round" type="button" aria-label="切换场景背景" title="切换场景背景"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15.5-5-4.8L6 19.5"/></svg></button>
+ <button id="quickMusic" class="round" type="button" aria-label="切换钢琴背景音" title="切换钢琴背景音" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17V6l11-2v11M9 9l11-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/></svg></button>
+ <button id="zoom" class="round" title="画面与音效" aria-label="画面与音效" aria-controls="zoomPanel" aria-expanded="false"><svg><use href="#wrenchIcon"/></svg></button>
+ <button id="help" class="round" aria-label="玩法说明" title="玩法说明"><svg><use href="#helpIcon"/></svg></button>
+ <button id="expand" class="round" aria-label="全屏显示" title="全屏显示"><svg><use href="#expandIcon"/></svg></button>
+</aside>
+<section id="zoomPanel" aria-label="画面与音效" hidden><div><label for="magnification">特写倍率</label><output id="zoomValue" for="magnification">1.00×</output></div><input id="magnification" type="range" min="1" max="8" step="0.01" value="1" aria-label="特写倍率"><button id="resetZoom">重置镜头</button><fieldset class="inspect-options" style="display:block"><legend>场景背景</legend><div class="scene-grid" id="sceneGrid"><button type="button" data-bg="0" aria-pressed="true">雨夜公寓</button><button type="button" data-bg="1" aria-pressed="false">暖阳客厅</button><button type="button" data-bg="2" aria-pressed="false">午后卧室</button><button type="button" data-bg="3" aria-pressed="false">暮色影棚</button></div></fieldset><fieldset class="inspect-options"><legend>环境与交互</legend><label><input type="checkbox" id="stillAir"> 关闭微风</label><label><input type="checkbox" id="sideLight"> 戏剧侧光</label><label><input type="checkbox" id="soundOn" checked> 撕裂音效</label><label><input type="checkbox" id="touchPulse"> 震动反馈</label></fieldset><div class="preferences"><button type="button" class="round" id="musicToggle" aria-label="切换钢琴背景音乐" title="切换钢琴背景音乐" aria-controls="musicPlayer" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17V6l11-2v11M9 9l11-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/></svg><span>钢琴背景音</span></button><button id="enterImmersive"><svg><use href="#immersiveIcon"/></svg>隐藏界面（纯净视角）</button></div></section>
+<div id="toast" class="stage-toast" role="status"></div><div id="error" hidden></div>
+<dialog id="materialPanel" aria-labelledby="materialTitle"><form method="dialog"><button class="x" aria-label="关闭衣橱"><svg><use href="#closeIcon"/></svg></button></form><div class="panel-title"><h1 id="materialTitle">时尚衣橱</h1></div>
+<div class="garments" role="tablist" aria-label="搭配分类">
+<button id="stockingTab" role="tab" aria-controls="stockingPanel" aria-selected="true">丝袜馆 (16)</button>
+<button id="skirtTab" role="tab" aria-controls="skirtPanel" aria-selected="false" tabindex="-1">短裙馆 (14)</button>
+</div>
+<div id="stockingPanel" role="tabpanel" aria-labelledby="stockingTab">
+<div class="swatches" id="stockingSwatches"></div>
+<section class="group settings"><h2>厚度与弹性</h2><label for="denier">薄厚丹数<output id="denValue" for="denier">20 D</output></label><input type="range" id="denier" min="8" max="100" step="1" value="20"><label for="elastic">回弹紧度<output id="elasticValue" for="elastic">65%</output></label><input type="range" id="elastic" min="20" max="95" value="65"></section>
+<section class="group feedback"><div class="tension-title"><h2>拉扯极限表</h2><output id="strain">0%</output></div><div class="meter" aria-hidden="true"></div><p id="condition"><i></i><span>丝袜完好如初</span></p></section>
+</div><div id="skirtPanel" role="tabpanel" aria-labelledby="skirtTab" hidden><div class="swatches" id="skirtSwatches"></div></div>
+</dialog>
+
+<dialog id="guide"><form method="dialog"><button class="x" aria-label="关闭"><svg><use href="#closeIcon"/></svg></button><h2>撕袜派对 · 玩法说明</h2><dl><dt>手撕与抽丝</dt><dd>按住丝袜任意位置向外拉扯，感受不同丹数的紧绷阻力；拉满极限即可撕裂，顺着破口边缘继续拉还能越撕越大。</dd><dt>百褶裙摆互动</dt><dd>轻捏裙摆下缘可以侧拉掀起，松手后随微风自然垂落。</dd><dt>自由视角与特写</dt><dd>拖动空白背景旋转 360°；滚轮或双指开合即可放大近距离欣赏织物细节。<span class="guide-views"><button type="button" data-view="0">正面视角</button><button type="button" data-view="1">侧面视角</button></span></dd><dt>换装与换新</dt><dd>点击左下角「时尚衣橱」自由切换 16 款热门丝袜与 14 款短裙；点「撤销」回退上一撕，点「换新袜」一键复原。</dd></dl><button class="repair">进入派对</button></form></dialog>
+<button id="immersiveToggle" class="round" type="button" title="退出纯净视角" aria-label="退出纯净视角"><span class="immersive-face"><svg aria-hidden="true"><use href="#immersiveIcon"/></svg><span>显示界面</span></span></button></section></main>
+<script src="js/three.min.js"></script><script src="js/textiles.js"></script><script src="js/pmx-data.js?v=8"></script><script src="js/pmx-character.js?v=16"></script><script src="js/liquid.js?v=lab29"></script><script src="js/profiles.js?v=29"></script><script src="js/engine.js?v=lab29"></script><link rel="stylesheet" href="js/weather.css?v=15"><script src="js/dynamics.js?v=lab29"></script><script src="js/hosiery.js?v=contact-28"></script><script src="js/particles.js?v=29"></script><script src="js/weather.js?v=lab29"></script><script src="js/game.js?v=lab29"></script>
+
+<div id="modelControls" style="position:fixed;top:12px;left:12px;z-index:100;display:flex;gap:6px;padding:8px;border-radius:12px;background:#24212be8;color:#fff;font:13px sans-serif"><label>人物 <select id="modelSelect"><option value="pmx">PMX 人物</option><option value="procedural">原程序人物</option></select></label><label id="frameControl">视角 <select id="frameSelect"><option value="lower">下半身</option><option value="full">全身</option></select></label></div><script>(()=>{const q=new URLSearchParams(location.search),m=document.getElementById('modelSelect'),v=document.getElementById('frameSelect');m.value=q.get('model')==='procedural'?'procedural':'pmx';v.value=q.get('view')==='full'?'full':'lower';document.getElementById('frameControl').hidden=m.value==='procedural';const change=()=>{const u=new URL(location.href);u.searchParams.set('model',m.value);u.searchParams.set('view',v.value);location.href=u.href;};m.addEventListener('change',change);v.addEventListener('change',change);})();</script></body></html>
