@@ -411,6 +411,16 @@ STOCKING_HEIGHT_PRESETS.pantyhose:
 // md-material-layers.mjs -> uCuffV / uRolled:
 //   未卷起：双道立体罗口滚边横条（trim + binding + piping + 150 针细罗纹与密实不透增厚）
 //   卷起后：高频横向卷褶条纹（rollFold 周期横条起伏 + bunch 堆叠不透增厚）
+//
+// 7. 灯光面板双边缘光（pmxRim1/2）+ 条纹/褶皱法线扰动 + 丝袜花纹镂空投射阴影
+// md-material-layers.mjs:
+//   主材质与毛绒外壳共享 pmxRimColor1/2, pmxRimIntensity1/2, pmxRimDirection1/2，
+//   自动接入 display-pmx-lighting-mode.mjs 的 setPmxRimLights，首帧 syncSceneLighting 从宿主材质同步。
+//   光照前对 uPatternMap 做 UV 中心差分并叠加袜口滚边/150针罗纹/卷边横褶解析导数，沿 T/B 扰动并正交化 N。
+//   新增 createFabricDepthMaterial(THREE, baseMaterial)：共享花纹/破洞/卷边 uniform，
+//   结合 4x4 Bayer 有序抖动与 packDepthToRGBA 输出条纹/渔网/蕾丝/破洞/卷边半透明投射阴影。
+// md-cloth-solver.mjs:
+//   createGarmentRenderMesh 为主丝袜网格启用 castShadow=true 并挂载 mesh.customDepthMaterial。
 ```
 
 ## 14. WASM SIMD / Scalar 加速内核（`md-cloth/wasm/md_cloth_simd.cpp` & `md-cloth-wasm.mjs`）

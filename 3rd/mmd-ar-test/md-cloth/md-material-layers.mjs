@@ -326,6 +326,12 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFillLightDir;
   uniform vec3 uFillLightColor;
   uniform vec3 uAmbientColor;
+  uniform vec3 pmxRimColor1;
+  uniform vec3 pmxRimColor2;
+  uniform float pmxRimIntensity1;
+  uniform float pmxRimIntensity2;
+  uniform vec3 pmxRimDirection1;
+  uniform vec3 pmxRimDirection2;
   uniform float uCuffV;
   uniform float uRolled;
 
@@ -548,10 +554,64 @@ const FRAGMENT_SHADER = /* glsl */ `
     // 阴影强度 > 1.0 时适度压暗阴影区环境光，实现更深邃的投影对比度
     float shdAmbientMul = mix(1.0, 0.50, clamp(uShadowStrength - 1.0, 0.0, 0.5) * 2.0 * (1.0 - keyShadow));
 
-    // 5. 透视线性 PBR 光照（主光×阴影 + 补光×阴影 + 环境光 + 离肤/袜口微阴影）
+    // 4.5 条纹 / 花纹 / 袜口罗口滚边 / 卷边横褶实时法线扰动（在主光、补光与双边缘光之前生效）
+    {
+      float tauB = 6.283185307;
+      float dHdU = 0.0;
+      float dHdV = 0.0;
+      if (uUsePatternMap > 0.5) {
+        vec2 pUv = vUv * uPatternRepeat;
+        vec2 duv = vec2(1.0 / 256.0);
+        float pL = texture2D(uPatternMap, pUv - vec2(duv.x, 0.0)).r;
+        float pR = texture2D(uPatternMap, pUv + vec2(duv.x, 0.0)).r;
+        float pD = texture2D(uPatternMap, pUv - vec2(0.0, duv.y)).r;
+        float pU = texture2D(uPatternMap, pUv + vec2(0.0, duv.y)).r;
+        // 镂空网眼/蕾丝与竖条纹分别按立体织线浮雕强度扰动切向法线
+        float patBump = mix(0.32, 0.55, uPatternCutout);
+        dHdU += (pR - pL) * patBump;
+        dHdV += (pU - pD) * patBump;
+      }
+      float rolledB = clamp(uRolled, 0.0, 1.0);
+      float cuffDistB = (uCuffV - vUv.y) * 3.92;
+      float absDistB = abs(cuffDistB);
+      if (cuffDistB >= -0.02) {
+        float rimWidthB = 1.0 - 0.62 * rolledB;
+        float trimB = (1.0 - smoothstep(0.114 * rimWidthB, 0.122 * rimWidthB, cuffDistB))
+                    * (1.0 - smoothstep(0.03, 0.42, rolledB));
+        float p1d = ((cuffDistB - 0.012) / (0.006 * 0.006)) * exp(-pow((cuffDistB - 0.012) / 0.006, 2.0));
+        float p2d = ((cuffDistB - 0.102) / (0.005 * 0.005)) * exp(-pow((cuffDistB - 0.102) / 0.005, 2.0));
+        dHdV += clamp((p1d + p2d) * 0.0018, -0.45, 0.45) * trimB;
+        dHdU += (-sin(tauB * vUv.x * 150.0)) * 0.14 * trimB;
+      }
+      if (rolledB > 0.005) {
+        float onRollRingB = step(uCuffV, vUv.y);
+        float bunchB = max(onRollRingB * clamp(rolledB * 2.2, 0.35, 1.0), rolledB * exp(-max(0.0, cuffDistB) * 22.0));
+        float foldPhaseB = 17.0 * absDistB + 0.18 * sin(tauB * vUv.x * 4.0 + absDistB * 21.0);
+        float dFold = -sin(tauB * foldPhaseB);
+        dHdV += dFold * 0.36 * bunchB;
+      }
+      if (abs(dHdU) + abs(dHdV) > 1e-4) {
+        N = normalize(N - T * dHdU - B * dHdV);
+        T = normalize(T - N * dot(N, T));
+        B = normalize(cross(N, T));
+        ndotv = clamp(dot(N, V), 0.02, 1.0);
+      }
+    }
+
+    // 5. 透视线性 PBR 光照（主光×阴影 + 补光×阴影 + 环境光 + 灯光面板两盏边缘光 + 离肤/袜口微阴影）
     vec3 lit = baseCol * uAmbientColor * 0.58 * shdAmbientMul;
     lit += evalLight(uKeyLightDir, uKeyLightColor, N, T, B, V, baseCol, rough, matte, sheen, ior, dirAniso, uGlossBoost) * effKeyShd;
     lit += evalLight(uFillLightDir, uFillLightColor, N, T, B, V, baseCol, rough, matte, sheen, ior, dirAniso, uGlossBoost) * effFillShd;
+    // 对齐 PMX display-pmx-lighting-mode.mjs 的两盏边缘光（使用扰动后的条纹/褶皱法线 N）
+    {
+      float pmxRimEdge = smoothstep(0.35, 0.8, 1.0 - ndotv);
+      vec3 rDir1 = normalize(pmxRimDirection1);
+      vec3 rDir2 = normalize(pmxRimDirection2);
+      lit += pmxRimEdge * (
+        pmxRimColor1 * pmxRimIntensity1 * max(dot(N, rDir1), 0.0) +
+        pmxRimColor2 * pmxRimIntensity2 * max(dot(N, rDir2), 0.0)
+      );
+    }
     // 离肤间隙与袜口勒紧处轻微变暗增强立体层次
     lit *= mix(1.0, 0.88, clamp(vAirGap * 14.0, 0.0, 1.0));
     lit *= mix(1.0, 0.84, clamp(cuffTight, 0.0, 1.0));
@@ -721,6 +781,12 @@ export function createFabricPbrMaterial(THREE, options = {}) {
     uFillLightDir: { value: new THREE.Vector3(-0.5, 0.35, 0.4).normalize() },
     uFillLightColor: { value: new THREE.Vector3(0.45, 0.48, 0.55) },
     uAmbientColor: { value: new THREE.Vector3(0.55, 0.55, 0.58) },
+    pmxRimColor1: { value: new THREE.Color('#ffffff') },
+    pmxRimColor2: { value: new THREE.Color('#ffffff') },
+    pmxRimIntensity1: { value: 0.0 },
+    pmxRimIntensity2: { value: 0.0 },
+    pmxRimDirection1: { value: new THREE.Vector3(0, 0, -1) },
+    pmxRimDirection2: { value: new THREE.Vector3(0, 0, -1) },
     uCuffV: { value: 1.0 },
     uRolled: { value: 0.0 },
   };
@@ -834,6 +900,7 @@ export function syncSceneLighting(material, scene) {
   const dirLights = [];
   let ambR = 0.25, ambG = 0.25, ambB = 0.28;
   let hasAmb = false;
+  let rimSourceUniforms = null;
 
   scene.traverse((obj) => {
     if (!obj || obj.visible === false) return;
@@ -846,6 +913,14 @@ export function syncSceneLighting(material, scene) {
       ambR += (c?.r ?? 1) * inten;
       ambG += (c?.g ?? 1) * inten;
       ambB += (c?.b ?? 1) * inten;
+    } else if (!rimSourceUniforms && obj.isMesh && obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m && m !== material && m.isMMDToonMaterial && m.uniforms?.pmxRimIntensity1) {
+          rimSourceUniforms = m.uniforms;
+          break;
+        }
+      }
     }
   });
 
@@ -871,6 +946,23 @@ export function syncSceneLighting(material, scene) {
     Math.min(1.6, ambG),
     Math.min(1.6, ambB)
   );
+  // 同步宿主 PMX 材质上的两盏边缘光参数（颜色、强度、世界方向）
+  if (rimSourceUniforms && material.uniforms.pmxRimIntensity1) {
+    for (const idx of [1, 2]) {
+      const srcCol = rimSourceUniforms[`pmxRimColor${idx}`]?.value;
+      const srcInt = rimSourceUniforms[`pmxRimIntensity${idx}`]?.value;
+      const srcDir = rimSourceUniforms[`pmxRimDirection${idx}`]?.value;
+      if (srcCol && material.uniforms[`pmxRimColor${idx}`]?.value?.copy) {
+        material.uniforms[`pmxRimColor${idx}`].value.copy(srcCol);
+      }
+      if (Number.isFinite(srcInt)) {
+        material.uniforms[`pmxRimIntensity${idx}`].value = srcInt;
+      }
+      if (srcDir && material.uniforms[`pmxRimDirection${idx}`]?.value?.copy) {
+        material.uniforms[`pmxRimDirection${idx}`].value.copy(srcDir);
+      }
+    }
+  }
 }
 
 const FUR_SHELL_VERTEX_SHADER = /* glsl */ `
@@ -930,6 +1022,12 @@ const FUR_SHELL_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFillLightDir;
   uniform vec3 uFillLightColor;
   uniform vec3 uAmbientColor;
+  uniform vec3 pmxRimColor1;
+  uniform vec3 pmxRimColor2;
+  uniform float pmxRimIntensity1;
+  uniform float pmxRimIntensity2;
+  uniform vec3 pmxRimDirection1;
+  uniform vec3 pmxRimDirection2;
   uniform float uCuffV;
   uniform float uRolled;
 
@@ -1038,6 +1136,11 @@ const FUR_SHELL_FRAGMENT_SHADER = /* glsl */ `
       + uFillLightColor * fillWrap * 0.45 * effFillShd
     );
     lit += mix(baseCol + vec3(0.22), vec3(1.0), 0.38) * uKeyLightColor * rim * 0.42 * effKeyShd;
+    float pmxRimEdge = smoothstep(0.35, 0.8, 1.0 - ndotv);
+    lit += pmxRimEdge * (
+      pmxRimColor1 * pmxRimIntensity1 * max(dot(N, normalize(pmxRimDirection1)), 0.0) +
+      pmxRimColor2 * pmxRimIntensity2 * max(dot(N, normalize(pmxRimDirection2)), 0.0)
+    );
     lit *= rootAo;
 
     // 毛绒外壳湿水联动：吸水压暗毛色并叠加轻微泡沫白膜
@@ -1092,6 +1195,12 @@ export function createFurShellMaterials(THREE, baseMaterial, options = {}) {
     shellUniforms.uFillLightDir = bu.uFillLightDir;
     shellUniforms.uFillLightColor = bu.uFillLightColor;
     shellUniforms.uAmbientColor = bu.uAmbientColor;
+    shellUniforms.pmxRimColor1 = bu.pmxRimColor1;
+    shellUniforms.pmxRimColor2 = bu.pmxRimColor2;
+    shellUniforms.pmxRimIntensity1 = bu.pmxRimIntensity1;
+    shellUniforms.pmxRimIntensity2 = bu.pmxRimIntensity2;
+    shellUniforms.pmxRimDirection1 = bu.pmxRimDirection1;
+    shellUniforms.pmxRimDirection2 = bu.pmxRimDirection2;
     shellUniforms.uShadowStrength = bu.uShadowStrength;
     shellUniforms.uUseDamageMap = bu.uUseDamageMap;
     shellUniforms.uDamageMap = bu.uDamageMap;
@@ -1191,6 +1300,12 @@ const LIQUID_FILM_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFillLightDir;
   uniform vec3 uFillLightColor;
   uniform vec3 uAmbientColor;
+  uniform vec3 pmxRimColor1;
+  uniform vec3 pmxRimColor2;
+  uniform float pmxRimIntensity1;
+  uniform float pmxRimIntensity2;
+  uniform vec3 pmxRimDirection1;
+  uniform vec3 pmxRimDirection2;
   uniform float uCuffV;
   uniform float uRolled;
 
@@ -1338,6 +1453,156 @@ export function createLiquidFilmMaterial(THREE, baseMaterial, options = {}) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
+    uniforms,
+  });
+}
+
+// 丝袜投射阴影自定义深度着色器（支持条纹/渔网/蕾丝花纹、破洞与卷边横条半透明 Bayer 抖动投影）
+const FABRIC_DEPTH_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const FABRIC_DEPTH_FRAGMENT_SHADER = /* glsl */ `
+  #include <common>
+  #include <packing>
+
+  uniform int uActiveMaterialId;
+  uniform vec4 uPaletteColorDenier[8];
+  uniform float uUseDenierOverride;
+  uniform float uDenierOverride;
+  uniform float uGlobalOpaqueLock;
+  uniform float uUsePatternMap;
+  uniform float uPatternCutout;
+  uniform vec2 uPatternRepeat;
+  uniform sampler2D uPatternMap;
+  uniform float uUseDamageMap;
+  uniform sampler2D uDamageMap;
+  uniform float uCuffV;
+  uniform float uRolled;
+
+  varying vec2 vUv;
+
+  float lookupDenier(float id) {
+    float d = 40.0;
+    for (int i = 0; i < 8; i++) {
+      float w = 1.0 - step(0.5, abs(id - float(i)));
+      d = mix(d, uPaletteColorDenier[i].a, w);
+    }
+    return d;
+  }
+
+  // 4x4 Bayer 有序抖动矩阵（配合 PCFSoftShadowMap 实现平滑半透明条纹/花纹投影）
+  float bayer4x4(vec2 p) {
+    vec2 m = mod(floor(p), 4.0);
+    float x = m.x;
+    float y = m.y;
+    float idx = x + y * 4.0;
+    float b = 0.0;
+    if (idx < 0.5) b = 0.0;
+    else if (idx < 1.5) b = 8.0;
+    else if (idx < 2.5) b = 2.0;
+    else if (idx < 3.5) b = 10.0;
+    else if (idx < 4.5) b = 12.0;
+    else if (idx < 5.5) b = 4.0;
+    else if (idx < 6.5) b = 14.0;
+    else if (idx < 7.5) b = 6.0;
+    else if (idx < 8.5) b = 3.0;
+    else if (idx < 9.5) b = 11.0;
+    else if (idx < 10.5) b = 1.0;
+    else if (idx < 11.5) b = 9.0;
+    else if (idx < 12.5) b = 15.0;
+    else if (idx < 13.5) b = 7.0;
+    else if (idx < 14.5) b = 13.0;
+    else b = 5.0;
+    return (b + 0.5) / 16.0;
+  }
+
+  void main() {
+    // 1. 破洞镂空：破洞处允许光线穿透照射腿部皮肤
+    float weaveMask = 1.0;
+    if (uUseDamageMap > 0.5) {
+      vec4 dmg = texture2D(uDamageMap, vUv);
+      float surviving = dmg.r;
+      float opening = 1.0 - dmg.g;
+      if (opening > 0.52 && surviving < 0.25) {
+        discard;
+      }
+      weaveMask *= mix(1.0, surviving, opening * 0.85);
+    }
+
+    // 2. 条纹 / 渔网 / 蕾丝 / 波点花纹遮光率
+    float denier = uUseDenierOverride > 0.5 ? uDenierOverride : lookupDenier(float(uActiveMaterialId));
+    float den01 = clamp((denier - 8.0) / 92.0, 0.0, 1.0);
+    float shadowAlpha = uGlobalOpaqueLock > 0.5 ? 1.0 : (0.28 + 0.70 * pow(den01, 0.72));
+
+    if (uUsePatternMap > 0.5) {
+      vec4 pat = texture2D(uPatternMap, vUv * uPatternRepeat);
+      if (uPatternCutout > 0.5) {
+        if (pat.r < 0.14) discard;
+        shadowAlpha = clamp(shadowAlpha * mix(0.2, 1.25, pat.r), 0.0, 1.0);
+      } else {
+        // 竖条纹 / 波点：深条纹更遮光，浅缝隙更透光，投射清晰条纹阴影
+        shadowAlpha = clamp(shadowAlpha * mix(0.32, 1.32, pat.r), 0.15, 1.0);
+      }
+    }
+
+    // 3. 袜口双道罗口横条与卷边多层堆叠增厚遮光
+    float rolled = clamp(uRolled, 0.0, 1.0);
+    float cuffDist = (uCuffV - vUv.y) * 3.92;
+    if (cuffDist >= -0.02) {
+      float rimWidth = 1.0 - 0.62 * rolled;
+      float trim = (1.0 - smoothstep(0.114 * rimWidth, 0.122 * rimWidth, cuffDist))
+                 * (1.0 - smoothstep(0.03, 0.42, rolled));
+      float p1 = exp(-pow((cuffDist - 0.012) / 0.006, 2.0));
+      float p2 = exp(-pow((cuffDist - 0.102) / 0.005, 2.0));
+      shadowAlpha = mix(shadowAlpha, max(shadowAlpha, 0.82 + 0.16 * (p1 + p2)), trim);
+    }
+    if (rolled > 0.005) {
+      float onRoll = step(uCuffV, vUv.y);
+      float bunch = max(onRoll * clamp(rolled * 2.2, 0.35, 1.0), rolled * exp(-max(0.0, cuffDist) * 22.0));
+      shadowAlpha = mix(shadowAlpha, 0.92, bunch * 0.75);
+    }
+
+    shadowAlpha *= weaveMask;
+    if (shadowAlpha < bayer4x4(gl_FragCoord.xy)) {
+      discard;
+    }
+
+    gl_FragColor = packDepthToRGBA(gl_FragCoord.z);
+  }
+`;
+
+/**
+ * 创建与主 PBR 材质零拷贝共享 uniform 的自定义阴影深度材质，
+ * 支持丝袜竖条纹、渔网、蕾丝、破洞与卷边横条的真实投影。
+ * @param {object} THREE
+ * @param {object} baseMaterial createFabricPbrMaterial 实例
+ */
+export function createFabricDepthMaterial(THREE, baseMaterial) {
+  const bu = baseMaterial.uniforms;
+  const uniforms = {
+    uActiveMaterialId: bu.uActiveMaterialId,
+    uPaletteColorDenier: bu.uPaletteColorDenier,
+    uUseDenierOverride: bu.uUseDenierOverride,
+    uDenierOverride: bu.uDenierOverride,
+    uGlobalOpaqueLock: bu.uGlobalOpaqueLock,
+    uUsePatternMap: bu.uUsePatternMap,
+    uPatternCutout: bu.uPatternCutout,
+    uPatternRepeat: bu.uPatternRepeat,
+    uPatternMap: bu.uPatternMap,
+    uUseDamageMap: bu.uUseDamageMap,
+    uDamageMap: bu.uDamageMap,
+    uCuffV: bu.uCuffV,
+    uRolled: bu.uRolled,
+  };
+  return new THREE.ShaderMaterial({
+    vertexShader: FABRIC_DEPTH_VERTEX_SHADER,
+    fragmentShader: FABRIC_DEPTH_FRAGMENT_SHADER,
+    side: THREE.DoubleSide,
     uniforms,
   });
 }

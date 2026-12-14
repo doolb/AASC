@@ -3,6 +3,7 @@
 // 鞋内锚定、鼠标抓取拉扯与回弹、统一 SurfaceState 输出及 Three.js 渲染网格同步。
 
 import {
+  createFabricDepthMaterial,
   createFabricPbrMaterial,
   createFurShellMaterials,
   createLiquidFilmMaterial,
@@ -517,13 +518,15 @@ export function createGarmentRenderMesh(THREE, garment, options = {}) {
   geometry.computeVertexNormals();
 
   const material = createFabricPbrMaterial(THREE, { materialId: options.materialId ?? 0 });
+  const depthMaterial = createFabricDepthMaterial(THREE, material);
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = options.name || `md-cloth-garment-${garment.id}`;
   mesh.userData.legSide = options.legSide || 'both';
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
-  mesh.castShadow = Boolean(options.castShadow);
+  mesh.castShadow = options.castShadow !== false;
+  mesh.customDepthMaterial = depthMaterial;
   mesh.renderOrder = 10 + (garment.layerOrder || 0);
 
   // 多 Pass 顶点外扩毛绒外壳组（共享同一份 BufferGeometry，零额外 CPU 顶点拷贝）
@@ -657,6 +660,7 @@ export function createGarmentRenderMesh(THREE, garment, options = {}) {
     mesh.removeFromParent?.();
     furShellPack.dispose();
     liquidFilmMaterial.dispose();
+    depthMaterial.dispose();
     dropGeo.dispose();
     dropMat.dispose();
     geometry.dispose();

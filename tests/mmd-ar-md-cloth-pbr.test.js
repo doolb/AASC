@@ -152,6 +152,22 @@ test('多 Pass 顶点外扩毛绒（Shell Fur）：短/中/长绒自适应层数
   assert.ok(furPack.sharedUniforms.uFurLength.value > shortLen * 3);
   assert.ok(Math.abs(furPack.materials[0].uniforms.uShellHeight.value - 1 / 32) < 1e-6);
 
+  // 4. 双边缘光（pmxRim1/2）共享 + 条纹法线扰动 + 自定义条纹投射阴影深度材质
+  assert.equal(furPack.materials[0].uniforms.pmxRimColor1, baseMat.uniforms.pmxRimColor1);
+  assert.equal(furPack.materials[0].uniforms.pmxRimIntensity2, baseMat.uniforms.pmxRimIntensity2);
+  assert.ok(baseMat.fragmentShader.includes('pmxRimDirection1') && baseMat.fragmentShader.includes('pmxRimDirection2'));
+  assert.ok(baseMat.fragmentShader.includes('patBump') && baseMat.fragmentShader.includes('dFold'));
+
+  const { createFabricDepthMaterial } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-material-layers.mjs')).href
+  );
+  const depthMat = createFabricDepthMaterial(THREE, baseMat);
+  assert.equal(depthMat.uniforms.uPatternMap, baseMat.uniforms.uPatternMap);
+  assert.equal(depthMat.uniforms.uDamageMap, baseMat.uniforms.uDamageMap);
+  assert.equal(depthMat.uniforms.uCuffV, baseMat.uniforms.uCuffV);
+  assert.ok(depthMat.fragmentShader.includes('packDepthToRGBA') && depthMat.fragmentShader.includes('bayer4x4'));
+
+  depthMat.dispose();
   furPack.dispose();
   baseMat.dispose();
 });

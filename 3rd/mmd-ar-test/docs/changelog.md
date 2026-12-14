@@ -26,6 +26,10 @@
 
 ### 通用 MD 布料与分层材质/液体设计
 
+- ✅ [2026-12-14] 丝袜与毛绒接入灯光面板双边缘光、补齐条纹/花纹/卷边法线扰动及花纹镂空投射阴影，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - `md-material-layers.mjs`：主 PBR 材质与毛绒外壳共享 `pmxRimColor1/2`、`pmxRimIntensity1/2`、`pmxRimDirection1/2`（自动响应灯光面板两盏边缘光并在 `syncSceneLighting` 首帧从宿主 PMX 同步）；光照前对 `uPatternMap` 做 UV 中心差分并叠加袜口滚边/150 针罗纹/卷边横褶解析导数扰动法线 `N`；
+  - 新增 `createFabricDepthMaterial`（共享花纹/破洞/卷边 uniform + 4×4 Bayer 有序抖动 `packDepthToRGBA`），`md-cloth-solver.mjs` 为丝袜主网格开启 `castShadow = true` 并挂载 `customDepthMaterial`，实现竖条纹、渔网、蕾丝、破洞与卷边横条的真实阴影投射；
+  - 回归测试 **9/9 通过**，公网 SHA-256 全量校验一致。
 - ✅ [2026-12-14] 修复 HIE 生理层拉扯反射未生效、升级卷边 1:1 跟随当前视角鼠标位置并补齐原 `siwa` 袜口罗口横条与卷边横褶效果，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
   - 修复 `md-cloth-ui.mjs` 宿主入口大小写（`window.DisplayMmd`）与 `web-human-physiology.mjs` / `web-human-interface.mjs` 腿骨在 `onHumanAfterIK` 阶段叠加（`applyPullReflexAfterIK` + `before()` 逐帧无损 `restoreAfterIK`），彻底避免腿部骨骼反射被 PMX `CCDIKSolver` 覆写；
   - `md-siwa-hosiery.mjs` 新增 `getLegSpineLocal(legSide)`、`md-hosiery-extras.mjs` 新增 `projectScreenPointToPolylineRatio`，将 3D 未卷起腿中轴投影至当前相机屏幕折线实现鼠标 1:1 跟手卷边；
