@@ -956,6 +956,49 @@ export function createSiwaHosierySolver(collider, options = {}) {
     };
   }
 
+  /**
+   * 采样指定腿在当前骨骼姿势下“未卷起”的 3D 腿部中轴点列（r = 0..rows，局部空间），
+   * 供当前视角屏幕折线 1:1 映射鼠标位置到卷边进度。
+   */
+  function getLegSpineLocal(legSide) {
+    const leg = legs.find((l) => l.id === legSide);
+    if (!leg) return [];
+    const { startVertex, cols, rows } = leg;
+    const bodyPos = collider.currPositions;
+    const bodyIdx = collider.indices;
+    const sampleCols = [
+      0,
+      Math.floor(cols * 0.25),
+      Math.floor(cols * 0.5),
+      Math.floor(cols * 0.75),
+    ];
+    const spine = [];
+    for (let r = 0; r <= rows; r++) {
+      let sx = 0, sy = 0, sz = 0, cnt = 0;
+      for (let k = 0; k < sampleCols.length; k++) {
+        const v = startVertex + r * cols + sampleCols[k];
+        const t = bindTris[v];
+        if (t < 0 || t >= collider.triCount) continue;
+        const tb = t * 3;
+        const i0 = bodyIdx[tb] * 3;
+        const i1 = bodyIdx[tb + 1] * 3;
+        const i2 = bodyIdx[tb + 2] * 3;
+        const bo = v * 3;
+        const u = bindBary[bo];
+        const w1 = bindBary[bo + 1];
+        const w2 = bindBary[bo + 2];
+        sx += bodyPos[i0] * u + bodyPos[i1] * w1 + bodyPos[i2] * w2;
+        sy += bodyPos[i0 + 1] * u + bodyPos[i1 + 1] * w1 + bodyPos[i2 + 1] * w2;
+        sz += bodyPos[i0 + 2] * u + bodyPos[i1 + 2] * w1 + bodyPos[i2 + 2] * w2;
+        cnt++;
+      }
+      if (cnt > 0) {
+        spine.push([sx / cnt, sy / cnt, sz / cnt]);
+      }
+    }
+    return spine;
+  }
+
   return {
     garment: {
       id: `siwa-hosiery-${Date.now()}`,
@@ -980,6 +1023,7 @@ export function createSiwaHosierySolver(collider, options = {}) {
     setRollProgress,
     getRollProgress: () => ({ ...rollProgress }),
     getCuffStates: () => lastCuffStates,
+    getLegSpineLocal,
     measureStats,
   };
 }

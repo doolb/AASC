@@ -11,6 +11,7 @@ import {
   createCuffSkinIndentController,
   createHosieryDamageMap,
   classifySmartDragIntent,
+  projectScreenPointToPolylineRatio,
   shouldTearUnderPull,
 } from './md-hosiery-extras.mjs';
 import { SIWA_HOSIERY_STYLES, getSiwaHosieryStyle, createHosieryPatternLibrary } from './md-hosiery-styles.mjs';
@@ -571,9 +572,9 @@ export function mountMdClothPanel({ button, panel }) {
   }
 
   function getHumanPhysiology() {
-    return typeof window !== 'undefined'
-      ? (window.displayMmd?.getHumanInterface?.()?.physiology || null)
-      : null;
+    if (typeof window === 'undefined') return null;
+    const host = window.DisplayMmd || window.displayMmd;
+    return host?.getHumanInterface?.()?.physiology || null;
   }
 
   function syncHumanPullReflex(input) {
@@ -711,6 +712,46 @@ export function mountMdClothPanel({ button, panel }) {
     clothAudio.setEnabled(soundCheckbox.checked);
     reflexCheckbox.checked = prefs.pullReflex !== false;
     backendSel.value = prefs.backendMode || 'auto';
+  }
+
+  function syncRollUniforms() {
+    if (!session?.solver || !session?.legRuntimes) return;
+    const rolls = session.solver.getRollProgress?.() || {};
+    for (const [side, lr] of Object.entries(session.legRuntimes)) {
+      const u = lr?.renderObj?.material?.uniforms;
+      if (!u) continue;
+      const r = Math.max(0, Math.min(0.88, Number(rolls[side]) || 0));
+      if (u.uCuffV) u.uCuffV.value = 1 - r;
+      if (u.uRolled) u.uRolled.value = r;
+    }
+  }
+
+  function projectCursorToLegRoll(legSide, clientX, clientY) {
+    if (!session?.solver?.getLegSpineLocal || !session?.hostParent) return null;
+    const spineLocal = session.solver.getLegSpineLocal(legSide);
+    if (!spineLocal || spineLocal.length < 2) return null;
+    const { THREE, editorBridge, hostParent } = session;
+    const camera = editorBridge.context.camera;
+    const dom = editorBridge.context.renderer?.domElement;
+    if (!camera || !dom) return null;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return null;
+
+    hostParent.updateMatrixWorld?.(true);
+    const v = new THREE.Vector3();
+    const screenPts = [];
+    for (let i = 0; i < spineLocal.length; i++) {
+      v.set(spineLocal[i][0], spineLocal[i][1], spineLocal[i][2]);
+      hostParent.localToWorld(v);
+      v.project(camera);
+      screenPts.push([
+        rect.left + (v.x * 0.5 + 0.5) * rect.width,
+        rect.top + (-v.y * 0.5 + 0.5) * rect.height,
+      ]);
+    }
+    const ratioV = projectScreenPointToPolylineRatio(screenPts, clientX, clientY);
+    if (ratioV == null || !Number.isFinite(ratioV)) return null;
+    return Math.max(0, Math.min(0.88, 1 - ratioV));
   }
 
   function applyMaterialControls() {
@@ -876,6 +917,7 @@ export function mountMdClothPanel({ button, panel }) {
         editorBridge, THREE, bridge, mesh, collider, solver, legRuntimes, debugObj, hostParent,
         cuffIndent, patternLib, liquidParticles,
       };
+      syncRollUniforms();
       applyMaterialControls();
       attachPointerEvents();
       lastTime = performance.now();
@@ -1154,10 +1196,14 @@ export function mountMdClothPanel({ button, panel }) {
       }
 
       if (activeSmartDrag.intent === 'roll') {
-        const nextRoll = Math.max(0, Math.min(0.88, activeSmartDrag.startRoll + dy / 250));
+        const projectedRoll = projectCursorToLegRoll(activeSmartDrag.legSide, event.clientX, event.clientY);
+        const nextRoll = projectedRoll != null
+          ? projectedRoll
+          : Math.max(0, Math.min(0.88, activeSmartDrag.startRoll + dy / 250));
         session.solver.setRollProgress(nextRoll, activeSmartDrag.legSide, {
           dragU: activeSmartDrag.hit?.uv?.x,
         });
+        syncRollUniforms();
         const pct = Math.round(nextRoll * 100);
         rollInput.value = String(pct);
         rollVal.textContent = `${pct}%`;
@@ -1488,6 +1534,7 @@ export function mountMdClothPanel({ button, panel }) {
     rollVal.textContent = `${rollInput.value}%`;
     if (!session) return;
     session.solver.setRollProgress(Number(rollInput.value) / 100, 'both');
+    syncRollUniforms();
     session.cuffIndent?.apply?.(session.solver.getCuffStates?.(), Number(indentInput.value) / 100);
   });
   indentInput.addEventListener('input', () => {

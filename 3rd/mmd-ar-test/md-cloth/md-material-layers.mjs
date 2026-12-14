@@ -326,6 +326,8 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFillLightDir;
   uniform vec3 uFillLightColor;
   uniform vec3 uAmbientColor;
+  uniform float uCuffV;
+  uniform float uRolled;
 
   varying vec2 vUv;
   varying vec3 vWorldNormal;
@@ -554,6 +556,46 @@ const FRAGMENT_SHADER = /* glsl */ `
     lit *= mix(1.0, 0.88, clamp(vAirGap * 14.0, 0.0, 1.0));
     lit *= mix(1.0, 0.84, clamp(cuffTight, 0.0, 1.0));
 
+    // 5.5 原 siwa 袜口罗口横条（未卷起双道滚边与细罗纹）+ 卷边横褶条纹（卷起后高频横向褶皱与堆叠增厚）
+    {
+      float tau = 6.283185307;
+      float rolled = clamp(uRolled, 0.0, 1.0);
+      float cuffDist = (uCuffV - vUv.y) * 3.92;
+      float absDist = abs(cuffDist);
+      if (cuffDist >= -0.02) {
+        float rimWidth = 1.0 - 0.62 * rolled;
+        float trim = (1.0 - smoothstep(0.114 * rimWidth, 0.122 * rimWidth, cuffDist))
+                   * (1.0 - smoothstep(0.03, 0.42, rolled));
+        float b1 = exp(-pow((cuffDist - 0.021) / 0.026, 2.0));
+        float b2 = exp(-pow((cuffDist - 0.092) / 0.015, 2.0));
+        float binding = b1 + 0.45 * b2;
+        float p1 = exp(-pow((cuffDist - 0.012) / 0.006, 2.0));
+        float p2 = exp(-pow((cuffDist - 0.102) / 0.005, 2.0));
+        float piping = p1 + p2;
+        float fineRib = 0.5 + 0.5 * cos(tau * vUv.x * 150.0);
+        float softLit = clamp(dot(N, uKeyLightDir) * 0.5 + 0.5, 0.0, 1.0);
+
+        lit *= (1.0 - 0.12 * trim + 0.115 * binding);
+        lit += vec3(0.04, 0.037, 0.039) * sheen * binding * softLit;
+        lit = lit * (1.0 - 0.08 * trim) + uKeyLightColor * effKeyShd * (0.024 * piping + 0.008 * trim * fineRib);
+        if (opaqueLock < 0.5) {
+          alpha = mix(alpha, max(alpha, 0.76 + 0.14 * piping), trim);
+        }
+      }
+
+      // 卷起后的高频横向卷褶条纹（覆盖卷边圆环自身 vUv.y >= uCuffV 以及紧邻袜口下方的堆积带）
+      if (rolled > 0.005) {
+        float onRollRing = step(uCuffV, vUv.y);
+        float bunch = max(onRollRing * clamp(rolled * 2.2, 0.35, 1.0), rolled * exp(-max(0.0, cuffDist) * 22.0));
+        float foldPhase = 17.0 * absDist + 0.18 * sin(tau * vUv.x * 4.0 + absDist * 21.0);
+        float rollFold = 0.5 + 0.5 * cos(tau * foldPhase);
+        lit *= (1.0 + bunch * (0.28 * rollFold - 0.13));
+        if (opaqueLock < 0.5) {
+          alpha = mix(alpha, max(alpha, 0.85), bunch * 0.72);
+        }
+      }
+    }
+
     // 6. 原 siwa 四通道表面液体光学合成（吸水变深增透 + 水膜高光水珠 + 绵密泡沫 + 高光黏液）
     if (uUseLiquidMap > 0.5) {
       vec4 wetField = texture2D(uLiquidMap, vUv);
@@ -679,6 +721,8 @@ export function createFabricPbrMaterial(THREE, options = {}) {
     uFillLightDir: { value: new THREE.Vector3(-0.5, 0.35, 0.4).normalize() },
     uFillLightColor: { value: new THREE.Vector3(0.45, 0.48, 0.55) },
     uAmbientColor: { value: new THREE.Vector3(0.55, 0.55, 0.58) },
+    uCuffV: { value: 1.0 },
+    uRolled: { value: 0.0 },
   };
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.lights, customUniforms]);
 
@@ -886,6 +930,8 @@ const FUR_SHELL_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFillLightDir;
   uniform vec3 uFillLightColor;
   uniform vec3 uAmbientColor;
+  uniform float uCuffV;
+  uniform float uRolled;
 
   varying vec2 vUv;
   varying vec3 vWorldNormal;
@@ -1145,6 +1191,8 @@ const LIQUID_FILM_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFillLightDir;
   uniform vec3 uFillLightColor;
   uniform vec3 uAmbientColor;
+  uniform float uCuffV;
+  uniform float uRolled;
 
   varying vec2 vUv;
   varying vec3 vWorldNormal;

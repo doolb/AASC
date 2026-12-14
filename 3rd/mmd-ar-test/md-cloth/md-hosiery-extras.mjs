@@ -926,3 +926,40 @@ export function shouldTearUnderPull({ pullDistance, modelHeight, toughness = 1.0
   const threshold = h * 0.075 * t * (1 - 0.45 * stress);
   return (Number(pullDistance) || 0) >= threshold;
 }
+
+/**
+ * 将屏幕点 (px, py) 投影到屏幕空间腿部中轴折线 screenPts = [[x0,y0], ..., [xN,yN]] 上，
+ * 返回最近点在折线上的连续归一化比例 v ∈ [0, 1]（0 = 脚踝底端，1 = 袜口顶端）。
+ * @param {Array<[number, number]>} screenPts
+ * @param {number} px
+ * @param {number} py
+ * @returns {number|null}
+ */
+export function projectScreenPointToPolylineRatio(screenPts, px, py) {
+  if (!Array.isArray(screenPts) || screenPts.length < 2) return null;
+  const segCount = screenPts.length - 1;
+  let bestDistSq = Infinity;
+  let bestRatio = null;
+
+  for (let i = 0; i < segCount; i++) {
+    const ax = screenPts[i][0];
+    const ay = screenPts[i][1];
+    const bx = screenPts[i + 1][0];
+    const by = screenPts[i + 1][1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    let t = 0;
+    if (lenSq > 1e-6) {
+      t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    }
+    const cx = ax + dx * t;
+    const cy = ay + dy * t;
+    const dSq = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestRatio = (i + t) / segCount;
+    }
+  }
+  return bestRatio;
+}

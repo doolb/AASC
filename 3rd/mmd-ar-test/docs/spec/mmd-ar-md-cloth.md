@@ -400,9 +400,17 @@ STOCKING_HEIGHT_PRESETS.pantyhose:
 //
 // web-human-physiology.mjs + web-human-interface.mjs -> human.physiology:
 //   setPullReflex({ active, side, tension, tearPulse }) / clearPullReflex():
-//   在 physiology.sample(model, clock, ...) 中运行原 siwa tickReflex 临界阻尼弹簧（ω=18/8.7），
-//   输出 bones:leftLeg/rightLeg/leftKnee/rightKnee/leftAnkle/rightAnkle/upperBody/hips 的
-//   { kind: 'bone', index, axis, angle } 生理层贡献，由 web-human-mixer.mjs 自动混合并逐帧无损 restore()。
+//   在 physiology.sample(model, clock, ...) 中推进原 siwa tickReflex 临界阻尼弹簧（ω=18/8.7）并输出上半身/腰部侧倾；
+//   在 onHumanAfterIK 阶段调用 physiology.applyPullReflexAfterIK(model) 叠加左/右大腿、膝盖、脚踝骨骼旋转
+//   （避免被 PMX CCDIKSolver 覆写），并在 before() 调用 physiology.restoreAfterIK() 逐帧无损还原。
+//   md-cloth-ui.mjs 通过 window.DisplayMmd?.getHumanInterface?.()?.physiology 接入。
+//
+// 6. 当前视角鼠标 1:1 跟手卷边 + 原 siwa 袜口罗口横条与卷边横褶
+// md-siwa-hosiery.mjs -> getLegSpineLocal(legSide): 从当前帧 collider.currPositions 采样未卷起 3D 腿中轴
+// md-hosiery-extras.mjs -> projectScreenPointToPolylineRatio(screenPts, px, py): 屏幕折线最近连续比例 v∈[0,1]
+// md-material-layers.mjs -> uCuffV / uRolled:
+//   未卷起：双道立体罗口滚边横条（trim + binding + piping + 150 针细罗纹与密实不透增厚）
+//   卷起后：高频横向卷褶条纹（rollFold 周期横条起伏 + bunch 堆叠不透增厚）
 ```
 
 ## 14. WASM SIMD / Scalar 加速内核（`md-cloth/wasm/md_cloth_simd.cpp` & `md-cloth-wasm.mjs`）

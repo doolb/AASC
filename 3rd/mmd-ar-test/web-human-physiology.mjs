@@ -26,7 +26,29 @@ export function createHumanPhysiology() {
         lastClock: null,
     };
 
+    const afterIkSaved = new Map();
+    const afterIkQuat = new THREE.Quaternion();
+
+    function restoreAfterIK() {
+        if (afterIkSaved.size === 0) return;
+        for (const [bone, q] of afterIkSaved) {
+            bone.quaternion.copy(q);
+        }
+        afterIkSaved.clear();
+    }
+
+    function applyBoneAfterIK(binding, axis, angle) {
+        if (!binding || binding.dynamic || !binding.bone || Math.abs(angle) < 1e-5) return;
+        const bone = binding.bone;
+        if (!afterIkSaved.has(bone)) {
+            afterIkSaved.set(bone, bone.quaternion.clone());
+        }
+        afterIkQuat.setFromAxisAngle(axis, angle);
+        bone.quaternion.multiply(afterIkQuat).normalize();
+    }
+
     function resetPullReflex() {
+        restoreAfterIK();
         pullReflex.active = false;
         pullReflex.tension = 0;
         pullReflex.onset = 0;
@@ -85,32 +107,43 @@ export function createHumanPhysiology() {
         }
 
         const scale = Math.max(0, Math.min(1.5, pullReflex.strength));
-        if (scale <= 1e-4 || (pullReflex.value <= 1e-4 && pullReflex.following <= 1e-4 && Math.abs(pullReflex.balance) <= 1e-4)) {
+        if (scale <= 1e-4 || Math.abs(pullReflex.balance) <= 1e-4) {
             return;
         }
+        const bindings = model?.bindings || {};
+        // 上半身/腰部随重心微偏产生约 ±2° 柔和侧倾（不受腿部 CCDIK 覆写，走 onHumanPose）
+        pushBone(contributions, bindings['bones:upperBody'], axisZ, -0.036 * pullReflex.balance * scale);
+        pushBone(contributions, bindings['bones:hips'], axisZ, 0.018 * pullReflex.balance * scale);
+    }
 
+    function applyPullReflexAfterIK(model) {
+        const scale = Math.max(0, Math.min(1.5, pullReflex.strength));
+        if (!model || scale <= 1e-4 || (pullReflex.value <= 1e-4 && pullReflex.following <= 1e-4)) {
+            return false;
+        }
         const leftResp = (pullReflex.side < 0 ? pullReflex.value : pullReflex.following) * scale;
         const rightResp = (pullReflex.side > 0 ? pullReflex.value : pullReflex.following) * scale;
-        const bindings = model?.bindings || {};
-
-        // 被拉扯腿微屈内扣、对侧腿 0.88x 柔和跟随，脚踝小幅反向代偿保持站稳
+        const bindings = model.bindings || {};
+        let applied = false;
+        // 在 PMX CCDIKSolver 之后叠加被拉扯腿微屈内扣与对侧腿 0.88x 柔和跟随，防止被腿部 IK 覆写
         if (leftResp > 1e-4) {
-            pushBone(contributions, bindings['bones:leftLeg'], axisX, -0.075 * leftResp);
-            pushBone(contributions, bindings['bones:leftLeg'], axisZ, 0.045 * leftResp);
-            pushBone(contributions, bindings['bones:leftKnee'], axisX, 0.135 * leftResp);
-            pushBone(contributions, bindings['bones:leftAnkle'], axisX, -0.055 * leftResp);
+            applyBoneAfterIK(bindings['bones:leftLeg'], axisX, -0.11 * leftResp);
+            applyBoneAfterIK(bindings['bones:leftLeg'], axisZ, 0.065 * leftResp);
+            applyBoneAfterIK(bindings['bones:leftKnee'], axisX, 0.19 * leftResp);
+            applyBoneAfterIK(bindings['bones:leftAnkle'], axisX, -0.075 * leftResp);
+            applied = true;
         }
         if (rightResp > 1e-4) {
-            pushBone(contributions, bindings['bones:rightLeg'], axisX, -0.075 * rightResp);
-            pushBone(contributions, bindings['bones:rightLeg'], axisZ, -0.045 * rightResp);
-            pushBone(contributions, bindings['bones:rightKnee'], axisX, 0.135 * rightResp);
-            pushBone(contributions, bindings['bones:rightAnkle'], axisX, -0.055 * rightResp);
+            applyBoneAfterIK(bindings['bones:rightLeg'], axisX, -0.11 * rightResp);
+            applyBoneAfterIK(bindings['bones:rightLeg'], axisZ, -0.065 * rightResp);
+            applyBoneAfterIK(bindings['bones:rightKnee'], axisX, 0.19 * rightResp);
+            applyBoneAfterIK(bindings['bones:rightAnkle'], axisX, -0.075 * rightResp);
+            applied = true;
         }
-        // 上半身/腰部随重心微偏产生约 ±1.8° 柔和侧倾
-        if (Math.abs(pullReflex.balance) > 1e-4) {
-            pushBone(contributions, bindings['bones:upperBody'], axisZ, -0.032 * pullReflex.balance * scale);
-            pushBone(contributions, bindings['bones:hips'], axisZ, 0.016 * pullReflex.balance * scale);
+        if (applied) {
+            model.mesh?.updateMatrixWorld?.(true);
         }
+        return applied;
     }
 
     return {
@@ -148,6 +181,8 @@ export function createHumanPhysiology() {
         clearPullReflex() {
             resetPullReflex();
         },
+        applyPullReflexAfterIK,
+        restoreAfterIK,
         reset() { next = 2; blinkAt = -1; resetPullReflex(); },
         sample(model, clock, occupiedEyes, manual) {
             const contributions = [];

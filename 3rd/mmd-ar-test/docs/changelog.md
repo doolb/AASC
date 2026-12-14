@@ -26,6 +26,11 @@
 
 ### 通用 MD 布料与分层材质/液体设计
 
+- ✅ [2026-12-14] 修复 HIE 生理层拉扯反射未生效、升级卷边 1:1 跟随当前视角鼠标位置并补齐原 `siwa` 袜口罗口横条与卷边横褶效果，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - 修复 `md-cloth-ui.mjs` 宿主入口大小写（`window.DisplayMmd`）与 `web-human-physiology.mjs` / `web-human-interface.mjs` 腿骨在 `onHumanAfterIK` 阶段叠加（`applyPullReflexAfterIK` + `before()` 逐帧无损 `restoreAfterIK`），彻底避免腿部骨骼反射被 PMX `CCDIKSolver` 覆写；
+  - `md-siwa-hosiery.mjs` 新增 `getLegSpineLocal(legSide)`、`md-hosiery-extras.mjs` 新增 `projectScreenPointToPolylineRatio`，将 3D 未卷起腿中轴投影至当前相机屏幕折线实现鼠标 1:1 跟手卷边；
+  - `md-material-layers.mjs` 新增 `uCuffV`/`uRolled` per-leg uniform，完整移植原 `siwa` 未卷起双道罗口滚边横条与卷起后高频横向卷褶条纹及堆叠不透增厚；
+  - 回归测试 **9/9 通过**，公网 SHA-256 全量校验一致。
 - ✅ [2026-12-14] 接入骨骼关节肌肉衰减、上移对齐袜口压痕并经 `HumanInterfaceElement` 生理层实现原 `siwa` 骨骼拉扯反射，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
   - `md-hosiery-extras.mjs`：基于 `mesh.skeleton.bones`（左右大腿/膝盖/脚踝骨骼坐标）与 `skinIndex`/`skinWeight` 混合权重预计算每顶点 `jointSoftness[i]`，膝盖/脚踝关节处衰减至 `0.18×`；袜口压痕峰值上移精准对齐 `targetY`（带宽 `0.011 H`、上方微鼓 `0.08`、默认 `25%`），松手回弹振幅收敛至 `0.0042 H`；
   - `web-human-physiology.mjs` & `web-human-interface.mjs`：在生理层新增 `setPullReflex` / `clearPullReflex`，以原 `siwa` 临界阻尼弹簧（`ω=18/8.7`）与撕裂脉冲输出腿/膝/踝/上半身骨骼增量贡献，由 `web-human-mixer.mjs` 统一混合并逐帧无损 `restore()`；

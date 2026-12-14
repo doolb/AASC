@@ -432,34 +432,63 @@ test('丝袜体验补齐：WebAudio 安全回退、破洞边缘应力与单步�
   assert.ok(softInfo.attenuatedCount > 50, `应有足够关节顶点受到衰减，实际 ${softInfo.attenuatedCount}`);
   indentCtrl.restore();
 
-  // 6. HumanInterfaceElement 生理层（web-human-physiology.mjs）拉扯骨骼反射响应与无损归零
+  // 6. HumanInterfaceElement 生理层（web-human-physiology.mjs）拉扯骨骼反射响应（含 after-IK 腿骨防覆写）与无损归零
   const { createHumanPhysiology } = await import(
     pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/web-human-physiology.mjs')).href
   );
   const phys = createHumanPhysiology();
   phys.set({ breathing: false, blinking: false, strength: 0.35 });
+  const mkBone = () => ({ quaternion: new THREE.Quaternion() });
+  const fakeBones = {
+    leftLeg: mkBone(),
+    leftKnee: mkBone(),
+    leftAnkle: mkBone(),
+    rightLeg: mkBone(),
+    rightKnee: mkBone(),
+    rightAnkle: mkBone(),
+  };
   const fakeModel = {
     bindings: {
-      'bones:leftLeg': { index: 1, dynamic: false },
-      'bones:leftKnee': { index: 2, dynamic: false },
-      'bones:leftAnkle': { index: 3, dynamic: false },
-      'bones:rightLeg': { index: 4, dynamic: false },
-      'bones:rightKnee': { index: 5, dynamic: false },
-      'bones:rightAnkle': { index: 6, dynamic: false },
+      'bones:leftLeg': { index: 1, dynamic: false, bone: fakeBones.leftLeg },
+      'bones:leftKnee': { index: 2, dynamic: false, bone: fakeBones.leftKnee },
+      'bones:leftAnkle': { index: 3, dynamic: false, bone: fakeBones.leftAnkle },
+      'bones:rightLeg': { index: 4, dynamic: false, bone: fakeBones.rightLeg },
+      'bones:rightKnee': { index: 5, dynamic: false, bone: fakeBones.rightKnee },
+      'bones:rightAnkle': { index: 6, dynamic: false, bone: fakeBones.rightAnkle },
       'bones:upperBody': { index: 7, dynamic: false },
       'bones:hips': { index: 8, dynamic: false },
     },
     morphs: [],
-    mesh: { morphTargetInfluences: [] },
+    mesh: { morphTargetInfluences: [], updateMatrixWorld() {} },
   };
   phys.setPullReflex({ active: true, side: 'left', tension: 0.8 });
   let contribs = [];
   for (let f = 0; f < 20; f++) {
+    phys.restoreAfterIK();
     contribs = phys.sample(fakeModel, f * (1 / 60), false, []);
+    phys.applyPullReflexAfterIK(fakeModel);
   }
-  assert.ok(contribs.some((c) => c.kind === 'bone' && c.index === 2 && Math.abs(c.angle) > 0.01), '拉扯左腿应输出左膝盖生理层骨骼贡献');
   assert.ok(contribs.some((c) => c.kind === 'bone' && c.index === 7 && Math.abs(c.angle) > 0.002), '拉扯应输出上半身重心微偏贡献');
+  assert.ok(Math.abs(fakeBones.leftKnee.quaternion.x) > 0.02, 'after-IK 应驱动左膝盖骨骼旋转且不被 CCDIK 覆写');
   phys.clearPullReflex();
+  assert.ok(Math.abs(fakeBones.leftKnee.quaternion.x) < 1e-6, 'clearPullReflex 后腿骨旋转必须严格归零');
   const afterClear = phys.sample(fakeModel, 1.0, false, []);
   assert.equal(afterClear.length, 0, 'clearPullReflex 后生理层拉扯骨骼贡献必须严格归零');
+
+  // 7. 屏幕折线投影 1:1 卷边映射 + 袜口横条 uniform 校验
+  const { projectScreenPointToPolylineRatio } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-hosiery-extras.mjs')).href
+  );
+  const spine2d = [[100, 500], [120, 300], [140, 100]]; // 脚踝(y=500) -> 袜口(y=100)
+  assert.ok(Math.abs(projectScreenPointToPolylineRatio(spine2d, 120, 300) - 0.5) < 1e-4);
+  assert.ok(Math.abs(projectScreenPointToPolylineRatio(spine2d, 140, 80) - 1.0) < 1e-4);
+  assert.ok(Math.abs(projectScreenPointToPolylineRatio(spine2d, 100, 550) - 0.0) < 1e-4);
+
+  const { createFabricPbrMaterial } = await import(
+    pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-material-layers.mjs')).href
+  );
+  const mat = createFabricPbrMaterial(THREE);
+  assert.equal(mat.uniforms.uCuffV.value, 1.0);
+  assert.equal(mat.uniforms.uRolled.value, 0.0);
+  mat.dispose();
 });

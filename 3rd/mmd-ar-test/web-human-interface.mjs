@@ -326,6 +326,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         if (driving && !interactiveIK.isPhysicsEnabled()) {
             stop(); warning = interactiveIK.getState().reason; wake(); return;
         }
+        physiology.applyPullReflexAfterIK(model);
         // 人体代理在物理世界处理自身碰撞；原几何手臂避让不能再覆写同一批身体骨骼。
         if (interactiveIK.isPhysicsEnabled()) return;
         armAvoidance.apply(model, physics, delta, armAvoidanceEnabled, { paused: helperBound?.enabled.physics === false });
@@ -342,7 +343,7 @@ export function createHumanInterfaceElement({ getMesh, getHelper, getProfile, ge
         if (paused && !suspended) { stop(); gaze.reset(); clearInteractiveIK(); }
         suspended = paused;
         frameDelta = Math.max(0, Math.min(0.1, delta));
-        armAvoidance.restore(); interactiveIK.restore(); mixer.restore();
+        armAvoidance.restore(); interactiveIK.restore(); physiology.restoreAfterIK(); mixer.restore();
         if (!paused) mixer.advance(delta);
         if (helper !== helperBound) {
             detach();
