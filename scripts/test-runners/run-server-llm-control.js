@@ -17,7 +17,7 @@ async function until(predicate, timeout = 90000) {
 function request(route, body, onData) {
     return new Promise((resolve, reject) => {
         const req = https.request(new URL(route, base), { method: body ? 'POST' : 'GET', rejectUnauthorized: false,
-            headers: { 'Content-Type': 'application/json', 'X-AASC-Display-Id': '@server-gpu' } }, res => {
+            headers: { 'Content-Type': 'application/json', 'X-AASC-Display-Id': 'server-gpu' } }, res => {
             let raw = ''; res.setEncoding('utf8');
             res.on('data', value => { raw += value; onData?.(raw); });
             res.on('end', () => { try { resolve({ status: res.statusCode, data: onData ? raw : JSON.parse(raw) }); } catch (error) { reject(error); } });
@@ -49,7 +49,7 @@ async function main() {
     };
     const ready = async enabled => {
         const value = await request('/v1/models'); assert.equal(value.status, 200, '需要已运行的llm-server任务');
-        return value.data.data.find(item => item.id === MODEL_ID)?.metadata.readyDisplayIds.includes('@server-gpu') === enabled;
+        return value.data.data.find(item => item.id === MODEL_ID)?.metadata.readyDisplayIds.includes('server-gpu') === enabled;
     };
     const payload = content => ({ model: MODEL_ID, messages: [{ role: 'user', content }], max_tokens: 64, enable_thinking: false });
     try {

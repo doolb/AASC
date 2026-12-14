@@ -37,11 +37,11 @@ test('正式ASR HTTP处理器对服务端和设备使用同一multipart契约，
     try {
         const local = await recognize(); preference = 'display'; const remote = await recognize();
         assert.equal(local.code, 200); assert.equal(remote.code, 200);
-        assert.equal(local.value.executorId, '@server-gpu'); assert.equal(remote.value.executorId, 'b');
+        assert.equal(local.value.executorId, 'server-gpu'); assert.equal(remote.value.executorId, 'b');
         assert.equal(local.value.text, remote.value.text); assert.equal(local.value.asrElapsedMs, remote.value.asrElapsedMs);
         assert.ok(received.every(value => value.context.displayId === 'a' && value.audio.equals(Buffer.from('同一音频'))));
         assert.deepEqual(processed.map(value => value.id), ['a', 'a']);
-        deviceEnabled = false; const fallback = await recognize(); assert.equal(fallback.value.executorId, '@server-gpu');
+        deviceEnabled = false; const fallback = await recognize(); assert.equal(fallback.value.executorId, 'server-gpu');
         serverReady = false; const unavailable = await recognize(); assert.equal(unavailable.code, 503);
         assert.match(unavailable.value.message, /没有已启用且就绪/);
     } finally { listener.closeAllConnections(); await new Promise(resolve => listener.close(resolve)); }

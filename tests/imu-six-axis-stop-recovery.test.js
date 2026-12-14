@@ -140,3 +140,27 @@ test('快停诊断白名单、时间范围、旧帧兼容且profile开关校验'
     const withExtra = normalizeFrame({ ...frame, stopRecovery: { ...frame.stopRecovery, extra: 'ignore' } });
     assert.equal(Object.hasOwn(withExtra.stopRecovery, 'extra'), false);
 });
+
+test('已学手持噪声下减速停稳能触发快停，不再被过严门槛阻断', async () => {
+    const [{ ImuEngine }, { FixedLagDenoiser }] = await modules;
+    const hz = 50;
+    const p = { ...profile, stopRecoveryEnabled: true, denoiseLagMs: 300 };
+    const seed = { ...new ImuEngine(p).rawSnapshot(), quaternion: [0, 0, 0, 1], velocity: [1, 0, 0],
+        restNoise: { gyroMean: [0, 0, 0], gyroDeviation: [0.02, 0.02, 0.015], forceVariation: 0.12, sampleCount: 150, sampleRateHz: hz } };
+    const d = new FixedLagDenoiser(); d.reset(seed);
+    const outputs = [];
+    for (let i = 0; i <= hz * 2; i += 1) {
+        const time = i / hz;
+        const sign = i % 2 ? 1 : -1;
+        const baseA = brake(time);
+        const a = [baseA[0] + sign * 0.08, baseA[1] + sign * 0.04, baseA[2]];
+        const gyro = [sign * 0.02, -sign * 0.015, sign * 0.01];
+        const frame = { ...seed, time, rawAccel: [a[0], 9.80665 + a[1], a[2]], rawGyro: gyro };
+        d.push(frame, a, gyro, false);
+        if (d.lastOutputTime !== null) outputs.push(structuredClone(d.frame));
+    }
+    const first = outputs.find(f => f.stopRecovery.active);
+    assert.ok(first, '已学手持噪声下减速后停稳应能触发快停');
+    assert.equal(first.stopRecovery.source, 'future');
+    assert.deepEqual(d.frame.velocity, [0, 0, 0]);
+});

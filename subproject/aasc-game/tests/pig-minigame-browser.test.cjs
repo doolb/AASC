@@ -101,7 +101,7 @@ test('真实 WebGL 小游戏自动继续、切关过渡/取消、环境、暂停
     assert.equal(reduced.particles, 0); assert.ok(reduced.scales.every(scale => scale === 1));
     await fs.writeFile(path.join(evidence, 'motion.json'), JSON.stringify({ motion, reduced, errors }, null, 2));
     assert.deepEqual(await page.evaluate(() => [location.href, savedRenderer === __mituMini.renderer, savedCamera === __mituMini.camera, savedCanvas === document.querySelector('canvas'), document.querySelectorAll('canvas').length]), [url, true, true, true, 1]);
-    await click('看广告 · 解锁答案'); assert.equal(await page.evaluate(() => __mituMini.getState().answerUnlocked), false);
+    assert.equal(await page.evaluate(() => __mituMini.controls().some(item => /广告|答案/.test(item.label))), false);
     await click('Ⅱ 暂停'); assert.equal(await page.evaluate(() => __mituMini.getState().paused), true);
     const pausedTheme = await page.evaluate(() => ({ phase: __mituMini.diagnostics().environment.dayPhase, renders: __mituMini.diagnostics().uiTheme.renders }));
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 800)));

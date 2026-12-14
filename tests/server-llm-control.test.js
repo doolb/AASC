@@ -19,7 +19,7 @@ test('旧执行器晚到ready在关闭和重新启用后均不能覆盖新代次
     const end = source.indexOf("const { createServerLlmConfig }", start);
     const emitters = [], received = []; let enabled = true;
     const context = { ANDROID_NODE_POLICY: { enabled: false }, config: { get: () => enabled },
-        llmModelManifestService: { getModelDirectory: () => '/model' }, DESKTOP_GPU_MODEL_ID: 'm', LOCAL_GPU_ID: '@server-gpu',
+        llmModelManifestService: { getModelDirectory: () => '/model' }, DESKTOP_GPU_MODEL_ID: 'm', LOCAL_GPU_ID: 'server-gpu',
         DesktopLlmExecutor: class { constructor(value) { emitters.push(value.emit); } start() { return Promise.resolve(); } },
         llmGatewayService: { handleDisplayMessage: (_, value) => received.push(value) },
         llmRouter: { getDisplayStatus: () => ({ ready: true }) }, broadcastToControls() {}, logError() {} };
@@ -63,13 +63,13 @@ test('LLM禁用时保留使用计数；恢复只启动一个执行器，无网�
 });
 
 test('关闭只结束本机在途请求，下一请求仍可路由其他设备', async () => {
-    const router = new LlmRouter({ preferredDisplayId: '@server-gpu' });
-    for (const id of ['@server-gpu', 'phone']) router.registerDisplay(id, { ready: true, supported: true, selectedModelId: 'model' });
+    const router = new LlmRouter({ preferredDisplayId: 'server-gpu' });
+    for (const id of ['server-gpu', 'phone']) router.registerDisplay(id, { ready: true, supported: true, selectedModelId: 'model' });
     const sent = [];
     const gateway = new LlmGatewayService({ router, sendToDisplay: (id, message) => { sent.push({ id, message }); return true; } });
     const first = gateway.startRequest({ requestId: 'first', modelId: 'model', payload: {} });
     const failed = assert.rejects(first.promise, { code: 'LLM_TARGET_UNAVAILABLE' });
-    gateway.handleDisplayDisconnect('@server-gpu'); await failed;
+    gateway.handleDisplayDisconnect('server-gpu'); await failed;
     const second = gateway.startRequest({ requestId: 'second', modelId: 'model', payload: {} });
     assert.equal(sent.at(-1).id, 'phone');
     gateway.handleDisplayMessage('phone', { type: 'llm.completed', requestId: 'second', text: 'ok' });

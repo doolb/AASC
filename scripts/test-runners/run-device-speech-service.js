@@ -124,7 +124,7 @@ async function main() {
         });
         await record('来源设备关闭后同一HTTP接口改派服务端GPU', async () => {
             await until(async () => { const value = (await request('/api/asr/status')).data; return value.ready; });
-            const value = await recognize(); assert.equal(value.executorId, '@server-gpu'); return value;
+            const value = await recognize(); assert.equal(value.executorId, 'server-gpu'); return value;
         });
         await record('DeX重启保持设备关闭且不重新准备模型', async () => {
             controller.statuses.delete(displayId);

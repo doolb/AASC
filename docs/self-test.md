@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## Android 动画 WebP VP8 硬解（2026-12-11）
+
+`TMPDIR=/dev/shm node --test tests/display-playlist-image-preload.test.js tests/display-webp-vp8.test.js tests/playlist-app-service.test.js` 22 项通过；覆盖 VP8 帧无重编码、局部帧和无损拒绝、浏览器能力判定、解码出错回退及切换垫帧。SM-N9500 的 WebView 实际播放中日志确认 `OMX.qcom.video.decoder.vp8`，5 秒窗口 `totalVideoFrames` 增加 303、`droppedVideoFrames` 增加 64；该样本约 61 fps，仍有丢帧。色度逐帧比对、其他机型和功耗未验证。源文件未转换，服务包待更新。
+
 ## 桌面 LLM 原图与多模态位置（2026-12-04）
 
 `npm run test:gpu-inference` 24/24，`npm run test:server-llm-control` 6/6；`npm run test:gpu-inference:host -- --build --llm-only` 8/8，覆盖正方/横/竖图、WebP、多图、错误恢复和纯文本。真实矩形 GPU 视觉特征与 CPU 参考余弦最低 0.999999924。真实网关以流式 WebP 验证 Page Assist 使用的请求结构；实际扩展 UI 待验收。

@@ -47,7 +47,34 @@
 - 五张负样本包含未击碎结晶、三张拾取回执及领奖后的日常页，均未识别为采集提示。两个已识别状态输出的可点击项为空。
 - `nav-check` 通过。`npm test -- test/recognition/navigation-page-recognizer.test.js test/integration/package-step.test.js test/runtime/navigation-runtime.test.js` 共 28 项通过，`npm run build` 通过。
 
+## 应龙关地图短步试跑（2026-12-07）
+
+- Windows 双地标配准得到岩坡至路网内四个落脚点。HIE 按新位置规划并自动执行两步，最终距起点 1.44 地图像素，返回 `target-reached`。
+- `nav-map-build` 生成 revision 2，11 个网格保持连通，新增 3 个路网内读点。存储后验证矿点双向可达，岩坡单向样本起点仍返回 `start-outside-navmesh`。当前试跑未采到带步中峰值的回退帧。
+- 独立往返试跑中，初次地标匹配失败只触发重抓。程序随后完成双向共 12 步并自动停步。revision 3 保留 11 个已知可通行网格，重读后对两个末帧验证到达，双向路径均通过。
+
 ## 应龙关采集提示的模板与 OCR 联合确认（2026-12-07）
 
 - 通过 Agent CLI 回放现场新 JPEG 的萤壳虫和矿石击碎后 PNG 的中黯石，均返回 `confirmed`，并携带模板边界及文字证据。未击碎矿石、萤壳虫拾取回执及日常页均返回 `absent`。
 - 新增 5 项测试覆盖模板歧义、OCR 矛盾和异常、图片尺寸与同帧裁剪。HIE 相关共 33 项通过、导航包校验和构建通过。AASC Agent 全量 59 项通过。
+
+## 云游戏导航整理与页面识别（2026-12-01）
+
+- `npm test -- test/recognition/navigation-page-recognizer.test.js`：5项通过。覆盖六包解析、五包真实内嵌模板匹配、候选歧义、缺失/禁用素材、全部标记约束、去重及按钮作用域、异常传播、WorldStateStore接入。
+- `npm run nav-observe -- data/packages/cloud-huanta-daily.nav.md /tmp/aasc-hie-mia-marker.png`：使用现有米娅标题模板作样本，返回mia、约0.99999988置信度；仅验证识别接线，不代表动态完整截图已验收。
+- `npm run build`：通过。
+- `npm test`：220项中218通过，2项失败为王者测试，分别缺失 `data/datasets/honor-of-kings/manifest.jsonl` 及旧测试要求王者内嵌assets数量大于0。该包当前assets为0；本次未修改范围外文件或放宽断言。
+- 设备端日常操作、手机到Windows缩放、游戏版本变化、未知广告落地页仍待实机采样验证。
+# 2026-12-02 历史截图页面识别
+
+- 异环环期赠礼、幻塔七日签到、终末地通行证任务的历史原图分别识别为 `event-period-gift`、`welfare-signin`、`pass-tasks`；异环集市分福与幻塔通行证原图未误认，终末地日常原图仍识别为 `daily`。三包 `nav-check` 无诊断。
+- 正样本也是模板来源，仅验证接线，不证明泛化；活动、版本、其他分辨率和实际执行待实机验证。
+
+2026-12-02 动作素材：异环 `guide-intro`、幻塔 `welfare-signin`、终末地 `pass-tasks` 历史原图均识别对应入口按钮；异环每日已领奖截图识别为 `daily`。三包 `nav-check` 通过，未执行点击。
+
+2026-12-02 包单步执行：`npm test -- test/integration/package-step.test.js test/runtime/navigation-runtime.test.js test/recognition/navigation-page-recognizer.test.js` 共 28 项通过；`npm run build` 通过。仅模拟设备，不代表实际游戏动作或跨设备适配通过。
+
+
+2026-12-11 无限暖暖导航知识同步：`npm run nav-check -- --file data/packages/netease-cloud-infinity-nikki.nav.md` 无诊断，`npm run build` 通过；导航识别测试通过。资源与识别两组共 7 通过、1 失败，失败为现有王者导航包内嵌资源数为 0，而测试要求大于 0；暖暖包实际加载 18 个资源、8 条知识。未实机验证自动识别或执行。
+
+- 2026-12-11：五个云游戏和广告导航包分别执行 `npm run nav-check -- --file ...` 均无诊断。`navigation-data-service.test.js` 通过；`navigation-package-assets.test.js` 的既有王者荣耀包素材数量断言失败：该包当前解析素材为 0，暖暖为 18、旧幻塔 weekly 为 9；与本次五包无关。本次未做设备端中层自动闭环验证。

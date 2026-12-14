@@ -43,6 +43,9 @@ test('URL 列表保留顺序、类型及查询参数，并整体拒绝无效项'
     assert.throws(() => manager.buildFromUrls([]), /数量/);
     assert.throws(() => manager.buildFromUrls([{ url: 'https://example.com/', mediaType: 'unknown' }]), /媒体类型/);
     assert.throws(() => manager.buildFromUrls([{ url: 'https://example.com/', mediaType: 'text', format: 'html' }]), /格式/);
+    const fallback = 'http://192.168.1.39:3089/api/proxy?url=https%3A%2F%2Fexample.com%2Fa.webp';
+    assert.equal(manager.buildFromUrls([{ url: 'https://example.com/a.webp', fallbackUrl: fallback, mediaType: 'image' }])[0].fallbackUrl, fallback);
+    assert.throws(() => manager.buildFromUrls([{ url: 'https://example.com/a.webp', fallbackUrl: 'file:///etc/passwd', mediaType: 'image' }]), /备用地址/);
 });
 
 const htmlTree = {

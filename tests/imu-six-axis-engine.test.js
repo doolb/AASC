@@ -511,3 +511,58 @@ test('噪声学习保留与失效明确，超大噪声仍可设置死区但不�
     assert.ok(engine.profile.gyroDeadZone > 1, '死区仍允许高噪声数值'); assert.equal(engine.restNoise, null);
     assert.match(engine.deadzoneMessage, /未启用静稳噪声学习/);
 });
+
+test('APK观察端持续水平加速不被误判为静稳，4米理想平移保持准确', async () => {
+    const [{ ImuEngine, GRAVITY }] = await modules;
+    const engine = new ImuEngine({ remoteAutoRest: true, denoiseEnabled: true, denoiseLagMs: 300 });
+    const hz = 50;
+    let restAt49 = null, velocityAt49 = null;
+    for (let i = 0; i <= hz * 10; i += 1) {
+        const time = i / hz;
+        const ax = time >= 3 && time < 5 ? 1 : time >= 5 && time < 7 ? -1 : 0;
+        engine.push({ time, accelBeforeTime: time, accelAfterTime: time, kind: 'gravity',
+            gyro: [0, 0, 0], accel: [ax, 0, GRAVITY] });
+        if (i === Math.round(4.9 * hz)) {
+            restAt49 = engine.remoteRestActive;
+            velocityAt49 = engine.snapshot().velocity[0];
+        }
+    }
+    const end = engine.snapshot();
+    assert.equal(restAt49, false, '持续水平加速期间不能误判为静稳');
+    assert.ok(velocityAt49 > 1.2, `持续加速中输出速度过低: ${velocityAt49}`);
+    assert.ok(Math.abs(end.position[0] - 4) < 0.25, `理想4米平移水平误差过大: ${end.position[0]}`);
+    assert.ok(Math.abs(end.position[1]) < 0.05, `持续水平加速不应污染重力导致竖直漂移: ${end.position[1]}`);
+    assert.equal(end.velocity[0], 0, '动作结束后静置应清零速度');
+});
+
+test('APK观察端无磁力计时独立重力纠偏与在线零偏抑制倾斜漂移，不破坏显式gyroBias契约', async () => {
+    const [{ ImuEngine, GRAVITY }, , { Quaternion, Vector3 }] = await modules;
+    const hz = 50, bias = [0.015, -0.012, 0.008];
+    const engine = new ImuEngine({ remoteAutoRest: true, magneticAssist: false, gyroDeadZone: 0.0035, accelDeadZone: 0 });
+    engine.push({ time: 0, kind: 'gravity', gyro: bias, accel: [0, 0, GRAVITY] });
+    engine.beginDeadzoneCalibration();
+    for (let i = 1; i <= hz * 3 + 10 && engine.deadzoneCalibration; i += 1) {
+        engine.push({ time: i / hz, kind: 'gravity', gyro: bias, accel: [0, 0, GRAVITY] });
+    }
+    assert.deepEqual(engine.gyroBias, [0, 0, 0], '3秒死区校准仍不修改用户显式gyroBias');
+    assert.equal(engine.gyroCalibrated, false);
+    const startIndex = engine.samples;
+    for (let i = 0; i < hz * 10; i += 1) {
+        engine.push({ time: (startIndex + i) / hz, kind: 'gravity', gyro: bias, accel: [0, 0, GRAVITY] });
+    }
+    assert.ok(engine.snapshot().gravityDirectionErrorDegrees < 0.1, '在线零偏应抑制倾斜漂移');
+    assert.ok(engine.p.length() < 0.05, `零偏不应引发持续位移漂移: ${engine.p.length()}`);
+
+    // 未做死区校准且关闭磁力计时，独立低动态重力纠偏也应能缓慢拉回小幅倾斜误差。
+    const tiltOnly = new ImuEngine({ remoteAutoRest: true, magneticAssist: false, gyroDeadZone: 0, accelDeadZone: 0 });
+    tiltOnly.push({ time: 0, kind: 'gravity', gyro: [0, 0, 0], accel: [0, 0, GRAVITY] });
+    tiltOnly.q.premultiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.04));
+    for (let i = 1; i <= hz * 10; i += 1) {
+        // 注入微量旋转避免触发remoteRest，专门验证非静稳低动态下的独立重力纠偏。
+        const yawRate = 0.06;
+        tiltOnly.push({ time: i / hz, kind: 'gravity', gyro: [0, 0, yawRate], accel: [0, 0, GRAVITY] });
+    }
+    assert.equal(tiltOnly.remoteRestActive, false);
+    assert.ok(tiltOnly.snapshot().gravityDirectionErrorDegrees < 0.3,
+        `独立低动态重力纠偏应收敛倾斜残差: ${tiltOnly.snapshot().gravityDirectionErrorDegrees}`);
+});

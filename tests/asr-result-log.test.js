@@ -80,7 +80,7 @@ test('控制端提供默认开启的 ASR/声纹详细日志开关并接入配置
     assert.match(server, /voiceprint\.asrResultDetailLog/u);
     assert.match(server, /formatAsrResultLog\(\s*logData,/u);
     assert.match(server, /formatAsrResultLog\(\s*\{\s*requestId,\s*\.\.\.result\s*\},/u);
-    assert.match(server, /source:\s*'server:@server-gpu'/u);
+    assert.match(server, /source:\s*'server:server-gpu'/u);
     assert.match(server, /log\('WS',\s*logMessage/u);
     assert.match(config, /asrResultDetailLog:\s*true/u);
 });

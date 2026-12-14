@@ -33,6 +33,17 @@ function createFakeImageFactory() {
     return { created, factory };
 }
 
+test('动画 WebP 的显示副本持续循环并保留原始数据', async () => {
+    const input = Buffer.from('UklGRoYAAABXRUJQVlA4WAoAAAACAAAAHwAAFwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAB8AABcAABgBAAJWUDhMEAAAAC8fwAUABxD9L0T/AxHR/wBBTk1GKgAAAAAAAAAAAB8AABcAAKQBAABWUDhMEQAAAC8fwAUAB1CQQvS//4GI6H8AAA==', 'base64');
+    const offset = input.indexOf('ANIM') + 12;
+    input.writeUInt16LE(1, offset);
+    const output = DisplayImagePreloader.prepareWebP(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
+    const result = Buffer.from(await output.blob.arrayBuffer());
+    assert.equal(input.readUInt16LE(offset), 1);
+    assert.equal(result.readUInt16LE(offset), 0);
+    assert.equal(output.duration, 700);
+});
+
 test('DisplayImagePreloader 预加载命中与 fallbackUrl 回退复用', async () => {
     const { created, factory } = createFakeImageFactory();
     const controller = DisplayImagePreloader.createController({ createImage: factory });
@@ -178,6 +189,8 @@ test('真实浏览器：批量外部 no-store 图片预加载与切换期间不�
     const img2 = createSolidPng(80, 50, [40, 180, 70]);
     const img3 = createSolidPng(60, 90, [40, 90, 230]);
     const img4 = createSolidPng(100, 100, [230, 180, 30]);
+    // 无限循环的两帧 WebP，红帧 280ms，蓝帧 420ms。
+    const animation = Buffer.from('UklGRoYAAABXRUJQVlA4WAoAAAACAAAAHwAAFwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAB8AABcAABgBAAJWUDhMEAAAAC8fwAUABxD9L0T/AxHR/wBBTk1GKgAAAAAAAAAAAB8AABcAAKQBAABWUDhMEQAAAC8fwAUAB1CQQvS//4GI6H8AAA==', 'base64');
 
     const app = express();
     const requestLog = [];
@@ -190,14 +203,15 @@ test('真实浏览器：批量外部 no-store 图片预加载与切换期间不�
             res.status(404).end();
             return;
         }
-        const map = { '1.png': img1, '2.png': img2, '3.png': img3, '4.png': img4 };
+        const fullWebp = require('node:fs').readFileSync('tests/fixtures/animated-vp8-full.webp');
+        const map = { '1.png': img1, '2.png': img2, '3.png': img3, '4.png': img4, 'anim.webp': animation, 'full.webp': fullWebp };
         const buf = map[name];
         if (!buf) {
             res.status(404).end();
             return;
         }
         res.setHeader('Cache-Control', 'no-store');
-        res.type('image/png').send(buf);
+        res.type(name.endsWith('.webp') ? 'image/webp' : 'image/png').send(buf);
     });
     app.get('/tiny.mp4', (_req, res) => res.status(200).type('video/mp4').send(Buffer.alloc(0)));
     app.use(express.static('src/apps/web-mediacenter/ui/public'));
@@ -228,6 +242,7 @@ test('真实浏览器：批量外部 no-store 图片预加载与切换期间不�
         await page.waitForFunction(() => Boolean(window.DisplayImagePreloader), { timeout: 5000 });
         await new Promise(resolve => setTimeout(resolve, 150));
         assert.ok(displaySocket, 'WebSocket 应已连接');
+        displaySocket.send(JSON.stringify({ type: 'control', action: 'sleepSettings', value: { enabled: false } }));
 
         // 启动每帧可见性哨兵：在第一张图片显示之后，切图期间绝不允许 img 与 hold 同时不可见或无尺寸
         await page.evaluate(() => {
@@ -370,6 +385,80 @@ test('真实浏览器：批量外部 no-store 图片预加载与切换期间不�
         }));
         assert.equal(videoState.imgDisplay, 'none');
         assert.equal(videoState.holdDisplay, 'none');
+
+        // WebP 复用在途预加载。整轮结束后用实际屏幕像素验证动画再次开始，再验证切项时间。
+        await page.evaluate(() => {
+            window.__webpImageLoads = {};
+            document.getElementById('mediaImage').addEventListener('load', event => {
+                window.__webpImageLoads[event.target.naturalWidth] = performance.now();
+            });
+        });
+        displaySocket.send(JSON.stringify({
+            type: 'playlistStart',
+            listId: 'pl-webp',
+            interval: 0.65,
+            loop: false,
+            playlist: [
+                { url: `${base}/ext/1.png`, mediaType: 'image' },
+                { url: 'http://127.0.0.1:1/api/proxy?url=https%3A%2F%2Fexample.test%2Fanim.webp', fallbackUrl: `${base}/ext/anim.webp?delay=850`, mediaType: 'image' },
+                { url: `${base}/ext/3.png`, mediaType: 'image' }
+            ]
+        }));
+        await page.waitForFunction(() => {
+            const img = document.getElementById('mediaImage');
+            return img.naturalWidth === 32 && img.style.visibility !== 'hidden'
+                && performance.now() - window.__webpImageLoads[32] >= 820;
+        }, { timeout: 6000 });
+        const screenshot = await page.screenshot({ encoding: 'base64', clip: { x: 400, y: 300, width: 1, height: 1 } });
+        const pixel = await page.evaluate(async base64 => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${base64}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            context.drawImage(image, 0, 0);
+            return Array.from(context.getImageData(0, 0, 1, 1).data);
+        }, screenshot);
+        assert.ok(pixel[0] > 220 && pixel[2] < 50, `等待间隔期间应重新播放红色首帧，实际像素: ${pixel}`);
+        await page.waitForFunction(() => Boolean(window.__webpImageLoads[60]), { timeout: 4000 });
+        const elapsed = await page.evaluate(() => window.__webpImageLoads[60] - window.__webpImageLoads[32]);
+        assert.ok(elapsed >= 1340, `应至少等待 700ms 动画和 650ms 间隔，实际: ${elapsed}ms`);
+        assert.equal(requestLog.filter(name => name === 'anim.webp').length, 1);
+
+        // 模拟 Android 能力声明，验证全帧 VP8 使用视频元素且切出后恢复普通图片。
+        await page.evaluate(() => {
+            window.NativeDisplay = { isWallpaperActive: () => false };
+            Object.defineProperty(navigator, 'mediaCapabilities', { configurable: true, value: { decodingInfo: async () => ({ supported: true, powerEfficient: true }) } });
+        });
+        displaySocket.send(JSON.stringify({ type: 'playlistStart', listId: 'pl-vp8-hard', interval: 30, loop: false, playlist: [
+            { url: `${base}/ext/full.webp`, mediaType: 'image' }, { url: `${base}/ext/1.png`, mediaType: 'image' }
+        ] }));
+        await page.waitForFunction(() => {
+            const video = document.getElementById('mediaVideo'), img = document.getElementById('mediaImage');
+            return video.style.display === 'block' && video.style.visibility !== 'hidden' && video.videoWidth === 32 && img.style.display === 'none';
+        }, { timeout: 8000 });
+        assert.equal(await page.evaluate(() => document.getElementById('mediaVideo').muted), true);
+        await page.evaluate(() => document.getElementById('mediaVideo').dispatchEvent(new Event('error')));
+        await page.waitForFunction(() => typeof playlistState !== 'undefined' && playlistState?.listId === 'pl-vp8-hard' && document.getElementById('mediaImage').naturalWidth === 32 && document.getElementById('mediaImage').style.display === 'block', { timeout: 5000 });
+        assert.equal(await page.evaluate(() => document.getElementById('mediaVideo').muted), false);
+        displaySocket.send(JSON.stringify({ type: 'playlistControl', action: 'next' }));
+        await page.waitForFunction(() => document.getElementById('mediaImage').naturalWidth === 40 && document.getElementById('mediaImage').style.display === 'block', { timeout: 5000 });
+        assert.equal(await page.evaluate(() => document.getElementById('mediaVideo').muted), false);
+        displaySocket.send(JSON.stringify({ type: 'playlistStart', listId: 'pl-vp8-switch', interval: 30, loop: false, playlist: [
+            { url: `${base}/ext/full.webp`, mediaType: 'image' }, { url: `${base}/ext/2.png?delay=500`, mediaType: 'image' }
+        ] }));
+        await page.waitForFunction(() => document.getElementById('mediaVideo').style.display === 'block' && document.getElementById('mediaVideo').style.visibility !== 'hidden', { timeout: 8000 });
+        displaySocket.send(JSON.stringify({ type: 'playlistControl', action: 'next' }));
+        await page.waitForFunction(() => document.getElementById('mediaImageHold').style.display === 'block', { timeout: 3000 });
+        await page.waitForFunction(() => document.getElementById('mediaImage').naturalWidth === 80 && document.getElementById('mediaImageHold').style.display === 'none', { timeout: 5000 });
+        await page.evaluate(() => { navigator.mediaCapabilities.decodingInfo = async () => ({ supported: true, powerEfficient: false }); });
+        displaySocket.send(JSON.stringify({ type: 'playlistStart', listId: 'pl-vp8-no-hardware', interval: 30, loop: false, playlist: [{ url: `${base}/ext/full.webp`, mediaType: 'image' }] }));
+        await page.waitForFunction(() => typeof playlistState !== 'undefined' && playlistState?.listId === 'pl-vp8-no-hardware' && document.getElementById('mediaImage').naturalWidth === 32 && document.getElementById('mediaImage').style.display === 'block', { timeout: 5000 });
+        assert.notEqual(await page.evaluate(() => document.getElementById('mediaVideo').style.display), 'block');
+        await page.evaluate(() => { window.NativeDisplay.isWallpaperActive = () => true; navigator.mediaCapabilities.decodingInfo = async () => ({ supported: true, powerEfficient: true }); });
+        displaySocket.send(JSON.stringify({ type: 'playlistStart', listId: 'pl-vp8-wallpaper', interval: 30, loop: false, playlist: [{ url: `${base}/ext/full.webp`, mediaType: 'image' }] }));
+        await page.waitForFunction(() => typeof playlistState !== 'undefined' && playlistState?.listId === 'pl-vp8-wallpaper' && document.getElementById('mediaImage').naturalWidth === 32 && document.getElementById('mediaImage').style.display === 'block', { timeout: 5000 });
+        assert.notEqual(await page.evaluate(() => document.getElementById('mediaVideo').style.display), 'block');
     } finally {
         await browser.close();
         wss.close();

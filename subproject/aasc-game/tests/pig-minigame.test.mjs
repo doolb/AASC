@@ -13,9 +13,23 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 const disabled = { available: () => false, watch: async () => ({ completed: false }) };
 function fixture(options = {}) {
     const storage = options.storage || memory();
-    const session = createSession({ levels: options.levels || [level, trap], storage, ads: options.ads || disabled, transitionLevel: options.transitionLevel });
+    const session = createSession({ levels: options.levels || [level, trap], storage, ads: options.ads || disabled, answerEnabled: options.answerEnabled ?? true, transitionLevel: options.transitionLevel });
     session.start(); return { session, storage };
 }
+
+test('上架版禁用答案和广告，并保留已有解锁记录', async () => {
+    const storage = memory();
+    const original = fixture({ storage, ads: { available: () => true, watch: async () => ({ completed: true }) } }).session;
+    assert.equal(await original.requestAnswer(), true);
+    const saved = JSON.parse(storage.get(SAVE_KEY)).unlocks;
+    let calls = 0;
+    const session = fixture({ storage, answerEnabled: false, ads: { available: () => { calls++; return true; }, watch: async () => { calls++; } } }).session;
+    assert.equal(await session.requestAnswer(), false);
+    assert.equal(session.openAnswer(), false);
+    session.save();
+    assert.equal(calls, 0);
+    assert.deepEqual(JSON.parse(storage.get(SAVE_KEY)).unlocks, saved);
+});
 
 test('新版 108 关参考步骤全部校验，缺答案关卡单独标记', async () => {
     const dir = new URL('../web/pig-level/', import.meta.url), files = (await fs.readdir(dir)).filter(name => /^level-\d+\.json$/.test(name));

@@ -11,7 +11,7 @@ function harness() {
     let serverReady = true, preference = 'server';
     const router = createAsrExecutorRouter({ displays, enabled: display => display.state.gpuInference.enabled,
         prefer: () => preference, requiresVoiceprint: context => context.voiceprint === true,
-        server: { ready: () => serverReady, recognize: async (audio, context) => { calls.push({ id: '@server-gpu', audio, context }); return { text: '你好', asrElapsedMs: 12 }; } },
+        server: { ready: () => serverReady, recognize: async (audio, context) => { calls.push({ id: 'server-gpu', audio, context }); return { text: '你好', asrElapsedMs: 12 }; } },
         executeDisplay: async (target, audio, context) => { calls.push({ id: target.id, audio, context }); return { text: '你好', asrElapsedMs: 12 }; }
     });
     return { router, displays, calls, server: value => { serverReady = value; }, prefer: value => { preference = value; } };
@@ -20,18 +20,18 @@ test('同一请求可由服务端或其他设备执行，始终保留录音来�
     const h = harness(); const audio = Buffer.from('相同音频'); const context = { displayId: 'a', voiceprint: true };
     const local = await h.router.recognize(audio, context); h.prefer('display');
     const remote = await h.router.recognize(audio, context);
-    assert.equal(local.executorId, '@server-gpu'); assert.equal(remote.executorId, 'b'); assert.equal(remote.text, local.text);
+    assert.equal(local.executorId, 'server-gpu'); assert.equal(remote.executorId, 'b'); assert.equal(remote.text, local.text);
     assert.ok(h.calls.every(call => call.context.displayId === 'a' && call.audio === audio));
 });
 test('关闭设备即便伪报ready也不能领取请求', () => {
     const h = harness(); h.prefer('display'); assert.equal(h.router.select({}).id, 'b');
     h.displays.get('b').state.gpuInference.enabled = false;
-    assert.equal(h.router.select({}).id, '@server-gpu');
+    assert.equal(h.router.select({}).id, 'server-gpu');
 });
 test('首选服务端未就绪可由设备执行，首选设备离线可用服务端', () => {
     const h = harness(); h.server(false); assert.equal(h.router.select({}).id, 'b');
     h.server(true); h.prefer('display'); h.displays.get('b').ws.readyState = 3;
-    assert.equal(h.router.select({}).id, '@server-gpu');
+    assert.equal(h.router.select({}).id, 'server-gpu');
 });
 test('排除旧APK、不满足声纹能力或真实引擎未就绪的设备', () => {
     const h = harness(); h.server(false); const b = h.displays.get('b');

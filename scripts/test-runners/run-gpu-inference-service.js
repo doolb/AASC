@@ -77,7 +77,7 @@ async function main() {
         try { const value = await operation(); const row = { name, ok: true, milliseconds: performance.now() - started, value }; results.push(row); console.log(JSON.stringify(row)); }
         catch (error) { results.push({ name, ok: false, error: error.message }); console.error(name, error.message); }
     };
-    const ready = async () => { const response = await request('/v1/models'); return response.data.find(model => model.id === MODEL_ID)?.metadata?.readyDisplayIds.includes('@server-gpu'); };
+    const ready = async () => { const response = await request('/v1/models'); return response.data.find(model => model.id === MODEL_ID)?.metadata?.readyDisplayIds.includes('server-gpu'); };
     await until(ready);
     await record('AASC双控制端权威配置与重连', configPeers);
     const payload = content => ({ model: MODEL_ID, messages: [{ role: 'user', content }], max_tokens: 64, enable_thinking: false });
