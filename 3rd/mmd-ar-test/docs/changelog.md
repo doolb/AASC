@@ -26,6 +26,10 @@
 
 ### 通用 MD 布料与分层材质/液体设计
 
+- ✅ [2026-12-14] 修复毛绒方向歪斜并将丝袜交互音效替换为原 `siwa` 工程本地 WAV 真实采样，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - 修复 `md-siwa-hosiery.mjs` 腿部正交切面基叉乘方向（`fx = rx × axis`），恢复标准右手系与朝外三角面绕序（顶点法线由反向 `-0.9996` 修复为严格朝外），并在 `md-material-layers.mjs` 的 `FUR_SHELL_VERTEX_SHADER` 中对法线显式归一化、按世界垂直方向施加 `h²` 重力垂坠，彻底消除毛绒凹陷与歪斜；
+  - 将原 `siwa` 工程 5 组 24 kHz 16-bit 单声道真实采样预置为本地 WAV（`3rd/mmd-ar-test/md-cloth/audio/{nylon,cotton,heavy,rip,snap}.wav`，共 216 KB），重写 `md-cloth-audio.mjs` 完整还原 3-take 随机防重复、`lowpass` 滤波与摩擦/撕裂/弹回包络，并在 `md-cloth-ui.mjs` 按材质自动区分 `cotton`/`nylon`；
+  - `tests/mmd-ar-md-siwa-hosiery.test.js` 新增朝外法线回归断言，回归测试 **10/10 通过**，公网 SHA-256 全量校验一致。
 - ✅ [2026-12-14] 新增 MD 布料与表面液体 WASM SIMD / Scalar 双版本加速内核与实时丝袜运算耗时面板，并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
   - 新增 `3rd/mmd-ar-test/md-cloth/wasm/md_cloth_simd.cpp`、`build.sh`（零 libc 依赖编译生成 `md-cloth-simd.wasm` 6.6 KB 与 `md-cloth-scalar.wasm` 4.1 KB）与 `md-cloth-wasm.mjs`；
   - 接入 `md-surface-flow.mjs`（96×144 液体三通道步进 + 蒸发 + RGBA 打包批量 SIMD 化，稳态 **3.8×** 提速，60 帧耗时 305 ms → 80 ms）、`md-siwa-hosiery.mjs`（Rest Surface 蒙皮同步与局部 XPBD 边约束）与 `md-cloth-solver.mjs`（通用 MD XPBD 约束组）；

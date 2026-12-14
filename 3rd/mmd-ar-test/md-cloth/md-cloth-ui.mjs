@@ -1169,7 +1169,11 @@ export function mountMdClothPanel({ button, panel }) {
           const edgeStress = lr?.damageMap?.sampleEdgeStress?.(activeGrab.anchorUv[0], activeGrab.anchorUv[1]) || 0;
           const tearThreshold = Math.max(1e-4, modelHeight * 0.075 * toughness * (1 - 0.45 * edgeStress));
           const tension = Math.max(0, Math.min(1, pullDist / tearThreshold));
-          clothAudio.drag(Math.min(1, Math.hypot(dx, dy) / 140), tension);
+          const matKind = Number(matIdSel.value) === 5 || Number(matIdSel.value) === 3 ? 'cotton' : 'nylon';
+          clothAudio.drag(Math.min(1, Math.hypot(dx, dy) / 140), tension, {
+            denier: Number(denierInput.value),
+            kind: matKind,
+          });
           updateHandHud({
             visible: true,
             x: event.clientX,

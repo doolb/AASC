@@ -1,210 +1,272 @@
-// MMD-AR 丝袜纯 WebAudio 程序化交互音效与移动端触觉震动模块（纯 ESM，零外部音频依赖）
-// 职责：合成拉扯摩擦声（drag）、撕裂破洞声（tear）与松手弹回拍打声（snap），支持开关静音与无音频环境安全回退。
+// MMD-AR 原 Siwa 真实 WAV 采样交互音效与震动模块（纯 ESM，零外链）
+// 职责：加载本地预置的 5 组 24kHz 单声道 16-bit WAV 真实采样（nylon / cotton / heavy / rip / snap，
+// 每组含 3 个随机防重复 take），完整还原原 siwa 工程的摩擦、撕裂与松手弹回声学表现与触觉震动。
 
+const AUDIO_KEYS = ['nylon', 'cotton', 'heavy', 'rip', 'snap'];
+const INTERACTION_GAIN = 1.08;
+
+/**
+ * 创建布料交互音效控制器（基于原 siwa 本地 WAV 真实采样）
+ * @param {{ enabled?: boolean, haptics?: boolean }} [options]
+ */
 export function createClothAudio(options = {}) {
   let enabled = options.enabled !== false;
+  let hapticsEnabled = options.haptics !== false;
   let ctx = null;
-  let masterGain = null;
-  let noiseBuffer = null;
-  let dragSource = null;
-  let dragFilter = null;
-  let dragGain = null;
-  let lastDragTime = 0;
+  let output = null;
+  let loadingStarted = false;
+  const buffers = Object.create(null);
+  const lastTake = Object.create(null);
 
-  function ensureContext() {
-    if (!enabled) return null;
-    const AudioCtx = typeof window !== 'undefined'
-      ? (window.AudioContext || window.webkitAudioContext)
-      : null;
-    if (!AudioCtx) return null;
+  let strokeGain = null;
+  let nextStrokeAt = 0;
+  let lastDragAt = 0;
+  let nearLimit = false;
+
+  /**
+   * 触发移动端短促震动反馈
+   * @param {number} ms
+   */
+  function pulse(ms) {
     try {
-      if (!ctx) {
-        ctx = new AudioCtx();
-        masterGain = ctx.createGain();
-        masterGain.gain.value = 0.65;
-        masterGain.connect(ctx.destination);
-
-        // 预生成 1.5 秒白噪声缓冲供摩擦与撕裂音效复用
-        const len = Math.floor(ctx.sampleRate * 1.5);
-        noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
-        const data = noiseBuffer.getChannelData(0);
-        for (let i = 0; i < len; i++) {
-          data[i] = Math.random() * 2 - 1;
-        }
-      }
-      if (ctx.state === 'suspended') {
-        ctx.resume?.().catch?.(() => {});
-      }
-      return ctx;
-    } catch {
-      return null;
-    }
-  }
-
-  function vibrate(ms) {
-    if (!enabled) return;
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      if (enabled && hapticsEnabled && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(ms);
       }
     } catch {
-      // 忽略桌面或权限受限环境
+      // 忽略不支持震动的平台异常
     }
   }
 
-  function ensureDragLoop(audioCtx) {
-    if (dragSource && dragGain && dragFilter) return;
-    dragSource = audioCtx.createBufferSource();
-    dragSource.buffer = noiseBuffer;
-    dragSource.loop = true;
-
-    dragFilter = audioCtx.createBiquadFilter();
-    dragFilter.type = 'bandpass';
-    dragFilter.frequency.value = 2400;
-    dragFilter.Q.value = 1.6;
-
-    dragGain = audioCtx.createGain();
-    dragGain.gain.value = 0;
-
-    dragSource.connect(dragFilter);
-    dragFilter.connect(dragGain);
-    dragGain.connect(masterGain);
-    dragSource.start();
-  }
-
   /**
-   * 拉扯丝袜摩擦声（随拖动速度与张力调制频点与音量）
+   * 平滑停止当前循环摩擦声
    */
-  function drag(speed = 0.4, tension = 0.3) {
-    if (!enabled) return;
-    const nowMs = performance.now();
-    if (nowMs - lastDragTime < 45) return;
-    lastDragTime = nowMs;
-
-    const audioCtx = ensureContext();
-    if (!audioCtx || !noiseBuffer) return;
-    try {
-      ensureDragLoop(audioCtx);
-      const t = audioCtx.currentTime;
-      const spd = Math.max(0, Math.min(1, Number(speed) || 0));
-      const ten = Math.max(0, Math.min(1, Number(tension) || 0));
-      const vol = Math.min(0.14, 0.02 + spd * 0.08 + ten * 0.04);
-      dragFilter.frequency.setTargetAtTime(1800 + spd * 1400 + ten * 1200, t, 0.02);
-      dragGain.gain.cancelScheduledValues(t);
-      dragGain.gain.setTargetAtTime(vol, t, 0.015);
-      dragGain.gain.setTargetAtTime(0, t + 0.07, 0.035);
-    } catch {
-      // 忽略播放异常
+  function stopDrag() {
+    if (!strokeGain || !ctx) {
+      strokeGain = null;
+      return;
     }
+    try {
+      const now = ctx.currentTime;
+      strokeGain.gain.cancelScheduledValues(now);
+      strokeGain.gain.setTargetAtTime(0, now, 0.018);
+    } catch {
+      // 忽略已释放节点异常
+    }
+    strokeGain = null;
   }
 
-  function stopDrag() {
-    if (!ctx || !dragGain) return;
-    try {
-      const t = ctx.currentTime;
-      dragGain.gain.cancelScheduledValues(t);
-      dragGain.gain.setTargetAtTime(0, t, 0.02);
-    } catch {
-      // 忽略
+  /**
+   * 懒加载并一次性解码全部本地 WAV 采样
+   */
+  function preloadWavs(audioCtx) {
+    if (loadingStarted || typeof fetch !== 'function') return;
+    loadingStarted = true;
+    for (const key of AUDIO_KEYS) {
+      const url = new URL(`./audio/${key}.wav`, import.meta.url);
+      fetch(url)
+        .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
+        .then((arrBuf) => (arrBuf ? audioCtx.decodeAudioData(arrBuf) : null))
+        .then((decoded) => {
+          if (decoded) buffers[key] = decoded;
+        })
+        .catch(() => {
+          // 离线或单测无 fetch 环境静默跳过
+        });
     }
   }
 
   /**
-   * 受力拉破丝袜瞬间“嘶啦”撕裂声 + 16ms 触觉短震动
+   * 在用户手势期间确保 AudioContext 就绪并开始预加载 WAV
+   */
+  function ensureContext() {
+    if (!enabled) return null;
+    const AudioCtx =
+      typeof globalThis !== 'undefined'
+        ? (globalThis.AudioContext || globalThis.webkitAudioContext)
+        : null;
+    if (!AudioCtx) return null;
+
+    if (!ctx) {
+      try {
+        ctx = new AudioCtx();
+        output = ctx.createGain();
+        output.gain.value = INTERACTION_GAIN;
+        output.connect(ctx.destination);
+        preloadWavs(ctx);
+      } catch {
+        ctx = null;
+        return null;
+      }
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    return ctx;
+  }
+
+  /**
+   * 从指定 WAV 的 3 个 take 中随机选取一个非重复片段并经低通滤波播放
+   */
+  function playTake(key, level, rate, cutoff, isStroke = false) {
+    const audioCtx = ensureContext();
+    if (!audioCtx || audioCtx.state !== 'running') return 0;
+    if (typeof document !== 'undefined' && document.hidden) return 0;
+    const buffer = buffers[key];
+    if (!buffer) return 0;
+
+    const span = buffer.duration / 3;
+    const prev = lastTake[key];
+    const take = prev === undefined
+      ? Math.floor(Math.random() * 3)
+      : (prev + 1 + Math.floor(Math.random() * 2)) % 3;
+    lastTake[key] = take;
+
+    try {
+      const source = audioCtx.createBufferSource();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      source.buffer = buffer;
+      source.playbackRate.value = rate;
+      filter.type = 'lowpass';
+      filter.Q.value = 0.65;
+      filter.frequency.value = cutoff;
+      gain.gain.value = level;
+
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(output);
+
+      if (isStroke) {
+        stopDrag();
+        strokeGain = gain;
+      }
+      source.onended = () => {
+        if (strokeGain === gain) strokeGain = null;
+        try {
+          source.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // 忽略断开异常
+        }
+      };
+      source.start(audioCtx.currentTime, take * span, span);
+      return span / Math.max(0.25, rate);
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * 播放连续拉扯/卷边摩擦声（对齐原 siwa clothSound.drag）
+   * @param {number} speed 归一化拖动速度 0..1
+   * @param {number} [load=0.5] 拉扯张力 0..1
+   * @param {{ denier?: number, kind?: 'nylon'|'cotton'|'heavy' }} [opts]
+   */
+  function drag(speed = 0.3, load = 0.5, opts = {}) {
+    if (!enabled) return;
+    const audioCtx = ensureContext();
+    if (!audioCtx) return;
+
+    const clampedLoad = Math.max(0, Math.min(1, Number(load) || 0));
+    if (clampedLoad > 0.80 && !nearLimit) {
+      pulse(9);
+      nearLimit = true;
+    }
+    if (clampedLoad < 0.67) {
+      nearLimit = false;
+    }
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - lastDragAt < 15) return;
+    lastDragAt = now;
+
+    const clampedSpeed = Math.max(0, Math.min(1, Number(speed) || 0));
+    if (clampedSpeed < 0.015) return;
+
+    const key = opts.kind && buffers[opts.kind] ? opts.kind : 'nylon';
+    const denier = Number.isFinite(opts.denier) ? opts.denier : 40;
+    const body = key === 'nylon' ? (0.60 + denier / 120) : 1.0;
+    const baseGain = key === 'nylon' ? 0.17 : 0.29;
+    const volume = baseGain * body * Math.sqrt(clampedSpeed) * (0.74 + 0.26 * clampedLoad);
+    const rate = 0.87 + 0.22 * clampedSpeed;
+    const cutoff = key === 'heavy' ? 4800 : (key === 'cotton' ? 6600 : (4500 + 1600 * clampedSpeed));
+
+    if (now >= nextStrokeAt || !strokeGain) {
+      const duration = playTake(key, volume, rate, cutoff, true);
+      nextStrokeAt = now + duration * 890;
+    }
+    if (strokeGain && audioCtx.state === 'running') {
+      try {
+        const t = audioCtx.currentTime;
+        strokeGain.gain.cancelScheduledValues(t);
+        strokeGain.gain.setTargetAtTime(volume, t, 0.012);
+        strokeGain.gain.setTargetAtTime(0, t + 0.065, 0.027);
+      } catch {
+        // 忽略调度异常
+      }
+    }
+  }
+
+  /**
+   * 播放丝袜撕裂声（对齐原 siwa clothSound.tear）
    */
   function tear() {
     if (!enabled) return;
+    pulse(16);
     stopDrag();
-    vibrate(16);
-    const audioCtx = ensureContext();
-    if (!audioCtx || !noiseBuffer) return;
-    try {
-      const t = audioCtx.currentTime;
-      const src = audioCtx.createBufferSource();
-      src.buffer = noiseBuffer;
-      const filter = audioCtx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(5200, t);
-      filter.frequency.exponentialRampToValueAtTime(1900, t + 0.16);
-      filter.Q.value = 0.9;
-
-      const gain = audioCtx.createGain();
-      gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.32, t + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(masterGain);
-      src.start(t);
-      src.stop(t + 0.19);
-    } catch {
-      // 忽略
-    }
+    playTake('rip', 0.25, 1.12, 6500, false);
   }
 
   /**
-   * 松手丝袜弹性拍回大腿“啪”回弹声
-   * @param {number} liftRatio 0..1 释放前拉离强度
+   * 播放松手弹回皮肤拍打声（对齐原 siwa clothSound.contact）
+   * @param {number} liftRatio 离肤幅度 0..1
+   * @param {number} [speed=0.4] 回弹速度 0..1
    */
-  function snap(liftRatio = 0.5) {
+  function snap(liftRatio = 0.5, speed = 0.4) {
     if (!enabled) return;
     stopDrag();
-    const strength = Math.max(0, Math.min(1, Number(liftRatio) || 0));
-    if (strength < 0.06) return;
-    vibrate(Math.round(6 + strength * 8));
-    const audioCtx = ensureContext();
-    if (!audioCtx || !noiseBuffer) return;
-    try {
-      const t = audioCtx.currentTime;
-      // 1. 低频软肉拍击感（正弦快速降频）
-      const osc = audioCtx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(165 + strength * 65, t);
-      osc.frequency.exponentialRampToValueAtTime(52, t + 0.085);
-      const oscGain = audioCtx.createGain();
-      oscGain.gain.setValueAtTime(0.001, t);
-      oscGain.gain.linearRampToValueAtTime(0.24 * strength, t + 0.006);
-      oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
-      osc.connect(oscGain);
-      oscGain.connect(masterGain);
-      osc.start(t);
-      osc.stop(t + 0.1);
-
-      // 2. 短促纤维轻拍噪声
-      const src = audioCtx.createBufferSource();
-      src.buffer = noiseBuffer;
-      const filter = audioCtx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 1400 + strength * 1200;
-      const nGain = audioCtx.createGain();
-      nGain.gain.setValueAtTime(0.16 * strength, t);
-      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-      src.connect(filter);
-      filter.connect(nGain);
-      nGain.connect(masterGain);
-      src.start(t);
-      src.stop(t + 0.06);
-    } catch {
-      // 忽略
+    const lift = Math.max(0, Math.min(1, Number(liftRatio) || 0));
+    const spd = Math.max(0, Math.min(1, Number(speed) || 0));
+    const strength = Math.min(1, 0.72 * lift + 0.28 * spd);
+    if (strength > 0.035) {
+      playTake('snap', 0.23 * strength, 0.90 + strength * 0.10, 1450 + strength * 1350, false);
     }
   }
 
-  function setEnabled(next) {
-    enabled = Boolean(next);
-    if (!enabled) stopDrag();
+  function setEnabled(flag) {
+    enabled = Boolean(flag);
+    if (!enabled) {
+      stopDrag();
+    } else {
+      ensureContext();
+    }
+    if (output && ctx) {
+      try {
+        output.gain.setTargetAtTime(enabled ? INTERACTION_GAIN : 0, ctx.currentTime, 0.008);
+      } catch {
+        // 忽略增益更新异常
+      }
+    }
+    return enabled;
+  }
+
+  function setHapticsEnabled(flag) {
+    hapticsEnabled = Boolean(flag);
+    return hapticsEnabled;
+  }
+
+  function isEnabled() {
+    return enabled;
   }
 
   function dispose() {
     stopDrag();
-    try {
-      dragSource?.stop?.();
-      ctx?.close?.();
-    } catch {
-      // 忽略
+    if (ctx && typeof ctx.close === 'function') {
+      ctx.close().catch(() => {});
     }
-    dragSource = null;
     ctx = null;
+    output = null;
   }
 
   return {
@@ -213,7 +275,8 @@ export function createClothAudio(options = {}) {
     tear,
     snap,
     setEnabled,
-    isEnabled: () => enabled,
+    setHapticsEnabled,
+    isEnabled,
     dispose,
   };
 }

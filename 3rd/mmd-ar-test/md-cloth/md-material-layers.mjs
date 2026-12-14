@@ -843,15 +843,18 @@ const FUR_SHELL_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vUv = uv;
-    // 沿局部法线逐层外扩，并随壳层高度平方施加柔顺重力垂坠（适配短绒挺立与长绒下垂）
+    // 沿局部外法线逐层外扩，并在世界空间施加随壳层高度平方变化的垂直重力垂坠（角色旋转/倾斜时毛绒不歪斜）
     float h = clamp(uShellHeight, 0.0, 1.0);
-    vec3 displaced = position + normal * (uFurLength * h);
-    displaced.y -= uFurLength * uFurGravity * (h * h);
+    vec3 nLocal = normalize(normal);
+    vec3 displaced = position + nLocal * (uFurLength * h);
 
     vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
-    vec3 transformedNormal = normalMatrix * normal;
+    float worldScale = length(vec3(modelMatrix[1][0], modelMatrix[1][1], modelMatrix[1][2]));
+    worldPosition.y -= uFurLength * max(worldScale, 0.001) * uFurGravity * (h * h);
+
+    vec3 transformedNormal = normalMatrix * nLocal;
     vWorldPos = worldPosition.xyz;
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vWorldNormal = normalize(mat3(modelMatrix) * nLocal);
     #include <shadowmap_vertex>
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }

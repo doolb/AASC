@@ -128,6 +128,39 @@ test('Siwa 特化丝袜（Miya 与雪初音）：高密投射零穿模、静止�
     assert.equal(restStats.isSleeping, true);
     assert.ok(restStats.p95Penetration <= collider.modelHeight * 0.001, `${label} 初始贴合穿透超标: ${restStats.p95Penetration}`);
 
+    // 1.5 验证丝袜环形三角面绕序与面法线严格朝向腿部外侧（防止毛绒/液膜反向凹陷歪斜）
+    let outwardDotSum = 0;
+    let outwardCount = 0;
+    const idxArr = g.indices;
+    for (let t = 0; t < idxArr.length; t += 21) {
+      const i0 = idxArr[t] * 3;
+      const i1 = idxArr[t + 1] * 3;
+      const i2 = idxArr[t + 2] * 3;
+      const ax = g.positions[i1] - g.positions[i0];
+      const ay = g.positions[i1 + 1] - g.positions[i0 + 1];
+      const az = g.positions[i1 + 2] - g.positions[i0 + 2];
+      const bx = g.positions[i2] - g.positions[i0];
+      const by = g.positions[i2 + 1] - g.positions[i0 + 1];
+      const bz = g.positions[i2 + 2] - g.positions[i0 + 2];
+      let fnx = ay * bz - az * by;
+      let fny = az * bx - ax * bz;
+      let fnz = ax * by - ay * bx;
+      const flen = Math.hypot(fnx, fny, fnz);
+      if (flen <= 1e-8) continue;
+      fnx /= flen; fny /= flen; fnz /= flen;
+      const cx = (g.positions[i0] + g.positions[i1] + g.positions[i2]) / 3;
+      const cy = (g.positions[i0 + 1] + g.positions[i1 + 1] + g.positions[i2 + 1]) / 3;
+      const cz = (g.positions[i0 + 2] + g.positions[i1 + 2] + g.positions[i2 + 2]) / 3;
+      const q = collider.query([cx, cy, cz]);
+      const d = fnx * q.normal[0] + fny * q.normal[1] + fnz * q.normal[2];
+      if (Number.isFinite(d)) {
+        outwardDotSum += d;
+        outwardCount++;
+      }
+    }
+    const avgOutwardDot = outwardDotSum / Math.max(1, outwardCount);
+    assert.ok(avgOutwardDot > 0.55, `${label} 丝袜三角面法线未严格朝外（avgDot=${avgOutwardDot.toFixed(4)}）`);
+
     // 2. 向外拉扯 5% H，验证局部活跃补丁激活、产生显著离肤距离
     let pickIdx = Math.floor(g.vertexCount * 0.25);
     while (pickIdx < g.vertexCount && g.pinnedMask[pickIdx]) pickIdx++;

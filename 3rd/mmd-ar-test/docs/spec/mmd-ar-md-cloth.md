@@ -369,11 +369,14 @@ function createMdPatternViewer(container, options):
 ## 13. 丝袜完整体验补齐（音效震动、边缘二次撕裂/撤销、喷射水柱与液桥、连裤袜）
 
 ```text
-// 1. 纯 WebAudio 交互音效（md-cloth-audio.mjs，零外链）
+// 1. 原 siwa 真实 WAV 采样交互音效（md-cloth-audio.mjs + md-cloth/audio/*.wav）
+// 本地预置 5 组 24kHz 单声道 16-bit WAV（nylon/cotton/heavy/rip/snap，每组含 3 个随机防重复 take）
 createClothAudio():
-  drag(speed): 带通噪声平滑调制音量模拟丝袜摩擦声
-  tear(): 高频白噪瞬态突发模拟“嘶啦”撕裂声 + navigator.vibrate(16)
-  snap(liftRatio): 低中频指数衰减脉冲模拟松手弹回“啪”拍打声
+  begin(): 首次交互初始化 AudioContext 并异步拉取 decodeAudioData 缓存本地 WAV（无外链）
+  drag(speed, load, { denier, kind }): 按拖动速度与张力轮播 nylon/cotton/heavy 随机 take + lowpass 滤波 + 平滑包络
+  tear(): 立即淡出摩擦音，播放 rip.wav（level=0.25, rate=1.12, cutoff=6500）+ navigator.vibrate(16)
+  snap(lift, speed): 停止摩擦音，播放 snap.wav（按回弹力度调制音量与低通截止频率）
+  stopStroke(): 平滑淡出当前摩擦循环声
 
 // 2. 破洞边缘二次撕裂与单步撤销（md-hosiery-extras.mjs）
 damageMap.sampleEdgeStress(u, v) -> [0..1]: 检测周围 16px 破洞/完好边界比例

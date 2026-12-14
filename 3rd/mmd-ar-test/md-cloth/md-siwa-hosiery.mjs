@@ -248,9 +248,11 @@ export function createSiwaHosierySolver(collider, options = {}) {
       } else {
         rx = 1; ry = 0; rz = 0;
       }
-      const fx = ay * rz - az * ry;
-      const fy = az * rx - ax * rz;
-      const fz = ax * ry - ay * rx;
+      // 构造垂直于腿轴切线 axisDir 的右手系局部正交环向基 (rightAxis, fwdAxis)
+      // 当 axis=(0,1,0)、rx=(1,0,0) 时 fx = rx × axis = (0,0,+1)，保证环形三角面绕序与法线严格朝外
+      const fx = ry * az - rz * ay;
+      const fy = rz * ax - rx * az;
+      const fz = rx * ay - ry * ax;
 
       for (let c = 0; c < cols; c++) {
         const theta = (c / cols) * Math.PI * 2;
