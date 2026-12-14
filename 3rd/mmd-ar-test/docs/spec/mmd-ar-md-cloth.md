@@ -421,6 +421,14 @@ STOCKING_HEIGHT_PRESETS.pantyhose:
 //   结合 4x4 Bayer 有序抖动与 packDepthToRGBA 输出条纹/渔网/蕾丝/破洞/卷边半透明投射阴影。
 // md-cloth-solver.mjs:
 //   createGarmentRenderMesh 为主丝袜网格启用 castShadow=true 并挂载 mesh.customDepthMaterial。
+//
+// 8. 材质与条纹/花纹差异化拉扯响应
+// md-material-layers.mjs -> FABRIC_MATERIAL_PALETTE[0..7].mechanics & resolveClothMechanics(materialId, patternKind):
+//   0 黑丝 / 1 丝绸 / 2 棉布 / 3 毛线 / 4 氨纶 / 5 毛绒 / 6 皮革 / 7 乳胶各自拥有独立
+//   { complianceScale, maxPullScale, toughnessScale, reboundScale, audioKind }；
+//   叠加花纹各向异性倍率：verticalStripe(warp×0.55, weft×1.35)、fineNet/wideNet(shear×1.6, maxPull×1.18)、lace(toughness×0.88)。
+// md-siwa-hosiery.mjs -> setMechanicsProfile(profile): 按 edgeKind(0=纬/1=经/2=剪/3=弯) 动态缩放边柔度、maxPull 与回弹速率。
+// md-material-layers.mjs 着色器：vStretch 联动条纹缝隙撑开与法线拉平、皮革/乳胶绷紧高光增强、毛绒受拉稀疏倒伏。
 ```
 
 ## 14. WASM SIMD / Scalar 加速内核（`md-cloth/wasm/md_cloth_simd.cpp` & `md-cloth-wasm.mjs`）

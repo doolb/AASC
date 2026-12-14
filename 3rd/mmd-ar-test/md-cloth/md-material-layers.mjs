@@ -2,49 +2,90 @@
 // 职责：内置 8 组面料参数表（ID 0..7），支持通过 NearestFilter 材质 ID 贴图逐像素切换材质，
 // 实时联动 SurfaceState（stretch 拉伸变透、airGap 离肤变化）及 mmd-ar-test 场景主/补/环境光。
 
-// 内置 8 槽材质调色板（ID 0..7，对齐原 siwa profiles.js 物理光学参数）
+// 内置 8 槽材质调色板（ID 0..7，对齐原 siwa profiles.js 物理光学参数 + 差异化拉扯力学参数）
 export const FABRIC_MATERIAL_PALETTE = Object.freeze([
   Object.freeze({
     id: 0, key: 'sheer-black', name: '黑丝 · 20D',
     color: [0.06, 0.055, 0.07], denier: 20, roughness: 0.46, matte: 0.08,
     sheen: 0.42, ior: 1.52, direction: 0.72, stretchSense: 1.0, airGapSense: 0.55, opaqueLock: false,
+    mechanics: Object.freeze({ complianceScale: 1.08, maxPullScale: 1.05, toughnessScale: 0.92, reboundScale: 1.12, audioKind: 'nylon' }),
   }),
   Object.freeze({
     id: 1, key: 'white-nylon', name: '白色尼龙 · 64D',
     color: [0.92, 0.90, 0.89], denier: 64, roughness: 0.52, matte: 0.64,
     sheen: 0.58, ior: 1.52, direction: 0.72, stretchSense: 1.0, airGapSense: 0.55, opaqueLock: false,
+    mechanics: Object.freeze({ complianceScale: 1.0, maxPullScale: 1.0, toughnessScale: 1.08, reboundScale: 1.06, audioKind: 'nylon' }),
   }),
   Object.freeze({
     id: 2, key: 'silk', name: '丝绸 · 82D',
     color: [0.16, 0.14, 0.22], denier: 82, roughness: 0.34, matte: 0.08,
     sheen: 0.47, ior: 1.54, direction: 0.96, stretchSense: 0.5, airGapSense: 0.3, opaqueLock: false,
+    mechanics: Object.freeze({ complianceScale: 0.92, maxPullScale: 0.88, toughnessScale: 0.85, reboundScale: 0.95, audioKind: 'nylon' }),
   }),
   Object.freeze({
     id: 3, key: 'cotton', name: '棉布 · 100D',
     color: [0.14, 0.14, 0.16], denier: 100, roughness: 0.84, matte: 0.81,
     sheen: 0.65, ior: 1.53, direction: 0.26, stretchSense: 0.3, airGapSense: 0.2, opaqueLock: false,
+    mechanics: Object.freeze({ complianceScale: 0.60, maxPullScale: 0.72, toughnessScale: 1.45, reboundScale: 0.76, audioKind: 'cotton' }),
   }),
   Object.freeze({
     id: 4, key: 'wool', name: '毛线 · 100D',
     color: [0.22, 0.20, 0.24], denier: 100, roughness: 0.78, matte: 0.63,
     sheen: 0.81, ior: 1.55, direction: 0.48, stretchSense: 0.4, airGapSense: 0.25, opaqueLock: false,
+    mechanics: Object.freeze({ complianceScale: 0.72, maxPullScale: 0.80, toughnessScale: 1.40, reboundScale: 0.72, audioKind: 'cotton' }),
   }),
   Object.freeze({
     id: 5, key: 'plush', name: '毛绒 · 100D',
     color: [0.85, 0.80, 0.83], denier: 100, roughness: 0.86, matte: 0.57,
     sheen: 0.98, ior: 1.54, direction: 0.38, stretchSense: 0.2, airGapSense: 0.15, opaqueLock: false,
+    mechanics: Object.freeze({ complianceScale: 0.64, maxPullScale: 0.74, toughnessScale: 1.50, reboundScale: 0.74, audioKind: 'cotton' }),
   }),
   Object.freeze({
     id: 6, key: 'leather', name: '皮革 · 100D',
     color: [0.09, 0.08, 0.09], denier: 100, roughness: 0.40, matte: 0.12,
     sheen: 0.09, ior: 1.50, direction: 0.14, stretchSense: 0.0, airGapSense: 0.0, opaqueLock: true,
+    mechanics: Object.freeze({ complianceScale: 0.28, maxPullScale: 0.42, toughnessScale: 2.10, reboundScale: 0.82, audioKind: 'heavy' }),
   }),
   Object.freeze({
     id: 7, key: 'latex', name: '乳胶 · 100D',
     color: [0.07, 0.07, 0.08], denier: 100, roughness: 0.17, matte: 0.0,
     sheen: 0.0, ior: 1.51, direction: 0.0, stretchSense: 0.0, airGapSense: 0.0, opaqueLock: true,
+    mechanics: Object.freeze({ complianceScale: 1.18, maxPullScale: 1.22, toughnessScale: 1.65, reboundScale: 1.25, audioKind: 'heavy' }),
   }),
 ]);
+
+// 花纹/条纹各向异性力学修正（竖条纹经向加硬/纬向易撑开，渔网剪切柔顺，蕾丝略降韧性）
+export const PATTERN_MECHANICS_MODIFIERS = Object.freeze({
+  solid: Object.freeze({ warpScale: 1.0, weftScale: 1.0, shearScale: 1.0, maxPullScale: 1.0, toughnessScale: 1.0 }),
+  verticalStripe: Object.freeze({ warpScale: 0.55, weftScale: 1.35, shearScale: 1.0, maxPullScale: 1.04, toughnessScale: 1.08 }),
+  fineNet: Object.freeze({ warpScale: 1.15, weftScale: 1.20, shearScale: 1.60, maxPullScale: 1.16, toughnessScale: 0.92 }),
+  wideNet: Object.freeze({ warpScale: 1.20, weftScale: 1.25, shearScale: 1.75, maxPullScale: 1.22, toughnessScale: 0.88 }),
+  polkaDot: Object.freeze({ warpScale: 0.95, weftScale: 0.98, shearScale: 1.0, maxPullScale: 1.0, toughnessScale: 1.04 }),
+  lace: Object.freeze({ warpScale: 0.90, weftScale: 1.05, shearScale: 1.20, maxPullScale: 1.06, toughnessScale: 0.88 }),
+});
+
+/**
+ * 合并材质 ID 与花纹类型生成综合拉扯力学配置
+ * @param {number} materialId 0..7
+ * @param {string|null} [patternKind] 'verticalStripe' | 'fineNet' | 'wideNet' | 'polkaDot' | 'lace' | null
+ */
+export function resolveClothMechanics(materialId = 0, patternKind = null) {
+  const slot = FABRIC_MATERIAL_PALETTE[Math.max(0, Math.min(7, Math.round(Number(materialId) || 0)))] || FABRIC_MATERIAL_PALETTE[0];
+  const base = slot.mechanics;
+  const pat = PATTERN_MECHANICS_MODIFIERS[patternKind] || PATTERN_MECHANICS_MODIFIERS.solid;
+  return {
+    materialId: slot.id,
+    patternKind: patternKind || 'solid',
+    warpScale: base.complianceScale * pat.warpScale,
+    weftScale: base.complianceScale * pat.weftScale,
+    shearScale: base.complianceScale * pat.shearScale,
+    bendScale: base.complianceScale,
+    maxPullScale: Math.max(0.35, Math.min(1.45, base.maxPullScale * pat.maxPullScale)),
+    toughnessScale: Math.max(0.65, Math.min(2.4, base.toughnessScale * pat.toughnessScale)),
+    reboundScale: base.reboundScale,
+    audioKind: base.audioKind,
+  };
+}
 
 // 内置程序化 Material ID 分区贴图预设
 export const MATERIAL_ID_MAP_PRESETS = Object.freeze({
@@ -555,6 +596,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     float shdAmbientMul = mix(1.0, 0.50, clamp(uShadowStrength - 1.0, 0.0, 0.5) * 2.0 * (1.0 - keyShadow));
 
     // 4.5 条纹 / 花纹 / 袜口罗口滚边 / 卷边横褶实时法线扰动（在主光、补光与双边缘光之前生效）
+    float stretchDelta = clamp(vStretch - 1.0, 0.0, 0.85);
     {
       float tauB = 6.283185307;
       float dHdU = 0.0;
@@ -566,10 +608,16 @@ const FRAGMENT_SHADER = /* glsl */ `
         float pR = texture2D(uPatternMap, pUv + vec2(duv.x, 0.0)).r;
         float pD = texture2D(uPatternMap, pUv - vec2(0.0, duv.y)).r;
         float pU = texture2D(uPatternMap, pUv + vec2(0.0, duv.y)).r;
-        // 镂空网眼/蕾丝与竖条纹分别按立体织线浮雕强度扰动切向法线
-        float patBump = mix(0.32, 0.55, uPatternCutout);
+        float pC = texture2D(uPatternMap, pUv).r;
+        // 镂空网眼/蕾丝与竖条纹分别按立体织线浮雕强度扰动切向法线；拉扯绷紧时浮雕略微拉平，缝隙进一步撑透
+        float stretchFlatten = mix(1.0, 0.45, clamp(stretchDelta * 1.6, 0.0, 1.0));
+        float patBump = mix(0.32, 0.55, uPatternCutout) * stretchFlatten;
         dHdU += (pR - pL) * patBump;
         dHdV += (pU - pD) * patBump;
+        if (opaqueLock < 0.5 && stretchDelta > 0.01) {
+          float gapOpen = (1.0 - pC) * clamp(stretchDelta * 1.25, 0.0, 0.65);
+          alpha = max(0.04, alpha * (1.0 - gapOpen * 0.55));
+        }
       }
       float rolledB = clamp(uRolled, 0.0, 1.0);
       float cuffDistB = (uCuffV - vUv.y) * 3.92;
@@ -599,9 +647,11 @@ const FRAGMENT_SHADER = /* glsl */ `
     }
 
     // 5. 透视线性 PBR 光照（主光×阴影 + 补光×阴影 + 环境光 + 灯光面板两盏边缘光 + 离肤/袜口微阴影）
+    // 皮革/乳胶受拉绷紧时镜面高光微微收紧提亮
+    float effGloss = uGlossBoost * (1.0 + stretchDelta * 0.65 * step(5.5, matId));
     vec3 lit = baseCol * uAmbientColor * 0.58 * shdAmbientMul;
-    lit += evalLight(uKeyLightDir, uKeyLightColor, N, T, B, V, baseCol, rough, matte, sheen, ior, dirAniso, uGlossBoost) * effKeyShd;
-    lit += evalLight(uFillLightDir, uFillLightColor, N, T, B, V, baseCol, rough, matte, sheen, ior, dirAniso, uGlossBoost) * effFillShd;
+    lit += evalLight(uKeyLightDir, uKeyLightColor, N, T, B, V, baseCol, rough, matte, sheen, ior, dirAniso, effGloss) * effKeyShd;
+    lit += evalLight(uFillLightDir, uFillLightColor, N, T, B, V, baseCol, rough, matte, sheen, ior, dirAniso, effGloss) * effFillShd;
     // 对齐 PMX display-pmx-lighting-mode.mjs 的两盏边缘光（使用扰动后的条纹/褶皱法线 N）
     {
       float pmxRimEdge = smoothstep(0.35, 0.8, 1.0 - ndotv);
@@ -969,6 +1019,8 @@ const FUR_SHELL_VERTEX_SHADER = /* glsl */ `
   #include <common>
   #include <shadowmap_pars_vertex>
 
+  attribute float aStretch;
+
   uniform float uShellHeight;
   uniform float uFurLength;
   uniform float uFurGravity;
@@ -976,13 +1028,16 @@ const FUR_SHELL_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
+  varying float vFurStretch;
 
   void main() {
     vUv = uv;
-    // 沿局部外法线逐层外扩，并在世界空间施加随壳层高度平方变化的垂直重力垂坠（角色旋转/倾斜时毛绒不歪斜）
+    vFurStretch = aStretch;
+    // 沿局部外法线逐层外扩，受拉扯时毛绒略微倒伏压低，并在世界空间施加垂直重力垂坠
     float h = clamp(uShellHeight, 0.0, 1.0);
+    float stretchFlatten = 1.0 - clamp(aStretch - 1.0, 0.0, 0.8) * 0.35;
     vec3 nLocal = normalize(normal);
-    vec3 displaced = position + nLocal * (uFurLength * h);
+    vec3 displaced = position + nLocal * (uFurLength * stretchFlatten * h);
 
     vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
     float worldScale = length(vec3(modelMatrix[1][0], modelMatrix[1][1], modelMatrix[1][2]));
@@ -1034,6 +1089,7 @@ const FUR_SHELL_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
+  varying float vFurStretch;
 
   float decodeMatId(float rNorm) {
     float rByte = floor(rNorm * 255.0 + 0.5);
@@ -1084,8 +1140,9 @@ const FUR_SHELL_FRAGMENT_SHADER = /* glsl */ `
 
     float normH = clamp(uShellHeight / max(strandHeight, 0.05), 0.0, 1.0);
     float dist = length(local - jitter);
-    // 根部饱满粗壮，中上段至尖端按 pow(normH, 1.35) 柔顺收尖；侧面视角平滑放大半径填补层间缝隙
-    float radius = mix(uFurThickness * 0.72, 0.07, pow(normH, 1.35)) * mix(1.0, 1.32, grazing);
+    // 根部饱满粗壮，中上段至尖端按 pow(normH, 1.35) 柔顺收尖；受拉扯时毛簇微微稀疏露出底布
+    float furThin = 1.0 - clamp(vFurStretch - 1.0, 0.0, 0.8) * 0.28;
+    float radius = mix(uFurThickness * 0.72, 0.07, pow(normH, 1.35)) * mix(1.0, 1.32, grazing) * furThin;
     if (dist > radius) {
       discard;
     }

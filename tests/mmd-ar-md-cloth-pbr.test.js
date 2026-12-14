@@ -158,7 +158,7 @@ test('多 Pass 顶点外扩毛绒（Shell Fur）：短/中/长绒自适应层数
   assert.ok(baseMat.fragmentShader.includes('pmxRimDirection1') && baseMat.fragmentShader.includes('pmxRimDirection2'));
   assert.ok(baseMat.fragmentShader.includes('patBump') && baseMat.fragmentShader.includes('dFold'));
 
-  const { createFabricDepthMaterial } = await import(
+  const { createFabricDepthMaterial, resolveClothMechanics } = await import(
     pathToFileURL(path.resolve(__dirname, '../3rd/mmd-ar-test/md-cloth/md-material-layers.mjs')).href
   );
   const depthMat = createFabricDepthMaterial(THREE, baseMat);
@@ -166,6 +166,19 @@ test('多 Pass 顶点外扩毛绒（Shell Fur）：短/中/长绒自适应层数
   assert.equal(depthMat.uniforms.uDamageMap, baseMat.uniforms.uDamageMap);
   assert.equal(depthMat.uniforms.uCuffV, baseMat.uniforms.uCuffV);
   assert.ok(depthMat.fragmentShader.includes('packDepthToRGBA') && depthMat.fragmentShader.includes('bayer4x4'));
+
+  // 5. 材质与条纹/花纹差异化拉扯力学参数校验
+  const mechSheer = resolveClothMechanics(0, null);
+  const mechLeather = resolveClothMechanics(6, null);
+  const mechLatex = resolveClothMechanics(7, null);
+  const mechStripe = resolveClothMechanics(0, 'verticalStripe');
+  const mechNet = resolveClothMechanics(0, 'wideNet');
+  assert.ok(mechLeather.maxPullScale < mechSheer.maxPullScale && mechLeather.toughnessScale > mechSheer.toughnessScale);
+  assert.ok(mechLatex.maxPullScale > mechSheer.maxPullScale && mechLatex.reboundScale > mechLeather.reboundScale);
+  assert.ok(mechStripe.warpScale < mechStripe.weftScale, '竖条纹应经向抗拉加硬、纬向更易撑开');
+  assert.ok(mechNet.shearScale > mechSheer.shearScale * 1.5, '渔网应显著提升对角剪切柔度');
+  assert.equal(mechLeather.audioKind, 'heavy');
+  assert.equal(resolveClothMechanics(5, null).audioKind, 'cotton');
 
   depthMat.dispose();
   furPack.dispose();

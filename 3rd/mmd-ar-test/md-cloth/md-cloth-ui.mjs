@@ -30,6 +30,7 @@ import {
   MATERIAL_ID_MAP_PRESETS,
   createBuiltinMaterialIdTexture,
   hexToLinearRgb,
+  resolveClothMechanics,
   syncSceneLighting,
 } from './md-material-layers.mjs';
 
@@ -764,6 +765,9 @@ export function mountMdClothPanel({ button, panel }) {
     const indentStrength = Number(indentInput.value) / 100;
     const style = getSiwaHosieryStyle(styleSel.value);
     const patTex = style.pattern ? session.patternLib?.getTexture?.(style.pattern) : null;
+    const activeMechanics = resolveClothMechanics(matId, style.pattern || null);
+    session.activeMechanics = activeMechanics;
+    session.solver?.setMechanicsProfile?.(activeMechanics);
     const furEnabled = Boolean(uploadedIdImage)
       || idMapPresetSel.value === 'plush-cuff-sheer'
       || (idMapPresetSel.value === 'none' && matId === 5);
@@ -1235,16 +1239,16 @@ export function mountMdClothPanel({ button, panel }) {
             localPt.z - activeGrab.anchorRest[2]
           );
           const modelHeight = session.collider?.modelHeight || 16.5;
-          const toughness = Number(toughInput.value) / 100;
+          const mech = session.activeMechanics || resolveClothMechanics(Number(matIdSel.value) || 0, null);
+          const toughness = (Number(toughInput.value) / 100) * (mech.toughnessScale ?? 1.0);
           const lr = session.legRuntimes[activeGrab.legSide];
           // 检测已有破洞边缘应力：顺着原裂口拉扯更容易二次撕大
           const edgeStress = lr?.damageMap?.sampleEdgeStress?.(activeGrab.anchorUv[0], activeGrab.anchorUv[1]) || 0;
           const tearThreshold = Math.max(1e-4, modelHeight * 0.075 * toughness * (1 - 0.45 * edgeStress));
           const tension = Math.max(0, Math.min(1, pullDist / tearThreshold));
-          const matKind = Number(matIdSel.value) === 5 || Number(matIdSel.value) === 3 ? 'cotton' : 'nylon';
           clothAudio.drag(Math.min(1, Math.hypot(dx, dy) / 140), tension, {
             denier: Number(denierInput.value),
-            kind: matKind,
+            kind: mech.audioKind || 'nylon',
           });
           syncHumanPullReflex({ active: true, side: activeGrab.legSide, tension });
           updateHandHud({

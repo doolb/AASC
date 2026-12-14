@@ -493,6 +493,7 @@ export function createSiwaHosierySolver(collider, options = {}) {
     }
   }
 
+  const baseCompliance = new Float32Array(edgeCompliance);
   const edges = {
     count: edgeA.length,
     a: new Int32Array(edgeA),
@@ -502,6 +503,46 @@ export function createSiwaHosierySolver(collider, options = {}) {
     kind: new Uint8Array(edgeKind),
     lambda: new Float32Array(edgeA.length),
   };
+
+  let mechanics = {
+    materialId: 0,
+    patternKind: 'solid',
+    warpScale: 1.0,
+    weftScale: 1.0,
+    shearScale: 1.0,
+    bendScale: 1.0,
+    maxPullScale: 1.0,
+    toughnessScale: 1.0,
+    reboundScale: 1.0,
+    audioKind: 'nylon',
+  };
+
+  /**
+   * 按当前材质与花纹各向异性参数动态调制经向/纬向/剪切/弯曲边柔度、最大拉距与回弹速率
+   */
+  function setMechanicsProfile(profile = {}) {
+    const weftS = Math.max(0.15, Math.min(2.5, Number(profile.weftScale) || 1.0));
+    const warpS = Math.max(0.15, Math.min(2.5, Number(profile.warpScale) || 1.0));
+    const shearS = Math.max(0.15, Math.min(2.8, Number(profile.shearScale) || 1.0));
+    const bendS = Math.max(0.15, Math.min(2.5, Number(profile.bendScale) || 1.0));
+    mechanics = {
+      materialId: Number.isFinite(profile.materialId) ? profile.materialId : mechanics.materialId,
+      patternKind: profile.patternKind || 'solid',
+      warpScale: warpS,
+      weftScale: weftS,
+      shearScale: shearS,
+      bendScale: bendS,
+      maxPullScale: Math.max(0.35, Math.min(1.45, Number(profile.maxPullScale) || 1.0)),
+      toughnessScale: Math.max(0.65, Math.min(2.4, Number(profile.toughnessScale) || 1.0)),
+      reboundScale: Math.max(0.5, Math.min(1.6, Number(profile.reboundScale) || 1.0)),
+      audioKind: profile.audioKind || 'nylon',
+    };
+    const kindScales = [weftS, warpS, shearS, bendS];
+    for (let e = 0; e < edges.count; e++) {
+      edges.compliance[e] = baseCompliance[e] * (kindScales[edges.kind[e]] ?? 1.0);
+    }
+    return { ...mechanics };
+  }
 
   const state = {
     stretch: new Float32Array(vertexCount).fill(1.0),
@@ -660,11 +701,11 @@ export function createSiwaHosierySolver(collider, options = {}) {
       gx = restPositions[gi * 3];
       gy = restPositions[gi * 3 + 1];
       gz = restPositions[gi * 3 + 2];
-      // 抓取目标先做全局 BVH 体表碰撞钳位，并对极端大拉距做物理饱和上限，防止拉超补丁边界震颤
+      // 抓取目标先做全局 BVH 体表碰撞钳位，并按当前材质/花纹弹性上限做物理饱和
       let rawTx = grab.target[0];
       let rawTy = grab.target[1];
       let rawTz = grab.target[2];
-      const maxPull = collider.modelHeight * 0.165;
+      const maxPull = collider.modelHeight * 0.165 * mechanics.maxPullScale;
       const pdx = rawTx - gx, pdy = rawTy - gy, pdz = rawTz - gz;
       const pLen = Math.hypot(pdx, pdy, pdz);
       if (pLen > maxPull) {
@@ -766,8 +807,8 @@ export function createSiwaHosierySolver(collider, options = {}) {
     const decay = hasGrab ? 0 : Math.exp(-subDt * 18);
     const iterPasses = hasGrab ? 6 : 4;
     const invDtSq = 1 / (subDt * subDt);
-    // 弹性复位速率：由预张力 shrinkRatio 控制（越紧回弹越利落）
-    const restPullRate = (1.15 - shrinkRatio) * 0.55;
+    // 弹性复位速率：由预张力 shrinkRatio 与材质回弹速率共同控制（黑丝/乳胶利落，棉布/毛绒柔和）
+    const restPullRate = Math.min(0.42, (1.15 - shrinkRatio) * 0.55 * mechanics.reboundScale);
 
     for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
       // 6.1 速度阻尼积分（松手阶段执行弹性回贴预测；拉扯阶段将软复位并入迭代避免拉锯抖动）
@@ -1024,6 +1065,8 @@ export function createSiwaHosierySolver(collider, options = {}) {
     getRollProgress: () => ({ ...rollProgress }),
     getCuffStates: () => lastCuffStates,
     getLegSpineLocal,
+    setMechanicsProfile,
+    getMechanicsProfile: () => ({ ...mechanics }),
     measureStats,
   };
 }
