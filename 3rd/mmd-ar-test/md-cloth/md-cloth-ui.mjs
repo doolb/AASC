@@ -22,6 +22,7 @@ import {
 import { createMdPatternViewer } from './md-pattern-viewer.mjs';
 import { createClothAudio } from './md-cloth-audio.mjs';
 import { createLiquidParticles } from './md-liquid-particles.mjs';
+import { initClothWasm, getActiveClothBackend } from './md-cloth-wasm.mjs';
 import {
   FABRIC_MATERIAL_PALETTE,
   FUR_LENGTH_PRESETS,
@@ -96,6 +97,7 @@ export const DEFAULT_MD_CLOTH_PREFS = Object.freeze({
   liqDry: 12,
   liqStayWet: false,
   soundEnabled: true,
+  backendMode: 'auto',
 });
 
 function clampNum(val, min, max, fallback) {
@@ -118,6 +120,9 @@ export function normalizeMdClothPrefs(raw = {}) {
     ? src.liquidType
     : d.liquidType;
   const validGesture = ['smart', 'liquid', 'none'].includes(src.gesture) ? src.gesture : d.gesture;
+  const validBackend = ['auto', 'wasm-simd', 'wasm-scalar', 'js-cpu'].includes(src.backendMode)
+    ? src.backendMode
+    : d.backendMode;
 
   return {
     worn: Boolean(src.worn),
@@ -151,6 +156,7 @@ export function normalizeMdClothPrefs(raw = {}) {
     liqDry: Math.round(clampNum(src.liqDry, 0, 100, d.liqDry)),
     liqStayWet: Boolean(src.liqStayWet),
     soundEnabled: src.soundEnabled !== false,
+    backendMode: validBackend,
   };
 }
 
@@ -225,6 +231,18 @@ export function mountMdClothPanel({ button, panel }) {
           <option value="high">高（12,544 面）</option>
         </select>
       </label>
+      <label style="display:flex;justify-content:space-between;align-items:center;font-size:13px">
+        <span>物理加速后端</span>
+        <select id="mmdArMdClothBackend" style="background:#1c2434;color:#fff;border:1px solid #758bff66;border-radius:6px;padding:4px 8px">
+          <option value="auto" selected>自动（WASM SIMD 优先）</option>
+          <option value="wasm-simd">WASM SIMD128</option>
+          <option value="wasm-scalar">WASM Scalar</option>
+          <option value="js-cpu">JS CPU（基准）</option>
+        </select>
+      </label>
+      <div id="mmdArMdClothPerf" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.45;padding:6px 8px;border-radius:6px;background:#101726cc;border:1px solid #758bff33;color:#b8d4ff">
+        丝袜耗时：未穿上
+      </div>
       <hr style="border:0;border-top:1px solid #758bff44;margin:2px 0">
       <label style="display:flex;justify-content:space-between;align-items:center;font-size:13px">
         <span>丝袜款式（16款）</span>
@@ -386,6 +404,8 @@ export function mountMdClothPanel({ button, panel }) {
   const togglePatternBtn = panel.querySelector('#mmdArMdClothTogglePattern');
   const presetSel = panel.querySelector('#mmdArMdClothPreset');
   const densitySel = panel.querySelector('#mmdArMdClothDensity');
+  const backendSel = panel.querySelector('#mmdArMdClothBackend');
+  const perfEl = panel.querySelector('#mmdArMdClothPerf');
   const styleSel = panel.querySelector('#mmdArMdClothStyle');
   const matIdSel = panel.querySelector('#mmdArMdClothMatId');
   const idMapPresetSel = panel.querySelector('#mmdArMdClothIdMapPreset');
@@ -446,6 +466,30 @@ export function mountMdClothPanel({ button, panel }) {
   let active = false;
   let generation = 0;
   let lastTime = 0;
+  const perfWindow = {
+    frames: 0,
+    totalSum: 0,
+    totalPeak: 0,
+    colliderSum: 0,
+    solverSum: 0,
+    liquidSum: 0,
+    syncSum: 0,
+    lastFlushAt: 0,
+  };
+
+  function resetPerfWindow(label = '丝袜耗时：未穿上') {
+    perfWindow.frames = 0;
+    perfWindow.totalSum = 0;
+    perfWindow.totalPeak = 0;
+    perfWindow.colliderSum = 0;
+    perfWindow.solverSum = 0;
+    perfWindow.liquidSum = 0;
+    perfWindow.syncSum = 0;
+    perfWindow.lastFlushAt = 0;
+    if (perfEl && label != null) {
+      perfEl.textContent = label;
+    }
+  }
   let session = null; // { editorBridge, THREE, bridge, mesh, collider, solver, legRuntimes, debugObj, hostParent, cuffIndent, patternLib }
   let activeGrab = null; // { pointerId, vertexIndex, plane, target: [x,y,z], legSide, anchorRest: [x,y,z], anchorUv: [u,v] }
   let activeSmartDrag = null; // { pointerId, intent, legSide, startX, startY, startUvY, startRoll, hit }
@@ -540,6 +584,7 @@ export function mountMdClothPanel({ button, panel }) {
     session.patternLib?.dispose?.();
     session.debugObj?.dispose?.();
     session = null;
+    resetPerfWindow('丝袜耗时：未穿上');
   }
 
   function updateWearButton() {
@@ -583,6 +628,7 @@ export function mountMdClothPanel({ button, panel }) {
       liqDry: Number(liqDryInput.value),
       liqStayWet: liqStayWetCheckbox.checked,
       soundEnabled: soundCheckbox.checked,
+      backendMode: backendSel.value,
     };
   }
 
@@ -638,6 +684,7 @@ export function mountMdClothPanel({ button, panel }) {
     liqStayWetCheckbox.checked = prefs.liqStayWet;
     soundCheckbox.checked = prefs.soundEnabled !== false;
     clothAudio.setEnabled(soundCheckbox.checked);
+    backendSel.value = prefs.backendMode || 'auto';
   }
 
   function applyMaterialControls() {
@@ -736,7 +783,10 @@ export function mountMdClothPanel({ button, panel }) {
 
     try {
       const buildId = generation;
-      const backendInfo = await detectClothBackend();
+      const [backendInfo, wasmInfo] = await Promise.all([
+        detectClothBackend(),
+        initClothWasm({ mode: backendSel.value }),
+      ]);
       // 后端探测可能跨帧，切换角色、脱下或重复量体后丢弃旧请求。
       if (buildId !== generation || !active || bridge.getPrimaryMesh() !== mesh) return false;
       // 使用原 siwa 特化丝袜算法（角色局部空间 Rest Surface + 局部补丁 XPBD），零抖动且高密流畅
@@ -806,7 +856,7 @@ export function mountMdClothPanel({ button, panel }) {
       session.detachFrame = attachClothFrame(editorBridge.context, tick);
 
       setStatus(
-        `已穿上${STOCKING_HEIGHT_PRESETS[preset].label}（${garment.triCount} 面 · PBR · 探测后端 ${backendInfo.backend}）`
+        `已穿上${STOCKING_HEIGHT_PRESETS[preset].label}（${garment.triCount} 面 · PBR · 实际后端 ${wasmInfo.activeBackend} / 探测 ${backendInfo.backend}）`
       );
       return true;
     } catch (error) {
@@ -850,18 +900,26 @@ export function mountMdClothPanel({ button, panel }) {
     const dt = Math.min(0.033, Math.max(1 / 120, (now - lastTime) / 1000));
     lastTime = now;
     try {
+      const t0 = performance.now();
       session.collider.update(dt);
+      const t1 = performance.now();
       session.solver.step(dt, {
         grab: activeGrab ? { vertexIndex: activeGrab.vertexIndex, target: activeGrab.target, strength: 0.65 } : null,
       });
       session.cuffIndent?.step?.(dt);
+      const t2 = performance.now();
       const modelHeight = session.collider?.modelHeight || 16.5;
+      let liquidMs = 0;
+      let syncMs = 0;
       // 左右脚各自独立步进流体与 3D 液滴（干燥脚零计算开销）
       for (const lr of Object.values(session.legRuntimes || {})) {
+        const tl0 = performance.now();
         lr.liquidSolver.step(dt, {
           modelHeight,
           sampleDropPosition: (u, v) => sampleLegPosByUv(lr, u, v),
         });
+        const tl1 = performance.now();
+        liquidMs += tl1 - tl0;
         const filmDepth = computeLiquidFilmDepth(
           lr.liquidSolver.config.viscosity,
           lr.liquidSolver.config.surfaceTension,
@@ -869,8 +927,10 @@ export function mountMdClothPanel({ button, panel }) {
         );
         lr.renderObj.syncLiquidVisuals?.(lr.liquidSolver, filmDepth);
         lr.renderObj.sync(session.editorBridge.context.scene);
+        syncMs += performance.now() - tl1;
       }
       if (session.liquidParticles) {
+        const tp0 = performance.now();
         session.liquidParticles.step(dt, modelHeight);
         const grabLr = activeGrab ? session.legRuntimes?.[activeGrab.legSide] : null;
         session.liquidParticles.updateBridges(
@@ -879,9 +939,43 @@ export function mountMdClothPanel({ button, panel }) {
           activeGrab && grabLr ? { startVertex: grabLr.startVertex, count: grabLr.count } : null,
           modelHeight
         );
+        liquidMs += performance.now() - tp0;
       }
       session.debugObj?.syncFromCollider?.();
       patternViewer.render(session, now);
+
+      // 累加分段耗时，每 250ms 批量刷新一次面板显示（面板隐藏时零 DOM 写入）
+      const colliderMs = t1 - t0;
+      const solverMs = t2 - t1;
+      const totalMs = colliderMs + solverMs + liquidMs + syncMs;
+      perfWindow.frames++;
+      perfWindow.totalSum += totalMs;
+      if (totalMs > perfWindow.totalPeak) perfWindow.totalPeak = totalMs;
+      perfWindow.colliderSum += colliderMs;
+      perfWindow.solverSum += solverMs;
+      perfWindow.liquidSum += liquidMs;
+      perfWindow.syncSum += syncMs;
+
+      if (perfEl && !panel.hidden && (now - perfWindow.lastFlushAt >= 250 || perfWindow.lastFlushAt === 0)) {
+        const n = Math.max(1, perfWindow.frames);
+        const avgTotal = perfWindow.totalSum / n;
+        const avgSolver = perfWindow.solverSum / n;
+        const avgLiquid = perfWindow.liquidSum / n;
+        const avgCollider = perfWindow.colliderSum / n;
+        const avgSync = perfWindow.syncSum / n;
+        const backendTag = getActiveClothBackend();
+        perfEl.textContent =
+          `耗时[${backendTag}] ${avgTotal.toFixed(2)}ms (峰 ${perfWindow.totalPeak.toFixed(2)}ms) | ` +
+          `物理 ${avgSolver.toFixed(2)} · 液体 ${avgLiquid.toFixed(2)} · 碰撞 ${avgCollider.toFixed(2)} · 同步 ${avgSync.toFixed(2)}`;
+        perfWindow.frames = 0;
+        perfWindow.totalSum = 0;
+        perfWindow.totalPeak = 0;
+        perfWindow.colliderSum = 0;
+        perfWindow.solverSum = 0;
+        perfWindow.liquidSum = 0;
+        perfWindow.syncSum = 0;
+        perfWindow.lastFlushAt = now;
+      }
     } catch (error) {
       setStatus(`布料步进异常已停止：${error?.message || String(error)}`);
       active = false;
@@ -1381,6 +1475,12 @@ export function mountMdClothPanel({ button, panel }) {
   soundCheckbox.addEventListener('change', () => {
     clothAudio.setEnabled(soundCheckbox.checked);
     persistCurrentPrefs();
+  });
+  backendSel.addEventListener('change', async () => {
+    persistCurrentPrefs();
+    const info = await initClothWasm({ mode: backendSel.value });
+    resetPerfWindow(active ? `耗时[${info.activeBackend}] 采样中…` : '丝袜耗时：未穿上');
+    setStatus(`物理加速后端已切换：${info.activeBackend}（${info.reason}）`);
   });
   repairBtn.addEventListener('click', () => {
     if (!session) return;

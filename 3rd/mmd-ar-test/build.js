@@ -657,7 +657,10 @@ async function stageTextAssets() {
     const arScriptPath = path.join(GENERATED_ASSETS, 'js/display-mmd-ar.js');
     await fs.writeFile(arScriptPath, WEB_GRAVITY_MODE.addGravityControls(await fs.readFile(arScriptPath, 'utf8')));
   }
-  await fs.cp(path.join(ANDROID_PROJECT, 'md-cloth'), path.join(GENERATED_ASSETS, 'js/md-cloth'), { recursive: true });
+  await fs.cp(path.join(ANDROID_PROJECT, 'md-cloth'), path.join(GENERATED_ASSETS, 'js/md-cloth'), {
+    recursive: true,
+    filter: (src) => !src.endsWith('.cpp') && !src.endsWith('.sh'),
+  });
   await fs.cp(path.join(SOURCE_PUBLIC, 'js/vendor/wasm-pgs'), path.join(GENERATED_ASSETS, 'js/vendor/wasm-pgs'), { recursive: true });
   await fs.cp(VENDOR_THREE_SOURCE, path.join(GENERATED_ASSETS, 'js/vendor/three'), { recursive: true });
   const webExpressionLoaderVersion = await require('./web-expressions-build').stageVendor(GENERATED_ASSETS, { webMode: WEB_MODE });

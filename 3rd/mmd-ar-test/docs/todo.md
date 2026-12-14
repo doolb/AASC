@@ -2,7 +2,7 @@
 
 - 待排查 [2026-12-13] Miya 拉扯回弹用例中，沿左腿法线外拉的目标被全局最近点查询判为负距离。核查目标面选择和法线方向，见 `task/20261213_MMDAR身体分区诊断对齐.md`。
 
-- 🚧进行中 [2026-12-14] MMD-AR 通用 MD 布料与分层材质/液体核心（v0.3）：原 `siwa` 丝袜全套能力已完整合入并上线外网（Phase 0 体表代理、Phase 1 `md-siwa-hosiery.mjs` 高密特化丝袜、Phase 2 8 槽分层 PBR + Material ID 分区 + 原生软阴影默认 150% + 16/24/32 层多 Pass 毛绒、Phase 4A 卷边穿脱/袜口压痕/破洞抽丝、Phase 5 16 款丝袜花纹与四储层液体水/泡沫/黏液/吹干，18/18 单测全过，见 `task/20261214_MMDAR通用MD布料Phase5合入原Siwa丝袜花纹与液体.md`）；待按需推进 Phase 3（WebGPU Compute 加速）与 Phase 4B（内衣/内裤/围裙多裁片叠穿与双模式）。
+- 🚧进行中 [2026-12-14] MMD-AR 通用 MD 布料与分层材质/液体核心（v0.3）：原 `siwa` 丝袜全套能力与 **WASM SIMD / Scalar 双版本内核加速**（`md-cloth-simd.wasm` 6.6 KB + `md-cloth-scalar.wasm` 4.1 KB，液体稳态 3.8× 提速，17/17 单测全过）均已落地；待按需推进 WebGPU Compute 自碰撞与 Phase 4B（内衣/内裤/围裙多裁片叠穿与双模式）。
 
 - 可选实机验收 [2026-10-22] HMR纯网页代码、缺模型禁用、真实WebGPU/默认整图深度与Node同像素对照已完成；CPU/WASM亦已实现并在屏蔽WebGPU时通过；可继续验收真实人物与PMX视觉、手机兼容和峰值内存，桌面合成图证据不替代这些项目。见 `task/20261022_MMDAR纯网页HMR可选模式.md`。
 

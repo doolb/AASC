@@ -389,3 +389,65 @@ createLiquidParticles(THREE):
 STOCKING_HEIGHT_PRESETS.pantyhose:
   除左右腿（大腿根 0.96）外，沿 pelvis + 下段 torso 环向投射生成 waist 独立裤身段（legParts 新增 'waist'）
 ```
+
+## 14. WASM SIMD / Scalar 加速内核（`md-cloth/wasm/md_cloth_simd.cpp` & `md-cloth-wasm.mjs`）
+
+```text
+// 1. 静态线性内存布局（零 libc、零堆分配、16 字节 SIMD 对齐）
+// 通过 clang++ --target=wasm32 -O3 -ffast-math -fno-exceptions -fno-rtti -nostdlib
+// 分别以 -msimd128 和 -mno-simd128 编译为 md-cloth-simd.wasm 与 md-cloth-scalar.wasm
+
+// 2. 导出内核接口（C ABI）
+export function cloth_alloc_reset(): void
+export function cloth_alloc_bytes(byteLen: i32): i32   // 16 字节对齐线性分配器
+
+// 内核 A：表面液体 96x144 网格步进 + 蒸发 + RGBA 打包（f32x4 SIMD 向量化）
+export function liquid_step_channel(
+  currPtr, scratchPtr, soakedPtr, width, height,
+  dt, viscosity, tension, absorption, mobility, pinThreshold,
+  speed, diffusion, absorbRate, downStep, outStatsPtr
+): void
+// outStatsPtr[0]=runoff, [1]=dripVal, [2]=dripU, [3]=dripV
+
+export function liquid_evap_and_pack(
+  surfacePtr, soakedPtr, foamPtr, slimePtr, rgbaPtr, count,
+  evapWater, evapHeavy, outStatsPtr
+): void
+// f32x4 向量化处理蒸发、remainingMass 归约与 RGBA 贴图打包（快速 tanh 近似误差 < 1e-4）
+
+// 内核 B：贴身丝袜 Rest Surface 重心插值同步 + 局部 XPBD 边约束投影
+export function hosiery_sync_rest_surface(
+  bodyPosPtr, bodyIdxPtr, bodyNormPtr, bindTrisPtr, bindBaryPtr,
+  restPosPtr, restNormPtr, vertexCount, triCount, targetGap
+): void
+
+export function hosiery_xpbd_edges(
+  posPtr, invMassPtr, edgeAPtr, edgeBPtr, restLenPtr, compPtr, lambdaPtr,
+  activeEdgesPtr, activeEdgeCount, invDtSq
+): void
+
+// 内核 C：通用 MD 布料 XPBD 距离/缝线约束组投影
+export function cloth_xpbd_group(
+  posPtr, invMassPtr, edgeAPtr, edgeBPtr, restLenPtr, compPtr,
+  edgeCount, invDtSq
+): void
+
+// 3. JS 异步加载器与后端路由（md-cloth-wasm.mjs）
+initClothWasm({ mode: 'auto' | 'wasm-simd' | 'wasm-scalar' | 'js-cpu', wasmDir }):
+  if mode === 'js-cpu': return { activeBackend: 'js-cpu', ready: false }
+  探测 hasWasmSimdSupport() -> 优先加载 md-cloth-simd.wasm，否则加载 md-cloth-scalar.wasm
+  浏览器环境用 fetch(url) + WebAssembly.instantiate；Node 单测环境回退 fs.readFile
+  加载或实例化失败时自动降级为 js-cpu，不中断业务流程
+
+// 4. 实时丝袜运算耗时面板（md-cloth-ui.mjs）
+tick(now):
+  分段采样 performance.now():
+    colliderMs   = collider.update(dt)
+    solverMs     = solver.step(dt) + cuffIndent.step(dt)
+    liquidMs     = sum(liquidSolver.step) + liquidParticles.step/updateBridges
+    renderSyncMs = sum(renderObj.syncLiquidVisuals + renderObj.sync)
+    totalMs      = colliderMs + solverMs + liquidMs + renderSyncMs
+  滑动窗口累计（每 250ms 批量刷新一次 DOM，面板隐藏或未穿时零 DOM 写入）
+  显示格式：后端 | 总计 avg/peak ms | 物理 / 液体 / 碰撞 / 同步
+  切换后端或脱下丝袜时重置窗口统计
+```

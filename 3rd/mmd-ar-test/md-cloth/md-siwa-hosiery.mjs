@@ -5,6 +5,7 @@
 import { BODY_ZONE_CODE, closestPointOnTriangleInto } from './md-body-collider.mjs';
 import { STOCKING_HEIGHT_PRESETS } from './md-pattern-editor.mjs';
 import { applyProgressiveRollToRest } from './md-hosiery-extras.mjs';
+import { getClothWasmRuntime } from './md-cloth-wasm.mjs';
 
 /**
  * 收集属于指定腿部分区（仅限单腿，绝不包含另一条腿）的活跃外表面三角面，
@@ -527,26 +528,44 @@ export function createSiwaHosierySolver(collider, options = {}) {
     const bodyPos = collider.currPositions;
     const bodyIdx = collider.indices;
     const bodyNormals = collider.triNormals;
-    for (let i = 0; i < vertexCount; i++) {
-      const t = bindTris[i];
-      const o = i * 3;
-      if (t < 0 || t >= collider.triCount) continue;
-      const tb = t * 3;
-      const i0 = bodyIdx[tb] * 3;
-      const i1 = bodyIdx[tb + 1] * 3;
-      const i2 = bodyIdx[tb + 2] * 3;
-      const u = bindBary[o];
-      const v = bindBary[o + 1];
-      const w = bindBary[o + 2];
-      const nx = bodyNormals[tb];
-      const ny = bodyNormals[tb + 1];
-      const nz = bodyNormals[tb + 2];
-      restNormals[o] = nx;
-      restNormals[o + 1] = ny;
-      restNormals[o + 2] = nz;
-      restPositions[o] = bodyPos[i0] * u + bodyPos[i1] * v + bodyPos[i2] * w + nx * targetGap;
-      restPositions[o + 1] = bodyPos[i0 + 1] * u + bodyPos[i1 + 1] * v + bodyPos[i2 + 1] * w + ny * targetGap;
-      restPositions[o + 2] = bodyPos[i0 + 2] * u + bodyPos[i1 + 2] * v + bodyPos[i2 + 2] * w + nz * targetGap;
+    const wasmRt = getClothWasmRuntime();
+    const syncedByWasm = Boolean(
+      wasmRt &&
+      wasmRt.runHosierySyncRest({
+        bodyPos,
+        bodyIdx,
+        bodyNormals,
+        bindTris,
+        bindBary,
+        restPositions,
+        restNormals,
+        vertexCount,
+        triCount: collider.triCount,
+        targetGap,
+      })
+    );
+    if (!syncedByWasm) {
+      for (let i = 0; i < vertexCount; i++) {
+        const t = bindTris[i];
+        const o = i * 3;
+        if (t < 0 || t >= collider.triCount) continue;
+        const tb = t * 3;
+        const i0 = bodyIdx[tb] * 3;
+        const i1 = bodyIdx[tb + 1] * 3;
+        const i2 = bodyIdx[tb + 2] * 3;
+        const u = bindBary[o];
+        const v = bindBary[o + 1];
+        const w = bindBary[o + 2];
+        const nx = bodyNormals[tb];
+        const ny = bodyNormals[tb + 1];
+        const nz = bodyNormals[tb + 2];
+        restNormals[o] = nx;
+        restNormals[o + 1] = ny;
+        restNormals[o + 2] = nz;
+        restPositions[o] = bodyPos[i0] * u + bodyPos[i1] * v + bodyPos[i2] * w + nx * targetGap;
+        restPositions[o + 1] = bodyPos[i0 + 1] * u + bodyPos[i1 + 1] * v + bodyPos[i2 + 1] * w + ny * targetGap;
+        restPositions[o + 2] = bodyPos[i0 + 2] * u + bodyPos[i1 + 2] * v + bodyPos[i2 + 2] * w + nz * targetGap;
+      }
     }
 
     lastCuffStates = legs.map((leg) =>
@@ -788,29 +807,43 @@ export function createSiwaHosierySolver(collider, options = {}) {
 
       // 6.3 XPBD 迭代（经纬/剪切/跨针 + 拉扯软复位协同收敛 + 局部体表外法向推出）
       const iterRestPull = restPullRate * 0.035;
+      const wasmRt = getClothWasmRuntime();
       for (let pass = 0; pass < iterPasses; pass++) {
-        for (let idxE = 0; idxE < activeEdges.length; idxE++) {
-          const e = activeEdges[idxE];
-          const ia = edges.a[e], ib = edges.b[e];
-          const wa = invMass[ia], wb = invMass[ib];
-          const wSum = wa + wb;
-          if (wSum <= 0) continue;
-          const oa = ia * 3, ob = ib * 3;
-          const dx = positions[oa] - positions[ob];
-          const dy = positions[oa + 1] - positions[ob + 1];
-          const dz = positions[oa + 2] - positions[ob + 2];
-          const len = Math.hypot(dx, dy, dz);
-          if (len < 1e-8) continue;
-          const alpha = edges.compliance[e] * invDtSq;
-          const dl = (edges.restLen[e] - len - alpha * edges.lambda[e]) / (wSum + alpha);
-          edges.lambda[e] += dl;
-          const corr = dl / len;
-          positions[oa] += dx * corr * wa;
-          positions[oa + 1] += dy * corr * wa;
-          positions[oa + 2] += dz * corr * wa;
-          positions[ob] -= dx * corr * wb;
-          positions[ob + 1] -= dy * corr * wb;
-          positions[ob + 2] -= dz * corr * wb;
+        const solvedByWasm = Boolean(
+          wasmRt &&
+          wasmRt.runHosieryXpbdEdges({
+            positions,
+            invMass,
+            edges,
+            activeEdges,
+            activeEdgeCount: activeEdges.length,
+            invDtSq,
+          })
+        );
+        if (!solvedByWasm) {
+          for (let idxE = 0; idxE < activeEdges.length; idxE++) {
+            const e = activeEdges[idxE];
+            const ia = edges.a[e], ib = edges.b[e];
+            const wa = invMass[ia], wb = invMass[ib];
+            const wSum = wa + wb;
+            if (wSum <= 0) continue;
+            const oa = ia * 3, ob = ib * 3;
+            const dx = positions[oa] - positions[ob];
+            const dy = positions[oa + 1] - positions[ob + 1];
+            const dz = positions[oa + 2] - positions[ob + 2];
+            const len = Math.hypot(dx, dy, dz);
+            if (len < 1e-8) continue;
+            const alpha = edges.compliance[e] * invDtSq;
+            const dl = (edges.restLen[e] - len - alpha * edges.lambda[e]) / (wSum + alpha);
+            edges.lambda[e] += dl;
+            const corr = dl / len;
+            positions[oa] += dx * corr * wa;
+            positions[oa + 1] += dy * corr * wa;
+            positions[oa + 2] += dz * corr * wa;
+            positions[ob] -= dx * corr * wb;
+            positions[ob + 1] -= dy * corr * wb;
+            positions[ob + 2] -= dz * corr * wb;
+          }
         }
 
         if (hasGrab) {

@@ -9,6 +9,7 @@ import {
   hexToLinearRgb,
   syncSceneLighting,
 } from './md-material-layers.mjs';
+import { getClothWasmRuntime } from './md-cloth-wasm.mjs';
 
 /**
  * 创建 MD 布料求解器实例
@@ -179,10 +180,14 @@ export function createMdClothSolver(garment, collider, options = {}) {
     const seams = garment.seams;
     const targetSeamScale = Math.max(0, 1 - seamTightenFactor);
 
+    const wasmRt = getClothWasmRuntime();
     for (let iter = 0; iter < iterations; iter++) {
-      // 4.1 经纬、剪切与弹性边界约束
+      // 4.1 经纬、剪切与弹性边界约束（优先走 WASM SIMD 内核，自动回退 JS CPU）
       for (let g = 0; g < garment.colorGroups.length; g++) {
         const group = garment.colorGroups[g];
+        if (wasmRt && wasmRt.runClothXpbdGroup({ positions: pos, invMass, group, invDtSq })) {
+          continue;
+        }
         const aArr = group.a;
         const bArr = group.b;
         const rArr = group.restLen;

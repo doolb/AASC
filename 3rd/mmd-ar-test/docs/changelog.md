@@ -26,6 +26,11 @@
 
 ### 通用 MD 布料与分层材质/液体设计
 
+- ✅ [2026-12-14] 新增 MD 布料与表面液体 WASM SIMD / Scalar 双版本加速内核与实时丝袜运算耗时面板，并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - 新增 `3rd/mmd-ar-test/md-cloth/wasm/md_cloth_simd.cpp`、`build.sh`（零 libc 依赖编译生成 `md-cloth-simd.wasm` 6.6 KB 与 `md-cloth-scalar.wasm` 4.1 KB）与 `md-cloth-wasm.mjs`；
+  - 接入 `md-surface-flow.mjs`（96×144 液体三通道步进 + 蒸发 + RGBA 打包批量 SIMD 化，稳态 **3.8×** 提速，60 帧耗时 305 ms → 80 ms）、`md-siwa-hosiery.mjs`（Rest Surface 蒙皮同步与局部 XPBD 边约束）与 `md-cloth-solver.mjs`（通用 MD XPBD 约束组）；
+  - `md-cloth-ui.mjs` 新增「物理加速后端」实时切换（`auto` / `wasm-simd` / `wasm-scalar` / `js-cpu`）并持久化，以及每 250ms 刷新的实时丝袜分段耗时栏（总计均值/峰值 + 物理/液体/碰撞/同步，面板隐藏时零 DOM 写入）；`build.js` 打包过滤 `.cpp`/`.sh` 仅输出 `.wasm`；
+  - 新增 `tests/mmd-ar-md-cloth-wasm.test.js`，全套 MD 布料回归 **17/17 通过**（数值误差 `< 1e-4`，液体质量守恒误差 `< 0.5%`）；公网 5 个核心文件 SHA-256 全量校验一致。
 - ✅ [2026-12-14] 收敛卷边穿脱顶部弧度斜率：`md-hosiery-extras.mjs` 将 `waveAmp` 上限降至 `0.026 × rows`、自然弧度与手推下压系数分别收敛至 `0.38 / 0.22 / 0.45`（总落差柔和控制在 `2.5%–3.5%` 腿长）；单测 5/5 通过，重建并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/` 校验一致。
 - ✅ [2026-12-14] 修正 2D MD 板片左右视觉顺序并将卷边穿脱升级为跟随腿部经纬走向，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
   - `md-pattern-viewer.mjs`：左侧显示角色右脚板片、右侧显示角色左脚板片，与 3D 视口正面视角完全一致，且卷边黄虚线改为跟随每列实际经纬高度的自然曲线；

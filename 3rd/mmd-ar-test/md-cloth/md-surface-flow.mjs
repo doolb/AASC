@@ -1,6 +1,8 @@
 // MMD-AR Phase 5 丝袜表面液体流体与 3D 液滴求解器（纯 ESM）
 // 参考 fabric-tear.vercel.app 物理架构：支持完整流体参数（颜色/不透明度/水量/半径/黏度/表面张力/浸透/干燥/保持湿润）、
-// 3D 立体液膜厚度驱动与底部/高厚度溢出自由滴落 3D 水滴（drops），同时兼容水/泡沫/黏液/局部吹干。
+// 3D 立体液膜厚度驱动与底部/高厚度溢出自由滴落 3D 水滴（drops），同时兼容水/泡沫/黏液/局部吹干；优先走 WASM SIMD 内核，自动回退 JS CPU。
+
+import { getClothWasmRuntime } from './md-cloth-wasm.mjs';
 
 export const SURFACE_LIQUID_TYPES = Object.freeze({
   water: Object.freeze({ key: 'water', field: 'surface', label: '清水（透明水膜）', speed: 7.5, diffusion: 0.45 }),
@@ -116,6 +118,11 @@ export function createSurfaceLiquidSolver(THREE, options = {}) {
   let totalEvaporated = 0;
 
   function packTexture() {
+    const wasmRt = getClothWasmRuntime();
+    if (wasmRt && wasmRt.runLiquidPack({ reservoirs, soaked, rgba, count })) {
+      texture.needsUpdate = true;
+      return;
+    }
     for (let i = 0; i < count; i++) {
       const o = i * 4;
       const filmVal = surface[i] + slime[i] * 1.15 + foam[i] * 0.85;
@@ -270,6 +277,53 @@ export function createSurfaceLiquidSolver(THREE, options = {}) {
     let dripCandidateU = -1;
     let dripCandidateV = -1;
     let dripCandidateVal = 0;
+    const evapWater = Math.min(0.25, drying * 0.12 * clampedDt);
+    const evapHeavy = Math.min(0.15, drying * 0.04 * clampedDt);
+
+    // 优先走 WASM SIMD / Scalar 批量内核（三通道 + 蒸发 + RGBA 打包一次完成）
+    const wasmRt = getClothWasmRuntime();
+    const wasmResult = wasmRt
+      ? wasmRt.runLiquidStep({
+          reservoirs,
+          channels: FLUID_CHANNELS,
+          soaked,
+          rgba,
+          width,
+          height,
+          dt: clampedDt,
+          viscosity,
+          tension,
+          absorption,
+          mobility,
+          pinThreshold,
+          downStep,
+          evapWater,
+          evapHeavy,
+        })
+      : null;
+
+    if (wasmResult) {
+      totalRunoff += wasmResult.runoff;
+      totalEvaporated += wasmResult.deltaEvaporated;
+      dripCandidateVal = wasmResult.dripVal;
+      dripCandidateU = wasmResult.dripU;
+      dripCandidateV = wasmResult.dripV;
+
+      if (sampleDropPos && dropCooldown <= 0 && dripCandidateU >= 0) {
+        const pos3 = sampleDropPos(dripCandidateU, dripCandidateV);
+        if (pos3) {
+          const dropR = modelHeight * (0.0042 + Math.min(0.004, dripCandidateVal * 0.0012));
+          spawnDrop(pos3, dropR);
+          dropCooldown = 0.16 + 0.08 * viscosity;
+        }
+      }
+
+      texture.needsUpdate = true;
+      if (wasmResult.remainingMass < 1e-4) {
+        active = false;
+      }
+      return;
+    }
 
     for (const ch of FLUID_CHANNELS) {
       const a = reservoirs[ch.field];
@@ -343,8 +397,6 @@ export function createSurfaceLiquidSolver(THREE, options = {}) {
 
     // 4. 蒸发衰减（对齐参考站 0.02 * drying 缓慢干燥，stayWet 为 true 时跳过）
     let remainingMass = 0;
-    const evapWater = Math.min(0.25, drying * 0.12 * clampedDt);
-    const evapHeavy = Math.min(0.15, drying * 0.04 * clampedDt);
     for (let i = 0; i < count; i++) {
       if (evapWater > 0) {
         const ds = Math.min(surface[i], surface[i] * evapWater + 1e-4 * evapWater);
