@@ -44,7 +44,7 @@ function initCharacterPanel() {
         document.dispatchEvent(new CustomEvent('mmd-ar-load-progress', { detail }));
     };
     const updateCharacterUrl = resourceId => {
-        const names = { 'miya-default': 'miya', 'xishi-default': 'xishi' };
+        const names = { 'miya-default': 'miya', 'snowmiku-default': 'snowmiku', 'xishi-origin-default': 'xishi-origin' };
         if (!Object.hasOwn(names, resourceId)) return;
         try {
             const url = new URL(location.href);
@@ -66,7 +66,7 @@ function initCharacterPanel() {
     }
     document.addEventListener('mmd-ar-character-loaded', event => {
         const profile = event.detail;
-        if (['miya-default', 'xishi-default'].includes(profile.resourceId)) {
+        if (['miya-default', 'snowmiku-default', 'xishi-origin-default'].includes(profile.resourceId)) {
             try { localStorage.setItem('aasc.mmdArTest.character.v1', profile.resourceId); } catch (error) { /* 当前切换仍有效。 */ }
             if (new URLSearchParams(location.search).has('character')) updateCharacterUrl(profile.resourceId);
         }

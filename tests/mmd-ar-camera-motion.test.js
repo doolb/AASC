@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
@@ -50,6 +52,24 @@ function cameraVmdBuffer(keys) {
 
 const closePose = (actual, expected) => actual.every((value, index) =>
     Math.abs(value - expected[index]) < 1e-3);
+
+test('PMX 脚底锚点逐层引用实际内容指纹并提供全息偏移接口', {
+    skip: !fs.existsSync(GENERATED_PAGE)
+}, async () => {
+    // 从网页逐级验证到锚点脚本，防止只更新下层文件却继续命中旧运行时。
+    const chain = ['index.html', 'js/display-mmd.js', 'js/display-pmx-runtime.js', 'js/display-mmd-ar-pose.js'];
+    for (let i = 1; i < chain.length; i++) {
+        const parent = fs.readFileSync(path.join(ROOT, chain[i - 1]), 'utf8');
+        const child = fs.readFileSync(path.join(ROOT, chain[i]));
+        const hash = createHash('sha256').update(child).digest('hex').slice(0, 12);
+        const relative = path.posix.relative(path.posix.dirname(chain[i - 1]), chain[i]);
+        assert.ok(parent.includes(`./${relative}?v=${hash}`), `${chain[i - 1]} 未引用当前 ${chain[i]}`);
+    }
+    const { createArFootAnchor } = await import(pathToFileURL(path.join(ROOT, chain.at(-1))).href);
+    const anchor = createArFootAnchor({ getModelRoot: () => null });
+    assert.equal(typeof anchor.setHolographicOffset, 'function');
+    assert.equal(anchor.setHolographicOffset(0, 0), false);
+});
 
 test('相机动作注入命中正式源码唯一锚点并生成完整 API', () => {
     const runtimeSource = fs.readFileSync(path.join(SOURCE_JS, 'display-pmx-runtime.js'), 'utf8');

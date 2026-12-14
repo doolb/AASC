@@ -486,7 +486,11 @@ async function stageTextAssets() {
   `);
 
   WEB_CHARACTERS.addPanel($); require('./web-screen-lighting-build').panel($); require('./web-render-settings-build').panel($);
-  if (WEB_MODE) WEB_LIGHTING_PRESETS.panel($);
+  if (WEB_MODE) {
+    WEB_LIGHTING_PRESETS.panel($);
+    $('#mmdArCharacterToggle').after('<button id="mmdArMdClothToggle" class="display-stage-button" type="button" aria-controls="mmdArMdClothPanel" aria-expanded="false">MD布料</button>');
+    $('#mmdArCharacterPanel').after('<section id="mmdArMdClothPanel" class="display-mmd-lighting-panel" hidden aria-label="MD布料"></section>');
+  }
   let extraCharacterProfiles;
   const assets = [
     ...(await fs.readdir(path.join(SOURCE_PUBLIC, 'js'))).filter(name => /^mmd-.*\.mjs$/u.test(name)).map(name => [path.join(SOURCE_PUBLIC, 'js', name), path.join(GENERATED_ASSETS, 'js', name)]),
@@ -601,7 +605,12 @@ async function stageTextAssets() {
     await fs.writeFile(lightingPath, `import { prepareTestSpecular } from './web-specular.mjs?v=${specularVersion}';\n` +
       lightingSource.replace(specularAnchor, `${specularAnchor}\n    prepareTestSpecular(material);`));
     const lightingModeVersion = (await hashFile(path.join(GENERATED_ASSETS, 'js/display-pmx-lighting-mode.mjs'))).sha256.slice(0, 12);
-    const runtimeSource = await fs.readFile(pmxRuntimePath, 'utf8');
+    // 旧版脚底锚点不提供 setHolographicOffset。先更新该依赖的 URL，再计算运行时及上层入口的指纹。
+    const poseImport = "'./display-mmd-ar-pose.js'";
+    const poseVersion = (await hashFile(path.join(GENERATED_ASSETS, 'js/display-mmd-ar-pose.js'))).sha256.slice(0, 12);
+    const runtimeTemplate = await fs.readFile(pmxRuntimePath, 'utf8');
+    if (runtimeTemplate.split(poseImport).length !== 2) throw new Error('测试网页未找到唯一的 PMX 脚底锚点模块入口');
+    const runtimeSource = runtimeTemplate.replace(poseImport, `'./display-mmd-ar-pose.js?v=${poseVersion}'`);
     const lightingModeImport = "'./display-pmx-lighting-mode.mjs'";
     const aoImport = "'./display-pmx-ao.mjs'";
     if (runtimeSource.split(aoImport).length !== 2) throw new Error('测试网页未找到唯一的 AO 模块入口');
@@ -648,6 +657,7 @@ async function stageTextAssets() {
     const arScriptPath = path.join(GENERATED_ASSETS, 'js/display-mmd-ar.js');
     await fs.writeFile(arScriptPath, WEB_GRAVITY_MODE.addGravityControls(await fs.readFile(arScriptPath, 'utf8')));
   }
+  await fs.cp(path.join(ANDROID_PROJECT, 'md-cloth'), path.join(GENERATED_ASSETS, 'js/md-cloth'), { recursive: true });
   await fs.cp(path.join(SOURCE_PUBLIC, 'js/vendor/wasm-pgs'), path.join(GENERATED_ASSETS, 'js/vendor/wasm-pgs'), { recursive: true });
   await fs.cp(VENDOR_THREE_SOURCE, path.join(GENERATED_ASSETS, 'js/vendor/three'), { recursive: true });
   const webExpressionLoaderVersion = await require('./web-expressions-build').stageVendor(GENERATED_ASSETS, { webMode: WEB_MODE });
@@ -681,7 +691,10 @@ async function stageTextAssets() {
 
   await WEB_LIGHTING_PRESETS.stage(GENERATED_ASSETS, { webMode: WEB_MODE });
   const scriptVersion = new Map();
-  if (WEB_MODE) scriptVersion.set('web-lighting-presets.mjs', (await hashFile(path.join(GENERATED_ASSETS, 'js/web-lighting-presets.mjs'))).sha256.slice(0, 12));
+  if (WEB_MODE) {
+    scriptVersion.set('web-lighting-presets.mjs', (await hashFile(path.join(GENERATED_ASSETS, 'js/web-lighting-presets.mjs'))).sha256.slice(0, 12));
+    scriptVersion.set('md-cloth-ui.mjs', (await hashFile(path.join(GENERATED_ASSETS, 'js/md-cloth/md-cloth-ui.mjs'))).sha256.slice(0, 12));
+  }
   {
     for (const fileName of ['web-render-settings.mjs', 'web-screen-lighting-panel.mjs', 'web-character-panel.mjs', 'display-mmd-settings.js', 'web-local-assets-ui.mjs', 'display-mmd.js', 'display-mmd-lighting.js', 'display-mmd-ar-benchmark.js', 'display-mmd-ar-sim-camera.js', 'display-mmd-ar-gravity-camera.js', 'display-mmd-ar-aframe.js', 'display-mmd-ar-imu.js', 'display-mmd-ar-native.js', 'mind-basic-imu.js', 'mind-basic-quality.js', 'display-mmd-ar.js']) {
       scriptVersion.set(fileName, (await hashFile(path.join(GENERATED_ASSETS, 'js', fileName))).sha256.slice(0, 12));
@@ -943,7 +956,22 @@ async function stageTextAssets() {
       ${webResizeSupport}
     }, { once: true });
   </script>
-  ${WEB_MODE ? `<script type="module" src="${scriptUrl('web-lighting-presets.mjs')}"></script>` : ''}
+  ${WEB_MODE ? `<script type="module" src="${scriptUrl('web-lighting-presets.mjs')}"></script>
+  <script type="module">
+    (() => {
+      const btn = document.getElementById('mmdArMdClothToggle');
+      const panel = document.getElementById('mmdArMdClothPanel');
+      if (!btn || !panel) return;
+      let mounted = null;
+      btn.addEventListener('click', async (event) => {
+        if (mounted) return;
+        event.stopPropagation();
+        mounted = import('/js/md-cloth/md-cloth-ui.mjs?v=${scriptVersion.get('md-cloth-ui.mjs')}')
+          .then(({ mountMdClothPanel }) => mountMdClothPanel({ button: btn, panel }))
+          .catch((error) => { mounted = null; panel.hidden = false; panel.textContent = 'MD布料模块加载失败：' + (error?.message || error); });
+      });
+    })();
+  </script>` : ''}
 </body>
 </html>`;
   const generatedPage = webAssetText(page);

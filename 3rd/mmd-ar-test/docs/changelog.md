@@ -3,6 +3,9 @@
 - ✅ [2026-12-07] 网页右侧的灯光、角色、动作、全身 IK 和定位面板在点击画面时保持打开。已在实际网页上逐个验证打开、点击画面和使用 Escape 关闭。
 - ✅ [2026-12-07] 独立网页模型视口取消浏览器右键菜单，原有右键拖动平移继续可用。
 - ✅ [2026-12-07] 将浏览器右键菜单拦截扩展到独立网页的覆盖层和背景。Linux 版 Edge 158 已验证画布及舞台外覆盖层的菜单取消、右键拖动和面板输入控件。
+- ✅ [2026-12-08] 修复 MMD-AR WASM SIMD（高速 PGS）物理在角色快速旋转时穿模的问题：在内核中增加预测性接触（Speculative Contact）、Kinematic 碰撞体角速度与表面速度耦合、OBB Box 内部最近面法线、积分后硬位置推出（Post-Step Depenetration）并放宽速度/穿透截断；两端 JS 封装增加快速旋转自适应子步细分（单帧转角 > 8° 时按每子步 ≤ 8° 自动细分，上限 8 步），并重新编译测试端与正式端 SIMD/Scalar 双版 WASM。
+  - 改动文件：`3rd/mmd-ar-test/wasm-pgs/ammo_pgs_simd.cpp`、`3rd/mmd-ar-test/wasm-pgs/build.sh`、`3rd/mmd-ar-test/wasm-pgs/test-fast-rotation.mjs`、`3rd/mmd-ar-test/web-dist/js/web-wasm-pgs-physics.mjs`、`3rd/mmd-ar-test/web-dist/js/vendor/wasm-pgs/ammo-pgs-{simd,scalar}.wasm`、`src/apps/web-mediacenter/ui/public/js/mmd-wasm-pgs-physics.mjs`、`src/apps/web-mediacenter/ui/public/js/vendor/wasm-pgs/ammo-pgs-{simd,scalar}.wasm`，新增 `3rd/mmd-ar-test/docs/design/mmd-wasm-pgs-physics.md` 与 `3rd/mmd-ar-test/docs/spec/mmd-wasm-pgs-physics.md`。
+  - 验证结果：`node 3rd/mmd-ar-test/wasm-pgs/test-fast-rotation.mjs` 4 个 WASM 二进制（测试端/正式端 × SIMD/Scalar）全部通过，45°/帧超高速旋转 24 帧最大穿透 `0.0000`，OBB 内部法线与高速预测拦截均通过，`node --check` 语法校验通过。
 
 ### 顶点模式安全启动
 
@@ -20,3 +23,91 @@
 - ✅ [2026-12-12] 独立网页全身 IK 固定使用共享 WASM SIMD，保留图片姿态与 28 个内置动作。
   - 更新 web-human-ik*.mjs、web-human-interface.mjs、web-human-build.js 和 web-shared-ik-build.js，移除人体旧驱动及后端选择。真实米娅动作和共享模块指纹校验 2 项通过。
   - 动作和交互等回归 48 项通过。两份旧版拖动和图片浏览器用例已更新并通过语法检查，未完整运行。牵引与固定分别验收，脚踝 On 稳态误差约 20.17 毫米，Hold 小于 20 毫米。速度检查改用连续帧可见质心和朝向，保留末段稳定性与释放检查。
+
+### 通用 MD 布料与分层材质/液体设计
+
+- ✅ [2026-12-14] 收敛卷边穿脱顶部弧度斜率：`md-hosiery-extras.mjs` 将 `waveAmp` 上限降至 `0.026 × rows`、自然弧度与手推下压系数分别收敛至 `0.38 / 0.22 / 0.45`（总落差柔和控制在 `2.5%–3.5%` 腿长）；单测 5/5 通过，重建并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/` 校验一致。
+- ✅ [2026-12-14] 修正 2D MD 板片左右视觉顺序并将卷边穿脱升级为跟随腿部经纬走向，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - `md-pattern-viewer.mjs`：左侧显示角色右脚板片、右侧显示角色左脚板片，与 3D 视口正面视角完全一致，且卷边黄虚线改为跟随每列实际经纬高度的自然曲线；
+  - `md-siwa-hosiery.mjs` & `md-hosiery-extras.mjs`：环向投射改用垂直于每段腿骨切线的正交平面（纬线垂直腿轴、经线顺腿长走向），卷边升级为逐列连续浮点行（叠加腿部经纬弧度与手推方位角 `dragU` 下压斜率），彻底消除水平一刀切；单测 6/6 通过并校验公网 SHA-256 一致。
+- ✅ [2026-12-14] 补齐原 `siwa` 丝袜体验全部剩余细节（WebAudio 交互音效与震动 + 破洞边缘二次撕裂与单步撤销 + 喷射水柱粒子与湿润拉丝液桥 + 连裤袜腰臀段），并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - 新增 `3rd/mmd-ar-test/md-cloth/md-cloth-audio.mjs`（零外链 WebAudio 合成拉扯摩擦、撕裂与松手弹回音效 + 触觉震动，默认开启并持久化）、`3rd/mmd-ar-test/md-cloth/md-liquid-particles.mjs`（空中喷射水柱/水花粒子束 `InstancedMesh` + 湿润丝袜拉扯液丝桥 `LineSegments`）；
+  - 更新 `md-hosiery-extras.mjs`（`sampleEdgeStress` 破洞边缘应力降阈值、`undoLastTear` 10 步撤销栈）、`md-pattern-editor.mjs` & `md-siwa-hosiery.mjs`（新增 `pantyhose` 连裤袜腰臀段 `waist` 独立 part）、`md-cloth-ui.mjs`、`docs/spec/mmd-ar-md-cloth.md` 与 `tests/mmd-ar-md-hosiery-extras.test.js`。
+  - 验证结果：全量单测 14/14 通过，`npm run build:web:mmd-ar-test` 通过，公网核心文件 HTTP 200 且 SHA-256 全部一致。
+- ✅ [2026-12-14] 优化丝袜拉扯手感与新增人物腿部软肉松手回弹，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`：
+  - **大拉扯防抖**：`md-siwa-hosiery.mjs` 拉扯按住期间改为纯准静态松弛（`decay = 0`、6 轮迭代），扩大补丁半径至 `0.18 H` 并对抓取目标施加 `0.165 H` 物理拉距上限，彻底消除大距离拉扯抖动；
+  - **更贴皮肤与细卷边**：默认贴肤法向间隙 `layerGapRatio` 降至 `0.00045`（约 1/3 原间隙）；`md-hosiery-extras.mjs` 卷边环半径压缩至 `0.0018 + 0.0058√s`（上限 `0.0078 H`，缩减为约 38%）；
+  - **腿部软肉回弹**：`createCuffSkinIndentController` 新增欠阻尼二阶弹簧脉冲 `triggerBounce()` 与 `step(dt)`，拉扯丝袜松手或拉破弹回瞬间在对应腿部触发柔和压陷→弹起→归零回弹，脱下/结束时 100% 无损还原顶点。
+  - 验证结果：全量单测 13/13 通过（含超大幅度拉扯防抖、细卷边上限与软肉回弹无损归位），`npm run build:web:mmd-ar-test` 通过，公网核心文件 HTTP 200 且 SHA-256 全部一致。
+- ✅ [2026-12-14] 新增「2D MD 板片展开图」实时查看面板（`md-pattern-viewer.mjs`）：基于真实量体网格提取左/右脚曲线裁片轮廓，彩色标注袜口松紧边、脚底锚定边与左右闭环缝合边，实时叠加各脚卷边高度线、破洞抽丝与液体湿润分布，并支持一键导出 2D 板片 PNG 模板；单测 4/4 通过，重建并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/` 校验一致。
+- ✅ [2026-12-14] 升级撕裂破碎为原 `siwa` 高精三通道 Canvas 撕裂图章（512×768 `darken` 叠印、12–22 条纵向脱针阶梯、跨轨残存纬丝、110 边形锯齿破口、洞内悬垂断丝与同经线双破口连通抽丝），新增拖动捏合手势浮标与实时力度条（`>= 72%` 橙红警示，卷边模式自动显示单脚卷边进度），并将默认丝袜配置设为「毛绒（ID=5）+ 短绒 + 长度 10%」，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 改动文件：`3rd/mmd-ar-test/md-cloth/md-hosiery-extras.mjs`、`md-material-layers.mjs`、`md-cloth-ui.mjs`、`docs/spec/mmd-ar-md-cloth.md`、`tests/mmd-ar-md-hosiery-extras.test.js`。
+  - 验证结果：全量单测 13/13 通过，`npm run build:web:mmd-ar-test` 通过，公网核心文件 HTTP 200 且 SHA-256 全部一致。
+- ✅ [2026-12-14] 新增丝袜选项 `localStorage` 本地持久化（`aasc.mmdArTest.mdClothPrefs.v1`）：自动记忆并恢复上次的穿戴状态、袜口高度、网格精度、16 款款式、材质 ID、分区贴图、染色/丹数/哑光/拉伸/光泽/阴影、毛绒档位与长度、韧性/手势及全部液体参数，并新增「恢复默认选项」按钮；单测 4/4 通过，重建并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/` 校验一致。
+- ✅ [2026-12-14] 实现原 `siwa` 风格「智能拖动（卷边穿脱 / 拉扯 / 拉破合一）」、左右脚 100% 独立运算与拖动零抖动修复，并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 改动文件：`3rd/mmd-ar-test/md-cloth/md-siwa-hosiery.mjs`、`md-hosiery-extras.mjs`、`md-cloth-solver.mjs`、`md-cloth-ui.mjs`、`docs/spec/mmd-ar-md-cloth.md`、`tests/mmd-ar-md-hosiery-extras.test.js`。
+  - 核心改进：拉扯期间启用过阻尼协同求解 + 抓取目标低通平滑 + 运动学锚定 + 连续边缘 `invMass` 与碰撞推出速度同步，消除拖动高频抖动；左右脚独立实例化渲染网格、`damageMap`、`liquidSolver` 与 3D 液滴，彻底消除破洞/液体跨脚镜像；面板默认切为「智能拖动（袜口纵拖单脚卷边、袜身拉扯、超韧性自动撕裂破洞）」并新增丝袜韧性滑块。
+  - 验证结果：全量单测通过（含 Miya 持续拉扯稳态防抖 `<= 0.05% H` 与右脚零位移隔离回归），`npm run build:web:mmd-ar-test` 构建通过，公网核心文件 HTTP 200 且 SHA-256 全部一致。
+- ✅ [2026-12-14] 对齐 `fabric-tear.vercel.app` 液体流速与接触线表面张力滞留：`md-surface-flow.mjs` 下调基准流速（`water: 7.5` / `slime: 1.8` / `foam: 0.55`），引入 `viscosity^0.7 * (0.7 + 0.3 * tension)` 流阻与接触线滞留阈值（薄液膜挂壁不下滑）并放缓默认蒸发；单测 4/4 通过，重建并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/` 校验一致。
+- ✅ [2026-12-14] 参考 `fabric-tear.vercel.app` 全面升级丝袜液体系统：新增 3D 立体鼓起液膜壳层（`createLiquidFilmMaterial`，按液膜厚度法线外扩 + 弯月面梯度法线 + 双世界空间柔和面光源 + 破洞自动 `discard` + 原生软阴影）、48 颗 `InstancedMesh` 3D 自由坠落液滴，以及完整物理参数与 6 套液体预设（清水/牛奶/柔滑乳液/蜂蜜/透明黏液/沐浴泡沫、颜色/不透明度/水量/半径/黏度/表面张力/浸透/干燥/保持湿润），同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 改动文件：`3rd/mmd-ar-test/md-cloth/md-surface-flow.mjs`、`md-material-layers.mjs`、`md-cloth-solver.mjs`、`md-cloth-ui.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`tests/mmd-ar-md-surface-flow.test.js`。
+  - 验证结果：单测 11/11 通过，`npm run build:web:mmd-ar-test` 通过，公网核心文件 HTTP 200 且 SHA-256 全部一致。
+- ✅ [2026-12-14] 完成 Phase 5：将原 `subproject/siwa` 剩余全部丝袜能力合入 `3rd/mmd-ar-test/md-cloth/`（16 款原 `siwa` 丝袜款式与 5 套程序化花纹 + `96×144` 四储层表面液体与湿透水膜/泡沫/黏液光学 + 油亮光泽 + 默认丝袜阴影强度 `150%`），同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 新增 `3rd/mmd-ar-test/md-cloth/md-hosiery-styles.mjs`、`3rd/mmd-ar-test/md-cloth/md-surface-flow.mjs`、`tests/mmd-ar-md-surface-flow.test.js`、`3rd/mmd-ar-test/docs/task/20261214_MMDAR通用MD布料Phase5合入原Siwa丝袜花纹与液体.md`，更新 `md-material-layers.mjs`、`md-cloth-ui.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`docs/todo.md`。
+  - 验证结果：全量 MD 布料单测 18/18 通过（16 款预设与花纹缓存、液体质量守恒残差 `<= 0.5%`、重力下滑与反转、泡沫/清水黏度差异、默认 `uShadowStrength=1.5`），`npm run build:web:mmd-ar-test` 通过，公网核心文件 HTTP 200 且 SHA-256 全部一致。
+- ✅ [2026-12-14] 完成 MMD-AR 通用 MD 布料 Phase 4A（丝袜渐进卷边穿脱 + 袜口勒肉压痕 + 勾丝撕裂破洞 + 阴影强度控制）并发布外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 新增 `3rd/mmd-ar-test/md-cloth/md-hosiery-extras.mjs`、`tests/mmd-ar-md-hosiery-extras.test.js`、`3rd/mmd-ar-test/docs/task/20261214_MMDAR通用MD布料Phase4A丝袜卷边压痕撕裂.md`，更新 `md-siwa-hosiery.mjs`、`md-material-layers.mjs`、`md-cloth-solver.mjs`、`md-cloth-ui.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`docs/todo.md`。
+  - 验证结果：全量 MD 布料单测 15/15 通过（含 Miya 实模卷边单调增厚、皮肤压痕 `restore()` 逐顶点零误差还原、破洞抽丝写入/修复及 `uShadowStrength` 共享），`npm run build:web:mmd-ar-test` 构建通过，公网 6/6 核心文件 HTTP 200 且 SHA-256 一致。
+- ✅ [2026-12-14] 毛绒外扩默认档位调整为短绒（`short`），长度倍率下限放宽至 `10%`（范围 `10%–200%`）：更新 `md-material-layers.mjs`、`md-cloth-solver.mjs`、`md-cloth-ui.mjs`、`docs/spec/mmd-ar-md-cloth.md` 与 `tests/mmd-ar-md-cloth-pbr.test.js`，单测 4/4 通过，重建并同步发布外网校验一致。
+- ✅ [2026-12-14] 为 MD 丝袜与多 Pass 毛绒接入 Three.js 原生 ShadowMap 软阴影接收，并将毛绒壳层翻倍至 16/24/32 层（短/中/长绒）与掠射角抗分层填缝，同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 改动文件：`3rd/mmd-ar-test/md-cloth/md-material-layers.mjs`、`md-cloth-solver.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`tests/mmd-ar-md-cloth-pbr.test.js`。
+  - 验证结果：主材质与毛绒壳层均开启 `lights: true` + `#include <shadowmap_vertex>` + `getShadow()` 衰减主/补直接光并开启 `receiveShadow = true`，单测 5/5 通过，`npm run build:web:mmd-ar-test` 通过并校验公网 SHA-256 一致。
+- ✅ [2026-12-14] 调粗多 Pass 毛绒（Shell Fur）根部半径与收尖曲线：`md-material-layers.mjs` 提升短/中/长绒 `thickness`（`0.92/0.84/0.76`）与根部半径倍率（`0.72`），收尖曲线改为 `pow(normH, 1.35)`、收敛晶格偏移至 `0.26` 并增强边缘扎实度；单测 4/4 通过，重建并同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/` 校验通过。
+- ✅ [2026-12-14] 优化毛绒材质渲染为多 Pass 顶点外扩（Shell Fur），自适应短绒（8 层珊瑚绒）/ 中绒（12 层羊羔绒）/ 长绒（16 层长毛绒），并修复西施原皮头发、眼球与泪膜材质渲染，同步发布外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 毛绒外扩：更新 `3rd/mmd-ar-test/md-cloth/md-material-layers.mjs`、`md-cloth-solver.mjs`、`md-cloth-ui.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md` 与 `tests/mmd-ar-md-cloth-pbr.test.js`；壳层共享动态 `BufferGeometry` 与主材质颜色/ID 贴图/灯光 uniform，支持法线外扩 + `h²` 重力垂坠、ID=5 区域过滤及「毛绒袜口 + 20D 薄丝袜身」内置分区，非毛绒材质零额外 draw call。
+  - 西施材质修复：更新 `3rd/mmd-ar-test/export-xishi-origin-pmx.py`，对 `眼球` 多层节点树执行 Blender Cycles `DIFFUSE(COLOR)` 烘焙输出 `xishi_eye_baked.png`，对 `Hair_01` 合成黑发色 + 原始发丝透明贴图 `xishi_hair_albedo_alpha.png`，将 `Eyeline` 设为低透明水膜（`alpha=0.08`）并将透明材质排至 PMX 末尾。
+  - 验证结果：全量单测 20/20 通过，`npm run build:web:mmd-ar-test` 构建通过，公网 `https://c.aasc.us/mnt/mmd-ar/` 8/8 核心文件 HTTP 200 且 SHA-256 匹配。
+- ✅ [2026-12-14] 接入「西施原皮」PMX 角色（由 `/mnt/mmd/blender/西施原皮.blend` 经 `/usr/bin/blender-4.3` 后台只读导出为标准 PMX 2.0，合并 4 套 UE 骨架 861 根骨骼并映射为 MMD 标准骨骼名，导出 10 张 PNG 贴图），加入默认角色列表（`xishi-origin-default`，支持 `?character=xishi-origin`、VMD 动作、WASM 全身 IK 与 MD 丝袜/PBR），同步发布至外网 `https://c.aasc.us/mnt/mmd-ar/`。
+  - 新增 `3rd/mmd-ar-test/export-xishi-origin-pmx.py`，更新 `3rd/mmd-ar-test/web-characters-build.js`、`3rd/mmd-ar-test/web-character-panel.mjs`；模型与贴图位于 `3rd/mmd-ar-test/output/xishi-origin/`（不提交 Git）。
+  - 验证结果：西施原皮 PMX（`102,789` 顶点 / `132,361` 面 / `861` 骨骼）通用身体分区全命中（`chest=6693, torso=3817, pelvis=5135, leg-l=3853, leg-r=3853`），5,184 面 MD 过膝袜 `p95Pen=0`；`tests/mmd-ar-web-characters-build.test.js` 7/7 通过；独立网页构建与公网 HTTPS 校验全部通过。
+- ✅ [2026-12-14] 完成 MMD-AR 通用 MD 布料 Phase 2（透视分层 PBR + 内置 8 槽材质表 + Material ID 贴图查表）并发布外网：新增 `md-material-layers.mjs`，内置 ID `0–7` 材质调色板（黑丝 20D / 白色尼龙 64D / 丝绸 / 棉布 / 毛线 / 毛绒 / 皮革 / 乳胶），支持 `uMaterialIdMap`（`NearestFilter` 逐像素切换材质 ID、局部丹数与织纹遮罩）、内置 2 套分区样例与本地 PNG 导入、丹数透肤、掠射角 Fresnel 加深、各向异性 GGX、Charlie Sheen、拉伸变透、哑光度、100% 不透锁定及场景主/补/环境光自动追踪。
+  - 新增 `3rd/mmd-ar-test/md-cloth/md-material-layers.mjs`、`tests/mmd-ar-md-cloth-pbr.test.js`、`3rd/mmd-ar-test/docs/task/20261214_MMDAR通用MD布料Phase2透视分层PBR.md`，更新 `md-cloth-solver.mjs`、`md-cloth-ui.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`docs/todo.md`。
+  - 验证结果：全量 MD 布料单测 12/12 通过，`npm run build:web:mmd-ar-test` 通过，公网 `https://c.aasc.us/mnt/mmd-ar/` 4/4 核心文件 HTTP 200 且 SHA-256 匹配。
+- ✅ [2026-12-13] 修复两只脚丝袜在大腿/小腿内侧互相相连的问题：`md-siwa-hosiery.mjs` 投射构建 `Rest Surface` 时改为按左右腿专属三角面集隔离查询（`leg-l` 仅匹配左腿、`leg-r` 仅匹配右腿）并限制内侧探测点不越过两腿中线 `midX`；补充跨腿隔离回归单测通过并同步发布外网。
+- ✅ [2026-12-13] 新增贴身丝袜 `siwa` 特化计算引擎 `md-siwa-hosiery.mjs` 并接入「MD布料」面板：复用原 `siwa` 的随骨骼运动 `Rest Surface`（运行时从 `BodyCollider` `space: 'local'` 投射平滑生成无缝环形高密丝袜，支持低 2,304 / 中 5,184 / 高 12,544 面）+ `FabricDynamics` 局部抓取补丁 XPBD（经纬/对角/跨针弯曲 + 抓取点体表钳位 + 外法向单侧推出 + 自动休眠）。
+  - 新增 `3rd/mmd-ar-test/md-cloth/md-siwa-hosiery.mjs`、`tests/mmd-ar-md-siwa-hosiery.test.js`，更新 `md-cloth-ui.mjs`、`docs/design/mmd-ar-md-cloth.md`、`docs/todo.md`。
+  - 验证结果：全量单测 9/9 通过（Miya 与雪初音 5,184 面静止耗时 `0.29 ms/帧` 且位移严格 `0.00000`、外拉回弹归零 `0.00000`、向腿内强行拖动 `p95Pen=0.00000`），重建独立网页并发布外网校验通过。
+- ✅ [2026-12-13] 修复旋转镜头（旋转 `currentRotationPivot`）引起丝袜变形并提升丝袜网格精度：`md-body-collider.mjs` 新增 `space: 'local'` 模式对齐 `SkinnedMesh.applyBoneTransform`，`md-cloth-ui.mjs` 切换至角色局部空间求解并直接挂载到 `mesh` 下，旋转镜头时丝袜局部坐标变化严格为 `0`；参考原 `siwa` 工程增加三档网格精度（低 `2,304` 面 / 中 `5,184` 面默认 / 高 `12,544` 面）。
+  - 改动 `3rd/mmd-ar-test/md-cloth/{md-body-collider,md-cloth-ui}.mjs` 与 `tests/mmd-ar-md-cloth-solver.test.js`（新增旋转根节点 90° 零偏移回归测试），全量单测 8/8 通过，重建并同步外网校验通过。
+- ✅ [2026-12-13] 根治丝袜抖动与拖动穿模问题：`md-body-collider.mjs` 剔除左右腿分区中法线指向腿轴内部的内翻面（描边/双面内衬）；`md-cloth-solver.mjs` 改用纯外法向增量推出（不再把三角面边缘顶点横向瞬移到 `closestPoint` 引发拉锯振荡）、接触状态剔除法向反弹速度并增加贴肤切向摩擦与静止低速死区，同时对抓取目标做全局 BVH 碰撞钳位、抓取顶点逐轮即时推出。
+  - 验证结果：`tests/mmd-ar-md-cloth-collider.test.js` + `tests/mmd-ar-md-cloth-solver.test.js` 7/7 全部通过（含静止抖动 `maxCalmDisp <= 0.05% H` 与向腿内强行拖动不穿模对抗回归），已同步发布至外网并校验 HTTP 200 与 SHA-256 一致。
+- ✅ [2026-12-13] 修复旋转角色时体表分区诊断层与过膝袜发生双重旋转偏移的问题：`md-cloth-adapter.mjs` 的 `getBindMatrix()` 严格返回 `mesh.bindMatrix`，不再用旋转后的 `mesh.matrixWorld` 覆盖，与 Three.js r160 `SkinnedMesh.applyBoneTransform` 保持一致；补充旋转 `matrixWorld` 回归单测并同步发布至外网。
+- ✅ [2026-12-13] 修复体表分区诊断层与过膝袜和角色显示位置错位的问题：`md-cloth-adapter.mjs` 暴露 `getBindMatrix()` 与世界空间身高估算，`md-body-collider.mjs` 蒙皮公式补齐 `bindMatrix` 前置变换与 Three.js `SkinnedMesh` 逐像素对齐，`md-cloth-ui.mjs` 将世界空间布料与诊断层直接挂载到 `scene`（避免重复乘 `currentRotationPivot` 变换）。
+  - 改动 `3rd/mmd-ar-test/md-cloth/{md-cloth-adapter,md-body-collider,md-cloth-ui}.mjs` 与 `tests/mmd-ar-md-cloth-collider.test.js`（新增非单位 `bindMatrix` 缩放平移回归断言），重建并同步外网校验通过。
+- ✅ [2026-12-13] 修复独立网页「MD布料」按需动态导入路径被 `webAssetText` 重复替换为 `../js/md-cloth/md-cloth-ui.mjs` 的问题：在 `3rd/mmd-ar-test/build.js` 改为 `/js/md-cloth/md-cloth-ui.mjs`，重建并重新发布 `index.html` 至 `https://c.aasc.us/mnt/mmd-ar/`。
+- ✅ [2026-12-13] 增量发布 Phase 1 独立网页（含 `js/md-cloth/` 6 个模块与按需加载「MD布料」面板）至外网 `https://c.aasc.us/mnt/mmd-ar/`（同步时排除根 `.htaccess` 保持 Apache COOP/COEP 生效）。
+  - 公网校验 6/6 通过（HTTP 200、大小与 SHA-256 全部与本地一致）：`index.html`（`180,244` B，`148def739767`）、`js/md-cloth/{md-cloth-ui,md-cloth-solver,md-pattern-editor,md-body-collider,md-cloth-adapter}.mjs`。
+- ✅ [2026-12-13] 完成 MMD-AR 通用 MD 布料 Phase 1（过膝袜 MD 裁片闭环与按需加载面板）：新增 `md-pattern-editor.mjs`（自动量体、预张力裁片、图着色边分组、按弧长缝线配对、撤销/重做）、`md-cloth-solver.mjs`（JS 基准 XPBD、`fitMode: 'tight'` O(1) 局部三角面爬山碰撞、鞋内锚定、拉扯与松手回弹）及 `md-cloth-ui.mjs`（独立网页按需加载「MD布料」面板），并在 `build.js` 挂载按需动态导入入口。
+  - 新增 `3rd/mmd-ar-test/md-cloth/{md-pattern-editor,md-cloth-solver,md-cloth-ui}.mjs`、`tests/mmd-ar-md-cloth-solver.test.js`、`3rd/mmd-ar-test/docs/task/20261213_MMDAR通用MD布料Phase1过膝袜闭环.md`，更新 `3rd/mmd-ar-test/build.js`、`docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`docs/todo.md`。
+  - 验证结果：`node --check` 通过；`node --test tests/mmd-ar-md-cloth-solver.test.js` 2/2 通过，Miya 与雪初音自动过膝袜预热后 `p95Pen=0.00000`、`maxSeamGap=0.0000`、`localWalk=100.0%`，拉扯离肤与松手回弹均通过；`npm run build:web:mmd-ar-test` 通过。
+- ✅ [2026-12-13] 发布独立 MMD-AR 网页（含米娅与雪初音默认角色、移除西施静态入口）至外网 `https://c.aasc.us/mnt/mmd-ar/`（远端 `/home/as/a/mmd-ar/`），未覆盖根 Apache COOP/COEP 配置（移除同步产生的根 `.htaccess`）。
+  - 公网全量校验 9/9 通过（HTTP 200、字节大小与 SHA-256 全部与本地 `web-dist` 一致）：`index.html`（`179,296` B，`221226bd534e`，COOP=`same-origin` / COEP=`credentialless`）、`mmd-resources.json`（`589` B，`672d7457d6c9`）、`js/web-character-panel.mjs`、`js/display-mmd.js`、`js/display-pmx-runtime.js`、`mmd/snowmiku/snowmiku-8d02bcfa228c.pmx`（`3,511,407` B）及 3 张 `.tga` 贴图（`16,777,260` / `4,194,348` / `10,275,919` B）。
+- ✅ [2026-12-13] 默认角色清单加入雪初音 PMX（`/mnt/mmd/pmx/雪初音-全-次标准-调整骨.pmx` 及 3 张 TGA 贴图，同时支持独立网页与测试 APK 构建），并移除西施静态 GLB 角色入口与打包产物；角色面板保留「米娅」与「雪初音」（均支持动作、IK 与布料物理）及 `?character=snowmiku` 参数。
+  - 改动 `3rd/mmd-ar-test/web-characters-build.js`、`3rd/mmd-ar-test/web-character-panel.mjs`、`tests/mmd-ar-md-cloth-collider.test.js`，同步更新 `docs/design/mmd-ar-md-cloth.md`、`docs/todo.md` 与 `docs/task/20261213_MMDAR通用MD布料Phase0体表代理.md`。
+  - 验证结果：`tests/mmd-ar-web-characters-build.test.js` 7/7 通过、`tests/mmd-ar-md-cloth-collider.test.js` 3/3 通过（Miya 与雪初音通用身体分区全命中）、`npm run build:web:mmd-ar-test` 通过。
+- ✅ [2026-12-13] 完成 MMD-AR 通用 MD 布料 Phase 0（宿主桥接、后端检测与通用体表碰撞代理）：新增纯 ESM 模块 `md-cloth-adapter.mjs`、`md-body-collider.mjs`、`md-collider-debug.mjs`，支持 `webgpu`/`wasm-simd`/`js-cpu` 能力探测、通用身体分区（`chest`/`torso`/`pelvis`/`leg-l`/`leg-r`/`in-shoe`/`hidden-garment`）、扁平 escape-index 线性 BVH 及面向 `fitMode: 'tight'` 的 `O(1)` 局部三角面爬山快路径。
+  - 新增 `3rd/mmd-ar-test/md-cloth/md-cloth-adapter.mjs`、`3rd/mmd-ar-test/md-cloth/md-body-collider.mjs`、`3rd/mmd-ar-test/md-cloth/md-collider-debug.mjs`、`3rd/mmd-ar-test/docs/task/20261213_MMDAR通用MD布料Phase0体表代理.md`、`tests/mmd-ar-md-cloth-collider.test.js`，同步更新 `docs/design/mmd-ar-md-cloth.md`、`docs/spec/mmd-ar-md-cloth.md`、`docs/todo.md`。
+  - 验证结果：`node --check` 全部通过；`node --test tests/mmd-ar-md-cloth-collider.test.js` 3/3 通过，本机 Miya（79,848 顶点 / 113,995 面）通用身体分区全部命中，400 次 BVH + 局部爬山混合查询耗时 85.6 ms，局部爬山命中率 95%（不接入 Rio 模型）。未修改 `build.js` 或正式端 `display.html`。
+- ✅ [2026-12-13] 整理通用 MD 布料核心接入 `mmd-ar-test` 的架构设计与实现伪代码（v0.3），明确不搬运旧 `siwa` 静态页面与文本注入补丁，改以独立 ESM 模块接入；统一用 MD 裁片方式做丝袜（预张力筒片 + 袜口卷边/压痕轻量增强）并将 Miya 丝袜（含 PBR 质感）提前至 Phase 1–2，求解器采用 WebGPU Compute 优先加速（整帧合批 + 双缓冲异步回读，自动回退 WASM SIMD / JS CPU），并补充 `fitMode: 'tight'` 贴身特化加速路径（O(1) 局部三角面爬山、活跃区 ROI、按需自碰撞剔除、跳过弯曲约束与骨骼矩阵直传）。
+  - 新增并更新 `3rd/mmd-ar-test/docs/design/mmd-ar-md-cloth.md`、`3rd/mmd-ar-test/docs/spec/mmd-ar-md-cloth.md`，同步更新 `docs/design.md`、`docs/spec.md` 与 `docs/todo.md`。仅文档设计，未修改运行代码。
+
+### 通用 MD 布料
+
+- ✅ [2026-12-13] 修复通用身体分区诊断随 PMX 平移、旋转、缩放和动画产生的偏移。保留原始绑定矩阵，按角色实际尺度量体，在主相机绘制前同步形变与碰撞体。
+  - 更新 `md-cloth/md-cloth-adapter.mjs`、`md-body-collider.mjs`、`md-cloth-ui.mjs` 和 `tests/mmd-ar-md-cloth-collider.test.js`。独立网页构建成功，碰撞与诊断测试 5/5 通过，Miya 和雪初音浏览器采样最大误差均低于 0.001 像素。
+  - 求解器测试 1/2 通过，Miya 拉扯距离不足在改动前后均可复现，见 `docs/task/20261213_MMDAR身体分区诊断对齐.md`。
+
+### PMX 角色定位
+
+- ✅ [2026-12-13] 修复独立网页复用旧脚底锚点脚本导致 `arFootAnchor.setHolographicOffset is not a function`，角色渲染中断的问题。
+  - `build.js` 为锚点模块生成内容指纹并传递至入口。更新 `tests/mmd-ar-camera-motion.test.js`，全息相机及相机动作测试 8/8 通过，含网页 VMD 播放、AR 定位暂停与恢复。独立 Web 构建成功，Chromium 预置旧缓存后角色加载成功，未捕获脚本异常。详见 `docs/task/20261213_MMDAR脚底锚点缓存修复.md`。

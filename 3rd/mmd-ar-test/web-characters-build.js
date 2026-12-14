@@ -13,7 +13,92 @@ const PUBLIC_MODEL_MANIFEST = new URL('mmd-resources.json', PUBLIC_MMD_AR_ROOT).
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_MODEL_BYTES = 64 * 1024 * 1024;
+const DEFAULT_SNOWMIKU_SOURCE = '/mnt/mmd/pmx/雪初音-全-次标准-调整骨.pmx';
+const SNOWMIKU_TEXTURES = Object.freeze([
+    'textures/s2_chuyinweilai_01.tga',
+    'textures/s2_chuyinweilai_02.tga',
+    'textures/s2_chuyinweilai_01_detail.tga',
+]);
+const DEFAULT_XISHI_ORIGIN_SOURCE = path.join(__dirname, 'output/xishi-origin/xishi-origin.pmx');
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * 打包本地西施原皮 PMX 及配套 PNG 贴图（由 /mnt/mmd/blender/西施原皮.blend 导出，支持独立网页与测试 APK）
+ */
+async function stageXishiOriginAsset(root, { webMode = false, sourceModel = DEFAULT_XISHI_ORIGIN_SOURCE } = {}) {
+    let pmxBytes;
+    try {
+        pmxBytes = await fs.readFile(sourceModel);
+    } catch (error) {
+        if (error?.code === 'ENOENT') {
+            process.stdout.write(`[mmd-ar] 未找到本地西施原皮 PMX ${sourceModel}，跳过默认加入\n`);
+            return null;
+        }
+        throw error;
+    }
+    if (pmxBytes.length < 4 || pmxBytes.toString('ascii', 0, 4) !== 'PMX ') {
+        throw new Error(`本地西施原皮模型不是有效的 PMX 文件：${sourceModel}`);
+    }
+    const sourceDir = path.dirname(sourceModel);
+    const hash = sha256(pmxBytes);
+    const relative = `mmd/xishi-origin/xishi-origin-${hash.slice(0, 12)}.pmx`;
+    const dstTexDir = path.join(root, 'mmd/xishi-origin/textures');
+    await fs.mkdir(dstTexDir, { recursive: true });
+    await fs.writeFile(path.join(root, relative), pmxBytes);
+    const srcTexDir = path.join(sourceDir, 'textures');
+    for (const fileName of await fs.readdir(srcTexDir)) {
+        if (!fileName.startsWith('.')) {
+            await fs.copyFile(path.join(srcTexDir, fileName), path.join(dstTexDir, fileName));
+        }
+    }
+    const prefix = webMode ? './' : '/';
+    return {
+        resourceId: 'xishi-origin-default',
+        name: '西施原皮',
+        modelType: 'pmx',
+        modelUrl: `${prefix}${relative}`,
+        motionUrl: `${prefix}mmd/motions/miya-idle.vmd`,
+        motionResourceId: 'miya-idle-motion',
+        version: hash,
+    };
+}
+
+/**
+ * 打包本地雪初音 PMX 及配套 TGA 贴图（同时支持独立网页与测试 APK）
+ */
+async function stageSnowMikuAsset(root, { webMode = false, sourceModel = DEFAULT_SNOWMIKU_SOURCE } = {}) {
+    let pmxBytes;
+    try {
+        pmxBytes = await fs.readFile(sourceModel);
+    } catch (error) {
+        if (error?.code === 'ENOENT') {
+            process.stdout.write(`[mmd-ar] 未找到本地雪初音模型 ${sourceModel}，跳过默认加入\n`);
+            return null;
+        }
+        throw error;
+    }
+    if (pmxBytes.length < 4 || pmxBytes.toString('ascii', 0, 4) !== 'PMX ') {
+        throw new Error(`本地雪初音模型不是有效的 PMX 文件：${sourceModel}`);
+    }
+    const sourceDir = path.dirname(sourceModel);
+    const hash = sha256(pmxBytes);
+    const relative = `mmd/snowmiku/snowmiku-${hash.slice(0, 12)}.pmx`;
+    await fs.mkdir(path.join(root, 'mmd/snowmiku/textures'), { recursive: true });
+    await fs.writeFile(path.join(root, relative), pmxBytes);
+    for (const texRel of SNOWMIKU_TEXTURES) {
+        await fs.copyFile(path.join(sourceDir, texRel), path.join(root, 'mmd/snowmiku', texRel));
+    }
+    const prefix = webMode ? './' : '/';
+    return {
+        resourceId: 'snowmiku-default',
+        name: '雪初音',
+        modelType: 'pmx',
+        modelUrl: `${prefix}${relative}`,
+        motionUrl: `${prefix}mmd/motions/miya-idle.vmd`,
+        motionResourceId: 'miya-idle-motion',
+        version: hash,
+    };
+}
 function validateGlbBytes(bytes, label) {
     if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.toString('ascii', 0, 4) !== 'glTF'
         || bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length) {
@@ -100,47 +185,24 @@ async function resolveXishiModelBytes({ sourceModel, webMode = false, fetchImpl 
         throw new Error(`本地西施GLB不可用且公网回退失败：${error.message}`, { cause: error });
     }
 }
-async function stageRuntime(root, { webMode = false, fetchImpl = globalThis.fetch } = {}) {
-    const sourceModel = path.join(__dirname, 'output/xishi/xishi.glb');
-    const model = await resolveXishiModelBytes({ sourceModel, webMode, fetchImpl });
-    const hash = model.sha256;
-    const relative = `mmd/xishi/xishi-${hash.slice(0, 12)}.glb`;
-    if (model.source === 'remote') process.stdout.write(`[mmd-ar] 本地西施GLB不可用，已校验并使用公网模型 ${relative}\n`);
-    await fs.mkdir(path.join(root, 'mmd/xishi'), { recursive: true });
-    await fs.writeFile(path.join(root, relative), model.bytes);
+async function stageRuntime(root, { webMode = false } = {}) {
+    await fs.rm(path.join(root, 'mmd/xishi'), { recursive: true, force: true });
     const js = path.join(root, 'js');
-    for (const name of ['web-character-glb.mjs', 'web-character-panel.mjs', 'web-pmx-project-materials.mjs']) await fs.copyFile(path.join(__dirname, name), path.join(js, name));
+    for (const name of ['web-character-panel.mjs', 'web-pmx-project-materials.mjs']) await fs.copyFile(path.join(__dirname, name), path.join(js, name));
     const materialFile = path.join(js, 'web-pmx-project-materials.mjs');
     await fs.writeFile(materialFile, (await fs.readFile(materialFile, 'utf8')).replace('./web-local-assets.mjs', `./web-local-assets.mjs?v=${(await hashFile(path.join(js, 'web-local-assets.mjs'))).sha256.slice(0, 12)}`));
-    const loaderUrl = `./web-character-glb.mjs?v=${(await hashFile(path.join(js, 'web-character-glb.mjs'))).sha256.slice(0, 12)}`;
     const materialUrl = `./web-pmx-project-materials.mjs?v=${(await hashFile(path.join(js, 'web-pmx-project-materials.mjs'))).sha256.slice(0, 12)}`;
     const patchMaterials = source => once(`import { applyPmxProjectMaterials } from '${materialUrl}';\n` + source,
         '            stagedMesh = await loadModelMesh(profile.modelUrl, report);',
         '            stagedMesh = await loadModelMesh(profile.modelUrl, report);\n            await applyPmxProjectMaterials(stagedMesh, profile);');
     const resourcePath = path.join(js, 'mmd-model-runtime.mjs');
-    let source = await fs.readFile(resourcePath, 'utf8');
-    source = `import { loadStaticCharacter } from '${loaderUrl}';\n` + source;
-    source = once(source, '    const load = async (profile, reportProgress = onProgress) => {',
-        '    const load = async (profile, reportProgress = onProgress) => {\n        if (profile?.modelType === "glb") return loadStaticCharacter(context, profile, reportProgress);');
-    source = once(source, '    const loadSelectedMotion = async (motion, reportProgress = onProgress) => {',
-        '    const loadSelectedMotion = async (motion, reportProgress = onProgress) => {\n        if (context.currentProfile?.modelType === "glb") throw new Error("静态角色没有骨骼动作");');
+    const source = await fs.readFile(resourcePath, 'utf8');
     await fs.writeFile(resourcePath, patchMaterials(source));
-    // 独立构建会展开共享模块；必须给实际执行的主闭包同样接入GLB。
+    // 独立构建会展开共享模块；同步给实际执行的主闭包接入 PMX 工程材质。
     const runtimePath = path.join(js, 'display-pmx-runtime.js');
-    let runtime = await fs.readFile(runtimePath, 'utf8');
+    const runtime = await fs.readFile(runtimePath, 'utf8');
     const loadAnchor = '    const load = async (profile, reportProgress = onProgress) => {';
     if (runtime.includes(loadAnchor)) {
-        const stateNames = ['modelSequence', 'disposed', 'currentMesh', 'currentRotationPivot',
-            'currentProfile', 'pendingInitialMotionHelper', 'currentMotionResourceId'];
-        const accessors = stateNames.map(name => `get ${name}() { return ${name}; }, set ${name}(value) { ${name} = value; }`).join(',\n');
-        const staticContext = `{ THREE, onProgress, disposeObject, createModelRotationPivot, scene,
-            applyShadowFlags, clearFallback, disposeCurrentModel, helper, resetModelRotation,
-            fitCameraToModel, fitShadowCamera, onStatus, startRendering, ${accessors} }`;
-        runtime = `import { loadStaticCharacter } from '${loaderUrl}';\n` + runtime;
-        runtime = once(runtime, loadAnchor, loadAnchor +
-            `\n        if (profile?.modelType === 'glb') return loadStaticCharacter(${staticContext}, profile, reportProgress);`);
-        runtime = once(runtime, '    const loadSelectedMotion = async (motion, reportProgress = onProgress) => {',
-            '    const loadSelectedMotion = async (motion, reportProgress = onProgress) => {\n        if (currentProfile?.modelType === "glb") throw new Error("静态角色没有骨骼动作");');
         await fs.writeFile(runtimePath, patchMaterials(runtime));
     } else if (!runtime.includes('createPmxModelResources(')) {
         throw new Error('角色构建未找到实际模型加载入口');
@@ -148,33 +210,29 @@ async function stageRuntime(root, { webMode = false, fetchImpl = globalThis.fetc
     const localPath = path.join(js, 'web-local-assets-ui.mjs');
     let local = await fs.readFile(localPath, 'utf8');
     local = once(local, "    window.addEventListener('pagehide', (event) => {", `    document.addEventListener('mmd-ar-server-character-selected', event => {
-        if (!['miya-default', 'xishi-default'].includes(event.detail?.resourceId)) return;
+        if (!['miya-default', 'snowmiku-default', 'xishi-origin-default'].includes(event.detail?.resourceId)) return;
         currentModel?.release(); currentModel = null; releaseMotion();
         window.DisplayMmd.clearCameraMotion?.(); releaseCameraMotion(); cameraMotionName.textContent = '无相机动作';
         modelName.textContent = event.detail.name || '米娅';
-        motionName.textContent = event.detail.modelType === 'glb' ? '静态角色' : '内置默认动作';
+        motionName.textContent = '内置默认动作';
     });
     window.addEventListener('pagehide', (event) => {`);
     await fs.writeFile(localPath, local);
-    return [{ resourceId: 'xishi-default', name: '西施', modelType: 'glb', modelUrl: './' + relative, version: hash, staticModel: true }];
+    const extras = [];
+    const snowMiku = await stageSnowMikuAsset(root, { webMode });
+    if (snowMiku) extras.push(snowMiku);
+    const xishiOrigin = await stageXishiOriginAsset(root, { webMode });
+    if (xishiOrigin) extras.push(xishiOrigin);
+    return extras;
 }
 function patchDisplay(source) {
-    source = once(source, '    async function resolveProfile(profile) {',
-        '    async function resolveProfile(profile) {\n        if (profile?.modelType === "glb") return resolvePmxProfile({ resourceId: profile.resourceId });');
-    source = once(source, "        if (!resource || resource.modelType !== 'pmx'", `        if (resource?.modelType === 'glb' && resource.staticModel === true
-            && isSameOriginMmdAsset(resource.modelUrl, '.glb')) return { ...resource };
-        if (!resource || resource.modelType !== 'pmx'`);
-    source = once(source, "const modelType = resolvedProfile.modelType === 'pmx' ? 'pmx' : 'vrm';",
-        "const modelType = ['pmx', 'glb'].includes(resolvedProfile.modelType) ? 'pmx' : 'vrm';");
     source = once(source, '        loadModel(DEFAULT_MODEL_PROFILE);', `        let selectedRole = DEFAULT_MODEL_PROFILE.resourceId;
-        const roleIds = { miya: 'miya-default', xishi: 'xishi-default' };
+        const roleIds = { miya: 'miya-default', snowmiku: 'snowmiku-default', 'xishi-origin': 'xishi-origin-default' };
         try {
             const stored = localStorage.getItem('aasc.mmdArTest.character.v1');
-            const saved = stored === 'xishi2-default' ? 'xishi-default' : stored;
-            if (Object.values(roleIds).includes(saved)) selectedRole = saved;
+            if (Object.values(roleIds).includes(stored)) selectedRole = stored;
         } catch (error) { /* 存储受限时仍允许URL指定角色。 */ }
         const requested = new URLSearchParams(location.search).get('character')?.trim().toLowerCase();
-        if (requested === 'xishi2') selectedRole = 'xishi-default';
         if (Object.hasOwn(roleIds, requested)) selectedRole = roleIds[requested];
         loadModel({ ...DEFAULT_MODEL_PROFILE, resourceId: selectedRole });`);
     source = once(source, "            state.modelProfile = resolvedProfile;", "            state.modelProfile = resolvedProfile;\n            document.dispatchEvent(new CustomEvent('mmd-ar-character-loaded', { detail: { ...resolvedProfile } }));");
@@ -190,7 +248,7 @@ function addPanel($) {
         <div class="display-mmd-lighting-header"><strong>角色</strong><button type="button" id="mmdArCharacterClose" aria-label="关闭角色面板">关闭</button></div>
         <div id="mmdArCharacterList" style="display:grid;gap:8px"></div>
         <p id="mmdArCharacterStatus" role="status" aria-live="polite">正在读取角色列表…</p>
-        <p style="font-size:12px">西施为静态角色；米娅支持动作和布料物理。</p>
+        <p style="font-size:12px">米娅、雪初音与西施原皮均支持动作、IK 和 MD 布料。</p>
         </section>`);
     $('#mmdArCharacterPanel').append($('#mmdArLocalAssets'));
 }
