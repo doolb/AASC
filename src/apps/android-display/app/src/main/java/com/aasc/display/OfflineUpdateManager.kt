@@ -29,6 +29,9 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
@@ -138,6 +141,32 @@ class OfflineUpdateManager(
             return URL(sourceUrl.protocol, ip, sourceUrl.port, sourceUrl.file).toString()
         }
 
+        private val dnsLookupExecutor = Executors.newCachedThreadPool { task ->
+            Thread(task, "aasc-update-dns").apply { isDaemon = true }
+        }
+
+        internal fun resolveHostAddressesWithTimeout(
+            host: String,
+            timeoutMs: Long = CONNECT_TIMEOUT_MS.toLong(),
+            lookup: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }
+        ): List<InetAddress> {
+            val future = dnsLookupExecutor.submit<List<InetAddress>> { lookup(host) }
+            return try {
+                future.get(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                future.cancel(true)
+                throw IOException("热更源 DNS 解析超时 (${timeoutMs}ms): $host")
+            } catch (error: java.util.concurrent.ExecutionException) {
+                val cause = error.cause
+                if (cause is IOException) throw cause
+                throw IOException("热更源 DNS 解析失败: $host", cause ?: error)
+            } catch (error: InterruptedException) {
+                future.cancel(true)
+                Thread.currentThread().interrupt()
+                throw IOException("热更源 DNS 解析被中断: $host", error)
+            }
+        }
+
         private fun resolveUpdateBaseUrl(baseUrl: String): List<String> {
             val sourceUrl = URL(baseUrl)
             val host = sourceUrl.host.trim()
@@ -148,7 +177,7 @@ class OfflineUpdateManager(
                 return listOf(baseUrl)
             }
 
-            val addresses = InetAddress.getAllByName(host).toList()
+            val addresses = resolveHostAddressesWithTimeout(host)
             val preferredAddresses = addresses.filterIsInstance<Inet4Address>().ifEmpty { addresses }
             return preferredAddresses.map { address ->
                 replaceUpdateUrlHost(baseUrl, address.hostAddress)
@@ -306,13 +335,21 @@ class OfflineUpdateManager(
         }
 
         @JvmStatic
-        fun extractZipArchive(archive: File, destination: File): Long {
+        @JvmOverloads
+        fun extractZipArchive(
+            archive: File,
+            destination: File,
+            onEntryProgress: ((extractedEntries: Int, totalEntries: Int, extractedBytes: Long) -> Unit)? = null
+        ): Long {
             val inspection = inspectZipArchive(archive)
             val canonicalDestination = destination.canonicalFile
             check(canonicalDestination.isDirectory || canonicalDestination.mkdirs()) {
                 "无法创建更新 ZIP 暂存目录: ${canonicalDestination.absolutePath}"
             }
             val rootPath = canonicalDestination.toPath()
+            val totalEntries = inspection.entryNames.size
+            var extractedEntries = 0
+            var lastProgressEmitMs = 0L
             var actualExpandedBytes = 0L
             ZipFile(archive).use { zipFile ->
                 val entries = zipFile.entries()
@@ -325,6 +362,7 @@ class OfflineUpdateManager(
                     require(output.toPath().startsWith(rootPath)) { "更新 ZIP 路径越界: ${entry.name}" }
                     if (entry.isDirectory) {
                         check(output.isDirectory || output.mkdirs()) { "无法创建更新目录: ${entry.name}" }
+                        extractedEntries += 1
                         continue
                     }
                     check(output.parentFile?.isDirectory == true || output.parentFile?.mkdirs() == true) {
@@ -354,6 +392,14 @@ class OfflineUpdateManager(
                             fileOutput.fd.sync()
                         } finally {
                             bufferedOutput.close()
+                        }
+                    }
+                    extractedEntries += 1
+                    if (onEntryProgress != null) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastProgressEmitMs >= 200L || extractedEntries >= totalEntries) {
+                            lastProgressEmitMs = now
+                            onEntryProgress(extractedEntries, totalEntries, actualExpandedBytes)
                         }
                     }
                 }
@@ -960,7 +1006,10 @@ class OfflineUpdateManager(
 
             val codeDirectory = if (codeArchive != null) {
                 val codeStage = File(stage, "code")
-                extractZipArchive(codeArchive.file, codeStage)
+                onProgress?.invoke(OfflineUpdateProgress("extracting", 0L, 100L, "服务代码包"))
+                extractZipArchive(codeArchive.file, codeStage) { done, total, _ ->
+                    onProgress?.invoke(OfflineUpdateProgress("extracting", done.toLong(), total.coerceAtLeast(1).toLong(), "服务代码包 ($done/$total)"))
+                }
                 validateCodePackage(codeStage, source.manifest.code)
                 installVersionDirectory(
                     stageDirectory = codeStage,
@@ -985,12 +1034,16 @@ class OfflineUpdateManager(
                 val destination = File(updatesDirectory, "task-code/task-code-v${metadata.version}")
                 if (taskArchive != null) {
                     val taskStage = File(stage, "task-code")
-                    extractZipArchive(taskArchive.file, taskStage)
+                    onProgress?.invoke(OfflineUpdateProgress("extracting", 0L, 100L, "任务代码包"))
+                    extractZipArchive(taskArchive.file, taskStage) { done, total, _ ->
+                        onProgress?.invoke(OfflineUpdateProgress("extracting", done.toLong(), total.coerceAtLeast(1).toLong(), "任务代码包 ($done/$total)"))
+                    }
                     OfflineTaskCode.validateDirectory(taskStage, metadata)
                     installVersionDirectory(taskStage, destination, metadata.artifact, "taskCode")
                 }
                 OfflineTaskCode.validateDirectory(destination, metadata)
             }
+            onProgress?.invoke(OfflineUpdateProgress("switching", 0L, 1L, "正在切换服务版本"))
             val dependencyResolution = if (dependencyDirectory == null) {
                 resolveCodeOnlyDependencyDirectory(
                     root = root,

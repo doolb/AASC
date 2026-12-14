@@ -1104,3 +1104,83 @@ androidLayers := common+android；nodeMajor26、ARM64/Bionic、ABI147或NAPI<=10
 min首装与热更新 → 同一prepare函数；legacy单依赖包 → 原有读法
 用户配置/results/models/logs与APK JNI → 保持原职责
 ```
+
+
+## 2026-12-14：修复多机型更新进度提示卡死（5 项加固）
+
+```pseudo
+// 1. MainActivity: min APK 系统安装确认页取消/无广播兜底
+state awaitingMinApkSystemInstall = false
+runnable minApkInstallRecoveryRunnable:
+    if awaitingMinApkSystemInstall and activityResumed and !isFinishing and !isDestroyed:
+        awaitingMinApkSystemInstall = false
+        minApkDownloadStarted = false
+        showOfflineUpdatePanel()
+        offlineUpdateProgress.visibility = GONE
+        offlineUpdateMessage.text = "未完成系统安装确认，可点击重新安装或稍后重试"
+        offlineUpdateDownload.text = "重新安装"
+        offlineUpdateDownload.visibility = VISIBLE; offlineUpdateDownload.isEnabled = true
+        offlineUpdateLater.visibility = VISIBLE
+
+on submitPreparedMinApkUpdate / STATUS_PENDING_USER_ACTION:
+    awaitingMinApkSystemInstall = true
+on STATUS_SUCCESS / install failure:
+    awaitingMinApkSystemInstall = false
+    mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
+on onResume():
+    consumeMinInstallStatus()
+    if awaitingMinApkSystemInstall:
+        mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
+        mainHandler.postDelayed(minApkInstallRecoveryRunnable, 1500ms)
+
+// 2. controller.js + NodeServerService + MainActivity: 服务更新全分支终态广播与异常复位
+function controller.apply(payload, request, fresh):
+    try:
+        source = ...
+        plan = releases.plan(source, fresh)
+        if plan.plan == 'CURRENT':
+            if !fresh: send({ type: 'service.result', payload: { status: 'service_update_applied', detail: '服务已是当前版本' } })
+            return { applied: false, status: '服务已是当前版本' }
+        ...
+    catch error:
+        if !fresh and !emittedServiceResult:
+            send({ type: 'service.result', payload: { status: 'service_update_failed', detail: error.message } })
+        throw error
+
+// NodeServerService.kt
+if update:
+    result = OfflineLauncherClient.objectCall("service.apply", timeoutSeconds = 600)
+    if !result.optBoolean("applied") and !result.optBoolean("handingOff"):
+        sendStatus(STATUS_SERVICE_UPDATE_APPLIED, result.optString("status", "服务已是当前版本"))
+if !serviceUpdateApplying.compareAndSet(false, true):
+    startupStatus.replayUpdate(::broadcastStatus) // 重复请求时重放当前进度而非静默丢弃
+    return
+
+// MainActivity.kt on STATUS_FAILED:
+if serviceUpdateStarted:
+    handleServiceUpdateFailed(failure)
+
+// 3. OfflineUpdateManager.extractZipArchive: 节流进度回调（每 200ms 或完成时触发）
+function extractZipArchive(archive, destination, onEntryProgress = null):
+    totalEntries = inspection.entryNames.size
+    extractedEntries = 0; lastNotifyMs = 0
+    for each entry in zipFile:
+        ... extract ...
+        extractedEntries++
+        if onEntryProgress != null and (nowMs - lastNotifyMs >= 200ms or extractedEntries == totalEntries):
+            lastNotifyMs = nowMs
+            onEntryProgress(extractedEntries, totalEntries, actualExpandedBytes)
+
+// 4. OfflineUpdateManager.resolveUpdateBaseUrl: 4 秒 DNS 解析超时保护
+function resolveHostWithTimeout(host, timeoutMs = CONNECT_TIMEOUT_MS):
+    future = dnsExecutor.submit { InetAddress.getAllByName(host).toList() }
+    try: return future.get(timeoutMs, MILLISECONDS)
+    catch TimeoutException: future.cancel(true); throw IOException("DNS 解析超时")
+
+// 5. MainActivity.updateCollapsedUpdateTab: 使用 ClipDrawable 替代 ScaleDrawable 避免部分 Android 8/9 ROM 不刷新
+var lastCollapsedTabPhase = null; var lastCollapsedTabLevel = -1
+if phase == lastCollapsedTabPhase and level == lastCollapsedTabLevel: return
+scaledProgress = ClipDrawable(progress, Gravity.START, ClipDrawable.HORIZONTAL).apply { setLevel(level) }
+offlineUpdateCollapsedTab.background = LayerDrawable(arrayOf(background, scaledProgress))
+offlineUpdateCollapsedTab.invalidate()
+```

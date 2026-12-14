@@ -339,3 +339,13 @@ Native每次启动独立记录有界、脱敏的实际错误摘要，退出时�
 ## 平台依赖分组（2026-10-14）
 
 签名清单增加固定common/android/linux64/win64依赖组，组合版本和锁指纹绑定代码。Android只选择common+android，要求ARM64/Bionic/Node26，原生Node ABI147/NAPI最高10；组内容未变复用缓存，元数据及实际文件指纹均验证，组装拒绝覆盖。热更新和min首装共享OfflineDependencyGroups，继续使用现有完整依赖版本目录、pending健康指针及整组回滚。组JNI仍在APK；旧单包可读取用于迁移，旧解析器需先安装新版min。
+
+
+## 2026-12-14：多机型更新进度提示卡死修复（5 项加固）
+
+1. **min APK 系统安装确认页取消/无广播兜底**（`MainActivity.kt`）：新增 `awaitingMinApkSystemInstall` 与 `onResume` 1.5 秒延迟恢复逻辑；若部分国产 ROM 在用户取消系统安装确认页后未回发 `STATUS_FAILURE_ABORTED` 广播，回到前台超时后自动解除 `minApkDownloadStarted` 锁定并恢复“重新安装 / 稍后”按钮。
+2. **服务更新全分支终态广播与异常退出复位**（`controller.js`、`NodeServerService.kt`、`MainActivity.kt`）：`controller.apply` 在 `plan === 'CURRENT'` 及前置异常分支均显式发出 `service.result`；`NodeServerService` 检查 `service.apply` 返回并在重复更新请求时重放 `latestUpdate`；`MainActivity` 收到 `STATUS_FAILED` 时同步复位进行中的服务更新卡片。
+3. **解压与切换阶段节流进度回调**（`OfflineUpdateManager.kt`）：`extractZipArchive` 增加每 200ms 节流的条目进度回调，在 `code` / `task-code` 解压及 `switching` 阶段回传实时进度，避免低端机/慢闪存长时间停在“正在校验”。
+4. **DNS 解析 4 秒超时保护**（`OfflineUpdateManager.kt`）：`resolveHostAddressesWithTimeout` 为 `InetAddress.getAllByName` 增加 4 秒超时，避免弱网或不可达域名在部分机型上阻塞 30–60 秒。
+5. **折叠进度条改用 `ClipDrawable`**（`MainActivity.kt`）：替换 `ScaleDrawable(..., 1f, 0f)` 并去重 `(phase, level)` 与显式 `invalidate()`，规避部分 Android 8/9 ROM 不重绘问题。
+6. **顺带对齐模型采集白名单**（`scripts/models/ai-model-common.js`、`tests/offline-model-catalog.test.js`）：允许 `tts/weights.bin` 与 `tts/weights-manifest.json`。

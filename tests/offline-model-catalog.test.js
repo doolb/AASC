@@ -91,7 +91,7 @@ test('声明收集完整TTS/Qwen文件，缺失模型只保留定义、排除缓
     await write(root, 'llm/qwen-test/.manifest.json', 'cache');
     await write(root, 'llm/qwen-test/debug.js', 'script');
     const manifest = await common.collectModels(root);
-    assert.equal(manifest.files.length, 17);
+    assert.equal(manifest.files.length, tts.files.length + 3);
     assert.ok(manifest.files.some(file => file.path === 'llm/qwen-test/llm.mnn.weight'));
     assert.ok(manifest.files.every(file => !file.path.includes('absent-test') && !file.path.endsWith('.js') && !file.path.includes('/.')));
     await fs.unlink(path.join(root, 'tts', tts.files[0].name));

@@ -60,39 +60,55 @@ class Controller {
     }
     async apply(payload, request, fresh) {
         return this.transaction(async signal => {
-            const source = fresh ? this.releases.source(payload) : await this.releases.manifest(signal);
-            const plan = this.releases.plan(source, fresh);
-            if (plan.plan === 'CURRENT') return { applied: false, status: '服务已是当前版本' };
-            if (source.components.code.version !== this.config.launcherVersion) {
-                // launcherVersion 是宿主既有的代码版本身份；目标实际启动器内容不变时stageLauncher返回null。
-                const candidate = await this.releases.stageLauncher(source, signal);
-                if (candidate) {
-                    if (this.models.jobs.size || this.groups.size || this.apkBusy) throw new Error('模型任务完成或取消后再更新启动器');
-                    this.switchLauncher({ candidate, resume: request });
-                    return { handingOff: true };
-                }
-            }
-            await this.service.stop();
-            this.freshInstall = fresh && !plan.current;
-            this.status({ status: 'installing', phase: 'downloading', detail: fresh ? '正在准备本机服务' : '正在更新服务' });
+            let emittedResult = false;
+            const emitResult = (status, detail) => {
+                if (fresh || emittedResult) return;
+                emittedResult = true;
+                this.send({ type: 'service.result', payload: { status, detail } });
+            };
             try {
-                const result = await this.releases.prepare(source, fresh, signal);
-                await this.service.start(this.releases.context());
-                const repair = source.components.dataRepair;
-                const last = files.read(this.config.root, 'data-repair/last-result.json', {});
-                if (!fresh && this.releases.repairNeeded(repair)) {
-                    this.send({ type: 'service.result', payload: { status: 'service_update_failed', detail: `数据修复未完成: ${last.status || '待执行'}` } });
-                } else if (!fresh) this.send({ type: 'service.result', payload: { status: 'service_update_applied', detail: '服务更新已健康提交' } });
-                return { applied: result.applied, status: '本机服务已就绪' };
+                const source = fresh ? this.releases.source(payload) : await this.releases.manifest(signal);
+                const plan = this.releases.plan(source, fresh);
+                if (plan.plan === 'CURRENT') {
+                    emitResult('service_update_applied', '服务已是当前版本');
+                    return { applied: false, status: '服务已是当前版本' };
+                }
+                if (source.components.code.version !== this.config.launcherVersion) {
+                    // launcherVersion 是宿主既有的代码版本身份；目标实际启动器内容不变时stageLauncher返回null。
+                    const candidate = await this.releases.stageLauncher(source, signal);
+                    if (candidate) {
+                        if (this.models.jobs.size || this.groups.size || this.apkBusy) throw new Error('模型任务完成或取消后再更新启动器');
+                        this.switchLauncher({ candidate, resume: request });
+                        return { handingOff: true };
+                    }
+                }
+                await this.service.stop();
+                this.freshInstall = fresh && !plan.current;
+                this.status({ status: 'installing', phase: 'downloading', detail: fresh ? '正在准备本机服务' : '正在更新服务' });
+                try {
+                    const result = await this.releases.prepare(source, fresh, signal);
+                    await this.service.start(this.releases.context());
+                    const repair = source.components.dataRepair;
+                    const last = files.read(this.config.root, 'data-repair/last-result.json', {});
+                    if (!fresh && this.releases.repairNeeded(repair)) {
+                        emitResult('service_update_failed', `数据修复未完成: ${last.status || '待执行'}`);
+                    } else {
+                        emitResult('service_update_applied', '服务更新已健康提交');
+                    }
+                    return { applied: result.applied, status: '本机服务已就绪' };
+                } catch (error) {
+                    await this.service.stop(); await this.releases.rollback();
+                    const previous = this.releases.context();
+                    if (previous) {
+                        try { await this.service.start(previous); } catch (restartError) { this.status({ status: 'failed', detail: restartError.message }); }
+                    } else this.status({ status: 'failed', phase: 'awaiting_confirmation', detail: error.message });
+                    emitResult('service_update_failed', error.message);
+                    throw error;
+                } finally { this.freshInstall = false; }
             } catch (error) {
-                await this.service.stop(); await this.releases.rollback();
-                const previous = this.releases.context();
-                if (previous) {
-                    try { await this.service.start(previous); } catch (restartError) { this.status({ status: 'failed', detail: restartError.message }); }
-                } else this.status({ status: 'failed', phase: 'awaiting_confirmation', detail: error.message });
-                if (!fresh) this.send({ type: 'service.result', payload: { status: 'service_update_failed', detail: error.message } });
+                emitResult('service_update_failed', error.message || '服务更新失败');
                 throw error;
-            } finally { this.freshInstall = false; }
+            }
         });
     }
     async apk(prepare, signal) {

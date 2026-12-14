@@ -11,9 +11,9 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.ScaleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -115,6 +115,23 @@ class MainActivity : AppCompatActivity() {
     private var activityResumed = false
     private var unknownSourcesDialogVisible = false
     private var waitingForUnknownSourcesResult = false
+    // 记录已提交给系统 PackageInstaller 等待用户确认，防止部分国产 ROM 取消安装不回发广播导致进度永久卡在 100%。
+    private var awaitingMinApkSystemInstall = false
+    private var lastCollapsedTabPhase: String? = null
+    private var lastCollapsedTabLevel: Int = -1
+    private val minApkInstallRecoveryRunnable = Runnable {
+        if (!awaitingMinApkSystemInstall || !activityResumed || isFinishing || isDestroyed) return@Runnable
+        awaitingMinApkSystemInstall = false
+        minApkDownloadStarted = false
+        showOfflineUpdatePanel()
+        updateCollapsedUpdateTab("failed")
+        offlineUpdateProgress.visibility = View.GONE
+        offlineUpdateMessage.text = "未完成系统安装确认，可点击重新安装或稍后重试"
+        offlineUpdateDownload.text = "重新安装"
+        offlineUpdateDownload.visibility = View.VISIBLE
+        offlineUpdateDownload.isEnabled = true
+        offlineUpdateLater.visibility = View.VISIBLE
+    }
     private val offlineUpdateManager by lazy { OfflineUpdateManager(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val offlineUpdateCheckRunnable = object : Runnable {
@@ -502,6 +519,11 @@ class MainActivity : AppCompatActivity() {
             sendBroadcast(Intent(NodeServerService.ACTION_REQUEST_STATUS).setPackage(packageName))
         }
         consumeMinInstallStatus()
+        if (awaitingMinApkSystemInstall) {
+            // 用户从系统安装确认页返回前台后，给慢 ROM 预留 1.5 秒广播投递窗口，超时自动恢复可重试状态。
+            mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
+            mainHandler.postDelayed(minApkInstallRecoveryRunnable, 1_500L)
+        }
         maybePromptOfflineVoiceModels()
         runOfflineUpdateChecksIfReady()
         scheduleOfflineUpdateChecks()
@@ -518,6 +540,7 @@ class MainActivity : AppCompatActivity() {
         // 后台期间服务可能失败或重启，恢复前台后必须等待新的健康快照。
         offlineVoiceFirstRun.nodeReady = false
         mainHandler.removeCallbacks(offlineUpdateCheckRunnable)
+        mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
         cancelOfflineUpdatePanelCollapse()
         super.onPause()
     }
@@ -540,6 +563,7 @@ class MainActivity : AppCompatActivity() {
         bootstrapExecutor.shutdownNow()
         mainHandler.removeCallbacks(hideOfflineDisplayInfoRunnable)
         mainHandler.removeCallbacks(offlineUpdateCheckRunnable)
+        mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
         cancelOfflineUpdatePanelCollapse()
         completePendingWebFileChooser(null)
         backupExportConnection?.disconnect()
@@ -634,9 +658,18 @@ class MainActivity : AppCompatActivity() {
                 val boundedCompleted = completedBytes.coerceIn(0L, totalBytes)
                 (boundedCompleted * 10_000L / totalBytes).coerceIn(0L, 10_000L).toInt()
             }
+            phase == "extracting" && totalBytes != null && totalBytes > 0L && completedBytes != null -> {
+                val boundedCompleted = completedBytes.coerceIn(0L, totalBytes)
+                (boundedCompleted * 10_000L / totalBytes).coerceIn(0L, 10_000L).toInt()
+            }
             phase in setOf("verifying", "materializing", "ready", "installing", "switching", "success", "failed") -> 10_000
             else -> 0
         }
+        if (phase == lastCollapsedTabPhase && level == lastCollapsedTabLevel && offlineUpdateCollapsedTab.background != null) {
+            return
+        }
+        lastCollapsedTabPhase = phase
+        lastCollapsedTabLevel = level
         val cornerRadius = 8f * resources.displayMetrics.density
         val background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -648,10 +681,12 @@ class MainActivity : AppCompatActivity() {
             setColor(progressColor)
             this.cornerRadius = cornerRadius
         }
-        val scaledProgress = ScaleDrawable(progress, Gravity.START, 1f, 0f).apply {
+        // 使用 ClipDrawable 替代 ScaleDrawable(..., 1f, 0f)，避免部分 Android 8/9 ROM 上不绘制或残留旧进度。
+        val clippedProgress = ClipDrawable(progress, Gravity.START, ClipDrawable.HORIZONTAL).apply {
             setLevel(level)
         }
-        offlineUpdateCollapsedTab.background = LayerDrawable(arrayOf(background, scaledProgress))
+        offlineUpdateCollapsedTab.background = LayerDrawable(arrayOf(background, clippedProgress))
+        offlineUpdateCollapsedTab.invalidate()
     }
 
     // singleTask Activity 被部署脚本再次启动时不会重新执行 onCreate，需要在新 Intent 中恢复配置。
@@ -881,6 +916,9 @@ class MainActivity : AppCompatActivity() {
                 offlineStartupRetry.text = "重试"
                 val failure = detail?.trim()?.takeIf { it.isNotEmpty() }
                     ?: getString(R.string.offline_startup_unknown_error)
+                if (serviceUpdateStarted) {
+                    handleServiceUpdateFailed(failure)
+                }
                 showOfflineStartupMessage(getString(R.string.offline_startup_failed, failure), true)
             }
         }
@@ -1357,11 +1395,15 @@ class MainActivity : AppCompatActivity() {
         offlineUpdateProgress.max = 100
         when (status) {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                awaitingMinApkSystemInstall = true
+                mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
                 offlineUpdateProgress.progress = 100
                 updateCollapsedUpdateTab("installing")
                 offlineUpdateMessage.text = getString(R.string.offline_update_confirm_install)
             }
             android.content.pm.PackageInstaller.STATUS_SUCCESS -> {
+                awaitingMinApkSystemInstall = false
+                mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
                 offlineFailures.retryUpdate()
                 minApkDownloadStarted = false
                 pendingMinApkUpdate = null
@@ -1374,6 +1416,8 @@ class MainActivity : AppCompatActivity() {
                 offlineUpdatePanel.postDelayed({ hideOfflineUpdatePanel() }, 2_000L)
             }
             else -> {
+                awaitingMinApkSystemInstall = false
+                mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
                 offlineFailures.updateFailed(detail.ifBlank { "APK应用更新失败" })
                 offlineUpdateTitle.text = "APK更新失败"
                 cancelOfflineUpdatePanelCollapse()
@@ -1441,11 +1485,14 @@ class MainActivity : AppCompatActivity() {
         try {
             OfflineInstallStatusStore.clear(this)
             if (offlineUpdateManager.installPreparedMinApk(update)) {
+                awaitingMinApkSystemInstall = true
                 Toast.makeText(this, "已请求系统安装 Offline 更新，请在系统提示中确认", Toast.LENGTH_LONG).show()
             } else {
                 throw IllegalStateException("系统未接受 APK 安装请求，请重试")
             }
         } catch (error: Exception) {
+            awaitingMinApkSystemInstall = false
+            mainHandler.removeCallbacks(minApkInstallRecoveryRunnable)
             android.util.Log.e("MainActivity", "提交 Offline min APK 安装失败", error)
             offlineFailures.updateFailed(error.message ?: "APK应用更新失败")
             minApkDownloadStarted = false

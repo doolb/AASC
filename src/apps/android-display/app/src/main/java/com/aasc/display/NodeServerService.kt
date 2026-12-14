@@ -485,7 +485,12 @@ class NodeServerService : Service() {
                 }
                 when {
                     manifest != null -> OfflineLauncherClient.objectCall("bootstrap.install", JSONObject().put("signedManifest", manifest).put("baseUrl", source), 600)
-                    update -> OfflineLauncherClient.objectCall("service.apply", timeoutSeconds = 600)
+                    update -> {
+                        val applyResult = OfflineLauncherClient.objectCall("service.apply", timeoutSeconds = 600)
+                        if (!applyResult.optBoolean("applied") && !applyResult.optBoolean("handingOff")) {
+                            sendStatus(STATUS_SERVICE_UPDATE_APPLIED, applyResult.optString("status", "服务已是当前版本"))
+                        }
+                    }
                     else -> {
                         val snapshot = OfflineLauncherClient.objectCall("state.get")
                         sendStatus(snapshot.optString("status", STATUS_PREPARING), snapshot.optString("detail"), snapshot.optString("phase"))
@@ -675,7 +680,8 @@ class NodeServerService : Service() {
     /** 用户在前台确认服务更新后，停止当前 Node 再执行服务包下载和原子切换。 */
     private fun enqueueConfirmedServiceUpdate() {
         if (!serviceUpdateApplying.compareAndSet(false, true)) {
-            android.util.Log.i("AASC-Node", "Offline 服务更新已在执行，忽略重复请求")
+            android.util.Log.i("AASC-Node", "Offline 服务更新已在执行，重放当前更新状态")
+            startupStatus.replayUpdate(::broadcastStatus)
             return
         }
         startExecutor.execute {

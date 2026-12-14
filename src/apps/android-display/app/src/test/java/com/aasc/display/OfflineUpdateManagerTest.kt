@@ -336,6 +336,44 @@ class OfflineUpdateManagerTest {
         assertTrue(old.isDirectory)
     }
 
+    @Test
+    fun dns解析超时在限定时间内抛出IOException不阻塞() {
+        val start = System.currentTimeMillis()
+        try {
+            OfflineUpdateManager.resolveHostAddressesWithTimeout("slow.invalid", timeoutMs = 150L) {
+                Thread.sleep(3_000L)
+                emptyList()
+            }
+            org.junit.Assert.fail("应当抛出 DNS 超时异常")
+        } catch (error: java.io.IOException) {
+            val elapsed = System.currentTimeMillis() - start
+            assertTrue("超时应包含超时提示: ${error.message}", error.message.orEmpty().contains("超时"))
+            assertTrue("超时不应阻塞过久: ${elapsed}ms", elapsed < 1_500L)
+        }
+    }
+
+    @Test
+    fun extractZipArchive回调解压条目进度() {
+        val zipFile = temporaryFolder.newFile("progress-sample.zip")
+        java.util.zip.ZipOutputStream(zipFile.outputStream()).use { zos ->
+            for (i in 1..3) {
+                val payload = "entry-$i".toByteArray()
+                val entry = java.util.zip.ZipEntry("dir/file$i.txt").apply { size = payload.size.toLong() }
+                zos.putNextEntry(entry)
+                zos.write(payload)
+                zos.closeEntry()
+            }
+        }
+        val dest = temporaryFolder.newFolder("progress-dest")
+        val events = mutableListOf<Pair<Int, Int>>()
+        val expanded = OfflineUpdateManager.extractZipArchive(zipFile, dest) { done, total, _ ->
+            events += done to total
+        }
+        assertTrue(expanded > 0L)
+        assertTrue("至少回调一次完成进度", events.isNotEmpty())
+        assertEquals(3 to 3, events.last())
+    }
+
     private fun createReleaseDirectories(root: File, codeVersion: Int, dependencyVersion: Int, pendingHealth: Boolean) {
         val updates = File(root, "updates")
         check(updates.mkdirs() || updates.isDirectory)

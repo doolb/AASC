@@ -13,7 +13,7 @@ const RULES = Object.freeze({
     'streaming-zipformer': /^(?:(?:encoder|decoder|joiner)(?:\.[A-Za-z0-9_-]+)*\.onnx|tokens\.txt)(?:\.sha256)?$/u,
     voiceprint: /^(?:3dspeaker_[A-Za-z0-9_-]+|pyannote_[A-Za-z0-9_-]+)\.onnx(?:\.sha256)?$/u,
     'speech-enhancement': /^gtcrn_[A-Za-z0-9_-]+\.onnx(?:\.sha256)?$/u,
-    tts: /^(?:manifest\.json|2052\.INI|MSTTSLoc(?:EnUS\.dat|ZhCN\.(?:dat|ini))|Tokens\.xml|ZhCN\.(?:address|message|mixlingual|name)\.dat|am_v5_(?:decoder|encoder)\.bin|device_vocoder_v6_streaming\.bin|phones\.txt|punc\.txt)$/u,
+    tts: /^(?:manifest\.json|2052\.INI|MSTTSLoc(?:EnUS\.dat|ZhCN\.(?:dat|ini))|Tokens\.xml|ZhCN\.(?:address|message|mixlingual|name)\.dat|am_v5_(?:decoder|encoder)\.bin|device_vocoder_v6_streaming\.bin|phones\.txt|punc\.txt|weights\.bin|weights-manifest\.json)$/u,
     llm: /^manifest\.json$/u
 });
 const GROUPS = Object.freeze(Object.keys(RULES));
