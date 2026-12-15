@@ -494,3 +494,60 @@ tick(now):
   显示格式：后端 | 总计 avg/peak ms | 物理 / 液体 / 碰撞 / 同步
   切换后端或脱下丝袜时重置窗口统计
 ```
+
+## 2026-12-15 鞋口自动收口与原袜/脚饰处理（伪代码）
+
+```text
+md-body-collider.mjs
+  DEFAULT_MATERIAL_ZONE_RULES 顺序：
+    1. 装饰件（毛球/水晶/腿饰/脚饰/下环/pom/crystal/ornament）→ 'hidden-garment'（优先于 in-shoe，避免鞋子毛球虚高 shoeTopY 或腿部水晶扯偏丝袜）
+    2. 鞋体（shoe/boot/鞋/靴...）→ 'in-shoe'
+    3. 常规外衣（skirt/dress/coat/裙/外套...）→ 'hidden-garment'
+  皮肤优先外衣排除（安全兜底）：
+    若模型存在皮肤/身体材质（躯/身体/skin/body/肌），追加外衣/裤鞋合并材质（clothes/pants/腰带）→ 'hidden-garment'，使丝袜严格贴合真实腿部皮肤，穿在鞋子、鞋面装饰与水晶内侧
+  computeFootInfo(mesh, currPositions, indices, triZones, legCodes)
+    对左右腿分别计算：
+      shoeTopY = in-shoe 三角面在该腿侧的最高 Y（无则为 null）
+      ankleY   = 左足首/右足首/foot_l/foot_r 骨骼当前位置 Y（无则为 null）
+    暴露 collider.footInfo = { left: { shoeTopY, ankleY }, right: { shoeTopY, ankleY } }
+
+md-siwa-hosiery.mjs :: measureLegAxisSlices(..., avoidShoe = true, shoeOffsetRatio = 0)
+  默认 yStart = minY + legHeight * bottomRatio
+  若 avoidShoe === true：
+    baseCutoff = footInfo.shoeTopY ?? (footInfo.ankleY != null ? footInfo.ankleY - 0.05 * legHeight : null)
+    若 baseCutoff 有效：cutoffY = baseCutoff + shoeOffsetRatio * legHeight
+    yStart = clamp(max(yStart, cutoffY), minY, yEnd - 0.1 * legHeight)
+
+md-hosiery-extras.mjs :: createOriginalSockController(mesh)
+  识别原袜子材质（/袜|sock|stocking|tights|靴下/）与脚饰材质（/脚饰|足饰|下环|anklet|garter|leg.?ring|sock.?ring/）
+  采样皮肤材质（躯/Skin/Face 等）的平均基色作为安全肤色
+  apply(enabled)
+    enabled=true：保存原材质快照；原袜子材质隐藏贴图/设为安全肤色（不设 visible=false，避免米娅小腿露洞）；脚饰材质设为 visible=false
+    enabled=false / dispose()：100% 还原所有被改材质的原始 visible/map/color/diffuse/emissive
+```
+
+## 2026-12-15 弯曲腿型局部内翻剔除与底圈切线倾角钳位（伪代码）
+
+```text
+md-body-collider.mjs :: computeInwardLegMask
+  对左右腿分别统计 [minY, maxY] 并均分为 16 个高度桶
+  在每个高度桶内独立计算局部中心 (cx[b], cz[b])（空桶回退邻近桶）
+  仅当三角面外法线相对本高度桶局部中心强朝内（dot < -0.35）时判为内翻面剔除，避免 S 形弯曲腿皮被误删
+
+md-siwa-hosiery.mjs :: createSiwaHosierySolver
+  计算每圈腿轴切线 (ax, ay, az) 后，钳位水平分量 hypot(ax, az) <= 0.35 * max(ay, 1e-4) 再归一化
+  防止前伸脚背导致底圈正交平面竖起扭曲到小腿
+```
+
+## 2026-12-15 脚底三角面保留与脚底封口扇面（伪代码）
+
+```text
+md-body-collider.mjs :: detectInwardLegTriangles
+  跳过脚底 12% 高度区域及近似水平面（|ny| > 0.55），完整保留脚底/足弓三角面
+
+md-siwa-hosiery.mjs
+  measureLegAxisSlices：有 shoeTopY 时按 shoeTopY + offset 收口；无独立鞋材质时底边下探至 minY + 0.005*legHeight + offset
+  脚底封口（Sole Cap）：
+    为每只脚在 row=0 环中心底部追加 1 个脚底中心顶点（投射到本腿脚底表面，uv=(0.5, 0)，pinned=true）
+    将 row=0 的 cols 个顶点与脚底中心点连成 cols 个朝下外法线的闭合三角面，计入本腿 legPart.indices
+```

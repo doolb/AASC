@@ -9,6 +9,7 @@ import { createGarmentRenderMesh } from './md-cloth-solver.mjs';
 import { createSiwaHosierySolver } from './md-siwa-hosiery.mjs';
 import {
   createCuffSkinIndentController,
+  createOriginalSockController,
   createHosieryDamageMap,
   classifySmartDragIntent,
   projectScreenPointToPolylineRatio,
@@ -100,6 +101,9 @@ export const DEFAULT_MD_CLOTH_PREFS = Object.freeze({
   liqStayWet: false,
   soundEnabled: true,
   pullReflex: true,
+  avoidShoe: true,
+  shoeOffset: 0,
+  hideOriginalSocks: true,
   backendMode: 'auto',
   editTarget: 'both',
 });
@@ -187,6 +191,9 @@ export function normalizeMdClothPrefs(raw = {}) {
     liqStayWet: Boolean(src.liqStayWet),
     soundEnabled: src.soundEnabled !== false,
     pullReflex: src.pullReflex !== false,
+    avoidShoe: src.avoidShoe !== false,
+    shoeOffset: Math.round(clampNum(src.shoeOffset, -10, 15, d.shoeOffset)),
+    hideOriginalSocks: src.hideOriginalSocks !== false,
     backendMode: validBackend,
     editTarget: validEditTarget,
     legPrefs,
@@ -263,6 +270,20 @@ export function mountMdClothPanel({ button, panel }) {
           <option value="medium" selected>中（5,184 面 · 推荐）</option>
           <option value="high">高（12,544 面）</option>
         </select>
+      </label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px">
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="mmdArMdClothAvoidShoe" checked>
+          <span>鞋口自动收口（不包鞋）</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="mmdArMdClothHideOrigSocks" checked>
+          <span>原袜肤色化/隐藏脚饰</span>
+        </label>
+      </div>
+      <label style="display:flex;flex-direction:column;gap:2px;font-size:12px">
+        <span style="display:flex;justify-content:space-between"><span>鞋口微调（负值更贴脚）</span><b id="mmdArMdClothShoeOffsetVal">0%</b></span>
+        <input type="range" id="mmdArMdClothShoeOffset" min="-10" max="15" step="1" value="0">
       </label>
       <label style="display:flex;justify-content:space-between;align-items:center;font-size:13px">
         <span>物理加速后端</span>
@@ -505,6 +526,10 @@ export function mountMdClothPanel({ button, panel }) {
   const repairBtn = panel.querySelector('#mmdArMdClothRepair');
   const soundCheckbox = panel.querySelector('#mmdArMdClothSound');
   const reflexCheckbox = panel.querySelector('#mmdArMdClothReflex');
+  const avoidShoeCheckbox = panel.querySelector('#mmdArMdClothAvoidShoe');
+  const shoeOffsetInput = panel.querySelector('#mmdArMdClothShoeOffset');
+  const shoeOffsetVal = panel.querySelector('#mmdArMdClothShoeOffsetVal');
+  const hideOrigSocksCheckbox = panel.querySelector('#mmdArMdClothHideOrigSocks');
   const resetPrefsBtn = panel.querySelector('#mmdArMdClothResetPrefs');
   const debugCheckbox = panel.querySelector('#mmdArMdClothDebugZones');
   const statusEl = panel.querySelector('#mmdArMdClothStatus');
@@ -636,8 +661,9 @@ export function mountMdClothPanel({ button, panel }) {
     getHumanPhysiology()?.clearPullReflex?.();
     if (!session) return;
     detachPointerEvents();
-    // 脱下丝袜或换角色时 100% 无损还原腿部皮肤压痕顶点
+    // 脱下丝袜或换角色时 100% 无损还原腿部皮肤压痕顶点与原袜/脚饰材质
     session.cuffIndent?.restore?.();
+    session.originalSockCtrl?.restore?.();
     session.liquidParticles?.dispose?.();
     for (const lr of Object.values(session.legRuntimes || {})) {
       lr.damageMap?.dispose?.();
@@ -738,6 +764,9 @@ export function mountMdClothPanel({ button, panel }) {
       liqStayWet: liqStayWetCheckbox.checked,
       soundEnabled: soundCheckbox.checked,
       pullReflex: reflexCheckbox.checked,
+      avoidShoe: avoidShoeCheckbox.checked,
+      shoeOffset: Number(shoeOffsetInput.value),
+      hideOriginalSocks: hideOrigSocksCheckbox.checked,
       backendMode: backendSel.value,
       editTarget: editTargetSel.value,
       legPrefs: {
@@ -790,6 +819,10 @@ export function mountMdClothPanel({ button, panel }) {
     soundCheckbox.checked = prefs.soundEnabled !== false;
     clothAudio.setEnabled(soundCheckbox.checked);
     reflexCheckbox.checked = prefs.pullReflex !== false;
+    avoidShoeCheckbox.checked = prefs.avoidShoe !== false;
+    shoeOffsetInput.value = String(prefs.shoeOffset ?? 0);
+    shoeOffsetVal.textContent = `${shoeOffsetInput.value}%`;
+    hideOrigSocksCheckbox.checked = prefs.hideOriginalSocks !== false;
     backendSel.value = prefs.backendMode || 'auto';
   }
 
@@ -952,11 +985,15 @@ export function mountMdClothPanel({ button, panel }) {
         shrinkRatio,
         radialSegs: density.radialSegs,
         heightSegs: density.heightSegs,
+        avoidShoe: avoidShoeCheckbox.checked,
+        shoeOffsetRatio: Number(shoeOffsetInput.value) / 100,
       });
       const garment = solver.garment;
 
       // 为左脚/右脚分别创建完全独立的渲染网格、破损贴图与流体求解器（零跨脚串扰）
       const cuffIndent = createCuffSkinIndentController(mesh, collider);
+      const originalSockCtrl = createOriginalSockController(mesh);
+      originalSockCtrl.apply(hideOrigSocksCheckbox.checked);
       const patternLib = createHosieryPatternLibrary(THREE, editorBridge.context.renderer);
       const liquidParticles = createLiquidParticles(THREE, { color: liqColorInput.value });
       const hostParent = mesh;
@@ -1001,7 +1038,7 @@ export function mountMdClothPanel({ button, panel }) {
 
       session = {
         editorBridge, THREE, bridge, mesh, collider, solver, legRuntimes, debugObj, hostParent,
-        cuffIndent, patternLib, liquidParticles,
+        cuffIndent, originalSockCtrl, patternLib, liquidParticles,
       };
       syncRollUniforms();
       applyMaterialControls({ skipCommit: true });
@@ -1653,6 +1690,22 @@ export function mountMdClothPanel({ button, panel }) {
   });
   soundCheckbox.addEventListener('change', () => {
     clothAudio.setEnabled(soundCheckbox.checked);
+    persistCurrentPrefs();
+  });
+  avoidShoeCheckbox.addEventListener('change', () => {
+    persistCurrentPrefs();
+    if (active) void rebuildActiveGarment();
+  });
+  shoeOffsetInput.addEventListener('input', () => {
+    shoeOffsetVal.textContent = `${shoeOffsetInput.value}%`;
+  });
+  shoeOffsetInput.addEventListener('change', () => {
+    shoeOffsetVal.textContent = `${shoeOffsetInput.value}%`;
+    persistCurrentPrefs();
+    if (active) void rebuildActiveGarment();
+  });
+  hideOrigSocksCheckbox.addEventListener('change', () => {
+    session?.originalSockCtrl?.apply?.(hideOrigSocksCheckbox.checked);
     persistCurrentPrefs();
   });
   reflexCheckbox.addEventListener('change', () => {

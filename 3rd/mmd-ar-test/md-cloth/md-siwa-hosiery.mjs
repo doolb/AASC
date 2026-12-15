@@ -87,7 +87,7 @@ function findClosestOnSingleLeg(px, py, pz, legSet, collider, scratch, bestOut) 
 /**
  * 测量指定腿部分区沿高度的中心与半径切片
  */
-function measureLegAxisSlices(collider, zoneCode, rows, bottomRatio, cuffRatio) {
+function measureLegAxisSlices(collider, zoneCode, rows, bottomRatio, cuffRatio, footCutoff = null) {
   const pos = collider.currPositions;
   const idx = collider.indices;
   const zones = collider.triZones;
@@ -115,8 +115,18 @@ function measureLegAxisSlices(collider, zoneCode, rows, bottomRatio, cuffRatio) 
   if (verts.length < 12 || !Number.isFinite(minY) || maxY - minY < 1e-4) return null;
 
   const legHeight = maxY - minY;
-  const yStart = minY + legHeight * bottomRatio;
+  let yStart = minY + legHeight * bottomRatio;
   const yEnd = minY + legHeight * cuffRatio;
+  // 鞋口自动收口：有独立鞋体（shoeTopY）时收口在鞋口上方不包鞋；无独立鞋体（裸脚/浅口鞋或外衣鞋已排除）时下探贴近脚底并支持微调
+  if (footCutoff) {
+    const offsetY = (Number(footCutoff.offsetRatio) || 0) * legHeight;
+    const safeCap = yEnd - legHeight * 0.1;
+    if (Number.isFinite(footCutoff.shoeTopY)) {
+      yStart = Math.max(minY, Math.min(safeCap, Math.max(yStart, footCutoff.shoeTopY + offsetY)));
+    } else {
+      yStart = Math.max(minY, Math.min(safeCap, minY + legHeight * 0.005 + offsetY));
+    }
+  }
   const bandHalf = Math.max(((yEnd - yStart) / Math.max(rows, 1)) * 1.1, legHeight * 0.035);
   const slices = [];
 
@@ -186,6 +196,9 @@ export function createSiwaHosierySolver(collider, options = {}) {
   const heightSegs = Math.max(12, Math.round(options.heightSegs ?? 36));
   const shrinkRatio = options.shrinkRatio ?? 0.88;
   const layerOrder = options.layerOrder ?? 2;
+  const avoidShoe = options.avoidShoe !== false;
+  const shoeOffsetRatio = Number.isFinite(options.shoeOffsetRatio) ? options.shoeOffsetRatio : 0;
+  const footInfo = avoidShoe ? (collider.footInfo || null) : null;
   // 紧贴皮肤的法向间隙（约 0.0009 H，配合材质 polygonOffset 兼顾贴肤无悬空与零穿模闪烁）
   const layerGap = Math.max(1e-4, collider.modelHeight * (options.layerGapRatio ?? 0.00045));
   const targetGap = layerGap * Math.max(1, layerOrder);
@@ -215,7 +228,9 @@ export function createSiwaHosierySolver(collider, options = {}) {
 
   for (const { def: legDef, set: legSet } of legSets) {
     if (legSet.tris.length === 0) continue;
-    const slices = measureLegAxisSlices(collider, legDef.code, heightSegs, bottomRatio, cuffRatio);
+    const sideFoot = footInfo?.[legDef.id] || null;
+    const footCutoff = sideFoot ? { ...sideFoot, offsetRatio: shoeOffsetRatio } : null;
+    const slices = measureLegAxisSlices(collider, legDef.code, heightSegs, bottomRatio, cuffRatio, footCutoff);
     if (!slices) continue;
 
     const startVertex = vertexCursor;
@@ -230,8 +245,16 @@ export function createSiwaHosierySolver(collider, options = {}) {
       const sPrev = slices[Math.max(0, r - 1)];
       const sNext = slices[Math.min(rows, r + 1)];
       let ax = sNext.cx - sPrev.cx;
-      let ay = sNext.y - sPrev.y;
+      let ay = Math.max(sNext.y - sPrev.y, 1e-4);
       let az = sNext.cz - sPrev.cz;
+      // 钳位腿轴切线水平倾角，防止前伸脚背导致底圈正交平面竖起扭曲到小腿
+      const horiz = Math.hypot(ax, az);
+      const maxHoriz = ay * 0.35;
+      if (horiz > maxHoriz && horiz > 1e-6) {
+        const sTilt = maxHoriz / horiz;
+        ax *= sTilt;
+        az *= sTilt;
+      }
       const aLen = Math.hypot(ax, ay, az);
       if (aLen > 1e-6) {
         ax /= aLen; ay /= aLen; az /= aLen;
@@ -316,6 +339,39 @@ export function createSiwaHosierySolver(collider, options = {}) {
       }
     }
 
+    // 1.35 脚底封口中心顶点（投射到本腿脚底表面，随骨骼同步变形，彻底闭合袜底开口）
+    let capSumX = 0, capSumZ = 0, capMinY = Infinity;
+    for (let c = 0; c < cols; c++) {
+      const pIdx = (startVertex + c) * 3;
+      capSumX += posList[pIdx];
+      capMinY = Math.min(capMinY, posList[pIdx + 1]);
+      capSumZ += posList[pIdx + 2];
+    }
+    const capDrop = (Number.isFinite(footCutoff?.shoeTopY) || (Number(footCutoff?.offsetRatio) || 0) > 0)
+      ? 0
+      : Math.max(0.05, (slices[rows].y - slices[0].y) * 0.08);
+    const capHit = findClosestOnSingleLeg(
+      capSumX / cols,
+      capMinY - capDrop,
+      capSumZ / cols,
+      legSet,
+      collider,
+      scratch,
+      bestOut
+    );
+    const capVertex = vertexCursor;
+    posList.push(
+      capHit.closestPoint[0] + capHit.normal[0] * targetGap,
+      capHit.closestPoint[1] + capHit.normal[1] * targetGap,
+      capHit.closestPoint[2] + capHit.normal[2] * targetGap
+    );
+    uvList.push(0.5, 0.0);
+    bindTriList.push(capHit.triIndex);
+    bindBaryList.push(capHit.barycentric[0], capHit.barycentric[1], capHit.barycentric[2]);
+    pinnedList.push(1);
+    legIdList.push(legIndex);
+    vertexCursor++;
+
     // 1.4 生成无缝环形三角面索引（同时记录左右腿各自独立索引区间，支持左右脚完全独立渲染与运算）
     const legIndices = [];
     for (let r = 0; r < rows; r++) {
@@ -329,13 +385,21 @@ export function createSiwaHosierySolver(collider, options = {}) {
         legIndices.push(i00, i10, i11, i00, i11, i01);
       }
     }
+    // 脚底闭合扇面（朝下外法线）
+    for (let c = 0; c < cols; c++) {
+      const cNext = (c + 1) % cols;
+      const i00 = startVertex + c;
+      const i10 = startVertex + cNext;
+      indexList.push(capVertex, i10, i00);
+      legIndices.push(capVertex, i10, i00);
+    }
 
     legs.push({
       id: legDef.id,
       startVertex,
       cols,
       rows,
-      count: (rows + 1) * cols,
+      count: (rows + 1) * cols + 1,
       indices: new Uint32Array(legIndices),
     });
   }

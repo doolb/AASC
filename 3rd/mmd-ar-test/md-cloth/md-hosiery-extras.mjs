@@ -963,3 +963,107 @@ export function projectScreenPointToPolylineRatio(screenPts, px, py) {
   }
   return bestRatio;
 }
+
+
+// 原模型袜子与脚饰材质识别规则（用于穿 MD 丝袜时避免透出原白袜/花纹袜或脚饰穿模鼓包）
+const ORIGINAL_SOCK_PATTERN = /袜|sock|stocking|tights|hose|靴下|ストッキング|ソックス/iu;
+const ORIGINAL_ANKLET_PATTERN = /脚饰|足饰|下环|anklet|garter|leg.?ring|sock.?ring/iu;
+const SKIN_MATERIAL_PATTERN = /躯|skin|body|肌|体|素体/iu;
+
+/**
+ * 创建原袜子肤色化与脚饰隐藏控制器：
+ * - 原袜子（如 Miya 的 `袜`）常充当小腿网格，直接隐藏会露空洞，因此采用「安全肤色底模」替换；
+ * - 脚饰/下环（如 `脚饰/脚饰反/下环`）直接隐藏，避免与新丝袜穿插鼓包；
+ * - 脱下丝袜或销毁时 100% 无损还原原始材质状态。
+ * @param {object} mesh Three.js SkinnedMesh
+ */
+export function createOriginalSockController(mesh) {
+  const materials = Array.isArray(mesh?.material) ? mesh.material : (mesh?.material ? [mesh.material] : []);
+  const sockMats = [];
+  const ankletMats = [];
+  let skinRgb = [0.89, 0.72, 0.63];
+
+  for (const mat of materials) {
+    const name = String(mat?.name || '');
+    if (SKIN_MATERIAL_PATTERN.test(name) && mat?.color) {
+      const r = Number(mat.color.r);
+      const g = Number(mat.color.g);
+      const b = Number(mat.color.b);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) && (r + g + b) > 0.6) {
+        // MMD 皮肤材质常为纯白乘贴图，收敛到自然肤色区间避免过白
+        skinRgb = [Math.min(0.92, r * 0.90), Math.min(0.75, g * 0.73), Math.min(0.66, b * 0.64)];
+      }
+    }
+    if (ORIGINAL_ANKLET_PATTERN.test(name)) {
+      ankletMats.push(mat);
+    } else if (ORIGINAL_SOCK_PATTERN.test(name)) {
+      sockMats.push(mat);
+    }
+  }
+
+  const snapshots = new Map();
+  let applied = false;
+
+  function capture(mat) {
+    if (snapshots.has(mat)) return;
+    snapshots.set(mat, {
+      visible: mat.visible,
+      map: mat.map,
+      color: mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null,
+      uniformMap: mat.uniforms?.map ? mat.uniforms.map.value : undefined,
+      uniformDiffuse: mat.uniforms?.diffuse?.value
+        ? [mat.uniforms.diffuse.value.r, mat.uniforms.diffuse.value.g, mat.uniforms.diffuse.value.b]
+        : null,
+    });
+  }
+
+  function apply(enabled = true) {
+    if (!enabled) {
+      restore();
+      return;
+    }
+    for (const mat of ankletMats) {
+      capture(mat);
+      mat.visible = false;
+    }
+    for (const mat of sockMats) {
+      capture(mat);
+      // 保留网格可见不露空洞，仅移除原袜子花纹贴图并置为安全腿部肤色
+      mat.map = null;
+      if (mat.uniforms?.map) mat.uniforms.map.value = null;
+      if (mat.color?.setRGB) mat.color.setRGB(skinRgb[0], skinRgb[1], skinRgb[2]);
+      if (mat.uniforms?.diffuse?.value?.setRGB) {
+        mat.uniforms.diffuse.value.setRGB(skinRgb[0], skinRgb[1], skinRgb[2]);
+      }
+      mat.needsUpdate = true;
+    }
+    applied = true;
+  }
+
+  function restore() {
+    if (!applied && snapshots.size === 0) return;
+    for (const [mat, snap] of snapshots.entries()) {
+      mat.visible = snap.visible;
+      mat.map = snap.map;
+      if (mat.uniforms?.map && snap.uniformMap !== undefined) {
+        mat.uniforms.map.value = snap.uniformMap;
+      }
+      if (snap.color && mat.color?.setRGB) {
+        mat.color.setRGB(snap.color[0], snap.color[1], snap.color[2]);
+      }
+      if (snap.uniformDiffuse && mat.uniforms?.diffuse?.value?.setRGB) {
+        mat.uniforms.diffuse.value.setRGB(snap.uniformDiffuse[0], snap.uniformDiffuse[1], snap.uniformDiffuse[2]);
+      }
+      mat.needsUpdate = true;
+    }
+    snapshots.clear();
+    applied = false;
+  }
+
+  return {
+    sockCount: sockMats.length,
+    ankletCount: ankletMats.length,
+    apply,
+    restore,
+  };
+}

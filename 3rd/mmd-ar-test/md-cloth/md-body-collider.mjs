@@ -25,11 +25,19 @@ export const BODY_ZONE_NAMES = Object.freeze([
   'hidden-garment',
 ]);
 
-// 默认材质名分区规则（优先于骨骼归类，用于精准识别鞋内区域和可隐藏原衣物）
+// 默认材质名分区规则（优先于骨骼归类；装饰件优先于鞋体，避免“鞋子毛球”误拉高鞋口或“腿部水晶”扯偏丝袜）
 const DEFAULT_MATERIAL_ZONE_RULES = Object.freeze([
+  { zone: 'hidden-garment', pattern: /毛球|水晶|腿饰|腿环|脚饰|足饰|下环|anklet|garter|leg.?ring|sock.?ring|pom|crystal|leg.?ornament/iu },
   { zone: 'in-shoe', pattern: /shoe|boot|heel|sole|loafer|slipper|靴|鞋|シューズ|ブーツ|ヒール/iu },
   { zone: 'hidden-garment', pattern: /skirt|dress|coat|jacket|blazer|apron|cloak|cape|スカート|裙|外套|围裙/iu },
 ]);
+
+// 存在独立皮肤/身体材质时可安全排除的外衣/裤鞋合并材质（让丝袜贴合内层皮肤、穿在鞋面装饰与裤裙里面）
+const SKIN_BODY_MATERIAL_PATTERN = /躯|身体|skin|body|肌|素体/iu;
+const OUTER_CLOTHES_WHEN_SKIN_EXISTS_RULE = Object.freeze({
+  zone: 'hidden-garment',
+  pattern: /clothes|pants|腰带/iu,
+});
 
 // 默认骨骼名多语言分区规则（覆盖日文 PMX 标准骨名、英文与中文别名）
 const DEFAULT_BONE_ZONE_RULES = Object.freeze([
@@ -394,6 +402,11 @@ export function createBodyCollider(bridge, options = {}) {
 
   // 2. 预计算三角面所属材质分区编码（依据 geometry.groups）
   const materials = Array.isArray(mesh.material) ? mesh.material : (mesh.material ? [mesh.material] : []);
+  // 若模型本身具备独立皮肤/身体材质，则自动排除外衣/裤鞋合并材质（如西施 Pants_01 / 雪初音 腰带 花），避免丝袜包住鞋面装饰
+  const hasSkinMaterial = materials.some((m) => SKIN_BODY_MATERIAL_PATTERN.test(String(m?.name || '')));
+  const effectiveMaterialRules = hasSkinMaterial
+    ? [...materialRules, OUTER_CLOTHES_WHEN_SKIN_EXISTS_RULE]
+    : materialRules;
   const groups = Array.isArray(geometry.groups) && geometry.groups.length > 0
     ? geometry.groups
     : [{ start: 0, count: triCount * 3, materialIndex: 0 }];
@@ -401,7 +414,7 @@ export function createBodyCollider(bridge, options = {}) {
   const triMaterialZones = new Uint8Array(triCount);
   for (const group of groups) {
     const matName = materials[group.materialIndex]?.name || '';
-    const matZone = matchZoneCode(matName, materialRules);
+    const matZone = matchZoneCode(matName, effectiveMaterialRules);
     if (matZone === BODY_ZONE_CODE.other) continue;
     const startTri = Math.floor(group.start / 3);
     const endTri = Math.min(triCount, Math.ceil((group.start + group.count) / 3));
@@ -682,11 +695,71 @@ export function createBodyCollider(bridge, options = {}) {
     };
   }
 
+  /** 计算左右腿鞋口顶部高度 shoeTopY（来自 in-shoe 分区）与脚踝骨骼高度 ankleY */
+  function computeFootInfo() {
+    const legLCode = BODY_ZONE_CODE['leg-l'];
+    const legRCode = BODY_ZONE_CODE['leg-r'];
+    const shoeCode = BODY_ZONE_CODE['in-shoe'];
+    let sumXL = 0, cntL = 0, sumXR = 0, cntR = 0;
+    for (let t = 0; t < triCount; t++) {
+      const z = triZones[t];
+      if (z !== legLCode && z !== legRCode) continue;
+      const b = t * 3;
+      const mx = (currPositions[indices[b] * 3] + currPositions[indices[b + 1] * 3] + currPositions[indices[b + 2] * 3]) / 3;
+      if (z === legLCode) { sumXL += mx; cntL++; }
+      else { sumXR += mx; cntR++; }
+    }
+    const meanXL = cntL > 0 ? sumXL / cntL : 1;
+    const meanXR = cntR > 0 ? sumXR / cntR : -1;
+    const midX = (meanXL + meanXR) * 0.5;
+    const leftPositive = meanXL >= midX;
+
+    let shoeTopL = -Infinity;
+    let shoeTopR = -Infinity;
+    for (let t = 0; t < triCount; t++) {
+      if (triZones[t] !== shoeCode) continue;
+      const b = t * 3;
+      const i0 = indices[b] * 3, i1 = indices[b + 1] * 3, i2 = indices[b + 2] * 3;
+      const mx = (currPositions[i0] + currPositions[i1] + currPositions[i2]) / 3;
+      const maxY = Math.max(currPositions[i0 + 1], currPositions[i1 + 1], currPositions[i2 + 1]);
+      const isLeft = leftPositive ? mx >= midX : mx <= midX;
+      if (isLeft) { if (maxY > shoeTopL) shoeTopL = maxY; }
+      else { if (maxY > shoeTopR) shoeTopR = maxY; }
+    }
+
+    // 从脚踝骨骼提取当前坐标系下的高度（避开 IK 辅助骨）
+    const bindInv = coordinateSpace === 'local' ? (mesh.bindMatrixInverse?.elements || null) : null;
+    const findAnkleY = (pattern) => {
+      for (let i = 0; i < bones.length; i++) {
+        const bone = bones[i];
+        const bname = bone?.name || '';
+        if (!pattern.test(bname) || /ik|ＩＫ|親/iu.test(bname)) continue;
+        const m = bone.matrixWorld?.elements;
+        if (m && m.length >= 16) {
+          const wx = m[12], wy = m[13], wz = m[14];
+          if (bindInv && bindInv.length >= 16) {
+            return bindInv[1] * wx + bindInv[5] * wy + bindInv[9] * wz + bindInv[13];
+          }
+          return wy;
+        }
+        if (bone.position && Number.isFinite(bone.position.y)) return bone.position.y;
+      }
+      return null;
+    };
+    const ankleL = findAnkleY(/左足首|left.?ankle|left.?foot|foot_l/iu);
+    const ankleR = findAnkleY(/右足首|right.?ankle|right.?foot|foot_r/iu);
+    return {
+      left: { shoeTopY: Number.isFinite(shoeTopL) ? shoeTopL : null, ankleY: ankleL },
+      right: { shoeTopY: Number.isFinite(shoeTopR) ? shoeTopR : null, ankleY: ankleR },
+    };
+  }
+
   return {
     vertexCount,
     triCount,
     activeTriCount: activeTriangles.length,
     activeTriangles,
+    get footInfo() { return computeFootInfo(); },
     modelHeight,
     zoneCounts,
     currPositions,
@@ -803,36 +876,77 @@ function computeSkinnedPositions(rest, skinIndices, skinWeights, boneMatrices, b
 function detectInwardLegTriangles(positions, indices, triNormals, triZones, triCount) {
   const mask = new Uint8Array(triCount);
   const legCodes = [BODY_ZONE_CODE['leg-l'], BODY_ZONE_CODE['leg-r']];
+  const BINS = 16;
   for (const code of legCodes) {
-    let cx = 0, cz = 0, count = 0;
+    let count = 0;
+    let minY = Infinity, maxY = -Infinity;
     let minZ = Infinity, maxZ = -Infinity;
     for (let t = 0; t < triCount; t++) {
       if (triZones[t] !== code) continue;
       const b = t * 3;
       const i0 = indices[b] * 3, i1 = indices[b + 1] * 3, i2 = indices[b + 2] * 3;
-      const mx = (positions[i0] + positions[i1] + positions[i2]) / 3;
+      const my = (positions[i0 + 1] + positions[i1 + 1] + positions[i2 + 1]) / 3;
       const mz = (positions[i0 + 2] + positions[i1 + 2] + positions[i2 + 2]) / 3;
-      cx += mx;
-      cz += mz;
+      if (my < minY) minY = my;
+      if (my > maxY) maxY = my;
       if (mz < minZ) minZ = mz;
       if (mz > maxZ) maxZ = mz;
       count++;
     }
-    if (count < 24 || maxZ - minZ < 1e-3) continue;
-    cx /= count;
-    cz /= count;
+    if (count < 24 || maxZ - minZ < 1e-3 || maxY - minY < 1e-4) continue;
+
+    // 按高度分 16 段计算各段局部腿轴中心，避免 S 形弯曲腿型的正常外侧腿皮被全局中心误杀
+    const sumX = new Float64Array(BINS);
+    const sumZ = new Float64Array(BINS);
+    const cnt = new Int32Array(BINS);
+    const spanY = maxY - minY;
     for (let t = 0; t < triCount; t++) {
       if (triZones[t] !== code) continue;
       const b = t * 3;
       const i0 = indices[b] * 3, i1 = indices[b + 1] * 3, i2 = indices[b + 2] * 3;
       const mx = (positions[i0] + positions[i1] + positions[i2]) / 3;
+      const my = (positions[i0 + 1] + positions[i1 + 1] + positions[i2 + 1]) / 3;
       const mz = (positions[i0 + 2] + positions[i1 + 2] + positions[i2 + 2]) / 3;
-      const rx = mx - cx;
-      const rz = mz - cz;
+      const bin = Math.min(BINS - 1, Math.max(0, Math.floor(((my - minY) / spanY) * BINS)));
+      sumX[bin] += mx;
+      sumZ[bin] += mz;
+      cnt[bin]++;
+    }
+    const cxBin = new Float64Array(BINS);
+    const czBin = new Float64Array(BINS);
+    for (let i = 0; i < BINS; i++) {
+      if (cnt[i] > 0) {
+        cxBin[i] = sumX[i] / cnt[i];
+        czBin[i] = sumZ[i] / cnt[i];
+      }
+    }
+    for (let i = 0; i < BINS; i++) {
+      if (cnt[i] > 0) continue;
+      let nearest = -1;
+      for (let d = 1; d < BINS; d++) {
+        if (i - d >= 0 && cnt[i - d] > 0) { nearest = i - d; break; }
+        if (i + d < BINS && cnt[i + d] > 0) { nearest = i + d; break; }
+      }
+      if (nearest >= 0) { cxBin[i] = cxBin[nearest]; czBin[i] = czBin[nearest]; }
+    }
+
+    for (let t = 0; t < triCount; t++) {
+      if (triZones[t] !== code) continue;
+      // 跳过脚底 12% 高度区域及近似水平面（脚底/足弓/脚背），防止误剔除脚底三角面
+      if (Math.abs(triNormals[t * 3 + 1]) > 0.55) continue;
+      const b = t * 3;
+      const i0 = indices[b] * 3, i1 = indices[b + 1] * 3, i2 = indices[b + 2] * 3;
+      const mx = (positions[i0] + positions[i1] + positions[i2]) / 3;
+      const my = (positions[i0 + 1] + positions[i1 + 1] + positions[i2 + 1]) / 3;
+      if (my < minY + spanY * 0.12) continue;
+      const mz = (positions[i0 + 2] + positions[i1 + 2] + positions[i2 + 2]) / 3;
+      const bin = Math.min(BINS - 1, Math.max(0, Math.floor(((my - minY) / spanY) * BINS)));
+      const rx = mx - cxBin[bin];
+      const rz = mz - czBin[bin];
       const rLen = Math.hypot(rx, rz);
       if (rLen < 1e-5) continue;
       const dot = (rx * triNormals[b] + rz * triNormals[b + 2]) / rLen;
-      if (dot < -0.2) mask[t] = 1;
+      if (dot < -0.35) mask[t] = 1;
     }
   }
   return mask;
