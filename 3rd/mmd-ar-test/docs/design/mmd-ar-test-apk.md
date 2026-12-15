@@ -1275,3 +1275,14 @@ Chromium SwiftShader真实WebGL2 Shader回归曾覆盖10个正负角度、5档�
 ## 网页模型视口右键
 
 在独立网页中，右键拖动用来平移。画布、覆盖层和页面背景上的浏览器右键菜单统一关闭，输入控件和链接沿用浏览器交互。
+
+## 2026-12-14 西施原皮头发与眼睛 Blender 渲染还原
+
+- 需求：头发不再发透明，眼睛有 Blender 中的高光/反光，尽量贴近 Blender 渲染。
+- 依据：Blender 中 `Hair_01` 为 HASHED 混合，Alpha 取自发丝贴图；`眼球` Roughness=0、Metallic=0.3、Specular=1.0、Emission 有节点驱动。
+- 方案：头发走 alphaTest 并写深度；眼球烘焙 Emission 并用加法 sphere 贴图和高 shininess 补高光。详见 spec 同名章节。
+
+## 2026-12-15 西施原皮 Blender 头发专用着色器
+
+- 需求：用独立头发着色器还原 Blender 的密实发量、柔和边缘与自然黑发高光，解决普通 alphaTest 镂空与 MMD Toon 边缘光泛蓝泛粉问题。
+- 方案：新增 display-pmx-hair-shader.mjs，实现 Mipmap 覆盖率补偿 + Blender HASHED 蓝噪透明 + Kajiya-Kay 各向异性发丝高光，并由 display-pmx-material-profile.mjs 按材质名注入、uild.js 补齐缓存指纹。

@@ -666,7 +666,8 @@ const WEB_PANEL_GROUP_JS = `
       const apply = (next, persist = false) => {
         value = normalize(next);
         input.value = String(value);
-        output.textContent = value + (window.DisplayMmd?.getPhysicsSolver?.() !== 'ammo' ? ' 子步' : ' Hz');
+        const solver = window.DisplayMmd?.getPhysicsSolver?.() || 'wasm-pgs';
+        output.textContent = value + (['ammo', 'wasm-pgs'].includes(solver) ? ' Hz' : ' 子步');
         window.DisplayMmd?.setPhysicsStabilityReference?.(value);
         if (!persist) return;
         try { localStorage.setItem(storageKey, String(value)); } catch (error) { /* 存储受限时本次仍生效。 */ }

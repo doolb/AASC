@@ -9,8 +9,8 @@ function once(source, anchor, replacement) {
 
 // THREE刚体后端已移除；旧偏好迁移自写XPBD，TMP14顶点模式使用独立选项。
 function normalizePhysicsSolver(value) {
-    if (['wasm-pgs', 'vertex-cloth', 'vertex-cloth-gpu', 'xpbd-webgl'].includes(value)) return value;
-    return ['xpbd', 'three-xpbd'].includes(value) ? 'xpbd' : 'ammo';
+    if (['wasm-pgs', 'ammo', 'vertex-cloth', 'vertex-cloth-gpu', 'xpbd-webgl'].includes(value)) return value;
+    return ['xpbd', 'three-xpbd'].includes(value) ? 'xpbd' : 'wasm-pgs';
 }
 
 function addSolverHelper(source) {
@@ -34,7 +34,7 @@ function addSolverAnimationHelper(source, moduleUrl, clothUrl) {
 
 function addSolverRuntime(source) {
     let output = once(source, '    let physicsEnabled = true;', `    let physicsEnabled = true;
-    let physicsSolver = 'ammo';
+    let physicsSolver = 'wasm-pgs';
     ${normalizePhysicsSolver.toString()}
     const timedPhysics = new WeakSet();
     const timePhysics = (physics) => {
@@ -73,7 +73,7 @@ function addSolverRuntime(source) {
 }
 
 function addSolverDisplay(source) {
-    let output = once(source, '    async function setPhysicsEnabled(enabled) {', `    let physicsSolver = 'ammo';
+    let output = once(source, '    async function setPhysicsEnabled(enabled) {', `    let physicsSolver = 'wasm-pgs';
     ${normalizePhysicsSolver.toString()}
     // 初始偏好在首次加载前读取，面板恢复无需异步重载，避免和“启用物理”恢复互相抢锁。
     try {
@@ -127,9 +127,9 @@ function addSolverDisplay(source) {
 const SOLVER_CONTROL_IDS = Object.freeze(['mmdArPhysicsSolver', 'mmdArPhysicsSolverStatus',
     'mmdArGpuBoneTexture', 'mmdArGpuBoneTextureStatus', ...CLOTH.CLOTH_CONTROL_IDS]);
 const SOLVER_PANEL_HTML = `<label class="mind-basic-field"><span>布料计算</span>
-    <select id="mmdArPhysicsSolver" aria-label="布料计算求解器"><option value="wasm-pgs">WASM SIMD（高速 PGS）</option><option value="ammo" selected>Ammo（原方式）</option>
+    <select id="mmdArPhysicsSolver" aria-label="布料计算求解器"><option value="wasm-pgs" selected>WASM SIMD（高速 PGS）</option><option value="ammo">Ammo（原方式）</option>
     <option value="xpbd">XPBD（CPU）</option><option value="xpbd-webgl">XPBD（WebGL2）</option><option value="vertex-cloth">顶点布料（CPU）</option><option value="vertex-cloth-gpu">顶点布料 GPU（WebGL2）</option></select></label>
-    <p id="mmdArPhysicsSolverStatus" class="mind-basic-note" role="status">Ammo · 等待模型</p>
+    <p id="mmdArPhysicsSolverStatus" class="mind-basic-note" role="status">WASM SIMD（高速 PGS） · 等待模型</p>
     <label class="display-mmd-lighting-field"><input id="mmdArGpuBoneTexture" type="checkbox"><span>GPU 物理直连骨骼纹理（仅XPBD WebGL2）</span></label>
     <p id="mmdArGpuBoneTextureStatus" class="mind-basic-note" role="status">默认关闭，保持同步回读。</p>
     <label class="display-mmd-lighting-field" id="mmdArHandAvoidanceRow" hidden><input id="mmdArHandAvoidance" type="checkbox" checked><span>手部防穿模</span></label>
@@ -174,7 +174,7 @@ const SOLVER_PANEL_JS = `
         const key = 'aasc.mmdArTest.physicsSolver.v1';
         let timer = null;
         const startup = window.DisplayMmd?.startup;
-        let requested = 'ammo';
+        let requested = 'wasm-pgs';
         try { const saved = localStorage.getItem(key); requested = saved === 'vertex-cloth-gpu' || new URLSearchParams(location.search).get('safePhysics') === '1' ? 'ammo' : normalizePhysicsSolver(saved); }
         catch (error) { /* 存储受限按原方式启动。 */ }
         requested = startup?.solver ?? requested;
@@ -187,8 +187,8 @@ const SOLVER_PANEL_JS = `
                 avoidanceStatus.textContent = !status.enabled ? '手部避让已关闭。'
                     : status.reason || ('复用物理刚体 · 剩余接触 ' + status.remaining + ' · ' + status.frameMs.toFixed(2) + ' ms');
             }
-            const solver = window.DisplayMmd?.getPhysicsSolver?.() || 'ammo';
-            const xpbd = solver !== 'ammo';
+            const solver = window.DisplayMmd?.getPhysicsSolver?.() || 'wasm-pgs';
+            const xpbd = !['ammo', 'wasm-pgs'].includes(solver);
             select.value = solver;
             if (correction) {
                 correction.disabled = false;

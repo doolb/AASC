@@ -1,4 +1,4 @@
-# MMD AR 独立测试 APK / HTTPS 网页实现规范（伪代码）
+﻿# MMD AR 独立测试 APK / HTTPS 网页实现规范（伪代码）
 
 ## 2026-12-13 脚底锚点版本传递
 
@@ -4056,4 +4056,66 @@ APK 与正式显示端 → 沿用现有面板事件
   输入控件、可编辑区域、链接 → 交给浏览器
   画布、舞台、覆盖层、页面背景 → 取消浏览器默认弹窗
 主键、右键拖动、滚轮、触摸 → 交给原视口处理器
+```
+
+## 2026-12-14 西施原皮头发透明与眼睛高光还原（伪代码）
+
+```text
+导出（export-xishi-origin-pmx.py，Blender 4.3 后台，只读 .blend）
+  头发 Hair_01（Blender 为 HASHED 随机透明）
+    读取 Alpha 贴图 → alpha = raw_a   # 保留原始发丝 Alpha，运行时 alphaTest=0.01 裁剪
+    输出 xishi_hair_albedo_alpha.png；材质 diffuse.a = 1，排在不透明组之后、睫毛之前
+  眼球（多层节点树）
+    DIFFUSE(COLOR) 烘焙 → color；EMIT 烘焙 → emit；out = clip(color + emit)
+    生成 xishi_eye_sphere.png（黑底 + 左上主高光 + 右下副高光）
+    材质：specular=(1,1,1)，power=120，sphere=xishi_eye_sphere.png，mode=2(加法)
+  眼线 Eyeline：保持低透明水膜，避免盖住眼球（Blender 中被眼睑几何遮挡）
+  材质写出：按 MATERIAL_PROFILES 表（关键字 → specular/power/sphere/mode）查表，不使用 if 链
+
+运行时（display-pmx-material-profile.mjs，由 preparePmxLightingMaterial 调用）
+  PROFILES = 表[ { match: /MI_\d+_Hair_01$/, apply: material → 
+       transparent=false; alphaTest=0.03; uniforms.alphaTest.value=0.03; depthWrite=true; alphaToCoverage=false; map.anisotropy=16 } ]
+  说明：MMDToonMaterial 继承 ShaderMaterial，WebGLRenderer 不会自动把 material.alphaTest 同步到 uniforms.alphaTest，必须显式写入 uniform 才能使 alphatest_fragment 的 discard 生效；开启 map.anisotropy=16 与 0.03 阈值防止掠射角与远距 Mipmap 衰减把细发丝裁成镂空
+  对 MMDToonMaterial 按材质名查表并只执行一次（标记 userData.pmxProfileApplied）
+  不影响其他角色（名称不匹配则无操作）
+```
+
+## 2026-12-14 WASM PGS 内核地址相对模块解析
+
+```text
+WASM_URL = resolve('./vendor/wasm-pgs/ammo-pgs-{simd|scalar}.wasm?v=6', 本模块 import.meta.url)
+页面地址是否带结尾斜杠不再影响 fetch 路径
+```
+
+## 2026-12-14 独立测试页默认 WASM SIMD 物理与动作切换清理修复
+
+```text
+clearPmxPhysicsMotion(physics)
+  若 physics 为空则返回
+  若 physics.engine === 'wasm-pgs' 则调用 physics.resetMotion() 并返回（避免访问不存在的 physics.manager.allocVector3）
+  其余保持 xpbd / vertex-cloth / ammo 既有分支
+
+独立测试页物理默认解算器
+  normalizePhysicsSolver 未知值或无持久化偏好时默认返回 'wasm-pgs'
+  下拉框默认选中 wasm-pgs；ammo 仍保留为可选回退项
+  wasm-pgs 与 ammo 共享 Hz 纠错基准与物理频率滑块，不误判为 xpbd 子步模式
+```
+
+## 2026-12-15 西施原皮 Blender 头发专用着色器（伪代码）
+
+```text
+display-pmx-hair-shader.mjs :: applyBlenderHairShader(material)
+  保留 SkinnedMesh 蒙皮/Morph/阴影与灯光面板 uniform（pmxStandardLighting, pmxRim*, pmxFillUsesKeyShadow, pmxFillKeyFacingRange）
+  设置 transparent=false, depthWrite=true, alphaToCoverage=false, side=DoubleSide, alphaTest=0.05
+  若存在 map：设置 map.anisotropy=16
+  Fragment Shader：
+    1. 采样 map 得到发丝明暗与原始 alpha
+    2. 用 fwidth(vMapUv) 计算 mip 衰减补偿：alpha = clamp(rawAlpha * (1 + mipBoost), 0, 1)
+    3. Blender EEVEE HASHED 透明：alpha <= 0.02 丢弃；0.02 < alpha < 0.45 与屏幕空间 IGN 蓝噪阈值比较丢弃；>= 0.45 实心写深度
+    4. 双面法线翻转（gl_FrontFacing），按 Blender Principled 深黑基色（下限 0.012）+ 发丝明暗计算能量守恒漫反射（乘 RECIPROCAL_PI）
+    5. 用 dFdx/dFdy(vMapUv.y) 实时构造发丝切线，叠加收敛后的 Kajiya-Kay 双层各向异性高光（0.055 / 0.028）
+    6. 接入场景直射光/阴影/间接光（0.72），边缘光按黑发反射率柔和衰减（0.06），避免发灰与过曝色块
+
+build.js
+  复制 display-pmx-hair-shader.mjs，并对 display-pmx-hair-shader.mjs 与 display-pmx-material-profile.mjs 注入 SHA-256 ?v= 指纹
 ```

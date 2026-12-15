@@ -1,9 +1,10 @@
-import { Bone, Euler, Matrix4, Quaternion, Vector3 } from 'three';
+﻿import { Bone, Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { normalizeWindSettings, windFlowDirection, createWindState, advanceWindState } from './mmd-physics-wind.mjs';
 import { normalizeWebStabilityReference } from './mmd-physics-rate.mjs';
 
-const WASM_SIMD_URL = './js/vendor/wasm-pgs/ammo-pgs-simd.wasm?v=6';
-const WASM_SCALAR_URL = './js/vendor/wasm-pgs/ammo-pgs-scalar.wasm?v=6';
+// 相对本模块文件解析，不依赖页面地址是否带结尾斜杠
+const WASM_SIMD_URL = new URL('./vendor/wasm-pgs/ammo-pgs-simd.wasm?v=6', import.meta.url).href;
+const WASM_SCALAR_URL = new URL('./vendor/wasm-pgs/ammo-pgs-scalar.wasm?v=6', import.meta.url).href;
 // Standard minimal WASM v128.const probe (supported in Chrome 91+, Safari 16.4+, Firefox 89+)
 const WASM_SIMD_PROBE = new Uint8Array([
     0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123,

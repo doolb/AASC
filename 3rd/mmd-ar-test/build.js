@@ -62,7 +62,7 @@ const MINDAR_TEST_SOURCE_FILES = Object.freeze([
 const SOURCE_ASSET_FILES = Object.freeze([
   'display-mmd-settings.js', 'display-mmd.js', 'display-mmd-performance.js', 'display-mmd-lighting.js', 'display-mmd-ar.js',
   'display-pmx-runtime.js', 'display-mmd-ar-pose.js', 'display-pmx-ao.mjs', 'display-pmx-ao-size.mjs',
-  'display-pmx-lighting-mode.mjs', 'display-pmx-specular.mjs',
+  'display-pmx-lighting-mode.mjs', 'display-pmx-specular.mjs', 'display-pmx-hair-shader.mjs', 'display-pmx-material-profile.mjs',
   'mmd-ammo-physics.mjs', 'mmd-pmx-helper.mjs', 'pmx-display-layout.mjs',
 ]);
 const VENDOR_THREE_SOURCE = path.join(SOURCE_PUBLIC, 'js/vendor/three');
@@ -598,8 +598,15 @@ async function stageTextAssets() {
     const specularPath = path.join(GENERATED_ASSETS, 'js/web-specular.mjs');
     await fs.copyFile(path.join(__dirname, 'web-specular.mjs'), specularPath);
     const specularVersion = (await hashFile(specularPath)).sha256.slice(0, 12);
+    const hairShaderPath = path.join(GENERATED_ASSETS, 'js/display-pmx-hair-shader.mjs');
+    const hairShaderVersion = (await hashFile(hairShaderPath)).sha256.slice(0, 12);
+    const profilePath = path.join(GENERATED_ASSETS, 'js/display-pmx-material-profile.mjs');
+    await fs.writeFile(profilePath, (await fs.readFile(profilePath, 'utf8'))
+      .replace("'./display-pmx-hair-shader.mjs'", `'./display-pmx-hair-shader.mjs?v=${hairShaderVersion}'`));
+    const profileVersion = (await hashFile(profilePath)).sha256.slice(0, 12);
     const lightingPath = path.join(GENERATED_ASSETS, 'js/display-pmx-lighting-mode.mjs');
-    const lightingSource = await fs.readFile(lightingPath, 'utf8');
+    const lightingSource = (await fs.readFile(lightingPath, 'utf8'))
+      .replace("'./display-pmx-material-profile.mjs'", `'./display-pmx-material-profile.mjs?v=${profileVersion}'`);
     const specularAnchor = 'if (!material?.isMMDToonMaterial) return false;';
     if (lightingSource.split(specularAnchor).length !== 2) throw new Error('测试高光未找到唯一材质初始化入口');
     await fs.writeFile(lightingPath, `import { prepareTestSpecular } from './web-specular.mjs?v=${specularVersion}';\n` +

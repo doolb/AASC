@@ -1,4 +1,4 @@
-"""使用 Blender 4.3 后台只读导出 /mnt/mmd/blender/西施原皮.blend 为标准 PMX 2.0 + PNG 贴图。
+﻿"""使用 Blender 4.3 后台只读导出 /mnt/mmd/blender/西施原皮.blend 为标准 PMX 2.0 + PNG 贴图。
 不修改源 .blend 文件；合并 4 套 UE 骨架并映射为 MMD 标准骨骼名，支持 VMD 动作、WASM IK 与 MD 布料。
 """
 import bpy
@@ -119,6 +119,22 @@ def bake_material_base_color(obj, mat, tex_dir: Path, filename: str, size: int =
 
     try:
         bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, margin=4)
+        # 追加 EMIT 烘焙（虹膜自发光），与漫反射颜色相加，还原 Blender 眼球的发光层
+        emit_img = bpy.data.images.new(name=f'_bake_emit_{mat.name}', width=size, height=size, alpha=False)
+        try:
+            bake_node.image = emit_img
+            bpy.ops.object.bake(type='EMIT', margin=4)
+            n = size * size * 4
+            c_buf = np.empty(n, dtype=np.float32)
+            e_buf = np.empty(n, dtype=np.float32)
+            bake_img.pixels.foreach_get(c_buf)
+            emit_img.pixels.foreach_get(e_buf)
+            merged = np.clip(c_buf + e_buf, 0.0, 1.0)
+            merged[3::4] = 1.0
+            bake_img.pixels.foreach_set(merged)
+        finally:
+            bake_node.image = bake_img
+            bpy.data.images.remove(emit_img)
         bake_img.filepath_raw = str(out_path)
         bake_img.file_format = 'PNG'
         bake_img.save()
@@ -151,9 +167,8 @@ def build_hair_albedo_alpha_png(alpha_img, base_linear_rgba, tex_dir: Path, file
     out[:, :, 0] = np.clip(base_rgb[0] * strand_shade, 0.0, 1.0)
     out[:, :, 1] = np.clip(base_rgb[1] * strand_shade, 0.0, 1.0)
     out[:, :, 2] = np.clip(base_rgb[2] * strand_shade, 0.0, 1.0)
-    # 轻微锐化发丝 Alpha 边界，减少 WebGL 半透明层叠发虚
-    raw_a = np.clip(rgba[:, :, 3], 0.0, 1.0)
-    out[:, :, 3] = np.clip((raw_a - 0.12) / 0.62, 0.0, 1.0)
+    # Blender 为 HASHED 随机透明：保留原始发丝 Alpha，由运行时 alphaTest=0.1 裁剪低 Alpha 噪点
+    out[:, :, 3] = np.clip(rgba[:, :, 3], 0.0, 1.0)
 
     gen_img = bpy.data.images.new(name='_xishi_hair_gen', width=w, height=h, alpha=True)
     try:
@@ -165,6 +180,45 @@ def build_hair_albedo_alpha_png(alpha_img, base_linear_rgba, tex_dir: Path, file
     finally:
         bpy.data.images.remove(gen_img)
 
+    return f'textures/{filename}'
+
+
+# 材质外观档案表：名称关键字 → PMX 高光参数与 sphere 贴图（查表，不用 if 链）
+MATERIAL_PROFILES = (
+    ('眼球', {'specular': (1.0, 1.0, 1.0), 'power': 120.0, 'sphere': 'xishi_eye_sphere.png', 'sphere_mode': 2}),
+    ('hair_01', {'specular': (0.28, 0.28, 0.32), 'power': 40.0, 'sphere': None, 'sphere_mode': 0}),
+)
+DEFAULT_PROFILE = {'specular': (0.15, 0.15, 0.15), 'power': 5.0, 'sphere': None, 'sphere_mode': 0}
+
+
+def profile_for(mat_name: str) -> dict:
+    low = mat_name.lower()
+    return next((p for key, p in MATERIAL_PROFILES if key in low), DEFAULT_PROFILE)
+
+
+def build_eye_sphere_png(tex_dir: Path, filename: str, size: int = 256) -> str:
+    """生成眼球加法 sphere 贴图：黑底 + 左上主高光 + 右下副高光（模拟 Blender 角膜窗口反光）"""
+    ys, xs = np.mgrid[0:size, 0:size].astype(np.float32) / (size - 1)
+
+    def blob(cx, cy, r, strength):
+        d = np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2)
+        return strength * np.clip(1.0 - d / r, 0.0, 1.0) ** 1.5
+
+    v = np.clip(blob(0.38, 0.32, 0.09, 1.0) + blob(0.62, 0.66, 0.04, 0.55), 0.0, 1.0)
+    rgba = np.empty((size, size, 4), dtype=np.float32)
+    rgba[:, :, 0] = v
+    rgba[:, :, 1] = v
+    rgba[:, :, 2] = v
+    rgba[:, :, 3] = 1.0
+    img = bpy.data.images.new(name='_xishi_eye_sphere', width=size, height=size, alpha=True)
+    try:
+        # Blender 像素原点在左下，需上下翻转后与 PMX（左上原点）一致
+        img.pixels.foreach_set(np.flipud(rgba).ravel())
+        img.filepath_raw = str(tex_dir / filename)
+        img.file_format = 'PNG'
+        img.save()
+    finally:
+        bpy.data.images.remove(img)
     return f'textures/{filename}'
 
 
@@ -436,7 +490,17 @@ def main():
                 # 右手系转左手系反转三角面绕序，保证外法线朝外
                 bucket_faces.append((tri_vids[0], tri_vids[2], tri_vids[1]))
 
+            profile = profile_for(mat_name)
+            sphere_idx = -1
+            if profile['sphere']:
+                sphere_rel = exported_textures.get('__sphere__' + profile['sphere'])
+                if sphere_rel is None:
+                    sphere_rel = build_eye_sphere_png(tex_dir, profile['sphere'])
+                    exported_textures['__sphere__' + profile['sphere']] = sphere_rel
+                sphere_idx = register_texture(sphere_rel)
             material_buckets.append({
+                'profile': profile,
+                'sphere_idx': sphere_idx,
                 'name': mat_name,
                 'diffuse': diffuse,
                 'tex_idx': tex_idx,
@@ -456,6 +520,8 @@ def main():
             'name': b['name'],
             'diffuse': b['diffuse'],
             'tex_idx': b['tex_idx'],
+            'profile': b['profile'],
+            'sphere_idx': b['sphere_idx'],
             'face_count': len(b['faces']),
         })
 
@@ -496,11 +562,12 @@ def main():
         buf += pack_text(m['name'])
         buf += pack_text(m['name'])
         buf += struct.pack('<4f', d[0], d[1], d[2], d[3])       # diffuse
-        buf += struct.pack('<3ff', 0.15, 0.15, 0.15, 5.0)       # specular + power
+        sp = m['profile']['specular']
+        buf += struct.pack('<3ff', sp[0], sp[1], sp[2], m['profile']['power'])  # specular + power
         buf += struct.pack('<3f', 0.52, 0.52, 0.52)             # ambient
         buf += struct.pack('<B', 0x01 | 0x02 | 0x04 | 0x08)     # 双面 + 地面影 + 自投影 + 接收影
         buf += struct.pack('<4ff', 0.0, 0.0, 0.0, 0.0, 0.0)     # edge
-        buf += struct.pack('<bbBBb', m['tex_idx'], -1, 0, 1, 0) # tex, sphere, mode, shared_toon, toon_idx
+        buf += struct.pack('<bbBBb', m['tex_idx'], m['sphere_idx'], m['profile']['sphere_mode'], 1, 0) # tex, sphere, mode, shared_toon, toon_idx
         buf += pack_text('')
         buf += struct.pack('<I', m['face_count'] * 3)
 

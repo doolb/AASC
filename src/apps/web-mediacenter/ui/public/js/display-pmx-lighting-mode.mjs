@@ -4,6 +4,7 @@
  */
 import { Color, Vector2, Vector3, ShaderChunk } from 'three';
 import { preparePmxSpecular } from './display-pmx-specular.mjs';
+import { applyPmxMaterialProfile } from './display-pmx-material-profile.mjs';
 
 const TOON_IRRADIANCE =
     'vec3 irradiance = getGradientIrradiance( geometryNormal, directLight.direction ) * directLight.color;';
@@ -81,6 +82,11 @@ function applyRimsToMaterial(material, rimLights = []) {
 
 export function preparePmxLightingMaterial(material, pmxToonEnabled, webFillShadowMode = false) {
     if (!material?.isMMDToonMaterial) return false;
+    applyPmxMaterialProfile(material);
+    if (material.userData?.blenderHairShader) {
+        material.uniforms.pmxStandardLighting.value = pmxToonEnabled === false ? 1 : 0;
+        return true;
+    }
     if (typeof window === 'undefined' || window.MmdArTestWebFillShadow !== true) preparePmxSpecular(material);
     if (!material.uniforms?.pmxStandardLighting) {
         // 对模型实例的直射光表达式加模式参数；主光和补光会经过同一个 shader 路径。

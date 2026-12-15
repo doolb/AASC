@@ -8,7 +8,7 @@ const once = (source, anchor, replacement) => {
 
 function addClothSupport(source, operation, args) {
     source = source.replace("function normalizePhysicsSolver() { return 'wasm-pgs'; }",
-        "function normalizePhysicsSolver(value) { return ['ammo', 'xpbd', 'xpbd-webgl', 'wasm-pgs'].includes(value) ? value : 'ammo'; }");
+        "function normalizePhysicsSolver(value) { return ['ammo', 'xpbd', 'xpbd-webgl', 'wasm-pgs'].includes(value) ? value : 'wasm-pgs'; }");
     source = source.replace('function normalizePhysicsSolver(value) {',
         "function normalizePhysicsSolver(value) {\n    if (['vertex-cloth', 'vertex-cloth-gpu'].includes(value)) return value;");
     // 正式版只保留 PGS。测试副本按本次选择初始化后端，切 VMD 时也沿用同一求解器。
