@@ -10,6 +10,7 @@
   - `build-lsfg-native.cjs` 增加 MSVC `cl.exe` 路径；没有 C++ 编译器时跳过可选 LSFG DLL，不阻断 WPF 原协议和软件解码发布。`npm run build`、`npm run publish:native` 已通过，最终 `artifacts/native-windows` 包含协议程序集。
 - ✅ [2026-12-23] 修复 Relay 绑定身份文件的并发写入拒绝访问。
   - `RelayAccountStore` 使用本机命名互斥、临时文件重试和明确错误分类，兼容旧绑定身份，不删除证书、账号或用户配置。
+- ✅ [2026-12-23] 复测确认旧 `Client.Wpf.exe` 仍在后台运行并锁定发布目录；新增“不自动重生成现有有效证书”修复包 `artifacts/native-windows-fixed`，避免进程文件覆盖冲突。
 
 ### WPF 公网播放
 

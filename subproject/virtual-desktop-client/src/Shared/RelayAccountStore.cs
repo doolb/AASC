@@ -121,8 +121,15 @@ internal sealed class RelayAccountStore
                     return (loaded, fp);
                 }
                 loaded.Dispose();
+                throw new InvalidDataException("现有公网设备证书已过期或缺少私钥，请重新绑定公网 Relay");
             }
-            catch { /* 证书损坏或已过期时重新生成本机新证书 */ }
+            catch (InvalidDataException) { throw; }
+            catch (Exception error)
+            {
+                // 已有绑定身份不能因为一次加载异常而自动重生成；重生成会改变设备身份，
+                // 也可能在 Windows 安全软件暂时锁定临时文件时反复触发拒绝访问。
+                throw new InvalidDataException("现有公网设备证书无法加载，请关闭其他客户端后重试或重新绑定公网 Relay", error);
+            }
         }
         return GenerateAndSaveCertificate(commonName);
     }
