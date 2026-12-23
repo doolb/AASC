@@ -11,4 +11,7 @@
 设备目录 = 用户提供 relay WSS 地址、固定的服务端证书 SHA-256 指纹与本机客户端证书 → TLS 校验名称/有效期与固定指纹 → 双向 TLS 完成设备证明 → 查询授权设备列表
 选择设备 = 用户显式选择有内网候选的目录项 → 将地址和端口填入既有插件连接表单 → 仍按旧插件方式独立认证 → 目录信息不代表宿主身份绑定或操作授权 → relay 不可用时仍可手工直连
 本地密钥 = 用户输入的 PFX 密码只驻留当前操作 → 使用临时密钥加载 → 操作结束清除输入和释放证书 → 不保存到设备偏好或日志
+UDP 控制聚合 = WPF(RtcVideoReceiver) 与 Web(index.html) 在 rtc.offer 前创建可靠有序 DataChannel("control") → 通道打开后将实时 input.send/input.release 经单一权威路径发往 DataChannel(上限 4096 B)，未开启或关闭时自动回退 WebSocket(绝不双发) → 界面显式区分显示控制路径(UDP DataChannel / WebSocket)
+目录细粒度授权 = RelayDevice 解析并显示可选 scopes 列表 → RelayDirectoryClient.GrantPluginAsync 请求 purpose=plugin.session 短期凭证 → PluginSessionClient.ConnectWithRelayGrantAsync 完成 session.challenge → 取证 → session.authenticate(kind=relay.grant)
+双模式服务端证书校验 = RelayDirectoryClient.CertificateValidator(serverFingerprint) → 非空时固定校验叶证书 SHA-256 指纹与有效期；留空或空白时要求系统根 CA 验证通过且主机名匹配（SslPolicyErrors.None），支持标准公网域名证书（如 c.aasc.us）
 ```

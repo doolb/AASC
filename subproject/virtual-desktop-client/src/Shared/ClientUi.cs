@@ -18,7 +18,24 @@ internal static class ClientUi
         ("↑",1),("↓",2),("←",4),("→",8),("A",4096),("B",8192),("X",16384),("Y",32768),
         ("LB",256),("RB",512),("Back",32),("Start",16),("L3",64),("R3",128)
     };
+    internal static string Controllers(JsonElement message)=>message.ValueKind==JsonValueKind.Object&&
+        message.TryGetProperty("controllerCount",out var count)&&count.TryGetInt32(out int n)&&n>=0?
+        $"当前插件控制者 {n} 人":"宿主未提供控制者人数";
     public static bool Capability(JsonElement message,string name)=>message.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.True;
+    // 历史插件可能不返回分项权限。明确下发的列表为上限，旧端保留原已声明能力。
+    internal static bool Permitted(JsonElement message,string scope)
+    {
+        if(message.ValueKind!=JsonValueKind.Object)return false;
+        if(!message.TryGetProperty("access",out var list))return true;
+        return list.ValueKind==JsonValueKind.Array&&list.EnumerateArray().Any(item=>item.ValueKind==JsonValueKind.String&&item.GetString()==scope);
+    }
+    internal static bool CanInput(JsonElement message)=>Permitted(message,"input")&&
+        (!message.TryGetProperty("input",out var enabled)||enabled.ValueKind==JsonValueKind.True);
+    internal static bool IsInput(object message)
+    {
+        var json=JsonSerializer.SerializeToElement(message);
+        return json.TryGetProperty("type",out var type)&&type.GetString() is "input.send" or "input.touch";
+    }
     public static string Telemetry(JsonElement message)
     {
         using var document=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");

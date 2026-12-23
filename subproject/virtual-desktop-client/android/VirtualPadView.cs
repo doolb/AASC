@@ -13,7 +13,13 @@ internal sealed class VirtualPadView : View
     public void Reset(){leftPointer=rightPointer=-1;Changed?.Invoke(0,0,0,0,0,0,0);Invalidate();}
     public VirtualPadView(Context context) : base(context) { }
     private float Radius => Math.Min(Width, Height) * .095f;
-    private (float X, float Y) Position(string key) => key switch
+    private bool mirror;
+    public bool Mirror {get=>mirror;set{mirror=value;Reset();}}
+    private (float X,float Y) Position(string key)
+    {
+        var point=BasePosition(key);return mirror?(Width-point.X,point.Y):point;
+    }
+    private (float X, float Y) BasePosition(string key) => key switch
     {
         "L" => (Width * .16f, Height * .72f), "R" => (Width * .60f, Height * .72f), "A" => (Width * .84f, Height * .78f),
         "B" => (Width * .92f, Height * .65f), "X" => (Width * .76f, Height * .65f),

@@ -1,0 +1,11 @@
+<details id="deviceLibrary">
+  <summary>本机设备与伙伴</summary>
+  <label class="field">设备名称<input id="deviceName" maxlength="64" placeholder="默认使用地址" autocomplete="off"></label>
+  <label><input type="checkbox" id="devicePartner">标为伙伴（仅本机备注）</label>
+  <button id="deviceSave">保存当前地址或更新名称</button>
+  <label class="field">查找设备<input type="search" id="deviceSearch" placeholder="名称或地址" maxlength="64"></label>
+  <label><input type="checkbox" id="deviceFavorites">仅看收藏</label>
+  <p id="deviceNotice" class="small muted" role="status"></p>
+  <div id="deviceRows"></div>
+  <p class="small muted">仅对所选插件检查可达性。请在 Windows 宿主启用 RemoteGamepad 后使用授权令牌连接。厂商账号和 macOS 宿主暂未接入。</p>
+</details>

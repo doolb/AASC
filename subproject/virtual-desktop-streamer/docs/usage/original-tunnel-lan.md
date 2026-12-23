@@ -31,7 +31,9 @@
 
 在上述 JSON 中同时增加 `"relayGrantPublicKeyFile": "D:\\AASC-Data\\tls\\grant-public.pem"` 和 `"hostDeviceId": "宿主证书SHA256指纹"`，重启插件后网关还会要求 Relay 签名凭证。两项必须一起配置，公钥必须是管理员通过可信渠道固定的 RSA 公钥；不要把 Relay 签名私钥放在宿主。Relay 的签名密钥和设备授权配置见 [设备目录说明](../../../virtual-desktop-relay/docs/usage/local-directory.md)。
 
-启用后，网关首先发送 `gateway.challenge`，客户端用当前证书身份、目标宿主和该挑战向 Relay 请求 `device.connection.grant`，再向网关发送 `{"type":"gateway.authenticate","token":"收到的凭证"}`；成功后才收到 `gateway.ready`。凭证有效 30 秒且只对当前挑战和证书有效，时钟偏差会导致拒绝。宿主名单仍必须允许该证书；撤销 Relay 权限不会立即断开已连接会话，也不能提前作废已签发但尚未过期的凭证。
+启用后，网关首先发送 `gateway.challenge`，客户端用当前证书身份、目标宿主和该挑战向 Relay 请求 `device.connection.grant`，再向网关发送 `{"type":"gateway.authenticate","token":"收到的凭证"}`；成功后才收到 `gateway.ready`。凭证有效 30 秒且只对当前挑战和证书有效，时钟偏差会导致拒绝。宿主名单仍必须允许该证书；未启用监听时，网关在剩余授权期的一半发起新挑战，拒绝或逾期终止。旧客户端不支持续验时将断开。
+
+需要实时撤权时，原网关 JSON 增加 `relayWatchFile`，指定管理员保护的绝对路径。可复用已启用的 original-relay.json，或使用只含 enabled=true、relayUrl（WSS 的 /grants/watch）、relayFingerprint、certificatePath、certificatePasswordFile 的独立 JSON。配置的宿主证书指纹必须等于 hostDeviceId。先升级 Relay 和客户端，再升级网关。监听授权通过才接入插件，配对被撤、换证或监听关闭立即退出，静默超过 12 秒同样退出。监听异常不会自动退回其他认证模式。
 
 ## 协议客户端
 

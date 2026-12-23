@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using VirtualDesktopClient.Shared;
 
 namespace Aasc.Streamer.BrowserMedia;
 
@@ -15,19 +16,26 @@ internal static class OriginalReverseAgent
 {
     public static async Task<int> Run(string[] args)
     {
-        if(args.Length!=7 || !Uri.TryCreate(args[1],UriKind.Absolute,out var relay) || relay.Scheme!="wss" || relay.AbsolutePath!="/rendezvous/host" || relay.Query.Length!=0 || relay.Fragment.Length!=0 || relay.UserInfo.Length!=0 ||
+        if((args.Length!=7 && args.Length!=9) || !Uri.TryCreate(args[1],UriKind.Absolute,out var relay) || !RelayDirectoryClient.TryExtractBasePath(relay,"/rendezvous/host",out _) ||
            !Path.IsPathFullyQualified(args[3]) || !Path.IsPathFullyQualified(args[4]) || !IPAddress.TryParse(args[5],out var gateway) || !IsAssignedPrivate(gateway) ||
            !int.TryParse(args[6],out int port) || port<1024 || port>65535)return 2;
-        byte[] pin;try{pin=ParsePin(args[2]);}catch(FormatException){return 2;}
+        string? gatewayName=null,gatewayFingerprint=null;
+        if(args.Length==9){
+            gatewayName=args[7].Trim();
+            string gwHex=args[8].Replace(":","",StringComparison.Ordinal).Trim();
+            if(gatewayName.Length is <1 or >128 || gwHex.Length!=64 || !gwHex.All(Uri.IsHexDigit))return 2;
+            gatewayFingerprint=gwHex.ToLowerInvariant();
+        }
+        string pinText;try{pinText=ParsePinText(args[2],relay);}catch(FormatException){return 2;}
         using var stop=new CancellationTokenSource();ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;stop.Cancel();};Console.CancelKeyPress+=handler;
         try {
             string password=ReadPassword(args[4]);var info=new FileInfo(args[3]);if(!info.Exists || info.Length<1 || info.Length>1024*1024)return 2;
-            using var certificate=X509CertificateLoader.LoadPkcs12FromFile(args[3],password,X509KeyStorageFlags.EphemeralKeySet);
+            using var certificate=X509CertificateLoader.LoadPkcs12FromFile(args[3],password,VirtualDesktopClient.Shared.RelayDirectoryClient.TlsKeyStorageFlags);
             if(!certificate.HasPrivateKey || certificate.NotBefore.ToUniversalTime()>DateTime.UtcNow || certificate.NotAfter.ToUniversalTime()<DateTime.UtcNow)return 2;
             Console.WriteLine("{\"type\":\"reverse.starting\"}");
             int delay=1000;
             while(!stop.IsCancellationRequested){
-                try {await RunControl(relay,pin,certificate,gateway,port,stop.Token,()=>delay=1000);}
+                try {await RunControl(relay,pinText,certificate,gateway,port,gatewayName,gatewayFingerprint,stop.Token,()=>delay=1000);}
                 catch(OperationCanceledException)when(stop.IsCancellationRequested){break;}
                 catch(Exception){Console.WriteLine("{\"type\":\"reverse.disconnected\"}");}
                 await Task.Delay(delay,stop.Token);delay=Math.Min(delay*2,30000);
@@ -38,13 +46,18 @@ internal static class OriginalReverseAgent
         finally {Console.CancelKeyPress-=handler;}
     }
 
-    private static async Task RunControl(Uri relay,byte[] pin,X509Certificate2 certificate,IPAddress gateway,int port,CancellationToken cancel,Action connected)
+    private static async Task RunControl(Uri relay,string pinText,X509Certificate2 certificate,IPAddress gateway,int port,string? gatewayName,string? gatewayFingerprint,CancellationToken cancel,Action connected)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        using var socket=CreateSocket(pin,certificate);using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);handshake.CancelAfter(TimeSpan.FromSeconds(10));
+        using var socket=RelayDirectoryClient.CreateSocket(relay,"/rendezvous/host",pinText,certificate);using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);handshake.CancelAfter(TimeSpan.FromSeconds(10));
         await socket.ConnectAsync(relay,handshake.Token);
         using(var ready=await ReceiveJson(socket,handshake.Token))if(ready.RootElement.GetProperty("type").GetString()!="route.host.ready")throw new IOException("reverse_host_rejected");
+        // 若宿主配置了只读网关描述（SAN 名称、端口与 SHA-256 指纹），连上后上报给 Relay 供同账号控制端一键连接。
+        if(!string.IsNullOrEmpty(gatewayName)&&!string.IsNullOrEmpty(gatewayFingerprint)){
+            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="route.host.meta",gateway=new{name=gatewayName,port,fingerprint=gatewayFingerprint}}).AsMemory(),WebSocketMessageType.Text,true,handshake.Token);
+        }
         connected();Console.WriteLine("{\"type\":\"reverse.connected\"}");Task? active=null;
+        Uri dataEndpoint=RelayDirectoryClient.DeriveEndpoint(relay,"/rendezvous/host","/rendezvous/data");
         try {
             while(!lifetime.IsCancellationRequested){
                 using var message=await ReceiveJson(socket,lifetime.Token);var root=message.RootElement;
@@ -59,18 +72,18 @@ internal static class OriginalReverseAgent
                     catch(Exception){}
                     if(!active.IsCompleted)continue;
                 }
-                active=RunRoute(new UriBuilder(relay){Path="/rendezvous/data"}.Uri,pin,certificate,gateway,port,route,lifetime.Token);
+                active=RunRoute(dataEndpoint,pinText,certificate,gateway,port,route,lifetime.Token);
             }
         } finally {lifetime.Cancel();socket.Abort();if(active!=null)try{await active;}catch(Exception){}}
     }
 
-    private static async Task RunRoute(Uri relay,byte[] pin,X509Certificate2 certificate,IPAddress gateway,int port,string route,CancellationToken cancel)
+    private static async Task RunRoute(Uri relay,string pinText,X509Certificate2 certificate,IPAddress gateway,int port,string route,CancellationToken cancel)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         try {
             using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);handshake.CancelAfter(TimeSpan.FromSeconds(8));
-            using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(gateway,port,handshake.Token);tcp.NoDelay=true;
-            using var socket=CreateSocket(pin,certificate);await socket.ConnectAsync(relay,handshake.Token);
+            using var tcp=new TcpClient(gateway.AddressFamily);await tcp.ConnectAsync(gateway,port,handshake.Token);tcp.NoDelay=true;
+            using var socket=RelayDirectoryClient.CreateSocket(relay,"/rendezvous/data",pinText,certificate);await socket.ConnectAsync(relay,handshake.Token);
             await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="route.attach",route}).AsMemory(),WebSocketMessageType.Text,true,handshake.Token);
             using(var ready=await ReceiveJson(socket,handshake.Token))if(ready.RootElement.GetProperty("type").GetString()!="route.ready")throw new IOException("reverse_route_rejected");
             using var stream=tcp.GetStream();
@@ -82,33 +95,27 @@ internal static class OriginalReverseAgent
         catch(Exception){ /* 路由失败只关闭本次连接；控制连接继续等待新请求。 */ }
     }
 
-    private static ClientWebSocket CreateSocket(byte[] pin,X509Certificate2 certificate)
-    {
-        var socket=new ClientWebSocket();socket.Options.Proxy=null;socket.Options.ClientCertificates.Add(certificate);
-        socket.Options.RemoteCertificateValidationCallback=(_,remote,_,errors)=>{
-            if(remote==null || (errors&(SslPolicyErrors.RemoteCertificateNotAvailable|SslPolicyErrors.RemoteCertificateNameMismatch))!=0)return false;
-            using var cert=X509CertificateLoader.LoadCertificate(remote.GetRawCertData());byte[] hash=SHA256.HashData(cert.RawData);
-            return DateTime.UtcNow>=cert.NotBefore.ToUniversalTime() && DateTime.UtcNow<=cert.NotAfter.ToUniversalTime() && CryptographicOperations.FixedTimeEquals(pin,hash);
-        };
-        return socket;
-    }
     private static async Task<JsonDocument> ReceiveJson(WebSocket socket,CancellationToken cancel)
     {
         using var body=new MemoryStream();var bytes=new byte[1024];ValueWebSocketReceiveResult part;
         do {part=await socket.ReceiveAsync(bytes.AsMemory(),cancel);if(part.MessageType!=WebSocketMessageType.Text || body.Length+part.Count>2048)throw new IOException("invalid_reverse_message");body.Write(bytes,0,part.Count);}while(!part.EndOfMessage);
         return JsonDocument.Parse(body.ToArray());
     }
-    private static byte[] ParsePin(string input){string hex=input.Replace(":","").Trim();if(hex.Length!=64)throw new FormatException();return Convert.FromHexString(hex);}
+    private static string ParsePinText(string input,Uri relay)
+    {
+        string trimmed=(input??"").Trim();
+        // 决策 3B：公网域名支持显式 "ca" 使用系统根 CA 校验；内网或 IP 地址仍要求 64 位 SHA-256 指纹。
+        if(trimmed.Equals("ca",StringComparison.OrdinalIgnoreCase)&&relay.HostNameType==UriHostNameType.Dns&&relay.Host.Contains('.'))
+            return "ca";
+        string hex=trimmed.Replace(":","",StringComparison.Ordinal);
+        if(hex.Length!=64||!hex.All(Uri.IsHexDigit))throw new FormatException();
+        return hex.ToLowerInvariant();
+    }
     private static string ReadPassword(string path)
     {
         using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);if(file.Length<1 || file.Length>4096)throw new InvalidDataException("invalid_secret");
         var bytes=new byte[(int)file.Length];file.ReadExactly(bytes);if(file.ReadByte()!=-1)throw new InvalidDataException("invalid_secret");
         try{return new UTF8Encoding(false,true).GetString(bytes);}finally{CryptographicOperations.ZeroMemory(bytes);}
     }
-    private static bool IsAssignedPrivate(IPAddress address)
-    {
-        if(address.AddressFamily!=AddressFamily.InterNetwork)return false;byte[] b=address.GetAddressBytes();
-        bool local=b[0]==127 || b[0]==10 || (b[0]==172 && b[1] is >=16 and <=31) || (b[0]==192 && b[1]==168) || (b[0]==169 && b[1]==254);
-        return local && (IPAddress.IsLoopback(address) || NetworkInterface.GetAllNetworkInterfaces().SelectMany(n=>n.GetIPProperties().UnicastAddresses).Any(a=>a.Address.Equals(address)));
-    }
+    private static bool IsAssignedPrivate(IPAddress address)=>Aasc.Streamer.Plugin.RemoteGamepad.OriginalNetwork.Assigned(address);
 }

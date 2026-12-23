@@ -1,5 +1,147 @@
 # 变更记录
 
+### 动态 Relay 控制端信任、网关元数据上报与一键公网绑定向导（Phase 3）
+
+- ✅ [2026-12-22] 优化公网画面变化突发时的 SCTP 队列膨胀与节流延迟：`OriginalTunnelPeer` 在首个 DataChannel 打开时一次性安全调优 SIPSorcery `SctpDataSender`（`_burstPeriodMilliseconds` `50 → 2 ms`、`_rtoMinimumMilliseconds` `1000 → 200 ms`、`_rtoInitialMilliseconds` `3000 → 400 ms`、初始 `_congestionWindow` 抬升至 `64 KiB`）；出站背压按通道区分水位，`Video` 通道收紧至 `64 KiB` 抑制大帧排队积压，`Discovery` / `Input` / `Messaging` / `Audio` 保持 `256 KiB` 不受视频反压阻塞（保留 `10s` 超时）。
+  - 改动：`tools/BrowserMedia/OriginalTunnelPeer.cs`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`BrowserMedia` 0 错误 0 警告构建、`HostTests` **799/799** 通过（`BrowserMedia.dll` `201,728` B，SHA-256 `7920941116ac6ad6...`）；已热更新至 `192.168.1.61` 并复测 `test:discovery` 通过；已同步更新 `/mnt/AASC/build/virtual-desktop/virtual-desktop-streamer-win-x64.zip`（`78,929,155` B，SHA-256 `5ddda2b73704cbc4...`、`manifest.json` `543e31f4...`）、公网下载目录（HTTP 200 及 SHA-256 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-22] 新增隧道媒体链路 9 字节 Ping/Pong RTT 轻探针：`OriginalTlsGateway` 在 `gateway.ready` 声明 `rttProbe: true`（兼容旧版客户端/宿主）；`OriginalTunnelPeer` 在已就绪的 `Discovery` 通道收到 `type=4`（9 字节 Ping）后立即原样回传 `type=5`（9 字节 Pong），供客户端在公网 `UDP 直达` 与 `TURN 中转` 下精确测量真实媒体往返延迟。
+  - 改动：`tools/BrowserMedia/{OriginalTlsGateway.cs,OriginalTunnelPeer.cs}`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`BrowserMedia` 0 错误构建、`HostTests` **798/798** 通过、`publish:browser-media`（`BrowserMedia.dll` SHA-256 `ac0cbf51c404f666...`）；已热更新至 `192.168.1.61` 并经公网探针与 ADB 真机实测通过；同步更新 `/mnt/AASC/build/virtual-desktop/virtual-desktop-streamer-win-x64.zip`（`79,108,896` B，SHA-256 `1b7014b98bf24baa...`、`manifest.json` `271aa9a1...`）、公网下载目录（HTTP 200 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-22] 公网 NAT 打洞（UDP 直达）低延迟优化：`OriginalProtocolBridge` 连接本机原厂 4 端口的 `TcpClient` 全部开启 `NoDelay = true` 消除 Nagle + Delayed ACK（40–200 ms）延迟；`OriginalTunnelPeer` 出站 SCTP 背压水位从 `1 MiB` 收紧至 `256 KiB`（保留 `10s` 超时防外网抖动误断，轮询间隔缩至 `1 ms`），抑制 SCTP 缓冲膨胀。
+  - 改动：`plugins/RemoteGamepad/OriginalProtocolBridge.cs`、`tools/BrowserMedia/OriginalTunnelPeer.cs`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`npm run build`（7 项目 0 错误）、`HostTests` **799/799** 通过；已热更新 `Aasc.Streamer.Plugin.RemoteGamepad.dll`（`582,656` B，SHA-256 `58ec2d1dc4b53eb2...`）与 `BrowserMedia.dll`（`200,192` B，SHA-256 `ef414954cdf2a17a...`）至 `192.168.1.61`，重载及会话后 `test:discovery` 均通过；已同步更新 `/mnt/AASC/build/virtual-desktop/virtual-desktop-streamer-win-x64.zip`（`79,108,570` B，SHA-256 `e0ef568e062898cf...`、`manifest.json` `9b72b5f1...`）、公网下载目录（HTTP 200 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-22] 补齐反向 Relay 宿主侧公网 NAT 打洞（`srflx` 候选收集）：`OriginalReverseConfig` 新增可选 `stunServer` 字段，留空时由 `OriginalReverseService.ResolveStunServer` 自动从 `relayUrl` 派生 `stun:<host>:<port>`（如 `stun:120.79.245.103:443`）；`RemoteGamepadPlugin` 仅在反向 Relay 已连接、本轮直达协商（无 TURN）且 `remote-options.json` 未配置内网 STUN 时将该管理员信任的 STUN 透传给 `BrowserMedia.exe --original-tunnel`；远端可写的 `OptionStore.NormalizeStun` 仍严格维持私网 IPv4 限制。
+  - 改动：`plugins/RemoteGamepad/{OriginalReverseService.cs,OriginalTunnelSession.cs,WebRtcBridge.cs,RemoteGamepadPlugin.cs}`、`tests/HostTests/OriginalGatewayChecks.cs`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`RemoteGamepad` 双框架（`net471`/`net10.0`）0 错误、`HostTests` **799/799** 通过；热更新 `Aasc.Streamer.Plugin.RemoteGamepad.dll`（`net471`，`582,656` B，SHA-256 `84f77d5d7d2bc586...`）至 `192.168.1.61`，实测公网 Relay 直达探测已稳定收到宿主上报的 `远端候选 srflx` 与 `本地候选 srflx`（跨网锥形 NAT 优先 P2P UDP 打洞直连，对称 NAT 自动回退 TURN 中转）；重载后 `test:discovery` 通过，并已同步更新 `/mnt/AASC/build/virtual-desktop/virtual-desktop-streamer-win-x64.zip`（`79,108,518` B，SHA-256 `410080dbd98d474e...`、`manifest.json` `0992edb0...`）、公网 `c.aasc.us:~/a/virtual-desktop/`（HTTP 200 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll`。
+- ✅ [2026-12-22] 适配公网高 RTT / 突发流量：`OriginalTunnelPeer` 入站有界队列 `QueueDepth` 由 `32` 提高至 `256`，出站 DataChannel 背压阈值由 `256 KiB / 5s` 调整至 `1 MiB / 10s`，避免宿主向公网 TURN / 4G / 5G 客户端推送高码率关键帧时误触 `original_channel_backpressure`。
+  - 改动：`tools/BrowserMedia/OriginalTunnelPeer.cs`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`npm run build`（7 项目 0 错误）、`HostTests` 789/789 通过、`publish:browser-media`（`BrowserMedia.dll` SHA-256 `70aa2a511c21cffd...`）；已热更新至 `192.168.1.61` 并配合新版 Android APK 完成 ADB 真机公网 Relay 直达（148s / 791 帧）与纯公网 TURN 中转连续推流实测通过；同步更新 `/mnt/AASC/build/virtual-desktop/virtual-desktop-streamer-win-x64.zip`（`79,107,455` B，SHA-256 `5b370a76877f5a14...`）、公网下载目录及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/BrowserMedia/20261221-phase3/BrowserMedia.dll`，哈希与 HTTP 200 核对一致。
+- ✅ [2026-12-22] 修复 Windows 下 `RemoteGamepad` 插件拉起 `BrowserMedia.exe` 子进程时因 `Process.Start` 隐式 `bInheritHandles=TRUE` 继承宿主 `[::]:38850` UDP 发现套接字句柄、导致原厂 `VirtualDesktop.Streamer` 重建发现监听器时报端口占用并留下僵尸端口（客户端报“未找到 Streamer”）的根因。
+  - 改动：`plugins/RemoteGamepad/{RemoteFeatures.cs,OriginalGatewayService.cs,OriginalReverseService.cs,WebRtcBridge.cs,NativeVideoBridge.cs,RemoteGamepadPlugin.cs}`、`docs/{design,spec}/original-protocol-udp-bridge.md`；Windows 分支改为使用显式 `CreatePipe` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 仅放行子进程标准输入/输出/错误三个管道句柄，以 `EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED` 创建 `BrowserMedia.exe` 并立即绑定作业对象后恢复运行，非 Windows 保持原有 `Process.Start` 路径。
+  - 验证：`dotnet build plugins/RemoteGamepad/RemoteGamepad.csproj -c Release`（`net471`/`net10.0`）0 错误、`HostTests` 790/790 通过；已热更新 `Aasc.Streamer.Plugin.RemoteGamepad.dll`（`net471`，`581,632` B，SHA-256 `6d4632779df933a28bac8217e2309219bd3eee0d55c28bf9f72be811ae554ac7`）至 `192.168.1.61` 并确认 `originalGatewayRunning: true` / `originalRelayRunning: true` / `originalRelayConnected: true`；同步更新 `/mnt/AASC/build/virtual-desktop/`、`c.aasc.us:~/a/virtual-desktop/virtual-desktop-streamer-win-x64.zip`（`79,099,587` B，SHA-256 `3cfa28ee9efc6612...`、`manifest.json` SHA-256 `d54d16ee5441043d...`）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll`（`6d463277...`），所有位置哈希核对一致。`192.168.1.61` 重启 `VirtualDesktop.Streamer`（PID `25984`）后，确认 `UDP 0.0.0.0:38850` 与 `UDP [::]:38850` 干净绑定、`test:discovery` 通过、ADB 真机（`192.168.1.6:5555`）实测连接 `192.168.1.61` 出流 `H264 1280×800` 画面正常，且断开会话后在 `BrowserMedia.exe` 常驻情况下 `test:discovery` 复测依然通过（发现监听器恢复正常，不再泄漏端口句柄）；同步清理 `todo.md` 对应历史待办。
+- ✅ [2026-12-21] 已将最新 2026-12-21 全量离线产物同步至 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin`（`Aasc.Streamer.Plugin.Host.dll`、`Aasc.Streamer.Plugin.Sdk.dll`、`client-web.html`、`remote-gamepad.dll` SHA-256 `85956565...`、`BrowserMedia/20261221-phase3` SHA-256 `822fa7a0...` 含 `core/Client.Core.exe` 并更新 `remote-gamepad.json`、`NativeWpf/client` SHA-256 `342a05d5...`、`AndroidClient/virtual-desktop-client-v4.apk` SHA-256 `0d690f8f...` 及 `package.json`）。
+- ✅ [2026-12-21] 实现通过 Relay 认证后安全下发宿主原协议账号（`session.ready.originalAccount` → `gateway.ready.account`，仅对通过 mTLS + Relay 短期授权验签的同账号客户端可见，不暴露给 Relay 服务器），并修复反向 Relay 回环网关把 `127.0.0.1` 传入 `OriginalTunnelPeer` 导致 Windows 无法发出公网 STUN/TURN 候选的 ICE 超时问题（改由 `MediaSourceAddress.ChooseAsync` 解析真实出站私网 IP）。
+  - 改动：`plugins/RemoteGamepad/{RemoteMessages.cs,RemoteGamepadPlugin.cs}`、`tools/BrowserMedia/{BrowserMedia.csproj,OriginalAuthorization.cs,OriginalTlsGateway.cs,OriginalTunnelProgram.cs}`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`HostTests` 790/790 通过；已完成 `192.168.1.61`（`SteamDeck`）公网绑定（账号 `ilysia`，`originalGatewayRunning: true` / `originalRelayConnected: true`）、热更新 `RemoteGamepad.dll`（`85956565...`）与 `BrowserMedia.dll`（`822fa7a0...`）、添加 Windows 防火墙 UDP 入站规则，并同步更新公网 `virtual-desktop-streamer-win-x64.zip`（`79,094,185` B，SHA-256 `0473e7a99e5da4db...`）。
+- ✅ [2026-12-21] 修复 Windows Schannel 不支持 `X509KeyStorageFlags.EphemeralKeySet` 的问题：`BrowserMedia` 5 处 PKCS#12 加载（`RelayHostSetup`、`OriginalAuthorization`、`OriginalTlsGateway`、`OriginalReverseAgent`、`OriginalTunnelProgram`）全部切换为 `RelayDirectoryClient.TlsKeyStorageFlags`（Windows 走非持久化 `UserKeySet`）。
+  - 改动：`tools/BrowserMedia/{RelayHostSetup.cs,OriginalAuthorization.cs,OriginalTlsGateway.cs,OriginalReverseAgent.cs,OriginalTunnelProgram.cs}`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`HostTests` 789/789 通过；重新发布 `BrowserMedia`（`BrowserMedia.dll` SHA-256 `8393e8d87cabaabb...`）部署至 `192.168.1.61` 并实测打通与 `wss://120.79.245.103/vd-relay/enroll` 的 Windows Schannel mTLS 握手；同步更新 `virtual-desktop-streamer-win-x64.zip`（`79,089,843` B，SHA-256 `f003e70f3796bc15...`）至公网下载目录。
+- ✅ [2026-12-21] 已完成 `192.168.1.61`（SteamDeck）全量宿主部署：热部署 `Aasc.Streamer.Plugin.RemoteGamepad.dll`（`net471`，`576,512` B，SHA-256 `404a9af3842ada70...`），部署新版 `BrowserMedia` 至 `D:\AASC\Tools\BrowserMedia\20261221-phase3`（`BrowserMedia.dll` SHA-256 `15c15ab37a145931...`）并更新 `remote-gamepad.json`，部署 `c.aasc.us` 签名公钥 `grant.pub.pem`；重载 `remote-gamepad` 后 `running: true, error: null`，`http://192.168.1.61:38960/` 返回 HTTP 200。
+- ✅ [2026-12-21] `OriginalGatewayService`（`net471`/`net10.0`）与 `OriginalTlsGateway` 支持在同时开启 `relayGrantPublicKeyFile` 与 `relayWatchFile` 时使用 `controllerFingerprints: "relay"` 动态信任同账号授权控制端；`OriginalReverseService` / `OriginalReverseAgent` 支持向 Relay 上报只读网关元数据；新增 `BrowserMedia --setup-relay` 一键生成宿主/网关证书、完成 2FA 或一次性绑定码入网并写出配置。
+  - 改动：`plugins/RemoteGamepad/{OriginalGatewayService.cs,OriginalReverseService.cs}`、`tools/BrowserMedia/{OriginalTlsGateway.cs,OriginalReverseAgent.cs,Program.cs,RelayHostSetup.cs,BrowserMedia.csproj}`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`npm run build`（7 项目 0 错误）、`HostTests` 790/790 通过、`publish:browser-media` 通过；同步打包上传至 `https://c.aasc.us/mnt/virtual-desktop/` 并核对 SHA-256。
+
+### 同域名 443 反代前缀与公网 CA 校验兼容
+
+- ✅ [2026-12-21] `OriginalReverseService`（`net471`/`net10.0`）、`OriginalReverseAgent` 与 `OriginalAuthorization` 支持同域名 443 反向代理路径前缀（如 `wss://c.aasc.us/vd-relay/rendezvous/host` 自动派生 `/vd-relay/rendezvous/data` 与 `/vd-relay/grants/watch`）及公网域名 `relayFingerprint: "ca"` 系统根 CA 校验；重新发布 `BrowserMedia`（win-x64）与 `RemoteGamepad` 插件并同步至 `https://c.aasc.us/mnt/virtual-desktop/`。
+  - 改动：`plugins/RemoteGamepad/OriginalReverseService.cs`、`tools/BrowserMedia/{OriginalReverseAgent.cs,OriginalAuthorization.cs}`、`docs/{design,spec}/original-protocol-udp-bridge.md`。
+  - 验证：`npm run build`（7 项目 0 错误）、`HostTests` 790/790 通过、`publish:browser-media` 通过；公网 ZIP 与插件 DLL 校验一致。
+
+### WebRTC 控制聚合、RTCP PLI 与 Relay 插件授权
+
+- ✅ [2026-12-21] 实现插件 WebRTC 可靠有序 `control` DataChannel 控制聚合（复用 `RemoteAccess` 细粒度权限与单调指针序号门控、断连即释放）、视频 RTCP PLI/FIR 500 ms 节流转宿主 IDR 请求，以及基于双公钥轮换的 `RelayPluginGrant` 细粒度插件短期凭证认证（严禁回退回环免认证/旧令牌）。
+  - 改动：`tools/BrowserMedia/BrowserPeer.cs`、`plugins/RemoteGamepad/{WebRtcBridge.cs,NativeVideoBridge.cs,RemoteMessages.cs,RemoteAccessPolicy.cs,RelayPluginGrant.cs,RemoteGamepadPlugin.cs}`、`tests/HostTests/{RelayGrantAndControlChecks.cs,Program.cs}`、`tests/BrowserMediaSmoke/Program.cs` 及相关设计/伪代码/任务文档。
+  - 验证：`npm run build` 7 项目全过、`HostTests` 790/790 通过、`BrowserMediaSmoke` 38/38 通过、`test:web` 通过。详见[任务记录](task/2026-12-21_WebRTC控制聚合与Relay插件授权.md)。
+- ✅ [2026-12-21] 发布 `BrowserMedia`（win-x64 自包含）并连同 `RemoteGamepad`（`net471`/`net10.0`）、`PluginDashboard`、`Plugin.Host`/`FrameSignals` 一并复制到 `/mnt/AASC/build/virtual-desktop/streamer/`（412 文件，173,888,693 B，SHA-256 见 `/mnt/AASC/build/virtual-desktop/manifest.json`）。
+
+### 内嵌页与原协议回归
+
+- ✅ [2026-12-15] `plugins/RemoteGamepad` 内嵌新版视频阶段、协助、方案库与文件页面后重新构建 net471、net10.0，四组工作区复测通过。
+  - `HostTests` 本轮 760 条成功断言。与旧轮 761 条相比少一次等待期间重复轮询。管理仪表盘、工作进程管道、受限网络 TCP 回退与恢复直达通过。Windows 交互桌面与真实异网性能仍待验。
+
+### 插件桌面的多点触控
+
+- ✅ [2026-12-15] 新增原生端和 Web 共用的可选平板触控协议与宿主触点回收。
+  - `IHostTabletSession.cs`、`HostMediaHub.cs`、`HostTablet.cs`、`WindowsTabletOutput.cs`、`DisplayTopology.cs` 和 RemoteGamepad 的授权、视频回执与消息处理。要求三项委派并绑定当前画面，默认关闭。
+  - 双框架构建、761 个宿主检查、Web、媒体和编码器回归通过。共享原生和 Chromium 接入真实插件并由替身验证手势。Windows 系统落点待实测。
+
+### 原协议聚合的短时断连
+
+- ✅ [2026-12-15] 保留已建立的通道直至恢复、底层最终失败或会话授权结束
+  - `OriginalTunnelPeer.cs` 聚合宿主。仅媒体中断 10.5 秒恢复，持续中断后端口释放，TCP 中转 3900.4 秒四路回声和半关闭通过。
+
+### 原协议限时配对
+
+- ✅ [2026-12-15] 补齐配对截止和到期释放
+  - `OriginalAuthorization.cs` 与隔离网关联验。目录 14 项、两种地址族互操作与五通道到期释放通过，监听和签名续验截止偏差 3 / 2 ms。
+
+### RemoteGamepad 授权协助
+
+- ✅ [2026-12-15] 增加本次锁屏、断开锁屏和原输出恢复
+  - `SessionSecurity.cs`、`WindowsSessionSecurity.cs`、`RemoteAccessPolicy.cs`、`RemoteMessages.cs` 与插件按本地协助同意及单独权限执行。宿主两种目标框架构建和 734 项检查通过。回环替身验证恢复、撤权和异常，未操作真实 Windows 设备。
+
+### 临时虚拟显示器与文件传输
+
+- ✅ [2026-12-15] 接入会话副屏创建、改尺寸、结束及断开回收。修复创建失败时待恢复标记残留，保护临时屏占用与文件互斥。
+  - SessionDisplay、HostVirtualMonitors、HostMediaHub、RemoteGamepadPlugin、FileTransferSession、HostTests 及可选宿主接口。宿主 711 项、授权回环、双浏览器及共享原生端通过，见[验收记录](task/2026-12-15_会话虚拟副屏与文件互斥.md)。
+
+### 临时批注
+
+- ✅ [2026-12-15] 新增显式 `media` 与 `annotate` 委派下的短时批注。可新建、加入、清本人的笔迹及退出，五秒自动过期。回环插件、两个 Chromium 和原生共享会话互传通过。
+  - AnnotationRooms.cs、RemoteMessages.cs、RemoteGamepadPlugin.cs、RemoteAccessPolicy.cs、HostTests。限制四人，同一连接每秒至多三十段。
+
+### 手机主动共享
+
+- ✅ [2026-12-15] 验证 Android 系统录屏授权与主动停止
+  - MobileShareActivity、MobileShareService、MobileShareCapture、MobileShareLink、MobileSharing、mobile-sharing 与 test-mobile-sharing。回环单次邀请、密文篡改、Android 9 系统拒绝和真实设备单次确认通过。仅真机授权的合成色块通过浏览器校验，麦克风关闭。
+
+### 接管确认
+
+- ✅ [2026-12-14] 校验旧控制者列表并等待释放后移交
+  - Assistance、RemoteGamepadPlugin、assistance.js、PluginSessionClient、AssistanceChecks 和 test-assistance 覆盖取消、列表变化、部分退出与失败。宿主 667 项及回环接管通过。
+
+### 图片剪贴板
+
+- ✅ [2026-12-14] 元数据与 PNG 二进制成对发送
+  - RemoteGamepadPlugin.Clipboard、ClipboardImageCodec 和 MediaChecks 统一检查尺寸、大小和发送顺序。659 项检查及 Chromium 和并发回环通过。
+
+### 双栈地址与多网卡
+
+- ✅ [2026-12-14] 支持内网 IPv6 选路并核对实际媒体
+  - OriginalNetwork、OriginalTlsGateway、OriginalReverseAgent 和媒体测试支持已分配的私有网段和 ULA。实际网关五通道与 WebRTC IPv6 媒体通过，Linux 测试使用信令适配。
+
+### 连接授权
+
+- ✅ [2026-12-14] 实现签发密钥轮换及受控信令限额
+  - private-material.cjs、connection-grants.cjs、server.cjs、turn-credentials.cjs、request-limits.cjs、reverse-rendezvous.cjs、OriginalConnectionGrant.cs 与 GrantRotationChecks 等更新。13 项与网关隔离联调通过。
+
+### 会话媒体选路
+
+- ✅ [2026-12-14] 插件 WebRTC 按连接授权中转并核对实际候选
+  - MediaTurnAuthority、MediaRelayInfo、BrowserPeer、RemoteGamepadPlugin、media-route、RtcVideoReceiver 和 MediaRouteSmoke 等接入。修正授权判定早于 v2 初始化导致中转能力缺失的问题。隔离环境通过 Chromium 和 WPF 接收器直达及 UDP/TCP 路径，浏览器主动取消与自动回退通过。
+
+### 快捷应用与辅助唤醒
+
+- ✅ [2026-12-14] 新增独立授权目录、快捷列表顺序、编辑冲突与辅助唤醒
+  - `ShortcutCatalog.cs`、`RemoteGamepadPlugin.Shortcuts.cs`、`ShortcutEditor.cs`、三端快捷面板和 `test-shortcuts.cjs`。临时宿主与双页测试通过，未调用真实应用或广播。
+
+### 现场协助
+
+- ✅ [2026-12-14] 增加需现场同意的委派、查看插件控制者与停止共享。真实插件联测验证取消、拒绝、同意、切后台和断开。
+
+### 授权文件
+
+- ✅ [2026-12-14] 新增双向委派文件任务及挂起清理
+  - `FileTransferSession.cs`、`RemoteAccessPolicy.cs`、`RemoteMessages.cs`、`RemoteGamepadPlugin.cs`、`FileTransferChecks.cs`，回环测试与宿主 573 项检查通过。
+
+### 插件会话授权
+
+- ✅ [2026-12-14] RemoteAccessPolicy 与 RemoteGamepadPlugin 分项校验委派权限，拒绝时保留合法操作，权限变更终止受影响的会话。拆分 RemoteMessages 与剪贴板观察，异常日志不再写出正文。HostTests 469 项通过。
+
+### 聚合会话持续授权
+
+- ✅ [2026-12-14] OriginalGatewayService、OriginalTlsGateway、OriginalConnectionGrant、OriginalAuthorization 接入宿主持续授权与限时续验。显式要求目录时拒绝无挑战网关，监听中断不降级。独立环境验证降级释放、重连拒绝和五通道回收。
+
+### 内嵌控制页面
+
+- ✅ [2026-12-14] RemoteGamepad.csproj、RemoteGamepadPage 和 RemoteGamepadPlugin 从程序集内部组装并缓存单页，MediaChecks 验证仅提供根路径。宿主自测通过 448 项。
+
+### 原协议跨 NAT 与授权中转
+
+- ✅ [2026-12-14] OriginalTlsGateway、RemoteGamepad 与 BrowserMedia 只在已授权会话为本机工作组件申请 TURN。独立动态端口避免 TCP 监听冲突。
+  - 隔离双 NAT 直达、TURN/UDP、TURN/TCP、配额拒绝和切网重连回归通过。原厂音画及真实异网待验。
+
 ### 图片双向复制与原协议隧道健壮性修复
 
 - ✅ [2026-12-07] 新增宿主图片剪贴板双向复制能力（无损 PNG、8 MiB 上限、Binary 帧 `4`），并修复 `rtc.original.ice`、DataChannel 背压/伪 FIN 与反向 Relay 重复邀请处理。

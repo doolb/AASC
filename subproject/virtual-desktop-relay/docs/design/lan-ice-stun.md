@@ -1,8 +1,8 @@
-# 内网 UDP 穿透验证方案（待确认）
+# 内网 UDP 穿透验证方案（早期原型）
 
 2026-12-06 补充：用户要求局域网不经 relay。以下为早期 STUN 原型方案；后续选路、聚合、直连、中转和内网优先设计以 [传输与聚合总体设计](transport-aggregation.md) 为准。
 
-实施进度：已有内网基础 STUN Binding 与宿主/WPF 可选权威配置，并完成本机 SIPSorcery 请求互通；实际两台机器、跨 NAT 的候选对和视频验收尚待执行。局域网直连仍不要求运行 STUN。
+实施进度：已有内网基础 STUN Binding 与宿主/WPF 可选权威配置，并完成本机 SIPSorcery 请求互通；Android 9 真机向本机请求 Binding 及隔离双 NAT 五通道已通过，真实异网原厂会话的候选对和视频仍需验证。局域网直连仍不要求运行 STUN。
 
 2026-12-06。`subproject/virtual-desktop-relay/` 当前为空，本方案拟在该目录建立独立服务。当前项目的 WPF `RtcVideoReceiver` 和宿主 `BrowserPeer` 已有 ICE 候选与 SDP 交换，依赖现有 RemoteGamepad 已认证 WebSocket；代码所在构造位置未显式配置 STUN。其 `test:webrtc:relay` 为测试限速转发器，不是打洞服务。
 
@@ -23,4 +23,4 @@
 
 ## 判级与落地
 
-需求包含 L7 通信拓扑、L6 协议契约、L5 测试流程；应下放为本子项目 [L4 调研伪代码](../spec/lan-ice-stun.md) 和实现任务。风险在于内网 host 候选天然可达，必须通过选中候选和隔离网络区分实际穿透；另须验证现有 SIPSorcery 的候选与插件配置传递。状态：待用户确认代码方案。
+需求包含 L7 通信拓扑、L6 协议契约、L5 测试流程；应下放为本子项目 [L4 调研伪代码](../spec/lan-ice-stun.md) 和实现任务。风险在于内网 host 候选天然可达，必须通过选中候选和隔离网络区分实际穿透；另须验证现有 SIPSorcery 的候选与插件配置传递。本段为早期设计，当前证据见[内网探测与聚合回归](../task/2026-12-15_VirtualDesktop连续回归与性能复核.md)。

@@ -13,6 +13,14 @@ namespace Aasc.Streamer.Plugin.Sdk
         VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height);
     }
 
+    /// <summary>可选会话控制。驱动操作前由宿主在同一串行队列内复核外部输出和自建目标。</summary>
+    public interface IHostSessionDisplayServices
+    {
+        VirtualMonitorState AddSessionDisplay(int width,int height);
+        VirtualMonitorState SetSessionDisplay(string target,int width,int height);
+        VirtualMonitorState RemoveSessionDisplay(string target);
+    }
+
     [Serializable, DataContract]
     public sealed class VirtualMonitorOutput
     {

@@ -7,11 +7,12 @@ using Aasc.Streamer.Plugin.Host;
 using Aasc.Streamer.Plugin.RemoteGamepad;
 using Aasc.Streamer.Plugin.Sdk;
 
-internal static class VirtualMonitorChecks
+internal static partial class VirtualMonitorChecks
 {
     public static async Task RunAsync(string root, Action<bool,string> check)
     {
         await CheckConcurrency(check);
+        await CheckTemporary(check);
         var backend = new FakeDisplays();
         var controller = new HostVirtualMonitors(backend, _ => { });
         foreach (string screen in new[] { "physical", "GameViewer", "Oray" })
@@ -81,10 +82,11 @@ internal static class VirtualMonitorChecks
         public bool ServiceReady => true;
         public VirtualMonitorOutput[] Outputs = Array.Empty<VirtualMonitorOutput>();
         public bool FailRead,FailService,ServiceCreates,IgnoreMode;
-        public int Adds,Removes;
+        public int Adds,Removes,DropExternalIn;
         public VirtualMonitorOutput[] Read()
         {
             if(FailRead)throw new InvalidOperationException("topology_unknown");
+            if(DropExternalIn>0&&--DropExternalIn==0)Outputs=Outputs.Where(o=>o.VendorMonitor).ToArray();
             return Outputs.Select(o => new VirtualMonitorOutput { Target=o.Target,Source=o.Source,Name=o.Name,VendorMonitor=o.VendorMonitor,Valid=o.Valid,Width=o.Width,Height=o.Height,RefreshRate=60 }).ToArray();
         }
         public void EnsureService() { if(FailService)throw new InvalidOperationException("service_failed"); if(ServiceCreates)Outputs=new[]{Output("service-vd",true)}; }

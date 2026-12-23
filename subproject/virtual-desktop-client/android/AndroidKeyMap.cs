@@ -1,4 +1,5 @@
 using Android.Views;
+using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient.Android;
 
@@ -28,6 +29,14 @@ internal static class AndroidKeyMap
         };
     }
 
+    private static readonly Dictionary<int,int> VirtualKeys=KeyboardShortcut.Rows.SelectMany(row=>row.Split(' '))
+        .Select(label=>MappingKeys.Parse(label)[0]).ToDictionary(key=>key.ScanCode,key=>key.VirtualKey);
+    public static int Virtual(Keycode code)=>code switch {
+        Keycode.CtrlRight=>163,Keycode.ShiftRight=>161,Keycode.AltRight=>165,Keycode.CapsLock=>20,
+        Keycode.Minus=>189,Keycode.Equals=>187,Keycode.LeftBracket=>219,Keycode.RightBracket=>221,Keycode.Semicolon=>186,
+        Keycode.Apostrophe=>222,Keycode.Grave=>192,Keycode.Backslash=>220,Keycode.Comma=>188,Keycode.Period=>190,Keycode.Slash=>191,
+        _=>VirtualKeys.GetValueOrDefault(Scan(code))
+    };
     public static (ushort Code, bool Shift) Character(char value)
     {
         if (value is >= 'a' and <= 'z') return (Letters[value - 'a'], false);

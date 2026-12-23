@@ -14,20 +14,51 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <!-- 单独的验收包与正式应用共存。应用及剪贴板内容提供器同步选择独立标识。 -->
+  <PropertyGroup Condition="'$(VdTestProfile)' == 'true'">
+    <ApplicationId>com.aasc.virtualdesktopclient.validation</ApplicationId>
+    <ApplicationTitle>Virtual Desktop 验收</ApplicationTitle>
+    <DefineConstants>$(DefineConstants);VD_TEST_PROFILE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Condition="'$(VdTestProfile)' == 'true'" Include="../tests/DiscoverySmoke/AudioLoopback.cs" Link="AudioLoopback.cs" />
     <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
+    <Compile Include="../src/Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />
+    <Compile Include="../src/Client.Core/LocalDiscovery.cs" Link="LocalDiscovery.cs" />
+    <Compile Include="../src/Client.Core/LocalPeer.cs" Link="LocalPeer.cs" />
+    <Compile Include="../src/Shared/TabletInput.cs" Link="TabletInput.cs" />
+    <Compile Include="../src/Shared/SessionSecurityClient.cs" Link="SessionSecurityClient.cs" />
+    <Compile Include="../src/Shared/SessionDisplayClient.cs" Link="SessionDisplayClient.cs" />
+    <Compile Include="../src/Shared/AnnotationSession.cs" Link="AnnotationSession.cs" />
+    <Compile Include="../src/Shared/RenderFeedback.cs" Link="RenderFeedback.cs" />
+    <Compile Include="../src/Shared/VideoStartup.cs" Link="VideoStartup.cs" />
+    <Compile Include="../src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
+    <Compile Include="../src/Shared/MobileShareLink.cs" Link="MobileShareLink.cs"/>
+    <Compile Include="../src/Shared/ClipboardImageTransfer.cs" Link="ClipboardImageTransfer.cs" />
     <Compile Include="../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
     <Compile Include="../src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
+    <Compile Include="../src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
+    <Compile Include="../src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
+    <Compile Include="../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
+    <Compile Include="../src/Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />
     <Compile Include="../src/Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
+    <Compile Include="../src/Shared/PeripheralInput.cs" Link="PeripheralInput.cs" />
+    <Compile Include="../src/Shared/PointerMotion.cs" Link="PointerMotion.cs" />
+    <Compile Include="../src/Shared/SessionTools.cs" Link="SessionTools.cs" />
     <Compile Include="../src/Shared/KeyMapping.cs" Link="KeyMapping.cs" />
+    <Compile Include="../src/Shared/MappingRuntime.cs" Link="MappingRuntime.cs" />
+    <Compile Include="../src/Shared/MappingLibrary.cs" Link="MappingLibrary.cs" />
     <Compile Include="../src/Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../src/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="FragmentedMp4Reader.cs" />
+    <Compile Include="../src/Client.Wpf/Media/VideoSampleQueue.cs" Link="VideoSampleQueue.cs" />
     <Compile Include="../src/Shared/ClientUi.cs" Link="ClientUi.cs" />
+    <Compile Include="../src/Shared/DeviceLibrary.cs" Link="DeviceLibrary.cs" />
     <Compile Include="../src/Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../src/Shared/MonotonicVideoTimestamp.cs" Link="MonotonicVideoTimestamp.cs" />
     <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
+    <PackageReference Include="ZXing.Net" Version="0.16.10" />
     <None Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
     <VendorAssembly Include="$(VendorAssembliesDir)/VirtualDesktop.Net.dll;$(VendorAssembliesDir)/VirtualDesktop.Interfaces.dll;$(VendorAssembliesDir)/VirtualDesktop.Core.dll;$(VendorAssembliesDir)/VirtualDesktop.Mobile.Shared.dll;$(VendorAssembliesDir)/Xenko*.dll;$(VendorAssembliesDir)/Xamarin*.dll;$(VendorAssembliesDir)/OpenTK-1.1.dll;$(VendorAssembliesDir)/K4os*.dll;$(VendorAssembliesDir)/Newtonsoft.Json.dll;$(VendorAssembliesDir)/SmartAssembly.Attributes.dll;$(VendorAssembliesDir)/Microsoft.Experimental.Collections.dll" />
     <AndroidAsset Include="@(VendorAssembly)"><Link>vdassemblies/%(Filename)%(Extension)</Link></AndroidAsset>

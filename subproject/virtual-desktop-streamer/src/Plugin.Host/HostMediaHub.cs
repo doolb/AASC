@@ -52,7 +52,7 @@ namespace Aasc.Streamer.Plugin.Host
         bool GetTouchInputEnabled();
         bool SetTouchInputEnabled(bool enabled);
     }
-    public sealed class HostMediaHub : IDisposable
+    public sealed partial class HostMediaHub : IDisposable
     {
         private readonly object gate = new object();
         private readonly object audioGate = new object();
@@ -68,7 +68,7 @@ namespace Aasc.Streamer.Plugin.Host
         private bool disposed;
 
         public HostMediaHub(IHostMediaBackend backend, HostConfig config, HostAuthenticationSettings? authentication = null, IHostVirtualMonitorServices? monitors = null)
-        { this.backend = backend; this.config = config; this.authentication = authentication; this.monitors = monitors ?? new HostVirtualMonitors(); backend.Revoked += Revoke; }
+        { this.backend = backend; tablet = backend is NativeMediaBackend ? new WindowsTabletOutput() : null; this.config = config; this.authentication = authentication; this.monitors = monitors ?? new HostVirtualMonitors(); backend.Revoked += Revoke; }
         internal IHostVirtualMonitorServices Monitors => monitors;
         internal HostAuthenticationState GetAuthenticationState() => authentication?.Read() ?? new HostAuthenticationState();
         internal HostAuthenticationState SetAuthenticationToken(string token) =>
@@ -180,11 +180,13 @@ namespace Aasc.Streamer.Plugin.Host
                 if (command.Kind == HostInputKind.ReleaseAll) { ReleaseInput(session); return; }
                 if (inputOwner != null && inputOwner != session) throw new InvalidOperationException("已有其他控制会话");
                 inputOwner = session;
+                if(contacts.Length!=0&&command.Kind is HostInputKind.MouseMove or HostInputKind.MouseDown or HostInputKind.MouseUp or HostInputKind.MouseRelative or HostInputKind.Scroll)
+                    throw new InvalidOperationException("touch_active");
+                touchOwnsLease=false;
                 try { backend.SendInput(command); }
                 catch
                 {
-                    try { backend.ReleaseInput(); } catch (Exception) { }
-                    finally { inputOwner = null; }
+                    try { DropOwner(); } catch (Exception) { }
                     throw;
                 }
             }
@@ -194,8 +196,7 @@ namespace Aasc.Streamer.Plugin.Host
             lock (inputGate)
             {
                 if (inputOwner != session) return;
-                try { backend.ReleaseInput(); }
-                finally { inputOwner = null; }
+                DropOwner();
             }
         }
         internal HostGamepadFeedback? Feedback(HostMediaSession session)
@@ -240,7 +241,7 @@ namespace Aasc.Streamer.Plugin.Host
                     backend.StopAudio();
                 }
             }
-            finally { lock (inputGate) { try { backend.ReleaseInput(); } finally { inputOwner = null; } } }
+            finally { lock (inputGate) DropOwner(); }
         }
         public static void ValidateInput(HostInputCommand command)
         {
@@ -287,7 +288,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IHostPointerModeSettings, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostSessionDisplayServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IHostPointerModeSettings, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -315,6 +316,12 @@ namespace Aasc.Streamer.Plugin.Host
         public VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height) => MonitorOperation(() => hub.Monitors.SetVirtualMonitorMode(target, width, height));
         // 显示稳定性采样有 500ms 等待，不能持有桌面 ReadFrame 共用的服务锁。
         // 计数保证停用会等待已受理的慢调用，避免在插件域卸载后仍使用代理。
+        private VirtualMonitorState WithSessionDisplay(Func<IHostSessionDisplayServices,VirtualMonitorState> action) =>
+            MonitorOperation(()=>hub.Monitors is IHostSessionDisplayServices control?action(control):new VirtualMonitorState{Error="unsupported"});
+        public VirtualMonitorState AddSessionDisplay(int width,int height)=>WithSessionDisplay(control=>control.AddSessionDisplay(width,height));
+        public VirtualMonitorState SetSessionDisplay(string target,int width,int height)=>WithSessionDisplay(control=>control.SetSessionDisplay(target,width,height));
+        public VirtualMonitorState RemoveSessionDisplay(string target)=>WithSessionDisplay(control=>control.RemoveSessionDisplay(target));
+
         private VirtualMonitorState MonitorOperation(Func<VirtualMonitorState> action)
         {
             lock(gate) { CheckOpen(); monitorOperations++; }
@@ -368,7 +375,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
     }
 
-    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession, IHostClipboardImageSession
+    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostTabletSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession, IHostClipboardImageSession
     {
         private readonly object gate = new object();
         private readonly Queue<byte[]> audio = new Queue<byte[]>();
@@ -406,6 +413,8 @@ namespace Aasc.Streamer.Plugin.Host
             }
         }
         public void StopAudio() => hub.StopAudio(this);
+        public bool TabletAvailable { get { CheckOpen();return hub.TabletAvailable; } }
+        public void SendTablet(string phase,int[] contacts)=>hub.Touch(this,phase,contacts);
         public void SendInput(HostInputCommand command) => hub.Input(this, command);
         public void ReleaseInput() => hub.ReleaseInput(this);
         public HostGamepadFeedback? ReadInputFeedback() => hub.Feedback(this);

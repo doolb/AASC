@@ -21,8 +21,8 @@ internal sealed class RelayWebSocketStream : Stream
     {
         host=host.Replace(":","",StringComparison.Ordinal).ToLowerInvariant();
         if(host.Length!=64 || !host.All(Uri.IsHexDigit))throw new ArgumentException("宿主设备证书指纹无效");
-        if(directory.Scheme!="wss" || directory.AbsolutePath!="/devices" || directory.Query.Length!=0 || directory.Fragment.Length!=0 || directory.UserInfo.Length!=0)throw new ArgumentException("Relay 目录地址无效");
-        Uri target=new UriBuilder(directory){Path="/rendezvous/controller"}.Uri;
+        if(!RelayDirectoryClient.TryExtractBasePath(directory,"/devices",out _))throw new ArgumentException("Relay 目录地址无效");
+        Uri target=RelayDirectoryClient.DeriveEndpoint(directory,"/devices","/rendezvous/controller");
         var socket=RelayDirectoryClient.CreateSocket(target,"/rendezvous/controller",relayFingerprint,certificate);
         try {
             await socket.ConnectAsync(target,cancel);

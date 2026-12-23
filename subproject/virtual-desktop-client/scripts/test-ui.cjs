@@ -8,7 +8,14 @@ const waitUntil=async predicate=>{const deadline=Date.now()+5000;while(!predicat
 
 // 浏览器实际检查布局和既有控制协议；测试服务不启动宿主媒体。
 (async()=>{
- const html=await fs.readFile(path.join(__dirname,'../web/index.html'));
+ const html=await require('./build-web.cjs')();
+ // 无需真实等待超时边界，单调时钟覆盖隐藏、继续和上轮取消。浏览器下的完整播放另由 test:media:route 验证。
+ const factory=require('node:vm').runInNewContext(await fs.readFile(path.join(__dirname,'../web/modules/video-startup.js'),'utf8')+'\nvideoStartupClock');
+ let now=0;const timer=factory(()=>now);
+ timer.start();now=39999;assert.equal(timer.check(),'');now++;assert.match(timer.check(),/未收到视频数据/);assert.equal(timer.check(),'');
+ timer.start();now+=1000;timer.data();now+=14999;timer.data();timer.hidden(true);now+=120000;
+ assert.equal(timer.check(),'');timer.hidden(false);assert.equal(timer.check(),'');now++;assert.match(timer.check(),/未出画/);
+ timer.start();timer.cancel();now+=90000;assert.equal(timer.check(),'');
  const server=http.createServer((_request,response)=>{response.setHeader('Content-Type','text/html; charset=utf-8');response.end(html);});
  const sockets=new WebSocketServer({server});const messages=[];const snapshotReplies=[];let hostClipboard='宿主初始文本';let clipSeq=1;let config={autoSleep:false,browserBandwidth:"low300",mediaSource:"auto",encodingResolution:"720p",maxWidth:0,maxHeight:0,absolutePointerMode:"mouse"};
  sockets.on('connection',socket=>socket.on('message',data=>{
@@ -23,7 +30,7 @@ const waitUntil=async predicate=>{const deadline=Date.now()+5000;while(!predicat
    case 'telemetry.start':send({type:'telemetry.sample',data:JSON.stringify({cpuPercent:12.5,memoryUsedBytes:1024*1024,foregroundApp:'UI Test'})});break;
    case 'clipboard.get':send({type:'clipboard.text',id:message.id,data:hostClipboard,sequence:clipSeq});break;
    case 'clipboard.image.get':{
-    const tinyPng=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf000000050101899a4b730000000049454e44ae426082','hex');
+    const tinyPng=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cff01f00040101ff71eb47e50000000049454e44ae426082','hex');
     send({type:'clipboard.image',id:message.id,sequence:clipSeq,size:tinyPng.length});
     socket.send(Buffer.concat([Buffer.from([4]),tinyPng]));
     break;
@@ -94,18 +101,30 @@ const waitUntil=async predicate=>{const deadline=Date.now()+5000;while(!predicat
    await page.evaluate(()=>{const btn=Array.from(document.querySelectorAll('#shortcutKeys button')).find(b=>b.textContent==='W');btn.dispatchEvent(new PointerEvent('pointerup',{pointerId:12,bubbles:true}));});
    await waitUntil(()=>messages.slice(multiBefore).some(m=>m.type==='input.send'&&m.kind==='KeyUp'&&m.code===87));
    // 分别覆盖连发前、连发中失焦和切换工具，确保释放后旧定时器不能重发按下。
-   for(const mode of ['blur','blur-repeating','tool']){
+   for(const mode of ['blur','blur-repeating','picture','tool']){
     const start=messages.length;
     await page.evaluate(()=>{const btn=Array.from(document.querySelectorAll('#shortcutKeys button')).find(b=>b.textContent==='W');btn.dispatchEvent(new PointerEvent('pointerdown',{pointerId:1,bubbles:true}));});
     await waitUntil(()=>messages.slice(start).some(m=>m.type==='input.send'&&m.kind==='KeyDown'&&m.code===87));
     if(mode==='blur-repeating')await waitUntil(()=>messages.slice(start).filter(m=>m.type==='input.send'&&m.kind==='KeyDown'&&m.code===87).length>=2);
-    if(mode.startsWith('blur'))await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    if(mode==='picture')await page.evaluate(()=>{
+     const video=document.getElementById('video');
+     Object.defineProperty(document,'pictureInPictureElement',{value:video,configurable:true});
+     video.dispatchEvent(new Event('enterpictureinpicture'));
+     const other=[...document.querySelectorAll('#shortcutKeys button')].find(b=>b.textContent==='W');
+     other.dispatchEvent(new PointerEvent('pointerdown',{pointerId:2,bubbles:true}));
+     other.dispatchEvent(new PointerEvent('pointerup',{pointerId:2,bubbles:true}));
+    });
+    else if(mode.startsWith('blur'))await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
     else await page.click('[data-tool="gamepad"]');
     await waitUntil(()=>messages.slice(start).some(m=>m.type==='input.release'));
     await new Promise(resolve=>setTimeout(resolve,550));
     const released=messages.slice(start);const index=released.findIndex(m=>m.type==='input.release');
     assert.ok(!released.slice(index+1).some(m=>m.type==='input.send'&&m.kind==='KeyDown'&&m.code===87),`${mode} 后快捷键不能再次按下`);
     await page.evaluate(()=>{const btn=Array.from(document.querySelectorAll('#shortcutKeys button')).find(b=>b.textContent==='W');btn.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));});
+    if(mode==='picture')await page.evaluate(()=>{
+      delete document.pictureInPictureElement;
+      document.getElementById('video').dispatchEvent(new Event('leavepictureinpicture'));
+    });
     if(mode==='tool')await page.click('[data-tool="input"]');
    }
    await page.click('#clipboardPull');await page.waitForFunction(()=>document.querySelector('#clipboardPreview').value.includes('宿主初始文本'));

@@ -1,5 +1,14 @@
 # 设计索引
 
+- [受控 IPv6 网段和多网卡选择](design/dual-stack-media.md)
+- [Relay 签发与运行边界](design/relay-key-rotation.md)
+- [授权临时批注与输入隔离](design/annotations.md)
+- [剪贴板请求与当前连接](design/clipboard-session.md)
+- [Android 主动共享与本机接收](design/mobile-sharing.md)
+- [原协议 UDP 聚合宿主桥接](design/original-protocol-udp-bridge.md)
+
+- [授权会话锁屏和静音恢复](design/session-security.md)
+
 - [原协议采集帧序号控制](design/native-frame-pacing.md)
 
 - [插件宿主与受版本约束补丁](design/plugin-host.md)
@@ -14,7 +23,15 @@
 
 - [DX12 Compute 编码原型（GPU熵编码与码流合并已验证）](design/dx12-compute-encoder.md)
 
-- [插件原厂虚拟屏控制（已分发101/61）](design/virtual-monitor-control.md)
+- [虚拟屏控制、会话副屏与文件互斥](design/virtual-monitor-control.md)
 
 - [双传输直接DXGI/Compute媒体源（已实现）](design/direct-compute-streaming.md)
 - [文本复制、中文输入转发与原协议用户名认证](design/text-clipboard-and-account-auth.md)
+
+- [授权目录双向文件任务](design/file-transfer.md)
+
+- [被控端同意与控制者](design/assistance.md)
+
+- [宿主快捷应用与辅助唤醒](design/shortcuts.md)
+
+- [会话媒体选路](design/media-route.md)

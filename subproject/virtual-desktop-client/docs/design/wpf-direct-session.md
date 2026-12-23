@@ -39,3 +39,5 @@ WPF 内会话抽象隔离插件传输与原协议传输；原协议会话显式�
 修复前Windows候选记录Settings空引用，Linux设置探针throwOnError定位Xenko.VR缺失；Linux旧客户端探针另在消息通道后超时，随后有发现无响应。清理旧测试会话并重新启动61的Streamer后，以上三轮Windows实测通过。未将Linux旧探针问题或原厂借用退出恢复标为已修复。
 
 分发目录withplugin/AASC/Tools/NativeWpf/417492bef51d及101、61已逐文件校验；两机桌面Native/Unified快捷方式指向新版，旧版本保留，latest.txt指向新版；changlog.txt同步。服务端EXE未改，手机应用未操作。报告位于artifacts/direct-fix-20261202/；临时计划任务已清理。
+
+WPF 与 Android 复用临时端口建连的取消语义，关闭时应让每路实际操作退出。握手只发一次。取消或错误不可让等待监听的后台任务影响下一次连接。

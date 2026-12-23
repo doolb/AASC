@@ -12,22 +12,41 @@ using VirtualDesktopClient.Shared;
 namespace VirtualDesktopClient.Android;
 
 // 使用用户提供的 Virtual Desktop 程序集直接建立连接；画面和声音均在手机本机处理。
-internal sealed class DirectSession : IDisposable
+internal sealed partial class DirectSession : IDisposable
 {
     public Action<float, float>? Feedback { get; set; }
+    private readonly CodecRenderFeedback rendering=new();
+    internal RenderReading Rendered=>rendering.Read();
+    private long submitted;
+    internal long Submitted=>Interlocked.Read(ref submitted);
+#if VD_TEST_PROFILE
+    private long pcmWritten;
+#endif
     private readonly Surface surface;
     private readonly Action<string> report;
     private readonly Action<string, int, int> videoSize;
     private readonly Action<long?> framePresented;
     private readonly Action<int> payloadReceived;
     private readonly CancellationTokenSource stop = new();
+    private Exception? failureReason;
     private readonly OriginalTunnelOptions? tunnelOptions;
     private OriginalTunnelClient? tunnel;
+    private readonly VideoStartup startup=new();
+    private string activeTunnelAccount="";
+    public Task Released {get;private set;}=Task.CompletedTask;
+    public bool Switchable=>tunnelOptions?.ReverseRelay==true&&tunnel!=null&&!disposed;
+    public bool ViaTurn=>tunnel?.Relayed==true;
+    public string TunnelPath=>tunnel?.PathLabel??"";
+    public long? TunnelRttMs=>tunnel?.TunnelRttMs;
+    public Action<double>? EncodeTimeReported { get; set; }
+    internal TunnelReconnect Reconnect()=>Switchable?new(tunnelOptions!,activeTunnelAccount,!ViaTurn):throw new InvalidOperationException("反向聚合已结束");
     private static readonly SemaphoreSlim discoveryGate = new(1, 1);
     private readonly TaskCompletionSource runEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int runStarted;
     private readonly List<IDisposable> channels = new();
     private readonly object gate = new();
+    private readonly SemaphoreSlim frameSignal = new(0, 1);
+    private long lastQueuedTicks;
     private MediaCodec? decoder;
     private AudioTrack? audio;
     private InputBridge? input;
@@ -46,7 +65,16 @@ internal sealed class DirectSession : IDisposable
             try { callback(value); }
             catch (Exception ex)
             {
-                if (!stop.IsCancellationRequested) { report("接收失败：" + ex.GetBaseException().Message); stop.Cancel(); }
+#if VD_TEST_PROFILE
+                if(LanTest&&!stop.IsCancellationRequested)TraceLan(name,ex);
+#endif
+                if (!stop.IsCancellationRequested)
+                {
+                    var root = ex.GetBaseException();
+                    Interlocked.CompareExchange(ref failureReason, new IOException("接收失败：" + root.Message, root), null);
+                    report("接收失败：" + root.Message);
+                    stop.Cancel();
+                }
             }
         };
         var eventInfo = target.GetType().GetEvent(name)!;
@@ -59,6 +87,7 @@ internal sealed class DirectSession : IDisposable
     {
         if (Interlocked.Exchange(ref runStarted, 1) != 0) throw new InvalidOperationException("会话已经启动");
         try { stop.Token.ThrowIfCancellationRequested(); await RunCoreAsync(address, account); }
+        catch (OperationCanceledException) when (!disposed && Volatile.Read(ref failureReason) is { } reason) { throw reason; }
         finally { runEnded.TrySetResult(); }
     }
 
@@ -68,41 +97,53 @@ internal sealed class DirectSession : IDisposable
         var net = Assembly.Load("VirtualDesktop.Net");
         var shared = Assembly.Load("VirtualDesktop.Mobile.Shared");
         var platform = Enum.Parse(intf.GetType("VirtualDesktop.Interfaces.Platform")!, "OculusQuest");
-        var token = Activator.CreateInstance(intf.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!, platform, account);
+        string effectiveAccount = (account ?? "").Trim();
         if (tunnelOptions != null)
         {
             report("正在认证原协议 UDP 聚合网关…");
-            var created = await OriginalTunnelClient.ConnectAsync(tunnelOptions, error => { if (!stop.IsCancellationRequested) { report("UDP 聚合连接失败：" + error.Message); stop.Cancel(); } }, stop.Token);
+            var created = await OriginalTunnelClient.ConnectAsync(tunnelOptions with {Progress=report}, error =>
+            {
+                if (!stop.IsCancellationRequested)
+                {
+                    Interlocked.CompareExchange(ref failureReason, new IOException("UDP 聚合连接失败：" + error.Message, error), null);
+                    report("UDP 聚合连接失败：" + error.Message);
+                    stop.Cancel();
+                }
+            }, stop.Token);
             bool rejected; lock (gate) { rejected = disposed; if (!rejected) tunnel = created; }
             if (rejected) { await created.DisposeAsync(); throw new OperationCanceledException(); }
+            if (effectiveAccount.Length == 0 && !string.IsNullOrWhiteSpace(created.ResolvedAccount))
+                effectiveAccount = created.ResolvedAccount.Trim();
+            if (tunnelOptions.ReverseRelay && effectiveAccount.Length > 0) activeTunnelAccount = effectiveAccount;
             address = IPAddress.Loopback;
         }
-        using var discovery = (IDisposable)Activator.CreateInstance(net.GetType("VirtualDesktop.Net.ComputerDiscoveryClient")!)!;
+        if (effectiveAccount.Length == 0)
+            throw new InvalidOperationException("未填写原厂账号，且宿主未配置自动下发；请在宿主 remote-gamepad.json 配置 account 或手动填写");
+        var token = Activator.CreateInstance(intf.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!, platform, effectiveAccount)??throw new InvalidOperationException("无法初始化原协议身份");
+#if VD_TEST_PROFILE
+        LanPhase="发现";
+#endif
         report("正在查找 Streamer…");
         object? computer = null;
         await discoveryGate.WaitAsync(stop.Token);
         try
         {
-            var broadcast = (IPEndPoint)discovery.GetType().GetField("IPv4BroadcastEP", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-            var previousAddress = broadcast.Address; int previousPort = broadcast.Port;
-            try
-            {
-                broadcast.Address = address; if (tunnel != null) broadcast.Port = tunnel.DiscoveryPort;
-                var find = (Task)discovery.GetType().GetMethod("FindComputersAsync")!.Invoke(discovery, new[] { token })!;
-                await find.WaitAsync(TimeSpan.FromSeconds(15), stop.Token);
-                var results = (IEnumerable)find.GetType().GetProperty("Result")!.GetValue(find)!;
-                foreach (var c in results) if (((IPEndPoint)c.GetType().GetProperty("UdpEndPoint")!.GetValue(c)!).Address.Equals(address)) { computer = c; break; }
-            }
-            finally { if (tunnel != null) { broadcast.Address = previousAddress; broadcast.Port = previousPort; } }
+            // 直连与公网聚合均统一走 LocalDiscovery.FindAsync（回环临时源端口 + 有限重发），
+            // 避免原厂 ComputerDiscoveryClient 在手机外网 4G/5G 下强绑 38850 或多播异常静默返回空列表。
+            computer=await LocalDiscovery.FindAsync(net,address,token,tunnel?.DiscoveryPort??38850,stop.Token);
         }
         finally { discoveryGate.Release(); }
-        if (computer == null) throw new IOException("未找到 Streamer");
+        if (computer == null) throw new IOException(tunnel == null ? "未找到 Streamer" : "聚合隧道已通但未找到 Streamer");
+#if VD_TEST_PROFILE
+        LanPhase="四路";
+#endif
         object Get(string name) => computer.GetType().GetProperty(name)!.GetValue(computer)!;
         var endpoint = (IPEndPoint)Get("UdpEndPoint");
         using var aes = Aes.Create(); aes.IV = (byte[])Get("IV"); aes.Key = (byte[])Get("Key"); aes.Padding = PaddingMode.None;
-        using var udp = new UdpClient(endpoint.AddressFamily);
+        using var udp = IPAddress.IsLoopback(endpoint.Address)
+            ? new UdpClient(new IPEndPoint(IPAddress.Loopback, 0))
+            : new UdpClient(endpoint.AddressFamily);
         var hello = new byte[17]; Array.Copy((byte[])Get("ConnectionID"), hello, 16); hello[16] = Convert.ToByte(platform);
-        await udp.SendAsync(hello, hello.Length, endpoint); await Task.Delay(50, stop.Token);
         object New(string type, params object[] args)
         {
             var value = Activator.CreateInstance(net.GetType("VirtualDesktop.Net." + type)!, args)!;
@@ -125,24 +166,60 @@ internal sealed class DirectSession : IDisposable
         Listen(video, "FrameReceived", e => { var metadata = e.GetType().GetField("Metadata")!.GetValue(e)!; var motors = FrameFeedback.Read(metadata); Feedback?.Invoke(motors.Left, motors.Right); OnVideo(e, "Metadata"); });
         Listen(video, "SliceReceived", e => OnVideo(e, "Header"));
         Listen(audioClient, "SampleReceived", OnAudio);
-        async Task Connect(object channel, int port, bool encrypted)
-        {
-            var task = (Task)channel.GetType().GetMethod("ConnectToLocalPeerAsync")!.Invoke(channel, new object[] { aes, IPAddress.IPv6Any, new[] { address }, port, encrypted })!;
-            await task.WaitAsync(TimeSpan.FromSeconds(12), stop.Token);
-            if (channel.GetType().GetProperty("Status")!.GetValue(channel)?.ToString() != "ConnectedToPeer") throw new IOException($"端口 {port} 连接失败");
+        var encrypt=(bool)Get("EncryptLocalTraffic");
+        // 直连与聚合统一走与 WPF 一致的并行 LocalPeer.ConnectAsync 路径，避免绑定固定本地端口。
+        using var opening=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        async Task Open(object channel,int port,bool encrypted){
+            try{await LocalPeer.ConnectAsync(channel,aes,address,port,encrypted,opening.Token);}
+#if VD_TEST_PROFILE
+            catch(Exception failure){
+                if(LanTest&&!opening.IsCancellationRequested)TraceLan("通道"+port,failure);
+#else
+            catch(Exception){
+#endif
+                opening.Cancel();throw;
+            }
         }
-        await Connect(messaging, tunnel?.Port("Messaging") ?? 38810, true);
-        var encrypt = (bool)Get("EncryptLocalTraffic");
-        await Connect(video, tunnel?.Port("Video") ?? 38830, encrypt); await Connect(audioClient, tunnel?.Port("Audio") ?? 38840, encrypt); await Connect(data, tunnel?.Port("Input") ?? 38820, encrypt);
-        if (tunnel != null) await tunnel.WaitForTcpAsync(stop.Token);
+        var channelsReady=Task.WhenAll(
+            Open(messaging,tunnel?.Port("Messaging")??38810,true),
+            Open(video,tunnel?.Port("Video")??38830,encrypt),
+            Open(audioClient,tunnel?.Port("Audio")??38840,encrypt),
+            Open(data,tunnel?.Port("Input")??38820,encrypt));
+        try{await udp.SendAsync(hello,endpoint,opening.Token);}
+        catch{
+            opening.Cancel();try{await channelsReady;}catch(Exception){}throw;
+        }
+        await channelsReady;
+        if(tunnel!=null)await tunnel.WaitForTcpAsync(stop.Token);
+        stop.Token.ThrowIfCancellationRequested();
+#if VD_TEST_PROFILE
+        LanPhase="接收";
+        if(LanTest){
+            lanAudioChannel=audioClient;
+            global::Android.Util.Log.Info("VDLanTest","四路已连接");
+        }
+#endif
         lock (gate) { if (!disposed) input = new InputBridge(data, net, shared, intf, report); }
         video.GetType().GetMethod("StartReceiving")!.Invoke(video, null); audioClient.GetType().GetMethod("StartReceiving")!.Invoke(audioClient, null);
-        mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile, 100_000_000);
+        // 局域网保持 100 Mbps；公网聚合按直达/中转限制带宽，防止 SCTP 队列膨胀拉高延迟。
+        int bandwidth = tunnel == null ? 100_000_000 : tunnel.Relayed ? 8_000_000 : 16_000_000;
+        mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile, bandwidth);
         var messageType = net.GetType("VirtualDesktop.Net.MessageType")!; var message = net.GetType("VirtualDesktop.Net.NetMessage")!;
         void Keyframe() { var request = message.GetMethod("CreateOutgoing", new[] { messageType })!.Invoke(null, new[] { Enum.Parse(messageType, "ForceKeyFrame") })!; message.GetMethod("SendTo")!.Invoke(request, new[] { messaging }); }
-        Keyframe(); report("已连接，等待视频格式…");
+#if VD_TEST_PROFILE
+        LanPhase="媒体";
+#endif
+        startup.Start();Keyframe();report("已连接，等待视频格式…");
+        int ticks=0;
         while (!stop.IsCancellationRequested && video.GetType().GetProperty("Status")!.GetValue(video)?.ToString() == "ConnectedToPeer")
-        { await Task.Delay(TimeSpan.FromSeconds(10), stop.Token); Keyframe(); }
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1),stop.Token);
+            if(startup.Expired() is {} reason)throw new TimeoutException(reason);
+            if(++ticks%10==0)Keyframe();
+        }
+#if VD_TEST_PROFILE
+        if(LanTest&&!stop.IsCancellationRequested)TraceLan("视频断开",new EndOfStreamException());
+#endif
     }
 
     private static int Dimension(object size, string name)
@@ -163,34 +240,83 @@ internal sealed class DirectSession : IDisposable
         {
             if (disposed) return;
             input?.SetBounds(Dimension(bounds, "X"), Dimension(bounds, "Y"), Dimension(bounds, "Width"), Dimension(bounds, "Height"));
+            rendering.Stop(decoder);
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose();
+#if VD_TEST_PROFILE
+            if(LanTest)lanFormat=mime+" "+width+" "+height;
+#endif
             decoder = MediaCodec.CreateDecoderByType(mime) ?? throw new IOException("没有可用的视频解码器");
-            using var media = MediaFormat.CreateVideoFormat(mime, width, height);
-            decoder.Configure(media, surface, null, MediaCodecConfigFlags.None); decoder.Start();
+            ConfigureDecoder(decoder, mime, width, height);
+            rendering.Start(decoder);decoder.Start();
             videoClock.Reset();
+            Volatile.Write(ref lastQueuedTicks, 0);
             generation = ++renderGeneration;
         }
-        report($"视频：{codec} {width}×{height}");
+        report($"视频：{codec} {width}×{height}"+(tunnel==null?"":" · "+tunnel.PathLabel));
         videoSize(codec, width, height);
         _ = Task.Run(() => RenderAsync(generation));
+    }
+    private void ConfigureDecoder(MediaCodec codec, string mime, int width, int height)
+    {
+        // Android 11+ 优先开启标准低延迟硬解并设为实时优先级，减少多帧 DPB 重排缓冲；不兼容机型自动回退。
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            try
+            {
+                var caps = codec.CodecInfo?.GetCapabilitiesForType(mime);
+                if (caps?.IsFeatureSupported(MediaFormat.KeyLowLatency) == true)
+                {
+                    using var lowLatency = MediaFormat.CreateVideoFormat(mime, width, height);
+                    lowLatency.SetInteger(MediaFormat.KeyPriority, 0);
+                    lowLatency.SetInteger(MediaFormat.KeyLowLatency, 1);
+                    codec.Configure(lowLatency, surface, null, MediaCodecConfigFlags.None);
+                    global::Android.Util.Log.Info("VDClient", $"MediaCodec 已启用低延迟模式：{codec.Name} {mime} {width}x{height}");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                global::Android.Util.Log.Warn("VDClient", "MediaCodec 低延迟配置回退：" + ex.Message);
+                try { codec.Reset(); } catch (Exception) { }
+            }
+        }
+        using var media = MediaFormat.CreateVideoFormat(mime, width, height);
+        media.SetInteger(MediaFormat.KeyPriority, 0);
+        codec.Configure(media, surface, null, MediaCodecConfigFlags.None);
+    }
+    private void SignalFrame()
+    {
+        try { if (frameSignal.CurrentCount == 0) frameSignal.Release(); }
+        catch (SemaphoreFullException) { }
     }
     private async Task RenderAsync(int generation)
     {
         using var info = new MediaCodec.BufferInfo();
         while (!stop.IsCancellationRequested)
         {
+            bool drained = false;
             lock (gate)
             {
                 if (decoder == null || disposed || generation != renderGeneration) return;
-                var index = decoder.DequeueOutputBuffer(info, 0);
-                if (index >= 0)
+                // 连续排空当前已就绪的解码输出帧，消除固定 5 ms 轮询带来的额外显示延迟。
+                while (true)
                 {
+                    var index = decoder.DequeueOutputBuffer(info, 0);
+                    if (index < 0) break;
+                    drained = true;
                     var now = (long)(System.Diagnostics.Stopwatch.GetTimestamp() * (1_000_000d / System.Diagnostics.Stopwatch.Frequency));
                     var elapsed = info.PresentationTimeUs > 0 ? now - info.PresentationTimeUs : (long?)null;
-                    decoder.ReleaseOutputBuffer(index, true); framePresented(elapsed);
+                    decoder.ReleaseOutputBuffer(index, true);startup.Frame();Interlocked.Increment(ref submitted);framePresented(elapsed);
+#if VD_TEST_PROFILE
+                    if(submitted==1||submitted%60==0)global::Android.Util.Log.Info("VDValidation","surface-submitted="+submitted);
+#endif
                 }
             }
-            await Task.Delay(5);
+            long recent = Volatile.Read(ref lastQueuedTicks);
+            // 帧刚入队后的 25 ms 活跃窗口内按 1 ms 短等待尽快取片，空闲后回到 5 ms 节省电量。
+            bool active = drained || (recent != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - recent <= System.Diagnostics.Stopwatch.Frequency / 40);
+            try { await frameSignal.WaitAsync(active ? 1 : 5, stop.Token); }
+            catch (OperationCanceledException) { return; }
         }
     }
     private void OnVideo(object e, string field)
@@ -198,7 +324,9 @@ internal sealed class DirectSession : IDisposable
         long arrival = System.Diagnostics.Stopwatch.GetTimestamp();
         var header = e.GetType().GetField(field)!.GetValue(e)!; var length = (int)header.GetType().GetField("DataSize")!.GetValue(header)!;
         if (length <= 0 || length > 32 * 1024 * 1024) throw new InvalidDataException("视频包长度无效");
-        payloadReceived(length);
+        if (field == "Metadata" && header.GetType().GetField("EncodeTime")?.GetValue(header) is float encMs && encMs > 0)
+            EncodeTimeReported?.Invoke(encMs);
+        startup.Data();payloadReceived(length);
         var bytes = new byte[length]; ((System.IO.Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(bytes);
         lock (gate)
         {
@@ -216,9 +344,13 @@ internal sealed class DirectSession : IDisposable
             buffer.Clear();
             if (buffer.Remaining() < length) { decoder.QueueInputBuffer(index, 0, 0, 0, MediaCodecBufferFlags.None); report("视频帧超过解码缓冲区"); return; }
             buffer.Put(bytes);
-            var timestamp = videoClock.Next(arrival);
+            // 在帧体完整读完、即将入队硬解时采样单调时钟，确保解码耗时不混入网络收帧等待时间。
+            long queued = System.Diagnostics.Stopwatch.GetTimestamp();
+            var timestamp = videoClock.Next(queued);
             decoder.QueueInputBuffer(index, 0, length, timestamp, MediaCodecBufferFlags.None);
+            Volatile.Write(ref lastQueuedTicks, queued);
         }
+        SignalFrame();
     }
     private void ReportVideoTiming()
     {
@@ -229,16 +361,41 @@ internal sealed class DirectSession : IDisposable
     }
     private void OnAudio(object e)
     {
-        var type = e.GetType(); var length = (int)type.GetField("DataSize")!.GetValue(e)!;
-        if (length <= 0 || length > 1024 * 1024 || length % 4 != 0) return;
+#if VD_TEST_PROFILE
+        if(LanTest)Interlocked.Increment(ref pcmCallbacks);
+#endif
+        var type=e.GetType();int length=(int)type.GetField("DataSize")!.GetValue(e)!;
+        var data=(IntPtr)type.GetField("Data")!.GetValue(e)!;
+        // 一个采样帧占四字节。长度非法或无数据指针时，不交给播放器，也不计入有效载荷。
+        if(length is <=0 or >1024*1024||length%4!=0||data==IntPtr.Zero){
+#if VD_TEST_PROFILE
+            if(LanTest)Interlocked.Increment(ref pcmRejected);
+#endif
+            return;
+        }
         payloadReceived(length);
-        var bytes = new byte[length]; Marshal.Copy((IntPtr)type.GetField("Data")!.GetValue(e)!, bytes, 0, length);
+        var bytes = new byte[length]; Marshal.Copy(data, bytes, 0, length);
         lock (gate)
         {
             if (disposed) return;
+#if VD_TEST_PROFILE
+            if(LanTest)pcmReceived+=length;
+#endif
             audio ??= new AudioTrack(global::Android.Media.Stream.Music, 48000, ChannelOut.Stereo, global::Android.Media.Encoding.Pcm16bit, 192000, AudioTrackMode.Stream);
-            if (audio.PlayState != PlayState.Playing) audio.Play();
-            audio.Write(bytes, 0, bytes.Length, WriteMode.NonBlocking);
+            if(audio.PlayState!=PlayState.Playing){
+#if VD_TEST_PROFILE
+                if(LanTest)audio.SetVolume(silentLoopback?0f:0.05f);
+#endif
+                audio.Play();
+            }
+            int amount=audio.Write(bytes,0,bytes.Length,WriteMode.NonBlocking);
+#if VD_TEST_PROFILE
+            if(amount>0){
+                if(pcmWritten==0)global::Android.Util.Log.Info("VDValidation","pcm-first-bytes="+amount);
+                if(LanTest&&!pcmNotSilent)pcmNotSilent=bytes.AsSpan(0,amount).IndexOfAnyExcept((byte)0)>=0;
+                pcmWritten+=amount;
+            }
+#endif
         }
     }
     public void Dispose()
@@ -248,9 +405,13 @@ internal sealed class DirectSession : IDisposable
         lock (gate)
         {
             if (disposed) return; disposed = true; stop.Cancel();
+#if VD_TEST_PROFILE
+            CaptureLanStop();
+#endif
             ReportVideoTiming();
             ownedChannels = channels.ToArray(); channels.Clear();
             ownedInput = input; input = null;
+            rendering.Stop(decoder);
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose(); decoder = null;
             audio?.Stop(); audio?.Release(); audio?.Dispose(); audio = null;
         }
@@ -258,16 +419,22 @@ internal sealed class DirectSession : IDisposable
         ownedInput?.Dispose();
         foreach (var channel in ownedChannels) channel.Dispose();
         // 等待后台 RunAsync 退出后再释放证书，避免 TLS 握手与页面关闭并发使用。
-        _ = Task.Run(async () => {
-            if (Volatile.Read(ref runStarted) != 0) await runEnded.Task;
-            if (tunnel != null) await tunnel.DisposeAsync();
-            tunnelOptions?.Certificate.Dispose();
+        activeTunnelAccount="";
+        Released = Task.Run(async () => {
+            try{
+                if (Volatile.Read(ref runStarted) != 0) await runEnded.Task;
+                if (tunnel != null) await tunnel.DisposeAsync();
+            }finally{tunnelOptions?.Certificate.Dispose();}
         });
     }
 
-    public void Key(ushort code, bool down) => input?.Key(code, down);
-    public void Pointer(float x, float y, bool active, bool left, bool right = false) => input?.Pointer(x, y, active, left, right);
-    public void Mouse(float dx, float dy, bool left, bool right, bool middle, int scroll = 0) => input?.Mouse(dx, dy, left, right, middle, scroll);
-    public void Gamepad(short buttons, short lx, short ly, short rx, short ry, byte lt, byte rt) => input?.Gamepad(buttons, lx, ly, rx, ry, lt, rt);
+    public bool ViewOnly {get;set;}
+    private InputBridge? ActiveInput=>ViewOnly?null:input;
+    public void Key(ushort code, bool down) => ActiveInput?.Key(code, down);
+    public void Pointer(float x, float y, bool active, bool left, bool right = false,bool middle=false) => ActiveInput?.Pointer(x, y, active, left, right,middle);
+    public void MouseButton(int code,bool down,bool physical=false)=>ActiveInput?.MouseButton(code,down,physical);
+    public void MappedMotion(int dx,int dy,int wheel=0)=>ActiveInput?.MappedMotion(dx,dy,wheel);
+    public void Mouse(float dx, float dy, bool left, bool right, bool middle, int scroll = 0) => ActiveInput?.Mouse(dx, dy, left, right, middle, scroll);
+    public void Gamepad(short buttons, short lx, short ly, short rx, short ry, byte lt, byte rt) => ActiveInput?.Gamepad(buttons, lx, ly, rx, ry, lt, rt);
     public void ReleaseInput() => input?.ReleaseAll();
 }

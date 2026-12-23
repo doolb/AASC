@@ -43,7 +43,7 @@ internal sealed class NativeUi(Activity owner)
     {
         grid.AddView(child,new GridLayout.LayoutParams{Width=Dp(width),Height=Dp(48),RightMargin=Dp(5),BottomMargin=Dp(6)});
     }
-    public static void Hold(View view,Action down,Action up,bool repeat=false)
+    public static Action Hold(View view,Action down,Action up,bool repeat=false)
     {
         bool pressed=false;
         Java.Lang.Runnable? repeater=null;
@@ -71,5 +71,6 @@ internal sealed class NativeUi(Activity owner)
             }
             args.Handled=true;
         };
+        return Stop;
     }
 }

@@ -22,7 +22,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     }
 
     /// <summary>复用插件认证通道；自动复核和远端命令共用队列，停止后不再执行新操作。</summary>
-    internal sealed class VirtualMonitorControl : IDisposable
+    internal sealed partial class VirtualMonitorControl : IDisposable
     {
         private readonly IHostVirtualMonitorServices? service;
         private readonly Func<VirtualMonitorOptions> options;
@@ -42,7 +42,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 {
                     try
                     {
-                        if (options().Mode == "auto" && service != null)
+                        if ((options().Mode == "auto" || temporary?.Recover==true) && service != null)
                         {
                             var state = await ExecuteAsync("monitor.auto", null, 0, 0, stop.Token).ConfigureAwait(false);
                             // 状态变化才广播；失败仍可在下一轮恢复，不能把异常等同于无屏。
@@ -70,6 +70,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     return await Task.Run(() => {
                         try
                         {
+                            if(temporary is {} active){
+                                if(command=="monitor.auto"&&active.Recover)RestoreTemporary(active);
+                                if(command=="monitor.auto"||command=="monitor.status")return ReadSession();
+                                return Rejected("monitor_busy");
+                            }
                             switch (command)
                             {
                                 case "monitor.status": return service.GetVirtualMonitorState();
@@ -92,6 +97,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             stop.Cancel();
             // 原厂同步WCF自带有限超时，等待正在执行的操作结束后再卸载插件域。
             if (worker != null) try { worker.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+            gate.Wait();
+            try{if(temporary is {} owner)RestoreTemporary(owner);}finally{gate.Release();}
         }
     }
 }

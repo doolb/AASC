@@ -20,5 +20,14 @@ internal static class OriginalGatewayChecks
         File.WriteAllText(reverse,"{\"enabled\":true,\"relayUrl\":\"wss://127.0.0.1:38970/rendezvous/host\"}");
         bool noGateway=false;try{OriginalReverseService.Start(data,"",null);}catch(InvalidDataException){noGateway=true;}
         check(noGateway,"反向信令不能绕过本机授权网关");
+        check(OriginalReverseService.ResolveStunServer(null,new Uri("wss://120.79.245.103/vd-relay/rendezvous/host"))=="stun:120.79.245.103:443","反向 Relay 未填 STUN 时自动按 relayUrl 派生公网 IP STUN");
+        check(OriginalReverseService.ResolveStunServer("",new Uri("wss://c.aasc.us/vd-relay/rendezvous/host"))=="stun:c.aasc.us:443","反向 Relay 自动按公网域名派生 STUN");
+        check(OriginalReverseService.ResolveStunServer("stun:120.79.245.103:3478",new Uri("wss://120.79.245.103/vd-relay/rendezvous/host"))=="stun:120.79.245.103:3478","反向 Relay 支持管理员显式覆盖公网 STUN");
+        foreach(string bad in new[]{"turn:120.79.245.103:443","stun:120.79.245.103","stun:120.79.245.103:443/x","stun:bad host:443","stun:120.79.245.103:99999"}) {
+            bool rejected=false;try{OriginalReverseService.NormalizeRelayStun(bad);}catch(ArgumentException){rejected=true;}
+            check(rejected,"反向 Relay 拒绝非法 STUN 地址 "+bad);
+        }
+        bool lanStunStillRejectsPublic=false;try{OptionStore.NormalizeStun("stun:120.79.245.103:443");}catch(ArgumentException){lanStunStillRejectsPublic=true;}
+        check(lanStunStillRejectsPublic,"局域网远端可写 STUN 仍严格拒绝公网 IP");
     }
 }

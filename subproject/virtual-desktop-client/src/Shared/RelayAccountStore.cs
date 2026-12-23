@@ -1,0 +1,243 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+
+namespace VirtualDesktopClient.Shared;
+
+/// <summary>解析由 Relay CLI 生成的一次性扫码绑定 URI（aasc-bind://v1?...），绝不含口令或永久 2FA 密钥。</summary>
+internal sealed record RelayBindUri(Uri Relay, string Pin, string Stun, string Token, string Role)
+{
+    internal static RelayBindUri Parse(string? raw)
+    {
+        string text = (raw ?? "").Trim();
+        if (text.Length is < 24 or > 1024 || !text.StartsWith("aasc-bind://v1?", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("无效的公网绑定二维码内容");
+        string query = text["aasc-bind://v1?".Length..];
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0) continue;
+            string k = Uri.UnescapeDataString(pair[..eq]);
+            string v = Uri.UnescapeDataString(pair[(eq + 1)..]);
+            map[k] = v;
+        }
+        if (!map.TryGetValue("relay", out string? relayRaw) || !Uri.TryCreate(relayRaw, UriKind.Absolute, out var relay) ||
+            !RelayDirectoryClient.TryExtractBasePath(relay, "/devices", out _))
+            throw new ArgumentException("绑定码中的 Relay 地址无效");
+        string pinRaw = map.TryGetValue("pin", out string? p) ? p.Trim() : "";
+        string pin = NormalizeRelayPin(pinRaw, relay);
+        if (!map.TryGetValue("token", out string? token) || token.Length is < 32 or > 128 ||
+            !token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new ArgumentException("绑定码中的一次性令牌无效");
+        string role = map.TryGetValue("role", out string? r) && !string.IsNullOrWhiteSpace(r) ? r.Trim().ToLowerInvariant() : "controller";
+        if (role is not ("controller" or "host"))
+            throw new ArgumentException("绑定码角色无效");
+        string stun = map.TryGetValue("stun", out string? s) ? s.Trim() : "";
+        if (stun.Length > 128 || stun.Any(char.IsControl) || stun.Any(char.IsWhiteSpace) ||
+            (stun.Length > 0 && !stun.StartsWith("stun:", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("绑定码中的 STUN 地址无效");
+        return new RelayBindUri(relay, pin, stun, token, role);
+    }
+
+    internal static string NormalizeRelayPin(string? raw, Uri relay)
+    {
+        string trimmed = (raw ?? "").Trim();
+        if (trimmed.Equals("ca", StringComparison.OrdinalIgnoreCase) &&
+            relay.HostNameType == UriHostNameType.Dns && relay.Host.Contains('.'))
+            return "ca";
+        string hex = trimmed.Replace(":", "", StringComparison.Ordinal);
+        if (hex.Length != 64 || !hex.All(Uri.IsHexDigit))
+            throw new ArgumentException("Relay 证书校验需填 ca（公网域名）或 64 位 SHA-256 指纹");
+        return hex.ToLowerInvariant();
+    }
+}
+
+internal enum GatewayTofuStatus { Trusted, FirstUse, Changed }
+
+internal sealed record RelayAccountProfile(
+    int Version,
+    string RelayUrl,
+    string RelayPin,
+    string StunUrl,
+    string Account,
+    string DeviceId,
+    string DeviceName,
+    Dictionary<string, string>? PinnedGateways = null);
+
+/// <summary>本机公网身份与绑定状态管理：自动生成私有 ECDSA P-256 设备证书，严禁保存账号口令或 2FA 验证码。</summary>
+internal sealed class RelayAccountStore
+{
+    internal const string DefaultPublicRelayUrl = "wss://c.aasc.us/vd-relay/devices";
+    internal const string DefaultPublicStunUrl = "stun:c.aasc.us:443";
+
+    private readonly string directory;
+    private readonly string profilePath;
+    private readonly string pfxPath;
+    private readonly string pwdPath;
+
+    internal RelayAccountStore(string directory)
+    {
+        this.directory = Path.GetFullPath(directory);
+        profilePath = Path.Combine(this.directory, "profile.json");
+        pfxPath = Path.Combine(this.directory, "device.pfx");
+        pwdPath = Path.Combine(this.directory, "device.pwd");
+    }
+
+    internal string CertificatePath => pfxPath;
+
+    internal RelayAccountProfile? LoadProfile()
+    {
+        if (!File.Exists(profilePath)) return null;
+        try
+        {
+            var info = new FileInfo(profilePath);
+            if (info.Length is < 2 or > 65536) return null;
+            var profile = JsonSerializer.Deserialize<RelayAccountProfile>(File.ReadAllBytes(profilePath),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (profile == null || profile.Version != 1 || string.IsNullOrWhiteSpace(profile.RelayUrl) ||
+                string.IsNullOrWhiteSpace(profile.Account) || string.IsNullOrWhiteSpace(profile.DeviceId))
+                return null;
+            if (!File.Exists(pfxPath) || !File.Exists(pwdPath)) return null;
+            return profile;
+        }
+        catch { return null; }
+    }
+
+    internal (X509Certificate2 Certificate, string DeviceId) EnsureCertificate(string commonName = "aasc-vd-device")
+    {
+        Directory.CreateDirectory(directory);
+        if (File.Exists(pfxPath) && File.Exists(pwdPath))
+        {
+            try
+            {
+                string pwd = File.ReadAllText(pwdPath, Encoding.UTF8).Trim();
+                var loaded = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, pwd, RelayDirectoryClient.TlsKeyStorageFlags);
+                if (loaded.HasPrivateKey && DateTime.UtcNow >= loaded.NotBefore.ToUniversalTime() &&
+                    DateTime.UtcNow <= loaded.NotAfter.ToUniversalTime().AddDays(-1))
+                {
+                    string fp = Convert.ToHexString(SHA256.HashData(loaded.RawData)).ToLowerInvariant();
+                    return (loaded, fp);
+                }
+                loaded.Dispose();
+            }
+            catch { /* 证书损坏或已过期时重新生成本机新证书 */ }
+        }
+        return GenerateAndSaveCertificate(commonName);
+    }
+
+    private (X509Certificate2 Certificate, string DeviceId) GenerateAndSaveCertificate(string commonName)
+    {
+        Directory.CreateDirectory(directory);
+        string safeCn = new string((commonName ?? "aasc-vd-device").Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.').Take(48).ToArray());
+        if (safeCn.Length == 0) safeCn = "aasc-vd-device";
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var req = new CertificateRequest("CN=" + safeCn, ecdsa, HashAlgorithmName.SHA256);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
+        var now = DateTimeOffset.UtcNow;
+        using var self = req.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(10));
+        string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        byte[] pfxBytes = self.Export(X509ContentType.Pfx, password);
+        WritePrivateFile(pwdPath, Encoding.UTF8.GetBytes(password));
+        WritePrivateFile(pfxPath, pfxBytes);
+        var ephemeral = X509CertificateLoader.LoadPkcs12(pfxBytes, password, RelayDirectoryClient.TlsKeyStorageFlags);
+        string fp = Convert.ToHexString(SHA256.HashData(ephemeral.RawData)).ToLowerInvariant();
+        return (ephemeral, fp);
+    }
+
+    internal async Task<RelayAccountProfile> BindWithUriAsync(RelayBindUri bind, string deviceName, CancellationToken cancel)
+    {
+        string cleanName = NormalizeDeviceName(deviceName);
+        var (cert, deviceId) = EnsureCertificate(cleanName);
+        using (cert)
+        {
+            var (_, owner) = await RelayDirectoryClient.EnrollWithTokenAsync(
+                bind.Relay, bind.Pin, cert, bind.Token, cleanName, bind.Role, cancel);
+            var profile = new RelayAccountProfile(1, bind.Relay.AbsoluteUri, bind.Pin, bind.Stun, owner, deviceId, cleanName, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+            SaveProfile(profile);
+            return profile;
+        }
+    }
+
+    internal async Task<RelayAccountProfile> BindWith2FaAsync(
+        Uri relay, string relayPin, string stunUrl, string account, string password,
+        string? totp, string? recoveryCode, string deviceName, CancellationToken cancel)
+    {
+        if (!RelayDirectoryClient.TryExtractBasePath(relay, "/devices", out _))
+            throw new ArgumentException("Relay 目录地址必须为 wss://地址[:端口][/前缀]/devices");
+        string pin = RelayBindUri.NormalizeRelayPin(relayPin, relay);
+        string cleanName = NormalizeDeviceName(deviceName);
+        var (cert, deviceId) = EnsureCertificate(cleanName);
+        using (cert)
+        {
+            var (_, owner) = await RelayDirectoryClient.EnrollAsync(
+                relay, pin, cert, account.Trim(), password, totp?.Trim(), cleanName, "controller", cancel, recoveryCode?.Trim());
+            var profile = new RelayAccountProfile(1, relay.AbsoluteUri, pin, stunUrl.Trim(), owner, deviceId, cleanName, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+            SaveProfile(profile);
+            return profile;
+        }
+    }
+
+    internal GatewayTofuStatus CheckGatewayTofu(string hostId, string gatewayFingerprint)
+    {
+        string h = hostId.Replace(":", "", StringComparison.Ordinal).ToLowerInvariant();
+        string g = gatewayFingerprint.Replace(":", "", StringComparison.Ordinal).ToLowerInvariant();
+        var profile = LoadProfile();
+        if (profile?.PinnedGateways == null || !profile.PinnedGateways.TryGetValue(h, out string? existing))
+            return GatewayTofuStatus.FirstUse;
+        return string.Equals(existing, g, StringComparison.OrdinalIgnoreCase)
+            ? GatewayTofuStatus.Trusted
+            : GatewayTofuStatus.Changed;
+    }
+
+    internal void AcceptGatewayPin(string hostId, string gatewayFingerprint)
+    {
+        var profile = LoadProfile();
+        if (profile == null) return;
+        string h = hostId.Replace(":", "", StringComparison.Ordinal).ToLowerInvariant();
+        string g = gatewayFingerprint.Replace(":", "", StringComparison.Ordinal).ToLowerInvariant();
+        var map = new Dictionary<string, string>(profile.PinnedGateways ?? new(), StringComparer.OrdinalIgnoreCase)
+        {
+            [h] = g
+        };
+        SaveProfile(profile with { PinnedGateways = map });
+    }
+
+    internal void Unbind()
+    {
+        foreach (string p in new[] { profilePath, pfxPath, pwdPath })
+        {
+            try { if (File.Exists(p)) File.Delete(p); } catch { }
+        }
+    }
+
+    private void SaveProfile(RelayAccountProfile profile)
+    {
+        Directory.CreateDirectory(directory);
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(profile, new JsonSerializerOptions { WriteIndented = true });
+        WritePrivateFile(profilePath, data);
+    }
+
+    private static string NormalizeDeviceName(string? name)
+    {
+        string cleaned = new string((name ?? "").Trim().Where(c => !char.IsControl(c)).Take(64).ToArray());
+        return cleaned.Length > 0 ? cleaned : "MyDevice";
+    }
+
+    private static void WritePrivateFile(string path, byte[] bytes)
+    {
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(tmp, bytes);
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
+            File.Move(tmp, path, true);
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+    }
+}

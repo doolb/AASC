@@ -5,6 +5,14 @@ internal sealed class VideoSampleQueue : IDisposable
 {
     internal const int MaximumFrames=64;
     internal const long MaximumBytes=64L*1024*1024;
+    private readonly bool keepPrefix;
+    private readonly int frameLimit;
+    private readonly long byteLimit;
+    internal VideoSampleQueue(int frameLimit=MaximumFrames,long byteLimit=MaximumBytes,bool keepPrefix=false)
+    {
+        if(frameLimit is <1 or >MaximumFrames||byteLimit is <1 or >MaximumBytes)throw new ArgumentOutOfRangeException();
+        this.keepPrefix=keepPrefix;this.frameLimit=frameLimit;this.byteLimit=byteLimit;
+    }
     private readonly Queue<EncodedVideoSample> frames=new();
     private readonly object gate=new();
     private bool needKey,closed;
@@ -27,13 +35,24 @@ internal sealed class VideoSampleQueue : IDisposable
             if(closed)return;
             if(needKey&&!frame.KeyFrame){dropped++;return;}
             // 有更新的关键帧时，可安全舍弃先前积压的完整参考链。
-            if(frame.KeyFrame&&frames.Count>=2)ClearLocked();
-            if(frames.Count>=MaximumFrames||frame.Data.LongLength>MaximumBytes-bytes)
+            if(frame.KeyFrame&&frames.Count>0&&(needKey||frames.Count>=2||frames.Count>=frameLimit||frame.Data.LongLength>byteLimit-bytes))ClearLocked();
+            if(frames.Count>=frameLimit||frame.Data.LongLength>byteLimit-bytes)
             {
-                ClearLocked();needKey=true;dropped++;overflows++;return;
+                // 已排队的前缀仍可独立解码。移动端保留这段前缀，避免在每个 GOP 中间冻结。
+                if(!keepPrefix)ClearLocked();
+                needKey=true;dropped++;overflows++;return;
             }
             frames.Enqueue(frame);bytes+=frame.Data.LongLength;needKey=false;
             highWater=Math.Max(highWater,frames.Count);Monitor.Pulse(gate);
+        }
+    }
+
+    // Android 解码器需要在没有新输入时继续读取已完成的输出，不能无限阻塞在队列上。
+    public bool TryTake(out EncodedVideoSample frame)
+    {
+        lock(gate){
+            if(closed||frames.Count==0){frame=null!;return false;}
+            frame=frames.Dequeue();bytes-=frame.Data.LongLength;return true;
         }
     }
 

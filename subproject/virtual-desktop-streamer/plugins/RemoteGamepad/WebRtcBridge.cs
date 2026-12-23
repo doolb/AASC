@@ -11,7 +11,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     /// <summary>每个已认证会话拥有一个 WebRTC 工作组件；媒体通过有界系统管道传入，不开放控制服务端口。</summary>
     internal sealed class WebRtcBridge : IDisposable
     {
-        private readonly Process process;
+        private readonly WorkerProcess process;
         private readonly SemaphoreSlim writing = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource stop;
         private int disposed;
@@ -20,16 +20,23 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard", string stunServer = "", int mediaUdpPort = 0)
             : this(executable,address,reply,token,bandwidth,stunServer,mediaUdpPort,false) { }
 
-        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort)
-        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true); }
+        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false)
+        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun); }
 
-        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original)
+        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false)
         {
-            string normalizedStun=OptionStore.NormalizeStun(stunServer);
+            string normalizedStun=original && allowRelayStun
+                ? OriginalReverseService.NormalizeRelayStun(stunServer)
+                : OptionStore.NormalizeStun(stunServer);
             string port=OptionStore.NormalizeMediaUdpPort(mediaUdpPort).ToString(System.Globalization.CultureInfo.InvariantCulture);
             string arguments=original
                 ? "--original-tunnel "+LocalWorker.Quote(address)+" "+port+" "+LocalWorker.Quote(normalizedStun)
                 : LocalWorker.Quote(address)+" "+LocalWorker.Quote(VirtualDesktopClient.Shared.BrowserBandwidth.Parse(bandwidth).Name)+" "+LocalWorker.Quote(normalizedStun)+" "+port;
+            if(original && turnConfig!=null) {
+                if(controller==null || controller.Length!=64 || !System.Linq.Enumerable.All(controller,Uri.IsHexDigit))
+                    throw new ArgumentException("invalid_turn_controller");
+                arguments+=" "+LocalWorker.Quote(turnConfig)+" "+controller;
+            }
             stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             try {process = LocalWorker.Start(executable, arguments);}
             catch {stop.Dispose();throw;}
@@ -42,7 +49,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     RemoteReply message;
                     using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(line)))
                         message = (RemoteReply)new DataContractJsonSerializer(typeof(RemoteReply)).ReadObject(stream)!;
-                    if (message.Type != "rtc.answer" && message.Type != "rtc.ice" && message.Type != "rtc.state" && message.Type != "rtc.stats" && message.Type != "rtc.error" && message.Type!="rtc.encoding")
+                    if (message.Type != "rtc.answer" && message.Type != "rtc.ice" && message.Type != "rtc.state" && message.Type != "rtc.stats" && message.Type != "rtc.error" && message.Type!="rtc.encoding" && message.Type!="rtc.control" && message.Type!="rtc.control.open" && message.Type!="rtc.control.closed")
                         throw new InvalidDataException("WebRTC 工作组件响应无效");
                     await reply(message).ConfigureAwait(false);
                     if (message.Type == "rtc.error") throw new IOException("WebRTC 协商或媒体失败");

@@ -192,9 +192,21 @@ Android 中文输入、长按与剪贴板 (UnifiedActivity / MainActivity / ImeE
 
     Android (ClipboardImageProvider / MainActivity / UnifiedActivity):
         ClipboardImageProvider (ContentProvider, authority=com.aasc.virtualdesktopclient.clipboard):
-            提供只读 latest.png (image/png) 供 ClipData.NewUri 跨应用粘贴
+            每次只提供当次随机地址 (image/png) 供 ClipData.NewUri 跨应用粘贴，旧地址不能指向新图
         收到 Binary 帧 4:
-            校验 PNG <=8 MiB、SHA-256 去重 -> 保存到 CacheDir/clipboard-latest.png -> 更新 ImageView 缩略图 -> 若自动同步开启或手动拉取则 ClipData.NewUri 写入 ClipboardManager
+            校验 PNG <=8 MiB、SHA-256 去重并验证解码 → 订阅或手动请求有效 → 临时新图与带来源标记的 URI 写入成功 → 更新预览及去重并退役旧图
         发送本机图片:
-            从 ClipboardManager 读取图片 URI -> BitmapFactory 解码并 Compress(Png) <=8 MiB -> 发送 Binary 帧 4
+            仅获取一次系统剪贴板 → 自动同步时跳过已标记的远端项目 → 图片 URI 仅按图像读取 → 校验尺寸、解码并压缩为 ≤8 MiB PNG → 发送 Binary 帧 4
+        发送本机文字 → 只读直接文本 → 含 URI 或 Intent 的项目不转为文本 → 检查权限、长度和邀请限制后提交
+```
+
+```text
+新建输入连接 → 保存当前代次 → 上轮缓冲及旧连接不再接受输入
+设置预编辑 → 更新本地 Editable 和组合区域，不触发远端文本
+提交文本 → 抑制本地回调并清空候选 → 仅发送本次非空提交，不按时间去掉用户有意重复的文字
+结束组合 → 读取尚未消费的候选 → 结束本机组合并清空 → 只转发一次
+删除当前候选 → 仅处理本地编辑；没有候选时转发退格
+Multiple 事件 / 普通 Editable 文本 → 接受一次，安全清空
+仅观看、释放、后台或断开 → 取消旧的输入连接和预编辑 → 迟到的提交、删除或回车不进入新会话
+专用验收包 → 向本应用输入连接传入固定中文，发送长按和取消 → 只在合成回环比对序号及按键边沿
 ```

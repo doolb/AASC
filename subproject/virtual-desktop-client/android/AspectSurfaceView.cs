@@ -9,7 +9,16 @@ internal sealed class AspectSurfaceView : SurfaceView
     private int videoWidth;
     private int videoHeight;
 
-    public AspectSurfaceView(Context context) : base(context) { }
+    public AspectSurfaceView(Context context) : base(context) { FocusableInTouchMode=true; }
+    internal Func<MotionEvent,bool>? CapturedMouse {get;set;}
+    internal Action<bool>? CaptureState {get;set;}
+    public override void OnPointerCaptureChange(bool captured)
+    {
+        base.OnPointerCaptureChange(captured);
+        CaptureState?.Invoke(captured);
+    }
+    public override bool OnCapturedPointerEvent(MotionEvent? e)=>
+        e!=null&&CapturedMouse?.Invoke(e)==true||base.OnCapturedPointerEvent(e);
 
     public void SetVideoSize(int width, int height)
     {

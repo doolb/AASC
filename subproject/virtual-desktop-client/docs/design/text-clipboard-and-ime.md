@@ -66,3 +66,9 @@
 - **WPF**：`WM_CLIPBOARDUPDATE` 与窗口激活时检测 `Clipboard.ContainsImage()`，用 `PngBitmapEncoder` 编码上传；收到宿主 Binary 帧 `4` 时用 `PngBitmapDecoder` 解码并 `Clipboard.SetImage` 写入本机；工具面板提供“发送图片 / 读取图片”按钮及状态显示。
 - **Web**：监听 `paste` 事件直接读取图片项（经 Canvas 转 PNG）发送 Binary 帧 `4`；面板提供“读取宿主图片 / 发送剪贴板图片”按钮、接收图片缩略图预览与一键“复制图片到本机”（安全上下文走 `ClipboardItem`，非安全上下文降级下载/右键复制）。
 - **Android**：新增无第三方依赖的 `ClipboardImageProvider`（`ContentProvider`，`content://com.aasc.virtualdesktopclient.clipboard/latest.png`）将收到的 PNG 写入缓存并通过 `ClipData.NewUri` 写入系统剪贴板；支持从系统剪贴板读取图片 URI 转 PNG 上传至宿主，工具面板提供读写按钮与缩略图预览。
+
+Android 插件与原协议共用的 ImeEditText 应只发送已提交的文本。拼音、尚在修改的候选和已取消的预编辑不得发送。输入法单独结束组合时提交当前内容，重复结束不重发。切换仅观看、断连、后台或失焦应使旧的输入连接失效。长按普通功能键可重复，取消或释放后停止。
+
+### Android 剪贴板与前台切换
+
+回复内容只用于本地复制，不在重新获得焦点时自动发回。手动发送仍按当前权限执行。仅直接文本可用作文本剪贴板，不以 URI 或 Intent 代替文本。图片新旧地址、缓存和验证规则见[连接隔离](clipboard-session.md)。

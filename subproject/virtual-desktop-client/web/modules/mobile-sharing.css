@@ -1,0 +1,11 @@
+#mobileViewer{border:1px solid #b8cfe6;border-radius:12px;background:#f5f9ff;padding:12px;margin:10px 0;overflow-wrap:anywhere}
+#mobileViewer p,#mobileViewer label{font-size:13px;line-height:1.65}
+#mobileViewer button{white-space:normal;margin:4px 3px 3px 0}
+#mobileToken{width:100%;font:14px ui-monospace,monospace}
+#mobileCode{display:block;font:600 24px ui-monospace,monospace;letter-spacing:.16em}
+#mobileScene{margin:8px 0}
+#mobilePicture{display:block;width:100%;height:auto;max-height:65vh;background:#111925;object-fit:contain;border-radius:8px}
+#mobileViewer:fullscreen{display:flex;flex-direction:column;align-items:center;overflow:auto;border:0;border-radius:0;width:100%;margin:0}
+#mobileViewer:fullscreen #mobilePicture{max-height:70vh;max-width:95vw}
+#mobileViewer:fullscreen>p:first-of-type{display:none}
+#mobileEnd{background:#9c2426;color:#fff}

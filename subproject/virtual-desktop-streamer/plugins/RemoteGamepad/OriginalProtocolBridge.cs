@@ -64,7 +64,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         // 原厂可能在 UDP hello 后才监听 TCP；只重试尚未建立的连接。
                         lock(gate) {
                             if(disposed)throw new ObjectDisposedException(nameof(OriginalProtocolBridge));
-                            state.Client.Close();state.Client=new TcpClient(AddressFamily.InterNetwork);
+                            state.Client.Close();state.Client=new TcpClient(AddressFamily.InterNetwork){NoDelay=true};
                         }
                         await Task.Delay(25,stop.Token).ConfigureAwait(false);
                     }
@@ -169,7 +169,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
         private sealed class StreamState
         {
-            internal TcpClient Client=new TcpClient(AddressFamily.InterNetwork);
+            // 关闭 Nagle 算法，避免本机原协议四通道键鼠/消息与视频尾包被延迟 40–200 ms。
+            internal TcpClient Client=new TcpClient(AddressFamily.InterNetwork){NoDelay=true};
             internal readonly SemaphoreSlim Writing=new SemaphoreSlim(1,1);
             internal NetworkStream? Stream;
             internal bool InputEnded,OutputEnded;

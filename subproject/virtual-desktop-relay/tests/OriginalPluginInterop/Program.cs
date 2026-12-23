@@ -6,6 +6,8 @@ using System.Text.Json;
 using Aasc.Streamer.Plugin.RemoteGamepad;
 using SIPSorcery.Net;
 
+if(args.Length==3 && args[0]=="--phone-host"){await OriginalGatewayInterop.RunPhoneHost(args[1],args[2]);return;}
+if(args.Length==3 && args[0] is "--nat-host" or "--nat-client"){await OriginalGatewayInterop.RunNat(args[0],args[1],args[2]);return;}
 if(args.Length==4 && args[0]=="--gateway-test"){await OriginalGatewayInterop.Run(args[1],args[2],args[3]);return;}
 if(args.Length!=1)throw new ArgumentException("需要 BrowserMedia 可执行文件路径");
 using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(35));

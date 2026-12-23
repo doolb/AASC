@@ -7,32 +7,74 @@ namespace Aasc.Streamer.BrowserMedia;
 /// <summary>校验绑定当前 TLS 设备及连接挑战的 Relay 短期授权。</summary>
 internal sealed class OriginalConnectionGrant : IDisposable
 {
-    private readonly RSA key;
-    private readonly string host;
-    private OriginalConnectionGrant(RSA key,string host){this.key=key;this.host=host;}
+    private readonly string path,host;
+    private readonly object gate=new();
+    private RSA[] keys=[];
+    private byte[] digest=[];
+    private bool disposed;
+    private OriginalConnectionGrant(string path,string host){this.path=path;this.host=host;}
 
     internal static OriginalConnectionGrant Load(string path,string host)
     {
-        if(!Path.IsPathFullyQualified(path) || host.Length!=64 || host.Any(c=>!Uri.IsHexDigit(c)) || host!=host.ToLowerInvariant())throw new InvalidDataException("invalid_grant_config");
-        var file=new FileInfo(path);if(!file.Exists || file.Length<1 || file.Length>16384)throw new InvalidDataException("invalid_grant_config");
-        string pem=File.ReadAllText(path);if(pem.Contains("PRIVATE KEY",StringComparison.Ordinal))throw new InvalidDataException("invalid_grant_config");
-        var rsa=RSA.Create();
-        try {rsa.ImportFromPem(pem);if(rsa.KeySize<2048 || rsa.KeySize>4096)throw new InvalidDataException("invalid_grant_config");return new OriginalConnectionGrant(rsa,host);}
-        catch {rsa.Dispose();throw;}
+        if(!Path.IsPathFullyQualified(path)||host.Length!=64||host.Any(c=>!Uri.IsHexDigit(c))||host!=host.ToLowerInvariant())
+            throw new InvalidDataException("invalid_grant_config");
+        var result=new OriginalConnectionGrant(path,host);
+        try{result.Refresh();return result;}
+        catch{result.Dispose();throw new InvalidDataException("invalid_grant_config");}
     }
 
-    internal bool Verify(string token,string controller,string challenge)
+    // 允许管理员先加入新公钥，再切换签发端，最后移除旧公钥。每次验签都核对文件，不使用上次的坏配置兜底。
+    private void Refresh()
     {
+        if(disposed||(File.GetAttributes(path)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0)
+            throw new InvalidDataException("invalid_grant_config");
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(input.Length is <1 or >16384)throw new InvalidDataException("invalid_grant_config");
+        byte[] bytes=new byte[(int)input.Length];
+        input.ReadExactly(bytes);
+        if(input.ReadByte()!=-1)throw new InvalidDataException("invalid_grant_config");
+        byte[] hash=SHA256.HashData(bytes);
+        if(hash.AsSpan().SequenceEqual(digest))return;
+        ReadOnlySpan<char> pem=Encoding.UTF8.GetString(bytes).AsSpan().TrimStart('\uFEFF').Trim();
+        var next=new List<RSA>();
+        try{
+            while(!pem.IsEmpty){
+                if(next.Count>=2||!PemEncoding.TryFind(pem,out var fields)||fields.Location.Start.Value!=0||
+                    pem[fields.Label] is not ("PUBLIC KEY" or "RSA PUBLIC KEY"))throw new InvalidDataException("invalid_grant_config");
+                var key=RSA.Create();
+                next.Add(key);
+                key.ImportFromPem(pem[fields.Location]);
+                if(key.KeySize is <2048 or >4096||(next.Count==2&&key.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(next[0].ExportSubjectPublicKeyInfo())))
+                    throw new InvalidDataException("invalid_grant_config");
+                pem=pem[fields.Location.End..].Trim();
+            }
+            if(next.Count==0)throw new InvalidDataException("invalid_grant_config");
+            foreach(var old in keys)old.Dispose();
+            keys=next.ToArray();digest=hash;next.Clear();
+        }finally{foreach(var key in next)key.Dispose();}
+    }
+
+    private bool Signed(byte[] payload,byte[] signature)
+    {
+        lock(gate){
+            Refresh();
+            return keys.Any(key=>key.VerifyData(payload,signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1));
+        }
+    }
+
+    internal bool Verify(string token,string controller,string challenge,out long expiresAt)
+    {
+        expiresAt=0;
         try {
             if(token.Length>4096)return false;string[] parts=token.Split('.');if(parts.Length!=2)return false;
             byte[] body=Decode(parts[0]),signature=Decode(parts[1]);if(body.Length>2048 || signature.Length>512)return false;
-            if(!key.VerifyData(Encoding.ASCII.GetBytes(parts[0]),signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))return false;
+            if(!Signed(Encoding.ASCII.GetBytes(parts[0]),signature))return false;
             using var doc=JsonDocument.Parse(body);var root=doc.RootElement;if(root.ValueKind!=JsonValueKind.Object)return false;
             var fields=new HashSet<string>(StringComparer.Ordinal);foreach(var item in root.EnumerateObject())if(!fields.Add(item.Name))return false;
             if(fields.Count!=7 || root.GetProperty("typ").GetString()!="aasc-original-grant-v1" || root.GetProperty("scope").GetString()!="original.control" || root.GetProperty("sub").GetString()!=controller || root.GetProperty("aud").GetString()!=host || root.GetProperty("challenge").GetString()!=challenge)return false;
             if(!root.GetProperty("iat").TryGetInt64(out long iat) || !root.GetProperty("exp").TryGetInt64(out long exp))return false;
-            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();return iat<=now+5 && iat>=now-35 && exp>now && exp>iat && exp-iat<=30;
-        } catch(Exception error) when(error is FormatException or JsonException or InvalidOperationException or KeyNotFoundException or CryptographicException){return false;}
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();expiresAt=exp;return iat<=now+5 && iat>=now-35 && exp>now && exp>iat && exp-iat<=30;
+        } catch(Exception error) when(error is FormatException or JsonException or InvalidOperationException or KeyNotFoundException or CryptographicException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException){return false;}
     }
 
     internal static string Encode(byte[] bytes)=>Convert.ToBase64String(bytes).TrimEnd('=').Replace('+','-').Replace('/','_');
@@ -42,5 +84,8 @@ internal sealed class OriginalConnectionGrant : IDisposable
         string padded=value.Replace('-','+').Replace('_','/');padded=padded.PadRight((padded.Length+3)/4*4,'=');
         byte[] bytes=Convert.FromBase64String(padded);if(Encode(bytes)!=value)throw new FormatException();return bytes;
     }
-    public void Dispose()=>key.Dispose();
+    public void Dispose()
+    {
+        lock(gate){disposed=true;foreach(var key in keys)key.Dispose();keys=[];}
+    }
 }

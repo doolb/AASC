@@ -18,3 +18,243 @@ WPF 原有入口 = 未选择反向 Relay → 按旧规则验证宿主 IPv4 与�
 Android 聚合入口 = 用户选择 PFX + 会话内输入密码与受信指纹 → 内存加载证书 → 认证网关和可选 Relay → 动态端点适配原生发现、hello 及四路 TCP → MediaCodec/AudioTrack 原窗口播放 → 退出回收证书与套接字
 Android 旧直连 = 原有入口 + 原有 UDP/TCP 端口 → 不使用新凭证、不依赖 Relay/STUN → 原生命周期和输入处理
 ```
+
+## Android 与 WPF 聚合设置
+
+```text
+进入聚合表单 = 有原厂账号 → 允许地址为空 → 只在有效地址时更新原有直连偏好
+普通连接 = 核验宿主 IPv4 → 使用原直连或直接聚合网关
+反向连接 = 显式选择 → 以回环地址适配原厂客户端 → 强制有效网关证书名称、WSS /devices、目录指纹与宿主身份
+聚合设置 = 快照地址、网关端口与指纹、目录三元组及 STUN → 校验后加载 PFX → 证书交给原有隧道
+取消准备 = 断开、离开或失去有效 Surface → 取消读取、清理敏感缓冲及证书 → 不启动会话
+反向统计 = 跳过回环 ICMP → 上报空 RTT，保留实际帧统计
+```
+
+```text
+构建 Android = 默认原包名及 provider → 显式 VdTestProfile 才设包名 .validation 与对应剪贴板 authority → 核对清单及签名 → 空闲时独立安装
+```
+
+```text
+路径 = 读取 NominatedEntry → 未确定时报未知 → 任一候选为 relay 则标记 TURN，否则为 UDP 直达 → 与信令模式分别显示
+```
+
+```text
+诊断 = 仅在显式提供回调时报告候选类型、协商阶段、已知错误类别 → 不记录原始候选、令牌或 SDP
+```
+
+```text
+准备 ICE = 先通过网关认证 → 首先只协商直达 → 仅允许回退且已认证的 ICE 协商超时时释放第一条路由 → 新建反向配对并重新认证 → RelayTurnClient 请求绑定当前配对的临时服务器 → 第二次仅启用 TURN 候选
+发送 offer = 仅回退时发送允许中转标志，不转发凭证 → ICE 自行选择可达候选对 → 显示实际类型
+```
+
+```text
+尝试 = 直达 → 已收到应答但候选协商超时则销毁原会话 → 若允许则新建路由申请中转 → 若目录显式允许同址 TCP，UDP 中转协商超时再申请一次 TCP
+错误 = 用户取消、证书异常、授权拒绝、其他信令异常直接结束 → 仅交付后的故障通知当前播放器
+```
+
+```text
+验收构建 = 独立标识 + 剪贴板自动同步缺省关闭 → 指定 mediaOnly 只走直连 → 初次解码提交、每 60 次提交与首次有效音频写入记录计数
+正式构建 = 忽略验收探针参数 → 保留原运行行为
+```
+
+```text
+网关授权 = mTLS 名单 + 凭证验签 + 当前挑战 + 控制端与宿主 + 有效期
+若设 relayWatchFile = 核对配置路径、证书和宿主指纹 → mTLS /grants/watch → 只发控制端指纹 → 收到授权后才连本机插件
+目录监听 = 限定宿主角色、配额和首包时限 → 检查当前配对 → 每 4 秒重新验证并发送存活 → 换证、移除、降级立即关闭匹配监听
+宿主监听 = 等待存活最长 12 秒 → 任意异常、取消或超时终止媒体与信令 → 释放端口
+若只设签名 = 旧凭证剩余时间内发随机挑战 → 客户端核对会话后向原目录请求新的凭证 → 网关只消耗当前待答挑战 → 重新计时，逾期断开
+纯本机名单 = 不使用目录凭证或监听 → 仍校验证书当前有效且只允许原协议通道
+客户端已设目录但没有网关挑战 = 拒绝降级；仅本地名单且未选目录 = 保留原流程
+```
+
+## 分项操作授权伪代码
+
+```text
+策略 = 从本机私有目录读有界 JSON → 校验版本、标识、SHA-256 格式、过期时间、作用域和唯一性 → 快照
+连接 = 按前缀区分委派令牌与历史认证 → 委派仅接受 v2，校验摘要与有效期 → 其他连接按管理凭证和兼容策略 → 失败统一拒绝
+能力 = 实际能力与授权范围求交 → 连接初始化仅发送允许的配置和反馈 → 每项请求按类型及 scope 映射所需权限 → 缺少权限返回 operation.error
+撤销 = 每秒核对存储和截止时间 → 撤销、换证或策略变更关闭受影响连接 → 现有清理流程释放按键、影音与观察者
+错误日志 = 固定阶段、时间戳、错误类型 → 禁止输出原消息、异常正文与认证材料
+目录 = 显示宿主在线状态、可见范围与控制授权 → 只读不得代填控制目标 → 连接仍须独立认证
+```
+
+```text
+目录请求 → 只启动一次 10 秒计时，依次标记建立连接 / 发送 / 接收
+若父令牌取消 → 保持取消语义；若自己的预算耗尽 → 安全的目录阶段超时
+聚合启动 → 保留 20 秒总预算；报告配对 / 网关 / 挑战与验证 / 准备媒体与信令 / ICE / 发现就绪
+超时 → 优先保留后台已记录的原始错误，其余根据固定阶段生成提示；用户主动停止不报告网络超时
+后台任务 → 分类信令、候选、发现和固定通道名，失败只报告阶段、经过毫秒和类型
+续验 → 只向指定目录申请一次，记录安全的超时阶段，失败交给原终止流程
+```
+
+## ADB 真机独立版
+
+```text
+脚本 → 显式核对测试目标与时段，检查手机空闲 → 本地随机回环端口与挑战 → 独立包私有一次性标记 → 确认内屏本次活动
+活动 → 安全显示，读取私有标记后立即删除，发随机挑战 → 仅在有效期内接收本轮授权账号（内存）和有限的测试模式
+会话 → 禁止辅助功能与其他输入 → 复用原协议直连 → 首帧后统计视频提交与已写 PCM 字节、非零情况和播放头，脚本另查当前图层的实际呈现时间戳
+允许微移且处于前台 → 原协议一对水平相对事件，无按键与文字，归还输入；不代表宿主实际移动已确认
+停止 → 先关本次连接，等待 Released，再按本次约定验证一次重连；失焦、超时、触摸、脚本中断直接释放，不自动重试
+结束 → 关闭独立包本次活动、仅回收本次标记与端口，回原桌面，按系统原设定自然熄屏
+```
+
+```text
+InputBridge 验收计数 → 真实发送返回时若水平或垂直位移非零才递增，立即清空累计量；不记录坐标和输入内容
+```
+
+```text
+脚本核对专用包 / 设备空闲 / LAN 路由 → 临时目录生成仅本轮有效的服务与设备身份 → 在独立网络及进程空间启动目录、插件和五个模拟服务
+外层只在连接手机的本机私网 IP 分配临时 TCP 网关、目录与 UDP 媒体端口 → 按手机私网 IP 过滤 → 转交隔离环境；固定服务端口不得监听真实网卡
+ADB 反转单个随机回环端口 → 向独立包私有文件传入一次性随机挑战和回环端口 → 经挑战在内存接收临时证书、网关和目录指纹、目标以及端口
+先测错误网关指纹不可进入媒体 → 使用生产表单解析和聚合连接，直接有地址、反向留空 → 认证后核对实际候选为手机到测试机
+每轮回环 UDP 发现 / hello → 并行四路 TCP 等待就绪 → 随机回声比对与半关闭 → 回收端口 → 再建连接
+失焦、干预、超时、协议失败 → 取消回收，日志只留阶段、错误类别和计数，不记录证书、账号、明文或协议正文
+结束 → 退出专用包，核对桌面与临时转发收回、命名空间关闭，仅清理本次随机测试目录
+```
+
+```text
+已经连接 + ICE disconnected → 标记暂时检查中 → 保持底层保活、原信令和授权续验，队列仍有界
+同一连接恢复 connected → 清除暂失标记，返回真实路径 → 既有通道继续传输，不重复创建会话
+ICE failed / closed 或信令、数据通道错误 / 撤权 / 主动取消 → 立即执行已有一次性失败和回收逻辑，不等待保活
+隔离双 NAT → 发现和 hello 后仅阻断两端 UDP，超过暂失阈值后恢复 → 两侧重回 connected → 原会话四路逐字节与半关闭
+同样阻断直至失败 → 确认主动结束且本机适配端口回收
+```
+
+```text
+测试标记区分普通、手动中转和限制 UDP，测试机临时生成 TURN 密钥，只在隔离空间开通白名单与回退
+手动 → 反向直达 → 用 TunnelReconnect 一次性取出连接凭证强制 TURN UDP → 再重建直达
+自动 → 同一手机的直达及 TURN UDP 数据报只计数后丢弃 → 分别触发 ICE 超时 → 授权 TURN TCP → 验证选择的中转端点、服务端交换字节和四路回声
+保留真实目录、网关、认证、权限、媒体连接与旧回归，测试机和手机网络设置保持不变
+```
+
+```text
+普通直连 + 空地址 → 留在设备页提示；有账号选择聚合 → 地址允许为空，传到聚合页但不自动连接
+进入聚合页 → 反向及授权中转默认关，取消反向或取消允许中转时清除强制标记
+开始尝试 → 读取本次口令并清空输入框 → 再校验必填项与地址、证书名称、两个指纹、目标、PFX 选择
+地址 / 设置 / 证书无效 → 返回提示，不建立任何网络连接
+离开页面、断开、后台 → 取消准备，清除输入框，并保持既有持久设备记录不变
+仅限独立包 → 私有一次性标记 → 依次进入两页验证，不打开系统选档器，不触发真实主机访问
+```
+
+```text
+mTLS 目录列表 → 解析可选 expiresAt Unix 秒 → 已到期和异常时间不进入候选 → 其余显示本地有效期
+无截止沿用原有名称与访问等级 → 实际申请仍由目录和宿主核验，不把界面判断当授权
+```
+
+## 同域名路径前缀与公网 CA 校验（Relay 443 反代兼容）
+
+```text
+路径前缀校验 TryExtractBasePath(url, suffix) =
+  仅接受 wss，且无 query/fragment/userinfo
+  若 url.AbsolutePath == suffix → basePath = ""
+  否则若 url.AbsolutePath 以 suffix 结尾，且前缀严格匹配 ^/[a-z0-9][a-z0-9_-]{0,31}$ → basePath = 前缀（如 /vd-relay）
+  其余多段路径、路径穿越或非法字符一律拒绝
+
+端点派生 DeriveEndpoint(source, knownSuffix, targetSuffix) =
+  提取 source 的 basePath → 构造同主机同端口（默认 443 省略端口）且路径为 basePath + targetSuffix 的 WSS URI
+  - RelayDirectoryClient: /devices 或 /enroll → 支持 /vd-relay/devices、/vd-relay/enroll
+  - RelayWebSocketStream: {basePath}/devices → 派生 {basePath}/rendezvous/controller
+  - RelayTurnClient: {basePath}/devices 或 {basePath}/rendezvous/host → 派生 {basePath}/rendezvous/ice
+  - TunnelSettings: 支持 {basePath}/devices；目录指纹接受 64 位 SHA-256 或（仅公网域名）显式 "ca"
+
+跨平台 TLS 证书加载标志 RelayDirectoryClient.TlsKeyStorageFlags =
+  Windows（Schannel 不支持 EphemeralKeySet）→ X509KeyStorageFlags.UserKeySet（非持久化，Dispose 自动释放临时密钥容器）
+  Linux / Android（OpenSSL / BoringSSL）→ X509KeyStorageFlags.EphemeralKeySet
+```
+
+## 独立「连接公网」页签、扫码一次性绑定与本机证书管理
+
+```text
+一次性绑定码解析 RelayBindUri.Parse(text) =
+  仅接受 aasc-bind://v1?relay=...&pin=...&stun=...&token=...
+  校验 relay 通过 TryExtractBasePath("/devices")、pin 为公网域名 "ca" 或 64 位十六进制、token 为 32–128 位 base64url、可选 stun 合法
+
+本机公网身份存储 RelayAccountStore(dir) =
+  EnsureCertificate() → 若私有目录不存在 device.pfx/secret，则本机生成 ECDSA P-256 自签 X.509 证书（10 年有效期）与 32 字节随机密码，按平台私有保护写盘（Windows DPAPI CurrentUser / Android App 私有文件 0600），严禁保存账号口令或 2FA 码
+  BindWithTokenAsync(bindUri, deviceName) → 调用 RelayDirectoryClient.EnrollWithTokenAsync → 成功保存 profile.json（relayUrl, relayPin, stunUrl, account, deviceId, deviceName）
+  BindWithPasswordAsync(...) → 调用 RelayDirectoryClient.EnrollAsync → 立即清空口令/动态码并保存 profile.json
+  CheckOrPinGateway(hostId, gatewayFingerprint) → 本地 TOFU 记录，首次记录，变更时返回变更提示由用户显式确认后才更新
+  Unbind() → 删除 profile.json、TOFU 与本地 device.pfx/secret
+
+Android 独立「连接公网」页签 =
+  UnifiedActivity 底部三页签：设备 | 连接公网 | 远控
+  切入「连接公网」时：
+    若未绑定 → 展示「扫码绑定本机」（点击才申请 CAMERA 权限并启动 QrScanActivity）、
+               「粘贴绑定码」与折叠的「账号口令 + 2FA 手动绑定」表单
+    QrScanActivity = 持有 Camera2 回调强引用 + cameraOpening 防重入守卫 → 查询 ScalerStreamConfigurationMap 选设备支持的 Yuv420888 分辨率 → 使用 API 28+ SessionConfiguration + OutputConfiguration 启动预览与 4 帧缓冲 ImageReader → AcquireLatestImage 全程 try/catch 保护 → ZXing.Net TRY_HARDER 同时尝试正色与反色（兼容深色/浅色终端）解码 aasc-bind://v1?...
+    若已绑定 → 自动加载本机证书并发起 RelayDirectoryClient.ListAsync 刷新同账号电脑列表
+    点击在线电脑 → 校验 TOFU 网关指纹 → 通过 Intent 传入 Relay 一键模式拉起 MainActivity 自动建立反向 UDP 聚合（AllowTurn=true）；原厂 Streamer 账号可选留空，留空时由 OriginalTunnelClient 解析 gateway.ready.account（ResolvedAccount）自动完成原厂发现与握手
+
+WPF 独立「连接公网」页签 =
+  NativeVideoWindow 提供独立「连接公网」视图页签，切入时自动检测绑定并刷新公网电脑列表，支持粘贴绑定码/手动 2FA 绑定、刷新、解绑及一键连接所选公网电脑；原厂 Streamer 账户可选留空，留空时使用 OriginalTunnelClient.ResolvedAccount 自动握手
+
+LocalDiscovery.FindAsync(net, address, token, destinationPort = 38850, cancel) =
+  Validate(net)
+  构造原厂 RSA/AES 发现请求报文 request（进程内锁保护静态 _token 字段）
+  socket = new UdpClient(new IPEndPoint(IPAddress.IsLoopback(address) ? IPAddress.Loopback : IPAddress.Any, 0))
+  timeout = CreateLinkedTokenSource(cancel), CancelAfter(8000ms)
+  同步发送首次 request 到 (address, destinationPort)，再启动后台重发任务（1500ms、3000ms 最多追加 2 次，共 3 次），收到响应或超时即停止
+  循环 ReceiveAsync(timeout):
+    过滤 RemoteEndPoint.Address == address 且长度 > 128
+    RSA-OAEP 解密 48 字节 AES Key/IV → AesStream + DataContractSerializer 反序列化 Computer
+    写入 Computer.UdpEndPoint = response.RemoteEndPoint 并返回
+
+Android DirectSession.RunCoreAsync 聚合发现与四路建连 =
+  若 tunnel != null:
+    address = IPAddress.Loopback
+    effectiveAccount 留空时回退 tunnel.ResolvedAccount
+  无论直连还是聚合，统一调用：
+    computer = await LocalDiscovery.FindAsync(net, address, token, tunnel?.DiscoveryPort ?? 38850, stop.Token)
+  若 computer == null:
+    抛出 IOException（直连："未找到 Streamer"，聚合："聚合隧道已通但未找到 Streamer"）
+  发 17 字节 hello 时，若 IPAddress.IsLoopback(endpoint.Address) 则绑定 (IPAddress.Loopback, 0)
+  四路 TCP（Messaging / Video / Audio / Input）统一并行调用 LocalPeer.ConnectAsync：
+    目标端口为 tunnel?.Port(name) ?? 默认固定端口（38810/38830/38840/38820）
+    先并行发起四路连接再发一次 hello（与 WPF DirectRemoteSession 保持一致），聚合模式再等待 tunnel.WaitForTcpAsync(stop.Token)
+
+OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
+  LocalPeer.ConnectAsync 建连后显式设置 client.NoDelay = true
+  OriginalTunnelClient:
+    通道入站有界容量：Video=2048，Audio=512，Messaging/Input/Discovery=256（拒绝无界缓冲，覆盖公网 SCTP 重传突发与高码率 IDR 关键帧）
+    TuneSctpLowLatency（首次进入 connected 或首个通道注册时一次性执行，反射字段不存在或异常时静默跳过）：
+      路径：peer.sctp.RTCSctpAssociation → SctpAssociation._dataSender (SctpDataSender)
+      _burstPeriodMilliseconds = 2、_rtoMinimumMilliseconds = 200、_rtoInitialMilliseconds = 400、初始 _congestionWindow < 65536 时抬升至 65536
+    RunTcp 接入本机回环 TCP 后设置 client.NoDelay = true 与 SendBufferSize = 1 MiB
+    SendChannel 出站背压等待：bufferedAmount > 256 KiB 时按 1 ms 轮询等待，最多 10 秒超时
+    onconnectionstatechange 收到 failed 时：
+      若 phase == 0 且 attempt == Direct 且 CanFallback == true 且已收到 rtc.answer → 以 IceTimeout("直达 ICE 协商失败") 触发自动回退 TURN
+      否则按原逻辑 Fail(IOException("UDP 聚合连接已断开"))
+  DirectSession / DirectRemoteSession MeasuredBandwidth:
+    tunnel == null → 100_000_000 (100 Mbps)
+    tunnel != null 且 !tunnel.Relayed → 16_000_000 (16 Mbps)
+    tunnel != null 且 tunnel.Relayed → 8_000_000 (8 Mbps)
+  Android DirectSession 低延迟解码与渲染:
+    OnFormat 配置 MediaCodec:
+      始终设置 MediaFormat.KeyPriority = 0（实时解码优先级）
+      若 OperatingSystem.IsAndroidVersionAtLeast(30) 且 decoder.CodecInfo.GetCapabilitiesForType(mime).IsFeatureSupported(FeatureLowLatency):
+        尝试设置 MediaFormat.KeyLowLatency = 1 并 Configure；若厂商解码器抛异常则 decoder.Reset() 并回退仅带 KeyPriority = 0 的标准 Configure
+    OnVideo 时间戳采集:
+      先完成 Stream.ReadExactly(bytes) 接收完整帧体，再采集 queuedTicks = Stopwatch.GetTimestamp() 传入 videoClock.Next(queuedTicks) 与 QueueInputBuffer，确保解码耗时不混入网络收帧时间；同时更新 lastQueuedTicks 并释放 frameSignal
+    RenderAsync:
+      每次循环排空所有 DequeueOutputBuffer(info, 0) >= 0 的就绪输出帧
+      活跃等待策略：若距 lastQueuedTicks 不超过 25 ms（或本轮刚排空出帧），异步等待 frameSignal 至多 1 ms；空闲时等待至多 5 ms 兜底
+
+Android DirectSession 真实错误透出 =
+  OriginalTunnelClient 失败回调与 Listen 接收回调触发 stop.Cancel() 前，通过 Interlocked.CompareExchange 写入首个 failureReason
+  RunAsync 捕获 OperationCanceledException 时，若 !disposed 且 failureReason != null → 优先抛出 failureReason（不再显示 "A task was canceled."）
+
+隧道 RTT 探针与 APK 帧延迟指标 =
+  OriginalTunnelClient:
+    Discovery 通道就绪后启动后台 ProbeRttLoop：每秒向 Discovery DataChannel 发送 9 字节帧 [4, LittleEndian(Stopwatch.GetTimestamp())]
+    Discovery 通道 onmessage 收到 bytes.Length == 9 && bytes[0] == 5（Pong）时：
+      直接用单调时钟计算 (Stopwatch.GetTimestamp() - sentTicks) * 1000.0 / Stopwatch.Frequency，过滤异常值（0..60000 ms），更新 TunnelRttMs（不进入 Discovery UDP 队列）
+  PerformanceMonitor:
+    支持可选外部 RTT 读取回调 rttProvider（聚合模式优先返回 tunnel.TunnelRttMs，直连沿用 ICMP Ping）
+    新增 AddEncodeTime(double encodeMs)，1 秒统计窗口输出均值 encodeMs（同步保留原有 decodeMs、fps、rtt、mbps）
+  DirectSession / MainActivity:
+    OnVideo(Metadata) 读取 FrameMetadata.EncodeTime（合理范围 0..500 ms）传给 monitor.AddEncodeTime
+    MainActivity metricsView 显示：
+      第 1 行："{codec} · {fps:F1} fps · 帧延迟 {frameLatency}（编码 {enc} · 网络 {net} · 解码 {dec}）"
+        其中单向网络 = rtt / 2.0，帧延迟 = 编码 + 单向网络 + 解码（任一关键项未知时按已有项标注或显示未知）
+      第 2 行："{route} · 网络 RTT {rtt} · 码率 {mbps:F1} Mbps"
+```

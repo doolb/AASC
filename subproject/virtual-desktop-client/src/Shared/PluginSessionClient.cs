@@ -12,6 +12,10 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     private readonly SemaphoreSlim send = new(1,1);
     private readonly CancellationTokenSource stop = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource waiting=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<string> challengeReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private string? approvalId;
+    private int approvalPolls;
     private Task? pump, heartbeat;
     public Action<ReadOnlyMemory<byte>>? Video { get; set; }
     public Action<ReadOnlyMemory<byte>>? Audio { get; set; }
@@ -21,7 +25,10 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     public Action<float,float>? Feedback { get; set; }
     public Action<string>? Status { get; set; }
     public Action<Exception>? Failed { get; set; }
+    // 握手成功不会因收到关闭帧而撤销。连接已关闭时，旧界面只能清理本地控件。
+    internal bool Ready=>ready.Task.IsCompletedSuccessfully&&!stop.IsCancellationRequested&&socket.State==WebSocketState.Open;
     public long BytesReceived { get; private set; }
+    internal FileTransferClient? Files {get;private set;}
     private int disposing;
     private readonly ConcurrentDictionary<string,TaskCompletionSource> barriers=new();
     public JsonElement Capabilities { get; private set; }
@@ -31,24 +38,65 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);
+        Status?.Invoke("正在建立插件连接…");
+        try{await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
+        catch(OperationCanceledException)when(!stop.IsCancellationRequested){throw new TimeoutException("连接插件端口超时");}
+        Status?.Invoke("已连接插件端口，正在等待认证…");
         pump=ReceiveAsync();
         await SendAsync(new { type="session.authenticate",protocol=2,token });
-        await ready.Task.WaitAsync(TimeSpan.FromSeconds(8),stop.Token);
+        try{
+            await Task.WhenAny(ready.Task,waiting.Task).WaitAsync(TimeSpan.FromSeconds(8),stop.Token);
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(35),stop.Token);
+        }catch(TimeoutException){throw new TimeoutException(waiting.Task.IsCompleted?"宿主未及时确认，请重新申请":"等待插件认证结果超时");}
         if(startVideo)await SendAsync(new { type="video.start" });
         heartbeat=Task.Run(async()=>{
-            try { while(!stop.IsCancellationRequested){await Task.Delay(5000,stop.Token);await SendAsync(new{type="session.ping"});} }
+            try {
+                while(Ready){
+                    await Task.Delay(5000,stop.Token);
+                    if(Ready)await SendAsync(new{type="session.ping"});
+                }
+            }
             catch(OperationCanceledException) { }
-            catch(Exception ex) { if(!stop.IsCancellationRequested)Failed?.Invoke(ex); }
+            catch(Exception ex) { if(!stop.IsCancellationRequested&&ready.Task.IsCompletedSuccessfully)Failed?.Invoke(ex); }
+        });
+    }
+
+    /// <summary>使用 Relay 短期细粒度凭证建立插件 v2 会话，凭证由调用方按挑战动态签发、仅驻留内存不落盘。</summary>
+    public async Task ConnectWithRelayGrantAsync(string address,int port,Func<string,CancellationToken,Task<string>> obtainGrant,bool startVideo=true)
+    {
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        Status?.Invoke("正在建立插件连接并申请挑战…");
+        try{await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
+        catch(OperationCanceledException)when(!stop.IsCancellationRequested){throw new TimeoutException("连接插件端口超时");}
+        pump=ReceiveAsync();
+        await SendAsync(new{type="session.challenge",protocol=2});
+        string challenge;
+        try{challenge=await challengeReady.Task.WaitAsync(TimeSpan.FromSeconds(5),stop.Token);}
+        catch(TimeoutException){throw new TimeoutException("等待宿主认证挑战超时");}
+        string grantToken=await obtainGrant(challenge,stop.Token);
+        await SendAsync(new{type="session.authenticate",protocol=2,kind="relay.grant",token=grantToken});
+        try{
+            await Task.WhenAny(ready.Task,waiting.Task).WaitAsync(TimeSpan.FromSeconds(8),stop.Token);
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(35),stop.Token);
+        }catch(TimeoutException){throw new TimeoutException(waiting.Task.IsCompleted?"宿主未及时确认，请重新申请":"等待插件认证结果超时");}
+        if(startVideo)await SendAsync(new{type="video.start"});
+        heartbeat=Task.Run(async()=>{
+            try{
+                while(Ready){
+                    await Task.Delay(5000,stop.Token);
+                    if(Ready)await SendAsync(new{type="session.ping"});
+                }
+            }
+            catch(OperationCanceledException){}
+            catch(Exception ex){if(!stop.IsCancellationRequested&&ready.Task.IsCompletedSuccessfully)Failed?.Invoke(ex);}
         });
     }
 
     public async Task SendAsync(object value)
     {
         var data=JsonSerializer.SerializeToUtf8Bytes(value);
-        await send.WaitAsync(stop.Token);
-        try { await socket.SendAsync(data,WebSocketMessageType.Text,true,stop.Token); }
-        finally { send.Release(); }
+        await SendFrameAsync(data,WebSocketMessageType.Text);
     }
 
     public async Task SendBinaryAsync(byte kind,ReadOnlyMemory<byte> payload)
@@ -56,8 +104,17 @@ internal sealed class PluginSessionClient : IAsyncDisposable
         var framed=new byte[payload.Length+1];
         framed[0]=kind;
         payload.Span.CopyTo(framed.AsSpan(1));
+        await SendFrameAsync(framed,WebSocketMessageType.Binary);
+    }
+
+    private async Task SendFrameAsync(ReadOnlyMemory<byte> frame,WebSocketMessageType type)
+    {
         await send.WaitAsync(stop.Token);
-        try { await socket.SendAsync(framed,WebSocketMessageType.Binary,true,stop.Token); }
+        try {
+            // 排队期间对端可能已请求关闭。握手也经过这里，须检查传输状态而不依赖业务就绪。
+            if(socket.State!=WebSocketState.Open)throw new IOException("插件连接已关闭");
+            await socket.SendAsync(frame,type,true,stop.Token);
+        }
         finally { send.Release(); }
     }
 
@@ -84,25 +141,53 @@ internal sealed class PluginSessionClient : IAsyncDisposable
                 }while(!part.EndOfMessage);
                 var bytes=message.ToArray();BytesReceived+=bytes.Length;
                 if(part.MessageType==WebSocketMessageType.Binary) {
-                    if(bytes.Length<1)continue;
+                    if(bytes.Length<1||!ready.Task.IsCompletedSuccessfully)continue;
                     var payload=bytes.AsMemory(1);
                     switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break;case 4:ClipboardImage?.Invoke(payload);break; }
                     continue;
                 }
                 using var json=JsonDocument.Parse(bytes);var root=json.RootElement;
+                if(!ready.Task.IsCompleted&&root.GetProperty("type").GetString()=="session.challenge.ready"){
+                    string? challenge=root.TryGetProperty("data",out var challengeEl)&&challengeEl.ValueKind==JsonValueKind.String?challengeEl.GetString():null;
+                    if(string.IsNullOrEmpty(challenge)||challenge!.Length!=43)throw new InvalidDataException("无效认证挑战");
+                    challengeReady.TrySetResult(challenge);
+                    continue;
+                }
+                if(!ready.Task.IsCompleted&&root.GetProperty("type").GetString()=="session.pending"){
+                    string? id=root.GetProperty("id").GetString();
+                    if(!Guid.TryParseExact(id,"N",out _)||approvalId!=null&&approvalId!=id||++approvalPolls>80)
+                        throw new InvalidDataException("无效协助申请");
+                    approvalId=id;
+                    if(waiting.TrySetResult())Status?.Invoke("正在等待宿主同意，30 秒内可取消");
+                    await SendAsync(new{type="assist.wait",id});
+                    continue;
+                }
+                if(!ready.Task.IsCompletedSuccessfully&&root.GetProperty("type").GetString() is not ("session.ready" or "session.error"))continue;
                 if(root.TryGetProperty("type",out var kind)&&kind.GetString()=="config.current" &&
                     (!root.TryGetProperty("scope",out var scope)||scope.ValueKind==JsonValueKind.Null||scope.GetString()=="network.ice") &&
                     root.TryGetProperty("data",out var configData)&&configData.ValueKind==JsonValueKind.String) {
                     using var config=JsonDocument.Parse(configData.GetString()??"{}");
                     if(config.RootElement.TryGetProperty("stunServer",out var stun)&&stun.ValueKind==JsonValueKind.String)StunServer=stun.GetString()??"";
                 }
+                if(Files?.Receive(root)==true)continue;
+                if(kind.GetString()=="session.ready"){
+                    if(ready.Task.IsCompleted)throw new InvalidDataException("重复的插件认证回执");
+                    Capabilities=root.Clone();
+                    Files=new FileTransferClient(Capabilities,SendAsync);
+                }
                 // JsonDocument离开本次循环即释放；界面回调可异步切回主线程，必须传递独立快照。
                 Message?.Invoke(root.Clone());
                 switch(root.GetProperty("type").GetString()) {
                     case "session.pong":if(root.TryGetProperty("id",out var id)&&id.GetString() is {} key&&barriers.TryRemove(key,out var barrier))barrier.TrySetResult();break;
-                    case "session.ready":Capabilities=root.Clone();ready.TrySetResult();break;
-                    case "session.error":throw new IOException("插件返回："+root.GetProperty("error").GetString());
-                    case "operation.error":Status?.Invoke("操作失败："+root.GetProperty("error").GetString());break;
+                    case "session.ready":ready.TrySetResult();break;
+                    case "session.error":throw new IOException(root.GetProperty("error").GetString() switch{
+                        "assistance_release_failed"=>"旧连接未能释放操作，本次接管已拒绝",
+                        "assistance_offline"=>"宿主未开启协助或接待页已离开前台",
+                        "assistance_denied"=>"宿主拒绝了本次协助申请","assistance_timeout"=>"协助确认超时，请重新申请",
+                        "assistance_cancelled"=>"协助已取消","assistance_busy"=>"宿主正在接受其他协助，请稍后重试",
+                        "unauthorized"=>"认证未通过，请检查令牌和授权有效期",_=>"插件未能建立会话"
+                    });
+                    case "operation.error":if(root.TryGetProperty("id",out var operationId)&&operationId.GetString()?.StartsWith("quick-",StringComparison.Ordinal)==true)break;Status?.Invoke("操作失败："+root.GetProperty("error").GetString());break;
                     case "video.pending":Status?.Invoke("正在连接宿主视频…");break;
                     case "video.ready":Status?.Invoke("宿主视频已连接，使用原生播放");break;
                     case "input.feedback":
@@ -114,17 +199,19 @@ internal sealed class PluginSessionClient : IAsyncDisposable
                 }
             }
         }catch(Exception ex) {
+            Files?.Stop();
             ready.TrySetException(ex);
-            if(!stop.IsCancellationRequested)Failed?.Invoke(ex);
+            if(!stop.IsCancellationRequested&&ready.Task.IsCompletedSuccessfully)Failed?.Invoke(ex);
         }
     }
 
     public async ValueTask DisposeAsync()
     {
         if(Interlocked.Exchange(ref disposing,1)!=0)return;
+        Files?.Stop();
         try {
             using var timeout=new CancellationTokenSource(1500);
-            if(socket.State==WebSocketState.Open) {
+            if(Ready) {
                 await SendAsync(new{type="input.release"}).WaitAsync(timeout.Token);
                 await SendAsync(new{type="video.stop"}).WaitAsync(timeout.Token);
                 await SendAsync(new{type="audio.stop"}).WaitAsync(timeout.Token);

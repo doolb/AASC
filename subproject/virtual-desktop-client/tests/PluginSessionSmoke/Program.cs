@@ -5,6 +5,47 @@ using System.Text.Json;
 using System.Collections.Concurrent;
 using VirtualDesktopClient.Shared;
 
+if(args.SequenceEqual(new[]{"--security-client"})){
+    await SessionSecurityChecks.Interop();return;
+}
+if(args.SequenceEqual(new[]{"--display-client"})){
+    await SessionDisplayChecks.Interop();return;
+}
+if(args.SequenceEqual(new[]{"--annotation-client"})){
+    await AnnotationChecks.Interop();return;
+}
+if(args.SequenceEqual(new[]{"--mobile-publisher"})){
+    await MobileShareChecks.Run();return;
+}
+if(args.SequenceEqual(new[]{"--assistance-client"})){
+    await AssistanceClientChecks.Run();return;
+}
+if(args.SequenceEqual(new[]{"--file-client"})){
+    await FileClientChecks.Run();return;
+}
+await SessionSecurityChecks.Run();
+await SessionDisplayChecks.Run();
+AnnotationChecks.Run();
+TabletChecks.Run();
+{
+    long now=0;
+    var noPacket=new VideoStartup(()=>now);
+    now=41000;Check(noPacket.Expired()==null,"尚未开始播放");
+    noPacket.Start();now+=39999;Check(noPacket.Expired()==null,"首包计时不提前");
+    now++;Check(noPacket.Expired()!.Contains("未收到视频数据")&&noPacket.Expired()==null,"首包只超时一次");
+    var noFrame=new VideoStartup(()=>now);noFrame.Start();now+=39000;noFrame.Data();
+    now+=14999;noFrame.Data();Check(noFrame.Expired()==null,"首包后独立等待首帧");
+    now++;Check(noFrame.Expired()!.Contains("未输出首帧"),"后续数据不得延长首帧期限");
+    var early=new VideoStartup(()=>now);early.Data();early.Frame();early.Start();now+=90000;
+    Check(early.Expired()==null,"提前出画时不触发过期");
+}
+ShortcutEditorChecks.Run();
+TunnelSettingsChecks.Run();
+await DeviceLibraryChecks.Run();
+Check(!ClientUi.CanInput(JsonSerializer.SerializeToElement(new{input=true,access=new[]{"media"}})),"只观看错误允许输入");
+Check(!ClientUi.CanInput(JsonSerializer.SerializeToElement(new{input=false})),"宿主已关闭输入");
+Check(ClientUi.CanInput(JsonSerializer.SerializeToElement(new{video=true})),"旧版本能力缺省应兼容");
+Check(ClientUi.IsInput(new{type="input.send",kind="Gamepad"})&&!ClientUi.IsInput(new{type="input.release"}),"仅观看不能遗漏手柄或吞掉释放");
 // 使用真实WebSocket边界，验证原生控件共用客户端的认证、二进制分流与释放行为。
 static void Check(bool value,string label){if(!value)throw new Exception(label);}
 using var allocation=new TcpListener(IPAddress.Loopback,0);allocation.Start();int port=((IPEndPoint)allocation.LocalEndpoint).Port;allocation.Stop();
@@ -50,4 +91,51 @@ await client.StopMediaAsync();
 Check(received.ToArray().TakeLast(3).SequenceEqual(new[]{"video.stop","audio.stop","session.ping"}),"原生切换必须等待有序停止回执");
 await client.DisposeAsync();await serverDone.Task.WaitAsync(TimeSpan.FromSeconds(5));await server.WaitAsync(TimeSpan.FromSeconds(5));
 Check(received.Contains("input.release")&&received.Contains("video.stop")&&received.Contains("audio.stop"),"销毁必须释放所有会话资源");await client.DisposeAsync();
+// 应用主动离开和对方先关闭分别检查。认证成功的任务不会自动回到未完成状态。
+{
+    using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    await using var remoteClosed=new PluginSessionClient();
+    var lost=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    remoteClosed.Failed=_=>lost.TrySetResult(remoteClosed.Ready);
+    var opening=remoteClosed.ConnectAsync("127.0.0.1",port,"close-test",false);
+    var context=await listener.GetContextAsync().WaitAsync(limit.Token);
+    using var ws=(await context.AcceptWebSocketAsync(null)).WebSocket;
+    var data=new byte[1024];
+    var auth=await ws.ReceiveAsync(data,limit.Token);
+    Check(auth.MessageType==WebSocketMessageType.Text&&auth.EndOfMessage,"退出联验缺少认证请求");
+    using var json=JsonDocument.Parse(data.AsMemory(0,auth.Count));
+    Check(json.RootElement.GetProperty("type").GetString()=="session.authenticate","退出联验请求类型错误");
+    await ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="session.ready",input=true}),WebSocketMessageType.Text,true,limit.Token);
+    await opening.WaitAsync(limit.Token);Check(remoteClosed.Ready,"认证后应可操作");
+    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,"test",limit.Token);
+    Check(!await lost.Task.WaitAsync(limit.Token)&&!remoteClosed.Ready,"对端关闭后仍报告就绪");
+    async Task Rejected(Func<Task> send)
+    {
+        try{await send().WaitAsync(limit.Token);}
+        catch(IOException){return;}
+        throw new InvalidOperationException("关闭后仍接受发送");
+    }
+    await Rejected(()=>remoteClosed.SendAsync(new{type="input.release"}));
+    await Rejected(()=>remoteClosed.SendBinaryAsync(4,new byte[]{1}));
+    Console.WriteLine("插件远端关闭即撤销就绪，文本与二进制均不再发送");
+}
 Console.WriteLine("原生UI插件会话：任意非空令牌、控制独立连接、能力/配置快照、截图分流、操作失败恢复、监控空值及媒体/输入释放通过");
+// 图片通道用真实 IHDR 头和合成边界长度校验帧配对，不访问系统剪贴板。
+var transfers=new ClipboardImageTransfer();
+var pngHeader=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/wHwAEAQH/cetH5QAAAABJRU5ErkJggg==");
+int Header(string? id,int size,bool subscribed=true)=>transfers.Announce(JsonSerializer.SerializeToElement(new{id,size}),subscribed);
+Check(!transfers.Take(pngHeader,true,out _),"拒绝无元数据帧");
+string imageRequest=transfers.Begin();
+Check(Header(null,pngHeader.Length)==pngHeader.Length&&transfers.Take(pngHeader,true,out bool watcher)&&!watcher,"订阅消息不得抢占手动请求");
+Check(Header("old",pngHeader.Length)<0&&!transfers.Take(pngHeader,true,out _),"拒绝未知 ID");
+Check(Header(imageRequest,pngHeader.Length,false)>0&&transfers.Take(pngHeader,false,out bool manual)&&manual,"未订阅时可主动复制");
+Check(!transfers.Take(pngHeader,true,out _)&&Header(imageRequest,pngHeader.Length)<0,"响应只接受一次");
+Check(Header(null,pngHeader.Length)>0&&!transfers.Take(pngHeader,false,out _),"读到一半关闭同步");
+Check(Header(null,pngHeader.Length+1)>0&&!transfers.Take(pngHeader,true,out _),"元数据大小不匹配");
+imageRequest=transfers.Begin();transfers.Reset();
+Check(Header(imageRequest,pngHeader.Length)<0&&Header(null,pngHeader.Length,false)<0,"换端和关闭后拒绝迟到回复");
+var atLimit=new byte[ClipboardImageTransfer.Limit];pngHeader.CopyTo(atLimit,0);
+Check(Header(null,atLimit.Length)>0&&transfers.Take(atLimit,true,out _)&&Header(null,atLimit.Length+1)<0,"8 MiB 及上界");
+atLimit[18]=32;atLimit[19]=1;
+Check(!ClipboardImageTransfer.ValidHeader(atLimit),"拒绝边长 8193");
+Console.WriteLine("图片剪贴板请求关联、开关、换端、8 MiB 和分辨率边界通过");

@@ -1,0 +1,19 @@
+<details id="fileTools">
+  <summary>收发文件</summary>
+  <p>只访问本次选择的文件与宿主授权目录。不会覆盖宿主同名文件。断开前请保存已接收文件。</p>
+  <p id="fileHint" role="status" aria-live="polite">需宿主单独授权文件读取或发送</p>
+  <input id="fileSource" type="file" multiple hidden aria-label="选择发送的文件">
+  <button id="fileUpload" disabled>选择文件发送</button>
+  <button id="fileList" disabled>刷新可下载文件</button>
+  <div id="fileOutbox"></div>
+  <label class="field">本次文件任务
+    <select id="fileFilter" disabled>
+      <option value="all">全部任务</option><option value="active">传输中（含暂停）</option>
+      <option value="received">已接收</option><option value="sent">已发送</option>
+      <option value="other">失败或取消</option>
+    </select>
+  </label>
+  <p id="fileEmpty" hidden>当前分类没有任务</p>
+  <div id="fileHistory"></div>
+  <button id="fileClear" disabled>清除全部已结束记录</button>
+</details>

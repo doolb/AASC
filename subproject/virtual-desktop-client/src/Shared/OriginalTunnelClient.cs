@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.Security;
 using System.Net.WebSockets;
+using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -12,12 +13,45 @@ using SIPSorcery.Net;
 
 namespace VirtualDesktopClient.Shared;
 
-internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerprint,X509Certificate2 Certificate,Uri? Relay,string RelayFingerprint,string HostId,string StunServer,bool ReverseRelay=false);
+internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerprint,X509Certificate2 Certificate,Uri? Relay,string RelayFingerprint,string HostId,string StunServer,bool ReverseRelay=false)
+{
+    // 仅报告阶段和候选种类，不向日志暴露地址、凭证或信令正文。
+    internal bool AllowTurn {get;init;}
+    internal bool RequireTurn {get;init;}
+    internal Action<string>? Diagnostic {get;init;}
+    internal Action<string>? Progress {get;init;}
+}
+
+/// <summary>仅在当前设备会话切换时传递一次。保留私钥句柄的独立引用，不把证书密码或私钥导出到字符串。</summary>
+internal sealed class TunnelReconnect : IDisposable
+{
+    private OriginalTunnelOptions? pending;
+    internal string Account {get;}
+    internal TunnelReconnect(OriginalTunnelOptions original,string account,bool relay)
+    {
+        if(!original.ReverseRelay||original.Relay==null||string.IsNullOrWhiteSpace(account))
+            throw new InvalidOperationException("请先建立反向聚合连接");
+        var copy=new X509Certificate2(original.Certificate);
+        try{
+            if(!copy.HasPrivateKey)throw new InvalidOperationException("无法复用临时证书，请重新选择证书连接");
+            pending=original with{Certificate=copy,AllowTurn=relay,RequireTurn=relay};
+            Account=account;
+        }catch{copy.Dispose();throw;}
+    }
+    internal OriginalTunnelOptions Take()=>Interlocked.Exchange(ref pending,null)??throw new InvalidOperationException("本次重连已经结束");
+    public void Dispose()=>Interlocked.Exchange(ref pending,null)?.Certificate.Dispose();
+}
 
 /// <summary>将认证后的原协议 UDP 聚合通道适配为当前进程使用的回环动态端口。</summary>
 internal sealed class OriginalTunnelClient : IAsyncDisposable
 {
-    private const int MaxChunk=16384,MaxQueued=32;
+    private const int MaxChunk=16384;
+    // 按通道类型配置有界接收队列：公网 TURN / SCTP 重传释放或高码率关键帧突发可达数百片，避免过小阈值误杀会话。
+    private static int QueueCapacity(string name)=>name switch {
+        "Video"=>2048,
+        "Audio"=>512,
+        _=>256
+    };
     private static readonly JsonSerializerOptions Json=new(){IncludeFields=true};
     private readonly OriginalTunnelOptions options;
     private readonly Action<Exception> failed;
@@ -25,7 +59,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private readonly ClientWebSocket signal;
     private RelayWebSocketStream? reverseStream;
     private HttpMessageInvoker? reverseHttp;
-    private readonly RTCPeerConnection peer;
+    private RTCPeerConnection peer=null!;
     private readonly UdpClient discovery=new(new IPEndPoint(IPAddress.Loopback,0));
     private readonly Dictionary<string,StreamState> streams=new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> localIce=new();
@@ -37,56 +71,158 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private readonly List<Task> tasks=[];
     private readonly string id="original-"+Guid.NewGuid().ToString("N");
     private IPEndPoint? discoveryTarget;
-    private int disposed,failedOnce,transportClosed;
+    private int disposed,transportClosed,sctpTuned;
+    // 0 协商中，1 已交给播放器，2 已失败。协商错误由 ConnectAsync 抛出，避免首轮失败取消整个播放器。
+    private int phase;
+    private Exception? startupFailure;
+    private enum Attempt { Direct,Turn,Tcp }
+    private Attempt attempt;
+    private bool tcpFallback;
+    private long lastGrant;
+    private long tunnelRttMs=-1;
+    private bool rttProbeSupported;
+    private string stage="初始化";
+    private readonly long createdAt=Environment.TickCount64;
+    private string transport="";
+    private sealed class IceTimeout(string reason):TimeoutException(reason);
+    // 反向代理只负责信令，实际数据路径以 ICE 最终选中的候选对为准。
+    internal IPEndPoint? SelectedRemote=>peer.GetRtpChannel().NominatedEntry?.RemoteCandidate.DestinationEndPoint;
+    internal bool Relayed {
+        get{
+            var pair=peer.GetRtpChannel().NominatedEntry;
+            return pair!=null&&(pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay);
+        }
+    }
+    internal string PathLabel {
+        get {
+            var pair=peer.GetRtpChannel().NominatedEntry;
+            string route=pair==null?"待确认":pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay?"TURN 中转"+transport:"UDP 直达";
+            return (options.ReverseRelay?"反向信令":"直接信令")+" · "+route;
+        }
+    }
     internal int DiscoveryPort=>((IPEndPoint)discovery.Client.LocalEndPoint!).Port;
+    /// <summary>经真实 WebRTC 媒体隧道测得的双向往返延迟（毫秒），未就绪或旧宿主不支持时为空。</summary>
+    internal long? TunnelRttMs { get { long v=Interlocked.Read(ref tunnelRttMs); return v>=0?v:null; } }
+    /// <summary>宿主在完成端到端 mTLS 与 Relay 短期授权验签后可选下发的原厂 Streamer 账户名。</summary>
+    internal string? ResolvedAccount { get; private set; }
     internal int Port(string name)=>((IPEndPoint)streams[name].Listener!.LocalEndpoint).Port;
     internal Task WaitForTcpAsync(CancellationToken cancel)=>Task.WhenAll(streams.Values.Where(state=>state.Listener!=null).Select(state=>state.Ready.Task)).WaitAsync(TimeSpan.FromSeconds(15),cancel);
 
     private OriginalTunnelClient(OriginalTunnelOptions options,Action<Exception> failed,CancellationToken cancel)
     {
         this.options=options;this.failed=failed;stop=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        ClientWebSocket? createdSignal=null;RTCPeerConnection? createdPeer=null;
+        ClientWebSocket? createdSignal=null;
         try {
             if(options.ReverseRelay && options.Relay==null)throw new ArgumentException("反向连接需要 Relay 目录地址");
             if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!="/original" || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
             signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,"/original",options.GatewayFingerprint,options.Certificate);
-            Uri routeTarget=options.ReverseRelay?options.Relay!:options.Gateway;
-            using var route=new UdpClient();route.Connect(routeTarget.Host,routeTarget.Port);
-            var config=new RTCConfiguration{X_BindAddress=((IPEndPoint)route.Client.LocalEndPoint!).Address};
-            if(!string.IsNullOrEmpty(options.StunServer))config.iceServers=new List<RTCIceServer>{new(){urls=options.StunServer}};
-            peer=createdPeer=new RTCPeerConnection(config);
             foreach(string name in new[]{"Messaging","Input","Video","Audio"}) {
                 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(1);streams.Add(name,new StreamState(name,listener));
             }
             streams.Add("Discovery",new StreamState("Discovery",null));
-            peer.onicecandidate+=candidate=>{
-                if(candidate==null || stop.IsCancellationRequested)return;
-                if(localIce.Count>=128){Fail(new IOException("UDP 聚合候选地址过多"));return;}
-                localIce.Enqueue(candidate.toJSON());
-            };
-            peer.onconnectionstatechange+=state=>{
-                if(state==RTCPeerConnectionState.connected)connected.TrySetResult();
-                if(state is RTCPeerConnectionState.failed or RTCPeerConnectionState.disconnected or RTCPeerConnectionState.closed)Fail(new IOException("UDP 聚合连接已断开"));
-            };
-            peer.ondatachannel+=RegisterChannel;
         } catch {
             foreach(var state in streams.Values)state.Listener?.Stop();
-            createdPeer?.Dispose();createdSignal?.Dispose();discovery.Dispose();stop.Dispose();throw;
+            createdSignal?.Dispose();discovery.Dispose();stop.Dispose();throw;
         }
     }
 
     internal static async Task<OriginalTunnelClient> ConnectAsync(OriginalTunnelOptions options,Action<Exception> failed,CancellationToken cancel)
     {
-        var session=new OriginalTunnelClient(options,failed,cancel);
-        try {await session.StartAsync();return session;}
-        catch {await session.DisposeAsync();throw;}
+        if(options.RequireTurn&&(!options.AllowTurn||!options.ReverseRelay||options.Relay==null))
+            throw new ArgumentException("仅反向连接可选择授权中转");
+        Attempt current=options.RequireTurn?Attempt.Turn:Attempt.Direct;
+        while(true){
+            cancel.ThrowIfCancellationRequested();
+            var session=new OriginalTunnelClient(options,failed,cancel){attempt=current};
+            try {
+                await session.StartAsync();
+                if(Interlocked.CompareExchange(ref session.phase,1,0)!=0)throw session.startupFailure??new IOException("聚合会话已结束");
+                return session;
+            } catch(IceTimeout) when(!cancel.IsCancellationRequested&&session.CanFallback){
+                current=current==Attempt.Direct?Attempt.Turn:Attempt.Tcp;
+                await session.DisposeAsync();
+                string next=current==Attempt.Turn?"直达超时，尝试授权中转":"UDP 中转超时，尝试 TCP 中转";
+                options.Diagnostic?.Invoke(next);options.Progress?.Invoke(next);
+                // 先回收旧的信令和独占工作组件，再使用新挑战建立下一次独立连接。
+                await Task.Delay(400,cancel);
+            } catch {await session.DisposeAsync();throw;}
+        }
+    }
+
+    private bool CanFallback=>options.ReverseRelay&&options.AllowTurn&&
+        (attempt==Attempt.Direct||(attempt==Attempt.Turn&&tcpFallback));
+
+    // 认证通过后才创建媒体连接，未授权请求不能提前分配 TURN 资源。
+    private async Task PreparePeerAsync(CancellationToken cancel)
+    {
+        Uri routeTarget=options.ReverseRelay?options.Relay!:options.Gateway;
+        var config=new RTCConfiguration();
+        string? endpoint=null;
+        if(!string.IsNullOrEmpty(options.StunServer))config.iceServers=new List<RTCIceServer>{new(){urls=options.StunServer}};
+        if(attempt!=Attempt.Direct){
+            var turn=await RelayTurnClient.RequestAsync(options.Relay!,options.RelayFingerprint,options.Certificate,options.HostId,cancel,attempt==Attempt.Tcp,enabled=>tcpFallback=enabled);
+            transport=turn.urls.EndsWith("=tcp",StringComparison.Ordinal)?" (TCP)":" (UDP)";
+            config.iceTransportPolicy=RTCIceTransportPolicy.relay;
+            config.iceServers=new List<RTCIceServer>{turn};endpoint=turn.urls;
+        }
+        config.X_BindAddress=await MediaSourceAddress.ChooseAsync(routeTarget.DnsSafeHost,routeTarget.Port,cancel,endpoint);
+        peer=new RTCPeerConnection(config);
+        peer.onicecandidate+=candidate=>{
+            if(candidate==null || stop.IsCancellationRequested)return;
+            if(localIce.Count>=128){Fail(new IOException("UDP 聚合候选地址过多"));return;}
+            options.Diagnostic?.Invoke("本地候选 "+candidate.type);
+            localIce.Enqueue(candidate.toJSON());
+        };
+        int disrupted=0;
+        peer.onconnectionstatechange+=state=>{
+            options.Diagnostic?.Invoke("ICE "+state);
+            if(stop.IsCancellationRequested)return;
+            // 暂时断连时底层仍继续探测。掌握最终结果前不关闭通道，也不另建连接或重放输入。
+            switch(state){
+                case RTCPeerConnectionState.connected:
+                    TuneSctpLowLatency();
+                    connected.TrySetResult();
+                    if(Interlocked.Exchange(ref disrupted,0)!=0)options.Progress?.Invoke("聚合链路已恢复 · "+PathLabel);
+                    break;
+                case RTCPeerConnectionState.disconnected:
+                    if(Interlocked.Exchange(ref disrupted,1)==0)options.Progress?.Invoke("聚合链路暂时中断，正在检查连接");
+                    break;
+                case RTCPeerConnectionState.failed:
+                    if(Volatile.Read(ref phase)==0 && attempt==Attempt.Direct && CanFallback && answered.Task.IsCompletedSuccessfully)
+                        Fail(new IceTimeout("直达 ICE 协商失败"));
+                    else
+                        Fail(new IOException("UDP 聚合连接已断开"));
+                    break;
+                case RTCPeerConnectionState.closed:
+                    Fail(new IOException("UDP 聚合连接已断开"));break;
+            }
+        };
+        peer.ondatachannel+=RegisterChannel;
+    }
+
+    private void ReportStage(string name)
+    {
+        stage=name;
+        options.Progress?.Invoke("原协议聚合 · "+name);
     }
 
     private async Task StartAsync()
     {
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        try {await NegotiateAsync(deadline.Token);}
+        catch(OperationCanceledException)when(startupFailure!=null){throw startupFailure;}
+        catch(Exception error)when(!stop.IsCancellationRequested&&deadline.IsCancellationRequested&&
+            error is OperationCanceledException or WebSocketException or IOException){
+            throw new TimeoutException("原协议聚合"+stage+"超时");
+        }
+    }
+
+    private async Task NegotiateAsync(CancellationToken cancel)
+    {
+        ReportStage(options.ReverseRelay?"反向路由配对":"连接网关");
         if(options.ReverseRelay){
-            reverseStream=await RelayWebSocketStream.ConnectAsync(options.Relay!,options.RelayFingerprint,options.Certificate,options.HostId,deadline.Token);
+            reverseStream=await RelayWebSocketStream.ConnectAsync(options.Relay!,options.RelayFingerprint,options.Certificate,options.HostId,cancel);
             int taken=0;
             var handler=new SocketsHttpHandler{UseProxy=false,ConnectCallback=(_,_)=>{
                 if(Interlocked.Exchange(ref taken,1)!=0)throw new IOException("Relay 路由不能重复使用");
@@ -95,50 +231,109 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 ClientCertificates=new X509CertificateCollection{options.Certificate},
                 RemoteCertificateValidationCallback=RelayDirectoryClient.CertificateValidator(options.GatewayFingerprint)
             }};
+            ReportStage("验证网关");
             reverseHttp=new HttpMessageInvoker(handler,true);
-            await signal.ConnectAsync(options.Gateway,reverseHttp,deadline.Token);
-        } else await signal.ConnectAsync(options.Gateway,deadline.Token);
-        using(var first=await ReceiveSignal(deadline.Token)) {
+            await signal.ConnectAsync(options.Gateway,reverseHttp,cancel);
+        } else await signal.ConnectAsync(options.Gateway,cancel);
+        ReportStage("等待网关挑战");
+        using(var first=await ReceiveSignal(cancel)) {
             string kind=first.RootElement.GetProperty("type").GetString()??"";
             if(kind=="gateway.challenge") {
                 if(options.Relay==null)throw new IOException("宿主要求 Relay 授权，请填写目录和宿主身份");
                 string challenge=first.RootElement.GetProperty("challenge").GetString()??"";
-                string grant=await RelayDirectoryClient.GrantAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,challenge,deadline.Token);
-                await SendSignal(new{type="gateway.authenticate",token=grant},deadline.Token);
-                using var ready=await ReceiveSignal(deadline.Token);ValidateGateway(ready.RootElement);
-            } else ValidateGateway(first.RootElement);
+                ReportStage("向目录请求短期授权");
+                string grant=await RelayDirectoryClient.GrantAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,challenge,cancel);
+                ReportStage("验证网关授权");
+                await SendSignal(new{type="gateway.authenticate",token=grant},cancel);
+                lastGrant=Environment.TickCount64;
+                using var ready=await ReceiveSignal(cancel);ValidateGateway(ready.RootElement);
+            } else {
+                if(options.Relay!=null)throw new IOException("网关未请求指定的目录授权，已停止连接");
+                ValidateGateway(first.RootElement);
+            }
         }
-        await peer.createDataChannel("Bootstrap",new RTCDataChannelInit{ordered=true});
-        var offer=peer.createOffer();await peer.setLocalDescription(offer);
-        await SendSignal(new{type="rtc.original.offer",id,data=offer.toJSON()},deadline.Token);
-        tasks.Add(Observe(SignalLoop));tasks.Add(Observe(IceLoop));
-        tasks.Add(Observe(DiscoverySend));tasks.Add(Observe(DiscoveryReceive));
-        foreach(var state in streams.Values.Where(s=>s.Listener!=null))tasks.Add(Observe(()=>RunTcp(state)));
-        await Task.WhenAll(connected.Task,streams["Discovery"].Ready.Task).WaitAsync(deadline.Token);
+        ReportStage(attempt switch {Attempt.Turn=>"准备 UDP 中转",Attempt.Tcp=>"准备 TCP 中转",_=>"准备直达媒体"});
+        await PreparePeerAsync(cancel);
+        ReportStage("生成信令");
+        await peer.createDataChannel("Bootstrap",new RTCDataChannelInit{ordered=true}).WaitAsync(cancel);
+        var offer=peer.createOffer();await peer.setLocalDescription(offer).WaitAsync(cancel);
+        await SendSignal(new{type="rtc.original.offer",id,data=offer.toJSON(),allowTurn=attempt!=Attempt.Direct},cancel);
+        tasks.Add(Observe("网关信令",SignalLoop));tasks.Add(Observe("候选发送",IceLoop));
+        tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
+        if(rttProbeSupported)tasks.Add(Observe("隧道测速",ProbeRttLoop));
+        foreach(var state in streams.Values.Where(s=>s.Listener!=null))tasks.Add(Observe(state.Name,()=>RunTcp(state)));
+        try {
+            ReportStage("等待信令应答");
+            await answered.Task.WaitAsync(TimeSpan.FromSeconds(10),cancel);
+            // 只有完成内外层认证、收到合法应答之后的 ICE 超时允许切换。认证与首数据异常按原错误返回。
+            ReportStage("ICE 候选协商");
+            try {await connected.Task.WaitAsync(TimeSpan.FromSeconds(CanFallback?6:14),cancel);}
+            catch(TimeoutException) when(!stop.IsCancellationRequested){
+                throw new IceTimeout(attempt==Attempt.Direct?"直达 ICE 协商超时":"授权中转 ICE 超时，请检查网络、有效期和服务配额");
+            }
+            if(attempt!=Attempt.Direct&&!Relayed)throw new IOException("未选中所需的 TURN 中转，已停止连接");
+            ReportStage("等待发现通道");
+            await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
+        } catch(TimeoutException error) when(error is not IceTimeout&&startupFailure==null){
+            throw new TimeoutException("原协议聚合"+stage+"超时");
+        }
     }
 
-    private static void ValidateGateway(JsonElement root)
+    private void ValidateGateway(JsonElement root)
     {
         if(root.GetProperty("type").GetString()!="gateway.ready" || !root.TryGetProperty("protocol",out var version) || version.GetInt32()!=2)throw new IOException("原协议聚合网关版本不兼容");
+        if(root.TryGetProperty("account",out var acct) && acct.ValueKind==JsonValueKind.String){
+            string text=(acct.GetString()??"").Trim();
+            if(text.Length is >=1 and <=128 && !text.Any(char.IsControl))ResolvedAccount=text;
+        }
+        rttProbeSupported=root.TryGetProperty("rttProbe",out var probe) && probe.ValueKind==JsonValueKind.True;
     }
 
     private void RegisterChannel(RTCDataChannel channel)
     {
         if(stop.IsCancellationRequested)return;
+        TuneSctpLowLatency();
         if(!streams.TryGetValue(channel.label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
         channel.onmessage+=(_,protocol,bytes)=>{
             if(stop.IsCancellationRequested)return;
             if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || bytes.Length<1 || bytes.Length>MaxChunk+1){Fail(new IOException("原协议聚合消息无效"));return;}
             if(bytes.Length==1 && bytes[0]==2){if(!state.Ready.TrySetResult())Fail(new IOException("原协议通道重复就绪"));return;}
+            // Discovery 通道 9 字节 Pong（type=5）直接用单调时钟计算真实隧道 RTT，不进入发现 UDP 队列。
+            if(channel.label=="Discovery" && state.Ready.Task.IsCompletedSuccessfully && bytes.Length==9 && bytes[0]==5){
+                long sent=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(1,8));
+                double ms=(System.Diagnostics.Stopwatch.GetTimestamp()-sent)*1000d/System.Diagnostics.Stopwatch.Frequency;
+                if(ms is >=0 and <=60000)Interlocked.Exchange(ref tunnelRttMs,(long)Math.Round(ms));
+                return;
+            }
             if(!state.Ready.Task.IsCompletedSuccessfully || !state.Inbound.Writer.TryWrite(bytes))Fail(new IOException("原协议通道数据过早或积压"));
         };
         channel.onclose+=()=>{if(!stop.IsCancellationRequested)Fail(new IOException("原协议聚合通道已关闭"));};
         state.Channel.TrySetResult(channel);
     }
 
+    private void TuneSctpLowLatency()
+    {
+        // 首次建连或通道注册时调优客户端 SIPSorcery SctpDataSender，缩短上行键鼠与 RTT 探针发包及丢包重传延迟。
+        try {
+            var assoc=peer?.sctp?.RTCSctpAssociation;
+            if(assoc==null)return;
+            var sender=typeof(SctpAssociation).GetField("_dataSender",BindingFlags.NonPublic|BindingFlags.Instance)?.GetValue(assoc);
+            if(sender==null)return;
+            if(Interlocked.Exchange(ref sctpTuned,1)!=0)return;
+            const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+            var type=sender.GetType();
+            type.GetField("_burstPeriodMilliseconds",flags)?.SetValue(sender,2);
+            type.GetField("_rtoMinimumMilliseconds",flags)?.SetValue(sender,200);
+            type.GetField("_rtoInitialMilliseconds",flags)?.SetValue(sender,400);
+            var cwndField=type.GetField("_congestionWindow",flags);
+            if(cwndField?.GetValue(sender) is uint cwnd && cwnd<65536u)cwndField.SetValue(sender,65536u);
+        } catch(Exception) { }
+    }
+
     private async Task RunTcp(StreamState state)
     {
         using var client=await state.Listener!.AcceptTcpClientAsync(stop.Token);
+        client.NoDelay=true;client.SendBufferSize=1024*1024;
         lock(state.Gate){if(stop.IsCancellationRequested)throw new OperationCanceledException(stop.Token);state.Client=client;}
         if(client.Client.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address))throw new IOException("原协议本机连接来源无效");
         var channel=await state.Channel.Task.WaitAsync(stop.Token);
@@ -189,6 +384,17 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         }
     }
 
+    private async Task ProbeRttLoop()
+    {
+        var state=streams["Discovery"];await state.Ready.Task.WaitAsync(stop.Token);
+        var ping=new byte[9];ping[0]=4;
+        while(!stop.IsCancellationRequested){
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(ping.AsSpan(1,8),System.Diagnostics.Stopwatch.GetTimestamp());
+            await SendChannel(state,ping);
+            await Task.Delay(1000,stop.Token);
+        }
+    }
+
     private static async Task WaitOpen(RTCDataChannel channel,CancellationToken cancel)
     {
         long deadline=Environment.TickCount64+15000;
@@ -199,10 +405,18 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     {
         var channel=await state.Channel.Task.WaitAsync(stop.Token);await state.Sending.WaitAsync(stop.Token);
         try {
-            long deadline=Environment.TickCount64+5000;
-            while(channel.bufferedAmount>262144){if(Environment.TickCount64>=deadline)throw new TimeoutException("原协议通道发送积压");await Task.Delay(5,stop.Token);}
+            long deadline=Environment.TickCount64+10000;
+            // 出站水位收紧回 256 KiB（保留 10 秒超时与 1 ms 轮询），兼顾低延迟与外网抗抖动。
+            while(channel.bufferedAmount>262144){if(Environment.TickCount64>=deadline)throw new TimeoutException("原协议通道发送积压");await Task.Delay(1,stop.Token);}
             if(channel.readyState!=RTCDataChannelState.open)throw new IOException("原协议通道已关闭");channel.send(frame,0,frame.Length);
         } finally {state.Sending.Release();}
+    }
+
+    private static string CandidateKind(string? text)
+    {
+        foreach(string kind in new[]{"host","srflx","prflx","relay"})
+            if(text?.Contains(" typ "+kind,StringComparison.Ordinal)==true)return kind;
+        return "未知";
     }
 
     private async Task SignalLoop()
@@ -212,14 +426,46 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             string type=root.GetProperty("type").GetString()??"";
             if(root.TryGetProperty("id",out var incomingId) && incomingId.GetString()!=id)throw new IOException("原协议聚合会话不匹配");
             switch(type){
+                case "gateway.renew":
+                    if(options.Relay==null || incomingId.ValueKind!=JsonValueKind.String || Environment.TickCount64-lastGrant<3000)
+                        throw new IOException("网关续验请求无效");
+                    lastGrant=Environment.TickCount64;
+                    string challenge=root.GetProperty("challenge").GetString()??"";
+                    // 续验必须在原租约内完成。失败时只给出固定的阶段和耗时，不输出挑战或响应内容。
+                    string grant;
+                    try {grant=await RelayDirectoryClient.GrantAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,challenge,stop.Token);}
+                    catch(TimeoutException error) when(!stop.IsCancellationRequested){
+                        long elapsed=Environment.TickCount64-lastGrant;
+                        options.Diagnostic?.Invoke($"网关续验 · {error.Message} · {elapsed} ms");
+                        throw new TimeoutException("网关续验失败，"+error.Message);
+                    }
+                    await SendSignal(new{type="gateway.renewed",id,token=grant},stop.Token);
+                    options.Diagnostic?.Invoke("已响应网关续验");break;
                 case "rtc.answer":
                     if(answered.Task.IsCompleted || !RTCSessionDescriptionInit.TryParse(root.GetProperty("data").GetString(),out var remote) || peer.setRemoteDescription(remote)!=SetDescriptionResultEnum.OK)throw new IOException("原协议聚合协商失败");
                     foreach(var ice in remoteIce)peer.addIceCandidate(ice);remoteIce.Clear();answered.TrySetResult();break;
                 case "rtc.ice":
                     var candidate=JsonSerializer.Deserialize<RTCIceCandidateInit>(root.GetProperty("data").GetString()!,Json)??throw new IOException("原协议 ICE 数据无效");
+                    options.Diagnostic?.Invoke("远端候选 "+CandidateKind(candidate.candidate));
                     if(answered.Task.IsCompletedSuccessfully)peer.addIceCandidate(candidate);else {if(remoteIce.Count>=128)throw new IOException("原协议 ICE 候选过多");remoteIce.Add(candidate);}break;
-                case "rtc.state":break;
-                case "rtc.error":case "operation.error":throw new IOException("原协议聚合连接被宿主拒绝");
+                case "rtc.state":
+                    // 远端字段只能写入已知状态，不能将任意响应拼接进诊断日志。
+                    if(root.TryGetProperty("data",out var state)&&state.ValueKind==JsonValueKind.String&&
+                        state.GetString() is "connected" or "disconnected" or "failed" or "closed")
+                        options.Diagnostic?.Invoke("宿主 ICE "+state.GetString());
+                    break;
+                case "rtc.error":case "operation.error":
+                    string? code=root.TryGetProperty("error",out var detail)&&detail.ValueKind==JsonValueKind.String?detail.GetString():null;
+                    string reason=code switch {
+                        "original_ice_disconnected"=>"ICE 连接中断",
+                        "original_not_authorized"=>"未获授权",
+                        "original_worker_stopped"=>"聚合工作进程已停止",
+                        "original_start_failed"=>"聚合工作进程启动失败",
+                        "native_session_active"=>"宿主已有活动会话",
+                        "InvalidDataException" or "InvalidOperationException" or "SocketException" or "WebSocketException" or "ArgumentException" or "IOException" or "NullReferenceException" or "TimeoutException" or "FormatException" or "TaskCanceledException" or "JsonException"=>code,
+                        _=>"协商失败"
+                    };
+                    throw new IOException("原协议聚合连接被宿主拒绝："+reason);
                 case "original.stopped":throw new IOException("原协议聚合会话已停止");
                 default:throw new IOException("原协议信令消息无效");
             }
@@ -247,14 +493,21 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         return JsonDocument.Parse(body.ToArray());
     }
 
-    private Task Observe(Func<Task> work)=>Task.Run(async()=>{
-        try{await work();}catch(OperationCanceledException)when(stop.IsCancellationRequested){}catch(Exception error){Fail(error);}
+    private Task Observe(string name,Func<Task> work)=>Task.Run(async()=>{
+        try{await work();}
+        catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+        catch(Exception error){
+            if(stop.IsCancellationRequested)return;
+            try{options.Diagnostic?.Invoke($"聚合任务 {name} · {Environment.TickCount64-createdAt} ms · {error.GetType().Name}");}
+            finally{Fail(error);}
+        }
     });
     private void Fail(Exception error)
     {
-        if(stop.IsCancellationRequested || Interlocked.Exchange(ref failedOnce,1)!=0)return;
+        if(stop.IsCancellationRequested || Interlocked.CompareExchange(ref startupFailure,error,null)!=null)return;
+        bool notify=Interlocked.Exchange(ref phase,2)==1;
         connected.TrySetException(error);answered.TrySetException(error);foreach(var state in streams.Values){state.Ready.TrySetException(error);state.Channel.TrySetException(error);}
-        stop.Cancel();CloseTransport();try{failed(error);}catch(Exception){}
+        stop.Cancel();CloseTransport();if(notify)try{failed(error);}catch(Exception){}
     }
 
     private void CloseTransport()
@@ -262,7 +515,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         if(Interlocked.Exchange(ref transportClosed,1)!=0)return;
         try{signal.Abort();}catch(Exception){}
         try{reverseStream?.Dispose();reverseHttp?.Dispose();}catch(Exception){}
-        try{peer.Close("client_stopped");}catch(Exception){}
+        try{peer?.Close("client_stopped");}catch(Exception){}
         discovery.Dispose();
         foreach(var state in streams.Values){
             try{state.Listener?.Stop();lock(state.Gate)state.Client?.Close();}catch(Exception){}
@@ -275,7 +528,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
         stop.Cancel();CloseTransport();
         try{await Task.WhenAll(tasks);}catch(Exception){}
-        peer.Dispose();signal.Dispose();stop.Dispose();
+        peer?.Dispose();signal.Dispose();stop.Dispose();
     }
 
     private sealed class StreamState(string name,TcpListener? listener)
@@ -286,7 +539,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         internal TcpClient? Client;
         internal readonly TaskCompletionSource<RTCDataChannel> Channel=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Ready=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly Channel<byte[]> Inbound=System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxQueued){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
+        internal readonly Channel<byte[]> Inbound=System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(QueueCapacity(name)){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
         internal readonly SemaphoreSlim Sending=new(1,1);
         internal int Seen;
     }

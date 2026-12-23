@@ -1,1 +1,11 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Compile Include="../../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs"/><Compile Include="../../src/Shared/ClientUi.cs" Link="ClientUi.cs"/></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Compile Include="../../src/Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />
+    <Compile Include="../../src/Shared/TabletInput.cs" Link="TabletInput.cs" />
+    <Compile Include="../../src/Shared/SessionSecurityClient.cs" Link="SessionSecurityClient.cs" />
+    <Compile Include="../../src/Shared/SessionDisplayClient.cs" Link="SessionDisplayClient.cs" />
+    <Compile Include="../../src/Shared/AnnotationSession.cs" Link="AnnotationSession.cs" />
+    <Compile Include="../../src/Shared/VideoStartup.cs" Link="VideoStartup.cs" />
+    <Compile Include="../../src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
+    <Compile Include="../../src/Shared/MobileShareLink.cs" Link="MobileShareLink.cs"/>
+    <Compile Include="../../src/Shared/ClipboardImageTransfer.cs" Link="ClipboardImageTransfer.cs"/>
+    <Compile Include="../../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs"/><Compile Include="../../src/Shared/ClientUi.cs" Link="ClientUi.cs"/>
+    <Compile Include="../../src/Shared/DeviceLibrary.cs" Link="DeviceLibrary.cs"/><Compile Include="../../src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs"/><Compile Include="../../src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs"/><Compile Include="../../src/Shared/TunnelSettings.cs" Link="TunnelSettings.cs"/></ItemGroup></Project>

@@ -20,6 +20,28 @@ internal sealed class D3D11VideoHost : HwndHost
     private const int VideoWindowStyle = 0x50010000; // WS_CHILD | WS_VISIBLE | WS_TABSTOP
     private const uint CsDblClks = 0x0008;
     private const int WmGetDlgCode = 0x0087;
+    // 只接管窗口内的缩放手势。其余手势继续由系统管理与关闭句柄。
+    internal Func<uint,uint,bool>? ZoomGesture;
+    internal bool PointerHidden;
+    [DllImport("user32.dll")]private static extern nint SetCursor(nint handle);
+    internal void HideLocalPointer(bool hidden)
+    {
+        if(PointerHidden==hidden)return;
+        PointerHidden=hidden;
+        SetCursor(hidden?0:LoadCursor(0,32512));
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GestureInfo
+    {
+        public uint Size,Flags,Id;
+        public nint Target;
+        public short X,Y;
+        public uint Instance,Sequence;
+        public ulong Arguments;
+        public uint Extra;
+    }
+    [DllImport("user32.dll")]private static extern bool GetGestureInfo(nint handle,ref GestureInfo info);
+    [DllImport("user32.dll")]private static extern bool CloseGestureInfoHandle(nint handle);
     private const int WmMouseLeave = 0x02A3;
     private const uint TmeLeave = 0x00000002;
     private const int DlgcWantAll = 0x0085; // DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS
@@ -152,6 +174,14 @@ internal sealed class D3D11VideoHost : HwndHost
 
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
+        // 仅隐藏当前视频窗口客户区的指针，不改系统级显示计数。
+        if(message==0x20&&PointerHidden&&((long)lParam&0xffff)==1){SetCursor(0);handled=true;return 1;}
+        if(message==0x119&&ZoomGesture!=null){
+            var gesture=new GestureInfo{Size=(uint)Marshal.SizeOf<GestureInfo>()};
+            if(GetGestureInfo(lParam,ref gesture)&&gesture.Id==3&&ZoomGesture(gesture.Flags,(uint)gesture.Arguments)){
+                CloseGestureInfoHandle(lParam);handled=true;return 0;
+            }
+        }
         if (message == WmGetDlgCode)
         {
             handled = true;
@@ -430,8 +460,10 @@ internal sealed class D3D11VideoPresenter : IDisposable
         processing.VideoProcessorSetStreamFrameFormat(processor,0,VideoFrameFormat.Progressive);
     }
 
-    public void Present(IMFSample sample,VideoFrameLayout layout,FrameGenerationRequest? request,long timestamp,Func<bool> keepProcessing,Func<bool> backlogFull)
+    public void Present(IMFSample sample,VideoFrameLayout layout,FrameGenerationRequest? request,long timestamp,Func<bool> keepProcessing,Func<bool> backlogFull,float zoom=1)
     {
+        int mx=VideoFrameLayout.ZoomMargin(layout.Width,zoom),my=VideoFrameLayout.ZoomMargin(layout.Height,zoom);
+        var sourceRegion=new RawRect(layout.Left+mx,layout.Top+my,layout.Left+layout.Width-mx,layout.Top+layout.Height-my);
         int inputWidth=layout.Width,inputHeight=layout.Height,codedWidth=layout.CodedWidth,codedHeight=layout.CodedHeight;
         using var buffer=sample.GetBufferByIndex(0);
         using var gpu=buffer.QueryInterfaceOrNull<IMFDXGIBuffer>();
@@ -465,7 +497,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
                     using var sourceInput = video.CreateVideoProcessorInputView(texture, sourceEnumerator!, new VideoProcessorInputViewDescription {
                         ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
                     });
-                    processing.VideoProcessorSetStreamSourceRect(sourceProcessor!,0,true,new RawRect(layout.Left,layout.Top,layout.Left+inputWidth,layout.Top+inputHeight));
+                    processing.VideoProcessorSetStreamSourceRect(sourceProcessor!,0,true,sourceRegion);
                     processing.VideoProcessorSetStreamDestRect(sourceProcessor!,0,true,new RawRect(0,0,inputWidth,inputHeight));
                     processing.VideoProcessorSetOutputTargetRect(sourceProcessor!,true,new RawRect(0,0,inputWidth,inputHeight));
                     processing.VideoProcessorBlt(sourceProcessor!,sourceOutput!,0,new[]{new VideoProcessorStream { Enable=true,InputSurface=sourceInput }}).CheckError();
@@ -485,7 +517,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
                 using var input=video.CreateVideoProcessorInputView(texture,enumerator!,new VideoProcessorInputViewDescription {
                     ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
                 });
-                processing.VideoProcessorSetStreamSourceRect(processor!,0,true,new RawRect(layout.Left,layout.Top,layout.Left+inputWidth,layout.Top+inputHeight));
+                processing.VideoProcessorSetStreamSourceRect(processor!,0,true,sourceRegion);
                 processing.VideoProcessorSetStreamDestRect(processor!,0,true,new RawRect(x,y,x+drawWidth,y+drawHeight));
                 processing.VideoProcessorSetOutputTargetRect(processor!,true,new RawRect(0,0,width,height));
                 processing.VideoProcessorBlt(processor!,output!,0,new[]{new VideoProcessorStream { Enable=true,InputSurface=input }}).CheckError();

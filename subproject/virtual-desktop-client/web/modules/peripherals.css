@@ -1,0 +1,11 @@
+.peripheral{margin:12px 0;padding:10px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.peripheral summary{cursor:pointer;font-weight:600}
+.peripheral label{display:block;margin-top:8px}
+.peripheral input[type="range"],.peripheral select,.peripheral textarea{width:100%;box-sizing:border-box;max-width:100%}
+.peripheral select{text-overflow:ellipsis}
+#pcShortcuts,#pcRows>div{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+#pcRows button,#pcShortcuts button{min-width:32px;flex:1 0 auto;padding:6px;touch-action:none;user-select:none;overflow-wrap:anywhere}
+#pcRows button.pressed{background:var(--brand);color:#fff}
+#padNotice,#pcNotice{overflow-wrap:anywhere}
+#gamepad.mirror .buttons,#gamepad.mirror #sticks,#gamepad.mirror .triggers{direction:rtl}
+#gamepad.mirror label,#gamepad.mirror button,#gamepad.mirror .stick{direction:ltr}

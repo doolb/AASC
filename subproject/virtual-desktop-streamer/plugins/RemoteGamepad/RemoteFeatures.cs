@@ -203,16 +203,110 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DllImport("powrprof.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.U1)] private static extern bool SetSuspendState([MarshalAs(UnmanagedType.U1)] bool hibernate, [MarshalAs(UnmanagedType.U1)] bool force, [MarshalAs(UnmanagedType.U1)] bool disableWake);
     }
 
+    /// <summary>受管子进程包装：Windows 下通过 PROC_THREAD_ATTRIBUTE_HANDLE_LIST 仅继承标准流管道，杜绝继承宿主 38850 等 Socket 句柄。</summary>
+    internal sealed class WorkerProcess : IDisposable
+    {
+        private readonly Process? managed;
+        private IntPtr processHandle;
+        private IntPtr jobHandle;
+        private int disposed;
+
+        public int Id { get; }
+        public StreamWriter StandardInput { get; }
+        public StreamReader StandardOutput { get; }
+        public StreamReader StandardError { get; }
+
+        internal WorkerProcess(Process managed)
+        {
+            this.managed = managed;
+            Id = managed.Id;
+            StandardInput = managed.StandardInput;
+            StandardOutput = managed.StandardOutput;
+            StandardError = managed.StandardError;
+        }
+
+        internal WorkerProcess(int id, IntPtr processHandle, IntPtr jobHandle, StreamWriter standardInput, StreamReader standardOutput, StreamReader standardError)
+        {
+            Id = id;
+            this.processHandle = processHandle;
+            this.jobHandle = jobHandle;
+            StandardInput = standardInput;
+            StandardOutput = standardOutput;
+            StandardError = standardError;
+        }
+
+        public bool HasExited
+        {
+            get
+            {
+                if (managed != null) return managed.HasExited;
+                IntPtr h = processHandle;
+                if (h == IntPtr.Zero) return true;
+                return LocalWorker.WaitForSingleObject(h, 0) == 0;
+            }
+        }
+
+        public bool WaitForExit(int milliseconds)
+        {
+            if (managed != null) return managed.WaitForExit(milliseconds);
+            IntPtr h = processHandle;
+            if (h == IntPtr.Zero) return true;
+            return LocalWorker.WaitForSingleObject(h, (uint)Math.Max(0, milliseconds)) == 0;
+        }
+
+        public void Kill()
+        {
+            if (managed != null) { managed.Kill(); return; }
+            IntPtr h = processHandle;
+            if (h != IntPtr.Zero) LocalWorker.TerminateProcess(h, 1);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (managed != null) { managed.Dispose(); return; }
+            try { StandardInput.Dispose(); } catch (Exception) { }
+            try { StandardOutput.Dispose(); } catch (Exception) { }
+            try { StandardError.Dispose(); } catch (Exception) { }
+            IntPtr j = Interlocked.Exchange(ref jobHandle, IntPtr.Zero);
+            if (j != IntPtr.Zero) LocalWorker.CloseHandle(j);
+            IntPtr h = Interlocked.Exchange(ref processHandle, IntPtr.Zero);
+            if (h != IntPtr.Zero) LocalWorker.CloseHandle(h);
+        }
+    }
+
     internal static class LocalWorker
     {
-        private static readonly System.Collections.Generic.Dictionary<int,IntPtr> jobs = new System.Collections.Generic.Dictionary<int,IntPtr>();
+        private const uint HANDLE_FLAG_INHERIT = 0x00000001;
+        private const int STARTF_USESTDHANDLES = 0x00000100;
+        private const uint CREATE_SUSPENDED = 0x00000004;
+        private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+        private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+        private const uint CREATE_NO_WINDOW = 0x08000000;
+        private static readonly IntPtr PROC_THREAD_ATTRIBUTE_HANDLE_LIST = (IntPtr)0x00020002;
+
         [StructLayout(LayoutKind.Sequential)] private struct BasicLimits { public long ProcessTime,JobTime;public uint Flags;public UIntPtr MinWorking,MaxWorking;public uint ActiveProcesses;public UIntPtr Affinity;public uint Priority,Scheduling; }
         [StructLayout(LayoutKind.Sequential)] private struct IoCounters { public ulong ReadOperations,WriteOperations,OtherOperations,ReadBytes,WriteBytes,OtherBytes; }
         [StructLayout(LayoutKind.Sequential)] private struct JobLimits { public BasicLimits Basic;public IoCounters Io;public UIntPtr ProcessMemory,JobMemory,PeakProcess,PeakJob; }
+        [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { public int Length; public IntPtr SecurityDescriptor; [MarshalAs(UnmanagedType.Bool)] public bool InheritHandle; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct StartupInfo { public int cb; public IntPtr lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
+        [StructLayout(LayoutKind.Sequential)] private struct StartupInfoEx { public StartupInfo StartupInfo; public IntPtr lpAttributeList; }
+        [StructLayout(LayoutKind.Sequential)] private struct ProcessInformation { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr CreateJobObject(IntPtr attributes,string? name);
         [DllImport("kernel32.dll",SetLastError=true)] private static extern bool SetInformationJobObject(IntPtr job,int kind,ref JobLimits limits,uint size);
         [DllImport("kernel32.dll",SetLastError=true)] private static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
-        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool CreatePipe(out IntPtr readPipe,out IntPtr writePipe,ref SecurityAttributes securityAttributes,int size);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool SetHandleInformation(IntPtr obj,uint mask,uint flags);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool InitializeProcThreadAttributeList(IntPtr list,int count,int flags,ref IntPtr size);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool UpdateProcThreadAttribute(IntPtr list,uint flags,IntPtr attribute,IntPtr value,IntPtr size,IntPtr previousValue,IntPtr returnSize);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern bool CreateProcessW(string? applicationName,System.Text.StringBuilder commandLine,IntPtr processAttributes,IntPtr threadAttributes,[MarshalAs(UnmanagedType.Bool)] bool inheritHandles,uint creationFlags,IntPtr environment,string? currentDirectory,ref StartupInfoEx startupInfo,out ProcessInformation processInformation);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern uint ResumeThread(IntPtr thread);
+        [DllImport("kernel32.dll",SetLastError=true)] internal static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+        [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool TerminateProcess(IntPtr process,uint exitCode);
+        [DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr handle);
+
         // 参数来自本地受管配置，不能通过网络更换可执行文件或追加命令行。
         public static string Quote(string value)
         {
@@ -223,33 +317,148 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
             return result.Append('\\', slashes*2).Append('\"').ToString();
         }
-        public static Process Start(string executable, string arguments, string? assemblies = null, Action<string>? error = null, string? browserBandwidth = null)
+        public static WorkerProcess Start(string executable, string arguments, string? assemblies = null, Action<string>? error = null, string? browserBandwidth = null)
         {
             if (!Path.IsPathRooted(executable) || !File.Exists(executable)) throw new InvalidOperationException("需要安装本地插件工作组件");
+            string? normalizedBandwidth = browserBandwidth != null ? VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth).Name : null;
+            WorkerProcess worker = Environment.OSVersion.Platform == PlatformID.Win32NT
+                ? StartWindowsIsolated(executable, arguments, assemblies, normalizedBandwidth)
+                : StartManaged(executable, arguments, assemblies, normalizedBandwidth);
+            _ = Task.Run(async () => { try { string? line; while ((line=await worker.StandardError.ReadLineAsync().ConfigureAwait(false)) != null) { error?.Invoke(line); } } catch (Exception) { } });
+            return worker;
+        }
+        private static WorkerProcess StartManaged(string executable, string arguments, string? assemblies, string? normalizedBandwidth)
+        {
             var info = new ProcessStartInfo(executable, arguments) { UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true };
             if (assemblies != null) info.EnvironmentVariables["VD_LAN_ASSEMBLIES"] = assemblies;
             // 环境只写入新工作进程，不能修改宿主进程的全局默认或其他客户端。
             info.EnvironmentVariables.Remove("VD_BROWSER_BANDWIDTH");
-            if(browserBandwidth!=null) info.EnvironmentVariables["VD_BROWSER_BANDWIDTH"]=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth).Name;
-            var worker = Process.Start(info)!;
-            if(Environment.OSVersion.Platform==PlatformID.Win32NT) {
-                var job=CreateJobObject(IntPtr.Zero,null);
-                var limits=new JobLimits { Basic=new BasicLimits { Flags=0x2000 } };
-                if(job==IntPtr.Zero||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(JobLimits)))||!AssignProcessToJobObject(job,worker.Handle)) {
-                    int errorCode=Marshal.GetLastWin32Error();if(job!=IntPtr.Zero)CloseHandle(job);try{worker.Kill();}catch(Exception){}worker.Dispose();throw new System.ComponentModel.Win32Exception(errorCode);
-                }
-                lock(jobs) jobs.Add(worker.Id,job);
-            }
-            _ = Task.Run(async () => { try { string? line; while ((line=await worker.StandardError.ReadLineAsync().ConfigureAwait(false)) != null) { error?.Invoke(line); } } catch (Exception) { } });
-            return worker;
+            if (normalizedBandwidth != null) info.EnvironmentVariables["VD_BROWSER_BANDWIDTH"] = normalizedBandwidth;
+            return new WorkerProcess(Process.Start(info)!);
         }
-        public static void Stop(Process? process)
+        private static WorkerProcess StartWindowsIsolated(string executable, string arguments, string? assemblies, string? normalizedBandwidth)
+        {
+            IntPtr childIn = IntPtr.Zero, parentIn = IntPtr.Zero;
+            IntPtr parentOut = IntPtr.Zero, childOut = IntPtr.Zero;
+            IntPtr parentErr = IntPtr.Zero, childErr = IntPtr.Zero;
+            IntPtr attrList = IntPtr.Zero, envBlock = IntPtr.Zero;
+            IntPtr procHandle = IntPtr.Zero, threadHandle = IntPtr.Zero, job = IntPtr.Zero;
+            GCHandle handlesPin = default;
+            bool attrInitialized = false;
+            try
+            {
+                var sa = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), InheritHandle = true };
+                if (!CreatePipe(out childIn, out parentIn, ref sa, 0) || !SetHandleInformation(parentIn, HANDLE_FLAG_INHERIT, 0))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                if (!CreatePipe(out parentOut, out childOut, ref sa, 0) || !SetHandleInformation(parentOut, HANDLE_FLAG_INHERIT, 0))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                if (!CreatePipe(out parentErr, out childErr, ref sa, 0) || !SetHandleInformation(parentErr, HANDLE_FLAG_INHERIT, 0))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+
+                // 仅将三个标准流管道子端放入继承白名单，杜绝继承宿主 [::]:38850 等 Winsock 句柄。
+                IntPtr[] allowList = new[] { childIn, childOut, childErr };
+                handlesPin = GCHandle.Alloc(allowList, GCHandleType.Pinned);
+                IntPtr attrSize = IntPtr.Zero;
+                InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attrSize);
+                attrList = Marshal.AllocHGlobal(attrSize);
+                if (!InitializeProcThreadAttributeList(attrList, 1, 0, ref attrSize))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                attrInitialized = true;
+                if (!UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handlesPin.AddrOfPinnedObject(), (IntPtr)(allowList.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+
+                envBlock = BuildUnicodeEnvironment(assemblies, normalizedBandwidth);
+                var si = new StartupInfoEx
+                {
+                    StartupInfo = new StartupInfo
+                    {
+                        cb = Marshal.SizeOf(typeof(StartupInfoEx)),
+                        dwFlags = STARTF_USESTDHANDLES,
+                        hStdInput = childIn,
+                        hStdOutput = childOut,
+                        hStdError = childErr
+                    },
+                    lpAttributeList = attrList
+                };
+                var cmdLine = new System.Text.StringBuilder(Quote(executable));
+                if (!string.IsNullOrEmpty(arguments)) cmdLine.Append(' ').Append(arguments);
+
+                uint flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+                if (!CreateProcessW(executable, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags, envBlock, null, ref si, out var pi))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                procHandle = pi.hProcess;
+                threadHandle = pi.hThread;
+
+                // 父进程立即释放子端管道句柄，保证子进程退出时读端正常收到 EOF。
+                CloseHandle(childIn); childIn = IntPtr.Zero;
+                CloseHandle(childOut); childOut = IntPtr.Zero;
+                CloseHandle(childErr); childErr = IntPtr.Zero;
+
+                job = CreateJobObject(IntPtr.Zero, null);
+                var limits = new JobLimits { Basic = new BasicLimits { Flags = 0x2000 } };
+                if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(JobLimits))) || !AssignProcessToJobObject(job, procHandle))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+
+                if (ResumeThread(threadHandle) == uint.MaxValue)
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                CloseHandle(threadHandle); threadHandle = IntPtr.Zero;
+
+                var stdin = new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(parentIn, true), FileAccess.Write, 4096, false), new System.Text.UTF8Encoding(false));
+                parentIn = IntPtr.Zero;
+                var stdout = new StreamReader(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(parentOut, true), FileAccess.Read, 4096, false), System.Text.Encoding.UTF8);
+                parentOut = IntPtr.Zero;
+                var stderr = new StreamReader(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(parentErr, true), FileAccess.Read, 4096, false), System.Text.Encoding.UTF8);
+                parentErr = IntPtr.Zero;
+
+                IntPtr ownedProc = procHandle; procHandle = IntPtr.Zero;
+                IntPtr ownedJob = job; job = IntPtr.Zero;
+                return new WorkerProcess(pi.dwProcessId, ownedProc, ownedJob, stdin, stdout, stderr);
+            }
+            catch
+            {
+                if (procHandle != IntPtr.Zero) { try { TerminateProcess(procHandle, 1); } catch (Exception) { } CloseHandle(procHandle); }
+                if (threadHandle != IntPtr.Zero) CloseHandle(threadHandle);
+                if (job != IntPtr.Zero) CloseHandle(job);
+                if (parentIn != IntPtr.Zero) CloseHandle(parentIn);
+                if (parentOut != IntPtr.Zero) CloseHandle(parentOut);
+                if (parentErr != IntPtr.Zero) CloseHandle(parentErr);
+                throw;
+            }
+            finally
+            {
+                if (childIn != IntPtr.Zero) CloseHandle(childIn);
+                if (childOut != IntPtr.Zero) CloseHandle(childOut);
+                if (childErr != IntPtr.Zero) CloseHandle(childErr);
+                if (attrInitialized) DeleteProcThreadAttributeList(attrList);
+                if (attrList != IntPtr.Zero) Marshal.FreeHGlobal(attrList);
+                if (handlesPin.IsAllocated) handlesPin.Free();
+                if (envBlock != IntPtr.Zero) Marshal.FreeHGlobal(envBlock);
+            }
+        }
+        private static IntPtr BuildUnicodeEnvironment(string? assemblies, string? normalizedBandwidth)
+        {
+            var env = new System.Collections.Generic.SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                if (entry.Key is string key && entry.Value is string val && key.Length > 0) env[key] = val;
+            }
+            if (assemblies != null) env["VD_LAN_ASSEMBLIES"] = assemblies;
+            env.Remove("VD_BROWSER_BANDWIDTH");
+            if (normalizedBandwidth != null) env["VD_BROWSER_BANDWIDTH"] = normalizedBandwidth;
+            var sb = new System.Text.StringBuilder();
+            foreach (var pair in env) sb.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+            sb.Append('\0');
+            byte[] bytes = System.Text.Encoding.Unicode.GetBytes(sb.ToString());
+            IntPtr block = Marshal.AllocHGlobal(bytes.Length);
+            Marshal.Copy(bytes, 0, block, bytes.Length);
+            return block;
+        }
+        public static void Stop(WorkerProcess? process)
         {
             if (process == null) return;
             lock(process) {
-                int id;try{id=process.Id;}catch(InvalidOperationException){return;}
                 try { try { process.StandardInput.Close(); if (!process.WaitForExit(5000)) process.Kill(); } catch (InvalidOperationException) { } catch (IOException) { } }
-                finally { lock(jobs) { if(jobs.TryGetValue(id,out var job)) { jobs.Remove(id);CloseHandle(job); } } process.Dispose(); }
+                finally { process.Dispose(); }
             }
         }
     }

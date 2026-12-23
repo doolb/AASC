@@ -9,18 +9,27 @@ internal sealed class PerformanceMonitor : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
     private readonly Action<double, long?, double?, double> report;
-    private readonly IPAddress address;
+    private readonly IPAddress? address;
+    private readonly Func<long?>? rttProvider;
     private long frames;
     private long payloadBytes;
     private readonly object decodeGate = new();
     private long decodeTotalUs;
     private long decodeSamples;
+    private double encodeTotalMs;
+    private long encodeSamples;
+    private double? lastEncodeMs;
     private long latency = -1;
 
-    public PerformanceMonitor(IPAddress address, Action<double, long?, double?, double> report)
+    /// <summary>最近一个统计窗口的宿主单帧编码耗时均值（ms），原协议未上报时为空。</summary>
+    public double? LastEncodeMs => lastEncodeMs;
+
+    public PerformanceMonitor(IPAddress? address, Action<double, long?, double?, double> report, Func<long?>? rttProvider = null)
     {
-        this.address = address; this.report = report;
-        _ = ProbeAsync(); _ = ReportAsync();
+        this.address = address; this.report = report; this.rttProvider = rttProvider;
+        // 反向路由没有宿主 IP，回环 RTT 不能代表真实网络时延；若无外部隧道测速再退回 ICMP。
+        if(address!=null)_ = ProbeAsync();
+        _ = ReportAsync();
     }
 
     public void FramePresented(long? decodeUs = null)
@@ -28,6 +37,11 @@ internal sealed class PerformanceMonitor : IDisposable
         Interlocked.Increment(ref frames);
         if (decodeUs is >= 0 and < 10_000_000)
         { lock (decodeGate) { decodeTotalUs += decodeUs.Value; decodeSamples++; } }
+    }
+    public void AddEncodeTime(double encodeMs)
+    {
+        if (double.IsFinite(encodeMs) && encodeMs is > 0 and < 500)
+        { lock (decodeGate) { encodeTotalMs += encodeMs; encodeSamples++; } }
     }
     public void AddPayload(long bytes) { if (bytes > 0) Interlocked.Add(ref payloadBytes, bytes); }
 
@@ -41,7 +55,7 @@ internal sealed class PerformanceMonitor : IDisposable
                 long measured = -1;
                 try
                 {
-                    var reply = await ping.SendPingAsync(address, 1000).WaitAsync(stop.Token);
+                    var reply = await ping.SendPingAsync(address!, 1000).WaitAsync(stop.Token);
                     if (reply.Status == IPStatus.Success) measured = reply.RoundtripTime;
                 }
                 catch (OperationCanceledException) { break; }
@@ -66,11 +80,18 @@ internal sealed class PerformanceMonitor : IDisposable
                 var seconds = (now - elapsed).TotalSeconds;
                 var fps = (current - last) / seconds;
                 last = current; elapsed = now;
-                var value = Interlocked.Read(ref latency);
-                long total, samples;
-                lock (decodeGate) { total = decodeTotalUs; samples = decodeSamples; decodeTotalUs = 0; decodeSamples = 0; }
+                var externalRtt = rttProvider?.Invoke();
+                var value = externalRtt ?? (Interlocked.Read(ref latency) is >= 0 and var icmp ? icmp : (long?)null);
+                long total, samples, encSamples;
+                double encTotal;
+                lock (decodeGate)
+                {
+                    total = decodeTotalUs; samples = decodeSamples; decodeTotalUs = 0; decodeSamples = 0;
+                    encTotal = encodeTotalMs; encSamples = encodeSamples; encodeTotalMs = 0; encodeSamples = 0;
+                }
+                lastEncodeMs = encSamples > 0 ? encTotal / encSamples : null;
                 var mbps = Interlocked.Exchange(ref payloadBytes, 0) * 8d / seconds / 1_000_000;
-                if (!stop.IsCancellationRequested) report(fps, value >= 0 ? value : null, samples > 0 ? total / (double)samples / 1000 : null, mbps);
+                if (!stop.IsCancellationRequested) report(fps, value, samples > 0 ? total / (double)samples / 1000 : null, mbps);
             }
         }
         catch (OperationCanceledException) { }

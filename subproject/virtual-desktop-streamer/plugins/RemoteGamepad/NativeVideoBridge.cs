@@ -18,7 +18,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public NativeVideoBridge(IHostNativePeerSession? nativePeer) { this.nativePeer=nativePeer; }
         public string Source => "native";
         private readonly object gate = new object();
-        private Process? worker;
+        private WorkerProcess? worker;
         private Task? output;
         private bool owned, left, right, middle;
         private float x, y;
@@ -105,7 +105,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public void Snapshot() => Write(new NativeInput { Kind="snapshot" });
         public void ConfigureMedia(int bitrate, bool keyFrame)
         {
-            if(!lowBandwidth||!Active)return;
+            if(!Active)return;
+            if(bitrate<=0)
+            {
+                if(!keyFrame)return;
+                Write(new NativeInput {Kind="media.settings",Bitrate=0,ForceKeyFrame=true});
+                return;
+            }
+            if(!lowBandwidth)return;
             if(bitrate<350000||bitrate>1500000)throw new InvalidDataException("网页编码码率超出预算");
             Write(new NativeInput {Kind="media.settings",Bitrate=bitrate,ForceKeyFrame=keyFrame});
         }

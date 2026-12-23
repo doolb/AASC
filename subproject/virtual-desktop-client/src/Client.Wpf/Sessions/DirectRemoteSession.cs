@@ -18,6 +18,11 @@ internal sealed class DirectRemoteSession : RemoteSession
     private readonly CancellationTokenSource stop=new();
     private readonly OriginalTunnelOptions? tunnelOptions;
     private OriginalTunnelClient? tunnel;
+    internal bool Switchable=>tunnelOptions?.ReverseRelay==true&&tunnel!=null&&!stop.IsCancellationRequested;
+    internal bool ViaTurn=>tunnel?.Relayed==true;
+    internal string TunnelPath=>tunnel?.PathLabel??"";
+    private string activeTunnelAccount="";
+    internal TunnelReconnect Reconnect()=>Switchable?new(tunnelOptions!,activeTunnelAccount,!ViaTurn):throw new InvalidOperationException("反向聚合已结束");
     private readonly List<IDisposable> channels=[];
     private readonly List<(object Target,EventInfo Event,Delegate Handler)> subscriptions=[];
     private readonly object gate=new();
@@ -78,17 +83,23 @@ internal sealed class DirectRemoteSession : RemoteSession
         net=LoadProtocol();LocalPeer.Validate(net);
         var interfaces=Assembly.Load("VirtualDesktop.Interfaces");var shared=Assembly.Load("VirtualDesktop.Mobile.Shared");
         var platform=Enum.Parse(interfaces.GetType("VirtualDesktop.Interfaces.Platform")!,"OculusQuest");
-        var token=Activator.CreateInstance(interfaces.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!,platform,credential)!;
+        string effectiveAccount=(credential??"").Trim();
         IPAddress ip=IPAddress.Parse(address);object? computer;
         if(tunnelOptions!=null){
             Status?.Invoke("正在认证原协议 UDP 聚合网关…");
-            tunnel=await OriginalTunnelClient.ConnectAsync(tunnelOptions,error=>{if(!stop.IsCancellationRequested)Failed?.Invoke(error);},stop.Token);
+            tunnel=await OriginalTunnelClient.ConnectAsync(tunnelOptions with {Progress=value=>Status?.Invoke(value)},error=>{if(!stop.IsCancellationRequested)Failed?.Invoke(error);},stop.Token);
+            if(effectiveAccount.Length==0 && !string.IsNullOrWhiteSpace(tunnel.ResolvedAccount))
+                effectiveAccount=tunnel.ResolvedAccount.Trim();
+            if(tunnelOptions.ReverseRelay && effectiveAccount.Length>0)activeTunnelAccount=effectiveAccount;
             ip=IPAddress.Loopback;
         }
+        if(effectiveAccount.Length==0)
+            throw new InvalidOperationException("未填写原厂账号，且宿主未配置自动下发；请在宿主 remote-gamepad.json 配置 account 或手动填写");
+        var token=Activator.CreateInstance(interfaces.GetType("VirtualDesktop.Interfaces.PlatformAccessToken")!,platform,effectiveAccount)!;
         Status?.Invoke("正在通过原协议查找 Streamer…");
         // 原厂发现工具使用静态 RSA/token 字段，进程内串行创建发现请求。
         await discoveryGate.WaitAsync(stop.Token);
-        try{computer=await LocalDiscovery.FindAsync(net,ip,token,tunnel?.DiscoveryPort??38850).WaitAsync(stop.Token);}
+        try{computer=await LocalDiscovery.FindAsync(net,ip,token,tunnel?.DiscoveryPort??38850,stop.Token);}
         catch(SocketException e){throw new IOException(tunnel==null?"原协议发现被目标拒绝，请确认 Streamer 已启动且允许 UDP 38850":"UDP 聚合中的原协议发现失败，请检查网关及宿主发现服务",e);}
         finally{discoveryGate.Release();}
         if(computer==null)throw new IOException(tunnel==null?"未发现 Streamer，请检查 IP、账户及 UDP 38850":"UDP 聚合已连接但未发现 Streamer，请检查宿主原协议服务及账户");
@@ -113,14 +124,24 @@ internal sealed class DirectRemoteSession : RemoteSession
         Listen(video,"FrameReceived",e=>{var metadata=e.GetType().GetField("Metadata")!.GetValue(e)!;var feedback=FrameFeedback.Read(metadata);Feedback?.Invoke(feedback.Left,feedback.Right);OnVideo(e,"Metadata");});
         Listen(video,"SliceReceived",e=>OnVideo(e,"Header"));Listen(audio,"SampleReceived",OnAudio);
         bool encrypted=(bool)Get("EncryptLocalTraffic");
-        var connections=Task.WhenAll(LocalPeer.ConnectAsync(messaging,aes,ip,tunnel?.Port("Messaging")??38810,true),LocalPeer.ConnectAsync(video,aes,ip,tunnel?.Port("Video")??38830,encrypted),LocalPeer.ConnectAsync(audio,aes,ip,tunnel?.Port("Audio")??38840,encrypted),LocalPeer.ConnectAsync(data,aes,ip,tunnel?.Port("Input")??38820,encrypted));
+        using var opening=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        async Task Open(object channel,int port,bool secure){
+            try{await LocalPeer.ConnectAsync(channel,aes,ip,port,secure,opening.Token);}
+            catch{opening.Cancel();throw;}
+        }
+        var connections=Task.WhenAll(Open(messaging,tunnel?.Port("Messaging")??38810,true),
+            Open(video,tunnel?.Port("Video")??38830,encrypted),Open(audio,tunnel?.Port("Audio")??38840,encrypted),
+            Open(data,tunnel?.Port("Input")??38820,encrypted));
         using var udp=new UdpClient(AddressFamily.InterNetwork);
         var hello=new byte[17];Array.Copy((byte[])Get("ConnectionID"),hello,16);hello[16]=Convert.ToByte(platform);
-        await udp.SendAsync(hello,(IPEndPoint)Get("UdpEndPoint"));
+        // hello 只发送一次。失败或用户取消时不能遗留继续连接的重试任务。
+        try{await udp.SendAsync(hello,(IPEndPoint)Get("UdpEndPoint"),opening.Token);}
+        catch{opening.Cancel();try{await connections;}catch(Exception){}throw;}
         await connections;if(tunnel!=null)await tunnel.WaitForTcpAsync(stop.Token);stop.Token.ThrowIfCancellationRequested();
         input=new InputBridge(data,net,shared,interfaces,s=>Failed?.Invoke(new IOException(s)));
-        // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪。
-        startReceiving=()=>{video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile,100_000_000);RequestKeyframe();};
+        // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪；公网聚合按直达/中转限制带宽避免 SCTP 缓冲膨胀。
+        int bandwidth=tunnel==null?100_000_000:tunnel.Relayed?8_000_000:16_000_000;
+        startReceiving=()=>{video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile,bandwidth);RequestKeyframe();};
         monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");
     }
     private Action? startReceiving;
@@ -148,7 +169,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         var bounds=type.GetField("Bounds")!.GetValue(format)!;
         input?.SetBounds(Dimension(bounds,"X"),Dimension(bounds,"Y"),Dimension(bounds,"Width"),Dimension(bounds,"Height"));
         Message?.Invoke(JsonSerializer.SerializeToElement(new{type="video.ready"}));
-        Status?.Invoke($"原协议 H.264 {width}×{height}");
+        Status?.Invoke($"原协议 H.264 {width}×{height}"+(tunnel==null?"":" · "+tunnel.PathLabel));
     }
     private void OnVideo(object e,string field)
     {
@@ -195,7 +216,7 @@ internal sealed class DirectRemoteSession : RemoteSession
             case "MouseRelative":absolute=false;input.Mouse(Float("x"),Float("y"),left,right,middle);break;
             case "MouseDown":case "MouseUp":
                 bool down=m.GetProperty("kind").GetString()=="MouseDown";
-                switch(Int("code")){case 1:left=down;break;case 2:right=down;break;case 3:middle=down;break;default:Status?.Invoke("原协议输入结构不支持此鼠标侧键");return;}
+                switch(Int("code")){case 1:left=down;break;case 2:right=down;break;case 3:middle=down;break;case 4:case 5:input.MouseButton(Int("code"),down,true);return;default:return;}
                 if(absolute)input.Pointer(pointerX,pointerY,true,left,right,middle);else input.Mouse(0,0,left,right,middle);break;
             case "Scroll":input.Mouse(0,0,left,right,middle,(int)Float("y"));break;
             case "Gamepad":input.Gamepad(unchecked((short)Int("buttons")),(short)Int("leftX"),(short)Int("leftY"),(short)Int("rightX"),(short)Int("rightY"),(byte)Int("leftTrigger"),(byte)Int("rightTrigger"));break;
@@ -220,7 +241,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         subscriptions.Clear();
         await Task.Run(()=>{foreach(var channel in channels)channel.Dispose();channels.Clear();});
         if(tunnel!=null)await tunnel.DisposeAsync();
-        tunnelOptions?.Certificate.Dispose();
+        activeTunnelAccount="";tunnelOptions?.Certificate.Dispose();
         if(monitor!=null)await monitor;
     }
 }

@@ -18,7 +18,10 @@ namespace Aasc.Streamer.Plugin.Host
             if (data == null || data.Length < 33 || data.Length > MaxImageBytes) return false;
             for (int i = 0; i < PngSignature.Length; i++)
                 if (data[i] != PngSignature[i]) return false;
-            return true;
+            // 在任何平台的解码和本地分配之前校验 IHDR 与有效像素边界。
+            if(ReadUInt32BE(data,8)!=13||ReadUInt32BE(data,12)!=0x49484452)return false;
+            uint w=ReadUInt32BE(data,16),h=ReadUInt32BE(data,20);
+            return w>0&&w<=MaxDimension&&h>0&&h<=MaxDimension&&(long)w*h<=MaxPixels;
         }
 
         /// <summary>将 Windows CF_DIB / CF_DIBV5 字节流编码为无损 32-bit RGBA PNG。</summary>

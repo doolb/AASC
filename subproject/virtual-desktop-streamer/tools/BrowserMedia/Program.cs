@@ -6,6 +6,7 @@ using Aasc.Streamer.BrowserMedia;
 if(args.Length>0 && args[0]=="--original-tunnel")return await OriginalTunnelProgram.Run(args);
 if(args.Length>0 && args[0]=="--original-gateway")return await OriginalTlsGateway.Run(args);
 if(args.Length>0 && args[0]=="--original-relay")return await OriginalReverseAgent.Run(args);
+if(args.Length>0 && args[0]=="--setup-relay")return await RelayHostSetup.Run(args);
 // 组件只接收所属插件的标准输入；不创建 HTTP 或额外控制端口。
 if (args.Length < 1 || args.Length>4 || !IPAddress.TryParse(args[0], out var bind)) return 2;
 int mediaUdpPort=0;

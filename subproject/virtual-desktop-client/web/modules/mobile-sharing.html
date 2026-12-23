@@ -1,0 +1,23 @@
+<section id="mobileViewer" hidden aria-labelledby="mobileTitle">
+  <h3 id="mobileTitle">接收手机共享</h3>
+  <p>仅当前电脑查看。通过可信渠道将邀请交给手机使用者，核对双方显示的六位数字。本页隐藏会结束共享。</p>
+  <button id="mobileInvite" type="button">创建一次性邀请</button>
+  <div id="mobileTokenBox" hidden>
+    <label for="mobileToken">有效期 2 分钟 · 请勿公开</label>
+    <input id="mobileToken" type="password" autocomplete="off" readonly>
+    <button id="mobileReveal" type="button">显示邀请</button>
+    <button id="mobileCopy" type="button">复制邀请</button>
+  </div>
+  <p id="mobileState" role="status">等待创建邀请</p>
+  <div id="mobileConfirm" hidden>
+    <strong id="mobileCode"></strong>
+    <button id="mobileAccept" type="button">数字一致，接收共享</button>
+  </div>
+  <div id="mobileScene" hidden>
+    <canvas id="mobilePicture" width="320" height="180" aria-label="手机共享画面"></canvas>
+    <p id="mobileCounters"></p>
+    <button id="mobileExpand" type="button">放大画面</button>
+    <button id="mobileMute" type="button" aria-pressed="true">播放手机声音</button>
+  </div>
+  <button id="mobileEnd" type="button" hidden>取消邀请</button>
+</section>

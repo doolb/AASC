@@ -63,3 +63,22 @@ test('真实 UDP Binding 请求返回发送端端口，服务退出释放端口'
     assert.deepEqual(packet.subarray(8, 20), request().subarray(8, 20));
   } finally { client.close(); await server.close(); }
 });
+
+test('IPv6 回环 UDP Binding 真实映射和关闭', async t => {
+  let server;
+  try { server=await createStunServer('::1',0); }
+  catch(error){
+    if(!['EAFNOSUPPORT','EADDRNOTAVAIL'].includes(error.code))throw error;
+    t.skip('环境未启用 IPv6 回环');return;
+  }
+  const socket=dgram.createSocket('udp6');
+  try {
+    socket.bind(0,'::1');await once(socket,'listening');
+    const incoming=once(socket,'message',{signal:AbortSignal.timeout(4000)});
+    socket.send(request(),server.address.port,'::1');
+    const [packet]=await incoming;
+    assert.equal(packet[25],2);
+    assert.equal(packet.readUInt16BE(26)^0x2112,socket.address().port);
+    assert.deepEqual(packet,bindingResponse(request(),{address:'::1',port:socket.address().port}));
+  }finally{socket.close();await server.close();}
+});

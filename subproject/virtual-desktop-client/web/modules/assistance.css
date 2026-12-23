@@ -1,0 +1,8 @@
+#assistHost{border:1px solid #bacbea;background:#f7faff;padding:10px;margin:10px 0;border-radius:12px;font-size:14px}
+#assistHost p,#assistHost summary,#controllerStatus{font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#assistHost button{white-space:normal;max-width:100%;margin:4px 4px 3px 0}
+#assistHost article{background:#fff;padding:9px;border-radius:8px;margin:6px 0}
+#assistStop,#assistAlert button{background:#9f242e;color:#fff}
+#assistAlert{position:fixed;z-index:1000;left:50%;transform:translateX(-50%);top:8px;max-width:94vw;display:flex;gap:10px;align-items:center;padding:6px 12px;border-radius:12px;background:#fff0ed;color:#7f1524;font-size:14px;box-shadow:0 3px 18px #192b4d26}
+#assistAlert[hidden]{display:none}
+#assistAlert button{white-space:nowrap;min-height:36px}

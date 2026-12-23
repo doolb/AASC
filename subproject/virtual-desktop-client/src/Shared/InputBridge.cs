@@ -20,6 +20,8 @@ internal sealed class InputBridge : IDisposable
     private float mouseX, mouseY;
     private sbyte scrollX, scrollY;
     private bool mouseActive, mouseLeft, mouseRight, mouseMiddle;
+    // 映射和实体侧键分别持有状态。普通指针移动或滚轮不会提前释放另一来源按住的鼠标键。
+    private int mappingButtons,sideButtons;
     private short buttons, leftX, leftY, rightX, rightY;
     private byte leftTrigger, rightTrigger;
 
@@ -47,6 +49,9 @@ internal sealed class InputBridge : IDisposable
         catch (Exception ex) { closed = true; error("输入通道错误：" + ex.GetBaseException().Message); }
     }
 
+#if VD_TEST_PROFILE
+    internal long ProbeMoves {get;private set;}
+#endif
     private void SendState()
     {
         var frame = Activator.CreateInstance(frameType)!; Set(frame, "FrameIndex", frameIndex++);
@@ -60,13 +65,23 @@ internal sealed class InputBridge : IDisposable
         SetProperty(pointer, "Active", pointerActive); SetProperty(pointer, "LeftDown", pointerLeft); SetProperty(pointer, "RightDown", pointerRight); SetProperty(pointer, "MiddleDown", pointerMiddle);
         Set(pointer, "X", pointerX); Set(pointer, "Y", pointerY); pointerField.SetValue(input, pointer);
         var mouseField = inputType.GetField("MouseState")!; var mouse = mouseField.GetValue(input)!;
-        SetProperty(mouse, "Active", mouseActive); SetProperty(mouse, "LeftButton", mouseLeft); SetProperty(mouse, "RightButton", mouseRight); SetProperty(mouse, "MiddleButton", mouseMiddle);
+        int held=mappingButtons|sideButtons;
+        SetProperty(mouse,"Active",mouseActive||held!=0);
+        SetProperty(mouse,"LeftButton",mouseLeft||(held&1)!=0);
+        SetProperty(mouse,"RightButton",mouseRight||(held&2)!=0);
+        SetProperty(mouse,"MiddleButton",mouseMiddle||(held&4)!=0);
+        // 老版本协议没有侧键字段，保留三键输入兼容性。
+        mouse.GetType().GetProperty("XButton1")?.SetValue(mouse,(held&8)!=0);
+        mouse.GetType().GetProperty("XButton2")?.SetValue(mouse,(held&16)!=0);
         Set(mouse, "X", mouseX); Set(mouse, "Y", mouseY); Set(mouse, "ScrollX", scrollX); Set(mouse, "ScrollY", scrollY); mouseField.SetValue(input, mouse);
         var gameField = inputType.GetField("GamepadState")!; var game = gameField.GetValue(input)!;
         Set(game, "Buttons", Enum.ToObject(gamepadFlags, buttons)); Set(game, "LeftThumbX", leftX); Set(game, "LeftThumbY", leftY); Set(game, "RightThumbX", rightX); Set(game, "RightThumbY", rightY);
         Set(game, "LeftTrigger", leftTrigger); Set(game, "RightTrigger", rightTrigger); gameField.SetValue(input, game);
         inputField.SetValue(frame, input);
         serialize.Invoke(client, new object[] { frame, frameSize }); send.Invoke(client, null);
+#if VD_TEST_PROFILE
+        if(mouseX!=0||mouseY!=0)ProbeMoves++;
+#endif
         mouseX = mouseY = 0; scrollX = scrollY = 0;
     }
 
@@ -93,6 +108,28 @@ internal sealed class InputBridge : IDisposable
     {
         lock (gate) { if (closed) return; pointerActive = pointerLeft = pointerRight = pointerMiddle = false; mouseActive = true; mouseX += dx; mouseY += dy; mouseLeft = left; mouseRight = right; mouseMiddle = middle; scrollY = (sbyte)Math.Clamp(scrollY + scroll, -127, 127); TrySend(); }
     }
+    public void MouseButton(int code,bool down,bool physical=false)
+    {
+        if(code is <1 or >5)return;
+        lock(gate){
+            if(closed)return;
+            ref int flags=ref (physical?ref sideButtons:ref mappingButtons);
+            int bit=1<<(code-1),next=down?flags|bit:flags&~bit;
+            if(next==flags)return;
+            flags=next;
+            // 最后一个按钮松开时也需要发出一次有效的全抬起状态。
+            mouseActive=true;TrySend();
+        }
+    }
+    public void MappedMotion(int dx,int dy,int scroll=0)
+    {
+        lock(gate){
+            if(closed)return;
+            mouseActive=true;mouseX+=dx;mouseY+=dy;
+            scrollY=(sbyte)Math.Clamp(scrollY+scroll,-127,127);
+            TrySend();
+        }
+    }
     public void Gamepad(short buttons, short leftX, short leftY, short rightX, short rightY, byte leftTrigger, byte rightTrigger)
     {
         lock (gate) { if (closed) return; this.buttons = buttons; this.leftX = leftX; this.leftY = leftY; this.rightX = rightX; this.rightY = rightY; this.leftTrigger = leftTrigger; this.rightTrigger = rightTrigger; TrySend(); }
@@ -102,7 +139,7 @@ internal sealed class InputBridge : IDisposable
         lock (gate)
         {
             if (closed) return;
-            keys.Clear(); pointerActive = pointerLeft = pointerRight = pointerMiddle = false;
+            mappingButtons=sideButtons=0;keys.Clear(); pointerActive = pointerLeft = pointerRight = pointerMiddle = false;
             mouseActive = mouseLeft = mouseRight = mouseMiddle = false; mouseX = mouseY = scrollX = scrollY = 0;
             buttons = leftX = leftY = rightX = rightY = 0; leftTrigger = rightTrigger = 0;
             TrySend();

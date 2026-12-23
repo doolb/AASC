@@ -24,6 +24,13 @@ void CheckSettings(string directory)
     try
     {
         var shared=context.LoadFromAssemblyPath(Path.Combine(directory,"VirtualDesktop.Mobile.Shared.dll"));
+        // 直连客户端按公开事件的第二个参数读取 PCM 指针和字节数，依赖更新时必须同步检查。
+        var net=context.LoadFromAssemblyPath(Path.Combine(directory,"VirtualDesktop.Net.dll"));
+        var audio=net.GetType("VirtualDesktop.Net.NetAudioClient",true)!;
+        var parameters=audio.GetEvent("SampleReceived")?.EventHandlerType?.GetMethod("Invoke")?.GetParameters();
+        if(parameters?.Length!=2||parameters[1].ParameterType.GetField("Data")?.FieldType!=typeof(IntPtr)||
+            parameters[1].ParameterType.GetField("DataSize")?.FieldType!=typeof(int))
+            throw new InvalidDataException("原协议音频事件契约不符");
         foreach(string name in new[]{"SharedUserSettings","SharedMobileSettings","SharedStreamerSettings"})
         {
             var type=shared.GetType("VirtualDesktop.Mobile."+name,throwOnError:true)!;
@@ -48,4 +55,4 @@ try
     if(!rejected)throw new Exception("缺失 Xenko.VR 的负例未被拒绝");
 }
 finally {Directory.Delete(incomplete,recursive:true);}
-Console.WriteLine("协议依赖清单哈希、三类设置完整加载、缺失 Xenko.VR 负例通过");
+Console.WriteLine("协议依赖清单哈希、原协议音频事件、三类设置完整加载、缺失 Xenko.VR 负例通过");

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/TabletInput.cs" Link="TabletInput.cs" />
+    <Compile Include="../../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
+    <Compile Include="../../src/Shared/ClientUi.cs;../../src/Shared/PluginSessionClient.cs;../../src/Shared/MediaRelayInfo.cs;../../src/Shared/FileTransferClient.cs" />
+    <Compile Include="../../src/Client.Wpf/Sessions/RemoteSession.cs;../../src/Client.Wpf/Sessions/MediaRouteClient.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/AnnexB.cs;../../src/Client.Wpf/Media/H264Dimensions.cs;../../src/Client.Wpf/Media/FragmentedMp4Reader.cs;../../src/Client.Wpf/Media/RtcVideoReceiver.cs;../../src/Client.Wpf/Media/RtcVideoHealth.cs"/>
+    <PackageReference Include="SIPSorcery" Version="10.0.17"/>
+    <PackageReference Include="Concentus" Version="2.2.3"/>
+  </ItemGroup>
+</Project>

@@ -1,5 +1,7 @@
 'use strict';
 
+const { requestBudget } = require('./request-limits.cjs');
+
 const dgram = require('node:dgram');
 const net = require('node:net');
 
@@ -72,16 +74,13 @@ function bindingResponse(packet, remote) {
   return reply;
 }
 
-async function createStunServer(address, port) {
+async function createStunServer(address, port, allowPublic = false) {
   const family = net.isIP(address);
-  if (!family || !isLocal(address) || !Number.isInteger(port) || port < 0 || port > 65535) throw new Error('invalid_stun_bind');
+  if (!family || (!allowPublic && !isLocal(address)) || !Number.isInteger(port) || port < 0 || port > 65535) throw new Error('invalid_stun_bind');
   const socket = dgram.createSocket(family === 4 ? 'udp4' : 'udp6');
-  let windowStart = Date.now();
-  let requests = 0;
+  const permit = requestBudget(30, 200);
   socket.on('message', (packet, remote) => {
-    const now = Date.now();
-    if (now - windowStart >= 1000) { windowStart = now; requests = 0; }
-    if (++requests > 200 || !isLocal(remote.address)) return;
+    if ((!allowPublic && !isLocal(remote.address)) || !permit(remote.address)) return;
     const response = bindingResponse(packet, remote);
     if (response) socket.send(response, remote.port, remote.address, () => {});
   });

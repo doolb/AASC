@@ -15,6 +15,7 @@ public sealed partial class UnifiedActivity
     private Button pluginStart=null!,pluginStop=null!;
     private SurfaceLifetime? surfaceLifetime;
     private bool pluginVideoBusy;
+    private string? pluginVideoId;
     private readonly SemaphoreSlim pluginMediaGate=new(1,1);
     private void BuildPluginVideo(LinearLayout parent)
     {
@@ -25,11 +26,6 @@ public sealed partial class UnifiedActivity
         pluginVideoStatus=ui.Text("连接插件后开始视频，无需原厂账号",12,"#A4B2C9");parent.AddView(pluginVideoStatus);
         pluginStart=ui.Button("开始插件视频",async()=>{try{await StartPluginVideoAsync();}catch(Exception error){pluginVideoStatus.Text=error.Message;}},true);parent.AddView(pluginStart);
         pluginStop=ui.Button("停止插件视频",()=>_=StopPluginVideoAsync());parent.AddView(pluginStop);pluginStop.Enabled=false;
-        // Surface 已按视频比例布局，触点按实际画面归一化；取消和抬起始终释放。
-        pluginSurface.Touch+=(_,args)=>{var e=args.Event;if(e==null||pluginPlayback==null)return;float x=e.GetX()/Math.Max(1,pluginSurface.Width),y=e.GetY()/Math.Max(1,pluginSurface.Height);
-            switch(e.ActionMasked){case MotionEventActions.Down:pluginSurface.Parent?.RequestDisallowInterceptTouchEvent(true);Send(new{type="input.send",kind="MouseMove",x=Math.Clamp(x,0,1),y=Math.Clamp(y,0,1)});Input("MouseDown",1);break;
-            case MotionEventActions.Move:Send(new{type="input.send",kind="MouseMove",x=Math.Clamp(x,0,1),y=Math.Clamp(y,0,1)});break;
-            case MotionEventActions.Up:case MotionEventActions.Cancel:Input("MouseUp",1);pluginSurface.Parent?.RequestDisallowInterceptTouchEvent(false);break;}args.Handled=true;};
     }
     private async Task StartPluginVideoAsync()
     {await pluginMediaGate.WaitAsync();try{await StartPluginVideoCoreAsync();}finally{pluginMediaGate.Release();}}
@@ -37,22 +33,39 @@ public sealed partial class UnifiedActivity
     {
         var current=session;if(current==null)throw new InvalidOperationException("请先连接插件");
         if(pluginVideoBusy||pluginPlayback!=null)return;
+        if(!await PauseTransfersForVideoAsync()||current!=session)return;
         if(pluginSurface.Holder?.Surface is not {IsValid:true} target)throw new InvalidOperationException("视频画面尚未准备好，请稍后重试");
         pluginVideoBusy=true;pluginStart.Enabled=false;
         try{
             PluginVideoPlayback? player=null;
-            player=new PluginVideoPlayback(target,(w,h)=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginSurface.SetVideoSize(w,h);}),text=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginVideoStatus.Text=text;}),error=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player)){pluginVideoStatus.Text="播放失败："+error.Message;_=StopPluginVideoAsync();}}));
-            pluginPlayback=player;await current.SendAsync(new{type="video.start"});pluginStop.Enabled=true;Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            player=new PluginVideoPlayback(target,(w,h)=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginSurface.SetVideoSize(w,h);}),text=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginVideoStatus.Text=text;}),error=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))_=ReportVideoFailureAsync(current,player!,error);}));
+#if VD_TEST_PROFILE
+            player.StampOutput=idleTest&&stampOutput;
+#endif
+            pluginPlayback=player;handle?.SetActive(true);pluginVideoId=Guid.NewGuid().ToString("N");await current.SendAsync(new{type="video.start",id=pluginVideoId});pluginStop.Enabled=true;Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
         }catch{await StopPluginVideoCoreAsync();throw;}
         finally{pluginVideoBusy=false;}
+    }
+    private async Task ReportVideoFailureAsync(PluginSessionClient current,PluginVideoPlayback player,Exception error)
+    {
+        await pluginMediaGate.WaitAsync();
+        try{
+            if(pluginPlayback!=player||session!=current)return;
+            await StopPluginVideoCoreAsync();
+            if(session==current&&!IsDestroyed)pluginVideoStatus.Text=status.Text="播放失败。"+error.Message;
+        }finally{pluginMediaGate.Release();}
     }
     private async Task StopPluginVideoAsync(bool notify=true)
     {await pluginMediaGate.WaitAsync();try{await StopPluginVideoCoreAsync(notify);}finally{pluginMediaGate.Release();}}
     private async Task StopPluginVideoCoreAsync(bool notify=true)
     {
-        keyMapping?.ReleaseAll();
-        var player=pluginPlayback;pluginPlayback=null;pluginStop.Enabled=false;
-        try{if(player!=null&&notify&&session!=null){await session.StopMediaAsync();if(audio.Checked)Send(new{type="audio.start"});}}
+        if(smallWindow?.Active==true){smallWindow.Exit();if(IsInPictureInPictureMode)Finish();}
+        annotations?.SetDrawing(false,true);Release();ResetTablet(true);videoPointer?.Reset(true);pluginSurface.ScaleX=pluginSurface.ScaleY=1;pluginSurface.TranslationX=pluginSurface.TranslationY=0;
+        var player=pluginPlayback;pluginPlayback=null;handle?.SetActive(false);pluginVideoId=null;pluginStop.Enabled=false;
+        try{if(player!=null&&notify&&session!=null){
+            var connection=session;await connection.StopMediaAsync();
+            if(ReferenceEquals(connection,session)){pluginVideoStatus.Text="视频已停止";status.Text="已连接，可重新开始视频";if(audio.Checked)Send(new{type="audio.start"});}
+        }}
         catch(Exception error){if(!IsDestroyed)pluginVideoStatus.Text="停止视频："+error.Message;}
         finally{if(player!=null)await player.DisposeAsync();Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);if(!IsDestroyed)pluginStart.Enabled=session!=null;}
     }

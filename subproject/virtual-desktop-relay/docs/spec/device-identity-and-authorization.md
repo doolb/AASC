@@ -38,3 +38,86 @@ TLS 连接 = 客户端使用证书完成 TLS 私钥持有证明 → 计算客户
 ```
 
 此阶段 WPF 仅接入证书目录查询并将地址填入旧连接表单；不实现远程代理、数据转发、用户账号登录、宿主本地权限控制或跨 NAT。它们保留在总体任务中，不以目录访问授权代替宿主操作授权。证书由管理员在可信渠道登记，使用说明见 `docs/usage/local-directory.md`。
+
+```text
+加载授权 = v1 旧记录 → 沿用 original.control；v2 → 强制校验 access，拒绝重复或未知项
+设置授权 = 管理员 + 登记的控制端与宿主 → 明确 access 或保留原级别 → 原子写入 → 降级和撤销时断开反向路由
+查询目录 = 登记的控制端 → 只列出自己和被授权的宿主 → 返回对应 access
+签发与路由 = 核实双端角色 + 权限为 original.control + 配额未用尽 → 允许签发或路由配对，配对前再次核验
+设备换证 = 管理员核实新指纹 → 拒绝重复或管理员身份 → 复制原角色、名称与授权 → 落盘成功后关闭旧设备在线连接与路由
+限额 = 单调时钟 + 有界来源表 + 固定时间窗 → 过量放弃或返回限流 → 新窗口清空计数
+```
+
+```text
+网关授权 = mTLS 名单 + 凭证验签 + 当前挑战 + 控制端与宿主 + 有效期
+若设 relayWatchFile = 核对配置路径、证书和宿主指纹 → mTLS /grants/watch → 只发控制端指纹 → 收到授权后才连本机插件
+目录监听 = 限定宿主角色、配额和首包时限 → 检查当前配对 → 每 4 秒重新验证并发送存活 → 换证、移除、降级立即关闭匹配监听
+宿主监听 = 等待存活最长 12 秒 → 任意异常、取消或超时终止媒体与信令 → 释放端口
+若只设签名 = 旧凭证剩余时间内发随机挑战 → 客户端核对会话后向原目录请求新的凭证 → 网关只消耗当前待答挑战 → 重新计时，逾期断开
+纯本机名单 = 不使用目录凭证或监听 → 仍校验证书当前有效且只允许原协议通道
+客户端已设目录但没有网关挑战 = 拒绝降级；仅本地名单且未选目录 = 保留原流程
+```
+
+```text
+加载签名私钥 = 拒绝链接和超长文件 → Unix 检查无组与其他用户权限 → 生成 RSA 私钥实例
+```
+
+```text
+管理员 device.permission.set → 新授权可选 expiresAt 正整数 Unix 秒 → 必须晚于当前时刻
+更新已有权限未填截止 → 保留原截止，过期项须显式提供新截止或先撤销再重新授权
+旧目录 v1 / v2 按原含义读取并拒绝未声明的限时字段；含限时项写 v3 → 旧服务拒绝载入
+控制端查询 → 到期项不返回设备及地址；管理员列表保留截止以便审计；换证保留已设截止
+连接授权 / 反向配对 / 附加 / 转发 / 中转申请 → 每次以当前时刻核查权限
+签发截止 = min(原凭证截止，配对截止) → 剩余无效拒绝；TURN 少于 30 秒拒绝
+活动反向路由与宿主监听分别登记有限订阅 → 授权变更与定时到期复查，撤销或到期主动关闭，移除订阅
+释放前检查旧截止 → 授权已过期后重新设置不得让旧会话跨越空档；结束释放定时器
+```
+
+```text
+原协议网关验收 → 通过既有 build:browser-media 增量构建当前宿主 → 构建探针 → 任一失败即退出 → 使用同一批输出做授权与中转验收
+```
+
+## 2026-12-21：目录细粒度操作范围（scopes）与插件短期凭证
+
+```text
+目录权限 v4 = 管理员 device.permission.set 可选提交 scopes（白名单去重，最多 16 项）→ 含 scopes 时持久化为 version=4 → 旧 v1–v3 服务拒绝加载，防止误判为全权
+监听变更 = grant.watch 除监听 access 与 expiresAt 外，同步比对 scopes 快照 → 任意降级、增删或到期立即关闭连接，触发宿主回收
+签发插件凭证 = device.connection.grant(purpose=plugin.session, host, challenge) → 校验控制端有效授权含非空 scopes → 生成 aasc-plugin-grant-v1 声明（sub、aud、challenge、scope=plugin.session、scopes、iat、exp<=min(now+30, expiresAt)）→ RSA-SHA256 签名
+宿主验签与隔离 = /session 收到 session.challenge → 生成单连接随机 32 字节 challenge（5 秒有效、单次消费）→ 客户端发 session.authenticate(protocol=2, kind=relay.grant, token) → 宿主读本机 relay-plugin-grant.json 与固定公钥 PEM（1–2 枚，禁符号链接）→ 验签与声明匹配 → 计算 token.scopes ∩ 本地 controller.allow 交集（空则拒绝）→ 失败直接 unauthorized，绝不回退回环免认证、原厂账号或旧令牌
+```
+
+## 2026-12-21：多账号 TOTP 两步认证隔离（仅 CLI 绑定入口）
+
+```text
+2FA 绑定入口 = 仅服务器本机 CLI（account:init / account:reset-2fa / account:enable / account:disable）→ 严禁开放任何网络接口创建账号或初始化 TOTP → 终端设置 scrypt 口令 + 随机 20 字节 RFC 6238 TOTP 密钥 + 现场验 6 位动态码后以 0600 原子写入 auth-accounts.json → 仅存 8 个恢复码的 SHA-256 哈希
+防爆破与防重放 = 校验口令（未知账号执行虚拟 scrypt 对齐耗时）+ TOTP（±1 个 30 秒窗，已用 timeStep+code 内存去重防重放，或一次性恢复码原子销毁）→ 按 IP 与 account 双维度独立限流与锁定 → 失败统一返回 auth_failed
+目录租户隔离 v5 = 设备增加可选 owner（所属账号，历史无 owner 归属系统管理员域）→ 含 owner 时目录写 version=5（旧 v1–v4 拒绝加载）→ 同一设备指纹全局唯一禁止跨账号抢占或 rotate 冒领
+首次 2FA 绑定设备 = 显式开启 --allow-enroll enabled 时开放 /enroll（拒绝 Origin、仅客户端证书 mTLS 握手、服务端直接从对端证书算指纹）→ 提交 account + password + totp + name + role → 2FA 通过且账号启用 → 登记设备至 owner=account → 按决策 1B 自动在同账号内部建立控制端↔宿主默认授权(original.control + 默认 scopes)，绝不跨账号且不覆盖已有显式设置 → 后续日常连接全走 mTLS 设备证书，免输 2FA
+账号内自助提权 = 已登记控制端在 /devices 发送 auth.2fa.verify(password, totp) → 自动绑定当前设备 owner 账号 → 通过后获当前连接 10 分钟本账号管理权 → 仅可管理 owner=本账号 的设备与权限，跨账号一律 forbidden
+运行时同账号纵深检查 = device.list / device.connection.grant / reverse-rendezvous / grant-watch / TURN 领票 → 强制校验 controller.owner === host.owner 且所属账号启用；账号禁用或文件热更新后立即拒绝并回收该账号在线连接、反向路由与监听
+受控公网监听 = 默认仅允许 isLocal → 显式 --public-bind enabled 放开公网绑定，且强制要求同时配置有效的 --auth-accounts 文件（否则拒绝启动）；兼容 Node 18.20.4+
+终端二维码与查看 = src/qr-terminal.cjs（零依赖 ISO/IEC 18004 QR + Unicode 半块字符）→ account:init / account:reset-2fa 直接打印可扫二维码；新增本机 CLI 命令 account:show-2fa（先验口令通过再打印二维码，绝不开放网络接口）
+同域名 443 反代模式 = --base-path /vd-relay（默认空串）+ --trusted-proxy-secret-file（仅允许回环监听 127.0.0.1/::1）→ Apache/Nginx 443 终结 Let's Encrypt TLS 并透传 X-AASC-Proxy-Secret 与 X-AASC-Client-Cert → Relay 恒定时间验代理密钥并解析叶证书有效期与 SHA-256 指纹，无密钥或非回环来源一律 403
+内置 STUN+TURN 中转（免 coturn） = src/turn-server.cjs 与 stun.cjs 共用入口 UDP 端口（支持 443/UDP）→ 标准 RFC 5766 Allocate/Refresh/CreatePermission（按 RFC 5766 §9.1 允许 XOR-PEER-ADDRESS 端口为 0，仅校验合法非黑名单目标 IP）/ChannelBind/Send/Data/ChannelData → 校验 Relay 自签短时 HMAC 凭据、内置 SSRF 黑名单禁止回环/私网/云元数据、受限中继端口池与配额 → 账号停用或撤权时毫秒级销毁对应分配并关 socket
+客户端双模式 TLS（决策 3B）与路径前缀 = RelayDirectoryClient.CertificateValidator 支持 ca 或留空走系统 CA 与 64 位指纹双模式；RelayDirectoryClient / TunnelSettings / RelayTurnClient / RelayWebSocketStream / OriginalReverseAgent / OriginalAuthorization 统一解析可选前缀（如 /vd-relay/devices）并派生同前缀子路径
+```
+
+## 2026-12-21：一次性扫码绑定令牌与宿主只读网关元数据
+
+```text
+一次性绑定令牌 account:bind-qr =
+  本机 CLI 核验账号口令且账号启用 → 生成 32 字节随机 base64url token（默认 300 秒有效，角色 controller 或 host）
+  → 仅存 token 的 SHA-256 哈希、account、role、expiresAt 至同目录 enroll-tokens.json（0600 原子替换，自动清理过期项）
+  → 终端打印 aasc-bind://v1?relay=...&pin=...&stun=...&token=... 二维码（严禁含口令或 TOTP 密钥）
+
+/enroll 令牌消费 =
+  收到 device.enroll(enrollToken, name, role) → 检查 IP 限流 → 热加载 enroll-tokens.json → 按 SHA-256 匹配未过期且角色相符项
+  → 校验通过后立即原子删除该令牌（单次消费防重放）→ 登记设备至 owner=token.account 并按决策 1B 自动同账号授权
+  → 令牌缺失/过期/已用/角色不符/账号已停用统一返回 auth_failed
+
+宿主只读网关元数据 =
+  宿主在 /devices 发送 device.gateway.set(name, port, fingerprint) 或在 /rendezvous/host 连接后发 route.host.meta(gateway)
+  → 严格校验 name 为合法 DNS/IP（<=128 字符，无控制字符）、port 1024..65535、fingerprint 64 位十六进制
+  → 仅保存在运行期内存 Map（宿主离线或换证/移除自动清除）
+  → device.list 仅对同账号且具备有效 original.control 授权的控制端返回 reverseOnline: boolean 与 gateway: { name, port, fingerprint }
+```

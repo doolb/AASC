@@ -1,0 +1,6 @@
+#sessionHandle{position:absolute;top:0;left:0;z-index:2;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;border-radius:14px;width:min(56px,100%);height:min(46px,100%);min-height:0;background:#235fdced;color:white;border:1px solid #acccff;padding:0;box-shadow:0 2px 7px #061d4750;font-size:14px}
+#sessionHandle:active{cursor:grabbing}
+.session-options{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+#sessionGuide{width:min(370px,90vw);max-height:88dvh;padding:20px;border:1px solid var(--line);border-radius:16px;background:white;color:#18243b;overflow:auto}
+#sessionGuide::backdrop{background:#0d172866}
+#sessionGuide>div{display:flex;flex-wrap:wrap;gap:8px}

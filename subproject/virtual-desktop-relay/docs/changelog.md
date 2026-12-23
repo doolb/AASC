@@ -1,5 +1,115 @@
 # 变更记录
 
+### Phase 3：一次性扫码绑定令牌与宿主网关元数据发现
+
+- ✅ [2026-12-21] 修复内置 TURN 服务器 [turn-server.cjs](../src/turn-server.cjs) 误拒 RFC 5766 §9.1 `CreatePermission` 携带 `port=0` 导致 SIPSorcery TURN 中继无法建立转发权限的问题；并在 `c.aasc.us` 配置 Apache 默认 IP 443 虚拟主机（`000-ip-ssl.conf` + 10 年期 `SAN=IP:120.79.245.103` 证书，绕开国内未备案域名 SNI 拦截）与快捷脚本 `~/vd-relay-service/bind-qr.sh`，`start-public.sh` 改用 `--turn-url turn:120.79.245.103:443?transport=udp`。
+  - 改动：`src/turn-server.cjs`、`tests/turn-and-proxy.test.cjs`、`docs/spec/device-identity-and-authorization.md`。
+  - 验证：本地 22/22 与 `c.aasc.us` 4/4（含 `CreatePermission port=0` 回归用例）全部通过，重启 Relay（PID 1823918）正常监听 `127.0.0.1:38970` 与 `0.0.0.0:443/UDP`。
+- ✅ [2026-12-21] 新增本机 CLI 命令 `account:bind-qr`（口令核验后生成 5 分钟有效、单次消耗的 `enrollToken` 哈希并渲染 `aasc-bind://v1?...` 二维码，不含口令/TOTP 密钥）；`/enroll` 支持 `enrollToken` 原子消费；宿主支持通过 `route.host.meta` / `device.gateway.set` 上报只读网关元数据，`device.list` 仅向同账号已授权控制端下发 `reverseOnline` 与 `gateway`。
+  - 改动：`src/{auth-accounts.cjs,directory.cjs,reverse-rendezvous.cjs,server.cjs}`、`package.json`、`tests/turn-and-proxy.test.cjs` 及 `docs/{design,spec,usage,task,self-test,todo}`。
+  - 验证：本地与 `c.aasc.us`（Node v18.20.4）`npm test` 均 22/22 通过，已同步部署至 `~/vd-relay-service/`（`0700`）。
+
+### 内置 STUN/TURN（免 coturn）、同域名 443 反代与 CLI 二维码
+
+- ✅ [2026-12-21] 实现零依赖终端二维码输出（`qr-terminal.cjs`）与本机口令核验查码命令 `account:show-2fa`；实现 Relay 内置 STUN + RFC 5766 TURN 服务（`turn-server.cjs`，共用 `443/UDP`、内置 SSRF 黑名单、端口池与配额、同服双端内存桥接及撤权/停用毫秒级销毁）；新增同域名反代参数 `--base-path` 与 `--trusted-proxy-secret-file`（强制回环监听，校验共享密钥与客户端证书头）。
+  - 改动：`src/{qr-terminal.cjs,turn-server.cjs,auth-accounts.cjs,server.cjs,stun.cjs,grant-watch.cjs,reverse-rendezvous.cjs}`、`package.json`、`tests/turn-and-proxy.test.cjs` 及设计/伪代码/部署指南 `docs/usage/public-relay-2fa.md`、`docs/task/2026-12-21_内置TURN同域名443与二维码CLI.md`。
+  - 验证：本地与远端 `c.aasc.us`（Node v18.20.4，私密目录 `~/vd-relay-service/` `0700`）`npm test` 均 21/21 通过，`test:directory:interop` 通过；同步刷新 `/mnt/AASC/build/virtual-desktop/` 并更新 `https://c.aasc.us/mnt/virtual-desktop/`（新增 Android APK 上传，7 项公开文件 HTTP 200 与 SHA-256 全部一致）。
+
+### 公网多账号 2FA 隔离（Phase 1）与 c.aasc.us 分发
+
+- ✅ [2026-12-21] 实现仅本机 CLI 绑定的多账号 RFC 6238 TOTP 两步认证、目录 v5 `owner` 硬租户隔离、首次 2FA 设备入网 `/enroll`（1B 同账号自动授权）、账号内 2FA 提权 `auth.2fa.verify` 及受控公网参数 `--public-bind`。
+  - 改动：`src/auth-accounts.cjs`、`src/directory.cjs`、`src/server.cjs`、`src/reverse-rendezvous.cjs`、`src/grant-watch.cjs`、`scripts/client.cjs`、`package.json`、`tests/auth-accounts.test.cjs` 及设计/伪代码/部署指南 `docs/usage/public-relay-2fa.md`。
+  - 验证：本地与远端 `c.aasc.us`（Node v18.20.4）`npm test` 均 18/18 通过，`test:directory:interop` 与 `test:udp:original-gateway` 通过。
+- ✅ [2026-12-21] 同步本地 `/mnt/AASC/build/virtual-desktop/` 并发布公开分发包至 `https://c.aasc.us/mnt/virtual-desktop/`（含 Client/Streamer win-x64 ZIP、单页网页、插件 DLL 与 `manifest.json`，HTTP 200 与 SHA-256 核对一致）；Relay 运行目录独立部署于私密路径 `~/vd-relay-service/`（`0700`）。
+
+### 细粒度业务授权、端口池评估与安全边界
+
+- ✅ [2026-12-21] 扩展设备目录支持细粒度 `scopes`（v4 持久化防旧版误读）与 `purpose=plugin.session` 短期凭证签发，`watchControl` 监听 `scopes` 降级即时回收；完成 SIPSorcery 固定单 UDP 端口 vs `PortRange` 端口池并发评估与 P2.2 日志脱敏自检。
+  - 改动：`src/directory.cjs`、`src/connection-grants.cjs`、`src/server.cjs`、`tests/boundaries.test.cjs`、`tests/StunInterop/{Program.cs,BundleInterop.cs}`、`package.json` 及相关设计/伪代码/任务文档。
+  - 验证：`npm test` 16/16、`test:udp:port-pool`、`test:directory:interop`、`test:stun:interop`、`test:udp:port`、`test:udp:bundle`、`test:udp:original-gateway`、`test:udp:original-nat`、`test:android:original -- --check` 全部通过。详见[任务记录](task/2026-12-21_Relay细粒度授权与端口池评估.md)。
+- ✅ [2026-12-21] 复制 Relay 运行目录（`src/`、`scripts/client.cjs`、`package.json`、`node_modules/`）至 `/mnt/AASC/build/virtual-desktop/relay/`（33 文件，211,883 B，已验证 `src/server.cjs` 载入正常，SHA-256 见 `/mnt/AASC/build/virtual-desktop/manifest.json`）。
+
+### 受限网络验收
+
+- ✅ [2026-12-15] 本地回归 20 组通过，`test:udp:original-recover` 断流 10.5 秒后同连接恢复，`test:udp:original-lost` 持续断流回收端口。
+  - 授权 UDP 与 TCP 中转各 3900.4 秒，续验各 260 次。补记同版顺序 120 秒基线和并发长测差异。早期一次中断原因及真实异网仍待核实。
+
+### 中转与内网探测
+
+- ✅ [2026-12-15] 复验授权中转长连接和 Android 9 局域网探测。
+  - `test:udp:original-turn`、`test:tcp:original-turn` 最新两轮各 3900.4 秒，续验各 260 次。真机 `test:stun:android` 通过并移除临时探针。未开放公网。
+  - `tests/.gitignore` 仅排除三个互操作测试项目下的 bin、obj，保留全部 156 个本地生成文件和测试源码。
+
+### ADB 真机聚合联验
+
+- ✅ [2026-12-15] 在含到期授权与暂失处理的版本复验直接、反向、切换及 UDP 受限回退
+  - `test:android:original` 和 `docs/self-test.md`。三组错误指纹被拒，六次实际建链和四路半关闭通过，真实异网待验。
+
+### 原协议聚合的短时断连
+
+- ✅ [2026-12-15] 保留已建立的通道直至恢复、底层最终失败或会话授权结束
+  - `OriginalNatInterop.cs`、`test-original-gateway.cjs`、隔离网络脚本和 `package.json`。仅媒体中断 10.5 秒恢复，持续中断后端口释放，TCP 中转 3900.4 秒四路回声和半关闭通过。
+
+### 原协议限时配对
+
+- ✅ [2026-12-15] 补齐配对截止和到期释放
+  - `directory.cjs`、`grant-watch.cjs`、`connection-grants.cjs`、`reverse-rendezvous.cjs`、`turn-credentials.cjs` 和跨端测试。目录 14 项、两种地址族互操作与五通道到期释放通过，监听和签名续验截止偏差 3 / 2 ms。
+
+### 真机隔离联验
+
+- ✅ [2026-12-15] 联验 Android 原协议聚合、授权中转与回退
+  - `test-original-gateway.cjs`、`phone-lab.py`、`PhoneHost.cs` 和 npm 脚本支持同一手机经真实目录、网关、coturn，完成每路 32769 B 双向回声。回退时只丢弃本轮直达及中转 UDP。
+
+### 原协议 TCP 中转
+
+- ✅ [2026-12-15] 临时副本跑完双 NAT TCP TURN 3900.3 秒，刷新、四路数据和半关闭通过。更新 self-test、transport-aggregation 与两份长测任务文档。此前一次提前退出保留追踪。
+
+### 目录与网关超时
+
+- ✅ [2026-12-15] DirectoryInterop、OriginalGatewayInterop 增加独立无响应与主动取消探针，10 秒与 20 秒阶段定位、进度顺序、撤权和双栈测试通过。
+
+### 原协议授权中转
+
+- ✅ [2026-12-15] 补记第二轮 TCP 长测 2802.3 秒中断数据。未判为通过，继续隔离复测。
+
+### 双栈地址与多网卡
+
+- ✅ [2026-12-14] 支持内网 IPv6 选路并核对实际媒体
+  - server、目录联调、OriginalPluginInterop 和隔离网络脚本覆盖 ULA、不可达地址和证书拒绝。14 项测试、IPv4/IPv6 目录与双网卡五通道通过。
+
+### 连接授权
+
+- ✅ [2026-12-14] 实现签发密钥轮换及受控信令限额
+  - private-material.cjs、connection-grants.cjs、server.cjs、turn-credentials.cjs、request-limits.cjs、reverse-rendezvous.cjs、OriginalConnectionGrant.cs 与 GrantRotationChecks 等更新。13 项与网关隔离联调通过。
+
+### 原协议会话
+
+- ✅ [2026-12-14] 新增可直达时手动指定中转与切回直达的双 NAT 验收
+  - package.json、test-original-gateway.cjs、original-nat-lab.sh、OriginalNatInterop.cs 新增 test:udp:original-manual，首次直达、中转和切回直达均有实测。
+
+### 原协议授权中转
+
+- ✅ [2026-12-14] 隔离双 NAT 的 UDP 中转 65 分钟传输通过
+  - test-original-gateway.cjs、original-nat-lab.sh、OriginalNatInterop.cs 支持可选持续时间。记录四路字节校验、时延、资源和续期统计，实测时长 3900.4 秒。
+
+### 签名与授权隔离
+
+- ✅ [2026-12-14] connection-grants 校验私钥文件类型和 Unix 权限，DirectoryInterop 检查 WPF 的授权范围。Relay 单测 11 项与目录互通通过。
+
+### 聚合会话持续授权
+
+- ✅ [2026-12-14] server.cjs、grant-watch.cjs、目录测试与 OriginalGatewayInterop 接入宿主持续授权与限时续验。显式要求目录时拒绝无挑战网关，监听中断不降级。独立环境验证降级释放、重连拒绝和五通道回收。
+
+### 原协议跨 NAT 与授权中转
+
+- ✅ [2026-12-14] turn-credentials、reverse-rendezvous、server 与 original-nat-lab 增加每端独立限时凭证及隔离双 NAT 验收。
+  - 隔离双 NAT 直达、TURN/UDP、TURN/TCP、配额拒绝和切网重连回归通过。原厂音画及真实异网待验。
+
+### 设备授权与限流
+
+- ✅ [2026-12-14] 拆分目录可见和原协议控制，支持登记证书轮换、反向路由降权中止和按来源限额。
+  - 更新 directory、server、connection-grants、reverse-rendezvous、stun，新增 request-limits 及自测。10 项测试和五组互操作通过。已有直连控制权与宿主独立授权需分别管理。
+
 ### 反向 Relay 网关名称自测
 
 - ✅ [2026-12-06] 扩展隔离网关联调，覆盖不可解析的网关证书 DNS 名称及错误 TLS 名称、Host、端口。

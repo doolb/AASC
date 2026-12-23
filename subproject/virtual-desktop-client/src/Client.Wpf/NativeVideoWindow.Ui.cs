@@ -41,24 +41,21 @@ public partial class NativeVideoWindow
     }
     private RemoteSession CreateRemoteSession(IPAddress address)
     {
+        if(pendingPublicTunnel!=null){
+            var ready=pendingPublicTunnel;pendingPublicTunnel=null;
+            return new DirectRemoteSession(ready);
+        }
         if(!IsDirectMode)return new PluginRemoteSession();
         if(!IsTunnelMode)return new DirectRemoteSession();
-        if(!int.TryParse(TunnelPort.Text.Trim(),out int port)||port<1024||port>65535)throw new ArgumentException("请输入有效的聚合网关端口");
-        Uri? relay=string.IsNullOrWhiteSpace(TunnelRelayUrl.Text)?null:new Uri(TunnelRelayUrl.Text.Trim());
-        string gatewayHost=address.ToString();
-        if(IsReverseRelayMode){
-            if(relay==null)throw new ArgumentException("反向 Relay 需要目录 WSS 地址");
-            gatewayHost=TunnelGatewayName.Text.Trim();
-            if(Uri.CheckHostName(gatewayHost)==UriHostNameType.Unknown)throw new ArgumentException("请输入网关证书中的有效 DNS 名称或 IP 地址");
-            string hostId=TunnelHostId.Text.Trim().Replace(":","",StringComparison.Ordinal);
-            if(hostId.Length!=64||!hostId.All(Uri.IsHexDigit))throw new ArgumentException("请输入宿主设备证书 SHA-256 指纹");
-        }
         X509Certificate2? certificate=null;
         try {
-            certificate=X509CertificateLoader.LoadPkcs12FromFile(TunnelPfx.Text.Trim(),TunnelPfxPassword.Password,X509KeyStorageFlags.EphemeralKeySet);
-            var options=new OriginalTunnelOptions(new UriBuilder("wss",gatewayHost,port,"/original").Uri,TunnelFingerprint.Text.Trim(),certificate,relay,TunnelRelayFingerprint.Text.Trim(),TunnelHostId.Text.Trim(),TunnelStun.Text.Trim(),IsReverseRelayMode);
+            var target=TunnelSettings.Parse(address,IsReverseRelayMode,TunnelGatewayName.Text,TunnelPort.Text,TunnelFingerprint.Text,
+                TunnelRelayUrl.Text,TunnelRelayFingerprint.Text,TunnelHostId.Text,TunnelStun.Text);
+            certificate=X509CertificateLoader.LoadPkcs12FromFile(TunnelPfx.Text.Trim(),TunnelPfxPassword.Password,RelayDirectoryClient.TlsKeyStorageFlags);
+            bool allow=target.Reverse&&TunnelAllowTurn.IsChecked==true;
+            var options=new OriginalTunnelOptions(target.Gateway,target.GatewayPin,certificate,target.Directory,target.DirectoryPin,target.HostId,target.Stun,target.Reverse){AllowTurn=allow,RequireTurn=allow&&TunnelForceTurn.IsChecked==true};
             var session=new DirectRemoteSession(options);certificate=null;return session;
-        } finally {TunnelPfxPassword.Clear();certificate?.Dispose();}
+        } finally {TunnelAllowTurn.IsChecked=TunnelForceTurn.IsChecked=false;TunnelPfxPassword.Clear();certificate?.Dispose();}
     }
     private void LoadDevice()
     {
@@ -74,9 +71,22 @@ public partial class NativeVideoWindow
     private void OnMessage(JsonElement message)
     {
         try {
-            if(videoOptions.Receive(message))return;
+            if(securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
+                case "session.pong":ControllerStatus.Text=ClientUi.Controllers(message);break;
                 case "session.ready":
+                    securityClient?.Bind(message);displayClient?.Bind(ClientUi.Capability(message,"sessionDisplay"));
+                    annotations?.Bind(ClientUi.Capability(message,"annotations"));
+                    BindMediaRoute(message);
+                    ControllerStatus.Text=ClientUi.Controllers(message);
+                    AssistanceStatus.Text=ClientUi.Capability(message,"assisted")?"宿主已同意本次协助，结束时请断开":"";
+
+                    bool previouslyAllowed=hostInputAllowed;
+                    hostInputAllowed=ClientUi.CanInput(message);InputToggle.IsEnabled=hostInputAllowed;
+                    if(!hostInputAllowed||!previouslyAllowed)InputToggle.IsChecked=hostInputAllowed;
+                    inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;
+                    InputToggle.Content=hostInputAllowed?"允许键鼠和手柄（关闭仅观看）":"当前授权不含输入";
+                    GamepadTools.IsEnabled=hostInputAllowed;
                     videoSupported=ClientUi.Capability(message,"video")||ClientUi.Capability(message,"webrtc");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
@@ -109,8 +119,11 @@ public partial class NativeVideoWindow
                     break;
                 case "telemetry.sample":UpdateTelemetry(message);break;
                 case "desktop.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;Status.Text="已收到宿主截图";break;
-                case "video.ready":mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;break;
+                case "video.ready":
+                    if(session is PluginRemoteSession&&playback!=null)BindTablet(message);
+                    mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;break;
                 case "operation.error":
+                    if(tablet?.Failed(message)==true){CloseTablet(true);Status.Text="平板触控已停止，请检查宿主画面和权限";break;}
                     if(message.TryGetProperty("id",out var operationId)&&operationId.GetString()?.StartsWith("network-ice-",StringComparison.Ordinal)==true)
                         StunNotice.Text="STUN 配置失败："+(message.TryGetProperty("error",out var reason)?reason.GetString():"未知错误");
                     mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
@@ -132,7 +145,7 @@ public partial class NativeVideoWindow
     {
         try {
             RelayLoadButton.IsEnabled=false;RelayNotice.Text="正在验证设备目录证书…";
-            using var certificate=X509CertificateLoader.LoadPkcs12FromFile(RelayPfx.Text.Trim(),RelayPfxPassword.Password,X509KeyStorageFlags.EphemeralKeySet);
+            using var certificate=X509CertificateLoader.LoadPkcs12FromFile(RelayPfx.Text.Trim(),RelayPfxPassword.Password,RelayDirectoryClient.TlsKeyStorageFlags);
             var devices=await RelayDirectoryClient.ListAsync(new Uri(RelayUrl.Text.Trim()),RelayFingerprint.Text,certificate,CancellationToken.None);
             RelayDevices.ItemsSource=devices.Where(device=>device.Role=="host").ToArray();
             RelayNotice.Text=$"已取得 {RelayDevices.Items.Count} 台授权可见设备；连接仍使用宿主原有认证";
@@ -141,7 +154,9 @@ public partial class NativeVideoWindow
     }
     private void UseRelayDeviceClick(object sender,RoutedEventArgs e)
     {
+        if(session!=null||connecting||disconnecting){RelayNotice.Text="请先断开，再切换设备";return;}
         if(RelayDevices.SelectedItem is not RelayDevice device || device.Endpoint is not { } endpoint) {RelayNotice.Text="请选择有局域网地址的在线设备";return;}
+        if(device.Access=="directory"){RelayNotice.Text="该设备仅可查看，请联系宿主授予控制权";return;}
         if(!device.Online){RelayNotice.Text="设备目录未报告该设备在线";return;}
         if(!IPAddress.TryParse(endpoint.Address,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||IPAddress.IsLoopback(ip)||endpoint.Port<1||endpoint.Port>65535){RelayNotice.Text="设备目录返回的候选地址无效";return;}
         byte[] address=ip.GetAddressBytes();
@@ -161,14 +176,18 @@ public partial class NativeVideoWindow
         DeviceCardColumn.Width=connected?new GridLength(1,GridUnitType.Star):new GridLength(0);
         DeviceCardGap.Width=new GridLength(connected?24:0);
     }
-    private void ShowWorkspace(){HomePanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
-    private void HomeClick(object sender,RoutedEventArgs e){SetDrawer(false);HomePanel.Visibility=Visibility.Visible;WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
+    private void ShowWorkspace(){HomePanel.Visibility=PublicRelayPanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
+    private void HomeClick(object sender,RoutedEventArgs e){annotations?.Leave();SetDrawer(false);HomePanel.Visibility=Visibility.Visible;PublicRelayPanel.Visibility=WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
     private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
-    private void CenterClick(object sender,RoutedEventArgs e){ShowWorkspace();SetDrawer(!drawerOpen);}
+    private void CenterClick(object sender,RoutedEventArgs e){if(SmallWindow){RestoreWindow();return;}ShowWorkspace();SetDrawer(!drawerOpen);}
     private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;ApplyZoom();}
     private void ToolClick(object sender,RoutedEventArgs e)
     {
-        ReleaseInput();string tool=(string)((Button)sender).Tag;
+        ShowTool((string)((Button)sender).Tag);
+    }
+    private void ShowTool(string tool)
+    {
+        ReleaseInput();
         foreach(var pair in new[]{("media",MediaTools),("input",InputTools),("gamepad",GamepadTools),("device",DeviceTools)})pair.Item2.Visibility=pair.Item1==tool?Visibility.Visible:Visibility.Collapsed;
     }
     private void FullscreenClick(object sender,RoutedEventArgs e)
@@ -179,6 +198,7 @@ public partial class NativeVideoWindow
     private async Task StartVideoAsync()
     {
         if(session==null||playback!=null||mediaPending||!videoSupported)return;
+        if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
         string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
         string transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
         ShowWorkspace();VideoContainer.Visibility=Visibility.Visible;VideoContainer.UpdateLayout();playback=new NativePlayback(video.VideoHandle);int attempt=generation;playback.Failed=error=>Fail(error,attempt);
@@ -186,8 +206,31 @@ public partial class NativeVideoWindow
         VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
         mediaPending=true;SnapshotButton.IsEnabled=false;VideoStartButton.IsEnabled=false;VideoStopButton.IsEnabled=true;
         metricsTime=Environment.TickCount64;previousFrames=previousGeneratedFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(probeSeconds>0?probeSeconds:35);
-        await session.StartMediaAsync(transport,probeReport!=null?Environment.GetEnvironmentVariable("VD_PROBE_SOURCE"):null);
-        TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!session.Direct;
+        var current=session;
+        var player=playback;
+        if(current is PluginRemoteSession plugin)plugin.Route=SelectedRoute();
+        try{await current.StartMediaAsync(transport,probeReport!=null?Environment.GetEnvironmentVariable("VD_PROBE_SOURCE"):null);}
+        catch(OperationCanceledException)when(current is PluginRemoteSession){return;}
+        catch(Exception error)when(current is PluginRemoteSession&&probeReport==null&&transport=="webrtc"){
+            if(current!=session||player!=playback)return;
+            await StopPlaybackAsync();
+            if(current!=session)return;
+            Status.Text=RouteNote.Text="WebRTC 启动失败，可重新选择路径后重试。"+error.Message;return;
+        }
+        if(current!=session||player!=playback||attempt!=generation)return;
+        player.Startup.Start();
+        TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct;
+        if(current is DirectRemoteSession direct&&direct.Switchable){
+            TunnelRoute.Visibility=Visibility.Visible;
+            TunnelRouteNote.Text=direct.TunnelPath;
+            SwitchTunnel.Content=direct.ViaTurn?"重连并切回直达":"重连并切至授权中转";
+        }
+        if(transport=="webrtc"&&current is PluginRemoteSession playing){
+            string path=playing.ActiveRoute+(playing.MediaFamily is {Length:>0} family?" · "+family:"");
+            TransportStatus.Text+=" · "+path;
+            RouteNote.Text="实际媒体路径 "+path+"。断开设备后恢复直达。";
+            ApplyRoute.IsEnabled=true;
+        }
     }
     private async void VideoStopClick(object sender,RoutedEventArgs e)
     {
@@ -196,8 +239,11 @@ public partial class NativeVideoWindow
     }
     private async Task StopPlaybackAsync()
     {
+        UpdateReceiverQuality(null);CloseTablet(true);
+        annotations?.SetDrawing(false,true);RestoreWindow();
         await StopEnhancementAsync();if(enhancementStarting!=null)await enhancementStarting;
         var active=playback;playback=null;active?.Cancel();if(active!=null)await Task.Run(active.Dispose);
+        ApplyRoute.IsEnabled=false;
         mediaPending=false;TransportStatus.Text="当前：尚未开始";StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
         VideoStartButton.IsEnabled=session!=null&&videoSupported;VideoStopButton.IsEnabled=false;
     }
@@ -238,24 +284,28 @@ public partial class NativeVideoWindow
     private void ReleaseClick(object sender,RoutedEventArgs e)=>ReleaseInput();
     private async void MouseClick(object sender,RoutedEventArgs e)
     {
-        if(!inputEnabled)return;int code=int.Parse((string)((Button)sender).Tag);Send(new{type="input.send",kind="MouseDown",code});await Task.Delay(70);Send(new{type="input.send",kind="MouseUp",code});
+        if(!inputEnabled)return;int code=int.Parse((string)((Button)sender).Tag);string id=Guid.NewGuid().ToString("N");mouseSources?.Set(id,code,true);await Task.Delay(70);mouseSources?.Set(id,code,false);
     }
     private void PadMove(object sender,MouseEventArgs e)
     {
-        if(!inputEnabled)return;var point=e.GetPosition(TouchPad);if(padPosition is {} previous&&e.LeftButton==MouseButtonState.Pressed)Send(new{type="input.send",kind="MouseRelative",x=point.X-previous.X,y=point.Y-previous.Y});padPosition=point;
+        if(!inputEnabled)return;var point=e.GetPosition(TouchPad);if(padPosition is {} previous&&e.LeftButton==MouseButtonState.Pressed)MoveRelative(padMotion,point.X-previous.X,point.Y-previous.Y);padPosition=point;
     }
-    private void PadDown(object sender,MouseButtonEventArgs e){if(!inputEnabled)return;TouchPad.Focus();padPosition=e.GetPosition(TouchPad);TouchPad.CaptureMouse();e.Handled=true;}
+    private void PadDown(object sender,MouseButtonEventArgs e){if(!inputEnabled)return;TouchPad.Focus();padMotion.Reset();padPosition=e.GetPosition(TouchPad);TouchPad.CaptureMouse();e.Handled=true;}
     private void PadUp(object sender,MouseButtonEventArgs e){TouchPad.ReleaseMouseCapture();padPosition=null;e.Handled=true;}
     private void PadWheel(object sender,MouseWheelEventArgs e){if(!inputEnabled)return;float scaled=ScaleWheelDelta(e.Delta);if(scaled!=0)Send(new{type="input.send",kind="Scroll",y=scaled});e.Handled=true;}
     private void BuildInputTools()
     {
-        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(inputEnabled)Send(new{type="input.send",kind="KeyDown",code=key.VirtualKey});},()=>Send(new{type="input.send",kind="KeyUp",code=key.VirtualKey}),repeat:!IsModifierVirtualKey(key.VirtualKey));ShortcutKeys.Children.Add(button);}
+        InitializeMappingPanel();InitializePeripherals();InitializeAnnotations();InitializeTablet();
+        foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(AllowInput)keyboardSources?.Set("shortcut",key.VirtualKey,true,!IsModifierVirtualKey(key.VirtualKey));},()=>keyboardSources?.Set("shortcut",key.VirtualKey,false),repeat:!IsModifierVirtualKey(key.VirtualKey));ShortcutKeys.Children.Add(button);}
         foreach(var key in ClientUi.PadButtons){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{virtualButtons|=key.Bit;SendVirtualPad();},()=>{virtualButtons&=~key.Bit;SendVirtualPad();});PadButtons.Children.Add(button);}
         foreach(var key in new[]{("L ↑",0,0,32767),("L ↓",0,0,-32767),("L ←",0,-32767,0),("L →",0,32767,0),("R ↑",1,0,32767),("R ↓",1,0,-32767),("R ←",1,-32767,0),("R →",1,32767,0)}){var button=new Button{Content=key.Item1,Padding=new Thickness(9,8,9,8)};Hold(button,()=>SetStick(key.Item2,key.Item3,key.Item4),()=>SetStick(key.Item2,0,0));StickButtons.Children.Add(button);}
     }
     private void SetStick(int side,int x,int y){if(side==0){virtualLx=x;virtualLy=y;}else{virtualRx=x;virtualRy=y;}SendVirtualPad();}
-    private void SendVirtualPad()=>Send(new{type="input.send",kind="Gamepad",buttons=virtualButtons,leftTrigger=virtualLt,rightTrigger=virtualRt,leftX=virtualLx,leftY=virtualLy,rightX=virtualRx,rightY=virtualRy});
-    private static void Hold(Button button,Action down,Action up,bool repeat=false)
+    private void SendVirtualPad()
+    {
+        if(AllowInput&&!resettingPad)padRouter?.Virtual(new(virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy,virtualLt,virtualRt));
+    }
+    private void Hold(Button button,Action down,Action up,bool repeat=false)
     {
         bool pressed=false;
         DispatcherTimer? timer=null;
@@ -263,7 +313,7 @@ public partial class NativeVideoWindow
         {
             timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(400)};
             timer.Tick+=(_,_)=>{
-                if(!pressed){timer.Stop();return;}
+                if(!pressed||!AllowInput){Release();return;}
                 if(timer.Interval.TotalMilliseconds>100)timer.Interval=TimeSpan.FromMilliseconds(45);
                 down();
             };
@@ -276,6 +326,7 @@ public partial class NativeVideoWindow
         void Release(){if(!pressed)return;pressed=false;timer?.Stop();up();}
         button.PreviewMouseLeftButtonUp+=(_,e)=>{Release();button.ReleaseMouseCapture();e.Handled=true;};
         button.LostMouseCapture+=(_,_)=>Release();
+        holdCancellations.Add(Release);
         button.Unloaded+=(_,_)=>Release();
     }
 }

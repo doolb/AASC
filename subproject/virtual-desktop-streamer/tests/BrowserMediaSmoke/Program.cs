@@ -66,4 +66,11 @@ Check(variableClock.NextSample(20_333_333,166667)==180000,"两秒静态保活在
 Check(variableClock.NextSample(20_333_333,166667)>=1,"同刻采样使用最小正RTP步长");
 try{variableClock.NextSample(1,166667);throw new Exception("必须拒绝倒退时间");}catch(InvalidDataException){Check(true,"倒退采样明确报错，不能产生RTP无符号溢出");}
 Check(new VideoClock().NextSample(0,166667)==1500,"新会话使用独立的60FPS首帧时长");
+using (var pliStop = new CancellationTokenSource())
+using (var pliPeer = new BrowserPeer(System.Net.IPAddress.Loopback, (_, _, _) => { }, pliStop))
+{
+    Check(pliPeer.ShouldForwardPli(0), "首个 RTCP PLI 请求允许立即转发宿主 IDR");
+    Check(!pliPeer.ShouldForwardPli(200), "500ms 窗口内重复 PLI 请求被节流");
+    Check(pliPeer.ShouldForwardPli(500), "超过 500ms 节流窗后再次允许转发 PLI");
+}
 Console.WriteLine("最终通过 " + checks + " 项媒体与带宽检查");

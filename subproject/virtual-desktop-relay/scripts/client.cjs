@@ -9,7 +9,8 @@ function options(argv) {
     if (!['--url', '--ca', '--cert', '--key'].includes(argv[i]) || argv[i + 1] === undefined) throw new Error('invalid_arguments');
     result[argv[i].slice(2)] = argv[i + 1];
   }
-  if (!result.url || !result.ca || !result.cert || !result.key || new URL(result.url).protocol !== 'wss:') throw new Error('invalid_arguments');
+  // 公网标准 CA 证书可省略 --ca；自签证书继续通过 --ca 指定服务端证书。
+  if (!result.url || !result.cert || !result.key || new URL(result.url).protocol !== 'wss:') throw new Error('invalid_arguments');
   return result;
 }
 
@@ -23,7 +24,13 @@ function options(argv) {
   const message = JSON.parse(input);
   if (typeof message.type !== 'string') throw new Error('invalid_message');
   message.id ??= 'cli';
-  const socket = new WebSocket(config.url, { ca: fs.readFileSync(config.ca), cert: fs.readFileSync(config.cert), key: fs.readFileSync(config.key), handshakeTimeout: 5000 });
+  const tlsOptions = {
+    cert: fs.readFileSync(config.cert),
+    key: fs.readFileSync(config.key),
+    handshakeTimeout: 5000,
+    ...(config.ca ? { ca: fs.readFileSync(config.ca) } : {})
+  };
+  const socket = new WebSocket(config.url, tlsOptions);
   const timer = setTimeout(() => socket.terminate(), 10000);
   socket.on('open', () => socket.send(JSON.stringify(message)));
   socket.on('message', (data) => {

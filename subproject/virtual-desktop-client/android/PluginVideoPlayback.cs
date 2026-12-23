@@ -1,45 +1,68 @@
 using Android.Media;
 using Android.Views;
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient.Android;
 
-/// <summary>网络线程只投递有界 fMP4 块；解码器与解析器由同一工作线程独占，停止时等待资源释放。</summary>
+/// <summary>接收回调按序解析完整样本，解码线程独占 MediaCodec，积压时丢弃旧参考链。</summary>
 internal sealed class PluginVideoPlayback : IAsyncDisposable
 {
     private readonly Surface surface;
     private readonly Action<int,int> size;
     private readonly Action<string> report;
     private readonly Action<Exception> failed;
-    private readonly ConcurrentQueue<byte[]> queue=new();
+    private readonly VideoSampleQueue queue=new(48,8*1024*1024,keepPrefix:true);
     private readonly CancellationTokenSource stop=new();
     private readonly Task worker;
     private readonly FragmentedMp4Reader reader=new();
     private MediaCodec? decoder;
+    private readonly CodecRenderFeedback rendering=new();
+    internal RenderReading Rendered=>rendering.Read();
     private readonly MediaCodec.BufferInfo info=new();
-    private long queuedBytes,frames;
+    private readonly VideoStartup startup=new();
+    private long frames,reportedDrops;
+    internal long Submitted=>Interlocked.Read(ref frames);
+#if VD_TEST_PROFILE
+    internal long Skipped=>queue.Dropped;
+    internal string RenderDiagnosis=>rendering.Diagnosis;
+    internal bool StampOutput {get;set;}
+#endif
+    private int notified;
     private int width,height,disposed;
     private string codec="";
     public PluginVideoPlayback(Surface surface,Action<int,int> size,Action<string> report,Action<Exception> failed)
     {
         this.surface=surface;this.size=size;this.report=report;this.failed=failed;
-        reader.SampleReady+=Decode;worker=Task.Run(RunAsync);
+        startup.Start();reader.SampleReady+=queue.Add;worker=Task.Run(RunAsync);
     }
     public void Feed(ReadOnlyMemory<byte> bytes)
     {
-        if(stop.IsCancellationRequested)return;
-        if(Interlocked.Add(ref queuedBytes,bytes.Length)>8*1024*1024){Interlocked.Add(ref queuedBytes,-bytes.Length);throw new IOException("插件视频积压超过 8 MB，请降低分辨率");}
-        queue.Enqueue(bytes.ToArray());
+        if(stop.IsCancellationRequested||Volatile.Read(ref notified)!=0)return;
+        // WebSocket 接收回调串行执行，交给解析器复制未处理的部分。不能在任意网络块边界丢字节。
+        try {if(bytes.Length>0)startup.Data();reader.Feed(bytes.Span);}
+        catch(Exception error){NotifyFailure(error);}
+    }
+    private void NotifyFailure(Exception error)
+    {
+        if(!stop.IsCancellationRequested&&Interlocked.Exchange(ref notified,1)==0)failed(error);
     }
     private async Task RunAsync()
     {
         try {
-            while(!stop.IsCancellationRequested){if(queue.TryDequeue(out var bytes)){Interlocked.Add(ref queuedBytes,-bytes.Length);reader.Feed(bytes);}else await Task.Delay(3,stop.Token);Drain();}
+            while(!stop.IsCancellationRequested){
+                if(startup.Expired() is {} reason)throw new TimeoutException(reason);
+                if(queue.TryTake(out var sample))Decode(sample);
+                else {Drain();await Task.Delay(4,stop.Token);}
+                long dropped=queue.Dropped;
+                if(dropped>reportedDrops&&(reportedDrops==0||dropped-reportedDrops>=60)){
+                    reportedDrops=dropped;
+                    report($"解码积压，已跳过 {dropped} 帧，等待关键帧恢复。可降低视频分辨率");
+                }
+            }
         }catch(OperationCanceledException){}
-        catch(Exception error){if(!stop.IsCancellationRequested)failed(error);}
-        finally{ReleaseDecoder();info.Dispose();while(queue.TryDequeue(out _)){}Interlocked.Exchange(ref queuedBytes,0);}
+        catch(Exception error){NotifyFailure(error);}
+        finally{ReleaseDecoder();info.Dispose();queue.Dispose();}
     }
     private void Decode(EncodedVideoSample sample)
     {
@@ -51,7 +74,7 @@ internal sealed class PluginVideoPlayback : IAsyncDisposable
             codec=decoder.Name??"MediaCodec";
             using var format=MediaFormat.CreateVideoFormat("video/avc",width,height);
             format.SetInteger(MediaFormat.KeyMaxInputSize,4*1024*1024);
-            decoder.Configure(format,surface,null,MediaCodecConfigFlags.None);decoder.Start();size(width,height);
+            decoder.Configure(format,surface,null,MediaCodecConfigFlags.None);rendering.Start(decoder);decoder.Start();size(width,height);
             report($"MediaCodec {codec} · {width}×{height}");
         }
         long deadline=Environment.TickCount64+2000;
@@ -69,10 +92,23 @@ internal sealed class PluginVideoPlayback : IAsyncDisposable
             if(index==(int)MediaCodecInfoState.OutputFormatChanged){// Surface 由解码器执行裁剪；视图使用容器声明的可见尺寸，避免 540 被对齐成 544 后拉伸。
                 size(width,height);continue;}
             if(index<0)return;
-            decoder.ReleaseOutputBuffer(index,true);frames++;
-            if(frames==1||frames%30==0){string text=$"MediaCodec {codec} · {width}×{height} · 已呈现 {frames} 帧";report(text);global::Android.Util.Log.Info("VDPluginVideo",text);}
+#if VD_TEST_PROFILE
+            // 仅供独立包显式启用。用当前单调时间释放，核对厂商的两种回报路径。
+            if(StampOutput)decoder.ReleaseOutputBuffer(index,Java.Lang.JavaSystem.NanoTime());
+            else
+#endif
+            decoder.ReleaseOutputBuffer(index,true);
+            startup.Frame();Interlocked.Increment(ref frames);
+            if(frames==1||frames%30==0){string text=$"MediaCodec {codec} · {width}×{height} · 已提交 {frames} 帧 · 跳过 {queue.Dropped} 帧 · {Rendered.Label}";report(text);global::Android.Util.Log.Info("VDPluginVideo",text);}
         }
     }
-    private void ReleaseDecoder(){var current=decoder;decoder=null;if(current==null)return;try{current.Stop();}catch(Exception){}finally{current.Release();current.Dispose();}}
+    private void ReleaseDecoder()
+    {
+        var current=decoder;decoder=null;
+        if(current==null)return;
+        rendering.Stop(current);
+        try{current.Stop();}catch(Exception){}
+        finally{current.Release();current.Dispose();}
+    }
     public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref disposed,1)!=0)return;stop.Cancel();await worker;stop.Dispose();}
 }

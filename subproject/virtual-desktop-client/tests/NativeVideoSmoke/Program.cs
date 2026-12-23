@@ -96,6 +96,29 @@ if (args.Length > 0)
     }
     Check(digests.Distinct().Count()==1,"真实码流不同分块得到完全相同 Annex-B");
 }
+Check(VideoFrameLayout.ZoomMargin(1920,1)==0&&VideoFrameLayout.ZoomMargin(1920,float.NaN)==0&&
+    VideoFrameLayout.ZoomMargin(1920,4)==720&&VideoFrameLayout.ZoomMargin(1920,6)==720,"双指画面缩放倍率边界");
+Check(VideoFrameLayout.MapZoom(0,1920,4)==.375f&&VideoFrameLayout.MapZoom(1,1920,4)==.625f&&
+    VideoFrameLayout.MapZoom(.5f,1082,2.34f)==.5f,"非整数与四倍画面指针反算");
+Check(VideoFrameLayout.ZoomMargin(1280)==320&&VideoFrameLayout.ZoomMargin(540)==134,"临时放大源矩形偶数边距");
+Check(VideoFrameLayout.MapZoom(0,1280)==.25f&&VideoFrameLayout.MapZoom(1,1280)==.75f&&VideoFrameLayout.MapZoom(.5f,540)==.5f,"临时放大后的指针坐标反算");
+using(var limited=new VideoSampleQueue(2,20,keepPrefix:true)){
+    var idr=new EncodedVideoSample([0,0,0,1,0x65],0,333333,true,640,360);
+    limited.Add(idr);for(int i=0;i<9;i++)limited.Add(idr with {KeyFrame=false});
+    Check(limited.TryTake(out var prefix)&&prefix.KeyFrame&&limited.Count==1,"移动端溢出期间仍能解码有效前缀");
+    limited.Add(idr with {KeyFrame=false});limited.Add(idr with {Time=51});
+    Check(limited.Count==1&&limited.TryTake(out var resumed)&&resumed.Time==51&&limited.Dropped==10,"移动端中断依赖链后只从新 IDR 继续");
+}
+using(var mobile=new VideoSampleQueue(3,20)){
+    var idr=new EncodedVideoSample([0,0,0,1,0x65],0,333333,true,640,360);
+    mobile.Add(idr);for(int i=0;i<4;i++)mobile.Add(idr with {KeyFrame=false});
+    Check(mobile.Overflows==1&&mobile.Dropped==5&&!mobile.TryTake(out _),"移动端队列溢出后丢弃完整参考链");
+    mobile.Add(idr with {Time=40});mobile.Add(idr with {Time=41,KeyFrame=false});
+    Check(mobile.TryTake(out var recovered)&&recovered.KeyFrame&&recovered.Time==40,"等待关键帧后恢复");
+    mobile.Add(idr with {Data=new byte[16]});
+    Check(mobile.TryTake(out var fresh)&&fresh.KeyFrame&&fresh.Data.Length==16&&mobile.Count==0,"字节限额优先保留最新关键帧");
+    mobile.Dispose();mobile.Add(idr);Check(!mobile.TryTake(out _),"播放器停止后拒绝新样本");
+}
 using(var queue=new VideoSampleQueue()) {
     var key=new EncodedVideoSample([0,0,0,1,0x65],0,333333,true,640,360);
     queue.Add(key);

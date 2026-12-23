@@ -8,12 +8,13 @@ using Aasc.Streamer.Plugin.Sdk;
 using Aasc.Streamer.Plugin.RemoteGamepad;
 using VirtualDesktopClient.Shared;
 
-internal static class MediaChecks
+internal static partial class MediaChecks
 {
     public static async Task RunAsync(string root, Action<bool, string> check)
     {
         string token = new string('e', 64);
         HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
+        await TabletChecks(config,check);
         using FakeBackend backend = new FakeBackend();
         string authConfig = Path.Combine(root, "media-host.json"), authToken = Path.Combine(root, "media-token.txt");
         Storage.Save(authConfig, Storage.Json(config)); Storage.Save(authToken, System.Text.Encoding.UTF8.GetBytes(token));
@@ -70,11 +71,20 @@ internal static class MediaChecks
         {
             using HttpClient http = new HttpClient();
             check((await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("Virtual Desktop 统一客户端"), "音频控制入口由插件提供");
+            string page = plugin.GetPage("/")!.Content;
+            check(page.Contains("mappingEnabled") && page.Contains("Mapping") && !page.Contains("/* @inline") && !page.Contains("<script src="), "插件控制页完整内嵌映射脚本与样式");
+            check(ReferenceEquals(page, plugin.GetPage("/")!.Content) && plugin.GetPage("/modules/mapping.js") == null, "复用单页且不暴露片段路径");
             RemoteGamepadPlugin conflictPlugin = new RemoteGamepadPlugin();
             bool portConflict = false;
             try { conflictPlugin.Start(new PluginContext { DataDirectory = data, HostMedia = services }); } catch (HttpListenerException) { portConflict = true; }
             finally { conflictPlugin.Stop(); }
             check(portConflict && (await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("Virtual Desktop 统一客户端"), "端口冲突不影响现有插件监听");
+            await CheckDelegation(data,port,check);
+            await CheckFiles(data,port,check);
+            await CheckAssistance(data,port,token,check);
+            CheckShortcuts(data,check);
+            CheckMediaTurn(data,check);
+            await CheckAnnotations(check);
             using CancellationTokenSource timeout = new CancellationTokenSource(10000);
             using (ClientWebSocket wrong = new ClientWebSocket())
             {
@@ -425,6 +435,14 @@ internal static class MediaChecks
         Buffer.BlockCopy(pixels, 0, dib32, 40, pixels.Length);
         byte[] encodedPng = ClipboardImageCodec.EncodeDibToPng(dib32);
         check(ClipboardImageCodec.IsValidPng(encodedPng), "32-bit DIB 编码为有效 PNG");
+        var boundary=new byte[ClipboardImageCodec.MaxImageBytes];
+        encodedPng.CopyTo(boundary,0);
+        check(ClipboardImageCodec.IsValidPng(boundary),"8 MiB 图片声明允许");
+        check(!ClipboardImageCodec.IsValidPng(new byte[boundary.Length+1]),"超出一字节拒绝");
+        boundary[18]=32;boundary[19]=1;
+        check(!ClipboardImageCodec.IsValidPng(boundary),"8193 像素拒绝");
+        boundary[18]=0;boundary[19]=0;
+        check(!ClipboardImageCodec.IsValidPng(boundary),"零宽度拒绝");
         byte[] decodedDib = ClipboardImageCodec.DecodePngToDib(encodedPng);
         check(decodedDib.Length == dib32.Length && decodedDib.AsSpan(40).SequenceEqual(pixels), "PNG 解码回 32-bit DIB 像素逐字节一致");
         check(!ClipboardImageCodec.IsValidPng(new byte[] { 1, 2, 3, 4 }), "拒绝非法 PNG 签名");

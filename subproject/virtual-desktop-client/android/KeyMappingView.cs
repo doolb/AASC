@@ -5,94 +5,128 @@ using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient.Android;
 
-/// <summary>画面上的可编辑映射层；未命中控件的首个触点继续交给下层视频。</summary>
+/// <summary>运行与编辑共用布局。计时器随按键生命周期运行，编辑过程不向宿主发送输入。</summary>
 internal sealed class KeyMappingView : View
 {
     private readonly Paint paint=new(){AntiAlias=true,TextAlign=Paint.Align.Center};
     private readonly MappingRuntime runtime;
     private readonly Func<bool> canInput;
+    private readonly Java.Lang.Runnable timer;
     private MappingScheme scheme=MappingScheme.Empty(),backup=MappingScheme.Empty();
     private string? selected;
     private int editingPointer=-1;
-    internal bool Editing { get; private set; }
+    internal bool Editing {get;private set;}
+    internal MappingScheme Scheme=>scheme;
+    internal MappingControl SelectedControl=>scheme.Controls.FirstOrDefault(c=>c.Id==selected)??throw new InvalidOperationException("请先点选控件");
+    internal bool RightMode=>runtime.RightMode;
+    internal Action? SelectionChanged {get;set;}
 
-    internal KeyMappingView(Context context,Action<MappingKey,bool> emit,Func<bool> canInput):base(context)
-    {runtime=new MappingRuntime(emit);this.canInput=canInput;}
-    internal void SetScheme(MappingScheme value){MappingStore.Validate(value);runtime.SetScheme(value);scheme=Copy(value);Invalidate();}
-    internal void ReleaseAll()=>runtime.ReleaseAll();
-    internal void BeginEdit(){ReleaseAll();backup=Copy(scheme);Editing=true;selected=null;Invalidate();}
-    internal void CancelEdit(){Editing=false;editingPointer=-1;selected=null;SetScheme(backup);}
-    internal void Save(string path){MappingStore.Save(path,scheme);Editing=false;editingPointer=-1;selected=null;Invalidate();}
-    internal void AddButton(string text)=>Add("button",MappingKeys.Parse(text));
-    internal void AddStick()=>Add("stick",MappingKeys.Parse("W+A+S+D"));
-    private void Add(string kind,MappingKey[] keys)
+    internal KeyMappingView(Context context,Action<MappingKey,bool> emit,Func<bool> canInput,Action<int,int> motion,Action<string,bool> local):base(context)
+    {
+        runtime=new MappingRuntime(emit,motion,local);
+        this.canInput=canInput;
+        timer=new Java.Lang.Runnable(Tick);
+    }
+    private void Tick()
+    {
+        if(Editing||!IsShown||!canInput()){ReleaseAll();return;}
+        runtime.Advance();Invalidate();
+        if(runtime.HasTimers)PostDelayed(timer,16);
+    }
+    internal void SetScheme(MappingScheme value)
+    {
+        runtime.SetScheme(value);RemoveCallbacks(timer);scheme=value;Invalidate();
+    }
+    internal void ReleaseAll(){RemoveCallbacks(timer);runtime.ReleaseAll();Invalidate();}
+    internal void BeginEdit(){ReleaseAll();backup=scheme;Editing=true;selected=null;Invalidate();}
+    internal void FinishEdit(bool saved)
+    {
+        Editing=false;editingPointer=-1;selected=null;
+        SetScheme(saved?scheme with {Version=2}:backup);
+    }
+    internal void Add(string kind,MappingKey[] keys,MappingStep[]? steps=null)
     {
         if(!Editing)throw new InvalidOperationException("请先打开映射编辑");
-        if(scheme.Controls.Length>=64)throw new InvalidOperationException("映射控件不能超过 64 个");
-        var control=new MappingControl(Guid.NewGuid().ToString("N"),kind,.5f,.5f,kind=="stick"?.12f:.07f,keys);
-        selected=control.Id;SetScheme(new MappingScheme(1,scheme.Controls.Append(control).ToArray()));
+        float size=kind switch {"stick" or "freeStick"=>.12f,"view"=>.20f,_=>.07f};
+        var item=new MappingControl(Guid.NewGuid().ToString("N"),kind,.5f,.5f,size,keys){Steps=steps??[]};
+        SetScheme(scheme with {Version=2,Controls=[..scheme.Controls,item]});
+        Select(item.Id);
     }
+    internal void Select(string? id){selected=id;SelectionChanged?.Invoke();Invalidate();}
+    internal void ClearControls(){SetScheme(scheme with {Controls=[]});Select(null);}
     internal void DeleteSelected()
     {
-        if(!Editing || selected==null)throw new InvalidOperationException("请先点选一个映射控件");
-        SetScheme(new MappingScheme(1,scheme.Controls.Where(control=>control.Id!=selected).ToArray()));selected=null;Invalidate();
+        string id=SelectedControl.Id;
+        var next=scheme.Controls.Where(c=>c.Id!=id).Select(c=>c.Group==id?c with {Group=""}:c).ToArray();
+        SetScheme(scheme with {Controls=next});Select(null);
     }
-    internal void ResizeSelected(float delta)
+    internal void UpdateSelected(Func<MappingControl,MappingControl> update)
     {
-        if(!Editing || selected==null)throw new InvalidOperationException("请先点选一个映射控件");
-        UpdateSelected(control=>control with {Radius=Math.Clamp(control.Radius+delta,.025f,.25f)});
+        var item=SelectedControl;
+        SetScheme(scheme with {Version=2,Controls=scheme.Controls.Select(c=>c.Id==item.Id?update(c):c).ToArray()});
     }
-    private void UpdateSelected(Func<MappingControl,MappingControl> update)
-    {SetScheme(new MappingScheme(1,scheme.Controls.Select(control=>control.Id==selected?update(control):control).ToArray()));}
-    private static MappingScheme Copy(MappingScheme source)=>new(source.Version,source.Controls.Select(control=>control with {Keys=control.Keys.ToArray()}).ToArray());
-
     protected override void OnDraw(Canvas canvas)
     {
-        base.OnDraw(canvas);float shortest=Math.Min(Width,Height);
-        foreach(var control in scheme.Controls){
-            float x=control.X*Width,y=control.Y*Height,radius=control.Radius*shortest;
-            paint.SetStyle(Paint.Style.Fill);paint.Color=Color.Argb(135,25,25,25);canvas.DrawCircle(x,y,radius,paint);
-            paint.SetStyle(Paint.Style.Stroke);paint.StrokeWidth=control.Id==selected?4:2;paint.Color=control.Id==selected?Color.Rgb(70,150,255):Color.Argb(180,255,255,255);canvas.DrawCircle(x,y,radius,paint);
-            paint.SetStyle(Paint.Style.Fill);paint.Color=Color.White;paint.TextSize=Math.Clamp(radius*.36f,13,30);
-            string label=control.Kind=="stick"?"WASD":string.Join("+",control.Keys.Select(key=>key.Label));
-            canvas.DrawText(label,x,y+paint.TextSize*.35f,paint);
+        base.OnDraw(canvas);
+        foreach(var (a,thumb) in runtime.Display(Width,Height,Editing)){
+            var c=a.Control;
+            bool active=Editing?c.Id==selected:runtime.IsActive(c.Id);
+            float alpha=Editing?1:scheme.Opacity*c.Opacity;
+            paint.SetStyle(Paint.Style.Fill);
+            paint.Color=active?Color.Argb((int)(215*alpha),26,103,202):Color.Argb((int)(145*alpha),18,28,43);
+            canvas.DrawCircle(a.X,a.Y,a.Radius,paint);
+            paint.SetStyle(Paint.Style.Stroke);paint.StrokeWidth=active?4:2;
+            paint.Color=Color.Argb((int)(200*alpha),220,238,255);
+            canvas.DrawCircle(a.X,a.Y,a.Radius,paint);
+            paint.SetStyle(Paint.Style.Fill);paint.Color=Color.Argb((int)(255*alpha),255,255,255);
+            paint.TextSize=Math.Clamp(a.Radius*.55f,12,40);
+            string label=(Editing&&c.Group!=""?"·":"")+c.Caption;
+            paint.TextSize*=Math.Min(1,a.Radius*1.8f/Math.Max(1,paint.MeasureText(label)));
+            canvas.DrawText(label,a.X,a.Y+paint.TextSize*.35f,paint);
+            if(thumb is {} at){
+                paint.Color=Color.Argb((int)(197*alpha),160,224,255);
+                canvas.DrawCircle(at.X,at.Y,a.Radius*.24f,paint);
+            }
         }
     }
-
     public override bool OnTouchEvent(MotionEvent? touch)
     {
-        if(touch==null || Width<=0 || Height<=0)return false;
-        float X(int index)=>Math.Clamp(touch.GetX(index)/Width,0,1);
-        float Y(int index)=>Math.Clamp(touch.GetY(index)/Height,0,1);
+        if(touch==null||Width<=0||Height<=0)return false;
+        if(!Editing&&(touch.Source&InputSourceType.Mouse)==InputSourceType.Mouse)return false;
+        float X(int i)=>Math.Clamp(touch.GetX(i)/Width,0,1);
+        float Y(int i)=>Math.Clamp(touch.GetY(i)/Height,0,1);
         int index=touch.ActionIndex,id=touch.GetPointerId(index);
         if(Editing){
             switch(touch.ActionMasked){
                 case MotionEventActions.Down:
-                    selected=Hit(X(index),Y(index))?.Id;editingPointer=id;Parent?.RequestDisallowInterceptTouchEvent(true);Invalidate();return true;
+                    var hit=runtime.Layout(Width,Height,true).LastOrDefault(a=>a.Contains(touch.GetX(index),touch.GetY(index)));
+                    Select(hit.Control?.Id);editingPointer=id;Parent?.RequestDisallowInterceptTouchEvent(true);break;
                 case MotionEventActions.Move:
-                    int active=touch.FindPointerIndex(editingPointer);if(active>=0 && selected!=null){float x=X(active),y=Y(active);UpdateSelected(control=>control with {X=x,Y=y});}return true;
-                case MotionEventActions.Up:case MotionEventActions.Cancel:editingPointer=-1;Parent?.RequestDisallowInterceptTouchEvent(false);return true;
-                default:return true;
+                    int active=touch.FindPointerIndex(editingPointer);
+                    if(active>=0&&selected!=null)UpdateSelected(c=>c with {X=X(active),Y=Y(active)});
+                    break;
+                case MotionEventActions.Up:case MotionEventActions.Cancel:
+                    editingPointer=-1;Parent?.RequestDisallowInterceptTouchEvent(false);break;
             }
+            return true;
         }
+        if(!canInput()){ReleaseAll();return false;}
         switch(touch.ActionMasked){
-            case MotionEventActions.Down:
-                if(!canInput() || !runtime.Down(id,X(index),Y(index),Width,Height))return false;
-                Parent?.RequestDisallowInterceptTouchEvent(true);return true;
-            case MotionEventActions.PointerDown:if(canInput())runtime.Down(id,X(index),Y(index),Width,Height);return true;
+            case MotionEventActions.Down:case MotionEventActions.PointerDown:
+                if(!runtime.Down(id,X(index),Y(index),Width,Height))return touch.ActionMasked!=MotionEventActions.Down;
+                Parent?.RequestDisallowInterceptTouchEvent(true);
+                if(scheme.Haptic)PerformHapticFeedback(FeedbackConstants.VirtualKey);
+                if(runtime.HasTimers){RemoveCallbacks(timer);PostDelayed(timer,16);}
+                break;
             case MotionEventActions.Move:
-                for(int i=0;i<touch.PointerCount;i++)runtime.Move(touch.GetPointerId(i),X(i),Y(i),Width,Height);return true;
-            case MotionEventActions.PointerUp:runtime.Up(id);return true;
-            case MotionEventActions.Up:runtime.Up(id);Parent?.RequestDisallowInterceptTouchEvent(false);return true;
-            case MotionEventActions.Cancel:runtime.ReleaseAll();Parent?.RequestDisallowInterceptTouchEvent(false);return true;
-            default:return true;
+                for(int i=0;i<touch.PointerCount;i++)runtime.Move(touch.GetPointerId(i),X(i),Y(i),Width,Height);
+                break;
+            case MotionEventActions.PointerUp:runtime.Up(id);break;
+            case MotionEventActions.Up:runtime.Up(id);Parent?.RequestDisallowInterceptTouchEvent(false);break;
+            case MotionEventActions.Cancel:ReleaseAll();Parent?.RequestDisallowInterceptTouchEvent(false);break;
         }
+        Invalidate();return true;
     }
-    private MappingControl? Hit(float x,float y)
-    {
-        float shortest=Math.Min(Width,Height);
-        for(int i=scheme.Controls.Length-1;i>=0;i--){var control=scheme.Controls[i];float dx=(x-control.X)*Width,dy=(y-control.Y)*Height,r=control.Radius*shortest;if(dx*dx+dy*dy<=r*r)return control;}
-        return null;
-    }
-    protected override void OnDetachedFromWindow(){runtime.ReleaseAll();base.OnDetachedFromWindow();}
+    protected override void OnSizeChanged(int w,int h,int oldw,int oldh){ReleaseAll();base.OnSizeChanged(w,h,oldw,oldh);}
+    protected override void OnDetachedFromWindow(){ReleaseAll();base.OnDetachedFromWindow();}
 }

@@ -1,0 +1,13 @@
+<details id="displayTools" hidden>
+  <summary>会话虚拟副屏</summary>
+  <p class="small muted">使用宿主已安装的显示驱动。断开时尝试回收本次副屏，不会改动常驻默认配置。添加副屏不会自动切换采集源。</p>
+  <button id="displayRefresh">刷新实际显示器</button>
+  <ul id="displayOutputs" aria-label="宿主实际显示器"></ul>
+  <div class="ink-row">
+    <label>宽度<input type="number" id="displayWidth" min="640" max="7680" step="2" value="1920"></label>
+    <label>高度<input type="number" id="displayHeight" min="480" max="4320" step="2" value="1080"></label>
+    <button id="displaySwap">交换宽高</button>
+  </div>
+  <div class="ink-row"><button id="displayAdd" disabled>创建临时副屏</button><button id="displayMode" disabled>应用到本次副屏</button><button id="displayEnd" disabled>结束并回收</button></div>
+  <p id="displayNote" role="status" class="small muted"></p>
+</details>

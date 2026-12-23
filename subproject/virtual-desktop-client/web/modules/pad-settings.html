@@ -1,0 +1,9 @@
+<div id="padSettings" class="peripheral">
+  <label class="field">本机手柄<select id="padSource"><option value="auto">使用首个活动手柄</option><option value="none">仅使用虚拟手柄</option></select></label>
+  <p id="padNotice" role="status" class="small muted">当前连接支持一个手柄通道</p>
+  <label><input type="checkbox" id="padDesktop">手柄操作桌面</label>
+  <p id="padHelp" class="small muted" hidden>左摇杆移动鼠标，右摇杆上下滚动，A / B 为左 / 右键，X 回车，Y 空格，Start 退出，Back 切换焦点。</p>
+  <label class="field">手柄鼠标灵敏度 <output id="padSpeedLabel">1×</output><input type="range" id="padSpeed" min="0.25" max="4" step="0.25" value="1"></label>
+  <label><input type="checkbox" id="padVibrate" checked>振动</label>
+  <label><input type="checkbox" id="padMirror">镜像排列虚拟键和摇杆</label>
+</div>

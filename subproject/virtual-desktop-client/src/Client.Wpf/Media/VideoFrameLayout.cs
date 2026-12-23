@@ -20,6 +20,18 @@ internal sealed record VideoFrameLayout(int CodedWidth,int CodedHeight,int Left,
             throw new InvalidDataException("解码有效区域超出输出尺寸");
         return new(codedWidth,codedHeight,left,top,width,height,stride);
     }
+    // NV12 色度为双像素采样。保留原有裁剪偏移，附加边距始终成对出现。
+    internal static int ZoomMargin(int length,float factor=2)
+    {
+        if(length<4||!float.IsFinite(factor)||factor<=1)return 0;
+        return (int)Math.Floor((length-length/(double)Math.Min(4,factor))/2)&~1;
+    }
+    internal static float MapZoom(float fraction,int length,float factor=2)
+    {
+        if(length<2)return fraction;
+        int margin=ZoomMargin(length,factor);
+        return (margin+fraction*(length-2*margin))/length;
+    }
     public void ValidateSurface(int width,int height)
     {
         if((long)Left+Width>width||(long)Top+Height>height)throw new InvalidDataException("解码有效区域超出实际纹理");

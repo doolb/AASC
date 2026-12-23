@@ -33,7 +33,18 @@ void Reject(Action action, string name)
 
 try
 {
+    if(args.SequenceEqual(new[]{"--rtc-fixture"})){
+        if(!Console.IsInputRedirected||!Console.IsOutputRedirected)throw new InvalidOperationException("媒体夹具仅供自动测试管道");
+        await MediaChecks.ServeRtc(root);
+        return 0;
+    }
+    if(args.SequenceEqual(new[]{"--file-fixture"})){
+        if(!Console.IsInputRedirected||!Console.IsOutputRedirected)throw new InvalidOperationException("文件夹具仅供自动测试管道");
+        await MediaChecks.ServeFiles(root);
+        return 0;
+    }
     FrameSequenceChecks.Run(Check);
+    RelayGrantAndControlChecks.Run(root, Check);
     OriginalGatewayChecks.Run(root,Check);
     await OriginalProtocolBridgeChecks.Run(Check);
     await DirectVideoChecks.Run(Check,Path.Combine(root,"direct-video"));
@@ -78,6 +89,7 @@ try
         ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "http://127.0.0.1:9999", ""),
         ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "", "cross-site") })
         Check(!LoopbackAccessPolicy.IsAllowed(IPAddress.Parse(input.Item1), IPAddress.Parse(input.Item2), new Uri(input.Item3), input.Item4, input.Item5), "回环策略拒绝远程端点/目标/来源/跨站：" + input.Item3 + " " + input.Item4 + " " + input.Item5);
+    SessionSecurityChecks.Run(Check);
     await VirtualMonitorChecks.RunAsync(root, Check);
     AuthenticationChecks.Run(root, Check);
     await ListenerChecks.RunAsync(root, Check);

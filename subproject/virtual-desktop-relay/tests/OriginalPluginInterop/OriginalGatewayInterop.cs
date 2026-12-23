@@ -14,18 +14,19 @@ using Aasc.Streamer.Plugin.Sdk;
 using SIPSorcery.Net;
 using VirtualDesktopClient.Shared;
 
-internal static class OriginalGatewayInterop
+internal static partial class OriginalGatewayInterop
 {
     private const string Token="original-test-token", Url="wss://10.254.0.1:38961/original", Origin="https://10.254.0.1:4443";
     private static string HostId="";
     public static async Task Run(string worker,string certDir,string allowedFingerprint)
     {
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(150));
+        bool ipv6=File.Exists(Path.Combine(certDir,"ipv6"));
         string data=Path.Combine(certDir,"plugin");Directory.CreateDirectory(data);
         File.WriteAllText(Path.Combine(data,"remote-gamepad.json"),JsonSerializer.Serialize(new{port=38960,browserMediaPath=worker}));
         File.WriteAllText(Path.Combine(data,"remote-options.json"),"{\"mediaUdpPort\":38960}");
         File.WriteAllText(Path.Combine(data,"original-gateway.json"),JsonSerializer.Serialize(new{
-            enabled=true,listenAddress="10.254.0.1",port=38961,certificatePath=Path.Combine(certDir,"server.pfx"),
+            enabled=true,listenAddress=ipv6?"fd42:254::2":"10.254.0.1",port=38961,certificatePath=Path.Combine(certDir,"server.pfx"),
             certificatePasswordFile=Path.Combine(certDir,"password"),controllerFingerprints=allowedFingerprint,pluginTokenFile=Path.Combine(certDir,"token"),allowedOrigin=Origin
         }));
         var listeners=new Dictionary<string,TcpListener>();
@@ -44,8 +45,19 @@ internal static class OriginalGatewayInterop
                 status.Options.Proxy=null;await status.ConnectAsync(new Uri("ws://127.0.0.1:38960/session"),deadline.Token);
                 await Send(status,new{type="session.authenticate",protocol=2,token=Token},deadline.Token);
                 using var hello=await Receive(status,deadline.Token);
-                if(!hello.RootElement.GetProperty("originalGatewayRunning").GetBoolean())throw new IOException("插件未托管 TLS 网关");
+                if(!hello.RootElement.TryGetProperty("originalGatewayRunning",out var running)||!running.GetBoolean())throw new IOException("插件未托管 TLS 网关，请检查测试地址和工作组件");
                 status.Abort();
+            }
+            if(ipv6){
+                // 首个 ULA 无路由，另一张测试网卡有可达的 ULA 地址。不能把 IPv4 地址或回环误报为选中候选。
+                var v6=IPAddress.Parse("fd42:254::2");
+                if(!MediaSourceAddress.Choose([IPAddress.Parse("fd42:253::1"),v6],38961).Equals(v6))throw new IOException("IPv6 选路失败");
+                try{MediaSourceAddress.Choose([IPAddress.Parse("fd42:253::1")],38961);throw new IOException("不存在的路由未拒绝");}
+                catch(InvalidOperationException){}
+                if(!MediaSourceAddress.Choose([IPAddress.Parse("10.254.0.1")],38961).Equals(IPAddress.Parse("10.254.0.1")))throw new IOException("IPv4 回退失败");
+                await RunTunnelAdapter(allowed,pin,listeners,udp,deadline.Token,false,ipv6:true);
+                Console.WriteLine("双网卡 IPv6 ULA、无路由候选排除、错误指纹、实际 ICE 和五通道传输通过");
+                return;
             }
             await MustReject(denied,pin,null,"未登记证书",deadline.Token);
             await MustReject(null,pin,null,"缺少证书",deadline.Token);
@@ -70,7 +82,7 @@ internal static class OriginalGatewayInterop
             File.WriteAllText(Path.Combine(data,"original-gateway.json"),JsonSerializer.Serialize(new{
                 enabled=true,listenAddress="10.254.0.1",port=38961,certificatePath=Path.Combine(certDir,"server.pfx"),
                 certificatePasswordFile=Path.Combine(certDir,"password"),controllerFingerprints=allowedFingerprint,pluginTokenFile=Path.Combine(certDir,"token"),allowedOrigin=Origin,
-                relayGrantPublicKeyFile=Path.Combine(certDir,"grant.pub"),hostDeviceId=HostId
+                relayGrantPublicKeyFile=Path.Combine(certDir,"grant.pub"),hostDeviceId=HostId,relayWatchFile=Path.Combine(data,"original-relay.json")
             }));
             File.WriteAllText(Path.Combine(data,"original-relay.json"),JsonSerializer.Serialize(new{
                 enabled=true,relayUrl="wss://10.254.0.1:38970/rendezvous/host",relayFingerprint=Convert.ToHexString(pin),certificatePath=Path.Combine(certDir,"host.pfx"),certificatePasswordFile=Path.Combine(certDir,"password")
@@ -96,17 +108,54 @@ internal static class OriginalGatewayInterop
             if(!reverseReady)throw new IOException("插件反向信令代理未连接 Relay");
             foreach(string variant in new[]{"unsigned","wrong-challenge","wrong-host","wrong-controller","expired","offer-before-auth"})await MustRejectGrant(allowed,pin,certDir,variant,deadline.Token);
             await RejectReplay(allowed,pin,certDir,deadline.Token);
+            await RotationChecks(allowed,pin,certDir,controller,deadline.Token);
             await RunSession(allowed,pin,listeners,udp,deadline.Token,false,certDir,controller);
             await RunSession(allowed,pin,listeners,udp,deadline.Token,true,certDir,controller);
             controller.Abort();await RunTunnelAdapter(allowed,pin,listeners,udp,deadline.Token,true);
             await RunTunnelAdapter(allowed,pin,listeners,udp,deadline.Token,true,true);
-            await RunTunnelRevocation(allowed,pin,manager,controllerId,deadline.Token);
+            await RunTunnelRevocation(allowed,pin,manager,controllerId,true,false,deadline.Token);
+            await RunTunnelRevocation(allowed,pin,manager,controllerId,false,false,deadline.Token);
+            await RunTunnelRevocation(allowed,pin,manager,controllerId,false,false,deadline.Token,10);
             await RunTunnelDisconnect(allowed,pin,plugin,deadline.Token);
-            Console.WriteLine("隔离网络：真实 Relay 签发、客户端本地端口适配、五通道及断线回收通过");
+            // 切换一次性测试目录中的网关配置，单独验证没有宿主监听的兼容签名模式。
+            string gatewayFile=Path.Combine(data,"original-gateway.json");
+            var legacy=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(gatewayFile))!.AsObject();
+            legacy.Remove("relayWatchFile");
+            File.WriteAllText(gatewayFile,legacy.ToJsonString());
+            File.WriteAllText(Path.Combine(data,"original-relay.json"),"{\"enabled\":false}");
+            plugin=new RemoteGamepadPlugin();plugin.Start(new PluginContext{Id="remote-gamepad",DataDirectory=data,HostMedia=new FakeHost()});
+            await Task.WhenAll(RunTunnelRevocation(allowed,pin,manager,controllerId,false,true,deadline.Token),
+                CheckGatewayDeadline(allowed,pin,deadline.Token));
+            await RunTunnelRevocation(allowed,pin,manager,controllerId,false,true,deadline.Token,15);
+            Console.WriteLine("隔离网络：真实 Relay 签发、客户端本地端口适配、五通道、续验、直接和反向授权降级及断线回收通过");
         } finally {
             plugin.Stop();if(relay!=null){try{if(!relay.HasExited)relay.Kill();await relay.WaitForExitAsync();}catch(Exception){}relay.Dispose();}foreach(var listener in listeners.Values)listener.Stop();
         }
     }
+    private static async Task CheckGatewayDeadline(X509Certificate2 allowed,byte[] pin,CancellationToken cancel)
+    {
+        // 该监听器不会接受真实设备的流量，也不完成 TLS 握手。不能把握手超时误判为 ICE 故障后切到 TURN。
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start(2);
+        var stages=new List<string>();
+        var gateway=new Uri($"wss://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/original");
+        var options=new OriginalTunnelOptions(gateway,Convert.ToHexString(pin),allowed,null,"","",""){Progress=stages.Add};
+        using(var abort=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
+            var pending=OriginalTunnelClient.ConnectAsync(options,_=>{},abort.Token);
+            using var tcp=await listener.AcceptTcpClientAsync(cancel);
+            abort.Cancel();
+            try{await using var ignored=await pending;throw new IOException("主动取消网关无效");}
+            catch(OperationCanceledException)when(abort.IsCancellationRequested){}
+        }
+        var timer=Stopwatch.StartNew();
+        var stalled=OriginalTunnelClient.ConnectAsync(options,_=>{},cancel);
+        using var connected=await listener.AcceptTcpClientAsync(cancel);
+        try{await using var ignored=await stalled.WaitAsync(TimeSpan.FromSeconds(28),cancel);throw new IOException("无响应网关返回成功");}
+        catch(TimeoutException error)when(error.Message=="原协议聚合连接网关超时"&&timer.ElapsedMilliseconds>=19500){}
+        if(stages.Count!=2||stages.Any(stage=>stage!="原协议聚合 · 连接网关"))throw new IOException("网关握手错误进入其他阶段");
+        Console.WriteLine($"聚合网关握手主动取消、阶段超时与无降级通过，{timer.ElapsedMilliseconds} ms");
+    }
+
     private static ClientWebSocket Socket(X509Certificate2? certificate,byte[] pin,string? origin)
     {
         var ws=new ClientWebSocket();ws.Options.Proxy=null;
@@ -181,12 +230,12 @@ internal static class OriginalGatewayInterop
         try{using var _=await Receive(second,cancel);}catch(WebSocketException){rejected=true;}catch(IOException){rejected=true;}
         if(!rejected)throw new IOException("跨连接挑战重放未拒绝");
     }
-    private static async Task RunTunnelAdapter(X509Certificate2 certificate,byte[] pin,Dictionary<string,TcpListener> listeners,UdpClient udp,CancellationToken cancel,bool withRelay,bool reverse=false)
+    private static async Task RunTunnelAdapter(X509Certificate2 certificate,byte[] pin,Dictionary<string,TcpListener> listeners,UdpClient udp,CancellationToken cancel,bool withRelay,bool reverse=false,bool ipv6=false)
     {
         await Task.Delay(200,cancel);
         string fingerprint=Convert.ToHexString(pin).ToLowerInvariant();
         // 反向路径中的名称仅用于 TLS 校验；不存在的 DNS 确保测试不依赖宿主地址。
-        var gateway=reverse?new Uri("wss://gateway.invalid:38961/original"):new Uri(Url);
+        var gateway=reverse?new Uri("wss://gateway.invalid:38961/original"):new Uri(ipv6?"wss://[fd42:254::2]:38961/original":Url);
         var options=new OriginalTunnelOptions(gateway,fingerprint,certificate,withRelay?new Uri("wss://10.254.0.1:38970/devices"):null,fingerprint,HostId,"",reverse);
         bool rejected=false;
         try{await using var wrong=await OriginalTunnelClient.ConnectAsync(options with {GatewayFingerprint=new string('0',64)},_=>{},cancel);}
@@ -200,7 +249,15 @@ internal static class OriginalGatewayInterop
         }
         await Task.Delay(200,cancel);
         var failed=new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var tunnel=await OriginalTunnelClient.ConnectAsync(options,error=>failed.TrySetResult(error),cancel);
+        var stages=new List<string>();
+        await using var tunnel=await OriginalTunnelClient.ConnectAsync(options with {Progress=stages.Add},error=>failed.TrySetResult(error),cancel);
+        var expected=new List<string>();
+        if(reverse)expected.AddRange(["反向路由配对","验证网关"]);else expected.Add("连接网关");
+        expected.Add("等待网关挑战");
+        if(withRelay)expected.AddRange(["向目录请求短期授权","验证网关授权"]);
+        expected.AddRange(["准备直达媒体","生成信令","等待信令应答","ICE 候选协商","等待发现通道"]);
+        if(!stages.SequenceEqual(expected.Select(name=>"原协议聚合 · "+name)))throw new IOException("聚合阶段反馈不完整");
+        if(ipv6&&tunnel.SelectedRemote?.Address.Equals(IPAddress.Parse("fd42:254::2"))!=true)throw new IOException("未选中预期的 IPv6 ULA");
         int discoveryPort=tunnel.DiscoveryPort;
         var localPorts=listeners.Keys.ToDictionary(name=>name,name=>tunnel.Port(name));
         var remoteUdp=Task.Run(async()=>{
@@ -232,17 +289,58 @@ internal static class OriginalGatewayInterop
         using var udpProbe=new UdpClient(new IPEndPoint(IPAddress.Loopback,discoveryPort));
         foreach(var port in localPorts.Values){var probe=new TcpListener(IPAddress.Loopback,port);probe.Start();probe.Stop();}
     }
-    private static async Task RunTunnelRevocation(X509Certificate2 certificate,byte[] pin,ClientWebSocket manager,string controllerId,CancellationToken cancel)
+    private static async Task RunTunnelRevocation(X509Certificate2 certificate,byte[] pin,ClientWebSocket manager,string controllerId,bool reverse,bool renewal,CancellationToken cancel,int validSeconds=0)
     {
-        await Task.Delay(200,cancel);string fingerprint=Convert.ToHexString(pin).ToLowerInvariant();
-        var options=new OriginalTunnelOptions(new Uri(Url),fingerprint,certificate,new Uri("wss://10.254.0.1:38970/devices"),fingerprint,HostId,"",true);
-        var failed=new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var tunnel=await OriginalTunnelClient.ConnectAsync(options,error=>failed.TrySetResult(error),cancel);
+        await Task.Delay(300,cancel);string fingerprint=Convert.ToHexString(pin).ToLowerInvariant();
+        var renewed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options=new OriginalTunnelOptions(new Uri(Url),fingerprint,certificate,new Uri("wss://10.254.0.1:38970/devices"),fingerprint,HostId,"",reverse){
+            Diagnostic=detail=>{if(detail=="已响应网关续验")renewed.TrySetResult();}
+        };
+        long until=0;
+        if(validSeconds>0){
+            until=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+validSeconds;
+            await RelayRequest(manager,new{type="device.permission.set",id="temp",controller=controllerId,host=HostId,allowed=true,expiresAt=until},cancel);
+        }
+        var failed=new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var tunnel=await OriginalTunnelClient.ConnectAsync(options,_=>failed.TrySetResult(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),cancel);
         int discoveryPort=tunnel.DiscoveryPort;
-        await RelayRequest(manager,new{type="device.permission.set",id="revoke",controller=controllerId,host=HostId,allowed=false},cancel);
-        await failed.Task.WaitAsync(TimeSpan.FromSeconds(10),cancel);
-        using(var probe=new UdpClient(new IPEndPoint(IPAddress.Loopback,discoveryPort))){}
-        await RelayRequest(manager,new{type="device.permission.set",id="restore",controller=controllerId,host=HostId,allowed=true},cancel);
+        int[] ports=new[]{"Messaging","Input","Video","Audio"}.Select(tunnel.Port).ToArray();
+        var clients=ports.Select(_=>new TcpClient()).ToArray();
+        try {
+            for(int i=0;i<ports.Length;i++)await clients[i].ConnectAsync(IPAddress.Loopback,ports[i],cancel);
+            await tunnel.WaitForTcpAsync(cancel);
+            if(renewal){
+                await renewed.Task.WaitAsync(TimeSpan.FromSeconds(22),cancel);
+                await Task.Delay(500,cancel);
+                if(failed.Task.IsCompleted)throw new IOException("合法续验被中止");
+            }
+            var elapsed=Stopwatch.StartNew();
+            if(until==0)
+                await RelayRequest(manager,new{type="device.permission.set",id="revoke",controller=controllerId,host=HostId,allowed=true,access="directory"},cancel);
+            long closed=await failed.Task.WaitAsync(TimeSpan.FromSeconds(validSeconds>0?validSeconds+5:renewal?32:8),cancel);
+            if(until>0&&(closed<until*1000-50||closed>until*1000+3000))
+                throw new IOException("限时配对未在截止附近回收 "+(closed-until*1000)+" ms");
+            foreach(var client in clients){
+                int count=0;
+                try{count=await client.GetStream().ReadAsync(new byte[1],cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(3),cancel);}
+                catch(IOException){}catch(SocketException){}
+                if(count!=0)throw new IOException("授权降级仍能读取原协议数据");
+            }
+            using(var probe=new UdpClient(new IPEndPoint(IPAddress.Loopback,discoveryPort))){}
+            foreach(int port in ports){var test=new TcpListener(IPAddress.Loopback,port);test.Start();test.Stop();}
+            string mode=reverse?"反向":renewal?"签名续验":"宿主监听直接信令";
+            Console.WriteLine(until==0?mode+"降级后五通道回收 "+elapsed.ElapsedMilliseconds+" ms":
+                mode+"配对到期五通道回收，截止偏差 "+(closed-until*1000)+" ms");
+            await Task.Delay(300,cancel);
+            bool denied=false;
+            try {await using var unexpected=await OriginalTunnelClient.ConnectAsync(options,_=>{},cancel);}
+            catch(Exception e)when(e is IOException or WebSocketException or HttpRequestException){denied=true;}
+            if(!denied)throw new IOException("已到期或只读设备仍能重新连接原协议隧道");
+        } finally {
+            foreach(var client in clients)client.Dispose();
+            if(until>0)await RelayRequest(manager,new{type="device.permission.set",id="remove",controller=controllerId,host=HostId,allowed=false},cancel);
+            await RelayRequest(manager,new{type="device.permission.set",id="restore",controller=controllerId,host=HostId,allowed=true,access="original.control"},cancel);
+        }
     }
     private static async Task RunTunnelDisconnect(X509Certificate2 certificate,byte[] pin,RemoteGamepadPlugin plugin,CancellationToken cancel)
     {

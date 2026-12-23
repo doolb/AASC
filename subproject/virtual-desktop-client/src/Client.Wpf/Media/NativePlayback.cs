@@ -13,9 +13,13 @@ internal sealed class NativePlayback : IDisposable
     private readonly FragmentedMp4Reader parser=new();
     private readonly Thread thread;
     private readonly nint window;
+    internal volatile bool TemporaryZoom;
+    internal volatile float ViewScale=1;
+    internal float Zoom=>Math.Min(4,ViewScale*(TemporaryZoom?2:1));
     private FrameGenerationRequest frameGeneration = new(null, false, false, 60, false, null);
     private long currentDecodeTimestamp,currentReceiveTimestamp;
     public Action<Exception>? Failed;
+    internal readonly Shared.VideoStartup Startup=new();
     public long Frames;
     public long GeneratedFrames;
     public long SkippedInterpolations;
@@ -44,7 +48,7 @@ internal sealed class NativePlayback : IDisposable
         parser.SampleReady+=FeedSample;
         thread=new Thread(Run){IsBackground=true,Name="AASC Native H264"};thread.SetApartmentState(ApartmentState.MTA);thread.Start();
     }
-    public void Feed(ReadOnlyMemory<byte> bytes) => parser.Feed(bytes.Span);
+    public void Feed(ReadOnlyMemory<byte> bytes){if(bytes.Length>0)Startup.Data();parser.Feed(bytes.Span);}
 
     // 设置快照由播放线程在下一帧读取，图形资源始终由同一个线程创建和释放。
     public void ConfigureEnhancement(string? directory, bool generate, bool upscale, int targetFps, bool fixedX2, Action<string>? status)
@@ -55,7 +59,7 @@ internal sealed class NativePlayback : IDisposable
     // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
     public void FeedSample(EncodedVideoSample sample)
     {
-        Received.Tick();
+        if(sample.Data.Length>0)Startup.Data();Received.Tick();
         long start=System.Diagnostics.Stopwatch.GetTimestamp();
         var stamped=sample.ReceivedTimestamp>0?sample:sample with { ReceivedTimestamp=start };
         if(!stop.IsCancellationRequested)queue.Add(stamped);
@@ -86,12 +90,12 @@ internal sealed class NativePlayback : IDisposable
                 using var frame=decodedFrames.Take(stop.Token);
                 if(frame==null)break;
                 var request=Volatile.Read(ref frameGeneration);
-                presenter.Present(frame.Sample,frame.Layout,request,frame.Timestamp,()=>!stop.IsCancellationRequested&&ReferenceEquals(request,Volatile.Read(ref frameGeneration)),()=>decodedFrames.IsFull);
+                presenter.Present(frame.Sample,frame.Layout,request,frame.Timestamp,()=>!stop.IsCancellationRequested&&ReferenceEquals(request,Volatile.Read(ref frameGeneration)),()=>decodedFrames.IsFull,Zoom);
                 Width=frame.Layout.Width;Height=frame.Layout.Height;DxgiOutput=presenter.DxgiDecoded;DisplayRefreshRate=presenter.RefreshRate;LastInterpolationSlots=presenter.LastInterpolationSlots;LastSourceTimestamp=presenter.LastSourceTimestamp;LayoutDescription=presenter.LayoutDescription;
                 Interlocked.Exchange(ref GeneratedFrames,presenter.Generated);
                 if(presenter.Presented!=Interlocked.Read(ref Frames))
                 {
-                    Interlocked.Exchange(ref Frames,presenter.Presented);
+                    Startup.Frame();Interlocked.Exchange(ref Frames,presenter.Presented);
                     Presented.Tick();OutputPresented.Tick();
                     if(frame.ReceivedTimestamp>0)FrameLatency.Add(System.Diagnostics.Stopwatch.GetElapsedTime(frame.ReceivedTimestamp).TotalMilliseconds);
                 }

@@ -1,13 +1,20 @@
 'use strict';
 
+const { requestBudget, connectionBudget } = require('./request-limits.cjs');
+
 const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket, createWebSocketStream } = require('ws');
-const { fingerprint } = require('./directory.cjs');
+const { fingerprint, validateGatewayMeta } = require('./directory.cjs');
 
 // Relay 只配对已授权的设备并转发内层 TLS 字节，不解析信令或接收目标地址。
-function createRendezvous(server, directory, peerId) {
+function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '', gateways = null) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
   const hosts = new Map();
+  const permit = requestBudget(12, 128);
+  const permitTurn = requestBudget(4, 64);
+  const admit = connectionBudget(12, 24, 192);
+  const byteLimit = requestBudget(524288, 8388608);
+  const messageLimit = requestBudget(256, 4096);
   const routes = new Map();
   const busy = new Map();
   let closed = false;
@@ -16,6 +23,7 @@ function createRendezvous(server, directory, peerId) {
     if (route.ended) return;
     route.ended = true;
     clearTimeout(route.timer);
+    route.unwatch?.();
     routes.delete(route.id);
     if (busy.get(route.host) === route) busy.delete(route.host);
     route.left?.destroy(); route.right?.destroy();
@@ -29,8 +37,7 @@ function createRendezvous(server, directory, peerId) {
     if (controller && !host) hosts.get(controller)?.terminate();
   }
 
-  function validIdentity(id, role) { return directory.devices.get(id)?.role === role; }
-  function allowed(controller, host) { return validIdentity(controller, 'controller') && validIdentity(host, 'host') && directory.grants.has(`${controller}:${host}`); }
+  function validIdentity(id, role) { return directory.devices.get(id)?.role === role && directory.isDeviceAccountActive(id); }
   function deny(ws) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'route.error', error: 'unavailable' }), () => ws.close(1008)); }
   function parse(buffer, binary, expected) {
     if (binary || buffer.length > 2048) throw new Error('invalid_message');
@@ -44,10 +51,19 @@ function createRendezvous(server, directory, peerId) {
     if (previous && previous !== ws) { const route = busy.get(id); if (route) endRoute(route); previous.terminate(); }
     hosts.set(id, ws);
     ws.send(JSON.stringify({ type: 'route.host.ready' }));
-    ws.on('message', () => ws.close(1008, 'invalid_message'));
+    ws.on('message', (buffer, binary) => {
+      // 允许已认证宿主在控制连接上报一次只读网关描述（SAN 名称、端口、证书指纹），其余消息直接拒绝。
+      try {
+        const msg = parse(buffer, binary, 'route.host.meta');
+        if (gateways) gateways.set(id, validateGatewayMeta(msg.gateway));
+      } catch {
+        ws.close(1008, 'invalid_message');
+      }
+    });
     ws.on('close', () => {
       if (hosts.get(id) !== ws) return;
       hosts.delete(id);
+      gateways?.delete(id);
       const route = busy.get(id); if (route) endRoute(route);
     });
   }
@@ -60,10 +76,12 @@ function createRendezvous(server, directory, peerId) {
         const request = parse(buffer, binary, 'route.open');
         const host = fingerprint(request.host);
         const hostControl = hosts.get(host);
-        if (!allowed(id, host) || !hostControl || hostControl.readyState !== WebSocket.OPEN || busy.has(host) || routes.size >= 64) { deny(ws); return; }
+        if (!permit(id) || !directory.canControl(id, host) || !hostControl || hostControl.readyState !== WebSocket.OPEN || busy.has(host) || routes.size >= 64) { deny(ws); return; }
         const route = { id: crypto.randomBytes(32).toString('hex'), host, controller: id, controllerSocket: ws, hostControl, ended: false };
         route.timer = setTimeout(() => endRoute(route), 10000);
         routes.set(route.id, route); busy.set(host, route);
+        route.unwatch = directory.watchControl(id, host, () => endRoute(route));
+        if (route.ended) return;
         ws.on('message', () => endRoute(route));
         ws.on('close', () => endRoute(route));
         hostControl.send(JSON.stringify({ type: 'route.offer', route: route.id }), (error) => { if (error) endRoute(route); });
@@ -80,15 +98,21 @@ function createRendezvous(server, directory, peerId) {
         const request = parse(buffer, binary, 'route.attach');
         if (typeof request.route !== 'string' || !/^[0-9a-f]{64}$/.test(request.route)) { deny(ws); return; }
         const route = routes.get(request.route);
-        if (!route || route.host !== host || route.hostSocket || route.ended || hosts.get(host) !== route.hostControl || !allowed(route.controller, host)) { deny(ws); return; }
+        if (!route || route.host !== host || route.hostSocket || route.ended || hosts.get(host) !== route.hostControl || !directory.canControl(route.controller, host)) { deny(ws); return; }
         route.hostSocket = ws; clearTimeout(route.timer);
         route.controllerSocket.removeAllListeners('message');
         route.controllerSocket.send(JSON.stringify({ type: 'route.ready' }));
         ws.send(JSON.stringify({ type: 'route.ready' }));
         const left = route.left = createWebSocketStream(route.controllerSocket, { readableHighWaterMark: 65536, writableHighWaterMark: 65536 });
         const right = route.right = createWebSocketStream(ws, { readableHighWaterMark: 65536, writableHighWaterMark: 65536 });
-        const invalid = (_, binaryFrame) => { if (!binaryFrame) endRoute(route); };
-        route.controllerSocket.on('message', invalid); ws.on('message', invalid);
+        // 信令仅有 TLS、协商和续验。先检查二进制、限额和授权时效，再交给带背压的双向管道。
+        const check = (data, binaryFrame) => {
+          if (!binaryFrame || !data.length || !directory.canControl(route.controller, host) || !messageLimit(route.controller) || !byteLimit(route.controller, data.length) ||
+              Date.now() >= Math.min(ws.certificateExpiresAt, route.controllerSocket.certificateExpiresAt, route.hostControl.certificateExpiresAt)) {
+            endRoute(route);
+          }
+        };
+        route.controllerSocket.prependListener('message', check); ws.prependListener('message', check);
         left.on('error', () => endRoute(route)); right.on('error', () => endRoute(route));
         left.on('close', () => endRoute(route)); right.on('close', () => endRoute(route));
         ws.on('close', () => endRoute(route));
@@ -98,19 +122,59 @@ function createRendezvous(server, directory, peerId) {
     ws.on('message', first); ws.on('close', () => clearTimeout(deadline));
   }
 
+  // 独立短连接不会替换目录在线状态。必须是当前活跃路由的同一对证书，且两端各限一次。
+  function turnConnected(ws, id) {
+    const deadline = setTimeout(() => ws.terminate(), 8000);
+    ws.once('close', () => clearTimeout(deadline));
+    ws.once('message', (buffer, binary) => {
+      try {
+        const message = parse(buffer, binary, 'turn.request');
+        const peer = fingerprint(message.peer);
+        const isHost = validIdentity(id, 'host');
+        const host = isHost ? id : peer;
+        const controller = isHost ? peer : id;
+        const route = busy.get(host);
+        if (!issueTurn || !permitTurn(id) || !route || route.ended || route.controller !== controller ||
+            route.controllerSocket.readyState !== WebSocket.OPEN || route.hostSocket?.readyState !== WebSocket.OPEN ||
+            route.hostControl.readyState !== WebSocket.OPEN || !directory.canControl(controller, host) ||
+            Date.now() >= Math.min(ws.certificateExpiresAt, route.controllerSocket.certificateExpiresAt,
+              route.hostSocket.certificateExpiresAt, route.hostControl.certificateExpiresAt)) return deny(ws);
+        route.issued ??= new Set();
+        if (route.issued.has(id)) return deny(ws);
+        if (message.tcp !== undefined && typeof message.tcp !== 'boolean') return deny(ws);
+        // 仅控制端可选管理员允许的回退方式。宿主必须后领，且不能指定另一种方式。
+        if (isHost && (!route.issued.has(controller) || message.tcp)) return deny(ws);
+        const tcp = isHost ? route.tcp : message.tcp === true;
+        const grant = directory.activeGrant(controller, host);
+        if (grant?.access !== 'original.control') return deny(ws);
+        const ticket = issueTurn(tcp, grant.expiresAt, { controller, host, owner: directory.ownerOf(controller) });
+        route.tcp = tcp;
+        route.issued.add(id);
+        ws.send(JSON.stringify(ticket), () => ws.close());
+      } catch { deny(ws); }
+    });
+  }
+
   server.on('upgrade', (request, socket, head) => {
-    if (!request.url?.startsWith('/rendezvous/')) return;
-    const role = ({ '/rendezvous/host': 'host', '/rendezvous/data': 'host', '/rendezvous/controller': 'controller' })[request.url];
-    const id = peerId(request.socket);
-    if (closed || !role || request.headers.origin || wss.clients.size >= 128 || !id || !validIdentity(id, role)) {
+    const rawUrl = request.url || '';
+    if (basePath && !rawUrl.startsWith(basePath + '/')) return;
+    const subUrl = basePath ? rawUrl.slice(basePath.length) : rawUrl;
+    if (!subUrl.startsWith('/rendezvous/')) return;
+    const role = ({ '/rendezvous/host': 'host', '/rendezvous/data': 'host', '/rendezvous/controller': 'controller' })[subUrl];
+    const peer = typeof peerInfo === 'function' ? peerInfo(request) : null;
+    const id = typeof peer === 'string' ? peer : peer?.id ?? null;
+    const expiresAt = typeof peer === 'object' && peer !== null ? peer.expiresAt : Date.parse(request.socket.getPeerCertificate?.().valid_to);
+    const ice = subUrl === '/rendezvous/ice' && !!issueTurn;
+    const registered = ice ? directory.devices.has(id) : !!role && validIdentity(id, role);
+    if (closed || !registered || request.headers.origin || wss.clients.size >= 128 || !id || !Number.isFinite(expiresAt) || !admit(id, socket)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
-    const expiresAt = Date.parse(request.socket.getPeerCertificate().valid_to);
     wss.handleUpgrade(request, socket, head, (ws) => {
       ws.certificateExpiresAt = expiresAt; ws.alive = true;
       ws.on('pong', () => { ws.alive = true; }); ws.on('error', () => {});
-      if (request.url === '/rendezvous/host') hostConnected(ws, id);
-      else if (request.url === '/rendezvous/data') dataConnected(ws, id);
+      if (ice) return turnConnected(ws, id);
+      if (subUrl === '/rendezvous/host') hostConnected(ws, id);
+      else if (subUrl === '/rendezvous/data') dataConnected(ws, id);
       else controllerConnected(ws, id);
     });
   });
@@ -123,6 +187,7 @@ function createRendezvous(server, directory, peerId) {
   }, 30000);
   heartbeat.unref();
   return {
+    hosts,
     revoke,
     close() {
       closed = true; clearInterval(heartbeat);

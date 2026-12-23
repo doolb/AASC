@@ -1,0 +1,9 @@
+#deviceLibrary{margin:12px 0 0;min-width:0;overflow-wrap:anywhere}
+#deviceLibrary>summary{cursor:pointer;color:var(--brand);font-weight:600}
+#deviceLibrary label,#deviceLibrary>button{display:block;margin-top:10px}
+#deviceLibrary input:not([type="checkbox"]){width:100%;min-width:0}
+#deviceRows{max-height:330px;overflow:auto}
+#deviceRows article{padding:8px 0;border-bottom:1px solid var(--line)}
+#deviceRows button{min-height:34px;padding:6px 10px;margin:4px 6px 0 0}
+#deviceRows h3{margin:12px 0 4px;font-size:14px}
+#deviceRows p{margin:3px 0}

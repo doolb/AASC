@@ -1,0 +1,5 @@
+#pointerSpeed{display:block;width:100%;padding:0;accent-color:var(--brand)}
+#pointerHint{margin:6px 0 12px;overflow-wrap:anywhere}
+#virtualCursor{position:absolute;z-index:2;pointer-events:none;width:18px;height:18px;border-radius:50%;border:2px solid white;background:#235ac990;box-shadow:0 0 0 1px #222,0 1px 5px #0008;transform:translate(-50%,-50%)}
+#virtualCursor::after{content:"";position:absolute;inset:5px;background:white;border-radius:50%}
+#video.pointer-emulated{cursor:none}

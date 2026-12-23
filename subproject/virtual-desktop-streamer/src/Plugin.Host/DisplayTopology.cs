@@ -25,7 +25,7 @@ namespace Aasc.Streamer.Plugin.Host
         [DllImport("user32.dll")] private static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] byte[] pathData, ref uint modes, [Out] byte[] modeData, IntPtr topology);
         [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo([In, Out] byte[] request);
         [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern bool EnumDisplayDevices(string? device, uint index, ref DisplayDevice data, uint flags);
-        [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern bool EnumDisplaySettingsEx(string device, int index, [In, Out] byte[] mode, uint flags);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern bool EnumDisplaySettingsEx(string? device, int index, [In, Out] byte[] mode, uint flags);
         [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int ChangeDisplaySettingsEx(string device, [In] byte[] mode, IntPtr window, uint flags, IntPtr parameter);
 
         private static byte[] DeviceInfo(uint type, int size, byte[] paths, int adapterOffset, int idOffset)
@@ -40,7 +40,7 @@ namespace Aasc.Streamer.Plugin.Host
             return value;
         }
         private static string Text(byte[] value, int offset, int length) => Encoding.Unicode.GetString(value, offset, length).TrimEnd('\0');
-        internal static byte[]? Mode(string device, int index)
+        internal static byte[]? Mode(string? device, int index)
         {
             var value = new byte[220]; value[68] = 220;
             return EnumDisplaySettingsEx(device, index, value, 0) ? value : null;

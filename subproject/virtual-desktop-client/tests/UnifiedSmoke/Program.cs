@@ -1,4 +1,5 @@
 using VirtualDesktopClient.Shared;
+RenderFeedbackChecks.Run();
 byte[] source = {1,2,3,4,5};
 using (var stream = new ShortStream(source)) {
     byte[] data = new byte[5];StreamRead.Exactly(stream,data);

@@ -32,3 +32,113 @@ WebRTC 工作组件 = 上层授权后通过私有标准输入提供 SDP 和 ICE 
 终止 = 取消会话 → 关闭四路 TCP 和 UDP → 不再接受写入 → 等待读取任务退出
 验证 = 使用独立回环假服务替换测试端口 → 验证四个通道双向数据、边界/未知通道拒绝、UDP 报文和会话释放 → 不推断原厂会话、双 NAT 或客户端已支持
 ```
+
+```text
+接收聚合 offer = 网关已认证 + 明确允许中转 → 从内层 TLS 取控制端证书指纹 → 传递给已认证插件
+插件 = 检查本机反向配置允许 → 传本机配置路径及对端指纹给工作组件 → 校验目录证书与配对 → 临时凭证仅进 ICE 内存
+选路 = 直达时固定 UDP 端口 + 本地 STUN → 授权中转时仅用 TURN 和系统动态端口，避免与插件 TCP 监听冲突 → 协商候选 → 断开释放工作组件
+```
+
+```text
+请求根路径 = 读取内嵌 HTML 模板 → 只替换固定标记对应的本地程序集资源 → 缓存组装后的单页 → 维持既有 ContentType
+```
+
+```text
+网关授权 = mTLS 名单 + 凭证验签 + 当前挑战 + 控制端与宿主 + 有效期
+若设 relayWatchFile = 核对配置路径、证书和宿主指纹 → mTLS /grants/watch → 只发控制端指纹 → 收到授权后才连本机插件
+目录监听 = 限定宿主角色、配额和首包时限 → 检查当前配对 → 每 4 秒重新验证并发送存活 → 换证、移除、降级立即关闭匹配监听
+宿主监听 = 等待存活最长 12 秒 → 任意异常、取消或超时终止媒体与信令 → 释放端口
+若只设签名 = 旧凭证剩余时间内发随机挑战 → 客户端核对会话后向原目录请求新的凭证 → 网关只消耗当前待答挑战 → 重新计时，逾期断开
+纯本机名单 = 不使用目录凭证或监听 → 仍校验证书当前有效且只允许原协议通道
+客户端已设目录但没有网关挑战 = 拒绝降级；仅本地名单且未选目录 = 保留原流程
+```
+
+```text
+已经连接 + ICE disconnected → 标记暂时检查中 → 保持底层保活、原信令和授权续验，队列仍有界
+同一连接恢复 connected → 清除暂失标记，返回真实路径 → 既有通道继续传输，不重复创建会话
+ICE failed / closed 或信令、数据通道错误 / 撤权 / 主动取消 → 立即执行已有一次性失败和回收逻辑，不等待保活
+隔离双 NAT → 发现和 hello 后仅阻断两端 UDP，超过暂失阈值后恢复 → 两侧重回 connected → 原会话四路逐字节与半关闭
+同样阻断直至失败 → 确认主动结束且本机适配端口回收
+```
+
+```text
+未设宿主监听的原协议网关 → 续验检查签名、一次性挑战、双方身份与旧有效期
+新截止更早或已到期 → 终止；更晚 → 原流程更新；相同 → 本张无法再延长，到原截止终止
+剩余时间已短至可能触发客户端防频繁挑战限制 → 不再发起挑战，严格等到原截止或上层取消
+宿主监听模式 → 由配对到期事件关闭监听并沿用现有回收逻辑
+```
+
+## 同域名路径前缀与公网 CA 校验（Relay 443 反代兼容）
+
+```text
+反向服务配置 OriginalReverseService =
+  relayUrl 支持 {basePath}/rendezvous/host（basePath 为空或单段 ^/[a-z0-9][a-z0-9_-]{0,31}$）
+  relayFingerprint 支持 64 位 SHA-256 指纹，或当 relayUrl 为公网 DNS 域名时支持显式 "ca"
+反向代理 OriginalReverseAgent =
+  校验 relayUrl 为 {basePath}/rendezvous/host → 派生 {basePath}/rendezvous/data
+  证书校验支持 64 位 SHA-256 指纹或（仅公网域名）显式 "ca" 系统根 CA 链校验
+宿主授权监听 OriginalAuthorization =
+  relayUrl 支持 {basePath}/rendezvous/host 或 {basePath}/grants/watch → 派生 {basePath}/grants/watch
+  复用 RelayDirectoryClient.CreateSocket（同时支持前缀与公网 CA 校验）
+```
+
+## 动态 Relay 控制端信任、网关元数据上报与一键绑定
+
+```text
+网关动态信任 OriginalGatewayService / OriginalTlsGateway =
+  若 controllerFingerprints == "relay"：
+    强制同时提供 relayGrantPublicKeyFile 与 relayWatchFile（缺一直接拒绝）
+    mTLS 阶段要求客户端提供当前在有效期内的证书（验证私钥持有，不做静态指纹白名单拦截）
+    随后必须通过 32 字节挑战 RSA-SHA256 验签与 /grants/watch 实时存活监听，才可接入本机插件
+  否则沿用原 1–64 枚 64 位 SHA-256 静态白名单校验
+
+宿主网关元数据上报 OriginalReverseService / OriginalReverseAgent =
+  OriginalReverseConfig 可选读取 gatewayName / gatewayFingerprint（或从同目录 original-gateway.json 读取网关证书 SAN 与 SHA-256）
+  OriginalReverseAgent 收到 route.host.ready 后，若提供合法网关三元组，发送 { type: "route.host.meta", gateway: { name, port, fingerprint } }
+
+一键绑定向导 BrowserMedia --setup-relay =
+  在目标数据目录创建独立 host.pfx、gateway.pfx（SAN=DNS:gateway.local）与随机密码文件
+  支持 --bind-uri "aasc-bind://v1?..."（一次性令牌）或 --relay / --account / --password / --totp 完成 /enroll(role=host)
+  写出 original-gateway.json（controllerFingerprints="relay" + grant.pub.pem + relayWatchFile）与 original-relay.json
+  BrowserMedia 所有 PKCS#12 证书加载统一使用 RelayDirectoryClient.TlsKeyStorageFlags（Windows 走非持久化 UserKeySet 兼容 Schannel，非 Windows 走 EphemeralKeySet）
+
+Relay 认证后原协议账号下发 =
+  RemoteGamepadPlugin(session.ready) → 仅当 originalAllowed == true 且 config.Account 非空时附带 originalAccount
+  OriginalTlsGateway(gateway.ready) → 仅在 mTLS + 短期 grant 验签与插件认证全部通过后，在 gateway.ready 中附带可选 account（长度 1–128 且无控制字符），绝不向 Relay 服务器上报
+
+反向 Relay 媒体出站网卡解析 =
+  OriginalTlsGateway → 若网关监听在回环地址且启用反向 Relay（OriginalAuthorization.RelayUrl 非空），通过 MediaSourceAddress.ChooseAsync 按 Relay 目标主机解析真实出站本地私网 IP 作为 originalBind（若 Relay 本身为回环测试则保持回环地址）
+  OriginalTunnelProgram → 若传入 bind 为回环地址但启用了非回环 TURN 或 STUN，自动通过 MediaSourceAddress.ChooseAsync 解析真实出站网卡 IP 绑定 RTCPeerConnection，避免 Windows 回环 Socket 无法发出公网 STUN/TURN 包
+
+Windows 子进程句柄白名单隔离 LocalWorker / WorkerProcess =
+  Windows 平台 → CreatePipe 创建 stdin/stdout/stderr 三对匿名管道，仅子端保留 HANDLE_FLAG_INHERIT、父端 SetHandleInformation 清除继承标志
+  → InitializeProcThreadAttributeList + UpdateProcThreadAttribute(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, [childIn, childOut, childErr])
+  → CreateProcessW(EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, bInheritHandles=true)
+  → 立即关闭父进程持有的子端句柄，将子进程挂入 KILL_ON_JOB_CLOSE JobObject，返回封装的 WorkerProcess（禁止向子进程泄漏宿主 38850 等 Socket 句柄）
+  非 Windows 平台 → 沿用 System.Diagnostics.Process 包装为 WorkerProcess
+
+OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
+  OriginalProtocolBridge: 所有本机 127.0.0.1 4 路 TcpClient 创建即设置 NoDelay = true（含重连新实例）
+  OriginalTunnelPeer:
+    QueueDepth = 256（每路入站有界 Channel 容量）
+    TuneSctpLowLatency（首个通道打开时一次性执行，反射查找字段存在时生效、异常静默跳过）：
+      路径：peer.sctp.RTCSctpAssociation → SctpAssociation._dataSender (SctpDataSender)
+      _burstPeriodMilliseconds = 2（原默认 50 ms）
+      _rtoMinimumMilliseconds = 200（原默认 1000 ms）
+      _rtoInitialMilliseconds = 400（原默认 3000 ms）
+      若 _congestionWindow < 65536 → 抬升至 65536（64 KiB，消除原 4380 B 首帧慢启动）
+    SendAsync 按通道出站背压水位：
+      Video 通道：bufferedAmount > 64 KiB（65536）时按 1 ms 轮询等待，最多 10 秒超时，压低突发帧队列膨胀
+      非 Video 通道（Discovery / Input / Messaging / Audio）：bufferedAmount > 256 KiB（262144）时等待，避免控制与测速被视频反压阻塞
+    Discovery 通道轻探针：收到 state.Name == null 且 state.Ready 且 data.Length == 9 且 data[0] == 4（Ping）时，不转发到本机 38850，直接将首字节改为 5（Pong）原样回发 9 字节给对端测 RTT
+
+反向 Relay 公网 STUN 派生与 NAT 打洞 =
+  OriginalReverseConfig 增加可选 stunServer 字段
+  OriginalReverseService.ResolveStunServer(configured, relayUri):
+    若 configured 非空 → 校验严格格式 stun:<host>:<port>（禁止空白/控制字符，合法 IPv4/IPv6 字面量或 DNS 域名，端口 1..65535）
+    否则 → 由 relayUri 派生 "stun:" + relayUri.Host + ":" + relayUri.Port（如 wss://120.79.245.103/vd-relay/rendezvous/host → stun:120.79.245.103:443）
+  RemoteGamepadPlugin 处理 rtc.original.offer 时：
+    若 turnConfig == null 且 ice.StunServer 为空 且 originalRelay.Connected 且 originalRelay.StunServer 非空：
+      使用 originalRelay.StunServer 并将 allowRelayStun = true 传给 OriginalTunnelSession.Start → WebRtcBridge.CreateOriginal
+    WebRtcBridge 仅在 original && allowRelayStun 时使用 OriginalReverseService.NormalizeRelayStun 校验，其他路径（含 remote-options.json / config.set）保持 OptionStore.NormalizeStun 私网 IPv4 限制不变
+```

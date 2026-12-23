@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 
 if (args.Length == 1 && args[0] == "--bundle-test") { await BundleInterop.Run(); return 0; }
+if (args.Length == 1 && args[0] == "--port-pool-test") { await BundleInterop.RunPortPoolTest(); return 0; }
 if (args.Length == 1 && args[0] == "--original-test") { await OriginalBridgeInterop.Run(); return 0; }
 if (args.Length == 1 && args[0] == "--original-worker-test") { await OriginalWorkerInterop.Run(); return 0; }
 if (args.Length == 2 && args[0] == "--original-pipe-test") { await OriginalPipeInterop.Run(args[1]); return 0; }

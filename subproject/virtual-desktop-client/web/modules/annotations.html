@@ -1,0 +1,13 @@
+<details id="inkTools" hidden>
+  <summary>临时批注</summary>
+  <p class="small muted">仅同组可见，五秒后消失。组码只交给要协作的人。画笔开启时暂停远端输入。</p>
+  <div id="inkWelcome">
+    <label>批注组码<input id="inkCode" autocomplete="off" maxlength="12" spellcheck="false" placeholder="12 位组码"></label>
+    <div class="ink-row"><button id="inkJoin">加入</button><button id="inkOpen">新建批注组</button></div>
+  </div>
+  <div id="inkSession" hidden>
+    <p>本次组码 <code id="inkRoom"></code></p>
+    <div class="ink-row"><button id="inkDraw" aria-pressed="false">开启画笔</button><button id="inkClear">清除我的</button><button id="inkLeave">退出组</button></div>
+  </div>
+  <p id="inkNote" role="status" class="small muted"></p>
+</details>

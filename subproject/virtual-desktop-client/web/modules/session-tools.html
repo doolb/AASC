@@ -1,0 +1,15 @@
+<div class="session-options">
+  <label class="field">浮动入口<select id="handleMode">
+    <option value="0">始终显示</option><option value="1">映射开启时隐藏</option><option value="2">始终隐藏</option>
+  </select></label>
+  <button id="guideShow">查看操作引导</button>
+  <p class="small muted">隐藏后可用画面下方的固定控制中心恢复。</p>
+  <p class="small muted" role="status" id="handleHint"></p>
+</div>
+<dialog id="sessionGuide" aria-labelledby="guideTitle">
+  <h2 id="guideTitle">会话操作引导</h2>
+  <p>拖动浮动入口会吸附在左右两边，点按可打开控制中心。</p>
+  <p>启用映射后，在画面空白处双指开合缩放。右键可用实体鼠标，也可在键鼠页点按右键或设置映射。</p>
+  <p>在“键鼠”里打开按键映射，新建或编辑自己的方案。开启“仅观看”会释放输入，画面继续播放。</p>
+  <div><button id="guideDone" class="primary">完成并打开控制中心</button><button id="guideSkip">跳过</button></div>
+</dialog>

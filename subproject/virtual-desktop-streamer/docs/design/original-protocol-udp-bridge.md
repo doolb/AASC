@@ -29,3 +29,35 @@
 局域网阶段增加独立的原协议信令网关：在显式选择的私有 IPv4 上提供 TLS 客户端证书认证的 WSS，服务端证书由客户端验证；网关本机维护允许的客户端证书 SHA-256 指纹和目标宿主令牌，只转发原协议 offer/ICE/stop，拒绝其它命令、非允许 Origin 和未经登记证书。网关向本机插件显式提供令牌与管理员指定的本机 UDP 地址，不依靠回环免认证；原协议业务数据通过客户端和宿主间的 DTLS/SCTP 直连，不经过信令网关。网关默认不启动，也不接受公网/通配监听；本机设备授权、证书管理和安全审查仍需完善。
 
 插件启动时可读取本机 `original-gateway.json`：只有管理员显式启用才托管启动包内网关，缺失或关闭时保持既有行为。证书、密码及宿主令牌使用本机权限受限文件，配置只记录绝对路径、地址和客户端证书指纹；网关启动失败不阻断普通插件，状态向已认证会话报告。配置只用于本机管理员部署，不新增远程 HTTP 配置入口。
+
+## 受控 TURN 选择
+
+只有管理员在 original-relay.json 允许 TURN，同时当前已认证反向客户端请求中转，才允许本机工作组件凭登记的宿主证书向当前配对的 Relay 申请临时凭证。网关从控制端 TLS 证书计算控制者身份，忽略远端指定的地址、凭证或指纹。安全配置来自固定本地文件，命令行只传配置文件路径和公开指纹。不开启时沿用普通 ICE。
+
+## 配套控制页
+
+RemoteGamepad 继续在根路径提供独立单页，随插件嵌入客户端按功能管理的网页脚本。资源名由构建固定，禁止通过请求指定脚本、外部地址或文件路径。
+
+## 2026-12-14 P2 活动会话授权
+
+短期凭证只允许网关开始一次原协议控制会话。启用目录签名时，网关不得在凭证过期后无限延用旧授权。管理员可通过 relayWatchFile 明确选择宿主证书与可信 Relay，网关在建立插件会话之前独立查询，并持续监听该授权。宿主身份来自当前 mTLS，控制端身份来自内层 TLS。任何降级、移除、换证、监听中断、授权心跳超时或证书过期都结束会话。该监听不替换目录上线连接，不转发插件通用操作。
+
+没有设置监听的旧签名模式使用限时续验，网关每次发送新随机挑战，拒绝错会话、错身份、旧挑战及过期凭证。不支持续验的旧端到期退出。客户端已要求目录时，网关跳过挑战应失败。仅配置离线本地证书名单的私网模式及原厂局域网直连仍独立运行。原协议五通道为整体控制权限，不能虚构可从不透明通道剔除输入的只读权限。目录只读拒绝整个隧道，配置和文件等独立操作通过各自授权入口。
+
+保留已经建立的原协议聚合会话，直至底层 ICE 确认失败、已关闭，或授权、信令、数据通道、用户取消任一终止条件成立。短时失联不换身份，不自动重新申请授权，不重放输入，不关闭既有通道。向用户区分链路检查与已确认中断。依据 [WebRTC ICE 状态定义](https://www.w3.org/TR/webrtc/#dom-rtcicetransportstate-disconnected)，并核对 SIPSorcery 10.0.17 的 RtpIceChannel 与 RTCPeerConnection。当前版本以 8 秒无保活收发为暂失、16 秒为失败，恢复后继续检查，业务层不提高这两个时限。
+
+### P2.1 限时配对
+
+管理员能通过已有设备目录消息限定某对证书的可见或原协议控制截止。到期后设备地址不可再查询，在线反向路由和宿主监听主动结束，短期控制凭证与新签发的 TURN 凭证不得超过配对截止。无截止的旧配对保留原语义。若对接 Relay 内置 STUN/TURN 服务，撤权与账号停用可即时销毁对应中转分配。配对权不包含文件、配置或系统操作。原厂局域网与明确配置的离线名单仍独立运行。
+
+为兼容同域名 443 反向代理（如 `wss://c.aasc.us/vd-relay/rendezvous/host`），`OriginalReverseService`、`OriginalReverseAgent` 与 `OriginalAuthorization` 统一支持可选单段路径前缀（`^/[a-z0-9][a-z0-9_-]{0,31}$`）并在派生 `/rendezvous/data`、`/grants/watch`、`/rendezvous/ice` 时保留前缀；公网域名支持 `relayFingerprint: "ca"` 使用系统根 CA 链校验，内网或 IP 地址仍强制 64 位 SHA-256 指纹。
+
+为免除新增手机/客户端后反复手改宿主白名单与手抄网关指纹，网关与反向代理补充三项受控能力：
+1. **动态 Relay 授权控制端（`controllerFingerprints: "relay"`）**：仅当 `original-gateway.json` 同时配置有效的 `relayGrantPublicKeyFile`（RSA 验签）和 `relayWatchFile`（实时撤权监听）时才允许启用，客户端仍必须通过 mTLS 证明持有本机私钥、通过单次挑战 RSA 验签并通过 Relay 实时撤权监听；未同时启用两者时拒绝 `"relay"`。
+2. **宿主上报只读网关元数据**：`OriginalReverseAgent` 连接 `/rendezvous/host` 后可通过可选参数将本机网关证书 SAN 名称、监听端口与 SHA-256 指纹上报给 Relay，由 Relay 仅下发给同账号已获控制授权的控制端。
+3. **一键公网绑定向导（`BrowserMedia --setup-relay`）**：自动在宿主私有目录生成 `host.pfx` 与 `gateway.pfx`（随机密码写入 `0600` 文件），支持通过一次性绑定码 `aasc-bind://v1?...` 或账号口令+2FA 完成 `/enroll`，并自动生成 `original-gateway.json` 与 `original-relay.json`；`BrowserMedia` 所有 PKCS#12 证书加载均通过 `RelayDirectoryClient.TlsKeyStorageFlags` 兼容 Windows Schannel（非持久化 `UserKeySet`）与 Linux（`EphemeralKeySet`）。
+4. **Relay 认证后免原协议账号下发**：当客户端通过 Relay 反向信令完成端到端 mTLS + 短期 `grant` 验签后，宿主本机插件仅对已通过本机 Bearer 认证的 `OriginalTlsGateway` 在 `session.ready` 附带可选 `originalAccount`（即 `remote-gamepad.json` 的 `account`），网关在 `gateway.ready` 的 `account` 字段安全下发给已认证客户端（不暴露给 Relay 服务器），客户端留空原厂账号时自动使用该值握手。
+5. **Windows 子进程句柄白名单隔离（防止 38850 套接字泄漏）**：`LocalWorker.Start` 在 Windows 上使用 `CreateProcessW` 搭配 `EXTENDED_STARTUPINFO_PRESENT` 与 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`，显式限定子进程（`BrowserMedia.exe`、`Client.Core.exe`、`PluginFeatures.exe`）仅继承自身重定向的 stdin/stdout/stderr 三个管道句柄，杜绝继承宿主 `VirtualDesktop.Streamer.exe` 的 `[::]:38850` 等 Winsock 套接字句柄导致原厂发现重绑 `AddressAlreadyInUse` 失效。
+6. **公网高突发入站队列、SCTP 低延迟调优与按通道出站背压**：`OriginalTunnelPeer` 入站有界队列 `QueueDepth` 为 `256`；在首个 DataChannel 打开时对 SIPSorcery `SctpDataSender` 执行一次性安全调优（`_burstPeriodMilliseconds` 从 `50 ms` 降至 `2 ms`、`_rtoMinimumMilliseconds` 从 `1000 ms` 降至 `200 ms`、`_rtoInitialMilliseconds` 从 `3000 ms` 降至 `400 ms`、初始 `_congestionWindow` 抬升至 `64 KiB`），消除每 4 包休眠 50 ms 的阶梯限速与 1 秒重传卡顿。出站 DataChannel 背压按通道区分水位：`Video` 收紧至 **`64 KiB`** 压低界面变化突发时的队列膨胀，`Discovery` / `Input` / `Messaging` / `Audio` 保持 `256 KiB` 避免控制与 RTT 探针被视频反压阻塞（保留 `10s` 超时与 `1 ms` 轮询）；`OriginalProtocolBridge` 连接本机原厂 4 端口的 `TcpClient` 全部开启 `NoDelay = true` 消除 Nagle + Delayed ACK 延迟。
+7. **反向 Relay 公网 NAT 打洞（宿主 STUN 反射候选）**：管理员本机配置 `original-relay.json` 支持可选 `stunServer` 字段；留空时由 `OriginalReverseService` 自动从 `relayUrl` 派生同主机同端口的 `stun:<host>:<port>`（如 `stun:120.79.245.103:443`）。仅在反向 Relay 已连接且本轮为直达协商（未指定 TURN）且 `remote-options.json` 未配置内网 STUN 时，`RemoteGamepadPlugin` 将该管理员信任的 STUN 传给 `BrowserMedia.exe --original-tunnel` 以收集公网 `srflx` 候选，实现跨公网优先 P2P UDP 打洞直连、对称 NAT 打不通时再自动回退 TURN；局域网远端可写的 `OptionStore.NormalizeStun` 仍严格仅允许私网 IPv4。
+8. **隧道媒体链路 RTT 轻探针**：`OriginalTlsGateway` 在 `gateway.ready` 声明 `rttProbe: true`；`OriginalTunnelPeer` 在已就绪的 `Discovery` DataChannel 上响应 9 字节 Ping 探针帧（`type=4` + 8 字节载荷），立即原样回传 9 字节 Pong 帧（`type=5` + 原载荷），供客户端精确测量真实媒体 UDP/SCTP 往返延迟并兼容旧版宿主。

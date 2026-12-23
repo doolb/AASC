@@ -16,13 +16,31 @@
     <Compile Include="../Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" />
+    <Compile Include="../Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />
+    <Compile Include="../Shared/TabletInput.cs" Link="TabletInput.cs" />
+    <Compile Include="../Shared/SessionSecurityClient.cs" Link="SessionSecurityClient.cs" />
+    <Compile Include="../Shared/SessionDisplayClient.cs" Link="SessionDisplayClient.cs" />
+    <Compile Include="../Shared/AnnotationSession.cs" Link="AnnotationSession.cs" />
+    <Compile Include="../Shared/VideoStartup.cs" Link="VideoStartup.cs" />
+    <Compile Include="../Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
+    <Compile Include="../Shared/MediaRelayInfo.cs" Link="MediaRelayInfo.cs" />
+    <Compile Include="../Shared/ClipboardImageTransfer.cs" Link="ClipboardImageTransfer.cs" />
     <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
     <Compile Include="../Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
+    <Compile Include="../Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
+    <Compile Include="../Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
+    <Compile Include="../Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
+    <Compile Include="../Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />
     <Compile Include="../Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
     <Compile Include="../Shared/VideoTransport.cs" Link="VideoTransport.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />
+    <Compile Include="../Shared/DeviceLibrary.cs" Link="DeviceLibrary.cs" />
+    <Compile Include="../Shared/PeripheralInput.cs" Link="PeripheralInput.cs" />
+    <Compile Include="../Shared/PointerMotion.cs" Link="PointerMotion.cs" />
+    <Compile Include="../Shared/SessionTools.cs" Link="SessionTools.cs" />
+    <Compile Include="../Shared/KeyMapping.cs;../Shared/MappingLibrary.cs;../Shared/MappingRuntime.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../Shared/InputBridge.cs" Link="InputBridge.cs" />
     <Compile Include="../Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
     <Compile Include="../Client.Core/LocalDiscovery.cs" Link="LocalDiscovery.cs" />

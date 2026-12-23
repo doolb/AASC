@@ -1,0 +1,9 @@
+#fileHome[hidden],#fileHistory article[hidden],#fileEmpty[hidden]{display:none}
+#fileHome,#fileFilter{max-width:100%;margin:4px 0;overflow-wrap:anywhere}
+#fileTools{margin:10px 0;padding:12px;border-radius:12px;border:1px solid #d8e0f0;overflow-wrap:anywhere}
+#fileTools summary{font-size:15px;cursor:pointer;font-weight:600}
+#fileTools p,#fileTools small{font-size:13px;color:#546682;white-space:normal;margin:8px 0;line-height:1.55}
+#fileTools button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin:3px 4px 3px 0}
+#fileTools article{padding:8px 0;border-top:1px solid #dce4ef}
+#fileTools progress{width:100%;accent-color:#2662d4;height:9px}
+#fileTools [data-state="失败"] p{color:#ae2e33}

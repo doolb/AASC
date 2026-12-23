@@ -13,10 +13,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         internal bool IsStopped=>Volatile.Read(ref disposed)!=0;
         private OriginalTunnelSession(WebRtcBridge bridge){this.bridge=bridge;}
 
-        internal static OriginalTunnelSession Start(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stun,int udpPort)
+        internal static OriginalTunnelSession Start(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stun,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false)
         {
             if(!MediaLease.Gate.Wait(0))throw new InvalidOperationException("media_busy");
-            try {return new OriginalTunnelSession(WebRtcBridge.CreateOriginal(executable,address,reply,token,stun,udpPort));}
+            try {return new OriginalTunnelSession(WebRtcBridge.CreateOriginal(executable,address,reply,token,stun,udpPort,turnConfig,controller,allowRelayStun));}
             catch {MediaLease.Gate.Release();throw;}
         }
         internal Task SignalAsync(string type,string? id,string? data)=>bridge.SignalAsync(new RemoteRequest{Type=type,Id=id,Data=data});

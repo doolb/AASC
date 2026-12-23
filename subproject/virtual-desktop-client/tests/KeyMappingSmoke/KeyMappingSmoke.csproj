@@ -6,6 +6,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Shared/PeripheralInput.cs" Link="PeripheralInput.cs" />
+    <Compile Include="../../src/Shared/PointerMotion.cs" Link="PointerMotion.cs" />
+    <Compile Include="../../src/Shared/SessionTools.cs" Link="SessionTools.cs" />
     <Compile Include="../../src/Shared/KeyMapping.cs" Link="KeyMapping.cs" />
+    <Compile Include="../../src/Shared/MappingRuntime.cs" Link="MappingRuntime.cs" />
+    <Compile Include="../../src/Shared/MappingLibrary.cs" Link="MappingLibrary.cs" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,10 @@
+<section id="mediaRoute" hidden>
+  <label class="field">本次 WebRTC 路径
+    <select id="mediaRouteChoice">
+      <option value="direct">直达</option><option value="auto">直达优先，失败后授权中转</option>
+      <option value="udp">仅 TURN / UDP</option><option value="tcp">仅 TURN / TCP</option>
+    </select>
+  </label>
+  <button id="mediaRouteApply" disabled>重连视频并应用选路</button>
+  <p class="small muted" id="mediaRouteNote" role="status">新连接默认直达</p>
+</section>

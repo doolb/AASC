@@ -7,6 +7,7 @@ namespace VirtualDesktopClient;
 
 public partial class NativeVideoWindow
 {
+    private bool hostInputAllowed=true;
     private bool inputEnabled=true,relativeMouse,syncPointerModeUi;
     private (int X,int Y)? relativePoint;
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
@@ -15,11 +16,11 @@ public partial class NativeVideoWindow
 
     private void InputToggleClick(object sender,RoutedEventArgs e)
     {
-        if(InputToggle==null)return;ReleaseInput();inputEnabled=InputToggle.IsChecked==true;SetStatus(inputEnabled?"键鼠转发已开启，Ctrl+Esc 关闭":"键鼠转发已关闭");
+        if(InputToggle==null)return;ReleaseInput();inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;UpdateTextClipboardControls();SetStatus(inputEnabled?"输入已开启，Ctrl+Esc 关闭":"仅观看，已释放键鼠和手柄");
     }
     private void MouseModeClick(object sender,RoutedEventArgs e)
     {
-        if(RelativeMode==null)return;ReleaseInput();relativeMouse=RelativeMode.IsChecked==true;
+        if(RelativeMode==null)return;ReleaseInput();mappingPanel?.MouseVisibility(false);relativeMouse=RelativeMode.IsChecked==true;
         if(AbsolutePointerModePanel!=null)AbsolutePointerModePanel.IsEnabled=!relativeMouse;
         if(windowsToolsReady)SaveWindowsPreferences();
     }
@@ -39,6 +40,16 @@ public partial class NativeVideoWindow
     private void LocalKeyDown(object sender,KeyEventArgs e)
     {
         Key key=e.Key==Key.System?e.SystemKey:e.Key;
+        if(annotations?.Drawing==true&&key==Key.Escape){annotations.SetDrawing(false,true);e.Handled=true;return;}
+        if(SmallWindow){
+            if(key==Key.Escape||key==Key.F11){RestoreWindow();e.Handled=true;}
+            return;
+        }
+        if((immersive||tablet?.Enabled==true)&&key==Key.Escape){ReleaseInput();e.Handled=true;return;}
+        if(key==Key.Enter&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)&&
+            (immersive||video.IsKeyboardFocusWithin||ImmersiveMode.IsKeyboardFocusWithin)){
+            if(!e.IsRepeat)ImmersiveClick(this,new RoutedEventArgs());e.Handled=true;return;
+        }
         if(key==Key.F9&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)){ReleaseInput();_=StopEnhancementAsync();e.Handled=true;return;}
         if(key==Key.Escape&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){ToggleInput();e.Handled=true;return;}
         // 纯控制区中的普通组合键交给远端，只有释放组合键由本地接管。
@@ -63,15 +74,20 @@ public partial class NativeVideoWindow
         if(key==Key.Escape&&drawerOpen){SetDrawer(false);e.Handled=true;}
     }
     private void SelectMouseMode(bool relative){RelativeMode.IsChecked=relative;AbsoluteMode.IsChecked=!relative;MouseModeClick(this,new RoutedEventArgs());}
-    private void ToggleInput(){InputToggle.IsChecked=!inputEnabled;}
+    private void ToggleInput(){if(hostInputAllowed)InputToggle.IsChecked=!inputEnabled;}
     private void HandleInput(int message,nint wParam,nint lParam)
     {
         enhancementProbeInput?.Invoke(message,wParam,lParam);
         if(message is 0x100 or 0x104 && (int)wParam==0x78 && (GetKeyState(17)&0x8000)!=0 && (GetKeyState(18)&0x8000)!=0){ReleaseInput();_=StopEnhancementAsync();return;}
+        if(message is 0x100 or 0x104&&immersive&&(int)wParam==27){ReleaseInput();return;}
+        if(message is 0x100 or 0x104&&(int)wParam==13&&(GetKeyState(17)&0x8000)!=0&&(GetKeyState(18)&0x8000)!=0){
+            if(((long)lParam&0x40000000)==0)ImmersiveClick(this,new RoutedEventArgs());
+            return;
+        }
         if(message is 0x8 or 0x215 or 0x1f){ReleaseInput();return;}
         if(session==null||!VideoWindowActive)return;
         if(message is 0x100 or 0x104 && (int)wParam==27 && ((GetKeyState(17)&0x8000)!=0||held.Contains(17)||held.Contains(162)||held.Contains(163))){ToggleInput();return;}
-        if(!inputEnabled)return;
+        if(!AllowInput)return;
         switch(message){
             case 0x100:case 0x104:case 0x101:case 0x105:
                 int code=(int)wParam;bool down=message is 0x100 or 0x104;
@@ -79,8 +95,8 @@ public partial class NativeVideoWindow
                 // 放行非修饰键的系统长按重复 KeyDown，仅修饰键去重维持按住状态。
                 if(down){bool added=held.Add(code);if(!added&&IsModifierVirtualKey(code))return;}
                 else if(!held.Remove(code))return;
-                Send(new{type="input.send",kind=down?"KeyDown":"KeyUp",code});break;
-            case 0x201:case 0x203:left=true;Pointer(lParam);break;
+                keyboardSources?.Set("physical",code,down,!IsModifierVirtualKey(code));break;
+            case 0x201:case 0x203:if(!left)overrideLeft=mappingPanel?.RightMode==true;left=true;Pointer(lParam);break;
             case 0x202:left=false;Pointer(lParam);break;
             case 0x204:case 0x206:right=true;Pointer(lParam);break;
             case 0x205:right=false;Pointer(lParam);break;
@@ -90,12 +106,12 @@ public partial class NativeVideoWindow
                 if(((long)wParam>>16)==1)x1=message!=0x20c;else x2=message!=0x20c;
                 Pointer(lParam);break;
             case 0x200:Pointer(lParam);break;
-            case 0x02A3:relativePoint=null;break;
+            case 0x02A3:LeaveVideo();break;
             case 0x20a:case 0x20e:
                 // WM_MOUSEWHEEL 使用屏幕坐标，必须转换；标准一格 120 映射为 ±15，与触控板及原协议滚轮步进一致。
                 NativePoint point=new(){X=(short)(long)lParam,Y=(short)((long)lParam>>16)};
                 ScreenToClient(video.VideoHandle,ref point);
-                if(relativeMouse||CurrentViewport().Map(point.X,point.Y,false,out _,out _))
+                if(immersive||relativeMouse||CurrentViewport().Map(point.X,point.Y,false,out _,out _))
                 {
                     short rawDelta=(short)((long)wParam>>16);
                     float scaled=ScaleWheelDelta(rawDelta);
@@ -113,19 +129,23 @@ public partial class NativeVideoWindow
     {
         int px=(short)(long)coordinates,py=(short)((long)coordinates>>16);
         VideoViewport viewport=CurrentViewport();
-        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){relativePoint=null;left=right=middle=x1=x2=false;return;}
-        if(relativeMouse){
-            // 复用控制区 TouchPad 增量坐标方式：直接发送连续坐标差值 MouseRelative，不做回中或指针锁定。
-            if(relativePoint is {} previous){
-                int dx=px-previous.X,dy=py-previous.Y;
-                if(dx!=0||dy!=0)Send(new{type="input.send",kind="MouseRelative",x=(double)dx,y=(double)dy});
-            }
+        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){
+            LeaveVideo();left=right=middle=x1=x2=false;
+            for(int code=1;code<=5;code++)Button(code,false);
+            return;
+        }
+        if(immersive){
+            if(!ImmersiveMove(viewport,px,py))return;
+        }else if(relativeMouse){
+            if(relativePoint is {} previous)MoveRelative(pointerMotion,px-previous.X,py-previous.Y);
             relativePoint=(px,py);
         }else{
-            relativePoint=null;
+            if(VirtualMode.IsChecked==true)VirtualPosition(viewport,px,py,out x,out y);
+            else relativePoint=null;
+            if(playback is {} current){float factor=current.Zoom;x=VideoFrameLayout.MapZoom(x,current.Width,factor);y=VideoFrameLayout.MapZoom(y,current.Height,factor);}
             Send(new{type="input.send",kind="MouseMove",x,y});
         }
-        Button(1,left);Button(2,right);Button(3,middle);Button(4,x1);Button(5,x2);
+        Button(1,left&&!overrideLeft);Button(2,right||left&&overrideLeft);Button(3,middle);Button(4,x1);Button(5,x2);
     }
     private static float ScaleWheelDelta(int delta)
     {
@@ -138,23 +158,23 @@ public partial class NativeVideoWindow
 
     private void ControlKeyDown(object sender,KeyEventArgs e)
     {
-        if(!inputEnabled||session==null||e.Handled)return;
+        if(!AllowInput||session==null||e.Handled)return;
         if(e.Key==Key.ImeProcessed){touchPadImePending=true;return;}
         int code=KeyInterop.VirtualKeyFromKey(e.Key==Key.System?e.SystemKey:e.Key);
         if(code is 0 or 0xE5 or 0xE7)return;
         bool added=held.Add(code);
-        if(added||!IsModifierVirtualKey(code))Send(new{type="input.send",kind="KeyDown",code});e.Handled=true;
+        if(added||!IsModifierVirtualKey(code))keyboardSources?.Set("physical",code,true,!IsModifierVirtualKey(code));e.Handled=true;
     }
     private void ControlKeyUp(object sender,KeyEventArgs e)
     {
         if(e.Key==Key.ImeProcessed)return;
         int code=KeyInterop.VirtualKeyFromKey(e.Key==Key.System?e.SystemKey:e.Key);
         if(code is 0 or 0xE5 or 0xE7)return;
-        if(held.Remove(code))Send(new{type="input.send",kind="KeyUp",code});e.Handled=true;
+        if(held.Remove(code))keyboardSources?.Set("physical",code,false);e.Handled=true;
     }
     private void ControlPreviewTextInput(object sender,TextCompositionEventArgs e)
     {
-        if(!inputEnabled||session==null||string.IsNullOrEmpty(e.Text))return;
+        if(!AllowInput||session==null||string.IsNullOrEmpty(e.Text))return;
         if(touchPadImePending||e.Text.Any(ch=>ch>127))
         {
             touchPadImePending=false;
@@ -164,7 +184,7 @@ public partial class NativeVideoWindow
     }
     private void WindowPreviewTextInput(object sender,TextCompositionEventArgs e)
     {
-        if(!inputEnabled||session==null||e.Handled||string.IsNullOrEmpty(e.Text))return;
+        if(!AllowInput||session==null||e.Handled||string.IsNullOrEmpty(e.Text))return;
         if(Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or System.Windows.Controls.PasswordBox or System.Windows.Controls.ComboBox)return;
         if(touchPadImePending||e.Text.Any(ch=>ch>127))
         {
@@ -175,7 +195,7 @@ public partial class NativeVideoWindow
     }
     private async void SendTextInput(string text)
     {
-        if(!inputEnabled||string.IsNullOrEmpty(text))return;
+        if(!AllowInput||string.IsNullOrEmpty(text))return;
         if(!textInputSupported)
         {
             if(ClipboardStatus!=null)ClipboardStatus.Text="中文输入未转发：宿主或辅助插件通道未就绪";

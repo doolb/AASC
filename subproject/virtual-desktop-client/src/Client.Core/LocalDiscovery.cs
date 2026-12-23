@@ -8,17 +8,37 @@ using System.Xml;
 // 同机宿主已经占用 38850；保留原发现消息与加密，只使用临时本地源端口接收响应。
 internal static class LocalDiscovery
 {
-    public static async Task<object?> FindAsync(Assembly net,IPAddress address,object token,int destinationPort=38850)
+    public static async Task<object?> FindAsync(Assembly net,IPAddress address,object token,int destinationPort=38850,CancellationToken cancel=default)
     {
         LocalPeer.Validate(net);
         var type=net.GetType("VirtualDesktop.Net.ComputerDiscoveryClient")!;
         const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Static;
-        type.GetField("_token",flags)!.SetValue(null,token);
-        var request=(byte[])type.GetMethod("CreateBroadcastMessage",flags)!.Invoke(null,null)!;
+        cancel.ThrowIfCancellationRequested();
+        var field=type.GetField("_token",flags)!;
+        byte[] request;
+        // 同一进程可并发发起发现，账号仅在构造本次原厂请求期间可见。
+        lock(type){
+            var previous=field.GetValue(null);
+            try{field.SetValue(null,token);request=(byte[])type.GetMethod("CreateBroadcastMessage",flags)!.Invoke(null,null)!;}
+            finally{field.SetValue(null,previous);}
+        }
         var rsa=(RSACryptoServiceProvider)type.GetField("_rsa",flags)!.GetValue(null)!;
-        using var socket=new UdpClient(AddressFamily.InterNetwork);
-        await socket.SendAsync(request,new IPEndPoint(address,destinationPort));
-        using var timeout=new CancellationTokenSource(5000);
+        // 显式绑定临时源端口（目标为回环时绑定 127.0.0.1:0），避免手机外网/多网卡路由异常以及 ReceiveAsync 早于首次发送时未绑定报错。
+        using var socket=new UdpClient(new IPEndPoint(IPAddress.IsLoopback(address)?IPAddress.Loopback:IPAddress.Any,0));
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(8000);
+        using var stopSending=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var destination=new IPEndPoint(address,destinationPort);
+        await socket.SendAsync(request,destination,stopSending.Token);
+        // 公网 TURN 高延迟或偶发丢包时在超时窗口内最多追加重发 2 次（共 3 次），收到合法响应后立即停止。
+        Task sender=Task.Run(async()=>{
+            try {
+                for(int attempt=1;attempt<3&&!stopSending.IsCancellationRequested;attempt++) {
+                    await Task.Delay(1500,stopSending.Token);
+                    await socket.SendAsync(request,destination,stopSending.Token);
+                }
+            } catch(OperationCanceledException) { }
+        });
         try {
             while(!timeout.IsCancellationRequested) {
                 var response=await socket.ReceiveAsync(timeout.Token);
@@ -35,7 +55,12 @@ internal static class LocalDiscovery
                 var serializer=(DataContractSerializer)type.GetField("ComputerSerializer",flags)!.GetValue(null)!;
                 var computer=serializer.ReadObject(xml)!;computer.GetType().GetProperty("UdpEndPoint")!.SetValue(computer,response.RemoteEndPoint);return computer;
             }
-        } catch(OperationCanceledException) { }
+        } catch(OperationCanceledException) when(!cancel.IsCancellationRequested) { }
+        finally {
+            stopSending.Cancel();
+            try { await sender; } catch(OperationCanceledException) { }
+        }
+        cancel.ThrowIfCancellationRequested();
         return null;
     }
 }

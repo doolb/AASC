@@ -1,5 +1,370 @@
 # 变更记录
 
+### 独立「连接公网」页签与手机扫码自动绑定（Phase 3）
+
+- ✅ [2026-12-22] 针对公网画面变化突发高网络/解码延迟进行端到端优化：`OriginalTunnelClient` 首次建连或通道注册时一次性安全调优客户端 SIPSorcery `SctpDataSender`（`_burstPeriodMilliseconds=2 ms`、`_rtoMinimumMilliseconds=200 ms`、`_rtoInitialMilliseconds=400 ms`、初始 `_congestionWindow=64 KiB`）；Android `DirectSession` 配置 `MediaCodec` 时始终开启 `KeyPriority=0` 并在 Android 11+ 支持机型开启 `KeyLowLatency=1`（配置异常自动 `Reset()` 回退），将解码单调计时点移至 `Stream.ReadExactly` 完整收完帧体之后（不再把网络收帧耗时混算入解码），且 `RenderAsync` 在帧入队后 25 ms 活跃窗口采用 `1 ms` 短等待。
+  - 改动：`src/Shared/OriginalTunnelClient.cs`、`android/DirectSession.cs`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke`（`--local` 与 `192.168.1.61`）与 `PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,935,301` B，SHA-256 `4ed1fb4608572e32...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误，并已安装至 ADB 设备）与 `Client.Wpf`（`Client.Wpf.dll` `780,800` B，SHA-256 `4da1315e9e45fc2f...`，ZIP `86,379,395` B，SHA-256 `275ee69cd4056fe3...`）；已同步更新 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` `543e31f4...`）、公网下载目录（HTTP 200 及 SHA-256 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-22] APK 新增实时帧延迟、编码、网络 RTT 与解码耗时展示：`OriginalTunnelClient` 根据 `gateway.ready.rttProbe` 在 `Discovery` 通道每秒发送 9 字节 Ping 并用单调时钟计算真实隧道 `TunnelRttMs`；`DirectSession.OnVideo` 读取原协议 `FrameMetadata.EncodeTime` 上报宿主编码耗时；`PerformanceMonitor` 聚合编码/解码/网络指标；`MainActivity` 底部状态栏清晰显示 `帧延迟 ~XX.X ms（编码 X.X · 网络 X.X · 解码 X.X ms）` 与 `网络 RTT XX ms · 码率 X.X Mbps`。
+  - 改动：`src/Shared/{OriginalTunnelClient.cs,PerformanceMonitor.cs}`、`android/{DirectSession.cs,MainActivity.cs}`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke` 与 `PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,935,301` B，SHA-256 `5ea9c6d47a4bc05e...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误）与 `Client.Wpf`（`Client.Wpf.dll` SHA-256 `b6e3c7c23f8bd122...`，ZIP `86,579,541` B，SHA-256 `2e83f19cb3bb7bd5...`）；在 ADB 真机公网 Relay 推流实测底部状态栏实时显示完整分项（如 `帧延迟 ~349.7 ms（编码 8.2 · 网络 326.5 · 解码 15.0 ms）`、`反向信令 · UDP 直达 · 网络 RTT 653 ms`），测试后已清理临时测试设备；全量同步至 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` `271aa9a1...`）、公网下载目录（HTTP 200 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-22] 公网 NAT 打洞（UDP 直达）低延迟优化：`LocalPeer.ConnectAsync` 建连后显式开启 `NoDelay = true`；`DirectSession` 与 `DirectRemoteSession` 区分局域网（`100 Mbps`）与公网聚合码率（UDP 直达 `16 Mbps`、TURN 中转 `8 Mbps`）防止公网 SCTP 缓冲膨胀；`OriginalTunnelClient` 出站背压水位收紧至 `256 KiB`（保留 `10s` 超时与 `1 ms` 轮询）；Android `DirectSession.RenderAsync` 改为帧提交后由信号量即时唤醒并连续排空就绪输出帧，消除固定 `5 ms` 轮询延迟。
+  - 改动：`src/Client.Core/LocalPeer.cs`、`src/Shared/OriginalTunnelClient.cs`、`android/DirectSession.cs`、`src/Client.Wpf/Sessions/DirectRemoteSession.cs`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke` 与 `PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,935,301` B，SHA-256 `ccf7fb8fd91b9f5f...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误）与 `Client.Wpf`（`Client.Wpf.dll` SHA-256 `db9753812f13cd12...`，ZIP `86,578,816` B，SHA-256 `17cbdffd8e693c97...`），并在 ADB 真机覆盖安装复测出流通过；已同步至 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` `9b72b5f1...`）、公网下载目录（HTTP 200 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-22] 修复公网 Relay / TURN 推流数秒后因入站队列溢出被强杀（`原协议通道数据过早或积压`）及真实报错被 `A task was canceled.` 掩盖的问题：
+  - 改动：`src/Shared/OriginalTunnelClient.cs`（按通道提高有界队列容量：`Video=2048`、`Audio=512`、其余通道 `256`；回环 TCP 启用 `NoDelay` 与 `1 MiB` 发送缓冲；出站背压放宽至 `1 MiB / 10s`；协商阶段直达 ICE 快速 `failed` 且允许中转时自动按 `IceTimeout` 回退 TURN）、`android/DirectSession.cs`（保留聚合断连与接收回调首个真实 `failureReason` 并在 `RunAsync` 优先透出）、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke`（`--local` 全项 + `192.168.1.61`）与 `PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,931,205` B，SHA-256 `ced69e975903ff0c...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误）与 `Client.Wpf`（`Client.Wpf.dll` SHA-256 `20ac499bc5fd2e6e...`，ZIP `86,578,811` B，SHA-256 `bb317af18d9ac64d...`）；在 ADB 真机（`192.168.1.6:5555`）实测通过公网 Relay（`wss://120.79.245.103/vd-relay/devices`，原厂账号留空自动下发 `dwgx`）连接 `SteamDeck`（`192.168.1.61`），**反向信令 · UDP 直达连续稳定出流 148 秒（791 帧）**，并在线无缝切换至 **纯公网 TURN 中转（UDP 443）持续出流 52+ 帧无断连**；已同步更新 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` SHA-256 `b60c1505...`）、公网下载目录及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/`，全部位置哈希与 HTTP 200 核对一致。
+- ✅ [2026-12-22] 修复 Android 客户端在 4G/5G 外网走公网 Relay 聚合模式时报「未找到 Streamer」的问题：将 Android `DirectSession` 聚合分支由原厂 `ComputerDiscoveryClient.FindComputersAsync()`（会强绑 38850、启用广播和枚举 IPv6 多播并在外网网络触发 `SocketException` 静默返回空列表）统一改为 `LocalDiscovery.FindAsync` + 并行 `LocalPeer.ConnectAsync`（与 WPF 保持一致）；`LocalDiscovery.FindAsync` 显式绑定临时源端口（回环目标绑定 `127.0.0.1:0`），并在 8 秒窗口内先同步发送首次请求再最多追加 2 次重发（1.5s / 3s）以适配公网 TURN 延迟；聚合 `hello` UDP 亦显式绑定 `127.0.0.1:0`。
+  - 改动：`src/Client.Core/LocalDiscovery.cs`、`android/DirectSession.cs`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke`（`--local` 全部项 + `192.168.1.61` 实测发现）通过、`PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,931,205` B，SHA-256 `d89804a33e3db880...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误）并在 ADB 真机（`192.168.1.6:5555`）实测出流通过；重新发布 `Client.Wpf`（`Client.Wpf.dll` SHA-256 `b6994edcb0e417fa...`，ZIP `86,578,598` B，SHA-256 `d9b9b9b0e500bd7b...`）；已同步至 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` SHA-256 `2789d834...`）、公网 `c.aasc.us:~/a/virtual-desktop/`（`http://120.79.245.103/mnt/virtual-desktop/`）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/`，全部位置哈希核对一致。
+- ✅ [2026-12-21] 实现通过公网 Relay 连接时免填原协议账号：`OriginalTunnelClient` 解析端到端 mTLS `gateway.ready.account` 暴露 `ResolvedAccount`，Android（`DirectSession`、`MainActivity`、`UnifiedActivity.Relay`）与 WPF（`DirectRemoteSession`、`NativeVideoWindow`）公网页签将原厂 Streamer 账户改为可选留空，留空时自动采用宿主下发的原厂账户握手。
+  - 改动：`src/Shared/OriginalTunnelClient.cs`、`android/{DirectSession.cs,MainActivity.cs,UnifiedActivity.Relay.cs}`、`src/Client.Wpf/{Sessions/DirectRemoteSession.cs,NativeVideoWindow.xaml,NativeVideoWindow.xaml.cs,NativeVideoWindow.PublicRelay.cs}`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`PluginSessionSmoke` 全通过；重新发布 `Client.Wpf`（`Client.Wpf.dll` SHA-256 `342a05d5...`）部署至 `192.168.1.61`，重编非 AOT `arm64` Android APK（`31,935,301` B，SHA-256 `0d690f8fe31b814d...`，`apksigner` 签名 `c83a55a6...` 一致，0 错误），同步更新 `/mnt/AASC/build/virtual-desktop/` 与公网下载目录。
+- ✅ [2026-12-21] 修复 Windows Schannel 拒绝 `X509KeyStorageFlags.EphemeralKeySet` 导致 mTLS 握手报 `0x8009030E` 的问题：`RelayDirectoryClient` 新增跨平台 `TlsKeyStorageFlags`（Windows 走非持久化 `UserKeySet`，Linux/Android 维持 `EphemeralKeySet`），并同步更新 `RelayAccountStore` 与 `NativeVideoWindow.Ui`。
+  - 改动：`src/Shared/{RelayDirectoryClient.cs,RelayAccountStore.cs}`、`src/Client.Wpf/NativeVideoWindow.Ui.cs`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`PluginSessionSmoke` 全通过；重新发布 `Client.Wpf`（`Client.Wpf.dll` SHA-256 `960748519bae59b3...`）并部署至 `192.168.1.61` 的 `D:\AASC\Tools\NativeWpf\client`，同步更新 `virtual-desktop-client-wpf-win-x64.zip`（`86,653,269` B，SHA-256 `1982eb0750c75ec0...`）及 `manifest.json` 至公网下载目录。
+- ✅ [2026-12-21] 已将最新 `Client.Wpf`（含独立「连接公网」页签）部署至 `192.168.1.61` 的 `D:\AASC\Tools\NativeWpf\client`（原版已备份至 `previous-client`，`Client.Wpf.dll` SHA-256 `e130d9470805a1ec...` 校验一致）。
+- ✅ [2026-12-21] 修复 Android 扫码页 [QrScanActivity.cs](../../android/QrScanActivity.cs) 打开摄像头闪退及自动关闭问题：新增 `cameraOpening` 防重入守卫、强引用持有 Camera2 回调、`AcquireLatestImage()` 全程 `try/catch` 与 4 帧缓冲、动态查询 `ScalerStreamConfigurationMap` 支持的 `Yuv420888` 分辨率、改用 API 28+ `SessionConfiguration` + `OutputConfiguration`，并增加 `TRY_HARDER` 与反色解码（兼容黑底终端二维码）。
+  - 产物与校验：`virtual-desktop-client-android-arm64.apk`（`31,931,205` B，SHA-256 `62db52e47951977676b891fd3bdc643997b2994039cb98561900f44b26402be5`，`apksigner` 证书 `c83a55a6...` 一致，0 错误），已更新至 `/mnt/AASC/build/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/`（HTTP 200 及 SHA-256 核对一致）。
+- ✅ [2026-12-21] 新增共享 `RelayAccountStore`（自动生成私有 ECDSA P-256 本机设备证书、`aasc-bind://v1` 解析与宿主网关指纹 TOFU）；Android APK 新增底部三页签 `设备 | 连接公网 | 远控`、内建 Camera2 + `ZXing.Net` 扫码页 `QrScanActivity`（点击时才申请相机权限）与一键反向聚合自动连接；Windows WPF 新增左侧独立「连接公网」页签，切入时自动刷新同账号公网电脑列表并支持一键连接。
+  - 改动：`src/Shared/{RelayAccountStore.cs,RelayDirectoryClient.cs}`、`android/{Client.Android.csproj,Properties/AndroidManifest.xml,QrScanActivity.cs,UnifiedActivity.cs,UnifiedActivity.Relay.cs,MainActivity.cs}`、`src/Client.Wpf/{Client.Wpf.csproj,NativeVideoWindow.xaml,NativeVideoWindow.PublicRelay.cs,NativeVideoWindow.Ui.cs}`、`tests/PluginSessionSmoke/{PluginSessionSmoke.csproj,TunnelSettingsChecks.cs}`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`PluginSessionSmoke`、`publish:native`（win-x64）与 `npm run build:android`（非 AOT `arm64`，0 错误，`apksigner` 证书 `c83a55a6...` 一致）全部通过；同步更新 `/mnt/AASC/build/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 并核对 HTTP 200 及 SHA-256。
+
+### 同域名 443 反代前缀兼容与 Android APK 分发
+
+- ✅ [2026-12-21] 安装独立用户空间 `.NET 10.0.405` + `android` workload（`~/.local/share/vd-client-dotnet`，不修改 `pacman` 管理的系统 SDK），按项目标准 `npm run build:android`（非 AOT JIT，避免 Release Profiled AOT / `libassembly-store.so` 启动闪退）重编含最新 `/vd-relay` 反代前缀与公网 `ca` 校验改动的 `arm64` APK 并覆盖上传至 `https://c.aasc.us/mnt/virtual-desktop/virtual-desktop-client-android-arm64.apk`。
+  - 产物与校验：`com.aasc.virtualdesktopclient` v0.4（`versionCode=4`、`31,673,081` B、SHA-256 `6e28b338e6315cf87821fc0454d407c65d64e9a23ad2dd17716d3feedf1c3ea9`、`apksigner` 证书 `c83a55a6...` 一致、0 错误）；已同步本地 `/mnt/AASC/build/virtual-desktop/`、`manifest.json` 与公网下载目录（HTTP 200 及 SHA-256 核对一致）。
+- ✅ [2026-12-21] `RelayDirectoryClient`、`TunnelSettings`、`RelayTurnClient`、`RelayWebSocketStream` 统一支持可选单段反代路径前缀（如 `wss://c.aasc.us/vd-relay/devices` 自动派生 `/vd-relay/enroll`、`/vd-relay/rendezvous/controller`、`/vd-relay/rendezvous/ice` 并拒绝非法前缀），重新发布 `Client.Wpf`（win-x64）并同步至 `https://c.aasc.us/mnt/virtual-desktop/`。
+  - 改动：`src/Shared/{RelayDirectoryClient.cs,TunnelSettings.cs,RelayTurnClient.cs,RelayWebSocketStream.cs}`、`tests/PluginSessionSmoke/{PluginSessionSmoke.csproj,TunnelSettingsChecks.cs}`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`PluginSessionSmoke` 与 `publish:native` 全部通过；公网 ZIP、单页 HTML 与 APK 的 HTTP 200、字节数和 SHA-256 核对一致。
+
+### 公网域名 CA 证书校验与 2FA 绑定客户端支持
+
+- ✅ [2026-12-21] `RelayDirectoryClient` 与 `TunnelSettings` 按决策 3B 支持公网域名标准 CA 证书校验（`ca` 或留空，纯 IP 仍强制 SHA-256 指纹），并新增 `RelayDirectoryClient.EnrollAsync` 首次 2FA 绑定入口；更新 `Client.Wpf`（win-x64）打包并发布至 `https://c.aasc.us/mnt/virtual-desktop/`。
+  - 改动：`src/Shared/RelayDirectoryClient.cs`、`src/Shared/TunnelSettings.cs`、`tests/PluginSessionSmoke/TunnelSettingsChecks.cs`；`PluginSessionSmoke` 与 `publish:native` 通过。
+
+### WebRTC 控制聚合与目录细粒度凭证
+
+- ✅ [2026-12-21] WPF（`RtcVideoReceiver`、`PluginRemoteSession`）与网页（`web/index.html`）接入插件 WebRTC 可靠有序 `control` DataChannel 单一权威控制路径及状态展示，不支持或断开自动回退 WebSocket 并释放输入；`RelayDirectoryClient` 与 `PluginSessionClient` 接入目录 `scopes` 展示与 `plugin.session` 短期凭证挑战认证。
+  - 改动：`src/Client.Wpf/Media/RtcVideoReceiver.cs`、`src/Client.Wpf/Sessions/RemoteSession.cs`、`src/Shared/{RelayDirectoryClient.cs,PluginSessionClient.cs}`、`web/index.html` 及相关设计/伪代码/任务文档。
+  - 验证：`build:web`、`Client.Core` + `Client.Wpf` 编译、`npm test`、`test:key-mapping`、`test:input`（49 项）、`test:video-options`（34 项）、`test:ui`（`PluginSessionSmoke` + Chromium 4 视口 14 项）及 9 组全量功能回归全部通过。详见[任务记录](task/2026-12-21_WebRTC控制聚合与目录细粒度凭证.md)。
+- ✅ [2026-12-21] 发布 `Client.Wpf`（win-x64 自包含）并连同单页网页 `artifacts/web/index.html` 复制到 `/mnt/AASC/build/virtual-desktop/client/`（513 文件，209,411,564 B，SHA-256 见 `/mnt/AASC/build/virtual-desktop/manifest.json`）。
+
+### ADB 真机映射和连续回归
+
+- ✅ [2026-12-15] 在 SM-N9500 验证按键菜单、错误提示、交叠组合、滚轮倍率和宏中断。
+  - `UnifiedActivity.MappingDocuments.cs`、`UnifiedActivity.MappingTest.cs`、`UnifiedActivity.cs` 和 `test-android-idle.cjs` 使用独立验收包，修正测试列表的滚动和焦点等待。连续两轮各 73 条键鼠、8 帧触点。详见[真机用例](task/2026-12-15_ADB真机组合键与宏计时.md)。
+  - 原协议本机音轨均为有线输出，四组各实写 268800 B，未开启麦克风。历史 Windows 直连失败和收包未知保留原结论。
+- ✅ [2026-12-15] 完成当前工作区可执行的本地回归复核。
+  - 客户端 11 组中 10 组首轮通过，隔离 Chromium 临时路径过长，缩短后保持原断言通过。文件单项早先超时，后续分别 28、33、21 秒通过。统一短路径后 11/11 连续通过。补充 10/10 通过。16:58 复查原应用、端口、桌面和自然熄屏状态均符合预期。普通包仅检查未安装。未发布。
+  - [逐项表](../../../goal/virtual-desktop-uuyc.md)只计 ADB 真机的 Android 结果。系统权限、原厂音画与实际输入、WPF 实窗、异网和相同条件的版本对照仍待验。详见[连续回归](task/2026-12-15_VirtualDesktop连续回归与性能复核.md)。
+
+### Android 剪贴板
+
+- ✅ [2026-12-15] 修复图片重编码后自动回送、切换连接时重复发送远端内容以及意图被当成文字的问题。
+  - `android/ClipboardImageProvider.cs`、`UnifiedActivity.cs`、`MainActivity.cs` 共用单次快照、来源标记、逐图地址和错误处理。用户仍可主动发送。读取源图片和输出 PNG 均检查 8 MiB 和尺寸上限。
+  - `UnifiedActivity.ClipboardTest.cs`、`UnifiedActivity.IdleTest.cs`、`scripts/test-clipboard.cjs` 和 `scripts/test-android-clipboard.cjs` 使用独立包和 ADB 真机。四轮连接，预期两次文字和一次主动图片，换端零次，测试后核对缓存及端口。详见[真机记录](task/2026-12-15_Android图片剪贴板回送与换端隔离.md)。
+
+### 原协议音频输出
+
+- ✅ [2026-12-15] 独立验收版 `MainActivity.Validation.cs`、`UnifiedActivity.DirectAudioTest.cs`、`test-android-{idle,lan}.cjs` 在音频取样和早退时核对输出类别，兼容旧记录。
+  - [SM-N9500 本机明文和加密回环](task/2026-12-15_真机原协议播放输出类型核对.md)各写入 268800 B，播放头均 32640 帧。取样和关闭均报告有线输出。只验证静音回环，不对历史路由和实际出声作推断。
+
+### Android 系统文档
+
+- ✅ [2026-12-15] 扩展 `scripts/test-android-files.cjs` 从当前设备页进入 Android 系统文档选择器，验证取消重选，PNG、MP4 和普通文件实际收发。
+  - [专用 Android 9 环境](task/2026-12-15_Android系统文档选取与媒体回读.md) 108385 ms，三项上传和三项下载均已比对摘要和全部字节，回收完成。手机上的独立包另验分类、暂停、取消、失败与恢复。
+
+### Android 文件与原生插件会话
+
+- ✅ [2026-12-15] `UnifiedActivity.cs`、`UnifiedActivity.Files.cs` 按选择请求隔离文档回执，按传输状态筛选并汇总通知。新建目标按截断模式写入。
+  - 独立包 `TransferDocumentProvider.Validation.cs`、`UnifiedActivity.DocumentTest.cs`、`UnifiedActivity.DeviceTest.cs` 与自测脚本在真机验证四项文件双向 1139501 B、双任务暂停、取消与续传、旧回执、失败和断线后重选 1 MiB。[测试边界](task/2026-12-15_Android文件选择隔离与多任务回读.md)
+- ✅ [2026-12-15] `PluginSessionClient.cs` 和 `PluginSessionSmoke` 修复远端关闭后仍可能发送旧输入释放。真实回环 WebSocket、主动退出和 Android 中断重连通过。[回归记录](task/2026-12-15_插件远端关闭后停止原生业务发送.md)
+
+### 原协议直连
+
+- ✅ [2026-12-15] 修复端口拒绝和取消同时发生时可能错误报告连接失败。
+  - `LocalPeer.cs`、`DiscoverySmoke/LocalChecks.cs`。回环测试修改前复现，修改后连续 13 轮共 832 次取消通过。未更改直连目标、握手、密钥或重试时限。
+
+### 真机直连退出
+
+- ✅ [2026-12-15] `DirectSession.cs`、`MainActivity.Validation.cs`、`UnifiedActivity.DirectAudioTest.cs`、`scripts/test-android-{idle,lan}.cjs` 为无首帧退出补充本轮音频统计，只接收可选单轮终止。离线兼容用例和两种本机音频回环退出核对通过。
+  - 15:24 与 15:25 两次实际连接提前断开，均未取得完整统计。保留失败记录，真实出声待验。
+
+### 原协议音频
+
+- ✅ [2026-12-15] 独立验收版单列音频连接 TCP 接收、回调总数、拒收、有效样本、实写与播放头，旧回执保留未知。普通包防止空指针进入播放器。
+  - `DirectSession.cs`、`MainActivity.Validation.cs`、`UnifiedActivity.DirectAudioTest.cs`、`DiscoverySmoke` 和 Android 验收脚本。真机原协议明文、AES 回环各 140 包，实写各 268800 B。普通包和独立包构建通过。[分段结果](task/2026-12-15_原协议音频通道与播放器分段计数.md)
+
+### Android 方案管理
+
+- ✅ [2026-12-15] 在独立验收包中验证真实管理弹窗、临时文档导出和再导入、编辑保存与撤销。
+  - `KeyMappingController.cs`、`UnifiedActivity.{LibraryTest,MappingDocuments,CardTest,IdleTest}.cs`、`MappingDocumentProvider.Validation.cs`、`test-android-idle.cjs`。SM-N9500 通过来源、筛选、损坏保护和删除停用，普通 APK 无测试提供器。选择器回执使用测试文件，详见[实测记录](task/2026-12-15_ADB真机方案弹窗和文档往返.md)。
+
+### Android 协助
+
+- ✅ [2026-12-15] 修复等待授权时取消或失焦可能提前发送释放消息，统一在插件握手完成后初始化界面。
+  - `UnifiedActivity.cs`、`UnifiedActivity.IdleTest.cs`、`UnifiedActivity.AssistanceTest.cs`、`scripts/test-android-assistance.cjs` 和 `package.json`。真机 7 轮只批准 1 轮，确认前无业务消息。常规授权、设备页、输入、文件和合成音频复测通过。
+
+### WebRTC 切回直达
+
+- ✅ [2026-12-15] `scripts/media-route-lab.cjs` 在阻断 UDP、自动回退到授权 TCP 后解除限制，沿用控制认证切回直达。分别呈现 26 帧和 46 帧，音视频均有净荷，旧连接和停止后的连接全部关闭。
+
+### 网页视频与设备重试
+
+- ✅ [2026-12-15] 修复生成 WebRTC 请求时无法停止、应答过慢挤占建联时间及旧回执覆盖重试进度。
+  - `web/index.html`、`web/modules/media-route.js` 及三个启动和设备脚本。真实 Chromium 的八个超时阶段、授权拒绝、同连接恢复和隔离网络四组通过。
+
+### 原协议真机直连
+
+- ✅ [2026-12-15] 使用 `scripts/test-android-lan.cjs` 和独立版分轮计数复验 Android 9 只收音画的直连与重连。
+  - 系统图层实测 66 / 63 帧，确认无位移，两轮有效 PCM 接收及实写均 0 B，声音与同步保持待验。
+
+### 网页协助
+
+- ✅ [2026-12-15] `scripts/test-assistance.cjs` 增加无人确认超时、接待者掉线及重新登录的回环验收。
+  - 两轮均由宿主在约 30 秒结束未批准请求，重登未自动开始接待。权限、拒绝、重试、交接和断开通过。真实 Windows 输入回收另验。
+
+### 授权文件与隔离剪贴板
+
+- ✅ [2026-12-15] 在三端设备页增加当前已授权连接的文件入口，网页可按传输状态筛选。
+  - `UnifiedActivity.Files.cs`、`NativeVideoWindow.Files.cs`、`web/index.html`、`web/modules/files.*` 和配套自测。真机授权与无授权切换、双向 1 MiB、Chromium 多文件真实落盘、失败回收和重试通过。Windows 窗口仍待实测。
+- ✅ [2026-12-15] `test-clipboard.cjs`、`test-browser-clipboard.cjs` 增加 Linux 无桌面 Chromium 的真实接口复测。中文、拒绝恢复、PNG 8 MiB、像素及超限一字节检查通过。
+
+### 原生映射输入
+
+- ✅ [2026-12-15] 修复 Android 和 WPF 删除活动方案后可能自动启用未核对的导入项。
+  - `MappingLibrary.cs`、`KeyMappingController.cs`、`MappingPanel.cs`、`UnifiedActivity.LibraryTest.cs` 及 `KeyMappingSmoke`。真机写入失败、删其他项、仅剩外部项和拒绝删除最后一项通过，WPF 构建与共享逻辑通过。
+
+### Android 设备与会话工具
+
+- ✅ [2026-12-15] 增补独立包设备库、快捷列表和引导完成的实际控件验收。
+  - `UnifiedActivity.CardTest.cs`、设备及快捷操作入口、`HandleTest`、`test-android-devices.cjs`、`test-android-idle.cjs` 与 `package.json`。真机重复离线恢复、旧版、真实插件重排和占用、引导跳过与完成、三种偏好、旋转通过。保留既有设备库。
+
+### 方案库与设备页
+
+- ✅ [2026-12-15] 修复网页删除当前方案写库失败时意外停用映射。
+  - `web/modules/mapping.js`、`scripts/test-web-library.cjs`、`scripts/test-web-mapping.cjs`。实际选择文件、下载、旧方案迁移、编辑、取消、持久化与写入失败恢复通过。
+- ✅ [2026-12-15] `test-web-devices.cjs` 和回环测试覆盖设备分组恢复、旧插件、快捷编辑与三种浮钮偏好重开。SM-N9500 复测旋转、双向各 1 MiB、中文输入与暂停续传通过。
+
+### 原协议音频自测
+
+- ✅ [2026-12-15] 增加可区分收包、写入和播放头进度的回环验证。
+  - `AudioLoopback.cs`、`ProtocolDependenciesSmoke`、`UnifiedActivity.DirectAudioTest.cs`、`UnifiedActivity.IdleTest.cs` 和 `test-android-idle.cjs`。校验原厂事件，测试版复用私有程序集初始化和正常播放路径，测试轨道静音。
+  - 真机原协议明文和 AES 各 140 包，接收及写入均为 268800 B。播放头前进且关闭完成。未连接 Windows，原厂直连零写入仍待有明确音源时复核。
+
+### 跨端方向输入
+
+- ✅ [2026-12-15] 修复自由摇杆图标抢占右半屏和覆盖按键的情况，支持在 Android 控件属性中切换固定与自由摇杆。
+  - `MappingRuntime.cs`、`MappingPanel.cs`、`mapping-runtime.js`、`KeyMappingController.Editor.cs` 及对应自测。旧版失败用例在共享运行时和浏览器通过，真机验证 41 条键鼠事件、8 帧触点以及摇杆方向与抢占。
+  - `test-android-idle.cjs` 增加自然熄屏临界点等待和复核，`test-android-lan.cjs --check` 覆盖正反例。
+
+### 原生映射和插件平板多点
+
+- ✅ [2026-12-15] 修复新建或编辑其他方案时提前覆盖当前选择的问题。
+  - `KeyMappingController.cs`、`MappingPanel.cs`、`MappingPanel.Editor.cs` 分离候选库和当前库。真机回环检查取消不写库、编辑无输入、写失败重试、保存重开、导入隔离及损坏保护，WPF 构建通过。
+- ✅ [2026-12-15] 接入授权插件视频的平板多点模式。
+  - `TabletInput.cs`、`UnifiedActivity.Tablet.cs`、`NativeVideoWindow.Tablet.cs`、`pointer-modes.js` 绑定本次视频，进入收起工具，退出释放触点。Android 真机回环 8 帧，Chromium 和共享原生端通过插件及记录替身验证。实际 Windows 手势待验。
+
+### WPF 视频接收与会话工具
+
+- ✅ [2026-12-15] 显示视频净荷速率、到达抖动和 RTCP 接收报告，过期及换源清空
+  - `RtcVideoHealth.cs`、`RtcVideoReceiver.cs`、`RemoteSession.cs`、`NativeVideoWindow.*`、`MediaRouteSmoke` 和隔离脚本，丢包 0 → 5.47% → 0，双栈收包及 WPF 构建通过。
+- ✅ [2026-12-15] `SessionSecurityChecks.cs` 以实际回调核对超时，`test:ui` 与 `test:security` 复验通过。
+
+### ADB 真机聚合联验
+
+- ✅ [2026-12-15] 在含到期授权与暂失处理的版本复验直接、反向、切换及 UDP 受限回退
+  - `test:android:original` 和 `docs/self-test.md`。三组错误指纹被拒，六次实际建链和四路半关闭通过，真实异网待验。
+
+### 原协议聚合的短时断连
+
+- ✅ [2026-12-15] 保留已建立的通道直至恢复、底层最终失败或会话授权结束
+  - `OriginalTunnelClient.cs` 聚合客户端。仅媒体中断 10.5 秒恢复，持续中断后端口释放，TCP 中转 3900.4 秒四路回声和半关闭通过。
+
+### Android 按键映射验收
+
+- ✅ [2026-12-15] 补齐真机键鼠组合、右键、视角、显隐和功能夹回环
+  - `UnifiedActivity.MappingTest.cs`、`UnifiedActivity.DeviceTest.cs`、`test-android-idle.cjs`、`test-android-validation.cjs` 等。Android 9 独立版逐项核对 33 条事件通过，退出保留原映射库状态。
+
+### 会话流量与弱网统计
+
+- ✅ [2026-12-15] 网页同时保留宿主目标与接收统计，Android 根据网络能力提示按量计费
+  - `media-health.js`、`web/index.html`、`MeteredNetworkNotice.cs`、两处 Activity 与测试脚本。隔离实测近期丢包 5.2% 后清零，约 50 秒恢复原目标，手机默认网络监听注册及合成状态检查通过。
+
+### 原协议限时配对
+
+- ✅ [2026-12-15] 补齐配对截止和到期释放
+  - `RelayDirectoryClient.cs` 和目录互操作测试。目录 14 项、两种地址族互操作与五通道到期释放通过，监听和签名续验截止偏差 3 / 2 ms。
+
+### Android 画面与会话交互
+
+- ✅ [2026-12-15] 修复短时间入组后批注可能晚近三秒消失
+  - `UnifiedActivity.Annotations.cs` 改为按最近到期重新排队。`UnifiedActivity.InkTest.cs`、`test-android-ink.cjs` 等经真机和 Chromium 连续两轮实测，五秒截止后 10 ms 内确认消失，原双浏览器脚本通过。
+- ✅ [2026-12-15] 区分已提交画面和渲染时刻
+  - `RenderFeedback.cs`、`CodecRenderFeedback.cs`、`DirectSession.cs`、`PluginVideoPlayback.cs` 与状态栏兼容延迟及无时间戳通知。Android 9 真机每轮 224 次通知全为零时刻，图层末两秒分别呈现 49、50 帧。此机严格渲染时间校验未通过。
+- ✅ [2026-12-15] 浮钮在失焦时放弃未完成拖动
+  - `SessionHandle.cs`、两处 Activity 和独立包验收入口在真机验证引导、三种显隐、吸边、取消与旋转复原。
+
+### Android 键盘和原协议聚合
+
+- ✅ [2026-12-15] 修复中文组合结束漏发、候选编辑误退格及旧连接迟到提交
+  - `ImeEditText.cs`、`UnifiedActivity.cs`、`MainActivity.cs` 按输入连接代次处理。独立脚本复现三项问题后在同一真机得到全部 6 个预期提交，退格、回车和长按释放通过。
+- ✅ [2026-12-15] 聚合口令在校验之前及离开时清空
+  - `Activity.FormTest.cs`、`test-android-form.cjs` 与 `MainActivity.cs` 在真机验证空地址、反向开关、无效指纹、未选证书、断开和转后台。
+
+### Android 原协议聚合
+
+- ✅ [2026-12-15] 用 ADB 真机联验双向信令与中转选择
+  - `UnifiedActivity.TunnelTest.cs`、`UnifiedActivity.IdleTest.cs` 与 `test-android-tunnel.cjs` 仅在独立测试包使用临时身份。直接、反向、手动中转与恢复、UDP 受限后 TCP 回退通过。
+
+### 授权协助
+
+- ✅ [2026-12-15] 接入本次锁屏选择与临时静音状态
+  - `SessionSecurityClient.cs`、`NativeVideoWindow.Security.cs`、`UnifiedActivity.Security.cs`、`web/modules/session-security.*` 和协助面板按委派能力显示，发送失败与迟到响应分开处理。共享原生端、双浏览器和回归脚本通过，真实 Windows 操作待验。
+
+### Android 真机回归
+
+- ✅ [2026-12-15] 补测视频超时恢复、摇杆与宏中断
+  - `UnifiedActivity.IdleTest.cs`、`UnifiedActivity.DeviceTest.cs`、`test-android-idle.cjs`、`test-android-validation.cjs` 验证 40130 / 15100 ms 两种超时，原连接 1070 ms 内恢复提交。双向各 1 MiB、摇杆和宏释放通过。
+  - `test-android-lan.cjs` 离线核对每轮呈现计数及新旧音频计数格式，`DiscoverySmoke` 通过取消、身份还原和延迟监听。
+
+### ADB 真机映射与传输
+
+- ✅ [2026-12-15] 真机双触点组合键、编辑取消、旋转恢复、临时副屏及文件暂停续传通过。
+  - UnifiedActivity.IdleTest、UnifiedActivity.DeviceTest、test-android-idle.cjs、test-android-workflow.cjs 及 package.json。见[真机记录](task/2026-12-15_ADB真机映射旋转与文件联验.md)。
+
+### Android 原协议直连
+
+- ✅ [2026-12-15] 真机通过两次实际发现、四通道、H.264 呈现、释放与重新连接。
+  - DirectSession、LocalDiscovery、LocalPeer、MainActivity、Android 工程、DiscoverySmoke 和 ADB 自测。单目标临时 UDP 端口与桌面端相同的建连顺序可出画，音频与宿主实际输入待验。见[详细记录](task/2026-12-15_ADB真机与原协议宿主直连.md)。
+
+### 临时虚拟显示器与文件传输
+
+- ✅ [2026-12-15] 接入会话副屏创建、改尺寸、结束及断开回收。修复创建失败时待恢复标记残留，保护临时屏占用与文件互斥。
+  - SessionDisplayClient、UnifiedActivity.Display、NativeVideoWindow.Display、web/modules/session-display、文件面板、PluginSessionSmoke 和 scripts/test-display.cjs。宿主 711 项、授权回环、双浏览器及共享原生端通过，见[验收记录](task/2026-12-15_会话虚拟副屏与文件互斥.md)。
+
+### 临时批注
+
+- ✅ [2026-12-15] 新增显式 `media` 与 `annotate` 委派下的短时批注。可新建、加入、清本人的笔迹及退出，五秒自动过期。回环插件、两个 Chromium 和原生共享会话互传通过。
+  - AnnotationSession.cs、UnifiedActivity.Annotations.cs、NativeVideoWindow.Annotations.cs 和 annotations 网页模块。WPF 和 Android 编译通过。
+
+### 聚合进度与播放小窗
+
+- ✅ [2026-12-15] RelayDirectoryClient、OriginalTunnelClient 和两端直连会话报告目录与网关所处阶段。无响应、取消、错证书、双栈、撤权验证通过。
+- ✅ [2026-12-15] session-window、clipboard-session、NativeVideoWindow、Android 两活动使小窗暂停双向剪贴板。Chromium 真实画中画连续性、四视口和剪贴板延迟回归通过。
+
+### ADB 真机小窗
+
+- ✅ [2026-12-15] `scripts/test-android-idle.cjs` 按内屏焦点和系统小窗任务还原。Android 9 小窗持续提交 60 帧，屏蔽输入、原连接恢复、退出和回桌面通过。
+
+### 手机主动共享
+
+- ✅ [2026-12-15] 验证 Android 系统录屏授权与主动停止
+  - MobileShareActivity、MobileShareService、MobileShareCapture、MobileShareLink、MobileSharing、mobile-sharing 与 test-mobile-sharing。回环单次邀请、密文篡改、Android 9 系统拒绝和真实设备单次确认通过。仅真机授权的合成色块通过浏览器校验，麦克风关闭。
+
+### 接管确认
+
+- ✅ [2026-12-14] 校验旧控制者列表并等待释放后移交
+  - Assistance、RemoteGamepadPlugin、assistance.js、PluginSessionClient、AssistanceChecks 和 test-assistance 覆盖取消、列表变化、部分退出与失败。宿主 667 项及回环接管通过。
+
+### 剪贴板与摇杆
+
+- ✅ [2026-12-14] 关联图片请求与当前设备，禁用过期响应
+  - ClipboardImageTransfer、两套 Android 活动、NativeVideoWindow、clipboard-session 和 test-clipboard。WPF 防止手动读回触发实时输入。回环权限与并发、浏览器切换和两端构建通过。
+- ✅ [2026-12-14] 固定及自由摇杆增加触点反馈
+  - MappingRuntime、KeyMappingView、MappingPanel 和 mapping-runtime 修正自由摇杆中心和争抢。共享及网页输入回归通过。手机退出后已按原有计时自然熄屏。
+
+### 手势与真机验收
+
+- ✅ [2026-12-14] 增加显式沉浸、相对与仿真鼠标、灵敏度和手势释放
+  - PointerMotion、VideoPointerController、AspectSurfaceView、NativeVideoWindow.Pointer、D3D11VideoHost、pointer-modes 与配套 UI 和回归。共享手势、Chromium 实际锁定与拒绝回退、Windows 构建及 49 项几何检查通过。
+- ✅ [2026-12-14] 独立 Android 9 真机验收
+  - UnifiedActivity.IdleTest、PluginVideoPlayback 和 test-android-idle 限定测试私有标记和本机回环。实际合成 127 帧跨 5216 ms，音频播放头推进，三种指针、仅观看与退出通过。保留原应用。
+
+### 双栈地址与多网卡
+
+- ✅ [2026-12-14] 支持内网 IPv6 选路并核对实际媒体
+  - MediaSourceAddress、TunnelSettings、RelayDirectoryClient、RtcVideoReceiver 和表单按可达路由选择地址，测试覆盖无路由候选、双栈目录、五通道和实际 WebRTC 媒体。Android/WPF 原协议反向会话的切换确认、限频与凭据释放已接入，手动切换隔离回声通过。
+
+### 播放启动阶段
+
+- ✅ [2026-12-14] 区分视频首包与首帧超时并保留插件重试
+  - VideoStartup、NativePlayback、NativeVideoWindow、DirectSession、PluginVideoPlayback、UnifiedActivity.Video、video-startup.js 和媒体测试脚本接入。Chromium 在 40003 ms 与 15262 ms 各提示一次后同连接恢复，Android 9 模拟器恢复播放后提交至少 2550 帧。
+
+### 会话媒体选路
+
+- ✅ [2026-12-14] 插件 WebRTC 按连接授权中转并核对实际候选
+  - MediaTurnAuthority、MediaRelayInfo、BrowserPeer、RemoteGamepadPlugin、media-route、RtcVideoReceiver 和 MediaRouteSmoke 等接入。修正授权判定早于 v2 初始化导致中转能力缺失的问题。隔离环境通过 Chromium 和 WPF 接收器直达及 UDP/TCP 路径，浏览器主动取消与自动回退通过。
+
+### 快捷应用与辅助唤醒
+
+- ✅ [2026-12-14] 新增独立授权目录、快捷列表顺序、编辑冲突与辅助唤醒
+  - `ShortcutCatalog.cs`、`RemoteGamepadPlugin.Shortcuts.cs`、`ShortcutEditor.cs`、三端快捷面板和 `test-shortcuts.cjs`。临时宿主与双页测试通过，未调用真实应用或广播。
+
+### 现场协助
+
+- ✅ [2026-12-14] 增加需现场同意的委派、查看插件控制者与停止共享。真实插件联测验证取消、拒绝、同意、切后台和断开。
+
+### Android 文件专项
+
+- ✅ [2026-12-14] 新增 `scripts/test-android-files.cjs` 与独立模拟器验收。真实插件往返与系统文档写盘通过。
+
+### 授权文件
+
+- ✅ [2026-12-14] 三端增加文件收发、队列、暂停、恢复、摘要和断线清理
+  - `FileTransferClient.cs`、`PluginSessionClient.cs`、`UnifiedActivity.Files.cs`、`NativeVideoWindow.Files.cs`、`web/modules/files.*`、`file-digest.js`、`test-files.cjs`。原生共享客户端与 Chromium 对真实插件的回环测试通过。
+
+### Android 会话自测
+
+- ✅ [2026-12-14] 完善 `test-android-validation.cjs` 的按钮定位、开关回读与设备记录还原。独立模拟器连续旋转、音画、映射、仅观看、组合键回归通过。
+
+### 设备与连接
+
+- ✅ [2026-12-14] 三端新增本机多设备、伙伴备注、收藏、最近、单目标状态刷新与取消连接
+  - `DeviceLibrary.cs`、`UnifiedActivity.Devices.cs`、`NativeVideoWindow.Devices.cs`、`devices.js` 及会话和自测。WPF、Android 测试版构建、共享存储和 Chromium 双目标回归通过。
+
+### 会话控制
+
+- ✅ [2026-12-14] 增加按边缘吸附的控制入口、三种显隐策略和本地引导
+  - 修改 `SessionTools.cs`、Android 的 `SessionHandle.cs`、WPF 和网页会话模块。网页四视口、共享位置模型、WPF 视频缩放与指针换算测试通过。
+
+### 客户端外设
+
+- ✅ [2026-12-14] 增加三端仅观看、电脑键盘、自定义组合、手柄选择、虚拟布局镜像、振动开关和手柄操作桌面
+  - `PeripheralInput.cs`、`ComputerKeyboard.cs`、`GamepadPanel.cs`、`NativeVideoWindow.Peripherals.cs`、`web/modules` 及相应播放器和测试。原生构建、输入模型、Chromium 四视口与模拟双手柄事件通过。
+
+### 聚合会话持续授权
+
+- ✅ [2026-12-14] OriginalTunnelClient 接入宿主持续授权与限时续验。显式要求目录时拒绝无挑战网关，监听中断不降级。独立环境验证降级释放、重连拒绝和五通道回收。
+
+### 网页按键映射
+
+- ✅ [2026-12-14] web/index.html、web/modules 与 scripts/build-web.cjs 支持单页面板、共享方案 JSON、编辑与拖动、组合键、鼠标、方向轮盘、宏、功能夹、临时放大及多指控制。输入按来源合并，页面隐藏或重连清除延迟输入。
+  - scripts/test-web-mapping.cjs 和 KeyMappingSmoke 在 Chromium 与 .NET 之间往返验证，既有四视口 test:ui 通过。
+
+### 多方案与 Android 播放稳定性
+
+- ✅ [2026-12-14] Android 与 WPF 共用 KeyMapping、MappingLibrary 和 MappingRuntime。两端可本地管理、导入导出及编辑方案，增加鼠标、滚动、宏、视角、功能夹、辅助键与输入来源管理。WPF 在 D3D11 画面中央放大并换算指针。
+  - 更新 Android KeyMappingController、KeyMappingView、WPF MappingPanel、NativeVideoWindow、共享输入和测试。构建、方案、输入、原生媒体与布局测试通过。真实两端交互待验。
+- ✅ [2026-12-14] Android PluginVideoPlayback 以有界视频帧队列隔离慢解码，保留可连续解码的帧前缀，等待关键帧恢复。UnifiedActivity 区分不同操作错误、修复断开状态和视频期间重复音频请求。
+  - 真实宿主与 Android 模拟器复测不再因积压断开，呈现帧率仍低，具体口径见 self-test。
+
+### 原协议跨 NAT 与授权中转
+
+- ✅ [2026-12-14] OriginalTunnelClient、RelayTurnClient 与 Android/WPF 反向连接选项支持先直达、按授权回退和显示选中路径。
+  - 隔离双 NAT 直达、TURN/UDP、TURN/TCP、配额拒绝和切网重连回归通过。原厂音画及真实异网待验。
+
+### Android 反向 Relay 与局域网发现
+
+- ✅ [2026-12-14] Android 设备页可留空宿主 IP 进入聚合表单，反向选择使用网关证书名称与已授权设备身份，原直连和直接聚合仍校验 IPv4。两端共用 TunnelSettings，反向不显示回环 RTT。
+  - 改动 UnifiedActivity、MainActivity、NativeVideoWindow.Ui、PerformanceMonitor、共享设置和工程引用，补 PluginSessionSmoke 参数测试。WPF 及 Android Debug 构建、四视口自测、隔离网关及 61 单独发现测试通过。未完成实机播放验收。
+
+### Virtual Desktop 连续执行计划
+
+- ✅ [2026-12-14] 整理 [P0–P7 总计划](../../../goal/virtual-desktop.md) 和 [UU 逐项验收表](../../../goal/virtual-desktop-uuyc.md)，按原清单 75 个编号分别跟踪 Android、WPF、Web，补充断点恢复、阻塞处理与实机验收条件。
+  - 同步 design/spec 下的 `uuyc-function-reconstruction.md`、[任务文档](task/2026-12-14_VirtualDesktop连续执行计划.md)、`todo.md` 和 `self-test.md`。客户端冒烟及映射测试、Relay 7 项和 Streamer 446 项检查通过。仅更新计划和记录，Android 反向入口及异网实机验证仍待完成。
+
 ### 三端图片双向复制
 
 - ✅ [2026-12-07] 为 WPF、Web 与 Android 三端（含插件模式及原协议辅助通道）新增剪贴板图片双向复制能力（PNG、8 MiB 上限、Binary 帧 `4`、SHA-256 去重）。
@@ -114,7 +479,7 @@
 - ✅ [2026-12-05] 打包新版 WPF 原生包与 Android APK，同步分发目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin` 并部署 WPF 客户端到本机 `192.168.1.61`。
   - `npm run package:native` 生成并验证（578 文件、含 69 个着色器与 15 个直连程序集），已同步固定目录 `withplugin/AASC/Tools/NativeWpf/client`（原版本移至 `previous-client`）、`client-web.html` 与 `latest.txt`；Android `com.aasc.virtualdesktopclient-Signed.apk`（`24593493` 字节，SHA-256 `bd21cb9e7d0a2a0ebf6b4bc1b39fecac39b42333515e52dfc3e8922a7dcf9ef9`，`apksigner verify` 通过且签名证书 `c83a55...` 与旧包一致）已更新到 `withplugin/AASC/Tools/AndroidClient/virtual-desktop-client-v4.apk` 与 `package.json`；清理客户端 `artifacts` 临时包。
   - 已将 WPF 部署到本机固定目录 `D:\AASC\Tools\NativeWpf\client`（逐文件 SHA-256 校验 578 项通过），更新 `D:\AASC\Tools\NativeWpf\latest.txt`（`client/Client.Wpf.exe`）与桌面 `Virtual Desktop Native.lnk` / `Virtual Desktop Unified.lnk` 快捷方式；按历史规则不安装或切换连接手机的 APK。
-- ✅ [2026-12-05] 将 [install-native-windows.ps1](scripts/install-native-windows.ps1) 安装目标从 `$manifest.version`（12 位哈希目录）改为固定目录 `client`（可选 `-Root` 参数），先写入临时 `client.new-*` 校验 578 文件及禁用依赖，再轮转 `previous-client` 并更新 `latest.txt` 与快捷方式；在本机 `61` 通过 PowerShell 解析器检查与实际脚本执行校验（`passed: true`、`destination: D:\AASC\Tools\NativeWpf\client`、`previous: D:\AASC\Tools\NativeWpf\previous-client`）。
+- ✅ [2026-12-05] 将 [install-native-windows.ps1](../scripts/install-native-windows.ps1) 安装目标从 `$manifest.version`（12 位哈希目录）改为固定目录 `client`（可选 `-Root` 参数），先写入临时 `client.new-*` 校验 578 文件及禁用依赖，再轮转 `previous-client` 并更新 `latest.txt` 与快捷方式；在本机 `61` 通过 PowerShell 解析器检查与实际脚本执行校验（`passed: true`、`destination: D:\AASC\Tools\NativeWpf\client`、`previous: D:\AASC\Tools\NativeWpf\previous-client`）。
 - ✅ [2026-12-05] 为 Windows WPF、Web 与 Android 三端（含插件模式及原协议直连模式）接入中文/Unicode 输入转发（`TextInput`）与宿主文本剪贴板双向复制/自动同步能力。
   - 修改 WPF（`Media/D3D11VideoHost.cs`、`NativeVideoWindow.xaml`、`NativeVideoWindow.xaml.cs`、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.Tools.cs`，接入 `AddClipboardFormatListener` 实时监听本机变化）、Web（`web/index.html`，默认自动订阅并在 `paste`/`focus` 同步宿主）与 Android（`ImeEditText.cs`、`UnifiedActivity.cs`、`MainActivity.cs`，默认开启双向同步并在回到前台时推送变化剪贴板），并扩展 `tests/PluginSessionSmoke/Program.cs` 与 `scripts/test-ui.cjs`。
   - 修复 WPF 与 Web 中文输入法触发 `VK_PROCESSKEY (229)` 报错，支持输入框与视频焦点上屏转发，并在原协议直连模式下使用原协议用户名自动建立后台控制辅助会话；Web 在非 HTTPS 局域网提供 `execCommand('copy')` 回退。

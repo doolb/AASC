@@ -18,7 +18,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>所有显示操作串行；只有本控制器确认新建的唯一原厂屏才允许移除。</summary>
-    public sealed class HostVirtualMonitors : IHostVirtualMonitorServices
+    public sealed class HostVirtualMonitors : IHostVirtualMonitorServices, IHostSessionDisplayServices
     {
         private readonly object gate = new object();
         private readonly IVirtualMonitorBackend backend;
@@ -77,6 +77,31 @@ namespace Aasc.Streamer.Plugin.Host
             if (state.Outputs.Any(o => o.VendorMonitor)) throw new InvalidOperationException("vendor_monitor_not_ready");
             return Create(width, height, true);
         });
+        // 插件预检和驱动执行之间可能发生热插拔。普通手动命令的历史行为不变，
+        // 临时屏则必须在持有驱动锁的稳定快照中再次确认，尤其不能把最后一屏移走。
+        private static void RequireExternal(VirtualMonitorState state)
+        {
+            if(!state.Outputs.Any(o=>o.Valid&&!o.VendorMonitor))throw new InvalidOperationException("monitor_last_output");
+        }
+        public VirtualMonitorState AddSessionDisplay(int width,int height)=>Run(()=>{
+            ValidateSize(width,height);
+            var state=Stable();RequireExternal(state);
+            if(state.Outputs.Any(o=>o.VendorMonitor))throw new InvalidOperationException("vendor_monitor_exists");
+            return Create(width,height,false,true);
+        });
+        public VirtualMonitorState SetSessionDisplay(string target,int width,int height)=>Run(()=>{
+            ValidateSize(width,height);
+            var state=Stable();RequireExternal(state);
+            var vendors=state.Outputs.Where(o=>o.VendorMonitor).ToArray();
+            if(vendors.Length!=1||vendors[0].Target!=target||!vendors[0].Owned||!vendors[0].Valid)
+                throw new InvalidOperationException("monitor_ownership_conflict");
+            backend.SetMode(vendors[0],width,height);
+            return VerifyMode(target,width,height);
+        });
+        public VirtualMonitorState RemoveSessionDisplay(string target)=>Run(()=>{
+            var state=Stable();RequireExternal(state);
+            return RemoveOwned(state,target);
+        });
         public VirtualMonitorState AddVirtualMonitor(int width, int height) => Run(() =>
         {
             ValidateSize(width, height);
@@ -84,9 +109,10 @@ namespace Aasc.Streamer.Plugin.Host
             if (state.Outputs.Any(o => o.VendorMonitor)) throw new InvalidOperationException("vendor_monitor_exists");
             return Create(width, height, false);
         });
-        private VirtualMonitorState Create(int width, int height, bool automatic)
+        private VirtualMonitorState Create(int width, int height, bool automatic, bool session=false)
         {
             var initial = Read();
+            if(session)RequireExternal(initial);
             backend.EnsureService();
             // 原厂Server启动自身也可能创建兜底屏；只认领操作前后唯一新增的输出。
             var before = Read();
@@ -95,10 +121,12 @@ namespace Aasc.Streamer.Plugin.Host
             if (serviceCreated.Length == 1 && before.Outputs.Count(o => o.VendorMonitor) == 1)
             {
                 owned = serviceCreated[0].Target; fallback = automatic;
+                if(session)RequireExternal(before);
                 backend.SetMode(serviceCreated[0], width, height);
                 return VerifyMode(owned, width, height);
             }
             if (before.Outputs.Any(o => o.VendorMonitor)) throw new InvalidOperationException("vendor_monitor_not_ready");
+            if(session)RequireExternal(before);
             backend.Add();
             VirtualMonitorState after = before;
             for (int retry = 0; retry < 20; retry++)
@@ -107,6 +135,7 @@ namespace Aasc.Streamer.Plugin.Host
                 var added = after.Outputs.Where(o => o.VendorMonitor && o.Valid && !before.Outputs.Any(p => p.Target == o.Target)).ToArray();
                 if (added.Length != 1 || after.Outputs.Count(o => o.VendorMonitor) != 1) continue;
                 owned = added[0].Target; fallback = automatic;
+                if(session)RequireExternal(after);
                 backend.SetMode(added[0], width, height);
                 return VerifyMode(owned, width, height);
             }
