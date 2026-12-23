@@ -1,5 +1,12 @@
 # 自测
 
+## 2026-12-23 · WPF 公网黑屏实机取证与诊断补丁
+
+- Windows 本机读取 `%LOCALAPPDATA%\\AASC\\VDClient\\logs\\video.log`：TURN RTT 108–1167 ms、UDP RTT 31–520 ms，但两条路径均为视频 0 B、格式 0×0、整帧/切片/IDR/解码/呈现 0；这排除了“仅 D3D11 渲染失败”的结论，首要阶段是视频发送/回环/StartReceiving。
+- `npm run build` 未能开始 WPF 编译：缺少 `artifacts/android-vendor/VirtualDesktop.Net.dll`；直接 `dotnet build` 又因本机仅安装 .NET 8 SDK，而 `Client.Wpf.csproj` 目标为 `net10.0-windows`，返回 `NETSDK1045`。
+- `npm run test:video:startup` 运行到 Chromium “未出画”用例时因 Puppeteer 等待超时退出，未作为 Windows WPF 通过证据。
+- 本轮补充了 Relay/ICE、DataChannel、TCP 回环、StartReceiving、FormatChanged/首包、Media Foundation、D3D11 Present 和失败阶段日志，并缓存少量先于 `FormatChanged` 到达的视频样本；真实 Windows x64 重编和公网重测待补齐 SDK、协议程序集及实际发布包后执行。
+
 ## 2026-12-21 · WebRTC 控制聚合、Relay 目录凭证与全量本地回归
 
 2026-12-21（上海）｜P2、P3、P7 客户端｜`npm run build:web`（240,883 B）与 `VD_LAN_ASSEMBLIES=... npm run build`（`Client.Core` + `Client.Wpf` 0 Error）通过。`DOTNET_ROLL_FORWARD=Major npm test`、`test:key-mapping`、`test:input`（49 项）、`test:video-options`（34 项）、`test:ui`（`PluginSessionSmoke` + Chromium 4 视口 14 项 `errors: []`）全部通过。功能回归 `test:mapping:web`、`test:devices:web`、`test:files`、`test:clipboard`、`test:assistance`、`test:security`、`test:display`、`test:annotations`、`test:shortcuts` **9/9 通过**。本机未安装 .NET `android` workload 与 `turnserver`，未重编 APK 或跑 coturn 路由脚本；在线 ADB 真机 `192.168.1.6:5555` 前台运行 `com.netease.android.cloudgame`，依安全策略跳过真机 UI 交互、未改设备状态。详见[任务记录](task/2026-12-21_WebRTC控制聚合与目录细粒度凭证.md)。

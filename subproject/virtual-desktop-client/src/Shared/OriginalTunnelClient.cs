@@ -106,6 +106,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     }
     // 在隧道入口独立计量视频，排除音频、就绪消息及通道头。
     private long videoPayloadBytes;
+    private long videoDiagnosticMark;
     internal long VideoPayloadBytes=>Interlocked.Read(ref videoPayloadBytes);
     internal int DiscoveryPort=>((IPEndPoint)discovery.Client.LocalEndPoint!).Port;
     /// <summary>经真实 WebRTC 媒体隧道测得的双向往返延迟（毫秒），未就绪或旧宿主不支持时为空。</summary>
@@ -285,6 +286,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 throw new IceTimeout(attempt==Attempt.Direct?"直达 ICE 协商超时":"授权中转 ICE 超时，请检查网络、有效期和服务配额");
             }
             if(attempt!=Attempt.Direct&&!Relayed)throw new IOException("未选中所需的 TURN 中转，已停止连接");
+            options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel}");
             ReportStage("等待发现通道");
             await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
         } catch(TimeoutException error) when(error is not IceTimeout&&startupFailure==null){
@@ -308,10 +310,11 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         if(stop.IsCancellationRequested)return;
         TuneSctpLowLatency();
         if(!streams.TryGetValue(channel.label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
+        options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name}");
         channel.onmessage+=(_,protocol,bytes)=>{
             if(stop.IsCancellationRequested)return;
             if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || bytes.Length<1 || bytes.Length>MaxChunk+1){Fail(new IOException("原协议聚合消息无效"));return;}
-            if(bytes.Length==1 && bytes[0]==2){if(!state.Ready.TrySetResult())Fail(new IOException("原协议通道重复就绪"));return;}
+            if(bytes.Length==1 && bytes[0]==2){if(!state.Ready.TrySetResult()){Fail(new IOException("原协议通道重复就绪"));return;}options.Diagnostic?.Invoke($"DataChannel READY · {state.Name}");return;}
             // Discovery 通道 9 字节 Pong（type=5）直接用单调时钟计算真实隧道 RTT，不进入发现 UDP 队列。
             if(channel.label=="Discovery" && state.Ready.Task.IsCompletedSuccessfully && bytes.Length==9 && bytes[0]==5){
                 long sent=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(1,8));
@@ -320,7 +323,11 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 return;
             }
             if(channel.label=="Video" && bytes[0]==0 && bytes.Length>1 && state.Ready.Task.IsCompletedSuccessfully)
-                Interlocked.Add(ref videoPayloadBytes,bytes.Length-1);
+            {
+                long total=Interlocked.Add(ref videoPayloadBytes,bytes.Length-1);
+                long mark=Volatile.Read(ref videoDiagnosticMark);
+                if(mark==0 || total-mark>=1024*1024){Volatile.Write(ref videoDiagnosticMark,total);options.Diagnostic?.Invoke($"Video DataChannel 收包 · {total} B");}
+            }
             if(!state.Ready.Task.IsCompletedSuccessfully || !state.Inbound.Writer.TryWrite(bytes))Fail(new IOException("原协议通道数据过早或积压"));
         };
         channel.onclose+=()=>{if(!stop.IsCancellationRequested)Fail(new IOException("原协议聚合通道已关闭"));};
@@ -349,6 +356,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private async Task RunTcp(StreamState state)
     {
         using var client=await state.Listener!.AcceptTcpClientAsync(stop.Token);
+        options.Diagnostic?.Invoke($"本地 TCP accept · {state.Name}");
         client.NoDelay=true;client.SendBufferSize=1024*1024;
         lock(state.Gate){if(stop.IsCancellationRequested)throw new OperationCanceledException(stop.Token);state.Client=client;}
         if(client.Client.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address))throw new IOException("原协议本机连接来源无效");
@@ -357,6 +365,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         bool useAudioOpus=state.Name=="Audio" && audioOpusEnabled;
         await SendChannel(state,new byte[]{(byte)(useAudioOpus?6:3)});
         await state.Ready.Task.WaitAsync(TimeSpan.FromSeconds(15),stop.Token);
+        options.Diagnostic?.Invoke($"本地 TCP READY · {state.Name}");
         using var stream=client.GetStream();
         using var tcpCancel=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         async Task SendLocal(){

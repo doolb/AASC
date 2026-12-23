@@ -20,6 +20,28 @@ internal static class VideoDiagnosticLog
     internal static readonly string FilePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AASC","VDClient","logs","video.log");
 
+    // 只接受固定阶段和类型摘要；不写入异常正文、地址、令牌或视频内容。
+    internal static void Note(string stage)
+    {
+        if(string.IsNullOrWhiteSpace(stage))return;
+        _=WriteNoteAsync(stage.Length>240?stage[..240]:stage);
+    }
+
+    private static async Task WriteNoteAsync(string stage)
+    {
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await Task.Run(()=>{
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                if(new FileInfo(FilePath) is {Exists:true,Length:>=1048576})File.Move(FilePath,FilePath+".1",true);
+                File.AppendAllText(FilePath,$"{DateTimeOffset.Now:O} 阶段 {stage}{Environment.NewLine}");
+            }).ConfigureAwait(false);
+        }
+        catch(Exception){ }
+        finally{gate.Release();}
+    }
+
     // 每秒最多一次启动采样，串行轮换，文件被占用或磁盘不可写时不影响会话清理。
     internal static async Task<bool> WriteAsync(VideoEvent kind,VideoDiagnostic snapshot,string? path=null)
     {

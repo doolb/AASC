@@ -19,6 +19,20 @@ Android 聚合入口 = 用户选择 PFX + 会话内输入密码与受信指纹 �
 Android 旧直连 = 原有入口 + 原有 UDP/TCP 端口 → 不使用新凭证、不依赖 Relay/STUN → 原生命周期和输入处理
 ```
 
+```text
+公网视频诊断 =
+  连接阶段记录 Relay/ICE 最终路径、四个 DataChannel 的 open/ready 和本地 TCP accept
+  → 记录 Video 通道首包、累计转发字节、原厂 FormatChanged/FrameReceived/SliceReceived/IDR
+  → 记录播放器队列高水位、MF ProcessInput/ProcessOutput 结果、解码输出和 Present
+  → 失败时记录固定阶段、耗时和异常类型，不记录地址、令牌、信令正文或视频载荷
+```
+
+```text
+视频启动 = 配置公网码率/帧率 → 启动 NetVideo/NetAudio 接收 → 发送 ForceKeyFrame
+  → 只有 FormatChanged 后接受有效尺寸的视频样本
+  → 首包 40 秒、首帧呈现 15 秒分别失败；断开后保留失败原因并允许重新连接
+```
+
 ## Android 与 WPF 聚合设置
 
 ```text

@@ -390,6 +390,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
     public long Presented { get; private set; }
     public long Generated { get; private set; }
     public long SkippedInterpolations { get; private set; }
+    private int presentFailures;
     public int LastInterpolationSlots { get; private set; }
     public long LastSourceTimestamp { get; private set; }
     public Action<long>? GeneratedChanged;
@@ -439,6 +440,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
         });
         using var dxgi=Device.QueryInterface<IDXGIDevice1>();dxgi.MaximumFrameLatency=1;
         UpdateRefreshRate();
+        VideoDiagnosticLog.Note($"D3D11 presenter 已创建 · 窗口 {width}x{height}");
     }
 
     private void Prepare(int inputWidth,int inputHeight,int nextVisibleWidth,int nextVisibleHeight)
@@ -524,6 +526,7 @@ internal sealed class D3D11VideoPresenter : IDisposable
             }
             var result=PresentFrame(timestamp,keepProcessing,backlogFull);
             if(result.Code!=unchecked((int)0x887a000a))result.CheckError();
+            else if(++presentFailures==1 || presentFailures%60==0)VideoDiagnosticLog.Note($"DXGI Present 忙 · 0x{result.Code:X8} · {presentFailures}");
             if(result.Success)Presented++;
         } finally { if(owned)texture.Dispose(); }
     }

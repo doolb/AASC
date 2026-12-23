@@ -94,16 +94,24 @@ internal sealed class MediaFoundationVideoDecoder : IDisposable
 
     public void Decode(EncodedVideoSample frame)
     {
-        using var sample = MFCreateSample(); using var buffer = MFCreateMemoryBuffer(frame.Data.Length);
-        buffer.Lock(out nint bytes, out _, out _);
-        try { Marshal.Copy(frame.Data, 0, bytes, frame.Data.Length); }
-        finally { buffer.Unlock(); }
-        buffer.CurrentLength = frame.Data.Length; sample.AddBuffer(buffer);
-        sample.SampleTime = frame.Time; sample.SampleDuration = frame.Duration;
-        sample.Set(SampleAttributeKeys.CleanPoint, frame.KeyFrame).CheckError();
-        if (first) { sample.Set(SampleAttributeKeys.Discontinuity, true).CheckError(); first = false; }
-        decoder.ProcessInput(0, sample, 0);
-        Drain();
+        try
+        {
+            using var sample = MFCreateSample(); using var buffer = MFCreateMemoryBuffer(frame.Data.Length);
+            buffer.Lock(out nint bytes, out _, out _);
+            try { Marshal.Copy(frame.Data, 0, bytes, frame.Data.Length); }
+            finally { buffer.Unlock(); }
+            buffer.CurrentLength = frame.Data.Length; sample.AddBuffer(buffer);
+            sample.SampleTime = frame.Time; sample.SampleDuration = frame.Duration;
+            sample.Set(SampleAttributeKeys.CleanPoint, frame.KeyFrame).CheckError();
+            if (first) { sample.Set(SampleAttributeKeys.Discontinuity, true).CheckError(); first = false; }
+            decoder.ProcessInput(0, sample, 0);
+            Drain();
+        }
+        catch(Exception error)
+        {
+            VideoDiagnosticLog.Note($"Media Foundation ProcessInput/Output 失败 · {error.GetType().Name} · 0x{error.HResult:X8}");
+            throw;
+        }
     }
 
     private void Drain()

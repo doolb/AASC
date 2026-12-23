@@ -1,5 +1,11 @@
 # 变更记录
 
+### WPF 公网黑屏实机诊断
+
+- ✅ [2026-12-23] 根据 Windows 外网日志确认 UDP/TURN 均有 RTT 但视频负载为 0，补充公网阶段诊断并防止格式事件晚到时丢弃首批 H.264 样本。
+  - 改动：`OriginalTunnelClient` 记录 ICE 最终路径、DataChannel 注册/READY、Video 收包；`DirectRemoteSession` 记录 StartReceiving、四通道完成、FormatChanged、首包并缓存最多 8 个先于格式事件的视频样本；`VideoDiagnostic`、`NativePlayback`、`MediaFoundationVideoDecoder`、`D3D11VideoHost` 和 WPF UI 增加固定阶段日志。
+  - 证据：本机 `video.log` 的 TURN/UDP 两次连接均为 0 B 视频；本机当前缺少协议程序集且仅有 .NET 8 SDK，尚未完成 Windows x64 重编和修复后公网验收。
+
 ### WPF 公网播放
 
 - ✅ [2026-12-23] 修复断开后旧指标残留、失败原因不可见及首帧补请求过早停止。

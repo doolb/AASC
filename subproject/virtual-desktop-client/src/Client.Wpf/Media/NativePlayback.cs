@@ -18,6 +18,7 @@ internal sealed class NativePlayback : IDisposable
     internal float Zoom=>Math.Min(4,ViewScale*(TemporaryZoom?2:1));
     private FrameGenerationRequest frameGeneration = new(null, false, false, 60, false, null);
     private long currentDecodeTimestamp,currentReceiveTimestamp;
+    private int sampleLogged;
     public Action<Exception>? Failed;
     internal readonly Shared.VideoStartup Startup=new();
     public long Frames;
@@ -48,7 +49,7 @@ internal sealed class NativePlayback : IDisposable
         parser.SampleReady+=FeedSample;
         thread=new Thread(Run){IsBackground=true,Name="AASC Native H264"};thread.SetApartmentState(ApartmentState.MTA);thread.Start();
     }
-    public void Feed(ReadOnlyMemory<byte> bytes){if(bytes.Length>0)Startup.Data();parser.Feed(bytes.Span);}
+    public void Feed(ReadOnlyMemory<byte> bytes){if(bytes.Length>0){Startup.Data();VideoDiagnosticLog.Note($"插件视频字节 · {bytes.Length} B");}parser.Feed(bytes.Span);}
 
     // 设置快照由播放线程在下一帧读取，图形资源始终由同一个线程创建和释放。
     public void ConfigureEnhancement(string? directory, bool generate, bool upscale, int targetFps, bool fixedX2, Action<string>? status)
@@ -59,7 +60,7 @@ internal sealed class NativePlayback : IDisposable
     // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
     public void FeedSample(EncodedVideoSample sample)
     {
-        if(sample.Data.Length>0)Startup.Data();Received.Tick();
+        if(sample.Data.Length>0){Startup.Data();if(Interlocked.Exchange(ref sampleLogged,1)==0)VideoDiagnosticLog.Note($"视频样本入队 · {sample.Data.Length} B · {sample.Width}x{sample.Height}");}Received.Tick();
         long start=System.Diagnostics.Stopwatch.GetTimestamp();
         var stamped=sample.ReceivedTimestamp>0?sample:sample with { ReceivedTimestamp=start };
         if(!stop.IsCancellationRequested)queue.Add(stamped);
@@ -104,7 +105,7 @@ internal sealed class NativePlayback : IDisposable
                 }
             }
         }
-        catch(Exception ex) { if(!stop.IsCancellationRequested) { try { Failed?.Invoke(ex); } finally { stop.Cancel(); } } }
+        catch(Exception ex) { if(!stop.IsCancellationRequested) { VideoDiagnosticLog.Note($"视频呈现异常 · {ex.GetType().Name} · 0x{ex.HResult:X8}");try { Failed?.Invoke(ex); } finally { stop.Cancel(); } } }
         finally { if(initialized>=0)CoUninitialize(); }
     }
 
@@ -122,12 +123,13 @@ internal sealed class NativePlayback : IDisposable
             foreach(var frame in queue.Read(stop.Token)) {
                 if(decoder==null||frame.Width!=inputWidth||frame.Height!=inputHeight) {
                     decoder?.Dispose();inputWidth=frame.Width;inputHeight=frame.Height;
+                    VideoDiagnosticLog.Note($"初始化 Media Foundation · {inputWidth}x{inputHeight}");
                     decoder=new MediaFoundationVideoDecoder(presenter.Device,inputWidth,inputHeight,EnqueueDecoded);
                 }
                 currentDecodeTimestamp=frame.Time;currentReceiveTimestamp=frame.ReceivedTimestamp;long started=System.Diagnostics.Stopwatch.GetTimestamp();decoder.Decode(frame);DecodeTime.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
         }catch(OperationCanceledException) { }
-        catch(Exception ex) { if(!stop.IsCancellationRequested)Failed?.Invoke(ex);stop.Cancel(); }
+        catch(Exception ex) { if(!stop.IsCancellationRequested){VideoDiagnosticLog.Note($"视频解码线程异常 · {ex.GetType().Name} · 0x{ex.HResult:X8}");Failed?.Invoke(ex);}stop.Cancel(); }
         finally {
             stop.Cancel();
             try {

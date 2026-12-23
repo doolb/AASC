@@ -226,6 +226,7 @@ public partial class NativeVideoWindow
             Status.Text=RouteNote.Text="WebRTC 启动失败，可重新选择路径后重试。"+error.Message;return;
         }
         if(current!=session||player!=playback||attempt!=generation)return;
+        if(current.Direct)VideoDiagnosticLog.Note("WPF video.start 已完成");
         player.Startup.Start();
         TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct;
         if(current is DirectRemoteSession direct&&direct.Switchable){

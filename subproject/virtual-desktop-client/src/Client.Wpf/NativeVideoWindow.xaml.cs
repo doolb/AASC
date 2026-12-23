@@ -149,6 +149,7 @@ public partial class NativeVideoWindow : Window
         cancelConnect.Visibility=Visibility.Collapsed;
         deviceList?.Disconnect();renderDevices?.Invoke();
         bool failed=finalStatus.StartsWith("播放失败",StringComparison.Ordinal)||finalStatus.StartsWith("连接失败",StringComparison.Ordinal);
+        if(session?.Direct==true)VideoDiagnosticLog.Note($"WPF 断开 · {(failed?"失败":"正常")}");
         Task<bool>? saved=null;
         if(session is DirectRemoteSession original){
             var snapshot=ReadVideo(original,playback);

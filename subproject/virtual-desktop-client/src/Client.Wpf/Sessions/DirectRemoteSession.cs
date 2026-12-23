@@ -33,6 +33,7 @@ internal sealed class DirectRemoteSession : RemoteSession
     private Task? monitor,connection;
     private int disposed,width,height;
     private long bytes,framePackets,slicePackets,idrPackets;
+    private readonly Queue<(byte[] Data,string Field)> pendingVideo=[];
     internal Func<long>? PresentedCount;
     internal VideoDiagnostic SnapshotVideo(long decoded,long presented)
     {
@@ -94,7 +95,10 @@ internal sealed class DirectRemoteSession : RemoteSession
         IPAddress ip=IPAddress.Parse(address);object? computer;
         if(tunnelOptions!=null){
             Status?.Invoke("正在认证原协议 UDP 聚合网关…");
-            tunnel=await OriginalTunnelClient.ConnectAsync(tunnelOptions with {Progress=value=>Status?.Invoke(value)},error=>{if(!stop.IsCancellationRequested)Failed?.Invoke(error);},stop.Token);
+            tunnel=await OriginalTunnelClient.ConnectAsync(tunnelOptions with {
+                Progress=value=>Status?.Invoke(value),
+                Diagnostic=value=>VideoDiagnosticLog.Note(value)
+            },error=>{if(!stop.IsCancellationRequested){VideoDiagnosticLog.Note($"隧道失败 · {error.GetType().Name}");Failed?.Invoke(error);}},stop.Token);
             if(effectiveAccount.Length==0 && !string.IsNullOrWhiteSpace(tunnel.ResolvedAccount))
                 effectiveAccount=tunnel.ResolvedAccount.Trim();
             if(tunnelOptions.ReverseRelay && effectiveAccount.Length>0)activeTunnelAccount=effectiveAccount;
@@ -159,6 +163,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         int defaultFps=tunnel==null?60:30;
         float defaultLimit=tunnel==null?0.17f:defaultMbps<=4?0f:Math.Clamp((defaultMbps-4f)/116f+0.01f,0f,1f);
         startReceiving=()=>{
+            VideoDiagnosticLog.Note($"StartReceiving · {tunnel?.PathLabel??"LAN"}");
             video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);
             var limitProp=user.GetType().GetProperty("DesktopBitrateLimit");
             if(limitProp!=null){if(limitProp.GetValue(user) is float cl&&Math.Abs(cl-defaultLimit)<0.0001f)limitProp.SetValue(user,defaultLimit>0f?0f:0.01f);limitProp.SetValue(user,defaultLimit);}
@@ -169,7 +174,7 @@ internal sealed class DirectRemoteSession : RemoteSession
             bwProp.SetValue(mobile,targetBps);
             RequestKeyframe();
         };
-        monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");
+        monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");VideoDiagnosticLog.Note("原协议四通道已连接");
     }
     private Action? startReceiving;
     private async Task MonitorAsync()
@@ -201,12 +206,21 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(!codec.Contains("264",StringComparison.OrdinalIgnoreCase))throw new NotSupportedException("原生直连当前支持 H.264，宿主返回 "+codec);
         var size=type.GetField("FrameSize")!.GetValue(format)!;width=Dimension(size,"Width");height=Dimension(size,"Height");
         if(width<=0||height<=0||width>16384||height>16384)throw new InvalidDataException("原协议视频尺寸无效");
+        VideoDiagnosticLog.Note($"FormatChanged · {codec} {width}x{height}");
         var bounds=type.GetField("Bounds")!.GetValue(format)!;
         input?.SetBounds(Dimension(bounds,"X"),Dimension(bounds,"Y"),Dimension(bounds,"Width"),Dimension(bounds,"Height"));
         Message?.Invoke(JsonSerializer.SerializeToElement(new{type="video.ready"}));
         Status?.Invoke($"原协议 H.264 {width}×{height}"+(tunnel==null?"":" · "+tunnel.PathLabel));
         // 收到新视频格式后立即补发一次关键帧，避免格式到达前被忽略的首帧导致黑屏。
         RequestKeyframe();
+        lock(gate)
+        {
+            while(pendingVideo.Count>0)
+            {
+                var pending=pendingVideo.Dequeue();
+                PublishVideo(pending.Data,pending.Field);
+            }
+        }
     }
     private void OnVideo(object e,string field)
     {
@@ -214,7 +228,17 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(length<=0||length>32*1024*1024)throw new InvalidDataException("原协议视频包长度无效");
         var data=new byte[length];((Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(data);
         Interlocked.Add(ref bytes,length);
-        if(width<=0||height<=0)return;
+        if(width<=0||height<=0)
+        {
+            lock(gate){if(pendingVideo.Count>=8)pendingVideo.Dequeue();pendingVideo.Enqueue((data,field));}
+            VideoDiagnosticLog.Note($"Video 样本先于格式 · {field} · {length} B");
+            return;
+        }
+        PublishVideo(data,field);
+    }
+    private void PublishVideo(byte[] data,string field)
+    {
+        if(Volatile.Read(ref framePackets)+Volatile.Read(ref slicePackets)==0)VideoDiagnosticLog.Note($"Video 首包 · {field} · {data.Length} B");
         bool idr=AnnexB.HasIdr(data);
         (long Time,long Duration) timing;
         lock(gate)
@@ -277,6 +301,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         stop.Cancel();
         if(connection!=null)try{await connection;}catch(Exception){}
         input?.Dispose();input=null;
+        lock(gate)pendingVideo.Clear();
         foreach(var entry in subscriptions)entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
         subscriptions.Clear();
         await Task.Run(()=>{foreach(var channel in channels)channel.Dispose();channels.Clear();});
