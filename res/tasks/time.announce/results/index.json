@@ -3,17 +3,17 @@
     {
       "instanceId": "728486a7",
       "taskName": "time.announce",
-      "status": "running",
+      "status": "stopped",
       "timestamp": 1790772590280,
       "target": "server",
       "mode": "service",
       "params": {
         "enabled": true,
         "interval": 15,
-        "repeatCount": 3,
-        "repeatDelay": 3
+        "repeatCount": 1,
+        "repeatDelay": 1
       },
-      "stage": "running",
+      "stage": "stopped",
       "progress": 100,
       "taskType": "builtin",
       "builtinId": "time.announce",
