@@ -28,6 +28,7 @@
 - 由于 Linux 使用内存态密钥而 Windows 使用 UserKeySet，现有 PFX 加载增加 Windows `EphemeralKeySet` 回退；同一 `device.pfx/device.pwd` 继续复用，不生成新身份。新包发布到 `artifacts/native-windows-fixed2`。
 - 新日志提示“没有识别提供给安全包的凭证”，说明 Windows Schannel 在 TLS 客户端认证阶段没有拿到可访问私钥；`TlsKeyStorageFlags` 已改为 Windows `UserKeySet | PersistKeySet`，新包发布到 `artifacts/native-windows-fixed3`。现有 PFX/PWD 未修改。
 - 独立使用同一 `device.pfx/device.pwd`、Relay URL 和指纹的 Windows WebSocket 探针已成功 `connected` 并收到 `device.result`；根因确认为 Relay 使用 IP 地址而证书 SAN 为域名时，客户端指纹校验仍错误拒绝 `RemoteCertificateNameMismatch`。指纹模式现允许名称不匹配，发布 `artifacts/native-windows-fixed4`。
+- 直接反射调用截图当前运行目录 `artifacts/native-windows-current/Client.Wpf.dll` 内的 `RelayDirectoryClient.ListAsync`，使用同一 profile、PFX、PWD 和指纹，已成功返回 2 台设备；当前程序集 SHA-256 为 `70888167ADB84E481803BA87332350F9A4126CD5FBE2BA2B002DD9FD074159A3`。因此若界面仍显示旧错误，应先点击“刷新”重新执行查询，或确认状态文本不是上一次失败残留。
 
 ## 2026-12-23 · .NET 10 编译与 Windows x64 发布
 
