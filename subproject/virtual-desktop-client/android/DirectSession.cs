@@ -50,6 +50,7 @@ internal sealed partial class DirectSession : IDisposable
     private MediaCodec? decoder;
     private AudioTrack? audio;
     private InputBridge? input;
+    private object? mobileSettings, userSettingsRef;
     private bool disposed;
     private int renderGeneration;
     private readonly MonotonicVideoTimestamp videoClock = new(System.Diagnostics.Stopwatch.Frequency);
@@ -161,12 +162,17 @@ internal sealed partial class DirectSession : IDisposable
         streamer.GetType().GetMethod("InitializeAsClient")!.Invoke(streamer, new[] { messaging });
         var hmd = mobile.GetType().GetProperty("HmdType")!; hmd.SetValue(mobile, Enum.Parse(hmd.PropertyType, "OculusQuest2"));
         mobile.GetType().GetProperty("UseAnnexB")!.SetValue(mobile, true);
-        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile, 60);
+        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile, tunnel == null ? 60 : 30);
         Listen(video, "FormatChanged", OnFormat);
         Listen(video, "FrameReceived", e => { var metadata = e.GetType().GetField("Metadata")!.GetValue(e)!; var motors = FrameFeedback.Read(metadata); Feedback?.Invoke(motors.Left, motors.Right); OnVideo(e, "Metadata"); });
         Listen(video, "SliceReceived", e => OnVideo(e, "Header"));
         Listen(audioClient, "SampleReceived", OnAudio);
         var encrypt=(bool)Get("EncryptLocalTraffic");
+        // 公网聚合且本机回环未开启原厂局部加密时，自动启用 Audio 通道 64 kbps Opus 实时压缩（WebRTC DTLS 已全程加密），并统计真实音频网络字节。
+        if(tunnel!=null){
+            tunnel.AudioNetworkBytes=payloadReceived;
+            if(!encrypt && tunnel.AudioOpusSupported)tunnel.EnableAudioOpus(true);
+        }
         // 直连与聚合统一走与 WPF 一致的并行 LocalPeer.ConnectAsync 路径，避免绑定固定本地端口。
         using var opening=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         async Task Open(object channel,int port,bool encrypted){
@@ -199,11 +205,12 @@ internal sealed partial class DirectSession : IDisposable
             global::Android.Util.Log.Info("VDLanTest","四路已连接");
         }
 #endif
-        lock (gate) { if (!disposed) input = new InputBridge(data, net, shared, intf, report); }
+        lock (gate) { if (!disposed) { input = new InputBridge(data, net, shared, intf, report); userSettingsRef = userSettings; mobileSettings = mobile; } }
         video.GetType().GetMethod("StartReceiving")!.Invoke(video, null); audioClient.GetType().GetMethod("StartReceiving")!.Invoke(audioClient, null);
-        // 局域网保持 100 Mbps；公网聚合按直达/中转限制带宽，防止 SCTP 队列膨胀拉高延迟。
-        int bandwidth = tunnel == null ? 100_000_000 : tunnel.Relayed ? 8_000_000 : 16_000_000;
-        mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile, bandwidth);
+        // 局域网保持 100 Mbps / 60 fps；公网 UDP 直达默认 6 Mbps / 30 fps，TURN 中转默认 2 Mbps / 30 fps（最低支持 1 Mbps）。
+        int defaultMbps = tunnel == null ? 100 : tunnel.Relayed ? 2 : 6;
+        int defaultFps = tunnel == null ? 60 : 30;
+        ApplyStreamQuality(userSettings, mobile, defaultMbps, defaultFps, lanDefault: tunnel == null);
         var messageType = net.GetType("VirtualDesktop.Net.MessageType")!; var message = net.GetType("VirtualDesktop.Net.NetMessage")!;
         void Keyframe() { var request = message.GetMethod("CreateOutgoing", new[] { messageType })!.Invoke(null, new[] { Enum.Parse(messageType, "ForceKeyFrame") })!; message.GetMethod("SendTo")!.Invoke(request, new[] { messaging }); }
 #if VD_TEST_PROFILE
@@ -215,7 +222,8 @@ internal sealed partial class DirectSession : IDisposable
         {
             await Task.Delay(TimeSpan.FromSeconds(1),stop.Token);
             if(startup.Expired() is {} reason)throw new TimeoutException(reason);
-            if(++ticks%10==0)Keyframe();
+            // 公网 SCTP 为可靠有序通道不会丢 H.264 帧，取消每 10 秒强刷 IDR 避免周期性大突发尖峰。
+            if(tunnel == null && ++ticks%10==0)Keyframe();
         }
 #if VD_TEST_PROFILE
         if(LanTest&&!stop.IsCancellationRequested)TraceLan("视频断开",new EndOfStreamException());
@@ -373,7 +381,8 @@ internal sealed partial class DirectSession : IDisposable
 #endif
             return;
         }
-        payloadReceived(length);
+        // 局域网直连统计 PCM 有效载荷；公网聚合已通过 tunnel.AudioNetworkBytes 统计真实压缩音频网络字节，避免码率虚高 +1.54 Mbps。
+        if(tunnel==null)payloadReceived(length);
         var bytes = new byte[length]; Marshal.Copy(data, bytes, 0, length);
         lock (gate)
         {
@@ -411,6 +420,7 @@ internal sealed partial class DirectSession : IDisposable
             ReportVideoTiming();
             ownedChannels = channels.ToArray(); channels.Clear();
             ownedInput = input; input = null;
+            mobileSettings = null; userSettingsRef = null;
             rendering.Stop(decoder);
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose(); decoder = null;
             audio?.Stop(); audio?.Release(); audio?.Dispose(); audio = null;
@@ -426,6 +436,46 @@ internal sealed partial class DirectSession : IDisposable
                 if (tunnel != null) await tunnel.DisposeAsync();
             }finally{tunnelOptions?.Certificate.Dispose();}
         });
+    }
+
+    /// <summary>会话中实时调整原协议桌面码率（1..100 Mbps）与帧率（30/60 fps），无需重连。</summary>
+    public bool SetStreamQuality(int bitrateMbps, int framerate)
+    {
+        object? userObj, mobileObj;
+        lock (gate)
+        {
+            if (disposed || userSettingsRef == null || mobileSettings == null) return false;
+            userObj = userSettingsRef;
+            mobileObj = mobileSettings;
+        }
+        ApplyStreamQuality(userObj, mobileObj, bitrateMbps, framerate, lanDefault: false);
+        return true;
+    }
+
+    private static void ApplyStreamQuality(object userObj, object mobileObj, int bitrateMbps, int framerate, bool lanDefault)
+    {
+        int clampedMbps = Math.Clamp(bitrateMbps, 1, 100);
+        int clampedFps = framerate >= 60 ? 60 : 30;
+        int bps = clampedMbps * 1_000_000;
+        // Virtual Desktop 桌面码率 = Math.Min(MeasuredBandwidth, GetDesktopBitrate(OculusQuest2, DesktopBitrateLimit))
+        // 线性曲线：0.00 -> 4 Mbps，1.00 -> 120 Mbps；<=4 Mbps 时 Limit 置 0 由 MeasuredBandwidth 精确压低至最低 1 Mbps。
+        float limit = lanDefault ? 0.17f : clampedMbps <= 4 ? 0f : Math.Clamp((clampedMbps - 4f) / 116f + 0.01f, 0f, 1f);
+        var limitProp = userObj.GetType().GetProperty("DesktopBitrateLimit");
+        if (limitProp != null)
+        {
+            if (limitProp.GetValue(userObj) is float curLim && Math.Abs(curLim - limit) < 0.0001f)
+                limitProp.SetValue(userObj, limit > 0f ? 0f : 0.01f);
+            limitProp.SetValue(userObj, limit);
+        }
+        mobileObj.GetType().GetProperty("DesktopFramerate")?.SetValue(mobileObj, clampedFps);
+        var bwProp = mobileObj.GetType().GetProperty("MeasuredBandwidth");
+        if (bwProp != null)
+        {
+            // 单例上次若已为同一值，先置 0 再设目标值确保触发 OnPropertyChanged 通知宿主重新生效。
+            if (bwProp.GetValue(mobileObj) is int curBw && curBw == bps)
+                bwProp.SetValue(mobileObj, 0);
+            bwProp.SetValue(mobileObj, bps);
+        }
     }
 
     public bool ViewOnly {get;set;}

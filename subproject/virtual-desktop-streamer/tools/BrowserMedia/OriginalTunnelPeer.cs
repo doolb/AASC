@@ -1,8 +1,11 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading.Channels;
 using Aasc.Streamer.Plugin.RemoteGamepad;
+using Concentus;
+using Concentus.Enums;
 using SIPSorcery.Net;
 
 namespace Aasc.Streamer.BrowserMedia;
@@ -105,7 +108,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
         lock(gate) {if(channels.ContainsKey(channel.label)){Fail("duplicate_original_channel");return;}channels.Add(channel.label,state);}
         channel.onmessage+=(_,protocol,data)=>{
             if(stop.IsCancellationRequested)return;
-            bool open=state.Name.HasValue && !state.Ready && data.Length==1 && data[0]==3;
+            bool open=state.Name.HasValue && !state.Ready && data.Length==1 && (data[0]==3 || (state.Name==OriginalChannel.Audio && data[0]==6));
             if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || data.Length<1 || data.Length>MaxFrame || (!state.Ready && !open) || !state.Input.Writer.TryWrite(data))Fail("invalid_or_overflow_original_frame");
         };
         channel.onclose+=()=>{if(!stop.IsCancellationRequested)Fail("original_channel_closed");};
@@ -137,9 +140,11 @@ internal sealed class OriginalTunnelPeer : IDisposable
     {
         try {
             if(state.Name.HasValue){
-                // 客户端实际需要 TCP 时才请求；发现和 hello 不依赖四路 TCP 预先监听。
+                // 客户端实际需要 TCP 时才请求；发现和 hello 不依赖四路 TCP 预先监听。Audio 通道支持 OPEN_OPUS(6) 启用 64 kbps Opus 压缩。
                 byte[] command=await state.Input.Reader.ReadAsync(stop.Token);
-                if(command.Length!=1 || command[0]!=3)throw new InvalidDataException("original_open_required");
+                bool opusOpen=state.Name==OriginalChannel.Audio && command.Length==1 && command[0]==6;
+                if(!opusOpen && (command.Length!=1 || command[0]!=3))throw new InvalidDataException("original_open_required");
+                if(opusOpen)state.AudioOpus=new AudioOpusStreamEncoder();
                 await tunnel.OpenAsync(state.Name.Value);
             }
             state.Ready=true;
@@ -166,16 +171,34 @@ internal sealed class OriginalTunnelPeer : IDisposable
         if(data.Length!=1 || data[0]!=2)await state.OutboundReady.Task.WaitAsync(stop.Token);
         await state.Sending.WaitAsync(stop.Token);
         try {
-            long deadline=Environment.TickCount64+10000;
-            // Video 通道收紧至 64 KiB 防止画面变化突发造成数百毫秒 SCTP 排队；控制/音频/RTT 探针保留 256 KiB 不受视频反压阻塞。
-            ulong maxBuffered=name==OriginalChannel.Video?65536UL:262144UL;
-            while(state.Channel.bufferedAmount>maxBuffered) {
-                if(Environment.TickCount64>=deadline){Fail("original_channel_backpressure");throw new TimeoutException("original_channel_backpressure");}
-                await Task.Delay(1,stop.Token);
+            // Audio 通道启用 Opus 压缩时：将原厂 [Int32 len][PCM] 压缩为 10 ms / 64 kbps Opus 帧（type=6）与静音合并帧（type=7）。
+            if(name==OriginalChannel.Audio && state.AudioOpus!=null && !(data.Length==1 && data[0]==2)) {
+                if(data.Length==1 && data[0]==1) {
+                    if(state.AudioOpus.FlushSilence() is {} silence)await SendFrameLockedAsync(name,state,silence);
+                    await SendFrameLockedAsync(name,state,data);
+                } else if(data.Length>1 && data[0]==0) {
+                    foreach(var packet in state.AudioOpus.EncodeTcpChunk(data.AsSpan(1)))
+                        await SendFrameLockedAsync(name,state,packet);
+                } else {
+                    throw new InvalidDataException("invalid_audio_tunnel_frame");
+                }
+                return;
             }
-            if(state.Channel.readyState!=RTCDataChannelState.open){Fail("original_channel_closed");throw new InvalidOperationException("original_channel_closed");}
-            state.Channel.send(data,0,data.Length);
+            await SendFrameLockedAsync(name,state,data);
         } finally {state.Sending.Release();}
+    }
+
+    private async Task SendFrameLockedAsync(OriginalChannel? name,ChannelState state,byte[] data)
+    {
+        long deadline=Environment.TickCount64+10000;
+        // Video 通道收紧至 64 KiB 防止画面变化突发造成数百毫秒 SCTP 排队；控制/音频/RTT 探针保留 256 KiB 不受视频反压阻塞。
+        ulong maxBuffered=name==OriginalChannel.Video?65536UL:262144UL;
+        while(state.Channel.bufferedAmount>maxBuffered) {
+            if(Environment.TickCount64>=deadline){Fail("original_channel_backpressure");throw new TimeoutException("original_channel_backpressure");}
+            await Task.Delay(1,stop.Token);
+        }
+        if(state.Channel.readyState!=RTCDataChannelState.open){Fail("original_channel_closed");throw new InvalidOperationException("original_channel_closed");}
+        state.Channel.send(data,0,data.Length);
     }
 
     private void Fail(string error)
@@ -193,7 +216,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
     {
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
         stop.Cancel();peer.Close("original_stopped");tunnel.Dispose();
-        lock(gate)foreach(var channel in channels.Values)channel.Input.Writer.TryComplete();
+        lock(gate)foreach(var channel in channels.Values){channel.Input.Writer.TryComplete();channel.AudioOpus?.Dispose();}
     }
     private sealed class ChannelState(RTCDataChannel channel,OriginalChannel? name)
     {
@@ -202,7 +225,79 @@ internal sealed class OriginalTunnelPeer : IDisposable
         internal readonly Channel<byte[]> Input=System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(QueueDepth){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
         internal readonly SemaphoreSlim Sending=new(1,1);
         internal readonly TaskCompletionSource OutboundReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal AudioOpusStreamEncoder? AudioOpus;
         internal volatile bool Ready;
         internal int Started;
+    }
+
+    /// <summary>将原协议 38840 TCP 字节流（[Int32 len][48kHz 双声道 16-bit PCM]）实时压缩为 10 ms / 64 kbps Opus 帧与静音合并帧。</summary>
+    private sealed class AudioOpusStreamEncoder : IDisposable
+    {
+        private const int FrameBytes=1920, FrameSamples=480, MaxSilenceBatch=5;
+        private readonly IOpusEncoder encoder;
+        private readonly byte[] header=new byte[4];
+        private readonly byte[] pcm=new byte[FrameBytes];
+        private readonly short[] samples=new short[FrameSamples*2];
+        private readonly byte[] encoded=new byte[1024];
+        private int headerPos,remainingPayload,pcmPos,pendingSilence;
+
+        internal AudioOpusStreamEncoder()
+        {
+            OpusCodecFactory.AttemptToUseNativeLibrary=false;
+            encoder=OpusCodecFactory.CreateEncoder(48000,2,OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY);
+            encoder.Bitrate=64000;
+            encoder.Complexity=5;
+            encoder.UseVBR=true;
+        }
+
+        internal List<byte[]> EncodeTcpChunk(ReadOnlySpan<byte> chunk)
+        {
+            var output=new List<byte[]>(4);
+            while(!chunk.IsEmpty) {
+                if(remainingPayload==0) {
+                    int need=4-headerPos;
+                    int take=Math.Min(need,chunk.Length);
+                    chunk[..take].CopyTo(header.AsSpan(headerPos));
+                    headerPos+=take;chunk=chunk[take..];
+                    if(headerPos<4)break;
+                    headerPos=0;
+                    int len=BinaryPrimitives.ReadInt32LittleEndian(header);
+                    if(len<=0 || len>65536 || (len&3)!=0)throw new InvalidDataException("invalid_audio_pcm_header");
+                    remainingPayload=len;
+                }
+                int payTake=Math.Min(remainingPayload,chunk.Length);
+                var paySpan=chunk[..payTake];
+                chunk=chunk[payTake..];
+                remainingPayload-=payTake;
+                while(!paySpan.IsEmpty) {
+                    int copy=Math.Min(FrameBytes-pcmPos,paySpan.Length);
+                    paySpan[..copy].CopyTo(pcm.AsSpan(pcmPos));
+                    pcmPos+=copy;paySpan=paySpan[copy..];
+                    if(pcmPos<FrameBytes)continue;
+                    pcmPos=0;
+                    if(pcm.AsSpan().IndexOfAnyExcept((byte)0)<0) {
+                        pendingSilence++;
+                        if(pendingSilence>=MaxSilenceBatch) { output.Add([7,(byte)pendingSilence]); pendingSilence=0; }
+                    } else {
+                        if(pendingSilence>0) { output.Add([7,(byte)pendingSilence]); pendingSilence=0; }
+                        for(int i=0;i<samples.Length;i++)samples[i]=BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i*2));
+                        int n=encoder.Encode(samples,FrameSamples,encoded,encoded.Length);
+                        var frame=new byte[n+1];frame[0]=6;Buffer.BlockCopy(encoded,0,frame,1,n);
+                        output.Add(frame);
+                    }
+                }
+            }
+            return output;
+        }
+
+        internal byte[]? FlushSilence()
+        {
+            if(pendingSilence<=0)return null;
+            byte count=(byte)Math.Min(pendingSilence,255);
+            pendingSilence=0;
+            return [7,count];
+        }
+
+        public void Dispose()=>(encoder as IDisposable)?.Dispose();
     }
 }

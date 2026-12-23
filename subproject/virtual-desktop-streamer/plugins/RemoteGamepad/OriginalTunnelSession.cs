@@ -15,7 +15,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 
         internal static OriginalTunnelSession Start(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stun,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false)
         {
-            if(!MediaLease.Gate.Wait(0))throw new InvalidOperationException("media_busy");
+            // 移动网直达回退 TURN 或切网重连时，前序工作进程退出释放租约可能耗时数百毫秒，给予最多 2 秒有界等待避免误拒。
+            if(!MediaLease.Gate.Wait(2000,token))throw new InvalidOperationException("media_busy");
             try {return new OriginalTunnelSession(WebRtcBridge.CreateOriginal(executable,address,reply,token,stun,udpPort,turnConfig,controller,allowRelayStun));}
             catch {MediaLease.Gate.Release();throw;}
         }

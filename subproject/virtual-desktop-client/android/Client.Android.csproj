@@ -58,8 +58,10 @@
     <Compile Include="../src/Shared/MonotonicVideoTimestamp.cs" Link="MonotonicVideoTimestamp.cs" />
     <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
+    <PackageReference Include="Concentus" Version="2.2.3" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
     <None Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)concentus/2.2.3/LICENSE" Link="licenses/Concentus-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <VendorAssembly Include="$(VendorAssembliesDir)/VirtualDesktop.Net.dll;$(VendorAssembliesDir)/VirtualDesktop.Interfaces.dll;$(VendorAssembliesDir)/VirtualDesktop.Core.dll;$(VendorAssembliesDir)/VirtualDesktop.Mobile.Shared.dll;$(VendorAssembliesDir)/Xenko*.dll;$(VendorAssembliesDir)/Xamarin*.dll;$(VendorAssembliesDir)/OpenTK-1.1.dll;$(VendorAssembliesDir)/K4os*.dll;$(VendorAssembliesDir)/Newtonsoft.Json.dll;$(VendorAssembliesDir)/SmartAssembly.Attributes.dll;$(VendorAssembliesDir)/Microsoft.Experimental.Collections.dll" />
     <AndroidAsset Include="@(VendorAssembly)"><Link>vdassemblies/%(Filename)%(Extension)</Link></AndroidAsset>
   </ItemGroup>

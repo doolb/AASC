@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
@@ -5,10 +6,12 @@ using System.Net.Sockets;
 using System.Net.Security;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Concentus;
 using SIPSorcery.Net;
 
 namespace VirtualDesktopClient.Shared;
@@ -80,7 +83,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private bool tcpFallback;
     private long lastGrant;
     private long tunnelRttMs=-1;
-    private bool rttProbeSupported;
+    private bool rttProbeSupported,audioOpusSupported;
+    private volatile bool audioOpusEnabled;
     private string stage="初始化";
     private readonly long createdAt=Environment.TickCount64;
     private string transport="";
@@ -106,6 +110,12 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     internal int DiscoveryPort=>((IPEndPoint)discovery.Client.LocalEndPoint!).Port;
     /// <summary>经真实 WebRTC 媒体隧道测得的双向往返延迟（毫秒），未就绪或旧宿主不支持时为空。</summary>
     internal long? TunnelRttMs { get { long v=Interlocked.Read(ref tunnelRttMs); return v>=0?v:null; } }
+    /// <summary>宿主网关是否支持 Audio 通道 64 kbps Opus 实时压缩。</summary>
+    internal bool AudioOpusSupported => audioOpusSupported;
+    /// <summary>仅当宿主支持且未开启原厂局部加密时启用 Audio Opus 压缩；须在连接本地 Audio 端口前调用。</summary>
+    internal void EnableAudioOpus(bool enabled) => audioOpusEnabled = enabled && audioOpusSupported;
+    /// <summary>收到音频网络载荷时的真实字节回调，供界面统计真实公网码率。</summary>
+    internal Action<int>? AudioNetworkBytes { get; set; }
     /// <summary>宿主在完成端到端 mTLS 与 Relay 短期授权验签后可选下发的原厂 Streamer 账户名。</summary>
     internal string? ResolvedAccount { get; private set; }
     internal int Port(string name)=>((IPEndPoint)streams[name].Listener!.LocalEndpoint).Port;
@@ -146,8 +156,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 await session.DisposeAsync();
                 string next=current==Attempt.Turn?"直达超时，尝试授权中转":"UDP 中转超时，尝试 TCP 中转";
                 options.Diagnostic?.Invoke(next);options.Progress?.Invoke(next);
-                // 先回收旧的信令和独占工作组件，再使用新挑战建立下一次独立连接。
-                await Task.Delay(400,cancel);
+                // 先回收旧的信令和独占工作组件，留足 Windows 宿主进程退出与租约释放窗口后再建立下一次独立连接。
+                await Task.Delay(800,cancel);
             } catch {await session.DisposeAsync();throw;}
         }
     }
@@ -290,6 +300,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             if(text.Length is >=1 and <=128 && !text.Any(char.IsControl))ResolvedAccount=text;
         }
         rttProbeSupported=root.TryGetProperty("rttProbe",out var probe) && probe.ValueKind==JsonValueKind.True;
+        audioOpusSupported=root.TryGetProperty("audioOpus",out var opus) && opus.ValueKind==JsonValueKind.True;
     }
 
     private void RegisterChannel(RTCDataChannel channel)
@@ -342,7 +353,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         lock(state.Gate){if(stop.IsCancellationRequested)throw new OperationCanceledException(stop.Token);state.Client=client;}
         if(client.Client.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address))throw new IOException("原协议本机连接来源无效");
         var channel=await state.Channel.Task.WaitAsync(stop.Token);
-        await WaitOpen(channel,stop.Token);await SendChannel(state,new byte[]{3});
+        await WaitOpen(channel,stop.Token);
+        bool useAudioOpus=state.Name=="Audio" && audioOpusEnabled;
+        await SendChannel(state,new byte[]{(byte)(useAudioOpus?6:3)});
         await state.Ready.Task.WaitAsync(TimeSpan.FromSeconds(15),stop.Token);
         using var stream=client.GetStream();
         using var tcpCancel=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
@@ -357,13 +370,42 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             }catch(Exception){tcpCancel.Cancel();throw;}
         }
         async Task ReceiveRemote(){
+            IOpusDecoder? opusDecoder=null;
+            short[]? pcmShorts=null;
+            byte[]? pcmPacket=null;
+            byte[]? silencePacket=null;
             try{
+                if(useAudioOpus){
+                    OpusCodecFactory.AttemptToUseNativeLibrary=false;
+                    opusDecoder=OpusCodecFactory.CreateDecoder(48000,2);
+                    pcmShorts=new short[960*2];
+                    pcmPacket=new byte[4+pcmShorts.Length*2];
+                    silencePacket=new byte[4+1920];
+                    BinaryPrimitives.WriteInt32LittleEndian(silencePacket.AsSpan(0,4),1920);
+                }
                 await foreach(var frame in state.Inbound.Reader.ReadAllAsync(tcpCancel.Token)){
                     if(frame[0]==1 && frame.Length==1){client.Client.Shutdown(SocketShutdown.Send);return;}
+                    if(useAudioOpus && frame[0]==6 && frame.Length>1){
+                        AudioNetworkBytes?.Invoke(frame.Length-1);
+                        int samples=opusDecoder!.Decode(frame.AsSpan(1),pcmShorts!,960,false);
+                        int pcmBytes=samples*4;
+                        if(pcmBytes<=0 || pcmBytes+4>pcmPacket!.Length)throw new IOException("原协议音频 Opus 解码长度无效");
+                        BinaryPrimitives.WriteInt32LittleEndian(pcmPacket.AsSpan(0,4),pcmBytes);
+                        MemoryMarshal.AsBytes(pcmShorts.AsSpan(0,samples*2)).CopyTo(pcmPacket.AsSpan(4,pcmBytes));
+                        await stream.WriteAsync(pcmPacket.AsMemory(0,4+pcmBytes),tcpCancel.Token);
+                        continue;
+                    }
+                    if(useAudioOpus && frame[0]==7 && frame.Length==2 && frame[1]>0){
+                        AudioNetworkBytes?.Invoke(2);
+                        for(int i=0;i<frame[1];i++)await stream.WriteAsync(silencePacket!,tcpCancel.Token);
+                        continue;
+                    }
                     if(frame[0]!=0 || frame.Length==1)throw new IOException("原协议 TCP 通道消息无效");
+                    if(state.Name=="Audio")AudioNetworkBytes?.Invoke(frame.Length-1);
                     await stream.WriteAsync(frame.AsMemory(1),tcpCancel.Token);
                 }
             }catch(Exception){tcpCancel.Cancel();throw;}
+            finally{(opusDecoder as IDisposable)?.Dispose();}
         }
         await Task.WhenAll(SendLocal(),ReceiveRemote());
     }
@@ -461,14 +503,25 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                     break;
                 case "rtc.error":case "operation.error":
                     string? code=root.TryGetProperty("error",out var detail)&&detail.ValueKind==JsonValueKind.String?detail.GetString():null;
+                    string? extra=root.TryGetProperty("data",out var extraProp)&&extraProp.ValueKind==JsonValueKind.String?extraProp.GetString():null;
+                    // 移动网对称 NAT 下宿主机可能先一步判定直达 ICE 失败；协商期若允许回退则转为 IceTimeout 自动切 TURN，不直接报错中断。
+                    if(Volatile.Read(ref phase)==0 && attempt==Attempt.Direct && CanFallback && answered.Task.IsCompletedSuccessfully && code=="original_ice_disconnected")
+                        throw new IceTimeout("宿主直达 ICE 协商失败");
                     string reason=code switch {
                         "original_ice_disconnected"=>"ICE 连接中断",
                         "original_not_authorized"=>"未获授权",
                         "original_worker_stopped"=>"聚合工作进程已停止",
-                        "original_start_failed"=>"聚合工作进程启动失败",
+                        "original_start_failed"=>extra=="media_busy"?"宿主上一会话正在释放，请稍后重试":"聚合工作进程启动失败",
                         "native_session_active"=>"宿主已有活动会话",
-                        "InvalidDataException" or "InvalidOperationException" or "SocketException" or "WebSocketException" or "ArgumentException" or "IOException" or "NullReferenceException" or "TimeoutException" or "FormatException" or "TaskCanceledException" or "JsonException"=>code,
-                        _=>"协商失败"
+                        "original_already_started"=>"宿主已有聚合会话",
+                        "original_channel_backpressure"=>"媒体通道发送积压超时",
+                        "original_channel_failed"=>"媒体通道异常中断",
+                        "original_channel_closed"=>"媒体通道已关闭",
+                        "invalid_or_overflow_original_frame"=>"媒体帧超限或溢出",
+                        "original_signal_failed"=>"信令转发失败",
+                        "rtc_stale_session"=>"会话已过期",
+                        "HttpRequestException" or "InvalidDataException" or "InvalidOperationException" or "SocketException" or "WebSocketException" or "ArgumentException" or "IOException" or "NullReferenceException" or "TimeoutException" or "FormatException" or "TaskCanceledException" or "JsonException"=>code,
+                        _=>!string.IsNullOrEmpty(code) && code.Length<=48 && code.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')?"协商失败（"+code+"）":"协商失败"
                     };
                     throw new IOException("原协议聚合连接被宿主拒绝："+reason);
                 case "original.stopped":throw new IOException("原协议聚合会话已停止");

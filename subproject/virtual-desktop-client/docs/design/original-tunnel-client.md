@@ -81,13 +81,21 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
 6. **Android 与 WPF 统一回环发现与四通道握手**：聚合隧道建立后，Android `DirectSession` 与 WPF `DirectRemoteSession` 均统一使用 `LocalDiscovery.FindAsync(net, IPAddress.Loopback, token, tunnel.DiscoveryPort, cancel)` 与 `LocalPeer.ConnectAsync`，不再在 Android 聚合分支调用会强绑 38850、启用广播和枚举 IPv6 多播的原厂 `ComputerDiscoveryClient.FindComputersAsync()`（在 4G/5G 移动网络下会因 `SocketException` 静默返回空列表导致“未找到 Streamer”）。`LocalDiscovery.FindAsync` 在目标为回环地址时显式绑定 `127.0.0.1:0` 并在总超时窗口内有限次重发（0s / 1.5s / 3s），聚合 `hello` UDP 同样显式绑定 `127.0.0.1:0`，确保跨外网 TURN 延迟和 Android 多网卡环境下源地址与可达性可靠。
 7. **公网高突发缓冲、SCTP 低延迟调优、Android 低延迟硬解、ICE 快速失败回退与真实错误透出**：
    - `OriginalTunnelClient` 按通道类别配置有界入站缓冲（`Video=2048`、`Audio=512`、其余控制通道 `256`）并为本机回环 TCP（含 `LocalPeer`）全部开启 `NoDelay = true`；在首个 DataChannel 注册/打开时对 SIPSorcery `SctpDataSender` 执行一次性低延迟参数调优（`_burstPeriodMilliseconds=2 ms`、`_rtoMinimumMilliseconds=200 ms`、`_rtoInitialMilliseconds=400 ms`、初始 `_congestionWindow=64 KiB`）；出站背压水位收敛至 `256 KiB`、保留 `10s` 超时与 `1 ms` 轮询，兼顾抗突发断流与低排队延迟。
-   - `DirectSession` / `DirectRemoteSession` 区分局域网直连（`MeasuredBandwidth = 100 Mbps`）与公网聚合（UDP 直达 `16 Mbps`、TURN 中转 `8 Mbps`），避免公网 SCTP 拥塞缓冲膨胀。
+   - `DirectSession` / `DirectRemoteSession` 区分局域网直连（`MeasuredBandwidth = 100 Mbps`、`DesktopBitrateLimit = 0.17f`、`DesktopFramerate = 60`）与公网聚合（UDP 直达默认 `6 Mbps / 30 fps`、TURN 中转默认 `2 Mbps / 30 fps`，最低支持 `1 Mbps / 30 fps`），从源头压低画面剧烈变化时的关键帧与突发帧体积；公网聚合模式下取消每 10 秒周期性 `ForceKeyFrame()`（仅保留首帧请求，避免可靠有序 SCTP 周期性百 KB 突发）。Android「控制中心 → 画面 / 声音」在聚合模式下提供 `1M / 2M / 4M / 6M / 10M (30fps)` 与 `12M (60fps)` 实时切档，无需重连即时生效。
    - Android `DirectSession` 配置 `MediaCodec` 时设置 `MediaFormat.KeyPriority = 0`（实时优先级），在 Android 11+ 且解码器声明支持 `FeatureLowLatency` 时开启 `MediaFormat.KeyLowLatency = 1`（配置失败自动 `Reset()` 回退标准配置），减少硬件多帧重排缓冲；`OnVideo` 在完整读完当前帧载荷（`Stream.ReadExactly`）之后、紧邻 `QueueInputBuffer` 时采集单调时间戳，确保“解码”耗时纯粹反映硬件解码时间而非混入帧体网络接收等待；`RenderAsync` 收到帧入队信号后在 25 ms 活跃窗口内使用 `1 ms` 短等待并排空所有就绪输出帧，空闲时再回到 `5 ms`。
-   - 在协商阶段（`phase == 0`）若直达 ICE 提前进入 `failed` 且允许回退 TURN，与超时一致触发 TURN 回退。
+   - 在协商阶段（`phase == 0`）若直达 ICE 提前进入 `failed`、或宿主先发回 `rtc.error: original_ice_disconnected` 且允许回退 TURN，均与超时一致触发 TURN 回退（回退前清理等待 `800 ms`），并细化全部宿主拒绝错误码展示，不再将具体故障折叠成“协商失败”。
    - Android `DirectSession` 记录聚合断连或接收回调产生的真实异常，在 `RunAsync` 结束时优先透出，不再被 `stop.Cancel()` 触发的 `A task was canceled.` 掩盖。
 8. **APK 实时帧延迟、网络 RTT、编码与解码指标展示**：
    - `OriginalTunnelClient` 在已就绪的 `Discovery` 通道每秒发送 9 字节 Ping（`type=4` + 8 字节单调时间戳），收到宿主 9 字节 Pong（`type=5`）后以本机单调时钟计算真实媒体隧道往返延迟 `TunnelRttMs`。
    - Android `DirectSession` 读取原协议 `FrameMetadata.EncodeTime` 上报宿主编码耗时，并通过 `PerformanceMonitor` 聚合 1 秒窗口均值；`MainActivity` 底部状态栏直观展示估算 **帧延迟（编码 + 单向网络 RTT/2 + 解码）**、**编码/网络/解码分项**、**网络 RTT**、**帧率** 与 **码率**（不跨机相减时间戳）。
+9. **原协议音频 Opus 64 kbps 解码与真实网络码率统计**：
+   - `OriginalTunnelClient` 解析 `gateway.ready.audioOpus`；`DirectSession` 与 `DirectRemoteSession` 在 `!EncryptLocalTraffic && tunnel.AudioOpusSupported` 时自动调用 `tunnel.EnableAudioOpus(true)`，以 `OPEN_OPUS(6)` 开通音频压缩通道并用纯托管 `Concentus 2.2.3` 将 10 ms Opus 包与 `[7, count]` 静音帧还原为原厂 `[Int32 1920][PCM]` 写给本机 `NetAudioClient`；加密流量或旧宿主自动回退透传。
+   - 公网聚合模式下底部码率统计音频的真实网络压缩字节数，不再将解压后的 `1.54 Mbps` PCM 重复计入网络码率。
+10. **WPF 公网播放首帧与窗口句柄可靠初始化**：
+    - `NativeVideoWindow.StartVideoAsync` 切入原本折叠的 `WorkspacePanel` 后对窗口执行 `UpdateLayout()`，并确保 `D3D11VideoHost.VideoHandle != 0`（必要时等待一次 `DispatcherPriority.Render` 渲染调度）再创建 `NativePlayback`；连接失败原因同步刷新到 `PublicRelayStatus`。
+    - `DirectRemoteSession` 回环 `hello` 显式绑定 `127.0.0.1:0`；收到 `OnFormat` 后自动补发一次 `RequestKeyframe()`，且 `MonitorAsync` 在开始接收后每 2 秒补发关键帧请求，直到实际呈现首帧，以缓解公网延迟或切换码率后丢失首帧的问题；WPF `Metrics` 同步展示公网隧道 RTT。
 
 ### WPF 公网首帧诊断
 断开后工作台保留失败原因，清空历史速率。公网隧道视频负载、协议整帧与切片、IDR、解码输出、呈现分别计数。首帧恢复以实际呈现为准。仅在本机保存有界的阶段记录，排除凭据、地址、原始载荷和异常原文。
+
+Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视频处理接口不完整时仍需 Windows 对照实测。

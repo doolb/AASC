@@ -182,6 +182,8 @@ public partial class NativeVideoWindow : Window
         VideoPlaceholder.Text=failed?finalStatus:"已断开连接，请返回设备重新连接";
         if(saved!=null && failed)
             Metrics.Text=await saved?"诊断日志："+VideoDiagnosticLog.FilePath:"诊断日志写入失败，请保留上方错误提示";
+        if(PublicRelayPanel.Visibility==Visibility.Visible||finalStatus.StartsWith("连接失败",StringComparison.Ordinal)||finalStatus.StartsWith("播放失败",StringComparison.Ordinal))
+            PublicRelayStatus.Text=finalStatus;
     }
     private async void Send(object value)
     {
@@ -231,7 +233,8 @@ public partial class NativeVideoWindow : Window
         }
         if(now-metricsTime>=1000){
             UpdateReceiverQuality(session as PluginRemoteSession);
-            double seconds=(now-metricsTime)/1000d;long generated=Interlocked.Read(ref playback.GeneratedFrames);Metrics.Text=$"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms） · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;
+            string rttSuffix=session is DirectRemoteSession direct && direct.TunnelRttMs is {} rtt?$" · 网络 RTT {rtt} ms":"";
+            double seconds=(now-metricsTime)/1000d;long generated=Interlocked.Read(ref playback.GeneratedFrames);Metrics.Text=$"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms）{rttSuffix} · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;
             if(session is DirectRemoteSession original){
                 var snapshot=ReadVideo(original,playback);
                 Metrics.Text+=Environment.NewLine+snapshot.Summary;

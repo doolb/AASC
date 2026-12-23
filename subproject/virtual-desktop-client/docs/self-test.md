@@ -792,3 +792,6 @@ Chromium 串行复测使用宿主当前部署页，禁用剪贴板和设置命�
 
 ## 2026-12-23 WPF 原协议黑屏
 运行 `npm run test:native` 验证首帧重试、诊断快照、文件轮换与不可写路径。运行 `npm run test:protocol -- artifacts/direct-protocol` 核对依赖。Windows 实机需分别检查公网直达和 TURN，首帧后停止重试，停止或断开后清除旧指标，失败时展示原因和日志位置。
+
+## 2026-12-23 Wine 11.17 原生回放
+隔离前缀、Xvnc、Intel HD 610、文泉驿字体别名。实测诊断 ZIP 默认界面可打开，--direct-test 指向无宿主的 127.0.0.1 时按预期报告未发现 Streamer，video.log 记录 Failed。--inwindow-enhancement-probe 关闭增强，960×540、30 FPS、H.264 fMP4 两次分别投喂 174 和 19 帧，均未呈现。跟踪确认 d3d11_video_device_CreateVideoProcessorEnumerator 为 stub，HRESULT 0x80004001。未接入公网宿主。

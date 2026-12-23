@@ -7,6 +7,12 @@
 
 ### 独立「连接公网」页签与手机扫码自动绑定（Phase 3）
 
+- ✅ [2026-12-23] 修复移动网「原协议被宿主拒绝」、修复 WPF 外网无画面并接入音频 64 kbps Opus 实时解压与真实网络码率统计：
+  - 改动：`src/Shared/OriginalTunnelClient.cs`（协商期直达收到宿主 `original_ice_disconnected` 时自动转 `IceTimeout` 回退 TURN、回退等待延至 `800 ms`、细化全部宿主拒绝错误码；解析 `audioOpus` 并在 `Audio` 通道 `OPEN_OPUS(6)` 下使用 `Concentus 2.2.3` 解码 10 ms Opus 帧与 `[7, count]` 静音帧还原原厂 `[Int32 1920][PCM]`）、`android/{Client.Android.csproj,DirectSession.cs}`、`src/Client.Wpf/{Sessions/DirectRemoteSession.cs,NativeVideoWindow.Ui.cs,NativeVideoWindow.xaml.cs}`（`StartVideoAsync` 对窗口 `UpdateLayout()` 并确认 `video.VideoHandle != 0` 后再初始化 `NativePlayback`；回环 `hello` 绑定 `127.0.0.1:0`；`OnFormat` 与首帧未到达前每 2 秒自动补发 `RequestKeyframe()`；`Metrics` 显示公网 RTT 且公网页签同步显示失败原因；聚合模式按压缩后真实音频字节统计码率不再虚高 +1.54 Mbps）、`../virtual-desktop-relay/tests/OriginalPluginInterop/OriginalPluginInterop.csproj`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke`（`--local` 与 `192.168.1.61`）、`PluginSessionSmoke`、`OriginalPluginInterop` 构建全项通过；重编非 AOT `arm64` Android APK（`31,939,397` B，SHA-256 `c2b7973a5679313c...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误）与 `Client.Wpf`（`Client.Wpf.dll` `785,920` B，SHA-256 `38ba02756c773735...`，ZIP `93,441,046` B，SHA-256 `4b9ce2c391535429...`）；已全量同步至 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` `f33ee668...`）、公网下载目录（HTTP 200 及 SHA-256 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+- ✅ [2026-12-23] 方案 1 公网低延迟码率/帧率控流与实时切档：Android `DirectSession` 与 WPF `DirectRemoteSession` 将公网 `UDP 直达` 默认码率收敛至 **`6 Mbps · 30 fps`**、公网 `TURN 中转` 默认收敛至 **`2 Mbps · 30 fps`**（最低支持 **`1 Mbps · 30 fps`**，局域网仍维持 `100 Mbps · 60 fps / Limit 0.17f`），并取消公网可靠有序 SCTP 模式下每 10 秒强刷 `ForceKeyFrame()` 的周期性突发；Android「控制中心 → 画面 / 声音」在聚合模式下新增 `1M / 2M / 4M / 6M / 10M (30fps)` 与 `12M (60fps)` 六档实时切档按钮，无需重连即时生效。
+  - 改动：`android/{DirectSession.cs,MainActivity.cs}`、`src/Client.Wpf/Sessions/DirectRemoteSession.cs`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`DiscoverySmoke`（`--local`）与 `PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,939,397` B，SHA-256 `5acc22d3ff90a4ff...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误）与 `Client.Wpf`（`Client.Wpf.dll` `781,312` B，SHA-256 `a87cd8230d89488e...`，ZIP `86,379,595` B，SHA-256 `40179e9d69fda0ef...`）；已同步更新 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` `c287557b...`）、公网下载目录（HTTP 200 及 SHA-256 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
 - ✅ [2026-12-22] 针对公网画面变化突发高网络/解码延迟进行端到端优化：`OriginalTunnelClient` 首次建连或通道注册时一次性安全调优客户端 SIPSorcery `SctpDataSender`（`_burstPeriodMilliseconds=2 ms`、`_rtoMinimumMilliseconds=200 ms`、`_rtoInitialMilliseconds=400 ms`、初始 `_congestionWindow=64 KiB`）；Android `DirectSession` 配置 `MediaCodec` 时始终开启 `KeyPriority=0` 并在 Android 11+ 支持机型开启 `KeyLowLatency=1`（配置异常自动 `Reset()` 回退），将解码单调计时点移至 `Stream.ReadExactly` 完整收完帧体之后（不再把网络收帧耗时混算入解码），且 `RenderAsync` 在帧入队后 25 ms 活跃窗口采用 `1 ms` 短等待。
   - 改动：`src/Shared/OriginalTunnelClient.cs`、`android/DirectSession.cs`、`docs/{design,spec}/original-tunnel-client.md`。
   - 验证：`DiscoverySmoke`（`--local` 与 `192.168.1.61`）与 `PluginSessionSmoke` 全项通过；重编非 AOT `arm64` Android APK（`31,935,301` B，SHA-256 `4ed1fb4608572e32...`，`apksigner` 证书 `c83a55a6...` 一致，0 错误，并已安装至 ADB 设备）与 `Client.Wpf`（`Client.Wpf.dll` `780,800` B，SHA-256 `4da1315e9e45fc2f...`，ZIP `86,379,395` B，SHA-256 `275ee69cd4056fe3...`）；已同步更新 `/mnt/AASC/build/virtual-desktop/`（`manifest.json` `543e31f4...`）、公网下载目录（HTTP 200 及 SHA-256 核对一致）及 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
@@ -868,3 +874,7 @@
 - ✅ [2026-12-04] 将用户本机 Lossless.dll 的 25 个候选 LSFG DXBC 资源提取到临时目录并生成摘要清单；确认资源头，DX12 调度与画面验证仍待完成。
 
 - ✅ [2026-12-04] 核对用户提供的 Lossless.dll 导出表与 PE 资源，确认其包含 DXBC 着色器、LSFG 标识和资源 ID 255、256；参考 LSFG 多阶段处理链，记录原窗口接入设计与待验证事项。未实现插帧或改变播放器行为。
+
+### WPF 本机兼容性测试
+
+- ✅ [2026-12-23] Wine 11.17 验证诊断版启动和失败日志，离线视频回放两次受 D3D11 未实现接口阻塞。见 docs/self-test.md，Windows 公网原因待验证。

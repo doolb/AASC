@@ -147,6 +147,26 @@ public sealed partial class MainActivity : Activity
             status.Text=viewOnly?"仅观看，已释放全部输入":"已允许远端输入";
         };
         groups["media"].AddView(ui.Text("声音通过系统音量调节，视频使用原协议原生播放。",12,"#66758C"));groups["media"].AddView(resetZoom);
+        if(tunnelMode){
+            groups["media"].AddView(ui.Text("公网码率 / 帧率（实时切换，无需重连，最低 1 Mbps）",12,"#66758C"));
+            var qualityGrid=ui.Grid(groups["media"],2);
+            foreach(var preset in new[]{
+                ("1M · 30fps（最低）",1,30),
+                ("2M · 30fps（中转默认）",2,30),
+                ("4M · 30fps（流畅）",4,30),
+                ("6M · 30fps（直达默认）",6,30),
+                ("10M · 30fps（高清）",10,30),
+                ("12M · 60fps（高帧）",12,60)
+            }){
+                var item=preset;
+                ui.Cell(qualityGrid,ui.Button(item.Item1,()=>{
+                    if(session?.SetStreamQuality(item.Item2,item.Item3)==true)
+                        status.Text=$"已切换公网码率：{item.Item2} Mbps · {item.Item3} fps";
+                    else
+                        status.Text="请先连接后再切换码率";
+                }),136);
+            }
+        }
         clipPullButton = ui.Button("读取宿主剪贴板并复制", () => { pendingClipboardPullId = Guid.NewGuid().ToString("N"); _ = SendAuxAsync(new { type = "clipboard.get", id = pendingClipboardPullId }); });
         clipPushButton = ui.Button("发送本机剪贴板到宿主", PushLocalClipboard);
         clipImagePullButton = ui.Button("读取宿主图片并复制", () => { if (!auxClipboardImageSupported) return; _ = SendAuxAsync(new { type = "clipboard.image.get", id = clipboardImages.Begin() }); });

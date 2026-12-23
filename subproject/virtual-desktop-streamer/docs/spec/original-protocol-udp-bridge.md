@@ -131,6 +131,17 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
       Video 通道：bufferedAmount > 64 KiB（65536）时按 1 ms 轮询等待，最多 10 秒超时，压低突发帧队列膨胀
       非 Video 通道（Discovery / Input / Messaging / Audio）：bufferedAmount > 256 KiB（262144）时等待，避免控制与测速被视频反压阻塞
     Discovery 通道轻探针：收到 state.Name == null 且 state.Ready 且 data.Length == 9 且 data[0] == 4（Ping）时，不转发到本机 38850，直接将首字节改为 5（Pong）原样回发 9 字节给对端测 RTT
+    Audio 通道可选 Opus 压缩（仅当客户端以单字节 OPEN_OPUS(6) 开通时启用，旧客户端发 OPEN(3) 保持原始透传）：
+      OriginalTlsGateway 在 gateway.ready 中声明 audioOpus: true
+      OriginalTunnelPeer 收到 Audio 通道 OPEN_OPUS(6) → 打开 127.0.0.1:38840 → 发送 READY(2)
+      下行读取 38840 字节流 → 增量按原协议 [Int32LittleEndian len][len B PCM] 拆帧（校验 0 < len <= 65536 且 len % 4 == 0）→ 按 10 ms（1920 B / 480 samples）切块：
+        全零静音块 → 累计计数，发 [7, count]（最多合并 255 帧或在首个非静音块前刷新），静音带宽近似 0 kbps
+        非静音块 → Concentus IOpusEncoder（48000 Hz / 2 ch / RESTRICTED_LOWDELAY / 64000 bps）编码 → 发送 [6, ...opusBytes]
+      上行仍按原 DATA(0) 透传写回 38840
+
+移动网快速回退与切网租约容错 =
+  RemoteGamepadPlugin(rtc.original.offer)：若 host.GetCapabilities().UnavailableReason == "native_session_active"，最多循环等待 20 × 100 ms（2 秒）；超时仍活跃才返回 native_session_active
+  OriginalTunnelSession.Start：MediaLease.Gate.Wait(2000, token) 替代 Wait(0)，避免直达回退 TURN 或切网重连时被旧工作进程退出尾巴误拒 media_busy
 
 反向 Relay 公网 STUN 派生与 NAT 打洞 =
   OriginalReverseConfig 增加可选 stunServer 字段

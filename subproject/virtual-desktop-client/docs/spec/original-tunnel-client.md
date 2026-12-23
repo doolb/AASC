@@ -224,10 +224,31 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
     onconnectionstatechange 收到 failed 时：
       若 phase == 0 且 attempt == Direct 且 CanFallback == true 且已收到 rtc.answer → 以 IceTimeout("直达 ICE 协商失败") 触发自动回退 TURN
       否则按原逻辑 Fail(IOException("UDP 聚合连接已断开"))
-  DirectSession / DirectRemoteSession MeasuredBandwidth:
-    tunnel == null → 100_000_000 (100 Mbps)
-    tunnel != null 且 !tunnel.Relayed → 16_000_000 (16 Mbps)
-    tunnel != null 且 tunnel.Relayed → 8_000_000 (8 Mbps)
+    SignalLoop 收到 rtc.error / operation.error 时：
+      若 phase == 0 且 attempt == Direct 且 CanFallback == true 且已收到 rtc.answer 且 code == "original_ice_disconnected" → 抛 IceTimeout("宿主直达 ICE 协商失败") 触发自动回退 TURN（回退前清理等待 800 ms）
+      否则映射完整错误码文案（包含 original_channel_backpressure / original_channel_failed / original_channel_closed / original_already_started / original_signal_failed / rtc_stale_session / HttpRequestException 等，并安全附带白名单详情如 media_busy）
+    Audio 通道可选 Opus 解码（AudioOpusSupported && audioOpusEnabled）：
+      RunTcp("Audio") 发送 OPEN_OPUS(6) 替代 OPEN(3)
+      ReceiveRemote 收到：
+        type==6（Opus 帧）→ Concentus IOpusDecoder(48000, 2) 解码为 480 samples（1920 B PCM）→ 按原协议 [Int32 1920][1920 B PCM] 写入本机回环 TCP，并上报压缩包网络字节数给 AudioNetworkBytes
+        type==7（静音帧，data[1]=count，1..255）→ 连续写 count 帧 [Int32 1920][1920 B 零字节] 给本机回环 TCP，上报 2 B 网络字节数
+        type==0（原始透传）→ 保持原有直接透传逻辑
+  WPF NativeVideoWindow / DirectRemoteSession 外网画面修复 =
+    NativeVideoWindow.StartVideoAsync：ShowWorkspace() → VideoContainer.Visibility = Visible → Window.UpdateLayout() → 若 video.VideoHandle == 0 则等待 Dispatcher.Yield(Render) 与再次 UpdateLayout() 直到句柄有效再创建 NativePlayback
+    NativeVideoWindow.FinishDisconnectAsync：同步将连接/播放失败原因更新到 PublicRelayStatus
+    DirectRemoteSession：
+      发现完成后若 !encrypted && tunnel.AudioOpusSupported → tunnel.EnableAudioOpus(true)（统计真实压缩音频字节）
+      回环 hello 显式绑定 IPEndPoint(IPAddress.Loopback, 0)
+      OnFormat 收到新格式后立刻补发 RequestKeyframe()
+      MonitorAsync 在开始接收且尚未呈现（PresentedCount() == 0）期间每 2 秒补发一次 RequestKeyframe()，首次呈现即停；暴露 TunnelRttMs 供 WPF Metrics 显示
+  DirectSession / DirectRemoteSession 公网码率与帧率控流:
+    局域网直连（tunnel == null）→ MeasuredBandwidth = 100_000_000、DesktopBitrateLimit = 0.17f、DesktopFramerate = 60
+    公网 UDP 直达（tunnel != null && !tunnel.Relayed）→ 默认 6 Mbps / 30 fps（MeasuredBandwidth = 6_000_000、DesktopBitrateLimit 按线性曲线不低于目标码率）
+    公网 TURN 中转（tunnel != null && tunnel.Relayed）→ 默认 2 Mbps / 30 fps（MeasuredBandwidth = 2_000_000、DesktopBitrateLimit = 0f）
+    最低支持 1 Mbps（SharedMobileSettings.MeasuredBandwidth 下限为 1_000_000 bps）；设置 MeasuredBandwidth 时若单例当前值等于目标值，先置 0 再设目标值确保触发 OnPropertyChanged 通知宿主
+    公网聚合模式保活循环不再每 10 秒强发 ForceKeyFrame()（仅保留建连首帧请求），局域网保留原定时行为
+    Android DirectSession.SetStreamQuality(bitrateMbps, framerate) + MainActivity 画面/声音面板实时切档：
+      支持 1M/30fps（最低）、2M/30fps（中转默认）、4M/30fps、6M/30fps（直达默认）、10M/30fps、12M/60fps，无需重连直接通过 SharedUserSettings / SharedMobileSettings 同步宿主
   Android DirectSession 低延迟解码与渲染:
     OnFormat 配置 MediaCodec:
       始终设置 MediaFormat.KeyPriority = 0（实时解码优先级）
@@ -269,4 +290,9 @@ Android DirectSession 真实错误透出 =
 每秒 → 工作台显示各阶段快照，首次呈现前异步记录
 断开 → 记录最终快照和失败类别，重置指标，工作台展示失败原文
 日志 → 仅写固定字段和计数，达到 1 MiB 轮换一份，失败不阻塞播放
+```
+
+```text
+离线探针(mode=off) → LocalVideoReplay 投喂 fMP4 → NativePlayback → CreateVideoProcessorEnumerator
+若 Wine 跟踪记录 stub 且返回 E_NOTIMPL → 记为本机呈现接口不可用，不推断公网状态
 ```

@@ -201,7 +201,12 @@ public partial class NativeVideoWindow
         if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
         string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
         string transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
-        ShowWorkspace();VideoContainer.Visibility=Visibility.Visible;VideoContainer.UpdateLayout();playback=new NativePlayback(video.VideoHandle);int attempt=generation;playback.Failed=error=>Fail(error,attempt);
+        ShowWorkspace();VideoContainer.Visibility=Visibility.Visible;UpdateLayout();
+        // 从折叠状态切入工作台时，必须等待顶层窗口完成布局并由 HwndHost 创建有效原生句柄后再初始化 D3D11 交换链。
+        for(int wait=0;video.VideoHandle==0&&wait<3;wait++){await Dispatcher.Yield(DispatcherPriority.Render);UpdateLayout();}
+        if(session==null||playback!=null||mediaPending)return;
+        if(video.VideoHandle==0)throw new InvalidOperationException("视频窗口句柄尚未就绪，请重试");
+        playback=new NativePlayback(video.VideoHandle);int attempt=generation;playback.Failed=error=>Fail(error,attempt);
         if(AudioEnabled.IsChecked==true)StartSound();
         VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
         mediaPending=true;SnapshotButton.IsEnabled=false;VideoStartButton.IsEnabled=false;VideoStopButton.IsEnabled=true;

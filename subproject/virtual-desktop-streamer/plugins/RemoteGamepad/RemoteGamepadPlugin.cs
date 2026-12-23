@@ -410,6 +410,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 if(!originalAllowed) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="original_not_authorized"},cancel.Token).ConfigureAwait(false);break;}
                                 if(string.IsNullOrWhiteSpace(request.Id) || request.Id!.Length>128 || string.IsNullOrEmpty(request.Data) || request.Data!.Length>65536) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_original_offer"},cancel.Token).ConfigureAwait(false);break;}
                                 if(!File.Exists(config.BrowserMediaPath)) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="webrtc_unavailable"},cancel.Token).ConfigureAwait(false);break;}
+                                // 切网重连或回退 TURN 时前序原厂会话可能尚在收尾，短暂等待最多 2 秒避免立刻拒连。
+                                for(int retry=0;retry<20 && host!.GetCapabilities().UnavailableReason=="native_session_active";retry++)
+                                    await Task.Delay(100,cancel.Token).ConfigureAwait(false);
                                 if(host!.GetCapabilities().UnavailableReason=="native_session_active") {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="native_session_active"},cancel.Token).ConfigureAwait(false);break;}
                                 string originalBind=request.OriginalBind??"127.0.0.1";
                                 if(!IsLocalOriginalBind(originalBind)) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_original_bind"},cancel.Token).ConfigureAwait(false);break;}

@@ -21,6 +21,7 @@ internal sealed class DirectRemoteSession : RemoteSession
     internal bool Switchable=>tunnelOptions?.ReverseRelay==true&&tunnel!=null&&!stop.IsCancellationRequested;
     internal bool ViaTurn=>tunnel?.Relayed==true;
     internal string TunnelPath=>tunnel?.PathLabel??"";
+    internal long? TunnelRttMs=>tunnel?.TunnelRttMs;
     private string activeTunnelAccount="";
     internal TunnelReconnect Reconnect()=>Switchable?new(tunnelOptions!,activeTunnelAccount,!ViaTurn):throw new InvalidOperationException("反向聚合已结束");
     private readonly List<IDisposable> channels=[];
@@ -125,11 +126,16 @@ internal sealed class DirectRemoteSession : RemoteSession
         foreach(var pair in new[]{(user,"InitializeAsServer"),(mobile,"InitializeAsServer"),(streamer,"InitializeAsClient")})pair.Item1.GetType().GetMethod(pair.Item2)!.Invoke(pair.Item1,new[]{messaging});
         var hmd=mobile.GetType().GetProperty("HmdType")!;hmd.SetValue(mobile,Enum.Parse(hmd.PropertyType,"OculusQuest2"));
         mobile.GetType().GetProperty("UseAnnexB")!.SetValue(mobile,true);
-        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile,60);
+        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile,tunnel==null?60:30);
         Listen(video,"FormatChanged",OnFormat);
         Listen(video,"FrameReceived",e=>{var metadata=e.GetType().GetField("Metadata")!.GetValue(e)!;var feedback=FrameFeedback.Read(metadata);Feedback?.Invoke(feedback.Left,feedback.Right);OnVideo(e,"Metadata");});
         Listen(video,"SliceReceived",e=>OnVideo(e,"Header"));Listen(audio,"SampleReceived",OnAudio);
         bool encrypted=(bool)Get("EncryptLocalTraffic");
+        // 公网聚合且本机回环未开启原厂局部加密时，自动启用 Audio 通道 64 kbps Opus 实时压缩并统计真实音频网络字节。
+        if(tunnel!=null){
+            tunnel.AudioNetworkBytes=n=>Interlocked.Add(ref bytes,n);
+            if(!encrypted && tunnel.AudioOpusSupported)tunnel.EnableAudioOpus(true);
+        }
         using var opening=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         async Task Open(object channel,int port,bool secure){
             try{await LocalPeer.ConnectAsync(channel,aes,ip,port,secure,opening.Token);}
@@ -138,16 +144,31 @@ internal sealed class DirectRemoteSession : RemoteSession
         var connections=Task.WhenAll(Open(messaging,tunnel?.Port("Messaging")??38810,true),
             Open(video,tunnel?.Port("Video")??38830,encrypted),Open(audio,tunnel?.Port("Audio")??38840,encrypted),
             Open(data,tunnel?.Port("Input")??38820,encrypted));
-        using var udp=new UdpClient(AddressFamily.InterNetwork);
+        var helloEndPoint=(IPEndPoint)Get("UdpEndPoint");
+        using var udp=IPAddress.IsLoopback(helloEndPoint.Address)
+            ?new UdpClient(new IPEndPoint(IPAddress.Loopback,0))
+            :new UdpClient(helloEndPoint.AddressFamily);
         var hello=new byte[17];Array.Copy((byte[])Get("ConnectionID"),hello,16);hello[16]=Convert.ToByte(platform);
         // hello 只发送一次。失败或用户取消时不能遗留继续连接的重试任务。
-        try{await udp.SendAsync(hello,(IPEndPoint)Get("UdpEndPoint"),opening.Token);}
+        try{await udp.SendAsync(hello,helloEndPoint,opening.Token);}
         catch{opening.Cancel();try{await connections;}catch(Exception){}throw;}
         await connections;if(tunnel!=null)await tunnel.WaitForTcpAsync(stop.Token);stop.Token.ThrowIfCancellationRequested();
         input=new InputBridge(data,net,shared,interfaces,s=>Failed?.Invoke(new IOException(s)));
-        // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪；公网聚合按直达/中转限制带宽避免 SCTP 缓冲膨胀。
-        int bandwidth=tunnel==null?100_000_000:tunnel.Relayed?8_000_000:16_000_000;
-        startReceiving=()=>{video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);mobile.GetType().GetProperty("MeasuredBandwidth")!.SetValue(mobile,bandwidth);RequestKeyframe();};
+        // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪；局域网保持 100M/60fps，公网直达默认 6M/30fps、中转默认 2M/30fps（最低支持 1M）。
+        int defaultMbps=tunnel==null?100:tunnel.Relayed?2:6;
+        int defaultFps=tunnel==null?60:30;
+        float defaultLimit=tunnel==null?0.17f:defaultMbps<=4?0f:Math.Clamp((defaultMbps-4f)/116f+0.01f,0f,1f);
+        startReceiving=()=>{
+            video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);
+            var limitProp=user.GetType().GetProperty("DesktopBitrateLimit");
+            if(limitProp!=null){if(limitProp.GetValue(user) is float cl&&Math.Abs(cl-defaultLimit)<0.0001f)limitProp.SetValue(user,defaultLimit>0f?0f:0.01f);limitProp.SetValue(user,defaultLimit);}
+            mobile.GetType().GetProperty("DesktopFramerate")?.SetValue(mobile,defaultFps);
+            var bwProp=mobile.GetType().GetProperty("MeasuredBandwidth")!;
+            int targetBps=defaultMbps*1_000_000;
+            if(bwProp.GetValue(mobile) is int cb&&cb==targetBps)bwProp.SetValue(mobile,0);
+            bwProp.SetValue(mobile,targetBps);
+            RequestKeyframe();
+        };
         monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");
     }
     private Action? startReceiving;
@@ -184,6 +205,8 @@ internal sealed class DirectRemoteSession : RemoteSession
         input?.SetBounds(Dimension(bounds,"X"),Dimension(bounds,"Y"),Dimension(bounds,"Width"),Dimension(bounds,"Height"));
         Message?.Invoke(JsonSerializer.SerializeToElement(new{type="video.ready"}));
         Status?.Invoke($"原协议 H.264 {width}×{height}"+(tunnel==null?"":" · "+tunnel.PathLabel));
+        // 收到新视频格式后立即补发一次关键帧，避免格式到达前被忽略的首帧导致黑屏。
+        RequestKeyframe();
     }
     private void OnVideo(object e,string field)
     {
@@ -207,7 +230,8 @@ internal sealed class DirectRemoteSession : RemoteSession
         int length=(int)e.GetType().GetField("DataSize")!.GetValue(e)!;
         if(length<=0||length>1024*1024||length%4!=0)throw new InvalidDataException("原协议音频包长度无效");
         var data=new byte[length];Marshal.Copy((IntPtr)e.GetType().GetField("Data")!.GetValue(e)!,data,0,length);
-        Interlocked.Add(ref bytes,length);Audio?.Invoke(data);
+        if(tunnel==null)Interlocked.Add(ref bytes,length);
+        Audio?.Invoke(data);
     }
     public override Task SendAsync(object message)
     {
