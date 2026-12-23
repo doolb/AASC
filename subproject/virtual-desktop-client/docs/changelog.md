@@ -1,5 +1,10 @@
 # 变更记录
 
+### 构建资源
+
+- ✅ [2026-12-23] 准备外网 WPF 构建所需的两个协议程序集。
+  - 将 `VirtualDesktop.Net.dll` 和 `Xenko.VR.dll` 复制到本机 `artifacts/android-vendor`，SHA-256 均与 `prepare-direct-protocol.cjs` 的版本校验值一致；外网 Windows 机器尚待复制。
+
 ### WPF 公网播放
 
 - ✅ [2026-12-23] 修复断开后旧指标残留、失败原因不可见及首帧补请求过早停止。
