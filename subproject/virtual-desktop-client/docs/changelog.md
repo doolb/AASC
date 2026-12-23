@@ -6,6 +6,8 @@
   - 将 `VirtualDesktop.Net.dll` 和 `Xenko.VR.dll` 复制到本机 `artifacts/android-vendor`，SHA-256 均与 `prepare-direct-protocol.cjs` 的版本校验值一致；外网 Windows 机器尚待复制。
 - ✅ [2026-12-23] 在 Windows 外网机补齐协议程序集并完成包含程序集的 Windows x64 自包含发布。
   - `prepare:protocol` 通过；完整脚本仅因可选 LSFG 构建缺少 `g++` 停止，直接 Core/WPF 构建与 `artifacts/native-windows-with-protocol` 发布通过。`--direct-test` 返回 0，但尚未执行带真实宿主的工作台公网连接验收。
+- ✅ [2026-12-23] 支持 Windows 无 MinGW 的完整客户端构建。
+  - `build-lsfg-native.cjs` 增加 MSVC `cl.exe` 路径；没有 C++ 编译器时跳过可选 LSFG DLL，不阻断 WPF 原协议和软件解码发布。`npm run build`、`npm run publish:native` 已通过，最终 `artifacts/native-windows` 包含协议程序集。
 
 ### WPF 公网播放
 

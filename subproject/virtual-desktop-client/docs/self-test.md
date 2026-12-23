@@ -14,6 +14,12 @@
 - `dotnet publish ... -r win-x64 --self-contained true -o artifacts/native-windows-with-protocol` 成功，发布目录包含协议程序集和 WPF 可执行文件。
 - 使用该发布包运行 `Client.Wpf.exe --direct-test` 返回 0；该入口未产生新的视频会话日志，尚未替代工作台中点击「连接公网」的端到端实测。
 
+## 2026-12-23 · Windows 构建脚本兼容
+
+- `scripts/build-lsfg-native.cjs` 现在在 Windows 优先探测已加载开发者环境中的 `cl.exe`，使用 MSVC `/std:c++20 /LD /MT` 和系统 D3D11/DXGI 库编译 LSFG。
+- 未安装 `cl.exe` 或 `g++` 时只跳过可选 `aasc-lsfg-native.dll`，不再阻断 WPF 原协议、Media Foundation 软件回退和公网客户端构建；`npm run build` 与 `npm run publish:native` 已在本机通过。
+- `artifacts/native-windows` 已包含 `assemblies/VirtualDesktop.Net.dll`、`assemblies/Xenko.VR.dll` 和 `protocol-manifest.json`。
+
 ## 2026-12-23 · .NET 10 编译与 Windows x64 发布
 
 - 用户安装 .NET SDK `10.0.405` 后，`dotnet restore src/Client.Wpf/Client.Wpf.csproj` 和 `dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release --no-restore` 均通过，0 警告、0 错误。
