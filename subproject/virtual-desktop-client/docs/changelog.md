@@ -1,5 +1,10 @@
 # 变更记录
 
+### WPF 公网播放
+
+- ✅ [2026-12-23] 修复断开后旧指标残留、失败原因不可见及首帧补请求过早停止。
+  - NativeVideoWindow、DirectRemoteSession、NativePlayback、OriginalTunnelClient 和 VideoDiagnostic 增加分阶段计数与本机轮换日志。NativeVideoSmoke 99 项及协议依赖测试通过，独立编译 0 错误。Windows 公网实机待验。
+
 ### 独立「连接公网」页签与手机扫码自动绑定（Phase 3）
 
 - ✅ [2026-12-22] 针对公网画面变化突发高网络/解码延迟进行端到端优化：`OriginalTunnelClient` 首次建连或通道注册时一次性安全调优客户端 SIPSorcery `SctpDataSender`（`_burstPeriodMilliseconds=2 ms`、`_rtoMinimumMilliseconds=200 ms`、`_rtoInitialMilliseconds=400 ms`、初始 `_congestionWindow=64 KiB`）；Android `DirectSession` 配置 `MediaCodec` 时始终开启 `KeyPriority=0` 并在 Android 11+ 支持机型开启 `KeyLowLatency=1`（配置异常自动 `Reset()` 回退），将解码单调计时点移至 `Stream.ReadExactly` 完整收完帧体之后（不再把网络收帧耗时混算入解码），且 `RenderAsync` 在帧入队后 25 ms 活跃窗口采用 `1 ms` 短等待。

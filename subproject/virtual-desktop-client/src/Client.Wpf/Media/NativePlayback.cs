@@ -66,6 +66,8 @@ internal sealed class NativePlayback : IDisposable
         QueueWait.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
     }
 
+    private long decodedCount;
+    internal long DecodedCount=>Interlocked.Read(ref decodedCount);
     private void EnqueueDecoded(IMFSample sample, VideoFrameLayout layout)
     {
         // 解码器回调结束即释放自己的引用，呈现线程需独立持有采样。
@@ -76,6 +78,7 @@ internal sealed class NativePlayback : IDisposable
         long timestamp;
         try { timestamp=sample.SampleTime; }
         catch(Exception) { timestamp=currentDecodeTimestamp; } // 部分解码器不向输出采样携带时间戳。
+        Interlocked.Increment(ref decodedCount);
         decodedFrames.Put(new DecodedFrame(retained,layout,timestamp,currentReceiveTimestamp));
     }
 

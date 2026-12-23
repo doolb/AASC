@@ -31,7 +31,13 @@ internal sealed class DirectRemoteSession : RemoteSession
     private Assembly? net;
     private Task? monitor,connection;
     private int disposed,width,height;
-    private long bytes,framePackets,slicePackets;
+    private long bytes,framePackets,slicePackets,idrPackets;
+    internal Func<long>? PresentedCount;
+    internal VideoDiagnostic SnapshotVideo(long decoded,long presented)
+    {
+        lock(gate)return new(tunnel?.VideoPayloadBytes,ViaTurn,tunnel?.TunnelRttMs,
+            Volatile.Read(ref width),Volatile.Read(ref height),framePackets,slicePackets,idrPackets,decoded,presented);
+    }
     private readonly VideoArrivalClock arrivalClock=new();
     public object VideoDiagnostics { get { lock(gate) return new{framePackets,slicePackets,elapsedSeconds=arrivalClock.ElapsedSeconds,clock="local-monotonic-arrival"}; } }
     private float pointerX,pointerY;
@@ -147,7 +153,15 @@ internal sealed class DirectRemoteSession : RemoteSession
     private Action? startReceiving;
     private async Task MonitorAsync()
     {
-        try{while(!stop.IsCancellationRequested){await Task.Delay(1000,stop.Token);if(video?.GetType().GetProperty("Status")!.GetValue(video)?.ToString()!="ConnectedToPeer")throw new IOException("原协议连接已断开");}}
+        int ticks=0;
+        try{
+            while(!stop.IsCancellationRequested){
+                await Task.Delay(1000,stop.Token);
+                if(video?.GetType().GetProperty("Status")!.GetValue(video)?.ToString()!="ConnectedToPeer")throw new IOException("原协议连接已断开");
+                bool started=Volatile.Read(ref startReceiving)==null;
+                if(VideoDiagnostic.Retry(started,PresentedCount?.Invoke()??0,started?++ticks:0))RequestKeyframe();
+            }
+        }
         catch(OperationCanceledException){}
         catch(Exception e){if(!stop.IsCancellationRequested)Failed?.Invoke(e);}
     }
@@ -178,13 +192,15 @@ internal sealed class DirectRemoteSession : RemoteSession
         var data=new byte[length];((Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(data);
         Interlocked.Add(ref bytes,length);
         if(width<=0||height<=0)return;
+        bool idr=AnnexB.HasIdr(data);
         (long Time,long Duration) timing;
         lock(gate)
         {
             if(field=="Metadata") framePackets++;else slicePackets++;
+            if(idr)idrPackets++;
             timing=arrivalClock.Next(System.Diagnostics.Stopwatch.GetTimestamp());
         }
-        Sample?.Invoke(new EncodedVideoSample(data,timing.Time,timing.Duration,AnnexB.HasIdr(data),width,height));
+        Sample?.Invoke(new EncodedVideoSample(data,timing.Time,timing.Duration,idr,width,height));
     }
     private void OnAudio(object e)
     {

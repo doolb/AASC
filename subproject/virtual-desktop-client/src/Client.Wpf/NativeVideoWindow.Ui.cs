@@ -208,6 +208,9 @@ public partial class NativeVideoWindow
         metricsTime=Environment.TickCount64;previousFrames=previousGeneratedFrames=previousBytes=0;probeDeadline=DateTime.UtcNow.AddSeconds(probeSeconds>0?probeSeconds:35);
         var current=session;
         var player=playback;
+        loggedPresentation=false;
+        if(current is DirectRemoteSession original)
+            original.PresentedCount=()=>Interlocked.Read(ref player.Frames);
         if(current is PluginRemoteSession plugin)plugin.Route=SelectedRoute();
         try{await current.StartMediaAsync(transport,probeReport!=null?Environment.GetEnvironmentVariable("VD_PROBE_SOURCE"):null);}
         catch(OperationCanceledException)when(current is PluginRemoteSession){return;}
@@ -239,6 +242,7 @@ public partial class NativeVideoWindow
     }
     private async Task StopPlaybackAsync()
     {
+        Metrics.Text="视频已停止";
         UpdateReceiverQuality(null);CloseTablet(true);
         annotations?.SetDrawing(false,true);RestoreWindow();
         await StopEnhancementAsync();if(enhancementStarting!=null)await enhancementStarting;

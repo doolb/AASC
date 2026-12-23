@@ -100,6 +100,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             return (options.ReverseRelay?"反向信令":"直接信令")+" · "+route;
         }
     }
+    // 在隧道入口独立计量视频，排除音频、就绪消息及通道头。
+    private long videoPayloadBytes;
+    internal long VideoPayloadBytes=>Interlocked.Read(ref videoPayloadBytes);
     internal int DiscoveryPort=>((IPEndPoint)discovery.Client.LocalEndPoint!).Port;
     /// <summary>经真实 WebRTC 媒体隧道测得的双向往返延迟（毫秒），未就绪或旧宿主不支持时为空。</summary>
     internal long? TunnelRttMs { get { long v=Interlocked.Read(ref tunnelRttMs); return v>=0?v:null; } }
@@ -305,6 +308,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 if(ms is >=0 and <=60000)Interlocked.Exchange(ref tunnelRttMs,(long)Math.Round(ms));
                 return;
             }
+            if(channel.label=="Video" && bytes[0]==0 && bytes.Length>1 && state.Ready.Task.IsCompletedSuccessfully)
+                Interlocked.Add(ref videoPayloadBytes,bytes.Length-1);
             if(!state.Ready.Task.IsCompletedSuccessfully || !state.Inbound.Writer.TryWrite(bytes))Fail(new IOException("原协议通道数据过早或积压"));
         };
         channel.onclose+=()=>{if(!stop.IsCancellationRequested)Fail(new IOException("原协议聚合通道已关闭"));};

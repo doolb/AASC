@@ -154,6 +154,19 @@ var cropped=VideoFrameLayout.Create(672,384,640,360,704,aperture);Check(cropped.
 void SetLittle(byte[] data,int offset,int value)=>BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(offset),value);
 bool badLayout=false;try{layout.ValidateSurface(1920,720);}catch(InvalidDataException){badLayout=true;}Check(badLayout,"拒绝读取纹理外区域，不拉伸补齐");
 bool badStride=false;try{layout.RequiredBytes(1919);}catch(InvalidDataException){badStride=true;}Check(badStride,"拒绝小于像素宽的NV12跨度");
+// 黑屏时即使已经收到整帧，启动重试也必须延续到实际呈现。
+Check(!VideoDiagnostic.Retry(false,0,2)&&!VideoDiagnostic.Retry(true,0,1)&&VideoDiagnostic.Retry(true,0,2),"启动后每两秒补请求");
+Check(!VideoDiagnostic.Retry(true,1,4),"首次呈现后停止补请求");
+var diagnostic=new VideoDiagnostic(4096,true,642,1920,1080,8,5,1,2,0);
+Check(diagnostic.Summary.Contains("TURN 视频 4096 B")&&diagnostic.Summary.Contains("整帧 8 · 切片 5 · IDR 1 · 解码输出 2 · 呈现 0"),"区分视频入口、解码和呈现");
+Check(!default(VideoDiagnostic).Summary.Contains("UDP"),"局域网不误标公网");
+var logDir=Directory.CreateTempSubdirectory("wpf-video-");
+try{
+    string file=Path.Combine(logDir.FullName,"video.log");
+    File.WriteAllBytes(file,new byte[1048576]);
+    Check(await VideoDiagnosticLog.WriteAsync(VideoEvent.NoOutput,diagnostic,file)&&File.Exists(file+".1")&&File.ReadAllText(file).Contains("NoOutput"),"日志轮换与首帧阶段");
+    Check(!await VideoDiagnosticLog.WriteAsync(VideoEvent.Failed,diagnostic,Path.Combine(file,"bad")),"不可写路径不阻断播放");
+}finally{logDir.Delete(true);}
 Console.WriteLine($"共通过 {checks} 项原生视频拆封检查");
 
 sealed class SampleLease : IDisposable { public bool Disposed; public void Dispose() => Disposed=true; }

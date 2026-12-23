@@ -19,6 +19,9 @@ public partial class NativeVideoWindow : Window
     private readonly HashSet<int> held=[];
     private RemoteSession? session;
     private NativePlayback? playback;
+    private bool loggedPresentation;
+    private static VideoDiagnostic ReadVideo(DirectRemoteSession current,NativePlayback? player)=>
+        current.SnapshotVideo(player?.DecodedCount??0,player==null?0:Interlocked.Read(ref player.Frames));
     private BufferedWaveProvider? sound;
     private WaveOutEvent? soundOutput;
     private bool closing,closed,connecting;
@@ -145,6 +148,18 @@ public partial class NativeVideoWindow : Window
     {
         cancelConnect.Visibility=Visibility.Collapsed;
         deviceList?.Disconnect();renderDevices?.Invoke();
+        bool failed=finalStatus.StartsWith("播放失败",StringComparison.Ordinal)||finalStatus.StartsWith("连接失败",StringComparison.Ordinal);
+        Task<bool>? saved=null;
+        if(session is DirectRemoteSession original){
+            var snapshot=ReadVideo(original,playback);
+            var kind=finalStatus switch{
+                _ when finalStatus.Contains("40 秒内未收到视频数据")=>VideoEvent.NoData,
+                _ when finalStatus.Contains("15 秒内未输出首帧")=>VideoEvent.NoOutput,
+                _ when failed=>VideoEvent.Failed,
+                _=>VideoEvent.Disconnected
+            };
+            saved=VideoDiagnosticLog.WriteAsync(kind,snapshot);
+        }
         BindMediaRoute(default);TunnelRoute.Visibility=Visibility.Collapsed;
         SnapshotImage.Source=null;ClearTextInputBox();
         foreach(var item in metricCards.Values){item.Value.Text="--";item.Bar.Value=0;item.Detail.Text="等待数据";}
@@ -163,6 +178,10 @@ public partial class NativeVideoWindow : Window
         AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
         // 失败路径清理资源后仍保留具体原因；仅手动断开使用默认文字。
         ConnectionBadge.Text="未连接";SetStatus(finalStatus);
+        Metrics.Text="已断开";
+        VideoPlaceholder.Text=failed?finalStatus:"已断开连接，请返回设备重新连接";
+        if(saved!=null && failed)
+            Metrics.Text=await saved?"诊断日志："+VideoDiagnosticLog.FilePath:"诊断日志写入失败，请保留上方错误提示";
     }
     private async void Send(object value)
     {
@@ -212,7 +231,16 @@ public partial class NativeVideoWindow : Window
         }
         if(now-metricsTime>=1000){
             UpdateReceiverQuality(session as PluginRemoteSession);
-            double seconds=(now-metricsTime)/1000d;long generated=Interlocked.Read(ref playback.GeneratedFrames);Metrics.Text=$"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms） · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;}
+            double seconds=(now-metricsTime)/1000d;long generated=Interlocked.Read(ref playback.GeneratedFrames);Metrics.Text=$"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms） · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {(bytes-previousBytes)*8/seconds/1e6:F1} Mbps · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;
+            if(session is DirectRemoteSession original){
+                var snapshot=ReadVideo(original,playback);
+                Metrics.Text+=Environment.NewLine+snapshot.Summary;
+                if(!loggedPresentation){
+                    loggedPresentation=snapshot.Presented>0;
+                    _=VideoDiagnosticLog.WriteAsync(loggedPresentation?VideoEvent.Presented:VideoEvent.Waiting,snapshot);
+                }
+            }
+        }
         if(probeReport!=null&&!connecting&&((probeSeconds==0&&frames>=30)||DateTime.UtcNow>probeDeadline)) {
             WriteProbe(frames>=30,frames>=30?null:"原生播放器未在期限内呈现足够画面");
             await DisconnectAsync();Close();

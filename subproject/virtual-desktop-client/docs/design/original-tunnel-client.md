@@ -88,3 +88,6 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
 8. **APK 实时帧延迟、网络 RTT、编码与解码指标展示**：
    - `OriginalTunnelClient` 在已就绪的 `Discovery` 通道每秒发送 9 字节 Ping（`type=4` + 8 字节单调时间戳），收到宿主 9 字节 Pong（`type=5`）后以本机单调时钟计算真实媒体隧道往返延迟 `TunnelRttMs`。
    - Android `DirectSession` 读取原协议 `FrameMetadata.EncodeTime` 上报宿主编码耗时，并通过 `PerformanceMonitor` 聚合 1 秒窗口均值；`MainActivity` 底部状态栏直观展示估算 **帧延迟（编码 + 单向网络 RTT/2 + 解码）**、**编码/网络/解码分项**、**网络 RTT**、**帧率** 与 **码率**（不跨机相减时间戳）。
+
+### WPF 公网首帧诊断
+断开后工作台保留失败原因，清空历史速率。公网隧道视频负载、协议整帧与切片、IDR、解码输出、呈现分别计数。首帧恢复以实际呈现为准。仅在本机保存有界的阶段记录，排除凭据、地址、原始载荷和异常原文。
