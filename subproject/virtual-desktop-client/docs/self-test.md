@@ -25,6 +25,7 @@
 - 截图中的 `device.pwd.<随机值>.tmp` 拒绝访问经过本机核对：目录和现有身份文件对当前用户可写，且直接临时文件写入测试通过；同时发现过两个 WPF 进程，故按并发初始化/替换窗口竞争处理。
 - `RelayAccountStore.WritePrivateFile` 增加命名 Mutex、4 次短退避重试和固定错误提示，多个客户端实例同时打开绑定页时不再并发替换 `device.pfx/device.pwd/profile.json`。
 - 复测时发现 PID `93060` 仍在运行并锁定 `artifacts/native-windows/Client.Wpf.dll`，其路径正是旧发布包 `artifacts/native-windows/Client.Wpf.exe`；已将最新“不自动重生成证书”修复发布到独立目录 `artifacts/native-windows-fixed`，避免覆盖运行中的旧进程文件。
+- 由于 Linux 使用内存态密钥而 Windows 使用 UserKeySet，现有 PFX 加载增加 Windows `EphemeralKeySet` 回退；同一 `device.pfx/device.pwd` 继续复用，不生成新身份。新包发布到 `artifacts/native-windows-fixed2`。
 
 ## 2026-12-23 · .NET 10 编译与 Windows x64 发布
 
