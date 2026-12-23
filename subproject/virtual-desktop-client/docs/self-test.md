@@ -7,6 +7,13 @@
 - `npm run test:video:startup` 运行到 Chromium “未出画”用例时因 Puppeteer 等待超时退出，未作为 Windows WPF 通过证据。
 - 本轮补充了 Relay/ICE、DataChannel、TCP 回环、StartReceiving、FormatChanged/首包、Media Foundation、D3D11 Present 和失败阶段日志，并缓存少量先于 `FormatChanged` 到达的视频样本；真实 Windows x64 重编和公网重测待补齐 SDK、协议程序集及实际发布包后执行。
 
+## 2026-12-23 · .NET 10 编译与 Windows x64 发布
+
+- 用户安装 .NET SDK `10.0.405` 后，`dotnet restore src/Client.Wpf/Client.Wpf.csproj` 和 `dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release --no-restore` 均通过，0 警告、0 错误。
+- `npm run test:native` 在工作区可写临时目录下通过 99 项原生视频检查；覆盖队列、H.264 样本、SPS/PPS/IDR、首帧超时、NV12 尺寸和诊断日志。
+- `dotnet publish ... -r win-x64 --self-contained true` 成功生成 `artifacts/native-windows/Client.Wpf.exe` 和 `Client.Wpf.dll`；DLL SHA-256 为 `2AC4C6A16394B095088F5DBE98A3EB7223EC7508BD4C50CB416E140B37BBC919`。
+- `npm run build` 仍会先执行 `prepare:protocol`，因本机没有 `artifacts/android-vendor/VirtualDesktop.Net.dll` 而不能完成带原协议程序集的完整包；本次发布包不包含该依赖，不能作为公网原协议端到端验收包。
+
 ## 2026-12-21 · WebRTC 控制聚合、Relay 目录凭证与全量本地回归
 
 2026-12-21（上海）｜P2、P3、P7 客户端｜`npm run build:web`（240,883 B）与 `VD_LAN_ASSEMBLIES=... npm run build`（`Client.Core` + `Client.Wpf` 0 Error）通过。`DOTNET_ROLL_FORWARD=Major npm test`、`test:key-mapping`、`test:input`（49 项）、`test:video-options`（34 项）、`test:ui`（`PluginSessionSmoke` + Chromium 4 视口 14 项 `errors: []`）全部通过。功能回归 `test:mapping:web`、`test:devices:web`、`test:files`、`test:clipboard`、`test:assistance`、`test:security`、`test:display`、`test:annotations`、`test:shortcuts` **9/9 通过**。本机未安装 .NET `android` workload 与 `turnserver`，未重编 APK 或跑 coturn 路由脚本；在线 ADB 真机 `192.168.1.6:5555` 前台运行 `com.netease.android.cloudgame`，依安全策略跳过真机 UI 交互、未改设备状态。详见[任务记录](task/2026-12-21_WebRTC控制聚合与目录细粒度凭证.md)。

@@ -5,6 +5,8 @@
 - ✅ [2026-12-23] 根据 Windows 外网日志确认 UDP/TURN 均有 RTT 但视频负载为 0，补充公网阶段诊断并防止格式事件晚到时丢弃首批 H.264 样本。
   - 改动：`OriginalTunnelClient` 记录 ICE 最终路径、DataChannel 注册/READY、Video 收包；`DirectRemoteSession` 记录 StartReceiving、四通道完成、FormatChanged、首包并缓存最多 8 个先于格式事件的视频样本；`VideoDiagnostic`、`NativePlayback`、`MediaFoundationVideoDecoder`、`D3D11VideoHost` 和 WPF UI 增加固定阶段日志。
   - 证据：本机 `video.log` 的 TURN/UDP 两次连接均为 0 B 视频；本机当前缺少协议程序集且仅有 .NET 8 SDK，尚未完成 Windows x64 重编和修复后公网验收。
+- ✅ [2026-12-23] 用户安装 .NET SDK 10.0.405 后完成 WPF 编译和 Windows x64 自包含发布；`npm run test:native` 99 项通过，发布产物为 `artifacts/native-windows/Client.Wpf.exe`，`Client.Wpf.dll` SHA-256 为 `2AC4C6A16394B095088F5DBE98A3EB7223EC7508BD4C50CB416E140B37BBC919`。
+  - 说明：完整 `npm run build` 仍被缺少 `VirtualDesktop.Net.dll` 阻塞，公网原协议实机复测尚未完成。
 
 ### WPF 公网播放
 
