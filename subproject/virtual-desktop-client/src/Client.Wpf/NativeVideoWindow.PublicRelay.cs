@@ -117,6 +117,7 @@ public partial class NativeVideoWindow
 
     private async Task RefreshPublicHostsAsync()
     {
+        try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","logs","relay.log"),$"{DateTimeOffset.Now:O} UI refresh clicked{Environment.NewLine}"); } catch(Exception) { }
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null || publicRelayBusy) return;
         SetPublicRelayBusy(true);

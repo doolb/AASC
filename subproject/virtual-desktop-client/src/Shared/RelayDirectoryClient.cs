@@ -23,6 +23,8 @@ internal sealed record RelayDevice(string Id, string Name, string Role, bool Onl
 /// <summary>设备目录只提供连接候选；宿主控制认证仍由既有会话独立处理。</summary>
 internal static class RelayDirectoryClient
 {
+    static RelayDirectoryClient() => Diagnostic("RelayDirectoryClient loaded");
+
     private static void Diagnostic(string message)
     {
         try
