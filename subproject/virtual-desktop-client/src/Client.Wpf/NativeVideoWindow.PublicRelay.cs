@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
@@ -152,6 +154,7 @@ public partial class NativeVideoWindow
             SetPublicRelayBusy(false);
         }
     }
+
 
     private async void PublicConnectHostClick(object sender, RoutedEventArgs e)
     {
