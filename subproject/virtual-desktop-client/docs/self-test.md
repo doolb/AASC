@@ -27,6 +27,7 @@
 - 复测时发现 PID `93060` 仍在运行并锁定 `artifacts/native-windows/Client.Wpf.dll`，其路径正是旧发布包 `artifacts/native-windows/Client.Wpf.exe`；已将最新“不自动重生成证书”修复发布到独立目录 `artifacts/native-windows-fixed`，避免覆盖运行中的旧进程文件。
 - 由于 Linux 使用内存态密钥而 Windows 使用 UserKeySet，现有 PFX 加载增加 Windows `EphemeralKeySet` 回退；同一 `device.pfx/device.pwd` 继续复用，不生成新身份。新包发布到 `artifacts/native-windows-fixed2`。
 - 新日志提示“没有识别提供给安全包的凭证”，说明 Windows Schannel 在 TLS 客户端认证阶段没有拿到可访问私钥；`TlsKeyStorageFlags` 已改为 Windows `UserKeySet | PersistKeySet`，新包发布到 `artifacts/native-windows-fixed3`。现有 PFX/PWD 未修改。
+- 独立使用同一 `device.pfx/device.pwd`、Relay URL 和指纹的 Windows WebSocket 探针已成功 `connected` 并收到 `device.result`；根因确认为 Relay 使用 IP 地址而证书 SAN 为域名时，客户端指纹校验仍错误拒绝 `RemoteCertificateNameMismatch`。指纹模式现允许名称不匹配，发布 `artifacts/native-windows-fixed4`。
 
 ## 2026-12-23 · .NET 10 编译与 Windows x64 发布
 

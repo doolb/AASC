@@ -134,7 +134,10 @@ internal static class RelayDirectoryClient
         if(normalized.Length!=64 || !normalized.All(Uri.IsHexDigit))throw new ArgumentException("请输入服务端证书的 SHA-256 指纹，或填写 ca 使用公网 CA 证书");
         byte[] expected=Convert.FromHexString(normalized);
         return (_, remote, _, errors)=>{
-            if(remote==null || (errors&(SslPolicyErrors.RemoteCertificateNotAvailable|SslPolicyErrors.RemoteCertificateNameMismatch))!=0)return false;
+            // 已填写叶证书 SHA-256 指纹时，指纹就是显式信任锚点；公网 Relay 绑定码
+            // 可能使用 IP 地址，而证书 SAN 只包含域名，此时必须允许 NameMismatch，
+            // 否则 Windows Schannel 会在进入 mTLS 前错误报告“没有识别提供给安全包的凭证”。
+            if(remote==null || (errors&SslPolicyErrors.RemoteCertificateNotAvailable)!=0)return false;
             using var server=X509CertificateLoader.LoadCertificate(remote.GetRawCertData());
             byte[] actual=SHA256.HashData(server.RawData);
             return DateTime.UtcNow>=server.NotBefore.ToUniversalTime() && DateTime.UtcNow<=server.NotAfter.ToUniversalTime() && CryptographicOperations.FixedTimeEquals(expected,actual);
