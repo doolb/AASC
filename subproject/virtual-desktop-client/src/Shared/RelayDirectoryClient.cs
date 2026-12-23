@@ -118,19 +118,18 @@ internal static class RelayDirectoryClient
 
     /// <summary>
     /// 跨平台加载 TLS 双向认证或网关服务端 PKCS#12 证书时使用的密钥存储标志。
-    /// Windows Schannel 对客户端 mTLS 需要可访问的用户密钥容器，使用 UserKeySet + PersistKeySet；
-    /// Linux / Android 使用内存态 EphemeralKeySet。
+    /// Windows Schannel 使用可访问的用户密钥容器；Linux / Android 使用内存态密钥。
     /// </summary>
     internal static X509KeyStorageFlags TlsKeyStorageFlags =>
-        OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet : X509KeyStorageFlags.EphemeralKeySet;
+        X509KeyStorageFlags.EphemeralKeySet;
 
     internal static ClientWebSocket CreateSocket(Uri url,string expectedPath,string? serverFingerprint,X509Certificate2 certificate)
     {
         if(!TryExtractBasePath(url,expectedPath,out _))throw new ArgumentException("需要有效的 WSS 地址和路径");
         var validator=CertificateValidator(serverFingerprint);
         var socket=new ClientWebSocket();
-        // 当前目录仅用于内网或显式公网直连，避免系统代理拦截设备 mTLS 流量。
-        socket.Options.Proxy=null;
+        // 保留系统代理设置。Windows 公网网络可能只能经系统代理访问 Relay；强制直连会
+        // 进入另一条 TLS 路径并报告“没有识别提供给安全包的凭证”。
         socket.Options.ClientCertificates.Add(certificate);
         socket.Options.RemoteCertificateValidationCallback=validator;
         return socket;

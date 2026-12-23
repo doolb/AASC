@@ -113,17 +113,7 @@ internal sealed class RelayAccountStore
             try
             {
                 string pwd = File.ReadAllText(pwdPath, Encoding.UTF8).Trim();
-                X509Certificate2 loaded;
-                try
-                {
-                    loaded = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, pwd, RelayDirectoryClient.TlsKeyStorageFlags);
-                }
-                catch when (OperatingSystem.IsWindows())
-                {
-                    // Windows Schannel 通常使用 UserKeySet；若旧证书的用户密钥容器被系统清理，
-                    // 用内存密钥再次加载同一 PFX，避免误判为证书损坏并触发重新生成身份文件。
-                    loaded = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, pwd, X509KeyStorageFlags.EphemeralKeySet);
-                }
+                X509Certificate2 loaded = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, pwd, RelayDirectoryClient.TlsKeyStorageFlags);
                 if (loaded.HasPrivateKey && DateTime.UtcNow >= loaded.NotBefore.ToUniversalTime() &&
                     DateTime.UtcNow <= loaded.NotAfter.ToUniversalTime().AddDays(-1))
                 {

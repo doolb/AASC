@@ -9,6 +9,7 @@ public partial class NativeVideoWindow
     private RelayAccountStore? publicRelayStore;
     private OriginalTunnelOptions? pendingPublicTunnel;
     private bool publicRelayBusy;
+    private long publicRelayRefreshGeneration;
 
     private RelayAccountStore GetPublicRelayStore()
         => publicRelayStore ??= new RelayAccountStore(Path.Combine(
@@ -117,20 +118,22 @@ public partial class NativeVideoWindow
 
     private async Task RefreshPublicHostsAsync()
     {
-        try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","logs","relay.log"),$"{DateTimeOffset.Now:O} UI refresh clicked{Environment.NewLine}"); } catch(Exception) { }
+        long refreshGeneration = ++publicRelayRefreshGeneration;
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null || publicRelayBusy) return;
         SetPublicRelayBusy(true);
-        PublicRelayStatus.Text = "正在查询同账号公网电脑…";
+        PublicRelayStatus.Text = "正在读取公网证书并查询同账号电脑…";
         try
         {
             var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
             RelayDevice[] devices;
             using (cert)
             {
+                PublicRelayStatus.Text = $"正在查询 Relay…证书私钥={cert.HasPrivateKey}，主题={cert.Subject}";
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                 devices = await RelayDirectoryClient.ListAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, cancel.Token);
             }
+            if (refreshGeneration != publicRelayRefreshGeneration) return;
             var hosts = devices.Where(d => d.Role == "host").OrderByDescending(d => d.ReverseOnline).ThenByDescending(d => d.Online).ToArray();
             PublicHostsList.ItemsSource = hosts;
             if (hosts.Length > 0 && PublicHostsList.SelectedIndex < 0) PublicHostsList.SelectedIndex = 0;
@@ -138,8 +141,11 @@ public partial class NativeVideoWindow
         }
         catch (Exception ex)
         {
-            try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","logs","relay.log"),$"{DateTimeOffset.Now:O} UI refresh failure {ex.GetType().Name} {ex.GetBaseException().GetType().Name}{Environment.NewLine}"); } catch(Exception) { }
-            PublicRelayStatus.Text = "查询公网电脑失败：" + ex.GetBaseException().Message;
+            if (refreshGeneration == publicRelayRefreshGeneration)
+            {
+                Exception baseError = ex.GetBaseException();
+                PublicRelayStatus.Text = $"查询公网电脑失败 [{ex.GetType().Name}/{baseError.GetType().Name}]：{baseError.Message}";
+            }
         }
         finally
         {

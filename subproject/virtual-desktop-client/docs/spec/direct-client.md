@@ -17,6 +17,21 @@ Android 方案：以用户提供的程序集为构建输入，作为资源打包
 
 Android 初始化厂商核心程序集时，为其设置应用私有的设置目录，避免厂商设置定时器因 Android 入口程序集没有产品名而使用空路径崩溃。
 
+## WPF 公网 Relay 刷新诊断伪代码
+
+```text
+点击刷新公网电脑
+→ 立即清空上一次错误状态并递增刷新序号
+→ 读取同一 relay-identity/profile.json
+→ 使用 device.pfx/device.pwd 加载带私钥证书
+→ Windows 使用 UserKeySet/PersistKeySet，Linux/Android 使用 EphemeralKeySet
+→ 保留系统代理设置，避免 Windows 公网环境强制直连进入不支持客户端证书的 TLS 路径
+→ 记录证书主题、指纹、私钥存在性和有效期（不记录密码）
+→ 通过 RelayDirectoryClient.ListAsync 建立 WSS mTLS
+→ 成功时仅当刷新序号仍是最新，更新设备列表和成功状态
+→ 失败时显示异常类型与基础异常类型，且仅当刷新序号仍是最新才覆盖状态
+```
+
 ```text
 格式 = 收到视频格式 → 提取视频宽高 → Android 根据容器尺寸计算等比例居中矩形
 连接 = 收到有效视频格式 → 隐藏 Android 连接栏及系统状态栏 → 保持屏幕常亮 → 保留帧率和网络延迟浮层
