@@ -7,6 +7,13 @@
 - `npm run test:video:startup` 运行到 Chromium “未出画”用例时因 Puppeteer 等待超时退出，未作为 Windows WPF 通过证据。
 - 本轮补充了 Relay/ICE、DataChannel、TCP 回环、StartReceiving、FormatChanged/首包、Media Foundation、D3D11 Present 和失败阶段日志，并缓存少量先于 `FormatChanged` 到达的视频样本；真实 Windows x64 重编和公网重测待补齐 SDK、协议程序集及实际发布包后执行。
 
+## 2026-12-23 · 原协议程序集补齐后的构建
+
+- 用户补齐 `artifacts/android-vendor/VirtualDesktop.Net.dll` 与 `Xenko.VR.dll`，`prepare:protocol` 通过并生成 2 个受审计程序集。
+- 完整 `npm run build` 仍在可选 `build:lsfg-native` 阶段因本机没有 `g++` 失败；绕过该可选 native 插件后，`Client.Core`（3 个 NETSDK1138 旧框架警告、0 错误）和 `Client.Wpf`（0 警告、0 错误）均通过。
+- `dotnet publish ... -r win-x64 --self-contained true -o artifacts/native-windows-with-protocol` 成功，发布目录包含协议程序集和 WPF 可执行文件。
+- 使用该发布包运行 `Client.Wpf.exe --direct-test` 返回 0；该入口未产生新的视频会话日志，尚未替代工作台中点击「连接公网」的端到端实测。
+
 ## 2026-12-23 · .NET 10 编译与 Windows x64 发布
 
 - 用户安装 .NET SDK `10.0.405` 后，`dotnet restore src/Client.Wpf/Client.Wpf.csproj` 和 `dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release --no-restore` 均通过，0 警告、0 错误。
