@@ -23,6 +23,16 @@ internal sealed record RelayDevice(string Id, string Name, string Role, bool Onl
 /// <summary>设备目录只提供连接候选；宿主控制认证仍由既有会话独立处理。</summary>
 internal static class RelayDirectoryClient
 {
+    private static void Diagnostic(string message)
+    {
+        try
+        {
+            string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","logs","relay.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path,$"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+        }
+        catch(Exception) { }
+    }
     public static async Task<RelayDevice[]> ListAsync(Uri url, string serverFingerprint, X509Certificate2 certificate, CancellationToken token)
     {
         var data=await RequestAsync(url,serverFingerprint,certificate,new{type="device.list",id="wpf-list"},"wpf-list",token);
@@ -149,6 +159,7 @@ internal static class RelayDirectoryClient
 
     private static async Task<JsonElement> RequestPathAsync(Uri url,string expectedPath,string? serverFingerprint,X509Certificate2 certificate,object message,string id,CancellationToken token)
     {
+        Diagnostic($"start path={expectedPath} certPrivate={certificate.HasPrivateKey} certSubject={certificate.Subject} pin={(string.IsNullOrWhiteSpace(serverFingerprint)?"none":"configured")}");
         using var socket=CreateSocket(url,expectedPath,serverFingerprint,certificate);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
@@ -157,6 +168,7 @@ internal static class RelayDirectoryClient
         using var stream=new MemoryStream();
         try {
             await socket.ConnectAsync(url,timeout.Token);
+            Diagnostic("websocket connected");
             stage="发送请求";
             var request=JsonSerializer.SerializeToUtf8Bytes(message);
             await socket.SendAsync(request,WebSocketMessageType.Text,true,timeout.Token);
@@ -169,7 +181,13 @@ internal static class RelayDirectoryClient
             } while(!part.EndOfMessage);
         } catch(Exception error) when(timeout.IsCancellationRequested&&!token.IsCancellationRequested&&
             error is OperationCanceledException or WebSocketException or IOException) {
+            Diagnostic($"timeout stage={stage} error={error.GetType().Name}");
             throw new TimeoutException("设备目录"+stage+"超时");
+        }
+        catch(Exception error)
+        {
+            Diagnostic($"failure stage={stage} error={error.GetType().Name} base={error.GetBaseException().GetType().Name}");
+            throw;
         }
         using var json=JsonDocument.Parse(stream.ToArray());
         var root=json.RootElement;

@@ -137,6 +137,7 @@ public partial class NativeVideoWindow
         }
         catch (Exception ex)
         {
+            try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","logs","relay.log"),$"{DateTimeOffset.Now:O} UI refresh failure {ex.GetType().Name} {ex.GetBaseException().GetType().Name}{Environment.NewLine}"); } catch(Exception) { }
             PublicRelayStatus.Text = "查询公网电脑失败：" + ex.GetBaseException().Message;
         }
         finally
