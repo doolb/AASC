@@ -121,7 +121,7 @@ internal static class RelayDirectoryClient
     /// Windows Schannel 使用可访问的用户密钥容器；Linux / Android 使用内存态密钥。
     /// </summary>
     internal static X509KeyStorageFlags TlsKeyStorageFlags =>
-        X509KeyStorageFlags.EphemeralKeySet;
+        OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet;
 
     internal static ClientWebSocket CreateSocket(Uri url,string expectedPath,string? serverFingerprint,X509Certificate2 certificate)
     {

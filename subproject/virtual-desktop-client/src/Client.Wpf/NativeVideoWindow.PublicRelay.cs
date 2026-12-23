@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Security.Cryptography.X509Certificates;
-using System.Text.Json;
 using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
@@ -127,7 +126,7 @@ public partial class NativeVideoWindow
         PublicRelayStatus.Text = "正在读取公网证书并查询同账号电脑…";
         try
         {
-            var (cert, _) = GetPublicRelayStore().OpenCertificateSession(profile.DeviceName);
+            var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
             RelayDevice[] devices;
             using (cert)
             {
@@ -184,7 +183,7 @@ public partial class NativeVideoWindow
             var settings = TunnelSettings.Parse(System.Net.IPAddress.Loopback, true,
                 host.Gateway.Name, host.Gateway.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
-            var (cert, _) = GetPublicRelayStore().OpenCertificateSession(profile.DeviceName);
+            var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
