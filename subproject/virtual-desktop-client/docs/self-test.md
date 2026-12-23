@@ -20,6 +20,11 @@
 - 未安装 `cl.exe` 或 `g++` 时只跳过可选 `aasc-lsfg-native.dll`，不再阻断 WPF 原协议、Media Foundation 软件回退和公网客户端构建；`npm run build` 与 `npm run publish:native` 已在本机通过。
 - `artifacts/native-windows` 已包含 `assemblies/VirtualDesktop.Net.dll`、`assemblies/Xenko.VR.dll` 和 `protocol-manifest.json`。
 
+## 2026-12-23 · Relay 身份文件并发写入
+
+- 截图中的 `device.pwd.<随机值>.tmp` 拒绝访问经过本机核对：目录和现有身份文件对当前用户可写，且直接临时文件写入测试通过；同时发现过两个 WPF 进程，故按并发初始化/替换窗口竞争处理。
+- `RelayAccountStore.WritePrivateFile` 增加命名 Mutex、4 次短退避重试和固定错误提示，多个客户端实例同时打开绑定页时不再并发替换 `device.pfx/device.pwd/profile.json`。
+
 ## 2026-12-23 · .NET 10 编译与 Windows x64 发布
 
 - 用户安装 .NET SDK `10.0.405` 后，`dotnet restore src/Client.Wpf/Client.Wpf.csproj` 和 `dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release --no-restore` 均通过，0 警告、0 错误。

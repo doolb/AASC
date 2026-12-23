@@ -228,16 +228,37 @@ internal sealed class RelayAccountStore
 
     private static void WritePrivateFile(string path, byte[] bytes)
     {
-        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // 绑定页可能被旧窗口和新窗口同时打开；跨进程串行写入，避免一个进程替换
+        // device.pfx/device.pwd 时另一个进程的临时文件被系统拒绝或处于短暂锁定状态。
+        using var mutex = new Mutex(false, @"Local\AASC-VDClient-RelayIdentity");
+        bool locked = false;
         try
         {
-            File.WriteAllBytes(tmp, bytes);
-            if (!OperatingSystem.IsWindows())
+            locked = mutex.WaitOne(TimeSpan.FromSeconds(5));
+            if (!locked) throw new IOException("公网身份文件正在被另一个客户端实例写入，请关闭其他客户端后重试");
+            Exception? last = null;
+            for (int attempt = 0; attempt < 4; attempt++)
             {
-                try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+                string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(tmp, bytes);
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+                    }
+                    File.Move(tmp, path, true);
+                    return;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    last = error;
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    Thread.Sleep(75 * (attempt + 1));
+                }
             }
-            File.Move(tmp, path, true);
+            throw new IOException("无法写入公网身份文件，请确认客户端目录可写并关闭其他客户端实例", last);
         }
-        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+        finally { if (locked) mutex.ReleaseMutex(); }
     }
 }
