@@ -20,6 +20,7 @@
 - ⚠️ [2026-12-23] 参考 Android 生命周期新增 `OpenCertificateSession`（PFX 字节一次加载、会话结束释放并清零），WPF 自动实测仍报 Schannel 客户端凭证未识别；证书生命周期差异已排除，公网验收继续进行中。
 - ⚠️ [2026-12-23] 实验独立 Relay Broker：终端直接运行可连接，但从 WPF 子进程启动仍被 Windows 密钥容器拒绝；实验代码已撤回，未改变默认公网路径。
 - ✅ [2026-12-23] 按实机对比还原 Relay 证书实验改动，恢复 Windows `UserKeySet` 和原始证书加载路径；后续 Windows x64 测试包改发布到工作区外目录，隔离 artifacts 权限影响。
+- ⚠️ [2026-12-23] 工作区外包连接阶段确认原协议依赖包不完整：缺少 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`；恢复完整依赖前置校验，避免进入网络后产生更隐蔽的程序集加载错误。
 
 ### WPF 公网播放
 

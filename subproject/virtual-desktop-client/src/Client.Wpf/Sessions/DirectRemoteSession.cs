@@ -57,7 +57,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         string manifestPath=Path.Combine(folder,"protocol-manifest.json");
         if(!File.Exists(manifestPath))throw new FileNotFoundException("缺少原协议程序集，请使用包含 assemblies 的完整发行包");
         using var manifest=JsonDocument.Parse(File.ReadAllText(manifestPath));
-        // 旧发行包遗漏此依赖时，设置类型反射返回空；在连接网络前给出可操作的错误。
+        // 原协议运行时需要完整的厂商程序集集合；清单缺少任一项时必须在连接前明确失败。
         foreach(string required in new[]{"VirtualDesktop.Net.dll","VirtualDesktop.Core.dll","VirtualDesktop.Interfaces.dll","VirtualDesktop.Mobile.Shared.dll","Xenko.VR.dll"})
             if(!manifest.RootElement.TryGetProperty(required,out _))throw new InvalidDataException("原协议发行包缺少依赖："+required+"，请更新完整客户端");
         foreach(var file in manifest.RootElement.EnumerateObject()) {
