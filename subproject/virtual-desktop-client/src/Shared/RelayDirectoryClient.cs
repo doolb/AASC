@@ -106,11 +106,11 @@ internal static class RelayDirectoryClient
 
     /// <summary>
     /// 跨平台加载 TLS 双向认证或网关服务端 PKCS#12 证书时使用的密钥存储标志。
-    /// Windows Schannel 不支持 EphemeralKeySet，需使用非持久化的 UserKeySet（释放证书时自动清理）；
+    /// Windows Schannel 对客户端 mTLS 需要可访问的用户密钥容器，使用 UserKeySet + PersistKeySet；
     /// Linux / Android 使用内存态 EphemeralKeySet。
     /// </summary>
     internal static X509KeyStorageFlags TlsKeyStorageFlags =>
-        OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet;
+        OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet : X509KeyStorageFlags.EphemeralKeySet;
 
     internal static ClientWebSocket CreateSocket(Uri url,string expectedPath,string? serverFingerprint,X509Certificate2 certificate)
     {

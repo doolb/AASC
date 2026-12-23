@@ -12,6 +12,7 @@
   - `RelayAccountStore` 使用本机命名互斥、临时文件重试和明确错误分类，兼容旧绑定身份，不删除证书、账号或用户配置。
 - ✅ [2026-12-23] 复测确认旧 `Client.Wpf.exe` 仍在后台运行并锁定发布目录；新增“不自动重生成现有有效证书”修复包 `artifacts/native-windows-fixed`，避免进程文件覆盖冲突。
 - ✅ [2026-12-23] 增加 Windows PFX `UserKeySet` 失败时的 `EphemeralKeySet` 回退，复用现有 `device.pfx/device.pwd`，发布 `artifacts/native-windows-fixed2`。
+- ✅ [2026-12-23] 修复 Windows Schannel mTLS 客户端凭证未识别：Windows 证书加载改用 `UserKeySet | PersistKeySet`，保留现有设备证书和密码文件，发布 `artifacts/native-windows-fixed3`。
 
 ### WPF 公网播放
 
