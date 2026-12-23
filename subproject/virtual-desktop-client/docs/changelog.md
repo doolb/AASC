@@ -17,6 +17,7 @@
   - 显式叶证书 SHA-256 指纹作为信任锚点时允许 `RemoteCertificateNameMismatch`；同一 Windows PFX WebSocket 独立探针已连通并收到设备列表，发布 `artifacts/native-windows-fixed4`。
 - ✅ [2026-12-23] 增加 Relay 刷新阶段脱敏日志，捕获 UI 与独立 Relay 查询差异；诊断包发布到 `artifacts/native-windows-diagnostic`。
 - ⚠️ [2026-12-23] 自动 UI Automation 实测确认 WPF 与独立控制台探针的差异：独立探针可列出 2 台设备，但 WPF 的 Schannel 客户端证书路径仍失败；记录 `WebSocketException/Win32Exception` 和 `CryptographicException` 阶段，公网端到端保持进行中。
+- ⚠️ [2026-12-23] 参考 Android 生命周期新增 `OpenCertificateSession`（PFX 字节一次加载、会话结束释放并清零），WPF 自动实测仍报 Schannel 客户端凭证未识别；证书生命周期差异已排除，公网验收继续进行中。
 
 ### WPF 公网播放
 

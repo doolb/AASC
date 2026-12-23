@@ -134,6 +134,27 @@ internal sealed class RelayAccountStore
         return GenerateAndSaveCertificate(commonName);
     }
 
+    /// <summary>按 Android 会话模型从 PFX 字节加载一次 Relay 证书，调用方持有到 WebSocket 结束。</summary>
+    internal (X509Certificate2 Certificate, string DeviceId) OpenCertificateSession(string commonName = "aasc-vd-device")
+    {
+        Directory.CreateDirectory(directory);
+        if (!File.Exists(pfxPath) || !File.Exists(pwdPath)) return GenerateAndSaveCertificate(commonName);
+        byte[] pfx = File.ReadAllBytes(pfxPath);
+        try
+        {
+            string password = File.ReadAllText(pwdPath, Encoding.UTF8).Trim();
+            var certificate = X509CertificateLoader.LoadPkcs12(pfx, password, RelayDirectoryClient.TlsKeyStorageFlags);
+            if (!certificate.HasPrivateKey || DateTime.UtcNow < certificate.NotBefore.ToUniversalTime() ||
+                DateTime.UtcNow > certificate.NotAfter.ToUniversalTime().AddDays(-1))
+            {
+                certificate.Dispose();
+                throw new InvalidDataException("现有公网设备证书已过期或缺少私钥，请重新绑定公网 Relay");
+            }
+            return (certificate, Convert.ToHexString(SHA256.HashData(certificate.RawData)).ToLowerInvariant());
+        }
+        finally { CryptographicOperations.ZeroMemory(pfx); }
+    }
+
     private (X509Certificate2 Certificate, string DeviceId) GenerateAndSaveCertificate(string commonName)
     {
         Directory.CreateDirectory(directory);

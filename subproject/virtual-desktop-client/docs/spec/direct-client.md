@@ -23,7 +23,7 @@ Android 初始化厂商核心程序集时，为其设置应用私有的设置目
 点击刷新公网电脑
 → 立即清空上一次错误状态并递增刷新序号
 → 读取同一 relay-identity/profile.json
-→ 使用 device.pfx/device.pwd 加载带私钥证书
+→ 使用 device.pfx/device.pwd 读入临时字节并只加载一次带私钥的会话证书
 → Windows 使用 UserKeySet/PersistKeySet，Linux/Android 使用 EphemeralKeySet
 → 保留系统代理设置，避免 Windows 公网环境强制直连进入不支持客户端证书的 TLS 路径
 → 记录证书主题、指纹、私钥存在性和有效期（不记录密码）
