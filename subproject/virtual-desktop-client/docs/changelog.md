@@ -2,6 +2,9 @@
 
 ### 构建资源
 
+- ✅ [2026-12-24] 补齐 WPF 原协议打包依赖。
+  - 将 `K4os.Compression.LZ4.dll`、`Microsoft.Experimental.Collections.dll`、`Newtonsoft.Json.dll`、`SmartAssembly.Attributes.dll`、`Xenko.Core.IO.dll`、`Xenko.Core.MicroThreading.dll` 和 `Xenko.Core.Shaders.dll` 加入 `artifacts/android-vendor/`，SHA-256 均与本机构建输入一致；在独立目录运行协议准备脚本并通过 `npm run test:protocol`。
+
 - ✅ [2026-12-24] 补齐 Xenko 和 OpenTK 构建程序集。
   - 将 `Xenko.Core.Mathematics.dll`、`Xenko.Graphics.dll`、`Xenko.Rendering.dll`、`Xenko.dll`、`Xenko.Core.dll`、`Xenko.Shaders.dll`、`Xenko.OpenXR.dll`、`Xenko.Core.Serialization.dll`、`Xenko.Games.dll` 和 `OpenTK-1.1.dll` 加入 `artifacts/android-vendor/`；十个文件的 SHA-256 均与本机构建输入一致。
 
