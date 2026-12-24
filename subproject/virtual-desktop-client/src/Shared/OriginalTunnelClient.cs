@@ -314,6 +314,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         channel.onmessage+=(_,protocol,bytes)=>{
             if(stop.IsCancellationRequested)return;
             if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || bytes.Length<1 || bytes.Length>MaxChunk+1){Fail(new IOException("原协议聚合消息无效"));return;}
+            long received=Interlocked.Increment(ref state.Received);
+            if(state.Name=="Input" && (received==1 || received%128==0))
+                options.Diagnostic?.Invoke($"Input 收包 · count={received} · bytes={bytes.Length}");
             if(bytes.Length==1 && bytes[0]==2){if(!state.Ready.TrySetResult()){Fail(new IOException("原协议通道重复就绪"));return;}options.Diagnostic?.Invoke($"DataChannel READY · {state.Name}");return;}
             // Discovery 通道 9 字节 Pong（type=5）直接用单调时钟计算真实隧道 RTT，不进入发现 UDP 队列。
             if(channel.label=="Discovery" && state.Ready.Task.IsCompletedSuccessfully && bytes.Length==9 && bytes[0]==5){
@@ -328,7 +331,34 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 long mark=Volatile.Read(ref videoDiagnosticMark);
                 if(mark==0 || total-mark>=1024*1024){Volatile.Write(ref videoDiagnosticMark,total);options.Diagnostic?.Invoke($"Video DataChannel 收包 · {total} B");}
             }
-            if(!state.Ready.Task.IsCompletedSuccessfully || !state.Inbound.Writer.TryWrite(bytes))Fail(new IOException("原协议通道数据过早或积压"));
+            if(!state.Ready.Task.IsCompletedSuccessfully)
+            {
+                if(state.Name=="Video")
+                {
+                    Interlocked.Increment(ref state.Dropped);
+                    options.Diagnostic?.Invoke($"Video READY 前丢弃 · {Volatile.Read(ref state.Dropped)}");
+                    return;
+                }
+                Fail(new IOException($"原协议 {state.Name} 通道数据过早"));
+                return;
+            }
+            if(state.Inbound.Writer.TryWrite(bytes))return;
+            if(state.Name=="Video" || state.Name=="Audio")
+            {
+                // 媒体可恢复：优先丢弃最旧包，让最新数据继续进入解码器；后续关键帧会重建视频参考链。
+                if(state.Inbound.Reader.TryRead(out byte[]? dropped))Interlocked.Increment(ref state.Dropped);
+                if(state.Inbound.Writer.TryWrite(bytes))
+                {
+                    options.Diagnostic?.Invoke($"{state.Name} 队列积压丢弃 · {Volatile.Read(ref state.Dropped)}");
+                    return;
+                }
+            }
+            if(state.Name=="Input")
+            {
+                bool tcpAccepted=Volatile.Read(ref state.TcpAccepted)!=0;
+                options.Diagnostic?.Invoke($"Input 队列溢出 · count={received} · ready={state.Ready.Task.IsCompletedSuccessfully} · tcp={tcpAccepted} · capacity={QueueCapacity(state.Name)}");
+            }
+            Fail(new IOException($"原协议 {state.Name} 通道积压"));
         };
         channel.onclose+=()=>{if(!stop.IsCancellationRequested)Fail(new IOException("原协议聚合通道已关闭"));};
         state.Channel.TrySetResult(channel);
@@ -358,7 +388,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         using var client=await state.Listener!.AcceptTcpClientAsync(stop.Token);
         options.Diagnostic?.Invoke($"本地 TCP accept · {state.Name}");
         client.NoDelay=true;client.SendBufferSize=1024*1024;
-        lock(state.Gate){if(stop.IsCancellationRequested)throw new OperationCanceledException(stop.Token);state.Client=client;}
+        lock(state.Gate){if(stop.IsCancellationRequested)throw new OperationCanceledException(stop.Token);state.Client=client;Volatile.Write(ref state.TcpAccepted,1);}
+        if(state.Name=="Input")options.Diagnostic?.Invoke("Input TCP accept");
         if(client.Client.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address))throw new IOException("原协议本机连接来源无效");
         var channel=await state.Channel.Task.WaitAsync(stop.Token);
         await WaitOpen(channel,stop.Token);
@@ -463,7 +494,20 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         try {
             long deadline=Environment.TickCount64+10000;
             // 出站水位收紧回 256 KiB（保留 10 秒超时与 1 ms 轮询），兼顾低延迟与外网抗抖动。
-            while(channel.bufferedAmount>262144){if(Environment.TickCount64>=deadline)throw new TimeoutException("原协议通道发送积压");await Task.Delay(1,stop.Token);}
+            while(channel.bufferedAmount>262144)
+            {
+                if(Environment.TickCount64>=deadline)
+                {
+                    if(state.Name=="Video" || state.Name=="Audio")
+                    {
+                        Interlocked.Increment(ref state.Dropped);
+                        options.Diagnostic?.Invoke($"{state.Name} 出站积压丢弃 · {Volatile.Read(ref state.Dropped)}");
+                        return;
+                    }
+                    throw new TimeoutException("原协议通道发送积压");
+                }
+                await Task.Delay(1,stop.Token);
+            }
             if(channel.readyState!=RTCDataChannelState.open)throw new IOException("原协议通道已关闭");channel.send(frame,0,frame.Length);
         } finally {state.Sending.Release();}
     }
@@ -609,5 +653,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         internal readonly Channel<byte[]> Inbound=System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(QueueCapacity(name)){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
         internal readonly SemaphoreSlim Sending=new(1,1);
         internal int Seen;
+        internal long Dropped;
+        internal long Received;
+        internal int TcpAccepted;
     }
 }

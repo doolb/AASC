@@ -10,6 +10,8 @@
 聚合会话 = 创建 Bootstrap + 可靠通道 → 交换 SDP/ICE → 发现通道 READY → 启动回环动态 UDP 和四路 TCP 端点
 发现适配 = 原厂发现或 hello 发往回环动态端口 → DataChannel 报文 → 宿主原厂服务 → 返回相同会话的本地 UDP 请求端
 TCP 适配 = 本地单连接接入 → 对应 DataChannel OPEN → 等待宿主 READY → 限速有序双向搬运 DATA → 两方向 FIN 独立清理；任一方向抛错立即取消另一方向避免挂死
+媒体积压 = Video 队列满或 DataChannel 出站水位超时则丢弃媒体数据，等待后续关键帧恢复；Audio 队列满或出站水位超时则丢弃最旧/当前完整包；Discovery/Control/Input 或 READY 前控制数据仍然报错
+Input 诊断 = 仅记录通道注册、READY、首包长度、累计包数、队列溢出时 READY/TCP 状态和队列计数；不记录输入载荷；诊断完成前 Input 仍不丢包
 失败清理 = 认证失败 / 数据异常 / 断线 / 用户退出 → 停止会话并释放输入、套接字、证书、工作任务 → 不自动降级到未认证路径
 WPF 播放 = 动态 UDP 端口用于发现与 hello + 动态 TCP 端口用于原厂四通道 → 复用 DirectRemoteSession 与原窗口播放
 WPF 反向入口 = 显式选择反向 Relay → 发起连接前锁定表单并快照连接模式/地址/端口/凭据 → 校验 Relay 地址和设备身份 + 读取本机证书 + 使用用户填写的网关证书名称与指纹 → ReverseRelay 选项传入认证隧道 → 发现使用本机回环；不要求宿主 IPv4，不绕过证书名称校验

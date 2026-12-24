@@ -33,6 +33,8 @@
 - ✅ [2026-12-24] 同步完整原协议程序集 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`，并加入固定 SHA-256 版本审计；Windows 发布包包含完整五 DLL 协议集合。
 - ✅ [2026-12-24] 补齐厂商协议运行时引用 `SmartAssembly.Attributes, Version=7.3.0.3296`：增加无行为兼容程序集并随 WPF 发布；自动实测返回 2 台同账号电脑、公网就绪 1 台。
 - ✅ [2026-12-24] 接入完整 `android-vendor` 目录并改用真实 `SmartAssembly.Attributes.dll`，协议准备和发布包包含 20 个经 SHA-256 审计的厂商程序集；自动实测已进入原协议通道阶段，程序集缺失错误消失。
+- ✅ [2026-12-24] 原协议媒体出站水位超时改为仅丢弃 Video/Audio 媒体包，不再因 `媒体通道发送积压超时` 关闭整个会话；Discovery/Control/Input 仍保持严格失败。
+- ✅ [2026-12-24] 增加 Input 通道脱敏诊断并完成实机验证：日志显示 Input DataChannel 注册、TCP accept、READY 均正常，未记录输入载荷，也未复现 Input 队列溢出；当前剩余故障为 ICE 关闭且视频负载为 0。
 
 ### WPF 公网播放
 
