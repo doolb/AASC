@@ -2,6 +2,9 @@
 
 ### 构建资源
 
+- ✅ [2026-12-24] 补齐原协议构建程序集。
+  - 将本机构建输入中的 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll` 和 `VirtualDesktop.Mobile.Shared.dll` 复制至 `artifacts/android-vendor/`，并核对文件与来源的 SHA-256 一致。
+
 - ✅ [2026-12-23] 准备外网 WPF 构建所需的两个协议程序集。
   - 将 `VirtualDesktop.Net.dll` 和 `Xenko.VR.dll` 复制到本机 `artifacts/android-vendor`，SHA-256 均与 `prepare-direct-protocol.cjs` 的版本校验值一致；外网 Windows 机器尚待复制。
 - ✅ [2026-12-23] 在 Windows 外网机补齐协议程序集并完成包含程序集的 Windows x64 自包含发布。
