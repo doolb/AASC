@@ -35,6 +35,7 @@
 - ✅ [2026-12-24] 接入完整 `android-vendor` 目录并改用真实 `SmartAssembly.Attributes.dll`，协议准备和发布包包含 20 个经 SHA-256 审计的厂商程序集；自动实测已进入原协议通道阶段，程序集缺失错误消失。
 - ✅ [2026-12-24] 原协议媒体出站水位超时改为仅丢弃 Video/Audio 媒体包，不再因 `媒体通道发送积压超时` 关闭整个会话；Discovery/Control/Input 仍保持严格失败。
 - ✅ [2026-12-24] 增加 Input 通道脱敏诊断并完成实机验证：日志显示 Input DataChannel 注册、TCP accept、READY 均正常，未记录输入载荷，也未复现 Input 队列溢出；当前剩余故障为 ICE 关闭且视频负载为 0。
+- ⚠️ [2026-12-24] 按 Android 偶发积压场景先在 WPF 尝试媒体容错修复：Video/Audio 入站和出站积压只丢弃媒体包，Video 等待后续关键帧恢复；Input/Control/Discovery 仍不丢包。该包用于公网实机复测，不能据此标记视频端到端完成。
 
 ### WPF 公网播放
 

@@ -174,6 +174,9 @@ internal sealed class DirectRemoteSession : RemoteSession
             bwProp.SetValue(mobile,targetBps);
             RequestKeyframe();
         };
+        // 与 Android 原协议路径保持一致：四路本地 TCP READY 后立即启动底层收包，
+        // 不等待额外的控制面 video.start 回调，避免公网 Relay 时序延迟导致宿主不发送视频。
+        startReceiving();
         monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");VideoDiagnosticLog.Note("原协议四通道已连接");
     }
     private Action? startReceiving;
