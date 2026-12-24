@@ -25,6 +25,7 @@
 - ✅ [2026-12-23] 按实机对比还原 Relay 证书实验改动，恢复 Windows `UserKeySet` 和原始证书加载路径；后续 Windows x64 测试包改发布到工作区外目录，隔离 artifacts 权限影响。
 - ⚠️ [2026-12-23] 工作区外包连接阶段确认原协议依赖包不完整：缺少 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`；恢复完整依赖前置校验，避免进入网络后产生更隐蔽的程序集加载错误。
 - ✅ [2026-12-24] 同步完整原协议程序集 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`，并加入固定 SHA-256 版本审计；Windows 发布包包含完整五 DLL 协议集合。
+- ✅ [2026-12-24] 补齐厂商协议运行时引用 `SmartAssembly.Attributes, Version=7.3.0.3296`：增加无行为兼容程序集并随 WPF 发布；自动实测返回 2 台同账号电脑、公网就绪 1 台。
 
 ### WPF 公网播放
 
