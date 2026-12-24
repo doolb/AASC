@@ -24,6 +24,7 @@
 - ⚠️ [2026-12-23] 实验独立 Relay Broker：终端直接运行可连接，但从 WPF 子进程启动仍被 Windows 密钥容器拒绝；实验代码已撤回，未改变默认公网路径。
 - ✅ [2026-12-23] 按实机对比还原 Relay 证书实验改动，恢复 Windows `UserKeySet` 和原始证书加载路径；后续 Windows x64 测试包改发布到工作区外目录，隔离 artifacts 权限影响。
 - ⚠️ [2026-12-23] 工作区外包连接阶段确认原协议依赖包不完整：缺少 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`；恢复完整依赖前置校验，避免进入网络后产生更隐蔽的程序集加载错误。
+- ✅ [2026-12-24] 同步完整原协议程序集 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`，并加入固定 SHA-256 版本审计；Windows 发布包包含完整五 DLL 协议集合。
 
 ### WPF 公网播放
 
