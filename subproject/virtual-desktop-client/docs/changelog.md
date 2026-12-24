@@ -32,6 +32,7 @@
 - ⚠️ [2026-12-23] 工作区外包连接阶段确认原协议依赖包不完整：缺少 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`；恢复完整依赖前置校验，避免进入网络后产生更隐蔽的程序集加载错误。
 - ✅ [2026-12-24] 同步完整原协议程序集 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll`、`VirtualDesktop.Mobile.Shared.dll`，并加入固定 SHA-256 版本审计；Windows 发布包包含完整五 DLL 协议集合。
 - ✅ [2026-12-24] 补齐厂商协议运行时引用 `SmartAssembly.Attributes, Version=7.3.0.3296`：增加无行为兼容程序集并随 WPF 发布；自动实测返回 2 台同账号电脑、公网就绪 1 台。
+- ✅ [2026-12-24] 接入完整 `android-vendor` 目录并改用真实 `SmartAssembly.Attributes.dll`，协议准备和发布包包含 20 个经 SHA-256 审计的厂商程序集；自动实测已进入原协议通道阶段，程序集缺失错误消失。
 
 ### WPF 公网播放
 
