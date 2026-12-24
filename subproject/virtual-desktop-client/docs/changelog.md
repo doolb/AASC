@@ -2,6 +2,9 @@
 
 ### 构建资源
 
+- ✅ [2026-12-24] 补齐 Xenko 和 OpenTK 构建程序集。
+  - 将 `Xenko.Core.Mathematics.dll`、`Xenko.Graphics.dll`、`Xenko.Rendering.dll`、`Xenko.dll`、`Xenko.Core.dll`、`Xenko.Shaders.dll`、`Xenko.OpenXR.dll`、`Xenko.Core.Serialization.dll`、`Xenko.Games.dll` 和 `OpenTK-1.1.dll` 加入 `artifacts/android-vendor/`；十个文件的 SHA-256 均与本机构建输入一致。
+
 - ✅ [2026-12-24] 补齐原协议构建程序集。
   - 将本机构建输入中的 `VirtualDesktop.Core.dll`、`VirtualDesktop.Interfaces.dll` 和 `VirtualDesktop.Mobile.Shared.dll` 复制至 `artifacts/android-vendor/`，并核对文件与来源的 SHA-256 一致。
 
