@@ -176,8 +176,8 @@ public partial class NativeVideoWindow
         DeviceCardColumn.Width=connected?new GridLength(1,GridUnitType.Star):new GridLength(0);
         DeviceCardGap.Width=new GridLength(connected?24:0);
     }
-    private void ShowWorkspace(){HomePanel.Visibility=PublicRelayPanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
-    private void HomeClick(object sender,RoutedEventArgs e){annotations?.Leave();SetDrawer(false);HomePanel.Visibility=Visibility.Visible;PublicRelayPanel.Visibility=WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
+    private void ShowWorkspace(){CancelPublicJoinPolling();HomePanel.Visibility=PublicRelayPanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
+    private void HomeClick(object sender,RoutedEventArgs e){CancelPublicJoinPolling();annotations?.Leave();SetDrawer(false);HomePanel.Visibility=Visibility.Visible;PublicRelayPanel.Visibility=WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
     private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
     private void CenterClick(object sender,RoutedEventArgs e){if(SmallWindow){RestoreWindow();return;}ShowWorkspace();SetDrawer(!drawerOpen);}
     private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;ApplyZoom();}

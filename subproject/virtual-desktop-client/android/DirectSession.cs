@@ -49,7 +49,9 @@ internal sealed partial class DirectSession : IDisposable
     private long lastQueuedTicks;
     private MediaCodec? decoder;
     private AudioTrack? audio;
-    private InputBridge? input;
+    private volatile InputBridge? input;
+    private (int X, int Y, int W, int H)? inputBounds;
+    private Task? measureTask;
     private object? mobileSettings, userSettingsRef;
     private bool disposed;
     private int renderGeneration;
@@ -102,7 +104,10 @@ internal sealed partial class DirectSession : IDisposable
         if (tunnelOptions != null)
         {
             report("正在认证原协议 UDP 聚合网关…");
-            var created = await OriginalTunnelClient.ConnectAsync(tunnelOptions with {Progress=report}, error =>
+            var created = await OriginalTunnelClient.ConnectAsync(tunnelOptions with {
+                Progress = report,
+                Diagnostic = msg => global::Android.Util.Log.Info("VDClient", "[Tunnel] " + msg)
+            }, error =>
             {
                 if (!stop.IsCancellationRequested)
                 {
@@ -168,10 +173,11 @@ internal sealed partial class DirectSession : IDisposable
         Listen(video, "SliceReceived", e => OnVideo(e, "Header"));
         Listen(audioClient, "SampleReceived", OnAudio);
         var encrypt=(bool)Get("EncryptLocalTraffic");
-        // 公网聚合且本机回环未开启原厂局部加密时，自动启用 Audio 通道 64 kbps Opus 实时压缩（WebRTC DTLS 已全程加密），并统计真实音频网络字节。
+        // 公网聚合且本机回环未开启原厂局部加密时，自动启用 Audio Opus 压缩与 Input 1 MiB 测速限流。
         if(tunnel!=null){
             tunnel.AudioNetworkBytes=payloadReceived;
             if(!encrypt && tunnel.AudioOpusSupported)tunnel.EnableAudioOpus(true);
+            if(!encrypt && tunnel.InputBitrateCapSupported)tunnel.EnableInputBitrateCap(true);
         }
         // 直连与聚合统一走与 WPF 一致的并行 LocalPeer.ConnectAsync 路径，避免绑定固定本地端口。
         using var opening=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
@@ -205,7 +211,40 @@ internal sealed partial class DirectSession : IDisposable
             global::Android.Util.Log.Info("VDLanTest","四路已连接");
         }
 #endif
-        lock (gate) { if (!disposed) { input = new InputBridge(data, net, shared, intf, report); userSettingsRef = userSettings; mobileSettings = mobile; } }
+        lock (gate) { if (!disposed) { userSettingsRef = userSettings; mobileSettings = mobile; } }
+        // 后台调用原厂 TryMeasureBitrate 完整消费 38820 测速流，完成后再创建 InputBridge 写流（避免并发读写）；
+        // 同时立即在独立通道启动音视频接收与公网码率配置，兼容慢速 TURN 与低 tcp_rmem 机型。
+        global::Android.Util.Log.Info("VDClient", $"[Tunnel] Input 带宽测速开始 · cap={(tunnel != null && !encrypt && tunnel.InputBitrateCapSupported ? "1MiB" : "host")}");
+        var measureMethod = data.GetType().GetMethod("TryMeasureBitrate")!;
+        var drain = Task.Run(() =>
+        {
+            using var reg = stop.Token.Register(() => { try { data.GetType().GetMethod("Disconnect")?.Invoke(data, null); } catch (Exception) { } });
+            try
+            {
+                object?[] args = [0];
+                bool ok = (bool)measureMethod.Invoke(data, args)!;
+                int bps = args[0] is int value ? value : 0;
+                if (stop.IsCancellationRequested) return;
+                global::Android.Util.Log.Info("VDClient", $"[Tunnel] Input 带宽测速完成 · ok={ok} · bps={bps}");
+                lock (gate)
+                {
+                    if (disposed || stop.IsCancellationRequested) return;
+                    var createdInput = new InputBridge(data, net, shared, intf, report);
+                    if (inputBounds is { } b) createdInput.SetBounds(b.X, b.Y, b.W, b.H);
+                    input = createdInput;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (stop.IsCancellationRequested) return;
+                var root = ex.GetBaseException();
+                global::Android.Util.Log.Warn("VDClient", $"[Tunnel] Input 带宽测速失败 · {root.GetType().Name}");
+                Interlocked.CompareExchange(ref failureReason, new IOException("带宽测速失败：" + root.Message, root), null);
+                report("带宽测速失败：" + root.Message);
+                stop.Cancel();
+            }
+        });
+        lock (gate) { measureTask = drain; }
         video.GetType().GetMethod("StartReceiving")!.Invoke(video, null); audioClient.GetType().GetMethod("StartReceiving")!.Invoke(audioClient, null);
         // 局域网保持 100 Mbps / 60 fps；公网 UDP 直达默认 6 Mbps / 30 fps，TURN 中转默认 2 Mbps / 30 fps（最低支持 1 Mbps）。
         int defaultMbps = tunnel == null ? 100 : tunnel.Relayed ? 2 : 6;
@@ -247,7 +286,9 @@ internal sealed partial class DirectSession : IDisposable
         lock (gate)
         {
             if (disposed) return;
-            input?.SetBounds(Dimension(bounds, "X"), Dimension(bounds, "Y"), Dimension(bounds, "Width"), Dimension(bounds, "Height"));
+            int bx = Dimension(bounds, "X"), by = Dimension(bounds, "Y"), bw = Dimension(bounds, "Width"), bh = Dimension(bounds, "Height");
+            inputBounds = (bx, by, bw, bh);
+            input?.SetBounds(bx, by, bw, bh);
             rendering.Stop(decoder);
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose();
 #if VD_TEST_PROFILE
@@ -411,6 +452,7 @@ internal sealed partial class DirectSession : IDisposable
     {
         IDisposable[] ownedChannels;
         InputBridge? ownedInput;
+        Task? ownedMeasure;
         lock (gate)
         {
             if (disposed) return; disposed = true; stop.Cancel();
@@ -420,6 +462,7 @@ internal sealed partial class DirectSession : IDisposable
             ReportVideoTiming();
             ownedChannels = channels.ToArray(); channels.Clear();
             ownedInput = input; input = null;
+            ownedMeasure = measureTask; measureTask = null;
             mobileSettings = null; userSettingsRef = null;
             rendering.Stop(decoder);
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose(); decoder = null;
@@ -428,10 +471,11 @@ internal sealed partial class DirectSession : IDisposable
         // 释放网络连接可能等待回调线程，必须在退出锁之后进行。
         ownedInput?.Dispose();
         foreach (var channel in ownedChannels) channel.Dispose();
-        // 等待后台 RunAsync 退出后再释放证书，避免 TLS 握手与页面关闭并发使用。
+        // 等待后台 RunAsync 与测速排空退出后再释放证书，避免 TLS 握手与页面关闭并发使用。
         activeTunnelAccount="";
         Released = Task.Run(async () => {
             try{
+                if (ownedMeasure != null) try { await ownedMeasure; } catch (Exception) { }
                 if (Volatile.Read(ref runStarted) != 0) await runEnded.Task;
                 if (tunnel != null) await tunnel.DisposeAsync();
             }finally{tunnelOptions?.Certificate.Dispose();}

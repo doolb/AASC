@@ -1,16 +1,19 @@
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Security.Cryptography.X509Certificates;
 using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
 
-/// <summary>WPF 独立「连接公网」页签：切入时自动加载本机绑定状态与公网电脑列表，支持一次性绑定码、2FA 绑定与一键反向连接。</summary>
+/// <summary>WPF 独立「连接公网」页签：切入时自动加载本机绑定状态与公网电脑列表，支持手机扫码审批加入、一次性绑定码、2FA 绑定与一键反向连接。</summary>
 public partial class NativeVideoWindow
 {
     private RelayAccountStore? publicRelayStore;
     private OriginalTunnelOptions? pendingPublicTunnel;
     private bool publicRelayBusy;
     private long publicRelayRefreshGeneration;
+    private CancellationTokenSource? publicJoinPollCts;
 
     private RelayAccountStore GetPublicRelayStore()
         => publicRelayStore ??= new RelayAccountStore(Path.Combine(
@@ -32,6 +35,7 @@ public partial class NativeVideoWindow
         if (string.IsNullOrWhiteSpace(PublicStreamerAccountBox.Text)) PublicStreamerAccountBox.Text = Account.Text.Trim();
         var profile = RenderPublicRelayView();
         if (profile != null && !publicRelayBusy) _ = RefreshPublicHostsAsync();
+        else if (profile == null && !publicRelayBusy && publicJoinPollCts == null) _ = StartPublicJoinQrAsync();
     }
 
     private RelayAccountProfile? RenderPublicRelayView()
@@ -42,12 +46,14 @@ public partial class NativeVideoWindow
         PublicRelayBoundCard.Visibility = bound ? Visibility.Visible : Visibility.Collapsed;
         if (bound && profile != null)
         {
+            CancelPublicJoinPolling();
             string shortId = profile.DeviceId.Length > 12 ? profile.DeviceId[..12] + "…" : profile.DeviceId;
             PublicBoundSummary.Text = $"账号：{profile.Account} · 设备：{profile.DeviceName}（{shortId}）\n服务：{profile.RelayUrl}";
+            PublicAllowTurnCheck.IsChecked = profile.AllowTurnFallback;
         }
         else
         {
-            PublicRelayStatus.Text = "本机尚未绑定公网 Relay，请粘贴服务器生成的一次性绑定码或用 2FA 绑定";
+            PublicRelayStatus.Text = "本机尚未绑定公网 Relay，请生成二维码由已绑定手机扫码加入，或粘贴一次性绑定码";
         }
         return profile;
     }
@@ -55,12 +61,171 @@ public partial class NativeVideoWindow
     private void SetPublicRelayBusy(bool busy)
     {
         publicRelayBusy = busy;
-        PublicBindUriButton.IsEnabled = PublicBind2FaButton.IsEnabled = PublicRefreshButton.IsEnabled = PublicConnectHostButton.IsEnabled = !busy;
+        PublicJoinQrButton.IsEnabled = PublicBindUriButton.IsEnabled = PublicBind2FaButton.IsEnabled = PublicRefreshButton.IsEnabled = PublicConnectHostButton.IsEnabled = PublicRemoveHostButton.IsEnabled = !busy;
+    }
+
+    private void CancelPublicJoinPolling()
+    {
+        var cts = publicJoinPollCts;
+        publicJoinPollCts = null;
+        if (cts != null)
+        {
+            try { cts.Cancel(); } catch { }
+            cts.Dispose();
+        }
+        if (PublicJoinQrPanel != null) PublicJoinQrPanel.Visibility = Visibility.Collapsed;
+        if (PublicJoinCancelButton != null) PublicJoinCancelButton.Visibility = Visibility.Collapsed;
+        if (PublicJoinQrImage != null) PublicJoinQrImage.Source = null;
+    }
+
+    private void PublicJoinCancelClick(object sender, RoutedEventArgs e)
+    {
+        CancelPublicJoinPolling();
+        PublicRelayStatus.Text = "已取消等待手机扫码审批";
+    }
+
+    private async void PublicJoinQrClick(object sender, RoutedEventArgs e) => await StartPublicJoinQrAsync();
+
+    private async Task StartPublicJoinQrAsync()
+    {
+        if (publicRelayBusy) return;
+        CancelPublicJoinPolling();
+        string relayText = string.IsNullOrWhiteSpace(PublicRelayUrlBox.Text)
+            ? RelayAccountStore.DefaultPublicRelayUrl
+            : PublicRelayUrlBox.Text.Trim();
+        string pinText = string.IsNullOrWhiteSpace(PublicRelayPinBox.Text) ? "ca" : PublicRelayPinBox.Text.Trim();
+        if (!Uri.TryCreate(relayText, UriKind.Absolute, out var relayUri))
+        {
+            PublicRelayStatus.Text = "生成二维码失败：请先在下方高级设置中填写有效的 Relay 目录 WSS 地址";
+            return;
+        }
+        string deviceName = string.IsNullOrWhiteSpace(PublicDeviceNameBox.Text)
+            ? Environment.MachineName
+            : PublicDeviceNameBox.Text.Trim();
+
+        var cts = new CancellationTokenSource();
+        publicJoinPollCts = cts;
+        PublicJoinQrButton.IsEnabled = false;
+        PublicRelayStatus.Text = "正在向公网 Relay 申请一次性扫码入网二维码…";
+        try
+        {
+            var created = await RelayDirectoryClient.CreateJoinRequestAsync(relayUri, pinText, "controller", deviceName, cts.Token);
+            if (cts.IsCancellationRequested || !ReferenceEquals(publicJoinPollCts, cts)) return;
+
+            PublicJoinQrImage.Source = RenderQrBitmap(created.ApproveQrGrid);
+            PublicJoinCodeText.Text = $"确认码：{created.Code}";
+            PublicJoinHintText.Text = $"剩余约 {created.TtlSeconds} 秒 · 请用已绑定手机打开「连接公网 -> 扫码批准新设备加入」扫描后输入确认码 {created.Code}";
+            PublicJoinQrPanel.Visibility = Visibility.Visible;
+            PublicJoinCancelButton.Visibility = Visibility.Visible;
+            PublicJoinQrButton.IsEnabled = true;
+            PublicRelayStatus.Text = "等待已绑定手机扫码并确认入网…";
+
+            while (!cts.IsCancellationRequested && ReferenceEquals(publicJoinPollCts, cts))
+            {
+                await Task.Delay(2000, cts.Token);
+                if (cts.IsCancellationRequested || !ReferenceEquals(publicJoinPollCts, cts)) return;
+
+                var status = await RelayDirectoryClient.PollJoinStatusAsync(relayUri, pinText, created.RequestId, created.PollSecret, cts.Token);
+                if (cts.IsCancellationRequested || !ReferenceEquals(publicJoinPollCts, cts)) return;
+
+                if (string.Equals(status.Status, "approved", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(status.BindUri))
+                {
+                    CancelPublicJoinPolling();
+                    SetPublicRelayBusy(true);
+                    try
+                    {
+                        var bind = RelayBindUri.Parse(status.BindUri);
+                        PublicRelayStatus.Text = "手机已批准入网，正在生成本机设备证书并完成绑定…";
+                        using var bindCancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                        var profile = await GetPublicRelayStore().BindWithUriAsync(bind, deviceName, bindCancel.Token);
+                        PublicRelayStatus.Text = $"扫码绑定成功（账号 {profile.Account}），正在刷新公网电脑列表…";
+                        RenderPublicRelayView();
+                        SetPublicRelayBusy(false);
+                        await RefreshPublicHostsAsync();
+                    }
+                    catch (Exception bindEx)
+                    {
+                        PublicRelayStatus.Text = "自动完成绑定失败：" + bindEx.GetBaseException().Message;
+                        SetPublicRelayBusy(false);
+                    }
+                    return;
+                }
+                if (string.Equals(status.Status, "pending", StringComparison.OrdinalIgnoreCase))
+                {
+                    PublicJoinHintText.Text = $"剩余约 {status.RemainingSeconds} 秒 · 请核对手机端确认码 {created.Code} 后点击批准";
+                    continue;
+                }
+
+                CancelPublicJoinPolling();
+                PublicRelayStatus.Text = "入网二维码已过期或失效，请点击「生成扫码加入二维码」重新生成";
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户主动取消、切页或窗口关闭，保持静默。
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(publicJoinPollCts, cts)) CancelPublicJoinPolling();
+            PublicRelayStatus.Text = "扫码加入申请失败：" + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            if (!publicRelayBusy) PublicJoinQrButton.IsEnabled = true;
+        }
+    }
+
+    private static BitmapSource RenderQrBitmap(RelayQrGrid grid)
+    {
+        const int quiet = 4;
+        const int scale = 6;
+        int modules = grid.Size + quiet * 2;
+        int dim = modules * scale;
+        int stride = dim * 4;
+        byte[] pixels = new byte[dim * stride];
+        Array.Fill(pixels, (byte)0xFF);
+        for (int r = 0; r < grid.Size; r++)
+        {
+            string row = grid.Rows[r];
+            for (int c = 0; c < grid.Size && c < row.Length; c++)
+            {
+                if (row[c] != '1') continue;
+                int y0 = (r + quiet) * scale;
+                int x0 = (c + quiet) * scale;
+                for (int dy = 0; dy < scale; dy++)
+                {
+                    int rowOffset = (y0 + dy) * stride + x0 * 4;
+                    for (int dx = 0; dx < scale; dx++)
+                    {
+                        int idx = rowOffset + dx * 4;
+                        pixels[idx] = 0x18;     // B
+                        pixels[idx + 1] = 0x24; // G
+                        pixels[idx + 2] = 0x3B; // R
+                        pixels[idx + 3] = 0xFF; // A
+                    }
+                }
+            }
+        }
+        var bmp = new WriteableBitmap(dim, dim, 96, 96, PixelFormats.Bgra32, null);
+        bmp.WritePixels(new Int32Rect(0, 0, dim, dim), pixels, stride, 0);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    private void PublicAllowTurnClick(object sender, RoutedEventArgs e)
+    {
+        bool allow = PublicAllowTurnCheck.IsChecked == true;
+        GetPublicRelayStore().SetAllowTurnFallback(allow);
+        PublicRelayStatus.Text = allow
+            ? "已开启：直达失败时允许回退 Relay/TURN 中转"
+            : "已关闭中转回退：连接公网电脑时仅尝试 UDP 直达";
     }
 
     private async void PublicBindUriClick(object sender, RoutedEventArgs e)
     {
         if (publicRelayBusy) return;
+        CancelPublicJoinPolling();
         SetPublicRelayBusy(true);
         try
         {
@@ -85,6 +250,7 @@ public partial class NativeVideoWindow
     private async void PublicBind2FaClick(object sender, RoutedEventArgs e)
     {
         if (publicRelayBusy) return;
+        CancelPublicJoinPolling();
         string pwd = PublicPasswordBox.Password;
         string code = PublicTotpBox.Text.Trim();
         PublicPasswordBox.Clear();
@@ -180,6 +346,7 @@ public partial class NativeVideoWindow
 
         try
         {
+            bool allowTurn = PublicAllowTurnCheck.IsChecked == true;
             var settings = TunnelSettings.Parse(System.Net.IPAddress.Loopback, true,
                 host.Gateway.Name, host.Gateway.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
@@ -187,13 +354,16 @@ public partial class NativeVideoWindow
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
-            { AllowTurn = true };
+            { AllowTurn = allowTurn };
 
             Account.Text = streamerAccount;
             ConnectionMode.SelectedIndex = 2;
             TunnelReverseRelay.IsChecked = true;
-            TunnelAllowTurn.IsChecked = true;
-            PublicRelayStatus.Text = $"正在通过公网 Relay 连接「{host.Name}」…";
+            TunnelAllowTurn.IsChecked = allowTurn;
+            TunnelForceTurn.IsChecked = false;
+            PublicRelayStatus.Text = allowTurn
+                ? $"正在通过公网 Relay 连接「{host.Name}」（允许回退中转）…"
+                : $"正在通过公网 Relay 直达连接「{host.Name}」（未开启中转回退）…";
             await ConnectAsync();
         }
         catch (Exception ex)
@@ -201,6 +371,38 @@ public partial class NativeVideoWindow
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = null;
             PublicRelayStatus.Text = "公网连接失败：" + ex.GetBaseException().Message;
+        }
+    }
+
+    private async void PublicRemoveHostClick(object sender, RoutedEventArgs e)
+    {
+        if (publicRelayBusy) return;
+        var profile = GetPublicRelayStore().LoadProfile();
+        if (profile == null) { RenderPublicRelayView(); return; }
+        if (PublicHostsList.SelectedItem is not RelayDevice host) { PublicRelayStatus.Text = "请先在列表中选择一台要删除的公网电脑"; return; }
+        string state = host.ReverseOnline ? "公网就绪" : (host.Online ? "在线" : "离线");
+        if (MessageBox.Show(
+            $"确定从公网账号「{profile.Account}」中删除电脑「{host.Name}」（当前：{state}）？\n\n删除后将立即断开其公网通道并移除授权记录，后续如需重连可重新绑定。",
+            "删除公网电脑", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+        SetPublicRelayBusy(true);
+        PublicRelayStatus.Text = $"正在删除公网电脑「{host.Name}」…";
+        try
+        {
+            var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
+            using (cert)
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                await RelayDirectoryClient.RemoveDeviceAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, host.Id, cancel.Token);
+            }
+            PublicRelayStatus.Text = $"已删除公网电脑「{host.Name}」，正在刷新列表…";
+            SetPublicRelayBusy(false);
+            await RefreshPublicHostsAsync();
+        }
+        catch (Exception ex)
+        {
+            PublicRelayStatus.Text = "删除公网电脑失败：" + ex.GetBaseException().Message;
+            SetPublicRelayBusy(false);
         }
     }
 

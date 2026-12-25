@@ -54,6 +54,52 @@ internal sealed record RelayBindUri(Uri Relay, string Pin, string Stun, string T
     }
 }
 
+/// <summary>解析由浏览器 /join 页或新设备生成的入网审批二维码（aasc-approve://v1?...），不含任何凭据或 4 位确认码（兼容旧码可选 code）。</summary>
+internal sealed record RelayApproveUri(Uri Relay, string RequestId, string Role, string Name, string? Code = null)
+{
+    internal static RelayApproveUri Parse(string? raw)
+    {
+        string text = (raw ?? "").Trim();
+        if (text.Length is < 24 or > 1024 || !text.StartsWith("aasc-approve://v1?", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("无效的新设备入网审批二维码内容");
+        string query = text["aasc-approve://v1?".Length..];
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0) continue;
+            string k = Uri.UnescapeDataString(pair[..eq]);
+            string v = Uri.UnescapeDataString(pair[(eq + 1)..]);
+            map[k] = v;
+        }
+        if (!map.TryGetValue("relay", out string? relayRaw) || !Uri.TryCreate(relayRaw, UriKind.Absolute, out var relay) ||
+            !RelayDirectoryClient.TryExtractBasePath(relay, "/devices", out _))
+            throw new ArgumentException("审批码中的 Relay 地址无效");
+        if (!map.TryGetValue("req", out string? reqRaw) || reqRaw.Length != 32 || !reqRaw.All(Uri.IsHexDigit))
+            throw new ArgumentException("审批码中的申请编号无效");
+        string role = map.TryGetValue("role", out string? r) && !string.IsNullOrWhiteSpace(r) ? r.Trim().ToLowerInvariant() : "controller";
+        if (role is not ("controller" or "host"))
+            throw new ArgumentException("审批码中的设备角色无效");
+        string? code = null;
+        if (map.TryGetValue("code", out string? codeRaw) && !string.IsNullOrEmpty(codeRaw))
+        {
+            if (codeRaw.Length != 4 || !codeRaw.All(char.IsAsciiDigit))
+                throw new ArgumentException("审批码中的 4 位确认码无效");
+            code = codeRaw;
+        }
+        string rawName = map.TryGetValue("name", out string? n) ? n : "";
+        string name = new string(rawName.Trim().Where(c => !char.IsControl(c)).Take(64).ToArray());
+        if (name.Length == 0) name = "新设备";
+        return new RelayApproveUri(relay, reqRaw.ToLowerInvariant(), role, name, code);
+    }
+
+    internal static bool SameRelayEndpoint(Uri a, Uri b)
+        => string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase)
+        && a.Port == b.Port
+        && string.Equals(a.AbsolutePath, b.AbsolutePath, StringComparison.Ordinal);
+}
+
 internal enum GatewayTofuStatus { Trusted, FirstUse, Changed }
 
 internal sealed record RelayAccountProfile(
@@ -64,7 +110,8 @@ internal sealed record RelayAccountProfile(
     string Account,
     string DeviceId,
     string DeviceName,
-    Dictionary<string, string>? PinnedGateways = null);
+    Dictionary<string, string>? PinnedGateways = null,
+    bool AllowTurnFallback = false);
 
 /// <summary>本机公网身份与绑定状态管理：自动生成私有 ECDSA P-256 设备证书，严禁保存账号口令或 2FA 验证码。</summary>
 internal sealed class RelayAccountStore
@@ -210,6 +257,14 @@ internal sealed class RelayAccountStore
             [h] = g
         };
         SaveProfile(profile with { PinnedGateways = map });
+    }
+
+    /// <summary>持久化「是否允许回退 Relay/TURN 中转」偏好（默认 false，仅尝试 UDP 直达）。</summary>
+    internal void SetAllowTurnFallback(bool allow)
+    {
+        var profile = LoadProfile();
+        if (profile == null || profile.AllowTurnFallback == allow) return;
+        SaveProfile(profile with { AllowTurnFallback = allow });
     }
 
     internal void Unbind()

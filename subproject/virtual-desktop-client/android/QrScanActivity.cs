@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.Hardware.Camera2;
 using Android.Hardware.Camera2.Params;
@@ -17,14 +18,20 @@ using Handler = Android.OS.Handler;
 
 namespace VirtualDesktopClient.Android;
 
-/// <summary>轻量相机扫码页：使用 Camera2（API 28+ SessionConfiguration）Y 亮度平面与 ZXing.Net 解码一次性绑定二维码（aasc-bind://v1?...）。</summary>
-[Activity(Label = "扫码绑定公网 Relay", Exported = false, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden)]
+/// <summary>轻量相机扫码页：使用 Camera2（API 28+ SessionConfiguration）Y 亮度平面与 ZXing.Net 解码一次性绑定二维码（aasc-bind://v1?...）或新设备入网审批二维码（aasc-approve://v1?...）。</summary>
+[Activity(Label = "扫码连接公网 Relay", Exported = false, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden)]
 public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
 {
     internal const string ExtraBindUri = "bindUri";
+    internal const string ExtraScanMode = "scanMode";
+    internal const string ScanModeBind = "bind";
+    internal const string ScanModeApprove = "approve";
 
+    private FrameLayout root = null!;
     private SurfaceView preview = null!;
     private TextView hint = null!;
+    private bool approveMode;
+    private int sensorOrientation = 90;
     private HandlerThread? bgThread;
     private Handler? bgHandler;
     private HandlerExecutor? bgExecutor;
@@ -53,13 +60,15 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
     {
         base.OnCreate(savedInstanceState);
         ActionBar?.Hide();
+        approveMode = string.Equals(Intent?.GetStringExtra(ExtraScanMode), ScanModeApprove, StringComparison.OrdinalIgnoreCase);
         var ui = new NativeUi(this);
-        var root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.SetBackgroundColor(Color.Black);
+        root.LayoutChange += (_, _) => ApplyPreviewAspectRatio();
 
         preview = new SurfaceView(this);
         preview.Holder?.AddCallback(this);
-        root.AddView(preview, new FrameLayout.LayoutParams(-1, -1));
+        root.AddView(preview, new FrameLayout.LayoutParams(-1, -1, GravityFlags.Center));
 
         var overlay = ui.Column();
         overlay.SetPadding(ui.Dp(16), ui.Dp(28), ui.Dp(16), ui.Dp(24));
@@ -71,7 +80,11 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
         var spacer = new View(this);
         overlay.AddView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        hint = ui.Text("请将服务器终端（account:bind-qr）生成的二维码置于画面中央", 14, "#FFFFFF");
+        hint = ui.Text(
+            approveMode
+                ? "请扫描新设备屏幕或浏览器 /join 页上的入网审批二维码"
+                : "请将服务器终端（account:bind-qr）或 /join 页生成的绑定二维码置于画面中央",
+            14, "#FFFFFF");
         hint.SetBackgroundColor(Color.Argb(180, 16, 22, 32));
         hint.SetPadding(ui.Dp(14), ui.Dp(10), ui.Dp(14), ui.Dp(10));
         hint.Gravity = GravityFlags.Center;
@@ -79,6 +92,12 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
 
         root.AddView(overlay, new FrameLayout.LayoutParams(-1, -1));
         SetContentView(root);
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        root.Post(ApplyPreviewAspectRatio);
     }
 
     protected override void OnResume()
@@ -158,9 +177,10 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
             }
             if (selectedId == null || selectedChars == null) { UpdateHint("未找到可用摄像头"); return; }
 
-            selectedSize = ChooseYuvSize(selectedChars);
+            sensorOrientation = ((Java.Lang.Integer?)selectedChars.Get(CameraCharacteristics.SensorOrientation))?.IntValue() ?? 90;
+            selectedSize = ChooseYuvSize(selectedChars, GetTargetSensorAspectRatio());
             supportsContinuousAf = SupportsContinuousAf(selectedChars);
-            try { preview.Holder?.SetFixedSize(selectedSize.Width, selectedSize.Height); } catch { }
+            ApplyPreviewAspectRatio(updateFixedSize: true);
 
             cameraOpening = true;
             deviceCallback = new DeviceCallback(this);
@@ -173,20 +193,87 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
         }
     }
 
-    private static Size ChooseYuvSize(CameraCharacteristics chars)
+    private int GetDisplayRotationDegrees()
+    {
+        try
+        {
+            var rot = OperatingSystem.IsAndroidVersionAtLeast(30)
+                ? Display?.Rotation
+                : WindowManager?.DefaultDisplay?.Rotation;
+            return rot switch
+            {
+                SurfaceOrientation.Rotation90 => 90,
+                SurfaceOrientation.Rotation180 => 180,
+                SurfaceOrientation.Rotation270 => 270,
+                _ => 0
+            };
+        }
+        catch { return 0; }
+    }
+
+    private bool IsSensorSwapped()
+    {
+        int displayDeg = GetDisplayRotationDegrees();
+        return ((displayDeg == 0 || displayDeg == 180) && (sensorOrientation == 90 || sensorOrientation == 270))
+            || ((displayDeg == 90 || displayDeg == 270) && (sensorOrientation == 0 || sensorOrientation == 180));
+    }
+
+    private double GetTargetSensorAspectRatio()
+    {
+        int viewW = root.Width > 0 ? root.Width : (Resources?.DisplayMetrics?.WidthPixels ?? 1080);
+        int viewH = root.Height > 0 ? root.Height : (Resources?.DisplayMetrics?.HeightPixels ?? 1920);
+        if (viewW <= 0 || viewH <= 0) return 4.0 / 3.0;
+        return IsSensorSwapped() ? (double)viewH / viewW : (double)viewW / viewH;
+    }
+
+    /// <summary>按传感器真实宽高比等比居中设置预览区域，避免竖屏下强行拉伸填满导致画面压缩变形。</summary>
+    private void ApplyPreviewAspectRatio() => ApplyPreviewAspectRatio(updateFixedSize: false);
+
+    private void ApplyPreviewAspectRatio(bool updateFixedSize)
+    {
+        if (IsFinishing || IsDestroyed) return;
+        RunOnUiThread(() =>
+        {
+            if (IsFinishing || IsDestroyed || selectedSize.Width <= 0 || selectedSize.Height <= 0) return;
+            int viewW = root.Width > 0 ? root.Width : (Resources?.DisplayMetrics?.WidthPixels ?? 0);
+            int viewH = root.Height > 0 ? root.Height : (Resources?.DisplayMetrics?.HeightPixels ?? 0);
+            if (viewW <= 0 || viewH <= 0) return;
+
+            bool swapped = IsSensorSwapped();
+            int orientedW = swapped ? selectedSize.Height : selectedSize.Width;
+            int orientedH = swapped ? selectedSize.Width : selectedSize.Height;
+            double scale = Math.Min((double)viewW / orientedW, (double)viewH / orientedH);
+            int targetW = Math.Max(1, (int)Math.Round(orientedW * scale));
+            int targetH = Math.Max(1, (int)Math.Round(orientedH * scale));
+            if (preview.LayoutParameters is not FrameLayout.LayoutParams cur || cur.Width != targetW || cur.Height != targetH)
+            {
+                preview.LayoutParameters = new FrameLayout.LayoutParams(targetW, targetH, GravityFlags.Center);
+            }
+            if (updateFixedSize)
+            {
+                try { preview.Holder?.SetFixedSize(selectedSize.Width, selectedSize.Height); } catch { }
+            }
+        });
+    }
+
+    private static Size ChooseYuvSize(CameraCharacteristics chars, double targetSensorRatio)
     {
         try
         {
             var map = chars.Get(CameraCharacteristics.ScalerStreamConfigurationMap) as StreamConfigurationMap;
             var sizes = map?.GetOutputSizes((int)ImageFormatType.Yuv420888);
             if (sizes == null || sizes.Length == 0) return new Size(640, 480);
-            // 优先选宽度 640–1280 之间最接近 960px 的受支持分辨率，兼顾清晰度与帧率。
-            Size? preferred = sizes
-                .Where(s => s.Width >= 480 && s.Width <= 1280 && s.Height >= 360 && s.Height <= 960)
-                .OrderBy(s => Math.Abs(s.Width - 960))
-                .FirstOrDefault();
-            if (preferred != null) return preferred;
-            return sizes.OrderBy(s => Math.Abs(s.Width - 640)).First();
+            // 优先选宽度 640–1280 之间、最贴近屏幕比例且清晰度适中的受支持分辨率。
+            var candidates = sizes
+                .Where(s => s.Width >= 640 && s.Width <= 1280 && s.Height >= 480 && s.Height <= 1080)
+                .ToArray();
+            if (candidates.Length == 0)
+                candidates = sizes.Where(s => s.Width >= 480 && s.Width <= 1600).ToArray();
+            if (candidates.Length == 0) candidates = sizes;
+            return candidates
+                .OrderBy(s => Math.Abs((double)s.Width / Math.Max(1, s.Height) - targetSensorRatio))
+                .ThenBy(s => Math.Abs(s.Width - 1080))
+                .First();
         }
         catch { return new Size(640, 480); }
     }
@@ -290,7 +377,8 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
             string? text = TryDecodeQr(source) ?? TryDecodeQr(source.invert());
             if (!string.IsNullOrEmpty(text))
             {
-                if (text.StartsWith("aasc-bind://v1?", StringComparison.OrdinalIgnoreCase))
+                string expectedPrefix = approveMode ? "aasc-approve://v1?" : "aasc-bind://v1?";
+                if (text.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
                 {
                     finished = true;
                     RunOnUiThread(() =>
@@ -303,7 +391,9 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
                 }
                 else
                 {
-                    UpdateHint("已识别非 AASC 绑定码，请扫描服务器 account:bind-qr 二维码");
+                    UpdateHint(approveMode
+                        ? "已识别非入网审批码，请扫描新设备上的 aasc-approve 二维码"
+                        : "已识别非 AASC 绑定码，请扫描服务器 account:bind-qr 或 /join 绑定二维码");
                 }
             }
         }

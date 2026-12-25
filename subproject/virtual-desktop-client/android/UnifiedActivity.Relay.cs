@@ -2,6 +2,7 @@ using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
@@ -19,9 +20,12 @@ public sealed partial class UnifiedActivity
     private TextView relayStatusView = null!, relayBoundSummary = null!;
     private EditText relayBindUriInput = null!, relayDeviceNameInput = null!, relayPublicAccountInput = null!;
     private EditText relayManualUrl = null!, relayManualPin = null!, relayManualStun = null!, relayManualAccount = null!, relayManualPassword = null!, relayManualTotp = null!;
-    private Button relayRefreshBtn = null!, relayBindQrBtn = null!, relayBindPasteBtn = null!, relayBindManualBtn = null!;
+    private Button relayRefreshBtn = null!, relayBindQrBtn = null!, relayBindPasteBtn = null!, relayBindManualBtn = null!, relayApproveQrBtn = null!;
+    private Switch relayAllowTurnSwitch = null!;
     private RelayAccountStore? relayStore;
     private bool relayBusy;
+    private bool relaySyncingSwitch;
+    private string pendingQrScanMode = QrScanActivity.ScanModeBind;
 
     private RelayAccountStore GetRelayStore()
         => relayStore ??= new RelayAccountStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "relay-identity"));
@@ -45,7 +49,7 @@ public sealed partial class UnifiedActivity
         quickCard.AddView(ui.Text("扫码一键绑定本机", 18));
         quickCard.AddView(ui.Text("在公网服务器终端运行 account:bind-qr 生成 5 分钟一次性二维码；二维码不含口令与永久 2FA 密钥。", 12, "#66758C"));
         relayDeviceNameInput = ui.Field(quickCard, "本机名称", string.IsNullOrWhiteSpace(Build.Model) ? "Android" : Build.Model);
-        relayBindQrBtn = ui.Button("扫码绑定本机（推荐）", StartQrScanWithPermission, true);
+        relayBindQrBtn = ui.Button("扫码绑定本机（推荐）", () => StartQrScanWithPermission(QrScanActivity.ScanModeBind), true);
         quickCard.AddView(relayBindQrBtn);
 
         relayBindUriInput = ui.Field(quickCard, "或粘贴一次性绑定码（aasc-bind://v1?...）");
@@ -89,6 +93,19 @@ public sealed partial class UnifiedActivity
         accountCard.AddView(relayBoundSummary);
         var prefs = GetSharedPreferences("devices", FileCreationMode.Private)!;
         relayPublicAccountInput = ui.Field(accountCard, "原厂 Streamer 账号（可选，留空由宿主自动下发）", prefs.GetString("account", "") ?? "");
+        relayAllowTurnSwitch = new Switch(this) { Text = "允许回退 Relay 中转（关闭则仅尝试 UDP 直达）", Checked = false };
+        relayAllowTurnSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
+        relayAllowTurnSwitch.CheckedChange += (_, e) =>
+        {
+            if (relaySyncingSwitch) return;
+            GetRelayStore().SetAllowTurnFallback(e.IsChecked);
+            relayStatusView.Text = e.IsChecked
+                ? "已开启：直达失败时允许回退 Relay/TURN 中转"
+                : "已关闭中转回退：连接公网电脑时仅尝试 UDP 直达";
+        };
+        accountCard.AddView(relayAllowTurnSwitch);
+        relayApproveQrBtn = ui.Button("扫码批准新设备加入", () => StartQrScanWithPermission(QrScanActivity.ScanModeApprove), true);
+        accountCard.AddView(relayApproveQrBtn);
         var btnRow = ui.Row();
         relayRefreshBtn = ui.Button("刷新公网电脑", () => _ = RefreshPublicHostsAsync(), true);
         btnRow.AddView(relayRefreshBtn, new LinearLayout.LayoutParams(0, -2, 1));
@@ -126,6 +143,9 @@ public sealed partial class UnifiedActivity
         {
             string shortId = profile.DeviceId.Length > 12 ? profile.DeviceId[..12] + "…" : profile.DeviceId;
             relayBoundSummary.Text = $"账号：{profile.Account} · 设备：{profile.DeviceName}（{shortId}）\n服务：{profile.RelayUrl}";
+            relaySyncingSwitch = true;
+            try { relayAllowTurnSwitch.Checked = profile.AllowTurnFallback; }
+            finally { relaySyncingSwitch = false; }
         }
         else
         {
@@ -134,9 +154,10 @@ public sealed partial class UnifiedActivity
         return profile;
     }
 
-    private void StartQrScanWithPermission()
+    private void StartQrScanWithPermission(string scanMode)
     {
         if (relayBusy) return;
+        pendingQrScanMode = scanMode;
         if (CheckSelfPermission(Manifest.Permission.Camera) == Permission.Granted)
         {
             LaunchQrScanner();
@@ -149,7 +170,9 @@ public sealed partial class UnifiedActivity
     {
         try
         {
-            StartActivityForResult(new Intent(this, typeof(QrScanActivity)), RequestQrScan);
+            var intent = new Intent(this, typeof(QrScanActivity));
+            intent.PutExtra(QrScanActivity.ExtraScanMode, pendingQrScanMode);
+            StartActivityForResult(intent, RequestQrScan);
         }
         catch (Exception ex)
         {
@@ -170,8 +193,16 @@ public sealed partial class UnifiedActivity
         if (requestCode != RequestQrScan) return false;
         if (resultCode == Result.Ok && data?.GetStringExtra(QrScanActivity.ExtraBindUri) is { Length: > 0 } uri)
         {
-            relayBindUriInput.Text = uri;
-            _ = BindByUriAsync(uri);
+            // 按二维码协议前缀直接分发，避免后台 Activity 重建丢失 pendingQrScanMode。
+            if (uri.StartsWith("aasc-approve://v1?", StringComparison.OrdinalIgnoreCase))
+            {
+                ConfirmApproveJoinUri(uri);
+            }
+            else
+            {
+                relayBindUriInput.Text = uri;
+                _ = BindByUriAsync(uri);
+            }
         }
         return true;
     }
@@ -179,7 +210,114 @@ public sealed partial class UnifiedActivity
     private void SetRelayBusy(bool busy)
     {
         relayBusy = busy;
-        relayBindQrBtn.Enabled = relayBindPasteBtn.Enabled = relayBindManualBtn.Enabled = relayRefreshBtn.Enabled = !busy;
+        relayBindQrBtn.Enabled = relayBindPasteBtn.Enabled = relayBindManualBtn.Enabled = relayRefreshBtn.Enabled = relayApproveQrBtn.Enabled = !busy;
+    }
+
+    private void ConfirmApproveJoinUri(string rawUri)
+    {
+        var profile = GetRelayStore().LoadProfile();
+        if (profile == null)
+        {
+            RenderPublicRelayState();
+            return;
+        }
+        try
+        {
+            var approve = RelayApproveUri.Parse(rawUri);
+            Uri.TryCreate(profile.RelayUrl, UriKind.Absolute, out var boundRelay);
+            bool sameEndpoint = boundRelay != null && RelayApproveUri.SameRelayEndpoint(boundRelay, approve.Relay);
+            // 同一台公网 Relay 常同时以域名（c.aasc.us）与纯 IP（120.79.245.103）提供服务；
+            // 审批请求始终发往手机已绑定的 profile.RelayUrl，来源主机名不同时仅在弹窗内提示。
+            string hostNotice = sameEndpoint || boundRelay == null
+                ? ""
+                : $"\n来源地址：{approve.Relay.Host}（将提交至本机已绑定的 {boundRelay.Host}）";
+            string roleDesc = approve.Role == "host"
+                ? "被控电脑（host，将可被同账号设备远控）"
+                : "控制端（controller，将可连接你账号下的全部公网电脑）";
+
+            var container = ui.Column();
+            container.SetPadding(ui.Dp(20), ui.Dp(12), ui.Dp(20), ui.Dp(4));
+            container.AddView(ui.Text(
+                $"账号：{profile.Account}\n" +
+                $"新设备名称：{approve.Name}\n" +
+                $"申请角色：{roleDesc}{hostNotice}",
+                13, ClientUi.Ink));
+            container.AddView(ui.Text("请输入新设备屏幕上显示的 4 位确认码：", 13, "#66758C"));
+
+            var codeInput = new EditText(this)
+            {
+                Hint = "4 位数字确认码",
+                InputType = global::Android.Text.InputTypes.ClassNumber,
+                Gravity = GravityFlags.CenterHorizontal,
+                TextSize = 22
+            };
+            codeInput.SetFilters(new global::Android.Text.IInputFilter[] { new global::Android.Text.InputFilterLengthFilter(4) });
+            codeInput.SetTextColor(Color.ParseColor(ClientUi.Ink));
+            codeInput.SetHintTextColor(Color.ParseColor("#94A3B8"));
+            container.AddView(codeInput, new LinearLayout.LayoutParams(-1, -2) { TopMargin = ui.Dp(8) });
+
+            var errorHint = ui.Text("", 12, "#C62828");
+            errorHint.Visibility = ViewStates.Gone;
+            container.AddView(errorHint);
+
+            var builder = new AlertDialog.Builder(this);
+            builder.SetTitle("输入 4 位确认码并批准加入");
+            builder.SetView(container);
+            builder.SetNegativeButton("取消", (_, _) => { relayStatusView.Text = "已取消新设备入网审批"; });
+            builder.SetPositiveButton("批准加入", (IDialogInterfaceOnClickListener?)null);
+            var dialog = builder.Create()!;
+            dialog.Window?.SetSoftInputMode(SoftInput.StateVisible);
+            dialog.Show();
+
+            var okBtn = dialog.GetButton((int)DialogButtonType.Positive);
+            if (okBtn != null)
+            {
+                okBtn.Click += (_, _) =>
+                {
+                    string typed = codeInput.Text?.Trim() ?? "";
+                    if (typed.Length != 4 || !typed.All(char.IsAsciiDigit))
+                    {
+                        errorHint.Text = "请输入新设备屏幕上的 4 位数字确认码";
+                        errorHint.Visibility = ViewStates.Visible;
+                        return;
+                    }
+                    dialog.Dismiss();
+                    _ = ApproveJoinRequestAsync(profile, approve, typed);
+                };
+            }
+            codeInput.RequestFocus();
+        }
+        catch (Exception ex)
+        {
+            relayStatusView.Text = "无法识别入网审批二维码：" + ex.GetBaseException().Message;
+        }
+    }
+
+    private async Task ApproveJoinRequestAsync(RelayAccountProfile profile, RelayApproveUri approve, string confirmationCode)
+    {
+        if (relayBusy) return;
+        SetRelayBusy(true);
+        relayStatusView.Text = $"正在审批「{approve.Name}」加入公网账号 {profile.Account}…";
+        try
+        {
+            var (cert, _) = GetRelayStore().EnsureCertificate(profile.DeviceName);
+            RelayJoinApproved result;
+            using (cert)
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                result = await Task.Run(() => RelayDirectoryClient.ApproveJoinAsync(
+                    new Uri(profile.RelayUrl), profile.RelayPin, cert, approve.RequestId, confirmationCode, cancel.Token));
+            }
+            relayStatusView.Text = $"已批准「{result.Name}」（{result.Role}）加入账号 {result.Account}，新设备将自动完成绑定";
+        }
+        catch (Exception ex)
+        {
+            relayStatusView.Text = "批准新设备失败：" + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            SetRelayBusy(false);
+        }
     }
 
     private async Task BindByUriAsync(string? rawUri)
@@ -275,8 +413,12 @@ public sealed partial class UnifiedActivity
                         ? $"网关：{host.Gateway.Name}:{host.Gateway.Port} · 权限：{host.AccessLabel}"
                         : $"权限：{host.AccessLabel}（未上报网关元数据，连接时需手动填网关）";
                     item.AddView(ui.Text(detail, 12, "#66758C"));
+                    var actions = ui.Row();
                     var btn = ui.Button(host.ReverseOnline ? "一键连接此电脑" : "打开聚合配置", () => ConnectPublicHost(profile, host), host.ReverseOnline);
-                    item.AddView(btn);
+                    actions.AddView(btn, new LinearLayout.LayoutParams(0, -2, 3));
+                    var delBtn = ui.Button("删除", () => ConfirmRemovePublicHost(profile, host));
+                    actions.AddView(delBtn, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = ui.Dp(6) });
+                    item.AddView(actions);
                     relayHostsBox.AddView(item);
                 }
             }
@@ -335,7 +477,7 @@ public sealed partial class UnifiedActivity
         intent.PutExtra("relayPin", profile.RelayPin);
         intent.PutExtra("relayHostId", host.Id);
         intent.PutExtra("stun", profile.StunUrl);
-        intent.PutExtra("allowTurn", true);
+        intent.PutExtra("allowTurn", relayAllowTurnSwitch?.Checked == true);
         if (gateway != null)
         {
             intent.PutExtra("gatewayName", gateway.Name);
@@ -344,6 +486,41 @@ public sealed partial class UnifiedActivity
             intent.PutExtra("autoConnectRelay", autoConnect);
         }
         StartActivity(intent);
+    }
+
+    private void ConfirmRemovePublicHost(RelayAccountProfile profile, RelayDevice host)
+    {
+        string state = host.ReverseOnline ? "公网就绪" : host.Online ? "在线" : "离线";
+        using var dialog = new AlertDialog.Builder(this);
+        dialog.SetTitle("删除公网电脑？");
+        dialog.SetMessage($"确定从账号「{profile.Account}」中删除「{host.Name}」（{state}）？\n\n删除后该电脑的公网通道会立即断开并移除授权，后续如需重连可重新扫码绑定。");
+        dialog.SetNegativeButton("取消", (_, _) => { });
+        dialog.SetPositiveButton("删除", (_, _) => { _ = RemovePublicHostAsync(profile, host); });
+        dialog.Show();
+    }
+
+    private async Task RemovePublicHostAsync(RelayAccountProfile profile, RelayDevice host)
+    {
+        if (relayBusy) return;
+        SetRelayBusy(true);
+        relayStatusView.Text = $"正在删除公网电脑「{host.Name}」…";
+        try
+        {
+            var (cert, _) = GetRelayStore().EnsureCertificate(profile.DeviceName);
+            using (cert)
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                await Task.Run(() => RelayDirectoryClient.RemoveDeviceAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, host.Id, cancel.Token));
+            }
+            relayStatusView.Text = $"已删除公网电脑「{host.Name}」，正在刷新列表…";
+            SetRelayBusy(false);
+            await RefreshPublicHostsAsync();
+        }
+        catch (Exception ex)
+        {
+            relayStatusView.Text = "删除公网电脑失败：" + ex.GetBaseException().Message;
+            SetRelayBusy(false);
+        }
     }
 
     private void ConfirmUnbindRelay()

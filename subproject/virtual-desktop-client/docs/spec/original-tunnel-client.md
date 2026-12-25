@@ -12,7 +12,13 @@
 TCP 适配 = 本地单连接接入 → 对应 DataChannel OPEN → 等待宿主 READY → 限速有序双向搬运 DATA → 两方向 FIN 独立清理；任一方向抛错立即取消另一方向避免挂死
 媒体积压 = Video 队列满或 DataChannel 出站水位超时则丢弃媒体数据，等待后续关键帧恢复；Audio 队列满或出站水位超时则丢弃最旧/当前完整包；Discovery/Control/Input 或 READY 前控制数据仍然报错
 Input 诊断 = 仅记录通道注册、READY、首包长度、累计包数、队列溢出时 READY/TCP 状态和队列计数；不记录输入载荷；诊断完成前 Input 仍不丢包
-WPF 原协议视频启动 = 四路本地 TCP READY 后立即 StartReceiving、设置公网码率/帧率并发送 ForceKeyFrame；控制面的 `video.start` 仅作兼容通知，不阻塞底层视频接收
+原协议视频与测速启动（WPF / Android 统一） =
+  若 tunnel != null 且 !encrypted 且 tunnel.InputBitrateCapSupported → 在连接四路 TCP 前调用 tunnel.EnableInputBitrateCap(true)（Input 通道以 OPEN(8) 请求宿主 1 MiB 测速限流；旧宿主或加密流自动回退 OPEN(3)）
+  四路本地 TCP READY 后：
+    1. 后台任务调用 NetDataClient(38820/Input).TryMeasureBitrate(out int bps) 完整消费宿主下发的测速载荷（取消时调用 data.Disconnect() 解除阻塞，记录脱敏 ok/bps）；完成后再在锁内初始化 InputBridge 并补齐已收到的显示 Bounds，保证不对 NetDataClient.Stream 并发读写
+    2. 同步立即在独立通道执行单次 StartReceiving、设置公网码率/帧率与 MeasuredBandwidth（Messaging 38810）并发送 ForceKeyFrame，避免慢速 TURN 消费测速流期间触发宿主超时断开
+    3. WPF 控制面 `video.start` 若此时尚未呈现首帧则补发一次 ForceKeyFrame，不重复调用 StartReceiving
+    4. Android DirectSession 将 OriginalTunnelClient.Diagnostic 回调接入 Android Log（tag=VDClient，前缀 `[Tunnel] `），与 WPF 输出同口径五通道摘要
 失败清理 = 认证失败 / 数据异常 / 断线 / 用户退出 → 停止会话并释放输入、套接字、证书、工作任务 → 不自动降级到未认证路径
 WPF 播放 = 动态 UDP 端口用于发现与 hello + 动态 TCP 端口用于原厂四通道 → 复用 DirectRemoteSession 与原窗口播放
 WPF 反向入口 = 显式选择反向 Relay → 发起连接前锁定表单并快照连接模式/地址/端口/凭据 → 校验 Relay 地址和设备身份 + 读取本机证书 + 使用用户填写的网关证书名称与指纹 → ReverseRelay 选项传入认证隧道 → 发现使用本机回环；不要求宿主 IPv4，不绕过证书名称校验
@@ -24,10 +30,11 @@ Android 旧直连 = 原有入口 + 原有 UDP/TCP 端口 → 不使用新凭证�
 
 ```text
 公网视频诊断 =
-  连接阶段记录 Relay/ICE 最终路径、四个 DataChannel 的 open/ready 和本地 TCP accept
-  → 记录 Video 通道首包、累计转发字节、原厂 FormatChanged/FrameReceived/SliceReceived/IDR
+  连接阶段记录 Relay/ICE 最终路径（含统一代码 udp-direct / turn-udp / turn-tcp）、五个 DataChannel 的 dcId/label/localPort/READY 相对时间与四路本地 TCP accept/READY 相对时间
+  → 统计五通道（Messaging/Input/Video/Audio/Discovery）收发包数、累计字节、首包/首数据包长度、最大包长度、最近收包时间与丢弃计数，每 2 秒及失败/断开前输出单通道短行摘要（单行不超过 240 字符）
+  → 记录原协议客户端端口映射、单次 StartReceiving、ForceKeyFrame 发送原因、Audio 首包、Video 通道首包/累计转发字节、原厂 FormatChanged/FrameReceived/SliceReceived/IDR
   → 记录播放器队列高水位、MF ProcessInput/ProcessOutput 结果、解码输出和 Present
-  → 失败时记录固定阶段、耗时和异常类型，不记录地址、令牌、信令正文或视频载荷
+  → 失败时记录固定阶段、耗时和异常类型，不记录地址、令牌、信令正文或任何数据包载荷
 ```
 
 ```text
@@ -198,12 +205,14 @@ Android 独立「连接公网」页签 =
   切入「连接公网」时：
     若未绑定 → 展示「扫码绑定本机」（点击才申请 CAMERA 权限并启动 QrScanActivity）、
                「粘贴绑定码」与折叠的「账号口令 + 2FA 手动绑定」表单
-    QrScanActivity = 持有 Camera2 回调强引用 + cameraOpening 防重入守卫 → 查询 ScalerStreamConfigurationMap 选设备支持的 Yuv420888 分辨率 → 使用 API 28+ SessionConfiguration + OutputConfiguration 启动预览与 4 帧缓冲 ImageReader → AcquireLatestImage 全程 try/catch 保护 → ZXing.Net TRY_HARDER 同时尝试正色与反色（兼容深色/浅色终端）解码 aasc-bind://v1?...
-    若已绑定 → 自动加载本机证书并发起 RelayDirectoryClient.ListAsync 刷新同账号电脑列表
-    点击在线电脑 → 校验 TOFU 网关指纹 → 通过 Intent 传入 Relay 一键模式拉起 MainActivity 自动建立反向 UDP 聚合（AllowTurn=true）；原厂 Streamer 账号可选留空，留空时由 OriginalTunnelClient 解析 gateway.ready.account（ResolvedAccount）自动完成原厂发现与握手
+    QrScanActivity = 持有 Camera2 回调强引用 + cameraOpening 防重入守卫 → 查询 ScalerStreamConfigurationMap 与 SensorOrientation，按屏幕方向与宽高比选最匹配的 Yuv420888 分辨率 → 按旋转后真实宽高比计算居中 fit-center 的 SurfaceView 尺寸（OnConfigurationChanged 同步重算，避免画面被拉伸或压缩）→ 使用 API 28+ SessionConfiguration + OutputConfiguration 启动预览与 4 帧缓冲 ImageReader → AcquireLatestImage 全程 try/catch 保护 → ZXing.Net TRY_HARDER 同时尝试正色与反色解码；按 scanMode（bind / approve）识别 aasc-bind://v1?... 或 aasc-approve://v1?...
+    若已绑定 → 自动加载本机证书并发起 RelayDirectoryClient.ListAsync 刷新同账号电脑列表；提供「允许回退 Relay 中转」开关（默认 false，持久化到 profile.AllowTurnFallback）、「扫码批准新设备加入」按钮（扫码回调按 URI 前缀分发，不再因域名/IP 别名不同阻断弹窗，弹窗展示账号、新设备名、角色及来源提示，并提供 4 位数字输入框要求用户输入新设备屏幕上的 4 位确认码 → 确认后经本机已绑定 mTLS /devices 调用 device.join.approve）以及每台公网电脑卡片上的「删除」按钮（弹窗二次确认 → 调用 RelayDirectoryClient.RemoveDeviceAsync 经 mTLS 删除该同账号宿主机并刷新列表）
+    点击在线电脑 → 校验 TOFU 网关指纹 → 通过 Intent 传入 Relay 一键模式与当前 allowTurn（默认 false）拉起 MainActivity 自动建立反向 UDP 聚合；原厂 Streamer 账号可选留空，留空时由 OriginalTunnelClient 解析 gateway.ready.account（ResolvedAccount）自动完成原厂发现与握手
 
 WPF 独立「连接公网」页签 =
-  NativeVideoWindow 提供独立「连接公网」视图页签，切入时自动检测绑定并刷新公网电脑列表，支持粘贴绑定码/手动 2FA 绑定、刷新、解绑及一键连接所选公网电脑；原厂 Streamer 账户可选留空，留空时使用 OriginalTunnelClient.ResolvedAccount 自动握手
+  NativeVideoWindow 提供独立「连接公网」视图页签：
+    未绑定时 → 切入页签即自动发起一次 `/join/create` 并在窗口内原生渲染二维码矩阵与 4 位确认码、每 2 秒轮询 `/join/status` 获取一次性 bindUri 后自动完成 BindWithUriAsync（同时保留「重新生成二维码」「取消等待」、粘贴绑定码与高级 Relay/2FA 设置）
+    已绑定时 → 自动刷新公网电脑列表，提供「允许回退 Relay 中转」复选框（默认 false，持久化到 profile.AllowTurnFallback）、刷新、一键连接所选公网电脑（AllowTurn 按开关传递）、「删除所选电脑」（弹窗二次确认后调用 RelayDirectoryClient.RemoveDeviceAsync 并刷新列表）与解绑本机；原厂 Streamer 账户可选留空，留空时使用 OriginalTunnelClient.ResolvedAccount 自动握手
 
 LocalDiscovery.FindAsync(net, address, token, destinationPort = 38850, cancel) =
   Validate(net)

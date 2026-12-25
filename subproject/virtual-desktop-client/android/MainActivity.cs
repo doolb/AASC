@@ -125,7 +125,7 @@ public sealed partial class MainActivity : Activity
             useBoundRelayCert=Intent?.GetBooleanExtra("useBoundRelayCert",false)==true;
             if(useBoundRelayCert){
                 reverseRelay.Checked=true;
-                allowTurn.Checked=Intent?.GetBooleanExtra("allowTurn",true)==true;
+                allowTurn.Checked=Intent?.GetBooleanExtra("allowTurn",false)==true;
                 if(Intent?.GetStringExtra("gatewayName") is {Length:>0} gwN)gatewayName.Text=gwN;
                 int gwP=Intent?.GetIntExtra("gatewayPort",38961)??38961;
                 if(gwP is >=1024 and <=65535)tunnelPort.Text=gwP.ToString();

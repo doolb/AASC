@@ -28,11 +28,12 @@ internal sealed class DirectRemoteSession : RemoteSession
     private readonly List<(object Target,EventInfo Event,Delegate Handler)> subscriptions=[];
     private readonly object gate=new();
     private InputBridge? input;
+    private (int X,int Y,int W,int H)? inputBounds;
     private object? video,messaging;
     private Assembly? net;
-    private Task? monitor,connection;
+    private Task? monitor,connection,measureTask;
     private int disposed,width,height;
-    private long bytes,framePackets,slicePackets,idrPackets;
+    private long bytes,framePackets,slicePackets,idrPackets,audioPackets;
     private readonly Queue<(byte[] Data,string Field)> pendingVideo=[];
     internal Func<long>? PresentedCount;
     internal VideoDiagnostic SnapshotVideo(long decoded,long presented)
@@ -135,19 +136,22 @@ internal sealed class DirectRemoteSession : RemoteSession
         Listen(video,"FrameReceived",e=>{var metadata=e.GetType().GetField("Metadata")!.GetValue(e)!;var feedback=FrameFeedback.Read(metadata);Feedback?.Invoke(feedback.Left,feedback.Right);OnVideo(e,"Metadata");});
         Listen(video,"SliceReceived",e=>OnVideo(e,"Header"));Listen(audio,"SampleReceived",OnAudio);
         bool encrypted=(bool)Get("EncryptLocalTraffic");
-        // 公网聚合且本机回环未开启原厂局部加密时，自动启用 Audio 通道 64 kbps Opus 实时压缩并统计真实音频网络字节。
+        // 公网聚合且本机回环未开启原厂局部加密时，自动启用 Audio Opus 压缩与 Input 1 MiB 测速限流。
         if(tunnel!=null){
             tunnel.AudioNetworkBytes=n=>Interlocked.Add(ref bytes,n);
             if(!encrypted && tunnel.AudioOpusSupported)tunnel.EnableAudioOpus(true);
+            if(!encrypted && tunnel.InputBitrateCapSupported)tunnel.EnableInputBitrateCap(true);
         }
         using var opening=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         async Task Open(object channel,int port,bool secure){
             try{await LocalPeer.ConnectAsync(channel,aes,ip,port,secure,opening.Token);}
             catch{opening.Cancel();throw;}
         }
-        var connections=Task.WhenAll(Open(messaging,tunnel?.Port("Messaging")??38810,true),
-            Open(video,tunnel?.Port("Video")??38830,encrypted),Open(audio,tunnel?.Port("Audio")??38840,encrypted),
-            Open(data,tunnel?.Port("Input")??38820,encrypted));
+        int msgPort=tunnel?.Port("Messaging")??38810,vidPort=tunnel?.Port("Video")??38830,audPort=tunnel?.Port("Audio")??38840,inpPort=tunnel?.Port("Input")??38820;
+        VideoDiagnosticLog.Note($"原协议端口映射 · Msg={msgPort} Video={vidPort} Audio={audPort} Input={inpPort} Disc={tunnel?.DiscoveryPort??38850} enc={encrypted}");
+        var connections=Task.WhenAll(Open(messaging,msgPort,true),
+            Open(video,vidPort,encrypted),Open(audio,audPort,encrypted),
+            Open(data,inpPort,encrypted));
         var helloEndPoint=(IPEndPoint)Get("UdpEndPoint");
         using var udp=IPAddress.IsLoopback(helloEndPoint.Address)
             ?new UdpClient(new IPEndPoint(IPAddress.Loopback,0))
@@ -157,7 +161,34 @@ internal sealed class DirectRemoteSession : RemoteSession
         try{await udp.SendAsync(hello,helloEndPoint,opening.Token);}
         catch{opening.Cancel();try{await connections;}catch(Exception){}throw;}
         await connections;if(tunnel!=null)await tunnel.WaitForTcpAsync(stop.Token);stop.Token.ThrowIfCancellationRequested();
-        input=new InputBridge(data,net,shared,interfaces,s=>Failed?.Invoke(new IOException(s)));
+        // 后台调用原厂 TryMeasureBitrate 完整消费 38820 测速流，完成后再创建 InputBridge 写流（避免并发读写）；
+        // 同时立即在独立的 Messaging(38810) 下发公网目标码率并启动音视频接收，避免慢速 TURN 等待超时。
+        VideoDiagnosticLog.Note($"Input 带宽测速开始 · cap={(tunnel!=null&&!encrypted&&tunnel.InputBitrateCapSupported?"1MiB":"host")}");
+        var measureMethod=data.GetType().GetMethod("TryMeasureBitrate")!;
+        measureTask=Task.Run(()=>{
+            using var reg=stop.Token.Register(()=>{try{data.GetType().GetMethod("Disconnect")?.Invoke(data,null);}catch(Exception){}});
+            try
+            {
+                object?[] args=[0];
+                bool ok=(bool)measureMethod.Invoke(data,args)!;
+                int bps=args[0] is int value?value:0;
+                if(stop.IsCancellationRequested)return;
+                VideoDiagnosticLog.Note($"Input 带宽测速完成 · ok={ok} · bps={bps}");
+                lock(gate)
+                {
+                    if(stop.IsCancellationRequested||Volatile.Read(ref disposed)!=0)return;
+                    input=new InputBridge(data,net,shared,interfaces,s=>Failed?.Invoke(new IOException(s)));
+                    if(inputBounds is { } b)input.SetBounds(b.X,b.Y,b.W,b.H);
+                }
+            }
+            catch(Exception ex)
+            {
+                if(stop.IsCancellationRequested)return;
+                var root=ex.GetBaseException();
+                VideoDiagnosticLog.Note($"Input 带宽测速失败 · {root.GetType().Name}");
+                Failed?.Invoke(root);
+            }
+        });
         // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪；局域网保持 100M/60fps，公网直达默认 6M/30fps、中转默认 2M/30fps（最低支持 1M）。
         int defaultMbps=tunnel==null?100:tunnel.Relayed?2:6;
         int defaultFps=tunnel==null?60:30;
@@ -172,11 +203,11 @@ internal sealed class DirectRemoteSession : RemoteSession
             int targetBps=defaultMbps*1_000_000;
             if(bwProp.GetValue(mobile) is int cb&&cb==targetBps)bwProp.SetValue(mobile,0);
             bwProp.SetValue(mobile,targetBps);
-            RequestKeyframe();
+            RequestKeyframe("start");
         };
         // 与 Android 原协议路径保持一致：四路本地 TCP READY 后立即启动底层收包，
-        // 不等待额外的控制面 video.start 回调，避免公网 Relay 时序延迟导致宿主不发送视频。
-        startReceiving();
+        // 使用原子取出避免后续 video.start 重复执行 StartReceiving。
+        Interlocked.Exchange(ref startReceiving,null)?.Invoke();
         monitor=MonitorAsync();Status?.Invoke("原协议四通道已连接");VideoDiagnosticLog.Note("原协议四通道已连接");
     }
     private Action? startReceiving;
@@ -188,18 +219,19 @@ internal sealed class DirectRemoteSession : RemoteSession
                 await Task.Delay(1000,stop.Token);
                 if(video?.GetType().GetProperty("Status")!.GetValue(video)?.ToString()!="ConnectedToPeer")throw new IOException("原协议连接已断开");
                 bool started=Volatile.Read(ref startReceiving)==null;
-                if(VideoDiagnostic.Retry(started,PresentedCount?.Invoke()??0,started?++ticks:0))RequestKeyframe();
+                if(VideoDiagnostic.Retry(started,PresentedCount?.Invoke()??0,started?++ticks:0))RequestKeyframe("retry");
             }
         }
         catch(OperationCanceledException){}
         catch(Exception e){if(!stop.IsCancellationRequested)Failed?.Invoke(e);}
     }
-    private void RequestKeyframe()
+    private void RequestKeyframe(string reason="init")
     {
         if(net==null||messaging==null)return;
         var type=net.GetType("VirtualDesktop.Net.MessageType")!;var message=net.GetType("VirtualDesktop.Net.NetMessage")!;
         var packet=message.GetMethod("CreateOutgoing",new[]{type})!.Invoke(null,new[]{Enum.Parse(type,"ForceKeyFrame")})!;
         message.GetMethod("SendTo")!.Invoke(packet,new[]{messaging});
+        VideoDiagnosticLog.Note($"ForceKeyFrame 已发送 · {reason}");
     }
     private static int Dimension(object value,string name)=>Convert.ToInt32(value.GetType().GetField(name)?.GetValue(value)??value.GetType().GetProperty(name)?.GetValue(value)??0);
     private void OnFormat(object e)
@@ -211,11 +243,12 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(width<=0||height<=0||width>16384||height>16384)throw new InvalidDataException("原协议视频尺寸无效");
         VideoDiagnosticLog.Note($"FormatChanged · {codec} {width}x{height}");
         var bounds=type.GetField("Bounds")!.GetValue(format)!;
-        input?.SetBounds(Dimension(bounds,"X"),Dimension(bounds,"Y"),Dimension(bounds,"Width"),Dimension(bounds,"Height"));
+        int bx=Dimension(bounds,"X"),by=Dimension(bounds,"Y"),bw=Dimension(bounds,"Width"),bh=Dimension(bounds,"Height");
+        lock(gate){inputBounds=(bx,by,bw,bh);input?.SetBounds(bx,by,bw,bh);}
         Message?.Invoke(JsonSerializer.SerializeToElement(new{type="video.ready"}));
         Status?.Invoke($"原协议 H.264 {width}×{height}"+(tunnel==null?"":" · "+tunnel.PathLabel));
         // 收到新视频格式后立即补发一次关键帧，避免格式到达前被忽略的首帧导致黑屏。
-        RequestKeyframe();
+        RequestKeyframe("format");
         lock(gate)
         {
             while(pendingVideo.Count>0)
@@ -257,6 +290,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         int length=(int)e.GetType().GetField("DataSize")!.GetValue(e)!;
         if(length<=0||length>1024*1024||length%4!=0)throw new InvalidDataException("原协议音频包长度无效");
         var data=new byte[length];Marshal.Copy((IntPtr)e.GetType().GetField("Data")!.GetValue(e)!,data,0,length);
+        if(Interlocked.Increment(ref audioPackets)==1)VideoDiagnosticLog.Note($"Audio 首包 · {length} B");
         if(tunnel==null)Interlocked.Add(ref bytes,length);
         Audio?.Invoke(data);
     }
@@ -264,8 +298,14 @@ internal sealed class DirectRemoteSession : RemoteSession
     {
         var m=JsonSerializer.SerializeToElement(message);string? type=m.GetProperty("type").GetString();
         switch(type) {
-            case "video.start":Interlocked.Exchange(ref startReceiving,null)?.Invoke();break;
-            case "input.release":input?.ReleaseAll();left=right=middle=false;break;
+            case "video.start":
+                var pendingStart=Interlocked.Exchange(ref startReceiving,null);
+                if(pendingStart!=null)pendingStart();
+                else if((PresentedCount?.Invoke()??0)==0)RequestKeyframe("video.start");
+                break;
+            case "input.release":
+                InputBridge? rel;lock(gate)rel=input;
+                rel?.ReleaseAll();left=right=middle=false;break;
             case "input.send":lock(gate){Input(m);}break;
             case "audio.start":case "audio.stop":break;
             default:throw new NotSupportedException("原协议直连不提供此插件操作");
@@ -303,8 +343,10 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
         stop.Cancel();
         if(connection!=null)try{await connection;}catch(Exception){}
-        input?.Dispose();input=null;
-        lock(gate)pendingVideo.Clear();
+        if(measureTask!=null)try{await measureTask;}catch(Exception){}
+        InputBridge? ownedInput;
+        lock(gate){ownedInput=input;input=null;pendingVideo.Clear();}
+        ownedInput?.Dispose();
         foreach(var entry in subscriptions)entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
         subscriptions.Clear();
         await Task.Run(()=>{foreach(var channel in channels)channel.Dispose();channels.Clear();});

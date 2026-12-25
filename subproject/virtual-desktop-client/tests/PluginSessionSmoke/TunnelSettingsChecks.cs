@@ -60,9 +60,35 @@ internal static class TunnelSettingsChecks
             var (c2,fp2)=store.EnsureCertificate("TestPhone");
             using(c2){Check(fp1==fp2,"重复读取保持同一本机证书指纹");}
             Check(store.CheckGatewayTofu(pin,pin)==GatewayTofuStatus.FirstUse,"首次网关指纹 TOFU 状态");
+            // 验证旧版 profile.json（无 AllowTurnFallback 字段）加载后默认 false，且 SetAllowTurnFallback 可正确持久化
+            File.WriteAllText(Path.Combine(tempDir,"profile.json"),
+                $$"""{"Version":1,"RelayUrl":"wss://c.aasc.us/vd-relay/devices","RelayPin":"ca","StunUrl":"stun:c.aasc.us:443","Account":"alice","DeviceId":"{{fp1}}","DeviceName":"TestPhone"}""");
+            var legacyLoaded=store.LoadProfile();
+            Check(legacyLoaded!=null&&legacyLoaded.AllowTurnFallback==false,"旧版配置加载后默认不回退 Relay 中转");
+            store.SetAllowTurnFallback(true);
+            Check(store.LoadProfile()?.AllowTurnFallback==true,"开启回退中转持久化生效");
+            store.SetAllowTurnFallback(false);
+            Check(store.LoadProfile()?.AllowTurnFallback==false,"关闭回退中转持久化生效");
             store.Unbind();
             Check(!File.Exists(store.CertificatePath),"解绑后清除本机私有证书");
         } finally {if(Directory.Exists(tempDir))Directory.Delete(tempDir,true);}
-        Console.WriteLine("反向 Relay、目录三元组、证书指纹、同域前缀、扫码绑定码与本机证书存储校验通过");
+
+        // 校验新设备扫码入网审批 URI（aasc-approve://v1?...）与 HTTPS /join 端点派生
+        var httpJoinCreate=RelayDirectoryClient.DeriveHttpEndpoint(prefixedRelay.Directory!,"/join/create");
+        var httpJoinStatus=RelayDirectoryClient.DeriveHttpEndpoint(new Uri("wss://relay.invalid:38970/devices"),"/join/status");
+        Check(httpJoinCreate.AbsoluteUri=="https://c.aasc.us/vd-relay/join/create"&&
+            httpJoinStatus.AbsoluteUri=="https://relay.invalid:38970/join/status","HTTPS /join 端点派生保留前缀与端口");
+        string reqHex=new string('b',32);
+        var parsedApprove=RelayApproveUri.Parse($"aasc-approve://v1?relay={Uri.EscapeDataString("wss://c.aasc.us/vd-relay/devices")}&req={reqHex}&name=OfficeWPF");
+        Check(parsedApprove.Relay.AbsoluteUri=="wss://c.aasc.us/vd-relay/devices"&&parsedApprove.RequestId==reqHex&&parsedApprove.Role=="controller"&&parsedApprove.Name=="OfficeWPF"&&parsedApprove.Code==null,"入网审批码解析（新版无 code、默认 controller）通过");
+        var parsedHostApprove=RelayApproveUri.Parse($"aasc-approve://v1?relay={Uri.EscapeDataString("wss://c.aasc.us/vd-relay/devices")}&req={reqHex.ToUpperInvariant()}&role=host&name=HomePC&code=0192");
+        Check(parsedHostApprove.Role=="host"&&parsedHostApprove.RequestId==reqHex&&parsedHostApprove.Code=="0192"&&RelayApproveUri.SameRelayEndpoint(parsedApprove.Relay,parsedHostApprove.Relay),"入网审批码解析（host 兼容可选 code）与同源 Relay 校验通过");
+        Check(!RelayApproveUri.SameRelayEndpoint(parsedApprove.Relay,new Uri("wss://other.invalid/vd-relay/devices")),"跨 Relay 审批码比对返回不匹配");
+        Reject(()=>RelayApproveUri.Parse("aasc-bind://v1?relay=wss%3A%2F%2Fc.aasc.us%2Fvd-relay%2Fdevices&pin=ca&token="+sampleToken));
+        Reject(()=>RelayApproveUri.Parse($"aasc-approve://v1?relay={Uri.EscapeDataString("wss://c.aasc.us/vd-relay/devices")}&req=short&code=1234"));
+        Reject(()=>RelayApproveUri.Parse($"aasc-approve://v1?relay={Uri.EscapeDataString("wss://c.aasc.us/vd-relay/devices")}&req={reqHex}&code=12a4"));
+        Reject(()=>RelayApproveUri.Parse($"aasc-approve://v1?relay={Uri.EscapeDataString("wss://c.aasc.us/vd-relay/devices")}&req={reqHex}&role=admin&code=1234"));
+
+        Console.WriteLine("反向 Relay、目录三元组、证书指纹、同域前缀、扫码绑定码、审批码与默认不回退中转校验通过");
     }
 }

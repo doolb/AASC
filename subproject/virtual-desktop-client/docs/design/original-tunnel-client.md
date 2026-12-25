@@ -32,6 +32,10 @@ Android 在既有原生原协议播放器旁增加独立聚合入口，复用相
 
 2026-12-23 Windows 外网复测显示 UDP 直达和 TURN 中转均能取得 RTT，但 Video 负载、格式、整帧、切片、IDR、解码和呈现全部为零。因此诊断重点从 D3D11/Wine 兼容性前移到 `StartReceiving`、四路本地 TCP 回环及宿主视频发送阶段；客户端增加不含敏感信息的通道阶段日志，避免把“ICE 已连通”误判为“视频已建立”。
 
+2026-12-24 进一步复测显示 WPF 已可在公网建立 `UDP 直达`，但 `Input` 通道出现大量 `16385 B` 数据包并在 `count=331` 时队列溢出、同期 `Video` 为 `0 B`。为定位五通道映射或协议消费差异，在 `OriginalTunnelClient` 中新增统一五通道脱敏摘要（含 `udp-direct`/`turn-udp`/`turn-tcp`、每通道 `dcId`/label/本地端口、READY 与本地 TCP accept/READY 相对时间、收发包数、累计字节、首包/首数据包长度、最大包长度与最近收包时间），并消除 WPF `DirectRemoteSession` 中 `StartReceiving` 的重复触发；本轮先在 WPF 落地实测，不丢弃 Input 包，也不记录任何载荷或凭据。
+
+2026-12-24 五通道实测与 `VirtualDesktop.Net.NetDataClient.TryMeasureBitrate` IL 核证确认：`Input`（宿主 38820）在 READY 同毫秒收到的 `5 B`（帧头 + 4 B `Int32` 长度）及后续 `16385 B` 满块是原厂协议的带宽测速流；宿主 `ConnectionManager` 在测速发送与带宽握手完成前不会进入 `IsConnected=true` 或启动视频/音频推流。WPF `DirectRemoteSession` 与 Android `DirectSession` 在四路 TCP READY 后均在后台调用原厂 `NetDataClient.TryMeasureBitrate` 完整消费 `38820` 测速流（完成后才创建 `InputBridge` 写入 `38820`，避免并发读写），同时立即在独立的 `Messaging`（`38810`）通道下发公网目标码率/帧率与 `MeasuredBandwidth`、启动 `video/audio.StartReceiving()` 并发送 `ForceKeyFrame`，防止慢速 TURN 下 6 MB 测速超过宿主等待时限。若宿主 `gateway.ready` 声明 `inputBitrateCap: true` 且 `!EncryptLocalTraffic`，客户端在 `Input` 通道发送 `OPEN(8)`，由宿主将测速流量压至 `1 MiB`（`1,048,576 B`）以兼顾真实公网测速与快速起播；旧宿主或加密流量自动回退 `OPEN(3)`。Android `DirectSession` 同步接入 `OriginalTunnelClient` `Diagnostic` 回调写入 Android Log（`VDClient`）。
+
 ## 允许 TURN 回退
 
 Android、WPF 仅在反向 Relay 显式选择后允许直达失败再申请 TURN 候选，默认关闭。认证成功后向固定信任的 Relay 申请仅用于当前会话的临时凭证，优先尝试直达，完成信令但 ICE 无法连通时才重建经过双向认证的路由。可按目录开关再尝试同址 TCP，最多直达、TURN/UDP、TURN/TCP 各一次。拒绝、配额耗尽或凭证异常时提示具体阶段，不能绕过双向 TLS。既有局域网路径不申请凭据。
@@ -77,7 +81,10 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
 为避免手机与桌面客户端手工导出 `.pfx` 证书与逐一粘贴 64 位指纹，Android APK 与 Windows WPF 统一新增独立的 **「连接公网」** 页签：
 1. **懒加载自动处理**：App 启动与局域网使用期间不产生任何公网请求；仅当用户切入「连接公网」页签时，自动读取私有目录下的 `RelayAccountStore` 状态。
 2. **扫码 / 粘贴一次性绑定与手动 2FA 绑定**：未绑定时自动在应用私有目录生成 ECDSA P-256 设备证书与随机加密口令（私钥永不离开本机），支持 Android 内建相机扫码（点击时才申请 `CAMERA` 权限，使用 `ZXing.Net` 解码 `aasc-bind://v1?...` 一次性令牌）、粘贴绑定码或手工输入账号口令+2FA 完成 `/enroll`（口令与验证码内存即时清空不落盘）。
-3. **自动发现并一键直连**：已绑定时进入「连接公网」页签自动通过 mTLS 查询同账号设备列表，展示每台电脑在线/反向就绪状态与授权范围；点击电脑时自动带入 Relay 下发的宿主指纹、网关名称/端口/指纹、STUN、本机证书与 `Reverse=true` / `AllowTurn=true` 直接发起连接，并对宿主网关指纹执行本地 TOFU 变更告警。
+3. **自动发现并一键直连**：已绑定时进入「连接公网」页签自动通过 mTLS 查询同账号设备列表，展示每台电脑在线/反向就绪状态与授权范围；点击电脑时自动带入 Relay 下发的宿主指纹、网关名称/端口/指纹、STUN、本机证书与 `Reverse=true` 直接发起连接，并对宿主网关指纹执行本地 TOFU 变更告警。公网页签提供显式 **「允许回退 Relay 中转」开关（默认 `false`）** 并持久化至 `RelayAccountProfile.AllowTurnFallback`：关闭时仅尝试 P2P UDP 直达，不自动回退 TURN 中转；开启后才允许直达超时回退授权中转。
+   - **简化后续设备加入（浏览器申请 + 手机 APK 扫码批准 + WPF 内置二维码申请）**：
+     - Android APK「连接公网」已绑定页新增「扫码批准新设备加入」入口（复用 `QrScanActivity` 支持 `aasc-approve://v1?...`），扫描浏览器申请页（`https://<relay>/<basePath>/join`）或新 WPF 窗口展示的审批二维码后，核对同 Relay 地址、角色、设备名与 4 位确认码，经既有 mTLS `/devices` 发送 `device.join.approve` 批准加入同账号；
+     - WPF「连接公网」未绑定页新增「生成二维码（用已绑定手机扫码加入）」入口，直接向 Relay `/join/create` 申请并在窗口内以原生 `WriteableBitmap` 渲染二维码与 4 位确认码，轮询 `/join/status` 拿到一次性 `aasc-bind://v1?...` 后自动完成本机证书生成与绑定。
 4. **跨平台 TLS 证书加载**：Windows Schannel 不支持 `EphemeralKeySet`，`RelayDirectoryClient.TlsKeyStorageFlags` 在 Windows 上统一使用非持久化 `UserKeySet`（释放证书自动清理临时密钥容器），Linux / Android 保持 `EphemeralKeySet`。
 5. **公网 Relay 免令牌与免原协议账号**：通过 Relay 反向连接时，客户端使用本机绑定证书 + Relay 短期授权认证，全程免插件令牌；公网页签的「原厂 Streamer 账户」改为可选留空，留空时由 `OriginalTunnelClient` 从端到端 mTLS `gateway.ready.account` 自动获取宿主下发的原厂账户完成握手。
 6. **Android 与 WPF 统一回环发现与四通道握手**：聚合隧道建立后，Android `DirectSession` 与 WPF `DirectRemoteSession` 均统一使用 `LocalDiscovery.FindAsync(net, IPAddress.Loopback, token, tunnel.DiscoveryPort, cancel)` 与 `LocalPeer.ConnectAsync`，不再在 Android 聚合分支调用会强绑 38850、启用广播和枚举 IPv6 多播的原厂 `ComputerDiscoveryClient.FindComputersAsync()`（在 4G/5G 移动网络下会因 `SocketException` 静默返回空列表导致“未找到 Streamer”）。`LocalDiscovery.FindAsync` 在目标为回环地址时显式绑定 `127.0.0.1:0` 并在总超时窗口内有限次重发（0s / 1.5s / 3s），聚合 `hello` UDP 同样显式绑定 `127.0.0.1:0`，确保跨外网 TURN 延迟和 Android 多网卡环境下源地址与可达性可靠。
@@ -101,3 +108,8 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
 断开后工作台保留失败原因，清空历史速率。公网隧道视频负载、协议整帧与切片、IDR、解码输出、呈现分别计数。首帧恢复以实际呈现为准。仅在本机保存有界的阶段记录，排除凭据、地址、原始载荷和异常原文。
 
 Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视频处理接口不完整时仍需 Windows 对照实测。
+
+## 2026-12-25：WPF 未绑定自动出码与双端删除公网电脑
+
+- **WPF 未绑定自动展示扫码入网二维码**：进入「连接公网」页若本机未绑定，自动请求一次 `/join/create` 并在窗口内直接绘制审批二维码与 4 位确认码（同时开启 2 秒自动轮询），免除多点一次按钮；手机扫码输入 4 位码批准后自动完成本机证书绑定并刷新列表，切页/关闭自动取消轮询。
+- **WPF 与 Android 删除同账号公网电脑**：已绑定页公网电脑列表支持直接删除指定电脑（弹窗二次确认），通过 mTLS `/devices` 调用 `device.remove` 从同账号目录移除（服务端即时断连并回收权限），成功后自动刷新列表，方便清理历史离线或换机残留的宿主机条目。

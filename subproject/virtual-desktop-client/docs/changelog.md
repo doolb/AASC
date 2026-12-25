@@ -2,6 +2,19 @@
 
 ### 构建资源
 
+- ✅ [2026-12-25] 合并远端 69 个 LS1/LSFG 着色器资源（`resources/lsfg/`，`9ba0ba6a`）并在 `arch0` 交叉编译 `aasc-lsfg-native.dll`（`12,761,868` B，SHA-256 `6df51e9610dec2afb2c749dd69dc7bccfc6479ae13cee3429ab86e809257a8a6`），完成含完整 20 个厂商协议程序集、原生帧生成 DLL 与 69 个校验着色器的 WPF 完整打包发布。
+  - 产物与校验：包版本 `a0a764913032`（583 文件，`211,840,958` B，0 `.pdb`/0 `WebView2`）；`Client.Wpf.exe` SHA-256 `94652cdf7dd93fe6...`、`Client.Wpf.dll` SHA-256 `be0f4b4d6102a01c...`、`shaders/lsfg/` 69 个 `.dxbc` 复检通过；已输出可运行目录 `E:\native-windows-android-order\` 并通过 UI Automation 冒烟，同步打包上传 `virtual-desktop-client-wpf-win-x64.zip`（`87,057,108` B，SHA-256 `898cadef12d8ffcc0a192fd8260f2d30bfb15ec6eefd42d8c0d8801ad89a4713`）至 `arch0` `/mnt/AASC/build/virtual-desktop/` 与 `c.aasc.us` 公网下载目录。
+
+- ✅ [2026-12-25] WPF 未绑定进入「连接公网」自动展示扫码入网二维码并轮询绑定；WPF 与 Android 双端新增「删除公网电脑」入口（二次确认后经 mTLS 调用 `device.remove` 移除并刷新列表）。
+  - 改动：`src/Shared/RelayDirectoryClient.cs`（新增 `RemoveDeviceAsync`、`RelayJoinCreated.ApproveQrSvg` 与 `RelayJoinStatus.GrantPubPem`）、`src/Client.Wpf/{NativeVideoWindow.xaml,NativeVideoWindow.PublicRelay.cs}`、`android/UnifiedActivity.Relay.cs`、`docs/{design,spec}/original-tunnel-client.md`。
+  - 验证：`Client.Wpf` Release 0 警告 0 错误并发布至 `E:\native-windows-android-order\Client.Wpf.exe`，UI Automation 确认「删除所选电脑」按钮就绪且默认不回退中转；`arch0` 编译非 AOT `arm64` Android APK 0 错误（`31,328,036` B，SHA-256 `ebf4518f04ed07cdbba417e185d675331c80c24710e0bebb48f69cedb14fc54f`，`apksigner` 证书 `c83a55a6...` 一致），已同步至 `/mnt/AASC/build/virtual-desktop/`、`E:\native-windows-android-order\virtual-desktop-client-android-arm64.apk` 及 `c.aasc.us` 公网下载目录（`manifest.json` 已同步）。
+- ✅ [2026-12-24] 修复 Android 扫码批准新设备未弹出 4 位确认码输入框及相机预览拉伸压缩问题。
+  - 改动：`src/Shared/RelayAccountStore.cs`（`RelayApproveUri.Code` 改为可选，兼容不含确认码的新版防钓鱼审批码）、`android/UnifiedActivity.Relay.cs`（扫码回调按 `aasc-approve://v1?` / `aasc-bind://v1?` 前缀自动分发；不再因同服域名 `c.aasc.us` 与绑定 IP `120.79.245.103` 不一致阻断弹窗；扫码审批弹窗内置 4 位数字输入框并自动唤起数字键盘）、`android/QrScanActivity.cs`（读取 `SensorOrientation` 与屏幕旋转方向，按等比居中 fit-center 计算 `SurfaceView` 尺寸并在方向变化时重算，消除相机预览压缩变形）、`src/Client.Wpf/NativeVideoWindow.PublicRelay.cs`、`tests/PluginSessionSmoke/TunnelSettingsChecks.cs`、`docs/spec/original-tunnel-client.md`。
+  - 验证：WPF 已重新发布至 `E:\native-windows-android-order\Client.Wpf.exe`；`arch0` 编译非 AOT `arm64` Android APK 0 错误（`31,328,036` B，SHA-256 `81c399fa1ce3b8de4ce0abed68ecef89783b655a9a19c0011cea2c79126d213d`，`apksigner` 签名 `c83a55a6...` 一致），已同步至 `/mnt/AASC/build/virtual-desktop/`、`E:\native-windows-android-order\virtual-desktop-client-android-arm64.apk` 及 `c.aasc.us` 公网下载目录。
+- ✅ [2026-12-24] 客户端「连接公网」页新增「允许回退 Relay 中转」开关（默认 `false`）与手机扫码审批快速加入 Relay 能力。
+  - 改动：`src/Shared/RelayAccountStore.cs`（新增 `RelayApproveUri` 解析与同源 Relay 校验，`RelayAccountProfile.AllowTurnFallback` 默认 `false` 兼容旧版 `profile.json`，新增 `SetAllowTurnFallback`）、`src/Shared/RelayDirectoryClient.cs`（新增 `ApproveJoinAsync`、`CreateJoinRequestAsync`、`PollJoinStatusAsync`、`DeriveHttpEndpoint` 及脱敏错误码中文映射）、`src/Client.Wpf/{NativeVideoWindow.xaml,NativeVideoWindow.PublicRelay.cs,NativeVideoWindow.Ui.cs,NativeVideoWindow.xaml.cs}`（已绑定页新增默认关闭的「允许回退 Relay 中转」复选框并透传 `AllowTurn`；未绑定页新增「生成扫码加入二维码」本地像素渲染、4 位确认码展示、2 秒轮询自动绑定及切页/关闭取消清理）、`android/{QrScanActivity.cs,UnifiedActivity.Relay.cs,MainActivity.cs}`（`QrScanActivity` 支持 `bind`/`approve` 双模式；已绑定页新增默认关闭的「允许回退 Relay 中转」开关与「扫码批准新设备加入」按钮，弹窗核对角色/设备名/4 位确认码后经 mTLS 批准；`MainActivity` 默认 `allowTurn` 改为 `false`）、`tests/PluginSessionSmoke/TunnelSettingsChecks.cs`、`docs/{design,spec}/original-tunnel-client.md`、`docs/task/2026-12-24_回退中转默认关与手机扫码加入Relay.md`、`docs/todo.md`。
+  - 验证：`TunnelSettingsChecks`（含旧版 `profile.json` 默认 `false`、`AllowTurnFallback` 持久化、`RelayApproveUri` 与 `/join` 端点派生）通过；`Client.Wpf` Release 编译 0 警告 0 错误并发布至工作区外 `E:\native-windows-android-order\Client.Wpf.exe`；UI Automation 实测「连接公网」页 `PublicAllowTurnCheck` 默认 `Off`（`false`），点击「一键连接所选电脑」在 `AllowTurn=false` 下通过 `udp-direct` 成功直达出画（`H.264 800×1280`、`29–30 FPS`、`RTT 47 ms`、`整帧 347`、`IDR 4`、`呈现 327`、`DXGI 纹理输出`、五通道 `drop=0`）；已在构建机 `arch0` 编译非 AOT `arm64` Android APK（`com.aasc.virtualdesktopclient` v0.4，`31,323,940` B，SHA-256 `53cc44dd456c82fe22a8905b435e33ca4217a89c04a5f6b282cef8b18ada7d87`，`apksigner` 签名证书 `c83a55a6...` 一致，0 错误），已同步至 `/mnt/AASC/build/virtual-desktop/`、`E:\native-windows-android-order\virtual-desktop-client-android-arm64.apk` 与 `c.aasc.us` 公网下载目录（HTTP 200 与 SHA-256 核对一致）。
+
 - ✅ [2026-12-24] 补齐 WPF 原协议打包依赖。
   - 将 `K4os.Compression.LZ4.dll`、`Microsoft.Experimental.Collections.dll`、`Newtonsoft.Json.dll`、`SmartAssembly.Attributes.dll`、`Xenko.Core.IO.dll`、`Xenko.Core.MicroThreading.dll` 和 `Xenko.Core.Shaders.dll` 加入 `artifacts/android-vendor/`，SHA-256 均与本机构建输入一致；在独立目录运行协议准备脚本并通过 `npm run test:protocol`。
 
@@ -36,6 +49,15 @@
 - ✅ [2026-12-24] 原协议媒体出站水位超时改为仅丢弃 Video/Audio 媒体包，不再因 `媒体通道发送积压超时` 关闭整个会话；Discovery/Control/Input 仍保持严格失败。
 - ✅ [2026-12-24] 增加 Input 通道脱敏诊断并完成实机验证：日志显示 Input DataChannel 注册、TCP accept、READY 均正常，未记录输入载荷，也未复现 Input 队列溢出；当前剩余故障为 ICE 关闭且视频负载为 0。
 - ⚠️ [2026-12-24] 按 Android 偶发积压场景先在 WPF 尝试媒体容错修复：Video/Audio 入站和出站积压只丢弃媒体包，Video 等待后续关键帧恢复；Input/Control/Discovery 仍不丢包。该包用于公网实机复测，不能据此标记视频端到端完成。
+- ✅ [2026-12-24] 接入 Input 1 MiB 带宽测速限流协商并同步修复 Android `DirectSession`（后台消费 `TryMeasureBitrate` + 接入五通道 `Diagnostic` 日志）。
+  - 改动：`src/Shared/OriginalTunnelClient.cs`（解析 `gateway.ready.inputBitrateCap`，新增 `EnableInputBitrateCap` 在 `Input` 通道发送 `OPEN(8)` 并在旧宿主/加密流量下自动回退 `OPEN(3)`）、`src/Client.Wpf/Sessions/DirectRemoteSession.cs` 与 `android/DirectSession.cs`（启用 1 MiB 限流协商、后台消费 `TryMeasureBitrate` 完成后再创建 `InputBridge` 并补齐 `Bounds`、立即在 `Messaging` 下发公网码率并启动接收；Android 接入 `Diagnostic` 回调至 `Android.Util.Log` `VDClient`）、`docs/{design,spec}/original-tunnel-client.md`、`docs/task/2026-12-24_WPF五通道诊断与公网黑屏定位.md`、`docs/todo.md`。
+  - 验证：`Client.Wpf` Release 编译 0 警告 0 错误并发布至工作区外 `E:\native-windows-android-order\Client.Wpf.exe`；配合旧宿主实测 `turn-udp` 自动回退 `cap=host` 且 `Input` 零溢出（并确认旧宿主发送 6 MB 在 TURN 下触发 10 秒 `original_channel_backpressure`，待宿主部署新版 `BrowserMedia` 后复测 1 MiB 生效）；Android 源码改动待在含 Android workload 的环境出包真机复测。
+- ✅ [2026-12-24] 修复 WPF 公网 Relay `udp-direct` 黑屏与 `Input` 队列溢出（接入原厂 `NetDataClient.TryMeasureBitrate` 握手消费 38820 测速流）。
+  - 改动：`src/Client.Wpf/Sessions/DirectRemoteSession.cs`（四路本地 TCP READY 后调用 `NetDataClient.TryMeasureBitrate` 完整消费宿主 38820 下发的 6 MB 原厂带宽测速流并绑定取消断开，再初始化 `InputBridge`、执行单次 `StartReceiving`、设置公网码率/帧率并发送 `ForceKeyFrame`；`video.start` 在尚未呈现首帧时补发一次关键帧）、`docs/{design,spec}/original-tunnel-client.md`、`docs/task/2026-12-24_WPF五通道诊断与公网黑屏定位.md`、`docs/todo.md`。
+  - 验证：`Client.Wpf` Release 编译 0 警告 0 错误并发布至工作区外 `E:\native-windows-android-order\Client.Wpf.exe`；自动 UI 点击「连接公网」→「一键连接所选电脑」实机通过 `udp-direct` 端到端验收：`Input` 零溢出读完 6,000,000 B（`ok=True`，`bps=2073331`），`video.log` 实测 `FormatChanged · H264 800x1280`、`Video 首包 60843 B`、`Presented`，正常断开时累计 `VideoPayloadBytes = 2,684,899 B`、`整帧 751`、`IDR 2`、`解码输出 751`、`呈现 737`（`29–30 FPS`，`DXGI 纹理输出`，五通道 `drop=0`）；另记录慢速 `turn-udp` 下 6 MB 测速耗时 22.6s 触发宿主 `FIN`，纳入待处理继续验证。
+- ✅ [2026-12-24] WPF 新增统一五通道脱敏摘要诊断并锁定公网黑屏根因（暂未宣称视频端到端修复）。
+  - 改动：`src/Shared/OriginalTunnelClient.cs`（新增 `IcePathCode` 输出 `udp-direct`/`turn-udp`/`turn-tcp`，记录五通道 `dcId`、本地端口、READY/TCP 相对时间、收发包数与字节、首包/首数据包/最大包长度及最近收包时间，每 2 秒及断开前输出短行摘要）、`src/Client.Wpf/Sessions/DirectRemoteSession.cs`（修复 `StartReceiving` 重复调用，增加端口映射、`ForceKeyFrame` 发送原因及 `Audio` 首包日志）、`docs/{design,spec}/original-tunnel-client.md`、`docs/task/2026-12-24_WPF五通道诊断与公网黑屏定位.md`、`docs/todo.md`。
+  - 验证：`npm run prepare:protocol`（20 个程序集）、`Client.Wpf` Release 编译（0 警告 0 错误）并发布至工作区外 `E:\native-windows-android-order\Client.Wpf.exe`；自动 UI 点击「连接公网」→「一键连接所选电脑」实机采集 `video.log`，确认 `udp-direct` 下五通道映射正确、`Input`（38820）收到 `5 B + 5,390,671 B` 原厂 `TryMeasureBitrate` 带宽测速流并因未读取在 `count=331` 溢出断连。
 
 ### WPF 公网播放
 
@@ -915,6 +937,7 @@
 ### WPF 本机兼容性测试
 
 - ✅ [2026-12-23] Wine 11.17 验证诊断版启动和失败日志，离线视频回放两次受 D3D11 未实现接口阻塞。见 docs/self-test.md，Windows 公网原因待验证。
+
 ### WPF 着色器资源
 
 - ✅ [2026-12-25] 将已提取的 LS1/LSFG 着色器和清单保存至 `resources/lsfg/`，供 `AASC_LSFG_RESOURCES` 指向该目录进行完整打包；69 个资源的大小、SHA-256 和 DXBC 容器边界校验通过。

@@ -42,14 +42,29 @@
           </Border>
           <Border x:Name="PublicRelayUnboundCard" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,0,0,16">
             <StackPanel>
-              <TextBlock Text="一键绑定本机（推荐：一次性绑定码）" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-              <TextBlock Text="在公网服务器终端运行 account:bind-qr 生成 5 分钟一次性绑定码（不含口令与永久 2FA 密钥）。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,12"/>
+              <TextBlock Text="手机扫码快速加入（推荐）" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+              <TextBlock Text="先在手机 App 完成绑定后，本机可生成一次性审批二维码，由已绑定手机扫码核对 4 位确认码后自动加入；也可在浏览器打开服务器 /join 页面申请。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,12"/>
               <TextBlock Text="本机名称"/>
               <TextBox x:Name="PublicDeviceNameBox"/>
-              <TextBlock Text="一次性绑定码（aasc-bind://v1?...）"/>
+              <WrapPanel Margin="0,0,0,12">
+                <Button x:Name="PublicJoinQrButton" Content="重新生成二维码" Style="{StaticResource Primary}" Click="PublicJoinQrClick" AutomationProperties.AutomationId="publicJoinQr"/>
+                <Button x:Name="PublicJoinCancelButton" Content="取消等待" Visibility="Collapsed" Click="PublicJoinCancelClick"/>
+              </WrapPanel>
+              <Border x:Name="PublicJoinQrPanel" Visibility="Collapsed" Background="{DynamicResource ColorE8F2FF}" BorderBrush="{DynamicResource ColorDCE3EC}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,16">
+                <StackPanel HorizontalAlignment="Center">
+                  <Border Background="White" CornerRadius="10" Padding="10" HorizontalAlignment="Center">
+                    <Image x:Name="PublicJoinQrImage" Width="220" Height="220" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                  </Border>
+                  <TextBlock x:Name="PublicJoinCodeText" FontSize="26" FontWeight="Bold" FontFamily="Consolas, Segoe UI" Foreground="#3A7BFC" HorizontalAlignment="Center" Margin="0,12,0,4"/>
+                  <TextBlock x:Name="PublicJoinHintText" FontSize="12" Foreground="{DynamicResource Color66758C}" HorizontalAlignment="Center" TextAlignment="Center"/>
+                </StackPanel>
+              </Border>
+              <Separator Margin="0,4,0,14"/>
+              <TextBlock Text="或粘贴一次性绑定码（aasc-bind://v1?...）" FontWeight="SemiBold" Margin="0,0,0,6"/>
+              <TextBlock Text="来自服务器 account:bind-qr 或浏览器 /join 页审批通过后生成的一次性绑定码。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,8"/>
               <TextBox x:Name="PublicBindUriBox"/>
-              <Button x:Name="PublicBindUriButton" Content="使用绑定码绑定本机" Style="{StaticResource Primary}" Click="PublicBindUriClick"/>
-              <Expander Header="或使用账号口令 + 2FA 验证码手动绑定" Margin="0,16,0,0">
+              <Button x:Name="PublicBindUriButton" Content="使用绑定码绑定本机" Click="PublicBindUriClick"/>
+              <Expander Header="高级：Relay 地址 / 证书校验与 2FA 手动绑定" Margin="0,16,0,0">
                 <StackPanel Margin="0,10,0,0">
                   <TextBlock Text="Relay 目录地址"/>
                   <TextBox x:Name="PublicRelayUrlBox" Text="wss://c.aasc.us/vd-relay/devices"/>
@@ -74,9 +89,11 @@
               <TextBlock x:Name="PublicBoundSummary" Foreground="{DynamicResource Color66758C}" Margin="0,6,0,14"/>
               <TextBlock Text="原厂 Streamer 账户（可选，留空由宿主自动下发）"/>
               <TextBox x:Name="PublicStreamerAccountBox"/>
+              <CheckBox x:Name="PublicAllowTurnCheck" Content="允许回退 Relay 中转（关闭则仅尝试 UDP 直达）" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn" Margin="0,0,0,10"/>
               <WrapPanel Margin="0,0,0,12">
                 <Button x:Name="PublicRefreshButton" Content="刷新公网电脑" Style="{StaticResource Primary}" Click="PublicRefreshClick"/>
                 <Button x:Name="PublicConnectHostButton" Content="一键连接所选电脑" Style="{StaticResource Primary}" Click="PublicConnectHostClick"/>
+                <Button x:Name="PublicRemoveHostButton" Content="删除所选电脑" Click="PublicRemoveHostClick" AutomationProperties.AutomationId="publicRemoveHost"/>
                 <Button x:Name="PublicUnbindButton" Content="解绑本机" Click="PublicUnbindClick"/>
               </WrapPanel>
               <TextBlock Text="同账号公网电脑列表" FontWeight="SemiBold" Margin="0,4,0,6"/>

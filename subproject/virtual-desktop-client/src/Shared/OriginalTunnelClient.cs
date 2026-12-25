@@ -74,7 +74,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private readonly List<Task> tasks=[];
     private readonly string id="original-"+Guid.NewGuid().ToString("N");
     private IPEndPoint? discoveryTarget;
-    private int disposed,transportClosed,sctpTuned;
+    private int disposed,transportClosed,sctpTuned,finalSummaryLogged;
+    private static readonly string[] ChannelOrder=["Messaging","Input","Video","Audio","Discovery"];
     // 0 协商中，1 已交给播放器，2 已失败。协商错误由 ConnectAsync 抛出，避免首轮失败取消整个播放器。
     private int phase;
     private Exception? startupFailure;
@@ -83,8 +84,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private bool tcpFallback;
     private long lastGrant;
     private long tunnelRttMs=-1;
-    private bool rttProbeSupported,audioOpusSupported;
-    private volatile bool audioOpusEnabled;
+    private bool rttProbeSupported,audioOpusSupported,inputBitrateCapSupported;
+    private volatile bool audioOpusEnabled,inputBitrateCapEnabled;
     private string stage="初始化";
     private readonly long createdAt=Environment.TickCount64;
     private string transport="";
@@ -95,6 +96,15 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         get{
             var pair=peer.GetRtpChannel().NominatedEntry;
             return pair!=null&&(pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay);
+        }
+    }
+    internal string IcePathCode {
+        get {
+            var pair=peer?.GetRtpChannel()?.NominatedEntry;
+            if(pair==null)return "unknown";
+            bool relayed=pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay;
+            if(!relayed)return "udp-direct";
+            return transport.Contains("TCP",StringComparison.OrdinalIgnoreCase)?"turn-tcp":"turn-udp";
         }
     }
     internal string PathLabel {
@@ -115,6 +125,10 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     internal bool AudioOpusSupported => audioOpusSupported;
     /// <summary>仅当宿主支持且未开启原厂局部加密时启用 Audio Opus 压缩；须在连接本地 Audio 端口前调用。</summary>
     internal void EnableAudioOpus(bool enabled) => audioOpusEnabled = enabled && audioOpusSupported;
+    /// <summary>宿主网关是否支持 Input 通道 1 MiB 带宽测速限流。</summary>
+    internal bool InputBitrateCapSupported => inputBitrateCapSupported;
+    /// <summary>仅当宿主支持且未开启原厂局部加密时启用 Input 1 MiB 测速限流；须在连接本地 Input 端口前调用。</summary>
+    internal void EnableInputBitrateCap(bool enabled) => inputBitrateCapEnabled = enabled && inputBitrateCapSupported;
     /// <summary>收到音频网络载荷时的真实字节回调，供界面统计真实公网码率。</summary>
     internal Action<int>? AudioNetworkBytes { get; set; }
     /// <summary>宿主在完成端到端 mTLS 与 Relay 短期授权验签后可选下发的原厂 Streamer 账户名。</summary>
@@ -131,9 +145,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!="/original" || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
             signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,"/original",options.GatewayFingerprint,options.Certificate);
             foreach(string name in new[]{"Messaging","Input","Video","Audio"}) {
-                var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(1);streams.Add(name,new StreamState(name,listener));
+                var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(1);streams.Add(name,new StreamState(name,listener,((IPEndPoint)listener.LocalEndpoint).Port));
             }
-            streams.Add("Discovery",new StreamState("Discovery",null));
+            streams.Add("Discovery",new StreamState("Discovery",null,DiscoveryPort));
         } catch {
             foreach(var state in streams.Values)state.Listener?.Stop();
             createdSignal?.Dispose();discovery.Dispose();stop.Dispose();throw;
@@ -275,6 +289,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         tasks.Add(Observe("网关信令",SignalLoop));tasks.Add(Observe("候选发送",IceLoop));
         tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
         if(rttProbeSupported)tasks.Add(Observe("隧道测速",ProbeRttLoop));
+        if(options.Diagnostic!=null)tasks.Add(Observe("五通道摘要",DiagnosticSummaryLoop));
         foreach(var state in streams.Values.Where(s=>s.Listener!=null))tasks.Add(Observe(state.Name,()=>RunTcp(state)));
         try {
             ReportStage("等待信令应答");
@@ -286,7 +301,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 throw new IceTimeout(attempt==Attempt.Direct?"直达 ICE 协商超时":"授权中转 ICE 超时，请检查网络、有效期和服务配额");
             }
             if(attempt!=Attempt.Direct&&!Relayed)throw new IOException("未选中所需的 TURN 中转，已停止连接");
-            options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel}");
+            options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel} · path={IcePathCode}");
             ReportStage("等待发现通道");
             await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
         } catch(TimeoutException error) when(error is not IceTimeout&&startupFailure==null){
@@ -303,6 +318,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         }
         rttProbeSupported=root.TryGetProperty("rttProbe",out var probe) && probe.ValueKind==JsonValueKind.True;
         audioOpusSupported=root.TryGetProperty("audioOpus",out var opus) && opus.ValueKind==JsonValueKind.True;
+        inputBitrateCapSupported=root.TryGetProperty("inputBitrateCap",out var cap) && cap.ValueKind==JsonValueKind.True;
     }
 
     private void RegisterChannel(RTCDataChannel channel)
@@ -310,14 +326,27 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         if(stop.IsCancellationRequested)return;
         TuneSctpLowLatency();
         if(!streams.TryGetValue(channel.label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
-        options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name}");
+        Volatile.Write(ref state.DcId,channel.id.HasValue?(int)channel.id.Value:-1);
+        options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name} · dcId={channel.id} · port={state.LocalPort}");
         channel.onmessage+=(_,protocol,bytes)=>{
             if(stop.IsCancellationRequested)return;
             if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || bytes.Length<1 || bytes.Length>MaxChunk+1){Fail(new IOException("原协议聚合消息无效"));return;}
+            long nowMs=Environment.TickCount64-createdAt;
             long received=Interlocked.Increment(ref state.Received);
+            Interlocked.Add(ref state.RxBytes,bytes.Length);
+            Interlocked.CompareExchange(ref state.FirstBytes,bytes.Length,-1);
+            UpdateMax(ref state.MaxBytes,bytes.Length);
+            Volatile.Write(ref state.LastRxMs,nowMs);
             if(state.Name=="Input" && (received==1 || received%128==0))
                 options.Diagnostic?.Invoke($"Input 收包 · count={received} · bytes={bytes.Length}");
-            if(bytes.Length==1 && bytes[0]==2){if(!state.Ready.TrySetResult()){Fail(new IOException("原协议通道重复就绪"));return;}options.Diagnostic?.Invoke($"DataChannel READY · {state.Name}");return;}
+            if(bytes.Length==1 && bytes[0]==2){
+                Volatile.Write(ref state.ReadyMs,nowMs);
+                if(!state.Ready.TrySetResult()){Fail(new IOException("原协议通道重复就绪"));return;}
+                options.Diagnostic?.Invoke($"DataChannel READY · {state.Name} · dcId={channel.id} · at={nowMs} ms");
+                return;
+            }
+            if(Interlocked.CompareExchange(ref state.FirstDataBytes,bytes.Length,-1)==-1)
+                options.Diagnostic?.Invoke($"通道首数据包 · {state.Name} · dcId={channel.id} · bytes={bytes.Length} · frameType={bytes[0]} · at={nowMs} ms");
             // Discovery 通道 9 字节 Pong（type=5）直接用单调时钟计算真实隧道 RTT，不进入发现 UDP 队列。
             if(channel.label=="Discovery" && state.Ready.Task.IsCompletedSuccessfully && bytes.Length==9 && bytes[0]==5){
                 long sent=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(1,8));
@@ -386,7 +415,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private async Task RunTcp(StreamState state)
     {
         using var client=await state.Listener!.AcceptTcpClientAsync(stop.Token);
-        options.Diagnostic?.Invoke($"本地 TCP accept · {state.Name}");
+        long acceptMs=Environment.TickCount64-createdAt;
+        Volatile.Write(ref state.TcpAcceptMs,acceptMs);
+        options.Diagnostic?.Invoke($"本地 TCP accept · {state.Name} · port={state.LocalPort} · at={acceptMs} ms");
         client.NoDelay=true;client.SendBufferSize=1024*1024;
         lock(state.Gate){if(stop.IsCancellationRequested)throw new OperationCanceledException(stop.Token);state.Client=client;Volatile.Write(ref state.TcpAccepted,1);}
         if(state.Name=="Input")options.Diagnostic?.Invoke("Input TCP accept");
@@ -394,9 +425,13 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         var channel=await state.Channel.Task.WaitAsync(stop.Token);
         await WaitOpen(channel,stop.Token);
         bool useAudioOpus=state.Name=="Audio" && audioOpusEnabled;
-        await SendChannel(state,new byte[]{(byte)(useAudioOpus?6:3)});
+        bool useInputCap=state.Name=="Input" && inputBitrateCapEnabled;
+        byte openCode=(byte)(useAudioOpus?6:useInputCap?8:3);
+        await SendChannel(state,new byte[]{openCode});
         await state.Ready.Task.WaitAsync(TimeSpan.FromSeconds(15),stop.Token);
-        options.Diagnostic?.Invoke($"本地 TCP READY · {state.Name}");
+        long tcpReadyMs=Environment.TickCount64-createdAt;
+        Volatile.Write(ref state.TcpReadyMs,tcpReadyMs);
+        options.Diagnostic?.Invoke($"本地 TCP READY · {state.Name} · port={state.LocalPort} · at={tcpReadyMs} ms");
         using var stream=client.GetStream();
         using var tcpCancel=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         async Task SendLocal(){
@@ -508,8 +543,50 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 }
                 await Task.Delay(1,stop.Token);
             }
-            if(channel.readyState!=RTCDataChannelState.open)throw new IOException("原协议通道已关闭");channel.send(frame,0,frame.Length);
+            if(channel.readyState!=RTCDataChannelState.open)throw new IOException("原协议通道已关闭");
+            channel.send(frame,0,frame.Length);
+            Interlocked.Increment(ref state.TxPkts);
+            Interlocked.Add(ref state.TxBytes,frame.Length);
         } finally {state.Sending.Release();}
+    }
+
+    private static void UpdateMax(ref long target,long value)
+    {
+        long current=Volatile.Read(ref target);
+        while(value>current){
+            long observed=Interlocked.CompareExchange(ref target,value,current);
+            if(observed==current)return;
+            current=observed;
+        }
+    }
+
+    // 统一输出五通道脱敏摘要（仅路径、通道标签、dcId、本地端口、时序与字节/包计数，不记录任何载荷内容）。
+    private void EmitChannelSummary(string reason)
+    {
+        if(options.Diagnostic==null)return;
+        long elapsed=Environment.TickCount64-createdAt;
+        string rtt=TunnelRttMs?.ToString()??"--";
+        options.Diagnostic.Invoke($"五通道摘要({reason}) · ice={IcePathCode} · rtt={rtt} ms · elapsed={elapsed} ms");
+        foreach(string name in ChannelOrder){
+            if(!streams.TryGetValue(name,out var s))continue;
+            options.Diagnostic.Invoke(
+                $"通道[{name}] dc={Volatile.Read(ref s.DcId)} port={s.LocalPort} rdy={Volatile.Read(ref s.ReadyMs)}ms "+
+                $"tcp={Volatile.Read(ref s.TcpAcceptMs)}/{Volatile.Read(ref s.TcpReadyMs)}ms "+
+                $"rx={Volatile.Read(ref s.Received)}/{Volatile.Read(ref s.RxBytes)}B "+
+                $"first={Volatile.Read(ref s.FirstBytes)}/{Volatile.Read(ref s.FirstDataBytes)} "+
+                $"max={Volatile.Read(ref s.MaxBytes)} last={Volatile.Read(ref s.LastRxMs)}ms "+
+                $"tx={Volatile.Read(ref s.TxPkts)}/{Volatile.Read(ref s.TxBytes)}B drop={Volatile.Read(ref s.Dropped)}");
+        }
+    }
+
+    private async Task DiagnosticSummaryLoop()
+    {
+        if(options.Diagnostic==null)return;
+        await connected.Task.WaitAsync(stop.Token);
+        while(!stop.IsCancellationRequested){
+            await Task.Delay(2000,stop.Token);
+            EmitChannelSummary("periodic");
+        }
     }
 
     private static string CandidateKind(string? text)
@@ -624,6 +701,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private void CloseTransport()
     {
         if(Interlocked.Exchange(ref transportClosed,1)!=0)return;
+        if(Interlocked.Exchange(ref finalSummaryLogged,1)==0 && peer!=null && (connected.Task.IsCompletedSuccessfully || streams.Values.Any(s=>Volatile.Read(ref s.Seen)!=0)))
+            EmitChannelSummary("final");
         try{signal.Abort();}catch(Exception){}
         try{reverseStream?.Dispose();reverseHttp?.Dispose();}catch(Exception){}
         try{peer?.Close("client_stopped");}catch(Exception){}
@@ -642,10 +721,11 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         peer?.Dispose();signal.Dispose();stop.Dispose();
     }
 
-    private sealed class StreamState(string name,TcpListener? listener)
+    private sealed class StreamState(string name,TcpListener? listener,int localPort)
     {
         internal readonly string Name=name;
         internal readonly TcpListener? Listener=listener;
+        internal readonly int LocalPort=localPort;
         internal readonly object Gate=new();
         internal TcpClient? Client;
         internal readonly TaskCompletionSource<RTCDataChannel> Channel=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -653,8 +733,19 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         internal readonly Channel<byte[]> Inbound=System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(QueueCapacity(name)){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
         internal readonly SemaphoreSlim Sending=new(1,1);
         internal int Seen;
+        internal int DcId=-1;
         internal long Dropped;
         internal long Received;
+        internal long RxBytes;
+        internal long FirstBytes=-1;
+        internal long FirstDataBytes=-1;
+        internal long MaxBytes;
+        internal long LastRxMs=-1;
+        internal long ReadyMs=-1;
+        internal long TcpAcceptMs=-1;
+        internal long TcpReadyMs=-1;
+        internal long TxPkts;
+        internal long TxBytes;
         internal int TcpAccepted;
     }
 }

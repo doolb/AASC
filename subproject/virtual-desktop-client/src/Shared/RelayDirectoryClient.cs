@@ -1,13 +1,19 @@
+using System.Net.Http;
 using System.Net.Security;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 
 namespace VirtualDesktopClient.Shared;
 
 internal sealed record RelayEndpoint(string Address, int Port);
 internal sealed record RelayGatewayInfo(string Name, int Port, string Fingerprint);
+internal sealed record RelayQrGrid(int Size, string[] Rows);
+internal sealed record RelayJoinCreated(string RequestId, string PollSecret, string Code, string Role, string Name, int TtlSeconds, string ApproveUri, RelayQrGrid ApproveQrGrid, string ApproveQrSvg = "");
+internal sealed record RelayJoinStatus(string Status, int RemainingSeconds, string? Account, string? Role, string? Name, string? BindUri, string? GrantPubPem = null);
+internal sealed record RelayJoinApproved(bool Approved, string Account, string Role, string Name);
 internal sealed record RelayDevice(string Id, string Name, string Role, bool Online, RelayEndpoint? Endpoint,string? Access=null,long? ExpiresAt=null,string[]? Scopes=null,bool ReverseOnline=false,RelayGatewayInfo? Gateway=null)
 {
     public string AccessLabel=>Access switch {"directory"=>"仅目录","original.control"=>"原协议控制",_=>"需另行认证"};
@@ -78,6 +84,130 @@ internal static class RelayDirectoryClient
         var data=await RequestPathAsync(enrollUrl,"/enroll",serverFingerprint,certificate,new{type="device.enroll",id,enrollToken,name,role},id,token);
         return ParseEnrollResult(data);
     }
+
+    // 已绑定控制端（手机 APK）经 mTLS 审批另一台新设备的短期入网申请，审批成功后由服务端签发一次性绑定令牌。
+    public static async Task<RelayJoinApproved> ApproveJoinAsync(Uri url,string? serverFingerprint,X509Certificate2 certificate,string requestId,string code,CancellationToken token)
+    {
+        string normalizedReq=(requestId??"").Trim().ToLowerInvariant();
+        string normalizedCode=(code??"").Trim();
+        if(normalizedReq.Length!=32||!normalizedReq.All(Uri.IsHexDigit)||normalizedCode.Length!=4||!normalizedCode.All(char.IsAsciiDigit))
+            throw new ArgumentException("入网申请编号或 4 位确认码无效");
+        string id="client-approve-"+Guid.NewGuid().ToString("N");
+        var data=await RequestAsync(url,serverFingerprint,certificate,new{type="device.join.approve",id,requestId=normalizedReq,code=normalizedCode},id,token);
+        bool approved=data.TryGetProperty("approved",out var ap)&&ap.ValueKind==JsonValueKind.True;
+        if(!approved)throw new IOException("服务端未确认入网审批");
+        string account=data.TryGetProperty("account",out var a)&&a.ValueKind==JsonValueKind.String?a.GetString()??"":"";
+        string role=data.TryGetProperty("role",out var r)&&r.ValueKind==JsonValueKind.String?r.GetString()??"controller":"controller";
+        string name=data.TryGetProperty("name",out var n)&&n.ValueKind==JsonValueKind.String?n.GetString()??"":"";
+        return new RelayJoinApproved(true,account,role,name);
+    }
+
+    // 已绑定控制端经 mTLS 从同账号目录中移除其他设备（如离线/废弃宿主机），服务端即时断开其连接与中转。
+    public static async Task RemoveDeviceAsync(Uri url,string? serverFingerprint,X509Certificate2 certificate,string deviceId,CancellationToken token)
+    {
+        string normalized=(deviceId??"").Replace(":","",StringComparison.Ordinal).Trim().ToLowerInvariant();
+        if(normalized.Length!=64||!normalized.All(Uri.IsHexDigit))throw new ArgumentException("设备指纹无效");
+        string id="client-remove-"+Guid.NewGuid().ToString("N");
+        await RequestAsync(url,serverFingerprint,certificate,new{type="device.remove",id,deviceId=normalized},id,token);
+    }
+
+    // 新设备向 Relay HTTPS /join/create 创建 3 分钟短期入网申请，返回审批二维码点阵与 4 位确认码。
+    public static async Task<RelayJoinCreated> CreateJoinRequestAsync(Uri relayDevicesUrl,string? serverFingerprint,string role,string name,CancellationToken token)
+    {
+        string cleanRole=string.Equals(role,"host",StringComparison.OrdinalIgnoreCase)?"host":"controller";
+        string cleanName=new string((name??"").Trim().Where(c=>!char.IsControl(c)).Take(64).ToArray());
+        if(cleanName.Length==0)cleanName="MyDevice";
+        Uri endpoint=DeriveHttpEndpoint(relayDevicesUrl,"/join/create");
+        using var root=await PostJoinJsonAsync(endpoint,serverFingerprint,new{role=cleanRole,name=cleanName},token);
+        var el=root.RootElement;
+        string requestId=el.GetProperty("requestId").GetString()??"";
+        string pollSecret=el.GetProperty("pollSecret").GetString()??"";
+        string code=el.GetProperty("code").GetString()??"";
+        string respRole=el.TryGetProperty("role",out var r)&&r.ValueKind==JsonValueKind.String?r.GetString()??cleanRole:cleanRole;
+        string respName=el.TryGetProperty("name",out var n)&&n.ValueKind==JsonValueKind.String?n.GetString()??cleanName:cleanName;
+        int ttl=el.TryGetProperty("ttlSeconds",out var t)&&t.TryGetInt32(out int sec)?sec:180;
+        string approveUri=el.GetProperty("approveUri").GetString()??"";
+        string approveQrSvg=el.TryGetProperty("approveQrSvg",out var svg)&&svg.ValueKind==JsonValueKind.String?svg.GetString()??"":"";
+        var gridEl=el.GetProperty("approveQrGrid");
+        int size=gridEl.GetProperty("size").GetInt32();
+        string[] rows=gridEl.GetProperty("rows").EnumerateArray().Select(item=>item.GetString()??"").ToArray();
+        if(requestId.Length!=32||pollSecret.Length<16||code.Length!=4||size<21||rows.Length!=size)
+            throw new IOException("服务端返回的入网二维码数据无效");
+        return new RelayJoinCreated(requestId,pollSecret,code,respRole,respName,ttl,approveUri,new RelayQrGrid(size,rows),approveQrSvg);
+    }
+
+    // 新设备轮询 Relay HTTPS /join/status；审批通过后服务端单次下发 aasc-bind://v1?...（及可选只读 grantPubPem）并立即销毁申请单。
+    public static async Task<RelayJoinStatus> PollJoinStatusAsync(Uri relayDevicesUrl,string? serverFingerprint,string requestId,string pollSecret,CancellationToken token)
+    {
+        Uri endpoint=DeriveHttpEndpoint(relayDevicesUrl,"/join/status");
+        using var root=await PostJoinJsonAsync(endpoint,serverFingerprint,new{requestId,pollSecret},token);
+        var el=root.RootElement;
+        string status=el.TryGetProperty("status",out var st)&&st.ValueKind==JsonValueKind.String?st.GetString()??"expired":"expired";
+        int rem=el.TryGetProperty("remainingSeconds",out var rm)&&rm.TryGetInt32(out int s)?s:0;
+        string? account=el.TryGetProperty("account",out var ac)&&ac.ValueKind==JsonValueKind.String?ac.GetString():null;
+        string? role=el.TryGetProperty("role",out var rl)&&rl.ValueKind==JsonValueKind.String?rl.GetString():null;
+        string? name=el.TryGetProperty("name",out var nm)&&nm.ValueKind==JsonValueKind.String?nm.GetString():null;
+        string? bindUri=el.TryGetProperty("bindUri",out var bu)&&bu.ValueKind==JsonValueKind.String?bu.GetString():null;
+        string? grantPubPem=el.TryGetProperty("grantPubPem",out var gp)&&gp.ValueKind==JsonValueKind.String?gp.GetString():null;
+        return new RelayJoinStatus(status,rem,account,role,name,bindUri,grantPubPem);
+    }
+
+    // 将 wss://host[:port][/basePath]/devices 派生为同源 https://host[:port][/basePath]<targetSuffix>。
+    internal static Uri DeriveHttpEndpoint(Uri devicesWssUrl,string targetSuffix)
+    {
+        if(!TryExtractBasePath(devicesWssUrl,"/devices",out string basePath))
+            throw new ArgumentException("Relay 目录地址必须为 wss://地址[:端口][/前缀]/devices");
+        var builder=new UriBuilder(devicesWssUrl)
+        {
+            Scheme="https",
+            Path=basePath+targetSuffix
+        };
+        if(devicesWssUrl.IsDefaultPort)builder.Port=-1;
+        return builder.Uri;
+    }
+
+    private static async Task<JsonDocument> PostJoinJsonAsync(Uri endpoint,string? serverFingerprint,object payload,CancellationToken token)
+    {
+        using var handler=new SocketsHttpHandler();
+        handler.SslOptions.RemoteCertificateValidationCallback=CertificateValidator(serverFingerprint);
+        using var client=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(12)};
+        using var content=new StringContent(JsonSerializer.Serialize(payload),Encoding.UTF8,"application/json");
+        using var response=await client.PostAsync(endpoint,content,token);
+        string body=await response.Content.ReadAsStringAsync(token);
+        if(body.Length>512*1024)throw new IOException("服务端入网接口响应过大");
+        if(!response.IsSuccessStatusCode)
+        {
+            string code=TryReadErrorCode(body);
+            throw new IOException(MapDirectoryError(code,$"服务端入网接口返回 {(int)response.StatusCode}"));
+        }
+        return JsonDocument.Parse(body);
+    }
+
+    private static string TryReadErrorCode(string jsonText)
+    {
+        try
+        {
+            using var doc=JsonDocument.Parse(jsonText);
+            if(doc.RootElement.TryGetProperty("error",out var err)&&err.ValueKind==JsonValueKind.String)
+                return err.GetString()??"";
+        }
+        catch { }
+        return "";
+    }
+
+    private static string MapDirectoryError(string? code,string fallback) => code switch
+    {
+        "join_disabled" => "服务端未开启扫码审批入网，或尚未部署新版本 Relay",
+        "join_not_found" => "入网申请不存在或已过期，请重新生成二维码",
+        "join_code_mismatch" => "4 位确认码不匹配，请核对新设备屏幕后重试",
+        "rate_limited" => "请求过于频繁，请稍后再试",
+        "too_many_pending" => "当前等待审批的申请过多，请稍后再试",
+        "invalid_role" => "设备角色无效",
+        "forbidden" => "当前设备无权执行此操作（仅已绑定控制端可审批入网或删除同账号其他设备）",
+        "device_not_found" => "该公网电脑不存在或已被删除",
+        "account_disabled" => "当前账号已停用",
+        _ => fallback
+    };
 
     private static (RelayDevice Device,string Owner) ParseEnrollResult(JsonElement data)
     {
@@ -192,7 +322,11 @@ internal static class RelayDirectoryClient
         }
         using var json=JsonDocument.Parse(stream.ToArray());
         var root=json.RootElement;
-        if(root.GetProperty("type").GetString()!="device.result" || root.GetProperty("id").GetString()!=id)throw new IOException("设备目录拒绝请求");
+        if(root.GetProperty("type").GetString()!="device.result" || root.GetProperty("id").GetString()!=id)
+        {
+            string? errCode=root.TryGetProperty("error",out var err)&&err.ValueKind==JsonValueKind.String?err.GetString():null;
+            throw new IOException(MapDirectoryError(errCode,"设备目录拒绝请求"));
+        }
         return root.GetProperty("data").Clone();
     }
 }

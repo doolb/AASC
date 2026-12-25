@@ -1,7 +1,6 @@
 # 待处理
 
-- 进行中：Windows 外网 WPF 黑屏已确认 UDP/TURN RTT 正常但视频负载为 0；Relay 目录独立探针可成功返回设备，但 WPF Schannel 客户端证书路径仍报“没有识别提供给安全包的凭证”，待完成 WPF 进程证书/代理路径修复后再核对四通道回环、StartReceiving、宿主视频发送并完成公网修复验收。
-- 进行中：原协议公网连接已通过完整程序集加载和四通道 READY；最新诊断未复现 Input 溢出，但视频负载仍为 0，后续继续定位宿主视频发送/ICE 关闭原因。
+- 待部署与复测：将含 `inputBitrateCap`（1 MiB 测速限流）的新版 `BrowserMedia` 部署至公网宿主机后，复测 WPF `udp-direct` / `turn-udp` 1 MiB 测速限流生效；并在手机安装新版 `virtual-desktop-client-android-arm64.apk` 后真机核验「扫码批准新设备加入」弹窗审批 WPF / 浏览器 `/join` 入网、默认关闭「允许回退 Relay 中转」开关、`VDClient` 五通道日志与 `TryMeasureBitrate`。
 - 待实机：Wine 11.17 视频处理接口未实现，需在 Windows 公网 UDP 直达与 TURN 分别复测黑屏，核对首帧、断开原因和本地视频日志。
 - 待实机：插件平板多点模式在 Windows 普通桌面和实际触摸硬件上验证点击、缩放、手势冲突和失焦释放。
 
