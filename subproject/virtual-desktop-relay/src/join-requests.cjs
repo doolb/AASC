@@ -27,8 +27,9 @@ function formatApproveUri({ relay, req, role, name }) {
 }
 
 class JoinRequestStore {
-  constructor(clock = () => Date.now()) {
+  constructor(clock = () => Date.now(), maxEntries = 256) {
     this.clock = clock;
+    this.maxEntries = maxEntries;
     this.entries = new Map();
     this.createRate = new Map();
     this.pollRate = new Map();
@@ -64,7 +65,18 @@ class JoinRequestStore {
     const now = this.clock();
     this.sweep(now);
     this.hitRate(this.createRate, clientIp, 10, 60_000, now);
-    if (this.entries.size >= 64) throw new Error('rate_limited');
+    // 满额时按 LRU 淘汰最老未审批 pending 项，避免匿名刷接口阻塞正常用户；绝不淘汰已 approved 待取回项。
+    if (this.entries.size >= this.maxEntries) {
+      let evicted = false;
+      for (const [id, item] of this.entries) {
+        if (item.status === 'pending') {
+          this.entries.delete(id);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) throw new Error('rate_limited');
+    }
     const cleanRole = normalizeRole(role);
     const cleanName = normalizeDeviceName(name);
     const requestId = crypto.randomBytes(16).toString('hex');

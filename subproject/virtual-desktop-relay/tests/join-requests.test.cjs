@@ -300,10 +300,49 @@ test('Server HTTP /join + mTLS device.join.approve + /enroll 端到端闭环', {
       assert.equal(okDel.data.id, host.fp);
       assert.ok(!server.directory.devices.has(host.fp));
       assert.ok(server.directory.devices.has(bobHost.fp));
+
+      // 8. 反代模式防伪造 X-Forwarded-For 首项：攻击者不断伪造首项 IP，但末尾真实 IP 相同，仍触发单 IP 10 次/分钟限流
+      for (let i = 0; i < 10; i++) {
+        const res = await httpRequest(port, 'POST', '/vd-relay/join/create',
+          { role: 'controller', name: `Spoof-${i}` },
+          { 'x-forwarded-for': `198.51.100.${i + 1}, 203.0.113.55` });
+        assert.equal(res.status, 200);
+      }
+      const blockedSpoof = await httpRequest(port, 'POST', '/vd-relay/join/create',
+        { role: 'controller', name: 'Spoof-11' },
+        { 'x-forwarded-for': '198.51.100.200, 203.0.113.55' });
+      assert.equal(blockedSpoof.status, 429);
+
+      // 显式 X-AASC-Client-IP 优先于 X-Forwarded-For，不同真实客户端仍可正常创建
+      const explicitReal = await httpRequest(port, 'POST', '/vd-relay/join/create',
+        { role: 'controller', name: 'LegitUser' },
+        { 'x-aasc-client-ip': '203.0.113.88', 'x-forwarded-for': '198.51.100.200, 203.0.113.55' });
+      assert.equal(explicitReal.status, 200);
     } finally {
       await server.close();
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('JoinRequestStore: 满槽 LRU 仅淘汰最老未审批 pending 项，保护已 approved 待取回项', async () => {
+  let now = 1_700_000_000_000;
+  const store = new JoinRequestStore(() => now, 3);
+  const approvedItem = store.create({ role: 'controller', name: 'ApprovedOne', clientIp: '10.0.0.1', relayUrl: 'wss://c.aasc.us/vd-relay/devices' });
+  await store.approve({
+    requestId: approvedItem.requestId,
+    code: approvedItem.code,
+    account: 'alice',
+    issueEnrollToken: async () => ({ token: 'tok-abc-123456789012345678901234567890', ttlSeconds: 300 })
+  });
+  const pending1 = store.create({ role: 'controller', name: 'Pending1', clientIp: '10.0.0.2', relayUrl: 'wss://c.aasc.us/vd-relay/devices' });
+  const pending2 = store.create({ role: 'controller', name: 'Pending2', clientIp: '10.0.0.3', relayUrl: 'wss://c.aasc.us/vd-relay/devices' });
+  // 第 4 条进入时应淘汰最老的 pending1，但保留 approvedItem 与 pending2
+  const pending3 = store.create({ role: 'controller', name: 'Pending3', clientIp: '10.0.0.4', relayUrl: 'wss://c.aasc.us/vd-relay/devices' });
+  assert.equal(store.entries.size, 3);
+  assert.ok(!store.entries.has(pending1.requestId), '最老 pending 项应被 LRU 淘汰');
+  assert.ok(store.entries.has(approvedItem.requestId), '已审批待取回项不得被淘汰');
+  assert.ok(store.entries.has(pending2.requestId));
+  assert.ok(store.entries.has(pending3.requestId));
 });

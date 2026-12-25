@@ -111,10 +111,13 @@ SSLVerifyDepth 1
 <Location "/vd-relay">
     SSLOptions +ExportCertData
 
-    # 先清除外部请求可能伪造的头，再写入本机共享密钥与 TLS 握手实测客户端证书
+    # 先清除外部请求可能伪造的头，再写入本机共享密钥、真实客户端 IP 与 TLS 握手实测客户端证书
     RequestHeader unset X-AASC-Proxy-Secret
     RequestHeader unset X-AASC-Client-Cert
+    RequestHeader unset X-AASC-Client-IP
+    RequestHeader unset X-Real-IP
     RequestHeader set X-AASC-Proxy-Secret "<与 ./data/proxy.secret 完全一致的随机密钥>"
+    RequestHeader set X-AASC-Client-IP "%{REMOTE_ADDR}s"
     RequestHeader set X-AASC-Client-Cert "%{SSL_CLIENT_CERT}s"
 
     ProxyPreserveHost On

@@ -159,6 +159,13 @@ TLS 连接 = 客户端使用证书完成 TLS 私钥持有证明 → 计算客户
 
 HTTP 路由（仅 allowEnroll 启用时挂载，响应统一 Cache-Control: no-store 与严苛 CSP） =
   GET  {basePath}/join        → 零外链静态 HTML 申请页（选角色/填名称 → 展审批二维码与 4 位确认码 → 轮询展示一次性绑定码与宿主命令）
-  POST {basePath}/join/create → 校验 JSON <= 1 KiB → 依请求 Host 推导 relayUrl/pin/stun（域名用 ca；纯 IP 在反代模式下优先读取 --public-ip-pin-file 64 位指纹）→ 调用 create
+  POST {basePath}/join/create → 校验 JSON <= 1 KiB → 依请求 Host 推导 relayUrl/pin/stun（域名用 ca；纯 IP 在反代模式下优先读取 --public-ip-pin-file 64 位指纹）→ 调用 create（全局上限 256，满额时优先清理过期项并按 LRU 淘汰最老未审批 pending 项，绝不淘汰已 approved 待取回项；单 IP 仍限 10 次/分钟）
   POST {basePath}/join/status → 校验 JSON <= 1 KiB → 调用 status
+
+公网长期暴露安全加固（2026-12-25） =
+  AccountStore 失败表拆分与异步验密：
+    ipFailures 与 acctFailures 拆分为两个独立 Map；ipFailures 超 4096 项时仅清理过期项或按最老窗口淘汰 IP 记录，绝不清空 acctFailures 账号锁定表
+    verify() 内口令校验改为异步 scryptAsync（crypto.scrypt 线程池执行），保留非法/不存在账号的恒定时间 dummy 派生，不阻塞 Node 事件循环
+  反代真实客户端 IP 提取 extractClientIp：
+    proxyMode 下优先读取反代覆写的 X-AASC-Client-IP 或 X-Real-IP（须为合法 IP）；否则取 X-Forwarded-For 末项（单跳 Apache/Nginx 追加的真实直连对端 IP，防止客户端伪造首项绕过 IP 限流）
 ```

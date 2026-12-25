@@ -99,6 +99,34 @@ function hashPassword(password) {
   return { salt: salt.toString('hex'), hash: derived.toString('hex') };
 }
 
+function scryptAsync(password, salt, keylen, options) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, options, (err, derived) => {
+      if (err) reject(err);
+      else resolve(derived);
+    });
+  });
+}
+
+async function verifyPasswordHashAsync(password, record) {
+  if (typeof password !== 'string' || password.length === 0 || password.length > 128) {
+    await scryptAsync('invalid', DUMMY_SALT, 64, SCRYPT_PARAMS);
+    return false;
+  }
+  if (!record || typeof record.salt !== 'string' || typeof record.hash !== 'string') {
+    await scryptAsync(password, DUMMY_SALT, 64, SCRYPT_PARAMS);
+    return false;
+  }
+  const salt = Buffer.from(record.salt, 'hex');
+  const expected = Buffer.from(record.hash, 'hex');
+  if (salt.length !== 16 || expected.length !== 64) {
+    await scryptAsync(password, DUMMY_SALT, 64, SCRYPT_PARAMS);
+    return false;
+  }
+  const actual = await scryptAsync(password, salt, 64, SCRYPT_PARAMS);
+  return crypto.timingSafeEqual(actual, expected);
+}
+
 function verifyPasswordHash(password, record) {
   if (typeof password !== 'string' || password.length === 0 || password.length > 128) {
     crypto.scryptSync('invalid', DUMMY_SALT, 64, SCRYPT_PARAMS);
@@ -149,7 +177,9 @@ class AccountStore {
     this.accounts = new Map();
     this.digest = null;
     this.usedTotp = new Map();
-    this.failures = new Map();
+    // IP 失败表与账号锁定表严格隔离，避免高并发多 IP 刷接口触发淘汰时清空目标账号 15 分钟锁定。
+    this.ipFailures = new Map();
+    this.acctFailures = new Map();
     this.queue = Promise.resolve();
     this.listeners = new Set();
   }
@@ -329,9 +359,9 @@ class AccountStore {
   async consumeEnrollToken({ token, role, clientIp = 'unknown' }) {
     const now = this.clock();
     const ipKey = `ip:${clientIp}`;
-    if (this.checkLocked(ipKey, now)) throw new Error('rate_limited');
+    if (this.checkLocked(this.ipFailures, ipKey, now)) throw new Error('rate_limited');
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(token) || !['controller', 'host'].includes(role)) {
-      this.recordFailure(ipKey, now);
+      this.recordFailure(this.ipFailures, ipKey, now, true);
       throw new Error('auth_failed');
     }
     const targetHash = Buffer.from(crypto.createHash('sha256').update(token, 'ascii').digest('hex'), 'ascii');
@@ -361,14 +391,14 @@ class AccountStore {
         return { next: kept, result: found };
       });
       if (!matched) {
-        this.recordFailure(ipKey, now);
+        this.recordFailure(this.ipFailures, ipKey, now, true);
         throw new Error('auth_failed');
       }
-      this.clearFailure(ipKey);
+      this.clearFailure(this.ipFailures, ipKey);
       return matched;
     } catch (error) {
       if (error.message === 'auth_failed') throw error;
-      this.recordFailure(ipKey, now);
+      this.recordFailure(this.ipFailures, ipKey, now, true);
       throw new Error('auth_failed');
     }
   }
@@ -411,31 +441,37 @@ class AccountStore {
     };
   }
 
-  checkLocked(key, now) {
-    const state = this.failures.get(key);
+  checkLocked(bucket, key, now) {
+    const state = bucket.get(key);
     if (!state) return false;
     if (state.lockedUntil > now) return true;
-    if (now - state.windowStart > 15 * 60 * 1000) this.failures.delete(key);
+    if (now - state.windowStart > 15 * 60 * 1000) bucket.delete(key);
     return false;
   }
 
-  recordFailure(key, now) {
-    if (this.failures.size > 4096) {
-      for (const [k, v] of this.failures) {
-        if (now > v.lockedUntil && now - v.windowStart > 15 * 60 * 1000) this.failures.delete(k);
+  recordFailure(bucket, key, now, allowEvictOldest = false) {
+    if (bucket.size >= 4096 && !bucket.has(key)) {
+      for (const [k, v] of bucket) {
+        if (now > v.lockedUntil && now - v.windowStart > 15 * 60 * 1000) bucket.delete(k);
       }
-      if (this.failures.size > 4096) this.failures.clear();
+      // 仅对 IP 失败表按最老插入项限量淘汰，绝不全表清空，也绝不淘汰有效账号锁定记录。
+      if (allowEvictOldest && bucket.size >= 4096) {
+        for (const k of bucket.keys()) {
+          bucket.delete(k);
+          if (bucket.size < 4096) break;
+        }
+      }
     }
-    let state = this.failures.get(key);
+    let state = bucket.get(key);
     if (!state || now - state.windowStart > 15 * 60 * 1000) {
       state = { count: 0, windowStart: now, lockedUntil: 0 };
-      this.failures.set(key, state);
+      bucket.set(key, state);
     }
     state.count += 1;
     if (state.count >= 5) state.lockedUntil = now + 15 * 60 * 1000;
   }
 
-  clearFailure(key) { this.failures.delete(key); }
+  clearFailure(bucket, key) { bucket.delete(key); }
 
   pruneUsedTotp(now) {
     for (const [key, expiresAt] of this.usedTotp) {
@@ -451,25 +487,25 @@ class AccountStore {
     try { normalizedAccount = accountName(account); } catch { /* 走统一恒定时间失败 */ }
     const acctKey = normalizedAccount ? `acct:${normalizedAccount}` : null;
 
-    if (this.checkLocked(ipKey, now) || (acctKey && this.checkLocked(acctKey, now))) {
+    if (this.checkLocked(this.ipFailures, ipKey, now) || (acctKey && this.checkLocked(this.acctFailures, acctKey, now))) {
       throw new Error('rate_limited');
     }
 
     if (!this.refresh()) throw new Error('auth_unavailable');
 
     const record = normalizedAccount ? this.accounts.get(normalizedAccount) : null;
-    const passwordOk = verifyPasswordHash(password, record?.password);
+    const passwordOk = await verifyPasswordHashAsync(password, record?.password);
     if (!record || !record.enabled || !passwordOk) {
-      this.recordFailure(ipKey, now);
-      if (acctKey) this.recordFailure(acctKey, now);
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      if (acctKey) this.recordFailure(this.acctFailures, acctKey, now, false);
       throw new Error('auth_failed');
     }
 
     if (recoveryCode !== undefined && recoveryCode !== null && recoveryCode !== '') {
       const normalizedRecovery = normalizeRecoveryInput(recoveryCode);
       if (!normalizedRecovery) {
-        this.recordFailure(ipKey, now);
-        this.recordFailure(acctKey, now);
+        this.recordFailure(this.ipFailures, ipKey, now, true);
+        this.recordFailure(this.acctFailures, acctKey, now, false);
         throw new Error('auth_failed');
       }
       const digest = hashRecoveryCode(normalizedRecovery);
@@ -486,18 +522,18 @@ class AccountStore {
         }
       });
       if (!consumed) {
-        this.recordFailure(ipKey, now);
-        this.recordFailure(acctKey, now);
+        this.recordFailure(this.ipFailures, ipKey, now, true);
+        this.recordFailure(this.acctFailures, acctKey, now, false);
         throw new Error('auth_failed');
       }
-      this.clearFailure(ipKey);
-      this.clearFailure(acctKey);
+      this.clearFailure(this.ipFailures, ipKey);
+      this.clearFailure(this.acctFailures, acctKey);
       return { account: normalizedAccount, method: 'recovery' };
     }
 
     if (typeof totp !== 'string' || !/^\d{6}$/.test(totp)) {
-      this.recordFailure(ipKey, now);
-      this.recordFailure(acctKey, now);
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      this.recordFailure(this.acctFailures, acctKey, now, false);
       throw new Error('auth_failed');
     }
 
@@ -512,20 +548,20 @@ class AccountStore {
       }
     }
     if (matchedStep === null) {
-      this.recordFailure(ipKey, now);
-      this.recordFailure(acctKey, now);
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      this.recordFailure(this.acctFailures, acctKey, now, false);
       throw new Error('auth_failed');
     }
 
     const replayKey = `${normalizedAccount}:${matchedStep}:${totp}`;
     if (this.usedTotp.has(replayKey)) {
-      this.recordFailure(ipKey, now);
-      this.recordFailure(acctKey, now);
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      this.recordFailure(this.acctFailures, acctKey, now, false);
       throw new Error('auth_failed');
     }
     this.usedTotp.set(replayKey, now + 90 * 1000);
-    this.clearFailure(ipKey);
-    this.clearFailure(acctKey);
+    this.clearFailure(this.ipFailures, ipKey);
+    this.clearFailure(this.acctFailures, acctKey);
     return { account: normalizedAccount, method: 'totp' };
   }
 }

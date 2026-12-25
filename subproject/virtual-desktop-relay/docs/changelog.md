@@ -1,5 +1,11 @@
 # 变更记录
 
+### 公网长期暴露安全加固（2026-12-25）
+
+- ✅ [2026-12-25] 完成公网 Relay 4 项安全加固：拆分 `ipFailures`/`acctFailures` 防止多 IP 刷失败清空账号 15 分钟锁定表；反代模式 `extractClientIp` 优先读取 `X-AASC-Client-IP`/`X-Real-IP` 并在无显式头时取 `X-Forwarded-For` 末项防首项 IP 伪造；`/enroll` 口令校验由同步 `scryptSync` 改为异步线程池 `crypto.scrypt` 防主线程阻塞；`/join/create` 容量提至 `256` 并支持满槽 LRU 仅淘汰最老 `pending` 项、保护已 `approved` 待取回项。
+  - 改动：`src/{auth-accounts.cjs,server.cjs,join-requests.cjs}`、`tests/{auth-accounts.test.cjs,join-requests.test.cjs}`、`docs/{spec/device-identity-and-authorization.md,usage/public-relay-2fa.md}`。
+  - 验证：本机与公网机 `c.aasc.us`（Node v18.20.4）`npm test` 均 **25/25** 通过（含 4 项新增安全回归用例）；已部署至 `c.aasc.us:~/vd-relay-service/` 并重启服务（PID `1853702`）。
+
 ### Phase 4B：公网受控端口转发授权与端到端实链路验收
 
 - ✅ [2026-12-25] 将 `port.forward` 加入 `PLUGIN_SCOPES` 与同账号新设备默认授权 `DEFAULT_ENROLL_SCOPES`（并将单条授权 scopes 上限由 `16` 扩展至 `32`），使同账号控制端可通过 `plugin.session` 短期凭证向宿主证明受控端口转发权限（同时保持 `aasc-original-grant-v1` 原 7 段结构 100% 向后兼容）；在 `OriginalPluginInterop` 新增 `--port-forward-test` 全链路验收。

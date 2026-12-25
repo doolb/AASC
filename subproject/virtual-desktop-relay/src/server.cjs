@@ -149,9 +149,19 @@ async function createServer(config) {
   if (readProxySecret) readProxySecret();
   const extractPeer = proxyMode ? (req => peerFromProxy(req, readProxySecret)) : peerInfoFromTls;
   const extractClientIp = req => {
-    if (proxyMode && typeof req.headers['x-forwarded-for'] === 'string') {
-      const first = req.headers['x-forwarded-for'].split(',')[0].trim();
-      if (net.isIP(first)) return first;
+    if (proxyMode) {
+      // 优先信任反代显式覆写的真实客户端 IP 头（不受外部伪造 X-Forwarded-For 影响）。
+      for (const name of ['x-aasc-client-ip', 'x-real-ip']) {
+        const raw = typeof req.headers[name] === 'string' ? req.headers[name].trim() : '';
+        if (raw && net.isIP(raw)) return raw;
+      }
+      // 单跳 Apache/Nginx 默认向 X-Forwarded-For 末尾追加直连对端 IP；取末项防止客户端伪造首项绕过限流。
+      if (typeof req.headers['x-forwarded-for'] === 'string') {
+        const parts = req.headers['x-forwarded-for'].split(',').map(s => s.trim()).filter(Boolean);
+        for (let i = parts.length - 1; i >= 0; i--) {
+          if (net.isIP(parts[i])) return parts[i];
+        }
+      }
     }
     return req.socket.remoteAddress || 'unknown';
   };

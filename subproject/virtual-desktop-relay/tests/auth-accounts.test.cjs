@@ -101,6 +101,23 @@ test('RFC 6238 TOTP 测试向量、±1 窗口、重放防重、恢复码一次�
     await assert.rejects(() => store.verify({ account: 'bob', password: 'wrong-password-xxx', totp: '000000', clientIp: '198.51.100.9' }), /auth_failed/);
   }
   await assert.rejects(() => store.verify({ account: 'bob', password: 'bob-strong-pass-2', totp: totpCode(secretBob, now), clientIp: '198.51.100.88' }), /rate_limited/);
+
+  // 高并发多 IP 刷满 ipFailures（>4096）只淘汰最老 IP 项，绝不清空 acctFailures 中 bob 的 15 分钟锁定
+  for (let i = 0; i < 4200; i++) {
+    store.recordFailure(store.ipFailures, `ip:100.64.${(i >> 8) & 255}.${i & 255}`, now, true);
+  }
+  assert.ok(store.ipFailures.size <= 4096, 'ipFailures 应维持有界上限');
+  await assert.rejects(() => store.verify({ account: 'bob', password: 'bob-strong-pass-2', totp: totpCode(secretBob, now), clientIp: '198.51.100.99' }), /rate_limited/);
+
+  // 异步 scrypt 不阻塞事件循环：并发验密期间定时器可按时触发
+  let timerFired = false;
+  const tick = new Promise(resolve => setTimeout(() => { timerFired = true; resolve(); }, 5));
+  await Promise.all([
+    tick,
+    assert.rejects(() => store.verify({ account: 'nonexistent-user', password: 'wrong-password-xxx', totp: '000000', clientIp: '203.0.113.77' }), /auth_failed/)
+  ]);
+  assert.equal(timerFired, true);
+
   now += 35_000;
   const aliceStillOk = await store.verify({ account: 'alice', password: 'alice-strong-pass-1', totp: totpCode(secretAlice, now), clientIp: '203.0.113.5' });
   assert.equal(aliceStillOk.account, 'alice');
