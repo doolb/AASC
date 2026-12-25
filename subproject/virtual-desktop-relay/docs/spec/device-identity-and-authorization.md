@@ -151,9 +151,11 @@ TLS 连接 = 客户端使用证书完成 TLS 私钥持有证明 → 计算客户
     否则若调用方为已登记、role == controller、所属账号启用，且 targetId != callerId → 以 caller.owner 作为 actorOwner 调用 directory.remove(deviceId)（跨账号或 host 调用一律 forbidden）
     删除后立即撤销 rendezvous / watch / builtinTurn 并关闭目标在线 WSS（1008 revoked）
 
-同账号自动授权默认业务 scopes（2026-12-25 Phase 4A） =
-  DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write']
-  旧账号既有授权不受破坏；新入网设备或重授时自动包含文件读写范围，且仍受宿主 FileTransferSession 根目录沙箱与上限约束
+同账号自动授权默认业务 scopes（2026-12-25 Phase 4A / Phase 4B） =
+  VALID_SCOPES 新增 'port.forward'
+  DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write', 'port.forward']
+  旧账号既有授权不受破坏；新入网设备或重授时自动包含文件读写与受控端口转发范围，且仍受宿主 FileTransferSession 沙箱与 ForwardTargetPolicy 私网目标守卫约束
+  aasc-original-grant-v1 保持严格 7 字段不变；port.forward 权限通过既有 purpose='plugin.session' 短期凭证在网关握手期同步核验
 
 HTTP 路由（仅 allowEnroll 启用时挂载，响应统一 Cache-Control: no-store 与严苛 CSP） =
   GET  {basePath}/join        → 零外链静态 HTML 申请页（选角色/填名称 → 展审批二维码与 4 位确认码 → 轮询展示一次性绑定码与宿主命令）

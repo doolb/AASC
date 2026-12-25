@@ -1,5 +1,11 @@
 # 变更记录
 
+### Phase 4B：公网受控端口转发授权与端到端实链路验收
+
+- ✅ [2026-12-25] 将 `port.forward` 加入 `PLUGIN_SCOPES` 与同账号新设备默认授权 `DEFAULT_ENROLL_SCOPES`（并将单条授权 scopes 上限由 `16` 扩展至 `32`），使同账号控制端可通过 `plugin.session` 短期凭证向宿主证明受控端口转发权限（同时保持 `aasc-original-grant-v1` 原 7 段结构 100% 向后兼容）；在 `OriginalPluginInterop` 新增 `--port-forward-test` 全链路验收。
+  - 改动：`src/directory.cjs`、`tests/auth-accounts.test.cjs`、`tests/OriginalPluginInterop/{OriginalPluginInterop.csproj,Program.cs,Phase4BPortForwardInterop.cs}`、`docs/{design/public-relay-2fa-isolation.md,spec/device-identity-and-authorization.md,todo.md}`。
+  - 验证：本机与公网机 `c.aasc.us`（Node v18.20.4）`npm test` 均 **24/24** 通过；`arch0` 运行 `OriginalPluginInterop --plugin-tunnel-test` **17/17** 与 `--port-forward-test` **13/13**（含无 `port.forward` 拒绝、`native_session_active` 下轻量 `ForwardOnly` 成功、4 路并发 TCP 256 KiB SHA-256 往返、5 组 UDP 4 KiB 往返及公网 `< 32 MiB` 剪贴板文件双向收发）全量通过；已部署至 `c.aasc.us:~/vd-relay-service/`、将线上现有 2 条授权补齐 `port.forward`（备份 `directory.json.bak-phase4b-20261225`）并重启服务（PID `1852892`）。
+
 ### Phase 4A：公网模式受控插件通道（默认文件传输授权）
 
 - ✅ [2026-12-25] 将 `files.read` 与 `files.write` 纳入同账号新设备入网默认细粒度权限 `DEFAULT_ENROLL_SCOPES`（`['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write']`），使公网模式受控 `Plugin` 通道的 `plugin.session` 短期凭证直接支持中文输入、图文剪贴板、性能监控与文件收发；同时在 `OriginalPluginInterop` 新增 `--plugin-tunnel-test` 全链路端到端集成验收。

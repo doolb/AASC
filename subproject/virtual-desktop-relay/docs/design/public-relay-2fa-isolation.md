@@ -190,7 +190,7 @@ sequenceDiagram
 
 ### 已确认的 3 项设计决策（2026-12-21）
 
-1. **决策 1B（同账号自动授权）**：新设备通过 `/enroll` 登记到 `owner = account` 名下时，自动在**同账号内部**建立控制端 ↔ 宿主的默认权限（`access: "original.control"` 及默认业务 `scopes: ["media","input","clipboard","telemetry","files.read","files.write"]`，2026-12-25 Phase 4A 补入文件读写，仍受宿主 `FileTransferSession` 沙箱与大小上限约束）；绝不触碰跨账号或系统管理员域设备，且支持后续随时在账号内 2FA 提权后单独撤销、降级或收紧 `scopes` / `expiresAt`。
+1. **决策 1B（同账号自动授权）**：新设备通过 `/enroll` 登记到 `owner = account` 名下时，自动在**同账号内部**建立控制端 ↔ 宿主的默认权限（`access: "original.control"` 及默认业务 `scopes: ["media","input","clipboard","telemetry","files.read","files.write","port.forward"]`，2026-12-25 Phase 4A/4B 补入文件读写与受控端口转发，仍受宿主沙箱、私网目标守卫与大小上限约束）；绝不触碰跨账号或系统管理员域设备，且支持后续随时在账号内 2FA 提权后单独撤销、降级或收紧 `scopes` / `expiresAt`。
 2. **决策 2A（分两阶段覆盖公网通道）**：Phase 1 完成 Relay 多账号 2FA 隔离（支持公网原协议反向 mTLS 隧道）；Phase 2 再将普通插件会话（WebRTC/键鼠/文件/剪贴板）封装进同一端到端加密反向隧道，全程零明文公网端口。
 3. **决策 3B（双模式服务端证书校验）**：客户端同时支持**标准公网域名 CA 证书校验**（如 `https://c.aasc.us/`，服务端指纹留空时使用系统根证书 + 主机名校验）与**显式 SHA-256 指纹固定**（内网自签证书兼容不变）。
 

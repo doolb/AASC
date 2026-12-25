@@ -39,13 +39,13 @@ function validDeadline(value) {
 // 业务操作细粒度范围白名单，与宿主 RemoteAccessPolicy.Scopes 保持一致。
 const PLUGIN_SCOPES = new Set([
   'media', 'input', 'input.touch', 'clipboard', 'telemetry', 'display',
-  'settings', 'power', 'files.read', 'files.write', 'apps', 'wake',
+  'settings', 'power', 'files.read', 'files.write', 'port.forward', 'apps', 'wake',
   'media.turn', 'annotate', 'workstation.lock', 'audio.mute'
 ]);
-const DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write'];
+const DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write', 'port.forward'];
 
 function normalizeScopes(value, errorCode = 'invalid_permission') {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 16) throw new Error(errorCode);
+  if (!Array.isArray(value) || value.length === 0 || value.length > 32) throw new Error(errorCode);
   const seen = new Set();
   const normalized = [];
   for (const item of value) {
