@@ -303,12 +303,20 @@ internal static class Phase4APluginTunnelInterop
             string echoedClip = await clipTextReply.Task.WaitAsync(TimeSpan.FromSeconds(5), cancel);
             Check(echoedClip == sampleClip, "文本剪贴板经 Plugin DataChannel 读写一致");
 
-            // 8c. 图片剪贴板二进制帧双向同步
+            // 8c. 图片剪贴板二进制帧双向同步（含 1x1 小图与 ~1 MiB 大图经公网 Plugin DataChannel 多分片传输）
             byte[] pngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/wHwAEAQH/cetH5QAAAABJRU5ErkJggg==");
             await aux.SendBinaryAsync(4, pngBytes);
             await aux.SendAsync(new { type = "clipboard.image.get", id = "clip-img-1" });
             byte[] echoedPng = await clipImageReply.Task.WaitAsync(TimeSpan.FromSeconds(5), cancel);
             Check(echoedPng.SequenceEqual(pngBytes), "图片剪贴板二进制帧经 Plugin DataChannel 读写一致");
+
+            // 构造 ~1 MiB 合法 PNG（有效 IHDR + 合法辅助块 + IEND）验证公网 Plugin DataChannel 大图双向二进制分片
+            clipImageReply = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            byte[] largePng = BuildLargeValidPng(pngBytes, 1024 * 1024);
+            await aux.SendBinaryAsync(4, largePng);
+            await aux.SendAsync(new { type = "clipboard.image.get", id = "clip-img-large" });
+            byte[] echoedLargePng = await clipImageReply.Task.WaitAsync(TimeSpan.FromSeconds(15), cancel);
+            Check(echoedLargePng.SequenceEqual(largePng), "1 MiB 大图片剪贴板二进制帧经 Plugin DataChannel 双向读写一致");
 
             // 8d. 绝对指针模式切换（仅需 input 权限）
             await aux.SendAsync(new { type = "config.set", scope = "input.pointerMode", id = "ptr-1", absolutePointerMode = "touch" });
@@ -344,6 +352,21 @@ internal static class Phase4APluginTunnelInterop
             }
             try { Directory.Delete(root, true); } catch (Exception) { }
         }
+    }
+
+    private static byte[] BuildLargeValidPng(byte[] basePng, int targetBytes)
+    {
+        int chunkTotal = targetBytes - basePng.Length;
+        int dataLen = chunkTotal - 12;
+        byte[] block = new byte[chunkTotal];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(block.AsSpan(0, 4), (uint)dataLen);
+        block[4] = (byte)'t'; block[5] = (byte)'E'; block[6] = (byte)'X'; block[7] = (byte)'t';
+        RandomNumberGenerator.Fill(block.AsSpan(8, dataLen));
+        byte[] output = new byte[targetBytes];
+        Buffer.BlockCopy(basePng, 0, output, 0, basePng.Length - 12);
+        Buffer.BlockCopy(block, 0, output, basePng.Length - 12, block.Length);
+        Buffer.BlockCopy(basePng, basePng.Length - 12, output, targetBytes - 12, 12);
+        return output;
     }
 
     private sealed class Phase4AFakeHost : IHostMediaServices, IHostPointerModeSettings

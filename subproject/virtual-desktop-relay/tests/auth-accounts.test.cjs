@@ -250,3 +250,167 @@ test('多账号 2FA 首次 /enroll 绑定、1B 同账号自动授权、跨账号
   const alicePing = await rpc(aliceWs, { type: 'device.ping', id: 'ping1' });
   assert.equal(alicePing.data.online, true);
 });
+
+test('管理员角色、邀请注册与 APK 管理接口权限隔离', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-admin-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const authFile = path.join(dir, 'auth-accounts.json');
+  const dataFile = path.join(dir, 'devices.json');
+  const grantPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const grantKeyFile = path.join(dir, 'grant.key');
+  fs.writeFileSync(grantKeyFile, grantPair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+
+  const srvCert = makeCert(dir, 'server');
+  const rootAdmin = makeCert(dir, 'root-admin');
+  const adminPhone = makeCert(dir, 'admin-phone');
+  const guestPhone = makeCert(dir, 'guest-phone');
+  const secondAdminPhone = makeCert(dir, 'second-admin-phone');
+
+  const store = new AccountStore(authFile);
+  const adminSecret = generateTotpSecret();
+  const bossSecret = generateTotpSecret();
+  await store.createAccount({ account: 'admin1', password: 'admin-pass-12345', totpSecret: adminSecret, recoveryHashes: generateRecoveryCodes(4).hashes });
+  await store.createAccount({ account: 'boss2', password: 'boss2-pass-12345', totpSecret: bossSecret, recoveryHashes: generateRecoveryCodes(4).hashes });
+  assert.equal(store.isAdmin('admin1'), false);
+  await store.setRole('admin1', 'admin');
+  await store.setRole('boss2', 'admin');
+  assert.equal(store.isAdmin('admin1'), true);
+
+  // 非管理员禁止签发注册邀请
+  const tempUserSecret = generateTotpSecret();
+  await store.createAccount({ account: 'plainuser', password: 'plain-pass-12345', totpSecret: tempUserSecret, recoveryHashes: generateRecoveryCodes(4).hashes });
+  await assert.rejects(() => store.issueRegisterInvite({ issuedBy: 'plainuser' }), /forbidden/);
+
+  // 管理员降级后，之前签发的邀请自动失效
+  const doomedInvite = await store.issueRegisterInvite({ issuedBy: 'boss2', ttlSeconds: 300 });
+  await store.setRole('boss2', 'user');
+  const doomedTotp = generateTotpSecret();
+  await assert.rejects(
+    () => store.registerWithInvite({
+      token: doomedInvite.token,
+      account: 'charlie',
+      password: 'charlie-pass-12345',
+      totpSecret: doomedTotp,
+      totp: totpCode(doomedTotp, Date.now(), 0),
+      clientIp: '10.0.0.9'
+    }),
+    /invite_invalid/
+  );
+  await store.setRole('boss2', 'admin');
+
+  const server = await createServer({
+    listen: '127.0.0.1', port: 0, cert: srvCert.cert, key: srvCert.key, admin: rootAdmin.fp, data: dataFile,
+    grantKey: grantKeyFile, rendezvous: true, authAccounts: authFile, allowEnroll: true, publicBind: true
+  });
+  t.after(() => server.close());
+  const baseUrl = `wss://127.0.0.1:${server.address.port}`;
+
+  // 管理员手机先通过常规 2FA /enroll 绑定
+  const enrollAdminWs = await connectWs(`${baseUrl}/enroll`, srvCert.cert, adminPhone);
+  const enrolledAdmin = await rpc(enrollAdminWs, {
+    type: 'device.enroll', id: 'ea1',
+    account: 'admin1', password: 'admin-pass-12345', totp: totpCode(adminSecret, Date.now(), 0),
+    name: 'Admin Phone', role: 'controller'
+  });
+  enrollAdminWs.terminate();
+  assert.equal(enrolledAdmin.type, 'device.result');
+
+  const adminWs = await connectWs(`${baseUrl}/devices`, srvCert.cert, adminPhone);
+  t.after(() => adminWs.terminate());
+
+  // 1. account.profile 正确返回 isAdmin: true
+  const adminProfile = await rpc(adminWs, { type: 'account.profile', id: 'prof1' });
+  assert.equal(adminProfile.type, 'device.result');
+  assert.equal(adminProfile.data.account, 'admin1');
+  assert.equal(adminProfile.data.role, 'admin');
+  assert.equal(adminProfile.data.isAdmin, true);
+
+  // 2. 管理员签发带预设账号的注册邀请 + 另一条随后撤销的邀请
+  const inv1 = await rpc(adminWs, { type: 'admin.invite.create', id: 'inv1', presetAccount: 'guest1', ttlSeconds: 600 });
+  assert.equal(inv1.type, 'device.result');
+  assert.equal(inv1.data.presetAccount, 'guest1');
+  assert.ok(inv1.data.token.length >= 32);
+
+  const inv2 = await rpc(adminWs, { type: 'admin.invite.create', id: 'inv2', ttlSeconds: 600 });
+  assert.equal(inv2.type, 'device.result');
+  const rev2 = await rpc(adminWs, { type: 'admin.invite.revoke', id: 'rev2', inviteId: inv2.data.inviteId });
+  assert.equal(rev2.type, 'device.result');
+  assert.equal(rev2.data.revoked, true);
+
+  // 3. 未注册 APK 扫码走 /enroll account.register：账号名不匹配预设时不消费邀请
+  const guestTotpSecret = generateTotpSecret();
+  const mismatchWs = await connectWs(`${baseUrl}/enroll`, srvCert.cert, guestPhone);
+  const mismatchRes = await rpc(mismatchWs, {
+    type: 'account.register', id: 'reg-bad',
+    inviteToken: inv1.data.token,
+    account: 'wrongname',
+    password: 'guest-pass-123456',
+    totpSecret: guestTotpSecret,
+    totp: totpCode(guestTotpSecret, Date.now(), 0),
+    name: 'Guest Phone'
+  });
+  mismatchWs.terminate();
+  assert.equal(mismatchRes.type, 'device.error');
+  assert.equal(mismatchRes.error, 'account_mismatch');
+
+  // 4. 正确账号名注册：一步建普通账号 + 绑定手机 mTLS 证书 + 返回 8 组恢复码
+  const regWs = await connectWs(`${baseUrl}/enroll`, srvCert.cert, guestPhone);
+  const regRes = await rpc(regWs, {
+    type: 'account.register', id: 'reg-ok',
+    inviteToken: inv1.data.token,
+    account: 'guest1',
+    password: 'guest-pass-123456',
+    totpSecret: guestTotpSecret,
+    totp: totpCode(guestTotpSecret, Date.now(), 0),
+    name: 'Guest Phone'
+  });
+  regWs.terminate();
+  assert.equal(regRes.type, 'device.result');
+  assert.equal(regRes.data.registered, true);
+  assert.equal(regRes.data.account, 'guest1');
+  assert.equal(regRes.data.role, 'user');
+  assert.equal(regRes.data.recoveryCodes.length, 8);
+
+  // 5. 同一邀请码二次重放必失败
+  const replayWs = await connectWs(`${baseUrl}/enroll`, srvCert.cert, secondAdminPhone);
+  const replayRes = await rpc(replayWs, {
+    type: 'account.register', id: 'reg-replay',
+    inviteToken: inv1.data.token,
+    account: 'guest1',
+    password: 'guest-pass-123456',
+    totpSecret: guestTotpSecret,
+    totp: totpCode(guestTotpSecret, Date.now(), 0),
+    name: 'Replay Phone'
+  });
+  replayWs.terminate();
+  assert.equal(replayRes.type, 'device.error');
+  assert.equal(replayRes.error, 'invite_invalid');
+
+  // 6. 新普通用户连接 /devices：isAdmin=false，调用管理员接口一律 forbidden
+  const guestWs = await connectWs(`${baseUrl}/devices`, srvCert.cert, guestPhone);
+  t.after(() => guestWs.terminate());
+  const guestProfile = await rpc(guestWs, { type: 'account.profile', id: 'gp1' });
+  assert.equal(guestProfile.data.isAdmin, false);
+  assert.equal(guestProfile.data.role, 'user');
+  const guestAdminTry = await rpc(guestWs, { type: 'admin.account.list', id: 'ga1' });
+  assert.equal(guestAdminTry.type, 'device.error');
+  assert.equal(guestAdminTry.error, 'forbidden');
+
+  // 7. 管理员列表展示所有账号及设备数/在线数；禁止修改 admin 账号；停用普通账号后立即踢下线
+  const listRes = await rpc(adminWs, { type: 'admin.account.list', id: 'al1' });
+  assert.equal(listRes.type, 'device.result');
+  const guestEntry = listRes.data.accounts.find(a => a.account === 'guest1');
+  assert.equal(guestEntry.role, 'user');
+  assert.equal(guestEntry.deviceCount, 1);
+  assert.equal(guestEntry.onlineCount, 1);
+
+  const disableAdminTry = await rpc(adminWs, { type: 'admin.account.setEnabled', id: 'da1', account: 'boss2', enabled: false });
+  assert.equal(disableAdminTry.type, 'device.error');
+  assert.equal(disableAdminTry.error, 'forbidden');
+
+  const guestClosed = new Promise(resolve => guestWs.once('close', resolve));
+  const disableGuest = await rpc(adminWs, { type: 'admin.account.setEnabled', id: 'dg1', account: 'guest1', enabled: false });
+  assert.equal(disableGuest.type, 'device.result');
+  assert.equal(disableGuest.data.enabled, false);
+  await guestClosed;
+});

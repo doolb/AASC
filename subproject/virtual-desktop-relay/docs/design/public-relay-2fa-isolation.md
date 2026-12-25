@@ -63,6 +63,7 @@ flowchart LR
 | 字段 | 规则与安全约束 |
 | --- | --- |
 | `account` | 唯一账号名，正则 `^[a-z0-9][a-z0-9_-]{1,31}$`（2–32 位小写字母/数字/短横线/下划线） |
+| `role` | 角色枚举 `'user'`（默认）或 `'admin'`；仅限服务器 SSH CLI（`account:set-admin` / `account:unset-admin`）升降级，禁止通过网络接口提权或修改管理员账号 |
 | `enabled` | 布尔值；设为 `false` 时立即拒绝新认证、撤销签发并断开该账号所有活动连接与路由 |
 | `password` | `{ salt: 16字节hex, hash: 64字节hex }`，使用 Node 内置 `scrypt (N=16384, r=8, p=1)`；口令最少 10 位、最长 128 位，不存明文 |
 | `totpSecret` | 20 字节随机密钥的 RFC 4648 Base32 编码（RFC 6238，HMAC-SHA1，6 位，30 秒步长）；文件仅 `0600` 属主可读 |
@@ -77,7 +78,15 @@ flowchart LR
 | `npm run account:reset-2fa -- --data <file> --account <name>` | 重新生成 TOTP 密钥与恢复码，同样要求现场验通 6 位码后替换旧密钥 |
 | `npm run account:disable -- --data <file> --account <name>` | 停用指定账号；运行中的 Relay 感知文件摘要变化后立即踢掉该账号所有在线设备、反向路由与监听 |
 | `npm run account:enable -- --data <file> --account <name>` | 重新启用账号 |
-| `npm run account:list -- --data <file>` | 仅输出账号名、启用状态、剩余恢复码个数和更新时间，**绝不输出口令哈希或 TOTP 密钥** |
+| `npm run account:set-admin -- --data <file> --account <name>` | 授予指定账号 Relay 管理员角色（仅限本机 SSH） |
+| `npm run account:unset-admin -- --data <file> --account <name>` | 撤回指定账号管理员角色，降为普通用户（仅限本机 SSH） |
+| `npm run account:list -- --data <file>` | 仅输出账号名、角色、启用状态、剩余恢复码个数和更新时间，**绝不输出口令哈希或 TOTP 密钥** |
+
+### 3.5 纯 APK 管理员控制台与扫码注册（零网页暴露面）
+
+- **角色与访问面**：全部管理员接口仅挂载于现有 `/devices` mTLS WSS（拒绝 `Origin`，不新增任何 HTTP 网页管理路由），要求调用方为已登记 `controller` 设备且所属账号 `enabled && role === 'admin'`。
+- **管理能力与红线**：`account.profile` 返回当前账号角色；`admin.account.list` 返回账号摘要与生效中注册邀请；`admin.account.setEnabled` 仅可启停 `role === 'user'` 普通账号（停用即刻断连与回收 TURN，严禁修改任何 `admin` 账号）；`admin.invite.create` / `admin.invite.revoke` 管理一次性普通用户注册邀请令牌（`register-invites.json` `0600` 仅存 SHA-256 摘要，TTL 60–3600s，上限 32 条）。
+- **扫码注册建号（`/enroll` `account.register`）**：未注册设备在 `/enroll` mTLS 上提交一次性邀请码、账号名、强口令（10–128 位）、TOTP 密钥及现场 6 位动态码。服务端先做邀请令牌哈希、管理员签发者状态、指定账号名与设备名合法性前置校验，通过后再执行异步 `scrypt`，在串行队列内二次核验并原子建号（固定 `role: 'user'`）、绑定该控制端设备并销毁邀请码。
 
 ### 3.3 防枚举、防爆破与防重放
 

@@ -1,5 +1,11 @@
 # 变更记录
 
+### 纯 APK 管理员控制台与扫码邀请注册（零网页暴露面）
+
+- ✅ [2026-12-25] 新增 Relay 账号 `admin` / `user` 角色（仅本机 SSH CLI `account:set-admin` / `account:unset-admin` 可升降级）、一次性普通用户注册邀请存储（`register-invites.json` `0600` 仅存 SHA-256 摘要）、`/devices` mTLS 管理接口（`account.profile`、`admin.account.list`、`admin.account.setEnabled`、`admin.invite.create`、`admin.invite.revoke`）与 `/enroll` mTLS `account.register` 扫码建号接口；同步加固邀请预检（校验邀请哈希与状态后再执行异步 `scrypt` 防匿名 DoS）以及设备名控制字符前置校验（防止孤儿账号）。
+  - 改动：`package.json`、`src/{auth-accounts.cjs,server.cjs}`、`tests/auth-accounts.test.cjs`、`docs/{design/public-relay-2fa-isolation.md,spec/device-identity-and-authorization.md}`。
+  - 验证：本机、`arch0` 与 `c.aasc.us`（Node v18.20.4）`npm test` 均 **26/26** 通过；已部署至 `c.aasc.us:~/vd-relay-service/` 并重启服务（PID `1854122`）。
+
 ### 公网长期暴露安全加固（2026-12-25）
 
 - ✅ [2026-12-25] 完成公网 Relay 4 项安全加固：拆分 `ipFailures`/`acctFailures` 防止多 IP 刷失败清空账号 15 分钟锁定表；反代模式 `extractClientIp` 优先读取 `X-AASC-Client-IP`/`X-Real-IP` 并在无显式头时取 `X-Forwarded-For` 末项防首项 IP 伪造；`/enroll` 口令校验由同步 `scryptSync` 改为异步线程池 `crypto.scrypt` 防主线程阻塞；`/join/create` 容量提至 `256` 并支持满槽 LRU 仅淘汰最老 `pending` 项、保护已 `approved` 待取回项。

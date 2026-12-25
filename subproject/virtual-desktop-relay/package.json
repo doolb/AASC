@@ -12,6 +12,8 @@
     "account:reset-2fa": "node src/auth-accounts.cjs reset-2fa",
     "account:disable": "node src/auth-accounts.cjs disable",
     "account:enable": "node src/auth-accounts.cjs enable",
+    "account:set-admin": "node src/auth-accounts.cjs set-admin",
+    "account:unset-admin": "node src/auth-accounts.cjs unset-admin",
     "account:list": "node src/auth-accounts.cjs list",
     "client": "node scripts/client.cjs",
     "agent": "node src/host-agent.cjs",

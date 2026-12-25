@@ -374,8 +374,46 @@ async function createServer(config) {
         if (binary) throw new Error('invalid_message');
         let message;
         try { message = JSON.parse(buffer.toString('utf8')); } catch { throw new Error('invalid_message'); }
-        if (!message || typeof message !== 'object' || Array.isArray(message) || message.type !== 'device.enroll' || typeof message.id !== 'string' || message.id.length > 128) {
+        if (!message || typeof message !== 'object' || Array.isArray(message) ||
+            (message.type !== 'device.enroll' && message.type !== 'account.register') ||
+            typeof message.id !== 'string' || message.id.length > 128) {
           throw new Error('invalid_message');
+        }
+        if (message.type === 'account.register') {
+          if (directory.devices.has(id)) throw new Error('identity_in_use');
+          const cleanDeviceName = typeof message.name === 'string' ? message.name.trim() : '';
+          // 前置与 directory.register 一致的设备名校验，防止账号创建并消耗邀请码后设备登记才失败留下孤儿账号。
+          if (!cleanDeviceName || cleanDeviceName.length > 64 || /[\x00-\x1f\x7f]/.test(cleanDeviceName)) {
+            throw new Error('invalid_name');
+          }
+          const registered = await accounts.registerWithInvite({
+            token: message.inviteToken,
+            account: message.account,
+            password: message.password,
+            totpSecret: message.totpSecret,
+            totp: message.totp,
+            clientIp
+          });
+          const device = await directory.register(
+            { deviceId: id, name: cleanDeviceName, role: 'controller' },
+            { owner: registered.account, autoGrantSameOwner: true }
+          );
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'device.result',
+              id: message.id,
+              data: {
+                registered: true,
+                enrolled: true,
+                owner: registered.account,
+                account: registered.account,
+                role: registered.role,
+                recoveryCodes: registered.recoveryCodes,
+                device
+              }
+            }), () => ws.close(1000));
+          }
+          return;
         }
         const verified = typeof message.enrollToken === 'string' && message.enrollToken.length > 0
           ? await accounts.consumeEnrollToken({ token: message.enrollToken, role: message.role, clientIp })
@@ -391,7 +429,12 @@ async function createServer(config) {
           ws.send(JSON.stringify({ type: 'device.result', id: message.id, data: { enrolled: true, owner: verified.account, method: verified.method, device } }), () => ws.close(1000));
         }
       } catch (error) {
-        const allowed = new Set(['invalid_message', 'invalid_name', 'invalid_role', 'role_change_requires_removal', 'identity_in_use', 'auth_failed', 'auth_unavailable', 'rate_limited', 'invalid_account']);
+        const allowed = new Set([
+          'invalid_message', 'invalid_name', 'invalid_role', 'role_change_requires_removal',
+          'identity_in_use', 'auth_failed', 'auth_unavailable', 'rate_limited', 'invalid_account',
+          'invite_invalid', 'account_exists', 'account_mismatch', 'weak_password',
+          'invalid_totp_secret', 'totp_verification_failed'
+        ]);
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'device.error', error: allowed.has(error.message) ? error.message : 'internal_error' }), () => ws.close(1008));
         }
@@ -424,8 +467,70 @@ async function createServer(config) {
         if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.type !== 'string' || typeof message.id !== 'string' || message.id.length > 128) throw new Error('invalid_message');
         const admin = id === directory.admin;
         const actorOwner = admin ? undefined : selfManageOwner();
+        const requireAdminAccount = () => {
+          if (!accounts) throw new Error('auth_unavailable');
+          const owner = directory.ownerOf(id);
+          if (admin || !owner || directory.devices.get(id)?.role !== 'controller' || !accounts.isAdmin(owner)) {
+            throw new Error('forbidden');
+          }
+          return owner;
+        };
         let data;
         switch (message.type) {
+          case 'account.profile': {
+            const owner = directory.ownerOf(id);
+            const role = owner && accounts ? accounts.roleOf(owner) : null;
+            data = {
+              account: owner ?? null,
+              role: role ?? 'user',
+              isAdmin: Boolean(owner && accounts && accounts.isAdmin(owner)),
+              deviceRole: directory.devices.get(id)?.role ?? (admin ? 'admin' : null)
+            };
+            break;
+          }
+          case 'admin.account.list': {
+            requireAdminAccount();
+            const counts = new Map();
+            for (const [devId, dev] of directory.devices) {
+              if (!dev.owner) continue;
+              const stat = counts.get(dev.owner) ?? { deviceCount: 0, onlineCount: 0 };
+              stat.deviceCount += 1;
+              if (online.has(devId)) stat.onlineCount += 1;
+              counts.set(dev.owner, stat);
+            }
+            data = {
+              accounts: accounts.listSummary().map(item => {
+                const stat = counts.get(item.account) ?? { deviceCount: 0, onlineCount: 0 };
+                return { ...item, deviceCount: stat.deviceCount, onlineCount: stat.onlineCount };
+              }),
+              invites: accounts.listRegisterInvites()
+            };
+            break;
+          }
+          case 'admin.account.setEnabled': {
+            requireAdminAccount();
+            if (typeof message.enabled !== 'boolean') throw new Error('invalid_arguments');
+            const targetRole = accounts.roleOf(message.account);
+            if (!targetRole) throw new Error('account_not_found');
+            // 管理员账号的启停与升降级仅限 SSH 控制台，禁止通过 APK 管理接口修改。
+            if (targetRole === 'admin') throw new Error('forbidden');
+            data = await accounts.setEnabled(message.account, message.enabled);
+            break;
+          }
+          case 'admin.invite.create': {
+            const adminAccount = requireAdminAccount();
+            const ttlSeconds = message.ttlSeconds === undefined ? 600 : Number(message.ttlSeconds);
+            const presetAccount = typeof message.presetAccount === 'string' && message.presetAccount.trim().length > 0
+              ? message.presetAccount.trim()
+              : null;
+            data = await accounts.issueRegisterInvite({ issuedBy: adminAccount, presetAccount, ttlSeconds });
+            break;
+          }
+          case 'admin.invite.revoke': {
+            requireAdminAccount();
+            data = await accounts.revokeRegisterInvite(message.inviteId);
+            break;
+          }
           case 'auth.2fa.verify': {
             if (!accounts) throw new Error('auth_unavailable');
             const owner = directory.ownerOf(id);
@@ -518,7 +623,7 @@ async function createServer(config) {
         if (ws.bufferedAmount + Buffer.byteLength(response) > 524288) { ws.close(1008, 'queue_limit'); return; }
         ws.send(response);
       }).catch((error) => {
-        const allowed = new Set(['invalid_message', 'invalid_fingerprint', 'invalid_name', 'invalid_role', 'role_change_requires_removal', 'device_not_found', 'invalid_permission', 'invalid_endpoint', 'unauthorized', 'forbidden', 'unknown_type', 'grant_unavailable', 'access_denied', 'invalid_challenge', 'rate_limited', 'identity_in_use', 'auth_failed', 'auth_unavailable', 'invalid_account', 'join_not_found', 'join_code_mismatch', 'join_unavailable']);
+        const allowed = new Set(['invalid_message', 'invalid_fingerprint', 'invalid_name', 'invalid_role', 'role_change_requires_removal', 'device_not_found', 'invalid_permission', 'invalid_endpoint', 'unauthorized', 'forbidden', 'unknown_type', 'grant_unavailable', 'access_denied', 'invalid_challenge', 'rate_limited', 'identity_in_use', 'auth_failed', 'auth_unavailable', 'invalid_account', 'join_not_found', 'join_code_mismatch', 'join_unavailable', 'account_not_found', 'account_exists', 'invalid_arguments', 'invite_not_found']);
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'device.error', error: allowed.has(error.message) ? error.message : 'internal_error' }));
       }).finally(() => { pending--; });
     });

@@ -168,4 +168,20 @@ HTTP 路由（仅 allowEnroll 启用时挂载，响应统一 Cache-Control: no-s
     verify() 内口令校验改为异步 scryptAsync（crypto.scrypt 线程池执行），保留非法/不存在账号的恒定时间 dummy 派生，不阻塞 Node 事件循环
   反代真实客户端 IP 提取 extractClientIp：
     proxyMode 下优先读取反代覆写的 X-AASC-Client-IP 或 X-Real-IP（须为合法 IP）；否则取 X-Forwarded-For 末项（单跳 Apache/Nginx 追加的真实直连对端 IP，防止客户端伪造首项绕过 IP 限流）
+
+纯 APK 管理员控制台与扫码邀请注册（2026-12-25，零网页暴露面） =
+  AccountStore 角色与注册邀请存储：
+    accounts 条目增加 role ('user' | 'admin'，缺省 'user')；setRole 仅暴露给本机 CLI（account:set-admin / account:unset-admin）
+    register-invites.json（0600，上限 32 条）仅保存 { inviteId, tokenHash(SHA-256), issuedBy, presetAccount, createdAt, expiresAt }
+    registerWithInvite({ token, account, password, totpSecret, totp, clientIp })：
+      先校验 IP 锁定、token 格式、accountName、password 策略、Base32 TOTP 密钥与 ±1 时间窗 6 位动态码
+      执行快速只读邀请预检（存在未过期 tokenHash、issuer 仍为启用 admin、presetAccount 匹配、account 不重名），不合法直接记 IP 失败并拒绝（避免匿名触发 scrypt DoS）
+      预检通过后异步 scryptAsync 派生口令哈希 → 进入 this.queue 串行临界区再次核对邀请与账号唯一性 → 原子写入 role='user' 新账号、删除已用邀请、返回 8 组一次性恢复码
+  /devices mTLS 管理员接口（仅 controller 且 accounts.isAdmin(owner) 允许，拒绝 admin 证书冒用与跨角色操作）：
+    account.profile → 返回 { account, role, isAdmin, deviceRole }
+    admin.account.list → 返回所有账号摘要（含设备数/在线数）与生效中邀请列表
+    admin.account.setEnabled(account, enabled) → 拒绝目标 role=='admin'；停用后触发 onChange 立即断开该账号所有在线设备与 TURN
+    admin.invite.create(presetAccount?, ttlSeconds=600) / admin.invite.revoke(inviteId)
+  /enroll mTLS account.register：
+    前置校验设备指纹未占用且设备名满足 directory.deviceName 规则（1..64 且无控制字符）→ 调用 registerWithInvite → directory.register(role='controller', owner=account) → 返回设备与一次性恢复码
 ```

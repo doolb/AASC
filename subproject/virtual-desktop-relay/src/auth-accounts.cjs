@@ -173,6 +173,7 @@ class AccountStore {
   constructor(file, clock = () => Date.now()) {
     this.file = path.resolve(file);
     this.tokensFile = path.join(path.dirname(this.file), 'enroll-tokens.json');
+    this.invitesFile = path.join(path.dirname(this.file), 'register-invites.json');
     this.clock = clock;
     this.accounts = new Map();
     this.digest = null;
@@ -197,6 +198,8 @@ class AccountStore {
       for (const item of parsed.accounts) {
         const id = accountName(item?.account);
         if (next.has(id) || typeof item.enabled !== 'boolean') throw new Error('invalid_auth_accounts');
+        const role = item.role === undefined ? 'user' : item.role;
+        if (role !== 'admin' && role !== 'user') throw new Error('invalid_auth_accounts');
         if (!item.password || !/^[0-9a-f]{32}$/.test(item.password.salt) || !/^[0-9a-f]{128}$/.test(item.password.hash)) {
           throw new Error('invalid_auth_accounts');
         }
@@ -207,6 +210,7 @@ class AccountStore {
         }
         next.set(id, {
           account: id,
+          role,
           enabled: item.enabled,
           password: { salt: item.password.salt, hash: item.password.hash },
           totpSecret: item.totpSecret,
@@ -247,6 +251,19 @@ class AccountStore {
     return this.accounts.get(account)?.enabled === true;
   }
 
+  roleOf(account) {
+    if (typeof account !== 'string') return null;
+    this.refresh();
+    return this.accounts.get(account)?.role ?? null;
+  }
+
+  isAdmin(account) {
+    if (typeof account !== 'string') return false;
+    this.refresh();
+    const rec = this.accounts.get(account);
+    return Boolean(rec && rec.enabled === true && rec.role === 'admin');
+  }
+
   async persist(map) {
     await fsp.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
@@ -281,8 +298,9 @@ class AccountStore {
     return run;
   }
 
-  createAccount({ account, password, totpSecret, recoveryHashes }) {
+  createAccount({ account, password, totpSecret, recoveryHashes, role = 'user' }) {
     const id = accountName(account);
+    if (role !== 'admin' && role !== 'user') throw new Error('invalid_role');
     const passwordRecord = hashPassword(password);
     base32Decode(totpSecret);
     if (!Array.isArray(recoveryHashes) || recoveryHashes.length === 0) throw new Error('invalid_recovery_codes');
@@ -290,13 +308,26 @@ class AccountStore {
       if (map.has(id)) throw new Error('account_exists');
       map.set(id, {
         account: id,
+        role,
         enabled: true,
         password: passwordRecord,
         totpSecret,
         recoveryHashes: [...recoveryHashes],
         updatedAt: Math.floor(this.clock() / 1000)
       });
-      return { account: id, enabled: true, recoveryCount: recoveryHashes.length };
+      return { account: id, role, enabled: true, recoveryCount: recoveryHashes.length };
+    });
+  }
+
+  setRole(account, role) {
+    const id = accountName(account);
+    if (role !== 'admin' && role !== 'user') throw new Error('invalid_role');
+    return this.mutate(map => {
+      const entry = map.get(id);
+      if (!entry) throw new Error('account_not_found');
+      entry.role = role;
+      entry.updatedAt = Math.floor(this.clock() / 1000);
+      return { account: id, role: entry.role, enabled: entry.enabled };
     });
   }
 
@@ -307,7 +338,7 @@ class AccountStore {
       if (!entry) throw new Error('account_not_found');
       entry.enabled = Boolean(enabled);
       entry.updatedAt = Math.floor(this.clock() / 1000);
-      return { account: id, enabled: entry.enabled };
+      return { account: id, role: entry.role, enabled: entry.enabled };
     });
   }
 
@@ -321,7 +352,7 @@ class AccountStore {
       entry.totpSecret = totpSecret;
       entry.recoveryHashes = [...recoveryHashes];
       entry.updatedAt = Math.floor(this.clock() / 1000);
-      return { account: id, enabled: entry.enabled, recoveryCount: recoveryHashes.length };
+      return { account: id, role: entry.role, enabled: entry.enabled, recoveryCount: recoveryHashes.length };
     });
   }
 
@@ -329,10 +360,240 @@ class AccountStore {
     if (fs.existsSync(this.file)) this.loadSync();
     return [...this.accounts.values()].map(item => ({
       account: item.account,
+      role: item.role,
       enabled: item.enabled,
       recoveryCodesRemaining: item.recoveryHashes.length,
       updatedAt: item.updatedAt
     }));
+  }
+
+  readInvitesSync() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.invitesFile, 'utf8'));
+      if (raw?.version === 1 && Array.isArray(raw.invites)) return raw.invites;
+    } catch (err) {
+      if (err.code !== 'ENOENT') return [];
+    }
+    return [];
+  }
+
+  writeInvitesSync(next) {
+    fs.mkdirSync(path.dirname(this.invitesFile), { recursive: true, mode: 0o700 });
+    const tmp = `${this.invitesFile}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    const body = JSON.stringify({ version: 1, invites: next }, null, 2) + '\n';
+    fs.writeFileSync(tmp, body, { mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, this.invitesFile);
+  }
+
+  mutateInvites(fn) {
+    const run = this.queue.then(async () => {
+      const existing = this.readInvitesSync();
+      const { next, result } = await fn(existing);
+      this.writeInvitesSync(next);
+      return result;
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  // 管理员签发一次性普通用户注册邀请令牌（仅存 SHA-256 摘要，用过即毁）。
+  async issueRegisterInvite({ issuedBy, presetAccount = null, ttlSeconds = 600 }) {
+    const issuerId = accountName(issuedBy);
+    const normalizedPreset = presetAccount ? accountName(presetAccount) : null;
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 3600) {
+      throw new Error('invalid_arguments');
+    }
+    return this.mutateInvites(invites => {
+      if (fs.existsSync(this.file)) this.loadSync();
+      const issuer = this.accounts.get(issuerId);
+      if (!issuer || !issuer.enabled || issuer.role !== 'admin') throw new Error('forbidden');
+      if (normalizedPreset && this.accounts.has(normalizedPreset)) throw new Error('account_exists');
+      const nowSec = Math.floor(this.clock() / 1000);
+      const active = invites.filter(item =>
+        item && typeof item.inviteId === 'string' && typeof item.tokenHash === 'string' &&
+        Number.isSafeInteger(item.expiresAt) && item.expiresAt > nowSec
+      );
+      while (active.length >= 32) active.shift();
+      const inviteId = crypto.randomBytes(6).toString('hex');
+      const token = crypto.randomBytes(32).toString('base64url');
+      const tokenHash = crypto.createHash('sha256').update(token, 'ascii').digest('hex');
+      const expiresAt = nowSec + ttlSeconds;
+      active.push({
+        inviteId,
+        tokenHash,
+        issuedBy: issuerId,
+        presetAccount: normalizedPreset,
+        createdAt: nowSec,
+        expiresAt
+      });
+      return {
+        next: active,
+        result: { inviteId, token, issuedBy: issuerId, presetAccount: normalizedPreset, createdAt: nowSec, expiresAt }
+      };
+    });
+  }
+
+  listRegisterInvites() {
+    const nowSec = Math.floor(this.clock() / 1000);
+    return this.readInvitesSync()
+      .filter(item => item && typeof item.inviteId === 'string' && Number.isSafeInteger(item.expiresAt) && item.expiresAt > nowSec)
+      .map(item => ({
+        inviteId: item.inviteId,
+        issuedBy: item.issuedBy,
+        presetAccount: item.presetAccount ?? null,
+        createdAt: item.createdAt ?? 0,
+        expiresAt: item.expiresAt
+      }));
+  }
+
+  async revokeRegisterInvite(inviteId) {
+    if (typeof inviteId !== 'string' || !/^[0-9a-f]{12}$/.test(inviteId)) {
+      throw new Error('invite_not_found');
+    }
+    return this.mutateInvites(invites => {
+      const nowSec = Math.floor(this.clock() / 1000);
+      let removed = false;
+      const kept = [];
+      for (const item of invites) {
+        if (!item || !Number.isSafeInteger(item.expiresAt) || item.expiresAt <= nowSec) continue;
+        if (item.inviteId === inviteId) {
+          removed = true;
+          continue;
+        }
+        kept.push(item);
+      }
+      if (!removed) throw new Error('invite_not_found');
+      return { next: kept, result: { inviteId, revoked: true } };
+    });
+  }
+
+  // 未注册 APK 扫码消费管理员注册邀请，原子创建 role:'user' 普通账号并销毁邀请令牌。
+  async registerWithInvite({ token, account, password, totpSecret, totp, clientIp = 'unknown' }) {
+    const now = this.clock();
+    const ipKey = `ip:${clientIp}`;
+    if (this.checkLocked(this.ipFailures, ipKey, now)) throw new Error('rate_limited');
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      throw new Error('invite_invalid');
+    }
+    const id = accountName(account);
+    validatePasswordPolicy(password);
+    let secretBytes;
+    try {
+      secretBytes = base32Decode(totpSecret);
+    } catch {
+      throw new Error('invalid_totp_secret');
+    }
+    if (secretBytes.length < 16 || secretBytes.length > 64) {
+      throw new Error('invalid_totp_secret');
+    }
+    const normalizedSecret = String(totpSecret).trim().toUpperCase().replace(/=+$/, '');
+    if (typeof totp !== 'string' || !/^\d{6}$/.test(totp)) {
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      throw new Error('totp_verification_failed');
+    }
+    const totpMatched = [-1, 0, 1].some(offset => {
+      const expected = totpCode(normalizedSecret, now, offset);
+      return crypto.timingSafeEqual(Buffer.from(expected, 'ascii'), Buffer.from(totp, 'ascii'));
+    });
+    if (!totpMatched) {
+      this.recordFailure(this.ipFailures, ipKey, now, true);
+      throw new Error('totp_verification_failed');
+    }
+    const targetHash = Buffer.from(crypto.createHash('sha256').update(token, 'ascii').digest('hex'), 'ascii');
+    // 先做快速只读邀请预检，避免未认证匿名请求用无效邀请码触发高开销 scrypt 派生（进队列后仍原子二次核验防 TOCTOU）。
+    {
+      if (fs.existsSync(this.file)) this.loadSync();
+      const preNowSec = Math.floor(now / 1000);
+      let preMatched = null;
+      for (const item of this.readInvitesSync()) {
+        if (!item || typeof item.tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(item.tokenHash) ||
+            !Number.isSafeInteger(item.expiresAt) || item.expiresAt <= preNowSec) continue;
+        const candidate = Buffer.from(item.tokenHash, 'ascii');
+        if (candidate.length === targetHash.length && crypto.timingSafeEqual(candidate, targetHash)) {
+          preMatched = item;
+          break;
+        }
+      }
+      const preIssuer = preMatched ? this.accounts.get(preMatched.issuedBy) : null;
+      if (!preMatched || !preIssuer || !preIssuer.enabled || preIssuer.role !== 'admin') {
+        this.recordFailure(this.ipFailures, ipKey, now, true);
+        throw new Error('invite_invalid');
+      }
+      if (preMatched.presetAccount && preMatched.presetAccount !== id) throw new Error('account_mismatch');
+      if (this.accounts.has(id)) throw new Error('account_exists');
+    }
+    const salt = crypto.randomBytes(16);
+    const derived = await scryptAsync(password, salt, 64, SCRYPT_PARAMS);
+    const passwordRecord = { salt: salt.toString('hex'), hash: derived.toString('hex') };
+    const recovery = generateRecoveryCodes(8);
+
+    const run = this.queue.then(async () => {
+      if (fs.existsSync(this.file)) this.loadSync();
+      const nowSec = Math.floor(now / 1000);
+      const existingInvites = this.readInvitesSync();
+      let matched = null;
+      let matchedIndex = -1;
+      const active = [];
+      for (const item of existingInvites) {
+        if (!item || typeof item.tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(item.tokenHash) ||
+            !Number.isSafeInteger(item.expiresAt) || item.expiresAt <= nowSec) {
+          continue;
+        }
+        const candidate = Buffer.from(item.tokenHash, 'ascii');
+        if (!matched && candidate.length === targetHash.length && crypto.timingSafeEqual(candidate, targetHash)) {
+          matched = item;
+          matchedIndex = active.length;
+        }
+        active.push(item);
+      }
+      if (!matched) {
+        this.recordFailure(this.ipFailures, ipKey, now, true);
+        throw new Error('invite_invalid');
+      }
+      const issuer = this.accounts.get(matched.issuedBy);
+      if (!issuer || !issuer.enabled || issuer.role !== 'admin') {
+        active.splice(matchedIndex, 1);
+        this.writeInvitesSync(active);
+        this.recordFailure(this.ipFailures, ipKey, now, true);
+        throw new Error('invite_invalid');
+      }
+      if (matched.presetAccount && matched.presetAccount !== id) {
+        throw new Error('account_mismatch');
+      }
+      if (this.accounts.has(id)) {
+        throw new Error('account_exists');
+      }
+      const copy = new Map();
+      for (const [key, item] of this.accounts) {
+        copy.set(key, { ...item, password: { ...item.password }, recoveryHashes: [...item.recoveryHashes] });
+      }
+      copy.set(id, {
+        account: id,
+        role: 'user',
+        enabled: true,
+        password: passwordRecord,
+        totpSecret: normalizedSecret,
+        recoveryHashes: [...recovery.hashes],
+        updatedAt: nowSec
+      });
+      await this.persist(copy);
+      active.splice(matchedIndex, 1);
+      this.writeInvitesSync(active);
+      for (const listener of this.listeners) listener();
+      this.clearFailure(this.ipFailures, ipKey);
+      return {
+        account: id,
+        role: 'user',
+        enabled: true,
+        recoveryCodes: recovery.codes,
+        inviteId: matched.inviteId,
+        issuedBy: matched.issuedBy
+      };
+    });
+    this.queue = run.catch(() => {});
+    return run;
   }
 
   // 本机 CLI 签发一次性短期扫码绑定令牌（仅存 SHA-256 摘要，绝不落盘明文令牌或账号口令）。
@@ -633,6 +894,16 @@ async function runCli(argv) {
     return;
   }
   const id = accountName(args.account);
+  if (args.command === 'set-admin') {
+    const result = await store.setRole(id, 'admin');
+    process.stdout.write(`已将账号 ${result.account} 设为管理员\n`);
+    return;
+  }
+  if (args.command === 'unset-admin') {
+    const result = await store.setRole(id, 'user');
+    process.stdout.write(`已取消账号 ${result.account} 的管理员权限（恢复为普通用户）\n`);
+    return;
+  }
   if (args.command === 'disable') {
     const result = await store.setEnabled(id, false);
     process.stdout.write(`已停用账号 ${result.account}\n`);
