@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net40</TargetFramework>
+    <LangVersion>4</LangVersion>
+    <AssemblyName>SshSession.Tests</AssemblyName>
+    <RootNamespace>SshSession.Tests</RootNamespace>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Shared.Contracts\Shared.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\SshAdapter\SshAdapter.csproj" />
+    <ProjectReference Include="..\..\src\Sshld.Server\Sshld.Server.csproj" />
+    <ProjectReference Include="..\..\src\Sshl.App\Sshl.App.csproj" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net40" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

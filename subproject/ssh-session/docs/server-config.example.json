@@ -1,0 +1,62 @@
+{
+  "serverId": "sshld-local-01",
+  "listenAddress": "127.0.0.1",
+  "listenPort": 22443,
+  "certificatePath": "./certs/sshld-server.pfx",
+  "certificatePassword": "",
+  "certificateThumbprint": "",
+  "sshExecutablePath": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
+  "knownHostsPath": "./known_hosts",
+  "auditLogPath": "./logs/sshld-audit.jsonl",
+  "dpapiStoreDirectory": "./dpapi-store",
+  "allowDevPlaintextCredentials": false,
+  "limits": {
+    "maxFrameBytes": 65536,
+    "maxChunkBytes": 8192,
+    "maxSessionBufferBytes": 262144,
+    "maxSessionQueueChunks": 64,
+    "backpressureTimeoutMs": 3000,
+    "maxShellWriteBytes": 16384,
+    "maxConnections": 64,
+    "maxSessionsPerConnection": 8,
+    "maxTotalSessions": 64,
+    "defaultExecTimeoutMs": 30000,
+    "maxExecTimeoutMs": 300000,
+    "maxExecOutputBytes": 1048576,
+    "idleTimeoutSeconds": 600,
+    "heartbeatIntervalSeconds": 30,
+    "heartbeatMissThreshold": 3,
+    "timestampSkewSeconds": 300
+  },
+  "blockedCidrs": [
+    "169.254.0.0/16",
+    "0.0.0.0/8",
+    "fe80::/10"
+  ],
+  "targets": [
+    {
+      "targetId": "app-01",
+      "displayName": "示例应用节点（需替换为主机白名单与真实指纹）",
+      "host": "10.0.10.20",
+      "port": 22,
+      "username": "ops",
+      "credentialRef": "dpapi:app-key",
+      "expectedHostKeySha256": "SHA256:REPLACE_WITH_VERIFIED_HOST_KEY_SHA256",
+      "allowedModes": ["shell", "exec"],
+      "enabled": true,
+      "allowPrivateNetwork": true,
+      "allowLoopback": false,
+      "useConPtyIfAvailable": true
+    }
+  ],
+  "principals": [
+    {
+      "clientId": "ops-cli",
+      "principalId": "ops-admin",
+      "tokenSha256Hex": "REPLACE_WITH_SHA256_HEX_OF_CLIENT_TOKEN",
+      "allowedTargets": ["app-01"],
+      "allowedCapabilities": ["shell", "exec"],
+      "allowedPrograms": []
+    }
+  ]
+}
