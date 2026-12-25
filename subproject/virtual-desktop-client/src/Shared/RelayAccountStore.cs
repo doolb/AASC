@@ -100,6 +100,60 @@ internal sealed record RelayApproveUri(Uri Relay, string RequestId, string Role,
         && string.Equals(a.AbsolutePath, b.AbsolutePath, StringComparison.Ordinal);
 }
 
+/// <summary>解析/生成由管理员 APK 签发的一次性普通用户注册邀请码（aasc-register-invite://v1?...）。</summary>
+internal sealed record RelayRegisterInviteUri(Uri Relay, string Pin, string Stun, string Token, string? PresetAccount = null)
+{
+    internal const string Prefix = "aasc-register-invite://v1?";
+
+    internal static RelayRegisterInviteUri Parse(string? raw)
+    {
+        string text = (raw ?? "").Trim();
+        if (text.Length is < 24 or > 1024 || !text.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("无效的管理员注册邀请二维码内容");
+        string query = text[Prefix.Length..];
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0) continue;
+            string k = Uri.UnescapeDataString(pair[..eq]);
+            string v = Uri.UnescapeDataString(pair[(eq + 1)..]);
+            map[k] = v;
+        }
+        if (!map.TryGetValue("relay", out string? relayRaw) || !Uri.TryCreate(relayRaw, UriKind.Absolute, out var relay) ||
+            !RelayDirectoryClient.TryExtractBasePath(relay, "/devices", out _))
+            throw new ArgumentException("注册邀请码中的 Relay 地址无效");
+        string pinRaw = map.TryGetValue("pin", out string? p) ? p.Trim() : "";
+        string pin = RelayBindUri.NormalizeRelayPin(pinRaw, relay);
+        if (!map.TryGetValue("token", out string? token) || token.Length is < 32 or > 128 ||
+            !token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new ArgumentException("注册邀请码中的一次性令牌无效");
+        string stun = map.TryGetValue("stun", out string? s) ? s.Trim() : "";
+        if (stun.Length > 128 || stun.Any(char.IsControl) || stun.Any(char.IsWhiteSpace) ||
+            (stun.Length > 0 && !stun.StartsWith("stun:", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("注册邀请码中的 STUN 地址无效");
+        string? preset = map.TryGetValue("account", out string? acct) && !string.IsNullOrWhiteSpace(acct)
+            ? acct.Trim().ToLowerInvariant()
+            : null;
+        return new RelayRegisterInviteUri(relay, pin, stun, token, preset);
+    }
+
+    internal static string Format(Uri relay, string pin, string stun, string token, string? presetAccount = null)
+    {
+        var parts = new List<string>
+        {
+            "relay=" + Uri.EscapeDataString(relay.AbsoluteUri),
+            "pin=" + Uri.EscapeDataString(pin),
+            "token=" + Uri.EscapeDataString(token)
+        };
+        if (!string.IsNullOrWhiteSpace(stun))
+            parts.Add("stun=" + Uri.EscapeDataString(stun.Trim()));
+        if (!string.IsNullOrWhiteSpace(presetAccount))
+            parts.Add("account=" + Uri.EscapeDataString(presetAccount.Trim().ToLowerInvariant()));
+        return Prefix + string.Join("&", parts);
+    }
+}
+
 internal enum GatewayTofuStatus { Trusted, FirstUse, Changed }
 
 internal sealed record RelayAccountProfile(
@@ -111,7 +165,8 @@ internal sealed record RelayAccountProfile(
     string DeviceId,
     string DeviceName,
     Dictionary<string, string>? PinnedGateways = null,
-    bool AllowTurnFallback = false);
+    bool AllowTurnFallback = false,
+    string? TotpSecret = null);
 
 /// <summary>本机公网身份与绑定状态管理：自动生成私有 ECDSA P-256 设备证书，严禁保存账号口令或 2FA 验证码。</summary>
 internal sealed class RelayAccountStore
@@ -232,6 +287,62 @@ internal sealed class RelayAccountStore
             SaveProfile(profile);
             return profile;
         }
+    }
+
+    /// <summary>扫码消费管理员一次性注册邀请：自动生成 TOTP 密钥与本机 mTLS 证书，一步建号并绑定本机，可选在本机保存 2FA 密钥。</summary>
+    internal async Task<(RelayAccountProfile Profile, IReadOnlyList<string> RecoveryCodes, string TotpSecret)> RegisterWithInviteAsync(
+        RelayRegisterInviteUri invite, string account, string password, string deviceName,
+        bool saveLocalTotp, string? customTotpSecret, CancellationToken cancel)
+    {
+        string cleanName = NormalizeDeviceName(deviceName);
+        string totpSecret;
+        if (!string.IsNullOrWhiteSpace(customTotpSecret))
+        {
+            if (!TotpUtility.TryParseSecretOrUri(customTotpSecret, out totpSecret))
+                throw new ArgumentException("自定义两步认证密钥格式无效（需为 Base32 密钥或 otpauth:// 链接）");
+        }
+        else
+        {
+            totpSecret = TotpUtility.GenerateSecret();
+        }
+        string totpCode = TotpUtility.ComputeCode(totpSecret);
+        var (cert, deviceId) = EnsureCertificate(cleanName);
+        using (cert)
+        {
+            var result = await RelayDirectoryClient.RegisterWithInviteAsync(
+                invite.Relay, invite.Pin, cert, invite.Token, account.Trim().ToLowerInvariant(),
+                password, totpSecret, totpCode, cleanName, cancel);
+            var profile = new RelayAccountProfile(
+                1,
+                invite.Relay.AbsoluteUri,
+                invite.Pin,
+                invite.Stun,
+                result.Account,
+                deviceId,
+                cleanName,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                AllowTurnFallback: false,
+                TotpSecret: saveLocalTotp ? totpSecret : null);
+            SaveProfile(profile);
+            return (profile, result.RecoveryCodes, totpSecret);
+        }
+    }
+
+    /// <summary>在本机私密配置中保存或清除两步认证（TOTP）密钥，支持直接输入 Base32 密钥或 otpauth:// URI。</summary>
+    internal RelayAccountProfile? SetTotpSecret(string? secretOrUri)
+    {
+        var profile = LoadProfile();
+        if (profile == null) return null;
+        string? normalized = null;
+        if (!string.IsNullOrWhiteSpace(secretOrUri))
+        {
+            if (!TotpUtility.TryParseSecretOrUri(secretOrUri, out string parsed))
+                throw new ArgumentException("无效的两步认证密钥或 otpauth:// 链接");
+            normalized = parsed;
+        }
+        var updated = profile with { TotpSecret = normalized };
+        SaveProfile(updated);
+        return updated;
     }
 
     internal GatewayTofuStatus CheckGatewayTofu(string hostId, string gatewayFingerprint)

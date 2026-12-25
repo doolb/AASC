@@ -46,8 +46,10 @@ public partial class NativeVideoWindow : Window
     [DllImport("user32.dll")]private static extern bool GetClientRect(nint window,out Vortice.RawRect rect);
     [DllImport("user32.dll",SetLastError=true)]private static extern bool AddClipboardFormatListener(nint window);
     [DllImport("user32.dll",SetLastError=true)]private static extern bool RemoveClipboardFormatListener(nint window);
+    [DllImport("user32.dll")]private static extern uint GetClipboardSequenceNumber();
     private System.Windows.Interop.HwndSource? windowSource;
     private bool clipboardListenerAdded;
+    private uint lastWrittenLocalClipboardSeq;
 
     public NativeVideoWindow(string address="192.168.1.101",int port=38960,string token="",bool automatic=false,string? probeReport=null,string? directAccount=null)
     {
@@ -171,7 +173,7 @@ public partial class NativeVideoWindow : Window
         SetDeviceConnected(false);
         videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
         ReleaseInput();pointerMotion.Reset(true);mappingPanel?.MouseVisibility(false);sessionReady=false;syncSessionHandle?.Invoke();credential="";Token.Clear();StunSettings.IsEnabled=false;StunNotice.Text="等待支持 STUN 配置的宿主";
-        auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();BindSessionPortForward(null);clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;ClearTextInputBox();UpdateTextClipboardControls();
+        auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();BindSessionPortForward(null);clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;lastWrittenLocalClipboardSeq=0;ClearTextInputBox();UpdateTextClipboardControls();
         generation++;
         finalStatus=securityClient?.FinalNotice??finalStatus;securityClient?.Bind(default);
         displayClient?.Bind(false);annotations?.Bind(false);var current=session;session=null;BindFiles(null);quick.Reset(false);ControllerStatus.Text=AssistanceStatus.Text="";

@@ -46,13 +46,13 @@ public sealed partial class UnifiedActivity
         publicRelayPage.AddView(relayUnboundBox);
 
         var quickCard = ui.Card(relayUnboundBox);
-        quickCard.AddView(ui.Text("扫码一键绑定本机", 18));
-        quickCard.AddView(ui.Text("在公网服务器终端运行 account:bind-qr 生成 5 分钟一次性二维码；二维码不含口令与永久 2FA 密钥。", 12, "#66758C"));
+        quickCard.AddView(ui.Text("扫码注册新账号 / 绑定本机", 18));
+        quickCard.AddView(ui.Text("• 新用户：扫描管理员手机上的「新用户注册邀请二维码」一步完成建号、本机 2FA 保存与设备绑定。\n• 已有账号：扫描服务器 account:bind-qr 生成的一次性绑定二维码。", 12, "#66758C"));
         relayDeviceNameInput = ui.Field(quickCard, "本机名称", string.IsNullOrWhiteSpace(Build.Model) ? "Android" : Build.Model);
-        relayBindQrBtn = ui.Button("扫码绑定本机（推荐）", () => StartQrScanWithPermission(QrScanActivity.ScanModeBind), true);
+        relayBindQrBtn = ui.Button("扫码注册 / 绑定本机（推荐）", () => StartQrScanWithPermission(QrScanActivity.ScanModeBind), true);
         quickCard.AddView(relayBindQrBtn);
 
-        relayBindUriInput = ui.Field(quickCard, "或粘贴一次性绑定码（aasc-bind://v1?...）");
+        relayBindUriInput = ui.Field(quickCard, "或粘贴邀请码（aasc-register-invite://...）或绑定码（aasc-bind://...）");
         var pasteRow = ui.Row();
         pasteRow.AddView(ui.Button("从剪贴板粘贴", () =>
         {
@@ -61,7 +61,7 @@ public sealed partial class UnifiedActivity
             if (!string.IsNullOrEmpty(text)) relayBindUriInput.Text = text;
             else relayStatusView.Text = "剪贴板为空";
         }), new LinearLayout.LayoutParams(0, -2, 1));
-        relayBindPasteBtn = ui.Button("使用绑定码绑定", () => _ = BindByUriAsync(relayBindUriInput.Text), true);
+        relayBindPasteBtn = ui.Button("使用码注册 / 绑定", () => _ = BindByUriAsync(relayBindUriInput.Text), true);
         pasteRow.AddView(relayBindPasteBtn, new LinearLayout.LayoutParams(0, -2, 1));
         quickCard.AddView(pasteRow);
 
@@ -112,6 +112,9 @@ public sealed partial class UnifiedActivity
         btnRow.AddView(ui.Button("解绑本机", ConfirmUnbindRelay), new LinearLayout.LayoutParams(0, -2, 1));
         accountCard.AddView(btnRow);
 
+        BuildLocalTotpCard(relayBoundBox);
+        BuildRelayAdminCard(relayBoundBox);
+
         var hostsCard = ui.Card(relayBoundBox);
         hostsCard.AddView(ui.Text("我的公网电脑", 18));
         relayHostsBox = ui.Column();
@@ -146,10 +149,13 @@ public sealed partial class UnifiedActivity
             relaySyncingSwitch = true;
             try { relayAllowTurnSwitch.Checked = profile.AllowTurnFallback; }
             finally { relaySyncingSwitch = false; }
+            RefreshLocalTotpUi(profile);
         }
         else
         {
-            relayStatusView.Text = "本机尚未绑定公网 Relay，请扫码或粘贴一次性绑定码";
+            StopLocalTotpTimer();
+            HideRelayAdminPanel();
+            relayStatusView.Text = "本机尚未绑定公网 Relay，请扫描管理员注册邀请码或绑定码";
         }
         return profile;
     }
@@ -197,6 +203,11 @@ public sealed partial class UnifiedActivity
             if (uri.StartsWith("aasc-approve://v1?", StringComparison.OrdinalIgnoreCase))
             {
                 ConfirmApproveJoinUri(uri);
+            }
+            else if (uri.StartsWith(RelayRegisterInviteUri.Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                relayBindUriInput.Text = uri;
+                OpenRegisterWithInviteDialog(uri);
             }
             else
             {
@@ -323,10 +334,16 @@ public sealed partial class UnifiedActivity
     private async Task BindByUriAsync(string? rawUri)
     {
         if (relayBusy) return;
+        string trimmed = (rawUri ?? "").Trim();
+        if (trimmed.StartsWith(RelayRegisterInviteUri.Prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            OpenRegisterWithInviteDialog(trimmed);
+            return;
+        }
         SetRelayBusy(true);
         try
         {
-            var bind = RelayBindUri.Parse(rawUri);
+            var bind = RelayBindUri.Parse(trimmed);
             if (bind.Role != "controller") throw new ArgumentException("该二维码为宿主角色，请生成默认手机/控制端二维码");
             relayStatusView.Text = "正在生成本机设备证书并向公网 Relay 完成绑定…";
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -390,11 +407,19 @@ public sealed partial class UnifiedActivity
         {
             var (cert, _) = GetRelayStore().EnsureCertificate(profile.DeviceName);
             RelayDevice[] devices;
+            RelayAccountProfileInfo? accountProfile = null;
             using (cert)
             {
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                devices = await Task.Run(() => RelayDirectoryClient.ListAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, cancel.Token));
+                var relayUri = new Uri(profile.RelayUrl);
+                devices = await Task.Run(() => RelayDirectoryClient.ListAsync(relayUri, profile.RelayPin, cert, cancel.Token));
+                try
+                {
+                    accountProfile = await Task.Run(() => RelayDirectoryClient.GetAccountProfileAsync(relayUri, profile.RelayPin, cert, cancel.Token));
+                }
+                catch { /* 兼容旧版 Relay（尚未实现 account.profile） */ }
             }
+            ApplyRelayAccountProfile(profile, accountProfile);
             var hosts = devices.Where(d => d.Role == "host").OrderByDescending(d => d.ReverseOnline).ThenByDescending(d => d.Online).ToArray();
             relayHostsBox.RemoveAllViews();
             if (hosts.Length == 0)
@@ -570,12 +595,14 @@ public sealed partial class UnifiedActivity
     {
         using var dialog = new AlertDialog.Builder(this);
         dialog.SetTitle("解绑本机公网身份？");
-        dialog.SetMessage("将删除本机自动生成的公网设备证书与绑定记录；之后需重新扫码或 2FA 绑定。");
+        dialog.SetMessage("将删除本机自动生成的公网设备证书、绑定记录及本机保存的两步认证（2FA）密钥；如未备份 2FA 密钥或恢复码，请先导出。");
         dialog.SetNegativeButton("取消", (_, _) => { });
         dialog.SetPositiveButton("解绑", (_, _) =>
         {
             GetRelayStore().Unbind();
             relayHostsBox.RemoveAllViews();
+            HideRelayAdminPanel();
+            StopLocalTotpTimer();
             RenderPublicRelayState();
         });
         dialog.Show();

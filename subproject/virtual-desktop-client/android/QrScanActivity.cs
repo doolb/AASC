@@ -11,6 +11,7 @@ using Android.Util;
 using Android.Views;
 using Android.Widget;
 using Java.Util.Concurrent;
+using VirtualDesktopClient.Shared;
 using ZXing;
 using ZXing.Common;
 using ZXing.QrCode;
@@ -377,8 +378,11 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
             string? text = TryDecodeQr(source) ?? TryDecodeQr(source.invert());
             if (!string.IsNullOrEmpty(text))
             {
-                string expectedPrefix = approveMode ? "aasc-approve://v1?" : "aasc-bind://v1?";
-                if (text.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                bool matched = approveMode
+                    ? text.StartsWith("aasc-approve://v1?", StringComparison.OrdinalIgnoreCase)
+                    : (text.StartsWith("aasc-bind://v1?", StringComparison.OrdinalIgnoreCase) ||
+                       text.StartsWith(RelayRegisterInviteUri.Prefix, StringComparison.OrdinalIgnoreCase));
+                if (matched)
                 {
                     finished = true;
                     RunOnUiThread(() =>
@@ -393,7 +397,7 @@ public sealed class QrScanActivity : Activity, ISurfaceHolderCallback
                 {
                     UpdateHint(approveMode
                         ? "已识别非入网审批码，请扫描新设备上的 aasc-approve 二维码"
-                        : "已识别非 AASC 绑定码，请扫描服务器 account:bind-qr 或 /join 绑定二维码");
+                        : "已识别非 AASC 绑定/注册码，请扫描服务器绑定码或管理员注册邀请二维码");
                 }
             }
         }

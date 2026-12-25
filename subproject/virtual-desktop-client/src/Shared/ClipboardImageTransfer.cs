@@ -20,7 +20,7 @@ internal sealed class ClipboardImageTransfer
 
     internal string Begin()
     {
-        expires=Environment.TickCount64+30000;
+        expires=Environment.TickCount64+60000;
         return request=Guid.NewGuid().ToString("N");
     }
     internal void Reset(){request=null;expected=0;manual=false;expires=frameUntil=0;}
@@ -34,7 +34,7 @@ internal sealed class ClipboardImageTransfer
         }else if(!subscribed)return -1;
         if(!data.TryGetProperty("size",out var size)||size.ValueKind!=JsonValueKind.Number||
             !size.TryGetInt32(out int length)||length<0||length>Limit||length is >0 and <33)return -1;
-        frameUntil=Environment.TickCount64+15000;
+        frameUntil=Environment.TickCount64+90000;
         return expected=length;
     }
     internal bool Take(ReadOnlySpan<byte> data,bool subscribed,out bool requested)

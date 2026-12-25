@@ -38,6 +38,7 @@
     <Compile Include="../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
     <Compile Include="../src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
     <Compile Include="../src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
+    <Compile Include="../src/Shared/TotpUtility.cs" Link="TotpUtility.cs" />
     <Compile Include="../src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />

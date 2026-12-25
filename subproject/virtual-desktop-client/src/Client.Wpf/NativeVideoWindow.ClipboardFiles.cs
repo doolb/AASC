@@ -403,6 +403,7 @@ public partial class NativeVideoWindow
                     // 附带 Windows 资源管理器标准 Preferred DropEffect = DROPEFFECT_COPY(1)，确保所有应用稳定接受 Ctrl+V 粘贴。
                     data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(1)));
                     Clipboard.SetDataObject(data, true);
+                    lastWrittenLocalClipboardSeq = GetClipboardSequenceNumber();
                     return true;
                 }
                 catch (System.Runtime.InteropServices.COMException) { Thread.Sleep(20); }

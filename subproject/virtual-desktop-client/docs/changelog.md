@@ -1,5 +1,11 @@
 # 变更记录
 
+### 纯 APK 管理员控制台、普通用户扫码注册与本机 2FA 验证器
+
+- ✅ [2026-12-25] 新增纯 APK（零网页暴露面）Relay 管理员控制台、未绑定 APK 扫管理员注册邀请二维码一步建号与绑定，以及内置本机 RFC 6238 TOTP（6 位 30 秒动态码）验证器卡片；并完成安全与工程加固（复制 2FA 密钥/动态码/恢复码附加 Android 13+ `IS_SENSITIVE` 标记、`OnPause`/`OnDestroy` 自动暂停计时器、已绑定手机拦截注册邀请码、修复 `ClipboardManager` 命名空间歧义）。
+  - 改动：`src/Shared/{TotpUtility.cs,RelayAccountStore.cs,RelayDirectoryClient.cs}`、`src/Client.Wpf/Client.Wpf.csproj`、`tests/PluginSessionSmoke/PluginSessionSmoke.csproj`、`android/{Client.Android.csproj,QrScanActivity.cs,UnifiedActivity.cs,UnifiedActivity.Relay.cs,UnifiedActivity.RelayAdmin.cs}`、`docs/{design/original-tunnel-client.md,spec/original-tunnel-client.md}`。
+  - 验证：`Client.Wpf` 编译 0 警告 0 错误；`arch0` 编译非 AOT `arm64` 签名 Android APK 0 错误（SHA-256 `c741c6898f010afda3ed5ee105b44a09a51ac8ef77b1f85d9dc47a60ee437e6a`，`apksigner` 签名 `c83a55a6...` 一致），已上传 `c.aasc.us` 公网下载目录并同步至 `arch0` `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/AndroidClient/virtual-desktop-client-v4.apk`。
+
 ### Phase 4B：双向 `< 32 MiB` 剪贴板传文件、Android 公网文件 UI 与受控 TCP/UDP 端口转发（含仅转发模式）
 
 - ✅ [2026-12-25] 修复 WPF 远端复制文件回本地时的切窗竞态与回声问题：保持远端窗口前台内默认不自动后台预下载（零闲置流量浪费），在切出窗口（`Deactivated`）且尚无待拉取元数据时发一次轻量 `clipboard.files.get` 探测消除 300 ms 轮询竞态，记录本机刚上传的远端序号 `lastUploadedRemoteClipFileSeq` 避免回拉，并以 `DataObject` 同时写入 `FileDrop` 与 `Preferred DropEffect (COPY)` 到本机剪贴板。

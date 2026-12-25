@@ -14,6 +14,12 @@ internal sealed record RelayQrGrid(int Size, string[] Rows);
 internal sealed record RelayJoinCreated(string RequestId, string PollSecret, string Code, string Role, string Name, int TtlSeconds, string ApproveUri, RelayQrGrid ApproveQrGrid, string ApproveQrSvg = "");
 internal sealed record RelayJoinStatus(string Status, int RemainingSeconds, string? Account, string? Role, string? Name, string? BindUri, string? GrantPubPem = null);
 internal sealed record RelayJoinApproved(bool Approved, string Account, string Role, string Name);
+internal sealed record RelayAccountProfileInfo(string? Account, string Role, bool IsAdmin, string? DeviceRole);
+internal sealed record RelayAdminAccountSummary(string Account, string Role, bool Enabled, int RecoveryCodesRemaining, long UpdatedAt, int DeviceCount, int OnlineCount);
+internal sealed record RelayRegisterInviteInfo(string InviteId, string IssuedBy, string? PresetAccount, long CreatedAt, long ExpiresAt);
+internal sealed record RelayAdminDashboard(IReadOnlyList<RelayAdminAccountSummary> Accounts, IReadOnlyList<RelayRegisterInviteInfo> Invites);
+internal sealed record RelayIssuedRegisterInvite(string InviteId, string Token, string IssuedBy, string? PresetAccount, long CreatedAt, long ExpiresAt);
+internal sealed record RelayRegisterAccountResult(RelayDevice Device, string Account, string Role, IReadOnlyList<string> RecoveryCodes);
 internal sealed record RelayDevice(string Id, string Name, string Role, bool Online, RelayEndpoint? Endpoint,string? Access=null,long? ExpiresAt=null,string[]? Scopes=null,bool ReverseOnline=false,RelayGatewayInfo? Gateway=null)
 {
     public string AccessLabel=>Access switch {"directory"=>"仅目录","original.control"=>"原协议控制",_=>"需另行认证"};
@@ -203,11 +209,97 @@ internal static class RelayDirectoryClient
         "rate_limited" => "请求过于频繁，请稍后再试",
         "too_many_pending" => "当前等待审批的申请过多，请稍后再试",
         "invalid_role" => "设备角色无效",
-        "forbidden" => "当前设备无权执行此操作（仅已绑定控制端可审批入网或删除同账号其他设备）",
+        "forbidden" => "当前账号无权执行此操作（管理员角色仅可管理普通用户，且需由服务器 SSH 控制台授权）",
         "device_not_found" => "该公网电脑不存在或已被删除",
         "account_disabled" => "当前账号已停用",
+        "invite_invalid" => "注册邀请码无效、已过期或已失效，请让管理员重新生成二维码",
+        "account_exists" => "该账号名已存在，请更换其他账号名",
+        "account_mismatch" => "输入的账号名与管理员邀请码指定的账号不一致",
+        "weak_password" => "口令长度不足，请设置 10 至 128 位字符",
+        "invalid_totp_secret" => "两步认证密钥格式无效",
+        "totp_verification_failed" => "两步认证 6 位动态码校验失败，请检查设备系统时间是否准确",
+        "account_not_found" => "目标账号不存在",
+        "invite_not_found" => "该注册邀请不存在或已过期",
+        "invalid_account" => "账号名格式无效（需 2~32 位小写字母、数字、点、下划线或连字符，且以字母或数字开头）",
+        "identity_in_use" => "当前设备证书已绑定其他账号，请先解除绑定后再试",
         _ => fallback
     };
+
+    internal static async Task<RelayRegisterAccountResult> RegisterWithInviteAsync(
+        Uri directoryUrl,string? serverFingerprint,X509Certificate2 certificate,
+        string inviteToken,string account,string password,string totpSecret,string totp,string name,CancellationToken token)
+    {
+        Uri enrollUrl=DeriveEndpoint(directoryUrl,"/devices","/enroll");
+        string id=Guid.NewGuid().ToString("N");
+        var data=await RequestPathAsync(enrollUrl,"/enroll",serverFingerprint,certificate,
+            new{type="account.register",id,inviteToken,account,password,totpSecret,totp,name},id,token);
+        var (device,owner)=ParseEnrollResult(data);
+        string registeredAccount=data.TryGetProperty("account",out var a)&&a.ValueKind==JsonValueKind.String?a.GetString()??owner:owner;
+        string role=data.TryGetProperty("role",out var r)&&r.ValueKind==JsonValueKind.String?r.GetString()??"user":"user";
+        var recoveryCodes=new List<string>();
+        if(data.TryGetProperty("recoveryCodes",out var rc)&&rc.ValueKind==JsonValueKind.Array)
+        {
+            foreach(var item in rc.EnumerateArray())
+            {
+                if(item.ValueKind==JsonValueKind.String&&!string.IsNullOrWhiteSpace(item.GetString()))
+                    recoveryCodes.Add(item.GetString()!);
+            }
+        }
+        return new RelayRegisterAccountResult(device,registeredAccount,role,recoveryCodes);
+    }
+
+    internal static async Task<RelayAccountProfileInfo> GetAccountProfileAsync(
+        Uri directoryUrl,string? serverFingerprint,X509Certificate2 certificate,CancellationToken token)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        var data=await RequestAsync(directoryUrl,serverFingerprint,certificate,new{type="account.profile",id},id,token);
+        string? account=data.TryGetProperty("account",out var a)&&a.ValueKind==JsonValueKind.String?a.GetString():null;
+        string role=data.TryGetProperty("role",out var r)&&r.ValueKind==JsonValueKind.String?r.GetString()??"user":"user";
+        bool isAdmin=data.TryGetProperty("isAdmin",out var adm)&&adm.ValueKind==JsonValueKind.True;
+        string? deviceRole=data.TryGetProperty("deviceRole",out var dr)&&dr.ValueKind==JsonValueKind.String?dr.GetString():null;
+        return new RelayAccountProfileInfo(account,role,isAdmin,deviceRole);
+    }
+
+    internal static async Task<RelayAdminDashboard> AdminListAccountsAsync(
+        Uri directoryUrl,string? serverFingerprint,X509Certificate2 certificate,CancellationToken token)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        var data=await RequestAsync(directoryUrl,serverFingerprint,certificate,new{type="admin.account.list",id},id,token);
+        var opts=new JsonSerializerOptions{PropertyNameCaseInsensitive=true};
+        var accounts=data.TryGetProperty("accounts",out var aEl)
+            ?JsonSerializer.Deserialize<List<RelayAdminAccountSummary>>(aEl,opts)??new()
+            :new List<RelayAdminAccountSummary>();
+        var invites=data.TryGetProperty("invites",out var iEl)
+            ?JsonSerializer.Deserialize<List<RelayRegisterInviteInfo>>(iEl,opts)??new()
+            :new List<RelayRegisterInviteInfo>();
+        return new RelayAdminDashboard(accounts,invites);
+    }
+
+    internal static async Task AdminSetAccountEnabledAsync(
+        Uri directoryUrl,string? serverFingerprint,X509Certificate2 certificate,string account,bool enabled,CancellationToken token)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        await RequestAsync(directoryUrl,serverFingerprint,certificate,
+            new{type="admin.account.setEnabled",id,account,enabled},id,token);
+    }
+
+    internal static async Task<RelayIssuedRegisterInvite> AdminCreateInviteAsync(
+        Uri directoryUrl,string? serverFingerprint,X509Certificate2 certificate,string? presetAccount,int ttlSeconds,CancellationToken token)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        var data=await RequestAsync(directoryUrl,serverFingerprint,certificate,
+            new{type="admin.invite.create",id,presetAccount=string.IsNullOrWhiteSpace(presetAccount)?null:presetAccount.Trim().ToLowerInvariant(),ttlSeconds},id,token);
+        return JsonSerializer.Deserialize<RelayIssuedRegisterInvite>(data,new JsonSerializerOptions{PropertyNameCaseInsensitive=true})
+            ??throw new IOException("设备目录返回邀请格式无效");
+    }
+
+    internal static async Task AdminRevokeInviteAsync(
+        Uri directoryUrl,string? serverFingerprint,X509Certificate2 certificate,string inviteId,CancellationToken token)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        await RequestAsync(directoryUrl,serverFingerprint,certificate,
+            new{type="admin.invite.revoke",id,inviteId},id,token);
+    }
 
     private static (RelayDevice Device,string Owner) ParseEnrollResult(JsonElement data)
     {

@@ -491,13 +491,13 @@ public sealed partial class UnifiedActivity : Activity
         if(smallWindow?.Active==true&&!IsChangingConfigurations){smallWindow.Exit();_=DisconnectAsync();Finish();}
         base.OnStop();
     }
-    protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(pluginPlayback!=null);}
+    protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(pluginPlayback!=null);if(publicRelayPage?.Visibility==ViewStates.Visible)RefreshLocalTotpUi(GetRelayStore().LoadProfile());}
     protected override void OnPause(){
-        networkNotice?.Stop();foreground=false;annotations?.Leave();handle?.SetActive(false);
+        StopLocalTotpTimer();networkNotice?.Stop();foreground=false;annotations?.Leave();handle?.SetActive(false);
         // 显式画中画和系统文档选择器仅释放输入。其余后台切换保留原来的断开策略。
         if(smallWindow?.Active==true||picker!=null)Release();else _=DisconnectAsync();
         base.OnPause();
     }
     public override void OnBackPressed(){if(videoPointer?.Capturing==true){Release();return;}if(publicRelayPage.Visibility==ViewStates.Visible){home.Visibility=navigation.Visibility=ViewStates.Visible;publicRelayPage.Visibility=ViewStates.Gone;return;}if(workspace.Visibility==ViewStates.Visible){Release();if(keyMapping?.IsEditing==true){keyMapping.CancelEdit();return;}if(pluginPlayback!=null){_=StopPluginVideoAsync();return;}if(tools.Visibility==ViewStates.Visible){tools.Visibility=ViewStates.Gone;return;}home.Visibility=navigation.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}base.OnBackPressed();}
-    protected override void OnDestroy(){foreground=false;_ = DisconnectAsync();gamepadPanel?.Close();gamepadPanel=null;deviceList?.Dispose();base.OnDestroy();}
+    protected override void OnDestroy(){StopLocalTotpTimer();foreground=false;_ = DisconnectAsync();gamepadPanel?.Close();gamepadPanel=null;deviceList?.Dispose();base.OnDestroy();}
 }

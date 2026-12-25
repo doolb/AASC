@@ -121,3 +121,6 @@ Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视
   - `OriginalTunnelClient` 支持 `EnableForward`（在正常远控隧道内并行挂载 `ForwardTcp` + `ForwardUdp`）与 `ForwardOnly`（无画面轻量模式，仅建立 `Discovery` RTT 探针 + `ForwardTcp` + `ForwardUdp`，不启动原厂 `38810-38850` 与音视频解码）。
   - 共享组件 `PortForwardStore` + `PortForwardManager` 负责本地持久化规则（默认绑定 `127.0.0.1`，可选勾选 `0.0.0.0` 允许局域网访问）及动态启停 TCP/UDP 监听与流复用。
   - WPF 与 Android「连接公网」页均新增 **「仅端口转发」** 入口，并可在远控控制中心与轻量转发面板中实时增删启停规则、查看活跃流与隧道 RTT。
+- **纯 APK 管理员控制台、普通用户扫码注册与本机 2FA 验证器**：
+  - 共享模块新增 RFC 4648/6238 `TotpUtility`（密钥缓冲即时清零）与 `RelayRegisterInviteUri`（`aasc-register-invite://v1?...`），`RelayAccountProfile` 可选在本机私密目录保存 `TotpSecret`。
+  - Android「连接公网」页未绑定时支持扫描管理员一次性注册邀请二维码一步完成建号、本机 2FA 保存、展示一次性恢复码与设备绑定（已绑定设备误扫邀请码直接拦截提示）；已绑定后内置 30 秒倒计时本机 2FA 动态码卡片（后台自动暂停计时，复制敏感密钥/恢复码设置 Android 13+ `IS_SENSITIVE` 标记）；当 `account.profile` 返回 `isAdmin == true` 时动态展示管理员控制台，支持签发/撤销注册邀请二维码及启停普通用户账号。

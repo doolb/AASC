@@ -310,6 +310,14 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
       远控工作台控制中心「设备」页同步挂载同一份端口转发规则面板，支持会话中动态增删启停
     Android（UnifiedActivity.Relay + PortForwardActivity + MainActivity）:
       「连接公网」页每台在线电脑旁新增「仅端口转发」入口 → 打开 PortForwardActivity（无视频解码与 Surface，仅跑 OriginalTunnelClient ForwardOnly + PortForwardManager），支持增删启停 TCP/UDP 规则与实时状态/RTT 展示
+    纯 APK 管理员控制台、扫码注册与本机 2FA（2026-12-25）:
+      TotpUtility：RFC 4648 Base32 与 RFC 6238 6 位 30 秒 TOTP 计算，支持 otpauth:// 解析与格式化，密钥字节数组使用后 CryptographicOperations.ZeroMemory 清零
+      RelayRegisterInviteUri / RelayAccountStore.RegisterWithInviteAsync / SetTotpSecret：解析与生成 aasc-register-invite://v1?...，本地生成 TOTP 密钥与 mTLS 设备证书调用 /enroll account.register，按用户勾选决定是否保存 TotpSecret 到本机私密 profile.json
+      UnifiedActivity.RelayAdmin + UnifiedActivity.Relay + QrScanActivity：
+        QrScanActivity 绑定模式同时接受 aasc-bind://v1? 与 aasc-register-invite://v1?
+        已绑定设备扫到/粘贴 aasc-register-invite:// 直接拦截提示，不弹出注册表单
+        本机 2FA 卡片每秒刷新 6 位动态码与剩余秒数，OnPause / OnDestroy 暂停计时器、OnResume 恢复；复制动态码、密钥与恢复码附加 Android 13+ ClipDescription IS_SENSITIVE 标记
+        RefreshPublicHostsAsync 同步调用 account.profile，仅 isAdmin == true 时显示管理员控制台（签发/撤销一次性注册二维码、启停普通账号）
   DirectSession / DirectRemoteSession 公网码率与帧率控流:
     局域网直连（tunnel == null）→ MeasuredBandwidth = 100_000_000、DesktopBitrateLimit = 0.17f、DesktopFramerate = 60
     公网 UDP 直达（tunnel != null && !tunnel.Relayed）→ 默认 6 Mbps / 30 fps（MeasuredBandwidth = 6_000_000、DesktopBitrateLimit 按线性曲线不低于目标码率）

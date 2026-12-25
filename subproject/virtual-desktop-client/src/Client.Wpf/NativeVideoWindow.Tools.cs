@@ -282,6 +282,7 @@ public partial class NativeVideoWindow
         byte[]? png=TryGetLocalClipboardImagePng(out string? error);
         if(png==null){ClipboardStatus.Text=error??"本机剪贴板没有图片";return;}
         lastSyncedClipboardImageHash=HashBytes(png);
+        ClipboardStatus.Text=$"正在发送图片到宿主（{Math.Max(1,png.Length/1024)} KB）…";
         await SendPluginBinaryAsync(4,png);
     }
     private async void SyncClipboardClick(object sender,RoutedEventArgs e)
@@ -311,7 +312,10 @@ public partial class NativeVideoWindow
     }
     private void HandleRemoteClipboardImageMeta(JsonElement message)
     {
-        if(!SmallWindow&&clipboardImageSupported&&clipboardImages.Announce(message,syncClipboard)==0)ClipboardStatus.Text="宿主剪贴板暂无图片";
+        if(SmallWindow||!clipboardImageSupported)return;
+        int size=clipboardImages.Announce(message,syncClipboard);
+        if(size==0)ClipboardStatus.Text="宿主剪贴板暂无图片";
+        else if(size>0)ClipboardStatus.Text=$"正在接收宿主图片（{Math.Max(1,size/1024)} KB）…";
     }
     private void HandleRemoteClipboardImage(byte[] png)
     {
@@ -322,7 +326,7 @@ public partial class NativeVideoWindow
         if(syncClipboard||manual)
         {
             if(SetLocalClipboardImagePng(png))
-                ClipboardStatus.Text=$"已同步宿主图片剪贴板（{png.Length/1024} KB）";
+                ClipboardStatus.Text=$"已同步宿主图片剪贴板（{Math.Max(1,png.Length/1024)} KB）";
             else ClipboardStatus.Text="写入本机图片剪贴板失败";
         }
     }
@@ -331,6 +335,8 @@ public partial class NativeVideoWindow
     {
         if(!SmallWindow&&msg==0x031D&&syncClipboard&&clipboardSupported&&!isWritingLocalClipboard)
         {
+            uint seq=GetClipboardSequenceNumber();
+            if(seq!=0&&seq==lastWrittenLocalClipboardSeq)return nint.Zero;
             // WM_CLIPBOARDUPDATE 排队期间可能刚好切换设备、丢失辅助通道或关闭后重开订阅。
             var owner=session;
             var auxiliary=auxPlugin;
@@ -345,6 +351,8 @@ public partial class NativeVideoWindow
     private void SyncLocalClipboardToHost()
     {
         if(SmallWindow||!syncClipboard||!clipboardSupported||isWritingLocalClipboard)return;
+        uint seq=GetClipboardSequenceNumber();
+        if(seq!=0&&seq==lastWrittenLocalClipboardSeq)return;
         string? local=TryGetLocalClipboardText();
         if(!string.IsNullOrEmpty(local))
         {
@@ -359,6 +367,7 @@ public partial class NativeVideoWindow
         string hash=HashBytes(png);
         if(hash==lastSyncedClipboardImageHash)return;
         lastSyncedClipboardImageHash=hash;
+        ClipboardStatus.Text=$"正在同步本机图片到宿主（{Math.Max(1,png.Length/1024)} KB）…";
         _=SendPluginBinaryAsync(4,png);
     }
     private static string HashBytes(byte[] bytes)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
@@ -369,14 +378,37 @@ public partial class NativeVideoWindow
         {
             try
             {
+                // 优先直接读取 Windows 剪贴板中的原生 "PNG" 注册格式：避免 WPF Clipboard.GetImage() 丢失透明通道、32-bit DIB 错乱或重编码膨胀。
+                if(Clipboard.ContainsData("PNG"))
+                {
+                    object? raw=Clipboard.GetData("PNG");
+                    byte[]? pngBytes=raw switch
+                    {
+                        MemoryStream stream=>stream.ToArray(),
+                        byte[] arr=>arr,
+                        _=>null
+                    };
+                    if(pngBytes!=null&&pngBytes.Length>0)
+                    {
+                        if(pngBytes.Length>ClipboardImageTransfer.Limit){error="图片超过 8 MiB 上限";return null;}
+                        if(ClipboardImageTransfer.ValidHeader(pngBytes))return pngBytes;
+                    }
+                }
                 if(!Clipboard.ContainsImage())return null;
                 var image=Clipboard.GetImage();
                 if(image==null)return null;
+                // 统一规范为 8-bit 像素格式，避免高 bitDepth/非标格式被宿主 ClipboardImageCodec 拒绝。
+                System.Windows.Media.Imaging.BitmapSource source=image;
+                if(image.Format!=PixelFormats.Bgra32&&image.Format!=PixelFormats.Bgr32&&image.Format!=PixelFormats.Bgr24&&
+                   image.Format!=PixelFormats.Rgb24&&image.Format!=PixelFormats.Indexed8&&image.Format!=PixelFormats.Gray8)
+                {
+                    source=new System.Windows.Media.Imaging.FormatConvertedBitmap(image,PixelFormats.Bgra32,null,0);
+                }
                 var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
                 using var ms=new MemoryStream();
                 encoder.Save(ms);
-                if(ms.Length>8*1024*1024){error="图片超过 8 MiB 上限";return null;}
+                if(ms.Length>ClipboardImageTransfer.Limit){error="图片超过 8 MiB 上限";return null;}
                 return ms.ToArray();
             }
             catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
@@ -396,7 +428,15 @@ public partial class NativeVideoWindow
             frame.Freeze();
             for(int attempt=0;attempt<5;attempt++)
             {
-                try{Clipboard.SetImage(frame);return true;}
+                try
+                {
+                    var data=new DataObject();
+                    data.SetImage(frame);
+                    data.SetData("PNG",new MemoryStream(png,false));
+                    Clipboard.SetDataObject(data,true);
+                    lastWrittenLocalClipboardSeq=GetClipboardSequenceNumber();
+                    return true;
+                }
                 catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
                 catch(Exception){return false;}
             }
@@ -422,7 +462,7 @@ public partial class NativeVideoWindow
         {
             for(int attempt=0;attempt<5;attempt++)
             {
-                try{Clipboard.SetText(text);return;}
+                try{Clipboard.SetText(text);lastWrittenLocalClipboardSeq=GetClipboardSequenceNumber();return;}
                 catch(System.Runtime.InteropServices.COMException){System.Threading.Thread.Sleep(10);}
                 catch(Exception){return;}
             }
