@@ -357,4 +357,29 @@ function renderQrTerminal(text, quietZone = 2) {
   return lines.join('\n');
 }
 
-module.exports = { encodeQr, renderQrTerminal, rsCompute };
+// 零依赖 SVG 矢量二维码渲染，供浏览器申请页内联展示（无外部依赖）。
+function renderQrSvg(text, quietZone = 4) {
+  const { size, modules } = encodeQr(text);
+  const total = size + quietZone * 2;
+  const parts = [];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (modules[r][c]) parts.push(`M${c + quietZone},${r + quietZone}h1v1h-1z`);
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#ffffff"/><path fill="#111827" d="${parts.join('')}"/></svg>`;
+}
+
+// 紧凑二维码布尔矩阵，供原生桌面客户端直接绘制位图而无需引入额外编码库。
+function renderQrGrid(text) {
+  const { size, modules } = encodeQr(text);
+  const rows = [];
+  for (let r = 0; r < size; r++) {
+    let row = '';
+    for (let c = 0; c < size; c++) row += modules[r][c] ? '1' : '0';
+    rows.push(row);
+  }
+  return { size, rows };
+}
+
+module.exports = { encodeQr, renderQrTerminal, renderQrSvg, renderQrGrid, rsCompute };

@@ -13,6 +13,7 @@ const net = require('node:net');
 const { WebSocketServer, WebSocket } = require('ws');
 const { Directory, fingerprint, validateGatewayMeta } = require('./directory.cjs');
 const { AccountStore } = require('./auth-accounts.cjs');
+const { JoinRequestStore, renderJoinPageHtml } = require('./join-requests.cjs');
 const { createStunServer, isLocal } = require('./stun.cjs');
 const { grantWatch } = require('./grant-watch.cjs');
 const { signingProvider, issueGrant } = require('./connection-grants.cjs');
@@ -28,7 +29,7 @@ function normalizeBasePath(value) {
 function options(argv) {
   const values = {};
   for (let i = 0; i < argv.length; i += 2) {
-    if (!['--listen', '--port', '--cert', '--key', '--admin', '--data', '--stun-listen', '--stun-port', '--grant-key', '--rendezvous', '--turn-url', '--turn-secret-file', '--turn-tcp-fallback', '--auth-accounts', '--public-bind', '--allow-enroll', '--base-path', '--trusted-proxy-secret-file', '--builtin-turn', '--turn-public-ip', '--turn-min-port', '--turn-max-port', '--turn-realm'].includes(argv[i]) || argv[i + 1] === undefined) throw new Error('invalid_arguments');
+    if (!['--listen', '--port', '--cert', '--key', '--admin', '--data', '--stun-listen', '--stun-port', '--grant-key', '--rendezvous', '--turn-url', '--turn-secret-file', '--turn-tcp-fallback', '--auth-accounts', '--public-bind', '--allow-enroll', '--base-path', '--trusted-proxy-secret-file', '--public-ip-pin-file', '--builtin-turn', '--turn-public-ip', '--turn-min-port', '--turn-max-port', '--turn-realm'].includes(argv[i]) || argv[i + 1] === undefined) throw new Error('invalid_arguments');
     values[argv[i].slice(2)] = argv[i + 1];
   }
   const port = Number(values.port ?? 38970);
@@ -52,6 +53,7 @@ function options(argv) {
     turnSecretFile: values['turn-secret-file'], authAccounts: values['auth-accounts'],
     publicBind: values['public-bind'] === 'enabled', allowEnroll: values['allow-enroll'] === 'enabled',
     basePath: normalizeBasePath(values['base-path']), trustedProxySecretFile,
+    publicIpPinFile: values['public-ip-pin-file'],
     builtinTurn: values['builtin-turn'] === 'enabled', turnPublicIp: values['turn-public-ip'],
     turnMinPort, turnMaxPort, turnRealm: values['turn-realm']
   };
@@ -173,18 +175,116 @@ async function createServer(config) {
   const gateways = new Map();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16384, perMessageDeflate: false });
   const enrollWss = config.allowEnroll ? new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false }) : null;
+  const joinRequests = config.allowEnroll && accounts ? new JoinRequestStore() : null;
+  const serverCertPin = cert ? crypto.createHash('sha256').update(new crypto.X509Certificate(cert).raw).digest('hex') : null;
+  function exportGrantPubPem() {
+    if (!grantKey) return null;
+    try {
+      const keyObj = typeof grantKey === 'function' ? grantKey() : grantKey;
+      if (!keyObj) return null;
+      return crypto.createPublicKey(keyObj).export({ type: 'spki', format: 'pem' }).toString();
+    } catch { return null; }
+  }
+  // 反代模式若同时开放纯 IP 443 虚拟主机，可通过 --public-ip-pin-file 指定 IP 自签叶证书的 64 位 SHA-256 指纹。
+  const publicIpPin = config.publicIpPinFile
+    ? fingerprint(fs.readFileSync(config.publicIpPinFile, 'utf8').trim())
+    : null;
+  const joinHtml = joinRequests ? renderJoinPageHtml(basePath) : null;
+
+  function derivePublicJoinMeta(request) {
+    const rawHost = String((proxyMode && request.headers['x-forwarded-host']) || request.headers.host || '').split(',')[0].trim();
+    if (!rawHost || rawHost.length > 160 || /[\s/\\?#@]/.test(rawHost)) throw new Error('invalid_message');
+    let parsed;
+    try { parsed = new URL(`https://${rawHost}/`); } catch { throw new Error('invalid_message'); }
+    const relayUrl = `wss://${parsed.host}${basePath}/devices`;
+    const isDns = net.isIP(parsed.hostname) === 0 && parsed.hostname.includes('.');
+    const pin = isDns ? 'ca' : (publicIpPin || serverCertPin || 'ca');
+    let stun = '';
+    if (config.stunPort && config.stunPort > 0) stun = `stun:${parsed.hostname}:${config.stunPort}`;
+    else if (parsed.port === '') stun = `stun:${parsed.hostname}:443`;
+    return { relayUrl, pin, stun };
+  }
+
+  function readJsonBody(request, maxBytes = 1024) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      let done = false;
+      request.on('data', chunk => {
+        if (done) return;
+        total += chunk.length;
+        if (total > maxBytes) { done = true; reject(new Error('invalid_message')); request.destroy(); return; }
+        chunks.push(chunk);
+      });
+      request.on('end', () => {
+        if (done) return;
+        done = true;
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) reject(new Error('invalid_message'));
+          else resolve(parsed);
+        } catch { reject(new Error('invalid_message')); }
+      });
+      request.on('error', () => { if (!done) { done = true; reject(new Error('invalid_message')); } });
+    });
+  }
+
+  const securityHeaders = {
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY'
+  };
+
+  function handleHttp(request, response) {
+    const rawUrl = (request.url || '').split('?')[0];
+    if (!joinRequests || (basePath && !rawUrl.startsWith(basePath + '/'))) {
+      response.writeHead(404, securityHeaders); response.end(); return;
+    }
+    const subUrl = basePath ? rawUrl.slice(basePath.length) : rawUrl;
+    if (request.method === 'GET' && (subUrl === '/join' || subUrl === '/join/')) {
+      response.writeHead(200, {
+        ...securityHeaders,
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+      });
+      response.end(joinHtml);
+      return;
+    }
+    if (request.method === 'POST' && (subUrl === '/join/create' || subUrl === '/join/status')) {
+      const clientIp = extractClientIp(request);
+      readJsonBody(request, 1024).then(body => {
+        let payload;
+        if (subUrl === '/join/create') {
+          const meta = derivePublicJoinMeta(request);
+          payload = joinRequests.create({ role: body.role, name: body.name, clientIp, ...meta });
+        } else {
+          payload = joinRequests.status({ requestId: body.requestId, pollSecret: body.pollSecret, clientIp });
+          if (payload.status === 'approved') {
+            const grantPubPem = exportGrantPubPem();
+            if (grantPubPem) payload = { ...payload, grantPubPem };
+          }
+        }
+        response.writeHead(200, { ...securityHeaders, 'content-type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify(payload));
+      }).catch(error => {
+        const status = error.message === 'rate_limited' ? 429 : error.message === 'unauthorized' ? 403 : 400;
+        const allowed = new Set(['invalid_message', 'invalid_role', 'rate_limited', 'unauthorized']);
+        response.writeHead(status, { ...securityHeaders, 'content-type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ error: allowed.has(error.message) ? error.message : 'invalid_message' }));
+      });
+      return;
+    }
+    response.writeHead(404, securityHeaders); response.end();
+  }
+
   let server;
   if (proxyMode) {
-    server = http.createServer((request, response) => {
-      response.writeHead(404, { 'cache-control': 'no-store' }); response.end();
-    });
+    server = http.createServer(handleHttp);
   } else {
     // 自签或 CA 证书均可；TLS 仍验证客户端私钥持有，应用再以预登记叶证书指纹或 2FA 首次入网授权。
     const key = privateMaterial(config.key, 65536, 'invalid_tls_key');
     try {
-      server = https.createServer({ cert, key, requestCert: true, rejectUnauthorized: false, minVersion: 'TLSv1.2', handshakeTimeout: 10000 }, (request, response) => {
-        response.writeHead(404, { 'cache-control': 'no-store' }); response.end();
-      });
+      server = https.createServer({ cert, key, requestCert: true, rejectUnauthorized: false, minVersion: 'TLSv1.2', handshakeTimeout: 10000 }, handleHttp);
     } finally { key.fill(0); }
     server.on('tlsClientError', (error) => { if (process.env.RELAY_DEBUG_TLS === '1') process.stderr.write(`TLS 握手失败：${error.code ?? 'unknown'}\n`); });
   }
@@ -329,6 +429,20 @@ async function createServer(config) {
             data = { elevated: true, owner: verified.account, method: verified.method, expiresAt: Math.floor(elevatedUntil / 1000) };
             break;
           }
+          case 'device.join.approve': {
+            if (!joinRequests || !accounts) throw new Error('join_unavailable');
+            const owner = directory.ownerOf(id);
+            if (admin || !owner || directory.devices.get(id)?.role !== 'controller' || !accounts.isEnabled(owner)) {
+              throw new Error('forbidden');
+            }
+            data = await joinRequests.approve({
+              requestId: message.requestId,
+              code: message.code,
+              account: owner,
+              issueEnrollToken: params => accounts.issueEnrollToken(params)
+            });
+            break;
+          }
           case 'device.list': data = directory.visible(id, online, endpoints, { includeOwned: Boolean(actorOwner), reverseHosts: rendezvous?.hosts, gateways }); break;
           case 'device.ping': data = { online: true }; break;
           case 'device.connection.grant':
@@ -358,12 +472,23 @@ async function createServer(config) {
             endpoints.delete(data.previous);
             gateways.delete(data.previous);
             break;
-          case 'device.remove':
-            if (!admin && !actorOwner) throw new Error('forbidden');
-            data = await directory.remove(message.deviceId, { actorOwner });
+          case 'device.remove': {
+            let removeOwner = actorOwner;
+            if (!admin && !removeOwner) {
+              const caller = directory.devices.get(id);
+              // 允许同账号启用中的控制端直接清理本账号下其他设备（如离线/废弃宿主机），不含自身且严禁跨账号。
+              if (caller?.role === 'controller' && caller.owner && (!accounts || accounts.isEnabled(caller.owner))) {
+                const targetId = fingerprint(message.deviceId);
+                if (targetId === id) throw new Error('forbidden');
+                removeOwner = caller.owner;
+              }
+            }
+            if (!admin && !removeOwner) throw new Error('forbidden');
+            data = await directory.remove(message.deviceId, { actorOwner: removeOwner });
             rendezvous?.revoke(data.id); watch?.revoke(data.id); builtinTurn?.revoke({ identity: data.id });
             online.get(data.id)?.close(1008, 'revoked');
             online.delete(data.id); endpoints.delete(data.id); gateways.delete(data.id); break;
+          }
           case 'device.permission.set':
             if (!admin && !actorOwner) throw new Error('forbidden');
             data = await directory.permission(message, { actorOwner });
@@ -383,7 +508,7 @@ async function createServer(config) {
         if (ws.bufferedAmount + Buffer.byteLength(response) > 524288) { ws.close(1008, 'queue_limit'); return; }
         ws.send(response);
       }).catch((error) => {
-        const allowed = new Set(['invalid_message', 'invalid_fingerprint', 'invalid_name', 'invalid_role', 'role_change_requires_removal', 'device_not_found', 'invalid_permission', 'invalid_endpoint', 'unauthorized', 'forbidden', 'unknown_type', 'grant_unavailable', 'access_denied', 'invalid_challenge', 'rate_limited', 'identity_in_use', 'auth_failed', 'auth_unavailable', 'invalid_account']);
+        const allowed = new Set(['invalid_message', 'invalid_fingerprint', 'invalid_name', 'invalid_role', 'role_change_requires_removal', 'device_not_found', 'invalid_permission', 'invalid_endpoint', 'unauthorized', 'forbidden', 'unknown_type', 'grant_unavailable', 'access_denied', 'invalid_challenge', 'rate_limited', 'identity_in_use', 'auth_failed', 'auth_unavailable', 'invalid_account', 'join_not_found', 'join_code_mismatch', 'join_unavailable']);
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'device.error', error: allowed.has(error.message) ? error.message : 'internal_error' }));
       }).finally(() => { pending--; });
     });

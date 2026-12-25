@@ -121,3 +121,38 @@ TLS 连接 = 客户端使用证书完成 TLS 私钥持有证明 → 计算客户
   → 仅保存在运行期内存 Map（宿主离线或换证/移除自动清除）
   → device.list 仅对同账号且具备有效 original.control 授权的控制端返回 reverseOnline: boolean 与 gateway: { name, port, fingerprint }
 ```
+
+## 2026-12-24：浏览器链接申请与已绑定移动 APK 扫码审批
+
+```text
+申请单管理 JoinRequestStore（纯内存，不落盘） =
+  仅当 --allow-enroll enabled 且加载 auth-accounts 时启用，否则 HTTP/WSS 均拒绝
+  create(role, name, clientIp, relayUrl, pin, stun) →
+    校验 IP 创建频控（10 次/60s）与全局待审上限（64 条）→ 校验 role ∈ {controller, host} 与安全 name
+    → 生成 32 位 hex requestId、32 字节 pollSecret、4 位随机确认码 code、3 分钟过期
+    → 构造 approveUri = aasc-approve://v1?relay=...&req=...&role=...&name=...（严禁在二维码内附带 4 位 code，code 仅展示在申请页屏幕供手机审批端手动输入防钓鱼）
+    → 使用 qr-terminal.cjs 渲染零依赖 approveQrSvg 与 approveQrGrid 返回
+
+  approve(requestId, code, account, issueEnrollToken) →
+    仅允许 /devices mTLS 连接上已登记、role == controller 且账号启用的设备调用 device.join.approve
+    → 查找未过期 pending 申请单 → 恒定时间比对 4 位 code（累计错 3 次立即删除申请单防爆破）
+    → 调用 AccountStore.issueEnrollToken({ account, role, ttlSeconds: 300 }) 生成标准一次性绑定令牌
+    → 构造 bindUri = aasc-bind://v1?...，标记状态 approved（最多保留 120 秒待取回）
+
+  status(requestId, pollSecret, clientIp) →
+    校验 IP 轮询频控（60 次/60s）与 timingSafeEqual(pollSecret)
+    → expired 返回 expired；pending 返回 pending + 剩余秒数
+    → approved 时立即删除申请单（单次取回）并返回 bindUri + bindQrSvg + bindQrGrid + 可选 grantPubPem（由 grantKey 派生的只读 SPKI 公钥 PEM，绝不含私钥）
+
+同账号控制端删除设备 device.remove（2026-12-25） =
+  /devices mTLS 收到 { type: "device.remove", id, deviceId } →
+    若 admin → 直接按 directory.remove(deviceId) 删除
+    否则若已 2FA 提权（actorOwner）→ 允许删除同账号任意设备
+    否则若调用方为已登记、role == controller、所属账号启用，且 targetId != callerId → 以 caller.owner 作为 actorOwner 调用 directory.remove(deviceId)（跨账号或 host 调用一律 forbidden）
+    删除后立即撤销 rendezvous / watch / builtinTurn 并关闭目标在线 WSS（1008 revoked）
+
+HTTP 路由（仅 allowEnroll 启用时挂载，响应统一 Cache-Control: no-store 与严苛 CSP） =
+  GET  {basePath}/join        → 零外链静态 HTML 申请页（选角色/填名称 → 展审批二维码与 4 位确认码 → 轮询展示一次性绑定码与宿主命令）
+  POST {basePath}/join/create → 校验 JSON <= 1 KiB → 依请求 Host 推导 relayUrl/pin/stun（域名用 ca；纯 IP 在反代模式下优先读取 --public-ip-pin-file 64 位指纹）→ 调用 create
+  POST {basePath}/join/status → 校验 JSON <= 1 KiB → 调用 status
+```

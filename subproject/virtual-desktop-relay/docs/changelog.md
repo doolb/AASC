@@ -1,5 +1,17 @@
 # 变更记录
 
+### Phase 3.5：浏览器 `/join` 申请页与已绑定手机扫码审批入网
+
+- ✅ [2026-12-25] `/join/status` 审批通过响应自动附带只读 `grantPubPem` 公钥（供宿主机零命令行自动绑定），并放行同账号已绑定 `controller` 通过 `/devices` `device.remove` 直接移除同账号下其他设备（如离线宿主机）。
+  - 改动：`src/server.cjs`、`tests/join-requests.test.cjs`、`docs/{design/public-relay-2fa-isolation.md,spec/device-identity-and-authorization.md}`。
+  - 验证：本机与 `c.aasc.us`（Node v18.20.4）`npm test` 均 24/24 通过（覆盖 `grantPubPem` 下发、同账号 `controller` 删除 `host` 成功、禁止删自身/跨账号/由 `host` 删除）；已部署至 `c.aasc.us` 并重启服务（PID `1850103`）。
+- ✅ [2026-12-24] 强化审批二维码防钓鱼安全：`join-requests.cjs` 生成的 `aasc-approve://v1?...` 不再内嵌 4 位确认码（4 位确认码仅展示在新设备屏幕供手机端手动输入）。
+  - 改动：`src/join-requests.cjs`、`tests/join-requests.test.cjs`、`docs/spec/device-identity-and-authorization.md`。
+  - 验证：本机与 `c.aasc.us`（Node v18.20.4）`npm test` 均 24/24 通过；已更新部署并重启公网 Relay（PID `1845982`），实测 `POST /vd-relay/join/create` 返回的 `approveUri` 不含 `code=`。
+- ✅ [2026-12-24] 新增公网 Relay 浏览器自助申请页与已绑定手机 mTLS 扫码审批入网闭环，无需再为每台新设备登录服务器终端执行 CLI；新增可选 `--public-ip-pin-file` 参数，使同域名 443 反代与纯 IP 443 虚拟主机均可正确生成 `aasc-bind://v1?...` 指纹。
+  - 改动：`src/qr-terminal.cjs`（新增零依赖 `renderQrSvg` 与 `renderQrGrid`）、`src/join-requests.cjs`（纯内存申请单 `JoinRequestStore`，含 3 分钟 TTL、4 位防钓鱼确认码、错 3 次作废、IP 频控、64 条待审上限、单次取回与零外链 HTML `/join` 申请页）、`src/server.cjs`（`allowEnroll && accounts` 下挂载 `GET {basePath}/join`、`POST {basePath}/join/create`、`POST {basePath}/join/status`，严格 CSP + `no-store`，新增 `--public-ip-pin-file`，并在 `/devices` mTLS WSS 新增仅限已绑定 `controller` 角色调用的 `device.join.approve`）、`tests/join-requests.test.cjs` 及 `docs/{design/public-relay-2fa-isolation.md,spec/device-identity-and-authorization.md,task/2026-12-24_浏览器申请与手机扫码审批入网.md,todo.md}`。
+  - 验证：本机与公网机 `c.aasc.us`（Node v18.20.4）执行 `npm test` 均 24/24 通过，0 失败 0 跳过；已部署至 `c.aasc.us:~/vd-relay-service/` 并重启服务（PID `1845577`，附 `--public-ip-pin-file ./data/ip443.fp`），实测 `GET /vd-relay/join` 返回 HTTP 200、`POST /vd-relay/join/create` 在域名（`c.aasc.us`）与纯 IP（`120.79.245.103`）下均正常返回审批码与二维码点阵。
+
 ### Phase 3：一次性扫码绑定令牌与宿主网关元数据发现
 
 - ✅ [2026-12-21] 修复内置 TURN 服务器 [turn-server.cjs](../src/turn-server.cjs) 误拒 RFC 5766 §9.1 `CreatePermission` 携带 `port=0` 导致 SIPSorcery TURN 中继无法建立转发权限的问题；并在 `c.aasc.us` 配置 Apache 默认 IP 443 虚拟主机（`000-ip-ssl.conf` + 10 年期 `SAN=IP:120.79.245.103` 证书，绕开国内未备案域名 SNI 拦截）与快捷脚本 `~/vd-relay-service/bind-qr.sh`，`start-public.sh` 改用 `--turn-url turn:120.79.245.103:443?transport=udp`。

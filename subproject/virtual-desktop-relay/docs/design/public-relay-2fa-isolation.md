@@ -85,6 +85,18 @@ flowchart LR
 - **双维度防爆破**：按 `clientIp` 与 `account` 两个维度独立计数，15 分钟窗口内连续失败 5 次则对应维度锁定 15 分钟并返回 `rate_limited`（防止刷爆账号 B 导致账号 A 被误锁）。
 - **防 TOTP 重放**：校验允许 `[-1, 0, +1]` 共三个 30 秒时间窗以容忍轻微时钟漂移；通过后在内存中登记 `${account}:${matchedStep}:${code}`（保留 90 秒自动清理），同一时间窗内重复提交同一动态码一律拒绝。
 
+### 3.4 浏览器链接申请 + 已绑定移动 APK 扫码审批（简化后续设备加入）
+
+首个移动 APK 通过 `account:bind-qr` 或 2FA 完成绑定并持有本机 mTLS 设备证书后，后续任意新设备（WPF 客户端、新宿主机或另一台手机）无需再登录服务器终端即可安全入网：
+1. **浏览器申请页（`GET {basePath}/join`）与轻量内存申请 API（`POST {basePath}/join/create`、`POST {basePath}/join/status`）**：
+   - 仅在 `--allow-enroll enabled` 且加载有效 `auth-accounts.json` 时启用；关闭时返回 `404`。
+   - 新设备通过浏览器页面或 WPF 客户端提交角色（`controller` / `host`）与设备名，Relay 在内存创建 3 分钟有效的短命申请单（`requestId`、`pollSecret` 与 4 位防钓鱼确认码 `code`，按 IP 限流与待审总数封顶 64 条，不落盘），返回审批二维码 `aasc-approve://v1?relay=...&req=...&role=...&name=...&code=...`（附带零依赖 SVG 与布尔矩阵）。
+2. **已绑定控制端 mTLS 审批（`/devices` WSS：`device.join.approve`）**：
+   - 手机 APK 扫描审批二维码后弹窗确认角色（宿主角色突出警示）、设备名与 4 位确认码，经既有 mTLS `/devices` 发送 `device.join.approve(requestId, code)`。
+   - Relay 严格校验审批方必须是已登记、角色为 `controller` 且所属账号启用的设备（禁止宿主机或未绑定/停用设备代审）；核对 4 位确认码（恒定时间比对，连续错 3 次立即作废申请单）后，复用 `AccountStore.issueEnrollToken` 为同账号签发单次 5 分钟 `enroll-token`，生成标准 `aasc-bind://v1?...`。
+3. **一次性取回与入网**：
+   - 申请端凭 `requestId + pollSecret` 轮询 `/join/status`，审批通过后一次性取回 `bindUri`（含绑定二维码及宿主机一键命令）并立即销毁申请单，再走既有 `/enroll` mTLS 完成设备证书入网。全程不传输、不保存账号口令或 2FA 密钥。
+
 ---
 
 ## 4. 多账号目录隔离模型（Directory v5）
@@ -196,4 +208,5 @@ sequenceDiagram
 - **一次性扫码绑定令牌（`account:bind-qr`）**：仅由服务器本机 CLI 在核验账号口令后签发，生成 32 字节随机令牌，仅将 SHA-256 摘要、所属账号、允许角色（`controller`/`host`）与 5 分钟过期时间原子写入同目录 `enroll-tokens.json`（`0600`），在终端渲染仅包含 `aasc-bind://v1?relay=...&pin=...&stun=...&token=...` 的二维码；**绝不将口令或永久 TOTP 密钥放入二维码**。设备通过 `/enroll` 出示本机 mTLS 证书与 `enrollToken` 时原子核验并一次性销毁令牌。
 - **宿主只读网关元数据发现**：宿主通过 mTLS 连上 `/devices` 或 `/rendezvous/host` 时上报本机网关的只读描述 `{ name, port, fingerprint }`；`device.list` 仅对同账号且具备 `original.control` 权限的控制端返回 `reverseOnline` 与 `gateway`，避免客户端手工抄写 64 位指纹与网关端口。
 - **客户端独立「连接公网」页签**：Android APK（底部 3 页签 `设备 | 连接公网 | 远控`）与 Windows WPF 均新增独立「连接公网」页签；启动 App 不产生公网请求，**切入该页签时自动检查本机自动生成的证书与绑定状态**——未绑定时提供「扫码绑定本机」（点击时才申请相机权限并用 `ZXing.Net` 识别 `aasc-bind://v1?...`）、「粘贴绑定码」与手工 2FA 绑定；已绑定时自动拉取同账号公网电脑列表，点一下即可自动填充参数并拉起反向 UDP 聚合连接。
-- **宿主动态信任 Relay 授权控制端**：`OriginalGatewayService` 与 `OriginalTlsGateway` 在**同时配置** `relayGrantPublicKeyFile` 与 `relayWatchFile` 时，允许 `controllerFingerprints` 填 `"relay"`，无需每新增一台手机就手动修改 Windows 宿主白名单；提供 `BrowserMedia --setup-relay` 一键生成宿主/网关证书、完成 2FA 或绑定码入网并写出配置文件。
+- **宿主动态信任 Relay 授权控制端**：`OriginalGatewayService` 与 `OriginalTlsGateway` 在**同时配置** `relayGrantPublicKeyFile` 与 `relayWatchFile` 时，允许 `controllerFingerprints` 填 `"relay"`，无需每新增一台手机就手动修改 Windows 宿主白名单；提供 `BrowserMedia --setup-relay` 与 `--bind-relay-web`（由宿主托盘右键一键拉起本机回环临时绑定网页，`/join/status` 审批通过时同时返回只读 `grantPubPem` 公钥）完成零命令行入网。
+- **同账号控制端直接移除设备（`device.remove`）**：允许同账号启用中的 `controller` 设备经 mTLS 直接删除本账号下的其他设备（不含自身，跨账号或 `host` 调用仍一律 `forbidden`），服务端同步撤销该设备在线连接、反向通道、授权监听与内置 TURN 中转分配，便于在客户端一键清理离线/废弃宿主机记录。
