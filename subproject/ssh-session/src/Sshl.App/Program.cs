@@ -272,18 +272,20 @@ namespace SshSession.Client
                         return ExecuteOneShotCommand(client, opts, Console.Out, Console.Error);
                     }
 
-                    ConsoleShellHost shellHost = new ConsoleShellHost(client);
-                    bool autoAttachShell = (loadedFromLocalSession || opts.ForceShellMode) && !opts.ManagementCommandMode;
-                    if (autoAttachShell)
+                    using (ConsoleShellHost shellHost = new ConsoleShellHost(client))
                     {
-                        if (!shellHost.OpenAndAttachShell(opts.TargetId))
+                        bool autoAttachShell = (loadedFromLocalSession || opts.ForceShellMode) && !opts.ManagementCommandMode;
+                        if (autoAttachShell)
                         {
-                            return 1;
+                            if (!shellHost.OpenAndAttachShell(opts.TargetId, true))
+                            {
+                                return 1;
+                            }
                         }
-                    }
 
-                    shellHost.RunInteractiveLoop();
-                    return 0;
+                        shellHost.RunInteractiveLoop();
+                        return 0;
+                    }
                 }
             }
             catch (Exception ex)

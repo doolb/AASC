@@ -194,13 +194,16 @@ subproject/ssh-session/
   - `close <sessionId>`：关闭指定会话。
   - `ping`：发送一次 `heartbeat` 并显示 RTT。
   - `quit` / `exit`：清理本地活动会话并优雅断开控制连接。
-- **交互式 Shell 模式**：
-  - 将控制台输入通过 `shell.write` 发送至 `sshld`，并在独立接收线程实时将 `shell.data` 输出到标准输出。
-  - 支持行首转义命令控制会话：
-    - `~.`：退出当前交互式视图返回 `sshl>` 命令模式。
-    - `~c`：发送 `session.close` 关闭当前远程会话并返回命令模式。
-    - `~r <cols> <rows>` 或 `~r`（读取 `Console.WindowWidth` / `Console.WindowHeight`）：发送 `shell.resize`。
+- **交互式 Shell 模式（Raw + VT100 终端直通，对齐 OpenSSH 体验）**：
+  - 进入交互式 Shell 时通过 Win32 Console API（`NativeConsoleTerminal`）自动切换为 **Raw + VT100 模式**：关闭本地行缓冲、本地回显与 `Ctrl+C` 信号拦截，开启 `ENABLE_VIRTUAL_TERMINAL_INPUT` 与 `ENABLE_VIRTUAL_TERMINAL_PROCESSING`（支持 UTF-8、`Tab` 补全、上下左右方向键、`Ctrl+C`/`Ctrl+D`/`Ctrl+Z`、`vim`/`top`/`less`/`tmux` 等全屏 TUI 程序）；退出或切回命令模式时自动恢复原控制台模式。
+  - 若标准输入为管道/重定向（非真实控制台）或旧版 Windows 不支持 VT 输入，自动平滑回退，不破坏脚本与自动化测试兼容性。
+  - 后台监听控制台窗口尺寸变化（`Console.WindowWidth` / `Console.WindowHeight`），自动触发 `shell.resize` 同步至远端 PTY。
+  - 支持与 OpenSSH 一致的回车后转义序列（映射表分发）：
+    - `~.`：关闭当前会话（直连模式下直接退出 `sshl`，`--cmd` 模式下返回 `sshl>` 命令模式）。
+    - `~m`：切回 `sshl>` 管理命令模式，当前远程会话继续在后台运行。
+    - `~c`：发送 `session.close` 关闭当前远程会话。
     - `~~`：发送字面量 `~`。
+  - 直连 Shell 模式（`sshl <端口>`，非 `--cmd`）下不输出多余横幅提示，远端 Shell 结束（`exit` / `Ctrl+D`）或控制连接断开时通过 `CancelIoEx` 立即唤醒输入读取并干净退出 `sshl`。
 
 ## 7. 安全设计汇总
 

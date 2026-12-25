@@ -2,6 +2,17 @@
 
 ### 核心实现与测试
 
+- ✅ [2026-12-25] 修复 ConPTY 交互式 Shell 无输出（黑屏无提示符）问题，并提前激活客户端 Raw + VT100 模式。
+  - 修改 `src/SshAdapter/NativeProcessSupport.cs`：新增 `BuildConPtyCreationFlags`，在 `ConPtyProcess.Start` 的 `CreateProcessW` 标志中移除 `CREATE_NO_WINDOW`（仅保留 `EXTENDED_STARTUPINFO_PRESENT` 及按需 `CREATE_UNICODE_ENVIRONMENT`），修复子进程无法连接伪控制台导致 0 字节输出的问题。
+  - 修改 `src/Sshl.App/ConsoleUi/ConsoleShellHost.cs`：直连交互式 Shell 时在 `session.open` 前提前进入 Raw + VT100 模式（失败时自动恢复），确保远端首批提示符与 ANSI 序列到达时终端已就绪。
+  - 在 `tests/SshSession.Tests/Program.cs` 补充 ConPTY 创建标志校验，使用本机 `csc.exe` 全量 Release 编译 0 警告 0 错误，`SshSession.Tests.exe` 13/13 PASS；同步更新 `docs/spec/ssh-session.md`。
+- ✅ [2026-12-25] 将 `sshl` 交互式 Shell 升级为 Raw + VT100 原始终端模式，交互体验对齐普通 OpenSSH 客户端。
+  - 新增 `src/Sshl.App/ConsoleUi/NativeConsoleTerminal.cs`（Win32 Raw + VT100 控制台模式封装、`CancelIoEx` 退出唤醒与 `EscapeSequenceFilter` 回车后转义过滤器，零第三方依赖，退出自动恢复原控制台模式与代码页）。
+  - 修改 `src/Sshl.App/ConsoleUi/ConsoleShellHost.cs`、`src/Sshl.App/Program.cs`：由行缓冲 `Console.ReadLine()` 改为实时逐键/VT100 字节透传（支持 `Tab` 补全、方向键、`Ctrl+C`/`Ctrl+D`、`vim`/`top`/`less` 等全屏 TUI、无双重回显）；后台自动监听窗口尺寸变化并同步 `shell.resize`；直连 Shell 模式（`sshl <端口>`）去掉多余开场提示并在远端 Shell 结束或断连时自动退出 `sshl`；支持 OpenSSH 风格回车后 `~.`（断开）、`~m`（切回 `sshl>` 命令模式）、`~c`（关闭会话）、`~~`（字面 `~`）。
+  - 新增 `tests/SshSession.Tests/Program.cs` 第 13 类测试，使用本机 `csc.exe` 全量 Release 编译 0 警告 0 错误，`SshSession.Tests.exe` 13/13 PASS；同步更新 `docs/design/ssh-session.md`、`docs/spec/ssh-session.md` 与 `README.md`。
+- ✅ [2026-12-25] 使用本机 `.NET Framework 4.0` 编译器（`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` 4.8.9221.0）完成全量 Release 编译与自动化测试验证（纯构建，无代码变更）。
+  - 编译产物：`src/Shared.Contracts/bin/Release/net40/Shared.Contracts.dll`、`src/SshAdapter/bin/Release/net40/SshAdapter.dll`、`src/Sshld.Server/bin/Release/net40/sshld.exe`、`src/Sshl.App/bin/Release/net40/sshl.exe`、`tests/SshSession.Tests/bin/Release/net40/SshSession.Tests.exe`（在各项目 `obj/Release/net40/Net40AssemblyAttributes.cs` 注入标准 `TargetFrameworkAttribute(".NETFramework,Version=v4.0")`）。
+  - 验证结果：5 个工程全部 0 警告 0 错误编译通过，`SshSession.Tests.exe` 12/12 PASS（临时测试证书已自动清理）。
 - ✅ [2026-12-25] 本机极简快速启动模式默认放开服务端显式指定的环回目标（如 `as@localhost`）。
   - 修改 `src/Sshld.Server/Config/QuickStartOptions.cs`、`src/Sshld.Server/Program.cs`：`QuickStartOptions.AllowLoopback` 默认改为 `true`（新增可选 `--deny-loopback`，仍拦截 `169.254.0.0/16` 等云元数据网段；`--config` 多目标模式默认保持禁止环回）。
   - 修改 `tests/SshSession.Tests/Program.cs` 并验证 `dotnet build -c Release` 0 警告 0 错误、`SshSession.Tests.exe` 12/12 PASS；同步更新 `docs/design/ssh-session.md`、`docs/spec/ssh-session.md`、`docs/task/20261225_ssh会话管理程序设计.md` 与 `README.md`。

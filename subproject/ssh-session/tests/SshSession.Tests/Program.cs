@@ -9,6 +9,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
+using SshSession.Client.ConsoleUi;
 using SshSession.Client.Transport;
 using SshSession.Server.Config;
 using SshSession.Server.Security;
@@ -54,7 +55,8 @@ namespace SshSession.Tests
                 new KeyValuePair<string, Action>("09. 控制端断开与心跳超时后的 SSH 会话清理测试", Test09_DisconnectAndHeartbeatCleanup),
                 new KeyValuePair<string, Action>("10. 日志脱敏与 DPAPI / 显式开发模式凭据测试", Test10_LogRedactionAndCredentialStore),
                 new KeyValuePair<string, Action>("11. .NET Framework 4.0 目标校验与 Sshl.App 依赖隔离测试", Test11_Net40AndAssemblyIsolation),
-                new KeyValuePair<string, Action>("12. 本机极简模式前置登录门禁、DPAPI 免登连接与类 ssh 参数测试", Test12_QuickStartPreLoginAndSshLikeCli)
+                new KeyValuePair<string, Action>("12. 本机极简模式前置登录门禁、DPAPI 免登连接与类 ssh 参数测试", Test12_QuickStartPreLoginAndSshLikeCli),
+                new KeyValuePair<string, Action>("13. 原始终端 VT 透传与 OpenSSH 风格转义序列测试", Test13_RawTerminalEscapeFilter)
             };
 
             int passed = 0;
@@ -985,6 +987,52 @@ namespace SshSession.Tests
             {
                 try { if (Directory.Exists(stateDir)) Directory.Delete(stateDir, true); } catch { }
             }
+        }
+
+        private static void Test13_RawTerminalEscapeFilter()
+        {
+            EscapeSequenceFilter filter = new EscapeSequenceFilter();
+
+            // 1. 行中普通命令（含 cd ~、方向键 VT 序列、Ctrl+C、Tab）必须原样透传，不误触转义
+            EscapeFilterResult r1 = filter.Process("cd ~/\x1b[A\x03\t");
+            AssertEqual("cd ~/\x1b[A\x03\t", r1.DataToSend, "行中波浪号、VT 方向键、Ctrl+C 和 Tab 必须原样透传");
+            AssertEqual(ShellEscapeAction.None, r1.Action, "行中不应触发任何转义动作");
+
+            // 2. 回车后的 ~. 应跨分片识别为 Disconnect
+            EscapeFilterResult r2 = filter.Process("\r");
+            AssertEqual("\r", r2.DataToSend, "回车应透传");
+            AssertEqual(ShellEscapeAction.None, r2.Action, "单独回车不触发转义");
+
+            EscapeFilterResult r3 = filter.Process("~");
+            AssertEqual(string.Empty, r3.DataToSend, "行首 '~' 应暂存等待下一字符");
+            AssertEqual(ShellEscapeAction.None, r3.Action, "单独 '~' 尚不触发动作");
+
+            EscapeFilterResult r4 = filter.Process(".");
+            AssertEqual(string.Empty, r4.DataToSend, "'~.' 不应向远端发送字符");
+            AssertEqual(ShellEscapeAction.Disconnect, r4.Action, "'~.' 应触发 Disconnect");
+
+            // 3. 回车后的 ~m 切回命令模式，~c 关闭会话
+            filter.Reset();
+            EscapeFilterResult r5 = filter.Process("~m");
+            AssertEqual(ShellEscapeAction.DetachToCommandMode, r5.Action, "行首 '~m' 应切回命令模式");
+
+            filter.Reset();
+            EscapeFilterResult r6 = filter.Process("~c");
+            AssertEqual(ShellEscapeAction.CloseSession, r6.Action, "行首 '~c' 应触发关闭会话");
+
+            // 4. ~~ 发送单个字面 '~'，~x（未定义）还原发送 "~x"
+            filter.Reset();
+            EscapeFilterResult r7 = filter.Process("~~abc\n~x");
+            AssertEqual("~abc\n~x", r7.DataToSend, "'~~' 应发送单个 '~'，未定义 '~x' 应原样发送");
+            AssertEqual(ShellEscapeAction.None, r7.Action, "字面 '~' 与未定义序列不触发控制动作");
+
+            // 5. 验证 ConPTY 创建标志禁止包含 CREATE_NO_WINDOW (0x08000000)，避免子进程输出为 0 字节
+            uint flagsNoEnv = NativeProcessSupport.BuildConPtyCreationFlags(false);
+            uint flagsWithEnv = NativeProcessSupport.BuildConPtyCreationFlags(true);
+            AssertTrue((flagsNoEnv & 0x00080000u) != 0, "ConPTY 创建标志必须包含 EXTENDED_STARTUPINFO_PRESENT");
+            AssertTrue((flagsNoEnv & 0x08000000u) == 0, "ConPTY 创建标志严禁包含 CREATE_NO_WINDOW");
+            AssertTrue((flagsWithEnv & 0x00000400u) != 0, "带扩展环境变量时必须包含 CREATE_UNICODE_ENVIRONMENT");
+            AssertTrue((flagsWithEnv & 0x08000000u) == 0, "带扩展环境变量时同样严禁包含 CREATE_NO_WINDOW");
         }
 
         private static void AssertDoesNotReference(Assembly asm, string forbiddenName)

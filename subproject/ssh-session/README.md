@@ -24,7 +24,7 @@ sshld.exe 22443 -P 22 root@192.168.1.10
 ### 终端 2：运行应用端 `sshl`（无需手工登录，参数与 `ssh` 一致）
 
 ```powershell
-sshl.exe 22443                         # 直接进入交互式 Shell（行首 ~. 切回命令模式，~c 关闭，~r 调整窗口）
+sshl.exe 22443                         # 直接进入 Raw + VT100 交互式 Shell（支持 Tab/方向键/Ctrl+C/vim/自动缩放；回车后 ~. 断开，~m 切回命令模式）
 sshl.exe -p 22443                      # 同上
 sshl.exe 22443 uname -a                # 直接执行单次远程命令并透传远端退出码
 sshl.exe -p 22443 -T ls -la /tmp       # 命令后的参数（如 -la）原样作为结构化参数透传

@@ -77,7 +77,7 @@
             打开 exec 会话(targetId) -> 发送 exec.request(program, arguments, cwd, timeoutMs)
             流式输出 stdout/stderr -> 关闭会话 -> 返回远端 exitCode 退出
         - 直进交互式 Shell 模式（快速模式且未指定 --cmd）：
-            打开 shell 会话(targetId, cols, rows) -> 直接附着进入交互式 Shell 终端循环
+            提前切入 Raw + VT100 控制台模式（失败则恢复原模式） -> 打开 shell 会话(targetId, cols, rows) -> 直接附着进入交互式 Shell 终端循环
         - 交互管理命令模式（--cmd 或传统完整参数模式）：
             进入 sshl> 命令循环（ConsoleCommandDispatcher 映射分发）
     退出时在 finally 中关闭活动会话并释放 TLS 连接
@@ -258,6 +258,8 @@ CliSshCommandBuilder.BuildBaseArgs(request, pinnedKnownHostsPath, identityFilePa
 CliSshSessionHandle.StartShell(columns, rows)
     如果 ConPtyNative.IsSupported()
         创建 ConPTY (CreatePseudoConsole(columns, rows))
+        // 注意：ConPTY 模式下 CreateProcessW 仅传 EXTENDED_STARTUPINFO_PRESENT（及按需 CREATE_UNICODE_ENVIRONMENT），
+        // 严禁传入 CREATE_NO_WINDOW，否则子进程无法附着到伪控制台导致 0 字节输出
         使用 CreateProcessW + PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 启动 ssh.exe（UseShellExecute = false）
         将子进程加入 Windows JobObject（KILL_ON_JOB_CLOSE）
     否则
@@ -382,30 +384,64 @@ LogRedactor.Redact(fields)
 ## 9. 纯控制台 `sshl` 交互流程
 
 ```text
-SshlConsoleLoop(client)
-    mode = CommandMode
-    activeSessionId = null
-    while !exitRequested
-        如果 mode == CommandMode
+EscapeSequenceFilter（OpenSSH 风格回车后转义，Dictionary<char, EscapeAction> 分发）
+    状态: atLineStart = true, pendingTilde = false
+    Process(chunk):
+        对每个字符 ch:
+            如果 pendingTilde:
+                pendingTilde = false
+                如果 EscapeActions.TryGetValue(ch, out action):
+                    触发对应控制动作（'.' -> Disconnect, 'm' -> DetachToCommandMode, 'c' -> CloseSession）
+                否则如果 ch == '~':
+                    追加字面 '~'
+                否则:
+                    追加 '~' 与 ch
+                更新 atLineStart = (ch == '\r' || ch == '\n')
+                继续
+            如果 atLineStart && ch == '~':
+                pendingTilde = true
+                atLineStart = false
+                继续
+            追加 ch 到待发送缓冲
+            atLineStart = (ch == '\r' || ch == '\n')
+
+NativeConsoleTerminal（Win32 Raw + VT100 控制台封装，仅限 Sshl.App）
+    EnterRawMode():
+        若 stdin/stdout 为真实控制台:
+            保存原 inMode / outMode
+            输出端启用 ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            输入端清除 ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_QUICK_EDIT_MODE，启用 ENABLE_VIRTUAL_TERMINAL_INPUT
+    ExitRawMode():
+        在 finally 中恢复原 inMode / outMode
+    ReadInputUtf8(buffer):
+        VT 控制台模式使用 ReadFile(hStdin) 直接读取 UTF-8/VT100 原始字节序列；不支持 VT 输入时回退 Console.ReadKey(true) 映射 ANSI 序列；重定向输入时读取 stdin 流
+    CancelPendingRead():
+        调用 CancelIoEx(hStdin, IntPtr.Zero) 立即唤醒阻塞中的控制台读取，保证远端退出时毫秒级退出 sshl
+
+SshlConsoleLoop(client, directShellExitOnClose)
+    while !exitRequested && client.IsConnected
+        如果 activeSessionId == null:
             读取一行命令 -> 解析命令名与参数 -> 从 ConsoleCommandDispatcher 查找处理器执行
-            - "list": 调用 client.ListSessions() 并打印目标与会话表格
-            - "open <targetId> [shell|exec] [cols] [rows]": 调用 client.OpenSession()；若 mode == shell 则切换至 ShellMode
-            - "exec <sessionId> <program> [args...]": 发送结构化 exec.request 并打印流式输出与退出码
-            - "resize <sessionId> <cols> <rows>": 发送 shell.resize
-            - "close <sessionId>": 发送 session.close
-        如果 mode == ShellMode
-            读取控制台输入
-            若输入为转义指令:
-                "~." -> 切回 CommandMode
-                "~c" -> 发送 session.close(activeSessionId) 并切回 CommandMode
-                "~r [cols rows]" -> 取参数或 Console.WindowWidth/Height 发送 shell.resize
-                "~~" -> 发送字面量 "~"
-            否则:
-                发送 shell.write(activeSessionId, input)
+            - "list" / "open" / "attach" / "exec" / "resize" / "close" / "ping" / "quit"
+        否则（ShellMode）:
+            terminal.EnterRawMode()
+            启动窗口尺寸监听线程（检测 WindowWidth/WindowHeight 变化自动调用 client.ResizeShell）
+            try
+                while activeSessionId != null && !exitRequested && client.IsConnected
+                    text = terminal.ReadInputUtf8()
+                    如果 text == null（EOF 或被远端退出唤醒）: 跳出
+                    result = escapeFilter.Process(text)
+                    如果 result.DataToSend 非空:
+                        client.WriteShell(activeSessionId, result.DataToSend)
+                    根据 result.Action 执行 Disconnect / DetachToCommandMode / CloseSession
+            finally
+                停止窗口尺寸监听线程
+                terminal.ExitRawMode()
     后台事件接收回调:
-        收到 shell.data -> 校验 streamId 对应的 expectedSequence == sequence -> 写入标准输出；若 isFinal == true 则提示会话结束并回到 CommandMode
+        收到 shell.data -> 校验 streamId 对应的 expectedSequence == sequence -> 写入终端输出；若 isFinal == true:
+            清除 activeSessionId；若 directShellExitOnClose == true 则置 exitRequested = true 并调用 terminal.CancelPendingRead()
         收到 exec.result(event) -> 校验 sequence -> 输出到 stdout/stderr
-        收到 session.close(event) / error(event) -> 打印状态提示并更新本地会话表
+        收到 session.close(event) / Disconnected -> 若为直连模式置 exitRequested = true 并唤醒输入退出
 ```
 
 ## 10. .NET Framework 4.0 实现约束与测试伪代码
