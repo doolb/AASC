@@ -69,9 +69,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }catch(FileNotFoundException){return null;}
         }
 
-        internal static RemoteAccess? Authenticate(string directory,RemoteRequest first,bool loopback,bool bearer,Func<string,bool> checkAccount,string? relayChallenge=null)
+        internal static RemoteAccess? Authenticate(string directory,RemoteRequest first,bool loopback,bool bearer,Func<string,bool> checkAccount,string? relayChallenge=null,bool requireRelayGrant=false)
         {
             if(first.Type!="session.authenticate")return null;
+            // 专用隧道端口强制要求 Relay 短期插件凭证，绝不放行回环免认证、管理令牌或账号认证。
+            if(requireRelayGrant)
+                return first.Kind=="relay.grant"&&relayChallenge!=null?RelayPluginGrant.Authenticate(directory,first,relayChallenge):null;
             // Relay 短期插件凭证与旧回环/账号/管理令牌严格隔离：任何校验失败都不得回退到免认证路径。
             if(first.Kind=="relay.grant"||relayChallenge!=null)
                 return RelayPluginGrant.Authenticate(directory,first,relayChallenge);
@@ -101,12 +104,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         internal static readonly RemoteAccess Account=new RemoteAccess(false,false);
         internal readonly RemoteAccessProfile? Profile;
         internal readonly string? RelayControllerId;
+        internal readonly bool DynamicRelayGrant;
         internal readonly bool Admin,LocalAccess;
         private RemoteAccess(bool admin,bool local){Admin=admin;LocalAccess=local;}
         internal RemoteAccess(RemoteAccessProfile profile){Profile=profile;}
-        private RemoteAccess(RemoteAccessProfile profile,string relayControllerId){Profile=profile;RelayControllerId=relayControllerId;}
-        internal static RemoteAccess FromRelayGrant(string controllerId,string[] scopes,long expiresAt,bool requireConsent)
-            => new RemoteAccess(new RemoteAccessProfile{Id="relay:"+controllerId.Substring(0,12),Allow=scopes,ExpiresAt=expiresAt,RequireConsent=requireConsent},controllerId);
+        private RemoteAccess(RemoteAccessProfile profile,string relayControllerId,bool dynamicRelay){Profile=profile;RelayControllerId=relayControllerId;DynamicRelayGrant=dynamicRelay;}
+        internal static RemoteAccess FromRelayGrant(string controllerId,string[] scopes,long expiresAt,bool requireConsent,bool dynamicRelay=false)
+            => new RemoteAccess(new RemoteAccessProfile{Id="relay-"+controllerId.Substring(0,12),TokenHash=controllerId,Allow=scopes,ExpiresAt=expiresAt,RequireConsent=requireConsent},controllerId,dynamicRelay);
         internal bool Has(string scope)=>Profile==null||Profile.Allow.Contains(scope);
         internal bool Delegated(string scope)=>Profile!=null&&Has(scope);
         internal bool HasTablet=>Delegated("media")&&Delegated("input")&&Delegated("input.touch");
@@ -149,7 +153,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     switch(request.Scope){
                         case "access.shortcuts":return HasShortcuts;
                         case "host.auth":return Admin||LocalAccess;
-                        case "input.pointerMode":return Has("settings")&&Has("input");
+                        case "input.pointerMode":return Has("input");
                         case "display.virtual":return Has("display");
                         case null:case "":return Has("power");
                         default:return Has("settings");
@@ -162,7 +166,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             if(Admin)return true;
             if(RelayControllerId!=null)
-                return !Expired&&Profile!=null&&RelayPluginGrant.StillAllowed(directory,RelayControllerId,Profile.Allow,Profile.RequireConsent);
+                return !Expired&&Profile!=null&&RelayPluginGrant.StillAllowed(directory,RelayControllerId,Profile.Allow,Profile.RequireConsent,DynamicRelayGrant);
             var policy=RemoteAccessPolicy.Read(directory);
             if(Profile==null)return policy==null||policy.AllowLegacy;
             var stored=policy?.Profiles.SingleOrDefault(p=>p.Id==Profile.Id);

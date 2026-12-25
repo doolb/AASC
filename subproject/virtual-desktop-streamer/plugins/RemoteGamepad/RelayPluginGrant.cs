@@ -90,20 +90,74 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             catch (FileNotFoundException) { return null; }
         }
 
+        /// <summary>
+        /// 当本机未单独维护静态 relay-plugin-grant.json 时，若管理员已启用 original-gateway.json 的
+        /// controllerFingerprints="relay" 动态同账号信任模式，则复用其中的 Relay 验签公钥、hostDeviceId 与实时撤权配置。
+        /// 任意文件为符号链接或字段不完整时一律拒绝。
+        /// </summary>
+        internal static bool TryReadDynamicGatewayGrant(string directory, out string hostId, out string publicKeyFile)
+        {
+            hostId = "";
+            publicKeyFile = "";
+            string path = Path.Combine(directory, "original-gateway.json");
+            try
+            {
+                if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                    return false;
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                {
+                    if (stream.Length < 1 || stream.Length > 32768) return false;
+                    OriginalGatewayConfig? config = (OriginalGatewayConfig?)new DataContractJsonSerializer(typeof(OriginalGatewayConfig)).ReadObject(stream);
+                    if (config == null || !config.Enabled) return false;
+                    if (!string.Equals((config.ControllerFingerprints ?? "").Trim(), "relay", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    string normalizedHost = (config.HostDeviceId ?? "").Replace(":", "").Trim().ToLowerInvariant();
+                    if (!IsHex64(normalizedHost)) return false;
+                    if (string.IsNullOrEmpty(config.RelayGrantPublicKeyFile) || !Path.IsPathRooted(config.RelayGrantPublicKeyFile) ||
+                        string.IsNullOrEmpty(config.RelayWatchFile) || !Path.IsPathRooted(config.RelayWatchFile))
+                        return false;
+                    if ((File.GetAttributes(config.RelayGrantPublicKeyFile!) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                        return false;
+                    if ((File.GetAttributes(config.RelayWatchFile!) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                        return false;
+                    hostId = normalizedHost;
+                    publicKeyFile = config.RelayGrantPublicKeyFile!;
+                    return true;
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
         internal static RemoteAccess? Authenticate(string directory, RemoteRequest first, string? expectedChallenge)
         {
             if (first.Type != "session.authenticate" || first.Kind != "relay.grant" || first.Protocol != 2) return null;
             if (string.IsNullOrEmpty(expectedChallenge) || expectedChallenge!.Length != 43 || string.IsNullOrEmpty(first.Token) || first.Token!.Length > 4096) return null;
             try
             {
-                RelayPluginGrantConfig? config = ReadConfig(directory);
-                if (config == null) return null;
+                RelayPluginGrantConfig? staticConfig = ReadConfig(directory);
+                string hostId;
+                string publicKeyFile;
+                bool dynamicMode;
+                if (staticConfig != null)
+                {
+                    hostId = staticConfig.HostId;
+                    publicKeyFile = staticConfig.PublicKeyFile;
+                    dynamicMode = false;
+                }
+                else if (TryReadDynamicGatewayGrant(directory, out hostId, out publicKeyFile))
+                {
+                    dynamicMode = true;
+                }
+                else
+                {
+                    return null;
+                }
                 string[] parts = first.Token.Split('.');
                 if (parts.Length != 2) return null;
                 byte[] body = DecodeBase64Url(parts[0]);
                 byte[] signature = DecodeBase64Url(parts[1]);
                 if (body.Length == 0 || body.Length > 2048 || signature.Length == 0 || signature.Length > 512) return null;
-                List<RSAParameters> publicKeys = LoadPublicKeys(config.PublicKeyFile);
+                List<RSAParameters> publicKeys = LoadPublicKeys(publicKeyFile);
                 byte[] signedPayload = Encoding.ASCII.GetBytes(parts[0]);
                 bool verified = false;
                 foreach (RSAParameters parameters in publicKeys)
@@ -123,30 +177,43 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 using (MemoryStream stream = new MemoryStream(body))
                     claims = (RelayPluginGrantClaims?)new DataContractJsonSerializer(typeof(RelayPluginGrantClaims)).ReadObject(stream);
                 if (claims == null || claims.Typ != "aasc-plugin-grant-v1" || claims.Scope != "plugin.session" ||
-                    claims.Aud != config.HostId || claims.Challenge != expectedChallenge || !IsHex64(claims.Sub) ||
+                    claims.Aud != hostId || claims.Challenge != expectedChallenge || !IsHex64(claims.Sub) ||
                     claims.Scopes == null || claims.Scopes.Length == 0 || claims.Scopes.Length > 16 ||
                     claims.Scopes.Distinct(StringComparer.Ordinal).Count() != claims.Scopes.Length ||
                     claims.Scopes.Except(RemoteAccessPolicy.Scopes, StringComparer.Ordinal).Any())
                     return null;
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                // 握手阶段严格校验 30 秒短期防重放窗口。
                 if (claims.Iat > now + 5 || claims.Iat < now - 35 || claims.Exp <= now || claims.Exp <= claims.Iat || claims.Exp - claims.Iat > 30)
                     return null;
-                RelayPluginController? controller = config.Controllers.FirstOrDefault(item => item.Id == claims.Sub);
-                if (controller == null) return null;
-                string[] effective = claims.Scopes.Where(scope => controller.Allow.Contains(scope, StringComparer.Ordinal)).ToArray();
-                if (effective.Length == 0) return null;
-                return RemoteAccess.FromRelayGrant(controller.Id, effective, claims.Exp, controller.RequireConsent);
+                if (!dynamicMode)
+                {
+                    RelayPluginController? controller = staticConfig!.Controllers.FirstOrDefault(item => item.Id == claims.Sub);
+                    if (controller == null) return null;
+                    string[] effective = claims.Scopes.Where(scope => controller.Allow.Contains(scope, StringComparer.Ordinal)).ToArray();
+                    if (effective.Length == 0) return null;
+                    return RemoteAccess.FromRelayGrant(controller.Id, effective, claims.Exp, controller.RequireConsent, dynamicRelay: false);
+                }
+                // 动态同账号信任模式运行在外层 OriginalTlsGateway（持续 watch + gateway.renew）的 WebRTC 隧道内：
+                // 30 秒窗口仅用于握手防重放，业务会话有效期与外层隧道保持一致，并在网关停用或撤权时立即中断。
+                return RemoteAccess.FromRelayGrant(claims.Sub, claims.Scopes, now + 86400, requireConsent: false, dynamicRelay: true);
             }
             catch (Exception) { return null; }
         }
 
-        internal static bool StillAllowed(string directory, string controllerId, string[] grantedScopes, bool requireConsent)
+        internal static bool StillAllowed(string directory, string controllerId, string[] grantedScopes, bool requireConsent, bool dynamicRelay = false)
         {
             RelayPluginGrantConfig? config = ReadConfig(directory);
-            if (config == null) return false;
-            RelayPluginController? controller = config.Controllers.FirstOrDefault(item => item.Id == controllerId);
-            if (controller == null || controller.RequireConsent != requireConsent) return false;
-            return grantedScopes.All(scope => controller.Allow.Contains(scope, StringComparer.Ordinal));
+            if (config != null)
+            {
+                RelayPluginController? controller = config.Controllers.FirstOrDefault(item => item.Id == controllerId);
+                if (controller == null || controller.RequireConsent != requireConsent) return false;
+                return grantedScopes.All(scope => controller.Allow.Contains(scope, StringComparer.Ordinal));
+            }
+            if (!dynamicRelay || requireConsent) return false;
+            return TryReadDynamicGatewayGrant(directory, out _, out _) &&
+                grantedScopes.Length > 0 &&
+                !grantedScopes.Except(RemoteAccessPolicy.Scopes, StringComparer.Ordinal).Any();
         }
 
         // 支持 1–2 枚独立 RSA 公钥 PEM（SPKI 或 PKCS#1），满足密钥轮换窗口且拒绝符号链接。

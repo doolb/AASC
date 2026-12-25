@@ -180,4 +180,31 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
       - 「查看当前公网状态」→ 显示气泡（已上线 / 重连中 / 未绑定 / 错误码）
       - 「打开插件管理网页」→ 打开 http://127.0.0.1:38890/
     Stop() → 释放绑定子进程并退出 STA 消息循环、销毁 NotifyIcon，不残留幽灵托盘图标
+
+公网隧道受控 Plugin 通道（2026-12-25 Phase 4A） =
+  RemoteGamepadPlugin:
+    Start() 额外绑定回环专用监听器 tunnelPluginListener（http://127.0.0.1:<tunnelPluginPort>/）
+    AcceptTunnelPluginAsync() → HandleAsync(ctx, tunnelOnly: true):
+      仅允许 WebSocket /session（拒绝 GET / 与查询串）
+      强制首帧为 session.challenge(protocol=2)，下发 32B 随机挑战后强制校验 kind=="relay.grant"
+      强制 localAllowed = false、bearerAuthenticated = false，绝不回退回环免认证/旧令牌/账号名
+    Start(OriginalTunnelSession) 将 --plugin-port <tunnelPluginPort> 透传给 BrowserMedia --original-tunnel
+
+  RelayPluginGrant:
+    若存在 relay-plugin-grant.json → 严格按既有静态 controllers[] 白名单与 claims.Exp 校验（100% 兼容旧行为）
+    否则若 original-gateway.json 启用且 controllerFingerprints=="relay" 且配置 relayGrantPublicKeyFile/relayWatchFile/hostDeviceId →
+      按 relayGrantPublicKeyFile 验签 aasc-plugin-grant-v1（aud==hostDeviceId、challenge 匹配、30s 握手防重放）
+      返回动态 RemoteAccess（scopes 取 claims.Scopes ∩ RemoteAccessPolicy.Scopes，会话有效期与外层隧道撤权监听绑定）
+      StillAllowed 持续核对 original-gateway.json 仍启用且未切换策略
+
+  OriginalTlsGateway / OriginalTunnelPeer:
+    RemoteGamepadPlugin(session.ready) 返回 originalTunnelPlugin = originalAllowed && File.Exists(BrowserMediaPath) && tunnelPluginPort > 0
+    gateway.ready 声明 pluginChannel = originalTunnelPlugin
+    客户端按需在 rtc.original.offer 中携带 enablePlugin = true（旧客户端不带此字段，保持 5 通道零回归）
+    OriginalTlsGateway 仅在 pluginChannel && offer.enablePlugin == true 时透传 enablePlugin = true
+    RemoteGamepadPlugin 仅在 request.EnablePlugin == true 时将 --plugin-port <tunnelPluginPort> 透传给 BrowserMedia --original-tunnel
+    OriginalTunnelProgram 解析可选 --plugin-port <1024..65535> 传入 OriginalTunnelPeer
+    OriginalTunnelPeer 仅当 pluginPort > 0 时创建可靠有序 DataChannel "Plugin"：
+      客户端发 OPEN(3) → 连接 127.0.0.1:pluginPort（NoDelay=true）并回 READY(2)
+      DATA(0) 双向透传、FIN(1) 半关闭；Plugin 通道 TCP 异常仅关闭自身 socket，不触发整条视频隧道 Fail()
 ```

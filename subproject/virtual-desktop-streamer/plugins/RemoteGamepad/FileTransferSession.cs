@@ -59,7 +59,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             directory=Path.GetFullPath(dataDirectory);
             access=grant;
             var p=grant.Profile??throw new InvalidOperationException();
-            root=Path.Combine(directory,"transfer","user-"+p.Id+"-"+p.TokenHash.Substring(0,16));
+            // 隔离目录名禁止出现冒号等 Windows 非法路径字符，并兼容 Relay 短期授权的 64 位设备指纹前缀。
+            string safeId=p.Id.Replace(':','-');
+            string hashSource=p.TokenHash.Length>=16?p.TokenHash:(grant.RelayControllerId??"0000000000000000");
+            root=Path.Combine(directory,"transfer","user-"+safeId+"-"+hashSource.Substring(0,16));
         }
         // 每次访问先从本地磁盘根逐层检查重解析点。目录只由受信任宿主管理，客户端没有创建子目录的接口。
         private static void Folder(string path,bool create)

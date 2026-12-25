@@ -1,6 +1,6 @@
 # 待处理
 
-- 待部署实测：将新版 `Aasc.Streamer.Plugin.RemoteGamepad.dll`（`net471`，含托盘右键一键公网扫码绑定）与新版 `BrowserMedia`（含 `--bind-relay-web` 与 `1 MiB` 测速限流）部署至公网宿主机，实测 Windows 系统托盘右键扫码热绑定以及 `udp-direct` / `turn-udp` 1 MiB 测速限流生效。
+- 待部署实测：将新版 `Aasc.Streamer.Plugin.RemoteGamepad.dll`（`net471`，含托盘右键一键公网扫码绑定与 Phase 4A 受控 `Plugin` 专用鉴权端口）与新版 `BrowserMedia`（含 `--bind-relay-web`、`1 MiB` 测速限流与 Phase 4A `Plugin` DataChannel）部署至公网宿主机，实测 Windows 系统托盘右键扫码热绑定、公网中文输入/图文剪贴板/文件传输以及 `udp-direct` / `turn-udp` 1 MiB 测速限流生效。
 
 - 待授权实机：在支持单屏触摸的 Windows 普通桌面核对平板模式的落点、双指手势、失焦与断连释放。
 

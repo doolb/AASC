@@ -12,7 +12,18 @@ internal static class OriginalTunnelProgram
 {
     public static async Task<int> Run(string[] args)
     {
-        if(args.Length is not (4 or 6) || !IPAddress.TryParse(args[1],out var bind) || !IsLocal(bind) || !int.TryParse(args[2],out int port) || (port!=0 && (port<1024 || port>65534 || (port&1)!=0)))return 2;
+        // 解析位置参数与可选 --plugin-port <port>（向后兼容原有的 4 或 6 参数调用）。
+        var positional=new List<string>(6);
+        int pluginPort=0;
+        for(int i=1;i<args.Length;i++) {
+            if(args[i]=="--plugin-port") {
+                if(pluginPort!=0 || i+1>=args.Length || !int.TryParse(args[i+1],out pluginPort) || pluginPort<1024 || pluginPort>65535)return 2;
+                i++;
+                continue;
+            }
+            positional.Add(args[i]);
+        }
+        if(positional.Count is not (3 or 5) || !IPAddress.TryParse(positional[0],out var bind) || !IsLocal(bind) || !int.TryParse(positional[1],out int port) || (port!=0 && (port<1024 || port>65534 || (port&1)!=0)))return 2;
         using var stop=new CancellationTokenSource();object outputGate=new();
         void Reply(string type,object? data,string? error)
         {
@@ -21,13 +32,13 @@ internal static class OriginalTunnelProgram
         }
         OriginalTunnelPeer? peer=null;
         try {
-            var turn=args.Length==6?await RequestTurn(args[4],args[5],stop.Token):null;
+            var turn=positional.Count==5?await RequestTurn(positional[3],positional[4],stop.Token):null;
             // 若调用方传入回环地址但实际启用了非回环 TURN 或 STUN，按内核路由表改选真实出站网卡 IP，防止回环 Socket 无法发出公网包。
             if(IPAddress.IsLoopback(bind)){
-                IPAddress? resolved=await ResolveOutboundBindAsync(args[3],turn,stop.Token);
+                IPAddress? resolved=await ResolveOutboundBindAsync(positional[2],turn,stop.Token);
                 if(resolved!=null && IsLocal(resolved))bind=resolved;
             }
-            peer=new OriginalTunnelPeer(bind,port,args[3],Reply,stop,turn);
+            peer=new OriginalTunnelPeer(bind,port,positional[2],Reply,stop,turn,pluginPort);
             var input=Console.OpenStandardInput();var header=new byte[5];
             while(!stop.IsCancellationRequested) {
                 int first=await input.ReadAsync(header.AsMemory(0,1),stop.Token);if(first==0)break;

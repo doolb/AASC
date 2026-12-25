@@ -1,5 +1,11 @@
 # 变更记录
 
+### 公网隧道受控 Plugin 通道（Phase 4A）
+
+- ✅ [2026-12-25] 实现原协议公网隧道受控 `Plugin` DataChannel 与专用强制鉴权回环端口，在严禁放宽 `38960` 回环免认证的前提下，为公网模式完整解锁中文输入法、双向文字/图片剪贴板、绝对指针切换、截图、性能监控与文件收发能力（并采用 `enablePlugin` 显式协商确保旧客户端连接新宿主 100% 零回归）。
+  - 改动：`plugins/RemoteGamepad/{RemoteGamepadPlugin.cs,RelayPluginGrant.cs,RemoteAccessPolicy.cs,FileTransferSession.cs,RemoteMessages.cs,OriginalTunnelSession.cs,WebRtcBridge.cs}`（新增独立回环 `tunnelPluginListener` 强制 `tunnelOnly=true`、`GET /` 返回 404、强制 `session.challenge(protocol=2)` + `relay.grant` 且固定 `localAllowed=false`/`bearerAuthenticated=false`；`RelayPluginGrant` 在无静态 `relay-plugin-grant.json` 时复用 `original-gateway.json` 动态 `"relay"` 模式并按 30s 防重放握手校验、会话存活与外层网关撤权联动；修复 `FromRelayGrant` 隔离目录 ID 冒号与 `TokenHash` 导致 `FileTransferSession` 路径崩溃缺陷；`input.pointerMode` 收敛至最小权限 `Has("input")`）、`tools/BrowserMedia/{OriginalTlsGateway.cs,OriginalTunnelProgram.cs,OriginalTunnelPeer.cs}`（`gateway.ready` 声明 `pluginChannel`，仅当客户端 `rtc.original.offer` 显式携带 `enablePlugin: true` 时传入 `--plugin-port` 并创建可靠有序 `"Plugin"` DataChannel，其异常严格隔离不触发主隧道 `Fail()`）、`tests/HostTests/RelayGrantAndControlChecks.cs`、`docs/{design,spec}/original-protocol-udp-bridge.md`、`docs/todo.md`。
+  - 验证：`RemoteGamepad` 双框架（`net471` + `net10.0`）与 `BrowserMedia` 编译 0 错误；`HostTests` **807/807** 全量通过；`BrowserMediaSmoke` **38/38** 通过；`OriginalPluginInterop --plugin-tunnel-test` **17/17** 实网端到端断言通过；产物已同步至 `/mnt/AASC/build/virtual-desktop/streamer/`、`E:\native-windows-android-order\streamer\` 与 `c.aasc.us` 公网下载目录（`Aasc.Streamer.Plugin.RemoteGamepad.dll` `net471` SHA-256 `317865f76f27f034...`、`net10.0` SHA-256 `c1a76c2d8e8fcd51...`、`BrowserMedia.dll` SHA-256 `bb36ad517df4ed78...`、`BrowserMedia.exe` SHA-256 `d79e95ab3ccd1e8a...`）。
+
 ### 动态 Relay 控制端信任、网关元数据上报与一键公网绑定向导（Phase 3）
 
 - ✅ [2026-12-25] 新增宿主机独立 AASC 系统托盘右键「绑定公网 Relay（手机扫码）…」入口与一次性本机回环绑定网页（`BrowserMedia --bind-relay-web`），支持手机扫码批准后自动获取 `grantPubPem`、生成宿主/网关证书、完成 `/enroll` 写入配置并热重启公网通道。

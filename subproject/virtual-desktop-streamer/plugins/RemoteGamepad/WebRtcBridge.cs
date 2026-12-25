@@ -20,10 +20,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard", string stunServer = "", int mediaUdpPort = 0)
             : this(executable,address,reply,token,bandwidth,stunServer,mediaUdpPort,false) { }
 
-        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false)
-        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun); }
+        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0)
+        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun,pluginPort); }
 
-        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false)
+        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0)
         {
             string normalizedStun=original && allowRelayStun
                 ? OriginalReverseService.NormalizeRelayStun(stunServer)
@@ -37,6 +37,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     throw new ArgumentException("invalid_turn_controller");
                 arguments+=" "+LocalWorker.Quote(turnConfig)+" "+controller;
             }
+            // 仅将本机专用隧道插件端口（强制 Relay 签发鉴权）传给原协议工作进程，绝不传入 38960 免认证回环端口。
+            if(original && pluginPort>=1024 && pluginPort<=65535)
+                arguments+=" --plugin-port "+pluginPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
             stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             try {process = LocalWorker.Start(executable, arguments);}
             catch {stop.Dispose();throw;}

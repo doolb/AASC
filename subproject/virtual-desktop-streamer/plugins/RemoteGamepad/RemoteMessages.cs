@@ -53,6 +53,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "mediaUdpPort",EmitDefaultValue=false)] public int? MediaUdpPort { get; set; }
         [DataMember(Name = "turnController",EmitDefaultValue=false)] public string? TurnController { get; set; }
         [DataMember(Name = "originalBind",EmitDefaultValue=false)] public string? OriginalBind { get; set; }
+        [DataMember(Name = "enablePlugin",EmitDefaultValue=false)] public bool EnablePlugin { get; set; }
         [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
         [DataMember(Name = "quality")] public int Quality { get; set; }
         [DataMember(Name = "kind")] public string? Kind { get; set; }
@@ -119,6 +120,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "video")] public bool Video { get; set; }
         [DataMember(Name = "webrtc")] public bool WebRtc { get; set; }
         [DataMember(Name = "originalTunnel", EmitDefaultValue=false)] public bool OriginalTunnel { get; set; }
+        [DataMember(Name = "originalTunnelPlugin", EmitDefaultValue=false)] public bool OriginalTunnelPlugin { get; set; }
         [DataMember(Name = "originalAccount", EmitDefaultValue=false)] public string? OriginalAccount { get; set; }
         [DataMember(Name = "originalGatewayRunning", EmitDefaultValue=false)] public bool OriginalGatewayRunning { get; set; }
         [DataMember(Name = "originalGatewayError", EmitDefaultValue=false)] public string? OriginalGatewayError { get; set; }

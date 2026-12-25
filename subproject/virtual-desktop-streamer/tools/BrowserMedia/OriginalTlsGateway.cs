@@ -83,16 +83,18 @@ internal static class OriginalTlsGateway
         using var pluginSend=new SemaphoreSlim(1,1);
         await Send(plugin,new{type="session.authenticate",protocol=2,token},pluginSend,handshake.Token);
         string? originalAccount=null;
+        bool pluginChannel=false;
         using(var hello=JsonDocument.Parse(await Receive(plugin,handshake.Token))) {
             if(hello.RootElement.GetProperty("type").GetString()!="session.ready" || !hello.RootElement.TryGetProperty("originalTunnel",out var allowed) || !allowed.GetBoolean())throw new InvalidDataException("original_not_available");
+            pluginChannel=hello.RootElement.TryGetProperty("originalTunnelPlugin",out var plug) && plug.ValueKind==JsonValueKind.True;
             if(hello.RootElement.TryGetProperty("originalAccount",out var acct) && acct.ValueKind==JsonValueKind.String){
                 string text=(acct.GetString()??"").Trim();
                 if(text.Length is >=1 and <=128 && !text.Any(char.IsControl))originalAccount=text;
             }
         }
-        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持隧道 RTT 探针、音频 Opus 压缩与 Input 1 MiB 测速限流。
-        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true},null,handshake.Token);
-        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true},null,handshake.Token);
+        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持隧道 RTT 探针、音频 Opus 压缩、Input 1 MiB 测速限流与受控插件辅助通道。
+        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel},null,handshake.Token);
+        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel},null,handshake.Token);
         var session=new GatewaySessionState();int messages=0;bool ending=false;
         var incoming=Task.Run(async()=>{
             while(!lifetime.IsCancellationRequested) {
@@ -121,7 +123,8 @@ internal static class OriginalTlsGateway
                                 if(IsLocal(chosen))mediaBind=chosen;
                             } catch { /* 解析失败时退回原地址 */ }
                         }
-                        session.ActiveId=id;await Send(plugin,new{type,id,data=offer.GetString(),originalBind=mediaBind.ToString(),turnController},pluginSend,lifetime.Token);break;
+                        bool enablePlugin=pluginChannel && root.TryGetProperty("enablePlugin",out var ep) && ep.ValueKind==JsonValueKind.True;
+                        session.ActiveId=id;await Send(plugin,new{type,id,data=offer.GetString(),originalBind=mediaBind.ToString(),turnController,enablePlugin},pluginSend,lifetime.Token);break;
                     case "rtc.original.ice":
                         if(session.ActiveId!=id || !root.TryGetProperty("data",out var ice) || ice.ValueKind!=JsonValueKind.String || string.IsNullOrEmpty(ice.GetString()) || ice.GetString()!.Length>65536)throw new InvalidDataException("invalid_gateway_ice");
                         await Send(plugin,new{type,id,data=ice.GetString()},pluginSend,lifetime.Token);break;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -21,6 +22,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly HashSet<WebSocket> connections = new HashSet<WebSocket>();
         private readonly HashSet<Task> workers = new HashSet<Task>();
         private HttpListener? listener;
+        private HttpListener? tunnelPluginListener;
+        private Task? tunnelPluginAccept;
+        private int tunnelPluginPort;
+        internal int TunnelPluginPort => tunnelPluginPort;
         private OriginalGatewayService? originalGateway;
         private string? originalGatewayError;
         private OriginalReverseService? originalRelay;
@@ -87,6 +92,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     () => options!.Read().VirtualMonitor ?? new VirtualMonitorOptions(),
                     state => BroadcastAsync(new RemoteReply { Type="monitor.current", Data=Json(state), Error=state.Error }, stop.Token));
                 monitors.Start(); accept = Task.Run(AcceptAsync);
+                StartTunnelPluginListener();
                 originalGatewayError=null;
                 try {originalGateway=OriginalGatewayService.Start(context.DataDirectory,config.BrowserMediaPath,config.Port);}
                 catch(Exception){originalGatewayError="gateway_start_failed";}
@@ -95,7 +101,68 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 catch(Exception){originalRelayError="reverse_start_failed";}
                 StartRelayTray();
             }
-            catch { StopRelayTray(); monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+            catch { StopRelayTray(); StopTunnelPluginListener(); monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+        }
+
+        // 启动仅供原协议公网隧道 Plugin DataChannel 访问的专用本机回环监听，强制 Relay 短期签发鉴权，严禁回环免认证。
+        private void StartTunnelPluginListener()
+        {
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                int candidatePort;
+                try
+                {
+                    var probe = new TcpListener(IPAddress.Loopback, 0);
+                    probe.Start();
+                    candidatePort = ((IPEndPoint)probe.LocalEndpoint).Port;
+                    probe.Stop();
+                }
+                catch (Exception) { return; }
+                if (candidatePort < 1024 || candidatePort > 65535 || candidatePort == config.Port) continue;
+                var dedicated = new HttpListener();
+                dedicated.Prefixes.Add("http://127.0.0.1:" + candidatePort + "/");
+                try
+                {
+                    dedicated.Start();
+                    tunnelPluginListener = dedicated;
+                    tunnelPluginPort = candidatePort;
+                    tunnelPluginAccept = Task.Run(AcceptTunnelPluginAsync);
+                    return;
+                }
+                catch (Exception)
+                {
+                    try { dedicated.Close(); } catch (Exception) { }
+                }
+            }
+        }
+
+        private void StopTunnelPluginListener()
+        {
+            HttpListener? dedicated = tunnelPluginListener;
+            tunnelPluginListener = null;
+            tunnelPluginPort = 0;
+            if (dedicated != null)
+            {
+                try { dedicated.Close(); } catch (Exception) { }
+            }
+            try { tunnelPluginAccept?.GetAwaiter().GetResult(); } catch (Exception) { }
+            tunnelPluginAccept = null;
+        }
+
+        private async Task AcceptTunnelPluginAsync()
+        {
+            while (stop != null && !stop.IsCancellationRequested)
+            {
+                HttpListenerContext context;
+                try { context = await tunnelPluginListener!.GetContextAsync().ConfigureAwait(false); }
+                catch (Exception) { break; }
+                lock (gate)
+                {
+                    workers.RemoveWhere(task => task.IsCompleted);
+                    if (workers.Count >= 12) { context.Response.StatusCode = 503; context.Response.Close(); continue; }
+                    workers.Add(Task.Run(() => HandleAsync(context, tunnelOnly: true)));
+                }
+            }
         }
 
         private async Task AcceptAsync()
@@ -115,7 +182,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
 
-        private async Task HandleAsync(HttpListenerContext context)
+        private async Task HandleAsync(HttpListenerContext context, bool tunnelOnly = false)
         {
             string mediaAddress = string.Empty;
             WebSocket? socket = null;
@@ -158,7 +225,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 }
                 try
                 {
-                    if (context.Request.HttpMethod == "GET" && context.Request.Url!.AbsolutePath == "/" && !context.Request.IsWebSocketRequest)
+                    if (!tunnelOnly && context.Request.HttpMethod == "GET" && context.Request.Url!.AbsolutePath == "/" && !context.Request.IsWebSocketRequest)
                     {
                         byte[] html = Encoding.UTF8.GetBytes(GetPage("/")!.Content);
                         context.Response.ContentType = "text/html; charset=utf-8";
@@ -180,8 +247,17 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         auth.CancelAfter(5000);
                         first = await ReceiveAsync(socket, auth.Token).ConfigureAwait(false);
                     }
+                    // 专用隧道端口只接受 protocol=2 的 session.challenge -> relay.grant 认证，禁止手机邀请或任何免认证回退。
+                    if (tunnelOnly)
+                    {
+                        if (first.Type != "session.challenge" || first.Protocol != 2)
+                        {
+                            await ReplyAsync(socket, send, new RemoteReply { Type = "session.error", Error = "unauthorized" }, cancel.Token).ConfigureAwait(false);
+                            return;
+                        }
+                    }
                     // 手机方向使用专用一次性邀请，绝不复用常规输入、账号或回环免认证分支。
-                    if(first.Type=="mobile.join"){
+                    else if(first.Type=="mobile.join"){
                         await MobileJoinAsync(first,socket,send,cancel.Token).ConfigureAwait(false);
                         return;
                     }
@@ -195,10 +271,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             first=await ReceiveAsync(socket,auth.Token).ConfigureAwait(false);
                         }
                     }
-                    bool bearerAuthenticated=relayChallenge==null&&first.Kind!="relay.grant"&&first.Type=="session.authenticate"&&first.Token!=null&&host!.Authenticate("Bearer "+first.Token);
-                    bool localAllowed=LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort);
+                    bool bearerAuthenticated=!tunnelOnly&&relayChallenge==null&&first.Kind!="relay.grant"&&first.Type=="session.authenticate"&&first.Token!=null&&host!.Authenticate("Bearer "+first.Token);
+                    bool localAllowed=!tunnelOnly&&LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort);
                     RemoteAccess? access=RemoteAccessPolicy.Authenticate(dataDirectory!,first,localAllowed,bearerAuthenticated,
-                        token=>(host as IHostAccountAuthentication)?.AuthenticateAccount(token)==true,relayChallenge);
+                        token=>!tunnelOnly&&(host as IHostAccountAuthentication)?.AuthenticateAccount(token)==true,relayChallenge,requireRelayGrant:tunnelOnly);
                     first.Token=null;
                     if(access==null){await ReplyAsync(socket,send,new RemoteReply{Type="session.error",Error="unauthorized"},cancel.Token).ConfigureAwait(false);return;}
                     accessWatch=access.WatchAsync(dataDirectory!,socket,cancel);
@@ -235,6 +311,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         Authentication=access.Profile!=null?null:(host as IHostAuthenticationSettings)?.GetAuthenticationState(),
                         WebRtc=canMedia&&File.Exists(config.BrowserMediaPath)&&VideoAvailable,
                         OriginalTunnel=originalAllowed && File.Exists(config.BrowserMediaPath),
+                        OriginalTunnelPlugin=originalAllowed && File.Exists(config.BrowserMediaPath) && tunnelPluginPort>0,
                         OriginalAccount=originalAllowed && !string.IsNullOrWhiteSpace(config.Account) ? config.Account.Trim() : null,
                         OriginalGatewayRunning=originalGateway?.Running==true,OriginalGatewayError=originalGatewayError??(originalGateway!=null && !originalGateway.Running?"gateway_stopped":null),
                         OriginalRelayRunning=originalRelay?.Running==true,OriginalRelayConnected=originalRelay?.Connected==true,OriginalRelayError=originalRelayError??(originalRelay!=null && !originalRelay.Running?"reverse_stopped":null),
@@ -428,7 +505,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     // 直达协商阶段若已连上反向 Relay 且未单独配置内网 STUN，自动使用由管理员 original-relay.json 派生的公网 STUN 收集 srflx 候选，支持跨网 NAT 打洞。
                                     bool useRelayStun=turnConfig==null && string.IsNullOrEmpty(ice.StunServer) && originalRelay?.Connected==true && !string.IsNullOrEmpty(originalRelay.StunServer);
                                     string effectiveStun=useRelayStun?originalRelay!.StunServer:ice.StunServer;
-                                    current=OriginalTunnelSession.Start(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,effectiveStun,ice.MediaUdpPort,turnConfig,request.TurnController,useRelayStun);
+                                    int effectivePluginPort=request.EnablePlugin?tunnelPluginPort:0;
+                                    current=OriginalTunnelSession.Start(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,effectiveStun,ice.MediaUdpPort,turnConfig,request.TurnController,useRelayStun,effectivePluginPort);
                                 } catch(Exception ex) when(ex is ArgumentException || ex is InvalidOperationException || ex is IOException) {
                                     await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=originalRequestId,Error="original_start_failed",Data=ex.Message},cancel.Token).ConfigureAwait(false);break;
                                 }
@@ -1118,6 +1196,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
             screenCapture?.Dispose(); screenCapture = null;
             listener.Close();
+            StopTunnelPluginListener();
             lock (gate) foreach (WebSocket socket in connections) socket.Abort();
             try { accept?.GetAwaiter().GetResult(); } catch (Exception) { }
             try { clipboardWatcher?.GetAwaiter().GetResult(); } catch (Exception) { }

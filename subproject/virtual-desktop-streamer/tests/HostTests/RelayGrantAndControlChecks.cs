@@ -147,5 +147,68 @@ internal static class RelayGrantAndControlChecks
         check(!gate.Accept(new RemoteRequest { Type = "input.send", Kind = "MouseAbs", Sequence = 10 }), "指针序号门控丢弃重复序号移动");
         check(gate.Accept(new RemoteRequest { Type = "input.send", Kind = "MouseAbs", Sequence = 11 }), "指针序号门控接受递增序号移动");
         check(gate.Accept(new RemoteRequest { Type = "input.send", Kind = "KeyUp", Code = 65, Sequence = 1 }), "指针序号门控绝不丢弃离散按键抬起事件");
+
+        // 7. Phase 4A 动态同账号信任模式（无静态 relay-plugin-grant.json，复用 original-gateway.json 的 controllerFingerprints="relay"）
+        string dynamicDir = Path.Combine(root, "relay-plugin-dynamic");
+        Directory.CreateDirectory(dynamicDir);
+        string watchFile = Path.Combine(dynamicDir, "watch.json");
+        File.WriteAllText(watchFile, "{}");
+        void WriteDynamicGateway(bool enabled, string pins = "relay")
+        {
+            var gw = new
+            {
+                enabled,
+                listenAddress = "127.0.0.1",
+                port = 38961,
+                controllerFingerprints = pins,
+                relayGrantPublicKeyFile = keyFile,
+                relayWatchFile = watchFile,
+                hostDeviceId = hostId
+            };
+            File.WriteAllText(Path.Combine(dynamicDir, "original-gateway.json"), JsonSerializer.Serialize(gw));
+        }
+
+        WriteDynamicGateway(enabled: true);
+        string dynChallenge = RelayPluginGrant.NewChallenge();
+        string dynToken = SignPluginGrant(key1, controllerId, hostId, dynChallenge,
+            new[] { "media", "input", "clipboard", "telemetry", "files.read", "files.write" }, now, now + 25);
+        RemoteAccess? dynGranted = RemoteAccessPolicy.Authenticate(dynamicDir, new RemoteRequest
+        {
+            Type = "session.authenticate",
+            Protocol = 2,
+            Kind = "relay.grant",
+            Token = dynToken
+        }, loopback: false, bearer: false, checkAccount: _ => false, relayChallenge: dynChallenge, requireRelayGrant: true);
+        check(dynGranted != null && dynGranted.DynamicRelayGrant && dynGranted.Has("input") && dynGranted.Has("clipboard") &&
+              dynGranted.Delegated("files.read") && dynGranted.Delegated("files.write"),
+            "动态同账号信任模式接受 Relay 签发的插件凭证并授予输入/剪贴板/文件权限");
+        check(dynGranted != null && dynGranted.Profile != null && dynGranted.Profile.ExpiresAt > now + 3600 &&
+              !dynGranted.Profile.Id.Contains(':'),
+            "动态模式会话有效期与外层隧道对齐且文件隔离目录 ID 不含非法字符");
+        check(dynGranted != null && dynGranted.Allows(new RemoteRequest { Type = "config.set", Scope = "input.pointerMode" }),
+            "具备 input 权限的公网辅助插件会话允许切换绝对指针模式");
+        check(dynGranted != null && dynGranted.Current(dynamicDir), "动态网关启用期间插件会话保持有效");
+
+        // 动态模式下的文件传输会话构造不因 Relay 授权的 TokenHash / Id 崩溃
+        using (var dynFiles = new FileTransferSession(dynamicDir, dynGranted!))
+        {
+            var listReply = dynFiles.Execute(new RemoteRequest { Type = "file.list", Id = "file-phase4a-list" }, busy: false);
+            check(listReply.Type == "file.result", "Relay 动态授权会话可正常初始化并执行 file.list");
+        }
+
+        // requireRelayGrant=true 强制拦截回环/管理令牌/账号免认证绕过
+        RemoteAccess? bypassAttempt = RemoteAccessPolicy.Authenticate(dynamicDir, new RemoteRequest
+        {
+            Type = "session.authenticate",
+            Protocol = 2,
+            Token = ""
+        }, loopback: true, bearer: true, checkAccount: _ => true, relayChallenge: null, requireRelayGrant: true);
+        check(bypassAttempt == null, "专用隧道端口 requireRelayGrant=true 严禁回环/令牌/账号免认证绕过");
+
+        // 网关关闭或切回非 relay 模式后，活动动态插件会话立即失效
+        WriteDynamicGateway(enabled: false);
+        check(!dynGranted!.Current(dynamicDir), "关闭 original-gateway.json 后动态插件会话立即失效");
+        WriteDynamicGateway(enabled: true, pins: controllerId);
+        check(!dynGranted.Current(dynamicDir), "网关退出动态 relay 模式后未登记的动态插件会话立即失效");
     }
 }
