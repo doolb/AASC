@@ -189,13 +189,13 @@ test('多账号 2FA 首次 /enroll 绑定、1B 同账号自动授权、跨账号
   assert.deepEqual(aliceIds, [aliceCtrl.fp, aliceHost.fp].sort());
   const aliceHostEntry = aliceList.data.find(d => d.id === aliceHost.fp);
   assert.equal(aliceHostEntry.access, 'original.control');
-  assert.deepEqual(aliceHostEntry.scopes, ['media', 'input', 'clipboard', 'telemetry']);
+  assert.deepEqual(aliceHostEntry.scopes, ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write']);
 
   // alice 可以为同账号宿主签发原协议与插件短期凭证，但试图为 bobHost 签发必遭拒绝
   const challenge = crypto.randomBytes(32).toString('base64url');
   const okGrant = await rpc(aliceWs, { type: 'device.connection.grant', id: 'g1', host: aliceHost.fp, challenge, purpose: 'plugin.session' });
   assert.equal(okGrant.type, 'device.result');
-  assert.deepEqual(okGrant.data.scopes, ['media', 'input', 'clipboard', 'telemetry']);
+  assert.deepEqual(okGrant.data.scopes, ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write']);
 
   const crossGrant = await rpc(aliceWs, { type: 'device.connection.grant', id: 'g2', host: bobHost.fp, challenge });
   assert.equal(crossGrant.type, 'device.error');

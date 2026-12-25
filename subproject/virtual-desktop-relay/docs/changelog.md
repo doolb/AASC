@@ -1,5 +1,11 @@
 # 变更记录
 
+### Phase 4A：公网模式受控插件通道（默认文件传输授权）
+
+- ✅ [2026-12-25] 将 `files.read` 与 `files.write` 纳入同账号新设备入网默认细粒度权限 `DEFAULT_ENROLL_SCOPES`（`['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write']`），使公网模式受控 `Plugin` 通道的 `plugin.session` 短期凭证直接支持中文输入、图文剪贴板、性能监控与文件收发；同时在 `OriginalPluginInterop` 新增 `--plugin-tunnel-test` 全链路端到端集成验收。
+  - 改动：`src/directory.cjs`、`tests/auth-accounts.test.cjs`、`tests/OriginalPluginInterop/{OriginalPluginInterop.csproj,Program.cs,Phase4APluginTunnelInterop.cs}`、`docs/{design/public-relay-2fa-isolation.md,spec/device-identity-and-authorization.md,todo.md}`。
+  - 验证：本机与公网机 `c.aasc.us`（Node v18.20.4）`npm test` 均 **24/24** 通过；`arch0` 运行 `OriginalPluginInterop --plugin-tunnel-test` **17/17** 全链路断言通过（含专用端口 404/回环免认证拒绝/管理令牌拒绝、Relay 签发 `plugin.session` 认证、中文输入、图文剪贴板、绝对指针切换、128 KiB 文件上传 SHA-256 核验及辅助通道断连故障隔离）；已部署至 `c.aasc.us:~/vd-relay-service/` 并重启服务（PID `1851758`）。
+
 ### Phase 3.5：浏览器 `/join` 申请页与已绑定手机扫码审批入网
 
 - ✅ [2026-12-25] `/join/status` 审批通过响应自动附带只读 `grantPubPem` 公钥（供宿主机零命令行自动绑定），并放行同账号已绑定 `controller` 通过 `/devices` `device.remove` 直接移除同账号下其他设备（如离线宿主机）。

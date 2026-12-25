@@ -151,6 +151,10 @@ TLS 连接 = 客户端使用证书完成 TLS 私钥持有证明 → 计算客户
     否则若调用方为已登记、role == controller、所属账号启用，且 targetId != callerId → 以 caller.owner 作为 actorOwner 调用 directory.remove(deviceId)（跨账号或 host 调用一律 forbidden）
     删除后立即撤销 rendezvous / watch / builtinTurn 并关闭目标在线 WSS（1008 revoked）
 
+同账号自动授权默认业务 scopes（2026-12-25 Phase 4A） =
+  DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write']
+  旧账号既有授权不受破坏；新入网设备或重授时自动包含文件读写范围，且仍受宿主 FileTransferSession 根目录沙箱与上限约束
+
 HTTP 路由（仅 allowEnroll 启用时挂载，响应统一 Cache-Control: no-store 与严苛 CSP） =
   GET  {basePath}/join        → 零外链静态 HTML 申请页（选角色/填名称 → 展审批二维码与 4 位确认码 → 轮询展示一次性绑定码与宿主命令）
   POST {basePath}/join/create → 校验 JSON <= 1 KiB → 依请求 Host 推导 relayUrl/pin/stun（域名用 ca；纯 IP 在反代模式下优先读取 --public-ip-pin-file 64 位指纹）→ 调用 create

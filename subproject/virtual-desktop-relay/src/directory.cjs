@@ -42,7 +42,7 @@ const PLUGIN_SCOPES = new Set([
   'settings', 'power', 'files.read', 'files.write', 'apps', 'wake',
   'media.turn', 'annotate', 'workstation.lock', 'audio.mute'
 ]);
-const DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry'];
+const DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write'];
 
 function normalizeScopes(value, errorCode = 'invalid_permission') {
   if (!Array.isArray(value) || value.length === 0 || value.length > 16) throw new Error(errorCode);

@@ -14,5 +14,8 @@
     <Compile Include="../../../virtual-desktop-client/src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/ClientUi.cs" Link="ClientUi.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
   </ItemGroup>
 </Project>
