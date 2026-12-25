@@ -12,15 +12,18 @@ internal static class OriginalTunnelProgram
 {
     public static async Task<int> Run(string[] args)
     {
-        // 解析位置参数与可选 --plugin-port <port>（向后兼容原有的 4 或 6 参数调用）。
+        // 解析位置参数与可选 --plugin-port <port> / --enable-forward / --forward-only（向后兼容原有的 4 或 6 参数调用）。
         var positional=new List<string>(6);
         int pluginPort=0;
+        bool enableForward=false,forwardOnly=false;
         for(int i=1;i<args.Length;i++) {
             if(args[i]=="--plugin-port") {
                 if(pluginPort!=0 || i+1>=args.Length || !int.TryParse(args[i+1],out pluginPort) || pluginPort<1024 || pluginPort>65535)return 2;
                 i++;
                 continue;
             }
+            if(args[i]=="--enable-forward") { enableForward=true; continue; }
+            if(args[i]=="--forward-only") { forwardOnly=true; enableForward=true; continue; }
             positional.Add(args[i]);
         }
         if(positional.Count is not (3 or 5) || !IPAddress.TryParse(positional[0],out var bind) || !IsLocal(bind) || !int.TryParse(positional[1],out int port) || (port!=0 && (port<1024 || port>65534 || (port&1)!=0)))return 2;
@@ -38,7 +41,7 @@ internal static class OriginalTunnelProgram
                 IPAddress? resolved=await ResolveOutboundBindAsync(positional[2],turn,stop.Token);
                 if(resolved!=null && IsLocal(resolved))bind=resolved;
             }
-            peer=new OriginalTunnelPeer(bind,port,positional[2],Reply,stop,turn,pluginPort);
+            peer=new OriginalTunnelPeer(bind,port,positional[2],Reply,stop,turn,pluginPort,enableForward,forwardOnly);
             var input=Console.OpenStandardInput();var header=new byte[5];
             while(!stop.IsCancellationRequested) {
                 int first=await input.ReadAsync(header.AsMemory(0,1),stop.Token);if(first==0)break;

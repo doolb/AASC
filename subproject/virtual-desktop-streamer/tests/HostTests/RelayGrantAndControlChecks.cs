@@ -210,5 +210,159 @@ internal static class RelayGrantAndControlChecks
         check(!dynGranted!.Current(dynamicDir), "关闭 original-gateway.json 后动态插件会话立即失效");
         WriteDynamicGateway(enabled: true, pins: controllerId);
         check(!dynGranted.Current(dynamicDir), "网关退出动态 relay 模式后未登记的动态插件会话立即失效");
+
+        // 8. Phase 4B 端口转发目标地址安全策略（允许本机回环 + 宿主机局域网私网 IP，严拒公网/元数据/广播/组播/域名）
+        foreach (var (host, port, isUdp) in new[]
+        {
+            ("127.0.0.1", 80, false),
+            ("127.0.0.2", 53, true),
+            ("10.0.0.5", 22, false),
+            ("172.16.0.1", 3389, false),
+            ("172.31.255.254", 8080, true),
+            ("192.168.1.50", 5432, false),
+            ("192.168.1.50", 9987, true),
+            ("::1", 8080, false),
+            ("fd12:3456:789a::1", 443, false),
+            ("fe80::1", 22, true),
+            ("::ffff:192.168.1.10", 80, false)
+        })
+        {
+            check(ForwardTargetPolicy.IsAllowed(host, port, isUdp, out var parsed) && parsed != null,
+                $"端口转发策略允许合法私网/本机目标：{host}:{port} (udp={isUdp})");
+        }
+        foreach (var (host, port, isUdp, label) in new[]
+        {
+            ("8.8.8.8", 53, false, "公网 IPv4"),
+            ("1.1.1.1", 443, true, "公网 IPv4 UDP"),
+            ("172.15.255.1", 80, false, "非私网 172.15"),
+            ("172.32.0.1", 80, false, "非私网 172.32"),
+            ("169.254.169.254", 80, false, "云元数据链路本地 IPv4"),
+            ("0.0.0.0", 80, false, "通配 IPv4"),
+            ("::", 80, false, "通配 IPv6"),
+            ("224.0.0.1", 5353, true, "IPv4 组播"),
+            ("255.255.255.255", 9, true, "IPv4 全局广播"),
+            ("192.168.1.255", 9, true, "IPv4 网段广播 UDP"),
+            ("ff02::1", 5353, true, "IPv6 组播"),
+            ("2001:4860:4860::8888", 53, false, "公网 IPv6"),
+            ("localhost", 80, false, "禁止域名解析"),
+            ("127.0.0.1", 0, false, "非法端口 0"),
+            ("127.0.0.1", 65536, false, "非法端口 65536")
+        })
+        {
+            check(!ForwardTargetPolicy.IsAllowed(host, port, isUdp, out _),
+                $"端口转发策略严格拒绝：{label} ({host}:{port})");
+        }
+
+        // 9. 剪贴板复制传文件（严格 < 32 MiB）边界校验与双向收发往返
+        string clipTestDir = Path.Combine(root, "clip-files-test");
+        Directory.CreateDirectory(clipTestDir);
+        string srcA = Path.Combine(clipTestDir, "a.txt");
+        string srcB = Path.Combine(clipTestDir, "b.bin");
+        byte[] bytesA = Encoding.UTF8.GetBytes("中文剪贴板文件测试-A");
+        byte[] bytesB = new byte[96 * 1024];
+        RandomNumberGenerator.Fill(bytesB);
+        File.WriteAllBytes(srcA, bytesA);
+        File.WriteAllBytes(srcB, bytesB);
+
+        string[]? committedPaths = null;
+        long fakeClipSeq = 1;
+        ClipboardFileBridge.TestReadDropList = () => new[] { srcA, srcB };
+        ClipboardFileBridge.TestWriteDropList = paths => { committedPaths = paths.ToArray(); fakeClipSeq++; };
+        ClipboardFileBridge.TestSequence = () => fakeClipSeq;
+        try
+        {
+            using var clipSession = new ClipboardFileSession(clipTestDir, RemoteAccess.Administrator);
+            // 9a. 严格 < 32 MiB：33554432（恰好 32 MiB）必须拒绝
+            var tooBig = clipSession.BeginUpload(new RemoteRequest
+            {
+                Id = "big-1",
+                BatchId = "batch-big",
+                FileName = "exact32m.bin",
+                FileSize = 32 * 1024 * 1024
+            });
+            check(tooBig.Type == "operation.error" && tooBig.Error == "clipboard_file_size",
+                "剪贴板传文件严格拒绝 >= 32 MiB（33554432 B）");
+
+            // 9b. 合法上传双文件 + 拒绝同批次重名 + 分块写入 + SHA-256 核验 + 写入宿主剪贴板
+            var beginA = clipSession.BeginUpload(new RemoteRequest
+            {
+                Id = "put-a",
+                BatchId = "batch-ok",
+                FileName = "a.txt",
+                FileSize = bytesA.Length
+            });
+            check(beginA.Type == "clipboard.file.ready" && !string.IsNullOrEmpty(beginA.File?.Transfer),
+                "剪贴板传文件合法文件 A (< 32 MiB) 允许开始上传");
+            var dupName = clipSession.BeginUpload(new RemoteRequest
+            {
+                Id = "dup-a",
+                BatchId = "batch-ok",
+                FileName = "A.TXT",
+                FileSize = 4
+            });
+            check(dupName.Type == "operation.error" && dupName.Error == "clipboard_file_exists",
+                "剪贴板传文件拒绝同批次重名文件");
+
+            var beginB = clipSession.BeginUpload(new RemoteRequest
+            {
+                Id = "put-b",
+                BatchId = "batch-ok",
+                FileName = "b.bin",
+                FileSize = bytesB.Length
+            });
+            check(beginB.Type == "clipboard.file.ready" && !string.IsNullOrEmpty(beginB.File?.Transfer),
+                "剪贴板传文件合法文件 B 允许开始上传");
+
+            var wA = clipSession.WriteChunk(new RemoteRequest { Id = "wa", Transfer = beginA.File!.Transfer, FileOffset = 0, Data = Convert.ToBase64String(bytesA) });
+            check(wA.Type == "clipboard.file.ack", "剪贴板文件 A 分块写入成功");
+            for (int off = 0; off < bytesB.Length; off += 32768)
+            {
+                int len = Math.Min(32768, bytesB.Length - off);
+                var wB = clipSession.WriteChunk(new RemoteRequest { Id = "wb", Transfer = beginB.File!.Transfer, FileOffset = off, Data = Convert.ToBase64String(bytesB, off, len) });
+                if (wB.Type != "clipboard.file.ack") throw new InvalidOperationException("分块写入失败：" + wB.Error);
+            }
+            string hashA = Convert.ToHexString(SHA256.HashData(bytesA)).ToLowerInvariant();
+            string hashB = Convert.ToHexString(SHA256.HashData(bytesB)).ToLowerInvariant();
+            check(clipSession.FinishUpload(new RemoteRequest { Id = "fa", Transfer = beginA.File!.Transfer, FileOffset = bytesA.Length, FileHash = hashA }).Type == "clipboard.file.done",
+                "剪贴板文件 A SHA-256 校验通过");
+            check(clipSession.FinishUpload(new RemoteRequest { Id = "fb", Transfer = beginB.File!.Transfer, FileOffset = bytesB.Length, FileHash = hashB }).Type == "clipboard.file.done",
+                "剪贴板文件 B SHA-256 校验通过");
+            var commitOk = clipSession.CommitBatch(new RemoteRequest { Id = "cm", BatchId = "batch-ok" }, out _);
+            check(commitOk.Type == "clipboard.files.accepted" && committedPaths != null && committedPaths.Length == 2 &&
+                  File.ReadAllBytes(committedPaths[0]).SequenceEqual(bytesA) && File.ReadAllBytes(committedPaths[1]).SequenceEqual(bytesB),
+                "剪贴板文件提交成功并按原内容注入宿主剪贴板");
+
+            // 9c. 宿主侧读取本地剪贴板元信息 + 分块拉取验证
+            var snap = ClipboardFileBridge.ReadCurrent();
+            check(snap != null && snap.Files.Length == 2, "宿主剪贴板文件快照读取返回双文件清单");
+            var items = clipSession.RegisterSnapshot(snap!);
+            using var pulledB = new MemoryStream();
+            long readOff = 0;
+            while (readOff < bytesB.Length)
+            {
+                var chunk = clipSession.ReadChunk(new RemoteRequest { Id = "rc", Transfer = items[1].Token, FileOffset = readOff });
+                if (chunk.Type != "clipboard.file.data" || string.IsNullOrEmpty(chunk.Data))
+                    throw new InvalidOperationException("拉取分块失败：" + chunk.Error);
+                byte[] part = Convert.FromBase64String(chunk.Data);
+                pulledB.Write(part, 0, part.Length);
+                readOff = chunk.FileOffset;
+                if (chunk.Eof == true) break;
+            }
+            check(pulledB.ToArray().SequenceEqual(bytesB), "远端到本机剪贴板文件分块拉取内容完全一致");
+
+            // 9d. 非文件剪贴板序号推进 + 合法点文件放行
+            ClipboardFileBridge.TestReadDropList = () => null;
+            fakeClipSeq++;
+            var nonFile = ClipboardFileBridge.ReadIfChanged(fakeClipSeq - 1, out long observedNonFileSeq);
+            check(nonFile == null && observedNonFileSeq == fakeClipSeq, "非文件剪贴板变更仍推进序号避免重复轮询");
+            check(ClipboardFileBridge.SafeFileName(".gitignore") && !ClipboardFileBridge.SafeFileName("..") && !ClipboardFileBridge.SafeFileName("CON.txt"),
+                "剪贴板文件名校验放行合法点文件并拒绝路径穿越与保留设备名");
+        }
+        finally
+        {
+            ClipboardFileBridge.TestReadDropList = null;
+            ClipboardFileBridge.TestWriteDropList = null;
+            ClipboardFileBridge.TestSequence = null;
+        }
     }
 }

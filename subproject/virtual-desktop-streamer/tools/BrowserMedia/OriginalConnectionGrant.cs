@@ -77,6 +77,28 @@ internal sealed class OriginalConnectionGrant : IDisposable
         } catch(Exception error) when(error is FormatException or JsonException or InvalidOperationException or KeyNotFoundException or CryptographicException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException){return false;}
     }
 
+    /// <summary>在不改变 aasc-original-grant-v1 7 字段强校验的前提下，使用同一组 Relay 公钥核验 plugin.session 凭证是否包含指定细粒度权限（如 port.forward）。</summary>
+    internal bool VerifyPluginScope(string token,string controller,string challenge,string requiredScope)
+    {
+        try {
+            if(string.IsNullOrEmpty(token)||token.Length>4096)return false;
+            string[] parts=token.Split('.');if(parts.Length!=2)return false;
+            byte[] body=Decode(parts[0]),signature=Decode(parts[1]);if(body.Length>2048 || signature.Length>512)return false;
+            if(!Signed(Encoding.ASCII.GetBytes(parts[0]),signature))return false;
+            using var doc=JsonDocument.Parse(body);var root=doc.RootElement;if(root.ValueKind!=JsonValueKind.Object)return false;
+            if(root.GetProperty("typ").GetString()!="aasc-plugin-grant-v1" || root.GetProperty("scope").GetString()!="plugin.session" ||
+               root.GetProperty("sub").GetString()!=controller || root.GetProperty("aud").GetString()!=host ||
+               root.GetProperty("challenge").GetString()!=challenge)return false;
+            if(!root.GetProperty("iat").TryGetInt64(out long iat) || !root.GetProperty("exp").TryGetInt64(out long exp))return false;
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(iat>now+5 || iat<now-35 || exp<=now || exp<=iat || exp-iat>30)return false;
+            if(!root.TryGetProperty("scopes",out var scopesEl) || scopesEl.ValueKind!=JsonValueKind.Array)return false;
+            foreach(var item in scopesEl.EnumerateArray())
+                if(item.ValueKind==JsonValueKind.String && item.GetString()==requiredScope)return true;
+            return false;
+        } catch(Exception error) when(error is FormatException or JsonException or InvalidOperationException or KeyNotFoundException or CryptographicException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException){return false;}
+    }
+
     internal static string Encode(byte[] bytes)=>Convert.ToBase64String(bytes).TrimEnd('=').Replace('+','-').Replace('/','_');
     private static byte[] Decode(string value)
     {

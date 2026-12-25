@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../src/Media/DirectVideoPacket.cs" Link="DirectVideoPacket.cs" />
     <Compile Include="../../plugins/RemoteGamepad/OriginalNetwork.cs" Link="OriginalNetwork.cs" />
+    <Compile Include="../../plugins/RemoteGamepad/ForwardTargetPolicy.cs" Link="ForwardTargetPolicy.cs" />
     <Compile Include="../../plugins/RemoteGamepad/OriginalProtocolBridge.cs" Link="OriginalProtocolBridge.cs" />
     <Compile Include="../../plugins/RemoteGamepad/OriginalProtocolTunnel.cs" Link="OriginalProtocolTunnel.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" />

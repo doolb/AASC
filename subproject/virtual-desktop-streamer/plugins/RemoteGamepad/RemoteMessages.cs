@@ -29,6 +29,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="fileOffset")] public long? FileOffset {get;set;}
         [DataMember(Name="fileStamp")] public long? FileStamp {get;set;}
         [DataMember(Name="fileHash")] public string? FileHash {get;set;}
+        [DataMember(Name="batchId",EmitDefaultValue=false)] public string? BatchId {get;set;}
         [DataMember(Name="transfer")] public string? Transfer {get;set;}
         [DataMember(Name = "type")] public string Type { get; set; } = "";
         [DataMember(Name="nativeComputeEnabled",EmitDefaultValue=false)] public bool? NativeComputeEnabled { get; set; }
@@ -54,6 +55,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "turnController",EmitDefaultValue=false)] public string? TurnController { get; set; }
         [DataMember(Name = "originalBind",EmitDefaultValue=false)] public string? OriginalBind { get; set; }
         [DataMember(Name = "enablePlugin",EmitDefaultValue=false)] public bool EnablePlugin { get; set; }
+        [DataMember(Name = "enableForward",EmitDefaultValue=false)] public bool EnableForward { get; set; }
+        [DataMember(Name = "forwardOnly",EmitDefaultValue=false)] public bool ForwardOnly { get; set; }
         [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
         [DataMember(Name = "quality")] public int Quality { get; set; }
         [DataMember(Name = "kind")] public string? Kind { get; set; }
@@ -121,6 +124,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "webrtc")] public bool WebRtc { get; set; }
         [DataMember(Name = "originalTunnel", EmitDefaultValue=false)] public bool OriginalTunnel { get; set; }
         [DataMember(Name = "originalTunnelPlugin", EmitDefaultValue=false)] public bool OriginalTunnelPlugin { get; set; }
+        [DataMember(Name = "originalTunnelForward", EmitDefaultValue=false)] public bool OriginalTunnelForward { get; set; }
         [DataMember(Name = "originalAccount", EmitDefaultValue=false)] public string? OriginalAccount { get; set; }
         [DataMember(Name = "originalGatewayRunning", EmitDefaultValue=false)] public bool OriginalGatewayRunning { get; set; }
         [DataMember(Name = "originalGatewayError", EmitDefaultValue=false)] public string? OriginalGatewayError { get; set; }
@@ -137,6 +141,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "rumble")] public bool Rumble { get; set; }
         [DataMember(Name = "clipboard")] public bool Clipboard { get; set; }
         [DataMember(Name = "clipboardImage")] public bool ClipboardImage { get; set; }
+        [DataMember(Name = "clipboardFiles", EmitDefaultValue = false)] public bool ClipboardFiles { get; set; }
+        [DataMember(Name = "clipboardFileLimit", EmitDefaultValue = false)] public long ClipboardFileLimit { get; set; }
+        [DataMember(Name = "clipboardFileItems", EmitDefaultValue = false)] public ClipboardFileItem[]? ClipboardFileItems { get; set; }
+        [DataMember(Name = "fileOffset", EmitDefaultValue = false)] public long FileOffset { get; set; }
+        [DataMember(Name = "eof", EmitDefaultValue = false)] public bool Eof { get; set; }
+        [DataMember(Name = "fileHash", EmitDefaultValue = false)] public string? FileHash { get; set; }
         [DataMember(Name = "textInput")] public bool TextInput { get; set; }
         [DataMember(Name = "sequence", EmitDefaultValue = false)] public long Sequence { get; set; }
         [DataMember(Name = "size", EmitDefaultValue = false)] public int Size { get; set; }
@@ -155,6 +165,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "assembliesDirectory")] public string AssembliesDirectory { get; set; } = "";
         [DataMember(Name = "ffmpegPath")] public string FfmpegPath { get; set; } = "";
         [DataMember(Name = "account")] public string Account { get; set; } = "";
+    }
+
+    [DataContract]
+    public sealed class ClipboardFileItem
+    {
+        [DataMember(Name = "token", EmitDefaultValue = false)] public string? Token { get; set; }
+        [DataMember(Name = "name")] public string Name { get; set; } = "";
+        [DataMember(Name = "size")] public long Size { get; set; }
     }
 
 }

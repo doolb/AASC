@@ -66,6 +66,46 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         reader = clipboardPeers.Values.FirstOrDefault();
                         seen = lastClipboardSequence;
                     }
+                    // 检查 Windows CF_HDROP 文件剪贴板变化（与客户端上传提交共用 fileClipboardGate 防回声；仅推送 < 32 MiB 普通文件元数据，不预推字节流）。
+                    ClipboardFileSnapshot? fileChanged = null;
+                    lock (fileClipboardGate)
+                    {
+                        long curSeenFiles;
+                        lock (gate) curSeenFiles = lastFileClipboardSequence;
+                        try { fileChanged = ClipboardFileBridge.ReadIfChanged(curSeenFiles, out long nextFileSeq); if (nextFileSeq != 0 && nextFileSeq != curSeenFiles) lock (gate) lastFileClipboardSequence = nextFileSeq; }
+                        catch (Exception) { }
+                    }
+                    if (fileChanged != null)
+                    {
+                        KeyValuePair<WebSocket, SemaphoreSlim>[] fileTargets;
+                        lock (gate)
+                        {
+                            fileTargets = clipboardPeers.Keys
+                                .Where(peer => authenticated.ContainsKey(peer) && accessBySocket.TryGetValue(peer, out var acc) && acc.Has("files.read"))
+                                .Select(peer => new KeyValuePair<WebSocket, SemaphoreSlim>(peer, authenticated[peer]))
+                                .ToArray();
+                        }
+                        if (fileTargets.Length > 0)
+                        {
+                            await Task.WhenAll(fileTargets.Select(async peer =>
+                            {
+                                try
+                                {
+                                    ClipboardFileSession? fileSession;
+                                    lock (gate) clipboardFileSessions.TryGetValue(peer.Key, out fileSession);
+                                    if (fileSession == null) return;
+                                    ClipboardFileItem[] items = fileSession.RegisterSnapshot(fileChanged);
+                                    var notify = new RemoteReply { Type = "clipboard.files", Sequence = fileChanged.Sequence, ClipboardFileItems = items };
+                                    using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                                    {
+                                        timeout.CancelAfter(2000);
+                                        await ReplyAsync(peer.Key, peer.Value, notify, timeout.Token).ConfigureAwait(false);
+                                    }
+                                }
+                                catch (Exception) { peer.Key.Abort(); }
+                            })).ConfigureAwait(false);
+                        }
+                    }
                     if (reader == null) continue;
                     HostClipboardSnapshot? changed = null;
                     try

@@ -178,7 +178,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     claims = (RelayPluginGrantClaims?)new DataContractJsonSerializer(typeof(RelayPluginGrantClaims)).ReadObject(stream);
                 if (claims == null || claims.Typ != "aasc-plugin-grant-v1" || claims.Scope != "plugin.session" ||
                     claims.Aud != hostId || claims.Challenge != expectedChallenge || !IsHex64(claims.Sub) ||
-                    claims.Scopes == null || claims.Scopes.Length == 0 || claims.Scopes.Length > 16 ||
+                    claims.Scopes == null || claims.Scopes.Length == 0 || claims.Scopes.Length > 32 ||
                     claims.Scopes.Distinct(StringComparer.Ordinal).Count() != claims.Scopes.Length ||
                     claims.Scopes.Except(RemoteAccessPolicy.Scopes, StringComparer.Ordinal).Any())
                     return null;

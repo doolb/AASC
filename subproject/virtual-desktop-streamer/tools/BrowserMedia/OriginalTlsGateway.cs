@@ -40,16 +40,19 @@ internal static class OriginalTlsGateway
             if(!serverCert.HasPrivateKey || serverCert.NotBefore.ToUniversalTime()>DateTime.UtcNow || serverCert.NotAfter.ToUniversalTime()<DateTime.UtcNow)return 2;
             var listener=new TcpListener(address,port);listener.Start(4);
             Console.WriteLine("{\"type\":\"gateway.listening\"}");
-            using var singleSession=new SemaphoreSlim(1,1);
-            Task? active=null;
+            // 允许至多 2 路并发网关会话（例如 1 路常规原协议音画会话 + 1 路独立轻量仅端口转发会话）；媒体租约仍由插件严格单会话独占。
+            using var sessionSlots=new SemaphoreSlim(2,2);
+            var activeTasks=new List<Task>();
+            object activeGate=new();
             try {
                 while(!stop.IsCancellationRequested) {
                     var client=await listener.AcceptTcpClientAsync(stop.Token);
                     if(client.Client.RemoteEndPoint is not IPEndPoint remoteEndpoint || !IsLocal(remoteEndpoint.Address)){client.Dispose();continue;}
-                    if(!singleSession.Wait(0)){client.Dispose();continue;}
-                    active=Task.Run(async()=>{try{await Serve(client,address,port,pluginPort,serverCert,pins,allowRelayAuthorized,token,allowedOrigin,grants,args.Length==12?args[11]:null,args.Length>=11?args[10]:"",stop.Token);}catch(Exception){}finally{client.Dispose();singleSession.Release();}});
+                    if(!sessionSlots.Wait(0)){client.Dispose();continue;}
+                    var task=Task.Run(async()=>{try{await Serve(client,address,port,pluginPort,serverCert,pins,allowRelayAuthorized,token,allowedOrigin,grants,args.Length==12?args[11]:null,args.Length>=11?args[10]:"",stop.Token);}catch(Exception){}finally{client.Dispose();sessionSlots.Release();}});
+                    lock(activeGate){activeTasks.RemoveAll(t=>t.IsCompleted);activeTasks.Add(task);}
                 }
-            } finally {stop.Cancel();listener.Stop();if(active!=null)try{await active;}catch(Exception){}}
+            } finally {stop.Cancel();listener.Stop();Task[] pending;lock(activeGate)pending=activeTasks.ToArray();if(pending.Length>0)try{await Task.WhenAll(pending);}catch(Exception){}}
             return 0;
         } catch(OperationCanceledException)when(stop.IsCancellationRequested){return 0;}
         catch(Exception error){Console.Error.WriteLine("原协议信令网关启动失败："+error.GetType().Name);return 1;}
@@ -69,11 +72,15 @@ internal static class OriginalTlsGateway
         using var remoteIdentity=X509CertificateLoader.LoadCertificate(ssl.RemoteCertificate!.GetRawCertData());
         string controller=Convert.ToHexString(SHA256.HashData(remoteIdentity.RawData)).ToLowerInvariant();
         long expiresAt=0;
+        bool forwardAuthorized=grants==null;
         if(grants!=null){
             string challenge=OriginalConnectionGrant.Encode(RandomNumberGenerator.GetBytes(32));
-            await Send(remote,new{type="gateway.challenge",protocol=1,challenge},null,handshake.Token);
+            string forwardChallenge=OriginalConnectionGrant.Encode(RandomNumberGenerator.GetBytes(32));
+            await Send(remote,new{type="gateway.challenge",protocol=1,challenge,forwardChallenge},null,handshake.Token);
             using var request=JsonDocument.Parse(await Receive(remote,handshake.Token));var auth=request.RootElement;
             if(auth.ValueKind!=JsonValueKind.Object || !auth.TryGetProperty("type",out var kind) || kind.GetString()!="gateway.authenticate" || !auth.TryGetProperty("token",out var grant) || grant.ValueKind!=JsonValueKind.String || !grants.Verify(grant.GetString()??"",controller,challenge,out expiresAt))throw new InvalidDataException("grant_rejected");
+            if(auth.TryGetProperty("forwardToken",out var fwdTok) && fwdTok.ValueKind==JsonValueKind.String && !string.IsNullOrEmpty(fwdTok.GetString()))
+                forwardAuthorized=grants.VerifyPluginScope(fwdTok.GetString()!,controller,forwardChallenge,"port.forward");
         }
         using var authorization=grants==null?null:new OriginalAuthorization(grants,controller,expiresAt);
         if(watchFile!=null)await authorization!.StartWatchAsync(watchFile,host,handshake.Token);
@@ -83,18 +90,20 @@ internal static class OriginalTlsGateway
         using var pluginSend=new SemaphoreSlim(1,1);
         await Send(plugin,new{type="session.authenticate",protocol=2,token},pluginSend,handshake.Token);
         string? originalAccount=null;
-        bool pluginChannel=false;
+        bool pluginChannel=false,pluginForwardSupported=false;
         using(var hello=JsonDocument.Parse(await Receive(plugin,handshake.Token))) {
             if(hello.RootElement.GetProperty("type").GetString()!="session.ready" || !hello.RootElement.TryGetProperty("originalTunnel",out var allowed) || !allowed.GetBoolean())throw new InvalidDataException("original_not_available");
             pluginChannel=hello.RootElement.TryGetProperty("originalTunnelPlugin",out var plug) && plug.ValueKind==JsonValueKind.True;
+            pluginForwardSupported=hello.RootElement.TryGetProperty("originalTunnelForward",out var fwd) && fwd.ValueKind==JsonValueKind.True;
             if(hello.RootElement.TryGetProperty("originalAccount",out var acct) && acct.ValueKind==JsonValueKind.String){
                 string text=(acct.GetString()??"").Trim();
                 if(text.Length is >=1 and <=128 && !text.Any(char.IsControl))originalAccount=text;
             }
         }
-        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持隧道 RTT 探针、音频 Opus 压缩、Input 1 MiB 测速限流与受控插件辅助通道。
-        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel},null,handshake.Token);
-        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel},null,handshake.Token);
+        bool portForward=forwardAuthorized && pluginForwardSupported;
+        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持 RTT 探针、Opus、1 MiB 测速限流、受控插件通道与受控端口转发。
+        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel,portForward,forwardOnly=portForward},null,handshake.Token);
+        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel,portForward,forwardOnly=portForward},null,handshake.Token);
         var session=new GatewaySessionState();int messages=0;bool ending=false;
         var incoming=Task.Run(async()=>{
             while(!lifetime.IsCancellationRequested) {
@@ -124,7 +133,10 @@ internal static class OriginalTlsGateway
                             } catch { /* 解析失败时退回原地址 */ }
                         }
                         bool enablePlugin=pluginChannel && root.TryGetProperty("enablePlugin",out var ep) && ep.ValueKind==JsonValueKind.True;
-                        session.ActiveId=id;await Send(plugin,new{type,id,data=offer.GetString(),originalBind=mediaBind.ToString(),turnController,enablePlugin},pluginSend,lifetime.Token);break;
+                        bool wantForwardOnly=root.TryGetProperty("forwardOnly",out var fo) && fo.ValueKind==JsonValueKind.True;
+                        bool enableForward=portForward && (wantForwardOnly || (root.TryGetProperty("enableForward",out var ef) && ef.ValueKind==JsonValueKind.True));
+                        if(wantForwardOnly && !portForward){await Send(remote,new{type="operation.error",id,error="forward_not_authorized"},remoteSend,lifetime.Token);return;}
+                        session.ActiveId=id;await Send(plugin,new{type,id,data=offer.GetString(),originalBind=mediaBind.ToString(),turnController,enablePlugin=!wantForwardOnly && enablePlugin,enableForward,forwardOnly=wantForwardOnly},pluginSend,lifetime.Token);break;
                     case "rtc.original.ice":
                         if(session.ActiveId!=id || !root.TryGetProperty("data",out var ice) || ice.ValueKind!=JsonValueKind.String || string.IsNullOrEmpty(ice.GetString()) || ice.GetString()!.Length>65536)throw new InvalidDataException("invalid_gateway_ice");
                         await Send(plugin,new{type,id,data=ice.GetString()},pluginSend,lifetime.Token);break;

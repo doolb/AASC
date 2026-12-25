@@ -29,7 +29,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="version",IsRequired=true)] public int Version {get;set;}
         [DataMember(Name="allowLegacy")] public bool AllowLegacy {get;set;}
         [DataMember(Name="profiles",IsRequired=true)] public RemoteAccessProfile[] Profiles {get;set;}=Array.Empty<RemoteAccessProfile>();
-        internal static readonly string[] Scopes={"media","input","input.touch","clipboard","telemetry","display","settings","power","files.read","files.write","apps","wake","media.turn","annotate","workstation.lock","audio.mute"};
+        internal static readonly string[] Scopes={"media","input","input.touch","clipboard","telemetry","display","settings","power","files.read","files.write","port.forward","apps","wake","media.turn","annotate","workstation.lock","audio.mute"};
 
         private static string Hash(string token)
         {
@@ -139,6 +139,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 case "input.send":return Has("input");
                 case "clipboard.get":case "clipboard.set":case "clipboard.subscribe":
                 case "clipboard.image.get":case "clipboard.image.binary":return Has("clipboard");
+                case "clipboard.files.get":case "clipboard.file.read":return Has("clipboard")&&Has("files.read");
+                case "clipboard.file.put":case "clipboard.file.write":case "clipboard.file.finish":case "clipboard.files.commit":return Has("clipboard")&&Has("files.write");
                 case "rtc.turn":return Delegated("media.turn")&&Delegated("media");
                 case "video.start":case "video.stop":case "audio.start":case "audio.stop":case "desktop.snapshot":
                 case "rtc.offer":case "rtc.ice":case "rtc.stop":case "rtc.feedback":case "native.encoder.status":

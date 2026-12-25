@@ -207,4 +207,50 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
     OriginalTunnelPeer 仅当 pluginPort > 0 时创建可靠有序 DataChannel "Plugin"：
       客户端发 OPEN(3) → 连接 127.0.0.1:pluginPort（NoDelay=true）并回 READY(2)
       DATA(0) 双向透传、FIN(1) 半关闭；Plugin 通道 TCP 异常仅关闭自身 socket，不触发整条视频隧道 Fail()
+
+双向 < 32 MiB 剪贴板文件传输 ClipboardFileBridge（2026-12-25） =
+  常量：MaxFileBytes = 32 * 1024 * 1024 - 1（严格 < 32 MiB）、MaxBatchBytes = 32 * 1024 * 1024 - 1、MaxFiles = 8、ChunkBytes = 65536
+  剪贴板读写实现：
+    Windows（net471）：使用纯 Win32 P/Invoke（OpenClipboard(0) + IsClipboardFormatAvailable(CF_HDROP=15) + GetClipboardData(CF_HDROP) + shell32 DragQueryFileW 读取；GlobalAlloc(GMEM_MOVEABLE) 写入 DROPFILES UTF-16 双零终结路径 + Preferred DropEffect=DROPEFFECT_COPY(1)），不再为轮询新建 WinForms STA 线程
+    文件边界校验：仅拒绝目标文件本身为目录/设备/符号链接（重解析点）以及 UNC 路径与非法文件名，不再因 OneDrive 等父目录带重解析点误拒正常文件
+  权限：
+    clipboard.files.get / clipboard.file.read → 须同时具备 Has("clipboard") && Has("files.read")（且授权模式有效）
+    clipboard.file.put / clipboard.file.write / clipboard.file.finish / clipboard.files.commit → 须同时具备 Has("clipboard") && Has("files.write")
+  远端 → 本地：
+    WatchClipboardAsync 在共享 fileClipboardGate 保护下检查 Win32 GetClipboardSequenceNumber()；无论是否为文件剪贴板，序列号变化即推进 lastFileClipboardSequence 避免重复读取；若包含合法 CF_HDROP 文件清单（1..8 项普通文件、单文件与总计 < 32 MiB）：
+      生成会话作用域一次性令牌映射（token -> validatedFullPath, name, size），仅向订阅且具备 files.read 的客户端推送轻量元数据 { type: "clipboard.files", sequence, clipboardFileItems: [{ token, name, size }] }
+    客户端拉取：clipboard.file.read(token, fileOffset) → 核对 token 有效与 Regular 边界 → 每次返回 <= 64 KiB Base64 块与 offset/eof/fileHash
+  本地 → 远端：
+    客户端对每文件依次发 clipboard.file.put(batchId, name, size) → clipboard.file.write(transfer, offset, base64) → clipboard.file.finish(transfer, offset, sha256) 写入隔离临时目录 <dataDir>/transfer/clip-<sessionId>/<batchId>/
+    全部完成后发 clipboard.files.commit(batchId) → 在 fileClipboardGate 锁内调用 WriteDropList(paths) 并同步更新 lastFileClipboardSequence 防回声 → 回复 clipboard.files.accepted(sequence)
+    会话结束自动清理 <dataDir>/transfer/clip-<sessionId>/ 临时目录
+
+公网受控 TCP + UDP 局域网端口转发与无画面轻量模式（2026-12-25 Phase 4B） =
+  RemoteAccessPolicy.Scopes 新增 "port.forward"
+  OriginalConnectionGrant.VerifyPluginScope(token, controller, challenge, requiredScope):
+    复用同一组 RSA 公钥 PEM 验签 aasc-plugin-grant-v1（scope=="plugin.session", aud==host, sub==controller, challenge==expected, 30s 窗口, scopes 含 requiredScope）
+  OriginalTlsGateway:
+    并发信号量提升至 2（由后端按槽位隔离：至多 1 路原协议媒体会话 + 1 路独立 forwardOnly 会话）
+    gateway.challenge 附带可选 forwardChallenge（32B Base64Url）；gateway.authenticate 可选携带 forwardToken → 验签 port.forward 后标记 forwardAuthorized = true（纯静态指纹模式 grants==null 时默认 forwardAuthorized = true）
+    gateway.ready 声明 portForward = forwardAuthorized && originalTunnelForward, forwardOnly = forwardAuthorized && originalTunnelForward
+    rtc.original.offer 仅在 forwardAuthorized 时允许透传 enableForward / forwardOnly
+  RemoteGamepadPlugin:
+    session.ready 附带 originalTunnelForward = originalAllowed && File.Exists(BrowserMediaPath)
+    处理 rtc.original.offer：
+      若 request.ForwardOnly == true：走独立 forwardOnlyOriginal 槽位（跳过 native_session_active 检查，不占用 MediaLease.Gate），向 BrowserMedia 传递 --enable-forward --forward-only
+      否则：沿用 original 槽位与 MediaLease.Gate，若 request.EnableForward == true 追加 --enable-forward
+  ForwardTargetPolicy.IsAllowed(string host, int port, bool isUdp):
+    校验 port in 1..65535 且 IPAddress.TryParse(host, out ip)（拒绝域名解析避免 DNS Rebinding SSRF）
+    映射 IPv4-mapped IPv6 到 IPv4 后检查：
+      允许：Loopback (127.0.0.0/8, ::1)、RFC1918 (10/8, 172.16/12, 192.168/16)、IPv6 ULA (fc00::/7)、IPv6 Link-Local (fe80::/10)
+      拒绝：0.0.0.0 / ::、169.254.0.0/16（APIPA/云元数据）、224.0.0.0/4 / ff00::/8（组播）、255.255.255.255（广播）、全部公网 IP
+  ForwardTunnelHost（挂载于 OriginalTunnelPeer）:
+    ForwardTcp（ordered=true，单会话上限 64 并发流）：
+      帧头 [1B op][4B UInt32LE streamId][payload<=16379B]
+      op=1 OPEN_REQ(JSON {host,port}) → ForwardTargetPolicy 放行后 TcpClient.ConnectAsync(NoDelay=true) → 回 op=2 OPEN_OK（失败回 op=3 OPEN_ERR）
+      op=4 DATA 双向透传、op=5 FIN 半关闭、op=6 RST 立即关闭并移除
+    ForwardUdp（ordered=false, maxRetransmits=0，单会话上限 128 流，60s 空闲自动清理）：
+      C2H 帧 [op=1][4B flowId][1B addrLen][addrUtf8][2B portLE][payload<=16000B] → ForwardTargetPolicy 校验 → 分配/复用每 flowId UdpClient 发送并异步收包回发 [op=2][4B flowId][payload]
+      op=3 CLOSE 主动回收 flowId
+    异常隔离：ForwardTcp / ForwardUdp 内部异常绝不调用主隧道 Fail()
 ```

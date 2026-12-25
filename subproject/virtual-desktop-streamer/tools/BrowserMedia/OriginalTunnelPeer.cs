@@ -17,7 +17,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
     // 入站有界队列覆盖突发控制/消息分片，出站背压阈值适配 4G/5G 高 RTT 大关键帧推送。
     private const int QueueDepth=256, MaxFrame=16385;
     private readonly RTCPeerConnection peer;
-    private readonly OriginalProtocolTunnel tunnel;
+    private readonly OriginalProtocolTunnel? tunnel;
     private readonly CancellationTokenSource stop;
     private readonly Action<string,object?,string?> reply;
     private readonly object gate=new();
@@ -26,6 +26,8 @@ internal sealed class OriginalTunnelPeer : IDisposable
     private readonly List<Task> readers=new();
     private readonly SemaphoreSlim signal=new(1,1);
     private readonly int pluginPort;
+    private readonly bool enableForward,forwardOnly;
+    private ForwardTunnelHost? forwardHost;
     private Channel<byte[]>? pluginInbound;
     private CancellationTokenSource? pluginCancel;
     private TcpClient? pluginSocket;
@@ -35,13 +37,13 @@ internal sealed class OriginalTunnelPeer : IDisposable
     private int failed,disposed,sctpTuned;
     public bool Failed=>Volatile.Read(ref failed)!=0;
 
-    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,RTCIceServer? turn=null,int pluginPort=0)
-        : this(bind,port,stun,reply,stop,null,0,turn,pluginPort) { }
+    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
+        : this(bind,port,stun,reply,stop,null,0,turn,pluginPort,enableForward,forwardOnly) { }
 
     // 测试使用本机临时端口，正式进程只使用原协议固定目标。
-    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,Dictionary<OriginalChannel,int>? testPorts,int discoveryPort,RTCIceServer? turn=null,int pluginPort=0)
+    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,Dictionary<OriginalChannel,int>? testPorts,int discoveryPort,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
     {
-        this.stop=stop;this.reply=reply;this.pluginPort=pluginPort;
+        this.stop=stop;this.reply=reply;this.pluginPort=pluginPort;this.enableForward=enableForward||forwardOnly;this.forwardOnly=forwardOnly;
         var config=new RTCConfiguration{X_BindAddress=bind};
         if(!string.IsNullOrEmpty(stun))config.iceServers=new List<RTCIceServer>{new(){urls=stun}};
         if(turn!=null){
@@ -50,7 +52,8 @@ internal sealed class OriginalTunnelPeer : IDisposable
             config.iceServers=new List<RTCIceServer>{turn};
         }
         peer=new RTCPeerConnection(config,turn==null?port:0);
-        tunnel=testPorts==null?new OriginalProtocolTunnel(SendAsync):new OriginalProtocolTunnel(testPorts,discoveryPort,SendAsync);
+        // 仅端口转发轻量模式不创建 OriginalProtocolTunnel，完全不触碰原厂 38810-38850 端口。
+        tunnel=forwardOnly?null:(testPorts==null?new OriginalProtocolTunnel(SendAsync):new OriginalProtocolTunnel(testPorts,discoveryPort,SendAsync));
         peer.onicecandidate+=candidate=>{if(candidate!=null&&!stop.IsCancellationRequested)reply("rtc.ice",candidate.toJSON(),null);};
         peer.onconnectionstatechange+=state=>{
             if(!stop.IsCancellationRequested)reply("rtc.state",state.ToString(),null);
@@ -73,14 +76,25 @@ internal sealed class OriginalTunnelPeer : IDisposable
                 case "rtc.offer":
                     if(answered || !RTCSessionDescriptionInit.TryParse(data,out var offer) || offer.type!=RTCSdpType.offer)throw new InvalidDataException("invalid_original_offer");
                     // 该版本 SIPSorcery 不暴露远端 DCEP 可靠性，业务通道由宿主以明确的可靠有序参数创建。
-                    foreach(string label in Enum.GetNames<OriginalChannel>().Append("Discovery")) {
+                    IEnumerable<string> coreLabels=forwardOnly
+                        ? ["Discovery"]
+                        : Enum.GetNames<OriginalChannel>().Append("Discovery");
+                    foreach(string label in coreLabels) {
                         var channel=await peer.createDataChannel(label,new RTCDataChannelInit{ordered=true});
                         RegisterChannel(channel);
                     }
                     // 宿主已开启专用隧道插件回环端口时，附加可靠有序的 Plugin DataChannel 供受控辅助插件会话复用。
-                    if(pluginPort is >=1024 and <=65535) {
+                    if(!forwardOnly && pluginPort is >=1024 and <=65535) {
                         var pluginChannel=await peer.createDataChannel("Plugin",new RTCDataChannelInit{ordered=true});
                         RegisterPluginChannel(pluginChannel);
+                    }
+                    // 协商启用端口转发时，附加可靠有序 ForwardTcp 与不可靠无序 ForwardUdp（避免队头阻塞）。
+                    if(enableForward) {
+                        forwardHost=new ForwardTunnelHost(stop.Token);
+                        var fwdTcp=await peer.createDataChannel("ForwardTcp",new RTCDataChannelInit{ordered=true});
+                        forwardHost.AttachTcp(fwdTcp);
+                        var fwdUdp=await peer.createDataChannel("ForwardUdp",new RTCDataChannelInit{ordered=false,maxRetransmits=0});
+                        forwardHost.AttachUdp(fwdUdp);
                     }
                     if(peer.setRemoteDescription(offer)!=SetDescriptionResultEnum.OK)throw new InvalidDataException("original_offer_rejected");
                     answered=true;
@@ -250,6 +264,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
                 if(!opusOpen && !inputCapOpen && (command.Length!=1 || command[0]!=3))throw new InvalidDataException("original_open_required");
                 if(opusOpen)state.AudioOpus=new AudioOpusStreamEncoder();
                 if(inputCapOpen)state.InputBitrateCap=new InputBitrateCapFilter(1_048_576);
+                if(tunnel==null)throw new InvalidOperationException("forward_only_mode");
                 await tunnel.OpenAsync(state.Name.Value);
             }
             state.Ready=true;
@@ -262,7 +277,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
                     await SendAsync(null,pong);
                     continue;
                 }
-                await tunnel.ReceiveAsync(state.Name,data);
+                if(tunnel!=null)await tunnel.ReceiveAsync(state.Name,data);
             }
         } catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
         catch(Exception){Fail("original_channel_failed");}
@@ -321,18 +336,18 @@ internal sealed class OriginalTunnelPeer : IDisposable
     private void Fail(string error)
     {
         if(stop.IsCancellationRequested || Interlocked.Exchange(ref failed,1)!=0)return;
-        reply("rtc.error",null,error);stop.Cancel();peer.Close(error);tunnel.Dispose();
+        reply("rtc.error",null,error);stop.Cancel();peer.Close(error);forwardHost?.Dispose();tunnel?.Dispose();
     }
     internal async Task StopAsync()
     {
         Dispose();Task[] pending;lock(gate)pending=readers.ToArray();
         try{await Task.WhenAll(pending);}catch(Exception){}
-        try{await tunnel.StopAsync();}catch(Exception){}
+        if(tunnel!=null)try{await tunnel.StopAsync();}catch(Exception){}
     }
     public void Dispose()
     {
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
-        stop.Cancel();peer.Close("original_stopped");tunnel.Dispose();
+        stop.Cancel();peer.Close("original_stopped");forwardHost?.Dispose();tunnel?.Dispose();
         lock(gate) {
             foreach(var channel in channels.Values){channel.Input.Writer.TryComplete();channel.AudioOpus?.Dispose();}
             pluginInbound?.Writer.TryComplete();

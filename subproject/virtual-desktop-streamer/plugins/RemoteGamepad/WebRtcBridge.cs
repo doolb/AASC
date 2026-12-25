@@ -20,15 +20,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard", string stunServer = "", int mediaUdpPort = 0)
             : this(executable,address,reply,token,bandwidth,stunServer,mediaUdpPort,false) { }
 
-        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0)
-        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun,pluginPort); }
+        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
+        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun,pluginPort,enableForward,forwardOnly); }
 
-        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0)
+        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
         {
             string normalizedStun=original && allowRelayStun
                 ? OriginalReverseService.NormalizeRelayStun(stunServer)
                 : OptionStore.NormalizeStun(stunServer);
-            string port=OptionStore.NormalizeMediaUdpPort(mediaUdpPort).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // 纯端口转发轻量模式允许与主媒体会话共存，不抢占固定 mediaUdpPort，使用操作系统随机 UDP 端口。
+            string port=(forwardOnly?0:OptionStore.NormalizeMediaUdpPort(mediaUdpPort)).ToString(System.Globalization.CultureInfo.InvariantCulture);
             string arguments=original
                 ? "--original-tunnel "+LocalWorker.Quote(address)+" "+port+" "+LocalWorker.Quote(normalizedStun)
                 : LocalWorker.Quote(address)+" "+LocalWorker.Quote(VirtualDesktopClient.Shared.BrowserBandwidth.Parse(bandwidth).Name)+" "+LocalWorker.Quote(normalizedStun)+" "+port;
@@ -38,8 +39,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 arguments+=" "+LocalWorker.Quote(turnConfig)+" "+controller;
             }
             // 仅将本机专用隧道插件端口（强制 Relay 签发鉴权）传给原协议工作进程，绝不传入 38960 免认证回环端口。
-            if(original && pluginPort>=1024 && pluginPort<=65535)
+            if(original && !forwardOnly && pluginPort>=1024 && pluginPort<=65535)
                 arguments+=" --plugin-port "+pluginPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if(original && (enableForward || forwardOnly))
+                arguments+=" --enable-forward";
+            if(original && forwardOnly)
+                arguments+=" --forward-only";
             stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             try {process = LocalWorker.Start(executable, arguments);}
             catch {stop.Dispose();throw;}
