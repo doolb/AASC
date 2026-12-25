@@ -416,6 +416,11 @@ public sealed partial class UnifiedActivity
                     var actions = ui.Row();
                     var btn = ui.Button(host.ReverseOnline ? "一键连接此电脑" : "打开聚合配置", () => ConnectPublicHost(profile, host), host.ReverseOnline);
                     actions.AddView(btn, new LinearLayout.LayoutParams(0, -2, 3));
+                    if (host.ReverseOnline && host.Gateway != null)
+                    {
+                        var fwdBtn = ui.Button("仅转发", () => LaunchPublicPortForward(profile, host));
+                        actions.AddView(fwdBtn, new LinearLayout.LayoutParams(0, -2, 2) { LeftMargin = ui.Dp(6) });
+                    }
                     var delBtn = ui.Button("删除", () => ConfirmRemovePublicHost(profile, host));
                     actions.AddView(delBtn, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = ui.Dp(6) });
                     item.AddView(actions);
@@ -485,6 +490,44 @@ public sealed partial class UnifiedActivity
             intent.PutExtra("gatewayFingerprint", gateway.Fingerprint);
             intent.PutExtra("autoConnectRelay", autoConnect);
         }
+        StartActivity(intent);
+    }
+
+    private void LaunchPublicPortForward(RelayAccountProfile profile, RelayDevice host)
+    {
+        if (host.Gateway == null) return;
+        var tofu = GetRelayStore().CheckGatewayTofu(host.Id, host.Gateway.Fingerprint);
+        if (tofu == GatewayTofuStatus.Changed)
+        {
+            using var dialog = new AlertDialog.Builder(this);
+            dialog.SetTitle("网关证书指纹已变更");
+            dialog.SetMessage($"电脑「{host.Name}」上报的新网关证书指纹与上次不同：\n{host.Gateway.Fingerprint[..16]}…\n确认该电脑重新配置过网关证书后才继续。");
+            dialog.SetNegativeButton("取消", (_, _) => { });
+            dialog.SetPositiveButton("信任并转发", (_, _) =>
+            {
+                GetRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
+                StartPortForwardActivity(profile, host, host.Gateway);
+            });
+            dialog.Show();
+            return;
+        }
+        if (tofu == GatewayTofuStatus.FirstUse)
+            GetRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
+        StartPortForwardActivity(profile, host, host.Gateway);
+    }
+
+    private void StartPortForwardActivity(RelayAccountProfile profile, RelayDevice host, RelayGatewayInfo gateway)
+    {
+        var intent = new Intent(this, typeof(PortForwardActivity));
+        intent.PutExtra("hostName", host.Name);
+        intent.PutExtra("relayUrl", profile.RelayUrl);
+        intent.PutExtra("relayPin", profile.RelayPin);
+        intent.PutExtra("relayHostId", host.Id);
+        intent.PutExtra("stun", profile.StunUrl);
+        intent.PutExtra("allowTurn", relayAllowTurnSwitch?.Checked == true);
+        intent.PutExtra("gatewayName", gateway.Name);
+        intent.PutExtra("gatewayPort", gateway.Port);
+        intent.PutExtra("gatewayFingerprint", gateway.Fingerprint);
         StartActivity(intent);
     }
 

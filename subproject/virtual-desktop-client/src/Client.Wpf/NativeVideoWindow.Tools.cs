@@ -135,7 +135,7 @@ public partial class NativeVideoWindow
         aux.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))HandleRemoteClipboardImage(copy);});};
         aux.Failed=_=>Dispatcher.BeginInvoke(()=>{
             if(!ReferenceEquals(auxPlugin,aux))return;
-            auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;clipboardEpoch++;clipboardImages.Reset();pendingClipboardPullId=null;BindFiles(null);UpdateTextClipboardControls();
+            auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();clipboardEpoch++;clipboardImages.Reset();pendingClipboardPullId=null;BindFiles(null);UpdateTextClipboardControls();
             ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
         });
         return aux;
@@ -144,12 +144,14 @@ public partial class NativeVideoWindow
     {
         try
         {
+            if(TryRouteClipboardFileMessage(message))return;
             switch(message.GetProperty("type").GetString())
             {
                 case "session.ready":
                     textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
                     clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
                     clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");
+                    clipboardFilesSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardFiles");
                     if(auxPlugin?.Files is {Enabled:true} auxFiles)BindFiles(auxFiles);
                     if(VirtualDesktopClient.Shared.ClientUi.Capability(message,"snapshot")){
                         SnapshotButton.Visibility=SnapshotImage.Visibility=Visibility.Visible;
@@ -207,9 +209,11 @@ public partial class NativeVideoWindow
         PullClipboardButton.IsEnabled=PushClipboardButton.IsEnabled=SyncClipboardToggle.IsEnabled=clipboardSupported;
         if(PullClipboardImageButton!=null)PullClipboardImageButton.IsEnabled=clipboardImageSupported;
         if(PushClipboardImageButton!=null)PushClipboardImageButton.IsEnabled=clipboardImageSupported;
+        if(PullClipboardFilesButton!=null)PullClipboardFilesButton.IsEnabled=clipboardFilesSupported;
+        if(PushClipboardFilesButton!=null)PushClipboardFilesButton.IsEnabled=clipboardFilesSupported;
         if(!textInputSupported&&!clipboardSupported)
             ClipboardStatus.Text=session==null?"等待连接宿主文本与剪贴板能力":(session.Direct?"等待辅助插件认证…":"当前宿主版本不支持中文与剪贴板");
-        else ClipboardStatus.Text=clipboardImageSupported?"中文输入、文本与图片剪贴板已就绪":"中文输入转发与剪贴板已就绪";
+        else ClipboardStatus.Text=clipboardFilesSupported?"中文输入、图文及 <32 MiB 文件剪贴板已就绪":clipboardImageSupported?"中文输入、文本与图片剪贴板已就绪":"中文输入转发与剪贴板已就绪";
     }
     private bool textBoxComposing, isClearingTextInputBox;
 

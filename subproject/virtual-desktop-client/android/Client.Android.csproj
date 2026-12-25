@@ -41,6 +41,8 @@
     <Compile Include="../src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
+    <Compile Include="../src/Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
+    <Compile Include="../src/Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
     <Compile Include="../src/Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />
     <Compile Include="../src/Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
     <Compile Include="../src/Shared/PeripheralInput.cs" Link="PeripheralInput.cs" />

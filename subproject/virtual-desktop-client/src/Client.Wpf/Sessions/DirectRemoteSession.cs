@@ -25,6 +25,9 @@ internal sealed class DirectRemoteSession : RemoteSession
     /// <summary>公网聚合网关是否支持受控 Plugin DataChannel，且具备 Relay 目录上下文申请短期插件凭证。</summary>
     internal bool TunnelPluginAvailable=>tunnel?.PluginChannelSupported==true&&tunnelOptions?.Relay!=null&&!stop.IsCancellationRequested;
     internal int TunnelPluginPort=>tunnel?.PluginPort??0;
+    /// <summary>公网聚合隧道是否支持受控端口转发（TCP/UDP）且转发管理器已就绪。</summary>
+    internal bool PortForwardAvailable=>tunnel?.PortForwardSupported==true&&tunnel?.PortForward!=null&&!stop.IsCancellationRequested;
+    internal PortForwardManager? PortForward=>tunnel?.PortForward;
     internal Task<string> RequestPluginGrantAsync(string challenge,CancellationToken cancel)
     {
         if(tunnelOptions?.Relay==null)throw new InvalidOperationException("当前连接未启用 Relay 公网授权");

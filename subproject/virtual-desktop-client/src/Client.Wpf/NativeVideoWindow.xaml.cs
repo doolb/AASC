@@ -54,12 +54,12 @@ public partial class NativeVideoWindow : Window
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
         VideoContainer.Child=video;video.InputMessage=HandleInput;video.TextInput=text=>SendTextInput(text);
-        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();InitializeSessionHandle();InitializeDeviceList();InitializeFiles();InitializeSessionDisplay();InitializeSessionSecurity();InitializeShortcuts();
+        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();InitializeSessionHandle();InitializeDeviceList();InitializeFiles();InitializeSessionDisplay();InitializeSessionSecurity();InitializeShortcuts();InitializePortForward();
         if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
         UpdateConnectionMode();
         Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
-        Activated+=(_,_)=>SyncLocalClipboardToHost();
-        Deactivated+=(_,_)=>ReleaseInput();
+        Activated+=(_,_)=>{SyncLocalClipboardToHost();_=SyncLocalClipboardFilesToHostAsync(manual:false);};
+        Deactivated+=(_,_)=>{ReleaseInput();_=PullRemoteClipboardFilesAsync(manual:false);};
         SourceInitialized+=(_,_)=>{
             windowSource=PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
             if(windowSource!=null){
@@ -75,7 +75,7 @@ public partial class NativeVideoWindow : Window
         Closing+=async(_,e)=>{
             if(closed)return;e.Cancel=true;if(closing)return;closing=true;poll.Stop();CancelPublicJoinPolling();
             if(clipboardListenerAdded&&windowSource!=null){clipboardListenerAdded=false;RemoveClipboardFormatListener(windowSource.Handle);windowSource.RemoveHook(WindowClipboardHook);}
-            try { await DisconnectAsync(); }
+            try { await StopForwardOnlyTunnelAsync(); await DisconnectAsync(); }
             catch(Exception error) { WriteProbe(false,error.ToString()); }
             // 清理可能同步完成；必须等 Closing 事件退栈后再发起真正关闭。
             closed=true;_ = Dispatcher.BeginInvoke(new Action(Close),DispatcherPriority.Background);
@@ -119,7 +119,10 @@ public partial class NativeVideoWindow : Window
             sessionReady=true;BindFiles((current as PluginRemoteSession)?.Files);syncSessionHandle?.Invoke();OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();
             RememberTarget(connectHost,port);cancelConnect.Visibility=Visibility.Collapsed;
             if(current.Direct&&!tunnelMode)_=ConnectAuxiliaryPluginAsync(connectHost,port is >=1024 and <=65535?port:38960,connectCredential,attempt);
-            else if(current is DirectRemoteSession directTunnel&&tunnelMode&&directTunnel.TunnelPluginAvailable)_=ConnectTunnelAuxiliaryPluginAsync(directTunnel,attempt);
+            else if(current is DirectRemoteSession directTunnel&&tunnelMode) {
+                if(directTunnel.TunnelPluginAvailable)_=ConnectTunnelAuxiliaryPluginAsync(directTunnel,attempt);
+                if(directTunnel.PortForwardAvailable)BindSessionPortForward(directTunnel.PortForward);
+            }
             ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
@@ -168,7 +171,7 @@ public partial class NativeVideoWindow : Window
         SetDeviceConnected(false);
         videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
         ReleaseInput();pointerMotion.Reset(true);mappingPanel?.MouseVisibility(false);sessionReady=false;syncSessionHandle?.Invoke();credential="";Token.Clear();StunSettings.IsEnabled=false;StunNotice.Text="等待支持 STUN 配置的宿主";
-        auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;ClearTextInputBox();UpdateTextClipboardControls();
+        auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();BindSessionPortForward(null);clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;ClearTextInputBox();UpdateTextClipboardControls();
         generation++;
         finalStatus=securityClient?.FinalNotice??finalStatus;securityClient?.Bind(default);
         displayClient?.Bind(false);annotations?.Bind(false);var current=session;session=null;BindFiles(null);quick.Reset(false);ControllerStatus.Text=AssistanceStatus.Text="";
@@ -211,6 +214,7 @@ public partial class NativeVideoWindow : Window
     private async void Poll(object? sender,EventArgs e)
     {
         if(rumbleUntil>0&&Environment.TickCount64>=rumbleUntil){GamepadInput.Vibrate(0,0);rumbleUntil=0;}
+        TickPortForwardMetrics();
         if(session==null||!sessionReady)return;
         PollPeripherals();
         DeviceConnection.Text=$"手柄 {(padConnected?"已连接":"未检测到")} · 声音 {(soundOutput!=null?"播放中":"静音")} · 键鼠 {(inputEnabled?"已开启":"已关闭")}";

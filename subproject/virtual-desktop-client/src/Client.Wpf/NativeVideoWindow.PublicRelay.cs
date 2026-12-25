@@ -62,6 +62,8 @@ public partial class NativeVideoWindow
     {
         publicRelayBusy = busy;
         PublicJoinQrButton.IsEnabled = PublicBindUriButton.IsEnabled = PublicBind2FaButton.IsEnabled = PublicRefreshButton.IsEnabled = PublicConnectHostButton.IsEnabled = PublicRemoveHostButton.IsEnabled = !busy;
+        if (PublicForwardOnlyButton != null)
+            PublicForwardOnlyButton.IsEnabled = !busy && !forwardOnlyConnecting && forwardOnlyTunnel == null;
     }
 
     private void CancelPublicJoinPolling()

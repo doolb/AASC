@@ -278,9 +278,38 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
       DirectRemoteSession 暴露 TunnelPluginAvailable、TunnelPluginPort 与 RequestPluginGrantAsync（调 RelayDirectoryClient.GrantPluginAsync）
       NativeVideoWindow.ConnectAsync 成功后：若 tunnelMode && direct.TunnelPluginAvailable → ConnectTunnelAuxiliaryPluginAsync → aux.ConnectWithRelayGrantAsync("127.0.0.1", direct.TunnelPluginPort, direct.RequestPluginGrantAsync, startVideo: false)
       OnAuxiliaryMessage 收到 session.ready 时同步解锁中文输入、文字/图片剪贴板、绝对指针模式，并在 aux.Files != null 时调用 BindFiles(aux.Files)
-    Android（DirectSession + MainActivity）:
+    Android（DirectSession + MainActivity + MainActivity.Files）:
       DirectSession 暴露 TunnelPluginAvailable、TunnelPluginPort、RequestPluginGrantAsync 及 TunnelReady 回调（隧道建连后触发）
       MainActivity 在 TunnelReady 且 TunnelPluginAvailable 时调用 ConnectTunnelAuxiliaryPluginAsync → aux.ConnectWithRelayGrantAsync("127.0.0.1", port, RequestPluginGrantAsync, startVideo: false)，恢复中文输入、文字/图片剪贴板与绝对指针切换
+      MainActivity.Files：OnAuxMessage 收到 session.ready 且 aux.Files?.Enabled == true 时绑定公网「收发文件」面板（挂于控制中心「设备」页），经系统 SAF 选择文档上传/另存下载，且不中断原协议音画
+
+  WPF 双向 < 32 MiB 剪贴板文件复制粘贴（2026-12-25） =
+    NativeVideoWindow.ClipboardFiles:
+      前置条件：syncClipboard == true 且同时具备 clipboard 与 files.write（上传）或 files.read（拉取）；远端内部复制默认不自动后台预下载，零闲置公网流量浪费
+      本地 → 远端：窗口 Activated（或点击「发送剪贴板文件」）→ 校验 Clipboard.ContainsFileDropList() 仅含 1..8 个普通文件且每项及总计 < 32 MiB、无重解析点 → 对内容指纹去重 → 依次发送 clipboard.file.put/write/finish → clipboard.files.commit（记录返回的远端 sequence 为 lastUploadedRemoteClipFileSeq 防回环）
+      远端 → 本地：
+        窗口前台（IsActive）收到 clipboard.files 元数据 → 仅记录 pendingRemoteClipFiles 并更新状态栏，不自动预下载
+        窗口失焦（Deactivated）或失焦后收到延迟到达的 clipboard.files 通知（消除 < 300 ms 切窗竞态）或点击「拉取远端文件」：
+          若 pendingRemoteClipFiles 为空且非手动 → 先发轻量 clipboard.files.get 探测远端文件元数据（仅数十字节，无文件则直接返回；若 sequence 等于 lastPulledRemoteClipFileSeq 或 lastUploadedRemoteClipFileSeq 则跳过）
+          逐项发 clipboard.file.read 拉取至 %LOCALAPPDATA%\AASC\VDClient\clip-files\<batch>\ 并校验 SHA-256 → 以 DataObject 同时写入 DataFormats.FileDrop 与 Preferred DropEffect(DROPEFFECT_COPY=1) 到本机剪贴板（置 isWritingLocalClipboard=true 防回环）
+
+  公网受控 TCP + UDP 局域网端口转发与无画面轻量模式（2026-12-25 Phase 4B） =
+    OriginalTunnelOptions 新增 EnableForward（默认 true）、ForwardOnly（默认 false）
+    OriginalTunnelClient:
+      NegotiateAsync 收到 gateway.challenge 若含 forwardChallenge 且 EnableForward：并行/顺序调 GrantPluginAsync 获取 forwardToken 随 gateway.authenticate 上报
+      ValidateGateway 读取 gateway.ready.portForward / forwardOnly
+      rtc.original.offer 携带 enableForward = EnableForward && portForwardSupported, forwardOnly = ForwardOnly && forwardOnlySupported
+      ForwardOnly 模式下仅绑定 Discovery（供 RTT 探针）并监听 ForwardTcp / ForwardUdp，不绑定 Messaging/Input/Video/Audio 四路端口、不启动原厂发现收发
+      RegisterChannel 识别 "ForwardTcp" 与 "ForwardUdp" 并交给 PortForwardManager（异常严格隔离，绝不触发主隧道 Fail）
+    PortForwardStore / PortForwardManager:
+      规则模型 PortForwardRule { Id, Name, Protocol("tcp"|"udp"), LocalPort, BindAll(默认false->127.0.0.1), RemoteHost, RemotePort, Enabled }，持久化于本地 JSON
+      StartRule(rule)：TCP 启动 TcpListener 接受本地连接并分配 streamId 发 OPEN_REQ(1) → 收到 OPEN_OK(2) 后双向 DATA(4)/FIN(5)/RST(6)；UDP 启动 UdpClient 按本地源端点映射 flowId 发 C2H(1)，收到 H2C(2) 回写对应本地源端点（空闲 60 秒自动清理）
+      StopAll() / Dispose()：隧道断开或撤权时立即关闭全部本地监听与活跃流
+    WPF（NativeVideoWindow.PortForward + PublicRelay）:
+      「连接公网」页新增「仅端口转发」按钮 → 启动独立 OriginalTunnelClient(ForwardOnly=true, EnableForward=true) 轻量会话，显示实时 RTT 与端口转发规则管理面板
+      远控工作台控制中心「设备」页同步挂载同一份端口转发规则面板，支持会话中动态增删启停
+    Android（UnifiedActivity.Relay + PortForwardActivity + MainActivity）:
+      「连接公网」页每台在线电脑旁新增「仅端口转发」入口 → 打开 PortForwardActivity（无视频解码与 Surface，仅跑 OriginalTunnelClient ForwardOnly + PortForwardManager），支持增删启停 TCP/UDP 规则与实时状态/RTT 展示
   DirectSession / DirectRemoteSession 公网码率与帧率控流:
     局域网直连（tunnel == null）→ MeasuredBandwidth = 100_000_000、DesktopBitrateLimit = 0.17f、DesktopFramerate = 60
     公网 UDP 直达（tunnel != null && !tunnel.Relayed）→ 默认 6 Mbps / 30 fps（MeasuredBandwidth = 6_000_000、DesktopBitrateLimit 按线性曲线不低于目标码率）

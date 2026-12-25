@@ -72,7 +72,7 @@ public partial class NativeVideoWindow
     private void OnMessage(JsonElement message)
     {
         try {
-            if(securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
+            if(TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
                 case "session.pong":ControllerStatus.Text=ClientUi.Controllers(message);break;
                 case "session.ready":
@@ -93,7 +93,7 @@ public partial class NativeVideoWindow
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
                     if(session?.Direct!=true){
-                        textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");clipboardImageSupported=ClientUi.Capability(message,"clipboardImage");
+                        textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");clipboardImageSupported=ClientUi.Capability(message,"clipboardImage");clipboardFilesSupported=ClientUi.Capability(message,"clipboardFiles");
                         UpdateTextClipboardControls();
                         if(clipboardSupported&&syncClipboard)Send(new{type="clipboard.subscribe",enabled=true});
                     }

@@ -43,6 +43,8 @@ internal sealed partial class DirectSession : IDisposable
     public Action? TunnelReady { get; set; }
     internal bool TunnelPluginAvailable => tunnel?.PluginChannelSupported == true && tunnelOptions?.Relay != null && !disposed;
     internal int TunnelPluginPort => tunnel?.PluginPort ?? 0;
+    internal bool PortForwardAvailable => tunnel?.PortForwardSupported == true && tunnel?.PortForward != null && !disposed;
+    internal PortForwardManager? PortForward => tunnel?.PortForward;
     internal Task<string> RequestPluginGrantAsync(string challenge, CancellationToken cancel)
     {
         if (tunnelOptions?.Relay == null) throw new InvalidOperationException("当前连接未启用 Relay 公网授权");

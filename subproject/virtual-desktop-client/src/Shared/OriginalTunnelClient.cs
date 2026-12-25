@@ -21,6 +21,8 @@ internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerpri
     // 仅报告阶段和候选种类，不向日志暴露地址、凭证或信令正文。
     internal bool AllowTurn {get;init;}
     internal bool RequireTurn {get;init;}
+    internal bool EnableForward {get;init;}=true;
+    internal bool ForwardOnly {get;init;}
     internal Action<string>? Diagnostic {get;init;}
     internal Action<string>? Progress {get;init;}
 }
@@ -64,8 +66,10 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private RelayWebSocketStream? reverseStream;
     private HttpMessageInvoker? reverseHttp;
     private RTCPeerConnection peer=null!;
-    private readonly UdpClient discovery=new(new IPEndPoint(IPAddress.Loopback,0));
+    private readonly UdpClient? discovery;
     private readonly Dictionary<string,StreamState> streams=new(StringComparer.Ordinal);
+    private PortForwardManager? portForward;
+    private int forwardTcpSeen,forwardUdpSeen;
     private readonly ConcurrentQueue<string> localIce=new();
     private readonly List<RTCIceCandidateInit> remoteIce=[];
     private readonly SemaphoreSlim sendGate=new(1,1);
@@ -86,7 +90,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private bool tcpFallback;
     private long lastGrant;
     private long tunnelRttMs=-1;
-    private bool rttProbeSupported,audioOpusSupported,inputBitrateCapSupported,pluginChannelSupported;
+    private bool rttProbeSupported,audioOpusSupported,inputBitrateCapSupported,pluginChannelSupported,portForwardSupported,forwardOnlySupported;
     private volatile bool audioOpusEnabled,inputBitrateCapEnabled;
     private string stage="初始化";
     private readonly long createdAt=Environment.TickCount64;
@@ -120,7 +124,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private long videoPayloadBytes;
     private long videoDiagnosticMark;
     internal long VideoPayloadBytes=>Interlocked.Read(ref videoPayloadBytes);
-    internal int DiscoveryPort=>((IPEndPoint)discovery.Client.LocalEndPoint!).Port;
+    internal int DiscoveryPort=>discovery==null?0:((IPEndPoint)discovery.Client.LocalEndPoint!).Port;
     /// <summary>经真实 WebRTC 媒体隧道测得的双向往返延迟（毫秒），未就绪或旧宿主不支持时为空。</summary>
     internal long? TunnelRttMs { get { long v=Interlocked.Read(ref tunnelRttMs); return v>=0?v:null; } }
     /// <summary>宿主网关是否支持 Audio 通道 64 kbps Opus 实时压缩。</summary>
@@ -133,8 +137,12 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     internal void EnableInputBitrateCap(bool enabled) => inputBitrateCapEnabled = enabled && inputBitrateCapSupported;
     /// <summary>宿主网关是否支持受控 Plugin DataChannel，用于公网辅助插件会话（中文输入/剪贴板/文件）。</summary>
     internal bool PluginChannelSupported => pluginChannelSupported;
+    /// <summary>宿主网关与当前账号是否支持受控端口转发（TCP/UDP）及轻量仅端口转发模式。</summary>
+    internal bool PortForwardSupported => portForwardSupported;
+    internal bool ForwardOnlySupported => forwardOnlySupported;
+    internal PortForwardManager? PortForward => portForward;
     /// <summary>本地回环代理端口，供辅助插件会话发起 Relay 短期签发认证。</summary>
-    internal int PluginPort => streams["Plugin"].LocalPort;
+    internal int PluginPort => streams.TryGetValue("Plugin",out var s)?s.LocalPort:0;
     /// <summary>收到音频网络载荷时的真实字节回调，供界面统计真实公网码率。</summary>
     internal Action<int>? AudioNetworkBytes { get; set; }
     /// <summary>宿主在完成端到端 mTLS 与 Relay 短期授权验签后可选下发的原厂 Streamer 账户名。</summary>
@@ -150,13 +158,16 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             if(options.ReverseRelay && options.Relay==null)throw new ArgumentException("反向连接需要 Relay 目录地址");
             if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!="/original" || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
             signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,"/original",options.GatewayFingerprint,options.Certificate);
-            foreach(string name in CoreTcpChannels.Append("Plugin")) {
-                var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(1);streams.Add(name,new StreamState(name,listener,((IPEndPoint)listener.LocalEndpoint).Port));
+            if(!options.ForwardOnly) {
+                discovery=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
+                foreach(string name in CoreTcpChannels.Append("Plugin")) {
+                    var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(1);streams.Add(name,new StreamState(name,listener,((IPEndPoint)listener.LocalEndpoint).Port));
+                }
             }
             streams.Add("Discovery",new StreamState("Discovery",null,DiscoveryPort));
         } catch {
             foreach(var state in streams.Values)state.Listener?.Stop();
-            createdSignal?.Dispose();discovery.Dispose();stop.Dispose();throw;
+            createdSignal?.Dispose();discovery?.Dispose();stop.Dispose();throw;
         }
     }
 
@@ -277,8 +288,13 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 string challenge=first.RootElement.GetProperty("challenge").GetString()??"";
                 ReportStage("向目录请求短期授权");
                 string grant=await RelayDirectoryClient.GrantAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,challenge,cancel);
+                string? forwardToken=null;
+                if(options.EnableForward && first.RootElement.TryGetProperty("forwardChallenge",out var fc) && fc.ValueKind==JsonValueKind.String && !string.IsNullOrEmpty(fc.GetString())) {
+                    try { forwardToken=await RelayDirectoryClient.GrantPluginAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,fc.GetString()!,cancel); }
+                    catch(Exception) when(!options.ForwardOnly) { forwardToken=null; }
+                }
                 ReportStage("验证网关授权");
-                await SendSignal(new{type="gateway.authenticate",token=grant},cancel);
+                await SendSignal(new{type="gateway.authenticate",token=grant,forwardToken},cancel);
                 lastGrant=Environment.TickCount64;
                 using var ready=await ReceiveSignal(cancel);ValidateGateway(ready.RootElement);
             } else {
@@ -291,14 +307,19 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         ReportStage("生成信令");
         await peer.createDataChannel("Bootstrap",new RTCDataChannelInit{ordered=true}).WaitAsync(cancel);
         var offer=peer.createOffer();await peer.setLocalDescription(offer).WaitAsync(cancel);
-        await SendSignal(new{type="rtc.original.offer",id,data=offer.toJSON(),allowTurn=attempt!=Attempt.Direct,enablePlugin=pluginChannelSupported},cancel);
+        bool usePlugin=!options.ForwardOnly && pluginChannelSupported;
+        bool useForward=options.EnableForward && portForwardSupported;
+        if(useForward)portForward=new PortForwardManager(stop.Token);
+        await SendSignal(new{type="rtc.original.offer",id,data=offer.toJSON(),allowTurn=attempt!=Attempt.Direct,enablePlugin=usePlugin,enableForward=useForward,forwardOnly=options.ForwardOnly},cancel);
         tasks.Add(Observe("网关信令",SignalLoop));tasks.Add(Observe("候选发送",IceLoop));
-        tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
+        if(!options.ForwardOnly) {
+            tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
+            foreach(string name in CoreTcpChannels)tasks.Add(Observe(name,()=>RunTcp(streams[name])));
+            // 辅助插件通道独立隔离运行，其生命周期和异常绝不触发主音视频隧道 Fail。
+            if(usePlugin)tasks.Add(RunPluginTcp(streams["Plugin"]));
+        }
         if(rttProbeSupported)tasks.Add(Observe("隧道测速",ProbeRttLoop));
         if(options.Diagnostic!=null)tasks.Add(Observe("五通道摘要",DiagnosticSummaryLoop));
-        foreach(string name in CoreTcpChannels)tasks.Add(Observe(name,()=>RunTcp(streams[name])));
-        // 辅助插件通道独立隔离运行，其生命周期和异常绝不触发主音视频隧道 Fail。
-        if(pluginChannelSupported)tasks.Add(RunPluginTcp(streams["Plugin"]));
         try {
             ReportStage("等待信令应答");
             await answered.Task.WaitAsync(TimeSpan.FromSeconds(10),cancel);
@@ -312,6 +333,10 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel} · path={IcePathCode}");
             ReportStage("等待发现通道");
             await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
+            if(options.ForwardOnly && portForward!=null) {
+                ReportStage("等待端口转发通道");
+                await portForward.WaitReadyAsync(cancel);
+            }
         } catch(TimeoutException error) when(error is not IceTimeout&&startupFailure==null){
             throw new TimeoutException("原协议聚合"+stage+"超时");
         }
@@ -328,12 +353,31 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         audioOpusSupported=root.TryGetProperty("audioOpus",out var opus) && opus.ValueKind==JsonValueKind.True;
         inputBitrateCapSupported=root.TryGetProperty("inputBitrateCap",out var cap) && cap.ValueKind==JsonValueKind.True;
         pluginChannelSupported=root.TryGetProperty("pluginChannel",out var plug) && plug.ValueKind==JsonValueKind.True;
+        portForwardSupported=root.TryGetProperty("portForward",out var pf) && pf.ValueKind==JsonValueKind.True;
+        forwardOnlySupported=root.TryGetProperty("forwardOnly",out var fo) && fo.ValueKind==JsonValueKind.True;
+        if(options.ForwardOnly && (!portForwardSupported || !forwardOnlySupported))
+            throw new IOException("宿主未开启端口转发，或当前账号尚未授予 port.forward 权限");
     }
 
     private void RegisterChannel(RTCDataChannel channel)
     {
         if(stop.IsCancellationRequested)return;
         TuneSctpLowLatency();
+        // 端口转发通道独立隔离运行，不进入核心媒体 Fail 路径。
+        if(channel.label=="ForwardTcp") {
+            if(Interlocked.Exchange(ref forwardTcpSeen,1)==0 && portForward!=null) {
+                options.Diagnostic?.Invoke($"DataChannel 注册 · ForwardTcp · dcId={channel.id}");
+                portForward.AttachTcp(channel);
+            }
+            return;
+        }
+        if(channel.label=="ForwardUdp") {
+            if(Interlocked.Exchange(ref forwardUdpSeen,1)==0 && portForward!=null) {
+                options.Diagnostic?.Invoke($"DataChannel 注册 · ForwardUdp · dcId={channel.id}");
+                portForward.AttachUdp(channel);
+            }
+            return;
+        }
         if(!streams.TryGetValue(channel.label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
         Volatile.Write(ref state.DcId,channel.id.HasValue?(int)channel.id.Value:-1);
         options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name} · dcId={channel.id} · port={state.LocalPort}");
@@ -595,7 +639,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     {
         var state=streams["Discovery"];await state.Ready.Task.WaitAsync(stop.Token);
         while(!stop.IsCancellationRequested){
-            var packet=await discovery.ReceiveAsync(stop.Token);if(!IPAddress.IsLoopback(packet.RemoteEndPoint.Address) || packet.Buffer.Length<1 || packet.Buffer.Length>MaxChunk)throw new IOException("原协议发现报文无效");
+            var packet=await discovery!.ReceiveAsync(stop.Token);if(!IPAddress.IsLoopback(packet.RemoteEndPoint.Address) || packet.Buffer.Length<1 || packet.Buffer.Length>MaxChunk)throw new IOException("原协议发现报文无效");
             lock(discoveryGate)discoveryTarget=packet.RemoteEndPoint;
             var frame=new byte[packet.Buffer.Length+1];Buffer.BlockCopy(packet.Buffer,0,frame,1,packet.Buffer.Length);await SendChannel(state,frame);
         }
@@ -608,7 +652,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             if(frame[0]!=0 || frame.Length<2)throw new IOException("原协议发现通道消息无效");
             IPEndPoint? target;lock(discoveryGate)target=discoveryTarget;
             if(target==null)throw new IOException("原协议发现响应没有请求");
-            await discovery.SendAsync(frame.AsMemory(1),target,stop.Token);
+            await discovery!.SendAsync(frame.AsMemory(1),target,stop.Token);
         }
     }
 
@@ -747,6 +791,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                     string reason=code switch {
                         "original_ice_disconnected"=>"ICE 连接中断",
                         "original_not_authorized"=>"未获授权",
+                        "forward_not_authorized"=>"账号未获 port.forward 端口转发权限",
                         "original_worker_stopped"=>"聚合工作进程已停止",
                         "original_start_failed"=>extra=="media_busy"?"宿主上一会话正在释放，请稍后重试":"聚合工作进程启动失败",
                         "native_session_active"=>"宿主已有活动会话",
@@ -810,10 +855,11 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         if(Interlocked.Exchange(ref transportClosed,1)!=0)return;
         if(Interlocked.Exchange(ref finalSummaryLogged,1)==0 && peer!=null && (connected.Task.IsCompletedSuccessfully || streams.Values.Any(s=>Volatile.Read(ref s.Seen)!=0)))
             EmitChannelSummary("final");
+        try{portForward?.Dispose();}catch(Exception){}
         try{signal.Abort();}catch(Exception){}
         try{reverseStream?.Dispose();reverseHttp?.Dispose();}catch(Exception){}
         try{peer?.Close("client_stopped");}catch(Exception){}
-        discovery.Dispose();
+        discovery?.Dispose();
         foreach(var state in streams.Values){
             try{state.Listener?.Stop();lock(state.Gate){try{state.PluginCancel?.Cancel();}catch(Exception){}state.Client?.Close();}}catch(Exception){}
             state.Inbound.Writer.TryComplete();

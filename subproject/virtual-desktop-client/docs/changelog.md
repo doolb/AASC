@@ -1,5 +1,14 @@
 # 变更记录
 
+### Phase 4B：双向 `< 32 MiB` 剪贴板传文件、Android 公网文件 UI 与受控 TCP/UDP 端口转发（含仅转发模式）
+
+- ✅ [2026-12-25] 修复 WPF 远端复制文件回本地时的切窗竞态与回声问题：保持远端窗口前台内默认不自动后台预下载（零闲置流量浪费），在切出窗口（`Deactivated`）且尚无待拉取元数据时发一次轻量 `clipboard.files.get` 探测消除 300 ms 轮询竞态，记录本机刚上传的远端序号 `lastUploadedRemoteClipFileSeq` 避免回拉，并以 `DataObject` 同时写入 `FileDrop` 与 `Preferred DropEffect (COPY)` 到本机剪贴板。
+  - 改动：`src/Client.Wpf/NativeVideoWindow.ClipboardFiles.cs`、`docs/spec/original-tunnel-client.md`。
+  - 验证：`Client.Wpf` Release 完整包构建通过（版本 `fe3d75d021c7`，`Client.Wpf.dll` SHA-256 `f744014ecd00ad4b...`，`virtual-desktop-client-wpf-win-x64.zip` `87,088,353 B`，SHA-256 `b4587401a53b4133...`），已输出工作区外 `E:\native-windows-android-order-phase4a\Client.Wpf.exe` 并同步至公网下载目录与 `arch0` `withplugin` 离线备份。
+- ✅ [2026-12-25] 完成 WPF 双向 `< 32 MiB` `Ctrl+C`/`Ctrl+V` 剪贴板文件复制粘贴、Android 公网原协议界面 SAF 文件收发，以及 WPF / Android 双端受控 TCP + UDP 端口转发（支持宿主机本机及宿主机局域网私网 IP，并新增不占画面与媒体租约的「仅端口转发（无画面）」独立轻量模式）。
+  - 改动：`src/Shared/{PortForwardStore.cs,PortForwardManager.cs,OriginalTunnelClient.cs}`（新增本地规则持久化与 TCP/UDP 多路复用管理器，默认仅监听 `127.0.0.1:<localPort>` 并提供可选 `0.0.0.0` 开关；`OriginalTunnelClient` 支持 `EnableForward`/`ForwardOnly`、`forwardChallenge`/`forwardToken` 鉴权、故障隔离挂载 `ForwardTcp`/`ForwardUdp`，`ForwardOnly` 模式不打开原厂 4 路端口与画面、保留 RTT 探针）、`src/Client.Wpf/{Client.Wpf.csproj,Sessions/DirectRemoteSession.cs,NativeVideoWindow.ClipboardFiles.cs,NativeVideoWindow.PortForward.cs,NativeVideoWindow.xaml,NativeVideoWindow.xaml.cs,NativeVideoWindow.PublicRelay.cs,NativeVideoWindow.Tools.cs,NativeVideoWindow.Ui.cs}`（窗口激活按需上传本机 `< 32 MiB` 普通文件、失焦/手动按需拉取远端元数据对应文件并写入 `CF_HDROP`，零闲置流量浪费；「连接公网」页新增「仅端口转发（无画面）」按钮与规则管理面板，控制中心「设备」页同步展示与启停）、`android/{Client.Android.csproj,DirectSession.cs,MainActivity.cs,MainActivity.Files.cs,PortForwardActivity.cs,UnifiedActivity.Relay.cs}`（公网 `MainActivity` 接入 SAF 文件浏览/上传/下载；新增无画面轻量 `PortForwardActivity` 与公网电脑列表「仅转发」入口；正常远控连接亦自动应用已启用转发规则）、`docs/{design/original-tunnel-client.md,spec/original-tunnel-client.md,task/2026-12-25_剪贴板传文件与Phase4B端口转发.md,todo.md}`。
+  - 验证：`Client.Wpf` Release 与 `Client.Android`（非 AOT `arm64`）编译均 0 错误；`OriginalPluginInterop --plugin-tunnel-test` **17/17** 与 `--port-forward-test` **13/13** 实链路端到端断言通过；完整 WPF LSFG+69 着色器+20 厂商 DLL 包构建完成（版本 `91e847aca37d`，583 文件，`virtual-desktop-client-wpf-win-x64.zip` `87,087,993` B，SHA-256 `852e21fba6ba0edeb8692ac7cc487656c40bbda6e3227caa0082167b1c2104c2`）；签名 Android APK 构建完成（`30,366,826` B，SHA-256 `2fc22deb500d46134468d1994606c7d31c9acd4e6d610f1baa5b412bca79a56a`，`apksigner` 签名 `c83a55a6...` 一致）；均已上传 `c.aasc.us` 公网下载目录（HTTP 200 与 `manifest.json` 校验一致）并同步至 `arch0` `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`。
+
 ### Phase 4A：公网模式受控插件通道（中文输入、图文剪贴板、绝对指针与文件收发）
 
 - ✅ [2026-12-25] 为 WPF 与 Android 原协议公网聚合模式接入受控 `Plugin` DataChannel 与 `Relay 短期签发` 辅助插件会话，使公网连接同步支持中文输入法上屏、双向文字与图片剪贴板、绝对指针模式切换、桌面截图、性能监控与文件传输（且辅助通道故障严格隔离，不影响主音视频隧道；向后兼容旧宿主与旧客户端）。

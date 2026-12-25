@@ -138,6 +138,7 @@ public sealed partial class MainActivity : Activity
             }
         }
         var buttons=ui.Row();var connect=ui.Button("连接",()=>{},true);var disconnect=ui.Button("断开",()=>{});buttons.AddView(connect,new LinearLayout.LayoutParams(0,-2,1));buttons.AddView(disconnect,new LinearLayout.LayoutParams(0,-2,1));devicePanel.AddView(buttons);
+        BuildPublicFiles(ui, devicePanel);
         var keyboard=ui.Button("系统键盘",()=>{});var keys=ui.Button("快捷键",()=>{});var pad=ui.Button("虚拟手柄",()=>{});var resetZoom=ui.Button("重置缩放",()=>{});
         var viewer=new Switch(this){Text="仅观看（停用键鼠、文字和手柄）"};
         viewer.SetTextColor(Color.ParseColor(ClientUi.Ink));groups["media"].AddView(viewer);
@@ -329,7 +330,16 @@ public sealed partial class MainActivity : Activity
             if (allowAux && !tunnelMode)
                 _ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
             else if (allowAux && tunnelMode)
-                current.TunnelReady = () => RunOnUiThread(() => { if (ReferenceEquals(session, current) && current.TunnelPluginAvailable) _ = ConnectTunnelAuxiliaryPluginAsync(current); });
+                current.TunnelReady = () => RunOnUiThread(() =>
+                {
+                    if (!ReferenceEquals(session, current)) return;
+                    if (current.TunnelPluginAvailable) _ = ConnectTunnelAuxiliaryPluginAsync(current);
+                    if (current.PortForwardAvailable && current.PortForward != null)
+                    {
+                        var rules = new PortForwardStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "port-forwards.json")).Load();
+                        if (rules.Any(r => r.Enabled)) current.PortForward.ApplyRules(rules);
+                    }
+                });
             try { await Task.Run(async () => { VendorLoader.Initialize(Assets!, CacheDir!.AbsolutePath, FilesDir!.AbsolutePath); await current.RunAsync(ip, username); }); }
             catch (System.OperationCanceledException) when(!ReferenceEquals(session,current)) { }
             catch (Exception ex) {
@@ -352,7 +362,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnActivityResult(int requestCode,Result resultCode,Intent? data)
     {
         base.OnActivityResult(requestCode,resultCode,data);
-        if(keyMapping?.OnFile(requestCode,resultCode,data)==true||requestCode!=SelectTunnelCertificate)return;
+        if(FinishPublicFileSelection(requestCode,resultCode,data)||keyMapping?.OnFile(requestCode,resultCode,data)==true||requestCode!=SelectTunnelCertificate)return;
         tunnelCertificateUri=resultCode==Result.Ok?data?.Data:null;
         if(tunnelCertificateStatus!=null)tunnelCertificateStatus.Text=tunnelCertificateUri==null?"未选择设备证书":"已选择设备证书";
     }
@@ -444,6 +454,7 @@ public sealed partial class MainActivity : Activity
         auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false;clipboardImages.Reset();
         lastSyncedClipboard = lastSyncedClipboardImageHash = pendingClipboardPullId = null;
         clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false;
+        BindPublicFiles(null);
         var aux = auxPlugin; auxPlugin = null; if (aux != null) _ = aux.DisposeAsync();
         SetConnected(false); current?.Dispose();
     }
@@ -516,7 +527,7 @@ public sealed partial class MainActivity : Activity
         auxPlugin = aux;
         aux.Message = message => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(message); });
         aux.ClipboardImage = bytes => { var copy = bytes.ToArray(); RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxClipboardImage(copy); }); };
-        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false; clipboardImages.Reset(); pendingClipboardPullId = null; clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
+        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false; clipboardImages.Reset(); pendingClipboardPullId = null; BindPublicFiles(null); clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
         return aux;
     }
     private void OnAuxMessage(JsonElement message)
@@ -532,6 +543,7 @@ public sealed partial class MainActivity : Activity
                     clipPullButton.Enabled = clipPushButton.Enabled = clipSyncSwitch.Enabled = auxClipboardSupported;
                     clipImagePullButton.Enabled = clipImagePushButton.Enabled = auxClipboardImageSupported;
                     pointerModeButton.Enabled = true;
+                    if (auxPlugin?.Files is { Enabled: true } pubFiles) BindPublicFiles(pubFiles);
                     if (auxClipboardSupported && clipSyncSwitch.Checked) _ = SendAuxAsync(new { type = "clipboard.subscribe", enabled = true });
                     break;
                 case "config.current":
