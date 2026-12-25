@@ -1,6 +1,6 @@
-// 角色与棋盘物件程序化建模：猪、小象、小鸭、铁笼、各类机制配件与提示指示器。
+// 角色与棋盘物件程序化建模：小羊、小象、小鸭、铁笼、各类机制配件与提示指示器。
 import * as THREE from '../vendor/three.module.min.js';
-import { PART, part, trs, mergeParts, shadeGradient, outlineOf, curlTail, helixTube } from './geometry.mjs?v=20261126c';
+import { PART, part, trs, mergeParts, shadeGradient, outlineOf, helixTube } from './geometry.mjs?v=20261126c';
 
 // 机制配件与铁笼的无贴图 PBR 金属度/粗糙度预设
 export const PBR_ACCESSORY_PRESETS = {
@@ -40,61 +40,336 @@ export function gridToWorldCenter(cells, columns, rows, target = new THREE.Vecto
     return target.set(sx / n - columns / 2 + 0.5, 0, sy / n - rows / 2 + 0.5);
 }
 
-// 根据棋盘格坐标生成局部尺寸（默认朝向 +Z 为长度方向），保留前版造型并将中段肚子微微加粗。
+// 根据棋盘格坐标生成小羊主体局部几何（默认朝向 +Z 为长度方向），保留既有占格、配件挂点与 PART 动画标记。
+// 构建单块连续蓬松羊毛躯干（平滑 3D 云朵起伏 + 从尾端暖燕麦色到前胸雪奶白的方向渐变，辅助俯视角快速辨认朝向）。
+function buildWoolBodyGeometry(radius, capLen, woolFront, woolRear, woolShade, woolBelly) {
+    const geo = new THREE.CapsuleGeometry(radius * 0.98, capLen, 16, 28);
+    geo.rotateX(Math.PI / 2);
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    const pos = g.attributes.position;
+    const halfZ = capLen * 0.5 + radius * 0.98;
+    const freqZ = Math.max(2, Math.round(capLen / 0.34)) * Math.PI / Math.max(0.5, capLen * 0.5);
+    const v = new THREE.Vector3();
+    const cFront = new THREE.Color(woolFront);
+    const cRear = new THREE.Color(woolRear);
+    const cShade = new THREE.Color(woolShade);
+    const cBelly = new THREE.Color(woolBelly);
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    const dirCol = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const angle = Math.atan2(v.y, v.x);
+        const radial = Math.hypot(v.x, v.y);
+        const zNorm = THREE.MathUtils.clamp(v.z / halfZ, -1, 1);
+        const endFade = Math.sqrt(Math.max(0.08, 1 - zNorm * zNorm * 0.82));
+        const bellyFade = THREE.MathUtils.smoothstep(v.y / radius, -0.88, -0.15);
+        // 柔和的云朵羊毛波浪（两侧与背部错落起伏，前胸微蓬形成围脖感）
+        const w1 = Math.sin(v.z * freqZ + Math.cos(angle * 3) * 0.7) * Math.cos(angle * 4);
+        const w2 = Math.cos(v.z * freqZ * 1.45 - angle * 3 + 0.8);
+        const puff = (0.5 + 0.32 * w1 + 0.18 * w2);
+        const collar = Math.exp(-Math.pow((zNorm - 0.52) / 0.32, 2)) * 0.065;
+        const amp = (0.075 * puff + collar) * endFade * (0.35 + 0.65 * bellyFade);
+        if (radial > 1e-4) {
+            const scale = 1 + amp;
+            v.x *= scale;
+            v.y *= scale * 0.96;
+        }
+        // 轻微收圆尾部轮廓，避免方盒子感
+        if (zNorm < -0.55) {
+            const tailTaper = (zNorm + 0.55) / 0.45;
+            v.y += tailTaper * tailTaper * radius * 0.05;
+        }
+        pos.setXYZ(i, v.x, v.y, v.z);
+
+        // 沿朝向（-Z 尾端 → +Z 头部）平滑渐变：尾端柔和暖燕麦棕，前肩过渡到明亮雪奶白
+        const zT = THREE.MathUtils.smoothstep(zNorm, -0.92, 0.78);
+        dirCol.copy(cRear).lerp(cFront, zT);
+        const hT = THREE.MathUtils.clamp((v.y / radius + 0.95) / 1.9, 0, 1);
+        const trough = THREE.MathUtils.clamp(1 - puff, 0, 1);
+        c.copy(cBelly).lerp(dirCol, THREE.MathUtils.smoothstep(hT, 0.05, 0.78));
+        c.lerp(cShade, trough * 0.32);
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+// 构建单块连续小羊圆脸（暖杏肤色由后额向鼻吻渐变 + 柔雾腮红 + 娇小粉鼻与微笑嘴纹，无凸起球体描边环）。
+function buildSheepFaceGeometry(r) {
+    const geo = new THREE.SphereGeometry(r, 30, 22);
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    const pos = g.attributes.position;
+    const cTop = new THREE.Color('#d7a982');
+    const cFront = new THREE.Color('#e5ba96');
+    const cChin = new THREE.Color('#b07c56');
+    const cBlush = new THREE.Color('#f7909c');
+    const cNose = new THREE.Color('#df848b');
+    const cMouth = new THREE.Color('#7a4b42');
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const nx = v.x / r, ny = v.y / r, nz = v.z / r;
+        // 略微饱满的下颊与精致微翘的小嘴吻部
+        const muzzle = Math.exp(-(nx * nx * 5.5 + Math.pow(ny + 0.24, 2) * 8.0)) * Math.max(0, nz);
+        v.x *= 1.04;
+        v.y *= 0.94;
+        v.z = v.z * 0.96 + muzzle * r * 0.12;
+        pos.setXYZ(i, v.x, v.y, v.z);
+
+        const yT = THREE.MathUtils.smoothstep(ny, -0.85, 0.65);
+        const zT = THREE.MathUtils.smoothstep(nz, -0.35, 0.85);
+        c.copy(cChin).lerp(cTop, yT).lerp(cFront, zT * 0.45);
+        if (nz > 0.25) {
+            // 两侧柔雾桃粉腮红
+            const cheekL = Math.exp(-(Math.pow(Math.abs(nx) - 0.56, 2) * 14 + Math.pow(ny + 0.18, 2) * 22)) * THREE.MathUtils.smoothstep(nz, 0.35, 0.85);
+            c.lerp(cBlush, cheekL * 0.65);
+            // 居中娇小粉鼻（倒三角圆润点缀）
+            const noseW = 1 - Math.min(1, Math.abs(nx) / (0.14 + Math.max(0, ny + 0.18) * 0.35));
+            const noseH = Math.exp(-Math.pow((ny + 0.14) / 0.085, 2));
+            const noseMask = Math.max(0, noseW) * noseH * THREE.MathUtils.smoothstep(nz, 0.72, 0.95);
+            c.lerp(cNose, THREE.MathUtils.clamp(noseMask * 1.15, 0, 0.88));
+            // 柔和的 ω 微笑小嘴
+            const smileY = -0.28 + Math.pow(Math.abs(nx) - 0.075, 2) * 4.2;
+            const smileMask = Math.exp(-Math.pow((ny - smileY) / 0.026, 2)) * THREE.MathUtils.smoothstep(0.17, 0.12, Math.abs(nx)) * THREE.MathUtils.smoothstep(nz, 0.75, 0.94);
+            c.lerp(cMouth, THREE.MathUtils.clamp(smileMask * 0.78, 0, 0.78));
+        }
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+// 构建单块连续额顶蓬松羊毛刘海冠（明亮雪白顶冠，与后背暖燕麦色拉开前后层次）。
+function buildWoolCrownGeometry(r, woolTop, woolShade) {
+    const geo = new THREE.SphereGeometry(r, 22, 16);
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    const pos = g.attributes.position;
+    const cTop = new THREE.Color(woolTop);
+    const cShade = new THREE.Color(woolShade);
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const angle = Math.atan2(v.x, v.z);
+        const ny = v.y / r;
+        const lobe = 0.5 + 0.5 * Math.cos(angle * 5);
+        const rim = 1 - Math.abs(ny) * 0.65;
+        const scale = 1 + lobe * 0.13 * rim;
+        v.x *= scale * 1.12;
+        v.y *= 0.64 + lobe * 0.06;
+        v.z *= scale * 1.04;
+        pos.setXYZ(i, v.x, v.y, v.z);
+
+        const t = THREE.MathUtils.smoothstep(ny, -0.7, 0.8);
+        c.copy(cShade).lerp(cTop, t * 0.85 + lobe * 0.15);
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+// 构建弯曲萌系小羊角（从额角向外后上方柔和卷曲，根部浅奶油金渐变至角尖焦糖琥珀，俯视角一目了然定位朝向）。
+function buildSheepHornGeometry(side) {
+    const segs = 14, radSegs = 8;
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        // 根部在额角，先向外上扬起，再柔和向后外侧卷曲收尖
+        const x = side * (0.015 + 0.135 * Math.sin(t * Math.PI * 0.68) + 0.03 * t);
+        const y = 0.02 + 0.095 * Math.sin(t * Math.PI * 0.82) - 0.045 * t * t;
+        const z = 0.015 - 0.105 * t * t + 0.035 * Math.sin(t * Math.PI);
+        pts.push(new THREE.Vector3(x, y, z));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const geo = new THREE.TubeGeometry(curve, segs, 0.042, radSegs, false);
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+    const frames = curve.computeFrenetFrames(segs, false);
+    const center = new THREE.Vector3();
+    const offset = new THREE.Vector3();
+    // 按沿程 t 锥形收细，并在角尖闭合圆润
+    const ringCount = radSegs + 1;
+    for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        curve.getPointAt(t, center);
+        const taper = Math.max(0.14, 1 - t * 0.84) * (1 + 0.08 * Math.sin(t * Math.PI * 5));
+        for (let j = 0; j < ringCount; j++) {
+            const idx = i * ringCount + j;
+            offset.fromBufferAttribute(pos, idx).sub(center).multiplyScalar(taper);
+            pos.setXYZ(idx, center.x + offset.x, center.y + offset.y, center.z + offset.z);
+        }
+    }
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    g.computeVertexNormals();
+
+    // 根部暖奶油金 → 角尖焦糖琥珀棕渐变，俯视辨识度高
+    const gPos = g.attributes.position;
+    const cBase = new THREE.Color('#e8bc72');
+    const cTip = new THREE.Color('#7a441e');
+    const col = new Float32Array(gPos.count * 3);
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+    const maxDist = 0.21;
+    for (let i = 0; i < gPos.count; i++) {
+        v.fromBufferAttribute(gPos, i);
+        const d = THREE.MathUtils.clamp(v.length() / maxDist, 0, 1);
+        c.copy(cBase).lerp(cTip, Math.pow(d, 0.9));
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+}
+
+// 构建单块自然下垂小羊软耳（外杏内粉顶点着色，无双层耳重叠描边）。
+function buildSheepEarGeometry(side, outerHex, innerHex) {
+    const geo = new THREE.SphereGeometry(0.105, 16, 12);
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    const pos = g.attributes.position;
+    const cOut = new THREE.Color(outerHex);
+    const cIn = new THREE.Color(innerHex);
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const u = v.x / 0.105; // 沿耳长方向
+        const tTip = THREE.MathUtils.clamp((u * side + 1) * 0.5, 0, 1);
+        const widthTaper = 0.72 + 0.42 * Math.sin(tTip * Math.PI);
+        v.x *= 1.48;
+        v.y = v.y * 0.64 * widthTaper - tTip * tTip * 0.045; // 耳尖柔顺微垂
+        v.z *= 0.34;
+        pos.setXYZ(i, v.x, v.y, v.z);
+
+        const innerMask = THREE.MathUtils.smoothstep(v.z, 0.008, 0.028) * THREE.MathUtils.smoothstep(0.92, 0.35, Math.abs(u)) * THREE.MathUtils.smoothstep(0.055, 0.015, Math.abs(v.y + tTip * tTip * 0.03));
+        c.copy(cOut).lerp(cIn, innerMask * 0.82);
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+// 构建单块连续小腿与小羊蹄（顶点色过渡，无接缝描边）。
+function buildSheepLegGeometry(legHex, hoofHex) {
+    const geo = new THREE.CylinderGeometry(0.062, 0.054, 0.21, 10, 4);
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    const pos = g.attributes.position;
+    const cLeg = new THREE.Color(legHex);
+    const cHoof = new THREE.Color(hoofHex);
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        c.copy(y < -0.052 ? cHoof : cLeg);
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+}
+
+// 构建单块连续蓬松小羊尾巴（与臀部暖燕麦色衔接）。
+function buildWoolTailGeometry(r, woolRear, woolShade) {
+    const geo = new THREE.SphereGeometry(r, 14, 10);
+    const g = geo.toNonIndexed();
+    geo.dispose();
+    const pos = g.attributes.position;
+    const cTop = new THREE.Color(woolRear);
+    const cShade = new THREE.Color(woolShade);
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const a = Math.atan2(v.y, v.x);
+        const bump = 1 + 0.08 * Math.cos(a * 4) * Math.cos(v.z / r * 2.5);
+        v.multiplyScalar(bump);
+        pos.setXYZ(i, v.x, v.y, v.z);
+        c.copy(cShade).lerp(cTop, THREE.MathUtils.smoothstep(v.y / r, -0.8, 0.7));
+        col[i * 3] = c.r;
+        col[i * 3 + 1] = c.g;
+        col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+// 构建棋盘主体小羊模型（保留 buildPigGeometry 函数名与占格尺寸、动画标签兼容）。
 function buildPigGeometry(length, width, kind) {
     const parts = [];
-    const bodyColor = kind === 'bomb' ? '#ef807a' : kind === 'timer_bomb' ? '#eb7c77' : '#ef8f8a';
-    const bellyColor = '#fac2ba';
-    const earColor = '#e2716b';
-    const snoutColor = '#e66a6a';
-    const legColor = '#e88a84';
-    const hoofColor = '#854540';
-    const tailColor = '#ce6f6c';
-    const cheekColor = '#ff6575';
+    // 前胸雪奶白 → 尾端暖燕麦/暖杏棕的方向渐变，俯视也能一眼分辨朝向
+    const woolFront = kind === 'bomb' ? '#d49a86' : kind === 'timer_bomb' ? '#ca8974' : '#caa682';
+    const woolRear = kind === 'bomb' ? '#fff4ee' : kind === 'timer_bomb' ? '#ffece3' : '#ffffff';
+    const woolShade = kind === 'bomb' ? '#d4ada0' : kind === 'timer_bomb' ? '#cc9e90' : '#d8cab8';
+    const woolBelly = kind === 'bomb' ? '#e3c4b8' : kind === 'timer_bomb' ? '#dbb6a8' : '#e6ddd0';
+    const earOuterColor = '#b98d69';
+    const earInnerColor = '#f2a4ae';
+    const legColor = '#e3cbb2';
+    const hoofColor = '#5b4238';
 
     const totalLen = Math.max(1.5, length) * 0.92;
     const radius = Math.min(0.4, 0.34 * Math.min(width, 1.3));
     const capLen = Math.max(0.25, totalLen - radius * 2.15);
+    const bodyY = radius + 0.095;
 
-    // 躯干（沿 Z 轴胶囊）+ 中段微微加粗鼓起的圆肚子
-    parts.push(part(new THREE.CapsuleGeometry(radius, capLen, 4, 10), bodyColor, trs(0, radius + 0.09, -0.04, Math.PI / 2, 0, 0), PART.BODY));
-    parts.push(part(new THREE.SphereGeometry(radius, 10, 8), bodyColor, trs(0, radius + 0.08, -0.05, 0, 0, 0, 1.15, 1.05, (capLen + radius * 0.85) / (radius * 1.9)), PART.BODY));
-    // 圆润浅色下肚皮
-    parts.push(part(new THREE.SphereGeometry(radius * 0.92, 9, 7), bellyColor, trs(0, radius * 0.72 + 0.07, -0.04, 0, 0, 0, 1.08, 0.76, (capLen + radius * 1.4) / (radius * 1.8)), PART.BODY));
+    // 1. 单块连续云朵蓬松羊毛身躯（尾暖头白方向渐变 + 单一外轮廓）
+    parts.push(part(buildWoolBodyGeometry(radius, capLen, woolFront, woolRear, woolShade, woolBelly), null, trs(0, bodyY, -0.05), PART.BODY));
 
-    const headZ = capLen * 0.5 + radius * 0.56;
+    // 2. 柔暖小羊圆脸（手绘顶点色腮红/粉鼻/微笑）+ 明亮雪白额顶刘海冠 + 一对弯曲焦糖金小羊角
+    const headZ = capLen * 0.5 + radius * 0.58;
     const headY = radius + 0.16;
-    // 头部：从下颌深饱和珊瑚粉平滑渐变到额顶暖蜜桃粉，强化面部立体感与水粉色彩饱和度
-    const headGeo = shadeGradient(new THREE.SphereGeometry(radius * 0.86, 12, 10), '#d9635e', '#faafa6', 'y');
-    parts.push(part(headGeo, null, trs(0, headY, headZ, 0, 0, 0, 1.04, 0.98, 0.96), PART.HEAD));
-    // 腮红
+    parts.push(part(buildSheepFaceGeometry(radius * 0.78), null, trs(0, headY, headZ), PART.HEAD));
+    parts.push(part(buildWoolCrownGeometry(radius * 0.58, woolFront, '#b28b66'), null, trs(0, headY + radius * 0.54, headZ - radius * 0.04, 0.14, 0, 0), PART.HEAD));
     for (const sx of [-1, 1]) {
-        parts.push(part(new THREE.SphereGeometry(0.065, 6, 5), cheekColor, trs(sx * radius * 0.68, headY - 0.05, headZ + radius * 0.5, 0, 0, 0, 1.1, 0.72, 0.45), PART.HEAD));
+        parts.push(part(buildSheepHornGeometry(sx), null, trs(sx * radius * 0.42, headY + radius * 0.52, headZ + radius * 0.06), PART.HEAD));
     }
-    // 鼻筒与双鼻孔
-    const snoutZ = headZ + radius * 0.84;
-    parts.push(part(new THREE.CylinderGeometry(0.115, 0.13, 0.1, 9), snoutColor, trs(0, headY - 0.03, snoutZ, Math.PI / 2, 0, 0, 1.15, 1, 0.88), PART.HEAD));
+
+    // 3. 自然垂落小羊软耳（外杏内粉，单块网格）
     for (const sx of [-1, 1]) {
-        parts.push(part(new THREE.SphereGeometry(0.024, 5, 4), '#7b3e3b', trs(sx * 0.046, headY - 0.025, snoutZ + 0.046), PART.HEAD));
+        parts.push(part(buildSheepEarGeometry(sx, earOuterColor, earInnerColor), null, trs(sx * radius * 0.82, headY + 0.01, headZ - 0.02, 0.08, sx * 0.16, -sx * 0.38), PART.EAR));
     }
-    // 垂耳（左右微倾）
-    for (const sx of [-1, 1]) {
-        parts.push(part(new THREE.ConeGeometry(0.095, 0.2, 6), earColor, trs(sx * radius * 0.68, headY + radius * 0.64, headZ + 0.03, 0.48, 0, -sx * 0.52, 0.85, 1, 0.5), PART.EAR));
-    }
-    // 四肢与蹄子
-    const legZ = capLen * 0.42 + radius * 0.28;
-    const legX = radius * 0.54;
+
+    // 4. 四条整洁小腿与深可可色小蹄（单块连续渐变）
+    const legZ = capLen * 0.40 + radius * 0.24;
+    const legX = radius * 0.50;
     for (const sz of [-1, 1]) {
         for (const sx of [-1, 1]) {
-            const lz = sz * legZ - 0.04;
-            const lx = sx * legX;
-            parts.push(part(new THREE.CylinderGeometry(0.065, 0.055, 0.16, 6), legColor, trs(lx, 0.1, lz)));
-            parts.push(part(new THREE.CylinderGeometry(0.056, 0.058, 0.045, 6), hoofColor, trs(lx, 0.025, lz)));
+            parts.push(part(buildSheepLegGeometry(legColor, hoofColor), null, trs(sx * legX, 0.11, sz * legZ - 0.05)));
         }
     }
-    // 螺旋卷尾
-    const tailZ = -capLen * 0.5 - radius * 0.82;
-    parts.push(part(curlTail(0.085, 0.024), tailColor, trs(0, radius + 0.13, tailZ, 0.2, Math.PI / 2, 0), PART.TAIL));
+
+    // 5. 蓬松圆球小羊尾（暖燕麦色，强化尾端定位）
+    const tailZ = -capLen * 0.5 - radius * 0.90;
+    parts.push(part(buildWoolTailGeometry(0.115, woolRear, woolShade), null, trs(0, bodyY + 0.05, tailZ), PART.TAIL));
     return mergeParts(parts);
 }
 
@@ -103,15 +378,17 @@ function buildPigEyesGeometry(length, width) {
     const totalLen = Math.max(1.5, length) * 0.92;
     const radius = Math.min(0.4, 0.34 * Math.min(width, 1.3));
     const capLen = Math.max(0.25, totalLen - radius * 2.15);
-    const headZ = capLen * 0.5 + radius * 0.56;
+    const headZ = capLen * 0.5 + radius * 0.58;
     const headY = radius + 0.16;
-    const eyeY = headY + 0.065;
+    const eyeY = headY + 0.015;
     const parts = [];
     for (const sx of [-1, 1]) {
-        const ex = sx * radius * 0.42;
-        const ez = headZ + radius * 0.72;
-        parts.push(part(new THREE.SphereGeometry(0.046, 8, 8), '#34201d', trs(ex, 0, ez)));
-        parts.push(part(new THREE.SphereGeometry(0.018, 6, 6), '#ffffff', trs(ex + sx * 0.012, 0.018, ez + 0.036)));
+        const ex = sx * radius * 0.36;
+        const ez = headZ + radius * 0.65;
+        // 温润微长椭圆形深咖大眼 + 精致偏上高光
+        parts.push(part(new THREE.SphereGeometry(0.048, 10, 8), '#2b1b18', trs(ex, 0, ez, 0, sx * 0.18, 0, 0.92, 1.12, 0.72)));
+        parts.push(part(new THREE.SphereGeometry(0.015, 6, 6), '#ffffff', trs(ex - sx * 0.011, 0.022, ez + 0.031)));
+        parts.push(part(new THREE.SphereGeometry(0.008, 5, 5), '#fff6ee', trs(ex + sx * 0.012, -0.014, ez + 0.032)));
     }
     return { geo: mergeParts(parts), eyeY };
 }

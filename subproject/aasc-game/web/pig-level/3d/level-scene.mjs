@@ -1,8 +1,8 @@
 // 将一关的 GPU 资源收在独立对象组中：候选图准备失败不破坏当前图，成功后可整组释放。
 import * as THREE from '../vendor/three.module.min.js';
-import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261127a';
+import { createModelFactory, gridToWorldCenter } from './models.mjs?v=20261225d';
 import { createScenery } from './scenery.mjs?v=20261126c';
-import { createGrass } from './grass.mjs?v=20261126c';
+import { createGrass } from './grass.mjs?v=20261225d';
 import { createParticles } from './particles.mjs?v=20261127b';
 
 export function createLevelScene(level, textures, tier, software) {

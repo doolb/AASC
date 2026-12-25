@@ -36,9 +36,9 @@ export function movePig(level, state, id) {
     if (state.failed) return { ok: false, message: '炸弹已爆炸，请撤回或重新开始' };
     const next = cloneState(state);
     const pig = next.pigs.find(item => item.id === id);
-    if (!pig || pig.gone) return { ok: false, message: '这只小猪已经离开' };
-    if (pig.kind === 'lock' && next.exitCount < pig.unlockAfter) return { ok: false, message: `锁还剩 ${pig.unlockAfter - next.exitCount}，先送走其他猪` };
-    if (pig.kind === 'rope' && next.remainingScissors > 0) return { ok: false, message: `绳子还剩 ${next.remainingScissors} 根，先送走剪刀猪` };
+    if (!pig || pig.gone) return { ok: false, message: '这只小羊已经离开' };
+    if (pig.kind === 'lock' && next.exitCount < pig.unlockAfter) return { ok: false, message: `锁还剩 ${pig.unlockAfter - next.exitCount}，先送走其他小羊` };
+    if (pig.kind === 'rope' && next.remainingScissors > 0) return { ok: false, message: `绳子还剩 ${next.remainingScissors} 根，先送走剪刀羊` };
     const cages = (level.cages || []).filter(cage => next.exitCount < cage.unlockAfter);
     const cageCells = new Set(cages.flatMap(cage => cage.cells.map(([x, y]) => `${x},${y}`)));
     if (cells(pig).some(([x, y]) => cageCells.has(`${x},${y}`))) return { ok: false, message: '铁笼尚未打开' };
@@ -50,7 +50,7 @@ export function movePig(level, state, id) {
     for (const cell of cageCells) occupied.add(cell);
     for (const cell of next.ducks) occupied.add(cell.join(','));
     const vector = VECTORS[pig.direction];
-    if (!vector) return { ok: false, message: '小猪朝向无效' };
+    if (!vector) return { ok: false, message: '小羊朝向无效' };
     const [dx, dy] = vector;
     const from = [pig.x, pig.y];
     if (pig.shape && pig.kind === 'elephant') {
@@ -83,7 +83,7 @@ export function movePig(level, state, id) {
         const front = Array.from({ length: pig.width || 1 }, (_, side) => `${headX + (horizontal ? 0 : side)},${headY + (horizontal ? side : 0)}`);
         if (front.some(cell => occupied.has(cell))) {
             // 弹簧猪遇阻不准半途停靠，弹回原位置。
-            if (pig.kind === 'spring') return { ok: false, message: '弹簧猪前方有阻挡，会弹回原位' };
+            if (pig.kind === 'spring') return { ok: false, message: '弹簧羊前方有阻挡，会弹回原位' };
             // 同一次碰撞可能涉及多个占格，按炸弹对象去重后各减一次。
             const struck = [...new Set(front.map(cell => pigCells.get(cell)).filter(Boolean))];
             const bombs = new Set(struck.filter(item => item.kind === 'bomb'));

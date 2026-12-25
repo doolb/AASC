@@ -15,7 +15,7 @@ export function createGameDialogs({ onBusy, onResume, onRestart, onUndo, onMenu 
         if (mode) return;
         mode = next; dialog.dataset.mode = next;
         dialog.querySelector('h2').textContent = next === 'pause' ? '⏸ 旅途暂停' : '暂时走不动了';
-        dialog.querySelector('p').textContent = next === 'pause' ? '休息一下，小猪会在这里等你。' : '当前没有能安全推进的动作，试试回退一步，或重新开始这一关。';
+        dialog.querySelector('p').textContent = next === 'pause' ? '休息一下，小羊会在这里等你。' : '当前没有能安全推进的动作，试试回退一步，或重新开始这一关。';
         for (const button of dialog.querySelectorAll('[data-game]')) {
             const action = button.dataset.game;
             button.hidden = next === 'pause' ? action === 'undo' : ['resume', 'menu'].includes(action);

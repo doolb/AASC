@@ -157,7 +157,7 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         if (!key) { if (resultOpen) closeDialog(result, false); lastResultKey = ''; }
         else if (key !== lastResultKey && visible && s.playing !== false) {
             lastResultKey = key; text('modal-title', s.failed ? '这次没能离开' : '这一关，走出来了');
-            text('modal-text', s.failed ? '回退一步，或重新开始这一关。' : '小猪们都已安全离开，继续下一段旅途吧。');
+            text('modal-text', s.failed ? '回退一步，或重新开始这一关。' : '小羊们都已安全离开，继续下一段旅途吧。');
             text('modal-btn1', s.failed ? '撤回一步' : '再玩一次'); text('modal-btn2', s.failed ? '重新开始' : '下一关');
             disabled('modal-btn1', s.failed && !s.canUndo); disabled('modal-btn2', !s.failed && (s.customLevel || String(s.levelId) === String(levels.at(-1))));
             openDialog(result);
