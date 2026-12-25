@@ -4,8 +4,8 @@
 
 本子项目位于 `subproject/ssh-session/`，提供一个基于 **.NET Framework 4.0（`net40`）** 的纯控制台 SSH 会话管理程序，拆分为应用端和服务端两个独立控制台进程：
 
-- `sshl`（`Sshl.App`）：纯控制台应用端/控制端，**只连接 `sshld`**，负责控制台交互、鉴权、目标/会话查询、交互式终端收发、结构化命令执行、终端尺寸同步与会话关闭；**严禁**直接发起任何远程 SSH 网络连接或调用本机 `ssh` 命令。
-- `sshld`（`Sshld.Server`）：纯控制台服务端守护程序，负责 TLS 1.2 控制监听、鉴权、目标 ACL、凭据解析、SSH 会话生命周期管理、审计脱敏与背压流控，是**唯一允许发起远程 SSH 网络连接**的组件。
+- `sshl`（`Sshl.App`）：纯控制台应用端/控制端，**只通过本机 Windows 命名管道连接 `sshld`**，负责控制台交互、目标/会话查询、交互式终端收发、结构化命令执行、终端尺寸同步与会话关闭；**严禁**直接发起任何远程 SSH 网络连接或调用本机 `ssh` 命令。
+- `sshld`（`Sshld.Server`）：纯控制台服务端守护程序，负责本机命名管道监听（内核同用户 SID ACL 隔离，不监听任何 TCP/UDP 网络端口，无需应用层认证）、目标 ACL、凭据解析、SSH 会话生命周期管理、审计脱敏与背压流控，是**唯一允许发起远程 SSH 网络连接**的组件。
 - 远程 SSH 主机：由 `sshld` 经 `SshAdapter` 调用受控系统 `ssh` 命令（如 Windows 自带 `C:\Windows\System32\OpenSSH\ssh.exe`）按服务端登记的目标白名单与出站策略连接；**不使用 `SSH.NET` 等第三方 SSH 库**；应用端不接触远程主机地址解析、SSH 端口、SSH 凭据或外部 `ssh` 进程。
 
 “sshl / sshld”在本项目中定义为 SSH Local（控制台控制端）与 SSH Local Daemon（控制台本地/受控代理服务端），避免与远程主机 `sshd` 混淆。
@@ -19,9 +19,9 @@
 ## 2. 总体架构
 
 ```text
-┌────────────────────────────┐     TLS 1.2 长连接 TCP      ┌────────────────────────────────┐
+┌────────────────────────────┐   Windows 命名管道 (本机)   ┌────────────────────────────────┐
 │ sshl (纯控制台应用端)        │ ──── 4B长度 + UTF-8 JSON ─▶ │ sshld (纯控制台服务端)           │
-│ CLI命令 / 终端I/O / 窗口同步  │ ◀─── 请求/响应/流式事件 ──── │ TLS/鉴权/ACL/凭据/审计/流控/会话 │
+│ Raw+VT100终端 / 类ssh参数   │ ◀─── 请求/响应/流式事件 ──── │ 同用户ACL/目标策略/凭据/审计/会话 │
 └────────────────────────────┘                             └───────────────┬────────────────┘
                                                                            │ 仅 sshld 引用
                                                                            ▼
@@ -81,9 +81,9 @@ subproject/ssh-session/
 
 ### 4.1 传输与帧格式
 
-- **传输层**：`sshl` ↔ `sshld` 使用 **TLS 1.2 长连接 TCP**（`SslStream` 显式限定 `(SslProtocols)0x0C00`）。
-  - **禁止明文降级**，同时禁止降级到 SSL 3.0 / TLS 1.0 / TLS 1.1。
-  - 首版支持服务端证书 SHA-256 指纹固定校验（`PinnedServerSha256`）或系统受信任 CA 校验；默认不无条件信任未知自签名证书。
+- **传输层**：`sshl` ↔ `sshld` 使用 **Windows 本机命名管道**（`\\.\pipe\sshld-<管道名>`，`PipeTransmissionMode.Byte` + `PipeOptions.Asynchronous` 全双工）。
+  - **零网络端口**：不监听任何 TCP/UDP 端口，外网不可访问，不触发防火墙拦截；DACL 显式拒绝 `NETWORK`（`S-1-5-2`），禁止任何 SMB/远程命名管道连接。
+  - **本机内核隔离与沙盒兼容（无需应用层认证）**：服务端默认启用本机沙盒兼容 ACL（`allowSandboxClients = true`），允许当前用户、本机受限令牌（`WD`）及 AppContainer/LPAC（`S-1-15-2-1`、`S-1-15-2-2`）读写，并通过 `SetSecurityInfo(LABEL_SECURITY_INFORMATION)` 为管道设置 Low Mandatory Label（`S:(ML;;NW;;;LW)`），使低完整性/AppContainer 沙盒中的 `sshl` 可直接连接；如需收紧为仅当前用户中完整性进程，可传入 `--strict-acl` 或配置 `"allowSandboxClients": false`。无需 TLS 证书、控制端 Token、`auth` 握手或本机 `.session` 文件。
 - **消息帧**：`[4 字节无符号大端序/网络字节序长度前缀] + [UTF-8 JSON 正文]`。
   - 严格校验 `0 < length <= MaxFrameBytes`（默认 64 KiB，可配置上限），超过上限立即拒收、返回/记录协议错误并关闭违规连接，防止内存耗尽。
 - **消息信封（Envelope）**：每条消息至少包含以下顶层字段：
@@ -169,22 +169,20 @@ subproject/ssh-session/
 
 ## 6. 纯控制台 `sshl` 与本机极简快速启动设计
 
-### 6.1 本机快速启动与“先登录再开服”（`sshld` 登录、`sshl` 免手工登录）
+### 6.1 本机快速启动与“先登录再开服”（无端口、无认证、内核 ACL 隔离）
 
-为便于本机高频使用，同时**严格保持 TLS 1.2、证书指纹固定、主机指纹校验与组件隔离**：
-
-- **服务端极简启动**：`sshld <本机端口> [-P|-p <SSH端口>] <帐号>@<地址>`（可选 `-i <私钥>`、`--known-hosts <路径>`、`--host-key <SHA256:...>`、`--password`、`--deny-loopback`）。
-  - **前置登录门禁**：启动监听前，先校验目标出站策略（快速模式由服务端命令行显式指定目标，默认允许 `localhost`/环回地址，仍拦截 `169.254.0.0/16` 等云元数据网段；`--config` 多目标模式仍默认禁止环回）与 `known_hosts`（禁止接受未知 HostKey），并在 `sshld` 控制台完成私钥或隐藏输入密码的远程 SSH 登录预检（`true` 探活）；**只有远程 SSH 登录验证成功后，才开启 `127.0.0.1:<本机端口>` TLS 1.2 服务**，登录失败直接退出不开服。
-  - **本机自动握手文件（免复制指纹与令牌）**：登录成功后，`sshld` 自动复用/生成 `CurrentUser\My` 中的本机 TLS 1.2 证书与随机内部令牌，以 **Windows DPAPI（CurrentUser）加密 + 当前用户专属 ACL** 写入 `%LOCALAPPDATA%\sshld\port-<端口>.session`（支持 `SSHLD_STATE_DIR` 覆盖），`sshld` 退出时自动覆写删除。
+- **服务端极简启动**：`sshld <管道名> [-P|-p <SSH端口>] <帐号>@<地址>`（管道名可为任意标识或数字，如 `dev` 或 `2233`；可选 `-i <私钥>`、`--known-hosts <路径>`、`--host-key <SHA256:...>`、`--password`、`--deny-loopback`）。
+  - **前置登录门禁**：启动命名管道前，先校验目标出站策略（快速模式由服务端命令行显式指定目标，默认允许 `localhost`/环回地址，仍拦截 `169.254.0.0/16` 等云元数据网段；`--config` 多目标模式仍默认禁止环回）与 `known_hosts`（禁止接受未知 HostKey），并在 `sshld` 控制台完成私钥或隐藏输入密码的远程 SSH 登录预检（`true` 探活）；**只有远程 SSH 登录验证成功后，才创建本机命名管道 `\\.\pipe\sshld-<管道名>`**，登录失败直接退出。
+  - **零证书与零会话文件**：命名管道由 Windows 内核按当前用户 SID 隔离，不生成 TLS 证书、不生成控制令牌、不写入 `%LOCALAPPDATA%\sshld\*.session` 文件。
   - **内存凭据**：快速模式下已验证的远程 SSH 凭据仅通过 `inmem:` 提供程序驻留内存，不落盘、不入日志，退出时清零。
 
 ### 6.2 `sshl` 类 `ssh` 命令行用法与交互模式
 
-`sshl` 既支持类 `ssh` 的极简免手工登录调用（自动解密读取同用户 `port-<端口>.session` 完成 TLS 1.2 + 指纹固定 + 静默 `auth`），也保留完整显式参数模式（`--host`、`--port`、`--cert-sha256`、`--client-id`、`--token`）：
+`sshl` 参数风格与 OpenSSH 保持一致，直接按管道名连接本机 `sshld`（无需任何手工认证或配置文件）：
 
-- **直接进入交互式 Shell**：`sshl <本机端口>` 或 `sshl -p <本机端口>`（等同 `ssh host`），连接后自动打开 `default` 进入交互式终端。
-- **直接执行单次远程命令**：`sshl <本机端口> <program> [args...]` 或 `sshl -p <本机端口> -T <program> [args...]`（等同 `ssh host cmd args...`）。遇到 `<program>` 或 `--` 后立即停止解析 `sshl` 选项，后续参数原样作为结构化 `exec.request.arguments` 传递，实时输出 `stdout`/`stderr` 并以远端 `exitCode` 退出。
-- **管理命令模式（`sshl <本机端口> --cmd` 或完整显式参数模式，提示符 `sshl>`）**：
+- **直接进入交互式 Shell**：`sshl <管道名>` 或 `sshl -p <管道名>`（等同 `ssh host`，支持名字如 `dev` 或数字如 `2233`），连接后自动打开 `default` 进入 Raw + VT100 交互式终端。
+- **直接执行单次远程命令**：`sshl <管道名> <program> [args...]` 或 `sshl -p <管道名> -T <program> [args...]`（等同 `ssh host cmd args...`）。遇到 `<program>` 或 `--` 后立即停止解析 `sshl` 选项，后续参数原样作为结构化 `exec.request.arguments` 传递，实时输出 `stdout`/`stderr` 并以远端 `exitCode` 退出。
+- **管理命令模式（`sshl <管道名> --cmd`，提示符 `sshl>`）**：
   - `help`：显示全部命令用法。
   - `list`：发送 `session.list`，以表格输出已授权目标列表与当前活动会话。
   - `open <targetId> [shell|exec] [cols] [rows]`：打开会话；若为 `shell` 模式自动切入交互式终端模式。

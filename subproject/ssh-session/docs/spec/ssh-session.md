@@ -5,8 +5,8 @@
 ## 1. 启动与依赖边界
 
 ```text
-常量 TLS_12_PROTOCOL = (SslProtocols)0x00000C00
 常量 PROTOCOL_VERSION = "1.0"
+常量 PIPE_NAME_PREFIX = "sshld-"
 
 程序启动 sshld(args)
     如果环境变量同时包含 SSHLD_ASKPASS_PIPE 与 SSHLD_ASKPASS_NONCE
@@ -14,23 +14,22 @@
         RunAskPassClientAndExit()
     如果 args 包含 "--dpapi-save"
         使用 ProtectedData.Protect (CurrentUser) 加密保存凭据至指定目录并退出
-    如果 args 首个参数为合法本机端口号（快速启动模式：sshld <本机端口> [-P|-p <SSH端口>] <帐号>@<地址>）
+    如果 args 首个参数为合法管道名（快速启动模式：sshld <管道名> [-P|-p <SSH端口>] <帐号>@<地址>）
         quickOpts = QuickStartOptions.Parse(args)
-        1. 校验目标 host/port/username、防 SSRF 出站策略（快速模式由服务端本人显式指定目标，默认允许环回地址，仍拦截 169.254.0.0/16 等云元数据网段；可用 --deny-loopback 关闭）与 known_hosts（默认 ~/.ssh/known_hosts，禁止未知 HostKey）
+        1. 校验管道名、目标 host/port/username、防 SSRF 出站策略（快速模式默认允许环回地址，仍拦截 169.254.0.0/16 等云元数据网段；可用 --deny-loopback 关闭）与 known_hosts（禁止未知 HostKey）
         2. 准备远程 SSH 凭据：优先 -i 或 ~/.ssh/id_ed25519 / id_rsa；若指定 --password 或未找到私钥则在 sshld 控制台隐藏输入密码（仅存内存 inmem:，退出清零）
         3. 【前置登录门禁】使用 CliSshAdapter 执行一次远程 SSH 登录验证（执行 'true'，受超时保护）
            如果登录验证失败或退出码 != 0
-               立即清零内存凭据、打印脱敏失败原因并退出（严禁开启本机监听端口）
+               立即清零内存凭据、打印脱敏失败原因并退出（严禁创建命名管道）
         4. 登录成功后：
-           自动复用或创建 CurrentUser\My 本机 TLS 1.2 证书（sshld-quickstart）
-           生成本次随机控制令牌并构建内存 ServerConfig（唯一目标 targetId="default"，仅监听 127.0.0.1:<本机端口>）
-           启动 TLS 1.2 ControlServer
-           将 (host="127.0.0.1", port, certSha256, clientId="default", token) 用 Windows DPAPI 加密写入当前用户专属 ACL 文件 %LOCALAPPDATA%\sshld\port-<本机端口>.session（支持 SSHLD_STATE_DIR 覆盖）
-           等待 Ctrl+C；退出时在 finally 中停止服务、清零内存凭据并安全擦除删除 port-<本机端口>.session
+           构建内存 ServerConfig（PipeName = NormalizePipeName(quickOpts.PipeName)，AllowSandboxClients = !quickOpts.StrictAcl，唯一目标 targetId="default"，默认本机主体 local-user）
+           启动 NamedPipe ControlServer：
+               DACL 显式拒绝 NETWORK (S-1-5-2)，允许当前用户完全控制；若 AllowSandboxClients == true 则允许本机受限令牌(WD)与 AppContainer(S-1-15-2-1, S-1-15-2-2) 读写，并通过 SetSecurityInfo(LABEL_SECURITY_INFORMATION) 设置 Low Mandatory Label S:(ML;;NW;;;LW)
+               零网络端口、零 TLS 证书、零 .session 文件、零应用层 token
+           等待 Ctrl+C；退出时在 finally 中停止管道监听、清理全部远程 SSH 会话并清零内存凭据
         退出
     config = ServerConfigLoader.LoadFromFile(args["--config"])
-    加载并验证服务端 TLS 证书（支持 InMemoryCertificate / CertificateThumbprint 从 CurrentUser|LocalMachine\My 只读加载 / CertificatePath PFX，必须含私钥）
-    验证 config.SshExecutablePath 指向已存在的可执行 ssh 程序（默认 C:\Windows\System32\OpenSSH\ssh.exe）
+    验证 config.PipeName 合法且 config.SshExecutablePath 指向已存在的可执行 ssh 程序（默认 C:\Windows\System32\OpenSSH\ssh.exe）
     如果 config.AllowDevPlaintextCredentials == true
         打印醒目警告 "[DEV-MODE WARNING] 已启用明文开发凭据，禁止用于生产环境"
     创建 AuditLogger(LogRedactor)
@@ -45,7 +44,6 @@
     创建 SessionManager(SshAdapter, CredentialStoreRegistry, OutboundTargetPolicy, AuditLogger, config.Limits)
     创建 MessageDispatcher（Dictionary<string, IControlMessageHandler>）
         注册 "hello"        -> HelloHandler
-        注册 "auth"         -> AuthHandler
         注册 "session.list" -> SessionListHandler
         注册 "session.open" -> SessionOpenHandler
         注册 "shell.write"  -> ShellWriteHandler
@@ -54,33 +52,30 @@
         注册 "session.close"-> SessionCloseHandler
         注册 "heartbeat"    -> HeartbeatHandler
     创建 ControlServer(config, MessageDispatcher, SessionManager, AuditLogger)
-    启动 TLS 1.2 监听循环，监听 Ctrl+C 取消信号
+    启动本机 NamedPipe 监听循环（PipeSecurity 仅当前用户 SID），监听 Ctrl+C 取消信号
     退出前在 finally 中关闭监听、清理全部 SSH 子进程与会话、关闭 JobObject 并刷盘审计日志
 
 程序启动 sshl(args)
     // 严格隔离：sshl 不引用 SshAdapter，不启动 ssh 进程，不包含任何远程 SSH 地址/端口/凭据代码
     options = SshlCliOptions.Parse(args)
-        // 支持与 ssh 一致的命令行风格：
-        //   sshl <本机端口>                          -> 零手工登录直进 default 交互式 Shell
-        //   sshl -p <本机端口>                       -> 同上
-        //   sshl <本机端口> <program> [args...]      -> 零手工登录执行单次结构化 exec 并以远端 exitCode 退出
-        //   sshl -p <本机端口> -T <program> [args..] -> 同上；遇到 <program> 或 "--" 后停止解析 sshl 选项
-        //   sshl <本机端口> --cmd                    -> 进入 sshl> 交互管理命令模式
-        //   sshl --host ... --port ... --client-id ... -> 保留完整手动参数模式
-    如果未显式传入 clientId/token/certSha256 且连接 127.0.0.1
-        尝试从本机同用户 DPAPI 加密文件 LocalSessionFile.Load(port) 自动读取 certSha256、clientId、token
-    创建 ControlClient(options.ServerHost, options.ServerPort, options.PinnedServerSha256)
-    使用 TLS 1.2 连接 sshld 并校验服务端证书指纹或受信任链（禁止明文降级）
-    静默执行 hello(request) 与 auth(request)（本机模式下用户无需任何手工登录输入）
+        // 保持与 OpenSSH 一致的命令行参数风格：
+        //   sshl <管道名>                          -> 直进 default Raw+VT100 交互式 Shell
+        //   sshl -p <管道名>                       -> 同上（兼容 ssh -p 习惯）
+        //   sshl <管道名> <program> [args...]      -> 执行单次结构化 exec 并以远端 exitCode 退出
+        //   sshl -p <管道名> -T <program> [args..] -> 同上；遇到 <program> 或 "--" 后停止解析 sshl 选项
+        //   sshl <管道名> --cmd                    -> 进入 sshl> 交互管理命令模式
+    创建 ControlClient(options.PipeName)
+    连接本机命名管道 \\.\pipe\sshld-<管道名>（无需端口、无需证书、无需 token 认证）
+    执行 hello(request) 协议版本与帧限额协商
     根据运行模式分发：
         - 单次命令模式（有 RemoteProgram）：
             打开 exec 会话(targetId) -> 发送 exec.request(program, arguments, cwd, timeoutMs)
             流式输出 stdout/stderr -> 关闭会话 -> 返回远端 exitCode 退出
-        - 直进交互式 Shell 模式（快速模式且未指定 --cmd）：
+        - 直进交互式 Shell 模式（默认，未指定 --cmd）：
             提前切入 Raw + VT100 控制台模式（失败则恢复原模式） -> 打开 shell 会话(targetId, cols, rows) -> 直接附着进入交互式 Shell 终端循环
-        - 交互管理命令模式（--cmd 或传统完整参数模式）：
+        - 交互管理命令模式（--cmd）：
             进入 sshl> 命令循环（ConsoleCommandDispatcher 映射分发）
-    退出时在 finally 中关闭活动会话并释放 TLS 连接
+    退出时在 finally 中关闭活动会话并释放命名管道连接
 ```
 
 ## 2. 控制协议帧与信封校验

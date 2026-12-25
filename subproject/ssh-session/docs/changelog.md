@@ -2,6 +2,14 @@
 
 ### 核心实现与测试
 
+- ✅ [2026-12-25] 为 `sshld` 命名管道增加本机沙盒兼容 ACL 与 Low Mandatory Label（支持 Low Integrity / AppContainer / Restricted Token 沙盒内的 `sshl` 直接连接，同时显式拒绝 `NETWORK` 远程访问）。
+  - 修改 `src/Sshld.Server/Transport/ControlServer.cs`、`Config/ServerConfig.cs`、`Config/QuickStartOptions.cs`：新增 `BuildPipeDaclSddl`（显式拒绝 `NETWORK` `S-1-5-2`，默认放行当前用户 + 本机 `WD` / `S-1-15-2-1` / `S-1-15-2-2` 读写）并通过 `advapi32.dll` `SetSecurityInfo(..., LABEL_SECURITY_INFORMATION, ...)` 设置 `S:(ML;;NW;;;LW)`；支持 `--strict-acl` / `allowSandboxClients=false` 收紧为仅当前用户。
+  - 在 `tests/SshSession.Tests/Program.cs` 补充沙盒/严格管道 ACL SDDL 校验，全量编译 0 警告 0 错误，`SshSession.Tests.exe` 13/13 PASS；同步更新 `docs/design/ssh-session.md`、`docs/spec/ssh-session.md`。
+- ✅ [2026-12-25] 将 `sshld` ↔ `sshl` 通信完全迁移为 Windows 本机命名管道（`\\.\pipe\sshld-<管道名>`），彻底移除 TCP 网络端口、TLS 证书、控制端 Token 认证与 `%LOCALAPPDATA%\sshld\*.session` 文件，保持 `sshl` 参数与 `ssh` 一致。
+  - 删除 `src/Shared.Contracts/Security/LocalSessionFile.cs`、`tests/SshSession.Tests/TestHelpers/SelfSignedCertFactory.cs`；在 `src/Shared.Contracts/Protocol/ProtocolConstants.cs` 新增 `NormalizePipeName` 校验与规范化。
+  - 修改 `src/Sshld.Server/Transport/ControlServer.cs`、`ControlConnection.cs`、`Config/ServerConfig.cs`、`Config/QuickStartOptions.cs`、`Program.cs`：使用 `NamedPipeServerStream`（`PipeOptions.Asynchronous` + 仅当前用户 SID `PipeSecurity` ACL），零网络端口、无需应用层 `auth`，保留前置远程 SSH 登录验证门禁与 HostKey/防 SSRF 校验。
+  - 修改 `src/Sshl.App/Transport/ControlClient.cs`、`Program.cs`：使用 `NamedPipeClientStream` 直连本机管道，保留类 `ssh` 命令行用法（`sshl <管道名>`、`sshl -p <管道名>`、`sshl <管道名> <命令> [参数...]`、`sshl -p <管道名> -T <命令>`、`sshl <管道名> --cmd`）。
+  - 更新 `tests/SshSession.Tests/Program.cs` 全部 13 类测试为命名管道模式，使用本机 `csc.exe` 全量 Release 编译 0 警告 0 错误，`SshSession.Tests.exe` 13/13 PASS（零网络端口、零临时证书）；同步更新 `docs/design/ssh-session.md`、`docs/spec/ssh-session.md`、`docs/server-config.example.json` 与 `README.md`。
 - ✅ [2026-12-25] 修复 ConPTY 交互式 Shell 无输出（黑屏无提示符）问题，并提前激活客户端 Raw + VT100 模式。
   - 修改 `src/SshAdapter/NativeProcessSupport.cs`：新增 `BuildConPtyCreationFlags`，在 `ConPtyProcess.Start` 的 `CreateProcessW` 标志中移除 `CREATE_NO_WINDOW`（仅保留 `EXTENDED_STARTUPINFO_PRESENT` 及按需 `CREATE_UNICODE_ENVIRONMENT`），修复子进程无法连接伪控制台导致 0 字节输出的问题。
   - 修改 `src/Sshl.App/ConsoleUi/ConsoleShellHost.cs`：直连交互式 Shell 时在 `session.open` 前提前进入 Raw + VT100 模式（失败时自动恢复），确保远端首批提示符与 ANSI 序列到达时终端已就绪。

@@ -2,18 +2,15 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Security.Cryptography.X509Certificates;
+using System.IO.Pipes;
 using System.Threading;
 using SshSession.Shared.Protocol;
-using SshSession.Shared.Security;
 
 namespace SshSession.Client.Transport
 {
     /// <summary>
-    /// sshl 纯控制端 TLS 1.2 长连接客户端。
-    /// 仅连接 sshld 控制服务端，禁止包含任何远程 SSH 地址解析、SSH 端口连接或 SSH 凭据代码。
+    /// sshl 纯控制端本机命名管道客户端（零网络端口、零应用层认证）。
+    /// 仅连接本机 sshld 命名管道，禁止包含任何远程 SSH 地址解析、SSH 端口连接或 SSH 凭据代码。
     /// </summary>
     public sealed class ControlClient : IDisposable
     {
@@ -29,10 +26,7 @@ namespace SshSession.Client.Transport
             }
         }
 
-        private readonly string _serverHost;
-        private readonly int _serverPort;
-        private readonly string _pinnedServerSha256;
-        private readonly string _tlsTargetHost;
+        private readonly string _fullPipeName;
         private readonly ServerEventDispatcher _eventDispatcher;
         private readonly StreamSequenceTracker _sequenceTracker;
         private readonly ConcurrentDictionary<string, PendingRequest> _pendingRequests;
@@ -40,8 +34,7 @@ namespace SshSession.Client.Transport
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly CancellationToken _cancelToken;
 
-        private TcpClient _tcpClient;
-        private SslStream _tlsStream;
+        private NamedPipeClientStream _pipeStream;
         private Thread _receiveThread;
         private int _maxFrameBytes = ProtocolConstants.DefaultMaxFrameBytes;
         private int _disconnectedFlag;
@@ -55,21 +48,9 @@ namespace SshSession.Client.Transport
         public event Action<string> Disconnected;
         public event Action<string, long, long> SequenceGapDetected;
 
-        public ControlClient(string serverHost, int serverPort, string pinnedServerSha256, string tlsTargetHost)
+        public ControlClient(string pipeName)
         {
-            if (string.IsNullOrWhiteSpace(serverHost))
-            {
-                throw new ArgumentException("sshld 服务端地址不能为空", "serverHost");
-            }
-            if (serverPort < 1 || serverPort > 65535)
-            {
-                throw new ArgumentOutOfRangeException("serverPort", "sshld 服务端端口必须在 1-65535 范围内");
-            }
-
-            _serverHost = serverHost.Trim();
-            _serverPort = serverPort;
-            _pinnedServerSha256 = CryptoHelper.NormalizeHexFingerprint(pinnedServerSha256);
-            _tlsTargetHost = string.IsNullOrWhiteSpace(tlsTargetHost) ? _serverHost : tlsTargetHost.Trim();
+            _fullPipeName = ProtocolConstants.NormalizePipeName(pipeName);
             _eventDispatcher = new ServerEventDispatcher();
             _sequenceTracker = new StreamSequenceTracker();
             _pendingRequests = new ConcurrentDictionary<string, PendingRequest>(StringComparer.Ordinal);
@@ -78,9 +59,14 @@ namespace SshSession.Client.Transport
             RegisterEventHandlers();
         }
 
+        public string FullPipeName
+        {
+            get { return _fullPipeName; }
+        }
+
         public bool IsConnected
         {
-            get { return _tlsStream != null && Interlocked.CompareExchange(ref _disconnectedFlag, 0, 0) == 0; }
+            get { return _pipeStream != null && _pipeStream.IsConnected && Interlocked.CompareExchange(ref _disconnectedFlag, 0, 0) == 0; }
         }
 
         public int NegotiatedMaxFrameBytes
@@ -95,7 +81,7 @@ namespace SshSession.Client.Transport
             set { _autoReplyHeartbeat = value; }
         }
 
-        /// <summary>通过强制 TLS 1.2 连接 sshld 并校验服务端证书，禁止明文降级。</summary>
+        /// <summary>连接本机 sshld Windows 命名管道（异步全双工，无网络端口、无需认证）。</summary>
         public void Connect(int connectTimeoutMs)
         {
             if (_disposed)
@@ -103,44 +89,32 @@ namespace SshSession.Client.Transport
                 throw new ObjectDisposedException("ControlClient");
             }
 
-            TcpClient tcp = new TcpClient();
-            tcp.NoDelay = true;
-            IAsyncResult ar = tcp.BeginConnect(_serverHost, _serverPort, null, null);
             int timeout = connectTimeoutMs > 0 ? connectTimeoutMs : 10000;
-            if (!ar.AsyncWaitHandle.WaitOne(timeout))
-            {
-                try { tcp.Close(); } catch { }
-                throw new TimeoutException("连接 sshld 服务端超时");
-            }
-            tcp.EndConnect(ar);
+            NamedPipeClientStream pipe = new NamedPipeClientStream(
+                ".",
+                _fullPipeName,
+                PipeDirection.InOut,
+                PipeOptions.Asynchronous);
 
-            SslStream ssl = new SslStream(tcp.GetStream(), false, ValidateServerCertificate);
             try
             {
-                // 强制 TLS 1.2，拒绝明文与低版本 TLS 降级
-                ssl.AuthenticateAsClient(_tlsTargetHost, null, ProtocolConstants.Tls12Protocol, false);
-                if (ssl.SslProtocol != ProtocolConstants.Tls12Protocol)
-                {
-                    throw new InvalidOperationException("TLS 握手未协商为 TLS 1.2，已中止连接");
-                }
+                pipe.Connect(timeout);
             }
             catch
             {
-                try { ssl.Dispose(); } catch { }
-                try { tcp.Close(); } catch { }
+                try { pipe.Dispose(); } catch { }
                 throw;
             }
 
-            _tcpClient = tcp;
-            _tlsStream = ssl;
+            _pipeStream = pipe;
 
             _receiveThread = new Thread(ReceiveLoop);
             _receiveThread.IsBackground = true;
-            _receiveThread.Name = "sshl-recv";
+            _receiveThread.Name = "sshl-pipe-recv";
             _receiveThread.Start();
         }
 
-        /// <summary>发送 hello 完成协议版本与能力协商。</summary>
+        /// <summary>发送 hello 完成协议版本与帧限额协商。</summary>
         public ControlEnvelope Hello(string clientInstanceId, int timeoutMs)
         {
             Dictionary<string, object> payload = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -158,16 +132,7 @@ namespace SshSession.Client.Transport
             return resp;
         }
 
-        /// <summary>发送 auth 执行控制端鉴权。</summary>
-        public ControlEnvelope Authenticate(string clientId, string token, int timeoutMs)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>(StringComparer.Ordinal);
-            payload["clientId"] = clientId;
-            payload["token"] = token;
-            return SendRequest(MessageTypes.Auth, payload, null, timeoutMs);
-        }
-
-        /// <summary>发送 session.list 获取当前用户允许的目标列表与活动会话。</summary>
+        /// <summary>发送 session.list 获取当前允许的目标列表与活动会话。</summary>
         public ControlEnvelope ListSessions(int timeoutMs)
         {
             return SendRequest(MessageTypes.SessionList, new Dictionary<string, object>(StringComparer.Ordinal), null, timeoutMs);
@@ -251,7 +216,7 @@ namespace SshSession.Client.Transport
         {
             if (!IsConnected)
             {
-                throw new IOException("控制连接尚未建立或已断开");
+                throw new IOException("命名管道控制连接尚未建立或已断开");
             }
 
             ControlEnvelope req = ControlEnvelope.CreateRequest(type, payload, requestId);
@@ -294,9 +259,9 @@ namespace SshSession.Client.Transport
             {
                 if (!IsConnected)
                 {
-                    throw new IOException("控制连接已断开");
+                    throw new IOException("命名管道控制连接已断开");
                 }
-                FrameCodec.WriteFrame(_tlsStream, envelope, _maxFrameBytes);
+                FrameCodec.WriteFrame(_pipeStream, envelope, _maxFrameBytes);
             }
         }
 
@@ -357,7 +322,7 @@ namespace SshSession.Client.Transport
                 while (IsConnected && !_cancelToken.IsCancellationRequested)
                 {
                     ControlEnvelope env = FrameCodec.ReadFrame(
-                        _tlsStream,
+                        _pipeStream,
                         _maxFrameBytes,
                         false,
                         ProtocolConstants.DefaultTimestampSkewSeconds,
@@ -415,28 +380,6 @@ namespace SshSession.Client.Transport
             }
         }
 
-        private bool ValidateServerCertificate(
-            object sender,
-            X509Certificate certificate,
-            X509Chain chain,
-            SslPolicyErrors sslPolicyErrors)
-        {
-            if (certificate == null)
-            {
-                return false;
-            }
-
-            // 若配置了服务端证书 SHA-256 指纹固定，严格执行常量时间指纹校验
-            if (!string.IsNullOrEmpty(_pinnedServerSha256))
-            {
-                string actual = CryptoHelper.ComputeCertificateSha256Hex(certificate);
-                return CryptoHelper.FixedTimeEquals(actual, _pinnedServerSha256);
-            }
-
-            // 未固定指纹时，必须通过系统受信任 CA 证书链校验，禁止无条件接受未知证书
-            return sslPolicyErrors == SslPolicyErrors.None;
-        }
-
         private void MarkDisconnectedAndFailPending(string reason)
         {
             if (Interlocked.CompareExchange(ref _disconnectedFlag, 1, 0) != 0)
@@ -446,7 +389,7 @@ namespace SshSession.Client.Transport
 
             foreach (KeyValuePair<string, PendingRequest> kv in _pendingRequests)
             {
-                kv.Value.Error = new IOException("与 sshld 的控制连接已断开: " + reason);
+                kv.Value.Error = new IOException("与 sshld 的命名管道连接已断开: " + reason);
                 try { kv.Value.Completed.Set(); } catch { }
             }
 
@@ -466,8 +409,7 @@ namespace SshSession.Client.Transport
             _disposed = true;
             try { _cts.Cancel(); } catch { }
             MarkDisconnectedAndFailPending("client_disposed");
-            try { if (_tlsStream != null) _tlsStream.Dispose(); } catch { }
-            try { if (_tcpClient != null) _tcpClient.Close(); } catch { }
+            try { if (_pipeStream != null) _pipeStream.Dispose(); } catch { }
             if (_receiveThread != null && _receiveThread != Thread.CurrentThread && _receiveThread.IsAlive)
             {
                 try { _receiveThread.Join(1000); } catch { }

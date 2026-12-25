@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.Security;
-using System.Net.Sockets;
 using System.Threading;
 using SshSession.Server.Config;
 using SshSession.Server.Handlers;
@@ -13,14 +11,13 @@ using SshSession.Shared.Protocol;
 namespace SshSession.Server.Transport
 {
     /// <summary>
-    /// 单个 sshl ↔ sshld TLS 1.2 控制连接生命周期管理。
-    /// 负责帧收发、鉴权门禁、requestId 去重、心跳/空闲超时监控，以及断开后的全量 SSH 会话清理。
+    /// 单个 sshl ↔ sshld 本机命名管道控制连接生命周期管理。
+    /// 负责帧收发、hello 协商、requestId 去重、心跳/空闲超时监控，以及断开后的全量 SSH 会话清理。
     /// </summary>
     public sealed class ControlConnection : IDisposable
     {
         private readonly string _connectionId;
-        private readonly TcpClient _tcpClient;
-        private readonly SslStream _tlsStream;
+        private readonly Stream _transportStream;
         private readonly ServerConfig _config;
         private readonly MessageDispatcher _dispatcher;
         private readonly SessionManager _sessionManager;
@@ -44,8 +41,8 @@ namespace SshSession.Server.Transport
 
         public ControlConnection(
             string connectionId,
-            TcpClient tcpClient,
-            SslStream tlsStream,
+            Stream transportStream,
+            string defaultPrincipalId,
             ServerConfig config,
             MessageDispatcher dispatcher,
             SessionManager sessionManager,
@@ -53,8 +50,7 @@ namespace SshSession.Server.Transport
             Action<ControlEnvelope> beforeSendHook)
         {
             _connectionId = connectionId;
-            _tcpClient = tcpClient;
-            _tlsStream = tlsStream;
+            _transportStream = transportStream;
             _config = config;
             _dispatcher = dispatcher;
             _sessionManager = sessionManager;
@@ -63,6 +59,12 @@ namespace SshSession.Server.Transport
             _deduplicator = new RequestDeduplicator(config.Limits.DedupMaxEntries, config.Limits.DedupTtlSeconds);
             _cancelToken = _cts.Token;
             _lastActivityTicks = DateTime.UtcNow.Ticks;
+
+            // 本机命名管道已由 Windows 内核按当前用户 SID 完成隔离，无需应用层 token 鉴权
+            _principalId = string.IsNullOrWhiteSpace(defaultPrincipalId)
+                ? ProtocolConstants.DefaultLocalPrincipalId
+                : defaultPrincipalId;
+            _authenticated = true;
         }
 
         public string ConnectionId { get { return _connectionId; } }
@@ -116,7 +118,7 @@ namespace SshSession.Server.Transport
 
                 try
                 {
-                    FrameCodec.WriteFrame(_tlsStream, envelope, _config.Limits.MaxFrameBytes);
+                    FrameCodec.WriteFrame(_transportStream, envelope, _config.Limits.MaxFrameBytes);
                     return true;
                 }
                 catch
@@ -147,7 +149,7 @@ namespace SshSession.Server.Transport
                     try
                     {
                         frame = FrameCodec.ReadFrame(
-                            _tlsStream,
+                            _transportStream,
                             _config.Limits.MaxFrameBytes,
                             _config.Limits.ValidateTimestampWindow,
                             _config.Limits.TimestampSkewSeconds,
@@ -418,8 +420,7 @@ namespace SshSession.Server.Transport
 
             try { _closedSignal.Set(); } catch { }
             try { _cts.Cancel(); } catch { }
-            try { _tlsStream.Close(); } catch { }
-            try { _tcpClient.Close(); } catch { }
+            try { _transportStream.Close(); } catch { }
         }
 
         public void Dispose()
@@ -430,8 +431,7 @@ namespace SshSession.Server.Transport
             {
                 try { hb.Join(1000); } catch { }
             }
-            try { _tlsStream.Dispose(); } catch { }
-            try { _tcpClient.Close(); } catch { }
+            try { _transportStream.Dispose(); } catch { }
             try { _closedSignal.Dispose(); } catch { }
             try { _cts.Dispose(); } catch { }
         }

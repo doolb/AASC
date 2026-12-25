@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Authentication;
 
 namespace SshSession.Shared.Protocol
 {
     /// <summary>
-    /// 控制协议常量定义：版本号、TLS 1.2 协议标志、消息类型、错误码及默认安全限额。
+    /// 控制协议常量定义：版本号、本机命名管道规范、消息类型、错误码及默认安全限额。
     /// 本程序集不包含任何远程 SSH 网络连接或外部 ssh 进程代码。
     /// </summary>
     public static class ProtocolConstants
@@ -13,11 +12,51 @@ namespace SshSession.Shared.Protocol
         /// <summary>首版控制协议版本号。</summary>
         public const string ProtocolVersion = "1.0";
 
+        /// <summary>本机 Windows 命名管道统一前缀（实际管道路径为 \\.\pipe\sshld-&lt;名称&gt;）。</summary>
+        public const string PipeNamePrefix = "sshld-";
+
+        /// <summary>默认本机命名管道短名。</summary>
+        public const string DefaultPipeName = "default";
+
+        /// <summary>默认本机内核同用户主体标识。</summary>
+        public const string DefaultLocalPrincipalId = "local-user";
+
         /// <summary>
-        /// 在 .NET Framework 4.0 参考程序集中未定义 SslProtocols.Tls12 枚举名，
-        /// 显式使用标准协议位掩码 0x00000C00 (3072) 强制请求 TLS 1.2，禁止明文与旧版本降级。
+        /// 校验并规范化命名管道名称（如 "dev" 或 "2233" -&gt; "sshld-dev" / "sshld-2233"）。
+        /// 仅允许 ASCII 字母、数字、'-'、'_'、'.'，禁止路径分隔符与控制字符。
         /// </summary>
-        public const SslProtocols Tls12Protocol = (SslProtocols)0x00000C00;
+        public static string NormalizePipeName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                throw new ArgumentException("管道名称不能为空", "name");
+            }
+
+            string trimmed = name.Trim();
+            if (trimmed.Length > 64)
+            {
+                throw new ArgumentException("管道名称长度不能超过 64 个字符: " + trimmed, "name");
+            }
+
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char ch = trimmed[i];
+                bool valid = (ch >= 'a' && ch <= 'z') ||
+                             (ch >= 'A' && ch <= 'Z') ||
+                             (ch >= '0' && ch <= '9') ||
+                             ch == '-' || ch == '_' || ch == '.';
+                if (!valid)
+                {
+                    throw new ArgumentException("管道名称仅允许字母、数字、'-'、'_'、'.': " + trimmed, "name");
+                }
+            }
+
+            if (trimmed.StartsWith(PipeNamePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+            return PipeNamePrefix + trimmed;
+        }
 
         /// <summary>帧长度前缀固定字节数（4 字节无符号网络字节序 / 大端序）。</summary>
         public const int FrameHeaderBytes = 4;
