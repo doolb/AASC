@@ -90,9 +90,9 @@ internal static class OriginalTlsGateway
                 if(text.Length is >=1 and <=128 && !text.Any(char.IsControl))originalAccount=text;
             }
         }
-        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持隧道 RTT 探针与音频 Opus 压缩。
-        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true},null,handshake.Token);
-        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true},null,handshake.Token);
+        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持隧道 RTT 探针、音频 Opus 压缩与 Input 1 MiB 测速限流。
+        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true},null,handshake.Token);
+        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true},null,handshake.Token);
         var session=new GatewaySessionState();int messages=0;bool ending=false;
         var incoming=Task.Run(async()=>{
             while(!lifetime.IsCancellationRequested) {

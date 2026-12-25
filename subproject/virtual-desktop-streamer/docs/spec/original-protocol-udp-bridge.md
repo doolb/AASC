@@ -138,6 +138,16 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
         全零静音块 → 累计计数，发 [7, count]（最多合并 255 帧或在首个非静音块前刷新），静音带宽近似 0 kbps
         非静音块 → Concentus IOpusEncoder（48000 Hz / 2 ch / RESTRICTED_LOWDELAY / 64000 bps）编码 → 发送 [6, ...opusBytes]
       上行仍按原 DATA(0) 透传写回 38840
+    Input 通道可选 1 MiB 带宽测速限流（仅当客户端以单字节 OPEN_BITRATE_CAP(8) 开通时启用，旧客户端发 OPEN(3) 保持原始透传）：
+      OriginalTlsGateway 在 gateway.ready 中声明 inputBitrateCap: true
+      OriginalTunnelPeer 收到 Input 通道 OPEN_BITRATE_CAP(8) → 打开 127.0.0.1:38820 → 创建 InputBitrateCapFilter(1_048_576) → 发送 READY(2)
+      下行读取 38820 字节流（DATA(0)）：
+        Stage 0（读首 4 字节 Int32LittleEndian totalBytes）：
+          若 totalBytes <= 0 或 totalBytes > 64 MiB → 原样透传并切 Stage 2
+          否则 target = Math.Min(totalBytes, 1_048_576) & ~1；remainingForward = target；remainingDiscard = totalBytes - target；发送 [0, LittleEndian(target)] 并切 Stage 1
+        Stage 1：先按 DATA(0) 转发 remainingForward 字节给客户端；再在宿主本机静默丢弃 remainingDiscard 字节；两者归零后切 Stage 2
+        Stage 2：后续字节全部按 DATA(0) 透明透传
+      上行及 FIN 均保持原有语义不变
 
 移动网快速回退与切网租约容错 =
   RemoteGamepadPlugin(rtc.original.offer)：若 host.GetCapabilities().UnavailableReason == "native_session_active"，最多循环等待 20 × 100 ms（2 秒）；超时仍活跃才返回 native_session_active
@@ -152,4 +162,22 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
     若 turnConfig == null 且 ice.StunServer 为空 且 originalRelay.Connected 且 originalRelay.StunServer 非空：
       使用 originalRelay.StunServer 并将 allowRelayStun = true 传给 OriginalTunnelSession.Start → WebRtcBridge.CreateOriginal
     WebRtcBridge 仅在 original && allowRelayStun 时使用 OriginalReverseService.NormalizeRelayStun 校验，其他路径（含 remote-options.json / config.set）保持 OptionStore.NormalizeStun 私网 IPv4 限制不变
+
+宿主托盘右键扫码绑定公网 Relay（2026-12-25） =
+  BrowserMedia --bind-relay-web --dir <pluginDataDir> --plugin-token <admin-token.txt> [--relay wss://c.aasc.us/vd-relay/devices] [--pin ca] [--name <hostname>] [--no-browser]:
+    仅绑定 TcpListener/HttpListener 到 127.0.0.1:<OS随机空闲端口>（拒绝非回环与跨源请求）
+    生成 32 字节随机 state，输出 {"type":"bind.listening","url":"http://127.0.0.1:<port>/?s=<state>"}；未传 --no-browser 时用默认浏览器打开该 URL
+    GET /?s=<state> → 校验固定时间 state → 返回零外链本地绑定 HTML 页（展示宿主名、Relay 地址/指纹、自动拉取审批二维码 SVG 与 4 位确认码并每 2 秒轮询）
+    POST /api/create?s=<state> → 校验 state → 调用 RelayDirectoryClient.CreateJoinRequestAsync(relay, pin, "host", hostName) → 返回 approveQrSvg、code、ttlSeconds、requestId（pollSecret 仅保留在本地内存不暴露给页面）
+    POST /api/poll?s=<state> → 校验 state → 调用 RelayDirectoryClient.PollJoinStatusAsync →
+      pending/expired 原样返回
+      approved → 若含 grantPubPem 则写入 <dir>/grant.pub.pem（校验 PEM 头尾与 RSA 公钥合法性）→ 调用 RelayHostSetup.SetupWithBindUriAsync 自动生成 host.pfx/gateway.pfx/relay-cert.pwd、完成 /enroll 并写出 original-gateway.json 与 original-relay.json → 输出 {"type":"bind.completed","account":owner,"hostName":hostName} → 返回 {status:"bound", account, hostName} 并在 1.5s 后关闭本机端口退出
+    空闲或总超时 5 分钟自动关闭端口退出
+
+  RemoteGamepadPlugin + RelayTrayIcon（仅 NET471 且 Environment.UserInteractive 且非无头测试）:
+    Start() 启动独立 STA 线程承载 NotifyIcon("AASC 公网助手") 与 ContextMenuStrip：
+      - 「绑定公网 Relay（手机扫码）…」→ 终止旧绑定子进程（如有）→ 启动 BrowserMedia.exe --bind-relay-web（自动解析 pluginTokenFile 与已有 relayUrl）→ 后台读取 stdout 收到 bind.completed 后自动 ReloadOriginalRelayServices()（安全停旧 originalRelay/originalGateway 并按新配置重新启动）并弹出托盘气泡提示成功
+      - 「查看当前公网状态」→ 显示气泡（已上线 / 重连中 / 未绑定 / 错误码）
+      - 「打开插件管理网页」→ 打开 http://127.0.0.1:38890/
+    Stop() → 释放绑定子进程并退出 STA 消息循环、销毁 NotifyIcon，不残留幽灵托盘图标
 ```

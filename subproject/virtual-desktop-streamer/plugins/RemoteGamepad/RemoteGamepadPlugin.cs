@@ -93,8 +93,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 originalRelayError=null;
                 try {originalRelay=OriginalReverseService.Start(context.DataDirectory,config.BrowserMediaPath,originalGateway);}
                 catch(Exception){originalRelayError="reverse_start_failed";}
+                StartRelayTray();
             }
-            catch { monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+            catch { StopRelayTray(); monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
         }
 
         private async Task AcceptAsync()
@@ -1107,10 +1108,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public void Stop()
         {
             if (listener == null) return;
+            StopRelayTray();
             power?.Dispose();
             stop!.Cancel();
-            originalRelay?.Dispose();originalRelay=null;originalRelayError=null;
-            originalGateway?.Dispose();originalGateway=null;originalGatewayError=null;
+            lock (relayServiceGate)
+            {
+                originalRelay?.Dispose();originalRelay=null;originalRelayError=null;
+                originalGateway?.Dispose();originalGateway=null;originalGatewayError=null;
+            }
             screenCapture?.Dispose(); screenCapture = null;
             listener.Close();
             lock (gate) foreach (WebSocket socket in connections) socket.Abort();

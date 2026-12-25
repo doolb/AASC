@@ -108,7 +108,8 @@ internal sealed class OriginalTunnelPeer : IDisposable
         lock(gate) {if(channels.ContainsKey(channel.label)){Fail("duplicate_original_channel");return;}channels.Add(channel.label,state);}
         channel.onmessage+=(_,protocol,data)=>{
             if(stop.IsCancellationRequested)return;
-            bool open=state.Name.HasValue && !state.Ready && data.Length==1 && (data[0]==3 || (state.Name==OriginalChannel.Audio && data[0]==6));
+            bool open=state.Name.HasValue && !state.Ready && data.Length==1 &&
+                (data[0]==3 || (state.Name==OriginalChannel.Audio && data[0]==6) || (state.Name==OriginalChannel.Input && data[0]==8));
             if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || data.Length<1 || data.Length>MaxFrame || (!state.Ready && !open) || !state.Input.Writer.TryWrite(data))Fail("invalid_or_overflow_original_frame");
         };
         channel.onclose+=()=>{if(!stop.IsCancellationRequested)Fail("original_channel_closed");};
@@ -140,11 +141,14 @@ internal sealed class OriginalTunnelPeer : IDisposable
     {
         try {
             if(state.Name.HasValue){
-                // 客户端实际需要 TCP 时才请求；发现和 hello 不依赖四路 TCP 预先监听。Audio 通道支持 OPEN_OPUS(6) 启用 64 kbps Opus 压缩。
+                // 客户端实际需要 TCP 时才请求；发现和 hello 不依赖四路 TCP 预先监听。
+                // Audio 支持 OPEN_OPUS(6) 启用 64 kbps Opus 压缩；Input 支持 OPEN_BITRATE_CAP(8) 将原厂测速限流至 1 MiB。
                 byte[] command=await state.Input.Reader.ReadAsync(stop.Token);
                 bool opusOpen=state.Name==OriginalChannel.Audio && command.Length==1 && command[0]==6;
-                if(!opusOpen && (command.Length!=1 || command[0]!=3))throw new InvalidDataException("original_open_required");
+                bool inputCapOpen=state.Name==OriginalChannel.Input && command.Length==1 && command[0]==8;
+                if(!opusOpen && !inputCapOpen && (command.Length!=1 || command[0]!=3))throw new InvalidDataException("original_open_required");
                 if(opusOpen)state.AudioOpus=new AudioOpusStreamEncoder();
+                if(inputCapOpen)state.InputBitrateCap=new InputBitrateCapFilter(1_048_576);
                 await tunnel.OpenAsync(state.Name.Value);
             }
             state.Ready=true;
@@ -171,6 +175,18 @@ internal sealed class OriginalTunnelPeer : IDisposable
         if(data.Length!=1 || data[0]!=2)await state.OutboundReady.Task.WaitAsync(stop.Token);
         await state.Sending.WaitAsync(stop.Token);
         try {
+            // Input 通道启用 1 MiB 测速限流时：保留前 1 MiB 供客户端完成真实公网测速，其余测速字节在宿主本机就地丢弃。
+            if(name==OriginalChannel.Input && state.InputBitrateCap!=null && !(data.Length==1 && data[0]==2)) {
+                if(data.Length==1 && data[0]==1) {
+                    await SendFrameLockedAsync(name,state,data);
+                } else if(data.Length>1 && data[0]==0) {
+                    foreach(var packet in state.InputBitrateCap.FilterTcpChunk(data.AsSpan(1)))
+                        await SendFrameLockedAsync(name,state,packet);
+                } else {
+                    throw new InvalidDataException("invalid_input_tunnel_frame");
+                }
+                return;
+            }
             // Audio 通道启用 Opus 压缩时：将原厂 [Int32 len][PCM] 压缩为 10 ms / 64 kbps Opus 帧（type=6）与静音合并帧（type=7）。
             if(name==OriginalChannel.Audio && state.AudioOpus!=null && !(data.Length==1 && data[0]==2)) {
                 if(data.Length==1 && data[0]==1) {
@@ -226,8 +242,75 @@ internal sealed class OriginalTunnelPeer : IDisposable
         internal readonly SemaphoreSlim Sending=new(1,1);
         internal readonly TaskCompletionSource OutboundReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal AudioOpusStreamEncoder? AudioOpus;
+        internal InputBitrateCapFilter? InputBitrateCap;
         internal volatile bool Ready;
         internal int Started;
+    }
+
+    /// <summary>将原厂 38820 下行初始带宽测速载荷截顶为指定上限（默认 1 MiB），超出部分在宿主本机回环直接丢弃。</summary>
+    internal sealed class InputBitrateCapFilter
+    {
+        private const int MaxRecognizedTotalBytes=64*1024*1024;
+        private readonly int capBytes;
+        private readonly byte[] header=new byte[4];
+        private int headerPos,stage,remainingForward,remainingDiscard;
+
+        internal InputBitrateCapFilter(int capBytes)
+        {
+            this.capBytes=capBytes&~1;
+        }
+
+        internal List<byte[]> FilterTcpChunk(ReadOnlySpan<byte> chunk)
+        {
+            var output=new List<byte[]>(2);
+            if(stage==2){
+                if(!chunk.IsEmpty)output.Add(WrapData(chunk));
+                return output;
+            }
+            if(stage==0){
+                int take=Math.Min(4-headerPos,chunk.Length);
+                chunk[..take].CopyTo(header.AsSpan(headerPos));
+                headerPos+=take;chunk=chunk[take..];
+                if(headerPos<4)return output;
+                int total=BinaryPrimitives.ReadInt32LittleEndian(header);
+                if(total<=0 || total>MaxRecognizedTotalBytes){
+                    output.Add(WrapData(header));
+                    stage=2;
+                    if(!chunk.IsEmpty)output.Add(WrapData(chunk));
+                    return output;
+                }
+                // 保持偶数长度，与原厂 TryMeasureBitrate 将长度折半分两次读取的逻辑严格对齐。
+                int forwarded=Math.Min(total,capBytes)&~1;
+                remainingForward=forwarded;
+                remainingDiscard=total-forwarded;
+                var rewritten=new byte[5];
+                rewritten[0]=0;
+                BinaryPrimitives.WriteInt32LittleEndian(rewritten.AsSpan(1,4),forwarded);
+                output.Add(rewritten);
+                stage=remainingForward==0 && remainingDiscard==0?2:1;
+            }
+            while(stage==1 && !chunk.IsEmpty){
+                if(remainingForward>0){
+                    int take=Math.Min(remainingForward,chunk.Length);
+                    output.Add(WrapData(chunk[..take]));
+                    remainingForward-=take;chunk=chunk[take..];
+                } else if(remainingDiscard>0){
+                    int skip=Math.Min(remainingDiscard,chunk.Length);
+                    remainingDiscard-=skip;chunk=chunk[skip..];
+                }
+                if(remainingForward==0 && remainingDiscard==0)stage=2;
+            }
+            if(stage==2 && !chunk.IsEmpty)output.Add(WrapData(chunk));
+            return output;
+        }
+
+        private static byte[] WrapData(ReadOnlySpan<byte> payload)
+        {
+            var frame=new byte[payload.Length+1];
+            frame[0]=0;
+            payload.CopyTo(frame.AsSpan(1));
+            return frame;
+        }
     }
 
     /// <summary>将原协议 38840 TCP 字节流（[Int32 len][48kHz 双声道 16-bit PCM]）实时压缩为 10 ms / 64 kbps Opus 帧与静音合并帧。</summary>
