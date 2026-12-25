@@ -1,5 +1,11 @@
 # 变更记录
 
+### Phase 4A：公网模式受控插件通道（中文输入、图文剪贴板、绝对指针与文件收发）
+
+- ✅ [2026-12-25] 为 WPF 与 Android 原协议公网聚合模式接入受控 `Plugin` DataChannel 与 `Relay 短期签发` 辅助插件会话，使公网连接同步支持中文输入法上屏、双向文字与图片剪贴板、绝对指针模式切换、桌面截图、性能监控与文件传输（且辅助通道故障严格隔离，不影响主音视频隧道；向后兼容旧宿主与旧客户端）。
+  - 改动：`src/Shared/OriginalTunnelClient.cs`（解析 `gateway.ready.pluginChannel` 并在 `rtc.original.offer` 显式携带 `enablePlugin` 协商第 6 路 `Plugin` DataChannel，本地绑定独立回环代理端口，`WaitForTcpAsync` 仍仅等待四路核心通道，`Plugin` 侧消息/关闭/背压均独立隔离不触发主隧道 `Fail()`）、`src/Client.Wpf/{Sessions/DirectRemoteSession.cs,NativeVideoWindow.xaml.cs,NativeVideoWindow.Tools.cs,NativeVideoWindow.Files.cs,NativeVideoWindow.Ui.cs}`（公网连上后自动通过 `PluginSessionClient.ConnectWithRelayGrantAsync` 接入辅助插件；文件收发折叠面板移出 `PluginDeviceTools` 顶层并在原协议辅助会话模式下免停视频直接收发；按能力解锁截图与性能监控）、`android/{DirectSession.cs,MainActivity.cs}`（隧道建连回调 `TunnelReady` 后自动经 `Plugin` DataChannel 以 Relay 短期签发建立辅助插件会话，恢复手机公网中文软键盘、双向图文剪贴板与绝对指针模式切换）、`docs/{design/original-tunnel-client.md,spec/original-tunnel-client.md,task/2026-12-25_公网隧道插件通道Phase4A.md,todo.md}`。
+  - 验证：`Client.Wpf` Release 编译 0 警告 0 错误；`OriginalPluginInterop --plugin-tunnel-test` **17/17** 全链路实网断言通过（中文输入、图文剪贴板、绝对指针模式、128 KiB 文件上传 SHA-256 核验与辅助断连主隧道存活）；完整 WPF LSFG+20 厂商程序集包构建完成（版本 `3c4aab6e8cb0`，583 文件，69 个 DXBC 复检通过，`virtual-desktop-client-wpf-win-x64.zip` `87,061,759` B，SHA-256 `1e65fc456e0d11a898d199eb38ae84fe62eb5429aef1d7a2c375b1e17a503027`，可运行目录 `E:\native-windows-android-order-phase4a\Client.Wpf.exe`）；`arch0` 编译非 AOT `arm64` Android APK 0 警告 0 错误（`31,336,228` B，SHA-256 `5863003092cf9170a789a3281f12437cc0fcd8854b31eb7bed0b03fa20d16028`，`apksigner` 签名 `c83a55a6...` 一致），均已同步至工作区外与 `c.aasc.us` 公网下载目录。
+
 ### 构建资源
 
 - ✅ [2026-12-25] 合并远端 69 个 LS1/LSFG 着色器资源（`resources/lsfg/`，`9ba0ba6a`）并在 `arch0` 交叉编译 `aasc-lsfg-native.dll`（`12,761,868` B，SHA-256 `6df51e9610dec2afb2c749dd69dc7bccfc6479ae13cee3429ab86e809257a8a6`），完成含完整 20 个厂商协议程序集、原生帧生成 DLL 与 69 个校验着色器的 WPF 完整打包发布。

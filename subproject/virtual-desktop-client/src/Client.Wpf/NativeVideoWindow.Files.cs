@@ -11,13 +11,16 @@ public partial class NativeVideoWindow
     private readonly TextBlock transferNote=new(){TextWrapping=TextWrapping.Wrap};
     private readonly Button fileHome=new(){Content="当前设备的文件",Visibility=Visibility.Collapsed};
     private readonly Button uploadFiles=new(){Content="选择文件发送"},refreshFiles=new(){Content="刷新可下载文件"};
+    private Expander? fileExpander;
     private FileTransferClient? fileClient;
 
     private void InitializeFiles()
     {
         var box=new StackPanel();
         var fold=new Expander{Header="收发文件",Content=box,Margin=new Thickness(0,6,0,12)};
-        PluginDeviceTools.Children.Insert(0,fold);
+        fileExpander=fold;
+        // 挂载在 DeviceTools 顶层而非 PluginDeviceTools 内，使原协议公网辅助插件会话获得 files 权限时也能直接使用。
+        DeviceTools.Children.Insert(1,fold);
         ((StackPanel)ConnectButton.Parent).Children.Add(fileHome);
         fileHome.Click+=(_,_)=>{
             // 不触发目录请求，也不因打开面板改变当前视频和副屏。
@@ -77,6 +80,7 @@ public partial class NativeVideoWindow
         fileClient=client;
         remoteFiles.Children.Clear();transferLog.Children.Clear();
         fileHome.Visibility=client?.Enabled==true?Visibility.Visible:Visibility.Collapsed;
+        if(fileExpander!=null)fileExpander.Visibility=(client?.Enabled==true||!IsDirectMode)?Visibility.Visible:Visibility.Collapsed;
         uploadFiles.IsEnabled=client?.Write==true;refreshFiles.IsEnabled=client?.Read==true;
         transferNote.Text=client?.Enabled==true?
             $"仅访问选中文件与已授权目录。每项最多 {client.Limit/1048576} MiB。断开后未完成任务须重新选择。":
@@ -106,6 +110,12 @@ public partial class NativeVideoWindow
     private async Task<bool> PrepareFiles(FileTransferClient client)
     {
         if(client!=fileClient||session is not {} current||closing)return false;
+        // 原协议公网辅助插件会话与音视频隧道互相独立，无需（也不能）停止原协议视频连接。
+        if(current.Direct){
+            if(client.Busy&&MessageBox.Show(this,"收发文件将加入等待队列。继续吗？","收发文件",
+                MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return false;
+            return client==fileClient&&session==current&&sessionReady&&auxPluginReady&&!closing;
+        }
         if(displayClient?.Blocked==true){transferNote.Text="副屏状态未确认，请先刷新显示器";return false;}
         var target=displayClient?.Target;bool stop=playback!=null||mediaPending;
         var effects=new List<string>();
@@ -123,6 +133,7 @@ public partial class NativeVideoWindow
     }
     private async Task<bool> PauseTransfersForVideoAsync()
     {
+        if(session?.Direct==true)return true;
         if(displayClient?.Busy==true)return false;
         if(fileClient is not {Busy:true} client)return true;
         if(MessageBox.Show(this,"开始视频会暂停传输中的文件，继续吗？","文件正在传输",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return false;

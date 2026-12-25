@@ -95,15 +95,7 @@ public partial class NativeVideoWindow
     private async Task ConnectAuxiliaryPluginAsync(string host,int pluginPort,string account,int attempt)
     {
         if(string.IsNullOrWhiteSpace(account)||pluginPort is <1024 or >65535)return;
-        var aux=new VirtualDesktopClient.Shared.PluginSessionClient();
-        auxPlugin=aux;
-        aux.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))OnAuxiliaryMessage(message);});
-        aux.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))HandleRemoteClipboardImage(copy);});};
-        aux.Failed=_=>Dispatcher.BeginInvoke(()=>{
-            if(!ReferenceEquals(auxPlugin,aux))return;
-            auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;clipboardEpoch++;clipboardImages.Reset();pendingClipboardPullId=null;UpdateTextClipboardControls();
-            ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
-        });
+        var aux=CreateAuxiliaryPluginClient();
         try
         {
             await aux.ConnectAsync(host,pluginPort,account,startVideo:false);
@@ -112,9 +104,41 @@ public partial class NativeVideoWindow
         }
         catch(Exception)
         {
-            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
             try{await aux.DisposeAsync();}catch(Exception){}
         }
+    }
+    /// <summary>在公网聚合会话内通过受控 Plugin DataChannel 建立辅助插件会话（Relay 短期签发鉴权），启用中文输入、图文剪贴板、指针模式、截图、监控与文件收发。</summary>
+    private async Task ConnectTunnelAuxiliaryPluginAsync(Sessions.DirectRemoteSession directTunnel,int attempt)
+    {
+        int pluginPort=directTunnel.TunnelPluginPort;
+        if(pluginPort is <1024 or >65535)return;
+        var aux=CreateAuxiliaryPluginClient();
+        try
+        {
+            await aux.ConnectWithRelayGrantAsync("127.0.0.1",pluginPort,directTunnel.RequestPluginGrantAsync,startVideo:false);
+            if(attempt!=generation||!ReferenceEquals(auxPlugin,aux)){await aux.DisposeAsync();return;}
+            auxPluginReady=true;OnAuxiliaryMessage(aux.Capabilities);
+        }
+        catch(Exception)
+        {
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="公网辅助插件未就绪（原协议画面与按键不受影响）";}
+            try{await aux.DisposeAsync();}catch(Exception){}
+        }
+    }
+    private VirtualDesktopClient.Shared.PluginSessionClient CreateAuxiliaryPluginClient()
+    {
+        var aux=new VirtualDesktopClient.Shared.PluginSessionClient();
+        auxPlugin=aux;
+        aux.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))OnAuxiliaryMessage(message);});
+        aux.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))ShowSnapshot(copy);});};
+        aux.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))HandleRemoteClipboardImage(copy);});};
+        aux.Failed=_=>Dispatcher.BeginInvoke(()=>{
+            if(!ReferenceEquals(auxPlugin,aux))return;
+            auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;clipboardEpoch++;clipboardImages.Reset();pendingClipboardPullId=null;BindFiles(null);UpdateTextClipboardControls();
+            ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
+        });
+        return aux;
     }
     private void OnAuxiliaryMessage(JsonElement message)
     {
@@ -126,6 +150,15 @@ public partial class NativeVideoWindow
                     textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
                     clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
                     clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");
+                    if(auxPlugin?.Files is {Enabled:true} auxFiles)BindFiles(auxFiles);
+                    if(VirtualDesktopClient.Shared.ClientUi.Capability(message,"snapshot")){
+                        SnapshotButton.Visibility=SnapshotImage.Visibility=Visibility.Visible;
+                        SnapshotButton.IsEnabled=true;
+                    }
+                    if(VirtualDesktopClient.Shared.ClientUi.Capability(message,"telemetry")){
+                        PluginDeviceTools.Visibility=Visibility.Visible;
+                        TelemetryButton.IsEnabled=true;
+                    }
                     UpdateTextClipboardControls();
                     if(clipboardSupported&&syncClipboard)_=SendPluginControlAsync(new{type="clipboard.subscribe",enabled=true});
                     break;
@@ -133,6 +166,9 @@ public partial class NativeVideoWindow
                 case "clipboard.accepted":ClipboardStatus.Text="已同步到宿主剪贴板";break;
                 case "clipboard.image":HandleRemoteClipboardImageMeta(message);break;
                 case "clipboard.image.accepted":ClipboardStatus.Text="图片已同步到宿主剪贴板";break;
+                case "telemetry.sample":UpdateTelemetry(message);break;
+                case "desktop.pending":Status.Text="正在获取宿主截图…";break;
+                case "desktop.ready":SnapshotButton.IsEnabled=true;Status.Text="已收到宿主截图";break;
                 case "config.current":
                     if(message.TryGetProperty("data",out var cfgData)&&cfgData.ValueKind==JsonValueKind.String){
                         using var cfg=JsonDocument.Parse(cfgData.GetString()??"{}");

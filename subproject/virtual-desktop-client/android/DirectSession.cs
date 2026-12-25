@@ -39,6 +39,15 @@ internal sealed partial class DirectSession : IDisposable
     public string TunnelPath=>tunnel?.PathLabel??"";
     public long? TunnelRttMs=>tunnel?.TunnelRttMs;
     public Action<double>? EncodeTimeReported { get; set; }
+    /// <summary>原协议聚合隧道建立完成后回调，供界面检测并按需连接受控 Plugin DataChannel。</summary>
+    public Action? TunnelReady { get; set; }
+    internal bool TunnelPluginAvailable => tunnel?.PluginChannelSupported == true && tunnelOptions?.Relay != null && !disposed;
+    internal int TunnelPluginPort => tunnel?.PluginPort ?? 0;
+    internal Task<string> RequestPluginGrantAsync(string challenge, CancellationToken cancel)
+    {
+        if (tunnelOptions?.Relay == null) throw new InvalidOperationException("当前连接未启用 Relay 公网授权");
+        return RelayDirectoryClient.GrantPluginAsync(tunnelOptions.Relay, tunnelOptions.RelayFingerprint, tunnelOptions.Certificate, tunnelOptions.HostId, challenge, cancel);
+    }
     internal TunnelReconnect Reconnect()=>Switchable?new(tunnelOptions!,activeTunnelAccount,!ViaTurn):throw new InvalidOperationException("反向聚合已结束");
     private static readonly SemaphoreSlim discoveryGate = new(1, 1);
     private readonly TaskCompletionSource runEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -121,6 +130,7 @@ internal sealed partial class DirectSession : IDisposable
             if (effectiveAccount.Length == 0 && !string.IsNullOrWhiteSpace(created.ResolvedAccount))
                 effectiveAccount = created.ResolvedAccount.Trim();
             if (tunnelOptions.ReverseRelay && effectiveAccount.Length > 0) activeTunnelAccount = effectiveAccount;
+            TunnelReady?.Invoke();
             address = IPAddress.Loopback;
         }
         if (effectiveAccount.Length == 0)

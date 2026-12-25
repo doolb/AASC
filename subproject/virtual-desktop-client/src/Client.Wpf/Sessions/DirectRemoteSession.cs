@@ -22,6 +22,14 @@ internal sealed class DirectRemoteSession : RemoteSession
     internal bool ViaTurn=>tunnel?.Relayed==true;
     internal string TunnelPath=>tunnel?.PathLabel??"";
     internal long? TunnelRttMs=>tunnel?.TunnelRttMs;
+    /// <summary>公网聚合网关是否支持受控 Plugin DataChannel，且具备 Relay 目录上下文申请短期插件凭证。</summary>
+    internal bool TunnelPluginAvailable=>tunnel?.PluginChannelSupported==true&&tunnelOptions?.Relay!=null&&!stop.IsCancellationRequested;
+    internal int TunnelPluginPort=>tunnel?.PluginPort??0;
+    internal Task<string> RequestPluginGrantAsync(string challenge,CancellationToken cancel)
+    {
+        if(tunnelOptions?.Relay==null)throw new InvalidOperationException("当前连接未启用 Relay 公网授权");
+        return RelayDirectoryClient.GrantPluginAsync(tunnelOptions.Relay,tunnelOptions.RelayFingerprint,tunnelOptions.Certificate,tunnelOptions.HostId,challenge,cancel);
+    }
     private string activeTunnelAccount="";
     internal TunnelReconnect Reconnect()=>Switchable?new(tunnelOptions!,activeTunnelAccount,!ViaTurn):throw new InvalidOperationException("反向聚合已结束");
     private readonly List<IDisposable> channels=[];

@@ -113,3 +113,4 @@ Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视
 
 - **WPF 未绑定自动展示扫码入网二维码**：进入「连接公网」页若本机未绑定，自动请求一次 `/join/create` 并在窗口内直接绘制审批二维码与 4 位确认码（同时开启 2 秒自动轮询），免除多点一次按钮；手机扫码输入 4 位码批准后自动完成本机证书绑定并刷新列表，切页/关闭自动取消轮询。
 - **WPF 与 Android 删除同账号公网电脑**：已绑定页公网电脑列表支持直接删除指定电脑（弹窗二次确认），通过 mTLS `/devices` 调用 `device.remove` 从同账号目录移除（服务端即时断连并回收权限），成功后自动刷新列表，方便清理历史离线或换机残留的宿主机条目。
+- **公网模式辅助插件通道（Phase 4A）**：`OriginalTunnelClient` 支持宿主声明的 `pluginChannel: true` 与可靠有序 `Plugin` DataChannel，在客户端本机暴露仅回环的 `PluginPort`（不阻塞核心四通道、旧宿主自动降级且插件连接异常不中断音视频）。WPF 与 Android 在公网隧道就绪后自动通过 `PluginSessionClient.ConnectWithRelayGrantAsync` 经 `RelayDirectoryClient.GrantPluginAsync` 申请短期 `plugin.session` 凭证接入宿主插件，直接恢复中文输入法上屏、双向文字/图片剪贴板、绝对指针切换与文件传输能力。

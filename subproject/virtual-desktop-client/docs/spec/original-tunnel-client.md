@@ -267,6 +267,20 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
       回环 hello 显式绑定 IPEndPoint(IPAddress.Loopback, 0)
       OnFormat 收到新格式后立刻补发 RequestKeyframe()
       MonitorAsync 在开始接收且尚未呈现（PresentedCount() == 0）期间每 2 秒补发一次 RequestKeyframe()，首次呈现即停；暴露 TunnelRttMs 供 WPF Metrics 显示
+  公网模式辅助插件通道（2026-12-25 Phase 4A） =
+    OriginalTunnelClient:
+      ValidateGateway 解析 gateway.ready.pluginChannel → pluginChannelSupported
+      发送 rtc.original.offer 时显式携带 enablePlugin = pluginChannelSupported（仅新版客户端与新版宿主双方协商启用第 6 路 Plugin DataChannel，保证旧客户端连接新宿主完全零回归）
+      构造时预绑定 127.0.0.1:0 的回环监听器 streams["Plugin"]（WaitForTcpAsync 仍只等待四路核心 TCP，不阻塞旧宿主）
+      RegisterChannel 允许 "Plugin" DataChannel；暴露 PluginChannelSupported 与 PluginPort
+      RunPluginTcp("Plugin")：仅在 pluginChannelSupported 为 true 且本地连接 127.0.0.1:PluginPort 时发送 OPEN(3) 并桥接 DATA(0)/FIN(1)；Plugin 侧断连或异常仅关闭本地 socket，不触发整条媒体隧道 Fail()
+    WPF（DirectRemoteSession + NativeVideoWindow）:
+      DirectRemoteSession 暴露 TunnelPluginAvailable、TunnelPluginPort 与 RequestPluginGrantAsync（调 RelayDirectoryClient.GrantPluginAsync）
+      NativeVideoWindow.ConnectAsync 成功后：若 tunnelMode && direct.TunnelPluginAvailable → ConnectTunnelAuxiliaryPluginAsync → aux.ConnectWithRelayGrantAsync("127.0.0.1", direct.TunnelPluginPort, direct.RequestPluginGrantAsync, startVideo: false)
+      OnAuxiliaryMessage 收到 session.ready 时同步解锁中文输入、文字/图片剪贴板、绝对指针模式，并在 aux.Files != null 时调用 BindFiles(aux.Files)
+    Android（DirectSession + MainActivity）:
+      DirectSession 暴露 TunnelPluginAvailable、TunnelPluginPort、RequestPluginGrantAsync 及 TunnelReady 回调（隧道建连后触发）
+      MainActivity 在 TunnelReady 且 TunnelPluginAvailable 时调用 ConnectTunnelAuxiliaryPluginAsync → aux.ConnectWithRelayGrantAsync("127.0.0.1", port, RequestPluginGrantAsync, startVideo: false)，恢复中文输入、文字/图片剪贴板与绝对指针切换
   DirectSession / DirectRemoteSession 公网码率与帧率控流:
     局域网直连（tunnel == null）→ MeasuredBandwidth = 100_000_000、DesktopBitrateLimit = 0.17f、DesktopFramerate = 60
     公网 UDP 直达（tunnel != null && !tunnel.Relayed）→ 默认 6 Mbps / 30 fps（MeasuredBandwidth = 6_000_000、DesktopBitrateLimit 按线性曲线不低于目标码率）

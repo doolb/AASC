@@ -119,6 +119,7 @@ public partial class NativeVideoWindow : Window
             sessionReady=true;BindFiles((current as PluginRemoteSession)?.Files);syncSessionHandle?.Invoke();OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();
             RememberTarget(connectHost,port);cancelConnect.Visibility=Visibility.Collapsed;
             if(current.Direct&&!tunnelMode)_=ConnectAuxiliaryPluginAsync(connectHost,port is >=1024 and <=65535?port:38960,connectCredential,attempt);
+            else if(current is DirectRemoteSession directTunnel&&tunnelMode&&directTunnel.TunnelPluginAvailable)_=ConnectTunnelAuxiliaryPluginAsync(directTunnel,attempt);
             ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
@@ -177,6 +178,7 @@ public partial class NativeVideoWindow : Window
         Token.IsEnabled=Mac.IsEnabled=savedName.IsEnabled=partner.IsEnabled=true;
         Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=TunnelFields.IsEnabled=true;
         AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
+        UpdateConnectionMode();
         // 失败路径清理资源后仍保留具体原因；仅手动断开使用默认文字。
         ConnectionBadge.Text="未连接";SetStatus(finalStatus);
         Metrics.Text="已断开";

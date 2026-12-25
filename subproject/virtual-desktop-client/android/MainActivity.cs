@@ -322,11 +322,14 @@ public sealed partial class MainActivity : Activity
             current.EncodeTimeReported = encMs => monitor?.AddEncodeTime(encMs);
             metrics = monitor;
             int pluginPort = Intent?.GetIntExtra("port", 38960) ?? 38960;
-            bool auxiliary=!tunnelMode;
+            bool allowAux = true;
 #if VD_TEST_PROFILE
-            auxiliary=lanTest==null&&auxiliary&&Intent?.GetBooleanExtra("mediaOnly",false)!=true;
+            allowAux = lanTest == null && Intent?.GetBooleanExtra("mediaOnly", false) != true;
 #endif
-            if(auxiliary)_ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
+            if (allowAux && !tunnelMode)
+                _ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
+            else if (allowAux && tunnelMode)
+                current.TunnelReady = () => RunOnUiThread(() => { if (ReferenceEquals(session, current) && current.TunnelPluginAvailable) _ = ConnectTunnelAuxiliaryPluginAsync(current); });
             try { await Task.Run(async () => { VendorLoader.Initialize(Assets!, CacheDir!.AbsolutePath, FilesDir!.AbsolutePath); await current.RunAsync(ip, username); }); }
             catch (System.OperationCanceledException) when(!ReferenceEquals(session,current)) { }
             catch (Exception ex) {
@@ -440,7 +443,7 @@ public sealed partial class MainActivity : Activity
         ReleaseControls();videoPointer?.Reset(true);var current = session; session = null; metrics?.Dispose(); metrics = null;
         auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false;clipboardImages.Reset();
         lastSyncedClipboard = lastSyncedClipboardImageHash = pendingClipboardPullId = null;
-        clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = false;
+        clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false;
         var aux = auxPlugin; auxPlugin = null; if (aux != null) _ = aux.DisposeAsync();
         SetConnected(false); current?.Dispose();
     }
@@ -473,11 +476,7 @@ public sealed partial class MainActivity : Activity
     private async Task ConnectAuxiliaryPluginAsync(string host, int pluginPort, string username)
     {
         if (string.IsNullOrWhiteSpace(username)) return;
-        var aux = new PluginSessionClient();
-        auxPlugin = aux;
-        aux.Message = message => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(message); });
-        aux.ClipboardImage = bytes => { var copy = bytes.ToArray(); RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxClipboardImage(copy); }); };
-        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false;clipboardImages.Reset();pendingClipboardPullId=null; clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
+        var aux = CreateAuxPluginClient();
         try
         {
             await aux.ConnectAsync(host, pluginPort, username, startVideo: false);
@@ -490,6 +489,35 @@ public sealed partial class MainActivity : Activity
             if (ReferenceEquals(auxPlugin, aux)) auxPlugin = null;
             try { await aux.DisposeAsync(); } catch (Exception) { }
         }
+    }
+    /// <summary>在公网聚合会话内经由受控 Plugin DataChannel 建立辅助插件连接（Relay 短期签发鉴权），支持中文输入、图文剪贴板与绝对指针模式切换。</summary>
+    private async Task ConnectTunnelAuxiliaryPluginAsync(DirectSession current)
+    {
+        int pluginPort = current.TunnelPluginPort;
+        if (pluginPort is < 1024 or > 65535) return;
+        var aux = CreateAuxPluginClient();
+        try
+        {
+            await aux.ConnectWithRelayGrantAsync("127.0.0.1", pluginPort, current.RequestPluginGrantAsync, startVideo: false);
+            if (!ReferenceEquals(auxPlugin, aux) || !ReferenceEquals(session, current)) { await aux.DisposeAsync(); return; }
+            auxPluginReady = true;
+            RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(aux.Capabilities); });
+        }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Warn("VDClient", "[Tunnel] 辅助插件连接未就绪：" + ex.GetBaseException().GetType().Name);
+            if (ReferenceEquals(auxPlugin, aux)) auxPlugin = null;
+            try { await aux.DisposeAsync(); } catch (Exception) { }
+        }
+    }
+    private PluginSessionClient CreateAuxPluginClient()
+    {
+        var aux = new PluginSessionClient();
+        auxPlugin = aux;
+        aux.Message = message => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(message); });
+        aux.ClipboardImage = bytes => { var copy = bytes.ToArray(); RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxClipboardImage(copy); }); };
+        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false; clipboardImages.Reset(); pendingClipboardPullId = null; clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
+        return aux;
     }
     private void OnAuxMessage(JsonElement message)
     {

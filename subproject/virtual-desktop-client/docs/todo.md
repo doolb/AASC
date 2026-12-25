@@ -1,6 +1,6 @@
 # 待处理
 
-- 待部署与复测：将含 `inputBitrateCap`（1 MiB 测速限流）的新版 `BrowserMedia` 部署至公网宿主机后，复测 WPF `udp-direct` / `turn-udp` 1 MiB 测速限流生效；并在手机安装新版 `virtual-desktop-client-android-arm64.apk` 后真机核验「扫码批准新设备加入」弹窗审批 WPF / 浏览器 `/join` 入网、默认关闭「允许回退 Relay 中转」开关、`VDClient` 五通道日志与 `TryMeasureBitrate`。
+- 待部署与复测：将含 Phase 4A（受控 `Plugin` DataChannel）与 `inputBitrateCap`（1 MiB 测速限流）的新版 `Aasc.Streamer.Plugin.RemoteGamepad.dll` / `BrowserMedia` 部署至公网宿主机后，在真实公网链路复测 WPF 与 Android 中文输入、双向图文剪贴板、绝对指针切换与文件传输，以及 `udp-direct` / `turn-udp` 1 MiB 测速限流；并在手机安装新版 `virtual-desktop-client-android-arm64.apk` 后真机核验扫码审批 `/join` 与默认关闭「允许回退 Relay 中转」开关；后续规划 Phase 4B（受控端口转发）。
 - 待实机：Wine 11.17 视频处理接口未实现，需在 Windows 公网 UDP 直达与 TURN 分别复测黑屏，核对首帧、断开原因和本地视频日志。
 - 待实机：插件平板多点模式在 Windows 普通桌面和实际触摸硬件上验证点击、缩放、手势冲突和失焦释放。
 

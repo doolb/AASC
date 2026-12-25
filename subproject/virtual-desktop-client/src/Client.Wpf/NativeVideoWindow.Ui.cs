@@ -36,6 +36,7 @@ public partial class NativeVideoWindow
         DirectFields.Visibility=direct?Visibility.Visible:Visibility.Collapsed;
         TunnelFields.Visibility=IsTunnelMode?Visibility.Visible:Visibility.Collapsed;
         PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
+        if(fileExpander!=null)fileExpander.Visibility=(fileClient?.Enabled==true||!direct)?Visibility.Visible:Visibility.Collapsed;
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
         ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
     }
@@ -228,7 +229,7 @@ public partial class NativeVideoWindow
         if(current!=session||player!=playback||attempt!=generation)return;
         if(current.Direct)VideoDiagnosticLog.Note("WPF video.start 已完成");
         player.Startup.Start();
-        TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct;
+        TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct||auxPluginReady;
         if(current is DirectRemoteSession direct&&direct.Switchable){
             TunnelRoute.Visibility=Visibility.Visible;
             TunnelRouteNote.Text=direct.TunnelPath;
@@ -274,10 +275,23 @@ public partial class NativeVideoWindow
     private void SnapshotClick(object sender,RoutedEventArgs e)
     {
         if(session==null||mediaPending)return;
+        if(session.Direct){
+            if(!auxPluginReady)return;
+            SnapshotButton.IsEnabled=false;
+            _=SendPluginControlAsync(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")});
+            return;
+        }
         SnapshotButton.IsEnabled=false;if(playback==null){mediaPending=true;VideoStartButton.IsEnabled=false;}
         Send(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")});
     }
-    private void TelemetryClick(object sender,RoutedEventArgs e)=>Send(new{type="telemetry.start"});
+    private void TelemetryClick(object sender,RoutedEventArgs e)
+    {
+        if(session?.Direct==true){
+            if(auxPluginReady)_=SendPluginControlAsync(new{type="telemetry.start"});
+            return;
+        }
+        Send(new{type="telemetry.start"});
+    }
     private void AutoSleepClick(object sender,RoutedEventArgs e)
     {
         bool requested=AutoSleep.IsChecked==true;AutoSleep.IsChecked=!requested;
