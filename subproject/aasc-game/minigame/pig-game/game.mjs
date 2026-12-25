@@ -40,7 +40,7 @@ try {
     };
 } catch (error) {
     platform.wx?.hideLoading?.();
-    console.error('迷途猪启动失败', error);
+    console.error('迷途咩启动失败', error);
     platform.wx?.showModal?.({ title: '牧场未能加载', content: String(error.message || error), showCancel: false });
     if (!platform.native) { const message = document.createElement('p'); message.textContent = '加载失败：' + error.message; document.body.append(message); }
 }

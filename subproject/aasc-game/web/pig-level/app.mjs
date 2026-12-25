@@ -500,7 +500,7 @@ function updateLevelPresentation() {
     ui.board.style.setProperty('--rows', level.rows);
     $('levelNumber').textContent = customLevel ? '自定义' : id;
     $('levelSelect').value = customLevel ? '' : id;
-    document.title = customLevel ? `${level.title} · 迷途猪` : `迷途猪 · ${campaign === 'original' ? '原版' : '新版'}第 ${id} 关`;
+    document.title = customLevel ? `${level.title} · 迷途咩` : `迷途咩 · ${campaign === 'original' ? '原版' : '新版'}第 ${id} 关`;
     $('campaignName').textContent = customLevel ? level.title : `${campaign === 'original' ? '原版' : '新版'}关卡`;
     const rules = [
         ['spring', '弹簧猪遇阻会弹回原位'], ['bomb', '数字炸弹碰撞减一，归零爆炸'],

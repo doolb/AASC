@@ -34,11 +34,11 @@ await fs.copyFile(path.join(root, 'web/pig-level/assets/ui/mitu-rounded-OFL.txt'
 // 单一粗字重同时供小游戏与预览使用，整包计入字体大小；失败时回退本机字体。
 await fs.copyFile(path.join(root, 'web/pig-level/assets/ui/mitu-rounded-900-v1.woff2'), path.join(out, 'mitu-rounded.woff2'));
 await fs.rm(path.join(out, 'preview-font.woff2'), { force: true });
-const config = { description: '迷途猪 · 新版关卡', appid, projectname: '迷途猪', compileType: 'game', libVersion: 'latest',
+const config = { description: '迷途咩 · 新版关卡', appid, projectname: '迷途咩', compileType: 'game', libVersion: 'latest',
     setting: { urlCheck: true, es6: true, minified: true }, packOptions: { ignore: [{ type: 'file', value: 'index.html' }, { type: 'file', value: 'build-manifest.json' }] } };
 await fs.writeFile(path.join(out, 'project.config.json'), JSON.stringify(config, null, 2) + '\n');
 await fs.writeFile(path.join(out, 'game.json'), JSON.stringify({ deviceOrientation: 'portrait', showStatusBar: false }, null, 2) + '\n');
-await fs.writeFile(path.join(out, 'index.html'), `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>迷途猪 · 小游戏开发预览</title><style>@font-face{font-family:'Mitu Rounded';src:url('./mitu-rounded.woff2')}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e8dcca}canvas{display:block;width:100%;height:100%;touch-action:none}p{position:absolute;top:20%;color:#732c4e;font:18px sans-serif}</style><canvas></canvas><script src="./game.js"></script></html>`);
+await fs.writeFile(path.join(out, 'index.html'), `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>迷途咩 · 小游戏开发预览</title><style>@font-face{font-family:'Mitu Rounded';src:url('./mitu-rounded.woff2')}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e8dcca}canvas{display:block;width:100%;height:100%;touch-action:none}p{position:absolute;top:20%;color:#732c4e;font:18px sans-serif}</style><canvas></canvas><script src="./game.js"></script></html>`);
 const javascript = await fs.readFile(path.join(out, 'game.js'));
 const mainBytes = javascript.length + (await fs.stat(path.join(out, 'game.json'))).size + (await fs.stat(path.join(out, 'FONT-LICENSE.txt'))).size + (await fs.stat(path.join(out, 'mitu-rounded.woff2'))).size;
 if (mainBytes > 4 * 1024 * 1024) throw new Error(`小游戏主包超过 4MiB：${mainBytes}`);

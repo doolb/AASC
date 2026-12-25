@@ -1,6 +1,6 @@
 # 猪了个猪 3D 化伪代码
 
-网页品牌现为“迷途猪”。加载封面、三入口、继续棋盘与编辑返回规则见 [启动设计](../design/pig-game-startup.md) 和 [启动伪代码](../spec/pig-game-startup.md)；本文件其余历史标题沿用原游戏标识。
+网页品牌现为“迷途咩”。加载封面、三入口、继续棋盘与编辑返回规则见 [启动设计](../design/pig-game-startup.md) 和 [启动伪代码](../spec/pig-game-startup.md)；本文件其余历史标题沿用原游戏标识。
 
 自由模式自动指路、卡死恢复、顶部暂停按钮与冻结场景规则见 [辅助设计](../design/pig-game-assistance.md) 和 [辅助伪代码](../spec/pig-game-assistance.md)。
 

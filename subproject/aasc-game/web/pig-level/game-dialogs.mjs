@@ -3,7 +3,7 @@ export function createGameDialogs({ onBusy, onResume, onRestart, onUndo, onMenu 
     const dialog = document.createElement('dialog');
     dialog.id = 'gameDialog'; dialog.className = 'workshop-dialog game-dialog';
     dialog.setAttribute('aria-labelledby', 'gameDialogTitle'); dialog.setAttribute('aria-describedby', 'gameDialogText');
-    dialog.innerHTML = `<small>迷途猪</small><h2 id="gameDialogTitle"></h2><p id="gameDialogText"></p>
+    dialog.innerHTML = `<small>迷途咩</small><h2 id="gameDialogTitle"></h2><p id="gameDialogText"></p>
         <div class="game-dialog-actions"><button data-game="resume" class="accent">继续旅途</button><button data-game="undo" class="accent">回退一步</button><button data-game="restart">重新开始</button><button data-game="menu">返回主菜单</button></div>`;
     document.body.append(dialog);
     let mode = null;

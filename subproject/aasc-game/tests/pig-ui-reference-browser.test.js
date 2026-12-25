@@ -75,8 +75,8 @@ test('参考原图同尺寸真实控件、材质与圆润字体', { timeout: 900
         await page.reload();await page.waitForFunction(()=>document.querySelector('#startupScreen')?.dataset.phase==='ready');
         await page.evaluate(()=>document.fonts.ready);
         assert.ok(failedFonts>=1);
-        assert.ok(await page.$eval('.startup-brand',el=>el.textContent==='迷途猪'&&el.getBoundingClientRect().width>100));
-        assert.equal(await page.evaluate(()=>document.fonts.check('900 90px "Mitu Rounded"','迷途猪')),false);
+        assert.ok(await page.$eval('.startup-brand',el=>el.textContent==='迷途咩'&&el.getBoundingClientRect().width>100));
+        assert.equal(await page.evaluate(()=>document.fonts.check('900 90px "Mitu Rounded"','迷途咩')),false);
         assert.deepEqual(textureRequests, [], '水彩不请求外部图片');assert.deepEqual(errors, []); t.diagnostic(evidence);
     } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });
