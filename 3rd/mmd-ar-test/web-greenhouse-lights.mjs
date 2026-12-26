@@ -1,0 +1,157 @@
+// 水晶灯用同一套枝形曲线、棱镜和烛芯构成。只有三个宽范围光源参与 PMX 照明。
+const brass = 0xcb884a;
+const patina = 0x7f4628;
+const gilt = 0xffcf91;
+const warm = 0xffd094;
+
+function chandelier(kit, at, size, count) {
+    const { T, root, group, TAU, rod, tube, cylinder, ring, orb, lathe, solid, glow } = kit;
+    const lamp = group(root,'GreenhouseChandelier',at);
+    const crystal = new T.OctahedronGeometry(1);
+    crystal.name = 'GreenhousePrisms';
+    const chain = new T.SphereGeometry(1,7,4);
+    rod(lamp,[0,.29*size,0],[0,3.57-at[1],0],.008,patina,.64);
+    for (let j=0; j<(3.51-at[1]-.29*size)/.066; ++j) {
+        ring(lamp,[0,.33*size+j*.066,0],.022,.004,brass,.78,false,12);
+    }
+    lathe(lamp,[0,0,0],[[.008,-.156],[.065,-.125],[.03,-.088],[.097,-.064],[.047,.012],[.03,.168],
+        [.06,.21],[.016,.26],[.038,.283],[.017,.31]].map(([r,y])=>[r*size,y*size]),0xca8655,.91);
+    for (const [y,radius] of [[-.107,.068],[-.064,.096],[.09,.052],[.191,.075],[.267,.055]]) {
+        ring(lamp,[0,y*size,0],radius*size,.009*size,gilt,.88,true,24);
+    }
+    for (let i=0; i<count; ++i) {
+        const a = TAU*i/count;
+        const branch = group(lamp,'',[0,0,0],a);
+        const height = i%2 ? .091 : .038;
+        const radius = i%2 ? .299 : .369;
+        const position = (r,y,z = 0) => [r*size,y*size,z*size];
+        const scroll = [[0,-.059],[.128,-.021],[.196,.012],[radius-.065,-.054],[radius,-.048],[radius+.03,.009],[radius,height]];
+        tube(branch,scroll.map(([x,y])=>position(x,y)),.011*size,brass,.97,20);
+        tube(branch,[[0,.26],[.074,.165],[.118,.152],[.109,.196],[.084,.176]].map(([x,y])=>position(x,y)),
+            .006*size,gilt,.83,15);
+        // 一条从顶环垂下的珠链和一条连接烛托的弧形链。曲线按珠串自身的弧长分段。
+        const a2=TAU/count;
+        const points = [];
+        for (let j=0; j<=12; ++j) {
+            const u = j/12;
+            const r = .032+.253*u;
+            const y = .264-.219*u-.09*Math.sin(Math.PI*u);
+            const bead = position(r,y);
+            solid(branch,chain,0xffdbc1,bead,[.009*size,.012*size,.009*size],undefined,1.36);
+            const rr = radius + (i%2 ? .065 : -.065)*u;
+            const p = position(rr*Math.cos(u*a2),-.082-.086*Math.sin(Math.PI*u),-rr*Math.sin(u*a2));
+            points.push(p);
+            if (j%2===0) solid(branch,chain,0xffe6ca,p,[.009*size,.012*size,.009*size],undefined,1.14);
+            if (j===6 || j===0) {
+                rod(branch,p,[p[0],p[1]-.026*size,p[2]],.0026*size,brass,.8,5);
+                solid(branch,crystal,0xffe7d2,[p[0],p[1]-.065*size,p[2]],
+                    [.016*size,.044*size,.016*size],undefined,1.28);
+            }
+        }
+        tube(branch,points,.0034*size,brass,.87,12,false,4);
+        cylinder(branch,position(radius,height),.043*size,.023*size,.045*size,brass,.98);
+        ring(branch,position(radius,height+.019),.044*size,.006*size,gilt,.88,true,14);
+        cylinder(branch,position(radius,height+.066),.013*size,.015*size,.085*size,0xffe4c2,1.16,9);
+        const wick = position(radius,height+.129);
+        solid(branch,crystal,0xfff2c4,wick,[.016*size,.042*size,.016*size],undefined,3.6);
+        glow(branch,wick,.167*size,0xffb35e,1.5);
+        orb(branch,position(radius,height+.128),[.011*size,.021*size,.011*size],0xfff7d8,4);
+    }
+    solid(lamp,crystal,0xffebce,[0,-.201*size,0],[.042*size,.071*size,.042*size],undefined,1.43);
+    glow(lamp,[0,.016,.11*size],.82*size,0xffac6c,.98);
+}
+
+function wallLights(kit, hall) {
+    const { group, rod, lathe, tube, orb, ring, glow } = kit;
+    const { halfWidth, back, bay } = kit.gallery;
+    for (const sign of [-1,1]) for (let i=1; i<4; i++) {
+        kit.cutaway.wall(sign, () => {
+            const lamp = group(hall,'GreenhouseSconce',[sign*(halfWidth-.11),1.56,back+bay*i],-sign*Math.PI/2);
+            orb(lamp,[0,0,0],[.079,.118,.038],patina,.79);
+            ring(lamp,[0,0,.027],.065,.009,gilt,.82,false,18);
+            tube(lamp,[[0,0,.015],[0,-.057,.081],[0,-.052,.157],[0,.05,.193]],.015,brass,.91,15);
+            rod(lamp,[0,.015,.19],[0,.06,.19],.034,brass,.82);
+            lathe(lamp,[0,.048,.19],[[.036,0],[.059,.035],[.061,.068],[.036,.116],[.032,.157]],warm,1.66,12);
+            ring(lamp,[0,.205,.19],.033,.004,brass,.91,true,18);
+            orb(lamp,[0,.112,.193],[.068,.069,.064],0xffe4a4,1.64);
+            glow(lamp,[0,.126,.213],.33,0xffae51,1.2);
+        });
+    }
+}
+
+function sideTable(kit) {
+    const { root, group, box, rod, tube, cylinder, orb, lathe, ring, glow } = kit;
+    const table = group(root,'GreenhouseSideTable',[2.286,0,.636],.22);
+    const walnut = 0x663624;
+    box(table,[0,.585,0],[.565,.048,.352],walnut,.2);
+    box(table,[0,.611,0],[.578,.015,.36],0xd9b491,.19);
+    box(table,[0,.153,0],[.47,.023,.315],0x7e452c,.09);
+    for (const sign of [-1,1]) {
+        for (const z of [-.138,.138]) {
+            const x = .211*sign;
+            tube(table,[[x,.56,z],[x+.039*sign,.512,z],[x+.043*sign,.47,z],[x,.366,z],[x,.101,z],
+                [x+.01*sign,.044,z]],.021,walnut,.17,18);
+            orb(table,[x+.014*sign,.026,z],[.028,.026,.023],patina,.29);
+            cylinder(table,[x,.142,z],.026,.03,.03,brass,.72);
+            for (let k=0; k<4; ++k) {
+                const p=k*.049*sign;
+                tube(table,[[p,.562,z],[p+.018*sign,.52,z],[p+.03*sign,.517,z],[p+.049*sign,.563,z]],.0115,walnut,.2,9);
+            }
+        }
+        rod(table,[-.26,.553,sign*.158],[.26,.553,sign*.158],.006,brass,.72);
+    }
+    // 桌面马灯、精油瓶与软蜡烛。低处暖光在盐浴石和瓶口形成独立亮点。
+    const lantern = group(table,'GreenhouseLantern',[.14,.62,-.039]);
+    lathe(lantern,[0,0,0],[[.061,0],[.068,.026],[.041,.069],[.05,.079]],patina,.92);
+    lathe(lantern,[0,.172,0],[[.069,0],[.048,.035],[.045,.067],[.03,.086]],walnut,.88);
+    ring(lantern,[0,.264,0],.033,.005,brass,.91,false);
+    orb(lantern,[0,.116,0],[.059,.071,.059],0xffd398,2.1);
+    for (const sign of [-1,1]) {
+        tube(lantern,[[sign*.039,.018,0],[sign*.076,.085,0],[sign*.064,.164,0],[sign*.037,.22,0]],.007,patina,.8,13);
+    }
+    glow(lantern,[0,.119,.064],.245,0xff9e42,1.35);
+    const candle = (x,y,z,h) => {
+        cylinder(table,[x,y+h/2,z],.033,.038,h,0xffdfa3,.17);
+        ring(table,[x,y+.013,z],.039,.005,brass,.86);
+        orb(table,[x,y+h+.019,z],[.009,.024,.009],0xffe299,3);
+        glow(table,[x,y+h+.018,z],.143,0xffa22e,1.45);
+    };
+    candle(-.196,.617,.045,.097);
+    candle(-.141,.617,-.061,.134);
+    candle(-.379,.007,.122,.106);
+    candle(-.329,.007,-.004,.159);
+    candle(-.282,.007,.134,.079);
+    for (const [x,y,z,tint] of [[.129,.17,.063,0xb99964],[.021,.17,.023,0x72958f],[.114,.01,.25,0x9e5131],[-.09,.01,.252,0xabb29e]]) {
+        lathe(table,[x,y,z],[[.043,0],[.044,.079],[.021,.094],[.019,.116]],tint,.47,14);
+        cylinder(table,[x,y+.126,z],.022,.022,.024,gilt,.8);
+    }
+    for (let i=0;i<3;++i) box(table,[-.102,.198+.052*i,0],[.149,.046,.191],0xdca491,.07);
+    cylinder(table,[-.037,.629,.08],.078,.054,.026,0xfae7d2,.18);
+    orb(table,[-.038,.665,.08],[.067,.032,.036],0xefca91,.32);
+}
+
+export function buildLights(kit, hall) {
+    kit.cutaway.obstacle(.885,-1.73,.59, () => {
+        chandelier(kit,[.885,2.497,-1.73],1,10);
+    });
+    kit.cutaway.obstacle(.012,-3.76,.6, () => {
+        chandelier(kit,[.012,2.041,-3.76],.86,8);
+    });
+    wallLights(kit,hall);
+    kit.cutaway.obstacle(2.286,.636,.57, () => {
+        sideTable(kit);
+    });
+    const { T, root } = kit;
+    const lights = [];
+    const ambient = new T.HemisphereLight(0xfff4e9,0x93b7b2,.74);
+    ambient.position.set(0,5,0);
+    ambient.name = 'RainyGreenhouseSkyLight';
+    root.add(ambient);
+    for (const [x,y,z,power,reach] of [[.88,2.42,-1.73,1.28,3.6],[.012,2.04,-3.76,.96,3.2],[2.39,.781,.512,.17,1.38]]) {
+        const point = new T.PointLight(0xffcf9a,power,reach,2);
+        point.position.set(x,y,z);
+        root.add(point);
+        lights.push({light:point,intensity:power,distance:reach});
+    }
+    return lights;
+}

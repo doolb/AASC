@@ -6,17 +6,49 @@ const path = require('node:path');
 const http = require('node:http');
 const test = require('node:test');
 const puppeteer = require('puppeteer-core');
-const { addAoNormalPreview } = require('./web-ao-preview');
-const { alignAoDepthTexels } = require('./web-ao-texel');
+
+// 共用显示端已合入整数重建、边界修正和法线诊断。只在测试服务器的内存中回退
+// 两段旧算法，保留真实页面的尺寸预算、渲染管线和相对导入，不向生成文件重复注入预览。
+function makeLegacyPreviews(source) {
+  const background = 'gl_FragColor = testNormalPreview ? vec4(0.0) : vec4(1.0);';
+  const composite = /float actualDepth = texelFetch\(tDepth, depthPixel\(vUv\), 0\)\.r;[\s\S]*?gl_FragColor = vec4\(preview\.rgb, color\.a\);/gu;
+  assert.equal(source.split(background).length, 2, '找不到唯一的法线背景分支');
+  assert.equal(source.match(composite)?.length, 1, '找不到唯一的法线合成分支');
+  const edgeBaseline = source.replace(background, 'gl_FragColor = vec4(1.0);')
+    .replace(composite, 'gl_FragColor = vec4(texture2D(tAo, vUv).rgb, color.a);');
+
+  // 旧版在归一化坐标上直接加减一个深度像素。半分辨率中心恰好落在纹素边界时，
+  // 浮点取整会使两侧采到不等距的邻点。用旧公式作对照，检查倾斜平面的色差。
+  const start = edgeBaseline.indexOf('    ivec2 centerPixel = edgeSourcePixel(ivec2(gl_FragCoord.xy));');
+  const end = edgeBaseline.indexOf('    if (normal.z < 0.0) normal = -normal;', start);
+  assert.ok(start > edgeBaseline.indexOf('const AO_FRAGMENT =') && start < end
+    && end < edgeBaseline.indexOf('const BLUR_FRAGMENT ='), '无法定位 AO 法线差分');
+  const baseline = edgeBaseline.slice(0, start) + `    vec2 centerUv = vUv;
+    float centerDepth = texture2D(tDepth, vUv).r;
+    if (centerDepth >= 0.99999) {
+        gl_FragColor = vec4(1.0);
+        return;
+    }
+    vec3 center = viewPosition(vUv, centerDepth);
+    vec2 dx = vec2(1.0 / fullResolution.x, 0.0);
+    vec2 dy = vec2(0.0, 1.0 / fullResolution.y);
+    float r = texture2D(tDepth, vUv + dx).r;
+    float l = texture2D(tDepth, vUv - dx).r;
+    float t = texture2D(tDepth, vUv + dy).r;
+    float b = texture2D(tDepth, vUv - dy).r;
+    vec3 tangentX = abs(r - centerDepth) < abs(l - centerDepth)
+        ? viewPosition(vUv + dx, r) - center : center - viewPosition(vUv - dx, l);
+    vec3 tangentY = abs(t - centerDepth) < abs(b - centerDepth)
+        ? viewPosition(vUv + dy, t) - center : center - viewPosition(vUv - dy, b);
+    vec3 normal = normalize(cross(tangentX, tangentY));
+` + edgeBaseline.slice(end);
+  return { baseline, edgeBaseline };
+}
 
 // 用已知法线的倾斜平面验证低分辨率差分，避免只检查 shader 文本而漏掉屏幕条带。
 test('AO 整数深度像素在全/半分辨率、奇数尺寸和预算缩放下还原一致法线', async () => {
   const root = path.join(__dirname, 'web-dist');
-  const baseline = addAoNormalPreview(fs.readFileSync(path.join(__dirname,
-    '../../src/apps/web-mediacenter/ui/public/js/display-pmx-ao.mjs'), 'utf8')
-    .replaceAll('uniform sampler2D tDepth;', 'uniform highp sampler2D tDepth;'))
-    .replace("'./display-pmx-ao-size.mjs'", "'./js/display-pmx-ao-size.mjs'");
-  const edgeBaseline = alignAoDepthTexels(baseline);
+  const { baseline, edgeBaseline } = makeLegacyPreviews(fs.readFileSync(path.join(root, 'js/display-pmx-ao.mjs'), 'utf8'));
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/') {
@@ -25,8 +57,8 @@ test('AO 整数深度像素在全/半分辨率、奇数尺寸和预算缩放下�
       return;
     }
     res.setHeader('Content-Type', 'text/javascript');
-    if (url.pathname === '/baseline.mjs') { res.end(baseline); return; }
-    if (url.pathname === '/edge-baseline.mjs') { res.end(edgeBaseline); return; }
+    if (url.pathname === '/js/baseline.mjs') { res.end(baseline); return; }
+    if (url.pathname === '/js/edge-baseline.mjs') { res.end(edgeBaseline); return; }
     const file = path.resolve(root, '.' + url.pathname);
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       res.writeHead(404).end(); return;
@@ -48,8 +80,8 @@ test('AO 整数深度像素在全/半分辨率、奇数尺寸和预算缩放下�
     const results = await page.evaluate(async () => {
       const THREE = await import('/js/vendor/three/three.module.js');
       const fixed = await import('/js/display-pmx-ao.mjs');
-      const old = await import('/baseline.mjs');
-      const oldEdges = await import('/edge-baseline.mjs');
+      const old = await import('/js/baseline.mjs');
+      const oldEdges = await import('/js/edge-baseline.mjs');
       const renderer = new THREE.WebGLRenderer({ alpha: true, preserveDrawingBuffer: true });
       renderer.setClearColor(0, 0);
       const scene = new THREE.Scene();

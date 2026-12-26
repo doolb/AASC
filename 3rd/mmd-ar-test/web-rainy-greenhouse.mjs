@@ -1,3 +1,12 @@
+import { createGreenhouseKit } from './web-greenhouse-kit.mjs';
+import { createGreenhouseLighting, createGreenhouseShadows } from './web-greenhouse-lighting.mjs';
+import { createGreenhouseCutaway, createGreenhouseFollow } from './web-greenhouse-follow.mjs';
+import { buildGlasshouse } from './web-greenhouse-glass.mjs';
+import { buildFloor } from './web-greenhouse-floor.mjs';
+import { buildBath } from './web-greenhouse-bath.mjs';
+import { buildLights } from './web-greenhouse-lights.mjs';
+import { buildGarden } from './web-greenhouse-garden.mjs';
+
 // 独立 MMD AR 测试页的程序化雨天花房场景；不依赖外部图片或 3D 模型。
 // 远景下原来的小圆点容易与静止噪点混淆。用一张共享的透明蒙版画出有方向的细雨。
 function createRainTexture(THREE) {
@@ -17,300 +26,199 @@ function createRainTexture(THREE) {
     return texture;
 }
 
-export function createRainyGreenhouse({ THREE, scene, renderer, camera, startRendering = () => {} } = {}) {
+// 雨幕集中在窗边。水滴和地面涟漪分别共用几何与实例缓冲，每帧只更新小量矩阵。
+function createRain(kit, hall) {
+    const { T, root, group, random } = kit;
+    const rand = random(107);
+    const rainGroup = group(hall,'RainyGreenhouseRain');
+    const rainCount = 260;
+    const rainPositions = new Float32Array(rainCount*3);
+    const rainSpeeds = new Float32Array(rainCount);
+    const rainSize = .235;
+    const material = new T.PointsMaterial({
+        map:createRainTexture(T), color:0xe4f6ff, size:rainSize, transparent:true,
+        opacity:.5, depthWrite:false, blending:T.AdditiveBlending
+    });
+    for (let i=0;i<rainCount;++i) {
+        const side = i%3;
+        rainPositions[i*3] = side ? (side===1 ? -1 : 1)*(1.88+rand()*.65) : (rand()-.5)*5;
+        rainPositions[i*3+1] = .1+rand()*2.81;
+        rainPositions[i*3+2] = side ? rand()*6.66-4.95 : -4.68+rand()*.72;
+        rainSpeeds[i] = 1.48+rand()*1.28;
+    }
+    const rainGeometry = new T.BufferGeometry();
+    const positions = new T.BufferAttribute(rainPositions,3).setUsage(T.DynamicDrawUsage);
+    rainGeometry.setAttribute('position',positions);
+    const rain = new T.Points(rainGeometry,material);
+    rain.renderOrder = 7;
+    rainGroup.add(rain);
+
+    function makeInstances(parent,name,geometry,count,opacity) {
+        const bucket = group(parent,name);
+        const batch = new T.InstancedMesh(geometry,new T.MeshBasicMaterial({
+            color:0xd5f6ff,transparent:true,opacity,depthWrite:false,side:T.DoubleSide
+        }),count);
+        batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
+        batch.renderOrder = 6;
+        batch.frustumCulled = false;
+        bucket.add(batch);
+        return batch;
+    }
+    const drops = makeInstances(hall,'RainyGreenhouseDrops',new T.SphereGeometry(1,6,5),36,.29);
+    const ripples = makeInstances(root,'RainyGreenhouseRipples',new T.RingGeometry(.064,.068,24),10,.23);
+    const streams = Array.from({length:drops.count},(_,i)=>({
+        x: i%2 ? 2.533 : rand()*4.86-2.43, y:.21+rand()*1.4, z:i%2 ? rand()*6.3-4.88 : -4.958,
+        r:.004+rand()*.006, speed:.046+rand()*.094
+    }));
+    const temp = new T.Object3D();
+    const advance = (step) => {
+        for (let i=0;i<rainCount;++i) {
+            const k = 3*i+1;
+            rainPositions[k] -= rainSpeeds[i]*step;
+            if (rainPositions[k] < .11) rainPositions[k] += 2.81;
+        }
+        positions.needsUpdate = true;
+        temp.rotation.set(0,0,0);
+        for (const [index,drop] of streams.entries()) {
+            drop.y -= drop.speed*step;
+            if (drop.y<.19) drop.y = 1.678;
+            temp.position.set(drop.x,drop.y,drop.z);
+            temp.scale.set(drop.r,drop.r*2.54,drop.r);
+            temp.updateMatrix();
+            drops.setMatrixAt(index,temp.matrix);
+        }
+        drops.instanceMatrix.needsUpdate = true;
+
+        temp.rotation.x = -Math.PI/2;
+        for (let i=0;i<ripples.count;++i) {
+            const age = (i*.17 + kit.clock.value*.66)%1;
+            temp.position.set(-.9+(i%5)*.58,.001,-.85+Math.floor(i/5)*1.47);
+            temp.scale.setScalar(.29+1.39*age);
+            temp.updateMatrix();
+            ripples.setMatrixAt(i,temp.matrix);
+        }
+        ripples.instanceMatrix.needsUpdate = true;
+    };
+    advance(0);
+    return { advance, resize(factor) { material.size = rainSize*factor; } };
+}
+
+// 一个材质、网格和纹理可能被多个窗格或实例共享。只释放本根节点拥有的资源。
+function releaseGarden(root) {
+    const resources = new Set();
+    root.traverse(object => {
+        if (object.isInstancedMesh) resources.add(object);
+        if (object.geometry) resources.add(object.geometry);
+        const material = object.material;
+        if (!material || resources.has(material)) return;
+        resources.add(material);
+        if (material.map) resources.add(material.map);
+        for (const uniform of Object.values(material.uniforms || {})) {
+            if (uniform.value?.isTexture) resources.add(uniform.value);
+        }
+    });
+    for (const item of resources) item.dispose();
+}
+
+export function createRainyGreenhouse({ THREE, scene, renderer, camera, waitForModel = false,
+    startRendering = () => {}, onToggle = () => {} } = {}) {
     if (!THREE || !scene || !renderer || !camera) throw new Error('雨天花房缺少 Three.js 场景上下文');
     const root = new THREE.Group();
     root.name = 'MmdArRainyGreenhouse';
-    const offset = new THREE.Vector3(1.05, 0, -1.65);
-    const rainGroup = new THREE.Group();
-    const dropletGroup = new THREE.Group();
-    const rippleGroup = new THREE.Group();
-    rainGroup.name = 'RainyGreenhouseRain';
-    dropletGroup.name = 'RainyGreenhouseDrops';
-    rippleGroup.name = 'RainyGreenhouseRipples';
-    root.add(rainGroup, dropletGroup, rippleGroup);
-    const animated = [];
-    const disposables = [];
-    const originalFog = scene.fog;
-    const greenhouseFog = new THREE.Fog(0x4f8998);
-    // Three.js 的雾距使用相机空间深度，缩放 Group 不会同步缩放雾。
-    // 以花房地面中心到相机的距离为清晰区边界，拉远和切换 PMX 单位时仍只轻雾化远窗。
-    const syncFog = () => {
-        greenhouseFog.near = camera.position.distanceTo(root.position);
-        greenhouseFog.far = greenhouseFog.near + 9 * root.scale.x;
-    };
-    const lamps = [];
-    const blueEnvironment = new THREE.HemisphereLight(0x8fd7e6, 0x24322c, 0.65);
-    blueEnvironment.name = 'RainyGreenhouseBlueEnvironment';
-    root.add(blueEnvironment);
-
-    const material = (options) => {
-        const value = new THREE.MeshStandardMaterial(options);
-        disposables.push(value);
-        return value;
-    };
-    const glassMaterial = material({ color: 0x9dc8cf, roughness: 0.08, metalness: 0.05, transparent: true, opacity: 0.14, side: THREE.DoubleSide });
-    const frameMaterial = material({ color: 0x4a3a38, roughness: 0.3, metalness: 0.52 });
-    const goldMaterial = material({ color: 0xc99b58, roughness: 0.26, metalness: 0.72 });
-    const floorMaterial = material({ color: 0x8d9793, roughness: 0.18, metalness: 0.08 });
-    const tileAccentMaterial = material({ color: 0x6e6a75, roughness: 0.24, metalness: 0.12 });
-    const woodMaterial = material({ color: 0x765044, roughness: 0.52, metalness: 0.02 });
-    const ceramicMaterial = material({ color: 0xe5e7df, roughness: 0.18, metalness: 0.04 });
-    const waterMaterial = material({ color: 0x5c9ca1, roughness: 0.08, metalness: 0.18, transparent: true, opacity: 0.78 });
-    const leafMaterial = material({ color: 0x285c4b, roughness: 0.72, metalness: 0 });
-    const leafLightMaterial = material({ color: 0x78a37b, roughness: 0.64, metalness: 0 });
-    const flowerMaterial = material({ color: 0xe6a6b4, roughness: 0.58, metalness: 0 });
-    const flowerLightMaterial = material({ color: 0xf4d1c8, roughness: 0.56, metalness: 0 });
-    const flowerCenterMaterial = material({ color: 0xe7bd69, roughness: 0.48, metalness: 0 });
-    const rainSize = 0.28;
-    const rainMaterial = new THREE.PointsMaterial({ map: createRainTexture(THREE), color: 0xccecff, size: rainSize, transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending });
-    const dropletMaterial = material({ color: 0xc7f0f2, roughness: 0.04, metalness: 0.06, transparent: true, opacity: 0.42 });
-    const rippleMaterial = material({ color: 0xa8e4e5, roughness: 0.12, metalness: 0.02, transparent: true, opacity: 0.24, side: THREE.DoubleSide });
-    disposables.push(rainMaterial.map, rainMaterial);
-
-    const addMesh = (geometry, meshMaterial, position, scale, parent = root) => {
-        const mesh = new THREE.Mesh(geometry, meshMaterial);
-        if (position) mesh.position.set(...position);
-        if (scale) mesh.scale.set(...scale);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        parent.add(mesh);
-        disposables.push(geometry);
-        return mesh;
-    };
-    const addBox = (size, position, meshMaterial, parent = root) => addMesh(new THREE.BoxGeometry(...size), meshMaterial, position, null, parent);
-    const addCylinder = (radiusTop, radiusBottom, height, position, meshMaterial, parent = root) =>
-        addMesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, 16), meshMaterial, position, null, parent);
-
-    // 湿润拼花地面和蓝绿色远景板：不修改 renderer 的透明清屏语义。
-    addBox([7.4, 0.08, 5.6], [0, -0.04, 0], floorMaterial);
-    for (const x of [-2.4, 0, 2.4]) addBox([0.045, 0.012, 5.35], [x, 0.01, 0], tileAccentMaterial);
-    for (const z of [-1.8, 0, 1.8]) addBox([7.25, 0.012, 0.045], [0, 0.01, z], tileAccentMaterial);
-    addBox([7.2, 4.2, 0.08], [0, 2.05, -2.75], glassMaterial);
-    addBox([0.08, 4.2, 5.5], [-3.55, 2.05, 0], glassMaterial);
-    addBox([0.08, 4.2, 5.5], [3.55, 2.05, 0], glassMaterial);
-    addBox([7.2, 0.08, 5.5], [0, 4.1, 0], glassMaterial);
-    addBox([7.0, 3.8, 0.04], [0, 1.9, -2.72], new THREE.MeshBasicMaterial({ color: 0x16738d, transparent: true, opacity: 0.7 }), root);
-    disposables.push(root.children.at(-1).material);
-
-    // 尖拱花窗：用二维拱形几何叠加玫瑰窗，形成教堂式玻璃花房轮廓。
-    const archShape = (width, height) => {
-        const shape = new THREE.Shape();
-        shape.moveTo(-width / 2, 0);
-        shape.lineTo(-width / 2, height * 0.62);
-        shape.quadraticCurveTo(0, height, width / 2, height * 0.62);
-        shape.lineTo(width / 2, 0);
-        shape.closePath();
-        return shape;
-    };
-    const addArchWindow = (x, color) => {
-        const pane = addMesh(new THREE.ShapeGeometry(archShape(1.45, 2.45)), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.62, side: THREE.DoubleSide }), [x, 0.52, -2.69]);
-        disposables.push(pane.material);
-        addBox([0.06, 2.8, 0.06], [x - 0.76, 1.92, -2.67], goldMaterial);
-        addBox([0.06, 2.8, 0.06], [x + 0.76, 1.92, -2.67], goldMaterial);
-        const rose = addMesh(new THREE.CircleGeometry(0.32, 12), new THREE.MeshBasicMaterial({ color: 0xf3c4d1, transparent: true, opacity: 0.66, side: THREE.DoubleSide }), [x, 3.02, -2.66]);
-        disposables.push(rose.material);
-        addMesh(new THREE.TorusGeometry(0.34, 0.035, 6, 16), goldMaterial, [x, 3.02, -2.64]);
-    };
-    addArchWindow(-2.4, 0xd693b5);
-    addArchWindow(0, 0x92cfe0);
-    addArchWindow(2.4, 0xb5d88d);
-
-    // 立柱、尖拱横梁与屋顶脊线。
-    for (const x of [-3.55, -2.4, 0, 2.4, 3.55]) addBox([0.13, 4.2, 0.13], [x, 2.05, -2.72], frameMaterial);
-    // 墙面中央横梁全部移除，避免从角色胸口横穿画面；立柱和顶部檐线已足够表达花房结构。
-    for (const x of [-3.55, 3.55]) addBox([0.13, 0.13, 5.45], [x, 4.1, 0], frameMaterial);
-    addBox([7.1, 0.1, 0.1], [0, 4.1, -2.72], goldMaterial);
-    addBox([7.1, 0.1, 0.1], [0, 4.1, 2.72], goldMaterial);
-    addBox([0.1, 0.1, 5.45], [0, 4.1, 0], goldMaterial);
-
-    // 右侧大型独立浴缸：用多层几何表现白瓷边沿、蓝色水面与金色底座。
-    const tub = addMesh(new THREE.CylinderGeometry(0.59, 0.48, 0.64, 40), ceramicMaterial, [1.28, 0.46, 0.48], [2.1, 1, 1]);
-    tub.name = 'RainyGreenhouseTub';
-    // TorusGeometry 和 CircleGeometry 默认竖在 XY 平面。转至 XZ，水面才能落在瓷沿内侧。
-    const rim = addMesh(new THREE.TorusGeometry(0.59, 0.05, 8, 40), ceramicMaterial, [1.28, 0.8, 0.48], [2.1, 1, 1]);
-    const water = addMesh(new THREE.CircleGeometry(0.55, 40), waterMaterial, [1.28, 0.795, 0.48], [2.1, 1, 1]);
-    rim.rotation.x = water.rotation.x = -Math.PI / 2;
-    for (const x of [0.52, 2.04]) addBox([0.08, 0.58, 0.08], [x, 0.2, 0.48], goldMaterial);
-    addBox([0.85, 0.08, 0.58], [1.28, 0.12, 0.48], goldMaterial);
-    addCylinder(0.035, 0.035, 0.72, [2.18, 1.2, 0.48], goldMaterial);
-    addMesh(new THREE.TorusGeometry(0.18, 0.025, 6, 16), goldMaterial, [2.18, 1.55, 0.48], [1, 0.8, 1]);
-
-    // 木凳与花架。
-    addBox([0.95, 0.1, 0.38], [-0.9, 0.5, 0.8], woodMaterial);
-    for (const x of [-1.25, -0.55]) addBox([0.07, 0.48, 0.07], [x, 0.25, 0.8], frameMaterial);
-    addBox([0.72, 1.65, 0.08], [-2.2, 0.83, -1.35], woodMaterial);
-    addBox([0.72, 0.08, 1.55], [-2.2, 0.12, -1.35], woodMaterial);
-
-    // 暖色吊灯和壁灯，配合蓝绿色彩窗形成冷暖对比。
-    const addLamp = (x, y, z, scale = 1) => {
-        const light = new THREE.PointLight(0xffd59a, 1.1 * scale, 3.8, 2);
-        lamps.push({ light, intensity: light.intensity, distance: light.distance });
-        light.position.set(x, y, z);
-        root.add(light);
-        const shade = addMesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffb95d }), [x, y, z]);
-        disposables.push(shade.material);
-        addBox([0.025, 0.45, 0.025], [x, y + 0.25, z], goldMaterial);
-    };
-    addLamp(-1.25, 3.65, -1.05, 1.1);
-    addLamp(1.05, 3.72, -1.25, 1.25);
-    addLamp(2.9, 2.35, -1.9, 0.65);
-
-    const addFlower = (parent, x, y, z, size, light = false) => {
-        const petals = light ? flowerLightMaterial : flowerMaterial;
-        for (let index = 0; index < 5; index += 1) {
-            const angle = index * Math.PI * 0.4;
-            addMesh(new THREE.SphereGeometry(size * 0.55, 7, 5), petals,
-                [x + Math.cos(angle) * size * 0.48, y, z + Math.sin(angle) * size * 0.48],
-                [1, 0.55, 0.72], parent);
-        }
-        addMesh(new THREE.SphereGeometry(size * 0.24, 7, 5), flowerCenterMaterial, [x, y + size * 0.04, z], null, parent);
-    };
-    const addPlant = (x, z, height, light = false, flowers = 2) => {
-        const plant = new THREE.Group();
-        plant.position.set(x, 0, z);
-        const stem = addCylinder(0.025, 0.035, height, [0, height / 2, 0], frameMaterial, plant);
-        stem.castShadow = false;
-        for (let index = 0; index < 6; index += 1) {
-            const angle = index * 1.047;
-            const leaf = addMesh(new THREE.SphereGeometry(0.18, 8, 6), light ? leafLightMaterial : leafMaterial,
-                [Math.cos(angle) * 0.16, height * (0.42 + index * 0.07), Math.sin(angle) * 0.16],
-                [1.7, 0.45, 0.8], plant);
-            leaf.rotation.y = angle;
-        }
-        for (let index = 0; index < flowers; index += 1) {
-            addFlower(plant, (index - (flowers - 1) / 2) * 0.2, height * (0.66 + index * 0.08), 0, 0.14, light);
-        }
-        root.add(plant);
-    };
-    addPlant(-2.25, -1.35, 1.3, true, 4);
-    addPlant(2.7, -1.95, 1.7, false, 3);
-    addPlant(2.55, 1.95, 1.05, true, 3);
-    addPlant(-2.75, 1.85, 0.8, false, 2);
-    addPlant(-1.2, -2.15, 0.7, true, 3);
-    addPlant(0.15, 2.1, 1.1, false, 2);
-    const addVine = (x, z, materialValue) => {
-        const points = [
-            new THREE.Vector3(x, 3.8, z),
-            new THREE.Vector3(x + 0.18, 3.25, z + 0.04),
-            new THREE.Vector3(x - 0.12, 2.7, z + 0.02),
-            new THREE.Vector3(x + 0.1, 2.18, z - 0.03)
-        ];
-        const vine = addMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 12, 0.025, 6, false), frameMaterial);
-        vine.castShadow = false;
-        for (let index = 1; index < points.length; index += 1) {
-            const point = points[index];
-            addMesh(new THREE.SphereGeometry(0.11, 7, 5), materialValue, [point.x + 0.08, point.y, point.z], [1.5, 0.35, 0.8]);
-        }
-    };
-    addVine(-2.8, -2.45, leafMaterial);
-    addVine(2.6, -2.45, leafLightMaterial);
-
-    // 远近两层雨粒子，位置固定后只更新高度，避免每帧重新分配 TypedArray。
-    const rainCount = 260;
-    const rainPositions = new Float32Array(rainCount * 3);
-    const rainSpeeds = new Float32Array(rainCount);
-    for (let index = 0; index < rainCount; index += 1) {
-        const offset = index * 3;
-        rainPositions[offset] = (index * 37 % 701) / 100 - 3.5;
-        rainPositions[offset + 1] = (index * 67 % 420) / 100 + 0.2;
-        rainPositions[offset + 2] = (index * 53 % 540) / 100 - 2.7;
-        rainSpeeds[index] = 1.8 + (index % 9) * 0.14;
-    }
-    const rainGeometry = new THREE.BufferGeometry();
-    rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
-    rainGroup.add(new THREE.Points(rainGeometry, rainMaterial));
-    disposables.push(rainGeometry);
-
-    // 玻璃上的水滴与少量地面涟漪，数量保持很小以控制透明绘制成本。
-    for (let index = 0; index < 18; index += 1) {
-        const drop = addMesh(new THREE.SphereGeometry(0.035 + (index % 3) * 0.012, 8, 6), dropletMaterial,
-            [-3.25 + (index % 6) * 1.3, 0.8 + (index % 5) * 0.58, -2.68], [0.7, 2.6, 0.35], dropletGroup);
-        animated.push({ object: drop, speed: 0.08 + (index % 4) * 0.025, min: 0.35, max: 3.85, kind: 'drop' });
-    }
-    for (let index = 0; index < 10; index += 1) {
-        const ripple = addMesh(new THREE.RingGeometry(0.035, 0.06, 16), rippleMaterial,
-            [-3 + (index % 5) * 1.4, 0.006, -2.2 + Math.floor(index / 5) * 1.8], [1, 1, 1], rippleGroup);
-        ripple.rotation.x = -Math.PI / 2;
-        animated.push({ object: ripple, age: (index * 0.17) % 1, kind: 'ripple' });
-    }
-
+    const lighting = createGreenhouseLighting(THREE);
+    const cutaway = createGreenhouseCutaway(THREE);
+    const kit = createGreenhouseKit(THREE,root,lighting,cutaway);
+    const hall = buildGlasshouse(kit);
+    buildFloor(kit);
+    buildBath(kit);
+    const lamps = buildLights(kit,hall);
+    buildGarden(kit);
+    const rain = createRain(kit,hall);
+    kit.finish();
+    const shadows = createGreenhouseShadows(THREE,root,lighting);
+    const follow = createGreenhouseFollow(THREE,root,hall,kit.gallery,cutaway);
     scene.add(root);
     let enabled = true;
     let disposed = false;
-    const updateUi = () => {
-        const checkbox = document.getElementById('mmdArRainyGreenhouseToggle');
-        if (checkbox) checkbox.checked = enabled;
+    let ready = !waitForModel;
+    const originalFog = scene.fog;
+    const greenhouseFog = new THREE.Fog(0x8eafb3);
+    const syncFog = () => {
+        // Three.js 按相机空间深度绘雾。主体和前缘保持清晰，远窗从淡雾中透出。
+        greenhouseFog.near = camera.position.distanceTo(follow.fogOrigin)+.46*root.scale.x;
+        greenhouseFog.far = greenhouseFog.near + 10*root.scale.x;
+        kit.fogStart.value = greenhouseFog.near;
+    };
+    const syncVisibility = () => {
+        // PMX 和 VMD 下载期间不反复绘制未定比例的整座花房。控件仍然记录用户意愿。
+        root.visible = ready && enabled;
+        if (root.visible) syncFog();
+        scene.fog = root.visible ? greenhouseFog : originalFog;
     };
     const setEnabled = (value) => {
         if (disposed) return false;
+        const previous = enabled;
         enabled = value === true;
-        root.visible = enabled;
-        if (enabled) syncFog();
-        scene.fog = enabled ? greenhouseFog : originalFog;
-        updateUi();
+        syncVisibility();
+        const checkbox = document.getElementById('mmdArRainyGreenhouseToggle');
+        if (checkbox) checkbox.checked = enabled;
+        if (previous !== enabled) onToggle(enabled);
         startRendering();
         return enabled;
     };
     const fitToModelHeight = (modelHeight) => {
         const height = Number(modelHeight);
-        if (!Number.isFinite(height) || height <= 0) return root.scale.x;
-        const scale = Math.max(0.25, Math.min(12, height / 1.75));
+        if (disposed || !Number.isFinite(height) || height <= 0) return root.scale.x;
+        const scale = Math.max(.25,Math.min(12,height/1.75));
         root.scale.setScalar(scale);
-        // 只移动布景，让角色位于左中且站在凳子前方。半球光的世界方向仍然朝上。
-        root.position.copy(offset).multiplyScalar(scale);
-        blueEnvironment.position.set(-offset.x, 1, -offset.z);
-        // 点光源按距离平方衰减，点精灵大小也独立于根节点比例。始终从原始值换算，避免多次切换时累乘。
+        kit.scale.value = scale;
+        // 点光源按距离平方衰减，点精灵大小独立于根节点比例。每次从原始值换算。
         for (const { light, intensity, distance } of lamps) {
-            light.distance = distance * scale;
-            light.intensity = intensity * scale * scale;
+            light.distance = distance*scale;
+            light.intensity = intensity*scale*scale;
         }
-        rainMaterial.size = rainSize * scale;
-        syncFog();
+        rain.resize(scale);
+        ready = true;
+        syncVisibility();
         return scale;
     };
     const getBounds = () => new THREE.Box3().setFromObject(root);
+    const getInteriorView = () => {
+        // 参考图中人物约占画高 54%，中心落在画宽 36%。窄屏收回水平偏移，
+        // 保持足够的脚下留白。这里只计算预览参数，AR 与编辑器继续各自控制相机。
+        const aspect = Math.max(.1,camera.aspect);
+        const height = Math.max(3.17,Math.min(4.42,3.86/aspect));
+        const distance = height*root.scale.x/(2*Math.tan(camera.fov*Math.PI/360));
+        const x = Math.min(.804,height*aspect*.153);
+        const center = new THREE.Vector3(x,1.237,0).multiplyScalar(root.scale.x);
+        return { center, distance, pitch:.074 };
+    };
     const ui = document.createElement('label');
     ui.id = 'mmdArRainyGreenhouseControl';
     ui.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:30;padding:8px 10px;border:1px solid #b9e4e466;border-radius:10px;background:#172830d9;color:#e2f6f3;font:12px system-ui,sans-serif;backdrop-filter:blur(6px);';
     ui.innerHTML = '<input id="mmdArRainyGreenhouseToggle" type="checkbox" checked style="vertical-align:middle;margin-right:6px">雨天花房';
     document.body.append(ui);
     ui.querySelector('input').addEventListener('change', (event) => setEnabled(event.currentTarget.checked));
-    root.visible = enabled;
-    syncFog();
-    scene.fog = greenhouseFog;
+    syncVisibility();
     window.MmdArRainyGreenhouse = Object.freeze({ setEnabled, get enabled() { return enabled; } });
 
     const update = (_now, delta) => {
-        if (disposed || !enabled) return;
+        if (disposed || !root.visible) return;
         syncFog();
-        const step = Math.min(0.05, Math.max(0, Number(delta) || 0));
-        const positions = rainGeometry.getAttribute('position').array;
-        for (let index = 0; index < rainCount; index += 1) {
-            const yOffset = index * 3 + 1;
-            positions[yOffset] -= rainSpeeds[index] * step;
-            if (positions[yOffset] < 0.08) positions[yOffset] = 4.2;
-        }
-        rainGeometry.getAttribute('position').needsUpdate = true;
-        for (const item of animated) {
-            if (item.kind === 'drop') {
-                item.object.position.y -= item.speed * step;
-                if (item.object.position.y < item.min) item.object.position.y = item.max;
-            } else {
-                item.age = (item.age + step * 0.7) % 1;
-                item.object.scale.setScalar(0.35 + item.age * 1.6);
-                item.object.material.opacity = 0.25 * (1 - item.age);
-            }
-        }
+        const step = Math.min(.05,Math.max(0,Number(delta)||0));
+        kit.clock.value += step;
+        rain.advance(step);
     };
     const dispose = () => {
         if (disposed) return;
         disposed = true;
         ui.remove();
+        follow.bind(null,null);
         if (window.MmdArRainyGreenhouse?.setEnabled === setEnabled) delete window.MmdArRainyGreenhouse;
         scene.remove(root);
         scene.fog = originalFog;
-        for (const item of disposables) item.dispose?.();
+        releaseGarden(root);
     };
-    return Object.freeze({ update, setEnabled, fitToModelHeight, getBounds, dispose, get enabled() { return enabled; } });
+    return Object.freeze({ update, setEnabled, fitToModelHeight, getBounds, getInteriorView, syncFog,
+        follow, syncShadows: shadows.sync, dispose, get enabled() { return enabled; } });
 }
