@@ -58,8 +58,7 @@ import { createRainyGreenhouse } from '${url}';`);
             currentRotationPivot.getWorldPosition(cameraTarget);
         }
         applyCameraView();
-        rainyGreenhouse.follow.setCutaway(camera, isGreenhouseFollowing());
-        rainyGreenhouse.syncFog();
+        rainyGreenhouse.syncFog(isGreenhouseFollowing());
     }
     function moveGreenhouseCharacter(dx,dy) {
         if (!isGreenhouseFollowing()) return false;
@@ -107,7 +106,7 @@ import { createRainyGreenhouse } from '${url}';`);
             frame.distance = view.distance;
         }`);
     // 编辑器可能在模型就绪回调里直接绘制，不能等下一次 requestAnimationFrame 才按新相机同步雾距。
-    replace('        applyAoRadius(bounds);', `        if (includeRoom) rainyGreenhouse.syncFog();
+    replace('        applyAoRadius(bounds);', `        if (includeRoom) rainyGreenhouse.syncFog(isGreenhouseFollowing());
         applyAoRadius(bounds);`);
     const aspect = '        camera.aspect = safeWidth / safeHeight;';
     replace(aspect, `${aspect}
@@ -124,8 +123,7 @@ import { createRainyGreenhouse } from '${url}';`);
                 rainyGreenhouse.follow.advance(delta);
                 applyCameraView();
             }
-            rainyGreenhouse.follow.setCutaway(camera, followsActor);
-            rainyGreenhouse.update(now, delta);
+            rainyGreenhouse.update(now, delta, followsActor);
             followTestShadowRoot();`);
     replace('            if (renderer.shadowMap.enabled) {', `            syncGreenhouseShadows();
             if (renderer.shadowMap.enabled) {`);

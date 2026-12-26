@@ -182,7 +182,8 @@ function compareLights() {
     const previous = display.getLighting();
     const pictures = {};
     const take = name => {
-        ambientOcclusion.render();
+        // 对比的是同一帧的直接光、阴影与空气透视，排除上一张图的时域残影。
+        ambientOcclusion.render({ bypassTemporal:true });
         const pixels = new Uint8Array(width*height*4);
         gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         pictures[name] = renderer.domElement.toDataURL().split(',')[1];
@@ -204,6 +205,10 @@ function compareLights() {
         }
         return { average: sum/(3*n), brighter: lighter/n };
     };
+    const entryLight = scene.getObjectByName('GreenhouseEntryLight');
+    const power = entryLight.intensity;
+    const { unit } = scene.getObjectByName('GreenhouseCarvings').material.uniforms;
+    const scale = unit.value;
     try {
         const lights = scene.children.filter(item => item.isDirectionalLight && item.castShadow);
         const receiver = scene.children.find(item => item.material?.isShadowMaterial);
@@ -211,6 +216,14 @@ function compareLights() {
         const shadow = take('lit-default');
         const span = lights.map(light => light.shadow.camera.right-light.shadow.camera.left);
         const plane = receiver.visible;
+        // 独立关掉柔光，再把片元深度差压到近似零，使所有布景都使用中景权重。
+        // 两张对照只改变各自的参数，不移动相机、光源、布景或角色。
+        entryLight.intensity = 0;
+        const noEntry = take('lit-no-entry');
+        entryLight.intensity = power;
+        unit.value = scale*1e5;
+        const flat = take('lit-no-depth');
+        unit.value = scale;
         // 两盏方向光各自投影时，Three.js 将重新编译使用两张贴图的材质。
         // 把补光转到另一边，验证真实纹素随灯位变化，且原有单灯阴影也继续覆盖花房。
         display.setLighting({shadowSource:'fill',fillDirection:{longitude:76,latitude:37}});
@@ -225,6 +238,10 @@ function compareLights() {
         const dimmed = take('lit-low-light');
         return {
             pictures, span, maps, plane, disabled, receives:floor.receiveShadow,
+            entry:compare(noEntry,shadow,[.333,.405,.378,.578]),
+            near:compare(shadow,flat,[.01,.69,.18,.98]),
+            middle:compare(shadow,flat,[.333,.405,.378,.578]),
+            far:compare(shadow,flat,[.283,.10,.403,.30]),
             fill:compare(shadow,dual,[.025,.36,.29,.978]),
             floor:compare(shadow,unshadowed,[.397,.812,.705,.976]),
             props:compare(unshadowed,dimmed,[.732,.421,.91,.937]),
@@ -232,6 +249,8 @@ function compareLights() {
             glError:gl.getError()
         };
     } finally {
+        entryLight.intensity = power;
+        unit.value = scale;
         display.setLighting(previous);
     }
 }
@@ -277,6 +296,9 @@ test('SwiftShader 实景光照、主光阴影、第三人称鼠标和触摸环�
     assert.equal(light.glError,0);
     assert.ok(light.span.length && light.receives && !light.plane && light.disabled);
     assert.equal(light.maps.length,2);
+    assert.ok(light.entry.average>3 && light.entry.brighter>.15,'入口柔光应提亮人物');
+    assert.ok(light.near.average>5 && light.far.average>5 && light.middle.average<3,
+        '景深方向的明暗过渡应作用于近处花叶和远窗，保留 PMX 自身材质');
     assert.ok(light.maps.every(size=>size>light.span[0]*.5) && light.fill.average>1,
         '独立补光阴影应覆盖花房，转动灯位后前景明暗应变化');
     assert.ok(light.floor.brighter>.015, '关阴影后部分地砖应明显变亮');
@@ -379,7 +401,102 @@ async function verifyCameraOwners() {
 // 大图实拍单独运行，避免每次功能回归都在软件光栅器上等待全分辨率渲染。
 // 每个视口使用全新的空配置，截取的 PNG 直接来自 WebGL 画布或 Chromium 整页。
 const shot = process.env.MMD_AR_GREENHOUSE_SHOT;
-if (shot) test('SwiftShader 空存储实拍室内取景和环绕视角', { timeout: 3600000 }, async t => {
+
+// 只在自动测试页内改变单个入射方向。先拍正常的近景，再用原渲染器直接读回材质，
+// 避免屏幕光照、时域历史和动态雨粒让本来不透光的物体也出现跨帧差值。
+function comparePlantLighting() {
+    const { THREE, scene, renderer, camera, ambientOcclusion } = window.DisplayMmd.getEditorBridge().context;
+    const root = scene.getObjectByName('MmdArRainyGreenhouse');
+    const strength = name=>root.getObjectByName(name).material.uniforms.transmissionStrength;
+    const leaf = strength('GreenhouseLeaves'), petal = strength('GreenhousePeonies');
+    const gl = renderer.getContext();
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    const pictures = {};
+    const capture = name=>{
+        ambientOcclusion.render({bypassTemporal:true});
+        pictures[name] = renderer.domElement.toDataURL().split(',')[1];
+    };
+    const lights = new Map();
+    scene.traverse(item=>{ if (item.isLight) lights.set(item,item.intensity); });
+    const key = scene.children.find(item=>item.isDirectionalLight && item.castShadow);
+    const position = key.position.clone(), shadow = renderer.shadowMap.enabled;
+    const oldLeaf = leaf.value, oldPetal = petal.value;
+    const lightDistance = position.distanceTo(key.target.position);
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    const read = (green,pink)=>{
+        leaf.value = green;
+        petal.value = pink;
+        renderer.render(scene,camera);
+        const pixels = new Uint8Array(w*h*4);
+        gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        return pixels;
+    };
+    const gain = (before,after)=>{
+        let total = 0;
+        for (let i=0; i<before.length; i+=4) {
+            for (let c=0;c<3;++c) total += Math.max(0,after[i+c]-before[i+c]);
+        }
+        return total/(w*h*3);
+    };
+    try {
+        capture('plant-daylight');
+        leaf.value = petal.value = 0;
+        capture('plant-no-transmission');
+        // 同一个相机、同一帧。单独测量外界光穿过叶片和花瓣的贡献。
+        for (const lamp of lights.keys()) lamp.intensity = 0;
+        const dark = gain(read(0,0),read(1,1));
+        key.intensity = lights.get(key);
+        key.position.copy(key.target.position).addScaledVector(forward,lightDistance);
+        renderer.shadowMap.enabled = false;
+        const unlit = read(0,0), leaves = read(1,0), all = read(1,1);
+        const foliage = gain(unlit,leaves), flowers = gain(leaves,all);
+        renderer.shadowMap.enabled = true;
+        const covered = gain(read(0,0),read(1,1));
+        key.position.copy(key.target.position).addScaledVector(forward,-lightDistance);
+        renderer.shadowMap.enabled = false;
+        const direct = gain(read(0,0),read(1,1));
+        return { pictures, foliage, flowers, covered, direct, dark, glError:gl.getError(),
+            renderer:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL) };
+    } finally {
+        for (const [lamp,intensity] of lights) lamp.intensity = intensity;
+        key.position.copy(position);
+        renderer.shadowMap.enabled = shadow;
+        leaf.value = oldLeaf;
+        petal.value = oldPetal;
+        ambientOcclusion.invalidateTemporal();
+    }
+}
+
+if (shot==='flowers') test('SwiftShader 花瓣和叶片近景透光随入射方向与投影改变', { timeout:2400000 }, async t=>{
+    const { page,errors,ready,url } = await openPage(t,704,396);
+    await page.goto(url,{waitUntil:'domcontentloaded'});
+    await ready();
+    await page.evaluate(async ()=>{
+        const editor = window.DisplayMmd.getEditorBridge();
+        const { THREE,scene,camera } = editor.context;
+        const room = scene.getObjectByName('MmdArRainyGreenhouse');
+        const shot = camera.clone();
+        shot.position.copy(room.localToWorld(new THREE.Vector3(-.60,.983,3.18)));
+        shot.lookAt(room.localToWorld(new THREE.Vector3(-.741,.565,2.142)));
+        editor.setCameraView({position:shot.position.toArray(),quaternion:shot.quaternion.toArray()});
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    const { pictures,...result } = await page.evaluate(comparePlantLighting);
+    for (const [name,data] of Object.entries(pictures)) {
+        fs.writeFileSync(path.join(output,name+'.png'),Buffer.from(data,'base64'));
+    }
+    console.info('花叶透光',JSON.stringify(result));
+    assert.match(result.renderer,/SwiftShader/iu);
+    assert.equal(result.glError,0);
+    assert.ok(result.foliage>1 && result.flowers>2,'逆光时叶肉和花瓣都应产生透光');
+    const back = result.foliage+result.flowers;
+    assert.ok(result.direct<back*.2,'顺光时透光应明显减弱');
+    assert.ok(result.covered<back*.95 && result.covered>0,'阴影应衰减部分透光');
+    assert.ok(result.dark<.01,'没有入射光时花叶不能自行发光');
+    assert.deepEqual(errors,[]);
+});
+
+if (shot && shot!=='flowers') test('SwiftShader 空存储实拍室内取景和环绕视角', { timeout: 3600000 }, async t => {
     const sizes = { landscape:[1344,756], portrait:[420,822], orbit:[768,432] };
     assert.ok(Object.hasOwn(sizes,shot),'实拍模式可选 landscape、portrait、orbit');
     const [width,height] = sizes[shot];
@@ -395,12 +512,30 @@ if (shot) test('SwiftShader 空存储实拍室内取景和环绕视角', { timeo
                 return [Math.round((1+p.x)*w/2),Math.round((1-p.y)*h/2)];
             };
             ambientOcclusion.render();
+            // 头脚坐标只用来核对取景。转到窗外时，前景遮住人物也是正确结果。
+            // 屋顶曾经直接关闭 visible，实体、花叶和灯光晕则在合批后的着色器中隐藏。
+            const hidden = [], masked = [];
+            let meshes = 0, instances = 0, casters = 0, receivers = 0, lights = 0;
+            root.traverse(object => {
+                if (!object.visible) hidden.push(object.name || object.type);
+                if (object.isLight) ++lights;
+                if (!object.isMesh) return;
+                ++meshes;
+                if (object.isInstancedMesh) instances += object.count;
+                if (object.castShadow) ++casters;
+                if (object.receiveShadow) ++receivers;
+                if (object.material.uniforms?.hiddenParts) masked.push(object.name || object.type);
+            });
             const edge = root.getObjectByName('GreenhousePorcelainRim').getWorldPosition(new THREE.Vector3()).project(camera);
             const x = Math.floor((1+edge.x)*w/2), y = Math.floor((1+edge.y)*h/2);
             const rim = new Uint8Array(4);
             if (x>=0 && x<w && y>=0 && y<h) gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rim);
+            const { focusDepth, unit } = root.getObjectByName('GreenhouseCarvings').material.uniforms;
+            const actor = root.localToWorld(new THREE.Vector3(0,.875,0)).applyMatrix4(camera.matrixWorldInverse);
             return {
                 size:[w,h], scale:root.scale.x, head:project(root,1.75), feet:project(root,0),
+                focusError:Math.abs(focusDepth.value+actor.z)/unit.value,
+                hidden, masked, inventory:{ meshes, instances, casters, receivers, lights },
                 rose:project(root.getObjectByName('GreenhouseGreatRose'),2.565), rim:[...rim],
                 eye:camera.position.toArray(), far:camera.far, fog:[scene.fog.near,scene.fog.far],
                 preview:window.MmdArTestNormalPreview, override:scene.overrideMaterial?.type ?? null,
@@ -415,8 +550,11 @@ if (shot) test('SwiftShader 空存储实拍室内取景和环绕视角', { timeo
         assert.equal(frame.override,null);
         assert.equal(frame.glError,0);
         assert.deepEqual(frame.size,[width,height]);
+        assert.ok(frame.focusError<.1,'镜头切换后光照参考应留在人物中段，允许待机动作的中心骨偏移');
+        assert.deepEqual(frame.hidden,[],'切换镜头时不应关闭花房节点');
+        assert.deepEqual(frame.masked,[],'合批物件和灯光晕不应使用按镜头隐藏的着色器');
         for (const [x,y] of [frame.head,frame.feet]) {
-            assert.ok(x>0 && x<width && y>0 && y<height,'角色必须完整入镜');
+            assert.ok(x>0 && x<width && y>0 && y<height,'人物基准点的投影应在画幅内');
         }
         return frame;
     };
@@ -434,8 +572,11 @@ if (shot) test('SwiftShader 空存储实拍室内取景和环绕视角', { timeo
     await ready();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
     if (shot === 'orbit') {
-        await turn(-Math.PI/2,.074,'sunlit-side');
-        await turn(-Math.PI,.074,'sunlit-back');
+        const front = await capture('sunlit-front');
+        for (const [yaw,name] of [[-Math.PI/2,'side'],[-Math.PI,'back'],[Math.PI/2,'right'],[0,'return']]) {
+            const frame = await turn(yaw,.074,'sunlit-'+name);
+            assert.deepEqual(frame.inventory,front.inventory,'环绕期间布景、光源和阴影数量应稳定');
+        }
         const owners = await page.evaluate(verifyCameraOwners);
         console.info('相机接管',JSON.stringify(owners));
         assert.ok(owners.editorError<.001 && owners.editorReleased);

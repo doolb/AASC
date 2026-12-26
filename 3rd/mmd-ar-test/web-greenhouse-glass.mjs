@@ -339,8 +339,8 @@ function addOcean(kit, parent, w, x, z, yaw, seed) {
             uv.y += .0008*sin(uv.x*117.-t*1.17);
             vec3 col = texture2D(sea,uv).rgb;
             float sun = pow(.5+.5*sin(uv.x*95.-uv.y*18.+sin(t*.55+uv.x*45.)),6.);
-            return vec4(col + vec3(.035,.076,.092)*sun*smoothstep(.04,.8,uv.y),1.);
-        }`, { sea: { value: marineTexture(kit, seed) } }, { side: kit.T.FrontSide });
+            return vec4(col + vec3(.029,.064,.079)*sun*smoothstep(.04,.8,uv.y),1.);
+        }`, { sea: { value: marineTexture(kit, seed) } }, { side: kit.T.FrontSide, depthResponse:.78 });
     const view = kit.mesh(parent, new kit.T.PlaneGeometry(w, 3.72), material, [x, 1.85, z], [0, yaw, 0]);
     view.name = 'GreenhouseWaterGarden';
     return view;
@@ -369,8 +369,8 @@ export function buildGlasshouse(kit) {
     function windows(name, w, peak, spring, r, n) {
         const map = makePane(kit, w, peak, spring, r, n);
         // 朝向室内的单面窗格从外侧观察时不挡住角色，镂空处仍能直接看到窗外。
-        const mat = new T.MeshLambertMaterial({
-            map, alphaTest:.54, fog:false, emissiveMap:map, emissive:0x777777
+        const mat = kit.glazing({
+            map, alphaTest:.54, fog:false, color:0xbccfdf, emissiveMap:map, emissive:0x827e85
         });
         const plane = new T.PlaneGeometry(w + .005, 3.7);
         return (parent, x) => {
@@ -408,14 +408,12 @@ export function buildGlasshouse(kit) {
     const nave = group(hall, 'GreenhouseRoseWall', [0,0,back]);
     const great = windows('GreenhouseGreatRose', 1.8, 3.3, 2.23, .545, 3);
     const side = windows('GreenhouseRose', 1.68, 2.76, 1.76, .358, 3);
-    kit.cutaway.wall(0, () => {
-        great(nave, 0);
-        for (const sign of [-1, 1]) {
-            side(nave, sign * 1.74);
-            column(nave, sign * .9, 2.24);
-            column(nave, sign * half, 1.82);
-        }
-    });
+    great(nave, 0);
+    for (const sign of [-1, 1]) {
+        side(nave, sign * 1.74);
+        column(nave, sign * .9, 2.24);
+        column(nave, sign * half, 1.82);
+    }
     // 环绕到角色背面时需要正门一侧的窗景。复用后墙的平面与贴图，
     // 窗框的实体雕饰仍保留在主玫瑰窗，避免在参考图初始机位前插入遮挡。
     const entrance = nave.clone();
@@ -429,21 +427,19 @@ export function buildGlasshouse(kit) {
     hall.add(water);
     const gallery = windows('GreenhouseLancets', bay, 3.09, 1.99, .326, panes);
     for (const sign of [-1, 1]) {
-        kit.cutaway.wall(sign, () => {
-            const wall = group(hall, 'GreenhouseGallery', [sign*half, 0, (back+front)/2], -sign*Math.PI/2);
-            for (let i = 0; i < 4; ++i) gallery(wall, (i-1.5)*bay);
-            for (let i = 0; i <= 4; ++i) {
-                column(wall, (i-2)*bay, 1.945);
-                const z = back + bay*i;
-                rod(hall, [sign*half,1.91,z], [sign*half,2.3,z], .086, marble, .18);
-            }
-        });
+        const wall = group(hall, 'GreenhouseGallery', [sign*half, 0, (back+front)/2], -sign*Math.PI/2);
+        for (let i = 0; i < 4; ++i) gallery(wall, (i-1.5)*bay);
+        for (let i = 0; i <= 4; ++i) {
+            column(wall, (i-2)*bay, 1.945);
+            const z = back + bay*i;
+            rod(hall, [sign*half,1.91,z], [sign*half,2.3,z], .086, marble, .18);
+        }
     }
 
     // 两侧尖拱在束柱上起券，弧形屋面跨过走廊。各段共用一幅彩玻璃纹理。
     const vaultMap = makeVault(kit);
-    const vault = new T.MeshLambertMaterial({
-        map:vaultMap, side:T.DoubleSide, fog:false, emissiveMap:vaultMap, emissive:0xa8a8a8
+    const vault = kit.glazing({
+        map:vaultMap, side:T.DoubleSide, fog:false, emissiveMap:vaultMap, emissive:0x8a9096
     });
     const ribAt = (sign, u, z, drop = 0) => {
         // 窗洞上方的拱腹随每个开间抬起，避免固定截面的筒拱横切两侧玫瑰窗。
@@ -457,20 +453,18 @@ export function buildGlasshouse(kit) {
             const z = back + bay * j;
             mesh(wing, surface(24, 24, (u, v) => ribAt(sign, v, z + bay*u)), vault);
         }
-        kit.cutaway.wall(sign, () => {
-            for (let j = 0; j <= 8; j++) {
-                const z = back + bay * j / 2;
-                const points = d => Array.from({length:17}, (_, n) => ribAt(sign, n/16, z, d));
-                tube(wing, points(.014), j%2 ? .028 : .083, umber, .18, 32);
-                tube(wing, points(.044), j%2 ? .016 : .063, marble, .14, 32);
-                tube(wing, points(j%2 ? .06 : .104), .008, gold, .56, 32);
-            }
-            for (const u of [.28, .57, .84, 1]) {
-                const line = d => Array.from({length:49}, (_,i)=>ribAt(sign,u,back+bay*i/12,d));
-                tube(wing,line(.01),.035,umber,.18,72);
-                tube(wing,line(.04),.019,marble,.26,72);
-            }
-        },wing);
+        for (let j = 0; j <= 8; j++) {
+            const z = back + bay * j / 2;
+            const points = d => Array.from({length:17}, (_, n) => ribAt(sign, n/16, z, d));
+            tube(wing, points(.014), j%2 ? .028 : .083, umber, .18, 32);
+            tube(wing, points(.044), j%2 ? .016 : .063, marble, .14, 32);
+            tube(wing, points(j%2 ? .06 : .104), .008, gold, .56, 32);
+        }
+        for (const u of [.28, .57, .84, 1]) {
+            const line = d => Array.from({length:49}, (_,i)=>ribAt(sign,u,back+bay*i/12,d));
+            tube(wing,line(.01),.035,umber,.18,72);
+            tube(wing,line(.04),.019,marble,.26,72);
+        }
     }
     return hall;
 }

@@ -48,10 +48,10 @@ function basin(kit) {
             float flare = gleam(13.*u+.35*y,2.);
             float caustic = gleam(79.*u+sin(26.*y+t)+cos(17.*u-2.*y+t),5.)*pow(1.-y,4.);
             vec3 aqua = mix(vec3(.033,.31,.395),vec3(.23,.755,.853),pow(1.-y,2.));
-            aqua += vec3(.28,.24,.21)*(pane+.63*fine+.32*flare+.65*f);
+            aqua += vec3(.26,.235,.22)*(.84*pane+.67*fine+.26*flare+.72*f);
             aqua += vec3(.51,.55,.62)*(caustic+pow(y,18.)*.46);
             return vec4(aqua, gl_FrontFacing ? .83 : .52);
-        }`, {}, { transparent: true, depthWrite:false, lightResponse:.44 });
+        }`, {}, { transparent: true, depthWrite:false, lightResponse:.44, depthResponse:.56 });
     const glass = mesh(tub,surface(count,2, (u,v) => edge(u,-.01 + v*.019,.075+v*.455)), sheet);
     glass.name = 'GreenhouseCurvedGlass';
     glass.renderOrder = 4;
@@ -72,7 +72,7 @@ function basin(kit) {
             vec3 water=mix(vec3(.128,.492,.58),vec3(.45,.84,.82),sky);
             water+=.17*(1.-smoothstep(.0,.2,lace))+.43*ripples+exp(-18.*r);
             return vec4(water,.81);
-        }`, {}, { transparent:true, depthWrite:false, lightResponse:.63 });
+        }`, {}, { transparent:true, depthWrite:false, lightResponse:.63, depthResponse:.56 });
     const pool = mesh(tub,waterGeometry,waterMaterial,[0,.262,0],[-Math.PI/2,0,0]);
     pool.name = 'GreenhouseWaterSurface';
     pool.renderOrder = 3;
@@ -118,33 +118,29 @@ function plumbing(kit) {
         }`, {}, { transparent:true,depthWrite:false,lightResponse:.48 });
     mesh(root,new T.TubeGeometry(stream,18,.043,18),flow).renderOrder = 5;
 
-    kit.cutaway.obstacle(2.15,-1.34,.45, () => {
-        // 黄铜手持花洒与顶喷，管线沿浴缸后缘布置。
-        tube(root,[[2.25,.04,-1.36],[2.25,1.59,-1.36],[2.25,1.73,-1.35],[2.16,1.775,-1.34],
-            [1.98,1.775,-1.34],[1.95,1.736,-1.34],[1.95,1.68,-1.34]],.017,brass,.96,42,false,10);
-        lathe(root,[1.95,1.612,-1.34],[[.11,0],[.112,.018],[.096,.042],[.039,.064],[.017,.08]],brass,.91);
-        ring(root,[1.95,1.626,-1.34],.112,.008,trim,.93);
-        cylinder(root,[1.95,1.615,-1.34],.108,.108,.008,bronze,.67);
-        rod(root,[2.15,.703,-1.36],[2.35,.703,-1.36],.022,trim,.79);
-        for (const x of [2.156,2.344]) {
-            rod(root,[x,.703,-1.36],[x,.75,-1.319],.013,bronze,.91);
-            orb(root,[x,.746,-1.319],.025,trim,.88);
-            rod(root,[x-.042,.75,-1.319],[x+.042,.75,-1.319],.009,brass,.83);
-        }
-        for (const y of [.612,.704,.809,1.226,1.676]) cylinder(root,[2.25,y,-1.36],.029,.03,.048,trim,.88);
-        tube(root,[[2.24,.714,-1.36],[2.324,.69,-1.16],[2.31,.511,-1.097],[2.197,.52,-1.18],
-            [2.177,.67,-1.26],[2.236,1.06,-1.304]],.0095,bronze,.78,39);
-        rod(root,[2.236,1.06,-1.304],[2.314,1.32,-1.305],.017,trim,.77);
-        orb(root,[2.314,1.32,-1.305],[.039,.061,.018],brass,.89,[0,-.58,-.32]);
-    });
+    // 黄铜手持花洒与顶喷，管线沿浴缸后缘布置。
+    tube(root,[[2.25,.04,-1.36],[2.25,1.59,-1.36],[2.25,1.73,-1.35],[2.16,1.775,-1.34],
+        [1.98,1.775,-1.34],[1.95,1.736,-1.34],[1.95,1.68,-1.34]],.017,brass,.96,42,false,10);
+    lathe(root,[1.95,1.612,-1.34],[[.11,0],[.112,.018],[.096,.042],[.039,.064],[.017,.08]],brass,.91);
+    ring(root,[1.95,1.626,-1.34],.112,.008,trim,.93);
+    cylinder(root,[1.95,1.615,-1.34],.108,.108,.008,bronze,.67);
+    rod(root,[2.15,.703,-1.36],[2.35,.703,-1.36],.022,trim,.79);
+    for (const x of [2.156,2.344]) {
+        rod(root,[x,.703,-1.36],[x,.75,-1.319],.013,bronze,.91);
+        orb(root,[x,.746,-1.319],.025,trim,.88);
+        rod(root,[x-.042,.75,-1.319],[x+.042,.75,-1.319],.009,brass,.83);
+    }
+    for (const y of [.612,.704,.809,1.226,1.676]) cylinder(root,[2.25,y,-1.36],.029,.03,.048,trim,.88);
+    tube(root,[[2.24,.714,-1.36],[2.324,.69,-1.16],[2.31,.511,-1.097],[2.197,.52,-1.18],
+        [2.177,.67,-1.26],[2.236,1.06,-1.304]],.0095,bronze,.78,39);
+    rod(root,[2.236,1.06,-1.304],[2.314,1.32,-1.305],.017,trim,.77);
+    orb(root,[2.314,1.32,-1.305],[.039,.061,.018],brass,.89,[0,-.58,-.32]);
 }
 
 export function buildBath(kit) {
     basin(kit);
     plumbing(kit);
-    kit.cutaway.obstacle(2.502,.357,.57, () => {
-        linen(kit);
-    });
+    linen(kit);
     bathMat(kit);
 }
 

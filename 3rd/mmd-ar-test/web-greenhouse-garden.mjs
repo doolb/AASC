@@ -1,16 +1,53 @@
+// 给每片薄壁曲面保留独立坐标。重叠的内瓣、叶柄和中肋比外缘透光少。
+// 属性只属于花叶的原型，不复制到每个实例，也不占用陶瓷和黄铜的顶点缓冲。
+function plantSurface(T, geometry, kind, data) {
+    geometry.userData.plantKind = kind;
+    if (!data) {
+        // 马蹄莲等通用曲面已有自己的局部坐标，仍使用相同的花瓣材质。
+        const uv = geometry.attributes.uv;
+        data = [];
+        for (let i=0;i<uv.count;++i) data.push(uv.getX(i),uv.getY(i),1);
+    }
+    geometry.setAttribute('plantData', new T.Float32BufferAttribute(data,3));
+    return geometry;
+}
+
+// 相邻两排的分段数可以不同。依次推进下一条横向边中点在左的一侧，
+// 让每条横向边恰好使用一次。根部节省的三角形留给更显眼的外缘。
+function connectRows(index, start, lower, upper) {
+    const next = start+lower+1;
+    let a=0, b=0;
+    while (a<lower || b<upper) {
+        if (b===upper || (a<lower && (a+.5)*upper <= (b+.5)*lower)) {
+            index.push(start+a,start+a+1,next+b);
+            ++a;
+        } else {
+            index.push(start+a,next+b+1,next+b);
+            ++b;
+        }
+    }
+}
+
 // 一个复合花冠或一条蕨叶只生成一份原型。各层花瓣不共享边界法线，层与层之间留下真实空隙。
-function separatePatches(kit, name, count, columns, rows, point) {
+function separatePatches(kit, name, count, profile, point, kind = 'petal') {
     const { T } = kit;
-    const vertices = [], colors = [], index = [];
+    const vertices = [], colors = [], index = [], tissue = [];
     for (let p = 0; p < count; ++p) {
-        for (let j = 0; j <= rows; ++j) for (let i = 0; i <= columns; ++i) {
-            const [x,y,z,r,g,b] = point(p, 2*i/columns-1, j/rows);
-            const k = vertices.length / 3;
-            vertices.push(x,y,z);
-            colors.push(r,g,b);
-            if (!i || !j) continue;
-            const a = k-columns-2;
-            index.push(a,a+1,k,a,k,k-1);
+        const widths = typeof profile === 'function' ? profile(p) : profile;
+        let previous;
+        for (const [row,columns] of widths.entries()) {
+            const start = vertices.length/3;
+            const v = row/(widths.length-1);
+            for (let i=0;i<=columns;++i) {
+                // 零段表示尖端只有一个中心点，下一圈的每条横边与它组成三角扇。
+                const u = columns ? i/columns : .5;
+                const [x,y,z,r,g,b,weight=1] = point(p,2*u-1,v);
+                vertices.push(x,y,z);
+                colors.push(r,g,b);
+                tissue.push(u,v,weight);
+            }
+            if (row>0) connectRows(index,previous,widths[row-1],columns);
+            previous = start;
         }
     }
     const geometry = new T.BufferGeometry();
@@ -19,7 +56,7 @@ function separatePatches(kit, name, count, columns, rows, point) {
     geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
     geometry.setIndex(index);
     geometry.computeVertexNormals();
-    return geometry;
+    return plantSurface(T,geometry,kind,tissue);
 }
 
 function peony(kit, detail) {
@@ -33,28 +70,39 @@ function peony(kit, detail) {
         });
     });
     const fine = detail === 2;
-    return separatePatches(kit, fine?'GreenhousePeonies':'GreenhouseRoses',petals.length,fine?8:4,fine?5:3,
+    const profile = fine ? [2,4,6,8,12,16] : [2,3,4,11];
+    const center = [0,...profile.slice(1)];
+    return separatePatches(kit, fine?'GreenhousePeonies':'GreenhouseRoses',petals.length+1,
+        id => id===petals.length ? center : profile,
         (id,u,v) => {
+            // 中心收拢成低于内瓣的花蕊，近距离斜看时不会从花心穿到后方的绿叶。
+            if (id === petals.length) {
+                const a = u*Math.PI+v;
+                const r = (fine ? .076 : .144)*v+.568*v**3;
+                const d = .53-.423*v+.077*Math.cos(3*a);
+                return [r*Math.cos(a),r*Math.sin(a),.673-.913*v**1.35+.017*Math.cos(3*a),
+                    d,.52*d,(.35+.32*v)*d,.13];
+            }
             // 随花心向外卷舒。顶缘起伏、边缘透亮，花瓣根部保留偏暖的接触暗部。
             const {angle,half,size,level} = petals[id];
-            const a = angle + half*u*(.77+.3*v) + .395*v;
+            const a = angle + half*Math.sin(1.32*u)*(.59+.51*v) + .395*v;
             const s = size*(1-level);
             const curl = Math.pow(v,6);
-            const edge = 1 - .278*u*u + .025*Math.sin(9*u+angle*9) - .039*Math.cos(u*11);
-            const radius = s*(.29+(.59-.175*level)*v+.139*curl)*edge;
-            const billow = .049*Math.cos(9*u+angle)*curl;
+            const edge = 1-.153*u*u-.15*u**4+.034*Math.sin(6*u+angle*9)-.018*Math.cos(10*u+angle);
+            const radius = s*(.24+(.652-.143*level)*v+.117*curl)*edge;
+            const billow = (.035*Math.cos(7*u+angle)+.017*Math.sin(12*u+angle*3)+.032*Math.cos(13*angle))*curl;
             const z = -.48 + level*.55 + (.59+level*.22)*v + .19*Math.sin(v*2.52)
-                - .091*curl + (.12*u-.22*u*u)*v + billow;
+                - .113*curl + (.081*u-.165*u*u)*v + billow;
             const d = .166 + .625*Math.pow(v,1.85)+.265*curl+.085*Math.cos(10*u+angle)*v;
             const bright = (.54+.36*(1-level))*(.89+.115*Math.sin(a*2.27+level));
             return [radius*Math.sin(a),radius*Math.cos(a),z,
-                (.178+d)*bright,Math.max(.043,d-.065)*bright,Math.max(.056,d-.04)*bright];
+                (.178+d)*bright,Math.max(.043,d-.065)*bright,Math.max(.056,d-.04)*bright,1-.64*level];
         });
 }
 
 function daisy(kit) {
-    return separatePatches(kit,'GreenhouseFlorets',6,3,2,(i,u,v)=>{
-        const a = i*kit.TAU/7+.08*Math.cos(i*3);
+    return separatePatches(kit,'GreenhouseFlorets',6,[3,3,3],(i,u,v)=>{
+        const a = i*kit.TAU/6+.08*Math.cos(i*3);
         const x = u*(.036+.42*Math.pow(Math.sin(Math.PI*v),.61));
         const y = .08+v*(.94-.13*u*u);
         const d = .31+.86*v;
@@ -63,7 +111,7 @@ function daisy(kit) {
 }
 
 function orchid(kit) {
-    return separatePatches(kit,'GreenhouseOrchids',7,6,4,(i,u,v)=>{
+    return separatePatches(kit,'GreenhouseOrchids',7,[3,5,6,7,9],(i,u,v)=>{
         const a = [0,2.37,-2.37,1.37,-1.37,Math.PI,Math.PI][i];
         const lip = i>=5;
         const side = i===3 || i===4;
@@ -73,29 +121,32 @@ function orchid(kit) {
         const y = v*(lip ? .42 : 1)*(1-.19*u*u);
         const d = .55+.58*v;
         const z = v*.27+u*u*.085+(side ? .13 : 0)+(lip ? .37 : 0);
-        return [x*Math.cos(a)+y*Math.sin(a),y*Math.cos(a)-x*Math.sin(a),z,d,lip ? .07 : d*(.62+.38*v),lip ? .14 : d*(.74+.26*v)];
+        return [x*Math.cos(a)+y*Math.sin(a),y*Math.cos(a)-x*Math.sin(a),z,d,
+            lip ? .07 : d*(.62+.38*v),lip ? .14 : d*(.74+.26*v), lip ? .46 : 1];
     });
 }
 
 // 叶脉沿中线凸起，两侧外缘略向下翻。植株之间共用少量形状原型。
 function leaf(kit, long, small = false) {
-    const geom = kit.surface(small ? 2 : 4, long ? 8 : (small ? 4 : 5),(u,v)=>{
-        const side = 2*u-1;
+    const name = long ? 'GreenhouseBlades' : (small ? 'GreenhouseLeaflets' : 'GreenhouseLeaves');
+    const profile = long ? [2,4,4,4,4,4,4,4,2] : (small ? [2,2,2,2,2,2] : [2,2,2,2,4,4,4,4,4,2,2,2]);
+    return separatePatches(kit,name,1,profile,(_id,side,v)=>{
         const shape = Math.pow(Math.max(0,Math.sin(v*Math.PI)),long ? .79 : .52);
         const ridge = Math.abs(side);
-        const tone = (.29+.64*v+.11*Math.cos(17*v+2*side))*(1-.22*ridge);
-        const vein = ridge<.01 ? (small ? .095 : .20) : 0;
-        const d = tone + vein;
-        return [side*(.013+.64*shape),v,(long?1.26:.68)*v*v-.24*ridge*shape, d*1.06,d,d*.76];
-    });
-    geom.name = long ? 'GreenhouseBlades' : (small ? 'GreenhouseLeaflets' : 'GreenhouseLeaves');
-    return geom;
+        const tone = (.36+.62*v+.052*Math.cos(13*v+2*side))*(1-.17*ridge);
+        // 中肋的细节由共享纹理表现，保留低频体色，避免粗网格插值出一整条白带。
+        const d = tone + .035*(1-ridge);
+        const x = side*(.006+.641*shape)+.048*shape*Math.sin(4.5*v);
+        const z = (long?1.26:.68)*v*v+shape*(.06*side*Math.sin(5.2*v)-.172*ridge-.058*ridge*ridge);
+        return [x,v,z,d*1.06,d,d*.76];
+    },'leaf');
 }
 
 function fern(kit) {
-    return separatePatches(kit,'GreenhouseFern',37,2,3,(i,u,v)=>{
+    // 每片狭长的羽片只需要两侧边界。中线的细脉由纹理表现，保留沿长度方向的弯曲。
+    return separatePatches(kit,'GreenhouseFern',37,[1,1,1,1],(i,u,v)=>{
         if (i===36) {
-            return [.006*u,.323*Math.sin(3.58*v)-.51*v*v,v,.56,.75,.45];
+            return [.006*u,.323*Math.sin(3.58*v)-.51*v*v,v,.56,.75,.45,.18];
         }
         const side = i%2 ? 1 : -1;
         const j = (Math.floor(i/2)+.35)/18;
@@ -104,7 +155,7 @@ function fern(kit) {
         const light = .42+.44*v+.34*j;
         return [side*(.002+breadth*v),.323*Math.sin(3.58*fraction)-.51*fraction*fraction-.044*v*v,
             fraction,light*.84,light,light*.74];
-    });
+    },'leaf');
 }
 
 export function buildGarden(kit) {
@@ -122,12 +173,46 @@ export function buildGarden(kit) {
     const pos = (origin,x,y,z) => [origin[0]+x,origin[1]+y,origin[2]+z];
     const rotation = (tilt,spin,roll) => new T.Quaternion().setFromEuler(new T.Euler(tilt,spin,roll,'YXZ'));
     const size = r => [r,r,r];
+    const blooms = [[-1.005,.66,2.1,.098,0xffdbca],[-.732,.512,2.23,.116,0xe8919d],[-.628,.646,1.981,.106,0xffbac3],
+        [-.836,.847,2.011,.105,0xffc6a1],[-.486,.403,2.283,.051,0xffecd3],[-.46,.499,2.12,.046,0xffe7ce],
+        [-.349,.502,1.86,.066,0xf1a797],[2.287,.332,1.85,.082,0xffb486],[2.525,.485,1.71,.108,0xf9adb7],
+        [2.628,.444,1.922,.096,0xfadda3],[2.795,.655,1.715,.093,0xffedce],[2.627,.64,1.38,.07,0xf2a3ae]];
+    const heads = blooms.map(([x,y,z,r])=>({center:new T.Vector3(x,y,z),r}));
+    const flowerBounds = new T.Box3().setFromPoints(heads.map(head=>head.center));
+    flowerBounds.expandByScalar(Math.max(...heads.map(head=>head.r)));
+    const rootPoint = new T.Vector3(), outward = new T.Vector3(), tip = new T.Vector3();
+    const turn = new T.Quaternion(), tangent = new T.Vector3();
+    // 叶根只在花床生成时避开大花的实体范围。叶尖伸入花冠时沿花冠切向展开，
+    // 自然交叠和视线遮挡不受影响。这里使用植株局部位置，不读取相机或人物坐标。
+    function spreadLeaf(at,length,width,orientation,long) {
+        rootPoint.fromArray(at);
+        // 狭长叶尖距根部最多约为长度的 1.61 倍。远处花架和屋顶垂藤直接沿用原变换。
+        const reach = length*1.7;
+        if (flowerBounds.distanceToPoint(rootPoint)>reach+width*.28) return at;
+        for (const {center,r} of heads) {
+            const clearance = r*.94+width*.28;
+            outward.subVectors(rootPoint,center);
+            const distanceSq = outward.lengthSq();
+            if (distanceSq>(clearance+reach)**2) continue;
+            if (distanceSq===0) outward.set(0,-1,0);
+            else outward.normalize();
+            if (distanceSq<clearance**2) rootPoint.copy(center).addScaledVector(outward,clearance);
+            tip.set(0,1,long ? 1.26 : .68).applyQuaternion(orientation).normalize();
+            const alignment = tip.dot(outward);
+            if (alignment>=0 || distanceSq*(1-alignment*alignment)>clearance**2) continue;
+            tangent.copy(tip).addScaledVector(outward,.095-alignment).normalize();
+            orientation.premultiply(turn.setFromUnitVectors(tip,tangent));
+        }
+        return rootPoint.toArray();
+    }
     const foliage = (at, length, width, yaw, bend, tint, proto = broad) => {
         const shape = proto === broad && length < .144 ? leaflet : proto;
-        solid(garden,shape,tint,at,[width,length,length],rotation(bend,yaw,(rand()-.5)*.3),-.82);
+        const orientation = rotation(bend,yaw,(rand()-.5)*.3);
+        const origin = spreadLeaf(at,length,width,orientation,shape===blade);
+        solid(garden,shape,tint,origin,[width,length,length],orientation);
     };
     function blossom(at,r,tint,proto = rose,tilt = -.46,yaw = .21) {
-        solid(garden,proto,tint,at,size(r),rotation(tilt,yaw,rand()*TAU),-.57);
+        solid(garden,proto,tint,at,size(r),rotation(tilt,yaw,rand()*TAU));
     }
     const flowerpot = (at,r,shade) => {
         const cache = group(garden,'GreenhousePlanter',at);
@@ -181,7 +266,7 @@ export function buildGarden(kit) {
                 const yaw=TAU*i/16;
                 const p=pos(base,.13*Math.sin(yaw),h*(.44+rand()*.94),.127*Math.cos(yaw));
                 rod(garden,base,p,.0041,0x55784b,0,5);
-                solid(garden,feather,choose(greens),p,size(.29+rand()*.34),rotation(-.87*rand(),yaw,.08),-.89);
+                solid(garden,feather,choose(greens),p,size(.29+rand()*.34),rotation(-.87*rand(),yaw,.08));
             }
             clump(base,.47,14,blade);
         }
@@ -221,45 +306,29 @@ export function buildGarden(kit) {
 
     function flowerBeds() {
         // 背景两片花团与左侧攀缘月季形成高度差，人物左肩上方保留轮廓。
-        kit.cutaway.obstacle(1.127,-3.355,.71, () => {
-            bush([1.127,.574,-3.355],[.428,.398,.275],135,28,creams);
-            clump([1.525,.323,-3.385],.448,24,blade);
-        });
-        kit.cutaway.obstacle(-1.718,-1.247,.75, () => {
-            bush([-1.718,.573,-1.247],[.423,.422,.437],190,32,creams);
-        });
-        kit.cutaway.obstacle(-1.45,.08,.9, () => {
-            bush([-1.34,.681,-.012],[.549,.378,.439],217,38,[...pinks,...creams]);
-            bush([-1.659,1.032,.248],[.269,.34,.325],106,14,pinks);
-            for (let i=0;i<12;++i) {
-                const p=[-1.715+rand()*.295,1.184+rand()*.414,.371+rand()*.182];
-                const stem = pos(p,.046,-.592,-.119);
-                rod(garden,stem,p,.0041,0x4d6232,0,5);
-                for (let k=1;k<6;++k) foliage(pos(p,0,-.094*k,0),.069,.072,k*2.42,.52,choose(greens));
-                blossom(p,.042+.029*rand(),choose(i%2?pinks:creams),rose,-.365,.4);
-            }
-        });
+        bush([1.127,.574,-3.355],[.428,.398,.275],135,28,creams);
+        clump([1.525,.323,-3.385],.448,24,blade);
+        bush([-1.718,.573,-1.247],[.423,.422,.437],190,32,creams);
+        bush([-1.34,.681,-.012],[.549,.378,.439],217,38,[...pinks,...creams]);
+        bush([-1.659,1.032,.248],[.269,.34,.325],106,14,pinks);
+        for (let i=0;i<12;++i) {
+            const p=[-1.715+rand()*.295,1.184+rand()*.414,.371+rand()*.182];
+            const stem = pos(p,.046,-.592,-.119);
+            rod(garden,stem,p,.0041,0x4d6232,0,5);
+            for (let k=1;k<6;++k) foliage(pos(p,0,-.094*k,0),.069,.072,k*2.42,.52,choose(greens));
+            blossom(p,.042+.029*rand(),choose(i%2?pinks:creams),rose,-.365,.4);
+        }
         clump([-.988,.025,-1.384],.376,22,blade);
-        kit.cutaway.obstacle(-.839,1.732,.75, () => {
-            bush([-.839,.382,1.732],[.427,.262,.463],189,13,creams);
-        });
-        kit.cutaway.obstacle(2.652,1.565,.62, () => {
-            bush([2.652,.235,1.565],[.375,.246,.318],168,8,creams);
-        });
-        const blooms = [[-1.005,.66,2.1,.098,0xffdbca],[-.732,.512,2.23,.116,0xe8919d],[-.628,.646,1.981,.106,0xffbac3],
-            [-.836,.847,2.011,.105,0xffc6a1],[-.486,.403,2.283,.051,0xffecd3],[-.46,.499,2.12,.046,0xffe7ce],
-            [-.349,.502,1.86,.066,0xf1a797],[2.287,.332,1.85,.082,0xffb486],[2.525,.485,1.71,.108,0xf9adb7],
-            [2.628,.444,1.922,.096,0xfadda3],[2.795,.655,1.715,.093,0xffedce],[2.627,.64,1.38,.07,0xf2a3ae]];
+        bush([-.839,.382,1.732],[.427,.262,.463],189,13,creams);
+        bush([2.652,.235,1.565],[.375,.246,.318],168,8,creams);
         for (const [x,y,z,r,tint] of blooms) {
-            kit.cutaway.obstacle(x,z,r*2.1+.2, () => {
-                const base = [x,y-r*2.64,z-.062];
-                rod(garden,base,[x,y,z],.009,0x3d5831,0,5);
-                for(let i=0;i<12;i++) {
-                    const a = i*2.39;
-                    foliage(pos(base,r*.4*Math.sin(a),r*.76*rand(),r*.39*Math.cos(a)),r*1.41,r*.79,a,.12+rand()*.9,choose(darks));
-                }
-                blossom([x,y,z],r,tint,lush,-.28-rand()*.56,x<0 ? .33 : -.23);
-            });
+            const base = [x,y-r*2.64,z-.062];
+            rod(garden,base,[x,y,z],.009,0x3d5831,0,5);
+            for(let i=0;i<12;i++) {
+                const a = i*2.39;
+                foliage(pos(base,r*.4*Math.sin(a),r*.76*rand(),r*.39*Math.cos(a)),r*1.41,r*.79,a,.12+rand()*.9,choose(darks));
+            }
+            blossom([x,y,z],r,tint,lush,-.28-rand()*.56,x<0 ? .33 : -.23);
         }
     }
 
@@ -290,16 +359,16 @@ export function buildGarden(kit) {
             const r = .077+.287*Math.pow(v,2.45);
             return [r*Math.cos(a),v+.22*v*v*Math.sin(a),r*Math.sin(a),.62+.61*h, .76+.41*h,.43+.59*h];
         });
+        calla.name = 'GreenhouseCallas';
+        plantSurface(T,calla,'petal');
         for (const [x,z,tall] of [[-.858,.677,.678],[2.619,1.312,.614]]) {
-            kit.cutaway.obstacle(x,z,.61, () => {
-                clump([x,.224,z],.296,21,blade);
-                for(let i=0;i<5;++i) {
-                    const tip = [x+(rand()-.5)*.26,tall+rand()*.2-.08,z+rand()*.11];
-                    rod(garden,[x,.099,z],tip,.006,0x698e38,0,6);
-                    solid(garden,calla,0xffffe6,tip,size(.164),rotation(.41,.32,(rand()-.5)*1.57),-.18);
-                    solid(garden,bud,0xffcb60,pos(tip,0,.105,.009),[.009,.057,.011]);
-                }
-            });
+            clump([x,.224,z],.296,21,blade);
+            for(let i=0;i<5;++i) {
+                const tip = [x+(rand()-.5)*.26,tall+rand()*.2-.08,z+rand()*.11];
+                rod(garden,[x,.099,z],tip,.006,0x698e38,0,6);
+                solid(garden,calla,0xffffe6,tip,size(.164),rotation(.41,.32,(rand()-.5)*1.57));
+                solid(garden,bud,0xffcb60,pos(tip,0,.105,.009),[.009,.057,.011]);
+            }
         }
     }
 
@@ -320,26 +389,24 @@ export function buildGarden(kit) {
         const baskets = [[-2.24,2.044,-1.57,.184,0],[-1.968,1.651,-2.48,.108,0],[-1.14,1.794,-3.22,.135,1],
             [.581,1.713,-3.25,.123,1],[1.584,1.663,-1.52,.114,0],[1.198,1.526,-2.82,.085,0]];
         for (const [x,y,z,r,hasFern] of baskets) {
-            kit.cutaway.obstacle(x,z,r*2.1+.19, () => {
-                const pot = flowerpot([x,y,z],r,0x75462b);
-                for (const sign of [-1,1]) {
-                    rod(garden,[x,y+.52,z],[x+r*.89*sign,y+r*1.12,z],.0038,0x6e5738,.47,5);
+            const pot = flowerpot([x,y,z],r,0x75462b);
+            for (const sign of [-1,1]) {
+                rod(garden,[x,y+.52,z],[x+r*.89*sign,y+r*1.12,z],.0038,0x6e5738,.47,5);
+            }
+            rod(garden,[x,y+.52,z],[x,3.57,z],.0046,0x6d573e,.39,5);
+            clump(pot,r*.94,21);
+            if (hasFern) {
+                for (let j=0;j<19;++j) {
+                    const a = TAU*j/19;
+                    solid(garden,feather,choose(greens),pot,size((1.71+rand()*1.39)*r),rotation(-.19+rand()*.94,a,0));
                 }
-                rod(garden,[x,y+.52,z],[x,3.57,z],.0046,0x6d573e,.39,5);
-                clump(pot,r*.94,21);
-                if (hasFern) {
-                    for (let j=0;j<19;++j) {
-                        const a = TAU*j/19;
-                        solid(garden,feather,choose(greens),pot,size((1.71+rand()*1.39)*r),rotation(-.19+rand()*.94,a,0),-.87);
-                    }
-                    return;
-                }
-                for (let j=0;j<8;++j) {
-                    const a = TAU*j/8;
-                    const start=pos(pot,r*Math.sin(a),0,r*Math.cos(a));
-                    ivy(start,r*(1.17+2.32*rand()),.066*Math.sin(a),false);
-                }
-            });
+                continue;
+            }
+            for (let j=0;j<8;++j) {
+                const a = TAU*j/8;
+                const start=pos(pot,r*Math.sin(a),0,r*Math.cos(a));
+                ivy(start,r*(1.17+2.32*rand()),.066*Math.sin(a),false);
+            }
         }
         // 园艺横杆位于镜头与三面彩窗之间，与窗框的透视变化独立。
         for (const [from,to,count] of [
@@ -362,24 +429,18 @@ export function buildGarden(kit) {
         for (const x of [-.832,-.32]) rod(garden,[x,2.752,1.409],[x,3.57,1.409],.004,0x704129,.4);
         for (let k=0;k<10;k++) {
             const p = [-.844+.06*k,2.752,1.409];
-            solid(garden,feather,choose(greens),p,size(.34+rand()*.23),rotation(.48+rand()*.94,k*.75,0),-.84);
+            solid(garden,feather,choose(greens),p,size(.34+rand()*.23),rotation(.48+rand()*.94,k*.75,0));
         }
     }
 
-    kit.cutaway.obstacle(-.42,-3.44,1.34, () => {
-        floristShelf();
-    });
+    floristShelf();
     flowerBeds();
-    kit.cutaway.obstacle(-.556,.758,.45, () => {
-        orchids(-.556,0,.758,.128);
-    });
-    kit.cutaway.obstacle(2.63,1.278,.45, () => {
-        orchids(2.63,.19,1.278,.14);
-    });
+    orchids(-.556,0,.758,.128);
+    orchids(2.63,.19,1.278,.14);
     lilies();
     suspendedGarden();
     // 花床下缘的阔叶盖住远处的地脚线，让前景花朵之间的空隙仍能看到深浅不同的绿叶。
     for (const [x, y, z] of [[-1.34,.252,1.27],[-1.56,.23,.583],[-1.054,.08,1.56],[2.79,.157,1.19]]) {
-        kit.cutaway.obstacle(x,z,.58, () => clump([x,y,z],.334,18));
+        clump([x,y,z],.334,18);
     }
 }

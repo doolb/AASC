@@ -1,5 +1,5 @@
 // 花房的构件共用一套局部单位。静态构件在角色加载前合批，所有位置都相对花房根节点。
-export function createGreenhouseKit(THREE, root, lighting, cutaway) {
+export function createGreenhouseKit(THREE, root, lighting) {
     const T = THREE;
     const TAU = Math.PI * 2;
     // 侧窗、壁灯和地面反射都以同一开间为基准，移动立柱时保持窗影与灯座对齐。
@@ -7,8 +7,7 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
     const zero = [0, 0, 0], one = [1, 1, 1];
     const v = point => new T.Vector3(...point);
     const clock = { value: 0 };
-    const scale = { value: 1 };
-    const fogStart = { value: 0 };
+    const { depthLighting, depthUniforms, glazing } = lighting;
     const drawables = new Map();
     const flares = [];
     const templates = new Map();
@@ -88,14 +87,15 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
             gl_Position = projectionMatrix * view;
         }`;
     function shader(source, uniforms = {}, options = {}) {
-        const { lightResponse = 0, ...settings } = options;
+        const { lightResponse = 0, depthResponse = 1, ...settings } = options;
         const lit = lightResponse > 0;
         const program = {
             side: T.DoubleSide,
-            uniforms: { t: clock, unit: scale, fogStart, ...uniforms },
+            uniforms: { t: clock, ...depthUniforms, ...uniforms },
             vertexShader: vertex(lit),
             fragmentShader: `
-                uniform float t, unit, fogStart;
+                uniform float t;
+                ${depthLighting}
                 varying vec2 vUv;
                 varying vec3 vP, vEye, vN;
                 ${source}
@@ -110,6 +110,10 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
                         gl_FragColor.rgb *= mix(vec3(1.),diffuse,${lightResponse.toFixed(3)});
                         gl_FragColor.rgb += .028*highlights;
                     ` : ''}
+                    ${depthResponse > 0 ? `
+                        vec3 litColor = gl_FragColor.rgb;
+                        gl_FragColor.rgb = mix(litColor, greenhouseDepth(litColor, vEye.z, 0.), ${depthResponse.toFixed(3)});
+                    ` : ''}
                     ${output}
                 }`,
             ...settings
@@ -117,20 +121,22 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
         return lit ? lighting.material(program) : new T.ShaderMaterial(program);
     }
 
-    // 让颜料、石材和黄铜在不同朝向上各有明暗。金属高光采用视线反射方向，
-    // 暗边、天空的冷色反光和烛光的暖色高光只作用于布景，不接管 PMX 材质。
-    const finishMaterial = lighting.material({
-        side: T.DoubleSide,
-        uniforms: { unit: scale, fogStart, ...cutaway.uniforms },
-        vertexShader: `
-            ${cutaway.vertex}
+    // 让花叶与其他实体使用同一套实例变换和阴影坐标。仅薄壁植物传递纹理坐标和透光权重。
+    const solidVertex = `
             attribute vec4 pigment;
             varying vec4 vColor;
             varying vec3 vEye, vN, vP;
+            #ifdef GREENHOUSE_PLANT
+                attribute vec3 plantData;
+                varying vec3 vPlant;
+            #endif
             void main(){
                 vec4 point = vec4(position,1.);
                 vec3 n = normal;
                 vColor = pigment;
+                #ifdef GREENHOUSE_PLANT
+                    vPlant = plantData;
+                #endif
                 #ifdef USE_INSTANCING
                     point = instanceMatrix * point;
                     mat3 im = mat3(instanceMatrix);
@@ -143,10 +149,15 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
                 vN = normalMatrix * n;
                 ${lighting.vertex}
                 gl_Position = projectionMatrix * view;
-                hideObstruction();
-            }`,
+            }`;
+    // 让颜料、石材和黄铜在不同朝向上各有明暗。金属高光采用视线反射方向，
+    // 暗边、天空的冷色反光和烛光的暖色高光只作用于布景，不接管 PMX 材质。
+    const finishMaterial = lighting.material({
+        side: T.DoubleSide,
+        uniforms: depthUniforms,
+        vertexShader: solidVertex,
         fragmentShader: `
-            uniform float unit, fogStart;
+            ${depthLighting}
             varying vec4 vColor;
             varying vec3 vEye, vN, vP;
             void main(){
@@ -155,14 +166,14 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
                 if (dot(view,n)<0.) n = -n;
                 float rim = pow(max(0.,1.-dot(view,n)),3.);
                 float metal = clamp(vColor.a,0.,1.);
-                float leaf = max(0.,-vColor.a);
                 vec3 sheen;
                 vec3 light = roomLight(n,vEye,sheen);
                 vec3 base = vColor.rgb * light;
                 base *= .78 + .22*smoothstep(.0,.48,vP.y);
-                base += (1.-leaf)*(.021*sheen+.012*rim*light);
-                base += vec3(.012,.019,.009)*leaf*light;
-                base *= 1.-rim*(.5-.25*leaf);
+                // 光照叠加时柔化浅色织物与石柱上的强漫反射，金属反光单独保留。
+                base /= 1. + .32 * max(dot(base, vec3(.2126,.7152,.0722)) - .62, 0.);
+                base += .021*sheen+.012*rim*light;
+                base *= 1.-rim*.5;
                 if (metal > .0) {
                     vec3 r = inverseTransformDirection(reflect(-view,n),viewMatrix);
                     float line = pow(abs(cos(4.*r.y+1.9*r.x+.35)),18.);
@@ -171,9 +182,9 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
                          + vec3(.5,.73,.87)*pow(abs(r.x),12.)*.16*light;
                     base = mix(base,base*(.39+1.06*band)+spec,metal);
                 }
-                if (vColor.a>1.) base = vColor.rgb * vColor.a;
-                float haze = smoothstep(fogStart, fogStart+10.*unit, vEye.z);
-                base = mix(base,vec3(.39,.51,.49),haze*.38);
+                // 保留自发光的烛芯。普通物件在轮廓处少压暗，金边和花瓣仍能接住窗光。
+                base = vColor.a>1. ? vColor.rgb * vColor.a
+                                   : greenhouseDepth(base, vEye.z, max(rim,metal*.57));
                 gl_FragColor = vec4(base,1.);
                 ${output}
             }`
@@ -218,7 +229,7 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
         if (!drawables.has(geometry)) drawables.set(geometry, new Map());
         const finishes = drawables.get(geometry);
         if (!finishes.has(finish)) finishes.set(finish, []);
-        finishes.get(finish).push({ geometry, matrix, tint: color(tint), finish, part:cutaway.id });
+        finishes.get(finish).push({ geometry, matrix, tint: color(tint), finish });
     };
     const box = (p, at, size, tint, finish = 0, rot = zero) =>
         solid(p, cached('box', () => new T.BoxGeometry()), tint, at, size, rot, finish);
@@ -267,13 +278,11 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
         const coordinates = new Float32Array(length * 3);
         const normals = new Float32Array(length * 3);
         const rgba = new Float32Array(length * 4);
-        const parts = new Uint8Array(length);
         const indices = [];
         const normalMatrix = new T.Matrix3(), vertex = new T.Vector3();
         let offset = 0;
-        for (const { geometry, matrix, tint, finish, part } of records) {
+        for (const { geometry, matrix, tint, finish } of records) {
             const { position, normal, color: rgb } = geometry.attributes;
-            parts.fill(part,offset,offset+position.count);
             normalMatrix.getNormalMatrix(matrix);
             for (let k = 0; k < position.count; ++k) {
                 const index = offset + k;
@@ -293,7 +302,6 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
         result.setAttribute('position', new T.BufferAttribute(coordinates, 3));
         result.setAttribute('normal', new T.BufferAttribute(normals, 3));
         result.setAttribute('pigment', new T.BufferAttribute(rgba, 4));
-        result.setAttribute('partId',new T.BufferAttribute(parts,1));
         result.setIndex(indices);
         return result;
     }
@@ -301,16 +309,19 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
     function flushSolids() {
         const rest = [];
         const glowing = [];
+        const plants = new Map();
         for (const [geometry, variants] of drawables) {
+            const kind = geometry.userData.plantKind;
+            if (kind && !plants.has(kind)) plants.set(kind,lighting.plantMaterial(kind,solidVertex,output));
             for (const [finish, entries] of variants) {
-                if (entries.length < 5) {
+                if (!kind && entries.length < 5) {
                     (finish > 1 ? glowing : rest).push(...entries);
                     continue;
                 }
-                const shared = bake([{ geometry, matrix: new T.Matrix4(), tint: white, finish, part:0 }], geometry.type);
-                // 共用原型时编号按实例存储，同一批花可分属不同的前景花床。
-                shared.setAttribute('partId',new T.InstancedBufferAttribute(Uint8Array.from(entries,e=>e.part),1));
-                const batch = new T.InstancedMesh(shared, finishMaterial, entries.length);
+                const shared = bake([{ geometry, matrix: new T.Matrix4(), tint: white, finish }], geometry.type);
+                // 这里使用未变换的原型。直接沿用局部坐标，不能用整个实例在房间里的位置采样。
+                if (kind) shared.setAttribute('plantData',geometry.getAttribute('plantData'));
+                const batch = new T.InstancedMesh(shared, plants.get(kind) ?? finishMaterial, entries.length);
                 batch.name = geometry.name || 'GreenhouseInstances';
                 batch.castShadow = batch.receiveShadow = finish <= 1;
                 entries.forEach(({ matrix, tint }, index) => {
@@ -339,16 +350,15 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
     // 把每盏灯光晕的中心和半径存入同一批面片，由顶点着色器始终朝向相机。
     const glow = (parent, at, radius, tint, power = 1) => {
         const center = parent.localToWorld(v(at));
-        flares.push({ center, radius, tint: color(tint), power, part:cutaway.id });
+        flares.push({ center, radius, tint: color(tint), power });
     };
     function flushLights() {
         if (!flares.length) return;
-        const positions = [], uv = [], data = [], indices = [], parts = [];
-        for (const { center, radius, tint, power, part } of flares) {
+        const positions = [], uv = [], data = [], indices = [];
+        for (const { center, radius, tint, power } of flares) {
             const i = positions.length / 3;
             for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
                 positions.push(...center.toArray());
-                parts.push(part);
                 data.push(tint.r * power, tint.g * power, tint.b * power, radius);
                 uv.push(x, y);
             }
@@ -358,16 +368,14 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
         geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
         geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
         geometry.setAttribute('lightColor', new T.Float32BufferAttribute(data, 4));
-        geometry.setAttribute('partId',new T.Uint8BufferAttribute(parts,1));
         geometry.setIndex(indices);
         const material = shader(`
             vec4 paint(){
                 float d = max(0.,1.-length(vUv));
                 return vec4(vP * pow(d,2.75) * (.243+.33*pow(d,8.)), 1.);
-            }`, cutaway.uniforms, {
-            transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.FrontSide,
+            }`, {}, {
+            depthResponse: 0, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.FrontSide,
             vertexShader: `
-                ${cutaway.vertex}
                 attribute vec4 lightColor;
                 varying vec2 vUv;
                 varying vec3 vP;
@@ -379,7 +387,6 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
                     point.xy += uv*lightColor.a*unit;
                     point.z += .27*lightColor.a*unit;
                     gl_Position = projectionMatrix*point;
-                    hideObstruction();
                 }`
         });
         const lights = mesh(root, geometry, material);
@@ -391,6 +398,6 @@ export function createGreenhouseKit(THREE, root, lighting, cutaway) {
         flushSolids();
         flushLights();
     };
-    return { T, root, TAU, gallery, clock, scale, fogStart, cutaway, random, group, mesh, texture, surface, shader,
+    return { T, root, TAU, gallery, clock, glazing, random, group, mesh, texture, surface, shader,
         solid, box, orb, cylinder, rod, tube, ring, lathe, glow, finish };
 }

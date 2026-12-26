@@ -65,17 +65,15 @@ function wallLights(kit, hall) {
     const { group, rod, lathe, tube, orb, ring, glow } = kit;
     const { halfWidth, back, bay } = kit.gallery;
     for (const sign of [-1,1]) for (let i=1; i<4; i++) {
-        kit.cutaway.wall(sign, () => {
-            const lamp = group(hall,'GreenhouseSconce',[sign*(halfWidth-.11),1.56,back+bay*i],-sign*Math.PI/2);
-            orb(lamp,[0,0,0],[.079,.118,.038],patina,.79);
-            ring(lamp,[0,0,.027],.065,.009,gilt,.82,false,18);
-            tube(lamp,[[0,0,.015],[0,-.057,.081],[0,-.052,.157],[0,.05,.193]],.015,brass,.91,15);
-            rod(lamp,[0,.015,.19],[0,.06,.19],.034,brass,.82);
-            lathe(lamp,[0,.048,.19],[[.036,0],[.059,.035],[.061,.068],[.036,.116],[.032,.157]],warm,1.66,12);
-            ring(lamp,[0,.205,.19],.033,.004,brass,.91,true,18);
-            orb(lamp,[0,.112,.193],[.068,.069,.064],0xffe4a4,1.64);
-            glow(lamp,[0,.126,.213],.33,0xffae51,1.2);
-        });
+        const lamp = group(hall,'GreenhouseSconce',[sign*(halfWidth-.11),1.56,back+bay*i],-sign*Math.PI/2);
+        orb(lamp,[0,0,0],[.079,.118,.038],patina,.79);
+        ring(lamp,[0,0,.027],.065,.009,gilt,.82,false,18);
+        tube(lamp,[[0,0,.015],[0,-.057,.081],[0,-.052,.157],[0,.05,.193]],.015,brass,.91,15);
+        rod(lamp,[0,.015,.19],[0,.06,.19],.034,brass,.82);
+        lathe(lamp,[0,.048,.19],[[.036,0],[.059,.035],[.061,.068],[.036,.116],[.032,.157]],warm,1.66,12);
+        ring(lamp,[0,.205,.19],.033,.004,brass,.91,true,18);
+        orb(lamp,[0,.112,.193],[.068,.069,.064],0xffe4a4,1.64);
+        glow(lamp,[0,.126,.213],.33,0xffae51,1.2);
     }
 }
 
@@ -131,16 +129,10 @@ function sideTable(kit) {
 }
 
 export function buildLights(kit, hall) {
-    kit.cutaway.obstacle(.885,-1.73,.59, () => {
-        chandelier(kit,[.885,2.497,-1.73],1,10);
-    });
-    kit.cutaway.obstacle(.012,-3.76,.6, () => {
-        chandelier(kit,[.012,2.041,-3.76],.86,8);
-    });
+    chandelier(kit,[.885,2.497,-1.73],1,10);
+    chandelier(kit,[.012,2.041,-3.76],.86,8);
     wallLights(kit,hall);
-    kit.cutaway.obstacle(2.286,.636,.57, () => {
-        sideTable(kit);
-    });
+    sideTable(kit);
     const { T, root } = kit;
     const lights = [];
     const ambient = new T.HemisphereLight(0xfff4e9,0x93b7b2,.74);
@@ -153,5 +145,13 @@ export function buildLights(kit, hall) {
         root.add(point);
         lights.push({light:point,intensity:power,distance:reach});
     }
+    // 入口上方的漫射窗光。宽半影覆盖人物与缸沿，灯位固定在建筑上，不随镜头移动。
+    // 沿用两盏方向光的投影，不再为这束反射光分配阴影贴图。
+    const daylight = new T.SpotLight(0xfff1e4, 6.2, 6.4, .65, .88, 2);
+    daylight.name = 'GreenhouseEntryLight';
+    daylight.position.set(.36,2.47,2.73);
+    daylight.target.position.set(.24,1.03,-.17);
+    root.add(daylight,daylight.target);
+    lights.push({light:daylight, intensity:daylight.intensity, distance:daylight.distance});
     return lights;
 }

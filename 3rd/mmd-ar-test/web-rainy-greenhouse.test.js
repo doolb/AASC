@@ -269,6 +269,138 @@ test('花房实体受光和投影，水体、发光件和雨效不会投出不�
     greenhouse.dispose();
 });
 
+test('近中远照明按观察空间跟随人物，缩放、环绕与外部接管时入口光固定在花房', async t => {
+    const { THREE, camera, group, greenhouse } = await createFixture(t);
+    const { follow } = greenhouse;
+    const pivot = new THREE.Group();
+    follow.bind(pivot,null);
+    const light = group.getObjectByName('GreenhouseEntryLight');
+    assert.ok(light.isSpotLight && !light.castShadow && light.penumbra>0 && light.decay===2);
+    assert.equal(light.target.parent,group);
+    const position = light.position.clone(), aim = light.target.position.clone();
+    const power = light.intensity, reach = light.distance;
+    const shared = group.getObjectByName('GreenhouseCarvings').material.uniforms;
+    const checkUniforms = uniforms => {
+        assert.equal(uniforms.focusDepth,shared.focusDepth);
+        assert.equal(uniforms.unit,shared.unit);
+    };
+    for (const name of ['GreenhouseLeaves','GreenhouseWaterGarden','GreenhouseWaterSurface',
+        'GreenhouseMarbleFloor','GreenhouseCurvedGlass']) {
+        checkUniforms(group.getObjectByName(name).material.uniforms);
+    }
+    // 使用实际安装的 Three.js 的 Lambert 源码，升级后若注入点失效可在构建测试阶段定位。
+    const glass = group.getObjectByName('GreenhouseGallery').children[0].children[0].material;
+    const program = { uniforms:{}, fragmentShader:THREE.ShaderLib.lambert.fragmentShader };
+    glass.onBeforeCompile(program);
+    checkUniforms(program.uniforms);
+    assert.match(program.fragmentShader,/greenhouseDepth\(outgoingLight, vViewPosition\.z/u);
+    const close = (a,b) => assert.ok(Math.abs(a-b)<1e-6,`${a} 与 ${b} 不符`);
+    for (const unit of [.25,1,11.54269,12,1]) {
+        greenhouse.fitToModelHeight(unit*1.75);
+        close(shared.unit.value,unit);
+        close(light.intensity,power*unit*unit);
+        close(light.distance,reach*unit);
+        pivot.position.set(.34,0,-.62).multiplyScalar(unit);
+        follow.advance(.016);
+        const view = greenhouse.getInteriorView();
+        for (const [yaw,zoom] of [[0,1],[-Math.PI/2,1.45],[Math.PI,.8]]) {
+            const {target,pitch} = follow.resolve(view,yaw,view.pitch,zoom);
+            camera.position.copy(target).addScaledVector(new THREE.Vector3(
+                Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)),view.distance/zoom);
+            camera.lookAt(target);
+            camera.updateMatrixWorld(true);
+            // 与真实投影链路的矩阵变换比较，肩侧偏移令直线距离不能替代视深。
+            for (const active of [true,false]) {
+                greenhouse.update(0,.016,active);
+                const origin = active ? pivot.position : group.position;
+                const focus = new THREE.Vector3(0,.875*unit,0).add(origin);
+                close(shared.focusDepth.value,-focus.applyMatrix4(camera.matrixWorldInverse).z);
+            }
+            assert.ok(light.position.equals(position) && light.target.position.equals(aim));
+        }
+    }
+    greenhouse.dispose();
+});
+
+test('花瓣和叶片独立展开，复用两张透光纹理，调光不改变实体遮挡和资源回收', async t => {
+    const { THREE, group, greenhouse } = await createFixture(t);
+    const plants = [];
+    group.traverse(item=>{
+        if (item.material?.uniforms?.plantMap) plants.push(item);
+    });
+    const leaves = group.getObjectByName('GreenhouseLeaves').material;
+    const petals = group.getObjectByName('GreenhousePeonies').material;
+    const other = group.getObjectByName('GreenhouseCarvings').material;
+    assert.notEqual(leaves,petals);
+    assert.ok(!other.uniforms.plantMap && !other.defines.GREENHOUSE_PLANT);
+    const foliage = ['GreenhouseLeaves','GreenhouseLeaflets','GreenhouseFern','GreenhouseBlades'];
+    const blooms = ['GreenhousePeonies','GreenhouseRoses','GreenhouseOrchids','GreenhouseFlorets','GreenhouseCallas'];
+    assert.deepEqual(new Set(plants.map(item=>item.name)),new Set([...foliage,...blooms]));
+    assert.equal(plants.length,foliage.length+blooms.length,'同一植物原型只提交一批实例');
+    for (const {geometry,material,name,isInstancedMesh,castShadow,receiveShadow} of plants) {
+        assert.equal(material,foliage.includes(name)?leaves:petals,name);
+        assert.ok(isInstancedMesh && castShadow && receiveShadow && material.lights,name);
+        assert.ok(material.depthTest && material.depthWrite && !material.transparent,name);
+        assert.equal(material.side,THREE.DoubleSide);
+        assert.equal(material.uniforms.focusDepth,other.uniforms.focusDepth);
+        assert.equal(material.uniforms.shareKeyShadow,other.uniforms.shareKeyShadow);
+        const data = geometry.getAttribute('plantData');
+        assert.ok(data.itemSize===3 && data.count===geometry.getAttribute('position').count,name);
+        assert.ok(data.array.every(v=>v>=0 && v<=1),name);
+        // 按局部 UV 验证不等长的相邻两排。跨瓣串接、逆序和零面积都会破坏纹理。
+        const index = geometry.index.array;
+        for (let i=0;i<index.length;i+=3) {
+            const a=index[i], b=index[i+1], c=index[i+2];
+            const area = (data.getX(b)-data.getX(a))*(data.getY(c)-data.getY(a))
+                -(data.getY(b)-data.getY(a))*(data.getX(c)-data.getX(a));
+            assert.ok(area>0,name);
+        }
+    }
+    const maps = new Set(plants.map(item=>item.material.uniforms.plantMap.value));
+    assert.equal(maps.size,2);
+    const disposed = [];
+    for (const map of maps) {
+        assert.ok(map.isDataTexture && map.generateMipmaps && map.minFilter===THREE.LinearMipmapLinearFilter);
+        assert.equal(map.colorSpace,THREE.NoColorSpace);
+        map.addEventListener('dispose',()=>disposed.push(map));
+    }
+    // 蓝通道记录局部色差，透明度通道存储薄壁透光量，不能让厚主脉比叶肉更透。
+    const leaf = leaves.uniforms.plantMap.value.image;
+    const flower = petals.uniforms.plantMap.value.image;
+    const pick = (img,x,y,c) => img.data[4*(Math.floor(x*img.width)+Math.floor(y*img.height)*img.width)+c];
+    assert.ok(pick(leaf,.5,.5,2)>pick(leaf,.72,.5,2));
+    assert.ok(pick(leaf,.5,.5,3)<pick(leaf,.72,.5,3));
+    assert.ok(pick(flower,.39,.95,3)>pick(flower,.39,.04,3)+60);
+    const layers = group.getObjectByName('GreenhousePeonies').geometry.attributes.plantData;
+    assert.ok(layers.getZ(0)>.95 && layers.getZ(layers.count-1)<.5,'花心应比外瓣更厚');
+    greenhouse.dispose();
+    assert.deepEqual(new Set(disposed),maps);
+    assert.equal(disposed.length,2);
+});
+
+test('从正面观察各朵花冠时，中心和紧邻的四个位置都有花瓣或花蕊承接', async t => {
+    const { THREE, group, greenhouse } = await createFixture(t);
+    group.updateMatrixWorld(true);
+    const matrix = new THREE.Matrix4();
+    const ray = new THREE.Raycaster();
+    // 从每朵花自己的正前方发射射线，避开花盆的空间分布和外部相机的影响。
+    // 只匹配本朵花，避免穿过花心再碰到后方花朵时误判为封闭。
+    for (const name of ['GreenhousePeonies','GreenhouseRoses']) {
+        const batch = group.getObjectByName(name);
+        for (let i=0;i<batch.count;++i) {
+            batch.getMatrixAt(i,matrix);
+            matrix.premultiply(batch.matrixWorld);
+            ray.ray.direction.set(0,0,-1).transformDirection(matrix);
+            for (const [x,y] of [[0,0],[.07,0],[-.07,0],[0,.07],[0,-.07]]) {
+                ray.ray.origin.set(x,y,1.2).applyMatrix4(matrix);
+                const hits = ray.intersectObject(batch,false);
+                assert.ok(hits.some(hit=>hit.instanceId===i),`${name} #${i} (${x}, ${y})`);
+            }
+        }
+    }
+    greenhouse.dispose();
+});
+
 test('主光和补光覆盖布景，方向不漂移，恢复原承接面与人物拟合', async t => {
     const { THREE, group, greenhouse, scene } = await createFixture(t);
     const keyLight = new THREE.DirectionalLight();
@@ -342,40 +474,58 @@ test('第三人称肩侧偏移随视角旋转，人物平移和中心骨动画�
     greenhouse.dispose();
 });
 
-test('环绕时窗墙、花丛和同组灯光完整退让，离开跟随后恢复全部物件', async t => {
+test('环绕和切换视角保留屋面、窗柱、花叶、灯光晕及实体投影，允许自然遮挡', async t => {
     const { THREE, group, greenhouse, camera, scene } = await createFixture(t);
     const { follow } = greenhouse;
     const pivot = new THREE.Group();
     follow.bind(pivot,null);
     const view = greenhouse.getInteriorView();
-    const carvings = group.getObjectByName('GreenhouseCarvings');
-    const leaves = group.getObjectByName('GreenhouseLeaflets');
-    const flares = group.getObjectByName('GreenhouseLampHalos');
-    const leftRoof = group.getObjectByName('GreenhouseLeftRoof');
-    const rightRoof = group.getObjectByName('GreenhouseRightRoof');
-    const hidden = carvings.material.uniforms.hiddenParts.value;
-    assert.equal(flares.material.uniforms.hiddenParts.value,hidden);
-    const affected = mesh => mesh.geometry.attributes.partId.array.some(id=>hidden[id]===1);
-    for (const yaw of [0, Math.PI/2,Math.PI,-Math.PI/2]) {
-        const target = follow.resolve(view,yaw,view.pitch,1).target;
-        camera.position.copy(target).add(new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)).multiplyScalar(view.distance));
-        camera.lookAt(target);
-        follow.setCutaway(camera,true);
-        assert.equal(affected(carvings),yaw!==0);
-        assert.equal(affected(flares),yaw!==0);
-        assert.equal(leftRoof.visible,yaw!==-Math.PI/2);
-        assert.equal(rightRoof.visible,yaw!==Math.PI/2);
-        if (yaw === -Math.PI/2) assert.ok(affected(leaves),'左侧大花丛遮住人物');
-        assert.equal(carvings.castShadow,true);
-        follow.setCutaway(camera,false);
-        assert.ok(leftRoof.visible && rightRoof.visible);
-        assert.ok(hidden.every(value=>value===0));
+    const staticObjects = [];
+    group.traverse(object => {
+        if (!object.isMesh || object.instanceMatrix?.usage === THREE.DynamicDrawUsage) return;
+        // 合批实体、实例和光晕都不应保留根据物件编号移除顶点的分支。
+        assert.equal(object.geometry.getAttribute('partId'),undefined,object.name);
+        assert.equal(object.material.uniforms?.hiddenParts,undefined,object.name);
+        assert.equal(object.material.depthTest,true,object.name);
+        staticObjects.push([object,object.count,object.castShadow,object.receiveShadow]);
+    });
+    for (const name of ['GreenhouseCarvings','GreenhouseLeaves','GreenhouseLampHalos',
+        'GreenhouseLeftRoof','GreenhouseRightRoof','GreenhouseSideTable','GreenhouseLinenStand']) {
+        assert.ok(group.getObjectByName(name)?.visible,name);
     }
+    const turn = yaw => {
+        const {target,pitch} = follow.resolve(view,yaw,view.pitch,1);
+        camera.position.copy(target).addScaledVector(new THREE.Vector3(
+            Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)),view.distance);
+        camera.lookAt(target);
+        greenhouse.update(0,.016,true);
+        scene.updateMatrixWorld(true);
+        group.traverse(object=>assert.ok(object.visible,object.name));
+        for (const [object,count,cast,receive] of staticObjects) {
+            assert.ok(object.count===count && object.castShadow===cast && object.receiveShadow===receive,object.name);
+        }
+    };
+    // 从相机向角色膝盖高度发射有限长度的射线。侧面要能碰到真实的花叶，正面通畅。
+    const leaves = group.getObjectByName('GreenhouseLeaves');
+    const blocked = () => {
+        const direction = new THREE.Vector3(0,.5,0).sub(camera.position);
+        const distance = direction.length();
+        return new THREE.Raycaster(camera.position,direction.normalize(),0,distance).intersectObject(leaves).length>0;
+    };
+    turn(0);
+    assert.ok(!blocked());
+    turn(-Math.PI/2);
+    assert.ok(blocked());
+    turn(Math.PI);
+    turn(Math.PI/2);
+    turn(0);
+    assert.ok(!blocked());
     pivot.position.set(1,0,-2);
     follow.advance(.016);
-    follow.setCutaway(camera,true);
-    greenhouse.syncFog();
+    greenhouse.update(0,.016,true);
     assert.ok(Math.abs(scene.fog.near-camera.position.distanceTo(pivot.position)-.46)<1e-6);
+    greenhouse.update(0,.016,false);
+    assert.ok(Math.abs(scene.fog.near-camera.position.distanceTo(group.position)-.46)<1e-6);
     greenhouse.dispose();
 });
 

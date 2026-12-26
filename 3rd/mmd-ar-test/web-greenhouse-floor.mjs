@@ -160,8 +160,9 @@ export function buildFloor(kit) {
             float transmission=smoothstep(.12,.52,stripe)*(1.-smoothstep(1.6,2.1,y));
             float wet=smoothstep(.29,.71,.43+.22*sin(p.x*8.4+2.*sin(10.*p.y))+.19*sin(p.y*9.47)+ripple);
             c=c*(.68+.106*sin(p.x*5.+p.y*3.))+vec3(.082,.043,.028);
-            c+=vec3(.159,.263,.294)*transmission*(.27+.73*wet);
-            c+=vec3(.45,.56,.56)*wet*pow(1.-stripe,3.)*.62;
+            // 留出入口斜照在石面上的亮度，减轻窗格亮纹对拼花和投影的覆盖。
+            c+=vec3(.138,.228,.258)*transmission*(.27+.73*wet);
+            c+=vec3(.45,.56,.56)*wet*pow(1.-stripe,3.)*.47;
             c+=vec3(1.,.514,.169)*pool(p,vec2(1.937,.912),vec2(.35,.619));
             c+=vec3(.94,.68,.43)*pool(p,vec2(.47+ripple,-.85),vec2(.115,1.15));
             c+=vec3(.62,.64,.69)*pool(p,vec2(1.079+ripple,.289),vec2(.096,.355));
@@ -169,7 +170,7 @@ export function buildFloor(kit) {
         }`, {
             paving: { value: stoneTiles(kit) }, inlay: { value: medallion(kit) },
             hallRotation: { value: rotation }, layoutDimensions: { value: layout }
-        }, { lightResponse: .87 });
+        }, { lightResponse: .87, depthResponse: .83 });
     const floor = mesh(root,new T.PlaneGeometry(8.8,11.6),mat,[0,-.003,0],[-Math.PI/2,0,0]);
     floor.name = 'GreenhouseMarbleFloor';
 }

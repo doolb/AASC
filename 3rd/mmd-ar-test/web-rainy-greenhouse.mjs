@@ -1,6 +1,6 @@
 import { createGreenhouseKit } from './web-greenhouse-kit.mjs';
 import { createGreenhouseLighting, createGreenhouseShadows } from './web-greenhouse-lighting.mjs';
-import { createGreenhouseCutaway, createGreenhouseFollow } from './web-greenhouse-follow.mjs';
+import { createGreenhouseFollow } from './web-greenhouse-follow.mjs';
 import { buildGlasshouse } from './web-greenhouse-glass.mjs';
 import { buildFloor } from './web-greenhouse-floor.mjs';
 import { buildBath } from './web-greenhouse-bath.mjs';
@@ -126,8 +126,7 @@ export function createRainyGreenhouse({ THREE, scene, renderer, camera, waitForM
     const root = new THREE.Group();
     root.name = 'MmdArRainyGreenhouse';
     const lighting = createGreenhouseLighting(THREE);
-    const cutaway = createGreenhouseCutaway(THREE);
-    const kit = createGreenhouseKit(THREE,root,lighting,cutaway);
+    const kit = createGreenhouseKit(THREE,root,lighting);
     const hall = buildGlasshouse(kit);
     buildFloor(kit);
     buildBath(kit);
@@ -136,18 +135,25 @@ export function createRainyGreenhouse({ THREE, scene, renderer, camera, waitForM
     const rain = createRain(kit,hall);
     kit.finish();
     const shadows = createGreenhouseShadows(THREE,root,lighting);
-    const follow = createGreenhouseFollow(THREE,root,hall,kit.gallery,cutaway);
+    const follow = createGreenhouseFollow(THREE,root);
     scene.add(root);
     let enabled = true;
     let disposed = false;
     let ready = !waitForModel;
     const originalFog = scene.fog;
     const greenhouseFog = new THREE.Fog(0x8eafb3);
-    const syncFog = () => {
-        // Three.js 按相机空间深度绘雾。主体和前缘保持清晰，远窗从淡雾中透出。
-        greenhouseFog.near = camera.position.distanceTo(follow.fogOrigin)+.46*root.scale.x;
+    const forward = new THREE.Vector3(), offset = new THREE.Vector3();
+    const syncFog = (followsActor = false) => {
+        // 场景雾沿用到脚下的保守距离，让 PMX 头部和四肢保持清晰。
+        const origin = follow.focusOrigin(followsActor);
+        greenhouseFog.near = camera.position.distanceTo(origin)+.46*root.scale.x;
         greenhouseFog.far = greenhouseFog.near + 10*root.scale.x;
-        kit.fogStart.value = greenhouseFog.near;
+        // 花房材质使用相机朝向上的投影距离，与着色器中的观察空间深度一致。
+        // 相机位于人物肩侧或高处时，直接使用直线距离会让近景阴影越过主体。
+        offset.subVectors(origin,camera.position);
+        offset.y += .875*root.scale.x;
+        camera.getWorldDirection(forward);
+        lighting.depthUniforms.focusDepth.value = offset.dot(forward);
     };
     const syncVisibility = () => {
         // PMX 和 VMD 下载期间不反复绘制未定比例的整座花房。控件仍然记录用户意愿。
@@ -171,7 +177,7 @@ export function createRainyGreenhouse({ THREE, scene, renderer, camera, waitForM
         if (disposed || !Number.isFinite(height) || height <= 0) return root.scale.x;
         const scale = Math.max(.25,Math.min(12,height/1.75));
         root.scale.setScalar(scale);
-        kit.scale.value = scale;
+        lighting.depthUniforms.unit.value = scale;
         // 点光源按距离平方衰减，点精灵大小独立于根节点比例。每次从原始值换算。
         for (const { light, intensity, distance } of lamps) {
             light.distance = distance*scale;
@@ -202,9 +208,9 @@ export function createRainyGreenhouse({ THREE, scene, renderer, camera, waitForM
     syncVisibility();
     window.MmdArRainyGreenhouse = Object.freeze({ setEnabled, get enabled() { return enabled; } });
 
-    const update = (_now, delta) => {
+    const update = (_now, delta, followsActor = false) => {
         if (disposed || !root.visible) return;
-        syncFog();
+        syncFog(followsActor);
         const step = Math.min(.05,Math.max(0,Number(delta)||0));
         kit.clock.value += step;
         rain.advance(step);
