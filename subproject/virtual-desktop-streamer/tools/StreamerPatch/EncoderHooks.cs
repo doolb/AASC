@@ -9,12 +9,26 @@ public static class EncoderHooks
     public const string TypeName="Aasc.Streamer.PluginEncoderV1";
     public const uint ModifiedToken=0x060004A7;
     public const uint FrameToken=0x0600049D;
+    // 1.34.19.0 的配置 setter 是非虚方法，写入基类字段后再通过这七个虚方法更新各编码器私有参数。
+    private static bool IsConfigurationChange(MethodDef method) =>
+        method.MDToken.Raw is >= 0x06021544 and <= 0x0602154A;
+
+    private static void CheckConfigurationMethods(TypeDef baseType)
+    {
+        var changes=baseType.Methods.Where(IsConfigurationChange).ToArray();
+        if(changes.Length!=7 || changes.Any(m=>!m.IsVirtual || m.IsAbstract || m.IsFinal || m.IsStatic ||
+            m.MethodSig.RetType.ElementType!=ElementType.Void || m.MethodSig.Params.Count!=1 ||
+            m.MethodSig.Params[0].FullName!="System.EventArgs"))
+            throw new InvalidDataException("原厂编码器配置通知契约不匹配");
+    }
+
     public static void Apply(ModuleDefMD module)
     {
         var baseType=module.ResolveTypeDef(0x3E12);
         var desktop=module.ResolveMethod(ModifiedToken&0xffffff);
         if(baseType==null || !baseType.IsAbstract || desktop.DeclaringType.FullName!="VirtualDesktop.Streamer.DesktopStreamer")
             throw new InvalidDataException("编码器契约类型不匹配");
+        CheckConfigurationMethods(baseType);
         var anchors=desktop.Body.Instructions.Where(i=>i.OpCode==OpCodes.Call && i.Operand is IMethod m && m.MDToken.Raw==0x06000464).ToArray();
         if(anchors.Length!=1) throw new InvalidDataException("桌面编码器创建锚点不唯一");
         var type=new TypeDefUser("Aasc.Streamer","PluginEncoderV1",baseType) { Attributes=TypeAttributes.Public|TypeAttributes.Sealed };
@@ -26,6 +40,9 @@ public static class EncoderHooks
         var create=new FieldDefUser("Create",new FieldSig(createSig),FieldAttributes.Public|FieldAttributes.Static);
         var dispatch=new FieldDefUser("Dispatch",new FieldSig(dispatchSig),FieldAttributes.Public|FieldAttributes.Static);
         type.Fields.Add(create); type.Fields.Add(dispatch);
+        // 按实例开启，避免旧宿主、构造期间和 Compute 会话调用未就绪的原厂编码器。
+        var forwardConfiguration=new FieldDefUser("ForwardConfiguration",new FieldSig(module.CorLibTypes.Boolean),FieldAttributes.Public);
+        type.Fields.Add(forwardConfiguration);
         var capturedSig=new GenericInstSig(new ClassSig(module.CorLibTypes.GetTypeRef("System","Action`2")),obj,obj);
         var captured=new FieldDefUser("FrameCaptured",new FieldSig(capturedSig),FieldAttributes.Public|FieldAttributes.Static);
         type.Fields.Add(captured);
@@ -50,14 +67,26 @@ public static class EncoderHooks
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Callvirt,new MemberRefUser(module,"Invoke",MethodSig.CreateInstance(new GenericVar(1),new GenericVar(0)),new TypeSpecUser(createSig))),
             Instruction.Create(OpCodes.Castclass,baseType),Instruction.Create(OpCodes.Ret),fallback,Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ret)}) wrap.Body.Instructions.Add(i);
         type.Methods.Add(wrap);
-        foreach(var original in baseType.Methods.Where(m=>m.IsAbstract || m.MDToken.Raw==0x0602154D))
+        foreach(var original in baseType.Methods.Where(m=>m.IsAbstract || m.MDToken.Raw==0x0602154D || IsConfigurationChange(m)))
         {
             var method=new MethodDefUser("Forward"+original.MDToken.Raw.ToString("X8"),original.MethodSig.Clone(),MethodImplAttributes.IL,
                 MethodAttributes.Public|MethodAttributes.Virtual|MethodAttributes.HideBySig|MethodAttributes.NewSlot|MethodAttributes.Final);
             method.Overrides.Add(new MethodOverride(method,original));
             method.Body=new CilBody { MaxStack=12,KeepOldMaxStack=true };
             var code=method.Body.Instructions;
-            code.Add(Instruction.Create(OpCodes.Ldsfld,dispatch)); code.Add(Instruction.Create(OpCodes.Ldarg_0));
+            var dispatchStart=Instruction.Create(OpCodes.Ldsfld,dispatch);
+            if(IsConfigurationChange(original))
+            {
+                // 关闭时非虚调用基类，保留代理原有事件；开启时只在原厂实例上调用一次虚方法。
+                code.Add(Instruction.Create(OpCodes.Ldarg_0));
+                code.Add(Instruction.Create(OpCodes.Ldfld,forwardConfiguration));
+                code.Add(Instruction.Create(OpCodes.Brtrue,dispatchStart));
+                code.Add(Instruction.Create(OpCodes.Ldarg_0));
+                code.Add(Instruction.Create(OpCodes.Ldarg_1));
+                code.Add(Instruction.Create(OpCodes.Call,original));
+                code.Add(Instruction.Create(OpCodes.Ret));
+            }
+            code.Add(dispatchStart); code.Add(Instruction.Create(OpCodes.Ldarg_0));
             code.Add(Instruction.Create(OpCodes.Ldc_I4,unchecked((int)original.MDToken.Raw)));
             code.Add(Instruction.Create(OpCodes.Ldc_I4,original.MethodSig.Params.Count)); code.Add(Instruction.Create(OpCodes.Newarr,obj.TypeDefOrRef));
             for(int index=0;index<original.MethodSig.Params.Count;++index)

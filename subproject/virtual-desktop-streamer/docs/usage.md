@@ -18,6 +18,10 @@
 
 ## 原协议按采集帧序号编码
 
+帧过滤在编码前检查本次采集的桌面是否已经发送过。画面静止时可以只发送少量帧。它不改登录、配对或网络协议。原版 APK 和 Windows 客户端若使用同一个主桌面编码器，都会受宿主编码故障影响。
+
+在 1.34.19.0 上，若连接成功、有音频却始终没有首个视频包，且反复出现 `Frame Dimension less than the minimum supported value.`，可用[修复版安装器](usage/windows-installer.md)更新宿主。已有旧版媒体引导也可在退出 Streamer、备份旧文件后单独更新配套的 `Aasc.Streamer.Plugin.Host.dll`。正常启动无需禁用帧过滤。连接后检查 `frame-sequence source connected`，断开后核对 `submitted` 大于零和 `encodeFailures` 为零。没有采集序号信号时仍可回退到原厂逐帧提交。
+
 主桌面原厂和Compute在编码前使用与共享纹理同步的帧序号，序号不变则跳过。来源是整个桌面的采集更新，其他窗口和系统更新也会计入；关键帧、振动和两秒静态保活可单独提交。不读取或比较像素，不将桌面更新率称为游戏独立FPS。
 
 `npm run build:frame-signals` 构建net471发布器；`npm run patch:capture -- <已审计Server原件> src/FrameSignals/bin/Release/net471 <全新输出目录>` 生成Server补丁、发布器DLL和清单。正常生成Streamer媒体补丁后，将采集输出放入其 `capture/` 子目录；运行 `install-binaries-windows.ps1 -IncludeExe` 时自动校验并部署两部分，停止/恢复服务并沿用备份与失败回滚。发布器DLL是采集补丁的必需依赖，不能只复制Server EXE。仅共享信号缺失时，宿主才按原提交流程降级。

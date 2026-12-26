@@ -1,5 +1,6 @@
 ﻿# Windows PowerShell 5.1 / PowerShell 7 均可执行。只在自建的临时树中写文件。
 # 测试实际部署脚本，替换系统进程、权限、网络、注册表和用户环境的边界，禁止触碰现机。
+param([string]$ExeSamples)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('vd-setup-test-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $root '安装 包'
@@ -42,6 +43,14 @@ function Put([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, $utf8)
 }
 function Hash([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Write-ExeSample([string]$Path, [string]$Expected) {
+    # 无厂商文件时使用占位数据。指定样本时只读入核定版本的字节，绝不执行样本或将其写回输入目录。
+    if (-not $ExeSamples) { Put $Path $Expected; return }
+    $sample = Join-Path $ExeSamples ($Expected + '.exe')
+    Assert-StreamerFile $sample $Expected
+    [IO.File]::Copy($sample, $Path, $true)
+    Check ((Hash $Path) -eq $Expected) '测试树中的实际 EXE 摘要'
+}
 function Json([string]$Path) { return [IO.File]::ReadAllText($Path) | ConvertFrom-Json }
 function New-Run([string]$Name) {
     $script:InstallDirectory = Join-Path $root ($Name + '\EXE (64 位)')
@@ -78,10 +87,15 @@ try {
     foreach ($code in @(1641, 3010)) { Check ((Get-StreamerSetupResult $code) -eq 'reboot') '需重启' }
     Reject { Get-StreamerSetupResult 1618 } '其他程序'
     Reject { Get-StreamerSetupResult 1603 } '1603'
-    Check ((Get-StreamerInstallAction $StreamerFactoryHash 'patched' $true) -eq 'add-plugin') '支持原版'
-    Check ((Get-StreamerInstallAction $StreamerPreviousHash 'patched' $true) -eq 'reuse') '保留既有插件引导'
-    Reject { Get-StreamerInstallAction '' 'patched' $true } '缺失'
-    Reject { Get-StreamerInstallAction 'other' 'patched' $false } '不支持'
+    Check ((Get-StreamerInstallAction $StreamerFactoryHash $StreamerBootstrapHash $true) -eq 'add-plugin') '支持原版'
+    Check ((Get-StreamerInstallAction $StreamerBootstrapHash $StreamerBootstrapHash $true) -eq 'reuse') '新版不重复替换'
+    Check ($StreamerPreviousHashes.Count -eq 2 -and ($StreamerPreviousHashes | Select-Object -Unique).Count -eq 2) '两种已核对的旧版'
+    foreach ($legacy in $StreamerPreviousHashes) {
+        Check ((Get-StreamerInstallAction $legacy $StreamerBootstrapHash $true) -eq 'upgrade') '旧引导仅允许升级'
+        Reject { Get-StreamerInstallAction $StreamerFactoryHash $legacy $true } '引导摘要'
+    }
+    Reject { Get-StreamerInstallAction '' $StreamerBootstrapHash $true } '缺失'
+    Reject { Get-StreamerInstallAction 'other' $StreamerBootstrapHash $false } '不支持'
     Reject { Assert-SeparateDirectories @($root, $stage) } '独立'
     $settings = [pscustomobject]@{ enabled = $true; 'listen-address' = '0.0.0.0'; port = 42001; allowLanHttp = $true }
     $network = Get-SetupListenerPlan $settings 42002 @('remote-gamepad')
@@ -111,7 +125,8 @@ try {
         "AASC/Tools/BrowserMedia/$version/BrowserMedia.exe", "AASC/Tools/BrowserMedia/$version/core/Client.Core.exe",
         "AASC/Tools/StreamerPlugins/$version/features/PluginFeatures.exe", "AASC/Tools/StreamerPlugins/$version/assemblies/VirtualDesktop.Net.dll")) {
         $path = Join-Path $stage $name
-        Put $path ('sample-' + $name)
+        if ($name -eq 'VirtualDesktop.Streamer.exe') { Write-ExeSample $path $StreamerBootstrapHash }
+        else { Put $path ('sample-' + $name) }
         $items += @{ path = $name; sha256 = (Hash $path) }
     }
     Put (Join-Path $stage 'installer.json') (@{ schema = 1; version = $version; files = $items } | ConvertTo-Json -Depth 5)
@@ -122,6 +137,9 @@ try {
         patchVersion = 3; mediaHooks = $true; inputSha256 = $StreamerFactoryHash
         outputSha256 = $items[1].sha256; hostSha256 = $items[2].sha256; sdkSha256 = $items[3].sha256
     } | ConvertTo-Json)
+    $script:StreamerBootstrapHash = $StreamerPreviousHashes[0]
+    Reject { Test-StreamerPackage $stage } '引导与原版'
+    $script:StreamerBootstrapHash = $items[1].sha256
     Check ((Test-StreamerPackage $stage).version -eq $version) '摘要与版本'
     $originalHash = $StreamerSetupHash
     $script:StreamerSetupHash = 'bad'
@@ -210,6 +228,25 @@ try {
     Check ($config.account -eq 'test-account' -and $config.unrelated.device -eq 'example' -and $config.port -eq 39990) '保留账号、自定义字段及端口'
     Check ($config.browserMediaPath -eq (Join-Path $toolsRoot "BrowserMedia\$version\BrowserMedia.exe")) '较新的旧工具目录不参与选择'
     Check ($scenario.firewall.Count -eq 0) '重装不覆盖仅本机设置'
+    # 在临时树中模拟两种旧引导，沿用已安装的用户数据并走真实 EXE 备份、替换和回滚逻辑。
+    $versions = $StreamerPreviousHashes
+    $script:StreamerPreviousHashes = @()
+    foreach ($versionHash in $versions) {
+        New-Run '首次'
+        Write-ExeSample $scenario.exePath $versionHash
+        $legacy = Hash $scenario.exePath
+        $script:StreamerPreviousHashes += $legacy
+        Invoke-StreamerSetup
+        $bin = Json (Join-Path $BackupRoot 'binaries.json')
+        # Windows PowerShell 5.1 可把整个 JSON 数组作为一个管道对象，先展开再按目标文件名取备份。
+        $restores = Json (Join-Path $bin.backup 'restore.json')
+        $savedExe = @($restores | Where-Object { $_.target -eq $scenario.exePath })
+        Check ((Json $ReportPath).action -eq 'upgrade' -and $scenario.setups -eq 1 -and $bin.includeExe) '旧版升级不重装服务和驱动'
+        Check ($savedExe.Count -eq 1 -and (Hash $savedExe[0].saved) -eq $legacy) '替换前备份真实旧版'
+        Check ((Hash $scenario.exePath) -eq $StreamerBootstrapHash -and $bin.exeSha256 -eq $StreamerBootstrapHash) '写入新版并核对摘要'
+        Check ((Hash $authPath) -eq $beforeHost -and (Hash $tokenPath) -eq $beforeToken -and (Hash $scenario.enablePath) -eq $beforeEnabled) '升级保留认证和启用状态'
+    }
+    Write-ExeSample $scenario.exePath $versionHash
     $scenario.wasOpen = $true
     $scenario.unhealthy = $true
     Put $dashboard '之前的 dashboard'
@@ -220,6 +257,7 @@ try {
     New-Run '首次'
     Reject { Invoke-StreamerSetup } 'not healthy'
     Check ((Json $ReportPath).rollback -eq 'restored' -and $scenario.restores -eq 1 -and $scenario.fakeHome -eq '原路径') '失败恢复原环境并重启旧进程'
+    Check ((Hash $scenario.exePath) -eq $legacy -and (Json $ReportPath).action -eq 'upgrade') '升级失败恢复已安装的旧版 EXE'
     Check ((Hash $dashboard) -eq $oldDll -and (Hash $mediaPath) -eq $beforeMedia -and (Hash $tokenPath) -eq $beforeToken) '失败按字节恢复配置与 DLL'
     Check ([IO.File]::ReadAllText((Join-Path $PluginHome 'data\保留.txt')) -eq '现有数据') '不清理已有用户文件'
     $scenario.wasOpen = $false

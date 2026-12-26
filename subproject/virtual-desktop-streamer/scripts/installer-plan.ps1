@@ -2,7 +2,12 @@
 . (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $script:StreamerFactoryHash = '5add9376b645184500b22336d526230156ef0d7385321b650d36798e5072c080'
 $script:StreamerSetupHash = '1f979dd7eee4ca7112057e511d804eecc5e9ae6e51876e72ddec881de424d1c3'
-$script:StreamerPreviousHash = 'd00043669e6c5cd2302bed56fde31bf90ac4453e334e67bdd59674529820baf3'
+$script:StreamerBootstrapHash = 'ec7b72833188e7de09e4e5ba52f2adb427861ccd23ab0d0c65e1c7f710e0b608'
+# 两种已部署的旧媒体引导只允许作为升级来源，不作为新包目标，也不能当作原件二次打补丁。
+$script:StreamerPreviousHashes = @(
+    'd00043669e6c5cd2302bed56fde31bf90ac4453e334e67bdd59674529820baf3',
+    '8504486e3f03017151947914681d6e947affd489230477869c436fb9518ab938'
+)
 
 function Get-StreamerSetupArguments([string]$InstallDirectory, [string]$LogPath) {
     # 原包为 Advanced Installer 引导程序，自有开关必须在 MSI 参数之前。RUNAPPLICATION
@@ -27,13 +32,15 @@ function Get-StreamerSetupResult([int]$Code) {
 }
 
 function Get-StreamerInstallAction([string]$CurrentHash, [string]$PatchedHash, [bool]$Registered) {
+    # 安装预检和独立脚本作用域内的二进制复检共用入口加载的同一组摘要。
+    if ($PatchedHash -ne $StreamerBootstrapHash) { throw '安装包引导摘要与目标版本不一致。' }
     if (-not $CurrentHash) {
         if ($Registered) { throw '系统已登记 Streamer，但安装文件缺失。请先修复原版安装。' }
         return 'install'
     }
-    if ($CurrentHash -eq $script:StreamerFactoryHash) { return 'add-plugin' }
-    # 已有受支持的媒体宿主只更新配套 DLL，保留原来使用的 EXE。
-    if ($CurrentHash -in @($PatchedHash, $script:StreamerPreviousHash)) { return 'reuse' }
+    if ($CurrentHash -eq $StreamerFactoryHash) { return 'add-plugin' }
+    if ($CurrentHash -eq $PatchedHash) { return 'reuse' }
+    if ($CurrentHash -in $StreamerPreviousHashes) { return 'upgrade' }
     throw '检测到不支持的 Streamer 文件。为保留现有安装，已停止，未覆盖该文件。'
 }
 
@@ -105,7 +112,8 @@ function Test-StreamerPackage([string]$Source) {
     if ($index.schema -ne 1 -or $index.version -notmatch '^[a-f0-9]{12}$') { throw '不支持的安装清单。' }
     Assert-StreamerFile (Join-Path $Source 'VirtualDesktop.Streamer.Setup.exe') $script:StreamerSetupHash
     $patch = [IO.File]::ReadAllText((Join-Path $Source 'patch-manifest.json')) | ConvertFrom-Json
-    if ($patch.patchVersion -ne 3 -or -not $patch.mediaHooks -or $patch.inputSha256 -ne $script:StreamerFactoryHash) {
+    if ($patch.patchVersion -ne 3 -or -not $patch.mediaHooks -or $patch.inputSha256 -ne $script:StreamerFactoryHash -or
+        $patch.outputSha256 -ne $script:StreamerBootstrapHash) {
         throw '插件引导与原版安装程序不匹配。'
     }
     Assert-StreamerFile (Join-Path $Source 'VirtualDesktop.Streamer.exe') $patch.outputSha256

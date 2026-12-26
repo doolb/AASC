@@ -1,5 +1,12 @@
 # 变更记录
 
+### 原协议桌面串流和一体安装器
+
+- ✅ [2026-12-26] 修复主桌面帧序号代理遗漏原厂 NVENC 尺寸通知，导致已连通、有音频却没有视频首包的问题。
+  - `NativeEncoderBridge.cs`、`NativeEncoderConfiguration.cs`、`EncoderHooks.cs` 补齐七项配置转发、旧版差异同步和 Compute 回退。保留默认重复帧过滤。`tests/HostTests` 通过 863 项。现场只更换宿主 DLL，SteamDeck 3.43 秒收到 H.264，重连和持续解码通过，WebRTC 可播放。原版 APK 未实测，静态桌面手选 fMP4 仍需处理，详见[自测](self-test.md#nvenc-20261226)。
+- ✅ [2026-12-26] 更新 `package-installer.cjs`、`installer-plan.ps1`、`install-binaries-windows.ps1` 和 `tests/installer/install-tests.ps1`，安装器识别两种旧版后备份升级，新版复用，未知版本拒绝。
+  - 使用实际新旧 EXE 在临时目录完成 115 项安装检查。更新本地 `artifacts/installer/VirtualDesktop.Streamer.AASC.Setup.exe` 和 `installer-build.json`，635 个文件逐项核验，成品 `--verify` 通过。未对外发布。设计、伪代码、版本摘要和回滚说明见[任务记录](task/2026-12-26_修复原厂编码器配置转发.md)。
+
 ### SteamDeck 宿主升级
 
 - ✅ [2026-12-26] 已在 SteamDeck（`ff64c723`）部署 `vd-host-relay-1226-components.zip`（SHA-256 `a9c8fd5969281009e7d1bd83d3cfcbd4be59742e65ff9745d736e27638c7313d`）。更新 BrowserMedia 及自包含 .NET 10.0.16、Plugin.Host 和 RemoteGamepad 的 net471 组件，包含本地已有的四处剪贴板改动。保留原厂 Streamer 1.34.19.0、业务配置、设备身份和绑定。

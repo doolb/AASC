@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using Aasc.Streamer.Plugin.Host;
@@ -31,6 +33,19 @@ void Reject(Action action, string name)
     Check(rejected, name);
 }
 
+// 探针依赖 Assembly.Location 查找同目录宿主。保留真实文件路径，并让 Windows 在清理临时目录前释放 DLL。
+[MethodImpl(MethodImplOptions.NoInlining)]
+static WeakReference RunHookProbe(string path)
+{
+    var context = new AssemblyLoadContext("StreamerHookProbe", isCollectible: true);
+    try
+    {
+        context.LoadFromAssemblyPath(path).GetType("Test.Probe")!.GetMethod(PatchEngine.HookName)!.Invoke(null, null);
+        return new WeakReference(context);
+    }
+    finally { context.Unload(); }
+}
+
 try
 {
     if(args.SequenceEqual(new[]{"--rtc-fixture"})){
@@ -44,6 +59,7 @@ try
         return 0;
     }
     FrameSequenceChecks.Run(Check);
+    EncoderConfigurationChecks.Run(Check);
     RelayGrantAndControlChecks.Run(root, Check);
     OriginalGatewayChecks.Run(root,Check);
     await OriginalProtocolBridgeChecks.Run(Check);
@@ -224,7 +240,12 @@ try
 
     string wrong = Path.Combine(root, "wrong.exe");
     File.WriteAllBytes(wrong, dll);
-    string hostDirectory = Path.GetFullPath("src/Plugin.Host/bin/Release/net471");
+    // 指定隔离构建目录时，用同一次构建的宿主做真实补丁自测，避免误读工作区里的历史 DLL。
+    static string HostDirectory(string target) =>
+        Environment.GetEnvironmentVariable("ArtifactsPath") is { Length: > 0 } artifacts
+            ? Path.GetFullPath(Path.Combine(artifacts, "bin", "Plugin.Host", "release_" + target))
+            : Path.GetFullPath("src/Plugin.Host/bin/Release/" + target);
+    string hostDirectory = HostDirectory("net471");
     Reject(() => PatchEngine.Patch(wrong, hostDirectory, Path.Combine(root, "bad-patch")), "补丁拒绝未知输入哈希");
     Check(!Directory.Exists(Path.Combine(root, "bad-patch")), "拒绝后不产生输出");
     using (dnlib.DotNet.ModuleDefUser probe = new dnlib.DotNet.ModuleDefUser("HookProbe") { Kind = dnlib.DotNet.ModuleKind.Dll })
@@ -237,8 +258,14 @@ try
         probeType.Methods.Add(TokenPreservingWriter.CreateHook(probe));
         string probeFile = Path.Combine(root, "probe.dll");
         probe.Write(probeFile);
-        Assembly.LoadFile(probeFile).GetType("Test.Probe")!.GetMethod(PatchEngine.HookName)!.Invoke(null, null);
+        var probeContext = RunHookProbe(probeFile);
         Check(true, "实际执行引导 IL：宿主缺失时捕获异常并返回");
+        for (int attempt = 0; attempt < 8 && probeContext.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        Check(!probeContext.IsAlive, "真实引导探针执行后释放文件映射");
         dnlib.DotNet.MethodDefUser shifted = new dnlib.DotNet.MethodDefUser("RenumberProbe", dnlib.DotNet.MethodSig.CreateStatic(probe.CorLibTypes.Void),
             dnlib.DotNet.MethodImplAttributes.IL, dnlib.DotNet.MethodAttributes.Public | dnlib.DotNet.MethodAttributes.Static)
             { Body = new dnlib.DotNet.Emit.CilBody() };
@@ -264,6 +291,7 @@ try
         Check(TokenPreservingWriter.ValidateMetadata(source, Path.Combine(mediaPatched, "VirtualDesktop.Streamer.exe")) > 441000, "媒体补丁完整保留原元数据编号、堆偏移和成员区间");
         using (AssemblyDefinition mediaAssembly = AssemblyDefinition.ReadAssembly(Path.Combine(mediaPatched, "VirtualDesktop.Streamer.exe")))
         {
+            EncoderConfigurationChecks.CheckGeneratedProxy(mediaAssembly.MainModule, Check);
             Check(mediaAssembly.MainModule.GetType(MediaHooks.TypeName).Methods.All(method => method.Body.ExceptionHandlers.Count == 1), "媒体跨域回调均有异常保护");
             Check(!mediaAssembly.MainModule.AssemblyReferences.Any(reference => reference.Name == "Aasc.Streamer.Plugin.Host"), "媒体桥接通过委托连接，不硬引用宿主");
         }
@@ -276,7 +304,7 @@ try
         }
         Reject(() => PatchEngine.Patch(source, hostDirectory, patched), "补丁拒绝已有输出目录");
         Reject(() => PatchEngine.Patch(Path.Combine(patched, "VirtualDesktop.Streamer.exe"), hostDirectory, Path.Combine(root, "twice")), "补丁拒绝重复修改副本");
-        Reject(() => PatchEngine.Patch(source, "src/Plugin.Host/bin/Release/net10.0", Path.Combine(root, "wrong-host")), "补丁拒绝不兼容的 .NET 10 宿主");
+        Reject(() => PatchEngine.Patch(source, HostDirectory("net10.0"), Path.Combine(root, "wrong-host")), "补丁拒绝不兼容的 .NET 10 宿主");
     }
     else Console.WriteLine("未指定原始 EXE：跳过真实二进制补丁；可用 npm test -- <EXE> 补测。");
     Console.WriteLine("共通过 " + passed + " 项检查；生产 AppDomain 和 Windows Streamer 行为仍需实机验证。");

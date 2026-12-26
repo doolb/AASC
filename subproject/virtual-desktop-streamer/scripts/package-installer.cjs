@@ -11,7 +11,8 @@ const root = path.resolve(__dirname, '..');
 const name = 'VirtualDesktop.Streamer.AASC.Setup.exe';
 const factory = '5add9376b645184500b22336d526230156ef0d7385321b650d36798e5072c080';
 const original = '1f979dd7eee4ca7112057e511d804eecc5e9ae6e51876e72ddec881de424d1c3';
-const bootstrap = '8504486e3f03017151947914681d6e947affd489230477869c436fb9518ab938';
+// 由 1.34.19.0 原件生成，包含主桌面编码器七项配置通知。旧版摘要仅允许作为升级来源。
+const bootstrap = 'ec7b72833188e7de09e4e5ba52f2adb427861ccd23ab0d0c65e1c7f710e0b608';
 const scripts = ['install-windows.ps1', 'install-data-windows.ps1', 'install-binaries-windows.ps1',
     'host-endpoint.ps1', 'installer-plan.ps1', 'installer-deploy.ps1'];
 // 与 Client.Core 的协议依赖契约一致。仅选择已验证的第三方程序集，不打包 Android 系统库。

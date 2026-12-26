@@ -73,7 +73,13 @@ if ($IncludeExe) {
     $mediaExe = Join-Path $MediaDirectory 'VirtualDesktop.Streamer.exe'
     $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
     $mediaHash = (Get-FileHash -LiteralPath $mediaExe -Algorithm SHA256).Hash.ToLowerInvariant()
-    $allowedInput = if ($SetupState) { $SetupState.beforeHash } else { '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51' }
+    $allowedInput = '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51'
+    if ($SetupState) {
+        # 现机旧版由预检摘要和升级名单约束。新引导始终从原厂文件生成，清单输入与现机文件分开核对。
+        $action = Get-StreamerInstallAction $expectedExeHash $mediaHash $true
+        if ($action -notin @('add-plugin', 'upgrade')) { throw '当前版本不应替换宿主 EXE。' }
+        $allowedInput = $StreamerFactoryHash
+    }
     if ($manifest.patchVersion -ne 3 -or -not $manifest.mediaHooks -or
         $manifest.inputSha256 -ne $allowedInput -or
         $manifest.outputSha256 -ne $mediaHash) {
@@ -136,6 +142,7 @@ for ($index = 0; $index -lt $sources.Count; $index++) {
     $existed = Test-Path -LiteralPath $path -PathType Leaf
     if ((Test-Path -LiteralPath $path) -and -not $existed) { throw ('Target is not a regular file: ' + $path) }
     if ($existed) { Copy-Item -LiteralPath $path -Destination $saved -Force }
+    if ($SetupState -and $path -eq $exe) { Assert-StreamerFile $saved $SetupState.beforeHash }
     $entries += [pscustomobject]@{ target = $path; saved = $saved; existed = $existed }
 }
 $entries | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $backup 'restore.json') -Encoding UTF8
@@ -238,7 +245,10 @@ try {
                     if (Test-Path -LiteralPath $entry.target -PathType Leaf) { Remove-Item -LiteralPath $entry.target -Force }
                     continue
                 }
-                if ($SetupState) { Write-SetupFile $entry.target -Source $entry.saved }
+                if ($SetupState) {
+                    Write-SetupFile $entry.target -Source $entry.saved
+                    if ($entry.target -eq $exe) { Assert-StreamerFile $exe $SetupState.beforeHash }
+                }
                 else { Copy-Item -LiteralPath $entry.saved -Destination $entry.target -Force }
             }
             if ($captureWasRunning) { Start-Service -Name $captureService.Name }

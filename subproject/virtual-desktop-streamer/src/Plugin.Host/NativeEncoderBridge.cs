@@ -16,6 +16,8 @@ namespace Aasc.Streamer.Plugin.Host
         private static readonly ConditionalWeakTable<object,State> States=new ConditionalWeakTable<object,State>();
         private static readonly Guid ExpectedMvid=new Guid("6dea84b4-ba87-49a9-9c29-1ffaa8932b17");
         private static Module? vendor;
+        private static NativeEncoderConfiguration? configuration;
+        private static FieldInfo? forwardConfiguration;
         private static readonly object PolicyGate=new object();
         private static bool computeEnabled=false;
         private static long measuredFrames;
@@ -53,12 +55,15 @@ namespace Aasc.Streamer.Plugin.Host
             if(assembly==null || assembly.ManifestModule.ModuleVersionId!=ExpectedMvid) return;
             var type=assembly.GetType(AdapterType);
             if(type==null) { Trace.TraceWarning("当前Streamer未安装插件编码挂钩"); return; }
+            // 先完成契约绑定，最后才发布创建委托，避免部分初始化时返回缺少回调的代理。
+            configuration=NativeEncoderConfiguration.Bind(assembly.ManifestModule);
+            forwardConfiguration=type.GetField("ForwardConfiguration",BindingFlags.Public|BindingFlags.Instance);
             vendor=assembly.ManifestModule;
-            type.GetField("Create")!.SetValue(null,new Func<object,object>(Wrap));
             type.GetField("Dispatch")!.SetValue(null,new Func<object,int,object[],object?>(Dispatch));
             var captureHook=type.GetField("FrameCaptured");
             NativeFrameGate.Supported=captureHook!=null;
             captureHook?.SetValue(null,new Action<object,object>(FrameCaptured));
+            type.GetField("Create")!.SetValue(null,new Func<object,object>(Wrap));
         }
         private static void FrameCaptured(object encoder,object source)
         {
@@ -79,15 +84,12 @@ namespace Aasc.Streamer.Plugin.Host
                 if(!NativeFrameGate.Available) return original;
             }
             object proxy=Activator.CreateInstance(vendor.Assembly.GetType(AdapterType)!)!;
-            CopyBase(original,proxy);
-            States.Add(proxy,new State(original,useCompute));
+            configuration!.Copy(original,proxy);
+            bool immediate=!useCompute && forwardConfiguration!=null;
+            States.Add(proxy,new State(original,useCompute,immediate));
+            if(immediate) forwardConfiguration!.SetValue(proxy,true);
             Log(useCompute?"plugin encoder selected":"original encoder wrapped with frame-gate");
             return proxy;
-        }
-        private static void CopyBase(object from,object to)
-        {
-            foreach(var field in vendor!.ResolveType(0x02003E12).GetFields(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.DeclaredOnly))
-                field.SetValue(to,field.GetValue(from));
         }
         private static object? Dispatch(object owner,int token,object[] arguments)
         {
@@ -97,19 +99,14 @@ namespace Aasc.Streamer.Plugin.Host
                 if(token==0x0602153E)
                 {
                     state.Close();
-                    if(!state.PreferCompute)
-                    {
-                        CopyBase(owner,state.Original);
-                        object? result=InvokeOriginal(state,token,arguments);
-                        CopyBase(state.Original,owner);return result;
-                    }
+                    if(!state.PreferCompute) return ForwardOriginal(owner,state,token,arguments);
                     try { state.Start(owner,arguments); }
                     catch(Exception ex)
                     {
-                        state.Close(); CopyBase(owner,state.Original);
+                        state.Close();
                         Selected("native","compute_initialization_failed: "+ex.GetBaseException().Message);
                         Log("插件编码初始化失败，原厂回退："+ex.GetBaseException());
-                        object? result=InvokeOriginal(state,token,arguments); CopyBase(state.Original,owner); return result;
+                        return ForwardOriginal(owner,state,token,arguments);
                     }
                     return null;
                 }
@@ -136,10 +133,10 @@ namespace Aasc.Streamer.Plugin.Host
         private static object? InvokeOriginal(State state,int token,object[] arguments) => vendor!.ResolveMethod(token)!.Invoke(state.Original,arguments);
         private static object? ForwardOriginal(object owner,State state,int token,object[] arguments)
         {
-            // 厂商非虚基类成员仍在代理对象上更新配置；转发前后同步基类字段。
-            CopyBase(owner,state.Original);
+            // 新代理的 setter 已实时转发通知。旧代理与 Compute 回退在进入原厂前补发差异。
+            state.PrepareOriginal(owner);
             object? result=InvokeOriginal(state,token,arguments);
-            CopyBase(state.Original,owner);return result;
+            configuration!.Copy(state.Original,owner);return result;
         }
         private static object Call(object target,string name,params object[] arguments)
         {
@@ -158,6 +155,8 @@ namespace Aasc.Streamer.Plugin.Host
         {
             public readonly object Original;
             public readonly bool PreferCompute;
+            private readonly bool immediateConfiguration;
+            private int pendingConfiguration;
             private NativeFrameGate? frameGate;
             public NativeFrameGate? FrameGate => NativeFrameGate.Available ? frameGate ?? (frameGate=new NativeFrameGate(Log)) : null;
             public IPluginVideoEncoderSession? Session;
@@ -169,7 +168,13 @@ namespace Aasc.Streamer.Plugin.Host
             private object[]? initialization;
             private long timingFrames;
             private double handoffTotal,callTotal,acquireTotal,sendTotal,nativeTotal;
-            public State(object original,bool preferCompute) { Original=original;PreferCompute=preferCompute; }
+            public State(object original,bool preferCompute,bool immediateConfiguration)
+            { Original=original;PreferCompute=preferCompute;this.immediateConfiguration=immediateConfiguration; }
+            public void PrepareOriginal(object owner)
+            {
+                if(immediateConfiguration) configuration!.Copy(owner,Original);
+                else configuration!.Synchronize(owner,Original,ref pendingConfiguration);
+            }
             public void Start(object owner,object[] args)
             {
                 initialization=args;
@@ -232,8 +237,8 @@ namespace Aasc.Streamer.Plugin.Host
                 {
                     Selected("native","compute_encode_failed: "+ex.GetBaseException().Message);
                     Log("插件编码停止，重建原厂编码器："+ex.GetBaseException());
-                    Close(); CopyBase(owner,Original);
-                    InvokeOriginal(this,0x0602153E,initialization!); CopyBase(Original,owner);
+                    Close();
+                    ForwardOriginal(owner,this,0x0602153E,initialization!);
                     return false;
                 }
                 if(packet.AnnexB.Length==0 || !packet.KeyFrame) throw new InvalidOperationException("插件输出不符合当前全IDR契约");
