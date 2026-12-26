@@ -1,5 +1,13 @@
 # 变更记录
 
+### 公网 Relay 上线
+
+- ✅ [2026-12-26] 在 c.aasc.us 部署 `999c4383` 的 `server.cjs`、`directory.cjs` 和 `reverse-rendezvous.cjs`。核对了全部 14 个服务源文件。保留原启动器、依赖和业务配置，旧进程正常退出后约 0.49 秒恢复本机健康响应和 UDP 443 监听。
+  - 使用 `as` 的用户级 systemd 和 `Linger=yes`。四个单元位于 `~/.config/systemd/user/`，主服务随 `default.target` 启动，健康定时器随主服务启动。用户级启动沿用系统 Node 现有的低端口绑定能力，恢复命令使用 `systemctl --user`。定时器不加 `After=vd-relay.service`，避免 systemd 252 排序环，健康检查服务本身保留依赖。
+  - 登录后用 `systemctl --user status vd-relay.service vd-relay-health.timer`、`systemctl --user list-timers vd-relay-health.timer` 和 `journalctl --user -u vd-relay-health.service -n 12` 查看状态。健康路径为 `/vd-relay/healthz`。保留了受限访问的旧源码与设备目录快照。升级到 v6 后禁止以旧目录覆盖线上吊销记录。
+  - 本机 HTTP、arch0 公网 HTTPS 和 Windows 已固定指纹的 IPv4 HTTPS 均返回 200。Windows 工作站通过域名直接访问时仍出现连接重置。WPF 目录请求成功，两台宿主均已恢复公网就绪，原网关指纹匹配。两个旧宿主未上报版本，WPF 已上报。核对 4 个设备及 4 条授权内容未变，公网 STUN Binding 验证通过。
+  - 主服务和定时器均启用，连续三轮计划检查成功。隔离演练验证进程退出自动恢复、HTTP 503 共请求三次后重启测试服务。生产进程在演练中保持运行，未重启整机，未在真实设备执行踢出或吊销。
+
 ### 设备运维与健康检查
 
 - ✅ [2026-12-26] 目录展示在线状态、最近活动及自报版本。管理员可管理本账号其他设备和普通用户设备，不能操作自身或其他管理员。踢出允许重连，吊销同时移除授权并持久拒绝同一证书。提供本机健康探测和 systemd 守护模板。
