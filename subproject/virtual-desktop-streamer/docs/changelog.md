@@ -10,6 +10,11 @@
 
 ### Windows 宿主与插件安装
 
+- ✅ [2026-12-26] 将已构建的 [VirtualDesktop.Streamer.AASC.Setup.exe](https://c.aasc.us/mnt/virtual-desktop/VirtualDesktop.Streamer.AASC.Setup.exe) 和 [SHA-256 校验文件](https://c.aasc.us/mnt/virtual-desktop/VirtualDesktop.Streamer.AASC.Setup.exe.sha256) 同步到 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`、`/mnt/AASC/build/virtual-desktop/` 和公网 `/home/as/a/virtual-desktop/`。
+  - 原文件 130122752 字节，SHA-256 `b44af91ca0d1ec1a2f1adf9f3ccb50128f8029d3468932dc2fc2fd415c24a3e7`。发布前 `npm run test:installer:core -- --verify-exe` 通过 59 项检查，逐项核对 635 个内嵌文件。备份、分发目录及公网服务器端的大小和摘要一致。
+  - 本地和公网 `manifest.json` 分别在各自原清单上增加 EXE 与校验文件，保留原有 15 条和 18 条记录，未改动旧 ZIP、APK、插件和用户数据。公网目录、清单和校验文件均返回 HTTP 200，首尾分段请求返回 HTTP 206。
+  - 通过 HTTPS 完整下载 EXE，HTTP 200，130122752 字节。使用公网下载的 `.sha256` 校验通过，并与构建原件逐字节比较一致。
+
 - ✅ [2026-12-26] 完成 `VirtualDesktop.Streamer.AASC.Setup.exe` 中文一体安装器。可选择程序与插件 Data 的最终目录，沿用已有 `VD_PLUGIN_HOME`，全新安装默认 `D:\AASC-Data\VirtualDesktopStreamer`。原包使用 `/exenoupdates` 跳过安装阶段的更新检查。
   - `tools/StreamerInstaller/`、`tools/StreamerPatch/PatchEngine.cs`、`scripts/package-installer.cjs` 和 `package.json` 负责原件核对、插件引导生成、按内容去重、向导提权与交付前复核。本次本地成品 130122752 字节，SHA-256 `b44af91ca0d1ec1a2f1adf9f3ccb50128f8029d3468932dc2fc2fd415c24a3e7`。原厂文件与安装器不入库。
   - `scripts/installer-plan.ps1`、`scripts/installer-deploy.ps1`、`scripts/install-windows.ps1`、`scripts/install-data-windows.ps1` 和 `scripts/install-binaries-windows.ps1` 处理兼容性、路径、配置与用户环境保护、启动验证和失败回滚。旧的 `all`、`data`、`binaries` 模式继续保留。
