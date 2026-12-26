@@ -17,6 +17,7 @@
     <Compile Include="../../../virtual-desktop-client/src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/TotpUtility.cs" Link="TotpUtility.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
     <PackageReference Include="Concentus" Version="2.2.3" />

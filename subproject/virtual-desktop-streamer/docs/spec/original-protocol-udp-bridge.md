@@ -168,7 +168,11 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
     仅绑定 TcpListener/HttpListener 到 127.0.0.1:<OS随机空闲端口>（拒绝非回环与跨源请求）
     生成 32 字节随机 state，输出 {"type":"bind.listening","url":"http://127.0.0.1:<port>/?s=<state>"}；未传 --no-browser 时用默认浏览器打开该 URL
     GET /?s=<state> → 校验固定时间 state → 返回零外链本地绑定 HTML 页（展示宿主名、Relay 地址/指纹、自动拉取审批二维码 SVG 与 4 位确认码并每 2 秒轮询）
-    POST /api/create?s=<state> → 校验 state → 调用 RelayDirectoryClient.CreateJoinRequestAsync(relay, pin, "host", hostName) → 返回 approveQrSvg、code、ttlSeconds、requestId（pollSecret 仅保留在本地内存不暴露给页面）
+    POST /api/create?s=<state> → 校验 state → 调用 RelayDirectoryClient.CreateJoinRequestAsync(relay, pin, "host", hostName)
+      若捕获 HttpRequestException / AuthenticationException / IOException 且 relay.Host=="c.aasc.us" 且 pin=="ca"：
+        调用 RelayAccountStore.TryResolveDefaultPublicRelayIpEndpointAsync(relay, pin) → DNS 解析 IPv4 构造 wss://<ipv4>/vd-relay/devices + DefaultPublicRelayIpPin → 重试 CreateJoinRequestAsync
+        成功后将 active 更新为 (effectiveUri, effectivePin) 并返回 approveQrSvg、code、ttlSeconds、requestId、relayUrl、relayPin、fallbackResolved（pollSecret 仅保留在本地内存不暴露给页面）
+      否则直接返回 approveQrSvg、code、ttlSeconds、requestId、relayUrl、relayPin（pollSecret 仅保留在本地内存不暴露给页面）
     POST /api/poll?s=<state> → 校验 state → 调用 RelayDirectoryClient.PollJoinStatusAsync →
       pending/expired 原样返回
       approved → 若含 grantPubPem 则写入 <dir>/grant.pub.pem（校验 PEM 头尾与 RSA 公钥合法性）→ 调用 RelayHostSetup.SetupWithBindUriAsync 自动生成 host.pfx/gateway.pfx/relay-cert.pwd、完成 /enroll 并写出 original-gateway.json 与 original-relay.json → 输出 {"type":"bind.completed","account":owner,"hostName":hostName} → 返回 {status:"bound", account, hostName} 并在 1.5s 后关闭本机端口退出

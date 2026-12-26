@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -171,8 +173,41 @@ internal sealed record RelayAccountProfile(
 /// <summary>本机公网身份与绑定状态管理：自动生成私有 ECDSA P-256 设备证书，严禁保存账号口令或 2FA 验证码。</summary>
 internal sealed class RelayAccountStore
 {
+    internal const string DefaultPublicRelayHost = "c.aasc.us";
     internal const string DefaultPublicRelayUrl = "wss://c.aasc.us/vd-relay/devices";
     internal const string DefaultPublicStunUrl = "stun:c.aasc.us:443";
+    // 默认公网 IPv4（443 自签证书）SHA-256 指纹：仅用于默认域名 c.aasc.us（ca）在 Windows 10 等不支持 TLS 1.3 环境握手失败时经 DNS 解析 IPv4 后受控回退。
+    internal const string DefaultPublicRelayIpPin = "6ef44abbde5021a2e9be625177ec0801ca61ec1dd1e009a8f67b4c8978ca51b4";
+
+    /// <summary>当默认公网域名 c.aasc.us（pin=ca）发生 TLS 握手失败时，通过 DNS 解析 IPv4 并返回配套固定指纹；非默认域名或非 ca 指纹绝不触发。</summary>
+    internal static async Task<(Uri RelayUrl, string Pin)?> TryResolveDefaultPublicRelayIpEndpointAsync(
+        Uri relayUri,
+        string normalizedPin,
+        CancellationToken token,
+        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
+    {
+        if (relayUri == null ||
+            !string.Equals(relayUri.Host, DefaultPublicRelayHost, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(normalizedPin, "ca", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        IPAddress[] addresses;
+        try
+        {
+            dnsResolver ??= static (host, ct) => Dns.GetHostAddressesAsync(host, ct);
+            addresses = await dnsResolver(relayUri.Host, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+        IPAddress? ipv4 = addresses.FirstOrDefault(static a => a.AddressFamily == AddressFamily.InterNetwork);
+        if (ipv4 == null) return null;
+        var builder = new UriBuilder(relayUri) { Host = ipv4.ToString() };
+        if (relayUri.IsDefaultPort) builder.Port = -1;
+        return (builder.Uri, DefaultPublicRelayIpPin);
+    }
 
     private readonly string directory;
     private readonly string profilePath;
