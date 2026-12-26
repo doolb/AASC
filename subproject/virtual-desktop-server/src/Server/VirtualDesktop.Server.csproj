@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>vd-server</AssemblyName>
+    <RootNamespace>VirtualDesktop.Server</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <DefineConstants>$(DefineConstants);VD_SERVER</DefineConstants>
+    <Shared>../../../virtual-desktop-client/src/Shared</Shared>
+    <Media>../../../virtual-desktop-streamer/tools/BrowserMedia</Media>
+    <Plugin>../../../virtual-desktop-streamer/plugins/RemoteGamepad</Plugin>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ServerTests" />
+    <Compile Include="$(Shared)/RelayDirectoryClient.cs;$(Shared)/RelayAccountStore.cs;$(Shared)/TotpUtility.cs;$(Shared)/RelayTurnClient.cs;$(Shared)/MediaSourceAddress.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Plugin)/OriginalNetwork.cs;$(Plugin)/OriginalProtocolBridge.cs;$(Plugin)/OriginalProtocolTunnel.cs;$(Plugin)/ForwardTargetPolicy.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <Compile Include="$(Media)/OriginalConnectionGrant.cs;$(Media)/OriginalAuthorization.cs;$(Media)/OriginalReverseAgent.cs;$(Media)/OriginalWebSocket.cs;$(Media)/RelayHostIdentity.cs;$(Media)/OriginalTunnelPeer.cs;$(Media)/ForwardTunnelHost.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <PackageReference Include="SIPSorcery" Version="10.0.17" />
+    <!-- SIPSorcery 间接依赖的旧 IPNetwork 与 .NET 10 同名，仅保留运行时依赖。 -->
+    <PackageReference Include="IPNetwork2" Version="2.1.2" ExcludeAssets="compile" />
+    <PackageReference Include="Concentus" Version="2.2.3" />
+    <None Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)concentus/2.2.3/LICENSE" Link="licenses/Concentus-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

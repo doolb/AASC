@@ -33,30 +33,53 @@ internal static class OriginalReverseAgent
             using var certificate=X509CertificateLoader.LoadPkcs12FromFile(args[3],password,VirtualDesktopClient.Shared.RelayDirectoryClient.TlsKeyStorageFlags);
             if(!certificate.HasPrivateKey || certificate.NotBefore.ToUniversalTime()>DateTime.UtcNow || certificate.NotAfter.ToUniversalTime()<DateTime.UtcNow)return 2;
             Console.WriteLine("{\"type\":\"reverse.starting\"}");
-            int delay=1000;
-            while(!stop.IsCancellationRequested){
-                try {await RunControl(relay,pinText,certificate,gateway,port,gatewayName,gatewayFingerprint,stop.Token,()=>delay=1000);}
-                catch(OperationCanceledException)when(stop.IsCancellationRequested){break;}
-                catch(Exception){Console.WriteLine("{\"type\":\"reverse.disconnected\"}");}
-                await Task.Delay(delay,stop.Token);delay=Math.Min(delay*2,30000);
-            }
+            await RunAsync(relay,pinText,certificate,gateway,port,gatewayName,gatewayFingerprint,
+                online=>Console.WriteLine(JsonSerializer.Serialize(new {type=online?"reverse.connected":"reverse.disconnected"})),stop.Token);
             return 0;
         } catch(OperationCanceledException)when(stop.IsCancellationRequested){return 0;}
         catch(Exception error){Console.Error.WriteLine("反向信令启动失败："+error.GetType().Name);return 1;}
         finally {Console.CancelKeyPress-=handler;}
     }
 
-    private static async Task RunControl(Uri relay,string pinText,X509Certificate2 certificate,IPAddress gateway,int port,string? gatewayName,string? gatewayFingerprint,CancellationToken cancel,Action connected)
+    /// <summary>入口已固定宿主证书与本机目标。服务停止时同时取消控制连接和该连接派生的路由。</summary>
+    internal static async Task RunAsync(Uri relay, string pinText, X509Certificate2 certificate,
+        IPAddress gateway, int port, string? gatewayName, string? gatewayFingerprint,
+        Action<bool> online, CancellationToken cancel, bool monitorControl = false)
+    {
+        int delay = 1000;
+        while (!cancel.IsCancellationRequested)
+        {
+            try
+            {
+                await RunControl(relay, pinText, certificate, gateway, port, gatewayName,
+                    gatewayFingerprint, cancel, () => { delay = 1000; online(true); }, monitorControl);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
+            catch (Exception) { /* 网络不可用时由下轮重试，避免把远端响应或路径写入日志。 */ }
+            finally { if (!cancel.IsCancellationRequested) online(false); }
+            await Task.Delay(delay, cancel);
+            delay = Math.Min(delay * 2, 30000);
+        }
+    }
+
+    private static async Task RunControl(Uri relay,string pinText,X509Certificate2 certificate,IPAddress gateway,int port,string? gatewayName,string? gatewayFingerprint,CancellationToken cancel,Action connected,bool monitorControl)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        using var socket=RelayDirectoryClient.CreateSocket(relay,"/rendezvous/host",pinText,certificate);using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);handshake.CancelAfter(TimeSpan.FromSeconds(10));
+        using var socket=RelayDirectoryClient.CreateSocket(relay,"/rendezvous/host",pinText,certificate);
+        if(monitorControl){
+            // 常驻宿主没有活动路由时也需要检测静默断网。保持 ReceiveAsync 挂起，供运行时处理 PONG。
+            socket.Options.KeepAliveInterval=TimeSpan.FromSeconds(20);
+            socket.Options.KeepAliveTimeout=TimeSpan.FromSeconds(10);
+        }
+        using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        handshake.CancelAfter(TimeSpan.FromSeconds(10));
         await socket.ConnectAsync(relay,handshake.Token);
         using(var ready=await ReceiveJson(socket,handshake.Token))if(ready.RootElement.GetProperty("type").GetString()!="route.host.ready")throw new IOException("reverse_host_rejected");
         // 若宿主配置了只读网关描述（SAN 名称、端口与 SHA-256 指纹），连上后上报给 Relay 供同账号控制端一键连接。
         if(!string.IsNullOrEmpty(gatewayName)&&!string.IsNullOrEmpty(gatewayFingerprint)){
             await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="route.host.meta",gateway=new{name=gatewayName,port,fingerprint=gatewayFingerprint}}).AsMemory(),WebSocketMessageType.Text,true,handshake.Token);
         }
-        connected();Console.WriteLine("{\"type\":\"reverse.connected\"}");Task? active=null;
+        connected();Task? active=null;
         Uri dataEndpoint=RelayDirectoryClient.DeriveEndpoint(relay,"/rendezvous/host","/rendezvous/data");
         try {
             while(!lifetime.IsCancellationRequested){

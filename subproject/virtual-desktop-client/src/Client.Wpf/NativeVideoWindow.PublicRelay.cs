@@ -60,7 +60,9 @@ public partial class NativeVideoWindow
         SetDrawer(false);
         HomePanel.Visibility = Visibility.Collapsed;
         WorkspacePanel.Visibility = Visibility.Collapsed;
-        PublicRelayPanel.Visibility = Visibility.Visible;
+        LanForwardCard.Visibility = Visibility.Collapsed;
+        PublicRelaySection.Visibility = PublicRelayPanel.Visibility = Visibility.Visible;
+        PublicRelayPanel.ScrollToTop();
         Navigation.Visibility = PageHeader.Visibility = Visibility.Visible;
         NavigationColumn.Width = new GridLength(164);
         ToolEntry.Visibility = Visibility.Collapsed;

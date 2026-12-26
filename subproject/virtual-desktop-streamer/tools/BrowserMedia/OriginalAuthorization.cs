@@ -31,6 +31,12 @@ internal sealed class OriginalAuthorization(OriginalConnectionGrant grants,strin
         if(!identity.HasPrivateKey||Convert.ToHexString(SHA256.HashData(identity.RawData)).ToLowerInvariant()!=host)
             throw new InvalidDataException("watch_identity_mismatch");
         var source=new Uri(Field("relayUrl"),UriKind.Absolute);
+        await StartWatchAsync(source,Field("relayFingerprint"),identity,cancel);
+    }
+
+    // 进程内运行时共享只读宿主证书，由服务负责释放，不能让一条会话销毁其他会话的身份。
+    internal async Task StartWatchAsync(Uri source,string pin,X509Certificate2 hostIdentity,CancellationToken cancel)
+    {
         RelayUrl=source;
         if(!RelayDirectoryClient.TryExtractBasePath(source,"/rendezvous/host",out string basePath)&&
             !RelayDirectoryClient.TryExtractBasePath(source,"/grants/watch",out basePath))
@@ -38,7 +44,7 @@ internal sealed class OriginalAuthorization(OriginalConnectionGrant grants,strin
         var builder=new UriBuilder(source){Path=basePath+"/grants/watch"};
         if(source.IsDefaultPort)builder.Port=-1;
         var target=builder.Uri;
-        watch=RelayDirectoryClient.CreateSocket(target,"/grants/watch",Field("relayFingerprint"),identity);
+        watch=RelayDirectoryClient.CreateSocket(target,"/grants/watch",pin,hostIdentity);
         await watch.ConnectAsync(target,cancel);
         await watch.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new {type="grant.watch",controller}),WebSocketMessageType.Text,true,cancel);
         await CheckWatchAsync(cancel);
@@ -67,10 +73,17 @@ internal sealed class OriginalAuthorization(OriginalConnectionGrant grants,strin
         if(request==null||value.Length is <1 or >4096||!request.TrySetResult(value))throw new InvalidDataException("unexpected_renewal");
     }
 
+    // Linux 仅转发宿主必须已经建立 watch，不能在目录断开时转入旧网关的续验流程。
+    internal async Task WatchAsync(CancellationToken cancel)
+    {
+        if(watch==null)throw new InvalidOperationException("watch_required");
+        while(!cancel.IsCancellationRequested)await CheckWatchAsync(cancel);
+    }
+
     internal async Task MaintainAsync(Func<string?> activeId,Func<string,string,CancellationToken,Task> challenge,CancellationToken cancel)
     {
         if(watch!=null){
-            while(!cancel.IsCancellationRequested)await CheckWatchAsync(cancel);
+            await WatchAsync(cancel);
             return;
         }
         // 无监听配置的旧网关仍要校验持续权限。时限包含发送等待、目录签名及回包，不允许旧授权无限延期。

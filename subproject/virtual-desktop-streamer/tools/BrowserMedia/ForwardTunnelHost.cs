@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -23,268 +22,280 @@ internal sealed class ForwardTunnelHost : IDisposable
     private const byte TcpOpenReq = 1, TcpOpenOk = 2, TcpOpenErr = 3, TcpData = 4, TcpFin = 5, TcpRst = 6;
     private const byte UdpDatagramC2H = 1, UdpDatagramH2C = 2, UdpFlowClose = 3;
 
+    private readonly object gate = new();
     private readonly CancellationTokenSource stop;
+    private readonly Func<IPAddress, int, bool, IPAddress?>? restrict;
     private readonly SemaphoreSlim tcpSendGate = new(1, 1);
     private readonly SemaphoreSlim udpSendGate = new(1, 1);
-    private readonly ConcurrentDictionary<uint, TcpStreamState> tcpStreams = new();
-    private readonly ConcurrentDictionary<uint, UdpFlowState> udpFlows = new();
-    private RTCDataChannel? tcpChannel;
-    private RTCDataChannel? udpChannel;
-    private Task? udpReaper;
-    private int disposed;
+    private readonly Dictionary<uint, Flow> tcpStreams = new();
+    private readonly Dictionary<uint, Flow> udpFlows = new();
+    private readonly Channel<(uint Id, string Code)> rejections = Channel.CreateBounded<(uint, string)>(128);
+    private RTCDataChannel? tcpChannel, udpChannel;
+    private Task? errors, reaper, shutdown;
 
-    internal ForwardTunnelHost(CancellationToken parentToken)
+    internal ForwardTunnelHost(CancellationToken parentToken, Func<IPAddress, int, bool, IPAddress?>? restrict = null)
     {
         stop = CancellationTokenSource.CreateLinkedTokenSource(parentToken);
+        this.restrict = restrict;
     }
 
     internal void AttachTcp(RTCDataChannel channel)
     {
-        tcpChannel = channel;
-        channel.onmessage += (dc, protocol, data) =>
+        lock (gate)
         {
-            if (stop.IsCancellationRequested || protocol != DataChannelPayloadProtocols.WebRTC_Binary || data.Length < 5 || data.Length > 16384)
-                return;
-            byte op = data[0];
-            uint streamId = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(1, 4));
-            ReadOnlyMemory<byte> payload = data.AsMemory(5);
-            switch (op)
+            if (shutdown != null) return;
+            tcpChannel = channel;
+            errors = SendRejectionsAsync();
+            channel.onmessage += (_, protocol, data) =>
             {
-                case TcpOpenReq:
-                    _ = Task.Run(() => HandleTcpOpenAsync(streamId, payload.ToArray()));
-                    break;
-                case TcpData:
-                    if (payload.Length > 0 && tcpStreams.TryGetValue(streamId, out var ds))
-                    {
-                        if (!ds.Outbound.Writer.TryWrite(payload.ToArray()))
-                            CloseTcpStream(streamId, sendRst: true);
-                    }
-                    break;
-                case TcpFin:
-                    if (tcpStreams.TryGetValue(streamId, out var fs))
-                        fs.Outbound.Writer.TryComplete();
-                    break;
-                case TcpRst:
-                    CloseTcpStream(streamId, sendRst: false);
-                    break;
-            }
-        };
-        channel.onclose += CloseAllTcp;
+                if (protocol == DataChannelPayloadProtocols.WebRTC_Binary) ReceiveTcp(data);
+            };
+            channel.onclose += () => CloseAll(tcpStreams);
+        }
     }
 
     internal void AttachUdp(RTCDataChannel channel)
     {
-        udpChannel = channel;
-        udpReaper = Task.Run(ReapIdleUdpFlowsAsync);
-        channel.onmessage += (dc, protocol, data) =>
+        lock (gate)
         {
-            if (stop.IsCancellationRequested || protocol != DataChannelPayloadProtocols.WebRTC_Binary || data.Length < 5 || data.Length > 16384)
-                return;
-            byte op = data[0];
-            uint flowId = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(1, 4));
-            if (op == UdpFlowClose)
+            if (shutdown != null) return;
+            udpChannel = channel;
+            reaper = ReapIdleUdpFlowsAsync();
+            channel.onmessage += (_, protocol, data) =>
             {
-                CloseUdpFlow(flowId);
-                return;
-            }
-            if (op != UdpDatagramC2H || data.Length < 8) return;
-            int addrLen = data[5];
-            if (addrLen < 2 || addrLen > 64 || data.Length < 6 + addrLen + 2) return;
-            string host = Encoding.UTF8.GetString(data, 6, addrLen);
-            int port = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6 + addrLen, 2));
-            int payloadOffset = 6 + addrLen + 2;
-            int payloadLen = data.Length - payloadOffset;
-            if (payloadLen > MaxUdpPayload) return;
-            if (!ForwardTargetPolicy.IsAllowed(host, port, isUdp: true, out var targetIp) || targetIp == null) return;
-            byte[] payload = new byte[payloadLen];
-            if (payloadLen > 0) Buffer.BlockCopy(data, payloadOffset, payload, 0, payloadLen);
-            _ = Task.Run(() => ForwardUdpDatagramAsync(flowId, targetIp, port, payload));
-        };
-        channel.onclose += CloseAllUdp;
+                if (protocol == DataChannelPayloadProtocols.WebRTC_Binary) ReceiveUdp(data);
+            };
+            channel.onclose += () => CloseAll(udpFlows);
+        }
     }
 
-    private async Task HandleTcpOpenAsync(uint streamId, byte[] payload)
+    // 先通过共享策略，再允许具体宿主进一步收窄或确定链路本地接口，不能改写 IP。
+    private IPEndPoint? Target(string host, int port, bool udp)
     {
-        string host = "";
-        int port = 0;
-        try
-        {
-            using var doc = JsonDocument.Parse(payload);
-            var root = doc.RootElement;
-            host = root.TryGetProperty("host", out var h) ? h.GetString() ?? "" : "";
-            port = root.TryGetProperty("port", out var p) && p.TryGetInt32(out int pv) ? pv : 0;
-        }
-        catch (Exception)
-        {
-            await SendTcpFrameAsync(TcpOpenErr, streamId, Encoding.UTF8.GetBytes("invalid_target"));
-            return;
-        }
+        if (!ForwardTargetPolicy.IsAllowed(host, port, udp, out IPAddress? ip) || ip == null) return null;
+        IPAddress? result = restrict == null ? ip : restrict(ip, port, udp);
+        if (result == null || !ip.GetAddressBytes().AsSpan().SequenceEqual(result.GetAddressBytes())) return null;
+        return new IPEndPoint(result, port);
+    }
 
-        if (!ForwardTargetPolicy.IsAllowed(host, port, isUdp: false, out var ip) || ip == null)
+    private void ReceiveTcp(byte[] data)
+    {
+        if (stop.IsCancellationRequested || data.Length < 5) return;
+        uint id = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(1));
+        if (data[0] == TcpOpenReq)
         {
-            await SendTcpFrameAsync(TcpOpenErr, streamId, Encoding.UTF8.GetBytes("target_rejected"));
-            return;
-        }
-        if (tcpStreams.Count >= MaxTcpStreams || tcpStreams.ContainsKey(streamId))
-        {
-            await SendTcpFrameAsync(TcpOpenErr, streamId, Encoding.UTF8.GetBytes("limit_reached"));
-            return;
-        }
-
-        TcpClient? client = null;
-        try
-        {
-            client = new TcpClient(ip.AddressFamily) { NoDelay = true };
-            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            connectTimeout.CancelAfter(TimeSpan.FromSeconds(8));
-            await client.ConnectAsync(ip, port, connectTimeout.Token);
-            var state = new TcpStreamState(streamId, client, stop.Token);
-            if (!tcpStreams.TryAdd(streamId, state))
+            if (data.Length > 5 + MaxTcpPayload)
             {
-                state.Dispose();
-                await SendTcpFrameAsync(TcpOpenErr, streamId, Encoding.UTF8.GetBytes("duplicate_stream"));
+                rejections.Writer.TryWrite((id, "invalid_target"));
                 return;
             }
-            client = null;
-            await SendTcpFrameAsync(TcpOpenOk, streamId, ReadOnlyMemory<byte>.Empty);
-            _ = Task.Run(() => PumpTcpStreamAsync(state));
-        }
-        catch (Exception)
-        {
-            client?.Dispose();
-            await SendTcpFrameAsync(TcpOpenErr, streamId, Encoding.UTF8.GetBytes("connect_failed"));
-        }
-    }
-
-    private async Task PumpTcpStreamAsync(TcpStreamState state)
-    {
-        try
-        {
-            using var stream = state.Client.GetStream();
-            var toRemote = Task.Run(async () =>
-            {
-                var buffer = new byte[MaxTcpPayload];
-                try
-                {
-                    while (!state.Cancel.IsCancellationRequested)
-                    {
-                        int n = await stream.ReadAsync(buffer, state.Cancel.Token);
-                        if (n == 0) { await SendTcpFrameAsync(TcpFin, state.Id, ReadOnlyMemory<byte>.Empty); return; }
-                        await SendTcpFrameAsync(TcpData, state.Id, buffer.AsMemory(0, n));
-                    }
-                }
-                catch (Exception) { CloseTcpStream(state.Id, sendRst: true); }
-            });
-            var toLocal = Task.Run(async () =>
-            {
-                try
-                {
-                    await foreach (var chunk in state.Outbound.Reader.ReadAllAsync(state.Cancel.Token))
-                        await stream.WriteAsync(chunk, state.Cancel.Token);
-                    try { state.Client.Client.Shutdown(SocketShutdown.Send); } catch (Exception) { }
-                }
-                catch (Exception) { CloseTcpStream(state.Id, sendRst: true); }
-            });
-            await Task.WhenAll(toRemote, toLocal);
-        }
-        catch (Exception) { }
-        finally { CloseTcpStream(state.Id, sendRst: false); }
-    }
-
-    private async Task SendTcpFrameAsync(byte op, uint streamId, ReadOnlyMemory<byte> payload)
-    {
-        var ch = tcpChannel;
-        if (ch == null || stop.IsCancellationRequested) return;
-        var frame = new byte[5 + payload.Length];
-        frame[0] = op;
-        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(1, 4), streamId);
-        if (!payload.IsEmpty) payload.Span.CopyTo(frame.AsSpan(5));
-        try
-        {
-            await tcpSendGate.WaitAsync(stop.Token);
+            string? error;
             try
             {
-                long deadline = Environment.TickCount64 + 15000;
-                while (ch.bufferedAmount > 262144UL)
+                using JsonDocument doc = JsonDocument.Parse(data.AsMemory(5), new JsonDocumentOptions { AllowDuplicateProperties = false });
+                JsonElement root = doc.RootElement;
+                IPEndPoint? target = Target(root.GetProperty("host").GetString() ?? "", root.GetProperty("port").GetInt32(), false);
+                error = target == null ? "target_rejected" : ReserveTcp(id, target);
+            }
+            catch (Exception) { error = "invalid_target"; }
+            // 只保留有限个待发拒绝，不能为每个无效请求生成独立的等待任务。
+            if (error != null) rejections.Writer.TryWrite((id, error));
+            return;
+        }
+
+        lock (gate)
+        {
+            if (!tcpStreams.TryGetValue(id, out Flow? stream)) return;
+            switch (data[0])
+            {
+                // 空帧和超长 DATA 都走下方单流复位，可靠字节流不能丢掉其中一段后继续写入。
+                case TcpData when data.Length is > 5 and <= 5 + MaxTcpPayload:
+                    if (!stream.Queue.Writer.TryWrite(data.AsSpan(5).ToArray())) stream.Abort(reset: true);
+                    break;
+                case TcpFin when data.Length == 5:
+                    stream.Queue.Writer.TryComplete();
+                    break;
+                case TcpRst when data.Length == 5:
+                    stream.Abort();
+                    break;
+                default:
+                    stream.Abort(reset: true);
+                    break;
+            }
+        }
+    }
+
+    private string? ReserveTcp(uint id, IPEndPoint target)
+    {
+        lock (gate)
+        {
+            if (stop.IsCancellationRequested) return null;
+            if (tcpStreams.ContainsKey(id)) return "duplicate_stream";
+            if (tcpStreams.Count >= MaxTcpStreams) return "limit_reached";
+            // 连接中的流也占用名额。RST 可以在 ConnectAsync 完成前找到并取消它。
+            Flow flow = new(id, target, TcpQueueDepth, stop.Token);
+            tcpStreams.Add(id, flow);
+            flow.Work = Task.Run(() => RunTcpAsync(flow));
+            return null;
+        }
+    }
+
+    private async Task RunTcpAsync(Flow flow)
+    {
+        bool opened = false;
+        try
+        {
+            flow.Token.ThrowIfCancellationRequested();
+            using TcpClient client = new(flow.Target.AddressFamily) { NoDelay = true };
+            using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(flow.Token))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                await client.ConnectAsync(flow.Target, timeout.Token);
+            }
+            await SendTcpAsync(TcpOpenOk, flow.Id, default, flow.Token);
+            opened = true;
+            using NetworkStream stream = client.GetStream();
+            async Task ReadAsync()
+            {
+                byte[] buffer = new byte[MaxTcpPayload];
+                while (true)
                 {
-                    if (Environment.TickCount64 >= deadline || stop.IsCancellationRequested) return;
-                    await Task.Delay(1, stop.Token);
+                    int n = await stream.ReadAsync(buffer, flow.Token);
+                    await SendTcpAsync(n == 0 ? TcpFin : TcpData, flow.Id, buffer.AsMemory(0, n), flow.Token);
+                    if (n == 0) return;
                 }
-                if (ch.readyState != RTCDataChannelState.open) return;
-                ch.send(frame, 0, frame.Length);
             }
-            finally { tcpSendGate.Release(); }
-        }
-        catch (Exception) { }
-    }
-
-    private void CloseTcpStream(uint streamId, bool sendRst)
-    {
-        if (tcpStreams.TryRemove(streamId, out var state))
-        {
-            state.Dispose();
-            if (sendRst && !stop.IsCancellationRequested)
-                _ = SendTcpFrameAsync(TcpRst, streamId, ReadOnlyMemory<byte>.Empty);
-        }
-    }
-
-    private void CloseAllTcp()
-    {
-        foreach (var id in tcpStreams.Keys.ToArray()) CloseTcpStream(id, sendRst: false);
-    }
-
-    private async Task ForwardUdpDatagramAsync(uint flowId, IPAddress targetIp, int port, byte[] payload)
-    {
-        if (stop.IsCancellationRequested) return;
-        UdpFlowState? flow;
-        if (!udpFlows.TryGetValue(flowId, out flow))
-        {
-            if (udpFlows.Count >= MaxUdpFlows) return;
-            var udp = new UdpClient(targetIp.AddressFamily);
-            try { udp.EnableBroadcast = false; } catch (Exception) { }
-            var created = new UdpFlowState(flowId, udp, stop.Token);
-            if (!udpFlows.TryAdd(flowId, created))
+            async Task WriteAsync()
             {
-                created.Dispose();
-                if (!udpFlows.TryGetValue(flowId, out flow)) return;
+                await foreach (byte[] chunk in flow.Queue.Reader.ReadAllAsync(flow.Token))
+                    await stream.WriteAsync(chunk, flow.Token);
+                // FIN 只半关闭写端。目标可能等收到 EOF 后才返回响应。
+                client.Client.Shutdown(SocketShutdown.Send);
             }
-            else
-            {
-                flow = created;
-                _ = Task.Run(() => PumpUdpReceiveAsync(flow));
-            }
+            await Task.WhenAll(flow.PumpAsync(ReadAsync, true), flow.PumpAsync(WriteAsync, true));
         }
-        flow.Touch();
-        try { await flow.Udp.SendAsync(payload, new IPEndPoint(targetIp, port), flow.Cancel.Token); }
-        catch (Exception) { CloseUdpFlow(flowId); }
+        catch (Exception) when (flow.Token.IsCancellationRequested) { }
+        catch (Exception) { flow.Abort(reset: true); }
+        finally
+        {
+            if (flow.Reset && !stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await SendTcpAsync(opened ? TcpRst : TcpOpenErr, flow.Id,
+                        opened ? default : "connect_failed"u8.ToArray(), stop.Token);
+                }
+                catch (Exception) { /* 通道已不可写，该流仍必须归还名额。 */ }
+            }
+            Release(tcpStreams, flow);
+        }
     }
 
-    private async Task PumpUdpReceiveAsync(UdpFlowState flow)
+    private async Task SendRejectionsAsync()
     {
         try
         {
-            while (!flow.Cancel.IsCancellationRequested)
+            await foreach ((uint id, string code) in rejections.Reader.ReadAllAsync(stop.Token))
             {
-                var result = await flow.Udp.ReceiveAsync(flow.Cancel.Token);
-                flow.Touch();
-                if (result.Buffer.Length > MaxUdpPayload) continue;
-                var ch = udpChannel;
-                if (ch == null || ch.readyState != RTCDataChannelState.open || ch.bufferedAmount > 524288UL) continue;
-                var frame = new byte[5 + result.Buffer.Length];
-                frame[0] = UdpDatagramH2C;
-                BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(1, 4), flow.Id);
-                Buffer.BlockCopy(result.Buffer, 0, frame, 5, result.Buffer.Length);
-                await udpSendGate.WaitAsync(flow.Cancel.Token);
-                try
-                {
-                    if (ch.readyState == RTCDataChannelState.open && ch.bufferedAmount <= 524288UL)
-                        ch.send(frame, 0, frame.Length);
-                }
-                finally { udpSendGate.Release(); }
+                try { await SendTcpAsync(TcpOpenErr, id, Encoding.UTF8.GetBytes(code), stop.Token); }
+                catch (Exception) when (!stop.IsCancellationRequested) { }
             }
         }
-        catch (Exception) { }
-        finally { CloseUdpFlow(flow.Id); }
+        catch (Exception) when (stop.IsCancellationRequested) { }
+    }
+
+    private async Task SendTcpAsync(byte op, uint id, ReadOnlyMemory<byte> payload, CancellationToken cancel)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        await tcpSendGate.WaitAsync(timeout.Token);
+        try
+        {
+            RTCDataChannel channel = tcpChannel!;
+            while (channel.bufferedAmount > 262144UL) await Task.Delay(1, timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            if (channel.readyState != RTCDataChannelState.open) throw new IOException("forward_closed");
+            SendFrame(channel, op, id, payload.Span);
+        }
+        finally { tcpSendGate.Release(); }
+    }
+
+    private void ReceiveUdp(byte[] data)
+    {
+        if (stop.IsCancellationRequested || data.Length is < 5 or > 16384) return;
+        uint id = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(1));
+        if (data[0] == UdpFlowClose && data.Length == 5)
+        {
+            lock (gate) { if (udpFlows.TryGetValue(id, out Flow? old)) old.Abort(); }
+            return;
+        }
+        if (data[0] != UdpDatagramC2H || data.Length < 8) return;
+        int size = data[5], offset = 8 + size;
+        if (size is < 2 or > 64 || data.Length < offset || data.Length - offset > MaxUdpPayload) return;
+        string host = Encoding.UTF8.GetString(data, 6, size);
+        int port = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6 + size));
+        IPEndPoint? target;
+        try { target = Target(host, port, true); }
+        catch (Exception) { return; }
+        if (target == null) return;
+        lock (gate)
+        {
+            if (stop.IsCancellationRequested) return;
+            if (!udpFlows.TryGetValue(id, out Flow? flow))
+            {
+                if (udpFlows.Count >= MaxUdpFlows) return;
+                flow = new Flow(id, target, 8, stop.Token);
+                udpFlows.Add(id, flow);
+                flow.Work = Task.Run(() => RunUdpAsync(flow));
+            }
+            // 同一 flowId 不得改变回包目标。不为每个数据报创建独立任务。
+            if (flow.Target.Equals(target) && flow.Queue.Writer.TryWrite(data.AsSpan(offset).ToArray())) flow.Touch();
+        }
+    }
+
+    private async Task RunUdpAsync(Flow flow)
+    {
+        try
+        {
+            flow.Token.ThrowIfCancellationRequested();
+            using UdpClient udp = new(flow.Target.AddressFamily) { EnableBroadcast = false };
+            // 连接式 UDP 让内核只递交该目标的回包，用户态仍复核端点和长度。
+            udp.Connect(flow.Target);
+            async Task WriteAsync()
+            {
+                await foreach (byte[] packet in flow.Queue.Reader.ReadAllAsync(flow.Token))
+                    await udp.SendAsync(packet.AsMemory(), flow.Token);
+            }
+            async Task ReadAsync()
+            {
+                while (!flow.Token.IsCancellationRequested)
+                {
+                    UdpReceiveResult result = await udp.ReceiveAsync(flow.Token);
+                    if (!flow.Target.Equals(result.RemoteEndPoint) || result.Buffer.Length > MaxUdpPayload) continue;
+                    await udpSendGate.WaitAsync(flow.Token);
+                    try
+                    {
+                        RTCDataChannel channel = udpChannel!;
+                        if (channel.readyState != RTCDataChannelState.open || channel.bufferedAmount > 524288UL) continue;
+                        SendFrame(channel, UdpDatagramH2C, flow.Id, result.Buffer);
+                        flow.Touch();
+                    }
+                    finally { udpSendGate.Release(); }
+                }
+            }
+            await Task.WhenAll(flow.PumpAsync(WriteAsync, false), flow.PumpAsync(ReadAsync, false));
+        }
+        catch (Exception) { /* UDP 无 OPEN_ERR，目标不可用时只回收本流。 */ }
+        finally { Release(udpFlows, flow); }
+    }
+
+    private static void SendFrame(RTCDataChannel channel, byte op, uint id, ReadOnlySpan<byte> payload)
+    {
+        byte[] frame = new byte[5 + payload.Length];
+        frame[0] = op;
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(1), id);
+        payload.CopyTo(frame.AsSpan(5));
+        channel.send(frame, 0, frame.Length);
     }
 
     private async Task ReapIdleUdpFlowsAsync()
@@ -295,69 +306,77 @@ internal sealed class ForwardTunnelHost : IDisposable
             {
                 await Task.Delay(10000, stop.Token);
                 long now = Environment.TickCount64;
-                foreach (var kv in udpFlows)
+                lock (gate)
                 {
-                    if (now - kv.Value.LastActiveMs > UdpIdleMs) CloseUdpFlow(kv.Key);
+                    foreach (Flow flow in udpFlows.Values.ToArray())
+                        if (now - flow.LastActiveMs > UdpIdleMs) flow.Abort();
                 }
             }
         }
-        catch (Exception) { }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    private void CloseUdpFlow(uint flowId)
+    private void Release(Dictionary<uint, Flow> table, Flow flow)
     {
-        if (udpFlows.TryRemove(flowId, out var flow)) flow.Dispose();
+        // 仅该任务负责从表中移除自己。释放前 ID 一直被占用，旧任务不会删除同号新流。
+        lock (gate) { table.Remove(flow.Id); }
+        flow.Dispose();
     }
 
-    private void CloseAllUdp()
+    private void CloseAll(Dictionary<uint, Flow> table)
     {
-        foreach (var id in udpFlows.Keys.ToArray()) CloseUdpFlow(id);
+        lock (gate) { foreach (Flow flow in table.Values.ToArray()) flow.Abort(); }
     }
 
-    public void Dispose()
+    internal Task StopAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        stop.Cancel();
-        CloseAllTcp();
-        CloseAllUdp();
-        try { udpReaper?.Wait(500); } catch (Exception) { }
-        stop.Dispose();
-        tcpSendGate.Dispose();
-        udpSendGate.Dispose();
-    }
-
-    private sealed class TcpStreamState(uint id, TcpClient client, CancellationToken parent) : IDisposable
-    {
-        internal readonly uint Id = id;
-        internal readonly TcpClient Client = client;
-        internal readonly CancellationTokenSource Cancel = CancellationTokenSource.CreateLinkedTokenSource(parent);
-        internal readonly Channel<byte[]> Outbound = System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(TcpQueueDepth) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
-        private int disposed;
-        public void Dispose()
+        lock (gate)
         {
-            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-            try { Cancel.Cancel(); } catch (Exception) { }
-            Outbound.Writer.TryComplete();
-            try { Client.Dispose(); } catch (Exception) { }
-            Cancel.Dispose();
+            if (shutdown != null) return shutdown;
+            List<Task> tasks = tcpStreams.Values.Concat(udpFlows.Values).Select(flow => flow.Work).ToList();
+            if (errors != null) tasks.Add(errors);
+            if (reaper != null) tasks.Add(reaper);
+            stop.Cancel();
+            rejections.Writer.TryComplete();
+            shutdown = FinishAsync(tasks);
+            return shutdown;
         }
     }
 
-    private sealed class UdpFlowState(uint id, UdpClient udp, CancellationToken parent) : IDisposable
+    private async Task FinishAsync(List<Task> tasks)
     {
-        internal readonly uint Id = id;
-        internal readonly UdpClient Udp = udp;
-        internal readonly CancellationTokenSource Cancel = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        try { await Task.WhenAll(tasks); }
+        finally { tcpSendGate.Dispose(); udpSendGate.Dispose(); stop.Dispose(); }
+    }
+
+    public void Dispose() => _ = StopAsync();
+
+    private sealed class Flow(uint id, IPEndPoint target, int depth, CancellationToken parent) : IDisposable
+    {
+        private readonly CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        private int reason;
         private long lastActive = Environment.TickCount64;
-        private int disposed;
+        internal readonly uint Id = id;
+        internal readonly IPEndPoint Target = target;
+        internal Task Work = Task.CompletedTask;
+        internal readonly Channel<byte[]> Queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(depth)
+            { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
         internal long LastActiveMs => Volatile.Read(ref lastActive);
         internal void Touch() => Volatile.Write(ref lastActive, Environment.TickCount64);
-        public void Dispose()
+        internal CancellationToken Token => cancel.Token;
+        internal bool Reset => Volatile.Read(ref reason) == 2;
+        internal void Abort(bool reset = false)
         {
-            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-            try { Cancel.Cancel(); } catch (Exception) { }
-            try { Udp.Dispose(); } catch (Exception) { }
-            Cancel.Dispose();
+            if (Interlocked.CompareExchange(ref reason, reset ? 2 : 1, 0) != 0) return;
+            Queue.Writer.TryComplete();
+            cancel.Cancel();
         }
+
+        internal async Task PumpAsync(Func<Task> pump, bool reset)
+        {
+            try { await pump(); }
+            catch (Exception) { Abort(reset); }
+        }
+        public void Dispose() => cancel.Dispose();
     }
 }

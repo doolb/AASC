@@ -565,6 +565,7 @@ public sealed partial class UnifiedActivity
     private void StartPortForwardActivity(RelayAccountProfile profile, RelayDevice host, RelayGatewayInfo gateway)
     {
         var intent = new Intent(this, typeof(PortForwardActivity));
+        intent.PutExtra("controllerId", profile.DeviceId);
         intent.PutExtra("hostName", host.Name);
         intent.PutExtra("relayUrl", profile.RelayUrl);
         intent.PutExtra("relayPin", profile.RelayPin);

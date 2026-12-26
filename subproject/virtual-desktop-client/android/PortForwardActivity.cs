@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Net;
-using System.Security.Cryptography.X509Certificates;
+using Android.Content;
 using Android.App;
 using Android.Content.PM;
 using Android.Graphics;
@@ -11,8 +11,8 @@ using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient.Android;
 
-/// <summary>轻量公网仅端口转发页面（无画面、无音频、不占用宿主桌面音视频租约），支持 TCP/UDP 转发至宿主机本机及宿主机局域网私网 IP。</summary>
-[Activity(Label = "公网端口转发", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden, Theme = "@android:style/Theme.DeviceDefault.Light.NoActionBar")]
+/// <summary>局域网与公网仅端口转发页面（无画面、无音频、不占用宿主桌面音视频租约），支持 TCP/UDP 转发至宿主机本机及宿主机局域网私网 IP。</summary>
+[Activity(Label = "端口转发", Exported = false, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden, Theme = "@android:style/Theme.DeviceDefault.Light.NoActionBar")]
 public sealed class PortForwardActivity : Activity
 {
     private NativeUi ui = null!;
@@ -23,8 +23,11 @@ public sealed class PortForwardActivity : Activity
     private EditText nameInput = null!, localPortInput = null!, remoteHostInput = null!, remotePortInput = null!;
     private Switch udpSwitch = null!, bindAllSwitch = null!;
     private LinearLayout rulesBox = null!;
-    private OriginalTunnelClient? tunnel;
-    private X509Certificate2? cert;
+    private ForwardOnlyConnection? connection;
+    private OriginalTunnelClient? tunnel => connection?.Tunnel;
+    private bool lanMode;
+    private EditText lanAddress = null!, lanPort = null!, lanPin = null!, lanHost = null!;
+    private Switch lanUseDirectory = null!;
     private CancellationTokenSource? connectCts;
     private Handler? handler;
     private bool destroyed;
@@ -41,6 +44,7 @@ public sealed class PortForwardActivity : Activity
         rules = store.Load();
         handler = new Handler(Looper.MainLooper!);
 
+        lanMode = Intent?.GetBooleanExtra("lanForward", false) == true;
         hostName = Intent?.GetStringExtra("hostName") ?? "公网电脑";
         relayUrl = Intent?.GetStringExtra("relayUrl") ?? "";
         relayPin = Intent?.GetStringExtra("relayPin") ?? "ca";
@@ -58,8 +62,9 @@ public sealed class PortForwardActivity : Activity
         scroll.AddView(root);
 
         var header = ui.Card(root);
-        header.AddView(ui.Text($"公网端口转发（无画面）· {hostName}", 20));
-        statusView = ui.Text("准备建立轻量端口转发隧道…", 13, "#66758C");
+        header.AddView(ui.Text(lanMode ? "局域网端口转发" : $"公网端口转发（无画面）· {hostName}", 20));
+        if (lanMode) BuildLanForm(header);
+        statusView = ui.Text(lanMode ? "连接后，下方已启用的规则会在本机开始监听。" : "准备建立轻量端口转发隧道…", 13, "#66758C");
         header.AddView(statusView);
         routeView = ui.Text("路径：未连接", 12, ClientUi.Brand);
         header.AddView(routeView);
@@ -96,7 +101,7 @@ public sealed class PortForwardActivity : Activity
         SetContentView(scroll);
         RenderRules();
         ScheduleMetricsTick();
-        _ = ConnectAsync();
+        if (!lanMode) _ = ConnectAsync();
     }
 
     private void ScheduleMetricsTick()
@@ -197,103 +202,140 @@ public sealed class PortForwardActivity : Activity
         return (bytes / (1024d * 1024d)).ToString("F2", CultureInfo.InvariantCulture) + " MiB";
     }
 
-    private async Task ConnectAsync()
+    private RelayAccountStore Store(string name) => new(System.IO.Path.Combine(FilesDir!.AbsolutePath, name));
+
+    private void BuildLanForm(LinearLayout header)
     {
-        if (tunnel != null || connectCts != null || destroyed) return;
-        connectBtn.Enabled = false;
-        disconnectBtn.Enabled = true;
-        statusView.Text = $"正在连接「{hostName}」轻量端口转发隧道…";
-        var cts = new CancellationTokenSource();
-        connectCts = cts;
-        X509Certificate2? loadedCert = null;
+        lanAddress = ui.Field(header, "宿主私网 IP", Intent?.GetStringExtra("lanAddress") ?? "");
+        lanPort = ui.Field(header, "网关端口", "38961");
+        lanPort.InputType = global::Android.Text.InputTypes.ClassNumber;
+        lanPin = ui.Field(header, "宿主网关 SHA-256 指纹（vd-server status）");
+        lanUseDirectory = new Switch(this) { Text = "使用已绑定的 Relay 账号授权" };
+        lanUseDirectory.SetTextColor(Color.ParseColor(ClientUi.Ink));
+        header.AddView(lanUseDirectory);
+
+        LinearLayout offline = ui.Column(), directory = ui.Column();
+        header.AddView(offline);
+        header.AddView(directory);
+        directory.Visibility = ViewStates.Gone;
+        lanHost = ui.Field(directory, "宿主 ID（同一目录的 64 位指纹）");
+        offline.AddView(ui.Text("离线模式下，请先把此控制端指纹加入宿主的 lan-trust 名单。", 12, "#66758C"));
         try
         {
-            var relayStore = new RelayAccountStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "relay-identity"));
-            (loadedCert, _) = relayStore.EnsureCertificate();
-            var settings = TunnelSettings.Parse(IPAddress.Loopback, true,
-                gatewayName, gatewayPort.ToString(CultureInfo.InvariantCulture),
-                gatewayFingerprint, relayUrl, relayPin, relayHostId, stunUrl);
-            var options = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, loadedCert,
-                settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
+            string pin = ForwardOnlyRequest.OfflineFingerprint(Store("lan-forward-identity"));
+            TextView label = ui.Text(pin, 13);
+            label.SetTextIsSelectable(true);
+            offline.AddView(label);
+            offline.AddView(ui.Button("复制控制端指纹", () =>
             {
-                AllowTurn = allowTurn,
-                EnableForward = true,
-                ForwardOnly = true,
-                Progress = msg => RunOnUiThread(() => { if (!destroyed && ReferenceEquals(connectCts, cts)) statusView.Text = msg; }),
-                Diagnostic = msg => global::Android.Util.Log.Info("VDClient", "[ForwardOnly] " + msg)
-            };
-            var created = await Task.Run(() => OriginalTunnelClient.ConnectAsync(options, err =>
-            {
-                RunOnUiThread(() => { if (!destroyed) _ = DisconnectAsync("转发连接断开：" + err.GetBaseException().Message); });
-            }, cts.Token));
-            if (destroyed || cts.IsCancellationRequested)
+                try
+                {
+                    var clipboard = (ClipboardManager?)GetSystemService(ClipboardService);
+                    if (clipboard == null) throw new InvalidOperationException();
+                    clipboard.PrimaryClip = ClipData.NewPlainText("VD LAN", pin);
+                    statusView.Text = "已复制控制端指纹";
+                }
+                catch (Exception) { statusView.Text = "剪贴板不可用，请手动复制指纹"; }
+            }));
+        }
+        catch (Exception error) { offline.AddView(ui.Text(error.Message, 12, "#C62828")); }
+        lanUseDirectory.CheckedChange += (_, _) =>
+        {
+            offline.Visibility = lanUseDirectory.Checked ? ViewStates.Gone : ViewStates.Visible;
+            directory.Visibility = lanUseDirectory.Checked ? ViewStates.Visible : ViewStates.Gone;
+        };
+    }
+
+    private ForwardOnlyRequest Snapshot()
+    {
+        RelayAccountStore relay = Store("relay-identity");
+        if (lanMode)
+        {
+            ForwardOnlyRequest request = ForwardOnlyRequest.Lan(lanAddress.Text, lanPort.Text, lanPin.Text,
+                Store("lan-forward-identity"), relay, lanUseDirectory.Checked, lanHost.Text);
+            hostName = request.Settings.Gateway.Authority;
+            return request;
+        }
+        TunnelSettings settings = TunnelSettings.Parse(IPAddress.Loopback, true, gatewayName,
+            gatewayPort.ToString(CultureInfo.InvariantCulture), gatewayFingerprint, relayUrl, relayPin, relayHostId, stunUrl);
+        return new(settings, relay, Intent?.GetStringExtra("controllerId") ?? "", allowTurn);
+    }
+
+    private void SetConnecting(bool active)
+    {
+        connectBtn.Enabled = !active;
+        disconnectBtn.Enabled = active;
+        if (!lanMode) return;
+        lanAddress.Enabled = lanPort.Enabled = lanPin.Enabled = lanUseDirectory.Enabled = lanHost.Enabled = !active;
+    }
+
+    private async Task ConnectAsync()
+    {
+        if (connectCts != null || destroyed) return;
+        CancellationTokenSource attempt = new();
+        connectCts = attempt;
+        CancellationToken token = attempt.Token;
+        SetConnecting(true);
+        try
+        {
+            ForwardOnlyRequest request = Snapshot();
+            statusView.Text = $"正在连接「{hostName}」…";
+            ForwardOnlyConnection created = await Task.Run(() => ForwardOnlyConnection.ConnectAsync(request,
+                message => RunOnUiThread(() =>
+                {
+                    if (!destroyed && connectCts == attempt && connection == null) statusView.Text = message;
+                }),
+                error => RunOnUiThread(() =>
+                {
+                    if (!destroyed && connectCts == attempt) _ = DisconnectAsync("转发连接断开，" + error.GetBaseException().Message);
+                }), token), token);
+            if (destroyed || connectCts != attempt)
             {
                 await created.DisposeAsync();
-                loadedCert.Dispose();
                 return;
             }
-            tunnel = created;
-            cert = loadedCert;
-            loadedCert = null;
-            if (created.PortForward != null)
+            connection = created;
+            if (created.Tunnel.PortForward is { } manager)
             {
-                created.PortForward.Changed = () => RunOnUiThread(() => { if (!destroyed) RenderRules(); });
-                created.PortForward.ApplyRules(rules);
+                manager.Changed = () => RunOnUiThread(() => { if (!destroyed && connectCts == attempt) RenderRules(); });
+                manager.ApplyRules(rules);
             }
-            statusView.Text = $"已连接「{hostName}」轻量端口转发隧道";
-            routeView.Text = $"路径：{created.PathLabel}";
-            RenderRules();
+            statusView.Text = $"已连接「{hostName}」";
+            UpdateHeaderAndRules();
         }
-        catch (System.OperationCanceledException) when (cts.IsCancellationRequested) { loadedCert?.Dispose(); }
-        catch (Exception ex)
+        catch (Exception error)
         {
-            loadedCert?.Dispose();
-            statusView.Text = "连接失败：" + ex.GetBaseException().Message;
-            routeView.Text = "路径：未连接";
-            connectBtn.Enabled = true;
-            disconnectBtn.Enabled = false;
-        }
-        finally
-        {
-            if (ReferenceEquals(connectCts, cts)) connectCts = null;
-            cts.Dispose();
+            if (!destroyed && connectCts == attempt)
+                await DisconnectAsync("连接失败，" + error.GetBaseException().Message);
         }
     }
 
     private async Task DisconnectAsync(string reason)
     {
-        connectCts?.Cancel();
-        var current = tunnel;
-        tunnel = null;
-        var ownedCert = cert;
-        cert = null;
+        // 先解除此次尝试的所有权，页面退出或重连时迟到的回调只能丢弃自己的结果。
+        CancellationTokenSource? previous = connectCts;
+        connectCts = null;
+        ForwardOnlyConnection? current = connection;
+        connection = null;
+        if (current?.Tunnel.PortForward is { } manager) manager.Changed = null;
+        previous?.Cancel();
+        previous?.Dispose();
         if (current != null)
         {
-            if (current.PortForward != null) current.PortForward.Changed = null;
             try { await current.DisposeAsync(); } catch (Exception) { }
         }
-        ownedCert?.Dispose();
-        if (!destroyed)
-        {
-            statusView.Text = reason;
-            routeView.Text = "路径：未连接";
-            connectBtn.Enabled = true;
-            disconnectBtn.Enabled = false;
-            RenderRules();
-        }
+        if (destroyed || connectCts != null) return;
+        statusView.Text = reason;
+        routeView.Text = "路径：未连接";
+        SetConnecting(false);
+        RenderRules();
     }
 
     protected override void OnDestroy()
     {
         destroyed = true;
         handler?.RemoveCallbacksAndMessages(null);
-        connectCts?.Cancel();
-        var current = tunnel;
-        tunnel = null;
-        var ownedCert = cert;
-        cert = null;
-        if (current != null) _ = Task.Run(async () => { try { await current.DisposeAsync(); } catch (Exception) { } finally { ownedCert?.Dispose(); } });
-        else ownedCert?.Dispose();
+        _ = DisconnectAsync("");
         base.OnDestroy();
     }
 }

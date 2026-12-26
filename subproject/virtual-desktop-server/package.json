@@ -1,0 +1,18 @@
+{
+  "name": "aasc-virtual-desktop-server",
+  "private": true,
+  "description": "Linux 仅端口转发宿主",
+  "scripts": {
+    "restore": "dotnet restore tests/ServerTests/ServerTests.csproj",
+    "build": "dotnet build src/Server/VirtualDesktop.Server.csproj -c Release",
+    "start": "dotnet run --project src/Server/VirtualDesktop.Server.csproj -c Release --",
+    "test": "dotnet run --project tests/ServerTests/ServerTests.csproj -c Release --",
+    "test:isolated": "sh scripts/test-isolated.sh",
+    "test:ipv6": "sh scripts/test-isolated.sh --ipv6 --lan",
+    "test:turn-fallback": "sh scripts/test-isolated.sh --turn-fallback",
+    "test:turn-tcp": "sh scripts/test-isolated.sh --turn-tcp",
+    "test:limits": "sh scripts/test-isolated.sh --lan --limits",
+    "test:load": "npm test -- --load",
+    "publish:linux": "sh scripts/publish-linux.sh"
+  }
+}

@@ -27,6 +27,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
     private readonly SemaphoreSlim signal=new(1,1);
     private readonly int pluginPort;
     private readonly bool enableForward,forwardOnly;
+    private readonly Func<IPAddress,int,bool,IPAddress?>? restrictTarget;
     private ForwardTunnelHost? forwardHost;
     private Channel<byte[]>? pluginInbound;
     private CancellationTokenSource? pluginCancel;
@@ -37,12 +38,13 @@ internal sealed class OriginalTunnelPeer : IDisposable
     private int failed,disposed,sctpTuned;
     public bool Failed=>Volatile.Read(ref failed)!=0;
 
-    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
-        : this(bind,port,stun,reply,stop,null,0,turn,pluginPort,enableForward,forwardOnly) { }
+    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false,Func<IPAddress,int,bool,IPAddress?>? restrictTarget=null)
+        : this(bind,port,stun,reply,stop,null,0,turn,pluginPort,enableForward,forwardOnly,restrictTarget) { }
 
     // 测试使用本机临时端口，正式进程只使用原协议固定目标。
-    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,Dictionary<OriginalChannel,int>? testPorts,int discoveryPort,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
+    internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,Dictionary<OriginalChannel,int>? testPorts,int discoveryPort,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false,Func<IPAddress,int,bool,IPAddress?>? restrictTarget=null)
     {
+        this.restrictTarget=restrictTarget;
         this.stop=stop;this.reply=reply;this.pluginPort=pluginPort;this.enableForward=enableForward||forwardOnly;this.forwardOnly=forwardOnly;
         var config=new RTCConfiguration{X_BindAddress=bind};
         if(!string.IsNullOrEmpty(stun))config.iceServers=new List<RTCIceServer>{new(){urls=stun}};
@@ -90,7 +92,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
                     }
                     // 协商启用端口转发时，附加可靠有序 ForwardTcp 与不可靠无序 ForwardUdp（避免队头阻塞）。
                     if(enableForward) {
-                        forwardHost=new ForwardTunnelHost(stop.Token);
+                        forwardHost=new ForwardTunnelHost(stop.Token,restrictTarget);
                         var fwdTcp=await peer.createDataChannel("ForwardTcp",new RTCDataChannelInit{ordered=true});
                         forwardHost.AttachTcp(fwdTcp);
                         var fwdUdp=await peer.createDataChannel("ForwardUdp",new RTCDataChannelInit{ordered=false,maxRetransmits=0});
@@ -342,7 +344,9 @@ internal sealed class OriginalTunnelPeer : IDisposable
     {
         Dispose();Task[] pending;lock(gate)pending=readers.ToArray();
         try{await Task.WhenAll(pending);}catch(Exception){}
+        if(forwardHost!=null)await forwardHost.StopAsync();
         if(tunnel!=null)try{await tunnel.StopAsync();}catch(Exception){}
+        peer.Dispose();
     }
     public void Dispose()
     {

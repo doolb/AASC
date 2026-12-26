@@ -1,5 +1,11 @@
 # 变更记录
 
+### 仅端口转发
+
+- ✅ [2026-12-26] WPF 与 Android 新增独立局域网入口，可使用离线证书或已绑定目录账号访问 Linux 宿主。
+  - 新增 `src/Shared/ForwardOnlyConnection.cs`，更新 `OriginalTunnelClient.cs`、`RelayDirectoryClient.cs`、`NativeVideoWindow.xaml` 及其转发与公网逻辑、`PortForwardActivity.cs`、`UnifiedActivity` 及两个项目引用。复用现有规则与公网路由。
+  - WPF Release、Android Debug 编译及 APK 签名验证通过。共享连接通过无公网私网回归，界面实机测试另列[待办](todo.md)。
+
 ### 公网目标、视频与剪贴板
 
 - ✅ [2026-12-26] 刷新按 ID 恢复选中行，独立子窗口隔离旧画面。连接中的标题、工作台状态和徽章来自会话快照。日志只附设备名掩码、ID 前八位和随机短会话号。未允许中转时仅对已认证的 ICE 超时重试一次，超时不会自动启用 TURN。无视频但有截图权限时可手动查看静态截图，静态模式释放输入。

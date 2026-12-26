@@ -258,3 +258,17 @@ OriginalTunnelPeer 与 OriginalProtocolBridge 低延迟参数 =
       op=3 CLOSE 主动回收 flowId
     异常隔离：ForwardTcp / ForwardUdp 内部异常绝不调用主隧道 Fail()
 ```
+
+## 2026-12-26 · Linux 宿主进程内复用
+
+```text
+网关 → 将严格 HTTP 升级校验提取为共享方法，现有 CLI 继续验证 Host、Origin 及请求头
+反向代理 → 导出可传取消令牌、证书与就绪回调的运行方法，原 CLI 参数不变
+若调用方启用控制心跳 → /rendezvous/host 空闲 20 秒发 PING，10 秒无 PONG 结束路由并重连。旧 CLI 保留原行为
+授权 → 调用方传入宿主身份并显式等待 watch，未连接直接失败。原 CLI 仍按配置选择 watch 或续验
+轻量 Peer → 可选注入本机目标限制，必须先通过 ForwardTargetPolicy
+TCP OPEN → 原子预留含建连中的名额，连接成功先发 OPEN_OK，背压超时终止对应流
+TCP 非法帧 → 头不足时丢弃，超长 OPEN 拒绝，已有流超长 DATA 只重置该流，避免可靠载荷截断
+UDP 数据报 → 逐包校验，按 flowId 固定目标和回包来源，限制并发与队列
+停止 → 取消在途工作、关闭转发 socket、等待回收，保留原厂会话隔离
+```

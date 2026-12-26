@@ -1,5 +1,12 @@
 # 变更记录
 
+### 原协议转发与 Linux 复用
+
+- ✅ [2026-12-26] 将端口转发和网关公共逻辑提供给 [Linux 宿主](../../virtual-desktop-server/docs/design/linux-server-forward.md)，保留 BrowserMedia 命令行。
+  - 从 `OriginalTlsGateway.cs`、`RelayHostSetup.cs` 提取 `OriginalWebSocket.cs`、`RelayHostIdentity.cs`。更新 `OriginalReverseAgent.cs`、`OriginalAuthorization.cs`、`OriginalConnectionGrant.cs` 的进程内使用方式。
+  - `OriginalTunnelPeer.cs` 和 `ForwardTunnelHost.cs` 增加可选的本机策略收窄、连接预留、有界队列、UDP 固定目标和取消回收。空或超长 TCP DATA 会重置出错的流。
+  - BrowserMedia Release 构建无警告。原五通道工作组件与 Phase 4B 的桌面、轻量转发、剪贴板互操作回归通过。
+
 ### 原协议桌面串流和一体安装器
 
 - ✅ [2026-12-26] 修复主桌面帧序号代理遗漏原厂 NVENC 尺寸通知，导致已连通、有音频却没有视频首包的问题。

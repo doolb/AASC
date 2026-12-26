@@ -124,3 +124,14 @@ Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视
 - **纯 APK 管理员控制台、普通用户扫码注册与本机 2FA 验证器**：
   - 共享模块新增 RFC 4648/6238 `TotpUtility`（密钥缓冲即时清零）与 `RelayRegisterInviteUri`（`aasc-register-invite://v1?...`），`RelayAccountProfile` 可选在本机私密目录保存 `TotpSecret`。
   - Android「连接公网」页未绑定时支持扫描管理员一次性注册邀请二维码一步完成建号、本机 2FA 保存、展示一次性恢复码与设备绑定（已绑定设备误扫邀请码直接拦截提示）；已绑定后内置 30 秒倒计时本机 2FA 动态码卡片（后台自动暂停计时，复制敏感密钥/恢复码设置 Android 13+ `IS_SENSITIVE` 标记）；当 `account.profile` 返回 `isAdmin == true` 时动态展示管理员控制台，支持签发/撤销注册邀请二维码及启停普通用户账号。
+
+## 仅端口转发直连 Linux 宿主
+
+WPF 的“局域网转发”和 Android 首页的“局域网端口转发”允许没有公网账号的用户与[Linux 宿主](../../../virtual-desktop-server/docs/design/linux-server-forward.md)配对。两端共用 `ForwardOnlyRequest` 构造连接参数，选择私网或回环 IP、端口及固定网关指纹。授权方式由宿主设置，控制端需要选择相同的方式。
+
+- 默认使用独立离线控制证书。页面可复制其 SHA-256 指纹，供管理员在宿主本机添加或删除授权。打开此页面不自动扫码或请求目录。
+- 目录授权使用已绑定的控制证书并指定宿主 ID。向同源目录申请双凭证，认证失败或目录不可用时终止，不切换身份。
+- 局域网仅转发关闭信令代理和外部 STUN、TURN。公网入口沿用设备选择、指纹核对和经授权的 TURN 回退。两者复用原有本地规则，连接前应核对目标属于本次选择的主机。
+- 连接按钮保存操作快照。取消或退出时，旧操作即使延迟完成也会释放自己的连接。独立轻量会话只等待 Discovery 就绪帧及两个转发通道，不创建桌面、音频或插件会话。
+
+[实施任务与兼容性要求](../../../virtual-desktop-server/docs/task/2026-12-26_Linux宿主一期端口转发.md) · [共享自测](../../../virtual-desktop-server/docs/self-test.md)

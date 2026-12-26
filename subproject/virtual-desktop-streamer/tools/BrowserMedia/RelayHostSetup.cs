@@ -75,15 +75,7 @@ internal static class RelayHostSetup
     /// <summary>校验 Relay 下发的只读授权公钥 PEM（RSA 2048–4096 SPKI）并原子写入宿主机数据目录。</summary>
     internal static string WriteValidatedGrantPubPem(string dir, string pem)
     {
-        string text = (pem ?? "").Trim();
-        if (text.Length is < 200 or > 4096 ||
-            !text.StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal) ||
-            !text.EndsWith("-----END PUBLIC KEY-----", StringComparison.Ordinal))
-            throw new InvalidDataException("服务端返回的授权公钥 PEM 格式无效");
-        using var rsa = RSA.Create();
-        rsa.ImportFromPem(text);
-        if (rsa.KeySize is < 2048 or > 4096)
-            throw new InvalidDataException("服务端返回的授权公钥长度不在安全范围内");
+        string text = RelayHostIdentity.ValidatePublicKey(pem);
         string fullDir = Path.GetFullPath(dir);
         Directory.CreateDirectory(fullDir);
         string target = Path.Combine(fullDir, "grant.pub.pem");
@@ -155,19 +147,7 @@ internal static class RelayHostSetup
 
     private static (X509Certificate2 Cert, string Fingerprint) CreateSelfSignedPfx(string pfxPath, string password, string subject, string? sanDns)
     {
-        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var req = new CertificateRequest(subject, ecdsa, HashAlgorithmName.SHA256);
-        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
-        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
-        if (!string.IsNullOrEmpty(sanDns))
-        {
-            var san = new SubjectAlternativeNameBuilder();
-            san.AddDnsName(sanDns);
-            req.CertificateExtensions.Add(san.Build());
-        }
-        var now = DateTimeOffset.UtcNow;
-        using var cert = req.CreateSelfSigned(now.AddMinutes(-5), now.AddYears(10));
-        byte[] pfx = cert.Export(X509ContentType.Pfx, password);
+        byte[] pfx = RelayHostIdentity.CreatePkcs12(password, subject, sanDns);
         WritePrivate(pfxPath, pfx);
         var loaded = X509CertificateLoader.LoadPkcs12(pfx, password, RelayDirectoryClient.TlsKeyStorageFlags);
         string fp = Convert.ToHexString(SHA256.HashData(loaded.RawData)).ToLowerInvariant();

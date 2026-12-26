@@ -373,3 +373,18 @@ Android DirectSession 真实错误透出 =
 离线探针(mode=off) → LocalVideoReplay 投喂 fMP4 → NativePlayback → CreateVideoProcessorEnumerator
 若 Wine 跟踪记录 stub 且返回 E_NOTIMPL → 记为本机呈现接口不可用，不推断公网状态
 ```
+
+## 2026-12-26 · 仅转发 LAN 入口
+
+```text
+WPF 导航栏或 Android 首页打开局域网仅转发入口 → 不进入公网刷新或入网流程
+  静态模式通过 lan-forward-identity 保存独立控制证书，可在无公网账号时复制其指纹
+  目录模式从 relay-identity 只读加载当前绑定，校验设备 ID 匹配，缺少时提示先绑定
+仅接受私网或回环 IP、端口、固定网关证书指纹，关闭 TURN、清空 STUN
+  离线 → Relay=null，HostId 为空，ReverseRelay=false，期望 gateway.ready
+  目录授权 → 使用已绑定的同源目录、设备证书和指定宿主 ID，ReverseRelay=false
+  已有公网入口 → 使用原来的设备选择和指纹检查，ReverseRelay=true
+共享 ForwardOnlyConnection 按快照调用 OriginalTunnelClient(EnableForward=true, ForwardOnly=true)
+  直连仅转发时明确关闭 WSS 系统代理，取消时丢弃旧尝试的连接结果
+  就绪后加载本地规则，断开时释放监听、证书和关联任务，禁止过期异步回调影响新会话
+```

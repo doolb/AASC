@@ -1,5 +1,12 @@
 # 自测
 
+## 2026-12-26 · Linux 复用后的共享组件回归
+
+- `npm --prefix subproject/virtual-desktop-streamer run build:browser-media -- --no-restore` 通过，Release 构建 0 警告、0 错误。
+- `npm --prefix subproject/virtual-desktop-relay run test:udp:original-worker` 通过。验证原五通道、双向数据、TCP FIN，以及对错误帧、重复 Bootstrap 和非法通道的拒绝。
+- [OriginalPluginInterop 与复现命令](../../virtual-desktop-server/docs/self-test.md)的 `--port-forward-test` 通过。真实 Node Relay 和 BrowserMedia 拒绝无转发权限请求，在媒体占用时成功开轻量会话，完成多流 TCP、UDP、普通桌面并行插件和双向剪贴板文件回归。
+- `npm --prefix subproject/virtual-desktop-server run test:limits` 验证共用 `ForwardTunnelHost` 的 64/128 配额、不读目标积压时的单流复位、邻流双向收发、UDP 固定回包来源与空闲清理。Windows 物理机与公网弱网仍需现场验证。
+
 <a id="nvenc-20261226"></a>
 ## 2026-12-26 · 主桌面 NVENC 首包故障对照
 

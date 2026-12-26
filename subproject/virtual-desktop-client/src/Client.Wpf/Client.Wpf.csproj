@@ -36,6 +36,7 @@
     <Compile Include="../Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
     <Compile Include="../Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
     <Compile Include="../Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />
+    <Compile Include="../Shared/ForwardOnlyConnection.cs" Link="ForwardOnlyConnection.cs" />
     <Compile Include="../Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
     <Compile Include="../Shared/VideoTransport.cs" Link="VideoTransport.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />

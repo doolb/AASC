@@ -60,6 +60,13 @@ public sealed partial class UnifiedActivity : Activity
         address=ui.Field(form,"宿主地址",preferences.GetString("address","192.168.1.101")!);port=ui.Field(form,"插件端口",preferences.GetString("port","38960")!);port.InputType=global::Android.Text.InputTypes.ClassNumber;
         token=ui.Field(form,"连接令牌",secret:true);form.AddView(ui.Text("令牌仅用于插件连接，不保存到设备记录。",12,"#66758C"));
         connect=ui.Button("连接音频与控制",()=>_ = ConnectAsync(),true);form.AddView(connect);
+        // 局域网直连无需进入公网页，也不触发设备列表刷新或扫码申请。
+        form.AddView(ui.Button("局域网端口转发",()=>{
+            var intent=new Intent(this,typeof(PortForwardActivity));
+            intent.PutExtra("lanForward",true);
+            intent.PutExtra("lanAddress",address.Text?.Trim());
+            StartActivity(intent);
+        }));
         var advanced=ui.Card(home);advanced.AddView(ui.Text("原生视频与唤醒",20));account=ui.Field(advanced,"原厂账号（原协议视频）",preferences.GetString("account","")!);advanced.AddView(ui.Text("账号用于原协议视频。使用反向 Relay 时可留空宿主地址，进入聚合设置后选择。",12,"#66758C"));advanced.AddView(ui.Button("开始原生视频",()=>_ = OpenVideoAsync()));advanced.AddView(ui.Button("开始 UDP 聚合视频",()=>_ = OpenVideoAsync(true)));mac=ui.Field(advanced,"网卡 MAC",preferences.GetString("mac","")!);advanced.AddView(ui.Button("发送局域网唤醒包",()=>_ = WakeAsync()));
         InitializeDevices(form,preview);
         form.AddView(ui.Button("共享本机",()=>{

@@ -9,22 +9,23 @@ internal sealed class OriginalConnectionGrant : IDisposable
 {
     private readonly string path,host;
     private readonly object gate=new();
+    private Func<byte[]>? readKey;
     private RSA[] keys=[];
     private byte[] digest=[];
     private bool disposed;
     private OriginalConnectionGrant(string path,string host){this.path=path;this.host=host;}
 
-    internal static OriginalConnectionGrant Load(string path,string host)
+    internal static OriginalConnectionGrant Load(string path,string host,Func<byte[]>? readKey=null)
     {
         if(!Path.IsPathFullyQualified(path)||host.Length!=64||host.Any(c=>!Uri.IsHexDigit(c))||host!=host.ToLowerInvariant())
             throw new InvalidDataException("invalid_grant_config");
-        var result=new OriginalConnectionGrant(path,host);
+        var result=new OriginalConnectionGrant(path,host){readKey=readKey};
         try{result.Refresh();return result;}
         catch{result.Dispose();throw new InvalidDataException("invalid_grant_config");}
     }
 
     // 允许管理员先加入新公钥，再切换签发端，最后移除旧公钥。每次验签都核对文件，不使用上次的坏配置兜底。
-    private void Refresh()
+    private byte[] ReadFile()
     {
         if(disposed||(File.GetAttributes(path)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0)
             throw new InvalidDataException("invalid_grant_config");
@@ -33,6 +34,15 @@ internal sealed class OriginalConnectionGrant : IDisposable
         byte[] bytes=new byte[(int)input.Length];
         input.ReadExactly(bytes);
         if(input.ReadByte()!=-1)throw new InvalidDataException("invalid_grant_config");
+        return bytes;
+    }
+
+    private void Refresh()
+    {
+        if(disposed)throw new InvalidDataException("invalid_grant_config");
+        // Linux 的受限目录按文件描述符验证权限及所有者，所有换钥复查都经过同一入口。
+        byte[] bytes=readKey?.Invoke()??ReadFile();
+        if(bytes.Length is <1 or >16384)throw new InvalidDataException("invalid_grant_config");
         byte[] hash=SHA256.HashData(bytes);
         if(hash.AsSpan().SequenceEqual(digest))return;
         ReadOnlySpan<char> pem=Encoding.UTF8.GetString(bytes).AsSpan().TrimStart('\uFEFF').Trim();

@@ -162,6 +162,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             if(options.ReverseRelay && options.Relay==null)throw new ArgumentException("反向连接需要 Relay 目录地址");
             if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!="/original" || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
             signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,"/original",options.GatewayFingerprint,options.Certificate);
+            // 局域网仅转发使用固定 IP，不能因系统代理设置将内层连接送到局域网外。
+            if(options.ForwardOnly && !options.ReverseRelay)signal.Options.Proxy=null;
             if(!options.ForwardOnly) {
                 discovery=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
                 foreach(string name in CoreTcpChannels.Append("Plugin")) {

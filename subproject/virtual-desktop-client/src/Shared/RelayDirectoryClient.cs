@@ -57,6 +57,10 @@ internal static class RelayDirectoryClient
 
     internal static void Diagnostic(string message)
     {
+#if VD_SERVER
+        // 无头宿主由自己的运行目录和日志策略管理，禁止在用户的客户端目录旁写入诊断信息。
+        return;
+#else
         try
         {
             string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","logs","relay.log");
@@ -64,6 +68,7 @@ internal static class RelayDirectoryClient
             File.AppendAllText(path,$"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
         }
         catch(Exception) { }
+#endif
     }
     public static async Task<RelayDevice[]> ListAsync(Uri url, string serverFingerprint, X509Certificate2 certificate, CancellationToken token)
     {
@@ -192,7 +197,7 @@ internal static class RelayDirectoryClient
 
     private static async Task<JsonDocument> PostJoinJsonAsync(Uri endpoint,string? serverFingerprint,object payload,CancellationToken token)
     {
-        using var handler=new SocketsHttpHandler();
+        using var handler=new SocketsHttpHandler{AllowAutoRedirect=false};
         handler.SslOptions.RemoteCertificateValidationCallback=CertificateValidator(serverFingerprint);
         using var client=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(12)};
         using var content=new StringContent(JsonSerializer.Serialize(payload),Encoding.UTF8,"application/json");

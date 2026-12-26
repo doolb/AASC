@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -14,10 +13,11 @@ public partial class NativeVideoWindow
 {
     private PortForwardStore? portForwardStore;
     private List<PortForwardRule> portForwardRules = [];
-    private OriginalTunnelClient? forwardOnlyTunnel;
-    private X509Certificate2? forwardOnlyCert;
+    private ForwardOnlyConnection? forwardConnection;
+    private OriginalTunnelClient? forwardOnlyTunnel => forwardConnection?.Tunnel;
+    private CancellationTokenSource? forwardAttempt;
     private PortForwardManager? boundSessionPortForward;
-    private bool forwardOnlyConnecting;
+    private bool forwardOnlyConnecting => forwardAttempt != null && forwardConnection == null;
     private string forwardOnlyHostName = "";
     private long lastPortForwardUiTick;
 
@@ -82,7 +82,7 @@ public partial class NativeVideoWindow
         }
         else
         {
-            stateText = "未连接转发隧道：可点击上方「仅端口转发（无画面）」或连接公网桌面后自动生效";
+            stateText = "尚未连接。确认规则后连接局域网或公网转发。";
         }
 
         if (PublicPortForwardStatus != null) PublicPortForwardStatus.Text = stateText;
@@ -93,6 +93,9 @@ public partial class NativeVideoWindow
             PublicForwardDisconnectButton.Visibility = (forwardOnlyTunnel != null || forwardOnlyConnecting)
                 ? Visibility.Visible : Visibility.Collapsed;
 
+        LanForwardEditor.IsEnabled = LanForwardConnect.IsEnabled = forwardAttempt == null;
+        LanForwardDisconnect.Visibility = forwardAttempt == null ? Visibility.Collapsed : Visibility.Visible;
+        LanForwardDisconnect.Content = forwardOnlyConnecting ? "取消连接" : "断开转发";
         RenderRuleRows(PublicPortForwardList, active);
         RenderRuleRows(SessionPortForwardList, active);
     }
@@ -252,52 +255,102 @@ public partial class NativeVideoWindow
             GetPublicRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
         }
 
-        forwardOnlyConnecting = true;
-        forwardOnlyHostName = host.Name;
-        RefreshPortForwardUi();
-        X509Certificate2? cert = null;
         try
         {
-            bool allowTurn = PublicAllowTurnCheck.IsChecked == true;
-            var settings = TunnelSettings.Parse(IPAddress.Loopback, true,
+            TunnelSettings settings = TunnelSettings.Parse(IPAddress.Loopback, true,
                 host.Gateway.Name, host.Gateway.Port.ToString(CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
-            (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
-            var options = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
-                settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
-            {
-                AllowTurn = allowTurn,
-                EnableForward = true,
-                ForwardOnly = true,
-                Progress = msg => Dispatcher.BeginInvoke(() => { if (forwardOnlyConnecting) SetPortForwardNotice(msg); })
-            };
-            var created = await OriginalTunnelClient.ConnectAsync(options, err =>
-            {
-                Dispatcher.BeginInvoke(async () =>
-                {
-                    await StopForwardOnlyTunnelAsync("仅端口转发连接已断开：" + err.GetBaseException().Message);
-                });
-            }, CancellationToken.None);
+            ForwardOnlyRequest request = new(settings, GetPublicRelayStore(), profile.DeviceId, PublicAllowTurnCheck.IsChecked == true);
+            await StartForwardOnlyAsync(request, host.Name);
+        }
+        catch (Exception error) { PublicRelayStatus.Text = error.Message; }
+    }
 
-            forwardOnlyTunnel = created;
-            forwardOnlyCert = cert;
-            cert = null;
-            if (created.PortForward != null)
+    private static RelayAccountStore LanStore() => new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AASC", "VDClient", "lan-forward-identity"));
+
+    private void LanForwardClick(object sender, RoutedEventArgs e)
+    {
+        // 复用规则编辑区，明确跳过公网页面的自动扫码、更新和设备刷新。
+        CancelPublicJoinPolling();
+        annotations?.Leave();
+        SetDrawer(false);
+        HomePanel.Visibility = WorkspacePanel.Visibility = PublicRelaySection.Visibility = Visibility.Collapsed;
+        PublicRelayPanel.Visibility = LanForwardCard.Visibility = Navigation.Visibility = PageHeader.Visibility = Visibility.Visible;
+        PublicRelayPanel.ScrollToTop();
+        NavigationColumn.Width = new GridLength(164);
+        ToolEntry.Visibility = Visibility.Collapsed;
+        PageTitle.Text = "局域网转发";
+        RefreshPortForwardUi();
+        LanForwardAuthClick(sender, e);
+    }
+
+    private void LanForwardAuthClick(object sender, RoutedEventArgs e)
+    {
+        bool directory = LanUseDirectory.IsChecked == true;
+        LanDirectoryIdentity.Visibility = directory ? Visibility.Visible : Visibility.Collapsed;
+        LanStaticIdentity.Visibility = directory ? Visibility.Collapsed : Visibility.Visible;
+        if (directory) return;
+        try { LanControllerPin.Text = ForwardOnlyRequest.OfflineFingerprint(LanStore()); }
+        catch (Exception error) { LanControllerPin.Clear(); SetPortForwardNotice(error.Message); }
+    }
+
+    private void CopyLanPinClick(object sender, RoutedEventArgs e)
+    {
+        if (LanControllerPin.Text.Length != 64) return;
+        try { Clipboard.SetText(LanControllerPin.Text); SetPortForwardNotice("已复制本机控制证书指纹"); }
+        catch (Exception) { SetPortForwardNotice("剪贴板不可用，请手动复制指纹"); }
+    }
+
+    private async void LanForwardConnectClick(object sender, RoutedEventArgs e)
+    {
+        if (forwardAttempt != null) return;
+        try
+        {
+            ForwardOnlyRequest request = ForwardOnlyRequest.Lan(LanForwardAddress.Text, LanForwardPort.Text,
+                LanGatewayPin.Text, LanStore(), GetPublicRelayStore(), LanUseDirectory.IsChecked == true, LanHostId.Text);
+            await StartForwardOnlyAsync(request, request.Settings.Gateway.Authority);
+        }
+        catch (Exception error) { SetPortForwardNotice(error.Message); }
+    }
+
+    private async Task StartForwardOnlyAsync(ForwardOnlyRequest request, string name)
+    {
+        if (forwardAttempt != null) return;
+        CancellationTokenSource attempt = new();
+        forwardAttempt = attempt;
+        forwardOnlyHostName = name;
+        RefreshPortForwardUi();
+        CancellationToken token = attempt.Token;
+        try
+        {
+            // 旧尝试可能在断开后才完成，回调必须核对当前尝试，不能关闭新隧道或重开监听。
+            ForwardOnlyConnection created = await Task.Run(() => ForwardOnlyConnection.ConnectAsync(request,
+                message => Dispatcher.BeginInvoke(() =>
+                {
+                    if (forwardAttempt == attempt && forwardOnlyConnecting) SetPortForwardNotice(message);
+                }),
+                error => Dispatcher.BeginInvoke(async () =>
+                {
+                    if (forwardAttempt == attempt) await StopForwardOnlyTunnelAsync("转发连接已断开，" + error.GetBaseException().Message);
+                }), token), token);
+            if (forwardAttempt != attempt)
             {
-                created.PortForward.Changed = () => Dispatcher.BeginInvoke(RefreshPortForwardUi);
-                created.PortForward.ApplyRules(portForwardRules);
+                await created.DisposeAsync();
+                return;
             }
-            PublicRelayStatus.Text = $"仅端口转发（无画面）已连接「{host.Name}」 · {created.PathLabel}";
-        }
-        catch (Exception ex)
-        {
-            cert?.Dispose();
-            PublicRelayStatus.Text = "仅端口转发连接失败：" + ex.GetBaseException().Message;
-        }
-        finally
-        {
-            forwardOnlyConnecting = false;
+            forwardConnection = created;
+            if (created.Tunnel.PortForward is { } manager)
+            {
+                manager.Changed = () => Dispatcher.BeginInvoke(RefreshPortForwardUi);
+                manager.ApplyRules(portForwardRules);
+            }
+            if (request.Settings.Reverse) PublicRelayStatus.Text = $"仅端口转发已连接「{name}」 · {created.Tunnel.PathLabel}";
             RefreshPortForwardUi();
+        }
+        catch (Exception error)
+        {
+            if (forwardAttempt == attempt) await StopForwardOnlyTunnelAsync("连接失败，" + error.GetBaseException().Message);
         }
     }
 
@@ -306,19 +359,22 @@ public partial class NativeVideoWindow
 
     private async Task StopForwardOnlyTunnelAsync(string? reason = null)
     {
-        var tunnel = forwardOnlyTunnel;
-        forwardOnlyTunnel = null;
-        var cert = forwardOnlyCert;
-        forwardOnlyCert = null;
-        if (tunnel != null)
+        CancellationTokenSource? attempt = forwardAttempt;
+        forwardAttempt = null;
+        ForwardOnlyConnection? current = forwardConnection;
+        forwardConnection = null;
+        if (current?.Tunnel.PortForward is { } manager) manager.Changed = null;
+        attempt?.Cancel();
+        attempt?.Dispose();
+        if (current != null)
         {
-            if (tunnel.PortForward != null) tunnel.PortForward.Changed = null;
-            try { await tunnel.DisposeAsync(); } catch (Exception) { }
+            try { await current.DisposeAsync(); } catch (Exception) { }
         }
-        cert?.Dispose();
-        forwardOnlyConnecting = false;
+        if (forwardAttempt != null) return;
         RefreshPortForwardUi();
-        if (!string.IsNullOrEmpty(reason)) PublicRelayStatus.Text = reason;
+        if (string.IsNullOrEmpty(reason)) return;
+        SetPortForwardNotice(reason);
+        if (PublicRelaySection.Visibility == Visibility.Visible) PublicRelayStatus.Text = reason;
     }
 
     private void TickPortForwardMetrics()

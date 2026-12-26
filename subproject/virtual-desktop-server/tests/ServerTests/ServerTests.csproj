@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Shared>../../../virtual-desktop-client/src/Shared</Shared>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Server/VirtualDesktop.Server.csproj" />
+    <Compile Include="$(Shared)/OriginalTunnelClient.cs;$(Shared)/RelayWebSocketStream.cs;$(Shared)/PortForwardManager.cs;$(Shared)/PortForwardStore.cs;$(Shared)/TunnelSettings.cs;$(Shared)/ForwardOnlyConnection.cs" Link="Shared/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

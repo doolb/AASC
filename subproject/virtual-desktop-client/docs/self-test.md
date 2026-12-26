@@ -1,5 +1,12 @@
 # 自测
 
+## 2026-12-26 · Linux 仅端口转发
+
+- 在仓库根目录执行 `npm --prefix subproject/virtual-desktop-server run test:isolated`。在没有默认路由和显示服务的私网中，验证 `ForwardOnlyRequest`、`ForwardOnlyConnection`、`OriginalTunnelClient` 和实际本地监听规则的 TCP/UDP 往返，删除静态指纹后检查断连。
+- 执行 `npm --prefix subproject/virtual-desktop-server test`，覆盖目录授权、反向路由、宿主撤权和真实 TURN/UDP。环境要求与详细结果见[宿主自测](../../virtual-desktop-server/docs/self-test.md)。
+- WPF win-x64 Release 和 Android Debug 已构建。Android 签名 APK 已通过 `apksigner verify`。Windows、Android 实机仍需分别验证离线页无公网刷新，指纹可复制，目录模式可切换，错误指纹明确失败，取消后重连不受旧回调干扰，断开后可重新占用本地端口。
+- 在隔离的 Wine 11.17 环境中加载 WPF Release 窗口，直接渲染因字体布局失败。无显示的控件事件测试通过了切换 LAN 页、拒绝公网地址、未绑定目录提示、读取已有证书指纹、添加两种规则和取消连接。新证书生成报 `0x80090027`。加载临时客户端证书后，重连在 mTLS 阶段失败。相同客户端证书由独立 TLS 客户端连接同一进程，两种 TLS 版本均收到 `gateway.ready`。此结果不覆盖 Windows 的证书生成、图形界面或真实链路。
+
 ## 2026-12-23 · WPF 公网黑屏实机取证与诊断补丁
 
 - Windows 本机读取 `%LOCALAPPDATA%\\AASC\\VDClient\\logs\\video.log`：TURN RTT 108–1167 ms、UDP RTT 31–520 ms，但两条路径均为视频 0 B、格式 0×0、整帧/切片/IDR/解码/呈现 0；这排除了“仅 D3D11 渲染失败”的结论，首要阶段是视频发送/回环/StartReceiving。

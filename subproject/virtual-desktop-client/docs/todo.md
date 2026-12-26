@@ -1,5 +1,7 @@
 # 待处理
 
+- 待实机验证 Linux 仅转发宿主。分别用 WPF 和 Android 测试断网配对、目录授权、切换主机、取消重连和公网 TURN 回退，记录真实路径与离开页面后的监听释放情况。见[验收矩阵](../../virtual-desktop-server/docs/self-test.md)。
+
 - 待实机复测：Phase 4A（公网中文输入/图文剪贴板/绝对指针/截图/性能监控）已于 `SteamDeck` 实机验证通过；Phase 4B（双向 `< 32 MiB` 剪贴板 `Ctrl+C`/`Ctrl+V` 传文件、Android 公网文件 SAF 收发、TCP/UDP 宿主机及局域网私网端口转发、独立轻量「仅端口转发（无画面）」模式）与纯 APK 管理员控制台/扫码注册/本机 2FA 已完成端到端验收及 Android Release 闪退修复出包（`ca78eaf3e0a7a2d0...`），待用户在常用手机覆盖安装新版 `virtual-desktop-client-android-arm64.apk` 复核。
 - 待实机：插件平板多点模式在 Windows 普通桌面和实际触摸硬件上验证点击、缩放、手势冲突和失焦释放。
 
