@@ -8,8 +8,8 @@ const depthLighting = `
         float farWeight = smoothstep(1.05, 4.9, delta);
         float luma = dot(color, vec3(.2126, .7152, .0722));
         float bright = smoothstep(.3, 1.55, luma);
-        #ifdef GREENHOUSE_PLANT
-            // 叶片和外瓣已有背面透光。压低近处成片花床的底色，保留透亮的卷边和蜡质反光。
+        #if defined(GREENHOUSE_PLANT) && !defined(GREENHOUSE_PETAL)
+            // 只压低近处叶丛的底色。花瓣恢复原版的近景光照，轮廓由曲面朝向决定。
             const float sky = .48;
             float glint = .49 * edge + .20 * bright;
         #else
@@ -100,11 +100,16 @@ const illumination = `
         float incident = dot(n,direction);
         float reflected = max(dot(reflection,direction),0.);
         #ifdef GREENHOUSE_PLANT
-            // 叶片和花瓣的漫反射过渡较柔和。朝观察者一侧散射的背光更明显。
+            // 先检查灯是否在视线的对侧，再检查它是否照到薄片背面。
+            // 两者满足时才累积透射，沿用这盏灯已经计算过的颜色、阴影和衰减。
             float forward = max(0.,-dot(plantView,direction));
-            float scatter = .60+.72*pow(forward,4.);
+            float scatter = smoothstep(.04,.84,forward)*(.68+.64*forward*forward);
             transmitted += color*max(-incident,0.)*scatter;
-            irradiance += color*max(0.,(incident+.21)/1.21);
+            #ifdef GREENHOUSE_PETAL
+                irradiance += color*max(incident,0.);
+            #else
+                irradiance += color*max(0.,(incident+.21)/1.21);
+            #endif
             highlight += color*pow(reflected,13.)*max(0.,incident);
         #else
             float cosine = max(0.,incident);
@@ -118,15 +123,13 @@ const illumination = `
         highlight = vec3(0.);
         #ifdef GREENHOUSE_PLANT
             plantView = normalize(eye);
-            transmitted = .21*energy;
+            // 环境光和半球光已经照亮了花叶本身，没有明确的背光方向。
+            transmitted = vec3(0.);
         #endif
         #if NUM_HEMI_LIGHTS > 0
         #pragma unroll_loop_start
         for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
             energy += getHemisphereLightIrradiance(hemisphereLights[ i ],n);
-            #ifdef GREENHOUSE_PLANT
-                transmitted += .51*getHemisphereLightIrradiance(hemisphereLights[ i ],-n);
-            #endif
         }
         #pragma unroll_loop_end
         #endif
@@ -184,7 +187,7 @@ const illumination = `
 // 纹理沿每片花瓣和叶片自身的坐标展开。用观察空间中的导数还原局部切线，
 // 实例经过弯曲、旋转或非均匀缩放后，叶脉的高光方向仍然贴合几何表面。
 const plantShading = `
-    varying vec3 vPlant, vEye, vN;
+    varying vec3 vPlant, vEye, vN, vP;
     varying vec4 vColor;
     uniform sampler2D plantMap;
     uniform float transmissionStrength;
@@ -205,29 +208,38 @@ const plantShading = `
         if (dot(n,view)<0.) n = -n;
         vec4 pattern = texture2D(plantMap,vPlant.xy);
         vec2 slope = (pattern.rg*255.-128.)/127.;
+        #ifdef GREENHOUSE_PETAL
+            // 主折痕由原曲面决定。只用细褶调整柔光，避免整瓣出现密集的放射亮纹。
+            slope *= .32;
+        #endif
         n = plantNormal(n,slope);
         float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
         vec3 gloss;
         vec3 light = roomLight(n,vEye,gloss);
         vec3 pigment = max(vec3(0.),vColor.rgb);
-        vec3 pale = sqrt(pigment);
         // 透光量由表皮、瓣层和入射光共同决定。它不改变像素覆盖或深度写入。
         vec3 through = transmitted*RECIPROCAL_PI*pattern.a*vPlant.z*transmissionStrength;
         #ifdef GREENHOUSE_PETAL
-            // 外瓣卷边可透出自身的颜色。内层亮度更低，花心保留叠压的暗部。
-            float edge = smoothstep(.76,1.,vPlant.y);
-            vec3 dye = mix(pigment,pale,.26)*(.8+.391*pattern.b);
-            vec3 base = dye*light*(.86+.14*vPlant.z);
-            base += (.013*gloss+.04*rim*light)*(.37+.63*pale);
-            base += through*mix(dye,pale,.46)*(.97+.64*edge);
-            base /= 1.+.36*max(dot(base,vec3(.2126,.7152,.0722))-.65,0.);
-            return greenhouseDepth(base,vEye.z,max(rim,.72*edge));
+            // 直接使用每株的花色和每层的顶点颜料。沿用原版随植株高度变化的底色与暗边。
+            vec3 dye = pigment*(.96+.08*pattern.b);
+            vec3 base = dye*light*(.78+.22*smoothstep(0.,.48,vP.y));
+            // 透光集中在瓣尖及两侧薄边，沿根部收回。用同一种颜料过滤背光，保留深粉和乳白的差别。
+            float tip = smoothstep(.56,.94,vPlant.y);
+            float side = smoothstep(.72,.99,abs(2.*vPlant.x-1.))*smoothstep(.18,.60,vPlant.y);
+            base += through*dye*max(tip,.6*side);
+            base /= 1.+.32*max(dot(base,vec3(.2126,.7152,.0722))-.62,0.);
+            base += .007*gloss+(.005*rim+vec3(.007,.011,.005))*light;
+            return greenhouseDepth(base*(1.-.36*rim),vEye.z,rim);
         #else
             // 叶绿素对蓝光的透过率低。嫩绿的散射光保留原株的色差，反射光随视线移动。
+            vec3 pale = sqrt(pigment);
             float vein = smoothstep(.417,.81,pattern.b);
             vec3 dye = (pigment+pale*vec3(.085,.113,.139))*(.73+.54*pattern.b);
             dye += vec3(.136,.163,.073)*vein*(.86-.38*vPlant.y);
             vec3 base = dye*light;
+            // 叶丛中间仍能反射天光。平滑抬起最暗的叶面，在强光下退出，关掉环境光也会归零。
+            float shade = 1.-smoothstep(0.,.13,dot(base,vec3(.2126,.7152,.0722)));
+            base += .225*shade*pale*getAmbientLightIrradiance(ambientLightColor)*RECIPROCAL_PI;
             vec3 filterColor = mix(pale, pale.g*vec3(.90,1.,.28),.72);
             base += through*filterColor*vec3(.96,1.06,.54);
             base += (.024+.074*rim)*gloss+vec3(.014,.021,.027)*rim*light;

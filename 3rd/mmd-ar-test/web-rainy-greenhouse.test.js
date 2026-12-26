@@ -378,6 +378,36 @@ test('花瓣和叶片独立展开，复用两张透光纹理，调光不改变�
     assert.equal(disposed.length,2);
 });
 
+test('日光花冠保留原版瓣尖、颜料、折面方向和独立的不透光花心', async t => {
+    const { group, greenhouse } = await createFixture(t);
+    // 固定种子生成的首瓣尖端可以复现原版轮廓。只约束有视觉意义的少数样点，
+    // 保留对花心其余采样、纹理分辨率和其他植株进行调整的空间。
+    const samples = [
+        ['GreenhousePeonies',45,8,5,[.416972,.927630,.178624],[1.168241,.953010,.975153]],
+        ['GreenhouseRoses',18,4,3,[.427495,.917324,.178601],[1.170583,.954914,.977102]]
+    ];
+    for (const [name,count,cols,rows,tip,color] of samples) {
+        const geometry = group.getObjectByName(name).geometry;
+        const { position, pigment, plantData } = geometry.attributes;
+        const width = cols+1;
+        const corner = rows*width+cols/2;
+        assert.deepEqual(Array.from(geometry.index.array.slice(0,6)),[0,1,width+1,0,width+1,width],name);
+        for (const [attr,expected] of [[position,tip],[pigment,color]]) {
+            const actual = [attr.getX(corner),attr.getY(corner),attr.getZ(corner)];
+            assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<.00001),name);
+        }
+        const stride = width*(rows+1), core = count*stride;
+        for (let start=0;start<core;start+=stride) {
+            assert.equal(plantData.getY(start),0);
+            assert.equal(plantData.getY(start+corner),1);
+        }
+        assert.ok(plantData.getZ(corner)>plantData.getZ(core-stride+corner));
+        assert.ok(plantData.count>core,name);
+        for (let i=core;i<plantData.count;++i) assert.equal(plantData.getZ(i),0,name);
+    }
+    greenhouse.dispose();
+});
+
 test('从正面观察各朵花冠时，中心和紧邻的四个位置都有花瓣或花蕊承接', async t => {
     const { THREE, group, greenhouse } = await createFixture(t);
     group.updateMatrixWorld(true);

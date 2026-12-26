@@ -416,20 +416,48 @@ function comparePlantLighting() {
         ambientOcclusion.render({bypassTemporal:true});
         pictures[name] = renderer.domElement.toDataURL().split(',')[1];
     };
+    // 固定的 16:9 花床机位中，这个圆落在中央深粉花上。沿用原版 1344×756 实拍的
+    // 取样中心和半径。只读花瓣内部，避开会随雨效和景深改变的背景与边缘。
+    const sampleBloom = ()=>{
+        const cx = Math.round(673*w/1344), cy = Math.round(488*h/756), radius = Math.floor(120*h/756);
+        const width = radius*2+1, pixels = new Uint8Array(width*width*4);
+        gl.readPixels(cx-radius,h-1-cy-radius,width,width,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        let saturation=0, luma=0, count=0;
+        for (let y=-radius;y<=radius;++y) for (let x=-radius;x<=radius;++x) {
+            if (x*x+y*y>radius*radius) continue;
+            const i = 4*((y+radius)*width+x+radius);
+            const r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+            const value = Math.max(r,g,b);
+            saturation += value ? 1-Math.min(r,g,b)/value : 0;
+            luma += .2126*r+.7152*g+.0722*b;
+            ++count;
+        }
+        return {saturation:100*saturation/count,luma:luma/count};
+    };
     const lights = new Map();
     scene.traverse(item=>{ if (item.isLight) lights.set(item,item.intensity); });
+    const ambient = scene.children.find(item=>item.isAmbientLight);
     const key = scene.children.find(item=>item.isDirectionalLight && item.castShadow);
     const position = key.position.clone(), shadow = renderer.shadowMap.enabled;
     const oldLeaf = leaf.value, oldPetal = petal.value;
     const lightDistance = position.distanceTo(key.target.position);
     const forward = camera.getWorldDirection(new THREE.Vector3());
-    const read = (green,pink)=>{
+    const draw = (green,pink)=>{
         leaf.value = green;
         petal.value = pink;
         renderer.render(scene,camera);
+    };
+    const read = (green,pink)=>{
+        draw(green,pink);
         const pixels = new Uint8Array(w*h*4);
         gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         return pixels;
+    };
+    // 换灯位或投影状态的首幅图中，即使透光一直关闭，远处的花心也可能变化。
+    // 同一动画帧内先绘制一次，再采集固定光照下的基线，雨效和角色不向前推进。
+    const baseline = ()=>{
+        draw(0,0);
+        return read(0,0);
     };
     const gain = (before,after)=>{
         let total = 0;
@@ -438,24 +466,32 @@ function comparePlantLighting() {
         }
         return total/(w*h*3);
     };
+    // 没有透射光的对照组同时检查变亮和变暗，避免只统计正增量时漏掉偏差。
+    const difference = (a,b)=>gain(a,b)+gain(b,a);
     try {
         capture('plant-daylight');
+        const bloom = sampleBloom();
         leaf.value = petal.value = 0;
         capture('plant-no-transmission');
         // 同一个相机、同一帧。单独测量外界光穿过叶片和花瓣的贡献。
         for (const lamp of lights.keys()) lamp.intensity = 0;
-        const dark = gain(read(0,0),read(1,1));
+        const black = baseline(), dark = difference(black,read(1,1));
+        // 确认环境光确实照亮了场景，同时不会被重复算入花叶背光。
+        ambient.intensity = lights.get(ambient);
+        const diffuse = baseline(), ambientLift = gain(black,diffuse), ambientThrough = difference(diffuse,read(1,1));
+        ambient.intensity = 0;
         key.intensity = lights.get(key);
         key.position.copy(key.target.position).addScaledVector(forward,lightDistance);
         renderer.shadowMap.enabled = false;
-        const unlit = read(0,0), leaves = read(1,0), all = read(1,1);
+        const unlit = baseline(), leaves = read(1,0), all = read(1,1);
         const foliage = gain(unlit,leaves), flowers = gain(leaves,all);
         renderer.shadowMap.enabled = true;
-        const covered = gain(read(0,0),read(1,1));
+        const covered = gain(baseline(),read(1,1));
         key.position.copy(key.target.position).addScaledVector(forward,-lightDistance);
         renderer.shadowMap.enabled = false;
-        const direct = gain(read(0,0),read(1,1));
-        return { pictures, foliage, flowers, covered, direct, dark, glError:gl.getError(),
+        const front = baseline(), direct = difference(front,read(1,1));
+        const repeat = difference(front,read(0,0));
+        return { pictures, bloom, foliage, flowers, covered, direct, repeat, dark, ambientLift, ambientThrough, glError:gl.getError(),
             renderer:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL) };
     } finally {
         for (const [lamp,intensity] of lights) lamp.intensity = intensity;
@@ -488,9 +524,14 @@ if (shot==='flowers') test('SwiftShader 花瓣和叶片近景透光随入射方�
     console.info('花叶透光',JSON.stringify(result));
     assert.match(result.renderer,/SwiftShader/iu);
     assert.equal(result.glError,0);
+    // 原版在核显同机位实拍约为 60% 和 65，允许光栅化及后处理分辨率带来的差异。
+    assert.ok(Math.abs(result.bloom.saturation-60)<5 && Math.abs(result.bloom.luma-65)<7,
+        '日光下中央粉花应保持原来的饱和度和明暗');
+    assert.ok(result.ambientLift>1 && result.ambientThrough<.01,'环境光只能改变反射，不能造成整片透光');
     assert.ok(result.foliage>1 && result.flowers>2,'逆光时叶肉和花瓣都应产生透光');
     const back = result.foliage+result.flowers;
-    assert.ok(result.direct<back*.2,'顺光时透光应明显减弱');
+    assert.ok(result.repeat<.01,'固定灯位下两次关闭透光的画面应一致');
+    assert.ok(result.direct<.01,'正面顺光不应点亮花瓣背部');
     assert.ok(result.covered<back*.95 && result.covered>0,'阴影应衰减部分透光');
     assert.ok(result.dark<.01,'没有入射光时花叶不能自行发光');
     assert.deepEqual(errors,[]);

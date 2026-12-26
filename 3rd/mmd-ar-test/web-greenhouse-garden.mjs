@@ -12,10 +12,16 @@ function plantSurface(T, geometry, kind, data) {
     return geometry;
 }
 
-// 相邻两排的分段数可以不同。依次推进下一条横向边中点在左的一侧，
-// 让每条横向边恰好使用一次。根部节省的三角形留给更显眼的外缘。
-function connectRows(index, start, lower, upper) {
+// 原版花瓣的折面由每一格的对角线决定。即便顶点相同，换一条对角线也会改变卷边的明暗。
+// 叶片和花心允许各排采样点数不同，按下一条横向边中点从左到右连接，每条边恰好用一次。
+function connectRows(index, start, lower, upper, petal) {
     const next = start+lower+1;
+    if (petal && lower===upper) {
+        for (let i=0;i<lower;++i) {
+            index.push(start+i,start+i+1,next+i+1, start+i,next+i+1,next+i);
+        }
+        return;
+    }
     let a=0, b=0;
     while (a<lower || b<upper) {
         if (b===upper || (a<lower && (a+.5)*upper <= (b+.5)*lower)) {
@@ -46,7 +52,7 @@ function separatePatches(kit, name, count, profile, point, kind = 'petal') {
                 colors.push(r,g,b);
                 tissue.push(u,v,weight);
             }
-            if (row>0) connectRows(index,previous,widths[row-1],columns);
+            if (row>0) connectRows(index,previous,widths[row-1],columns,kind==='petal');
             previous = start;
         }
     }
@@ -70,8 +76,9 @@ function peony(kit, detail) {
         });
     });
     const fine = detail === 2;
-    const profile = fine ? [2,4,6,8,12,16] : [2,3,4,11];
-    const center = [0,...profile.slice(1)];
+    // 沿用原版大花 8×5、月季 4×3 的折面与不对称卷边，花蕊另行封口，不改变外瓣法线。
+    const profile = fine ? [8,8,8,8,8,8] : [4,4,4,4];
+    const center = fine ? [0,4,6,8,12,16] : [0,3,4,11];
     return separatePatches(kit, fine?'GreenhousePeonies':'GreenhouseRoses',petals.length+1,
         id => id===petals.length ? center : profile,
         (id,u,v) => {
@@ -81,18 +88,18 @@ function peony(kit, detail) {
                 const r = (fine ? .076 : .144)*v+.568*v**3;
                 const d = .53-.423*v+.077*Math.cos(3*a);
                 return [r*Math.cos(a),r*Math.sin(a),.673-.913*v**1.35+.017*Math.cos(3*a),
-                    d,.52*d,(.35+.32*v)*d,.13];
+                    d,.52*d,(.35+.32*v)*d,0];
             }
             // 随花心向外卷舒。顶缘起伏、边缘透亮，花瓣根部保留偏暖的接触暗部。
             const {angle,half,size,level} = petals[id];
-            const a = angle + half*Math.sin(1.32*u)*(.59+.51*v) + .395*v;
+            const a = angle + half*u*(.77+.3*v) + .395*v;
             const s = size*(1-level);
             const curl = Math.pow(v,6);
-            const edge = 1-.153*u*u-.15*u**4+.034*Math.sin(6*u+angle*9)-.018*Math.cos(10*u+angle);
-            const radius = s*(.24+(.652-.143*level)*v+.117*curl)*edge;
-            const billow = (.035*Math.cos(7*u+angle)+.017*Math.sin(12*u+angle*3)+.032*Math.cos(13*angle))*curl;
+            const edge = 1-.278*u*u+.025*Math.sin(9*u+angle*9)-.039*Math.cos(u*11);
+            const radius = s*(.29+(.59-.175*level)*v+.139*curl)*edge;
+            const billow = .049*Math.cos(9*u+angle)*curl;
             const z = -.48 + level*.55 + (.59+level*.22)*v + .19*Math.sin(v*2.52)
-                - .113*curl + (.081*u-.165*u*u)*v + billow;
+                - .091*curl + (.12*u-.22*u*u)*v + billow;
             const d = .166 + .625*Math.pow(v,1.85)+.265*curl+.085*Math.cos(10*u+angle)*v;
             const bright = (.54+.36*(1-level))*(.89+.115*Math.sin(a*2.27+level));
             return [radius*Math.sin(a),radius*Math.cos(a),z,
@@ -102,7 +109,8 @@ function peony(kit, detail) {
 
 function daisy(kit) {
     return separatePatches(kit,'GreenhouseFlorets',6,[3,3,3],(i,u,v)=>{
-        const a = i*kit.TAU/6+.08*Math.cos(i*3);
+        // 沿用原版小花的非均匀轮廓。六片花瓣占圆周七等分中的六个位置。
+        const a = i*kit.TAU/7+.08*Math.cos(i*3);
         const x = u*(.036+.42*Math.pow(Math.sin(Math.PI*v),.61));
         const y = .08+v*(.94-.13*u*u);
         const d = .31+.86*v;
@@ -111,7 +119,7 @@ function daisy(kit) {
 }
 
 function orchid(kit) {
-    return separatePatches(kit,'GreenhouseOrchids',7,[3,5,6,7,9],(i,u,v)=>{
+    return separatePatches(kit,'GreenhouseOrchids',7,[6,6,6,6,6],(i,u,v)=>{
         const a = [0,2.37,-2.37,1.37,-1.37,Math.PI,Math.PI][i];
         const lip = i>=5;
         const side = i===3 || i===4;
