@@ -1,5 +1,7 @@
 # 3rd/mmd-ar-test 设计文档索引
 
+- [MMD AR 雨天花房浴室场景](design/20261226_MMDAR雨天花房浴室场景.md)
+
 - [独立 MMD-AR：AI 回复表情与分层动作](design/mmd-ar-ai-reply.md)
 - [MMD-AR Blender 工程工作区](design/mmd-ar-blender-workbench.md)
 - [独立 MMD-AR 手动表情面板](design/mmd-ar-expressions.md)

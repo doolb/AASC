@@ -1,5 +1,7 @@
 # 3rd/mmd-ar-test 实现文档索引
 
+- [MMD AR 雨天花房浴室场景实现规范](spec/20261226_MMDAR雨天花房浴室场景.md)
+
 - [独立 MMD-AR：回复识别与动作调度实现](spec/mmd-ar-ai-reply.md)
 - [MMD-AR Blender 工程工作区实现伪代码](spec/mmd-ar-blender-workbench.md)
 - [独立 MMD-AR 手动表情实现](spec/mmd-ar-expressions.md)

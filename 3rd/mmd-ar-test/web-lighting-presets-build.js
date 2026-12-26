@@ -75,24 +75,6 @@ function panelScript(source) {
         }
       };
       window.addEventListener('mmd-ar-ao-size', event => syncSize(event.detail.reduced));`);
-    output = once(output, '      window.MmdArTestNormalPreview = false;\n      toggle.checked = false;\n      toggle.addEventListener(\'change\', () => { window.MmdArTestNormalPreview = toggle.checked; });',
-        `      const key = 'aasc.mmdArTest.aoNormalPreview.v1';
-      const apply = value => {
-        window.MmdArTestNormalPreview = value?.enabled === true;
-        toggle.checked = window.MmdArTestNormalPreview;
-        try { localStorage.setItem(key, JSON.stringify({ enabled: toggle.checked })); }
-        catch (error) { /* 存储受限时法线预览仍生效。 */ }
-      };
-      window.MmdArLightingPresetGroups.aoPreview = {
-        normalize: value => ({ enabled: value?.enabled === true }),
-        read: () => ({ enabled: window.MmdArTestNormalPreview === true }), apply
-      };
-      try { const saved = JSON.parse(localStorage.getItem(key)); window.MmdArTestNormalPreview = saved?.enabled === true; }
-      catch (error) { window.MmdArTestNormalPreview = false; }
-      toggle.checked = window.MmdArTestNormalPreview;
-      toggle.addEventListener('change', () => {
-        try { apply({ enabled: toggle.checked }); } catch (error) { /* 当前预览仍生效；持久化失败由预设操作提示。 */ }
-      });`);
     return output;
 }
 

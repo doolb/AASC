@@ -79,6 +79,7 @@ export function initLightingPresets() {
     }));
     const changed = event => {
         if (panel.contains(event.target) || !event.target.matches('input,select')) return;
+        if (event.target.closest('.mmd-ar-normal-preview')) return;
         dirty = true; refresh(); report('当前灯光已修改，可保存为新预设或覆盖所选');
     };
     const lightingPanel = document.getElementById('displayMmdLightingPanel');

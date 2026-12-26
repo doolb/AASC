@@ -615,20 +615,46 @@ async function stageTextAssets() {
     // 旧版脚底锚点不提供 setHolographicOffset。先更新该依赖的 URL，再计算运行时及上层入口的指纹。
     const poseImport = "'./display-mmd-ar-pose.js'";
     const poseVersion = (await hashFile(path.join(GENERATED_ASSETS, 'js/display-mmd-ar-pose.js'))).sha256.slice(0, 12);
+    // 独立页专用的程序化雨天花房；不修改正式显示端源码。
+    const rainyGreenhousePath = path.join(GENERATED_ASSETS, 'js/web-rainy-greenhouse.mjs');
+    await fs.copyFile(path.join(__dirname, 'web-rainy-greenhouse.mjs'), rainyGreenhousePath);
+    const rainyGreenhouseVersion = (await hashFile(rainyGreenhousePath)).sha256.slice(0, 12);
     const runtimeTemplate = await fs.readFile(pmxRuntimePath, 'utf8');
     if (runtimeTemplate.split(poseImport).length !== 2) throw new Error('测试网页未找到唯一的 PMX 脚底锚点模块入口');
-    const runtimeSource = runtimeTemplate.replace(poseImport, `'./display-mmd-ar-pose.js?v=${poseVersion}'`);
+    const runtimeSource = runtimeTemplate.replace(poseImport, `'./display-mmd-ar-pose.js?v=${poseVersion}'`)
+      .replace("import * as THREE from 'three';", `import * as THREE from 'three';\nimport { createRainyGreenhouse } from './web-rainy-greenhouse.mjs?v=${rainyGreenhouseVersion}';`);
     const lightingModeImport = "'./display-pmx-lighting-mode.mjs'";
     const aoImport = "'./display-pmx-ao.mjs'";
     if (runtimeSource.split(aoImport).length !== 2) throw new Error('测试网页未找到唯一的 AO 模块入口');
     if (!runtimeSource.includes(lightingModeImport)) throw new Error('测试网页未找到 PMX 灯光模块入口');
     const cameraProbeAnchor = 'const ambientOcclusion = createPmxAmbientOcclusion({ THREE, renderer, scene, camera, keyLight });';
     if (runtimeSource.split(cameraProbeAnchor).length !== 2) throw new Error('测试网页未找到唯一的 PMX 相机诊断锚点');
+    const rainyGreenhouseAnchor = '    const camera = new THREE.PerspectiveCamera(28, 1, PMX_CAMERA_NEAR, 100);';
+    if (runtimeSource.split(rainyGreenhouseAnchor).length !== 2) throw new Error('测试网页未找到唯一的雨天花房相机初始化锚点');
+    // 相机每次移动都会从 cameraClip 的缓存同步远裁面。取景和裁剪必须共用联合包围盒，
+    // 否则仅在模型加载后设置 camera.far 会在下一帧被覆盖，远处的彩窗会整片消失。
+    const frameAnchor = '        const frame = calculatePmxCameraFrame(bounds, {';
+    const clipAnchor = '        cameraClip.fit(root, bounds, frame.far);';
+    for (const anchor of [frameAnchor, clipAnchor, '            followTestShadowRoot();', '        ambientOcclusion.dispose();']) {
+      if (runtimeSource.split(anchor).length !== 2) throw new Error(`雨天花房缺少唯一运行时锚点：${anchor}`);
+    }
+    const runtimeWithGreenhouse = runtimeSource.replace(rainyGreenhouseAnchor, `${rainyGreenhouseAnchor}
+    const rainyGreenhouse = createRainyGreenhouse({ THREE, scene, renderer, camera, startRendering: () => startRendering() });`)
+      .replace(frameAnchor, `        // 只扩展 PMX 预览的取景范围，保留角色原始包围盒用于 AO 半径和阴影。
+        const viewBounds = bounds.clone();
+        if (root && root === currentRotationPivot) {
+            rainyGreenhouse.fitToModelHeight(bounds.max.y - bounds.min.y);
+            viewBounds.union(rainyGreenhouse.getBounds());
+        }
+        const frame = calculatePmxCameraFrame(viewBounds, {`)
+      .replace(clipAnchor, '        cameraClip.fit(root, viewBounds, frame.far);')
+      .replace('            followTestShadowRoot();', '            rainyGreenhouse.update(now, delta);\n            followTestShadowRoot();')
+      .replace('        ambientOcclusion.dispose();', '        rainyGreenhouse.dispose();\n        ambientOcclusion.dispose();');
     // 只改测试网页/APK生成副本：面板只读当前投影，不把近远裁面写进正式显示端源码或灯光配置。
     const shadowPreviewPath = path.join(GENERATED_ASSETS, 'js/web-shadow-map-preview.mjs');
     await fs.copyFile(path.join(__dirname, 'web-shadow-map-preview.mjs'), shadowPreviewPath);
     const shadowPreviewVersion = (await hashFile(shadowPreviewPath)).sha256.slice(0, 12);
-    const runtimeWithProbe = WEB_SHADOW_MAP.addShadowMapRuntime(WEB_FILL_FACING_RANGE.addFillFacingRuntime(WEB_SHADOW_BIAS.addShadowBiasRuntime(runtimeSource.replace(cameraProbeAnchor, `${cameraProbeAnchor}
+    const runtimeWithProbe = WEB_SHADOW_MAP.addShadowMapRuntime(WEB_FILL_FACING_RANGE.addFillFacingRuntime(WEB_SHADOW_BIAS.addShadowBiasRuntime(runtimeWithGreenhouse.replace(cameraProbeAnchor, `${cameraProbeAnchor}
     window.MmdArTestCameraProjection = () => camera.projectionMatrix.toArray();`))),
     `./web-shadow-map-preview.mjs?v=${shadowPreviewVersion}`);
     if (!runtimeWithProbe.includes('getMotionProgress: () =>')) throw new Error('正式 PMX runtime 缺少 VMD 进度入口');

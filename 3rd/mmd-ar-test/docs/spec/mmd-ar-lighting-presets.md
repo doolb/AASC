@@ -1,5 +1,25 @@
 # MMD-AR 统一灯光预设实现规范（伪代码）
 
+## 2026-12-26 独立网页法线预览
+
+```text
+初始化 AO 诊断控件
+  同步 window.MmdArTestNormalPreview 与 checkbox.checked 为 false
+  独立网页只尝试删除历史键 aasc.mmdArTest.aoNormalPreview.v1，删除失败也不读取该键
+  pageshow.persisted 为真 → 同步预览标志和复选框为 false
+  用户改变复选框 → 同步本页布尔状态，不持久化，不标记灯光预设已修改
+  AO 及合成着色器每帧读取当前标志
+    开启 → 跳过 AO 模糊、屏幕光照合成与时域累积，显示深度重建法线
+    关闭 → 下一次绘制恢复原材质和原有光照、抗锯齿设置
+
+兼容 v1 预设的十组结构
+  aoPreview.normalize → 输出 { enabled: false }，保存及导出不带开启状态
+  aoPreview.read → 反映本页复选框
+  aoPreview.apply → 关闭诊断，不接受来自历史预设的开启请求
+  初始化默认值、切换命名预设和恢复默认 → 不通过存储恢复预览
+  其余九组沿用已有读取、规范化、持久化和导入导出流程
+```
+
 ## 2026-10-11 已实现
 
 ```text

@@ -511,10 +511,24 @@ const WEB_PANEL_GROUP_JS = `
     (() => {
       const toggle = document.querySelector('.mmd-ar-normal-preview input');
       if (!toggle) return;
-      // 诊断只在本次页面有效，不写入灯光配置；关闭时由原渲染分支恢复全部参数。
-      window.MmdArTestNormalPreview = false;
-      toggle.checked = false;
-      toggle.addEventListener('change', () => { window.MmdArTestNormalPreview = toggle.checked; });
+      // 法线调试只属于当前页面。只允许复选框开启，预设、刷新和历史页面恢复都回到材质渲染。
+      const setPreview = enabled => {
+        window.MmdArTestNormalPreview = enabled;
+        toggle.checked = enabled;
+      };
+      setPreview(false);
+      toggle.addEventListener('change', () => setPreview(toggle.checked));
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) setPreview(false);
+      });
+      if (!window.MmdArLightingPresetGroups) return;
+      // 旧版独立页会把诊断状态当作灯光设置保存。只清理这一项，存储受限时也无需读回。
+      try { localStorage.removeItem('aasc.mmdArTest.aoNormalPreview.v1'); } catch (error) { /* 不影响手动预览。 */ }
+      window.MmdArLightingPresetGroups.aoPreview = {
+        normalize: () => ({ enabled: false }),
+        read: () => ({ enabled: window.MmdArTestNormalPreview === true }),
+        apply: () => setPreview(false)
+      };
     })();
     (() => {
       const panel = document.getElementById('displayMmdLightingPanel');
@@ -787,7 +801,7 @@ function groupWebPanels($) {
   const aoGroup = lightingPanel.find('button[data-group-title="AO"]').closest('.mmd-ar-panel-group');
   aoGroup.find('.mmd-ar-panel-group-body').prepend(
     '<label class="display-mmd-lighting-field mmd-ar-edge-correction"><input type="checkbox" checked><span>半分辨率边界修正 <small></small></span></label>' +
-    '<label class="display-mmd-lighting-field mmd-ar-normal-preview"><input type="checkbox"><span>深度重建法线预览（颜色代表方向，跳过 AO 与模糊）</span></label>' +
+    '<label class="display-mmd-lighting-field mmd-ar-normal-preview"><input type="checkbox" autocomplete="off"><span>深度重建法线预览（仅本页有效，颜色代表方向，跳过 AO 与模糊）</span></label>' +
     '<label class="mind-basic-field"><span>浅凹抑制 <output id="mmdArAoConcavityAngleValue">45.0°</output></span>' +
     '<input id="mmdArAoConcavityAngle" type="range" min="0" max="45" step="0.5" value="45" aria-label="AO 浅凹抑制角度">' +
     '<small>值越大，浅内凹的 AO 越弱；也会减弱真实浅凹槽。角度不改变模型法线。</small></label>'

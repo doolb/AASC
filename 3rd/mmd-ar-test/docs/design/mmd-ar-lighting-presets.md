@@ -10,7 +10,8 @@
 
 - 新增统一“灯光预设”可折叠分类（用户2026-10-11补充确认）：预设选择、名称、保存新预设、覆盖所选、删除、导入文件、导出所选和导出全部。
 - 预设库保存在当前浏览器，刷新恢复列表。选择一次应用所有保存项并刷新控件/读数；手动修改后标记已修改，不自动覆盖命名预设。初次使用保留现有配置，显示当前设置未保存。
-- 按整个灯光面板保存：基础/Toon/环境光、主光、补光、两路边缘光、高光、阴影bias/normalBias及尺寸/范围/拟合/预览、补光明暗过渡、AO全部选项及法线预览、接触阴影、SSGI、TAA/FSR2和Canvas倍率。
+- 保存基础/Toon/环境光、主光、补光、两路边缘光、高光、阴影偏移及尺寸/范围/拟合/预览、补光明暗过渡、AO 渲染参数、接触阴影、SSGI、TAA/FSR2 和 Canvas 倍率。
+- 自 2026-12-26 起，深度重建法线仅用于当前页面诊断。用户在 AO 分组勾选后才能看到方向图，取消时下一帧恢复原材质。刷新、返回页面、选择旧预设和恢复默认均关闭预览。临时诊断不标记命名预设已修改。
 - 折叠状态及分辨率读数等临时界面状态不入预设；动作、物理、Human、模型、定位和相机参数独立。
 
 ## 文件与兼容
@@ -23,9 +24,9 @@
 
 修改`3rd/mmd-ar-test/build.js`接入构建与内容指纹；新增`web-lighting-preset-library.mjs`（纯数据校验/库）、`web-lighting-presets.mjs`（界面/文件）、`web-lighting-presets-build.js`（生成页分类与闭包适配）。`web-specular.mjs`、`web-screen-lighting-panel.mjs`和`web-render-settings.mjs`注册读取/应用入口；阴影、补光过渡及AO适配只注入独立网页的既有脚本。所有操作位于同一“灯光预设”折叠分类，默认展开。
 
-共十组：lighting、specular、keyShadowBias、shadowMap、fillFacing、aoConcavity、aoPreview、aoEdgeCorrection、screenLighting、render。AO法线预览增加当前设置持久化；边界修正仍沿用原存储。预设最多100条，文件/库上限256KiB，名称1至64字符；导出超限的美化文本自动改紧凑格式，保证文件可回读。局域网HTTP缺少randomUUID时回退随机ID。
+共十组：lighting、specular、keyShadowBias、shadowMap、fillFacing、aoConcavity、aoPreview、aoEdgeCorrection、screenLighting、render。为兼容 v1 文件，aoPreview 保留布尔字段，保存、导出和读取旧预设时统一为关闭。边界修正与其他分组沿用原存储。预设最多100条，文件/库上限256KiB，名称1至64字符；导出超限的美化文本自动改紧凑格式，保证文件可回读。局域网HTTP缺少randomUUID时回退随机ID。
 
-新增纯数据与真实网页自测，分类归属/折叠、全部分组逐字段往返、刷新恢复、覆盖/删除、重名合并、坏文件无副作用、能力降级及动作/物理/定位保持均有检查。构建使用`npm run build:web:mmd-ar-test`。验证记录见task和`docs/self-test.md`；本地web-dist已生成，外网尚未发布，手机性能/观感待设备验收。操作不新增逐帧循环。正式显示端、APK及Offline产物状态不属于本轮。
+纯数据与真实网页自测覆盖分类折叠、可保存分组的字段往返、刷新恢复、覆盖与删除、重名合并、坏文件处理、能力降级以及动作、物理和定位保持。构建使用 `npm run build:web:mmd-ar-test`。法线预览的首帧像素、存储兼容和截图见[花房偏色与法线预览回归](../task/20261226_MMDAR花房偏色与法线预览.md)。本次只验证本地 web-dist，手机性能与观感需实机验收。操作不新增逐帧循环。正式显示端、APK 及 Offline 产物状态不属于本轮。
 
 29项定向检查全部通过（6项数据、2项分类/真实网页、13项屏幕光照、8项TAA），无失败/跳过；npm run build:web:mmd-ar-test成功。真实Chromium/SwiftShader完成十组逐字段往返、刷新、实际下载/上传、错误文件无副作用、能力降级、覆盖/删除、动作物理定位保持及390px窄屏折叠/无横向溢出；截图已查看。
 

@@ -5,7 +5,7 @@ export const settingStorageKeys = Object.freeze({
     lighting: 'aasc.display.mmdLighting.v1', specular: 'aasc.mmdArTest.specular.v1',
     keyShadowBias: 'aasc.mmdArTest.keyShadowBias.v1', shadowMap: 'aasc.mmdArTest.shadowMap.v1',
     fillFacing: 'aasc.mmdArTest.fillFacingRange.v1', aoConcavity: 'aasc.mmdArTest.aoConcavityAngle.v1',
-    aoPreview: 'aasc.mmdArTest.aoNormalPreview.v1', aoEdgeCorrection: 'aasc.mmdArTest.aoEdgeCorrection.v1',
+    aoEdgeCorrection: 'aasc.mmdArTest.aoEdgeCorrection.v1',
     screenLighting: 'aasc.mmdArTest.screenLighting.v1', render: 'aasc.mmdArTest.render.v1'
 });
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -24,6 +24,8 @@ export function parseDefaultPresetFile(text) {
 }
 
 export function hasSavedSettings(key, groups, storage) {
+    // 法线预览保留 v1 文件中的分组位置，但没有可恢复的当前设置。
+    if (!Object.hasOwn(settingStorageKeys, key)) return false;
     try {
         const raw = storage().getItem(settingStorageKeys[key]);
         if (raw === null || raw === undefined || raw.trim() === '') return false;
