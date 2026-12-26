@@ -23,10 +23,12 @@ test('启动 Spine 原画坐标、父子运动、换眼、固定轮轴和完整�
     const names = new Map([...atlas.matchAll(/([\w-]+)\n\s+bounds: (\d+), (\d+), (\d+), (\d+)/g)]
         .map(([, name, ...bounds]) => [bounds.join(), name]));
     // 记录真实绘制指令，防止退化成整幅图平移或只切换两张立绘。
-    function pose(time) {
-        const parts = {};
+    function pose(time, target = scene) {
+        const parts = {}, cleared = [];
         let matrix;
-        scene.draw({
+        target.draw({
+            resetTransform() { cleared.push('reset'); },
+            clearRect(...values) { cleared.push(...values); },
             setTransform(...values) { matrix = values; },
             drawImage(page, u, v, w, h, x, y) {
                 assert.equal(page, texture);
@@ -35,6 +37,7 @@ test('启动 Spine 原画坐标、父子运动、换眼、固定轮轴和完整�
                 parts[name] = { matrix, x, y };
             }
         }, time);
+        if (target === scene.portrait) assert.deepEqual(cleared, ['reset', 0, 0, target.width, target.height]);
         return parts;
     }
     const rest = pose(0), wave = pose(0.57), smile = pose(1.98), grazing = pose(2.2);
@@ -48,6 +51,17 @@ test('启动 Spine 原画坐标、父子运动、换眼、固定轮轴和完整�
         assert.notDeepEqual(wave[part], rest[part], part);
     }
     assert.ok(wave['wave-hand'].matrix[4] < rest['wave-hand'].matrix[4] - 4);
+    // 半身像只画腰部往上的插槽，和同一时刻的完整人物使用相同的挥手、眨眼和遮挡关系。
+    const portrait = pose(0, scene.portrait);
+    assert.deepEqual(Object.keys(portrait), Object.keys(rest).slice(Object.keys(rest).indexOf('boots') + 1));
+    assert.deepEqual(pose(scene.duration, scene.portrait), portrait);
+    assert.ok(pose(1.98, scene.portrait)['eyes-smile']);
+    const gesture = pose(0.57, scene.portrait);
+    assert.notDeepEqual(gesture['wave-hand'], portrait['wave-hand']);
+    for (const [name, part] of Object.entries(gesture)) {
+        const [a, b, c, d, x, y] = wave[name].matrix;
+        assert.deepEqual(part.matrix, [a, b, c, d, x - 486, y - 94]);
+    }
     assert.notEqual(grazing['lamb-front-face'].matrix[1], grazing['lamb-back-face'].matrix[1]);
     assert.ok(Math.abs(grazing['pasture-west-head'].matrix[1]) > 0.25);
     // 分别记录六只羊的朝向。每只至少动过一次，且不能复用同步的点头姿势。

@@ -13,7 +13,7 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     root.innerHTML = [
         '<div class="hud-header-stack"><section class="hud-top neo-surface"><h1 class="hud-level-title" data-ui="level-title"></h1><div class="hud-navigation"></div><div class="hud-meta"><span data-ui="remain"></span><span data-ui="mech"></span></div></section><button data-ui="pause" class="hud-pause">⏸ 暂停</button></div>',
         '<section class="hud-bottom neo-surface"><p data-ui="status" class="hud-status" role="status"></p><div class="hud-actions"></div><div class="hud-progress"><input data-ui="slider" type="range" min="0" value="0" aria-label="参考步骤进度"><span data-ui="progress"></span></div></section>',
-        '<p data-ui="guide-banner" class="hud-guide neo-surface" role="status" hidden></p>'
+        '<p data-ui="guide-banner" class="hud-guide" role="status" hidden><span data-ui="guide-text" class="neo-surface"></span></p>'
     ].join('');
     const byName = new Map(), commands = new Map(), listeners = [];
     let disposed = false, visible = true, settingsOpen = false, levelPickerOpen = false, resultOpen = false;
@@ -25,6 +25,8 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     let dayStamp = '', returnFocus = null, lastResultKey = '', viewWidth = innerWidth, viewHeight = innerHeight;
     const register = el => { if (el.dataset.ui) byName.set(el.dataset.ui, el); return el; };
     root.querySelectorAll('[data-ui]').forEach(register);
+    const guideBanner = byName.get('guide-banner');
+    let guideBounds = null;
     function listen(target, name, fn, options) { target.addEventListener(name, fn, options); listeners.push(() => target.removeEventListener(name, fn, options)); }
     function button(name, label, fn, parent, cls = '') {
         const el = document.createElement('button'); el.type = 'button'; el.dataset.ui = name; el.textContent = label;
@@ -109,6 +111,8 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     button('modal-btn1', '再玩一次', () => { closeDialog(result, false); onAction(lastUi.failed ? 'undo' : 'reset'); }, resultActions);
     button('modal-btn2', '下一关', () => { closeDialog(result, false); onAction(lastUi.failed ? 'reset' : 'nextLevel'); }, resultActions, 'neo-primary');
     host.append(root);
+    // 提示独立于主 WebGL 容器，人物画布和文字共享一个坐标系、一次移动。
+    document.body.append(guideBanner);
     function motion() { return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'; }
     function centerCurrentLevel() {
         const index = levels.indexOf(String(lastUi.levelId)), current = byName.get('pick-' + index);
@@ -130,9 +134,23 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         byName.get('level-title').title = byName.get('level-title').textContent;
         text('level-picker', '选关');
         text('remain', (s.customLevel ? '自定义' : s.campaign === 'original' ? '原版' : '新版') + ' · 剩余 ' + s.remaining + ' 只'); text('mech', s.ropeText);
-        text('status', s.statusText || s.stepText); text('progress', s.progressText);
+        const attached = s.guideTarget != null && Boolean(s.guideText);
+        const duplicate = attached && s.statusText === s.guideText;
+        text('status', duplicate ? s.stepText : s.statusText || s.stepText); text('progress', s.progressText);
         byName.get('status').dataset.kind = s.statusKind || '';
-        text('guide-banner', s.guideText); byName.get('guide-banner').hidden = !s.guideText || ended;
+        // 气泡已有指向动物的尖角，不再同时显示方向固定的手指字符。
+        const message = attached ? s.guideText.replace(/^👆\s*/u, '') : s.guideText || '';
+        if (byName.get('guide-text').textContent !== message) guideBounds = null;
+        text('guide-text', message);
+        guideBanner.hidden = root.hidden || !s.guideText || ended;
+        guideBanner.classList.toggle('guide-attached', attached);
+        if (!attached || guideBanner.hidden) {
+            guideBounds = null;
+            guideBanner.removeAttribute('data-side');
+            guideBanner.style.removeProperty('transform');
+            guideBanner.style.removeProperty('max-width');
+            root.classList.remove('guide-over-status');
+        }
         disabled('pause', ended); disabled('previous', !s.canPrev); disabled('next', !s.canNext); disabled('undo', !s.canUndo);
         disabled('hint', s.hintDisabled); disabled('level-prev', s.customLevel || String(s.levelId) === String(levels[0]));
         disabled('level-next', s.customLevel || String(s.levelId) === String(levels.at(-1)));
@@ -181,7 +199,105 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         if (stamp === dayStamp) return; dayStamp = stamp;
         byName.get('clock-dial').style.setProperty('--clock-angle', (phase * 360 - 90) + 'deg');
     }
-    function resize(width, height) { viewWidth = width || innerWidth; viewHeight = height || innerHeight; }
+    function resize(width, height) {
+        viewWidth = width || innerWidth; viewHeight = height || innerHeight;
+        guideBounds = null;
+    }
+    // 只在提示尺寸、面板布局或视口改变后重新测量，拖动镜头时不逐帧读取布局。
+    function measureGuide(portrait) {
+        // 方向判断始终使用常规尺寸。下方窄框的高度不能反过来决定上方能否放下。
+        guideBanner.removeAttribute('data-side');
+        guideBanner.style.removeProperty('max-width');
+        const wide = viewWidth > viewHeight && viewWidth >= 560;
+        const header = root.querySelector('.hud-top').getBoundingClientRect();
+        const panel = root.querySelector('.hud-bottom').getBoundingClientRect();
+        const pause = byName.get('pause').getBoundingClientRect();
+        // 当前图集的头部中心在半身画幅约 60% 处，发梢上方约有 5% 的透明留白。
+        const headX = portrait ? portrait.offsetLeft + portrait.offsetWidth * 0.6 : guideBanner.offsetWidth / 2;
+        const headY = portrait ? portrait.offsetHeight * 0.05 : 0;
+        // 矮横屏会缩小半身像，文字框的最小宽度也跟着缩小，保留左右对称的留白。
+        const minWidth = portrait ? portrait.offsetWidth + portrait.offsetLeft * 2 : 80;
+        const right = wide ? Math.min(header.left, panel.left) - 8 : viewWidth - 8;
+        const width = Math.ceil(guideBanner.getBoundingClientRect().width), height = guideBanner.offsetHeight;
+        // 狭长视口中，文字在暂停键右侧换成两行通常仍放得下。这里只测一次备用尺寸。
+        const besideWidth = Math.min(width, Math.floor(right - pause.right - 6));
+        let besideHeight = height;
+        if (besideWidth >= minWidth && besideWidth < width) {
+            guideBanner.style.maxWidth = besideWidth + 'px';
+            besideHeight = guideBanner.offsetHeight;
+            guideBanner.style.removeProperty('max-width');
+        }
+        return {
+            width, height, besideWidth, besideHeight, pause, portrait, headX, headY, minWidth,
+            left: 8, right,
+            top: wide ? 6 : header.bottom + 6,
+            bottom: wide ? viewHeight - 8 : panel.top - 6,
+            limit: wide ? viewHeight - 8 : root.querySelector('.hud-actions').getBoundingClientRect().top - 6
+        };
+    }
+    function sizeBelow(box, x, space) {
+        // 目标在右上角时先让文字换行，只有行数太多会压到动物时才向左扩展。
+        const room = Math.min(box.width, Math.max(box.minWidth, Math.floor(box.right - x + box.headX)));
+        const last = box.wrap;
+        if (last?.room === room && space >= last.min && space < last.max) return last;
+        let width = room, max = Infinity;
+        guideBanner.style.maxWidth = width + 'px';
+        let height = guideBanner.offsetHeight;
+        while (height > space && width < box.width) {
+            max = height;
+            width = Math.min(box.width, Math.ceil(width * 1.3));
+            guideBanner.style.maxWidth = width + 'px';
+            height = guideBanner.offsetHeight;
+        }
+        // 同一宽度、同一换行区间内平移相机，直接复用测量结果。
+        box.wrap = { room, width: guideBanner.offsetWidth, height, min: width >= box.width ? 0 : height, max };
+        return box.wrap;
+    }
+    function placeGuide(x, y, top, bottom) {
+        if (guideBanner.hidden) return;
+        if (x < 0 || x > viewWidth || top > viewHeight || bottom < 0) {
+            guideBanner.removeAttribute('data-side');
+            root.classList.remove('guide-over-status');
+            return;
+        }
+        const first = guideBanner.firstElementChild;
+        const portrait = first.tagName === 'CANVAS' && !first.hidden ? first : null;
+        if (guideBounds?.portrait !== portrait) guideBounds = measureGuide(portrait);
+        const box = guideBounds;
+        if (!box.width || !box.height) return;
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const below = bottom + 10 - box.headY;
+        const besidePause = box.pause.right + 6;
+        const underPause = box.pause.bottom + 6;
+        const canShift = top - 14 - box.height < underPause && x >= besidePause + 18 &&
+            box.besideWidth >= box.minWidth && top - 14 - box.besideHeight >= box.top;
+        const widthAbove = canShift ? box.besideWidth : box.width;
+        const heightAbove = canShift ? box.besideHeight : box.height;
+        const above = top - 14 - heightAbove;
+        const centered = clamp(x - widthAbove / 2, canShift ? besidePause : box.left, box.right - widthAbove);
+        const edge = centered < besidePause ? Math.max(box.top, underPause) : box.top;
+        // 上方用框底的尖角指向动物，下方改以少女头顶为定位点，两个位置都包含完整半身像。
+        const flip = above < edge && (below + box.height <= box.limit || y < (edge + box.limit) / 2);
+        const side = flip ? 'below' : 'above';
+        if (guideBanner.dataset.side !== side) {
+            guideBanner.dataset.side = side;
+            guideBanner.style.removeProperty('max-width');
+            box.wrap = null;
+        }
+        if (!flip) {
+            const maxWidth = widthAbove < box.width ? widthAbove + 'px' : '';
+            if (guideBanner.style.maxWidth !== maxWidth) guideBanner.style.maxWidth = maxWidth;
+        }
+        const { width, height } = flip ? sizeBelow(box, x, box.limit - below) : { width: widthAbove, height: heightAbove };
+        const left = Math.round(flip ? clamp(x - box.headX, box.left, box.right - width) : centered);
+        const minY = left < besidePause ? Math.max(box.top, underPause) : box.top;
+        const row = Math.round(clamp(flip ? below : above, minY, box.limit - height));
+        root.classList.toggle('guide-over-status', row + height > box.bottom);
+        const tip = Math.round(clamp(x - left, 18, width - 18)) + 'px';
+        const motion = 'translate3d(' + left + 'px, ' + row + 'px, 0px)';
+        if (guideBanner.style.transform !== motion) guideBanner.style.transform = motion;
+        if (guideBanner.style.getPropertyValue('--guide-tip') !== tip) guideBanner.style.setProperty('--guide-tip', tip);
+    }
     function rect(el) {
         const target = el.classList.contains('dial-sector') ? el.querySelector('.dial-label') : el;
         const r = target.getBoundingClientRect(), parent = host.getBoundingClientRect();
@@ -213,10 +329,13 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
     // DOM 面板处理自身原生事件；场景事件仅需消费模态背景，不再做第二套射线拾取。
     const consumeOverlay = () => settingsOpen || levelPickerOpen || resultOpen;
     // 菜单期间宿主可能尚未显示；首个真实布局到达后再校正取景，控件换行也会更新安全边距。
-    const observer = new ResizeObserver(() => { if (!disposed && visible && !root.hidden) onLayout(); });
+    const observer = new ResizeObserver(() => {
+        guideBounds = null;
+        if (!disposed && visible && !root.hidden) onLayout();
+    });
     observer.observe(root.querySelector('.hud-top')); observer.observe(root.querySelector('.hud-bottom'));
     sync(lastUi);
-    return { ready: Promise.resolve(), sync, resize, update, render() {},
+    return { ready: Promise.resolve(), sync, resize, update, guideBanner, placeGuide, render() {},
         setTransitioning(value) {
             // 保留选关入口供连续切换；过渡期间关闭设置，避免候选图准备后再改变画质/环境。
             byName.get('settings-toggle').disabled = Boolean(value);
@@ -230,9 +349,10 @@ export function createHoloUI({ host = document.body, levels, levelId, onAction =
         hasModalBackdrop: () => resultOpen, hasOpenOverlay: consumeOverlay,
         setVisible(value) {
             visible = Boolean(value); root.hidden = !visible;
+            if (!visible) guideBanner.hidden = true;
             if (!visible) { for (const dialog of [settings, picker, result]) closeDialog(dialog, false); lastResultKey = ''; }
             else sync(lastUi);
         },
-        dispose() { if (disposed) return; disposed = true; observer.disconnect(); for (const dialog of [settings, picker, result]) closeDialog(dialog, false); listeners.forEach(remove => remove()); root.remove(); }
+        dispose() { if (disposed) return; disposed = true; observer.disconnect(); for (const dialog of [settings, picker, result]) closeDialog(dialog, false); listeners.forEach(remove => remove()); guideBanner.remove(); root.remove(); }
     };
 }

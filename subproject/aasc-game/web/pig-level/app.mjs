@@ -4,7 +4,7 @@ import { createState, cloneState, movePig, sameAction, verifyPlan } from './engi
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
 import { createWorkshop } from './workshop.mjs?v=20261225d';
 import { showLevelIntro } from './intro.mjs?v=20261225d';
-import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261226a';
+import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261226g';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
 import { createAssistance } from './assistance.mjs?v=20261225d';
 import { createGameDialogs } from './game-dialogs.mjs?v=20261225d';
@@ -24,6 +24,7 @@ let moving = false;
 let activeAnimation = null;
 let animationVersion = 0;
 let view3d = null;
+let guide3d = null;
 let show2dControls = false;
 let campaign = 'variant';
 let customLevel = false;
@@ -58,6 +59,12 @@ function won() { return Boolean(state && !state.failed && state.pigs.every(p => 
 function isForcedTutorial() { return Boolean(level?.id === 1 && level.steps?.length && (cursor === 0 || cursor === 1)); }
 function canRunGame() {
     return playing && state && !state.failed && !won() && !document.hidden && !activeOverlays.size && !view3d?.hasOverlay() && !document.querySelector('dialog[open]');
+}
+// 只有三维 HUD 的提示携带立绘。沿用提示文字的显隐和游戏的暂停条件，不改二维提示。
+function syncGuidePortrait(interactive = canRunGame() && !moving) {
+    if (!guide3d) return;
+    guide3d.classList.toggle('guide-suspended', !interactive);
+    startup.setGuide(interactive && !guide3d.hidden ? guide3d : null);
 }
 function scheduleHelperRender() {
     if (helperRenderQueued) return;
@@ -112,6 +119,7 @@ function setBusy(name, open) {
     if (open) activeOverlays.add(name);
     else activeOverlays.delete(name);
     view3d?.setPaused(activeOverlays.size > 0);
+    syncGuidePortrait();
     assistance.touch(); lastTick = performance.now();
     if (activeAnimation) {
         if (activeOverlays.size || document.hidden) activeAnimation.pause();
@@ -473,9 +481,12 @@ function render() {
                 freeMode: !hasSteps,
                 show2dControls,
                 guideText,
+                // 仅有「调整位置」建议时没有明确目标，不借用参考步骤中的另一只羊。
+                guideTarget: guideText ? (helper.message ? helper.hintId : hintId) : null,
                 showGuideHand
             }
         });
+        syncGuidePortrait();
     }
     saveProgress();
 }
@@ -633,7 +644,7 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261225d');
+                const mod = await import('./3d/view.mjs?v=20261226g');
                 const actionHandlers = {
                     pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },
@@ -660,6 +671,7 @@ async function start() {
                 });
                 view3d.setPaused(true);
                 document.body.classList.add('mode-3d');
+                guide3d = view3d.guideBanner;
                 try {
                     show2dControls = localStorage.getItem('pig3d.show2dControls') === '1';
                     document.body.classList.toggle('show-2d-controls', show2dControls);
@@ -711,6 +723,7 @@ async function start() {
         // 同一调度累计可操作时间；暂停和后台时间不补扣，也不启动额外计时器。
         document.addEventListener('click', event => {
             if (!canRunGame() || event.target.closest('#startupScreen,#gameDialog')) return;
+            if (guide3d && !guide3d.hidden && view3d.isCameraDragClick(event)) return;
             if (event.target.closest('.app,#scene3d')) assistance.touch();
         }, true);
         document.addEventListener('visibilitychange', () => {
@@ -723,6 +736,7 @@ async function start() {
         const timerInterval = setInterval(() => {
             const now = performance.now(), elapsed = now - lastTick; lastTick = now;
             const interactive = Boolean(canRunGame() && !moving);
+            syncGuidePortrait(interactive);
             assistance.tick(elapsed, { interactive: interactive && !view3d?.isAnimating(), freePlay: !isForcedTutorial() });
             if (!interactive || activeOverlays.size) return;
             bombElapsed += elapsed;

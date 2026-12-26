@@ -9,7 +9,7 @@
 - [猪了个猪 3D 化伪代码](spec/pig-game-3d.md)
 - [双关卡、地图创作与压缩分享伪代码](spec/pig-game-workshop.md)
 - [迷途咩启动插画 Spine 动画、存档与网页原地切关伪代码](spec/pig-game-startup.md)
-- [迷途猪自由游玩辅助与暂停伪代码](spec/pig-game-assistance.md)
+- [迷途咩三维提示半身像、自由游玩辅助与暂停伪代码](spec/pig-game-assistance.md)
 - [鸢一折纸工作台伪代码](spec/gami.md)
 - [单鼠标折纸流程与内反折伪代码](spec/gami-mouse-workflow.md)
 - [迷途猪物件编辑 HUD 与独立暂停伪代码](spec/pig-game-editor-hud.md)

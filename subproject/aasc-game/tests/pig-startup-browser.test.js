@@ -187,7 +187,7 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
     } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });
 
-test('Spine 延迟到达、返回菜单、页面隐藏、减少动态效果和图集失败', { timeout: 120000 }, async t => {
+test('Spine 默认播放与系统偏好独立，支持延迟到达、返回菜单、页面隐藏和图集失败', { timeout: 120000 }, async t => {
     if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
     const puppeteer = require('puppeteer-core');
     const port = 22600 + Math.floor(Math.random() * 300);
@@ -234,6 +234,7 @@ test('Spine 延迟到达、返回菜单、页面隐藏、减少动态效果和�
             if (broken && path.endsWith('pasture-v1.atlas')) return request.respond({ status: 503 });
             return request.continue();
         });
+        await motion('reduce');
         const texture = page.waitForRequest(request => request.url().endsWith('pasture-v1.webp'));
         await page.goto(`http://127.0.0.1:${port}/?view=2d`, { waitUntil: 'domcontentloaded' });
         await ready();
@@ -249,19 +250,18 @@ test('Spine 延迟到达、返回菜单、页面隐藏、减少动态效果和�
         const beforeShow = await stopped();
         await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
         await page.waitForFunction(count => window.artFrames > count, {}, beforeShow);
-        await motion('reduce');
-        const beforeRestore = await stopped();
-        await motion('no-preference');
-        await page.waitForFunction(count => window.artFrames > count, {}, beforeRestore);
-        assert.equal(requests.length, 4, '返回菜单和恢复偏好应复用模块及三份资源');
+        for (const preference of ['no-preference', 'reduce']) {
+            await motion(preference);
+            await page.waitForFunction(count => window.artFrames > count + 1 &&
+                !document.querySelector('.startup-spine').hidden, {}, await frames());
+        }
+        assert.equal(requests.length, 4, '返回菜单和切换偏好应复用模块及三份资源');
 
-        // 首次打开即选择减少动态效果时完全跳过动画。随后恢复偏好并模拟图集缺失。
-        await motion('reduce');
+        // 系统已开启“减少动态效果”时，刷新仍自动播放。缺失图集则回退原图。
         await page.reload(); await ready();
-        assert.equal(await stopped(), 0);
-        assert.equal(requests.length, 4);
+        await page.waitForFunction(() => window.artFrames > 1 && !document.querySelector('.startup-spine').hidden);
         broken = true;
-        await motion('no-preference');
+        await page.reload(); await ready();
         await page.waitForFunction(() => window.artFallback);
         await page.waitForSelector('img.startup-art', { visible: true });
         assert.equal(await stopped(), 0);
@@ -292,5 +292,24 @@ test('默认三维首帧就绪后显示菜单，编辑复用主画布，退出�
         assert.equal(await page.evaluate(() => window.__pigGame.getState().playing), false);
         await page.click('#startupNew'); await page.waitForFunction(() => document.getElementById('startupScreen').hidden);
         assert.equal(await page.evaluate(() => document.querySelector('#scene3d canvas') === window.startupCanvas && window.__pigGame.getState().playing), true);
+        // 首次进入第 1 关时介绍弹窗优先，关闭后才在三维教学提示旁显示半身像。
+        await page.waitForSelector('#levelIntro[open]');
+        assert.equal(await page.$('.guide-portrait:not([hidden])'), null);
+        await page.click('#introContinue');
+        await page.waitForSelector('.guide-portrait:not([hidden])', { visible: true });
+        assert.equal(await page.evaluate(() => document.querySelector('.startup-spine').hidden &&
+            document.querySelector('[data-ui="guide-banner"]').textContent.includes('高亮小羊') &&
+            document.querySelectorAll('#scene3d canvas').length === 1), true);
+        // 竖屏教学羊靠近暂停区，整组改在羊下方显示。人物始终从框外左上方探出。
+        await page.setViewport({ width: 390, height: 844 });
+        await page.waitForFunction(() => {
+            const guide = document.querySelector('.hud-guide[data-side="below"]');
+            if (!guide) return false;
+            const point = window.__pig3d.screenOf(window.__pigGame.getState().level.steps[0].id);
+            const art = guide.querySelector('.guide-portrait').getBoundingClientRect();
+            const label = guide.querySelector('[data-ui="guide-text"]').getBoundingClientRect();
+            return art.top > point.y && Math.abs(art.left + art.width * 0.6 - point.x) < 2 &&
+                Math.abs(art.bottom - label.top) < 2 && art.left >= label.left && art.left - label.left < 9;
+        }, { timeout: 45000 });
     } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });

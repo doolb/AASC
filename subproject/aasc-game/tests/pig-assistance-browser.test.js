@@ -3,11 +3,46 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
+const closeBrowser = require('./pig-browser-cleanup.cjs');
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const animal = (id, x, y, direction = 'east', extra = {}) => ({ id, x, y, direction, kind: 'normal', length: 2, ...extra });
 const map = pigs => ({ columns: 6, rows: 4, title: '辅助验证', pigs, ducks: [], cages: [] });
 
+// 以真实屏幕投影核对气泡朝向、尖角和人物位置。调整窗口后等待镜头重新取景。
+async function checkPortrait(page, id) {
+    await page.waitForFunction(target => {
+        const banner = document.querySelector('.hud-guide[data-side]');
+        const point = window.__pig3d.screenOf(target);
+        if (!point || !banner?.querySelector('.guide-portrait:not([hidden])')) return false;
+        const box = banner.getBoundingClientRect();
+        if (banner.dataset.side === 'below') {
+            const art = banner.querySelector('.guide-portrait').getBoundingClientRect();
+            return Math.abs(art.left + art.width * 0.6 - point.x) < 2 && art.top > point.y;
+        }
+        const tip = box.left + parseFloat(banner.style.getPropertyValue('--guide-tip'));
+        return Math.abs(tip - point.x) < 2 && box.bottom < point.y;
+    }, { timeout: 45000 }, id);
+    const result = await page.evaluate(() => {
+        const guide = document.querySelector('.hud-guide');
+        const canvas = guide.querySelector('.guide-portrait');
+        const box = canvas.getBoundingClientRect(), label = guide.getBoundingClientRect();
+        const text = guide.querySelector('[data-ui="guide-text"]').getBoundingClientRect();
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        return {
+            aligned: Math.abs(box.bottom - text.top) < 2 && box.left >= text.left &&
+                box.left - text.left <= 8 && box.right <= text.right,
+            visible: getComputedStyle(guide).visibility === 'visible' && box.height > 40 && box.top >= 0 &&
+                label.left >= 0 && label.right <= innerWidth && label.bottom <= innerHeight,
+            transparent: pixels[3] === 0 && pixels.some((v, i) => i % 4 === 3 && v > 240),
+            passive: canvas.getAttribute('aria-hidden') === 'true' && getComputedStyle(canvas).pointerEvents === 'none' &&
+                getComputedStyle(guide).pointerEvents === 'none' &&
+                !guide.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+            readable: text.width > 0 && text.right <= label.right && text.bottom <= label.bottom
+        };
+    });
+    assert.deepEqual(result, { aligned: true, visible: true, transparent: true, passive: true, readable: true });
+}
 async function fixture(t, run) {
     if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
     const port = 23400 + Math.floor(Math.random() * 300);
@@ -18,6 +53,7 @@ async function fixture(t, run) {
         browser = await require('puppeteer-core').launch({ executablePath: '/usr/bin/chromium', headless: true,
             args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
         const page = await browser.newPage(), errors = [], origin = `http://127.0.0.1:${port}/`;
+        page.setDefaultNavigationTimeout(90000);
         page.on('pageerror', error => errors.push(error.message));
         await page.setViewport({ width: 1000, height: 760 });
         await page.evaluateOnNewDocument(() => {
@@ -42,31 +78,69 @@ async function fixture(t, run) {
             await page.goto(url); await ready(); await page.click('#startupContinue'); await playing();
             await page.waitForFunction(() => !window.__pigGame.getAssistance().pending);
         }
-        await run({ page, browser, origin, ready, playing, get, helper, visit, custom });
+        async function waitForAutoHint(minElapsed = 14000) {
+            // 软件渲染下跨进程读取可能耗时数秒，空白点击和测时起点应在页面内同步完成。
+            const start = await page.evaluate(() => {
+                document.getElementById(document.body.classList.contains('mode-3d') ? 'scene3d' : 'board').click();
+                return { time: performance.now(), idle: window.__pigGame.getAssistance().idle };
+            });
+            assert.equal(start.idle, 0, '空白点击应重新开始空闲计时');
+            const observed = await page.waitForFunction(time => {
+                const info = window.__pigGame.getAssistance();
+                return info.hintId !== null && { elapsed: performance.now() - time, idle: info.idle };
+            }, { timeout: 20000, polling: 100 }, start.time);
+            const timing = await observed.jsonValue(); await observed.dispose();
+            const info = await helper();
+            assert.ok(timing.elapsed >= minElapsed && timing.idle >= 15000, '必须真实等待空闲阈值 ' + JSON.stringify(timing));
+            assert.ok(info.idle >= 15000 && info.analysis.directExits.includes(info.hintId));
+            assert.match(info.message, /直接离场/);
+            return info;
+        }
+        await run({ page, browser, origin, ready, playing, get, helper, visit, custom, waitForAutoHint });
         assert.deepEqual(errors, []);
-    } finally { await browser?.close(); server.kill('SIGTERM'); }
+    } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 }
 
-test('普通关卡参考提示开关、仍符合路线、二维三维与强制教学的真实 15 秒提示', { timeout: 300000 }, async t => fixture(t, async f => {
-    const { page, visit, playing, get, helper } = f;
-    async function waitForAutoHint() {
-        // 软件渲染下，多次跨进程读取可消耗数秒；用真实空白点击重置并在页面内同步记录起点。
-        const start = await page.evaluate(() => {
-            document.getElementById(document.body.classList.contains('mode-3d') ? 'scene3d' : 'board').click();
-            return { time: performance.now(), idle: window.__pigGame.getAssistance().idle };
-        });
-        assert.equal(start.idle, 0, '空白点击应重新开始空闲计时');
-        const observed = await page.waitForFunction(time => {
-            const info = window.__pigGame.getAssistance();
-            return info.hintId !== null && { elapsed: performance.now() - time, idle: info.idle };
-        }, { timeout: 20000, polling: 100 }, start.time);
-        const timing = await observed.jsonValue(); await observed.dispose();
-        const info = await helper();
-        assert.ok(timing.elapsed >= 14000 && timing.idle >= 15000, '普通关卡也必须真实等待空闲阈值：' + JSON.stringify(timing));
-        assert.ok(info.idle >= 15000 && info.analysis.directExits.includes(info.hintId));
-        assert.match(info.message, /直接离场/);
-        return info;
-    }
+test('三维提示在窄屏换行时方向稳定，目标移出和返回画面后仍对齐', { timeout: 120000 }, async t => fixture(t, async ({ page, visit }) => {
+    await page.setViewport({ width: 568, height: 320 });
+    await visit('?view=2d');
+    // 单独挂载真实 HUD，固定投影到曾因换行反复上下跳动的位置，排除相机动画干扰。
+    const result = await page.evaluate(async () => {
+        document.body.classList.remove('startup-active');
+        document.body.classList.add('mode-3d');
+        document.getElementById('startupScreen').hidden = true;
+        const { createHoloUI } = await import('./3d/holo-ui.mjs');
+        const hud = createHoloUI({ levels: ['1', '2'], levelId: '2' });
+        const guide = hud.guideBanner, art = document.createElement('canvas');
+        art.width = 316; art.height = 304; art.className = 'guide-portrait'; guide.prepend(art);
+        hud.sync({ playing: true, guideTarget: 3, guideText: '这只动物现在可以直接离场，试着点一下。' });
+        await document.fonts.ready;
+        const sides = [];
+        for (const [x, y] of [[269, 88], [269, 180], [230, 170], [-50, 88], [269, 88]]) {
+            const frames = new Set();
+            for (let i = 0; i < 5; i++) {
+                await new Promise(requestAnimationFrame);
+                hud.placeGuide(x, y, y - 14, y + 9);
+                const box = guide.getBoundingClientRect(), face = art.getBoundingClientRect();
+                const side = guide.dataset.side;
+                if (!side) { frames.add(getComputedStyle(guide).visibility); continue; }
+                const anchor = side === 'below' ? face.left + face.width * 0.6 :
+                    box.left + parseFloat(guide.style.getPropertyValue('--guide-tip'));
+                const clear = side === 'below' ? face.top > y + 9 : box.bottom < y - 14;
+                frames.add(clear && Math.abs(anchor - x) < 2 ? side : '错位');
+            }
+            sides.push([...frames]);
+        }
+        hud.sync({ guideTarget: null, guideText: '试着先调整位置。' });
+        const detached = !guide.dataset.side && !guide.style.transform && !guide.style.maxWidth;
+        hud.dispose();
+        return { sides, detached, removed: !guide.isConnected };
+    });
+    assert.deepEqual(result, { sides: [['below'], ['above'], ['above'], ['hidden'], ['below']], detached: true, removed: true });
+}));
+
+test('普通关卡参考提示开关、仍符合路线、二维三维与强制教学的真实 15 秒提示', { timeout: 420000 }, async t => fixture(t, async f => {
+    const { page, visit, playing, get, helper, waitForAutoHint } = f;
     for (const [view, campaign, reference] of [['2d', 'variant', false], ['2d', 'original', true], ['3d', 'variant', false], ['3d', 'original', true]]) {
         await visit(`?level=2&view=${view}&campaign=${campaign}`);
         await page.click('#startupContinue'); await playing();
@@ -83,6 +157,7 @@ test('普通关卡参考提示开关、仍符合路线、二维三维与强制�
         assert.deepEqual((await get()).state, initial.state, '自动提示不代替玩家走子');
         assert.equal((await get()).cursor, 0);
         if (view === '2d') {
+            assert.equal(await page.$('.guide-portrait'), null, '二维提示不创建立绘');
             assert.deepEqual(await page.$$eval('.pig.hinted', nodes => nodes.map(el => Number(el.dataset.pigId))), [info.hintId]);
             if (reference) assert.notEqual(info.hintId, initial.level.steps[0].id, '此地图验证参考与自动目标不同也只能高亮一个');
             await page.$eval('#board', el => el.click());
@@ -96,7 +171,28 @@ test('普通关卡参考提示开关、仍符合路线、二维三维与强制�
         } else {
             await page.waitForFunction(() => window.__pig3d.hasGuideHand());
             assert.match(await page.evaluate(() => window.__pig3d.getGuideText()), /直接离场/);
+            await checkPortrait(page, info.hintId);
             await page.screenshot({ path: `/tmp/mitu-normal-idle-${campaign}.png` });
+            // 摄像机平移的松手会产生 click，不能误清除气泡或触发走子。
+            const origin = await page.evaluate(id => window.__pig3d.screenOf(id), info.hintId);
+            await page.mouse.move(410, 350);
+            await page.mouse.down();
+            await page.mouse.move(380, 336, { steps: 3 });
+            await page.mouse.up();
+            await page.waitForFunction((id, x) => Math.abs(window.__pig3d.screenOf(id).x - x) > 5, {}, info.hintId, origin.x);
+            assert.equal((await helper()).hintId, info.hintId);
+            await checkPortrait(page, info.hintId);
+            assert.deepEqual((await get()).state, initial.state);
+            if (reference) {
+                await page.setViewport({ width: 568, height: 320 });
+                await checkPortrait(page, info.hintId);
+                await page.setViewport({ width: 390, height: 844 });
+                await checkPortrait(page, info.hintId);
+                await page.$eval('#scene3d', el => el.click());
+                await page.waitForSelector('.guide-portrait[hidden]');
+                assert.notEqual(await page.$eval('.hud-status', el => getComputedStyle(el).display), 'none');
+                await page.setViewport({ width: 1000, height: 760 });
+            }
         }
     }
     await visit('?level=1&view=2d&campaign=variant'); await page.click('#startupContinue'); await playing();
@@ -113,12 +209,10 @@ test('普通关卡参考提示开关、仍符合路线、二维三维与强制�
 }));
 
 test('真实 15 秒提示、误点重计时、场内挪位、卡死回退及重开', { timeout: 180000 }, async t => fixture(t, async f => {
-    const { page, visit, custom, get, helper } = f;
+    const { page, visit, custom, get, helper, waitForAutoHint } = f;
     await visit('?view=2d');
     await custom(map([animal(1, 0, 0), animal(2, 0, 2)]));
-    const start = performance.now();
-    await page.waitForFunction(() => window.__pigGame.getAssistance().hintId === 1, { timeout: 18000 });
-    assert.ok(performance.now() - start >= 14500, '应等待真实的 15 秒可操作时间');
+    assert.equal((await waitForAutoHint(14500)).hintId, 1);
     assert.equal(await page.$$eval('.pig.hinted', nodes => nodes.length), 1);
     assert.match(await page.$eval('#status', el => el.textContent), /直接离场/);
     await page.$eval('#board', el => el.click());
@@ -227,11 +321,13 @@ test('三维 HUD 暂停复用画布，冻结环境与视角，自动提示可见
     await page.waitForFunction(() => window.__pigGame.getAssistance().hintId !== null, { timeout: 20000 });
     await page.waitForFunction(() => window.__pig3d.hasGuideHand());
     assert.match(await page.evaluate(() => window.__pig3d.getGuideText()), /直接离场/);
+    await checkPortrait(page, (await helper()).hintId);
     await page.evaluate(() => { window.testCanvas = document.querySelector('#scene3d canvas'); });
     const point = await page.evaluate(() => window.__pig3d.holoButton('pause'));
     assert.ok(point && point.x > 0 && point.y > 0);
     await page.mouse.click(point.x, point.y);
     await page.waitForFunction(() => window.__pigGame.getState().dialog === 'pause');
+    assert.equal(await page.$eval('.guide-portrait', canvas => canvas.hidden), true);
     const phase = await page.evaluate(() => window.__pig3d.dayPhase), camera = await page.evaluate(() => window.__pig3d.getCameraState());
     await page.waitForFunction(() => window.testAudioContext?.state === 'suspended');
     const audioTime = await page.evaluate(() => window.testAudioContext.currentTime);

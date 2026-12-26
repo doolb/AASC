@@ -6,7 +6,7 @@ import { entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=2026
 import { createLevelScene } from './level-scene.mjs?v=20261225d';
 import { createObjectTransition } from './level-transition.mjs?v=20261127b';
 import { createEnvironment } from './environment.mjs?v=20261126c';
-import { createHoloUI } from './holo-ui.mjs?v=20261225d';
+import { createHoloUI } from './holo-ui.mjs?v=20261226g';
 import { createAudioSystem } from './audio.mjs?v=20261126c';
 import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126c';
 
@@ -982,6 +982,23 @@ export async function createView3D({ container, level, levels, onPick, onAction 
     let lastClock = performance.now();
     let elapsedTotal = 0;
     const tmpVec = new THREE.Vector3();
+    // 取目标中心与占格四角的实际投影。高度还要包住箭头、指尖和手掌，
+    // 用它们的最大活动范围定位，避免气泡跟随手势节奏反复抖动。
+    function projectGuide(p, spanX, spanZ) {
+        tmpVec.set(p.x, 0.45, p.z).project(camera);
+        const x = (tmpVec.x + 1) * viewW / 2;
+        const y = (1 - tmpVec.y) * viewH / 2;
+        const screenY = (x, h, z) => (1 - tmpVec.set(x, h, z).project(camera).y) * viewH / 2;
+        let top = screenY(p.x, 1.9, p.z), bottom = screenY(p.x, -0.45, p.z);
+        for (const dx of [-0.5, 0.5]) {
+            for (const dz of [-0.5, 0.5]) {
+                top = Math.min(top, screenY(p.x + dx * spanX, 0.88, p.z + dz * spanZ));
+                // 近侧轮廓在身体中部，用地面四角会使大号教学羊与少女头顶相隔过远。
+                bottom = Math.max(bottom, screenY(p.x + dx * spanX, 0.38, p.z + dz * spanZ));
+            }
+        }
+        holoUI.placeGuide(x, y, top, bottom);
+    }
 
     function frame(now) {
         if (disposed) return;
@@ -1185,7 +1202,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             }
         }
 
-        const hintActor = latestHintId ? actorMap.get(latestHintId) : null;
+        const hintActor = latestHintId != null ? actorMap.get(latestHintId) : null;
         const showHint = Boolean(!mapTransition && hintActor && (latestUi?.hintChecked || latestUi?.autoHint) && !latestState?.failed);
         markers.ring.visible = showHint;
         markers.arrowGroup.visible = showHint;
@@ -1195,6 +1212,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             const pig = hintActor.root.userData.pig;
             const spanX = pig && (pig.direction === 'east' || pig.direction === 'west') ? pig.length : (pig?.width || 1);
             const spanZ = pig && (pig.direction === 'east' || pig.direction === 'west') ? (pig?.width || 1) : (pig?.length || 2);
+            if (latestUi.guideTarget === latestHintId) projectGuide(p, spanX, spanZ);
             const pulse = 1 + Math.sin(elapsedTotal * 5) * 0.07;
             markers.ring.position.set(p.x, 0.018, p.z);
             markers.ring.scale.set((0.82 + spanX * 0.35) * pulse, (0.82 + spanZ * 0.35) * pulse, 1);
@@ -1353,6 +1371,7 @@ export async function createView3D({ container, level, levels, onPick, onAction 
 
     return {
         ready,
+        guideBanner: holoUI.guideBanner,
         setLevel,
         transitionLevel,
         getSurface: () => ({ renderer, setBorrowed(value) { surfaceBorrowed = value; holoUI.setVisible(!value); if (!value) fitCamera(); lastClock = performance.now(); } }),
@@ -1380,6 +1399,8 @@ export async function createView3D({ container, level, levels, onPick, onAction 
             if (latestUi) holoUI.sync({ ...latestUi, music: audio.isMusicEnabled(), sfx: audio.isSfxEnabled() });
         },
         hasOverlay: () => holoUI.hasOpenOverlay(),
+        // 浏览器会在同一画布上按下、拖动、松手后补发 click，沿用拾取的拖动阈值识别它。
+        isCameraDragClick: event => event.target === domEl && event.detail > 0 && dragged,
         isAnimating: () => exitTweens.size > 0 || slideTweens.size > 0 || duckExitTweens.length > 0,
         getAudioState: () => ({ music: audio.isMusicEnabled(), sfx: audio.isSfxEnabled() }),
         dispose() {

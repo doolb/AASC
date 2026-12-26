@@ -112,7 +112,10 @@ export function createPastureScene(data, atlas, texture) {
         const valid = ['x', 'y', 'rotation', 'scaleX', 'scaleY'].every(key =>
             setup[key] === undefined || Number.isFinite(setup[key]));
         check(parent && valid && !bones.has(setup.name), '骨骼 ' + setup.name);
-        bones.set(setup.name, createBone(setup, parent, tracks[setup.name]));
+        const bone = createBone(setup, parent, tracks[setup.name]);
+        // 腰部骨骼下含衣裙、头发、表情和双臂。靴子直接挂在 girl 上，不进入半身像。
+        bone.upperBody = setup.name === 'waist' || parent.upperBody === true;
+        bones.set(setup.name, bone);
     }
     check(Object.keys(tracks).every(name => bones.has(name)), '骨骼时间线');
     const slots = data.slots.map(slot => {
@@ -134,22 +137,33 @@ export function createPastureScene(data, atlas, texture) {
     const names = new Set(data.slots.map(slot => slot.name));
     check(names.size === slots.length && data.slots[0]?.name === 'meadow' &&
         [...REQUIRED_SLOTS, ...Object.keys(changes)].every(name => names.has(name)), '缺少角色或场景');
+    const upperBody = slots.filter(slot => slot.bone.upperBody);
+    function drawParts(context, seconds, parts, left, top) {
+        const time = seconds % duration;
+        for (const bone of bones.values()) bone.update(time);
+        for (const { bone, attachments, keys, initial } of parts) {
+            let active = initial;
+            for (const key of keys) {
+                if (key.time > time) break;
+                active = key.name;
+            }
+            const region = attachments.get(active);
+            // 先按 Spine 的父子关系求世界坐标，再平移画框，保留原图的插槽遮挡次序。
+            context.setTransform(bone.a, -bone.c, -bone.b, bone.d, bone.x - left, height - bone.y - top);
+            context.drawImage(texture, region.x, region.y, region.w, region.h,
+                region.left, region.top, region.w, region.h);
+        }
+    }
     return {
         width, height, duration,
-        draw(context, seconds) {
-            const time = seconds % duration;
-            for (const bone of bones.values()) bone.update(time);
-            for (const { bone, attachments, keys, initial } of slots) {
-                let active = initial;
-                for (const key of keys) {
-                    if (key.time > time) break;
-                    active = key.name;
-                }
-                const region = attachments.get(active);
-                // 插槽按 JSON 先后顺序绘制。第一层是不透明的整张牧场，直接覆盖上一帧。
-                context.setTransform(bone.a, -bone.c, -bone.b, bone.d, bone.x, height - bone.y);
-                context.drawImage(texture, region.x, region.y, region.w, region.h,
-                    region.left, region.top, region.w, region.h);
+        draw(context, seconds) { drawParts(context, seconds, slots, 0, 0); },
+        portrait: {
+            // 牧场原画中从发梢到腰带的范围，给挥手和头发摆动留出余量。
+            width: 316, height: 304,
+            draw(context, seconds) {
+                context.resetTransform();
+                context.clearRect(0, 0, this.width, this.height);
+                drawParts(context, seconds, upperBody, 486, 94);
             }
         }
     };
