@@ -402,7 +402,14 @@ public sealed partial class MainActivity : Activity
         if(useBoundRelayCert&&tunnelCertificateUri==null){
             var store=new RelayAccountStore(System.IO.Path.Combine(FilesDir!.AbsolutePath,"relay-identity"));
             var (boundCert,_)=store.EnsureCertificate();
-            return new OriginalTunnelOptions(settings.Gateway,settings.GatewayPin,boundCert,settings.Directory,settings.DirectoryPin,settings.HostId,settings.Stun,settings.Reverse){AllowTurn=canRelay,RequireTurn=require};
+            // 与 WPF 公网设备卡一致。只在绑定身份的反向连接中重建一次直达，
+            // 捕获本次用户选择，后续清空表单或切换页签都不能改变中转授权。
+            return new OriginalTunnelOptions(settings.Gateway,settings.GatewayPin,boundCert,settings.Directory,settings.DirectoryPin,settings.HostId,settings.Stun,settings.Reverse)
+            {
+                AllowTurn=canRelay,
+                RequireTurn=require,
+                RetryDirect=settings.Reverse&&!canRelay
+            };
         }
         if(tunnelCertificateUri==null)throw new InvalidOperationException("请先选择设备证书 PFX");
         using var source=ContentResolver?.OpenInputStream(tunnelCertificateUri)??throw new IOException("无法读取设备证书");

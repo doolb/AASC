@@ -236,16 +236,27 @@ internal static partial class OriginalGatewayInterop
         string fingerprint=Convert.ToHexString(pin).ToLowerInvariant();
         // 反向路径中的名称仅用于 TLS 校验；不存在的 DNS 确保测试不依赖宿主地址。
         var gateway=reverse?new Uri("wss://gateway.invalid:38961/original"):new Uri(ipv6?"wss://[fd42:254::2]:38961/original":Url);
-        var options=new OriginalTunnelOptions(gateway,fingerprint,certificate,withRelay?new Uri("wss://10.254.0.1:38970/devices"):null,fingerprint,HostId,"",reverse);
+        // 反向入口开启与公网设备卡相同的重试策略。错误身份必须在第一轮内结束，
+        // 不能因设备在线而再次配对，更不能进入媒体协商。
+        int routes=0;
+        var options=new OriginalTunnelOptions(gateway,fingerprint,certificate,withRelay?new Uri("wss://10.254.0.1:38970/devices"):null,fingerprint,HostId,"",reverse)
+        {
+            RetryDirect=reverse,
+            Progress=message=>{
+                if(message=="原协议聚合 · 反向路由配对")routes++;
+                if(message.StartsWith("原协议聚合 · 准备"))throw new InvalidOperationException("错误身份进入了媒体阶段");
+            }
+        };
         bool rejected=false;
         try{await using var wrong=await OriginalTunnelClient.ConnectAsync(options with {GatewayFingerprint=new string('0',64)},_=>{},cancel);}
         catch(Exception error)when(error is WebSocketException or HttpRequestException or IOException){rejected=true;}
-        if(!rejected)throw new IOException("客户端适配未拒绝错误网关指纹");
+        if(!rejected||routes!=(reverse?1:0))throw new IOException("错误网关指纹未拒绝或被重试");
         if(reverse){
             await Task.Delay(200,cancel);rejected=false;
             try{await using var wrong=await OriginalTunnelClient.ConnectAsync(options with {Gateway=new Uri("wss://wrong.invalid:38961/original")},_=>{},cancel);}
             catch(Exception error)when(error is WebSocketException or HttpRequestException or IOException){rejected=true;}
-            if(!rejected)throw new IOException("反向路径未拒绝错误网关证书名称");
+            if(!rejected||routes!=2)throw new IOException("错误网关证书名称未拒绝或被重试");
+            Console.WriteLine("错误指纹与证书名称分别只配对一次，均未进入 ICE 协商");
         }
         await Task.Delay(200,cancel);
         var failed=new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);

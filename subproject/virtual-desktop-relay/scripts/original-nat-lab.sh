@@ -86,9 +86,54 @@ node src/server.cjs "$@" --listen 10.254.0.1 --port 38970 --cert "$temp/server.c
   --stun-listen 10.254.0.1 --stun-port 3478 > "$temp/relay.log" &
 relay=$!
 while ! grep -q '设备目录已启动' "$temp/relay.log"; do kill -0 "$relay"; sleep 0.1; done
+if [ -f "$temp/host-failed" ]; then
+  # 仅替换本次实验的宿主入口。使用 exec 保留真实工作进程的 PID、标准输入和生命周期。
+  # 只转接指定轮次的标准输出，既不落盘信令，也不改客户端、网关或线上工作进程。
+  export VD_LAB_MEDIA="$worker"
+  worker="$temp/BrowserMedia"
+  cat > "$worker" <<'LAB_MEDIA'
+#!/bin/bash
+set -eu
+dir=$(dirname "$0")
+if [ "${1:-}" != --original-tunnel ]; then exec "$VD_LAB_MEDIA" "$@"; fi
+count=$(<"$dir/host-failed")
+for ((i=1; i<=count; i++)); do
+  mkdir "$dir/failed-$i" 2>/dev/null || continue
+  exec "$VD_LAB_MEDIA" "$@" > >(
+    while IFS= read -r line; do
+      printf '%s\n' "$line"
+      if [[ $line == '{"type":"rtc.answer",'* ]]; then
+        sleep 0.5
+        printf '%s\n' '{"type":"rtc.error","data":null,"error":"original_ice_disconnected"}'
+      fi
+    done
+  )
+done
+exec "$VD_LAB_MEDIA" "$@"
+LAB_MEDIA
+  chmod 700 "$worker"
+fi
 nsenter -t "$host" -n dotnet "$assembly" --nat-host "$worker" "$temp" &
 host_process=$!
 while [ ! -e "$temp/ready" ]; do kill -0 "$host_process"; sleep 0.1; done
+if [ -f "$temp/retry-mode" ]; then
+  # 只在两台实验路由器上丢弃彼此的 UDP。保留 STUN 和目录，确保测到的是 ICE 未通。
+  for r in "$client_router" "$host_router"; do
+    nsenter -t "$r" -n nft add chain ip lab retry "{ type filter hook forward priority -10; policy accept; }"
+    nsenter -t "$r" -n nft add rule ip lab retry iifname inner ip daddr != 10.254.0.1 meta l4proto udp counter drop
+  done
+  (
+    while [ ! -f "$temp/retry-ready" ]; do sleep 0.05; done
+    for r in "$client_router" "$host_router"; do
+      nsenter -t "$r" -n nft list chain ip lab retry >> "$temp/retry-counts"
+      if [ "$(cat "$temp/retry-mode")" = restore ]; then
+        nsenter -t "$r" -n nft flush chain ip lab retry
+      fi
+    done
+    grep -E 'counter packets [1-9][0-9]* bytes .* drop' "$temp/retry-counts"
+  ) &
+  check_retry=$!
+fi
 if [ -f "$temp/recover" ] || [ -f "$temp/lost" ]; then
   # 只隔断本次实验两侧路由器的媒体流。保留网关和目录 TCP，避免把信令断开误当成 ICE 状态。
   (
@@ -128,6 +173,11 @@ if [ -f "$temp/quota" ]; then
   exit 0
 fi
 wait "$host_process"
+if [ -f "$temp/retry-mode" ]; then
+  test -f "$temp/retry-ready"
+  wait "$check_retry"
+  if [ "$(cat "$temp/retry-mode")" != restore ]; then exit 0; fi
+fi
 if [ "$seconds" -gt 0 ] && [ -f "$temp/turn.log" ]; then
   echo "TURN 长测统计，仅输出白名单状态的计数"
   grep -Eio '(allocate|refresh|create_permission|createpermission|channel_bind|channelbind) processed, success|error 438: stale nonce' "$temp/turn.log" | sort | uniq -c || true

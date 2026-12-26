@@ -67,12 +67,23 @@ Android 旧直连 = 原有入口 + 原有 UDP/TCP 端口 → 不使用新凭证�
 ```
 
 ```text
-准备 ICE = 先通过网关认证 → 首先只协商直达 → 仅允许回退且已认证的 ICE 协商超时时释放第一条路由 → 新建反向配对并重新认证 → RelayTurnClient 请求绑定当前配对的临时服务器 → 第二次仅启用 TURN 候选
+准备 ICE = 先通过网关认证 → 按本次快照协商直达或强制中转 → 每次重建先释放旧路由并重新配对、认证 → 仅中转轮次申请绑定当前配对的临时服务器
 发送 offer = 仅回退时发送允许中转标志，不转发凭证 → ICE 自行选择可达候选对 → 显示实际类型
 ```
 
 ```text
-尝试 = 直达 → 已收到应答但候选协商超时则销毁原会话 → 若允许则新建路由申请中转 → 若目录显式允许同址 TCP，UDP 中转协商超时再申请一次 TCP
+本次尝试 = 强制中转 ? TURN : 直达
+剩余直达重试 = 入口允许重试 且 反向连接 且 未允许中转
+每轮为独立会话，记录本轮地址族、候选类别和 ICE 是否曾经连通
+收到有效 answer 后等待 ICE，若已连通则不再重试或切换，后续媒体握手和通道超时各自报错
+若等待 ICE 超时、连接失败或宿主明确报告 original_ice_disconnected
+    仅在本轮未取消、已应答且 ICE 从未连通时按 ICE 失败处理
+    脱敏诊断记录轮次、路径、应答后检查耗时、本轮总耗时和固定原因。仅保留地址族和候选类别，不记录原始地址、候选、身份、令牌或 SDP
+    直达且还有重试 → 消耗唯一一次重试，下一轮仍直达
+    直达且已允许中转 → 下一轮 TURN
+    UDP 中转且目录允许 TCP → 下一轮 TCP 中转
+    否则以当前路径的失败原因结束
+    先释放旧会话 → 区分提前失败与等待超时 → 可取消等待 800 ms → 用同一组目标和身份重新开始
 错误 = 用户取消、证书异常、授权拒绝、其他信令异常直接结束 → 仅交付后的故障通知当前播放器
 ```
 
@@ -248,10 +259,10 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
     RunTcp 接入本机回环 TCP 后设置 client.NoDelay = true 与 SendBufferSize = 1 MiB
     SendChannel 出站背压等待：bufferedAmount > 256 KiB 时按 1 ms 轮询等待，最多 10 秒超时
     onconnectionstatechange 收到 failed 时：
-      若 phase == 0 且 attempt == Direct 且 CanFallback == true 且已收到 rtc.answer → 以 IceTimeout("直达 ICE 协商失败") 触发自动回退 TURN
+      若协商中且应答有效且 ICE 从未连通 → 交给本轮 ICE 失败处理
       否则按原逻辑 Fail(IOException("UDP 聚合连接已断开"))
     SignalLoop 收到 rtc.error / operation.error 时：
-      若 phase == 0 且 attempt == Direct 且 CanFallback == true 且已收到 rtc.answer 且 code == "original_ice_disconnected" → 抛 IceTimeout("宿主直达 ICE 协商失败") 触发自动回退 TURN（回退前清理等待 800 ms）
+      若协商中且应答有效且 ICE 从未连通且 code == "original_ice_disconnected" → 交给本轮 ICE 失败处理
       否则映射完整错误码文案（包含 original_channel_backpressure / original_channel_failed / original_channel_closed / original_already_started / original_signal_failed / rtc_stale_session / HttpRequestException 等，并安全附带白名单详情如 media_busy）
     Audio 通道可选 Opus 解码（AudioOpusSupported && audioOpusEnabled）：
       RunTcp("Audio") 发送 OPEN_OPUS(6) 替代 OPEN(3)

@@ -58,7 +58,13 @@ Android、WPF 仅在反向 Relay 显式选择后允许直达失败再申请 TURN
 
 ## N07 聚合超时与取消
 
-用户发起取消、链路协商超时、存活期内认证超时分别反馈。目录连接、请求发送与等响应共享原有 10 秒预算，不能把超时算作用户取消。网关初始化标明当前阶段，只有应答后 ICE 等待超时可触发原来的回退；续验失败立即收回，无自动重试或延期。仅输出固定文案、耗时和异常种类。
+用户发起取消、链路协商超时、存活期内认证超时分别反馈。目录连接、请求发送与等响应共享原有 10 秒预算。网关初始化标明当前阶段，续验失败立即收回，无自动重试或延期。
+
+### 移动网络下的直达重试
+
+Android 手机通过 4G 能看到在线电脑，但 UDP 直达超时。目录查询成功只能说明信令可达。公网设备卡使用已绑定身份进行反向连接时，两端在中转关闭的情况下最多尝试两次直达。每次最多等待 7 秒 ICE 检查，先释放旧连接，等待 800 毫秒再用同一目标和证书重新认证并收集候选。保持中转默认关闭。手选 PFX 与局域网不新增重试。
+
+必须收到经过认证的有效应答，且 ICE 从未连通。等待超时、本地协商失败和宿主返回 `original_ice_disconnected` 使用相同边界。已允许中转时按直达、授权 TURN UDP、目录允许的 TURN TCP 顺序尝试。强制中转跳过直达。用户取消、身份或授权错误、信令失败、ICE 连通后的安全握手或通道故障都终止本次连接。日志只记录尝试阶段、候选类型、时间与固定原因，不能据此给运营商网络定性。
 
 ## P1.2 真机旧协议对照
 
@@ -81,7 +87,7 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
 为避免手机与桌面客户端手工导出 `.pfx` 证书与逐一粘贴 64 位指纹，Android APK 与 Windows WPF 统一新增独立的 **「公网」** 页签：
 1. **懒加载自动处理**：App 启动与局域网使用期间不产生任何公网请求；仅当用户切入「公网」页签时，自动读取私有目录下的 `RelayAccountStore` 状态。
 2. **扫码 / 粘贴一次性绑定与手动 2FA 绑定**：未绑定时自动在应用私有目录生成 ECDSA P-256 设备证书与随机加密口令（私钥永不离开本机），支持 Android 内建相机扫码（点击时才申请 `CAMERA` 权限，使用 `ZXing.Net` 解码 `aasc-bind://v1?...` 一次性令牌）、粘贴绑定码或手工输入账号口令+2FA 完成 `/enroll`（口令与验证码内存即时清空不落盘）。
-3. **自动发现并一键直连**：已绑定时进入「公网」页签自动通过 mTLS 查询同账号设备列表，展示每台电脑在线/反向就绪状态与授权范围；点击就绪电脑卡片上的「连接」时自动带入 Relay 下发的宿主指纹、网关名称/端口/指纹、STUN、本机证书与 `Reverse=true` 直接发起连接，并对宿主网关指纹执行本地 TOFU 变更告警。公网页签提供显式 **「允许回退 Relay 中转」开关（默认 `false`）** 并持久化至 `RelayAccountProfile.AllowTurnFallback`：关闭时仅尝试 P2P UDP 直达，不自动回退 TURN 中转；开启后才允许直达超时回退授权中转。
+3. 已绑定设备支持**自动发现并一键连接**。进入「公网」页签时自动通过 mTLS 查询同账号设备列表，展示每台电脑在线、反向就绪状态与授权范围。点击就绪电脑卡片上的「连接」时自动带入 Relay 下发的宿主指纹、网关名称、端口、指纹、STUN、本机证书与 `Reverse=true`，并对宿主网关指纹执行本地 TOFU 变更告警。「允许回退 Relay 中转」开关默认关闭，保存在 `RelayAccountProfile.AllowTurnFallback`。关闭时只尝试点对点 UDP 直达。开启后，直达 ICE 协商失败或超时才可按授权使用中转。
    - **简化后续设备加入（浏览器申请 + 手机 APK 扫码批准 + WPF 内置二维码申请）**：
      - Android APK「公网」已绑定页新增「扫码批准新设备加入」入口（复用 `QrScanActivity` 支持 `aasc-approve://v1?...`），扫描浏览器申请页（`https://<relay>/<basePath>/join`）或新 WPF 窗口展示的审批二维码后，核对同 Relay 地址、角色、设备名与 4 位确认码，经既有 mTLS `/devices` 发送 `device.join.approve` 批准加入同账号；
      - WPF「公网」未绑定页新增「生成二维码（用已绑定手机扫码加入）」入口，直接向 Relay `/join/create` 申请并在窗口内以原生 `WriteableBitmap` 渲染二维码与 4 位确认码，轮询 `/join/status` 拿到一次性 `aasc-bind://v1?...` 后自动完成本机证书生成与绑定。
@@ -92,7 +98,7 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
    - `OriginalTunnelClient` 按通道类别配置有界入站缓冲（`Video=2048`、`Audio=512`、其余控制通道 `256`）并为本机回环 TCP（含 `LocalPeer`）全部开启 `NoDelay = true`；在首个 DataChannel 注册/打开时对 SIPSorcery `SctpDataSender` 执行一次性低延迟参数调优（`_burstPeriodMilliseconds=2 ms`、`_rtoMinimumMilliseconds=200 ms`、`_rtoInitialMilliseconds=400 ms`、初始 `_congestionWindow=64 KiB`）；出站背压水位收敛至 `256 KiB`、保留 `10s` 超时与 `1 ms` 轮询，兼顾抗突发断流与低排队延迟。
    - `DirectSession` / `DirectRemoteSession` 区分局域网直连（`MeasuredBandwidth = 100 Mbps`、`DesktopBitrateLimit = 0.17f`、`DesktopFramerate = 60`）与公网聚合（UDP 直达默认 `6 Mbps / 30 fps`、TURN 中转默认 `2 Mbps / 30 fps`，最低支持 `1 Mbps / 30 fps`），从源头压低画面剧烈变化时的关键帧与突发帧体积；公网聚合模式下取消每 10 秒周期性 `ForceKeyFrame()`（仅保留首帧请求，避免可靠有序 SCTP 周期性百 KB 突发）。Android「控制中心 → 画面 / 声音」在聚合模式下提供 `1M / 2M / 4M / 6M / 10M (30fps)` 与 `12M (60fps)` 实时切档，无需重连即时生效。
    - Android `DirectSession` 配置 `MediaCodec` 时设置 `MediaFormat.KeyPriority = 0`（实时优先级），在 Android 11+ 且解码器声明支持 `FeatureLowLatency` 时开启 `MediaFormat.KeyLowLatency = 1`（配置失败自动 `Reset()` 回退标准配置），减少硬件多帧重排缓冲；`OnVideo` 在完整读完当前帧载荷（`Stream.ReadExactly`）之后、紧邻 `QueueInputBuffer` 时采集单调时间戳，确保“解码”耗时纯粹反映硬件解码时间而非混入帧体网络接收等待；`RenderAsync` 收到帧入队信号后在 25 ms 活跃窗口内使用 `1 ms` 短等待并排空所有就绪输出帧，空闲时再回到 `5 ms`。
-   - 在协商阶段（`phase == 0`）若直达 ICE 提前进入 `failed`、或宿主先发回 `rtc.error: original_ice_disconnected` 且允许回退 TURN，均与超时一致触发 TURN 回退（回退前清理等待 `800 ms`），并细化全部宿主拒绝错误码展示，不再将具体故障折叠成“协商失败”。
+   - [直达重试与中转](#移动网络下的直达重试)只处理收到合法应答后、ICE 初次连通前的失败。本地超时或失败、宿主先报 `original_ice_disconnected` 时，按本次连接授权选择第二次直达、TURN/UDP 或 TURN/TCP。释放旧连接后再等待 `800 ms`，用户可随时取消。提示区分超时、协商失败及宿主拒绝。
    - Android `DirectSession` 记录聚合断连或接收回调产生的真实异常，在 `RunAsync` 结束时优先透出，不再被 `stop.Cancel()` 触发的 `A task was canceled.` 掩盖。
 8. **APK 实时帧延迟、网络 RTT、编码与解码指标展示**：
    - `OriginalTunnelClient` 在已就绪的 `Discovery` 通道每秒发送 9 字节 Ping（`type=4` + 8 字节单调时间戳），收到宿主 9 字节 Pong（`type=5`）后以本机单调时钟计算真实媒体隧道往返延迟 `TunnelRttMs`。

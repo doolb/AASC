@@ -1,5 +1,12 @@
 # 变更记录
 
+### 隔离网络下的客户端连接回归
+
+- ✅ [2026-12-27] 为[移动网络直达重试](../../virtual-desktop-client/docs/task/2026-12-26_移动网络直达重试.md)增加双 NAT 验收。仅修改测试和文档，公网 Relay 服务、配置与协议保持不变。
+  - `package.json`、`scripts/test-original-gateway.cjs` 和 `scripts/original-nat-lab.sh` 新增直达重试入口与受限网络场景。普通网关与双 NAT 实验都在独立 PID 命名空间中运行，外层超时也能回收实验进程。
+  - `tests/OriginalPluginInterop/OriginalNatInterop.cs` 和 `OriginalGatewayInterop.cs` 核对配对次数、证书拒绝、候选、失败来源及实际路径。关闭中转时验证恢复、持续受限和取消，开启后验证 UDP 与 TCP 中转。模拟宿主先报错的两组五通道和路由计数均通过。见[设计](design/transport-aggregation.md#双-nat-直达重试验收)、[伪代码](spec/transport-aggregation.md)和[自测结果](self-test.md#直达重试与中转)。
+  - `npm test` 32 项通过。隔离网关的 IPv6 ULA 选路、已连接后短时中断恢复、持续中断回收端口均通过。故障退出演练确认临时目录服务与工作进程不会遗留。完整网关复跑通过，包括签名续验到期回收、拒绝重连与握手超时不重试。
+
 ### Relay 的 systemd 部署与验证
 
 - ✅ [2026-12-26] 将线上四个用户级单元同步至 `deploy/systemd/user/`，逐一核对 SHA-256。修复系统级 `vd-relay-health.timer` 的启动排序环，并在 `vd-relay.service` 中限定并传递绑定 UDP 443 的能力。线上文件和进程保持原状。

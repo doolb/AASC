@@ -9,6 +9,19 @@ const project = path.join(root, 'tests/OriginalPluginInterop/OriginalPluginInter
 const assembly = path.join(root, 'tests/OriginalPluginInterop/bin/Debug/net10.0/OriginalPluginInterop.dll');
 const worker = path.join(root, '../virtual-desktop-streamer/tools/BrowserMedia/bin/Release/net10.0/BrowserMedia');
 const phone = process.argv[2] === '--phone';
+const retry = process.argv.includes('--retry');
+const blocked = process.argv.includes('--blocked');
+const cancelRetry = process.argv.includes('--cancel');
+const hostFailed = process.argv.includes('--host-failed');
+const labArgs = process.argv.slice(2);
+if (hostFailed && (!labArgs.includes('--nat') || labArgs.length !== 3 ||
+    !(retry || labArgs.includes('--turn-tcp')))) {
+  throw new Error('宿主先报失败仅支持双 NAT 直达重试或 TCP 中转实验');
+}
+if ((retry || blocked || cancelRetry) && (!retry || !labArgs.includes('--nat') || (blocked && cancelRetry) ||
+    labArgs.some(arg => !['--nat', '--retry', '--blocked', '--cancel', '--host-failed'].includes(arg)))) {
+  throw new Error('直达重试仅支持独立双 NAT 实验，可选 --blocked、--cancel 或 --host-failed');
+}
 if (phone && (process.argv.length !== 4 || !['--check', '192.168.1.6:5555'].includes(process.argv[3]))) {
   throw new Error('仅支持 --check 或已授权的 ADB 测试设备');
 }
@@ -67,7 +80,8 @@ if [ -f "$3/ipv6" ]; then
   ip link set aascprobe6 up
 fi
 exec dotnet "$1" --gateway-test "$2" "$3" "$4"`;
-  const args = ['--user', '--map-root-user', '--net'];
+  // 普通网关也会派生目录和媒体进程。总时限到达后由本轮 PID 命名空间一并回收。
+  const args = ['--user', '--map-root-user', '--net', '--pid', '--fork', '--kill-child', '--mount-proc'];
   if (phone) {
     const driver = path.join(root, '../virtual-desktop-client/scripts/test-android-tunnel.cjs');
     const session = spawnSync(process.execPath,[driver,process.argv[3],temp,assembly,worker],{stdio:'inherit',timeout:190000});
@@ -75,6 +89,8 @@ exec dotnet "$1" --gateway-test "$2" "$3" "$4"`;
     if (session.status !== 0) process.exitCode = session.status ?? 1;
   } else if (nat) {
     fs.writeFileSync(path.join(temp, 'duration'), String(duration));
+    if (retry) fs.writeFileSync(path.join(temp, 'retry-mode'), blocked ? 'blocked' : cancelRetry ? 'cancel' : 'restore');
+    if (hostFailed) fs.writeFileSync(path.join(temp, 'host-failed'), retry ? '1' : '2');
     for (const test of ['recover','lost']) {
       if (process.argv.includes('--'+test)) fs.writeFileSync(path.join(temp,test),'1');
     }
@@ -108,13 +124,14 @@ exec dotnet "$1" --gateway-test "$2" "$3" "$4"`;
     // sh 会分段读取文件。将后续断言一并固定到本次临时目录，避免运行中脚本更新打断长测。
     const lab = path.join(temp, 'original-nat-lab.sh');
     fs.copyFileSync(path.join(root, 'scripts/original-nat-lab.sh'), lab, fs.constants.COPYFILE_EXCL);
-    args.push('--pid', '--fork', '--kill-child', '--mount-proc', 'sh', lab,
+    args.push('sh', lab,
       freezeRuntime(assembly, temp, 'probe-runtime'), freezeRuntime(worker, temp, 'media-runtime'), temp, identity('denied'));
   } else {
     args.push('sh', '-c', script, '--', assembly, worker, temp, fingerprint);
   }
   if (!phone) {
-    const result = spawnSync('unshare', args, { stdio: 'inherit', timeout: 120000 + duration * 1000 });
+    // 到达总时限时只终止本次 unshare。内层 PID 1 可能忽略普通的 SIGTERM。
+    const result = spawnSync('unshare', args, { stdio: 'inherit', timeout: 120000 + duration * 1000, killSignal: 'SIGKILL' });
     if (result.error) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
   }

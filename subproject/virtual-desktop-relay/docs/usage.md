@@ -6,6 +6,12 @@
 
 - [本地证书设备目录与内网 STUN](usage/local-directory.md)
 
+## 复现公网直达失败
+
+从本目录执行 `npm run test:udp:original-retry`。加 `-- --blocked` 模拟持续受限，加 `-- --cancel` 验证中途取消。实验需要 Linux 用户和网络命名空间、ip、nft、Node、.NET 与 openssl。过程只使用临时身份，无需手机或线上 Relay。详见[自测步骤](self-test.md#直达重试与中转)。
+
+要复现宿主比客户端先报告 ICE 失败，在 `npm run test:udp:original-retry` 或 `npm run test:tcp:original-turn` 后加 `-- --host-failed`。该选项在实验目录中使用 Bash 转接指定轮次的信令，最后一轮直接运行真实工作进程。TCP 中转实验还需 coturn，可通过 `AASC_TURNSERVER` 指定可执行文件。
+
 ## 原协议授权中转试验
 
 在隔离网络内为已启用反向信令的 Relay 配置 --turn-url "turn:10.254.0.1:3479?transport=udp" --turn-secret-file /受保护的路径/turn.key。仅双方均允许时使用，专用 REST 共享密钥为 32–256 位字母、数字、下划线或连字符，Unix 文件仅属主可读写。若同一地址端口也开放 TURN/TCP 才加 --turn-tcp-fallback enabled，也可仅配置 transport=tcp。单端限领一次，有效期 1 小时。独立 coturn 必须按内网测试范围设置配额、带宽和对端地址限制。凭证到期前不能单靠断开反向信令吊销。不要将本测试配置发布到公网。

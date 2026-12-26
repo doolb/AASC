@@ -90,7 +90,10 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private int phase;
     private Exception? startupFailure;
     private enum Attempt { Direct,Turn,Tcp }
-    private Attempt attempt;
+    private readonly Attempt attempt;
+    private readonly int round;
+    private int iceConnected;
+    private long answeredAt;
     private bool tcpFallback;
     private long lastGrant;
     private long tunnelRttMs=-1;
@@ -99,7 +102,10 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     private string stage="初始化";
     private readonly long createdAt=Environment.TickCount64;
     private string transport="";
-    private sealed class IceTimeout(string reason):TimeoutException(reason);
+    private sealed class IceFailure(string message,bool timedOut):TimeoutException(message)
+    {
+        internal bool TimedOut {get;}=timedOut;
+    }
     // 反向代理只负责信令，实际数据路径以 ICE 最终选中的候选对为准。
     internal IPEndPoint? SelectedRemote=>peer.GetRtpChannel().NominatedEntry?.RemoteCandidate.DestinationEndPoint;
     internal bool Relayed {
@@ -154,8 +160,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     internal int Port(string name)=>((IPEndPoint)streams[name].Listener!.LocalEndpoint).Port;
     internal Task WaitForTcpAsync(CancellationToken cancel)=>Task.WhenAll(CoreTcpChannels.Select(name=>streams[name].Ready.Task)).WaitAsync(TimeSpan.FromSeconds(15),cancel);
 
-    private OriginalTunnelClient(OriginalTunnelOptions options,Action<Exception> failed,CancellationToken cancel)
+    private OriginalTunnelClient(OriginalTunnelOptions options,Action<Exception> failed,CancellationToken cancel,Attempt attempt,int round)
     {
+        this.attempt=attempt;this.round=round;
         this.options=options;this.failed=failed;stop=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         ClientWebSocket? createdSignal=null;
         try {
@@ -181,37 +188,61 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     {
         if(options.RequireTurn&&(!options.AllowTurn||!options.ReverseRelay||options.Relay==null))
             throw new ArgumentException("仅反向连接可选择授权中转");
-        bool retry=options.RetryDirect && options.ReverseRelay && !options.AllowTurn;
         Attempt current=options.RequireTurn?Attempt.Turn:Attempt.Direct;
-        while(true){
+        for(int round=1;;round++){
             cancel.ThrowIfCancellationRequested();
-            var session=new OriginalTunnelClient(options,failed,cancel){attempt=current};
+            var session=new OriginalTunnelClient(options,failed,cancel,current,round);
             try {
                 await session.StartAsync();
                 if(Interlocked.CompareExchange(ref session.phase,1,0)!=0)throw session.startupFailure??new IOException("聚合会话已结束");
                 return session;
-            } catch(IceTimeout) when(retry&&!cancel.IsCancellationRequested&&session.answered.Task.IsCompletedSuccessfully&&!session.connected.Task.IsCompletedSuccessfully){
-                // 只重建一次尚未建立的直达连接，重新收集 UDP 映射，不改变目标或中转授权。
-                retry=false;
+            } catch(IceFailure error) when(!cancel.IsCancellationRequested&&session.WaitingForIce&&session.NextAttempt is Attempt next){
+                // 同一轮可能先收到宿主的错误，也可能本地先超时。只在此处消费重试次数，
+                // 先关闭旧信令与媒体，再等待宿主释放独占租约。取消后不再拨下一条路由。
                 await session.DisposeAsync();
-                options.Diagnostic?.Invoke("ICE direct retry");
-                options.Progress?.Invoke("直达未连通，正在重试同一台电脑（2/2）");
-                await Task.Delay(800,cancel);
-            } catch(IceTimeout) when(!cancel.IsCancellationRequested&&session.CanFallback){
-                current=current==Attempt.Direct?Attempt.Turn:Attempt.Tcp;
-                await session.DisposeAsync();
-                string next=current==Attempt.Turn?"直达超时，尝试授权中转":"UDP 中转超时，尝试 TCP 中转";
-                options.Diagnostic?.Invoke(next);options.Progress?.Invoke(next);
-                // 先回收旧的信令和独占工作组件，留足 Windows 宿主进程退出与租约释放窗口后再建立下一次独立连接。
+                cancel.ThrowIfCancellationRequested();
+                current=next;
+                string result=error.TimedOut?"超时":"失败";
+                string message=current switch {
+                    Attempt.Direct=>"直达未连通，正在重试同一台电脑（2/2）",
+                    Attempt.Turn=>$"直达{result}，尝试授权中转",
+                    _=>$"UDP 中转{result}，尝试 TCP 中转"
+                };
+                options.Diagnostic?.Invoke(current==Attempt.Direct?"ICE direct retry":message);
+                options.Progress?.Invoke(message);
                 await Task.Delay(800,cancel);
             } catch {await session.DisposeAsync();throw;}
         }
     }
 
-    private int IceWaitSeconds=>CanFallback?6:options.RetryDirect&&!options.AllowTurn?7:14;
+    // 允许中转与仅直达互斥。首轮未通才有第二次直达机会，TURN/TCP 还需目录明确授权。
+    private bool DirectOnlyRetry=>options.ReverseRelay&&options.RetryDirect&&!options.AllowTurn;
+    private Attempt? NextAttempt=>attempt switch {
+        Attempt.Direct when DirectOnlyRetry&&round==1=>Attempt.Direct,
+        Attempt.Direct when options.ReverseRelay&&options.AllowTurn=>Attempt.Turn,
+        Attempt.Turn when options.ReverseRelay&&options.AllowTurn&&tcpFallback=>Attempt.Tcp,
+        _=>null
+    };
+    private int IceWaitSeconds=>DirectOnlyRetry?7:NextAttempt.HasValue?6:14;
 
-    private bool CanFallback=>options.ReverseRelay&&options.AllowTurn&&
-        (attempt==Attempt.Direct||(attempt==Attempt.Turn&&tcpFallback));
+    // ICE 选通后还要做 DTLS 与通道握手，期间 peer 可能尚未进入 connected。
+    // 记住曾经连通过的事实，不能把后续故障、认证拒绝或已交付会话当成打洞失败。
+    private bool WaitingForIce=>answered.Task.IsCompletedSuccessfully&&Volatile.Read(ref iceConnected)==0&&
+        !connected.Task.IsCompletedSuccessfully;
+    private bool NegotiatingIce=>Volatile.Read(ref phase)==0&&!stop.IsCancellationRequested&&WaitingForIce;
+
+    private IceFailure IceError(string reason)
+    {
+        // 原因来自本地固定分类。候选仍只报告类别，禁止输出地址、SDP、令牌或宿主错误原文。
+        long now=Environment.TickCount64;
+        options.Diagnostic?.Invoke($"ICE {reason} · round={round} · route={attempt} · AllowTurnFallback={options.AllowTurn} · check={now-answeredAt}ms · elapsed={now-createdAt}ms");
+        bool timedOut=reason is "timeout" or "deadline";
+        string result=timedOut?"超时":"失败";
+        if(attempt!=Attempt.Direct)return new IceFailure($"授权中转{transport} ICE 协商{result}，请检查网络、有效期和服务配额",timedOut);
+        string count=DirectOnlyRetry?$"（{round}/2）":"";
+        string hint=options.ReverseRelay&&!options.AllowTurn?"，或在「公网」开启「允许回退 Relay 中转」后重试":"";
+        return new IceFailure($"直达 ICE 协商{result}{count}，请检查双方 UDP 网络{hint}",timedOut);
+    }
 
     // 认证通过后才创建媒体连接，未授权请求不能提前分配 TURN 资源。
     private async Task PreparePeerAsync(CancellationToken cancel)
@@ -228,7 +259,11 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         }
         config.X_BindAddress=await MediaSourceAddress.ChooseAsync(routeTarget.DnsSafeHost,routeTarget.Port,cancel,endpoint);
         peer=new RTCPeerConnection(config);
-        peer.oniceconnectionstatechange+=state=>options.Diagnostic?.Invoke("ICE check "+state);
+        options.Diagnostic?.Invoke($"ICE start · round={round} · route={attempt} · family={config.X_BindAddress.AddressFamily} · stun={attempt==Attempt.Direct&&!string.IsNullOrEmpty(options.StunServer)}");
+        peer.oniceconnectionstatechange+=state=>{
+            if(state==RTCIceConnectionState.connected)Interlocked.Exchange(ref iceConnected,1);
+            options.Diagnostic?.Invoke("ICE check "+state);
+        };
         peer.onicecandidate+=candidate=>{
             if(candidate==null || stop.IsCancellationRequested)return;
             if(localIce.Count>=128){Fail(new IOException("UDP 聚合候选地址过多"));return;}
@@ -250,10 +285,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                     if(Interlocked.Exchange(ref disrupted,1)==0)options.Progress?.Invoke("聚合链路暂时中断，正在检查连接");
                     break;
                 case RTCPeerConnectionState.failed:
-                    if(Volatile.Read(ref phase)==0 && attempt==Attempt.Direct && (CanFallback || options.RetryDirect) && answered.Task.IsCompletedSuccessfully)
-                        Fail(new IceTimeout("直达 ICE 协商失败"));
-                    else
-                        Fail(new IOException("UDP 聚合连接已断开"));
+                    Fail(NegotiatingIce?IceError("local-failed"):new IOException("UDP 聚合连接已断开"));
                     break;
                 case RTCPeerConnectionState.closed:
                     Fail(new IOException("UDP 聚合连接已断开"));break;
@@ -342,13 +374,12 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         try {
             ReportStage("等待信令应答");
             await answered.Task.WaitAsync(TimeSpan.FromSeconds(10),cancel);
-            // 只有完成内外层认证、收到合法应答之后的 ICE 超时允许切换。认证与首数据异常按原错误返回。
+            // 只有合法应答后的 ICE 检查可以重建。20 秒启动预算可能在此用尽，
+            // 必须区分本轮预算、用户取消和后台已经报告的真实错误。
             ReportStage("ICE 候选协商");
             try {await connected.Task.WaitAsync(TimeSpan.FromSeconds(IceWaitSeconds),cancel);}
-            catch(TimeoutException) when(!stop.IsCancellationRequested){
-                options.Diagnostic?.Invoke($"ICE timeout · {attempt} · AllowTurnFallback={options.AllowTurn}");
-                throw new IceTimeout(attempt==Attempt.Direct?"直达 ICE 协商超时，请检查双方 UDP 网络或勾选允许中转后重试":"授权中转 ICE 超时，请检查网络、有效期和服务配额");
-            }
+            catch(TimeoutException error) when(error is not IceFailure&&startupFailure==null&&NegotiatingIce){throw IceError("timeout");}
+            catch(OperationCanceledException) when(cancel.IsCancellationRequested&&startupFailure==null&&NegotiatingIce){throw IceError("deadline");}
             if(attempt!=Attempt.Direct&&!Relayed)throw new IOException("未选中所需的 TURN 中转，已停止连接");
             options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel} · path={IcePathCode}");
             ReportStage("等待发现通道");
@@ -357,7 +388,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 ReportStage("等待端口转发通道");
                 await portForward.WaitReadyAsync(cancel);
             }
-        } catch(TimeoutException error) when(error is not IceTimeout&&startupFailure==null){
+        } catch(TimeoutException error) when(error is not IceFailure&&startupFailure==null){
             throw new TimeoutException("原协议聚合"+stage+"超时");
         }
     }
@@ -790,8 +821,9 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                     await SendSignal(new{type="gateway.renewed",id,token=grant},stop.Token);
                     options.Diagnostic?.Invoke("已响应网关续验");break;
                 case "rtc.answer":
-                    if(answered.Task.IsCompleted || !RTCSessionDescriptionInit.TryParse(root.GetProperty("data").GetString(),out var remote) || peer.setRemoteDescription(remote)!=SetDescriptionResultEnum.OK)throw new IOException("原协议聚合协商失败");
-                    foreach(var ice in remoteIce)peer.addIceCandidate(ice);remoteIce.Clear();answered.TrySetResult();break;
+                    if(answered.Task.IsCompleted || !RTCSessionDescriptionInit.TryParse(root.GetProperty("data").GetString(),out var remote) || remote.type!=RTCSdpType.answer || peer.setRemoteDescription(remote)!=SetDescriptionResultEnum.OK)throw new IOException("原协议聚合协商失败");
+                    foreach(var ice in remoteIce)peer.addIceCandidate(ice);
+                    remoteIce.Clear();answeredAt=Environment.TickCount64;answered.TrySetResult();break;
                 case "rtc.ice":
                     var candidate=JsonSerializer.Deserialize<RTCIceCandidateInit>(root.GetProperty("data").GetString()!,Json)??throw new IOException("原协议 ICE 数据无效");
                     options.Diagnostic?.Invoke("远端候选 "+CandidateKind(candidate.candidate));
@@ -805,9 +837,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 case "rtc.error":case "operation.error":
                     string? code=root.TryGetProperty("error",out var detail)&&detail.ValueKind==JsonValueKind.String?detail.GetString():null;
                     string? extra=root.TryGetProperty("data",out var extraProp)&&extraProp.ValueKind==JsonValueKind.String?extraProp.GetString():null;
-                    // 移动网对称 NAT 下宿主机可能先一步判定直达 ICE 失败；协商期若允许回退则转为 IceTimeout 自动切 TURN，不直接报错中断。
-                    if(Volatile.Read(ref phase)==0 && attempt==Attempt.Direct && CanFallback && answered.Task.IsCompletedSuccessfully && code=="original_ice_disconnected")
-                        throw new IceTimeout("宿主直达 ICE 协商失败");
+                    // 宿主可能先报告直达或 UDP 中转失败。其他错误保留原语义，不触发重试。
+                    if(code=="original_ice_disconnected"&&NegotiatingIce)throw IceError("host-failed");
                     string reason=code switch {
                         "original_ice_disconnected"=>"ICE 连接中断",
                         "original_not_authorized"=>"未获授权",

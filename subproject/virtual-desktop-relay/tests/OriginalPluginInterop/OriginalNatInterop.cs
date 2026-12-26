@@ -37,6 +37,22 @@ internal static partial class OriginalGatewayInterop
         var stages=new System.Collections.Concurrent.ConcurrentQueue<string>();
         var options=new OriginalTunnelOptions(new Uri("wss://gateway.invalid:38961/original"),Pin("server"),client,
             new Uri("wss://10.254.0.1:38970/devices"),Pin("server"),HostId,NatStun,true){Diagnostic=value=>{stages.Enqueue(value);Console.WriteLine(value);},AllowTurn=true};
+        string? retryMode=RetryMode(dir);
+        using var retryCancel=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        if(retryMode!=null){
+            // 只有首轮资源已回收后才通知路由器恢复。取消用例在同一处打断 800 ms 等待。
+            options=options with{AllowTurn=false,RetryDirect=true,Progress=message=>{
+                if(!message.StartsWith("直达未连通",StringComparison.Ordinal))return;
+                File.WriteAllText(Path.Combine(dir,"retry-ready"),"ok");
+                if(retryMode=="cancel")retryCancel.Cancel();
+            }};
+            if(retryMode!="restore"){
+                await CheckUnavailableAsync(options,retryMode,retryCancel.Token,timeout.Token);
+                VerifyRetry(stages,retryMode);
+                File.WriteAllText(Path.Combine(dir,"complete"),"ok");
+                return;
+            }
+        }
         byte[] expired=JsonSerializer.SerializeToUtf8Bytes(new{
             type="turn.ready",url="turn:10.254.0.1:3479?transport=udp",username="1:expired",credential=new string('x',28),expiresAt=1
         });
@@ -96,12 +112,24 @@ internal static partial class OriginalGatewayInterop
         await using var tunnel=await OriginalTunnelClient.ConnectAsync(options,error=>{
             Console.Error.WriteLine("聚合连接中断："+error.GetType().Name);lifetime.Cancel();
         },lifetime.Token);
+        if(retryMode!=null)VerifyRetry(stages,retryMode);
         var cancel=lifetime.Token;
         var remote=tunnel.SelectedRemote;
         if(remote==null||!tunnel.PathLabel.Contains(useTurn?"TURN 中转":"UDP 直达"))
             throw new IOException("实际 ICE 候选类型与所测路径不符");
         bool tcp=useTurn&&File.ReadAllText(Path.Combine(dir,"turn-mode")).Trim()=="tcp";
-        if(useTurn!=stages.Any(s=>s.StartsWith("直达超时"))||tcp!=stages.Any(s=>s.StartsWith("UDP 中转超时"))||
+        bool hostFailed=File.Exists(Path.Combine(dir,"host-failed"));
+        if(hostFailed){
+            // 宿主必须先于本地计时器报错。最终一轮保持真实传输，仍然核对候选、回声和路由。
+            string[] failures=stages.Where(s=>s.StartsWith("ICE host-failed · ")).ToArray();
+            if(failures.Length!=(tcp?2:1)||!failures[0].Contains("round=1 · route=Direct ·")||
+                tcp&&!failures[1].Contains("round=2 · route=Turn ·")||
+                stages.Any(s=>s.StartsWith("ICE timeout · ")||s.StartsWith("ICE deadline · ")))
+                throw new IOException("未按期收到指定轮次的宿主 ICE 失败");
+            Console.WriteLine($"宿主先报告 ICE 失败 {failures.Length} 次，下一轮连接通过");
+        }
+        string result=hostFailed?"失败":"超时";
+        if(useTurn!=stages.Any(s=>s.StartsWith("直达"+result))||tcp!=stages.Any(s=>s.StartsWith("UDP 中转"+result))||
             useTurn&&!tunnel.PathLabel.Contains(tcp?"(TCP)":"(UDP)"))throw new IOException("回退阶段错误");
         if(!useTurn&&!remote.Address.MapToIPv4().Equals(IPAddress.Parse("10.254.0.2")))
             throw new IOException("未选中宿主 NAT 的外侧地址");
@@ -188,6 +216,37 @@ internal static partial class OriginalGatewayInterop
         Console.WriteLine("跨 NAT 发现、hello、四路 TCP 随机数据及半关闭通过");
     }
 
+    private static string? RetryMode(string dir)
+    {
+        string file=Path.Combine(dir,"retry-mode");
+        return File.Exists(file)?File.ReadAllText(file):null;
+    }
+
+    private static async Task CheckUnavailableAsync(OriginalTunnelOptions options,string mode,CancellationToken test,CancellationToken deadline)
+    {
+        try{
+            await using var unexpected=await OriginalTunnelClient.ConnectAsync(options,_=>{},test);
+            throw new IOException("受限网络意外连通");
+        }catch(OperationCanceledException)when(mode=="cancel"&&test.IsCancellationRequested&&!deadline.IsCancellationRequested){
+            Console.WriteLine("重试等待已取消");
+        }catch(TimeoutException error)when(mode=="blocked"&&error.Message.Contains("（2/2）")&&error.Message.Contains("允许回退 Relay 中转")){
+            Console.WriteLine("持续受限时第二轮直达明确结束");
+        }
+    }
+
+    private static void VerifyRetry(IEnumerable<string> stages,string mode)
+    {
+        int expected=mode=="cancel"?1:2;
+        string[] attempts=stages.Where(value=>value.StartsWith("ICE start · ")).ToArray();
+        if(stages.Count(value=>value=="OriginalTunnelOptions.HostId · route.open")!=expected||
+           stages.Count(value=>value=="ICE direct retry")!=1||attempts.Length!=expected||
+           attempts.Any(value=>!value.Contains("route=Direct")||value.Contains("10.254."))||
+           !stages.Contains("本地候选 srflx")||!stages.Contains("远端候选 srflx")||
+           stages.Any(value=>value.Contains("中转")||value.Contains("AllowTurnFallback=True")))
+            throw new IOException("直达重试次数、映射候选、脱敏或中转授权不符合预期");
+        Console.WriteLine($"直达检查 {mode} 通过，反向配对 {expected} 次，未启用中转");
+    }
+
     private static async Task RunNatHost(string worker,string dir,string allowed,string pin,CancellationToken cancel)
     {
         string data=Path.Combine(dir,"plugin");
@@ -218,6 +277,11 @@ internal static partial class OriginalGatewayInterop
                 await Task.Delay(250,cancel);
             }
             File.WriteAllText(Path.Combine(dir,"ready"),"ok");
+            // 未连通的两种负例不会发送发现包，等待控制端完成断言后按正常路径停止插件。
+            if(RetryMode(dir) is "blocked" or "cancel"){
+                while(!File.Exists(Path.Combine(dir,"complete")))await Task.Delay(100,cancel);
+                return;
+            }
             // 客户端发出 hello 后才开启 TCP 监听，验证按需 OPEN 的时序。
             int packets=File.Exists(Path.Combine(dir,"manual"))?4:2;
             for(int i=0;i<packets;i++){

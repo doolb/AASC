@@ -36,6 +36,7 @@
     "test:udp:original-switch": "node scripts/test-original-gateway.cjs --nat --turn-udp --switch",
     "test:tcp:original-turn": "node scripts/test-original-gateway.cjs --nat --turn-tcp",
     "test:udp:original-nat": "node scripts/test-original-gateway.cjs --nat",
+    "test:udp:original-retry": "node scripts/test-original-gateway.cjs --nat --retry",
     "test:ipv6:original": "node scripts/test-original-gateway.cjs --ipv6",
     "test:android:original": "node scripts/test-original-gateway.cjs --phone",
     "test:udp:original-gateway": "node scripts/test-original-gateway.cjs",
