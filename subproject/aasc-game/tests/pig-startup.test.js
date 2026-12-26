@@ -4,6 +4,91 @@ const assert = require('node:assert/strict');
 const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
 
+function readPasture() {
+    const path = join(__dirname, '../web/pig-level/assets/startup/pasture-v1');
+    const atlas = readFileSync(path + '.atlas', 'utf8');
+    const data = JSON.parse(readFileSync(path + '.json', 'utf8'));
+    // 含透明通道的图集是扩展 WebP，画幅按减一后的 24 位小端整数记录。
+    const image = readFileSync(path + '.webp');
+    assert.equal(image.toString('ascii', 8, 16), 'WEBPVP8X');
+    const texture = { naturalWidth: image.readUIntLE(24, 3) + 1, naturalHeight: image.readUIntLE(27, 3) + 1 };
+    return { data, atlas, texture };
+}
+
+test('启动 Spine 原画坐标、父子运动、换眼、固定轮轴和完整循环', async () => {
+    const { createPastureScene } = await import('../web/pig-level/startup-spine.mjs');
+    const { data, atlas, texture } = readPasture();
+    const scene = createPastureScene(data, atlas, texture);
+    assert.deepEqual([scene.width, scene.height, scene.duration], [1344, 756, 12]);
+    const names = new Map([...atlas.matchAll(/([\w-]+)\n\s+bounds: (\d+), (\d+), (\d+), (\d+)/g)]
+        .map(([, name, ...bounds]) => [bounds.join(), name]));
+    // 记录真实绘制指令，防止退化成整幅图平移或只切换两张立绘。
+    function pose(time) {
+        const parts = {};
+        let matrix;
+        scene.draw({
+            setTransform(...values) { matrix = values; },
+            drawImage(page, u, v, w, h, x, y) {
+                assert.equal(page, texture);
+                const name = names.get([u, v, w, h].join());
+                assert.ok(name && !parts[name] && matrix.every(Number.isFinite));
+                parts[name] = { matrix, x, y };
+            }
+        }, time);
+        return parts;
+    }
+    const rest = pose(0), wave = pose(0.57), smile = pose(1.98), grazing = pose(2.2);
+    assert.deepEqual(pose(scene.duration), rest);
+    assert.equal(Object.keys(rest)[0], 'meadow');
+    assert.ok(rest['eyes-open'] && !rest['eyes-smile'] && smile['eyes-smile'] && !smile['eyes-open']);
+    assert.deepEqual(wave.boots, rest.boots);
+    assert.deepEqual(wave.meadow, rest.meadow);
+    assert.deepEqual(wave.hub, rest.hub);
+    for (const part of ['head', 'bodice', 'skirt', 'wave-forearm', 'wave-hand', 'hair-l', 'hair-r']) {
+        assert.notDeepEqual(wave[part], rest[part], part);
+    }
+    assert.ok(wave['wave-hand'].matrix[4] < rest['wave-hand'].matrix[4] - 4);
+    assert.notEqual(grazing['lamb-front-face'].matrix[1], grazing['lamb-back-face'].matrix[1]);
+    assert.ok(Math.abs(grazing['pasture-west-head'].matrix[1]) > 0.25);
+    // 分别记录六只羊的朝向。每只至少动过一次，且不能复用同步的点头姿势。
+    const flock = ['lamb-front-face', 'lamb-back-face', 'pasture-west-head', 'pasture-east-head',
+        'hill-west-head', 'hill-east-head'];
+    const angles = flock.map(() => []);
+    for (let step = 0; step < 360; step++) {
+        const parts = pose(step / 30);
+        flock.forEach((name, i) => angles[i].push(parts[name].matrix[1]));
+        const [a, b, , , x, y] = parts.sails.matrix, angle = step * Math.PI / 180;
+        assert.ok(Math.abs(a - Math.cos(angle)) < 1e-6 && Math.abs(b - Math.sin(angle)) < 1e-6);
+        assert.deepEqual([x, y], rest.hub.matrix.slice(4));
+        assert.deepEqual(parts.boots, rest.boots);
+    }
+    angles.forEach((track, i) => assert.ok(Math.max(...track) - Math.min(...track) > 0.05, flock[i]));
+    assert.equal(new Set(angles.map(track => track.join(','))).size, flock.length);
+});
+
+test('拒绝损坏的 Spine 骨架、关键帧、图集和换图引用', async () => {
+    const { createPastureScene } = await import('../web/pig-level/startup-spine.mjs');
+    const { data, atlas, texture } = readPasture();
+    const load = (rig, page = atlas) => createPastureScene(rig, page, texture);
+    assert.throws(() => load(data, atlas.replace('1344, 756', '9000, 756')), /区域/);
+    assert.throws(() => load(data, atlas.replace('pasture-v1.webp', 'missing.png')), /图集页/);
+    const badParent = structuredClone(data);
+    badParent.bones.find(bone => bone.name === 'wave-wrist').parent = 'missing';
+    assert.throws(() => load(badParent), /骨骼/);
+    const badPivot = structuredClone(data);
+    badPivot.bones.find(bone => bone.name === 'windmill').x = '偏移错误';
+    assert.throws(() => load(badPivot), /骨骼/);
+    const badKey = structuredClone(data);
+    badKey.animations.idle.bones.rotor.rotate[1].time = -1;
+    assert.throws(() => load(badKey), /关键帧/);
+    const badSlot = structuredClone(data);
+    badSlot.animations.idle.slots.expression.attachment[1].name = 'missing';
+    assert.throws(() => load(badSlot), /换图/);
+    const badBlink = structuredClone(data);
+    badBlink.animations.idle.slots.expression.attachment[1].time = -1;
+    assert.throws(() => load(badBlink), /换图/);
+});
+
 test('两套全部关卡逐步存档恢复与规则状态一致', async () => {
     const { createState, movePig } = await import('../web/pig-level/engine.mjs');
     const { makeCheckpoint, parseCheckpoint, restoreCheckpoint } = await import('../web/pig-level/progress.mjs');

@@ -10,12 +10,76 @@ export function consumeLaunch() {
         return intent && intent.url === location.href && intent.expires > Date.now() && ['new', 'play'].includes(intent.action) ? intent : null;
     } catch (_) { return null; }
 }
+
+// 插画独立于棋盘。先展示 HTML 预加载的原图，只有完整绘制了一帧才显示上层画布。
+// 动态导入也属于可选资源，离线缓存缺件、解码失败均不影响启动进度或菜单按钮。
+function setupArtwork(root) {
+    const canvas = root.querySelector('.startup-spine');
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    // 旧版页面缓存可能还没有装饰画布，旧 WebView 可能无法监听偏好变化。
+    if (!canvas || !reduced?.addEventListener) return () => {};
+    let scene, context, frame = null, previous = null, elapsed = 0;
+    let pending = false, failed = false, pageActive = true;
+    const visible = () => !failed && pageActive && !root.hidden && !document.hidden && !reduced.matches &&
+        (root.dataset.phase === 'loading' || root.dataset.phase === 'ready');
+
+    function stop() {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = previous = null;
+        canvas.hidden = true;
+    }
+    function fallback(error) {
+        failed = true;
+        stop();
+        console.warn('启动动画不可用，继续显示牧场原图', error);
+    }
+    function tick(now) {
+        if (!visible()) { stop(); return; }
+        try {
+            // 动画上限 30 帧。离开菜单重置时间基点，避免把游玩和后台时间补进动作。
+            const delta = previous === null ? 0 : now - previous;
+            if (previous === null || delta >= 1000 / 30 - 0.5) {
+                previous = now;
+                elapsed += Math.min(delta, 100) / 1000;
+                scene.draw(context, elapsed);
+                canvas.hidden = false;
+            }
+            frame = requestAnimationFrame(tick);
+        } catch (error) { fallback(error); }
+    }
+    async function sync() {
+        if (!visible()) { stop(); return; }
+        if (pending || frame !== null) return;
+        try {
+            if (!scene) {
+                pending = true;
+                const { loadPastureScene } = await import('./startup-spine.mjs?v=20261226a');
+                scene = await loadPastureScene();
+                canvas.width = scene.width;
+                canvas.height = scene.height;
+                context = canvas.getContext('2d', { alpha: false });
+                if (!context) throw new Error('缺少 Canvas 2D');
+            }
+            // 资源在用户进入关卡后才到达时，只保留给下次返回菜单使用。
+            if (visible()) frame = requestAnimationFrame(tick);
+        } catch (error) { fallback(error); }
+        finally { pending = false; }
+    }
+    document.addEventListener('visibilitychange', sync);
+    reduced.addEventListener('change', sync);
+    window.addEventListener('pagehide', () => { pageActive = false; stop(); });
+    window.addEventListener('pageshow', () => { pageActive = true; sync(); });
+    sync();
+    return sync;
+}
+
 export function createStartup({ onNew, onResume, onEditor }) {
     const root = document.getElementById('startupScreen'), menu = document.getElementById('startupMenu');
     const message = document.getElementById('startupMessage'), progress = document.getElementById('startupProgress');
     const retry = document.getElementById('startupRetry');
     let phase = 'loading', canResume = false, description = '', problem = '';
-    function setPhase(next) { phase = next; root.dataset.phase = next; }
+    const syncArtwork = setupArtwork(root);
+    function setPhase(next) { phase = next; root.dataset.phase = next; syncArtwork(); }
     const image = root.querySelector('img');
     const artworkReady = image.decode();
     // 立即登记拒绝处理；后续资源阶段仍会 await 原 promise，避免较早的图片错误成为未处理拒绝。

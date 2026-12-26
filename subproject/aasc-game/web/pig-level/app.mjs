@@ -4,7 +4,7 @@ import { createState, cloneState, movePig, sameAction, verifyPlan } from './engi
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
 import { createWorkshop } from './workshop.mjs?v=20261225d';
 import { showLevelIntro } from './intro.mjs?v=20261225d';
-import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126c';
+import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261226a';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
 import { createAssistance } from './assistance.mjs?v=20261225d';
 import { createGameDialogs } from './game-dialogs.mjs?v=20261225d';

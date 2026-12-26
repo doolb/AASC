@@ -1,9 +1,14 @@
-/* 插画保持无文字，名称、加载阶段和入口独立排版，手机裁切保留中央小猪。 */
+/* 静态首帧与 Spine 画布的裁切统一由 HTML 中的首屏样式负责。 */
 .startup-screen { position: fixed; inset: 0; z-index: 100; overflow: auto; background: #d8e3ad; color: #4f3522; font-family: system-ui, sans-serif; }
 .startup-screen[hidden] { display: none; }
-.startup-art { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 45% 50%; pointer-events: none; }
 .startup-screen::after { content: ''; position: fixed; inset: 0; background: linear-gradient(#ffeec42b 0%, transparent 35%, transparent 60%, #3b4d2a50 100%); pointer-events: none; }
-.startup-brand { display: block; position: absolute; z-index: 1; top: clamp(28px, 8vh, 90px); left: 16px; right: 16px; margin: 0; text-align: center; color: #fff1c8; font-size: clamp(60px, 9vw, 112px); font-weight: 950; letter-spacing: .12em; text-indent: .12em; line-height: 1.2; -webkit-text-stroke: 2px #8b572e; paint-order: stroke fill; text-shadow: 0 5px 0 #9f6737, 0 9px 18px #67432370; }
+.startup-screen .startup-brand {
+    /* 顶部有刘海时，只在发梢上方剩余的空间排一行字，预留标题内边距。 */
+    --title-room: calc(12vh - env(safe-area-inset-top, 0px));
+    display: block; position: absolute; z-index: 1; top: max(2.3vh, env(safe-area-inset-top));
+    margin: 0; text-align: center; font-size: clamp(30px, min(13vw, 7.2vh, var(--title-room) / 1.2), 68px);
+    padding: clamp(6px, .85vh, 12px) .46em; line-height: 1.2; text-indent: .08em;
+}
 .startup-bottom { position: absolute; z-index: 1; bottom: max(28px, env(safe-area-inset-bottom)); left: 20px; right: 20px; display: grid; justify-items: center; gap: 12px; }
 .startup-message { max-width: min(620px, 100%); margin: 0; padding: 8px 16px; border-radius: 12px; background: #fff7e7ed; font-size: 14px; text-align: center; overflow-wrap: anywhere; }
 .startup-menu { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; max-width: 100%; }
@@ -17,15 +22,19 @@
 body.startup-active > .app, body.startup-active > #scene3d { visibility: hidden !important; }
 body.startup-active { overflow: hidden; }
 @media (max-width: 600px) and (min-height: 500px) {
-    .startup-brand { top: max(38px, 7dvh); font-size: clamp(60px, 19vw, 88px); }
     .startup-menu { display: grid; width: min(240px, 100%); gap: 10px; }
     .startup-screen button { width: 100%; min-height: 47px; padding: 9px 20px; font-size: 18px; }
     .startup-bottom { bottom: max(24px, env(safe-area-inset-bottom)); }
     .startup-message { font-size: 12px; padding: 6px 12px; }
 }
 @media (max-height: 499px) {
-    .startup-brand { top: 12px; font-size: 52px; }
-    .startup-bottom { bottom: 14px; gap: 8px; }
+    /* 矮横屏居中标题会遮住眼睛，移到树冠一侧，保留头部和手的整个运动范围。 */
+    .startup-screen .startup-brand {
+        top: max(12px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left));
+        transform: none; font-size: clamp(23px, 6vw, 37px);
+    }
+    .startup-bottom { bottom: max(14px, env(safe-area-inset-bottom)); gap: 8px; }
+    .startup-screen .startup-message { padding: 4px 10px; font-size: 13px; }
     .startup-menu { gap: 8px; }
-    .startup-screen button { min-width: 130px; min-height: 42px; padding: 7px 14px; font-size: 16px; }
+    .startup-screen .startup-menu button { min-width: min(130px, 27vw); min-height: 44px; padding: 7px 9px; font-size: clamp(14px, 3vw, 17px); }
 }

@@ -18,6 +18,8 @@ test('纯代码水彩真实像素可读、有界缓存、模式所有权与无�
         const url = 'http://127.0.0.1:' + port + '/?level=2&view=2d'; await page.goto(url);
         await page.waitForFunction(() => document.querySelector('#startupScreen')?.dataset.phase === 'ready');
         const result = await page.evaluate(async () => {
+            // 二维页只允许启动插画占用一张 DOM 画布，切换主题不得创建或替换画布。
+            const artwork = document.querySelector('#startupScreen > canvas.startup-spine');
             const theme = await import('./ui-theme.mjs?v=20261127c'), root = document.documentElement;
             const css = key => getComputedStyle(root).getPropertyValue(key).trim();
             const image = async key => { const img = new Image(); img.src = css(key).slice(5, -2); await img.decode(); return img; };
@@ -72,14 +74,16 @@ test('纯代码水彩真实像素可读、有界缓存、模式所有权与无�
             const a=theme.acquireUiTheme({season:'winter',timeSlot:'night'}),b=theme.acquireUiTheme({season:'summer',timeSlot:'noon'});
             a.update({season:'autumn'});a.release();a.release(); const topKept=root.dataset.themeSeason==='summer';
             theme.setGameTheme({season:'autumn',weather:'rain',timeSlot:'evening'});b.release();
-            return {minimum,controlMinimum,largeMinimum,worst,primaryWorst,changedPixels,deterministic,reused,topKept,restored:theme.getThemeState(),canvases:document.querySelectorAll('canvas').length};
+            const canvases = document.querySelectorAll('canvas');
+            return {minimum,controlMinimum,largeMinimum,worst,primaryWorst,changedPixels,deterministic,reused,topKept,restored:theme.getThemeState(),
+                onlyArtwork: canvases.length === 1 && canvases[0] === artwork};
         });
         assert.ok(result.minimum >= 4.5, JSON.stringify(result));
         assert.ok(result.controlMinimum>=4.5, '浅色控件实际纸纹对比：'+JSON.stringify(result));
         assert.ok(result.largeMinimum >= 3, '大号粗体主动作实际纹理对比：'+JSON.stringify(result));
         assert.ok(result.changedPixels>10000 && result.deterministic && result.reused && result.restored.generated>0 && result.restored.cachedTextures<=8);
         assert.ok(result.topKept && result.restored.overrides===0 && result.restored.key===result.restored.baseKey);
-        assert.equal(result.canvases,0);
+        assert.equal(result.onlyArtwork,true,'二维页只保留原有的启动插画画布');
         const fallback=await page.evaluate(async()=>{
             const old=HTMLCanvasElement.prototype.getContext;
             try {

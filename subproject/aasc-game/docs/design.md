@@ -8,7 +8,7 @@
 - [猪了个猪（取证中）](design/pig-game.md)
 - [猪了个猪 3D 化](design/pig-game-3d.md)
 - [猪了个猪关卡创作与环境对照](design/pig-game-workshop.md)
-- [迷途猪加载、开始菜单与网页原地切关](design/pig-game-startup.md)
+- [迷途咩启动插画 Spine 动画、开始菜单与网页原地切关](design/pig-game-startup.md)
 - [迷途猪自由游玩提示、卡死恢复与暂停](design/pig-game-assistance.md)
 - [猪了个猪 3D 场景画面美化](design/pig-game-3d-scene-polish.md)
 - [窗前折纸工作台](design/gami.md)

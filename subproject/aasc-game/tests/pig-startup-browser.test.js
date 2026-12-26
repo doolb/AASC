@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
+const closeBrowser = require('./pig-browser-cleanup.cjs');
 
 test('加载首帧、三入口、精确继续、链接优先级、编辑返回及降级重试', { timeout: 360000 }, async t => {
     if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
@@ -14,6 +15,8 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
         await new Promise((resolve, reject) => { server.stdout.once('data', resolve); server.once('error', reject); });
         browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
         const page = await browser.newPage(), origin = `http://127.0.0.1:${port}/`, errors = [];
+        // 软件 WebGL 下工坊重新加载需要等待渲染进程，与下面的场景就绪检查采用相同上限。
+        page.setDefaultNavigationTimeout(90000);
         page.on('pageerror', error => errors.push(error.message));
         await page.setViewport({ width: 1280, height: 800 });
         await page.evaluateOnNewDocument(() => {
@@ -29,10 +32,11 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
         const delayed = [];
         let hold = true;
         await page.setRequestInterception(true);
-        page.on('request', request => {
+        function holdStartup(request) {
             if (hold && /\/(app\.mjs|style\.css|startup\.css)\?/.test(request.url())) delayed.push(request);
             else request.continue();
-        });
+        }
+        page.on('request', holdStartup);
         const loading = page.goto(origin + '?view=2d');
         await page.waitForSelector('#startupScreen');
         assert.deepEqual(await page.evaluate(() => ({ phase: document.getElementById('startupScreen').dataset.phase,
@@ -41,10 +45,16 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
         { phase: 'loading', app: 'hidden', scene: 'hidden', disabled: true });
         hold = false; for (const request of delayed) await request.continue();
         await loading; await ready();
+        await page.setRequestInterception(false);
+        page.off('request', holdStartup);
         assert.equal(await page.$eval('#startupContinue', el => el.disabled), true);
         assert.deepEqual(await page.$$eval('[data-start]', buttons => buttons.map(el => el.textContent)), ['开启旅途', '继续旅途', '迷途工坊']);
         assert.match(await page.title(), /迷途咩/);
-        assert.equal(await page.$eval('.startup-art', image => image.complete && image.naturalWidth), 1672);
+        assert.deepEqual(await page.$eval('img.startup-art', image => [image.complete, image.naturalWidth, image.naturalHeight]),
+            [true, 1344, 756], '静态首帧使用当前小羊少女立绘，和动画的画幅相同');
+        await page.waitForSelector('canvas.startup-spine:not([hidden])');
+        assert.deepEqual(await page.$eval('.startup-spine', canvas => [canvas.width, canvas.height,
+            getComputedStyle(canvas).pointerEvents, canvas.getAttribute('aria-hidden')]), [1344, 756, 'none', 'true']);
         assert.equal(await page.$('#levelIntro'), null, '选择入口前不创建介绍卡');
         assert.equal(await page.evaluate(() => localStorage.getItem('pig3d.checkpoint.v1')), null, '预加载不写存档');
         for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 568, height: 320 }]) {
@@ -53,10 +63,30 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
                 const r = el.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1 || el.scrollWidth > el.clientWidth + 1;
             }).map(el => el.id || el.className));
             assert.deepEqual(outside, [], JSON.stringify(viewport));
+            const layout = await page.evaluate(() => {
+                const [image, canvas] = [...document.querySelectorAll('.startup-art')].map(element => {
+                    const { x, y, width, height } = element.getBoundingClientRect();
+                    const { objectFit, objectPosition } = getComputedStyle(element);
+                    return [x, y, width, height, objectFit, objectPosition];
+                });
+                // 把原稿上眼睛与挥手的活动范围投影到当前视口，检查矮横屏标题。
+                const s = Math.max(innerWidth / 1344, innerHeight / 756);
+                const wide = innerWidth / innerHeight >= 1.5;
+                const x = (innerWidth - 1344 * s) * (wide ? 0.86 : 0.45), y = (innerHeight - 756 * s) * 0.14;
+                const title = document.querySelector('.startup-brand').getBoundingClientRect();
+                const clear = title.bottom < y + 190 * s || title.right < x + 512 * s || title.left > x + 727 * s;
+                const mill = !wide || x + 1307 * s <= innerWidth;
+                return { image, canvas, clear, mill };
+            });
+            assert.deepEqual(layout.canvas, layout.image);
+            assert.deepEqual(layout.canvas.slice(-2), ['cover', viewport.width / viewport.height >= 1.5 ? '86% 14%' : '45% 14%']);
+            assert.ok(layout.clear, '标题避开脸和手 ' + JSON.stringify(viewport));
+            assert.ok(layout.mill, '宽横屏完整显示叶轮 ' + JSON.stringify(viewport));
             if (viewport.width === 1280 || viewport.width === 390) await page.screenshot({ path: `/tmp/mitu-startup-${viewport.width}.png` });
         }
         await page.setViewport({ width: 1100, height: 850 });
         await page.click('#startupNew'); await hidden();
+        assert.equal(await page.$eval('.startup-spine', canvas => canvas.hidden), true);
         await page.click('#next'); await page.waitForFunction(() => window.__pigGame.getState().cursor === 1);
         const committed = await get();
         await page.reload(); await ready();
@@ -81,10 +111,12 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
         await page.evaluate(() => { localStorage.removeItem('pig3d.mapDraft.v1'); });
         await page.click('#startupEditor');
         await page.waitForFunction(() => window.__pigEditor3d?.ready, { timeout: 90000 });
+        assert.equal(await page.$eval('.startup-spine', canvas => canvas.hidden), true);
         assert.equal(await page.evaluate(() => window.__pigEditor3d.getState().level.pigs.length), 0);
         assert.equal(await page.$eval('[data-mode="exit"]', el => el.textContent), '返回菜单');
         assert.equal((await get()).playing, false);
         await page.click('[data-mode="exit"]'); await ready();
+        await page.waitForSelector('canvas.startup-spine:not([hidden])');
         const custom = { columns: 8, rows: 8, title: '迷途草稿', pigs: [{ id: 1, x: 0, y: 0, length: 2, direction: 'west', kind: 'normal' }], ducks: [], cages: [] };
         await page.evaluate(map => localStorage.setItem('pig3d.mapDraft.v1', JSON.stringify(map)), custom);
         await page.reload(); await ready(); await page.click('#startupEditor');
@@ -152,7 +184,90 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
         await Promise.all([failure.waitForNavigation(), failure.click('#startupRetry')]);
         await failure.waitForFunction(() => document.getElementById('startupScreen')?.dataset.phase === 'ready', { timeout: 90000 });
         await failure.close();
-    } finally { await browser?.close(); server.kill('SIGTERM'); }
+    } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
+});
+
+test('Spine 延迟到达、返回菜单、页面隐藏、减少动态效果和图集失败', { timeout: 120000 }, async t => {
+    if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
+    const puppeteer = require('puppeteer-core');
+    const port = 22600 + Math.floor(Math.random() * 300);
+    const server = spawn(process.execPath, ['scripts/serve-pig-level.js'], { env: { ...process.env, PIG_LEVEL_PORT: String(port) }, stdio: 'pipe' });
+    let browser;
+    try {
+        await new Promise((resolve, reject) => { server.stdout.once('data', resolve); server.once('error', reject); });
+        browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true,
+            args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
+        const page = await browser.newPage(), errors = [], requests = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.evaluateOnNewDocument(() => {
+            localStorage.setItem('pig3d.intro.variant.meet-normal', '1');
+            const warn = console.warn;
+            console.warn = (...args) => {
+                if (String(args[0]).includes('启动动画不可用')) window.artFallback = true;
+                warn(...args);
+            };
+            // 只数装饰画布的整幅背景绘制，不把游戏和 UI 纹理算进来。
+            window.artFrames = 0;
+            const draw = CanvasRenderingContext2D.prototype.drawImage;
+            CanvasRenderingContext2D.prototype.drawImage = function(...args) {
+                if (this.canvas.matches('.startup-spine') && args[3] === 1344 && args[4] === 756) window.artFrames++;
+                return draw.apply(this, args);
+            };
+        });
+        const ready = () => page.waitForSelector('#startupScreen[data-phase="ready"] #startupNew:enabled');
+        const entered = () => page.waitForFunction(() => document.getElementById('startupScreen').hidden && window.__pigGame?.getState().playing);
+        const motion = value => page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value }]);
+        const frames = () => page.evaluate(() => window.artFrames);
+        async function stopped() {
+            await page.waitForSelector('canvas.startup-spine[hidden]');
+            const count = await frames();
+            await new Promise(resolve => setTimeout(resolve, 180));
+            assert.equal(await frames(), count, '隐藏后不得继续绘制');
+            return count;
+        }
+        let delay = true, broken = false;
+        await page.setRequestInterception(true);
+        page.on('request', request => {
+            const path = new URL(request.url()).pathname;
+            if (/startup-spine\.mjs|pasture-v1\./.test(path)) requests.push(path);
+            if (delay && path.endsWith('pasture-v1.webp')) return;
+            if (broken && path.endsWith('pasture-v1.atlas')) return request.respond({ status: 503 });
+            return request.continue();
+        });
+        const texture = page.waitForRequest(request => request.url().endsWith('pasture-v1.webp'));
+        await page.goto(`http://127.0.0.1:${port}/?view=2d`, { waitUntil: 'domcontentloaded' });
+        await ready();
+        await page.waitForSelector('img.startup-art', { visible: true });
+        await page.click('#startupNew'); await entered();
+        delay = false;
+        await (await texture).continue();
+        await page.waitForFunction(() => document.querySelector('.startup-spine').width === 1344);
+        assert.equal(await stopped(), 0, '迟到的资源不能在游戏中开启动画');
+        await page.click('#pauseButton'); await page.click('[data-game="menu"]'); await ready();
+        await page.waitForFunction(() => window.artFrames > 1);
+        await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+        const beforeShow = await stopped();
+        await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+        await page.waitForFunction(count => window.artFrames > count, {}, beforeShow);
+        await motion('reduce');
+        const beforeRestore = await stopped();
+        await motion('no-preference');
+        await page.waitForFunction(count => window.artFrames > count, {}, beforeRestore);
+        assert.equal(requests.length, 4, '返回菜单和恢复偏好应复用模块及三份资源');
+
+        // 首次打开即选择减少动态效果时完全跳过动画。随后恢复偏好并模拟图集缺失。
+        await motion('reduce');
+        await page.reload(); await ready();
+        assert.equal(await stopped(), 0);
+        assert.equal(requests.length, 4);
+        broken = true;
+        await motion('no-preference');
+        await page.waitForFunction(() => window.artFallback);
+        await page.waitForSelector('img.startup-art', { visible: true });
+        assert.equal(await stopped(), 0);
+        await page.click('#startupContinue'); await entered();
+        assert.deepEqual(errors, []);
+    } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });
 
 test('默认三维首帧就绪后显示菜单，编辑复用主画布，退出后再开始', { timeout: 180000 }, async t => {
@@ -177,5 +292,5 @@ test('默认三维首帧就绪后显示菜单，编辑复用主画布，退出�
         assert.equal(await page.evaluate(() => window.__pigGame.getState().playing), false);
         await page.click('#startupNew'); await page.waitForFunction(() => document.getElementById('startupScreen').hidden);
         assert.equal(await page.evaluate(() => document.querySelector('#scene3d canvas') === window.startupCanvas && window.__pigGame.getState().playing), true);
-    } finally { await browser?.close(); server.kill('SIGTERM'); }
+    } finally { await closeBrowser(browser); server.kill('SIGTERM'); }
 });
