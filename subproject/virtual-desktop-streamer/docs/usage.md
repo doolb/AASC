@@ -1,5 +1,9 @@
 # 使用说明
 
+## Windows 一体安装
+
+新电脑或现有 1.34.19.0 宿主可使用 [Windows 一体安装向导](usage/windows-installer.md)。只需一个 `VirtualDesktop.Streamer.AASC.Setup.exe`。选择 EXE 和插件 Data 的最终目录后，向导自动安装原版、部署管理页与远程控制插件，并核对启动状态。默认沿用现有数据位置。
+
 ## 授权插件的多点触控
 
 仅限受信任的协议 2 委派。管理员在同一条 `remote-access.json` 授权中明确允许 `media`、`input` 和 `input.touch`，客户端才能在支持的桌面视频上看到平板模式。未设置时保持关闭，管理员旧连接也不会自动获得该能力。适用环境为可交互的 Windows 普通桌面、单显示器及当前直接采集画面。切换桌面、会话退出或持续 1.5 秒收不到触点更新会触发取消。测试替身的回执只能证明收发流程，实际触控效果需在获准的 Windows 会话核验。
@@ -76,11 +80,13 @@ WPF已安装101的`D:\AASC-Tools\NativeWpf\b1e3cc80d238\Client.Wpf.exe`，桌面
 
 复现发布：在对应子工程执行`dotnet publish <csproj> -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o <全新产物目录>`。不启用裁剪；WPF为src/Client.Wpf，服务端为tools/BrowserMedia、tools/PluginFeatures，以及客户端src/Client.BrowserCore。发布到新版本目录并实测后才清理旧目录。
 
-## 迁移到另一台 Windows 电脑
+## 手动迁移到另一台 Windows 电脑
+
+以下为历史脚本的分步部署方式。使用[一体安装器](usage/windows-installer.md)时，原版安装与初始插件部署已由向导处理。
 
 先安装版本受限补丁对应的原版 Streamer 1.34.19.0（仍校验 README 所列原始 SHA-256），以便安装服务、驱动和资源；孤立复制修改版 EXE 不足以运行。部署补丁 EXE、Host/SDK DLL、patch-manifest.json、plugins/plugin-dashboard.dll 与 plugins/remote-gamepad.dll，以及当前有效的 StreamerPlugins、BrowserMedia 成套运行目录。插件宿主目标 .NET Framework 4.7.1，辅助组件使用当前自包含发布，无需开发 SDK/Node.js。
 
-配置放在新用户的 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`；更新 host.json 的新 IP、remote-gamepad.json 中组件实际路径及账号、插件 enabled.json，设置局域网令牌。开放 TCP 38890/38960；WebRTC 按 BrowserMedia 程序和 LocalSubnet 开放 UDP，媒体 UDP 端口默认自动分配，也可通过 WPF 宿主网络配置为 38960。固定端口目前为单会话独占，控制仍使用 WebSocket。不要迁移旧日志、临时测试插件、历史版本；备份原文件。当前脚本主要用于已补丁安装的升级，首次安装必须补齐原版安装和初始补丁步骤，不能把现有升级脚本描述为全新机器的一键安装器。
+手动部署时，优先沿用现有 `VD_PLUGIN_HOME`。未设置环境变量时宿主仍支持历史的 `%LOCALAPPDATA%\AASC\VirtualDesktopStreamer`。核对 host.json 的监听地址、remote-gamepad.json 的组件路径与账号、enabled.json 和管理令牌。需要局域网访问时为本地子网开放 TCP 38890/38960，并按 BrowserMedia 的程序路径开放 UDP。媒体 UDP 端口默认自动分配，也可通过 WPF 宿主网络配置为 38960。固定端口目前为单会话独占，控制仍使用 WebSocket。提前备份原文件，避免带入旧日志、临时测试插件和历史版本。
 
 ### 101 的 AASC 数据位置（2026-11-27）
 

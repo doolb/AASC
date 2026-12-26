@@ -1,5 +1,13 @@
 # Virtual Desktop Streamer 插件扩展
 
+## Windows 一体安装
+
+在目标电脑上直接双击 `VirtualDesktop.Streamer.AASC.Setup.exe`，核对宿主程序目录与插件 Data 目录，点击“开始安装”。向导会使用内置的 1.34.19.0 原版安装程序，仅跳过安装时的更新检查。已有兼容宿主可直接部署插件。
+
+默认保留当前 `VD_PLUGIN_HOME`，无现有配置时使用 `D:\AASC-Data\VirtualDesktopStreamer`。更改程序目录不会搬迁插件数据。安装器和插件引导副本均为本地构建，原版 EXE 会先备份。详见[使用、构建与恢复](docs/usage/windows-installer.md)。
+
+## 插件工程
+
 以用户现有 `VirtualDesktop.Streamer.exe` **1.34.19.0** 为输入，编译自有插件 SDK、宿主和版本受限的 IL 补丁器，生成独立修改副本，保留输入原件。当前实现认证插件管理、状态网页，以及复用宿主的无视频音频/键鼠/手柄网页插件。现已接入宿主原码流网页视频及三端统一入口，没有 Linux 中转。
 
 厂商完整反编译工程仍无法普通编译；本工程直接补丁原始 IL。厂商二进制、反编译文件和产物只保存在被 Git 忽略的 `artifacts/`。

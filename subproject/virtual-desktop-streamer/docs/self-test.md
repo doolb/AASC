@@ -1,5 +1,27 @@
 # 自测
 
+## 2026-12-26 · Windows 宿主与插件一体安装
+
+在 `subproject/virtual-desktop-streamer` 下执行。安装流程测试只操作独占临时树，注册表、服务、权限、网络与桌面进程均使用测试替身。Windows 可单独运行 `npm run test:installer:windows`，Linux 需提供 `pwsh` 或将 `PWSH` 设为其绝对路径。缺少 PowerShell 时 Node 会明确标记跳过该组测试。
+
+| 验证 | 结果 |
+| --- | --- |
+| `npm run test:installer` | 40 项 .NET 检查和 5 组 Node 测试通过，无跳过。包含 92 项 PowerShell 检查，使用 PowerShell 7.6.9 |
+| `npm test -- <原包提取的 VirtualDesktop.Streamer.exe>` | 855 项通过，覆盖真原件摘要、重复构建、元数据、启动路径、插件管理与接口 |
+| `npm run test:browser-media` | 42 项媒体和带宽检查通过 |
+| `npm run test:web` | 本地 Host 和 Chromium 验证登录、拒绝无效令牌、刷新、断线清理及手机布局 |
+| `npm run package:installer` | 成品检查通过 61 项，635 个文件解出后按 SHA-256 逐个复核，客户端 `test:protocol` 在解出目录核对 22 个协议程序集并通过契约测试 |
+
+`tests/InstallerTests` 复用安装器的路径与归档检查代码。`tests/installer/package.test.cjs` 检查输入篡改、包内路径冲突、资源去重和未声明文件。`tests/installer/install-tests.ps1` 以中文和空格路径运行实际部署脚本，覆盖第一次安装、重复安装、已安装原件、原包取消、返回重启码、路径不符、未支持的版本、损坏配置、停用状态、旧版完整包、启动失败回滚和中文进度消息。
+
+隔离 Wine 的网络和文件系统后运行本地原包。`/exenoupdates /exenoui /qn /norestart RUNAPPLICATION=0` 配合带空格的 `APPDIR` 返回 0，日志、注册表和指定目录中的 EXE 摘要一致。此测试没有验证原生 Windows 驱动、HTTP.sys、防火墙或实际设备串流，实机步骤见[验收清单](task/2026-12-26_Windows宿主与插件一体安装.md)。
+
+对交付副本独立执行 `--verify` 返回 0。隔离桌面实际打开中文界面，核对系统登记的程序目录、默认 Data 和手动设置的 `VD_PLUGIN_HOME`。点击安装后工作进程建立管道并解包。Wine 自带的 PowerShell 未生成部署结果，界面正确提示未收到完整的安装结果并清理本次临时目录。此项覆盖异常分支，未在原生 Windows 完成整套向导。
+
+另用交付副本解出的原始脚本、Host、SDK、插件和组件在临时目录回放部署。原版阶段用上一步落盘的 EXE 和 ffmpeg，进程、服务与权限操作由替身提供。首次安装及重装后工具目录均为 622 个文件，只调用一次原版安装替身。模拟管理页不健康，脚本报告验证失败，原 DLL、令牌和媒体配置的摘要及原启动状态恢复。6 个嵌入脚本与工作区逐字节相同。
+
+可在构建机执行 `npm run test:installer:core -- --verify-exe artifacts/installer/VirtualDesktop.Streamer.AASC.Setup.exe` 单独核验资源。追加 `--extract-to-new <新目录>` 可复核实际写出的 SHA-256 和文件总数，该目录必须不存在。Windows 可对成品单独执行 `--verify`，仅进行内存校验。
+
 ## 2026-12-21 · WebRTC 控制聚合、RTCP PLI 转发与 Relay 细粒度授权
 
 2026-12-21（上海）｜P2、P3、P7 宿主｜`npm run build` 7 个项目（含 `RemoteGamepad` `net471` + `net10.0` 与 `BrowserMedia`）全部通过（0 Error）。`npm test`（`HostTests`）**790/790 通过**，新增 29 项断言覆盖 `RelayPluginGrant` 双公钥轮换、交集裁剪、严禁回退回环/令牌/账号、本地撤权失效，以及 WebRTC `control` DataChannel 权限隔离与 `PointerSequenceGate` 乱序过滤。`npm run test:browser-media`（`BrowserMediaSmoke`）**38/38 通过**，含 RTCP PLI 500 ms 节流校验。`npm run test:web` 真实 Host + Chromium 面板回归通过。真实 Windows 交互桌面与硬件编码器实测仍待目标环境验收。详见[任务记录](task/2026-12-21_WebRTC控制聚合与Relay插件授权.md)。

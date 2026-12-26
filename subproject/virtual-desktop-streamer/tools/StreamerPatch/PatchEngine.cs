@@ -9,6 +9,9 @@ namespace StreamerPatch;
 public static class PatchEngine
 {
     public const string ExpectedHash = "8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51";
+    // 从指定的原版 Setup 1.34.19.0 直接提取，和历史分发目录的输入是两个不同文件。
+    // 只扩大插件引导生成器的精确允许列表，其他研究命令继续使用各自核对过的输入。
+    public const string FactoryHash = "5add9376b645184500b22336d526230156ef0d7385321b650d36798e5072c080";
     public const string HookName = "AascStartPluginHostV1";
     public const string HostName = "Aasc.Streamer.Plugin.Host.dll";
     public const string SdkName = "Aasc.Streamer.Plugin.Sdk.dll";
@@ -41,7 +44,9 @@ public static class PatchEngine
         if (File.Exists(output) || Directory.Exists(output)) throw new IOException("输出路径已存在，必须使用全新目录");
         RejectLinks(input);
         RejectLinks(output);
-        if (Hash(input) != ExpectedHash) throw new InvalidDataException("仅支持已检查的 Streamer 1.34.19.0 SHA-256");
+        string inputHash = Hash(input);
+        if (inputHash != ExpectedHash && inputHash != FactoryHash)
+            throw new InvalidDataException("仅支持已检查的 Streamer 1.34.19.0 SHA-256");
         string host = Path.Combine(Path.GetFullPath(hostDirectory), HostName);
         string sdk = Path.Combine(Path.GetFullPath(hostDirectory), SdkName);
         ValidateHost(host, sdk);
@@ -95,10 +100,10 @@ public static class PatchEngine
                     throw new InvalidDataException("补丁意外引用了 .NET Core 运行库");
                 unchangedMethods = ValidateOriginalContent(assembly.MainModule, check.MainModule, startup.MetadataToken, mediaHooks);
             }
-            if (Hash(input) != ExpectedHash) throw new IOException("输入原件在处理期间发生变化");
+            if (Hash(input) != inputHash) throw new IOException("输入原件在处理期间发生变化");
             File.WriteAllText(Path.Combine(staging, "patch-manifest.json"), JsonSerializer.Serialize(new
             {
-                patchVersion = mediaHooks ? 3 : 2, mediaHooks, encoderHooks = mediaHooks ? 1 : 0, inputSha256 = ExpectedHash, outputSha256 = Hash(patched),
+                patchVersion = mediaHooks ? 3 : 2, mediaHooks, encoderHooks = mediaHooks ? 1 : 0, inputSha256 = inputHash, outputSha256 = Hash(patched),
                 preservedMetadataRows = preservedRows, unchangedMethodBodies = unchangedMethods,
                 hostSha256 = Hash(Path.Combine(staging, HostName)), sdkSha256 = Hash(Path.Combine(staging, SdkName)),
                 startup = startup.FullName, originalInstructions = before.Length, startupAnchorToken = "0x06000460",

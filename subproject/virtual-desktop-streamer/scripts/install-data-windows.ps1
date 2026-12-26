@@ -10,6 +10,7 @@
     [string]$Token,
     [switch]$SkipTools,
     [switch]$OverwriteConfig,
+    [hashtable]$SetupState,
     [Parameter(Mandatory = $true)][string]$ReportPath
 )
 $ErrorActionPreference = 'Stop'
@@ -107,6 +108,7 @@ function Ensure-FirewallRule([string]$ruleName, [string]$protocol, [string]$loca
     if ($localPort) { $params.LocalPort = [int]$localPort }
     if ($programPath) { $params.Program = $programPath }
     New-NetFirewallRule @params | Out-Null
+    if ($SetupState) { $SetupState.rules.Add($ruleName) }
     return $true
 }
 
@@ -129,10 +131,14 @@ Assert-NoReparsePoint $BackupRoot
 
 $utf8 = New-Object Text.UTF8Encoding($false)
 $backupDir = Join-Path $BackupRoot ('data-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if (-not $SetupState) { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
 
 [IO.Directory]::CreateDirectory($AascDataRoot) | Out-Null
 [IO.Directory]::CreateDirectory($PluginHome) | Out-Null
+if ($SetupState -and -not $SetupState.existing) {
+    # 一体安装先限制新 Data 的访问范围，再写入新的随机令牌。已有目录和令牌的权限保持原样。
+    Protect-SetupPath $PluginHome
+}
 
 $vdClientFiles = Copy-TreeFiltered (Join-Path $SourceDataDirectory 'VDClient') (Join-Path $AascDataRoot 'VDClient') @() ([bool]$OverwriteConfig)
 $toolsFiles = 0
@@ -147,7 +153,7 @@ $seedPluginsDir = Join-Path $streamerSeed 'plugins'
 $targetPluginsDir = Join-Path $PluginHome 'plugins'
 [IO.Directory]::CreateDirectory($targetPluginsDir) | Out-Null
 $seedPluginsCopied = 0
-if (Test-Path -LiteralPath $seedPluginsDir -PathType Container) {
+if (-not $SetupState -and (Test-Path -LiteralPath $seedPluginsDir -PathType Container)) {
     foreach ($dll in @(Get-ChildItem -LiteralPath $seedPluginsDir -Filter '*.dll' -File)) {
         $destDll = Join-Path $targetPluginsDir $dll.Name
         if (-not (Test-Path -LiteralPath $destDll -PathType Leaf)) {
@@ -174,7 +180,7 @@ $effectiveToken = $null
 if ($Token) {
     $effectiveToken = $Token
 } elseif ((-not (Test-Path -LiteralPath $tokenPath -PathType Leaf)) -or $OverwriteConfig) {
-    if (Test-Path -LiteralPath $seedTokenPath -PathType Leaf) {
+    if (-not $SetupState -and (Test-Path -LiteralPath $seedTokenPath -PathType Leaf)) {
         $effectiveToken = [IO.File]::ReadAllText($seedTokenPath)
     } else {
         $bytes = New-Object byte[] 32
@@ -193,7 +199,7 @@ if ((-not (Test-Path -LiteralPath $hostJsonPath -PathType Leaf)) -or $OverwriteC
         $hostConfig = [pscustomobject]@{ allowLanHttp = $true; enabled = $true; 'listen-address' = '0.0.0.0'; maxUploadBytes = 16777216; port = 38890; tokenRevision = 1; tokenSha256 = '' }
     }
 } else {
-    $hostConfig = [IO.File]::ReadAllText($hostJsonPath) | ConvertFrom-Json
+    $hostConfig = if ($SetupState) { Read-SetupConfig $hostJsonPath } else { [IO.File]::ReadAllText($hostJsonPath) | ConvertFrom-Json }
 }
 
 if ($PSBoundParameters.ContainsKey('ListenAddress')) {
@@ -205,15 +211,19 @@ if ($PSBoundParameters.ContainsKey('Port') -and $Port -gt 0) {
 if ($PSBoundParameters.ContainsKey('AllowLanHttp')) {
     $hostConfig | Add-Member -NotePropertyName 'allowLanHttp' -NotePropertyValue ([bool]$AllowLanHttp) -Force
 }
-$hostConfig | Add-Member -NotePropertyName 'enabled' -NotePropertyValue $true -Force
+if (-not $SetupState -or -not $SetupState.existing) {
+    $hostConfig | Add-Member -NotePropertyName 'enabled' -NotePropertyValue $true -Force
+}
 
 $sha = [Security.Cryptography.SHA256]::Create()
 try { $tokenHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($effectiveToken))).Replace('-', '').ToLowerInvariant() }
 finally { $sha.Dispose() }
 $hostConfig | Add-Member -NotePropertyName 'tokenSha256' -NotePropertyValue $tokenHash -Force
 
-[IO.File]::WriteAllText($tokenPath, $effectiveToken, $utf8)
-[IO.File]::WriteAllText($hostJsonPath, ($hostConfig | ConvertTo-Json -Depth 6), $utf8)
+if (-not $SetupState -or -not $SetupState.existing) {
+    [IO.File]::WriteAllText($tokenPath, $effectiveToken, $utf8)
+    [IO.File]::WriteAllText($hostJsonPath, ($hostConfig | ConvertTo-Json -Depth 6), $utf8)
+}
 
 if ((-not (Test-Path -LiteralPath $enabledPath -PathType Leaf)) -or $OverwriteConfig) {
     if (Test-Path -LiteralPath $seedEnabledPath -PathType Leaf) {
@@ -229,8 +239,8 @@ $rgDir = Join-Path $PluginHome 'data\remote-gamepad'
 $rgJsonPath = Join-Path $rgDir 'remote-gamepad.json'
 $seedRgJsonPath = Join-Path $streamerSeed 'data\remote-gamepad\remote-gamepad.json'
 if (Test-Path -LiteralPath $rgJsonPath -PathType Leaf) {
-    [void](Backup-IfExists $rgJsonPath $backupDir 'remote-gamepad.json')
-    $rgConfig = [IO.File]::ReadAllText($rgJsonPath) | ConvertFrom-Json
+    if (-not $SetupState) { [void](Backup-IfExists $rgJsonPath $backupDir 'remote-gamepad.json') }
+    $rgConfig = if ($SetupState) { Read-SetupConfig $rgJsonPath } else { [IO.File]::ReadAllText($rgJsonPath) | ConvertFrom-Json }
 } elseif (Test-Path -LiteralPath $seedRgJsonPath -PathType Leaf) {
     $rgConfig = [IO.File]::ReadAllText($seedRgJsonPath) | ConvertFrom-Json
 } else {
@@ -238,8 +248,14 @@ if (Test-Path -LiteralPath $rgJsonPath -PathType Leaf) {
 }
 
 $toolsRoot = Join-Path $AascDataRoot 'Tools'
-$browserMediaDir = Get-ChildItem -LiteralPath (Join-Path $toolsRoot 'BrowserMedia') -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$streamerPluginsDir = Get-ChildItem -LiteralPath (Join-Path $toolsRoot 'StreamerPlugins') -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+function Get-ComponentDirectory([string]$Name) {
+    $parent = Join-Path $toolsRoot $Name
+    # 一体包绑定清单中的确切版本，旧版本的修改时间即使更晚也不能影响安装结果。
+    if ($SetupState) { return Get-Item -LiteralPath (Join-Path $parent $SetupState.version) }
+    return Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+}
+$browserMediaDir = Get-ComponentDirectory 'BrowserMedia'
+$streamerPluginsDir = Get-ComponentDirectory 'StreamerPlugins'
 
 $browserMediaExe = if ($browserMediaDir) { Join-Path $browserMediaDir.FullName 'BrowserMedia.exe' } else { $null }
 $browserCoreExe = if ($browserMediaDir) { Join-Path $browserMediaDir.FullName 'core\Client.Core.exe' } else { $null }
@@ -267,29 +283,43 @@ if ($assembliesDir -and (Test-Path -LiteralPath $assembliesDir -PathType Contain
 $ffmpegExe = Join-Path $InstallDirectory 'ffmpeg.exe'
 $rgConfig | Add-Member -NotePropertyName 'ffmpegPath' -NotePropertyValue $ffmpegExe -Force
 if (-not $rgConfig.port) { $rgConfig | Add-Member -NotePropertyName 'port' -NotePropertyValue 38960 -Force }
-[IO.File]::WriteAllText($rgJsonPath, ($rgConfig | ConvertTo-Json -Depth 6), $utf8)
+if ($SetupState) { Write-SetupFile $rgJsonPath -Text ($rgConfig | ConvertTo-Json -Depth 100) }
+else { [IO.File]::WriteAllText($rgJsonPath, ($rgConfig | ConvertTo-Json -Depth 100), $utf8) }
 
-& icacls.exe $PluginHome '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Cannot protect plugin home directory' }
-& icacls.exe $tokenPath '/inheritance:r' '/grant:r' ('*' + $sid + ':F') '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Cannot protect management token' }
-
-[Environment]::SetEnvironmentVariable('VD_PLUGIN_HOME', $PluginHome, 'User')
-$env:VD_PLUGIN_HOME = $PluginHome
-Broadcast-UserEnvironmentChange
+if ($SetupState) {
+    if (-not $SetupState.existing) { Protect-SetupPath $tokenPath -Token }
+    Set-SetupHome $PluginHome
+} else {
+    & icacls.exe $PluginHome '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect plugin home directory' }
+    & "$env:SystemRoot\System32\icacls.exe" $tokenPath '/inheritance:r' '/grant:r' ('*' + $sid + ':F') '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect management token' }
+    [Environment]::SetEnvironmentVariable('VD_PLUGIN_HOME', $PluginHome, 'User')
+    $env:VD_PLUGIN_HOME = $PluginHome
+    Broadcast-UserEnvironmentChange
+}
 
 $createdRules = @()
 $listenHost = if ($hostConfig.'listen-address') { $hostConfig.'listen-address' } else { '127.0.0.1' }
 $listenPort = if ($hostConfig.port) { [int]$hostConfig.port } else { 38890 }
-$lanEnabled = [bool]$hostConfig.allowLanHttp -and ($listenHost -ne '127.0.0.1' -and $listenHost -ne '::1')
+$lanEnabled = $hostConfig.enabled -and [bool]$hostConfig.allowLanHttp -and ($listenHost -ne '127.0.0.1' -and $listenHost -ne '::1')
+$enableMedia = $true
+if ($SetupState) {
+    $listenHost = $SetupState.network.address
+    $listenPort = $SetupState.network.port
+    $lanEnabled = $SetupState.network.lan
+    $enableMedia = $SetupState.network.mediaEnabled
+}
 if ($lanEnabled) {
     $fwAddr = if ($listenHost -eq '0.0.0.0') { 'Any' } else { $listenHost }
     $httpRule = 'AASC-Streamer-Plugin-HTTP-' + $listenHost.Replace('.', '-') + '-' + $listenPort
-    if (Ensure-FirewallRule $httpRule 'TCP' $fwAddr $listenPort.ToString() $null) { $createdRules += $httpRule }
+    if ($hostConfig.enabled -and (Ensure-FirewallRule $httpRule 'TCP' $fwAddr $listenPort.ToString() $null)) { $createdRules += $httpRule }
+}
+if ($lanEnabled -and $enableMedia) {
     $mediaPort = [int]$rgConfig.port
     $mediaRule = 'AASC-Streamer-Plugin-Media-' + $listenHost.Replace('.', '-') + '-' + $mediaPort
     if (Ensure-FirewallRule $mediaRule 'TCP' $fwAddr $mediaPort.ToString() $null) { $createdRules += $mediaRule }
-    if ($rgConfig.browserMediaPath -and (Test-Path -LiteralPath $rgConfig.browserMediaPath -PathType Leaf)) {
+    if ($rgConfig.browserMediaPath -and 'remote-gamepad' -notin $SetupState.packages -and (Test-Path -LiteralPath $rgConfig.browserMediaPath -PathType Leaf)) {
         $rtcRule = 'AASC-Streamer-WebRTC-' + (Split-Path (Split-Path $rgConfig.browserMediaPath -Parent) -Leaf)
         if (Ensure-FirewallRule $rtcRule 'UDP' $fwAddr $null $rgConfig.browserMediaPath) { $createdRules += $rtcRule }
     }

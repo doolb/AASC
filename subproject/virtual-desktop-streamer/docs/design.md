@@ -1,5 +1,6 @@
 # 设计索引
 
+- [Windows 宿主与插件一体安装](design/windows-installer.md)
 - [受控 IPv6 网段和多网卡选择](design/dual-stack-media.md)
 - [Relay 签发与运行边界](design/relay-key-rotation.md)
 - [授权临时批注与输入隔离](design/annotations.md)

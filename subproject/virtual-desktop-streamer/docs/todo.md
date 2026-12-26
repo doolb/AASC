@@ -1,5 +1,7 @@
 # 待处理
 
+- 待实机验收：在可重置的 Windows 10/11 x64 上按[一体安装验收清单](task/2026-12-26_Windows宿主与插件一体安装.md)核对原版驱动和服务、同用户提权、HTTP 监听权限、普通桌面启动和重启续装。
+
 - 待实机复测：已在 `SteamDeck` 热部署含 Phase 4A/4B 的新版 `remote-gamepad.dll` 与 `BrowserMedia`（支持托盘扫码绑定、受控 `Plugin` 通道、`< 32 MiB` 剪贴板传文件、TCP/UDP 局域网端口转发与轻量 `ForwardOnly` 模式）；待在真实公网链路实机复测跨公网转发宿主局域网其他机器的 TCP/UDP 服务、`ForwardOnly` 独立模式以及 Windows 桌面 `Ctrl+C`/`Ctrl+V` 双向传文件。
 
 - 待授权实机：在支持单屏触摸的 Windows 普通桌面核对平板模式的落点、双指手势、失焦与断连释放。

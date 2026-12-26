@@ -2,6 +2,10 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
+    "package:installer": "node scripts/package-installer.cjs",
+    "test:installer": "npm run test:installer:core && node --test tests/installer/*.test.cjs",
+    "test:installer:core": "dotnet run --project tests/InstallerTests/InstallerTests.csproj -c Release --",
+    "test:installer:windows": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/installer/install-tests.ps1",
     "test:dx12-sync:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-dx12-sync-windows.ps1",
     "prepare:dxc": "node scripts/prepare-dxc.cjs",
     "build:dx12-decode": "node scripts/build-dx12-decode.cjs",

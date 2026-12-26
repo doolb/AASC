@@ -8,6 +8,15 @@
   - Relay 上报 `1.0.0+2aadab4d`，这是提交前构建的程序集标记。已核对现场 `BrowserMedia.dll`、`remote-gamepad.dll`、`Aasc.Streamer.Plugin.Host.dll` 的 SHA-256 前缀依次为 `9e7e82a78ee4`、`2067fe65ed6f`、`e9d590a3eacf`。公网路由、原网关指纹、内层 TLS 与短期授权均通过。确认 `gateway.ready` 报告插件通道和测速限制。
   - 不启用 TURN、不添加转发规则的三次轻量会话合计四轮 ICE，一轮 UDP 直达（建连约 3.2 秒，RTT 51 ms），三轮超时。末轮双方均收到 host 和 srflx 候选，仍停在 checking。断开后两项常驻工作进程和公网连接正常。此次未验收实时音画或实际剪贴板传输。
 
+### Windows 宿主与插件安装
+
+- ✅ [2026-12-26] 完成 `VirtualDesktop.Streamer.AASC.Setup.exe` 中文一体安装器。可选择程序与插件 Data 的最终目录，沿用已有 `VD_PLUGIN_HOME`，全新安装默认 `D:\AASC-Data\VirtualDesktopStreamer`。原包使用 `/exenoupdates` 跳过安装阶段的更新检查。
+  - `tools/StreamerInstaller/`、`tools/StreamerPatch/PatchEngine.cs`、`scripts/package-installer.cjs` 和 `package.json` 负责原件核对、插件引导生成、按内容去重、向导提权与交付前复核。本次本地成品 130122752 字节，SHA-256 `b44af91ca0d1ec1a2f1adf9f3ccb50128f8029d3468932dc2fc2fd415c24a3e7`。原厂文件与安装器不入库。
+  - `scripts/installer-plan.ps1`、`scripts/installer-deploy.ps1`、`scripts/install-windows.ps1`、`scripts/install-data-windows.ps1` 和 `scripts/install-binaries-windows.ps1` 处理兼容性、路径、配置与用户环境保护、启动验证和失败回滚。旧的 `all`、`data`、`binaries` 模式继续保留。
+  - `tests/InstallerTests` 和 `tests/installer` 完成安装器自测，5 组 Node 用例、92 项脚本检查、61 项成品检查通过。635 个文件还原后逐个核验，客户端 `test:protocol` 通过。原件宿主 855 项、媒体 42 项和管理页 Chromium 回归通过。
+  - 隔离 Wine 验证原包静默安装和成品 `--verify` 均返回 0，程序落在指定路径，摘要、注册表与 MSI 参数一致。真实文件回放核对 622 个工具文件的首次部署、重装复用和故障恢复。Wine 的 PowerShell 未完成整套部署，向导正确提示没有收到安装结果。未操作现用 Windows 主机。原生驱动、服务、HTTP.sys 与真实桌面联调见[实机验收清单](task/2026-12-26_Windows宿主与插件一体安装.md)。
+  - 已同步 `README.md`、`docs/usage.md`、[使用与恢复](usage/windows-installer.md)、[设计](design/windows-installer.md)、[伪代码](spec/windows-installer.md)、`docs/self-test.md` 和 `docs/todo.md`。
+
 ### 宿主测速与版本提示
 
 - ✅ [2026-12-26] 按 NetworkBinaryReader 使用大端测速长度，保留第一 MiB 后消费余下测速数据并透传后续内容。原厂 PCM 仍按小端处理。Windows 托盘提供手动下载入口。

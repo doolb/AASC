@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('all', 'data', 'binaries')][string]$Mode = 'all',
+    [ValidateSet('all', 'data', 'binaries', 'setup')][string]$Mode = 'all',
     [string]$AascDataRoot = 'D:\AASC-Data',
     [string]$PluginHome,
     [string]$InstallDirectory = 'C:\Program Files\Virtual Desktop Streamer',
@@ -8,9 +8,19 @@
     [switch]$SkipTools,
     [switch]$OverwriteConfig,
     [switch]$SkipVerify,
+    [switch]$LaunchViaUi,
+    [switch]$AllowLan,
     [Parameter(Mandatory = $true)][string]$ReportPath
 )
 $ErrorActionPreference = 'Stop'
+
+if ($Mode -eq 'setup') {
+    # 安装向导直接传入用户选择的最终 Data 目录，避免旧入口在调用阶段提前拼接默认目录。
+    . (Join-Path $PSScriptRoot 'installer-plan.ps1')
+    . (Join-Path $PSScriptRoot 'installer-deploy.ps1')
+    Invoke-StreamerSetup
+    return
+}
 
 $project = Split-Path $PSScriptRoot -Parent
 $isBundle = -not (Test-Path -LiteralPath (Join-Path $project 'src\Plugin.Host\Plugin.Host.csproj') -PathType Leaf)
