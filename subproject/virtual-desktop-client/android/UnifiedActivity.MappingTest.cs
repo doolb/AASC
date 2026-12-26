@@ -61,7 +61,7 @@ public sealed partial class UnifiedActivity
     private async Task ProbeTabletAsync()
     {
         await WaitForTest(()=>tablet?.Available==true);
-        tools.Visibility=ViewStates.Visible;ShowTool("input");
+        ShowPluginTools(true);ShowTool("input");
         await WaitForTest(()=>tabletButton?.IsShown==true);
         tabletButton!.PerformClick();RequireTest(tablet!.Enabled&&tools.Visibility==ViewStates.Gone);
         long start=SystemClock.UptimeMillis();

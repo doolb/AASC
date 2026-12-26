@@ -53,9 +53,11 @@ public partial class NativeVideoWindow
     private void SetZoom(double value){uiZoom=Math.Clamp(value,0.75,1.5);ApplyZoom();SaveWindowsPreferences();}
     private void ApplyZoom()
     {
-        // 只缩放原生工具与首页，视频仍按客户区物理像素呈现和映射。
-        HomePanel.LayoutTransform=new ScaleTransform(uiZoom,uiZoom);Drawer.LayoutTransform=new ScaleTransform(uiZoom,uiZoom);
-        DrawerColumn.Width=new GridLength(drawerOpen?Math.Min(320*uiZoom,Math.Max(240,ActualWidth*0.5)):0);ZoomLabel.Content=$"{uiZoom:P0}";
+        // 三个列表页与工具使用同一缩放，视频仍按物理像素呈现和映射。
+        foreach(FrameworkElement panel in new FrameworkElement[]{HomePanel,PublicRelayPanel,ForwardPanel,Drawer})
+            panel.LayoutTransform=new ScaleTransform(uiZoom,uiZoom);
+        LayoutWorkspace();
+        ZoomLabel.Content=$"{uiZoom:P0}";
     }
     private void ZoomOutClick(object sender,RoutedEventArgs e)=>SetZoom(uiZoom-0.1);
     private void ZoomInClick(object sender,RoutedEventArgs e)=>SetZoom(uiZoom+0.1);

@@ -96,7 +96,7 @@ public sealed partial class UnifiedActivity
         totpTickHandler = new Handler(Looper.MainLooper!);
         totpTickRunnable = new Java.Lang.Runnable(() =>
         {
-            if (IsFinishing || IsDestroyed || publicRelayPage.Visibility != ViewStates.Visible)
+            if (IsFinishing || IsDestroyed || !publicRelayPage.IsShown)
             {
                 StopLocalTotpTimer();
                 return;

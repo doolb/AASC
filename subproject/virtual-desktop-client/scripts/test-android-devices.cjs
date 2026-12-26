@@ -101,15 +101,17 @@ async function devices(host){
       const phases=Array.from(log.matchAll(/cards ([a-z]+)\b/g),m=>m[1]);
       const failure=log.match(/failed cards (\w+)/);
       if(problem||failure)throw new Error('卡片测试停止 '+(failure?.[1]||'桥接拒绝')+'，最近阶段 '+phases.slice(-3).join(' ')+'，会话 '+sessions.join('/')+'，目录请求 '+received.join('/'));
-      return phases.includes('passed')&&phases;
+      if(!phases.includes('passed'))return false;
+      assert(log.includes('workspace orientation passed'),'缺少工作台横竖屏与连接保持验证');
+      return phases;
     },'未收到卡片完成状态',42000);
-    assert.deepEqual(stages,['stored','groups','connected','sorted','discard','reconnected','busy','legacy','passed']);
+    assert.deepEqual(stages,['tabs','stored','groups','connected','sorted','discard','reconnected','busy','legacy','passed']);
     assert.deepEqual(sessions,[2,1]);assert.deepEqual(probes,[1,4]);
     assert.deepEqual(received,['config.set','shortcut.list','shortcut.list']);
     assert.equal(await fs.stat(host.actions).then(s=>s.size,e=>{if(e.code==='ENOENT')return 0;throw e;}),0);
     assert.equal(await local('test ! -e files/vd-card-test.json && echo clean'),'clean');
     assert.equal(await state(),before);
-    console.log('设备组、重复刷新、恢复、筛选、已连接跳转、隔离与旧插件通过');
+    console.log('三页签、转发表单保留、横竖屏布局、断开返回、重复刷新、筛选和旧插件通过');
     console.log('真实插件快捷搜索、重排、移除、取消和放弃、重连、占用通过，无启动或唤醒，耗时 ms',Math.round(performance.now()-start));
   }finally{
     try{

@@ -186,7 +186,7 @@ mTLS 目录列表 → 解析可选 expiresAt Unix 秒 → 已到期和异常时�
   Linux / Android（OpenSSL / BoringSSL）→ X509KeyStorageFlags.EphemeralKeySet
 ```
 
-## 独立「连接公网」页签、扫码一次性绑定与本机证书管理
+## 独立「公网」页签、扫码一次性绑定与本机证书管理
 
 ```text
 一次性绑定码解析 RelayBindUri.Parse(text) =
@@ -200,19 +200,19 @@ mTLS 目录列表 → 解析可选 expiresAt Unix 秒 → 已到期和异常时�
   CheckOrPinGateway(hostId, gatewayFingerprint) → 本地 TOFU 记录，首次记录，变更时返回变更提示由用户显式确认后才更新
   Unbind() → 删除 profile.json、TOFU 与本地 device.pfx/secret
 
-Android 独立「连接公网」页签 =
-  UnifiedActivity 底部三页签：设备 | 连接公网 | 远控
-  切入「连接公网」时：
+Android 独立「公网」页签 =
+  UnifiedActivity 底部三页签 → 设备 | 公网 | 转发。活动远控另有返回入口
+  切入「公网」时：
     若未绑定 → 展示「扫码绑定本机」（点击才申请 CAMERA 权限并启动 QrScanActivity）、
                「粘贴绑定码」与折叠的「账号口令 + 2FA 手动绑定」表单
     QrScanActivity = 持有 Camera2 回调强引用 + cameraOpening 防重入守卫 → 查询 ScalerStreamConfigurationMap 与 SensorOrientation，按屏幕方向与宽高比选最匹配的 Yuv420888 分辨率 → 按旋转后真实宽高比计算居中 fit-center 的 SurfaceView 尺寸（OnConfigurationChanged 同步重算，避免画面被拉伸或压缩）→ 使用 API 28+ SessionConfiguration + OutputConfiguration 启动预览与 4 帧缓冲 ImageReader → AcquireLatestImage 全程 try/catch 保护 → ZXing.Net TRY_HARDER 同时尝试正色与反色解码；按 scanMode（bind / approve）识别 aasc-bind://v1?... 或 aasc-approve://v1?...
     若已绑定 → 自动加载本机证书并发起 RelayDirectoryClient.ListAsync 刷新同账号电脑列表；提供「允许回退 Relay 中转」开关（默认 false，持久化到 profile.AllowTurnFallback）、「扫码批准新设备加入」按钮（扫码回调按 URI 前缀分发，不再因域名/IP 别名不同阻断弹窗，弹窗展示账号、新设备名、角色及来源提示，并提供 4 位数字输入框要求用户输入新设备屏幕上的 4 位确认码 → 确认后经本机已绑定 mTLS /devices 调用 device.join.approve）以及每台公网电脑卡片上的「删除」按钮（弹窗二次确认 → 调用 RelayDirectoryClient.RemoveDeviceAsync 经 mTLS 删除该同账号宿主机并刷新列表）
-    点击在线电脑 → 校验 TOFU 网关指纹 → 通过 Intent 传入 Relay 一键模式与当前 allowTurn（默认 false）拉起 MainActivity 自动建立反向 UDP 聚合；原厂 Streamer 账号可选留空，留空时由 OriginalTunnelClient 解析 gateway.ready.account（ResolvedAccount）自动完成原厂发现与握手
+    就绪电脑卡片选择「连接」 → 校验 TOFU 网关指纹 → 通过 Intent 传入 Relay 一键模式与当前 allowTurn（默认 false）拉起 MainActivity 自动建立反向 UDP 聚合；原厂 Streamer 账号可选留空，留空时由 OriginalTunnelClient 解析 gateway.ready.account（ResolvedAccount）自动完成原厂发现与握手
 
-WPF 独立「连接公网」页签 =
-  NativeVideoWindow 提供独立「连接公网」视图页签：
+WPF 独立「公网」页签 =
+  NativeVideoWindow 左侧选择「公网」 → 目录卡片与连接设置宽时分列，窄时顺排
     未绑定时 → 切入页签即自动发起一次 `/join/create` 并在窗口内原生渲染二维码矩阵与 4 位确认码、每 2 秒轮询 `/join/status` 获取一次性 bindUri 后自动完成 BindWithUriAsync（同时保留「重新生成二维码」「取消等待」、粘贴绑定码与高级 Relay/2FA 设置）
-    已绑定时 → 自动刷新公网电脑列表，提供「允许回退 Relay 中转」复选框（默认 false，持久化到 profile.AllowTurnFallback）、刷新、一键连接所选公网电脑（AllowTurn 按开关传递）、「删除所选电脑」（弹窗二次确认后调用 RelayDirectoryClient.RemoveDeviceAsync 并刷新列表）与解绑本机；原厂 Streamer 账户可选留空，留空时使用 OriginalTunnelClient.ResolvedAccount 自动握手
+    已绑定时 → 自动刷新公网电脑列表，提供「允许回退 Relay 中转」复选框（默认 false，持久化到 profile.AllowTurnFallback）、刷新、一键连接所选公网电脑（AllowTurn 按开关传递）、卡片「更多」中移除电脑（弹窗二次确认后调用 RelayDirectoryClient.RemoveDeviceAsync 并刷新列表）与解绑本机；原厂 Streamer 账户可选留空，留空时使用 OriginalTunnelClient.ResolvedAccount 自动握手
 
 LocalDiscovery.FindAsync(net, address, token, destinationPort = 38850, cancel) =
   Validate(net)
@@ -306,10 +306,12 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
       StartRule(rule)：TCP 启动 TcpListener 接受本地连接并分配 streamId 发 OPEN_REQ(1) → 收到 OPEN_OK(2) 后双向 DATA(4)/FIN(5)/RST(6)；UDP 启动 UdpClient 按本地源端点映射 flowId 发 C2H(1)，收到 H2C(2) 回写对应本地源端点（空闲 60 秒自动清理）
       StopAll() / Dispose()：隧道断开或撤权时立即关闭全部本地监听与活跃流
     WPF（NativeVideoWindow.PortForward + PublicRelay）:
-      「连接公网」页新增「仅端口转发」按钮 → 启动独立 OriginalTunnelClient(ForwardOnly=true, EnableForward=true) 轻量会话，显示实时 RTT 与端口转发规则管理面板
-      远控工作台控制中心「设备」页同步挂载同一份端口转发规则面板，支持会话中动态增删启停
-    Android（UnifiedActivity.Relay + PortForwardActivity + MainActivity）:
-      「连接公网」页每台在线电脑旁新增「仅端口转发」入口 → 打开 PortForwardActivity（无视频解码与 Surface，仅跑 OriginalTunnelClient ForwardOnly + PortForwardManager），支持增删启停 TCP/UDP 规则与实时状态/RTT 展示
+      「公网」页就绪电脑点「仅转发」 → 转到「转发」页 → 启动独立 OriginalTunnelClient(ForwardOnly=true, EnableForward=true) 轻量会话，显示实时 RTT 与端口转发规则管理面板
+      远控工作台控制中心「设备」组显示同一份转发规则与统计，可在「转发」页添加规则
+    Android（UnifiedActivity.Relay + PortForwardPage + MainActivity）:
+      就绪电脑点「仅转发」 → 在 UnifiedActivity 内打开 PortForwardPage → 启动仅转发会话并加载规则，展示实时状态与 RTT，不启动播放器
+      转发时手动切页 → 保留连接和表单。停止转发 → 恢复来源或保留用户已切换的页面
+      MainActivity 接到 standaloneForward → 本次远控不重复应用本地规则
     纯 APK 管理员控制台、扫码注册与本机 2FA（2026-12-25）:
       TotpUtility：RFC 4648 Base32 与 RFC 6238 6 位 30 秒 TOTP 计算，支持 otpauth:// 解析与格式化，密钥字节数组使用后 CryptographicOperations.ZeroMemory 清零
       RelayRegisterInviteUri / RelayAccountStore.RegisterWithInviteAsync / SetTotpSecret：解析与生成 aasc-register-invite://v1?...，本地生成 TOTP 密钥与 mTLS 设备证书调用 /enroll account.register，按用户勾选决定是否保存 TotpSecret 到本机私密 profile.json
@@ -377,7 +379,7 @@ Android DirectSession 真实错误透出 =
 ## 2026-12-26 · 仅转发 LAN 入口
 
 ```text
-WPF 导航栏或 Android 首页打开局域网仅转发入口 → 不进入公网刷新或入网流程
+WPF 左侧或 Android 底部选择「转发」打开局域网直连 → 不进入公网刷新或入网流程
   静态模式通过 lan-forward-identity 保存独立控制证书，可在无公网账号时复制其指纹
   目录模式从 relay-identity 只读加载当前绑定，校验设备 ID 匹配，缺少时提示先绑定
 仅接受私网或回环 IP、端口、固定网关证书指纹，关闭 TURN、清空 STUN

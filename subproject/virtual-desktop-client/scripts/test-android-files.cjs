@@ -7,7 +7,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomBytes,createHash}=require('node:crypto');
-const {adb,shell,app,ensureApp,hierarchy,tap,seek,setInput,until,target}=require('./test-android-validation.cjs');
+const {adb,shell,app,ensureApp,hierarchy,tap,seek,deviceEndpoint,setTools,until,target}=require('./test-android-validation.cjs');
 
 module.exports=async function testFiles({inbox,outbox,port,ticket,staging},hash){
   assert.equal(target,'emulator-5580');
@@ -85,16 +85,14 @@ module.exports=async function testFiles({inbox,outbox,port,ticket,staging},hash)
     }
     await shell('am','start','-W','-n',app+'/crc6476820796901764d1.UnifiedActivity');
     await delay(1800);await ensureApp();
-    const fields=async()=>(await hierarchy()).filter(n=>n.class==='android.widget.EditText');
-    await setInput((await fields())[0],'127.0.0.1');await setInput((await fields())[1],String(port));
-    const form=await fields();
-    assert.equal(form[0].text,'127.0.0.1');assert.equal(form[1].text,String(port));
+    await deviceEndpoint(port);
+    const form=await hierarchy();
     const secret=form.find(n=>n.password==='true');await tap(secret);await ensureApp();
     // 仅一次性测试凭证，避免出现在开发机命令行或诊断输出中。
     const writer=spawn('adb',['-s',target,'shell','-T','read value; input text "$value"'],{stdio:['pipe','ignore','ignore']});
     writer.stdin.end(ticket+'\n');assert.equal((await once(writer,'close'))[0],0);
     if((await shell('dumpsys input_method | grep mInputShown')).includes('mInputShown=true'))await shell('input','keyevent','4');
-    await tap(await seek('连接音频与控制'));await tap(await seek('控制中心',-1,2));
+    await tap(await seek('连接音频与控制'));await setTools(true);
     await tap(await seek('返回设备'));
     await tap(await seek('当前设备的文件'));
     console.log('模拟器已连接授权插件，已从当前设备进入文件页');
@@ -146,7 +144,7 @@ module.exports=async function testFiles({inbox,outbox,port,ticket,staging},hash)
       console.log('系统新建保存通过',path.extname(download),actual.length,'B');
     }
     assert.deepEqual(await fs.readdir(staging),[]);
-    await tap(await seek('清除已结束记录',1,10));await tap(await seek('断开插件连接'));
+    await tap(await seek('清除已结束记录',1,10));await tap(await seek('断开插件连接',-1,16));
     console.log('系统文档取消、重新选择、传输、落盘、摘要、清记录和断开通过，耗时 ms',Math.round(performance.now()-started));
   }finally{
     if(isolated){

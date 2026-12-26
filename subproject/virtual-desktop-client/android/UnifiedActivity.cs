@@ -47,54 +47,88 @@ public sealed partial class UnifiedActivity : Activity
         RestorePickerSequence(state);
         mouseArbiter=new KeyInputArbiter((code,down)=>Send(new{type="input.send",kind=down?"MouseDown":"MouseUp",code}));
         keyArbiter=new KeyInputArbiter((code,down)=>Send(new{type="input.send",kind=down?"KeyDown":"KeyUp",code}),virtualKeys:true);ActionBar?.Hide();ui=new NativeUi(this);
-        var root=ui.Column();root.SetBackgroundColor(Color.ParseColor(ClientUi.Background));root.SetPadding(ui.Dp(16),ui.Dp(12),ui.Dp(16),ui.Dp(8));
-        var header=ui.Row();header.AddView(ui.Text("VD  统一客户端",23,ClientUi.Brand),new LinearLayout.LayoutParams(0,-2,1));badge=ui.Text("未连接",12,"#66758C");header.AddView(badge);root.AddView(header);
-        status=ui.Text("选择设备，开始远控或仅使用音频与控制",12,"#66758C");root.AddView(status);
-        networkNotice=new MeteredNetworkNotice(this,ui,root);
-        var scroll=new ScrollView(this){FillViewport=true};var pages=ui.Column();scroll.AddView(pages);root.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        home=ui.Column();workspace=ui.Column();workspace.Visibility=ViewStates.Gone;pages.AddView(home);pages.AddView(workspace);
-        BuildPublicRelayPage(pages);
-        var preferences=GetSharedPreferences("devices",FileCreationMode.Private)!;
-        var device=ui.Card(home);device.AddView(ui.Text("我的设备",22));device.AddView(ui.Text("▣  远程电脑",26,ClientUi.Brand));var preview=ui.Text(preferences.GetString("address","192.168.1.101")??"192.168.1.101",16);device.AddView(preview);device.AddView(ui.Text("画面优先 · 按需工具 · 原生操作",12,"#66758C"));device.AddView(ui.Button("进入远控工作台",ShowWorkspace,true));
-        var form=ui.Card(home);form.AddView(ui.Text("连接设备",20));
-        address=ui.Field(form,"宿主地址",preferences.GetString("address","192.168.1.101")!);port=ui.Field(form,"插件端口",preferences.GetString("port","38960")!);port.InputType=global::Android.Text.InputTypes.ClassNumber;
-        token=ui.Field(form,"连接令牌",secret:true);form.AddView(ui.Text("令牌仅用于插件连接，不保存到设备记录。",12,"#66758C"));
-        connect=ui.Button("连接音频与控制",()=>_ = ConnectAsync(),true);form.AddView(connect);
-        // 局域网直连无需进入公网页，也不触发设备列表刷新或扫码申请。
-        form.AddView(ui.Button("局域网端口转发",()=>{
-            var intent=new Intent(this,typeof(PortForwardActivity));
-            intent.PutExtra("lanForward",true);
-            intent.PutExtra("lanAddress",address.Text?.Trim());
-            StartActivity(intent);
-        }));
-        var advanced=ui.Card(home);advanced.AddView(ui.Text("原生视频与唤醒",20));account=ui.Field(advanced,"原厂账号（原协议视频）",preferences.GetString("account","")!);advanced.AddView(ui.Text("账号用于原协议视频。使用反向 Relay 时可留空宿主地址，进入聚合设置后选择。",12,"#66758C"));advanced.AddView(ui.Button("开始原生视频",()=>_ = OpenVideoAsync()));advanced.AddView(ui.Button("开始 UDP 聚合视频",()=>_ = OpenVideoAsync(true)));mac=ui.Field(advanced,"网卡 MAC",preferences.GetString("mac","")!);advanced.AddView(ui.Button("发送局域网唤醒包",()=>_ = WakeAsync()));
-        InitializeDevices(form,preview);
-        form.AddView(ui.Button("共享本机",()=>{
+        LinearLayout root=ui.Column();
+        root.SetBackgroundColor(Color.ParseColor(ClientUi.Background));
+        shell=ui.Column();
+        shell.SetPadding(ui.Dp(14),ui.Dp(8),ui.Dp(14),ui.Dp(4));
+        root.AddView(shell,new LinearLayout.LayoutParams(-1,-1));
+        LinearLayout header=ui.Row();
+        header.SetGravity(GravityFlags.CenterVertical);
+        header.AddView(ui.Text("Virtual Desktop",21,ClientUi.Brand),new LinearLayout.LayoutParams(0,-2,1));
+        badge=ui.Text("未连接",12,"#66758C");
+        header.AddView(badge);
+        resumeSession=ui.Button("返回远控",ShowWorkspace,true);
+        header.AddView(resumeSession,new LinearLayout.LayoutParams(-2,-2){LeftMargin=ui.Dp(8)});
+        shell.AddView(header);
+        status=ui.Text("",12,"#66758C");
+        shell.AddView(status);
+        noticeSlot=ui.Column();
+        shell.AddView(noticeSlot);
+        networkNotice=new MeteredNetworkNotice(this,ui,noticeSlot);
+        home=ui.Column();
+        AddPage(ClientPage.Devices,home);
+        BuildPublicRelayPage();
+        AddPage(ClientPage.Public,publicRelayPage);
+        forwardPage=new PortForwardPage(this,ui,ShowPublicRelay,ForwardEnded,UpdatePageHint);
+        AddPage(ClientPage.Forward,forwardPage.View);
+
+        ISharedPreferences preferences=GetSharedPreferences("devices",FileCreationMode.Private)!;
+        LinearLayout devices=ui.Column();
+        home.AddView(devices);
+        LinearLayout form=ui.Card(home);
+        form.AddView(ui.Text("连接设备",19));
+        address=ui.Field(form,"宿主地址",preferences.GetString("address","192.168.1.101")!);
+        port=ui.Field(form,"插件端口",preferences.GetString("port","38960")!);
+        port.InputType=global::Android.Text.InputTypes.ClassNumber;
+        token=ui.Field(form,"连接令牌（不保存）",secret:true);
+        connect=ui.Button("连接音频与控制",()=>_ = ConnectAsync(),true);
+        form.AddView(connect);
+        InitializeDevices(form,devices);
+        LinearLayout advanced=ui.Card(home);
+        advanced.AddView(ui.Text("原生视频",18));
+        account=ui.Field(advanced,"原厂账号",preferences.GetString("account","")!);
+        advanced.AddView(ui.Text("反向 Relay 可以留空宿主地址，在聚合设置中选择电脑。",12,"#66758C"));
+        ui.Actions(advanced,ui.Button("开始原生视频",()=>_ = OpenVideoAsync()),ui.Button("UDP 聚合视频",()=>_ = OpenVideoAsync(true)));
+        LinearLayout wake=ui.Section(advanced,"局域网唤醒");
+        mac=ui.Field(wake,"网卡 MAC",preferences.GetString("mac","")!);
+        wake.AddView(ui.Button("发送局域网唤醒包",()=>_ = WakeAsync()));
+        advanced.AddView(ui.Button("共享本机",()=>{
             if(session!=null||!connect.Enabled){status.Text="请先断开当前远程电脑，再发起手机共享";return;}
             var intent=new Intent(this,typeof(MobileShareActivity));
             intent.PutExtra("address",address.Text?.Trim());intent.PutExtra("port",port.Text);
             StartActivity(intent);
         }));
-        var picture=ui.Card(workspace);picture.SetBackgroundColor(Color.ParseColor("#101620"));BuildPluginVideo(picture);
-        var bar=ui.Row();var show=ui.Button("控制中心",()=>{Release();tools.Visibility=tools.Visibility==ViewStates.Visible?ViewStates.Gone:ViewStates.Visible;});var video=ui.Button("原生视频",()=>_ = OpenVideoAsync());bar.AddView(video,new LinearLayout.LayoutParams(0,-2,1){RightMargin=ui.Dp(6)});bar.AddView(show,new LinearLayout.LayoutParams(0,-2,1));workspace.AddView(bar);
-        tools=ui.Card(workspace);tools.Visibility=ViewStates.Gone;tools.AddView(ui.Text("控制中心",20));var tabs=ui.Grid(tools,2);
-        foreach(var item in new[]{("画面 / 声音","media"),("键盘 / 鼠标","input"),("手柄","gamepad"),("设备","device")})ui.Cell(tabs,ui.Button(item.Item1,()=>ShowTool(item.Item2)),140);
+        pluginPane=new SessionPane(this,ui);
+        workspace=pluginPane.Root;
+        workspace.Visibility=ViewStates.Gone;
+        root.AddView(workspace,new LinearLayout.LayoutParams(-1,-1));
+        status.TextChanged+=(_,_)=>{
+            pluginPane.Summary.Text=status.Text;
+            status.Visibility=string.IsNullOrEmpty(status.Text)?ViewStates.Gone:ViewStates.Visible;
+        };
+        tools=ui.Card(pluginPane.Body);
+        pluginPane.Toggle.Click+=(_,_)=>{Release();ShowPluginTools(!pluginPane.Expanded);};
+        BuildPluginVideo(tools);
+        backToList=ui.Button("返回设备",()=>SelectPage(pages.SessionOrigin));
+        ui.Actions(tools,backToList,ui.Button("原生视频",()=>_ = OpenVideoAsync()));
+        disconnect=ui.Button("断开插件连接",()=>_ = DisconnectAsync());
+        disconnect.Enabled=false;
+        tools.AddView(disconnect);
+        tools.AddView(ui.Text("控制中心",18));
+        foreach((string label,string name)[] row in new[]{
+            new[]{("画面 / 声音","media"),("键盘 / 鼠标","input")},
+            new[]{("手柄","gamepad"),("设备","device")}})
+            ui.Actions(tools,row.Select(item=>ui.Button(item.label,()=>ShowTool(item.name))).ToArray());
         foreach(string name in new[]{"media","input","gamepad","device"}){var panel=ui.Column();panels[name]=panel;tools.AddView(panel);panel.Visibility=name=="media"?ViewStates.Visible:ViewStates.Gone;}
         BuildTools();BuildSessionSecurity(panels["device"]);BuildSessionDisplay(panels["device"]);BuildAnnotations(panels["media"]);
         smallWindow=new SessionWindow(this,root,pluginSurface,Release,small=>{
-            if(small)annotations?.Leave();
+            if(small){annotations?.Leave();}
+            else pluginPane.Layout(Resources!.Configuration!);
             pendingClipboardPullId=null;clipboardImages.Reset();
             handle?.SetActive(!small&&foreground&&pluginPlayback!=null);
         },text=>status.Text=text);
         panels["media"].AddView(ui.Button("小窗观看",()=>smallWindow.Enter(pluginPlayback?.Submitted>0&&keyMapping?.IsEditing!=true)));
-        disconnect=ui.Button("断开插件连接",()=>_ = DisconnectAsync());disconnect.Enabled=false;workspace.AddView(disconnect);
-        navigation=ui.Row();
-        navigation.AddView(ui.Button("设备",()=>{annotations?.Leave();Release();home.Visibility=ViewStates.Visible;publicRelayPage.Visibility=ViewStates.Gone;workspace.Visibility=ViewStates.Gone;}),new LinearLayout.LayoutParams(0,-2,1));
-        navigation.AddView(ui.Button("连接公网",ShowPublicRelay),new LinearLayout.LayoutParams(0,-2,1));
-        navigation.AddView(ui.Button("远控",ShowWorkspace),new LinearLayout.LayoutParams(0,-2,1));
-        root.AddView(navigation);
-        tools.AddView(ui.Button("返回设备",()=>{annotations?.Leave();Release();tools.Visibility=ViewStates.Gone;home.Visibility=navigation.Visibility=ViewStates.Visible;publicRelayPage.Visibility=ViewStates.Gone;workspace.Visibility=ViewStates.Gone;}));
-
+        BuildNavigation();
         SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);SetCapabilities(default);
 #if VD_TEST_PROFILE
         if(!OpenShareProbe())BeginIdleTest();
@@ -167,7 +201,7 @@ public sealed partial class UnifiedActivity : Activity
                 if(z!=0)Send(new{type="input.send",kind="Scroll",y=z});
             });
         handle=new SessionHandle(this,ui,pluginVideoArea,media,keyMapping,()=>{
-            Release();tools.Visibility=ViewStates.Visible;
+            Release();ShowPluginTools(true);
             tools.Post(()=>{tools.RequestRectangleOnScreen(new Rect(0,0,tools.Width,ui.Dp(160)),false);});
         },Release);
         var device=panels["device"];
@@ -179,7 +213,6 @@ public sealed partial class UnifiedActivity : Activity
     {
         Release();using var dialog=new AlertDialog.Builder(this);dialog.SetTitle("宿主睡眠");dialog.SetMessage("让宿主电脑进入睡眠？");dialog.SetNegativeButton("取消",(_,_)=>{});dialog.SetPositiveButton("睡眠",(_,_)=>Send(new{type="power.sleep"}));dialog.Show();
     }
-    private void ShowWorkspace(){home.Visibility=publicRelayPage.Visibility=navigation.Visibility=ViewStates.Gone;workspace.Visibility=ViewStates.Visible;}
     private void ShowTool(string name){Release();foreach(var pair in panels)pair.Value.Visibility=pair.Key==name?ViewStates.Visible:ViewStates.Gone;}
     private void SaveDevice()=>GetSharedPreferences("devices",FileCreationMode.Private)!.Edit()!.PutString("address",address.Text!.Trim())!.PutString("port",port.Text)!.PutString("account",account.Text!.Trim())!.PutString("mac",mac.Text!.Trim())!.Apply();
     private async Task ConnectAsync()
@@ -187,6 +220,7 @@ public sealed partial class UnifiedActivity : Activity
         if(connecting||disconnecting||session!=null)return;
         if(!IPAddress.TryParse(address.Text,out var ip)||!int.TryParse(port.Text,out int number)||number<1||number>65535||(!IPAddress.IsLoopback(ip)&&string.IsNullOrEmpty(token.Text))){status.Text="请填写有效地址、端口和令牌";return;}
         string target=ip.ToString(),credential=token.Text??"";
+        int startedAt=pages.BeginSession();
         token.Text="";connecting=true;var current=new PluginSessionClient();session=current;
         deviceList?.StopCheck();LockConnection(true);
         current.Message=message=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))OnMessage(message);});current.Status=text=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))status.Text=text;});
@@ -214,7 +248,13 @@ public sealed partial class UnifiedActivity : Activity
 #endif
             {SaveDevice();RememberTarget(target,number);}
             SetCapabilities(current.Capabilities);
-            badge.Text="已连接";disconnect.Enabled=true;ShowWorkspace();
+            disconnect.Enabled=true;
+            ShowPluginTools(true);
+            if(pages.EnterWorkspace(startedAt))RenderPage();
+            else {
+                resumeSession.Visibility=ViewStates.Visible;
+                UpdatePageHint();
+            }
             status.Text=hostInput?"已连接，可使用控制中心或原生视频":"已连接，当前授权不含输入";
         }catch(Exception error){
             if(ReferenceEquals(session,current))await DisconnectAsync("连接失败："+error.Message);
@@ -316,6 +356,10 @@ public sealed partial class UnifiedActivity : Activity
     protected override void OnActivityResult(int requestCode,Result resultCode,Intent? data)
     {
         base.OnActivityResult(requestCode,resultCode,data);
+        if(requestCode==VideoRequest){
+            if(resultCode==Result.Ok)status.Text=data?.GetStringExtra("videoNotice")??"视频已断开";
+            return;
+        }
         if(HandleRelayActivityResult(requestCode,resultCode,data))return;
         if(!FinishFileSelection(requestCode,resultCode,data))keyMapping?.OnFile(requestCode,resultCode,data);
     }
@@ -392,7 +436,7 @@ public sealed partial class UnifiedActivity : Activity
     }
     private async Task DisconnectAsync(string reason="已断开")
     {
-        if(disconnecting)return;
+        if(disconnecting||session==null)return;
         disconnecting=true;
         try{
             reason=securityClient?.FinalNotice??reason;securityClient?.Bind(default);
@@ -409,6 +453,11 @@ public sealed partial class UnifiedActivity : Activity
             if(current!=null)await current.DisposeAsync();
             if(IsDestroyed||session!=null)return;
             badge.Text="未连接";status.Text=reason;pluginVideoStatus.Text="连接插件后开始视频";disconnect.Enabled=false;SetCapabilities(default);
+            bool inWorkspace=pages.Current==ClientPage.Workspace;
+            pages.EndSession();
+            if(inWorkspace)RenderPage();
+            else resumeSession.Visibility=ViewStates.Gone;
+            UpdatePageHint();
         }finally{
             disconnecting=false;
             if(!IsDestroyed)LockConnection(session!=null);
@@ -424,7 +473,7 @@ public sealed partial class UnifiedActivity : Activity
         if(openingVideo||disconnecting)return;
         if(connecting){status.Text="请等待插件认证完成";return;}
         bool validAddress=TunnelSettings.TryAddress(address.Text,false,out _,tunnel);
-        if((!tunnel&&!validAddress)||string.IsNullOrWhiteSpace(account.Text)){status.Text=tunnel?"请先填写原厂账号":"请在设备页填写 IPv4 地址与原厂账号";home.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}
+        if((!tunnel&&!validAddress)||string.IsNullOrWhiteSpace(account.Text)){status.Text=tunnel?"请先填写原厂账号":"请在设备页填写 IPv4 地址与原厂账号";SelectPage(ClientPage.Devices);account.RequestFocus();return;}
         openingVideo=true;
         try {
             // 反向入口不需要可直连地址，留空时保留上次直连设备记录。
@@ -432,7 +481,7 @@ public sealed partial class UnifiedActivity : Activity
             if(session!=null)await session.StopMediaAsync();
             await DisconnectAsync();
             if(IsFinishing||IsDestroyed)return;
-            var intent=new Intent(this,typeof(MainActivity));intent.PutExtra("address",address.Text!.Trim());intent.PutExtra("port",int.TryParse(port.Text,out int pluginPort)&&pluginPort is >=1024 and <=65535?pluginPort:38960);intent.PutExtra("account",account.Text!.Trim());intent.PutExtra("tunnel",tunnel);intent.PutExtra("automatic",!tunnel);StartActivity(intent);
+            var intent=new Intent(this,typeof(MainActivity));intent.PutExtra("address",address.Text!.Trim());intent.PutExtra("port",int.TryParse(port.Text,out int pluginPort)&&pluginPort is >=1024 and <=65535?pluginPort:38960);intent.PutExtra("account",account.Text!.Trim());intent.PutExtra("tunnel",tunnel);intent.PutExtra("automatic",!tunnel);OpenPlayer(intent);
         }catch(Exception error){status.Text="切换失败："+error.Message;}
         finally{openingVideo=false;}
     }
@@ -475,11 +524,7 @@ public sealed partial class UnifiedActivity : Activity
         Release();
         base.OnConfigurationChanged(next);
         pluginSurface.ScaleX=pluginSurface.ScaleY=1;pluginSurface.TranslationX=pluginSurface.TranslationY=0;
-        if(smallWindow?.Active!=true&&pluginVideoArea.LayoutParameters is {} layout){
-            bool horizontal=next.Orientation==global::Android.Content.Res.Orientation.Landscape;
-            layout.Height=ui.Dp(horizontal?Math.Clamp(next.ScreenHeightDp-100,160,440):240);
-            pluginVideoArea.LayoutParameters=layout;
-        }
+        if(smallWindow?.Active!=true)pluginPane.Layout(next);
     }
     public override void OnWindowFocusChanged(bool hasFocus){
         base.OnWindowFocusChanged(hasFocus);
@@ -498,13 +543,27 @@ public sealed partial class UnifiedActivity : Activity
         if(smallWindow?.Active==true&&!IsChangingConfigurations){smallWindow.Exit();_=DisconnectAsync();Finish();}
         base.OnStop();
     }
-    protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(pluginPlayback!=null);if(publicRelayPage?.Visibility==ViewStates.Visible)RefreshLocalTotpUi(GetRelayStore().LoadProfile());}
+    protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(pluginPlayback!=null);if(publicRelayPage?.IsShown==true)RefreshLocalTotpUi(GetRelayStore().LoadProfile());}
     protected override void OnPause(){
-        StopLocalTotpTimer();networkNotice?.Stop();foreground=false;annotations?.Leave();handle?.SetActive(false);
+        StopLocalTotpTimer();networkNotice?.Stop();foreground=false;token.Text="";annotations?.Leave();handle?.SetActive(false);
         // 显式画中画和系统文档选择器仅释放输入。其余后台切换保留原来的断开策略。
         if(smallWindow?.Active==true||picker!=null)Release();else _=DisconnectAsync();
         base.OnPause();
     }
-    public override void OnBackPressed(){if(videoPointer?.Capturing==true){Release();return;}if(publicRelayPage.Visibility==ViewStates.Visible){home.Visibility=navigation.Visibility=ViewStates.Visible;publicRelayPage.Visibility=ViewStates.Gone;return;}if(workspace.Visibility==ViewStates.Visible){Release();if(keyMapping?.IsEditing==true){keyMapping.CancelEdit();return;}if(pluginPlayback!=null){_=StopPluginVideoAsync();return;}if(tools.Visibility==ViewStates.Visible){tools.Visibility=ViewStates.Gone;return;}home.Visibility=navigation.Visibility=ViewStates.Visible;workspace.Visibility=ViewStates.Gone;return;}base.OnBackPressed();}
-    protected override void OnDestroy(){StopLocalTotpTimer();foreground=false;_ = DisconnectAsync();gamepadPanel?.Close();gamepadPanel=null;deviceList?.Dispose();base.OnDestroy();}
+    public override void OnBackPressed()
+    {
+        if(videoPointer?.Capturing==true){Release();return;}
+        if(pages.Current==ClientPage.Workspace)
+        {
+            Release();
+            if(keyMapping?.IsEditing==true){keyMapping.CancelEdit();return;}
+            if(pluginPlayback!=null&&pluginPane.Expanded){ShowPluginTools(false);return;}
+            if(pluginPlayback!=null){_=StopPluginVideoAsync();return;}
+            SelectPage(pages.SessionOrigin);
+            return;
+        }
+        if(pages.Current!=ClientPage.Devices){SelectPage(ClientPage.Devices);return;}
+        base.OnBackPressed();
+    }
+    protected override void OnDestroy(){forwardPage?.Close();StopLocalTotpTimer();foreground=false;_ = DisconnectAsync();gamepadPanel?.Close();gamepadPanel=null;deviceList?.Dispose();base.OnDestroy();}
 }

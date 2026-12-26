@@ -58,6 +58,8 @@ status(目录)
   快照只保存入口、连接状态、会话计数和更新时间，不包含秘密
 
 控制端选择仅转发模式
+  选择“转发” → 显示局域网直连与规则。公网卡片选择“仅转发” → 打开同一页并保留目录来源
+  手动切页 → 保留独立转发。断开 → 释放监听，若仍在由公网自动打开的转发页则恢复目录
   离线 LAN → ReverseRelay=false，Relay=null，HostId、目录指纹和 StunServer 置空
   目录授权 LAN → ReverseRelay=false，提供 Relay、目录指纹、HostId，StunServer 置空
   公网 → ReverseRelay=true，从选中的目录设备固定 HostId、网关名称、端口和指纹

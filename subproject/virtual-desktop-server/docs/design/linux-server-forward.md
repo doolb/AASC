@@ -14,9 +14,9 @@
 |---|---|---|---|
 | 离线 LAN | 输入私网 IP、端口和网关证书指纹，选择本机控制证书 | mTLS 校验控制端叶证书指纹白名单 | 双方只用局域网，无目录、外部 STUN 或 TURN 请求 |
 | LAN + 目录授权（可选） | 同样直连 IP，另选同源目录、宿主 ID 与已入网控制证书 | mTLS、两张短期凭证、持续撤权监听 | 信令和数据直连，授权依赖在线 Relay |
-| 公网 | 在现有“连接公网”页选择已上报网关的宿主，点击“仅转发” | 反向路由经 Relay 配对，内层验证与 LAN 动态授权相同 | Relay 负责信令配对，数据优先 ICE 直连，按许可回退 TURN |
+| 公网 | 在“公网”页选择已上报网关的宿主，点击“仅转发” | 反向路由经 Relay 配对，内层验证与 LAN 动态授权相同 | Relay 负责信令配对，数据优先 ICE 直连，按许可回退 TURN |
 
-[WPF](../../../virtual-desktop-client/src/Client.Wpf/NativeVideoWindow.PortForward.cs) 和 [Android](../../../virtual-desktop-client/android/PortForwardActivity.cs) 的公网入口保留 `ReverseRelay=true`。局域网页面单独调用 [ForwardOnlyRequest.Lan](../../../virtual-desktop-client/src/Shared/ForwardOnlyConnection.cs)，校验私网地址与网关指纹，传入 `ReverseRelay=false`。静态模式在 `lan-forward-identity` 中创建独立证书，目录模式使用已绑定设备。局域网直连不经过系统代理。
+[WPF](../../../virtual-desktop-client/src/Client.Wpf/NativeVideoWindow.PortForward.cs) 和 [Android](../../../virtual-desktop-client/android/PortForwardPage.cs) 的公网入口保留 `ReverseRelay=true`。两端可从“转发”页直接连接局域网宿主，或从“公网”卡片进入同一转发页。切换页签保留已建立的独立转发，断开时释放监听。局域网直连单独调用 [ForwardOnlyRequest.Lan](../../../virtual-desktop-client/src/Shared/ForwardOnlyConnection.cs)，校验私网地址与网关指纹，传入 `ReverseRelay=false`。静态模式在 `lan-forward-identity` 中创建独立证书，目录模式使用已绑定设备。局域网直连不经过系统代理。
 
 网关元数据只含 `name / port / fingerprint`。`gateway.ready.forwardOnly=true` 表示支持轻量会话。旧客户端仍可能显示桌面连接按钮，Linux 收到桌面 offer 时明确拒绝。无需伪造原厂账号，也不在设备名中编码权限。
 

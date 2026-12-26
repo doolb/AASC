@@ -78,13 +78,13 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
 
 为支持公网同域名 443 反向代理（如 `wss://c.aasc.us/vd-relay/devices`），`RelayDirectoryClient`、`TunnelSettings`、`RelayWebSocketStream` 与 `RelayTurnClient` 统一支持可选单段路径前缀（严格匹配 `^/[a-z0-9][a-z0-9_-]{0,31}$`，拒绝多段路径与路径穿越），并在派生 `/enroll`、`/rendezvous/controller`、`/rendezvous/ice` 时自动保留前缀及端口语义；针对公网域名支持显式 `ca` 系统根 CA 链校验（纯 IP 仍强制 64 位 SHA-256 指纹）。
 
-为避免手机与桌面客户端手工导出 `.pfx` 证书与逐一粘贴 64 位指纹，Android APK 与 Windows WPF 统一新增独立的 **「连接公网」** 页签：
-1. **懒加载自动处理**：App 启动与局域网使用期间不产生任何公网请求；仅当用户切入「连接公网」页签时，自动读取私有目录下的 `RelayAccountStore` 状态。
+为避免手机与桌面客户端手工导出 `.pfx` 证书与逐一粘贴 64 位指纹，Android APK 与 Windows WPF 统一新增独立的 **「公网」** 页签：
+1. **懒加载自动处理**：App 启动与局域网使用期间不产生任何公网请求；仅当用户切入「公网」页签时，自动读取私有目录下的 `RelayAccountStore` 状态。
 2. **扫码 / 粘贴一次性绑定与手动 2FA 绑定**：未绑定时自动在应用私有目录生成 ECDSA P-256 设备证书与随机加密口令（私钥永不离开本机），支持 Android 内建相机扫码（点击时才申请 `CAMERA` 权限，使用 `ZXing.Net` 解码 `aasc-bind://v1?...` 一次性令牌）、粘贴绑定码或手工输入账号口令+2FA 完成 `/enroll`（口令与验证码内存即时清空不落盘）。
-3. **自动发现并一键直连**：已绑定时进入「连接公网」页签自动通过 mTLS 查询同账号设备列表，展示每台电脑在线/反向就绪状态与授权范围；点击电脑时自动带入 Relay 下发的宿主指纹、网关名称/端口/指纹、STUN、本机证书与 `Reverse=true` 直接发起连接，并对宿主网关指纹执行本地 TOFU 变更告警。公网页签提供显式 **「允许回退 Relay 中转」开关（默认 `false`）** 并持久化至 `RelayAccountProfile.AllowTurnFallback`：关闭时仅尝试 P2P UDP 直达，不自动回退 TURN 中转；开启后才允许直达超时回退授权中转。
+3. **自动发现并一键直连**：已绑定时进入「公网」页签自动通过 mTLS 查询同账号设备列表，展示每台电脑在线/反向就绪状态与授权范围；点击就绪电脑卡片上的「连接」时自动带入 Relay 下发的宿主指纹、网关名称/端口/指纹、STUN、本机证书与 `Reverse=true` 直接发起连接，并对宿主网关指纹执行本地 TOFU 变更告警。公网页签提供显式 **「允许回退 Relay 中转」开关（默认 `false`）** 并持久化至 `RelayAccountProfile.AllowTurnFallback`：关闭时仅尝试 P2P UDP 直达，不自动回退 TURN 中转；开启后才允许直达超时回退授权中转。
    - **简化后续设备加入（浏览器申请 + 手机 APK 扫码批准 + WPF 内置二维码申请）**：
-     - Android APK「连接公网」已绑定页新增「扫码批准新设备加入」入口（复用 `QrScanActivity` 支持 `aasc-approve://v1?...`），扫描浏览器申请页（`https://<relay>/<basePath>/join`）或新 WPF 窗口展示的审批二维码后，核对同 Relay 地址、角色、设备名与 4 位确认码，经既有 mTLS `/devices` 发送 `device.join.approve` 批准加入同账号；
-     - WPF「连接公网」未绑定页新增「生成二维码（用已绑定手机扫码加入）」入口，直接向 Relay `/join/create` 申请并在窗口内以原生 `WriteableBitmap` 渲染二维码与 4 位确认码，轮询 `/join/status` 拿到一次性 `aasc-bind://v1?...` 后自动完成本机证书生成与绑定。
+     - Android APK「公网」已绑定页新增「扫码批准新设备加入」入口（复用 `QrScanActivity` 支持 `aasc-approve://v1?...`），扫描浏览器申请页（`https://<relay>/<basePath>/join`）或新 WPF 窗口展示的审批二维码后，核对同 Relay 地址、角色、设备名与 4 位确认码，经既有 mTLS `/devices` 发送 `device.join.approve` 批准加入同账号；
+     - WPF「公网」未绑定页新增「生成二维码（用已绑定手机扫码加入）」入口，直接向 Relay `/join/create` 申请并在窗口内以原生 `WriteableBitmap` 渲染二维码与 4 位确认码，轮询 `/join/status` 拿到一次性 `aasc-bind://v1?...` 后自动完成本机证书生成与绑定。
 4. **跨平台 TLS 证书加载**：Windows Schannel 不支持 `EphemeralKeySet`，`RelayDirectoryClient.TlsKeyStorageFlags` 在 Windows 上统一使用非持久化 `UserKeySet`（释放证书自动清理临时密钥容器），Linux / Android 保持 `EphemeralKeySet`。
 5. **公网 Relay 免令牌与免原协议账号**：通过 Relay 反向连接时，客户端使用本机绑定证书 + Relay 短期授权认证，全程免插件令牌；公网页签的「原厂 Streamer 账户」改为可选留空，留空时由 `OriginalTunnelClient` 从端到端 mTLS `gateway.ready.account` 自动获取宿主下发的原厂账户完成握手。
 6. **Android 与 WPF 统一回环发现与四通道握手**：聚合隧道建立后，Android `DirectSession` 与 WPF `DirectRemoteSession` 均统一使用 `LocalDiscovery.FindAsync(net, IPAddress.Loopback, token, tunnel.DiscoveryPort, cancel)` 与 `LocalPeer.ConnectAsync`，不再在 Android 聚合分支调用会强绑 38850、启用广播和枚举 IPv6 多播的原厂 `ComputerDiscoveryClient.FindComputersAsync()`（在 4G/5G 移动网络下会因 `SocketException` 静默返回空列表导致“未找到 Streamer”）。`LocalDiscovery.FindAsync` 在目标为回环地址时显式绑定 `127.0.0.1:0` 并在总超时窗口内有限次重发（0s / 1.5s / 3s），聚合 `hello` UDP 同样显式绑定 `127.0.0.1:0`，确保跨外网 TURN 延迟和 Android 多网卡环境下源地址与可达性可靠。
@@ -111,7 +111,7 @@ Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视
 
 ## 2026-12-25：WPF 未绑定自动出码与双端删除公网电脑
 
-- **WPF 未绑定自动展示扫码入网二维码**：进入「连接公网」页若本机未绑定，自动请求一次 `/join/create` 并在窗口内直接绘制审批二维码与 4 位确认码（同时开启 2 秒自动轮询），免除多点一次按钮；手机扫码输入 4 位码批准后自动完成本机证书绑定并刷新列表，切页/关闭自动取消轮询。
+- **WPF 未绑定自动展示扫码入网二维码**：进入「公网」页若本机未绑定，自动请求一次 `/join/create` 并在窗口内直接绘制审批二维码与 4 位确认码（同时开启 2 秒自动轮询），免除多点一次按钮；手机扫码输入 4 位码批准后自动完成本机证书绑定并刷新列表，切页/关闭自动取消轮询。
 - **WPF 与 Android 删除同账号公网电脑**：已绑定页公网电脑列表支持直接删除指定电脑（弹窗二次确认），通过 mTLS `/devices` 调用 `device.remove` 从同账号目录移除（服务端即时断连并回收权限），成功后自动刷新列表，方便清理历史离线或换机残留的宿主机条目。
 - **公网模式辅助插件通道（Phase 4A）**：`OriginalTunnelClient` 支持宿主声明的 `pluginChannel: true` 与可靠有序 `Plugin` DataChannel，在客户端本机暴露仅回环的 `PluginPort`（不阻塞核心四通道、旧宿主自动降级且插件连接异常不中断音视频）。WPF 与 Android 在公网隧道就绪后自动通过 `PluginSessionClient.ConnectWithRelayGrantAsync` 经 `RelayDirectoryClient.GrantPluginAsync` 申请短期 `plugin.session` 凭证接入宿主插件，直接恢复中文输入法上屏、双向文字/图片剪贴板、绝对指针切换与文件传输能力。
 - **WPF 双向 `< 32 MiB` 剪贴板文件复制粘贴 & Android 公网文件收发**：
@@ -120,14 +120,14 @@ Wine 本地回放用于区分客户端环境兼容性与传输问题。D3D11 视
 - **公网受控 TCP + UDP 局域网端口转发与无画面轻量模式（Phase 4B）**：
   - `OriginalTunnelClient` 支持 `EnableForward`（在正常远控隧道内并行挂载 `ForwardTcp` + `ForwardUdp`）与 `ForwardOnly`（无画面轻量模式，仅建立 `Discovery` RTT 探针 + `ForwardTcp` + `ForwardUdp`，不启动原厂 `38810-38850` 与音视频解码）。
   - 共享组件 `PortForwardStore` + `PortForwardManager` 负责本地持久化规则（默认绑定 `127.0.0.1`，可选勾选 `0.0.0.0` 允许局域网访问）及动态启停 TCP/UDP 监听与流复用。
-  - WPF 与 Android「连接公网」页均新增 **「仅端口转发」** 入口，并可在远控控制中心与轻量转发面板中实时增删启停规则、查看活跃流与隧道 RTT。
+  - WPF 与 Android 共用「设备」「公网」「转发」导航。「公网」的就绪电脑卡片可点「仅转发」，进入「转发」页管理 TCP / UDP 规则，查看活跃流与 RTT。手动切页保留独立隧道，停止时仅在仍停留于本次转发页时返回公网目录。
 - **纯 APK 管理员控制台、普通用户扫码注册与本机 2FA 验证器**：
   - 共享模块新增 RFC 4648/6238 `TotpUtility`（密钥缓冲即时清零）与 `RelayRegisterInviteUri`（`aasc-register-invite://v1?...`），`RelayAccountProfile` 可选在本机私密目录保存 `TotpSecret`。
-  - Android「连接公网」页未绑定时支持扫描管理员一次性注册邀请二维码一步完成建号、本机 2FA 保存、展示一次性恢复码与设备绑定（已绑定设备误扫邀请码直接拦截提示）；已绑定后内置 30 秒倒计时本机 2FA 动态码卡片（后台自动暂停计时，复制敏感密钥/恢复码设置 Android 13+ `IS_SENSITIVE` 标记）；当 `account.profile` 返回 `isAdmin == true` 时动态展示管理员控制台，支持签发/撤销注册邀请二维码及启停普通用户账号。
+  - Android「公网」页未绑定时支持扫描管理员一次性注册邀请二维码一步完成建号、本机 2FA 保存、展示一次性恢复码与设备绑定（已绑定设备误扫邀请码直接拦截提示）；已绑定后内置 30 秒倒计时本机 2FA 动态码卡片（后台自动暂停计时，复制敏感密钥/恢复码设置 Android 13+ `IS_SENSITIVE` 标记）；当 `account.profile` 返回 `isAdmin == true` 时动态展示管理员控制台，支持签发/撤销注册邀请二维码及启停普通用户账号。
 
 ## 仅端口转发直连 Linux 宿主
 
-WPF 的“局域网转发”和 Android 首页的“局域网端口转发”允许没有公网账号的用户与[Linux 宿主](../../../virtual-desktop-server/docs/design/linux-server-forward.md)配对。两端共用 `ForwardOnlyRequest` 构造连接参数，选择私网或回环 IP、端口及固定网关指纹。授权方式由宿主设置，控制端需要选择相同的方式。
+WPF 左侧和 Android 底部“转发”页中的局域网直连允许没有公网账号的用户与[Linux 宿主](../../../virtual-desktop-server/docs/design/linux-server-forward.md)配对。两端共用 `ForwardOnlyRequest` 构造连接参数，选择私网或回环 IP、端口及固定网关指纹。授权方式由宿主设置，控制端需要选择相同的方式。
 
 - 默认使用独立离线控制证书。页面可复制其 SHA-256 指纹，供管理员在宿主本机添加或删除授权。打开此页面不自动扫码或请求目录。
 - 目录授权使用已绑定的控制证书并指定宿主 ID。向同源目录申请双凭证，认证失败或目录不可用时终止，不切换身份。

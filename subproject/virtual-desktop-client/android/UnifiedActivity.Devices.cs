@@ -15,7 +15,7 @@ public sealed partial class UnifiedActivity
     private TextView deviceStatus=null!;
     private Action? renderDevices;
     private bool disconnecting;
-    private void InitializeDevices(LinearLayout form,TextView preview)
+    private void InitializeDevices(LinearLayout form,LinearLayout devices)
     {
         string path=System.IO.Path.Combine(FilesDir!.AbsolutePath,"devices.json");
 #if VD_TEST_PROFILE
@@ -24,15 +24,25 @@ public sealed partial class UnifiedActivity
         var list=deviceList=new DeviceList(path);
         cancelConnect=ui.Button("取消连接",()=>_ = DisconnectAsync("已取消连接，可重新填写凭证再试"));
         cancelConnect.Visibility=ViewStates.Gone;form.AddView(cancelConnect);
-        var card=ui.Card(home);
-        var content=ui.Column();content.Visibility=ViewStates.Gone;
-        card.AddView(ui.Button("管理本机设备与伙伴",()=>{content.Visibility=content.Visibility==ViewStates.Visible?ViewStates.Gone:ViewStates.Visible;}));
-        card.AddView(content);savedName=ui.Field(content,"设备名称");
-        CheckBox Check(string title){
-            var item=new CheckBox(this){Text=title};item.SetTextColor(Color.ParseColor(ClientUi.Ink));content.AddView(item);
+        LinearLayout card=ui.Card(devices);
+        LinearLayout heading=ui.Row();
+        heading.SetGravity(GravityFlags.CenterVertical);
+        TextView counts=ui.Text("我的设备",19);
+        heading.AddView(counts,new LinearLayout.LayoutParams(0,-2,1));
+        heading.AddView(ui.Button("手动连接",()=>{
+            address.RequestFocus();
+            address.RequestRectangleOnScreen(new Rect(0,0,address.Width,address.Height),false);
+        }),new LinearLayout.LayoutParams(-2,-2));
+        card.AddView(heading);
+        LinearLayout content=ui.Section(form,"保存为设备或伙伴");
+        savedName=ui.Field(content,"设备名称");
+        CheckBox Check(LinearLayout parent,string title){
+            CheckBox item=new(this){Text=title};
+            item.SetTextColor(Color.ParseColor(ClientUi.Ink));
+            parent.AddView(item);
             return item;
         }
-        partner=Check("标为伙伴（仅本机备注）");
+        partner=Check(content,"标为伙伴（仅本机备注）");
         void Guard(Action run)
         {
             try{run();}catch(Exception e){deviceStatus.Text=e is ArgumentException or InvalidOperationException?e.Message:"无法保存设备记录，请检查本机存储空间";}
@@ -42,14 +52,15 @@ public sealed partial class UnifiedActivity
             list.Commit(list.Book.Store(new SavedDevice(address.Text??"",value,savedName.Text??"",mac.Text??"",partner.Checked)));
             deviceStatus.Text="已保存本机记录，不含账号和令牌";renderDevices?.Invoke();
         })));
-        var search=ui.Field(content,"按名称或地址查找");
-        var favorites=Check("仅看收藏");
-        deviceStatus=ui.Text("",13);content.AddView(deviceStatus);
-        var cards=ui.Column();content.AddView(cards);
+        EditText search=ui.Search(card,"按名称或地址查找");
+        CheckBox favorites=Check(card,"仅看收藏");
+        deviceStatus=ui.Text("只检查手动刷新的设备，不扫描局域网。",12,"#66758C");
+        card.AddView(deviceStatus);
+        LinearLayout cards=ui.Column();
+        devices.AddView(cards);
 #if VD_TEST_PROFILE
         if(cardProbe!=null)probeCards=cards;
 #endif
-        content.AddView(ui.Text("仅向所选插件检查可达性。请在 Windows 宿主启用 RemoteGamepad，使用已授权令牌登录。macOS 宿主及厂商账号登录暂未接入。",12,"#66758C"));
         try{list.Load();}catch(Exception){deviceStatus.Text="设备库读取失败，已保护原文件，可手动连接";}
         async Task Refresh(SavedDevice device)
         {
@@ -83,19 +94,31 @@ public sealed partial class UnifiedActivity
         }
         void Render()
         {
-            cards.RemoveAllViews();DeviceState? previous=null;
-            foreach(var device in list.List(search.Text??"",favorites.Checked)){
-                var state=list.State(device);
-                if(previous!=state)cards.AddView(ui.Text(DeviceList.Labels[(int)state],15,ClientUi.Brand));
-                previous=state;
-                cards.AddView(ui.Text(device.Details,13));
-                var actions=ui.Grid(cards,2);
-                void Add(string label,Action action)=>ui.Cell(actions,ui.Button(label,()=>Guard(action)),128);
-                Add(state==DeviceState.Connected?"进入工作台":"选择",()=>Select(device));
-                Add(device.Favorite?"取消收藏":"收藏",()=>{list.Commit(list.Book.ToggleFavorite(device.Id));Render();});
-                Add("刷新",()=>_=Refresh(device));Add("移除",()=>Remove(device));
+            cards.RemoveAllViews();
+            SavedDevice[] visible=list.List(search.Text??"",favorites.Checked).ToArray();
+            counts.Text=$"我的设备 · {visible.Length}";
+            foreach(SavedDevice device in visible)
+            {
+                DeviceState state=list.State(device);
+                string title=(device.Favorite?"★ ":"")+device.Name;
+                string detail=device.Endpoint+(device.Partner?" · 伙伴":"");
+                LinearLayout item=ui.DeviceCard(cards,title,detail,DeviceList.Labels[(int)state],
+                    state is DeviceState.Connected or DeviceState.Reachable);
+                item.Tag=device.Id;
+                LinearLayout more=ui.Column();
+                ui.Actions(item,
+                    ui.Button(state==DeviceState.Connected?"进入工作台":"选择",()=>Guard(()=>Select(device)),true),
+                    ui.Button("刷新",()=>_=Refresh(device)),
+                    ui.Button("更多",()=>more.Visibility=more.Visibility==ViewStates.Visible?ViewStates.Gone:ViewStates.Visible));
+                more.Visibility=ViewStates.Gone;
+                item.AddView(more);
+                more.AddView(ui.Text(device.Details[device.Description.Length..].Trim(),12,"#66758C"));
+                ui.Actions(more,
+                    ui.Button(device.Favorite?"取消收藏":"收藏",()=>Guard(()=>{list.Commit(list.Book.ToggleFavorite(device.Id));Render();})),
+                    ui.Button("移除",()=>Guard(()=>Remove(device))));
             }
-            if(previous==null)cards.AddView(ui.Text("没有匹配的设备",12,"#66758C"));
+            if(visible.Length==0)
+                cards.AddView(ui.Text(list.Book.Items.Length==0?"还没有设备，可在下方连接或保存地址。":"没有匹配项，请调整关键词或收藏筛选。",13,"#52637C"));
         }
         void ClearMetadata()
         {
@@ -103,7 +126,6 @@ public sealed partial class UnifiedActivity
         }
         void Changed()
         {
-            preview.Text=address.Text+" · "+port.Text;
             if(session==null&&!connecting&&!disconnecting)ClearMetadata();
         }
         address.TextChanged+=(_,_)=>Changed();port.TextChanged+=(_,_)=>Changed();

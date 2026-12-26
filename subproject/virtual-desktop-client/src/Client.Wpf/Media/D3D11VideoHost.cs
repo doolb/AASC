@@ -57,6 +57,7 @@ internal sealed class D3D11VideoHost : HwndHost
     private const long ImeDedupWindowMs = 150;
     public nint VideoHandle { get; private set; }
     public Action<int, nint, nint>? InputMessage;
+    internal bool LocalWindowGestures { get; set; }
     public new Action<string>? TextInput;
     private delegate nint NativeWndProc(nint hwnd, uint message, nint wParam, nint lParam);
     private static readonly NativeWndProc DefaultClassProc = DefWindowProc;
@@ -174,6 +175,8 @@ internal sealed class D3D11VideoHost : HwndHost
 
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
+        // 小窗将命中测试交给同一线程的顶层窗口，用系统拖动和缩放。不能让子 HWND 抢先捕获鼠标。
+        if (message == 0x84 && LocalWindowGestures) { handled = true; return -1; } // WM_NCHITTEST / HTTRANSPARENT
         // 仅隐藏当前视频窗口客户区的指针，不改系统级显示计数。
         if(message==0x20&&PointerHidden&&((long)lParam&0xffff)==1){SetCursor(0);handled=true;return 1;}
         if(message==0x119&&ZoomGesture!=null){

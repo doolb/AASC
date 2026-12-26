@@ -49,20 +49,44 @@ async function tap(item) {
   await shell('input', 'tap', String(item.x), String(item.y));
   await delay(380);
 }
-async function seek(text, direction=1, limit=6) {
+// 只在验收应用自己的滚动区域内滑动，横屏不向左侧视频注入触摸。
+function scrollGesture(nodes,direction) {
+  const panels=nodes.filter(n=>n.class==='android.widget.ScrollView' && n.scrollable==='true' && n.height>=100);
+  const panel=panels.sort((a,b)=>b.height-a.height)[0];
+  assert(panel,'未找到可安全滚动的验收区域');
+  const [left,top,right,bottom]=panel.bounds.match(/\d+/g).map(Number);
+  const inset=Math.floor((bottom-top)*0.2);
+  const x=String(left+Math.min(14,Math.floor((right-left)/2)));
+  const low=String(bottom-inset),high=String(top+inset);
+  return ['input','swipe',x,direction>0?low:high,x,direction>0?high:low,'550'];
+}
+async function seek(text, direction=1, limit=8, match=null) {
   for (let i=0; i<=limit; i++) {
     const nodes = await hierarchy();
-    const item = nodes.find(n => (text!=="控制中心"||n.class==="android.widget.Button") && (n.text === text || (n.class==='android.widget.Switch' && n.text.startsWith(text))) && n.height >= 32);
-    if(process.env.VD_TRACE_UI)console.log('查找',text,nodes.filter(n=>n.text && ['android.widget.Button','android.widget.Switch'].includes(n.class)).map(n=>n.text+' '+n.y).join(' '));
-    if (item) return item;
+    const item=nodes.find((n,index)=>n.height>=32&&(match ? match(n,nodes[index-1]) :
+      n.text===text || (n.class==='android.widget.Switch' && n.text.startsWith(text))));
+    if(item)return item;
+    if(i===limit)break;
+    const gesture=scrollGesture(nodes,direction);
     await ensureApp();
-    // 从侧边留白滚动，防止把测试动作转换为画面按键。
-    const height=Math.max(...nodes.map(n=>n.y+n.height/2));
-    const low=height<=740?'590':'1030',high=height<=740?'215':'375';
-    await shell('input','swipe','36',direction>0?low:high,'36',direction>0?high:low,'550');
+    await shell(...gesture);
     await delay(650);
   }
-  throw new Error('未找到控件 ' + text);
+  throw new Error('未找到控件 '+text);
+}
+// 旧版本中地址是第一个输入框。现在上方还有搜索框，必须核对字段语义。
+async function deviceEndpoint(port) {
+  const field=name=>seek(name,1,8,(node,previous)=>node.class==='android.widget.EditText'&&
+    (node['content-desc']===name||previous?.text===name));
+  await setInput(await field('宿主地址'),'127.0.0.1');
+  assert.equal((await field('宿主地址')).text,'127.0.0.1');
+  await setInput(await field('插件端口'),String(port));
+  assert.equal((await field('插件端口')).text,String(port));
+}
+async function setTools(expanded) {
+  const toggle=await until(async()=>(await hierarchy()).find(n=>n.class==='android.widget.Button'&&
+    ['控制中心','收起控制中心'].includes(n['content-desc'])),'未找到会话侧栏开关');
+  if((toggle['content-desc']==='收起控制中心')!==expanded)await tap(toggle);
 }
 async function setInput(item, value) {
   assert(item && item.class === 'android.widget.EditText' && item.password !== 'true');
@@ -167,9 +191,7 @@ async function test() {
     }
     await shell('am','start','-W' ,'-n',app+'/crc6476820796901764d1.UnifiedActivity');
     await delay(650);
-    const field=async index=>(await hierarchy()).filter(n=>n.class==='android.widget.EditText')[index];
-    await setInput(await field(0),'127.0.0.1');await setInput(await field(1),String(source.port));
-    assert.equal((await field(0)).text,'127.0.0.1');assert.equal((await field(1)).text,String(source.port));
+    await deviceEndpoint(source.port);
     await tap(await seek('连接音频与控制'));
     await until(()=>trace.some(m=>m[0]==='session.authenticate'),'没有连接本次模拟服务');
     await tap(await seek('开始插件视频',-1));
@@ -200,7 +222,7 @@ async function test() {
       assert(!trace.slice(begin).some(m=>m[0]==='input.send'),'拖动引导浮钮穿透到视频');
       console.log('浮动入口拖动、吸边、跳过及输入隔离通过');
     }
-    await tap(await seek('控制中心'));
+    await setTools(true);
     // 模拟器合成器负载高时布局可能在滚动结束后变动。重新定位并读回开关，不盲目执行第二次反转。
     for (let attempt=0;attempt<3;attempt++) {
       const toggle=await seek('播放系统声音');
@@ -250,8 +272,7 @@ async function test() {
     await shell('input','text','A');
     if((await shell('dumpsys input_method | grep mInputShown')).includes('mInputShown=true'))await shell('input','keyevent','4');
     await tap(await seek('添加'));await tap(await seek('保存映射并启用'));
-    const control=await seek('控制中心',-1);
-    await tap(control);
+    await setTools(false);
     const screen=await hierarchy();
     assert(!screen.some(n=>n.text==='键盘 / 鼠标'),'未收起控制中心');
     console.log('映射保存完成');const video=screen.find(n=>n.class.endsWith('SurfaceView')||n.class.endsWith('KeyMappingView'));
@@ -260,18 +281,18 @@ async function test() {
     assert.deepEqual(trace.filter(m=>m[1]==='KeyDown'||m[1]==='KeyUp').map(m=>m.slice(1)),[['KeyDown',65],['KeyUp',65]]);
     assert(!trace.some(m=>m[1]==='MouseDown'),'映射穿透到视频');
     const offset=trace.length;
-    await tap(await seek('控制中心'));
+    await setTools(true);
     await tap(await seek('电脑键盘 · 组合与快捷键',1,12));
     await tap(await seek('复制'));
     await until(()=>trace.slice(offset).some(m=>m[1]==='KeyUp'&&m[2]===17),'未收到电脑快捷组合');
     assert.deepEqual(trace.slice(offset).filter(m=>m[1]==='KeyDown'||m[1]==='KeyUp').map(m=>m.slice(1)),
       [['KeyDown',17],['KeyDown',67],['KeyUp',67],['KeyUp',17]]);
     await tap(await seek('收起'));
-    await tap(await seek('控制中心',-1,12));
+    await setTools(true);
     console.log('仅观看与电脑快捷键逆序释放通过');
     const frames=Array.from((await log()).matchAll(/已提交 (\d+) 帧/g),m=>Number(m[1])).at(-1);
     assert(frames>=30,'视频未持续提交');
-    await tap(await seek('停止插件视频'));
+    await tap(await seek('停止插件视频',-1,14));
     await until(()=>trace.some(m=>m[0]==='video.stop'),'停止媒体未回收');
     await tap(await seek('断开插件连接'));
     await until(async()=>(await hierarchy()).some(n=>n.text==='已断开'),'退出状态未更新');
@@ -295,5 +316,5 @@ async function test() {
     }
   }
 }
-module.exports={adb,shell,app,ensureApp,hierarchy,tap,seek,setInput,until,target,fixture,trace};
+module.exports={adb,shell,app,ensureApp,hierarchy,tap,seek,setInput,until,target,fixture,trace,deviceEndpoint,setTools,scrollGesture};
 if(require.main===module)test().catch(error=>{console.error(error.message);process.exitCode=1;});

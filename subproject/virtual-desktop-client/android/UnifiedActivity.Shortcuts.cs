@@ -14,7 +14,7 @@ public sealed partial class UnifiedActivity
         panel.AddView(ui.Button("快捷应用与辅助唤醒",()=>body.Visibility=body.Visibility==ViewStates.Visible?ViewStates.Gone:ViewStates.Visible));
         panel.AddView(body);
         var entry=ui.Button("当前设备的快捷操作",()=>{
-            ShowWorkspace();tools.Visibility=ViewStates.Visible;ShowTool("device");body.Visibility=ViewStates.Visible;
+            ShowWorkspace();ShowPluginTools(true);ShowTool("device");body.Visibility=ViewStates.Visible;
             body.Post(()=>body.RequestRectangleOnScreen(new global::Android.Graphics.Rect(0,0,body.Width,ui.Dp(160)),false));
         });
         home.AddView(entry);

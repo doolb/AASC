@@ -27,6 +27,7 @@
     <Compile Include="../Shared/MediaRelayInfo.cs" Link="MediaRelayInfo.cs" />
     <Compile Include="../Shared/ClipboardImageTransfer.cs" Link="ClipboardImageTransfer.cs" />
     <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../Shared/ClientNavigation.cs" Link="ClientNavigation.cs" />
     <Compile Include="../Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
     <Compile Include="../Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
     <Compile Include="../Shared/TotpUtility.cs" Link="TotpUtility.cs" />

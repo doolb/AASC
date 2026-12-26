@@ -20,6 +20,8 @@ public partial class NativeVideoWindow
     private bool forwardOnlyConnecting => forwardAttempt != null && forwardConnection == null;
     private string forwardOnlyHostName = "";
     private long lastPortForwardUiTick;
+    private bool stoppingForward;
+    private readonly List<(PortForwardRule Rule, TextBlock Label)> ruleLabels = [];
 
     private PortForwardStore GetPortForwardStore()
         => portForwardStore ??= new PortForwardStore(Path.Combine(
@@ -27,11 +29,13 @@ public partial class NativeVideoWindow
             "AASC", "VDClient", "port-forwards.json"));
 
     private PortForwardManager? ActivePortForwardManager
-        => boundSessionPortForward ?? forwardOnlyTunnel?.PortForward;
+        => forwardOnlyTunnel?.PortForward ?? boundSessionPortForward;
 
     private void InitializePortForward()
     {
         portForwardRules = GetPortForwardStore().Load();
+        RuleEditor.IsExpanded = portForwardRules.Count == 0;
+        RebuildRuleRows();
         RefreshPortForwardUi();
     }
 
@@ -39,22 +43,34 @@ public partial class NativeVideoWindow
     {
         if (boundSessionPortForward != null)
             boundSessionPortForward.Changed = null;
-        boundSessionPortForward = manager;
-        if (manager != null)
+        // 切页后可能已有独立转发。本次远控不抢占旧监听，也不能在旧隧道结束后悄悄换目标。
+        boundSessionPortForward = forwardAttempt != null || stoppingForward ? null : manager;
+        if (boundSessionPortForward != null)
         {
-            manager.Changed = () => Dispatcher.BeginInvoke(RefreshPortForwardUi);
-            manager.ApplyRules(portForwardRules);
+            boundSessionPortForward.ApplyRules(portForwardRules);
         }
         RefreshPortForwardUi();
     }
 
-    private void ApplyPortForwardRulesToActive()
+    private bool SavePortForwardRules(List<PortForwardRule> next)
     {
-        try { GetPortForwardStore().Save(portForwardRules); }
-        catch (Exception ex) { SetPortForwardNotice("保存规则失败：" + ex.Message); }
-        boundSessionPortForward?.ApplyRules(portForwardRules);
-        forwardOnlyTunnel?.PortForward?.ApplyRules(portForwardRules);
-        RefreshPortForwardUi();
+        try
+        {
+            GetPortForwardStore().Save(next);
+            portForwardRules = next;
+            RebuildRuleRows();
+            boundSessionPortForward?.ApplyRules(portForwardRules);
+            forwardOnlyTunnel?.PortForward?.ApplyRules(portForwardRules);
+            RefreshPortForwardUi();
+            RuleNotice.Text = "规则已保存";
+            return true;
+        }
+        catch (Exception error)
+        {
+            RuleNotice.Text = "规则保存或应用失败，" + error.Message;
+            SessionPortForwardStatus.Text = RuleNotice.Text;
+            return false;
+        }
     }
 
     private void SetPortForwardNotice(string message)
@@ -87,104 +103,71 @@ public partial class NativeVideoWindow
 
         if (PublicPortForwardStatus != null) PublicPortForwardStatus.Text = stateText;
         if (SessionPortForwardStatus != null) SessionPortForwardStatus.Text = stateText;
-        if (PublicForwardOnlyButton != null)
-            PublicForwardOnlyButton.IsEnabled = !publicRelayBusy && !forwardOnlyConnecting && forwardOnlyTunnel == null;
-        if (PublicForwardDisconnectButton != null)
-            PublicForwardDisconnectButton.Visibility = (forwardOnlyTunnel != null || forwardOnlyConnecting)
-                ? Visibility.Visible : Visibility.Collapsed;
-
-        LanForwardEditor.IsEnabled = LanForwardConnect.IsEnabled = forwardAttempt == null;
+        bool idle = forwardAttempt == null && !stoppingForward && boundSessionPortForward == null;
+        LanForwardCard.Visibility = ChoosePublicHost.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         LanForwardDisconnect.Visibility = forwardAttempt == null ? Visibility.Collapsed : Visibility.Visible;
+        LanForwardDisconnect.IsEnabled = !stoppingForward;
         LanForwardDisconnect.Content = forwardOnlyConnecting ? "取消连接" : "断开转发";
-        RenderRuleRows(PublicPortForwardList, active);
-        RenderRuleRows(SessionPortForwardList, active);
+        ForwardRunning.Visibility = forwardAttempt != null || boundSessionPortForward != null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateRuleStatus(active);
     }
 
-    private void RenderRuleRows(StackPanel? host, PortForwardManager? active)
+    private void RebuildRuleRows()
     {
-        if (host == null) return;
+        ruleLabels.Clear();
+        RenderRuleRows(PublicPortForwardList);
+        RenderRuleRows(SessionPortForwardList);
+    }
+
+    // 每秒只更新变化的文本，避免重建规则、丢掉键盘焦点或中断鼠标点击。
+    private void UpdateRuleStatus(PortForwardManager? manager)
+    {
+        foreach ((PortForwardRule rule, TextBlock label) in ruleLabels)
+        {
+            PortForwardRuleStatus? state = manager?.GetStatus(rule.Id);
+            string detail = !rule.Enabled ? "已停用"
+                : manager == null ? "已启用，等待连接"
+                : !string.IsNullOrEmpty(state?.Error) ? "异常：" + state.Error
+                : state?.Running == true ? $"监听中 · {state.ActiveFlows} 路 · ↑{FormatBytes(state.TxBytes)} / ↓{FormatBytes(state.RxBytes)}"
+                : "正在启动监听…";
+            if (label.Text == detail) continue;
+            label.Text = detail;
+            if (rule.Enabled && !string.IsNullOrEmpty(state?.Error)) label.Foreground = Brushes.Crimson;
+            else label.SetResourceReference(TextBlock.ForegroundProperty, "Color66758C");
+        }
+    }
+
+    private void RenderRuleRows(StackPanel host)
+    {
         host.Children.Clear();
         if (portForwardRules.Count == 0)
+            host.Children.Add(new TextBlock { Text = "尚无规则，请在转发页添加 TCP 或 UDP 端口转发。", FontSize = 13 });
+        foreach (PortForwardRule rule in portForwardRules)
         {
-            host.Children.Add(new TextBlock
+            StackPanel body = new();
+            Border card = new()
             {
-                Text = "暂无端口转发规则。支持转发宿主机本机（127.0.0.1 / ::1）及宿主机局域网私网 IP（10/8、172.16/12、192.168/16、fc00::/7、fe80::/10）。",
-                FontSize = 12,
-                Foreground = (Brush)FindResource("Color66758C"),
-                Margin = new Thickness(0, 4, 0, 4)
-            });
-            return;
-        }
-
-        foreach (var rule in portForwardRules)
-        {
-            var r = rule;
-            var status = active?.GetStatus(r.Id);
-            string detail;
-            if (!r.Enabled) detail = "已停用";
-            else if (active == null) detail = "已启用（等待隧道连接）";
-            else if (!string.IsNullOrEmpty(status?.Error)) detail = "异常：" + status.Error;
-            else if (status?.Running == true) detail = $"监听中 · {status.ActiveFlows} 路 · ↑{FormatBytes(status.TxBytes)} / ↓{FormatBytes(status.RxBytes)}";
-            else detail = "正在启动监听…";
-
-            var card = new Border
-            {
-                Background = (Brush)FindResource("ColorF0F4F7"),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 8, 10, 8),
-                Margin = new Thickness(0, 4, 0, 4)
+                CornerRadius = new CornerRadius(10), Child = body,
+                Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 8)
             };
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var info = new StackPanel();
-            info.Children.Add(new TextBlock { Text = r.Summary, FontWeight = FontWeights.SemiBold, FontSize = 13 });
-            info.Children.Add(new TextBlock
+            card.SetResourceReference(Border.BackgroundProperty, "ColorF0F4F7");
+            body.Children.Add(new TextBlock { Text = rule.Summary, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+            TextBlock label = new() { FontSize = 12, Margin = new Thickness(0, 4, 0, 4) };
+            body.Children.Add(label);
+            ruleLabels.Add((rule, label));
+            WrapPanel row = new() { Margin = new Thickness(-4, 0, 0, 0) };
+            body.Children.Add(row);
+            Button toggle = new() { Content = rule.Enabled ? "停用" : "启用", MinHeight = 32, Padding = new Thickness(10, 4, 10, 4) };
+            toggle.Click += (_, _) => SavePortForwardRules(portForwardRules.Select(r =>
+                r.Id == rule.Id ? r with { Enabled = !r.Enabled } : r).ToList());
+            Button delete = new() { Content = "删除", MinHeight = 32, Padding = new Thickness(10, 4, 10, 4) };
+            delete.Click += (_, _) =>
             {
-                Text = detail,
-                FontSize = 11,
-                Foreground = !string.IsNullOrEmpty(status?.Error)
-                    ? Brushes.Crimson
-                    : (Brush)FindResource("Color66758C"),
-                Margin = new Thickness(0, 2, 0, 0)
-            });
-            Grid.SetColumn(info, 0);
-            grid.Children.Add(info);
-
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var toggleBtn = new Button
-            {
-                Content = r.Enabled ? "停用" : "启用",
-                Padding = new Thickness(8, 4, 8, 4),
-                MinHeight = 30
+                if (MessageBox.Show(this, rule.Summary, "删除转发规则？", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    SavePortForwardRules(portForwardRules.Where(r => r.Id != rule.Id).ToList());
             };
-            toggleBtn.Click += (_, _) =>
-            {
-                int idx = portForwardRules.FindIndex(x => x.Id == r.Id);
-                if (idx >= 0)
-                {
-                    portForwardRules[idx] = r with { Enabled = !r.Enabled };
-                    ApplyPortForwardRulesToActive();
-                }
-            };
-            var delBtn = new Button
-            {
-                Content = "删除",
-                Padding = new Thickness(8, 4, 8, 4),
-                MinHeight = 30
-            };
-            delBtn.Click += (_, _) =>
-            {
-                portForwardRules.RemoveAll(x => x.Id == r.Id);
-                ApplyPortForwardRulesToActive();
-            };
-            actions.Children.Add(toggleBtn);
-            actions.Children.Add(delBtn);
-            Grid.SetColumn(actions, 1);
-            grid.Children.Add(actions);
-
-            card.Child = grid;
+            row.Children.Add(toggle);
+            row.Children.Add(delete);
             host.Children.Add(card);
         }
     }
@@ -216,22 +199,29 @@ public partial class NativeVideoWindow
                 PfRemoteHostBox.Text,
                 remotePort,
                 Enabled: true));
-            portForwardRules.Add(rule);
-            PfNameBox.Clear();
-            ApplyPortForwardRulesToActive();
+            if (portForwardRules.Count >= 32) throw new ArgumentException("每台控制端最多保存 32 条规则");
+            if (SavePortForwardRules([.. portForwardRules, rule]))
+            {
+                PfNameBox.Clear();
+                RuleEditor.IsExpanded = false;
+            }
         }
         catch (Exception ex)
         {
-            SetPortForwardNotice("添加规则失败：" + ex.Message);
+            RuleNotice.Text = "添加规则失败：" + ex.Message;
         }
     }
 
     private async void PublicForwardOnlyClick(object sender, RoutedEventArgs e)
     {
-        if (forwardOnlyConnecting || forwardOnlyTunnel != null) return;
+        if (forwardAttempt != null || stoppingForward || boundSessionPortForward != null)
+        {
+            PublicRelayStatus.Text = "请先在转发页查看并断开当前转发";
+            return;
+        }
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null) { RenderPublicRelayView(); return; }
-        if (PublicHostsList.SelectedItem is not RelayDevice host)
+        if (SelectedPublicHost is not RelayDevice host)
         {
             PublicRelayStatus.Text = "请先在列表中选择一台公网电脑";
             return;
@@ -271,26 +261,17 @@ public partial class NativeVideoWindow
 
     private void LanForwardClick(object sender, RoutedEventArgs e)
     {
-        // 复用规则编辑区，明确跳过公网页面的自动扫码、更新和设备刷新。
-        CancelPublicJoinPolling();
-        annotations?.Leave();
-        SetDrawer(false);
-        HomePanel.Visibility = WorkspacePanel.Visibility = PublicRelaySection.Visibility = Visibility.Collapsed;
-        PublicRelayPanel.Visibility = LanForwardCard.Visibility = Navigation.Visibility = PageHeader.Visibility = Visibility.Visible;
-        PublicRelayPanel.ScrollToTop();
-        NavigationColumn.Width = new GridLength(164);
-        ToolEntry.Visibility = Visibility.Collapsed;
-        PageTitle.Text = "局域网转发";
-        RefreshPortForwardUi();
-        LanForwardAuthClick(sender, e);
+        SelectPage(ClientPage.Forward);
     }
 
-    private void LanForwardAuthClick(object sender, RoutedEventArgs e)
+    private void LanForwardAuthClick(object sender, RoutedEventArgs e) => EnsureLanIdentity();
+
+    private void EnsureLanIdentity()
     {
         bool directory = LanUseDirectory.IsChecked == true;
         LanDirectoryIdentity.Visibility = directory ? Visibility.Visible : Visibility.Collapsed;
         LanStaticIdentity.Visibility = directory ? Visibility.Collapsed : Visibility.Visible;
-        if (directory) return;
+        if (directory || LanControllerPin.Text.Length == 64) return;
         try { LanControllerPin.Text = ForwardOnlyRequest.OfflineFingerprint(LanStore()); }
         catch (Exception error) { LanControllerPin.Clear(); SetPortForwardNotice(error.Message); }
     }
@@ -316,10 +297,16 @@ public partial class NativeVideoWindow
 
     private async Task StartForwardOnlyAsync(ForwardOnlyRequest request, string name)
     {
-        if (forwardAttempt != null) return;
+        if (forwardAttempt != null || stoppingForward || boundSessionPortForward != null) return;
         CancellationTokenSource attempt = new();
         forwardAttempt = attempt;
         forwardOnlyHostName = name;
+        if (request.Settings.Reverse)
+        {
+            pages.OpenPublicForward();
+            RenderPage();
+            ForwardPanel.ScrollToTop();
+        }
         RefreshPortForwardUi();
         CancellationToken token = attempt.Token;
         try
@@ -342,7 +329,6 @@ public partial class NativeVideoWindow
             forwardConnection = created;
             if (created.Tunnel.PortForward is { } manager)
             {
-                manager.Changed = () => Dispatcher.BeginInvoke(RefreshPortForwardUi);
                 manager.ApplyRules(portForwardRules);
             }
             if (request.Settings.Reverse) PublicRelayStatus.Text = $"仅端口转发已连接「{name}」 · {created.Tunnel.PathLabel}";
@@ -360,7 +346,10 @@ public partial class NativeVideoWindow
     private async Task StopForwardOnlyTunnelAsync(string? reason = null)
     {
         CancellationTokenSource? attempt = forwardAttempt;
+        if (attempt == null) return;
+        stoppingForward = true;
         forwardAttempt = null;
+        LanForwardDisconnect.IsEnabled = false;
         ForwardOnlyConnection? current = forwardConnection;
         forwardConnection = null;
         if (current?.Tunnel.PortForward is { } manager) manager.Changed = null;
@@ -370,11 +359,15 @@ public partial class NativeVideoWindow
         {
             try { await current.DisposeAsync(); } catch (Exception) { }
         }
-        if (forwardAttempt != null) return;
+        stoppingForward = false;
+        if (closing || closed) return;
         RefreshPortForwardUi();
+        ClientPage previous = pages.Current;
+        pages.EndForward();
+        if (previous != pages.Current || pages.Current == ClientPage.Forward) RenderPage();
         if (string.IsNullOrEmpty(reason)) return;
         SetPortForwardNotice(reason);
-        if (PublicRelaySection.Visibility == Visibility.Visible) PublicRelayStatus.Text = reason;
+        if (pages.Current == ClientPage.Public) PublicRelayStatus.Text = reason;
     }
 
     private void TickPortForwardMetrics()

@@ -19,13 +19,14 @@ public sealed partial class UnifiedActivity
     private readonly SemaphoreSlim pluginMediaGate=new(1,1);
     private void BuildPluginVideo(LinearLayout parent)
     {
-        parent.AddView(ui.Text("插件视频 · H.264",21,"#FFFFFF"));
-        var area=pluginVideoArea=new FrameLayout(this);area.SetBackgroundColor(Color.Black);pluginSurface=new AspectSurfaceView(this);
-        area.AddView(pluginSurface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));parent.AddView(area,new LinearLayout.LayoutParams(-1,ui.Dp(240)));
+        parent.AddView(ui.Text("插件视频 · H.264",17));
+        FrameLayout area=pluginVideoArea=pluginPane.Picture;area.SetBackgroundColor(Color.Black);pluginSurface=new AspectSurfaceView(this);
+        area.AddView(pluginSurface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));
         surfaceLifetime=new SurfaceLifetime(()=>_ = StopPluginVideoAsync());pluginSurface.Holder!.AddCallback(surfaceLifetime);
-        pluginVideoStatus=ui.Text("连接插件后开始视频，无需原厂账号",12,"#A4B2C9");parent.AddView(pluginVideoStatus);
-        pluginStart=ui.Button("开始插件视频",async()=>{try{await StartPluginVideoAsync();}catch(Exception error){pluginVideoStatus.Text=error.Message;}},true);parent.AddView(pluginStart);
-        pluginStop=ui.Button("停止插件视频",()=>_=StopPluginVideoAsync());parent.AddView(pluginStop);pluginStop.Enabled=false;
+        pluginVideoStatus=ui.Text("连接插件后开始视频，无需原厂账号",12,"#52637C");parent.AddView(pluginVideoStatus);
+        pluginStart=ui.Button("开始插件视频",async()=>{try{await StartPluginVideoAsync();}catch(Exception error){pluginVideoStatus.Text=error.Message;}},true);
+        pluginStop=ui.Button("停止插件视频",()=>_=StopPluginVideoAsync());pluginStop.Enabled=false;
+        ui.Actions(parent,pluginStart,pluginStop);
     }
     private async Task StartPluginVideoAsync()
     {await pluginMediaGate.WaitAsync();try{await StartPluginVideoCoreAsync();}finally{pluginMediaGate.Release();}}
@@ -42,7 +43,7 @@ public sealed partial class UnifiedActivity
 #if VD_TEST_PROFILE
             player.StampOutput=idleTest&&stampOutput;
 #endif
-            pluginPlayback=player;handle?.SetActive(true);pluginVideoId=Guid.NewGuid().ToString("N");await current.SendAsync(new{type="video.start",id=pluginVideoId});pluginStop.Enabled=true;Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            pluginPlayback=player;handle?.SetActive(true);pluginVideoId=Guid.NewGuid().ToString("N");await current.SendAsync(new{type="video.start",id=pluginVideoId});pluginStop.Enabled=true;if(pluginPane.Landscape)ShowPluginTools(false);Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
         }catch{await StopPluginVideoCoreAsync();throw;}
         finally{pluginVideoBusy=false;}
     }
@@ -67,7 +68,7 @@ public sealed partial class UnifiedActivity
             if(ReferenceEquals(connection,session)){pluginVideoStatus.Text="视频已停止";status.Text="已连接，可重新开始视频";if(audio.Checked)Send(new{type="audio.start"});}
         }}
         catch(Exception error){if(!IsDestroyed)pluginVideoStatus.Text="停止视频："+error.Message;}
-        finally{if(player!=null)await player.DisposeAsync();Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);if(!IsDestroyed)pluginStart.Enabled=session!=null;}
+        finally{if(player!=null)await player.DisposeAsync();Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);if(!IsDestroyed){pluginStart.Enabled=session!=null;if(session!=null&&player!=null)ShowPluginTools(true);}}
     }
     private async Task RestartPluginVideoAsync(){await pluginMediaGate.WaitAsync();try{Release();await StopPluginVideoCoreAsync();await StartPluginVideoCoreAsync();}finally{pluginMediaGate.Release();}}
     private sealed class SurfaceLifetime(Action destroyed):Java.Lang.Object,ISurfaceHolderCallback

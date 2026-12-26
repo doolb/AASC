@@ -18,7 +18,8 @@ internal sealed record PortForwardRule(
 {
     internal string ListenDisplay => (BindAll ? "0.0.0.0" : "127.0.0.1") + ":" + LocalPort;
     internal string TargetDisplay => (RemoteHost.Contains(':') ? "[" + RemoteHost + "]" : RemoteHost) + ":" + RemotePort;
-    internal string Summary => $"{(string.IsNullOrWhiteSpace(Name) ? Protocol.ToUpperInvariant() : Name)} · {Protocol.ToUpperInvariant()} {ListenDisplay} → {TargetDisplay}";
+    internal string Summary => (string.IsNullOrWhiteSpace(Name) ? "" : Name + " · ") +
+        $"{Protocol.ToUpperInvariant()} {ListenDisplay} → {TargetDisplay}";
 
     internal static PortForwardRule Normalize(PortForwardRule raw)
     {

@@ -59,7 +59,8 @@ public partial class NativeVideoWindow : Window
         if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();InitializeSessionHandle();InitializeDeviceList();InitializeFiles();InitializeSessionDisplay();InitializeSessionSecurity();InitializeShortcuts();InitializePortForward();
         if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
         UpdateConnectionMode();
-        Address.TextChanged+=(_,_)=>DeviceAddress.Text=Address.Text;DeviceAddress.Text=Address.Text;
+        SizeChanged+=(_,_)=>LayoutWorkspace();
+        RenderPage();
         Activated+=(_,_)=>{SyncLocalClipboardToHost();_=SyncLocalClipboardFilesToHostAsync(manual:false);};
         Deactivated+=(_,_)=>{ReleaseInput();_=PullRemoteClipboardFilesAsync(manual:false);};
         SourceInitialized+=(_,_)=>{
@@ -89,17 +90,20 @@ public partial class NativeVideoWindow : Window
     {
         if(connecting||disconnecting||session!=null||closing)return;
         // 发起连接前快照模式、地址、端口和凭据并立即锁定表单，防止握手期间切换模式把账号发往错误宿主。
-        bool directMode=IsDirectMode,tunnelMode=IsTunnelMode,reverseRelayMode=IsReverseRelayMode;
-        if(handoff!=null&&!reverseRelayMode)return;
+        // 公网卡片和路径切换已经有独立的目标快照。不能读取或覆盖设备页尚未提交的表单。
+        bool prepared=pendingPublicTunnel!=null||handoff!=null;
+        bool directMode=prepared||IsDirectMode,tunnelMode=prepared||IsTunnelMode,reverseRelayMode=prepared||IsReverseRelayMode;
         string addressText=Address.Text.Trim();
         IPAddress address;
         if(reverseRelayMode)address=IPAddress.Loopback;
         else if(!IPAddress.TryParse(addressText,out address!)){Status.Text="请填写有效宿主 IP 和端口";return;}
-        if(!int.TryParse(Port.Text,out int port)||port<1||port>65535){Status.Text="请填写有效宿主 IP 和端口";return;}
-        string connectCredential=handoff?.Account??(directMode?Account.Text.Trim():Token.Password);
+        int port=38960;
+        if(!prepared&&(!int.TryParse(Port.Text,out port)||port<1||port>65535)){Status.Text="请填写有效宿主 IP 和端口";return;}
+        string connectCredential=handoff?.Account??(prepared?PublicStreamerAccountBox.Text.Trim():directMode?Account.Text.Trim():Token.Password);
         credential=connectCredential;
         if(directMode&&!tunnelMode&&address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork){Status.Text="原协议直连需要 IPv4 地址";return;}
         if(((directMode&&!reverseRelayMode)||!IPAddress.IsLoopback(address))&&connectCredential.Length==0){Status.Text=directMode?"请填写 Streamer 账户":"请填写你在宿主设置的 Token";return;}
+        int startedAt=pages.BeginSession();
         connecting=true;ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=TunnelFields.IsEnabled=false;SetDeviceConnected(false);
         deviceList?.StopCheck();cancelConnect.Visibility=Visibility.Visible;cancelConnect.IsEnabled=true;
         Token.IsEnabled=false;Token.Clear();Mac.IsEnabled=savedName.IsEnabled=partner.IsEnabled=false;
@@ -109,6 +113,7 @@ public partial class NativeVideoWindow : Window
             if(current is DirectRemoteSession {PublicHost.Length:>0} target)
             {
                 ShowPublicTarget(target.PublicHost,"连接中");
+                UpdateConnectionMode();
                 PublicCancel.Visibility=Visibility.Visible;
                 SnapshotImage.Source=null;
                 VideoContainer.Visibility=Visibility.Hidden;
@@ -147,10 +152,12 @@ public partial class NativeVideoWindow : Window
                 if(directTunnel.TunnelPluginAvailable)_=ConnectTunnelAuxiliaryPluginAsync(directTunnel,attempt);
                 if(directTunnel.PortForwardAvailable)BindSessionPortForward(directTunnel.PortForward);
             }
-            ShowPublicTarget(activePublicHost,"已连接");DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
+            ShowPublicTarget(activePublicHost,"已连接");DisconnectButton.IsEnabled=true;SetDeviceConnected(true);
+            if(pages.EnterWorkspace(startedAt))RenderPage();
             SetStatus("已连接，可以开始视频或打开控制中心");
+            if(activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
-            if(automatic||current.Direct)await StartVideoAsync();
+            if((automatic||current.Direct)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
         }catch(Exception ex){if(attempt!=generation)return;WriteProbe(false,ex.ToString());await DisconnectAsync("连接失败："+ex.GetBaseException().Message);if(probeReport!=null)Close();}
         finally{PublicCancel.Visibility=Visibility.Collapsed;connecting=false;ConnectButton.IsEnabled=session==null&&!disconnecting;}
     }
@@ -162,12 +169,13 @@ public partial class NativeVideoWindow : Window
     });
     private async void DisconnectClick(object sender,RoutedEventArgs e)=>await DisconnectAsync();
     private TaskCompletionSource? disconnectDone;
-    private async Task DisconnectAsync(string finalStatus="已断开连接")
+    private async Task DisconnectAsync(string finalStatus="已断开连接",bool switchingRoute=false)
     {
         if(disconnectDone!=null){await disconnectDone.Task;return;}
         disconnectDone=new(TaskCreationOptions.RunContinuationsAsynchronously);disconnecting=true;
         try{await FinishDisconnectAsync(finalStatus);}
         finally{
+            if(!switchingRoute&&!closed&&!closing)ReturnFromSession();
             disconnecting=false;disconnectDone.TrySetResult();disconnectDone=null;
             ConnectButton.IsEnabled=!connecting&&session==null;
         }
@@ -207,13 +215,14 @@ public partial class NativeVideoWindow : Window
         AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
         UpdateConnectionMode();
         // 失败路径清理资源后仍保留具体原因；仅手动断开使用默认文字。
-        if(activePublicHost.Length>0)finalStatus+=$" · {activePublicHost}";
+        bool fromPublic=activePublicHost.Length>0;
+        if(fromPublic)finalStatus+=$" · {activePublicHost}";
         ShowPublicTarget("","未连接");SetStatus(finalStatus);
         Metrics.Text="已断开";
         VideoPlaceholder.Text=failed?finalStatus:"已断开连接，请返回设备重新连接";
         if(saved!=null && failed)
             Metrics.Text=await saved?"诊断日志："+VideoDiagnosticLog.FilePath:"诊断日志写入失败，请保留上方错误提示";
-        if(PublicRelayPanel.Visibility==Visibility.Visible||finalStatus.StartsWith("连接失败",StringComparison.Ordinal)||finalStatus.StartsWith("播放失败",StringComparison.Ordinal))
+        if((fromPublic||pages.SessionOrigin==ClientPage.Public)&&!closing)
             PublicRelayStatus.Text=finalStatus;
     }
     private async void Send(object value)

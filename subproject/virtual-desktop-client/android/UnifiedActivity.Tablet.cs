@@ -24,7 +24,7 @@ public sealed partial class UnifiedActivity
             if(!TabletReady||!tablet.Available){
                 status.Text="请先关闭映射和仅观看，在当前授权画面使用平板触控";return;
             }
-            tools.Visibility=ViewStates.Gone;
+            ShowPluginTools(false);
             if(!tablet.Enable())return;
             tabletButton!.Text="退出平板多点触控";
             status.Text="平板模式 · 最多十指，重开控制中心退出";

@@ -13,35 +13,195 @@
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="#3A7BFC"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#3A7BFC"/></Style>
     <Style TargetType="TextBox"><Setter Property="Background" Value="{DynamicResource ColorWhite}"/><Setter Property="Foreground" Value="{DynamicResource Color18243B}"/><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,5,0,14"/><Setter Property="BorderBrush" Value="{DynamicResource ColorDCE3EC}"/><Setter Property="MinHeight" Value="42"/></Style>
     <Style TargetType="PasswordBox"><Setter Property="Background" Value="{DynamicResource ColorWhite}"/><Setter Property="Foreground" Value="{DynamicResource Color18243B}"/><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,5,0,14"/><Setter Property="BorderBrush" Value="{DynamicResource ColorDCE3EC}"/><Setter Property="MinHeight" Value="42"/></Style>
+    <Style TargetType="ComboBox"><Setter Property="MinHeight" Value="38"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Padding" Value="8,5"/><Setter Property="BorderBrush" Value="{DynamicResource ColorDCE3EC}"/></Style>
     <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Color18243B}"/><Setter Property="Margin" Value="4,10"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
     <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="TabButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="12,12"/>
+      <Setter Property="FontSize" Value="16"/>
+      <Style.Triggers>
+        <Trigger Property="Tag" Value="current">
+          <Setter Property="Background" Value="{DynamicResource ColorE8F2FF}"/>
+          <Setter Property="Foreground" Value="#3A7BFC"/>
+          <Setter Property="FontWeight" Value="SemiBold"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="PageCard" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource ColorWhite}"/>
+      <Setter Property="CornerRadius" Value="16"/>
+      <Setter Property="Padding" Value="20"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="Margin" Value="0,0,0,14"/>
+    </Style>
   </Window.Resources>
-  <Grid>
+  <Grid Background="{DynamicResource ColorF0F4F7}" UseLayoutRounding="True">
     <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavigationColumn" Width="164"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Border x:Name="Navigation" Background="{DynamicResource ColorWhite}" BorderBrush="{DynamicResource ColorE2E8F0}" BorderThickness="0,0,1,0"><DockPanel Margin="14,28,14,18">
       <StackPanel DockPanel.Dock="Top"><TextBlock Text="VD" FontSize="30" Foreground="#3A7BFC" FontWeight="Bold" Margin="12,0,0,0"/><TextBlock Text="统一客户端" FontSize="13" Foreground="{DynamicResource Color6D7A90}" Margin="12,2,0,30"/>
-        <Button Content="设备" Click="HomeClick" AutomationProperties.AutomationId="navDevices"/><Button Content="局域网转发" Click="LanForwardClick" AutomationProperties.AutomationId="navLanForward"/><Button Content="连接公网" Click="PublicRelayClick" AutomationProperties.AutomationId="navPublicRelay"/><Button Content="远控工作台" Click="WorkspaceClick"/></StackPanel>
-      <TextBlock DockPanel.Dock="Bottom" Text="Windows 原生控件&#10;H.264 · 系统硬解" FontSize="11" Foreground="{DynamicResource Color6D7A90}" Margin="12,20,0,0" VerticalAlignment="Bottom"/>
+        <Button x:Name="DevicesTab" Style="{StaticResource TabButton}" Click="HomeClick"
+                AutomationProperties.AutomationId="navDevices" AutomationProperties.Name="设备">
+          <StackPanel Orientation="Horizontal" Width="94">
+            <Path Width="20" Height="20" VerticalAlignment="Center" Data="M1,2 H19 V14 H1 Z M6,18 H14 M10,14 V18"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+            <TextBlock Text="设备" VerticalAlignment="Center" Margin="14,0,0,0"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="PublicTab" Style="{StaticResource TabButton}" Click="PublicRelayClick"
+                AutomationProperties.AutomationId="navPublicRelay" AutomationProperties.Name="公网">
+          <StackPanel Orientation="Horizontal" Width="94">
+            <Path Width="20" Height="20" VerticalAlignment="Center" Data="M10,1 A9,9 0 1 1 9.99,1 M1,10 H19 M10,1 C4,4 4,16 10,19 M10,1 C16,4 16,16 10,19"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+            <TextBlock Text="公网" VerticalAlignment="Center" Margin="14,0,0,0"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="ForwardTab" Style="{StaticResource TabButton}" Click="LanForwardClick"
+                AutomationProperties.AutomationId="navLanForward" AutomationProperties.Name="转发">
+          <StackPanel Orientation="Horizontal" Width="94">
+            <Path Width="20" Height="20" VerticalAlignment="Center" Data="M2,6 H18 L14,2 M18,14 H2 L6,18"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+            <TextBlock Text="转发" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            <Border x:Name="ForwardRunning" Background="#159973" Width="8" Height="8" CornerRadius="4" Margin="12,0,0,0" Visibility="Collapsed" ToolTip="转发隧道正在运行"/>
+          </StackPanel>
+        </Button>
+        <StackPanel x:Name="RemoteDeviceCard" Visibility="Collapsed" Margin="0,22,0,0">
+          <TextBlock Text="当前连接" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="8,0"/>
+          <TextBlock x:Name="DeviceAddress" MaxHeight="60" TextTrimming="CharacterEllipsis" Margin="8,4,8,10"/>
+          <Button x:Name="OpenWorkspace" AutomationProperties.AutomationId="openWorkspace" Content="返回远控" Style="{StaticResource Primary}" Click="WorkspaceClick"/>
+        </StackPanel>
+      </StackPanel>
+      <TextBlock DockPanel.Dock="Bottom" Text="F1  操作帮助" FontSize="11" Foreground="{DynamicResource Color6D7A90}" Margin="12,20,0,0" VerticalAlignment="Bottom"/>
     </DockPanel></Border>
     <Grid x:Name="WindowContent" Grid.Column="1" Margin="24,20">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <Grid x:Name="PageHeader" Margin="0,0,0,18"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock x:Name="PageTitle" Text="我的设备" FontSize="25" FontWeight="SemiBold"/><TextBlock x:Name="Status" Text="连接你的电脑，开始远控或仅使用音频与控制" Foreground="{DynamicResource Color66758C}" Margin="0,8,14,0" AutomationProperties.AutomationId="status"/></StackPanel><Border Grid.Column="1" Background="{DynamicResource ColorE8F2FF}" CornerRadius="18" Padding="14,8" VerticalAlignment="Top"><TextBlock x:Name="ConnectionBadge" Text="未连接" Foreground="#3A7BFC"/></Border></Grid>
+      <Grid x:Name="PageHeader" Margin="0,0,0,18">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,14,0">
+          <TextBlock x:Name="PageTitle" Text="设备" FontSize="25" FontWeight="SemiBold"/>
+          <TextBlock x:Name="Status" Text="选择已保存的电脑，或填写地址连接新设备" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" AutomationProperties.AutomationId="status"/>
+          <TextBlock x:Name="PublicRelayStatus" Text="打开本页自动检查本机公网绑定状态" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
+          <TextBlock x:Name="ForwardHelp" Text="连接局域网或公网电脑，使用 TCP 和 UDP 转发" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
+        </StackPanel>
+        <Border Grid.Column="1" MaxWidth="220" Background="{DynamicResource ColorE8F2FF}" CornerRadius="18" Padding="14,8" VerticalAlignment="Top">
+          <TextBlock x:Name="ConnectionBadge" Text="未连接" Foreground="#3A7BFC" MaxHeight="56" TextTrimming="CharacterEllipsis"/>
+        </Border>
+      </Grid>
       <ScrollViewer x:Name="HomePanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid><Grid.ColumnDefinitions><ColumnDefinition x:Name="DeviceCardColumn" Width="0"/><ColumnDefinition x:Name="DeviceCardGap" Width="0"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-          <Border x:Name="RemoteDeviceCard" Visibility="Collapsed" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" VerticalAlignment="Top"><StackPanel><TextBlock Text="远程电脑" FontSize="21" FontWeight="SemiBold"/><Border Background="{DynamicResource ColorE8F2FF}" CornerRadius="14" Padding="24" Margin="0,22"><StackPanel><TextBlock Text="▣" FontSize="58" Foreground="#3A7BFC" HorizontalAlignment="Center"/><TextBlock x:Name="DeviceAddress" Text="192.168.1.101" FontSize="18" HorizontalAlignment="Center" Margin="0,8,0,0"/></StackPanel></Border><TextBlock Text="画面、声音和操作集中在一个工作台中。控制中心按需展开，让远程画面保持清晰。" Foreground="{DynamicResource Color66758C}"/><Button x:Name="OpenWorkspace" AutomationProperties.AutomationId="openWorkspace" Content="进入远控工作台" Style="{StaticResource Primary}" Click="WorkspaceClick" Margin="0,22,0,8"/><TextBlock Text="可先连接控制，不启动视频。设备在线状态以认证结果为准。" Foreground="{DynamicResource Color66758C}" FontSize="12"/></StackPanel></Border>
-          <Border Grid.Column="2" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" VerticalAlignment="Top"><StackPanel><TextBlock Text="连接设备" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,20"/><TextBlock Text="连接方式"/><ComboBox x:Name="ConnectionMode" SelectedIndex="0" SelectionChanged="ConnectionModeChanged" AutomationProperties.AutomationId="connectionMode" Margin="0,8,0,16"><ComboBoxItem Content="插件连接"/><ComboBoxItem Content="原协议直连"/><ComboBoxItem Content="原协议 UDP 聚合"/></ComboBox><TextBlock Text="宿主地址"/><TextBox x:Name="Address" AutomationProperties.AutomationId="address"/><StackPanel x:Name="PluginFields"><TextBlock Text="插件端口"/><TextBox x:Name="Port" Text="38960" AutomationProperties.AutomationId="port"/><TextBlock Text="连接令牌"/><PasswordBox x:Name="Token" AutomationProperties.AutomationId="token"/><Expander Header="内网 STUN（可选）" Margin="0,6,0,8"><StackPanel x:Name="StunSettings" IsEnabled="False"><TextBlock Text="地址（例如 stun:192.168.1.2:3478；留空关闭）"/><TextBox x:Name="StunAddress"/><TextBlock Text="媒体 UDP 端口（0 自动；可与插件端口同号）"/><TextBox x:Name="MediaUdpPort" Text="0" IsEnabled="False"/><Button Content="保存到宿主" Click="SaveStunClick"/><TextBlock x:Name="StunNotice" Text="等待支持 STUN 配置的宿主" FontSize="12" Foreground="{DynamicResource Color66758C}"/></StackPanel></Expander><Expander Header="设备目录（可选）" Margin="0,6,0,8"><StackPanel><TextBlock Text="目录 WSS 地址"/><TextBox x:Name="RelayUrl" Text="wss://127.0.0.1:38970/devices"/><TextBlock Text="目录服务证书 SHA-256 指纹"/><TextBox x:Name="RelayFingerprint"/><TextBlock Text="本机设备证书 PFX 路径"/><TextBox x:Name="RelayPfx"/><TextBlock Text="证书密码（不保存）"/><PasswordBox x:Name="RelayPfxPassword"/><Button x:Name="RelayLoadButton" Content="查询授权设备" Click="LoadRelayDevicesClick"/><ListBox x:Name="RelayDevices" Height="100" DisplayMemberPath="Display"/><Button Content="填入所选设备地址" Click="UseRelayDeviceClick"/><TextBlock x:Name="RelayNotice" Text="目录仅提供候选地址；连接仍需宿主令牌。" FontSize="12" Foreground="{DynamicResource Color66758C}"/></StackPanel></Expander></StackPanel><StackPanel x:Name="DirectFields" Visibility="Collapsed"><TextBlock Text="Streamer 账户"/><TextBox x:Name="Account" AutomationProperties.AutomationId="account"/><StackPanel x:Name="TunnelFields" Visibility="Collapsed"><CheckBox x:Name="TunnelReverseRelay" Content="通过反向 Relay 连接（无需宿主 IP）" Margin="0,4,0,8"/><CheckBox x:Name="TunnelAllowTurn" IsEnabled="{Binding IsChecked, ElementName=TunnelReverseRelay}" Content="本次允许授权 TURN 中转（可能增加流量）" Margin="0,0,0,8"/><CheckBox x:Name="TunnelForceTurn" IsEnabled="{Binding IsChecked, ElementName=TunnelAllowTurn}" Content="本次仅中转，不尝试直达" Margin="0,0,0,8"/><TextBlock Text="反向连接的网关证书名称（DNS 或 IP）"/><TextBox x:Name="TunnelGatewayName"/><TextBlock Text="聚合网关 TCP 端口"/><TextBox x:Name="TunnelPort" Text="38961"/><TextBlock Text="网关证书 SHA-256 指纹"/><TextBox x:Name="TunnelFingerprint"/><TextBlock Text="本机设备证书 PFX 路径"/><TextBox x:Name="TunnelPfx"/><TextBlock Text="设备证书密码（不保存）"/><PasswordBox x:Name="TunnelPfxPassword"/><Expander Header="Relay 授权（按宿主要求填写）" Margin="0,6,0,8"><StackPanel><TextBlock Text="目录 WSS 地址"/><TextBox x:Name="TunnelRelayUrl"/><TextBlock Text="目录证书 SHA-256 指纹"/><TextBox x:Name="TunnelRelayFingerprint"/><TextBlock Text="宿主设备证书 SHA-256 指纹"/><TextBox x:Name="TunnelHostId"/></StackPanel></Expander><TextBlock Text="STUN 地址（可选，局域网直连可留空）"/><TextBox x:Name="TunnelStun"/></StackPanel></StackPanel><TextBlock x:Name="ConnectionHint" Text="本机回环连接免令牌；令牌仅用于当前会话。" Foreground="{DynamicResource Color66758C}" FontSize="12"/><Button x:Name="ConnectButton" Content="连接音频与控制" Style="{StaticResource Primary}" Click="ConnectClick" Margin="0,18,0,0" AutomationProperties.AutomationId="connect"/><Expander Header="局域网唤醒" Margin="0,20,0,0"><StackPanel Margin="0,12,0,0"><TextBlock Text="网卡 MAC"/><TextBox x:Name="Mac"/><WrapPanel><Button Content="发送唤醒包" Click="WakeClick"/><Button Content="保存 MAC" Click="SaveMacClick" AutomationProperties.AutomationId="saveMac"/></WrapPanel></StackPanel></Expander></StackPanel></Border>
+        <Grid SizeChanged="LayoutPageColumns">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel>
+            <Border Style="{StaticResource PageCard}">
+              <StackPanel>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="手动连接" Click="ManualConnectClick" Padding="12,6" MinHeight="34"/>
+                  <TextBlock x:Name="DeviceCount" Text="我的设备" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="按名称或地址查找" Foreground="{DynamicResource Color66758C}" Margin="0,10,0,0"/>
+                <DockPanel>
+                  <CheckBox x:Name="FavoritesOnly" DockPanel.Dock="Right" VerticalAlignment="Center" Content="仅看收藏" Margin="14,0,0,0"/>
+                  <TextBox x:Name="DeviceSearch" MaxLength="64" Margin="0,6" AutomationProperties.Name="按名称或地址查找"/>
+                </DockPanel>
+                <TextBlock x:Name="DeviceListStatus" Text="只检查手动刷新的设备，不扫描局域网。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,4,0,0"/>
+              </StackPanel>
+            </Border>
+            <StackPanel x:Name="DeviceCards"/>
+          </StackPanel>
+          <Border Grid.Row="1" Style="{StaticResource PageCard}">
+            <StackPanel>
+              <TextBlock Text="连接设备" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,20"/>
+              <TextBlock Text="连接方式"/>
+              <ComboBox x:Name="ConnectionMode" SelectedIndex="0" SelectionChanged="ConnectionModeChanged" AutomationProperties.AutomationId="connectionMode" Margin="0,8,0,16">
+                <ComboBoxItem Content="插件连接"/>
+                <ComboBoxItem Content="原协议直连"/>
+                <ComboBoxItem Content="原协议 UDP 聚合"/>
+              </ComboBox>
+              <TextBlock Text="宿主地址"/>
+              <TextBox x:Name="Address" AutomationProperties.AutomationId="address"/>
+              <StackPanel x:Name="PluginFields">
+                <TextBlock Text="插件端口"/>
+                <TextBox x:Name="Port" Text="38960" AutomationProperties.AutomationId="port"/>
+                <TextBlock Text="连接令牌"/>
+                <PasswordBox x:Name="Token" AutomationProperties.AutomationId="token"/>
+                <Expander Header="内网 STUN（可选）" Margin="0,6,0,8">
+                  <StackPanel x:Name="StunSettings" IsEnabled="False">
+                    <TextBlock Text="地址（例如 stun:192.168.1.2:3478；留空关闭）"/>
+                    <TextBox x:Name="StunAddress"/>
+                    <TextBlock Text="媒体 UDP 端口（0 自动；可与插件端口同号）"/>
+                    <TextBox x:Name="MediaUdpPort" Text="0" IsEnabled="False"/>
+                    <Button Content="保存到宿主" Click="SaveStunClick"/>
+                    <TextBlock x:Name="StunNotice" Text="等待支持 STUN 配置的宿主" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
+                  </StackPanel>
+                </Expander>
+                <Expander Header="设备目录（可选）" Margin="0,6,0,8">
+                  <StackPanel>
+                    <TextBlock Text="目录 WSS 地址"/>
+                    <TextBox x:Name="RelayUrl" Text="wss://127.0.0.1:38970/devices"/>
+                    <TextBlock Text="目录服务证书 SHA-256 指纹"/>
+                    <TextBox x:Name="RelayFingerprint"/>
+                    <TextBlock Text="本机设备证书 PFX 路径"/>
+                    <TextBox x:Name="RelayPfx"/>
+                    <TextBlock Text="证书密码（不保存）"/>
+                    <PasswordBox x:Name="RelayPfxPassword"/>
+                    <Button x:Name="RelayLoadButton" Content="查询授权设备" Click="LoadRelayDevicesClick"/>
+                    <ListBox x:Name="RelayDevices" Height="100" DisplayMemberPath="Display"/>
+                    <Button Content="填入所选设备地址" Click="UseRelayDeviceClick"/>
+                    <TextBlock x:Name="RelayNotice" Text="目录仅提供候选地址；连接仍需宿主令牌。" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+              <StackPanel x:Name="DirectFields" Visibility="Collapsed">
+                <TextBlock Text="Streamer 账户"/>
+                <TextBox x:Name="Account" AutomationProperties.AutomationId="account"/>
+                <StackPanel x:Name="TunnelFields" Visibility="Collapsed">
+                  <CheckBox x:Name="TunnelReverseRelay" Content="通过反向 Relay 连接（无需宿主 IP）" Margin="0,4,0,8"/>
+                  <CheckBox x:Name="TunnelAllowTurn" IsEnabled="{Binding IsChecked, ElementName=TunnelReverseRelay}" Content="本次允许授权 TURN 中转（可能增加流量）" Margin="0,0,0,8"/>
+                  <CheckBox x:Name="TunnelForceTurn" IsEnabled="{Binding IsChecked, ElementName=TunnelAllowTurn}" Content="本次仅中转，不尝试直达" Margin="0,0,0,8"/>
+                  <TextBlock Text="反向连接的网关证书名称（DNS 或 IP）"/>
+                  <TextBox x:Name="TunnelGatewayName"/>
+                  <TextBlock Text="聚合网关 TCP 端口"/>
+                  <TextBox x:Name="TunnelPort" Text="38961"/>
+                  <TextBlock Text="网关证书 SHA-256 指纹"/>
+                  <TextBox x:Name="TunnelFingerprint"/>
+                  <TextBlock Text="本机设备证书 PFX 路径"/>
+                  <TextBox x:Name="TunnelPfx"/>
+                  <TextBlock Text="设备证书密码（不保存）"/>
+                  <PasswordBox x:Name="TunnelPfxPassword"/>
+                  <Expander Header="Relay 授权（按宿主要求填写）" Margin="0,6,0,8">
+                    <StackPanel>
+                      <TextBlock Text="目录 WSS 地址"/>
+                      <TextBox x:Name="TunnelRelayUrl"/>
+                      <TextBlock Text="目录证书 SHA-256 指纹"/>
+                      <TextBox x:Name="TunnelRelayFingerprint"/>
+                      <TextBlock Text="宿主设备证书 SHA-256 指纹"/>
+                      <TextBox x:Name="TunnelHostId"/>
+                    </StackPanel>
+                  </Expander>
+                  <TextBlock Text="STUN 地址（可选，局域网直连可留空）"/>
+                  <TextBox x:Name="TunnelStun"/>
+                </StackPanel>
+              </StackPanel>
+              <TextBlock x:Name="ConnectionHint" Text="本机回环连接免令牌；令牌仅用于当前会话。" Foreground="{DynamicResource Color66758C}" FontSize="12"/>
+              <Button x:Name="ConnectButton" Content="连接音频与控制" Style="{StaticResource Primary}" Click="ConnectClick" Margin="0,18,0,0" AutomationProperties.AutomationId="connect"/>
+              <Expander Header="局域网唤醒" Margin="0,20,0,0">
+                <StackPanel Margin="0,12,0,0">
+                  <TextBlock Text="网卡 MAC"/>
+                  <TextBox x:Name="Mac"/>
+                  <WrapPanel>
+                    <Button Content="发送唤醒包" Click="WakeClick"/>
+                    <Button Content="保存 MAC" Click="SaveMacClick" AutomationProperties.AutomationId="saveMac"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+          </Border>
         </Grid>
       </ScrollViewer>
       <ScrollViewer x:Name="PublicRelayPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel MaxWidth="760" HorizontalAlignment="Left">
-          <StackPanel x:Name="PublicRelaySection">
-          <Border Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,0,0,16">
-            <StackPanel>
-              <TextBlock Text="连接公网 Relay" FontSize="21" FontWeight="SemiBold"/>
-              <Button x:Name="PublicUpdate" Content="发现新版 Windows 客户端 · 下载 ZIP" Visibility="Collapsed" Click="PublicUpdateClick" Style="{StaticResource Primary}"/>
-              <TextBlock x:Name="PublicRelayStatus" Text="切换到本页自动检查本机公网绑定状态" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0"/>
-            </StackPanel>
-          </Border>
+        <StackPanel>
+          <Button x:Name="PublicUpdate" Content="发现新版 Windows 客户端 · 下载 ZIP" Visibility="Collapsed" Click="PublicUpdateClick" Style="{StaticResource Primary}"/>
           <Border x:Name="PublicRelayUnboundCard" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,0,0,16">
             <StackPanel>
               <TextBlock Text="手机扫码快速加入（推荐）" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
@@ -85,95 +245,147 @@
               </Expander>
             </StackPanel>
           </Border>
-          <Border x:Name="PublicRelayBoundCard" Visibility="Collapsed" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24">
+          <Grid x:Name="PublicRelayBoundCard" Visibility="Collapsed" SizeChanged="LayoutPageColumns">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel>
-              <TextBlock Text="已绑定公网账号" FontSize="18" FontWeight="SemiBold"/>
-              <TextBlock x:Name="PublicBoundSummary" Foreground="{DynamicResource Color66758C}" Margin="0,6,0,14"/>
-              <TextBlock Text="原厂 Streamer 账户（可选，留空由宿主自动下发）"/>
-              <TextBox x:Name="PublicStreamerAccountBox"/>
-              <CheckBox x:Name="PublicAllowTurnCheck" Content="允许回退 Relay 中转（关闭则仅尝试 UDP 直达）" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn" Margin="0,0,0,10"/>
-              <WrapPanel Margin="0,0,0,12">
-                <Button x:Name="PublicRefreshButton" Content="刷新公网电脑" Style="{StaticResource Primary}" Click="PublicRefreshClick"/>
-                <Button x:Name="PublicCancel" Visibility="Collapsed" Content="取消公网连接" Click="DisconnectClick"/>
-                <Button x:Name="PublicConnectHostButton" Content="一键连接所选电脑" Style="{StaticResource Primary}" Click="PublicConnectHostClick"/>
-                <Button x:Name="PublicForwardOnlyButton" Content="仅端口转发（无画面）" Click="PublicForwardOnlyClick" AutomationProperties.AutomationId="publicForwardOnly"/>
-                <Button x:Name="PublicForwardDisconnectButton" Content="断开仅转发" Visibility="Collapsed" Click="PublicForwardDisconnectClick"/>
-                <Button x:Name="PublicRemoveHostButton" Content="删除所选电脑" Click="PublicRemoveHostClick" AutomationProperties.AutomationId="publicRemoveHost"/>
-                <Button x:Name="PublicUnbindButton" Content="解绑本机" Click="PublicUnbindClick"/>
-              </WrapPanel>
-              <TextBlock Text="同账号公网电脑列表" FontWeight="SemiBold" Margin="0,4,0,6"/>
-              <TextBlock x:Name="PublicSelectedTarget" Text="未选择电脑" FontWeight="SemiBold" Margin="0,6"/>
-              <ListBox x:Name="PublicHostsList" SelectionChanged="PublicSelectionChanged" Height="180" DisplayMemberPath="Display"/>
-            </StackPanel>
-          </Border>
-          </StackPanel>
-          <Border x:Name="LanForwardCard" Visibility="Collapsed" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24">
-            <StackPanel>
-              <TextBlock Text="局域网直连" FontSize="21" FontWeight="SemiBold"/>
-              <TextBlock Text="只建立端口转发通道。连接后，下方已启用的规则会在本机开始监听。" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,12"/>
-              <StackPanel x:Name="LanForwardEditor">
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="128"/></Grid.ColumnDefinitions>
-                  <StackPanel Margin="0,0,12,0">
-                    <TextBlock Text="宿主私网 IP"/>
-                    <TextBox x:Name="LanForwardAddress" AutomationProperties.AutomationId="lanForwardAddress"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1">
-                    <TextBlock Text="网关端口"/>
-                    <TextBox x:Name="LanForwardPort" Text="38961" MaxLength="5"/>
-                  </StackPanel>
-                </Grid>
-                <TextBlock Text="网关证书 SHA-256 指纹（在宿主运行 vd-server status 获取）"/>
-                <TextBox x:Name="LanGatewayPin" MaxLength="95" AutomationProperties.AutomationId="lanGatewayPin"/>
-                <CheckBox x:Name="LanUseDirectory" Content="使用已绑定的 Relay 账号授权" Click="LanForwardAuthClick"/>
-                <StackPanel x:Name="LanStaticIdentity">
-                  <TextBlock Text="离线模式下，请先把此控制端指纹加入宿主的 lan-trust 名单。" Foreground="{DynamicResource Color66758C}"/>
-                  <DockPanel LastChildFill="True">
-                    <Button DockPanel.Dock="Right" Content="复制指纹" Click="CopyLanPinClick"/>
-                    <TextBox x:Name="LanControllerPin" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap"/>
+              <Border Style="{StaticResource PageCard}">
+                <StackPanel>
+                  <DockPanel>
+                    <Button x:Name="PublicRefreshButton" DockPanel.Dock="Right" Content="刷新" Click="PublicRefreshClick" Padding="12,6" MinHeight="34"/>
+                    <TextBlock x:Name="PublicHostCount" Text="公网设备" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
                   </DockPanel>
+                  <TextBlock Text="按名称、设备 ID 或网关查找" Foreground="{DynamicResource Color66758C}" Margin="0,10,0,0"/>
+                  <DockPanel>
+                    <CheckBox x:Name="PublicReadyOnly" DockPanel.Dock="Right" VerticalAlignment="Center" Content="仅看就绪" Margin="14,0,0,0" Click="PublicFilterChanged"/>
+                    <TextBox x:Name="PublicSearch" MaxLength="128" Margin="0,6" AutomationProperties.Name="按名称、设备 ID 或网关查找" TextChanged="PublicFilterChanged"/>
+                  </DockPanel>
+                  <TextBlock x:Name="PublicSelectedTarget" Text="未选择电脑" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,4,0,0"/>
+                  <Button x:Name="PublicCancel" Visibility="Collapsed" Content="取消公网连接" Click="DisconnectClick"/>
                 </StackPanel>
-                <StackPanel x:Name="LanDirectoryIdentity" Visibility="Collapsed">
-                  <TextBlock Text="宿主 ID（64 位，需同一 Relay 目录的转发权限）"/>
-                  <TextBox x:Name="LanHostId" MaxLength="95"/>
-                </StackPanel>
+              </Border>
+              <TextBlock x:Name="PublicEmpty" Visibility="Collapsed" Foreground="{DynamicResource Color66758C}" Margin="8,4,8,20"/>
+              <ListBox x:Name="PublicHostsList" SelectionChanged="PublicSelectionChanged"
+                       Background="Transparent" BorderThickness="0" Padding="0"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <Border x:Name="Outline" CornerRadius="16" BorderThickness="1.5" BorderBrush="Transparent" Margin="0,0,0,12">
+                            <ContentPresenter/>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#3A7BFC"/></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+              </ListBox>
+            </StackPanel>
+            <Border Grid.Row="1" Style="{StaticResource PageCard}">
+              <StackPanel>
+                <TextBlock Text="连接设置" FontSize="19" FontWeight="SemiBold"/>
+                <TextBlock x:Name="PublicBoundSummary" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,14"/>
+                <TextBlock Text="原厂 Streamer 账号（可选）"/>
+                <TextBox x:Name="PublicStreamerAccountBox" ToolTip="留空由宿主自动下发"/>
+                <CheckBox x:Name="PublicAllowTurnCheck" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn">
+                  <TextBlock Text="允许回退 Relay 中转"/>
+                </CheckBox>
+                <TextBlock Text="关闭后仅尝试 UDP 直达。" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
+                <Expander Header="账号管理" Margin="0,16,0,0">
+                  <Button x:Name="PublicUnbindButton" Content="解绑本机" Click="PublicUnbindClick" Margin="0,12,0,0"/>
+                </Expander>
               </StackPanel>
-              <WrapPanel Margin="0,8,0,0">
-                <Button x:Name="LanForwardConnect" Content="连接局域网转发" Click="LanForwardConnectClick" Style="{StaticResource Primary}" AutomationProperties.AutomationId="lanForwardConnect"/>
-                <Button x:Name="LanForwardDisconnect" Content="断开转发" Click="PublicForwardDisconnectClick" Visibility="Collapsed"/>
-              </WrapPanel>
-            </StackPanel>
-          </Border>
-          <Border x:Name="PublicPortForwardCard" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,16,0,0">
-            <StackPanel>
-              <TextBlock Text="转发规则 · TCP / UDP" FontSize="18" FontWeight="SemiBold"/>
-              <TextBlock x:Name="PublicPortForwardStatus" Text="未连接转发隧道" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,6,0,12"/>
-              <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Margin="0,0,8,0"><TextBlock Text="备注（可选）" FontSize="12"/><TextBox x:Name="PfNameBox" Margin="0,4,0,0"/></StackPanel>
-                <StackPanel Grid.Column="1" Margin="0,0,8,0"><TextBlock Text="协议" FontSize="12"/><ComboBox x:Name="PfProtocolBox" SelectedIndex="0" Margin="0,4,0,0" MinHeight="42"><ComboBoxItem Content="TCP"/><ComboBoxItem Content="UDP"/></ComboBox></StackPanel>
-                <StackPanel Grid.Column="2" Margin="0,0,8,0"><TextBlock Text="本地端口" FontSize="12"/><TextBox x:Name="PfLocalPortBox" Text="18080" Margin="0,4,0,0"/></StackPanel>
-                <StackPanel Grid.Column="3" Margin="0,0,8,0"><TextBlock Text="远端目标 IP" FontSize="12"/><TextBox x:Name="PfRemoteHostBox" Text="127.0.0.1" Margin="0,4,0,0"/></StackPanel>
-                <StackPanel Grid.Column="4"><TextBlock Text="远端端口" FontSize="12"/><TextBox x:Name="PfRemotePortBox" Text="80" Margin="0,4,0,0"/></StackPanel>
-              </Grid>
-              <WrapPanel VerticalAlignment="Center" Margin="0,0,0,10">
-                <CheckBox x:Name="PfBindAllCheck" Content="允许本机局域网访问（0.0.0.0，默认仅本机 127.0.0.1）" IsChecked="False"/>
-                <Button Content="添加转发规则" Style="{StaticResource Primary}" Click="AddPortForwardRuleClick" Margin="12,4,4,4"/>
-              </WrapPanel>
-              <StackPanel x:Name="PublicPortForwardList"/>
-            </StackPanel>
-          </Border>
+            </Border>
+          </Grid>
         </StackPanel>
       </ScrollViewer>
-      <Grid x:Name="WorkspacePanel" Grid.Row="1" Visibility="Collapsed">
+      <ScrollViewer x:Name="ForwardPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid SizeChanged="LayoutPageColumns">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel>
+            <Border Style="{StaticResource PageCard}">
+              <StackPanel>
+                <TextBlock Text="转发连接" FontSize="19" FontWeight="SemiBold"/>
+                <TextBlock x:Name="PublicPortForwardStatus" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,10"/>
+                <Button x:Name="LanForwardDisconnect" Content="断开转发" Click="PublicForwardDisconnectClick" Visibility="Collapsed"/>
+                <Button x:Name="ChoosePublicHost" Content="选择公网设备" Click="PublicRelayClick"/>
+              </StackPanel>
+            </Border>
+            <Border x:Name="LanForwardCard" Style="{StaticResource PageCard}">
+              <StackPanel>
+                <TextBlock Text="局域网直连" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                <StackPanel x:Name="LanForwardEditor">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="128"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,12,0">
+                      <TextBlock Text="宿主私网 IP"/>
+                      <TextBox x:Name="LanForwardAddress" AutomationProperties.AutomationId="lanForwardAddress"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                      <TextBlock Text="网关端口"/>
+                      <TextBox x:Name="LanForwardPort" Text="38961" MaxLength="5"/>
+                    </StackPanel>
+                  </Grid>
+                  <TextBlock Text="网关证书 SHA-256 指纹（在宿主运行 vd-server status 获取）"/>
+                  <TextBox x:Name="LanGatewayPin" MaxLength="95" AutomationProperties.AutomationId="lanGatewayPin"/>
+                  <CheckBox x:Name="LanUseDirectory" Content="使用已绑定的 Relay 账号授权" Click="LanForwardAuthClick"/>
+                  <StackPanel x:Name="LanStaticIdentity">
+                    <TextBlock Text="离线模式下，请先把此控制端指纹加入宿主的 lan-trust 名单。" Foreground="{DynamicResource Color66758C}"/>
+                    <DockPanel LastChildFill="True">
+                      <Button DockPanel.Dock="Right" Content="复制指纹" Click="CopyLanPinClick"/>
+                      <TextBox x:Name="LanControllerPin" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap"/>
+                    </DockPanel>
+                  </StackPanel>
+                  <StackPanel x:Name="LanDirectoryIdentity" Visibility="Collapsed">
+                    <TextBlock Text="宿主 ID（64 位，需同一 Relay 目录的转发权限）"/>
+                    <TextBox x:Name="LanHostId" MaxLength="95"/>
+                  </StackPanel>
+                </StackPanel>
+                <Button x:Name="LanForwardConnect" Content="连接局域网转发" Click="LanForwardConnectClick" Style="{StaticResource Primary}" AutomationProperties.AutomationId="lanForwardConnect"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+          <Border x:Name="PublicPortForwardCard" Grid.Row="1" Style="{StaticResource PageCard}">
+            <StackPanel>
+              <TextBlock Text="转发规则" FontSize="19" FontWeight="SemiBold"/>
+              <StackPanel x:Name="PublicPortForwardList" Margin="0,12,0,0"/>
+              <Expander x:Name="RuleEditor" Header="添加规则" Margin="0,12,0,0">
+                <StackPanel Margin="0,12,0,0">
+                  <TextBlock Text="备注（可选）"/><TextBox x:Name="PfNameBox" MaxLength="48"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,10,0"><TextBlock Text="协议"/><ComboBox x:Name="PfProtocolBox" SelectedIndex="0" MinHeight="42" Margin="0,5,0,0"><ComboBoxItem Content="TCP"/><ComboBoxItem Content="UDP"/></ComboBox></StackPanel>
+                    <StackPanel Grid.Column="1"><TextBlock Text="本地端口"/><TextBox x:Name="PfLocalPortBox" Text="18080" MaxLength="5"/></StackPanel>
+                  </Grid>
+                  <TextBlock Text="目标 IP（宿主回环或私网）"/><TextBox x:Name="PfRemoteHostBox" Text="127.0.0.1"/>
+                  <TextBlock Text="目标端口"/><TextBox x:Name="PfRemotePortBox" Text="80" MaxLength="5"/>
+                  <CheckBox x:Name="PfBindAllCheck" IsChecked="False"><TextBlock Text="允许局域网访问（默认仅本机）"/></CheckBox>
+                  <Button Content="保存并启用" Style="{StaticResource Primary}" Click="AddPortForwardRuleClick"/>
+                </StackPanel>
+              </Expander>
+              <TextBlock x:Name="RuleNotice" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </ScrollViewer>
+      <Grid x:Name="WorkspacePanel" Grid.Row="1" Visibility="Collapsed" Background="#101620">
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="DrawerColumn" Width="0"/></Grid.ColumnDefinitions>
         <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <Border Background="#101620" CornerRadius="14" Padding="4"><Grid><TextBlock x:Name="VideoPlaceholder" TextWrapping="Wrap" Margin="16" Text="准备好后，点击「开始视频」&#10;也可以只使用声音与控制" Foreground="#A4B2C9" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/><Border x:Name="VideoContainer" Visibility="Hidden" Background="Black"/>
+          <Border x:Name="VideoFrame" Background="#101620" CornerRadius="14" Padding="4"><Grid><TextBlock x:Name="VideoPlaceholder" TextWrapping="Wrap" Margin="16" Text="准备好后，点击「开始视频」&#10;也可以只使用声音与控制" Foreground="#A4B2C9" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/><Border x:Name="VideoContainer" Visibility="Hidden" Background="Black"/>
             <DockPanel x:Name="StillPanel" Visibility="Collapsed" Background="#101620">
               <TextBlock DockPanel.Dock="Top" x:Name="StillNotice" Foreground="White" TextWrapping="Wrap" Margin="12"/>
               <Image x:Name="StillImage" Stretch="Uniform" IsHitTestVisible="False"/>
             </DockPanel></Grid></Border>
-          <StackPanel Grid.Row="1">
+          <ContentControl x:Name="BottomStatus" Grid.Row="1" HorizontalContentAlignment="Stretch">
+          <StackPanel x:Name="VideoFooter">
             <DockPanel>
               <Button x:Name="StillButton" DockPanel.Dock="Right" Content="查看宿主截图" Visibility="Collapsed" Click="StillClick"/>
               <Border x:Name="WorkspaceTargetBadge" Visibility="Collapsed" Background="{DynamicResource ColorE8F2FF}"
@@ -183,11 +395,14 @@
             </DockPanel>
             <TextBlock x:Name="Metrics" TextWrapping="Wrap" Foreground="{DynamicResource Color66758C}" Margin="4,8,0,8" FontSize="12" Text="H.264 · Media Foundation · D3D11"/>
           </StackPanel>
+          </ContentControl>
         </Grid>
         <Border x:Name="Drawer" Grid.Column="1" Background="{DynamicResource ColorWhite}" CornerRadius="14" Margin="16,0,0,8" Padding="14" Visibility="Collapsed"><DockPanel>
-          <StackPanel DockPanel.Dock="Top">      <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="全屏" Click="FullscreenClick"/><Button Content="小窗" Click="SmallWindowClick" AutomationProperties.AutomationId="smallWindow"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button Content="返回设备" Click="HomeClick"/><Grid><TextBlock Text="控制中心" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Content="收起" HorizontalAlignment="Right" Click="CenterClick" Padding="10,6"/></Grid><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel></StackPanel>
+          <Grid DockPanel.Dock="Top"><TextBlock Text="控制中心" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Content="收起" HorizontalAlignment="Right" Click="CenterClick" Padding="10,6"/></Grid>
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
+              <ContentControl x:Name="SideStatus" HorizontalContentAlignment="Stretch"/>
+              <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="全屏" Click="FullscreenClick"/><Button Content="小窗" ToolTip="拖动画面移动，拖动边缘调整尺寸，双击或按 Esc / F11 还原" Click="SmallWindowClick" AutomationProperties.AutomationId="smallWindow"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button x:Name="BackToList" Content="返回设备" Click="BackToListClick"/><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel>
               <StackPanel x:Name="MediaTools"><TextBlock Text="画面与声音" FontSize="17" FontWeight="SemiBold"/><CheckBox x:Name="AudioEnabled" Content="播放系统声音" IsChecked="True" Click="AudioClick"/><Button x:Name="SnapshotButton" Content="获取宿主截图" Click="SnapshotClick" IsEnabled="False"/><Image x:Name="SnapshotImage" Stretch="Uniform" Margin="0,12"/><StackPanel x:Name="TunnelRoute" Visibility="Collapsed"><TextBlock x:Name="TunnelRouteNote" TextWrapping="Wrap" FontSize="12"/><Button x:Name="SwitchTunnel" Click="SwitchTunnelClick"/></StackPanel>
               <TextBlock x:Name="ReceiverQuality" TextWrapping="Wrap" FontSize="12" Margin="0,4" Visibility="Collapsed"/>
               <StackPanel x:Name="SessionRoute" Visibility="Collapsed">
@@ -212,8 +427,8 @@
             </StackPanel>
           </ScrollViewer>
         </DockPanel></Border>
+        <Button x:Name="ToolEntry" Grid.Row="1" Content="控制中心" FontSize="16" AutomationProperties.Name="控制中心" ToolTip="控制中心" Click="CenterClick" HorizontalAlignment="Left" Visibility="Collapsed" AutomationProperties.AutomationId="toggleTools" Margin="0,6,0,0"/>
       </Grid>
-      <Button x:Name="ToolEntry" Grid.Row="2" Content="控制中心" Click="CenterClick" HorizontalAlignment="Left" Visibility="Collapsed" AutomationProperties.AutomationId="toggleTools" Margin="0,6,0,0"/>
     </Grid>
   </Grid>
 </Window>

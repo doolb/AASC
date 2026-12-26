@@ -39,7 +39,7 @@ public sealed partial class UnifiedActivity
         var heading=ui.Text("收发文件",17);
         fileHome=ui.Button("当前设备的文件",()=>{
             if(fileClient?.Enabled!=true||session?.Ready!=true)return;
-            ShowWorkspace();tools.Visibility=ViewStates.Visible;ShowTool("device");
+            ShowWorkspace();ShowPluginTools(true);ShowTool("device");
             heading.Post(()=>heading.RequestRectangleOnScreen(new global::Android.Graphics.Rect(0,0,heading.Width,ui.Dp(160)),false));
         });
         fileHome.Visibility=ViewStates.Gone;home.AddView(fileHome);

@@ -20,10 +20,13 @@ public partial class NativeVideoWindow
         try{
             using var transfer=current.Reconnect();
             lastTunnelChange=Environment.TickCount64;
-            await DisconnectAsync("已停止原连接，正在切换路径…");
+            await DisconnectAsync("已停止原连接，正在切换路径…",switchingRoute:true);
             if(!closing&&!closed&&IsActive&&session==null)await ConnectAsync(transfer);
         }catch(Exception error){Status.Text="无法切换路径。"+error.Message;}
-        finally{SwitchTunnel.IsEnabled=true;}
+        finally{
+            if(session==null&&!closing&&!closed)ReturnFromSession();
+            SwitchTunnel.IsEnabled=true;
+        }
     }
     // 普通直达也有接收统计，不能跟随仅获 TURN 权限时才出现的选路面板一起隐藏。
     private void UpdateReceiverQuality(PluginRemoteSession? current)

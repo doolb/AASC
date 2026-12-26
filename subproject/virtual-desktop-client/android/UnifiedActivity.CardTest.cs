@@ -1,5 +1,7 @@
 #if VD_TEST_PROFILE
 using Android.App;
+using Android.Content.PM;
+using ScreenDirection=Android.Content.Res.Orientation;
 using Android.Views;
 using Android.Widget;
 using VirtualDesktopClient.Shared;
@@ -31,7 +33,7 @@ public sealed partial class UnifiedActivity
         }
     }
     private static Button CardAction(ViewGroup parent,string label,int index=0)=>
-        CardViews<Button>(parent).Where(b=>b.Text==label&&b.IsShown).ElementAt(index);
+        CardViews<Button>(parent).Where(b=>(b.Text==label||b.ContentDescription==label||b.Text?.StartsWith(label+"  ",StringComparison.Ordinal)==true)&&b.IsShown).ElementAt(index);
     private void CardPress(ViewGroup parent,string label,int index=0)
     {
         CheckIdle();
@@ -47,9 +49,24 @@ public sealed partial class UnifiedActivity
         idleTest=waitingFocus=true;
         await WaitForTest(()=>foreground&&HasWindowFocus&&home.IsShown);
         waitingFocus=false;
+        RequireTest(navigation.ChildCount==3&&pageButtons[ClientPage.Devices].Selected&&!resumeSession.IsShown);
+        SelectPage(ClientPage.Public);
+        RequireTest(publicRelayPage.IsShown&&pageButtons[ClientPage.Public].Selected);
+        // 验证实际内容，避免只验证外层页签而漏掉空白页。切走再返回时保留未提交的端口。
+        CardPress(navigation,"转发");
+        RequireTest(forwardPage.View.IsShown&&pageButtons[ClientPage.Forward].Selected&&!publicRelayPage.IsShown);
+        RequireTest(CardAction(forwardPage.View,"连接局域网").Enabled);
+        EditText gatewayPort=CardViews<EditText>(forwardPage.View).Single(input=>input.Hint=="网关端口");
+        gatewayPort.Text="38962";
+        CardPress(navigation,"设备");
+        RequireTest(home.IsShown&&!forwardPage.View.IsShown);
+        CardPress(navigation,"转发");
+        RequireTest(gatewayPort.IsShown&&gatewayPort.Text=="38962");
+        Record("cards tabs");
+        SelectPage(ClientPage.Devices);
         var list=deviceList!;
         RequireTest(!File.Exists(cardProbe)&&list.Book.Items.Length==0);
-        CardPress(home,"管理本机设备与伙伴");
+        CardPress(home,"保存为设备或伙伴");
         void Store(int number,string name){
             address.Text="127.0.0.1";port.Text=number.ToString();savedName.Text=name;
             CardPress(home,"保存当前地址或更新名称");
@@ -59,15 +76,15 @@ public sealed partial class UnifiedActivity
         RequireTest(saved.Items.Length==2&&saved.Items.Single(x=>x.Port==first).Name=="已授权测试");
         Record("cards stored");
         // 每次操作前重新找到与地址对应的行，防止上一次刷新重建控件后操作到旧的视图。
-        GridLayout Row(int number){
-            var item=list.Book.Items.Single(x=>x.Port==number);
-            var text=CardViews<TextView>(probeCards).Single(v=>v.Text==item.Details);
-            return (GridLayout)probeCards.GetChildAt(probeCards.IndexOfChild(text)+1)!;
+        LinearLayout Row(int number){
+            SavedDevice item=list.Book.Items.Single(x=>x.Port==number);
+            return CardViews<LinearLayout>(probeCards).Single(view=>view.Tag?.ToString()==item.Id);
         }
+        int CardCount()=>CardViews<LinearLayout>(probeCards).Count(view=>view.Tag!=null);
         void Groups(params DeviceState[] expected){
-            var labels=CardViews<TextView>(probeCards).Select(v=>v.Text).Where(t=>DeviceList.Labels.Contains(t)).ToArray();
+            string?[] labels=CardViews<TextView>(probeCards).Select(v=>v.Text).Where(t=>DeviceList.Labels.Contains(t)).Distinct().ToArray();
             RequireTest(labels.SequenceEqual(expected.Select(s=>DeviceList.Labels[(int)s])));
-            RequireTest(CardViews<GridLayout>(probeCards).Count()==2);
+            RequireTest(CardCount()==2);
         }
         async Task Refresh(int number,DeviceState expected){
             CardPress(Row(number),"刷新");
@@ -82,10 +99,10 @@ public sealed partial class UnifiedActivity
         await Refresh(second,DeviceState.Reachable);
         Groups(DeviceState.Reachable);
         var search=CardViews<EditText>(home).Single(v=>v.Hint=="按名称或地址查找");
-        search.Text="旧版";RequireTest(CardViews<GridLayout>(probeCards).Count()==1);
-        CardPress(Row(second),"收藏");search.Text="";
+        search.Text="旧版";RequireTest(CardCount()==1);
+        CardPress(Row(second),"更多");CardPress(Row(second),"收藏");search.Text="";
         var favorites=CardViews<CheckBox>(home).Single(v=>v.Text=="仅看收藏");
-        favorites.Checked=true;RequireTest(CardViews<GridLayout>(probeCards).Count()==1);
+        favorites.Checked=true;RequireTest(CardCount()==1);
         CardPress(Row(second),"选择");
         RequireTest(port.Text==second.ToString()&&savedName.Text=="旧版测试");
         favorites.Checked=false;
@@ -113,9 +130,12 @@ public sealed partial class UnifiedActivity
             CardPress(workspace,"断开插件连接");
             await WaitForTest(()=>!disconnecting&&session==null);
             RequireTest(list.Active==null&&!quick.Enabled&&quick.Selected.Length==0);
-            BackHome();
+            RequireTest(home.IsShown&&!workspace.IsShown&&!resumeSession.IsShown);
         }
         await OpenTarget(first);
+        CardPress(Row(first),"进入工作台");
+        await ProbeSessionPaneAsync();
+        BackHome();
         Record("cards connected");
         await ProbeShortcutEditAsync();
         await CloseTarget();
@@ -139,6 +159,32 @@ public sealed partial class UnifiedActivity
         RequireTest(!File.ReadAllText(cardProbe!).Contains(parts[3]));
         Record("cards legacy");
     }
+    // 仅切换本 Activity 的方向。视频区域在横屏必须和工作台等高，开关侧栏只能改变宽度。
+    private async Task ProbeSessionPaneAsync()
+    {
+        ScreenOrientation original=RequestedOrientation;
+        ScreenDirection before=Resources!.Configuration!.Orientation;
+        PluginSessionClient? connected=session;
+        try
+        {
+            RequestedOrientation=ScreenOrientation.Landscape;
+            await WaitForTest(()=>pluginPane.Landscape&&workspace.Width>workspace.Height&&workspace.Height>0&&
+                pluginVideoArea.Height==workspace.Height&&tools.IsShown);
+            int expanded=pluginVideoArea.Width;
+            RequireTest(pluginPane.Toggle.PerformClick());
+            await WaitForTest(()=>!tools.IsShown&&pluginVideoArea.Width>expanded&&pluginVideoArea.Height==workspace.Height);
+            RequireTest(pluginPane.Toggle.PerformClick());
+            await WaitForTest(()=>tools.IsShown&&pluginVideoArea.Width==expanded);
+            RequestedOrientation=ScreenOrientation.Portrait;
+            await WaitForTest(()=>!pluginPane.Landscape&&workspace.Width<workspace.Height&&pluginVideoArea.Width==workspace.Width&&
+                pluginVideoArea.Height>0&&pluginVideoArea.Height<workspace.Height);
+            RequireTest(session==connected&&session?.Ready==true);
+            Record("workspace orientation passed");
+        }
+        finally { if(!IsDestroyed)RequestedOrientation=original; }
+        await WaitForTest(()=>Resources.Configuration!.Orientation==before&&workspace.IsShown);
+    }
+
     private async Task ProbeShortcutEditAsync()
     {
         var panel=panels["device"];

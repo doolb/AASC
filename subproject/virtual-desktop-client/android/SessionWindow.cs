@@ -47,10 +47,17 @@ internal sealed class SessionWindow(Activity owner,View root,AspectSurfaceView s
                 int oldY=scroll.ScrollY;
                 restore.Add(()=>scroll.Post(()=>scroll.ScrollTo(0,oldY)));scroll.ScrollTo(0,0);
             }
-            if(child!=surface&&child.LayoutParameters is {} layout){
-                var resized=child;int height=layout.Height;
-                restore.Add(()=>{layout.Height=height;resized.LayoutParameters=layout;});
-                layout.Height=ViewGroup.LayoutParams.MatchParent;child.LayoutParameters=layout;
+            if(child.LayoutParameters is {} layout){
+                View resized=child;
+                int originalHeight=layout.Height,originalWidth=layout.Width;
+                if(layout is ViewGroup.MarginLayoutParams margins){
+                    int ml=margins.LeftMargin,mt=margins.TopMargin,mr=margins.RightMargin,mb=margins.BottomMargin;
+                    restore.Add(()=>{margins.SetMargins(ml,mt,mr,mb);resized.LayoutParameters=margins;});
+                    margins.SetMargins(0,0,0,0);
+                }
+                restore.Add(()=>{layout.Width=originalWidth;layout.Height=originalHeight;resized.LayoutParameters=layout;});
+                layout.Height=layout.Width=ViewGroup.LayoutParams.MatchParent;
+                resized.LayoutParameters=layout;
             }
             int left=container.PaddingLeft,top=container.PaddingTop,right=container.PaddingRight,bottom=container.PaddingBottom;
             restore.Add(()=>container.SetPadding(left,top,right,bottom));

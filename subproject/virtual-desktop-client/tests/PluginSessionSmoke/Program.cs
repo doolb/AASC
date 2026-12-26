@@ -6,6 +6,11 @@ using System.Collections.Concurrent;
 using VirtualDesktopClient.Shared;
 using VirtualDesktopClient.Media;
 
+if(args.Length==0 || args.SequenceEqual(new[]{"--navigation"})){
+    NavigationChecks.Run();
+    if(args.Length!=0)return;
+}
+
 if(args.SequenceEqual(new[]{"--public-target"})){
     var a=new RelayDevice(new string('a',64),"Deck","host",true,null);
     var b=a with {Id="71cbcae8"+new string('b',56),Name="DESKTOP-1I50TLH"};

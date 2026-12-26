@@ -1,5 +1,10 @@
 # 变更日志
 
+### 控制端接入说明
+
+- ✅ [2026-12-26] 对齐 WPF 和 Android 的“公网”“转发”入口。
+  - 更新 `usage/linux-server.md`、`design/linux-server-forward.md`、`spec/linux-server-forward.md` 和实机验收项。校对 `PortForwardPage.cs` 链接与两端按钮名称。宿主协议及程序保持不变。
+
 ### Linux 宿主 · 仅端口转发
 
 - ✅ [2026-12-26] 完成 C# / .NET 10 单进程宿主、局域网和公网反向入口、WPF 与 Android 的仅转发连接及本地发布。

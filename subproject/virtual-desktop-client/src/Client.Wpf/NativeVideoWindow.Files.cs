@@ -80,7 +80,7 @@ public partial class NativeVideoWindow
         fileClient=client;
         remoteFiles.Children.Clear();transferLog.Children.Clear();
         fileHome.Visibility=client?.Enabled==true?Visibility.Visible:Visibility.Collapsed;
-        if(fileExpander!=null)fileExpander.Visibility=(client?.Enabled==true||!IsDirectMode)?Visibility.Visible:Visibility.Collapsed;
+        if(fileExpander!=null)fileExpander.Visibility=(client?.Enabled==true||!(session?.Direct??IsDirectMode))?Visibility.Visible:Visibility.Collapsed;
         uploadFiles.IsEnabled=client?.Write==true;refreshFiles.IsEnabled=client?.Read==true;
         transferNote.Text=client?.Enabled==true?
             $"仅访问选中文件与已授权目录。每项最多 {client.Limit/1048576} MiB。断开后未完成任务须重新选择。":

@@ -76,12 +76,15 @@ public sealed partial class MainActivity
             tunnelPassword.Text="test";allowTurn.PerformClick();forceTurn.PerformClick();connect.PerformClick();
             Check(status.Text?.Contains("PFX")==true&&connect.Enabled&&string.IsNullOrEmpty(tunnelPassword.Text)&&
                 !allowTurn.Checked&&!forceTurn.Checked);
+            // 统一入口的断开会关闭播放器并返回原列表。Finish 后不再使用要求活动未结束的 Check。
             step="disconnect";
-            tunnelPassword.Text="test";disconnect.PerformClick();
-            Check(string.IsNullOrEmpty(tunnelPassword.Text));
-            step="pause";tunnelPassword.Text="test";formLeaving=true;
+            formLeaving=true;
+            tunnelPassword.Text="test";
+            if(!fromUnified||!disconnect.PerformClick()||!IsFinishing||!string.IsNullOrEmpty(tunnelPassword.Text))
+                throw new InvalidOperationException();
+            step="pause";
+            tunnelPassword.Text="test";
             FormLog("form passed");
-            if(!MoveTaskToBack(true))throw new InvalidOperationException();
         }catch(Exception){checkingForm=false;FormLog("failed form "+step);}
     }
     private void VerifyFormPause()

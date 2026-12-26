@@ -104,12 +104,12 @@ public sealed partial class UnifiedActivity
         await Choose(-1);
         RequireTest(button.Text=="☰"&&tools.Visibility!=ViewStates.Visible);
         Tap();await WaitForTest(()=>tools.Visibility==ViewStates.Visible);
-        tools.Visibility=ViewStates.Gone;
+        ShowPluginTools(false);
         local.ProbeFirstGuide();
         RequireTest(button.Text=="引导");
         await Choose(-2);
         RequireTest(button.Text=="☰"&&tools.Visibility==ViewStates.Visible);
-        tools.Visibility=ViewStates.Gone;
+        ShowPluginTools(false);
         Tap();await WaitForTest(()=>tools.Visibility==ViewStates.Visible);
         Record("handle guide");
         await Choose(1);

@@ -26,9 +26,10 @@ public sealed partial class MainActivity : Activity
     private SessionHandle? handle;
     private MeteredNetworkNotice? networkNotice;
     private Button menu = null!;
-    private ScrollView keyBar = null!;
+    private LinearLayout keyBar = null!;
     private VirtualPadView virtualPad = null!;
-    private ScrollView centerScroll = null!;
+    private SessionPane pane = null!;
+    private bool fromUnified;
     private ImeEditText ime = null!;
     private VideoPointerController? videoPointer;
     private DirectSession? session;
@@ -72,21 +73,33 @@ public sealed partial class MainActivity : Activity
         keyArbiter=new KeyInputArbiter((code,down)=>session?.Key((ushort)code,down));
         tunnelMode=Intent?.GetBooleanExtra("tunnel",false)==true;
         ActionBar?.Hide();var ui=new NativeUi(this);
-        var root=new LinearLayout(this){Orientation=Orientation.Vertical};root.SetBackgroundColor(Color.ParseColor(ClientUi.Background));
-        var header=ui.Row();header.SetPadding(ui.Dp(10),ui.Dp(5),ui.Dp(10),ui.Dp(5));
-        header.AddView(ui.Button("‹ 设备",()=>{StopSession();Finish();}),new LinearLayout.LayoutParams(-2,-2));header.AddView(ui.Text("远控工作台",18),new LinearLayout.LayoutParams(0,-2,1));
-        menu=ui.Button("☰",()=>{});menu.ContentDescription="控制中心";header.Visibility=ViewStates.Gone;root.AddView(header);
-        status=ui.Text("准备连接原协议视频",12,"#66758C");status.SetPadding(ui.Dp(14),0,ui.Dp(14),ui.Dp(5));var statusRow=ui.Row();statusRow.AddView(status,new LinearLayout.LayoutParams(0,-2,1));
-        statusRow.AddView(menu,new LinearLayout.LayoutParams(ui.Dp(48),ui.Dp(44)));root.AddView(statusRow);
-        networkNotice=new MeteredNetworkNotice(this,ui,root);
-        var picture=new FrameLayout(this);picture.SetBackgroundColor(Color.Black);root.AddView(picture,new LinearLayout.LayoutParams(-1,0,1));
+        fromUnified=Intent?.GetBooleanExtra("fromUnified",false)==true&&CallingActivity?.PackageName==PackageName;
+        string returnLabel=fromUnified&&Intent?.GetBooleanExtra("fromPublic",false)==true?"返回公网":"返回设备";
+        pane=new SessionPane(this,ui);
+        LinearLayout root=pane.Root;
+        menu=pane.Toggle;
+        status=pane.Summary;
+        status.Text="准备连接原协议视频";
+        networkNotice=new MeteredNetworkNotice(this,ui,pane.Body);
+        FrameLayout picture=pane.Picture;
         surface=new AspectSurfaceView(this){Clickable=true,FocusableInTouchMode=true};picture.AddView(surface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));
         virtualPad=new VirtualPadView(this){Visibility=ViewStates.Gone};picture.AddView(virtualPad,new FrameLayout.LayoutParams(-1,-1));
-        metricsView=ui.Text("帧率：--  网络往返：--",11,"#66758C");metricsView.Visibility=ViewStates.Gone;root.AddView(metricsView);
-        controls=ui.Column();controls.SetPadding(ui.Dp(14),ui.Dp(6),ui.Dp(14),ui.Dp(10));controls.AddView(ui.Text("控制中心",19));controls.AddView(ui.Button("返回设备",()=>{StopSession();Finish();}));
-        var groups=new Dictionary<string,LinearLayout>();var tabs=ui.Grid(controls,2);
-        foreach(var pair in new[]{("画面 / 声音","media"),("键盘 / 鼠标","input"),("手柄","gamepad"),("设备","device")})
-            ui.Cell(tabs,ui.Button(pair.Item1,()=>{ReleaseControls();foreach(var group in groups)group.Value.Visibility=group.Key==pair.Item2?ViewStates.Visible:ViewStates.Gone;}),136);
+        metricsView=ui.Text("帧率：--  网络往返：--",11,"#66758C");
+        metricsView.Visibility=ViewStates.Gone;
+        pane.Body.AddView(metricsView);
+        controls=ui.Column();
+        controls.SetPadding(ui.Dp(12),ui.Dp(6),ui.Dp(12),ui.Dp(10));
+        controls.AddView(ui.Text("控制中心",19));
+        controls.AddView(ui.Button(returnLabel,()=>EndPlayer("已返回列表",forceClose:true)));
+        Dictionary<string,LinearLayout> groups=new();
+        void SelectGroup(string name)
+        {
+            ReleaseControls();
+            foreach((string key,LinearLayout group) in groups)
+                group.Visibility=key==name?ViewStates.Visible:ViewStates.Gone;
+        }
+        ui.Actions(controls,ui.Button("画面 / 声音",()=>SelectGroup("media")),ui.Button("键盘 / 鼠标",()=>SelectGroup("input")));
+        ui.Actions(controls,ui.Button("手柄",()=>SelectGroup("gamepad")),ui.Button("设备",()=>SelectGroup("device")));
         foreach(string name in new[]{"media","input","gamepad","device"}){var panel=ui.Column();panel.Visibility=name=="media"?ViewStates.Visible:ViewStates.Gone;groups[name]=panel;controls.AddView(panel);}
         var devicePanel=groups["device"];address=ui.Field(devicePanel,"宿主地址",Intent?.GetStringExtra("address")??"");account=ui.Field(devicePanel,"原厂账号",Intent?.GetStringExtra("account")??"");
         if(tunnelMode){
@@ -184,17 +197,23 @@ public sealed partial class MainActivity : Activity
         groups["input"].AddView(keyboard);groups["input"].AddView(keys);groups["input"].AddView(pointerModeButton);groups["input"].AddView(clipPullButton);groups["input"].AddView(clipPushButton);groups["input"].AddView(clipImagePullButton);groups["input"].AddView(clipImagePushButton);groups["input"].AddView(clipSyncSwitch);groups["gamepad"].AddView(ui.Text("实体手柄自动接入；可按需开启屏幕手柄。",12,"#66758C"));groups["gamepad"].AddView(pad);
         keyMapping=new KeyMappingController(this,ui,picture,groups["input"],MappingInput,()=>CanSend,ReleaseControls,text=>status.Text=text,
             (dx,dy)=>session?.MappedMotion(dx,dy),MappingAction);
-        // 控制中心限定高度并独立滚动，不将视频挤到页面外，也不盖住SurfaceView。
-        centerScroll=new ScrollView(this);centerScroll.AddView(controls);root.AddView(centerScroll,new LinearLayout.LayoutParams(-1,ui.Dp(Resources?.Configuration?.Orientation==global::Android.Content.Res.Orientation.Landscape?160:280)));
-        keyBar=new ScrollView(this){Visibility=ViewStates.Gone};var keyPanel=ui.Column();keyPanel.SetPadding(ui.Dp(12),ui.Dp(6),ui.Dp(12),ui.Dp(6));var keyRow=ui.Grid(keyPanel,4);
+        pane.Body.AddView(controls);
+        keyBar=ui.Column();
+        keyBar.Visibility=ViewStates.Gone;
+        keyBar.SetPadding(ui.Dp(8),ui.Dp(6),ui.Dp(8),ui.Dp(6));
+        GridLayout keyRow=ui.Grid(keyBar,4);
         foreach(var pair in ClientUi.Keys){var key=ui.Button(pair.Label,()=>{});bool isModifier=pair.Scan is 29 or 42 or 54 or 56 or 58 or 57373 or 57400;stopHolding.Add(NativeUi.Hold(key,()=>SendKey("shortcut",pair.Scan,true,!isModifier),()=>SendKey("shortcut",pair.Scan,false),repeat:!isModifier));ui.Cell(keyRow,key,64);}
         foreach(var pair in new[]{("左键",1),("右键",2),("中键",3)}){var button=ui.Button(pair.Item1,()=>{});stopHolding.Add(NativeUi.Hold(button,()=>{if(CanSend) mappedMouse?.Set("shortcut",pair.Item2,true);},()=>mappedMouse?.Set("shortcut",pair.Item2,false)));ui.Cell(keyRow,button,64);}
         foreach(var pair in new[]{("滚↑",15),("滚↓",-15)})ui.Cell(keyRow,ui.Button(pair.Item1,()=>{if(CanSend)session?.MappedMotion(0,0,pair.Item2);}),64);
-        keyBar.AddView(keyPanel);root.AddView(keyBar,new LinearLayout.LayoutParams(-1,ui.Dp(170)));
-        ime=new ImeEditText(this){Alpha=.05f,FocusableInTouchMode=true};root.AddView(ime,new LinearLayout.LayoutParams(ui.Dp(2),ui.Dp(2)));SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);
+        pane.Body.AddView(keyBar);
+        ime=new ImeEditText(this){Alpha=.05f,FocusableInTouchMode=true};
+        picture.AddView(ime,new FrameLayout.LayoutParams(ui.Dp(2),ui.Dp(2)));
+        SetContentView(root);
+        Window?.SetSoftInputMode(SoftInput.AdjustResize);
         smallWindow=new SessionWindow(this,root,surface,ReleaseControls,small=>{
             pendingClipboardPullId=null;clipboardImages.Reset();
             if(session!=null)session.ViewOnly=small||viewOnly;
+            if(!small)pane.Layout(Resources!.Configuration!);
             handle?.SetActive(!small&&allowFeedback&&connected);
         },text=>status.Text=text);
         groups["media"].AddView(ui.Button("小窗观看",()=>smallWindow.Enter(connected&&session?.Submitted>0&&keyMapping?.IsEditing!=true)));
@@ -207,21 +226,21 @@ public sealed partial class MainActivity : Activity
         },p=>session?.Gamepad(unchecked((short)p.Buttons),(short)p.LeftX,(short)p.LeftY,(short)p.RightX,(short)p.RightY,(byte)p.LeftTrigger,(byte)p.RightTrigger),
             (key,down)=>{if(key.MouseButton!=0)mappedMouse.Set("pad",key.MouseButton,down);else SendKey("pad",(ushort)key.ScanCode,down);},
             (x,y,z)=>session?.MappedMotion(x,y,z));
-        menu.Click += (_, _) => { ReleaseControls();centerScroll.Visibility = centerScroll.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; };
+        menu.Click += (_, _) => { ReleaseControls();ShowControls(!pane.Expanded); };
         handle=new SessionHandle(this,ui,picture,groups["media"],keyMapping,()=>{
-            ReleaseControls();centerScroll.Visibility=ViewStates.Visible;
+            ReleaseControls();ShowControls(true);
         },ReleaseControls);
-        keyboard.Click += (_, _) => { ReleaseControls();ime.RequestFocus(); ((InputMethodManager?)GetSystemService(InputMethodService))?.ShowSoftInput(ime, ShowFlags.Implicit); centerScroll.Visibility = ViewStates.Gone; };
+        keyboard.Click += (_, _) => { ReleaseControls();ime.RequestFocus(); ((InputMethodManager?)GetSystemService(InputMethodService))?.ShowSoftInput(ime, ShowFlags.Implicit); ShowControls(false); };
         ime.TextCommitted = SendText; ime.DeleteRequested = () => _ = TapKey(14); ime.EnterRequested = () => _ = TapKey(28);
-        keys.Click += (_, _) => { ReleaseControls();virtualPad.Visibility=ViewStates.Gone;keyBar.Visibility = keyBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; centerScroll.Visibility = ViewStates.Gone; };
-        pad.Click += (_, _) => { ReleaseControls();keyBar.Visibility=ViewStates.Gone;virtualPad.Visibility = virtualPad.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; centerScroll.Visibility = ViewStates.Gone; };
+        keys.Click += (_, _) => { ReleaseControls();virtualPad.Visibility=ViewStates.Gone;ShowControls(false,keys:true); };
+        pad.Click += (_, _) => { ReleaseControls();keyBar.Visibility=ViewStates.Gone;virtualPad.Visibility = virtualPad.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible; ShowControls(false); };
         videoPointer=new VideoPointerController(this,ui,surface,picture,groups["input"],keyMapping,
             ()=>connected,()=>CanSend,ReleaseControls,text=>status.Text=text,PhysicalPointer,
             (dx,dy,flags,wheel)=>{
                 session?.MouseButton(4,(flags&8)!=0,true);session?.MouseButton(5,(flags&16)!=0,true);
                 session?.Mouse(dx,dy,(flags&1)!=0,(flags&2)!=0,(flags&4)!=0,wheel);
             },scale=>{zoom=scale;surface.ScaleX=surface.ScaleY=scale;});
-        resetZoom.Click += (_, _) => { ReleaseControls();zoom = 1; surface.ScaleX = surface.ScaleY = 1; surface.TranslationX = surface.TranslationY = 0; centerScroll.Visibility = ViewStates.Gone; };
+        resetZoom.Click += (_, _) => { ReleaseControls();zoom = 1; surface.ScaleX = surface.ScaleY = 1; surface.TranslationX = surface.TranslationY = 0; ShowControls(false); };
         connect.Click+=async (_,_)=>await BeginVideo(null);
         if(tunnelMode){
             routeButton=ui.Button("切换本次聚合路径",()=>{});
@@ -252,8 +271,14 @@ public sealed partial class MainActivity : Activity
                     })!.Show();
             };
         }
-        async Task BeginVideo(TunnelReconnect? transfer)
+        async Task BeginVideo(TunnelReconnect? transfer,bool initial=false)
         {
+            void Invalid(string error)
+            {
+                // 手填参数可以就地修正。自动打开的播放器没有可用会话时，将失败原因带回原页。
+                if(fromUnified&&(initial||transfer!=null))EndPlayer(error);
+                else status.Text=error;
+            }
             if (session != null || tunnelPreparation!=null) return;
             // 所有校验路径共用这一次提交的口令。即使地址或指纹无效也不在界面保留密码。
             string password=tunnelMode&&transfer==null?tunnelPassword?.Text??"":"";
@@ -264,8 +289,8 @@ public sealed partial class MainActivity : Activity
             if(lanTest!=null)username=lanAccount??"";
 #endif
             if (!TunnelSettings.TryAddress(address.Text,reverse,out var ip,tunnelMode)||(!reverse&&string.IsNullOrWhiteSpace(username)))
-            { status.Text = reverse?"聚合反向参数无效":tunnelMode?"请填写 IPv4 或 IPv6 ULA 网关和账号":"请填写 IPv4 地址和账号"; return; }
-            if (surface.Holder?.Surface is not { IsValid: true } target) { status.Text = "画面尚未准备好"; return; }
+            { Invalid(reverse?"聚合反向参数无效":tunnelMode?"请填写 IPv4 或 IPv6 ULA 网关和账号":"请填写 IPv4 地址和账号"); return; }
+            if (surface.Holder?.Surface is not { IsValid: true } target) { Invalid("画面尚未准备好"); return; }
             OriginalTunnelOptions? tunnelOptions=transfer?.Take();
             if(tunnelMode&&transfer==null){
                 using var preparation=new CancellationTokenSource();
@@ -276,7 +301,7 @@ public sealed partial class MainActivity : Activity
                     tunnelOptions=await LoadTunnelOptionsAsync(settings,password,preparation.Token);
                 }
                 catch(System.OperationCanceledException) when(preparation.IsCancellationRequested){return;}
-                catch(Exception error){if(!preparation.IsCancellationRequested)status.Text="聚合认证设置失败："+error.GetBaseException().Message;return;}
+                catch(Exception error){if(!preparation.IsCancellationRequested)Invalid("聚合认证设置失败："+error.GetBaseException().Message);return;}
                 finally{if(allowTurn!=null)allowTurn.Checked=false;tunnelPreparation=null;connect.Enabled=true;}
                 // 读取证书时用户可能已按断开、切换到后台或重建了画面。
                 if(preparation.IsCancellationRequested||IsFinishing||IsDestroyed||!target.IsValid||surface.Holder?.Surface!=target){
@@ -334,28 +359,31 @@ public sealed partial class MainActivity : Activity
                 {
                     if (!ReferenceEquals(session, current)) return;
                     if (current.TunnelPluginAvailable) _ = ConnectTunnelAuxiliaryPluginAsync(current);
-                    if (current.PortForwardAvailable && current.PortForward != null)
+                    // 统一入口保留了原有转发时，不能在另一台电脑上复用同一组监听端口。
+                    bool dedicated = fromUnified && Intent?.GetBooleanExtra("standaloneForward", false) == true;
+                    if (!dedicated && current.PortForwardAvailable && current.PortForward != null)
                     {
                         var rules = new PortForwardStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "port-forwards.json")).Load();
                         if (rules.Any(r => r.Enabled)) current.PortForward.ApplyRules(rules);
                     }
                 });
+            string ended="远控会话已结束";
             try { await Task.Run(async () => { VendorLoader.Initialize(Assets!, CacheDir!.AbsolutePath, FilesDir!.AbsolutePath); await current.RunAsync(ip, username); }); }
             catch (System.OperationCanceledException) when(!ReferenceEquals(session,current)) { }
             catch (Exception ex) {
 #if VD_TEST_PROFILE
                 if(current.LanTest)current.TraceLan(current.LanPhase,ex);
 #endif
-                if (ReferenceEquals(session, current)) status.Text = "连接结束：" + ex.GetBaseException().Message;
+                if (ReferenceEquals(session, current)) ended = "连接结束：" + ex.GetBaseException().Message;
             }
-            finally { if (ReferenceEquals(session, current)) StopSession(); }
+            finally { if (ReferenceEquals(session, current)) EndPlayer(ended); }
         }
-        disconnect.Click += (_, _) => { StopSession(); status.Text = "已断开"; };
+        disconnect.Click += (_, _) => EndPlayer("已断开");
 #if VD_TEST_PROFILE
         if(StartLanTest(()=>BeginVideo(null)))return;
         TryFormTest(connect,disconnect);
 #endif
-        if((!tunnelMode&&Intent?.GetBooleanExtra("automatic",false)==true)||(tunnelMode&&Intent?.GetBooleanExtra("autoConnectRelay",false)==true))surface.PostDelayed(()=>connect.PerformClick(),600);
+        if((!tunnelMode&&Intent?.GetBooleanExtra("automatic",false)==true)||(tunnelMode&&Intent?.GetBooleanExtra("autoConnectRelay",false)==true))surface.PostDelayed(()=>{if(!IsFinishing&&!IsDestroyed&&allowFeedback&&session==null)_=BeginVideo(null,initial:true);},600);
         else foreach(var group in groups)group.Value.Visibility=group.Key=="device"?ViewStates.Visible:ViewStates.Gone;
     }
 
@@ -390,6 +418,28 @@ public sealed partial class MainActivity : Activity
         } finally {if(bytes!=null)CryptographicOperations.ZeroMemory(bytes);CryptographicOperations.ZeroMemory(chunk);if(buffer.TryGetBuffer(out var memory))CryptographicOperations.ZeroMemory(memory.AsSpan());certificate?.Dispose();}
     }
 
+    private void ShowControls(bool open,bool keys=false)
+    {
+        controls.Visibility=open?ViewStates.Visible:ViewStates.Gone;
+        keyBar.Visibility=keys?ViewStates.Visible:ViewStates.Gone;
+        pane.Show(open||keys,resetScroll:keys||open);
+    }
+
+    // 切换传输路径只释放旧播放器。统一入口启动的最终会话才结束 Activity 并回到原列表。
+    private void EndPlayer(string reason,bool forceClose=false)
+    {
+        StopSession();
+        status.Text=reason;
+        if(IsFinishing||IsDestroyed)return;
+        if(fromUnified)
+        {
+            Intent result=new();
+            result.PutExtra("videoNotice",reason);
+            SetResult(Result.Ok,result);
+        }
+        if(fromUnified||forceClose)Finish();
+    }
+
     private void SetConnected(bool value)
     {
         if(routeButton!=null){
@@ -398,7 +448,7 @@ public sealed partial class MainActivity : Activity
             if(available)routeButton.Text=session!.TunnelPath+" · "+(session.ViaTurn?"重连切回直达":"重连切至授权中转");
         }
         connected = value;handle?.SetActive(value);if(!value)handle?.RestoreOrientation();
-        centerScroll.Visibility = value ? ViewStates.Gone : ViewStates.Visible;
+        ShowControls(!value);
         metricsView.Visibility = value ? ViewStates.Visible : ViewStates.Gone;
         menu.Visibility = ViewStates.Visible;
         if (!value) { keyBar.Visibility = ViewStates.Gone; virtualPad.Visibility = ViewStates.Gone; zoom = 1; surface.ScaleX = surface.ScaleY = 1; surface.TranslationX = surface.TranslationY = 0; }
@@ -439,8 +489,8 @@ public sealed partial class MainActivity : Activity
         if(videoPointer?.Capturing==true){ReleaseControls();return;}
         ReleaseControls();
         if(keyMapping?.IsEditing==true){keyMapping.CancelEdit();return;}
-        if(connected&&(centerScroll.Visibility==ViewStates.Visible||keyBar.Visibility==ViewStates.Visible||virtualPad.Visibility==ViewStates.Visible)){centerScroll.Visibility=keyBar.Visibility=virtualPad.Visibility=ViewStates.Gone;return;}
-        StopSession();Finish();
+        if(connected&&(pane.Expanded||virtualPad.Visibility==ViewStates.Visible)){ShowControls(false);virtualPad.Visibility=ViewStates.Gone;return;}
+        EndPlayer("已返回列表",forceClose:true);
     }
     private void ClearTunnelPassword()
     {
@@ -672,11 +722,7 @@ public sealed partial class MainActivity : Activity
         ReleaseControls();
         base.OnConfigurationChanged(next);
         zoom=1;surface.ScaleX=surface.ScaleY=1;surface.TranslationX=surface.TranslationY=0;
-        if(centerScroll.LayoutParameters is {} layout){
-            bool landscape=next.Orientation==global::Android.Content.Res.Orientation.Landscape;
-            layout.Height=new NativeUi(this).Dp(landscape?160:280);
-            centerScroll.LayoutParameters=layout;
-        }
+        if(smallWindow?.Active!=true)pane.Layout(next);
     }
     public override void OnWindowFocusChanged(bool hasFocus)
     {

@@ -31,12 +31,13 @@ public partial class NativeVideoWindow
     private void UpdateConnectionMode()
     {
         bool direct=IsDirectMode;
-        EncodingPanel.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
+        bool activeDirect=session?.Direct??direct;
+        EncodingPanel.Visibility=activeDirect?Visibility.Collapsed:Visibility.Visible;
         PluginFields.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
         DirectFields.Visibility=direct?Visibility.Visible:Visibility.Collapsed;
         TunnelFields.Visibility=IsTunnelMode?Visibility.Visible:Visibility.Collapsed;
-        PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
-        if(fileExpander!=null)fileExpander.Visibility=(fileClient?.Enabled==true||!direct)?Visibility.Visible:Visibility.Collapsed;
+        PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=activeDirect?Visibility.Collapsed:Visibility.Visible;
+        if(fileExpander!=null)fileExpander.Visibility=(fileClient?.Enabled==true||!activeDirect)?Visibility.Visible:Visibility.Collapsed;
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
         ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
     }
@@ -176,16 +177,6 @@ public partial class NativeVideoWindow
             if(playback!=null)SnapshotButton.IsEnabled=true;System.Windows.Automation.AutomationProperties.SetName(SnapshotImage,$"宿主截图 {image.PixelWidth}×{image.PixelHeight}"); }
         catch(Exception){FinishStillRequest("截图格式不可用，请重试");Status.Text="截图格式不可用";}
     }
-    // 卡片表示认证后的当前设备；媒体清理尚未结束时也应立即隐藏离线卡片。
-    private void SetDeviceConnected(bool connected)
-    {
-        RemoteDeviceCard.Visibility=connected?Visibility.Visible:Visibility.Collapsed;
-        DeviceCardColumn.Width=connected?new GridLength(1,GridUnitType.Star):new GridLength(0);
-        DeviceCardGap.Width=new GridLength(connected?24:0);
-    }
-    private void ShowWorkspace(){CancelPublicJoinPolling();HomePanel.Visibility=PublicRelayPanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text=activePublicHost.Length==0?"远控工作台":Title;}
-    private void HomeClick(object sender,RoutedEventArgs e){CancelPublicJoinPolling();annotations?.Leave();SetDrawer(false);HomePanel.Visibility=Visibility.Visible;PublicRelayPanel.Visibility=WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
-    private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
     private void CenterClick(object sender,RoutedEventArgs e){if(SmallWindow){RestoreWindow();return;}ShowWorkspace();SetDrawer(!drawerOpen);}
     private void SetDrawer(bool open){ReleaseInput();drawerOpen=open;Drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;ApplyZoom();}
     private void ToolClick(object sender,RoutedEventArgs e)
@@ -208,7 +199,8 @@ public partial class NativeVideoWindow
         if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
         string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
         string transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
-        ShowWorkspace();VideoContainer.Visibility=Visibility.Visible;UpdateLayout();
+        if(pages.Current!=ClientPage.Workspace)return;
+        VideoContainer.Visibility=Visibility.Visible;UpdateLayout();
         // 从折叠状态切入工作台时，必须等待顶层窗口完成布局并由 HwndHost 创建有效原生句柄后再初始化 D3D11 交换链。
         for(int wait=0;video.VideoHandle==0&&wait<3;wait++){await Dispatcher.Yield(DispatcherPriority.Render);UpdateLayout();}
         if(session==null||playback!=null||mediaPending)return;

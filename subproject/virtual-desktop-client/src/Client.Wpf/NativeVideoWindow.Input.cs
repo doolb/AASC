@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
 
@@ -16,7 +17,8 @@ public partial class NativeVideoWindow
 
     private void InputToggleClick(object sender,RoutedEventArgs e)
     {
-        if(InputToggle==null)return;ReleaseInput();inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;UpdateTextClipboardControls();SetStatus(inputEnabled?"输入已开启，Ctrl+Esc 关闭":"仅观看，已释放键鼠和手柄");
+        if(InputToggle==null)return;ReleaseInput();inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;UpdateTextClipboardControls();
+        if(sessionReady)SetStatus(inputEnabled?"输入已开启，Ctrl+Esc 关闭":"仅观看，已释放键鼠和手柄");
     }
     private void MouseModeClick(object sender,RoutedEventArgs e)
     {
@@ -54,14 +56,17 @@ public partial class NativeVideoWindow
         if(key==Key.Escape&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){ToggleInput();e.Handled=true;return;}
         // 纯控制区中的普通组合键交给远端，只有释放组合键由本地接管。
         if(inputEnabled&&session!=null&&TouchPad.IsKeyboardFocusWithin)return;
-        if(key==Key.F1){MessageBox.Show(this,"画面直接点击、双击、右键、拖拽、滚轮。\nCtrl+Esc：开关键鼠转发并释放输入\nF11：全屏；Alt+I：键鼠开关；Alt+1/2：绝对/相对模式\nAlt+T：主题；Ctrl+加/减/0：界面缩放\nAlt+C：连接/断开；Alt+W：唤醒；Alt+V：保存 MAC\n无视频时点击键鼠面板的控制区后输入。","操作帮助");e.Handled=true;return;}
+        if(key==Key.F1){MessageBox.Show(this,"画面直接点击、双击、右键、拖拽、滚轮。\nCtrl+Esc：开关键鼠转发并释放输入\nF11：全屏；Alt+I：键鼠开关；Alt+1/2：绝对/相对模式\nAlt+T：主题；Ctrl+加/减/0：界面缩放\n设备页可用 Alt+C 连接、Alt+W 唤醒、Alt+V 保存 MAC\n有连接时按 Alt+C 断开\n小窗可拖动，沿边缘缩放，双击、Esc 或 F11 还原\n无视频时点击键鼠面板的控制区后输入。","操作帮助");e.Handled=true;return;}
         if(key==Key.F11){FullscreenClick(this,new RoutedEventArgs());e.Handled=true;return;}
         if(Keyboard.Modifiers==ModifierKeys.Alt){
             Action? action=key switch {
                 Key.I=>ToggleInput,Key.T=>()=>ThemeClick(this,new RoutedEventArgs()),
                 Key.D1=>()=>SelectMouseMode(false),Key.D2=>()=>SelectMouseMode(true),
-                Key.C=>()=>{if(session==null)ConnectClick(this,new RoutedEventArgs());else DisconnectClick(this,new RoutedEventArgs());},
-                Key.W=>()=>WakeClick(this,new RoutedEventArgs()),Key.V=>()=>SaveMacClick(this,new RoutedEventArgs()),
+                // 当前页可能是公网或转发，不能让快捷键误用隐藏的设备地址或凭据。
+                Key.C when session!=null=>()=>DisconnectClick(this,new RoutedEventArgs()),
+                Key.C when pages.Current==ClientPage.Devices=>()=>ConnectClick(this,new RoutedEventArgs()),
+                Key.W when pages.Current==ClientPage.Devices=>()=>WakeClick(this,new RoutedEventArgs()),
+                Key.V when pages.Current==ClientPage.Devices=>()=>SaveMacClick(this,new RoutedEventArgs()),
                 Key.H=>()=>{HomeClick(this,new RoutedEventArgs());Address.Focus();},
                 Key.M=>()=>{HomeClick(this,new RoutedEventArgs());Mac.Focus();},
                 Key.S=>()=>SleepClick(this,new RoutedEventArgs()),Key.A=>()=>{AutoSleep.IsChecked=AutoSleep.IsChecked!=true;AutoSleepClick(this,new RoutedEventArgs());},_=>null};
@@ -77,6 +82,10 @@ public partial class NativeVideoWindow
     private void ToggleInput(){if(hostInputAllowed)InputToggle.IsChecked=!inputEnabled;}
     private void HandleInput(int message,nint wParam,nint lParam)
     {
+        if(SmallWindow){
+            if(message is 0x100 or 0x104 && (int)wParam is 27 or 122)RestoreWindow();
+            return;
+        }
         enhancementProbeInput?.Invoke(message,wParam,lParam);
         if(message is 0x100 or 0x104 && (int)wParam==0x78 && (GetKeyState(17)&0x8000)!=0 && (GetKeyState(18)&0x8000)!=0){ReleaseInput();_=StopEnhancementAsync();return;}
         if(message is 0x100 or 0x104&&immersive&&(int)wParam==27){ReleaseInput();return;}

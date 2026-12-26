@@ -1,5 +1,14 @@
 # 变更记录
 
+### 原生客户端 · 导航、横屏与小窗
+
+- ✅ [2026-12-26] WPF 和 Android 统一为“设备、公网、转发”。进入工作台后保留来源，主动断开、连接失败或远端关闭时恢复对应页面。手动切页后保留当前选择。
+  - 新增 `src/Shared/ClientNavigation.cs`、`NativeVideoWindow.Navigation.cs` 和 `UnifiedActivity.Navigation.cs`。调整 `NativeVideoWindow.xaml`、`NativeUi.cs` 及两端的设备、公网、账户与转发界面。公网卡片支持按名称、ID 或网关查找、仅看就绪、连接与仅转发，移除操作二次确认。设备快捷键只在对应页面发起本地操作。
+  - Android 用内嵌 `PortForwardPage.cs` 替代 `PortForwardActivity.cs`。独立转发在切页时保持，断开后按来源返回。转发和远控共存时避免同组规则重复监听。规则统计刷新只更新文本。
+- ✅ [2026-12-26] 横屏将状态、控制中心和工具移到视频右侧，竖屏恢复下方入口。WPF 的 `NativeVideoWindow.Small.cs`、`D3D11VideoHost.cs` 支持无边框观看和本地拖动、缩放及还原。Android 的 `SessionPane.cs`、`MainActivity.cs`、`UnifiedActivity.Video.cs` 和 `SessionWindow.cs` 复用视频表面，画中画只保留画面。
+  - 更新 `NavigationChecks.cs`、Android 独立验收探针与 `scripts/test-android-*.cjs`，同步[设计](design/unified-ui.md)、[伪代码](spec/unified-ui.md)、[使用说明](usage.md)及 Linux 宿主接入说明。
+  - `npm test` 和 `npm run test:ui` 通过。WPF 在隔离 Wine 中验证横竖布局、小窗命中及五次本机插件连接。验证 596 项 WPF 发布清单和压缩包。Android arm64 Release 与独立验证包均构建通过。Release 保留原包名、版本和签名证书，校验启动注册与 APK 对齐。未部署，Note8 未满足空闲条件，没有安装。实机检查与环境界限见[本轮自测](self-test.md)。
+
 ### 仅端口转发
 
 - ✅ [2026-12-26] WPF 与 Android 新增独立局域网入口，可使用离线证书或已绑定目录账号访问 Linux 宿主。
