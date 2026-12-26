@@ -34,9 +34,10 @@ function makeCert(dir, name, san = 'IP:127.0.0.1') {
   return { key, cert, fp };
 }
 
-function connectWs(url, ca, identity) {
+function connectWs(url, ca, identity, headers = {}) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, {
+      headers,
       ca: fs.readFileSync(ca),
       cert: fs.readFileSync(identity.cert),
       key: fs.readFileSync(identity.key),
@@ -50,11 +51,13 @@ function connectWs(url, ca, identity) {
 function rpc(ws, message) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('rpc_timeout')), 5000);
+    const closed = () => { clearTimeout(timer); reject(new Error('closed')); };
     ws.once('message', buf => {
+      ws.off('close', closed);
       clearTimeout(timer);
       resolve(JSON.parse(buf.toString('utf8')));
     });
-    ws.once('close', () => { clearTimeout(timer); reject(new Error('closed')); });
+    ws.once('close', closed);
     ws.send(JSON.stringify(message));
   });
 }
@@ -387,7 +390,7 @@ test('管理员角色、邀请注册与 APK 管理接口权限隔离', async t =
   assert.equal(replayRes.error, 'invite_invalid');
 
   // 6. 新普通用户连接 /devices：isAdmin=false，调用管理员接口一律 forbidden
-  const guestWs = await connectWs(`${baseUrl}/devices`, srvCert.cert, guestPhone);
+  let guestWs = await connectWs(`${baseUrl}/devices`, srvCert.cert, guestPhone, { "X-VD-Version": "0.4.1" });
   t.after(() => guestWs.terminate());
   const guestProfile = await rpc(guestWs, { type: 'account.profile', id: 'gp1' });
   assert.equal(guestProfile.data.isAdmin, false);
@@ -404,6 +407,18 @@ test('管理员角色、邀请注册与 APK 管理接口权限隔离', async t =
   assert.equal(guestEntry.deviceCount, 1);
   assert.equal(guestEntry.onlineCount, 1);
 
+  // 只对隔离目录中的测试证书操作。踢下线可重连，吊销后相同证书必须被拒绝。
+  const row = listRes.data.devices.find(d => d.id === guestPhone.fp);
+  assert.equal(row.version, '0.4.1');
+  assert.equal(row.online, true);
+  assert.ok(row.lastSeen > 0);
+  const kick = { type: 'admin.device.kick', id: 'kick', deviceId: guestPhone.fp };
+  assert.equal((await rpc(guestWs, kick)).error, 'forbidden');
+  assert.equal((await rpc(adminWs, { ...kick, deviceId: adminPhone.fp })).error, 'forbidden');
+  const kicked = new Promise(resolve => guestWs.once('close', resolve));
+  assert.equal((await rpc(adminWs, kick)).type, 'device.result');
+  await kicked;
+  guestWs = await connectWs(`${baseUrl}/devices`, srvCert.cert, guestPhone);
   const disableAdminTry = await rpc(adminWs, { type: 'admin.account.setEnabled', id: 'da1', account: 'boss2', enabled: false });
   assert.equal(disableAdminTry.type, 'device.error');
   assert.equal(disableAdminTry.error, 'forbidden');
@@ -413,4 +428,23 @@ test('管理员角色、邀请注册与 APK 管理接口权限隔离', async t =
   assert.equal(disableGuest.type, 'device.result');
   assert.equal(disableGuest.data.enabled, false);
   await guestClosed;
+  await rpc(adminWs, { type: 'admin.account.setEnabled', id: 'enable', account: 'guest1', enabled: true });
+  guestWs = await connectWs(`${baseUrl}/devices`, srvCert.cert, guestPhone);
+  const revoked = new Promise(resolve => guestWs.once('close', resolve));
+  assert.equal((await rpc(adminWs, { ...kick, type: 'admin.device.revoke' })).type, 'device.result');
+  await revoked;
+  const persisted = new Directory(dataFile, rootAdmin.fp);
+  await persisted.load();
+  assert.ok(persisted.revoked.has(guestPhone.fp));
+  await assert.rejects(() => persisted.register({ deviceId: guestPhone.fp, role: 'controller', name: 'again' }), /forbidden/);
+  await assert.rejects(() => connectWs(`${baseUrl}/enroll`, srvCert.cert, guestPhone));
+  const health = await new Promise((resolve, reject) => {
+    require('node:https').get(`https://127.0.0.1:${server.address.port}/healthz`, { ca: fs.readFileSync(srvCert.cert), agent: false }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve([res.statusCode, body]));
+    }).on('error', reject);
+  });
+  assert.deepEqual(health, [200, '{"ok":true}']);
+  await assert.rejects(() => connectWs(`${baseUrl}/devices`, srvCert.cert, guestPhone));
 });

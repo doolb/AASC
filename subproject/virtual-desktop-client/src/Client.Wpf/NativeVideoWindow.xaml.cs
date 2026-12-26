@@ -14,7 +14,7 @@ namespace VirtualDesktopClient;
 
 public partial class NativeVideoWindow : Window
 {
-    private readonly D3D11VideoHost video=new();
+    private D3D11VideoHost video=new();
     private readonly DispatcherTimer poll=new(){Interval=TimeSpan.FromMilliseconds(16)};
     private readonly HashSet<int> held=[];
     private RemoteSession? session;
@@ -106,10 +106,30 @@ public partial class NativeVideoWindow : Window
         int attempt=++generation;Interlocked.Exchange(ref audioBytes,0);
         try {
             session=handoff==null?CreateRemoteSession(address):new DirectRemoteSession(handoff.Take());var current=session;
+            if(current is DirectRemoteSession {PublicHost.Length:>0} target)
+            {
+                ShowPublicTarget(target.PublicHost,"连接中");
+                PublicCancel.Visibility=Visibility.Visible;
+                SnapshotImage.Source=null;
+                VideoContainer.Visibility=Visibility.Hidden;
+                // HWND 可能保留上一台机器最后一次呈现的内容。旧播放器已在断开时释放，
+                // 新公网会话使用独立的子窗口，保留原输入、文本及缩放回调。
+                var previous=video;
+                video=new D3D11VideoHost
+                {
+                    InputMessage=previous.InputMessage,TextInput=previous.TextInput,ZoomGesture=previous.ZoomGesture
+                };
+                VideoContainer.Child=video;
+                previous.Dispose();
+            }
             current.Video=bytes=>{if(ReferenceEquals(session,current))playback?.Feed(bytes);};
             current.Sample=sample=>{if(ReferenceEquals(session,current))playback?.FeedSample(sample);};
             current.Audio=bytes=>{if(!ReferenceEquals(session,current))return;Interlocked.Add(ref audioBytes,bytes.Length);var output=sound;if(output!=null){var copy=bytes.ToArray();output.AddSamples(copy,0,copy.Length);}};
-            current.Status=text=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))Status.Text=text;});
+            current.Status=text=>Dispatcher.BeginInvoke(()=>{
+                if(!ReferenceEquals(session,current))return;
+                Status.Text=activePublicHost.Length==0?text:$"{activePublicHost} · {text}";
+                if(connecting&&activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
+            });
             current.Feedback=(a,b)=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current)&&AllowInput&&padConnected&&enableRumble&&padRouter?.Desktop==false){GamepadInput.Vibrate(a,b);rumbleUntil=Environment.TickCount64+150;}});
             current.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
             current.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))ShowSnapshot(copy);});};
@@ -118,19 +138,21 @@ public partial class NativeVideoWindow : Window
             string connectHost=reverseRelayMode?address.ToString():addressText;
             await current.ConnectAsync(connectHost,port,connectCredential,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(session,current))return;
-            sessionReady=true;BindFiles((current as PluginRemoteSession)?.Files);syncSessionHandle?.Invoke();OnMessage(current.Capabilities);Token.Clear();credential="";SaveDevice();
-            RememberTarget(connectHost,port);cancelConnect.Visibility=Visibility.Collapsed;
+            sessionReady=true;BindFiles((current as PluginRemoteSession)?.Files);syncSessionHandle?.Invoke();OnMessage(current.Capabilities);Token.Clear();credential="";
+            // 反向隧道的回环地址只是本地代理，不能写入局域网设备历史。
+            if(activePublicHost.Length==0){SaveDevice();RememberTarget(connectHost,port);}
+            cancelConnect.Visibility=Visibility.Collapsed;
             if(current.Direct&&!tunnelMode)_=ConnectAuxiliaryPluginAsync(connectHost,port is >=1024 and <=65535?port:38960,connectCredential,attempt);
             else if(current is DirectRemoteSession directTunnel&&tunnelMode) {
                 if(directTunnel.TunnelPluginAvailable)_=ConnectTunnelAuxiliaryPluginAsync(directTunnel,attempt);
                 if(directTunnel.PortForwardAvailable)BindSessionPortForward(directTunnel.PortForward);
             }
-            ConnectionBadge.Text="已连接";DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
+            ShowPublicTarget(activePublicHost,"已连接");DisconnectButton.IsEnabled=true;SetDeviceConnected(true);ShowWorkspace();
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
             if(automatic||current.Direct)await StartVideoAsync();
         }catch(Exception ex){if(attempt!=generation)return;WriteProbe(false,ex.ToString());await DisconnectAsync("连接失败："+ex.GetBaseException().Message);if(probeReport!=null)Close();}
-        finally{connecting=false;ConnectButton.IsEnabled=session==null&&!disconnecting;}
+        finally{PublicCancel.Visibility=Visibility.Collapsed;connecting=false;ConnectButton.IsEnabled=session==null&&!disconnecting;}
     }
 
     private void Fail(Exception error,int expected=-1)=>Dispatcher.BeginInvoke(async()=>{
@@ -155,7 +177,7 @@ public partial class NativeVideoWindow : Window
         cancelConnect.Visibility=Visibility.Collapsed;
         deviceList?.Disconnect();renderDevices?.Invoke();
         bool failed=finalStatus.StartsWith("播放失败",StringComparison.Ordinal)||finalStatus.StartsWith("连接失败",StringComparison.Ordinal);
-        if(session?.Direct==true)VideoDiagnosticLog.Note($"WPF 断开 · {(failed?"失败":"正常")}");
+        if(session is DirectRemoteSession ending)ending.TraceStage($"WPF 断开 · {(failed?"失败":"正常")}");
         Task<bool>? saved=null;
         if(session is DirectRemoteSession original){
             var snapshot=ReadVideo(original,playback);
@@ -165,15 +187,15 @@ public partial class NativeVideoWindow : Window
                 _ when failed=>VideoEvent.Failed,
                 _=>VideoEvent.Disconnected
             };
-            saved=VideoDiagnosticLog.WriteAsync(kind,snapshot);
+            saved=VideoDiagnosticLog.WriteAsync(kind,snapshot,target:original.DiagnosticTag+" ");
         }
         BindMediaRoute(default);TunnelRoute.Visibility=Visibility.Collapsed;
-        SnapshotImage.Source=null;ClearTextInputBox();
+        ResetStillMode();SnapshotImage.Source=null;ClearTextInputBox();
         foreach(var item in metricCards.Values){item.Value.Text="--";item.Bar.Value=0;item.Detail.Text="等待数据";}
         SetDeviceConnected(false);
         videoOptions.Reset();RenderVideoOptions();EncodingNotice.Text="等待宿主配置；旧宿主需升级才能设置";EncodingStats.Text="尚未收到当前编码统计";
         ReleaseInput();pointerMotion.Reset(true);mappingPanel?.MouseVisibility(false);sessionReady=false;syncSessionHandle?.Invoke();credential="";Token.Clear();StunSettings.IsEnabled=false;StunNotice.Text="等待支持 STUN 配置的宿主";
-        auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();BindSessionPortForward(null);clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;lastWrittenLocalClipboardSeq=0;ClearTextInputBox();UpdateTextClipboardControls();
+        publicSnapshotSupported=false;auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();BindSessionPortForward(null);clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;lastWrittenLocalClipboardSeq=0;ClearTextInputBox();UpdateTextClipboardControls();
         generation++;
         finalStatus=securityClient?.FinalNotice??finalStatus;securityClient?.Bind(default);
         displayClient?.Bind(false);annotations?.Bind(false);var current=session;session=null;BindFiles(null);quick.Reset(false);ControllerStatus.Text=AssistanceStatus.Text="";
@@ -185,7 +207,8 @@ public partial class NativeVideoWindow : Window
         AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
         UpdateConnectionMode();
         // 失败路径清理资源后仍保留具体原因；仅手动断开使用默认文字。
-        ConnectionBadge.Text="未连接";SetStatus(finalStatus);
+        if(activePublicHost.Length>0)finalStatus+=$" · {activePublicHost}";
+        ShowPublicTarget("","未连接");SetStatus(finalStatus);
         Metrics.Text="已断开";
         VideoPlaceholder.Text=failed?finalStatus:"已断开连接，请返回设备重新连接";
         if(saved!=null && failed)
@@ -219,9 +242,16 @@ public partial class NativeVideoWindow : Window
         TickPortForwardMetrics();
         if(session==null||!sessionReady)return;
         PollPeripherals();
-        DeviceConnection.Text=$"手柄 {(padConnected?"已连接":"未检测到")} · 声音 {(soundOutput!=null?"播放中":"静音")} · 键鼠 {(inputEnabled?"已开启":"已关闭")}";
+        DeviceConnection.Text=$"手柄 {(padConnected?"已连接":"未检测到")} · 声音 {(soundOutput!=null?"播放中":"静音")} · 键鼠 {(StillPanel.Visibility==Visibility.Visible?"已暂停":inputEnabled?"已开启":"已关闭")}";
         if(playback==null)return;
+        bool offerStill=UpdateStillAvailability();
         if(playback.Startup.Expired() is {} reason){
+            if(offerStill && session is DirectRemoteSession stalled)
+            {
+                _=VideoDiagnosticLog.WriteAsync(VideoEvent.NoData,ReadVideo(stalled,playback),target:stalled.DiagnosticTag+" ");
+                if(StillPanel.Visibility!=Visibility.Visible)EnterStillMode("40 秒内未收到视频。辅助通道可用，点击下方按钮查看静态截图。");
+                return;
+            }
             var current=session;
             if(current.Direct||probeReport!=null){Fail(new TimeoutException(reason),generation);return;}
             ReleaseInput();VideoStopButton.IsEnabled=false;
@@ -247,9 +277,9 @@ public partial class NativeVideoWindow : Window
             if(session is DirectRemoteSession original){
                 var snapshot=ReadVideo(original,playback);
                 Metrics.Text+=Environment.NewLine+snapshot.Summary;
-                if(!loggedPresentation){
+                if(!loggedPresentation && (StillPanel.Visibility!=Visibility.Visible || snapshot.Presented>0)){
                     loggedPresentation=snapshot.Presented>0;
-                    _=VideoDiagnosticLog.WriteAsync(loggedPresentation?VideoEvent.Presented:VideoEvent.Waiting,snapshot);
+                    _=VideoDiagnosticLog.WriteAsync(loggedPresentation?VideoEvent.Presented:VideoEvent.Waiting,snapshot,target:original.DiagnosticTag+" ");
                 }
             }
         }

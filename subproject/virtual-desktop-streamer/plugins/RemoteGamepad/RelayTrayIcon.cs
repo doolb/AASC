@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using VirtualDesktopClient.Shared;
 using System.Threading;
 #if NET471
 using System.Drawing;
@@ -70,6 +71,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     try { onOpenDashboard(); }
                     catch { }
                 };
+                var update = new ToolStripMenuItem("发现新版宿主 · 下载 ZIP") { Visible = false };
+                update.Click += (_, _) =>
+                {
+                    try { Process.Start(new ProcessStartInfo(DesktopUpdates.Root + DesktopUpdates.StreamerFile) { UseShellExecute = true }); }
+                    catch (Exception) { MessageBox.Show("无法打开默认浏览器"); }
+                };
+                menu.Items.Add(update);
                 menu.Items.Add(bindItem);
                 menu.Items.Add(statusItem);
                 menu.Items.Add(new ToolStripSeparator());
@@ -96,6 +104,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     catch { }
                 };
 
+                // 在托盘消息循环就绪后检查一次，网络故障不阻塞宿主启动。
+                using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+                timer.Tick += async (_, _) =>
+                {
+                    timer.Stop();
+                    if (!await DesktopUpdates.CheckAsync(streamer: true) || update.IsDisposed || notifyIcon == null) return;
+                    update.Visible = true;
+                    notifyIcon.ShowBalloonTip(5000, "发现新版宿主", "右键托盘图标下载升级包", ToolTipIcon.Info);
+                };
+                timer.Start();
                 appContext = new ApplicationContext();
                 ready.Set();
                 Application.Run(appContext);

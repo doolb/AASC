@@ -43,6 +43,9 @@ internal sealed class ClipboardImageTransfer
         int bytes=expected;expected=0;
         return (requested||subscribed)&&Environment.TickCount64<=frameUntil&&bytes==data.Length&&ValidHeader(data);
     }
+    // 与宿主 DecodePngToDib 的 IHDR 限制保持一致。其他合法 PNG 需由 WPF 转码。
+    internal static bool HostCompatible(ReadOnlySpan<byte> png)=>ValidHeader(png)&&
+        png[24]==8 && png[25] is 0 or 2 or 3 or 4 or 6 && png[26]==0 && png[27]==0 && png[28]==0;
     internal static bool ValidHeader(ReadOnlySpan<byte> png)
     {
         if(png.Length is <33 or >Limit||!png[..8].SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})||

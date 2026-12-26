@@ -19,6 +19,10 @@ namespace VirtualDesktopClient.Shared;
 internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerprint,X509Certificate2 Certificate,Uri? Relay,string RelayFingerprint,string HostId,string StunServer,bool ReverseRelay=false)
 {
     // 仅报告阶段和候选种类，不向日志暴露地址、凭证或信令正文。
+    internal string HostName {get;init;}="";
+    internal string AttemptId {get;init;}=Guid.NewGuid().ToString("N")[..8];
+    internal string TargetTag=>RelayDevice.TargetTag(HostName,HostId)+" session="+AttemptId;
+    internal bool RetryDirect {get;init;}
     internal bool AllowTurn {get;init;}
     internal bool RequireTurn {get;init;}
     internal bool EnableForward {get;init;}=true;
@@ -175,6 +179,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     {
         if(options.RequireTurn&&(!options.AllowTurn||!options.ReverseRelay||options.Relay==null))
             throw new ArgumentException("仅反向连接可选择授权中转");
+        bool retry=options.RetryDirect && options.ReverseRelay && !options.AllowTurn;
         Attempt current=options.RequireTurn?Attempt.Turn:Attempt.Direct;
         while(true){
             cancel.ThrowIfCancellationRequested();
@@ -183,6 +188,13 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                 await session.StartAsync();
                 if(Interlocked.CompareExchange(ref session.phase,1,0)!=0)throw session.startupFailure??new IOException("聚合会话已结束");
                 return session;
+            } catch(IceTimeout) when(retry&&!cancel.IsCancellationRequested&&session.answered.Task.IsCompletedSuccessfully&&!session.connected.Task.IsCompletedSuccessfully){
+                // 只重建一次尚未建立的直达连接，重新收集 UDP 映射，不改变目标或中转授权。
+                retry=false;
+                await session.DisposeAsync();
+                options.Diagnostic?.Invoke("ICE direct retry");
+                options.Progress?.Invoke("直达未连通，正在重试同一台电脑（2/2）");
+                await Task.Delay(800,cancel);
             } catch(IceTimeout) when(!cancel.IsCancellationRequested&&session.CanFallback){
                 current=current==Attempt.Direct?Attempt.Turn:Attempt.Tcp;
                 await session.DisposeAsync();
@@ -193,6 +205,8 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             } catch {await session.DisposeAsync();throw;}
         }
     }
+
+    private int IceWaitSeconds=>CanFallback?6:options.RetryDirect&&!options.AllowTurn?7:14;
 
     private bool CanFallback=>options.ReverseRelay&&options.AllowTurn&&
         (attempt==Attempt.Direct||(attempt==Attempt.Turn&&tcpFallback));
@@ -212,6 +226,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
         }
         config.X_BindAddress=await MediaSourceAddress.ChooseAsync(routeTarget.DnsSafeHost,routeTarget.Port,cancel,endpoint);
         peer=new RTCPeerConnection(config);
+        peer.oniceconnectionstatechange+=state=>options.Diagnostic?.Invoke("ICE check "+state);
         peer.onicecandidate+=candidate=>{
             if(candidate==null || stop.IsCancellationRequested)return;
             if(localIce.Count>=128){Fail(new IOException("UDP 聚合候选地址过多"));return;}
@@ -233,7 +248,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                     if(Interlocked.Exchange(ref disrupted,1)==0)options.Progress?.Invoke("聚合链路暂时中断，正在检查连接");
                     break;
                 case RTCPeerConnectionState.failed:
-                    if(Volatile.Read(ref phase)==0 && attempt==Attempt.Direct && CanFallback && answered.Task.IsCompletedSuccessfully)
+                    if(Volatile.Read(ref phase)==0 && attempt==Attempt.Direct && (CanFallback || options.RetryDirect) && answered.Task.IsCompletedSuccessfully)
                         Fail(new IceTimeout("直达 ICE 协商失败"));
                     else
                         Fail(new IOException("UDP 聚合连接已断开"));
@@ -267,6 +282,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
     {
         ReportStage(options.ReverseRelay?"反向路由配对":"连接网关");
         if(options.ReverseRelay){
+            options.Diagnostic?.Invoke("OriginalTunnelOptions.HostId · route.open");
             reverseStream=await RelayWebSocketStream.ConnectAsync(options.Relay!,options.RelayFingerprint,options.Certificate,options.HostId,cancel);
             int taken=0;
             var handler=new SocketsHttpHandler{UseProxy=false,ConnectCallback=(_,_)=>{
@@ -279,6 +295,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             ReportStage("验证网关");
             reverseHttp=new HttpMessageInvoker(handler,true);
             await signal.ConnectAsync(options.Gateway,reverseHttp,cancel);
+            options.Diagnostic?.Invoke("route.open · gateway TLS verified");
         } else await signal.ConnectAsync(options.Gateway,cancel);
         ReportStage("等待网关挑战");
         using(var first=await ReceiveSignal(cancel)) {
@@ -325,9 +342,10 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
             await answered.Task.WaitAsync(TimeSpan.FromSeconds(10),cancel);
             // 只有完成内外层认证、收到合法应答之后的 ICE 超时允许切换。认证与首数据异常按原错误返回。
             ReportStage("ICE 候选协商");
-            try {await connected.Task.WaitAsync(TimeSpan.FromSeconds(CanFallback?6:14),cancel);}
+            try {await connected.Task.WaitAsync(TimeSpan.FromSeconds(IceWaitSeconds),cancel);}
             catch(TimeoutException) when(!stop.IsCancellationRequested){
-                throw new IceTimeout(attempt==Attempt.Direct?"直达 ICE 协商超时":"授权中转 ICE 超时，请检查网络、有效期和服务配额");
+                options.Diagnostic?.Invoke($"ICE timeout · {attempt} · AllowTurnFallback={options.AllowTurn}");
+                throw new IceTimeout(attempt==Attempt.Direct?"直达 ICE 协商超时，请检查双方 UDP 网络或勾选允许中转后重试":"授权中转 ICE 超时，请检查网络、有效期和服务配额");
             }
             if(attempt!=Attempt.Direct&&!Relayed)throw new IOException("未选中所需的 TURN 中转，已停止连接");
             options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel} · path={IcePathCode}");
@@ -609,7 +627,7 @@ internal sealed class OriginalTunnelClient : IAsyncDisposable
                     BinaryPrimitives.WriteInt32LittleEndian(silencePacket.AsSpan(0,4),1920);
                 }
                 await foreach(var frame in state.Inbound.Reader.ReadAllAsync(tcpCancel.Token)){
-                    if(frame[0]==1 && frame.Length==1){client.Client.Shutdown(SocketShutdown.Send);return;}
+                    if(frame[0]==1 && frame.Length==1){options.Diagnostic?.Invoke($"远端 FIN · {state.Name}");client.Client.Shutdown(SocketShutdown.Send);return;}
                     if(useAudioOpus && frame[0]==6 && frame.Length>1){
                         AudioNetworkBytes?.Invoke(frame.Length-1);
                         int samples=opusDecoder!.Decode(frame.AsSpan(1),pcmShorts!,960,false);

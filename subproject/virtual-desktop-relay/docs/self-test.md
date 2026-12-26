@@ -154,3 +154,13 @@
 | npm run test:udp:original-switch | 已通过中转建立通道后断开隔离客户端的信令，开放直接 UDP 路径。收到故障事件，释放旧连接，同身份重连直达，双向计数 284 和 289 |
 
 成功路径均通过回环发现、hello、四路各 32769 字节随机数据及半关闭。补测的解析器拒绝过期凭证。初次混合 ICE 候选未完成协商，TCP 固定端口与插件监听有冲突风险，调整为分次协商及中转使用独立端口后通过。媒体端使用假原厂服务，实际视频、声音、实体输入、真实异网、长时续期及第三方安全评审仍待验。
+
+## 2026-12-26 设备运维与健康检查
+
+npm test 通过 26 项。隔离证书测试覆盖越权拒绝、踢出重连、吊销持久化、拒绝原证书再注册及健康检查。arch0 完整插件互通含 1 MiB PNG 双向校验通过。四个单元通过 systemd-analyze verify。
+
+见[执行记录](task/20261226_公网远控与运维.md)和[实现规格](spec/public-desktop-operations.md)。
+
+在子项目运行 `npm test` 和 `dotnet run --project tests/StunInterop -- --input-cap-test`。Linux 先构建相邻的 BrowserMedia Release，在安装 ws 且支持 unshare 的隔离环境运行 `npm run test:udp:original-plugin`。检查旧入口和 --plugin-tunnel-test 都执行，最后必须出现 1 MiB 图片往返成功。不要把普通桥接用例的通过当成图片验证。
+
+反向路由中的控制端没有目录连接时，配对前离线、配对后在线、撤销后离线。修复前中间断言失败，修复后通过，26 项 Relay 测试和 Linux 插件互通复测通过。

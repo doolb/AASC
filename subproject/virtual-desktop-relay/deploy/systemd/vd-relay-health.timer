@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically check the local Virtual Desktop relay
+PartOf=vd-relay.service
+After=vd-relay.service
+
+[Timer]
+OnActiveSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=vd-relay.service

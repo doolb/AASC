@@ -4,7 +4,44 @@ using System.Net.WebSockets;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using VirtualDesktopClient.Shared;
+using VirtualDesktopClient.Media;
 
+if(args.SequenceEqual(new[]{"--public-target"})){
+    var a=new RelayDevice(new string('a',64),"Deck","host",true,null);
+    var b=a with {Id="71cbcae8"+new string('b',56),Name="DESKTOP-1I50TLH"};
+    RelayDevice[] rows=[a,b];
+    if(RelayDevice.SelectionIndex(rows,b.Id)!=1 || RelayDevice.SelectionIndex([b,a],b.Id)!=0 ||
+       RelayDevice.SelectionIndex([a],b.Id)!=0 || RelayDevice.SelectionIndex([],b.Id)!=-1 ||
+       RelayDevice.SelectionIndex(rows,null)!=0)throw new Exception("公网选择未跟随设备 ID");
+    string tag=RelayDevice.TargetTag(b.Name+"\r\n",b.Id);
+    if(!tag.Contains("hostId=71cbcae8")||tag.Contains(b.Name)||tag.Contains('\n')||tag.Contains(b.Id))
+        throw new Exception("公网目标日志未脱敏");
+    using var encNative=JsonDocument.Parse("""{"lastEncoder":"native","fallbackReason":""}""");
+    using var encUnknown=JsonDocument.Parse("""{"lastEncoder":"other","fallbackReason":"arbitrary raw text"}""");
+    if(VideoDiagnostic.EncoderSummary(encNative.RootElement)!="lastEncoder=native fallback=False" ||
+       VideoDiagnostic.EncoderSummary(encUnknown.RootElement)!="lastEncoder=unknown fallback=True")
+        throw new Exception("宿主编码器诊断未限制输出字段");
+    var header=new byte[33];
+    Convert.FromHexString("89504E470D0A1A0A0000000D4948445200000001000000010806000000").CopyTo(header,0);
+    if(!ClipboardImageTransfer.HostCompatible(header))throw new Exception("8-bit PNG");
+    header[24]=16;
+    if(ClipboardImageTransfer.HostCompatible(header))throw new Exception("16-bit PNG");
+    header[24]=8;header[28]=1;
+    if(ClipboardImageTransfer.HostCompatible(header))throw new Exception("interlaced PNG");
+    if(!VideoStartup.CanOfferStill(true,true,0,false) || VideoStartup.CanOfferStill(true,true,1,false)
+        || VideoStartup.CanOfferStill(false,true,0,false) || VideoStartup.CanOfferStill(true,false,0,false)
+        || VideoStartup.CanOfferStill(true,true,0,true) || VideoStartup.CanOfferStill(true,true,null,false))
+        throw new Exception("静态截图入口未隔离");
+    var reported=JsonSerializer.Deserialize<RelayDevice>("""{"Id":"12345678","Name":"PC","Role":"host","Online":true,"Version":"0.4","LastSeen":1000}""")!;
+    if(!reported.Display.Contains("0.4")||!reported.Display.Contains("1970"))throw new Exception("设备状态缺失");
+    const string json="""{"entries":{"virtual-desktop-client-android-arm64.apk":{"versionCode":5,"bytes":100,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"https://invalid.example"}}}""";
+    if(!DesktopUpdates.Newer(json,4) || DesktopUpdates.Newer(json,5) || DesktopUpdates.Newer("{}",4))
+        throw new Exception("版本比较失败");
+    const string windows="""{"generatedAt":"2099-01-01T00:00:00Z","entries":{"virtual-desktop-client-wpf-win-x64.zip":{"bytes":10,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"client/wpf-win-x64/Client.Wpf.dll":{"bytes":11,"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}""";
+    if(!DesktopUpdates.Newer(windows)||DesktopUpdates.Newer(windows.Replace("2099","2000"))||DesktopUpdates.Newer(windows,0,true))
+        throw new Exception("Windows 清单未正确区分构建和平台");
+    Console.WriteLine("public target OK");return;
+}
 if(args.SequenceEqual(new[]{"--security-client"})){
     await SessionSecurityChecks.Interop();return;
 }

@@ -4,6 +4,7 @@
     <AssemblyName>Aasc.Streamer.Plugin.RemoteGamepad</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../virtual-desktop-client/src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../../src/Media/DirectVideoPacket.cs" Link="DirectVideoPacket.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/MediaRelayInfo.cs" Link="MediaRelayInfo.cs" />
@@ -17,6 +18,7 @@
     <InternalsVisibleTo Include="OriginalPluginInterop" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net471'">
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />

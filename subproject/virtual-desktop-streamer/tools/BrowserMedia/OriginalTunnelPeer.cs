@@ -394,7 +394,8 @@ internal sealed class OriginalTunnelPeer : IDisposable
                 chunk[..take].CopyTo(header.AsSpan(headerPos));
                 headerPos+=take;chunk=chunk[take..];
                 if(headerPos<4)return output;
-                int total=BinaryPrimitives.ReadInt32LittleEndian(header);
+                // Input 由 NetworkBinaryReader 读取，长度是大端。音频单独使用本机 PCM 格式。
+                int total=BinaryPrimitives.ReadInt32BigEndian(header);
                 if(total<=0 || total>MaxRecognizedTotalBytes){
                     output.Add(WrapData(header));
                     stage=2;
@@ -407,7 +408,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
                 remainingDiscard=total-forwarded;
                 var rewritten=new byte[5];
                 rewritten[0]=0;
-                BinaryPrimitives.WriteInt32LittleEndian(rewritten.AsSpan(1,4),forwarded);
+                BinaryPrimitives.WriteInt32BigEndian(rewritten.AsSpan(1,4),forwarded);
                 output.Add(rewritten);
                 stage=remainingForward==0 && remainingDiscard==0?2:1;
             }

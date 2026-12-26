@@ -2,6 +2,22 @@ using SIPSorcery.Net;
 using System.Net;
 using System.Net.Sockets;
 
+if (args.Length == 1 && args[0] is "--original-test" or "--input-cap-test")
+{
+    // 原厂测速长度使用网络字节序。拆分头部并把后续协议数据拼入末帧，验证不丢尾部。
+    var filter = new Aasc.Streamer.BrowserMedia.OriginalTunnelPeer.InputBitrateCapFilter(1_048_576);
+    byte[] stream = new byte[6_000_006];
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(stream,6_000_000);
+    stream[4]=42;stream[^2]=31;stream[^1]=32;
+    using var output = new MemoryStream();
+    foreach(var chunk in new[]{stream[..1],stream[1..3],stream[3..99999],stream[99999..]})
+        foreach(var frame in filter.FilterTcpChunk(chunk))output.Write(frame,1,frame.Length-1);
+    byte[] capResult=output.ToArray();
+    if(capResult.Length!=1_048_582 || !capResult.AsSpan(0,5).SequenceEqual(new byte[]{0,16,0,0,42}) ||
+       capResult[^2]!=31 || capResult[^1]!=32)throw new Exception($"Input cap failed: {capResult.Length}");
+    Console.WriteLine("6 MB -> 1 MiB Input cap OK");
+    if(args[0]=="--input-cap-test")return 0;
+}
 if (args.Length == 1 && args[0] == "--bundle-test") { await BundleInterop.Run(); return 0; }
 if (args.Length == 1 && args[0] == "--port-pool-test") { await BundleInterop.RunPortPoolTest(); return 0; }
 if (args.Length == 1 && args[0] == "--original-test") { await OriginalBridgeInterop.Run(); return 0; }

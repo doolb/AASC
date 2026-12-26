@@ -1,5 +1,11 @@
 # 变更记录
 
+### 设备运维与健康检查
+
+- ✅ [2026-12-26] 目录展示在线状态、最近活动及自报版本。管理员可管理本账号其他设备和普通用户设备，不能操作自身或其他管理员。踢出允许重连，吊销同时移除授权并持久拒绝同一证书。提供本机健康探测和 systemd 守护模板。
+  - server.cjs、directory.cjs、reverse-rendezvous.cjs、deploy/systemd、auth-accounts.test.cjs、rendezvous.test.cjs、test-original-plugin.cjs、StunInterop。未保留目录连接的控制端在已配对路由期间按在线计算。
+  - npm test 通过 26 项。隔离证书测试覆盖越权拒绝、踢出重连、吊销持久化、拒绝原证书再注册及健康检查。arch0 完整插件互通含 1 MiB PNG 双向校验通过。四个单元通过 systemd-analyze verify。
+
 ### 纯 APK 管理员控制台与扫码邀请注册（零网页暴露面）
 
 - ✅ [2026-12-25] 新增 Relay 账号 `admin` / `user` 角色（仅本机 SSH CLI `account:set-admin` / `account:unset-admin` 可升降级）、一次性普通用户注册邀请存储（`register-invites.json` `0600` 仅存 SHA-256 摘要）、`/devices` mTLS 管理接口（`account.profile`、`admin.account.list`、`admin.account.setEnabled`、`admin.invite.create`、`admin.invite.revoke`）与 `/enroll` mTLS `account.register` 扫码建号接口；同步加固邀请预检（校验邀请哈希与状态后再执行异步 `scrypt` 防匿名 DoS）以及设备名控制字符前置校验（防止孤儿账号）。

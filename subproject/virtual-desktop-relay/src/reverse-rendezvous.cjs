@@ -7,7 +7,7 @@ const { WebSocketServer, WebSocket, createWebSocketStream } = require('ws');
 const { fingerprint, validateGatewayMeta } = require('./directory.cjs');
 
 // Relay 只配对已授权的设备并转发内层 TLS 字节，不解析信令或接收目标地址。
-function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '', gateways = null) {
+function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '', gateways = null, activity = () => {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
   const hosts = new Map();
   const permit = requestBudget(12, 128);
@@ -173,9 +173,12 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
       ws.certificateExpiresAt = expiresAt; ws.alive = true;
       ws.on('pong', () => { ws.alive = true; }); ws.on('error', () => {});
       if (ice) return turnConnected(ws, id);
-      if (subUrl === '/rendezvous/host') hostConnected(ws, id);
-      else if (subUrl === '/rendezvous/data') dataConnected(ws, id);
-      else controllerConnected(ws, id);
+      if (subUrl === '/rendezvous/data') return dataConnected(ws, id);
+      activity(id, request.headers['x-vd-version']);
+      ws.on('pong', () => activity(id));
+      ws.on('close', () => activity(id));
+      if (subUrl === '/rendezvous/host') return hostConnected(ws, id);
+      controllerConnected(ws, id);
     });
   });
 
@@ -188,6 +191,15 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
   heartbeat.unref();
   return {
     hosts,
+    // 配对中的控制端还不能使用路由。这里和授权检查共用同一份路由，结束即移除。
+    isOnline(id) {
+      if (hosts.get(id)?.readyState === WebSocket.OPEN) return true;
+      for (const route of routes.values()) {
+        if (route.controller === id && route.controllerSocket.readyState === WebSocket.OPEN &&
+            route.hostSocket?.readyState === WebSocket.OPEN && route.hostControl.readyState === WebSocket.OPEN) return true;
+      }
+      return false;
+    },
     revoke,
     close() {
       closed = true; clearInterval(heartbeat);

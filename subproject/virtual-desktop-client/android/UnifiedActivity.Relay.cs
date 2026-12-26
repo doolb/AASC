@@ -30,6 +30,18 @@ public sealed partial class UnifiedActivity
     private RelayAccountStore GetRelayStore()
         => relayStore ??= new RelayAccountStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "relay-identity"));
 
+    private Button relayUpdate = null!;
+    private DateTime nextUpdateCheck;
+    private async Task CheckAndroidUpdateAsync()
+    {
+        if (DateTime.UtcNow < nextUpdateCheck) return;
+        nextUpdateCheck = DateTime.UtcNow.AddMinutes(10);
+        long installed = PackageManager?.GetPackageInfo(PackageName!, (PackageInfoFlags)0)?.LongVersionCode ?? 0;
+        if (installed <= 0) return;
+        bool newer = await DesktopUpdates.CheckAsync(installed);
+        if (!IsFinishing && !IsDestroyed) relayUpdate.Visibility = newer ? ViewStates.Visible : ViewStates.Gone;
+    }
+
     private void BuildPublicRelayPage(LinearLayout pages)
     {
         publicRelayPage = ui.Column();
@@ -38,6 +50,13 @@ public sealed partial class UnifiedActivity
 
         var headerCard = ui.Card(publicRelayPage);
         headerCard.AddView(ui.Text("连接公网 Relay", 22));
+        relayUpdate = ui.Button("发现新版 Android 客户端 · 下载 APK", () =>
+        {
+            try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(DesktopUpdates.Root + DesktopUpdates.AndroidFile))); }
+            catch (Exception) { relayStatusView.Text = "无法打开浏览器"; }
+        }, true);
+        relayUpdate.Visibility = ViewStates.Gone;
+        headerCard.AddView(relayUpdate);
         relayStatusView = ui.Text("打开本页自动检查本机公网绑定状态", 13, "#66758C");
         headerCard.AddView(relayStatusView);
 
@@ -128,6 +147,7 @@ public sealed partial class UnifiedActivity
         home.Visibility = ViewStates.Gone;
         workspace.Visibility = ViewStates.Gone;
         publicRelayPage.Visibility = ViewStates.Visible;
+        _ = CheckAndroidUpdateAsync();
         navigation.Visibility = ViewStates.Visible;
         var currentAccount = account.Text?.Trim();
         if (!string.IsNullOrEmpty(currentAccount) && string.IsNullOrWhiteSpace(relayPublicAccountInput.Text))
@@ -434,6 +454,7 @@ public sealed partial class UnifiedActivity
                     item.SetPadding(0, ui.Dp(8), 0, ui.Dp(8));
                     string stateLabel = host.ReverseOnline ? "公网就绪" : host.Online ? "在线（未开反向代理）" : "离线";
                     item.AddView(ui.Text($"{host.Name} · {stateLabel}", 16, host.ReverseOnline ? ClientUi.Brand : ClientUi.Ink));
+                    item.AddView(ui.Text(host.ActivitySummary, 12, "#66758C"));
                     string detail = host.Gateway != null
                         ? $"网关：{host.Gateway.Name}:{host.Gateway.Port} · 权限：{host.AccessLabel}"
                         : $"权限：{host.AccessLabel}（未上报网关元数据，连接时需手动填网关）";

@@ -11,7 +11,11 @@ if(shaderManifest.include_ls1!==true)throw new Error('着色器资源必须包�
 const shaderCheck=spawnSync(process.execPath,['scripts/check-lsfg-resources.cjs',shaderSource],{cwd:root,stdio:'inherit'});
 if(shaderCheck.error)throw shaderCheck.error;
 if(shaderCheck.status!==0)process.exit(shaderCheck.status||1);
-const output=fs.mkdtempSync(path.join(root,'artifacts/native-ui-'));
+// 支持将可运行版本直接发布在工作区外，始终新建目录，避免覆盖运行中的文件。
+const outputRoot=process.env.AASC_NATIVE_OUTPUT_ROOT
+  ? path.resolve(process.env.AASC_NATIVE_OUTPUT_ROOT) : path.join(root,'artifacts');
+fs.mkdirSync(outputRoot,{recursive:true});
+const output=fs.mkdtempSync(path.join(outputRoot,'native-ui-'));
 const prepare=spawnSync(process.execPath,['scripts/prepare-direct-protocol.cjs'],{cwd:root,stdio:'inherit'});
 if(prepare.status!==0)process.exit(prepare.status||1);
 const framegen=spawnSync(process.execPath,['scripts/build-lsfg-native.cjs'],{cwd:root,stdio:'inherit'});

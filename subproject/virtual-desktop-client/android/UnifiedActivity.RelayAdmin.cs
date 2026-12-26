@@ -522,7 +522,40 @@ public sealed partial class UnifiedActivity
                 row.AddView(toggleBtn, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = ui.Dp(6) });
             }
             relayAdminAccountsBox.AddView(row);
+            foreach (var device in dashboard.Devices.Where(d => d.Owner == acct.Account && d.Id is { Length: 64 }))
+            {
+                string state = device.Online ? "在线" : "离线";
+                relayAdminAccountsBox.AddView(ui.Text($"{device.Name} · {device.Id[..Math.Min(8,device.Id.Length)]} · {state}\n{device.ActivitySummary}", 12));
+                if (!device.Manageable) continue;
+                var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                if (device.Online) actions.AddView(ui.Button("踢下线", () => ConfirmDeviceAction(profile, device, false)));
+                actions.AddView(ui.Button("吊销设备证书", () => ConfirmDeviceAction(profile, device, true)));
+                relayAdminAccountsBox.AddView(actions);
+            }
         }
+    }
+
+    private void ConfirmDeviceAction(RelayAccountProfile profile, RelayDevice device, bool revoke)
+    {
+        string action = revoke ? "吊销设备证书" : "踢下线";
+        using var dialog = new AlertDialog.Builder(this);
+        dialog.SetTitle($"{action} · {device.Owner} / {device.Name}");
+        dialog.SetMessage($"设备 {device.Id[..8]}…\n" + (revoke
+            ? "将断开连接并永久拒绝此证书。重新绑定需要新证书。"
+            : "仅断开当前连接，设备可能自动重连。"));
+        dialog.SetNegativeButton("取消", (_, _) => { });
+        dialog.SetPositiveButton(action, async (_, _) =>
+        {
+            try
+            {
+                using var cert = GetRelayStore().EnsureCertificate(profile.DeviceName).Certificate;
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                await RelayDirectoryClient.AdminDeviceAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, device.Id, revoke, cancel.Token);
+                await RefreshAdminDashboardAsync();
+            }
+            catch (Exception ex) { relayAdminStatusView.Text = action + "失败 · " + ex.GetType().Name; }
+        });
+        dialog.Show();
     }
 
     private void OpenCreateInviteDialog()

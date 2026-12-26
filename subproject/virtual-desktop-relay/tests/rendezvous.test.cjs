@@ -67,12 +67,20 @@ test('认证反向路由隔离、一次性配对、字节转发与撤销', async
   const client = await open(controller, '/rendezvous/controller');
   client.command('route.open', { host: host.id });
   const offer = await hostControl.json(); assert.match(offer.route, /^[0-9a-f]{64}$/);
+  // 控制端只建立反向连接，不保留 /devices。仅在两端配对之后计入在线。
+  async function controllerRow() {
+    return (await command(manager, 'device.list')).data.find(device => device.id === controller.id);
+  }
+  assert.equal((await controllerRow()).online, false);
   const incorrectHost = await open(otherHost, '/rendezvous/data');
   incorrectHost.command('route.attach', { route: offer.route });
   assert.equal((await incorrectHost.json()).error, 'unavailable');
   const hostData = await open(host, '/rendezvous/data');
   hostData.command('route.attach', { route: offer.route });
   assert.equal((await client.json()).type, 'route.ready'); assert.equal((await hostData.json()).type, 'route.ready');
+  const connectedRow = await controllerRow();
+  assert.equal(connectedRow.online, true);
+  assert.ok(connectedRow.lastSeen > 0);
   assert.equal((await ticket(otherHost, controller)).error, 'unavailable');
   assert.equal((await ticket(controller, otherHost)).error, 'unavailable');
   const leftTicket = await ticket(controller, host);
@@ -94,6 +102,7 @@ test('认证反向路由隔离、一次性配对、字节转发与撤销', async
   const clientClosed = once(client, 'close'), hostClosed = once(hostData, 'close');
   assert.equal((await command(manager, 'device.permission.set', { host: host.id, controller: controller.id, allowed: true, access: 'directory' })).type, 'device.result');
   await Promise.all([clientClosed, hostClosed]);
+  assert.equal((await controllerRow()).online, false);
   assert.equal((await ticket(host, controller)).error, 'unavailable');
   const revoked = await open(controller, '/rendezvous/controller'); revoked.command('route.open', { host: host.id });
   assert.equal((await revoked.json()).error, 'unavailable');

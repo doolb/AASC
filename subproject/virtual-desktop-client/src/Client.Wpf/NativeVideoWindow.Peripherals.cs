@@ -15,7 +15,7 @@ public partial class NativeVideoWindow
     private Action? refreshPending;
     private bool resettingPad,enableRumble=true;
     private long lastPadTick;
-    private bool AllowInput=>annotations?.Drawing!=true&&!SmallWindow&&sessionReady&&session!=null&&inputEnabled&&VideoWindowActive&&mappingPanel?.IsEditing!=true&&!closing;
+    private bool AllowInput=>StillPanel.Visibility!=Visibility.Visible&&annotations?.Drawing!=true&&!SmallWindow&&sessionReady&&session!=null&&inputEnabled&&VideoWindowActive&&mappingPanel?.IsEditing!=true&&!closing;
     private Task PulseComputerKey(string name)=>composer?.PulseAsync(MappingKeys.Parse(name))??Task.CompletedTask;
 
     private void InitializePeripherals()

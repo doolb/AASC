@@ -1,5 +1,12 @@
 # 变更记录
 
+### 公网目标、视频与剪贴板
+
+- ✅ [2026-12-26] 刷新按 ID 恢复选中行，独立子窗口隔离旧画面。连接中的标题、工作台状态和徽章来自会话快照。日志只附设备名掩码、ID 前八位和随机短会话号。未允许中转时仅对已认证的 ICE 超时重试一次，超时不会自动启用 TURN。无视频但有截图权限时可手动查看静态截图，静态模式释放输入。
+  - NativeVideoWindow.PublicRelay.cs、NativeVideoWindow.xaml(.cs)、Ui、Tools、Peripherals、DirectRemoteSession.cs、VideoDiagnostic.cs、OriginalTunnelClient.cs、VideoStartup.cs、ClipboardImageTransfer.cs、DesktopUpdates.cs、RelayDirectoryClient.cs、Android Relay 页面、package-native.cjs 及相关测试项目。
+  - 公网第二行刷新后仍选中，待连接、路由、TLS 和发现名称一致。实测先超时再直达，同账号另一路旧客户端的帧数不能归到本次会话。2K 和 4K 合成 PNG 经真实宿主写入再取回，最大 3,032,892 字节，RGB 零差异。40 秒视频为零时仍可取回 1920×1080 单帧。WPF 发布 9dd9fac52d29，583 文件、20 程序集、69 DXBC 校验通过。
+  - 工作台底栏徽章在导航隐藏后仍可见。补测拨号锁定、断开恢复、原厂编码器类别及回退标记脱敏。Android arm64 Debug 和 Release 编译通过，未发布。
+
 ### Android 构建与启动稳定性
 
 - ✅ [2026-12-26] 修复 `.NET 10 Android Release` 构建打开 APK 即闪退（`java.lang.UnsatisfiedLinkError: No implementation found for boolean ...n_onCreate()`）：在 `android/Client.Android.csproj` 中显式设置 `<AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>`，解决 `Release` 默认开启 Marshal Methods 与 `<AndroidLinkMode>None</AndroidLinkMode>` 组合导致 JCW 丢失 `mono.android.Runtime.register(...)` 的问题。

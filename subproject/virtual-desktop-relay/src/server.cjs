@@ -181,6 +181,27 @@ async function createServer(config) {
   const watch = grantKey ? grantWatch(directory) : null;
   const allowGrant = requestBudget(12, 96);
   const online = new Map();
+  // 只在认证通过后记录声明版本。心跳只更新内存，避免每次 pong 都重写目录。
+  const activity = new Map();
+  function touch(id, version) {
+    if (!directory.devices.has(id)) return;
+    const value = typeof version === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,47}$/.test(version)
+      ? version : activity.get(id)?.version;
+    activity.set(id, { lastSeen: Date.now(), ...(value ? { version: value } : {}) });
+  }
+  function deviceOnline(id) {
+    return online.get(id)?.readyState === WebSocket.OPEN || Boolean(rendezvous?.isOnline(id));
+  }
+  function disconnectDevice(id) {
+    rendezvous?.revoke(id);
+    watch?.revoke(id);
+    builtinTurn?.revoke({ identity: id });
+    online.get(id)?.terminate();
+    online.delete(id);
+    endpoints.delete(id);
+    gateways.delete(id);
+    if (!directory.devices.has(id)) activity.delete(id);
+  }
   const endpoints = new Map();
   const gateways = new Map();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16384, perMessageDeflate: false });
@@ -247,6 +268,10 @@ async function createServer(config) {
 
   function handleHttp(request, response) {
     const rawUrl = (request.url || '').split('?')[0];
+    if (request.method === 'GET' && rawUrl === basePath + '/healthz') {
+      response.writeHead(200, { ...securityHeaders, 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.end('{"ok":true}'); return;
+    }
     if (!joinRequests || (basePath && !rawUrl.startsWith(basePath + '/'))) {
       response.writeHead(404, securityHeaders); response.end(); return;
     }
@@ -320,7 +345,7 @@ async function createServer(config) {
     const clientIp = extractClientIp(request);
     if (enrollWss && subUrl === '/enroll') {
       // 首次 2FA 绑定设备：拒绝网页 Origin，且必须出示有效客户端证书以证明私钥持有。
-      if (request.headers.origin || !id || id === directory.admin || enrollWss.clients.size >= 32 || !enrollAdmit(clientIp, socket)) {
+      if (request.headers.origin || !id || directory.revoked.has(id) || id === directory.admin || enrollWss.clients.size >= 32 || !enrollAdmit(clientIp, socket)) {
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
       }
       enrollWss.handleUpgrade(request, socket, head, (ws) => enrollWss.emit('connection', ws, id, clientIp));
@@ -331,10 +356,10 @@ async function createServer(config) {
     if (subUrl !== '/devices' || request.headers.origin || wss.clients.size >= 128 || !id || (id !== directory.admin && (!directory.devices.has(id) || !directory.isDeviceAccountActive(id))) || !admit(id, socket)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
-    wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, id, peer.expiresAt, clientIp));
+    wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, id, peer.expiresAt, clientIp, request.headers['x-vd-version']));
   });
 
-  const rendezvous = config.rendezvous ? createRendezvous(server, directory, extractPeer, issueTurn, basePath, gateways) : null;
+  const rendezvous = config.rendezvous ? createRendezvous(server, directory, extractPeer, issueTurn, basePath, gateways, touch) : null;
 
   // 账号在 CLI 中被停用时，热感知并立即断开该账号所有在线设备、反向路由、宿主监听与内置 TURN 分配。
   function sweepDisabledAccounts() {
@@ -442,7 +467,9 @@ async function createServer(config) {
     });
   });
 
-  wss.on('connection', (ws, id, expiresAt, clientIp) => {
+  wss.on('connection', (ws, id, expiresAt, clientIp, version) => {
+    touch(id, version);
+    ws.on('pong', () => touch(id));
     ws.certificateExpiresAt=expiresAt;
     if (id !== directory.admin) {
       const old = online.get(id);
@@ -495,7 +522,7 @@ async function createServer(config) {
               if (!dev.owner) continue;
               const stat = counts.get(dev.owner) ?? { deviceCount: 0, onlineCount: 0 };
               stat.deviceCount += 1;
-              if (online.has(devId)) stat.onlineCount += 1;
+              if (deviceOnline(devId)) stat.onlineCount += 1;
               counts.set(dev.owner, stat);
             }
             data = {
@@ -503,8 +530,25 @@ async function createServer(config) {
                 const stat = counts.get(item.account) ?? { deviceCount: 0, onlineCount: 0 };
                 return { ...item, deviceCount: stat.deviceCount, onlineCount: stat.onlineCount };
               }),
+              devices: [...directory.devices.values()].filter(d => d.owner).map(d => ({
+                ...d, ...activity.get(d.id), online: deviceOnline(d.id),
+                manageable: d.id !== id && (d.owner === directory.ownerOf(id) || !accounts.isAdmin(d.owner))
+              })),
               invites: accounts.listRegisterInvites()
             };
+            break;
+          }
+          case 'admin.device.kick':
+          case 'admin.device.revoke': {
+            const actor = requireAdminAccount();
+            const target = fingerprint(message.deviceId);
+            const owner = directory.ownerOf(target);
+            // 保护当前操作端和其他管理员的设备，普通用户的权限仍由服务端裁定。
+            if (!owner || target === id || (owner !== actor && accounts.isAdmin(owner))) throw new Error('forbidden');
+            const revoke = message.type === 'admin.device.revoke';
+            if (revoke) await directory.remove(target, { actorOwner: owner, revoke: true });
+            disconnectDevice(target);
+            data = { id: target, revoked: revoke };
             break;
           }
           case 'admin.account.setEnabled': {
@@ -558,7 +602,7 @@ async function createServer(config) {
             });
             break;
           }
-          case 'device.list': data = directory.visible(id, online, endpoints, { includeOwned: Boolean(actorOwner), reverseHosts: rendezvous?.hosts, gateways }); break;
+          case 'device.list': data = directory.visible(id, online, endpoints, { includeOwned: Boolean(actorOwner), reverseHosts: rendezvous?.hosts, gateways }).map(d => ({ ...d, ...activity.get(d.id), online: deviceOnline(d.id) })); break;
           case 'device.ping': data = { online: true }; break;
           case 'device.connection.grant':
             if (!allowGrant(id)) throw new Error('rate_limited');
@@ -583,6 +627,7 @@ async function createServer(config) {
             data = await directory.rotate(message.deviceId, message.newDeviceId, { actorOwner });
             rendezvous?.revoke(data.previous); watch?.revoke(data.previous); builtinTurn?.revoke({ identity: data.previous });
             online.get(data.previous)?.terminate();
+            activity.delete(data.previous);
             online.delete(data.previous);
             endpoints.delete(data.previous);
             gateways.delete(data.previous);
@@ -602,6 +647,7 @@ async function createServer(config) {
             data = await directory.remove(message.deviceId, { actorOwner: removeOwner });
             rendezvous?.revoke(data.id); watch?.revoke(data.id); builtinTurn?.revoke({ identity: data.id });
             online.get(data.id)?.close(1008, 'revoked');
+            activity.delete(data.id);
             online.delete(data.id); endpoints.delete(data.id); gateways.delete(data.id); break;
           }
           case 'device.permission.set':
@@ -630,6 +676,7 @@ async function createServer(config) {
     ws.on('close', () => {
       if (online.get(id) === ws) {
         online.delete(id); endpoints.delete(id);
+        touch(id);
         directory.lastSeen(id).catch(() => {});
       }
     });

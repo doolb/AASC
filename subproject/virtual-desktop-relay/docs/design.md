@@ -7,3 +7,5 @@
 - [公网 Relay 多账号两步认证隔离整体设计](design/public-relay-2fa-isolation.md)
 - [内网 ICE 与 STUN](design/lan-ice-stun.md)
 - [连接方式与传输聚合](design/transport-aggregation.md)
+
+- [公网远控与运维](design/public-desktop-operations.md)

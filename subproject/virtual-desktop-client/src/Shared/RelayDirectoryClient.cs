@@ -17,11 +17,25 @@ internal sealed record RelayJoinApproved(bool Approved, string Account, string R
 internal sealed record RelayAccountProfileInfo(string? Account, string Role, bool IsAdmin, string? DeviceRole);
 internal sealed record RelayAdminAccountSummary(string Account, string Role, bool Enabled, int RecoveryCodesRemaining, long UpdatedAt, int DeviceCount, int OnlineCount);
 internal sealed record RelayRegisterInviteInfo(string InviteId, string IssuedBy, string? PresetAccount, long CreatedAt, long ExpiresAt);
-internal sealed record RelayAdminDashboard(IReadOnlyList<RelayAdminAccountSummary> Accounts, IReadOnlyList<RelayRegisterInviteInfo> Invites);
+internal sealed record RelayAdminDashboard(IReadOnlyList<RelayAdminAccountSummary> Accounts, IReadOnlyList<RelayRegisterInviteInfo> Invites,IReadOnlyList<RelayDevice> Devices);
 internal sealed record RelayIssuedRegisterInvite(string InviteId, string Token, string IssuedBy, string? PresetAccount, long CreatedAt, long ExpiresAt);
 internal sealed record RelayRegisterAccountResult(RelayDevice Device, string Account, string Role, IReadOnlyList<string> RecoveryCodes);
-internal sealed record RelayDevice(string Id, string Name, string Role, bool Online, RelayEndpoint? Endpoint,string? Access=null,long? ExpiresAt=null,string[]? Scopes=null,bool ReverseOnline=false,RelayGatewayInfo? Gateway=null)
+internal sealed record RelayDevice(string Id, string Name, string Role, bool Online, RelayEndpoint? Endpoint,string? Access=null,long? ExpiresAt=null,string[]? Scopes=null,bool ReverseOnline=false,RelayGatewayInfo? Gateway=null,long? LastSeen=null,string? Version=null,string? Owner=null,bool Manageable=false)
 {
+    // 刷新可能重建全部行或改变排序，不能依赖旧对象、名称或行号。
+    internal static int SelectionIndex(RelayDevice[] hosts,string? selectedId)
+    {
+        int index=Array.FindIndex(hosts,h=>string.Equals(h.Id,selectedId,StringComparison.OrdinalIgnoreCase));
+        return hosts.Length==0 ? -1 : Math.Max(0,index);
+    }
+
+    // 设备名称来自远端，只保留有限的 ASCII 前缀，禁止换行及完整设备标识进入日志。
+    internal static string TargetTag(string name,string id)
+    {
+        string prefix=new(name.Take(Math.Min(4,name.Length/2)).Where(char.IsAsciiLetterOrDigit).ToArray());
+        string shortId=id.Length>=8&&id.Take(8).All(Uri.IsHexDigit)?id[..8].ToLowerInvariant():"unknown";
+        return $"hostName={prefix}*** hostId={shortId}";
+    }
     public string AccessLabel=>Access switch {"directory"=>"仅目录","original.control"=>"原协议控制",_=>"需另行认证"};
     private string ScopeSummary=>Scopes is {Length:>0}?" · 权限["+string.Join(",",Scopes)+"]":"";
     // 只将仍在有效期内的条目作为连接候选，连接与操作的最终裁决仍由目录和宿主执行。
@@ -29,7 +43,11 @@ internal sealed record RelayDevice(string Id, string Name, string Role, bool Onl
     private string Deadline=>ExpiresAt is >0 and <=253402300799L
         ? $" · 有效至 {DateTimeOffset.FromUnixTimeSeconds(ExpiresAt.Value).ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}":"";
     private string OnlineSummary=>ReverseOnline?"公网就绪":(Online?"在线":"离线");
-    public string Display => $"{Name} · {AccessLabel}{ScopeSummary}{Deadline} · {OnlineSummary}" + (Endpoint == null ? "" : $" · {(Endpoint.Address.Contains(':')?"["+Endpoint.Address+"]":Endpoint.Address)}:{Endpoint.Port}");
+    public string ActivitySummary =>
+        "最近活跃 "+(LastSeen is >0 and <=253402300799999L
+            ? DateTimeOffset.FromUnixTimeMilliseconds(LastSeen.Value).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+            : "未知")+" · 版本 "+(string.IsNullOrWhiteSpace(Version)?"未知":Version);
+    public string Display => $"{Name} · {AccessLabel}{ScopeSummary}{Deadline} · {OnlineSummary} · {ActivitySummary}" + (Endpoint == null ? "" : $" · {(Endpoint.Address.Contains(':')?"["+Endpoint.Address+"]":Endpoint.Address)}:{Endpoint.Port}");
 }
 
 /// <summary>设备目录只提供连接候选；宿主控制认证仍由既有会话独立处理。</summary>
@@ -37,7 +55,7 @@ internal static class RelayDirectoryClient
 {
     static RelayDirectoryClient() => Diagnostic("RelayDirectoryClient loaded");
 
-    private static void Diagnostic(string message)
+    internal static void Diagnostic(string message)
     {
         try
         {
@@ -272,7 +290,17 @@ internal static class RelayDirectoryClient
         var invites=data.TryGetProperty("invites",out var iEl)
             ?JsonSerializer.Deserialize<List<RelayRegisterInviteInfo>>(iEl,opts)??new()
             :new List<RelayRegisterInviteInfo>();
-        return new RelayAdminDashboard(accounts,invites);
+        var devices=data.TryGetProperty("devices",out var rows)
+            ? JsonSerializer.Deserialize<List<RelayDevice>>(rows,opts)??new() : new List<RelayDevice>();
+        return new RelayAdminDashboard(accounts,invites,devices);
+    }
+
+    internal static async Task AdminDeviceAsync(Uri url,string pin,X509Certificate2 certificate,
+        string deviceId,bool revoke,CancellationToken token)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        string type=revoke?"admin.device.revoke":"admin.device.kick";
+        await RequestAsync(url,pin,certificate,new {type,id,deviceId},id,token);
     }
 
     internal static async Task AdminSetAccountEnabledAsync(
@@ -352,6 +380,17 @@ internal static class RelayDirectoryClient
         var socket=new ClientWebSocket();
         // 保留系统代理设置。Windows 公网网络可能只能经系统代理访问 Relay；强制直连会
         // 进入另一条 TLS 路径并报告“没有识别提供给安全包的凭证”。
+        // 版本只用于状态展示，身份和权限继续由双向 TLS 与目录校验。
+        var assembly=typeof(RelayDirectoryClient).Assembly;
+        string version=assembly.GetName().Version?.ToString()??"unknown";
+        var build=System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion;
+        if(build?.Split('+') is [var release,var revision] && revision.Length>=8 && revision.Take(8).All(Uri.IsHexDigit))
+            version=release+"+"+revision[..8];
+#if ANDROID
+        version=global::Android.App.Application.Context.PackageManager?.GetPackageInfo(
+            global::Android.App.Application.Context.PackageName!, (global::Android.Content.PM.PackageInfoFlags)0)?.VersionName??version;
+#endif
+        socket.Options.SetRequestHeader("X-VD-Version",version);
         socket.Options.ClientCertificates.Add(certificate);
         socket.Options.RemoteCertificateValidationCallback=validator;
         return socket;
@@ -382,7 +421,7 @@ internal static class RelayDirectoryClient
 
     private static async Task<JsonElement> RequestPathAsync(Uri url,string expectedPath,string? serverFingerprint,X509Certificate2 certificate,object message,string id,CancellationToken token)
     {
-        Diagnostic($"start path={expectedPath} certPrivate={certificate.HasPrivateKey} certSubject={certificate.Subject} pin={(string.IsNullOrWhiteSpace(serverFingerprint)?"none":"configured")}");
+        Diagnostic($"start path={expectedPath} pin={(string.IsNullOrWhiteSpace(serverFingerprint)?"none":"configured")}");
         using var socket=CreateSocket(url,expectedPath,serverFingerprint,certificate);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));

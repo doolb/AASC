@@ -14,10 +14,12 @@ foreach(var file in manifest.RootElement.EnumerateObject())
 if(!manifest.RootElement.TryGetProperty("Xenko.VR.dll",out _))throw new InvalidDataException("清单缺少 Xenko.VR.dll");
 
 // 使用独立加载上下文，保证负例无法借用完整包已经加载的依赖而误通过。
-void CheckSettings(string directory)
+void CheckSettings(string directory,bool omitVr=false)
 {
     var context=new AssemblyLoadContext(Guid.NewGuid().ToString(),isCollectible:true);
     context.Resolving+=(_,name)=>{
+        // 使用相同目录和独立解析器模拟缺包，避免 Windows 尚未卸载 DLL 时删除临时目录失败。
+        if(omitVr && name.Name=="Xenko.VR")return null;
         string path=Path.Combine(directory,name.Name+".dll");
         return File.Exists(path)?context.LoadFromAssemblyPath(path):null;
     };
@@ -43,16 +45,8 @@ void CheckSettings(string directory)
     finally {context.Unload();}
 }
 CheckSettings(folder);
-string incomplete=Path.Combine(Path.GetTempPath(),"vd-missing-vr-"+Guid.NewGuid().ToString("N"));
-Directory.CreateDirectory(incomplete);
-try
-{
-    foreach(var file in Directory.GetFiles(folder,"*.dll"))
-        if(Path.GetFileName(file)!="Xenko.VR.dll")File.Copy(file,Path.Combine(incomplete,Path.GetFileName(file)));
-    bool rejected=false;
-    try{CheckSettings(incomplete);}
-    catch(FileNotFoundException error) when(error.FileName?.StartsWith("Xenko.VR",StringComparison.Ordinal)==true){rejected=true;}
-    if(!rejected)throw new Exception("缺失 Xenko.VR 的负例未被拒绝");
-}
-finally {Directory.Delete(incomplete,recursive:true);}
+bool rejected=false;
+try{CheckSettings(folder,omitVr:true);}
+catch(FileNotFoundException error) when(error.FileName?.StartsWith("Xenko.VR",StringComparison.Ordinal)==true){rejected=true;}
+if(!rejected)throw new Exception("缺失 Xenko.VR 的负例未被拒绝");
 Console.WriteLine("协议依赖清单哈希、原协议音频事件、三类设置完整加载、缺失 Xenko.VR 负例通过");

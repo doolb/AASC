@@ -35,3 +35,5 @@
 - [宿主快捷应用与辅助唤醒](design/shortcuts.md)
 
 - [会话媒体选路](design/media-route.md)
+
+- [公网远控与运维](design/public-desktop-operations.md)

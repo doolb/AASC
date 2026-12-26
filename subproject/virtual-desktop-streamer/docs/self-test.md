@@ -507,3 +507,11 @@ Windows 新 WPF 原生播放、正常退出和统一入口交接另见 [客户�
 | npm run test:udp:original-switch | 已通过中转建立通道后断开隔离客户端的信令，开放直接 UDP 路径。收到故障事件，释放旧连接，同身份重连直达，双向计数 284 和 289 |
 
 成功路径均通过回环发现、hello、四路各 32769 字节随机数据及半关闭。补测的解析器拒绝过期凭证。初次混合 ICE 候选未完成协商，TCP 固定端口与插件监听有冲突风险，调整为分次协商及中转使用独立端口后通过。媒体端使用假原厂服务，实际视频、声音、实体输入、真实异网、长时续期及第三方安全评审仍待验。
+
+## 2026-12-26 宿主测速与版本提示
+
+Windows npm run build 成功，包含 Plugin.Host 与 RemoteGamepad。回归测试修复前透传 6,000,006 字节，修复后保留 1,048,582 字节（含头及尾部）。arch0 宿主测试通过 845 项。四个已有剪贴板文件参与本地验证，保持未提交。
+
+见[执行记录](task/20261226_公网远控与运维.md)和[实现规格](spec/public-desktop-operations.md)。
+
+在 Relay 子项目执行 `dotnet run --project tests/StunInterop -- --input-cap-test`，验证大端长度头分片、限额和同帧尾部。Windows 通配监听测试若返回 HttpListener 拒绝访问，不改本机 URL ACL，在独立 Linux 环境复跑 `npm test`。

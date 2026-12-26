@@ -12,7 +12,8 @@ ip link set lo up
 ip link add aascprobe0 type dummy
 ip addr add 10.254.0.1/24 dev aascprobe0
 ip link set aascprobe0 up
-exec dotnet "$1" "$2"`;
-const result = spawnSync('unshare', ['--user', '--map-root-user', '--net', 'sh', '-c', script, '--', assembly, worker], { stdio: 'inherit', timeout: 90000 });
+dotnet "$1" "$2"
+exec dotnet "$1" --plugin-tunnel-test "$2"`;
+const result = spawnSync('unshare', ['--user', '--map-root-user', '--net', 'sh', '-c', script, '--', assembly, worker], { stdio: 'inherit', timeout: 180000 });
 if (result.error) throw result.error;
 process.exit(result.status ?? 1);

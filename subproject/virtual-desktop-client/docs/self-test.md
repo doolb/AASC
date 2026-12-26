@@ -834,3 +834,15 @@ Chromium 串行复测使用宿主当前部署页，禁用剪贴板和设置命�
 
 ## 2026-12-23 Wine 11.17 原生回放
 隔离前缀、Xvnc、Intel HD 610、文泉驿字体别名。实测诊断 ZIP 默认界面可打开，--direct-test 指向无宿主的 127.0.0.1 时按预期报告未发现 Streamer，video.log 记录 Failed。--inwindow-enhancement-probe 关闭增强，960×540、30 FPS、H.264 fMP4 两次分别投喂 174 和 19 帧，均未呈现。跟踪确认 d3d11_video_device_CreateVideoProcessorEnumerator 为 stub，HRESULT 0x80004001。未接入公网宿主。
+
+## 2026-12-26 公网目标、视频与剪贴板
+
+公网第二行刷新后仍选中，待连接、路由、TLS 和发现名称一致。实测先超时再直达，同账号另一路旧客户端的帧数不能归到本次会话。2K 和 4K 合成 PNG 经真实宿主写入再取回，最大 3,032,892 字节，RGB 零差异。40 秒视频为零时仍可取回 1920×1080 单帧。WPF 发布 9dd9fac52d29，583 文件、20 程序集、69 DXBC 校验通过。
+
+见[执行记录](task/20261226_公网远控与运维.md)和[实现规格](spec/public-desktop-operations.md)。
+
+在子项目执行 `dotnet run --project tests/PluginSessionSmoke -c Release -- --public-target`，覆盖列表重排、消失、空表、日志脱敏、PNG 位深、隔行、版本与静态模式边界。分别执行 `npm test`、`npm run test:ui`、`npm run test:clipboard`、`npm run test:video:startup`。Windows 缺 .NET 6 时仅给测试进程指定 DOTNET_ROLL_FORWARD=Major。浏览器视频夹具依赖带 libx264 的 ffmpeg。Windows 锁定旧 HostTests 输出时为测试进程单独设置 ArtifactsPath，勿终止其他进程。
+
+实机回归在已绑定且指纹匹配的记录上选择第二行，点击刷新，确认列表查询中禁用且查询后按 ID 恢复。连接后按 session 关联两份日志，核对 PendingPublicTunnel、OriginalTunnelOptions.HostId、网关验证、名称匹配和 ICE。未获授权不得打开中转或覆盖剪贴板。双向图像测试只用合成图，确认上传后替换本地测试图再拉回，校验尺寸和全部 RGB 通道。
+
+最终 ZIP 解压后复测会话 ec935120，列表刷新和拨号均锁定，断开后恢复。两次 route.open 均为 71cbcae8，网关验证和原协议名称匹配，重试后 udp-direct，标题和可见底部徽章正确。辅助插件上报 lastEncoder=native、fallback=False。旧宿主 Input 含通道开销为 6,000,373 字节，测速成功后仍无视频。 Android arm64 Debug 和 Release 编译均通过，未进行 Android 真机回归。

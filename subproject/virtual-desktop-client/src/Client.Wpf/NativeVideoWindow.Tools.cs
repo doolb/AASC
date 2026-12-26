@@ -1,4 +1,5 @@
 using VirtualDesktopClient.Shared;
+using VirtualDesktopClient.Media;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -59,7 +60,7 @@ public partial class NativeVideoWindow
     private void ZoomOutClick(object sender,RoutedEventArgs e)=>SetZoom(uiZoom-0.1);
     private void ZoomInClick(object sender,RoutedEventArgs e)=>SetZoom(uiZoom+0.1);
     private void ZoomResetClick(object sender,RoutedEventArgs e)=>SetZoom(1);
-    private void SetStatus(string text){Status.Text=text;AddLog(text);}
+    private void SetStatus(string text){Status.Text=activePublicHost.Length==0?text:$"{activePublicHost} · {text}";AddLog(text);}
     private void AddLog(string text)
     {
         // 只记录本地操作状态，禁止把认证消息、密码框内容或原始协议包写入日志。
@@ -153,7 +154,8 @@ public partial class NativeVideoWindow
                     clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");
                     clipboardFilesSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardFiles");
                     if(auxPlugin?.Files is {Enabled:true} auxFiles)BindFiles(auxFiles);
-                    if(VirtualDesktopClient.Shared.ClientUi.Capability(message,"snapshot")){
+                    publicSnapshotSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"snapshot");
+                    if(publicSnapshotSupported){
                         SnapshotButton.Visibility=SnapshotImage.Visibility=Visibility.Visible;
                         SnapshotButton.IsEnabled=true;
                     }
@@ -174,6 +176,10 @@ public partial class NativeVideoWindow
                 case "config.current":
                     if(message.TryGetProperty("data",out var cfgData)&&cfgData.ValueKind==JsonValueKind.String){
                         using var cfg=JsonDocument.Parse(cfgData.GetString()??"{}");
+                        if(session is Sessions.DirectRemoteSession {PublicHost.Length:>0} direct &&
+                           message.TryGetProperty("scope",out var scope) && scope.GetString()=="video.nativeEncoder" &&
+                           cfg.RootElement.ValueKind==JsonValueKind.Object)
+                            direct.TraceStage("宿主编码器 · "+VideoDiagnostic.EncoderSummary(cfg.RootElement));
                         if(cfg.RootElement.TryGetProperty("absolutePointerMode",out var ptrMode)&&ptrMode.ValueKind==JsonValueKind.String)
                             ApplyAuthoritativePointerMode(ptrMode.GetString());
                     }
@@ -379,6 +385,7 @@ public partial class NativeVideoWindow
             try
             {
                 // 优先直接读取 Windows 剪贴板中的原生 "PNG" 注册格式：避免 WPF Clipboard.GetImage() 丢失透明通道、32-bit DIB 错乱或重编码膨胀。
+                System.Windows.Media.Imaging.BitmapSource? image=null;
                 if(Clipboard.ContainsData("PNG"))
                 {
                     object? raw=Clipboard.GetData("PNG");
@@ -391,19 +398,24 @@ public partial class NativeVideoWindow
                     if(pngBytes!=null&&pngBytes.Length>0)
                     {
                         if(pngBytes.Length>ClipboardImageTransfer.Limit){error="图片超过 8 MiB 上限";return null;}
-                        if(ClipboardImageTransfer.ValidHeader(pngBytes))return pngBytes;
+                        if(ClipboardImageTransfer.HostCompatible(pngBytes))return pngBytes;
+                        if(ClipboardImageTransfer.ValidHeader(pngBytes))
+                        {
+                            using var rawPng=new MemoryStream(pngBytes,false);
+                            var decoder=new System.Windows.Media.Imaging.PngBitmapDecoder(rawPng,
+                                System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                                System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                            image=decoder.Frames[0];
+                        }
                     }
                 }
-                if(!Clipboard.ContainsImage())return null;
-                var image=Clipboard.GetImage();
+                if(image==null&&Clipboard.ContainsImage())image=Clipboard.GetImage();
                 if(image==null)return null;
                 // 统一规范为 8-bit 像素格式，避免高 bitDepth/非标格式被宿主 ClipboardImageCodec 拒绝。
                 System.Windows.Media.Imaging.BitmapSource source=image;
-                if(image.Format!=PixelFormats.Bgra32&&image.Format!=PixelFormats.Bgr32&&image.Format!=PixelFormats.Bgr24&&
-                   image.Format!=PixelFormats.Rgb24&&image.Format!=PixelFormats.Indexed8&&image.Format!=PixelFormats.Gray8)
-                {
+                if(image.PixelWidth>8192||image.PixelHeight>8192){error="图片边长超过 8192";return null;}
+                if(image.Format!=PixelFormats.Bgra32)
                     source=new System.Windows.Media.Imaging.FormatConvertedBitmap(image,PixelFormats.Bgra32,null,0);
-                }
                 var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
                 encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
                 using var ms=new MemoryStream();

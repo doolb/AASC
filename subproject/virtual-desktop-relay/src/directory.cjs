@@ -62,6 +62,7 @@ class Directory {
     this.admin = fingerprint(admin);
     this.accountChecker = accountChecker;
     this.devices = new Map();
+    this.revoked = new Set();
     this.grants = new Map();
     this.queue = Promise.resolve();
     // 只有已认证的活动路由和宿主监听会登记，数量受各自连接上限约束。
@@ -91,15 +92,20 @@ class Directory {
     let state;
     try { state = JSON.parse(await fs.readFile(this.file, 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return; throw error; }
-    if (![1, 2, 3, 4, 5].includes(state.version) || !Array.isArray(state.devices) || !Array.isArray(state.grants)) throw new Error('invalid_directory');
+    if (![1, 2, 3, 4, 5, 6].includes(state.version) || !Array.isArray(state.devices) || !Array.isArray(state.grants)) throw new Error('invalid_directory');
+    // 有吊销记录的目录使用 v6，旧程序应拒绝加载，避免误丢拒绝名单。
+    if (state.version === 6) {
+      if (!Array.isArray(state.revoked)) throw new Error('invalid_directory');
+      this.revoked = new Set(state.revoked.map(id => fingerprint(id)));
+    } else if (state.revoked !== undefined) throw new Error('invalid_directory');
     for (const item of state.devices) {
       const id = fingerprint(item.id);
-      if (!['host', 'controller'].includes(item.role) || this.devices.has(id) || id === this.admin) throw new Error('invalid_directory');
+      if (!['host', 'controller'].includes(item.role) || this.devices.has(id) || this.revoked.has(id) || id === this.admin) throw new Error('invalid_directory');
       const lastSeen = item.lastSeen ?? null;
       if (lastSeen !== null && (!Number.isSafeInteger(lastSeen) || lastSeen < 0)) throw new Error('invalid_directory');
       let owner;
       if (item.owner !== undefined) {
-        if (state.version !== 5) throw new Error('invalid_directory');
+        if (state.version < 5) throw new Error('invalid_directory');
         try { owner = accountName(item.owner); } catch { throw new Error('invalid_directory'); }
       }
       this.devices.set(id, { id, name: deviceName(item.name), role: item.role, lastSeen, ...(owner === undefined ? {} : { owner }) });
@@ -131,14 +137,14 @@ class Directory {
   }
 
   // 写临时文件再原子替换，失败时不改变内存中的权威目录。
-  async persist(devices, grants) {
+  async persist(devices, grants, revoked = this.revoked) {
     await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
     // 含账号归属 owner 时升级至 v5，旧版 v1–v4 服务拒绝加载以防忽略租户隔离。
     const items = [...grants.values()];
     const hasOwner = [...devices.values()].some(d => d.owner !== undefined);
-    const version = hasOwner ? 5 : items.some(g => g.scopes !== undefined) ? 4 : items.some(g => g.expiresAt !== undefined) ? 3 : items.some(g => g.access === 'directory') ? 2 : 1;
-    const data = JSON.stringify({ version, devices: [...devices.values()], grants: items });
+    const version = revoked.size ? 6 : hasOwner ? 5 : items.some(g => g.scopes !== undefined) ? 4 : items.some(g => g.expiresAt !== undefined) ? 3 : items.some(g => g.access === 'directory') ? 2 : 1;
+    const data = JSON.stringify({ version, ...(revoked.size ? { revoked: [...revoked] } : {}), devices: [...devices.values()], grants: items });
     try {
       await fs.writeFile(tmp, data, { mode: 0o600, flag: 'wx' });
       await fs.rename(tmp, this.file);
@@ -151,8 +157,10 @@ class Directory {
     const run = this.queue.then(async () => {
       const devices = new Map(this.devices);
       const grants = new Map(this.grants);
-      const result = action(devices, grants);
-      await this.persist(devices, grants);
+      const revoked = new Set(this.revoked);
+      const result = action(devices, grants, revoked);
+      await this.persist(devices, grants, revoked);
+      this.revoked = revoked;
       this.devices = devices;
       this.grants = grants;
       this.notifyObservers();
@@ -168,6 +176,7 @@ class Directory {
     if (id === this.admin || !['host', 'controller'].includes(message.role)) throw new Error('invalid_role');
     const normalizedOwner = owner !== undefined ? accountName(owner) : (message.owner !== undefined ? accountName(message.owner) : undefined);
     return this.mutate((devices, grants) => {
+      if (this.revoked.has(id)) throw new Error('forbidden');
       const previous = devices.get(id);
       if (previous && previous.owner !== normalizedOwner) throw new Error('identity_in_use');
       if (previous && previous.role !== message.role) throw new Error('role_change_requires_removal');
@@ -212,9 +221,10 @@ class Directory {
     });
   }
 
-  remove(id, { actorOwner } = {}) {
+  remove(id, { actorOwner, revoke = false } = {}) {
     id = fingerprint(id);
-    return this.mutate((devices, grants) => {
+    return this.mutate((devices, grants, revoked) => {
+      if (revoke) revoked.add(id);
       const device = devices.get(id);
       if (!device) throw new Error('device_not_found');
       if (actorOwner !== undefined && device.owner !== actorOwner) throw new Error('forbidden');
@@ -231,7 +241,7 @@ class Directory {
       const device = devices.get(id);
       if (!device) throw new Error('device_not_found');
       if (actorOwner !== undefined && device.owner !== actorOwner) throw new Error('forbidden');
-      if (replacement === this.admin || devices.has(replacement)) throw new Error('identity_in_use');
+      if (replacement === this.admin || this.revoked.has(replacement) || devices.has(replacement)) throw new Error('identity_in_use');
       const updated = { ...device, id: replacement, lastSeen: null };
       devices.delete(id);
       devices.set(replacement, updated);

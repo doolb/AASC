@@ -167,8 +167,14 @@ public partial class NativeVideoWindow
     }
     private void ShowSnapshot(byte[] bytes)
     {
-        try { using var stream=new MemoryStream(bytes);var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();SnapshotImage.Source=image;if(playback!=null)SnapshotButton.IsEnabled=true;System.Windows.Automation.AutomationProperties.SetName(SnapshotImage,$"宿主截图 {image.PixelWidth}×{image.PixelHeight}"); }
-        catch(Exception){Status.Text="截图格式不可用";}
+        try { using var stream=new MemoryStream(bytes);var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();SnapshotImage.Source=image;
+            if(stillDeadline>0 && StillPanel.Visibility==Visibility.Visible)
+            {
+                StillImage.Source=image;
+                FinishStillRequest($"静态截图 · {DateTime.Now:HH:mm:ss} · {image.PixelWidth}×{image.PixelHeight} · 点击下方按钮刷新");
+            }
+            if(playback!=null)SnapshotButton.IsEnabled=true;System.Windows.Automation.AutomationProperties.SetName(SnapshotImage,$"宿主截图 {image.PixelWidth}×{image.PixelHeight}"); }
+        catch(Exception){FinishStillRequest("截图格式不可用，请重试");Status.Text="截图格式不可用";}
     }
     // 卡片表示认证后的当前设备；媒体清理尚未结束时也应立即隐藏离线卡片。
     private void SetDeviceConnected(bool connected)
@@ -177,7 +183,7 @@ public partial class NativeVideoWindow
         DeviceCardColumn.Width=connected?new GridLength(1,GridUnitType.Star):new GridLength(0);
         DeviceCardGap.Width=new GridLength(connected?24:0);
     }
-    private void ShowWorkspace(){CancelPublicJoinPolling();HomePanel.Visibility=PublicRelayPanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text="远控工作台";}
+    private void ShowWorkspace(){CancelPublicJoinPolling();HomePanel.Visibility=PublicRelayPanel.Visibility=Visibility.Collapsed;WorkspacePanel.Visibility=Visibility.Visible;Navigation.Visibility=PageHeader.Visibility=Visibility.Collapsed;NavigationColumn.Width=new GridLength(0);ToolEntry.Visibility=Visibility.Visible;PageTitle.Text=activePublicHost.Length==0?"远控工作台":Title;}
     private void HomeClick(object sender,RoutedEventArgs e){CancelPublicJoinPolling();annotations?.Leave();SetDrawer(false);HomePanel.Visibility=Visibility.Visible;PublicRelayPanel.Visibility=WorkspacePanel.Visibility=Visibility.Collapsed;Navigation.Visibility=PageHeader.Visibility=Visibility.Visible;NavigationColumn.Width=new GridLength(164);ToolEntry.Visibility=Visibility.Collapsed;PageTitle.Text="我的设备";}
     private void WorkspaceClick(object sender,RoutedEventArgs e)=>ShowWorkspace();
     private void CenterClick(object sender,RoutedEventArgs e){if(SmallWindow){RestoreWindow();return;}ShowWorkspace();SetDrawer(!drawerOpen);}
@@ -227,7 +233,7 @@ public partial class NativeVideoWindow
             Status.Text=RouteNote.Text="WebRTC 启动失败，可重新选择路径后重试。"+error.Message;return;
         }
         if(current!=session||player!=playback||attempt!=generation)return;
-        if(current.Direct)VideoDiagnosticLog.Note("WPF video.start 已完成");
+        if(current is DirectRemoteSession started)started.TraceStage("WPF video.start 已完成");
         player.Startup.Start();
         TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct||auxPluginReady;
         if(current is DirectRemoteSession direct&&direct.Switchable){
@@ -249,6 +255,7 @@ public partial class NativeVideoWindow
     }
     private async Task StopPlaybackAsync()
     {
+        ResetStillMode();
         Metrics.Text="视频已停止";
         UpdateReceiverQuality(null);CloseTablet(true);
         annotations?.SetDrawing(false,true);RestoreWindow();
@@ -272,6 +279,61 @@ public partial class NativeVideoWindow
         if(AudioEnabled.IsChecked==true){StartSound();if(playback==null)Send(new{type="audio.start"});}
         else{StopSound();if(playback==null)Send(new{type="audio.stop"});}
     }
+    private bool publicSnapshotSupported;
+    private long stillDeadline;
+    private bool UpdateStillAvailability()
+    {
+        if(session is not DirectRemoteSession direct || activePublicHost.Length==0)return false;
+        bool ready=VideoStartup.CanOfferStill(true,auxPluginReady&&publicSnapshotSupported,
+            direct.ReceivedVideoBytes,probeReport!=null);
+        StillButton.Visibility=ready?Visibility.Visible:Visibility.Collapsed;
+        if(StillPanel.Visibility!=Visibility.Visible)return ready;
+        if(direct.ReceivedVideoBytes>0)
+        {
+            ResetStillMode();
+            VideoContainer.Visibility=Visibility.Visible;
+            ShowPublicTarget(activePublicHost,"已连接");
+            return false;
+        }
+        if(!ready)StillNotice.Text="辅助通道已断开，当前为静态截图，请断开后重连。";
+        if(stillDeadline>0 && Environment.TickCount64>=stillDeadline)
+        {
+            FinishStillRequest("获取截图超时，可重试。当前不是实时画面。");
+        }
+        return ready;
+    }
+    private void EnterStillMode(string text)
+    {
+        ReleaseInput();
+        VideoContainer.Visibility=Visibility.Hidden;
+        StillPanel.Visibility=Visibility.Visible;
+        StillNotice.Text=text;
+        ShowPublicTarget(activePublicHost,"等待视频 · 静态模式");
+    }
+    private void ResetStillMode()
+    {
+        StillPanel.Visibility=StillButton.Visibility=Visibility.Collapsed;
+        StillNotice.Text="";
+        StillImage.Source=null;
+        stillDeadline=0;
+        StillButton.IsEnabled=true;
+    }
+    private void FinishStillRequest(string notice)
+    {
+        if(stillDeadline==0)return;
+        stillDeadline=0;
+        StillButton.IsEnabled=SnapshotButton.IsEnabled=true;
+        StillNotice.Text=notice;
+    }
+    private void StillClick(object sender,RoutedEventArgs e)
+    {
+        if(playback==null || mediaPending || !UpdateStillAvailability() || !SnapshotButton.IsEnabled)return;
+        EnterStillMode("正在获取单帧截图，等待实时视频…");
+        StillButton.IsEnabled=false;
+        stillDeadline=Environment.TickCount64+15000;
+        SnapshotClick(sender,e);
+    }
+
     private void SnapshotClick(object sender,RoutedEventArgs e)
     {
         if(session==null||mediaPending)return;

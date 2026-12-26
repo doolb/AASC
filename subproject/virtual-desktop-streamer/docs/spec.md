@@ -34,3 +34,5 @@
 - [快捷应用与唤醒](spec/shortcuts.md)
 
 - [会话媒体选路](spec/media-route.md)
+
+- [公网远控与运维](spec/public-desktop-operations.md)

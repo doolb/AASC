@@ -3,6 +3,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Security.Cryptography.X509Certificates;
 using VirtualDesktopClient.Shared;
+using VirtualDesktopClient.Media;
 
 namespace VirtualDesktopClient;
 
@@ -12,7 +13,23 @@ public partial class NativeVideoWindow
     private RelayAccountStore? publicRelayStore;
     private OriginalTunnelOptions? pendingPublicTunnel;
     private bool publicRelayBusy;
-    private long publicRelayRefreshGeneration;
+    private string activePublicHost="";
+    private void PublicSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        PublicSelectedTarget.Text=PublicHostsList.SelectedItem is RelayDevice host
+            ? $"已选电脑 · {host.Name}" : "未选择电脑";
+    }
+
+    private void ShowPublicTarget(string name,string state)
+    {
+        activePublicHost=name;
+        string suffix=name.Length==0?"":" · "+name;
+        Title=name.Length==0?"Virtual Desktop 统一客户端":"远控工作台"+suffix;
+        ConnectionBadge.Text=state+suffix;
+        WorkspaceTarget.Text=state+suffix;
+        WorkspaceTarget.ToolTip=WorkspaceTarget.Text;
+        WorkspaceTargetBadge.Visibility=name.Length==0?Visibility.Collapsed:Visibility.Visible;
+    }
     private CancellationTokenSource? publicJoinPollCts;
 
     private RelayAccountStore GetPublicRelayStore()
@@ -20,8 +37,25 @@ public partial class NativeVideoWindow
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AASC", "VDClient", "relay-identity"));
 
+    private DateTime nextUpdateCheck;
+    private async Task CheckWindowsUpdateAsync()
+    {
+        if (DateTime.UtcNow < nextUpdateCheck) return;
+        nextUpdateCheck = DateTime.UtcNow.AddMinutes(10);
+        bool newer = await DesktopUpdates.CheckAsync();
+        if (!closing && !closed) PublicUpdate.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void PublicUpdateClick(object sender, RoutedEventArgs e)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            DesktopUpdates.Root + DesktopUpdates.WindowsFile) { UseShellExecute = true }); }
+        catch (Exception) { PublicRelayStatus.Text = "无法打开浏览器，请检查默认浏览器设置"; }
+    }
+
     private void PublicRelayClick(object sender, RoutedEventArgs e)
     {
+        _ = CheckWindowsUpdateAsync();
         annotations?.Leave();
         SetDrawer(false);
         HomePanel.Visibility = Visibility.Collapsed;
@@ -61,6 +95,8 @@ public partial class NativeVideoWindow
     private void SetPublicRelayBusy(bool busy)
     {
         publicRelayBusy = busy;
+        PublicHostsList.IsEnabled = !busy;
+        PublicStreamerAccountBox.IsEnabled = PublicAllowTurnCheck.IsEnabled = !busy;
         PublicJoinQrButton.IsEnabled = PublicBindUriButton.IsEnabled = PublicBind2FaButton.IsEnabled = PublicRefreshButton.IsEnabled = PublicConnectHostButton.IsEnabled = PublicRemoveHostButton.IsEnabled = !busy;
         if (PublicForwardOnlyButton != null)
             PublicForwardOnlyButton.IsEnabled = !busy && !forwardOnlyConnecting && forwardOnlyTunnel == null;
@@ -287,7 +323,7 @@ public partial class NativeVideoWindow
 
     private async Task RefreshPublicHostsAsync()
     {
-        long refreshGeneration = ++publicRelayRefreshGeneration;
+        string? selectedId = (PublicHostsList.SelectedItem as RelayDevice)?.Id;
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null || publicRelayBusy) return;
         SetPublicRelayBusy(true);
@@ -298,19 +334,19 @@ public partial class NativeVideoWindow
             RelayDevice[] devices;
             using (cert)
             {
-                PublicRelayStatus.Text = $"正在查询 Relay…证书私钥={cert.HasPrivateKey}，主题={cert.Subject}";
+                PublicRelayStatus.Text = "正在查询 Relay…";
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                 devices = await RelayDirectoryClient.ListAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, cancel.Token);
             }
-            if (refreshGeneration != publicRelayRefreshGeneration) return;
+            if (closing || closed) return;
             var hosts = devices.Where(d => d.Role == "host").OrderByDescending(d => d.ReverseOnline).ThenByDescending(d => d.Online).ToArray();
             PublicHostsList.ItemsSource = hosts;
-            if (hosts.Length > 0 && PublicHostsList.SelectedIndex < 0) PublicHostsList.SelectedIndex = 0;
+            PublicHostsList.SelectedIndex = RelayDevice.SelectionIndex(hosts, selectedId);
             PublicRelayStatus.Text = $"已刷新：找到 {hosts.Length} 台同账号电脑（公网就绪 {hosts.Count(h => h.ReverseOnline)} 台）";
         }
         catch (Exception ex)
         {
-            if (refreshGeneration == publicRelayRefreshGeneration)
+            if (!closing && !closed)
             {
                 Exception baseError = ex.GetBaseException();
                 PublicRelayStatus.Text = $"查询公网电脑失败 [{ex.GetType().Name}/{baseError.GetType().Name}]：{baseError.Message}";
@@ -325,6 +361,7 @@ public partial class NativeVideoWindow
 
     private async void PublicConnectHostClick(object sender, RoutedEventArgs e)
     {
+        if (publicRelayBusy) return;
         if (session != null || connecting || disconnecting) { PublicRelayStatus.Text = "请先断开当前连接"; return; }
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null) { RenderPublicRelayView(); return; }
@@ -346,6 +383,7 @@ public partial class NativeVideoWindow
             GetPublicRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
         }
 
+        SetPublicRelayBusy(true);
         try
         {
             bool allowTurn = PublicAllowTurnCheck.IsChecked == true;
@@ -356,7 +394,10 @@ public partial class NativeVideoWindow
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
-            { AllowTurn = allowTurn };
+            { AllowTurn = allowTurn, HostName = host.Name, RetryDirect = !allowTurn };
+            string pending = $"PendingPublicTunnel {pendingPublicTunnel.TargetTag}";
+            VideoDiagnosticLog.Note(pending);
+            RelayDirectoryClient.Diagnostic(pending);
 
             Account.Text = streamerAccount;
             ConnectionMode.SelectedIndex = 2;
@@ -370,9 +411,14 @@ public partial class NativeVideoWindow
         }
         catch (Exception ex)
         {
+            PublicRelayStatus.Text = "公网连接失败：" + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            // 表单提前返回时也必须丢弃未消费的目标，避免下一次普通连接误用。
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = null;
-            PublicRelayStatus.Text = "公网连接失败：" + ex.GetBaseException().Message;
+            SetPublicRelayBusy(false);
         }
     }
 

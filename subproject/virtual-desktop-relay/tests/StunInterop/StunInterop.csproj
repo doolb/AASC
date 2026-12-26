@@ -9,6 +9,8 @@
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
     <Compile Include="../../../virtual-desktop-streamer/plugins/RemoteGamepad/OriginalProtocolBridge.cs" Link="OriginalProtocolBridge.cs" />
     <Compile Include="../../../virtual-desktop-streamer/plugins/RemoteGamepad/OriginalProtocolTunnel.cs" Link="OriginalProtocolTunnel.cs" />
+    <Compile Include="../../../virtual-desktop-streamer/tools/BrowserMedia/ForwardTunnelHost.cs" Link="ForwardTunnelHost.cs" />
+    <Compile Include="../../../virtual-desktop-streamer/plugins/RemoteGamepad/ForwardTargetPolicy.cs" Link="ForwardTargetPolicy.cs" />
     <Compile Include="../../../virtual-desktop-streamer/tools/BrowserMedia/OriginalTunnelPeer.cs" Link="OriginalTunnelPeer.cs" />
   </ItemGroup>
 </Project>

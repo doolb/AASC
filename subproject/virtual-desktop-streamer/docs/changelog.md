@@ -1,5 +1,11 @@
 # 变更记录
 
+### 宿主测速与版本提示
+
+- ✅ [2026-12-26] 按 NetworkBinaryReader 使用大端测速长度，保留第一 MiB 后消费余下测速数据并透传后续内容。原厂 PCM 仍按小端处理。Windows 托盘提供手动下载入口。
+  - OriginalTunnelPeer.cs、RelayTrayIcon.cs、RemoteGamepad.csproj 和共享 DesktopUpdates.cs。
+  - Windows npm run build 成功，包含 Plugin.Host 与 RemoteGamepad。回归测试修复前透传 6,000,006 字节，修复后保留 1,048,582 字节（含头及尾部）。arch0 宿主测试通过 845 项。四个已有剪贴板文件参与本地验证，保持未提交。
+
 ### 动态 Relay 控制端信任、网关元数据上报与一键公网绑定向导（Phase 3）
 
 - ✅ [2026-12-26] 修复宿主机托盘扫码绑定向导（`BrowserMedia --bind-relay-web`）在 Windows 10（Schannel 不支持 TLS 1.3）连接默认公网域名 `c.aasc.us` 报 `Received an unexpected EOF or 0 bytes from the transport stream.` 的问题：新增默认公网域名受控 DNS 解析 IPv4 回退（仅对 `c.aasc.us` + `ca` 在 TLS/传输层握手失败时解析 IPv4 并校验固定自签证书指纹 `DefaultPublicRelayIpPin`，同时补齐 `BrowserMedia.csproj` 缺失的 `TotpUtility.cs` 共享引用）。

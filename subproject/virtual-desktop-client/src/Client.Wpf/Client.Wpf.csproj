@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <ProjectReference Include="../../tools/LosslessBridge/LosslessBridge.csproj" />
     <!-- 旧直连/JPEG 源码保留供参考，新发行版只提供插件原生播放器。 -->
     <Using Include="System.IO" />
