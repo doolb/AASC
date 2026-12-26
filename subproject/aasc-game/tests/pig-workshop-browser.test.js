@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 
-test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂停和四格环境', { timeout: 420000 }, async t => {
+// 小贴士和完整工坊流程各用独立浏览器，已读记录、关卡进度和自制地图不会互相影响。
+async function withWorkshop(t, run) {
     if (!existsSync('/usr/bin/chromium')) { t.skip('需要 Chromium'); return; }
     let puppeteer;
     try { puppeteer = require('puppeteer-core'); } catch (_) { t.skip('需要 puppeteer-core'); return; }
@@ -23,13 +24,6 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         page.on('console', message => { if (/GL_INVALID|texSubImage|texStorage|immutable texture/i.test(message.text())) graphicsErrors.push(message.text()); });
         const origin = `http://127.0.0.1:${port}/`;
         async function visit(query) { await page.goto(origin + query, { waitUntil: 'networkidle0' }); await page.waitForFunction(() => Boolean(window.__pigGame)); }
-        async function dismissIntro() {
-            while (await page.$('#levelIntro[open]')) await page.click('#introContinue');
-            await page.waitForFunction(() => !window.__pigGame.getState().paused);
-        }
-        async function action(name) { await page.$eval(`#mapEditor [data-action="${name}"]`, el => el.scrollIntoView({ block: 'nearest' })); await page.click(`#mapEditor [data-action="${name}"]`); }
-        async function field(id, value) { await page.$eval(`#${id}`, (element, next) => { element.value = next; element.dispatchEvent(new Event('input', { bubbles: true })); }, String(value)); }
-        async function cell(x, y) { await page.click(`#editorGrid [data-x="${x}"][data-y="${y}"]`); }
         async function assertDialogFits(selector) {
             const dimensions = await page.$eval(selector, dialog => {
                 const r = dialog.getBoundingClientRect();
@@ -44,6 +38,50 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
                 assert.ok(bounds.left >= 0 && bounds.right <= bounds.width && bounds.top >= 0 && bounds.bottom <= bounds.height && bounds.overflow <= 1, `浮动面板不超框：${JSON.stringify(bounds)}`);
             }
         }
+
+        await run({ page, visit, assertDialogFits });
+        assert.deepEqual(errors, [], `无页面异常：${errors.join(', ')}`);
+        assert.deepEqual(graphicsErrors, [], `无 GPU 纹理尺寸错误：${graphicsErrors.join(', ')}`);
+    } finally { await browser?.close(); server.kill(); }
+}
+
+test('两套关卡小贴士显示四种羊，逐卡确认并释放三维预览', { timeout: 180000 }, t =>
+    withWorkshop(t, async ({ page, visit, assertDialogFits }) => {
+        await page.setViewport({ width: 320, height: 568 });
+        async function confirmSheep(title) {
+            const canvas = await page.waitForSelector('#levelIntro[open] #introPreview canvas');
+            assert.equal(await page.$eval('#introTitle', el => el.textContent), title);
+            assert.doesNotMatch(await page.$eval('#introText', el => el.textContent), /猪|🐷/u);
+            await assertDialogFits('#levelIntro');
+            await page.click('#introContinue');
+            await page.waitForFunction(previous => !previous.isConnected && previous.getContext('webgl2').isContextLost(), {}, canvas);
+            await canvas.dispose();
+        }
+        // 只简化背景棋盘，卡片仍使用真实 WebGL 模型。用同一会话验证两套已读记录互不影响。
+        for (const campaign of ['original', 'variant']) {
+            await visit(`?level=1&view=2d&campaign=${campaign}`);
+            await confirmSheep('认识小羊');
+            await page.waitForFunction(() => !window.__pigGame.getState().paused);
+            await page.select('#levelSelect', '41');
+            await confirmSheep('认识剪刀羊');
+            assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), true);
+            await confirmSheep('认识绳索羊');
+            await page.waitForFunction(() => !window.__pigGame.getState().paused);
+            await page.select('#levelSelect', '91');
+            await confirmSheep('认识弹簧羊');
+            await page.waitForFunction(() => !window.__pigGame.getState().paused);
+        }
+    }));
+
+test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂停和四格环境', { timeout: 420000 }, t =>
+    withWorkshop(t, async ({ page, visit, assertDialogFits }) => {
+        async function dismissIntro() {
+            while (await page.$('#levelIntro[open]')) await page.click('#introContinue');
+            await page.waitForFunction(() => !window.__pigGame.getState().paused);
+        }
+        async function action(name) { await page.$eval(`#mapEditor [data-action="${name}"]`, el => el.scrollIntoView({ block: 'nearest' })); await page.click(`#mapEditor [data-action="${name}"]`); }
+        async function field(id, value) { await page.$eval(`#${id}`, (element, next) => { element.value = next; element.dispatchEvent(new Event('input', { bubbles: true })); }, String(value)); }
+        async function cell(x, y) { await page.click(`#editorGrid [data-x="${x}"][data-y="${y}"]`); }
 
         await visit('?level=2&view=2d');
         assert.equal(await page.$eval('#introTitle', el => el.textContent), '难度提升！');
@@ -68,6 +106,8 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await dismissIntro();
         await page.click('#workshopButton'); await page.click('#campaignToggle');
         await page.waitForFunction(() => window.__pigGame?.getState().campaign === 'variant' && window.__pigGame.getState().level.id === 2);
+        // 已读卡片不会再弹出，但地图数据先于入场动画更新，此时菜单仍被锁定。
+        await page.waitForFunction(() => !window.__pigGame.getState().paused);
 
         await page.click('#workshopButton'); await page.click('[data-menu="editor"]');
         await action('view');
@@ -210,7 +250,8 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         assert.equal(await page.evaluate(() => document.querySelector('#scene3d canvas') === window.__gameCanvas), true, '四格直接使用同一主 canvas');
         assert.equal(await page.$eval('#environmentDebug', el => el.tagName), 'SECTION');
         assert.equal(await page.evaluate(() => Boolean(window.__pigEditor3d)), false, '模式互斥');
-        await page.mouse.move(800, 300); await page.mouse.wheel({ deltaY: -100 });
+        // 右上角有可滚动的 UI 样板，沿用前面验证拖动时的画布空白区测试缩放。
+        await page.mouse.move(180, 140); await page.mouse.wheel({ deltaY: -100 });
         await page.waitForFunction(() => window.__pigDebug.getState().camera.zoom < 1);
         await page.screenshot({ path: '/tmp/pig-workshop-shared-quad.png' });
         await page.click('#workshopModeBar [data-mode="exit"]');
@@ -263,7 +304,4 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await holo('campaign-toggle');
         await page.waitForFunction(() => window.__pigGame?.getState().campaign === 'original');
         await dismissIntro();
-        assert.deepEqual(errors, [], `无页面异常：${errors.join(', ')}`);
-        assert.deepEqual(graphicsErrors, [], `无 GPU 纹理尺寸错误：${graphicsErrors.join(', ')}`);
-    } finally { await browser?.close(); server.kill(); }
-});
+    }));

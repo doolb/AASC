@@ -23,7 +23,7 @@ export function showLevelIntro(level, campaign, onBusy) {
         $('introContinue').textContent = index < queue.length - 1 ? '知道了，下一条' : '知道了，开始吧';
         if (!SUBJECTS[card.subject]) return;
         try {
-            const { createIntroPreview } = await import('./3d/intro-preview.mjs?v=20261225d');
+            const { createIntroPreview } = await import('./3d/intro-preview.mjs?v=20261226i');
             if (version !== currentVersion || !dialog.open) return;
             preview = createIntroPreview($('introPreview'), card.subject);
         } catch (error) { console.warn('介绍模型不可用，保留图示', error); }

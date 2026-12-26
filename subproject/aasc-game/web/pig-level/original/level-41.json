@@ -2050,15 +2050,15 @@
   "intro": [
     {
       "key": "meet-scissors",
-      "title": "认识剪刀猪",
-      "text": "每送走一只剪刀猪，就解开一根绳索。",
+      "title": "认识剪刀羊",
+      "text": "每送走一只剪刀羊，就解开一根绳索。",
       "subject": "scissors",
       "once": true
     },
     {
       "key": "meet-rope",
-      "title": "认识绳索猪",
-      "text": "先送走全部剪刀猪，解开绳索后才能移动。",
+      "title": "认识绳索羊",
+      "text": "先送走全部剪刀羊，解开绳索后才能移动。",
       "subject": "rope",
       "once": true
     }

@@ -3,7 +3,7 @@ import { initializeUiTheme } from './ui-theme.mjs?v=20261127c';
 import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261225d';
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
 import { createWorkshop } from './workshop.mjs?v=20261225d';
-import { showLevelIntro } from './intro.mjs?v=20261225d';
+import { showLevelIntro } from './intro.mjs?v=20261226i';
 import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261226g';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
 import { createAssistance } from './assistance.mjs?v=20261225d';
@@ -494,7 +494,7 @@ function render() {
 // 关卡导航只更新运行中目标；地址栏仍表示用户最初打开的链接。
 async function fetchLevel(id, selectedCampaign, signal) {
     if (!SUPPORTED_LEVELS.includes(String(id))) throw new Error('该关卡暂未开放');
-    const response = await fetch(`./${selectedCampaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261126c`, { signal });
+    const response = await fetch(`./${selectedCampaign === 'original' ? 'original/' : ''}level-${id}.json?v=20261226i`, { signal });
     if (!response.ok) throw new Error('关卡数据加载失败，请重新选关');
     const next = await response.json();
     next.steps ||= [];

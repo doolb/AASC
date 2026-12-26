@@ -7,7 +7,7 @@ const web = path.join(__dirname, '../web/pig-level');
 const modules = Promise.all([import('../web/pig-level/level-data.mjs'), import('../web/pig-level/share-codec.mjs'), import('../web/pig-level/engine.mjs')]);
 
 test('两套各 108 关可独立重放，介绍来自 JSON 且新机制只声明一次', async () => {
-    const [{ levelSubjects, normalizeLevel }, , { verifyPlan }] = await modules;
+    const [{ levelSubjects, normalizeLevel, SUBJECTS }, , { verifyPlan }] = await modules;
     const files = fs.readdirSync(web).filter(name => /^level-\d+\.json$/.test(name)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
     assert.equal(files.length, 108);
     for (const campaign of ['', 'original']) {
@@ -20,7 +20,17 @@ test('两套各 108 关可独立重放，介绍来自 JSON 且新机制只声明
             for (const subject of levelSubjects(data)) {
                 const card = data.intro.find(card => card.subject === subject);
                 assert.equal(Boolean(card), !seen.has(subject), `${campaign}/${file}/${subject}`);
-                if (card) { assert.ok(card.text.length > 10); assert.equal(card.once, true); }
+                if (card) {
+                    // 图鉴修改后，两套已经生成的 JSON 也必须同步，且沿用原有已读键。
+                    const [, name, text] = SUBJECTS[subject];
+                    const location = `${campaign}/${file}/${subject}`;
+                    assert.equal(card.key, `meet-${subject}`, location);
+                    assert.equal(card.title, `认识${name}`, location);
+                    assert.equal(card.text, text, location);
+                    assert.doesNotMatch(card.title + card.text, /猪|🐷/u, location);
+                    assert.ok(card.text.length > 10);
+                    assert.equal(card.once, true);
+                }
                 seen.add(subject);
             }
             if (data.id === 2) assert.equal(data.intro[0].key, 'difficulty-2');
