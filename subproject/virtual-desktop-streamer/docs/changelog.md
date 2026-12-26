@@ -1,5 +1,13 @@
 # 变更记录
 
+### SteamDeck 宿主升级
+
+- ✅ [2026-12-26] 已在 SteamDeck（`ff64c723`）部署 `vd-host-relay-1226-components.zip`（SHA-256 `a9c8fd5969281009e7d1bd83d3cfcbd4be59742e65ff9745d736e27638c7313d`）。更新 BrowserMedia 及自包含 .NET 10.0.16、Plugin.Host 和 RemoteGamepad 的 net471 组件，包含本地已有的四处剪贴板改动。保留原厂 Streamer 1.34.19.0、业务配置、设备身份和绑定。
+  - 目标清单共 209 项，替换 192 项、新增 1 项、16 项相同，逐项校验通过。原机 `D:\AASC\Tools\StreamerBackups\relay-20261226-1349-79b9a850\previous` 保存 208 个已校验的原文件，上一级的 `checked-files.json` 记录升级前后摘要。回滚时按清单恢复对应目录，单独核对并处理原状态为 `ABSENT` 的新增运行库文件。
+  - 首次切换时普通用户无法注册 HTTP 监听，回滚旧版后复现同一问题。经确认仅为本机 as 补回 `http://+:38890/` 和 `http://+:38960/` 两条 URL ACL，两个端口从拒绝访问恢复正常。未修改防火墙。新版以普通用户在原桌面会话启动，三个插件、两个 BrowserMedia 进程及原协议网关正常。
+  - Relay 上报 `1.0.0+2aadab4d`，这是提交前构建的程序集标记。已核对现场 `BrowserMedia.dll`、`remote-gamepad.dll`、`Aasc.Streamer.Plugin.Host.dll` 的 SHA-256 前缀依次为 `9e7e82a78ee4`、`2067fe65ed6f`、`e9d590a3eacf`。公网路由、原网关指纹、内层 TLS 与短期授权均通过。确认 `gateway.ready` 报告插件通道和测速限制。
+  - 不启用 TURN、不添加转发规则的三次轻量会话合计四轮 ICE，一轮 UDP 直达（建连约 3.2 秒，RTT 51 ms），三轮超时。末轮双方均收到 host 和 srflx 候选，仍停在 checking。断开后两项常驻工作进程和公网连接正常。此次未验收实时音画或实际剪贴板传输。
+
 ### 宿主测速与版本提示
 
 - ✅ [2026-12-26] 按 NetworkBinaryReader 使用大端测速长度，保留第一 MiB 后消费余下测速数据并透传后续内容。原厂 PCM 仍按小端处理。Windows 托盘提供手动下载入口。
