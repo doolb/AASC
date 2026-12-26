@@ -1,6 +1,6 @@
 # 猪了个猪 3D 化伪代码
 
-网页品牌现为“迷途猪”。加载封面、三入口、继续棋盘与编辑返回规则见 [启动设计](../design/pig-game-startup.md) 和 [启动伪代码](../spec/pig-game-startup.md)；本文件其余历史标题沿用原游戏标识。
+网页品牌现为“迷途咩”。加载封面、三入口、继续棋盘与编辑返回规则见 [启动设计](../design/pig-game-startup.md) 和 [启动伪代码](../spec/pig-game-startup.md)；本文件其余历史标题沿用原游戏标识。
 
 自由模式自动指路、卡死恢复、顶部暂停按钮与冻结场景规则见 [辅助设计](../design/pig-game-assistance.md) 和 [辅助伪代码](../spec/pig-game-assistance.md)。
 
@@ -262,4 +262,21 @@ createView3D({ container, level, levels, onPick, onAction }):
     shake(id, message): 前方受阻时前冲撞击喷火花+挤压回弹再左右摇摆；锁定态原地扭动身体；弹出红色叉号 + blocked/spring 音效
     cancelAnimations(): 立即完成或停止进行中补间，确保状态瞬间落位
     测试钩子 window.__pig3d = { ready, tier, preset, timeSlot, dayPhase, fps, getGrassCount, getGrassLightState, getGroundPbrState, getSnowInteractSample, stampGround, shakeTree, getTreeState, getPigLightState, getClockDialSize, getBoardScreenBounds, getCameraState, screenOf(id), getGuideHandScreen(), holoButton(name), setSeasonWeather(s, w), setTimeSlot(slot), resetCamera }
+```
+
+## 主体角色模型（小羊造型）
+
+```pseudo
+function buildPigGeometry(length, width, kind):
+  // 保留原函数名、占格尺寸、顶部配件挂点与 PART 动画标签
+  body = buildWoolBodyGeometry(radius, capLen, woolFront=深暖焦糖燕麦, woolRear=雪奶白)
+         // 单块连续云朵起伏胶囊，从头部深暖色平滑渐变至尾端雪奶白，消除多球内部描边接缝
+  face = buildSheepFaceGeometry(radius * 0.78)
+         // 单块暖焦糖杏色圆脸，顶点手绘柔雾腮红、粉鼻与 ω 微笑，无凸起描边环
+  crown = buildWoolCrownGeometry(radius * 0.58, woolFront, #b28b66)  // 单块 5 瓣云朵刘海冠
+  horns = buildSheepHornGeometry(±1)  // 额角向外后上方微卷弯曲羊角（奶油金→深焦糖棕）
+  ears = buildSheepEarGeometry(±1)    // 单块自然垂落软耳（外焦糖内粉）
+  legs = buildSheepLegGeometry() × 4  // 单块连续小腿与深可可色小蹄
+  tail = buildWoolTailGeometry(woolRear) // 雪奶白圆球小尾
+  return mergeParts([body, face, crown, horns, ears, legs, tail])
 ```

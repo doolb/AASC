@@ -23,6 +23,20 @@ namespace SshSession.SshAdapter
         private static readonly object ConPtyCheckLock = new object();
         private static bool? _conPtySupported;
 
+        /// <summary>
+        /// 构造 ConPTY CreateProcessW 的创建标志：
+        /// 仅包含 EXTENDED_STARTUPINFO_PRESENT（及按需 CREATE_UNICODE_ENVIRONMENT），
+        /// 严禁传入 CREATE_NO_WINDOW，否则子进程无法连接伪控制台导致 0 字节输出。
+        /// </summary>
+        public static uint BuildConPtyCreationFlags(bool hasExtraEnvironment)
+        {
+            const uint ExtendedStartupInfoPresent = 0x00080000;
+            const uint CreateUnicodeEnvironment = 0x00000400;
+            return hasExtraEnvironment
+                ? (ExtendedStartupInfoPresent | CreateUnicodeEnvironment)
+                : ExtendedStartupInfoPresent;
+        }
+
         /// <summary>检测当前 Windows 内核是否支持 ConPTY（CreatePseudoConsole / ResizePseudoConsole）。</summary>
         public static bool IsConPtySupported()
         {
@@ -269,9 +283,6 @@ namespace SshSession.SshAdapter
     /// </summary>
     internal sealed class ConPtyProcess : IDisposable
     {
-        private const uint ExtendedStartupInfoPresent = 0x00080000;
-        private const uint CreateUnicodeEnvironment = 0x00000400;
-        private const uint CreateNoWindow = 0x08000000;
         private static readonly IntPtr ProcThreadAttributePseudoConsole = new IntPtr(0x00020016);
 
         private IntPtr _pseudoConsoleHandle = IntPtr.Zero;
@@ -380,11 +391,11 @@ namespace SshSession.SshAdapter
                 string fullCommandLine = Win32ArgvFormatter.QuoteArgument(executablePath) +
                                          (string.IsNullOrEmpty(arguments) ? string.Empty : (" " + arguments));
 
-                uint creationFlags = ExtendedStartupInfoPresent | CreateNoWindow;
-                if (extraEnv != null && extraEnv.Count > 0)
+                bool hasExtraEnv = extraEnv != null && extraEnv.Count > 0;
+                uint creationFlags = NativeProcessSupport.BuildConPtyCreationFlags(hasExtraEnv);
+                if (hasExtraEnv)
                 {
                     envBlock = BuildUnicodeEnvironmentBlock(extraEnv);
-                    creationFlags |= CreateUnicodeEnvironment;
                 }
 
                 PROCESS_INFORMATION procInfo;

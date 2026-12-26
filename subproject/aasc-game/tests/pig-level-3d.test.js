@@ -200,7 +200,7 @@ test('3D 模式渲染、点击小猪、全息 UI 按钮、季节天气切换与�
         }));
         assert.equal(lv1Info.levelNum, '1', '不带参数打开首页应默认进入第 1 关');
         assert.equal(lv1Info.actors, 6, '第 1 关应包含 6 只小猪');
-        assert.match(lv1Info.guide, /点击高亮小猪/, '第 1 关首步应显示新手引导提示');
+        assert.match(lv1Info.guide, /点击高亮小羊/, '第 1 关首步应显示新手引导提示');
         assert.equal(lv1Info.hand, true, '第 1 关引导目标应显示 3D 手势精灵');
         // 右键旋转视角后，手指指尖锚点仍应紧贴目标猪 1 号，不发生偏斜
         await page.mouse.move(450, 340);

@@ -40,7 +40,7 @@ test('真实物件 HUD、替换撤销、笼子尺寸、网格与独立暂停多�
         await page.evaluate(() => window.hudTestCanvas = document.querySelector('#scene3d canvas'));
         await page.click('[data-mode="tools"]'); await entity('pig', 0);
         assert.deepEqual((await get()).selection, { type: 'pig', index: 0 });
-        assert.match(await page.$eval('[data-hud-title]', el => el.textContent), /小猪/);
+        assert.match(await page.$eval('[data-hud-title]', el => el.textContent), /小羊/);
         for (let i = 0; i < 4; i++) await page.click('[data-hud="rotate"]');
         assert.deepEqual((await get()).level, initial);
         await page.screenshot({ path: '/tmp/mitu-editor-object-hud.png' });

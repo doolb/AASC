@@ -43,7 +43,7 @@ test('加载首帧、三入口、精确继续、链接优先级、编辑返回�
         await loading; await ready();
         assert.equal(await page.$eval('#startupContinue', el => el.disabled), true);
         assert.deepEqual(await page.$$eval('[data-start]', buttons => buttons.map(el => el.textContent)), ['开启旅途', '继续旅途', '迷途工坊']);
-        assert.match(await page.title(), /迷途猪/);
+        assert.match(await page.title(), /迷途咩/);
         assert.equal(await page.$eval('.startup-art', image => image.complete && image.naturalWidth), 1672);
         assert.equal(await page.$('#levelIntro'), null, '选择入口前不创建介绍卡');
         assert.equal(await page.evaluate(() => localStorage.getItem('pig3d.checkpoint.v1')), null, '预加载不写存档');

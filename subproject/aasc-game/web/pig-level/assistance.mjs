@@ -1,5 +1,5 @@
 // 辅助只模拟已提交棋盘，不执行走子；倒计时变化不会触发整张地图重算。
-import { cloneState, movePig } from './engine.mjs?v=20261126c';
+import { cloneState, movePig } from './engine.mjs?v=20261225a';
 
 export const IDLE_HINT_MS = 15000;
 export function boardKey(state) {

@@ -73,4 +73,27 @@ using (var pliPeer = new BrowserPeer(System.Net.IPAddress.Loopback, (_, _, _) =>
     Check(!pliPeer.ShouldForwardPli(200), "500ms 窗口内重复 PLI 请求被节流");
     Check(pliPeer.ShouldForwardPli(500), "超过 500ms 节流窗后再次允许转发 PLI");
 }
+var mockDns = static (string _, CancellationToken _) => Task.FromResult(new[]
+{
+    System.Net.IPAddress.Parse("2001:db8::1"),
+    System.Net.IPAddress.Parse("120.79.245.103")
+});
+var resolvedDefault = await VirtualDesktopClient.Shared.RelayAccountStore.TryResolveDefaultPublicRelayIpEndpointAsync(
+    new Uri(VirtualDesktopClient.Shared.RelayAccountStore.DefaultPublicRelayUrl), "ca", CancellationToken.None, mockDns);
+Check(resolvedDefault != null &&
+      resolvedDefault.Value.RelayUrl.AbsoluteUri == "wss://120.79.245.103/vd-relay/devices" &&
+      resolvedDefault.Value.Pin == VirtualDesktopClient.Shared.RelayAccountStore.DefaultPublicRelayIpPin,
+    "默认公网域名 c.aasc.us(ca) 自动解析 IPv4 并携带固定 IP 指纹");
+var resolvedCustomPort = await VirtualDesktopClient.Shared.RelayAccountStore.TryResolveDefaultPublicRelayIpEndpointAsync(
+    new Uri("wss://c.aasc.us:8443/vd-relay/devices"), "ca", CancellationToken.None, mockDns);
+Check(resolvedCustomPort != null &&
+      resolvedCustomPort.Value.RelayUrl.AbsoluteUri == "wss://120.79.245.103:8443/vd-relay/devices",
+    "默认公网域名解析回退保留非默认端口与路径前缀");
+var ignoredOtherHost = await VirtualDesktopClient.Shared.RelayAccountStore.TryResolveDefaultPublicRelayIpEndpointAsync(
+    new Uri("wss://example.com/vd-relay/devices"), "ca", CancellationToken.None, mockDns);
+Check(ignoredOtherHost == null, "非默认域名不触发 IP 自动回退");
+var ignoredExplicitPin = await VirtualDesktopClient.Shared.RelayAccountStore.TryResolveDefaultPublicRelayIpEndpointAsync(
+    new Uri(VirtualDesktopClient.Shared.RelayAccountStore.DefaultPublicRelayUrl),
+    VirtualDesktopClient.Shared.RelayAccountStore.DefaultPublicRelayIpPin, CancellationToken.None, mockDns);
+Check(ignoredExplicitPin == null, "手动指定指纹不触发 IP 自动回退");
 Console.WriteLine("最终通过 " + checks + " 项媒体与带宽检查");

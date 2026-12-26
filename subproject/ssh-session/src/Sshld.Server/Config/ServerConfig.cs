@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using SshSession.Shared.Protocol;
 using SshSession.SshAdapter;
@@ -10,17 +9,18 @@ using SshSession.SshAdapter;
 namespace SshSession.Server.Config
 {
     /// <summary>
-    /// sshld 服务端运行配置根对象。
+    /// sshld 服务端运行配置根对象（纯 Windows 本机命名管道模式，不监听 TCP/UDP 端口）。
     /// </summary>
     public sealed class ServerConfig
     {
         public string ServerId { get; set; }
-        public string ListenAddress { get; set; }
-        public int ListenPort { get; set; }
-        public string CertificatePath { get; set; }
-        public string CertificatePassword { get; set; }
-        public string CertificateThumbprint { get; set; }
-        public X509Certificate2 InMemoryCertificate { get; set; }
+        public string PipeName { get; set; }
+
+        /// <summary>
+        /// 是否允许本机低完整性/AppContainer/受限令牌沙盒进程读写命名管道（仍显式拒绝 NETWORK 远程访问）。默认 true。
+        /// </summary>
+        public bool AllowSandboxClients { get; set; }
+
         public string SshExecutablePath { get; set; }
         public string KnownHostsPath { get; set; }
         public string AuditLogPath { get; set; }
@@ -41,8 +41,8 @@ namespace SshSession.Server.Config
         public ServerConfig()
         {
             ServerId = "sshld-" + Environment.MachineName;
-            ListenAddress = "127.0.0.1";
-            ListenPort = 22443;
+            PipeName = ProtocolConstants.DefaultPipeName;
+            AllowSandboxClients = true;
             AllowDevPlaintextCredentials = false;
             Limits = new ServerLimits();
             Targets = new List<TargetConfig>();
@@ -191,11 +191,8 @@ namespace SshSession.Server.Config
 
             ServerConfig cfg = new ServerConfig();
             cfg.ServerId = ReadString(root, "serverId", cfg.ServerId);
-            cfg.ListenAddress = ReadString(root, "listenAddress", cfg.ListenAddress);
-            cfg.ListenPort = ReadInt(root, "listenPort", cfg.ListenPort);
-            cfg.CertificatePath = ReadString(root, "certificatePath", cfg.CertificatePath);
-            cfg.CertificatePassword = ReadString(root, "certificatePassword", cfg.CertificatePassword);
-            cfg.CertificateThumbprint = ReadString(root, "certificateThumbprint", cfg.CertificateThumbprint);
+            cfg.PipeName = ReadString(root, "pipeName", cfg.PipeName);
+            cfg.AllowSandboxClients = ReadBool(root, "allowSandboxClients", true);
             cfg.SshExecutablePath = ReadString(root, "sshExecutablePath", cfg.SshExecutablePath);
             cfg.KnownHostsPath = ReadString(root, "knownHostsPath", cfg.KnownHostsPath);
             cfg.AuditLogPath = ReadString(root, "auditLogPath", cfg.AuditLogPath);

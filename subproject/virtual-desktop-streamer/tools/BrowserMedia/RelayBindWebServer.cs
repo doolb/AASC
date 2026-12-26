@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -147,10 +149,27 @@ internal static class RelayBindWebServer
                     return;
                 }
                 string pin = RelayBindUri.NormalizeRelayPin(pinRaw, relayUri);
-                var created = await RelayDirectoryClient.CreateJoinRequestAsync(relayUri, pin, "host", hostName, stop.Token);
+                Uri effectiveUri = relayUri;
+                string effectivePin = pin;
+                bool fallbackResolved = false;
+                RelayJoinCreated created;
+                try
+                {
+                    created = await RelayDirectoryClient.CreateJoinRequestAsync(effectiveUri, effectivePin, "host", hostName, stop.Token);
+                }
+                catch (Exception ex) when (IsTlsOrTransportFailure(ex))
+                {
+                    // 仅对默认公网域名 c.aasc.us（ca）在 TLS/传输层握手失败时通过 DNS 解析 IPv4 并携带固定自签证书指纹重试。
+                    var fallback = await RelayAccountStore.TryResolveDefaultPublicRelayIpEndpointAsync(relayUri, pin, stop.Token);
+                    if (fallback == null) throw;
+                    effectiveUri = fallback.Value.RelayUrl;
+                    effectivePin = fallback.Value.Pin;
+                    fallbackResolved = true;
+                    created = await RelayDirectoryClient.CreateJoinRequestAsync(effectiveUri, effectivePin, "host", hostName, stop.Token);
+                }
                 lock (stateLock)
                 {
-                    active = new ActiveRequest(relayUri, pin, created.Name, created.RequestId, created.PollSecret);
+                    active = new ActiveRequest(effectiveUri, effectivePin, created.Name, created.RequestId, created.PollSecret);
                 }
                 await WriteJsonAsync(stream, 200, new
                 {
@@ -158,7 +177,10 @@ internal static class RelayBindWebServer
                     code = created.Code,
                     ttlSeconds = created.TtlSeconds,
                     hostName = created.Name,
-                    approveQrSvg = created.ApproveQrSvg
+                    approveQrSvg = created.ApproveQrSvg,
+                    relayUrl = effectiveUri.AbsoluteUri,
+                    relayPin = effectivePin,
+                    fallbackResolved
                 });
             }
             catch (Exception ex)
@@ -324,6 +346,16 @@ internal static class RelayBindWebServer
         return -1;
     }
 
+    private static bool IsTlsOrTransportFailure(Exception ex)
+    {
+        for (Exception? cur = ex; cur != null; cur = cur.InnerException)
+        {
+            if (cur is HttpRequestException or AuthenticationException or IOException or SocketException)
+                return true;
+        }
+        return false;
+    }
+
     private static bool HasValidState(string candidate, byte[] expected)
     {
         if (string.IsNullOrEmpty(candidate) || candidate.Length != expected.Length) return false;
@@ -458,9 +490,14 @@ internal static class RelayBindWebServer
         relayUrl: $('relayUrl').value.trim(),
         relayPin: $('relayPin').value.trim()
       });
+      if (created.fallbackResolved && created.relayUrl && created.relayPin) {
+        $('relayUrl').value = created.relayUrl;
+        $('relayPin').value = created.relayPin;
+      }
       $('qrBox').innerHTML = created.approveQrSvg || '';
       $('codeBox').textContent = created.code;
-      $('statusBox').textContent = '等待已绑定手机扫码并输入确认码（约 ' + created.ttlSeconds + ' 秒有效）…';
+      const fallbackNote = created.fallbackResolved ? '（已自动解析域名至公网 IP 回退连接）' : '';
+      $('statusBox').textContent = '等待已绑定手机扫码并输入确认码（约 ' + created.ttlSeconds + ' 秒有效）' + fallbackNote + '…';
       timer = setInterval(async () => {
         try {
           const st = await postApi('/api/poll', {});

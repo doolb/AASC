@@ -1,9 +1,9 @@
 import { acquireUiTheme } from './ui-theme.mjs?v=20261127c';
-import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261126c';
+import { KINDS, DIRECTIONS, SUBJECTS, entityCells, normalizeLevel } from './level-data.mjs?v=20261225d';
 import { mapUrl } from './share-codec.mjs?v=20261126c';
 
 import { planEditorAction, selectionCells, cellBounds } from './editor-actions.mjs?v=20261126c';
-import { createEditorHud } from './editor-hud.mjs?v=20261126i';
+import { createEditorHud } from './editor-hud.mjs?v=20261225d';
 
 const DRAFT_KEY = 'pig3d.mapDraft.v1';
 const ARROWS = { north: '↑', east: '→', south: '↓', west: '←' };
@@ -65,7 +65,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(modeGeneration);
             if (!currentSurface) return;
-            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261126c');
+            const { createEditorView } = await import('./3d/editor-view.mjs?v=20261225d');
             if (disposed || generation !== loadGeneration || activeMode !== 'editor' || viewMode !== '3d') return;
             const instance = createEditorView({ host: $('editorScene'), surface: currentSurface, level: draft, onActivate: editCell, getPreview: previewCell,
                 getTool: () => $('mapTool').value, getCameraMode: () => cameraMode, onSelectionAnchor: anchor => objectHud.position(anchor) });
@@ -307,7 +307,7 @@ export function createWorkshop({ getLevel, getCampaign, onCampaign, onPlay, onBu
         try {
             const currentSurface = await ensureSurface(generation);
             if (!currentSurface) return;
-            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261127c');
+            const { openEnvironmentDebug } = await import('./3d/debug-view.mjs?v=20261225d');
             if (disposed || generation !== modeGeneration || activeMode !== 'debug') return;
             debugWindow = openEnvironmentDebug({ currentLevel: getLevel(), surface: currentSurface, onClose: closeMode });
             modeBar.querySelector('#workshopModeStatus').textContent = '';

@@ -1,10 +1,6 @@
 {
   "serverId": "sshld-local-01",
-  "listenAddress": "127.0.0.1",
-  "listenPort": 22443,
-  "certificatePath": "./certs/sshld-server.pfx",
-  "certificatePassword": "",
-  "certificateThumbprint": "",
+  "pipeName": "dev",
   "sshExecutablePath": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
   "knownHostsPath": "./known_hosts",
   "auditLogPath": "./logs/sshld-audit.jsonl",
@@ -51,9 +47,8 @@
   ],
   "principals": [
     {
-      "clientId": "ops-cli",
-      "principalId": "ops-admin",
-      "tokenSha256Hex": "REPLACE_WITH_SHA256_HEX_OF_CLIENT_TOKEN",
+      "clientId": "local-user",
+      "principalId": "local-user",
       "allowedTargets": ["app-01"],
       "allowedCapabilities": ["shell", "exec"],
       "allowedPrograms": []

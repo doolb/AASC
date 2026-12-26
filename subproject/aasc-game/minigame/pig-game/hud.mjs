@@ -73,7 +73,7 @@ export function createHud({ platform, levels, onAction }) {
         catch (_) { paper = null; }
         const cardW = Math.min(250, w - 124);
         panel(14, top, cardW, 84);
-        text('迷途猪', 28, top + 23, 22); text(`第 ${value.level.id} 关 · 新版`, 28, top + 48, 17);
+        text('迷途咩', 28, top + 23, 22); text(`第 ${value.level.id} 关 · 新版`, 28, top + 48, 17);
         text(`剩余 ${value.state.pigs.filter(p => !p.gone).length + value.state.ducks.length} 只 · ${value.steps} 步`, 28, top + 69, 14);
         button('Ⅱ 暂停', 14, top + 94, 100, 'pause'); clock(w - 58, top + 44);
         button('关卡', w - 100, h - bottom - 48, 86, 'levels', { enabled: !value.pending });

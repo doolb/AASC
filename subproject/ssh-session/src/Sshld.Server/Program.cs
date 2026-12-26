@@ -1,21 +1,19 @@
 using System;
-using System.Diagnostics;
-using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Threading;
 using SshSession.Server.Config;
 using SshSession.Server.Security;
 using SshSession.Server.Transport;
-using SshSession.Shared.Security;
+using SshSession.Shared.Protocol;
 using SshSession.SshAdapter;
 
 namespace SshSession.Server
 {
     /// <summary>
-    /// sshld 纯控制台服务端入口。
+    /// sshld 纯控制台服务端入口（纯 Windows 本机命名管道，零网络端口、零应用层认证）。
     /// 支持两种模式：
-    /// 1. 本机极简模式：sshld &lt;本机端口&gt; [-P &lt;SSH端口&gt;] &lt;帐号&gt;@&lt;地址&gt;（先完成远程 SSH 登录验证，成功后才开启本机服务）；
+    /// 1. 本机极简模式：sshld &lt;管道名&gt; [-P|-p &lt;SSH端口&gt;] &lt;帐号&gt;@&lt;地址&gt;（先完成远程 SSH 登录验证，成功后才创建本机命名管道）；
     /// 2. 完整配置模式：sshld --config &lt;server-config.json&gt;。
     /// 同时承载 OpenSSH 一次性命名管道 SSH_ASKPASS 子模式。
     /// </summary>
@@ -78,10 +76,10 @@ namespace SshSession.Server
 
         private static int RunQuickStartMode(string[] args)
         {
-            int localPortToClean = 0;
             try
             {
                 QuickStartOptions opts = QuickStartOptions.Parse(args);
+                string displayName = args[0];
                 string selfExePath = Assembly.GetExecutingAssembly().Location;
 
                 Console.WriteLine("正在登录验证远程 SSH: " + opts.RemoteUser + "@" + opts.RemoteHost + ":" + opts.RemotePort + " ...");
@@ -91,7 +89,6 @@ namespace SshSession.Server
                     opts,
                     adapter,
                     ReadSecretCharsFromConsole,
-                    null,
                     null))
                 using (ControlServer server = new ControlServer(boot.Config, adapter, false, null, true, null, null))
                 using (ManualResetEventSlim exitEvent = new ManualResetEventSlim(false))
@@ -102,27 +99,16 @@ namespace SshSession.Server
                         exitEvent.Set();
                     };
 
-                    // 只有远程 SSH 登录验证通过后才执行到此并开启本机 TLS 1.2 监听
+                    // 只有远程 SSH 登录验证通过后才创建本机命名管道（零网络端口，仅当前用户 SID 可访问）
                     server.Start();
-                    localPortToClean = server.ListeningPort;
-
-                    LocalSessionDescriptor desc = new LocalSessionDescriptor();
-                    desc.Host = "127.0.0.1";
-                    desc.Port = server.ListeningPort;
-                    desc.CertSha256 = server.CertificateSha256Hex;
-                    desc.ClientId = "default";
-                    desc.Token = boot.ControlToken;
-                    desc.DefaultTargetId = "default";
-                    desc.ServerPid = Process.GetCurrentProcess().Id;
-                    LocalSessionFile.Save(desc, null);
 
                     Console.WriteLine("远程 SSH 登录成功（主机指纹: " + boot.VerifiedRemoteHostFingerprint + "）");
-                    Console.WriteLine("sshld 服务已开启（TLS 1.2，仅本机监听 127.0.0.1:" + server.ListeningPort + "）");
+                    Console.WriteLine("sshld 服务已开启（本机命名管道: " + server.PipePath + "，仅当前用户可访问，无网络端口）");
                     Console.WriteLine("ConPTY 原生终端缩放支持: " + (NativeProcessSupport.IsConPtySupported() ? "已启用" : "回退管道模式"));
-                    Console.WriteLine("可直接运行应用端（无需再次登录）:");
-                    Console.WriteLine("  sshl " + server.ListeningPort + "                  # 进入交互式 Shell");
-                    Console.WriteLine("  sshl " + server.ListeningPort + " uname -a         # 执行单次远程命令");
-                    Console.WriteLine("按 Ctrl+C 优雅停止服务并清理会话与本机临时凭证...");
+                    Console.WriteLine("可直接运行应用端（参数与 ssh 一致，无需认证）:");
+                    Console.WriteLine("  sshl " + displayName + "                  # 进入交互式 Shell");
+                    Console.WriteLine("  sshl " + displayName + " uname -a         # 执行单次远程命令");
+                    Console.WriteLine("按 Ctrl+C 优雅停止服务并清理会话...");
 
                     exitEvent.Wait();
                     Console.WriteLine("正在停止 sshld 并清理远程 SSH 会话...");
@@ -141,13 +127,6 @@ namespace SshSession.Server
             {
                 Console.Error.WriteLine("[ERROR] sshld 登录或启动失败（服务未开启）: " + ex.Message);
                 return 1;
-            }
-            finally
-            {
-                if (localPortToClean > 0)
-                {
-                    LocalSessionFile.DeleteSecurely(localPortToClean, null);
-                }
             }
         }
 
@@ -173,9 +152,8 @@ namespace SshSession.Server
                     };
 
                     server.Start();
-                    Console.WriteLine("sshld 已启动（纯控制台 / TLS 1.2 / 系统 ssh 命令模式）");
-                    Console.WriteLine("监听地址: " + config.ListenAddress + ":" + server.ListeningPort);
-                    Console.WriteLine("服务端证书 SHA-256: " + server.CertificateSha256Hex);
+                    Console.WriteLine("sshld 已启动（纯控制台 / 本机命名管道 / 系统 ssh 命令模式）");
+                    Console.WriteLine("命名管道: " + server.PipePath + "（仅当前用户 SID 可访问，无网络端口）");
                     Console.WriteLine("系统 ssh 路径: " + adapter.SshExecutablePath);
                     Console.WriteLine("ConPTY 原生终端缩放支持: " + (NativeProcessSupport.IsConPtySupported() ? "已启用" : "回退管道模式"));
                     Console.WriteLine("按 Ctrl+C 优雅停止服务并清理全部远程 SSH 会话...");
@@ -249,10 +227,12 @@ namespace SshSession.Server
 
         private static void PrintUsage()
         {
-            Console.WriteLine("sshld - SSH 会话管理服务端（.NET Framework 4.0 纯控制台）");
+            Console.WriteLine("sshld - SSH 会话管理服务端（.NET Framework 4.0 纯控制台 / 本机命名管道，无网络端口）");
             Console.WriteLine("用法:");
-            Console.WriteLine("  1) 本机极简模式（先在 sshld 登录验证，成功后再开启服务，sshl 无需登录）:");
-            Console.WriteLine("     sshld <本机端口> [-P|-p <远程SSH端口>] <帐号>@<地址> [-i <私钥>] [--password] [--known-hosts <路径>] [--host-key <SHA256:...>]");
+            Console.WriteLine("  1) 本机极简模式（先在 sshld 登录验证，成功后创建本机命名管道，sshl 无需认证）:");
+            Console.WriteLine("     sshld <管道名> [-P|-p <远程SSH端口>] <帐号>@<地址> [-i <私钥>] [--password] [--known-hosts <路径>] [--host-key <SHA256:...>]");
+            Console.WriteLine("     示例: sshld dev -p 212 as@localhost");
+            Console.WriteLine("     示例: sshld 2233 -p 212 as@localhost");
             Console.WriteLine("  2) 完整配置模式:");
             Console.WriteLine("     sshld --config <server-config.json>");
             Console.WriteLine("  3) DPAPI 凭据保存工具:");

@@ -1,5 +1,11 @@
 # 变更记录
 
+### 动态 Relay 控制端信任、网关元数据上报与一键公网绑定向导（Phase 3）
+
+- ✅ [2026-12-26] 修复宿主机托盘扫码绑定向导（`BrowserMedia --bind-relay-web`）在 Windows 10（Schannel 不支持 TLS 1.3）连接默认公网域名 `c.aasc.us` 报 `Received an unexpected EOF or 0 bytes from the transport stream.` 的问题：新增默认公网域名受控 DNS 解析 IPv4 回退（仅对 `c.aasc.us` + `ca` 在 TLS/传输层握手失败时解析 IPv4 并校验固定自签证书指纹 `DefaultPublicRelayIpPin`，同时补齐 `BrowserMedia.csproj` 缺失的 `TotpUtility.cs` 共享引用）。
+  - 改动：`subproject/virtual-desktop-client/src/Shared/RelayAccountStore.cs`、`subproject/virtual-desktop-streamer/tools/BrowserMedia/{RelayBindWebServer.cs,BrowserMedia.csproj}`、`subproject/virtual-desktop-streamer/tests/BrowserMediaSmoke/Program.cs`、`subproject/virtual-desktop-streamer/docs/{design,spec}/original-protocol-udp-bridge.md`、`subproject/virtual-desktop-streamer/docs/task/2026-12-26_宿主机绑定公网自动解析IP回退.md`。
+  - 验证：`BrowserMediaSmoke` **42/42** 全量通过；`publish:browser-media`（`win-x64`）0 错误（`BrowserMedia.dll` SHA-256 `7a562c925b5f8538...`、`BrowserMedia.exe` SHA-256 `b731758e5b054032...`），已同步至 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/BrowserMedia/20261221-phase3/`、`/mnt/AASC/build/virtual-desktop/streamer/browser-media/` 与本机 `%LOCALAPPDATA%\AASC\Tools\BrowserMedia\20261221-phase3\`；本机 Windows 10 22H2 实测 `BrowserMedia.exe --bind-relay-web` 默认 `c.aasc.us` 自动解析回退至 `wss://120.79.245.103/vd-relay/devices` 并成功生成二维码 SVG 与 4 位确认码。
+
 ### Phase 4B：公网受控 TCP/UDP 局域网端口转发、轻量仅转发模式与 `< 32 MiB` 剪贴板文件桥接
 
 - ✅ [2026-12-25] 修复远端向本地复制 `< 32 MiB` 文件时的宿主剪贴板读取与回声问题：`ClipboardFileBridge` 在 `net471` 改用纯 Win32 P/Invoke（`OpenClipboard`/`CF_HDROP`/`DragQueryFileW`/`DROPFILES` + `Preferred DropEffect=DROPEFFECT_COPY`），移除轮询新建 WinForms STA 线程，仅拦截文件本身为目录/设备/符号链接而不误拒 OneDrive 等带重解析点的父目录；`RemoteGamepadPlugin` 为写入与监听加 `fileClipboardGate` 互斥锁消除上传后回声，且无论剪贴板是否为文件均推进 `lastFileClipboardSequence`。

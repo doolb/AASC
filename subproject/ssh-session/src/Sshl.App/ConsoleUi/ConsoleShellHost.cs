@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using SshSession.Client.Transport;
 using SshSession.Shared.Protocol;
 
@@ -18,22 +19,30 @@ namespace SshSession.Client.ConsoleUi
     }
 
     /// <summary>
-    /// sshl 纯控制台交互宿主：支持命令模式与交互式 Shell 模式切换。
+    /// sshl 纯控制台交互宿主：支持命令模式与 Raw + VT100 交互式 Shell 模式切换。
     /// 严禁直接连接远程 SSH 主机，所有操作均经 ControlClient 转发给 sshld。
     /// </summary>
-    public sealed class ConsoleShellHost
+    public sealed class ConsoleShellHost : IDisposable
     {
         private readonly ControlClient _client;
+        private readonly NativeConsoleTerminal _terminal;
+        private readonly EscapeSequenceFilter _escapeFilter;
         private readonly Dictionary<string, IConsoleCommandHandler> _commands;
+        private readonly Dictionary<ShellEscapeAction, Action<string>> _escapeHandlers;
         private readonly object _consoleLock = new object();
         private volatile bool _exitRequested;
         private volatile string _attachedSessionId;
+        private volatile bool _directShellExitOnClose;
         private long _pingSeq;
+        private bool _disposed;
 
         public ConsoleShellHost(ControlClient client)
         {
             _client = client;
+            _terminal = new NativeConsoleTerminal();
+            _escapeFilter = new EscapeSequenceFilter();
             _commands = new Dictionary<string, IConsoleCommandHandler>(StringComparer.OrdinalIgnoreCase);
+            _escapeHandlers = new Dictionary<ShellEscapeAction, Action<string>>();
 
             RegisterCommand(new DelegateConsoleCommand("help", "help - 显示全部命令用法", ShowHelp));
             RegisterCommand(new DelegateConsoleCommand("list", "list - 列出已授权目标与当前活动会话", HandleList));
@@ -46,24 +55,52 @@ namespace SshSession.Client.ConsoleUi
             RegisterCommand(new DelegateConsoleCommand("quit", "quit - 退出 sshl", HandleQuit));
             RegisterCommand(new DelegateConsoleCommand("exit", "exit - 退出 sshl", HandleQuit));
 
+            _escapeHandlers[ShellEscapeAction.Disconnect] = HandleEscapeDisconnect;
+            _escapeHandlers[ShellEscapeAction.DetachToCommandMode] = HandleEscapeDetach;
+            _escapeHandlers[ShellEscapeAction.CloseSession] = HandleEscapeClose;
+
             WireClientEvents();
         }
 
-        /// <summary>直接打开指定目标的交互式 Shell 并附着（用于 sshl &lt;端口&gt; 零操作直进 Shell）。</summary>
+        /// <summary>直接打开指定目标的交互式 Shell 并附着（用于 sshl &lt;端口&gt; 零操作直进 Shell，对齐普通 ssh 体验）。</summary>
         public bool OpenAndAttachShell(string targetId)
         {
-            int cols = 80;
-            int rows = 24;
+            return OpenAndAttachShell(targetId, true);
+        }
+
+        /// <summary>打开指定目标的交互式 Shell 并附着；directShellMode 为 true 时隐藏横幅并在远端退出时直接退出 sshl。</summary>
+        public bool OpenAndAttachShell(string targetId, bool directShellMode)
+        {
+            int cols;
+            int rows;
+            GetClampedTerminalSize(out cols, out rows);
+
+            if (directShellMode)
+            {
+                // 提前切入 Raw + VT100 模式，确保远端首批提示符/清屏序列到达时终端已就绪
+                _terminal.EnterRawMode();
+            }
+
+            ControlEnvelope resp;
             try
             {
-                cols = Math.Max(ProtocolConstants.MinTerminalColumns, Math.Min(ProtocolConstants.MaxTerminalColumns, Console.WindowWidth));
-                rows = Math.Max(ProtocolConstants.MinTerminalRows, Math.Min(ProtocolConstants.MaxTerminalRows, Console.WindowHeight));
+                resp = _client.OpenSession(targetId, SessionModes.Shell, cols, rows, null, 20000);
             }
-            catch { }
+            catch
+            {
+                if (directShellMode)
+                {
+                    _terminal.ExitRawMode();
+                }
+                throw;
+            }
 
-            ControlEnvelope resp = _client.OpenSession(targetId, SessionModes.Shell, cols, rows, null, 20000);
             if (IsErrorEnvelope(resp))
             {
+                if (directShellMode)
+                {
+                    _terminal.ExitRawMode();
+                }
                 PrintErrorEnvelope(resp);
                 return false;
             }
@@ -71,10 +108,14 @@ namespace SshSession.Client.ConsoleUi
             string sessionId = PayloadHelper.GetRequiredString(resp.Payload, "sessionId", 64);
             string fp = PayloadHelper.GetOptionalString(resp.Payload, "hostFingerprint", string.Empty, 128);
             bool ptyResize = PayloadHelper.GetOptionalBool(resp.Payload, "ptyResize", false);
+            _directShellExitOnClose = directShellMode;
             _attachedSessionId = sessionId;
 
-            WriteLineSafe("已连接远程 Shell: target=" + targetId + " session=" + sessionId + " fingerprint=" + fp + " ptyResize=" + ptyResize);
-            WriteLineSafe("[交互式 Shell 模式：行首输入 '~.' 切回 sshl> 命令模式，'~c' 关闭会话，'~r [cols rows]' 调整窗口]");
+            if (!directShellMode)
+            {
+                WriteLineSafe("已连接远程 Shell: target=" + targetId + " session=" + sessionId + " fingerprint=" + fp + " ptyResize=" + ptyResize);
+                WriteLineSafe("[交互式 Shell 模式：回车后输入 '~.' 断开，'~m' 切回 sshl> 命令模式，'~c' 关闭会话]");
+            }
             return true;
         }
 
@@ -94,7 +135,7 @@ namespace SshSession.Client.ConsoleUi
                 }
                 else
                 {
-                    RunShellModeIteration(activeSession);
+                    RunShellSessionLoop(activeSession);
                 }
             }
         }
@@ -140,75 +181,177 @@ namespace SshSession.Client.ConsoleUi
             }
         }
 
-        private void RunShellModeIteration(string sessionId)
+        /// <summary>
+        /// 进入 Raw + VT100 交互式 Shell 会话循环：
+        /// 实时逐键透传（支持 Tab、方向键、Ctrl+C、vim/top 等全屏 TUI）并后台自动同步终端窗口尺寸。
+        /// </summary>
+        private void RunShellSessionLoop(string sessionId)
         {
-            string line = Console.ReadLine();
-            if (line == null)
+            _escapeFilter.Reset();
+            _terminal.EnterRawMode();
+
+            int initialCols;
+            int initialRows;
+            GetClampedTerminalSize(out initialCols, out initialRows);
+
+            CancellationTokenSource resizeCts = new CancellationTokenSource();
+            Thread resizeThread = StartResizeWatcher(sessionId, initialCols, initialRows, resizeCts.Token);
+
+            try
             {
+                while (!_exitRequested &&
+                       _client.IsConnected &&
+                       string.Equals(_attachedSessionId, sessionId, StringComparison.Ordinal))
+                {
+                    string chunk = _terminal.ReadInputChunk();
+                    if (chunk == null)
+                    {
+                        if (_exitRequested || !_client.IsConnected || !string.Equals(_attachedSessionId, sessionId, StringComparison.Ordinal))
+                        {
+                            break;
+                        }
+                        // 标准输入到达 EOF（如重定向输入结束）
+                        _attachedSessionId = null;
+                        if (_directShellExitOnClose)
+                        {
+                            _exitRequested = true;
+                        }
+                        break;
+                    }
+
+                    EscapeFilterResult filtered = _escapeFilter.Process(chunk);
+                    if (!string.IsNullOrEmpty(filtered.DataToSend))
+                    {
+                        try
+                        {
+                            ControlEnvelope resp = _client.WriteShell(sessionId, filtered.DataToSend, null, 10000);
+                            if (IsErrorEnvelope(resp))
+                            {
+                                _terminal.ExitRawMode();
+                                PrintErrorEnvelope(resp);
+                                _attachedSessionId = null;
+                                if (_directShellExitOnClose)
+                                {
+                                    _exitRequested = true;
+                                }
+                                break;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _terminal.ExitRawMode();
+                            WriteLineSafe("[发送失败] " + ex.Message);
+                            _attachedSessionId = null;
+                            if (_directShellExitOnClose)
+                            {
+                                _exitRequested = true;
+                            }
+                            break;
+                        }
+                    }
+
+                    Action<string> escapeHandler;
+                    if (filtered.Action != ShellEscapeAction.None && _escapeHandlers.TryGetValue(filtered.Action, out escapeHandler))
+                    {
+                        _terminal.ExitRawMode();
+                        escapeHandler(sessionId);
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                try { resizeCts.Cancel(); } catch { }
+                if (resizeThread != null)
+                {
+                    try { resizeThread.Join(300); } catch { }
+                }
+                try { resizeCts.Dispose(); } catch { }
+                _terminal.ExitRawMode();
+            }
+        }
+
+        private Thread StartResizeWatcher(string sessionId, int initialCols, int initialRows, CancellationToken token)
+        {
+            if (!_terminal.IsInteractiveConsole)
+            {
+                return null;
+            }
+
+            Thread t = new Thread(delegate()
+            {
+                int lastCols = initialCols;
+                int lastRows = initialRows;
+                while (!token.IsCancellationRequested &&
+                       _client.IsConnected &&
+                       string.Equals(_attachedSessionId, sessionId, StringComparison.Ordinal))
+                {
+                    if (token.WaitHandle.WaitOne(150))
+                    {
+                        break;
+                    }
+
+                    int cols;
+                    int rows;
+                    if (GetClampedTerminalSize(out cols, out rows) && (cols != lastCols || rows != lastRows))
+                    {
+                        lastCols = cols;
+                        lastRows = rows;
+                        try
+                        {
+                            _client.ResizeShell(sessionId, cols, rows, 5000);
+                        }
+                        catch
+                        {
+                            // 忽略瞬时缩放同步异常，下一次变化会重新同步
+                        }
+                    }
+                }
+            });
+            t.IsBackground = true;
+            t.Name = "sshl-resize-watch";
+            t.Start();
+            return t;
+        }
+
+        private bool GetClampedTerminalSize(out int cols, out int rows)
+        {
+            int rawCols;
+            int rawRows;
+            bool ok = _terminal.TryGetWindowSize(out rawCols, out rawRows);
+            cols = Math.Max(ProtocolConstants.MinTerminalColumns, Math.Min(ProtocolConstants.MaxTerminalColumns, rawCols));
+            rows = Math.Max(ProtocolConstants.MinTerminalRows, Math.Min(ProtocolConstants.MaxTerminalRows, rawRows));
+            return ok;
+        }
+
+        private void HandleEscapeDisconnect(string sessionId)
+        {
+            if (_directShellExitOnClose)
+            {
+                try { _client.CloseSession(sessionId, null, 3000); } catch { }
                 _attachedSessionId = null;
                 _exitRequested = true;
                 return;
             }
 
-            // 行首转义序列控制会话，无需图形界面按钮
-            if (string.Equals(line, "~.", StringComparison.Ordinal))
-            {
-                _attachedSessionId = null;
-                WriteLineSafe("[已切回命令模式，会话 " + sessionId + " 仍在后台运行]");
-                return;
-            }
-
-            if (string.Equals(line, "~c", StringComparison.Ordinal))
-            {
-                CloseAndDetach(sessionId);
-                return;
-            }
-
-            if (line.StartsWith("~r", StringComparison.Ordinal))
-            {
-                HandleInlineResize(sessionId, line);
-                return;
-            }
-
-            string toSend = line.StartsWith("~~", StringComparison.Ordinal) ? line.Substring(1) : line;
-            try
-            {
-                ControlEnvelope resp = _client.WriteShell(sessionId, toSend + "\n", null, 10000);
-                if (IsErrorEnvelope(resp))
-                {
-                    PrintErrorEnvelope(resp);
-                    _attachedSessionId = null;
-                }
-            }
-            catch (Exception ex)
-            {
-                WriteLineSafe("[发送失败] " + ex.Message);
-                _attachedSessionId = null;
-            }
+            _attachedSessionId = null;
+            WriteLineSafe("\r\n[已切回命令模式，会话 " + sessionId + " 仍在后台运行]");
         }
 
-        private void HandleInlineResize(string sessionId, string line)
+        private void HandleEscapeDetach(string sessionId)
         {
-            string[] parts = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            int cols;
-            int rows;
-            if (parts.Length >= 3 && int.TryParse(parts[1], out cols) && int.TryParse(parts[2], out rows))
-            {
-                SendResizeAndPrint(sessionId, cols, rows);
-                return;
-            }
+            _directShellExitOnClose = false;
+            _attachedSessionId = null;
+            WriteLineSafe("\r\n[已切回 sshl> 命令模式，会话 " + sessionId + " 仍在后台运行]");
+        }
 
-            try
+        private void HandleEscapeClose(string sessionId)
+        {
+            CloseAndDetach(sessionId);
+            if (_directShellExitOnClose)
             {
-                cols = Math.Max(ProtocolConstants.MinTerminalColumns, Math.Min(ProtocolConstants.MaxTerminalColumns, Console.WindowWidth));
-                rows = Math.Max(ProtocolConstants.MinTerminalRows, Math.Min(ProtocolConstants.MaxTerminalRows, Console.WindowHeight));
+                _exitRequested = true;
             }
-            catch
-            {
-                cols = 80;
-                rows = 24;
-            }
-            SendResizeAndPrint(sessionId, cols, rows);
         }
 
         private void ShowHelp(ConsoleShellHost host, string[] args)
@@ -222,7 +365,7 @@ namespace SshSession.Client.ConsoleUi
                     WriteLineSafe("  " + h.Usage);
                 }
             }
-            WriteLineSafe("交互式 Shell 转义命令（行首输入）: '~.' 返回命令模式 | '~c' 关闭会话 | '~r [cols rows]' 调整窗口 | '~~' 发送字面 '~'");
+            WriteLineSafe("交互式 Shell 转义命令（回车后输入）: '~.' 断开 | '~m' 返回 sshl> 命令模式 | '~c' 关闭会话 | '~~' 发送字面 '~'（窗口缩放自动同步）");
         }
 
         private void HandleList(ConsoleShellHost host, string[] args)
@@ -309,7 +452,7 @@ namespace SshSession.Client.ConsoleUi
             if (string.Equals(mode, SessionModes.Shell, StringComparison.Ordinal))
             {
                 _attachedSessionId = sessionId;
-                WriteLineSafe("[已进入交互式 Shell 模式，行首输入 '~.' 返回命令模式，'~c' 关闭会话]");
+                WriteLineSafe("[已进入交互式 Shell 模式，回车后输入 '~m' 返回命令模式，'~c' 关闭会话]");
             }
         }
 
@@ -321,7 +464,7 @@ namespace SshSession.Client.ConsoleUi
                 return;
             }
             _attachedSessionId = args[0];
-            WriteLineSafe("[已切换到会话 " + _attachedSessionId + "，行首输入 '~.' 返回命令模式]");
+            WriteLineSafe("[已切换到会话 " + _attachedSessionId + "，回车后输入 '~m' 返回命令模式]");
         }
 
         private void HandleExec(ConsoleShellHost host, string[] args)
@@ -459,19 +602,28 @@ namespace SshSession.Client.ConsoleUi
 
                 if (!string.IsNullOrEmpty(data))
                 {
-                    lock (_consoleLock)
-                    {
-                        Console.Write(data);
-                    }
+                    _terminal.WriteOutput(data);
                 }
 
                 if (isFinal)
                 {
-                    if (string.Equals(_attachedSessionId, sessionId, StringComparison.Ordinal))
+                    bool wasAttached = string.Equals(_attachedSessionId, sessionId, StringComparison.Ordinal);
+                    if (wasAttached)
                     {
                         _attachedSessionId = null;
                     }
-                    WriteLineSafe("\n[远端 Shell 已结束: " + sessionId + "]");
+
+                    if (_directShellExitOnClose && wasAttached)
+                    {
+                        _exitRequested = true;
+                        _terminal.CancelPendingRead();
+                    }
+                    else
+                    {
+                        _terminal.ExitRawMode();
+                        WriteLineSafe("\r\n[远端 Shell 已结束: " + sessionId + "]");
+                        _terminal.CancelPendingRead();
+                    }
                 }
             };
 
@@ -497,11 +649,26 @@ namespace SshSession.Client.ConsoleUi
             {
                 string sid = PayloadHelper.GetOptionalString(env.Payload, "sessionId", string.Empty, 64);
                 string reason = PayloadHelper.GetOptionalString(env.Payload, "reason", string.Empty, 128);
-                if (string.Equals(_attachedSessionId, sid, StringComparison.Ordinal))
+                bool wasAttached = string.Equals(_attachedSessionId, sid, StringComparison.Ordinal);
+                if (wasAttached)
                 {
                     _attachedSessionId = null;
                 }
-                WriteLineSafe("\n[服务端通知会话已关闭: " + sid + " reason=" + reason + "]");
+
+                if (_directShellExitOnClose && wasAttached)
+                {
+                    _exitRequested = true;
+                    _terminal.CancelPendingRead();
+                }
+                else
+                {
+                    _terminal.ExitRawMode();
+                    WriteLineSafe("\r\n[服务端通知会话已关闭: " + sid + " reason=" + reason + "]");
+                    if (wasAttached)
+                    {
+                        _terminal.CancelPendingRead();
+                    }
+                }
             };
 
             _client.ServerErrorReceived += delegate(ControlEnvelope env)
@@ -511,14 +678,34 @@ namespace SshSession.Client.ConsoleUi
 
             _client.SequenceGapDetected += delegate(string streamId, long expected, long actual)
             {
-                WriteLineSafe("\n[协议告警] 流 " + streamId + " 序号不连续: expected=" + expected + " actual=" + actual);
+                WriteLineSafe("\r\n[协议告警] 流 " + streamId + " 序号不连续: expected=" + expected + " actual=" + actual);
             };
 
             _client.Disconnected += delegate(string reason)
             {
                 _attachedSessionId = null;
-                WriteLineSafe("\n[控制连接已断开] " + reason);
+                if (_directShellExitOnClose)
+                {
+                    _exitRequested = true;
+                }
+                else
+                {
+                    _terminal.ExitRawMode();
+                    WriteLineSafe("\r\n[控制连接已断开] " + reason);
+                }
+                _terminal.CancelPendingRead();
             };
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+            _disposed = true;
+            _exitRequested = true;
+            _terminal.Dispose();
         }
 
         private void RegisterCommand(IConsoleCommandHandler handler)

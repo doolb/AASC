@@ -25,7 +25,7 @@ export function createReferenceSample(caption = '春 · 晴 · 早') {
     card.innerHTML = `<div class="reference-caption sample-copy"></div><h3 class="reference-title">第2关</h3>
         <button class="reference-pause" type="button" data-sample-pause>暂停</button>
         <div class="environment-dial reference-dial" role="group" aria-label="环境时钟"><div class="dial-marker" aria-hidden="true"><i></i></div></div>
-        <label class="sample-field"><span>地图名称</span><input type="text" value="迷途猪" maxlength="40" aria-label="地图名称"></label>
+        <label class="sample-field"><span>地图名称</span><input type="text" value="迷途咩" maxlength="40" aria-label="地图名称"></label>
         <label class="sample-toggle"><span>天光流动</span><input type="checkbox" role="switch" aria-label="天光流动" checked><i aria-hidden="true"></i></label>
         <div class="sample-actions"><button type="button" data-sample-back>返回</button><button type="button" class="neo-primary" data-sample-button aria-pressed="false">继续旅途</button></div>
         <div class="sample-file"><button type="button" data-sample-file-button>选择文件</button><output data-sample-filename>未选择文件</output><input type="file" hidden aria-label="文件选择"></div>

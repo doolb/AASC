@@ -1,5 +1,5 @@
 // 物件快捷工具浮在主画布上；位置更新不重建按钮，连续改尺寸时保留焦点。
-import { SUBJECTS } from './level-data.mjs?v=20261126c';
+import { SUBJECTS } from './level-data.mjs?v=20261225a';
 import { selectionCells, cellBounds } from './editor-actions.mjs?v=20261126c';
 
 export function createEditorHud({ parent, onAction, onDeselect }) {

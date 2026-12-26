@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.Versioning;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
+using SshSession.Client.ConsoleUi;
 using SshSession.Client.Transport;
 using SshSession.Server.Config;
 using SshSession.Server.Security;
@@ -21,15 +21,12 @@ using SshSession.Tests.TestHelpers;
 namespace SshSession.Tests
 {
     /// <summary>
-    /// ssh-session 自动化测试运行器（.NET Framework 4.0，全离线假 SSH 适配器 + TLS 1.2 环回测试）。
-    /// 覆盖全部 11 类需求必测项，不连接任何外部未知网络地址。
+    /// ssh-session 自动化测试运行器（.NET Framework 4.0，本机命名管道 + FakeSshAdapter 全离线测试）。
+    /// 零网络端口、无需临时 TLS 证书，覆盖全部 13 类核心测试项。
     /// </summary>
     public static class Program
     {
-        private const string TestClientId = "cli-tester";
-        private const string TestToken = "super-secret-control-token-2026";
         private const string ValidFingerprint = "SHA256:1234567890abcdef1234567890abcdef1234567890A";
-        private static EphemeralTestCertificate _sharedTestCert;
 
         public static int Main(string[] args)
         {
@@ -46,7 +43,7 @@ namespace SshSession.Tests
                 new KeyValuePair<string, Action>("01. 协议帧编解码测试（大端长度/分片/粘包/超长拦截）", Test01_FrameCodec),
                 new KeyValuePair<string, Action>("02. JSON 消息与防重放时间窗校验测试", Test02_EnvelopeValidation),
                 new KeyValuePair<string, Action>("03. requestId 重复请求幂等去重测试", Test03_RequestIdDeduplication),
-                new KeyValuePair<string, Action>("04. 未授权 targetId、防 SSRF、防任意主机与禁止明文降级测试", Test04_UnauthorizedTargetAndSecurity),
+                new KeyValuePair<string, Action>("04. 命名管道名校验、未握手拦截、未授权 targetId、防 SSRF 与防任意主机测试", Test04_UnauthorizedTargetAndSecurity),
                 new KeyValuePair<string, Action>("05. 未知主机指纹拒绝与系统 ssh 命令行参数安全测试", Test05_HostKeyVerificationAndCliSafety),
                 new KeyValuePair<string, Action>("06. 输出分块、streamId、sequence、isFinal 与 UTF-8 边界测试", Test06_OutputChunkingAndSequence),
                 new KeyValuePair<string, Action>("07. 背压保护与最大帧大小限制测试", Test07_BackpressureAndMaxFrameSize),
@@ -54,7 +51,8 @@ namespace SshSession.Tests
                 new KeyValuePair<string, Action>("09. 控制端断开与心跳超时后的 SSH 会话清理测试", Test09_DisconnectAndHeartbeatCleanup),
                 new KeyValuePair<string, Action>("10. 日志脱敏与 DPAPI / 显式开发模式凭据测试", Test10_LogRedactionAndCredentialStore),
                 new KeyValuePair<string, Action>("11. .NET Framework 4.0 目标校验与 Sshl.App 依赖隔离测试", Test11_Net40AndAssemblyIsolation),
-                new KeyValuePair<string, Action>("12. 本机极简模式前置登录门禁、DPAPI 免登连接与类 ssh 参数测试", Test12_QuickStartPreLoginAndSshLikeCli)
+                new KeyValuePair<string, Action>("12. 本机命名管道极简模式前置登录门禁与类 ssh 参数测试", Test12_QuickStartPreLoginAndSshLikeCli),
+                new KeyValuePair<string, Action>("13. 原始终端 VT 透传、OpenSSH 转义序列与 ConPTY 标志测试", Test13_RawTerminalEscapeFilter)
             };
 
             int passed = 0;
@@ -62,8 +60,6 @@ namespace SshSession.Tests
 
             try
             {
-                _sharedTestCert = SelfSignedCertFactory.CreateTemporaryTlsServerCert("127.0.0.1");
-
                 for (int i = 0; i < suites.Length; i++)
                 {
                     KeyValuePair<string, Action> suite = suites[i];
@@ -91,11 +87,6 @@ namespace SshSession.Tests
             }
             finally
             {
-                if (_sharedTestCert != null)
-                {
-                    _sharedTestCert.Dispose();
-                    _sharedTestCert = null;
-                }
                 try { if (Directory.Exists(testTempRoot)) Directory.Delete(testTempRoot, true); } catch { }
             }
 
@@ -269,42 +260,33 @@ namespace SshSession.Tests
                 cfg.Principals[0].AllowedTargets.Add("ssrf-meta");
             }, null, null))
             {
-                // 1. 禁止明文降级：直接发未加密明文帧必须被 TLS 1.2 服务端断开拒收
-                using (TcpClient plainTcp = new TcpClient("127.0.0.1", harness.Server.ListeningPort))
+                // 1. 管道名规范化与路径穿越拦截 + 管道沙盒/严格 ACL SDDL 校验
+                AssertEqual("sshld-dev", ProtocolConstants.NormalizePipeName("dev"), "短名应加 sshld- 前缀");
+                AssertEqual("sshld-2233", ProtocolConstants.NormalizePipeName("2233"), "数字名应加 sshld- 前缀");
+                AssertEqual("sshld-dev", ProtocolConstants.NormalizePipeName("sshld-dev"), "已有前缀不应重复拼接");
+                AssertThrows<ArgumentException>(delegate
                 {
-                    plainTcp.ReceiveTimeout = 2000;
-                    NetworkStream ns = plainTcp.GetStream();
-                    byte[] plainFrame = FrameCodec.EncodeFrame(
-                        ControlEnvelope.CreateRequest(MessageTypes.Hello, new Dictionary<string, object>(), "plain-1"),
-                        4096);
-                    ns.Write(plainFrame, 0, plainFrame.Length);
-                    ns.Flush();
+                    ProtocolConstants.NormalizePipeName(@"..\evil");
+                }, "包含路径分隔符的管道名必须拦截");
 
-                    byte[] respBuf = new byte[128];
-                    bool rejected = false;
-                    try
-                    {
-                        int n = ns.Read(respBuf, 0, respBuf.Length);
-                        // TLS 服务端可能返回 TLS Alert (0x15 ...) 或直接 EOF (n==0)，绝不能返回明文 JSON 协议帧
-                        rejected = (n == 0) || (respBuf[0] == 0x15);
-                    }
-                    catch (IOException)
-                    {
-                        rejected = true;
-                    }
-                    AssertTrue(rejected, "明文 TCP 连接必须被 TLS 1.2 服务端拒绝，不得明文降级");
+                string sandboxSddl = ControlServer.BuildPipeDaclSddl("S-1-5-21-1000", true);
+                AssertTrue(sandboxSddl.IndexOf("(D;;GA;;;NU)", StringComparison.Ordinal) >= 0, "沙盒管道 ACL 必须显式拒绝 NETWORK 远程访问");
+                AssertTrue(sandboxSddl.IndexOf("(A;;GRGW;;;S-1-15-2-1)", StringComparison.Ordinal) >= 0, "沙盒管道 ACL 必须放行 AppContainer");
+                AssertTrue(sandboxSddl.IndexOf("(A;;GRGW;;;WD)", StringComparison.Ordinal) >= 0, "沙盒管道 ACL 必须放行本机受限令牌");
+
+                string strictSddl = ControlServer.BuildPipeDaclSddl("S-1-5-21-1000", false);
+                AssertTrue(strictSddl.IndexOf("(D;;GA;;;NU)", StringComparison.Ordinal) >= 0, "严格管道 ACL 必须显式拒绝 NETWORK");
+                AssertTrue(strictSddl.IndexOf("S-1-15-2-1", StringComparison.Ordinal) < 0, "严格管道 ACL 不应包含 AppContainer 放行规则");
+
+                // 2. 未完成 hello 握手直接调用 session.list 必须返回 HANDSHAKE_REQUIRED
+                using (ControlClient unhelloClient = harness.ConnectOnly())
+                {
+                    ControlEnvelope listBeforeHello = unhelloClient.ListSessions(5000);
+                    AssertEqual(MessageTypes.Error, listBeforeHello.Type, "未握手调用必须报错");
+                    AssertEqual(ErrorCodes.HandshakeRequired, (string)listBeforeHello.Payload["code"], "错误码应为 HANDSHAKE_REQUIRED");
                 }
 
-                // 2. 未鉴权直接调用 session.list 必须返回 UNAUTHORIZED
-                using (ControlClient unauthClient = harness.ConnectOnly())
-                {
-                    unauthClient.Hello("sshl-unauth", 5000);
-                    ControlEnvelope listBeforeAuth = unauthClient.ListSessions(5000);
-                    AssertEqual(MessageTypes.Error, listBeforeAuth.Type, "未鉴权调用必须报错");
-                    AssertEqual(ErrorCodes.Unauthorized, (string)listBeforeAuth.Payload["code"], "错误码应为 UNAUTHORIZED");
-                }
-
-                // 3. 鉴权后测试未登记 targetId、ACL 越权 targetId、注入 host 字段、防 SSRF 拦截
+                // 3. 握手后（无需应用层认证）测试未登记 targetId、ACL 越权 targetId、注入 host 字段、防 SSRF 拦截
                 using (ControlClient client = harness.ConnectAndAuthenticate())
                 {
                     ControlEnvelope unknownResp = client.OpenSession("no-such-host", SessionModes.Shell, 80, 24, null, 5000);
@@ -556,17 +538,16 @@ namespace SshSession.Tests
                     client.WriteShell(sid, new string('A', 2048), null, 3000);
                 }, "客户端编码层应拒绝超出协商 MaxFrameBytes 的帧");
 
-                // 直接绕过客户端帧限制向服务端发送超长长度头，验证服务端强制断开
-                using (TcpClient rawTcp = new TcpClient("127.0.0.1", harness.Server.ListeningPort))
-                using (System.Net.Security.SslStream ssl = new System.Net.Security.SslStream(rawTcp.GetStream(), false, delegate { return true; }))
+                // 直接绕过客户端帧限制向命名管道服务端发送超长长度头，验证服务端回发错误并强制断开
+                using (NamedPipeClientStream rawPipe = new NamedPipeClientStream(".", harness.Server.FullPipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
                 {
-                    ssl.AuthenticateAsClient("127.0.0.1", null, ProtocolConstants.Tls12Protocol, false);
+                    rawPipe.Connect(3000);
                     byte[] oversizedHeader = new byte[4];
                     FrameCodec.WriteBigEndianInt32(oversizedHeader, 0, 2048);
-                    ssl.Write(oversizedHeader, 0, 4);
-                    ssl.Flush();
+                    rawPipe.Write(oversizedHeader, 0, 4);
+                    rawPipe.Flush();
 
-                    ControlEnvelope errResp = FrameCodec.ReadFrame(ssl, 4096, false, 300, CancellationToken.None);
+                    ControlEnvelope errResp = FrameCodec.ReadFrame(rawPipe, 4096, false, 300, CancellationToken.None);
                     AssertNotNull(errResp, "服务端应回发 FRAME_TOO_LARGE 错误帧");
                     AssertEqual(ErrorCodes.FrameTooLarge, (string)errResp.Payload["code"], "错误码应为 FRAME_TOO_LARGE");
                 }
@@ -724,7 +705,7 @@ namespace SshSession.Tests
         private static void Test10_LogRedactionAndCredentialStore()
         {
             string secretPwd = "MySuperSecretPwd!9988";
-            string secretToken = TestToken;
+            string secretToken = "super-secret-sample-token-2026";
             string fakePem = "-----BEGIN OPENSSH PRIVATE KEY-----\nTOPSECRETKEYBODYLINE123456\n-----END OPENSSH PRIVATE KEY-----";
             string longSensitiveOut = "BEGIN_OUT_" + new string('Z', 600) + "_END_SECRET_TAIL";
 
@@ -827,51 +808,52 @@ namespace SshSession.Tests
 
         private static void Test12_QuickStartPreLoginAndSshLikeCli()
         {
-            // 1. 验证 sshld 极简参数解析、默认允许环回（localhost）及非法参数拦截
-            QuickStartOptions qs1 = QuickStartOptions.Parse(new string[] { "22443", "-P", "2222", "root@10.10.0.5", "--password" });
-            AssertEqual(22443, qs1.LocalPort, "本机端口应解析为 22443");
+            // 1. 验证 sshld 命名管道极简参数解析、默认允许环回（localhost）及非法参数拦截
+            QuickStartOptions qs1 = QuickStartOptions.Parse(new string[] { "dev", "-P", "2222", "root@10.10.0.5", "--password" });
+            AssertEqual("sshld-dev", qs1.PipeName, "管道名应规范化为 sshld-dev");
             AssertEqual(2222, qs1.RemotePort, "-P 远程端口应解析为 2222");
             AssertEqual("root", qs1.RemoteUser, "远程用户名应解析为 root");
             AssertEqual("10.10.0.5", qs1.RemoteHost, "远程地址应解析为 10.10.0.5");
             AssertTrue(qs1.PromptPassword, "应识别 --password 开关");
             AssertTrue(qs1.AllowLoopback, "快速模式应默认允许环回地址");
 
-            QuickStartOptions qsLoop = QuickStartOptions.Parse(new string[] { "22443", "-p", "212", "as@localhost" });
+            QuickStartOptions qsLoop = QuickStartOptions.Parse(new string[] { "2233", "-p", "212", "as@localhost" });
+            AssertEqual("sshld-2233", qsLoop.PipeName, "数字名应兼容规范化为 sshld-2233");
             AssertEqual(212, qsLoop.RemotePort, "-p 应解析为 212");
             AssertEqual("localhost", qsLoop.RemoteHost, "应支持 localhost 目标");
             AssertTrue(qsLoop.AllowLoopback, "as@localhost 无需额外参数即可允许环回");
 
-            QuickStartOptions qsDeny = QuickStartOptions.Parse(new string[] { "22443", "-p", "212", "as@localhost", "--deny-loopback" });
+            QuickStartOptions qsDeny = QuickStartOptions.Parse(new string[] { "2233", "-p", "212", "as@localhost", "--deny-loopback" });
             AssertTrue(!qsDeny.AllowLoopback, "--deny-loopback 应显式关闭环回放行");
 
             AssertThrows<ArgumentException>(delegate
             {
-                QuickStartOptions.Parse(new string[] { "22443", "-oProxyCommand=calc@10.0.0.1" });
+                QuickStartOptions.Parse(new string[] { "dev", "-oProxyCommand=calc@10.0.0.1" });
             }, "前导 '-' 用户名选项注入必须拦截");
 
-            // 2. 验证 sshl 类 ssh 命令行参数解析（遇到命令词后停止解析 sshl 选项）
-            SshSession.Client.SshlCliOptions c1 = SshSession.Client.SshlCliOptions.Parse(new string[] { "22443" });
-            AssertEqual(22443, c1.Port, "位置参数应识别为本机端口");
+            // 2. 验证 sshl 类 ssh 命令行参数解析（支持名称与 -p，遇到命令词后停止解析 sshl 选项）
+            SshSession.Client.SshlCliOptions c1 = SshSession.Client.SshlCliOptions.Parse(new string[] { "dev" });
+            AssertEqual("sshld-dev", c1.PipeName, "位置参数应识别为管道名");
             AssertTrue(!c1.IsOneShotExec, "无远端命令时应为交互模式");
 
-            SshSession.Client.SshlCliOptions c2 = SshSession.Client.SshlCliOptions.Parse(new string[] { "-p", "22443", "-T", "ls", "-la", "-h", "/tmp" });
-            AssertEqual(22443, c2.Port, "-p 应识别为本机端口");
+            SshSession.Client.SshlCliOptions c2 = SshSession.Client.SshlCliOptions.Parse(new string[] { "-p", "2233", "-T", "ls", "-la", "-h", "/tmp" });
+            AssertEqual("sshld-2233", c2.PipeName, "-p 应识别为管道名");
             AssertTrue(c2.DisablePty, "应识别 -T");
             AssertTrue(c2.IsOneShotExec, "应进入单次 exec 模式");
             AssertEqual("ls", c2.RemoteProgram, "远端程序应为 ls");
             AssertEqual(3, c2.RemoteArguments.Length, "ls 后的参数（含 -h）必须原样保留为 arguments");
             AssertEqual("-h", c2.RemoteArguments[1], "命令后的 -h 不得被 sshl --help 截获");
 
-            SshSession.Client.SshlCliOptions c3 = SshSession.Client.SshlCliOptions.Parse(new string[] { "22443", "--cwd", "/var/log", "--timeout", "5000", "--", "grep", "-n", "err" });
+            SshSession.Client.SshlCliOptions c3 = SshSession.Client.SshlCliOptions.Parse(new string[] { "dev", "--cwd", "/var/log", "--timeout", "5000", "--", "grep", "-n", "err" });
             AssertEqual("/var/log", c3.WorkingDirectory, "应识别 --cwd");
             AssertEqual(5000, c3.ExecTimeoutMs, "应识别 --timeout");
             AssertEqual("grep", c3.RemoteProgram, "'--' 后首个词应为 program");
             AssertEqual(2, c3.RemoteArguments.Length, "应保留 grep 的 2 个参数");
 
-            SshSession.Client.SshlCliOptions c4 = SshSession.Client.SshlCliOptions.Parse(new string[] { "22443", "--cmd" });
+            SshSession.Client.SshlCliOptions c4 = SshSession.Client.SshlCliOptions.Parse(new string[] { "dev", "--cmd" });
             AssertTrue(c4.ManagementCommandMode, "应识别 --cmd 管理命令模式");
 
-            // 3. 验证前置登录门禁：远程 SSH 登录失败时拒绝开启服务，绝不监听端口
+            // 3. 验证前置登录门禁：远程 SSH 登录失败时拒绝创建命名管道
             using (FakeSshAdapter failAdapter = new FakeSshAdapter())
             {
                 failAdapter.SimulatedRemoteHostKeySha256 = ValidFingerprint;
@@ -884,107 +866,116 @@ namespace SshSession.Tests
                     return failRes;
                 };
 
-                QuickStartOptions failOpts = QuickStartOptions.Parse(new string[] { "22499", "-P", "22", "root@10.10.0.5", "--password", "--host-key", ValidFingerprint });
+                QuickStartOptions failOpts = QuickStartOptions.Parse(new string[] { "fail-pipe", "-P", "22", "root@10.10.0.5", "--password", "--host-key", ValidFingerprint });
                 AssertThrows<InvalidOperationException>(delegate
                 {
                     QuickStartBootstrapper.AuthenticateAndBuildServerConfig(
                         failOpts,
                         failAdapter,
                         delegate { return "wrong-pwd".ToCharArray(); },
-                        null,
-                        delegate { return _sharedTestCert.Certificate; });
-                }, "远程 SSH 登录失败时必须抛出异常且拒绝开启服务");
+                        null);
+                }, "远程 SSH 登录失败时必须抛出异常且拒绝开启命名管道服务");
             }
 
-            // 4. 验证登录成功后开启本机 TLS 1.2 服务 + DPAPI 本机连接文件 + sshl 免手工登录单次 exec 透传退出码
-            string stateDir = Path.Combine(HostKeyVerifier.ResolveTempDirectory(null), "sshld-state-" + Guid.NewGuid().ToString("N"));
-            int boundPort = 0;
-            try
+            // 4. 验证登录成功后开启本机命名管道（无网络端口、无需认证、无 session 文件）并执行单次 exec 透传退出码
+            string uniquePipe = "test-qs-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            using (FakeSshAdapter okAdapter = new FakeSshAdapter())
             {
-                using (FakeSshAdapter okAdapter = new FakeSshAdapter())
+                okAdapter.SimulatedRemoteHostKeySha256 = ValidFingerprint;
+                okAdapter.ExecBehavior = delegate(string cmd, int maxOut, int maxChunk, SshOutputChunkCallback onChunk, CancellationToken ct)
                 {
-                    okAdapter.SimulatedRemoteHostKeySha256 = ValidFingerprint;
-                    okAdapter.ExecBehavior = delegate(string cmd, int maxOut, int maxChunk, SshOutputChunkCallback onChunk, CancellationToken ct)
+                    SshExecResult res = new SshExecResult();
+                    if (cmd.IndexOf("'true'", StringComparison.Ordinal) >= 0)
                     {
-                        SshExecResult res = new SshExecResult();
-                        if (cmd.IndexOf("'true'", StringComparison.Ordinal) >= 0)
-                        {
-                            res.ExitCode = 0;
-                            res.LastSequence = 0;
-                            return res;
-                        }
-                        if (onChunk != null)
-                        {
-                            onChunk(StreamChannels.Stdout, "ok-out:" + cmd + "\n", 1);
-                            onChunk(StreamChannels.Stderr, "warn-err\n", 2);
-                        }
-                        res.ExitCode = 7;
-                        res.LastSequence = 2;
+                        res.ExitCode = 0;
+                        res.LastSequence = 0;
                         return res;
-                    };
-
-                    QuickStartOptions okOpts = QuickStartOptions.Parse(new string[] { "22443", "-P", "22", "deploy@10.10.0.5", "--password", "--host-key", ValidFingerprint });
-                    using (QuickStartBootstrapResult boot = QuickStartBootstrapper.AuthenticateAndBuildServerConfig(
-                        okOpts,
-                        okAdapter,
-                        delegate { return "correct-pwd".ToCharArray(); },
-                        null,
-                        delegate { return _sharedTestCert.Certificate; }))
+                    }
+                    if (onChunk != null)
                     {
-                        // 测试环境改用端口 0 避免端口冲突
-                        boot.Config.ListenPort = 0;
-                        using (AuditLogger audit = new AuditLogger(null, false, null))
-                        using (ControlServer server = new ControlServer(boot.Config, okAdapter, false, audit, false, null, null))
-                        {
-                            server.Start();
-                            boundPort = server.ListeningPort;
+                        onChunk(StreamChannels.Stdout, "ok-out:" + cmd + "\n", 1);
+                        onChunk(StreamChannels.Stderr, "warn-err\n", 2);
+                    }
+                    res.ExitCode = 7;
+                    res.LastSequence = 2;
+                    return res;
+                };
 
-                            LocalSessionDescriptor desc = new LocalSessionDescriptor();
-                            desc.Host = "127.0.0.1";
-                            desc.Port = boundPort;
-                            desc.CertSha256 = server.CertificateSha256Hex;
-                            desc.ClientId = "default";
-                            desc.Token = boot.ControlToken;
-                            desc.DefaultTargetId = "default";
-                            desc.ServerPid = Process.GetCurrentProcess().Id;
+                QuickStartOptions okOpts = QuickStartOptions.Parse(new string[] { uniquePipe, "-P", "22", "deploy@10.10.0.5", "--password", "--host-key", ValidFingerprint });
+                using (QuickStartBootstrapResult boot = QuickStartBootstrapper.AuthenticateAndBuildServerConfig(
+                    okOpts,
+                    okAdapter,
+                    delegate { return "correct-pwd".ToCharArray(); },
+                    null))
+                using (AuditLogger audit = new AuditLogger(null, false, null))
+                using (ControlServer server = new ControlServer(boot.Config, okAdapter, false, audit, false, null, null))
+                {
+                    server.Start();
 
-                            string savedPath = LocalSessionFile.Save(desc, stateDir);
-                            string rawBytesStr = Encoding.UTF8.GetString(File.ReadAllBytes(savedPath));
-                            AssertTrue(rawBytesStr.IndexOf(boot.ControlToken, StringComparison.Ordinal) < 0, "本机 session 文件必须经 DPAPI 加密，不得出现明文令牌");
+                    // 直接按类 ssh 参数连接本机命名管道，无需端口、无需证书、无需 token
+                    SshSession.Client.SshlCliOptions runOpts = SshSession.Client.SshlCliOptions.Parse(
+                        new string[] { "-p", uniquePipe, "ls", "-la", "/tmp" });
 
-                            // 模拟 sshl -p <boundPort> ls -la /tmp 免手工登录自动读取本机 DPAPI 文件并执行单次命令
-                            SshSession.Client.SshlCliOptions runOpts = SshSession.Client.SshlCliOptions.Parse(
-                                new string[] { "-p", boundPort.ToString(), "ls", "-la", "/tmp" });
-                            LocalSessionDescriptor loaded = LocalSessionFile.TryLoad(runOpts.Port, stateDir);
-                            AssertNotNull(loaded, "同用户应可 DPAPI 解密读取本机 session 文件");
-                            runOpts.CertSha256 = loaded.CertSha256;
-                            runOpts.ClientId = loaded.ClientId;
-                            runOpts.Token = loaded.Token;
-                            runOpts.TargetId = loaded.DefaultTargetId;
-
-                            using (ControlClient client = SshSession.Client.Program.ConnectAndHandshake(runOpts, 5000))
-                            {
-                                StringWriter swOut = new StringWriter();
-                                StringWriter swErr = new StringWriter();
-                                int exitCode = SshSession.Client.Program.ExecuteOneShotCommand(client, runOpts, swOut, swErr);
-                                AssertEqual(7, exitCode, "单次命令必须透传远端真实 exitCode");
-                                AssertTrue(swOut.ToString().IndexOf("'ls' '-la' '/tmp'", StringComparison.Ordinal) >= 0, "stdout 应收到结构化安全转义后的命令执行输出");
-                                AssertTrue(swErr.ToString().IndexOf("warn-err", StringComparison.Ordinal) >= 0, "stderr 应正确分离输出");
-                            }
-
-                            bool cleaned = WaitUntil(delegate { return server.Sessions.ActiveSessionCount == 0; }, 3000);
-                            AssertTrue(cleaned, "单次 exec 完成后应自动清理会话");
-                        }
+                    using (ControlClient client = SshSession.Client.Program.ConnectAndHandshake(runOpts, 5000))
+                    {
+                        StringWriter swOut = new StringWriter();
+                        StringWriter swErr = new StringWriter();
+                        int exitCode = SshSession.Client.Program.ExecuteOneShotCommand(client, runOpts, swOut, swErr);
+                        AssertEqual(7, exitCode, "单次命令必须透传远端真实 exitCode");
+                        AssertTrue(swOut.ToString().IndexOf("'ls' '-la' '/tmp'", StringComparison.Ordinal) >= 0, "stdout 应收到结构化安全转义后的命令执行输出");
+                        AssertTrue(swErr.ToString().IndexOf("warn-err", StringComparison.Ordinal) >= 0, "stderr 应正确分离输出");
                     }
 
-                    LocalSessionFile.DeleteSecurely(boundPort, stateDir);
-                    AssertTrue(!File.Exists(LocalSessionFile.GetSessionFilePath(boundPort, stateDir)), "退出后本机 session 文件必须安全删除");
+                    bool cleaned = WaitUntil(delegate { return server.Sessions.ActiveSessionCount == 0; }, 3000);
+                    AssertTrue(cleaned, "单次 exec 完成后应自动清理会话");
                 }
             }
-            finally
-            {
-                try { if (Directory.Exists(stateDir)) Directory.Delete(stateDir, true); } catch { }
-            }
+        }
+
+        private static void Test13_RawTerminalEscapeFilter()
+        {
+            EscapeSequenceFilter filter = new EscapeSequenceFilter();
+
+            // 1. 行中普通命令（含 cd ~、方向键 VT 序列、Ctrl+C、Tab）必须原样透传，不误触转义
+            EscapeFilterResult r1 = filter.Process("cd ~/\x1b[A\x03\t");
+            AssertEqual("cd ~/\x1b[A\x03\t", r1.DataToSend, "行中波浪号、VT 方向键、Ctrl+C 和 Tab 必须原样透传");
+            AssertEqual(ShellEscapeAction.None, r1.Action, "行中不应触发任何转义动作");
+
+            // 2. 回车后的 ~. 应跨分片识别为 Disconnect
+            EscapeFilterResult r2 = filter.Process("\r");
+            AssertEqual("\r", r2.DataToSend, "回车应透传");
+            AssertEqual(ShellEscapeAction.None, r2.Action, "单独回车不触发转义");
+
+            EscapeFilterResult r3 = filter.Process("~");
+            AssertEqual(string.Empty, r3.DataToSend, "行首 '~' 应暂存等待下一字符");
+            AssertEqual(ShellEscapeAction.None, r3.Action, "单独 '~' 尚不触发动作");
+
+            EscapeFilterResult r4 = filter.Process(".");
+            AssertEqual(string.Empty, r4.DataToSend, "'~.' 不应向远端发送字符");
+            AssertEqual(ShellEscapeAction.Disconnect, r4.Action, "'~.' 应触发 Disconnect");
+
+            // 3. 回车后的 ~m 切回命令模式，~c 关闭会话
+            filter.Reset();
+            EscapeFilterResult r5 = filter.Process("~m");
+            AssertEqual(ShellEscapeAction.DetachToCommandMode, r5.Action, "行首 '~m' 应切回命令模式");
+
+            filter.Reset();
+            EscapeFilterResult r6 = filter.Process("~c");
+            AssertEqual(ShellEscapeAction.CloseSession, r6.Action, "行首 '~c' 应触发关闭会话");
+
+            // 4. ~~ 发送单个字面 '~'，~x（未定义）还原发送 "~x"
+            filter.Reset();
+            EscapeFilterResult r7 = filter.Process("~~abc\n~x");
+            AssertEqual("~abc\n~x", r7.DataToSend, "'~~' 应发送单个 '~'，未定义 '~x' 应原样发送");
+            AssertEqual(ShellEscapeAction.None, r7.Action, "字面 '~' 与未定义序列不触发控制动作");
+
+            // 5. 验证 ConPTY 创建标志禁止包含 CREATE_NO_WINDOW (0x08000000)，避免子进程输出为 0 字节
+            uint flagsNoEnv = NativeProcessSupport.BuildConPtyCreationFlags(false);
+            uint flagsWithEnv = NativeProcessSupport.BuildConPtyCreationFlags(true);
+            AssertTrue((flagsNoEnv & 0x00080000u) != 0, "ConPTY 创建标志必须包含 EXTENDED_STARTUPINFO_PRESENT");
+            AssertTrue((flagsNoEnv & 0x08000000u) == 0, "ConPTY 创建标志严禁包含 CREATE_NO_WINDOW");
+            AssertTrue((flagsWithEnv & 0x00000400u) != 0, "带扩展环境变量时必须包含 CREATE_UNICODE_ENVIRONMENT");
+            AssertTrue((flagsWithEnv & 0x08000000u) == 0, "带扩展环境变量时同样严禁包含 CREATE_NO_WINDOW");
         }
 
         private static void AssertDoesNotReference(Assembly asm, string forbiddenName)
@@ -1074,7 +1065,7 @@ namespace SshSession.Tests
             }
         }
 
-        /// <summary>端到端 TLS 1.2 环回测试夹具，内部使用临时自签证书和 FakeSshAdapter。</summary>
+        /// <summary>端到端 Windows 本机命名管道测试夹具，内部使用唯一命名管道和 FakeSshAdapter。</summary>
         private sealed class TestHarness : IDisposable
         {
             private readonly object _auditLock = new object();
@@ -1090,9 +1081,7 @@ namespace SshSession.Tests
                 Action<ControlEnvelope> beforeSendHook)
             {
                 ServerConfig config = new ServerConfig();
-                config.ListenAddress = "127.0.0.1";
-                config.ListenPort = 0; // 随机可用环回端口
-                config.InMemoryCertificate = _sharedTestCert.Certificate;
+                config.PipeName = "test-" + Guid.NewGuid().ToString("N").Substring(0, 12);
                 config.AllowDevPlaintextCredentials = true; // 仅测试夹具启用
 
                 DevCredentialConfig devCred = new DevCredentialConfig();
@@ -1121,9 +1110,8 @@ namespace SshSession.Tests
                 config.Targets.Add(prodTarget);
 
                 PrincipalConfig principal = new PrincipalConfig();
-                principal.ClientId = TestClientId;
+                principal.ClientId = ProtocolConstants.DefaultLocalPrincipalId;
                 principal.PrincipalId = "user-tester";
-                principal.TokenSha256Hex = CryptoHelper.ComputeSha256Hex(TestToken);
                 principal.AllowedTargets.Add("app-srv");
                 config.Principals.Add(principal);
 
@@ -1149,7 +1137,7 @@ namespace SshSession.Tests
 
             public ControlClient ConnectOnly()
             {
-                ControlClient client = new ControlClient("127.0.0.1", Server.ListeningPort, Server.CertificateSha256Hex, "127.0.0.1");
+                ControlClient client = new ControlClient(Server.FullPipeName);
                 try
                 {
                     client.Connect(5000);
@@ -1169,8 +1157,6 @@ namespace SshSession.Tests
                 ControlClient client = ConnectOnly();
                 ControlEnvelope hello = client.Hello("sshl-test", 5000);
                 AssertEqual(MessageTypes.Hello, hello.Type, "hello 应成功");
-                ControlEnvelope auth = client.Authenticate(TestClientId, TestToken, 5000);
-                AssertEqual(MessageTypes.Auth, auth.Type, "auth 应成功");
                 return client;
             }
 

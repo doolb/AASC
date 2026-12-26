@@ -2,11 +2,11 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { SEASONS, WEATHERS, seasonForLevel, randomWeather } from './presets.mjs?v=20261126c';
 import { createTextureLibrary } from './textures.mjs?v=20261126c';
-import { entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261127a';
-import { createLevelScene } from './level-scene.mjs?v=20261127b';
+import { entityCells, gridToWorldCenter, DIR_VECTORS } from './models.mjs?v=20261225d';
+import { createLevelScene } from './level-scene.mjs?v=20261225d';
 import { createObjectTransition } from './level-transition.mjs?v=20261127b';
 import { createEnvironment } from './environment.mjs?v=20261126c';
-import { createHoloUI } from './holo-ui.mjs?v=20261127c';
+import { createHoloUI } from './holo-ui.mjs?v=20261225d';
 import { createAudioSystem } from './audio.mjs?v=20261126c';
 import { createPostPipeline, detectInitialTier, isSoftwareWebGL } from './post.mjs?v=20261126c';
 

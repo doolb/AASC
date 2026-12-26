@@ -1,13 +1,13 @@
 import { animateDomTransition } from './3d/level-transition.mjs?v=20261127b';
 import { initializeUiTheme } from './ui-theme.mjs?v=20261127c';
-import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261126c';
+import { createState, cloneState, movePig, sameAction, verifyPlan } from './engine.mjs?v=20261225d';
 import { decodeMap, mapUrl } from './share-codec.mjs?v=20261126c';
-import { createWorkshop } from './workshop.mjs?v=20261127c';
-import { showLevelIntro } from './intro.mjs?v=20261126c';
+import { createWorkshop } from './workshop.mjs?v=20261225d';
+import { showLevelIntro } from './intro.mjs?v=20261225d';
 import { createStartup, queueLaunch, consumeLaunch } from './startup.mjs?v=20261126c';
 import { PROGRESS_KEY, MAX_PROGRESS_LENGTH, makeCheckpoint, parseCheckpoint, restoreCheckpoint } from './progress.mjs?v=20261126c';
-import { createAssistance } from './assistance.mjs?v=20261126c';
-import { createGameDialogs } from './game-dialogs.mjs?v=20261126c';
+import { createAssistance } from './assistance.mjs?v=20261225d';
+import { createGameDialogs } from './game-dialogs.mjs?v=20261225d';
 
 initializeUiTheme();
 
@@ -187,7 +187,7 @@ async function apply(id) {
     const expected = !hasSteps || cursor === null ? null : level.steps[cursor];
     // 第 1 关新手引导前两步期间禁止点击引导目标之外的其它小猪，保持引导流程清晰
     if (isForcedTutorial() && !state.failed && expected && id !== expected.id) {
-        notice = '请先点击手势指引的高亮小猪';
+        notice = '请先点击手势指引的高亮小羊';
         noticeKind = 'warn';
         render();
         shakeBlockedPig(id, notice);
@@ -359,7 +359,7 @@ function render() {
             label.style.left = `${100 * (labelX + 0.5) / level.columns}%`;
             label.style.top = `${100 * (labelY + 0.5) / level.rows}%`;
             label.textContent = String(cage.unlockAfter - state.exitCount);
-            label.setAttribute('aria-label', `铁笼还需 ${label.textContent} 只小猪离场`);
+            label.setAttribute('aria-label', `铁笼还需 ${label.textContent} 只小羊离场`);
             fragment.append(label);
         }
         for (const pig of state.pigs) {
@@ -377,12 +377,12 @@ function render() {
             const locked = pig.kind === 'lock' && state.exitCount < pig.unlockAfter;
             button.disabled = state.failed || locked || (pig.kind === 'rope' && state.remainingScissors > 0);
             const label = pig.kind === 'bomb'
-                ? `炸弹猪 ${pig.id}，剩余 ${pig.bombCount} 次`
+                ? `炸弹羊 ${pig.id}，剩余 ${pig.bombCount} 次`
                 : pig.kind === 'timer_bomb'
-                    ? `计时炸弹猪 ${pig.id}，限时 ${pig.timerSeconds} 秒`
+                    ? `计时炸弹羊 ${pig.id}，限时 ${pig.timerSeconds} 秒`
                     : pig.kind === 'spring'
-                        ? `弹簧猪 ${pig.id}`
-                        : `${pig.kind === 'elephant' ? '小象' : pig.kind === 'scissors' ? '剪刀猪' : pig.kind === 'rope' ? '绳子猪' : pig.kind === 'lock' ? '锁猪' : '小猪'} ${pig.id}${locked ? `，锁还剩 ${pig.unlockAfter - state.exitCount}` : pig.kind === 'rope' && state.remainingScissors > 0 ? '，绳子未解开' : ''}`;
+                        ? `弹簧羊 ${pig.id}`
+                        : `${pig.kind === 'elephant' ? '小象' : pig.kind === 'scissors' ? '剪刀羊' : pig.kind === 'rope' ? '绳子羊' : pig.kind === 'lock' ? '锁羊' : '小羊'} ${pig.id}${locked ? `，锁还剩 ${pig.unlockAfter - state.exitCount}` : pig.kind === 'rope' && state.remainingScissors > 0 ? '，绳子未解开' : ''}`;
             button.setAttribute('aria-label', label);
             button.innerHTML = pigArt(pig) + (hinted ? '<span class="hint-arrow" aria-hidden="true">▼</span><span class="hint-hand" aria-hidden="true">👆</span>' : '');
             button.addEventListener('click', () => apply(pig.id));
@@ -411,12 +411,12 @@ function render() {
     const guideText = helper.message || (!won && !state.failed && level.id === 1
         ? (cursor === 0 || cursor === 1
             ? (noticeKind === 'warn'
-                ? '👆 请先点击手势指引的高亮小猪'
+                ? '👆 请先点击手势指引的高亮小羊'
                 : cursor === 0
-                    ? '👆 点击高亮小猪向前移动'
-                    : '👆 继续点击下一只畅通的小猪')
+                    ? '👆 点击高亮小羊向前移动'
+                    : '👆 继续点击下一只畅通的小羊')
             : noticeKind === 'warn'
-                ? '前面有其他小猪挡住了，先点前方畅通的小猪'
+                ? '前面有其他小羊挡住了，先点前方畅通的小羊'
                 : '')
         : '');
     const showGuideHand = Boolean(hintId !== null && !won && !state.failed);
@@ -429,7 +429,7 @@ function render() {
     ui.progress.textContent = !hasSteps ? '仅支持手动点击与撤回' : cursor === null ? '已偏离参考步骤' : `${cursor} / ${level.steps.length}`;
     ui.status.textContent = state.failed
         ? '炸弹爆炸，请撤回一步或重新开始。'
-        : helper.message || notice || (!hasSteps ? '本关暂无官方参考步骤，可直接点击任意可移动小猪尝试（支持撤回与重开）。' : cursor === null ? '拖动进度条可回到参考步骤。' : ui.hint.checked ? '提示标记下一只小猪，支持键盘 ←/→ 步进、Z 撤回。' : '点击小猪自由操作，或使用步骤按钮。');
+        : helper.message || notice || (!hasSteps ? '本关暂无官方参考步骤，可直接点击任意可移动小羊尝试（支持撤回与重开）。' : cursor === null ? '拖动进度条可回到参考步骤。' : ui.hint.checked ? '提示标记下一只小羊，支持键盘 ←/→ 步进、Z 撤回。' : '点击小羊自由操作，或使用步骤按钮。');
     ui.status.className = `status${state.failed || noticeKind === 'warn' ? ' is-warn' : remaining === 0 && !state.ducks.length ? ' is-ok' : ''}`;
     ui.slider.max = level.steps.length;
     ui.slider.disabled = !hasSteps;
@@ -500,16 +500,16 @@ function updateLevelPresentation() {
     ui.board.style.setProperty('--rows', level.rows);
     $('levelNumber').textContent = customLevel ? '自定义' : id;
     $('levelSelect').value = customLevel ? '' : id;
-    document.title = customLevel ? `${level.title} · 迷途猪` : `迷途猪 · ${campaign === 'original' ? '原版' : '新版'}第 ${id} 关`;
+    document.title = customLevel ? `${level.title} · 迷途咩` : `迷途咩 · ${campaign === 'original' ? '原版' : '新版'}第 ${id} 关`;
     $('campaignName').textContent = customLevel ? level.title : `${campaign === 'original' ? '原版' : '新版'}关卡`;
     const rules = [
-        ['spring', '弹簧猪遇阻会弹回原位'], ['bomb', '数字炸弹碰撞减一，归零爆炸'],
+        ['spring', '弹簧羊遇阻会弹回原位'], ['bomb', '数字炸弹碰撞减一，归零爆炸'],
         ['timer_bomb', '计时炸弹可在场内停靠并带有限时提示'], ['lock', '离场累计到锁计数后解锁'],
-        ['scissors', '剪刀猪离场逐根解开绳索'], ['rope', '剪刀猪离场逐根解开绳索']
+        ['scissors', '剪刀羊离场逐根解开绳索'], ['rope', '剪刀羊离场逐根解开绳索']
     ].filter(([kind]) => level.pigs.some(p => p.kind === kind)).map(([, text]) => text);
-    if (level.cages?.length) rules.push('小猪离场减少铁笼计数，归零打开');
+    if (level.cages?.length) rules.push('小羊离场减少铁笼计数，归零打开');
     $('ruleText').textContent = rules.length ? `${[...new Set(rules)].join('；')}。支持撤回与重开。`
-        : '小猪沿朝向滑到阻挡前或离开棋盘；点击、撤回和步骤回放使用同一套规则。';
+        : '小羊沿朝向滑到阻挡前或离开棋盘；点击、撤回和步骤回放使用同一套规则。';
 }
 
 function adjacentLevel(offset) {
@@ -633,7 +633,7 @@ async function start() {
         const want2d = params.get('view') === '2d';
         if (!want2d && ui.scene3d) {
             try {
-                const mod = await import('./3d/view.mjs?v=20261127c');
+                const mod = await import('./3d/view.mjs?v=20261225d');
                 const actionHandlers = {
                     pause: togglePause,
                     next: () => { if (level.steps.length && cursor !== null && cursor < level.steps.length && !ui.next.disabled) apply(level.steps[cursor].id); },

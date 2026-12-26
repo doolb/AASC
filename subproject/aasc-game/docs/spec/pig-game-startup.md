@@ -1,4 +1,4 @@
-# 迷途猪启动与继续存档伪代码
+# 迷途咩启动与继续存档伪代码
 
 ## 2026-11-27 网页原地切关增量（用户已确认，先更新伪代码）
 
@@ -44,7 +44,7 @@ URL/主 canvas/renderer/相机/HUD 身份不变；地图尺寸、同编号不同
 ## 新增定义
 
 ```text
-GameName = 迷途猪
+GameName = 迷途咩
 MenuLabels = { newGame: 开启旅途, resume: 继续旅途, editor: 迷途工坊 }
 Startup = { phase: loading/ready/entering/game/editor/error, target, milestones, error }
 LaunchTarget = { source: explicitLink/checkpoint/newGame/editor, campaign, levelId, customMap }
@@ -58,7 +58,7 @@ EditorEntry = { origin: menu/game, preferDraft, emptyIfMissing, returnTarget }
 ## 操作流程
 
 ```text
-初始 HTML → 关键隐藏规则屏蔽游戏与 2D 控件 → 立即显示迷途猪加载封面 → Startup.phase = loading
+初始 HTML → 关键隐藏规则屏蔽游戏与 2D 控件 → 立即显示迷途咩加载封面 → Startup.phase = loading
 启动 → setBusy(startup, true) → 解析指定链接、继续存档和旧关号偏好 → 读取目标关卡并校验
 背景图解码、数据读取、模块/皮肤准备、实际首帧完成 → 更新对应里程碑
 需要的资源均已就绪 → Startup.phase = ready → 显示新建游戏/继续/编辑三个按钮

@@ -179,7 +179,7 @@ test('JSON 开场提示、双关卡切换、地图编辑压缩分享、计时暂
         await page.setViewport({ width: 1100, height: 850 });
         await visit('?level=1');
         await page.waitForSelector('#levelIntro[open]');
-        assert.equal(await page.$eval('#introTitle', el => el.textContent), '认识小猪');
+        assert.equal(await page.$eval('#introTitle', el => el.textContent), '认识小羊');
         await page.waitForSelector('#introPreview canvas');
         await page.waitForFunction(() => window.__pig3d?.ready);
         assert.equal(await page.evaluate(() => window.__pigGame.getState().paused), true);

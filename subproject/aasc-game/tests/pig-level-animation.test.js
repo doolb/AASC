@@ -97,14 +97,14 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         await page.waitForSelector('.pig');
         assert.match(page.url(), /level=48&view=2d/, '游戏内选关保持入口 URL');
         assert.equal(await page.$eval('#remaining', element => element.textContent), '剩余 90 只');
-        assert.equal(await page.$eval('[aria-label^="锁猪"]', element => element.disabled), true);
+        assert.equal(await page.$eval('[aria-label^="锁羊"]', element => element.disabled), true);
         const lockStep = await page.evaluate(async () => {
             const data = await (await fetch('./level-40.json')).json();
             let exits = 0;
             return data.steps.findIndex(step => { exits += Number(step.exited); return exits === 30; }) + 1;
         });
         await page.$eval('#slider', (element, value) => { element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); }, lockStep);
-        assert.equal(await page.$eval('[aria-label^="锁猪"]', element => element.disabled), false);
+        assert.equal(await page.$eval('[aria-label^="锁羊"]', element => element.disabled), false);
         await page.click('#undo');
         assert.match(await page.$eval('#ropeCount', element => element.textContent), /还需 1 只/);
         await page.select('#levelSelect', '48');
@@ -114,7 +114,7 @@ test('离场动画、重复操作和跳转取消保持状态一致', { timeout: 
         assert.equal(await page.$eval('#progressText', element => element.textContent), '0 / 176');
         await page.select('#levelSelect', '82');
         await page.waitForFunction(() => window.__pigGame.getState().level.id === 82 && !window.__pigGame.getState().paused);
-        await page.waitForSelector('[aria-label^="炸弹猪"]');
+        await page.waitForSelector('[aria-label^="炸弹羊"]');
         assert.equal(await page.$eval('#remaining', element => element.textContent), '剩余 91 只');
         await page.$eval('#slider', element => { element.value = 72; element.dispatchEvent(new Event('input', { bubbles: true })); });
         assert.match(await page.$eval('[data-pig-id="87"]', element => element.getAttribute('aria-label')), /剩余 3 次/);

@@ -2,7 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { seededRandom } from './presets.mjs?v=20261126c';
 import { groundHeight } from './geometry.mjs?v=20261126c';
-import { entityCells, gridToWorldCenter } from './models.mjs?v=20261126c';
+import { entityCells, gridToWorldCenter } from './models.mjs?v=20261225d';
 
 // 草叶无贴图 PBR 物理参数预设
 export const PBR_GRASS_PRESET = {

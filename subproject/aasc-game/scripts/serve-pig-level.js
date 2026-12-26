@@ -39,4 +39,4 @@ const server = http.createServer((request, response) => {
 });
 const host = process.env.PIG_LEVEL_HOST || '127.0.0.1';
 const port = Number(process.env.PIG_LEVEL_PORT || 8788);
-server.listen(port, host, () => console.log(`迷途猪网页预览: http://${host}:${port}/`));
+server.listen(port, host, () => console.log(`迷途咩网页预览: http://${host}:${port}/`));

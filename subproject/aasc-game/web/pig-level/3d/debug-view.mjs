@@ -4,13 +4,13 @@ import { acquireUiTheme, paintLocalTheme } from '../ui-theme.mjs?v=20261127c';
 import * as THREE from '../vendor/three.module.min.js';
 import { SEASONS, WEATHERS } from './presets.mjs?v=20261126c';
 import { createTextureLibrary } from './textures.mjs?v=20261126c';
-import { createModelFactory, entityCells, gridToWorldCenter } from './models.mjs?v=20261126c';
+import { createModelFactory, entityCells, gridToWorldCenter } from './models.mjs?v=20261225d';
 import { createEnvironment } from './environment.mjs?v=20261126c';
 import { createScenery } from './scenery.mjs?v=20261126c';
-import { createGrass } from './grass.mjs?v=20261126c';
+import { createGrass } from './grass.mjs?v=20261225d';
 import { createParticles } from './particles.mjs?v=20261126c';
 import { isSoftwareWebGL } from './post.mjs?v=20261126c';
-import { showcaseLevel } from '../level-data.mjs?v=20261126c';
+import { showcaseLevel } from '../level-data.mjs?v=20261225d';
 
 const TIMES = ['morning', 'noon', 'evening', 'night'];
 const TIME_NAMES = ['早 · 日出', '中 · 正午', '晚 · 夕阳', '夜 · 月光'];

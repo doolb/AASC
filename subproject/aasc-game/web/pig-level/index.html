@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5efe3">
-<title>迷途猪 · 第 1 关</title>
+<title>迷途咩 · 第 1 关</title>
 <style>
 /* 首个 HTML 响应即遮住游戏，外部样式或模块迟到时也不闪出二维界面。 */
 body.startup-active > .app,body.startup-active > #scene3d,body.startup-active > #pauseButton{visibility:hidden!important}
@@ -20,9 +20,9 @@ body.startup-active > .app,body.startup-active > #scene3d,body.startup-active > 
 <link rel="stylesheet" href="./ui-theme.css?v=20261127c">
 </head>
 <body class="startup-active">
-<section id="startupScreen" class="startup-screen" data-phase="loading" aria-label="迷途猪开始菜单">
+<section id="startupScreen" class="startup-screen" data-phase="loading" aria-label="迷途咩开始菜单">
     <img class="startup-art" src="./assets/startup/mitu-pig-loading-v1.webp" alt="" fetchpriority="high">
-    <h1 class="startup-brand">迷途猪</h1>
+    <h1 class="startup-brand">迷途咩</h1>
     <div class="startup-bottom">
         <p id="startupMessage" class="startup-message" role="status">正在准备牧场…</p>
         <progress id="startupProgress" max="4" value="0" aria-label="加载进度"></progress>
@@ -38,7 +38,7 @@ body.startup-active > .app,body.startup-active > #scene3d,body.startup-active > 
 <main class="app">
     <header class="topbar">
         <div>
-            <span class="eyebrow">迷途猪 · <span id="campaignName">新版关卡</span></span>
+            <span class="eyebrow">迷途咩 · <span id="campaignName">新版关卡</span></span>
             <h1>第 <span id="levelNumber">1</span> 关 <span id="modeBadge" class="mode-badge" hidden>自由试玩</span></h1>
         </div>
         <div class="top-actions">
@@ -55,8 +55,8 @@ body.startup-active > .app,body.startup-active > #scene3d,body.startup-active > 
             <span id="remaining" class="meta-pill">剩余 6 只</span>
             <span id="ropeCount" class="meta-pill">🐾 新手引导 · 点击滑出</span>
         </div>
-        <div class="board-stage"><div id="board" class="board" role="group" aria-label="点击小猪移动"></div><div id="guideBanner" class="guide-banner" hidden aria-live="polite"></div></div>
-        <div id="win" class="win" hidden><div class="win-card"><span class="win-icon">✦</span><strong>挑战成功！</strong><p>所有小猪都安全离开了</p><button id="winReset" type="button">再玩一次</button></div></div>
+        <div class="board-stage"><div id="board" class="board" role="group" aria-label="点击小羊移动"></div><div id="guideBanner" class="guide-banner" hidden aria-live="polite"></div></div>
+        <div id="win" class="win" hidden><div class="win-card"><span class="win-icon">✦</span><strong>挑战成功！</strong><p>所有小羊都安全离开了</p><button id="winReset" type="button">再玩一次</button></div></div>
         <div id="failure" class="win" hidden><div class="win-card"><span class="win-icon">💥</span><strong>炸弹爆炸了</strong><p>撤回一步或重新开始</p><button id="failureUndo" type="button">撤回一步</button><button id="failureReset" type="button">重新开始</button></div></div>
     </section>
     <section class="controls" aria-label="步骤控制">
@@ -64,12 +64,12 @@ body.startup-active > .app,body.startup-active > #scene3d,body.startup-active > 
             <div><span class="eyebrow">通关步骤</span><h2 id="stepText">准备开始</h2></div>
             <label class="switch-label"><input id="hintToggle" type="checkbox" checked><span class="switch"></span><span>步骤提示</span></label>
         </div>
-        <p id="status" class="status" aria-live="polite">点小猪，或使用步骤按钮查看解法。</p>
+        <p id="status" class="status" aria-live="polite">点小羊，或使用步骤按钮查看解法。</p>
         <div class="progress"><button id="previous" class="step-button" type="button" aria-label="上一步">‹</button><input id="slider" type="range" min="0" value="0" aria-label="步骤进度"><button id="next" class="step-button primary" type="button" aria-label="下一步">›</button></div>
         <div class="progress-labels"><span id="progressText">0 / 6</span><button id="undo" class="undo" type="button">↶ 撤回一步</button></div>
     </section>
-    <p class="footnote" id="ruleText">点击前方没有阻挡的小猪，按朝向滑出棋盘。</p>
+    <p class="footnote" id="ruleText">点击前方没有阻挡的小羊，按朝向滑出棋盘。</p>
 </main>
-<script type="module" src="./app.mjs?v=20261127c" onerror="document.getElementById('startupScreen').dataset.phase='error';document.getElementById('startupMessage').textContent='牧场资源加载失败，请重新加载。';document.getElementById('startupProgress').hidden=true;document.getElementById('startupRetry').hidden=false"></script>
+<script type="module" src="./app.mjs?v=20261225d" onerror="document.getElementById('startupScreen').dataset.phase='error';document.getElementById('startupMessage').textContent='牧场资源加载失败，请重新加载。';document.getElementById('startupProgress').hidden=true;document.getElementById('startupRetry').hidden=false"></script>
 </body>
 </html>
