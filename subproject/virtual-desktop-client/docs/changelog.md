@@ -1,5 +1,11 @@
 # 变更记录
 
+### Android 构建与启动稳定性
+
+- ✅ [2026-12-26] 修复 `.NET 10 Android Release` 构建打开 APK 即闪退（`java.lang.UnsatisfiedLinkError: No implementation found for boolean ...n_onCreate()`）：在 `android/Client.Android.csproj` 中显式设置 `<AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>`，解决 `Release` 默认开启 Marshal Methods 与 `<AndroidLinkMode>None</AndroidLinkMode>` 组合导致 JCW 丢失 `mono.android.Runtime.register(...)` 的问题。
+  - 改动：`android/Client.Android.csproj`、`docs/{design/unified-client.md,spec/unified-client.md,task/2026-12-26_修复Android_Release启动闪退.md,todo.md}`。
+  - 验证：在 `arch0` 清理 `android/obj/Release` 后重编生产签名 APK（`30,272,618 B`，SHA-256 `ca78eaf3e0a7a2d03e6f02ff83c421d237e68038e3a472c344a0c1ac06aa0475`，`apksigner` 签名指纹 `c83a55a60cb3a85d763c558a41c453bcf1e3d7a997b56f1cfb970daddc198cf6` 不变），核对生成 `ClipboardImageProvider.java` 含 `mono.android.Runtime.register`；同配置隔离测试包（`com.aasc.virtualdesktopclient.validation`）在真机 `192.168.1.6:5555` 安装启动存活（`PID=5227`，`UnifiedActivity` 前台就绪，`logcat -b crash` 为空）后已卸载清理；已同步至 `arch0` `/mnt/AASC/build/virtual-desktop/virtual-desktop-client-android-arm64.apk`、`/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/AndroidClient/virtual-desktop-client-v4.apk`、`E:\native-windows-android-order\virtual-desktop-client-android-arm64.apk` 及公网 `http://120.79.245.103/mnt/virtual-desktop/virtual-desktop-client-android-arm64.apk`（`manifest.json`、HTTP 200、大小与 SHA-256 全部一致）。
+
 ### 纯 APK 管理员控制台、普通用户扫码注册与本机 2FA 验证器
 
 - ✅ [2026-12-25] 新增纯 APK（零网页暴露面）Relay 管理员控制台、未绑定 APK 扫管理员注册邀请二维码一步建号与绑定，以及内置本机 RFC 6238 TOTP（6 位 30 秒动态码）验证器卡片；并完成安全与工程加固（复制 2FA 密钥/动态码/恢复码附加 Android 13+ `IS_SENSITIVE` 标记、`OnPause`/`OnDestroy` 自动暂停计时器、已绑定手机拦截注册邀请码、修复 `ClipboardManager` 命名空间歧义）。
