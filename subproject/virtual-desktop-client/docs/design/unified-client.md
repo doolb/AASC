@@ -111,3 +111,7 @@ H264 以实际 SPS 的 profile 编码族匹配浏览器提供的 packetization-m
 插件原协议视频输入经 Client.Core 标准输入排队，独立工作进程可能晚于插件收到输入；在工作进程实际调用 InputBridge 前保护鼠标定位与按钮状态持续时间，避免积压消息在原协议共享状态中被连续覆盖。仅处理插件发送的指针状态，保留键盘、手柄、主动释放和其他原生客户端输入。
 
 2026-12-15 Android 真机验证同一授权连接上区分无视频数据与已有数据未出帧，停止后重试并恢复播放。独立包的回环触点、合成媒体与真实 Windows 验收分别记录。
+
+### 2026-12-26 Android Release 构建启动稳定性修复
+
+`.NET 10 Android` 在 `-c Release` 构建下默认开启 `AndroidEnableMarshalMethods=true`，会从自动生成的 Java Callable Wrapper（JCW）中移除 `static { mono.android.Runtime.register(...); }` 注册块，改用静态原生 JNI Marshal 导出；而本项目为兼容动态加载原厂协议程序集保留了 `<AndroidLinkMode>None</AndroidLinkMode>`，两者组合在 `Release` 打包时缺少对应静态 JNI 符号，导致应用启动挂载 `ContentProvider`（生产包为 `ClipboardImageProvider`、隔离验收包为 `TransferDocumentProvider`）时即刻触发 `java.lang.UnsatisfiedLinkError: No implementation found for ... n_onCreate()` 闪退。在 `android/Client.Android.csproj` 中显式固定 `<AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>` 后，JCW 恢复标准 `Runtime.register` 动态注册，同时保留 `Release` 构建与原厂程序集动态加载能力。

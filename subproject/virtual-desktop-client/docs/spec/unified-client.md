@@ -180,3 +180,14 @@ Core网页会话收到显式low300参数 → 设置30fps请求和1500000bps预�
 重试只收到不完整视频头 → 等待 15 秒首帧超时，验证提示不同
 再试恢复完整视频 → 验证媒体输出与控制会话未重建；多次试验均不访问真实 Windows
 ```
+
+## Android Release 构建与 JNI 注册约束（2026-12-26）
+
+```text
+项目配置 = Client.Android.csproj 保持 <AndroidLinkMode>None</AndroidLinkMode>（兼容动态加载原厂协议程序集）
+         + 显式设置 <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+原因 = .NET 10 Android Release 在 AndroidIncludeDebugSymbols=false 时默认启用 _AndroidUseMarshalMethods=true
+     → 生成的 Java Callable Wrapper（ClipboardImageProvider / TransferDocumentProvider / UnifiedActivity 等）会移除 static { mono.android.Runtime.register(...); }
+     → 与 AndroidLinkMode=None 组合未产出静态 JNI Marshal 导出符号，启动挂载 ContentProvider 时立即抛出 UnsatisfiedLinkError: n_onCreate()
+发布前校验 = 清理 android/obj/Release → 编译签名 APK → 核对生成 JCW 包含 mono.android.Runtime.register → 真机隔离包（VdTestProfile=true）启动存活且 crash 缓冲为空
+```
