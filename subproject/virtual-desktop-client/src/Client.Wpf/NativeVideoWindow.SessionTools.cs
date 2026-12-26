@@ -40,7 +40,7 @@ public partial class NativeVideoWindow
         VideoContainer.IsVisibleChanged+=(_,_)=>{if(!VideoContainer.IsVisible){span=0;scale.Value=1;scale.IsEnabled=false;}else scale.IsEnabled=true;};
         scale.IsEnabled=VideoContainer.IsVisible;
         video.ZoomGesture=(flags,distance)=>{
-            if(annotations?.Drawing==true||SmallWindow||!IsActive||playback==null||mappingPanel?.IsEditing==true||mappingPanel?.PinchZoom==false)return false;
+            if(annotations?.Drawing==true||movingSmallWindow||!IsActive||playback==null||mappingPanel?.IsEditing==true||mappingPanel?.PinchZoom==false)return false;
             if((flags&1)!=0){
                 ReleaseInput();span=Math.Max(1U,distance);previous=scale.Value;
             }

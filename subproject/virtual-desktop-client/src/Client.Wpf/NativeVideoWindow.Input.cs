@@ -43,10 +43,7 @@ public partial class NativeVideoWindow
     {
         Key key=e.Key==Key.System?e.SystemKey:e.Key;
         if(annotations?.Drawing==true&&key==Key.Escape){annotations.SetDrawing(false,true);e.Handled=true;return;}
-        if(SmallWindow){
-            if(key==Key.Escape||key==Key.F11){RestoreWindow();e.Handled=true;}
-            return;
-        }
+        if(SmallWindow&&key==Key.F11){if(!e.IsRepeat)RestoreWindow();e.Handled=true;return;}
         if((immersive||tablet?.Enabled==true)&&key==Key.Escape){ReleaseInput();e.Handled=true;return;}
         if(key==Key.Enter&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)&&
             (immersive||video.IsKeyboardFocusWithin||ImmersiveMode.IsKeyboardFocusWithin)){
@@ -56,8 +53,8 @@ public partial class NativeVideoWindow
         if(key==Key.Escape&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){ToggleInput();e.Handled=true;return;}
         // 纯控制区中的普通组合键交给远端，只有释放组合键由本地接管。
         if(inputEnabled&&session!=null&&TouchPad.IsKeyboardFocusWithin)return;
-        if(key==Key.F1){MessageBox.Show(this,"画面直接点击、双击、右键、拖拽、滚轮。\nCtrl+Esc：开关键鼠转发并释放输入\nF11：全屏；Alt+I：键鼠开关；Alt+1/2：绝对/相对模式\nAlt+T：主题；Ctrl+加/减/0：界面缩放\n设备页可用 Alt+C 连接、Alt+W 唤醒、Alt+V 保存 MAC\n有连接时按 Alt+C 断开\n小窗可拖动，沿边缘缩放，双击、Esc 或 F11 还原\n无视频时点击键鼠面板的控制区后输入。","操作帮助");e.Handled=true;return;}
-        if(key==Key.F11){FullscreenClick(this,new RoutedEventArgs());e.Handled=true;return;}
+        if(key==Key.F1){MessageBox.Show(this,"画面直接点击、双击、右键、拖拽、滚轮。\nCtrl+Esc：开关键鼠转发并释放输入\nF11：全屏；Alt+I：键鼠开关；Alt+1/2：绝对/相对模式\nAlt+T：主题；Ctrl+加/减/0：界面缩放\n设备页可用 Alt+C 连接、Alt+W 唤醒、Alt+V 保存 MAC\n有连接时按 Alt+C 断开\n小窗画面可操作远端，拖上沿中央移动，拖边角等比缩放，双击上沿中央或按 F11 还原\n无视频时点击键鼠面板的控制区后输入。","操作帮助");e.Handled=true;return;}
+        if(key==Key.F11){if(!e.IsRepeat)FullscreenClick(this,new RoutedEventArgs());e.Handled=true;return;}
         if(Keyboard.Modifiers==ModifierKeys.Alt){
             Action? action=key switch {
                 Key.I=>ToggleInput,Key.T=>()=>ThemeClick(this,new RoutedEventArgs()),
@@ -82,9 +79,13 @@ public partial class NativeVideoWindow
     private void ToggleInput(){if(hostInputAllowed)InputToggle.IsChecked=!inputEnabled;}
     private void HandleInput(int message,nint wParam,nint lParam)
     {
-        if(SmallWindow){
-            if(message is 0x100 or 0x104 && (int)wParam is 27 or 122)RestoreWindow();
-            return;
+        // 原生视频获得键盘焦点后可能直接收到按键。小窗仅保留 F11 还原，普通 Esc 照常发给远端。
+        if((message is 0x100 or 0x104) && (int)wParam==122){
+            // 还原后小窗标记已经清除，长按产生的后续消息仍属于同一次本地按键。
+            // 如果原本就向远端发过 F11，则保留正常的按键重复行为。
+            bool repeat=((long)lParam&0x40000000)!=0;
+            if(SmallWindow){if(!repeat)RestoreWindow();return;}
+            if(repeat&&!held.Contains(122))return;
         }
         enhancementProbeInput?.Invoke(message,wParam,lParam);
         if(message is 0x100 or 0x104 && (int)wParam==0x78 && (GetKeyState(17)&0x8000)!=0 && (GetKeyState(18)&0x8000)!=0){ReleaseInput();_=StopEnhancementAsync();return;}

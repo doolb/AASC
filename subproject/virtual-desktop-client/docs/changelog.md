@@ -1,5 +1,11 @@
 # 变更记录
 
+### WPF 可操作小窗
+
+- ✅ [2026-12-27] 修复无边框小窗无法操作远端的问题。画面内的双击、拖动、滚轮、键盘、普通 Esc、中文和手柄沿用工作台输入规则。拖上沿中央移动，双击该处或按 F11 还原。其余边角随视频宽高比缩放，远端画幅变化时跟随适配。Android 系统画中画保持原样。
+  - `NativeVideoWindow.Small.cs`、`SmallWindowGeometry.cs`、`Media/D3D11VideoHost.cs`、`NativeVideoWindow.Navigation.cs` 和 `NativeVideoWindow.xaml.cs` 统一鼠标区域、窗口尺寸和还原。输入、外设、会话工具与 XAML 同步更新，保留只读、失焦释放和剪贴板保护，拦截还原后的 F11 重复消息。
+  - [自测](self-test.md)覆盖 77,280 次尺寸计算、隔离桌面的真实鼠标路径、回环插件收到的 39 条输入和 5 次会话结束。`npm test`、`test:input`、`test:key-mapping`、`test:ui`、`package:native` 通过。Windows 实机混合 DPI、硬件解码、输入法与实体手柄仍需联验。
+
 ### Android 与 WPF 公网连接
 
 - ✅ [2026-12-27] 修复 Android 已绑定电脑从「公网」连接时没有启用直达重试的问题。用户未允许中转时，收到有效应答后若 ICE 一直未通，最多再连同一台电脑一次。第二次失败显示轮次和中转设置入口。

@@ -273,6 +273,7 @@ public partial class NativeVideoWindow : Window
             return;
         }
         CheckEnhancementLayout();
+        if(SmallWindow)UpdateSmallAspect(playback.Width,playback.Height);
         long now=Environment.TickCount64,frames=Interlocked.Read(ref playback.Frames),bytes=session.BytesReceived;
         if(probeReport!=null&&!probeFrameGenerationStarted&&frames>=30&&Environment.GetEnvironmentVariable("VD_PROBE_FRAMEGEN")=="1")
         {

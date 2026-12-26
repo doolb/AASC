@@ -1,4 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Shell;
 
 namespace VirtualDesktopClient;
@@ -9,8 +12,12 @@ public partial class NativeVideoWindow
         double MinW, double MinH, bool Pinned, bool Tools, ResizeMode Resize, WindowChrome? Chrome);
     private WindowSnapshot? previousWindow;
     private bool SmallWindow => previousWindow != null;
-    private WindowChrome? smallChrome;
-    private const double SmallResizeGrip = 6;
+    private SmallWindowGeometry smallGeometry = new(16d / 9);
+    private bool movingSmallWindow;
+    private SmallWindowRect? smallResizeStart;
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hwnd, out SmallWindowRect bounds);
 
     private void SmallWindowClick(object sender, RoutedEventArgs e)
     {
@@ -34,41 +41,83 @@ public partial class NativeVideoWindow
         previousWindow = new WindowSnapshot(position, WindowState, WindowStyle, MinWidth, MinHeight, Topmost,
             drawerOpen, ResizeMode, WindowChrome.GetWindowChrome(this));
         SetDrawer(false);
-        // 透明命中只针对原生视频子窗口。由 Windows 处理移动和四周缩放，不传送本地操作。
-        video.LocalWindowGestures = true;
         WindowState = WindowState.Normal;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
-        smallChrome = new WindowChrome
+        WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CornerRadius = new CornerRadius(0), GlassFrameThickness = new Thickness(0),
-            ResizeBorderThickness = new Thickness(SmallResizeGrip), UseAeroCaptionButtons = false
-        };
-        WindowChrome.SetWindowChrome(this, smallChrome);
+            CaptionHeight = 0, ResizeBorderThickness = new Thickness(SmallWindowGeometry.Grip),
+            UseAeroCaptionButtons = false
+        });
         windowSource?.AddHook(SmallWindowHook);
-        MinWidth = 220;
-        MinHeight = 128;
-        double ratio = frameWidth > 0 && frameHeight > 0 ? (double)frameWidth / frameHeight : 16d / 9;
-        Width = Math.Clamp(500 * ratio, MinWidth, 496);
-        Height = Math.Max(MinHeight, Width / ratio);
+        video.SmallWindowHitTest = HitSmallWindow;
+        UpdateSmallAspect(frameWidth, frameHeight, initial: true);
         Topmost = true;
         LayoutWorkspace();
         syncSessionHandle?.Invoke();
+        // 工具面板已隐藏，键盘和中文合成必须由原来的视频子窗口接收。
+        if (IsActive && video.VideoHandle != 0)
+        {
+            video.Focus();
+            FocusEnhancementVideo(video.VideoHandle);
+        }
     }
 
-    private void ResizeSmallCaption()
+    private void UpdateSmallAspect(int frameWidth, int frameHeight, bool initial = false)
     {
-        if (smallChrome != null)
-            smallChrome.CaptionHeight = Math.Max(0, ActualHeight - 2 * SmallResizeGrip);
+        if (!SmallWindow || movingSmallWindow) return;
+        double ratio = frameWidth > 0 && frameHeight > 0 ? (double)frameWidth / frameHeight : smallGeometry.Aspect;
+        if (!initial && ratio == smallGeometry.Aspect) return;
+        smallGeometry = new(ratio);
+        // 分辨率切换但比例未变时保留用户手动设置的大小。横竖屏互换时在原范围内重新适配。
+        (double width, double height) = smallGeometry.Fit(initial ? 496 : ActualWidth, initial ? 500 : ActualHeight);
+        MinWidth = smallGeometry.MinimumWidth;
+        MinHeight = smallGeometry.MinimumHeight;
+        Width = width;
+        Height = height;
+    }
+
+    private int HitSmallWindow(nint coordinates)
+    {
+        if (windowSource == null || !GetWindowRect(windowSource.Handle, out SmallWindowRect bounds))
+            return SmallWindowGeometry.Client;
+        int x = (short)(long)coordinates, y = (short)((long)coordinates >> 16);
+        return SmallWindowGeometry.HitTest(bounds, x, y, VisualTreeHelper.GetDpi(this).DpiScaleX);
     }
 
     private nint SmallWindowHook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        // 系统标题区域双击默认最大化。小窗把这一次操作解释为还原原工作台。
-        if (SmallWindow && message == 0xA3 && wParam == 2) // WM_NCLBUTTONDBLCLK / HTCAPTION
+        if (!SmallWindow) return 0;
+        switch (message)
         {
-            handled = true;
-            Dispatcher.BeginInvoke(RestoreWindow);
+            case 0x84: // WM_NCHITTEST，和视频子窗口使用同一个屏幕坐标系
+                handled = true;
+                return HitSmallWindow(lParam);
+            case 0x20 when ((long)lParam & 0xffff) == SmallWindowGeometry.Caption: // WM_SETCURSOR
+                handled = Mouse.SetCursor(Cursors.SizeAll);
+                return handled ? 1 : 0;
+            case 0xA3 when wParam == SmallWindowGeometry.Caption: // 只在上沿中央双击还原
+                handled = true;
+                Dispatcher.BeginInvoke(RestoreWindow);
+                break;
+            case 0x231: // WM_ENTERSIZEMOVE，系统拖动时暂停轮询输入，避免手柄重新按下
+                smallResizeStart = GetWindowRect(hwnd, out SmallWindowRect start) ? start : null;
+                movingSmallWindow = true;
+                ReleaseInput();
+                break;
+            case 0x232: // WM_EXITSIZEMOVE
+                smallResizeStart = null;
+                movingSmallWindow = false;
+                break;
+            case 0x214 when lParam != 0 && wParam is >= 1 and <= 8: // WM_SIZING
+                if (!GetWindowRect(hwnd, out SmallWindowRect outer) || !GetClientRect(hwnd, out Vortice.RawRect client)) break;
+                SmallWindowRect proposed = Marshal.PtrToStructure<SmallWindowRect>(lParam);
+                SmallWindowRect result = smallGeometry.Resize(proposed, (int)wParam, VisualTreeHelper.GetDpi(this).DpiScaleX,
+                    Math.Max(0, outer.Width - client.Right), Math.Max(0, outer.Height - client.Bottom), smallResizeStart);
+                Marshal.StructureToPtr(result, lParam, false);
+                handled = true;
+                return 1;
         }
         return 0;
     }
@@ -81,8 +130,9 @@ public partial class NativeVideoWindow
         clipboardImages.Reset();
         pendingClipboardPullId = null;
         windowSource?.RemoveHook(SmallWindowHook);
-        video.LocalWindowGestures = false;
-        smallChrome = null;
+        video.SmallWindowHitTest = null;
+        smallResizeStart = null;
+        movingSmallWindow = false;
         previousWindow = null;
         WindowState = WindowState.Normal;
         WindowChrome.SetWindowChrome(this, snapshot.Chrome);

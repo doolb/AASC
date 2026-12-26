@@ -15,7 +15,9 @@ public partial class NativeVideoWindow
     private Action? refreshPending;
     private bool resettingPad,enableRumble=true;
     private long lastPadTick;
-    private bool AllowInput=>StillPanel.Visibility!=Visibility.Visible&&annotations?.Drawing!=true&&!SmallWindow&&sessionReady&&session!=null&&inputEnabled&&VideoWindowActive&&mappingPanel?.IsEditing!=true&&!closing;
+    // 小窗和工作台共用输入许可。仅在本地移动、缩放的过程中暂停，不能绕过宿主的只读授权。
+    private bool AllowInput=>StillPanel.Visibility!=Visibility.Visible&&annotations?.Drawing!=true&&!movingSmallWindow&&
+        sessionReady&&session!=null&&hostInputAllowed&&inputEnabled&&VideoWindowActive&&mappingPanel?.IsEditing!=true&&!closing;
     private Task PulseComputerKey(string name)=>composer?.PulseAsync(MappingKeys.Parse(name))??Task.CompletedTask;
 
     private void InitializePeripherals()

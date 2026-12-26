@@ -5,6 +5,7 @@
     <Compile Include="../../src/Shared/SessionDisplayClient.cs" Link="SessionDisplayClient.cs" />
     <Compile Include="../../src/Shared/AnnotationSession.cs" Link="AnnotationSession.cs" />
     <Compile Include="../../src/Client.Wpf/Media/VideoDiagnostic.cs" Link="VideoDiagnostic.cs" />
+    <Compile Include="../../src/Client.Wpf/SmallWindowGeometry.cs" Link="SmallWindowGeometry.cs" />
     <Compile Include="../../src/Shared/VideoStartup.cs" Link="VideoStartup.cs" />
     <Compile Include="../../src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
     <Compile Include="../../src/Shared/MobileShareLink.cs" Link="MobileShareLink.cs"/>

@@ -59,7 +59,6 @@ public partial class NativeVideoWindow
         Grid.SetRow(ToolEntry, landscape ? 0 : 1);
         double width = Math.Min(360 * uiZoom, Math.Max(260, ActualWidth * 0.5));
         DrawerColumn.Width = new GridLength(small ? 0 : drawerOpen ? width : landscape ? 48 : 0);
-        if (small) ResizeSmallCaption();
     }
 
     private void HomeClick(object sender, RoutedEventArgs e) => SelectPage(ClientPage.Devices);
