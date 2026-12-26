@@ -10,6 +10,8 @@
 
 ### Windows 宿主与插件安装
 
+- ✅ [2026-12-26] 在 `docs/usage/windows-installer.md`、对应设计和伪代码中说明 `Tools`、`VDClient` 和 `VDClientWebView` 的用途，细化 `docs/todo.md` 的实机验收项。核对已发布安装器的内嵌清单，`BrowserMedia` 398 项、`StreamerPlugins` 224 项，无控制端个人配置或 WebView2 历史目录。核对旧版 `UnifiedWindow.cs` 和现行 `RelayDirectoryClient.cs`，确认共享组件会按需创建 Relay 日志。未修改安装程序。
+
 - ✅ [2026-12-26] 将已构建的 [VirtualDesktop.Streamer.AASC.Setup.exe](https://c.aasc.us/mnt/virtual-desktop/VirtualDesktop.Streamer.AASC.Setup.exe) 和 [SHA-256 校验文件](https://c.aasc.us/mnt/virtual-desktop/VirtualDesktop.Streamer.AASC.Setup.exe.sha256) 同步到 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`、`/mnt/AASC/build/virtual-desktop/` 和公网 `/home/as/a/virtual-desktop/`。
   - 原文件 130122752 字节，SHA-256 `b44af91ca0d1ec1a2f1adf9f3ccb50128f8029d3468932dc2fc2fd415c24a3e7`。发布前 `npm run test:installer:core -- --verify-exe` 通过 59 项检查，逐项核对 635 个内嵌文件。备份、分发目录及公网服务器端的大小和摘要一致。
   - 本地和公网 `manifest.json` 分别在各自原清单上增加 EXE 与校验文件，保留原有 15 条和 18 条记录，未改动旧 ZIP、APK、插件和用户数据。公网目录、清单和校验文件均返回 HTTP 200，首尾分段请求返回 HTTP 206。

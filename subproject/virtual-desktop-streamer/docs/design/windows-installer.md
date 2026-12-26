@@ -18,6 +18,10 @@
 
 点击安装后先校验路径，申请管理员权限，依次核对内嵌资源、安装原版、部署插件、验证启动。已有兼容版本可跳过重复安装原版。已有其他版本或路径与系统登记冲突时，保留原状并显示具体原因。重装保留用户配置、令牌、账号与启用状态。现有完整插件包继续按 `current.json` 启动，保留原有回退版本。
 
+## 宿主与控制端目录
+
+一体安装的范围是 Streamer 宿主和插件。`Tools` 中只部署宿主需要的 `BrowserMedia` 与 `StreamerPlugins` 两组组件。Windows 控制端的 `VDClient` 和旧版 WebView2 的 `VDClientWebView` 均留在原机，不作为安装种子。宿主使用的共享 Relay 组件也可按需写入 `VDClient\logs`，目录存在不表示控制端程序已安装。
+
 ## 原版安装
 
 使用本地 `VirtualDesktop.Streamer.Setup.exe` 1.34.19.0，让原安装程序处理依赖、驱动和服务。通过 [Advanced Installer 的 /exenoupdates 参数](https://docs.advancedinstaller.com/exe-setup-file.html) 仅跳过本次安装的更新检查。保留安装后程序的更新设置。通过 [APPDIR 属性](https://www.advancedinstaller.com/installdir-vs-targetdir.html) 传入程序目录。隔离 Wine 环境已验证原包能写入含空格的指定路径，安装阶段还会复核实际落盘文件、原版摘要和服务注册。

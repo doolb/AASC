@@ -23,6 +23,9 @@ install-windows.ps1 读取 Mode、AascDataRoot、PluginHome、InstallDirectory
     新的一体包选用原件生成的插件引导，保留厂商服务和驱动文件
     使用与原版匹配的插件引导副本，验证插件清单与 Host、SDK、插件 DLL、配套运行文件的实际摘要
     按明确的文件清单封装原包、脚本、插件和工作组件，排除运行数据、令牌、旧版本和调试产物
+    AASC/Tools ← BrowserMedia（含 core）与 StreamerPlugins（含 features、assemblies）
+    AASC/VirtualDesktopStreamer/plugins ← plugin-dashboard.dll 与 remote-gamepad.dll
+    不封装 VDClient 或 VDClientWebView → 一体包无客户端种子，旧数据脚本的 VDClient 复制数为 0
     将压缩包和其 SHA-256 嵌入 Windows 向导，逐项复核成品
 选择目录
     程序目录 ← 已登记目录或 Program Files 下的 Virtual Desktop Streamer
