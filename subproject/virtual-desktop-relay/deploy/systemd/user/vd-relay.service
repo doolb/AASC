@@ -1,0 +1,16 @@
+[Unit]
+Description=Virtual Desktop public relay
+StartLimitIntervalSec=300
+StartLimitBurst=6
+
+[Service]
+WorkingDirectory=/home/as/vd-relay-service
+ExecStart=/bin/sh /home/as/vd-relay-service/start-public.sh
+Restart=always
+RestartSec=5s
+TimeoutStopSec=20s
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

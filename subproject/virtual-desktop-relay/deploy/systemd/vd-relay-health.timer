@@ -1,7 +1,6 @@
 [Unit]
 Description=Periodically check the local Virtual Desktop relay
 PartOf=vd-relay.service
-After=vd-relay.service
 
 [Timer]
 OnActiveSec=60s

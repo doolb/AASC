@@ -18,6 +18,8 @@
     "client": "node scripts/client.cjs",
     "agent": "node src/host-agent.cjs",
     "test": "node --test tests/*.test.cjs",
+    "test:systemd": "node --test tests/systemd.test.cjs && node scripts/test-systemd.cjs",
+    "test:systemd:recovery": "npm run test:systemd -- --recovery",
     "test:stun:interop": "node scripts/test-stun-interop.cjs",
     "test:udp:port": "dotnet run --project tests/StunInterop/StunInterop.csproj -- --port-test",
     "test:udp:port-pool": "dotnet run --project tests/StunInterop/StunInterop.csproj -- --port-pool-test",

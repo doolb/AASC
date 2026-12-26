@@ -1,5 +1,27 @@
 # 自测记录
 
+## systemd 部署验证
+
+从 Relay 子项目目录运行。线上只做[只读巡检](usage/relay-systemd.md#1-只读巡检)，演练使用独立 Linux 测试账号。
+
+| 命令 | 环境与预期 |
+| --- | --- |
+| `npm test` | 含两套单元的 6 项回归。核对安装目标、用户、启动器、低端口能力、进程守护、检查顺序、响应正文、限频和恢复命令。不会操作 systemd。 |
+| `npm run test:systemd` | 只跑模板检查。Linux 还为每套单元创建临时的目标和服务 `.wants` 依赖，分别用 [systemd-analyze verify](https://manpages.debian.org/bookworm/systemd/systemd-analyze.1.en.html) 验证。需要支持 `--recursive-errors=one` 的版本和对应基础单元。其他系统明确报告跳过原生验证。 |
+| `npm run test:systemd:recovery` | 先完成上述模板验证，再执行约 80 秒的用户级故障演练。仅适用于 Linux 普通用户，要求有效的 `XDG_RUNTIME_DIR`、用户管理器、`/usr/bin/systemctl`、`/usr/bin/sleep`、`/usr/bin/curl`。不能在生产机运行。 |
+
+演练在当前账号的运行时目录建立随机命名的 `vd-check-<UUID>` 单元和定时器链接，执行用户管理器的 `daemon-reload`。发现已安装的用户级 Relay 时拒绝继续。主程序替换为 sleep，HTTP 服务只绑定随机回环端口，不访问实际启动器、设备目录或生产端口。
+
+1. 等待真实的 60 秒定时触发，确认正确正文只请求一次，主进程 PID 不变。
+2. 向替身发送 SIGTERM，确认自动重启一次。再让检查收到连续 503，确认共请求三次，失败触发新的 PID。
+3. 返回 HTTP 200 和 `{"ok":false}`，确认只请求一次并再次恢复。第三次启动恢复单元应返回 `start-limit-hit`，PID 保持不变。
+4. 仅重置替身的恢复计数，停止替身主服务。确认定时器停止，单独调用恢复单元也不会拉起主服务。
+5. 确认临时单元和链接已清理。若测试进程被强制终止，用 `systemctl --user list-units --all 'vd-check-*'` 和 `find "$XDG_RUNTIME_DIR/systemd/user" -name 'vd-check-*'` 排查。核对本次 UUID 后逐个停止，仅删除该次创建的四个单元及其定时器链接和空目录，再执行 `systemctl --user daemon-reload`。不要按通配符删除。
+
+回归对照可在临时副本的 `vd-relay-health.timer` 的 `[Unit]` 中加回 `After=vd-relay.service`。静态检查应失败。在 Linux 直接运行副本的 `node scripts/test-systemd.cjs` 单独验证依赖图，应报涉及 `timers.target`、`basic.target`、主服务和定时器的排序环。不得在已安装单元上做这个改动。
+
+2026-12-26 已在 Windows 和 arch0 完成 32/32 回归。arch0 的两套依赖图、用户级隔离恢复和清理均通过，反例在两层检查均被拒绝。线上 Debian 的用户级单元通过原生校验。未切换系统级服务或重启生产服务器。
+
 ## 2026-12-21 · Phase 3 一次性扫码绑定与三端独立「连接公网」页签
 
 2026-12-21（上海）｜P2、P7 Relay/Streamer/Client｜Relay 本地与远端 `c.aasc.us`（Debian Node v18.20.4，`~/vd-relay-service/` `0700`）`npm test` 均 **22/22 通过**（新增一次性 `enrollToken` 单次消费防重放、角色隔离及宿主 `route.host.meta` 网关元数据隔离下发测试）；Streamer 7 项目编译（`net471`/`net10.0`）+ `HostTests` **790/790 通过** + `publish:browser-media` 通过；Client `PluginSessionSmoke`（新增 `RelayBindUri` 与 `RelayAccountStore` 证书/TOFU 校验）、`publish:native`（WPF win-x64）及 `npm run build:android`（非 AOT `arm64` 含 `ZXing.Net` 扫码与三页签「连接公网」，0 错误，`apksigner` 签名验证通过）全部通过；`https://c.aasc.us/mnt/virtual-desktop/` 4 项主分发产物 HTTP 200 与 SHA-256 核对一致。真机相机扫码与真实公网 Windows↔手机端到端连线待用户实机体验。详见[任务记录](task/2026-12-21_Phase3扫码绑定与独立连接公网页签.md)。

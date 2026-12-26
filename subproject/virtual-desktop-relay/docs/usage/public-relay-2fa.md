@@ -63,8 +63,7 @@ chmod 600 ./data/turn.secret
 
 ### 3.2 启动 Relay（本机回环信令 + 443/UDP 内置 STUN/TURN）
 
-> 若使用非 root 账号直接绑定 `443/UDP`，先为 `node` 授予低端口绑定能力（或通过 systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE`）：
-> `sudo setcap 'cap_net_bind_service=+ep' /usr/bin/node`
+> `c.aasc.us` 使用 [systemd 用户级守护](relay-systemd.md)。以下命令展示前台进程的参数，已托管的实例不要再启动第二份。既有用户级环境依赖 Node 的低端口绑定能力，新机器也可使用系统级模板仅给该服务授权。安装单元不会修改 Node 或系统端口策略。
 
 ```sh
 PUBLIC_IP=120.79.245.103   # 替换为 c.aasc.us 公网 IPv4

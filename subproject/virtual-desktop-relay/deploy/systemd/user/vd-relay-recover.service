@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart a running relay after failed health checks
+StartLimitIntervalSec=600
+StartLimitBurst=2
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user --no-block try-restart vd-relay.service

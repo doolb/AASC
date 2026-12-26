@@ -1,5 +1,12 @@
 # 变更记录
 
+### Relay 的 systemd 部署与验证
+
+- ✅ [2026-12-26] 将线上四个用户级单元同步至 `deploy/systemd/user/`，逐一核对 SHA-256。修复系统级 `vd-relay-health.timer` 的启动排序环，并在 `vd-relay.service` 中限定并传递绑定 UDP 443 的能力。线上文件和进程保持原状。
+  - `package.json`、`tests/systemd.test.cjs`、`scripts/test-systemd.cjs` 新增模板校验和独立恢复演练。Windows 与 arch0 的 32 项测试均通过，两套依赖图通过验证，旧顺序的反例被静态和原生校验拒绝。
+  - 隔离实测定时触发、进程退出、503 三次请求、错误正文单次请求、两次恢复后限频、手工停服和清理均通过。线上主服务重启计数为 0，回环和公网健康接口均返回 200。
+  - 更新 README、使用指南、设计、伪代码、任务与待办，补充[部署、诊断和回滚](usage/relay-systemd.md)及[自测步骤](self-test.md#systemd-部署验证)。未重启生产服务器，开机后的免登录验收留到下次计划重启。
+
 ### 公网 Relay 上线
 
 - ✅ [2026-12-26] 在 c.aasc.us 部署 `999c4383` 的 `server.cjs`、`directory.cjs` 和 `reverse-rendezvous.cjs`。核对了全部 14 个服务源文件。保留原启动器、依赖和业务配置，旧进程正常退出后约 0.49 秒恢复本机健康响应和 UDP 443 监听。

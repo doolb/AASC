@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the local Virtual Desktop relay
+After=vd-relay.service
+Requisite=vd-relay.service
+OnFailure=vd-relay-recover.service
+
+[Service]
+Type=oneshot
+NoNewPrivileges=yes
+ExecStart=/bin/sh -ec 'test "$$(/usr/bin/curl --noproxy "*" --fail --silent --max-time 4 --retry 2 --retry-all-errors --retry-delay 2 http://127.0.0.1:38970/vd-relay/healthz)" = "{\\"ok\\":true}"'
+TimeoutStartSec=25s

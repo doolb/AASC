@@ -38,10 +38,4 @@
 
 ## 公网 Relay 进程守护
 
-`deploy/systemd/` 适用于服务用户 as 和目录 /home/as/vd-relay-service，沿用已有前台启动器 start-public.sh。模板不会创建证书、账号或密钥。当前公网实例仍是手工会话进程，旧程序的健康路径为 404，不能对旧程序直接启用健康定时器。
-
-1. 在获授权的维护窗口备份目录状态，准备新版服务和已有启动器。检查服务用户可读写原数据目录，确认 node、curl 和启动依赖在 systemd 环境中可用。
-2. 运行 `systemd-analyze verify deploy/systemd/vd-relay*`，将四个单元按原名安装到 /etc/systemd/system 后执行 `systemctl daemon-reload`。仅在确认原服务已正常退出后启动新进程，避免重复占用同一端口。
-3. 执行 `systemctl enable --now vd-relay.service`。用 `curl --noproxy '*' -fsS http://127.0.0.1:38970/vd-relay/healthz` 检查 HTTP 200 和 JSON 布尔值 ok。确认控制端和宿主能重连后再执行 `systemctl enable --now vd-relay-health.timer`。
-4. 检查 `systemctl is-enabled vd-relay.service vd-relay-health.timer` 和定时器下一次触发时间。进程退出由 Restart=always 恢复。健康检查每分钟一次，失败重试两次，恢复单元只重启仍在运行的服务，十分钟最多触发两次。维护时先停用定时器。
-5. 首次吊销会生成 v6 目录。旧服务不识别 v6，不应回退到丢失吊销记录的备份。回滚需使用兼容此格式的程序。操作前使用隔离设备验证权限和重连。
+`c.aasc.us` 已由 `as` 的 systemd 用户管理器托管。请使用 [用户级与系统级部署手册](usage/relay-systemd.md) 核对模板、启动器、UDP 443、定时健康检查和回滚。线上实例使用 `deploy/systemd/user/`，两套模板不得同时启用。
