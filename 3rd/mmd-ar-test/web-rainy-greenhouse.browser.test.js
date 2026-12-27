@@ -416,10 +416,10 @@ function comparePlantLighting() {
         ambientOcclusion.render({bypassTemporal:true});
         pictures[name] = renderer.domElement.toDataURL().split(',')[1];
     };
-    // 固定的 16:9 花床机位中，这个圆落在中央深粉花上。沿用原版 1344×756 实拍的
-    // 取样中心和半径。只读花瓣内部，避开会随雨效和景深改变的背景与边缘。
-    const sampleBloom = ()=>{
-        const cx = Math.round(673*w/1344), cy = Math.round(488*h/756), radius = Math.floor(120*h/756);
+    // 花床机位固定为 16:9。按 1344×756 实拍的圆心和半径换算到当前画布，
+    // 只取花瓣或叶面内部，避开会随雨效和景深改变的背景与边缘。
+    const samplePlant = (x0,y0,radius0)=>{
+        const cx = Math.round(x0*w/1344), cy = Math.round(y0*h/756), radius = Math.floor(radius0*h/756);
         const width = radius*2+1, pixels = new Uint8Array(width*width*4);
         gl.readPixels(cx-radius,h-1-cy-radius,width,width,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         let saturation=0, luma=0, count=0;
@@ -470,7 +470,8 @@ function comparePlantLighting() {
     const difference = (a,b)=>gain(a,b)+gain(b,a);
     try {
         capture('plant-daylight');
-        const bloom = sampleBloom();
+        const bloom = samplePlant(673,488,120);
+        const leafLuma = { shade:samplePlant(380,448,34).luma, sun:samplePlant(221,521,23).luma };
         leaf.value = petal.value = 0;
         capture('plant-no-transmission');
         // 同一个相机、同一帧。单独测量外界光穿过叶片和花瓣的贡献。
@@ -491,7 +492,7 @@ function comparePlantLighting() {
         renderer.shadowMap.enabled = false;
         const front = baseline(), direct = difference(front,read(1,1));
         const repeat = difference(front,read(0,0));
-        return { pictures, bloom, foliage, flowers, covered, direct, repeat, dark, ambientLift, ambientThrough, glError:gl.getError(),
+        return { pictures, bloom, leafLuma, foliage, flowers, covered, direct, repeat, dark, ambientLift, ambientThrough, glError:gl.getError(),
             renderer:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL) };
     } finally {
         for (const [lamp,intensity] of lights) lamp.intensity = intensity;
@@ -527,6 +528,9 @@ if (shot==='flowers') test('SwiftShader 花瓣和叶片近景透光随入射方�
     // 原版在核显同机位实拍约为 60% 和 65，允许光栅化及后处理分辨率带来的差异。
     assert.ok(Math.abs(result.bloom.saturation-60)<5 && Math.abs(result.bloom.luma-65)<7,
         '日光下中央粉花应保持原来的饱和度和明暗');
+    // 第一轮实拍约为 24 和 74。漫反射翻倍后仍经过色调映射，按实际画布取值检查两处明暗。
+    assert.ok(Math.abs(result.leafLuma.shade-43)<5,'花丛阴面的叶片应提亮并保留暗部');
+    assert.ok(Math.abs(result.leafLuma.sun-119)<9,'向阳叶片也应提亮并保留受光层次');
     assert.ok(result.ambientLift>1 && result.ambientThrough<.01,'环境光只能改变反射，不能造成整片透光');
     assert.ok(result.foliage>1 && result.flowers>2,'逆光时叶肉和花瓣都应产生透光');
     const back = result.foliage+result.flowers;

@@ -240,6 +240,8 @@ const plantShading = `
             // 叶丛中间仍能反射天光。平滑抬起最暗的叶面，在强光下退出，关掉环境光也会归零。
             float shade = 1.-smoothstep(0.,.13,dot(base,vec3(.2126,.7152,.0722)));
             base += .225*shade*pale*getAmbientLightIrradiance(ambientLightColor)*RECIPROCAL_PI;
+            // 阴面和向阳面一起提亮。只放大叶片的漫反射，后面的透光和蜡质高光保持原强度。
+            base *= 2.40;
             vec3 filterColor = mix(pale, pale.g*vec3(.90,1.,.28),.72);
             base += through*filterColor*vec3(.96,1.06,.54);
             base += (.024+.074*rim)*gloss+vec3(.014,.021,.027)*rim*light;
