@@ -122,7 +122,7 @@ export function buildFloor(kit) {
     // 拼花与接触暗部进入漫反射，潮湿区域的表面更光滑。窗格与灯光只进入镜面辐射，
     // 由 Three.js 根据入射角和表面粗糙度计算反光强度，不在地砖颜色里画固定的白色高光。
     const mat = pbr.material('GreenhouseWetMarble',{
-        options: { roughness:.46, ior:1.5, envMapIntensity:.47, specularIntensity:.65 },
+        options: { roughness:.44, ior:1.5, envMapIntensity:.56, specularIntensity:.76 },
         uniforms: {
             paving: { value:stoneTiles(kit) }, inlay: { value:medallion(kit) },
             hallRotation: { value:rotation }, layoutDimensions: { value:layout }, t:clock
@@ -155,7 +155,7 @@ export function buildFloor(kit) {
             float wet=smoothstep(.29,.71,.43+.22*sin(p.x*8.4+2.*sin(10.*p.y))+.19*sin(p.y*9.47)+ripple);
             vec2 grooves=abs(fract(stoneUv*4.)-.5);
             float grout=smoothstep(.478,.499,max(grooves.x,grooves.y));
-            roughnessFactor=mix(.46,.18,wet)+.16*grout;
+            roughnessFactor=mix(.44,.11,wet)+.17*grout;
             normal=normalize(normal+mat3(viewMatrix)*vec3(.072*ripple,0.,.004*sin(56.*p.y+t*.3))*wet);
             c=c*(.633+.107*sin(p.x*5.+p.y*3.))+vec3(.064,.037,.024);
             diffuseColor.rgb=c*shade*(1.-.096*wet);`,
@@ -173,12 +173,12 @@ export function buildFloor(kit) {
             float stride=side<rear ? (hit.y-layoutDimensions.y)/layoutDimensions.z : (hit.x+.9)/.6;
             float stripe=abs(sin(3.14159*stride+ripple));
             float windowGlow=smoothstep(.12,.52,stripe)*(1.-smoothstep(1.6,2.1,y));
-            vec3 windows=vec3(.72,1.12,1.24)*windowGlow*(.23+.77*wet);
-            windows+=vec3(.72,.85,.88)*wet*pow(1.-stripe,3.);
-            vec3 lamps=vec3(1.,.514,.169)*pool(p,vec2(1.937,.912),vec2(.35,.619));
-            lamps+=vec3(.94,.68,.43)*pool(p,vec2(.47+ripple,-.85),vec2(.115,1.15));
-            lamps+=vec3(.62,.64,.69)*pool(p,vec2(1.079+ripple,.289),vec2(.096,.355));
-            radiance+=envMapIntensity*shade*(windows*(1.05+1.17*wet)+lamps*(3.9+3.4*wet));`,
+            vec3 windows=vec3(.66,1.16,1.34)*windowGlow*(.22+.78*wet);
+            windows+=vec3(.68,.92,.98)*wet*pow(1.-stripe,3.);
+            vec3 lamps=vec3(1.15,.52,.14)*pool(p,vec2(1.937,.912),vec2(.48,.76));
+            lamps+=vec3(1.05,.72,.38)*pool(p,vec2(.47+ripple,-.85),vec2(.16,1.25));
+            lamps+=vec3(.78,.68,.56)*pool(p,vec2(1.079+ripple,.289),vec2(.12,.42));
+            radiance+=envMapIntensity*shade*(windows*(1.12+1.32*wet)+lamps*(4.4+4.1*wet));`,
         output: 'outgoingLight=mix(outgoingLight,greenhouseDepth(outgoingLight,vViewPosition.z,0.),.83);'
     });
     const floor = mesh(root,new T.PlaneGeometry(8.8,11.6),mat,[0,-.003,0],[-Math.PI/2,0,0]);

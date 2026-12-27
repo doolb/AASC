@@ -41,8 +41,8 @@ function roomEnvironment(T, gallery) {
     const rows = Array.from({length:height},(_,row)=>{
         const pitch = ((row+.5)/height-.5)*PI;
         const rise = sin(pitch);
-        return { tangent:Math.tan(pitch), vault:max(0,rise)**1.85, ground:max(0,-rise)**1.48,
-            pendant:pulse(pitch-.76,79), sconce:pulse(pitch-.24,286) };
+        return { tangent:Math.tan(pitch), vault:max(0,rise)**1.72, ground:max(0,-rise)**1.48,
+            pendant:pulse(pitch-.76,54), sconce:pulse(pitch-.24,195), candleBand:pulse(pitch+.18,42) };
     });
     for (let col=0; col<width; ++col) {
         const angle = ((col+.5)/width-.5)*2*PI + yaw;
@@ -55,20 +55,22 @@ function roomEnvironment(T, gallery) {
         const post = abs(sin(PI*lane/panes));
         // 细窗格外再保留大块的明暗间隔，粗糙度较高时仍能从反射里读出一整排窗的方向。
         const frame = (.04+.96*clamp((mullion-.18)*2.8))*(.025+.975*clamp((post-.32)*3.4));
-        const roof = .08+.92*clamp((abs(sin(angle*6))-.17)*2.7);
-        const chandelier = 12*pulse(x-.3,19);
-        const wallLight = 7*pulse(post-.15,37);
+        const roof = .12+.88*clamp((abs(sin(angle*6))-.17)*2.7);
+        const chandelier = 16*pulse(x-.3,13);
+        const wallLight = 9.5*pulse(post-.15,26);
+        const tableGlow = 6.2*pulse(x-.78,15)*pulse(z-.62,15);
         for (let row=0; row<height; ++row) {
-            const { tangent, vault, ground, pendant, sconce } = rows[row];
+            const { tangent, vault, ground, pendant, sconce, candleBand } = rows[row];
             const y = span*tangent+1.22;
-            const pane = frame*pulse(y-1.96,1.15);
+            const pane = frame*pulse(y-1.96,1.12);
             const sky = roof*vault;
-            const gold = 1.25*pulse(y-1.92,175)+.28*pulse(y-.26,89);
-            const lamp = chandelier*pendant+wallLight*sconce;
+            const gold = 1.45*pulse(y-1.92,160)+.36*pulse(y-.26,76);
+            const lamp = chandelier*pendant+wallLight*sconce+tableGlow*candleBand;
             const i = (row*width+col)*4;
-            data[i]   = half(.023+1.38*pane+1.68*sky+.32*ground+lamp+gold);
-            data[i+1] = half(.017+1.73*pane+1.88*sky+.22*ground+.58*lamp+.59*gold);
-            data[i+2] = half(.012+1.95*pane+2.11*sky+.15*ground+.22*lamp+.32*gold);
+            // 拉开窗外清冷青蓝水光与室内暖琥珀灯火的色温对比，同时提亮穹顶透光。
+            data[i]   = half(.023+1.32*pane+2.05*sky+.34*ground+lamp+gold);
+            data[i+1] = half(.017+1.92*pane+2.12*sky+.23*ground+.54*lamp+.56*gold);
+            data[i+2] = half(.012+2.26*pane+2.28*sky+.15*ground+.18*lamp+.27*gold);
             data[i+3] = half(1);
         }
     }
@@ -220,14 +222,19 @@ export function createGreenhousePbr(T, lighting, gallery) {
         return batches.get(family);
     }
 
-    // 彩玻璃按纹样镂空，透过窗光的粉紫色在远景仍清晰。相邻石框和金边使用独立的表面参数。
+    // 彩玻璃按纹样镂空，粉紫、暖金、奶油与浅青彩玻璃片均透出明亮天光，保留深色石框与铅条轮廓。
     function glazing(options) {
         return material('GreenhouseStainedGlass',{
-            options: { side:T.FrontSide, roughness:.31, ior:1.52, envMapIntensity:.25, ...options },
+            options: { side:T.FrontSide, roughness:.31, ior:1.52, envMapIntensity:.28, ...options },
             output: `
-                float stained = smoothstep(-.04,.13,diffuseColor.b-diffuseColor.g);
+                float glassLuma = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+                float rosy = smoothstep(-.03,.11,diffuseColor.b-diffuseColor.g);
+                float aqua = smoothstep(-.01,.08,min(diffuseColor.g,diffuseColor.b)-diffuseColor.r);
+                float sunlit = smoothstep(.52,.82,glassLuma);
+                float stained = max(max(rosy,aqua),sunlit);
                 outgoingLight = greenhouseDepth(outgoingLight,vViewPosition.z,0.);
-                outgoingLight += stained*totalEmissiveRadiance*vec3(2.5,1.8,2.1);`
+                vec3 backlight = mix(vec3(1.65,1.48,1.32),vec3(2.35,1.85,2.08),rosy);
+                outgoingLight += stained*totalEmissiveRadiance*backlight;`
         });
     }
 

@@ -338,9 +338,15 @@ function addOcean(kit, parent, w, x, z, yaw, seed) {
             uv.x += .0017*sin(uv.y*44.+uv.x*31.+t*.7);
             uv.y += .0008*sin(uv.x*117.-t*1.17);
             vec3 col = texture2D(sea,uv).rgb;
-            float sun = pow(.5+.5*sin(uv.x*95.-uv.y*18.+sin(t*.55+uv.x*45.)),6.);
-            return vec4(col + vec3(.029,.064,.079)*sun*smoothstep(.04,.8,uv.y),1.);
-        }`, { sea: { value: marineTexture(kit, seed) } }, { side: kit.T.FrontSide, depthResponse:.78 });
+            float sun = pow(.5+.5*sin(uv.x*95.-uv.y*18.+sin(t*.55+uv.x*45.)),5.);
+            float ray = pow(.5+.5*sin(uv.x*34.+uv.y*11.+sin(t*.28+uv.x*15.)),3.);
+            float upper = smoothstep(.18,.95,uv.y);
+            // 保持窗外上层水景的清透冷光与青蓝光束，与室内暖灯形成鲜明冷暖对比。
+            vec3 clearWater = col*mix(vec3(.96,1.02,1.05),vec3(1.06,1.15,1.18),upper);
+            vec3 shimmer = vec3(.052,.118,.138)*sun*smoothstep(.04,.85,uv.y)
+                         + vec3(.028,.082,.108)*ray*upper;
+            return vec4(clearWater + shimmer, 1.);
+        }`, { sea: { value: marineTexture(kit, seed) } }, { side: kit.T.FrontSide, depthResponse:.52 });
     const view = kit.mesh(parent, new kit.T.PlaneGeometry(w, 3.72), material, [x, 1.85, z], [0, yaw, 0]);
     view.name = 'GreenhouseWaterGarden';
     return view;
@@ -369,8 +375,9 @@ export function buildGlasshouse(kit) {
     function windows(name, w, peak, spring, r, n) {
         const map = makePane(kit, w, peak, spring, r, n);
         // 朝向室内的单面窗格从外侧观察时不挡住角色，镂空处仍能直接看到窗外。
+        // 采用暖白浅香槟基调，消除后墙上方的偏灰实墙感并保留彩窗透光层次。
         const mat = kit.pbr.glazing({
-            map, alphaTest:.54, fog:false, color:0xbccfdf, emissiveMap:map, emissive:0x827e85
+            map, alphaTest:.54, fog:false, color:0xe6ded4, emissiveMap:map, emissive:0xa6968e
         });
         const plane = new T.PlaneGeometry(w + .005, 3.7);
         return (parent, x) => {
@@ -440,7 +447,7 @@ export function buildGlasshouse(kit) {
     // 两侧尖拱在束柱上起券，弧形屋面跨过走廊。各段共用一幅彩玻璃纹理。
     const vaultMap = makeVault(kit);
     const vault = kit.pbr.glazing({
-        map:vaultMap, side:T.DoubleSide, fog:false, emissiveMap:vaultMap, emissive:0x8a9096
+        map:vaultMap, side:T.DoubleSide, fog:false, color:0xf4ece4, emissiveMap:vaultMap, emissive:0xb8a89f
     });
     const ribAt = (sign, u, z, drop = 0) => {
         // 窗洞上方的拱腹随每个开间抬起，避免固定截面的筒拱横切两侧玫瑰窗。

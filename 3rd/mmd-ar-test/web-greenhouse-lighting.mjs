@@ -19,9 +19,9 @@ const depthLighting = `
         // 近处留一点来自天窗的漫反射，避免暗绿叶片在背光时糊成黑块。
         vec3 shade = color * mix(sky * vec3(.52, .56, .59), vec3(1.), glint)
                    + sky * vec3(.003, .005, .005) * (1. - smoothstep(.01, .16, luma));
-        // 远处减弱明暗跨度，叠加少量偏冷的散射光，保持水色与窗花可辨。
-        vec3 distant = mix(color, vec3(luma), .08) * vec3(.51, .55, .61)
-                     + vec3(.039, .067, .081);
+        // 远处适度收敛明暗跨度并叠加清透的青白散射光，兼顾景深层次与通透空气感。
+        vec3 distant = mix(color, vec3(luma), .07) * vec3(.66, .71, .77)
+                     + vec3(.048, .082, .098);
         return mix(mix(color, shade, nearWeight), distant, farWeight);
     }
 `;

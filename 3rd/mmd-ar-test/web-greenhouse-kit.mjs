@@ -308,7 +308,11 @@ export function createGreenhouseKit(THREE, root, lighting, createPbr) {
         const material = effect(`
             vec4 paint(){
                 float d = max(0.,1.-length(vUv));
-                return vec4(vP * pow(d,2.75) * (.243+.33*pow(d,8.)), 1.);
+                // 外圈保持轻柔暖金溢光、不遮糊灯架与烛体轮廓，中心保留明亮暖白火芯。
+                float halo = pow(d,2.4) * .175;
+                float core = pow(d,7.2) * .44;
+                vec3 glowColor = vP * halo + mix(vP, vec3(1.,.93,.78), .32) * core;
+                return vec4(glowColor, 1.);
             }`, {}, {
             depthResponse: 0, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.FrontSide,
             vertexShader: `

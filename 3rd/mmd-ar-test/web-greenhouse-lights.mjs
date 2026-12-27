@@ -54,11 +54,11 @@ function chandelier(kit, at, size, count) {
         cylinder(branch,position(radius,height+.066),.013*size,.015*size,.085*size,0xffe4c2,'wax',9);
         const wick = position(radius,height+.129);
         solid(branch,crystal,0xfff2c4,wick,[.016*size,.042*size,.016*size],undefined,'flame');
-        glow(branch,wick,.167*size,0xffb35e,1.5);
+        glow(branch,wick,.17*size,0xffaa42,1.5);
         orb(branch,position(radius,height+.128),[.011*size,.021*size,.011*size],0xfff7d8,'flame');
     }
     solid(lamp,crystal,0xffebce,[0,-.201*size,0],[.042*size,.071*size,.042*size],undefined,'crystal');
-    glow(lamp,[0,.016,.11*size],.82*size,0xffac6c,.98);
+    glow(lamp,[0,.02,.11*size],.92*size,0xff9f48,.96);
 }
 
 function wallLights(kit, hall) {
@@ -73,7 +73,7 @@ function wallLights(kit, hall) {
         lathe(lamp,[0,.048,.19],[[.036,0],[.059,.035],[.061,.068],[.036,.116],[.032,.157]],warm,'bulb',12);
         ring(lamp,[0,.205,.19],.033,.004,brass,'brass',true,18);
         orb(lamp,[0,.112,.193],[.068,.069,.064],0xffe4a4,'bulb');
-        glow(lamp,[0,.126,.213],.33,0xffae51,1.2);
+        glow(lamp,[0,.126,.213],.36,0xff9d3a,1.28);
     }
 }
 
@@ -107,12 +107,12 @@ function sideTable(kit) {
     for (const sign of [-1,1]) {
         tube(lantern,[[sign*.039,.018,0],[sign*.076,.085,0],[sign*.064,.164,0],[sign*.037,.22,0]],.007,patina,'bronze',13);
     }
-    glow(lantern,[0,.119,.064],.245,0xff9e42,1.35);
+    glow(lantern,[0,.119,.064],.28,0xff9028,1.42);
     const candle = (x,y,z,h) => {
         cylinder(table,[x,y+h/2,z],.033,.038,h,0xffdfa3,'wax');
         ring(table,[x,y+.013,z],.039,.005,brass,'brass');
         orb(table,[x,y+h+.019,z],[.009,.024,.009],0xffe299,'flame');
-        glow(table,[x,y+h+.018,z],.143,0xffa22e,1.45);
+        glow(table,[x,y+h+.018,z],.155,0xff9422,1.45);
     };
     candle(-.196,.617,.045,.097);
     candle(-.141,.617,-.061,.134);
@@ -135,12 +135,18 @@ export function buildLights(kit, hall) {
     sideTable(kit);
     const { T, root } = kit;
     const lights = [];
-    const ambient = new T.HemisphereLight(0xfff4e9,0x93b7b2,.74);
+    // 暖顶光配清冷青蓝下反射，拉开受光面与阴影面的冷暖层次，同时维持前景总照度基准。
+    const ambient = new T.HemisphereLight(0xfff1dc,0x6ea6b5,.74);
     ambient.position.set(0,5,0);
     ambient.name = 'RainyGreenhouseSkyLight';
     root.add(ambient);
-    for (const [x,y,z,power,reach] of [[.88,2.42,-1.73,1.28,3.6],[.012,2.04,-3.76,.96,3.2],[2.39,.781,.512,.17,1.38]]) {
-        const point = new T.PointLight(0xffcf9a,power,reach,2);
+    // 复用三盏局部点光：吊灯采用金琥珀暖光，右下边几提灯与蜡烛组强化暖橙溢光。
+    for (const [x,y,z,power,reach,tint] of [
+        [.88,2.42,-1.73,2.05,4.4,0xffb662],
+        [.012,2.04,-3.76,1.55,3.9,0xffb86a],
+        [2.32,.72,.56,1.18,2.45,0xff9536]
+    ]) {
+        const point = new T.PointLight(tint,power,reach,2);
         point.position.set(x,y,z);
         root.add(point);
         lights.push({light:point,intensity:power,distance:reach});
