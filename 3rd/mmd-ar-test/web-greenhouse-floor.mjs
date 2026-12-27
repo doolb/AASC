@@ -115,22 +115,30 @@ function medallion(kit) {
 }
 
 export function buildFloor(kit) {
-    const { root, T, mesh, shader } = kit;
+    const { root, T, mesh, pbr, clock } = kit;
     const { halfWidth, back, bay, yaw, panes } = kit.gallery;
     const rotation = new T.Vector2(Math.cos(yaw),Math.sin(yaw));
     const layout = new T.Vector3(halfWidth,back,bay/panes);
-    // 利用已知的侧窗分格和吊灯位置求地面的反射条带。无需额外渲染角色或分配镜面相机。
-    const mat = shader(`
-        uniform sampler2D paving;
-        uniform sampler2D inlay;
-        uniform vec2 hallRotation;
-        uniform vec3 layoutDimensions;
-        float pool(vec2 p,vec2 center,vec2 size) {
-            vec2 d=(p-center)/size;
-            return exp(-dot(d,d));
-        }
-        vec4 paint() {
-            vec2 p=vec2(vP.x,-vP.y);
+    // 拼花与接触暗部进入漫反射，潮湿区域的表面更光滑。窗格与灯光只进入镜面辐射，
+    // 由 Three.js 根据入射角和表面粗糙度计算反光强度，不在地砖颜色里画固定的白色高光。
+    const mat = pbr.material('GreenhouseWetMarble',{
+        options: { roughness:.46, ior:1.5, envMapIntensity:.47, specularIntensity:.65 },
+        uniforms: {
+            paving: { value:stoneTiles(kit) }, inlay: { value:medallion(kit) },
+            hallRotation: { value:rotation }, layoutDimensions: { value:layout }, t:clock
+        },
+        declarations: `
+            uniform sampler2D paving;
+            uniform sampler2D inlay;
+            uniform vec2 hallRotation;
+            uniform vec3 layoutDimensions;
+            uniform float t;
+            float pool(vec2 p,vec2 center,vec2 size) {
+                vec2 d=(p-center)/size;
+                return exp(-dot(d,d));
+            }`,
+        surface: `
+            vec2 p=vec2(vRoom.x,-vRoom.y);
             vec2 stoneUv=mat2(.858,.514,-.514,.858)*p/2.18;
             vec3 c=texture2D(paving,stoneUv).rgb;
             vec2 mark=(p-vec2(.685,-.18))/1.09;
@@ -143,8 +151,16 @@ export function buildFloor(kit) {
             shade*=1.-.25*pool(p,vec2(2.15,.62),vec2(.64,.83));
             shade*=1.-.32*pool(p,vec2(-.56,.77),vec2(.22,.175));
             shade*=1.-.24*pool(p,vec2(-.45,-3.45),vec2(1.48,.69));
-            vec3 eye=(vec4(normalize(vEye),0.)*viewMatrix).xyz;
-            vec3 bounce=reflect(-eye,vec3(0.,1.,0.));
+            float ripple=.042*sin(53.*p.x+sin(p.y*71.))+.036*sin(212.*p.y+t*.46);
+            float wet=smoothstep(.29,.71,.43+.22*sin(p.x*8.4+2.*sin(10.*p.y))+.19*sin(p.y*9.47)+ripple);
+            vec2 grooves=abs(fract(stoneUv*4.)-.5);
+            float grout=smoothstep(.478,.499,max(grooves.x,grooves.y));
+            roughnessFactor=mix(.46,.18,wet)+.16*grout;
+            normal=normalize(normal+mat3(viewMatrix)*vec3(.072*ripple,0.,.004*sin(56.*p.y+t*.3))*wet);
+            c=c*(.633+.107*sin(p.x*5.+p.y*3.))+vec3(.064,.037,.024);
+            diffuseColor.rgb=c*shade*(1.-.096*wet);`,
+        radiance: `
+            vec3 bounce=inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
             // 在花房局部坐标中求反射线与最近一排窗的交点，让水光随环绕视角移动。
             mat2 inverseHall=mat2(hallRotation,-hallRotation.y,hallRotation.x);
             vec2 origin=inverseHall*p;
@@ -154,23 +170,17 @@ export function buildFloor(kit) {
             float distanceToWall=min(side,rear);
             float y=bounce.y*distanceToWall;
             vec2 hit=origin+distanceToWall*ray;
-            float ripple=.042*sin(53.*p.x+sin(p.y*71.))+.036*sin(212.*p.y+t*.46);
             float stride=side<rear ? (hit.y-layoutDimensions.y)/layoutDimensions.z : (hit.x+.9)/.6;
             float stripe=abs(sin(3.14159*stride+ripple));
-            float transmission=smoothstep(.12,.52,stripe)*(1.-smoothstep(1.6,2.1,y));
-            float wet=smoothstep(.29,.71,.43+.22*sin(p.x*8.4+2.*sin(10.*p.y))+.19*sin(p.y*9.47)+ripple);
-            c=c*(.68+.106*sin(p.x*5.+p.y*3.))+vec3(.082,.043,.028);
-            // 留出入口斜照在石面上的亮度，减轻窗格亮纹对拼花和投影的覆盖。
-            c+=vec3(.138,.228,.258)*transmission*(.27+.73*wet);
-            c+=vec3(.45,.56,.56)*wet*pow(1.-stripe,3.)*.47;
-            c+=vec3(1.,.514,.169)*pool(p,vec2(1.937,.912),vec2(.35,.619));
-            c+=vec3(.94,.68,.43)*pool(p,vec2(.47+ripple,-.85),vec2(.115,1.15));
-            c+=vec3(.62,.64,.69)*pool(p,vec2(1.079+ripple,.289),vec2(.096,.355));
-            return vec4(.90*c*shade,1.);
-        }`, {
-            paving: { value: stoneTiles(kit) }, inlay: { value: medallion(kit) },
-            hallRotation: { value: rotation }, layoutDimensions: { value: layout }
-        }, { lightResponse: .87, depthResponse: .83 });
+            float windowGlow=smoothstep(.12,.52,stripe)*(1.-smoothstep(1.6,2.1,y));
+            vec3 windows=vec3(.72,1.12,1.24)*windowGlow*(.23+.77*wet);
+            windows+=vec3(.72,.85,.88)*wet*pow(1.-stripe,3.);
+            vec3 lamps=vec3(1.,.514,.169)*pool(p,vec2(1.937,.912),vec2(.35,.619));
+            lamps+=vec3(.94,.68,.43)*pool(p,vec2(.47+ripple,-.85),vec2(.115,1.15));
+            lamps+=vec3(.62,.64,.69)*pool(p,vec2(1.079+ripple,.289),vec2(.096,.355));
+            radiance+=envMapIntensity*shade*(windows*(1.05+1.17*wet)+lamps*(3.9+3.4*wet));`,
+        output: 'outgoingLight=mix(outgoingLight,greenhouseDepth(outgoingLight,vViewPosition.z,0.),.83);'
+    });
     const floor = mesh(root,new T.PlaneGeometry(8.8,11.6),mat,[0,-.003,0],[-Math.PI/2,0,0]);
     floor.name = 'GreenhouseMarbleFloor';
 }

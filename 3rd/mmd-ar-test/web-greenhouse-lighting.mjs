@@ -80,120 +80,39 @@ function plantMap(T, petal) {
     return map;
 }
 
-// 三维布景与 PMX 共用 WebGLRenderer 注册的光源和阴影贴图。保留原来的纹样和水波着色，
-// 在程序化材质的线性颜色上叠加真实照明，最后仍由 Three.js 或 AO 通道进行色调映射。
-const illumination = `
-    #include <common>
-    #include <packing>
-    #include <lights_pars_begin>
-    #include <shadowmap_pars_fragment>
-    uniform bool shareKeyShadow;
-
-    #ifdef GREENHOUSE_PLANT
-        // 每个片元的透射光只累积一次，沿用正面照明已经采样的投影与距离衰减。
-        vec3 transmitted, plantView;
-    #endif
-
-    // 法线、光向量、视向量都在观察空间中计算。点光的距离按实际世界单位衰减。
-    void addLight(in vec3 n, in vec3 reflection, in vec3 direction, in vec3 color,
-                  inout vec3 irradiance, inout vec3 highlight) {
-        float incident = dot(n,direction);
-        float reflected = max(dot(reflection,direction),0.);
-        #ifdef GREENHOUSE_PLANT
-            // 先检查灯是否在视线的对侧，再检查它是否照到薄片背面。
-            // 两者满足时才累积透射，沿用这盏灯已经计算过的颜色、阴影和衰减。
-            float forward = max(0.,-dot(plantView,direction));
-            float scatter = smoothstep(.04,.84,forward)*(.68+.64*forward*forward);
-            transmitted += color*max(-incident,0.)*scatter;
-            #ifdef GREENHOUSE_PETAL
-                irradiance += color*max(incident,0.);
-            #else
-                irradiance += color*max(0.,(incident+.21)/1.21);
-            #endif
-            highlight += color*pow(reflected,13.)*max(0.,incident);
-        #else
-            float cosine = max(0.,incident);
-            irradiance += color*cosine;
-            highlight += color*pow(reflected,24.)*cosine;
-        #endif
+// 沿用 Three.js 的灯光循环、距离衰减、聚光灯和阴影采样。主光和补光只共用投影时，
+// 第二盏方向光没有单独的贴图，把第一个投影系数留给它。独立投影仍走 Three.js 原路径。
+function lightLoop(T) {
+    const chunk = T.ShaderChunk.lights_fragment_begin;
+    const key = /directLight\.color \*= ([^\n]*getShadow\( directionalShadowMap[^\n]+;)\s*#endif/u;
+    const lamp = 'getPointLightInfo( pointLight, geometryPosition, directLight );';
+    const direct = 'RE_Direct( directLight,';
+    if (!key.test(chunk) || !chunk.includes(lamp) || !chunk.includes(direct)) {
+        throw new Error('花房 PBR 缺少方向光、点光或直接光扩展位置');
     }
-    vec3 roomLight(vec3 n, vec3 eye, out vec3 highlight) {
-        vec3 reflected = reflect(-normalize(eye),n);
-        vec3 energy = getAmbientLightIrradiance(ambientLightColor);
-        highlight = vec3(0.);
-        #ifdef GREENHOUSE_PLANT
-            plantView = normalize(eye);
-            // 环境光和半球光已经照亮了花叶本身，没有明确的背光方向。
-            transmitted = vec3(0.);
-        #endif
-        #if NUM_HEMI_LIGHTS > 0
-        #pragma unroll_loop_start
-        for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
-            energy += getHemisphereLightIrradiance(hemisphereLights[ i ],n);
-        }
-        #pragma unroll_loop_end
-        #endif
-        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
-            DirectionalLightShadow projection;
-        #endif
-        #if NUM_DIR_LIGHTS > 0
-            float visibility;
-            float mainVisibility = 1.;
-            // Three.js 把投影光源排在前面，每盏光只受自己的遮挡影响。
-            // 仅在面板选择补光复用主光时，把第一个投影结果传给第二盏光。
-            #pragma unroll_loop_start
-            for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
-                visibility = 1.;
-                #if defined(USE_SHADOWMAP) && (UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS)
-                    projection = directionalLightShadows[ i ];
-                    if (receiveShadow) {
-                        visibility = getShadow(directionalShadowMap[ i ], projection.shadowMapSize,
-                            projection.shadowBias, projection.shadowRadius, vDirectionalShadowCoord[ i ]);
-                    }
-                    #if UNROLLED_LOOP_INDEX == 0
-                        mainVisibility = visibility;
-                    #endif
-                #elif UNROLLED_LOOP_INDEX == 1
-                    if (shareKeyShadow) visibility = mainVisibility;
-                #endif
-                addLight(n, reflected, directionalLights[ i ].direction,
-                    directionalLights[ i ].color*visibility, energy, highlight);
-            }
-            #pragma unroll_loop_end
-        #endif
-        #if NUM_POINT_LIGHTS > 0
-            IncidentLight lamp;
-            #pragma unroll_loop_start
-            for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
-                getPointLightInfo(pointLights[ i ], -eye, lamp);
-                // 烛火附近限制漫反射能量，避免几厘米内的黄铜和织物整片溢出。
-                addLight(n, reflected, lamp.direction, lamp.color/(1.+lamp.color*.22),energy,highlight);
-            }
-            #pragma unroll_loop_end
-        #endif
-        #if NUM_SPOT_LIGHTS > 0
-            IncidentLight windowLight;
-            #pragma unroll_loop_start
-            for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {
-                getSpotLightInfo(spotLights[ i ], -eye, windowLight);
-                addLight(n, reflected, windowLight.direction, windowLight.color, energy, highlight);
-            }
-            #pragma unroll_loop_end
-        #endif
-        return energy*RECIPROCAL_PI;
-    }
-`;
+    // Three.js 已按光源半径和聚光锥算出可见性。超出范围就跳过 GGX 和透光计算。
+    // 不能用法线朝向剔除背光，花叶在背面入射时仍然需要计算透射。
+    const lit = chunk.replaceAll(direct,'if (directLight.visible) '+direct);
+    return 'float greenhouseVisibility = 1.;\n' + lit.replace(key, (_,sample) => `
+        greenhouseVisibility = ${sample}
+        directLight.color *= greenhouseVisibility;
+        #elif UNROLLED_LOOP_INDEX == 1
+            if (shareKeyShadow) directLight.color *= greenhouseVisibility;
+        #endif`).replace(lamp, `${lamp}
+        // 保留近距离烛光的柔和衰减，避免几厘米内的黄铜和织物整片溢出。
+        directLight.color /= 1. + .22*directLight.color;`);
+}
 
-// 纹理沿每片花瓣和叶片自身的坐标展开。用观察空间中的导数还原局部切线，
-// 实例经过弯曲、旋转或非均匀缩放后，叶脉的高光方向仍然贴合几何表面。
+// 花叶的正面照明和镜面反射全部交给内建的物理材质。薄片只在物理材质已算好光线的
+// 颜色、阴影和衰减后，额外计算包裹叶缘的漫反射及从背面穿过薄片的光。
 const plantShading = `
-    varying vec3 vPlant, vEye, vN, vP;
-    varying vec4 vColor;
     uniform sampler2D plantMap;
     uniform float transmissionStrength;
+    vec3 transmitted = vec3(0.);
 
+    // 局部纹理导数随每片花叶的弯曲、旋转和非等比缩放变化，微小叶脉在远处自然滤除。
     vec3 plantNormal(vec3 n, vec2 slope) {
-        vec3 dx = dFdx(-vEye), dy = dFdy(-vEye);
+        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec2 du = dFdx(vPlant.xy), dv = dFdy(vPlant.xy);
         vec3 a = cross(dy,n), b = cross(n,dx);
         vec3 t = a*du.x + b*dv.x;
@@ -202,111 +121,86 @@ const plantShading = `
         return normalize(n+scale*(t*slope.x+s*slope.y));
     }
 
-    vec3 shadePlant() {
-        vec3 view = normalize(vEye);
-        vec3 n = normalize(vN);
-        if (dot(n,view)<0.) n = -n;
-        vec4 pattern = texture2D(plantMap,vPlant.xy);
-        vec2 slope = (pattern.rg*255.-128.)/127.;
-        #ifdef GREENHOUSE_PETAL
-            // 主折痕由原曲面决定。只用细褶调整柔光，避免整瓣出现密集的放射亮纹。
-            slope *= .32;
-        #endif
-        n = plantNormal(n,slope);
-        float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
-        vec3 gloss;
-        vec3 light = roomLight(n,vEye,gloss);
-        vec3 pigment = max(vec3(0.),vColor.rgb);
-        // 透光量由表皮、瓣层和入射光共同决定。它不改变像素覆盖或深度写入。
-        vec3 through = transmitted*RECIPROCAL_PI*pattern.a*vPlant.z*transmissionStrength;
-        #ifdef GREENHOUSE_PETAL
-            // 直接使用每株的花色和每层的顶点颜料。沿用原版随植株高度变化的底色与暗边。
-            vec3 dye = pigment*(.96+.08*pattern.b);
-            vec3 base = dye*light*(.78+.22*smoothstep(0.,.48,vP.y));
-            // 透光集中在瓣尖及两侧薄边，沿根部收回。用同一种颜料过滤背光，保留深粉和乳白的差别。
-            float tip = smoothstep(.56,.94,vPlant.y);
-            float side = smoothstep(.72,.99,abs(2.*vPlant.x-1.))*smoothstep(.18,.60,vPlant.y);
-            base += through*dye*max(tip,.6*side);
-            base /= 1.+.32*max(dot(base,vec3(.2126,.7152,.0722))-.62,0.);
-            base += .007*gloss+(.005*rim+vec3(.007,.011,.005))*light;
-            return greenhouseDepth(base*(1.-.36*rim),vEye.z,rim);
-        #else
-            // 叶绿素对蓝光的透过率低。嫩绿的散射光保留原株的色差，反射光随视线移动。
-            vec3 pale = sqrt(pigment);
-            float vein = smoothstep(.417,.81,pattern.b);
-            vec3 dye = (pigment+pale*vec3(.085,.113,.139))*(.73+.54*pattern.b);
-            dye += vec3(.136,.163,.073)*vein*(.86-.38*vPlant.y);
-            vec3 base = dye*light;
-            // 叶丛中间仍能反射天光。平滑抬起最暗的叶面，在强光下退出，关掉环境光也会归零。
-            float shade = 1.-smoothstep(0.,.13,dot(base,vec3(.2126,.7152,.0722)));
-            base += .225*shade*pale*getAmbientLightIrradiance(ambientLightColor)*RECIPROCAL_PI;
-            // 阴面和向阳面一起提亮。只放大叶片的漫反射，后面的透光和蜡质高光保持原强度。
-            base *= 2.40;
-            vec3 filterColor = mix(pale, pale.g*vec3(.90,1.,.28),.72);
-            base += through*filterColor*vec3(.96,1.06,.54);
-            base += (.024+.074*rim)*gloss+vec3(.014,.021,.027)*rim*light;
-            return greenhouseDepth(base,vEye.z,rim);
+    void plantLight(const in IncidentLight lamp, const in vec3 point, const in vec3 n, const in vec3 view,
+                    const in vec3 coat, const in PhysicalMaterial m, inout ReflectedLight result) {
+        RE_Direct_Physical(lamp,point,n,view,coat,m,result);
+        float incident = dot(n,lamp.direction);
+        float forward = max(0.,-dot(view,lamp.direction));
+        float scatter = smoothstep(.04,.84,forward)*(.68+.64*forward*forward);
+        transmitted += lamp.color * max(-incident,0.) * scatter;
+        #ifndef GREENHOUSE_PETAL
+            float wrap = max(0.,(incident+.21)/1.21) - max(0.,incident);
+            result.directDiffuse += lamp.color * wrap * BRDF_Lambert(m.diffuseColor);
         #endif
     }
+    #undef RE_Direct
+    #define RE_Direct plantLight
+`;
+
+const plantSurface = `
+    vec4 pattern = texture2D(plantMap,vPlant.xy);
+    vec2 slope = (pattern.rg*255.-128.)/127.;
+    #ifdef GREENHOUSE_PETAL
+        slope *= .32;
+    #endif
+    normal = plantNormal(normal,slope);
+    float rim = pow(1.-saturate(dot(normal,normalize(vViewPosition))),3.);
+    vec3 pigment = max(vec3(0.),diffuseColor.rgb);
+    #ifdef GREENHOUSE_PETAL
+        vec3 dye = pigment*(.96+.08*pattern.b);
+        // 花心下部略暗，卷边保留原版的轻微反射。颜料、瓣层和厚度均来自原来的曲面。
+        diffuseColor.rgb = dye*(.78+.22*smoothstep(0.,.48,vRoom.y)) + .005*rim + vec3(.007,.011,.005);
+    #else
+        vec3 pale = sqrt(pigment);
+        float vein = smoothstep(.417,.81,pattern.b);
+        diffuseColor.rgb = (pigment+pale*vec3(.085,.113,.139))*(.73+.54*pattern.b);
+        diffuseColor.rgb += vec3(.136,.163,.073)*vein*(.86-.38*vPlant.y);
+        roughnessFactor += .12*vein;
+    #endif
+`;
+
+const plantReflection = `
+    vec3 through = transmitted*RECIPROCAL_PI*pattern.a*vPlant.z*transmissionStrength;
+    #ifdef GREENHOUSE_PETAL
+        // 只透过瓣尖和两侧薄边。对叠瓣的强漫反射做平滑压缩，避免近处白花丢失折痕。
+        float tip = smoothstep(.56,.94,vPlant.y);
+        float side = smoothstep(.72,.99,abs(2.*vPlant.x-1.))*smoothstep(.18,.60,vPlant.y);
+        totalDiffuse += through*dye*max(tip,.6*side);
+        totalDiffuse /= 1.+.32*max(dot(totalDiffuse,vec3(.2126,.7152,.0722))-.62,0.);
+        totalDiffuse *= 1.-.36*rim;
+    #else
+        // 保持用户确认的阴面和向阳面亮度。只提亮叶面漫反射，逆光与蜡质高光不跟着翻倍。
+        float shade = 1.-smoothstep(0.,.13,dot(totalDiffuse,vec3(.2126,.7152,.0722)));
+        totalDiffuse += .225*shade*pale*getAmbientLightIrradiance(ambientLightColor)*RECIPROCAL_PI;
+        totalDiffuse *= 2.40;
+        vec3 filterColor = mix(pale,pale.g*vec3(.90,1.,.28),.72);
+        totalDiffuse += through*filterColor*vec3(.96,1.06,.54);
+    #endif
 `;
 
 export function createGreenhouseLighting(T) {
     const shareKeyShadow = { value: false };
     const depthUniforms = { unit: { value: 1 }, focusDepth: { value: 0 } };
-    const vertex = `
-        vec3 transformedNormal = vN;
-        vec4 worldPosition = modelMatrix * point;
-        #include <shadowmap_vertex>
-    `;
-    function material({ uniforms, vertexShader, fragmentShader, ...options }) {
-        // 只克隆 Three 的内建光照参数，时钟和纹理沿用各模块的共享引用。
-        return new T.ShaderMaterial({
-            ...options,
-            lights: true,
-            uniforms: { ...T.UniformsUtils.clone(T.UniformsLib.lights), ...uniforms, shareKeyShadow },
-            vertexShader: `#include <common>
-                #include <shadowmap_pars_vertex>
-                ${vertexShader}`,
-            fragmentShader: illumination + fragmentShader
-        });
-    }
 
-    // 两个植物程序只给实例化花叶使用，石材、浴缸等材质不增加纹理采样和背光计算。
-    function plantMaterial(kind, vertexShader, output) {
+    function plant(kind) {
         const petal = kind === 'petal';
-        return material({
-            name: petal ? 'GreenhousePetal' : 'GreenhouseLeaf',
+        return {
+            // 花瓣的表皮比叶片更粗糙，镜面反射较弱。两者均不需要额外的透明渲染。
+            options: { roughness:petal ? .71 : .48, specularIntensity:petal ? .31 : .50,
+                envMapIntensity:petal ? .13 : .073, vertexColors:true },
             defines: petal ? { GREENHOUSE_PLANT:1, GREENHOUSE_PETAL:1 } : { GREENHOUSE_PLANT:1 },
-            extensions: { derivatives:true },
-            side: T.DoubleSide,
-            uniforms: { ...depthUniforms, plantMap:{ value:plantMap(T,petal) }, transmissionStrength:{ value:1 } },
-            vertexShader,
-            fragmentShader: depthLighting + plantShading + `
-                void main() {
-                    gl_FragColor = vec4(shadePlant(),1.);
-                    ${output}
-                }`
-        });
+            uniforms: { plantMap:{ value:plantMap(T,petal) }, transmissionStrength:{ value:1 } },
+            attributes: 'attribute vec3 plantData;',
+            varyings: 'varying vec3 vPlant;',
+            transfer: 'vPlant = plantData;',
+            declarations: plantShading,
+            surface: plantSurface,
+            reflection: plantReflection,
+            output: 'outgoingLight = greenhouseDepth(outgoingLight,vViewPosition.z,rim);'
+        };
     }
 
-    // 彩窗使用原生 Lambert 的纹理、镂空、双面法线及阴影，只在线性出光处叠加相同的空气透视。
-    function glazing(options) {
-        const glass = new T.MeshLambertMaterial(options);
-        glass.onBeforeCompile = shader => {
-            Object.assign(shader.uniforms, depthUniforms);
-            const output = '#include <opaque_fragment>';
-            if (!shader.fragmentShader.includes(output)) throw new Error('花房彩窗缺少 Lambert 输出位置');
-            // 灰褐的石框接受室内照明。用彩玻璃图案的粉紫色分量透出窗外日光，
-            // 复用原贴图采样，让远处玫瑰窗在空气透视下也能保留花瓣颜色。
-            shader.fragmentShader = depthLighting + shader.fragmentShader.replace(output,
-                `float stained = smoothstep(-.04, .13, diffuseColor.b - diffuseColor.g);
-                outgoingLight = greenhouseDepth(outgoingLight, vViewPosition.z, 0.);
-                outgoingLight += stained * totalEmissiveRadiance * vec3(2.5, 1.8, 2.1);
-                ${output}`);
-        };
-        return glass;
-    }
-    return { vertex, material, glazing, plantMaterial, depthLighting, depthUniforms, shareKeyShadow };
+    return { depthLighting, depthUniforms, shareKeyShadow, lightLoop:lightLoop(T), plant };
 }
 
 // 花房投影只取有实体的范围，排除窗外背景、地面远端和动态雨幕。

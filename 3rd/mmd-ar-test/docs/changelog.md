@@ -1,5 +1,13 @@
 ﻿# 独立 MMD AR 变更记录
 
+### 雨天花房实体 PBR 材质
+
+- ✅ [2026-12-27] 雨天花房的 89 个实体网格默认采用 Three.js 标准或物理材质。黄铜、瓷沿、石地、木料、织物、彩玻璃、水体和花叶分别响应光照。保留 PMX、叶片明度、逆光透射、暖灯、雨效、第三人称跟随和自然遮挡。
+  - 新增 `web-greenhouse-pbr.mjs`，调整 `web-greenhouse-kit.mjs`、`web-greenhouse-lighting.mjs` 和 `web-rainy-greenhouse.mjs`。合批后仍保留表面参数，环境反射仅绑定布景材质。先绘制不透明花叶，跳过照射范围外的灯光计算。
+  - 更新 `web-greenhouse-bath.mjs`、`web-greenhouse-floor.mjs`、`web-greenhouse-glass.mjs`、`web-greenhouse-garden.mjs` 和 `web-greenhouse-lights.mjs`。修正龙头金边、水柱落点、木纹走向和毛巾穿杆。玻璃和水使用菲涅耳反射与透明叠放。窗外远景、光晕和雨粒保留特效。
+  - 更新 `web-rainy-greenhouse.test.js` 与 `web-rainy-greenhouse.browser.test.js`。33 份脚本通过语法检查，独立网页构建和 12 处版本指纹检查通过。花房 21 项与相关回归合计 80 项通过，另有 7 组 Puppeteer 与 SwiftShader 检查通过。核对 28 组同机位原图，切换反射时人物面部取样无变化。旧法线状态、光影、操作和相机接管复验未见页面或 WebGL 错误。
+  - Intel HD Graphics 610 在 1344×756 下默认环绕由 4.97 降至 4.51 FPS，均衡和轻量为 9.79 和 13.62 FPS。详见[材质、实拍及两轮帧时记录](task/20261227_MMDAR花房实体PBR材质.md)。
+
 ### 雨天花房叶片整体提亮
 
 - ✅ [2026-12-27] 按首轮提亮效果再亮一倍。阔叶、小叶、细长叶和蕨叶的阴面与向阳面同步提亮，保留花瓣原色、叶脉、透光、阴影和全局曝光。

@@ -331,7 +331,7 @@ function marineTexture(kit, seed) {
 }
 
 function addOcean(kit, parent, w, x, z, yaw, seed) {
-    const material = kit.shader(`
+    const material = kit.effect(`
         uniform sampler2D sea;
         vec4 paint(){
             vec2 uv = vUv;
@@ -356,20 +356,20 @@ export function buildGlasshouse(kit) {
     for (const sign of [-1, 1]) addOcean(kit, hall, 9.45, sign * (half + .27), -.79, -sign * Math.PI / 2, 57 + sign);
 
     function column(parent, x, y) {
-        cylinder(parent, [x, y / 2, .008], .073, .086, y, umber, 0);
+        cylinder(parent, [x, y / 2, .008], .073, .086, y, umber, 'stone');
         for (const dx of [-1, 0, 1]) {
-            rod(parent, [x+dx*.053, .1, .055], [x+dx*.053, y, .055], dx ? .025 : .039, marble, .19, 10);
+            rod(parent, [x+dx*.053, .1, .055], [x+dx*.053, y, .055], dx ? .025 : .039, marble, 'marble', 10);
         }
         for (const [height, radius, tint] of [[.11,.119,marble],[.22,.099,gold],[y-.18,.097,marble],[y-.09,.098,gold],[y,.12,marble]]) {
-            cylinder(parent, [x, height, .02], radius, radius, .057, tint, .29);
-            ring(parent, [x, height+.024, .02], radius, .009, umber, .35, true, 16);
+            cylinder(parent, [x, height, .02], radius, radius, .057, tint, tint===gold ? 'brass' : 'marble');
+            ring(parent, [x, height+.024, .02], radius, .009, umber, 'stone', true, 16);
         }
-        cylinder(parent, [x,y-.044,.02], .124, .088, .083, marble, .18);
+        cylinder(parent, [x,y-.044,.02], .124, .088, .083, marble, 'marble');
     }
     function windows(name, w, peak, spring, r, n) {
         const map = makePane(kit, w, peak, spring, r, n);
         // 朝向室内的单面窗格从外侧观察时不挡住角色，镂空处仍能直接看到窗外。
-        const mat = kit.glazing({
+        const mat = kit.pbr.glazing({
             map, alphaTest:.54, fog:false, color:0xbccfdf, emissiveMap:map, emissive:0x827e85
         });
         const plane = new T.PlaneGeometry(w + .005, 3.7);
@@ -377,32 +377,33 @@ export function buildGlasshouse(kit) {
             const section = group(parent, name, [x, 0, 0]);
             mesh(section, plane, mat, [0, 1.85, 0]);
             const center = peak - .19 - r;
-            ring(section, [0, center, .022], r, .024, umber, .2, false, 64);
-            ring(section, [0, center, .044], r, .011, gold, .7, false, 64);
-            ring(section, [0, center, .03], r * .222, .014, gold, .6, false);
+            ring(section, [0, center, .022], r, .024, umber, 'stone', false, 64);
+            ring(section, [0, center, .044], r, .011, gold, 'brass', false, 64);
+            ring(section, [0, center, .03], r * .222, .014, gold, 'brass', false);
             const petalCount = r > .47 ? 12 : 8;
             for (let k = 0; k < petalCount; k++) {
                 const a = k * kit.TAU / petalCount;
                 const size = 2.65 / petalCount;
                 const petal = [[0,.2], [-.49,.46], [-.76,.7], [-.54,.81], [0,.955], [.54,.81], [.76,.7], [.49,.46], [0,.2]];
                 tube(section, petal.map(([u,y])=>[r*(u*size*Math.cos(a)-y*Math.sin(a)),center+r*(u*size*Math.sin(a)+y*Math.cos(a)),.022]),
-                    .0085, 0xa47d63, .38, 12, false, 5);
+                    .0085, 0xa47d63, 'bronze', 12, false, 5);
             }
             for (const sign of [-1, 1]) {
                 const x0 = sign*(w/2 - .046);
                 const arch = [[1,0],[.98,.23],[.84,.48],[.56,.72],[0,1]];
-                for (const [d, radius, tint] of [[.017,.058,umber],[.061,.042,marble],[.098,.012,gold]]) {
-                    tube(section, arch.map(([u,y])=> [x0*u,spring+(peak-spring)*y,d]), radius, tint, .22, 16);
+                const ribs = [[.017,.058,umber,'stone'],[.061,.042,marble,'marble'],[.098,.012,gold,'brass']];
+                for (const [d, radius, tint, finish] of ribs) {
+                    tube(section, arch.map(([u,y])=> [x0*u,spring+(peak-spring)*y,d]), radius, tint, finish, 16);
                 }
             }
             for (let i = 1; i < n; ++i) {
                 const dx = (i/n - .5) * (w-.21);
                 const y = center - r - .29;
-                rod(section, [dx, .17, .016], [dx, y, .016], .019, marble, .3);
-                cylinder(section, [dx, y-.066,.016], .039,.021,.094, gold,.4);
+                rod(section, [dx, .17, .016], [dx, y, .016], .019, marble, 'marble');
+                cylinder(section, [dx, y-.066,.016], .039,.021,.094, gold, 'brass');
             }
-            box(section, [0,.102,.026], [w,.2,.095], marble);
-            for (const y of [.06,.19]) box(section, [0,y,.056], [w,.026,.099], gold, .52);
+            box(section, [0,.102,.026], [w,.2,.095], marble, 'marble');
+            for (const y of [.06,.19]) box(section, [0,y,.056], [w,.026,.099], gold, 'brass');
         };
     }
     const nave = group(hall, 'GreenhouseRoseWall', [0,0,back]);
@@ -432,13 +433,13 @@ export function buildGlasshouse(kit) {
         for (let i = 0; i <= 4; ++i) {
             column(wall, (i-2)*bay, 1.945);
             const z = back + bay*i;
-            rod(hall, [sign*half,1.91,z], [sign*half,2.3,z], .086, marble, .18);
+            rod(hall, [sign*half,1.91,z], [sign*half,2.3,z], .086, marble, 'marble');
         }
     }
 
     // 两侧尖拱在束柱上起券，弧形屋面跨过走廊。各段共用一幅彩玻璃纹理。
     const vaultMap = makeVault(kit);
-    const vault = kit.glazing({
+    const vault = kit.pbr.glazing({
         map:vaultMap, side:T.DoubleSide, fog:false, emissiveMap:vaultMap, emissive:0x8a9096
     });
     const ribAt = (sign, u, z, drop = 0) => {
@@ -456,14 +457,14 @@ export function buildGlasshouse(kit) {
         for (let j = 0; j <= 8; j++) {
             const z = back + bay * j / 2;
             const points = d => Array.from({length:17}, (_, n) => ribAt(sign, n/16, z, d));
-            tube(wing, points(.014), j%2 ? .028 : .083, umber, .18, 32);
-            tube(wing, points(.044), j%2 ? .016 : .063, marble, .14, 32);
-            tube(wing, points(j%2 ? .06 : .104), .008, gold, .56, 32);
+            tube(wing, points(.014), j%2 ? .028 : .083, umber, 'stone', 32);
+            tube(wing, points(.044), j%2 ? .016 : .063, marble, 'marble', 32);
+            tube(wing, points(j%2 ? .06 : .104), .008, gold, 'brass', 32);
         }
         for (const u of [.28, .57, .84, 1]) {
             const line = d => Array.from({length:49}, (_,i)=>ribAt(sign,u,back+bay*i/12,d));
-            tube(wing,line(.01),.035,umber,.18,72);
-            tube(wing,line(.04),.019,marble,.26,72);
+            tube(wing,line(.01),.035,umber, 'stone',72);
+            tube(wing,line(.04),.019,marble, 'marble',72);
         }
     }
     return hall;

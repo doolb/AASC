@@ -225,10 +225,10 @@ export function buildGarden(kit) {
     const flowerpot = (at,r,shade) => {
         const cache = group(garden,'GreenhousePlanter',at);
         cache.scale.setScalar(r);
-        lathe(cache,[0,0,0],[[.58,0],[.64,.14],[.59,.19],[.92,.88],[.94,1.06],[1,1.1],[1,1.21],[.86,1.22],[.8,1]],shade,.074,16);
-        ring(cache,[0,1.125,0],1,.043,0xa57547,.38,true,16);
-        ring(cache,[0,.17,0],.639,.033,0x89583e,.22,true,16);
-        cylinder(cache,[0,1.104,0],.91,.91,.067,0x33251e,0,14);
+        lathe(cache,[0,0,0],[[.58,0],[.64,.14],[.59,.19],[.92,.88],[.94,1.06],[1,1.1],[1,1.21],[.86,1.22],[.8,1]],shade,'clay',16);
+        ring(cache,[0,1.125,0],1,.043,0xa57547,'bronze',true,16);
+        ring(cache,[0,.17,0],.639,.033,0x89583e,'clay',true,16);
+        cylinder(cache,[0,1.104,0],.91,.91,.067,0x33251e,'soil',14);
         return pos(at,0,r*1.17,0);
     };
     function clump(at,r,n,proto=broad) {
@@ -242,7 +242,7 @@ export function buildGarden(kit) {
         for (let i=0;i<amount;++i) {
             const angle = 2.38*i, d = Math.sqrt(i/amount);
             const tip = pos(base,Math.cos(angle)*r*d,height*(1-.37*d*d+.2*rand()),Math.sin(angle)*r*d);
-            rod(garden,base,tip,.0025,0x47622e,0,4);
+            rod(garden,base,tip,.0025,0x47622e,'stem',4);
             blossom(tip,.018+.022*rand(),choose(colors),small,-.2-rand()*.77,rand()-.5);
         }
     }
@@ -250,13 +250,13 @@ export function buildGarden(kit) {
     function floristShelf() {
         const shelf = group(garden,'GreenhouseFloristShelf');
         for (const y of [.201,.662,1.101]) {
-            box(shelf,[-.42,y,-3.44],[1.854,.032,.339],0x885139,.16);
-            box(shelf,[-.42,y-.012,-3.278],[1.873,.046,.024],0x452d23,.38);
-            box(shelf,[-.42,y+.007,-3.256],[1.882,.009,.01],0xca955f,.42);
+            box(shelf,[-.42,y,-3.44],[1.854,.032,.339],0x885139,'wood');
+            box(shelf,[-.42,y-.012,-3.278],[1.873,.046,.024],0x452d23,'wood');
+            box(shelf,[-.42,y+.007,-3.256],[1.882,.009,.01],0xca955f,'brass');
         }
         for (const x of [-1.332,.492]) for (const z of [-3.59,-3.28]) {
-            rod(shelf,[x,.008,z],[x,1.182,z],.015,0x392b20,.27);
-            cylinder(shelf,[x,.038,z],.028,.032,.058,0xb58850,.51);
+            rod(shelf,[x,.008,z],[x,1.182,z],.015,0x392b20,'iron');
+            cylinder(shelf,[x,.038,z],.028,.032,.058,0xb58850,'bronze');
         }
         for (let row=0;row<3;row++) for (let i=0;i<7;++i) {
             const x = -1.192 + .26*i + .04*(rand()-.5);
@@ -273,7 +273,7 @@ export function buildGarden(kit) {
             for (let i=0;i<16;i++) {
                 const yaw=TAU*i/16;
                 const p=pos(base,.13*Math.sin(yaw),h*(.44+rand()*.94),.127*Math.cos(yaw));
-                rod(garden,base,p,.0041,0x55784b,0,5);
+                rod(garden,base,p,.0041,0x55784b,'stem',5);
                 solid(garden,feather,choose(greens),p,size(.29+rand()*.34),rotation(-.87*rand(),yaw,.08));
             }
             clump(base,.47,14,blade);
@@ -287,13 +287,13 @@ export function buildGarden(kit) {
         const stem = [center[0],potHeight-.025,center[2]];
         const base = group(garden,'GreenhouseShrubPot',[center[0],0,center[2]]);
         base.scale.set(w*.83,potHeight,d*.83);
-        lathe(base,[0,0,0],[[.56,.02],[.59,.12],[.58,.21],[.97,.83],[1,.86],[1,1],[.91,1],[.84,.81]],0x87503d,.18,16);
-        ring(base,[0,.92,0],1,.029,0xc89c5f,.64,true,16);
-        cylinder(base,[0,.86,0],.86,.86,.1,0x43261f,0,12);
-        rod(garden,stem,center,.027,0x5f472e,0,6);
+        lathe(base,[0,0,0],[[.56,.02],[.59,.12],[.58,.21],[.97,.83],[1,.86],[1,1],[.91,1],[.84,.81]],0x87503d,'clay',16);
+        ring(base,[0,.92,0],1,.029,0xc89c5f,'brass',true,16);
+        cylinder(base,[0,.86,0],.86,.86,.1,0x43261f,'soil',12);
+        rod(garden,stem,center,.027,0x5f472e,'stem',6);
         for (let j=0;j<7;++j) {
             const a = j*TAU/7;
-            rod(garden,stem,pos(center,.61*w*Math.cos(a),-.24*h,.61*d*Math.sin(a)),.012,0x595031,0,5);
+            rod(garden,stem,pos(center,.61*w*Math.cos(a),-.24*h,.61*d*Math.sin(a)),.012,0x595031,'stem',5);
         }
         for (let i=0;i<count;++i) {
             const a=TAU*rand(), y=rand()*1.8-.85;
@@ -307,7 +307,7 @@ export function buildGarden(kit) {
             const y = rand()*1.39-.394, s=Math.sqrt(1-y*y);
             const tip=pos(center,(w+.06)*s*Math.sin(a),h*y+.065,(d+.098)*s*Math.cos(a));
             const radius = .035+rand()*.042;
-            rod(garden,center,tip,.005,0x395432,0,5);
+            rod(garden,center,tip,.005,0x395432,'stem',5);
             blossom(tip,radius,choose(pal),rose,-.37-rand()*.57,.3+a*.29);
         }
     }
@@ -322,7 +322,7 @@ export function buildGarden(kit) {
         for (let i=0;i<12;++i) {
             const p=[-1.715+rand()*.295,1.184+rand()*.414,.371+rand()*.182];
             const stem = pos(p,.046,-.592,-.119);
-            rod(garden,stem,p,.0041,0x4d6232,0,5);
+            rod(garden,stem,p,.0041,0x4d6232,'stem',5);
             for (let k=1;k<6;++k) foliage(pos(p,0,-.094*k,0),.069,.072,k*2.42,.52,choose(greens));
             blossom(p,.042+.029*rand(),choose(i%2?pinks:creams),rose,-.365,.4);
         }
@@ -331,7 +331,7 @@ export function buildGarden(kit) {
         bush([2.652,.235,1.565],[.375,.246,.318],168,8,creams);
         for (const [x,y,z,r,tint] of blooms) {
             const base = [x,y-r*2.64,z-.062];
-            rod(garden,base,[x,y,z],.009,0x3d5831,0,5);
+            rod(garden,base,[x,y,z],.009,0x3d5831,'stem',5);
             for(let i=0;i<12;i++) {
                 const a = i*2.39;
                 foliage(pos(base,r*.4*Math.sin(a),r*.76*rand(),r*.39*Math.cos(a)),r*1.41,r*.79,a,.12+rand()*.9,choose(darks));
@@ -357,7 +357,7 @@ export function buildGarden(kit) {
                 blossom(center,.045+rand()*.025,tint,moth,-.272,rand()-.5);
                 solid(garden,bud,0xad4e65,pos(center,0,-.012,.021),size(.011));
             }
-            tube(garden,points,.004,0x6d4e39,0,18,false,5);
+            tube(garden,points,.004,0x6d4e39,'stem',18,false,5);
         }
     }
 
@@ -373,7 +373,7 @@ export function buildGarden(kit) {
             clump([x,.224,z],.296,21,blade);
             for(let i=0;i<5;++i) {
                 const tip = [x+(rand()-.5)*.26,tall+rand()*.2-.08,z+rand()*.11];
-                rod(garden,[x,.099,z],tip,.006,0x698e38,0,6);
+                rod(garden,[x,.099,z],tip,.006,0x698e38,'stem',6);
                 solid(garden,calla,0xffffe6,tip,size(.164),rotation(.41,.32,(rand()-.5)*1.57));
                 solid(garden,bud,0xffcb60,pos(tip,0,.105,.009),[.009,.057,.011]);
             }
@@ -392,16 +392,16 @@ export function buildGarden(kit) {
                 foliage(p,s,s*1.16,a,1.58+rand()*.93,choose(darks));
                 if (flowers) blossom(pos(p,.019*Math.sin(a),-.023,.028),s*.54,choose(creams),small,.12,Math.cos(a));
             }
-            tube(garden,stems,.0041,0x4f633a,0,n*2,false,4);
+            tube(garden,stems,.0041,0x4f633a,'stem',n*2,false,4);
         };
         const baskets = [[-2.24,2.044,-1.57,.184,0],[-1.968,1.651,-2.48,.108,0],[-1.14,1.794,-3.22,.135,1],
             [.581,1.713,-3.25,.123,1],[1.584,1.663,-1.52,.114,0],[1.198,1.526,-2.82,.085,0]];
         for (const [x,y,z,r,hasFern] of baskets) {
             const pot = flowerpot([x,y,z],r,0x75462b);
             for (const sign of [-1,1]) {
-                rod(garden,[x,y+.52,z],[x+r*.89*sign,y+r*1.12,z],.0038,0x6e5738,.47,5);
+                rod(garden,[x,y+.52,z],[x+r*.89*sign,y+r*1.12,z],.0038,0x6e5738,'bronze',5);
             }
-            rod(garden,[x,y+.52,z],[x,3.57,z],.0046,0x6d573e,.39,5);
+            rod(garden,[x,y+.52,z],[x,3.57,z],.0046,0x6d573e,'iron',5);
             clump(pot,r*.94,21);
             if (hasFern) {
                 for (let j=0;j<19;++j) {
@@ -422,7 +422,7 @@ export function buildGarden(kit) {
             [[1.09,2.419,-3.55],[1.87,2.245,-2.02],29],
             [[1.62,2.817,-.37],[2.429,2.573,-.15],32]
         ]) {
-            rod(garden,from,to,.028,0x54452a,.22);
+            rod(garden,from,to,.028,0x54452a,'iron');
             for (let k=0;k<count;++k) {
                 const p=from.map((start,axis)=>start+(to[axis]-start)*k/count);
                 const a = TAU*rand();
@@ -433,8 +433,8 @@ export function buildGarden(kit) {
             }
         }
         ivy([2.401,2.51,-.15],1.023,-.048,false);
-        rod(garden,[-.872,2.752,1.409],[-.276,2.752,1.409],.016,0x795231,.24);
-        for (const x of [-.832,-.32]) rod(garden,[x,2.752,1.409],[x,3.57,1.409],.004,0x704129,.4);
+        rod(garden,[-.872,2.752,1.409],[-.276,2.752,1.409],.016,0x795231,'bronze');
+        for (const x of [-.832,-.32]) rod(garden,[x,2.752,1.409],[x,3.57,1.409],.004,0x704129,'iron');
         for (let k=0;k<10;k++) {
             const p = [-.844+.06*k,2.752,1.409];
             solid(garden,feather,choose(greens),p,size(.34+rand()*.23),rotation(.48+rand()*.94,k*.75,0));

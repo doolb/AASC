@@ -13,13 +13,15 @@ const generatedPath = path.join(root, 'web-dist/js/web-rainy-greenhouse.mjs');
 const generatedRuntimePath = path.join(root, 'web-dist/js/display-pmx-runtime.js');
 
 // 用真实 Three.js 场景和最小的开关宿主验证数值，避免仅检查构建字符串就漏掉整屏雾色。
-async function createFixture(t, waitForModel = false) {
+async function createFixture(t, waitForModel = false, withEnvironment = false) {
     const THREE = await import('three');
     const { createRainyGreenhouse } = await import('./web-rainy-greenhouse.mjs');
     const camera = new THREE.PerspectiveCamera(28, 1312 / 794, 1, 200);
     const scene = new THREE.Scene();
     const originalFog = new THREE.FogExp2(0x334455, 0.01);
     scene.fog = originalFog;
+    const originalEnvironment = withEnvironment ? new THREE.Texture() : null;
+    scene.environment = originalEnvironment;
     const toggle = new EventTarget();
     const ui = { style: {}, querySelector: () => toggle, remove() { this.removed = true; } };
     globalThis.document = { createElement: () => ui, getElementById: () => toggle, body: { append() {} } };
@@ -30,7 +32,7 @@ async function createFixture(t, waitForModel = false) {
     });
     const greenhouse = createRainyGreenhouse({ THREE, scene, renderer: {}, camera, waitForModel });
     const group = scene.getObjectByName('MmdArRainyGreenhouse');
-    return { THREE, camera, scene, greenhouse, group, originalFog, toggle, ui };
+    return { THREE, camera, scene, greenhouse, group, originalFog, originalEnvironment, toggle, ui };
 }
 
 test('雨天花房模块保持独立页程序化实现', () => {
@@ -79,7 +81,7 @@ test('最近一次网页构建包含雨天模块和 runtime 引用', () => {
     const entry = path.join(root, 'web-dist/js/display-mmd.js');
     const moduleText = fs.readFileSync(generatedPath, 'utf8');
     const refs = [...moduleText.matchAll(/from '\.\/(web-greenhouse-\w+\.mjs)\?v=([0-9a-f]{12})'/gu)];
-    assert.equal(refs.length, 8);
+    assert.equal(refs.length, 9);
     for (const [,file,hash] of refs) {
         assert.equal(version(path.join(root,file)),hash);
         assert.equal(version(path.join(path.dirname(generatedPath),file)),hash);
@@ -234,6 +236,7 @@ test('重复花叶复用实例，场景不引入额外的全屏渲染通道', as
         const vertices = geometry.index?.count ?? geometry.attributes.position.count;
         if (node.isMesh) triangles += vertices/3 * (node.count || 1);
         if (material.map) textures.add(material.map);
+        if (material.envMap) textures.add(material.envMap);
         for (const uniform of Object.values(material.uniforms || {})) {
             if (uniform.value?.isTexture) textures.add(uniform.value);
         }
@@ -245,23 +248,192 @@ test('重复花叶复用实例，场景不引入额外的全屏渲染通道', as
     assert.ok(leaves.isInstancedMesh && leaflets.isInstancedMesh);
     assert.ok(leaves.count + leaflets.count > 2000);
     assert.ok(leaflets.geometry.index.count < leaves.geometry.index.count, '短叶应使用低细分原型');
-    assert.ok(count < 120 && triangles < 500000 && textures.size <= 12);
+    // 原来的 12 张特效、花叶、地面和彩窗贴图之外，只增加一张共用的室内反射。
+    const environment = [...textures].filter(map=>map.name==='GreenhouseWindowReflection');
+    assert.equal(environment.length,1);
+    assert.ok(count < 120 && triangles < 500000 && textures.size-environment.length <= 12);
     for (const texture of textures) assert.equal(texture.isRenderTargetTexture,false);
     greenhouse.dispose();
 });
 
+// 用当前安装的 Three.js 标准与物理着色器执行与 WebGLRenderer 相同的扩展入口。
+// 真实编译、反射和投影响应仍由浏览器用例覆盖。
+function preparePbr(THREE,material) {
+    assert.ok(material.isMeshStandardMaterial,material.name);
+    const library = THREE.ShaderLib[material.isMeshPhysicalMaterial?'physical':'standard'];
+    const program = { ...library, uniforms:THREE.UniformsUtils.clone(library.uniforms) };
+    material.onBeforeCompile(program);
+    return program;
+}
+
+test('所有花房实体使用标准或物理材质，环境反射局限于布景且只释放一次', async t=>{
+    const { THREE, group, greenhouse, scene, originalEnvironment } = await createFixture(t,false,true);
+    const programs = new Map(), materials = new Set(), effects = [];
+    const reflections = new Set();
+    group.traverse(object=>{
+        if (!object.material) return;
+        const material = object.material;
+        const plant = !!object.geometry?.userData.plantKind;
+        assert.equal(object.renderOrder<0,plant,'只有花叶提前绘制 '+object.name);
+        if (plant) assert.ok(material.depthWrite && material.depthTest && !material.transparent);
+        if (!material.isMeshStandardMaterial) {
+            const rain = object.isPoints && object.parent.name==='RainyGreenhouseRain';
+            assert.ok(rain ? material.isPointsMaterial : material.isShaderMaterial,object.name);
+            effects.push(rain ? object.parent.name : object.name);
+            return;
+        }
+        if (materials.has(material)) return;
+        materials.add(material);
+        const program = preparePbr(THREE,material);
+        const key = material.customProgramCacheKey();
+        const code = program.vertexShader+program.fragmentShader;
+        if (programs.has(key)) assert.equal(code,programs.get(key),'同名程序不能混用不同着色器');
+        programs.set(key,code);
+        assert.match(code,/#include <lights_physical_fragment>/u);
+        assert.match(code,/#include <lights_fragment_maps>/u);
+        if (material.clearcoat>0) assert.match(code,/clearcoatRadiance \*= roomLight/u);
+        assert.equal(material.transmission || 0,0,'不增加全屏折射抓取');
+        if (material.name==='GreenhouseGlow') {
+            assert.ok(material.emissiveIntensity>1);
+            return;
+        }
+        assert.ok(material.envMap && material.envMapIntensity>0,material.name);
+        reflections.add(material.envMap);
+    });
+    assert.deepEqual(effects.sort(),['GreenhouseLampHalos',...Array(4).fill('GreenhouseWaterGarden'),'RainyGreenhouseRain']);
+    assert.equal(reflections.size,1);
+    const [env] = reflections;
+    assert.ok(env.isDataTexture && env.type===THREE.HalfFloatType);
+    assert.equal(env.mapping,THREE.EquirectangularReflectionMapping);
+    assert.equal(env.colorSpace,THREE.LinearSRGBColorSpace);
+    assert.ok(env.image.data.some(n=>THREE.DataUtils.fromHalfFloat(n)>1));
+    assert.notEqual(env,originalEnvironment);
+    let released = 0;
+    env.addEventListener('dispose',()=>++released);
+    originalEnvironment.addEventListener('dispose',()=>assert.fail('不能释放场景已有的环境贴图'));
+    for (const visible of [true,false,true]) {
+        greenhouse.setEnabled(visible);
+        assert.equal(scene.environment,originalEnvironment);
+        assert.equal(released,0);
+        assert.equal(group.getObjectByName('GreenhouseCarvings').material.envMap,env);
+    }
+    greenhouse.dispose();
+    greenhouse.dispose();
+    assert.equal(released,1);
+    assert.equal(scene.environment,originalEnvironment);
+});
+
+test('合批和实例化保留金属与釉面差异，布料、玻璃、水和灯芯按表面响应光照',async t=>{
+    const { THREE,group,greenhouse } = await createFixture(t);
+    const samples = new Map();
+    let instanced = false, baked = false;
+    group.traverse(item=>{
+        const data = item.geometry?.attributes.surfaceData;
+        if (!data) return;
+        assert.ok(data.normalized && data.array instanceof Uint8Array);
+        if (item.isInstancedMesh) {
+            assert.ok(data.isInstancedBufferAttribute);
+            assert.equal(data.count,item.count);
+            instanced = true;
+        } else {
+            assert.equal(data.count,item.geometry.attributes.position.count);
+            baked = true;
+        }
+        const name = item.material.name;
+        if (!samples.has(name)) samples.set(name,new Set());
+        const codes = samples.get(name);
+        for (let i=0;i<data.count;++i) codes.add(data.array[i*3]*256+data.array[i*3+1]);
+    });
+    assert.ok(instanced && baked);
+    const has = (family,metalness,roughness) => samples.get('Greenhouse'+family)
+        .has(Math.round(metalness*255)*256+Math.round(roughness*255));
+    assert.ok(has('Solid',.96,.18) && has('Solid',.82,.38),'黄铜与旧铜');
+    assert.ok(has('Solid',0,.21) && has('Wood',0,.47) && has('Solid',0,.76),'瓷沿、木材与石材');
+    assert.ok(has('Cloth',0,.55) && has('Cloth',0,.88),'浴袍和毛巾');
+    const material = name=>group.getObjectByName('Greenhouse'+name).material;
+    assert.ok(material('Textiles').sheen>0 && material('Flames').emissiveIntensity>1);
+    const glass = material('CurvedGlass'), pool = material('WaterSurface'), jet = material('WaterStream');
+    for (const surface of [glass,pool,jet]) {
+        assert.ok(surface.isMeshPhysicalMaterial && surface.transparent && !surface.depthWrite);
+        assert.equal(surface.uniforms.t,pool.uniforms.t);
+    }
+    assert.ok(glass.ior>pool.ior && pool.ior===jet.ior);
+    assert.ok(material('MarbleFloor').isMeshPhysicalMaterial);
+    const hard = preparePbr(THREE,material('Carvings'));
+    assert.match(hard.vertexShader,/attribute vec3 surfaceData/u);
+    assert.match(hard.fragmentShader,/metalnessFactor = vFinish\.r/u);
+    assert.match(hard.fragmentShader,/roughnessFactor = vFinish\.g/u);
+    greenhouse.dispose();
+});
+
+test('合批与实例木纹沿用板面或管线的 UV，毛巾在两根横杆表面连续覆盖', async t=>{
+    const { THREE,group,greenhouse } = await createFixture(t);
+    const batches = new Set();
+    group.traverse(item=>{
+        if (item.material?.name!=='GreenhouseWood') return;
+        const { uv,position } = item.geometry.attributes;
+        assert.ok(uv && uv.count===position.count && item.material.clearcoat>0);
+        assert.ok(uv.array.every(Number.isFinite) && uv.array.some(value=>value>0));
+        assert.ok(item.material.defines.USE_UV);
+        batches.add(item.isInstancedMesh?'实例':'合批');
+    });
+    assert.deepEqual(batches,new Set(['实例','合批']));
+    group.updateMatrixWorld(true);
+    const stand = group.getObjectByName('GreenhouseLinenStand');
+    const cloth = group.getObjectByName('GreenhouseTextiles');
+    const direction = new THREE.Vector3(0,0,-1).transformDirection(stand.matrixWorld);
+    for (const y of [1,1.43]) for (let i=0;i<=24;++i) {
+        const origin = stand.localToWorld(new THREE.Vector3(.04+i*.0128,y,.10));
+        // 杆半径为 .013，从杆前 .10 处向后投射 .087，只能命中横杆前方的织物。
+        const ray = new THREE.Raycaster(origin,direction,0,.087);
+        assert.ok(ray.intersectObject(cloth,false).length>0,'黄铜杆穿过毛巾 '+y+' / '+i);
+    }
+    greenhouse.dispose();
+});
+
+test('不同 PMX 比例下水柱、波纹和水花共享同一落点，水花与雨滴使用相同的水面材质', async t=>{
+    const { THREE,group,greenhouse } = await createFixture(t);
+    const stream = group.getObjectByName('GreenhouseWaterStream');
+    const pool = group.getObjectByName('GreenhouseWaterSurface');
+    const splash = group.getObjectByName('GreenhouseSplash');
+    const rain = group.getObjectByName('RainyGreenhouseDrops').children[0];
+    assert.ok(splash.isInstancedMesh && splash.count===52 && !splash.castShadow && splash.receiveShadow);
+    assert.ok(splash.material.ior===pool.material.ior && splash.material.ior===rain.material.ior);
+    assert.ok(splash.renderOrder>stream.renderOrder && stream.renderOrder>pool.renderOrder);
+    const center = pool.material.uniforms.waveCenter.value;
+    for (const scale of [.25,1,11.54,12]) {
+        greenhouse.fitToModelHeight(scale*1.75);
+        const wave = pool.localToWorld(new THREE.Vector3(center.x,center.y,0));
+        const jet = stream.localToWorld(stream.geometry.parameters.path.getPoint(1));
+        assert.ok(wave.distanceTo(jet)<1e-6);
+        assert.ok(wave.distanceTo(splash.getWorldPosition(new THREE.Vector3()))<1e-6);
+        const matrix = new THREE.Matrix4(), position = new THREE.Vector3();
+        for (let i=0;i<splash.count;++i) {
+            splash.getMatrixAt(i,matrix);
+            splash.localToWorld(position.setFromMatrixPosition(matrix));
+            assert.ok(position.distanceTo(wave)<.10*scale && position.y>=wave.y-1e-6);
+        }
+    }
+    greenhouse.dispose();
+});
+
 test('花房实体受光和投影，水体、发光件和雨效不会投出不透明黑影', async t => {
-    const { group, greenhouse } = await createFixture(t);
+    const { THREE, group, greenhouse } = await createFixture(t);
     for (const name of ['GreenhouseCarvings','GreenhousePeonies','GreenhouseLeaves','GreenhouseOrchids']) {
         const item = group.getObjectByName(name);
-        assert.ok(item.castShadow && item.receiveShadow && item.material.lights,name);
-        assert.ok(item.material.uniforms.directionalShadowMap && item.material.uniforms.pointLights);
-        assert.match(item.material.vertexShader,/#include <shadowmap_vertex>/u);
-        assert.match(item.material.fragmentShader,/getShadow\(directionalShadowMap/u);
+        assert.ok(item.castShadow && item.receiveShadow && item.material.isMeshStandardMaterial,name);
+        const program = preparePbr(THREE,item.material);
+        assert.ok(program.uniforms.directionalShadowMap && program.uniforms.pointLights);
+        assert.match(program.vertexShader,/#include <shadowmap_vertex>/u);
+        assert.match(program.fragmentShader,/getShadow\( directionalShadowMap/u);
+        assert.match(program.fragmentShader,/if \(shareKeyShadow\) directLight.color \*= greenhouseVisibility/u);
+        // 点光、聚光、方向光都先读 Three.js 的灯光范围标记，不按正背面裁掉透光。
+        const lit = program.fragmentShader.match(/if \(directLight\.visible\) RE_Direct\( directLight,/gu);
+        assert.equal(lit?.length,3);
     }
     for (const name of ['GreenhouseWaterSurface','GreenhouseCurvedGlass','GreenhouseMarbleFloor']) {
         const item = group.getObjectByName(name);
-        assert.ok(!item.castShadow && item.receiveShadow && item.material.lights,name);
+        assert.ok(!item.castShadow && item.receiveShadow && item.material.isMeshPhysicalMaterial,name);
     }
     for (const name of ['GreenhouseWaterGarden','GreenhouseLampHalos','GreenhouseFlames','RainyGreenhouseRain']) {
         group.getObjectByName(name).traverse(item=>assert.equal(item.castShadow,false,name));
@@ -288,12 +460,11 @@ test('近中远照明按观察空间跟随人物，缩放、环绕与外部接�
         'GreenhouseMarbleFloor','GreenhouseCurvedGlass']) {
         checkUniforms(group.getObjectByName(name).material.uniforms);
     }
-    // 使用实际安装的 Three.js 的 Lambert 源码，升级后若注入点失效可在构建测试阶段定位。
     const glass = group.getObjectByName('GreenhouseGallery').children[0].children[0].material;
-    const program = { uniforms:{}, fragmentShader:THREE.ShaderLib.lambert.fragmentShader };
-    glass.onBeforeCompile(program);
+    assert.ok(glass.isMeshPhysicalMaterial);
+    const program = preparePbr(THREE,glass);
     checkUniforms(program.uniforms);
-    assert.match(program.fragmentShader,/greenhouseDepth\(outgoingLight, vViewPosition\.z/u);
+    assert.match(program.fragmentShader,/greenhouseDepth\(outgoingLight,vViewPosition\.z/u);
     const close = (a,b) => assert.ok(Math.abs(a-b)<1e-6,`${a} 与 ${b} 不符`);
     for (const unit of [.25,1,11.54269,12,1]) {
         greenhouse.fitToModelHeight(unit*1.75);
@@ -339,7 +510,7 @@ test('花瓣和叶片独立展开，复用两张透光纹理，调光不改变�
     assert.equal(plants.length,foliage.length+blooms.length,'同一植物原型只提交一批实例');
     for (const {geometry,material,name,isInstancedMesh,castShadow,receiveShadow} of plants) {
         assert.equal(material,foliage.includes(name)?leaves:petals,name);
-        assert.ok(isInstancedMesh && castShadow && receiveShadow && material.lights,name);
+        assert.ok(isInstancedMesh && castShadow && receiveShadow && material.isMeshStandardMaterial,name);
         assert.ok(material.depthTest && material.depthWrite && !material.transparent,name);
         assert.equal(material.side,THREE.DoubleSide);
         assert.equal(material.uniforms.focusDepth,other.uniforms.focusDepth);
@@ -388,7 +559,7 @@ test('日光花冠保留原版瓣尖、颜料、折面方向和独立的不透�
     ];
     for (const [name,count,cols,rows,tip,color] of samples) {
         const geometry = group.getObjectByName(name).geometry;
-        const { position, pigment, plantData } = geometry.attributes;
+        const { position, color:pigment, plantData } = geometry.attributes;
         const width = cols+1;
         const corner = rows*width+cols/2;
         assert.deepEqual(Array.from(geometry.index.array.slice(0,6)),[0,1,width+1,0,width+1,width],name);

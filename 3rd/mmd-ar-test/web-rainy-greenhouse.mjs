@@ -1,3 +1,4 @@
+import { createGreenhousePbr } from './web-greenhouse-pbr.mjs';
 import { createGreenhouseKit } from './web-greenhouse-kit.mjs';
 import { createGreenhouseLighting, createGreenhouseShadows } from './web-greenhouse-lighting.mjs';
 import { createGreenhouseFollow } from './web-greenhouse-follow.mjs';
@@ -55,9 +56,9 @@ function createRain(kit, hall) {
 
     function makeInstances(parent,name,geometry,count,opacity) {
         const bucket = group(parent,name);
-        const batch = new T.InstancedMesh(geometry,new T.MeshBasicMaterial({
-            color:0xd5f6ff,transparent:true,opacity,depthWrite:false,side:T.DoubleSide
-        }),count);
+        // 有几何表面的玻璃水滴与涟漪也接收窗光，只有空中的细雨使用点精灵。
+        const batch = new T.InstancedMesh(geometry,kit.pbr.droplets(opacity),count);
+        batch.receiveShadow = true;
         batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
         batch.renderOrder = 6;
         batch.frustumCulled = false;
@@ -112,7 +113,10 @@ function releaseGarden(root) {
         const material = object.material;
         if (!material || resources.has(material)) return;
         resources.add(material);
-        if (material.map) resources.add(material.map);
+        // 环境贴图的 dispose 事件会通知 Three.js 释放为它预过滤的立方体 UV 缓存。
+        for (const map of [material.map,material.emissiveMap,material.envMap]) {
+            if (map) resources.add(map);
+        }
         for (const uniform of Object.values(material.uniforms || {})) {
             if (uniform.value?.isTexture) resources.add(uniform.value);
         }
@@ -126,7 +130,7 @@ export function createRainyGreenhouse({ THREE, scene, renderer, camera, waitForM
     const root = new THREE.Group();
     root.name = 'MmdArRainyGreenhouse';
     const lighting = createGreenhouseLighting(THREE);
-    const kit = createGreenhouseKit(THREE,root,lighting);
+    const kit = createGreenhouseKit(THREE,root,lighting,createGreenhousePbr);
     const hall = buildGlasshouse(kit);
     buildFloor(kit);
     buildBath(kit);

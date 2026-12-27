@@ -176,7 +176,7 @@ test('SwiftShader 真实 PMX 页面隔离旧诊断值，取消预览首帧恢复
 // 用完整像素区域检查阴影和受光效果，不能仅凭 castShadow 标志断言材质已经接上光照。
 function compareLights() {
     const display = window.DisplayMmd;
-    const { scene, renderer, ambientOcclusion } = display.getEditorBridge().context;
+    const { scene, renderer, ambientOcclusion, currentPivot } = display.getEditorBridge().context;
     const gl = renderer.getContext();
     const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
     const previous = display.getLighting();
@@ -209,11 +209,35 @@ function compareLights() {
     const power = entryLight.intensity;
     const { unit } = scene.getObjectByName('GreenhouseCarvings').material.uniforms;
     const scale = unit.value;
+    const house = scene.getObjectByName('MmdArRainyGreenhouse');
+    const environment = house.getObjectByName('GreenhouseCarvings').material.envMap;
+    const reflections = new Map();
+    let pbrMeshes = 0, actorMaterials = 0, leaked = false;
+    house.traverse(node=>{
+        if (!node.isMesh || !node.material.isMeshStandardMaterial) return;
+        ++pbrMeshes;
+        if (node.material.envMap===environment) reflections.set(node.material,node.material.envMapIntensity);
+    });
+    currentPivot.traverse(node=>{
+        if (!node.isMesh) return;
+        for (const material of [node.material].flat()) {
+            ++actorMaterials;
+            if (material.envMap===environment) leaked = true;
+        }
+    });
+    const restore = ()=>{
+        for (const [material,intensity] of reflections) material.envMapIntensity = intensity;
+    };
     try {
         const lights = scene.children.filter(item => item.isDirectionalLight && item.castShadow);
         const receiver = scene.children.find(item => item.material?.isShadowMaterial);
         const floor = scene.getObjectByName('GreenhouseMarbleFloor');
         const shadow = take('lit-default');
+        // 同一帧只关掉布景的环境反射。不能让窗光贴图改变 PMX，也不能只挂上贴图却不出反射。
+        for (const material of reflections.keys()) material.envMapIntensity = 0;
+        const matte = take('lit-no-reflection');
+        restore();
+        const reflected = take('lit-reflection');
         const span = lights.map(light => light.shadow.camera.right-light.shadow.camera.left);
         const plane = receiver.visible;
         // 独立关掉柔光，再把片元深度差压到近似零，使所有布景都使用中景权重。
@@ -238,6 +262,12 @@ function compareLights() {
         const dimmed = take('lit-low-light');
         return {
             pictures, span, maps, plane, disabled, receives:floor.receiveShadow,
+            pbrMeshes, actorMaterials, reflectedMaterials:reflections.size,
+            isolated:environment?.isTexture && scene.environment!==environment && !leaked,
+            brass:compare(matte,reflected,[.583,.545,.632,.617]),
+            wet:compare(matte,reflected,[.404,.820,.672,.960]),
+            actor:compare(matte,reflected,[.343,.408,.374,.435]),
+            restored:compare(shadow,reflected,[.583,.545,.632,.617]),
             entry:compare(noEntry,shadow,[.333,.405,.378,.578]),
             near:compare(shadow,flat,[.01,.69,.18,.98]),
             middle:compare(shadow,flat,[.333,.405,.378,.578]),
@@ -249,6 +279,7 @@ function compareLights() {
             glError:gl.getError()
         };
     } finally {
+        restore();
         entryLight.intensity = power;
         unit.value = scale;
         display.setLighting(previous);
@@ -296,6 +327,10 @@ test('SwiftShader 实景光照、主光阴影、第三人称鼠标和触摸环�
     assert.equal(light.glError,0);
     assert.ok(light.span.length && light.receives && !light.plane && light.disabled);
     assert.equal(light.maps.length,2);
+    assert.ok(light.pbrMeshes>0 && light.reflectedMaterials>1 && light.actorMaterials>0 && light.isolated,
+        '环境贴图须由花房共享，不能写到场景或 PMX');
+    assert.ok(light.brass.average>3 && light.wet.average>2,'黄铜和湿地应能反射窗格与暖灯');
+    assert.ok(light.actor.average<2 && light.restored.average<1,'PMX 保持原色，重新启用环境反射应立即恢复');
     assert.ok(light.entry.average>3 && light.entry.brighter>.15,'入口柔光应提亮人物');
     assert.ok(light.near.average>5 && light.far.average>5 && light.middle.average<3,
         '景深方向的明暗过渡应作用于近处花叶和远窗，保留 PMX 自身材质');
