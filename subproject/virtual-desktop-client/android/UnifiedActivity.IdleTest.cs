@@ -61,6 +61,13 @@ public sealed partial class UnifiedActivity
         try{
             string value=File.ReadAllText(filename).Trim();
             File.Delete(filename);
+            if(value=="desktop")
+            {
+                phase="desktop";
+                await ProbeStandaloneAsync();
+                Record("desktop passed");
+                return;
+            }
             if(cardProbe!=null){
                 phase="cards";
                 try{await ProbeCardsAsync(value);}

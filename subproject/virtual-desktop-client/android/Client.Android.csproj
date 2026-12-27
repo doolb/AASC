@@ -23,6 +23,8 @@
     <DefineConstants>$(DefineConstants);VD_TEST_PROFILE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 隔离验收目标在构建时固定。正式包不写入测试元数据，私有启动标记也不能临时指定任意地址。 -->
+    <AssemblyMetadata Condition="'$(VdTestProfile)' == 'true' and '$(VdDesktopFixture)' != ''" Include="VD.DesktopFixture" Value="$(VdDesktopFixture)" />
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Condition="'$(VdTestProfile)' == 'true'" Include="../tests/DiscoverySmoke/AudioLoopback.cs" Link="AudioLoopback.cs" />
     <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
@@ -46,6 +48,9 @@
     <Compile Include="../src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
+    <Compile Include="../src/Shared/DesktopChannelStream.cs;../src/Shared/DesktopConnection.cs;../src/Shared/DesktopDisplays.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../src/Shared/DesktopRtpTracks.cs;../src/Shared/DesktopRtpReceiver.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../src/Client.Wpf/Media/H264Dimensions.cs;../src/Client.Wpf/Media/AnnexB.cs;../src/Client.Wpf/Media/RtcVideoHealth.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../src/Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
     <Compile Include="../src/Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
     <Compile Include="../src/Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />

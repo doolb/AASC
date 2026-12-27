@@ -109,7 +109,12 @@ namespace Aasc.Streamer.Plugin.Host
                 ?? throw new ArgumentException("monitor_mode_unsupported");
             if (ChangeDisplaySettingsEx(current.Source, selected, IntPtr.Zero, 2, IntPtr.Zero) != 0)
                 throw new InvalidOperationException("monitor_mode_rejected");
-            if (ChangeDisplaySettingsEx(current.Source, selected, IntPtr.Zero, 1, IntPtr.Zero) != 0)
+#if VD_SERVER
+            const uint changeFlags = 0; // 会话副屏临时改分辨率，不写入注册表。
+#else
+            const uint changeFlags = 1;
+#endif
+            if (ChangeDisplaySettingsEx(current.Source, selected, IntPtr.Zero, changeFlags, IntPtr.Zero) != 0)
                 throw new InvalidOperationException("monitor_mode_apply_failed");
         }
     }

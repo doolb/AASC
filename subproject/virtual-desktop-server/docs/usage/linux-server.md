@@ -1,5 +1,7 @@
 # Linux 仅端口转发宿主
 
+本页介绍无头转发和入网。如果需要控制画面，请同时阅读[独立桌面](standalone-desktop.md)。只启用下列配置不会开放屏幕和输入。
+
 `vd-server` 面向使用 glibc 的 Linux x64 与 ARM64。无需显示会话、GPU 或预装 .NET 运行时。控制端支持 TCP 和 UDP，宿主只启动用户显式选择的入口。请使用同一普通用户完成初始化和运行。每条命令都可加 `--dir` 指定专属目录，默认 `~/.config/aasc-vd-server/`。
 
 ## 安装

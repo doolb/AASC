@@ -79,7 +79,8 @@ internal sealed class SessionDisplayClient(Func<object,Task> send,Action changed
             var title=own?"本次副屏":Text(item,"name")??Text(item,"source")??"显示器";
             title=new string(title.Where(c=>!char.IsControl(c)).Take(96).ToArray());
             string hz=item.TryGetProperty("refreshRate",out var rate)&&rate.TryGetInt32(out int value)&&value>0?$" · {value} Hz":"";
-            rows.Add(title+" · "+(valid?$"{w}×{h}"+hz:"未启用")+(virtualOutput?" · 原厂":""));
+            string label=Flag(item,"temporary")?" · 临时":virtualOutput?" · 原厂":"";
+            rows.Add(title+" · "+(valid?$"{w}×{h}"+hz:"未启用")+label);
         }
         if(current!=null&&mine!=1||operation=="mode"&&Target!=current)return Fail(Explain("monitor_ownership_conflict"));
         if(operation is "add" or "mode"&&!confirmed)return Fail(Explain("monitor_mode_unconfirmed"));

@@ -93,7 +93,7 @@ internal sealed class ShortcutEditor
     internal static string Reason(string? code)=>code switch{
         "access_denied"=>"没有该目标的权限，请重新授权","shortcut_stale"=>"目录已更新，请放弃旧编辑并刷新",
         "shortcut_busy"=>"宿主正在被控制或播放视频，停止后刷新","shortcut_changed"=>"应用文件已变化，请宿主重新确认",
-        "shortcut_platform"=>"需要交互式的 Windows 普通用户会话","shortcut_frequent"=>"操作过于频繁，请至少间隔 10 秒",
+        "shortcut_platform"=>"需要交互式普通用户桌面","shortcut_frequent"=>"操作过于频繁，请至少间隔 10 秒",
         "shortcut_invalid"=>"目录选择无效，请刷新","shortcut_config" or "shortcut_path"=>"宿主目录配置无效",
         _=>"操作未成功，请检查辅助宿主和目标是否可用"
     };

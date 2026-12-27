@@ -1,0 +1,22 @@
+[Unit]
+Description=AASC Virtual Desktop X11 user session
+PartOf=graphical-session.target
+After=graphical-session-pre.target network.target
+Conflicts=virtual-desktop-server.service
+ConditionEnvironment=DISPLAY
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/aasc-vd-server/vd-server run --dir %h/.config/aasc-vd-server
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/aasc-vd-server
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=graphical-session.target

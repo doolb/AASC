@@ -88,6 +88,11 @@ internal sealed class VideoOptionsState
         using var document=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}");var c=document.RootElement;
         string Text(string name)=>c.TryGetProperty(name,out var v)?v.ToString():"--";
         string Number(string name,double divisor,string format)=>c.TryGetProperty(name,out var v)&&v.TryGetDouble(out double n)?(n/divisor).ToString(format):"--";
+        if(Text("source")=="desktop")
+        {
+            string transport=Text("transport")=="webrtc"?"实时媒体":"fMP4";
+            return $"{Text("backend")} · {transport} · {Text("width")}×{Text("height")}\n{Number("fps",1,"F1")} FPS · {Number("actualBitrate",1e6,"F2")} Mbps · 预算 {Number("bitrateKbps",1000,"F2")} Mbps";
+        }
         return $"当前：{Text("source")} · {Text("width")}×{Text("height")} · QP {Text("qp")}\n编码 {Number("encodeMilliseconds",1,"F1")} ms · 产码率 {Number("actualBitrate",1e6,"F2")} Mbps"+(c.TryGetProperty("budgetExceeded",out var exceeded)&&exceeded.ValueKind==JsonValueKind.True?" · 超出预算":"");
     }
 }

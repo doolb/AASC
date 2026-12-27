@@ -22,19 +22,20 @@ internal sealed class PortForwardPage
     private readonly Dictionary<string, TextView> ruleDetails = new();
     private readonly List<PortForwardRule> rules;
     private readonly TextView statusView, routeView, titleView, ruleNotice;
-    private readonly Button connectBtn, disconnectBtn, choosePublic;
+    private readonly Button connectBtn, disconnectBtn, choosePublic, desktopBtn;
     private readonly EditText nameInput, localPortInput, remoteHostInput, remotePortInput;
     private readonly Switch udpSwitch, bindAllSwitch;
     private readonly LinearLayout rulesBox, lanForm, offline;
     private EditText lanAddress = null!, lanPort = null!, lanPin = null!, lanHost = null!;
     private Switch lanUseDirectory = null!;
     private ForwardOnlyConnection? connection;
-    private OriginalTunnelClient? tunnel => connection?.Tunnel;
+    private OriginalTunnelClient? desktopTunnel;
+    private OriginalTunnelClient? tunnel => connection?.Tunnel ?? desktopTunnel;
     private CancellationTokenSource? connectCts;
     private bool destroyed, stopping, identityLoaded;
     private string hostName = "";
-    internal bool Active => connectCts != null || stopping;
-    internal bool Connected => connection != null;
+    internal bool Active => connectCts != null || stopping || desktopTunnel != null;
+    internal bool Connected => tunnel != null;
     internal LinearLayout View { get; }
 
     internal PortForwardPage(UnifiedActivity owner, NativeUi ui, Action showPublic, Action<string> ended, Action changed)
@@ -61,10 +62,16 @@ internal sealed class PortForwardPage
         offline = ui.Column();
         BuildLanForm(lanForm);
         header.AddView(lanForm);
-        connectBtn = ui.Button("连接局域网", () => _ = ConnectAsync(), true);
+        connectBtn = ui.Button("仅转发", () => _ = ConnectAsync(), true);
+        desktopBtn = ui.Button("独立桌面", () =>
+        {
+            if (Active || destroyed) return;
+            try { _ = owner.ConnectDesktopAsync(LanRequest(), hostName); }
+            catch (Exception error) { statusView.Text = error.Message; }
+        });
         disconnectBtn = ui.Button("断开转发", () => _ = DisconnectAsync("已断开转发"));
         disconnectBtn.Visibility = ViewStates.Gone;
-        header.AddView(connectBtn);
+        ui.Actions(header, connectBtn, desktopBtn);
         header.AddView(disconnectBtn);
 
         LinearLayout listCard = ui.Card(View);
@@ -103,13 +110,48 @@ internal sealed class PortForwardPage
         if (Active || host.Gateway is not { } gateway) return;
         hostName = host.Name;
         titleView.Text = "公网 · " + hostName;
-        _ = ConnectAsync(() =>
+        _ = ConnectAsync(() => PublicRequest(profile, host, allowTurn));
+    }
+
+    internal ForwardOnlyRequest PublicRequest(RelayAccountProfile profile, RelayDevice host, bool allowTurn)
+    {
+        var gateway = host.Gateway ?? throw new InvalidOperationException("未上报网关");
+        TunnelSettings settings = TunnelSettings.Parse(IPAddress.Loopback, true, gateway.Name,
+            gateway.Port.ToString(CultureInfo.InvariantCulture), gateway.Fingerprint, profile.RelayUrl,
+            profile.RelayPin, host.Id, profile.StunUrl);
+        return new ForwardOnlyRequest(settings, Store("relay-identity"), profile.DeviceId, allowTurn);
+    }
+
+    // 会话拥有隧道，转发页只借用已授权的管理器。不能接管正在运行的独立监听。
+    internal void BindDesktop(OriginalTunnelClient? current, string name)
+    {
+        if (destroyed || connectCts != null || stopping) return;
+        if (current?.PortForward is { } forwarding)
         {
-            TunnelSettings settings = TunnelSettings.Parse(IPAddress.Loopback, true, gateway.Name,
-                gateway.Port.ToString(CultureInfo.InvariantCulture), gateway.Fingerprint, profile.RelayUrl,
-                profile.RelayPin, host.Id, profile.StunUrl);
-            return new ForwardOnlyRequest(settings, Store("relay-identity"), profile.DeviceId, allowTurn);
-        });
+            desktopTunnel = current;
+            SetConnecting(true);
+            disconnectBtn.Visibility = ViewStates.Gone;
+            titleView.Text = "独立桌面 · " + name;
+            statusView.Text = "转发随远控会话结束";
+            forwarding.ApplyRules(rules);
+            void Tick()
+            {
+                if (destroyed || desktopTunnel != current) return;
+                if (View.IsShown) UpdateHeaderAndRules();
+                handler.PostDelayed(Tick, 1000);
+            }
+            Tick();
+        }
+        else if (desktopTunnel != null)
+        {
+            desktopTunnel = null;
+            titleView.Text = "局域网直连";
+            statusView.Text = "已结束随桌面运行的转发";
+            routeView.Visibility = ViewStates.Gone;
+            SetConnecting(false);
+        }
+        UpdateHeaderAndRules();
+        changed();
     }
 
     // 统计只改变现有文本，不在有流量时反复移除用户正要点按的按钮。
@@ -247,7 +289,7 @@ internal sealed class PortForwardPage
         header.AddView(directory);
         directory.Visibility = ViewStates.Gone;
         lanHost = ui.Field(directory, "宿主 ID（同一目录的 64 位指纹）");
-        offline.AddView(ui.Text("离线模式下，请先把此控制端指纹加入宿主的 lan-trust 名单。", 12, "#66758C"));
+        offline.AddView(ui.Text("将控制端指纹加入宿主名单。转发用 lan-trust，独立桌面用 desktop-trust。", 12, "#66758C"));
         lanUseDirectory.CheckedChange += (_, _) =>
         {
             offline.Visibility = lanUseDirectory.Checked ? ViewStates.Gone : ViewStates.Visible;
@@ -288,7 +330,7 @@ internal sealed class PortForwardPage
 
     private void SetConnecting(bool active)
     {
-        lanForm.Visibility = connectBtn.Visibility = choosePublic.Visibility = active ? ViewStates.Gone : ViewStates.Visible;
+        lanForm.Visibility = connectBtn.Visibility = desktopBtn.Visibility = choosePublic.Visibility = active ? ViewStates.Gone : ViewStates.Visible;
         disconnectBtn.Visibility = active ? ViewStates.Visible : ViewStates.Gone;
         disconnectBtn.Enabled = active;
     }

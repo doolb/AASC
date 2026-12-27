@@ -121,10 +121,15 @@ const waitUntil=async predicate=>{const deadline=Date.now()+5000;while(!predicat
     const released=messages.slice(start);const index=released.findIndex(m=>m.type==='input.release');
     assert.ok(!released.slice(index+1).some(m=>m.type==='input.send'&&m.kind==='KeyDown'&&m.code===87),`${mode} 后快捷键不能再次按下`);
     await page.evaluate(()=>{const btn=Array.from(document.querySelectorAll('#shortcutKeys button')).find(b=>b.textContent==='W');btn.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));});
-    if(mode==='picture')await page.evaluate(()=>{
+    if(mode==='picture'){
+     // 退出画中画还会单独释放一次。等待宿主收到该消息，避免把它算作下轮切换工具的释放。
+     const beforeLeave=messages.length;
+     await page.evaluate(()=>{
       delete document.pictureInPictureElement;
       document.getElementById('video').dispatchEvent(new Event('leavepictureinpicture'));
-    });
+     });
+     await waitUntil(()=>messages.slice(beforeLeave).some(m=>m.type==='input.release'));
+    }
     if(mode==='tool')await page.click('[data-tool="input"]');
    }
    await page.click('#clipboardPull');await page.waitForFunction(()=>document.querySelector('#clipboardPreview').value.includes('宿主初始文本'));

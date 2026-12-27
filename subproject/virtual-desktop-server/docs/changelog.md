@@ -1,5 +1,13 @@
 # 变更日志
 
+### Linux X11 和 Windows 独立桌面
+
+- ✅ [2026-12-27] 为 .NET 10 的 `vd-server` 增加可选桌面，默认保留无头端口转发。见[安装与配对](usage/standalone-desktop.md)、[实现说明](spec/standalone-desktop.md)和[分平台自测](self-test.md)。
+  - `Program.cs`、`Config/`、`Gateway/` 和 `Tunnel/` 增加 Windows 用户目录、独立信任、目录授权交集、撤权、逐次审批和本机管理页。仅有转发许可时无法获得画面。保留局域网离线直连和公网反向连接。
+  - `Desktop/`、`Platform/` 增加 H.264 实时轨和 fMP4、Opus 与系统输出、截图、键鼠和文字、图文与文件剪贴板、收发箱、标注、遥测、多屏、临时副屏、触控、手柄、快捷项、会话交接与独立的手机接收命令。增加 `doctor` 检查和首帧前编码回退。视频依赖外部 FFmpeg，驱动相关能力按本机条件开放。
+  - `scripts/publish-linux.sh`、`publish-windows.cjs` 和 `verify-publish.cjs` 生成并检查两个 x64 本地包。Linux 成品双会话播放、停止与鼠标释放通过。Android 真机在隔离 X11 播放，Windows 实机两轮回环认证、只读与撤权通过。隔离 Node Relay、TURN/UDP 和 UDP 静默后 TURN/TCP 均通过。未在 Windows 真实桌面采集或注入输入。
+  - `Load.cs` 补充建连、回送和撤权阶段诊断。Linux x64 仅转发回环长测完成 30 分钟 100 轮，4,829 组往返，撤权回收 p95 为 963 ms。繁忙构建机上此前中断的三次运行另行记录。
+
 ### 控制端接入说明
 
 - ✅ [2026-12-26] 对齐 WPF 和 Android 的“公网”“转发”入口。

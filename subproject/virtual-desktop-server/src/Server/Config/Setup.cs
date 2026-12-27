@@ -22,6 +22,7 @@ internal static class Setup
         config = config with
         {
             Lan = lan,
+            Desktop = config.Desktop.Configure(args),
             GatewayName = args.Get("gateway-name") ?? config.GatewayName,
             GatewayPort = args.Number("gateway-port", config.GatewayPort),
             MaxSessions = args.Number("max-sessions", config.MaxSessions),
@@ -61,7 +62,17 @@ internal static class Setup
             using var grants = identities.Grants(relay.HostId);
         }
         config.Save(dir);
+        if (args.Has("monitor") && dir.TryRead("desktop-settings.json") != null)
+        {
+            // 本机显式选择优先于之前控制端保存的显示器，保留其余画质选项。
+            using Desktop.DesktopHost desktopHost = new(dir, config.Desktop);
+            Desktop.DesktopPreferences updated = desktopHost.Read()
+                with { Monitor = config.Desktop.Monitor };
+            dir.Write("desktop-settings.json", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(updated, ServerConfig.Json));
+        }
         Console.WriteLine($"网关 SHA-256  {Identities.Fingerprint(gateway)}");
+        if (config.Desktop.Enabled)
+            Console.WriteLine($"独立桌面已启用  {string.Join(",", config.Desktop.Scopes)}。离线桌面证书需单独执行 desktop-trust add。");
         if (config.NeedsDirectory) Console.WriteLine($"宿主 ID  {relay.HostId}");
         Console.WriteLine(config.ForwardPolicy.LoopbackOnly
             ? "转发范围为回环，受本机名单限制。"

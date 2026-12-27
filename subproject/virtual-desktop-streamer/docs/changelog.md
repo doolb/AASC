@@ -1,5 +1,11 @@
 # 变更记录
 
+### 原协议与独立桌面共用组件
+
+- ✅ [2026-12-27] `OriginalTunnelPeer.cs` 为已授权的独立宿主增加 Desktop 通道与可选媒体轨。未提供处理器时继续原厂或仅转发流程。`OriginalConnectionGrant.cs`、`OriginalWebSocket.cs` 复用分项授权与握手检查。
+  - `RemoteGamepad/` 和 `Plugin.Host/` 抽出文件、批注、快捷项、触控、显示器、手机分享与会话安全的公共部分。独立宿主通过 `VD_SERVER` 选择适配，不拉起原厂服务。安装目录和现有插件配置保持原状。
+  - [兼容性回归](self-test.md)通过插件 853 项检查、BrowserMedia Release 构建、Relay 32 项测试和原五通道工作组件。Phase 4A 和 4B 分别完成原有插件、文件与转发互通。插件构建仍有 3 条 Windows COM 平台警告，未指定原厂 EXE，未执行实际补丁或生产 AppDomain 验收。
+
 ### 原协议转发与 Linux 复用
 
 - ✅ [2026-12-26] 将端口转发和网关公共逻辑提供给 [Linux 宿主](../../virtual-desktop-server/docs/design/linux-server-forward.md)，保留 BrowserMedia 命令行。

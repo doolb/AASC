@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src ws://127.0.0.1:{{PORT}}; script-src 'nonce-{{NONCE}}'; style-src 'nonce-{{NONCE}}'; img-src blob:; base-uri 'none'; form-action 'none'">
+  <title>接收手机画面 · AASC</title>
+  <style nonce="{{NONCE}}">
+    :root { color-scheme: dark; font: 16px/1.6 system-ui,sans-serif; color:#f0f4fa; background:#101519 }
+    * { box-sizing:border-box }
+    [hidden] { display:none!important }
+    body { margin:0; min-height:100svh; display:grid; place-items:center }
+    main { width:min(100%,960px); padding:clamp(16px,4vw,32px) }
+    h1 { font-size:clamp(22px,4vw,32px); letter-spacing:.04em; margin:0 0 8px }
+    h2 { font-size:19px; margin:0 0 8px }
+    p,small { color:#b8c6d6; margin:4px 0 12px }
+    #mobileViewer { border:1px solid #35424c; background:#182026; border-radius:18px; padding:clamp(14px,3vw,26px) }
+    #mobileViewer:fullscreen { display:flex; flex-direction:column; justify-content:center; border:0; border-radius:0; padding:12px; background:#050708 }
+    #mobileViewer:fullscreen #mobilePicture { max-height:calc(100svh - 162px) }
+    .actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+    .actions + .actions { margin-top:12px }
+    .address,output { font-family:ui-monospace,monospace; user-select:all; color:#99efd4; font-size:1.1em; overflow-wrap:anywhere }
+    button,input { border:1px solid #526372; border-radius:9px; font:inherit; padding:.55em .95em; background:#23303a; color:#ecf2fb }
+    input { font:15px ui-monospace,monospace; flex:1; min-width:160px }
+    button { cursor:pointer }
+    button:disabled { opacity:.5; cursor:default }
+    button:enabled:hover { filter:brightness(1.18) }
+    :focus-visible { outline:3px solid #e5f89e; outline-offset:3px }
+    #mobileInvite,#mobileAccept { background:#96eccf; color:#10231e; font-weight:650; border-color:transparent }
+    #mobileEnd { color:#ffbdb6; background:#392324; border-color:#794747 }
+    #mobileState { color:#ddedf9 }
+    #mobileCode { font-size:2em; font-weight:700; letter-spacing:.18em }
+    canvas { display:block; width:100%; max-height:64svh; object-fit:contain; margin-bottom:12px; background:#050708; border-radius:8px }
+    footer { margin-top:14px }
+  </style>
+</head>
+<body>
+<main>
+  <h1>接收手机画面</h1>
+  <p>在 Android 客户端打开“共享本机”，填写地址 <span class="address">{{ADDRESS}}</span>，端口 <span class="address">{{LANPORT}}</span>。</p>
+  <section id="mobileViewer" aria-label="接收操作" hidden>
+    <p id="mobileState" role="status" aria-live="polite">等待创建邀请</p>
+    <div id="mobileTokenBox" hidden>
+      <div class="actions">
+        <input id="mobileToken" aria-label="一次性邀请" type="password" readonly autocomplete="off" spellcheck="false">
+        <button id="mobileReveal">显示邀请</button>
+        <button id="mobileCopy">复制邀请</button>
+      </div>
+      <p>邀请两分钟内有效，只交给本次分享者。</p>
+    </div>
+    <section id="mobileConfirm" hidden>
+      <h2>两端数字一致后再接收</h2>
+      <p><output id="mobileCode" aria-label="核对号码"></output></p>
+    </section>
+    <div id="mobileScene" hidden>
+      <canvas id="mobilePicture" width="320" height="180" aria-label="手机画面"></canvas>
+      <p id="mobileCounters"></p>
+    </div>
+    <div class="actions">
+      <button id="mobileInvite">创建一次性邀请</button>
+      <button id="mobileAccept" hidden>号码一致，接收画面</button>
+      <button id="mobileMute" hidden aria-pressed="true">播放手机声音</button>
+      <button id="mobileExpand" hidden>全屏</button>
+      <button id="mobileEnd" hidden>结束接收</button>
+    </div>
+  </section>
+  <p id="connection" role="status">正在连接本机接收器…</p>
+  <footer><small>仅接收本次分享的画面和可选麦克风。切换标签页或关闭窗口会结束接收。</small></footer>
+</main>
+<script nonce="{{NONCE}}">
+'use strict';
+const byId = id => document.getElementById(id);
+const socket = new WebSocket('ws://127.0.0.1:{{PORT}}/session');
+socket.binaryType = 'arraybuffer';
+let ready = false;
+const send = body => {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(body));
+};
+{{SHARING}}
+const receiver = setupMobileSharing();
+function refreshActions() {
+  byId('mobileAccept').hidden = byId('mobileConfirm').hidden;
+  byId('mobileMute').hidden = byId('mobileExpand').hidden = byId('mobileScene').hidden;
+}
+const observed = new MutationObserver(refreshActions);
+for (const id of ['mobileConfirm','mobileScene']) observed.observe(byId(id), { attributes:true,attributeFilter:['hidden'] });
+socket.onopen = () => send({ type:'mobile.viewer', protocol:2, token:'{{ACCESS}}' });
+socket.onmessage = event => {
+  if (event.data instanceof ArrayBuffer) {
+    if (ready && new Uint8Array(event.data)[0] === 5) receiver.frame(event.data.slice(1));
+    return;
+  }
+  const packet = JSON.parse(event.data);
+  if (!ready && packet.type === 'mobile.ready') {
+    ready = true;
+    byId('connection').hidden = true;
+    receiver.bind({ assistanceHost:true });
+    return;
+  }
+  if (ready) receiver.receive(packet);
+};
+function closeReceiver() {
+  ready = false;
+  receiver.reset();
+  byId('connection').hidden = false;
+  byId('connection').textContent = '本次接收已结束。需要再次分享时，在本机重新启动接收命令。';
+  socket.close();
+}
+socket.onclose = closeReceiver;
+window.addEventListener('pagehide', closeReceiver);
+document.addEventListener('visibilitychange', () => { if (document.hidden) closeReceiver(); });
+</script>
+</body>
+</html>

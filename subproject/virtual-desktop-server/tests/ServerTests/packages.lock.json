@@ -70,10 +70,33 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
         }
       },
+      "Microsoft.Extensions.ObjectPool": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "NX3bhcc0WitPKAVc9Zfi8jeEPClhfEmobUJM4a4bkWhJcBt5IWg6lCrItUoFy4whLjU+atXktURYCweQlR7wfg=="
+      },
       "Microsoft.NETCore.Platforms": {
         "type": "Transitive",
         "resolved": "1.1.0",
         "contentHash": "kz0PEW2lhqygehI/d6XsPCQzD7ff7gUJaVGPVETX611eadGsA3A877GdSlU0LRVMCTH/+P3o2iDTak+S08V2+A=="
+      },
+      "NAudio.Core": {
+        "type": "Transitive",
+        "resolved": "2.2.1",
+        "contentHash": "GgkdP6K/7FqXFo7uHvoqGZTJvW4z8g2IffhOO4JHaLzKCdDOUEzVKtveoZkCuUX8eV2HAINqi7VFqlFndrnz/g=="
+      },
+      "NAudio.Wasapi": {
+        "type": "Transitive",
+        "resolved": "2.2.1",
+        "contentHash": "lFfXoqacZZe0WqNChJgGYI+XV/n/61LzPHT3C1CJp4khoxeo2sziyX5wzNYWeCMNbsWxFvT3b3iXeY1UYjBhZw==",
+        "dependencies": {
+          "NAudio.Core": "2.2.1"
+        }
+      },
+      "Nefarius.ViGEm.Client": {
+        "type": "Transitive",
+        "resolved": "1.21.256",
+        "contentHash": "VJMO6hkalOZ7YdXTwcR881aTgPZlN7thEs3x6CWE/kEu7SdE5bY7QuDXkR2eqXfPAee4NrxInIAqa45PorpTsA=="
       },
       "NETStandard.Library": {
         "type": "Transitive",
@@ -115,6 +138,45 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.11"
         }
       },
+      "System.Security.Cryptography.Pkcs": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "a+EovgC1fBnwdlQ6cn3j4JFBfKqiFaFvoAhjisOoSvazLAcIznaBzPQP0oYnvccmeXfqUH1KebVZOxSeH6rMaw=="
+      },
+      "System.Security.Cryptography.Xml": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "v6/GHhLaHkuN/ISgbKzBeyC7TP7S6Qm/dVyKA+p0ay9nlJyLif+spozjAGclY/FRIv2TC+KNQCo7dSNmupvWtQ==",
+        "dependencies": {
+          "System.Security.Cryptography.Pkcs": "10.0.13"
+        }
+      },
+      "System.ServiceModel.NetFramingBase": {
+        "type": "Transitive",
+        "resolved": "10.1.0",
+        "contentHash": "6vpcfpMZI5R+r00nTTf/DNHxpR7naTbvzv/CHx/J0Ee8uaAsFW13AcKbri/GRSj6NGZd0W8eufwuLrIbM7mucw==",
+        "dependencies": {
+          "System.ServiceModel.Primitives": "10.1.0"
+        }
+      },
+      "System.ServiceModel.NetNamedPipe": {
+        "type": "Transitive",
+        "resolved": "10.1.0",
+        "contentHash": "OfakstRMb0OOa9Bbl3YmbnLCuaDQgmd15c9etSTV58qETiF99d3P/SPRbxHArVBj+CNx/D0ViFIB0mfOVvyFKg==",
+        "dependencies": {
+          "System.ServiceModel.NetFramingBase": "10.1.0",
+          "System.ServiceModel.Primitives": "10.1.0"
+        }
+      },
+      "System.ServiceModel.Primitives": {
+        "type": "Transitive",
+        "resolved": "10.1.0",
+        "contentHash": "aFwU1C7xHmHKGt06PMMmaPWIn3RIP/kmF7WuazlTgSMbwDYXW4wIymax+KZegm2VWWljerevIY6m8EW/F/s1rg==",
+        "dependencies": {
+          "Microsoft.Extensions.ObjectPool": "10.0.13",
+          "System.Security.Cryptography.Xml": "10.0.13"
+        }
+      },
       "Tmds.LibC": {
         "type": "Transitive",
         "resolved": "0.2.0",
@@ -125,7 +187,10 @@
         "dependencies": {
           "Concentus": "[2.2.3, )",
           "IPNetwork2": "[2.1.2, )",
-          "SIPSorcery": "[10.0.17, )"
+          "NAudio.Wasapi": "[2.2.1, )",
+          "Nefarius.ViGEm.Client": "[1.21.256, )",
+          "SIPSorcery": "[10.0.17, )",
+          "System.ServiceModel.NetNamedPipe": "[10.1.0, )"
         }
       }
     }

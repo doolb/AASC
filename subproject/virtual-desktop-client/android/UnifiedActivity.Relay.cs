@@ -499,7 +499,8 @@ public sealed partial class UnifiedActivity
             LinearLayout more = ui.Column();
             Button connectHost = ui.Button(ready ? "连接" : "打开配置", () => Act(ConnectPublicHost), ready);
             Button details = ui.Button("更多", () => more.Visibility = more.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible);
-            if (ready) ui.Actions(item, connectHost, ui.Button("仅转发", () => Act(LaunchPublicPortForward)), details);
+            if (ready) ui.Actions(item, connectHost, ui.Button("独立桌面", () => Act(LaunchPublicDesktop)),
+                ui.Button("仅转发", () => Act(LaunchPublicPortForward)), details);
             else ui.Actions(item, connectHost, details);
             more.Visibility = ViewStates.Gone;
             more.AddView(ui.Text(host.Display, 12, "#66758C"));
@@ -560,9 +561,22 @@ public sealed partial class UnifiedActivity
     }
 
     private void LaunchPublicPortForward(RelayAccountProfile profile, RelayDevice host)
+        => LaunchGateway(profile, host, false);
+
+    private void LaunchPublicDesktop(RelayAccountProfile profile, RelayDevice host)
+        => LaunchGateway(profile, host, true);
+
+    private void LaunchGateway(RelayAccountProfile profile, RelayDevice host, bool desktop)
     {
         if (host.Gateway == null) return;
-        if (forwardPage.Active) { relayStatusView.Text = "请先在转发页断开当前隧道"; return; }
+        if (!desktop && forwardPage.Active) { relayStatusView.Text = "请先在转发页断开当前隧道"; return; }
+        void Launch()
+        {
+            if (IsDestroyed || !MatchesCurrentProfile(profile)) return;
+            if (!desktop) { OpenPublicForward(profile, host); return; }
+            try { _ = ConnectDesktopAsync(forwardPage.PublicRequest(profile, host, relayAllowTurnSwitch.Checked), host.Name); }
+            catch (Exception ex) { relayStatusView.Text = ex.Message; }
+        }
         var tofu = GetRelayStore().CheckGatewayTofu(host.Id, host.Gateway.Fingerprint);
         if (tofu == GatewayTofuStatus.Changed)
         {
@@ -570,17 +584,18 @@ public sealed partial class UnifiedActivity
             dialog.SetTitle("网关证书指纹已变更");
             dialog.SetMessage($"电脑「{host.Name}」上报的新网关证书指纹与上次不同：\n{host.Gateway.Fingerprint[..16]}…\n确认该电脑重新配置过网关证书后才继续。");
             dialog.SetNegativeButton("取消", (_, _) => { });
-            dialog.SetPositiveButton("信任并转发", (_, _) =>
+            dialog.SetPositiveButton(desktop ? "信任并连接" : "信任并转发", (_, _) =>
             {
+                if (!MatchesCurrentProfile(profile)) return;
                 GetRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
-                OpenPublicForward(profile, host);
+                Launch();
             });
             dialog.Show();
             return;
         }
         if (tofu == GatewayTofuStatus.FirstUse)
             GetRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
-        OpenPublicForward(profile, host);
+        Launch();
     }
 
     private void OpenPublicForward(RelayAccountProfile profile, RelayDevice host)

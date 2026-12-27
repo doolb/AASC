@@ -85,6 +85,7 @@ internal sealed class D3D11VideoHost : HwndHost
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
+    [DllImport("user32.dll")] private static extern nint GetFocus();
     [DllImport("user32.dll")] private static extern nint SetCapture(nint window);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
@@ -173,6 +174,19 @@ internal sealed class D3D11VideoHost : HwndHost
         return base.TranslateCharCore(ref msg, modifiers);
     }
 
+    private void BeginMouseCapture(nint hwnd)
+    {
+        // 原生视频已持有焦点时，重复调用 WPF Focus 会先把焦点交给父窗口，
+        // 触发 WM_KILLFOCUS 清掉正在按住的 Ctrl / Shift，再点击就会变成普通单击。
+        // 保留真实失焦的释放路径，只避免主键、侧键和双击重复取焦。
+        if (GetFocus() != hwnd)
+        {
+            Focus();
+            SetFocus(hwnd);
+        }
+        SetCapture(hwnd);
+    }
+
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         // 只有小窗边缘才让顶层窗口处理移动或缩放。画面内开始的远程拖动即使经过边缘也不能丢失抬键。
@@ -254,16 +268,12 @@ internal sealed class D3D11VideoHost : HwndHost
         {
             lastCursorX = (short)((long)lParam & 0xFFFF);
             lastCursorY = (short)(((long)lParam >> 16) & 0xFFFF);
-            Focus();
-            SetFocus(hwnd);
-            SetCapture(hwnd);
+            BeginMouseCapture(hwnd);
             mouseButtons |= message is 0x201 or 0x203 ? 1 : message is 0x204 or 0x206 ? 2 : 4;
         }
         if (message is 0x20b or 0x20d)
         {
-            Focus();
-            SetFocus(hwnd);
-            SetCapture(hwnd);
+            BeginMouseCapture(hwnd);
             mouseButtons |= ((long)wParam >> 16) == 1 ? 8 : 16;
         }
         // 正常抬键结束捕获不应释放仍按住的 Ctrl/Shift；意外丢失捕获仍通知上层。

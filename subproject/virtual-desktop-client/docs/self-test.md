@@ -1,5 +1,59 @@
 # 自测
 
+## 2026-12-27 · 独立宿主互通
+
+[宿主验证矩阵](../../virtual-desktop-server/docs/self-test.md) · [连接入口与权限](design/standalone-desktop.md) · [操作步骤](usage.md)
+
+在客户端目录运行 `npm run test:ui`、`npm run test:input`、`npm run test:key-mapping`、`npm run test:video-options` 和 `npm run test:video:startup`。独立桌面的屏幕列表、配置回执、统计与路径切换归入共享会话回归。超时用例应先报告对应的启动阶段，再重试至正常播放。
+
+Windows 的 `npm run test:desktop-window` 使用独立空白用户并明确设置 `VD_ISOLATED_DESKTOP_TEST=1`。可用 `npm run publish:test:desktop-window` 单独生成自包含测试程序。使用实际 XAML 和会话控件，注入两组能力消息，检查 LAN 与公网入口、只读与控制、切屏回执、传输方式、断开返回和恢复已有插件控件。兼容层可指定测试字体 `VD_WINDOWS_TEST_FONT`，无显示环境设置 `VD_SKIP_WINDOW_SHOW=1` 只核对事件和控件状态。
+
+### 本地构建及兼容回归
+
+- 客户端 `npm run package:native` 生成 WPF 版本 `407b323c9d5d`。清单 596 项逐一核对原文件与 ZIP 中解压后的大小及 SHA-256。ZIP 共 88,489,433 字节，SHA-256 为 `211d2a81e447d54f9d10ed9ca99080fa6e6dafb1efc14406a25cc5713547c974`。主程序集与下方隔离窗口测试一致。69 个 DXBC 资源只做文件和容器检查。
+- `npm run build:android` 普通 Debug 构建 0 错误、5 条 Android 旧 API 警告，APK v3 签名通过。包名 `com.aasc.virtualdesktopclient`，31,450,916 字节，SHA-256 为 `2f87fe2e16b642f7bf37b0c5ea0a5b0a534fbbb42d3e4237774e7fa11b0e1dd2`。主程序集包含媒体接收器，无验收包标识或临时连接信息。此包未装到手机，不能作为正式更新包分发。
+- `npm run test:ui` 中退出画中画的一次释放消息曾迟到并计入下次工具切换检查。分别等待进入与退出两次释放后连续两轮通过。每轮包含 16 项独立桌面切屏检查、四种浏览器视口及 WPF 小窗几何检查。未修改浏览器生产代码。
+- `npm run test:native` 的 99 项视频拆封、`test:input` 的 49 项输入几何、`test:video-options` 的 37 项设置及 `test:key-mapping`、`test:media:health`、`test:video:startup`、`test:protocol`、`npm test` 均通过。既有 .NET 6 测试用主版本前滚运行，仍有 NETSDK1138 提示。
+
+### WPF 窗口、工作台与小窗
+
+只在空白测试用户的专用图形桌面运行指针检查。它会实际移动鼠标、按键并切换窗口。需要与 WPF 构建相同的协议程序集。用 PowerShell 在客户端目录执行下列命令，或将发布的整个目录传到隔离环境后执行测试程序。仅做控件检查时去掉第二行。
+
+```powershell
+$env:VD_ISOLATED_DESKTOP_TEST = "1"
+$env:VD_ISOLATED_POINTER_TEST = "1"
+npm run test:desktop-window
+```
+
+测试在启动前检查本地状态，发送输入前核对前台和命中窗口。用终端输出的本次 `pointer-*` 绝对路径替换下方目录，核对窗口实际发出的输入消息。不要选用旧录制数据。
+
+```powershell
+$recording = "C:\test\pointer-本次编号"
+npm run test:input:messages -- "$recording\input.json" "$recording\layout.json"
+```
+
+在无外网路由的独立 Wine 前缀和 Xvnc 中运行 Windows x64 自包含应用。使用测试字体 WenQuanYi Micro Hei 和软件渲染。窗口 46 项通过，真实视频子窗口生成 83 条输入消息，复核四组布局、双击、三键和侧键、双轴滚轮、相对移动、拖出画面后的坐标和抬键，另验小窗组合键、F11 还原及失焦释放。修复前按住 Ctrl 点击时出现多余的 WM_KILLFOCUS。修复后顺序为键按下、主键按下、主键释放、键释放。
+
+测试使用模拟的 1920×1080 画面尺寸和内存连接，核对客户端实际序列化结果。此项没有播放远端视频或控制真实 Windows 主机。物理显示器、硬件解码和不同 DPI 的拖动仍需实机检查。
+
+### Android 真机与独立 X11
+
+Note8（Android 9）在已授权的空闲内屏上两次通过实机验收。使用媒体接收器拆为可选编译单元之前的独立 Debug 包，SHA-256 前缀为 `c42e7488064f`，APK v3 验证通过。宿主仅有一台 800×480 的 Xvnc，运行测试时钟。只授予 `media`，选择画面 640×384、10 fps 上限、650 kbps 和 H.264 实时轨。核对没有输入、剪贴板、系统音频及转发，旋转时保持原会话，收起侧栏释放宽度，展开后恢复，横屏视频与工作台等高。两轮断开均返回「转发」且播放器已释放。
+
+| 按下连接后 | 到首个有效显示回调 | 提交帧 | 有效显示回调 | SurfaceFlinger 呈现时间样本 |
+| --- | ---: | ---: | ---: | ---: |
+| 首次 | 16.44 秒 | 62 | 4 | 未采样 |
+| 重连 | 8.16 秒 | 22 | 7 | 22 |
+
+手机的首个 MediaCodec 回调两次都没有合格的时间值，表中计时包含配对、启动、解码和等候有效回调。回调总数不能直接推算画面帧率。第二轮额外读取本次验收应用独占 SurfaceView 的呈现时间，按时间去重，未清空系统全局记录。测试在局域网完成，未测蜂窝网络。已从宿主移除该指纹并关闭临时监听，卸载独立包后复核不存在、内屏回到桌面且旋转设置未变。
+
+#### 复现步骤
+
+1. 只使用已获准且空闲的 Note8 和本次独立的 Xvnc 测试桌面。用临时数据目录启用 LAN 监听，宿主只给 `--desktop-scopes media --audio false`，关闭 Relay，不登记转发证书。显示器仅运行测试时钟。核对网关指纹与测试网卡地址。
+2. 用 `npm run build:android -- -p:VdTestProfile=true "-p:VdDesktopFixture=<宿主私网IPv4>|<端口>|<网关指纹>"` 构建本轮独立包。检查签名和应用标识 `com.aasc.virtualdesktopclient.validation`，确认设备没有已安装的同名包再安装。正式包没有测试目标或自测入口。
+3. 设置 `VD_IDLE_PHONE` 为获准的 ADB 设备地址。在终端运行 `npm run test:android:desktop -- "$VD_IDLE_PHONE"`。内屏熄灭时仅在用户另行授权后才能将 `VD_WAKE_AUTHORIZED` 设为同一个地址。脚本不解锁，不写系统方向，不向应用之外发送触摸。仅在默认显示启动验收应用。
+4. 核对脚本显示的本轮控制端指纹，在隔离宿主执行 `vd-server desktop-trust add --dir <测试目录> --pin <指纹>`，回到测试终端输入 `continue`。观察真实 H.264 首帧、解码器回调、横屏等高与侧栏收展、竖屏恢复及断开返回「转发」。最后移除该指纹、停止临时宿主、卸载本次安装的独立验收应用并复查。
+
 ## 2026-12-27 · WPF 小窗输入与等比缩放
 
 见[小窗验收任务](task/2026-12-27_WPF小窗输入与等比缩放.md)。本次修改仅涉及 WPF。Android 继续使用系统画中画。

@@ -23,7 +23,20 @@ internal static class OriginalWebSocket
         return certificate.MatchesHostname(uri.Host,allowWildcards:false,allowCommonName:false);
     }
 
-    internal static async Task Upgrade(SslStream stream,IPAddress address,int port,X509Certificate2 certificate,string allowedOrigin,CancellationToken cancel,string? expectedHost=null)
+    internal static Task Upgrade(SslStream stream,IPAddress address,int port,X509Certificate2 certificate,string allowedOrigin,CancellationToken cancel,string? expectedHost=null)
+        => UpgradeCore(stream,"GET /original HTTP/1.1",host=>ValidHost(host,address,port,certificate)&&
+            (expectedHost==null||string.Equals(host,expectedHost,StringComparison.OrdinalIgnoreCase)),allowedOrigin,false,cancel);
+
+#if VD_SERVER
+    // 孤立的手机分享端口只接受 /session，不会进入原协议或桌面鉴权。
+    internal static Task UpgradeMobile(NetworkStream stream,IPEndPoint endpoint,bool viewer,CancellationToken cancel)
+        => UpgradeCore(stream,"GET /session HTTP/1.1",host=>string.Equals(host,endpoint.ToString(),StringComparison.OrdinalIgnoreCase),
+            viewer?"null":"-",viewer,cancel);
+    internal static Task UpgradePanel(NetworkStream stream,IPEndPoint endpoint,CancellationToken cancel)
+        => UpgradeCore(stream,"GET /panel HTTP/1.1",host=>string.Equals(host,endpoint.ToString(),StringComparison.Ordinal),
+            "null",true,cancel);
+#endif
+    private static async Task UpgradeCore(Stream stream,string request,Func<string,bool> validHost,string allowedOrigin,bool requireOrigin,CancellationToken cancel)
     {
         var bytes=new List<byte>(1024);var one=new byte[1];
         while(bytes.Count<8192) {
@@ -36,19 +49,19 @@ internal static class OriginalWebSocket
             if(value>126 || (value<32 && value!=9 && value!=10 && value!=13) || (value==13 && (i+1>=bytes.Count || bytes[i+1]!=10)) || (value==10 && (i==0 || bytes[i-1]!=13)))throw new InvalidDataException("invalid_upgrade");
         }
         string[] lines=Encoding.ASCII.GetString(bytes.ToArray()).Split(new[]{"\r\n"},StringSplitOptions.None);
-        if(lines.Length<3 || lines[0]!="GET /original HTTP/1.1")throw new InvalidDataException("invalid_upgrade");
+        if(lines.Length<3 || lines[0]!=request)throw new InvalidDataException("invalid_upgrade");
         var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(string line in lines.Skip(1)){
             if(line.Length==0)continue;int colon=line.IndexOf(':');
             if(colon<1 || !line.Substring(0,colon).All(c=>char.IsAsciiLetterOrDigit(c) || c=='-') || !headers.TryAdd(line.Substring(0,colon),line.Substring(colon+1).Trim()))throw new InvalidDataException("invalid_upgrade");
         }
-        if(!headers.TryGetValue("Host",out var host) || !ValidHost(host,address,port,certificate) ||
-           (expectedHost!=null && !string.Equals(host,expectedHost,StringComparison.OrdinalIgnoreCase)) ||
+        if(!headers.TryGetValue("Host",out var host) || !validHost(host) ||
            !headers.TryGetValue("Connection",out var connection) || !connection.Split(',').Any(v=>string.Equals(v.Trim(),"upgrade",StringComparison.OrdinalIgnoreCase)) ||
            !headers.TryGetValue("Upgrade",out var upgrade) || !string.Equals(upgrade,"websocket",StringComparison.OrdinalIgnoreCase) ||
            !headers.TryGetValue("Sec-WebSocket-Version",out var version) || version!="13" || !headers.TryGetValue("Sec-WebSocket-Key",out var key) ||
            headers.ContainsKey("Transfer-Encoding") || (headers.TryGetValue("Content-Length",out var length) && length!="0"))throw new InvalidDataException("invalid_upgrade");
-        if(headers.TryGetValue("Origin",out var origin) && (allowedOrigin=="-" || origin!=allowedOrigin))throw new InvalidDataException("origin_rejected");
+        if(headers.TryGetValue("Origin",out var origin) ? allowedOrigin=="-" || origin!=allowedOrigin : requireOrigin)
+            throw new InvalidDataException("origin_rejected");
         byte[] keyBytes=Convert.FromBase64String(key);if(keyBytes.Length!=16 || Convert.ToBase64String(keyBytes)!=key)throw new InvalidDataException("invalid_upgrade");
         string accept=Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
         byte[] response=Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+accept+"\r\n\r\n");

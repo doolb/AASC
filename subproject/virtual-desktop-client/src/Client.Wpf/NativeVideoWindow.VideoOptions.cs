@@ -10,6 +10,7 @@ public partial class NativeVideoWindow
     private readonly VideoOptionsState videoOptions=new();
     private void InitializeVideoOptions()
     {
+        InitializeDesktopDisplays();
         TransportChoice.ItemsSource=VideoTransport.Choices;TransportChoice.SelectedIndex=requestedTransport switch{"webrtc"=>1,"fmp4"=>2,_=>0};
         EncodingSource.ItemsSource=VideoOptions.Sources;EncodingResolution.ItemsSource=VideoOptions.Resolutions;EncodingBandwidth.ItemsSource=VideoOptions.Bandwidths;
         RenderVideoOptions();

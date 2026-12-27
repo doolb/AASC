@@ -83,7 +83,12 @@ public partial class NativeVideoWindow
         Card("memory",Ratio("memoryUsedBytes","memoryTotalBytes"),Memory("memory"));
         Card("gpu",Number("gpuPercent"),Text("gpuName")+" · "+Format(Number("gpuPowerWatts")," W"));
         Card("vram",Ratio("gpuMemoryUsedBytes","gpuMemoryTotalBytes"),Memory("gpuMemory"));
-        HostMetrics.Text=$"CPU {Format(Number("cpuPercent")," %")} · 前台 {Text("foregroundApp")}\n{Format(Number("foregroundFps")," FPS")} · {Text("fpsStatus")}";
+        string rate=Number("videoFps") is double fps
+            ? $"视频 {Format(fps," FPS")} · {Format(Number("videoKbps")," kbps")}"
+            : $"{Format(Number("foregroundFps")," FPS")} · {Text("fpsStatus")}";
+        string foreground=Number("videoFps")!=null&&Number("foregroundFps")!=null
+            ? $"{Text("foregroundApp")} {Format(Number("foregroundFps")," FPS")}" : Text("foregroundApp");
+        HostMetrics.Text=$"CPU {Format(Number("cpuPercent")," %")} · 前台 {foreground}\n{rate}";
     }
     private void GamepadSlotChanged(object sender,SelectionChangedEventArgs e)
     {
@@ -154,7 +159,7 @@ public partial class NativeVideoWindow
                     textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
                     clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
                     clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");
-                    clipboardFilesSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardFiles");
+                    SetClipboardFileCapabilities(message);
                     if(auxPlugin?.Files is {Enabled:true} auxFiles)BindFiles(auxFiles);
                     publicSnapshotSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"snapshot");
                     if(publicSnapshotSupported){
@@ -217,8 +222,8 @@ public partial class NativeVideoWindow
         PullClipboardButton.IsEnabled=PushClipboardButton.IsEnabled=SyncClipboardToggle.IsEnabled=clipboardSupported;
         if(PullClipboardImageButton!=null)PullClipboardImageButton.IsEnabled=clipboardImageSupported;
         if(PushClipboardImageButton!=null)PushClipboardImageButton.IsEnabled=clipboardImageSupported;
-        if(PullClipboardFilesButton!=null)PullClipboardFilesButton.IsEnabled=clipboardFilesSupported;
-        if(PushClipboardFilesButton!=null)PushClipboardFilesButton.IsEnabled=clipboardFilesSupported;
+        if(PullClipboardFilesButton!=null)PullClipboardFilesButton.IsEnabled=clipboardFileRead;
+        if(PushClipboardFilesButton!=null)PushClipboardFilesButton.IsEnabled=clipboardFileWrite;
         if(!textInputSupported&&!clipboardSupported)
             ClipboardStatus.Text=session==null?"等待连接宿主文本与剪贴板能力":(session.Direct?"等待辅助插件认证…":"当前宿主版本不支持中文与剪贴板");
         else ClipboardStatus.Text=clipboardFilesSupported?"中文输入、图文及 <32 MiB 文件剪贴板已就绪":clipboardImageSupported?"中文输入、文本与图片剪贴板已就绪":"中文输入转发与剪贴板已就绪";

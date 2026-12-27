@@ -64,11 +64,13 @@ public partial class NativeVideoWindow
             bool ready = PublicHostList.Ready(host);
             Button connect = ActionButton("连接", "publicConnectHost", PublicConnectHostClick);
             connect.IsEnabled = ready;
+            Button? desktop = ready ? ActionButton("独立桌面", "publicStandaloneDesktop", PublicDesktopClick) : null;
+            if (desktop != null) desktop.ToolTip = "连接 Linux 或 Windows 上启用了桌面的 vd-server";
             Button? forward = ready ? ActionButton("仅转发", "publicForwardOnly", PublicForwardOnlyClick) : null;
             if (forward != null) forward.ToolTip = "仅端口转发，不启动音视频";
             Button remove = ActionButton("删除公网电脑", "publicRemoveHost", PublicRemoveHostClick);
             Border card = DirectoryCard(host.Name, PublicHostList.Summary(host), PublicHostList.State(host), ready,
-                host.Display + "\n设备 ID · " + host.Id, connect, forward, remove);
+                host.Display + "\n设备 ID · " + host.Id, connect, forward, remove, desktop: desktop);
             card.Margin = new Thickness(0);
             item.Content = card;
             AutomationProperties.SetName(item, host.Name);

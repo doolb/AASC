@@ -55,7 +55,7 @@ public sealed partial class UnifiedActivity
         // 验证实际内容，避免只验证外层页签而漏掉空白页。切走再返回时保留未提交的端口。
         CardPress(navigation,"转发");
         RequireTest(forwardPage.View.IsShown&&pageButtons[ClientPage.Forward].Selected&&!publicRelayPage.IsShown);
-        RequireTest(CardAction(forwardPage.View,"连接局域网").Enabled);
+        RequireTest(CardAction(forwardPage.View,"仅转发").Enabled && CardAction(forwardPage.View,"独立桌面").Enabled);
         EditText gatewayPort=CardViews<EditText>(forwardPage.View).Single(input=>input.Hint=="网关端口");
         gatewayPort.Text="38962";
         CardPress(navigation,"设备");

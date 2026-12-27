@@ -5,7 +5,7 @@ namespace VirtualDesktop.Server.Config;
 
 /// <summary>
 /// 以已打开的专用目录为锚点。逐层禁止跟随链接，检查已打开的文件本身，
-/// 避免“先按路径判断、再按路径读取”之间替换链接。只支持 Linux glibc x64 / arm64。
+/// 避免“先按路径判断、再按路径读取”之间替换链接。Windows 使用独立的 ACL 与句柄实现。
 /// </summary>
 internal sealed class PrivateDirectory : IDisposable
 {
@@ -15,6 +15,7 @@ internal sealed class PrivateDirectory : IDisposable
     private static readonly int DirectoryFlag = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 1 << 14 : 1 << 16;
     private static readonly int NoFollow = DirectoryFlag << 1;
     private readonly SafeFileHandle root;
+    private readonly WindowsPrivateDirectory? windows;
     internal string FullPath { get; }
     private int Descriptor => (int)root.DangerousGetHandle();
 
@@ -40,6 +41,13 @@ internal sealed class PrivateDirectory : IDisposable
 
     internal PrivateDirectory(string path, bool create = false)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            FullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            windows = new WindowsPrivateDirectory(FullPath, create);
+            root = new SafeFileHandle();
+            return;
+        }
         if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
             throw new PlatformNotSupportedException();
         FullPath = Path.GetFullPath(path);
@@ -115,14 +123,34 @@ internal sealed class PrivateDirectory : IDisposable
 
     internal static byte[] ImportPublicKey(string path)
     {
+        if (OperatingSystem.IsWindows()) return WindowsPrivateDirectory.ImportPublicKey(path);
         string source = Path.GetFullPath(path);
         using SafeFileHandle parent = Walk(Path.GetDirectoryName(source)!, false);
         using SafeFileHandle file = Open((int)parent.DangerousGetHandle(), Path.GetFileName(source), external: true)!;
         return ReadBounded(file, 16384);
     }
 
+    // 只读快照沿用配置导入时逐级拒绝符号链接的检查，不会按客户端发送的字符串打开宿主文件。
+    internal static FileStream OpenSnapshot(string path)
+    {
+        if (OperatingSystem.IsWindows()) return WindowsPrivateDirectory.OpenSnapshot(path);
+        using SafeFileHandle parent = Walk(Path.GetDirectoryName(path)!, false);
+        SafeFileHandle file = Open((int)parent.DangerousGetHandle(), Path.GetFileName(path), external: true)!;
+        try { return new FileStream(file, FileAccess.Read); }
+        catch { file.Dispose(); throw; }
+    }
+
+    internal void DeleteTemporaryFile(string name)
+    {
+        if (OperatingSystem.IsWindows()) { windows!.DeleteTemporaryFile(name); return; }
+        Check(root, directory: true);
+        using SafeFileHandle? file = Open(Descriptor, name, optional: true);
+        if (file != null && unlinkat(Descriptor, name, 0) != 0) throw new IOException("cleanup_failed");
+    }
+
     internal byte[]? TryRead(string name, int limit = 65536)
     {
+        if (OperatingSystem.IsWindows()) return windows!.TryRead(name, limit);
         Check(root, directory: true);
         using SafeFileHandle? file = Open(Descriptor, name, optional: true);
         return file == null ? null : ReadBounded(file, limit);
@@ -133,6 +161,7 @@ internal sealed class PrivateDirectory : IDisposable
 
     internal void Write(string name, ReadOnlySpan<byte> bytes)
     {
+        if (OperatingSystem.IsWindows()) { windows!.Write(name, bytes); return; }
         Check(root, directory: true);
         using SafeFileHandle? previous = Open(Descriptor, name, optional: true);
         string temporary = ".write-" + Guid.NewGuid().ToString("N");
@@ -149,6 +178,7 @@ internal sealed class PrivateDirectory : IDisposable
     // 锁文件本身不参与替换，进程被强制结束时内核自动释放持有的锁。
     internal SafeFileHandle? TryLock(string name)
     {
+        if (OperatingSystem.IsWindows()) return windows!.TryLock(name);
         SafeFileHandle file = Open(Descriptor, name, 2 | Create)!;
         if (flock(file, 2 | 4) == 0) return file;
         int error = Marshal.GetLastPInvokeError();
@@ -158,5 +188,9 @@ internal sealed class PrivateDirectory : IDisposable
     }
 
     internal SafeFileHandle Lock(string name) => TryLock(name) ?? throw new InvalidOperationException("directory_busy");
-    public void Dispose() => root.Dispose();
+    public void Dispose()
+    {
+        if (OperatingSystem.IsWindows()) windows!.Dispose();
+        root.Dispose();
+    }
 }

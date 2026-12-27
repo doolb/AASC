@@ -76,6 +76,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             id.All(c=>c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-');
         private static byte[] Read(string path)
         {
+#if VD_SERVER
+            using VirtualDesktop.Server.Config.PrivateDirectory parent=new(Path.GetDirectoryName(path)!);
+            return parent.TryRead(Path.GetFileName(path))??Array.Empty<byte>();
+#else
             try{
                 if((File.GetAttributes(path)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0)throw new ShortcutFailure("shortcut_config");
                 using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
@@ -83,6 +87,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 using var memory=new MemoryStream();
                 stream.CopyTo(memory);return memory.ToArray();
             }catch(FileNotFoundException){return Array.Empty<byte>();}
+#endif
         }
         private static bool Check(ShortcutTarget item)
         {
@@ -95,10 +100,18 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
             return item.Kind=="app"&&item.Mac==null&&item.Digest?.Length==64&&item.Digest.All(Uri.IsHexDigit)&&
                 !string.IsNullOrWhiteSpace(item.Executable)&&item.Executable!.Length<=240&&
+#if VD_SERVER
+                (OperatingSystem.IsLinux()?Path.IsPathFullyQualified(item.Executable):item.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase));
+#else
                 item.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase);
+#endif
         }
         private static void Save(string path,string[] selected)
         {
+#if VD_SERVER
+            using VirtualDesktop.Server.Config.PrivateDirectory parent=new(Path.GetDirectoryName(path)!);
+            parent.Write(Path.GetFileName(path),System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(selected));
+#else
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
@@ -107,6 +120,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 }
                 if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
             }finally{if(File.Exists(temp))File.Delete(temp);}
+#endif
         }
         private string Revision(byte[] source,string[] selected,string identity)
         {
@@ -117,6 +131,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
         private static bool CanLaunch()
         {
+#if VD_SERVER
+            if(OperatingSystem.IsLinux())return VirtualDesktop.Server.Platform.LinuxDesktopActions.CanLaunch;
+#endif
 #if NETFRAMEWORK
             if(Environment.OSVersion.Platform!=PlatformID.Win32NT||!Environment.UserInteractive)return false;
 #else
@@ -129,6 +146,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private static void RunApplication(ShortcutTarget item,Func<bool> current)
         {
             if(!CanLaunch())throw new ShortcutFailure("shortcut_platform");
+#if VD_SERVER
+            if(OperatingSystem.IsLinux()){VirtualDesktop.Server.Platform.LinuxDesktopActions.Launch(item,current);return;}
+#endif
             string path=item.Executable!;
             if(path.Length<7||path[1]!=':'||path[2]!='\\'||!char.IsLetter(path[0])||path.IndexOf(':',2)>=0||
                 Path.GetFullPath(path)!=path||new DriveInfo(path.Substring(0,3)).DriveType!=DriveType.Fixed)

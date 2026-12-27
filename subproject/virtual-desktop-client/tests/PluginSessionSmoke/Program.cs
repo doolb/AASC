@@ -9,6 +9,7 @@ using VirtualDesktopClient.Media;
 if(args.Length==0 || args.SequenceEqual(new[]{"--navigation"})){
     NavigationChecks.Run();
     SmallWindowChecks.Run();
+    await DesktopScreenChecks.RunAsync();
     if(args.Length!=0)return;
 }
 

@@ -3,13 +3,13 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Aasc.Streamer.Plugin.Sdk;
-#if NETFRAMEWORK
+#if NETFRAMEWORK || VD_SERVER
 using System.ServiceModel;
 #endif
 
 namespace Aasc.Streamer.Plugin.Host
 {
-#if NETFRAMEWORK
+#if NETFRAMEWORK || VD_SERVER
     [ServiceContract(Name="IVirtualMonitor", Namespace="http://tempuri.org/")]
     internal interface IVendorVirtualMonitor
     {
@@ -27,7 +27,7 @@ namespace Aasc.Streamer.Plugin.Host
     {
         public bool Supported {
             get {
-#if NETFRAMEWORK
+#if NETFRAMEWORK || VD_SERVER
                 return Environment.OSVersion.Platform == PlatformID.Win32NT;
 #else
                 return false;
@@ -48,7 +48,10 @@ namespace Aasc.Streamer.Plugin.Host
         public void SetMode(VirtualMonitorOutput output, int width, int height) => DisplayTopology.SetMode(output, width, height);
         public void EnsureService()
         {
-#if NETFRAMEWORK
+#if VD_SERVER
+            // 独立宿主只使用当前交互会话已有的显示端点，不负责拉起原厂 Streamer 或后台服务。
+            if (!Environment.UserInteractive || !ServiceReady) throw new InvalidOperationException("vendor_service_unavailable");
+#elif NETFRAMEWORK
             using (var self = Process.GetCurrentProcess())
                 if (self.SessionId == 0) throw new InvalidOperationException("interactive_session_required");
             if (ServiceReady) return;
@@ -63,7 +66,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
         public void Add()
         {
-#if NETFRAMEWORK
+#if NETFRAMEWORK || VD_SERVER
             if (!Call<IVendorVirtualMonitor, bool>("IVirtualMonitor", channel => channel.Add())) throw new InvalidOperationException("vendor_add_rejected");
 #else
             throw new NotSupportedException("unsupported");
@@ -71,15 +74,18 @@ namespace Aasc.Streamer.Plugin.Host
         }
         public void Remove()
         {
-#if NETFRAMEWORK
+#if NETFRAMEWORK || VD_SERVER
             if (!Call<IVendorVirtualMonitor, bool>("IVirtualMonitor", channel => channel.Remove())) throw new InvalidOperationException("vendor_remove_rejected");
 #else
             throw new NotSupportedException("unsupported");
 #endif
         }
-#if NETFRAMEWORK
+#if NETFRAMEWORK || VD_SERVER
         private static TResult Call<T, TResult>(string endpoint, Func<T, TResult> action) where T : class
         {
+#if VD_SERVER
+            if (!OperatingSystem.IsWindows() || !Environment.UserInteractive) throw new NotSupportedException("unsupported");
+#endif
             var binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.None) {
                 OpenTimeout = TimeSpan.FromSeconds(3), SendTimeout = TimeSpan.FromSeconds(5), CloseTimeout = TimeSpan.FromSeconds(1)
             };

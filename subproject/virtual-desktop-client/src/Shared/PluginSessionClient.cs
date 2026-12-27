@@ -6,9 +6,11 @@ using System.Text.Json;
 namespace VirtualDesktopClient.Shared;
 
 /// <summary>直接使用插件 v2 会话；不加载原厂客户端程序集，也不启动外部解码进程。</summary>
-internal sealed class PluginSessionClient : IAsyncDisposable
+internal sealed partial class PluginSessionClient : IAsyncDisposable
 {
-    private readonly ClientWebSocket socket = new();
+    private WebSocket socket = new ClientWebSocket();
+    private IAsyncDisposable? transport = null;
+    private readonly object transportGate = new();
     private readonly SemaphoreSlim send = new(1,1);
     private readonly CancellationTokenSource stop = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -27,7 +29,8 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     public Action<Exception>? Failed { get; set; }
     // 握手成功不会因收到关闭帧而撤销。连接已关闭时，旧界面只能清理本地控件。
     internal bool Ready=>ready.Task.IsCompletedSuccessfully&&!stop.IsCancellationRequested&&socket.State==WebSocketState.Open;
-    public long BytesReceived { get; private set; }
+    private long bytesReceived;
+    public long BytesReceived => Interlocked.Read(ref bytesReceived);
     internal FileTransferClient? Files {get;private set;}
     private int disposing;
     private readonly ConcurrentDictionary<string,TaskCompletionSource> barriers=new();
@@ -39,7 +42,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         Status?.Invoke("正在建立插件连接…");
-        try{await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
+        try{await ((ClientWebSocket)socket).ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
         catch(OperationCanceledException)when(!stop.IsCancellationRequested){throw new TimeoutException("连接插件端口超时");}
         Status?.Invoke("已连接插件端口，正在等待认证…");
         pump=ReceiveAsync();
@@ -49,6 +52,11 @@ internal sealed class PluginSessionClient : IAsyncDisposable
             await ready.Task.WaitAsync(TimeSpan.FromSeconds(35),stop.Token);
         }catch(TimeoutException){throw new TimeoutException(waiting.Task.IsCompleted?"宿主未及时确认，请重新申请":"等待插件认证结果超时");}
         if(startVideo)await SendAsync(new { type="video.start" });
+        StartHeartbeat();
+    }
+
+    private void StartHeartbeat()
+    {
         heartbeat=Task.Run(async()=>{
             try {
                 while(Ready){
@@ -67,7 +75,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         Status?.Invoke("正在建立插件连接并申请挑战…");
-        try{await socket.ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
+        try{await ((ClientWebSocket)socket).ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
         catch(OperationCanceledException)when(!stop.IsCancellationRequested){throw new TimeoutException("连接插件端口超时");}
         pump=ReceiveAsync();
         await SendAsync(new{type="session.challenge",protocol=2});
@@ -81,16 +89,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
             await ready.Task.WaitAsync(TimeSpan.FromSeconds(35),stop.Token);
         }catch(TimeoutException){throw new TimeoutException(waiting.Task.IsCompleted?"宿主未及时确认，请重新申请":"等待插件认证结果超时");}
         if(startVideo)await SendAsync(new{type="video.start"});
-        heartbeat=Task.Run(async()=>{
-            try{
-                while(Ready){
-                    await Task.Delay(5000,stop.Token);
-                    if(Ready)await SendAsync(new{type="session.ping"});
-                }
-            }
-            catch(OperationCanceledException){}
-            catch(Exception ex){if(!stop.IsCancellationRequested&&ready.Task.IsCompletedSuccessfully)Failed?.Invoke(ex);}
-        });
+        StartHeartbeat();
     }
 
     public async Task SendAsync(object value)
@@ -121,12 +120,15 @@ internal sealed class PluginSessionClient : IAsyncDisposable
     public async Task StopMediaAsync()
     {
         // 服务端串行处理停止与心跳；回执到达后，前序媒体租约已经释放。
+        StopDesktopMedia();
         await SendAsync(new{type="video.stop"});await SendAsync(new{type="audio.stop"});
         string id="native-sync-"+Guid.NewGuid().ToString("N");var barrier=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);barriers[id]=barrier;
         try{await SendAsync(new{type="session.ping",id});await barrier.Task.WaitAsync(TimeSpan.FromSeconds(12),stop.Token);}
         finally{barriers.TryRemove(id,out _);}
     }
 
+    partial void DecodeDesktopAudio(ReadOnlyMemory<byte> payload);
+    partial void StopDesktopMedia();
     private async Task ReceiveAsync()
     {
         var buffer=new byte[65536];
@@ -139,11 +141,11 @@ internal sealed class PluginSessionClient : IAsyncDisposable
                     if(message.Length+part.Count>32*1024*1024)throw new InvalidDataException("插件消息过大");
                     message.Write(buffer,0,part.Count);
                 }while(!part.EndOfMessage);
-                var bytes=message.ToArray();BytesReceived+=bytes.Length;
+                var bytes=message.ToArray();Interlocked.Add(ref bytesReceived,bytes.Length);
                 if(part.MessageType==WebSocketMessageType.Binary) {
                     if(bytes.Length<1||!ready.Task.IsCompletedSuccessfully)continue;
                     var payload=bytes.AsMemory(1);
-                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break;case 4:ClipboardImage?.Invoke(payload);break; }
+                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break;case 4:ClipboardImage?.Invoke(payload);break;case 5:DecodeDesktopAudio(payload);break; }
                     continue;
                 }
                 using var json=JsonDocument.Parse(bytes);var root=json.RootElement;
@@ -181,6 +183,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
                     case "session.pong":if(root.TryGetProperty("id",out var id)&&id.GetString() is {} key&&barriers.TryRemove(key,out var barrier))barrier.TrySetResult();break;
                     case "session.ready":ready.TrySetResult();break;
                     case "session.error":throw new IOException(root.GetProperty("error").GetString() switch{
+                        "monitor_busy"=>"宿主正在使用临时副屏，请在该会话结束后重试",
                         "assistance_release_failed"=>"旧连接未能释放操作，本次接管已拒绝",
                         "assistance_offline"=>"宿主未开启协助或接待页已离开前台",
                         "assistance_denied"=>"宿主拒绝了本次协助申请","assistance_timeout"=>"协助确认超时，请重新申请",
@@ -207,7 +210,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if(Interlocked.Exchange(ref disposing,1)!=0)return;
+        lock(transportGate) { if(Interlocked.Exchange(ref disposing,1)!=0)return; }
         Files?.Stop();
         try {
             using var timeout=new CancellationTokenSource(1500);
@@ -220,6 +223,7 @@ internal sealed class PluginSessionClient : IAsyncDisposable
         stop.Cancel();socket.Abort();
         if(pump!=null)try{await pump;}catch(Exception){}
         if(heartbeat!=null)try{await heartbeat;}catch(Exception){}
+        if(transport!=null)await transport.DisposeAsync();
         socket.Dispose();send.Dispose();stop.Dispose();
     }
 }

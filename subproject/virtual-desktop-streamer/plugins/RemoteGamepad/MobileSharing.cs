@@ -8,7 +8,11 @@ using System.Threading.Tasks;
 
 namespace Aasc.Streamer.Plugin.RemoteGamepad
 {
+#if VD_SERVER
+    internal sealed partial class MobileShareRoom
+#else
     public sealed partial class RemoteGamepadPlugin
+#endif
     {
         // 接收一台手机的主动分享。插件只持有一次性匹配摘要和密文，不拿接收浏览器生成的邀请原文。
         private readonly object mobileGate=new object();
@@ -61,14 +65,22 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }catch(Exception){LeaveMobile(slot.Viewer,slot);}
         }
         // 所有写入使用同一 WebSocket 的发送锁，退出时按 id 关联，旧连接不能覆盖新邀请。
+#if VD_SERVER
+        private async Task MobileCommandAsync(WebSocket socket,SemaphoreSlim send,RemoteRequest request,CancellationToken token)
+#else
         private async Task MobileCommandAsync(AssistedPeer participant,WebSocket socket,SemaphoreSlim send,RemoteRequest request,CancellationToken token)
+#endif
         {
             string? error=null;
             var reply=new RemoteReply{Type="mobile.current",Id=request.Id};
             MobileSlot? start=null,ending=null,pulse=null;
             lock(mobileGate){
                 var slot=mobile;
+#if VD_SERVER
+                if(!MobileHex(request.Id,32)||token.IsCancellationRequested)error="access_denied";
+#else
                 if(!participant.Host||participant.Closing||!MobileHex(request.Id,32))error="access_denied";
+#endif
                 else if(request.Type=="mobile.invite"){
                     if(slot!=null)error="mobile_busy";
                     else if(!MobileHex(request.Data,64))error="mobile_invalid";

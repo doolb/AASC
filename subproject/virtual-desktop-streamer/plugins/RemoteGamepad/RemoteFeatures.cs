@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 
 namespace Aasc.Streamer.Plugin.RemoteGamepad
 {
+#if !VD_SERVER
     [DataContract]
     public sealed class RemoteOptions
     {
@@ -148,6 +149,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
     }
 
+#endif
     /// <summary>重连、配置关闭和卸载都取消倒计时；睡眠执行器可替换用于测试。</summary>
     public sealed class SleepCoordinator : IDisposable
     {
@@ -203,6 +205,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DllImport("powrprof.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.U1)] private static extern bool SetSuspendState([MarshalAs(UnmanagedType.U1)] bool hibernate, [MarshalAs(UnmanagedType.U1)] bool force, [MarshalAs(UnmanagedType.U1)] bool disableWake);
     }
 
+#if !VD_SERVER
     /// <summary>受管子进程包装：Windows 下通过 PROC_THREAD_ATTRIBUTE_HANDLE_LIST 仅继承标准流管道，杜绝继承宿主 38850 等 Socket 句柄。</summary>
     internal sealed class WorkerProcess : IDisposable
     {
@@ -462,4 +465,5 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
     }
+#endif
 }

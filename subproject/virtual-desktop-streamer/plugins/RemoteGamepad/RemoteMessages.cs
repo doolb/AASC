@@ -17,6 +17,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     [DataContract]
     public sealed class RemoteRequest
     {
+#if VD_SERVER
+        [DataMember(Name="desktopAudio",EmitDefaultValue=false)] public string? DesktopAudio {get;set;}
+        [DataMember(Name="desktopRtp",EmitDefaultValue=false)] public bool DesktopRtp {get;set;}
+#endif
         [DataMember(Name="contacts",EmitDefaultValue=false)] public int[]? Contacts {get;set;}
         [DataMember(Name="tabletStream",EmitDefaultValue=false)] public string? TabletStream {get;set;}
         [DataMember(Name="inkRoom",EmitDefaultValue=false)] public string? InkRoom {get;set;}

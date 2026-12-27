@@ -21,6 +21,17 @@ internal static partial class Suite
 
     public static async Task Main(string[] args)
     {
+        if (args is ["--media"])
+        {
+            await ConversionTestsAsync();
+            return;
+        }
+        if (args is ["--windows" or "--windows-files"])
+        {
+            if (!OperatingSystem.IsWindows() || !IPAddress.IsLoopback(Lan)) throw new PlatformNotSupportedException("需要 Windows 和回环地址");
+            await WindowsTestsAsync(args[0] == "--windows-files");
+            return;
+        }
         if (!OperatingSystem.IsLinux() || !ServerConfig.Local(Lan) || !OriginalNetwork.Assigned(Lan))
             throw new InvalidOperationException("测试需在 Linux 及已启用的私网或回环地址上运行");
         using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(args.Contains("--load") ? 60 : args.Contains("--warmup") ? 12 : 6));
@@ -28,6 +39,21 @@ internal static partial class Suite
         try
         {
             PolicyTests(root);
+            if (args is ["--panel"])
+            {
+                await PanelTestsAsync(root, deadline.Token);
+                return;
+            }
+            if (args is ["--mobile"])
+            {
+                await MobileTestsAsync(root, deadline.Token);
+                return;
+            }
+            if (args is ["--desktop"] or ["--desktop", "--binary", _] or ["--desktop", "--binary", _, "--warmup"])
+            {
+                await DesktopTestsAsync(root, deadline.Token, args.Length > 1 ? Path.GetFullPath(args[2]) : null, args.Length == 4);
+                return;
+            }
             if (args is ["--binary", string path, ..] && (args.Length == 2 || args is [_, _, "--warmup"]))
             {
                 await PublishedAsync(root, Path.GetFullPath(path), args.Length == 3, deadline.Token);
@@ -113,6 +139,21 @@ internal static partial class Suite
         Reject(() => Offer(header + external + data), "会话层外部 ICE");
         Reject(() => Offer(header + data + external), "媒体层外部 ICE");
         Reject(() => Offer(header + data + "m=audio 9 RTP/AVP 0\r\n"), "非数据通道媒体");
+        const string audio = "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=recvonly\r\n";
+        const string video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\na=recvonly\r\n";
+        static void Rtp(string sdp) => ForwardOnlySession.ValidateOffer(JsonSerializer.Serialize(new { type = "offer", sdp }), true, true);
+        Rtp(header + video + audio + data);
+        Reject(() => Offer(header + video + audio + data), "仅转发不得申请媒体轨");
+        Reject(() => Rtp(header + data + video + external + audio), "实时轨中的外部候选");
+        Reject(() => Rtp(header + data + video.Replace("recvonly", "sendonly") + audio), "独立宿主拒绝客户端推流");
+        Reject(() => Rtp(header + data + video + video), "重复视频轨");
+        Reject(() => Rtp(header + data.Replace("UDP/DTLS/SCTP", "SCTP") + video + audio), "数据轨传输约束");
+        Reject(() => Rtp(header + data + video.Replace("recvonly", "sendrecv") + audio), "拒绝双向视频轨");
+        Reject(() => Rtp(header + data + video.Replace("UDP/TLS/RTP/SAVPF", "RTP/AVP") + audio), "拒绝明文 RTP");
+        Reject(() => Rtp(header + data + video.Replace("H264", "VP8") + audio), "不支持的实时视频编码");
+        Reject(() => Rtp(header + data + video + audio.Replace("48000/2", "8000/1")), "错误音频时钟与声道");
+        Reject(() => Rtp(header + data + video + audio.Replace("opus/48000/2", "telephone-event/8000")), "电话事件不能代替声音");
+        Rtp(header + data + video + audio.Replace("SAVPF 111", "SAVP 111 101") + "a=rtpmap:101 telephone-event/8000\r\n");
         Reject(() => (basic with { Relay = new() { Enabled = true } }).Validate(enrolling: true), "回环入口冲突");
         Reject(() => (basic with { Relay = new() { Stun = "invalid" } }).Validate(enrolling: true), "非法 STUN");
 

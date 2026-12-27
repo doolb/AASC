@@ -10,6 +10,11 @@ public partial class NativeVideoWindow
     private long? lastRouteChange,lastTunnelChange;
     private async void SwitchTunnelClick(object sender,RoutedEventArgs e)
     {
+        if (session is PluginRemoteSession { DesktopSwitch: { } plan } desktop)
+        {
+            await SwitchDesktopRouteAsync(desktop, plan);
+            return;
+        }
         if(session is not DirectRemoteSession current||!current.Switchable||connecting||disconnecting||closing)return;
         if(lastTunnelChange is {} stamp&&Environment.TickCount64-stamp<10000){TunnelRouteNote.Text="请至少间隔 10 秒后再切换";return;}
         string target=current.ViaTurn?"直达，不再自动回退":"授权 TURN 中转，可能产生额外流量";
@@ -26,6 +31,38 @@ public partial class NativeVideoWindow
         finally{
             if(session==null&&!closing&&!closed)ReturnFromSession();
             SwitchTunnel.IsEnabled=true;
+        }
+    }
+    private async Task SwitchDesktopRouteAsync(PluginRemoteSession current, DesktopRoutePlan plan)
+    {
+        if (connecting || disconnecting || mediaPending || closing || !sessionReady) return;
+        if (lastTunnelChange is { } stamp && Environment.TickCount64 - stamp < 10000)
+        {
+            TunnelRouteNote.Text = "请至少间隔 10 秒后再切换";
+            return;
+        }
+        if (securityClient is { ArmOn: true } or { Busy: true } or { FinalNotice: not null })
+        {
+            TunnelRouteNote.Text = "请先完成工作站操作并取消断开锁屏";
+            return;
+        }
+        ReleaseInput();
+        if (MessageBox.Show(this, plan.Confirmation, "切换独立桌面路径", MessageBoxButton.OKCancel,
+            MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK || session != current ||
+            current.DesktopSwitch != plan || securityClient is { ArmOn: true } or { Busy: true } or { FinalNotice: not null }) return;
+        SwitchTunnel.IsEnabled = false;
+        try
+        {
+            lastTunnelChange = Environment.TickCount64;
+            await DisconnectAsync("正在切换独立桌面路径…", switchingRoute: true);
+            if (!closing && !closed && IsActive && session == null && pages.Current == ClientPage.Workspace)
+                await ConnectAsync(desktop: plan);
+        }
+        catch (Exception error) { Status.Text = "无法切换路径。" + error.Message; }
+        finally
+        {
+            if (session == null && !closing && !closed) ReturnFromSession();
+            SwitchTunnel.IsEnabled = true;
         }
     }
     // 普通直达也有接收统计，不能跟随仅获 TURN 权限时才出现的选路面板一起隐藏。

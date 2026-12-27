@@ -38,6 +38,7 @@ internal sealed record ServerConfig
     public int GatewayPort { get; init; } = 38961;
     public int MaxSessions { get; init; } = 2;
     public ForwardPolicyOptions ForwardPolicy { get; init; } = new();
+    public DesktopOptions Desktop { get; init; } = new();
 
     // 配置错误不得静默退回宽松策略。拒绝拼错或重复字段，尤其是目标名单。
     internal static readonly JsonSerializerOptions Json = new()
@@ -81,6 +82,7 @@ internal sealed record ServerConfig
 
     internal void Validate(bool enrolling = false)
     {
+        Desktop.Validate();
         if (Version != 1 || MaxSessions is < 1 or > 4 || GatewayPort is < 1024 or > 65535 ||
             GatewayName.Length is < 1 or > 128 || Uri.CheckHostName(GatewayName) != UriHostNameType.Dns ||
             !GatewayName.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-'))
@@ -112,10 +114,12 @@ internal sealed record ServerConfig
             throw new InvalidDataException("invalid_stun");
     }
 
-    internal bool Trusted(ReadOnlySpan<byte> hash)
+    internal bool Trusted(ReadOnlySpan<byte> hash) => MatchesPin(Lan.AllowedControllerPins, hash);
+
+    internal static bool MatchesPin(string[] pins, ReadOnlySpan<byte> hash)
     {
         bool accepted = false;
-        foreach (string pin in Lan.AllowedControllerPins)
+        foreach (string pin in pins)
             accepted |= CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(NormalizePin(pin)));
         return accepted;
     }

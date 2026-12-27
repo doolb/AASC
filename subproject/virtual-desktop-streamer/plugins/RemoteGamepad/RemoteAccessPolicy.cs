@@ -31,6 +31,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="profiles",IsRequired=true)] public RemoteAccessProfile[] Profiles {get;set;}=Array.Empty<RemoteAccessProfile>();
         internal static readonly string[] Scopes={"media","input","input.touch","clipboard","telemetry","display","settings","power","files.read","files.write","port.forward","apps","wake","media.turn","annotate","workstation.lock","audio.mute"};
 
+#if !VD_SERVER
         private static string Hash(string token)
         {
             using var sha=SHA256.Create();
@@ -94,6 +95,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             bool account=!loopback&&!string.IsNullOrWhiteSpace(supplied)&&checkAccount(supplied);
             return loopback?RemoteAccess.Local:account?RemoteAccess.Account:null;
         }
+#endif
     }
 
     /// <summary>每个会话固定自己的权限快照。媒体和输入是独立授权，原协议、改令牌均不接受委派。</summary>
@@ -164,8 +166,23 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
 
+#if VD_SERVER
+        // 独立宿主没有插件的策略文件。每次文件分块仍须复查本连接的 mTLS 授权与 watch 生命期。
+        private Func<bool>? desktopCurrent;
+        internal static RemoteAccess FromDesktop(string controllerId,string[] scopes,Func<bool> current,bool requireConsent=false)
+        {
+            if(controllerId.Length!=64||!controllerId.All(Uri.IsHexDigit))throw new InvalidDataException("invalid_controller");
+            RemoteAccess access=FromRelayGrant(controllerId,scopes,long.MaxValue,requireConsent);
+            access.Profile!.Id="vd-"+controllerId.Substring(0,40).ToLowerInvariant();
+            access.desktopCurrent=current;
+            return access;
+        }
+#endif
         internal bool Current(string directory)
         {
+#if VD_SERVER
+            return desktopCurrent!=null&&desktopCurrent();
+#else
             if(Admin)return true;
             if(RelayControllerId!=null)
                 return !Expired&&Profile!=null&&RelayPluginGrant.StillAllowed(directory,RelayControllerId,Profile.Allow,Profile.RequireConsent,DynamicRelayGrant);
@@ -174,6 +191,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             var stored=policy?.Profiles.SingleOrDefault(p=>p.Id==Profile.Id);
             return !Expired&&stored!=null&&stored.TokenHash==Profile.TokenHash&&stored.ExpiresAt==Profile.ExpiresAt&&
                 stored.RequireConsent==Profile.RequireConsent&&stored.Allow.SequenceEqual(Profile.Allow);
+#endif
         }
 
         internal async Task WatchAsync(string directory,WebSocket socket,CancellationTokenSource lifetime)

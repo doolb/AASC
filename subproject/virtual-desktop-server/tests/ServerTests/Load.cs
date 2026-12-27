@@ -95,12 +95,16 @@ internal static partial class Suite
         List<int> fds = [];
         long peak = 0, packets = 0;
         Stopwatch clock = Stopwatch.StartNew();
+        int round = 0;
+        string step = "启动";
+        bool failed = false;
         try
         {
             const int rounds = 100;
-            for (int round = 1; round <= rounds; round++)
+            for (round = 1; round <= rounds; round++)
             {
                 if (service.IsCompleted) await service;
+                step = "信任与建连";
                 Trust(pin);
                 TaskCompletionSource failure = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 Stopwatch watch = Stopwatch.StartNew();
@@ -108,7 +112,9 @@ internal static partial class Suite
                 {
                     connects.Add(watch.ElapsedMilliseconds);
                     using LivePair pair = new();
+                    step = "启动转发";
                     await pair.OpenAsync(tunnel, cancel);
+                    step = "双向收发";
                     do
                     {
                         await pair.PingAsync(cancel);
@@ -116,10 +122,13 @@ internal static partial class Suite
                         await Task.Delay(250, cancel);
                     } while (clock.Elapsed < TimeSpan.FromSeconds(1800.0 * round / rounds));
                     watch.Restart();
+                    step = "撤权后回收目标";
                     Trust();
                     await pair.ClosedAsync(cancel);
+                    step = "通知控制端";
                     await failure.Task.WaitAsync(TimeSpan.FromSeconds(6), cancel);
                     closes.Add(watch.ElapsedMilliseconds);
+                    step = "释放和采样";
                 }
                 await Task.Delay(200, cancel);
                 fds.Add(Directory.EnumerateFileSystemEntries("/proc/self/fd").Count());
@@ -135,6 +144,16 @@ internal static partial class Suite
                 $"撤权 p50/p95 {Percentile(closes, 50)}/{Percentile(closes, 95)} ms，限速双向 {mib:F2} MiB，" +
                 $"平均 {mib * 1024 / clock.Elapsed.TotalSeconds:F1} KiB/s，采样 RSS 峰值 {peak} MiB，FD {fds.Min()}–{fds.Max()}");
         }
-        finally { running.Cancel(); await service.WaitAsync(TimeSpan.FromSeconds(10)); }
+        catch (Exception)
+        {
+            failed = true;
+            Console.Error.WriteLine($"长测第 {round} 轮，阶段 {step}，已运行 {clock.Elapsed.TotalSeconds:F1}s，往返 {packets}");
+            throw;
+        }
+        finally
+        {
+            try { running.Cancel(); await service.WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (Exception ex) when (failed) { Console.Error.WriteLine("长测清理另有异常  " + ex.GetType().Name); }
+        }
     }
 }

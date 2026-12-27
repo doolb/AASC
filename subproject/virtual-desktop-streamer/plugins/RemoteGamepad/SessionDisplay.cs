@@ -131,6 +131,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
     }
 
+#if !VD_SERVER
     public sealed partial class RemoteGamepadPlugin
     {
         private async Task<RemoteReply> SessionMonitorAsync(SessionDisplay? owner,RemoteRequest request,bool mediaBusy,
@@ -151,4 +152,5 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 DisplayTarget=owner.Target,DisplayBusy=controller.Occupied&&!owner.Active};
         }
     }
+#endif
 }

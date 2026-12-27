@@ -157,6 +157,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
     }
 
+#if !VD_SERVER
     public sealed partial class RemoteGamepadPlugin
     {
         private SessionSecurity workstation=new SessionSecurity(new WindowsSessionSecurity());
@@ -169,4 +170,5 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             return state.Outcome=="denied"?Error():new RemoteReply{Type="security.current",Id=request.Id,Data=Json(state)};
         }
     }
+#endif
 }

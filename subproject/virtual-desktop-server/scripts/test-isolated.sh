@@ -23,6 +23,9 @@ exec unshare --user --map-root-user --net sh -eu -c '
             ip -6 addr add fd12:3456:789a::a/64 dev testvd nodad
             export VD_TEST_LAN=fd12:3456:789a::a
             shift ;;
+        --desktop-turn-fallback)
+            export VD_TEST_TURN_TCP=1 VD_TEST_FALLBACK=1 VD_TEST_SKIP_BUILD=1
+            exec sh scripts/test-desktop.sh --relay-only ;;
         --turn-tcp|--turn-fallback)
             export VD_TEST_TURN_TCP=1
             if [ "$1" = "--turn-fallback" ]; then export VD_TEST_FALLBACK=1; fi

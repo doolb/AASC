@@ -1,5 +1,12 @@
 # 变更记录
 
+### WPF 与 Android 独立桌面
+
+- ✅ [2026-12-27] 在「转发 → 局域网直连」和「公网」的设备卡片中接入 [Linux X11 与 Windows 独立宿主](../../virtual-desktop-server/docs/usage/standalone-desktop.md)。沿用工作台、权限提示和返回来源页，保留原版、插件及仅转发入口。
+  - `src/Shared/Desktop*.cs`、`OriginalTunnelClient.cs` 和 `PluginSessionClient.cs` 增加同一连接的 H.264、Opus、fMP4、屏幕选择、状态回执及附带转发。旧项目单独链接隧道源文件时不需要视频接收器。WPF 和 Android 在授权后可重连至同一设备并切换直达或中转。
+  - [联验记录](self-test.md)包括 Note8 两轮局域网只读播放、横竖屏和断开返回，另有 WPF 隔离窗口 46 项及 83 条输入消息。生成本地 WPF `407b323c9d5d`、Android 常规 Debug 包，未改变公网或备份目录的分发版本。
+- ✅ [2026-12-27] 修复 `D3D11VideoHost.cs` 在 Ctrl 组合点击时重复切换焦点引起的提前释放。继续处理实际失焦，新增 `tests/DesktopWindowSmoke` 和 `check-native-input.cjs` 联合检查。工作台网页回归分别等待进入和退出画中画的释放消息。
+
 ### WPF 可操作小窗
 
 - ✅ [2026-12-27] 修复无边框小窗无法操作远端的问题。画面内的双击、拖动、滚轮、键盘、普通 Esc、中文和手柄沿用工作台输入规则。拖上沿中央移动，双击该处或按 F11 还原。其余边角随视频宽高比缩放，远端画幅变化时跟随适配。Android 系统画中画保持原样。

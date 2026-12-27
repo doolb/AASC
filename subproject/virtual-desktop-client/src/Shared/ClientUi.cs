@@ -42,6 +42,7 @@ internal static class ClientUi
         var value=document.RootElement;
         string Number(string name,string suffix,double scale=1)=>value.TryGetProperty(name,out var number)&&number.ValueKind==JsonValueKind.Number&&number.TryGetDouble(out double n)?$"{n/scale:F1}{suffix}":"不可用";
         string Text(string name)=>value.TryGetProperty(name,out var item)&&item.ValueKind==JsonValueKind.String?item.GetString()??"不可用":"不可用";
-        return $"CPU  {Number("cpuPercent"," %")} · {Number("cpuPowerWatts"," W")}\n内存  {Number("memoryUsedBytes"," MB",1048576)} / {Number("memoryTotalBytes"," MB",1048576)}\nGPU  {Text("gpuName")} · {Number("gpuPercent"," %")}\n前台  {Text("foregroundApp")} · {Number("foregroundFps"," FPS")}";
+        string video=value.TryGetProperty("videoFps",out _) ? $"\n视频  {Number("videoFps"," FPS")} · {Number("videoKbps"," kbps")}" : "";
+        return $"CPU  {Number("cpuPercent"," %")} · {Number("cpuPowerWatts"," W")}\n内存  {Number("memoryUsedBytes"," MB",1048576)} / {Number("memoryTotalBytes"," MB",1048576)}\nGPU  {Text("gpuName")} · {Number("gpuPercent"," %")}\n前台  {Text("foregroundApp")} · {Number("foregroundFps"," FPS")}{video}";
     }
 }

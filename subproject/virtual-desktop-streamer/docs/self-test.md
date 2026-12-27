@@ -1,5 +1,20 @@
 # 自测
 
+## 2026-12-27 · 独立桌面及既有插件兼容
+
+先在 Streamer 子目录执行 `npm test` 和 `npm run build:browser-media -- --no-restore`。已有 NuGet 还原结果时，在 Relay 子目录执行以下命令。测试使用临时目录、本机 Node Relay、插件与 BrowserMedia，无需登录生产目录。
+
+```sh
+npm run test:udp:original-worker
+media="$PWD/../virtual-desktop-streamer/tools/BrowserMedia/bin/Release/net10.0/BrowserMedia"
+dotnet run --no-restore --project tests/OriginalPluginInterop/OriginalPluginInterop.csproj -- --plugin-tunnel-test "$media"
+dotnet run --no-restore --project tests/OriginalPluginInterop/OriginalPluginInterop.csproj -- --port-forward-test "$media"
+```
+
+两个互通场景均通过。Phase 4A 覆盖专用入口认证、中文、文本与 1 MiB 图片、指针、目录和 128 KiB 文件，辅助插件退出后原隧道存活。Phase 4B 覆盖拒绝越权、仅转发、4 路 TCP 和 5 组 UDP、插件与转发共存、剪贴板文件双向校验及 32 MiB 边界。旧项目继续单独编译共享连接，无需链接独立桌面接收器。
+
+另见[独立宿主验证](../../virtual-desktop-server/docs/self-test.md)。服务端在鉴权后才启用 Desktop，按需单独授权 TCP 和 UDP。该验证使用隔离 X11 和临时目录，未改变已安装 Streamer 的进程、配置和驱动。
+
 ## 2026-12-26 · Linux 复用后的共享组件回归
 
 - `npm --prefix subproject/virtual-desktop-streamer run build:browser-media -- --no-restore` 通过，Release 构建 0 警告、0 错误。

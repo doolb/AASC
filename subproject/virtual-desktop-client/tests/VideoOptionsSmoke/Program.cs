@@ -29,4 +29,12 @@ await state.SaveNativeAsync(true,message=>{
 state.Receive(Json(new{type="config.current",scope="video.nativeEncoder",data="{\"supported\":true}"}));
 Check(!state.NativeEnabled,"旧消息缺少开关字段恢复原厂默认");
 Native(true);state.Reset();Check(!state.NativeEnabled&&!state.NativeSupported,"重连恢复原厂默认且等待能力");
+foreach(string transport in new[]{"webrtc","fmp4"})
+{
+    string summary=VideoOptionsState.Statistics(Json(new {data=JsonSerializer.Serialize(new
+        { source="desktop",backend="libx264",width=1024,height=768,transport,fps=29.8,actualBitrate=2500000,bitrateKbps=3600 })}));
+    Check(summary.Contains("libx264")&&summary.Contains(transport=="webrtc"?"实时媒体":"fMP4")&&summary.Contains("1024×768")&&
+        summary.Contains(29.8.ToString("F1")+" FPS")&&summary.Contains(2.5.ToString("F2")+" Mbps")&&summary.Contains("预算 "+3.6.ToString("F2")),"独立桌面实际输出统计");
+}
+Check(VideoOptionsState.Statistics(Json(new{data="{\"source\":\"native\",\"qp\":24}"})).Contains("QP 24"),"保留原插件编码统计");
 Console.WriteLine(JsonSerializer.Serialize(new{passed=true,checks}));

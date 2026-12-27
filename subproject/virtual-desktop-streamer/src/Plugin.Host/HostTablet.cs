@@ -11,6 +11,23 @@ namespace Aasc.Streamer.Plugin.Host
         void Send(int[] before,int[] after,bool cancel);
     }
 
+    // 旧插件与独立桌面共用线缆格式和触点编号限制，两边都要先校验整帧再接触设备。
+    internal static class TabletContacts
+    {
+        internal static void Validate(int[] values)
+        {
+            if(values==null||values.Length>30||values.Length%3!=0)throw new ArgumentException("invalid_contacts");
+            int mask=0;
+            for(int i=0;i<values.Length;i+=3){
+                int id=values[i];
+                if(id<1||id>10||(mask&(1<<id))!=0||(uint)values[i+1]>65535||(uint)values[i+2]>65535)
+                    throw new ArgumentException("invalid_contacts");
+                mask|=1<<id;
+            }
+        }
+    }
+
+#if !VD_SERVER
     public sealed partial class HostMediaHub
     {
         private readonly ITabletOutput? tablet;
@@ -35,25 +52,13 @@ namespace Aasc.Streamer.Plugin.Host
             }
         }
 
-        private static void ValidateContacts(int[] values)
-        {
-            if(values==null||values.Length>30||values.Length%3!=0)throw new ArgumentException("invalid_contacts");
-            int mask=0;
-            for(int i=0;i<values.Length;i+=3){
-                int id=values[i];
-                if(id<1||id>10||(mask&(1<<id))!=0||(uint)values[i+1]>65535||(uint)values[i+2]>65535)
-                    throw new ArgumentException("invalid_contacts");
-                mask|=1<<id;
-            }
-        }
-
         internal void Touch(HostMediaSession session,string phase,int[] values)
         {
             lock(inputGate){
                 session.CheckOpen();
                 if(inputOwner!=null&&inputOwner!=session)throw new InvalidOperationException("input_busy");
                 try{
-                    ValidateContacts(values);
+                    TabletContacts.Validate(values);
                     bool idle=contacts.Length==0;
                     if(phase=="cancel"&&values.Length==0){CancelTouches();return;}
                     bool allowed=phase switch{
@@ -112,4 +117,5 @@ namespace Aasc.Streamer.Plugin.Host
             try{backend.ReleaseInput();}finally{inputOwner=null;}
         }
     }
+#endif
 }

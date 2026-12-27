@@ -1,5 +1,7 @@
 # 使用说明
 
+Linux X11 或 Windows 用户也可以运行[独立桌面宿主](../../virtual-desktop-server/docs/usage/standalone-desktop.md)。在新版 WPF 或 Android 选择「独立桌面」。使用下方 Windows 一体安装包的用户继续选择原有连接入口。两类宿主各自管理本机配置和授权。
+
 ## Windows 一体安装
 
 新电脑或现有 1.34.19.0 宿主可使用 [Windows 一体安装向导](usage/windows-installer.md)。只需一个 `VirtualDesktop.Streamer.AASC.Setup.exe`。选择 EXE 和插件 Data 的最终目录后，向导自动安装原版、部署管理页与远程控制插件，并核对启动状态。默认沿用现有数据位置。

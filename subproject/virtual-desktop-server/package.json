@@ -1,18 +1,27 @@
 {
   "name": "aasc-virtual-desktop-server",
   "private": true,
-  "description": "Linux 仅端口转发宿主",
+  "description": "Linux X11 和 Windows 独立桌面与端口转发宿主",
   "scripts": {
     "restore": "dotnet restore tests/ServerTests/ServerTests.csproj",
     "build": "dotnet build src/Server/VirtualDesktop.Server.csproj -c Release",
     "start": "dotnet run --project src/Server/VirtualDesktop.Server.csproj -c Release --",
     "test": "dotnet run --project tests/ServerTests/ServerTests.csproj -c Release --",
     "test:isolated": "sh scripts/test-isolated.sh",
+    "test:desktop": "sh scripts/test-desktop.sh",
+    "test:desktop:relay": "sh scripts/test-desktop.sh --relay-only",
+    "test:desktop:turn-fallback": "sh scripts/test-isolated.sh --desktop-turn-fallback",
+    "test:media": "npm test -- --media",
+    "test:mobile": "npm test -- --mobile",
+    "test:panel": "npm test -- --panel",
+    "test:windows": "npm test -- --windows",
+    "test:windows:files": "npm test -- --windows-files",
     "test:ipv6": "sh scripts/test-isolated.sh --ipv6 --lan",
     "test:turn-fallback": "sh scripts/test-isolated.sh --turn-fallback",
     "test:turn-tcp": "sh scripts/test-isolated.sh --turn-tcp",
     "test:limits": "sh scripts/test-isolated.sh --lan --limits",
     "test:load": "npm test -- --load",
-    "publish:linux": "sh scripts/publish-linux.sh"
+    "publish:linux": "sh scripts/publish-linux.sh",
+    "publish:windows": "node scripts/publish-windows.cjs"
   }
 }

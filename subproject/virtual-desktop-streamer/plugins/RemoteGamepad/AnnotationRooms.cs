@@ -101,6 +101,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
     }
 
+#if !VD_SERVER
     public sealed partial class RemoteGamepadPlugin
     {
         private readonly AnnotationRooms annotations=new AnnotationRooms();
@@ -118,4 +119,5 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             return new AnnotationRooms.Peer(Current,Deliver);
         }
     }
+#endif
 }

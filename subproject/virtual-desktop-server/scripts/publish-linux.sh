@@ -20,8 +20,10 @@ for rid in "$@"; do
         -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false \
         -p:NuGetLockFilePath="$lock" --output "$out"
     node scripts/verify-publish.cjs "$rid" "$out" "$lock"
-    cp scripts/virtual-desktop-server.service docs/usage/linux-server.md "$out/"
+    cp scripts/virtual-desktop-server.service scripts/virtual-desktop-server-x11.service \
+        docs/usage/linux-server.md docs/usage/standalone-desktop.md "$out/"
     tar -czf "$work/$name.tar.gz" -C "$work" "$name"
+    tar -tzf "$work/$name.tar.gz" >/dev/null
     (cd "$work" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
     mv "$work/$name.tar.gz" "$work/$name.tar.gz.sha256" artifacts/
     (cd artifacts && sha256sum -c "$name.tar.gz.sha256")

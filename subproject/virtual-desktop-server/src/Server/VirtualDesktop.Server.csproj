@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>vd-server</AssemblyName>
+    <ApplicationManifest>Platform/Windows.manifest</ApplicationManifest>
     <RootNamespace>VirtualDesktop.Server</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,9 +12,29 @@
     <Shared>../../../virtual-desktop-client/src/Shared</Shared>
     <Media>../../../virtual-desktop-streamer/tools/BrowserMedia</Media>
     <Plugin>../../../virtual-desktop-streamer/plugins/RemoteGamepad</Plugin>
+    <Host>../../../virtual-desktop-streamer/src/Plugin.Host</Host>
+    <Monitoring>../../../virtual-desktop-streamer/tools/PluginFeatures/Monitoring</Monitoring>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ServerTests" />
+    <Compile Include="$(Monitoring)/GpuCounters.cs;$(Monitoring)/ProcessTree.cs;$(Monitoring)/RtssSampler.cs" Link="Platform/Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/ClipboardImageTransfer.cs" Link="Shared/ClipboardImageTransfer.cs" />
+    <Compile Include="$(Shared)/DesktopRtpTracks.cs;$(Shared)/../Client.Wpf/Media/FragmentedMp4Reader.cs;$(Media)/VideoClock.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/DesktopChannelStream.cs;$(Shared)/BrowserBandwidth.cs;$(Shared)/InputTiming.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Plugin)/RemoteMessages.cs;$(Plugin)/RemoteAccessPolicy.cs;$(Plugin)/FileTransferSession.cs;$(Plugin)/AnnotationRooms.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <Compile Include="$(Plugin)/../../src/Plugin.Sdk/IHostAuthenticationSettings.cs" Link="Protocol/IHostAuthenticationSettings.cs" />
+    <Compile Include="$(Plugin)/SessionSecurity.cs;$(Plugin)/WindowsSessionSecurity.cs;$(Plugin)/RemoteFeatures.cs;$(Plugin)/ShortcutCatalog.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <Compile Include="$(Plugin)/SessionDisplay.cs;$(Plugin)/VirtualMonitorControl.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <Compile Include="$(Plugin)/MobileSharing.cs" Link="Protocol/MobileSharing.cs" />
+    <EmbeddedResource Include="$(Shared)/../../web/modules/mobile-sharing.js" LogicalName="MobileSharing.js" />
+    <EmbeddedResource Include="Desktop/MobileViewer.html" LogicalName="MobileViewer.html" />
+    <EmbeddedResource Include="Desktop/LocalPanel.html" LogicalName="LocalPanel.html" />
+    <Compile Include="$(Host)/HostVirtualMonitors.cs;$(Host)/VendorMonitorBackend.cs" Link="Platform/Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Host)/ClipboardImageCodec.cs" Link="Platform/Shared/ClipboardImageCodec.cs" />
+    <PackageReference Include="System.ServiceModel.NetNamedPipe" Version="10.1.0" />
+    <Compile Include="$(Host)/HostTablet.cs;$(Host)/WindowsTabletOutput.cs;$(Host)/DisplayTopology.cs;$(Host)/../Plugin.Sdk/IHostVirtualMonitorServices.cs" Link="Platform/Shared/%(Filename)%(Extension)" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
     <Compile Include="$(Shared)/RelayDirectoryClient.cs;$(Shared)/RelayAccountStore.cs;$(Shared)/TotpUtility.cs;$(Shared)/RelayTurnClient.cs;$(Shared)/MediaSourceAddress.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="$(Plugin)/OriginalNetwork.cs;$(Plugin)/OriginalProtocolBridge.cs;$(Plugin)/OriginalProtocolTunnel.cs;$(Plugin)/ForwardTargetPolicy.cs" Link="Protocol/%(Filename)%(Extension)" />
     <Compile Include="$(Media)/OriginalConnectionGrant.cs;$(Media)/OriginalAuthorization.cs;$(Media)/OriginalReverseAgent.cs;$(Media)/OriginalWebSocket.cs;$(Media)/RelayHostIdentity.cs;$(Media)/OriginalTunnelPeer.cs;$(Media)/ForwardTunnelHost.cs" Link="Protocol/%(Filename)%(Extension)" />

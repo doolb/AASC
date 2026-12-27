@@ -22,6 +22,17 @@ public partial class NativeVideoWindow
     private sealed record RemoteClipboardFileBatch(long Sequence, RemoteClipboardFileEntry[] Files);
 
     private bool clipboardFilesSupported;
+    private bool clipboardFileRead, clipboardFileWrite;
+
+    private void SetClipboardFileCapabilities(JsonElement message)
+    {
+        clipboardFilesSupported = ClientUi.Capability(message, "clipboardFiles");
+        // 旧插件只报告一个总开关。独立宿主分别授予收、发，缺少权限时不读取本机文件。
+        clipboardFileRead = clipboardFilesSupported && (!message.TryGetProperty("clipboardFileRead", out JsonElement read) ||
+            read.ValueKind == JsonValueKind.True);
+        clipboardFileWrite = clipboardFilesSupported && (!message.TryGetProperty("clipboardFileWrite", out JsonElement write) ||
+            write.ValueKind == JsonValueKind.True);
+    }
     private RemoteClipboardFileBatch? pendingRemoteClipFiles;
     private string? lastSyncedClipFilesKey;
     private long lastPulledRemoteClipFileSeq = -1;
@@ -32,7 +43,7 @@ public partial class NativeVideoWindow
 
     private void ResetClipboardFilesState()
     {
-        clipboardFilesSupported = false;
+        clipboardFilesSupported = clipboardFileRead = clipboardFileWrite = false;
         pendingRemoteClipFiles = null;
         lastSyncedClipFilesKey = null;
         lastPulledRemoteClipFileSeq = -1;
@@ -64,7 +75,7 @@ public partial class NativeVideoWindow
 
     private void HandleRemoteClipboardFilesNotice(JsonElement message)
     {
-        if (SmallWindow || !clipboardFilesSupported) return;
+        if (SmallWindow || !clipboardFileRead) return;
         long seq = message.TryGetProperty("sequence", out var s) && s.TryGetInt64(out long sv) ? sv : 0;
         if (seq > 0 && seq == lastUploadedRemoteClipFileSeq) return;
         var entries = ParseClipboardFileItems(message);
@@ -127,7 +138,7 @@ public partial class NativeVideoWindow
 
     private async Task SyncLocalClipboardFilesToHostAsync(bool manual)
     {
-        if (SmallWindow || !clipboardFilesSupported || isWritingLocalClipboard) return;
+        if (SmallWindow || !clipboardFileWrite || isWritingLocalClipboard) return;
         if (!manual && !syncClipboard) return;
         var (files, key, skipReason) = ReadLocalClipboardFiles();
         if (files == null)
@@ -232,7 +243,7 @@ public partial class NativeVideoWindow
 
     private async Task PullRemoteClipboardFilesAsync(bool manual)
     {
-        if (SmallWindow || !clipboardFilesSupported || isWritingLocalClipboard) return;
+        if (SmallWindow || !clipboardFileRead || isWritingLocalClipboard) return;
         if (!manual && !syncClipboard) return;
         if (!manual && pendingRemoteClipFiles != null &&
             (pendingRemoteClipFiles.Sequence == lastPulledRemoteClipFileSeq ||

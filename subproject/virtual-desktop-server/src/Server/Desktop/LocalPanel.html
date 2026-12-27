@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{{NONCE}}'; script-src 'nonce-{{NONCE}}'; connect-src ws://127.0.0.1:{{PORT}}; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>桌面接待 · AASC</title>
+<style nonce="{{NONCE}}">
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#15283e;background:#f3f6fa;font-size:15px}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+header{border-bottom:1px solid #dce3eb;background:white}
+main,.top{width:min(1020px,calc(100% - 56px));margin:auto}
+.top,.between,.start,.actions,.client,.pills{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top,.between,.client{justify-content:space-between}
+.top{height:72px}.wordmark{font-size:18px;letter-spacing:.02em;font-weight:720}
+.logo{color:white;background:#195ab5;border-radius:10px;padding:8px;width:36px;height:36px}
+.badge,#status{font-weight:600;font-size:13px;display:inline-flex;gap:8px;align-items:center;border-radius:20px;padding:7px 12px;background:#eff3f8;color:#445c75}
+#status::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+#status[data-online="yes"],.live{background:#dff7ef;color:#09624c}
+main{margin-top:34px;padding-bottom:48px}
+h1{font-size:28px;letter-spacing:-.02em}h2{font-size:18px}p{line-height:1.65;color:#52677f}
+.subtitle{margin-top:6px}button{color:#244363;background:white;border:1px solid #cbd8e6;border-radius:9px;min-height:40px;padding:9px 18px;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer}
+button:hover{background:#f0f5fc}button:disabled{opacity:.48;cursor:default}button:focus-visible{outline:3px solid #87b9ff;outline-offset:2px}
+.primary{background:#195ab5;border-color:#195ab5;color:white}.primary:hover{background:#134a97}
+.danger{color:#ab3136;border-color:#e9c5c9}.danger:hover{background:#fff4f4}
+section,dialog{background:white;padding:24px;border:1px solid #dce4ef;border-radius:16px;box-shadow:0 3px 6px #143a6504}
+section{margin-top:20px}.stats{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px}
+.metric{padding:0 20px;border-left:1px solid #e1e8f1;min-width:0}
+.metric:first-child{border-left:none;padding-left:0}
+.metric span,small{font-size:13px;color:#52677f}.metric b{display:block;margin-top:7px;font-size:17px;overflow-wrap:anywhere}
+details{margin-top:20px;padding-top:16px;border-top:1px solid #e1e8f1;color:#52677f}
+summary{font-size:14px;cursor:pointer}
+code{display:block;font-size:14px;font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;line-height:1.65;user-select:all;margin:5px 0 10px;letter-spacing:.03em;color:#273d56}
+#pending{background:#fffcf4;border-color:#e6cf98}#pending p{margin:12px 0 6px}
+.deadline{color:#93610a;font-weight:600}.pills{gap:7px;margin:8px 0}
+.pill{font-size:13px;padding:4px 10px;border-radius:6px;background:#edf3fb;color:#2e5078}
+.pill.risk{background:#fceae1;color:#914623}.actions{justify-content:flex-end;margin-top:20px}
+.client{border-top:1px solid #e1e8f1;margin-top:20px;padding-top:20px}
+.info{flex:1;min-width:min(320px,100%)}.info code{font-size:13px}
+#empty{text-align:center;padding:38px 0 24px}#empty svg{width:52px;color:#829ab4}#empty b{display:block;font-size:16px;margin:14px 0 5px}
+#message{color:#ab3136;margin-top:14px}#message:empty{display:none}
+footer{color:#5e7189;font-size:13px;line-height:1.6;margin:16px 8px}
+dialog{color:inherit;width:min(450px,calc(100% - 36px));padding:26px}dialog p{margin-top:12px}dialog::backdrop{background:#0d1e355c}
+[hidden]{display:none!important}
+@media(max-width:700px){main,.top{width:calc(100% - 28px)}.top{height:62px}.wordmark{font-size:16px}
+main{margin-top:22px}h1{font-size:24px}section{padding:18px;margin-top:14px}.stats{grid-template-columns:1fr 1fr;gap:16px}
+.metric{padding:0;border:0}.metric:first-child{grid-column:1/-1}.metric b{font-size:15px}
+#receive{width:100%}.actions button{flex:1}.client{align-items:stretch}#platform{display:none}}
+</style>
+</head>
+<body>
+<header><div class="top"><div class="start wordmark">
+<svg viewBox="0 0 24 24" class="logo" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M7 21h10M12 17v4m-5-9 4-5 3 4 3-3"/></svg>
+AASC <span id="platform" class="badge">本机</span></div><span id="status" role="status">正在连接</span></div></header>
+<main>
+<div class="between"><div><h1>桌面接待</h1><p class="subtitle" id="summary">正在确认本机身份</p></div>
+<button type="button" id="receive" class="primary" hidden>开始接待</button></div>
+<p id="message" role="alert"></p>
+<section id="pending" aria-live="polite" hidden>
+<div class="between"><h2>新的协助申请</h2><span class="deadline" id="deadline"></span></div>
+<p>请与对方核对控制端证书指纹，并确认本次允许的操作。</p>
+<code id="fingerprint"></code><div id="permissions" class="pills"></div>
+<div class="actions"><button id="deny">拒绝</button><button class="primary" id="allow">允许本次协助</button></div>
+</section>
+<section><div class="between"><h2>已连接的控制端</h2><span id="count" class="badge">0</span></div>
+<div id="clients"></div>
+<div id="empty"><svg viewBox="0 0 52 44" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="40" height="29" rx="5"/><path d="M23 32v8M13 40h16"/><rect x="33" y="14" width="16" height="27" rx="3" fill="white"/><path d="M40 37h2"/></svg>
+<b>暂无桌面连接</b><p id="emptyText">此处只列出已授权的桌面控制端</p></div></section>
+<section><div class="stats">
+<div class="metric"><span>局域网入口</span><b id="lan">—</b></div>
+<div class="metric"><span>公网 Relay</span><b id="relay">—</b></div>
+<div class="metric"><span>编码器设置</span><b id="encoder">—</b></div>
+</div><details><summary>查看本机网关证书指纹</summary><code id="pin"></code></details></section>
+<footer>仅限本机使用。请勿分享这个页面。需要重新连接时，请在本机重新打开管理页文件。</footer>
+</main>
+<dialog id="confirm"><h2 id="question"></h2><p id="note"></p><code id="target"></code>
+<div class="actions"><button id="cancel">取消</button><button class="primary" id="accept">确认</button></div></dialog>
+<script nonce="{{NONCE}}">
+'use strict';
+const byId=id=>document.getElementById(id);
+const write=(id,value)=>{byId(id).textContent=value};
+const labels={media:'画面与声音',input:'键鼠与手柄','input.touch':'触控',clipboard:'剪贴板',telemetry:'性能',display:'屏幕',settings:'编码设置',power:'电源','files.read':'读取文件','files.write':'写入文件',apps:'应用启动',wake:'局域网唤醒',annotate:'标注','workstation.lock':'锁屏','audio.mute':'设备静音'};
+const risks=new Set(['power','workstation.lock','audio.mute','apps','wake','files.read','files.write','clipboard']);
+const dialog=byId('confirm');
+let state=null,request=null,known='',timer=0,authenticated=false;
+const socket=new WebSocket('ws://127.0.0.1:{{PORT}}/panel');
+function send(type,more={}){
+    if(socket.readyState!==WebSocket.OPEN)return;
+    socket.send(JSON.stringify({type,...more}));
+}
+function permissions(node,scopes){
+    const fragment=document.createDocumentFragment();
+    for(const scope of scopes){
+        const pill=document.createElement('span');
+        pill.className=risks.has(scope)?'pill risk':'pill';
+        pill.textContent=labels[scope]||scope;
+        fragment.append(pill);
+    }
+    node.replaceChildren(fragment);
+}
+function ask(type,peer,replace){
+    if(document.hidden||dialog.open)return;
+    const ending=type==='panel.end';
+    request={type,id:peer.id,replace};
+    write('question',ending?'结束这条桌面连接？':replace?'交接给这位控制者？':'允许这位控制者？');
+    write('note',ending?'该控制端的画面、声音和输入会立即停止。':replace?'将先断开当前控制端并释放输入，然后允许以下设备按已列出的权限进行协助。':'请再次核对设备指纹。本次连接结束后，批准将自动失效。');
+    write('target',peer.controller);
+    write('accept',ending?'结束连接':replace?'确认交接':'允许本次');
+    dialog.showModal();
+}
+function renderClients(peers){
+    const signature=JSON.stringify(peers.map(p=>[p.id,p.video,p.audio]));
+    if(signature!==known){
+        const fragment=document.createDocumentFragment();
+        for(const peer of peers){
+            const row=document.createElement('div'),info=document.createElement('div'),label=document.createElement('strong');
+            const pin=document.createElement('code'),pills=document.createElement('div'),end=document.createElement('button');
+            row.className='client';info.className='info';pills.className='pills';
+            label.id='peer-'+peer.id;pin.textContent=peer.controller;
+            permissions(pills,peer.scopes);
+            end.textContent='结束连接';end.className='danger';
+            end.addEventListener('click',()=>ask('panel.end',peer));
+            info.append(label,pin,pills);row.append(info,end);fragment.append(row);
+        }
+        byId('clients').replaceChildren(fragment);known=signature;
+    }
+    for(const peer of peers)write('peer-'+peer.id,(peer.assisted?'正在协助':'桌面连接')+' · '+Math.floor(peer.seconds/60)+' 分 '+peer.seconds%60+' 秒'+(peer.video?' · 视频':'')+(peer.audio?' · 声音':''));
+    byId('empty').hidden=peers.length>0;
+    write('count',peers.length+' 台');
+}
+function render(data){
+    state=data.state;
+    const waiting=state.pending;
+    write('platform',data.platform);
+    write('status',state.accepting?'接待中':'本机已连接');
+    byId('status').dataset.online='yes';
+    byId('receive').hidden=!data.consent||!data.desktop;
+    byId('receive').className=state.accepting?'danger':'primary';
+    write('receive',state.accepting?'停止接待':'开始接待');
+    const hint=state.accepting?'请保持页面在前台。离开或停止接待会结束本次协助。':'开始接待后，可以逐个批准已配对设备的协助申请。';
+    write('summary',!data.desktop?'仅端口转发已启用':data.consent?hint:'已配对的桌面控制端按本机授权连接。');
+    write('emptyText',state.accepting?'等待控制端发起协助申请':'此处只列出已授权的桌面连接');
+    write('lan',data.lan||'未开启');
+    write('relay',!data.relay?'未开启':data.connected?'在线':'正在连接');
+    write('encoder',data.desktop?data.encoder:'未开启桌面');
+    write('pin',data.pin);
+    renderClients(state.clients);
+    byId('pending').hidden=!waiting;
+    if(waiting){
+        write('deadline',state.replacing?'正在释放旧连接':String(waiting.seconds)+' 秒后到期');
+        write('fingerprint',waiting.applicant.controller);
+        permissions(byId('permissions'),waiting.applicant.scopes);
+        write('allow',state.active?'核对并交接':'允许本次协助');
+        byId('allow').disabled=byId('deny').disabled=state.replacing;
+    }
+    if(request&&(request.type==='panel.end'?!state.clients.some(peer=>peer.id===request.id):
+        request.id!==waiting?.applicant.id||request.replace!==state.active))dialog.close();
+    if(data.error)write('message','连接状态已改变，请核对后重试。');
+}
+socket.onopen=()=>send('panel.authenticate',{access:'{{ACCESS}}'});
+socket.onmessage=event=>{
+    const data=JSON.parse(event.data);
+    if(data.type!=='panel.current')return;
+    if(!authenticated){authenticated=true;timer=setInterval(()=>send('panel.ping'),700)}
+    render(data);
+};
+socket.onclose=()=>{
+    clearInterval(timer);authenticated=false;dialog.close();
+    byId('pending').hidden=byId('receive').hidden=true;renderClients([]);
+    write('status','已断开');byId('status').dataset.online='no';
+    write('summary','请重新打开本机管理页文件。');
+};
+byId('receive').onclick=()=>{if(!document.hidden)send(state.accepting?'panel.stop':'panel.start')};
+byId('deny').onclick=()=>{if(!document.hidden&&state.pending)send('panel.deny',{id:state.pending.applicant.id})};
+byId('allow').onclick=()=>{if(state.pending)ask('panel.allow',state.pending.applicant,state.active)};
+byId('cancel').onclick=()=>dialog.close();
+dialog.onclose=()=>{request=null};
+byId('accept').onclick=()=>{
+    if(!document.hidden&&request)send(request.type,{id:request.id,replace:request.replace});
+    dialog.close();
+};
+document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){dialog.close();if(authenticated)send('panel.stop')}
+});
+window.addEventListener('pagehide',()=>socket.close());
+</script>
+</body></html>
