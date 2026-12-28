@@ -37,4 +37,81 @@ foreach(string transport in new[]{"webrtc","fmp4"})
         summary.Contains(29.8.ToString("F1")+" FPS")&&summary.Contains(2.5.ToString("F2")+" Mbps")&&summary.Contains("预算 "+3.6.ToString("F2")),"独立桌面实际输出统计");
 }
 Check(VideoOptionsState.Statistics(Json(new{data="{\"source\":\"native\",\"qp\":24}"})).Contains("QP 24"),"保留原插件编码统计");
+// 模拟原协议设置，整个测试沿用同一组对象，实际写值不能依赖重新连接。
+string folder=Directory.CreateTempSubdirectory("quality-test-").FullName;
+try
+{
+    QualityProbe probe=new();
+    DirectQuality Connect(bool? turn)
+    {
+        DirectQuality quality=new(folder,turn,probe,probe);
+        quality.Start();
+        return quality;
+    }
+    DirectQuality lan=Connect(null);
+    Check(lan.Target==new StreamTarget(100,60) && probe.DesktopBitrateLimit==0.17f,"局域网沿用原始初值");
+    lan.Apply(new(48,30));
+    DirectQuality direct=Connect(false);
+    Check(direct.Target==new StreamTarget(6,30),"直达初值");
+    foreach(int rate in StreamTarget.Rates)
+    foreach(int fps in StreamTarget.Frames)
+    {
+        direct.Apply(new(rate,fps));
+        Check(probe.MeasuredBandwidth==rate*1_000_000 && probe.DesktopFramerate==fps &&
+              probe.DesktopBitrateLimit is >=0 and <=1,"独立选择并即时写入");
+    }
+    direct.Apply(new(1,60));
+    Check(probe.DesktopBitrateLimit==0 && probe.MeasuredBandwidth==1_000_000,"低带宽上限");
+    direct.Apply(new(1,60));
+    foreach(StreamTarget invalid in new StreamTarget[]{new(0,30),new(101,60),new(2,50)})
+    {
+        try { direct.Apply(invalid); throw new Exception("非法选择生效"); }
+        catch(ArgumentOutOfRangeException) { checks++; }
+    }
+    probe.Reject30=true;
+    try { direct.Apply(new(30,30)); throw new Exception("未报告下发失败"); }
+    catch(System.Reflection.TargetInvocationException)
+    {
+        Check(direct.Target==new StreamTarget(1,60) && probe.DesktopBitrateLimit==0 &&
+            probe.DesktopFramerate==60 && probe.MeasuredBandwidth==1_000_000,"部分写入失败后恢复原目标");
+    }
+    probe.Reject30=false;
+    DirectQuality relay=Connect(true);
+    Check(relay.Target==new StreamTarget(2,30),"中转初值");
+    relay.Apply(new(3,30));
+    Check(Connect(false).Target==new StreamTarget(1,60) && Connect(true).Target==new StreamTarget(3,30)
+          && Connect(null).Target==new StreamTarget(48,30),"按实际路径分别记忆");
+    File.WriteAllText(Path.Combine(folder,"quality-direct.json"),"bad");
+    Check(Connect(false).Target==new StreamTarget(6,30),"损坏的偏好回退默认");
+    string blocked=Path.Combine(folder,"blocked");
+    File.WriteAllText(blocked,"");
+    DirectQuality transient=new(blocked,true,probe,probe);
+    transient.Start();
+    Check(transient.Apply(new(5,60)).Contains("保存失败") && probe.MeasuredBandwidth==5_000_000,
+        "本机无法保存时保留会话内切换并明确提示");
+    VideoRate meter=new();
+    Check(meter.Sample(0)=="采样中","首个采样不显示假零值");
+    meter.Add(1);
+    Check(meter.Sample(1000)=="8 bps","极低流量不舍入到零");
+    meter.Add(1999);
+    Check(meter.Sample(2000)==8d.ToString("F2")+" kbps","低码率自动换单位");
+    meter.Add(748000);
+    Check(meter.Sample(3000)==2d.ToString("F2")+" Mbps","三秒视频平均速率");
+    meter.Sample(4000);meter.Sample(5000);
+    Check(meter.Sample(6000)=="暂无视频数据","静止后过期样本退出窗口");
+}
+finally { Directory.Delete(folder,true); }
 Console.WriteLine(JsonSerializer.Serialize(new{passed=true,checks}));
+
+sealed class QualityProbe
+{
+    public float DesktopBitrateLimit { get; set; }
+    public bool Reject30 { get; set; }
+    private int fps;
+    public int DesktopFramerate
+    {
+        get=>fps;
+        set=>fps=Reject30 && value==30?throw new IOException("模拟宿主设置异常"):value;
+    }
+    public int MeasuredBandwidth { get; set; }
+}

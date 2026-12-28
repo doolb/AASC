@@ -28,6 +28,7 @@
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../src/Shared/UpdateKey.cs" Link="UpdateKey.cs" />
     <Compile Include="../src/Shared/SignedUpdates.cs" Link="SignedUpdates.cs" />
+    <Compile Include="../src/Shared/DirectQuality.cs" Link="DirectQuality.cs" />
     <Compile Condition="'$(VdTestProfile)' == 'true'" Include="../tests/DiscoverySmoke/AudioLoopback.cs" Link="AudioLoopback.cs" />
     <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../src/Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />

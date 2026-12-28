@@ -420,7 +420,23 @@
             <StackPanel>
               <ContentControl x:Name="SideStatus" HorizontalContentAlignment="Stretch"/>
               <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="全屏" Click="FullscreenClick"/><Button Content="小窗" ToolTip="画面可控制远端。拖上沿中央移动，拖边角等比缩放，双击上沿中央或按 F11 还原" Click="SmallWindowClick" AutomationProperties.AutomationId="smallWindow"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button x:Name="BackToList" Content="返回设备" Click="BackToListClick"/><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel>
-              <StackPanel x:Name="MediaTools"><TextBlock Text="画面与声音" FontSize="17" FontWeight="SemiBold"/><CheckBox x:Name="AudioEnabled" Content="播放系统声音" IsChecked="True" Click="AudioClick"/><Button x:Name="SnapshotButton" Content="获取宿主截图" Click="SnapshotClick" IsEnabled="False"/><Image x:Name="SnapshotImage" Stretch="Uniform" Margin="0,12"/><StackPanel x:Name="TunnelRoute" Visibility="Collapsed"><TextBlock x:Name="TunnelRouteNote" TextWrapping="Wrap" FontSize="12"/><Button x:Name="SwitchTunnel" Click="SwitchTunnelClick"/></StackPanel>
+              <StackPanel x:Name="MediaTools"><TextBlock Text="画面与声音" FontSize="17" FontWeight="SemiBold"/><CheckBox x:Name="AudioEnabled" Content="播放系统声音" IsChecked="True" Click="AudioClick"/><Button x:Name="SnapshotButton" Content="获取宿主截图" Click="SnapshotClick" IsEnabled="False"/><Image x:Name="SnapshotImage" Stretch="Uniform" Margin="0,12"/>
+              <StackPanel x:Name="DirectQualityPanel" Visibility="Collapsed" Margin="0,4,0,12">
+                <TextBlock x:Name="DirectQualityStatus" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="码率 (Mbps)"/>
+                    <ComboBox x:Name="DirectRate" MaxDropDownHeight="240" AutomationProperties.Name="目标码率 Mbps"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Text="帧率 (FPS)"/>
+                    <ComboBox x:Name="DirectFps" AutomationProperties.Name="目标帧率 FPS"/>
+                  </StackPanel>
+                </Grid>
+                <Button Content="应用码率和帧率" Click="ApplyDirectQualityClick" Margin="0,8,0,0" Style="{StaticResource Primary}"/>
+              </StackPanel>
+              <StackPanel x:Name="TunnelRoute" Visibility="Collapsed"><TextBlock x:Name="TunnelRouteNote" TextWrapping="Wrap" FontSize="12"/><Button x:Name="SwitchTunnel" Click="SwitchTunnelClick"/></StackPanel>
               <TextBlock x:Name="ReceiverQuality" TextWrapping="Wrap" FontSize="12" Margin="0,4" Visibility="Collapsed"/>
               <StackPanel x:Name="SessionRoute" Visibility="Collapsed">
                 <TextBlock Text="本次 WebRTC 路径" FontWeight="SemiBold"/>

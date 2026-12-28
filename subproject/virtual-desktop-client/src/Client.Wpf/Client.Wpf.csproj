@@ -11,6 +11,7 @@
     <Compile Include="../Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../Shared/UpdateKey.cs" Link="UpdateKey.cs" />
     <Compile Include="../Shared/SignedUpdates.cs" Link="SignedUpdates.cs" />
+    <Compile Include="../Shared/DirectQuality.cs" Link="DirectQuality.cs" />
     <Compile Include="../../tools/VDUpdater/Install.cs" Link="Install.cs" />
     <ProjectReference Include="../../tools/LosslessBridge/LosslessBridge.csproj" />
     <!-- 旧直连/JPEG 源码保留供参考，新发行版只提供插件原生播放器。 -->

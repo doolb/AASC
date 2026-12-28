@@ -360,3 +360,9 @@ Windows 对比实际文件内容，下载新增和变化文件，增量不可用
 - Android 增加 versionCode，构建正式包名的 arm64 Release APK。用 `npm run package:update -- android <Signed.apk> <AndroidClient/updates>` 生成按哈希命名的 APK 和 android-update.json。沿用 v4 的证书，脚本会核对指纹。
 - 公网发布时先同步 objects 和安装包到 `/mnt/virtual-desktop/` 对应的分发根，再原子切换两份清单。两处复用同一次签名结果。保留旧客户端下载入口使用的 manifest.json。
 - 签名私钥位于出包机用户目录 `~/.config/aasc/virtual-desktop/update.pem`，单独加密备份，禁止同步到 Web 或 Git。update:key 仅能首次初始化，已内置公钥后不可重复执行。私钥丢失后需重新分发带新公钥的客户端。
+
+## 原协议实时码率和帧率
+
+Windows WPF 与 Android 连上原协议画面后，打开「控制中心 → 画面 / 声音」。独立选择目标码率（1 至 100 Mbps，步长 1 Mbps）和目标帧率（30 或 60 FPS），点「应用码率和帧率」。现有连接继续播放。局域网、公网直达、中转分别保存在当前客户端，切换线路时读取实际使用的线路偏好。首次使用保留原始初值，公网直达 6 Mbps / 30 FPS，中转 2 Mbps / 30 FPS，局域网按原协议设定 100 Mbps 带宽预算、原始编码上限和 60 FPS。
+
+「实际视频」只统计最近约 3 秒收到的视频帧和切片，排除声音与控制数据。首次刷新显示「采样中」，低流量按 kbps 或 bps 显示，整个采样窗口都没有视频数据时显示「暂无视频数据」。目标值表示客户端请求，实际流量和呈现帧率会随画面变化、网络及宿主编码能力而变化。

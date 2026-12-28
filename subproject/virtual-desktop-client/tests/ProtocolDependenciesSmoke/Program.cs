@@ -38,6 +38,19 @@ void CheckSettings(string directory,bool omitVr=false)
             var type=shared.GetType("VirtualDesktop.Mobile."+name,throwOnError:true)!;
             var property=type.GetProperty("Default",BindingFlags.Public|BindingFlags.Static|BindingFlags.FlattenHierarchy);
             if(property==null)throw new MissingMemberException(type.FullName,"Default");
+            // 原协议两端都使用这三项属性在已连接的会话中下发画质。
+            string[] fields=name switch {
+                "SharedUserSettings"=>["DesktopBitrateLimit"],
+                "SharedMobileSettings"=>["DesktopFramerate","MeasuredBandwidth"],
+                _=>[]
+            };
+            foreach(string field in fields)
+            {
+                var setting=type.GetProperty(field);
+                if(setting?.CanWrite!=true || !setting.CanRead)throw new MissingMemberException(type.FullName,field);
+                Type expected=field=="DesktopBitrateLimit"?typeof(float):typeof(int);
+                if(setting.PropertyType!=expected)throw new InvalidDataException($"{field} 类型不匹配");
+            }
             // 枚举属性类型也会解析 HmdType 等跨程序集契约，防止仅找到类型名称就误报成功。
             foreach(var member in type.GetProperties())_ = member.PropertyType.FullName;
         }
@@ -49,4 +62,4 @@ bool rejected=false;
 try{CheckSettings(folder,omitVr:true);}
 catch(FileNotFoundException error) when(error.FileName?.StartsWith("Xenko.VR",StringComparison.Ordinal)==true){rejected=true;}
 if(!rejected)throw new Exception("缺失 Xenko.VR 的负例未被拒绝");
-Console.WriteLine("协议依赖清单哈希、原协议音频事件、三类设置完整加载、缺失 Xenko.VR 负例通过");
+Console.WriteLine("协议依赖清单哈希、原协议音频事件、画质设置类型和读写权限、三类设置完整加载、缺失 Xenko.VR 负例通过");

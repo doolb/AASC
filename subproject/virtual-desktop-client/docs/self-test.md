@@ -985,3 +985,10 @@ WPF win-x64 Release 编译通过。npm run test:ui 覆盖离线权限、浮动�
 `npm run test:update -- <Android局域网URL>` 模拟从 v4 检查、下载与校验 APK。网络测试不会安装到设备。真机补测自动下载关闭、断开局域网、安装授权、延后重启和连接中禁止安装。
 
 2026-12-28 通过 test:update 和 test:ui。用 arch0 备份 da0dc0702b01 的隔离副本对接局域网 HTTP 清单，下载 8 个文件共 14,326,461 字节，复用 592 个文件。应用后校验 600 个文件，复查不重复提示。完整 ZIP 88,162,751 字节，通过 unzip 测试。Android 由 v4 检查出 v5 并下载 30,325,866 字节，apksigner 证书与旧包相同，zipalign 16 KB 检查通过。两端安装包局域网 HTTP 回读 SHA-256 与签名清单一致。未验证真实 Windows 进程切换、Android 系统覆盖安装及公网镜像。
+
+## 原协议实时画质
+
+- `npm run test:video-options` 在同一组协议设置对象上验证全部 200 个码率与帧率组合、重复设置、非法值、三种线路隔离、损坏偏好回退、低速换单位和空闲窗口。
+- `npm run test:protocol` 核对真实协议程序集中的 DesktopBitrateLimit、MeasuredBandwidth 和 DesktopFramerate 可读写且类型正确。两个客户端的 VirtualDesktop.Mobile.Shared.dll 哈希一致。
+- 实机步骤为先在直达中依次应用 1 Mbps / 30 FPS 和 12 Mbps / 60 FPS，核对当前连接不中断。保持播放声音并静置画面，再移动窗口观察实际视频与目标分开变化。局域网和授权中转选不同值，重连确认各自回填。断开时控件应隐藏，插件会话保持原设置。
+2026-12-28 完成双端原协议画质实现，test:video-options 通过 253 项，额外覆盖部分属性写入失败后的恢复和无法保存偏好时的提示。test:protocol 和 test:ui 通过。真实会话切换仍待设备验证。

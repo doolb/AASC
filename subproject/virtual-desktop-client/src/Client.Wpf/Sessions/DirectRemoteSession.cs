@@ -18,6 +18,19 @@ internal sealed class DirectRemoteSession : RemoteSession
     private readonly CancellationTokenSource stop=new();
     private readonly OriginalTunnelOptions? tunnelOptions;
     private OriginalTunnelClient? tunnel;
+    internal DirectQuality? Quality { get; private set; }
+    internal VideoRate VideoRate { get; }=new();
+
+    internal string SetStreamQuality(StreamTarget value)
+    {
+        lock (gate)
+        {
+            if (disposed!=0 || stop.IsCancellationRequested || Quality==null)
+                throw new InvalidOperationException("请先连接视频");
+            return Quality.Apply(value);
+        }
+    }
+
     internal long? ReceivedVideoBytes=>tunnel?.VideoPayloadBytes;
     internal string PublicHost=>tunnelOptions?.HostName??"";
     internal string DiagnosticTag=>PublicHost.Length==0?"":tunnelOptions!.TargetTag;
@@ -158,7 +171,9 @@ internal sealed class DirectRemoteSession : RemoteSession
         foreach(var pair in new[]{(user,"InitializeAsServer"),(mobile,"InitializeAsServer"),(streamer,"InitializeAsClient")})pair.Item1.GetType().GetMethod(pair.Item2)!.Invoke(pair.Item1,new[]{messaging});
         var hmd=mobile.GetType().GetProperty("HmdType")!;hmd.SetValue(mobile,Enum.Parse(hmd.PropertyType,"OculusQuest2"));
         mobile.GetType().GetProperty("UseAnnexB")!.SetValue(mobile,true);
-        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile,tunnel==null?60:30);
+        string qualityFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient");
+        DirectQuality quality=new(qualityFolder,tunnel?.Relayed,user,mobile);
+        mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile,quality.Target.Fps);
         Listen(video,"FormatChanged",OnFormat);
         Listen(video,"FrameReceived",e=>{var metadata=e.GetType().GetField("Metadata")!.GetValue(e)!;var feedback=FrameFeedback.Read(metadata);Feedback?.Invoke(feedback.Left,feedback.Right);OnVideo(e,"Metadata");});
         Listen(video,"SliceReceived",e=>OnVideo(e,"Header"));Listen(audio,"SampleReceived",OnAudio);
@@ -216,20 +231,11 @@ internal sealed class DirectRemoteSession : RemoteSession
                 Failed?.Invoke(root);
             }
         });
-        // 接收在 video.start 后才开启，保证窗口和原生解码队列已就绪；局域网保持 100M/60fps，公网直达默认 6M/30fps、中转默认 2M/30fps（最低支持 1M）。
-        int defaultMbps=tunnel==null?100:tunnel.Relayed?2:6;
-        int defaultFps=tunnel==null?60:30;
-        float defaultLimit=tunnel==null?0.17f:defaultMbps<=4?0f:Math.Clamp((defaultMbps-4f)/116f+0.01f,0f,1f);
         startReceiving=()=>{
             TraceStage($"StartReceiving · {tunnel?.PathLabel??"LAN"}");
             video.GetType().GetMethod("StartReceiving")!.Invoke(video,null);audio.GetType().GetMethod("StartReceiving")!.Invoke(audio,null);
-            var limitProp=user.GetType().GetProperty("DesktopBitrateLimit");
-            if(limitProp!=null){if(limitProp.GetValue(user) is float cl&&Math.Abs(cl-defaultLimit)<0.0001f)limitProp.SetValue(user,defaultLimit>0f?0f:0.01f);limitProp.SetValue(user,defaultLimit);}
-            mobile.GetType().GetProperty("DesktopFramerate")?.SetValue(mobile,defaultFps);
-            var bwProp=mobile.GetType().GetProperty("MeasuredBandwidth")!;
-            int targetBps=defaultMbps*1_000_000;
-            if(bwProp.GetValue(mobile) is int cb&&cb==targetBps)bwProp.SetValue(mobile,0);
-            bwProp.SetValue(mobile,targetBps);
+            quality.Start();
+            Quality=quality;
             RequestKeyframe("start");
         };
         // 与 Android 原协议路径保持一致：四路本地 TCP READY 后立即启动底层收包，
@@ -290,6 +296,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         var header=e.GetType().GetField(field)!.GetValue(e)!;int length=(int)header.GetType().GetField("DataSize")!.GetValue(header)!;
         if(length<=0||length>32*1024*1024)throw new InvalidDataException("原协议视频包长度无效");
         var data=new byte[length];((Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(data);
+        VideoRate.Add(length);
         Interlocked.Add(ref bytes,length);
         if(width<=0||height<=0)
         {
@@ -372,7 +379,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(connection!=null)try{await connection;}catch(Exception){}
         if(measureTask!=null)try{await measureTask;}catch(Exception){}
         InputBridge? ownedInput;
-        lock(gate){ownedInput=input;input=null;pendingVideo.Clear();}
+        lock(gate){Quality=null;ownedInput=input;input=null;pendingVideo.Clear();}
         ownedInput?.Dispose();
         foreach(var entry in subscriptions)entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
         subscriptions.Clear();

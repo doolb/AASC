@@ -1,5 +1,10 @@
 # 变更记录
 
+### 双端原协议实时画质
+
+- ✅ [2026-12-28] WPF NativeVideoWindow、DirectRemoteSession 与 Android MainActivity、DirectSession 接入 DirectQuality.cs。在当前连接独立调整 1 至 100 Mbps 和 30/60 FPS，按局域网、直达、中转分别保存。分开展示目标与实际视频码率，按视频帧和切片统计最近三个采样间隔，低流量显示 kbps 或 bps。
+  - WPF win-x64 Release 和 Android Debug 构建通过。Android 保留 6 条平台兼容性警告。VideoOptionsSmoke 253 项、ProtocolDependenciesSmoke、test:ui 通过。未进行实机切换和发布。
+
 ### 双端客户端公网发布
 
 - ✅ [2026-12-28] [公网下载目录](https://c.aasc.us/mnt/virtual-desktop/manifest.json) 已切换 Windows db127838a507 和 Android 0.5（v5）。同步 windows-update.json、android-update.json、按摘要命名的 ZIP 与 APK、599 个增量对象、旧版固定下载文件和 WPF EXE/DLL。旧版备份位于发布机 ~/vd-client-1798436215704/backup。未修改 Relay、Streamer 和网页。

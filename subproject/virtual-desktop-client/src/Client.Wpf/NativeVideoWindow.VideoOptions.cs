@@ -11,10 +11,29 @@ public partial class NativeVideoWindow
     private void InitializeVideoOptions()
     {
         InitializeDesktopDisplays();
+        DirectRate.ItemsSource=StreamTarget.Rates;
+        DirectFps.ItemsSource=StreamTarget.Frames;
         TransportChoice.ItemsSource=VideoTransport.Choices;TransportChoice.SelectedIndex=requestedTransport switch{"webrtc"=>1,"fmp4"=>2,_=>0};
         EncodingSource.ItemsSource=VideoOptions.Sources;EncodingResolution.ItemsSource=VideoOptions.Resolutions;EncodingBandwidth.ItemsSource=VideoOptions.Bandwidths;
         RenderVideoOptions();
     }
+    private void BindDirectQuality(DirectQuality? quality)
+    {
+        DirectQualityPanel.Visibility=quality==null?Visibility.Collapsed:Visibility.Visible;
+        if (quality==null) return;
+        DirectRate.SelectedItem=quality.Target.Mbps;
+        DirectFps.SelectedItem=quality.Target.Fps;
+        DirectQualityStatus.Text=$"{quality.Route}目标 · {quality.Target}";
+    }
+
+    private void ApplyDirectQualityClick(object sender,RoutedEventArgs e)
+    {
+        if (session is not Sessions.DirectRemoteSession current || disconnecting ||
+            DirectRate.SelectedItem is not int rate || DirectFps.SelectedItem is not int fps) return;
+        try { DirectQualityStatus.Text=current.SetStreamQuality(new(rate,fps)); }
+        catch(Exception error) { DirectQualityStatus.Text="应用失败 · "+error.GetBaseException().Message; }
+    }
+
     private void RenderVideoOptions()
     {
         NativeCompute.IsChecked=videoOptions.NativeEnabled;
