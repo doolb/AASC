@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 61 生产宿主重启与窗口切换验证
+
+- ✅ [2026-12-28] 在 192.168.1.61 的原版 1.34.19.0 补丁宿主更新 `remote-gamepad.dll`，随后正常退出旧进程 9876 并在同一桌面会话重启为 6792。
+  - 生产 EXE 已有插件、媒体和编码桥接。原安装的 SDK 缺少 `UseReservedLoopbackPrefix` 和 `IHostPlatformVideoServices`。以 `0abbde2eb` 的窗口功能配合 `8d01622c6` 的旧版媒体调用，在临时构建目录针对实机 SDK 编译 net471 兼容包，0 警告、0 错误。标准 net471 插件留给新版 SDK，两套 DLL 不能混用。
+  - 使用 `install-client-web-windows.ps1` 完成插件停用、上传、启用。原插件已保存到 `D:\AASC\Tools\StreamerBackups\fusion-20261228-2255-426cc021\remote-gamepad.before.dll`。重启后复查生产 EXE、Host、SDK、配置和备份等 11 项摘要均一致，38850 发现和四个通道归属新进程，三插件运行，网关和 Relay 正常。
+  - 从 61 本机经局域网地址验证账号认证。协议 2 宣告 `windowSwitch`，协议 1 保持兼容。回环首轮目录 61 ms 返回 6 个窗口及图标，重复快照省略条目，失效目标被拒绝。只激活本次创建的 WPF 夹具，53 ms 收到确认，Win32 核实从最小化恢复、前台及最大化，随后释放映射并正常退出。Windows Shell 的独立分组和图标等 12 项通过。本轮未进行两台电脑之间人工点击任务栏的验收。
+
 ### Windows 宿主任务栏融合支持
 
 - ✅ [2026-12-28] RemoteGamepad 的 net471 和 net10.0 版本支持查询和切换已打开的 Windows 应用。仅向获准的插件会话返回短期标识、清理后的标题与可选图标，保留整屏采集。

@@ -1,5 +1,13 @@
 # 变更记录
 
+### Windows 61 双宿主隔离部署
+
+- ✅ [2026-12-28] 在 192.168.1.61 的 `D:\AASC\Tools` 分别部署 `VirtualDesktop.Net10\20261228-0abbde2e` 和 `VirtualDesktop.Patch\20261228-0abbde2e`。两份 `README-61.txt` 记录版本、文件摘要、独立插件路径和验证边界。原安装目录保持不变。
+  - `npm run build:windows` 为 0 错误，`npm run test:unified` 通过 37/37。统一宿主清单 67 项逐文件核对，另校验 FFmpeg 和 GPU 资源。非交互会话 0 无法初始化桌面输入，在会话 3 使用 `run-net10-isolated.ps1 -PreflightOnly -CheckCompute -Seconds 16` 通过。偏移端口的隔离进程 11332 通过 TLS 网关、三插件和窗口列表验证，退出后测试端口与临时身份均已清理。
+  - WPF 在 1152×720 下实测常规路径 410 帧、25.62 fps、0 丢帧，计算路径 417 帧、26.06 fps、2 丢帧。两者都有音频，客户端帧延迟 p95 分别为 10 ms 和 13 ms。本轮未切换生产端口做统一宿主直连。
+  - 从原始 `VirtualDesktop.Streamer-src.exe` 使用 `npm run patch:media` 生成独立副本，配套新版 net471 Host、SDK、三插件与 40 项原版依赖。保留 441289 条元数据及 129697 个未改动的方法体。修改后的副本不再具有原厂有效签名。
+  - 核实 `App.Main` 入口及 `OnStartup` 中唯一的引导调用。在独立 CLR 进程实际调用副本引导，加载仪表盘并读取 12301 字符页面，验证 GPU 插件独立加载、卸载和标准 RemoteGamepad 的 97 个方法预编译。实测新接口可读取，原版后端的独立平台视频能力关闭。未运行第二个完整原版 EXE，未复制生产账号、令牌或 Relay 绑定。
+
 ### 跨平台原协议宿主
 
 - ✅ [2026-12-28] Linux X11 原协议直连与 Windows .NET 10 统一宿主通过实机验收
