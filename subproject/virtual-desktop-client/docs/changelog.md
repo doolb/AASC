@@ -1,5 +1,11 @@
 # 变更记录
 
+### 原协议实时画质双端发布
+
+- ✅ [2026-12-28] WPF 84420d73801b 和 Android 0.6（versionCode 6）已发布到公网、arch0 备份和 build/virtual-desktop 下载目录。同步 NativeWpf/client、AndroidClient/virtual-desktop-client-v6.apk、package.json、完整 ZIP/APK、增量对象、windows-update.json、android-update.json 和旧客户端 manifest.json。Android 本次通过构建参数指定版本，后续发布请使用大于 6 的 versionCode。
+  - Windows ZIP 88,164,425 字节，SHA-256 为 a537dbe631e9748d5811f4f1bb6c9c4fceb5ae663d9e2b00cf43d2864f02b35a。Android APK 30,329,962 字节，SHA-256 为 7a5e6968546e0d9b0fe4e6a789b2bf399d69beff015e569a8ca1f6a2b65e6595。证书指纹与原包一致，16 KB 对齐通过。
+  - 两端签名清单一致，599 个独立对象与完整包回读通过。外网 HTTP/HTTPS 清单、大小及 Range 校验通过。局域网和公网 UpdateSmoke 均从 db127838a507 副本增量下载 6 个文件共 14,299,404 字节，应用后核对 600 个文件。两条线路均成功下载并验证 Android v6。未进行实机安装或会话切换。公网备份位于 ~/vd-quality-1798438042389/backup，局域网备份位于 tmp/vd-quality-1798438042389/lan-backup。
+
 ### 双端原协议实时画质
 
 - ✅ [2026-12-28] WPF NativeVideoWindow、DirectRemoteSession 与 Android MainActivity、DirectSession 接入 DirectQuality.cs。在当前连接独立调整 1 至 100 Mbps 和 30/60 FPS，按局域网、直达、中转分别保存。分开展示目标与实际视频码率，按视频帧和切片统计最近三个采样间隔，低流量显示 kbps 或 bps。
