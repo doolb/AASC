@@ -23,6 +23,9 @@ internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerpri
     internal string AttemptId {get;init;}=Guid.NewGuid().ToString("N")[..8];
     internal string TargetTag=>RelayDevice.TargetTag(HostName,HostId)+" session="+AttemptId;
     internal bool RetryDirect {get;init;}
+    // Windows 公网卡片使用六轮，移动端继续按原来的两轮预算执行。
+    internal bool WindowsPublic {get;init;}
+    internal int DirectLimit => WindowsPublic ? 6 : 2;
     // 手动切换权限独立于本次是否选择自动回退，仅用于客户端界面。
     internal bool CanSwitchTurn {get;init;}
     internal bool AllowTurn {get;init;}
@@ -216,7 +219,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
                 current=next;
                 string result=error.TimedOut?"超时":"失败";
                 string message=current switch {
-                    Attempt.Direct=>"直达未连通，正在重试同一台电脑（2/2）",
+                    Attempt.Direct=>$"直达未连通，正在重试同一台电脑（{round+1}/{options.DirectLimit}）",
                     Attempt.Turn=>$"直达{result}，尝试授权中转",
                     _=>$"UDP 中转{result}，尝试 TCP 中转"
                 };
@@ -227,11 +230,11 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         }
     }
 
-    // 允许中转与仅直达互斥。首轮未通才有第二次直达机会，TURN/TCP 还需目录明确授权。
+    // 允许中转与仅直达互斥。仅在直达轮次尚未用尽时再次配对，TURN/TCP 还需目录明确授权。
     private bool CanRelay=>options.AllowTurn&&(!options.Desktop||DesktopTurnSupported);
     private bool DirectOnlyRetry=>options.ReverseRelay&&options.RetryDirect&&!CanRelay;
     private Attempt? NextAttempt=>attempt switch {
-        Attempt.Direct when DirectOnlyRetry&&round==1=>Attempt.Direct,
+        Attempt.Direct when DirectOnlyRetry&&round<options.DirectLimit=>Attempt.Direct,
         Attempt.Direct when options.ReverseRelay&&CanRelay=>Attempt.Turn,
         Attempt.Turn when options.ReverseRelay&&CanRelay&&tcpFallback=>Attempt.Tcp,
         _=>null
@@ -252,8 +255,8 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         bool timedOut=reason is "timeout" or "deadline";
         string result=timedOut?"超时":"失败";
         if(attempt!=Attempt.Direct)return new IceFailure($"授权中转{transport} ICE 协商{result}，请检查网络、有效期和服务配额",timedOut);
-        string count=DirectOnlyRetry?$"（{round}/2）":"";
-        string hint=options.ReverseRelay&&!options.AllowTurn?"，或在「公网」开启「允许回退 Relay 中转」后重试":"";
+        string count=DirectOnlyRetry?$"（{round}/{options.DirectLimit}）":"";
+        string hint=options.ReverseRelay&&!options.AllowTurn&&(!options.WindowsPublic||options.CanSwitchTurn)?"，或在「公网」开启「允许回退 Relay 中转」后重试":"";
         if(options.Desktop&&options.ReverseRelay&&!DesktopTurnSupported)hint="，当前宿主未开启中转";
         return new IceFailure($"直达 ICE 协商{result}{count}，请检查双方 UDP 网络{hint}",timedOut);
     }

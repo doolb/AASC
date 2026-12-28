@@ -90,7 +90,7 @@ exec dotnet "$1" --gateway-test "$2" "$3" "$4"`;
   } else if (nat) {
     fs.writeFileSync(path.join(temp, 'duration'), String(duration));
     if (retry) fs.writeFileSync(path.join(temp, 'retry-mode'), blocked ? 'blocked' : cancelRetry ? 'cancel' : 'restore');
-    if (hostFailed) fs.writeFileSync(path.join(temp, 'host-failed'), retry ? '1' : '2');
+    if (hostFailed) fs.writeFileSync(path.join(temp, 'host-failed'), retry ? '5' : '2');
     for (const test of ['recover','lost']) {
       if (process.argv.includes('--'+test)) fs.writeFileSync(path.join(temp,test),'1');
     }
@@ -131,7 +131,7 @@ exec dotnet "$1" --gateway-test "$2" "$3" "$4"`;
   }
   if (!phone) {
     // 到达总时限时只终止本次 unshare。内层 PID 1 可能忽略普通的 SIGTERM。
-    const result = spawnSync('unshare', args, { stdio: 'inherit', timeout: 120000 + duration * 1000, killSignal: 'SIGKILL' });
+    const result = spawnSync('unshare', args, { stdio: 'inherit', timeout: (retry ? 210000 : 120000) + duration * 1000, killSignal: 'SIGKILL' });
     if (result.error) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
   }

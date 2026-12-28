@@ -253,7 +253,7 @@ public partial class NativeVideoWindow
             TunnelSettings settings = TunnelSettings.Parse(IPAddress.Loopback, true,
                 host.Gateway.Name, host.Gateway.Port.ToString(CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
-            ForwardOnlyRequest request = new(settings, GetPublicRelayStore(), profile.DeviceId, CanUsePublicTurn(profile) && PublicAllowTurnCheck.IsChecked == true);
+            ForwardOnlyRequest request = new(settings, GetPublicRelayStore(), profile.DeviceId, CanUsePublicTurn(profile) && PublicAllowTurnCheck.IsChecked == true) { WindowsPublic = true };
             if (desktop) await StartDesktopAsync(request, host.Name);
             else await StartForwardOnlyAsync(request, host.Name);
         }

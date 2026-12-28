@@ -118,6 +118,7 @@ internal sealed partial class PluginSessionClient
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, settings.Reverse)
             {
                 Desktop = true, ReceiveDesktopMedia = DesktopVideo != null,
+                WindowsPublic = request.WindowsPublic, CanSwitchTurn = request.AllowTurn,
                 RetryDirect = settings.Reverse, AllowTurn = plan.PermitTurn,
                 EnableForward = enableForward, RequireTurn = plan.RequireTurn, Progress = message => Status?.Invoke(message)
             };

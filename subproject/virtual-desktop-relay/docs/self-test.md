@@ -6,10 +6,10 @@
 
 | 命令 | 验收条件 |
 |---|---|
-| `npm run test:udp:original-retry` | 首轮丢弃点对点 UDP，释放旧连接后恢复。两次配对、一次重试，第二轮 UDP 直达。核对发现、hello、四路 TCP 往返及半关闭。 |
-| `npm run test:udp:original-retry -- --blocked` | 两轮均受限，明确提示直达失败及中转入口，不能第三次拨号。 |
+| `npm run test:udp:original-retry` | 前五轮丢弃点对点 UDP，释放旧连接后恢复。六次配对、五次重试，第六轮 UDP 直达。核对发现、hello、四路 TCP 往返及半关闭。 |
+| `npm run test:udp:original-retry -- --blocked` | 六轮均受限，报告（6/6），普通用户不显示中转建议，不得第七次拨号。 |
 | `npm run test:udp:original-retry -- --cancel` | 首轮回收后取消，只有一次配对，未进入第二轮。 |
-| `npm run test:udp:original-retry -- --host-failed` | 首轮真实应答后由实验宿主报告失败。客户端记录一次 `host-failed`，不等本地超时，第二轮恢复直达。 |
+| `npm run test:udp:original-retry -- --host-failed` | 前五轮真实应答后由实验宿主报告失败。客户端记录五次 `host-failed`，不等本地超时，第六轮恢复直达。 |
 | `npm run test:tcp:original-turn -- --host-failed` | 直达和 UDP 中转的真实应答后分别由实验宿主报告失败。客户端记录两次 `host-failed`，第三轮必须使用实际 TCP 中转。 |
 | `npm run test:udp:original-gateway` | 反向连接启用重试时，网关错误指纹与名称分别只配对一次，均未进入 ICE 检查。 |
 | `npm run test:udp:original-turn`、`npm run test:tcp:original-turn` | 两端授权后进入 TURN，完全限制 UDP 时仅在目录允许的情况下尝试 TCP。 |
@@ -220,3 +220,10 @@ npm test 通过 26 项。隔离证书测试覆盖越权拒绝、踢出重连、�
 ## Relay 管理员中转权限（2026-12-28）
 
 在 server.cjs、reverse-rendezvous.cjs 和 auth-accounts.cjs 中核验控制端账号，管理员降级时撤销内置分配。更新 rendezvous、turn-and-proxy 和隔离网络测试身份。npm run test 通过 32 项，覆盖普通用户 UDP/TCP 拒绝、管理员双端领票、降级后宿主拒绝和直达路由保留。 未进行 Windows 实机或手机异网联验。
+
+## 2026-12-28 Windows 公网六轮直达
+
+- 双 NAT 保留目录和 STUN，前五轮阻断点对点 UDP，第六轮放通。实际为 6 次配对和 5 次重试，第六轮选中 UDP 直达，发现、hello、四路 TCP 随机数据及半关闭通过。
+- 持续阻断时第六轮结束，未申请 TURN，普通用户没有开启中转的提示。首轮回收后取消仅配对一次。高负载下部分实验等待信令应答超时，复用已编译探针单独重跑持续阻断场景通过。未改变客户端的单轮信令和 ICE 超时。
+- Windows 发布包运行选路检查，直达上限 6，每轮 ICE 最多 7 秒，其他客户端默认 2 轮。启用授权中转后仍按原策略回退。未在用户的 SteamDeck 网络进行实机验证。
+- 使用已编译探针运行宿主先报失败实验，前五轮均记录 host-failed，第六轮恢复直达，通过五通道与双向路由验收。

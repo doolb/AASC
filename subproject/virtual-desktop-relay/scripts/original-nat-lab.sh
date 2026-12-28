@@ -9,6 +9,7 @@ temp=$3
 admin=$4
 seconds=$(cat "$temp/duration")
 hold=$((seconds+110))
+if [ -f "$temp/retry-mode" ]; then hold=180; fi
 ulimit -c 0
 ip link set lo up
 ip link add middle type bridge

@@ -1,5 +1,11 @@
 # 变更记录
 
+### Windows 公网直达与客户端发布
+
+- ✅ [2026-12-28] Windows 公网设备卡的仅直达连接从两轮调整到六轮，进度显示当前轮次，普通账号不再看到开启中转的建议。更新 OriginalTunnelClient.cs、NativeVideoWindow.PublicRelay.cs、NativeVideoWindow.PortForward.cs、DesktopConnection.cs 和 ForwardOnlyConnection.cs。Android 保持两轮。
+  - 发布 [WPF win-x64 da0dc0702b01](https://c.aasc.us/mnt/virtual-desktop/virtual-desktop-client-wpf-win-x64.zip)，包含管理员中转限制。通过 npm run test:ui、npm run package:native、33 个程序集、69 个着色器及 596 个清单文件校验。双 NAT 前五轮受限，第六轮恢复直达，取消只配对一次。
+  - ZIP 为 87,857,531 字节，SHA-256 为 `2cebcf6d2b8e8b36c92884cfe2c81456f88fcee3d37c800f82c0e2a279df9b96`。备份旧版，更新 arch0 的 NativeWpf/client、本地 build/virtual-desktop 及公网 ZIP、EXE、DLL 和 manifest.json。保留原有 latest.txt 路径。公网 HTTPS 和客户端内置 HTTP 下载均返回 200，四项大小及 SHA-256 与本地一致。旧版识别更新，新版无重复提示。未改 Android、Streamer 和网页下载文件。
+
 ### Relay 中转权限
 
 - ✅ [2026-12-28] 仅管理员控制端可使用 TURN 中转。

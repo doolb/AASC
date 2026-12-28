@@ -466,7 +466,7 @@ public partial class NativeVideoWindow
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
-            { CanSwitchTurn = CanUsePublicTurn(profile), AllowTurn = allowTurn, HostName = host.Name, RetryDirect = !allowTurn };
+            { WindowsPublic = true, CanSwitchTurn = CanUsePublicTurn(profile), AllowTurn = allowTurn, HostName = host.Name, RetryDirect = !allowTurn };
             string pending = $"PendingPublicTunnel {pendingPublicTunnel.TargetTag}";
             VideoDiagnosticLog.Note(pending);
             RelayDirectoryClient.Diagnostic(pending);

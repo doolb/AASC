@@ -967,3 +967,9 @@ Chromium 串行复测使用宿主当前部署页，禁用剪贴板和设置命�
 ## Relay 管理员中转权限（2026-12-28）
 
 NativeVideoWindow、DirectRemoteSession、RelayDirectoryClient 和 OriginalTunnelClient 按控制端权限显示中转选项，忽略普通用户的旧偏好。更新 PluginSessionSmoke 和 Android 隔离测试身份。npm run test:ui 通过，WPF win-x64 单独编译零警告零错误。npm run build 预检因协议目录已有清单外 VirtualDesktop.Android.dll 停止。 未进行 Windows 实机或手机异网联验。
+
+## 2026-12-28 Windows 公网六轮直达
+
+- 双 NAT 保留目录和 STUN，前五轮阻断点对点 UDP，第六轮放通。实际为 6 次配对和 5 次重试，第六轮选中 UDP 直达，发现、hello、四路 TCP 随机数据及半关闭通过。
+- 持续阻断时第六轮结束，未申请 TURN，普通用户没有开启中转的提示。首轮回收后取消仅配对一次。高负载下部分实验等待信令应答超时，复用已编译探针单独重跑持续阻断场景通过。未改变客户端的单轮信令和 ICE 超时。
+- Windows 发布包运行选路检查，直达上限 6，每轮 ICE 最多 7 秒，其他客户端默认 2 轮。启用授权中转后仍按原策略回退。未在用户的 SteamDeck 网络进行实机验证。

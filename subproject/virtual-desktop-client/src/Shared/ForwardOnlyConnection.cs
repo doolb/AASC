@@ -8,6 +8,7 @@ namespace VirtualDesktopClient.Shared;
 internal sealed record ForwardOnlyRequest(TunnelSettings Settings, RelayAccountStore Identity, string ControllerId,
     bool AllowTurn = false)
 {
+    internal bool WindowsPublic { get; init; }
     internal static string OfflineFingerprint(RelayAccountStore offline)
     {
         var (certificate, fingerprint) = offline.EnsureCertificate("aasc-vd-lan");
@@ -55,6 +56,7 @@ internal sealed class ForwardOnlyConnection(OriginalTunnelClient tunnel, X509Cer
             OriginalTunnelOptions options = new(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, settings.Reverse)
             {
+                WindowsPublic = request.WindowsPublic, RetryDirect = request.WindowsPublic,
                 AllowTurn = settings.Reverse && request.AllowTurn,
                 EnableForward = true,
                 ForwardOnly = true,

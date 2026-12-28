@@ -62,7 +62,7 @@ Android、WPF 仅在反向 Relay 显式选择后允许直达失败再申请 TURN
 
 ### 移动网络下的直达重试
 
-Android 手机通过 4G 能看到在线电脑，但 UDP 直达超时。目录查询成功只能说明信令可达。公网设备卡使用已绑定身份进行反向连接时，两端在中转关闭的情况下最多尝试两次直达。每次最多等待 7 秒 ICE 检查，先释放旧连接，等待 800 毫秒再用同一目标和证书重新认证并收集候选。保持中转默认关闭。手选 PFX 与局域网不新增重试。
+Android 手机通过 4G 能看到在线电脑，但 UDP 直达超时。目录查询成功只能说明信令可达。公网设备卡使用已绑定身份进行反向连接时，中转关闭时 Android 最多尝试两次直达，Windows 最多六次。每次最多等待 7 秒 ICE 检查，先释放旧连接，等待 800 毫秒再用同一目标和证书重新认证并收集候选。保持中转默认关闭。手选 PFX 与局域网不新增重试。
 
 必须收到经过认证的有效应答，且 ICE 从未连通。等待超时、本地协商失败和宿主返回 `original_ice_disconnected` 使用相同边界。已允许中转时按直达、授权 TURN UDP、目录允许的 TURN TCP 顺序尝试。强制中转跳过直达。用户取消、身份或授权错误、信令失败、ICE 连通后的安全握手或通道故障都终止本次连接。日志只记录尝试阶段、候选类型、时间与固定原因，不能据此给运营商网络定性。
 
@@ -98,7 +98,7 @@ Android 设备页在宿主地址为空、账号已填时可以进入 UDP 聚合�
    - `OriginalTunnelClient` 按通道类别配置有界入站缓冲（`Video=2048`、`Audio=512`、其余控制通道 `256`）并为本机回环 TCP（含 `LocalPeer`）全部开启 `NoDelay = true`；在首个 DataChannel 注册/打开时对 SIPSorcery `SctpDataSender` 执行一次性低延迟参数调优（`_burstPeriodMilliseconds=2 ms`、`_rtoMinimumMilliseconds=200 ms`、`_rtoInitialMilliseconds=400 ms`、初始 `_congestionWindow=64 KiB`）；出站背压水位收敛至 `256 KiB`、保留 `10s` 超时与 `1 ms` 轮询，兼顾抗突发断流与低排队延迟。
    - `DirectSession` / `DirectRemoteSession` 区分局域网直连（`MeasuredBandwidth = 100 Mbps`、`DesktopBitrateLimit = 0.17f`、`DesktopFramerate = 60`）与公网聚合（UDP 直达默认 `6 Mbps / 30 fps`、TURN 中转默认 `2 Mbps / 30 fps`，最低支持 `1 Mbps / 30 fps`），从源头压低画面剧烈变化时的关键帧与突发帧体积；公网聚合模式下取消每 10 秒周期性 `ForceKeyFrame()`（仅保留首帧请求，避免可靠有序 SCTP 周期性百 KB 突发）。Android「控制中心 → 画面 / 声音」在聚合模式下提供 `1M / 2M / 4M / 6M / 10M (30fps)` 与 `12M (60fps)` 实时切档，无需重连即时生效。
    - Android `DirectSession` 配置 `MediaCodec` 时设置 `MediaFormat.KeyPriority = 0`（实时优先级），在 Android 11+ 且解码器声明支持 `FeatureLowLatency` 时开启 `MediaFormat.KeyLowLatency = 1`（配置失败自动 `Reset()` 回退标准配置），减少硬件多帧重排缓冲；`OnVideo` 在完整读完当前帧载荷（`Stream.ReadExactly`）之后、紧邻 `QueueInputBuffer` 时采集单调时间戳，确保“解码”耗时纯粹反映硬件解码时间而非混入帧体网络接收等待；`RenderAsync` 收到帧入队信号后在 25 ms 活跃窗口内使用 `1 ms` 短等待并排空所有就绪输出帧，空闲时再回到 `5 ms`。
-   - [直达重试与中转](#移动网络下的直达重试)只处理收到合法应答后、ICE 初次连通前的失败。本地超时或失败、宿主先报 `original_ice_disconnected` 时，按本次连接授权选择第二次直达、TURN/UDP 或 TURN/TCP。释放旧连接后再等待 `800 ms`，用户可随时取消。提示区分超时、协商失败及宿主拒绝。
+   - [直达重试与中转](#移动网络下的直达重试)只处理收到合法应答后、ICE 初次连通前的失败。本地超时或失败、宿主先报 `original_ice_disconnected` 时，按本次连接授权选择下一轮直达、TURN/UDP 或 TURN/TCP。释放旧连接后再等待 `800 ms`，用户可随时取消。提示区分超时、协商失败及宿主拒绝。
    - Android `DirectSession` 记录聚合断连或接收回调产生的真实异常，在 `RunAsync` 结束时优先透出，不再被 `stop.Cancel()` 触发的 `A task was canceled.` 掩盖。
 8. **APK 实时帧延迟、网络 RTT、编码与解码指标展示**：
    - `OriginalTunnelClient` 在已就绪的 `Discovery` 通道每秒发送 9 字节 Ping（`type=4` + 8 字节单调时间戳），收到宿主 9 字节 Pong（`type=5`）后以本机单调时钟计算真实媒体隧道往返延迟 `TunnelRttMs`。
@@ -141,3 +141,7 @@ WPF 左侧和 Android 底部“转发”页中的局域网直连允许没有公�
 - 连接按钮保存操作快照。取消或退出时，旧操作即使延迟完成也会释放自己的连接。独立轻量会话只等待 Discovery 就绪帧及两个转发通道，不创建桌面、音频或插件会话。
 
 [实施任务与兼容性要求](../../../virtual-desktop-server/docs/task/2026-12-26_Linux宿主一期端口转发.md) · [共享自测](../../../virtual-desktop-server/docs/self-test.md)
+
+## 2026-12-28 Windows 公网六轮直达
+
+Windows 公网设备卡仅直达时最多自动尝试六轮，覆盖原来连续点击三次的机会。每轮 ICE 等待 7 秒，两轮间隔 800 毫秒。普通用户不提示开启中转。Android、局域网和手动证书保持原策略。

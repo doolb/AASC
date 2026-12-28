@@ -22,7 +22,8 @@ internal static partial class OriginalGatewayInterop
     {
         int seconds=int.Parse(File.ReadAllText(Path.Combine(dir,"duration")));
         if(seconds is <0 or >7200)throw new InvalidDataException();
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(75+seconds));
+        // 六轮各自的 20 秒启动上限外，给隔离宿主启动、回收和通道验收预留时间。
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(RetryMode(dir)!=null?150:75+seconds));
         string Pin(string name) {
             using var cert=X509CertificateLoader.LoadCertificateFromFile(Path.Combine(dir,name+".crt"));
             return Convert.ToHexString(SHA256.HashData(cert.RawData)).ToLowerInvariant();
@@ -40,9 +41,10 @@ internal static partial class OriginalGatewayInterop
         string? retryMode=RetryMode(dir);
         using var retryCancel=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         if(retryMode!=null){
-            // 只有首轮资源已回收后才通知路由器恢复。取消用例在同一处打断 800 ms 等待。
-            options=options with{AllowTurn=false,RetryDirect=true,Progress=message=>{
+            // 恢复用例保持前五轮受限，取消用例在首轮释放后的等待中停止。
+            options=options with{AllowTurn=false,RetryDirect=true,WindowsPublic=true,Progress=message=>{
                 if(!message.StartsWith("直达未连通",StringComparison.Ordinal))return;
+                if(retryMode=="restore"&&!message.Contains("（6/6）"))return;
                 File.WriteAllText(Path.Combine(dir,"retry-ready"),"ok");
                 if(retryMode=="cancel")retryCancel.Cancel();
             }};
@@ -122,7 +124,7 @@ internal static partial class OriginalGatewayInterop
         if(hostFailed){
             // 宿主必须先于本地计时器报错。最终一轮保持真实传输，仍然核对候选、回声和路由。
             string[] failures=stages.Where(s=>s.StartsWith("ICE host-failed · ")).ToArray();
-            if(failures.Length!=(tcp?2:1)||!failures[0].Contains("round=1 · route=Direct ·")||
+            if(failures.Length!=(tcp?2:5)||!tcp&&failures.Where((s,i)=>!s.Contains($"round={i+1} · route=Direct ·")).Any()||!failures[0].Contains("round=1 · route=Direct ·")||
                 tcp&&!failures[1].Contains("round=2 · route=Turn ·")||
                 stages.Any(s=>s.StartsWith("ICE timeout · ")||s.StartsWith("ICE deadline · ")))
                 throw new IOException("未按期收到指定轮次的宿主 ICE 失败");
@@ -229,17 +231,17 @@ internal static partial class OriginalGatewayInterop
             throw new IOException("受限网络意外连通");
         }catch(OperationCanceledException)when(mode=="cancel"&&test.IsCancellationRequested&&!deadline.IsCancellationRequested){
             Console.WriteLine("重试等待已取消");
-        }catch(TimeoutException error)when(mode=="blocked"&&error.Message.Contains("（2/2）")&&error.Message.Contains("允许回退 Relay 中转")){
-            Console.WriteLine("持续受限时第二轮直达明确结束");
+        }catch(TimeoutException error)when(mode=="blocked"&&error.Message.Contains("（6/6）")&&!error.Message.Contains("允许回退 Relay 中转")){
+            Console.WriteLine("持续受限时第六轮直达明确结束");
         }
     }
 
     private static void VerifyRetry(IEnumerable<string> stages,string mode)
     {
-        int expected=mode=="cancel"?1:2;
+        int expected=mode=="cancel"?1:6;
         string[] attempts=stages.Where(value=>value.StartsWith("ICE start · ")).ToArray();
         if(stages.Count(value=>value=="OriginalTunnelOptions.HostId · route.open")!=expected||
-           stages.Count(value=>value=="ICE direct retry")!=1||attempts.Length!=expected||
+           stages.Count(value=>value=="ICE direct retry")!=(mode=="cancel"?1:5)||attempts.Length!=expected||
            attempts.Any(value=>!value.Contains("route=Direct")||value.Contains("10.254."))||
            !stages.Contains("本地候选 srflx")||!stages.Contains("远端候选 srflx")||
            stages.Any(value=>value.Contains("中转")||value.Contains("AllowTurnFallback=True")))

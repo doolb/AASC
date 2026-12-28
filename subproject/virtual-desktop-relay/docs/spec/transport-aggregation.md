@@ -5,16 +5,17 @@
 ```text
 在新建用户、PID、网络命名空间中启动双 NAT、临时目录、网关和 STUN
 只阻断两端之间的 UDP 数据报，保留目录、网关和 STUN
-反向控制端设置 RetryDirect=true、AllowTurn=false
-收到首轮回收后的重试通知 → 恢复场景解除 UDP 限制，持续受限场景保留限制
-未取消的直达重试场景 → 断言两次配对与一次重试，禁止请求 TURN
+六轮实验总预算 150 秒，路由器保留 180 秒，外层 210 秒回收，单轮超时不变
+反向控制端设置 WindowsPublic=true、RetryDirect=true、AllowTurn=false
+收到第五轮回收后的重试通知 → 恢复场景解除 UDP 限制，持续受限场景保留限制
+未取消的直达重试场景 → 断言六次配对与五次重试，禁止请求 TURN
 恢复场景 → 断言 UDP 直达和五通道往返，并核对路由计数
-持续受限场景 → 断言第二轮结束时返回直达失败，无第三次配对或中转
+持续受限场景 → 断言第六轮结束时返回直达失败，无第七次配对或中转
 取消场景 → 首轮释放后取消等待，断言只有一次配对且外层收到取消
 反向网关证书错误 → 开启直达重试资格，错误指纹和名称各自只配对一次，不尝试 ICE 或中转
 若选择 --host-failed → 仅允许直达恢复或 TURN/TCP 回退实验
     在本次临时目录创建宿主工作进程的输出转接脚本，保留原始进程、应答和候选，不保存帧内容
-    指定失败轮次 = 仅直达时第一轮，允许中转时第一轮和第二轮
+    指定失败轮次 = 仅直达时前五轮，允许中转时第一轮和第二轮
     指定轮次的 rtc.answer 之后发出 rtc.error(original_ice_disconnected)
     核对客户端每次记录 host-failed 的轮次与路径，拒绝本地超时替代
     最终轮不注入错误 → 断言直达或 TCP 中转实际路径、五通道与路由计数
@@ -167,4 +168,13 @@ ICE failed / closed 或信令、数据通道错误 / 撤权 / 主动取消 → �
 通道断开保护 = DataChannel 关闭或 WebRTC 失败/停止 → BrowserPeer 上报 rtc.control.closed → 插件立即 session.ReleaseInput()；客户端未协商或通道关闭时自动沿用既有 WebSocket，确保单一权威路径不双发
 RTCP PLI 转发 = BrowserPeer 监听 OnReceiveReport 中视频 PSFB(PLI/FIR) → 500 ms 节流 → 向插件发送 rtc.encoding(bitrate=当前或0, forceKeyFrame=true) → 宿主编码器请求 IDR 关键帧，非低带宽模式忽略 bitrate=0 仅出关键帧
 多会话端口评估 = StunInterop --port-pool-test → 验证同一偶数 UDP 端口绑定两个 RTCPeerConnection 被 SIPSorcery 拒绝（单 socket 多会话需自研外部解复用层）→ 使用 PortRange(偶数池) 并发建立两路独立 PeerConnection（各自 RTP+DataChannel 互通）→ 释放后端口全部归还
+```
+
+## 2026-12-28 Windows 公网六轮直达
+
+```text
+restore → 第五轮结束后恢复 UDP → 第六轮直达
+blocked → 六轮失败，不提示普通用户中转
+cancel → 首轮释放后取消，不发起第二轮
+核对配对次数与候选，禁止 TURN
 ```
