@@ -186,6 +186,7 @@ public partial class NativeVideoWindow : Window
     }
     private async Task FinishDisconnectAsync(string finalStatus)
     {
+        BindFusion(false);
         cancelConnect.Visibility=Visibility.Collapsed;
         deviceList?.Disconnect();renderDevices?.Invoke();
         bool failed=finalStatus.StartsWith("播放失败",StringComparison.Ordinal)||finalStatus.StartsWith("连接失败",StringComparison.Ordinal);
@@ -254,6 +255,7 @@ public partial class NativeVideoWindow : Window
     {
         if(rumbleUntil>0&&Environment.TickCount64>=rumbleUntil){GamepadInput.Vibrate(0,0);rumbleUntil=0;}
         TickPortForwardMetrics();
+        TickFusion();
         if(session==null||!sessionReady)return;
         PollPeripherals();
         DeviceConnection.Text=$"手柄 {(padConnected?"已连接":"未检测到")} · 声音 {(soundOutput!=null?"播放中":"静音")} · 键鼠 {(StillPanel.Visibility==Visibility.Visible?"已暂停":inputEnabled?"已开启":"已关闭")}";

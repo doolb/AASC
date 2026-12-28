@@ -419,6 +419,15 @@
             <StackPanel>
               <ContentControl x:Name="SideStatus" HorizontalContentAlignment="Stretch"/>
               <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="全屏" Click="FullscreenClick"/><Button Content="小窗" ToolTip="画面可控制远端。拖上沿中央移动，拖边角等比缩放，双击上沿中央或按 F11 还原" Click="SmallWindowClick" AutomationProperties.AutomationId="smallWindow"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button x:Name="BackToList" Content="返回设备" Click="BackToListClick"/><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel>
+              <Border x:Name="FusionPanel" Visibility="Collapsed" Background="{DynamicResource ColorE8F2FF}" CornerRadius="10" Padding="10,2,10,10" Margin="0,0,0,12">
+                <StackPanel>
+                  <CheckBox x:Name="FusionToggle" Content="融合模式 · 本机任务栏" IsEnabled="False" Click="FusionClick" AutomationProperties.AutomationId="windowFusion"/>
+                  <TextBlock Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="4,0" Text="点击任务栏的 [远程] 应用即可切换并尽量最大化。画面仍是整个桌面，其他窗口和通知也会显示。"/>
+                  <TextBlock x:Name="FusionNotice" Margin="4,6,4,0" FontSize="12" Foreground="{DynamicResource Color18243B}"/>
+                  <TextBlock x:Name="FusionFeedback" Visibility="Collapsed" Foreground="{DynamicResource Color18243B}" Margin="4,6,4,0" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
+                  <Button x:Name="FusionRestore" Content="重新显示隐藏的入口" Visibility="Collapsed" Click="FusionRestoreClick" Padding="8,5" Margin="4,8,4,0" AutomationProperties.AutomationId="windowFusionRestore"/>
+                </StackPanel>
+              </Border>
               <StackPanel x:Name="MediaTools"><TextBlock Text="画面与声音" FontSize="17" FontWeight="SemiBold"/><CheckBox x:Name="AudioEnabled" Content="播放系统声音" IsChecked="True" Click="AudioClick"/><Button x:Name="SnapshotButton" Content="获取宿主截图" Click="SnapshotClick" IsEnabled="False"/><Image x:Name="SnapshotImage" Stretch="Uniform" Margin="0,12"/>
               <StackPanel x:Name="DirectQualityPanel" Visibility="Collapsed" Margin="0,4,0,12">
                 <TextBlock x:Name="DirectQualityStatus" TextWrapping="Wrap" Margin="0,0,0,6"/>

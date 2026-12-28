@@ -2,6 +2,22 @@
 
 Linux X11 与 Windows 可运行 [统一原协议宿主](../../virtual-desktop-streamer-rebuild/docs/usage.md)。WPF 和 Android 均使用原协议直连，插件凭据与原协议账号分开管理。旧版 vd-server 画面协议只适用于匹配的历史客户端。
 
+<a id="window-fusion"></a>
+## Windows 任务栏融合模式
+
+用于可交互的普通 Windows 桌面。WPF 通过现有插件连接请求窗口列表与激活，不需要配置新的监听端口。原协议直连同时需要可达的辅助插件，默认 TCP 38960。插件协议 2 的 `session.ready` 返回 `windowSwitch: true` 后才显示[客户端入口](../../virtual-desktop-client/docs/usage.md)。旧客户端不会主动读取应用。
+
+| 宿主 | 选择的插件 |
+|---|---|
+| .NET Framework 4.7.1 原版桥接或恢复版 | `net471/remote-gamepad.dll` |
+| .NET 10 Windows 统一宿主 | `net10.0/remote-gamepad.dll` |
+
+在隔离测试环境中确认无活跃会话，正常退出测试宿主。找到该测试实例的插件数据根目录（包含 `host.json`）。把其 `plugins/remote-gamepad.dll` 备份到插件目录外，用对应框架的 DLL 替换后重新启动并检查运行状态。回滚时正常退出测试宿主并换回备份。不要混用两个版本，不要覆盖生产安装目录。也可通过现有插件管理 API 停用、上传、启用同名插件。状态页只用于查看。
+
+.NET 10 宿主只在插件尚未安装时载入程序目录的内置副本，已安装版本以该实例的插件数据目录为准。仅更新 WPF 无法为旧宿主增加能力。
+
+委派会话须同时获得 `media`、`input`、`apps`。仅观看、没有应用权限的中继授权、非交互服务和非 Windows 平台不提供切换。不要为展示入口而扩大已有授权。宿主锁定或切入安全桌面时需回到普通桌面再开启。前台被系统阻止时手动在画面中选取窗口。窗口不会被移动到其他显示器。
+
 ## Windows 一体安装
 
 新电脑或现有 1.34.19.0 宿主可使用 [Windows 一体安装向导](usage/windows-installer.md)。只需一个 `VirtualDesktop.Streamer.AASC.Setup.exe`。选择 EXE 和插件 Data 的最终目录后，向导自动安装原版、部署管理页与远程控制插件，并核对启动状态。默认沿用现有数据位置。

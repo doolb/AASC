@@ -51,6 +51,7 @@ internal static partial class WindowSmoke
                 Console.WriteLine(window.IsVisible ? "WPF window visible" : "WPF controls only");
                 await CheckJoinWindowAsync(window);
                 await TestAsync(window);
+                await CheckFusionUiAsync(window);
                 window.Close();
                 Console.WriteLine($"WPF 统一入口与插件窗口检查通过 {checks}");
                 app.Shutdown(0);
@@ -122,6 +123,7 @@ internal static partial class WindowSmoke
             Check(!Control("InputToggle").IsEnabled && !Control("GamepadTools").IsEnabled, "只读禁止输入");
             Check(Control("AudioEnabled").IsEnabled && Control("VideoStartButton").IsEnabled, "只读可用音视频");
             Notify(true);
+            Check(!Visible("FusionPanel"), "旧插件未声明融合能力时隐藏入口");
             Check(Control("InputToggle").IsEnabled && Control("GamepadTools").IsEnabled, "插件获授权后允许输入");
             Check(Visible("EncodingSource") && Visible("NativeEncoderFields") && Widget<ComboBox>("TransportChoice").Items.Count == 3,
                 "可用的插件编码与传输选择");

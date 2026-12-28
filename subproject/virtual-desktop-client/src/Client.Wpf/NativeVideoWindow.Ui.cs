@@ -110,7 +110,7 @@ public partial class NativeVideoWindow
     private void OnMessage(JsonElement message)
     {
         try {
-            if(TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
+            if(TaskbarFusion.Route(fusion,message)||TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
                 case "session.pong":ControllerStatus.Text=ClientUi.Controllers(message);break;
                 case "session.ready":
@@ -131,6 +131,7 @@ public partial class NativeVideoWindow
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
                     if(session?.Direct!=true){
+                        BindFusion(OffersFusion(message));
                         textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");clipboardImageSupported=ClientUi.Capability(message,"clipboardImage");SetClipboardFileCapabilities(message);
                         UpdateTextClipboardControls();
                         if(clipboardSupported&&syncClipboard)Send(new{type="clipboard.subscribe",enabled=true});
@@ -284,6 +285,7 @@ public partial class NativeVideoWindow
     }
     private async Task StopPlaybackAsync()
     {
+        StopFusion();
         ResetStillMode();
         Metrics.Text="视频已停止";
         UpdateReceiverQuality(null);CloseTablet(true);

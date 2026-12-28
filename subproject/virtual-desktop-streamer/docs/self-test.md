@@ -1,5 +1,24 @@
 # 自测
 
+<a id="window-fusion"></a>
+## 2026-12-28 · Windows 任务栏融合模式
+
+在 arch0 使用 .NET 10.0.111 执行。测试输入是与补丁基线 SHA-256 相符的原件，真实补丁验证使用临时副本。生产安装目录未参与测试。
+
+```sh
+npm run build
+npm test -- "$VD_ORIGINAL_EXE"
+cd ../virtual-desktop-streamer-rebuild
+npm run build:windows
+npm run test:unified
+```
+
+- RemoteGamepad 的 net471 与 net10.0 均构建成功。Streamer 的 8 次构建全部 0 错误，已有 PackageFirewall 的 CA1416 提示。WindowsUnifiedHost 用 EnableWindowsTargeting=true 交叉编译 0 错误，保留 Open.NAT 的 NU1701 提示。统一宿主 37/37。
+- HostTests 整合工作区 922 项通过。通过 CustomAfterMicrosoftCommonTargets 及独立 ArtifactsPath 使用索引中的 NativeEncoderBridge、NativeEncoderConfiguration、NativeMediaBackend 和 EncoderConfigurationChecks，排除未跟踪的 VendorMetadataResolver。该组合双框架 Plugin.Host 编译 0 警告、0 错误，HostTests 916 项通过。逐项比对，多出的为 5 项既有桥接测试和一次随调度变化的 assist.poll。两轮均验证真实 EXE 输入哈希不变。
+- WindowCatalogChecks 使用可控窗口后端，验证权限交集、限速、身份复核、过期、改名、撤销授权、清单数量及图标增量。MediaChecks 通过真实插件 WebSocket 握手，核对旧协议不宣告能力、无输入能力时不能读取清单、同一会话可激活、跨会话拒绝、切换后仍能 ping。
+- [双桌面检查](../../virtual-desktop-client/docs/self-test.md#window-fusion)使用真实 Win32 窗口和应用目录，限定在测试子进程。打包后复测客户端 59 项、窗口测试端 9 项通过。窗口探针的回环通道仅用于测试，鉴权用例在 HostTests 独立覆盖。net10.0 插件与 WindowsUnifiedHost 和窗口探针输出中的 DLL 逐字节一致。
+- 尚需在真实 Windows 交互桌面验证 Explorer 分组、跨进程图标及配套 WPF 连接两种框架的音画和切换。按[安装指引](usage.md#window-fusion)使用独立测试实例，验证只读会话和锁屏时无法获取清单，旧客户端正常连接。
+
 <a id="net10-20261228"></a>
 ## 2026-12-28 · .NET 10 插件与统一宿主
 

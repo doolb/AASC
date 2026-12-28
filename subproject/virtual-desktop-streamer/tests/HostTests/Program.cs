@@ -106,6 +106,7 @@ try
         ("127.0.0.1", "127.0.0.1", "http://127.0.0.1:38960/session", "", "cross-site") })
         Check(!LoopbackAccessPolicy.IsAllowed(IPAddress.Parse(input.Item1), IPAddress.Parse(input.Item2), new Uri(input.Item3), input.Item4, input.Item5), "回环策略拒绝远程端点/目标/来源/跨站：" + input.Item3 + " " + input.Item4 + " " + input.Item5);
     SessionSecurityChecks.Run(Check);
+    await WindowCatalogChecks.RunAsync(Check);
     await VirtualMonitorChecks.RunAsync(root, Check);
     AuthenticationChecks.Run(root, Check);
     await ListenerChecks.RunAsync(root, Check);

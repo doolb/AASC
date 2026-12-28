@@ -65,7 +65,8 @@ internal static partial class MediaChecks
             idleWorker=Path.Combine(data,"idle-worker.sh");File.WriteAllText(idleWorker,"#!/bin/sh\nwhile IFS= read -r value; do :; done\n");File.SetUnixFileMode(idleWorker,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
         }
         File.WriteAllText(Path.Combine(data,"remote-gamepad.json"),JsonSerializer.Serialize(new{port,corePath=idleWorker}),new UTF8Encoding(true));
-        RemoteGamepadPlugin plugin = new RemoteGamepadPlugin();
+        WindowCatalogChecks.Platform windows = new();
+        RemoteGamepadPlugin plugin = new RemoteGamepadPlugin(windows);
         plugin.Start(new PluginContext { Id = "remote-gamepad", DataDirectory = data, HostMedia = services });
         try
         {
@@ -80,6 +81,7 @@ internal static partial class MediaChecks
             finally { conflictPlugin.Stop(); }
             check(portConflict && (await http.GetStringAsync("http://127.0.0.1:" + port + "/")).Contains("Virtual Desktop 统一客户端"), "端口冲突不影响现有插件监听");
             await CheckDelegation(data,port,check);
+            await CheckWindowSocket(port,token,windows,backend,check);
             await CheckFiles(data,port,check);
             await CheckAssistance(data,port,token,check);
             CheckShortcuts(data,check);
@@ -492,7 +494,8 @@ internal static partial class MediaChecks
         public HostClipboardSnapshot? ReadClipboardAnyChange(long lastSequence) => clipboardSequence != lastSequence ? new HostClipboardSnapshot { Sequence = clipboardSequence, Kind = clipboardKind, Text = clipboardText, ImagePng = clipboardImage } : null;
         public void SimulateHostClipboardChange(string text) { clipboardText = text ?? string.Empty; clipboardKind = HostClipboardKind.Text; clipboardSequence++; }
         private Action<byte[], int, int>? sink;
-        public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = true, Gamepad = true, Clipboard = true, ClipboardImage = true, TextInput = true };
+        public volatile bool InputAvailable = true;
+        public HostMediaCapabilities GetCapabilities() => new HostMediaCapabilities { Audio = true, Input = InputAvailable, Gamepad = true, Clipboard = true, ClipboardImage = true, TextInput = true };
         public void StartAudio(Action<byte[], int, int> publish) { Starts++; sink = publish; }
         public void StopAudio() { Stops++; sink = null; }
         public void Emit(byte[] bytes) => sink?.Invoke(bytes, 0, bytes.Length);

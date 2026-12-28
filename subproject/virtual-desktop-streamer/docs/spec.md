@@ -1,5 +1,7 @@
 # 实现索引
 
+- [Windows 任务栏融合模式伪代码](spec/window-fusion.md)
+
 - [.NET 10 统一宿主插件运行时伪代码](spec/net10-plugin-host.md)
 
 - [Windows 宿主与插件一体安装伪代码](spec/windows-installer.md)

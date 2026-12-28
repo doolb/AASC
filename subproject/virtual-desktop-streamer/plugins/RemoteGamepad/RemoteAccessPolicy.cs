@@ -119,12 +119,19 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         internal bool HasAnnotations=>Delegated("media")&&Delegated("annotate");
         internal bool HasSecurity=>Assisted&&(Delegated("workstation.lock")||Delegated("audio.mute"));
         internal bool HasShortcuts=>Delegated("apps")||Delegated("wake");
+#if !VD_SERVER
+        // 仅切换已打开的应用。委派用户必须同时获得画面、输入及应用权限，避免只读会话枚举窗口标题。
+        internal bool HasWindowSwitch=>Has("media")&&Has("input")&&Has("apps");
+#endif
         internal bool Assisted=>Profile?.RequireConsent==true;
         internal bool Expired=>Profile!=null&&Profile.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         internal bool Allows(RemoteRequest request)
         {
             if(Expired)return false;
             switch(request.Type){
+#if !VD_SERVER
+                case "window.list":case "window.activate":case "window.release":return HasWindowSwitch;
+#endif
                 case "annotation.open":case "annotation.join":case "annotation.leave":
                 case "annotation.stroke":case "annotation.clear":return HasAnnotations;
                 case "security.status":return HasSecurity;

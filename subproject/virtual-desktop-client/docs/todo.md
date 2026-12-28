@@ -1,5 +1,7 @@
 # 待处理
 
+- 待在真实 Windows 资源管理器核对融合入口的独立分组、跨进程图标和 Alt+Tab，连接另一台 Windows 宿主复测原协议与插件会话的音画、键鼠和重连。[现场复核](self-test.md#window-fusion)
+
 - 待在 Windows 实机会话和 Android 公网隧道切换原协议码率与帧率，核对无需重连、低速统计和三种线路重连回填。
 
 - 待实机验证 Windows 更新重启与占用回滚、Android 应用内更新和局域网断线切换。

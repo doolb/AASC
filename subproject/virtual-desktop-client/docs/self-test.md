@@ -1,5 +1,41 @@
 # 自测
 
+<a id="window-fusion"></a>
+## 2026-12-28 · Windows 任务栏融合模式
+
+### arch0 构建与回归
+
+在本项目配置已有的原协议程序集、LSFG 资源和 .NET 10 SDK 后运行以下命令。测试用的 Windows 桌面独立于正在使用的会话。
+
+```sh
+npm run build
+npm test
+npm run test:unified-entry
+npm run publish:test:desktop-window
+npm run test:public-join -- --window
+npm run publish:test:window-fusion
+npm run package:native
+```
+
+- WPF win-x64 交叉编译 0 警告、0 错误。Client.Core 有既有的 NETSDK1138 提示。输入桥、原协议、设置、震动、渲染时钟及统一入口检查通过，入口检查覆盖 278 个文件。
+- 在仅开回环接口的临时网络命名空间、私有 Xvnc 和独立 Wine 用户中运行 DesktopWindowSmoke。设置 `VD_ISOLATED_DESKTOP_TEST=1`、`VD_ISOLATED_POINTER_TEST=1`，测试字体为 WenQuanYi Micro Hei。临时 HTTPS Relay、扫码窗口、指针和融合控件通过 98 项，指针测试记录 82 条消息。融合界面测试复用录制 WebSocket 并设置首帧计数，只判定控件、路由、输入保护和提示行为。
+- 从解压后的 WindowFusionSmoke 分别用两个 Wine 用户、两个独立桌面执行 `--serve` 和 `--loopback <临时回环端口>`。仅在兼容层诊断时设 `VD_FUSION_COMPAT_LAYER=1`。启用 `VD_FUSION_TASKBAR_TEST=1` 后，在私有 LXQt 面板用 XTest 点击 Editor，确认最小化的播放器还原，另一桌面的目标真实成为前台并最大化。覆盖固定窗口、标题更新、隐藏重显、真实模态框、窗口关闭、超时、撤销授权和断开清理。客户端 59 项、窗口测试端 9 项均通过。
+- 两个测试窗口的清单首次 568 字节，内容不变时 375 字节，均未携带应用图标。三次后续程序化切换用时 251、87、121 毫秒。计时包含本地界面调度、回环 WebSocket 和窗口操作，不代表视频延迟。未测试物理 Windows 宿主到 WPF 的音画或输入性能。
+- Wine 缺少本次跨进程 WM_GETICON 和 Shell 属性存储。验证了默认图标回退、同进程图标读取及经清单的像素比对。未开启隔离开关退出码 2，严格 `--shell-check` 在兼容层退出码 1，不能将这两项记作 Windows 通过。
+- 客户端测试版 `e9fd7d526e03` 校验 600 个清单文件，连同 native-manifest.json 共 601 项，解压后逐项复核。包含 33 个协议程序集与 69 个着色器，未执行 GPU 性能测试。在隔离桌面直接启动解压出的 Client.Wpf.exe，确认设备首页可见，正常关闭退出码 0。客户端 DLL 与两个测试程序的 DLL 一致。此版本未发布到更新服务。
+
+### Windows 现场复核
+
+在独立的 Windows 交互桌面将自包含检查包完整解压，打开 PowerShell 运行
+
+```powershell
+$env:VD_ISOLATED_FUSION_TEST='1'; .\WindowFusionSmoke.exe --shell-check
+```
+
+确认输出“Windows Shell 专项检查通过”和退出码 0。去掉 `--shell-check` 运行完整的本机窗口测试。需要人工点击时设置 `VD_FUSION_TASKBAR_TEST=1`，出现提示后 12 秒内点击带 [远程] 前缀的 Editor。不要在真实 Windows 上设置兼容层开关。
+
+再按[使用说明](usage.md)连接另一台 Windows 测试宿主，分别走插件和原协议辅助插件。检查 Explorer 分组、图标与 Alt+Tab，核对已打开的远程应用切换后在同一视频中最大化，固定窗口及确认框可操作，鼠标键盘作用于正确的窗口，音画持续，断开后入口消失，重连后默认关闭。旧宿主、只读会话和缺少辅助插件时应隐藏开关。宿主端测试详见[插件验证](../../virtual-desktop-streamer/docs/self-test.md#window-fusion)。
+
 <a id="wpf-join-20261228"></a>
 ## 2026-12-28 · WPF 公网扫码握手中断
 

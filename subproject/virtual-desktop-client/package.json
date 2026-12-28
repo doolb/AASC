@@ -13,6 +13,8 @@
     "test:native": "dotnet run --project tests/NativeVideoSmoke/NativeVideoSmoke.csproj -c Release --",
     "test:desktop-window": "dotnet run --project tests/DesktopWindowSmoke/DesktopWindowSmoke.csproj -c Release --",
     "publish:test:desktop-window": "dotnet publish tests/DesktopWindowSmoke/DesktopWindowSmoke.csproj -c Release -r win-x64 --self-contained true",
+    "test:window-fusion": "dotnet run --project tests/WindowFusionSmoke/WindowFusionSmoke.csproj -c Release --",
+    "publish:test:window-fusion": "dotnet publish tests/WindowFusionSmoke/WindowFusionSmoke.csproj -c Release -r win-x64 --self-contained true",
     "publish:native": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -o artifacts/native-windows",
     "publish:core": "dotnet publish src/Client.Core/Client.Core.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/unified-workers/core",
     "publish:windows": "dotnet publish src/Client.Wpf/Client.Wpf.csproj -c Release -r win-x64 --self-contained true -o ../virtual-desktop-streamer/artifacts/unified-workers/windows",

@@ -1,0 +1,209 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace VirtualDesktopClient;
+
+/// <summary>
+/// 每个入口是独立、没有所有者的最小化顶层窗口。它只持有远程窗口的本次会话标识，
+/// 没有播放器或网络资源。关闭按钮仅隐藏本机入口，绝不向远端发送关闭命令。
+/// </summary>
+internal sealed class TaskbarEntry : Window
+{
+    private static readonly Lazy<ImageSource> DefaultIcon = new(MakeDefaultIcon);
+    private readonly string id;
+    private readonly Action<string> selected;
+    private readonly Action<string> hidden;
+    private bool listening, queued;
+    private HwndSource? source;
+
+    internal TaskbarEntry(string id, Action<string> selected, Action<string> hidden)
+    {
+        this.id = id;
+        this.selected = selected;
+        this.hidden = hidden;
+        ShowInTaskbar = true;
+        ShowActivated = false;
+        WindowState = WindowState.Minimized;
+        ResizeMode = ResizeMode.CanMinimize;
+        Width = 320;
+        Height = 86;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+    }
+
+    internal void Update(string title, ImageSource? icon)
+    {
+        // 前缀始终在标题最前面，即使任务栏把长标题截断也能识别远程来源。
+        string caption = "[远程] " + title;
+        if (Title != caption) Title = caption;
+        ImageSource actual = icon ?? DefaultIcon.Value;
+        if (Icon != actual) Icon = actual;
+    }
+
+    private static ImageSource MakeDefaultIcon()
+    {
+        // 有些程序没有公开窗口图标。复用一个本地图标，不查询可执行文件或网络地址。
+        DrawingVisual visual = new();
+        using (DrawingContext drawing = visual.RenderOpen())
+        {
+            drawing.DrawRoundedRectangle(Brushes.RoyalBlue, null, new Rect(1, 2, 22, 16), 3, 3);
+            drawing.DrawRectangle(Brushes.White, null, new Rect(4, 5, 16, 10));
+            drawing.DrawRectangle(Brushes.RoyalBlue, null, new Rect(10, 18, 4, 2));
+            drawing.DrawRoundedRectangle(Brushes.RoyalBlue, null, new Rect(6, 20, 12, 2), 1, 1);
+        }
+        RenderTargetBitmap image = new(24, 24, 96, 96, PixelFormats.Pbgra32);
+        image.Render(visual);
+        image.Freeze();
+        return image;
+    }
+
+    internal void Display()
+    {
+        Show();
+        // 首次显示时产生的消息不是用户切换。必须先完成 Show 才响应任务栏操作。
+        listening = true;
+    }
+
+    internal void Retire()
+    {
+        listening = false;
+        Close();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        nint handle = new WindowInteropHelper(this).Handle;
+        TaskbarIdentity.Apply(handle, "Aasc.VirtualDesktop.Remote.W" + id);
+        source = HwndSource.FromHwnd(handle);
+        source?.AddHook(WindowMessage);
+    }
+
+    private nint WindowMessage(nint handle, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        // 客户端已在前台时直接转交，避免一个空窗口闪过。在后台则保留系统还原流程，
+        // 使入口获得正常的用户激活。Alt+Tab 和辅助工具也可能只发激活或状态变化。
+        const int SystemCommand = 0x0112, Restore = 0xf120, Maximize = 0xf030;
+        if (listening && message == SystemCommand && ((int)wParam & 0xfff0) is Restore or Maximize)
+        {
+            handled = Application.Current?.Windows.OfType<Window>().Any(w => w != this && w.IsActive) == true;
+            QueueSelection();
+        }
+        return 0;
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        QueueSelection();
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState != WindowState.Minimized) QueueSelection();
+    }
+
+    private void QueueSelection()
+    {
+        if (!listening || queued) return;
+        queued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            try
+            {
+                if (!listening) return;
+                selected(id);
+                // 先把前台交给播放器。提前最小化会使系统把激活资格交回上一个本机程序。
+                if (listening && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
+            }
+            finally { queued = false; }
+        }));
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || source == null) return;
+        source.RemoveHook(WindowMessage);
+        // Shell 要求在销毁 HWND 之前将该窗口设置过的属性置空。
+        TaskbarIdentity.Apply(source.Handle, null);
+        source = null;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        bool userClosed = listening;
+        listening = false;
+        base.OnClosed(e);
+        if (userClosed) hidden(id);
+    }
+}
+
+/// <summary>独立的任务栏分组标识只存在于窗口属性存储，不写注册表或启动项。</summary>
+internal static class TaskbarIdentity
+{
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PropertyKey(uint number)
+    {
+        internal Guid Format = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+        internal uint Number = number;
+    }
+
+    // PROPVARIANT 的联合体从偏移 8 开始。发布目标为 win-x64，VT_LPWSTR、VT_BOOL
+    // 与清除时的 VT_EMPTY 共用相同的存储区，字符串内存在调用后由本端释放。
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct Value
+    {
+        [FieldOffset(0)] internal ushort Type;
+        [FieldOffset(8)] internal nint Text;
+        [FieldOffset(8)] internal short Boolean;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(in PropertyKey key, out Value value);
+        void SetValue(in PropertyKey key, in Value value);
+        void Commit();
+    }
+
+    [DllImport("shell32.dll", ExactSpelling = true, PreserveSig = false)]
+    private static extern void SHGetPropertyStoreForWindow(nint handle, in Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+
+    internal static bool Apply(nint handle, string? id)
+    {
+        IPropertyStore? properties = null;
+        nint memory = 0;
+        try
+        {
+            SHGetPropertyStoreForWindow(handle, typeof(IPropertyStore).GUID, out properties);
+            if (properties == null) return false;
+            // 先设置 PreventPinning，再设置 AppUserModel.ID。会话标识不能用于重启应用。
+            PropertyKey noPin = new(9), identity = new(5);
+            Value pin = id == null ? default : new Value { Type = 11, Boolean = -1 };
+            properties.SetValue(noPin, pin);
+            if (id != null) memory = Marshal.StringToCoTaskMemUni(id);
+            Value appId = id == null ? default : new Value { Type = 31, Text = memory };
+            properties.SetValue(identity, appId);
+            return true;
+        }
+        catch (Exception)
+        {
+            // 无 Shell 或不支持属性存储的环境仍可通过任务栏分组和 Alt+Tab 使用。
+            return false;
+        }
+        finally
+        {
+            if (memory != 0) Marshal.FreeCoTaskMem(memory);
+            if (properties != null && Marshal.IsComObject(properties)) Marshal.ReleaseComObject(properties);
+        }
+    }
+}

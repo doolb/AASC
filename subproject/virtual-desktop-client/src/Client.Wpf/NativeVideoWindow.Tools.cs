@@ -112,7 +112,7 @@ public partial class NativeVideoWindow
         }
         catch(Exception)
         {
-            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFusion(false);BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
             try{await aux.DisposeAsync();}catch(Exception){}
         }
     }
@@ -130,7 +130,7 @@ public partial class NativeVideoWindow
         }
         catch(Exception)
         {
-            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="公网辅助插件未就绪（原协议画面与按键不受影响）";}
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFusion(false);BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="公网辅助插件未就绪（原协议画面与按键不受影响）";}
             try{await aux.DisposeAsync();}catch(Exception){}
         }
     }
@@ -143,6 +143,7 @@ public partial class NativeVideoWindow
         aux.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(auxPlugin,aux))HandleRemoteClipboardImage(copy);});};
         aux.Failed=_=>Dispatcher.BeginInvoke(()=>{
             if(!ReferenceEquals(auxPlugin,aux))return;
+            BindFusion(false);
             auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();clipboardEpoch++;clipboardImages.Reset();pendingClipboardPullId=null;BindFiles(null);UpdateTextClipboardControls();
             ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
         });
@@ -152,10 +153,11 @@ public partial class NativeVideoWindow
     {
         try
         {
-            if(TryRouteClipboardFileMessage(message))return;
+            if(TaskbarFusion.Route(fusion,message)||TryRouteClipboardFileMessage(message))return;
             switch(message.GetProperty("type").GetString())
             {
                 case "session.ready":
+                    BindFusion(auxPluginReady && session?.Direct==true && OffersFusion(message));
                     textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
                     clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
                     clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");

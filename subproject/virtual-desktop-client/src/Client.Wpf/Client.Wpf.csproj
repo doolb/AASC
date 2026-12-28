@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="WindowFusionSmoke" />
     <Compile Include="../Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../Shared/UpdateKey.cs" Link="UpdateKey.cs" />
     <Compile Include="../Shared/SignedUpdates.cs" Link="SignedUpdates.cs" />

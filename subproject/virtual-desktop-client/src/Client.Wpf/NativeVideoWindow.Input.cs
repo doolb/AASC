@@ -18,6 +18,7 @@ public partial class NativeVideoWindow
     private void InputToggleClick(object sender,RoutedEventArgs e)
     {
         if(InputToggle==null)return;ReleaseInput();inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;UpdateTextClipboardControls();
+        if(fusionAvailable)TickFusion();
         if(sessionReady)SetStatus(inputEnabled?"输入已开启，Ctrl+Esc 关闭":"仅观看，已释放键鼠和手柄");
     }
     private void MouseModeClick(object sender,RoutedEventArgs e)

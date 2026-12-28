@@ -1,5 +1,11 @@
 # 变更记录
 
+### WPF Windows 任务栏融合模式
+
+- ✅ [2026-12-28] 在远控工作台加入可选的「融合模式 · 本机任务栏」。点击带 [远程] 标记的应用时还原播放器，在同一条桌面视频中切换应用。关闭入口仅隐藏本机映射。
+  - 修改 NativeVideoWindow、Fusion/TaskbarEntry、Fusion/TaskbarFusion、DesktopWindowSmoke 和 WindowFusionSmoke。复用主插件或原协议辅助插件，处理授权、输入暂停、超时、前台确认、图标回退和断连清理。
+  - 本地测试包 `e9fd7d526e03`，ZIP SHA-256 为 `775f7f7304fd8e71c982b63789f5a046ac57bbccaf2fab90c8e7bca08ef026fd`。WPF 编译 0 错误，控件回归通过 98 项，隔离双桌面通过 59 + 9 项，解压后启动及退出正常。Windows Explorer 及两机视频联调未验收。详见[自测](self-test.md#window-fusion)。
+
 ### WPF 公网扫码修复版发布与升级验收
 
 - ✅ [2026-12-28] 将 win-x64 修复版 `bd030b8f9f75`（序号 `1798462422285`）发布到 arch0 的 `NativeWpf/client`、`NativeWpf/updates`、`build/virtual-desktop` 和[公网下载目录](https://c.aasc.us/mnt/virtual-desktop/manifest.json)

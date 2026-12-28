@@ -1,5 +1,11 @@
 # 变更记录
 
+### Windows 宿主任务栏融合支持
+
+- ✅ [2026-12-28] RemoteGamepad 的 net471 和 net10.0 版本支持查询和切换已打开的 Windows 应用。仅向获准的插件会话返回短期标识、清理后的标题与可选图标，保留整屏采集。
+  - 新增 WindowCatalog、WindowsAppWindows 和 WindowIcon，调整 RemoteGamepadPlugin、RemoteMessages、RemoteAccessPolicy 及 HostTests。传输辅助代码移入 RemoteGamepadPlugin.Transport.cs。枚举与激活要求交互桌面，复核身份及权限，避免误激活和错误确认。
+  - 两个框架和 Windows 统一宿主构建 0 错误，HostTests 工作区 922 项、排除已有改动后 916 项通过，统一宿主 37/37。已交付分框架的 DLL 测试包，未修改生产安装，Windows 现场测试见[自测](self-test.md#window-fusion)。
+
 ### Windows 统一宿主
 
 - ✅ [2026-12-28] 在 .NET 10 进程中运行三插件并打通原协议与插件媒体

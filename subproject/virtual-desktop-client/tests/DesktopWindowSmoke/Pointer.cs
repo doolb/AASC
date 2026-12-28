@@ -14,6 +14,7 @@ internal static partial class WindowSmoke
     private sealed class InputRecorder : WebSocket
     {
         internal readonly List<JsonElement> Events = [];
+        internal readonly List<JsonElement> WindowEvents = [];
         private bool closed;
         public override WebSocketState State => closed ? WebSocketState.Closed : WebSocketState.Open;
         public override string? SubProtocol => null;
@@ -38,6 +39,8 @@ internal static partial class WindowSmoke
             if (!end || type != WebSocketMessageType.Text) throw new InvalidDataException("测试只接收完整文本消息");
             JsonElement message = JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan());
             if (message.GetProperty("type").GetString() is "input.send" or "input.release") Events.Add(message);
+            if (message.GetProperty("type").GetString()?.StartsWith("window.", StringComparison.Ordinal) == true)
+                WindowEvents.Add(message);
             return Task.CompletedTask;
         }
     }
