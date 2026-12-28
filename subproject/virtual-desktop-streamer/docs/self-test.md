@@ -596,3 +596,7 @@ Windows npm run build 成功，包含 Plugin.Host 与 RemoteGamepad。回归测�
 见[执行记录](task/20261226_公网远控与运维.md)和[实现规格](spec/public-desktop-operations.md)。
 
 在 Relay 子项目执行 `dotnet run --project tests/StunInterop -- --input-cap-test`，验证大端长度头分片、限额和同帧尾部。Windows 通配监听测试若返回 HttpListener 拒绝访问，不改本机 URL ACL，在独立 Linux 环境复跑 `npm test`。
+
+## 2026-12-28 远程唤醒
+
+npm run build:browser-media 和 npm run test:browser-media 通过，含 42 项已有媒体检查及新增网段检查。在独立命名空间执行 BrowserMediaSmoke --wake-isolated 验证指定源网卡、UDP 9、三份魔术包及内容。Relay 的 npm run test:wake 验证真实反向代理在线代发。未对真实关机设备进行唤醒。

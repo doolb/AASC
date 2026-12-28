@@ -6,6 +6,17 @@ using System.Collections.Concurrent;
 using VirtualDesktopClient.Shared;
 using VirtualDesktopClient.Media;
 
+// 浮动和固定入口必须互斥，映射隐藏和小窗分别验证。
+var floating = new SessionTools();
+if (!floating.Show(false,false) || SessionTools.ShowFixed(true,false,false,true) ||
+    !SessionTools.ShowFixed(true,false,false,false) || SessionTools.ShowFixed(true,true,false,false) ||
+    SessionTools.ShowFixed(true,false,true,false) || (floating with { Visibility=1 }).Show(true,false))
+    throw new Exception("控制中心入口显示错误");
+var sleeping = new RelayDevice("test","休眠电脑","host",false,null,"original.control");
+if (!PublicHostList.CanWake(sleeping) || PublicHostList.CanWake(sleeping with { Online=true }) ||
+    PublicHostList.CanWake(sleeping with { ReverseOnline=true }) || PublicHostList.CanWake(sleeping with { Access="directory" }))
+    throw new Exception("唤醒入口权限错误");
+
 // 校验目录角色组合，宿主、无归属和普通控制端均不能恢复旧中转偏好。
 var turnAdmin = new RelayAccountProfileInfo("alice", "admin", true, "controller");
 if (!turnAdmin.CanUseTurn || (turnAdmin with { IsAdmin=false, Role="user" }).CanUseTurn ||

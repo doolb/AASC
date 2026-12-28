@@ -66,6 +66,7 @@ internal sealed class ClientNavigation
 /// <summary>目录数据只影响列表呈现。鉴权、指纹确认和最终权限判断仍在连接流程执行。</summary>
 internal static class PublicHostList
 {
+    internal static bool CanWake(RelayDevice host) => host.Role == "host" && !host.Online && !host.ReverseOnline && host.Access == "original.control";
     internal static bool Ready(RelayDevice host) => host.ReverseOnline && host.Gateway != null;
     internal static string State(RelayDevice host) => Ready(host) ? "公网就绪" :
         host.ReverseOnline ? "待配置网关" : host.Online ? "在线" : "离线";

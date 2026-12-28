@@ -38,3 +38,5 @@
 - [会话媒体选路](design/media-route.md)
 
 - [公网远控与运维](design/public-desktop-operations.md)
+
+- [远程唤醒](design/remote-wake.md)

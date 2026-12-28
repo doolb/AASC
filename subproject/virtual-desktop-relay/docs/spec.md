@@ -8,3 +8,5 @@
 - [连接方式与传输聚合](spec/transport-aggregation.md)
 
 - [公网远控与运维](spec/public-desktop-operations.md)
+
+- [远程唤醒](spec/remote-wake.md)

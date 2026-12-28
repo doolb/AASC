@@ -15,6 +15,7 @@
     <Compile Include="../../../virtual-desktop-client/src/Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/MediaRelayInfo.cs" Link="MediaRelayInfo.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/TotpUtility.cs" Link="TotpUtility.cs" />

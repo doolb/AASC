@@ -973,3 +973,7 @@ NativeVideoWindow、DirectRemoteSession、RelayDirectoryClient 和 OriginalTunne
 - 双 NAT 保留目录和 STUN，前五轮阻断点对点 UDP，第六轮放通。实际为 6 次配对和 5 次重试，第六轮选中 UDP 直达，发现、hello、四路 TCP 随机数据及半关闭通过。
 - 持续阻断时第六轮结束，未申请 TURN，普通用户没有开启中转的提示。首轮回收后取消仅配对一次。高负载下部分实验等待信令应答超时，复用已编译探针单独重跑持续阻断场景通过。未改变客户端的单轮信令和 ICE 超时。
 - Windows 发布包运行选路检查，直达上限 6，每轮 ICE 最多 7 秒，其他客户端默认 2 轮。启用授权中转后仍按原策略回退。未在用户的 SteamDeck 网络进行实机验证。
+
+## 2026-12-28 远程唤醒
+
+WPF win-x64 Release 编译通过。npm run test:ui 覆盖离线权限、浮动与固定入口互斥和浏览器四种视口。npm run test 通过，旧 net6.0 自测使用 DOTNET_ROLL_FORWARD=Major 在 .NET 10 执行。未进行 Windows 实机窗口测试。未对真实关机设备进行唤醒。

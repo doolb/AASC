@@ -147,3 +147,7 @@ sudo apache2ctl configtest && sudo systemctl reload apache2
 - **首次入网（一次性）**：新设备本地生成独立客户端证书后，通过 `wss://c.aasc.us/vd-relay/enroll` 发送 `device.enroll`（附 `account`、`password`、`totp`、`name`、`role`）。Relay 从 mTLS 客户端证书计算指纹并登记到 `owner = account`，按决策 1B 自动在**同账号内部**建立控制端 ↔ 宿主默认授权（绝不跨账号）。绑定后客户端立即清空口令与动态码，此后日常上线和连线全部走 mTLS 证书，免输 2FA。
 - **账号内自助管理**：已绑定控制端连上 `/vd-relay/devices` 后，发送 `auth.2fa.verify`（口令 + 6 位 TOTP）获得 10 分钟本账号管理提权，可对**自己名下**设备执行 `device.permission.set`（可随时撤销或收紧 `scopes`/`expiresAt`）、`device.rename`、`device.rotate`、`device.remove`，对其他账号设备一律返回 `forbidden`。
 - **独立直连端口备用方案**：如果不经过 Apache 443 反代，也可去掉 `--base-path` 与 `--trusted-proxy-secret-file`，直接以 `--listen 0.0.0.0 --port 38970 --public-bind enabled --cert /etc/ssl/certs/c.aasc.us.fullchain.pem --key /etc/ssl/private/c.aasc.us.key` 启动直连模式（此时内置 TURN 仍可照常使用 `--builtin-turn enabled --stun-port 443`）。
+
+## 同账号远程唤醒
+
+使用新版 Relay 和支持唤醒登记的反向宿主。控制端对目标和代发电脑均须拥有有效的 original.control 授权。唤醒不使用 TURN，普通账号也可唤醒已授权电脑。每台目标 15 秒内只受理一次，等待发送回执最多 5 秒。唤醒网卡 MAC、网段和出口的匹配摘要随设备目录保存，限制目录文件读取权限，移除设备时删除对应资料。旧宿主没有登记能力，升级后需重新上线。

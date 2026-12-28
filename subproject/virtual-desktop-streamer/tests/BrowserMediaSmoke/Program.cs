@@ -1,7 +1,35 @@
 using System.Buffers.Binary;
 using Concentus;
+using System.Net;
+using VirtualDesktopClient.Shared;
 using Aasc.Streamer.BrowserMedia;
 
+// 使用文档保留网卡地址验证网段匹配，不向真实网络发送测试广播。
+var wakeMac = "02:11:22:33:44:55";
+WakeAdapter? TestAdapter(string address, string gateway, int bits = 24) =>
+    WakeAdapter.Create(IPAddress.Parse(address), bits, IPAddress.Parse(gateway), wakeMac);
+var adapter = TestAdapter("192.168.6.41", "192.168.6.1")!;
+if (adapter.Broadcast.ToString()!="192.168.6.255" || adapter.Lan!=TestAdapter("192.168.6.8","192.168.6.1")?.Lan ||
+    adapter.Lan==TestAdapter("192.168.6.8","192.168.6.2")?.Lan || TestAdapter("192.168.6.1","192.168.7.1")!=null ||
+    TestAdapter("192.168.6.1","192.168.6.2",8)!=null || TestAdapter("203.0.113.1","203.0.113.2")!=null)
+    throw new Exception("唤醒网卡匹配或广播边界异常");
+if(args.SequenceEqual(new[]{"--wake-isolated"})){
+    // 仅允许没有物理网卡的实验命名空间执行，避免调用时误发魔术包。
+    var interfaces=System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces();
+    if(interfaces.Length!=2 || interfaces.Any(n=>n.Name is not ("lo" or "vdwoltest")))throw new Exception("需要独立测试网络");
+    using var receiver=new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Any,9));
+    using var deadline=new CancellationTokenSource(5000);
+    var actual=WakeAdapter.Current().Single(a=>a.Lan==adapter.Lan);
+    await actual.SendAsync(wakeMac,deadline.Token);
+    for(int i=0;i<3;i++){
+        var packet=await receiver.ReceiveAsync(deadline.Token);
+        if(!packet.Buffer.SequenceEqual(WakeOnLan.Packet(wakeMac))||!packet.RemoteEndPoint.Address.Equals(actual.Local))
+            throw new Exception("唤醒包来源或内容无效");
+    }
+    if(receiver.Available!=0)throw new Exception("唤醒包超过三次");
+    Console.WriteLine("隔离网卡三次 UDP 9 广播验证通过");
+    return;
+}
 if(args.Length==3&&args[0]=="--relay"){await UdpBandwidthRelay.Run(args[1],args[2]);return;}
 if(args.Length==2){await LanChecks.Run(args[0],args[1]);return;}
 int checks = 0;

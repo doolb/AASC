@@ -1,5 +1,10 @@
 # 变更记录
 
+### 远程唤醒
+
+- ✅ [2026-12-28] BrowserMedia.csproj 链接共享 WakeOnLan.cs，OriginalReverseAgent.cs 按握手能力登记活动网卡，收到唤醒请求后复核网段并发送三次广播。
+  - npm run build:browser-media 和 npm run test:browser-media 通过，含 42 项已有媒体检查及新增网段检查。在独立命名空间执行 BrowserMediaSmoke --wake-isolated 验证指定源网卡、UDP 9、三份魔术包及内容。Relay 的 npm run test:wake 验证真实反向代理在线代发。
+
 ### 原协议与独立桌面共用组件
 
 - ✅ [2026-12-27] `OriginalTunnelPeer.cs` 为已授权的独立宿主增加 Desktop 通道与可选媒体轨。未提供处理器时继续原厂或仅转发流程。`OriginalConnectionGrant.cs`、`OriginalWebSocket.cs` 复用分项授权与握手检查。

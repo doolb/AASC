@@ -9,6 +9,8 @@ internal sealed record SessionTools(bool Right=true,double Height=.36,int Visibi
         Height=double.IsFinite(Height)?Math.Clamp(Height,0,1):.36,
         Visibility=Visibility is >=0 and <=2?Visibility:0
     };
+    internal static bool ShowFixed(bool active, bool small, bool drawer, bool floating) =>
+        active && !small && !drawer && !floating;
     internal bool Show(bool mapping,bool editing)=>!editing&&Visibility!=2&&(Visibility!=1||!mapping);
     internal (double X,double Y) Place(double width,double height)=>(
         Right?Space(width):0,Space(height)*Validated().Height);

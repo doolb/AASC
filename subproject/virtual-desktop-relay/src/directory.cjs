@@ -2,6 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { adaptersOf } = require('./wake.cjs');
 const crypto = require('node:crypto');
 const { accountName } = require('./auth-accounts.cjs');
 
@@ -56,12 +57,14 @@ function normalizeScopes(value, errorCode = 'invalid_permission') {
   return normalized;
 }
 
+const skipWrite = Symbol('skipWrite');
 class Directory {
   constructor(file, admin, accountChecker = null) {
     this.file = path.resolve(file);
     this.admin = fingerprint(admin);
     this.accountChecker = accountChecker;
     this.devices = new Map();
+    this.wake = new Map();
     this.revoked = new Set();
     this.grants = new Map();
     this.queue = Promise.resolve();
@@ -110,6 +113,12 @@ class Directory {
       }
       this.devices.set(id, { id, name: deviceName(item.name), role: item.role, lastSeen, ...(owner === undefined ? {} : { owner }) });
     }
+    // 唤醒资料不放进会被列表、管理和换证接口展开的设备对象。
+    for (const item of state.wake ?? []) {
+      const device = this.devices.get(item.id);
+      if (!device?.owner || device.role !== 'host' || !/^[a-f0-9]{64}$/.test(item.network)) throw new Error('invalid_directory');
+      this.wake.set(item.id, { network: item.network, adapters: adaptersOf(item.adapters) });
+    }
     for (const item of state.grants) {
       const controller = fingerprint(item.controller);
       const host = fingerprint(item.host);
@@ -137,14 +146,15 @@ class Directory {
   }
 
   // 写临时文件再原子替换，失败时不改变内存中的权威目录。
-  async persist(devices, grants, revoked = this.revoked) {
+  async persist(devices, grants, revoked = this.revoked, wake = this.wake) {
     await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
     // 含账号归属 owner 时升级至 v5，旧版 v1–v4 服务拒绝加载以防忽略租户隔离。
     const items = [...grants.values()];
     const hasOwner = [...devices.values()].some(d => d.owner !== undefined);
     const version = revoked.size ? 6 : hasOwner ? 5 : items.some(g => g.scopes !== undefined) ? 4 : items.some(g => g.expiresAt !== undefined) ? 3 : items.some(g => g.access === 'directory') ? 2 : 1;
-    const data = JSON.stringify({ version, ...(revoked.size ? { revoked: [...revoked] } : {}), devices: [...devices.values()], grants: items });
+    const records = Array.from(wake, ([id, info]) => ({ id, ...info }));
+    const data = JSON.stringify({ version, ...(records.length ? { wake: records } : {}), ...(revoked.size ? { revoked: [...revoked] } : {}), devices: [...devices.values()], grants: items });
     try {
       await fs.writeFile(tmp, data, { mode: 0o600, flag: 'wx' });
       await fs.rename(tmp, this.file);
@@ -158,8 +168,12 @@ class Directory {
       const devices = new Map(this.devices);
       const grants = new Map(this.grants);
       const revoked = new Set(this.revoked);
-      const result = action(devices, grants, revoked);
-      await this.persist(devices, grants, revoked);
+      const wake = new Map(this.wake);
+      const result = action(devices, grants, revoked, wake);
+      if (result === skipWrite) return;
+      for (const id of wake.keys()) if (!devices.has(id)) wake.delete(id);
+      await this.persist(devices, grants, revoked, wake);
+      this.wake = wake;
       this.revoked = revoked;
       this.devices = devices;
       this.grants = grants;
@@ -211,6 +225,17 @@ class Directory {
       const changed = { ...device, name };
       devices.set(id, changed);
       return changed;
+    });
+  }
+
+  setWake(id, info, current) {
+    return this.mutate((devices, grants, revoked, wake) => {
+      if (!current() || !devices.get(id)?.owner || devices.get(id).role !== 'host') return skipWrite;
+      const old = wake.get(id);
+      if (!info.adapters.length && !old) return skipWrite;
+      if (JSON.stringify(old) === JSON.stringify(info)) return skipWrite;
+      if (info.adapters.length) wake.set(id, info);
+      else wake.delete(id);
     });
   }
 

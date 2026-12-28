@@ -195,3 +195,7 @@ dotnet run --no-restore --project tests/OriginalPluginInterop/OriginalPluginInte
 | Q3 | 运行 30 分钟混合负载并反复建连 100 次 | 记录建链和撤权回收 p50/p95、吞吐、RSS、文件描述符与队列峰值。每轮结束后流表归零，资源无持续增长 |
 | D1 | 文件与日志 | 校验 0700/0600、父目录链接、非普通文件、错误属主、损坏配置与重入初始化。命令行及日志中无测试秘密、SDP 或业务载荷 |
 | D2 | 客户端和部署实机 | 分别从 WPF 和 Android 的“公网”卡片与“转发”页建立隧道。切页保持转发，主动断开后检查来源页和本地监听释放。linux-x64、linux-arm64 无头运行、systemd 启停和重连各记录结果。实机未测项不能标为通过 |
+
+## 2026-12-28 远程唤醒
+
+npm run build 通过，无警告和错误。共享反向代理通过 Relay 的隔离网络唤醒测试。relay-fixture.cjs 为强制 TURN 用例创建临时管理员，npm run test -- --relay 通过直达、中转、断线恢复和授权撤销检查。未对真实关机设备进行唤醒。

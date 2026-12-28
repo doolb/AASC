@@ -74,6 +74,8 @@ public partial class NativeVideoWindow
             bool ready = PublicHostList.Ready(host);
             Button connect = ActionButton("连接", "publicConnectHost", PublicConnectHostClick);
             connect.IsEnabled = ready;
+            if (PublicHostList.CanWake(host))
+                connect = ActionButton("远程唤醒", "publicWakeHost", (sender, _) => ShowWakeHelpers((Button)sender, host));
             Button? desktop = ready ? ActionButton("独立桌面", "publicStandaloneDesktop", PublicDesktopClick) : null;
             if (desktop != null) desktop.ToolTip = "连接 Linux 或 Windows 上启用了桌面的 vd-server";
             Button? forward = ready ? ActionButton("仅转发", "publicForwardOnly", PublicForwardOnlyClick) : null;

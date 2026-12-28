@@ -1,5 +1,10 @@
 # 变更记录
 
+### 远程唤醒与控制中心入口
+
+- ✅ [2026-12-28] Windows 公网离线卡片可自动或手选同网段电脑转发唤醒。NativeVideoWindow.Wake.cs、PublicRelay、RelayDirectoryClient、WakeOnLan 和 ClientNavigation 处理授权入口、发送与等待上线。Navigation 和 SessionTools 默认只显示浮动按钮，横屏收起空列，隐藏时恢复固定入口。
+  - WPF win-x64 Release 编译通过。npm run test:ui 覆盖离线权限、浮动与固定入口互斥和浏览器四种视口。npm run test 通过，旧 net6.0 自测使用 DOTNET_ROLL_FORWARD=Major 在 .NET 10 执行。未进行 Windows 实机窗口测试。
+
 ### Windows 公网直达与客户端发布
 
 - ✅ [2026-12-28] Windows 公网设备卡的仅直达连接从两轮调整到六轮，进度显示当前轮次，普通账号不再看到开启中转的建议。更新 OriginalTunnelClient.cs、NativeVideoWindow.PublicRelay.cs、NativeVideoWindow.PortForward.cs、DesktopConnection.cs 和 ForwardOnlyConnection.cs。Android 保持两轮。

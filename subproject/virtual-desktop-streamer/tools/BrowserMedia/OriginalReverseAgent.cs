@@ -74,16 +74,41 @@ internal static class OriginalReverseAgent
         using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         handshake.CancelAfter(TimeSpan.FromSeconds(10));
         await socket.ConnectAsync(relay,handshake.Token);
-        using(var ready=await ReceiveJson(socket,handshake.Token))if(ready.RootElement.GetProperty("type").GetString()!="route.host.ready")throw new IOException("reverse_host_rejected");
+        bool wakeEnabled;
+        using(var ready=await ReceiveJson(socket,handshake.Token)){
+            if(ready.RootElement.GetProperty("type").GetString()!="route.host.ready")throw new IOException("reverse_host_rejected");
+            wakeEnabled=ready.RootElement.TryGetProperty("wakeVersion",out var version)&&version.GetInt32()==1;
+        }
         // 若宿主配置了只读网关描述（SAN 名称、端口与 SHA-256 指纹），连上后上报给 Relay 供同账号控制端一键连接。
         if(!string.IsNullOrEmpty(gatewayName)&&!string.IsNullOrEmpty(gatewayFingerprint)){
             await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="route.host.meta",gateway=new{name=gatewayName,port,fingerprint=gatewayFingerprint}}).AsMemory(),WebSocketMessageType.Text,true,handshake.Token);
+        }
+        if(wakeEnabled){
+            var adapters=WakeAdapter.Current().Select(a=>new{lan=a.Lan,mac=a.Mac}).ToArray();
+            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="wake.register",adapters}).AsMemory(),WebSocketMessageType.Text,true,handshake.Token);
         }
         connected();Task? active=null;
         Uri dataEndpoint=RelayDirectoryClient.DeriveEndpoint(relay,"/rendezvous/host","/rendezvous/data");
         try {
             while(!lifetime.IsCancellationRequested){
                 using var message=await ReceiveJson(socket,lifetime.Token);var root=message.RootElement;
+                if(wakeEnabled&&root.GetProperty("type").GetString()=="wake.send"){
+                    // 复核网卡，避免更换网络后使用过期登记。失败只反馈本次任务，不中断原有隧道。
+                    string? id=root.GetProperty("id").GetString();
+                    bool sent=false;
+                    try{
+                        string? lan=root.GetProperty("lan").GetString();
+                        var adapter=WakeAdapter.Current().FirstOrDefault(a=>a.Lan==lan);
+                        if(adapter!=null){
+                            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                            await adapter.SendAsync(root.GetProperty("mac").GetString()??"",timeout.Token);
+                            sent=true;
+                        }
+                    }catch(Exception) when(!lifetime.IsCancellationRequested){}
+                    await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new{type="wake.result",id,sent}).AsMemory(),WebSocketMessageType.Text,true,lifetime.Token);
+                    continue;
+                }
                 if(root.GetProperty("type").GetString()!="route.offer" || !root.TryGetProperty("route",out var value) || value.ValueKind!=JsonValueKind.String)throw new IOException("invalid_reverse_offer");
                 string route=value.GetString()??"";
                 if(route.Length!=64 || route.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f')))throw new IOException("invalid_reverse_offer");

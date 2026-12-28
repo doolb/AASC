@@ -2,14 +2,16 @@
 
 const { requestBudget, connectionBudget } = require('./request-limits.cjs');
 
+const { createWake } = require('./wake.cjs');
 const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket, createWebSocketStream } = require('ws');
 const { fingerprint, validateGatewayMeta } = require('./directory.cjs');
 
 // Relay 只配对已授权的设备并转发内层 TLS 字节，不解析信令或接收目标地址。
-function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '', gateways = null, activity = () => {}) {
+function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '', gateways = null, activity = () => {}, clientIp = req => req.socket.remoteAddress, isOnline = () => false) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
   const hosts = new Map();
+  const wake = createWake(directory, hosts, isOnline);
   const permit = requestBudget(12, 128);
   const permitTurn = requestBudget(4, 64);
   const admit = connectionBudget(12, 24, 192);
@@ -42,7 +44,7 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
   function parse(buffer, binary, expected) {
     if (binary || buffer.length > 2048) throw new Error('invalid_message');
     const message = JSON.parse(buffer.toString('utf8'));
-    if (!message || Array.isArray(message) || typeof message !== 'object' || message.type !== expected) throw new Error('invalid_message');
+    if (!message || Array.isArray(message) || typeof message !== 'object' || (Array.isArray(expected) ? !expected.includes(message.type) : message.type !== expected)) throw new Error('invalid_message');
     return message;
   }
 
@@ -50,11 +52,14 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
     const previous = hosts.get(id);
     if (previous && previous !== ws) { const route = busy.get(id); if (route) endRoute(route); previous.terminate(); }
     hosts.set(id, ws);
-    ws.send(JSON.stringify({ type: 'route.host.ready' }));
+    ws.send(JSON.stringify({ type: 'route.host.ready', wakeVersion: 1 }));
     ws.on('message', (buffer, binary) => {
-      // 允许已认证宿主在控制连接上报一次只读网关描述（SAN 名称、端口、证书指纹），其余消息直接拒绝。
+      // 仅当前有效宿主可以上报网关、网卡和自己的发送回执。
       try {
-        const msg = parse(buffer, binary, 'route.host.meta');
+        if (hosts.get(id) !== ws || Date.now() >= ws.certificateExpiresAt || !permit(id) || !validIdentity(id, 'host')) throw new Error('unauthorized');
+        const msg = parse(buffer, binary, ['route.host.meta', 'wake.register', 'wake.result']);
+        if (msg.type === 'wake.register') return wake.register(id, ws, msg);
+        if (msg.type === 'wake.result') return wake.result(ws, msg);
         if (gateways) gateways.set(id, validateGatewayMeta(msg.gateway));
       } catch {
         ws.close(1008, 'invalid_message');
@@ -171,6 +176,8 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
     wss.handleUpgrade(request, socket, head, (ws) => {
+      // 公网出口仅用于自动推荐，和网段摘要一起判断，避免只按相同的私网地址误选异地机器。
+      if (role === 'host') ws.wakeNetwork = crypto.createHash('sha256').update(clientIp(request) || 'unknown').digest('hex');
       ws.certificateExpiresAt = expiresAt; ws.alive = true;
       ws.on('pong', () => { ws.alive = true; }); ws.on('error', () => {});
       if (ice) return turnConnected(ws, id);
@@ -191,7 +198,7 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
   }, 30000);
   heartbeat.unref();
   return {
-    hosts,
+    hosts, wake,
     // 配对中的控制端还不能使用路由。这里和授权检查共用同一份路由，结束即移除。
     isOnline(id) {
       if (hosts.get(id)?.readyState === WebSocket.OPEN) return true;

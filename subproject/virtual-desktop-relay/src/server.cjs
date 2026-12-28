@@ -361,7 +361,7 @@ async function createServer(config) {
     wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, id, peer.expiresAt, clientIp, request.headers['x-vd-version']));
   });
 
-  const rendezvous = config.rendezvous ? createRendezvous(server, directory, extractPeer, issueTurn, basePath, gateways, touch) : null;
+  const rendezvous = config.rendezvous ? createRendezvous(server, directory, extractPeer, issueTurn, basePath, gateways, touch, extractClientIp, deviceOnline) : null;
 
   // 账号在 CLI 中被停用时，热感知并立即断开该账号所有在线设备、反向路由、宿主监听与内置 TURN 分配。
   function sweepDisabledAccounts() {
@@ -602,6 +602,15 @@ async function createServer(config) {
               account: owner,
               issueEnrollToken: params => accounts.issueEnrollToken(params)
             });
+            break;
+          }
+          case 'device.wake.options':
+          case 'device.wake': {
+            if (!rendezvous || !accounts?.isEnabled(directory.ownerOf(id)) || directory.devices.get(id)?.role !== 'controller') throw new Error('forbidden');
+            const target = fingerprint(message.target);
+            data = message.type === 'device.wake.options'
+              ? rendezvous.wake.options(id, target)
+              : await rendezvous.wake.send(id, target, message.helper);
             break;
           }
           case 'device.list': data = directory.visible(id, online, endpoints, { includeOwned: Boolean(actorOwner), reverseHosts: rendezvous?.hosts, gateways }).map(d => ({ ...d, ...activity.get(d.id), online: deviceOnline(d.id) })); break;

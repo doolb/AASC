@@ -147,3 +147,7 @@ systemctl --user import-environment DISPLAY XAUTHORITY
 systemctl --user daemon-reload
 systemctl --user enable --now virtual-desktop-server-x11.service
 ```
+
+## 代发网络唤醒
+
+反向宿主连接支持唤醒的 Relay 时自动登记活动私网 IPv4 有线及无线网卡的 MAC、网段与默认网关的匹配摘要。换网或换卡后重新连接以更新登记。两台电脑须使用同一账号并授权控制端，转发机须在线。代发时复核本地接口，只向匹配网段的广播地址发送三次 UDP 9 魔术包，无需新增公网监听端口。目标电脑需要网卡、固件和电源状态支持 WOL。发送成功不保证目标上线。

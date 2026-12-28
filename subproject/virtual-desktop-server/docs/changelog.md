@@ -1,5 +1,10 @@
 # 变更日志
 
+### 远程唤醒
+
+- ✅ [2026-12-28] VirtualDesktop.Server.csproj 链接 WakeOnLan.cs，与 Streamer 共享宿主登记和唤醒代发逻辑。
+  - npm run build 通过，无警告和错误。共享反向代理通过 Relay 的隔离网络唤醒测试。relay-fixture.cjs 为强制 TURN 用例创建临时管理员，npm run test -- --relay 通过直达、中转、断线恢复和授权撤销检查。
+
 ### Linux X11 和 Windows 独立桌面
 
 - ✅ [2026-12-27] 为 .NET 10 的 `vd-server` 增加可选桌面，默认保留无头端口转发。见[安装与配对](usage/standalone-desktop.md)、[实现说明](spec/standalone-desktop.md)和[分平台自测](self-test.md)。

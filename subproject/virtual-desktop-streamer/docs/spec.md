@@ -37,3 +37,5 @@
 - [会话媒体选路](spec/media-route.md)
 
 - [公网远控与运维](spec/public-desktop-operations.md)
+
+- [远程唤醒](spec/remote-wake.md)

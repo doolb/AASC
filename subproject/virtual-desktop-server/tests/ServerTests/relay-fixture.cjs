@@ -38,7 +38,8 @@ async function run() {
   const password = 'Case7-' + crypto.randomBytes(18).toString('hex');
   const totpSecret = generateTotpSecret();
   const store = new AccountStore(config.authAccounts);
-  await store.createAccount({ account, password, totpSecret, recoveryHashes: generateRecoveryCodes(4).hashes });
+  // 隔离套件包含强制 TURN 联验，使用临时管理员，不修改生产账号或权限。
+  await store.createAccount({ account, role: 'admin', password, totpSecret, recoveryHashes: generateRecoveryCodes(4).hashes });
   const relay = 'wss://127.0.0.1:' + port + '/vd-relay/devices';
   // 仅在脚本创建的隔离网络中测试独立的 TURN/TCP 服务，生产配置仍由原 Relay 提供。
   const tcp = process.env.VD_TEST_TURN_TCP === '1' && process.env.VD_TEST_LAN === '192.168.98.2';

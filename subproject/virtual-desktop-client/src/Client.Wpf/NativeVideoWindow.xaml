@@ -81,7 +81,7 @@
         <StackPanel Margin="0,0,14,0">
           <TextBlock x:Name="PageTitle" Text="设备" FontSize="25" FontWeight="SemiBold"/>
           <TextBlock x:Name="Status" Text="选择已保存的电脑，或填写地址连接新设备" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" AutomationProperties.AutomationId="status"/>
-          <TextBlock x:Name="PublicRelayStatus" Text="打开本页自动检查本机公网绑定状态" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
+          <TextBlock x:Name="PublicRelayStatus" TextWrapping="Wrap" Text="打开本页自动检查本机公网绑定状态" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
           <TextBlock x:Name="ForwardHelp" Text="连接局域网或公网电脑，使用 TCP 和 UDP 转发" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
         </StackPanel>
         <Border Grid.Column="1" MaxWidth="220" Background="{DynamicResource ColorE8F2FF}" CornerRadius="18" Padding="14,8" VerticalAlignment="Top">
@@ -253,6 +253,7 @@
               <Border Style="{StaticResource PageCard}">
                 <StackPanel>
                   <DockPanel>
+                    <Button x:Name="CancelWake" DockPanel.Dock="Right" Content="取消等待" Visibility="Collapsed" Click="CancelWakeClick"/>
                     <Button x:Name="PublicRefreshButton" DockPanel.Dock="Right" Content="刷新" Click="PublicRefreshClick" Padding="12,6" MinHeight="34"/>
                     <TextBlock x:Name="PublicHostCount" Text="公网设备" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
                   </DockPanel>

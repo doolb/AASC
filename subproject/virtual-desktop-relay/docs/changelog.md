@@ -1,5 +1,10 @@
 # 变更记录
 
+### 远程唤醒
+
+- ✅ [2026-12-28] 在 directory.cjs、wake.cjs、reverse-rendezvous.cjs 和 server.cjs 增加网卡登记、代发选择、双端授权、限流和回执。网卡资料不经列表返回。
+  - npm run test 通过 34 项。npm run test:wake 在独立网络命名空间接入真实 BrowserMedia，验证指定转发机、三份 102 字节广播及回执。覆盖普通账号、撤权、异地出口、断线、非法 MAC、重复请求和重载。
+
 ### 公网 Relay 部署与 Windows 直达验收
 
 - ✅ [2026-12-28] 在 c.aasc.us 部署 80f048b7 的 auth-accounts.cjs、reverse-rendezvous.cjs 和 server.cjs，备份旧源码并核对全部 14 个服务源文件。保留线上账号、设备、授权、启动脚本和服务配置。重启用户级 vd-relay.service 后本机及公网健康检查通过，定时检查正常，公网 UDP 443 STUN 连续三次应答成功。

@@ -9,6 +9,7 @@ using System.Text.Json;
 namespace VirtualDesktopClient.Shared;
 
 internal sealed record RelayEndpoint(string Address, int Port);
+internal sealed record WakeHelper(string Id, string Name, bool Automatic);
 internal sealed record RelayGatewayInfo(string Name, int Port, string Fingerprint);
 internal sealed record RelayQrGrid(int Size, string[] Rows);
 internal sealed record RelayJoinCreated(string RequestId, string PollSecret, string Code, string Role, string Name, int TtlSeconds, string ApproveUri, RelayQrGrid ApproveQrGrid, string ApproveQrSvg = "");
@@ -74,6 +75,20 @@ internal static class RelayDirectoryClient
         catch(Exception) { }
 #endif
     }
+    internal static async Task<WakeHelper[]> WakeOptionsAsync(Uri url, string pin, X509Certificate2 cert, string target, CancellationToken token)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var data = await RequestAsync(url, pin, cert, new { type = "device.wake.options", id, target }, id, token);
+        return data.Deserialize<WakeHelper[]>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+    }
+
+    internal static async Task<string> WakeAsync(Uri url, string pin, X509Certificate2 cert, string target, string? helper, CancellationToken token)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var data = await RequestAsync(url, pin, cert, new { type = "device.wake", id, target, helper }, id, token);
+        return data.GetProperty("status").GetString() ?? "failed";
+    }
+
     public static async Task<RelayDevice[]> ListAsync(Uri url, string serverFingerprint, X509Certificate2 certificate, CancellationToken token)
     {
         var data=await RequestAsync(url,serverFingerprint,certificate,new{type="device.list",id="wpf-list"},"wpf-list",token);

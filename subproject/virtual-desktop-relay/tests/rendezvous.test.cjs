@@ -196,3 +196,137 @@ test('TURN 配置默认关闭，校验密钥、有效期与限时 HMAC', async (
     assert.throws(() => turnIssuer(url, pathName), /invalid_turn_secret/);
   }
 });
+
+test('远程唤醒只转交同账号双授权的离线设备，回执绑定连接并限制重复广播', async t => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'vd-wake-'));
+  const [server, admin, ctrl, target, helper, other] = ['server','admin','ctrl','target','helper','other'].map(n => certificate(dir, n));
+  await require('../scripts/create-turn-lab-account.cjs').createTurnLabAccount(dir);
+  const config = { listen:'127.0.0.1', port:0, admin:admin.id, authAccounts:path.join(dir,'lab-accounts.json'),
+    cert:path.join(dir,'server.crt'), key:path.join(dir,'server.key'), data:path.join(dir,'directory.json'), rendezvous:true };
+  const service = await createServer(config);
+  // 远程唤醒属于设备控制权限，普通账号无需管理员 TURN 资格。
+  await service.accounts.setRole('turn-lab', 'user');
+  t.after(async () => { await service.close(); await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 }); });
+  async function request(ws, type, fields = {}) {
+    ws.command(type, { id:crypto.randomUUID(), ...fields });
+    return ws.json();
+  }
+  const manager = await connect(service, server, admin, '/devices');
+  for (const device of [ctrl,target,helper,other]) {
+    const response = await request(manager, 'device.register', { deviceId:device.id, role:device===ctrl?'controller':'host', name:'device', owner:'turn-lab' });
+    assert.equal(response.type, 'device.result');
+  }
+  const client = await connect(service, server, ctrl, '/devices');
+  const lan = 'a'.repeat(64);
+  async function register(device, mac, subnet = lan) {
+    const socket = await connect(service, server, device, '/rendezvous/host');
+    assert.equal((await socket.json()).wakeVersion, 1);
+    socket.command('wake.register', { adapters:[{ lan:subnet, mac }] });
+    for (let n=0; n<100 && !service.directory.wake.has(device.id); n++) await new Promise(r => setTimeout(r,20));
+    assert.ok(service.directory.wake.has(device.id));
+    return socket;
+  }
+  const dest = await register(target,'02:01:02:03:04:05');
+  const via = await register(helper,'02:01:02:03:04:06');
+  const unrelated = await register(other,'02:01:02:03:04:07','b'.repeat(64));
+  const options = () => request(client, 'device.wake.options', {target:target.id});
+  const allow = (host, allowed=true) => request(manager, 'device.permission.set', {controller:ctrl.id,host:host.id,allowed});
+  assert.equal((await options()).error, 'forbidden');
+  await allow(target);
+  await allow(other);
+  assert.deepEqual((await options()).data, []);
+  dest.close(); await once(dest,'close');
+  assert.deepEqual((await options()).data, []);
+  await allow(helper);
+  const list = await request(client,'device.list');
+  assert.ok(!JSON.stringify(list).includes('02:01:02'));
+  assert.deepEqual((await options()).data, [{id:helper.id,name:'device',automatic:true}]);
+  assert.equal((await request(client,'device.wake',{target:target.id,helper:other.id})).data.status, 'unavailable');
+  const sent = request(client,'device.wake',{target:target.id,mac:'02:01:02:03:04:08',port:123});
+  const job = await via.json();
+  assert.deepEqual(job, {type:'wake.send',id:job.id,lan,mac:'02:01:02:03:04:05'});
+  unrelated.command('wake.result',{id:job.id,sent:false});
+  via.command('wake.result',{id:job.id,sent:true});
+  assert.equal((await sent).data.status, 'sent');
+  assert.equal((await request(client,'device.wake',{target:target.id,helper:helper.id})).data.status, 'busy');
+  await allow(helper,false);
+  assert.deepEqual((await options()).data, []);
+  const { Directory } = require('../src/directory.cjs');
+  const restored = new Directory(config.data,admin.id);
+  await restored.load();
+  assert.equal(restored.wake.get(target.id).adapters[0].mac,job.mac);
+  await restored.remove(target.id);
+  assert.equal(restored.wake.has(target.id),false);
+  for (const socket of [manager, client, via, unrelated]) socket.terminate();
+});
+
+if (process.env.VD_WAKE_LAB === '1') test('唤醒互通：真实反向宿主登记并向隔离网卡发出三份魔术包', {timeout:60000}, async t => {
+  assert.deepEqual(Object.keys(os.networkInterfaces()).sort(), ['lo','vdwoltest']);
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(),'vd-wake-lab-'));
+  const [server,admin,controller,host,target] = ['server','admin','controller','host','target'].map(n => certificate(dir,n));
+  await require('../scripts/create-turn-lab-account.cjs').createTurnLabAccount(dir);
+  const relay = await createServer({ listen:'127.0.0.1',port:0,admin:admin.id,authAccounts:path.join(dir,'lab-accounts.json'),
+    cert:path.join(dir,'server.crt'),key:path.join(dir,'server.key'),data:path.join(dir,'directory.json'),rendezvous:true });
+  const udp = require('node:dgram').createSocket('udp4');
+  let worker;
+  t.after(async () => {
+    worker?.kill();
+    udp.close();
+    await relay.close();
+    await fsp.rm(dir,{recursive:true,force:true,maxRetries:3});
+  });
+  const messages = [];
+  udp.on('message', packet => messages.push(packet));
+  udp.bind(9,'0.0.0.0');
+  await once(udp,'listening');
+  for (const device of [controller,host,target]) {
+    await relay.directory.register({deviceId:device.id,name:'lab',role:device===controller?'controller':'host'},
+      {owner:'turn-lab',autoGrantSameOwner:true});
+  }
+  const mac = '02:11:22:33:44:55';
+  const lan = crypto.createHash('sha256').update(Buffer.from([192,168,6,0,24,192,168,6,1])).digest('hex');
+  const dest = await connect(relay,server,target,'/rendezvous/host');
+  await dest.json();
+  dest.command('wake.register',{adapters:[{lan,mac}]});
+  dest.close(); await once(dest,'close');
+  const pfx = path.join(dir,'host.pfx'), pw = path.join(dir,'password');
+  fs.writeFileSync(pw,'temporary-password',{mode:0o600});
+  execFileSync('openssl',['pkcs12','-export','-inkey',path.join(dir,'host.key'),'-in',path.join(dir,'host.crt'),'-out',pfx,'-passout','file:'+pw]);
+  worker = require('node:child_process').spawn('dotnet',[
+    '../virtual-desktop-streamer/tools/BrowserMedia/bin/Release/net10.0/BrowserMedia.dll','--original-relay',
+    `wss://127.0.0.1:${relay.address.port}/rendezvous/host`,server.id,pfx,pw,'127.0.0.1','38961'
+  ],{stdio:'inherit'});
+  for (let i=0; i<300 && worker.exitCode==null && !relay.directory.wake.has(host.id); i++)
+    await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(relay.directory.wake.get(host.id)?.adapters[0].lan,lan);
+  const client = await connect(relay,server,controller,'/devices');
+  client.command('device.wake',{id:'wake',target:target.id,helper:host.id});
+  assert.deepEqual((await client.json()).data,{status:'sent',helper:host.id});
+  await new Promise(resolve=>setTimeout(resolve,250));
+  assert.equal(messages.length,3);
+  for (const packet of messages) assert.deepEqual(packet,Buffer.from('ff'.repeat(6)+'021122334455'.repeat(16),'hex'));
+  client.terminate();
+});
+
+test('异地出口不能自动代发，指定转发断线立即返回，非法网卡资料拒绝', async () => {
+  const { adaptersOf, createWake } = require('../src/wake.cjs');
+  const { EventEmitter } = require('node:events');
+  const lan = 'c'.repeat(64);
+  for (const mac of ['FF:FF:FF:FF:FF:FF','00:00:00:00:00:00','01:22:33:44:55:66','bad'])
+    assert.throws(() => adaptersOf([{lan,mac}]), /invalid_message/);
+  const adapters = adaptersOf([{lan,mac:'02:22:33:44:55:66'}]);
+  const socket = Object.assign(new EventEmitter(), {
+    readyState:WebSocket.OPEN, certificateExpiresAt:Date.now()+10000, wake:{network:'first',adapters},
+    send() { this.emit('close'); }
+  });
+  const directory = {
+    wake:new Map([['target',{network:'second',adapters}]]), devices:new Map([['via',{name:'代发机'}]]),
+    ownerOf:()=> 'alice', canControl:controller => controller==='allowed'
+  };
+  const wake = createWake(directory,new Map([['via',socket]]),()=>false);
+  assert.throws(()=>wake.options('other','target'), /forbidden/);
+  assert.equal(wake.options('allowed','target')[0].automatic,false);
+  assert.equal((await wake.send('allowed','target')).status,'unavailable');
+  assert.deepEqual(await wake.send('allowed','target','via'), {status:'unavailable',helper:'via'});
+  assert.equal(socket.listenerCount('close'),0);
+});

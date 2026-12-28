@@ -48,7 +48,7 @@ public partial class NativeVideoWindow
             target.Content = VideoFooter;
         }
         VideoFooter.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
-        bool showEntry = active && !small && (!landscape || !drawerOpen);
+        bool showEntry = SessionTools.ShowFixed(active, small, drawerOpen, floatingEntry);
         ToolEntry.Visibility = showEntry ? Visibility.Visible : Visibility.Collapsed;
         ToolEntry.Content = landscape ? "☰" : "控制中心";
         ToolEntry.HorizontalAlignment = landscape ? HorizontalAlignment.Center : HorizontalAlignment.Left;
@@ -58,7 +58,7 @@ public partial class NativeVideoWindow
         Grid.SetColumn(ToolEntry, landscape ? 1 : 0);
         Grid.SetRow(ToolEntry, landscape ? 0 : 1);
         double width = Math.Min(360 * uiZoom, Math.Max(260, ActualWidth * 0.5));
-        DrawerColumn.Width = new GridLength(small ? 0 : drawerOpen ? width : landscape ? 48 : 0);
+        DrawerColumn.Width = new GridLength(small ? 0 : drawerOpen ? width : landscape && showEntry ? 48 : 0);
     }
 
     private void HomeClick(object sender, RoutedEventArgs e) => SelectPage(ClientPage.Devices);
@@ -97,7 +97,7 @@ public partial class NativeVideoWindow
     {
         ClientPage page = pages.Current;
         bool workspace = page == ClientPage.Workspace;
-        if (page != ClientPage.Public) CancelPublicJoinPolling();
+        if (page != ClientPage.Public) { CancelPublicJoinPolling(); wakeWait?.Cancel(); }
         if (!workspace && WorkspacePanel.Visibility == Visibility.Visible)
         {
             if (SmallWindow) RestoreWindow();

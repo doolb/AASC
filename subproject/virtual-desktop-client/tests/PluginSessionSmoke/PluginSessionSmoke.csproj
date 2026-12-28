@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup>
+    <Compile Include="../../src/Shared/SessionTools.cs" Link="SessionTools.cs" />
     <Compile Include="../../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" /><Compile Include="../../src/Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />
     <Compile Include="../../src/Shared/TabletInput.cs" Link="TabletInput.cs" />
     <Compile Include="../../src/Shared/DesktopDisplays.cs" Link="DesktopDisplays.cs" />

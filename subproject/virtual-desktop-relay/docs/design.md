@@ -9,3 +9,5 @@
 - [连接方式与传输聚合](design/transport-aggregation.md)
 
 - [公网远控与运维](design/public-desktop-operations.md)
+
+- [远程唤醒](design/remote-wake.md)

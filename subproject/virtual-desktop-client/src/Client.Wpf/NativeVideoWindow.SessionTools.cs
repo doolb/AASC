@@ -10,6 +10,7 @@ namespace VirtualDesktopClient;
 public partial class NativeVideoWindow
 {
     private Action? syncSessionHandle;
+    private bool floatingEntry;
     private void InitializeSessionHandle()
     {
         // 原生视频是独立 HWND。只在入口范围创建可命中弹窗，不用整面透明层挡住视频。
@@ -23,7 +24,7 @@ public partial class NativeVideoWindow
                 settings=JsonSerializer.Deserialize<SessionTools>(File.ReadAllBytes(path))?.Validated()??settings;
         }catch(Exception){SetStatus("浮动入口配置读取失败，已使用默认位置");}
         var choice=new ComboBox{ItemsSource=SessionTools.Modes,SelectedIndex=settings.Visibility,Margin=new Thickness(0,6,0,8)};
-        MediaTools.Children.Add(new TextBlock{Text="浮动入口 · 可随时使用固定控制中心",Margin=new Thickness(0,10,0,0)});
+        MediaTools.Children.Add(new TextBlock{Text="浮动入口 · 隐藏后显示固定控制中心",Margin=new Thickness(0,10,0,0)});
         MediaTools.Children.Add(choice);
         var help=new Button{Content="查看操作引导"};MediaTools.Children.Add(help);
         var scale=new Slider{Minimum=1,Maximum=4,Value=1,TickFrequency=.25,Margin=new Thickness(0,8,0,8)};
@@ -57,9 +58,15 @@ public partial class NativeVideoWindow
         {
             pressed=false;
             if(button.IsMouseCaptured)button.ReleaseMouseCapture();
-            if(SmallWindow||closing||!sessionReady||!IsActive||!VideoContainer.IsVisible||WindowState==WindowState.Minimized||
-                VideoContainer.ActualWidth<button.Width||VideoContainer.ActualHeight<button.Height||
-                !settings.Show(mappingPanel?.Enabled==true,mappingPanel?.IsEditing==true)){
+            // 失焦时只收起弹窗，不移动视频。设置隐藏或画面放不下时才让固定按钮占位。
+            bool available = !SmallWindow && sessionReady && VideoContainer.IsVisible &&
+                VideoContainer.ActualWidth >= button.Width && VideoContainer.ActualHeight >= button.Height &&
+                settings.Show(mappingPanel?.Enabled==true,mappingPanel?.IsEditing==true);
+            if (floatingEntry != available) {
+                floatingEntry = available;
+                LayoutWorkspace();
+            }
+            if(!available||closing||!IsActive||WindowState==WindowState.Minimized){
                 popup.IsOpen=false;return;
             }
             button.Content=settings.GuideDone?"☰":"引导";
