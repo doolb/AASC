@@ -39,7 +39,8 @@ test('认证反向路由隔离、一次性配对、字节转发与撤销', async
   const server = certificate(dir, 'server'), admin = certificate(dir, 'admin'), host = certificate(dir, 'host'), otherHost = certificate(dir, 'other-host'), controller = certificate(dir, 'controller'), unknown = certificate(dir, 'unknown');
   const turnSecretFile = path.join(dir, 'turn-secret');
   await fsp.writeFile(turnSecretFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
-  const service = await createServer({ turnSecretFile, turnUrl: 'turn:10.254.0.1:3479?transport=udp', listen: '127.0.0.1', port: 0, cert: path.join(dir, 'server.crt'), key: path.join(dir, 'server.key'), admin: admin.id, data: path.join(dir, 'directory.json'), rendezvous: true });
+  await require('../scripts/create-turn-lab-account.cjs').createTurnLabAccount(dir);
+  const service = await createServer({ authAccounts: path.join(dir, 'lab-accounts.json'), turnSecretFile, turnUrl: 'turn:10.254.0.1:3479?transport=udp', listen: '127.0.0.1', port: 0, cert: path.join(dir, 'server.crt'), key: path.join(dir, 'server.key'), admin: admin.id, data: path.join(dir, 'directory.json'), rendezvous: true });
   t.after(() => service.close());
   const sockets = [];
   t.after(() => { for (const socket of sockets) socket.terminate(); });
@@ -50,7 +51,7 @@ test('认证反向路由隔离、一次性配对、字节转发与撤销', async
   assert.match((await once(unregistered, 'error'))[0].message, /403/);
   const manager = await open(admin, '/devices');
   for (const [device, role] of [[host, 'host'], [otherHost, 'host'], [controller, 'controller']]) {
-    assert.equal((await command(manager, 'device.register', { deviceId: device.id, role, name: role })).type, 'device.result');
+    assert.equal((await command(manager, 'device.register', { deviceId: device.id, role, name: role, owner: 'turn-lab' })).type, 'device.result');
   }
   async function ticket(from, peer) {
     const socket = await open(from, '/rendezvous/ice');

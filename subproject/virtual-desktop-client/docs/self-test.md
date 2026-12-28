@@ -963,3 +963,7 @@ Chromium 串行复测使用宿主当前部署页，禁用剪贴板和设置命�
 实机回归在已绑定且指纹匹配的记录上选择第二行，点击刷新，确认列表查询中禁用且查询后按 ID 恢复。连接后按 session 关联两份日志，核对 PendingPublicTunnel、OriginalTunnelOptions.HostId、网关验证、名称匹配和 ICE。未获授权不得打开中转或覆盖剪贴板。双向图像测试只用合成图，确认上传后替换本地测试图再拉回，校验尺寸和全部 RGB 通道。
 
 最终 ZIP 解压后复测会话 ec935120，列表刷新和拨号均锁定，断开后恢复。两次 route.open 均为 71cbcae8，网关验证和原协议名称匹配，重试后 udp-direct，标题和可见底部徽章正确。辅助插件上报 lastEncoder=native、fallback=False。旧宿主 Input 含通道开销为 6,000,373 字节，测速成功后仍无视频。 Android arm64 Debug 和 Release 编译均通过，未进行 Android 真机回归。
+
+## Relay 管理员中转权限（2026-12-28）
+
+NativeVideoWindow、DirectRemoteSession、RelayDirectoryClient 和 OriginalTunnelClient 按控制端权限显示中转选项，忽略普通用户的旧偏好。更新 PluginSessionSmoke 和 Android 隔离测试身份。npm run test:ui 通过，WPF win-x64 单独编译零警告零错误。npm run build 预检因协议目录已有清单外 VirtualDesktop.Android.dll 停止。 未进行 Windows 实机或手机异网联验。

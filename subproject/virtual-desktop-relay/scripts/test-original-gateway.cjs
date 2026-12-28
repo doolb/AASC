@@ -117,8 +117,8 @@ exec dotnet "$1" --gateway-test "$2" "$3" "$4"`;
     }
     const host = identity('host'), controller = identity('allowed');
     fs.writeFileSync(path.join(temp, 'relay-state.json'), JSON.stringify({
-      version: 1,
-      devices: [{ id: host, name: 'host', role: 'host' }, { id: controller, name: 'controller', role: 'controller' }],
+      version: 5,
+      devices: [{ id: host, owner: 'turn-lab', name: 'host', role: 'host' }, { id: controller, owner: 'turn-lab', name: 'controller', role: 'controller' }],
       grants: [{ host, controller, access: 'original.control' }]
     }), { mode: 0o600 });
     // sh 会分段读取文件。将后续断言一并固定到本次临时目录，避免运行中脚本更新打断长测。

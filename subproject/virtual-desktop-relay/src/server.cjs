@@ -328,6 +328,8 @@ async function createServer(config) {
 
   let builtinTurn = null;
   const issueTurn = rawIssueTurn ? (tcp, deadline, meta) => {
+    // 控制端与宿主先后领票，两次都按目录里的控制端归属实时核验，未配置账号库时拒绝。
+    if (!accounts?.isAdmin(meta.owner)) return null;
     const ticket = rawIssueTurn(tcp, deadline);
     if (builtinTurn && meta) builtinTurn.registerCredential(ticket.username, { ...meta, expiresAt: ticket.expiresAt });
     return ticket;
@@ -377,7 +379,7 @@ async function createServer(config) {
     }
     if (accounts) {
       for (const item of accounts.listSummary()) {
-        if (!item.enabled) builtinTurn?.revoke({ owner: item.account });
+        if (!item.enabled || item.role !== 'admin') builtinTurn?.revoke({ owner: item.account });
       }
     }
     directory.notifyObservers();

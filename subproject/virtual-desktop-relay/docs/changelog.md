@@ -1,5 +1,10 @@
 # 变更记录
 
+### Relay 中转权限
+
+- ✅ [2026-12-28] 仅管理员控制端可使用 TURN 中转。
+  - 在 server.cjs、reverse-rendezvous.cjs 和 auth-accounts.cjs 中核验控制端账号，管理员降级时撤销内置分配。更新 rendezvous、turn-and-proxy 和隔离网络测试身份。npm run test 通过 32 项，覆盖普通用户 UDP/TCP 拒绝、管理员双端领票、降级后宿主拒绝和直达路由保留。
+
 ### 隔离网络下的客户端连接回归
 
 - ✅ [2026-12-27] 为[移动网络直达重试](../../virtual-desktop-client/docs/task/2026-12-26_移动网络直达重试.md)增加双 NAT 验收。仅修改测试和文档，公网 Relay 服务、配置与协议保持不变。

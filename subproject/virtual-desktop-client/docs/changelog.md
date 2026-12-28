@@ -1,5 +1,10 @@
 # 变更记录
 
+### Relay 中转权限
+
+- ✅ [2026-12-28] 仅管理员控制端可使用 TURN 中转。
+  - NativeVideoWindow、DirectRemoteSession、RelayDirectoryClient 和 OriginalTunnelClient 按控制端权限显示中转选项，忽略普通用户的旧偏好。更新 PluginSessionSmoke 和 Android 隔离测试身份。npm run test:ui 通过，WPF win-x64 单独编译零警告零错误。npm run build 预检因协议目录已有清单外 VirtualDesktop.Android.dll 停止。
+
 ### WPF 与 Android 独立桌面
 
 - ✅ [2026-12-27] 在「转发 → 局域网直连」和「公网」的设备卡片中接入 [Linux X11 与 Windows 独立宿主](../../virtual-desktop-server/docs/usage/standalone-desktop.md)。沿用工作台、权限提示和返回来源页，保留原版、插件及仅转发入口。

@@ -14,7 +14,11 @@ internal sealed record RelayQrGrid(int Size, string[] Rows);
 internal sealed record RelayJoinCreated(string RequestId, string PollSecret, string Code, string Role, string Name, int TtlSeconds, string ApproveUri, RelayQrGrid ApproveQrGrid, string ApproveQrSvg = "");
 internal sealed record RelayJoinStatus(string Status, int RemainingSeconds, string? Account, string? Role, string? Name, string? BindUri, string? GrantPubPem = null);
 internal sealed record RelayJoinApproved(bool Approved, string Account, string Role, string Name);
-internal sealed record RelayAccountProfileInfo(string? Account, string Role, bool IsAdmin, string? DeviceRole);
+internal sealed record RelayAccountProfileInfo(string? Account, string Role, bool IsAdmin, string? DeviceRole)
+{
+    // 目录管理员证书和宿主证书均不能代替已绑定管理员的控制端。
+    internal bool CanUseTurn => IsAdmin && DeviceRole == "controller" && !string.IsNullOrWhiteSpace(Account);
+}
 internal sealed record RelayAdminAccountSummary(string Account, string Role, bool Enabled, int RecoveryCodesRemaining, long UpdatedAt, int DeviceCount, int OnlineCount);
 internal sealed record RelayRegisterInviteInfo(string InviteId, string IssuedBy, string? PresetAccount, long CreatedAt, long ExpiresAt);
 internal sealed record RelayAdminDashboard(IReadOnlyList<RelayAdminAccountSummary> Accounts, IReadOnlyList<RelayRegisterInviteInfo> Invites,IReadOnlyList<RelayDevice> Devices);

@@ -28,7 +28,7 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(PublicHost.Length>0 && (stage.StartsWith("OriginalTunnelOptions") || stage.StartsWith("route.open") || stage.StartsWith("ICE ")))
             RelayDirectoryClient.Diagnostic(line);
     }
-    internal bool Switchable=>tunnelOptions?.ReverseRelay==true&&tunnel!=null&&!stop.IsCancellationRequested;
+    internal bool Switchable=>tunnelOptions is { ReverseRelay:true, CanSwitchTurn:true }&&tunnel!=null&&!stop.IsCancellationRequested;
     internal bool ViaTurn=>tunnel?.Relayed==true;
     internal string TunnelPath=>tunnel?.PathLabel??"";
     internal long? TunnelRttMs=>tunnel?.TunnelRttMs;

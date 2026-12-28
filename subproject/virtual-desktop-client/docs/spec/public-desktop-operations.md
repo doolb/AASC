@@ -59,3 +59,12 @@ APK 比较 versionCode，Windows 要求 generatedAt 晚于本地程序集且清�
 收到当前辅助会话的 config.current 且 scope 为 video.nativeEncoder
     仅向视频日志追加 native / compute / unknown 枚举和回退布尔标记，忽略异常正文
 ~~~
+
+## 2026-12-28 管理员中转权限
+
+```text
+刷新目录或核验手动证书 → 用当前证书请求 account.profile
+若 isAdmin 且 deviceRole 为 controller 且身份仍匹配 → 显示选项
+否则隐藏并忽略旧偏好
+连接或切换 → 按本次身份权限限制 AllowTurn、RequireTurn 和切换入口
+```

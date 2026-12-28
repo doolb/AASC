@@ -148,6 +148,7 @@ function createRendezvous(server, directory, peerInfo, issueTurn, basePath = '',
         const grant = directory.activeGrant(controller, host);
         if (grant?.access !== 'original.control') return deny(ws);
         const ticket = issueTurn(tcp, grant.expiresAt, { controller, host, owner: directory.ownerOf(controller) });
+        if (!ticket) return deny(ws);
         route.tcp = tcp;
         route.issued.add(id);
         ws.send(JSON.stringify(ticket), () => ws.close());

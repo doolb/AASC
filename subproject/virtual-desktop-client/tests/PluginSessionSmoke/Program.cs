@@ -6,6 +6,12 @@ using System.Collections.Concurrent;
 using VirtualDesktopClient.Shared;
 using VirtualDesktopClient.Media;
 
+// 校验目录角色组合，宿主、无归属和普通控制端均不能恢复旧中转偏好。
+var turnAdmin = new RelayAccountProfileInfo("alice", "admin", true, "controller");
+if (!turnAdmin.CanUseTurn || (turnAdmin with { IsAdmin=false, Role="user" }).CanUseTurn ||
+    (turnAdmin with { Account=null }).CanUseTurn || (turnAdmin with { DeviceRole="host" }).CanUseTurn)
+    throw new InvalidOperationException("Relay 中转权限判断异常");
+
 if(args.Length==0 || args.SequenceEqual(new[]{"--navigation"})){
     NavigationChecks.Run();
     SmallWindowChecks.Run();

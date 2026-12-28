@@ -259,7 +259,7 @@ class AccountStore {
 
   isAdmin(account) {
     if (typeof account !== 'string') return false;
-    this.refresh();
+    if (!this.refresh()) return false;
     const rec = this.accounts.get(account);
     return Boolean(rec && rec.enabled === true && rec.role === 'admin');
   }

@@ -157,8 +157,9 @@
                 <TextBox x:Name="Account" AutomationProperties.AutomationId="account"/>
                 <StackPanel x:Name="TunnelFields" Visibility="Collapsed">
                   <CheckBox x:Name="TunnelReverseRelay" Content="通过反向 Relay 连接（无需宿主 IP）" Margin="0,4,0,8"/>
-                  <CheckBox x:Name="TunnelAllowTurn" IsEnabled="{Binding IsChecked, ElementName=TunnelReverseRelay}" Content="本次允许授权 TURN 中转（可能增加流量）" Margin="0,0,0,8"/>
-                  <CheckBox x:Name="TunnelForceTurn" IsEnabled="{Binding IsChecked, ElementName=TunnelAllowTurn}" Content="本次仅中转，不尝试直达" Margin="0,0,0,8"/>
+                  <Button x:Name="VerifyTunnelRole" IsEnabled="{Binding IsChecked, ElementName=TunnelReverseRelay}" Content="核验控制端证书权限" Click="VerifyTunnelRoleClick"/>
+                  <CheckBox x:Name="TunnelAllowTurn" Visibility="Collapsed" IsEnabled="{Binding IsChecked, ElementName=TunnelReverseRelay}" Content="本次允许授权 TURN 中转（可能增加流量）" Margin="0,0,0,8"/>
+                  <CheckBox x:Name="TunnelForceTurn" Visibility="Collapsed" IsEnabled="{Binding IsChecked, ElementName=TunnelAllowTurn}" Content="本次仅中转，不尝试直达" Margin="0,0,0,8"/>
                   <TextBlock Text="反向连接的网关证书名称（DNS 或 IP）"/>
                   <TextBox x:Name="TunnelGatewayName"/>
                   <TextBlock Text="聚合网关 TCP 端口"/>
@@ -166,15 +167,15 @@
                   <TextBlock Text="网关证书 SHA-256 指纹"/>
                   <TextBox x:Name="TunnelFingerprint"/>
                   <TextBlock Text="本机设备证书 PFX 路径"/>
-                  <TextBox x:Name="TunnelPfx"/>
+                  <TextBox x:Name="TunnelPfx" TextChanged="ResetTunnelRole"/>
                   <TextBlock Text="设备证书密码（不保存）"/>
-                  <PasswordBox x:Name="TunnelPfxPassword"/>
+                  <PasswordBox x:Name="TunnelPfxPassword" PasswordChanged="ResetTunnelRole"/>
                   <Expander Header="Relay 授权（按宿主要求填写）" Margin="0,6,0,8">
                     <StackPanel>
                       <TextBlock Text="目录 WSS 地址"/>
-                      <TextBox x:Name="TunnelRelayUrl"/>
+                      <TextBox x:Name="TunnelRelayUrl" TextChanged="ResetTunnelRole"/>
                       <TextBlock Text="目录证书 SHA-256 指纹"/>
-                      <TextBox x:Name="TunnelRelayFingerprint"/>
+                      <TextBox x:Name="TunnelRelayFingerprint" TextChanged="ResetTunnelRole"/>
                       <TextBlock Text="宿主设备证书 SHA-256 指纹"/>
                       <TextBox x:Name="TunnelHostId"/>
                     </StackPanel>
@@ -293,10 +294,10 @@
                 <TextBlock x:Name="PublicBoundSummary" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,14"/>
                 <TextBlock Text="原厂 Streamer 账号（可选）"/>
                 <TextBox x:Name="PublicStreamerAccountBox" ToolTip="留空由宿主自动下发"/>
-                <CheckBox x:Name="PublicAllowTurnCheck" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn">
+                <CheckBox x:Name="PublicAllowTurnCheck" Visibility="Collapsed" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn">
                   <TextBlock Text="允许回退 Relay 中转"/>
                 </CheckBox>
-                <TextBlock Text="关闭后仅尝试 UDP 直达。" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
+                <TextBlock Visibility="{Binding Visibility, ElementName=PublicAllowTurnCheck}" Text="关闭后仅尝试 UDP 直达。" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
                 <Expander Header="账号管理" Margin="0,16,0,0">
                   <Button x:Name="PublicUnbindButton" Content="解绑本机" Click="PublicUnbindClick" Margin="0,12,0,0"/>
                 </Expander>

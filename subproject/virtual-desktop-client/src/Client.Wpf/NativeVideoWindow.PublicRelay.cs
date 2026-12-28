@@ -13,6 +13,16 @@ namespace VirtualDesktopClient;
 public partial class NativeVideoWindow
 {
     private RelayAccountStore? publicRelayStore;
+    private bool publicTurnAdmin;
+    private bool CanUsePublicTurn(RelayAccountProfile profile) =>
+        publicTurnAdmin && publicHostIdentity == (profile.DeviceId, profile.RelayUrl, profile.Account);
+
+    private void SetPublicTurnRole(bool admin, bool preference = false)
+    {
+        publicTurnAdmin = admin;
+        PublicAllowTurnCheck.Visibility = admin ? Visibility.Visible : Visibility.Collapsed;
+        PublicAllowTurnCheck.IsChecked = admin && preference;
+    }
     private OriginalTunnelOptions? pendingPublicTunnel;
     private bool publicRelayBusy;
     private string activePublicHost="";
@@ -129,6 +139,7 @@ public partial class NativeVideoWindow
     private RelayAccountProfile? RenderPublicRelayView()
     {
         var profile = GetPublicRelayStore().LoadProfile();
+        SetPublicTurnRole(false);
         bool bound = profile != null;
         PublicRelayUnboundCard.Visibility = bound ? Visibility.Collapsed : Visibility.Visible;
         PublicRelayBoundCard.Visibility = bound ? Visibility.Visible : Visibility.Collapsed;
@@ -137,7 +148,6 @@ public partial class NativeVideoWindow
             CancelPublicJoinPolling();
             string shortId = profile.DeviceId.Length > 12 ? profile.DeviceId[..12] + "…" : profile.DeviceId;
             PublicBoundSummary.Text = $"账号：{profile.Account} · 设备：{profile.DeviceName}（{shortId}）\n服务：{profile.RelayUrl}";
-            PublicAllowTurnCheck.IsChecked = profile.AllowTurnFallback;
         }
         else
         {
@@ -305,6 +315,7 @@ public partial class NativeVideoWindow
 
     private void PublicAllowTurnClick(object sender, RoutedEventArgs e)
     {
+        if (!publicTurnAdmin) return;
         bool allow = PublicAllowTurnCheck.IsChecked == true;
         GetPublicRelayStore().SetAllowTurnFallback(allow);
         PublicRelayStatus.Text = allow
@@ -377,21 +388,31 @@ public partial class NativeVideoWindow
     {
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null || publicRelayBusy) return;
+        SetPublicTurnRole(false);
         SetPublicRelayBusy(true);
         PublicRelayStatus.Text = "正在读取公网证书并查询同账号电脑…";
         try
         {
             var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
             RelayDevice[] devices;
+            bool admin = false;
             using (cert)
             {
                 PublicRelayStatus.Text = "正在查询 Relay…";
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                 devices = await RelayDirectoryClient.ListAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, cancel.Token);
+                // 旧目录可能没有 account.profile，保留已取得的设备列表并仅允许直达。
+                try
+                {
+                    var info = await RelayDirectoryClient.GetAccountProfileAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, cancel.Token);
+                    admin = info.CanUseTurn && info.Account == profile.Account;
+                }
+                catch (Exception) { admin = false; }
             }
             if (closing || closed || GetPublicRelayStore().LoadProfile() is not { } current ||
                 current.DeviceId != profile.DeviceId || current.RelayUrl != profile.RelayUrl || current.Account != profile.Account) return;
             publicHostIdentity = (profile.DeviceId, profile.RelayUrl, profile.Account);
+            SetPublicTurnRole(admin, current.AllowTurnFallback);
             publicHosts = PublicHostList.Hosts(devices);
             RenderPublicHosts();
             PublicRelayStatus.Text = "已更新 · " + profile.Account;
@@ -437,7 +458,7 @@ public partial class NativeVideoWindow
         SetPublicRelayBusy(true);
         try
         {
-            bool allowTurn = PublicAllowTurnCheck.IsChecked == true;
+            bool allowTurn = CanUsePublicTurn(profile) && PublicAllowTurnCheck.IsChecked == true;
             var settings = TunnelSettings.Parse(System.Net.IPAddress.Loopback, true,
                 host.Gateway.Name, host.Gateway.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
@@ -445,7 +466,7 @@ public partial class NativeVideoWindow
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
-            { AllowTurn = allowTurn, HostName = host.Name, RetryDirect = !allowTurn };
+            { CanSwitchTurn = CanUsePublicTurn(profile), AllowTurn = allowTurn, HostName = host.Name, RetryDirect = !allowTurn };
             string pending = $"PendingPublicTunnel {pendingPublicTunnel.TargetTag}";
             VideoDiagnosticLog.Note(pending);
             RelayDirectoryClient.Diagnostic(pending);

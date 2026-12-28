@@ -81,7 +81,8 @@ if [ -f "$temp/turn-mode" ]; then
   set -- --turn-url "turn:10.254.0.1:3479?transport=udp" --turn-secret-file "$temp/turn.key"
   if [ "$mode" = tcp ]; then set -- "$@" --turn-tcp-fallback enabled; fi
 fi
-node src/server.cjs "$@" --listen 10.254.0.1 --port 38970 --cert "$temp/server.crt" --key "$temp/server.key" \
+node scripts/create-turn-lab-account.cjs "$temp"
+node src/server.cjs --auth-accounts "$temp/lab-accounts.json" "$@" --listen 10.254.0.1 --port 38970 --cert "$temp/server.crt" --key "$temp/server.key" \
   --admin "$admin" --data "$temp/relay-state.json" --grant-key "$temp/grant.key" --rendezvous enabled \
   --stun-listen 10.254.0.1 --stun-port 3478 > "$temp/relay.log" &
 relay=$!

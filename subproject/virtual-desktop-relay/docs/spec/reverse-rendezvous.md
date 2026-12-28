@@ -9,3 +9,13 @@
 撤销清理 = 权限撤销/设备删除/证书失效/任一断线/超时/超限 → 关闭两端流和宿主会话 → 释放输入及 UDP 端口
 局域网兼容 = 原有发现与直连不依赖 Relay → 保留原入口和协议
 ```
+
+## 2026-12-28 管理员中转权限
+
+```text
+turn.request → 校验配对、双方证书、original.control 和领票顺序
+owner ← directory.ownerOf(controller)
+若 accounts?.isAdmin(owner) 不为真 → deny(unavailable)
+否则签发所选 UDP/TCP 凭证
+账号变化 → 对禁用或非管理员账号执行 builtinTurn.revoke(owner)
+```

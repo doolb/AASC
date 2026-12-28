@@ -191,10 +191,14 @@ async def inside(mode, directory, assembly, worker, admin, *fds):
     servers, workers, processes = [], [], []
     try:
         extra = await start_turn(base, turn, protocol, processes) if protocol else []
+        account = await asyncio.create_subprocess_exec(
+            "node", "scripts/create-turn-lab-account.cjs", str(base), cwd=ROOT)
+        if await account.wait() != 0:
+            raise RuntimeError("无法创建测试管理员")
         directory_process = await asyncio.create_subprocess_exec(
             "node", "src/server.cjs", "--listen", LOCAL, "--port", str(relay),
             "--cert", str(base / "server.crt"), "--key", str(base / "server.key"), "--admin", admin,
-            "--data", str(base / "relay-state.json"), "--grant-key", str(base / "grant.key"),
+            "--auth-accounts", str(base / "lab-accounts.json"), "--data", str(base / "relay-state.json"), "--grant-key", str(base / "grant.key"),
             "--rendezvous", "enabled", *extra, cwd=ROOT, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         processes.append(directory_process)
         while output := await asyncio.wait_for(directory_process.stdout.readline(), 10):

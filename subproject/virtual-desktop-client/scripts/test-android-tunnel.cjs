@@ -98,7 +98,7 @@ async function run(){
   const id=name=>pin(name).toString('hex');
   const host=id('host'),controller=id('allowed');
   fs.writeFileSync(file('relay-state.json'),JSON.stringify({
-    version:1,devices:[{id:host,name:'host',role:'host'},{id:controller,name:'controller',role:'controller'}],
+    version:5,devices:[{id:host,owner:'turn-lab',name:'host',role:'host'},{id:controller,owner:'turn-lab',name:'controller',role:'controller'}],
     grants:[{host,controller,access:'original.control'}]
   }),{mode:0o600,flag:'wx'});
   if(route){

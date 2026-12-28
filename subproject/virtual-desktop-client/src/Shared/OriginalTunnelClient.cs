@@ -23,6 +23,8 @@ internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerpri
     internal string AttemptId {get;init;}=Guid.NewGuid().ToString("N")[..8];
     internal string TargetTag=>RelayDevice.TargetTag(HostName,HostId)+" session="+AttemptId;
     internal bool RetryDirect {get;init;}
+    // 手动切换权限独立于本次是否选择自动回退，仅用于客户端界面。
+    internal bool CanSwitchTurn {get;init;}
     internal bool AllowTurn {get;init;}
     internal bool RequireTurn {get;init;}
     internal bool EnableForward {get;init;}=true;

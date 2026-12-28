@@ -334,7 +334,7 @@ test('同域名反代 --base-path /vd-relay + 受信代理密钥 mTLS 头 + 内�
     allowEnroll: true, rendezvous: true,
     basePath: '/vd-relay', trustedProxySecretFile: proxySecretFile,
     builtinTurn: true, stunListen: '127.0.0.1', stunPort: 0, turnPublicIp: '127.0.0.1',
-    turnUrl: 'turn:c.aasc.us:443?transport=udp', turnSecretFile, turnRealm: 'c.aasc.us',
+    turnUrl: 'turn:c.aasc.us:443?transport=udp', turnTcpFallback: true, turnSecretFile, turnRealm: 'c.aasc.us',
     allowLocalTurnPeers: true
   });
   t.after(() => server.close());
@@ -397,6 +397,14 @@ test('同域名反代 --base-path /vd-relay + 受信代理密钥 mTLS 头 + 内�
   assert.equal(hostDataReady.type, 'route.ready');
   assert.equal((await ctrlRouteReady).type, 'route.ready');
 
+  // 同一路由上，普通用户不能用 UDP、TCP 或伪造的管理员字段申请中转。
+  for (const tcp of [false, true]) {
+    const denied = await connectProxyWs(`${baseWs}/vd-relay/rendezvous/ice`, ctrlHeaders);
+    const result = await rpc(denied, { type: 'turn.request', peer: aliceHost.fp, tcp, isAdmin: true });
+    assert.equal(result.error, 'unavailable');
+    denied.terminate();
+  }
+  await store.setRole('alice', 'admin');
   const iceWs = await connectProxyWs(`${baseWs}/vd-relay/rendezvous/ice`, ctrlHeaders);
   const ticket = await rpc(iceWs, { type: 'turn.request', peer: aliceHost.fp, tcp: false });
   iceWs.terminate();
@@ -409,6 +417,15 @@ test('同域名反代 --base-path /vd-relay + 受信代理密钥 mTLS 头 + 内�
   const alloc = await allocateOnTurn(clientUdp, server.stunAddress.port, ticket.username, ticket.credential, 'c.aasc.us');
   assert.equal(alloc.resp.readUInt16BE(0), 0x0103);
   assert.equal(server.builtinTurn.activeCount(), 1);
+
+  // 降级后立即回收内置分配，宿主也不能再凭之前的配对领票。直达路由保持在线。
+  await store.setRole('alice', 'user');
+  server.accounts.refresh();
+  assert.equal(server.builtinTurn.activeCount(), 0);
+  assert.equal(routeCtrlWs.readyState, WebSocket.OPEN);
+  const hostIce = await connectProxyWs(`${baseWs}/vd-relay/rendezvous/ice`, hostHeaders);
+  assert.equal((await rpc(hostIce, { type: 'turn.request', peer: aliceCtrl.fp })).error, 'unavailable');
+  hostIce.terminate();
 
   // 4. 停用 alice 账号 → 控制端目录、反向路由断开且内置 TURN 分配立即清零
   const closed = Promise.all([

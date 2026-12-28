@@ -216,3 +216,7 @@ npm test 通过 26 项。隔离证书测试覆盖越权拒绝、踢出重连、�
 在子项目运行 `npm test` 和 `dotnet run --project tests/StunInterop -- --input-cap-test`。Linux 先构建相邻的 BrowserMedia Release，在安装 ws 且支持 unshare 的隔离环境运行 `npm run test:udp:original-plugin`。检查旧入口和 --plugin-tunnel-test 都执行，最后必须出现 1 MiB 图片往返成功。不要把普通桥接用例的通过当成图片验证。
 
 反向路由中的控制端没有目录连接时，配对前离线、配对后在线、撤销后离线。修复前中间断言失败，修复后通过，26 项 Relay 测试和 Linux 插件互通复测通过。
+
+## Relay 管理员中转权限（2026-12-28）
+
+在 server.cjs、reverse-rendezvous.cjs 和 auth-accounts.cjs 中核验控制端账号，管理员降级时撤销内置分配。更新 rendezvous、turn-and-proxy 和隔离网络测试身份。npm run test 通过 32 项，覆盖普通用户 UDP/TCP 拒绝、管理员双端领票、降级后宿主拒绝和直达路由保留。 未进行 Windows 实机或手机异网联验。

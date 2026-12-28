@@ -41,6 +41,41 @@ public partial class NativeVideoWindow
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
         ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
     }
+    private int tunnelRoleVersion;
+    private string? verifiedTunnelCertificate;
+
+    private void ResetTunnelRole(object sender, RoutedEventArgs e)
+    {
+        tunnelRoleVersion++;
+        verifiedTunnelCertificate = null;
+        TunnelAllowTurn.Visibility = TunnelForceTurn.Visibility = Visibility.Collapsed;
+        TunnelAllowTurn.IsChecked = TunnelForceTurn.IsChecked = false;
+    }
+
+    private async void VerifyTunnelRoleClick(object sender, RoutedEventArgs e)
+    {
+        ResetTunnelRole(sender, e);
+        int version = tunnelRoleVersion;
+        VerifyTunnelRole.SetCurrentValue(IsEnabledProperty, false);
+        try
+        {
+            var target = TunnelSettings.Parse(IPAddress.Loopback, true, TunnelGatewayName.Text, TunnelPort.Text,
+                TunnelFingerprint.Text, TunnelRelayUrl.Text, TunnelRelayFingerprint.Text, TunnelHostId.Text, TunnelStun.Text);
+            using var cert = X509CertificateLoader.LoadPkcs12FromFile(TunnelPfx.Text.Trim(), TunnelPfxPassword.Password, RelayDirectoryClient.TlsKeyStorageFlags);
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var info = await RelayDirectoryClient.GetAccountProfileAsync(target.Directory!, target.DirectoryPin, cert, cancel.Token);
+            if (closing || closed || version != tunnelRoleVersion) return;
+            if (info.CanUseTurn)
+            {
+                verifiedTunnelCertificate = cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                TunnelAllowTurn.Visibility = TunnelForceTurn.Visibility = Visibility.Visible;
+            }
+            Status.Text = info.CanUseTurn ? "已核验管理员权限" : "当前证书仅可直达";
+        }
+        catch (Exception ex) { Status.Text = "核验失败，仅可直达。" + ex.Message; }
+        finally { VerifyTunnelRole.GetBindingExpression(IsEnabledProperty)?.UpdateTarget(); }
+    }
+
     private RemoteSession CreateRemoteSession(IPAddress address)
     {
         if(pendingPublicTunnel!=null){
@@ -54,10 +89,12 @@ public partial class NativeVideoWindow
             var target=TunnelSettings.Parse(address,IsReverseRelayMode,TunnelGatewayName.Text,TunnelPort.Text,TunnelFingerprint.Text,
                 TunnelRelayUrl.Text,TunnelRelayFingerprint.Text,TunnelHostId.Text,TunnelStun.Text);
             certificate=X509CertificateLoader.LoadPkcs12FromFile(TunnelPfx.Text.Trim(),TunnelPfxPassword.Password,RelayDirectoryClient.TlsKeyStorageFlags);
-            bool allow=target.Reverse&&TunnelAllowTurn.IsChecked==true;
-            var options=new OriginalTunnelOptions(target.Gateway,target.GatewayPin,certificate,target.Directory,target.DirectoryPin,target.HostId,target.Stun,target.Reverse){AllowTurn=allow,RequireTurn=allow&&TunnelForceTurn.IsChecked==true};
+            // 同一路径的证书文件可能被替换，连接时重新比对实际加载的指纹。
+            bool admin=target.Reverse && verifiedTunnelCertificate==certificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            bool allow=admin&&TunnelAllowTurn.IsChecked==true;
+            var options=new OriginalTunnelOptions(target.Gateway,target.GatewayPin,certificate,target.Directory,target.DirectoryPin,target.HostId,target.Stun,target.Reverse){CanSwitchTurn=admin,AllowTurn=allow,RequireTurn=allow&&TunnelForceTurn.IsChecked==true};
             var session=new DirectRemoteSession(options);certificate=null;return session;
-        } finally {TunnelAllowTurn.IsChecked=TunnelForceTurn.IsChecked=false;TunnelPfxPassword.Clear();certificate?.Dispose();}
+        } finally {ResetTunnelRole(this,new RoutedEventArgs());TunnelPfxPassword.Clear();certificate?.Dispose();}
     }
     private void LoadDevice()
     {
