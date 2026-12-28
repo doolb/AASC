@@ -23,6 +23,9 @@ if(framegen.status!==0)process.exit(framegen.status||1);
 // 真实加载协议设置类型，避免遗漏的间接依赖进入发行包。
 const protocol=spawnSync('dotnet',['run','--project','tests/ProtocolDependenciesSmoke/ProtocolDependenciesSmoke.csproj','-c','Release','--','artifacts/direct-protocol'],{cwd:root,stdio:'inherit'});
 if(protocol.status!==0)process.exit(protocol.status||1);
+// 更新器与客户端共享自包含运行时，在独立暂存目录运行。
+const updater=spawnSync("dotnet",["publish","tools/VDUpdater/VDUpdater.csproj","-c","Release","-r","win-x64","--self-contained","true","-o",output],{cwd:root,stdio:"inherit"});
+if(updater.status!==0)process.exit(updater.status||1);
 const result=spawnSync('dotnet',['publish','src/Client.Wpf/Client.Wpf.csproj','-c','Release','-r','win-x64','--self-contained','true','-o',output],{cwd:root,stdio:'inherit'});
 if(result.status!==0)process.exit(result.status||1);
 // 只复制清单对应的资源，不复制原 DLL 或资源目录中的其他文件。
@@ -48,6 +51,6 @@ function visit(directory,prefix=''){
  }
 }
 visit(output);const version=crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0,12);
-const manifest={version,files};fs.writeFileSync(path.join(output,'native-manifest.json'),JSON.stringify(manifest,null,2));
+const manifest={version,serial:Date.now(),files};fs.writeFileSync(path.join(output,'native-manifest.json'),JSON.stringify(manifest,null,2));
 fs.mkdirSync(path.join(root,'artifacts/ui-review'),{recursive:true});fs.writeFileSync(path.join(root,'artifacts/ui-review/native-package.json'),JSON.stringify({directory:output,version,files:files.length,bytes:files.reduce((total,file)=>total+file.bytes,0)},null,2));
 console.log(JSON.stringify({directory:output,version,files:files.length}));

@@ -977,3 +977,11 @@ NativeVideoWindow、DirectRemoteSession、RelayDirectoryClient 和 OriginalTunne
 ## 2026-12-28 远程唤醒
 
 WPF win-x64 Release 编译通过。npm run test:ui 覆盖离线权限、浮动与固定入口互斥和浏览器四种视口。npm run test 通过，旧 net6.0 自测使用 DOTNET_ROLL_FORWARD=Major 在 .NET 10 执行。未进行 Windows 实机窗口测试。未对真实关机设备进行唤醒。
+
+## 应用内更新
+
+`npm run test:update` 使用临时密钥和隔离文件夹验证签名、平台、路径、同名冲突、取消、坏包、增量复用、跨源 Range、整包回退、启动失败恢复、废弃文件和用户文件保留。
+`npm run test:update -- <旧client目录> <Windows局域网URL>` 对真实目录副本执行更新并再次检查版本。
+`npm run test:update -- <Android局域网URL>` 模拟从 v4 检查、下载与校验 APK。网络测试不会安装到设备。真机补测自动下载关闭、断开局域网、安装授权、延后重启和连接中禁止安装。
+
+2026-12-28 通过 test:update 和 test:ui。用 arch0 备份 da0dc0702b01 的隔离副本对接局域网 HTTP 清单，下载 8 个文件共 14,326,461 字节，复用 592 个文件。应用后校验 600 个文件，复查不重复提示。完整 ZIP 88,162,751 字节，通过 unzip 测试。Android 由 v4 检查出 v5 并下载 30,325,866 字节，apksigner 证书与旧包相同，zipalign 16 KB 检查通过。两端安装包局域网 HTTP 回读 SHA-256 与签名清单一致。未验证真实 Windows 进程切换、Android 系统覆盖安装及公网镜像。

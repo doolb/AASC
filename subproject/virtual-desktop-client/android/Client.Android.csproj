@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>4</ApplicationVersion>
-    <ApplicationDisplayVersion>0.4</ApplicationDisplayVersion>
+    <ApplicationVersion>5</ApplicationVersion>
+    <ApplicationDisplayVersion>0.5</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <!-- AndroidLinkMode=None 与 .NET 10 Release 默认开启的 MarshalMethods 组合会移除 JCW 的 Runtime.register 导致启动 UnsatisfiedLinkError，必须显式关闭。 -->
@@ -26,6 +26,8 @@
     <!-- 隔离验收目标在构建时固定。正式包不写入测试元数据，私有启动标记也不能临时指定任意地址。 -->
     <AssemblyMetadata Condition="'$(VdTestProfile)' == 'true' and '$(VdDesktopFixture)' != ''" Include="VD.DesktopFixture" Value="$(VdDesktopFixture)" />
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
+    <Compile Include="../src/Shared/UpdateKey.cs" Link="UpdateKey.cs" />
+    <Compile Include="../src/Shared/SignedUpdates.cs" Link="SignedUpdates.cs" />
     <Compile Condition="'$(VdTestProfile)' == 'true'" Include="../tests/DiscoverySmoke/AudioLoopback.cs" Link="AudioLoopback.cs" />
     <Compile Include="../src/Shared/WakeOnLan.cs" Link="WakeOnLan.cs" />
     <Compile Include="../src/Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />

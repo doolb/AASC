@@ -345,3 +345,18 @@ Windows 公网页刷新设备后，管理员可勾选中转回退。手动反向
 4. 看到发送回执后等待设备上线，再点击连接。等待最多约 90 秒，可取消等待。取消不能撤回已经广播的包。若未上线，请检查设备供电、睡眠状态、无线隔离或 VLAN 设置。
 
 Windows 远控默认保留可拖动的浮动按钮。选择「控制中心 → 画面与声音 → 浮动入口 → 始终隐藏」可换成固定按钮。原来保存的显隐偏好继续生效。
+
+## Windows 与 Android 应用内更新
+
+旧客户端需要手动装入带更新功能的首版。Windows 解压完整发行 ZIP 到独立、可写的 client 目录，保留 native-manifest.json。Android 使用原应用签名的 arm64 APK 覆盖安装。两端默认启动检查并下载。在「公网 → 更新设置」可关闭自动下载、修改局域网目录并保存。手动选「检查并下载更新」可继续上次取消的下载。当前版本以启动检查为主，应用退出后不继续下载。
+
+两端并行读取公网和局域网小清单，选择可验证的最新版本。同版本优先从局域网下载，包缺失或损坏再尝试公网。默认局域网根目录为 `http://192.168.1.39/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/`，Windows 使用 `NativeWpf/updates/`，Android 使用 `AndroidClient/updates/`。
+
+Windows 对比实际文件内容，下载新增和变化文件，增量不可用时自动下载完整 ZIP。需要足够空间暂存一份完整客户端。准备好后可稍后在公网页安装。请结束远控与转发后再安装。更新器会保留不在发行清单中的文件。启动失败时尝试恢复，若有文件持续被锁定，保留 client 下的 .rollback-* 和本地更新缓存中的 failure.txt 以便排查。Android 选「立即安装」后按系统提示授权，首次开启「允许来自此来源的应用」后返回再点安装。系统负责覆盖安装，更新功能不会卸载原应用。
+
+### 出包机维护
+
+- 用 `npm run package:native` 生成带 VDUpdater 的目录。用 `npm run package:update -- windows <目录> <NativeWpf/updates>` 生成 objects、按哈希命名的 ZIP 和 windows-update.json。
+- Android 增加 versionCode，构建正式包名的 arm64 Release APK。用 `npm run package:update -- android <Signed.apk> <AndroidClient/updates>` 生成按哈希命名的 APK 和 android-update.json。沿用 v4 的证书，脚本会核对指纹。
+- 公网发布时先同步 objects 和安装包到 `/mnt/virtual-desktop/` 对应的分发根，再原子切换两份清单。两处复用同一次签名结果。保留旧客户端下载入口使用的 manifest.json。
+- 签名私钥位于出包机用户目录 `~/.config/aasc/virtual-desktop/update.pem`，单独加密备份，禁止同步到 Web 或 Git。update:key 仅能首次初始化，已内置公钥后不可重复执行。私钥丢失后需重新分发带新公钥的客户端。

@@ -111,25 +111,8 @@ public partial class NativeVideoWindow
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AASC", "VDClient", "relay-identity"));
 
-    private DateTime nextUpdateCheck;
-    private async Task CheckWindowsUpdateAsync()
-    {
-        if (DateTime.UtcNow < nextUpdateCheck) return;
-        nextUpdateCheck = DateTime.UtcNow.AddMinutes(10);
-        bool newer = await DesktopUpdates.CheckAsync();
-        if (!closing && !closed) PublicUpdate.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void PublicUpdateClick(object sender, RoutedEventArgs e)
-    {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-            DesktopUpdates.Root + DesktopUpdates.WindowsFile) { UseShellExecute = true }); }
-        catch (Exception) { PublicRelayStatus.Text = "无法打开浏览器，请检查默认浏览器设置"; }
-    }
-
     private void PublicRelayClick(object sender, RoutedEventArgs e)
     {
-        _ = CheckWindowsUpdateAsync();
         SelectPage(ClientPage.Public);
         if (string.IsNullOrWhiteSpace(PublicDeviceNameBox.Text)) PublicDeviceNameBox.Text = Environment.MachineName;
         if (string.IsNullOrWhiteSpace(PublicStreamerAccountBox.Text)) PublicStreamerAccountBox.Text = Account.Text.Trim();

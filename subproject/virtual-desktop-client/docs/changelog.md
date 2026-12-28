@@ -1,5 +1,10 @@
 # 变更记录
 
+### 客户端内更新
+
+- ✅ [2026-12-28] Windows 与 Android 公网页加入更新设置、启动检查、自动下载、取消与确认安装。SignedUpdates、DesktopUpdates、UpdateKey 和 sign-update.cjs 实现签名清单、局域网优先与跨源续传。WindowsPackage 与 VDUpdater 支持文件增量、完整 ZIP 回退和启动失败恢复。UnifiedActivity.Updates 与 UpdateProvider 调用 Android 系统安装器。
+  - 通过 test:update、test:ui、Windows win-x64 和 Android arm64 构建。本机备份 NativeWpf/updates 已生成 db127838a507，按 da0dc0702b01 副本实测只下载 8 个文件，共 14,326,461 字节。AndroidClient/updates 已生成 v5，APK 30,325,866 字节，证书与 v4 一致。双端 HTTP 回读校验通过。未切换公网，未进行实机安装。
+
 ### 远程唤醒与控制中心入口
 
 - ✅ [2026-12-28] Windows 公网离线卡片可自动或手选同网段电脑转发唤醒。NativeVideoWindow.Wake.cs、PublicRelay、RelayDirectoryClient、WakeOnLan 和 ClientNavigation 处理授权入口、发送与等待上线。Navigation 和 SessionTools 默认只显示浮动按钮，横屏收起空列，隐藏时恢复固定入口。

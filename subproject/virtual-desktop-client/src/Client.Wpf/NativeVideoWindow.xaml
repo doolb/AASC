@@ -202,7 +202,19 @@
       </ScrollViewer>
       <ScrollViewer x:Name="PublicRelayPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
-          <Button x:Name="PublicUpdate" Content="发现新版 Windows 客户端 · 下载 ZIP" Visibility="Collapsed" Click="PublicUpdateClick" Style="{StaticResource Primary}"/>
+          <WrapPanel>
+            <Button x:Name="PublicUpdate" Content="检查并下载更新" Click="PublicUpdateClick"/>
+            <Button x:Name="InstallUpdate" Visibility="Collapsed" Content="更新并重启" Click="InstallUpdateClick" Style="{StaticResource Primary}"/>
+            <TextBlock x:Name="UpdateState" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0"/>
+          </WrapPanel>
+          <Expander Header="更新设置" Margin="0,6,0,12">
+            <StackPanel>
+              <CheckBox x:Name="AutoUpdate" Content="自动下载更新"/>
+              <TextBlock Text="局域网更新目录"/>
+              <TextBox x:Name="UpdateLan"/>
+              <Button Content="保存设置" Click="SaveUpdatesClick" HorizontalAlignment="Left"/>
+            </StackPanel>
+          </Expander>
           <Border x:Name="PublicRelayUnboundCard" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,0,0,16">
             <StackPanel>
               <TextBlock Text="手机扫码快速加入（推荐）" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>

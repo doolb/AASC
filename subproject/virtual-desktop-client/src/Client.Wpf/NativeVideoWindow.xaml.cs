@@ -74,9 +74,10 @@ public partial class NativeVideoWindow : Window
         PreviewTextInput+=WindowPreviewTextInput;
         TextCompositionManager.AddPreviewTextInputStartHandler(TextInputBox,(_,__)=>textBoxComposing=true);
         TextCompositionManager.AddPreviewTextInputHandler(TextInputBox,(_,__)=>textBoxComposing=false);
+        Loaded+=(_,_)=>InitializeUpdates();
         Loaded+=async(_,_)=>{poll.Tick+=Poll;poll.Start();if(automatic)await ConnectAsync();};
         Closing+=async(_,e)=>{
-            if(closed)return;e.Cancel=true;if(closing)return;closing=true;poll.Stop();CancelPublicJoinPolling();wakeWait?.Cancel();
+            if(closed)return;e.Cancel=true;if(closing)return;closing=true;updateCancel?.Cancel();poll.Stop();CancelPublicJoinPolling();wakeWait?.Cancel();
             if(clipboardListenerAdded&&windowSource!=null){clipboardListenerAdded=false;RemoveClipboardFormatListener(windowSource.Handle);windowSource.RemoveHook(WindowClipboardHook);}
             try { await StopForwardOnlyTunnelAsync(); await DisconnectAsync(); }
             catch(Exception error) { WriteProbe(false,error.ToString()); }

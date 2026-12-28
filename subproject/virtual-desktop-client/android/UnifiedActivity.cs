@@ -72,6 +72,9 @@ public sealed partial class UnifiedActivity : Activity
         home=ui.Column();
         AddPage(ClientPage.Devices,home);
         BuildPublicRelayPage();
+        #if !VD_TEST_PROFILE
+        _ = CheckAndroidUpdateAsync(false);
+        #endif
         AddPage(ClientPage.Public,publicRelayPage);
         forwardPage=new PortForwardPage(this,ui,ShowPublicRelay,ForwardEnded,UpdatePageHint);
         AddPage(ClientPage.Forward,forwardPage.View);
@@ -626,5 +629,5 @@ public sealed partial class UnifiedActivity : Activity
         if(pages.Current!=ClientPage.Devices){SelectPage(ClientPage.Devices);return;}
         base.OnBackPressed();
     }
-    protected override void OnDestroy(){forwardPage?.Close();StopLocalTotpTimer();foreground=false;_ = DisconnectAsync();gamepadPanel?.Close();gamepadPanel=null;deviceList?.Dispose();base.OnDestroy();}
+    protected override void OnDestroy(){updateCancel?.Cancel();forwardPage?.Close();StopLocalTotpTimer();foreground=false;_ = DisconnectAsync();gamepadPanel?.Close();gamepadPanel=null;deviceList?.Dispose();base.OnDestroy();}
 }

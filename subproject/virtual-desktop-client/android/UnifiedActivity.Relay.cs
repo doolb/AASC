@@ -35,31 +35,13 @@ public sealed partial class UnifiedActivity
     private RelayAccountStore GetRelayStore()
         => relayStore ??= new RelayAccountStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "relay-identity"));
 
-    private Button relayUpdate = null!;
-    private DateTime nextUpdateCheck;
-    private async Task CheckAndroidUpdateAsync()
-    {
-        if (DateTime.UtcNow < nextUpdateCheck) return;
-        nextUpdateCheck = DateTime.UtcNow.AddMinutes(10);
-        long installed = PackageManager?.GetPackageInfo(PackageName!, (PackageInfoFlags)0)?.LongVersionCode ?? 0;
-        if (installed <= 0) return;
-        bool newer = await DesktopUpdates.CheckAsync(installed);
-        if (!IsFinishing && !IsDestroyed) relayUpdate.Visibility = newer ? ViewStates.Visible : ViewStates.Gone;
-    }
-
     private void BuildPublicRelayPage()
     {
         publicRelayPage = ui.Column();
 
         var headerCard = ui.Card(publicRelayPage);
         headerCard.AddView(ui.Text("公网设备", 19));
-        relayUpdate = ui.Button("发现新版 Android 客户端 · 下载 APK", () =>
-        {
-            try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(DesktopUpdates.Root + DesktopUpdates.AndroidFile))); }
-            catch (Exception) { relayStatusView.Text = "无法打开浏览器"; }
-        }, true);
-        relayUpdate.Visibility = ViewStates.Gone;
-        headerCard.AddView(relayUpdate);
+        BuildUpdateControls(headerCard);
         relayStatusView = ui.Text("打开本页自动检查本机公网绑定状态", 13, "#66758C");
         headerCard.AddView(relayStatusView);
 
@@ -154,7 +136,6 @@ public sealed partial class UnifiedActivity
     private void ShowPublicRelay()
     {
         SelectPage(ClientPage.Public);
-        _ = CheckAndroidUpdateAsync();
         var profile = RenderPublicRelayState();
         if (profile != null && !relayBusy) _ = RefreshPublicHostsAsync();
     }

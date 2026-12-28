@@ -11,10 +11,11 @@ using System.Threading.Tasks;
 
 namespace VirtualDesktopClient.Shared
 {
-    // 清单只用于提示，不能指定跳转地址。下载由用户在浏览器中发起，不自动安装。
+    // 兼容旧版提示和 Streamer。新版双端下载使用 SignedUpdates 独立验签。
     internal static class DesktopUpdates
     {
         internal const string Root = "http://120.79.245.103/mnt/virtual-desktop/";
+        internal const string Backup = "http://192.168.1.39/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/";
         internal const string AndroidFile = "virtual-desktop-client-android-arm64.apk";
         internal const string WindowsFile = "virtual-desktop-client-wpf-win-x64.zip";
         internal const string StreamerFile = "virtual-desktop-streamer-win-x64.zip";
