@@ -1,5 +1,11 @@
 # 变更记录
 
+### 双端客户端公网发布
+
+- ✅ [2026-12-28] [公网下载目录](https://c.aasc.us/mnt/virtual-desktop/manifest.json) 已切换 Windows db127838a507 和 Android 0.5（v5）。同步 windows-update.json、android-update.json、按摘要命名的 ZIP 与 APK、599 个增量对象、旧版固定下载文件和 WPF EXE/DLL。旧版备份位于发布机 ~/vd-client-1798436215704/backup。未修改 Relay、Streamer 和网页。
+  - Windows ZIP 88,162,751 字节，SHA-256 为 86760ff9a9ef38600fa8016dca6ae45d07199ce1c0bb4562609b515402d7affb。Android APK 30,325,866 字节，SHA-256 为 2fdbd82d14f27c67e489d883bbc198945267e883ad97380fea5137dacf8eee33。APK 签名与 v4 相同，16 KB 对齐通过。
+  - 发布机通过 HTTP/HTTPS 回读整包并按 HTTP 逐项核对增量对象。外网验证清单、文件大小及 Range，UpdateSmoke 使用公网源将 da0dc0702b01 副本升级到新版，下载 8 个文件共 14,326,461 字节，校验 600 个文件。Android 模拟 v4 发现并下载 v5，验签和哈希通过。未做设备安装。
+
 ### 客户端内更新
 
 - ✅ [2026-12-28] Windows 与 Android 公网页加入更新设置、启动检查、自动下载、取消与确认安装。SignedUpdates、DesktopUpdates、UpdateKey 和 sign-update.cjs 实现签名清单、局域网优先与跨源续传。WindowsPackage 与 VDUpdater 支持文件增量、完整 ZIP 回退和启动失败恢复。UnifiedActivity.Updates 与 UpdateProvider 调用 Android 系统安装器。
