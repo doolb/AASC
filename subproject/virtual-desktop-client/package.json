@@ -33,6 +33,7 @@
     "test:android:workflow": "node scripts/test-android-workflow.cjs",
     "test:android:idle": "node scripts/test-android-idle.cjs",
     "test:unified-entry": "node scripts/test-unified-entry.cjs",
+    "test:public-join": "node tests/PublicRelayJoinSmoke/run.cjs",
     "test:android:direct-live": "node scripts/test-android-direct-live.cjs",
     "test:android:validation": "node scripts/test-android-validation.cjs",
     "test:mapping:web": "npm run test:key-mapping && node scripts/test-web-mapping.cjs",

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 直接编译 WPF 实际使用的会话和底层目录客户端，Linux 上无需加载 WPF。 -->
+    <Compile Include="../../src/Client.Wpf/PublicRelayJoin.cs" Link="PublicRelayJoin.cs" />
+    <Compile Include="../../src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
+    <Compile Include="../../src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
+    <Compile Include="../../src/Shared/TotpUtility.cs" Link="TotpUtility.cs" />
+  </ItemGroup>
+</Project>

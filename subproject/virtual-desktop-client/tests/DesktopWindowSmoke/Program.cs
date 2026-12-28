@@ -8,7 +8,7 @@ using System.Windows.Media;
 using VirtualDesktopClient;
 
 // 在空白的 Windows 测试用户或隔离 Wine 前缀中运行。只让真实 XAML 处理能力消息，
-// 不连接目录、宿主和媒体。只有额外启用的隔离指针检查会在本窗口内操作系统鼠标。
+// 默认不连接目录、宿主和媒体。可选的扫码检查仅访问临时回环 Relay，隔离指针检查仅操作本窗口。
 internal static partial class WindowSmoke
 {
     private const BindingFlags Access = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -49,6 +49,7 @@ internal static partial class WindowSmoke
                 if (!string.IsNullOrEmpty(fixtureFont)) window.FontFamily = new FontFamily(fixtureFont);
                 if (Environment.GetEnvironmentVariable("VD_SKIP_WINDOW_SHOW") != "1") window.Show();
                 Console.WriteLine(window.IsVisible ? "WPF window visible" : "WPF controls only");
+                await CheckJoinWindowAsync(window);
                 await TestAsync(window);
                 window.Close();
                 Console.WriteLine($"WPF 统一入口与插件窗口检查通过 {checks}");

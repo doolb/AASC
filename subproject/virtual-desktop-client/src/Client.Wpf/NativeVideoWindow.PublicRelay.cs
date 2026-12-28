@@ -149,16 +149,16 @@ public partial class NativeVideoWindow
 
     private void CancelPublicJoinPolling()
     {
-        var cts = publicJoinPollCts;
+        CancellationTokenSource? cts = publicJoinPollCts;
         publicJoinPollCts = null;
-        if (cts != null)
-        {
-            try { cts.Cancel(); } catch { }
-            cts.Dispose();
-        }
+        // 先撤销本次申请对界面的所有权。创建方在所有 await 返回后负责释放取消源。
+        cts?.Cancel();
         if (PublicJoinQrPanel != null) PublicJoinQrPanel.Visibility = Visibility.Collapsed;
         if (PublicJoinCancelButton != null) PublicJoinCancelButton.Visibility = Visibility.Collapsed;
         if (PublicJoinQrImage != null) PublicJoinQrImage.Source = null;
+        if (PublicJoinCodeText != null) PublicJoinCodeText.Text = "";
+        if (PublicJoinHintText != null) PublicJoinHintText.Text = "";
+        if (PublicJoinQrButton != null) PublicJoinQrButton.IsEnabled = !publicRelayBusy;
     }
 
     private void PublicJoinCancelClick(object sender, RoutedEventArgs e)
@@ -177,7 +177,7 @@ public partial class NativeVideoWindow
             ? RelayAccountStore.DefaultPublicRelayUrl
             : PublicRelayUrlBox.Text.Trim();
         string pinText = string.IsNullOrWhiteSpace(PublicRelayPinBox.Text) ? "ca" : PublicRelayPinBox.Text.Trim();
-        if (!Uri.TryCreate(relayText, UriKind.Absolute, out var relayUri))
+        if (!Uri.TryCreate(relayText, UriKind.Absolute, out Uri? relayUri))
         {
             PublicRelayStatus.Text = "生成二维码失败：请先在下方高级设置中填写有效的 Relay 目录 WSS 地址";
             return;
@@ -186,41 +186,47 @@ public partial class NativeVideoWindow
             ? Environment.MachineName
             : PublicDeviceNameBox.Text.Trim();
 
-        var cts = new CancellationTokenSource();
+        using CancellationTokenSource cts = new();
         publicJoinPollCts = cts;
+        bool Current() => !closing && !closed && !cts.IsCancellationRequested && ReferenceEquals(publicJoinPollCts, cts);
         PublicJoinQrButton.IsEnabled = false;
+        PublicJoinCancelButton.Visibility = Visibility.Visible;
         PublicRelayStatus.Text = "正在向公网 Relay 申请一次性扫码入网二维码…";
+        string stage = "申请";
         try
         {
-            var created = await RelayDirectoryClient.CreateJoinRequestAsync(relayUri, pinText, "controller", deviceName, cts.Token);
-            if (cts.IsCancellationRequested || !ReferenceEquals(publicJoinPollCts, cts)) return;
+            PublicRelayJoin join = await PublicRelayJoin.CreateAsync(relayUri, pinText, deviceName, cts.Token);
+            if (!Current()) return;
 
+            RelayJoinCreated created = join.Request;
             PublicJoinQrImage.Source = RenderQrBitmap(created.ApproveQrGrid);
             PublicJoinCodeText.Text = $"确认码：{created.Code}";
             PublicJoinHintText.Text = $"剩余约 {created.TtlSeconds} 秒 · 请用已绑定手机打开「连接公网 -> 扫码批准新设备加入」扫描后输入确认码 {created.Code}";
             PublicJoinQrPanel.Visibility = Visibility.Visible;
-            PublicJoinCancelButton.Visibility = Visibility.Visible;
             PublicJoinQrButton.IsEnabled = true;
-            PublicRelayStatus.Text = "等待已绑定手机扫码并确认入网…";
+            PublicRelayStatus.Text = join.UsedFallback
+                ? "已通过 IPv4 校验证书，等待已绑定手机扫码确认…"
+                : "等待已绑定手机扫码并确认入网…";
 
-            while (!cts.IsCancellationRequested && ReferenceEquals(publicJoinPollCts, cts))
+            stage = "查询审批";
+            while (Current())
             {
                 await Task.Delay(2000, cts.Token);
-                if (cts.IsCancellationRequested || !ReferenceEquals(publicJoinPollCts, cts)) return;
+                if (!Current()) return;
 
-                var status = await RelayDirectoryClient.PollJoinStatusAsync(relayUri, pinText, created.RequestId, created.PollSecret, cts.Token);
-                if (cts.IsCancellationRequested || !ReferenceEquals(publicJoinPollCts, cts)) return;
+                RelayJoinStatus status = await join.PollAsync(cts.Token);
+                if (!Current()) return;
 
-                if (string.Equals(status.Status, "approved", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(status.BindUri))
+                if (string.Equals(status.Status, "approved", StringComparison.OrdinalIgnoreCase))
                 {
+                    RelayBindUri bind = join.ReadApproval(status);
                     CancelPublicJoinPolling();
                     SetPublicRelayBusy(true);
                     try
                     {
-                        var bind = RelayBindUri.Parse(status.BindUri);
                         PublicRelayStatus.Text = "手机已批准入网，正在生成本机设备证书并完成绑定…";
-                        using var bindCancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                        var profile = await GetPublicRelayStore().BindWithUriAsync(bind, deviceName, bindCancel.Token);
+                        using CancellationTokenSource bindCancel = new(TimeSpan.FromSeconds(15));
+                        RelayAccountProfile profile = await GetPublicRelayStore().BindWithUriAsync(bind, deviceName, bindCancel.Token);
                         PublicRelayStatus.Text = $"扫码绑定成功（账号 {profile.Account}），正在刷新公网电脑列表…";
                         RenderPublicRelayView();
                         SetPublicRelayBusy(false);
@@ -244,18 +250,20 @@ public partial class NativeVideoWindow
                 return;
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             // 用户主动取消、切页或窗口关闭，保持静默。
         }
         catch (Exception ex)
         {
-            if (ReferenceEquals(publicJoinPollCts, cts)) CancelPublicJoinPolling();
-            PublicRelayStatus.Text = "扫码加入申请失败：" + ex.GetBaseException().Message;
+            // 连接超时与用户取消分开处理。旧申请即使晚到一个网络错误，也不能改写新二维码的状态。
+            if (!Current()) return;
+            RelayDirectoryClient.Diagnostic($"join stage={stage} failure={ex.GetType().Name} cause={ex.GetBaseException().GetType().Name}");
+            PublicRelayStatus.Text = $"扫码加入{stage}失败：" + PublicRelayJoin.DescribeFailure(ex);
         }
         finally
         {
-            if (!publicRelayBusy) PublicJoinQrButton.IsEnabled = true;
+            if (ReferenceEquals(publicJoinPollCts, cts)) CancelPublicJoinPolling();
         }
     }
 

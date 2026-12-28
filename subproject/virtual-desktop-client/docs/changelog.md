@@ -1,5 +1,11 @@
 # 变更记录
 
+### WPF 公网扫码加入
+
+- ✅ [2026-12-28] 修复默认 Relay 在 TLS 1.2 握手中断时无法生成二维码的问题
+  - 新增 PublicRelayJoin.cs。默认域名与系统 CA 模式下，握手提前关闭时只尝试一次固定指纹的 IPv4 入口。NativeVideoWindow.PublicRelay.cs 使用同一申请轮询，核对绑定地址、指纹和角色，隔离旧任务与用户取消。
+  - 新增 PublicRelayJoinSmoke 与 DesktopWindowSmoke/PublicJoin.cs。arch0 上 54 项扫码检查、默认域名与 TLS 1.2 公网实测、两次 56 项独立窗口检查通过。交付 WPF win-x64 本地包 bd030b8f9f75。详见[验收记录](self-test.md#wpf-join-20261228)。
+
 ### 统一原协议客户端
 
 - ✅ [2026-12-28] WPF 与 Android 统一原协议入口，保留插件、聚合视频、Relay 与仅转发

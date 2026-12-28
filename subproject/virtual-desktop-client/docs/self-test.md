@@ -1,5 +1,26 @@
 # 自测
 
+<a id="wpf-join-20261228"></a>
+## 2026-12-28 · WPF 公网扫码握手中断
+
+在 arch0 上使用 .NET SDK 10.0.111。通过 .NET HTTPS 请求访问默认公网 Relay 的扫码页，限定 TLS 1.2 时复现 `HttpRequestException(SecureConnectionError)` 包裹 `IOException`，内容为 `Received an unexpected EOF or 0 bytes from the transport stream.`。TLS 1.3 返回 200。使用 IPv4 并核对预置 SHA-256 指纹后，TLS 1.2 访问健康检查和扫码页均返回 200。
+
+| arch0 命令 | 本轮结果 |
+|---|---|
+| `npm run build` | Client.Wpf win-x64 0 警告、0 错误。Client.Core 保留 net6.0 的 NETSDK1138 警告 |
+| `npm run test:public-join` | 54 项通过。44 项策略检查，另 10 项在私有目录和真实 Node Relay 上核验固定指纹、HTTPS 创建、待审批、mTLS 批准、只领取一次、设备证书绑定和查询同账号宿主 |
+| `npm run test:public-join -- --live` | 默认域名 683 ms，41×41 模块，轮询剩余 178、176 秒 |
+| `npm run test:public-join -- --tls12` | 仅子进程限定 TLS 1.2，自动切到固定指纹 IPv4，743 ms，41×41 模块，轮询剩余 178、176 秒 |
+| `npm test`、`npm run test:unified-entry`、`npm run test:protocol`、`npm run test:update` | 均通过。扫描 269 份入口相关文件，包含原协议依赖、设置读写、负例和更新回滚 |
+| `npm run publish:test:desktop-window`、`npm run test:public-join -- --window` | 在隔离 Wine、Xvnc、仅回环网络中运行，56 项通过。确认 WPF 控件显示二维码与四位确认码、轮询、立即取消重试、离页释放、错误证书提示，另记录 82 个窗口输入事件 |
+| `npm run test:lsfg-resources -- "$AASC_LSFG_RESOURCES"`、`npm run package:native` | 69 个 DXBC 资源校验通过，使用 33 个本机原协议程序集生成 600 项清单，内含 Windows x64 .NET 10 和更新器 |
+
+首次错误选择了不含全部程序集的 Android 目录。改用本机完整的协议依赖目录，逐项核对 33 个文件的摘要后重新构建。准备方法见[使用说明](usage.md)。本地测试需要 Node Relay 工程依赖和 OpenSSL。两项显式公网测试各创建一张三分钟内失效的短期二维码，只轮询，不审批或绑定实际账号。耗时为单次观察值。
+
+图形验证使用独立空白的 Wine 前缀和局域网隔离的 Xvnc。首轮禁用 mscoree 时无法加载 System.Runtime.dll。保留 mscoree 并先完成前缀初始化后，确认码的 Windows 字体在 Wine 中缺失。将 `VD_WINDOWS_TEST_FONT=WenQuanYi Micro Hei` 的测试窗口字体也用于该控件，生产 XAML 保持不变。启动测试时设置 `VD_ISOLATED_DESKTOP_TEST=1` 和 `VD_ISOLATED_POINTER_TEST=1`，使用单独的 WINEPREFIX，窗口程序拒绝使用已有客户端资料的用户目录。未连接 Windows 测试机。
+
+交付 `VDClient-WPF-win-x64-20261228-join-fix.zip`，版本 `bd030b8f9f75`，88143906 字节，SHA-256 为 `aa4bc3461e7334312722c58483b41da59a4ca315c21671550969e0f7d5a87264`。按清单拣选和回读所有文件，包内 Client.Wpf.dll 的 SHA-256 为 `dedc5758abb478c69aa55bf0e96e8edfd313fa81ba582363e80a8af79c83f2dd`。另在独立目录解压交付 ZIP，仅追加 DesktopWindowSmoke 的 exe、dll、deps.json 与 runtimeconfig.json，复用包内运行时和 WPF，再次完成全部 56 项窗口检查。未向下载目录或更新渠道发布。
+
 <a id="unified-20261228"></a>
 ## 2026-12-28 · 统一原协议实机回归
 
