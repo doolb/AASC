@@ -5,12 +5,15 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>5</ApplicationVersion>
-    <ApplicationDisplayVersion>0.5</ApplicationDisplayVersion>
+    <ApplicationVersion>7</ApplicationVersion>
+    <ApplicationDisplayVersion>0.7</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <!-- AndroidLinkMode=None 与 .NET 10 Release 默认开启的 MarshalMethods 组合会移除 JCW 的 Runtime.register 导致启动 UnsatisfiedLinkError，必须显式关闭。 -->
     <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+    <!-- Android 9 的 SM_N9500 在并发 SGen 下多次于主线程原生中止。普通包采用经过长连对照的
+         非并发回收方式，保留 Mono 及原有程序集契约。显式的 CoreCLR 任务不读取 SGen 配置。 -->
+    <AndroidEnableSGenConcurrent Condition="'$(UseMonoRuntime)' != 'false'">false</AndroidEnableSGenConcurrent>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidUseSharedRuntime>false</AndroidUseSharedRuntime>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -23,8 +26,6 @@
     <DefineConstants>$(DefineConstants);VD_TEST_PROFILE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <!-- 隔离验收目标在构建时固定。正式包不写入测试元数据，私有启动标记也不能临时指定任意地址。 -->
-    <AssemblyMetadata Condition="'$(VdTestProfile)' == 'true' and '$(VdDesktopFixture)' != ''" Include="VD.DesktopFixture" Value="$(VdDesktopFixture)" />
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../src/Shared/UpdateKey.cs" Link="UpdateKey.cs" />
     <Compile Include="../src/Shared/SignedUpdates.cs" Link="SignedUpdates.cs" />
@@ -51,8 +52,6 @@
     <Compile Include="../src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
-    <Compile Include="../src/Shared/DesktopChannelStream.cs;../src/Shared/DesktopConnection.cs;../src/Shared/DesktopDisplays.cs" Link="%(Filename)%(Extension)" />
-    <Compile Include="../src/Shared/DesktopRtpTracks.cs;../src/Shared/DesktopRtpReceiver.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../src/Client.Wpf/Media/H264Dimensions.cs;../src/Client.Wpf/Media/AnnexB.cs;../src/Client.Wpf/Media/RtcVideoHealth.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../src/Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
     <Compile Include="../src/Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
@@ -73,6 +72,7 @@
     <Compile Include="../src/Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../src/Shared/MonotonicVideoTimestamp.cs" Link="MonotonicVideoTimestamp.cs" />
     <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
+    <Compile Include="../src/Shared/DirectPlaybackPolicy.cs" Link="DirectPlaybackPolicy.cs" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
     <PackageReference Include="Concentus" Version="2.2.3" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />

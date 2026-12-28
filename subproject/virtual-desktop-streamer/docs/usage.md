@@ -1,6 +1,6 @@
 # 使用说明
 
-Linux X11 或 Windows 用户也可以运行[独立桌面宿主](../../virtual-desktop-server/docs/usage/standalone-desktop.md)。在新版 WPF 或 Android 选择「独立桌面」。使用下方 Windows 一体安装包的用户继续选择原有连接入口。两类宿主各自管理本机配置和授权。
+Linux X11 与 Windows 可运行 [统一原协议宿主](../../virtual-desktop-streamer-rebuild/docs/usage.md)。WPF 和 Android 均使用原协议直连，插件凭据与原协议账号分开管理。旧版 vd-server 画面协议只适用于匹配的历史客户端。
 
 ## Windows 一体安装
 

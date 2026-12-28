@@ -8,6 +8,12 @@ namespace Aasc.Streamer.Plugin.Sdk
         bool DesktopVideoAvailable { get; }
         IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration);
     }
+    /// <summary>可选平台采集入口。与全帧内 GPU 插件分开声明，避免依赖帧被当成可任意丢弃的帧。</summary>
+    public interface IHostPlatformVideoServices
+    {
+        bool PlatformVideoAvailable { get; }
+        IDesktopVideoSession OpenPlatformVideo(DesktopVideoConfiguration configuration);
+    }
     public interface IPluginDesktopVideoEncoder
     {
         IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration);

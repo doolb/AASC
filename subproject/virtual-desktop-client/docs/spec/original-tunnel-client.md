@@ -322,7 +322,7 @@ OriginalTunnelClient / LocalPeer / 会话低延迟优化 =
     Android（UnifiedActivity.Relay + PortForwardPage + MainActivity）:
       就绪电脑点「仅转发」 → 在 UnifiedActivity 内打开 PortForwardPage → 启动仅转发会话并加载规则，展示实时状态与 RTT，不启动播放器
       转发时手动切页 → 保留连接和表单。停止转发 → 恢复来源或保留用户已切换的页面
-      MainActivity 接到 standaloneForward → 本次远控不重复应用本地规则
+      MainActivity 接到 dedicatedForward → 本次远控不重复应用本地规则
     纯 APK 管理员控制台、扫码注册与本机 2FA（2026-12-25）:
       TotpUtility：RFC 4648 Base32 与 RFC 6238 6 位 30 秒 TOTP 计算，支持 otpauth:// 解析与格式化，密钥字节数组使用后 CryptographicOperations.ZeroMemory 清零
       RelayRegisterInviteUri / RelayAccountStore.RegisterWithInviteAsync / SetTotpSecret：解析与生成 aasc-register-invite://v1?...，本地生成 TOTP 密钥与 mTLS 设备证书调用 /enroll account.register，按用户勾选决定是否保存 TotpSecret 到本机私密 profile.json

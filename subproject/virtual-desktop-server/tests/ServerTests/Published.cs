@@ -71,7 +71,7 @@ internal static partial class Suite
                 _ => stopped.TrySetResult(), cancel);
             await EchoAsync(session.Tunnel, cancel);
             DesktopProbe? probe = desktop ? new(realtime: true) : null;
-            await using PluginSessionClient? viewer = probe?.Session;
+            await using LegacyDesktopClient? viewer = probe?.Session;
             if (probe != null && viewer != null)
             {
                 await viewer.ConnectDesktopAsync(request, cancel, enableForward: false);

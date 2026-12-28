@@ -17,7 +17,7 @@ namespace Aasc.Streamer.Plugin.Host
         PluginWebPage? GetPage(string relativePath);
     }
 
-    public sealed class PluginRuntime : IPluginRuntime, IWebPluginRuntime
+    public sealed partial class PluginRuntime : IPluginRuntime, IWebPluginRuntime
     {
         private readonly HostMediaHub? media;
         private HostPluginMediaServices? services = null;
@@ -68,11 +68,6 @@ namespace Aasc.Streamer.Plugin.Host
             PluginDomain runner = (PluginDomain)domain.GetData("runner");
             return runner?.GetPage(relativePath);
         }
-#else
-        // .NET 10 只用于 Linux 自测共享逻辑；生产生命周期必须在 Framework 上验证。
-        public void Start(string assemblyPath, PluginContext context) => throw new PlatformNotSupportedException("插件域要求 Windows .NET Framework 4.7.1");
-        public void Dispose() { encoderRegistration?.Dispose(); encoderRegistration=null; services?.Dispose(); }
-        public PluginWebPage? GetPage(string relativePath) => null;
 #endif
     }
 

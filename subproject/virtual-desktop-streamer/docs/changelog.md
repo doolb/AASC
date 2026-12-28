@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 统一宿主
+
+- ✅ [2026-12-28] 在 .NET 10 进程中运行三插件并打通原协议与插件媒体
+  - PluginRuntime.Net10.cs 复用 SDK 类型并隔离加载插件。HostMediaHub、DirectVideoBridge 接入平台 H.264 与 PCM，保留 DXGI、计算编码和原 net471 运行时。
+  - ManagementServer 校验 HTTP 注册，OriginalTlsGateway 支持就绪检查和取消。新增 Net10RuntimeChecks。HostTests 在当前工作区通过 885 项，单独按本次提交的输入通过 880 项。
+  - Windows 隔离目录实测同一进程运行三插件。直接和插件路径分别显示 749、759 帧，均无丢帧。已正常恢复生产宿主。详见[实机记录](self-test.md#net10-20261228)。
+
 ### 远程唤醒
 
 - ✅ [2026-12-28] BrowserMedia.csproj 链接共享 WakeOnLan.cs，OriginalReverseAgent.cs 按握手能力登记活动网卡，收到唤醒请求后复核网段并发送三次广播。

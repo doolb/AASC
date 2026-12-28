@@ -133,7 +133,7 @@ internal static partial class Suite
         {
             if (service.IsCompleted) await service;
             DesktopProbe probe = new();
-            await using PluginSessionClient session = probe.Session;
+            await using LegacyDesktopClient session = probe.Session;
             DesktopDisplays screens = new();
             session.Message += message =>
             {

@@ -1,14 +1,25 @@
 # 使用统一入口
 
-## 连接 Linux X11 或 Windows 独立宿主
+## 连接统一原协议宿主
 
-新版 WPF 与 Android 在「公网」设备卡片和「转发 → 局域网直连」提供「独立桌面」。它使用 `vd-server` 的证书授权，不需要原厂账户。只有转发信任的设备仍只能转发。宿主如何启用桌面、添加信任和同意协助，请看[独立桌面使用说明](../../virtual-desktop-server/docs/usage/standalone-desktop.md)。
+1. 先在 [Linux 或 Windows 统一宿主](../../virtual-desktop-streamer-rebuild/docs/usage.md) 添加允许的账号，核对主机地址和当前桌面。局域网使用 UDP 38850 发现和 TCP 38810、38820、38830、38840。账号只在本机填写。
+2. 在「设备」页输入地址和与宿主匹配的原协议账号。WPF 选择「原协议直连」并连接，Android 点「开始原生视频」。切换 Linux 与 Windows 只需换目标。
+3. 在工作台确认画面持续更新、声音正常、授权范围内可输入。断开后回到来源页，可再次连接。插件连接使用插件凭据，公网使用原协议隧道，「仅转发」不建立音视频。
+4. 需要使用历史 vd-server 画面协议的部署仍需匹配的旧版客户端。当前版本继续支持受控的端口转发。
 
-1. 局域网填写宿主私网 IP、端口、网关 SHA-256 指纹。第一次离线配对请将控制端指纹交给宿主用户核对并添加到 `desktop-trust`。公网则先绑定账号，选择目标电脑，核对网关指纹。
-2. 点「独立桌面」，需要在场同意时等候对方本机确认。连上后自动开流。控制端自行选择观看、声音、输入和剪贴板开关，实际可用项受本机和目录共同限制。若原先有单独的端口转发连接，会保留原有监听。
-3. 在画面和声音工具中使用实时媒体或 fMP4 兼容播放。查看实际传输、编码器、尺寸与帧率。切屏要等待宿主确认，正在播放的画面会重开。热插拔时请重新连接，确认目标屏幕。
-4. 公网两端均允许中转时，可重连同一宿主切换路径。中转可能产生额外流量，重连将结束旧操作和附带转发，先完成文件操作并取消断开锁屏。只允许直达时，首次 ICE 未连通会尝试再建一次。局域网不会请求公网中转。
-5. 断开时回到进入工作台前的页签。若已手动切页，保留当前选择。旧版 Windows Streamer 仍使用原来的连接入口。
+### Android 本地构建
+
+使用 JDK 17、Gradle、带 Android 工作负载的 .NET 10 和 Android SDK 36。设置 `ANDROID_HOME` 和 `VD_ANDROID_VENDOR`，后者指向自备的 Android 原协议程序集目录。若 Android 工作负载在专用 SDK 中，另设 `VD_ANDROID_DOTNET` 指向其 dotnet。Gradle 调用工程内的 .NET Android 编译和签名流程，同时校验 ARM64 运行库与协议资源。
+
+| 命令 | 签名包所在目录 |
+|---|---|
+| `npm run build:android:gradle` | `android/bin/Debug/net10.0-android36.0/` |
+| `npm run build:android:gradle:release` | `android/bin/Release/net10.0-android36.0/publish/` |
+| `npm run build:android:gradle:coreclr` | `android/bin/CoreClrRelease/net10.0-android36.0/publish/` |
+
+目标文件名为 `com.aasc.virtualdesktopclient-Signed.apk`。常规 Debug 和 Release 使用 Mono，在 SM_N9500 的重连对照后采用[非并发 SGen](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-properties#androidenablesgenconcurrent)。先用 apksigner 核对签名与设备上的包一致，再使用 `adb -s <设备> install -r <APK>` 保留数据覆盖安装。不使用独立 validation 包升级。CoreCLR 是 [.NET 10 Android 实验性选项](https://learn.microsoft.com/en-us/dotnet/maui/deployment/runtimes-compilation?view=net-maui-10.0)，仅用于本机对照，不能据此向用户发布。
+
+在 Linux 宿主本机，手机经网络 ADB 连接并已全屏播放超过 5 秒后运行 `npm run test:android:direct-live -- <手机IPv4>:5555 <宿主IPv4> 300 --require-sound`。采样期间让宿主播放测试音。无音频源时移除 `--require-sound`，仍检查播放头推进。全屏测试期间不要进入画中画。按手机进程与四个客户端端口分辨是否重新连接。核对截图、SurfaceFlinger 呈现统计、音频排队、欠载和未写入字节时，参阅[验收说明](self-test.md#unified-20261228)。
 
 ## WPF 和 Android 的三个入口
 
@@ -184,7 +195,7 @@ Android 的自动同步会跳过客户端从宿主复制的文字和图片。需
 
 ## 原协议授权中转试验
 
-Android 与 WPF 的「公网」页默认关闭「允许回退 Relay 中转」。从已绑定设备卡打开远控时，先验证网关和授权，再尝试 UDP 直达。未允许中转时，若已收到有效信令应答但 ICE 未连通，客户端会释放旧会话，等待 800 毫秒后重新配对。Windows 公网设备卡每次点击最多尝试 6 轮，包括独立桌面和仅转发。Android 仍为 2 轮。每轮 ICE 检查最多 7 秒，配对和认证另需时间。中途可以取消。手选证书和局域网直连维持原策略。Windows 显示（6/6）后若仍不通，可换网络重试。
+Android 与 WPF 的「公网」页默认关闭「允许回退 Relay 中转」。从已绑定设备卡打开远控时，先验证网关和授权，再尝试 UDP 直达。未允许中转时，若已收到有效信令应答但 ICE 未连通，客户端会释放旧会话，等待 800 毫秒后重新配对。Windows 公网设备卡每次点击最多尝试 6 轮，包括原协议和仅转发。Android 仍为 2 轮。每轮 ICE 检查最多 7 秒，配对和认证另需时间。中途可以取消。手选证书和局域网直连维持原策略。Windows 显示（6/6）后若仍不通，可换网络重试。
 
 ### 手机用 4G 能看到电脑，但直达超时
 

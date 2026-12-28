@@ -137,7 +137,7 @@ internal static partial class WindowSmoke
             NativeInputProbe.Mouse(video, 0x202, x, y);
             NativeInputProbe.Key(video, 0x100, 16);
             int beforeBlur = sink.Events.Count;
-            Check(((ComboBox)Get(window, "desktopPicker")).Focus(), "工具栏取得焦点");
+            Check(((Button)Get(window, "VideoStartButton")).Focus(), "工具栏取得焦点");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(sink.Events.Skip(beforeBlur).Any(e => e.GetProperty("type").GetString() == "input.release"), "失焦释放修饰键");
             Invoke(window, "SmallWindowClick", window, new RoutedEventArgs());
@@ -162,7 +162,7 @@ internal static partial class WindowSmoke
             File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(sink.Events));
             File.WriteAllText(Path.Combine(directory, "layout.json"), JsonSerializer.Serialize(new
             {
-                standaloneDesktop = true, systemPointerRouting = true, pointerProbe = new { layouts }
+                wheelStep = 15, verifySideChord = true, systemPointerRouting = true, pointerProbe = new { layouts }
             }));
             Console.WriteLine($"WPF input records {sink.Events.Count} in {directory}");
         }

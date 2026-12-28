@@ -1,5 +1,17 @@
 # 独立桌面与仅转发宿主 · 验收矩阵
 
+<a id="platform-reuse-20261228"></a>
+## 2026-12-28 · 统一宿主复用平台
+
+在 arch0 运行 `npm run build`、`npm test`，然后运行 `VD_TEST_SKIP_BUILD=1 npm run test:desktop -- --audio`。旧客户端协议回归迁入 ServerTests 后，隔离 X11 的桌面组中有 20 条 D 系列通过记录和两次 P2/P3 转发检查。
+
+- D2 真实 fMP4 解码首帧 293 ms，独立音频开启。D18 同一会话切换实时视频首帧 389 ms，覆盖实际解码、键鼠、音频、停止重播与丢包恢复。
+- D3、D4、D14 保留图文剪贴板与双向文件校验。D5 覆盖 XTEST 实际输入和断线恢复。D11、D16 使用 XRandR 验证双屏、副屏创建、选屏和回收。
+- D23 核验直达与中转切换。D8 在隔离网络里验证 TURN/UDP 画面、键盘与转发，撤权后 13 ms 释放按键。D9、D15 的平板和马达使用模拟设备。
+- [原协议实测](../../virtual-desktop-streamer-rebuild/docs/self-test.md) 使用相同的采集和注入实现，按宿主独立记录。测试夹具仅在本工程编译。
+
+最终复测增加 `npm run test:media`、`npm run test:panel`、`npm run test:mobile`，随后再次执行 `test:desktop -- --audio`。所有命令退出码均为 0。管理页 D21 一次性访问与会话交接、移动接收 D17 隔离 Chromium 与 Android 共享发送库、D20 编码器回退均通过。第二组测得 D2 和 D18 首帧为 287 和 373 ms，D8 撤权至释放为 20 ms。
+
 ## 2026-12-27 · 独立桌面
 
 [双平台设计](design/standalone-desktop.md) · [协议伪代码](spec/standalone-desktop.md) · [任务](task/2026-12-27_双平台独立桌面宿主.md) · [配置示例](usage/standalone-desktop.md)
@@ -74,7 +86,7 @@ Linux x64 直接运行上述两项均通过。覆盖 4 路各 64 KiB TCP 半关�
 
 ### Android 真机与隔离 X11
 
-Note8 的独立应用经真实私网 IP 两次连接测试桌面并渲染 H.264。横竖屏、只读、侧栏与断开返回通过。见[客户端记录及计时边界](../../virtual-desktop-client/docs/self-test.md#android-真机与独立-x11)。在繁忙的构建机上，首次 FFmpeg 探测未成功。独立 X11 采集的 5 帧测试分别耗时 9.57 和 1.36 秒，随后复查 `doctor` 未报告缺项。上述时间含程序加载和系统调度。
+Note8 的独立应用经真实私网 IP 两次连接测试桌面并渲染 H.264。横竖屏、只读、侧栏与断开返回通过。该项为历史客户端结果，见提交 `789d2b3b` 的客户端自测文档。当前客户端可查阅[统一入口实测](../../virtual-desktop-client/docs/self-test.md#unified-20261228)。在繁忙的构建机上，首次 FFmpeg 探测未成功。独立 X11 采集的 5 帧测试分别耗时 9.57 和 1.36 秒，随后复查 `doctor` 未报告缺项。上述时间含程序加载和系统调度。
 
 ### Windows 回环实测
 

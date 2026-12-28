@@ -1,5 +1,12 @@
 # 变更日志
 
+### 平台采集复用与兼容性
+
+- ✅ [2026-12-28] 统一宿主链接现有平台实现，保留旧服务端的音视频与转发
+  - DesktopOptions.Capture.cs 分离可复用参数，DesktopCapture.cs 支持内部选择关键帧间隔及源帧透传。DesktopInput.cs 允许独立释放手柄，旧服务端配置和默认参数保持不变。
+  - DesktopChannelStream.cs 和 DesktopRtpTracks.cs 归入 Server/Desktop。旧接收端、屏幕选择及协商测试归入 ServerTests/Legacy。当前客户端无需再包含旧画面协议。
+  - [兼容性回归](self-test.md#platform-reuse-20261228) 覆盖音视频解码、XRandR、输入释放、剪贴板、文件、授权和转发。复测包括 20 项 D 系列桌面检查、2 次转发及独立的媒体、面板与移动接收回归。
+
 ### 远程唤醒
 
 - ✅ [2026-12-28] VirtualDesktop.Server.csproj 链接 WakeOnLan.cs，与 Streamer 共享宿主登记和唤醒代发逻辑。

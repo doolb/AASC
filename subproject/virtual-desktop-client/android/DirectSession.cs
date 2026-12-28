@@ -1,5 +1,6 @@
 using Android.Media;
 using Android.Views;
+using System.Buffers;
 using System.Collections;
 using System.Linq.Expressions;
 using System.Net;
@@ -60,6 +61,16 @@ internal sealed partial class DirectSession : IDisposable
     private long lastQueuedTicks;
     private MediaCodec? decoder;
     private AudioTrack? audio;
+    // AudioTrack 每次按已消费的字节数推进游标。只在 audioGate 内复用，断开后不跨会话持有。
+    private Java.Nio.ByteBuffer? pcmBuffer;
+    private const int PcmChunkBytes = 16 * 1024;
+    // 视频格式初始化需要和 MediaCodec 服务同步，耗时可能超过音轨的全部预缓冲。
+    // 写入 PCM 只取 audioGate。跨媒体的关闭和采样统一按 gate → audioGate 顺序加锁。
+    private readonly object audioGate = new();
+    private readonly DirectPlaybackPolicy playback = new();
+    private long acceptedPcm, skippedPcm, audibleBlocks, nextPcmReport = 48000 * 4 * 5;
+    private long previousPcmAt, longestPcmGap;
+
     private volatile InputBridge? input;
     private (int X, int Y, int W, int H)? inputBounds;
     private Task? measureTask;
@@ -184,7 +195,16 @@ internal sealed partial class DirectSession : IDisposable
         DirectQuality quality=new(QualityFolder,tunnel?.Relayed,userSettings,mobile);
         mobile.GetType().GetProperty("DesktopFramerate")!.SetValue(mobile,quality.Target.Fps);
         Listen(video, "FormatChanged", OnFormat);
-        Listen(video, "FrameReceived", e => { var metadata = e.GetType().GetField("Metadata")!.GetValue(e)!; var motors = FrameFeedback.Read(metadata); Feedback?.Invoke(motors.Left, motors.Right); OnVideo(e, "Metadata"); });
+        Listen(video, "FrameReceived", e =>
+        {
+            if (Feedback is { } send)
+            {
+                object metadata = e.GetType().GetField("Metadata")!.GetValue(e)!;
+                (float left, float right) = FrameFeedback.Read(metadata);
+                if (playback.SendFeedback((left, right), Environment.TickCount64)) send(left, right);
+            }
+            OnVideo(e, "Metadata");
+        });
         Listen(video, "SliceReceived", e => OnVideo(e, "Header"));
         Listen(audioClient, "SampleReceived", OnAudio);
         var encrypt=(bool)Get("EncryptLocalTraffic");
@@ -392,7 +412,19 @@ internal sealed partial class DirectSession : IDisposable
         if (field == "Metadata" && header.GetType().GetField("EncodeTime")?.GetValue(header) is float encMs && encMs > 0)
             EncodeTimeReported?.Invoke(encMs);
         startup.Data();VideoRate.Add(length);payloadReceived(length);
-        var bytes = new byte[length]; ((System.IO.Stream)e.GetType().GetField("Stream")!.GetValue(e)!).ReadExactly(bytes);
+        System.IO.Stream source = (System.IO.Stream)e.GetType().GetField("Stream")!.GetValue(e)!;
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            // 租借数组经常大于协议帧。不能把下一帧的数据也读进来，必须严格按头部声明的长度读取。
+            source.ReadExactly(bytes, 0, length);
+            SubmitVideo(bytes, length, field, arrival);
+        }
+        finally { ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
+    }
+
+    private void SubmitVideo(byte[] bytes, int length, string field, long arrival)
+    {
         lock (gate)
         {
             if (disposed) return;
@@ -408,7 +440,11 @@ internal sealed partial class DirectSession : IDisposable
             using var buffer = decoder.GetInputBuffer(index); if (buffer == null) return;
             buffer.Clear();
             if (buffer.Remaining() < length) { decoder.QueueInputBuffer(index, 0, 0, 0, MediaCodecBufferFlags.None); report("视频帧超过解码缓冲区"); return; }
-            buffer.Put(bytes);
+            // 直接写入 MediaCodec 管理的输入缓冲，避免绑定层为每帧在 Java 堆上再创建一份大数组。
+            // 只在取得输入槽后访问有效范围，提交后不再引用该地址。非直接缓冲仍可正常解码。
+            IntPtr address = buffer.IsDirect ? buffer.GetDirectBufferAddress() : IntPtr.Zero;
+            if (address != IntPtr.Zero) Marshal.Copy(bytes, 0, address, length);
+            else buffer.Put(bytes, 0, length);
             // 在帧体完整读完、即将入队硬解时采样单调时钟，确保解码耗时不混入网络收帧等待时间。
             long queued = System.Diagnostics.Stopwatch.GetTimestamp();
             var timestamp = videoClock.Next(queued);
@@ -440,30 +476,108 @@ internal sealed partial class DirectSession : IDisposable
         }
         // 局域网直连统计 PCM 有效载荷；公网聚合已通过 tunnel.AudioNetworkBytes 统计真实压缩音频网络字节，避免码率虚高 +1.54 Mbps。
         if(tunnel==null)payloadReceived(length);
-        var bytes = new byte[length]; Marshal.Copy(data, bytes, 0, length);
-        lock (gate)
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(length);
+        try
         {
-            if (disposed) return;
+            Marshal.Copy(data, bytes, 0, length);
+            SubmitPcm(bytes, length);
+        }
+        finally { ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
+    }
+
+    // 重试时重新填充本次尚未写入的区间。音轨游标由系统更新，不能假设第一次写入已消费全部数据。
+    private int WritePcm(AudioTrack track, byte[] bytes, int offset, int count)
+    {
+        int size = Math.Min(PcmChunkBytes, count);
+        pcmBuffer?.Clear();
+        IntPtr address = pcmBuffer?.GetDirectBufferAddress() ?? IntPtr.Zero;
+        if (address == IntPtr.Zero) return track.Write(bytes, offset, size, WriteMode.NonBlocking);
+        Marshal.Copy(bytes, offset, address, size);
+        return track.Write(pcmBuffer!, size, WriteMode.NonBlocking);
+    }
+
+    private void SubmitPcm(byte[] bytes, int length)
+    {
+        long deadline = Environment.TickCount64 + 100;
+        int offset = 0;
+        bool audible = false;
+        // 每条原厂音频连接只有一个顺序回调。队列满时仅等待该通道，不持锁阻塞关闭。
+        bool firstWrite = true;
+        while (offset < length)
+        {
+            lock (audioGate)
+            {
+                if (stop.IsCancellationRequested) return;
+                if (firstWrite)
+                {
+                    long current = Environment.TickCount64;
+                    if (previousPcmAt != 0) longestPcmGap = Math.Max(longestPcmGap, current - previousPcmAt);
+                    previousPcmAt = current;
 #if VD_TEST_PROFILE
-            if(LanTest)pcmReceived+=length;
+                    if (LanTest) pcmReceived += length;
 #endif
-            audio ??= new AudioTrack(global::Android.Media.Stream.Music, 48000, ChannelOut.Stereo, global::Android.Media.Encoding.Pcm16bit, 192000, AudioTrackMode.Stream);
-            if(audio.PlayState!=PlayState.Playing){
+                    firstWrite = false;
+                }
+                if (audio == null)
+                {
+                    const global::Android.Media.Encoding format = global::Android.Media.Encoding.Pcm16bit;
+                    int minimum = AudioTrack.GetMinBufferSize(48000, ChannelOut.Stereo, format);
+                    audio = new AudioTrack(global::Android.Media.Stream.Music, 48000, ChannelOut.Stereo,
+                        format, DirectPlaybackPolicy.BufferBytes(minimum), AudioTrackMode.Stream);
+                    pcmBuffer = Java.Nio.ByteBuffer.AllocateDirect(PcmChunkBytes);
+                }
+                int amount = WritePcm(audio, bytes, offset, length - offset);
+                if (amount < 0 || amount > Math.Min(PcmChunkBytes, length - offset) || amount % 4 != 0)
+                    throw new IOException("音轨写入失败 " + amount);
+                acceptedPcm += amount;
+                if (!audible && bytes.AsSpan(offset, amount).IndexOfAnyExcept((byte)0) >= 0)
+                {
+                    audible = true;
+                    audibleBlocks++;
+                }
+                if (playback.BeginAudio(amount))
+                {
 #if VD_TEST_PROFILE
-                if(LanTest)audio.SetVolume(silentLoopback?0f:0.05f);
+                    if (LanTest) audio.SetVolume(silentLoopback ? 0f : 0.05f);
 #endif
-                audio.Play();
+                    audio.Play();
+                }
+#if VD_TEST_PROFILE
+                if (amount > 0)
+                {
+                    if (pcmWritten == 0) global::Android.Util.Log.Info("VDValidation", "pcm-first-bytes=" + amount);
+                    if (LanTest && audible) pcmNotSilent = true;
+                    pcmWritten += amount;
+                }
+#endif
+                offset += amount;
+                if (acceptedPcm >= nextPcmReport)
+                {
+                    ReportAudio();
+                    nextPcmReport = acceptedPcm + 48000 * 4 * 15;
+                }
+                if (offset == length) return;
+                if (Environment.TickCount64 >= deadline)
+                {
+                    skippedPcm += length - offset;
+                    return;
+                }
             }
-            int amount=audio.Write(bytes,0,bytes.Length,WriteMode.NonBlocking);
-#if VD_TEST_PROFILE
-            if(amount>0){
-                if(pcmWritten==0)global::Android.Util.Log.Info("VDValidation","pcm-first-bytes="+amount);
-                if(LanTest&&!pcmNotSilent)pcmNotSilent=bytes.AsSpan(0,amount).IndexOfAnyExcept((byte)0)>=0;
-                pcmWritten+=amount;
-            }
-#endif
+            if (stop.Token.WaitHandle.WaitOne(2)) return;
         }
     }
+
+    private void ReportAudio()
+    {
+        if (audio == null) return;
+        // 只记录实际计数，不读取系统音量，不保存 PCM。诊断失败不打断音视频或回收。
+        try
+        {
+            global::Android.Util.Log.Info("VDClient", $"audio-playback bytes={acceptedPcm} nonSilentBlocks={audibleBlocks} head={audio.PlaybackHeadPosition} underruns={audio.UnderrunCount} skipped={skippedPcm} maxGapMs={longestPcmGap}");
+        }
+        catch (Exception) { global::Android.Util.Log.Warn("VDClient", "音轨状态不可用"); }
+    }
+
     public void Dispose()
     {
         IDisposable[] ownedChannels;
@@ -472,9 +586,19 @@ internal sealed partial class DirectSession : IDisposable
         lock (gate)
         {
             if (disposed) return; disposed = true; stop.Cancel();
+            lock (audioGate)
+            {
 #if VD_TEST_PROFILE
-            CaptureLanStop();
+                CaptureLanStop();
 #endif
+                ReportAudio();
+                try { audio?.Stop(); audio?.Release(); }
+                finally
+                {
+                    audio?.Dispose(); audio = null;
+                    pcmBuffer?.Dispose(); pcmBuffer = null;
+                }
+            }
             ReportVideoTiming();
             ownedChannels = channels.ToArray(); channels.Clear();
             ownedInput = input; input = null;
@@ -482,7 +606,6 @@ internal sealed partial class DirectSession : IDisposable
             Quality=null;
             rendering.Stop(decoder);
             decoder?.Stop(); decoder?.Release(); decoder?.Dispose(); decoder = null;
-            audio?.Stop(); audio?.Release(); audio?.Dispose(); audio = null;
         }
         // 释放网络连接可能等待回调线程，必须在退出锁之后进行。
         ownedInput?.Dispose();

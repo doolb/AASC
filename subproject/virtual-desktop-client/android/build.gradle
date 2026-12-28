@@ -1,0 +1,56 @@
+// 本工程的 Activity、JNI 绑定及原协议依赖均由 .NET Android 生成。
+// Gradle 管理构建入口和签名产物校验，沿用 npm 脚本，避免另建一套包名或签名配置。
+def clientRoot = projectDir.parentFile
+def vendor = providers.gradleProperty('vendorAssembliesDir')
+    .orElse(providers.environmentVariable('VD_ANDROID_VENDOR'))
+    .orElse(new File(clientRoot, 'artifacts/android-vendor').absolutePath)
+def sdk = providers.environmentVariable('ANDROID_HOME').orElse(providers.environmentVariable('ANDROID_SDK_ROOT'))
+// 按构建配置精确匹配产物，防止在 Release 任务中拿到以前的 Debug APK。
+def outputsByVariant = [
+    Debug: 'bin/Debug/net10.0-android36.0',
+    Release: 'bin/Release/net10.0-android36.0/publish',
+    CoreClrRelease: 'bin/CoreClrRelease/net10.0-android36.0/publish'
+]
+outputsByVariant.each { variant, output ->
+    tasks.register("assemble$variant", Exec) {
+        group = 'build'
+        description = "构建并检查原包名的 $variant Android APK"
+        workingDir clientRoot
+        def folder = file(vendor.get()).canonicalFile
+        def apk = file("$output/com.aasc.virtualdesktopclient-Signed.apk")
+        commandLine 'npm', 'run', 'build:android', '--'
+        if (variant != 'Debug') args '--release'
+        if (variant == 'CoreClrRelease') {
+            // Android 9 真机遇到 Mono 原生中止时，以同一份资源对照 .NET 10 的实验性 CoreCLR。
+            // 单独保留中间目录，不能混入标准发布任务，反射加载的协议程序集也不能被裁剪。
+            args '-p:UseMonoRuntime=false', '-p:PublishReadyToRun=false', '-p:PublishTrimmed=false'
+            args '-p:IntermediateOutputPath=obj/CoreClrRelease/net10.0-android36.0/'
+            args '-p:OutputPath=bin/CoreClrRelease/net10.0-android36.0/'
+            args "-p:PublishDir=${file(output).absolutePath}/"
+        }
+        args "-p:VendorAssembliesDir=$folder"
+        if (sdk.present) args "-p:AndroidSdkDirectory=${sdk.get()}"
+        doFirst {
+            if (!new File(folder, 'VirtualDesktop.Net.dll').isFile())
+                throw new GradleException('请用 VD_ANDROID_VENDOR 指定本机的原协议 Android 程序集目录')
+        }
+        doLast {
+            if (!apk.isFile() || apk.length() == 0)
+                throw new GradleException("构建未生成 $variant 签名 APK")
+            // 协议程序集由客户端运行时按资源路径加载。只看项目引用无法保证它们确实进入 APK。
+            new java.util.zip.ZipFile(apk).withCloseable { zip ->
+                def runtime = variant == 'CoreClrRelease' ? 'libcoreclr.so' : 'libmonosgen-2.0.so'
+                def entries = ["lib/arm64-v8a/$runtime"]
+                ['Core', 'Interfaces', 'Net', 'Mobile.Shared'].each { component ->
+                    entries.add("assets/vdassemblies/VirtualDesktop.${component}.dll")
+                }
+                entries.each { name ->
+                    def entry = zip.getEntry(name.toString())
+                    if (entry == null || entry.size <= 0)
+                        throw new GradleException("$variant APK 缺少有效的 $name")
+                }
+            }
+            logger.lifecycle("签名 APK  $apk")
+        }
+    }
+}

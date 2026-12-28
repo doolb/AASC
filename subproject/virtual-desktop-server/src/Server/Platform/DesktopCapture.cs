@@ -20,6 +20,7 @@ internal static class DesktopCapture
     {
         (int width, int height) = Scale(screen, options.MaxWidth, maxHeight);
         string fps = options.Fps.ToString(CultureInfo.InvariantCulture);
+        string keyInterval = options.KeyFrameInterval > 0 ? Math.Min(options.KeyFrameInterval, options.Fps).ToString(CultureInfo.InvariantCulture) : fps;
         string bitrate = options.BitrateKbps.ToString(CultureInfo.InvariantCulture) + "k";
         bool vaapi = !snapshot && options.Encoder == "h264_vaapi";
         List<string> args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "2"];
@@ -40,7 +41,8 @@ internal static class DesktopCapture
             args.AddRange(["-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"]);
             return args.ToArray();
         }
-        args.AddRange(["-c:v", options.Encoder, "-threads", "4", "-bf", "0", "-g", fps,
+        if (options.SourceTimestamps) args.AddRange(["-fps_mode", "passthrough"]);
+        args.AddRange(["-c:v", options.Encoder, "-threads", "4", "-bf", "0", "-g", keyInterval,
             "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", bitrate]);
         if (!vaapi) args.AddRange(["-pix_fmt", "yuv420p"]);
         switch (options.Encoder)

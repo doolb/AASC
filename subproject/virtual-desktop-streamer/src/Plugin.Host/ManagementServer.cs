@@ -81,6 +81,11 @@ namespace Aasc.Streamer.Plugin.Host
             HttpListenerRequest request = context.Request;
             string path = request.Url!.AbsolutePath;
             bool local = LoopbackAccessPolicy.IsAllowed(request);
+            if (config.UseReservedLoopbackPrefix && !local)
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
             // 令牌只在用户主动请求时读取；持有 LAN 令牌也不能远程读取原始文件。
             if (path == "/local-token")
             {

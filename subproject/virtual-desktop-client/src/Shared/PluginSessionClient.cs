@@ -6,11 +6,9 @@ using System.Text.Json;
 namespace VirtualDesktopClient.Shared;
 
 /// <summary>直接使用插件 v2 会话；不加载原厂客户端程序集，也不启动外部解码进程。</summary>
-internal sealed partial class PluginSessionClient : IAsyncDisposable
+internal partial class PluginSessionClient : IAsyncDisposable
 {
     private WebSocket socket = new ClientWebSocket();
-    private IAsyncDisposable? transport = null;
-    private readonly object transportGate = new();
     private readonly SemaphoreSlim send = new(1,1);
     private readonly CancellationTokenSource stop = new();
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -117,18 +115,27 @@ internal sealed partial class PluginSessionClient : IAsyncDisposable
         finally { send.Release(); }
     }
 
-    public async Task StopMediaAsync()
+    public virtual async Task StopMediaAsync()
     {
         // 服务端串行处理停止与心跳；回执到达后，前序媒体租约已经释放。
-        StopDesktopMedia();
         await SendAsync(new{type="video.stop"});await SendAsync(new{type="audio.stop"});
         string id="native-sync-"+Guid.NewGuid().ToString("N");var barrier=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);barriers[id]=barrier;
         try{await SendAsync(new{type="session.ping",id});await barrier.Task.WaitAsync(TimeSpan.FromSeconds(12),stop.Token);}
         finally{barriers.TryRemove(id,out _);}
     }
 
-    partial void DecodeDesktopAudio(ReadOnlyMemory<byte> payload);
-    partial void StopDesktopMedia();
+    // 插件 v2 的媒体类型与四路原协议分开，未识别的数据不进入解码器。
+    protected virtual void ReceiveBinary(byte kind, ReadOnlyMemory<byte> payload)
+    {
+        switch (kind)
+        {
+            case 1: Audio?.Invoke(payload); break;
+            case 2: Video?.Invoke(payload); break;
+            case 3: Snapshot?.Invoke(payload); break;
+            case 4: ClipboardImage?.Invoke(payload); break;
+        }
+    }
+
     private async Task ReceiveAsync()
     {
         var buffer=new byte[65536];
@@ -145,7 +152,7 @@ internal sealed partial class PluginSessionClient : IAsyncDisposable
                 if(part.MessageType==WebSocketMessageType.Binary) {
                     if(bytes.Length<1||!ready.Task.IsCompletedSuccessfully)continue;
                     var payload=bytes.AsMemory(1);
-                    switch(bytes[0]) { case 1:Audio?.Invoke(payload);break;case 2:Video?.Invoke(payload);break;case 3:Snapshot?.Invoke(payload);break;case 4:ClipboardImage?.Invoke(payload);break;case 5:DecodeDesktopAudio(payload);break; }
+                    ReceiveBinary(bytes[0], payload);
                     continue;
                 }
                 using var json=JsonDocument.Parse(bytes);var root=json.RootElement;
@@ -208,9 +215,9 @@ internal sealed partial class PluginSessionClient : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public virtual async ValueTask DisposeAsync()
     {
-        lock(transportGate) { if(Interlocked.Exchange(ref disposing,1)!=0)return; }
+        if(Interlocked.Exchange(ref disposing,1)!=0)return;
         Files?.Stop();
         try {
             using var timeout=new CancellationTokenSource(1500);
@@ -223,7 +230,6 @@ internal sealed partial class PluginSessionClient : IAsyncDisposable
         stop.Cancel();socket.Abort();
         if(pump!=null)try{await pump;}catch(Exception){}
         if(heartbeat!=null)try{await heartbeat;}catch(Exception){}
-        if(transport!=null)await transport.DisposeAsync();
         socket.Dispose();send.Dispose();stop.Dispose();
     }
 }

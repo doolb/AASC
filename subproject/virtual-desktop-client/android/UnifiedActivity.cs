@@ -19,7 +19,6 @@ public sealed partial class UnifiedActivity : Activity
     private EditText address=null!,port=null!,token=null!,account=null!,mac=null!,textInput=null!;
     private TextView controllerStatus=null!,assistanceStatus=null!;
     private TextView status=null!,badge=null!,hostMetrics=null!,clipboardPreview=null!;
-    private Button cancelDesktop=null!;
     private LinearLayout home=null!,workspace=null!,tools=null!,navigation=null!;
     private Button connect=null!,disconnect=null!,snapshot=null!,telemetry=null!,sleep=null!,sendText=null!,clipboardPull=null!,clipboardPush=null!,clipboardImagePull=null!,clipboardImagePush=null!,pointerModeButton=null!;
     private Switch audio=null!,autoSleep=null!,clipboardSync=null!;
@@ -60,9 +59,6 @@ public sealed partial class UnifiedActivity : Activity
         header.AddView(badge);
         resumeSession=ui.Button("返回远控",ShowWorkspace,true);
         header.AddView(resumeSession,new LinearLayout.LayoutParams(-2,-2){LeftMargin=ui.Dp(8)});
-        cancelDesktop=ui.Button("取消连接",()=>_ = DisconnectAsync("已取消独立桌面连接"));
-        cancelDesktop.Visibility=ViewStates.Gone;
-        header.AddView(cancelDesktop,new LinearLayout.LayoutParams(-2,-2){LeftMargin=ui.Dp(8)});
         shell.AddView(header);
         status=ui.Text("",12,"#66758C");
         shell.AddView(status);
@@ -160,7 +156,7 @@ public sealed partial class UnifiedActivity : Activity
         audio.CheckedChange+=(_,e)=>{
             if(updating)return;
             if(e.IsChecked)StartAudio();
-            else{StopAudio();if(pluginPlayback==null||session?.DesktopTunnel!=null)Send(new{type="audio.stop"});}
+            else{StopAudio();if(pluginPlayback==null)Send(new{type="audio.stop"});}
         };
         snapshot=ui.Button("获取宿主截图",()=>Send(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")}));media.AddView(snapshot);snapshotImage=new ImageView(this);snapshotImage.SetAdjustViewBounds(true);media.AddView(snapshotImage,new LinearLayout.LayoutParams(-1,-2));
         var input=panels["input"];input.AddView(ui.Text("快捷键支持按住；切换工具释放输入。",12,"#66758C"));var keys=ui.Grid(input);
@@ -227,29 +223,12 @@ public sealed partial class UnifiedActivity : Activity
     }
     private void ShowTool(string name){Release();foreach(var pair in panels)pair.Value.Visibility=pair.Key==name?ViewStates.Visible:ViewStates.Gone;}
     private void SaveDevice()=>GetSharedPreferences("devices",FileCreationMode.Private)!.Edit()!.PutString("address",address.Text!.Trim())!.PutString("port",port.Text)!.PutString("account",account.Text!.Trim())!.PutString("mac",mac.Text!.Trim())!.Apply();
-    internal Task ConnectDesktopAsync(ForwardOnlyRequest request,string name)
-    {
-        if(session==null&&!connecting&&!disconnecting)return ConnectAsync(new(request,name));
-        status.Text="请先结束当前远控会话";
-        return Task.CompletedTask;
-    }
-
-    private async Task ConnectAsync(DesktopRoutePlan? desktop=null)
+    private async Task ConnectAsync()
     {
         if(connecting||disconnecting||session!=null)return;
-        string target="",credential="";
-        int number=0;
-        if(desktop==null)
-        {
-            if(!IPAddress.TryParse(address.Text,out var ip)||!int.TryParse(port.Text,out number)||number<1||number>65535||(!IPAddress.IsLoopback(ip)&&string.IsNullOrEmpty(token.Text))){status.Text="请填写有效地址、端口和令牌";return;}
-            target=ip.ToString();
-            credential=token.Text??"";
-        }
-        else
-        {
-            status.Text="正在连接独立桌面 · "+desktop.Name;
-            cancelDesktop.Visibility=ViewStates.Visible;
-        }
+        if(!IPAddress.TryParse(address.Text,out IPAddress? ip)||!int.TryParse(port.Text,out int number)||number<1||number>65535||(!IPAddress.IsLoopback(ip)&&string.IsNullOrEmpty(token.Text))){status.Text="请填写有效地址、端口和令牌";return;}
+        string target=ip.ToString();
+        string credential=token.Text??"";
         int startedAt=pages.BeginSession();
         token.Text="";connecting=true;var current=new PluginSessionClient();session=current;
         deviceList?.StopCheck();LockConnection(true);
@@ -258,7 +237,6 @@ public sealed partial class UnifiedActivity : Activity
         current.Snapshot=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(!ReferenceEquals(session,current))return;var image=BitmapFactory.DecodeByteArray(copy,0,copy.Length);if(image==null)return;snapshotImage.SetImageBitmap(image);bitmap?.Dispose();bitmap=image;});};
         current.ClipboardImage=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(ReferenceEquals(session,current))HandleRemoteClipboardImage(copy);});};
         current.Video=data=>{if(ReferenceEquals(session,current))pluginPlayback?.Feed(data);};
-        if(desktop!=null)current.DesktopVideo=sample=>{if(ReferenceEquals(session,current))pluginPlayback?.FeedSample(sample);};
         current.Audio=data=>{
             if(!ReferenceEquals(session,current)||output is not {} target)return;
             try {
@@ -270,20 +248,14 @@ public sealed partial class UnifiedActivity : Activity
             } catch(ObjectDisposedException){}catch(Java.Lang.IllegalStateException){}
         };current.Feedback=(left,right)=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))gamepadPanel?.Vibrate(left,right);});
         try{
-            if(desktop==null)await current.ConnectAsync(target,number,credential,false);
-            else await current.ConnectDesktopRouteAsync(desktop,enableForward:!forwardPage.Active);
+            await current.ConnectAsync(target,number,credential,false);
             if(!ReferenceEquals(session,current))return;
-            cancelDesktop.Visibility=ViewStates.Gone;
-            if(desktop!=null)forwardPage.BindDesktop(current.DesktopTunnel,desktop.Name);
-            else
-            {
 #if VD_TEST_PROFILE
             // 设备卡片验收只写该轮的临时设备库，不改本机初始地址和账户。
             if(idleTest&&cardProbe!=null)RememberTarget(target,number);
             if(!idleTest)
 #endif
             {SaveDevice();RememberTarget(target,number);}
-            }
             SetCapabilities(current.Capabilities);
             disconnect.Enabled=true;
             ShowPluginTools(true);
@@ -293,12 +265,11 @@ public sealed partial class UnifiedActivity : Activity
                 UpdatePageHint();
             }
             status.Text=hostInput?"已连接，可使用控制中心或原生视频":"已连接，当前授权不含输入";
-            if(desktop!=null)await StartDesktopVideoAsync(current,desktop.Name);
         }catch(Exception error){
             if(ReferenceEquals(session,current))await DisconnectAsync("连接失败："+error.Message);
         }finally{
             connecting=false;
-            if(!IsDestroyed){cancelDesktop.Visibility=ViewStates.Gone;LockConnection(session!=null||disconnecting);}
+            if(!IsDestroyed)LockConnection(session!=null||disconnecting);
         }
     }
     private void SetCapabilities(JsonElement message)
@@ -306,8 +277,6 @@ public sealed partial class UnifiedActivity : Activity
         bool Flag(string key)=>message.ValueKind==JsonValueKind.Object&&ClientUi.Capability(message,key);
         securityClient?.Bind(message);displayClient?.Bind(Flag("sessionDisplay"));annotations?.Bind(Flag("annotations"));
         BindFiles(session?.Files);
-        BindDesktopDisplays(message);
-        videoOptions.Standalone=Flag("desktop");
         controllerStatus.Text=session==null?"":ClientUi.Controllers(message);
         assistanceStatus.Text=Flag("assisted")?"宿主已同意本次协助，结束时请断开":"";
         hostInput=ClientUi.CanInput(message);
@@ -321,19 +290,14 @@ public sealed partial class UnifiedActivity : Activity
         bool hadClipboard=clipboardSupported;
         textInputSupported=Flag("textInput");clipboardSupported=Flag("clipboard");clipboardImageSupported=Flag("clipboardImage");
         sendText.Enabled=textInputSupported;clipboardPull.Enabled=clipboardPush.Enabled=clipboardSync.Enabled=clipboardSupported;clipboardImagePull.Enabled=clipboardImagePush.Enabled=clipboardImageSupported;
-        pointerModeButton.Enabled=hostInput&&(Flag("desktop")?Flag("pointerTouch"):ClientUi.Permitted(message,"settings"));
+        pointerModeButton.Enabled=hostInput&&ClientUi.Permitted(message,"settings");
         if(clipboardSupported&&!hadClipboard&&clipboardSync.Checked&&session!=null)Send(new{type="clipboard.subscribe",enabled=true});
     }
     private void OnMessage(JsonElement message)
     {
         try{
-            if(desktopDisplays.Receive(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
-            if(desktopDisplays.CanSelect&&message.GetProperty("type").GetString()=="config.current")RenderDesktopDisplays();
+            if(securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()){
-            case "desktop.displays" when session?.DesktopTunnel!=null:
-                BindDesktopDisplays(message);
-                pointerModeButton.Enabled=hostInput&&ClientUi.Capability(message,"pointerTouch");
-                break;
             // session.ready 已交给目录等组件。界面由 ConnectAsync 在握手完成后统一绑定，避免就绪前订阅或重复初始化。
             case "session.ready":break;
             case "session.pong":controllerStatus.Text=ClientUi.Controllers(message);break;
@@ -482,15 +446,13 @@ public sealed partial class UnifiedActivity : Activity
         ResetTablet();videoPointer?.Reset();computer?.Cancel();keyMapping?.ReleaseAll();gamepadPanel?.Reset();virtualPad?.Reset();physicalKeys.Clear();
         keyArbiter?.Clear();mouseArbiter?.Clear();Send(new{type="input.release"});
     }
-    private async Task DisconnectAsync(string reason="已断开",bool switchingDesktop=false)
+    private async Task DisconnectAsync(string reason="已断开")
     {
         if(disconnecting||session==null)return;
         disconnecting=true;
         try{
             reason=securityClient?.FinalNotice??reason;securityClient?.Bind(default);
             displayClient?.Bind(false);annotations?.Bind(false);Release();var current=session;session=null;BindFiles(null);quick.Reset(false);deviceList?.Disconnect();renderDevices?.Invoke();
-            cancelDesktop.Visibility=ViewStates.Gone;
-            if(current.DesktopTunnel!=null)forwardPage.BindDesktop(null,"");
             cancelConnect.Visibility=ViewStates.Gone;handle?.RestoreOrientation();videoOptions.Reset();
             await StopPluginVideoAsync(false);StopAudio();
             lastSyncedClipboard=lastSyncedClipboardImageHash=pendingClipboardPullId=null;clipboardImages.Reset();
@@ -503,7 +465,7 @@ public sealed partial class UnifiedActivity : Activity
             if(current!=null)await current.DisposeAsync();
             if(IsDestroyed||session!=null)return;
             badge.Text="未连接";status.Text=reason;pluginVideoStatus.Text="连接插件后开始视频";disconnect.Enabled=false;SetCapabilities(default);
-            if(!switchingDesktop)ReturnFromPluginWorkspace();
+            ReturnFromPluginWorkspace();
         }finally{
             disconnecting=false;
             if(!IsDestroyed)LockConnection(session!=null);
@@ -526,7 +488,7 @@ public sealed partial class UnifiedActivity : Activity
         try{
             output=new AudioTrack(global::Android.Media.Stream.Music,48000,ChannelOut.Stereo,global::Android.Media.Encoding.Pcm16bit,38400,AudioTrackMode.Stream);
             output.Play();
-            if(pluginPlayback==null||session.DesktopTunnel!=null)Send(new{type="audio.start"});
+            if(pluginPlayback==null)Send(new{type="audio.start"});
         }catch(Exception error){
             StopAudio();updating=true;audio.Checked=false;updating=false;status.Text=error.Message;
         }

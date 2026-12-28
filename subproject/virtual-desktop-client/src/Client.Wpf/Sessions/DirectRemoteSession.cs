@@ -16,6 +16,9 @@ namespace VirtualDesktopClient.Sessions;
 internal sealed class DirectRemoteSession : RemoteSession
 {
     private readonly CancellationTokenSource stop=new();
+    // 原厂流在首次读写才创建变换。连接方法返回时视频、音频和输入可能都尚未读写，
+    // 必须让当前四路会话持有算法实例，等输入桥和原厂通道关闭后再释放。
+    private readonly Aes aes=Aes.Create();
     private readonly OriginalTunnelOptions? tunnelOptions;
     private OriginalTunnelClient? tunnel;
     internal DirectQuality? Quality { get; private set; }
@@ -156,7 +159,7 @@ internal sealed class DirectRemoteSession : RemoteSession
             bool match=string.Equals(Get("Name") as string,PublicHost,StringComparison.OrdinalIgnoreCase);
             TraceStage($"原协议发现 · 名称匹配={match} · 休眠={Get("IsSleeping") is true}");
         }
-        using var aes=Aes.Create();aes.Key=(byte[])Get("Key");aes.IV=(byte[])Get("IV");aes.Padding=PaddingMode.None;
+        aes.Key=(byte[])Get("Key");aes.IV=(byte[])Get("IV");aes.Padding=PaddingMode.None;
         object New(string name) {var c=(IDisposable)Activator.CreateInstance(net.GetType("VirtualDesktop.Net."+name)!,new IPEndPoint(IPAddress.IPv6Any,0))!;channels.Add(c);return c;}
         messaging=New("NetMessagingClient");video=New("NetVideoClient");var audio=New("NetAudioClient");var data=New("NetDataClient");
         object Settings(string name)
@@ -380,10 +383,14 @@ internal sealed class DirectRemoteSession : RemoteSession
         if(measureTask!=null)try{await measureTask;}catch(Exception){}
         InputBridge? ownedInput;
         lock(gate){Quality=null;ownedInput=input;input=null;pendingVideo.Clear();}
-        ownedInput?.Dispose();
-        foreach(var entry in subscriptions)entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
-        subscriptions.Clear();
-        await Task.Run(()=>{foreach(var channel in channels)channel.Dispose();channels.Clear();});
+        try
+        {
+            ownedInput?.Dispose();
+            foreach (var entry in subscriptions) entry.Event.RemoveEventHandler(entry.Target,entry.Handler);
+            subscriptions.Clear();
+            await Task.Run(() => { foreach (IDisposable channel in channels) channel.Dispose(); channels.Clear(); });
+        }
+        finally { aes.Dispose(); }
         if(tunnel!=null)await tunnel.DisposeAsync();
         activeTunnelAccount="";tunnelOptions?.Certificate.Dispose();
         if(monitor!=null)await monitor;

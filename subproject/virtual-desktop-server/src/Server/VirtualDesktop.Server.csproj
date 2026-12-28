@@ -19,8 +19,8 @@
     <InternalsVisibleTo Include="ServerTests" />
     <Compile Include="$(Monitoring)/GpuCounters.cs;$(Monitoring)/ProcessTree.cs;$(Monitoring)/RtssSampler.cs" Link="Platform/Shared/%(Filename)%(Extension)" />
     <Compile Include="$(Shared)/ClipboardImageTransfer.cs" Link="Shared/ClipboardImageTransfer.cs" />
-    <Compile Include="$(Shared)/DesktopRtpTracks.cs;$(Shared)/../Client.Wpf/Media/FragmentedMp4Reader.cs;$(Media)/VideoClock.cs" Link="Shared/%(Filename)%(Extension)" />
-    <Compile Include="$(Shared)/DesktopChannelStream.cs;$(Shared)/BrowserBandwidth.cs;$(Shared)/InputTiming.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/../Client.Wpf/Media/FragmentedMp4Reader.cs;$(Media)/VideoClock.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/BrowserBandwidth.cs;$(Shared)/InputTiming.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="$(Plugin)/RemoteMessages.cs;$(Plugin)/RemoteAccessPolicy.cs;$(Plugin)/FileTransferSession.cs;$(Plugin)/AnnotationRooms.cs" Link="Protocol/%(Filename)%(Extension)" />
     <Compile Include="$(Plugin)/../../src/Plugin.Sdk/IHostAuthenticationSettings.cs" Link="Protocol/IHostAuthenticationSettings.cs" />
     <Compile Include="$(Plugin)/SessionSecurity.cs;$(Plugin)/WindowsSessionSecurity.cs;$(Plugin)/RemoteFeatures.cs;$(Plugin)/ShortcutCatalog.cs" Link="Protocol/%(Filename)%(Extension)" />

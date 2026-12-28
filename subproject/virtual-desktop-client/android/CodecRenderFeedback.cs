@@ -30,17 +30,35 @@ internal sealed class CodecRenderFeedback
 #if VD_TEST_PROFILE
     internal string Diagnosis=>current?.Diagnosis??"0 0 0 0";
 #endif
-    private global::Android.OS.Handler? mainHandler;
+    private global::Android.OS.HandlerThread? thread;
+    private global::Android.OS.Handler? handler;
+
+    private void StopHandler()
+    {
+        // 先让消息队列安全退出。已被投递的消息属于旧代，只能访问已失效的统计对象。
+        try { thread?.QuitSafely(); }
+        finally
+        {
+            handler?.Dispose();
+            thread?.Dispose();
+            handler = null;
+            thread = null;
+        }
+    }
+
     internal void Start(MediaCodec codec)
     {
         var observer=new Listener(history,history.Reset());
         try{
-            // 在非 Looper 解码线程注册时明确指定主线程队列，回调中只做定长计数。
-            mainHandler=new global::Android.OS.Handler(global::Android.OS.Looper.MainLooper!);
-            codec.SetOnFrameRenderedListener(observer,mainHandler);
+            // 真实解码器每秒可能回调数十次。使用对应解码器的私有 Looper，
+            // 避免主线程在触控、窗口切换与 JNI 渲染统计之间来回切换。
+            thread = new global::Android.OS.HandlerThread("VDRenderFeedback");
+            thread.Start();
+            handler = new global::Android.OS.Handler(thread.Looper ?? throw new InvalidOperationException("渲染统计线程不可用"));
+            codec.SetOnFrameRenderedListener(observer, handler);
             current=observer;
         }catch(Exception){
-            mainHandler?.Dispose();mainHandler=null;
+            StopHandler();
             history.Reset();
             global::Android.Util.Log.Warn("VDClient","当前解码器未提供渲染回报");
         }
@@ -50,7 +68,7 @@ internal sealed class CodecRenderFeedback
         if(current==null)return;
         history.Reset();current=null;
         try{codec?.SetOnFrameRenderedListener(null,null);}catch(Exception){}
-        finally{mainHandler?.Dispose();mainHandler=null;}
+        finally{StopHandler();}
     }
     internal RenderReading Read()=>history.Read(Java.Lang.JavaSystem.NanoTime());
 }

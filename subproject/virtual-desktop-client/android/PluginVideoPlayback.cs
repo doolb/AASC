@@ -43,13 +43,6 @@ internal sealed class PluginVideoPlayback : IAsyncDisposable
         try {if(bytes.Length>0)startup.Data();reader.Feed(bytes.Span);}
         catch(Exception error){NotifyFailure(error);}
     }
-    public void FeedSample(EncodedVideoSample sample)
-    {
-        if(stop.IsCancellationRequested||Volatile.Read(ref notified)!=0)return;
-        // 网络线程只提交完整样本，MediaCodec 仍由播放线程独占。
-        try {startup.Data();queue.Add(sample);}
-        catch(Exception error){NotifyFailure(error);}
-    }
     private void NotifyFailure(Exception error)
     {
         if(!stop.IsCancellationRequested&&Interlocked.Exchange(ref notified,1)==0)failed(error);

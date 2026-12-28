@@ -13,10 +13,10 @@ using static Aasc.Streamer.BrowserMedia.OriginalWebSocket;
 namespace Aasc.Streamer.BrowserMedia;
 
 /// <summary>只转发原协议协商的内网双向 TLS 入口；客户端和宿主媒体通过 WebRTC 直连。</summary>
-internal static class OriginalTlsGateway
+public static class OriginalTlsGateway
 {
     private static readonly UTF8Encoding Utf8=new(false,true);
-    public static async Task<int> Run(string[] args)
+    public static async Task<int> Run(string[] args, CancellationToken serverStop = default, Action? ready = null, Action<Exception>? failure = null)
     {
         if(args.Length is not (9 or 11 or 12) || !IPAddress.TryParse(args[1],out var address) || !IsLocal(address) || !int.TryParse(args[2],out int port) || port<1024 || port>65535 || !int.TryParse(args[3],out int pluginPort) || pluginPort<1024 || pluginPort>65535)return 2;
         if(!Path.IsPathFullyQualified(args[4]) || !Path.IsPathFullyQualified(args[5]) || !Path.IsPathFullyQualified(args[7]))return 2;
@@ -32,8 +32,10 @@ internal static class OriginalTlsGateway
         }
         string allowedOrigin=args[8];
         if(allowedOrigin!="-" && (!Uri.TryCreate(allowedOrigin,UriKind.Absolute,out var origin) || origin.Scheme!="https" || origin.GetLeftPart(UriPartial.Authority)!=allowedOrigin))return 2;
-        using var stop=new CancellationTokenSource();
-        ConsoleCancelEventHandler handler=(_,eventArgs)=>{eventArgs.Cancel=true;stop.Cancel();};Console.CancelKeyPress+=handler;
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(serverStop);
+        // 被 WPF 直接托管时沿用进程的取消令牌，控制台处理器仅供独立命令行使用。
+        ConsoleCancelEventHandler handler=(_,eventArgs)=>{eventArgs.Cancel=true;stop.Cancel();};
+        if(!serverStop.CanBeCanceled)Console.CancelKeyPress+=handler;
         try {
             using var grants=args.Length>=11?OriginalConnectionGrant.Load(args[9],args[10]):null;
             string password=ReadSecret(args[5],4096);string token=ReadSecret(args[7],65536);
@@ -41,7 +43,8 @@ internal static class OriginalTlsGateway
             using var serverCert=X509CertificateLoader.LoadPkcs12FromFile(args[4],password,VirtualDesktopClient.Shared.RelayDirectoryClient.TlsKeyStorageFlags);
             if(!serverCert.HasPrivateKey || serverCert.NotBefore.ToUniversalTime()>DateTime.UtcNow || serverCert.NotAfter.ToUniversalTime()<DateTime.UtcNow)return 2;
             var listener=new TcpListener(address,port);listener.Start(4);
-            Console.WriteLine("{\"type\":\"gateway.listening\"}");
+            if(ready==null)Console.WriteLine("{\"type\":\"gateway.listening\"}");
+            else ready();
             // 允许至多 2 路并发网关会话（例如 1 路常规原协议音画会话 + 1 路独立轻量仅端口转发会话）；媒体租约仍由插件严格单会话独占。
             using var sessionSlots=new SemaphoreSlim(2,2);
             var activeTasks=new List<Task>();
@@ -51,14 +54,14 @@ internal static class OriginalTlsGateway
                     var client=await listener.AcceptTcpClientAsync(stop.Token);
                     if(client.Client.RemoteEndPoint is not IPEndPoint remoteEndpoint || !IsLocal(remoteEndpoint.Address)){client.Dispose();continue;}
                     if(!sessionSlots.Wait(0)){client.Dispose();continue;}
-                    var task=Task.Run(async()=>{try{await Serve(client,address,port,pluginPort,serverCert,pins,allowRelayAuthorized,token,allowedOrigin,grants,args.Length==12?args[11]:null,args.Length>=11?args[10]:"",stop.Token);}catch(Exception){}finally{client.Dispose();sessionSlots.Release();}});
+                    var task=Task.Run(async()=>{try{await Serve(client,address,port,pluginPort,serverCert,pins,allowRelayAuthorized,token,allowedOrigin,grants,args.Length==12?args[11]:null,args.Length>=11?args[10]:"",stop.Token);}catch(Exception error)when(!stop.IsCancellationRequested){failure?.Invoke(error);}catch(Exception)when(stop.IsCancellationRequested){}finally{client.Dispose();sessionSlots.Release();}});
                     lock(activeGate){activeTasks.RemoveAll(t=>t.IsCompleted);activeTasks.Add(task);}
                 }
             } finally {stop.Cancel();listener.Stop();Task[] pending;lock(activeGate)pending=activeTasks.ToArray();if(pending.Length>0)try{await Task.WhenAll(pending);}catch(Exception){}}
             return 0;
         } catch(OperationCanceledException)when(stop.IsCancellationRequested){return 0;}
         catch(Exception error){Console.Error.WriteLine("原协议信令网关启动失败："+error.GetType().Name);return 1;}
-        finally {Console.CancelKeyPress-=handler;}
+        finally {if(!serverStop.CanBeCanceled)Console.CancelKeyPress-=handler;}
     }
 
     private static async Task Serve(TcpClient client,IPAddress address,int port,int pluginPort,X509Certificate2 serverCert,byte[][] pins,bool allowRelayAuthorized,string token,string allowedOrigin,OriginalConnectionGrant? grants,string? watchFile,string host,CancellationToken serverStop)

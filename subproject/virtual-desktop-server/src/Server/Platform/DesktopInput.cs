@@ -74,9 +74,16 @@ internal abstract class DesktopInput(DesktopScreen screen) : IDisposable
         foreach (int code in keys) try { Key(code, false); } catch (Exception) { released = false; }
         keys.Clear();
         buttons.Clear();
-        try { gamepad?.Dispose(); } catch (Exception) { released = false; }
+        return ReleaseGamepad() && released;
+    }
+
+    // 原协议可以独立结束手柄仿真。此时仍在按下的键鼠须由后续输入帧或断开流程松开。
+    internal bool ReleaseGamepad()
+    {
+        GamepadDevice? previous = gamepad;
         gamepad = null;
-        return released;
+        try { previous?.Dispose(); return true; }
+        catch (Exception) { return false; }
     }
     public void Dispose() { Release(); Close(); }
 }

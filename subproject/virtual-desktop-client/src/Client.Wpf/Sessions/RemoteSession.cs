@@ -31,11 +31,6 @@ internal abstract class RemoteSession : IAsyncDisposable
 internal sealed class PluginRemoteSession : RemoteSession
 {
     private readonly PluginSessionClient client=new();
-    private readonly DesktopRoutePlan? desktop;
-    private readonly bool attachForward;
-    internal bool Standalone => desktop != null;
-    internal OriginalTunnelClient? DesktopTunnel => client.DesktopTunnel;
-    internal DesktopRoutePlan? DesktopSwitch => client.DesktopSwitch;
     internal FileTransferClient? Files=>client.Files;
     private RtcVideoReceiver? rtc;
     private readonly MediaRouteClient routes;
@@ -43,27 +38,20 @@ internal sealed class PluginRemoteSession : RemoteSession
     private CancellationTokenSource? starting;
     internal string Route {get;set;}="direct";
     internal string MediaFamily=>rtc?.RemoteFamily??"";
-    internal string ActiveRoute=>DesktopTunnel?.PathLabel??rtc?.PathLabel??"未知";
-    internal string ControlPath=>Standalone?"Desktop DataChannel":ActualTransport=="webrtc"&&rtc?.ControlChannelOpen==true?"UDP DataChannel":"WebSocket";
-    internal RtcVideoReading? ReadVideoQuality()=>ActualTransport=="webrtc"?DesktopTunnel?.DesktopMedia?.Quality??rtc?.Health.Read():null;
+    internal string ActiveRoute=>rtc?.PathLabel??"未知";
+    internal string ControlPath=>ActualTransport=="webrtc"&&rtc?.ControlChannelOpen==true?"UDP DataChannel":"WebSocket";
+    internal RtcVideoReading? ReadVideoQuality()=>ActualTransport=="webrtc"?rtc?.Health.Read():null;
     public PluginRemoteSession()=>routes=new MediaRouteClient(client);
-    internal PluginRemoteSession(DesktopRoutePlan request,bool attachForward):this()
-    {
-        desktop=request;
-        this.attachForward=attachForward;
-    }
     private string host="";
     private int pluginPort;
-    public override long BytesReceived => client.BytesReceived+(DesktopTunnel?.DesktopMedia?.Bytes??0)+(rtc==null?0:Interlocked.Read(ref rtc.Bytes));
+    public override long BytesReceived => client.BytesReceived+(rtc==null?0:Interlocked.Read(ref rtc.Bytes));
     public override JsonElement Capabilities => client.Capabilities;
     public override Task ConnectAsync(string address,int port,string credential,bool startVideo=false)
     {
         host=address;pluginPort=port;client.Video=b=>{if(rtc==null)Video?.Invoke(b);};client.Audio=b=>Audio?.Invoke(b);client.Snapshot=b=>Snapshot?.Invoke(b);client.ClipboardImage=b=>ClipboardImage?.Invoke(b);
-        if(Standalone)client.DesktopVideo=sample=>Sample?.Invoke(sample);
         client.Message=m=>{if(routes.Receive(m))return;var receiver=rtc;if(receiver!=null)_=SignalAsync(receiver,m);Message?.Invoke(m);};client.Feedback=(a,b)=>Feedback?.Invoke(a,b);
         client.Status=s=>Status?.Invoke(s);client.Failed=e=>Failed?.Invoke(e);
-        return desktop==null ? client.ConnectAsync(address,port,credential,startVideo)
-            : client.ConnectDesktopRouteAsync(desktop, enableForward:attachForward);
+        return client.ConnectAsync(address,port,credential,startVideo);
     }
     public override Task SendAsync(object message)
     {
@@ -94,11 +82,6 @@ internal sealed class PluginRemoteSession : RemoteSession
         starting=attempt;
         try{
             if(rtc!=null)throw new InvalidOperationException("请先停止当前视频");
-            if(Standalone){
-                await client.StartDesktopVideoAsync(transport=="webrtc",audio,source:source);
-                ActualTransport=transport;
-                return;
-            }
             if(transport!="webrtc"){await base.StartMediaAsync(transport,source);return;}
             var modes=routes.Modes(Route);
             foreach(string mode in modes){

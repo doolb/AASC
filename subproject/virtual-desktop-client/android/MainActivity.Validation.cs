@@ -181,7 +181,8 @@ internal sealed partial class DirectSession
 
     internal string LanStats()
     {
-        lock(gate){
+        lock(gate)
+        lock(audioGate){
             if(disposed||!LanTest||channels.Count!=4||input==null)throw new IOException();
             // 只在会话末端查询当前音频连接，不轮询其他连接。统计不支持时保留未知。
             string tcp=AudioLoopback.ReceivedBytes(lanAudioChannel)?.ToString()??"na";

@@ -106,6 +106,7 @@ namespace Aasc.Streamer.Plugin.Sdk
         public bool ClipboardImage { get; set; }
         public bool TextInput { get; set; }
         public string ListenAddress { get; set; } = "127.0.0.1";
+        public bool UseReservedLoopbackPrefix { get; set; }
         public int ManagementPort { get; set; } = 38890;
         public string? UnavailableReason { get; set; }
     }

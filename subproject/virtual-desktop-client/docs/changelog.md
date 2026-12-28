@@ -1,5 +1,13 @@
 # 变更记录
 
+### 统一原协议客户端
+
+- ✅ [2026-12-28] WPF 与 Android 统一原协议入口，保留插件、聚合视频、Relay 与仅转发
+  - 删除旧桌面的界面、会话、Desktop DataChannel、RTP 接收、配置和专用测试。旧服务端所需代码及兼容性用例归回 virtual-desktop-server。新增 `test:unified-entry`，核对 264 份文件和保留入口。
+  - DiscoverySmoke 支持同机发现，DirectRemoteSession 保持加密对象到连接释放。WPF 交叉编译、独立窗口输入和 Windows 对 Linux 四次 30 秒直连均通过。详细收帧、显示数和延迟见[实测记录](self-test.md#unified-20261228)。
+  - Android 0.7 新增 Gradle 调度、签名包资源校验和长连探针。DirectSession 隔离音频锁与解码回调，复用缓冲，按真实写入量预填音轨。采用常规 Mono 非并发回收，保留显式 CoreCLR 对照构建。
+  - 同签名 Release 安装到 SM_N9500，首连与重连各采样 330 秒，收到 16732 和 17860 帧，键鼠和手柄注入成功，音频每轮 801 个非静音块、零欠载和零跳写。新版 WPF 在 Windows 隔离插件路径复验通过。
+
 ### 原协议实时画质双端发布
 
 - ✅ [2026-12-28] WPF 84420d73801b 和 Android 0.6（versionCode 6）已发布到公网、arch0 备份和 build/virtual-desktop 下载目录。同步 NativeWpf/client、AndroidClient/virtual-desktop-client-v6.apk、package.json、完整 ZIP/APK、增量对象、windows-update.json、android-update.json 和旧客户端 manifest.json。Android 本次通过构建参数指定版本，后续发布请使用大于 6 的 versionCode。

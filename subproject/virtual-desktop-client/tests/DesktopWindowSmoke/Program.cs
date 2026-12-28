@@ -51,7 +51,7 @@ internal static partial class WindowSmoke
                 Console.WriteLine(window.IsVisible ? "WPF window visible" : "WPF controls only");
                 await TestAsync(window);
                 window.Close();
-                Console.WriteLine($"WPF 独立桌面实际窗口检查通过 {checks}");
+                Console.WriteLine($"WPF 统一入口与插件窗口检查通过 {checks}");
                 app.Shutdown(0);
             }
             catch (Exception error)
@@ -79,8 +79,12 @@ internal static partial class WindowSmoke
         Type page = pages.GetType().GetProperty("Current", Access)!.PropertyType;
         void Select(string name) => Invoke(window, "SelectPage", Enum.Parse(page, name));
         bool Visible(string name) => Control(name).Visibility == Visibility.Visible;
+        string[] modes = Widget<ComboBox>("ConnectionMode").Items.Cast<ComboBoxItem>()
+            .Select(item => (string)item.Content).ToArray();
+        Check(modes.SequenceEqual(new[] { "插件连接", "原协议直连", "原协议 UDP 聚合" }), "入口清单与顺序");
         Select("Forward");
-        Check(Buttons(window).Any(button => AutomationProperties.GetAutomationId(button) == "lanStandaloneDesktop"), "LAN 卡片入口");
+        Check(Visible("LanForwardConnect") && (string)Widget<Button>("LanForwardConnect").Content == "连接局域网转发",
+            "LAN 只提供获授权的转发");
         string pin = new('1', 64);
         string fixture = JsonSerializer.Serialize(new[] { new { Id = pin, Name = "测试主机", Role = "host", Online = true,
             ReverseOnline = true, Gateway = new { Name = "gateway.local", Port = 38961, Fingerprint = pin } } });
@@ -91,50 +95,42 @@ internal static partial class WindowSmoke
         ListBox list = Widget<ListBox>("PublicHostsList");
         Check(list.Items.Count == 1, "公网设备卡片");
         string[] actions = Buttons((DependencyObject)list.Items[0]).Select(AutomationProperties.GetAutomationId).ToArray();
-        foreach (string action in new[] { "publicConnectHost", "publicStandaloneDesktop", "publicForwardOnly" })
-            Check(actions.Contains(action), "公网入口 " + action);
+        Check(actions.Where(id => !string.IsNullOrEmpty(id)).Order()
+            .SequenceEqual(new[] { "publicConnectHost", "publicForwardOnly", "publicRemoveHost" }.Order()), "公网设备操作清单");
 
-        object store = New("Shared.RelayAccountStore", Path.Combine(Path.GetTempPath(), "unused-vd-identity"));
-        object settings = New("Shared.TunnelSettings", new Uri("wss://127.0.0.1:38961/original"), pin, null!, "", "", "", false);
-        object request = New("Shared.ForwardOnlyRequest", settings, store, pin, false);
-        object path = New("Shared.DesktopRoutePlan", request, "测试主机", Enum.Parse(Client.GetType("VirtualDesktopClient.Shared.DesktopPath", true)!, "Automatic"));
+        // 以真实插件会话接收权限变化，避免把界面是否可用硬编码到来源页。
         foreach (string origin in new[] { "Public", "Forward" })
         {
             Select(origin);
             Select("Workspace");
-            object viewer = New("Sessions.PluginRemoteSession", path, false);
+            object viewer = New("Sessions.PluginRemoteSession");
             Field(window, "session").SetValue(window, viewer);
             object client = Get(viewer, "client");
-            void Notify(bool input, bool display, bool realtime)
+            void Notify(bool input)
             {
                 JsonElement caps = JsonSerializer.SerializeToElement(new
                 {
-                    type = "session.ready", protocol = 2, desktop = true, input, textInput = input, video = true,
-                    webrtc = realtime, monitor = 0, access = display ? new[] { "media", "input", "display" } : new[] { "media" },
-                    screens = new[] { new { index = 0, width = 1920, height = 1080, primary = true },
-                        new { index = 1, width = 1024, height = 768, primary = false } }
+                    type = "session.ready", protocol = 2, input, textInput = input, video = true,
+                    webrtc = true, audio = true, access = input ? new[] { "media", "input" } : new[] { "media" }
                 });
                 client.GetType().GetProperty("Capabilities", Access)!.SetValue(client, caps);
                 Invoke(window, "OnMessage", caps);
                 window.UpdateLayout();
             }
-            Notify(false, false, false);
-            Check(!Control("InputToggle").IsEnabled && !Visible("desktopPanel") && !Control("TransportChoice").IsEnabled, "只读与旧传输");
-            Check(!Visible("EncodingSource") && !Visible("NativeEncoderFields") && !Visible("TunnelRoute"), "独立桌面隐藏不支持的选项");
-            Notify(true, true, true);
-            Check(Control("InputToggle").IsEnabled && Visible("desktopPanel") && Control("TransportChoice").IsEnabled, "授权与实时媒体");
+            Notify(false);
+            Check(!Control("InputToggle").IsEnabled && !Control("GamepadTools").IsEnabled, "只读禁止输入");
+            Check(Control("AudioEnabled").IsEnabled && Control("VideoStartButton").IsEnabled, "只读可用音视频");
+            Notify(true);
+            Check(Control("InputToggle").IsEnabled && Control("GamepadTools").IsEnabled, "插件获授权后允许输入");
+            Check(Visible("EncodingSource") && Visible("NativeEncoderFields") && Widget<ComboBox>("TransportChoice").Items.Count == 3,
+                "可用的插件编码与传输选择");
             if (origin == "Public" && Environment.GetEnvironmentVariable("VD_ISOLATED_POINTER_TEST") == "1")
                 await CheckPointerAsync(window, client);
-            ComboBox screens = Widget<ComboBox>("desktopPicker");
-            Check(screens.Items.Count == 2 && screens.SelectedIndex == 0, "显示器列表");
-            Invoke(window, "OnMessage", JsonSerializer.SerializeToElement(new
-            {
-                type = "config.current", scope = "desktop.monitor", data = "{\"monitor\":1}"
-            }));
-            Check(screens.SelectedIndex == 1, "切屏广播");
+            Notify(false);
+            Check(!Control("InputToggle").IsEnabled && !(bool)Get(window, "inputEnabled"), "撤权即时停止输入");
             await (Task)Invoke(window, "DisconnectAsync", "已断开连接", false)!;
             Check(Visible(origin == "Public" ? "PublicRelayPanel" : "ForwardPanel") && !Visible("WorkspacePanel"), "断开返回 " + origin);
-            Check(!Visible("desktopPanel") && Visible("EncodingSource") && Visible("NativeEncoderFields"), "恢复旧插件控件");
+            Check(!Control("VideoStartButton").IsEnabled && !Control("AudioEnabled").IsEnabled, "断开后禁用媒体操作");
         }
     }
 }

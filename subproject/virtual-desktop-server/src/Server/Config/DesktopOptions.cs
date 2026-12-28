@@ -3,7 +3,7 @@ using VirtualDesktop.Server.Platform;
 namespace VirtualDesktop.Server.Config;
 
 /// <summary>桌面权限只能由本机管理员配置。允许转发与允许控制屏幕是两份独立的名单。</summary>
-internal sealed record DesktopOptions
+internal sealed partial record DesktopOptions
 {
     public bool Enabled { get; init; }
     public bool RequireConsent { get; init; }
@@ -12,18 +12,10 @@ internal sealed record DesktopOptions
     public string VirtualOutput { get; init; } = "";
     public string[] AllowedControllerPins { get; init; } = [];
     public string[] Scopes { get; init; } = ["media", "input"];
-    public string Ffmpeg { get; init; } = "";
-    public string Encoder { get; init; } = "libx264";
     public int Monitor { get; init; }
-    public int Fps { get; init; } = 30;
-    public int BitrateKbps { get; init; } = 6000;
-    public int MaxWidth { get; init; } = 1920;
     public bool Audio { get; init; } = true;
     internal static readonly string[] KnownScopes = ["media", "input", "input.touch", "clipboard", "telemetry",
         "display", "settings", "power", "files.read", "files.write", "apps", "wake", "annotate", "workstation.lock", "audio.mute"];
-
-    internal string EncoderPath => Ffmpeg != "" ? Ffmpeg : OperatingSystem.IsWindows()
-        ? Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe") : "/usr/bin/ffmpeg";
 
     internal DesktopOptions Configure(Arguments args) => this with
     {

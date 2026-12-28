@@ -346,7 +346,7 @@ public sealed partial class MainActivity : Activity
                     if (!ReferenceEquals(session, current)) return;
                     if (current.TunnelPluginAvailable) _ = ConnectTunnelAuxiliaryPluginAsync(current);
                     // 统一入口保留了原有转发时，不能在另一台电脑上复用同一组监听端口。
-                    bool dedicated = fromUnified && Intent?.GetBooleanExtra("standaloneForward", false) == true;
+                    bool dedicated = fromUnified && Intent?.GetBooleanExtra("dedicatedForward", false) == true;
                     if (!dedicated && current.PortForwardAvailable && current.PortForward != null)
                     {
                         var rules = new PortForwardStore(System.IO.Path.Combine(FilesDir!.AbsolutePath, "port-forwards.json")).Load();

@@ -38,8 +38,6 @@
     <Compile Include="../Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
-    <Compile Include="../Shared/DesktopChannelStream.cs;../Shared/DesktopConnection.cs;../Shared/DesktopDisplays.cs" Link="%(Filename)%(Extension)" />
-    <Compile Include="../Shared/DesktopRtpTracks.cs;../Shared/DesktopRtpReceiver.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
     <Compile Include="../Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
     <Compile Include="../Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />

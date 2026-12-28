@@ -31,7 +31,7 @@ internal static partial class Suite
         {
             if (service.IsCompleted) await service;
             DesktopProbe probe = new();
-            await using (PluginSessionClient session = probe.Session)
+            await using (LegacyDesktopClient session = probe.Session)
             {
                 DesktopDisplays screens = new();
                 SessionDisplayClient display = new(session.SendAsync, () => { });
@@ -47,7 +47,7 @@ internal static partial class Suite
                 Check(await display.ExecuteAsync("add", 800, 600), "创建临时屏 " + display.Note);
                 Check(DesktopScreen.List() is [{ Left: 0, Width: 800 }, { Left: 800, Width: 800 }] &&
                     display.Active && screens.CanSelect && screens.Labels.Length == 2, "副屏列表刷新");
-                await using (PluginSessionClient other = new())
+                await using (LegacyDesktopClient other = new())
                 {
                     bool rejected = false;
                     try { await other.ConnectDesktopAsync(request, cancel); }

@@ -11,7 +11,7 @@ internal static partial class Suite
 {
     private static async Task DesktopRtpAsync(DesktopProbe probe, bool audio, CancellationToken cancel)
     {
-        PluginSessionClient session = probe.Session;
+        LegacyDesktopClient session = probe.Session;
         Check(ClientUi.Capability(session.Capabilities, "webrtc") &&
             session.DesktopTunnel?.DesktopMedia != null, "独立实时媒体已协商");
         await session.StopMediaAsync();

@@ -57,7 +57,7 @@ internal static partial class Suite
         }
         async Task DeniedAsync(bool online)
         {
-            await using PluginSessionClient session = new();
+            await using LegacyDesktopClient session = new();
             Task start = session.ConnectDesktopAsync(first, cancel);
             if (online) await CommandAsync("deny");
             try { await start; }

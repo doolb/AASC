@@ -26,7 +26,6 @@ if (!turnAdmin.CanUseTurn || (turnAdmin with { IsAdmin=false, Role="user" }).Can
 if(args.Length==0 || args.SequenceEqual(new[]{"--navigation"})){
     NavigationChecks.Run();
     SmallWindowChecks.Run();
-    await DesktopScreenChecks.RunAsync();
     if(args.Length!=0)return;
 }
 

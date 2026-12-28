@@ -23,6 +23,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly HashSet<WebSocket> connections = new HashSet<WebSocket>();
         private readonly HashSet<Task> workers = new HashSet<Task>();
         private HttpListener? listener;
+        private bool reservedLoopback;
+        private int managementPort;
         private HttpListener? tunnelPluginListener;
         private Task? tunnelPluginAccept;
         private int tunnelPluginPort;
@@ -86,7 +88,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if (!IPAddress.TryParse(capabilities.ListenAddress, out IPAddress? address)) throw new InvalidDataException("插件要求宿主显式 IP 地址");
             if(!string.IsNullOrEmpty(context.PackageDirectory))PackageFirewall.Ensure(context.PackageVersion,config.BrowserMediaPath,address!.ToString());
             listener = new HttpListener();
-            foreach (string prefix in ListenerAddress.HttpPrefixes(capabilities.ListenAddress, config.Port))
+            reservedLoopback = capabilities.UseReservedLoopbackPrefix;
+            managementPort = capabilities.ManagementPort;
+            if (reservedLoopback && capabilities.ListenAddress != "127.0.0.1")
+                throw new InvalidDataException("保留 URL 只能用于回环");
+            foreach (string prefix in ListenerAddress.HttpPrefixes(reservedLoopback ? "0.0.0.0" : capabilities.ListenAddress, config.Port))
                 listener.Prefixes.Add(prefix);
             stop = new CancellationTokenSource();
             try {
@@ -175,6 +181,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 HttpListenerContext context;
                 try { context = await listener!.GetContextAsync().ConfigureAwait(false); }
                 catch (Exception) when (stop.IsCancellationRequested) { break; }
+                // 强通配是 HTTP.sys 保留项的注册形式。即使带有效令牌也不可经 LAN 在此入口升级。
+                if (reservedLoopback && !LoopbackAccessPolicy.IsAllowed(context.Request, managementPort))
+                {
+                    context.Response.StatusCode = 403;
+                    context.Response.Close();
+                    continue;
+                }
                 lock (gate)
                 {
                     workers.RemoveWhere(task => task.IsCompleted);
@@ -999,7 +1012,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
 
         private bool NativeVideoAvailable => File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory);
-        private bool VideoAvailable => (host as IHostDesktopVideoServices)?.DesktopVideoAvailable==true || NativeVideoAvailable;
+        private bool VideoAvailable => (host as IHostPlatformVideoServices)?.PlatformVideoAvailable == true ||
+            (host as IHostDesktopVideoServices)?.DesktopVideoAvailable==true || NativeVideoAvailable;
         private string? HandleTablet(IHostMediaSession session,IMediaSource? source,string? stream,
             RemoteAccess access,AssistedPeer participant,RemoteRequest request)
         {
@@ -1020,6 +1034,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             source=OptionStore.NormalizeSource(source);
             IHostDesktopVideoServices? desktop=host as IHostDesktopVideoServices;
+            // 统一宿主直接把平台编码帧交给插件，避免原厂辅助进程争用已在服务的四个端口。
+            if (source != "compute" && desktop != null && host is IHostPlatformVideoServices platform && platform.PlatformVideoAvailable)
+                return new DirectVideoBridge(desktop, session, rtc, host.GetCapabilities().Audio, options!.Read(), platform);
             if(source!="native" && desktop?.DesktopVideoAvailable==true) return new DirectVideoBridge(desktop,session,rtc,host!.GetCapabilities().Audio,options!.Read());
             if(source=="compute")throw new NotSupportedException("compute_unavailable");
             return new NativeVideoBridge(host!.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);

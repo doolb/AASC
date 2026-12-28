@@ -9,12 +9,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Server/VirtualDesktop.Server.csproj" />
-    <Compile Include="$(Shared)/DesktopRtpReceiver.cs;$(Shared)/../Client.Wpf/Media/H264Dimensions.cs;$(Shared)/../Client.Wpf/Media/AnnexB.cs;$(Shared)/../Client.Wpf/Media/RtcVideoHealth.cs" Link="Shared/%(Filename)%(Extension)" />
-    <Compile Include="$(Shared)/DesktopDisplays.cs;$(Shared)/TabletInput.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/../Client.Wpf/Media/H264Dimensions.cs;$(Shared)/../Client.Wpf/Media/AnnexB.cs;$(Shared)/../Client.Wpf/Media/RtcVideoHealth.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/TabletInput.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="$(Shared)/SessionDisplayClient.cs" Link="Shared/SessionDisplayClient.cs" />
     <Compile Include="$(Shared)/MobileShareLink.cs" Link="Shared/MobileShareLink.cs" />
     <Compile Include="$(Shared)/ClientUi.cs;$(Shared)/MediaRelayInfo.cs" Link="Shared/%(Filename)%(Extension)" />
-    <Compile Include="$(Shared)/DesktopConnection.cs;$(Shared)/PluginSessionClient.cs;$(Shared)/FileTransferClient.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Shared)/PluginSessionClient.cs;$(Shared)/FileTransferClient.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="$(Shared)/OriginalTunnelClient.cs;$(Shared)/RelayWebSocketStream.cs;$(Shared)/PortForwardManager.cs;$(Shared)/PortForwardStore.cs;$(Shared)/TunnelSettings.cs;$(Shared)/ForwardOnlyConnection.cs" Link="Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

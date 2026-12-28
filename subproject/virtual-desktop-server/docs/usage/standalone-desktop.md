@@ -1,5 +1,7 @@
 # 独立桌面快速入门
 
+以下画面与控制步骤适用于与 789d2b3b 配套的旧版客户端。新版 WPF 与 Android 使用[统一原协议宿主](../../../virtual-desktop-streamer-rebuild/docs/usage.md)，继续支持 vd-server 的端口转发。旧版兼容性检查保留在 ServerTests。
+
 Linux 需要图形用户已登录本机 X11。Windows 需要普通用户登录桌面。在该用户的终端中运行宿主，不要以 root、系统服务或管理员身份运行。无头转发保持可用，默认不提供桌面。
 
 ## 运行前检查

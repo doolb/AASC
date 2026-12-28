@@ -14,6 +14,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     {
         private readonly IHostDesktopVideoServices provider;
         private readonly IHostMediaSession media;
+        private readonly IHostPlatformVideoServices? platform;
+        // 全帧内编码可直接替换待发帧，平台 H264 不能跳过参考帧。以单槽背压保证解码顺序。
+        private readonly SemaphoreSlim writable = new SemaphoreSlim(1,1);
         private readonly bool rtc, audioAvailable;
         private readonly DesktopVideoConfiguration encoding;
         private readonly string resolution;
@@ -29,11 +32,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private volatile bool active;
         private double captureGapMax,readMax,sendMax;
         public bool Active => active;
-        public string Source => "compute";
+        public string Source => platform == null ? "compute" : "native";
         public Task Completion => output ?? Task.CompletedTask;
-        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable,RemoteOptions? options=null)
+        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable,RemoteOptions? options=null,IHostPlatformVideoServices? platform=null)
         {
-            this.provider=provider;this.media=media;this.rtc=rtc;this.audioAvailable=audioAvailable;
+            this.provider=provider;this.platform=platform;this.media=media;this.rtc=rtc;this.audioAvailable=audioAvailable;
             options=options??new RemoteOptions();resolution=options.EncodingResolution;
             encoding=OptionStore.Resolution(resolution,options.MaxWidth,options.MaxHeight);
         }
@@ -45,7 +48,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 stop=CancellationTokenSource.CreateLinkedTokenSource(token); CancellationToken current=stop.Token;
                 VirtualDesktopClient.Shared.BrowserBandwidth profile=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth??"standard");
                 encoding.FrameRate=profile.FrameRate;encoding.TargetBitrate=profile.VideoBitrate;
-                encoder=provider.OpenDesktopVideo(encoding);
+                encoder=platform?.OpenPlatformVideo(encoding) ?? provider.OpenDesktopVideo(encoding);
                 TaskCompletionSource<bool> started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 capture=Task.Factory.StartNew(()=>{
                     Stopwatch clock=Stopwatch.StartNew(); long next=0,lastCapture=0; bool first=true;
@@ -58,7 +61,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 current.WaitHandle.WaitOne(20); continue;
                             }
                             first=false;
+                            if (platform != null) writable.Wait(current);
                             lock(gate) { latest=frame; if(available.CurrentCount==0)available.Release(); }
+                            if (platform != null) continue;
                             next=Math.Max(next+10000000/profile.FrameRate,clock.Elapsed.Ticks);
                             int delay=(int)((next-clock.Elapsed.Ticks)/10000);
                             if(delay>0)current.WaitHandle.WaitOne(delay);
@@ -88,11 +93,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 if(sentMime!=muxer.Mime) {await packet(6,Encoding.UTF8.GetBytes(muxer.Mime)).ConfigureAwait(false);sentMime=muxer.Mime;}
                                 await packet(2,bytes).ConfigureAwait(false);
                             }
+                            if (platform != null) writable.Release();
                             sendMax=Math.Max(sendMax,(Stopwatch.GetTimestamp()-sending)*1000d/Stopwatch.Frequency);
                             active=true;started.TrySetResult(true);
                             if(frame.Timestamp100ns-lastStats>=10000000) {
                                 lastStats=frame.Timestamp100ns;
-                                string stats="{\"source\":\"compute\",\"backend\":\"d3d12-compute\",\"width\":"+frame.Width+",\"height\":"+frame.Height+",\"qp\":"+frame.Qp+",\"actualBitrate\":"+((long)frame.ActualBitrate)+",\"budgetExceeded\":"+(frame.BudgetExceeded?"true":"false")+",\"generation\":"+frame.Generation+",\"cursorComposited\":false}";
+                                string backend = platform == null ? "d3d12-compute" : "ffmpeg";
+                                string stats="{\"source\":\""+Source+"\",\"backend\":\""+backend+"\",\"width\":"+frame.Width+",\"height\":"+frame.Height+",\"qp\":"+frame.Qp+",\"actualBitrate\":"+((long)frame.ActualBitrate)+",\"budgetExceeded\":"+(frame.BudgetExceeded?"true":"false")+",\"generation\":"+frame.Generation+",\"cursorComposited\":"+(platform == null ? "false" : "true")+"}";
                                 stats=stats.Substring(0,stats.Length-1)+",\"encodingResolution\":\""+resolution+"\",\"encodeMilliseconds\":"+frame.EncodeMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
                                 lock(gate)stats=stats.Substring(0,stats.Length-1)+",\"captureGapMaxMs\":"+captureGapMax.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"readMaxMs\":"+readMax.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"sendMaxMs\":"+sendMax.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
                                 await packet(8,Encoding.UTF8.GetBytes(stats)).ConfigureAwait(false);
@@ -121,7 +128,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             try {
                 foreach(Task? task in new[]{capture,audio,output})try{task?.GetAwaiter().GetResult();}catch(Exception){}
                 try { encoder?.Dispose(); } finally { try { if(audioOwned)media.StopAudio(); } finally { media.ReleaseInput(); } }
-            } finally { encoder=null;stop?.Dispose();if(owned){owned=false;MediaLease.Gate.Release();} }
+            } finally { encoder=null;stop?.Dispose();writable.Dispose();available.Dispose();if(owned){owned=false;MediaLease.Gate.Release();} }
         }
     }
 }

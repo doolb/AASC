@@ -70,6 +70,8 @@ namespace Aasc.Streamer.Plugin.Host
         public HostMediaHub(IHostMediaBackend backend, HostConfig config, HostAuthenticationSettings? authentication = null, IHostVirtualMonitorServices? monitors = null)
         { this.backend = backend; tablet = backend is NativeMediaBackend ? new WindowsTabletOutput() : null; this.config = config; this.authentication = authentication; this.monitors = monitors ?? new HostVirtualMonitors(); backend.Revoked += Revoke; }
         internal IHostVirtualMonitorServices Monitors => monitors;
+        internal IHostDesktopVideoServices? DesktopVideo => backend as IHostDesktopVideoServices;
+        internal IHostPlatformVideoServices? PlatformVideo => backend as IHostPlatformVideoServices;
         internal HostAuthenticationState GetAuthenticationState() => authentication?.Read() ?? new HostAuthenticationState();
         internal HostAuthenticationState SetAuthenticationToken(string token) =>
             authentication?.Set(token) ?? throw new NotSupportedException("宿主未提供令牌设置");
@@ -79,6 +81,7 @@ namespace Aasc.Streamer.Plugin.Host
             HostMediaCapabilities result = backend.GetCapabilities();
             result.ListenAddress = config.EffectiveAddress;
             result.ManagementPort = config.EffectivePort;
+            result.UseReservedLoopbackPrefix = config.UseReservedLoopbackPrefix;
             return result;
         }
         internal bool Authenticate(string value) => config.Authenticate(value);
@@ -288,7 +291,7 @@ namespace Aasc.Streamer.Plugin.Host
     }
 
     /// <summary>每个插件独占的主域代理；停用后即使插件仍持有透明代理也不能再创建会话。</summary>
-    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostSessionDisplayServices, IHostDesktopVideoServices, IHostNativeEncoderSettings, IHostPointerModeSettings, IDisposable
+    public sealed class HostPluginMediaServices : MarshalByRefObject, IHostMediaServices, IHostAccountAuthentication, IHostAuthenticationSettings, IHostVirtualMonitorServices, IHostSessionDisplayServices, IHostDesktopVideoServices, IHostPlatformVideoServices, IHostNativeEncoderSettings, IHostPointerModeSettings, IDisposable
     {
         private readonly object gate = new object();
         private readonly HostMediaHub hub;
@@ -328,11 +331,22 @@ namespace Aasc.Streamer.Plugin.Host
             try { return action(); }
             finally { lock(gate) { monitorOperations--; Monitor.PulseAll(gate); } }
         }
-        public bool DesktopVideoAvailable { get { lock(gate) { CheckOpen(); return HostVideoEncoders.DesktopAvailable; } } }
-        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration)
+        public bool DesktopVideoAvailable { get { lock(gate) { CheckOpen(); return hub.DesktopVideo?.DesktopVideoAvailable ?? HostVideoEncoders.DesktopAvailable; } } }
+        public bool PlatformVideoAvailable { get { lock (gate) { CheckOpen(); return hub.PlatformVideo?.PlatformVideoAvailable == true; } } }
+        public IDesktopVideoSession OpenDesktopVideo(DesktopVideoConfiguration configuration) =>
+            OpenVideo(() => hub.DesktopVideo?.OpenDesktopVideo(configuration) ?? HostVideoEncoders.OpenDesktop(configuration));
+        public IDesktopVideoSession OpenPlatformVideo(DesktopVideoConfiguration configuration) =>
+            OpenVideo(() => hub.PlatformVideo?.OpenPlatformVideo(configuration) ?? throw new NotSupportedException("宿主未提供平台采集"));
+        private IDesktopVideoSession OpenVideo(Func<IDesktopVideoSession> open)
         {
-            lock(gate) { CheckOpen(); if(desktops.Count>=4) throw new InvalidOperationException("桌面会话数量已达上限");
-                DesktopLease session=new DesktopLease(this,HostVideoEncoders.OpenDesktop(configuration)); desktops.Add(session); return session; }
+            lock (gate)
+            {
+                CheckOpen();
+                if (desktops.Count >= 4) throw new InvalidOperationException("桌面会话数量已达上限");
+                DesktopLease session = new DesktopLease(this, open());
+                desktops.Add(session);
+                return session;
+            }
         }
         private sealed class DesktopLease : MarshalByRefObject, IDesktopVideoSession
         {

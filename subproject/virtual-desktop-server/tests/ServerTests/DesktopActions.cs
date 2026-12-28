@@ -82,7 +82,7 @@ internal static partial class Suite
         {
             if (service.IsCompleted) await service;
             string old;
-            await using (PluginSessionClient refused = new())
+            await using (LegacyDesktopClient refused = new())
             {
                 Task start = refused.ConnectDesktopAsync(request, cancel);
                 old = await TicketAsync();
@@ -93,7 +93,7 @@ internal static partial class Suite
             }
             await UntilAsync(() => host.Count == 0, cancel);
             DesktopProbe probe = new();
-            await using (PluginSessionClient session = probe.Session)
+            await using (LegacyDesktopClient session = probe.Session)
             {
                 Task start = session.ConnectDesktopAsync(request, cancel);
                 string id = await TicketAsync();
@@ -103,7 +103,7 @@ internal static partial class Suite
                 await start;
                 foreach (string cap in new[] { "workstationLock", "endpointMute", "power", "shortcuts", "assisted" })
                     Check(ClientUi.Capability(session.Capabilities, cap), "缺少授权能力 " + cap);
-                await using (PluginSessionClient second = new())
+                await using (LegacyDesktopClient second = new())
                     await ExpectDeniedAsync(second.ConnectDesktopAsync(request, cancel), "其他协助");
                 await UntilAsync(() => host.Count == 1, cancel);
                 await DesktopShortcutsAsync(probe, actions, cancel);
@@ -128,7 +128,7 @@ internal static partial class Suite
                 Check((await CliAsync(path, ["consent", "list"], cancel)).Trim() == "{}", "已结束的审批不应残留");
             }
             DesktopProbe revoked = new();
-            await using (PluginSessionClient connection = revoked.Session)
+            await using (LegacyDesktopClient connection = revoked.Session)
             {
                 Task start = connection.ConnectDesktopAsync(request, cancel);
                 await CliAsync(path, ["consent", "allow", "--id", await TicketAsync()], cancel);
@@ -142,7 +142,7 @@ internal static partial class Suite
                 await CliAsync(path, ["desktop-trust", "add", "--pin", pin], cancel);
             }
             actions.Muted = true;
-            await using (PluginSessionClient last = new())
+            await using (LegacyDesktopClient last = new())
             {
                 Task start = last.ConnectDesktopAsync(request, cancel);
                 await CliAsync(path, ["consent", "allow", "--id", await TicketAsync()], cancel);
@@ -170,7 +170,7 @@ internal static partial class Suite
 
     private static async Task DesktopShortcutsAsync(DesktopProbe probe, ActionProbe actions, CancellationToken cancel)
     {
-        PluginSessionClient session = probe.Session;
+        LegacyDesktopClient session = probe.Session;
         await session.SendAsync(new { type = "shortcut.list", id = "quick-list" });
         string view = (await probe.ExpectAsync("shortcut.current", "quick-list", cancel)).GetProperty("data").GetString()!;
         JsonElement state = JsonSerializer.Deserialize<JsonElement>(view);

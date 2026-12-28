@@ -1,0 +1,29 @@
+{
+  "name": "aasc-virtual-desktop-streamer-rebuild",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Virtual Desktop Streamer 1.34.19.0 原版 Windows 宿主可重复反编译恢复工程",
+  "scripts": {
+    "build:tools": "dotnet build tools/AssemblyInspector/AssemblyInspector.csproj -c Release && dotnet build tools/DependencyAnalyzer/DependencyAnalyzer.csproj -c Release && dotnet build tools/IlPreprocessor/IlPreprocessor.csproj -c Release && dotnet build tools/BuildErrorAnalyzer/BuildErrorAnalyzer.csproj -c Release && dotnet build tools/SourceRecovery/SourceRecovery.csproj -c Release && dotnet build tools/ResourceRecovery/ResourceRecovery.csproj -c Release && dotnet build tools/CompatibilityTests/CompatibilityTests.csproj -c Release",
+    "inspect": "node scripts/inspect.cjs",
+    "preprocess": "node scripts/preprocess.cjs",
+    "export:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/export.ps1",
+    "restore:deps": "node scripts/restore-dependencies.cjs",
+    "recover:source": "node scripts/recover-source.cjs",
+    "build:streamer": "node scripts/build.cjs",
+    "build:streamer:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1",
+    "analyze:errors": "node scripts/analyze-errors.cjs",
+    "test": "node scripts/test-dependency-folder.cjs && node scripts/test.cjs",
+    "run:isolated:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-isolated.ps1",
+    "extract:core": "node scripts/extract-protocol-core.cjs",
+    "build:core": "dotnet build src/VirtualDesktop.Protocol.Core/VirtualDesktop.Protocol.Core.csproj -c Release -v:minimal",
+    "build:platform": "dotnet build tools/UnifiedHost.Platform -c Release",
+    "build:linux": "dotnet build tools/LinuxUnifiedHost -c Release",
+    "start:linux": "dotnet run --no-build --project tools/LinuxUnifiedHost -c Release --",
+    "test:unified": "dotnet run --project tools/UnifiedHostTests -c Release --",
+    "test:unified:isolated": "sh scripts/test-unified-isolated.sh",
+    "test:core": "dotnet run --project tools/ProtocolCoreTests/ProtocolCoreTests.csproj -c Release",
+    "build:windows": "dotnet build tools/WindowsUnifiedHost -c Release -p:EnableWindowsTargeting=true && dotnet publish ../virtual-desktop-streamer/tools/BrowserMedia -c Release -r win-x64 --self-contained false -o tools/WindowsUnifiedHost/bin/Release/net10.0-windows/win-x64/browser",
+    "run:net10:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-net10-isolated.ps1"
+  }
+}

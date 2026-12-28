@@ -110,16 +110,13 @@ public partial class NativeVideoWindow
     private void OnMessage(JsonElement message)
     {
         try {
-            if(desktopDisplays.Receive(message)||TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
+            if(TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
-                case "desktop.displays" when session is PluginRemoteSession { Standalone: true }:
-                    BindDesktopDisplays(message);break;
                 case "session.pong":ControllerStatus.Text=ClientUi.Controllers(message);break;
                 case "session.ready":
                     securityClient?.Bind(message);displayClient?.Bind(ClientUi.Capability(message,"sessionDisplay"));
                     annotations?.Bind(ClientUi.Capability(message,"annotations"));
                     BindMediaRoute(message);
-                    BindDesktopDisplays(message);
                     ControllerStatus.Text=ClientUi.Controllers(message);
                     AssistanceStatus.Text=ClientUi.Capability(message,"assisted")?"宿主已同意本次协助，结束时请断开":"";
 
@@ -145,7 +142,6 @@ public partial class NativeVideoWindow
                 case "clipboard.image.accepted":ClipboardStatus.Text="图片已同步到宿主剪贴板";break;
                 case "video.stats":EncodingStats.Text=VideoOptionsState.Statistics(message);break;
                 case "config.current":
-                    if(desktopDisplays.CanSelect)RenderDesktopDisplays();
                     if(!videoOptions.Busy)RenderVideoOptions();
                     using(var config=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}")) {
                         if(config.RootElement.TryGetProperty("autoSleep",out var enabled))AutoSleep.IsChecked=enabled.GetBoolean();
@@ -239,8 +235,7 @@ public partial class NativeVideoWindow
         if(session==null||playback!=null||mediaPending||!videoSupported)return;
         if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
         string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
-        string transport=session is PluginRemoteSession { Standalone:true }&&!ClientUi.Capability(session.Capabilities,"webrtc")?"fmp4":
-            session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
+        string transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
         if(pages.Current!=ClientPage.Workspace)return;
         VideoContainer.Visibility=Visibility.Visible;UpdateLayout();
         // 从折叠状态切入工作台时，必须等待顶层窗口完成布局并由 HwndHost 创建有效原生句柄后再初始化 D3D11 交换链。
@@ -270,18 +265,12 @@ public partial class NativeVideoWindow
         if(current is DirectRemoteSession started)started.TraceStage("WPF video.start 已完成");
         player.Startup.Start();
         TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct||auxPluginReady;
-        if(current is PluginRemoteSession {DesktopTunnel:{ } tunnel})
-        {
-            TransportStatus.Text="独立桌面 · "+(transport=="webrtc"?"实时媒体":"fMP4")+" · "+tunnel.PathLabel;
-            RouteNote.Text="画面和控制共用已认证的桌面隧道";
-            ApplyRoute.IsEnabled=false;
-        }
         if(current is DirectRemoteSession direct&&direct.Switchable){
             TunnelRoute.Visibility=Visibility.Visible;
             TunnelRouteNote.Text=direct.TunnelPath;
             SwitchTunnel.Content=direct.ViaTurn?"重连并切回直达":"重连并切至授权中转";
         }
-        if(transport=="webrtc"&&current is PluginRemoteSession {Standalone:false} playing){
+        if(transport=="webrtc"&&current is PluginRemoteSession playing){
             string path=playing.ActiveRoute+(playing.MediaFamily is {Length:>0} family?" · "+family:"");
             TransportStatus.Text+=" · "+path;
             RouteNote.Text="实际媒体路径 "+path+"。断开设备后恢复直达。";
@@ -316,7 +305,7 @@ public partial class NativeVideoWindow
     private void AudioClick(object sender,RoutedEventArgs e)
     {
         if(session==null)return;
-        bool separate=playback==null||session is PluginRemoteSession {Standalone:true};
+        bool separate=playback==null;
         if(AudioEnabled.IsChecked==true){
             StartSound();
             if(separate&&soundOutput!=null)Send(new{type="audio.start"});

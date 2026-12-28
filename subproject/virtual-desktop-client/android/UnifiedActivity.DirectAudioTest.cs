@@ -25,7 +25,8 @@ internal sealed partial class DirectSession
         var result=await AudioLoopback.RunAsync(net,encrypted,140,check,Listen,OnAudio);
         int received=result.Payload;
         check();
-        lock(gate){
+        lock(gate)
+        lock(audioGate){
             int head=audio?.PlaybackHeadPosition??0;
             if(!pcmNotSilent||pcmReceived!=received||pcmWritten<=0||pcmWritten>received||head<=0||head*4L>pcmWritten)
                 throw new InvalidDataException("原协议回环未确认播放");

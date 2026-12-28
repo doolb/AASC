@@ -48,7 +48,7 @@ internal static partial class Suite
         internal readonly FragmentedMp4Reader Reader = new();
         internal readonly ConcurrentQueue<EncodedVideoSample> Realtime = new();
         internal readonly MemoryStream Recording = new();
-        internal readonly PluginSessionClient Session = new();
+        internal readonly LegacyDesktopClient Session = new();
 
         internal DesktopProbe(bool realtime = false)
         {
@@ -145,7 +145,7 @@ internal static partial class Suite
         try
         {
             if (service.IsCompleted) await service;
-            await using (PluginSessionClient denied = new())
+            await using (LegacyDesktopClient denied = new())
             {
                 bool blocked = false;
                 try { await denied.ConnectDesktopAsync(request, cancel); }
@@ -154,7 +154,7 @@ internal static partial class Suite
             }
             Trust(false, true, true);
             DesktopProbe viewer = new();
-            await using (PluginSessionClient session = viewer.Session)
+            await using (LegacyDesktopClient session = viewer.Session)
             {
                 await session.ConnectDesktopAsync(request, cancel);
                 Check(!session.DesktopTunnel!.PortForwardSupported && !ClientUi.Capability(session.Capabilities, "input") &&
@@ -167,7 +167,7 @@ internal static partial class Suite
             Console.WriteLine("通过  D1 仅转发、只读桌面、输入及设置权限隔离");
             Trust(true, true);
             DesktopProbe probe = new(realtime: true);
-            await using PluginSessionClient current = probe.Session;
+            await using LegacyDesktopClient current = probe.Session;
             await current.ConnectDesktopAsync(request, cancel);
             Check(current.DesktopTunnel is { PortForwardSupported: true, DiscoveryPort: 0, PluginPort: 0 }, "共用隧道，无原厂回环代理");
             Check(current.DesktopTunnel is { DesktopTurnSupported: false } && current.DesktopSwitch == null, "LAN 不能切到公网中转");
@@ -202,7 +202,7 @@ internal static partial class Suite
 
     private static async Task DesktopMediaAsync(DesktopProbe probe, PrivateDirectory dir, bool audio, CancellationToken cancel)
     {
-        PluginSessionClient session = probe.Session;
+        LegacyDesktopClient session = probe.Session;
         await session.SendAsync(new { type = "config.set", scope = "desktop.monitor", target = "99", id = "no-display" });
         await probe.ExpectAsync("operation.error", "no-display", cancel);
         await session.SendAsync(new { type = "config.set", scope = "video.resolution", encodingResolution = "360p", id = "res" });
@@ -266,7 +266,7 @@ internal static partial class Suite
 
     private static async Task DesktopClipboardAsync(DesktopProbe probe, CancellationToken cancel)
     {
-        PluginSessionClient session = probe.Session;
+        LegacyDesktopClient session = probe.Session;
         const string sample = "AASC 测试 🌏";
         await session.SendAsync(new { type = "clipboard.set", data = sample, id = "clip" });
         await probe.ExpectAsync("clipboard.accepted", "clip", cancel);
@@ -310,7 +310,7 @@ internal static partial class Suite
 
     private static async Task DesktopInputAsync(DesktopProbe probe, ForwardOnlyRequest request, CancellationToken cancel)
     {
-        PluginSessionClient session = probe.Session;
+        LegacyDesktopClient session = probe.Session;
         await session.SendAsync(new { type = "input.send", kind = "MouseMove", x = 0.25, y = 0.75, id = "move" });
         await probe.ExpectAsync("input.accepted", "move", cancel);
         Check(Pointer() is (200, 449, _), "画面坐标映射");
@@ -318,7 +318,7 @@ internal static partial class Suite
         await probe.ExpectAsync("input.accepted", "down", cancel);
         Check((Pointer().Mask & 1) != 0, "按下 Shift");
         DesktopProbe other = new();
-        await using (PluginSessionClient second = other.Session)
+        await using (LegacyDesktopClient second = other.Session)
         {
             await second.ConnectDesktopAsync(request, cancel);
             await AnnotationChecksAsync(probe, other, cancel);

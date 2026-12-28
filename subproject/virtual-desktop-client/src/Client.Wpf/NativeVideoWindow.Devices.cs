@@ -16,7 +16,7 @@ public partial class NativeVideoWindow
 
     // 两种目录共用标题、状态、地址及操作行。按钮直接绑定当前记录，不依赖行号。
     private Border DirectoryCard(string name,string endpoint,string state,bool ready,string details,
-        Button primary,Button? secondary,Button remove,Button? favorite=null,Button? desktop=null)
+        Button primary,Button? secondary,Button remove,Button? favorite=null)
     {
         StackPanel body=new();
         Border card=new(){Style=(Style)FindResource("PageCard"),Child=body};
@@ -35,7 +35,6 @@ public partial class NativeVideoWindow
         WrapPanel actions=new(){Margin=new Thickness(-4,0,0,0)};
         primary.Style=(Style)FindResource("Primary");
         actions.Children.Add(primary);
-        if(desktop!=null)actions.Children.Add(desktop);
         if(secondary!=null)actions.Children.Add(secondary);
         StackPanel more=new(){Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
         Button toggle=new(){Content="更多"};

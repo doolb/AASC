@@ -35,7 +35,7 @@ internal static partial class Suite
                 meta.Fingerprint, relay.Devices.AbsoluteUri, relay.Pin, id, config.Relay.Stun);
             ForwardOnlyRequest request = new(settings, relay.Profile, relay.ControllerId);
             DesktopProbe readOnly = new();
-            await using (PluginSessionClient session = readOnly.Session)
+            await using (LegacyDesktopClient session = readOnly.Session)
             {
                 await session.ConnectDesktopAsync(request, cancel);
                 Check(session.DesktopSwitch == null, "未允许中转时不能从工作台改为中转");
@@ -51,7 +51,7 @@ internal static partial class Suite
             Console.WriteLine("通过  D7 公网反向配对、只读桌面与本机上限、权限变更终止旧连接");
             await Task.Delay(400, cancel);
             DesktopRoutePlan path = new(request with { AllowTurn = true }, "test");
-            await using (PluginSessionClient blocked = new())
+            await using (LegacyDesktopClient blocked = new())
             {
                 try
                 {
@@ -67,7 +67,7 @@ internal static partial class Suite
             foreach (string expected in new[] { "udp-direct", via, "udp-direct" })
             {
                 int before = await UdpCountAsync();
-                await using (PluginSessionClient change = new())
+                await using (LegacyDesktopClient change = new())
                 {
                     await change.ConnectDesktopRouteAsync(path, cancel);
                     Check(change.DesktopTunnel?.IcePathCode == expected && change.DesktopTunnel.PortForward != null, "实际选用路径 " + expected);
@@ -81,7 +81,7 @@ internal static partial class Suite
             }
             Console.WriteLine("通过  D23 公网工作台同一宿主直达、中转、切回直达和再次中转的实际候选对与授权边界");
             DesktopProbe probe = new(realtime: true);
-            await using PluginSessionClient controlled = probe.Session;
+            await using LegacyDesktopClient controlled = probe.Session;
             int previousAttempts = await UdpCountAsync();
             await controlled.ConnectDesktopRouteAsync(path, cancel);
             Check(controlled.DesktopTunnel is { Relayed: true, PortForward: not null } active && active.IcePathCode == via &&
@@ -101,7 +101,7 @@ internal static partial class Suite
             await UntilAsync(() => (Pointer().Mask & 1) == 0, cancel);
             long elapsed = timer.ElapsedMilliseconds;
             await Task.Delay(400, cancel);
-            await using PluginSessionClient denied = new();
+            await using LegacyDesktopClient denied = new();
             bool rejected = false;
             try { await denied.ConnectDesktopAsync(request, cancel); }
             catch (IOException) { rejected = true; }

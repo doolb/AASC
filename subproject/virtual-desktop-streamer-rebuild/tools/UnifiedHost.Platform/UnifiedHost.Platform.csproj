@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Server>../../../virtual-desktop-server/src/Server</Server>
+    <Client>../../../virtual-desktop-client/src</Client>
+    <Streamer>../../../virtual-desktop-streamer</Streamer>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/VirtualDesktop.Protocol.Core/VirtualDesktop.Protocol.Core.csproj" />
+    <ProjectReference Include="$(Streamer)/plugins/RemoteGamepad/RemoteGamepad.csproj" />
+    <!-- 只编译真实平台源文件，避免把旧服务端的入口和 WCF 依赖带进原协议宿主。 -->
+    <Compile Include="$(Server)/Config/DesktopOptions.Capture.cs" Link="Platform/DesktopOptions.Capture.cs" />
+    <Compile Include="$(Server)/Platform/LocalProcess.cs;$(Server)/Platform/DesktopScreen.cs;$(Server)/Platform/DesktopCapture.cs;$(Server)/Platform/X11Connection.cs" Link="Platform/%(Filename)%(Extension)" />
+    <Compile Include="$(Server)/Platform/DesktopAudio.cs;$(Server)/Platform/PlaybackConverter.cs;$(Server)/Platform/DesktopInput.cs;$(Server)/Platform/WindowsInput.cs" Link="Platform/%(Filename)%(Extension)" />
+    <Compile Include="$(Server)/Platform/GamepadDevice.cs;$(Server)/Platform/LinuxRumble.cs;$(Server)/Platform/DesktopClipboard.cs;$(Server)/Platform/ClipboardFiles.cs" Link="Platform/%(Filename)%(Extension)" />
+    <Compile Include="$(Client)/Shared/ClipboardImageTransfer.cs;$(Streamer)/src/Plugin.Host/ClipboardImageCodec.cs;$(Client)/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(Client)/Shared/KeyMapping.cs;$(Client)/Shared/PeripheralInput.cs" Link="Shared/%(Filename)%(Extension)" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
+    <InternalsVisibleTo Include="UnifiedHostTests" />
+  </ItemGroup>
+</Project>

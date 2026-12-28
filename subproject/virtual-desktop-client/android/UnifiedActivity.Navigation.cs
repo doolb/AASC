@@ -125,7 +125,7 @@ public sealed partial class UnifiedActivity
     private void OpenPlayer(Intent intent)
     {
         intent.PutExtra("fromUnified", true);
-        intent.PutExtra("standaloneForward", forwardPage.Active);
+        intent.PutExtra("dedicatedForward", forwardPage.Active);
         intent.PutExtra("fromPublic", pages.Current == ClientPage.Public);
         StartActivityForResult(intent, VideoRequest);
     }

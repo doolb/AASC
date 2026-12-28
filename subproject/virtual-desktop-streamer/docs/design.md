@@ -1,5 +1,7 @@
 # 设计索引
 
+- [.NET 10 统一宿主插件运行时](design/net10-plugin-host.md)
+
 - [Windows 宿主与插件一体安装](design/windows-installer.md)
 - [受控 IPv6 网段和多网卡选择](design/dual-stack-media.md)
 - [Relay 签发与运行边界](design/relay-key-rotation.md)

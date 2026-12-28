@@ -17,6 +17,8 @@ namespace Aasc.Streamer.Plugin.Host
         public string Prefix { get => Endpoint().AbsoluteUri; set => legacyPrefix = value; }
         public string EffectiveAddress => Endpoint().Host.Trim('[', ']');
         public int EffectivePort => Endpoint().Port;
+        // 仅由内嵌宿主显式设置，不从旧配置反序列化。注册保留 URL 后仍逐请求限制回环。
+        public bool UseReservedLoopbackPrefix { get; set; }
         public bool ListenOnAny => ListenAddress == "0.0.0.0";
 
         private Uri Endpoint()
@@ -71,7 +73,9 @@ namespace Aasc.Streamer.Plugin.Host
         {
             Validate();
             Uri uri = Endpoint();
-            if (ListenOnAny) return new[] { "http://+:" + uri.Port + "/" };
+            if (UseReservedLoopbackPrefix && (uri.Host != "127.0.0.1" || uri.Scheme != "http"))
+                throw new ArgumentException("保留 URL 仅允许本机回环");
+            if (UseReservedLoopbackPrefix || ListenOnAny) return new[] { "http://+:" + uri.Port + "/" };
             // 局域网入口启用后仍保留旧的本机地址，已有浏览器和本地工具无需迁移。
             if (uri.Scheme == "http" && IPAddress.TryParse(uri.Host, out IPAddress? address) && IsPrivateIPv4(address))
                 return new[] { Prefix, "http://127.0.0.1:" + uri.Port + "/" };

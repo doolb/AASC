@@ -1,0 +1,17 @@
+# 忽略厂商原始二进制、反编译源码、恢复后的厂商源码、原生依赖及构建中间产物
+artifacts/
+src/VirtualDesktop.Streamer/
+src/VirtualDesktop.Protocol.Core/
+!src/VirtualDesktop.Streamer/README.md
+!src/VirtualDesktop.Streamer/templates/
+**/bin/
+**/obj/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+*.baml
+*.resources
+*.cso
+*.msi

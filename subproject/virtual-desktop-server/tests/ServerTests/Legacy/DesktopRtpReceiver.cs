@@ -4,18 +4,6 @@ using VirtualDesktopClient.Media;
 
 namespace VirtualDesktopClient.Shared;
 
-internal sealed partial class OriginalTunnelClient
-{
-    internal DesktopRtpReceiver? DesktopMedia { get; private set; }
-
-    // 仅在服务端确认授权和实时媒体能力后创建。每次连接使用独立的接收器及序号状态。
-    partial void PrepareDesktopRtp()
-    {
-        DesktopMedia = new();
-        desktopRtp = (DesktopMedia.Attach, DesktopMedia.Stop);
-    }
-}
-
 /// <summary>
 /// 同一个已认证 Peer 的收流器。UI 只持有解码队列回调，暂停后网络迟到包不再进入上一轮播放器。
 /// 在完整的 SPS 和 IDR 前不交付预测帧。时间戳和序号均按各自位数处理回绕。

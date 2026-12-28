@@ -109,6 +109,7 @@ try
     await VirtualMonitorChecks.RunAsync(root, Check);
     AuthenticationChecks.Run(root, Check);
     await ListenerChecks.RunAsync(root, Check);
+    Net10RuntimeChecks.Run(root, Check);
     await DashboardChecks.RunAsync(root, Check);
     await MediaChecks.RunAsync(root, Check);
     await NativeInputMergeChecks.Run(Check);

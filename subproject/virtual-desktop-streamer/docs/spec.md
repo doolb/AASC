@@ -1,5 +1,7 @@
 # 实现索引
 
+- [.NET 10 统一宿主插件运行时伪代码](spec/net10-plugin-host.md)
+
 - [Windows 宿主与插件一体安装伪代码](spec/windows-installer.md)
 - [受控 IPv6 网段和多网卡选择](spec/dual-stack-media.md)
 - [Relay 签发与运行边界](spec/relay-key-rotation.md)

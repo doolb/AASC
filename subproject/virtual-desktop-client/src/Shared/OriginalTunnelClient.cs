@@ -16,7 +16,7 @@ using SIPSorcery.Net;
 
 namespace VirtualDesktopClient.Shared;
 
-internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerprint,X509Certificate2 Certificate,Uri? Relay,string RelayFingerprint,string HostId,string StunServer,bool ReverseRelay=false)
+internal record OriginalTunnelOptions(Uri Gateway,string GatewayFingerprint,X509Certificate2 Certificate,Uri? Relay,string RelayFingerprint,string HostId,string StunServer,bool ReverseRelay=false)
 {
     // 仅报告阶段和候选种类，不向日志暴露地址、凭证或信令正文。
     internal string HostName {get;init;}="";
@@ -32,10 +32,59 @@ internal sealed record OriginalTunnelOptions(Uri Gateway,string GatewayFingerpri
     internal bool RequireTurn {get;init;}
     internal bool EnableForward {get;init;}=true;
     internal bool ForwardOnly {get;init;}
-    internal bool Desktop {get;init;}
-    internal bool ReceiveDesktopMedia {get;init;}
+    internal virtual TunnelChannelPlan CreatePlan() => new(this);
     internal Action<string>? Diagnostic {get;init;}
     internal Action<string>? Progress {get;init;}
+}
+
+/// <summary>
+/// 每轮 ICE 单独持有通道状态。完整原协议代理和仅转发共用认证与协商，
+/// 仅转发不创建任何四通道代理，转发管理器也不会跨重试复用。
+/// </summary>
+internal class TunnelChannelPlan(OriginalTunnelOptions options) : IDisposable
+{
+    private int tcpSeen, udpSeen;
+    internal PortForwardManager? Forward { get; private set; }
+    internal virtual bool ProxyOriginal => !options.ForwardOnly;
+    internal virtual bool CanRelay => options.AllowTurn;
+    internal virtual RTCPeerConnection CreatePeer(RTCConfiguration configuration) => new(configuration);
+
+    internal virtual void Validate(JsonElement gateway, bool relayed)
+    {
+        if (options.ForwardOnly && (!Enabled("portForward") || !Enabled("forwardOnly")))
+            throw new IOException("宿主未开启端口转发，或当前账号尚未授予 port.forward 权限");
+        bool Enabled(string name) => gateway.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
+    }
+
+    internal void OpenForward(CancellationToken token) => Forward = new PortForwardManager(token);
+
+    internal virtual object Offer(string id, string data, bool allowTurn, bool enablePlugin) =>
+        new { type = "rtc.original.offer", id, data, allowTurn, enablePlugin, enableForward = Forward != null, forwardOnly = options.ForwardOnly };
+
+    // ForwardTcp、ForwardUdp 分别只接纳第一个通道。其余标签由原协议注册表继续做白名单检查。
+    internal virtual bool Register(RTCDataChannel channel)
+    {
+        switch (channel.label)
+        {
+            case "ForwardTcp":
+                if (Interlocked.Exchange(ref tcpSeen, 1) == 0) Forward?.AttachTcp(channel);
+                break;
+            case "ForwardUdp":
+                if (Interlocked.Exchange(ref udpSeen, 1) == 0) Forward?.AttachUdp(channel);
+                break;
+            default: return false;
+        }
+        options.Diagnostic?.Invoke($"DataChannel 注册 · {channel.label} · dcId={channel.id}");
+        return true;
+    }
+
+    internal virtual async Task WaitReadyAsync(Action<string> report, CancellationToken cancel)
+    {
+        if (ProxyOriginal || Forward == null) return;
+        report("等待端口转发通道");
+        await Forward.WaitReadyAsync(cancel).ConfigureAwait(false);
+    }
+    public virtual void Dispose() => Forward?.Dispose();
 }
 
 /// <summary>仅在当前设备会话切换时传递一次。保留私钥句柄的独立引用，不把证书密码或私钥导出到字符串。</summary>
@@ -77,20 +126,13 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     private RelayWebSocketStream? reverseStream;
     private HttpMessageInvoker? reverseHttp;
     private RTCPeerConnection peer=null!;
-    // 原协议工具也会单独编译本文件。未链接独立桌面接收器时不引入解码依赖，也不声明媒体轨。
-    private (Action<RTCPeerConnection> Attach, Action Stop)? desktopRtp { get; set; }
-    partial void PrepareDesktopRtp();
+    private readonly TunnelChannelPlan plan;
     private readonly UdpClient? discovery;
     private readonly Dictionary<string,StreamState> streams=new(StringComparer.Ordinal);
-    private PortForwardManager? portForward;
-    private int forwardTcpSeen,forwardUdpSeen;
     private readonly ConcurrentQueue<string> localIce=new();
     private readonly List<RTCIceCandidateInit> remoteIce=[];
     private readonly SemaphoreSlim sendGate=new(1,1);
     private readonly TaskCompletionSource connected=new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource<RTCDataChannel> desktopChannel=new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal RTCDataChannel DesktopChannel => desktopChannel.Task.IsCompletedSuccessfully
-        ? desktopChannel.Task.Result : throw new InvalidOperationException("独立桌面通道尚未就绪");
     private readonly TaskCompletionSource answered=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object discoveryGate=new();
     private readonly List<Task> tasks=[];
@@ -162,9 +204,8 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     internal bool PluginChannelSupported => pluginChannelSupported;
     /// <summary>宿主网关与当前账号是否支持受控端口转发（TCP/UDP）及轻量仅端口转发模式。</summary>
     internal bool PortForwardSupported => portForwardSupported;
-    internal bool DesktopTurnSupported { get; private set; }
     internal bool ForwardOnlySupported => forwardOnlySupported;
-    internal PortForwardManager? PortForward => portForward;
+    internal PortForwardManager? PortForward => plan.Forward;
     /// <summary>本地回环代理端口，供辅助插件会话发起 Relay 短期签发认证。</summary>
     internal int PluginPort => streams.TryGetValue("Plugin",out var s)?s.LocalPort:0;
     /// <summary>收到音频网络载荷时的真实字节回调，供界面统计真实公网码率。</summary>
@@ -177,15 +218,15 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     private OriginalTunnelClient(OriginalTunnelOptions options,Action<Exception> failed,CancellationToken cancel,Attempt attempt,int round)
     {
         this.attempt=attempt;this.round=round;
-        this.options=options;this.failed=failed;stop=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        this.options=options;plan=options.CreatePlan();this.failed=failed;stop=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         ClientWebSocket? createdSignal=null;
         try {
             if(options.ReverseRelay && options.Relay==null)throw new ArgumentException("反向连接需要 Relay 目录地址");
             if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!="/original" || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
             signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,"/original",options.GatewayFingerprint,options.Certificate);
             // 局域网仅转发使用固定 IP，不能因系统代理设置将内层连接送到局域网外。
-            if((options.ForwardOnly || options.Desktop) && !options.ReverseRelay)signal.Options.Proxy=null;
-            if(!options.ForwardOnly && !options.Desktop) {
+            if(!plan.ProxyOriginal && !options.ReverseRelay)signal.Options.Proxy=null;
+            if(plan.ProxyOriginal) {
                 discovery=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
                 foreach(string name in CoreTcpChannels.Append("Plugin")) {
                     var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(1);streams.Add(name,new StreamState(name,listener,((IPEndPoint)listener.LocalEndpoint).Port));
@@ -200,7 +241,6 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
 
     internal static async Task<OriginalTunnelClient> ConnectAsync(OriginalTunnelOptions options,Action<Exception> failed,CancellationToken cancel)
     {
-        if(options.Desktop && options.ForwardOnly)throw new ArgumentException("独立桌面与仅转发不能同时选择");
         if(options.RequireTurn&&(!options.AllowTurn||!options.ReverseRelay||options.Relay==null))
             throw new ArgumentException("仅反向连接可选择授权中转");
         Attempt current=options.RequireTurn?Attempt.Turn:Attempt.Direct;
@@ -231,7 +271,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     }
 
     // 允许中转与仅直达互斥。仅在直达轮次尚未用尽时再次配对，TURN/TCP 还需目录明确授权。
-    private bool CanRelay=>options.AllowTurn&&(!options.Desktop||DesktopTurnSupported);
+    private bool CanRelay=>plan.CanRelay;
     private bool DirectOnlyRetry=>options.ReverseRelay&&options.RetryDirect&&!CanRelay;
     private Attempt? NextAttempt=>attempt switch {
         Attempt.Direct when DirectOnlyRetry&&round<options.DirectLimit=>Attempt.Direct,
@@ -257,7 +297,6 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         if(attempt!=Attempt.Direct)return new IceFailure($"授权中转{transport} ICE 协商{result}，请检查网络、有效期和服务配额",timedOut);
         string count=DirectOnlyRetry?$"（{round}/{options.DirectLimit}）":"";
         string hint=options.ReverseRelay&&!options.AllowTurn&&(!options.WindowsPublic||options.CanSwitchTurn)?"，或在「公网」开启「允许回退 Relay 中转」后重试":"";
-        if(options.Desktop&&options.ReverseRelay&&!DesktopTurnSupported)hint="，当前宿主未开启中转";
         return new IceFailure($"直达 ICE 协商{result}{count}，请检查双方 UDP 网络{hint}",timedOut);
     }
 
@@ -275,9 +314,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
             config.iceServers=new List<RTCIceServer>{turn};endpoint=turn.urls;
         }
         config.X_BindAddress=await MediaSourceAddress.ChooseAsync(routeTarget.DnsSafeHost,routeTarget.Port,cancel,endpoint);
-        if(desktopRtp.HasValue)config.X_UseRtpFeedbackProfile=true;
-        peer=new RTCPeerConnection(config);
-        desktopRtp?.Attach(peer);
+        peer=plan.CreatePeer(config);
         options.Diagnostic?.Invoke($"ICE start · round={round} · route={attempt} · family={config.X_BindAddress.AddressFamily} · stun={attempt==Attempt.Direct&&!string.IsNullOrEmpty(options.StunServer)}");
         peer.oniceconnectionstatechange+=state=>{
             if(state==RTCIceConnectionState.connected)Interlocked.Exchange(ref iceConnected,1);
@@ -359,9 +396,9 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
                 ReportStage("向目录请求短期授权");
                 string grant=await RelayDirectoryClient.GrantAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,challenge,cancel);
                 string? forwardToken=null;
-                if((options.EnableForward || options.Desktop) && first.RootElement.TryGetProperty("forwardChallenge",out var fc) && fc.ValueKind==JsonValueKind.String && !string.IsNullOrEmpty(fc.GetString())) {
+                if(options.EnableForward && first.RootElement.TryGetProperty("forwardChallenge",out var fc) && fc.ValueKind==JsonValueKind.String && !string.IsNullOrEmpty(fc.GetString())) {
                     try { forwardToken=await RelayDirectoryClient.GrantPluginAsync(options.Relay,options.RelayFingerprint,options.Certificate,options.HostId,fc.GetString()!,cancel); }
-                    catch(Exception) when(!options.ForwardOnly && !options.Desktop) { forwardToken=null; }
+                    catch(Exception) when(plan.ProxyOriginal) { forwardToken=null; }
                 }
                 ReportStage("验证网关授权");
                 await SendSignal(new{type="gateway.authenticate",token=grant,forwardToken},cancel);
@@ -377,15 +414,12 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         ReportStage("生成信令");
         await peer.createDataChannel("Bootstrap",new RTCDataChannelInit{ordered=true}).WaitAsync(cancel);
         var offer=peer.createOffer();await peer.setLocalDescription(offer).WaitAsync(cancel);
-        bool usePlugin=!options.ForwardOnly && !options.Desktop && pluginChannelSupported;
+        bool usePlugin=plan.ProxyOriginal && pluginChannelSupported;
         bool useForward=options.EnableForward && portForwardSupported;
-        if(useForward)portForward=new PortForwardManager(stop.Token);
-        if(options.Desktop)
-            await SendSignal(new{type="rtc.original.offer",id,data=offer.toJSON(),allowTurn=attempt!=Attempt.Direct,desktop=true,desktopRtp=desktopRtp.HasValue,enableForward=useForward},cancel);
-        else
-            await SendSignal(new{type="rtc.original.offer",id,data=offer.toJSON(),allowTurn=attempt!=Attempt.Direct,enablePlugin=usePlugin,enableForward=useForward,forwardOnly=options.ForwardOnly},cancel);
+        if(useForward)plan.OpenForward(stop.Token);
+        await SendSignal(plan.Offer(id,offer.toJSON(),attempt!=Attempt.Direct,usePlugin),cancel);
         tasks.Add(Observe("网关信令",SignalLoop));tasks.Add(Observe("候选发送",IceLoop));
-        if(!options.ForwardOnly && !options.Desktop) {
+        if(plan.ProxyOriginal) {
             tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
             foreach(string name in CoreTcpChannels)tasks.Add(Observe(name,()=>RunTcp(streams[name])));
             // 辅助插件通道独立隔离运行，其生命周期和异常绝不触发主音视频隧道 Fail。
@@ -406,14 +440,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
             options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel} · path={IcePathCode}");
             ReportStage("等待发现通道");
             await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
-            if(options.Desktop) {
-                ReportStage("等待独立桌面通道");
-                await desktopChannel.Task.WaitAsync(TimeSpan.FromSeconds(8),cancel);
-            }
-            if((options.ForwardOnly || options.Desktop) && portForward!=null) {
-                ReportStage("等待端口转发通道");
-                await portForward.WaitReadyAsync(cancel);
-            }
+            await plan.WaitReadyAsync(ReportStage,cancel);
         } catch(TimeoutException error) when(error is not IceFailure&&startupFailure==null){
             throw new TimeoutException("原协议聚合"+stage+"超时");
         }
@@ -432,41 +459,14 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         pluginChannelSupported=root.TryGetProperty("pluginChannel",out var plug) && plug.ValueKind==JsonValueKind.True;
         portForwardSupported=root.TryGetProperty("portForward",out var pf) && pf.ValueKind==JsonValueKind.True;
         forwardOnlySupported=root.TryGetProperty("forwardOnly",out var fo) && fo.ValueKind==JsonValueKind.True;
-        if(options.Desktop && (!root.TryGetProperty("desktop",out JsonElement desktop) || desktop.ValueKind!=JsonValueKind.True))
-            throw new IOException("宿主未启用独立桌面，或本机尚未获授桌面查看权限");
-        DesktopTurnSupported=options.Desktop && options.ReverseRelay && root.TryGetProperty("desktopTurn",out JsonElement turn)
-            && turn.ValueKind==JsonValueKind.True;
-        if(options.Desktop && attempt!=Attempt.Direct && !DesktopTurnSupported)
-            throw new IOException("宿主未开启独立桌面中转");
-        if(options.Desktop && options.ReceiveDesktopMedia && root.TryGetProperty("desktopRtp",out JsonElement rtp) && rtp.ValueKind==JsonValueKind.True)
-            PrepareDesktopRtp();
-        if(options.ForwardOnly && (!portForwardSupported || !forwardOnlySupported))
-            throw new IOException("宿主未开启端口转发，或当前账号尚未授予 port.forward 权限");
+        plan.Validate(root,attempt!=Attempt.Direct);
     }
 
     private void RegisterChannel(RTCDataChannel channel)
     {
         if(stop.IsCancellationRequested)return;
         TuneSctpLowLatency();
-        if(channel.label=="Desktop") {
-            if(!options.Desktop || !desktopChannel.TrySetResult(channel))Fail(new IOException("意外的独立桌面通道"));
-            return;
-        }
-        // 端口转发通道独立隔离运行，不进入核心媒体 Fail 路径。
-        if(channel.label=="ForwardTcp") {
-            if(Interlocked.Exchange(ref forwardTcpSeen,1)==0 && portForward!=null) {
-                options.Diagnostic?.Invoke($"DataChannel 注册 · ForwardTcp · dcId={channel.id}");
-                portForward.AttachTcp(channel);
-            }
-            return;
-        }
-        if(channel.label=="ForwardUdp") {
-            if(Interlocked.Exchange(ref forwardUdpSeen,1)==0 && portForward!=null) {
-                options.Diagnostic?.Invoke($"DataChannel 注册 · ForwardUdp · dcId={channel.id}");
-                portForward.AttachUdp(channel);
-            }
-            return;
-        }
+        if(plan.Register(channel))return;
         if(!streams.TryGetValue(channel.label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
         Volatile.Write(ref state.DcId,channel.id.HasValue?(int)channel.id.Value:-1);
         options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name} · dcId={channel.id} · port={state.LocalPort}");
@@ -944,8 +944,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         if(Interlocked.Exchange(ref transportClosed,1)!=0)return;
         if(Interlocked.Exchange(ref finalSummaryLogged,1)==0 && peer!=null && (connected.Task.IsCompletedSuccessfully || streams.Values.Any(s=>Volatile.Read(ref s.Seen)!=0)))
             EmitChannelSummary("final");
-        desktopRtp?.Stop();
-        try{portForward?.Dispose();}catch(Exception){}
+        try{plan.Dispose();}catch(Exception){}
         try{signal.Abort();}catch(Exception){}
         try{reverseStream?.Dispose();reverseHttp?.Dispose();}catch(Exception){}
         try{peer?.Close("client_stopped");}catch(Exception){}

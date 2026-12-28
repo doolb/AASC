@@ -23,10 +23,11 @@ const down=records.findIndex(item=>item.kind==='KeyDown'&&item.code===17);
 const up=records.findIndex((item,index)=>index>down&&item.kind==='KeyUp'&&item.code===17);
 assert.ok(up>down);assert.ok(!records.slice(down,up).some(item=>item.type==='input.release'),'普通鼠标抬起错误释放 Ctrl');
 assert.ok(records.some(item=>item.kind==='MouseMove'&&item.x===0&&item.y===0),'拖出画面没有边界钳制');
-// 独立桌面沿用当前 WPF 插件滚轮档位，曾经按每格 1 录制的历史样例继续按原值验证。
-const tick=report.standaloneDesktop===true?15:1;
+// 新版 HWND 验证报告显式记录滚轮刻度，兼容原来每格 1 的录制样例。
+const tick=report.wheelStep??1;
+assert.ok([1,15].includes(tick),'未知滚轮档位');
 assert.ok(records.some(item=>item.kind==='Scroll'&&item.x===tick));assert.ok(records.some(item=>item.kind==='Scroll'&&item.y===tick));
-if(report.standaloneDesktop===true){
+if(report.verifySideChord===true){
  const sideChord=records.slice(records.findLastIndex(item=>item.kind==='KeyDown'&&item.code===17))
   .filter(item=>item.kind!=='MouseMove').slice(0,4);
  assert.deepEqual(sideChord.map(item=>[item.kind,item.code]),[['KeyDown',17],['MouseDown',4],['MouseUp',4],['KeyUp',17]],'小窗组合侧键不完整');

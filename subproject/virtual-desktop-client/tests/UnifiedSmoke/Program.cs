@@ -1,5 +1,23 @@
 using VirtualDesktopClient.Shared;
 RenderFeedbackChecks.Run();
+DirectPlaybackPolicy playback = new();
+if (DirectPlaybackPolicy.BufferBytes(4096) != 30720 || DirectPlaybackPolicy.BufferBytes(32001) != 32004)
+    throw new Exception("音轨目标缓冲或设备最小值对齐失败");
+try { DirectPlaybackPolicy.BufferBytes(-2); throw new Exception("未拒绝无效音频设备"); }
+catch (InvalidOperationException) { }
+if (playback.SendFeedback((0, 0), 50) || !playback.SendFeedback((.25f, 1), 51)
+    || playback.SendFeedback((.25f, 1), 125) || !playback.SendFeedback((.25f, 1), 126)
+    || !playback.SendFeedback((.25f, .5f), 127) || !playback.SendFeedback((0, 0), 128)
+    || playback.SendFeedback((0, 0), 2000)) throw new Exception("马达状态过滤、续振或停止失败");
+if (playback.BeginAudio(-1) || playback.BeginAudio(0) || playback.BeginAudio(26876)
+    || !playback.BeginAudio(4) || playback.BeginAudio(1920)) throw new Exception("音频实写预缓冲边界失败");
+DirectPlaybackPolicy packets = new();
+for (int i = 1; i <= 16; i++)
+    if (packets.BeginAudio(1920) != (i == 14)) throw new Exception("连续包起播次数不正确");
+DirectPlaybackPolicy chunks = new();
+if (chunks.BeginAudio(16384) || !chunks.BeginAudio(16384) || chunks.BeginAudio(4))
+    throw new Exception("大块音频跨越门槛时只能起播一次");
+Console.WriteLine("原协议手柄静默、续振、停振与 140 ms PCM 预缓冲通过");
 byte[] source = {1,2,3,4,5};
 using (var stream = new ShortStream(source)) {
     byte[] data = new byte[5];StreamRead.Exactly(stream,data);

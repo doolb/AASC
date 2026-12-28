@@ -1,5 +1,19 @@
 # 自测
 
+<a id="net10-20261228"></a>
+## 2026-12-28 · .NET 10 插件与统一宿主
+
+1. 在 arch0 运行 `npm run build`、`npm test -- <恢复版宿主可执行文件>` 和 `npm run test:browser-media`。net471 与 net10.0 构建成功，HostTests 885 项、浏览器媒体 42 项均通过。包含实际加载插件、停止与异常回收、SDK 服务、原框架桥接和拒绝给 .NET 10 文件打旧补丁。
+2. 在 [rebuild 工程](../../virtual-desktop-streamer-rebuild/docs/usage.md) 交叉编译，使用 Windows 交互会话执行 `scripts/run-net10-isolated.ps1`。偏移端口预检通过，包含 DXGI 与 D3D12 计算编码实测 467 帧。标准端口下进程 17900 的 gpu-encoder、plugin-dashboard、remote-gamepad 在会话前后均运行，38961 完成双向 TLS，38890 和 38960 由 HTTP.sys 注册并核对后端归属。
+3. `--direct-test` 和 `--native-test` 各 16 秒，分别为 46.81、47.44 帧/秒，丢帧均为 0，两条路径音轨均在播放。生产进程从 10980 正常退出并恢复为 9876，四项生产文件校验不变。详见[完整验收](../../virtual-desktop-streamer-rebuild/docs/self-test.md#net10-20261228)。
+4. 清理后的 WPF（DLL 摘要前缀 9041A4589491）在 192.168.1.61 通过 `-PreflightOnly -CheckCompute -Seconds 16`。隔离 PID 4116，三插件在检查前后均运行，常规与计算编码各呈现 351 和 427 帧，丢帧均为 0，音轨均在播放。生产 PID 9876 继续监听。
+
+另外在 arch0 上按本次交付的源码独立验证。用 `git show :路径` 提取工作区已有差异的四份文件，设置 `CustomAfterMicrosoftCommonTargets` 仅对本轮构建替换输入，排除原有未跟踪的 VendorMetadataResolver.cs，并设置独立 `ArtifactsPath`。Plugin.Host 双框架编译 0 警告、0 错误，Windows 统一宿主交叉编译 0 错误，HostTests 880/880。逐项比较通过的断言，整合工作区多出四项 VendorMetadataResolver 和一项 NativeEncoderConfiguration.Bind 兼容测试，其他断言完全相同。
+
+补跑 `npm run test:gpu-encoder`、`npm run test:original-worker:pipe`、`npm run test:web`，生命周期、异常管道包和真实 Chromium 管理页均通过。`npm run test:installer` 首次因缺少 PowerShell 跳过一项。在隔离工具目录安装 PowerShell 7.6.11，通过 `PWSH` 指定可执行文件后重跑，路径和资源检查 40 项、Node 测试 5/5，其中 PowerShell 安装流程检查 111 项，跳过 0 项。安装器用临时树和替代系统接口模拟安装与回滚，未操作生产安装目录。
+
+本次覆盖 .NET 10 加载上下文和隔离目录。公网中继和不同设备的编码性能需要另行测量。
+
 ## 2026-12-27 · 独立桌面及既有插件兼容
 
 先在 Streamer 子目录执行 `npm test` 和 `npm run build:browser-media -- --no-restore`。已有 NuGet 还原结果时，在 Relay 子目录执行以下命令。测试使用临时目录、本机 Node Relay、插件与 BrowserMedia，无需登录生产目录。

@@ -212,12 +212,11 @@ public partial class NativeVideoWindow
         }
     }
 
-    private async void PublicForwardOnlyClick(object sender, RoutedEventArgs e) => await ConnectPublicGatewayAsync(false);
-    private async void PublicDesktopClick(object sender, RoutedEventArgs e) => await ConnectPublicGatewayAsync(true);
+    private async void PublicForwardOnlyClick(object sender, RoutedEventArgs e) => await ConnectPublicGatewayAsync();
 
-    private async Task ConnectPublicGatewayAsync(bool desktop)
+    private async Task ConnectPublicGatewayAsync()
     {
-        if (!desktop && (forwardAttempt != null || stoppingForward || boundSessionPortForward != null))
+        if (forwardAttempt != null || stoppingForward || boundSessionPortForward != null)
         {
             PublicRelayStatus.Text = "请先在转发页查看并断开当前转发";
             return;
@@ -254,8 +253,7 @@ public partial class NativeVideoWindow
                 host.Gateway.Name, host.Gateway.Port.ToString(CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
             ForwardOnlyRequest request = new(settings, GetPublicRelayStore(), profile.DeviceId, CanUsePublicTurn(profile) && PublicAllowTurnCheck.IsChecked == true) { WindowsPublic = true };
-            if (desktop) await StartDesktopAsync(request, host.Name);
-            else await StartForwardOnlyAsync(request, host.Name);
+            await StartForwardOnlyAsync(request, host.Name);
         }
         catch (Exception error) { PublicRelayStatus.Text = error.Message; }
     }
@@ -287,29 +285,18 @@ public partial class NativeVideoWindow
         catch (Exception) { SetPortForwardNotice("剪贴板不可用，请手动复制指纹"); }
     }
 
-    private async void LanForwardConnectClick(object sender, RoutedEventArgs e) => await ConnectLanGatewayAsync(false);
-    private async void LanDesktopClick(object sender, RoutedEventArgs e) => await ConnectLanGatewayAsync(true);
+    private async void LanForwardConnectClick(object sender, RoutedEventArgs e) => await ConnectLanGatewayAsync();
 
-    private async Task ConnectLanGatewayAsync(bool desktop)
+    private async Task ConnectLanGatewayAsync()
     {
-        if (!desktop && forwardAttempt != null) return;
+        if (forwardAttempt != null) return;
         try
         {
             ForwardOnlyRequest request = ForwardOnlyRequest.Lan(LanForwardAddress.Text, LanForwardPort.Text,
                 LanGatewayPin.Text, LanStore(), GetPublicRelayStore(), LanUseDirectory.IsChecked == true, LanHostId.Text);
-            if (desktop) await StartDesktopAsync(request, request.Settings.Gateway.Authority);
-            else await StartForwardOnlyAsync(request, request.Settings.Gateway.Authority);
+            await StartForwardOnlyAsync(request, request.Settings.Gateway.Authority);
         }
         catch (Exception error) { SetPortForwardNotice(error.Message); }
-    }
-
-    private async Task StartDesktopAsync(ForwardOnlyRequest request, string name)
-    {
-        if (session != null || connecting || disconnecting)
-            throw new InvalidOperationException("请先结束当前远控会话");
-        if (!request.Settings.Reverse) SetPortForwardNotice("正在连接独立桌面…");
-        await ConnectAsync(desktop: new(request, name));
-        if (!request.Settings.Reverse && session == null) SetPortForwardNotice(Status.Text);
     }
 
     private async Task StartForwardOnlyAsync(ForwardOnlyRequest request, string name)

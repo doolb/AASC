@@ -19,7 +19,7 @@ public sealed partial class UnifiedActivity
     private readonly SemaphoreSlim pluginMediaGate=new(1,1);
     private void BuildPluginVideo(LinearLayout parent)
     {
-        desktopVideoTitle=ui.Text("插件视频 · H.264",17);parent.AddView(desktopVideoTitle);
+        parent.AddView(ui.Text("插件视频 · H.264",17));
         FrameLayout area=pluginVideoArea=pluginPane.Picture;area.SetBackgroundColor(Color.Black);pluginSurface=new AspectSurfaceView(this);
         area.AddView(pluginSurface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));
         surfaceLifetime=new SurfaceLifetime(()=>_ = StopPluginVideoAsync());pluginSurface.Holder!.AddCallback(surfaceLifetime);
@@ -27,27 +27,7 @@ public sealed partial class UnifiedActivity
         pluginStart=ui.Button("开始插件视频",async()=>{try{await StartPluginVideoAsync();}catch(Exception error){pluginVideoStatus.Text=error.Message;}},true);
         pluginStop=ui.Button("停止插件视频",()=>_=StopPluginVideoAsync());pluginStop.Enabled=false;
         ui.Actions(parent,pluginStart,pluginStop);
-        BuildDesktopDisplays(parent);
     }
-    // 从目录切换到工作台后，SurfaceView 会异步创建 Surface。切走或取消后不能迟到开流。
-    private async Task StartDesktopVideoAsync(PluginSessionClient current,string name)
-    {
-        if(!ClientUi.Capability(current.Capabilities,"video"))
-        {
-            status.Text="已连接，宿主未提供可用画面，请检查显示器和 FFmpeg";
-            return;
-        }
-        status.Text="独立桌面 · "+name+" · "+current.DesktopTunnel?.PathLabel+(hostInput?"":" · 仅观看");
-        for(int i=0;i<60&&pluginSurface.Holder?.Surface?.IsValid!=true;i++)
-        {
-            if(current!=session||IsDestroyed||pages.Current!=ClientPage.Workspace)return;
-            await Task.Delay(40);
-        }
-        if(current!=session||IsDestroyed||pages.Current!=ClientPage.Workspace)return;
-        try{await StartPluginVideoAsync();}
-        catch(Exception ex){if(current==session&&!IsDestroyed)pluginVideoStatus.Text=status.Text=ex.Message;}
-    }
-
     private async Task StartPluginVideoAsync()
     {await pluginMediaGate.WaitAsync();try{await StartPluginVideoCoreAsync();}finally{pluginMediaGate.Release();}}
     private async Task StartPluginVideoCoreAsync()
@@ -64,11 +44,7 @@ public sealed partial class UnifiedActivity
             player.StampOutput=idleTest&&stampOutput;
 #endif
             pluginPlayback=player;handle?.SetActive(true);pluginVideoId=Guid.NewGuid().ToString("N");
-            if(current.DesktopTunnel!=null){
-                bool realtime=ClientUi.Capability(current.Capabilities,"webrtc")&&desktopTransport.SelectedItemPosition==0;
-                await current.StartDesktopVideoAsync(realtime,output!=null,pluginVideoId);
-            }
-            else await current.SendAsync(new{type="video.start",id=pluginVideoId});
+            await current.SendAsync(new{type="video.start",id=pluginVideoId});
             pluginStop.Enabled=true;if(pluginPane.Landscape)ShowPluginTools(false);Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
         }catch{await StopPluginVideoCoreAsync();throw;}
         finally{pluginVideoBusy=false;}

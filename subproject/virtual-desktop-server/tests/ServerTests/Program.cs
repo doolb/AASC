@@ -51,6 +51,7 @@ internal static partial class Suite
             }
             if (args is ["--desktop"] or ["--desktop", "--binary", _] or ["--desktop", "--binary", _, "--warmup"])
             {
+                await DesktopScreenChecks.RunAsync();
                 await DesktopTestsAsync(root, deadline.Token, args.Length > 1 ? Path.GetFullPath(args[2]) : null, args.Length == 4);
                 return;
             }

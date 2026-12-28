@@ -94,7 +94,7 @@ internal static partial class Suite
         {
             if (host.IsCompleted) await host;
             DesktopProbe probe = new();
-            await using PluginSessionClient session = probe.Session;
+            await using LegacyDesktopClient session = probe.Session;
             await session.ConnectDesktopAsync(request, cancel);
             Check(session.Capabilities.GetProperty("platform").GetString() == "windows" &&
                 ClientUi.Capability(session.Capabilities, "desktop") && !ClientUi.Capability(session.Capabilities, "input") &&

@@ -17,7 +17,7 @@ internal static partial class Suite
         Check(drop[0] == 20 && drop[16] == 1 &&
             Encoding.Unicode.GetString(drop, 20, drop.Length - 20) == "C:\\临时\\图 1.png\0C:\\temp\\a.bin\0\0", "Windows DROPFILES 编码");
         using DesktopClipboard local = DesktopClipboard.TryOpen()!;
-        PluginSessionClient session = probe.Session;
+        LegacyDesktopClient session = probe.Session;
         async Task<JsonElement> Rpc(object packet, string type, string id)
         {
             await session.SendAsync(packet);

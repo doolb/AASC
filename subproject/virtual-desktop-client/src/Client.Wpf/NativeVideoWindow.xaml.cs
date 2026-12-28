@@ -87,12 +87,12 @@ public partial class NativeVideoWindow : Window
     }
 
     private async void ConnectClick(object sender,RoutedEventArgs e)=>await ConnectAsync();
-    private async Task ConnectAsync(TunnelReconnect? handoff=null,DesktopRoutePlan? desktop=null)
+    private async Task ConnectAsync(TunnelReconnect? handoff=null)
     {
         if(connecting||disconnecting||session!=null||closing)return;
         // 发起连接前快照模式、地址、端口和凭据并立即锁定表单，防止握手期间切换模式把账号发往错误宿主。
         // 公网卡片和路径切换已经有独立的目标快照。不能读取或覆盖设备页尚未提交的表单。
-        bool prepared=pendingPublicTunnel!=null||handoff!=null||desktop!=null;
+        bool prepared=pendingPublicTunnel!=null||handoff!=null;
         bool directMode=prepared||IsDirectMode,tunnelMode=prepared||IsTunnelMode,reverseRelayMode=prepared||IsReverseRelayMode;
         string addressText=Address.Text.Trim();
         IPAddress address;
@@ -100,7 +100,7 @@ public partial class NativeVideoWindow : Window
         else if(!IPAddress.TryParse(addressText,out address!)){Status.Text="请填写有效宿主 IP 和端口";return;}
         int port=38960;
         if(!prepared&&(!int.TryParse(Port.Text,out port)||port<1||port>65535)){Status.Text="请填写有效宿主 IP 和端口";return;}
-        string connectCredential=desktop!=null?"":handoff?.Account??(prepared?PublicStreamerAccountBox.Text.Trim():directMode?Account.Text.Trim():Token.Password);
+        string connectCredential=handoff?.Account??(prepared?PublicStreamerAccountBox.Text.Trim():directMode?Account.Text.Trim():Token.Password);
         credential=connectCredential;
         if(directMode&&!tunnelMode&&address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork){Status.Text="原协议直连需要 IPv4 地址";return;}
         if(((directMode&&!reverseRelayMode)||!IPAddress.IsLoopback(address))&&connectCredential.Length==0){Status.Text=directMode?"请填写 Streamer 账户":"请填写你在宿主设置的 Token";return;}
@@ -110,10 +110,9 @@ public partial class NativeVideoWindow : Window
         Token.IsEnabled=false;Token.Clear();Mac.IsEnabled=savedName.IsEnabled=partner.IsEnabled=false;
         int attempt=++generation;Interlocked.Exchange(ref audioBytes,0);
         try {
-            session=desktop!=null?new PluginRemoteSession(desktop,forwardAttempt==null&&!stoppingForward):
-                handoff==null?CreateRemoteSession(address):new DirectRemoteSession(handoff.Take());
+            session=handoff==null?CreateRemoteSession(address):new DirectRemoteSession(handoff.Take());
             var current=session;
-            string targetName=desktop?.Name??(current as DirectRemoteSession)?.PublicHost??"";
+            string targetName=(current as DirectRemoteSession)?.PublicHost??"";
             if(targetName.Length>0)
             {
                 ShowPublicTarget(targetName,"连接中");
@@ -143,15 +142,14 @@ public partial class NativeVideoWindow : Window
             current.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
             current.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))ShowSnapshot(copy);});};
             current.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))HandleRemoteClipboardImage(copy);});};
-            current.Failed=error=>Fail(error,attempt);Status.Text=desktop!=null?"正在认证独立桌面…":directMode?"正在连接原协议…":"正在认证插件…";
+            current.Failed=error=>Fail(error,attempt);Status.Text=directMode?"正在连接原协议…":"正在认证插件…";
             string connectHost=reverseRelayMode?address.ToString():addressText;
             await current.ConnectAsync(connectHost,port,connectCredential,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(session,current))return;
             sessionReady=true;BindFiles((current as PluginRemoteSession)?.Files);syncSessionHandle?.Invoke();OnMessage(current.Capabilities);Token.Clear();credential="";
             // 反向隧道的回环地址只是本地代理，不能写入局域网设备历史。
-            if(desktop==null&&activePublicHost.Length==0){SaveDevice();RememberTarget(connectHost,port);}
+            if(activePublicHost.Length==0){SaveDevice();RememberTarget(connectHost,port);}
             cancelConnect.Visibility=Visibility.Collapsed;
-            if(current is PluginRemoteSession {DesktopTunnel.PortForward:{ } forwarding})BindSessionPortForward(forwarding);
             if(current.Direct&&!tunnelMode)_=ConnectAuxiliaryPluginAsync(connectHost,port is >=1024 and <=65535?port:38960,connectCredential,attempt);
             else if(current is DirectRemoteSession directTunnel&&tunnelMode) {
                 if(directTunnel.TunnelPluginAvailable)_=ConnectTunnelAuxiliaryPluginAsync(directTunnel,attempt);
@@ -163,8 +161,7 @@ public partial class NativeVideoWindow : Window
             SetStatus("已连接，可以开始视频或打开控制中心");
             if(activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
-            if((automatic||current.Direct||desktop!=null)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
-            if(desktop!=null&&!videoSupported)SetStatus("已连接，宿主未提供可用画面，请检查显示器和 FFmpeg");
+            if((automatic||current.Direct)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
         }catch(Exception ex){if(attempt!=generation)return;WriteProbe(false,ex.ToString());await DisconnectAsync("连接失败："+ex.GetBaseException().Message);if(probeReport!=null)Close();}
         finally{PublicCancel.Visibility=Visibility.Collapsed;connecting=false;ConnectButton.IsEnabled=session==null&&!disconnecting;}
     }
@@ -215,7 +212,6 @@ public partial class NativeVideoWindow : Window
         generation++;
         finalStatus=securityClient?.FinalNotice??finalStatus;securityClient?.Bind(default);
         displayClient?.Bind(false);annotations?.Bind(false);var current=session;session=null;BindFiles(null);quick.Reset(false);ControllerStatus.Text=AssistanceStatus.Text="";
-        BindDesktopDisplays(default);
         var aux=auxPlugin;auxPlugin=null;if(aux!=null)try{await aux.DisposeAsync();}catch(Exception){}
         await StopPlaybackAsync();
         if(current!=null)await current.DisposeAsync();

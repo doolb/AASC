@@ -2,7 +2,6 @@
     <Compile Include="../../src/Shared/SessionTools.cs" Link="SessionTools.cs" />
     <Compile Include="../../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" /><Compile Include="../../src/Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />
     <Compile Include="../../src/Shared/TabletInput.cs" Link="TabletInput.cs" />
-    <Compile Include="../../src/Shared/DesktopDisplays.cs" Link="DesktopDisplays.cs" />
     <Compile Include="../../src/Shared/SessionSecurityClient.cs" Link="SessionSecurityClient.cs" />
     <Compile Include="../../src/Shared/SessionDisplayClient.cs" Link="SessionDisplayClient.cs" />
     <Compile Include="../../src/Shared/AnnotationSession.cs" Link="AnnotationSession.cs" />

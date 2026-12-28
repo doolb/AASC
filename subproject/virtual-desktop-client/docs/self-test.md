@@ -1,19 +1,86 @@
 # 自测
 
-## 2026-12-27 · 独立宿主互通
+<a id="unified-20261228"></a>
+## 2026-12-28 · 统一原协议实机回归
 
-[宿主验证矩阵](../../virtual-desktop-server/docs/self-test.md) · [连接入口与权限](design/standalone-desktop.md) · [操作步骤](usage.md)
+### 范围与前置检查
 
-在客户端目录运行 `npm run test:ui`、`npm run test:input`、`npm run test:key-mapping`、`npm run test:video-options` 和 `npm run test:video:startup`。独立桌面的屏幕列表、配置回执、统计与路径切换归入共享会话回归。超时用例应先报告对应的启动阶段，再重试至正常播放。
+- 先完成[未修改手机直连和 Windows 实机](../../virtual-desktop-streamer-rebuild/docs/self-test.md)后再清理。现有 Android 原包阶段没有安装新 APK。旧 WPF 在 Linux 加密连接上的首次读写异常，通过让 DirectRemoteSession 在会话结束后才释放 AES 实例修复。
+- `npm run build` 交叉编译 Client.Core 和 Client.Wpf 成功。运行 `npm test`、`npm run test:unified-entry`、`test:protocol`、`test:discovery:local`、`test:input`、`test:key-mapping`、`test:video-options`、`test:native`、`test:enhancement`、`test:update`、`test:video:startup`、`test:media:health`、`test:ui` 均通过。其中输入几何 49 项、画质 252 项、原生视频 99 项、网页 4 种视口。
+- `npm run publish:test:desktop-window` 后在独立 Xvnc 和 Wine 用户下运行自包含 WPF 检查，45 项通过，记录 83 个实际窗口输入事件。另有真实 Windows 客户端的跨机测试。插件、原协议和仅转发入口保留，旧协议协商夹具在 [ServerTests](../../virtual-desktop-server/docs/self-test.md#platform-reuse-20261228) 验证。Relay 工程检索没有找到目标通道，无需改动。
+- 手机使用 `adb -s 192.168.1.6:5555`。覆盖安装前核对包名、签名和版本，安装后对比 `pm path` 所指 APK 与构建文件的 SHA-256。检查设备、转发和手动连接页面。手机从“开始原生视频”进入，按返回后重新连接。在 arch0 检查四条 TCP ESTAB 连接归属、真实键鼠事件和虚拟手柄按键 305 的按下与释放。截图使用 `adb exec-out screencap -p`。
+- 探针 `npm run test:android:direct-live -- 192.168.1.6:5555 192.168.1.39 330 --require-sound` 对比前后端进程、前台 Activity、四条 TCP 源端口和 SurfaceFlinger 的呈现时间戳。会话开始后经 PipeWire monitor 播放低音量测试音。非静音计数和音轨播放头证明播放器消费了 PCM。端点是 auto_null.monitor，没有单独录制扬声器声压或测量光子到光子延迟。
 
-Windows 的 `npm run test:desktop-window` 使用独立空白用户并明确设置 `VD_ISOLATED_DESKTOP_TEST=1`。可用 `npm run publish:test:desktop-window` 单独生成自包含测试程序。使用实际 XAML 和会话控件，注入两组能力消息，检查 LAN 与公网入口、只读与控制、切屏回执、传输方式、断开返回和恢复已有插件控件。兼容层可指定测试字体 `VD_WINDOWS_TEST_FONT`，无显示环境设置 `VD_SKIP_WINDOW_SHOW=1` 只核对事件和控件状态。
+### 客户端补充回归
 
-### 本地构建及兼容回归
+- 再次运行 `npm run build`，Client.Wpf 交叉编译 0 警告、0 错误，Client.Core 的 net6.0 构建保留 NETSDK1138 提示。WPF DLL SHA-256 为 `9041A4589491C4BF98A8CDFDE426DC6686480439F42B5F8806367F5805E49540`，与 Windows 正式端口和备用端口两份复测报告相符。
+- `npm run build:android:gradle` 和 `npm run build:android:gradle:release` 均通过，Debug 报 6 个 Android 平台或旧 API 警告，0 错误。两个 APK 均核验过 ARM64 Mono 与非并发 SGen。另用交付版本执行 `npm run build:android:gradle:coreclr`，独立目录下的对照构建通过，有运行时实验性提示 XA1040。手机保留正式的 Mono Release。
+- 运行 `test:timestamps:browser`、`test:mobile`、`test:display`、`test:shortcuts`、`test:annotations`、`test:clipboard`、`test:security`、`test:assistance`、`test:files`、`test:devices:web`、`test:mapping:web`、`test:media:route` 和 `test:media:loss`，13 项均通过。浏览器时间戳覆盖 100 帧，设备卡片覆盖端口和认证的两种预期超时。
+- 媒体路径覆盖直达、UDP 和 TCP 中转、直达恢复以及重连重置。隔离 WebRTC 丢包试验中观测到 5.4% 丢包，目标由 1500000 bps 调低，最低 843750 bps，移除干扰后 92185 ms 恢复初始预算。测试源是固定的合成关键帧，只验证自适应目标控制及恢复，真实桌面性能见下文。
 
-- 客户端 `npm run package:native` 生成 WPF 版本 `407b323c9d5d`。清单 596 项逐一核对原文件与 ZIP 中解压后的大小及 SHA-256。ZIP 共 88,489,433 字节，SHA-256 为 `211d2a81e447d54f9d10ed9ca99080fa6e6dafb1efc14406a25cc5713547c974`。主程序集与下方隔离窗口测试一致。69 个 DXBC 资源只做文件和容器检查。
-- `npm run build:android` 普通 Debug 构建 0 错误、5 条 Android 旧 API 警告，APK v3 签名通过。包名 `com.aasc.virtualdesktopclient`，31,450,916 字节，SHA-256 为 `2f87fe2e16b642f7bf37b0c5ea0a5b0a534fbbb42d3e4237774e7fa11b0e1dd2`。主程序集包含媒体接收器，无验收包标识或临时连接信息。此包未装到手机，不能作为正式更新包分发。
-- `npm run test:ui` 中退出画中画的一次释放消息曾迟到并计入下次工具切换检查。分别等待进入与退出两次释放后连续两轮通过。每轮包含 16 项独立桌面切屏检查、四种浏览器视口及 WPF 小窗几何检查。未修改浏览器生产代码。
-- `npm run test:native` 的 99 项视频拆封、`test:input` 的 49 项输入几何、`test:video-options` 的 37 项设置及 `test:key-mapping`、`test:media:health`、`test:video:startup`、`test:protocol`、`npm test` 均通过。既有 .NET 6 测试用主版本前滚运行，仍有 NETSDK1138 提示。
+### 原协议隧道与插件保留检查
+
+在 Relay 子工程运行 `npm test`，34 项通过，另运行 `test:udp:original-worker`、`test:udp:original-plugin`、`test:udp:original-gateway` 和 `test:udp:original-switch`。使用 Linux 网络命名空间、临时 Node Relay、本机 BrowserMedia 和 coturn 4.19.2。原协议五通道、签发与续验、降级回收、双 NAT 下 TURN/UDP 和 UDP 直达切换均通过。插件传输文本、图片和 128 KiB 文件，关闭插件后主隧道仍连通。
+
+转发检查第一次误用相对 BrowserMedia 路径，反向代理未上线。改用与项目用法一致的可执行文件绝对路径，在独立网络中运行 OriginalPluginInterop 的 `--port-forward-test`，四路 TCP 共 256 KiB 和五组 UDP 数据报逐字节一致。无权限的仅转发请求被拒绝，媒体占用时的授权转发、插件与转发共存、双向剪贴板文件和 32 MiB 限制全部通过。此处测试同一台机器内的隔离网络，未把结果推广到实际跨公网设备。
+
+### 调试记录
+
+1. 初版 0.7 在重新连接时遇到 Mono 主线程 `RUNNING with DONE_BLOCKING` 原生中止。将 MediaCodec 回调改到会话专用线程，降低马达状态的无效 UI 投递，拆分音视频锁。Debug 曾连续两轮约 5 分钟运行，但常规 Release 在约 185 秒复现。不能凭短连判断运行时稳定。
+2. 单独开启 SDK 部分裁剪和 JNI 编组，先后发现运行时缺少 mscorlib 及 DataContractSerializer 构造方法。保留托管系统契约后首轮 300.21 秒正常，重连后约 284 秒仍有同一 Mono 中止。这组参数未合入默认构建。对照期间另一次误入画中画，已核对 pinned 活动和原 TCP 会话并恢复全屏，单独标记前台探针中止。
+3. 客户端调整为 6 Mbps 时，FFmpeg 实际应用 6000k。恢复手机原设置 100 Mbps、60 fps 后，受宿主上限约束为 16000k。切换 30 和 60 fps 时实测 30 fps 档约 29–30 fps，四路连接无变化。
+4. 早期探针用 `pidof` 判断进程，出现过一次判定失败。独立检查发现应用 PID、来源端口与画面均连续。改为仅从 ActivityManager 的一份快照读取本包的前台活动身份和进程，失败的旧采样不计通过。
+5. CoreCLR 独立对照，100 ms 起播。手机 PID 5014，前后两次主动断开前，宿主分别发送 16095、26076 帧。首次 310.75 秒采样收到 15049 帧，重连后的有效 245.53 秒采样收到 13392 帧。两次均实测非静音 PCM 和播放头推进，跳写均为 0。两段采样分别记录 2 和 18 次欠载，第二段队列只有 60 ms。该包用于比较启动余量，不能用它证明新缓冲已通过。
+
+6. 未启用并发 SGen 的常规 Mono 对照包，100 ms 起播，同一手机进程 10711。编译期间首轮采样 288.55 秒、9734 帧，欠载 0，跳写 1920 字节，重连后采样 325.50 秒、14365 帧，欠载 9，跳写 0 字节。第二轮切换时 `ss -tin` 最大未发送时长为 11 和 15 ms。两个长连窗口均含 30 与 60 fps 档，不能据此推断 60 fps 持续性能。未观察到原生中止，因果关系尚未确定。
+
+### WPF 清理后跨机
+
+Windows 使用本轮独立输出中的 `Client.Wpf.exe --direct-test 192.168.1.39 <本机账号> <结果路径>`。设置 VD_PROBE_SECONDS=30。核对客户端 DLL 与 arch0 交叉编译产物的 SHA-256，再核对两侧四路连接的 PID 和端口。Linux 目标为 HDMI1、1920×1080、硬件 H.264。前两次分别显示 1743 和 1360 帧，播放器自报丢弃 12 和 86，帧延迟 p50 为 8 和 9 ms，p95 均为 23 ms。音频分别接收 5859840 和 6092160 字节，均在播放。两次队列溢出为 0。第二次有单次 637 ms 长延迟，保留该异常样本。
+
+追加连续两次复验。Windows 客户端和主机均未参与本地并发编译。最新 Linux 宿主 PID 649956，VAAPI 16 Mbps 上限。第二次复验 Windows 处理器一度达到 77% 占用。帧延迟指客户端报告的接收至呈现时间，未计物理显示时延。采集中另有四秒测试音，经宿主验证各 401 个非静音块。
+
+| 复验 | 接收帧包 | 实际显示 | 报告丢帧 | 队列溢出 | 中位 / p95 / 峰值（ms） | 已播放音轨收到字节 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 1704 | 1259 | 102 | 0 | 10 / 24 / 503 | 6048000 |
+| 2 | 1666 | 1324 | 12 | 0 | 9 / 24 / 212 | 5846400 |
+
+帧包、显示、丢弃为播放器不同统计项，不能直接相减换算。两次 `ss -tnp` 均确认到 192.168.1.61 的四条 ESTAB，客户端退出码均为 0。
+
+另在 192.168.1.61 使用清理后的 WPF DLL，摘要前缀 9041A4589491。隔离脚本使用 `-PreflightOnly -CheckCompute -Seconds 16`，轮次 04b6c5daaad04a56b5ce60d940c3edd2。备用端口进程 4116 的三插件前后均在运行。插件常规和计算编码各显示 351 和 427 帧，均报告零丢帧与播放音频。原生产 PID 9876 仍持有 38850。本项补测仅使用备用端口，正式端口双路径见 M3 报告。
+
+### SM_N9500 最终包与主动重连
+
+在 arch0 上用 `npm run build:android:gradle:release` 构建签名 APK，使用 .NET 10 Android 自带 Mono，未裁剪，关闭生成的 JNI 编组与并发 SGen。检查包内 ARM64 运行库与 `major=marksweep`。与原包的签名证书摘要一致。执行 `adb -s 192.168.1.6:5555 install -r` 成功，未卸载、未清空设备设置。构建和两轮结束后的已安装 APK 的 SHA-256 均为 `e5d1df613a4f7aca49a9ec5c986ceadaa17046cc9956573a9c410073ae75c42d`。包名 com.aasc.virtualdesktopclient，0.7，versionCode 7。
+
+实机查看设备、转发和手动输入页面，确认旧入口消失且保留仅转发、原生视频和 UDP 聚合。连续两次使用“开始原生视频”连接 192.168.1.39。两轮之间按返回键，宿主四条 TCP 均释放，输入复位，恢复 UDP 38850 发现。重新连接后四个客户端端口均变化。核对手机进程 15080 和 LinuxUnifiedHost 进程 649956，未复用先前测试的连接。没有该手机进程的崩溃记录。
+
+每轮开始后执行 `npm run test:android:direct-live -- 192.168.1.6:5555 192.168.1.39 330 --require-sound`，经 auto_null.monitor 输入 531 Hz 低音量测试信号。首轮两次执行 60→30→60 fps，切换后 30 档的 SurfaceFlinger 采样为 29.0 fps。第二轮始终 60 档。宿主为 HDMI1、1920×1080、VAAPI、上限 16 Mbps。下列音视频计数由 Android 本地定期记录的首尾差得到，各项统计窗口可能偏差一个记录周期。
+
+| 观测项目 | 首连 | 重连 |
+|---|---:|---:|
+| 前台采样时长 / 样本数 | 330.53 秒 / 88 | 330.43 秒 / 87 |
+| TCP 客户端源端口（控制、输入、视频、音频） | 41801、46664、38056、44952 | 45827、42604、46597、44951 |
+| 收到的帧包数 / 平均速率 | 16732 / 50.54 fps | 17860 / 54.00 fps |
+| 60 档呈现窗口个数 / 中位速率 | 12 / 45.26 fps | 32 / 46.05 fps |
+| 末段截屏显示速率 / 估算帧延迟 | 56.9 fps / 19.3 ms | 57.0 fps / 19.7 ms |
+| AudioFlinger 轨道 | 2329 | 2337 |
+| PCM 成功写入 / 播放头增量 | 63360000 B / 15840000 帧 | 63360000 B / 15840000 帧 |
+| 非静音块 / 欠载 / 跳写字节 | 801 / 0 / 0 | 801 / 0 / 0 |
+| 音频首尾队列 / 最大回调间隔 | 120 → 120 ms / 80 ms | 120 → 120 ms / 100 ms |
+| 整轮宿主发帧 / 最后输入帧号 | 17982 / 22173 | 19235 / 22301 |
+
+截图用 `adb exec-out screencap -p` 采集，X11 动态时钟由 19:57:12.544 变为 20:03:20.233。两轮都通过 ADB 的触控、拖动、Q 键、手柄 A/B。XTEST 窗口记录键盘按下与释放各由 16 增至 17，指针各由 33 增至 35，移动由 424 增至 451。两次均从 AASC Virtual Gamepad 的 event6 实读 EV_KEY 305 按下与释放。
+
+SurfaceFlinger 每 10 秒取约 126 个实际呈现时间戳，首轮在恢复 60 档后采样。应用内瞬时速率、帧包平均速率和屏幕实际呈现是三个独立指标。截图帧延迟为客户端估算值，编码项未提供。软件队列依据 AudioTrack 的播放头计算，未测物理扬声器或光学端到端延迟。先前候选包崩溃的根因没有确定，最终包的结果限定于本机上述窗口。
+
+## 统一连接入口
+
+[设计](design/unified-protocol.md) · [伪代码](spec/unified-protocol.md) · [使用](usage.md) · [历史服务端兼容检查](../../virtual-desktop-server/docs/self-test.md)
+
+在客户端目录运行 `npm run test:unified-entry`、`npm run test:ui`、`npm run test:input`、`npm run test:key-mapping`、`npm run test:video-options` 和 `npm run test:video:startup`。仅转发、插件和原协议仍须可用。旧服务端屏幕切换、媒体和通道适配器现由 ServerTests 自测。实机使用相同签名的常规包按使用说明启动。
+
+Windows 的 `npm run test:desktop-window` 使用独立空白用户并明确设置 `VD_ISOLATED_DESKTOP_TEST=1`。可用 `npm run publish:test:desktop-window` 生成自包含测试程序。使用实际 XAML 检查设备、公网与转发入口、插件只读、重新授权、撤权及断开返回。
 
 ### WPF 窗口、工作台与小窗
 
@@ -32,27 +99,7 @@ $recording = "C:\test\pointer-本次编号"
 npm run test:input:messages -- "$recording\input.json" "$recording\layout.json"
 ```
 
-在无外网路由的独立 Wine 前缀和 Xvnc 中运行 Windows x64 自包含应用。使用测试字体 WenQuanYi Micro Hei 和软件渲染。窗口 46 项通过，真实视频子窗口生成 83 条输入消息，复核四组布局、双击、三键和侧键、双轴滚轮、相对移动、拖出画面后的坐标和抬键，另验小窗组合键、F11 还原及失焦释放。修复前按住 Ctrl 点击时出现多余的 WM_KILLFOCUS。修复后顺序为键按下、主键按下、主键释放、键释放。
-
-测试使用模拟的 1920×1080 画面尺寸和内存连接，核对客户端实际序列化结果。此项没有播放远端视频或控制真实 Windows 主机。物理显示器、硬件解码和不同 DPI 的拖动仍需实机检查。
-
-### Android 真机与独立 X11
-
-Note8（Android 9）在已授权的空闲内屏上两次通过实机验收。使用媒体接收器拆为可选编译单元之前的独立 Debug 包，SHA-256 前缀为 `c42e7488064f`，APK v3 验证通过。宿主仅有一台 800×480 的 Xvnc，运行测试时钟。只授予 `media`，选择画面 640×384、10 fps 上限、650 kbps 和 H.264 实时轨。核对没有输入、剪贴板、系统音频及转发，旋转时保持原会话，收起侧栏释放宽度，展开后恢复，横屏视频与工作台等高。两轮断开均返回「转发」且播放器已释放。
-
-| 按下连接后 | 到首个有效显示回调 | 提交帧 | 有效显示回调 | SurfaceFlinger 呈现时间样本 |
-| --- | ---: | ---: | ---: | ---: |
-| 首次 | 16.44 秒 | 62 | 4 | 未采样 |
-| 重连 | 8.16 秒 | 22 | 7 | 22 |
-
-手机的首个 MediaCodec 回调两次都没有合格的时间值，表中计时包含配对、启动、解码和等候有效回调。回调总数不能直接推算画面帧率。第二轮额外读取本次验收应用独占 SurfaceView 的呈现时间，按时间去重，未清空系统全局记录。测试在局域网完成，未测蜂窝网络。已从宿主移除该指纹并关闭临时监听，卸载独立包后复核不存在、内屏回到桌面且旋转设置未变。
-
-#### 复现步骤
-
-1. 只使用已获准且空闲的 Note8 和本次独立的 Xvnc 测试桌面。用临时数据目录启用 LAN 监听，宿主只给 `--desktop-scopes media --audio false`，关闭 Relay，不登记转发证书。显示器仅运行测试时钟。核对网关指纹与测试网卡地址。
-2. 用 `npm run build:android -- -p:VdTestProfile=true "-p:VdDesktopFixture=<宿主私网IPv4>|<端口>|<网关指纹>"` 构建本轮独立包。检查签名和应用标识 `com.aasc.virtualdesktopclient.validation`，确认设备没有已安装的同名包再安装。正式包没有测试目标或自测入口。
-3. 设置 `VD_IDLE_PHONE` 为获准的 ADB 设备地址。在终端运行 `npm run test:android:desktop -- "$VD_IDLE_PHONE"`。内屏熄灭时仅在用户另行授权后才能将 `VD_WAKE_AUTHORIZED` 设为同一个地址。脚本不解锁，不写系统方向，不向应用之外发送触摸。仅在默认显示启动验收应用。
-4. 核对脚本显示的本轮控制端指纹，在隔离宿主执行 `vd-server desktop-trust add --dir <测试目录> --pin <指纹>`，回到测试终端输入 `continue`。观察真实 H.264 首帧、解码器回调、横屏等高与侧栏收展、竖屏恢复及断开返回「转发」。最后移除该指纹、停止临时宿主、卸载本次安装的独立验收应用并复查。
+隔离指针测试仅核对真实窗口与序列化消息。真实音视频、实际输入注入与重连由目标设备另行验收。旧版测试报告及当时的复现命令保留在 789d2b3b 历史版本。
 
 ## 2026-12-27 · WPF 小窗输入与等比缩放
 

@@ -351,7 +351,7 @@
                   <TextBox x:Name="LanGatewayPin" MaxLength="95" AutomationProperties.AutomationId="lanGatewayPin"/>
                   <CheckBox x:Name="LanUseDirectory" Content="使用已绑定的 Relay 账号授权" Click="LanForwardAuthClick"/>
                   <StackPanel x:Name="LanStaticIdentity">
-                    <TextBlock Text="请将控制端指纹加入宿主名单。转发用 lan-trust，独立桌面用 desktop-trust。" TextWrapping="Wrap" Foreground="{DynamicResource Color66758C}"/>
+                    <TextBlock Text="请通过 lan-trust 将控制端指纹加入宿主的转发授权名单。" TextWrapping="Wrap" Foreground="{DynamicResource Color66758C}"/>
                     <DockPanel LastChildFill="True">
                       <Button DockPanel.Dock="Right" Content="复制指纹" Click="CopyLanPinClick"/>
                       <TextBox x:Name="LanControllerPin" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap"/>
@@ -364,7 +364,6 @@
                 </StackPanel>
                 <WrapPanel>
                   <Button x:Name="LanForwardConnect" Content="连接局域网转发" Click="LanForwardConnectClick" Style="{StaticResource Primary}" AutomationProperties.AutomationId="lanForwardConnect"/>
-                  <Button Content="独立桌面" Click="LanDesktopClick" ToolTip="连接已启用桌面的 vd-server" AutomationProperties.AutomationId="lanStandaloneDesktop"/>
                 </WrapPanel>
               </StackPanel>
             </Border>
