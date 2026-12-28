@@ -1,5 +1,13 @@
 # 变更记录
 
+### WPF 公网扫码修复版发布与升级验收
+
+- ✅ [2026-12-28] 将 win-x64 修复版 `bd030b8f9f75`（序号 `1798462422285`）发布到 arch0 的 `NativeWpf/client`、`NativeWpf/updates`、`build/virtual-desktop` 和[公网下载目录](https://c.aasc.us/mnt/virtual-desktop/manifest.json)
+  - 通过 `npm run package:update` 生成更新对象，核对两个 ZIP 的 601 个条目逐字节一致后，沿用签名脚本将本次交付的原 ZIP 大小与摘要写入签名清单。完整包 88,143,906 字节，SHA-256 为 `aa4bc3461e7334312722c58483b41da59a4ca315c21671550969e0f7d5a87264`。先校验 599 个独立对象和完整包，再原子切换固定下载文件、旧版 `manifest.json` 和同一份 `windows-update.json`。局域网 HTTP、公网 HTTP 与 HTTPS 回读和 Range 校验通过。保留旧摘要包及对象，Android、宿主、Relay 与网页发布内容不变。
+  - `npm run test:update` 的验签、取消、断点续传、整包兜底和回滚等测试通过。`84420d73801b` 从局域网和公网独立升级、`db127838a507` 从局域网跳版升级均通过。三轮各下载 6 个文件共 14,268,684 字节，应用后 600 个文件校验通过，再检查无重复提示。
+  - arch0 隔离 Wine/X11 实际运行旧版 WPF，复现扫码 EOF。局域网点击「检查并下载更新」后立即安装，公网空缓存下载后选择稍后安装，再点击「更新并重启」。两轮均由 VDUpdater 启动新进程，扫码恢复到等待手机确认，复查均显示「已是最新版本」。更早版本按默认设置自动发现、下载和升级，旧程序、更新器和新程序在 Windows 进程接口下退出码均为 0。三轮保留额外文件，无失败记录或残留回滚目录。未操作 Windows 测试机或批准设备绑定。
+  - 保留 `84420d73801b` 回退副本。arch0 位于 `/mnt/AASC/tmp/vd-wpf-join-20261228-bd030b8f9f75/{lan-backup,download-backup}`，公网发布机位于 `~/vd-wpf-join-20261228-bd030b8f9f75/backup`，分别回读校验 1,813 和 611 个文件。
+
 ### WPF 公网扫码加入
 
 - ✅ [2026-12-28] 修复默认 Relay 在 TLS 1.2 握手中断时无法生成二维码的问题
