@@ -5,6 +5,18 @@ import { CombatStrategyRegistry } from '../computation/combat/strategy-registry.
 import { CombatSensor } from '../recognition/combat-sensor.js';
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const positiveLimit = (value, fallback) => Number.isSafeInteger(value) && value > 0 ? value : fallback;
+
+// 入战需要连续独立帧，动作后的帧还必须晚于输入完成时间。相同时间戳允许用递增的序号区分。
+function isFresh(packet, previous, minimum) {
+  if (!Number.isFinite(packet?.capturedAt) || packet.capturedAt < minimum) return false;
+  if (!previous) return true;
+  if (packet === previous || packet.capturedAt < previous.capturedAt) return false;
+  if (Number.isSafeInteger(previous.frameSeq)) {
+    return Number.isSafeInteger(packet.frameSeq) && packet.frameSeq > previous.frameSeq;
+  }
+  return packet.capturedAt > previous.capturedAt;
+}
 
 /**
  * AASC 纯原生战斗运行时（零 ok-script 依赖）。
@@ -18,6 +30,8 @@ export class CombatRuntime {
     this.executor = options.executor;
     this.sensor = options.sensor ?? new CombatSensor(options.vision);
     this.registry = options.registry ?? new CombatStrategyRegistry();
+    this.boundProfile = options.boundProfile;
+    this.running = false;
     this.traceRecorder = options.traceRecorder;
     this.now = options.now ?? (() => Date.now());
     this.sleep = options.sleep ?? defaultSleep;
@@ -25,11 +39,23 @@ export class CombatRuntime {
 
   /**
    * 执行一场受控战斗循环。
-   * 支持 dryRun 模式（默认开启，仅采集感知并输出计划动作与证据），退出时必定调用 releaseAll()。
+   * 只读只生成计划。真实执行在所有退出路径上释放按键，禁止多个循环争抢同一执行器。
    */
-  async runBattle(combatProfile, goal = {}) {
-    const dryRun = goal.dryRun ?? this.executor.dryRun;
-    return withInputMode(dryRun, () => this.runLoop(combatProfile, goal));
+  async runBattle(combatProfile = this.boundProfile, goal = {}) {
+    if (!combatProfile || (this.boundProfile && this.boundProfile !== combatProfile
+      && (!this.boundProfile.id || this.boundProfile.id !== combatProfile.id
+        || this.boundProfile.gameId !== combatProfile.gameId || this.boundProfile.platform !== combatProfile.platform))) {
+      return { status: 'blocked', reason: 'combat-profile-mismatch' };
+    }
+    if (this.running) return { status: 'blocked', reason: 'combat-already-running' };
+    const dryRun = this.executor.dryRun === true || (goal.dryRun ?? this.executor.dryRun) !== false;
+    this.running = true;
+    try {
+      // 同一配置在不同入口可分别加载。执行始终使用创建映射器时绑定的那份，禁止运行时混用输入表。
+      return await withInputMode(dryRun, () => this.runLoop(this.boundProfile ?? combatProfile, goal));
+    } finally {
+      this.running = false;
+    }
   }
 
   async runLoop(combatProfile, goal) {
@@ -37,101 +63,122 @@ export class CombatRuntime {
     const state = new CombatStateTracker({
       teamSize: combatProfile.teamSize ?? 4,
       enterStrictFrames: combatProfile.enterStrictFrames ?? 2,
+      requireTargetEvidence: combatProfile.requireTargetEvidence,
       exitGraceMs: combatProfile.exitGraceMs ?? 1500,
       retargetSettleMs: combatProfile.retargetSettleMs ?? 250,
       switchCooldownMs: combatProfile.switchCooldownMs ?? 1000,
       roles: combatProfile.roles ?? [],
     });
     const strategy = this.registry.create(combatProfile.strategy ?? 'rotation-dsl', combatProfile.strategyConfig ?? {});
-    const timeoutMs = Math.max(500, Number(goal.timeoutMs ?? combatProfile.defaultTimeoutMs ?? 180_000));
-    const pollIntervalMs = Math.max(10, Number(combatProfile.pollIntervalMs ?? 60));
-    const maxSteps = Math.max(1, Number(goal.maxSteps ?? 2000));
+    const timeoutMs = positiveLimit(goal.timeoutMs ?? combatProfile.defaultTimeoutMs, 180_000);
+    const pollIntervalMs = Math.max(10, positiveLimit(combatProfile.pollIntervalMs, 60));
+    const maxSteps = positiveLimit(goal.maxSteps, 2000);
+    const dryRunSteps = positiveLimit(goal.maxDryRunSteps, 1);
+    const dryRunFrames = positiveLimit(goal.maxDryRunFrames ?? combatProfile.maxDryRunFrames, 4);
+    const frameLimit = positiveLimit(goal.maxFrames, Math.ceil(timeoutMs / pollIntervalMs) + 1);
+    const maxFrames = isReadOnly() ? Math.min(dryRunFrames, frameLimit) : frameLimit;
+    const deadline = this.now() + timeoutMs;
     const autoLock = combatProfile.autoLock !== false;
+    const maxLockAttempts = positiveLimit(combatProfile.maxLockAttempts, maxSteps);
+    let lockAttempts = 0;
+    let nextLockAt = 0;
 
     const actions = [];
-    let lastActionAt = 0;
+    let lastActionAt = this.now();
     let steps = 0;
-    let finalSettlement = null;
+    let frames = 0;
+    let previous;
+    const result = (status, reason) => ({
+      status, reason, entered: state.entered, steps, frames, durationMs: clock.elapsed(), actions,
+    });
 
     try {
-      while (clock.elapsed() < timeoutMs && steps < maxSteps) {
+      while (this.now() < deadline && steps < maxSteps && frames < maxFrames) {
         if (goal.signal?.aborted) {
-          return { status: 'cancelled', reason: 'aborted-by-signal', entered: state.entered, steps, actions };
+          return result('cancelled', 'aborted-by-signal');
         }
         const packet = await this.vision.captureFresh({
           minCapturedAt: lastActionAt,
-          timeoutMs: Math.min(5000, timeoutMs),
+          timeoutMs: Math.max(1, Math.min(5000, deadline - this.now())),
         });
+        frames += 1;
+        if (goal.signal?.aborted) return result('cancelled', 'aborted-by-signal');
+        if (!isFresh(packet, previous, lastActionAt)) return result('aborted', 'stale-combat-frame');
+        previous = packet;
         this.executor.mapper?.setScreenSize?.(packet.width, packet.height);
 
         if (packet.anomaly !== 'none') {
-          await this.traceRecorder?.recordFrame?.('combat-anomaly', packet, { anomaly: packet.anomaly });
-          return { status: 'aborted', reason: packet.anomaly, entered: state.entered, steps, actions };
+          await this.traceRecorder?.recordFrame?.('combat-anomaly', packet, { anomaly: packet.anomaly, scene: 'unknown' });
+          return result('aborted', packet.anomaly);
         }
 
         const obs = await this.sensor.observe(packet, combatProfile);
+        // 识别期间也可能取消或超时，不能把过期的决策发送到当前窗口。
+        if (goal.signal?.aborted) return result('cancelled', 'aborted-by-signal');
+        if (this.now() >= deadline) return result('stopped', 'combat-timeout');
         if (obs.settlement?.matched) {
-          finalSettlement = obs.settlement;
-          await this.traceRecorder?.recordFrame?.('combat-settlement', packet, { obs });
-          return {
-            status: 'completed',
-            reason: 'settlement-confirmed',
-            entered: state.entered,
-            steps,
-            durationMs: clock.elapsed(),
-            settlement: finalSettlement,
-            actions,
-          };
+          if (!state.entered) return result('uncertain', 'preexisting-settlement');
+          const status = obs.settlement.outcome ?? (combatProfile.requireTargetEvidence ? 'uncertain' : 'completed');
+          const reason = { completed: 'settlement-confirmed', failed: 'combat-failed', uncertain: 'settlement-unverified' };
+          await this.traceRecorder?.recordFrame?.('combat-settlement', packet, {
+            status, matched: status === 'completed', scene: status === 'uncertain' ? 'unknown' : 'game',
+          });
+          return { ...result(status, reason[status]), settlement: obs.settlement };
         }
 
         const phase = state.update(obs, clock);
         if (phase === 'OUT_OF_COMBAT' && state.entered) {
-          return {
-            status: 'ended',
-            reason: state.endReason || 'out-of-combat',
-            entered: true,
-            steps,
-            durationMs: clock.elapsed(),
-            actions,
-          };
+          return result('ended', state.endReason || 'out-of-combat');
         }
-        if (phase === 'OUT_OF_COMBAT' || phase === 'UNCERTAIN') {
+        const targetMissing = combatProfile.requireTargetEvidence && !obs.enemyPresent && !obs.targetLocked && !obs.bossPresent;
+        if (phase !== 'IN_COMBAT' || targetMissing) {
+          if (frames >= maxFrames) break;
           await this.sleep(pollIntervalMs);
           continue;
         }
 
-        const plannedAction = (autoLock && !obs.targetLocked)
+        // 锁敌键是切换键。等待界面稳定并观察是否真正锁住，不能每帧反复按键。
+        if (obs.targetLocked) lockAttempts = 0;
+        const needLock = autoLock && !obs.targetLocked;
+        if (needLock && this.now() < nextLockAt) {
+          await this.sleep(pollIntervalMs);
+          continue;
+        }
+        if (needLock && lockAttempts >= maxLockAttempts) return result('uncertain', 'target-lock-unconfirmed');
+        const plannedAction = needLock
           ? { type: 'combat.lock_target', ruleId: 'auto-lock' }
           : strategy.decide(obs, state, clock);
 
-        if (plannedAction.type === 'combat.ult') {
+        const execRes = isReadOnly() ? { executed: false, dryRun: true } : await this.executor.execute(plannedAction);
+        if (execRes.executed && plannedAction.type === 'combat.lock_target') {
+          lockAttempts += 1;
+          nextLockAt = (execRes.completedAt ?? this.now()) + state.retargetSettleMs;
+        }
+        if (execRes.executed && plannedAction.type === 'combat.ult') {
           // 释放终结技后开启保护窗口，避免演出遮挡 HUD 引发误判脱战
           state.forceCombatWindow(clock.now() + Number(combatProfile.ultForceWindowMs ?? 3000));
         }
 
-        const execRes = isReadOnly() ? { executed: false, dryRun: true } : await this.executor.execute(plannedAction);
         steps += 1;
         actions.push({ step: steps, frameSeq: packet.frameSeq, phase, action: plannedAction, execRes });
-        await this.traceRecorder?.recordFrame?.(`combat-step-${steps}`, packet, { obs, plannedAction, execRes });
+        await this.traceRecorder?.recordFrame?.(`combat-step-${steps}`, packet, { scene: 'game', step: steps, dryRun: isReadOnly() });
 
         if (execRes.executed && Number.isFinite(execRes.completedAt)) {
           lastActionAt = execRes.completedAt;
         }
-        if ((isReadOnly() || this.executor.dryRun) && steps >= (goal.maxDryRunSteps ?? 1)) {
-          return {
-            status: 'dry-run-completed',
-            reason: 'dry-run-step-limit',
-            entered: state.entered,
-            steps,
-            durationMs: clock.elapsed(),
-            actions,
-          };
-        }
+        if (isReadOnly() && steps >= dryRunSteps) return result('dry-run-completed', 'dry-run-step-limit');
+        if (steps >= maxSteps || frames >= maxFrames) break;
         await this.sleep(pollIntervalMs);
       }
 
-      const reason = steps >= maxSteps ? 'max-steps-reached' : 'combat-timeout';
-      return { status: 'stopped', reason, entered: state.entered, steps, durationMs: clock.elapsed(), actions };
+      if (goal.signal?.aborted) return result('cancelled', 'aborted-by-signal');
+      if (isReadOnly()) return result('dry-run-completed', 'dry-run-observation-limit');
+      if (steps >= maxSteps) return result('stopped', 'max-steps-reached');
+      return result('stopped', this.now() >= deadline ? 'combat-timeout' : 'max-frames-reached');
+    } catch (error) {
+      if (goal.signal?.aborted) return result('cancelled', 'aborted-by-signal');
+      if (error.message === 'stale-frame-timeout') return result('aborted', 'stale-combat-frame');
+      throw error;
     } finally {
       if (!isReadOnly()) await this.executor.releaseAll();
     }

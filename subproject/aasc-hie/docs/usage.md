@@ -1,6 +1,6 @@
 # Usage
 
-Windows 终末地可选用 [ok-script 战斗桥接](usage/ok-script-combat.md)。默认原生通道不变。首版代码未验证。
+[纯 JS 原生战斗](usage/native-combat.md) 说明终末地 PC 单场入口、只读预览、取消和结算结果。按需显式调用，普通日常不会自动执行战斗。
 
 AASC-HIE can be tested without ADB, OCR services, model files, or a connected
 device. Device and browser adapters are injected by the host application.

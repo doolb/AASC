@@ -8,6 +8,7 @@ import { RewardClaimExecutor } from './reward-claim-executor.js';
 import { SessionGuard } from './session-guard.js';
 import { GoalOrchestrator } from './goal-orchestrator.js';
 import { ProfileRegistry } from './profile-registry.js';
+import { createNativeCombatRuntime, pcCombatId } from './native-combat.js';
 
 function pixels(point, packet) {
   const { x, y } = point;
@@ -46,8 +47,17 @@ export async function createDailyRuntime(options = {}) {
   const shared = { ...options, registry, driver, vision };
   const traverser = new ScrollListTraverser(shared);
   const traceRecorder = options.traceRecorder ?? (options.outputRoot ? new ExecutionTraceRecorder(options) : undefined);
+  // 日常本身不加载战斗文件。只有明确的 PC 终末地单场目标才按本次权限装配键鼠执行器。
+  const combatRuntimeFactory = (profile, execution) => {
+    if (!options.remote || options.adb || profile.id !== pcCombatId
+      || profile.gameId !== 'endfield' || profile.platform !== 'windows-vd') return null;
+    return createNativeCombatRuntime(profile, {
+      remote: options.remote, vision, now: options.now, sleep: options.sleep,
+      combatRegistry: options.combatRegistry, ...execution,
+    });
+  };
   return new GoalOrchestrator({
-    ...shared, traceRecorder,
+    ...shared, traceRecorder, combatRuntimeFactory,
     platform: options.platform ?? (options.adb ? 'android-adb' : options.remote ? 'windows-vd' : undefined),
     locator: new EntityLocator({ ...shared, traverser }),
     incrementExecutor: new SafeIncrementExecutor(shared),

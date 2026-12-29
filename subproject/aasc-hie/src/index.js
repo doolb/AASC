@@ -35,8 +35,8 @@ export { CombatStrategyRegistry } from './computation/combat/strategy-registry.j
 export { RemoteGamepadClient } from './execution/remote-gamepad-client.js';
 export { InputActionMapper } from './execution/input-action-mapper.js';
 export { CombatExecutor } from './execution/combat-executor.js';
-export { OkScriptMcpBridge } from './execution/ok-script-mcp-bridge.js';
 export { CombatRuntime } from './runtime/combat-runtime.js';
+export { loadNativeCombatProfile, createNativeCombatRuntime } from './runtime/native-combat.js';
 export { ScrollListTraverser } from './runtime/scroll-list-traverser.js';
 export { EntityLocator } from './runtime/entity-locator.js';
 export { SafeIncrementExecutor } from './runtime/safe-increment-executor.js';

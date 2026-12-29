@@ -5,6 +5,5 @@ export { BrowserExecutor } from './browser-executor.js';
 export { RemoteGamepadClient } from './remote-gamepad-client.js';
 export { InputActionMapper, WIN32_VK_CODES, resolveVkCode } from './input-action-mapper.js';
 export { CombatExecutor } from './combat-executor.js';
-export { OkScriptMcpBridge } from './ok-script-mcp-bridge.js';
 export { MemoryAlertSink, CallbackAlertSink } from './alert-sinks.js';
 export { guardDriver, isReadOnly, withInputMode } from './input-guard.js';

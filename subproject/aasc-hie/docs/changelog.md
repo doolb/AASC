@@ -1,11 +1,11 @@
 # 变更日志
 
-### 可选战斗桥接
+### 纯 JS 原生战斗
 
-- ✅ [2026-12-29] 完成 Windows 终末地 ok-script 可选桥接的代码编写，保留原生默认通道。
-  - `src/execution/ok-script-mcp-client.js` 和 `ok-script-mcp-bridge.js` 提供本机实例发现、允许的任务文件、协议会话、单次提交、查询、合作取消和独立结算判断。
-  - `src/runtime/goal-orchestrator.js`、`src/execution/index.js`、`src/index.js` 接入显式战斗通道。新增 `test/execution/ok-script-mcp-bridge.test.js`、`test/runtime/ok-script-combat.test.js` 和[使用说明](usage/ok-script-combat.md)，同步设计、伪代码和任务文档。
-  - 按要求未构建、未运行测试、未做实机验证。没有启动外部脚本或消耗游戏资源。
+- ✅ [2026-12-29] 完成[终末地 PC 单场战斗入口](usage/native-combat.md)的代码编写，撤销 `aebeaf8ac` 引入的 MCP 客户端、战斗桥接器、外部调度及配套用例与说明。
+  - `src/runtime/native-combat.js`、`daily-runtime.js`、`goal-orchestrator.js`、`profile-registry.js`、两个 `index.js` 导出入口及 `data/profiles/endfield-pc-daily.profile.json` 接通内置配置和宿主设备。单场和日常计划都须显式指定战斗，默认只读。
+  - `src/runtime/combat-runtime.js`、`src/computation/combat/combat-state.js`、`src/recognition/combat-sensor.js` 和 `data/combat/endfield/pc.profile.json` 处理新帧入战、锁敌重试、目标丢失、取消、超时、结算判定与松键。
+  - 同步设计、伪代码、任务、使用说明、待办和自测记录，新增 `test/runtime/native-combat.test.js`。按用户要求未构建、未执行测试或实机验证。
 
 ### 游戏日常自动化中层
 

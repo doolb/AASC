@@ -11,6 +11,7 @@ export { RoleHost } from './role-host.js';
 export { GameTaskBridge } from './game-task-bridge.js';
 export { PigNavigation } from './pig-navigation.js';
 export { CombatRuntime } from './combat-runtime.js';
+export { loadNativeCombatProfile, createNativeCombatRuntime } from './native-combat.js';
 export { ScrollListTraverser } from './scroll-list-traverser.js';
 export { EntityLocator, normalizeEntityName, parseLevelPair, matchesEntityName } from './entity-locator.js';
 export { SafeIncrementExecutor, parseFirstInteger } from './safe-increment-executor.js';

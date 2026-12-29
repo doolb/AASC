@@ -120,6 +120,7 @@ export class CombatStateTracker {
   constructor(options = {}) {
     this.teamSize = Math.max(1, Number(options.teamSize ?? 4));
     this.enterStrictFrames = Math.max(1, Number(options.enterStrictFrames ?? 2));
+    this.requireTargetEvidence = options.requireTargetEvidence === true;
     this.exitGraceMs = Math.max(200, Number(options.exitGraceMs ?? 1500));
     this.retargetSettleMs = Math.max(100, Number(options.retargetSettleMs ?? 200));
     this.switchCooldownMs = Math.max(200, Number(options.switchCooldownMs ?? 1000));
@@ -198,7 +199,9 @@ export class CombatStateTracker {
 
     // 入战从严：要求有明确敌人/锁敌/战斗HUD证据；脱战从宽：保留宽限时间与强制窗口
     const strongEvidence = Boolean(obs.enemyPresent || obs.targetLocked || obs.bossPresent);
-    const keepEvidence = Boolean(strongEvidence || obs.hudVisible || obs.linkReady || nowMs < this.forceCombatUntil);
+    // 终末地离开战斗后队伍 HUD 仍会显示，不能只靠头像或技力维持攻击。
+    const hudEvidence = !this.requireTargetEvidence && (obs.hudVisible || obs.linkReady);
+    const keepEvidence = Boolean(strongEvidence || hudEvidence || nowMs < this.forceCombatUntil);
 
     if (this.phase === 'OUT_OF_COMBAT') {
       if (strongEvidence || nowMs < this.forceCombatUntil) {

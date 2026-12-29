@@ -2,11 +2,11 @@ import { NeteaseCloudAdTime } from './netease-cloud-ad-time.js';
 import { NavigationGapQueue } from './navigation-gap-queue.js';
 import { safeCode } from '../recognition/daily-evidence.js';
 import { isReadOnly, withInputMode } from '../execution/input-guard.js';
-import { supportsOkScript } from '../execution/ok-script-mcp-bridge.js';
 import { checkDailyContext } from './daily-journal.js';
 import { matchesEntityName } from './entity-locator.js';
 import { locateButton, tapAndRead } from './daily-vision.js';
 import { ProfileRegistry } from './profile-registry.js';
+import { pcCombatId, resolveNativeCombatProfile } from './native-combat.js';
 
 const handoff = (reason) => ({ status: 'handoff-ai', reason });
 const blocked = (reason) => ({ status: 'blocked', reason });
@@ -30,8 +30,8 @@ export class GoalOrchestrator {
     this.rewardClaimer = options.rewardClaimer;
     this.sessionGuard = options.sessionGuard;
     this.combatRuntime = options.combatRuntime;
-    this.okScriptBridge = options.okScriptBridge;
-    this.vision = options.vision;
+    this.combatRuntimeFactory = options.combatRuntimeFactory;
+    this.combatActive = false;
     this.traceRecorder = options.traceRecorder;
     this.gapQueue = options.gapQueue ?? new NavigationGapQueue({ now: options.now });
     this.contextProvider = options.contextProvider;
@@ -60,6 +60,12 @@ export class GoalOrchestrator {
     const injected = goal.profile ?? this.profiles.get(goal.profileId ?? goal.gameId);
     if (!injected) {
       this.registry ??= ProfileRegistry.load();
+      // 单场调用也可直接指定战斗 ID。仍由对应 PC 日常配置提供账号约束和严格遮罩。
+      if (combatKinds.has(goal.kind) && goal.profileId === pcCombatId) {
+        const pc = (await this.registry).resolve({ ...goal, profileId: 'endfield-pc-daily' });
+        if (pc.combatProfileId !== pcCombatId) throw new Error('combat-profile-required');
+        return pc;
+      }
       return (await this.registry).resolve(goal);
     }
     // 老调用可用 ad 等宿主注册别名。内置游戏名属于明确的身份条件，不允许被别名覆盖。
@@ -99,26 +105,17 @@ export class GoalOrchestrator {
       for (const event of result.events) trace?.recordEvent?.('session-ad', { state: event.state });
       return result;
     });
-    const nativeCombat = async (goal, profile) => {
-      if (profile.cloudUrl || (profile.rewardModules && !profile.combat)) return blocked('combat-profile-required');
-      if (!this.combatRuntime) return handoff('combat-runtime-not-configured');
-      return this.combatRuntime.runBattle(profile.combat ?? profile, {
+    const combat = async (goal, _profile, trace, combatProfile) => {
+      const runtime = this.combatRuntime ?? this.combatRuntimeFactory?.(combatProfile, {
+        dryRun: isReadOnly(), traceRecorder: trace,
+      });
+      if (!runtime) return handoff('combat-runtime-not-configured');
+      const result = await runtime.runBattle(combatProfile, {
         ...goal.constraints, dryRun: isReadOnly(), signal: goal.signal,
       });
-    };
-    // 仅宿主可注入桥接器和视觉源。高层只传任务别名，不透传文件路径、认证或调用方自定义工具。
-    const externalCombat = async (goal, profile, trace) => {
-      return this.okScriptBridge.runBattle(profile, {
-        taskKey: goal.taskKey, requestId: goal.requestId, context: goal.context,
-        dryRun: isReadOnly(), timeoutMs: goal.constraints?.timeoutMs, signal: goal.signal,
-        revalidate: this.revalidate(goal, profile), vision: this.vision,
-      }, trace);
-    };
-    this.combatBackends = new Map([['native', nativeCombat], ['ok-script', externalCombat]]);
-    const combat = async (goal, profile, trace) => {
-      const selected = this.combatBackends.get(goal.combatBackend ?? 'native');
-      const result = await selected(goal, profile, trace);
       trace?.recordEvent?.('combat-finished', { status: result.status, reason: result.reason, steps: result.steps });
+      // 低层沿用 dry-run-completed，日常计划统一用 dry-run，防止预览后继续执行其它步骤。
+      if (result.status === 'dry-run-completed') return { ...result, status: 'dry-run' };
       return result;
     };
     for (const kind of combatKinds) this.registerHandler(kind, combat);
@@ -217,6 +214,13 @@ export class GoalOrchestrator {
     const run = async (step) => {
       const goal = { ...step, profileId: profile.id, gameId: profile.gameId, profile,
         constraints: { ...base.constraints, ...step.constraints, dryRun: dryRun || step.constraints?.dryRun === true } };
+      if (combatKinds.has(step.kind)) {
+        if (base.taskKey != null || (base.combatBackend != null && base.combatBackend !== 'native')) {
+          return blocked('native-combat-only');
+        }
+        const signals = [base.signal, step.signal].filter(Boolean);
+        if (signals.length) goal.signal = AbortSignal.any(signals);
+      }
       let context;
       try { context = this.contextProvider ? await this.contextProvider(profile, goal) : base.context; }
       catch { return blocked('daily-context-unavailable'); }
@@ -278,19 +282,32 @@ export class GoalOrchestrator {
   }
 
   async dispatch(goal, profile, trace, source) {
-    if (profile.gameId === 'blue-star' && profile.packageName !== 'com.manjuu.promilia.cloud') return blocked('unofficial-blue-star-client');
-    // 在会话恢复、弹窗关闭等可能产生输入的操作之前拒绝不兼容的战斗通道。
-    if (combatKinds.has(goal.kind)) {
-      const backend = goal.combatBackend ?? 'native';
-      if (!this.combatBackends.has(backend)) return blocked('unknown-combat-backend');
-      if (backend === 'ok-script' && (!supportsOkScript(profile) || this.adb)) return blocked('ok-script-endfield-pc-only');
-      if (backend === 'ok-script' && !this.okScriptBridge) return handoff('ok-script-not-configured');
-      if (backend === 'native' && goal.taskKey != null) return blocked('ok-script-backend-required');
+    if (!combatKinds.has(goal.kind)) return this.dispatchReady(goal, profile, trace, source);
+    if (goal.signal?.aborted) return { status: 'cancelled', reason: 'aborted-by-signal' };
+    // 已废弃的脚本请求不能静默变成本机键鼠操作。拒绝应先于会话恢复及其它输入。
+    const selectors = [goal, goal.constraints ?? {}];
+    if (selectors.some((s) => s.taskKey != null || (s.combatBackend != null && s.combatBackend !== 'native'))) {
+      return blocked('native-combat-only');
     }
+    if (this.combatActive) return blocked('combat-already-running');
+    this.combatActive = true;
+    try {
+      const combat = await resolveNativeCombatProfile(profile);
+      if (!combat) return blocked('combat-profile-required');
+      if (this.adb && combat.platform === 'windows-vd') return blocked('combat-platform-mismatch');
+      return await this.dispatchReady(goal, profile, trace, source, combat);
+    } finally {
+      this.combatActive = false;
+    }
+  }
+
+  async dispatchReady(goal, profile, trace, source, combat) {
+    if (profile.gameId === 'blue-star' && profile.packageName !== 'com.manjuu.promilia.cloud') return blocked('unofficial-blue-star-client');
     const context = this.contextProvider && source !== batchContext ? await this.contextProvider(profile, goal) : goal.context;
     if (!isReadOnly() && this.adb?.foregroundPackage && profile.packageName && goal.kind !== 'watch_ads'
       && await this.adb.foregroundPackage() !== profile.packageName) return blocked('foreground-package-mismatch');
-    if (!isReadOnly() && profile.screenshotExport?.strict && !['shutdown_session', 'ensure_session'].includes(goal.kind)) {
+    if (!isReadOnly() && (profile.screenshotExport?.strict || combat?.id === pcCombatId)
+      && !['shutdown_session', 'ensure_session'].includes(goal.kind)) {
       const problem = checkDailyContext(profile, context, this.now());
       if (problem) return blocked(problem);
     }
@@ -299,6 +316,6 @@ export class GoalOrchestrator {
       const ready = await this.sessionGuard.ensureReady(profile, { ...goal.sessionOptions, dryRun: isReadOnly() }, trace);
       if (ready.status !== 'ready') return { status: ready.status, reason: ready.reason, guard: ready };
     }
-    return await this.handlers.get(goal.kind)({ ...goal, context }, profile, trace);
+    return await this.handlers.get(goal.kind)({ ...goal, context }, profile, trace, combat);
   }
 }

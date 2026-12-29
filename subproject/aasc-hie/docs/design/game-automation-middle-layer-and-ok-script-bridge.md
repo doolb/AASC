@@ -1,6 +1,6 @@
 # AASC 游戏自动化中层增强与原生战斗引擎设计方案
 
-2026-12-29 补充[Windows 终末地可选战斗桥接](ok-script-combat.md)。第 4.2 节的原生引擎仍为默认。第 5.2、6.1 节列出的自动路由及多游戏桥接属于早期规划。本次只有宿主显式指定才使用外部进程，代码未验证。
+2026-12-29 明确仅使用纯 JS 原生战斗。后续实现以[原生战斗入口](native-combat.md)为准。保留第三节上游研究及第四节路线比较作为设计背景。运行时没有外部脚本通道。
 
 2026-12-29 的日常配置、只读保护、恢复、结果核验及持续标定详见 [日常增强设计](daily-automation.md)，优先于下文早期方案。
 
@@ -71,7 +71,7 @@
 5. **缺通用领奖循环器**：签到、邮件、日常/周常任务、活跃度宝箱、通行证免费档存在列表重排、一键批领、红点≠可领、付费档误触风险，目前无通用领取状态机。
 6. **缺云游戏会话守护与输入抽象**：息屏唤醒、排队保活（20~30s 轮询不重开）、加载等待、断线检测、黑底红点画面异常检测（2026-12-26 云异环/云蓝色星原均实机发生）、云菜单退出 + `force-stop --user 0` 复查尚未沉淀为通用底座。
 7. **缺高性能帧管线与识别节流**：缺少统一帧变化检测（Frame Diff）、ROI 裁剪、模板多尺度缓存与局部 OCR 缓存。
-8. **缺实时战斗执行架构与外部脚本桥接**：现有 `BattleNavigator` 无法支撑真实 3D 动作游戏战斗，也尚无接入 `ok-script` 成熟战斗脚本的桥接层。
+8. **实时战斗接入**。高层目标需要连接原生识别、战斗状态、技能决策和输入执行器，避免调用方重复组装。
 
 ---
 
@@ -83,11 +83,11 @@
 | --- | --- | --- | --- | --- |
 | **1. 云幻塔日常**<br>`cloud-huanta-daily.md`<br>(`com.pwrd.cloud.huanta.laohu`) | 进场排队/卡标题重连、切特别行动/福利签到/通行证、米娅逐次品尝等弹窗、次元历练把默认 12 次调为 1 次、周常重排逐项领、邮件、强停复查 | ① `SessionGuard`：唤醒、启动、云登录15分钟弹窗、卡加载超时重连、云菜单退出 + `force-stop --user 0` 复查；② `RewardClaimExecutor`：供给/签到/通行证免费档/邮件/周常活跃档；③ `SafeIncrementExecutor`：米娅按当前剩余次数循环品尝、次元历练代理次数精准设为 `1`（读活力消耗并确认非12次） | 新版本活动入口变更、选服/登录验证、付费时长弹窗、未知奖励弹窗、在线时长任务策略取舍 | AI 调用次数减少 **70%~80%**；单次云时长从 ~8-12 分钟压缩至 **3-5 分钟** |
 | **2. 网易云广告时长**<br>`netease-cloud-ad-time.md`<br>(`com.netease.android.cloudgame`) | 每日福利签到 + 广告倒计时监控、识别“去浏览15秒/我要加速”、处理三星商店/安装器取消、等待结果页布局稳定后点“继续观看”、刷新“我的”核对余额 | ① 扩展现有 `NeteaseCloudAdTime` 为通用状态表驱动；② 下沉“每日福利→签到”与双余额（手游/端游）读取；③ 下沉倒计时停滞超时检测（2026-12-23~26 多次发生倒计时卡 20s/24s）；④ 补齐小圆 X / 右下关闭按钮识别 | 未知新型互动/试玩广告、陌生第三方落地页跳出、登录验证码、检测到已有云游戏运行时立即中止 | 已有中层基础，补齐后可实现 **85%+** 自动化，几乎零 AI Token 消耗 |
-| **3. 云终末地日常**<br>`cloud-endfield-daily.md`<br>(网易云手游 / Windows PC) | 网易云历史区上滑找图标、进场关云打卡/公告、干员列表找祀及当前武器升 1 级、网格找别礼/秋栗升 1 级、简易制作芽针粉末 1 份、行动手册领 4 项及 20/40/60/80 档、邮件/通行证、直接退出+强停 | ① `EntityLocator`：干员网格遍历查找“祀”与指定干员（如“别礼”），详情页核验名字/武器/当前等级；② `SafeIncrementExecutor`：武器/干员精确点 1 次 `+` 并核验预览 `+1`（遇上限如 `60/60` 或 `40/40` 自动跳过不突破）、芽针粉末核验份数 `1`；③ `RewardClaimExecutor`：日常任务/活跃档/邮件/通行证免费档；④ PC/云端副本战斗通过 `ok-end-field` 桥接 | 是否允许精英化/突破（如 2026-12-25 别礼 40/40 转化菌类突破需明确授权）、更换每日升级目标角色、新限时活动签到 | **云手游最紧缺免费时长**（常仅剩 10~30 分钟）；下沉后单轮日常从 ~10-13 分钟压至 **3-4 分钟**，AI 仅需 1~2 次指令 |
+| **3. 云终末地日常**<br>`cloud-endfield-daily.md`<br>(网易云手游 / Windows PC) | 网易云历史区上滑找图标、进场关云打卡/公告、干员列表找祀及当前武器升 1 级、网格找别礼升 1 级、简易制作芽针粉末 1 份、行动手册领 4 项及 20/40/60/80 档、邮件/通行证、直接退出+强停 | ① `EntityLocator`：干员网格遍历查找“祀”与指定干员（如“别礼”），详情页核验名字/武器/当前等级；② `SafeIncrementExecutor`：武器/干员精确点 1 次 `+` 并核验预览 `+1`（遇上限如 `60/60` 或 `40/40` 自动跳过不突破）、芽针粉末核验份数 `1`；③ `RewardClaimExecutor`：日常任务/活跃档/邮件/通行证免费档；④ PC 另行指定的单场战斗使用原生 `CombatRuntime` | 是否允许精英化/突破（如 2026-12-25 别礼 40/40 转化菌类突破需明确授权）、更换每日升级目标角色、新限时活动签到 | **云手游最紧缺免费时长**（常仅剩 10~30 分钟）；下沉后单轮日常从 ~10-13 分钟压至 **3-4 分钟**，AI 仅需 1~2 次指令 |
 | **4. 网易云无限暖暖**<br>`cloud-infinity-nikki-daily.md`<br>(网易云手游 / Windows PC) | 美鸭梨挖掘一键收获 + 续派 2 项 20h（核对队列 2/4 与噗灵）、魔物试炼爆裂快速挑战 4 次 / 祝福闪光 1 次、朝夕心愿 500 档领奖、星绘图册点赞、云退出后免费抽奖 | ① `SafeIncrementExecutor`：美鸭梨一键收获 + 校验队列后精准续派 20h 委托、快捷挑战精准设次数（如 4 次消耗 160 能量）；② `RewardClaimExecutor`：朝夕心愿/星海档位/邮件/版本签到；③ `EntityLocator`：星绘图册首页点赞（区分拇指点赞与收藏心形）；④ Windows 端星忆晶树采集与常规日常参考 `local-star-collection` / `Whimbox` | 星海每日随机任务（合照、摆饰、流星定位、碎片投递）、活动礼包码兑换决策、手机端 3D 自由寻路 | 常规核心部分（美鸭梨+快捷挑战+朝夕心愿+邮件）下沉 **75%**，云手游时长节省 **50%+** |
-| **5. 云·二重螺旋**<br>`cloud-dna-daily.md`<br>(三星浏览器 `com.sec.android.app.sbrowser`) | 浏览器打开 `dna.yingxiong.com/cloudgame/`、领 15 分钟、水仙平原出勤、回归签到/任务、漫游巡礼、吟游诗集免费档、备忘手记领 40/80 档、邮件、云菜单退出 | ① `SessionGuard`：浏览器启动/页面健康校验/退出回启动页并核对剩余分钟；② `RewardClaimExecutor`：出勤/回归签到/漫游巡礼/诗集免费档/备忘手记/邮件；③ **战斗分流**：PC 原生或支持键鼠的云端通过 `ok-duet-night-abyss` 桥接委托挂机 | 三星浏览器当前无可靠虚拟摇杆/移动控制，**禁止在手机浏览器硬跑自动战斗/委托**；魔之楔强化/武器突破等消耗决策 | 纯领奖部分下沉 **80%**；避免在手机浏览器端无效尝试战斗浪费云时长 |
-| **6. 云异环日常**<br>`cloud-yihuan-daily.md`<br>(`com.pwrd.cloud.yh.laohu`) | 云排队 60~140 人等待、黑底红点画面检测、手机面板→都市大亨→一咖舍（关自动补货→选 24h→核对普通方斯送货上门→提取收益）、面板第二页→探索指南→每日 70 活跃→20/40/60 档、邮件、环期赠礼、强停复查 | ① `SessionGuard`：排队监测 + 黑底红点异常帧识别（立即中止不盲操作）+ 强停复查；② `SafeIncrementExecutor`：一咖舍“确保自动补货关闭 → 选 24h → 校验仅扣普通方斯 → 确认库存充足 → 提取收益归零”；③ `RewardClaimExecutor`：面板翻页校验（分页圆点）+ 每日卡片重排领取 + 礼物档 + 邮件 + 环期赠礼；④ PC/云端副本战斗通过 `ok-nte` 桥接 | 需选角色的活动（如 2026-12-27“零度同行”）、付费补签/扩建/商品替换决策、黑底红点故障人工介入 | 排队与主流程下沉 **85%**；AI 仅在入场前发一次目标与异常时接管，Token 消耗下降 **85%+** |
-| **7. 官方云·蓝色星原**<br>`netease-cloud-blue-star-daily.md`<br>(`com.manjuu.promilia.cloud`) | 蛮啾登录弹窗 15 分钟、黑底红点显示异常检测、分别找到兰香子、其装备灵子“来者何人”、奇波“苗鸡”各升 1 级（核对星脉结晶/淡味星语果）、日常 80/100 四个宝箱、周活跃、邮箱、结束串流 + 二次强停复查 | ① `SessionGuard`：黑底红点异常检测 + 二次 `force-stop --user 0` 复查（2026-12-26/27 均出现首次强停进程重现）；② `EntityLocator` + `SafeIncrementExecutor`：兰香子/灵子/奇波查找、详情页核验与精确 +1 级；③ `RewardClaimExecutor`：日/周活跃与宝箱/邮箱；④ PC/云端战斗与家园收菜通过 `ok-ap` 桥接 | 首次采集各页面脱敏模板、变更养成目标对象、未确认新活动页面、系统级显示异常恢复 | 养成与领奖下沉 **85%**，单轮耗时从 ~12 分钟压至 **3-4 分钟**，成为首个手机端闭环 MVP 候选 |
+| **5. 云·二重螺旋**<br>`cloud-dna-daily.md`<br>(三星浏览器 `com.sec.android.app.sbrowser`) | 浏览器打开 `dna.yingxiong.com/cloudgame/`、领 15 分钟、水仙平原出勤、回归签到/任务、漫游巡礼、吟游诗集免费档、备忘手记领 40/80 档、邮件、云菜单退出 | ① `SessionGuard`：浏览器启动/页面健康校验/退出回启动页并核对剩余分钟；② `RewardClaimExecutor`：出勤/回归签到/漫游巡礼/诗集免费档/备忘手记/邮件；③ **战斗分流**：另有 PC 任务时使用原生周期技能配置 | 三星浏览器当前无可靠虚拟摇杆/移动控制，**禁止在手机浏览器硬跑自动战斗/委托**；魔之楔强化/武器突破等消耗决策 | 纯领奖部分下沉 **80%**；避免在手机浏览器端无效尝试战斗浪费云时长 |
+| **6. 云异环日常**<br>`cloud-yihuan-daily.md`<br>(`com.pwrd.cloud.yh.laohu`) | 云排队 60~140 人等待、黑底红点画面检测、手机面板→都市大亨→一咖舍（关自动补货→选 24h→核对普通方斯送货上门→提取收益）、面板第二页→探索指南→每日 70 活跃→20/40/60 档、邮件、环期赠礼、强停复查 | ① `SessionGuard`：排队监测 + 黑底红点异常帧识别（立即中止不盲操作）+ 强停复查；② `SafeIncrementExecutor`：一咖舍“确保自动补货关闭 → 选 24h → 校验仅扣普通方斯 → 确认库存充足 → 提取收益归零”；③ `RewardClaimExecutor`：面板翻页校验（分页圆点）+ 每日卡片重排领取 + 礼物档 + 邮件 + 环期赠礼；④ 独立战斗任务可使用原生切人策略 | 需选角色的活动（如 2026-12-27“零度同行”）、付费补签/扩建/商品替换决策、黑底红点故障人工介入 | 排队与主流程下沉 **85%**；AI 仅在入场前发一次目标与异常时接管，Token 消耗下降 **85%+** |
+| **7. 官方云·蓝色星原**<br>`netease-cloud-blue-star-daily.md`<br>(`com.manjuu.promilia.cloud`) | 蛮啾登录弹窗 15 分钟、黑底红点显示异常检测、分别找到兰香子、其装备灵子“来者何人”、奇波“苗鸡”各升 1 级（核对星脉结晶/淡味星语果）、日常 80/100 四个宝箱、周活跃、邮箱、结束串流 + 二次强停复查 | ① `SessionGuard`：黑底红点异常检测 + 二次 `force-stop --user 0` 复查（2026-12-26/27 均出现首次强停进程重现）；② `EntityLocator` + `SafeIncrementExecutor`：兰香子/灵子/奇波查找、详情页核验与精确 +1 级；③ `RewardClaimExecutor`：日/周活跃与宝箱/邮箱；④ 独立战斗任务可使用原生切人策略 | 首次采集各页面脱敏模板、变更养成目标对象、未确认新活动页面、系统级显示异常恢复 | 养成与领奖下沉 **85%**，单轮耗时从 ~12 分钟压至 **3-4 分钟**，成为首个手机端闭环 MVP 候选 |
 
 ---
 
@@ -112,9 +112,7 @@
 | [babalae/better-genshin-impact](https://github.com/babalae/better-genshin-impact) | `refactor/20260930` | **GPL-3.0** | C# 原神自动化（19,263 stars），设计参考价值高（独立进程/子会话） |
 
 > [!CAUTION]
-> **合规结论**：AASC 主体不得直接拷贝或逐行翻译 AGPL-3.0 / GPL-3.0 仓库的 Python 源码与私有模板素材进 AASC 闭源/非 GPL 代码树。合法且工程高效的路径有两条且可并行：
-> 1. **独立进程 + 标准化 RPC/MCP 边界调用**（由用户本机安装并运行原版开源脚本，AASC 作为编排调用方通信）；
-> 2. **Clean-room（洁净室）算法与机制吸收**：借鉴公开设计思想（如冻结时间补偿、云游戏锁敌金色像素占比判定、两帧消抖、暗态 CD OCR），用 AASC 自主代码和自采脱敏样本原生实现。
+> **工程边界**。仅借鉴公开描述的算法与机制，使用 AASC 自主代码和自采脱敏样本。第三方进程与接口的分析只保留在历史调研中。
 
 ### 3.2 各仓库源码调用链与可复用能力矩阵
 
@@ -126,7 +124,7 @@
   - [`ok/device/capture_methods/browser.py`](https://github.com/ok-oldking/ok-script/blob/master/ok/device/capture_methods/browser.py) & [`interaction_methods/browser.py`](https://github.com/ok-oldking/ok-script/blob/master/ok/device/interaction_methods/browser.py)：`BrowserCaptureMethod` 支持 WGC 与 **WebRTC `<video>`/PeerConnection 直接抽帧**，并注入 **`FAKE_POINTER_LOCK_JS`** 绕过后台窗口 PointerLock 失败；`BrowserInteraction` 走 CDP 键鼠事件
   - [`ok/device/capture_methods/adb.py`](https://github.com/ok-oldking/ok-script/blob/master/ok/device/capture_methods/adb.py) & [`interaction_methods/adb.py`](https://github.com/ok-oldking/ok-script/blob/master/ok/device/interaction_methods/adb.py)：`ADBCaptureMethod` 仅 `adb screencap`（注释明确标注 `takes 300ms per frame`）；`ADBInteraction` 支持 `NemuIpcCaptureMethod`、`uiautomator2` 滑动插值（`swipe_u2`）与 `adb shell input`
   - [`ok/core/mcp_server.py`](https://github.com/ok-oldking/ok-script/blob/master/ok/core/mcp_server.py)：**内置 `LocalMcpServer`**（`127.0.0.1` Streamable HTTP MCP，Bearer 令牌，连接文件 `logs/mcp/connections/*.json`），原生暴露 `list_tasks`、`run_task`、`run_code`、`get_run_status`、`stop_task`、`reload_tasks`、`screenshot`、`exit_process`，且支持 `headless_app` 无界面模式！
-- **对 AASC 的核心价值**：**无需从零发明 RPC 协议**——`ok-script` 自身已具备完整的本地 MCP 进程控制接口，可被 AASC 直接作为外部执行进程编排。
+- **设计取舍**。AASC 的战斗目标在本地 JS 中执行，设备侧仅提供视觉帧和标准输入。
 
 #### (2) `ok-oldking/ok-wuthering-waves`（鸣潮，899 文件 / 206 `.py` / 60+ 角色）
 - **核心文件、类与调用链**：
@@ -144,7 +142,7 @@
   - [`src/tasks/onetime/BattleTask.py`](https://github.com/AliceJump/ok-end-field/blob/master/src/tasks/onetime/BattleTask.py)（1323 行）& [`DailyTask.py`](https://github.com/AliceJump/ok-end-field/blob/master/src/tasks/onetime/DailyTask.py)（624 行）：覆盖刷体力本、换队、挡遮脱离（`ESCAPE_ATTEMPTS`）、收邮件、帝江号、造装备、日常奖励等，但**不含“指定单个干员/武器精确升 1 级”的云手游省时轻量流程**
   - [`assets/data/character_builds/`](https://github.com/AliceJump/ok-end-field/tree/master/assets/data/character_builds)：含 `last_rite.json`（别礼）、`si.json`（祀）、`akekuri.json`（秋栗）、`zhuang_fangyi.json`（庄方宜）等结构化角色/武器/技能配置数据
   - [`src/interaction/EfInteraction.py`](https://github.com/AliceJump/ok-end-field/blob/master/src/interaction/EfInteraction.py)：强依赖 Windows `win32gui`/`PostMessage`/`ClipCursor`/`mouse_event`（键位 `1-4`/`f8`/`u`/鼠标左右中键）
-- **实机边界**：Windows PC 客户端（16:9）强耦合；**手机云手游（2220×1080 触控 UI）无法直接运行**，但 Windows PC 客户端（如本机 `192.168.1.61`）可直接通过独立进程/MCP 复用其刷体力与自动战斗能力。
+- **适配边界**。PC 和手机各自维护画面区域、按键或触控映射，不混用坐标。
 
 #### (4) `BnanZ0/ok-nte`（异环，656 文件 / 274 `.py`）
 - **核心文件、类与调用链**：
@@ -181,7 +179,7 @@
 | 入战/脱战状态识别 | ★★★★★（含云宽限） | ★★★★☆ | ★★★★★（三态） | ★★☆☆☆ | ★★★★★（入严出宽） | ★★★★☆ | ★★☆☆☆ | PC/浏览器端直接进程复用；手机端吸收算法原生实现 |
 | 队伍/角色识别与切换 | ★★★★★（60+人） | ★★★★★（4人+箭头） | ★★★★★（Planner） | ★☆☆☆☆ | ★★★★★（25人） | ★★★★☆ | — | PC 端进程复用；手机端按目标游戏做轻量头像/OCR识别 |
 | 技能 CD / 能量 / 印记 | ★★★★★（暗态OCR+冻结） | ★★★★★（浮点技力+元素反应） | ★★★★☆（6色环合） | ★★☆☆☆ | ★★★★★（2帧消抖+充能确认） | ★★★★☆ | — | 核心算法 clean-room 沉淀进 AASC `CombatSensor` |
-| 连招 / 排轴 / 角色策略 | ★★★★★ | ★★★★★（AST+伤害轴） | ★★★★★（Tag评分） | ★★☆☆☆（定时单键） | ★★★★★（Scheduler） | ★★★☆☆ | — | **优先通过独立进程/MCP 复用上游，避免维护百个角色脚本** |
+| 连招 / 排轴 / 角色策略 | ★★★★★ | ★★★★★（AST+伤害轴） | ★★★★★（Tag评分） | ★★☆☆☆（定时单键） | ★★★★★（Scheduler） | ★★★☆☆ | — | 使用受限表达式和角色配置实现原生排轴 |
 | 闪避 / 弹反 / 音效触发 | ★★★☆☆ | ★★★☆☆ | ★★★★☆（音频） | — | ★★★★★（60Hz红黄光+WASAPI） | — | — | **仅 PC 原生 / 低延迟桌面云有效**；手机 ADB 云游降级为安全连招+治疗 |
 | 副本进出与结算核对 | ★★★★★ | ★★★★★ | ★★★★★ | ★★★★★ | ★★★★★ | ★★★★★ | ★★★☆☆ | PC 端进程复用；手机端结合导航包与数值核验器原生执行 |
 | 手机端 ADB 资源/支持 | ✗（无） | ✗（无） | ✗（无） | ✗（无） | ✗（无） | **✓（`resource_adb` 559项）** | ✗（PC为主） | 终末地手机端可参考 MaaEnd ADB 适配思路，模板仍由 AASC 自采脱敏 |
@@ -191,9 +189,9 @@
 
 ## 4. 迁移方案比较与推荐架构
 
-### 4.1 五种迁移路线全面对比
+### 4.1 五种迁移路线历史对比（最终采用第 4.2 节 D+）
 
-| 评估维度 | 方案 A：AASC 实现 ok-script API 兼容层（JS 跑/模拟 ok API） | 方案 B：保留 Python 脚本，独立进程 + MCP/RPC 接入 AASC | 方案 C：Python 游戏逻辑全部翻译为 JS | 方案 D：提取素材/策略转为 AASC 原生导航包/插件 | **方案 E（推荐）：混合分层架构（原生日常中层 + 独立进程桥接战斗 + 逐步原生化）** |
+| 评估维度 | 方案 A：AASC 实现 ok-script API 兼容层（JS 跑/模拟 ok API） | 方案 B：保留 Python 脚本，独立进程 + MCP/RPC 接入 AASC | 方案 C：Python 游戏逻辑全部翻译为 JS | 方案 D：提取素材/策略转为 AASC 原生导航包/插件 | **方案 E（未采用）：混合分层架构（原生日常中层 + 独立进程桥接战斗 + 逐步原生化）** |
 | --- | --- | --- | --- | --- | --- |
 | **代码复用率** | 中（仍需桥接 Python 生态库：cv2/pywin32/onnx/PyQt） | **极高（95%+ 直接复用上游战斗与角色库）** | 低（人工/AI 翻译数百文件，极易失真） | 中（仅复用数据与状态机思想） | **高（战斗 90%+ 借力上游，日常 100% 原生复用）** |
 | **开发成本** | 极高（需复刻 1400+ 行 `BaseTask`、COCO、Win32/CDP/Qt 钩子） | **低（`ok-script` 已内置 `LocalMcpServer`，仅需写轻量 Adapter）** | 极高（仅 4 款游戏合计 >1300 个 `.py` 文件） | 中高（每个游戏需重采模板、重写角色逻辑） | **可控（分阶段演进，首期 2-3 周即可落地闭环）** |
@@ -328,9 +326,9 @@ sequenceDiagram
 | `move.vector(dx, dy, durationMs)` | `W/A/S/D` 组合按键 hold | 左下虚拟摇杆中心向 `(dx, dy)*radius` 按住拖动；若需**移动+同时普攻/闪避**，必须使用多点触控通道（`scrcpy`/Linux `monkey`/`sendevent` MT Protocol B），`adb shell input swipe` 无法并发多指 | `adb shell input swipe` 仅适合串行非并发移动；真并发触控需在 Phase 3 引入 `scrcpy-server` 控制通道 |
 | `camera.turn(yawDelta, pitchDelta)` | `MouseRelative(dx, dy)` | 右半屏安全区（避开技能键）水平/垂直拖动 | 视角拖动灵敏度需按设备分辨率标定 |
 
-#### (3) 战斗代码的三级分类（直接运行 / 复用算法 / 必须重适配）
+#### (3) 上游研究范围与原生适配边界
 
-1. **可直接运行（独立进程/MCP 桥接，仅限 Windows PC 原生或桌面浏览器云）**：
+1. **仅作设计参考的上游模块**。以下任务均不在 AASC 中加载或调用。
    - `ok-end-field`：`BattleTask` / `AutoCombatLogic` / `BattleMixin`（刷体力本、4 人小队识别、自动排轴、脱困）
    - `ok-ap`：`Combat` / `DefaultScheduler` / `CombatFlashDefense` / `CloudInteraction`（角色轮换、红黄光闪避弹反、委托每日）
    - `ok-nte`：`BaseCombatTask` / `CombatPlanner` / `CoffeeTask`（异环副本战斗、一咖舍 24h）
@@ -393,7 +391,7 @@ sequenceDiagram
 - `upgrade_equipped_item_once`：查找指定角色 → 进入其当前装备武器/灵子 → 精确升 1 级。
 - `craft_exact_count`：进入制作页 → 选中目标配方 → 精确核对份数 N（默认 1）→ 制作并核验库存增量。
 - `claim_all_rewards`：遍历签到、邮件、日常/周常任务、活跃度宝箱、通行证免费档（严禁触碰付费/购买入口）。
-- `run_dungeon_combat`：进入指定副本 → 设精确次数（如代理 1 次或自动战斗 1 次）→ 执行战斗（原生或 `OkScriptMcpBridge`）→ 核对结算与体力变化。
+- `run_combat` 和 `run_dungeon_combat` 只接管已进入的单场战斗。选择游戏配置 → 读取新帧并判定入战 → 纯 JS 技能决策与输入 → 识别结算并释放按键。入场和体力支出需要独立授权。
 
 ### 5.2 八大核心中层组件（均置于 `subproject/aasc-hie/src/`）
 
@@ -405,7 +403,7 @@ sequenceDiagram
 | **精确增量消费执行器** | `src/runtime/safe-increment-executor.js` | 控制“只升 1 级 / 只制作 1 份 / 代理次数从默认 N 调至目标 K / 补货选 24h 且仅扣普通货币”；执行前读基线、动作前核验预览、动作后强制新帧确认数值变化；异常绝不盲重试 | `EntityLocator`、`VisionPipeline`、`ExecutionTraceRecorder` |
 | **通用领奖执行器** | `src/runtime/reward-claim-executor.js` | 表驱动遍历签到/邮件/任务/活跃宝箱/通行证免费档；处理一键批领、列表重排重扫、红点≠可领、勾选确认与付费按钮黑名单拦截 | `ScrollListTraverser`、`VisionPipeline` |
 | **会话守护器** | `src/runtime/session-guard.js` | 唤醒亮屏、前台校验、云排队轮询保活、加载/动画等待、已知促销弹窗关闭、黑底红点/断线恢复、云菜单退出 + `force-stop --user 0` 间隔复查 | `AdbClient`（增强）、`VisionPipeline` |
-| **统一战斗编排与 ok-script 桥** | `src/runtime/combat-orchestrator.js`<br>`src/execution/ok-script-mcp-bridge.js`<br>`src/execution/input-action-mapper.js` | 统一战斗状态机（入战/循环/结算/脱战宽限）；按运行环境自动路由至 **PC/桌面云 `OkScriptMcpBridge`**（连接 `ok-script` `LocalMcpServer`）或 **AASC 原生轻量战斗引擎**；语义动作到键鼠/触控映射 | `BattleNavigator`、`WorldStateStore`、`RemoteGamepadClient` |
+| **原生战斗编排** | `src/runtime/native-combat.js`、`src/runtime/combat-runtime.js`、`src/execution/input-action-mapper.js` | 绑定同一游戏和平台的配置，按新帧更新入战状态、执行排轴和结算。默认只读 | `CombatSensor`、`CombatExecutor`、`RemoteGamepadClient` |
 | **脱敏证据链与回放器** | `src/recognition/execution-trace-recorder.js` | 扩展 `screenshot-export.js`，将目标、前后帧脱敏截图、ROI 叠图、OCR/模板依据、数值差分、动作历史、失败原因打包为可离线回放的回归用例目录 | `screenshot-export.js`、`NavigationPageRecognizer` |
 
 ---
@@ -419,7 +417,7 @@ sequenceDiagram
 | **Phase 0：底座加固与测试基线** | 增强 `AdbClient`（唤醒、`force-stop --user 0` + `pidof`/`dumpsys` 复查、超时与屏幕状态）；修复 `aasc-agent/src/game-nav-host.js` 参数名对齐；扩展 `VisionPipeline`（ROI 裁剪、帧差分、异常黑屏/红点检测、脱敏配置多分辨率支持）；修复 `honor-of-kings` 旧测试基线 | 1.5~2 人日 | Linux 宿主机 `vitest` 全绿；离线样本实测 ROI 裁剪+帧差分减少 >=60% OCR 调用；`force-stop` 复查单测覆盖进程重现二次复停 |
 | **Phase 1（MVP-1）：实体查找 + 单级控制 + 离线回放** | 实现 `ScrollListTraverser`、`EntityLocator`、`SafeIncrementExecutor`、`ExecutionTraceRecorder`；补齐 **终末地角色/武器查找核验** 与 **蓝色星原三项养成状态核验/单级控制** 适配配置（优先离线截图回放 + dry-run 验证） | 2~2.5 人日 | ① 终末地离线/干跑准确找到“别礼”与“祀当前装备武器”，详情页核验错误率 0%；② 遇满级/上限（如 `60/60`/`40/40`）100% 拒绝升级；③ 蓝色星原三项（兰香子/来者何人/苗鸡）单级控制与前后帧脱敏证据完整输出 |
 | **Phase 2：通用领奖与会话守护（全 7 项日常下沉）** | 实现 `RewardClaimExecutor` 与 `SessionGuard`；统一抽象 `NeteaseCloudAdTime`；逐步接入云终末地、云蓝色星原、云异环（一咖舍 24h）、云幻塔（米娅+代理1次）、无限暖暖（美鸭梨+快捷挑战）、云二重螺旋（浏览器纯领奖）的适配包 | 2~3 人日 | 每项日常单轮人工/AI 干预次数下降 >=70%；列表重排不误点；严禁触碰付费/突破/删邮件按钮；云时长单轮消耗较纯 AI 实机记录下降 >=50% |
-| **Phase 3：`ok-script` 战斗能力 MCP 桥接（PC/桌面云）** | 实现 `OkScriptMcpBridge`（发现 `logs/mcp/connections/*.json`、Bearer 认证、`list_tasks`/`run_task`/`get_run_status`/`stop_task`/`screenshot`）与 `CombatOrchestrator` 外部路由；优先在 Windows 机验证 `ok-end-field` 与 `ok-ap` 自动战斗与副本结算回传 AASC | 1.5~2 人日 | AASC 下发 `run_dungeon_combat` 目标，独立进程完成 1 次战斗并返回结构化结算报告与脱敏证据；支持中途 `stop_task` 与超时兜底；无任何 AGPL/GPL 源码合入 AASC 仓库 |
+| **Phase 3 纯 JS 原生战斗入口** | PC 终末地通过 `createDailyRuntime` 按需装配已有视觉、策略、输入和战斗循环。保留原生运行时注入 | 1.5～2 人日 | 单场目标从识别到结算均由 JS 编排。默认只读，支持取消、过期帧保护与释放按键。本次未验证 |
 | **Phase 4：手机端原生轻量战斗与多点触控探索（可选增强）** | 实现 `InputActionMapper` 手机触控/虚拟摇杆适配（基于 `scrcpy-server` 控制通道替代阻塞式 `adb swipe`），并沉淀云端延迟补偿原生战斗策略（借鉴 `ok-ww` 云锁敌与 `ok-ap` 槽位轮换，洁净室实现） | 2 人日 | 手机端普通材料本/低难战斗能完成入战→技能循环→结算退出闭环，不依赖 60Hz 瞬时弹反 |
 
 ### 6.2 风险评估与缓解措施
@@ -429,8 +427,8 @@ sequenceDiagram
 | **游戏更新/分辨率差异导致模板失效** | 高 | 误识别或识别率下降 | 多尺度缩放匹配 + 模板与局部 OCR 联合核验（复用 `EndfieldCollectionRecognizer` 双重确认思路）+ 置信度低于阈值或候选歧义立即停止回交 AI |
 | **消费类操作重复执行（连升两级/买重/代理12次）** | 极高 | 不可逆消耗游戏稀有资源 | `SafeIncrementExecutor` 强制四步闸门（基线读取→预览确认→单次点击→新帧变化核验）；任何不确定状态禁止重试，直接回报 `uncertain` 交人工/AI 复查 |
 | **云游戏画面异常（黑底红点/串流卡帧/延迟）** | 高 | 盲操作或误判脱战 | `VisionPipeline` 内置画面熵/色块异常检测（拦截黑底红点）+ 帧序/时间戳新鲜度门槛 + 云端动作 `settleMs` |
-| **AGPL-3.0 / GPL-3.0 许可证传染** | 高 | 合规风险 | 外部 `ok-script` 生态脚本严格采用独立进程 + MCP/HTTP 边界调用，由用户侧自行安装；AASC 原生代码仅洁净室实现算法、自采脱敏素材 |
-| **手机 ADB 延迟与单指输入限制** | 中高 | 无法运行高精度闪避/弹反或并发移动+攻击 | 明确划分战斗通道：高难/高频战斗走 Windows PC/桌面云 `OkScriptMcpBridge`；手机端只运行轻量技能循环或代理作战 |
+| **第三方代码与素材使用** | 高 | 合规风险 | 自主实现算法，素材使用本机脱敏样本 |
+| **手机 ADB 延迟与单指输入限制** | 中高 | 无法运行高精度闪避或并发操作 | PC 和移动端分别维护原生战斗策略及映射。手机日常不隐式调用战斗 |
 | **云端免费时长耗尽/退出未停计费** | 中 | 额外耗尽时长 | `SessionGuard` 实时记录开始时长与硬超时预算；结束必须走游戏/云客户端“直接退出”再执行 `force-stop --user 0` 间隔复查 |
 
 ---
@@ -454,7 +452,7 @@ sequenceDiagram
 
 ---
 
-## 8. 拟新增与修改文件清单（纯原生架构，等待用户确认后开始编码）
+## 8. 纯原生架构初版文件清单（历史规划）
 
 严格遵守 `AGENTS.md`：以下文件清单为实施阶段拟改动范围，**当前尚未修改任何源码文件**，待您确认后再按阶段执行。
 

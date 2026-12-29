@@ -7,8 +7,11 @@
   "teamSize": 4,
   "roles": ["MainDps", "SubDps", "SubDps", "Healer"],
   "enterStrictFrames": 2,
+  "requireTargetEvidence": true,
+  "maxDryRunFrames": 4,
   "exitGraceMs": 1500,
   "retargetSettleMs": 300,
+  "maxLockAttempts": 3,
   "switchCooldownMs": 1000,
   "pollIntervalMs": 60,
   "ultForceWindowMs": 3000,
@@ -129,7 +132,9 @@
     },
     "settlementOcr": {
       "roi": [0.30, 0.12, 0.70, 0.35],
-      "patterns": ["作战成功", "挑战成功", "结算", "领取奖励"]
+      "patterns": ["作战成功", "挑战成功", "战斗胜利", "作战胜利"],
+      "failurePatterns": ["作战失败", "挑战失败", "战斗失败", "作战未成功", "挑战未成功"],
+      "summaryPatterns": ["结算", "领取奖励", "再次挑战"]
     }
   },
   "screenshotExport": {

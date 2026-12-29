@@ -142,10 +142,19 @@ export class CombatSensor {
       const settlementColorHit = !sensors.settlementOcr.triggerColor
         || this.detectReadyGlow(packet, sensors.settlementOcr.triggerColor);
       if (settlementColorHit) {
-        const ocr = await this.vision.readRoiOcr(packet, sensors.settlementOcr.roi, { shortSide: 320 });
-        const patterns = (sensors.settlementOcr.patterns ?? []).map((p) => new RegExp(p));
-        const matched = patterns.some((re) => re.test(ocr.text));
-        settlement = { matched, text: ocr.text, boxes: ocr.boxes };
+        const spec = sensors.settlementOcr;
+        // 敌方证据消失时按当前画面重新读结算区，避免压缩帧的旧缓存掩盖结算变化。
+        const checkResult = combatProfile.requireTargetEvidence === true && !enemyRects.length && !targetLocked;
+        const ocr = await this.vision.readRoiOcr(packet, spec.roi, {
+          shortSide: 320, minScore: .85, bypassCache: checkResult,
+        });
+        // 识别到结果页必须停止输入。失败与成功同时出现时，不能据此认定通关。
+        const matches = (patterns) => patterns?.some((p) => new RegExp(p).test(ocr.text)) ?? false;
+        const failed = matches(spec.failurePatterns);
+        const success = matches(spec.patterns);
+        const matched = failed || success || matches(spec.summaryPatterns);
+        const outcome = failed === success ? 'uncertain' : failed ? 'failed' : 'completed';
+        settlement = { matched, outcome: matched ? outcome : undefined, text: ocr.text, boxes: ocr.boxes };
       }
     }
 

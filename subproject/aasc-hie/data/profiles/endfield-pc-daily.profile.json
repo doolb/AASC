@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "endfield-pc-daily",
+  "combatProfileId": "endfield-pc-combat",
   "gameId": "endfield",
   "platform": "windows-vd",
   "description": "本机 Windows 终末地日常中层适配配置（干员/武器查找核验、单级升级闸门、芽针粉末单份制作）",

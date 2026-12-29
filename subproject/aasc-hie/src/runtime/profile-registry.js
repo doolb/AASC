@@ -68,6 +68,10 @@ export function validateDailyProfile(profile) {
     || !profile.shutdown.balancePattern || !profile.shutdown.verifyPatterns?.length)) throw new Error('invalid-cloud-exit:' + id);
   if (profile.cloudUrl && profile.shutdown.afterExit !== 'preserve') throw new Error('unsafe-browser-exit');
   if (platform === 'windows-vd' && (packageName || profile.shutdown?.mode !== 'none')) throw new Error('unsafe-pc-exit');
+  if (profile.combatProfileId !== undefined && (id !== 'endfield-pc-daily' || platform !== 'windows-vd'
+    || gameId !== 'endfield' || profile.combatProfileId !== 'endfield-pc-combat')) {
+    throw new Error('invalid-daily-combat-binding:' + id);
+  }
   if (platform === 'android-adb' && gameId === 'netease-cloud-ad' && profile.shutdown?.mode !== 'keep-client') {
     throw new Error('unsafe-ad-exit');
   }
