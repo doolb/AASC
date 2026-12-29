@@ -1,12 +1,30 @@
 # 云幻塔每日任务目标
 
-更新时间：2026-12-09。参考 [云异环每日目标](cloud-yihuan-daily.md)。
+## 下次执行优先使用 AASC 日常中层
 
-状态：2026-11-23 按用户指定路线实机完成签到、供给、米娅、次元历练及邮件领取，并通过 ADB 关闭；无人值守程序尚未实现。
+只进入云幻塔，优先接续已有角色场景。旧版每周导航仅供找入口。
 
-## 下次可直接使用的提示词
+[中层用法](../subproject/aasc-hie/docs/usage/daily-automation.md) · [手机配置](../subproject/aasc-hie/data/profiles/cloud-huanta-daily.profile.json) · [导航包](../subproject/aasc-hie/data/packages/cloud-huanta-daily.nav.md)　`profileId` = `cloud-huanta-daily`，`gameId` = `huanta`，包名 `com.pwrd.cloud.huanta.laohu`。
 
-请阅读 `/mnt/AASC/AGENTS.md` 和本文件，通过 ADB 操作已连接的安卓手机，完成云幻塔每日的简短主流程。先核对当前设备及游戏画面，处理云排队、息屏和加载；进入角色场景后，按用户已确认的路线领取当天免费奖励、邮件和明显可领的签到/活动赠礼。按下方已验证路线处理米娅和一次次元历练代理，一般跑主流程即可。项目有旧版“幻塔每周 UI 导航包”，只可作为寻找必做、米娅及在线/商店奖励入口的参考，不能把每周流程直接当成每日流程。界面变化时逐屏读取并记录，不盲目照搬坐标或声称完成。**结束后用 ADB 强制停止云幻塔进程，复查无进程且 stopped=true，再逐项汇报。** 若需要写程序，先说明方案并按项目规则等待确认。
+1. 先读 [AGENTS.md](../AGENTS.md)。开云前在 `/mnt/AASC/subproject/aasc-hie` 运行 `npm run daily-check`，同批离线检查一次。若已在计时，先接续日常，检查留到退出后。核对本机当地日期、前台包、账号、剩余免费云时长和当天游戏内状态，不沿用历史记录。
+2. 按[接入步骤](../subproject/aasc-hie/docs/usage/daily-automation.md#如何接续每份-goal)用 `createDailyRuntime` 创建运行时。逐步调用 `runtime.executeGoal({ profileId, kind, ...params })`。先用 `ensure_session` 核对会话，到对应页后用 `claim_rewards` 和下列 `moduleId` 领奖，新帧确认到账或已领标记。同一配置也可用 `executeDaily` 编排，已收尾就不重复退出。
+3. 默认 `dryRun` 只读。由 `contextProvider` 逐步提供已核实的当天上下文，仅对已授权且确有需要的步骤显式设 `constraints.dryRun = false`。消费复用持久化 `journalDir`，中断只复核，不得清除记录后重提。仅在入口未覆盖时按新帧人工导航，随后回到中层。遇登录验证、须本人确认的协议交用户处理，识别不清或 `uncertain` 则停该项并记录，不能盲点或重试。
+
+### 中层执行顺序
+
+- 依次核对特别行动供给 `special_supply`、福利签到 `welfare_signin`、通行证免费档 `pass_free` 和必做／周常 `weekly_tasks`。通行证须有同一行的“免费／基础档”标识，不能仅凭“领取”按钮操作。不等在线时长。
+- 米娅私厨用 `mia_kitchen`。每次从当前页读 `beforeSnapshot.remaining`，大于 0 才品尝一次。确认次数减 1 再决定是否继续，不能按刷新时刻推算次数。
+- 次元历练用 `proxy_battle`。读 `beforeSnapshot.balance`，选难度 1，若默认多次先调最小，复核 **1 次、30 活力** 后只提交一次。核对作战成功与活力减少 30，再重读 `weekly_tasks` 和 `mail`。最后按第 5 步退出。
+
+## 下次日常顺手标定
+
+- `daily-signin` 对照福利签到当天卡片的可领、已勾选及到账弹窗，区分特别行动供给。
+- `proxy-result` 对照次数框、最小按钮、消耗预览和结算后的成功文字、活力与周任务进度。
+- `social-mail-fallback` 只有信封自然隐藏时，核对社交入口、邮件页及“一键领取”可用和已领状态。
+
+只复用正常日常已有的前后帧，不额外品尝或代理。不为标定重进或延长停留，不额外消耗云时长和游戏资源。检查底部两角 UID 和云端账号已遮挡。本机私有 `outputRoot` 只留脱敏证据，遮挡不可靠时只记原因。
+
+退出云会话后，若有样本，再离线运行 `npm run daily-replay -- --file "$EVIDENCE_DIR"`（`EVIDENCE_DIR` 指向本次脱敏记录目录）。人工复核差异，不自动改配置。将实际完成项、未完成原因、前后余额、退出结果和标定结论写入本周执行记录。未遇到的项目保留待标定，执行记录只留当地自然周（周一至周日）。
 
 ## 环境与已确认信息
 
@@ -14,9 +32,9 @@
 - 2026-11-23 在线设备：`192.168.1.6:5555`，三星 SM_N9500。每次先运行 `adb devices -l`，以当前连接为准；多设备时明确指定目标。
 - **云幻塔包名：`com.pwrd.cloud.huanta.laohu`**。它与云异环的 `com.pwrd.cloud.yh.laohu` 是两个应用，启动与关闭均须核对包名。
 - 已通过设备包管理器查到启动组件：`com.pwrd.cloud.huanta.laohu/com.pwrd.cloudgame.client_core.LaunchActivity`。
-- 当前安装客户端版本：`versionName=5.0.0`、`versionCode=25`；这是客户端包版本，不代表云端幻塔游戏版本。
+- 曾核实的客户端版本为 `versionName=5.0.0`、`versionCode=25`；这是客户端包版本，不代表云端幻塔游戏版本。
 - 分辨率与按钮位置按每次截图确认，不照搬云异环坐标、手机面板分页、一咖舍、24小时补货或每日70活跃等游戏专属步骤。
-- 当前没有云幻塔每日自动化程序；本次实测唤醒息屏并进入角色场景，未遇排队，未测试排队中息屏或断线恢复。
+- 排队中息屏及断线恢复仍需现场确认。下文设备、版本、次数及奖励均为历史示例。
 
 ## 每次开始与进入游戏
 
@@ -65,12 +83,12 @@ adb -s <设备> shell am start -n com.pwrd.cloud.huanta.laohu/com.pwrd.cloudgame
 
 ### 4. 邮件附件
 
-- 主界面左侧信封 → 邮件，查看附件，点击“一键领取”，核对到账；本次领取成功。
+- 主界面左侧信封 → 邮件。信封隐藏时走社交 → 邮件。只在有可领附件时点“一键领取”，核对新到账或已领勾选。
 - 区分未读与未领附件；无可领取则记录。不删除邮件，不点击外部链接。
 
-### 5. 用 ADB 关闭进程（必须）
+### 5. 先结束云会话，再核验客户端关闭
 
-奖励核验结束后关闭**云幻塔**，不要只按Home键：
+用 `shutdown_session` 在云菜单选择“退出游戏／返回主界面”并确认。回到云首页，连续两次读到一致的剩余免费时长后，再按配置强停并复查。已由中层完成的步骤不要重复。仅在确认云端已退出、中层未完成本地关闭时用以下命令补查或补做。
 
 ```sh
 adb -s <设备> shell am force-stop --user 0 com.pwrd.cloud.huanta.laohu
@@ -96,9 +114,9 @@ adb -s <设备> shell dumpsys package com.pwrd.cloud.huanta.laohu
 | 米娅 | 仅在当前流程已确认时执行，并核对次数/状态变化 |
 | 签到及赠礼 | 奖励已领取标记或明确到账结果 |
 | 邮件 | 附件已领取，或明确没有可领附件 |
-| 结束关闭 | 无应用主/子进程，包stopped=true |
+| 结束关闭 | 云首页余额稳定，前台已切出，无主子进程且 `stopped=true` |
 
-本次实机结果见各步骤；每次保留未达条件及未执行事项，不虚报完整日常完成。
+每次保留未达条件及未执行事项。领取后未见新到账时，区分已领和结果不明。
 
 ### 本周执行记录
 

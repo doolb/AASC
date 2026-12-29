@@ -1,9 +1,31 @@
 # 云·二重螺旋每日任务
 
-## 打开方式
+## 下次执行优先使用 AASC 日常中层
 
-- 在 ADB 设备上使用系统浏览器（三星浏览器，包名 `com.sec.android.app.sbrowser`）打开 https://dna.yingxiong.com/cloudgame/，登录后点击“开始游戏”，进入游戏标题页后点击“进入游戏”。
-- 已验证浏览器方式可通过设备有线网络进入游戏；安装的安卓客户端此前在同一有线网络下提示开启网络。浏览器云游戏画面曾未显示可用移动控制，委托战斗前需确认控制方式。
+只用三星浏览器的[官方云游戏页面](https://dna.yingxiong.com/cloudgame/)，优先接续当前标签页。
+
+[中层用法](../subproject/aasc-hie/docs/usage/daily-automation.md) · [手机配置](../subproject/aasc-hie/data/profiles/cloud-dna-daily.profile.json)　`profileId` = `cloud-dna-daily`，`gameId` = `dna`，包名 `com.sec.android.app.sbrowser`。
+
+1. 先读 [AGENTS.md](../AGENTS.md)。开云前在 `/mnt/AASC/subproject/aasc-hie` 运行 `npm run daily-check`，同批离线检查一次。若已在计时，先接续日常，检查留到退出后。核对本机当地日期、前台包、账号、剩余免费云时长和当天游戏内状态，不沿用历史记录。
+2. 按[接入步骤](../subproject/aasc-hie/docs/usage/daily-automation.md#如何接续每份-goal)用 `createDailyRuntime` 创建运行时。逐步调用 `runtime.executeGoal({ profileId, kind, ...params })`。先用 `ensure_session` 核对会话，到对应页后用 `claim_rewards` 和下列 `moduleId` 领奖，新帧确认到账或已领标记。同一配置也可用 `executeDaily` 编排，已收尾就不重复退出。
+3. 默认 `dryRun` 只读。由 `contextProvider` 逐步提供已核实的当天上下文，仅对已授权且确有需要的步骤显式设 `constraints.dryRun = false`。消费复用持久化 `journalDir`，中断只复核，不得清除记录后重提。仅在入口未覆盖时按新帧人工导航，随后回到中层。遇登录验证、须本人确认的协议交用户处理，识别不清或 `uncertain` 则停该项并记录，不能盲点或重试。
+
+## 打开方式和中层执行顺序
+
+1. 确认浏览器域名及通行证，核对当天登录赠时与免费、付费余额。没有进行中的会话时，才从“开始游戏”进入标题页并点“进入游戏”。原有线网络下已验证浏览器入口，不切换到安卓原生客户端。
+2. 依次检查水仙平原出勤 `attendance`、备忘手记 `memo_notes` 的任务和活跃档位、吟游诗集 `bard_pass_free` 的已完成任务及免费档。诗集须核对同行的“免费／基础档”标识，不点归属不明的领取按钮。自动到账的先查勾选，点“全部领取”后用新帧看档位变化。
+3. 漫游巡礼和回归签到分别在对应活动页用 `activity_events`，按当天卡片和累计进度判断。只有卡片无文字按钮时，核对日期及可领状态再接续，不能凭旧的第几格点击。最后用 `mail` 检查附件，区分灰色按钮、已领和新到账。
+4. 不为进度提交材料、强化、抽取或打移动战斗。[PC 周期战斗配置](../subproject/aasc-hie/data/combat/dna/pc-periodic.profile.json) 不用于浏览器日常。
+5. `shutdown_session` 按左侧云浮标 → 云菜单“退出游戏” → **左侧确认返回** 逐屏核对。回到有“开始游戏”的云首页，连续两次核对剩余免费时长并记付费余额。遵循 `preserve`，保留三星浏览器，不强停、不重进。
+
+## 下次日常顺手标定
+
+- `floating-icon` 核对贴左边收起的浮标、展开后的退出入口、返回确认方向与首页余额。浮标没有文字时只按明确画面接续，不盲点配置坐标。
+- `roaming-card` 记录漫游巡礼当天卡片、可领与已勾选的差异。`return-card` 独立记录回归签到入口、当天格及领取结果，区分累计积分奖励。活动未开放则留待以后。
+
+只复用正常日常已有的前后帧，不为补样本额外切页、领下一格或再次退出。不为标定重进或延长停留，不额外消耗云时长和游戏资源。检查加载页左下、场景底中、菜单左上 UID 及云侧通行证已遮挡。本机私有 `outputRoot` 只留脱敏证据，遮挡不可靠时只记原因。
+
+退出云会话后，若有样本，再离线运行 `npm run daily-replay -- --file "$EVIDENCE_DIR"`（`EVIDENCE_DIR` 指向本次脱敏记录目录）。人工复核差异，不自动改配置。将实际完成项、未完成原因、前后余额、退出结果和标定结论写入本周执行记录。未遇到的项目保留待标定，执行记录只留当地自然周（周一至周日）。
 
 ## 执行记录
 

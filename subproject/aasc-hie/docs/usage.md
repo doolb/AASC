@@ -3,7 +3,7 @@
 AASC-HIE can be tested without ADB, OCR services, model files, or a connected
 device. Device and browser adapters are injected by the host application.
 
-日常操作的配置选择、只读预览、样本格式及校准流程见[游戏日常中层使用说明](usage/daily-automation.md)。
+按[七项日常的 goal 与中层入口](usage/daily-automation.md#当天计划)选择手机配置。各 goal 列出执行步骤和顺手标定项，[脱敏与回放](usage/daily-automation.md#脱敏证据与复核)留到日常结束后。
 在本目录运行 `npm run daily-check` 与 `npm run test:daily` 即可离线验证。
 
 ## Commands

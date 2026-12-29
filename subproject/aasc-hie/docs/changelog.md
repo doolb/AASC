@@ -2,6 +2,9 @@
 
 ### 游戏日常自动化中层
 
+- ✅ [2026-12-29] 将新版中层调用方法、每日核验步骤、退出策略和各自的待标定项写入[七份手机 goal](usage/daily-automation.md#当天计划)。
+  - 更新 `goal/` 下云幻塔、网易广告、终末地、无限暖暖、二重螺旋、异环和蓝色星原的执行指引。蓝色星原沿用旧文件名，入口限定官方客户端。仅复用正常日常的脱敏证据，退出或对账后离线复核，按原样保留本周记录。
+  - 同步 `design/daily-automation.md`、`spec/daily-automation.md`、`usage.md`、`usage/daily-automation.md`、`todo.md` 和 `self-test.md`。离线核对 24 个领奖模块和 31 项待标定内容，专项测试 164/164 通过。未连接手机，未更改程序或配置。
 - ✅ [2026-12-29] 实施方案 C，更新七项日常的手机配置、终末地独立 PC 配置、六个关联导航包和两份战斗截图遮罩。
   - `data/profiles/*.profile.json`、`data/packages/*.nav.md` 和 `data/combat` 补充实测区域、当前对象、成本和待标定项。蓝色星原只使用官方客户端。终末地当前目标为祀装备的武器和别礼，满级跳过，单次替代不继承。
   - P0 在 `src/execution/input-guard.js`、`src/runtime/daily-journal.js`、`safe-increment-executor.js`、`reward-claim-executor.js`、`cloud-exit.js`、`session-guard.js` 实现默认只读、防重复提交、消费预览、领奖验证、异常交接、云端退出和余额复核。
