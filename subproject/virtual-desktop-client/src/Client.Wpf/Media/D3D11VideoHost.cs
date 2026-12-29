@@ -55,6 +55,7 @@ internal sealed class D3D11VideoHost : HwndHost
     private const int GcsResultStr = 0x0800;
     private const uint CfsPoint = 0x0002;
     private const long ImeDedupWindowMs = 150;
+    internal Action? Repaint { get; set; }
     public nint VideoHandle { get; private set; }
     public Action<int, nint, nint>? InputMessage;
     internal Func<nint, int>? SmallWindowHitTest { get; set; }
@@ -189,6 +190,7 @@ internal sealed class D3D11VideoHost : HwndHost
 
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
+        if (message is 0x0f or 0x05) Repaint?.Invoke(); // WM_PAINT / WM_SIZE 只通知，重绘由工作线程负责。
         // 只有小窗边缘才让顶层窗口处理移动或缩放。画面内开始的远程拖动即使经过边缘也不能丢失抬键。
         if (message == 0x84 && SmallWindowHitTest is { } hit)
         {

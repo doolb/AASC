@@ -138,6 +138,16 @@ using(var byteLimited=new VideoSampleQueue()) {
     for(int i=0;i<4;i++)byteLimited.Add(key with{KeyFrame=false});
     Check(byteLimited.Count==0&&byteLimited.Overflows==1,"压缩队列字节上限独立于帧数生效");
 }
+Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("office",true,true,true)=="office","办公模式显式优先于其他可用传输");
+Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",true,true,true)=="webrtc","办公模式不改变自动选路");
+Check(VirtualDesktopClient.Shared.VideoTransport.Normalize("office")=="office","记住办公传输偏好");
+Check(VirtualDesktopClient.Shared.VideoTransport.NormalizeTier(null)=="balanced" &&
+    VirtualDesktopClient.Shared.VideoTransport.NormalizeTier("other")=="balanced","旧设备和无效档位均使用均衡办公");
+Check(new[]{"economy","balanced","lossless"}.Select(VirtualDesktopClient.Shared.VideoTransport.TierLabel)
+    .SequenceEqual(new[]{"极致省流","均衡办公","无损高清"}),"三档办公画质名称与配置顺序");
+bool oldOffice=false;
+try{VirtualDesktopClient.Shared.VideoTransport.Resolve("office",true,true);}catch(NotSupportedException e){oldOffice=e.Message.Contains("宿主");}
+Check(oldOffice,"旧宿主明确拒绝办公模式，不静默切换");
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",true,true)=="webrtc","自动优先真实 WebRTC 能力");
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",false,true)=="fmp4","旧宿主自动选择 fMP4");
 bool unsupported=false;try{VirtualDesktopClient.Shared.VideoTransport.Resolve("webrtc",false,true);}catch(NotSupportedException){unsupported=true;}

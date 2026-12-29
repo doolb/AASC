@@ -22,8 +22,8 @@ public partial class NativeVideoWindow
     private int virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy;
     private Point? padPosition;
     private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
-    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin",string Transport="auto");
-    private string requestedTransport="auto";
+    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin",string Transport="auto",string OfficeTier="balanced");
+    private string requestedTransport="auto",requestedOfficeTier="balanced";
     private bool IsDirectMode=>ConnectionMode.SelectedIndex is 1 or 2;
     private bool IsTunnelMode=>ConnectionMode.SelectedIndex==2;
     private bool IsReverseRelayMode=>IsTunnelMode&&TunnelReverseRelay.IsChecked==true;
@@ -98,13 +98,13 @@ public partial class NativeVideoWindow
     }
     private void LoadDevice()
     {
-        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode switch {"direct"=>1,"tunnel"=>2,_=>0};requestedTransport=VideoTransport.Normalize(device.Transport);}} }
+        try { if(File.Exists(preferences)){var device=JsonSerializer.Deserialize<WpfDevice>(File.ReadAllText(preferences));if(device!=null){Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;Account.Text=device.Account;ConnectionMode.SelectedIndex=device.Mode switch {"direct"=>1,"tunnel"=>2,_=>0};requestedTransport=VideoTransport.Normalize(device.Transport);requestedOfficeTier=VideoTransport.NormalizeTier(device.OfficeTier);}} }
         catch(Exception){Status.Text="本地设备记录不可用，请重新填写地址";}
     }
     private bool SaveDevice()
     {
         if(probeReport!=null)return true; // 自动探针的临时地址和账号不能覆盖用户设备偏好。
-        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsTunnelMode?"tunnel":IsDirectMode?"direct":"plugin",requestedTransport)));return true; }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsTunnelMode?"tunnel":IsDirectMode?"direct":"plugin",requestedTransport,requestedOfficeTier)));return true; }
         catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
     private void OnMessage(JsonElement message)
@@ -126,7 +126,8 @@ public partial class NativeVideoWindow
                     inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;
                     InputToggle.Content=hostInputAllowed?"允许键鼠和手柄（关闭仅观看）":"当前授权不含输入";
                     GamepadTools.IsEnabled=hostInputAllowed;
-                    videoSupported=ClientUi.Capability(message,"video")||ClientUi.Capability(message,"webrtc");VideoStartButton.IsEnabled=videoSupported;
+                    UpdateOfficeHint();
+                    videoSupported=ClientUi.Capability(message,"video")||ClientUi.Capability(message,"webrtc")||ClientUi.Capability(message,"office");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
@@ -166,7 +167,7 @@ public partial class NativeVideoWindow
                     if(tablet?.Failed(message)==true){CloseTablet(true);Status.Text="平板触控已停止，请检查宿主画面和权限";break;}
                     if(message.TryGetProperty("id",out var operationId)&&operationId.GetString()?.StartsWith("network-ice-",StringComparison.Ordinal)==true)
                         StunNotice.Text="STUN 配置失败："+(message.TryGetProperty("error",out var reason)?reason.GetString():"未知错误");
-                    mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback!=null&&playback.Frames==0)_=StopPlaybackAsync();break;
+                    mediaPending=false;SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;VideoStartButton.IsEnabled=playback==null&&videoSupported;if(playback is {IsOffice:false, Frames:0})_=StopPlaybackAsync();break;
                 case "power.accepted":Status.Text="宿主已接受睡眠请求";break;
                 case "desktop.pending":Status.Text="正在获取宿主截图…";break;
             }
@@ -236,14 +237,31 @@ public partial class NativeVideoWindow
         if(session==null||playback!=null||mediaPending||!videoSupported)return;
         if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
         string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
-        string transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),ClientUi.Capability(session.Capabilities,"video"));
+        string transport;
+        try {
+            transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),
+                ClientUi.Capability(session.Capabilities,"video"),ClientUi.Capability(session.Capabilities,"office"));
+        }
+        catch(NotSupportedException error) when(probeReport==null) {
+            Status.Text=EncodingNotice.Text=error.Message;
+            return;
+        }
         if(pages.Current!=ClientPage.Workspace)return;
         VideoContainer.Visibility=Visibility.Visible;UpdateLayout();
         // 从折叠状态切入工作台时，必须等待顶层窗口完成布局并由 HwndHost 创建有效原生句柄后再初始化 D3D11 交换链。
         for(int wait=0;video.VideoHandle==0&&wait<3;wait++){await Dispatcher.Yield(DispatcherPriority.Render);UpdateLayout();}
         if(session==null||playback!=null||mediaPending)return;
         if(video.VideoHandle==0)throw new InvalidOperationException("视频窗口句柄尚未就绪，请重试");
-        playback=new NativePlayback(video.VideoHandle);int attempt=generation;playback.Failed=error=>Fail(error,attempt);
+        if(transport=="office" && session is PluginRemoteSession office)
+        {
+            Guid id=Guid.NewGuid();
+            string tier=probeReport!=null?VideoTransport.NormalizeTier(Environment.GetEnvironmentVariable("VD_PROBE_OFFICE")):requestedOfficeTier;
+            office.SelectOffice(id,tier);
+            playback=new NativePlayback(video.VideoHandle,id,tier,office.SendAsync);
+            video.Repaint=playback.RequestRepaint;
+        }
+        else playback=new NativePlayback(video.VideoHandle);
+        int attempt=generation;playback.Failed=error=>Fail(error,attempt);
         if(AudioEnabled.IsChecked==true&&AudioEnabled.IsEnabled)StartSound();
         VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
         mediaPending=true;SnapshotButton.IsEnabled=false;VideoStartButton.IsEnabled=false;VideoStopButton.IsEnabled=true;
@@ -256,16 +274,22 @@ public partial class NativeVideoWindow
         if(current is PluginRemoteSession plugin)plugin.Route=SelectedRoute();
         try{await current.StartMediaAsync(transport,probeReport!=null?Environment.GetEnvironmentVariable("VD_PROBE_SOURCE"):null,soundOutput!=null);}
         catch(OperationCanceledException)when(current is PluginRemoteSession){return;}
-        catch(Exception error)when(current is PluginRemoteSession&&probeReport==null&&transport=="webrtc"){
+        catch(Exception error)when(current is PluginRemoteSession&&probeReport==null&&transport is "webrtc" or "office"){
             if(current!=session||player!=playback)return;
             await StopPlaybackAsync();
             if(current!=session)return;
+            if(transport=="office"){Status.Text=EncodingNotice.Text="办公模式启动失败。"+error.Message;return;}
             Status.Text=RouteNote.Text="WebRTC 启动失败，可重新选择路径后重试。"+error.Message;return;
         }
         if(current!=session||player!=playback||attempt!=generation)return;
         if(current is DirectRemoteSession started)started.TraceStage("WPF video.start 已完成");
         player.Startup.Start();
         TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct||auxPluginReady;
+        if(player.IsOffice) {
+            TransportStatus.Text+=" · "+VideoTransport.TierLabel(player.OfficeTier);
+            Status.Text=TransportStatus.Text;
+            RouteNote.Text="办公画面与控制共用插件 WebSocket";
+        }
         if(current is DirectRemoteSession direct&&direct.Switchable){
             TunnelRoute.Visibility=Visibility.Visible;
             TunnelRouteNote.Text=direct.TunnelPath;
@@ -291,6 +315,7 @@ public partial class NativeVideoWindow
         UpdateReceiverQuality(null);CloseTablet(true);
         annotations?.SetDrawing(false,true);RestoreWindow();
         await StopEnhancementAsync();if(enhancementStarting!=null)await enhancementStarting;
+        video.Repaint=null;
         var active=playback;playback=null;active?.Cancel();if(active!=null)await Task.Run(active.Dispose);
         ApplyRoute.IsEnabled=false;
         mediaPending=false;TransportStatus.Text="当前：尚未开始";StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
@@ -307,7 +332,7 @@ public partial class NativeVideoWindow
     private void AudioClick(object sender,RoutedEventArgs e)
     {
         if(session==null)return;
-        bool separate=playback==null;
+        bool separate=playback==null||playback.IsOffice;
         if(AudioEnabled.IsChecked==true){
             StartSound();
             if(separate&&soundOutput!=null)Send(new{type="audio.start"});

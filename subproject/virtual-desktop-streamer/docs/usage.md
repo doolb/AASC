@@ -1,5 +1,20 @@
 # 使用说明
 
+<a id="office"></a>
+## 给 Windows 宿主启用办公模式
+
+完整安装使用 [Windows 安装包](https://c.aasc.us/mnt/virtual-desktop/VirtualDesktop.Streamer.AASC.Setup.exe)。已有插件宿主可以下载 [Windows 插件包](https://c.aasc.us/mnt/virtual-desktop/virtual-desktop-remote-gamepad-windows.zip)，解压，按照包内说明选择一个 `remote-gamepad.dll`。
+
+| 当前宿主 | 压缩包内文件 |
+|---|---|
+| 原版 Windows 宿主已打媒体补丁，使用随包旧 SDK | `net471/remote-gamepad.dll` |
+| 带平台视频服务接口的新版 .NET 10 统一宿主 | `net10.0/remote-gamepad.dll` |
+| 使用旧 SDK 的 .NET 10 插件宿主 | `legacy-net10.0/remote-gamepad.dll`，先按随包说明核对 SDK 摘要 |
+
+先确认没有活跃会话，备份插件和配置，核对下载摘要。通过已有插件管理流程更新对应的 DLL，保留原凭据与配置。不要把整个分发 ZIP 上传到插件管理器。更新后核对 RemoteGamepad 运行状态，再重新连接 WPF。原安装目录中的 EXE 无需为此功能打补丁。
+
+在已解锁的交互桌面使用具备媒体权限的插件会话，按 [WPF 操作步骤](../../virtual-desktop-client/docs/usage.md#office)选择办公画质。音频、键鼠和剪贴板按原权限工作。此模式沿用插件 WebSocket，不新增 RDP 或 VNC 监听端口。更新 WPF 客户端不会自动改动运行中的宿主。
+
 Linux X11 与 Windows 可运行 [统一原协议宿主](../../virtual-desktop-streamer-rebuild/docs/usage.md)。WPF 和 Android 均使用原协议直连，插件凭据与原协议账号分开管理。旧版 vd-server 画面协议只适用于匹配的历史客户端。
 
 <a id="window-fusion"></a>

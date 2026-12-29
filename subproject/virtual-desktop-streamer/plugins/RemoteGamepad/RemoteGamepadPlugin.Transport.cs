@@ -103,8 +103,27 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
 
+        private static RemoteReply TextInputReply(IHostMediaSession session, RemoteRequest request)
+        {
+            RemoteReply reply = new RemoteReply { Id = request.Id, Type = "operation.error", Error = "invalid_text_input" };
+            if (string.IsNullOrEmpty(request.Data) || request.Data!.Length > 65536) return reply;
+            try
+            {
+                session.SendInput(new HostInputCommand { Kind = HostInputKind.TextInput, Text = request.Data });
+                return new RemoteReply { Type = "input.accepted", Id = request.Id };
+            }
+            catch (ArgumentException) { return reply; }
+            catch (InvalidOperationException) { reply.Error = "input_busy"; }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception || ex is TimeoutException)
+            { reply.Error = "text_input_failed"; reply.Data = ex.Message; }
+            return reply;
+        }
+
         private bool NativeVideoAvailable => File.Exists(config.CorePath)&&File.Exists(config.FfmpegPath)&&Directory.Exists(config.AssembliesDirectory);
-        private bool VideoAvailable => (host as IHostPlatformVideoServices)?.PlatformVideoAvailable == true ||
+        private bool VideoAvailable =>
+#if !LEGACY_PLUGIN_SDK
+            (host as IHostPlatformVideoServices)?.PlatformVideoAvailable == true ||
+#endif
             (host as IHostDesktopVideoServices)?.DesktopVideoAvailable==true || NativeVideoAvailable;
         private string? HandleTablet(IHostMediaSession session,IMediaSource? source,string? stream,
             RemoteAccess access,AssistedPeer participant,RemoteRequest request)
@@ -126,9 +145,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             source=OptionStore.NormalizeSource(source);
             IHostDesktopVideoServices? desktop=host as IHostDesktopVideoServices;
+#if !LEGACY_PLUGIN_SDK
             // 统一宿主直接把平台编码帧交给插件，避免原厂辅助进程争用已在服务的四个端口。
             if (source != "compute" && desktop != null && host is IHostPlatformVideoServices platform && platform.PlatformVideoAvailable)
-                return new DirectVideoBridge(desktop, session, rtc, host.GetCapabilities().Audio, options!.Read(), platform);
+                return new DirectVideoBridge(desktop, session, rtc, host.GetCapabilities().Audio, options!.Read(), platform.OpenPlatformVideo);
+#endif
             if(source!="native" && desktop?.DesktopVideoAvailable==true) return new DirectVideoBridge(desktop,session,rtc,host!.GetCapabilities().Audio,options!.Read());
             if(source=="compute")throw new NotSupportedException("compute_unavailable");
             return new NativeVideoBridge(host!.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);

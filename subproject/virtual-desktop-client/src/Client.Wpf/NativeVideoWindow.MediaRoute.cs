@@ -48,7 +48,7 @@ public partial class NativeVideoWindow
     private async void ApplyRouteClick(object sender,RoutedEventArgs e)
     {
         if(session is not PluginRemoteSession current||current.ActualTransport!="webrtc"||mediaPending||playback==null)return;
-        if(requestedTransport=="fmp4"){RouteNote.Text="请先将连接方式设为 WebRTC 或自动。";return;}
+        if(requestedTransport is "fmp4" or "office"){RouteNote.Text="请先将连接方式设为 WebRTC 或自动。";return;}
         if(lastRouteChange is {} stamp&&Environment.TickCount64-stamp<10000){RouteNote.Text="两次切换请至少间隔 10 秒";return;}
         if(MessageBox.Show(this,"将释放输入并重新连接本次视频，继续吗？","切换 WebRTC 路径",
             MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK||current!=session)return;

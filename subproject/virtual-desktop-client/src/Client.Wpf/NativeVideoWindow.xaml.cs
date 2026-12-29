@@ -130,6 +130,8 @@ public partial class NativeVideoWindow : Window
                 VideoContainer.Child=video;
                 previous.Dispose();
             }
+            current.ExtraBinary=(kind,bytes)=>kind==OfficeWire.Kind && ReferenceEquals(session,current) && playback is {IsOffice:true} office
+                ? office.FeedOfficeAsync(bytes) : Task.CompletedTask;
             current.Video=bytes=>{if(ReferenceEquals(session,current))playback?.Feed(bytes);};
             current.Sample=sample=>{if(ReferenceEquals(session,current))playback?.FeedSample(sample);};
             current.Audio=bytes=>{if(!ReferenceEquals(session,current))return;Interlocked.Add(ref audioBytes,bytes.Length);var output=sound;if(output!=null){var copy=bytes.ToArray();output.AddSamples(copy,0,copy.Length);}};
@@ -262,6 +264,7 @@ public partial class NativeVideoWindow : Window
         if(playback==null)return;
         bool offerStill=UpdateStillAvailability();
         if(playback.Startup.Expired() is {} reason){
+            if(playback.IsOffice)reason="未能在期限内显示完整办公画面，请检查网络与宿主桌面后重试";
             if(offerStill && session is DirectRemoteSession stalled)
             {
                 _=VideoDiagnosticLog.WriteAsync(VideoEvent.NoData,ReadVideo(stalled,playback),target:stalled.DiagnosticTag+" ");
@@ -281,7 +284,7 @@ public partial class NativeVideoWindow : Window
         }
         CheckEnhancementLayout();
         if(SmallWindow)UpdateSmallAspect(playback.Width,playback.Height);
-        long now=Environment.TickCount64,frames=Interlocked.Read(ref playback.Frames),bytes=session.BytesReceived;
+        long now=Environment.TickCount64,frames=Interlocked.Read(ref playback.Frames),bytes=playback.IsOffice?playback.OfficeBytes:session.BytesReceived;
         if(probeReport!=null&&!probeFrameGenerationStarted&&frames>=30&&Environment.GetEnvironmentVariable("VD_PROBE_FRAMEGEN")=="1")
         {
             // 插件流探针沿用正式 UI 入口，不修改用户保存的偏好。
@@ -294,7 +297,10 @@ public partial class NativeVideoWindow : Window
             string rate=session is DirectRemoteSession source
                 ? $"实际视频 {source.VideoRate.Sample(now)} · 目标 {source.Quality?.Target}"
                 : $"{(bytes-previousBytes)*8/seconds/1e6:F1} Mbps";
-            long generated=Interlocked.Read(ref playback.GeneratedFrames);Metrics.Text=$"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms）{rttSuffix} · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {rate} · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;
+            long generated=Interlocked.Read(ref playback.GeneratedFrames);
+            Metrics.Text=playback.IsOffice
+                ? $"{VideoTransport.TierLabel(playback.OfficeTier)} · {playback.Width}×{playback.Height} · {(frames-previousFrames)/seconds:F1} 次更新/秒 · 画面 {(bytes-previousBytes)*8/seconds/1000:F1} kbps · 上次接收至呈现 {playback.FrameLatency.LastMilliseconds:F1} ms"
+                : $"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms）{rttSuffix} · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {rate} · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;
             if(session is DirectRemoteSession original){
                 var snapshot=ReadVideo(original,playback);
                 Metrics.Text+=Environment.NewLine+snapshot.Summary;
@@ -304,14 +310,16 @@ public partial class NativeVideoWindow : Window
                 }
             }
         }
-        if(probeReport!=null&&!connecting&&((probeSeconds==0&&frames>=30)||DateTime.UtcNow>probeDeadline)) {
-            WriteProbe(frames>=30,frames>=30?null:"原生播放器未在期限内呈现足够画面");
+        // 办公模式完全静止时只需一次完整画面。额外的活动量与压缩方式由分项统计验收。
+        bool rendered=playback.IsOffice ? frames>0 && playback.Width>0 && playback.Height>0 : frames>=30;
+        if(probeReport!=null&&!connecting&&((probeSeconds==0&&rendered)||DateTime.UtcNow>probeDeadline)) {
+            WriteProbe(rendered,rendered?null:"原生播放器未在期限内呈现足够画面");
             await DisconnectAsync();Close();
         }
     }
     private void WriteProbe(bool passed,string? error)
     {
         if(probeReport==null)return;
-        File.WriteAllText(probeReport,JsonSerializer.Serialize(new{passed,error,frames=playback?.Frames??0,generated=playback?.GeneratedFrames??0,replacedDecoded=playback?.ReplacedDecodedFrames??0,skippedInterpolations=playback?.SkippedInterpolations??0,queueOverflows=playback?.QueueOverflows??0,queueHighWater=playback?.QueueHighWater??0,enhancementStatus=enhancementStatus.Text,probeFrameGenerationStarted,width=playback?.Width??0,height=playback?.Height??0,dxgiOutput=playback?.DxgiOutput??false,layout=playback?.LayoutDescription,audioPlaying=soundOutput?.PlaybackState==PlaybackState.Playing,bytes=session?.BytesReceived??0,audioBytes=Interlocked.Read(ref audioBytes),runtime=Environment.Version.ToString(),renderer="MediaFoundation+D3D11",connectionMode=session?.Direct==true?"direct":"plugin",transport=session?.ActualTransport,videoPackets=(session as DirectRemoteSession)?.VideoDiagnostics,dropped=playback?.Dropped,timings=new{received=playback?.Received.Snapshot(),presented=playback?.Presented.Snapshot(),output=playback?.OutputPresented.Snapshot(),decode=playback?.DecodeTime.Snapshot(),queueWait=playback?.QueueWait.Snapshot(),frameLatency=playback?.FrameLatency.Snapshot()},gc=new[]{GC.CollectionCount(0)-initialGc[0],GC.CollectionCount(1)-initialGc[1],GC.CollectionCount(2)-initialGc[2]},checkedUtc=DateTime.UtcNow}));
+        File.WriteAllText(probeReport,JsonSerializer.Serialize(new{passed,error,frames=playback?.Frames??0,generated=playback?.GeneratedFrames??0,replacedDecoded=playback?.ReplacedDecodedFrames??0,skippedInterpolations=playback?.SkippedInterpolations??0,queueOverflows=playback?.QueueOverflows??0,queueHighWater=playback?.QueueHighWater??0,enhancementStatus=enhancementStatus.Text,probeFrameGenerationStarted,width=playback?.Width??0,height=playback?.Height??0,dxgiOutput=playback?.DxgiOutput??false,layout=playback?.LayoutDescription,audioPlaying=soundOutput?.PlaybackState==PlaybackState.Playing,bytes=session?.BytesReceived??0,audioBytes=Interlocked.Read(ref audioBytes),runtime=Environment.Version.ToString(),renderer=playback?.IsOffice==true?"Office+BGR32":"MediaFoundation+D3D11",office=playback?.OfficeReport,connectionMode=session?.Direct==true?"direct":"plugin",transport=session?.ActualTransport,videoPackets=(session as DirectRemoteSession)?.VideoDiagnostics,dropped=playback?.Dropped,timings=new{received=playback?.Received.Snapshot(),presented=playback?.Presented.Snapshot(),output=playback?.OutputPresented.Snapshot(),decode=playback?.DecodeTime.Snapshot(),queueWait=playback?.QueueWait.Snapshot(),frameLatency=playback?.FrameLatency.Snapshot()},gc=new[]{GC.CollectionCount(0)-initialGc[0],GC.CollectionCount(1)-initialGc[1],GC.CollectionCount(2)-initialGc[2]},checkedUtc=DateTime.UtcNow}));
     }
 }

@@ -50,6 +50,13 @@ internal static partial class FusionSmoke
             try
             {
                 Check(WindowsAppWindows.Supported, "Windows 交互桌面");
+                if (args is ["--office", string credentialPath])
+                {
+                    await TestOfficeAsync(credentialPath);
+                    Console.WriteLine($"Windows 办公传输检查通过 {count}");
+                    app.Shutdown(0);
+                    return;
+                }
                 if (args is ["--shell-check"])
                 {
                     // 单机可独立验证 Explorer 分组和跨进程图标，不依赖远程机器或前台交接权限。

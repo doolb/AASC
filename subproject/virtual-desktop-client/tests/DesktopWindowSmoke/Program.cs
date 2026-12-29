@@ -125,8 +125,23 @@ internal static partial class WindowSmoke
             Notify(true);
             Check(!Visible("FusionPanel"), "旧插件未声明融合能力时隐藏入口");
             Check(Control("InputToggle").IsEnabled && Control("GamepadTools").IsEnabled, "插件获授权后允许输入");
-            Check(Visible("EncodingSource") && Visible("NativeEncoderFields") && Widget<ComboBox>("TransportChoice").Items.Count == 3,
+            Check(Visible("EncodingSource") && Visible("NativeEncoderFields") && Widget<ComboBox>("TransportChoice").Items.Count == 4,
                 "可用的插件编码与传输选择");
+            var transport = Widget<ComboBox>("TransportChoice");
+            var tier = Widget<ComboBox>("OfficeChoice");
+            int before = transport.SelectedIndex;
+            transport.SelectedIndex = 3;
+            window.UpdateLayout();
+            Check(Visible("OfficeSettings") && !Visible("HostVideoSettings") && tier.Items.Count == 3 &&
+                tier.SelectedItem as string == "均衡办公", "办公默认档与编码面板互斥");
+            Check(Widget<TextBlock>("OfficeHint").Text.Contains("更新"), "不支持办公的旧插件显示更新提示");
+            foreach (int index in new[]{0,2,1}) {
+                tier.SelectedIndex = index;
+                Check((string)Get(window,"requestedOfficeTier")==new[]{"economy","balanced","lossless"}[index], "办公画质切换 "+index);
+            }
+            transport.SelectedIndex = before;
+            window.UpdateLayout();
+            Check(!Visible("OfficeSettings") && Visible("HostVideoSettings") && Visible("EncodingSource"), "切回传统视频可恢复原编码面板");
             if (origin == "Public" && Environment.GetEnvironmentVariable("VD_ISOLATED_POINTER_TEST") == "1")
                 await CheckPointerAsync(window, client);
             Notify(false);

@@ -32,7 +32,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private static readonly object gate=new object();
         private static readonly HashSet<Job> reservations=new HashSet<Job>();
         internal bool Running=>tasks.Values.Any(job=>!job.Paused);
-        internal static bool Conflicts(RemoteRequest r)=>r.Type is "video.start" or "rtc.offer" or "rtc.original.offer"
+        internal static bool Conflicts(RemoteRequest r)=>r.Type is "video.start" or "office.start" or "rtc.offer" or "rtc.original.offer"
             or "monitor.session.add" or "monitor.session.mode" or "monitor.add" or "monitor.remove" or "monitor.ensure" or "monitor.mode" || r.Type=="config.set"&&r.Scope=="display.virtual";
 
         private sealed class Failure:Exception {internal Failure(string code):base(code){}}

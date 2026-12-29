@@ -92,7 +92,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if (!IPAddress.TryParse(capabilities.ListenAddress, out IPAddress? address)) throw new InvalidDataException("插件要求宿主显式 IP 地址");
             if(!string.IsNullOrEmpty(context.PackageDirectory))PackageFirewall.Ensure(context.PackageVersion,config.BrowserMediaPath,address!.ToString());
             listener = new HttpListener();
+#if LEGACY_PLUGIN_SDK
+            // 旧 SDK 仅支持原有的明确 IP 前缀，没有统一宿主的保留 URL 选项。
+            reservedLoopback = false;
+#else
             reservedLoopback = capabilities.UseReservedLoopbackPrefix;
+#endif
             managementPort = capabilities.ManagementPort;
             if (reservedLoopback && capabilities.ListenAddress != "127.0.0.1")
                 throw new InvalidDataException("保留 URL 只能用于回环");
@@ -134,6 +139,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             ClipboardFileSession? clipboardFiles=null;
             bool counted = false;
             int protocol = 1;
+            OfficeStream? office = null;
             IMediaSource? video = null;
             string? tabletStream = null;
             WebRtcBridge? rtc = null;
@@ -156,7 +162,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     mediaCancel?.Cancel();
                     rtc?.Dispose();
                     if(mediaOperation!=null)try{await mediaOperation.ConfigureAwait(false);}catch(Exception){}
-                    tabletStream=null;video?.Dispose();video=null;rtc=null;rtcRequestId=null;mediaOperation=null;mediaCancel?.Dispose();mediaCancel=null;
+                    office=null;tabletStream=null;video?.Dispose();video=null;rtc=null;rtcRequestId=null;mediaOperation=null;mediaCancel?.Dispose();mediaCancel=null;
                     inputTiming.Reset();
                 }
                 try
@@ -240,12 +246,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     power!.Connect(); counted=true;
                     HostMediaCapabilities capabilities = host.GetCapabilities();
                     // 目录随已认证的插件连接创建。获知能力不会触发枚举，旧客户端没有运行期开销。
+                    bool canOffice = protocol == 2 && canMedia && !tunnelOnly && DirectScreenCapture.IsSupported && Environment.UserInteractive;
                     WindowCatalog? windows = protocol == 2 && capabilities.Input && access.HasWindowSwitch && appWindows != null
                         ? new WindowCatalog(appWindows, () => !participant.Closing &&
                             (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!))
                         : null;
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
-                        WindowSwitch=windows!=null,
+                        Office=canOffice, WindowSwitch=windows!=null,
                         WorkstationLock=security?.MayLock==true,EndpointMute=security?.MayMute==true,
                         SessionDisplay=display!=null,Annotations=annotator!=null,MediaTurn=turnLease!=null,MediaTurnTcp=turnLease?.Tcp==true,
                         Shortcuts=access.HasShortcuts,AssistanceHost=participant.Host,Assisted=participant.Assisted,ControllerCount=protocol==2?assistance.Count:null,
@@ -349,6 +356,31 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 var monitorState = await monitors!.ExecuteAsync(request.Type,request.Target,request.Width,request.Height,cancel.Token).ConfigureAwait(false);
                                 await ReplyAsync(socket,send,new RemoteReply { Type=monitorState.Error == null ? "monitor.current" : "operation.error",Id=request.Id,Error=monitorState.Error,Data=Json(monitorState) },cancel.Token).ConfigureAwait(false);
                                 break;
+                            case "office.start":
+                            {
+                                OfficeProfile? profile = OfficeProfile.Find(request.Kind);
+                                bool busy = video != null || rtc != null || original != null || office != null ||
+                                    mediaOperation is { IsCompleted: false } || host.GetCapabilities().UnavailableReason == "native_session_active";
+                                if (!canOffice || busy || profile == null || !Guid.TryParseExact(request.Id, "N", out Guid streamId) || streamId == Guid.Empty)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "office.failed", Id = request.Id,
+                                        Error = busy ? "media_pending" : "office_unavailable" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                OfficeStream currentOffice = new OfficeStream(streamId, profile);
+                                office = currentOffice;
+                                mediaCancel?.Dispose();
+                                mediaCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+                                CancellationToken officeToken = mediaCancel.Token;
+                                mediaOperation = Task.Run(() => currentOffice.RunAsync(
+                                    () => !participant.Closing && (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!),
+                                    bytes => BinaryAsync(socket, send, bytes, OfficeWire.Kind, protocol, officeToken),
+                                    message => ReplyAsync(socket, send, message, cancel.Token), officeToken));
+                                break;
+                            }
+                            case "office.ack": case "office.sync":
+                                office?.Receive(request);
+                                break;
                             case "audio.start":
                                 if (audio != null) throw new InvalidOperationException("音频已经启动");
                                 if(video!=null) throw new InvalidOperationException("视频会话已经管理音频");
@@ -438,6 +470,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 await rtc.SignalAsync(request).ConfigureAwait(false);break;
                             case "rtc.original.offer":
                             {
+                                if (office != null) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="media_pending"},cancel.Token).ConfigureAwait(false);break; }
                                 if(!originalAllowed) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="original_not_authorized"},cancel.Token).ConfigureAwait(false);break;}
                                 if(string.IsNullOrWhiteSpace(request.Id) || request.Id!.Length>128 || string.IsNullOrEmpty(request.Data) || request.Data!.Length>65536) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_original_offer"},cancel.Token).ConfigureAwait(false);break;}
                                 if(!File.Exists(config.BrowserMediaPath)) {await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="webrtc_unavailable"},cancel.Token).ConfigureAwait(false);break;}
@@ -503,7 +536,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             case "rtc.offer": case "video.start":
                                 if(protocol!=2) throw new InvalidDataException("视频和截图要求协议 v2");
                                 if(mediaOperation is { IsCompleted:false } && video!=null && !video.Active) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="media_pending"},cancel.Token).ConfigureAwait(false);break; }
-                                if(video?.Active==true) {
+                                if(office!=null || video?.Active==true) {
                                     await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="video_already_started"},cancel.Token).ConfigureAwait(false);break;
                                 }
                                 if(request.Type=="rtc.offer" && (!File.Exists(config.BrowserMediaPath)||request.Data==null||request.Data.Length>65536)) {
@@ -604,32 +637,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             case "input.send":
                                 if (request.Kind == "TextInput")
                                 {
-                                    if (string.IsNullOrEmpty(request.Data) || request.Data!.Length > 65536)
-                                    {
-                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_text_input" }, cancel.Token).ConfigureAwait(false);
-                                        break;
-                                    }
-                                    try
-                                    {
-                                        session.SendInput(new HostInputCommand { Kind = HostInputKind.TextInput, Text = request.Data });
-                                        await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted", Id = request.Id }, cancel.Token).ConfigureAwait(false);
-                                    }
-                                    catch (ArgumentException)
-                                    {
-                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "invalid_text_input" }, cancel.Token).ConfigureAwait(false);
-                                    }
-                                    catch (InvalidOperationException)
-                                    {
-                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "input_busy" }, cancel.Token).ConfigureAwait(false);
-                                    }
-                                    catch (System.ComponentModel.Win32Exception ex)
-                                    {
-                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "text_input_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
-                                    }
-                                    catch (TimeoutException ex)
-                                    {
-                                        await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "text_input_failed", Data = ex.Message }, cancel.Token).ConfigureAwait(false);
-                                    }
+                                    await ReplyAsync(socket, send, TextInputReply(session, request), cancel.Token).ConfigureAwait(false);
                                     break;
                                 }
                                 if(video != null) {

@@ -9,7 +9,8 @@
     <Compile Include="../../../virtual-desktop-client/src/Shared/BrowserBandwidth.cs" Link="BrowserBandwidth.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/MediaRelayInfo.cs" Link="MediaRelayInfo.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/InputTiming.cs" Link="InputTiming.cs" />
-    <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeWire.cs" Link="OfficeWire.cs" />
+    <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" Condition="'$(LegacyPluginSdk)' == ''" />
     <EmbeddedResource Include="../../../virtual-desktop-client/web/index.html" Link="remote-gamepad.html" LogicalName="remote-gamepad.html" />
     <EmbeddedResource Include="../../../virtual-desktop-client/web/modules/*.*" Link="web/%(Filename)%(Extension)" LogicalName="remote-gamepad.%(Filename)%(Extension)" />
   </ItemGroup>
@@ -23,5 +24,13 @@
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+  <!-- 旧版安装包的 SDK 与当前同名同版本，但没有平台采集接口。显式引用发行版 SDK，
+       让编译器验证所有引用，不复制到用户目录，不改变标准 net471 和 net10.0 的构建。 -->
+  <PropertyGroup Condition="'$(LegacyPluginSdk)' != ''">
+    <DefineConstants>$(DefineConstants);LEGACY_PLUGIN_SDK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LegacyPluginSdk)' != ''">
+    <Reference Include="Aasc.Streamer.Plugin.Sdk" HintPath="$(LegacyPluginSdk)" Private="false" />
   </ItemGroup>
 </Project>

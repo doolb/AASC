@@ -1,5 +1,11 @@
 # 变更记录
 
+### Windows 宿主办公传输与插件分发
+
+- ✅ [2026-12-29] RemoteGamepad 提供三档办公传输，复用插件媒体授权、音频与输入。新增 `OfficeCapture.cs`、`OfficeEncoder.cs`、`OfficeStream.cs`，按变化区域压缩，静止后无损补清。
+  - 新旧 SDK 构建、HostTests 953 项、Windows 安装流程隔离检查 111 项通过。实机验证 .NET 10 隔离会话、三档与 fMP4 回归，另测 net471 兼容 DLL 采集和分片。生产插件未替换。[验收数据](self-test.md#office)
+  - 一体安装包、宿主 ZIP、`remote-gamepad.dll` 与 Windows 三种 SDK 组合的插件包已更新公网。withplugin 备份新增 `office-20261229-c98224773ee8` 发行目录，保留旧版回退副本。
+
 ### Windows 61 生产宿主重启与窗口切换验证
 
 - ✅ [2026-12-28] 在 192.168.1.61 的原版 1.34.19.0 补丁宿主更新 `remote-gamepad.dll`，随后正常退出旧进程 9876 并在同一桌面会话重启为 6792。

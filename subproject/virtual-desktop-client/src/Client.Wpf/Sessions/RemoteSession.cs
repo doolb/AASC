@@ -7,6 +7,7 @@ namespace VirtualDesktopClient.Sessions;
 // 两种连接共用窗口与播放器；能力来自所选会话，禁止把插件操作发送到原协议。
 internal abstract class RemoteSession : IAsyncDisposable
 {
+    internal Func<byte,ReadOnlyMemory<byte>,Task>? ExtraBinary { get; set; }
     public Action<ReadOnlyMemory<byte>>? Video { get; set; }
     public Action<EncodedVideoSample>? Sample { get; set; }
     public Action<ReadOnlyMemory<byte>>? Audio { get; set; }
@@ -36,6 +37,12 @@ internal sealed class PluginRemoteSession : RemoteSession
     private readonly MediaRouteClient routes;
     private readonly SemaphoreSlim mediaGate=new(1,1);
     private CancellationTokenSource? starting;
+    private sealed record OfficeRequest(string Id, string Tier)
+    {
+        internal TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    private volatile OfficeRequest? office;
+    internal void SelectOffice(Guid id, string tier) => office = new OfficeRequest(id.ToString("N"), tier);
     internal string Route {get;set;}="direct";
     internal string MediaFamily=>rtc?.RemoteFamily??"";
     internal string ActiveRoute=>rtc?.PathLabel??"未知";
@@ -49,10 +56,56 @@ internal sealed class PluginRemoteSession : RemoteSession
     public override Task ConnectAsync(string address,int port,string credential,bool startVideo=false)
     {
         host=address;pluginPort=port;client.Video=b=>{if(rtc==null)Video?.Invoke(b);};client.Audio=b=>Audio?.Invoke(b);client.Snapshot=b=>Snapshot?.Invoke(b);client.ClipboardImage=b=>ClipboardImage?.Invoke(b);
-        client.Message=m=>{if(routes.Receive(m))return;var receiver=rtc;if(receiver!=null)_=SignalAsync(receiver,m);Message?.Invoke(m);};client.Feedback=(a,b)=>Feedback?.Invoke(a,b);
+        client.ExtraBinary=(kind,bytes)=>office!=null&&ExtraBinary is {} receive ? receive(kind,bytes) : Task.CompletedTask;
+        client.Message=m=>{if(ReceiveOffice(m)||routes.Receive(m))return;var receiver=rtc;if(receiver!=null)_=SignalAsync(receiver,m);Message?.Invoke(m);};client.Feedback=(a,b)=>Feedback?.Invoke(a,b);
         client.Status=s=>Status?.Invoke(s);client.Failed=e=>Failed?.Invoke(e);
         return client.ConnectAsync(address,port,credential,startVideo);
     }
+    private bool ReceiveOffice(JsonElement message)
+    {
+        var current = office;
+        if (current == null || !message.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+            id.GetString() != current.Id) return false;
+        string? type = message.GetProperty("type").GetString();
+        if (type == "office.ready" && message.TryGetProperty("data", out var tier) && tier.GetString() == current.Tier)
+        {
+            current.Ready.TrySetResult();
+            return true;
+        }
+        if (type is not ("office.ready" or "office.failed" or "operation.error")) return false;
+        string? reason = message.TryGetProperty("error", out var code) ? code.GetString() : null;
+        var error = new InvalidOperationException(reason switch {
+            "office_desktop" => "办公模式需要解锁的普通 Windows 桌面",
+            "office_timeout" => "办公画面确认超时，请检查网络后重新开始",
+            "office_size" => "当前桌面超过办公画面尺寸上限，请降低分辨率",
+            "media_pending" => "宿主正在使用其他媒体会话，请停止后重试",
+            _ => "宿主无法提供所选办公画面，请检查插件、权限和屏幕状态"
+        });
+        if (!current.Ready.TrySetException(error) && office == current) Failed?.Invoke(error);
+        return true;
+    }
+
+    private async Task StartOfficeAsync(bool audio, CancellationToken cancellation)
+    {
+        var request = office ?? throw new InvalidOperationException("未配置办公播放档位");
+        if (!ClientUi.Capability(Capabilities,"office")) throw new NotSupportedException("请先更新 Windows 宿主插件");
+        try
+        {
+            // 独立声音可能在开始播放前已启动。宿主按消息顺序释放后再重开，避免第二次占用。
+            if (audio) await client.SendAsync(new { type = "audio.stop" });
+            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier });
+            await request.Ready.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            ActualTransport = "office";
+            if (audio) await client.SendAsync(new { type = "audio.start" });
+        }
+        catch
+        {
+            if (!cancellation.IsCancellationRequested) await CloseMediaAsync();
+            throw;
+        }
+    }
+
     public override Task SendAsync(object message)
     {
         var receiver=rtc;
@@ -82,6 +135,7 @@ internal sealed class PluginRemoteSession : RemoteSession
         starting=attempt;
         try{
             if(rtc!=null)throw new InvalidOperationException("请先停止当前视频");
+            if(transport=="office"){await StartOfficeAsync(audio,attempt.Token);return;}
             if(transport!="webrtc"){await base.StartMediaAsync(transport,source);return;}
             var modes=routes.Modes(Route);
             foreach(string mode in modes){
@@ -115,7 +169,7 @@ internal sealed class PluginRemoteSession : RemoteSession
     private async Task CloseMediaAsync()
     {
         // 先解除接收器回调，再串行等待宿主释放编码与音频，避免重选时仍使用旧的信令编号。
-        var receiver=rtc;rtc=null;ActualTransport="";
+        var receiver=rtc;rtc=null;office=null;ActualTransport="";
         try{if(receiver!=null)await client.SendAsync(new{type="rtc.stop",id=receiver.Id});await client.StopMediaAsync();}
         finally{if(receiver!=null)await receiver.DisposeAsync();}
     }
@@ -127,7 +181,7 @@ internal sealed class PluginRemoteSession : RemoteSession
     }
     public override async ValueTask DisposeAsync()
     {
-        try{if(starting!=null||rtc!=null)await StopMediaAsync();}
+        try{if(starting!=null||rtc!=null||office!=null)await StopMediaAsync();}
         catch(Exception){}
         finally{await client.DisposeAsync();}
     }

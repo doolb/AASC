@@ -17,6 +17,7 @@ internal partial class PluginSessionClient : IAsyncDisposable
     private string? approvalId;
     private int approvalPolls;
     private Task? pump, heartbeat;
+    internal Func<byte,ReadOnlyMemory<byte>,Task>? ExtraBinary { get; set; }
     public Action<ReadOnlyMemory<byte>>? Video { get; set; }
     public Action<ReadOnlyMemory<byte>>? Audio { get; set; }
     public Action<ReadOnlyMemory<byte>>? Snapshot { get; set; }
@@ -152,7 +153,8 @@ internal partial class PluginSessionClient : IAsyncDisposable
                 if(part.MessageType==WebSocketMessageType.Binary) {
                     if(bytes.Length<1||!ready.Task.IsCompletedSuccessfully)continue;
                     var payload=bytes.AsMemory(1);
-                    ReceiveBinary(bytes[0], payload);
+                    if (bytes[0] > 4 && ExtraBinary is { } receive) await receive(bytes[0], payload).ConfigureAwait(false);
+                    else ReceiveBinary(bytes[0], payload);
                     continue;
                 }
                 using var json=JsonDocument.Parse(bytes);var root=json.RootElement;

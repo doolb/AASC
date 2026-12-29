@@ -1,0 +1,90 @@
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using VirtualDesktopClient.Shared;
+
+namespace Aasc.Streamer.Plugin.RemoteGamepad
+{
+    internal sealed class OfficeDisplayChangedException : IOException { }
+
+    internal sealed partial class DirectScreenCapture
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct OfficeBitmapInfo
+        {
+            public uint Size;
+            public int Width, Height;
+            public ushort Planes, Bits;
+            public uint Compression, ImageSize;
+            public int XPerMeter, YPerMeter;
+            public uint Used, Important;
+        }
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint lines,
+            [Out] byte[] bits, ref OfficeBitmapInfo info, uint usage);
+
+        // 每条流独立持有 DXGI 缓存和显示模式。禁止在办公会话内切到安全桌面截图服务。
+        private string? lastOfficeDisplay;
+        private int gdiRetry;
+
+        internal static void RequireOfficeDesktop()
+        {
+            if (!IsSupported || !Environment.UserInteractive ||
+                !string.Equals(InputDesktop.ReadName(), "Default", StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException("办公采集仅支持普通 Windows 桌面");
+            InputDesktop.EnsureThreadOnInputDesktop("Default");
+        }
+
+        internal DesktopPixels ReadOffice(out bool reset)
+        {
+            lock (captureGate)
+            {
+                if (disposed) throw new ObjectDisposedException(nameof(DirectScreenCapture));
+                RequireOfficeDesktop();
+                string topology = ReadDisplayTopology();
+                reset = lastOfficeDisplay != topology;
+                if (reset) gdiRetry = 0;
+                DesktopPixels? result = null;
+                if (gdiRetry == 0)
+                {
+                    try { result = dxgi.Read(); }
+                    catch (Exception error) when (error is COMException || error is Win32Exception ||
+                        error is InvalidOperationException || error is TimeoutException ||
+                        error is DllNotFoundException || error is EntryPointNotFoundException ||
+                        error is NotSupportedException)
+                    {
+                        // 暂时退回 GDI。每隔一段时间重试 DXGI，避免不支持的设备每帧都重新创建设备。
+                        gdiRetry = 100;
+                    }
+                }
+                if (result == null)
+                {
+                    gdiRetry--;
+                    RequireOfficeDesktop();
+                    result = ReadGdi((dc, bitmap, width, height) =>
+                    {
+                        OfficeWire.Regions(width, height);
+                        var info = new OfficeBitmapInfo {
+                            Size = (uint)Marshal.SizeOf(typeof(OfficeBitmapInfo)), Width = width, Height = -height,
+                            Planes = 1, Bits = 32
+                        };
+                        byte[] pixels = new byte[checked(width * height * 4)];
+                        if (GetDIBits(dc, bitmap, 0, (uint)height, pixels, ref info, 0) != height)
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "办公采集失败");
+                        return new DesktopPixels(pixels, width, height);
+                    });
+                }
+                RequireOfficeDesktop();
+                if (ReadDisplayTopology() != topology)
+                {
+                    lastOfficeDisplay = null;
+                    throw new OfficeDisplayChangedException();
+                }
+                lastOfficeDisplay = topology;
+                return result;
+            }
+        }
+    }
+}

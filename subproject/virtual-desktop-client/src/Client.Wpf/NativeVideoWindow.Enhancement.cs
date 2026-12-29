@@ -78,6 +78,7 @@ public partial class NativeVideoWindow
     private void StartInWindowFrameGeneration()
     {
         var current = playback;
+        if (current?.IsOffice == true) { enhancementStatus.Text = "办公模式直接呈现像素，不使用视频插帧或超分"; return; }
         if (current == null || current.Frames < 1) { enhancementStatus.Text = "请先播放视频"; return; }
         if (enhancementScale.SelectedIndex == 2) { enhancementStatus.Text = "播放器内 FSR 尚未接入"; return; }
         bool upscale = enhancementScale.SelectedIndex == 1;

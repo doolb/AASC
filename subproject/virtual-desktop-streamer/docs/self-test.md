@@ -1,5 +1,27 @@
 # 自测
 
+<a id="office"></a>
+## 2026-12-29 · Windows 办公传输
+
+- 在本子工程执行 `npm run build:media`，对发行包中的既有 SDK 再指定 `-p:LegacyPluginSdk=<SDK 路径>` 分别构建 net471、net10.0。两套 SDK 各自构建通过。新版统一宿主在 `virtual-desktop-streamer-rebuild` 运行 `npm run build:windows`，交叉编译 0 错误，保留已有的 NU1701、CA1416 等警告。打包与测试使用本次改动和提交基线中对应的宿主编码文件，未带入工作区中另行开发的编码桥接修改。
+- `npm test -- "<原始 VirtualDesktop.Streamer-src.exe 路径>"` 共通过 953 项。OfficeChecks 使用实际接收画布验证分片上限、区域边缘、静止零发包、纯色、无损重建、JPEG 选择与定时补清、丢片恢复、损坏负载拒绝及媒体授权。
+- `npm run test:installer` 的路径和资源检查通过 40 项，Node 检查通过 4 项，arch0 缺少 pwsh 的一项改用 Windows PowerShell 实际运行 `tests/installer/install-tests.ps1`，隔离安装测试通过 111 项。该测试使用隔离安装目标和测试替身，未重装生产宿主。`npm run package:installer` 的路径与资源检查通过 61 项，安装包内 635 个文件。
+
+Windows 实机使用独立交互桌面预检目录，端口偏移 1000，三插件正常运行。与正式 WPF 使用插件端口 39960 回环验证三档画面、声音和 fMP4 回归。测试表格逐档核对绝对移动、点击、滚轮，错流确认不会放开背压，明确要求同步后收到完整画面。25 项通过，三档稳定静止 1.4 秒均未发送图像字节。实测细节见 [WPF 自测](../../virtual-desktop-client/docs/self-test.md#office)。
+
+兼容旧 SDK 的 net471 DLL 另在实机 Windows PowerShell 进程内加载，采集并编码 1280×800 普通桌面。极致省流、均衡办公、无损高清首屏分别 119,915、207,800、225,231 字节，静止均为 0，无损档无 JPEG 块。该项覆盖旧 SDK 的加载、采集、编码和分片。完整会话使用 .NET 10 隔离宿主，未在生产 AppDomain 热换插件。结束后核对生产进程和插件摘要未变，清理本次预检目录。
+
+### 发布核对
+
+局域网 `withplugin/AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll` 和公网固定 DLL 均为旧 SDK 的 net471 版本。插件分发包同时提供现代 net10.0、旧 SDK 的 legacy-net10.0 和 net471。ZIP 内有说明和各 DLL 摘要。安装包及插件均已放入 `withplugin/AASC/Tools/StreamerBackups/office-20261229-c98224773ee8/`。公网通过域名 HTTPS 和旧版 IP HTTP 分别核对固定名、大小、内容或首尾字节范围，服务器再对全部文件进行摘要核验。另经 HTTPS 完整下载 130,149,888 字节安装包及插件 ZIP，均与发布副本的 SHA-256 一致。
+
+| 公开下载 | 字节 | SHA-256 |
+|---|---:|---|
+| `virtual-desktop-remote-gamepad-windows.zip` | 727,899 | `665365f133bb0b778a80f57218e71aa6a69bdf058b4cb1c9c5394136338dd2ac` |
+| `remote-gamepad.dll` | 655,872 | `873ad67665e56518de4bf6374ea35694d68c41f76e4527da47883996fbcc95c7` |
+| `VirtualDesktop.Streamer.AASC.Setup.exe` | 130,149,888 | `0480c8db08961a09574b9a09fe65a8f6c8287776031a4bed2c7f0f26259f67d4` |
+| `virtual-desktop-streamer-win-x64.zip` | 84,648,847 | `66db917724d7de8c69e0e06b4c0aeef69cfd346b45c7d1c5349f807266835033` |
+
 <a id="window-fusion"></a>
 ## 2026-12-28 · Windows 任务栏融合模式
 

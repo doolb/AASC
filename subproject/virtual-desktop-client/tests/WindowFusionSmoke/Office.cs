@@ -1,0 +1,190 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Input;
+using System.Runtime.InteropServices;
+using VirtualDesktopClient;
+using System.Windows.Media;
+using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Sessions;
+using VirtualDesktopClient.Shared;
+
+internal static partial class FusionSmoke
+{
+    // 仅在临时 Windows 交互桌面运行。表格覆盖接收窗口，消除同屏递归带来的不稳定负载。
+    private sealed class Sheet : FrameworkElement
+    {
+        internal int Row;
+        private readonly Typeface face = new("Segoe UI");
+        protected override void OnRender(DrawingContext dc)
+        {
+            dc.DrawRectangle(Brushes.White, null, new Rect(RenderSize));
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            void Text(string value, double x, double y, Brush color) =>
+                dc.DrawText(new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, 15, color, dpi), new Point(x,y));
+            dc.DrawRectangle(Brushes.MidnightBlue, null, new Rect(0,0,ActualWidth,48));
+            Text("AASC    /    Office transfer test      ·      Scroll, settle and refresh",20,14,Brushes.White);
+            for (int line=0; 48 + line*28 < ActualHeight; line++)
+            {
+                int index = Row + line, y = 48 + line*28;
+                if(index%2==1)dc.DrawRectangle(Brushes.AliceBlue,null,new Rect(0,y,ActualWidth,28));
+                Text($"Item {index+1:000}",20,y+4,Brushes.MidnightBlue);
+                for (int col=0; col<7; col++)
+                {
+                    int units = (index*37 + col*73)%119;
+                    Text($"{units * 7.15m,8:F2}", 135+col*107,y+4,Brushes.DarkSlateGray);
+                }
+                dc.DrawRectangle(Brushes.Teal,null,new Rect(898,y+7,24+index*41%261,12));
+            }
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out System.Drawing.Point point);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int code);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(System.Drawing.Point point);
+    private static async Task TestOfficeAsync(string credentialPath)
+    {
+        // 永远只连统一宿主预检端口，不接受外部地址。令牌由预检单独生成。
+        await using var current = new PluginRemoteSession();
+        using var surface = new D3D11VideoHost();
+        var sink = new Window { Width=420, Height=275, Content=surface, ShowInTaskbar=false };
+        var sheet = new Sheet();
+        var page = new Window { WindowStyle=WindowStyle.None, WindowState=WindowState.Maximized, ResizeMode=ResizeMode.NoResize,
+            ShowInTaskbar=false, Content=sheet, Topmost=true, Title="AASC Office test" };
+        Exception? failed = null;
+        int wheels = 0, moves = 0, clicks = 0;
+        bool pointerTest=Environment.GetEnvironmentVariable("VD_ISOLATED_POINTER_TEST")=="1";
+        page.PreviewMouseLeftButtonDown += (_,e) => { e.Handled=true; clicks++; };
+        System.Drawing.Point? restore = null, last = null;
+        page.PreviewMouseWheel += (_,e) => { e.Handled=true; wheels++; };
+        current.Failed = e=>Interlocked.CompareExchange(ref failed,e,null);
+        try
+        {
+            sink.Show();
+            page.Show();
+            await NativeVideoWindow.BringFusionPlayerForwardAsync(page);
+            await current.ConnectAsync("127.0.0.1",39960,File.ReadAllText(credentialPath).Trim());
+            Check(ClientUi.Capability(current.Capabilities,"office") && ClientUi.CanInput(current.Capabilities), "真实测试端具备办公和输入权限");
+            Check(surface.VideoHandle != 0,"办公显示窗口就绪");
+            foreach (string tier in new[]{"balanced","economy","lossless"})
+            {
+                sheet.Row=0;
+                sheet.InvalidateVisual();
+                await Task.Delay(400);
+                Guid id=Guid.NewGuid();
+                current.SelectOffice(id,tier);
+                int accepted=0, sent=0, resets=0, blocked=0;
+                // 第一轮延迟确认并要求全量刷新，检查宿主不会积压第二轮，也不接受错流确认。
+                async Task Confirm(object value)
+                {
+                    JsonElement msg=JsonSerializer.SerializeToElement(value);
+                    if (Interlocked.Increment(ref accepted)==1)
+                    {
+                        string? sequence=msg.GetProperty("data").GetString();
+                        int before=Volatile.Read(ref sent);
+                        await current.SendAsync(new {type="office.ack",id=Guid.NewGuid().ToString("N"),data=sequence});
+                        await Task.Delay(250);
+                        if (before==Volatile.Read(ref sent)) Interlocked.Exchange(ref blocked,1);
+                        await current.SendAsync(new {type="office.sync",id=id.ToString("N"),data=sequence});
+                        return;
+                    }
+                    await current.SendAsync(value);
+                }
+                using var player=new NativePlayback(surface.VideoHandle,id,tier,Confirm);
+                player.Failed = e=>Interlocked.CompareExchange(ref failed,e,null);
+                current.ExtraBinary=(kind,payload)=>{
+                    if(kind!=OfficeWire.Kind)return Task.CompletedTask;
+                    var part=OfficeWire.Unpack(payload.ToArray());
+                    if(part.Stream==id && part.Number==0) {
+                        Interlocked.Increment(ref sent);
+                        if(part.Reset)Interlocked.Increment(ref resets);
+                    }
+                    return player.FeedOfficeAsync(payload);
+                };
+                try
+                {
+                    var clock=Stopwatch.StartNew();
+                    await current.StartMediaAsync("office");
+                    await Until(()=>player.DecodedCount>0||failed!=null,"首屏 "+tier,15000);
+                    if(failed!=null)throw failed;
+                    long first=clock.ElapsedMilliseconds;
+                    await Until(()=>Volatile.Read(ref accepted)>=2,"按请求重建 "+tier,10000);
+                    Check(blocked==1 && resets==2,"确认背压和全屏覆盖 "+tier);
+                    await Task.Delay(1550);
+                    long start=player.OfficeBytes;
+                    await Task.Delay(1400);
+                    long idle=player.OfficeBytes-start;
+                    // 静止的鼠标未必触发 WPF 的 MouseEnter。必须检查系统实际命中的窗口，
+                    // 指针或前台不归本表格时继续测量流量，禁止发送输入给其他应用。
+                    if(pointerTest&&GetCursorPos(out var startPoint))
+                    {
+                        int centerX=player.Width/2, centerY=player.Height/2;
+                        // 每档选择与当前位置不同、确实属于本窗口的表格点。目标上出现浮窗时换点。
+                        var target=new[]{54,-54,113,-113}.Select(d=>new System.Drawing.Point(centerX+d,centerY))
+                            .FirstOrDefault(pt=>Math.Abs(pt.X-startPoint.X)>20 && WindowFromPoint(pt)==Handle(page));
+                        bool untouched=!last.HasValue || last.Value==startPoint;
+                        if(!target.IsEmpty && untouched)
+                        {
+                            restore??=startPoint;
+                            await current.SendAsync(new {type="input.send",kind="MouseMove",
+                                x=target.X/(player.Width-1f),y=target.Y/(player.Height-1f)});
+                            await Until(()=>GetCursorPos(out var pt) && Math.Abs(pt.X-target.X)<=2 &&
+                                Math.Abs(pt.Y-target.Y)<=2 && WindowFromPoint(pt)==Handle(page),"真实指针命中表格 "+tier,2500);
+                            moves++;
+                            if(GetCursorPos(out var reached))last=reached;
+                            // 真实远端点击只作用于专用表格，系统弹窗、拖动和用户移动均取消操作。
+                            if(new[]{1,2,4,16,17,18,91,92}.All(k=>GetAsyncKeyState(k)>=0) &&
+                                GetCursorPos(out var at) && at==last && WindowFromPoint(at)==Handle(page))
+                            {
+                                int before=clicks;
+                                try { await current.SendAsync(new {type="input.send",kind="MouseDown",code=1}); }
+                                finally { await current.SendAsync(new {type="input.send",kind="MouseUp",code=1}); }
+                                await Until(()=>clicks>before,"表格收到真实点击 "+tier,2000);
+                            }
+                            await NativeVideoWindow.BringFusionPlayerForwardAsync(page);
+                        }
+                        else Console.WriteLine($"未移动指针，存在目标={!target.IsEmpty} 位置未变化={untouched}");
+                    }
+                    bool foreground=GetForegroundWindow()==Handle(page);
+                    bool inside=GetCursorPos(out var pos) && WindowFromPoint(pos)==Handle(page);
+                    if(pointerTest&&foreground&&inside&&pos==last)
+                    {
+                        int prior=wheels;
+                        await current.SendAsync(new {type="input.send",kind="Scroll",x=0,y=-120});
+                        await Until(()=>wheels>prior,"表格收到真实注入的滚轮 "+tier,2500);
+                    }
+                    else Console.WriteLine($"保留输入保护，前台={foreground} 指针命中={inside}");
+                    long scrollStart=player.OfficeBytes;
+                    for(int index=1;index<=16;index++) {
+                        sheet.Row=index;
+                        sheet.InvalidateVisual();
+                        await Task.Delay(145);
+                    }
+                    long scrolling=player.OfficeBytes-scrollStart;
+                    await Task.Delay(1550);
+                    long repair=player.OfficeBytes-scrollStart-scrolling;
+                    if(failed!=null)throw failed;
+                    Check(scrolling>0 && idle<scrolling && player.DecodedCount>=5,"静止流量低于相同行数滚动 "+tier);
+                    Console.WriteLine(JsonSerializer.Serialize(new {tier,first,idle,scrolling,repair,moves,clicks,wheels,frames=player.Frames,
+                        width=player.Width,height=player.Height,report=player.OfficeReport}));
+                }
+                finally
+                {
+                    await current.StopMediaAsync();
+                    current.ExtraBinary=null;
+                }
+            }
+            if(pointerTest)Check(moves==3 && clicks==3 && wheels==3,"三档均命中系统鼠标坐标、点击及滚轮");
+        }
+        finally
+        {
+            if(restore is {} previous && GetCursorPos(out var point) && point==last && WindowFromPoint(point)==Handle(page))
+                SetCursorPos(previous.X,previous.Y);
+            page.Close();
+            sink.Close();
+        }
+    }
+}

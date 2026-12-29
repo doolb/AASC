@@ -93,6 +93,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed class RemoteReply
     {
 #if !VD_SERVER
+        [DataMember(Name="office",EmitDefaultValue=false)] public bool Office {get;set;}
         [DataMember(Name="windowSwitch",EmitDefaultValue=false)] public bool WindowSwitch {get;set;}
         [DataMember(Name="windowRevision",EmitDefaultValue=false)] public string? WindowRevision {get;set;}
         [DataMember(Name="windows",EmitDefaultValue=false)] public RemoteWindowItem[]? Windows {get;set;}

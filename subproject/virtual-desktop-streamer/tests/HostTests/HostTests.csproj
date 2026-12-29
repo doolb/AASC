@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../virtual-desktop-client/src/Client.Wpf/Media/OfficeCanvas.cs" Link="OfficeCanvas.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="FragmentedMp4Reader.cs" />
     <ProjectReference Include="../../src/Plugin.Host/Plugin.Host.csproj" />
     <ProjectReference Include="../../plugins/PluginDashboard/PluginDashboard.csproj" />

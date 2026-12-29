@@ -1,5 +1,60 @@
 # 自测
 
+<a id="office"></a>
+## 2026-12-29 · WPF 办公传输与旧版升级
+
+在客户端目录运行 `npm run build`、`npm test`、`npm run test:native`、`npm run test:ui`、`npm run test:video-options`、`npm run test:input`、`npm run test:unified-entry`、`npm run test:media:route`、`npm run test:video:startup`、`npm run test:media:health` 和 `npm run test:update`。arch0 上 WPF Release 0 警告、0 错误。Client.Core 兼容项目保留 net6.0 生命周期警告。原生视频 105 项，视频设置 252 项，输入几何 49 项，统一入口扫描 282 个文件，以上测试通过。视频路由测了 WebRTC 直达、UDP/TCP 中转、恢复直达和旧流回收。浏览器启动测试包含故意超时后恢复播放。
+
+按下方独立桌面步骤运行 DesktopWindowSmoke。arch0 私有 Xvnc 与 Wine 中，基础控件 72 项通过，打开指针验证后总计 99 项通过。将本轮输出的 `input.json` 和 `layout.json` 传给 `npm run test:input:messages --`，82 条记录通过坐标、双击、左右中键、侧键、滚轮、组合和拖出释放检查。此处仅核对 WPF 系统窗口消息。
+
+### Windows 交互桌面
+
+用独立预检宿主的插件端口 39960 和仅本次运行可读的凭据文件执行。命令使用专用测试桌面，测试面板会切到前台并操作系统指针。不要在有人办公的桌面执行。
+
+```powershell
+$env:VD_PROBE_TRANSPORT = "office"
+$env:VD_PROBE_SECONDS = "10"
+Remove-Item Env:VD_PROBE_OFFICE -ErrorAction SilentlyContinue
+.\Client.Wpf.exe --native-test 127.0.0.1 39960 $credentialPath $reportPath
+```
+
+在上一个进程结束后分别指定 `VD_PROBE_OFFICE=economy`、`lossless` 并更换报告路径。设 `VD_PROBE_TRANSPORT=fmp4` 验证原有媒体传输。1280×800 实机同屏回环得到下表，桌面会反复拍到播放器。呈现用时从客户端接收开始计，不包含采集和网络往返。
+
+| 档位 | 完整呈现 | 图像字节 | 音频字节 | 呈现 p50 / p95 |
+|---|---:|---:|---:|---:|
+| 极致省流 | 75 | 6,324,160 | 1,900,800 | 39 / 50 ms |
+| 均衡办公，未指定档位 | 140 | 19,763,545 | 1,787,520 | 32 / 46 ms |
+| 无损高清 | 156 | 32,621,939 | 1,898,880 | 29 / 36 ms |
+
+三次会话均完整重建一次，未触发补同步。无损档 JPEG 块为 0。fMP4 另在 1152×720 呈现 230 帧，接收音频 1,916,160 字节。
+
+在客户端仓库执行 `npm run publish:test:window-fusion`，将产物放入独立测试目录。在预检宿主所在 Windows 交互桌面运行下列测试。它在同一连接轮换三档，校验延迟确认、错误确认、显式请求整图恢复及真实鼠标输入。
+
+```powershell
+$env:VD_ISOLATED_FUSION_TEST = "1"
+$env:VD_ISOLATED_POINTER_TEST = "1"
+.\WindowFusionSmoke.exe --office $credentialPath
+```
+
+实机通过 25 项。使用表格覆盖播放器避免画面递归，等待稳定后计量 1.4 秒，滚动 16 行，每行 145 毫秒，再等待 1.55 秒。以下只计办公图像负载，不含音频、控制和网络开销。
+
+| 档位 | 静止 B | 滚动 B | 补清 B | 滚动与补清合计 B |
+|---|---:|---:|---:|---:|
+| 极致省流 | 0 | 1,913,722 | 127,408 | 2,041,130 |
+| 均衡办公 | 0 | 2,643,343 | 5,290 | 2,648,633 |
+| 无损高清 | 0 | 2,568,842 | 0 | 2,568,842 |
+
+### 发布后复测
+
+`npm run package:native` 核对 33 个协议程序集及 69 个 DXBC 资源，`npm run package:update -- windows` 使用私有签名材料生成更新。先上传对象、归档并校验，再切换下载索引和签名清单。安装目录仅包含清单的 600 个文件和本地版本索引。分发根目录保留原 Android 包与更新清单。
+
+```sh
+npm run test:update -- -- "$previous" http://192.168.1.39/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/NativeWpf/updates/
+npm run test:update -- -- "$previous" http://120.79.245.103/mnt/virtual-desktop/
+```
+
+`previous` 指向上一版只读副本。两次测试从 `bd030b8f9f75` 升至 `c98224773ee8`，各下载 6 个变化对象共 14,314,764 字节，逐文件复核后再次检查均无新版。公网完整版本 ZIP 88,172,631 字节，SHA-256 为 `e4308f2ca48ddafcd60a6d2545ad31ad72c3ed0e700960361336b98469fb5a11`。另在隔离 Wine 桌面从已发布旧 ZIP 实际点击「检查并下载更新」，确认更新并重启，重新读取版本序号 `1798511922659`，600 个文件全部匹配。再次点击检查显示「已是最新版本」。
+
 <a id="window-fusion"></a>
 ## 2026-12-28 · Windows 任务栏融合模式
 

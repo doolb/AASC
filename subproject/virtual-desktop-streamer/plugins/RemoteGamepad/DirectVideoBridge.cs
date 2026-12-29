@@ -14,7 +14,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     {
         private readonly IHostDesktopVideoServices provider;
         private readonly IHostMediaSession media;
-        private readonly IHostPlatformVideoServices? platform;
+        private readonly Func<DesktopVideoConfiguration, IDesktopVideoSession>? platform;
         // 全帧内编码可直接替换待发帧，平台 H264 不能跳过参考帧。以单槽背压保证解码顺序。
         private readonly SemaphoreSlim writable = new SemaphoreSlim(1,1);
         private readonly bool rtc, audioAvailable;
@@ -34,7 +34,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public bool Active => active;
         public string Source => platform == null ? "compute" : "native";
         public Task Completion => output ?? Task.CompletedTask;
-        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable,RemoteOptions? options=null,IHostPlatformVideoServices? platform=null)
+        public DirectVideoBridge(IHostDesktopVideoServices provider,IHostMediaSession media,bool rtc,bool audioAvailable,RemoteOptions? options=null,Func<DesktopVideoConfiguration, IDesktopVideoSession>? platform=null)
         {
             this.provider=provider;this.platform=platform;this.media=media;this.rtc=rtc;this.audioAvailable=audioAvailable;
             options=options??new RemoteOptions();resolution=options.EncodingResolution;
@@ -48,7 +48,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 stop=CancellationTokenSource.CreateLinkedTokenSource(token); CancellationToken current=stop.Token;
                 VirtualDesktopClient.Shared.BrowserBandwidth profile=VirtualDesktopClient.Shared.BrowserBandwidth.Parse(browserBandwidth??"standard");
                 encoding.FrameRate=profile.FrameRate;encoding.TargetBitrate=profile.VideoBitrate;
-                encoder=platform?.OpenPlatformVideo(encoding) ?? provider.OpenDesktopVideo(encoding);
+                encoder=platform?.Invoke(encoding) ?? provider.OpenDesktopVideo(encoding);
                 TaskCompletionSource<bool> started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 capture=Task.Factory.StartNew(()=>{
                     Stopwatch clock=Stopwatch.StartNew(); long next=0,lastCapture=0; bool first=true;

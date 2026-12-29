@@ -12,7 +12,10 @@ public partial class NativeVideoWindow
     {
         DirectRate.ItemsSource=StreamTarget.Rates;
         DirectFps.ItemsSource=StreamTarget.Frames;
-        TransportChoice.ItemsSource=VideoTransport.Choices;TransportChoice.SelectedIndex=requestedTransport switch{"webrtc"=>1,"fmp4"=>2,_=>0};
+        OfficeChoice.ItemsSource=VideoTransport.Tiers;
+        OfficeChoice.SelectedIndex=VideoTransport.TierIndex(requestedOfficeTier);
+        TransportChoice.ItemsSource=VideoTransport.Choices;
+        TransportChoice.SelectedIndex=requestedTransport switch{"webrtc"=>1,"fmp4"=>2,"office"=>3,_=>0};
         EncodingSource.ItemsSource=VideoOptions.Sources;EncodingResolution.ItemsSource=VideoOptions.Resolutions;EncodingBandwidth.ItemsSource=VideoOptions.Bandwidths;
         RenderVideoOptions();
     }
@@ -55,7 +58,34 @@ public partial class NativeVideoWindow
     }
     private void RefreshNativeEncoderClick(object sender,RoutedEventArgs e)=>Send(new{type="native.encoder.status"});
     private void TransportChanged(object sender,SelectionChangedEventArgs e)
-    {if(TransportChoice.SelectedIndex<0)return;requestedTransport=TransportChoice.SelectedIndex switch{1=>"webrtc",2=>"fmp4",_=>"auto"};if(IsLoaded){SaveDevice();EncodingNotice.Text="连接方式已保存，下次开始视频生效";}}
+    {
+        if(TransportChoice.SelectedIndex<0)return;
+        requestedTransport=TransportChoice.SelectedIndex switch{1=>"webrtc",2=>"fmp4",3=>"office",_=>"auto"};
+        bool office=requestedTransport=="office";
+        OfficeSettings.Visibility=office?Visibility.Visible:Visibility.Collapsed;
+        HostVideoSettings.Visibility=EncodingStats.Visibility=office?Visibility.Collapsed:Visibility.Visible;
+        if(IsLoaded&&SaveDevice())EncodingNotice.Text="连接方式已保存，下次开始视频生效";
+        UpdateOfficeHint();
+    }
+    private void OfficeChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(OfficeChoice.SelectedIndex<0)return;
+        requestedOfficeTier=VideoTransport.Tier(OfficeChoice.SelectedIndex);
+        UpdateOfficeHint();
+        if(IsLoaded&&SaveDevice())EncodingNotice.Text="办公画质已保存，下次开始视频生效";
+    }
+    private void UpdateOfficeHint()
+    {
+        if(requestedTransport!="office")return;
+        bool missing=session is Sessions.PluginRemoteSession current && current.Capabilities.ValueKind==JsonValueKind.Object &&
+            !ClientUi.Capability(current.Capabilities,"office");
+        OfficeHint.Text=missing ? "当前连接不支持办公模式。请先更新 Windows 宿主插件并检查权限。" :
+            requestedOfficeTier switch {
+                "economy"=>"优先节省流量。滚动时降低刷新率和图片质量，停下后补清。",
+                "lossless"=>"只传无损变化块，适合审图和小字。滚动或播放视频时流量较高。",
+                _=>"默认档。文字和小范围修改无损传输，复杂画面先压缩，静止后补清。"
+            };
+    }
     private void EncodingResolutionChanged(object sender,SelectionChangedEventArgs e)
     {if(EncodingCustom!=null)EncodingCustom.Visibility=EncodingResolution.SelectedItem as string=="custom"?Visibility.Visible:Visibility.Collapsed;}
     private async void SaveEncodingClick(object sender,RoutedEventArgs e)
@@ -74,7 +104,7 @@ public partial class NativeVideoWindow
     {
         var current=session;if(current==null||EncodingPanel.Visibility!=Visibility.Visible||videoOptions.Busy)return;
         RestartEncoding.IsEnabled=false;
-        try {ReleaseInput();await current.StopMediaAsync();if(!ReferenceEquals(session,current))return;await StopPlaybackAsync();await StartVideoAsync();EncodingNotice.Text="已按宿主保存的配置重新开始";}
+        try {ReleaseInput();await current.StopMediaAsync();if(!ReferenceEquals(session,current))return;await StopPlaybackAsync();await StartVideoAsync();if(playback!=null)EncodingNotice.Text="已按保存的设置重新开始";}
         catch(Exception error){if(ReferenceEquals(session,current))EncodingNotice.Text="重开失败："+error.Message;}
         finally{RenderVideoOptions();}
     }

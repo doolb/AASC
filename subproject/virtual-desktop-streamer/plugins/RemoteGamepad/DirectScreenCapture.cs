@@ -140,14 +140,22 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             throw new InvalidOperationException("直接抓屏失败：" + (lastError?.Message ?? "无可用采集方式"), lastError);
         }
 
-        private static CapturedFrame CaptureGdi(int quality)
+        private static CapturedFrame CaptureGdi(int quality) =>
+            ReadGdi((dc, bitmap, width, height) => EncodeGdiPlusBitmap(quality, width, height, "gdi", () =>
+            {
+                CheckGdiPlus(GdipCreateBitmapFromHBITMAP(bitmap, IntPtr.Zero, out IntPtr image), "转换位图");
+                return image;
+            }));
+
+        // 截图与办公模式共用同一次 BitBlt 和资源释放逻辑。像素读取前须把位图从 DC 中选出。
+        private static T ReadGdi<T>(Func<IntPtr,IntPtr,int,int,T> read)
         {
             string inputDesktop = InputDesktop.ReadName();
             InputDesktop.EnsureThreadOnInputDesktop(inputDesktop);
             int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
             if (width <= 0 || height <= 0 || (long)width * height > MaxPixels)
                 throw new InvalidOperationException("主显示器尺寸无效");
-            IntPtr screen = IntPtr.Zero, memory = IntPtr.Zero, bitmap = IntPtr.Zero, previous = IntPtr.Zero, image = IntPtr.Zero;
+            IntPtr screen = IntPtr.Zero, memory = IntPtr.Zero, bitmap = IntPtr.Zero, previous = IntPtr.Zero;
             try
             {
                 screen = GetDC(IntPtr.Zero);
@@ -160,11 +168,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 if (previous == IntPtr.Zero || previous == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
                 if (!BitBlt(memory, 0, 0, width, height, screen, 0, 0, SourceCopy))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
-                CapturedFrame frame = EncodeGdiPlusBitmap(quality, width, height, "gdi", () =>
-                {
-                    CheckGdiPlus(GdipCreateBitmapFromHBITMAP(bitmap, IntPtr.Zero, out image), "转换位图");
-                    return image;
-                });
+                if (SelectObject(memory, previous) != bitmap) throw new Win32Exception(Marshal.GetLastWin32Error());
+                previous = IntPtr.Zero;
+                T frame = read(screen, bitmap, width, height);
                 if (!string.Equals(inputDesktop, InputDesktop.ReadName(), StringComparison.Ordinal))
                     throw new InvalidOperationException("截图期间输入桌面已切换，请重试");
                 return frame;
@@ -181,12 +187,21 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private CapturedFrame CaptureDxgi(int quality)
         {
             DesktopPixels frame = dxgi.Read();
+            return EncodeArea(frame, 0, 0, frame.Width, frame.Height, quality);
+        }
+
+        internal static CapturedFrame EncodeArea(DesktopPixels frame, int x, int y, int width, int height, int quality)
+        {
+            if (width <= 0 || height <= 0 || x < 0 || y < 0 || x > frame.Width - width || y > frame.Height - height ||
+                frame.Pixels.LongLength != (long)frame.Width * frame.Height * 4)
+                throw new ArgumentException("JPEG 区域越界");
             GCHandle pinned = GCHandle.Alloc(frame.Pixels, GCHandleType.Pinned);
             try
             {
-                return EncodeGdiPlusBitmap(quality, frame.Width, frame.Height, "dxgi", () =>
+                return EncodeGdiPlusBitmap(quality, width, height, "dxgi", () =>
                 {
-                    CheckGdiPlus(GdipCreateBitmapFromScan0(frame.Width, frame.Height, checked(frame.Width * 4), PixelFormat32bppRgb, pinned.AddrOfPinnedObject(), out IntPtr bitmap), "创建 DXGI 位图");
+                    CheckGdiPlus(GdipCreateBitmapFromScan0(width, height, checked(frame.Width * 4), PixelFormat32bppRgb,
+                        IntPtr.Add(pinned.AddrOfPinnedObject(), checked((y * frame.Width + x) * 4)), out IntPtr bitmap), "创建 DXGI 位图");
                     return bitmap;
                 });
             }

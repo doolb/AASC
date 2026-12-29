@@ -5,7 +5,7 @@ using Vortice.MediaFoundation;
 namespace VirtualDesktopClient.Media;
 
 /// <summary>解码器和图形资源只属于同一 MTA 线程；有界输入阻止慢解码无限占用内存。</summary>
-internal sealed class NativePlayback : IDisposable
+internal sealed partial class NativePlayback : IDisposable
 {
     private readonly VideoSampleQueue queue=new();
     private readonly LatestFrameQueue<DecodedFrame> decodedFrames=new();
@@ -49,7 +49,7 @@ internal sealed class NativePlayback : IDisposable
         parser.SampleReady+=FeedSample;
         thread=new Thread(Run){IsBackground=true,Name="AASC Native H264"};thread.SetApartmentState(ApartmentState.MTA);thread.Start();
     }
-    public void Feed(ReadOnlyMemory<byte> bytes){if(bytes.Length>0){Startup.Data();VideoDiagnosticLog.Note($"插件视频字节 · {bytes.Length} B");}parser.Feed(bytes.Span);}
+    public void Feed(ReadOnlyMemory<byte> bytes){if(IsOffice)return;if(bytes.Length>0){Startup.Data();VideoDiagnosticLog.Note($"插件视频字节 · {bytes.Length} B");}parser.Feed(bytes.Span);}
 
     // 设置快照由播放线程在下一帧读取，图形资源始终由同一个线程创建和释放。
     public void ConfigureEnhancement(string? directory, bool generate, bool upscale, int targetFps, bool fixedX2, Action<string>? status)
@@ -60,6 +60,7 @@ internal sealed class NativePlayback : IDisposable
     // 直连原协议已提供 Annex-B 样本，无需经过插件 fMP4 解析。
     public void FeedSample(EncodedVideoSample sample)
     {
+        if(IsOffice)return;
         if(sample.Data.Length>0){Startup.Data();if(Interlocked.Exchange(ref sampleLogged,1)==0)VideoDiagnosticLog.Note($"视频样本入队 · {sample.Data.Length} B · {sample.Width}x{sample.Height}");}Received.Tick();
         long start=System.Diagnostics.Stopwatch.GetTimestamp();
         var stamped=sample.ReceivedTimestamp>0?sample:sample with { ReceivedTimestamp=start };

@@ -130,6 +130,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if(Expired)return false;
             switch(request.Type){
 #if !VD_SERVER
+                case "office.start":case "office.ack":case "office.sync":return Has("media");
                 case "window.list":case "window.activate":case "window.release":return HasWindowSwitch;
 #endif
                 case "annotation.open":case "annotation.join":case "annotation.leave":
