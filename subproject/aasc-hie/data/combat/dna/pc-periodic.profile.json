@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "dna-pc-periodic-combat",
+  "scriptFormat": "ok-duet-night-abyss",
   "gameId": "dna",
   "platform": "windows-vd",
   "description": "二重螺旋 PC 端委托挂机战斗配置（VirtualDesktop.Server v2 + periodic-skill 定时释放技能策略；与浏览器无移动控制场景解耦）",
@@ -40,10 +41,13 @@
     },
     "settlementOcr": {
       "roi": [0.25, 0.12, 0.75, 0.40],
-      "patterns": ["委托完成", "挑战成功", "结算", "再次挑战"]
+      "patterns": ["委托完成", "挑战成功", "战斗胜利"],
+      "failurePatterns": ["委托失败", "挑战失败", "战斗失败"],
+      "summaryPatterns": ["结算", "再次挑战", "领取奖励"]
     }
   },
   "screenshotExport": {
+    "strict": true,
     "profiles": [
       {
         "resolutionAgnostic": true,

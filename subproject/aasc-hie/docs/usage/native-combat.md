@@ -1,5 +1,7 @@
 # 纯 JS 原生战斗
 
+[四款游戏的战斗脚本与调用示例](combat-scripts.md)覆盖终末地固定排轴、二重螺旋定时技能、异环文字出招表和蓝色星原三人队伍方案。以下说明以终末地默认策略为例。
+
 ## 从终末地 PC 宿主接入
 
 宿主先确认 Windows 前台为目标游戏，复用已有的远程桌面连接、画面源、OCR 和现场上下文。`run_combat` 与 `run_dungeon_combat` 均接管当前场景中的一场战斗。选关、开始挑战、消耗确认、领取奖励与再次挑战由调用方另行处理。七项手机日常没有新增战斗步骤。
@@ -49,4 +51,4 @@ const combat = createNativeCombatRuntime(profile, { remote, vision, dryRun: true
 const preview = await combat.runBattle();
 ~~~
 
-独立配置还包括 `dna-pc-periodic-combat`、`blue-star-cloud-android-combat` 和 `yihuan-cloud-android-combat`。Windows 传 `remote`，Android 传 `adb`，每次只传一种设备。以上入口均未在本次改动中运行或实机标定。
+独立配置还包括 `dna-pc-periodic-combat`、`blue-star-cloud-android-combat` 和 `yihuan-cloud-android-combat`。显式提供 `combatScript` 时也能从日常宿主的单场入口选用这三份配置。Windows 传 `remote`，Android 传 `adb`，每次只传一种设备。以上入口均未在本次改动中运行或实机标定。

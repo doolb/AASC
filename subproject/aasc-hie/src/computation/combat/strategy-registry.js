@@ -1,5 +1,6 @@
 import { RotationDslEngine } from './rotation-dsl.js';
 import { PrioritySwitchPlanner } from './switch-planner.js';
+import { CombatScriptStrategy } from './script-strategy.js';
 
 /**
  * 战斗策略注册表（表驱动工厂，禁止大段 if-else）。
@@ -26,6 +27,13 @@ export class CombatStrategyRegistry {
 
   list() {
     return [...this.factories.keys()];
+  }
+
+  // 脚本仅由单场请求创建，不改变常规策略表。只有终末地的临时普通模式需要原策略。
+  createScript(program, profile) {
+    const normal = program.format === 'ok-end-field'
+      ? this.create(profile.strategy, profile.strategyConfig) : undefined;
+    return new CombatScriptStrategy(program, normal);
   }
 
   registerDefaults() {

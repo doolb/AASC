@@ -6,7 +6,8 @@ import { checkDailyContext } from './daily-journal.js';
 import { matchesEntityName } from './entity-locator.js';
 import { locateButton, tapAndRead } from './daily-vision.js';
 import { ProfileRegistry } from './profile-registry.js';
-import { pcCombatId, resolveNativeCombatProfile } from './native-combat.js';
+import { pcCombatId, resolveCombatHostProfile, resolveNativeCombatProfile } from './native-combat.js';
+import { CombatScriptError, compileCombatScript } from '../computation/combat/script-compiler.js';
 
 const handoff = (reason) => ({ status: 'handoff-ai', reason });
 const blocked = (reason) => ({ status: 'blocked', reason });
@@ -60,12 +61,7 @@ export class GoalOrchestrator {
     const injected = goal.profile ?? this.profiles.get(goal.profileId ?? goal.gameId);
     if (!injected) {
       this.registry ??= ProfileRegistry.load();
-      // 单场调用也可直接指定战斗 ID。仍由对应 PC 日常配置提供账号约束和严格遮罩。
-      if (combatKinds.has(goal.kind) && goal.profileId === pcCombatId) {
-        const pc = (await this.registry).resolve({ ...goal, profileId: 'endfield-pc-daily' });
-        if (pc.combatProfileId !== pcCombatId) throw new Error('combat-profile-required');
-        return pc;
-      }
+      if (combatKinds.has(goal.kind)) return resolveCombatHostProfile(await this.registry, goal);
       return (await this.registry).resolve(goal);
     }
     // 老调用可用 ad 等宿主注册别名。内置游戏名属于明确的身份条件，不允许被别名覆盖。
@@ -106,12 +102,15 @@ export class GoalOrchestrator {
       return result;
     });
     const combat = async (goal, _profile, trace, combatProfile) => {
+      const scripted = goal.combatScript !== undefined;
       const runtime = this.combatRuntime ?? this.combatRuntimeFactory?.(combatProfile, {
-        dryRun: isReadOnly(), traceRecorder: trace,
+        dryRun: isReadOnly(), traceRecorder: trace, scripted,
       });
       if (!runtime) return handoff('combat-runtime-not-configured');
+      if (scripted && runtime.supportsCombatScripts !== true) return blocked('combat-script-runtime-required');
       const result = await runtime.runBattle(combatProfile, {
         ...goal.constraints, dryRun: isReadOnly(), signal: goal.signal,
+        ...(scripted ? { combatScript: goal.combatScript, context: goal.context } : {}),
       });
       trace?.recordEvent?.('combat-finished', { status: result.status, reason: result.reason, steps: result.steps });
       // 低层沿用 dry-run-completed，日常计划统一用 dry-run，防止预览后继续执行其它步骤。
@@ -199,6 +198,10 @@ export class GoalOrchestrator {
 
   async runSteps({ steps, shutdown = true, ...base }) {
     if (!Array.isArray(steps) || !steps.length) return blocked('empty-daily-plan');
+    // 脚本只能属于明确的一步，禁止从计划继承到多场战斗或误套在领奖目标上。
+    if (base.combatScript !== undefined || base.constraints?.combatScript !== undefined) {
+      return blocked('combat-script-must-be-on-step');
+    }
     const dryRun = isReadOnly() || base.constraints?.dryRun !== false;
     let profile;
     try { profile = await this.resolveProfile(base); }
@@ -256,6 +259,9 @@ export class GoalOrchestrator {
 
   async executeGoal(goal, source) {
     if (!goal?.kind || !this.handlers.has(goal.kind)) return handoff('unsupported-goal-kind');
+    if (goal.constraints?.combatScript !== undefined || (goal.combatScript !== undefined && !combatKinds.has(goal.kind))) {
+      return blocked('combat-script-must-be-on-step');
+    }
     return withInputMode(goal.constraints?.dryRun, async () => {
       let trace;
       let outcome;
@@ -292,10 +298,17 @@ export class GoalOrchestrator {
     if (this.combatActive) return blocked('combat-already-running');
     this.combatActive = true;
     try {
-      const combat = await resolveNativeCombatProfile(profile);
+      const scripted = goal.combatScript !== undefined;
+      const combat = await resolveNativeCombatProfile(profile, scripted);
       if (!combat) return blocked('combat-profile-required');
       if (this.adb && combat.platform === 'windows-vd') return blocked('combat-platform-mismatch');
+      if (scripted && this.combatRuntime && this.combatRuntime.supportsCombatScripts !== true) {
+        return blocked('combat-script-runtime-required');
+      }
       return await this.dispatchReady(goal, profile, trace, source, combat);
+    } catch (error) {
+      if (error instanceof CombatScriptError) return blocked(error.message);
+      throw error;
     } finally {
       this.combatActive = false;
     }
@@ -304,12 +317,20 @@ export class GoalOrchestrator {
   async dispatchReady(goal, profile, trace, source, combat) {
     if (profile.gameId === 'blue-star' && profile.packageName !== 'com.manjuu.promilia.cloud') return blocked('unofficial-blue-star-client');
     const context = this.contextProvider && source !== batchContext ? await this.contextProvider(profile, goal) : goal.context;
+    const scripted = combat && goal.combatScript !== undefined;
+    if (scripted) {
+      // 在恢复会话、点击或按键之前完成整份编译。运行时只接收不可修改的本场指令表。
+      const program = compileCombatScript(combat, goal.combatScript, context);
+      goal = { ...goal, combatScript: program };
+      if (goal.ensureSession && !profile.session) return blocked('combat-session-not-configured');
+    }
     if (!isReadOnly() && this.adb?.foregroundPackage && profile.packageName && goal.kind !== 'watch_ads'
       && await this.adb.foregroundPackage() !== profile.packageName) return blocked('foreground-package-mismatch');
-    if (!isReadOnly() && (profile.screenshotExport?.strict || combat?.id === pcCombatId)
+    if (!isReadOnly() && (profile.screenshotExport?.strict || combat?.id === pcCombatId || scripted)
       && !['shutdown_session', 'ensure_session'].includes(goal.kind)) {
       const problem = checkDailyContext(profile, context, this.now());
       if (problem) return blocked(problem);
+      if (scripted && profile.packageName && context.remainingMinutes <= 0) return blocked('cloud-time-exhausted');
     }
     if (goal.ensureSession) {
       if (!this.sessionGuard) return handoff('session-guard-not-configured');

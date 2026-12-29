@@ -1,6 +1,6 @@
 # 待处理
 
-- 待验证 [2026-12-29] [纯 JS 原生战斗入口](usage/native-combat.md) 的离线回归与宿主集成。本轮按用户要求只写代码，`test/runtime/native-combat.test.js` 及现有战斗、日常用例均未运行。实机样本继续按下方正常任务范围采集。
+- 待验证 [2026-12-29] [纯 JS 战斗入口](usage/native-combat.md)与[四款游戏脚本](usage/combat-scripts.md)的离线回归及宿主集成。本轮未运行 `test/runtime/native-combat.test.js`、`test/runtime/combat-scripts.test.js` 或已有战斗与日常用例。待复核固定排轴动作确认、定时间隔、长按、识别中取消及三人阵容选择。实机样本只随另行授权的正常任务采集。
 
 - 待验证 [2026-12-29] 按[七份手机 goal 的标定清单](usage/daily-automation.md#当天计划)在正常日常中复核各自的 `calibrationPending`。异环高档礼物和蓝色星原滚动继续只观察，缺样不延长会话或追加消费。终末地 PC 的网格、装备、升级和制作仅随另行授权的 PC 任务验证。
 - 待验证 [2026-12-29] 仅当用户另有正常战斗任务时，复核终末地 PC、蓝色星原、异环与二重螺旋战斗配置的正反样本。无实战证据时不调整阈值。

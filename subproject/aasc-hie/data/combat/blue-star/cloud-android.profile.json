@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "blue-star-cloud-android-combat",
+  "scriptFormat": "aasc-blue-star",
+  "packageName": "com.manjuu.promilia.cloud",
   "gameId": "blue-star",
   "platform": "android-adb",
   "description": "官方《云·蓝色星原》原生战斗配置（Android ADB 触控映射 + 3人小队优先级切人轮换 + 奇波技能/闪避，初版归一化坐标待实机微调）",
@@ -13,6 +15,7 @@
   "pollIntervalMs": 110,
   "ultForceWindowMs": 3500,
   "autoLock": true,
+  "maxLockAttempts": 3,
   "strategy": "priority-switch",
   "inputProfile": {
     "touchButtons": {
@@ -110,7 +113,9 @@
     },
     "settlementOcr": {
       "roi": [0.25, 0.12, 0.75, 0.40],
-      "patterns": ["挑战成功", "战斗胜利", "结算", "领取奖励"]
+      "patterns": ["挑战成功", "战斗胜利"],
+      "failurePatterns": ["挑战失败", "战斗失败"],
+      "summaryPatterns": ["结算", "领取奖励", "再次挑战"]
     }
   },
   "screenshotExport": {

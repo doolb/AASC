@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "endfield-pc-combat",
+  "scriptFormat": "ok-end-field",
   "gameId": "endfield",
   "platform": "windows-vd",
   "description": "本机 Windows 终末地原生战斗配置（归一化坐标，适配 1280x800 与 1920x1080；所有实机模板待后续采帧微调）",

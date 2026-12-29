@@ -2,7 +2,9 @@ import { isReadOnly, withInputMode } from '../execution/input-guard.js';
 import { FreezeAwareClock } from '../computation/combat/freeze-clock.js';
 import { CombatStateTracker } from '../computation/combat/combat-state.js';
 import { CombatStrategyRegistry } from '../computation/combat/strategy-registry.js';
+import { CombatScriptError, resolveCombatProgram } from '../computation/combat/script-compiler.js';
 import { CombatSensor } from '../recognition/combat-sensor.js';
+import { checkDailyContext } from './daily-journal.js';
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const positiveLimit = (value, fallback) => Number.isSafeInteger(value) && value > 0 ? value : fallback;
@@ -30,6 +32,9 @@ export class CombatRuntime {
     this.executor = options.executor;
     this.sensor = options.sensor ?? new CombatSensor(options.vision);
     this.registry = options.registry ?? new CombatStrategyRegistry();
+    this.supportsCombatScripts = typeof this.registry.createScript === 'function';
+    this.customSensor = Boolean(options.sensor);
+    this.foregroundPackage = options.foregroundPackage;
     this.boundProfile = options.boundProfile;
     this.running = false;
     this.traceRecorder = options.traceRecorder;
@@ -48,17 +53,40 @@ export class CombatRuntime {
       return { status: 'blocked', reason: 'combat-profile-mismatch' };
     }
     if (this.running) return { status: 'blocked', reason: 'combat-already-running' };
-    const dryRun = this.executor.dryRun === true || (goal.dryRun ?? this.executor.dryRun) !== false;
+    const dryRun = isReadOnly() || this.executor.dryRun === true || (goal.dryRun ?? this.executor.dryRun) !== false;
     this.running = true;
     try {
       // 同一配置在不同入口可分别加载。执行始终使用创建映射器时绑定的那份，禁止运行时混用输入表。
-      return await withInputMode(dryRun, () => this.runLoop(this.boundProfile ?? combatProfile, goal));
+      const profile = this.boundProfile ?? combatProfile;
+      if (goal.combatScript === undefined) return await withInputMode(dryRun, () => this.runLoop(profile, goal));
+      if (!this.supportsCombatScripts) return { status: 'blocked', reason: 'combat-script-runtime-required' };
+      const program = resolveCombatProgram(profile, goal.combatScript, goal.context);
+      if (!dryRun) {
+        const problem = checkDailyContext(profile, goal.context, this.now());
+        if (problem) return { status: 'blocked', reason: problem };
+        if (profile.packageName && goal.context.remainingMinutes <= 0) return { status: 'blocked', reason: 'cloud-time-exhausted' };
+        if (profile.packageName && !this.foregroundPackage) return { status: 'blocked', reason: 'foreground-package-unverified' };
+        const mapper = this.executor.mapper;
+        if (mapper?.transportKind === 'android-adb' && typeof mapper.transport?.swipe !== 'function'
+          && program.steps.some((step) => step.type === 'combat.hold_attack'
+            || (step.type === 'combat.skill' && step.durationMs !== undefined))) {
+          return { status: 'blocked', reason: 'combat-hold-unavailable' };
+        }
+        if (!this.customSensor && (!this.vision.ocrClient || typeof this.vision.readRoiOcr !== 'function')) {
+          return { status: 'blocked', reason: 'combat-settlement-ocr-required' };
+        }
+      }
+      // 脚本只在有敌人证据时出手，不沿用仅靠队伍 HUD 延续战斗的宽松判断。
+      return await withInputMode(dryRun, () => this.runLoop({ ...profile, requireTargetEvidence: true }, goal, program));
+    } catch (error) {
+      if (error instanceof CombatScriptError) return { status: 'blocked', reason: error.message };
+      throw error;
     } finally {
       this.running = false;
     }
   }
 
-  async runLoop(combatProfile, goal) {
+  async runLoop(combatProfile, goal, program) {
     const clock = new FreezeAwareClock({ now: this.now });
     const state = new CombatStateTracker({
       teamSize: combatProfile.teamSize ?? 4,
@@ -69,7 +97,8 @@ export class CombatRuntime {
       switchCooldownMs: combatProfile.switchCooldownMs ?? 1000,
       roles: combatProfile.roles ?? [],
     });
-    const strategy = this.registry.create(combatProfile.strategy ?? 'rotation-dsl', combatProfile.strategyConfig ?? {});
+    const strategy = program ? this.registry.createScript(program, combatProfile)
+      : this.registry.create(combatProfile.strategy ?? 'rotation-dsl', combatProfile.strategyConfig ?? {});
     const timeoutMs = positiveLimit(goal.timeoutMs ?? combatProfile.defaultTimeoutMs, 180_000);
     const pollIntervalMs = Math.max(10, positiveLimit(combatProfile.pollIntervalMs, 60));
     const maxSteps = positiveLimit(goal.maxSteps, 2000);
@@ -90,6 +119,7 @@ export class CombatRuntime {
     let previous;
     const result = (status, reason) => ({
       status, reason, entered: state.entered, steps, frames, durationMs: clock.elapsed(), actions,
+      ...(program ? { script: strategy.snapshot() } : {}),
     });
 
     try {
@@ -139,7 +169,8 @@ export class CombatRuntime {
 
         // 锁敌键是切换键。等待界面稳定并观察是否真正锁住，不能每帧反复按键。
         if (obs.targetLocked) lockAttempts = 0;
-        const needLock = autoLock && !obs.targetLocked;
+        const lockRequired = autoLock && !obs.targetLocked;
+        const needLock = lockRequired && !strategy.observing;
         if (needLock && this.now() < nextLockAt) {
           await this.sleep(pollIntervalMs);
           continue;
@@ -149,7 +180,30 @@ export class CombatRuntime {
           ? { type: 'combat.lock_target', ruleId: 'auto-lock' }
           : strategy.decide(obs, state, clock);
 
+        // 等待时间、就绪或施放确认期间只继续采帧。空决策不占动作额度，更不能落到普攻。
+        if (program && strategy.stopReason) return result('uncertain', strategy.stopReason);
+        if (program && (!plannedAction || (lockRequired && !needLock))) {
+          if (frames >= maxFrames) break;
+          await this.sleep(pollIntervalMs);
+          continue;
+        }
+        if (program && !isReadOnly() && combatProfile.packageName) {
+          if (await this.foregroundPackage() !== combatProfile.packageName) {
+            return result('aborted', 'foreground-package-mismatch');
+          }
+          // 前台查询也会花时间，期间可能已经收到取消请求。
+          if (goal.signal?.aborted) return result('cancelled', 'aborted-by-signal');
+          if (this.now() >= deadline) return result('stopped', 'combat-timeout');
+        }
         const execRes = isReadOnly() ? { executed: false, dryRun: true } : await this.executor.execute(plannedAction);
+        if (program && execRes.executed) strategy.onExecuted(plannedAction, obs, execRes.completedAt ?? this.now());
+        if (program && !isReadOnly() && !execRes.executed) {
+          if (!['action-rate-limited', 'lock-settle-cooldown'].includes(execRes.reason)) {
+            return result('uncertain', 'combat-input-unconfirmed');
+          }
+          await this.sleep(pollIntervalMs);
+          continue;
+        }
         if (execRes.executed && plannedAction.type === 'combat.lock_target') {
           lockAttempts += 1;
           nextLockAt = (execRes.completedAt ?? this.now()) + state.retargetSettleMs;
@@ -166,7 +220,7 @@ export class CombatRuntime {
         if (execRes.executed && Number.isFinite(execRes.completedAt)) {
           lastActionAt = execRes.completedAt;
         }
-        if (isReadOnly() && steps >= dryRunSteps) return result('dry-run-completed', 'dry-run-step-limit');
+        if (isReadOnly() && (program || steps >= dryRunSteps)) return result('dry-run-completed', 'dry-run-step-limit');
         if (steps >= maxSteps || frames >= maxFrames) break;
         await this.sleep(pollIntervalMs);
       }

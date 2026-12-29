@@ -47,12 +47,13 @@ export async function createDailyRuntime(options = {}) {
   const shared = { ...options, registry, driver, vision };
   const traverser = new ScrollListTraverser(shared);
   const traceRecorder = options.traceRecorder ?? (options.outputRoot ? new ExecutionTraceRecorder(options) : undefined);
-  // 日常本身不加载战斗文件。只有明确的 PC 终末地单场目标才按本次权限装配键鼠执行器。
+  // 只在单场战斗目标中创建执行器。手机和二重螺旋 PC 还需要该目标显式提供战斗脚本。
   const combatRuntimeFactory = (profile, execution) => {
-    if (!options.remote || options.adb || profile.id !== pcCombatId
-      || profile.gameId !== 'endfield' || profile.platform !== 'windows-vd') return null;
+    if (!execution.scripted && (profile.id !== pcCombatId || profile.gameId !== 'endfield'
+      || profile.platform !== 'windows-vd')) return null;
+    if (Boolean(options.remote) === Boolean(options.adb)) return null;
     return createNativeCombatRuntime(profile, {
-      remote: options.remote, vision, now: options.now, sleep: options.sleep,
+      remote: options.remote, adb: options.adb, vision, now: options.now, sleep: options.sleep,
       combatRegistry: options.combatRegistry, ...execution,
     });
   };

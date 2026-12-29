@@ -116,6 +116,13 @@ const WINDOWS_VD_HANDLERS = new Map([
   }],
 ]);
 
+// 同一位置的限时滑动会由 Android 自动结束触控，避免分离的按下和松开在取消时留下持续输入。
+async function touchButton(adb, point, durationMs) {
+  if (durationMs === undefined) return adb.tap(point.x, point.y);
+  if (!Number.isSafeInteger(durationMs) || durationMs < 1 || durationMs > 2000) throw new Error('invalid-combat-hold');
+  return adb.swipe(point.x, point.y, point.x, point.y, durationMs);
+}
+
 /** Android ADB 手机触控语义动作分发表（按按钮 ROI 点击 / 虚拟摇杆滑动）。 */
 const ANDROID_ADB_HANDLERS = new Map([
   ['combat.normal_attack', async (action, profile, adb, screenSize) => {
@@ -124,11 +131,16 @@ const ANDROID_ADB_HANDLERS = new Map([
     const count = Math.max(1, Number(action.count ?? 1));
     for (let i = 0; i < count; i += 1) await adb.tap(pt.x, pt.y);
   }],
+  ['combat.hold_attack', async (action, profile, adb, screenSize) => {
+    const pt = normalizedCenter(profile.touchButtons?.attack, screenSize);
+    if (!pt) throw new Error('android touch button missing: attack');
+    await touchButton(adb, pt, action.durationMs ?? 500);
+  }],
   ['combat.skill', async (action, profile, adb, screenSize) => {
     const roi = profile.touchButtons?.skills?.[action.slot ?? 0] ?? profile.touchButtons?.skill;
     const pt = normalizedCenter(roi, screenSize);
     if (!pt) throw new Error('android touch button missing: skill');
-    await adb.tap(pt.x, pt.y);
+    await touchButton(adb, pt, action.durationMs);
   }],
   ['combat.ult', async (action, profile, adb, screenSize) => {
     const roi = profile.touchButtons?.ults?.[action.slot ?? 0] ?? profile.touchButtons?.ult;

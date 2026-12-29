@@ -2,6 +2,11 @@
 
 ### 纯 JS 原生战斗
 
+- ✅ [2026-12-29] 写入[四款游戏的单场脚本支持](usage/combat-scripts.md)，保留无脚本日常流程。终末地支持固定排轴，二重螺旋支持定时技能，异环支持文字出招表子集，蓝色星原独立实现三槽队伍优先级。
+  - 新增 `src/computation/combat/script-compiler.js` 和 `script-strategy.js`，修改 `strategy-registry.js`。按格式与配置解析全部动作，等待和限频期间继续观察画面，对战技、连携、终结技和切人进行效果确认。
+  - 修改 `src/runtime/native-combat.js`、`daily-runtime.js`、`goal-orchestrator.js`、`combat-runtime.js`、`src/execution/input-action-mapper.js` 及 `data/combat/` 下四份配置。区分 PC、浏览器与手机，手机动作前复核前台，通过限时触控实现长按。未引入第三方可执行脚本。
+  - 更新子项目设计、伪代码、任务、使用说明、待办和自测记录，新增 `test/runtime/combat-scripts.test.js`。按确认范围未运行构建、测试或实机验证。
+
 - ✅ [2026-12-29] 完成[终末地 PC 单场战斗入口](usage/native-combat.md)的代码编写，撤销 `aebeaf8ac` 引入的 MCP 客户端、战斗桥接器、外部调度及配套用例与说明。
   - `src/runtime/native-combat.js`、`daily-runtime.js`、`goal-orchestrator.js`、`profile-registry.js`、两个 `index.js` 导出入口及 `data/profiles/endfield-pc-daily.profile.json` 接通内置配置和宿主设备。单场和日常计划都须显式指定战斗，默认只读。
   - `src/runtime/combat-runtime.js`、`src/computation/combat/combat-state.js`、`src/recognition/combat-sensor.js` 和 `data/combat/endfield/pc.profile.json` 处理新帧入战、锁敌重试、目标丢失、取消、超时、结算判定与松键。
