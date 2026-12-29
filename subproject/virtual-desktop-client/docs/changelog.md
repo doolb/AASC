@@ -1,5 +1,11 @@
 # 变更记录
 
+### Android 公网办公和 WPF 滚动省流
+
+- ✅ [2026-12-29] Android 0.8（v8）在就绪电脑卡片加入「办公连接」。UnifiedActivity.Office、OfficePlayback、OfficePeer 接入 UDP 优先的 QUIC、三档画质、声音、输入和重连，默认均衡办公。OfficeCanvas、OfficeWire 与 RemoteSession 共用扩展画布和原有授权。
+  - SM_N9500 正式应用实测绑定、设备证书、画面、切档、输入、音轨、重连和撤权。手机同网，另用外网测试机完成 IPv4 打洞。见[实机记录](self-test.md#mobile-office)。
+- ✅ [2026-12-29] 发布 WPF 671741c330e1 和 Android v8 到备份目录、局域网和公网。61 旧版手动更新 7 个文件后自动重启，核对 602 个运行文件，再查已是最新。两源增量均为 23,919,884 字节，APK 两源完整下载验签通过。
+
 ### WPF 公网办公连接与增量更新
 
 - ✅ [2026-12-29] 在公网页就绪电脑的卡片加入「办公连接」。NativeVideoWindow、RemoteSession 和 Shared 下的 OfficePeer、OfficeClientSocket、PublicOfficeConnection 接入 UDP 打洞、QUIC、独立授权及三档画质。默认均衡办公，选择直连时不会申请 TURN。保留原协议与仅转发入口。

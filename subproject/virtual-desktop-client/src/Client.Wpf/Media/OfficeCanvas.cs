@@ -16,6 +16,10 @@ internal enum OfficeResult { Ignore, Pending, Sync, Present }
 internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Area,byte[],byte[]> decodeJpeg)
 {
     private readonly byte[] scratch = new byte[OfficeWire.Region * OfficeWire.Region * 4];
+    // 只有完整增量到达后才修改画布。含复制时只做一次快照，向上、向下或多块交错都读取上一帧。
+    private readonly System.Collections.Generic.List<OfficeWire.Block> pending = new();
+    private byte[] sourcePixels = [];
+    private readonly byte[] packed = new byte[OfficeWire.Region * OfficeWire.Region * 4];
     private int expected = 1, number, last = -1;
     private bool reset, gap, needReset = true;
     internal int Width { get; private set; }
@@ -23,7 +27,7 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
     internal int Sequence { get; private set; }
     internal byte[] Pixels { get; private set; } = [];
     internal bool CanRepaint => number == 0 && !needReset && !gap;
-    internal long JpegBlocks, ExactBlocks, Resets, Syncs;
+    internal long JpegBlocks, ExactBlocks, Resets, Syncs, Copies, Palettes, Filters, PalettePreviews;
 
     internal OfficeResult Apply(byte[] message)
     {
@@ -54,8 +58,8 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
                     break;
                 }
                 last = block.Index;
-                if (block.Jpeg) Preview(area, block.Data);
-                else Exact(area, block);
+                if (reset) Render(area, block);
+                else pending.Add(block);
             }
         }
         if (!part.Final) return OfficeResult.Pending;
@@ -66,7 +70,15 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
         last = -1;
         needReset = gap;
         gap = false;
-        if (needReset) { Syncs++; return OfficeResult.Sync; }
+        if (needReset) { pending.Clear(); Syncs++; return OfficeResult.Sync; }
+        if (pending.Exists(static block => block.Format == OfficeWire.Codec.Copy))
+        {
+            if (sourcePixels.Length != Pixels.Length) sourcePixels = new byte[Pixels.Length];
+            Buffer.BlockCopy(Pixels, 0, sourcePixels, 0, Pixels.Length);
+        }
+        foreach (OfficeWire.Block block in pending)
+            Render(new OfficeWire.Area(block.Index, Width, Height), block);
+        pending.Clear();
         if (reset) Resets++;
         return OfficeResult.Present;
     }
@@ -86,19 +98,89 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
         }
     }
 
+    private void Render(OfficeWire.Area area, OfficeWire.Block block)
+    {
+        switch (block.Format)
+        {
+            case OfficeWire.Codec.Jpeg:
+                Preview(area, block.Data);
+                break;
+            case OfficeWire.Codec.PalettePreview:
+                if (lossless) throw new InvalidDataException("无损高清收到减色预览");
+                Palette(block.Data, area.Bytes(block.Mask));
+                area.CopyTiles(block.Mask, Pixels, Width * 4, scratch, true);
+                PalettePreviews++;
+                break;
+            case OfficeWire.Codec.Copy:
+                int x = BinaryPrimitives.ReadUInt16LittleEndian(block.Data);
+                int y = BinaryPrimitives.ReadUInt16LittleEndian(block.Data.AsSpan(2));
+                if (x > Width - area.Width || y > Height - area.Height)
+                    throw new InvalidDataException("办公复制来源超出上一帧画布");
+                for (int row = 0; row < area.Height; row++)
+                    Buffer.BlockCopy(sourcePixels, ((y + row) * Width + x) * 4,
+                        Pixels, ((area.Y + row) * Width + area.X) * 4, area.Width * 4);
+                ExactBlocks++;
+                Copies++;
+                break;
+            default:
+                Exact(area, block);
+                break;
+        }
+    }
+
+    private static void Inflate(byte[] data, int offset, byte[] target, int count)
+    {
+        using var input = new BlockStream(data) { Position = offset };
+        using var inflate = new DeflateStream(input, CompressionMode.Decompress);
+        inflate.ReadExactly(target, 0, count);
+        if (inflate.ReadByte() != -1) throw new InvalidDataException("办公解压长度超限");
+    }
+
+    private void Palette(byte[] data, int size)
+    {
+        int colors = data[0] + 1;
+        int bits = OfficeWire.IndexBits(colors);
+        int start = 1 + colors * 4;
+        if (data.Length <= start) throw new InvalidDataException("办公调色板截断");
+        int pixels = size / 4;
+        int length = (pixels * bits + 7) / 8;
+        Inflate(data, start, packed, length);
+        int mask = (1 << bits) - 1;
+        // 用 little-endian 顺序读入一个颜色。允许边缘小块最后一个字节只用了部分位。
+        var palette = MemoryMarshal.Cast<byte, int>(data.AsSpan(1, colors * 4));
+        var output = MemoryMarshal.Cast<byte, int>(scratch.AsSpan(0, size));
+        for (int i = 0; i < pixels; i++)
+        {
+            int pos = i * bits;
+            int index = (packed[pos >> 3] >> (pos & 7)) & mask;
+            if (index >= colors) throw new InvalidDataException("办公调色板索引越界");
+            output[i] = palette[index];
+        }
+    }
+
     private void Exact(OfficeWire.Area area, OfficeWire.Block block)
     {
         int size = area.Bytes(block.Mask);
-        if (block.Format == OfficeWire.Codec.Solid)
+        switch (block.Format)
         {
-            MemoryMarshal.Cast<byte,int>(scratch.AsSpan(0,size)).Fill(BitConverter.ToInt32(block.Data,0));
-        }
-        else
-        {
-            using var input = new BlockStream(block.Data);
-            using var inflate = new DeflateStream(input, CompressionMode.Decompress);
-            inflate.ReadExactly(scratch, 0, size);
-            if (inflate.ReadByte() != -1) throw new InvalidDataException("办公解压长度超限");
+            case OfficeWire.Codec.Solid:
+                MemoryMarshal.Cast<byte,int>(scratch.AsSpan(0,size)).Fill(BitConverter.ToInt32(block.Data,0));
+                break;
+            case OfficeWire.Codec.Palette:
+                Palette(block.Data, size);
+                Palettes++;
+                break;
+            case OfficeWire.Codec.Sub:
+            case OfficeWire.Codec.Up:
+                Inflate(block.Data, 0, packed, size);
+                OfficeWire.Filter(area, block.Mask, packed, scratch, block.Format == OfficeWire.Codec.Up, true);
+                Filters++;
+                break;
+            case OfficeWire.Codec.Deflate:
+                Inflate(block.Data, 0, scratch, size);
+                break;
+            default:
+                throw new InvalidDataException("不支持的办公压缩格式");
         }
         area.CopyTiles(block.Mask, Pixels, Width * 4, scratch, true);
         ExactBlocks++;

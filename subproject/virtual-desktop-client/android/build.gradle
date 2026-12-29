@@ -40,7 +40,9 @@ outputsByVariant.each { variant, output ->
             // 协议程序集由客户端运行时按资源路径加载。只看项目引用无法保证它们确实进入 APK。
             new java.util.zip.ZipFile(apk).withCloseable { zip ->
                 def runtime = variant == 'CoreClrRelease' ? 'libcoreclr.so' : 'libmonosgen-2.0.so'
-                def entries = ["lib/arm64-v8a/$runtime"]
+                // 办公端点只能从已签名安装包加载，构建阶段即拒绝缺失原生库或许可的包。
+                def entries = ["lib/arm64-v8a/$runtime", 'lib/arm64-v8a/libaasc_office.so',
+                    'assets/licenses/OfficeTransport-LICENSES.txt', 'assets/licenses/Concentus-LICENSE.txt']
                 ['Core', 'Interfaces', 'Net', 'Mobile.Shared'].each { component ->
                     entries.add("assets/vdassemblies/VirtualDesktop.${component}.dll")
                 }

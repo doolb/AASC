@@ -113,7 +113,8 @@ public sealed partial class UnifiedActivity : Activity
         pluginPane.Toggle.Click+=(_,_)=>{Release();ShowPluginTools(!pluginPane.Expanded);};
         BuildPluginVideo(tools);
         backToList=ui.Button("返回设备",()=>SelectPage(pages.SessionOrigin));
-        ui.Actions(tools,backToList,ui.Button("原生视频",()=>_ = OpenVideoAsync()));
+        nativeVideoButton=ui.Button("原生视频",()=>_ = OpenVideoAsync());
+        ui.Actions(tools,backToList,nativeVideoButton);
         disconnect=ui.Button("断开插件连接",()=>_ = DisconnectAsync());
         disconnect.Enabled=false;
         tools.AddView(disconnect);
@@ -128,13 +129,13 @@ public sealed partial class UnifiedActivity : Activity
             if(small){annotations?.Leave();}
             else pluginPane.Layout(Resources!.Configuration!);
             pendingClipboardPullId=null;clipboardImages.Reset();
-            handle?.SetActive(!small&&foreground&&pluginPlayback!=null);
+            handle?.SetActive(!small&&foreground&&HasPlayback);
         },text=>status.Text=text);
-        panels["media"].AddView(ui.Button("小窗观看",()=>smallWindow.Enter(pluginPlayback?.Submitted>0&&keyMapping?.IsEditing!=true)));
+        panels["media"].AddView(ui.Button("小窗观看",()=>smallWindow.Enter(PictureReady&&keyMapping?.IsEditing!=true)));
         BuildNavigation();
         SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);SetCapabilities(default);
 #if VD_TEST_PROFILE
-        if(!OpenShareProbe())BeginIdleTest();
+        if(!OpenOfficeProbe()&&!OpenShareProbe())BeginIdleTest();
 #endif
     }
     private SessionHandle? handle;
@@ -152,7 +153,8 @@ public sealed partial class UnifiedActivity : Activity
             if(updating)return;
             Release();status.Text=e.IsChecked?"仅观看，已释放全部输入":"已允许远端输入";
         };
-        videoOptions=new VideoOptionsPanel(this,ui,media,message=>session?.SendAsync(message)??Task.FromException(new IOException("连接已断开")),RestartPluginVideoAsync);audio=new Switch(this){Text="播放系统声音",Checked=false};audio.SetTextColor(Color.ParseColor(ClientUi.Ink));media.AddView(audio);
+        videoSettings=ui.Column();media.AddView(videoSettings);
+        videoOptions=new VideoOptionsPanel(this,ui,videoSettings,message=>session?.SendAsync(message)??Task.FromException(new IOException("连接已断开")),RestartPluginVideoAsync);audio=new Switch(this){Text="播放系统声音",Checked=false};audio.SetTextColor(Color.ParseColor(ClientUi.Ink));media.AddView(audio);
         audio.CheckedChange+=(_,e)=>{
             if(updating)return;
             if(e.IsChecked)StartAudio();
@@ -160,10 +162,10 @@ public sealed partial class UnifiedActivity : Activity
         };
         snapshot=ui.Button("获取宿主截图",()=>Send(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")}));media.AddView(snapshot);snapshotImage=new ImageView(this);snapshotImage.SetAdjustViewBounds(true);media.AddView(snapshotImage,new LinearLayout.LayoutParams(-1,-2));
         var input=panels["input"];input.AddView(ui.Text("快捷键支持按住；切换工具释放输入。",12,"#66758C"));var keys=ui.Grid(input);
-        keyMapping=new KeyMappingController(this,ui,pluginVideoArea,input,MappingInput,()=>CanControl&&session!=null&&pluginPlayback!=null,Release,text=>status.Text=text,
+        keyMapping=new KeyMappingController(this,ui,pluginVideoArea,input,MappingInput,()=>CanControl&&session!=null&&HasPlayback,Release,text=>status.Text=text,
             (x,y)=>Send(new{type="input.send",kind="MouseRelative",x,y}),MappingAction);
         videoPointer=new VideoPointerController(this,ui,pluginSurface,pluginVideoArea,input,keyMapping,
-            ()=>pluginPlayback!=null&&workspace.Visibility==ViewStates.Visible,()=>CanControl&&session!=null,
+            ()=>HasPlayback&&workspace.Visibility==ViewStates.Visible,()=>CanControl&&session!=null,
             Release,text=>status.Text=text,
             (x,y,flags)=>{
                 Send(new{type="input.send",kind="MouseMove",x,y});VideoButtons(flags);
@@ -227,13 +229,30 @@ public sealed partial class UnifiedActivity : Activity
     {
         if(connecting||disconnecting||session!=null)return;
         if(!IPAddress.TryParse(address.Text,out IPAddress? ip)||!int.TryParse(port.Text,out int number)||number<1||number>65535||(!IPAddress.IsLoopback(ip)&&string.IsNullOrEmpty(token.Text))){status.Text="请填写有效地址、端口和令牌";return;}
-        string target=ip.ToString();
-        string credential=token.Text??"";
+        await ConnectSessionAsync(ip.ToString(),number,token.Text??"",null);
+    }
+
+    // 目录办公与插件直连共用一次会话的输入、音频和断开流程，只有直连才能写入本地设备历史。
+    private async Task ConnectSessionAsync(string target,int number,string credential,PublicOfficeOptions? office)
+    {
         int startedAt=pages.BeginSession();
-        token.Text="";connecting=true;var current=new PluginSessionClient();session=current;
+        if(office==null)token.Text="";
+        SetOfficeUi(office!=null);
+        connecting=true;var current=new PluginSessionClient();session=current;
         deviceList?.StopCheck();LockConnection(true);
-        current.Message=message=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))OnMessage(message);});current.Status=text=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))status.Text=text;});
-        current.Failed=error=>RunOnUiThread(()=>{if(ReferenceEquals(session,current)){_ = DisconnectAsync("连接结束："+error.Message);}});
+        current.Message=message=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
+        current.Status=text=>RunOnUiThread(()=>{
+            if(!ReferenceEquals(session,current))return;
+            status.Text=text;
+            if(publicOffice)relayStatusView.Text=text;
+        });
+        if(office!=null)current.ExtraBinary=(kind,payload)=>
+            kind==OfficeWire.Kind&&ReferenceEquals(session,current)&&officePlayback is {} player
+                ?player.FeedAsync(payload):Task.CompletedTask;
+        current.Failed=error=>RunOnUiThread(()=>{
+            if(ReferenceEquals(session,current))
+                _=DisconnectAsync(publicOffice?OfficeDisconnectReason(error):"连接结束："+error.Message);
+        });
         current.Snapshot=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(!ReferenceEquals(session,current))return;var image=BitmapFactory.DecodeByteArray(copy,0,copy.Length);if(image==null)return;snapshotImage.SetImageBitmap(image);bitmap?.Dispose();bitmap=image;});};
         current.ClipboardImage=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(ReferenceEquals(session,current))HandleRemoteClipboardImage(copy);});};
         current.Video=data=>{if(ReferenceEquals(session,current))pluginPlayback?.Feed(data);};
@@ -248,14 +267,17 @@ public sealed partial class UnifiedActivity : Activity
             } catch(ObjectDisposedException){}catch(Java.Lang.IllegalStateException){}
         };current.Feedback=(left,right)=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))gamepadPanel?.Vibrate(left,right);});
         try{
-            await current.ConnectAsync(target,number,credential,false);
+            if(office!=null)await current.ConnectPublicOfficeAsync(office,CancellationToken.None);
+            else await current.ConnectAsync(target,number,credential,false);
             if(!ReferenceEquals(session,current))return;
+            if(office==null){
 #if VD_TEST_PROFILE
-            // 设备卡片验收只写该轮的临时设备库，不改本机初始地址和账户。
-            if(idleTest&&cardProbe!=null)RememberTarget(target,number);
-            if(!idleTest)
+                // 设备卡片验收只写该轮的临时设备库，不改本机初始地址和账户。
+                if(idleTest&&cardProbe!=null)RememberTarget(target,number);
+                if(!idleTest)
 #endif
-            {SaveDevice();RememberTarget(target,number);}
+                {SaveDevice();RememberTarget(target,number);}
+            }
             SetCapabilities(current.Capabilities);
             disconnect.Enabled=true;
             ShowPluginTools(true);
@@ -264,7 +286,8 @@ public sealed partial class UnifiedActivity : Activity
                 resumeSession.Visibility=ViewStates.Visible;
                 UpdatePageHint();
             }
-            status.Text=hostInput?"已连接，可使用控制中心或原生视频":"已连接，当前授权不含输入";
+            if(office!=null)await StartVisibleOfficeAsync(current);
+            else status.Text=hostInput?"已连接，可使用控制中心或原生视频":"已连接，当前授权不含输入";
         }catch(Exception error){
             if(ReferenceEquals(session,current))await DisconnectAsync("连接失败："+error.Message);
         }finally{
@@ -285,7 +308,7 @@ public sealed partial class UnifiedActivity : Activity
         if(!hostInput)viewOnly.Checked=message.ValueKind==JsonValueKind.Object;
         viewOnly.Text=!hostInput&&session!=null?"当前授权不含输入":"仅观看（停用键鼠、文字和手柄）";
         updating=false;
-        pluginStart.Enabled=Flag("video")&&pluginPlayback==null;
+        pluginStart.Enabled=Flag(publicOffice?"office":"video")&&!HasPlayback;
         snapshot.Enabled=Flag("video");telemetry.Enabled=Flag("telemetry");sleep.Enabled=autoSleep.Enabled=Flag("power");audio.Enabled=Flag("audio");
         bool hadClipboard=clipboardSupported;
         textInputSupported=Flag("textInput");clipboardSupported=Flag("clipboard");clipboardImageSupported=Flag("clipboardImage");
@@ -304,9 +327,13 @@ public sealed partial class UnifiedActivity : Activity
             case "video.ready":
                 if(pluginPlayback!=null&&message.TryGetProperty("id",out var startId)&&startId.ValueKind==JsonValueKind.String&&startId.GetString()==pluginVideoId)BindTablet(message);
                 break;
+            case "office.failed":
+                if(publicOffice&&message.TryGetProperty("id",out var officeId)&&officeId.GetString()==pluginVideoId)
+                    _=DisconnectAsync("办公桌面启动失败，请检查宿主桌面、插件版本和权限");
+                break;
             case "operation.error":
                 if(tablet?.Failed(message)==true){ResetTablet(true);status.Text="平板触控已停止，请检查宿主画面和权限";break;}
-                if(pluginPlayback!=null&&message.TryGetProperty("id",out var videoId)&&videoId.ValueKind==JsonValueKind.String&&videoId.GetString()==pluginVideoId)_=StopPluginVideoAsync();
+                if(HasPlayback&&message.TryGetProperty("id",out var videoId)&&videoId.ValueKind==JsonValueKind.String&&videoId.GetString()==pluginVideoId)_=StopPluginVideoAsync();
                 break;
             case "config.current":using(var data=JsonDocument.Parse(message.GetProperty("data").GetString()??"{}")){if(data.RootElement.TryGetProperty("autoSleep",out var value)){updating=true;autoSleep.Checked=value.GetBoolean();updating=false;}if(data.RootElement.TryGetProperty("absolutePointerMode",out var pm)&&pm.ValueKind==JsonValueKind.String){pointerTouchMode=pm.GetString()=="touch";pointerModeButton.Text=pointerTouchMode?"绝对指针：Windows 触屏":"绝对指针：普通鼠标";}}break;
             case "telemetry.sample":hostMetrics.Text=ClientUi.Telemetry(message);break;
@@ -464,6 +491,7 @@ public sealed partial class UnifiedActivity : Activity
             updating=true;audio.Checked=false;updating=false;
             if(current!=null)await current.DisposeAsync();
             if(IsDestroyed||session!=null)return;
+            if(publicOffice){SetOfficeUi(false);relayStatusView.Text=reason;}
             badge.Text="未连接";status.Text=reason;pluginVideoStatus.Text="连接插件后开始视频";disconnect.Enabled=false;SetCapabilities(default);
             ReturnFromPluginWorkspace();
         }finally{
@@ -569,7 +597,7 @@ public sealed partial class UnifiedActivity : Activity
         if(smallWindow?.Active==true&&!IsChangingConfigurations){smallWindow.Exit();_=DisconnectAsync();Finish();}
         base.OnStop();
     }
-    protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(pluginPlayback!=null);if(publicRelayPage?.IsShown==true)RefreshLocalTotpUi(GetRelayStore().LoadProfile());}
+    protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(HasPlayback);if(publicRelayPage?.IsShown==true)RefreshLocalTotpUi(GetRelayStore().LoadProfile());}
     protected override void OnPause(){
         StopLocalTotpTimer();networkNotice?.Stop();foreground=false;token.Text="";annotations?.Leave();handle?.SetActive(false);
         // 显式画中画和系统文档选择器仅释放输入。其余后台切换保留原来的断开策略。
@@ -583,7 +611,7 @@ public sealed partial class UnifiedActivity : Activity
         {
             Release();
             if(keyMapping?.IsEditing==true){keyMapping.CancelEdit();return;}
-            if(pluginPlayback!=null&&pluginPane.Expanded){ShowPluginTools(false);return;}
+            if(HasPlayback&&pluginPane.Expanded){ShowPluginTools(false);return;}
             if(pluginPlayback!=null){_=StopPluginVideoAsync();return;}
             SelectPage(pages.SessionOrigin);
             return;

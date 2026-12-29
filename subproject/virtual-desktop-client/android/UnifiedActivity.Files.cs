@@ -123,7 +123,7 @@ public sealed partial class UnifiedActivity
     {
         if(fileClient!=client||!foreground||picker!=null||session is not {} current)return false;
         if(displayClient?.Blocked==true){fileHint.Text="副屏状态未确认，请先刷新显示器";return false;}
-        var target=displayClient?.Target;bool stop=pluginPlayback!=null||audio.Checked||pluginVideoBusy;
+        var target=displayClient?.Target;bool stop=HasPlayback||audio.Checked||pluginVideoBusy;
         var effects=new List<string>();
         if(stop)effects.Add("停止本次音画");
         if(target!=null)effects.Add("结束并回收本次临时副屏");
@@ -132,7 +132,7 @@ public sealed partial class UnifiedActivity
         bool Same()=>current==session&&client==fileClient&&foreground&&!IsDestroyed;
         if(!Same()||displayClient?.Target!=target||displayClient?.Blocked==true)return false;
         if(stop&&!await StopForToolsAsync()){if(Same())fileHint.Text="未确认停止音画，文件任务没有启动";return false;}
-        if(!Same()||pluginPlayback!=null||audio.Checked||pluginVideoBusy||displayClient?.Target!=target)return false;
+        if(!Same()||HasPlayback||audio.Checked||pluginVideoBusy||displayClient?.Target!=target)return false;
         if(target!=null&&!await displayClient!.ExecuteAsync("end")){if(Same())fileHint.Text="未确认回收副屏，文件任务没有启动";return false;}
         return Same()&&displayClient?.Blocked!=true&&displayClient?.Active!=true;
     }

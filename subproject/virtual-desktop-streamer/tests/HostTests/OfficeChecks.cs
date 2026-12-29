@@ -90,7 +90,7 @@ internal static class OfficeChecks
         invalid[38]=invalid[39]=0;
         check(Reject(()=>OfficeWire.Unpack(invalid)), "拒绝空掩码");
         invalid=Packet(256,128,blocks);
-        invalid[40]=3;
+        invalid[40]=255;
         check(Reject(()=>OfficeWire.Unpack(invalid)), "拒绝未知压缩格式");
         check(Reject(()=>OfficeWire.Unpack(new byte[OfficeWire.MaxPacket+1])) &&
             Reject(()=>OfficeWire.Regions(8192,8192)) && Reject(()=>OfficeWire.Regions(0,1)) &&

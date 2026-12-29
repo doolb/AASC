@@ -57,7 +57,7 @@ public sealed partial class UnifiedActivity
         {
             if(session is not {} current||!foreground||picker!=null||displayClient is not {} display)return;
             int.TryParse(width.Text,out int w);int.TryParse(height.Text,out int h);
-            var files=fileClient;bool pause=files?.Busy==true,stop=pluginPlayback!=null||audio.Checked||pluginVideoBusy;
+            var files=fileClient;bool pause=files?.Busy==true,stop=HasPlayback||audio.Checked||pluginVideoBusy;
             async Task<bool> Prepare()
             {
                 string verb=operation=="end"?"结束并回收本次副屏":(operation=="mode"?"调整本次副屏至 ":"创建临时副屏 ")+w+"×"+h;
@@ -67,7 +67,7 @@ public sealed partial class UnifiedActivity
                 if(pause&&!await files!.PauseAllAsync()){note.Text="文件暂停未确认";return false;}
                 if(current!=session||!foreground||files?.Busy==true)return false;
                 if(stop&&!await StopForToolsAsync())return false;
-                return current==session&&foreground&&pluginPlayback==null&&!audio.Checked&&!pluginVideoBusy&&files?.Busy!=true;
+                return current==session&&foreground&&!HasPlayback&&!audio.Checked&&!pluginVideoBusy&&files?.Busy!=true;
             }
             await display.ExecuteAsync(operation,w,h,operation=="status"?null:Prepare);
         }

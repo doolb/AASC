@@ -18,10 +18,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int sequence;
         private TaskCompletionSource<bool>? pending;
 
-        internal OfficeStream(Guid id, OfficeProfile profile)
+        private readonly bool extended;
+
+        internal OfficeStream(Guid id, OfficeProfile profile, bool extended = false)
         {
             this.id = id;
             this.profile = profile;
+            this.extended = extended;
         }
 
         internal void Receive(RemoteRequest request)
@@ -44,7 +47,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 acquired = MediaLease.Gate.Wait(0);
                 if (!acquired) { code = "media_pending"; throw new InvalidOperationException(); }
                 using var capture = new DirectScreenCapture();
-                var encoder = new OfficeEncoder(profile);
+                var encoder = new OfficeEncoder(profile, extended: extended);
+                var pacing = new OfficePacing(profile);
                 var time = Stopwatch.StartNew();
                 bool ready = false;
                 int changing = 0;
@@ -70,9 +74,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         ready = true;
                     }
                     int next = checked(sequence + 1);
+                    long sent = 0;
                     bool reset = encoder.NeedsReset(frame);
                     TaskCompletionSource<bool>? waiter = null;
-                    foreach (byte[] packet in OfficeWire.Pack(id, next, frame.Width, frame.Height, reset, encoder.Encode(frame, start, stop)))
+                    foreach (byte[] packet in OfficeWire.Pack(id, next, frame.Width, frame.Height, reset, encoder.Encode(frame, start, stop, pacing.Pressure)))
                     {
                         stop.ThrowIfCancellationRequested();
                         DirectScreenCapture.RequireOfficeDesktop();
@@ -83,6 +88,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             lock (gate) { pending = waiter; sequence = next; }
                         }
                         await send(packet).ConfigureAwait(false);
+                        sent += packet.Length + 1;
                     }
                     if (waiter != null)
                     {
@@ -93,7 +99,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         lock (gate) pending = null;
                     }
                     // 只在图像变动时递增序号。慢接收端不会积攒整屏副本或旧输入事件。
-                    int remaining = profile.Interval - (int)Math.Min(60000, time.ElapsedMilliseconds - start);
+                    int elapsed = (int)Math.Min(60000, time.ElapsedMilliseconds - start);
+                    int remaining = extended ? pacing.Delay(sent, elapsed, reset) : profile.Interval - elapsed;
                     if (remaining > 0) await Task.Delay(remaining, stop).ConfigureAwait(false);
                 }
             }

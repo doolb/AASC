@@ -3,6 +3,8 @@
 <a id="public-office"></a>
 ## Windows 公网办公部署
 
+Android 0.8 和 WPF 671741c330e1 已支持滚动复用。宿主使用 59c41d33132c 版配套组件和本次发布的 RemoteGamepad 插件。保留原有账号、网关证书、授权范围和中转选项。默认均衡办公。无损高清不降低颜色精度。旧版 WPF 会自动使用原来的块格式。参见[手机与电脑操作步骤](../../virtual-desktop-client/docs/usage.md#public-office)和[带宽实测](self-test.md#office-compression)。
+
 首次安装可使用下文完整安装包。已有媒体补丁和 Plugin.Host 的 Windows 机器可下载 [公网办公组件包](https://c.aasc.us/mnt/virtual-desktop/virtual-desktop-office-windows.zip)。包内包含三种 SDK 对应的插件、成对的 BrowserMedia 和 BrowserCore、`OfficeTransport.exe`、授权文件和部署脚本。单独升级插件只具备本地办公能力。更新公网办公时须同时升级网关。
 
 先核对压缩包摘要、关闭活跃会话、备份插件和配置。原厂媒体补丁宿主可在解压目录用管理员 PowerShell 运行以下脚本，按实际安装位置填写两个目录。脚本会校验每个文件，在新的版本目录安装工作进程，备份旧配置与插件，通过插件管理接口重载。原厂程序目录保持不动。
@@ -11,7 +13,7 @@
 .\install-browser-media-windows.ps1 -WorkersDirectory "$PWD\browser-media" -PluginAssemblyPath "$PWD\net471\remote-gamepad.dll" -PluginHome "D:\AASC\VirtualDesktopStreamer" -AascDataRoot "D:\AASC" -ReportPath "$PWD\install-result.json"
 ```
 
-保留已绑定的目录身份、网关证书和授权监听配置。检查三个插件、原协议网关和 Relay 在线状态。登录解锁后通过 [WPF 公网办公连接](../../virtual-desktop-client/docs/usage.md#public-office) 验收。使用动态出站 UDP，无需将本机插件端口转发至公网。控制设备需要原协议控制与插件媒体权限，输入、文件和剪贴板受各自授权限制。关掉客户端中转回退即可强制直连。原厂系统回环采集在没有播放声音时可能停发音频包，验收时请播放测试音。
+保留已绑定的目录身份、网关证书和授权监听配置。检查三个插件、原协议网关和 Relay 在线状态。登录解锁后通过 [Android 或 WPF 公网办公连接](../../virtual-desktop-client/docs/usage.md#public-office) 验收。使用动态出站 UDP，无需将本机插件端口转发至公网。控制设备需要原协议控制与插件媒体权限，输入、文件和剪贴板受各自授权限制。关掉客户端中转回退即可强制直连。原厂系统回环采集在没有播放声音时可能停发音频包，验收时请播放测试音。
 
 构建环境需要 .NET 10、Node.js、Go 1.26 及模块依赖。Windows 交叉编译使用 `EnableWindowsTargeting=true`。常规 BrowserMedia 和 WPF 构建会自动调用共享的 OfficeTransport 构建目标。可以在本子工程执行 `npm run build:office -- win-x64` 和 `npm run test:office` 单独核对组件。保留发行目录中的第三方许可。
 

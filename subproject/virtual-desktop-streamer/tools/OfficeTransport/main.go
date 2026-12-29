@@ -19,7 +19,7 @@ func configRecord(src io.Reader, kind byte, v any) error {
 	return json.Unmarshal(r.data, v)
 }
 
-func run(src io.Reader, out *output) string {
+func run(parent context.Context, src io.Reader, out *output) string {
 	var s settings
 	if configRecord(src, initKind, &s) != nil {
 		return "invalid_config"
@@ -33,7 +33,7 @@ func run(src io.Reader, out *output) string {
 		return "ice_config"
 	}
 	defer agent.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	local, mapped, e := gather(ctx, agent, cert)
 	cancel()
 	if e != nil {
@@ -51,7 +51,7 @@ func run(src io.Reader, out *output) string {
 	if e != nil {
 		return "peer_certificate"
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel = context.WithTimeout(parent, 8*time.Second)
 	socket, e := dialICE(ctx, agent, remote, s.Server)
 	cancel()
 	if e != nil {
@@ -67,7 +67,7 @@ func run(src io.Reader, out *output) string {
 	}
 	transport := &quic.Transport{Conn: path}
 	defer transport.Close()
-	ctx, cancel = context.WithTimeout(context.Background(), 7*time.Second)
+	ctx, cancel = context.WithTimeout(parent, 7*time.Second)
 	c, e := establish(ctx, transport, path, tc, s.Server)
 	cancel()
 	if e != nil {
@@ -87,7 +87,7 @@ func run(src io.Reader, out *output) string {
 func main() {
 	// 仅向父进程返回可分类的错误码，绝不打印候选地址、临时凭据、证书或媒体。
 	out := &output{dst: os.Stdout}
-	if code := run(bufio.NewReaderSize(os.Stdin, 32768), out); code != "" {
+	if code := run(context.Background(), bufio.NewReaderSize(os.Stdin, 32768), out); code != "" {
 		_ = out.emit(record{failure, []byte(code)})
 		os.Exit(1)
 	}

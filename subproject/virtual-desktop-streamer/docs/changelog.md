@@ -1,5 +1,11 @@
 # 变更记录
 
+### Windows 办公滚动复用与带宽调度
+
+- ✅ [2026-12-29] OfficeEncoder、OfficeCompression、OfficeScroll 和 OfficePacing 增加滚动复制、调色板、可逆行滤波、临时预览和分批补清。OfficeStream 按本次声明的能力发送，保留旧版客户端。OfficeTransport 支持 Android arm64 和两端时钟偏差。
+  - HostTests 1002 项、媒体 48 项、Go 4 项、双 NAT 四种线路通过。同帧滚动画面数据减少 96.1%，手机大范围变化的对照样本减少 46.7%。[测试条件](self-test.md#office-compression)。
+- ✅ [2026-12-29] 61 热更新 net471 插件与网关 59c41d33132c，原厂进程未重启。新旧 WPF 生产回环各三档音画通过。保留旧配置和插件，同步备份、安装器 ba8be705c8da、办公组件和公网下载清单。
+
 ### Windows 公网办公网关与 61 部署
 
 - ✅ [2026-12-29] BrowserMedia 的 OriginalTlsGateway、OfficeGateway、OfficeMessages 与 tools/OfficeTransport 接入授权信令、原生 UDP 打洞、QUIC 多流、Opus 声音与可选 TURN 回退。RemoteGamepadPlugin 修复停止音画时误断整个插件连接的问题。

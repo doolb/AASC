@@ -44,6 +44,9 @@ public sealed partial class UnifiedActivity
         BuildUpdateControls(headerCard);
         relayStatusView = ui.Text("打开本页自动检查本机公网绑定状态", 13, "#66758C");
         headerCard.AddView(relayStatusView);
+        cancelOffice = ui.Button("取消办公连接", () => _ = DisconnectAsync("已取消办公连接"));
+        cancelOffice.Visibility = ViewStates.Gone;
+        headerCard.AddView(cancelOffice);
 
         // 未绑定视图：扫码自动绑定（主入口）+ 粘贴绑定码 + 折叠的手动 2FA 表单
         relayUnboundBox = ui.Column();
@@ -480,8 +483,22 @@ public sealed partial class UnifiedActivity
             LinearLayout more = ui.Column();
             Button connectHost = ui.Button(ready ? "连接" : "打开配置", () => Act(ConnectPublicHost), ready);
             Button details = ui.Button("更多", () => more.Visibility = more.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible);
-            if (ready) ui.Actions(item, connectHost,
-                ui.Button("仅转发", () => Act(LaunchPublicPortForward)), details);
+            if (ready)
+            {
+                // 目录可能有很多台电脑。发起连接的原按钮允许取消，无需滚动回页顶。
+                Button office = null!;
+                office = ui.Button("办公连接", () =>
+                {
+                    if (pendingOfficeButton == office && publicOffice && connecting)
+                    {
+                        _ = DisconnectAsync("已取消办公连接");
+                        return;
+                    }
+                    Act((profile, device) => ConnectPublicOffice(profile, device, office));
+                }, true);
+                ui.Actions(item, connectHost, office);
+                ui.Actions(item, ui.Button("仅转发", () => Act(LaunchPublicPortForward)), details);
+            }
             else ui.Actions(item, connectHost, details);
             more.Visibility = ViewStates.Gone;
             more.AddView(ui.Text(host.Display, 12, "#66758C"));
@@ -500,6 +517,16 @@ public sealed partial class UnifiedActivity
             LaunchPublicTunnelActivity(profile, host, null, autoConnect: false);
             return;
         }
+        ConfirmPublicGateway(profile, host, () =>
+            LaunchPublicTunnelActivity(profile, host, host.Gateway, autoConnect: PublicHostList.Ready(host)));
+    }
+
+    // 两种连接校验同一台网关。确认对话框出现期间可能发生刷新或切换账号，写入指纹前再次核对。
+    private void ConfirmPublicGateway(RelayAccountProfile profile, RelayDevice host, Action launch)
+    {
+        if (host.Gateway == null) return;
+        bool StillCurrent() => !IsDestroyed && !relayBusy && MatchesCurrentProfile(profile) &&
+            relayHosts.Any(item => ReferenceEquals(item, host));
         var tofu = GetRelayStore().CheckGatewayTofu(host.Id, host.Gateway.Fingerprint);
         if (tofu == GatewayTofuStatus.Changed)
         {
@@ -509,15 +536,17 @@ public sealed partial class UnifiedActivity
             dialog.SetNegativeButton("取消", (_, _) => { });
             dialog.SetPositiveButton("信任并连接", (_, _) =>
             {
+                if (!StillCurrent()) return;
                 GetRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
-                LaunchPublicTunnelActivity(profile, host, host.Gateway, autoConnect: PublicHostList.Ready(host));
+                launch();
             });
             dialog.Show();
             return;
         }
+        if (!StillCurrent()) return;
         if (tofu == GatewayTofuStatus.FirstUse)
             GetRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
-        LaunchPublicTunnelActivity(profile, host, host.Gateway, autoConnect: PublicHostList.Ready(host));
+        launch();
     }
 
     private void LaunchPublicTunnelActivity(RelayAccountProfile profile, RelayDevice host, RelayGatewayInfo? gateway, bool autoConnect)

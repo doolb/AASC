@@ -20,7 +20,7 @@ public sealed partial class UnifiedActivity
         start.AddView(ui.Button("新建批注组",()=>annotations!.Join(null)));
         var actions=ui.Column();panel.AddView(actions);
         var room=ui.Text("");actions.AddView(room);
-        bool Available()=>foreground&&HasWindowFocus&&pluginPlayback?.Submitted>0&&
+        bool Available()=>foreground&&HasWindowFocus&&PictureReady&&
             smallWindow?.Active!=true&&keyMapping?.IsEditing!=true&&workspace.Visibility==ViewStates.Visible;
         var draw=ui.Button("开启画笔",()=>annotations!.SetDrawing(!annotations.Drawing,Available()));
         actions.AddView(draw);actions.AddView(ui.Button("清除我的笔迹",()=>annotations!.Clear()));

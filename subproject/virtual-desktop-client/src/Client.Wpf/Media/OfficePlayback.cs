@@ -20,7 +20,7 @@ internal sealed partial class NativePlayback
     internal long OfficeBytes => Interlocked.Read(ref officeBytes);
     internal object? OfficeReport => canvas == null ? null : new {
         tier = OfficeTier, packets, bytes = OfficeBytes, canvas.Resets, canvas.Syncs,
-        canvas.JpegBlocks, canvas.ExactBlocks
+        canvas.JpegBlocks, canvas.ExactBlocks, canvas.Copies, canvas.Palettes, canvas.Filters, canvas.PalettePreviews
     };
 
     internal NativePlayback(nint window, Guid id, string tier, Func<object,Task> send)

@@ -55,8 +55,10 @@ func identity() (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	now := time.Now()
+	// 手机可能比电脑快一两分钟。仅将这次临时证书的起始时刻提前，不改到期时刻、
+	// 双向校验或信令固定的对端身份。目录设备证书和权限仍按原规则检查。
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(25 * time.Hour),
+		SerialNumber: big.NewInt(1), NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(25 * time.Hour),
 		DNSNames: []string{peerName}, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}

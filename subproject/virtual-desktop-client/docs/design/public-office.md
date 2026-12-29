@@ -1,5 +1,7 @@
 # WPF 公网办公连接
 
+Android 0.8 与 WPF 共享下述公网上的身份和线路协商流程。最新的入口与压缩扩展见[手机公网办公与跨端画布](mobile-office.md)。
+
 公网电脑卡片增加「办公连接」，原有「连接」和「仅转发」保持不变。复用 RelayAccountStore、RelayDirectoryClient、RelayWebSocketStream、PluginSessionClient、PluginRemoteSession 和 NativeVideoWindow。新会话限定办公传输并沿用本机画质偏好，缺失时使用均衡办公。工作台显示实际线路，断开返回公网目录。
 
 保持公网账号、设备证书、网关指纹、短期授权和在线撤权。二维码绑定只进行一次。请求方必须有 original.control、plugin.session 的 media 权限，键鼠、剪贴板和文件仍逐项校验。双方通过已有双向 TLS 信令交换本次连接的临时证书和 ICE 候选，按授权的控制端身份验签。敏感信息仅存内存，不写日志、命令行和发布目录。

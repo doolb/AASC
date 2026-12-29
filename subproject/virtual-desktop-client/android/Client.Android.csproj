@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>7</ApplicationVersion>
-    <ApplicationDisplayVersion>0.7</ApplicationDisplayVersion>
+    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>0.8</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <!-- AndroidLinkMode=None 与 .NET 10 Release 默认开启的 MarshalMethods 组合会移除 JCW 的 Runtime.register 导致启动 UnsatisfiedLinkError，必须显式关闭。 -->
@@ -26,6 +26,8 @@
     <DefineConstants>$(DefineConstants);VD_TEST_PROFILE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Shared/OfficePeer.cs;../src/Shared/OfficeClientSocket.cs;../src/Shared/PublicOfficeConnection.cs;../src/Shared/OfficeWire.cs;../src/Shared/VideoTransport.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../src/Client.Wpf/Media/OfficeCanvas.cs" Link="OfficeCanvas.cs" />
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../src/Shared/UpdateKey.cs" Link="UpdateKey.cs" />
     <Compile Include="../src/Shared/SignedUpdates.cs" Link="SignedUpdates.cs" />
@@ -81,6 +83,22 @@
     <VendorAssembly Include="$(VendorAssembliesDir)/VirtualDesktop.Net.dll;$(VendorAssembliesDir)/VirtualDesktop.Interfaces.dll;$(VendorAssembliesDir)/VirtualDesktop.Core.dll;$(VendorAssembliesDir)/VirtualDesktop.Mobile.Shared.dll;$(VendorAssembliesDir)/Xenko*.dll;$(VendorAssembliesDir)/Xamarin*.dll;$(VendorAssembliesDir)/OpenTK-1.1.dll;$(VendorAssembliesDir)/K4os*.dll;$(VendorAssembliesDir)/Newtonsoft.Json.dll;$(VendorAssembliesDir)/SmartAssembly.Attributes.dll;$(VendorAssembliesDir)/Microsoft.Experimental.Collections.dll" />
     <AndroidAsset Include="@(VendorAssembly)"><Link>vdassemblies/%(Filename)%(Extension)</Link></AndroidAsset>
   </ItemGroup>
+  <!-- 只打包 NDK 编译的应用内库，安装/更新仍由 Android 系统统一验签。 -->
+  <PropertyGroup>
+    <OfficeRoot>$(MSBuildThisFileDirectory)../../virtual-desktop-streamer/</OfficeRoot>
+    <OfficeDir>$(OfficeRoot)artifacts/office-transport/android-arm64/</OfficeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <OfficeSource Include="$(OfficeRoot)tools/OfficeTransport/*.go;$(OfficeRoot)tools/OfficeTransport/go.*;$(OfficeRoot)scripts/build-office-transport.cjs;$(MSBuildThisFileFullPath)" />
+    <AndroidNativeLibrary Include="$(OfficeDir)libaasc_office.so" Abi="arm64-v8a" Link="lib/arm64-v8a/libaasc_office.so" />
+    <AndroidAsset Include="$(NuGetPackageRoot)concentus/2.2.3/LICENSE" Link="licenses/Concentus-LICENSE.txt" />
+    <AndroidAsset Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" />
+    <AndroidAsset Include="$(OfficeDir)OfficeTransport-LICENSES.txt" Link="licenses/OfficeTransport-LICENSES.txt" />
+  </ItemGroup>
+  <Target Name="BuildOfficeAndroid" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'"
+          Inputs="@(OfficeSource)" Outputs="$(OfficeDir)libaasc_office.so;$(OfficeDir)OfficeTransport-LICENSES.txt">
+    <Exec WorkingDirectory="$(OfficeRoot)" Command="node scripts/build-office-transport.cjs android-arm64" />
+  </Target>
   <Target Name="CheckVendorAssemblies" BeforeTargets="ResolveReferences" Condition="!Exists('$(VendorAssembliesDir)/VirtualDesktop.Net.dll')">
     <Error Text="请设置 VendorAssembliesDir 指向现有 Virtual Desktop 客户端程序集目录。" />
   </Target>

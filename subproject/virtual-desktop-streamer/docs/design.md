@@ -1,5 +1,7 @@
 # 设计索引
 
+- [Windows 办公滚动复用与流量控制](design/office-compression.md)
+
 - [Windows 公网办公接入](design/public-office.md)
 
 - [Windows 插件办公传输](design/office.md)

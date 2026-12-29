@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -40,6 +41,31 @@ func TestOutOfOrderPointer(t *testing.T) {
 		t.Fatal("迟到的坐标不能覆盖点击")
 	}
 }
+
+// 用系统验证器和相同的端点身份验证手机快钟场景，过期或未生效的证书仍必须被拒绝。
+func TestMobileClockSkew(t *testing.T) {
+	end, err := identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := credentials(end, end.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(end.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, delta := range []time.Duration{-104 * time.Second, 104 * time.Second, -6 * time.Minute, 25*time.Hour + time.Minute} {
+		_, verifyErr := leaf.Verify(x509.VerifyOptions{Roots: config.RootCAs, DNSName: peerName, CurrentTime: now.Add(delta)})
+		want := delta >= -5*time.Minute && delta <= 25*time.Hour
+		if (verifyErr == nil) != want {
+			t.Fatalf("证书时间偏差 %v 的校验结果不符，%v", delta, verifyErr)
+		}
+	}
+}
+
 func TestLimitsAndIdentity(t *testing.T) {
 	for _, h := range [][]byte{{9, 0, 0, 0, 1, 0}, {control, 255, 255, 255, 255}, {control, 0, 0, 0, 0}, {display, 0, 0, 1, 1, 0}} {
 		if _, e := readRecord(bytes.NewReader(h), func(byte) bool { return true }); e == nil {
@@ -72,7 +98,7 @@ func start(t *testing.T, server bool) *localEnd {
 	r, w := io.Pipe()
 	src, dst := io.Pipe()
 	a := &localEnd{w, src, make(chan string, 1)}
-	go func() { defer dst.Close(); defer r.Close(); a.runResult <- run(r, &output{dst: dst}) }()
+	go func() { defer dst.Close(); defer r.Close(); a.runResult <- run(t.Context(), r, &output{dst: dst}) }()
 	t.Cleanup(func() { w.Close(); src.Close() })
 	data, _ := json.Marshal(settings{Server: server})
 	a.write(t, initKind, data)

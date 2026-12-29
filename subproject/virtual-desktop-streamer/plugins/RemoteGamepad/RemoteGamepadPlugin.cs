@@ -367,7 +367,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                         Error = busy ? "media_pending" : "office_unavailable" }, cancel.Token).ConfigureAwait(false);
                                     break;
                                 }
-                                OfficeStream currentOffice = new OfficeStream(streamId, profile);
+                                // 扩展只改变画面的表示，不授予新的输入、文件或剪贴板权限。
+                                bool extended = request.Data == OfficeWire.Extensions;
+                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended);
                                 office = currentOffice;
                                 mediaCancel?.Dispose();
                                 mediaCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);

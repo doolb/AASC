@@ -1,5 +1,49 @@
 # 自测
 
+<a id="mobile-office"></a>
+## 2026-12-29 · Android 公网办公、WPF 画布与双端发布
+
+[使用说明](usage.md#public-office) · [手机设计](design/mobile-office.md) · [宿主流量和网络实验](../../virtual-desktop-streamer/docs/self-test.md#office-compression)
+
+### 可复测命令
+
+在客户端子工程设置原协议程序集目录、Android SDK、NDK 28、JDK 17、.NET Android 工作负载和 WPF 交叉编译环境，参考下方公网办公的构建说明。
+
+```sh
+export EnableWindowsTargeting=true
+npm run build
+DOTNET_ROLL_FORWARD=Major npm test
+npm run test:native
+npm run test:ui
+npm run test:unified-entry
+npm run test:input
+npm run test:video-options
+npm run test:public-join
+npm run test:security
+npm run test:clipboard
+npm run test:media:health
+npm run test:native-runtime
+npm run test:update
+npm run build:android:gradle:release
+npm run build:android -- -p:VdTestProfile=true -p:VendorAssembliesDir="$VD_ANDROID_VENDOR" -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:RunAnalyzers=false
+```
+
+Release 构建通过。WPF 0 警告、0 错误，兼容的 net6.0 项目有生命周期警告。统一入口扫描 289 个文件，原生视频 105 项、输入 49 项、画质 252 项、扫码 54 项和打包运行时 7 项通过。原生插件与浏览器四种窗口、输入桥、原协议手柄、授权与剪贴板通过。初次并行校验大文件时，临时副屏 120 ms 并发测试在第 36 行失败。未改超时或断言，两次单独运行 test:ui 均通过。
+
+### 真机
+
+- SM_N9500，Android 9，arm64。核对 v6、在用 v7 与 v8 的签名证书，正式 v8 通过 APK v3 签名检查。执行 `adb -s "$SERIAL" install -r "$APK"`，回读已安装 base.apk，SHA-256 等于签名更新清单。正式版通过公网入口完成以下操作。测试手机和 61 同网，没有使用手机蜂窝数据。
+- 确认手机未绑定，在隔离目录签发一次性控制端绑定码，正式版自行生成设备证书。在就绪的测试电脑上点「办公连接」。登录 Windows 的隔离宿主前台只显示测试表格。确认首帧为 1280×800、默认均衡办公，工作台显示 UDP 直达 · IPv6 · QUIC。点击和按键各一次，Windows 窗口事件及画面计数均为 1。AudioFlinger 对应客户端进程有 48 kHz 双声道活动音轨且计数增长。没有人工听感评分。
+- 三档分别滚动 24 行。切换后手动核对已选按钮和新画面，回到均衡，窗口连续 24 次大面积变化后恢复表格。静止时增量画面为 0 kbps。断开后回到公网列表并成功重连。管理员撤销测试授权，手机自动返回，Windows 对应的传输进程退出。点击未刷新的卡片被目录拒绝，刷新后卡片消失。核对临时身份后解绑并移除测试目录。
+- 独立 validation 包只操作本次测试身份。安装后在授权、空闲、解锁且桌面位于前台的手机执行 `VD_IDLE_PHONE="$SERIAL" npm run test:android:office -- "$SERIAL"`，真实双端协商三轮、98,305 字节记录及一次取消通过。同样运行 test:android:form 和 test:android:devices，聚合表单、卡片、旋转、旧插件、重连与权限通过。结束后移除验收包，正式 v8 保留。
+- 在 61 运行下方两组 WindowFusionSmoke，加载实际发行包的 WPF 组件。卡片入口 11 项和桌面交互 29 项通过。三档准确命中测试窗口的移动、点击和滚轮，接收 Opus 音频。生产与隔离结果分别见[宿主自测](../../virtual-desktop-streamer/docs/self-test.md#office-compression)。
+
+### 更新与回退
+
+- `npm run package:native` 及 `npm run package:update -- windows`、`npm run package:update -- android` 按[更新说明](usage.md)带入发行路径。先放按哈希命名的包和对象，再原子切换签名清单。两源执行 `npm run test:update -- -- "$OLD_WPF" "$WPF_URL"`、`npm run test:update -- -- "$ANDROID_URL"`。局域网和公网分别从 b39c2b4f559b 升到 671741c330e1，下载 7 个对象，共 23,919,884 字节。两源 Android v8 均完整下载校验通过。
+- 61 上启动上一版 WPF 独立副本，切换前确认已是最新。切换后从原窗口点「检查并下载更新」，约 16.6 秒后就绪。核对缓存 7 个对象、客户端与更新器，确认安装。观察到新进程携带 `--updated`，再次检查已是最新。逐一匹配 602 个运行文件，正常关闭，清理本次测试缓存。手机正式版在发布后重新检查也显示已是最新。手机本次覆盖安装使用 adb，未通过系统更新确认框安装。
+- WPF 完整包 92,052,512 字节，序号 1798529590104。Android v8（0.8）33,934,775 字节。局域网同版备份位于 withplugin 下的 `AASC/Tools/StreamerBackups/office-mobile-20261229-671741c330e1`，旧 APK 与更新对象保留。公网域名及 IP 共 64 项 HTTP 检查，局域网 14 项，源站完整回读 631 个文件。
+
 <a id="public-office"></a>
 ## 2026-12-29 · WPF 公网办公直连和升级
 

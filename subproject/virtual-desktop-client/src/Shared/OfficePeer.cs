@@ -53,10 +53,20 @@ internal sealed class OfficeIceException(string code) : IOException("办公 UDP 
 
 internal sealed class OfficePeer : IAsyncDisposable
 {
+#if ANDROID
+    // 原生库随签名 APK 安装，Android 直接装载，不把程序写入应用数据目录。
+    internal static bool Installed => true;
+    private readonly ulong nativeId;
+    [System.Runtime.InteropServices.DllImport("libaasc_office.so", EntryPoint = "AascOfficeOpen")]
+    private static extern int OpenNative(out ulong id);
+    [System.Runtime.InteropServices.DllImport("libaasc_office.so", EntryPoint = "AascOfficeClose")]
+    private static extern void CloseNative(ulong id);
+#else
     private static string ProgramPath => Path.Combine(AppContext.BaseDirectory,
         OperatingSystem.IsWindows() ? "OfficeTransport.exe" : "OfficeTransport");
     internal static bool Installed => File.Exists(ProgramPath);
     private readonly Process process;
+#endif
     private readonly Stream read, write;
     private readonly SemaphoreSlim writes = new(1, 1);
     private int stopped;
@@ -64,6 +74,24 @@ internal sealed class OfficePeer : IAsyncDisposable
 
     internal OfficePeer()
     {
+#if ANDROID
+        int fd = OpenNative(out nativeId);
+        if (fd < 0) throw new IOException("无法建立手机办公传输管道");
+        var handle = new System.Net.Sockets.SafeSocketHandle((IntPtr)fd, true);
+        try
+        {
+            // 由 NetworkStream 持有应用侧描述符，支持异步读写。Go 持有另一端。
+            var socket = new System.Net.Sockets.Socket(handle);
+            try { read = write = new System.Net.Sockets.NetworkStream(socket, ownsSocket: true); }
+            catch { socket.Dispose(); throw; }
+        }
+        catch
+        {
+            handle.Dispose();
+            CloseNative(nativeId);
+            throw;
+        }
+#else
         if (!Installed) throw new FileNotFoundException("缺少 OfficeTransport，请更新完整安装包");
         ProcessStartInfo start = new(ProgramPath)
         {
@@ -76,6 +104,7 @@ internal sealed class OfficePeer : IAsyncDisposable
             TaskContinuationOptions.OnlyOnFaulted);
         read = process.StandardOutput.BaseStream;
         write = process.StandardInput.BaseStream;
+#endif
     }
 
     internal async Task WriteAsync(byte kind, ReadOnlyMemory<byte> body, CancellationToken cancel)
@@ -189,15 +218,24 @@ internal sealed class OfficePeer : IAsyncDisposable
     internal void Abort()
     {
         if (Interlocked.Exchange(ref stopped, 1) != 0) return;
+#if ANDROID
+        try { CloseNative(nativeId); }
+        finally { read.Dispose(); }
+#else
         try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { }
         catch (System.ComponentModel.Win32Exception) { }
+#endif
     }
 
     public async ValueTask DisposeAsync()
     {
         Abort();
+#if ANDROID
+        await ValueTask.CompletedTask;
+#else
         try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
         catch (TimeoutException) { }
         finally { read.Dispose(); write.Dispose(); process.Dispose(); }
+#endif
     }
 }

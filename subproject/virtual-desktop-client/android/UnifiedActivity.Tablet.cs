@@ -10,7 +10,7 @@ public sealed partial class UnifiedActivity
     private Button? tabletButton;
     private int tabletEpoch;
 
-    private bool TabletReady=>CanControl&&pluginPlayback!=null&&session!=null&&HasWindowFocus&&
+    private bool TabletReady=>CanControl&&HasPlayback&&session!=null&&HasWindowFocus&&
         pluginSurface.IsShown&&pluginSurface.Width>0&&pluginSurface.Height>0&&
         keyMapping is {Enabled:false,IsEditing:false}&&videoPointer?.Capturing==false;
 

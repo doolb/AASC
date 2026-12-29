@@ -27,6 +27,7 @@
     "install:native:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-native-windows.ps1",
     "test:input": "dotnet run --project tests/NativeInputSmoke/NativeInputSmoke.csproj -c Release",
     "test:video:startup": "node scripts/test-video-startup.cjs",
+    "test:android:office": "node scripts/test-android-office.cjs",
     "test:android:form": "node scripts/test-android-form.cjs",
     "test:android:devices": "node scripts/test-android-devices.cjs",
     "test:android:assistance": "node scripts/test-android-assistance.cjs",

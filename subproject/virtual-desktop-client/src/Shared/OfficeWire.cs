@@ -11,6 +11,8 @@ namespace VirtualDesktopClient.Shared
     internal static class OfficeWire
     {
         internal const byte Kind = 5;
+        // 只在本流的 office.start 主动声明解码能力。旧宿主忽略 data 字段，旧客户端不会收到新格式。
+        internal const string Extensions = "vdf1.copy-palette-filter.2";
         internal const int Tile = 32, Region = Tile * 4;
         internal const int MaxPixels = 16 * 1024 * 1024;
         internal const int MaxPacket = 96 * 1024;
@@ -73,7 +75,43 @@ namespace VirtualDesktopClient.Shared
             }
         }
 
-        internal enum Codec : byte { Deflate, Jpeg, Solid }
+        // VDF1 旧编号不可排序或复用。Copy 引用上一个已确认的完整画布，不依赖本帧块的发送顺序。
+        internal enum Codec : byte { Deflate, Jpeg, Solid, Copy, Palette, Sub, Up, PalettePreview }
+
+        internal static int IndexBits(int colors)
+        {
+            if (colors < 2 || colors > 256) throw new InvalidDataException("无效索引色数量");
+            return colors <= 2 ? 1 : colors <= 4 ? 2 : colors <= 16 ? 4 : 8;
+        }
+
+        // PNG 的 Sub / Up 在这里用于 VDF1 的像素数据。每个小块独立从零预测，
+        // 每行使用实际边缘宽度，掩码有空洞时绝不借用相邻小块的像素。
+        internal static void Filter(Area area, int mask, byte[] source, byte[] output, bool up, bool restore)
+        {
+            int offset = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                if ((mask & (1 << i)) == 0) continue;
+                int stride = Math.Min(Tile, area.Width - (i % 4) * Tile) * 4;
+                int rows = Math.Min(Tile, area.Height - (i / 4) * Tile);
+                for (int row = 0; row < rows; row++, offset += stride)
+                {
+                    int start = up ? (row == 0 ? stride : 0) : 4;
+                    if (start != 0) Buffer.BlockCopy(source, offset, output, offset, start);
+                    int delta = up ? stride : 4;
+                    if (restore)
+                    {
+                        for (int j = offset + start; j < offset + stride; j++)
+                            output[j] = unchecked((byte)(source[j] + output[j - delta]));
+                    }
+                    else
+                    {
+                        for (int j = offset + start; j < offset + stride; j++)
+                            output[j] = unchecked((byte)(source[j] - source[j - delta]));
+                    }
+                }
+            }
+        }
 
         internal sealed class Block
         {
@@ -157,7 +195,10 @@ namespace VirtualDesktopClient.Shared
                 var area = new Area(reader.ReadUInt16(), part.Width, part.Height);
                 int mask = reader.ReadUInt16(), codec = reader.ReadByte(), length = reader.ReadInt32();
                 area.Bytes(mask);
-                if (codec > (int)Codec.Solid || (codec == (int)Codec.Solid && length != 4) ||
+                if (codec > (int)Codec.PalettePreview || (codec == (int)Codec.Solid && length != 4) ||
+                    (codec == (int)Codec.Copy && (reset != 0 || mask != area.Mask || length != 4)) ||
+                    (codec == (int)Codec.Palette && length < 10) ||
+                    (codec == (int)Codec.PalettePreview && (length < 10 || reset != 0)) ||
                     (codec == (int)Codec.Jpeg && mask != area.Mask) || length < 1 ||
                     length > MaxBlock || length > stream.Length - stream.Position)
                     throw new InvalidDataException("办公画面块格式错误");

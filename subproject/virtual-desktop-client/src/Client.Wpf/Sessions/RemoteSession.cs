@@ -102,7 +102,7 @@ internal sealed class PluginRemoteSession : RemoteSession
         {
             // 独立声音可能在开始播放前已启动。宿主按消息顺序释放后再重开，避免第二次占用。
             if (audio) await client.SendAsync(new { type = "audio.stop" });
-            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier });
+            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier, data = OfficeWire.Extensions });
             await request.Ready.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellation);
             cancellation.ThrowIfCancellationRequested();
             ActualTransport = "office";
