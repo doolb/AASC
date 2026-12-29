@@ -56,7 +56,7 @@ internal static class OriginalTunnelProgram
         finally {if(peer!=null)try{await peer.StopAsync();}catch(Exception){}}
     }
 
-    private static async Task<RTCIceServer> RequestTurn(string file,string controller,CancellationToken cancel)
+    internal static async Task<RTCIceServer> RequestTurn(string file,string controller,CancellationToken cancel)
     {
         // 仅在宿主显式允许中转时读取同一套反向信令身份，不写出临时令牌。
         if(!Path.IsPathFullyQualified(file)||new FileInfo(file).Length>32768)throw new InvalidDataException("invalid_turn_config");

@@ -1,5 +1,12 @@
 # 变更记录
 
+### WPF 公网办公连接与增量更新
+
+- ✅ [2026-12-29] 在公网页就绪电脑的卡片加入「办公连接」。NativeVideoWindow、RemoteSession 和 Shared 下的 OfficePeer、OfficeClientSocket、PublicOfficeConnection 接入 UDP 打洞、QUIC、独立授权及三档画质。默认均衡办公，选择直连时不会申请 TURN。保留原协议与仅转发入口。
+  - 61 上公网入口 11 项、交互 29 项通过。外网实测和 UI 测试分开记录，见[自测](self-test.md#public-office)。
+- ✅ [2026-12-29] 修复普通 build 的依赖图污染自包含发行包。package-native.cjs 使用独立中间目录，verify-native-runtime.cjs 在打包和签名前检查两个应用的运行时和办公组件。d2f866e6e0ff 已撤回，失败自动回滚已验证。
+  - 发布 b39c2b4f559b 至局域网备份与公网。两源从 c98224773ee8 均增量下载 8 个文件、23,935,263 字节。验证旧版按钮、自动重启、602 个文件和再次检查，Android 保持原样。
+
 ### Windows 插件办公模式与 WPF 更新
 
 - ✅ [2026-12-29] 工作台新增「办公模式（增量画面）」，提供极致省流、均衡办公和无损高清，默认均衡办公。保留自动选路与原协议入口。

@@ -31,7 +31,7 @@ async function main() {
   const required = new Map([
     ['src/Shared/OriginalTunnelClient.cs', ['Messaging', 'Input', 'Video', 'Audio', 'Discovery', 'Plugin', 'ForwardTcp', 'ForwardUdp', 'rtc.original.offer']],
     ['src/Client.Wpf/NativeVideoWindow.xaml', ['原协议直连', '原协议 UDP 聚合', '插件连接', 'LanForwardConnect']],
-    ['src/Client.Wpf/NativeVideoWindow.PublicRelay.cs', ['publicConnectHost', 'publicForwardOnly']],
+    ['src/Client.Wpf/NativeVideoWindow.PublicRelay.cs', ['publicConnectHost', 'publicOfficeHost', 'publicForwardOnly']],
     ['android/UnifiedActivity.cs', ['开始原生视频', 'UDP 聚合视频', 'PluginSessionClient', 'typeof(MainActivity)']],
     ['android/UnifiedActivity.Relay.cs', ['typeof(MainActivity)', 'Relay']],
     ['android/UnifiedActivity.Navigation.cs', ['ClientPage.Forward', 'PortForwardPage']]

@@ -1,0 +1,92 @@
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using VirtualDesktopClient;
+using VirtualDesktopClient.Media;
+using VirtualDesktopClient.Sessions;
+using VirtualDesktopClient.Shared;
+
+internal static partial class FusionSmoke
+{
+    // 用独立目录做真实的目录查询和按钮点击。仅通过反射替换本地存储位置、读取结果，
+    // 不绕过目标、权限或握手校验，不连接用户账号，不同步当前桌面的剪贴板。
+    private static async Task TestPublicCardAsync(string directory)
+    {
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "office-client.json")));
+        string Value(string key) => doc.RootElement.GetProperty(key).GetString()!;
+        string root = Directory.CreateDirectory(Path.Combine(directory, Guid.NewGuid().ToString("N"))).FullName;
+        string Local(string file) => Path.Combine(root, file);
+        var store = new RelayAccountStore(root);
+        NativeVideoWindow? window = null;
+        FieldInfo Field(string key) => typeof(NativeVideoWindow).GetField(key,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) ?? throw new MissingFieldException(key);
+        T Read<T>(string key) => (T)Field(key).GetValue(window)!;
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        static IEnumerable<Button> Buttons(DependencyObject node)
+        {
+            if (node is Button found) yield return found;
+            foreach (object child in LogicalTreeHelper.GetChildren(node))
+                if (child is DependencyObject nested)
+                    foreach (var button in Buttons(nested)) yield return button;
+        }
+        try
+        {
+            File.Copy(Path.Combine(directory, "gui.pfx"), store.CertificatePath);
+            File.Copy(Path.Combine(directory, "password"), Local("device.pwd"));
+            var (cert, id) = store.EnsureCertificate();
+            using (cert)
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            {
+                var account = await RelayDirectoryClient.GetAccountProfileAsync(new Uri(Value("relay")), Value("pin"), cert, timeout.Token);
+                var profile = new RelayAccountProfile(1, Value("relay"), Value("pin"), Value("stun"),
+                    account.Account ?? throw new InvalidDataException("隔离设备未绑定"), id, "WPF",
+                    new Dictionary<string, string> { [Value("host")] = Value("gatewayPin") });
+                File.WriteAllBytes(Local("profile.json"), JsonSerializer.SerializeToUtf8Bytes(profile));
+            }
+            window = new NativeVideoWindow("127.0.0.1", 38960, "fixture") { Width = 980, Height = 655 };
+            Field("publicRelayStore").SetValue(window, store);
+            Field("preferences").SetValue(window, Local("device.json"));
+            Field("windowsPreferences").SetValue(window, Local("windows.json"));
+            Field("updateCache").SetValue(window, Local("updates"));
+            Field("syncClipboard").SetValue(window, false);
+            window.Show();
+            Click(Read<Button>("PublicTab"));
+            var list = Read<ListBox>("PublicHostsList");
+            await Until(() => !Read<bool>("publicRelayBusy"), "公网目录查询完成", 17000);
+            var target = list.Items.OfType<ListBoxItem>().Single(item => item.Tag is RelayDevice device &&
+                device.Id == Value("host") && device.Gateway?.Fingerprint == Value("gatewayPin"));
+            Button office = Buttons(target).Single(button => AutomationProperties.GetAutomationId(button) == "publicOfficeHost");
+            Check(office.IsEnabled && Read<TextBox>("PublicStreamerAccountBox").Text.Length == 0, "公网办公入口无需填写原协议账号");
+            Click(office);
+            await Until(() => !Read<bool>("publicRelayBusy"), "公网办公完成协商", 68000);
+            Check(Read<PluginRemoteSession?>("session") is { IsPublicOffice:true, ControlPath:"QUIC" } current &&
+                !current.ActiveRoute.Contains("TURN") && Read<ClientNavigation>("pages").Current == ClientPage.Workspace,
+                "点击后进入直连工作台");
+            await Until(() => Read<NativePlayback?>("playback") is { IsOffice:true, Frames: > 0, OfficeTier:"balanced" }
+                && Read<long>("audioBytes") > 0, "默认均衡办公自动收到画面和声音", 12000);
+            NativePlayback playback = Read<NativePlayback>("playback");
+            Console.WriteLine($"QUIC WPF {playback.Width}x{playback.Height} frames={playback.Frames} audio={Read<long>("audioBytes")}");
+            ComboBox transport = Read<ComboBox>("TransportChoice");
+            Check(!transport.IsEnabled && transport.SelectedIndex == 3, "会话期间锁定办公传输");
+            Read<ComboBox>("OfficeChoice").SelectedIndex = 0;
+            using var saved = JsonDocument.Parse(File.ReadAllBytes(Local("device.json")));
+            Check(saved.RootElement.GetProperty("Address").GetString() == "" &&
+                saved.RootElement.GetProperty("OfficeTier").GetString() == "economy", "首次使用只保存办公画质");
+            Click(Read<Button>("DisconnectButton"));
+            await Until(() => !Read<bool>("disconnecting") && Read<ClientNavigation>("pages").Current == ClientPage.Public,
+                "断开回到公网设备页", 12000);
+            Check(transport.IsEnabled && transport.SelectedIndex == 0, "断开后恢复本地传输偏好");
+        }
+        finally
+        {
+            window?.Close();
+            if (window != null) await Until(() => !window.IsVisible, "办公窗口正常关闭", 12000);
+            foreach (string name in new[] { "device.pfx", "device.pwd", "device.json", "windows.json", "profile.json" })
+                File.Delete(Local(name));
+            if (!Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
+        }
+    }
+}

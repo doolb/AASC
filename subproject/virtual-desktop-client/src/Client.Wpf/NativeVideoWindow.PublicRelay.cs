@@ -24,6 +24,7 @@ public partial class NativeVideoWindow
         PublicAllowTurnCheck.IsChecked = admin && preference;
     }
     private OriginalTunnelOptions? pendingPublicTunnel;
+    private PublicOfficeOptions? pendingPublicOffice;
     private bool publicRelayBusy;
     private string activePublicHost="";
     private RelayDevice[] publicHosts = [];
@@ -76,11 +77,13 @@ public partial class NativeVideoWindow
             connect.IsEnabled = ready;
             if (PublicHostList.CanWake(host))
                 connect = ActionButton("远程唤醒", "publicWakeHost", (sender, _) => ShowWakeHelpers((Button)sender, host));
+            Button? office = ready ? ActionButton("办公连接", "publicOfficeHost", PublicOfficeHostClick) : null;
+            if (office != null) office.ToolTip = "直接连接 Windows 增量桌面。优先 UDP 打洞，无需填写 Streamer 账号。";
             Button? forward = ready ? ActionButton("仅转发", "publicForwardOnly", PublicForwardOnlyClick) : null;
             if (forward != null) forward.ToolTip = "仅端口转发，不启动音视频";
             Button remove = ActionButton("删除公网电脑", "publicRemoveHost", PublicRemoveHostClick);
             Border card = DirectoryCard(host.Name, PublicHostList.Summary(host), PublicHostList.State(host), ready,
-                host.Display + "\n设备 ID · " + host.Id, connect, forward, remove);
+                host.Display + "\n设备 ID · " + host.Id, connect, forward, remove, office: office);
             card.Margin = new Thickness(0);
             item.Content = card;
             AutomationProperties.SetName(item, host.Name);
@@ -423,7 +426,11 @@ public partial class NativeVideoWindow
     }
 
 
-    private async void PublicConnectHostClick(object sender, RoutedEventArgs e)
+    private async void PublicConnectHostClick(object sender, RoutedEventArgs e) => await ConnectPublicAsync(false);
+    private async void PublicOfficeHostClick(object sender, RoutedEventArgs e) => await ConnectPublicAsync(true);
+
+    // 两种连接共用当前选中项、网关首次信任和设备绑定。办公模式不读取原协议账号或局域网令牌。
+    private async Task ConnectPublicAsync(bool office)
     {
         if (publicRelayBusy) return;
         if (session != null || connecting || disconnecting) { PublicRelayStatus.Text = "请先断开当前连接"; return; }
@@ -455,6 +462,14 @@ public partial class NativeVideoWindow
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
             var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
             pendingPublicTunnel?.Certificate.Dispose();
+            if (office)
+            {
+                pendingPublicOffice = new PublicOfficeOptions(settings.Gateway, settings.GatewayPin, cert,
+                    settings.Directory!, settings.DirectoryPin, settings.HostId, settings.Stun, allowTurn, host.Name);
+                PublicRelayStatus.Text = $"正在连接「{host.Name}」的办公桌面 · 优先 UDP 直连…";
+                await ConnectAsync();
+                return;
+            }
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
                 settings.Directory, settings.DirectoryPin, settings.HostId, settings.Stun, true)
             { WindowsPublic = true, CanSwitchTurn = CanUsePublicTurn(profile), AllowTurn = allowTurn, HostName = host.Name, RetryDirect = !allowTurn };
@@ -476,6 +491,8 @@ public partial class NativeVideoWindow
             // 表单提前返回时也必须丢弃未消费的目标，避免下一次普通连接误用。
             pendingPublicTunnel?.Certificate.Dispose();
             pendingPublicTunnel = null;
+            pendingPublicOffice?.Certificate.Dispose();
+            pendingPublicOffice = null;
             SetPublicRelayBusy(false);
         }
     }

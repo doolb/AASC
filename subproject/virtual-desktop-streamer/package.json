@@ -2,6 +2,9 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
+    "build:office": "node scripts/build-office-transport.cjs",
+    "test:office:nat": "node scripts/test-office-nat.cjs",
+    "test:office": "cd tools/OfficeTransport && go test -count=1 -timeout 40s -v ./...",
     "package:installer": "node scripts/package-installer.cjs",
     "test:installer": "npm run test:installer:core && node --test tests/installer/*.test.cjs",
     "test:installer:core": "dotnet run --project tests/InstallerTests/InstallerTests.csproj -c Release --",

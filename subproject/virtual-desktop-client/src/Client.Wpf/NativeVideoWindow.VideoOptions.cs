@@ -57,13 +57,30 @@ public partial class NativeVideoWindow
         finally{RenderVideoOptions();}
     }
     private void RefreshNativeEncoderClick(object sender,RoutedEventArgs e)=>Send(new{type="native.encoder.status"});
+    private bool syncingTransport;
+    private bool PublicOfficeActive => session is Sessions.PluginRemoteSession { IsPublicOffice:true };
+
+    private void RenderTransportSelection()
+    {
+        if(TransportChoice?.ItemsSource==null)return;
+        // 公网办公锁定本次连接的方式，断开后还原局域网偏好，不改设备表单。
+        syncingTransport=true;
+        try
+        {
+            TransportChoice.IsEnabled=!PublicOfficeActive;
+            TransportChoice.SelectedIndex=PublicOfficeActive?3:requestedTransport switch{"webrtc"=>1,"fmp4"=>2,"office"=>3,_=>0};
+            bool office=TransportChoice.SelectedIndex==3;
+            OfficeSettings.Visibility=office?Visibility.Visible:Visibility.Collapsed;
+            HostVideoSettings.Visibility=EncodingStats.Visibility=office?Visibility.Collapsed:Visibility.Visible;
+            UpdateOfficeHint();
+        }
+        finally { syncingTransport=false; }
+    }
     private void TransportChanged(object sender,SelectionChangedEventArgs e)
     {
-        if(TransportChoice.SelectedIndex<0)return;
+        if(syncingTransport||PublicOfficeActive||TransportChoice.SelectedIndex<0)return;
         requestedTransport=TransportChoice.SelectedIndex switch{1=>"webrtc",2=>"fmp4",3=>"office",_=>"auto"};
-        bool office=requestedTransport=="office";
-        OfficeSettings.Visibility=office?Visibility.Visible:Visibility.Collapsed;
-        HostVideoSettings.Visibility=EncodingStats.Visibility=office?Visibility.Collapsed:Visibility.Visible;
+        RenderTransportSelection();
         if(IsLoaded&&SaveDevice())EncodingNotice.Text="连接方式已保存，下次开始视频生效";
         UpdateOfficeHint();
     }
@@ -72,11 +89,28 @@ public partial class NativeVideoWindow
         if(OfficeChoice.SelectedIndex<0)return;
         requestedOfficeTier=VideoTransport.Tier(OfficeChoice.SelectedIndex);
         UpdateOfficeHint();
-        if(IsLoaded&&SaveDevice())EncodingNotice.Text="办公画质已保存，下次开始视频生效";
+        if(!IsLoaded)return;
+        if(PublicOfficeActive)
+        {
+            // 保留上次已保存的设备地址和局域网传输方式，只更新这一个本机画质选项。
+            try
+            {
+                // 首次直接使用公网连接时可能还没有本地设备记录。保留空地址，避免记住未提交的局域网表单。
+                WpfDevice? prior=System.IO.File.Exists(preferences)
+                    ? JsonSerializer.Deserialize<WpfDevice>(System.IO.File.ReadAllText(preferences)) : null;
+                prior ??= new WpfDevice("",38960,"");
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(preferences)!);
+                System.IO.File.WriteAllText(preferences,JsonSerializer.Serialize(prior with {OfficeTier=requestedOfficeTier}));
+                EncodingNotice.Text="办公画质已保存，重新开始视频生效";
+            }
+            catch(Exception){EncodingNotice.Text="已在本次会话选择画质，但未能保存偏好";}
+            return;
+        }
+        if(SaveDevice())EncodingNotice.Text="办公画质已保存，下次开始视频生效";
     }
     private void UpdateOfficeHint()
     {
-        if(requestedTransport!="office")return;
+        if(!PublicOfficeActive&&requestedTransport!="office")return;
         bool missing=session is Sessions.PluginRemoteSession current && current.Capabilities.ValueKind==JsonValueKind.Object &&
             !ClientUi.Capability(current.Capabilities,"office");
         OfficeHint.Text=missing ? "当前连接不支持办公模式。请先更新 Windows 宿主插件并检查权限。" :

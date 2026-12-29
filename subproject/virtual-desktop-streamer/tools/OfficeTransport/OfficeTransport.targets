@@ -1,0 +1,21 @@
+<Project>
+  <!-- 保持命令行 build、测试项目引用与发布目录一致。程序和许可只存在于忽略的构建目录。 -->
+  <PropertyGroup>
+    <OfficeRid>$(RuntimeIdentifier)</OfficeRid>
+    <OfficeRid Condition="'$(OfficeRid)'=='' and '$(UseWPF)'=='true'">win-x64</OfficeRid>
+    <OfficeRid Condition="'$(OfficeRid)'==''">$(NETCoreSdkPortableRuntimeIdentifier)</OfficeRid>
+    <OfficeRoot>$(MSBuildThisFileDirectory)../../</OfficeRoot>
+    <OfficeOutput>$(OfficeRoot)artifacts/office-transport/$(OfficeRid)/</OfficeOutput>
+    <OfficeBinary>OfficeTransport</OfficeBinary>
+    <OfficeBinary Condition="$(OfficeRid.StartsWith('win-'))">OfficeTransport.exe</OfficeBinary>
+  </PropertyGroup>
+  <ItemGroup>
+    <OfficeInputs Include="$(MSBuildThisFileDirectory)*.go;$(MSBuildThisFileDirectory)go.mod;$(MSBuildThisFileDirectory)go.sum;$(OfficeRoot)scripts/build-office-transport.cjs;$(MSBuildThisFileFullPath)" />
+    <None Include="$(OfficeOutput)$(OfficeBinary)" Link="$(OfficeBinary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(OfficeOutput)OfficeTransport-LICENSES.txt" Link="licenses/OfficeTransport-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildOfficeTransport" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'"
+    Inputs="@(OfficeInputs)" Outputs="$(OfficeOutput)$(OfficeBinary);$(OfficeOutput)OfficeTransport-LICENSES.txt">
+    <Exec WorkingDirectory="$(OfficeRoot)" Command="node scripts/build-office-transport.cjs $(OfficeRid)" />
+  </Target>
+</Project>

@@ -33,6 +33,7 @@ public partial class NativeVideoWindow
         bool direct=IsDirectMode;
         bool activeDirect=session?.Direct??direct;
         EncodingPanel.Visibility=activeDirect?Visibility.Collapsed:Visibility.Visible;
+        RenderTransportSelection();
         PluginFields.Visibility=direct?Visibility.Collapsed:Visibility.Visible;
         DirectFields.Visibility=direct?Visibility.Visible:Visibility.Collapsed;
         TunnelFields.Visibility=IsTunnelMode?Visibility.Visible:Visibility.Collapsed;
@@ -78,6 +79,10 @@ public partial class NativeVideoWindow
 
     private RemoteSession CreateRemoteSession(IPAddress address)
     {
+        if(pendingPublicOffice!=null){
+            var ready=pendingPublicOffice;pendingPublicOffice=null;
+            return new PluginRemoteSession(ready);
+        }
         if(pendingPublicTunnel!=null){
             var ready=pendingPublicTunnel;pendingPublicTunnel=null;
             return new DirectRemoteSession(ready);
@@ -150,7 +155,7 @@ public partial class NativeVideoWindow
                         if(config.RootElement.TryGetProperty("absolutePointerMode",out var ptrMode)&&ptrMode.ValueKind==JsonValueKind.String)
                             ApplyAuthoritativePointerMode(ptrMode.GetString());
                         if(config.RootElement.TryGetProperty("stunServer",out var stun)&&stun.ValueKind==JsonValueKind.String) {
-                            StunSettings.IsEnabled=session?.Direct==false;
+                            StunSettings.IsEnabled=session is PluginRemoteSession { IsPublicOffice:false };
                             StunAddress.Text=stun.GetString()??"";
                             MediaUdpPort.IsEnabled=config.RootElement.TryGetProperty("mediaUdpPort",out var udpPort)&&udpPort.TryGetInt32(out int udpValue);
                             if(MediaUdpPort.IsEnabled)MediaUdpPort.Text=udpPort.GetInt32().ToString();
@@ -236,7 +241,7 @@ public partial class NativeVideoWindow
     {
         if(session==null||playback!=null||mediaPending||!videoSupported)return;
         if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
-        string selected=probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
+        string selected=session is PluginRemoteSession { IsPublicOffice:true }?"office":probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
         string transport;
         try {
             transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),
@@ -287,8 +292,13 @@ public partial class NativeVideoWindow
         TransportStatus.Text="当前："+VideoTransport.Label(transport);mediaPending=false;SnapshotButton.IsEnabled=!current.Direct||auxPluginReady;
         if(player.IsOffice) {
             TransportStatus.Text+=" · "+VideoTransport.TierLabel(player.OfficeTier);
-            Status.Text=TransportStatus.Text;
-            RouteNote.Text="办公画面与控制共用插件 WebSocket";
+            if(current is PluginRemoteSession { IsPublicOffice:true } remote)
+            {
+                TransportStatus.Text+=" · "+remote.ActiveRoute;
+                RouteNote.Text=remote.ActiveRoute;
+            }
+            else RouteNote.Text="办公画面与控制共用插件 WebSocket";
+            SetStatus(TransportStatus.Text);
         }
         if(current is DirectRemoteSession direct&&direct.Switchable){
             TunnelRoute.Visibility=Visibility.Visible;

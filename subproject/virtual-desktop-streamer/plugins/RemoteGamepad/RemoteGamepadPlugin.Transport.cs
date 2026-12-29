@@ -154,7 +154,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if(source=="compute")throw new NotSupportedException("compute_unavailable");
             return new NativeVideoBridge(host!.GetCapabilities().NativePeer?session as IHostNativePeerSession:null);
         }
-        private static async Task PumpAudioAsync(WebSocket socket, SemaphoreSlim send, IHostMediaSession session, CancellationTokenSource cancel, int protocol)
+        private static async Task PumpAudioAsync(WebSocket socket, SemaphoreSlim send, IHostMediaSession session, CancellationTokenSource cancel, int protocol, CancellationToken lifetime)
         {
             try
             {
@@ -162,7 +162,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 {
                     byte[]? frame = session.ReadAudio(200);
                     if (frame == null) continue;
-                    await BinaryAsync(socket,send,frame,1,protocol,cancel.Token).ConfigureAwait(false);
+                    await BinaryAsync(socket,send,frame,1,protocol,cancel.Token,lifetime).ConfigureAwait(false);
                 }
             }
             catch (Exception) when (cancel.IsCancellationRequested) { }
@@ -178,10 +178,26 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private static T Deserialize<T>(byte[] value) {
             using(var stream=new MemoryStream(value))return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(stream)!;
         }
-        private static async Task BinaryAsync(WebSocket socket,SemaphoreSlim send,byte[] bytes,byte kind,int protocol,CancellationToken token) {
-            if(protocol==2) { var framed=new byte[bytes.Length+1];framed[0]=kind;Buffer.BlockCopy(bytes,0,framed,1,bytes.Length);bytes=framed; }
+        internal static async Task BinaryAsync(WebSocket socket, SemaphoreSlim send, byte[] bytes, byte kind,
+            int protocol, CancellationToken token, CancellationToken? lifetime = null)
+        {
+            if (protocol == 2)
+            {
+                byte[] framed = new byte[bytes.Length+1];
+                framed[0] = kind;
+                Buffer.BlockCopy(bytes, 0, framed, 1, bytes.Length);
+                bytes = framed;
+            }
+            // 仍在排队的帧可随单路停止一起取消。WebSocket 在写入中途被取消会中断整条连接，
+            // 因此已开始的帧只服从会话撤权和发送时限，停止回执会排在最后一帧之后。
             await send.WaitAsync(token).ConfigureAwait(false);
-            try { using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)) { timeout.CancelAfter(kind==4?10000:2000);await socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Binary,true,timeout.Token).ConfigureAwait(false); } }
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime ?? token);
+                timeout.CancelAfter(kind == 4 ? 10000 : 2000);
+                await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Binary, true, timeout.Token).ConfigureAwait(false);
+            }
             finally { send.Release(); }
         }
         private async Task BroadcastAsync(RemoteReply reply,CancellationToken token,bool telemetryOnly=false) {

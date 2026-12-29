@@ -32,6 +32,9 @@ internal abstract class RemoteSession : IAsyncDisposable
 internal sealed class PluginRemoteSession : RemoteSession
 {
     private readonly PluginSessionClient client=new();
+    private readonly PublicOfficeOptions? publicOffice;
+    internal bool IsPublicOffice => publicOffice != null;
+    internal string PublicHost => publicOffice?.HostName ?? "";
     internal FileTransferClient? Files=>client.Files;
     private RtcVideoReceiver? rtc;
     private readonly MediaRouteClient routes;
@@ -45,10 +48,15 @@ internal sealed class PluginRemoteSession : RemoteSession
     internal void SelectOffice(Guid id, string tier) => office = new OfficeRequest(id.ToString("N"), tier);
     internal string Route {get;set;}="direct";
     internal string MediaFamily=>rtc?.RemoteFamily??"";
-    internal string ActiveRoute=>rtc?.PathLabel??"未知";
-    internal string ControlPath=>ActualTransport=="webrtc"&&rtc?.ControlChannelOpen==true?"UDP DataChannel":"WebSocket";
+    internal string ActiveRoute=>client.OfficeRoute?.Label??rtc?.PathLabel??"未知";
+    internal string ControlPath=>IsPublicOffice?"QUIC":ActualTransport=="webrtc"&&rtc?.ControlChannelOpen==true?"UDP DataChannel":"WebSocket";
     internal RtcVideoReading? ReadVideoQuality()=>ActualTransport=="webrtc"?rtc?.Health.Read():null;
-    public PluginRemoteSession()=>routes=new MediaRouteClient(client);
+    public PluginRemoteSession() : this(null) { }
+    public PluginRemoteSession(PublicOfficeOptions? options)
+    {
+        publicOffice=options;
+        routes=new MediaRouteClient(client);
+    }
     private string host="";
     private int pluginPort;
     public override long BytesReceived => client.BytesReceived+(rtc==null?0:Interlocked.Read(ref rtc.Bytes));
@@ -59,6 +67,7 @@ internal sealed class PluginRemoteSession : RemoteSession
         client.ExtraBinary=(kind,bytes)=>office!=null&&ExtraBinary is {} receive ? receive(kind,bytes) : Task.CompletedTask;
         client.Message=m=>{if(ReceiveOffice(m)||routes.Receive(m))return;var receiver=rtc;if(receiver!=null)_=SignalAsync(receiver,m);Message?.Invoke(m);};client.Feedback=(a,b)=>Feedback?.Invoke(a,b);
         client.Status=s=>Status?.Invoke(s);client.Failed=e=>Failed?.Invoke(e);
+        if(publicOffice!=null)return client.ConnectPublicOfficeAsync(publicOffice,CancellationToken.None);
         return client.ConnectAsync(address,port,credential,startVideo);
     }
     private bool ReceiveOffice(JsonElement message)
@@ -130,6 +139,7 @@ internal sealed class PluginRemoteSession : RemoteSession
     {try{await receiver.SignalAsync(message);}catch(OperationCanceledException){}catch(Exception error){if(ReferenceEquals(rtc,receiver))Failed?.Invoke(error);}}
     public override async Task StartMediaAsync(string transport,string? source=null,bool audio=false)
     {
+        if(IsPublicOffice&&transport!="office")throw new InvalidOperationException("本次公网办公连接只支持办公画面");
         if(!await mediaGate.WaitAsync(0))throw new InvalidOperationException("上一轮媒体尚未结束");
         using var attempt=new CancellationTokenSource();
         starting=attempt;
@@ -183,6 +193,9 @@ internal sealed class PluginRemoteSession : RemoteSession
     {
         try{if(starting!=null||rtc!=null||office!=null)await StopMediaAsync();}
         catch(Exception){}
-        finally{await client.DisposeAsync();}
+        finally{
+            try{await client.DisposeAsync();}
+            finally{publicOffice?.Certificate.Dispose();}
+        }
     }
 }

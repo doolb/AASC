@@ -44,6 +44,9 @@
     <Compile Include="../Shared/TunnelSettings.cs" Link="TunnelSettings.cs" />
     <Compile Include="../Shared/ForwardOnlyConnection.cs" Link="ForwardOnlyConnection.cs" />
     <Compile Include="../Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
+    <Compile Include="../Shared/OfficePeer.cs" Link="OfficePeer.cs" />
+    <Compile Include="../Shared/PublicOfficeConnection.cs" Link="PublicOfficeConnection.cs" />
+    <Compile Include="../Shared/OfficeClientSocket.cs" Link="OfficeClientSocket.cs" />
     <Compile Include="../Shared/OfficeWire.cs" Link="OfficeWire.cs" />
     <Compile Include="../Shared/VideoTransport.cs" Link="VideoTransport.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
@@ -71,4 +74,5 @@
     <Content Include="../../artifacts/lsfg-native/aasc-lsfg-native.dll" Link="aasc-lsfg-native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../../artifacts/lsfg-native/aasc-lsfg-native.dll')" />
     <None Include="../../tools/LsfgNative/MIT-lsfg-vk.txt" Link="licenses/lsfg-vk-MIT.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Import Project="../../../virtual-desktop-streamer/tools/OfficeTransport/OfficeTransport.targets" />
 </Project>

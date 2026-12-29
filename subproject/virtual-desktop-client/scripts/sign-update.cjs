@@ -38,6 +38,8 @@ if (platform === 'windows') {
   ({version,serial,files} = manifest);
   if (hash(JSON.stringify(files)).slice(0,12)!==version || !files.some(f=>f.path==='VDUpdater.exe'))
     throw Error('需要含更新器的原生发行包');
+  // 手工指定的包也必须满足自包含启动条件，在创建下载对象之前拒绝不完整的依赖图。
+  require('./verify-native-runtime.cjs').verifyNativeRuntime(root,files);
   fs.mkdirSync(path.join(out,'objects'),{recursive:true});
   for (const file of files) {
     if (!/^[\w./ -]+$/.test(file.path) || file.path.split('/').some(p=>!p||p==='.'||p==='..'))

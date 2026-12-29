@@ -1,5 +1,7 @@
 # 设计索引
 
+- [Windows 公网办公接入](design/public-office.md)
+
 - [Windows 插件办公传输](design/office.md)
 
 - [Windows 任务栏融合模式](design/window-fusion.md)

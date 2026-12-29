@@ -1,5 +1,7 @@
 # 实现索引
 
+- [Windows 公网办公接入](spec/public-office.md)
+
 - [Windows 插件办公传输](spec/office.md)
 
 - [Windows 任务栏融合模式伪代码](spec/window-fusion.md)

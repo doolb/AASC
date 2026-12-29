@@ -75,6 +75,7 @@
     "pretest:lsfg-native": "npm run build:lsfg-native",
     "update:key": "node scripts/sign-update.cjs init",
     "package:update": "node scripts/sign-update.cjs",
+    "test:native-runtime": "node --test scripts/test-native-runtime.cjs",
     "test:update": "dotnet run --project tests/UpdateSmoke -c Release"
   }
 }

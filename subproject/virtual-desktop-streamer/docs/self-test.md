@@ -1,5 +1,52 @@
 # 自测
 
+<a id="public-office"></a>
+## 2026-12-29 · Windows 公网办公接入
+
+[部署](usage.md#public-office) · [设计](design/public-office.md) · [WPF 操作、更新与测试](../../virtual-desktop-client/docs/self-test.md#public-office)
+
+### 可复测命令
+
+在宿主子工程运行，Go 使用 1.26。双 NAT 脚本需要 Linux 用户与网络命名空间、iproute2、nftables、OpenSSL 及 coturn。测试脚本在独立的临时目录生成证书，退出时移除测试身份。
+
+```sh
+npm run test:office
+(cd tools/OfficeTransport && go vet ./... && go test -race -count=1 ./...)
+npm run test:browser-media
+for mode in direct blocked udp tcp
+do
+  npm run test:office:nat -- "$mode" || exit 1
+done
+npm run build:media
+npm test -- "<已核定的 VirtualDesktop.Streamer-src.exe 路径>"
+npm run test:installer
+npm run publish:browser-media
+```
+
+- Go 三项覆盖绝对坐标乱序与按键屏障、长度和身份、真实 UDP 端点，竞态检查通过。BrowserMedia 48 项、HostTests 带原始样本 960 项通过。使用两代 SDK 编译 RemoteGamepad，构建与打包排除工作区另一项编码桥的本地修改。
+- `npm run test:installer` 通过 40 项和 Node 4 项，arch0 缺少 pwsh 跳过的一项在 61 执行 `tests/installer/install-tests.ps1` 补测通过 111 项，系统调用由测试隔离。运行 `npm run package:installer` 交叉构建 0 错误，安装器资源及路径 61 项通过，重读 637 个文件。未在生产桌面重装原厂服务。
+- 在 Relay 子工程执行 `npm test` 通过 34 项，`npm run test:udp:original-gateway` 的五通道、续验和断线回收通过。
+
+### 直连和回退
+
+|方式|真实网络与授权结果|
+|---|---|
+|direct|两侧独立 NAT，选择 srflx/srflx，缺媒体授权拒绝，撤权 56 ms 断开|
+|blocked|拦截端到端 UDP，仅直连重试一次后停止，未申请中转|
+|udp|阻断直连并允许中转，双方选择 relay/relay，TURN UDP 撤权 163 ms 断开|
+|tcp|只允许 TCP 到中转服务，双方选择 relay/relay，TURN TCP 撤权 71 ms 断开|
+
+上表的媒体使用协议测试端，另验证大文本、按键与音频顺序。实际屏幕和回环采集由下面两组 Windows 测试验证。
+
+1. 在 61 隔离交互桌面启动临时预检宿主，使用本次网关、.NET 10 插件、测试设备证书和隔离目录。通过 `BrowserMediaSmoke --office-client <身份目录>` 使用与 WPF 共用的连接代码。arch0 到 61 的连续八次连接成功，局域网 IPv6 归为直达。
+2. 在外网 Linux 测试机运行同一程序，测试目录通过独立的信令转发连接。最终两轮均为 IPv4 srflx/srflx，桌面与声音走 QUIC，不经信令转发。连接用时 12,004 ms 和 2,001 ms，首轮更换端口，建连后完整首屏 275 ms 和 249 ms，应用层 ping 40.1 ms 和 41.2 ms。两轮均为 1280×800，均收到 7,680 B 解码音频。实测 GUI 在 Windows 同机直连，见客户端自测。本项不使用用户生产身份。
+3. 61 的生产宿主先确认空闲，备份旧插件与 JSON 后热加载新插件和独立版本的 BrowserMedia。PID 6792 未变，UDP 38850 仍由该进程持有，38890、38960、38961 正常，三个插件运行。网关和 Relay 在线，原厂 EXE 摘要不变。`Client.Wpf.exe` 从最终 ZIP 启动，三档实际回环均通过。原厂回环在静音时可能不产包，用低音量测试信号复测，每档 14 个双声道 48 kHz PCM 包，完整首屏分别 275、139、131 ms，停止画面与音频后还能收到 pong。测试结束移除预检目录与测试身份。
+
+### 发行与回退
+
+- 61 保留 `D:\AASC\Tools\StreamerBackups\quic-20261229-1238\browser-media-20261229-053722-410c684f` 中的旧插件、配置和原版本工作进程目录。受限目录勿公开。当前进程目录为 `D:\AASC\Tools\BrowserMedia\cc9bdd27641b-0c09e04d`。
+- 局域网 withplugin 备份位于 `AASC/Tools/StreamerBackups/quic-20261229-b39c2b4f559b`，四个发行文件以 SHA256SUMS.txt 校对。完整办公包 SHA-256 为 `7ceb8cd06e95272061305c3a522104dcbb8fc0957b18903a88ae030c44411678`。公网 IP 和域名共 56 个 HTTP 检查，局域网 7 个，公网源站完整 HTTP 回读 34 个文件，合计 547,510,576 字节。两套网关文件树、发行包内的 404 个工作进程文件及 Android 清单均核验。
+
 <a id="office"></a>
 ## 2026-12-29 · Windows 办公传输
 

@@ -78,17 +78,30 @@ public static class OriginalTlsGateway
         string controller=Convert.ToHexString(SHA256.HashData(remoteIdentity.RawData)).ToLowerInvariant();
         long expiresAt=0;
         bool forwardAuthorized=grants==null;
+        string? officeMode=null;
         if(grants!=null){
             string challenge=OriginalConnectionGrant.Encode(RandomNumberGenerator.GetBytes(32));
             string forwardChallenge=OriginalConnectionGrant.Encode(RandomNumberGenerator.GetBytes(32));
-            await Send(remote,new{type="gateway.challenge",protocol=1,challenge,forwardChallenge},null,handshake.Token);
+            // 原客户端仍读取原有挑战字段。办公要求双向身份、实时撤权和配套传输进程同时可用。
+            int officeVersion=watchFile!=null && VirtualDesktopClient.Shared.OfficePeer.Installed ? 1 : 0;
+            await Send(remote,new{type="gateway.challenge",protocol=1,challenge,forwardChallenge,officeVersion},null,handshake.Token);
             using var request=JsonDocument.Parse(await Receive(remote,handshake.Token));var auth=request.RootElement;
             if(auth.ValueKind!=JsonValueKind.Object || !auth.TryGetProperty("type",out var kind) || kind.GetString()!="gateway.authenticate" || !auth.TryGetProperty("token",out var grant) || grant.ValueKind!=JsonValueKind.String || !grants.Verify(grant.GetString()??"",controller,challenge,out expiresAt))throw new InvalidDataException("grant_rejected");
+            if(auth.TryGetProperty("office",out var requested)){
+                officeMode=requested.GetString();
+                if(officeVersion!=1 || officeMode is not ("direct" or "turn-udp" or "turn-tcp"))throw new InvalidDataException("unsupported_office");
+            }
             if(auth.TryGetProperty("forwardToken",out var fwdTok) && fwdTok.ValueKind==JsonValueKind.String && !string.IsNullOrEmpty(fwdTok.GetString()))
                 forwardAuthorized=grants.VerifyPluginScope(fwdTok.GetString()!,controller,forwardChallenge,"port.forward");
         }
         using var authorization=grants==null?null:new OriginalAuthorization(grants,controller,expiresAt);
         if(watchFile!=null)await authorization!.StartWatchAsync(watchFile,host,handshake.Token);
+        if(officeMode!=null){
+            // 只使用逐项授权的本机业务会话。此分支不创建下方的管理连接、协议代理或端口转发。
+            await OfficeGateway.ServeAsync(remote,pluginPort,authorization!,grants!,watchFile!,controller,
+                officeMode,remoteIdentity.NotAfter.ToUniversalTime(),serverCert.NotAfter.ToUniversalTime(),lifetime.Token);
+            return;
+        }
         using var remoteSend=new SemaphoreSlim(1,1);
         using var plugin=new ClientWebSocket();plugin.Options.Proxy=null;
         await plugin.ConnectAsync(new Uri("ws://127.0.0.1:"+pluginPort+"/session"),handshake.Token);

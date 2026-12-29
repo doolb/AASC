@@ -92,15 +92,16 @@ public partial class NativeVideoWindow : Window
         if(connecting||disconnecting||session!=null||closing)return;
         // 发起连接前快照模式、地址、端口和凭据并立即锁定表单，防止握手期间切换模式把账号发往错误宿主。
         // 公网卡片和路径切换已经有独立的目标快照。不能读取或覆盖设备页尚未提交的表单。
-        bool prepared=pendingPublicTunnel!=null||handoff!=null;
-        bool directMode=prepared||IsDirectMode,tunnelMode=prepared||IsTunnelMode,reverseRelayMode=prepared||IsReverseRelayMode;
+        bool officeMode=pendingPublicOffice!=null;
+        bool prepared=officeMode||pendingPublicTunnel!=null||handoff!=null;
+        bool directMode=!officeMode&&(prepared||IsDirectMode),tunnelMode=!officeMode&&(prepared||IsTunnelMode),reverseRelayMode=prepared||IsReverseRelayMode;
         string addressText=Address.Text.Trim();
         IPAddress address;
         if(reverseRelayMode)address=IPAddress.Loopback;
         else if(!IPAddress.TryParse(addressText,out address!)){Status.Text="请填写有效宿主 IP 和端口";return;}
         int port=38960;
         if(!prepared&&(!int.TryParse(Port.Text,out port)||port<1||port>65535)){Status.Text="请填写有效宿主 IP 和端口";return;}
-        string connectCredential=handoff?.Account??(prepared?PublicStreamerAccountBox.Text.Trim():directMode?Account.Text.Trim():Token.Password);
+        string connectCredential=officeMode?"":handoff?.Account??(prepared?PublicStreamerAccountBox.Text.Trim():directMode?Account.Text.Trim():Token.Password);
         credential=connectCredential;
         if(directMode&&!tunnelMode&&address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork){Status.Text="原协议直连需要 IPv4 地址";return;}
         if(((directMode&&!reverseRelayMode)||!IPAddress.IsLoopback(address))&&connectCredential.Length==0){Status.Text=directMode?"请填写 Streamer 账户":"请填写你在宿主设置的 Token";return;}
@@ -112,7 +113,7 @@ public partial class NativeVideoWindow : Window
         try {
             session=handoff==null?CreateRemoteSession(address):new DirectRemoteSession(handoff.Take());
             var current=session;
-            string targetName=(current as DirectRemoteSession)?.PublicHost??"";
+            string targetName=(current as PluginRemoteSession)?.PublicHost??(current as DirectRemoteSession)?.PublicHost??"";
             if(targetName.Length>0)
             {
                 ShowPublicTarget(targetName,"连接中");
@@ -144,7 +145,7 @@ public partial class NativeVideoWindow : Window
             current.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
             current.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))ShowSnapshot(copy);});};
             current.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))HandleRemoteClipboardImage(copy);});};
-            current.Failed=error=>Fail(error,attempt);Status.Text=directMode?"正在连接原协议…":"正在认证插件…";
+            current.Failed=error=>Fail(error,attempt);Status.Text=officeMode?"正在验证公网办公权限…":directMode?"正在连接原协议…":"正在认证插件…";
             string connectHost=reverseRelayMode?address.ToString():addressText;
             await current.ConnectAsync(connectHost,port,connectCredential,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(session,current))return;
@@ -158,12 +159,13 @@ public partial class NativeVideoWindow : Window
                 if(directTunnel.PortForwardAvailable)BindSessionPortForward(directTunnel.PortForward);
             }
             BindDirectQuality((current as DirectRemoteSession)?.Quality);
-            ShowPublicTarget(activePublicHost,"已连接");DisconnectButton.IsEnabled=true;SetDeviceConnected(true);
+            string connected=officeMode&&current is PluginRemoteSession remote?"办公 · "+remote.ActiveRoute:"已连接";
+            ShowPublicTarget(activePublicHost,connected);DisconnectButton.IsEnabled=true;SetDeviceConnected(true);
             if(pages.EnterWorkspace(startedAt))RenderPage();
-            SetStatus("已连接，可以开始视频或打开控制中心");
+            SetStatus(officeMode?connected:"已连接，可以开始视频或打开控制中心");
             if(activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
-            if((automatic||current.Direct)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
+            if((officeMode||automatic||current.Direct)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
         }catch(Exception ex){if(attempt!=generation)return;WriteProbe(false,ex.ToString());await DisconnectAsync("连接失败："+ex.GetBaseException().Message);if(probeReport!=null)Close();}
         finally{PublicCancel.Visibility=Visibility.Collapsed;connecting=false;ConnectButton.IsEnabled=session==null&&!disconnecting;}
     }

@@ -374,7 +374,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 CancellationToken officeToken = mediaCancel.Token;
                                 mediaOperation = Task.Run(() => currentOffice.RunAsync(
                                     () => !participant.Closing && (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!),
-                                    bytes => BinaryAsync(socket, send, bytes, OfficeWire.Kind, protocol, officeToken),
+                                    bytes => BinaryAsync(socket, send, bytes, OfficeWire.Kind, protocol, officeToken, cancel.Token),
                                     message => ReplyAsync(socket, send, message, cancel.Token), officeToken));
                                 break;
                             }
@@ -387,7 +387,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 audioCancel=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                                 HostAudioFormat format = session.StartAudio();
                                 await ReplyAsync(socket, send, new RemoteReply { Type = "audio.ready", SampleRate = format.SampleRate, Channels = format.Channels, BitsPerSample = format.BitsPerSample }, cancel.Token).ConfigureAwait(false);
-                                audio = Task.Run(() => PumpAudioAsync(socket, send, session, audioCancel, protocol));
+                                audio = Task.Run(() => PumpAudioAsync(socket, send, session, audioCancel, protocol, cancel.Token));
                                 break;
                             case "native.encoder.status":
                                 if(host is IHostNativeEncoderSettings encoderSettings)
@@ -633,7 +633,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 break;
                             case "video.stop": await StopVideoAsync().ConfigureAwait(false);await WaitNativeIdleAsync(cancel.Token).ConfigureAwait(false); break;
                             case "audio.stop":
-                                audioCancel?.Cancel();session.StopAudio();if(audio!=null)try{await audio.ConfigureAwait(false);}catch(Exception){}audio=null;audioCancel?.Dispose();audioCancel=null;break;
+                                // 等待已开始的一次读取或发送结束，再释放采集资源。读取本身限制为 200 毫秒。
+                                audioCancel?.Cancel();
+                                if (audio != null) try { await audio.ConfigureAwait(false); } catch (Exception) { }
+                                session.StopAudio();
+                                audio = null; audioCancel?.Dispose(); audioCancel = null;
+                                break;
                             case "input.send":
                                 if (request.Kind == "TextInput")
                                 {

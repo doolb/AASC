@@ -50,6 +50,20 @@ internal static partial class FusionSmoke
             try
             {
                 Check(WindowsAppWindows.Supported, "Windows 交互桌面");
+                if (args is ["--public-office-ui", string uiDirectory])
+                {
+                    await TestPublicCardAsync(uiDirectory);
+                    Console.WriteLine($"Windows 公网办公入口检查通过 {count}");
+                    app.Shutdown(0);
+                    return;
+                }
+                if (args is ["--public-office", string directory])
+                {
+                    await TestOfficeAsync("", ReadPublicOffice(directory));
+                    Console.WriteLine($"Windows 公网办公检查通过 {count}");
+                    app.Shutdown(0);
+                    return;
+                }
                 if (args is ["--office", string credentialPath])
                 {
                     await TestOfficeAsync(credentialPath);

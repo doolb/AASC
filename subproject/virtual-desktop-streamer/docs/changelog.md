@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 公网办公网关与 61 部署
+
+- ✅ [2026-12-29] BrowserMedia 的 OriginalTlsGateway、OfficeGateway、OfficeMessages 与 tools/OfficeTransport 接入授权信令、原生 UDP 打洞、QUIC 多流、Opus 声音与可选 TURN 回退。RemoteGamepadPlugin 修复停止音画时误断整个插件连接的问题。
+  - HostTests 960 项、BrowserMedia 48 项、Go 3 项与双 NAT 四种模式通过。外网测试机到 61 隔离宿主的最后两次直连往返 40.1 和 41.2 ms。[实测结果](self-test.md#public-office)。
+- ✅ [2026-12-29] 61 空闲时完成 net471 插件和 cc9bdd27641b 网关热更新，保留旧插件及配置，未改原厂目录。三插件在线，生产回环三档实际画面与声音通过。
+  - 已更新 withplugin 备份、办公组件包、插件包、宿主 ZIP、安装器及公网索引。安装器版本 98249521aea5，SHA-256 以发行清单为准。公网 HTTP 56 项和局域网 7 项通过。
+
 ### Windows 61 生产宿主启用办公模式
 
 - ✅ [2026-12-29] 11:40 在 192.168.1.61 确认无活动会话后，使用 `install-client-web-windows.ps1` 将生产 `remote-gamepad.dll` 热更新为兼容随包 SDK 的 net471 办公版。宿主 PID 6792 和桌面会话 3 保持不变。

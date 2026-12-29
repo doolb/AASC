@@ -98,7 +98,10 @@ internal static partial class WindowSmoke
         Check(list.Items.Count == 1, "公网设备卡片");
         string[] actions = Buttons((DependencyObject)list.Items[0]).Select(AutomationProperties.GetAutomationId).ToArray();
         Check(actions.Where(id => !string.IsNullOrEmpty(id)).Order()
-            .SequenceEqual(new[] { "publicConnectHost", "publicForwardOnly", "publicRemoveHost" }.Order()), "公网设备操作清单");
+            .SequenceEqual(new[] { "publicConnectHost", "publicOfficeHost", "publicForwardOnly", "publicRemoveHost" }.Order()), "公网设备操作清单");
+        var office = Buttons((DependencyObject)list.Items[0]).Single(b => AutomationProperties.GetAutomationId(b) == "publicOfficeHost");
+        Check(office.IsEnabled && office.Content as string == "办公连接", "公网就绪电脑可一键办公");
+        Check(Widget<TextBox>("PublicStreamerAccountBox").Text.Length==0, "办公按钮不要求原厂账号");
 
         // 以真实插件会话接收权限变化，避免把界面是否可用硬编码到来源页。
         foreach (string origin in new[] { "Public", "Forward" })

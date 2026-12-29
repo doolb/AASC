@@ -4,6 +4,9 @@ using System.Net;
 using VirtualDesktopClient.Shared;
 using Aasc.Streamer.BrowserMedia;
 
+if (args is ["--nat-host" or "--nat-client", _, _]) { await OfficeLab.RunAsync(args); return; }
+if (args is ["--office-client", _]) { await OfficeLab.LiveAsync(args[1]); return; }
+
 // 使用文档保留网卡地址验证网段匹配，不向真实网络发送测试广播。
 var wakeMac = "02:11:22:33:44:55";
 WakeAdapter? TestAdapter(string address, string gateway, int bits = 24) =>
@@ -34,6 +37,7 @@ if(args.Length==3&&args[0]=="--relay"){await UdpBandwidthRelay.Run(args[1],args[
 if(args.Length==2){await LanChecks.Run(args[0],args[1]);return;}
 int checks = 0;
 void Check(bool ok, string description) { if (!ok) throw new Exception(description); checks++; Console.WriteLine("通过：" + description); }
+OfficeLab.Boundaries(Check);
 using var encoder = new OpusAudio();
 using var decoder = OpusCodecFactory.CreateDecoder(48000, 2);
 byte[] pcm = new byte[3840 * 12];

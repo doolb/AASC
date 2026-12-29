@@ -7,6 +7,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../virtual-desktop-client/src/Shared/OfficePeer.cs" Link="OfficePeer.cs" />
     <Compile Include="../../src/Media/DirectVideoPacket.cs" Link="DirectVideoPacket.cs" />
     <Compile Include="../../plugins/RemoteGamepad/OriginalNetwork.cs" Link="OriginalNetwork.cs" />
     <Compile Include="../../plugins/RemoteGamepad/ForwardTargetPolicy.cs" Link="ForwardTargetPolicy.cs" />
@@ -29,4 +30,5 @@
     <None Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)concentus/2.2.3/LICENSE" Link="licenses/Concentus-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Import Project="../OfficeTransport/OfficeTransport.targets" />
 </Project>

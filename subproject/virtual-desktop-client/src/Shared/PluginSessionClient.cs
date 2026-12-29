@@ -213,6 +213,8 @@ internal partial class PluginSessionClient : IAsyncDisposable
         }catch(Exception ex) {
             Files?.Stop();
             ready.TrySetException(ex);
+            // 对端关闭后不会再收到停止媒体的心跳回执，立即唤醒等待者，避免断线重连多等 12 秒。
+            foreach(var barrier in barriers.Values)barrier.TrySetException(ex);
             if(!stop.IsCancellationRequested&&ready.Task.IsCompletedSuccessfully)Failed?.Invoke(ex);
         }
     }

@@ -38,7 +38,7 @@ public partial class NativeVideoWindow
         RouteChoice.SelectedIndex switch{1=>"auto",2=>"udp",3=>"tcp",_=>"direct"};
     private void BindMediaRoute(JsonElement caps)
     {
-        bool enabled=caps.ValueKind==JsonValueKind.Object&&session is PluginRemoteSession&&
+        bool enabled=caps.ValueKind==JsonValueKind.Object&&session is PluginRemoteSession { IsPublicOffice:false }&&
             ClientUi.Capability(caps,"webrtc")&&ClientUi.Capability(caps,"mediaTurn");
         RouteChoice.SelectedIndex=0;lastRouteChange=null;ApplyRoute.IsEnabled=false;
         RouteTcp.IsEnabled=enabled&&ClientUi.Capability(caps,"mediaTurnTcp");

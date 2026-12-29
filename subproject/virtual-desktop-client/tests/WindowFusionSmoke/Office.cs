@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Security.Cryptography.X509Certificates;
 using System.Windows;
 using System.Windows.Input;
 using System.Runtime.InteropServices;
@@ -45,10 +46,20 @@ internal static partial class FusionSmoke
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int code);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(System.Drawing.Point point);
-    private static async Task TestOfficeAsync(string credentialPath)
+    // 实验目录由本轮生成，只允许网关证书中的保留名称和预检专用端口，禁用中转。
+    private static PublicOfficeOptions ReadPublicOffice(string directory)
     {
-        // 永远只连统一宿主预检端口，不接受外部地址。令牌由预检单独生成。
-        await using var current = new PluginRemoteSession();
+        using var doc=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"office-client.json")));
+        string Field(string key)=>doc.RootElement.GetProperty(key).GetString()!;
+        var cert=X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(directory,"allowed.pfx"),
+            File.ReadAllText(Path.Combine(directory,"password")).Trim(),RelayDirectoryClient.TlsKeyStorageFlags);
+        return new PublicOfficeOptions(new Uri("wss://gateway.invalid:39962/original"),Field("gatewayPin"),cert,
+            new Uri(Field("relay")),Field("pin"),Field("host"),Field("stun"),false,"isolated");
+    }
+    private static async Task TestOfficeAsync(string credentialPath,PublicOfficeOptions? options=null)
+    {
+        // 只连统一宿主预检端口或本轮独立目录。不得使用用户的账号、插件令牌和公网身份。
+        await using var current = new PluginRemoteSession(options);
         using var surface = new D3D11VideoHost();
         var sink = new Window { Width=420, Height=275, Content=surface, ShowInTaskbar=false };
         var sheet = new Sheet();
@@ -56,6 +67,7 @@ internal static partial class FusionSmoke
             ShowInTaskbar=false, Content=sheet, Topmost=true, Title="AASC Office test" };
         Exception? failed = null;
         int wheels = 0, moves = 0, clicks = 0;
+        long audioBytes = 0;
         bool pointerTest=Environment.GetEnvironmentVariable("VD_ISOLATED_POINTER_TEST")=="1";
         page.PreviewMouseLeftButtonDown += (_,e) => { e.Handled=true; clicks++; };
         System.Drawing.Point? restore = null, last = null;
@@ -66,7 +78,13 @@ internal static partial class FusionSmoke
             sink.Show();
             page.Show();
             await NativeVideoWindow.BringFusionPlayerForwardAsync(page);
-            await current.ConnectAsync("127.0.0.1",39960,File.ReadAllText(credentialPath).Trim());
+            await current.ConnectAsync("127.0.0.1",39960,options==null?File.ReadAllText(credentialPath).Trim():"");
+            if(options!=null)
+            {
+                Check(current.IsPublicOffice && current.ActiveRoute.Contains("QUIC") && !current.ActiveRoute.Contains("TURN") &&
+                    current.ControlPath=="QUIC", "办公连接使用实际 UDP 路径 " + current.ActiveRoute);
+                current.Audio=bytes=>Interlocked.Add(ref audioBytes,bytes.Length);
+            }
             Check(ClientUi.Capability(current.Capabilities,"office") && ClientUi.CanInput(current.Capabilities), "真实测试端具备办公和输入权限");
             Check(surface.VideoHandle != 0,"办公显示窗口就绪");
             foreach (string tier in new[]{"balanced","economy","lossless"})
@@ -107,7 +125,8 @@ internal static partial class FusionSmoke
                 try
                 {
                     var clock=Stopwatch.StartNew();
-                    await current.StartMediaAsync("office");
+                    long initialAudio=Interlocked.Read(ref audioBytes);
+                    await current.StartMediaAsync("office",audio:options!=null);
                     await Until(()=>player.DecodedCount>0||failed!=null,"首屏 "+tier,15000);
                     if(failed!=null)throw failed;
                     long first=clock.ElapsedMilliseconds;
@@ -168,7 +187,9 @@ internal static partial class FusionSmoke
                     long repair=player.OfficeBytes-scrollStart-scrolling;
                     if(failed!=null)throw failed;
                     Check(scrolling>0 && idle<scrolling && player.DecodedCount>=5,"静止流量低于相同行数滚动 "+tier);
-                    Console.WriteLine(JsonSerializer.Serialize(new {tier,first,idle,scrolling,repair,moves,clicks,wheels,frames=player.Frames,
+                    long pcm=Interlocked.Read(ref audioBytes)-initialAudio;
+                    if(options!=null)Check(pcm>=3840,"真实客户端收到了 Opus 解码后的声音 "+tier);
+                    Console.WriteLine(JsonSerializer.Serialize(new {tier,first,idle,scrolling,repair,moves,clicks,wheels,pcm,frames=player.Frames,
                         width=player.Width,height=player.Height,report=player.OfficeReport}));
                 }
                 finally

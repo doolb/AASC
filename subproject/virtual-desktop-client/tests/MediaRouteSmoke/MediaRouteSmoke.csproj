@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 测试直接链接 WPF 真实会话，编译其公网办公与原有媒体路径。 -->
+    <Compile Include="../../src/Shared/OfficePeer.cs;../../src/Shared/OfficeClientSocket.cs;../../src/Shared/PublicOfficeConnection.cs" />
+    <Compile Include="../../src/Shared/RelayDirectoryClient.cs;../../src/Shared/RelayTurnClient.cs;../../src/Shared/RelayWebSocketStream.cs" />
     <Compile Include="../../src/Shared/TabletInput.cs" Link="TabletInput.cs" />
     <Compile Include="../../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
     <Compile Include="../../src/Shared/ClientUi.cs;../../src/Shared/PluginSessionClient.cs;../../src/Shared/MediaRelayInfo.cs;../../src/Shared/FileTransferClient.cs" />

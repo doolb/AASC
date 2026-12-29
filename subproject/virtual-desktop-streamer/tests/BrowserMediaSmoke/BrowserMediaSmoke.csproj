@@ -1,4 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
  <ItemGroup><ProjectReference Include="../../tools/BrowserMedia/BrowserMedia.csproj" /></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeClientSocket.cs" Link="OfficeClientSocket.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/PublicOfficeConnection.cs" Link="PublicOfficeConnection.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/ClientUi.cs" Link="ClientUi.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeWire.cs" Link="OfficeWire.cs" />
+ </ItemGroup>
 </Project>

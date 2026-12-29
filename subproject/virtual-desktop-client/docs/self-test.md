@@ -1,5 +1,62 @@
 # 自测
 
+<a id="public-office"></a>
+## 2026-12-29 · WPF 公网办公直连和升级
+
+[用法](usage.md#public-office) · [设计](design/public-office.md) · [宿主与网络实验](../../virtual-desktop-streamer/docs/self-test.md#public-office)
+
+### 构建和兼容
+
+在客户端子工程使用以下命令。交叉构建需本地已核对的协议依赖、LSFG 资源和 Go 1.26 工具链。旧的 net6.0 测试在仅装 .NET 10 的环境设置 `DOTNET_ROLL_FORWARD=Major`。
+
+```sh
+export EnableWindowsTargeting=true
+npm run build
+DOTNET_ROLL_FORWARD=Major npm test
+npm run test:native
+npm run test:ui
+npm run test:unified-entry
+npm run test:public-join
+npm run test:input
+npm run test:video-options
+npm run test:clipboard
+npm run test:security
+npm run test:media:health
+npm run test:media:loss
+npm run test:media:route
+npm run test:native-runtime
+npm run test:update
+```
+
+WPF Release 0 警告、0 错误。原生视频 105 项、插件会话与浏览器四种窗口、统一入口 286 个文件、扫码 54 项、输入 49 项、画质 252 项、发布运行时 7 项通过。媒体测试需要 coturn，首次 WebRTC 切换遇到超时，单独复测直达、UDP 与 TCP 中转、恢复直达、旧流回收和丢包恢复均通过。隔离 Wine 与 Xvnc 的 DesktopWindowSmoke 含指针 101 项，`npm run test:input:messages -- <input.json> <layout.json>` 验证 82 条记录。
+
+### Windows 公网入口
+
+只在没有用户操作的交互桌面运行。使用独立目录、短期设备身份、允许办公的隔离网关和有效证书。目录包含测试专用的 office-client.json、gui.pfx 和关联的身份文件，严禁用真实用户证书做测试数据。构建 `npm run publish:test:window-fusion` 后，在 Windows 运行下列命令。测试加载最终发行包的 WPF 库和 OfficeTransport。
+
+```powershell
+$env:VD_ISOLATED_FUSION_TEST='1'
+$env:VD_ISOLATED_POINTER_TEST='0'
+.\WindowFusionSmoke.exe --public-office-ui $TestIdentityDirectory
+$env:VD_ISOLATED_POINTER_TEST='1'
+.\WindowFusionSmoke.exe --public-office $TestIdentityDirectory
+```
+
+61 上实际点击公网设备卡片「办公连接」，不填 Streamer 账号，自动启动 1280×800 工作台，验证声音、偏好及断开回到公网页，11 项通过。第二组 29 项通过。该组使用同机 IPv6 直达，实际发送鼠标移动、点击和滚轮，目标命中测试表格才发送输入。首屏计时从开始本档播放到首次解码，静止 1.4 秒仅统计增量图像，另计声音和控制。
+
+|画质|首屏 ms|静止 B|滚动 B|补清 B|解码 PCM B|
+|---|---:|---:|---:|---:|---:|
+|均衡办公|291|0|2544400|5290|1459200|
+|极致省流|201|0|1913698|127408|1470720|
+|无损高清|202|0|2568842|0|1447680|
+
+### 发布包与旧版按钮
+
+1. 运行 `npm run package:native`，签名前独立检查 WPF 和 VDUpdater 两个应用的运行时声明。在 61 解压最终 ZIP，逐一验证 602 个文件，以实际 `Client.Wpf.exe --native-test` 回环连接生产插件。三档均收到 1280×800 首屏，进程正常退出。此项在首屏后即结束，音频另行测试。
+2. 从旧版备份分别执行 `npm run test:update -- -- "<只读旧版目录>" "<局域网或公网更新根 URL>"`。两个源从 c98224773ee8 升级到 b39c2b4f559b 均下载 8 个文件、23,935,263 字节，再次检查无更新。另测取消、损坏文件、非法路径、篡改签名、跨源续传、ZIP 回退、应用回滚和保留用户文件。
+3. arch0 私有 Xvnc 与 Wine 中禁用自动下载，将测试副本指向公网。最初一次增量请求遇到错误，客户端回退完整包，下载中测试桌面中断。重开旧版后经「公网 → 检查并下载更新 → 立即安装」从公网完成增量更新。验证 VDUpdater 拉起带 `--updated` 的新程序、602 个文件逐项匹配、按钮显示「已是最新版本」。真实 Windows 上单测发行 ZIP 启动，未覆盖用户的 WPF 安装。
+4. 早期版本 d2f866e6e0ff 依赖清单不完整，实测无法启动并触发更新器回滚。撤回两个源的旧错误包、恢复正常清单后，以独立构建目录重打。再次签名该问题包应在生成更新对象之前被拒绝。新版签名清单序号 1798524133754，SHA-256 `ff99dad59df9610e3cd401ef8f25951145e9c54513745372d2e7d275ab7c65c6`。
+
 <a id="office"></a>
 ## 2026-12-29 · WPF 办公传输与旧版升级
 
