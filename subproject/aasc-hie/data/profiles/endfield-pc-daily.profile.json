@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "id": "endfield-pc-daily",
+  "gameId": "endfield",
+  "platform": "windows-vd",
+  "description": "本机 Windows 终末地日常中层适配配置（干员/武器查找核验、单级升级闸门、芽针粉末单份制作）",
+  "lists": {
+    "operator": {
+      "mode": "grid",
+      "viewportRoi": [0.04, 0.16, 0.72, 0.88],
+      "scrollStep": {"kind": "wheel", "dx": 0, "dy": -6},
+      "maxSteps": 10,
+      "settleMs": 450,
+      "identicalEndThreshold": 2,
+      "ocrShortSide": 736
+    }
+  },
+  "details": {
+    "operator": {
+      "settleMs": 450,
+      "nameRoi": [0.06, 0.1, 0.3, 0.19],
+      "levelRoi": [0.06, 0.19, 0.28, 0.28],
+      "extraFields": [{"id": "equippedWeapon", "roi": [0.72, 0.28, 0.94, 0.42]}],
+      "closePoint": {"x": 0.04, "y": 0.06, "normalized": true},
+      "incrementOperation": "level_up"
+    },
+    "weapon": {
+      "settleMs": 450,
+      "nameRoi": [0.06, 0.1, 0.34, 0.19],
+      "levelRoi": [0.06, 0.19, 0.3, 0.28],
+      "closePoint": {"x": 0.04, "y": 0.06, "normalized": true}
+    }
+  },
+  "equippedTransitions": {
+    "weapon": {
+      "entryPoint": {"x": 0.82, "y": 0.35, "normalized": true},
+      "incrementOperation": "weapon_level_up",
+      "ownerField": "equippedWeapon"
+    }
+  },
+  "increments": {
+    "level_up": {
+      "valueMode": "level",
+      "entryPoint": {"x": 0.86, "y": 0.86, "normalized": true},
+      "plusPoint": {"x": 0.91, "y": 0.22, "normalized": true},
+      "minusPoint": {"x": 0.81, "y": 0.22, "normalized": true},
+      "confirmPoint": {"x": 0.86, "y": 0.9, "normalized": true},
+      "previewValueRoi": [0.68, 0.14, 0.94, 0.26],
+      "costRoi": [0.66, 0.6, 0.96, 0.84],
+      "resultVerifyRoi": [0.06, 0.19, 0.3, 0.28],
+      "maxAdjustClicks": 5,
+      "settleMs": 450,
+      "stepSettleMs": 280,
+      "resultSettleMs": 800,
+      "forbiddenPatterns": ["突破", "精英化", "消耗武器", "一键填充"],
+      "exactDelta": 1,
+      "panelPatterns": ["等级提升|升级|经验材料"],
+      "cost": {"materialPattern": "(?<!武器)(?:干员)?经验材料", "currencyPattern": "折金票"},
+      "confirmPatterns": ["^(?:升级|等级提升)$"]
+    },
+    "weapon_level_up": {
+      "valueMode": "level",
+      "entryPoint": {"x": 0.86, "y": 0.86, "normalized": true},
+      "plusPoint": {"x": 0.91, "y": 0.22, "normalized": true},
+      "minusPoint": {"x": 0.81, "y": 0.22, "normalized": true},
+      "confirmPoint": {"x": 0.86, "y": 0.9, "normalized": true},
+      "previewValueRoi": [0.68, 0.14, 0.94, 0.26],
+      "costRoi": [0.66, 0.6, 0.96, 0.84],
+      "resultVerifyRoi": [0.06, 0.19, 0.3, 0.28],
+      "maxAdjustClicks": 5,
+      "settleMs": 450,
+      "stepSettleMs": 280,
+      "resultSettleMs": 800,
+      "forbiddenPatterns": ["突破", "精英化", "消耗武器", "一键填充"],
+      "exactDelta": 1,
+      "panelPatterns": ["等级提升|升级|经验材料"],
+      "cost": {"materialPattern": "武器经验材料", "currencyPattern": "折金票"},
+      "confirmPatterns": ["^(?:升级|等级提升)$"]
+    },
+    "craft": {
+      "valueMode": "count",
+      "plusPoint": {"x": 0.84, "y": 0.72, "normalized": true},
+      "minusPoint": {"x": 0.72, "y": 0.72, "normalized": true},
+      "confirmPoint": {"x": 0.84, "y": 0.86, "normalized": true},
+      "previewValueRoi": [0.75, 0.69, 0.82, 0.76],
+      "costRoi": [0.64, 0.5, 0.94, 0.68],
+      "resultVerifyRoi": [0.3, 0.2, 0.7, 0.45],
+      "maxAdjustClicks": 10,
+      "settleMs": 450,
+      "stepSettleMs": 250,
+      "resultSettleMs": 800,
+      "exactDelta": 1,
+      "product": "芽针粉末",
+      "yieldPerUnit": 2,
+      "cost": {"materialPattern": "芽针", "required": 1},
+      "panelPatterns": ["芽针粉末"],
+      "confirmPatterns": ["^(?:制作)$"]
+    }
+  },
+  "session": {
+    "maxChecks": 8,
+    "loadingPollMs": 3000,
+    "scanRoi": [0.05, 0.05, 0.95, 0.95],
+    "knownPopups": [
+      {
+        "id": "endfield-notice",
+        "patterns": ["维护公告", "版本说明"],
+        "dismissPoint": {"x": 0.94, "y": 0.08, "normalized": true}
+      }
+    ],
+    "requireExplicitReady": true,
+    "readyPatterns": ["干员|协议通行证|日常活跃|简易制作"]
+  },
+  "shutdown": {"mode": "none"},
+  "rewardModules": {
+    "daily_activity": {
+      "claimAreaRoi": [0.08, 0.14, 0.94, 0.9],
+      "summaryRoi": [0.08, 0.1, 0.94, 0.28],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$"],
+      "maxRounds": 6,
+      "settleMs": 500,
+      "pagePatterns": ["日常|活跃"]
+    },
+    "pass_free": {
+      "claimAreaRoi": [0.1, 0.16, 0.94, 0.9],
+      "summaryRoi": [0.1, 0.16, 0.94, 0.9],
+      "claimPatterns": ["^一键领取$", "^领取$"],
+      "forbiddenPatterns": ["解锁高级", "购买等级"],
+      "maxRounds": 4,
+      "settleMs": 500,
+      "pagePatterns": ["通行证|免费档|基础档"],
+      "freeOnly": true
+    },
+    "mail": {
+      "claimAreaRoi": [0.06, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.06, 0.12, 0.94, 0.92],
+      "claimPatterns": ["^一键领取$", "^全部领取$"],
+      "forbiddenPatterns": ["删除"],
+      "maxRounds": 4,
+      "settleMs": 500,
+      "pagePatterns": ["邮件|信箱|附件"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "width": 1280,
+        "height": 800,
+        "regions": [
+          {"x": 0, "y": 768, "width": 221, "height": 32},
+          {"x": 1135, "y": 772, "width": 140, "height": 24}
+        ]
+      },
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0, "y": 0.96, "width": 0.18, "height": 0.04},
+          {"normalized": true, "x": 0.885, "y": 0.962, "width": 0.112, "height": 0.035}
+        ]
+      }
+    ],
+    "strict": true
+  },
+  "shortcuts": {"operators": "C", "daily": "F8", "pass": "F9", "events": "F7", "inventory": "B", "menu": "ESC"},
+  "dailyTargets": {"operator": "别礼", "weaponOwner": "祀"},
+  "calibrationPending": ["operator-grid", "equipment", "upgrade", "craft", "combat-hsv"],
+  "utcOffsetMinutes": 480
+}

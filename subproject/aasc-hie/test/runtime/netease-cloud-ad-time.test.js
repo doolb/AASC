@@ -110,3 +110,59 @@ describe('网易云广告状态', () => {
     expect(await controller.run()).toMatchObject({ status: 'stopped', reason: 'balance-unconfirmed' });
   });
 });
+
+describe('网易广告二次核验与界面漂移', () => {
+  const controls = { resultCloseRoi: [.82, .2, .96, .33], rewardSkipRois: [[0, 0, .4, .23], [.6, 0, 1, .23]],
+    maxContinue: 1, maxUnchanged: 3, failedPatterns: ['未完成', '无奖励'] };
+  const size = { width: 1000, height: 500 };
+  const box = (text, x, y) => ({ text, x1: x - 4, y1: y - 4, x2: x + 4, y2: y + 4 });
+
+  it('只认结果层右上 X，排除素材内关闭区；仅奖励完成后处理左、右跳过', () => {
+    const result = [item('恭喜你成功抽中'), item('120s手游时长'), item('广告'), box('X', 880, 330)];
+    const upper = box('×', 890, 135);
+    expect(classifyAdScreen(result, app, 'ad', controls, size)).toMatchObject({ state: 'result-overlay', target: null });
+    expect(classifyAdScreen([...result, upper], app, 'ad', controls, size)).toMatchObject({ state: 'result-overlay', target: upper });
+    const ui = { ...upper, source: 'ui' };
+    const ocr = { ...box('X', 892, 136), source: 'ocr' };
+    expect(classifyAdScreen([...result, ui, ocr], app, 'ad', controls, size).target).toBe(ui);
+    expect(classifyAdScreen([...result, ui, { ...ocr, x1: 810, x2: 860 }], app, 'ad', controls, size).target).toBeNull();
+    for (const x of [45, 950]) {
+      const skip = box('跳过', x, 40);
+      expect(classifyAdScreen([skip], app, 'ad', controls, size).state).toBe('unknown');
+      expect(classifyAdScreen([item('奖励已领取'), skip], app, 'ad', controls, size).target).toBe(skip);
+    }
+    expect(classifyAdScreen([...result, item('未完成 无奖励')], app, 'ad', controls, size).state).toBe('failed');
+  });
+
+  const mock = (states) => {
+    const adb = { assertConnected: vi.fn(), foregroundPackage: async () => app, tap: vi.fn(), back: vi.fn() };
+    const controller = new NeteaseCloudAdTime({ adb, ocr: {}, profile: { adControls: controls },
+      dryRun: false, maxRewards: 1, sleep: async () => {} });
+    controller.observe = vi.fn(async () => states.shift() ?? { state: 'unknown' });
+    return { controller, adb };
+  };
+  it('未完成、卡住和反复继续均有界停止', async () => {
+    const mine = { state: 'mine', target, balance: 10 };
+    const cases = [
+      [[{ state: 'failed' }], 'ad-incomplete'],
+      [Array(6).fill({ state: 'countdown', seconds: 20 }), 'state-not-progressing'],
+      [Array(3).fill({ state: 'exit-prompt', target }), 'continue-limit'],
+    ];
+    for (const [states, reason] of cases) {
+      const { controller, adb } = mock([mine, ...states]);
+      expect(await controller.run()).toMatchObject({ status: 'stopped', rewards: [], reason });
+      expect(adb.tap.mock.calls.length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('网易报出60秒但余额不变，等待刷新后仍不计到账', async () => {
+    const { controller } = mock([
+      { state: 'mine', target, balance: 10 }, { state: 'countdown' }, { state: 'reward', reward: 60, target },
+      { state: 'refresh-welfare', target }, { state: 'refresh-mine', target },
+      ...Array(3).fill({ state: 'refreshed', balance: 10 }),
+    ]);
+    expect(await controller.run()).toMatchObject({
+      status: 'stopped', reason: 'balance-unconfirmed', rewards: [], reportedRewards: [60],
+    });
+  });
+});

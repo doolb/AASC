@@ -38,7 +38,8 @@ describe('decodeImage', () => {
   });
 
   it('rejects unsupported extensions and malformed image bytes', () => {
-    expect(() => decodeImage(Buffer.from('image'), 'frame.jpg')).toThrow('unsupported image extension');
+    expect(() => decodeImage(Buffer.from('image'), 'frame.webp')).toThrow('unsupported image extension');
+    expect(() => decodeImage(Buffer.from('image'), 'frame.jpg')).toThrow('failed to decode image frame.jpg');
     expect(() => decodeImage(Buffer.from('image'), 'frame.png')).toThrow('failed to decode image frame.png');
   });
 });

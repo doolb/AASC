@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "id": "yihuan-cloud-android-combat",
+  "gameId": "yihuan",
+  "platform": "android-adb",
+  "description": "云异环原生战斗配置（Android ADB 触控映射 + 4人小队环合能量与优先级切人轮换，云流放宽脱战宽限与防抖；初版归一化坐标待实机微调）",
+  "teamSize": 4,
+  "roles": ["MainDps", "SubDps", "SubDps", "Healer"],
+  "enterStrictFrames": 2,
+  "exitGraceMs": 3000,
+  "retargetSettleMs": 450,
+  "switchCooldownMs": 1200,
+  "pollIntervalMs": 110,
+  "ultForceWindowMs": 3500,
+  "autoLock": true,
+  "strategy": "priority-switch",
+  "inputProfile": {
+    "touchButtons": {
+      "attack": [0.83, 0.72, 0.94, 0.88],
+      "skill": [0.73, 0.76, 0.81, 0.88],
+      "ult": [0.75, 0.56, 0.83, 0.68],
+      "link": [0.65, 0.68, 0.73, 0.80],
+      "dodge": [0.86, 0.58, 0.94, 0.69],
+      "lock": [0.86, 0.44, 0.93, 0.54],
+      "slots": [
+        [0.86, 0.16, 0.96, 0.24],
+        [0.86, 0.26, 0.96, 0.34],
+        [0.86, 0.36, 0.96, 0.44],
+        [0.86, 0.46, 0.96, 0.54]
+      ]
+    },
+    "touchJoystick": {
+      "originRoi": [0.08, 0.66, 0.22, 0.88],
+      "radiusNorm": 0.09
+    }
+  },
+  "strategyConfig": {
+    "preferSwitchWhenHigher": true,
+    "switchThreshold": 300,
+    "switchPlanner": {
+      "minSwitchScore": 150,
+      "healerLowHpThreshold": 0.38,
+      "ultBonus": 200
+    },
+    "onFieldRules": [
+      {
+        "id": "ring-link-priority",
+        "when": "linkReady == true",
+        "action": "combat.link",
+        "cooldownMs": 600
+      },
+      {
+        "id": "skill-on-energy",
+        "when": "skillBar >= 1.0",
+        "action": "combat.skill",
+        "cooldownMs": 700
+      },
+      {
+        "id": "basic-attack",
+        "when": "always",
+        "action": { "type": "combat.normal_attack", "count": 2 }
+      }
+    ]
+  },
+  "sensors": {
+    "skillBar": {
+      "fullRatioThreshold": 0.55,
+      "fullColor": { "hsv": { "hMin": 140, "hMax": 175, "sMin": 110, "vMin": 170 } },
+      "partialColor": { "hsv": { "hMin": 140, "hMax": 175, "sMin": 80, "vMin": 140 } },
+      "segments": [
+        [0.73, 0.76, 0.81, 0.88]
+      ]
+    },
+    "enemyHp": {
+      "roi": [0.12, 0.05, 0.88, 0.72],
+      "color": { "rgb": { "rMin": 185, "gMax": 80, "bMax": 80 } },
+      "minWidthNorm": 0.03,
+      "maxWidthNorm": 0.35,
+      "minHeightNorm": 0.004,
+      "maxHeightNorm": 0.026
+    },
+    "targetLock": {
+      "roi": [0.38, 0.22, 0.62, 0.68],
+      "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } },
+      "minRatio": 0.004
+    },
+    "slotArrows": {
+      "color": { "rgb": { "rMin": 220, "gMin": 220, "bMin": 180 } },
+      "minRatio": 0.10,
+      "slots": [
+        [0.84, 0.18, 0.86, 0.22],
+        [0.84, 0.28, 0.86, 0.32],
+        [0.84, 0.38, 0.86, 0.42],
+        [0.84, 0.48, 0.86, 0.52]
+      ]
+    },
+    "ults": [
+      { "roi": [0.87, 0.17, 0.95, 0.23], "color": { "hsv": { "hMin": 145, "hMax": 175, "sMin": 130, "vMin": 185 } }, "minRatio": 0.15 },
+      { "roi": [0.87, 0.27, 0.95, 0.33], "color": { "hsv": { "hMin": 145, "hMax": 175, "sMin": 130, "vMin": 185 } }, "minRatio": 0.15 },
+      { "roi": [0.87, 0.37, 0.95, 0.43], "color": { "hsv": { "hMin": 145, "hMax": 175, "sMin": 130, "vMin": 185 } }, "minRatio": 0.15 },
+      { "roi": [0.87, 0.47, 0.95, 0.53], "color": { "hsv": { "hMin": 145, "hMax": 175, "sMin": 130, "vMin": 185 } }, "minRatio": 0.15 }
+    ],
+    "linkSkill": {
+      "roi": [0.65, 0.68, 0.73, 0.80],
+      "color": { "hsv": { "hMin": 145, "hMax": 175, "sMin": 130, "vMin": 185 } },
+      "minRatio": 0.18
+    },
+    "settlementOcr": {
+      "roi": [0.25, 0.12, 0.75, 0.40],
+      "patterns": ["挑战成功", "委托完成", "结算", "领取奖励"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          { "normalized": true, "x": 0.0, "y": 0.955, "width": 0.18, "height": 0.045 },
+          { "normalized": true, "x": 0.82, "y": 0.955, "width": 0.18, "height": 0.045 }
+        ]
+      }
+    ]
+  }
+}

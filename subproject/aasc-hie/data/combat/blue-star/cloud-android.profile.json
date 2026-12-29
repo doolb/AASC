@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "blue-star-cloud-android-combat",
+  "gameId": "blue-star",
+  "platform": "android-adb",
+  "description": "官方《云·蓝色星原》原生战斗配置（Android ADB 触控映射 + 3人小队优先级切人轮换 + 奇波技能/闪避，初版归一化坐标待实机微调）",
+  "teamSize": 3,
+  "roles": ["MainDps", "SubDps", "Healer"],
+  "enterStrictFrames": 2,
+  "exitGraceMs": 3000,
+  "retargetSettleMs": 450,
+  "switchCooldownMs": 1200,
+  "pollIntervalMs": 110,
+  "ultForceWindowMs": 3500,
+  "autoLock": true,
+  "strategy": "priority-switch",
+  "inputProfile": {
+    "touchButtons": {
+      "attack": [0.83, 0.72, 0.93, 0.88],
+      "skill": [0.73, 0.76, 0.81, 0.88],
+      "ult": [0.75, 0.56, 0.83, 0.68],
+      "link": [0.65, 0.68, 0.73, 0.80],
+      "dodge": [0.86, 0.58, 0.94, 0.69],
+      "lock": [0.86, 0.44, 0.93, 0.54],
+      "slots": [
+        [0.86, 0.18, 0.96, 0.27],
+        [0.86, 0.29, 0.96, 0.38],
+        [0.86, 0.40, 0.96, 0.49]
+      ]
+    },
+    "touchJoystick": {
+      "originRoi": [0.08, 0.66, 0.22, 0.88],
+      "radiusNorm": 0.09
+    }
+  },
+  "strategyConfig": {
+    "preferSwitchWhenHigher": true,
+    "switchThreshold": 300,
+    "switchPlanner": {
+      "minSwitchScore": 150,
+      "healerLowHpThreshold": 0.40,
+      "ultBonus": 200
+    },
+    "onFieldRules": [
+      {
+        "id": "kibo-link-priority",
+        "when": "linkReady == true",
+        "action": "combat.link",
+        "cooldownMs": 600
+      },
+      {
+        "id": "use-skill-when-ready",
+        "when": "skillBar >= 1.0",
+        "action": "combat.skill",
+        "cooldownMs": 700
+      },
+      {
+        "id": "approach-if-too-far",
+        "when": "tooFar == true",
+        "action": { "type": "combat.approach", "durationMs": 420 },
+        "cooldownMs": 700
+      },
+      {
+        "id": "basic-attack",
+        "when": "always",
+        "action": { "type": "combat.normal_attack", "count": 2 }
+      }
+    ]
+  },
+  "sensors": {
+    "skillBar": {
+      "fullRatioThreshold": 0.55,
+      "fullColor": { "hsv": { "hMin": 85, "hMax": 125, "sMin": 110, "vMin": 170 } },
+      "partialColor": { "hsv": { "hMin": 85, "hMax": 125, "sMin": 80, "vMin": 140 } },
+      "segments": [
+        [0.73, 0.76, 0.81, 0.88]
+      ]
+    },
+    "enemyHp": {
+      "roi": [0.12, 0.05, 0.88, 0.72],
+      "color": { "rgb": { "rMin": 185, "gMax": 80, "bMax": 80 } },
+      "minWidthNorm": 0.03,
+      "maxWidthNorm": 0.35,
+      "minHeightNorm": 0.004,
+      "maxHeightNorm": 0.026
+    },
+    "targetLock": {
+      "roi": [0.38, 0.22, 0.62, 0.68],
+      "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } },
+      "minRatio": 0.004
+    },
+    "slotArrows": {
+      "color": { "rgb": { "rMin": 220, "gMin": 220, "bMin": 180 } },
+      "minRatio": 0.10,
+      "slots": [
+        [0.84, 0.20, 0.86, 0.25],
+        [0.84, 0.31, 0.86, 0.36],
+        [0.84, 0.42, 0.86, 0.47]
+      ]
+    },
+    "ults": [
+      { "roi": [0.87, 0.19, 0.95, 0.26], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.15 },
+      { "roi": [0.87, 0.30, 0.95, 0.37], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.15 },
+      { "roi": [0.87, 0.41, 0.95, 0.48], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.15 }
+    ],
+    "linkSkill": {
+      "roi": [0.65, 0.68, 0.73, 0.80],
+      "color": { "hsv": { "hMin": 18, "hMax": 42, "sMin": 140, "vMin": 190 } },
+      "minRatio": 0.18
+    },
+    "settlementOcr": {
+      "roi": [0.25, 0.12, 0.75, 0.40],
+      "patterns": ["挑战成功", "战斗胜利", "结算", "领取奖励"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          { "normalized": true, "x": 0.0, "y": 0.955, "width": 0.24, "height": 0.045 },
+          { "normalized": true, "x": 0.84, "y": 0.955, "width": 0.16, "height": 0.045 }
+        ]
+      }
+    ]
+  }
+}

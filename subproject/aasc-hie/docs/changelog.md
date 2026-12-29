@@ -1,5 +1,35 @@
 # 变更日志
 
+### 游戏日常自动化中层
+
+- ✅ [2026-12-29] 实施方案 C，更新七项日常的手机配置、终末地独立 PC 配置、六个关联导航包和两份战斗截图遮罩。
+  - `data/profiles/*.profile.json`、`data/packages/*.nav.md` 和 `data/combat` 补充实测区域、当前对象、成本和待标定项。蓝色星原只使用官方客户端。终末地当前目标为祀装备的武器和别礼，满级跳过，单次替代不继承。
+  - P0 在 `src/execution/input-guard.js`、`src/runtime/daily-journal.js`、`safe-increment-executor.js`、`reward-claim-executor.js`、`cloud-exit.js`、`session-guard.js` 实现默认只读、防重复提交、消费预览、领奖验证、异常交接、云端退出和余额复核。
+  - P1 在 `profile-registry.js`、`daily-runtime.js`、`goal-orchestrator.js`、`entity-locator.js`、`quantity-controller.js` 和 `netease-cloud-ad-time.js` 实现跨端选择、逐步计划、列表与归属验证、精确数量和广告结果对账。沿用工作区已存在的视觉、输入及战斗基础模块。
+  - P2 在 `src/recognition/daily-calibration.js`、`daily-evidence.js`、`execution-trace-recorder.js`、`screenshot-export.js`、`scripts/nav-observe.js`、`src/cli.js` 和 `package.json` 接入分场景脱敏、离线回放、标注比较、漂移建议和按游戏汇总。
+- ✅ [2026-12-29] 修复导航命令提前初始化视觉运行时导致的启动超时。调整 `src/recognition/opencv-runtime.js` 和命令入口，保留原有超时与断言。
+  - 构建和 55 个 JavaScript 文件的语法检查通过。8 份配置、6 个导航包校验通过。独立副本专项测试 164/164，补充回归 23/23。全量 Vitest 为 335/337，保留已知的两份 Node 测试收集问题和两条王者荣耀素材失败。Node 原生单跑 5/5。详见[自测](self-test.md)和[采样清单](usage/daily-automation.md)。
+  - 仅做离线验证，未额外消耗游戏资源或云时长。未更改战斗颜色阈值及 Offline 发布状态。
+
+
+### 游戏自动化中层与纯原生战斗引擎
+
+- ✅ [2026-12-28] 完成 Phase 2：实现通用领奖循环器、表驱动会话守护器、其余 5 款云游戏日常配置及蓝色星原/异环/二重螺旋原生战斗配置，并接入 `GoalOrchestrator`。
+  - **核心模块**：新增 `src/runtime/reward-claim-executor.js`（`RewardClaimExecutor`：付费/删除黑名单拦截、显式可领白名单与高亮宝箱色带判定、逐帧抗重排、弹窗留证与终态核验）、`src/runtime/session-guard.js`（`SessionGuard`：表驱动恢复与退出策略，覆盖息屏唤醒、云排队保活、无害弹窗关闭、黑底红点熔断、认证/付费人工交接、ADB 二次复停/浏览器退回启动页/保留客户端）；增强 `src/runtime/goal-orchestrator.js`（接入 `claim_rewards`/`ensure_session`/`shutdown_session`/`run_dungeon_combat` 与前置会话守护）及 `src/runtime/index.js`、`src/index.js` 导出。
+  - **游戏配置**：新增 `data/profiles/{cloud-huanta-daily,cloud-yihuan-daily,cloud-infinity-nikki-daily,cloud-dna-daily,netease-cloud-ad-time}.profile.json`，补齐 `data/profiles/{endfield-pc-daily,cloud-blue-star-daily}.profile.json` 的领奖与会话段；新增 `data/combat/{blue-star/cloud-android,yihuan/cloud-android,dna/pc-periodic}.profile.json`。
+  - **验证结果（`arch0` 192.168.1.39，Node `v26.8.1`）**：`aasc-hie` `npm run build` 通过；13 组专项测试文件（含新增 `test/runtime/reward-claim-executor.test.js`、`test/runtime/session-guard.test.js` 与扩充后的 `test/runtime/combat-runtime.test.js`）**57/57 用例全部通过**；`aasc-hie` 全量回归 **61/65 文件、281/283 用例通过**（0 新增回归）；`aasc-agent` 全量 **59/59 通过**。未启动真实游戏或消耗资源。
+
+- ✅ [2026-12-28] 实现 Phase 0（底层输入/帧流/视觉管线加固）、MVP-1A（AASC 纯 JS 原生战斗引擎与本机 Windows 终末地配置）及 MVP-1B（通用日常中层原语、脱敏回放与终末地/蓝色星原配置），彻底不依赖原版 `ok-script`。
+  - **Phase 0 改动**：增强 `src/execution/remote-gamepad-client.js`（补齐 `VirtualDesktop.Server` v2 鼠标移动/点击/中键/相对视角/滚轮/文本/防卡键 `releaseAll`）、`src/execution/adb-client.js`（超时保护、`isScreenOn`/`wakeup`/`pidof`/`isPackageStopped`/`forceStopAndVerify`）、`src/recognition/adb-video-frame-source.js`（180s 自动续流、分辨率缩放、`frameSeq` 与可选 PNG 兼容）、`src/recognition/image-matcher.js`（ROI 裁剪、多目标 NMS `matchMany`、SHA-256 有界 LRU 缓存）、`src/recognition/screenshot-export.js`（支持归一化与分辨率无关脱敏区）、`src/computation/world-state.js`（快照/事件队列上限）、`src/computation/progress-store.js`（可配置游戏重置时区/时刻）及 `subproject/aasc-agent/src/game-nav-host.js`（修复 `maxModelTurns`/`returnAfterToolBatch`/`imageDataUrl` 与 `goalOrchestrator` 挂载）；新增 `src/recognition/vision-pipeline.js`；修复 `test/recognition/image-decoder.test.js` 旧 `.jpg` 断言。
+  - **MVP-1A 新增**：`src/recognition/combat-sensor.js`、`src/computation/combat/{freeze-clock,combat-state,rotation-dsl,switch-planner,strategy-registry}.js`、`src/execution/{input-action-mapper,combat-executor}.js`、`src/runtime/combat-runtime.js`、`data/combat/endfield/pc.profile.json`。
+  - **MVP-1B 新增**：`src/recognition/execution-trace-recorder.js`、`src/runtime/{scroll-list-traverser,entity-locator,safe-increment-executor,goal-orchestrator}.js`、`data/profiles/{endfield-pc-daily,cloud-blue-star-daily}.profile.json`，并补齐各子目录与 `src/index.js` 导出。
+  - **验证结果（`arch0` 192.168.1.39，Node `v26.8.1`）**：`aasc-hie` `npm run build` 通过；11 组相关测试文件（49/49 用例，含新增 `vision-pipeline.test.js`、`combat-engine.test.js`、`combat-runtime.test.js`、`daily-middle-layer.test.js`）全部通过；`aasc-hie` 全量回归 59/63 文件、273/275 用例通过（0 新增回归，4 个失败均为既有基线无关项）；`aasc-agent` 全量 59/59 通过；5 款云游戏导航包 `nav-check` 均返回 `[]`。未启动真实游戏或消耗资源。
+
+- ✅ [2026-12-27] 完成 AASC 游戏自动化中层增强与纯原生战斗引擎方案设计（不依赖原版 `ok-script`，首个目标定为本机 Windows 终末地；代码待用户确认）。
+  - 实测核验 `arch0`（`192.168.1.39`，Node `v26.8.1`）现有基线：`aasc-hie` `build` 通过、Vitest 54/59 文件（255/258 用例）通过且复现 5 项已知基线失败，`aasc-agent` 59/59 全部通过，5 个云游戏日常包 `nav-check` 均返回 `[]`；核实本机 Windows（`192.168.1.61`）已运行 `VirtualDesktop.Server` 且原生支持全套键鼠/滚轮/释放与抓帧/视频流。
+  - 深入分析 `ok-script` 生态 7 个仓库及 `MaaEnd`/`MaaFramework`/`Whimbox` 源码调用链与许可证约束，按用户确认切换为 100% AASC 纯 JS 洁净室原生战斗引擎 + 声明式排轴 DSL 方案。
+  - 新增并更新 [`design/game-automation-middle-layer-and-ok-script-bridge.md`](design/game-automation-middle-layer-and-ok-script-bridge.md)、[`spec/game-automation-middle-layer-and-ok-script-bridge.md`](spec/game-automation-middle-layer-and-ok-script-bridge.md)、[`task/2026-12-27_游戏自动化中层增强与ok-script迁移方案.md`](task/2026-12-27_游戏自动化中层增强与ok-script迁移方案.md)，同步 `design.md`、`spec.md`、`todo.md`；未修改任何业务源码，未启动游戏或消耗游戏资源。
+
 ### 云游戏中层导航
 
 - ✅ [2026-12-23] 终末地每日武器目标改为祀当前装备的武器，保留每次仅升一级、上限时跳过及中断复核；同步 goal、设计和伪代码，历史执行记录保持原样。文档核对完成，未执行游戏升级。

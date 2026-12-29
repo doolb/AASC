@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "id": "cloud-yihuan-daily",
+  "gameId": "yihuan",
+  "platform": "android-adb",
+  "packageName": "com.pwrd.cloud.yh.laohu",
+  "launchActivity": "com.pwrd.cloudgame.client_core.ui.HomeActivity",
+  "description": "云异环每日主流程中层适配配置（一咖舍关闭自动补货+手动24h补货普通方斯闸门、探索指南每日卡片与礼物、邮件不删、活动环期赠礼/集市分福及二次强停）",
+  "session": {
+    "maxChecks": 12,
+    "queuePollMs": 25000,
+    "loadingPollMs": 4000,
+    "wakeSettleMs": 1200,
+    "scanRoi": [0.05, 0.05, 0.95, 0.95],
+    "knownPopups": [
+      {
+        "id": "revenue-report",
+        "patterns": ["营收报告"],
+        "dismissPoint": {"x": 0.5, "y": 0.88, "normalized": true},
+        "confirmPatterns": ["^确定$"]
+      }
+    ],
+    "requireExplicitReady": true,
+    "readyPatterns": ["一咖舍|探索指南|环期赠礼"]
+  },
+  "shutdown": {
+    "mode": "cloud-exit",
+    "userId": 0,
+    "retries": 2,
+    "delayMs": 3000,
+    "afterExit": "adb-force-stop",
+    "steps": [
+      {"patterns": ["^退出游戏$|^返回主界面$"]},
+      {"patterns": ["^确定$|^确认$|^返回主界面$"], "requiredPatterns": ["退出|返回主界面"]}
+    ],
+    "verifyRoi": [0, 0, 1, 1],
+    "verifyPatterns": ["开始游戏|立即游戏|马上游玩|游玩历史"],
+    "balancePattern": "免费时长|剩余时长|免费",
+    "stableReads": 2,
+    "maxBalanceChecks": 6,
+    "settleMs": 1500
+  },
+  "increments": {
+    "restock": {
+      "valueMode": "hours",
+      "confirmPoint": {"x": 0.7, "y": 0.82, "normalized": true},
+      "previewValueRoi": [0.2, 0.74, 0.59, 0.875],
+      "costRoi": [0.22, 0.4, 0.78, 0.72],
+      "resultVerifyRoi": [0.22, 0.18, 0.78, 0.67],
+      "successPattern": "补货成功",
+      "maxAdjustClicks": 3,
+      "settleMs": 600,
+      "resultSettleMs": 900,
+      "forbiddenPatterns": ["自动补货\\s*(?:已开启|开$)", "充值", "付费", "扩建", "升级店铺", "环石", "高级方斯", "专用方斯"],
+      "exactDelta": 24,
+      "optionPoint": {"x": 0.35, "y": 0.81, "normalized": true},
+      "optionPattern": "^24\\s*(?:小时|h)$",
+      "confirmPatterns": ["^补货$"],
+      "secondaryConfirm": {
+        "patterns": ["^确认$|^确定$|^确认送货$"],
+        "requiredPatterns": ["送货|配送", "方斯"],
+        "point": {"x": 0.6, "y": 0.68, "normalized": true},
+        "roi": [0.51, 0.625, 0.69, 0.735]
+      },
+      "panelPatterns": ["补货", "自动补货\\s*(?:已关闭|未开启|关闭|关)"],
+      "cost": {"materialPattern": "(?<!付费)(?<!高级)(?:普通)?方斯"}
+    }
+  },
+  "rewardModules": {
+    "explore_guide_daily": {
+      "claimAreaRoi": [0.14, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.14, 0.08, 0.94, 0.28],
+      "claimPatterns": ["^领取$", "^一键领取$", "^可领取$"],
+      "glowTargets": [
+        {
+          "id": "gift-20",
+          "label": "活跃20",
+          "activity": 20,
+          "roi": [0.346, 0.162, 0.38, 0.228],
+          "color": {"hsv": {"hMin": 88, "hMax": 130, "sMin": 100, "vMin": 160}},
+          "minRatio": 0.1,
+          "claimedColor": {"hsv": {"hMin": 150, "hMax": 178, "sMin": 110, "vMin": 170}},
+          "claimedMinRatio": 0.055,
+          "observeOnly": false
+        },
+        {
+          "id": "gift-40",
+          "label": "活跃40",
+          "activity": 40,
+          "roi": [0.465, 0.162, 0.499, 0.228],
+          "color": {"hsv": {"hMin": 88, "hMax": 130, "sMin": 100, "vMin": 160}},
+          "minRatio": 0.1,
+          "claimedColor": {"hsv": {"hMin": 150, "hMax": 178, "sMin": 110, "vMin": 170}},
+          "claimedMinRatio": 0.055,
+          "observeOnly": false
+        },
+        {
+          "id": "gift-60",
+          "label": "活跃60",
+          "activity": 60,
+          "roi": [0.585, 0.162, 0.619, 0.228],
+          "color": {"hsv": {"hMin": 88, "hMax": 130, "sMin": 100, "vMin": 160}},
+          "minRatio": 0.1,
+          "claimedColor": {"hsv": {"hMin": 150, "hMax": 178, "sMin": 110, "vMin": 170}},
+          "claimedMinRatio": 0.055,
+          "observeOnly": false
+        },
+        {
+          "id": "gift-80",
+          "label": "活跃80",
+          "activity": 80,
+          "roi": [0.702, 0.162, 0.736, 0.228],
+          "color": {"hsv": {"hMin": 88, "hMax": 130, "sMin": 100, "vMin": 160}},
+          "minRatio": 0.1,
+          "claimedColor": {"hsv": {"hMin": 150, "hMax": 178, "sMin": 110, "vMin": 170}},
+          "claimedMinRatio": 0.055,
+          "observeOnly": true
+        },
+        {
+          "id": "gift-100",
+          "label": "活跃100",
+          "activity": 100,
+          "roi": [0.822, 0.162, 0.856, 0.228],
+          "color": {"hsv": {"hMin": 88, "hMax": 130, "sMin": 100, "vMin": 160}},
+          "minRatio": 0.1,
+          "claimedColor": {"hsv": {"hMin": 150, "hMax": 178, "sMin": 110, "vMin": 170}},
+          "claimedMinRatio": 0.055,
+          "observeOnly": true
+        }
+      ],
+      "maxRounds": 8,
+      "settleMs": 650,
+      "activityRoi": [0.13, 0.08, 0.94, 0.3],
+      "pagePatterns": ["探索指南|活跃"]
+    },
+    "mail": {
+      "claimAreaRoi": [0.06, 0.12, 0.94, 0.985],
+      "summaryRoi": [0.06, 0.12, 0.94, 0.92],
+      "claimPatterns": ["^领取全部$", "^一键领取$"],
+      "forbiddenPatterns": ["删除", "清空"],
+      "maxRounds": 4,
+      "settleMs": 600,
+      "anchors": [{"point": {"x": 0.13, "y": 0.92, "normalized": true}, "roi": [0.04, 0.865, 0.22, 0.975]}],
+      "pagePatterns": ["邮件|信箱|附件"]
+    },
+    "activity_gifts": {
+      "claimAreaRoi": [0.14, 0.14, 0.94, 0.92],
+      "summaryRoi": [0.14, 0.14, 0.94, 0.92],
+      "claimPatterns": ["^可领取$", "^领取$", "^免费领取$"],
+      "forbiddenPatterns": ["购买礼包", "开通", "补签", "充值"],
+      "tabs": [
+        {"id": "period-gift", "label": "环期赠礼", "point": {"x": 0.1, "y": 0.26, "normalized": true}},
+        {"id": "market-blessing", "label": "集市分福", "point": {"x": 0.1, "y": 0.38, "normalized": true}}
+      ],
+      "maxRounds": 8,
+      "settleMs": 650,
+      "pagePatterns": ["环期赠礼|集市分福"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0.0, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.82, "y": 0.955, "width": 0.18, "height": 0.045}
+        ]
+      }
+    ],
+    "strict": true,
+    "sceneRegions": {
+      "cloud-home": [{"normalized": true, "x": 0, "y": 0, "width": 1, "height": 0.38}],
+      "cloud-sidebar": [
+        {"normalized": true, "x": 0, "y": 0, "width": 0.55, "height": 1},
+        {"normalized": true, "x": 0.55, "y": 0, "width": 0.45, "height": 0.38}
+      ]
+    }
+  },
+  "calibrationPending": ["gift-80", "gift-100", "hours-highlight", "combat-hsv"],
+  "utcOffsetMinutes": 480,
+  "navigationPackage": "cloud-yihuan-daily-ui"
+}

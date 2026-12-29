@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "id": "endfield-pc-combat",
+  "gameId": "endfield",
+  "platform": "windows-vd",
+  "description": "本机 Windows 终末地原生战斗配置（归一化坐标，适配 1280x800 与 1920x1080；所有实机模板待后续采帧微调）",
+  "teamSize": 4,
+  "roles": ["MainDps", "SubDps", "SubDps", "Healer"],
+  "enterStrictFrames": 2,
+  "exitGraceMs": 1500,
+  "retargetSettleMs": 300,
+  "switchCooldownMs": 1000,
+  "pollIntervalMs": 60,
+  "ultForceWindowMs": 3000,
+  "autoLock": true,
+  "strategy": "rotation-dsl",
+  "inputProfile": {
+    "attackButton": "left",
+    "attackDownTimeMs": 35,
+    "attackIntervalMs": 90,
+    "skillKeys": ["1", "2", "3", "4"],
+    "ultKeys": ["1", "2", "3", "4"],
+    "ultMode": "hold",
+    "ultHoldMs": 550,
+    "linkKey": "e",
+    "recommendKey": "e",
+    "switchKeys": ["1", "2", "3", "4"],
+    "dodgeKey": "lshift",
+    "lockKey": "mouse_middle",
+    "forwardKey": "w",
+    "approachDurationMs": 380
+  },
+  "strategyConfig": {
+    "skillSequence": [0, 1, 2, 3],
+    "rotationRules": [
+      {
+        "id": "priority-link",
+        "when": "linkReady == true",
+        "action": "combat.link",
+        "cooldownMs": 300
+      },
+      {
+        "id": "priority-recommend",
+        "when": "recommendReady == true",
+        "action": "combat.recommend",
+        "cooldownMs": 350
+      },
+      {
+        "id": "priority-ult",
+        "when": "anyUltReady == true",
+        "action": "combat.ult_ready_any",
+        "cooldownMs": 800
+      },
+      {
+        "id": "recover-too-far",
+        "when": "tooFar == true",
+        "action": { "type": "combat.approach", "durationMs": 450 },
+        "cooldownMs": 600
+      },
+      {
+        "id": "cycle-skill-when-bar-ready",
+        "when": "skillBar >= 1.0",
+        "action": "combat.cycle_skill",
+        "cooldownMs": 450
+      },
+      {
+        "id": "normal-attack-fill",
+        "when": "always",
+        "action": { "type": "combat.normal_attack", "count": 2 }
+      }
+    ]
+  },
+  "sensors": {
+    "skillBar": {
+      "fullRatioThreshold": 0.65,
+      "fullColor": { "hsv": { "hMin": 16, "hMax": 36, "sMin": 110, "vMin": 180 } },
+      "partialColor": { "hsv": { "hMin": 16, "hMax": 42, "sMin": 90, "vMin": 150 } },
+      "segments": [
+        [0.4177, 0.9065, 0.4677, 0.9120],
+        [0.4750, 0.9065, 0.5242, 0.9120],
+        [0.5320, 0.9065, 0.5810, 0.9120]
+      ]
+    },
+    "enemyHp": {
+      "roi": [0.10, 0.04, 0.90, 0.78],
+      "color": { "rgb": { "rMin": 185, "gMax": 75, "bMax": 75 } },
+      "minWidthNorm": 0.025,
+      "maxWidthNorm": 0.30,
+      "minHeightNorm": 0.003,
+      "maxHeightNorm": 0.022
+    },
+    "targetLock": {
+      "roi": [0.42, 0.20, 0.58, 0.68],
+      "color": { "hsv": { "hMin": 18, "hMax": 34, "sMin": 140, "vMin": 190 } },
+      "minRatio": 0.004
+    },
+    "slotArrows": {
+      "color": { "rgb": { "rMin": 210, "gMin": 210, "bMin": 160 } },
+      "minRatio": 0.12,
+      "slots": [
+        [0.036, 0.825, 0.048, 0.850],
+        [0.097, 0.825, 0.109, 0.850],
+        [0.158, 0.825, 0.170, 0.850],
+        [0.219, 0.825, 0.231, 0.850]
+      ]
+    },
+    "ults": [
+      { "roi": [0.025, 0.860, 0.060, 0.915], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.18 },
+      { "roi": [0.086, 0.860, 0.121, 0.915], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.18 },
+      { "roi": [0.147, 0.860, 0.182, 0.915], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.18 },
+      { "roi": [0.208, 0.860, 0.243, 0.915], "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 140, "vMin": 190 } }, "minRatio": 0.18 }
+    ],
+    "linkSkill": {
+      "roi": [0.76, 0.64, 0.84, 0.74],
+      "color": { "hsv": { "hMin": 18, "hMax": 38, "sMin": 150, "vMin": 200 } },
+      "minRatio": 0.20
+    },
+    "recommendSkill": {
+      "roi": [0.84, 0.64, 0.92, 0.74],
+      "color": { "hsv": { "hMin": 80, "hMax": 110, "sMin": 120, "vMin": 180 } },
+      "minRatio": 0.20
+    },
+    "tooFarBanner": {
+      "roi": [0.4703, 0.1593, 0.5266, 0.1815],
+      "whiteThreshold": 185,
+      "widthRatioRange": [0.75, 1.0],
+      "heightRatioRange": [0.45, 0.98],
+      "fillRatioRange": [0.12, 0.42]
+    },
+    "settlementOcr": {
+      "roi": [0.30, 0.12, 0.70, 0.35],
+      "patterns": ["作战成功", "挑战成功", "结算", "领取奖励"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "width": 1280,
+        "height": 800,
+        "regions": [
+          {"x": 0, "y": 768, "width": 221, "height": 32},
+          { "x": 1135, "y": 772, "width": 140, "height": 24 }
+        ]
+      },
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0, "y": 0.96, "width": 0.18, "height": 0.04},
+          { "normalized": true, "x": 0.885, "y": 0.962, "width": 0.112, "height": 0.035 }
+        ]
+      }
+    ]
+  }
+}

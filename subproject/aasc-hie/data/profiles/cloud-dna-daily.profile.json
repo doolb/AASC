@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "id": "cloud-dna-daily",
+  "gameId": "dna",
+  "platform": "android-adb",
+  "packageName": "com.sec.android.app.sbrowser",
+  "cloudUrl": "https://dna.yingxiong.com/cloudgame/",
+  "description": "云·二重螺旋（三星浏览器云游）每日领奖中层适配配置（水仙平原出勤/备忘手记/吟游诗集免费档/漫游巡礼/回归签到/邮件；浏览器场景不做移动战斗，仅退出回启动页不强杀浏览器）",
+  "session": {
+    "maxChecks": 12,
+    "queuePollMs": 25000,
+    "loadingPollMs": 4000,
+    "wakeSettleMs": 1200,
+    "scanRoi": [0.05, 0.05, 0.95, 0.95],
+    "knownPopups": [
+      {
+        "id": "browser-daily-15min",
+        "patterns": ["每日赠送15分钟", "登录赠"],
+        "dismissPoint": {"x": 0.5, "y": 0.8, "normalized": true}
+      }
+    ],
+    "requireExplicitReady": true,
+    "readyPatterns": ["水仙平原|备忘手记|吟游诗集"]
+  },
+  "shutdown": {
+    "mode": "cloud-exit",
+    "settleMs": 1500,
+    "verifyRoi": [0, 0, 1, 1],
+    "verifyPatterns": ["开始游戏|立即游戏|马上游玩|游玩历史"],
+    "afterExit": "preserve",
+    "steps": [
+      {
+        "patterns": ["^云菜单$|^云游戏浮标$"],
+        "point": {"x": 0.018, "y": 0.16, "normalized": true},
+        "roi": [0, 0.105, 0.108, 0.215]
+      },
+      {
+        "patterns": ["^退出游戏$"],
+        "point": {"x": 0.33, "y": 0.15, "normalized": true},
+        "roi": [0.24, 0.095, 0.42, 0.205]
+      },
+      {
+        "patterns": ["^返回$|^确认返回$|^确定$"],
+        "requiredPatterns": ["退出|返回"],
+        "point": {"x": 0.41, "y": 0.58, "normalized": true},
+        "roi": [0.32, 0.525, 0.5, 0.635]
+      }
+    ],
+    "balancePattern": "免费时长|剩余时长|免费",
+    "stableReads": 2,
+    "maxBalanceChecks": 6
+  },
+  "rewardModules": {
+    "attendance": {
+      "claimAreaRoi": [0.1, 0.14, 0.92, 0.92],
+      "summaryRoi": [0.1, 0.14, 0.92, 0.92],
+      "claimPatterns": ["^领取$", "^可领取$", "^出勤领取$"],
+      "maxRounds": 6,
+      "settleMs": 650,
+      "pagePatterns": ["出勤|水仙平原"]
+    },
+    "memo_notes": {
+      "claimAreaRoi": [0.1, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.1, 0.1, 0.94, 0.28],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$", "^全部领取$"],
+      "maxRounds": 8,
+      "settleMs": 650,
+      "anchors": [{"point": {"x": 0.59, "y": 0.82, "normalized": true}, "roi": [0.5, 0.765, 0.68, 0.875]}],
+      "pagePatterns": ["备忘手记|手记"]
+    },
+    "bard_pass_free": {
+      "claimAreaRoi": [0.1, 0.16, 0.94, 0.92],
+      "summaryRoi": [0.1, 0.16, 0.94, 0.92],
+      "claimPatterns": ["^一键领取$", "^领取$", "^全部领取$"],
+      "forbiddenPatterns": ["解锁高级", "购买等级", "充值"],
+      "maxRounds": 4,
+      "settleMs": 650,
+      "anchors": [{"point": {"x": 0.54, "y": 0.88, "normalized": true}, "roi": [0.45, 0.825, 0.63, 0.935]}],
+      "pagePatterns": ["吟游诗集|免费档"],
+      "freeOnly": true
+    },
+    "activity_events": {
+      "claimAreaRoi": [0.12, 0.14, 0.94, 0.92],
+      "summaryRoi": [0.12, 0.14, 0.94, 0.92],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$"],
+      "forbiddenPatterns": ["购买", "充值", "补签"],
+      "tabs": [
+        {"id": "roaming-tour", "label": "漫游巡礼", "point": {"x": 0.1, "y": 0.24, "normalized": true}},
+        {"id": "return-signin", "label": "回归签到", "point": {"x": 0.82, "y": 0.8, "normalized": true}}
+      ],
+      "maxRounds": 10,
+      "settleMs": 650,
+      "cardPatterns": ["今日可领", "点击领取", "今日签到"],
+      "cardAreaRoi": [0.12, 0.25, 0.91, 0.79],
+      "pagePatterns": ["漫游巡礼|回归签到"]
+    },
+    "mail": {
+      "claimAreaRoi": [0.06, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.06, 0.12, 0.94, 0.92],
+      "claimPatterns": ["^全部领取$", "^一键领取$"],
+      "forbiddenPatterns": ["删除"],
+      "maxRounds": 4,
+      "settleMs": 600,
+      "anchors": [{"point": {"x": 0.2, "y": 0.81, "normalized": true}, "roi": [0.11, 0.755, 0.29, 0.865]}],
+      "pagePatterns": ["邮件|信箱|附件"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0.0, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.82, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.355, "y": 0.944, "width": 0.29, "height": 0.056},
+          {"normalized": true, "x": 0.115, "y": 0.09, "width": 0.26, "height": 0.13}
+        ]
+      }
+    ],
+    "strict": true,
+    "sceneRegions": {
+      "cloud-home": [{"normalized": true, "x": 0, "y": 0, "width": 1, "height": 0.38}],
+      "cloud-sidebar": [
+        {"normalized": true, "x": 0, "y": 0, "width": 0.55, "height": 1},
+        {"normalized": true, "x": 0.55, "y": 0, "width": 0.45, "height": 0.38}
+      ]
+    }
+  },
+  "calibrationPending": ["floating-icon", "roaming-card", "return-card"],
+  "utcOffsetMinutes": 480
+}

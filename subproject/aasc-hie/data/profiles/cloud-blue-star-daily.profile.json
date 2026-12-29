@@ -1,0 +1,207 @@
+{
+  "schemaVersion": 1,
+  "id": "cloud-blue-star-daily",
+  "gameId": "blue-star",
+  "platform": "android-adb",
+  "packageName": "com.manjuu.promilia.cloud",
+  "description": "官方《云·蓝色星原》日常养成中层适配配置（兰香子、所装备灵子来者何人、奇波苗鸡各升一级）",
+  "lists": {
+    "character": {
+      "mode": "vertical-list",
+      "viewportRoi": [0.03, 0.055, 0.17, 0.94],
+      "itemCenterX": 0.1,
+      "rowSpacing": 0.114,
+      "maxSteps": 0,
+      "scrollCalibrated": false
+    },
+    "kibo": {
+      "mode": "grid",
+      "columns": 6,
+      "firstRowY": 0.15,
+      "viewportRoi": [0.035, 0.075, 0.64, 0.9],
+      "maxSteps": 0,
+      "scrollCalibrated": false
+    }
+  },
+  "details": {
+    "character": {
+      "settleMs": 600,
+      "nameRoi": [0.63, 0.17, 0.91, 0.27],
+      "levelRoi": [0.675, 0.2875, 0.905, 0.3725],
+      "closePoint": {"x": 0.914, "y": 0.05, "normalized": true},
+      "incrementOperation": "level_up",
+      "splitView": true,
+      "extraFields": [{"id": "equippedLingzi", "roi": [0.65, 0.34, 0.94, 0.46]}]
+    },
+    "lingzi": {
+      "settleMs": 600,
+      "nameRoi": [0.67, 0.14, 0.95, 0.24],
+      "levelRoi": [0.685, 0.2075, 0.915, 0.2925],
+      "closePoint": {"x": 0.914, "y": 0.05, "normalized": true},
+      "incrementOperation": "lingzi_level_up",
+      "splitView": false,
+      "extraFields": [{"id": "owner", "roi": [0.63, 0.25, 0.995, 0.38]}]
+    },
+    "kibo": {
+      "settleMs": 600,
+      "nameRoi": [0.55, 0.12, 0.83, 0.22],
+      "levelRoi": [0.585, 0.1975, 0.815, 0.2825],
+      "closePoint": {"x": 0.914, "y": 0.05, "normalized": true},
+      "incrementOperation": "kibo_feed",
+      "splitView": true
+    }
+  },
+  "equippedTransitions": {
+    "lingzi": {
+      "entryPoint": {"x": 0.77, "y": 0.39, "normalized": true},
+      "ownerField": "equippedLingzi",
+      "incrementOperation": "lingzi_level_up"
+    }
+  },
+  "increments": {
+    "level_up": {
+      "valueMode": "level",
+      "exactDelta": 1,
+      "previewValueRoi": [0.625, 0.1475, 0.915, 0.2725],
+      "resultVerifyRoi": [0.625, 0.1475, 0.915, 0.2725],
+      "costRoi": [0.48, 0.32, 0.995, 0.88],
+      "cost": {"materialPattern": "普通星脉结晶", "currencyPattern": "银币"},
+      "panelPatterns": ["角色升级|等级提升|升级"],
+      "confirmPatterns": ["^(?:升级|确认)$"],
+      "forbiddenPatterns": ["突破", "进阶", "一键填充", "消耗其他", "购买", "潜能果", "源脉"],
+      "maxAdjustClicks": 12,
+      "entryPoint": {"x": 0.875, "y": 0.33, "normalized": true},
+      "materialSelection": true,
+      "locateConfirm": true,
+      "confirmRoi": [0.46, 0.835, 1, 0.999]
+    },
+    "lingzi_level_up": {
+      "entryPatterns": ["^灵子强化$|^前往强化$"],
+      "valueMode": "level",
+      "exactDelta": 1,
+      "previewValueRoi": [0.655, 0.1275, 0.945, 0.2525],
+      "resultVerifyRoi": [0.655, 0.1275, 0.945, 0.2525],
+      "costRoi": [0.48, 0.32, 0.995, 0.88],
+      "cost": {"materialPattern": "普通星脉结晶", "currencyPattern": "银币"},
+      "panelPatterns": ["灵子强化|强化"],
+      "confirmPatterns": ["^(?:强化|确认)$"],
+      "forbiddenPatterns": ["突破", "进阶", "一键填充", "消耗其他", "购买", "潜能果", "源脉"],
+      "maxAdjustClicks": 12,
+      "materialSelection": true,
+      "blockedPanelPatterns": ["材料说明|道具详情|物品详情"],
+      "selectionPatterns": ["选择材料|选材"],
+      "locateConfirm": true,
+      "confirmRoi": [0.46, 0.875, 1, 0.999]
+    },
+    "kibo_feed": {
+      "entryPatterns": ["^前往喂食$|^奇波喂食$"],
+      "valueMode": "level",
+      "exactDelta": 1,
+      "previewValueRoi": [0.485, 0.0975, 0.775, 0.2225],
+      "resultVerifyRoi": [0.485, 0.0975, 0.775, 0.2225],
+      "costRoi": [0.48, 0.32, 0.995, 0.88],
+      "cost": {"materialPattern": "淡味星语果"},
+      "panelPatterns": ["喂食"],
+      "confirmPatterns": ["^(?:喂食|确认)$"],
+      "forbiddenPatterns": ["突破", "进阶", "一键填充", "消耗其他", "购买", "潜能果", "源脉"],
+      "maxAdjustClicks": 12,
+      "materialSelection": true,
+      "locateConfirm": true,
+      "confirmRoi": [0.46, 0.875, 1, 0.999]
+    }
+  },
+  "session": {
+    "maxChecks": 12,
+    "queuePollMs": 25000,
+    "loadingPollMs": 4000,
+    "wakeSettleMs": 1200,
+    "scanRoi": [0.05, 0.05, 0.95, 0.95],
+    "requireExplicitReady": true,
+    "readyPatterns": ["星识|连结力|日活跃|星临"]
+  },
+  "shutdown": {
+    "mode": "cloud-exit",
+    "userId": 0,
+    "retries": 2,
+    "delayMs": 3000,
+    "afterExit": "adb-force-stop",
+    "steps": [
+      {"patterns": ["^退出游戏$|^结束串流$"]},
+      {
+        "patterns": ["^确定$|^确认$|^结束串流并关闭云游戏$"],
+        "requiredPatterns": ["结束串流并关闭云游戏"],
+        "point": {"x": 0.58, "y": 0.63, "normalized": true},
+        "roi": [0.49, 0.575, 0.67, 0.685]
+      }
+    ],
+    "verifyRoi": [0, 0, 1, 1],
+    "verifyPatterns": ["开始游戏|立即游戏|马上游玩|游玩历史"],
+    "balancePattern": "免费时长|剩余时长|免费",
+    "stableReads": 2,
+    "maxBalanceChecks": 6,
+    "settleMs": 1500
+  },
+  "rewardModules": {
+    "daily_tasks": {
+      "claimAreaRoi": [0.08, 0.12, 0.98, 0.96],
+      "summaryRoi": [0.15, 0.82, 0.97, 0.98],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$"],
+      "maxRounds": 8,
+      "settleMs": 600,
+      "activityRoi": [0.16, 0.83, 0.36, 0.95],
+      "giftColumnRoi": [0.29, 0.82, 0.975, 0.96],
+      "pagePatterns": ["日常|活跃"]
+    },
+    "signin": {
+      "claimAreaRoi": [0.1, 0.14, 0.92, 0.92],
+      "summaryRoi": [0.1, 0.14, 0.92, 0.92],
+      "claimPatterns": ["^签到$", "^领取$", "^可领取$"],
+      "forbiddenPatterns": ["补签", "购买"],
+      "maxRounds": 4,
+      "settleMs": 600,
+      "pagePatterns": ["签到|登录奖励"]
+    },
+    "mail": {
+      "claimAreaRoi": [0.06, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.06, 0.12, 0.94, 0.92],
+      "claimPatterns": ["^一键领取$", "^全部领取$"],
+      "forbiddenPatterns": ["删除"],
+      "maxRounds": 4,
+      "settleMs": 600,
+      "anchors": [{"point": {"x": 0.37, "y": 0.83, "normalized": true}, "roi": [0.28, 0.775, 0.46, 0.885]}],
+      "pagePatterns": ["邮件|信箱|附件"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0.0, "y": 0.955, "width": 0.24, "height": 0.045},
+          {"normalized": true, "x": 0.84, "y": 0.955, "width": 0.16, "height": 0.045}
+        ]
+      }
+    ],
+    "strict": true,
+    "sceneRegions": {
+      "cloud-home": [{"normalized": true, "x": 0, "y": 0, "width": 1, "height": 0.38}],
+      "cloud-sidebar": [
+        {"normalized": true, "x": 0, "y": 0, "width": 0.55, "height": 1},
+        {"normalized": true, "x": 0.55, "y": 0, "width": 0.45, "height": 0.38}
+      ]
+    }
+  },
+  "dailyTargets": {"character": "兰香子", "lingzi": "来者何人", "kibo": "苗鸡"},
+  "calibrationPending": [
+    "character-scroll",
+    "kibo-scroll",
+    "avatar-templates",
+    "lingzi-entry",
+    "kibo-entry",
+    "lingzi-selection",
+    "chest-icons",
+    "combat-hsv"
+  ],
+  "utcOffsetMinutes": 480,
+  "navigationPackage": "netease-cloud-blue-star-daily"
+}

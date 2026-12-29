@@ -19,10 +19,16 @@
 
 ```navigation-json
 {
+  "dailyProfileId": "cloud-infinity-nikki-daily",
   "operationalKnowledge": {
-    "updatedAt": "2026-12-11",
+    "updatedAt": "2026-12-29",
     "source": "2026-12-07至12-11 Windows人工实测；历史结果不代表今日完成",
     "items": [
+      {
+        "id": "mobile-quick-challenge",
+        "evidence": "实测",
+        "description": "网易云手游官服，爆裂挑战核对四次合计 160 能量。委托需核对 20 小时、费用、队列和倒计时。按钮坐标和脱敏区使用手机日常配置。"
+      },
       {
         "id": "wishes",
         "evidence": "Windows人工实测",

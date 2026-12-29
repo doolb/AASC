@@ -8,6 +8,7 @@ import { NavMeshBuilder, NavMeshStore } from './computation/navigation/index.js'
 import { createNavigationHttpService } from './server/navigation-http-service.js';
 import { AdbClient } from './execution/adb-client.js';
 import { OcrClient } from './recognition/ocr-client.js';
+import { ProfileRegistry } from './runtime/profile-registry.js';
 import { NeteaseCloudAdTime } from './runtime/netease-cloud-ad-time.js';
 
 const valueAfter = (argv, index) => {
@@ -42,11 +43,19 @@ export const parseCliArgs = (argv = []) => {
 export const runCli = async (argv = process.argv.slice(2), dependencies = {}) => {
   const options = parseCliArgs(argv);
   const noDependencies = Object.keys(dependencies).length === 0;
+  if (['daily-check', 'daily-replay'].includes(options.command)) {
+    if (options.enableExecution || options.serial || options.ocrUrl) throw new Error('daily-offline-only');
+    const { checkDailyProfiles, replayDaily } = await import('./recognition/daily-calibration.js');
+    if (options.command === 'daily-check') return checkDailyProfiles();
+    if (!options.file) throw new Error('daily-replay requires --file <evidence-directory>');
+    return replayDaily(options.file);
+  }
   if (options.command === 'netease-ad-time') {
     if (!options.serial && !dependencies.adb) throw new Error('--serial is required');
     const adb = dependencies.adb ?? new AdbClient({ serial: options.serial });
     const ocr = dependencies.ocr ?? new OcrClient({ baseUrl: options.ocrUrl });
-    return new NeteaseCloudAdTime({ adb, ocr, dryRun: options.dryRun, maxRewards: options.maxRewards }).run();
+    const profile = (await ProfileRegistry.load()).resolve({ profileId: 'netease-cloud-ad-time' });
+    return new NeteaseCloudAdTime({ adb, ocr, profile, dryRun: options.dryRun, maxRewards: options.maxRewards }).run();
   }
   if (Object.keys(dependencies).length === 0 && ['nav-serve'].includes(options.command)
     || Object.keys(dependencies).length === 0 && options.command === 'nav-chain' && !options.file
@@ -111,5 +120,13 @@ export const runCli = async (argv = process.argv.slice(2), dependencies = {}) =>
 };
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  runCli().then((value) => { if (value?.server) console.log(`AASC-HIE server listening on ${value.server.address().port}`); else console.log(JSON.stringify(value)); }).catch((error) => { console.error(error.message); process.exitCode = 1; });
+  try {
+    const value = await runCli();
+    if (value?.server) console.log('AASC-HIE server listening on ' + value.server.address().port);
+    else console.log(JSON.stringify(value));
+    if (value?.status === 'invalid') process.exitCode = 1;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

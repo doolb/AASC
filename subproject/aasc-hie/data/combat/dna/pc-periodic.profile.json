@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "dna-pc-periodic-combat",
+  "gameId": "dna",
+  "platform": "windows-vd",
+  "description": "二重螺旋 PC 端委托挂机战斗配置（VirtualDesktop.Server v2 + periodic-skill 定时释放技能策略；与浏览器无移动控制场景解耦）",
+  "teamSize": 1,
+  "roles": ["MainDps"],
+  "enterStrictFrames": 2,
+  "exitGraceMs": 2000,
+  "retargetSettleMs": 400,
+  "pollIntervalMs": 120,
+  "autoLock": false,
+  "strategy": "periodic-skill",
+  "inputProfile": {
+    "attackButton": "left",
+    "attackDownTimeMs": 35,
+    "attackIntervalMs": 100,
+    "skillKeys": ["e"],
+    "defaultSkillKey": "e",
+    "ultKeys": ["q"],
+    "defaultUltKey": "q",
+    "ultMode": "tap",
+    "dodgeKey": "lshift",
+    "forwardKey": "w"
+  },
+  "strategyConfig": {
+    "primaryAction": "combat.skill",
+    "fallbackAction": "combat.normal_attack",
+    "intervalMs": 500
+  },
+  "sensors": {
+    "enemyHp": {
+      "roi": [0.10, 0.04, 0.90, 0.78],
+      "color": { "rgb": { "rMin": 185, "gMax": 75, "bMax": 75 } },
+      "minWidthNorm": 0.025,
+      "maxWidthNorm": 0.32,
+      "minHeightNorm": 0.003,
+      "maxHeightNorm": 0.024
+    },
+    "settlementOcr": {
+      "roi": [0.25, 0.12, 0.75, 0.40],
+      "patterns": ["委托完成", "挑战成功", "结算", "再次挑战"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          { "normalized": true, "x": 0.0, "y": 0.955, "width": 0.18, "height": 0.045 },
+          { "normalized": true, "x": 0.82, "y": 0.955, "width": 0.18, "height": 0.045 }
+        ]
+      }
+    ]
+  }
+}

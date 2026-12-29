@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
+import { dailyExportPolicy, evidenceFields } from './daily-evidence.js';
 import { decodeCapturedImage } from './image-decoder.js';
 
 const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
@@ -12,11 +13,28 @@ const validRegion = (region, frameSize) => Boolean(region)
   && region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0
   && region.x + region.width <= frameSize.width && region.y + region.height <= frameSize.height;
 
+/** 将像素或归一化 [0..1] 脱敏区域解析为合法的像素矩形。 */
+const resolveRedactionRegion = (region, frameSize) => {
+  if (!region || typeof region !== 'object') return null;
+  if (region.normalized === true) {
+    if (![region.x, region.y, region.width, region.height].every(Number.isFinite)) return null;
+    if (region.x < 0 || region.y < 0 || region.width <= 0 || region.height <= 0) return null;
+    const x = Math.floor(region.x * frameSize.width);
+    const y = Math.floor(region.y * frameSize.height);
+    const width = Math.min(frameSize.width, Math.ceil((region.x + region.width) * frameSize.width)) - x;
+    const height = Math.min(frameSize.height, Math.ceil((region.y + region.height) * frameSize.height)) - y;
+    const resolved = { x, y, width, height };
+    return validRegion(resolved, frameSize) ? resolved : null;
+  }
+  return validRegion(region, frameSize) ? region : null;
+};
+
 /**
  * 在解码产生的独立像素缓冲区上脱敏。undefined 表示调用方未配置脱敏，
  * null 表示调用方要求脱敏但没有可用配置，两种情况按不同规则处理。
  */
-export const prepareScreenshot = (frameBuffer, policy) => {
+export const prepareScreenshot = (frameBuffer, policy, scene) => {
+  if (policy?.strict) policy = dailyExportPolicy(policy, scene);
   let image;
   try {
     image = decodeCapturedImage(frameBuffer);
@@ -29,13 +47,20 @@ export const prepareScreenshot = (frameBuffer, policy) => {
 
   const profiles = policy?.profiles;
   if (!Array.isArray(profiles)) return { status: 'withheld', reason: 'redaction-profile-missing', frameSize };
-  const candidates = profiles.filter((profile) => profile?.width === image.width && profile.height === image.height);
+  const exact = profiles.filter((profile) => profile?.width === image.width && profile.height === image.height);
+  const candidates = exact.length
+    ? exact
+    : profiles.filter((profile) => profile?.resolutionAgnostic === true);
   if (candidates.length !== 1) {
     return { status: 'withheld', reason: candidates.length ? 'redaction-profile-ambiguous' : 'redaction-profile-missing', frameSize };
   }
 
-  const { regions } = candidates[0];
-  if (!Array.isArray(regions) || !regions.length || !regions.every((region) => validRegion(region, frameSize))) {
+  const rawRegions = candidates[0].regions;
+  if (!Array.isArray(rawRegions) || !rawRegions.length) {
+    return { status: 'withheld', reason: 'invalid-redaction-region', frameSize };
+  }
+  const regions = rawRegions.map((region) => resolveRedactionRegion(region, frameSize));
+  if (regions.some((region) => !region)) {
     return { status: 'withheld', reason: 'invalid-redaction-region', frameSize };
   }
   for (const { x, y, width, height } of regions) {
@@ -75,6 +100,11 @@ const renderOverlay = (buffer, frameSize, regions) => {
 export async function writeReplayEvidence(outputRoot, {
   screenshot, sourceSha256, navigationPackage, observation, overlayRegions,
 }) {
+  if (navigationPackage?.dailyProfileId) {
+    observation = evidenceFields(observation);
+    overlayRegions = overlayRegions?.map((item, i) => ({ ...evidenceFields(item), label: 'marker-' + i }));
+    if (screenshot.status !== 'redacted') screenshot = { status: 'withheld', reason: 'daily-mask-unavailable' };
+  }
   const root = resolve(outputRoot);
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(join(root, 'observe-'));

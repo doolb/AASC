@@ -1,3 +1,5 @@
+import { isReadOnly, withInputMode } from '../execution/input-guard.js';
+import { matchesAny, unsafeScreen } from './daily-vision.js';
 import { PNG } from 'pngjs';
 
 const APP = 'com.netease.android.cloudgame';
@@ -33,25 +35,48 @@ const minuteBalance = (entries) => {
 };
 
 /** 以明确证据区分状态；不将第三方广告文字作为网易到账证明。 */
-export function classifyAdScreen(entries, foreground, phase = 'entry') {
+export function classifyAdScreen(entries, foreground, phase = 'entry', controls = {}, size) {
+  const inside = (item, roi) => {
+    if (!roi || !size) return false;
+    const { x, y } = center(item);
+    return x / size.width >= roi[0] && x / size.width <= roi[2] && y / size.height >= roi[1] && y / size.height <= roi[3];
+  };
   if (INSTALLERS.has(foreground)) return { state: 'installer', target: locate(entries, /^取消$/) };
   if (STORES.has(foreground)) return { state: 'store' };
   if (foreground !== APP) return { state: 'unknown-package' };
   if (locate(entries, /运行\s*\d{1,2}:\d{2}/) && locate(entries, /^继续玩$/)) return { state: 'game-running' };
+  if (entries.some((e) => unsafeScreen.test(e.text))) return { state: 'auth-required' };
   const exhausted = locate(entries, /今日次数已用完/);
   const reward = amount(entries);
+  if (locate(entries, /未观看完成|无法获得奖励/) || entries.some((e) => matchesAny(e.text, controls.failedPatterns))) {
+    return { state: 'failed' };
+  }
+  // 仅在网易结果层上出现已识别的插入广告时允许关闭。下方素材按钮无论如何都不作为候选。
+  const resultPage = exhausted || (locate(entries, /恭喜你成功抽中/) && reward !== null);
+  const overlay = locate(entries, /广告|推广/) && locate(entries, /^[xX×✕]$/);
+  if (resultPage && overlay && controls.resultCloseRoi) {
+    const close = entries.filter((e) => /^[xX×✕]$/.test(e.text) && inside(e, controls.resultCloseRoi));
+    // 同一控件在节点树和 OCR 中各出现一次时合并。不能合并同一来源的两个候选。
+    const duplicate = close.length === 2 && new Set(close.map((e) => e.source)).size === 2
+      && close.every((e) => ['ui', 'ocr'].includes(e.source))
+      && Math.abs(center(close[0]).x - center(close[1]).x) <= size.width * .012
+      && Math.abs(center(close[0]).y - center(close[1]).y) <= size.height * .012;
+    return { state: 'result-overlay', target: close.length === 1 || duplicate ? close[0] : null };
+  }
   if (exhausted) return { state: 'exhausted', reward };
-  if (locate(entries, /未观看完成|无法获得奖励/)) return { state: 'failed' };
   if (locate(entries, /恭喜你成功抽中/) && reward !== null) return { state: 'reward', reward, target: locate(entries, /继续观看/) };
   if (locate(entries, /奖励已领取|提前获得奖励|已完成浏览\s*\d+\s*秒/)) {
-    const exit = locate(entries, /跳过|^关闭$|^×$|^✕$/);
+    const exit = entries.find((e) => /跳过|^关闭$|^×$|^✕$/.test(e.text)
+      && (e.region === 'ad-bottom' && e.text === '关闭' || controls.rewardSkipRois?.some((roi) => inside(e, roi))
+        || (!controls.rewardSkipRois && e.region === 'ad-top')));
     const offset = exit?.text.indexOf('跳过') ?? -1;
     const target = offset > 0 ? { ...exit, x1: exit.x1 + (exit.x2 - exit.x1) * offset / exit.text.length } : exit;
     return { state: 'ad-complete', target };
   }
   if (locate(entries, /确定要退出|确认.*退出/)) return { state: 'exit-prompt', target: locate(entries, /去领取奖励|继续观看/) };
   if (locate(entries, /去浏览\s*\d+\s*秒|去体验\s*\d+\s*秒|更快拿奖/)) return { state: 'browse-prompt', target: locate(entries, /我要加速|我要更快拿奖/) };
-  if (locate(entries, /奖励将于|秒后发放|(?:\d+\s*)?(?:s|秒)\s*内必得奖励/i)) return { state: 'countdown' };
+  const timer = locate(entries, /奖励将于|秒后发放|(?:\d+\s*)?(?:s|秒)\s*内必得奖励/i);
+  if (timer) return { state: 'countdown', seconds: Number(timer.text.match(/\d+/g)?.at(-1) ?? -1) };
   if (phase === 'ad-watching') {
     const close = entries.find((item) => item.region === 'ad-bottom' && /^关闭$/.test(item.text.trim()));
     if (close) return { state: 'ad-close', target: close };
@@ -105,9 +130,11 @@ export async function recognizeRegions(image, ocr, phase, enough = () => false) 
 }
 
 export class NeteaseCloudAdTime {
-  constructor({ adb, ocr, dryRun = true, maxRewards = 50, timeoutMs = 600000, sleep = wait, now = Date.now } = {}) {
+  constructor({ adb, ocr, profile, dryRun = true, maxRewards = 50, timeoutMs = 600000, sleep = wait, now = Date.now } = {}) {
     if (!adb || !ocr) throw new Error('ADB and OCR clients are required');
     if (!Number.isInteger(maxRewards) || maxRewards < 1 || maxRewards > 50) throw new Error('maxRewards must be an integer from 1 to 50');
+    this.controls = profile?.adControls ?? {};
+    this.session = profile?.session ?? {};
     this.adb = adb; this.ocr = ocr; this.dryRun = dryRun; this.maxRewards = maxRewards;
     this.timeoutMs = timeoutMs; this.sleep = sleep; this.now = now;
   }
@@ -124,99 +151,182 @@ export class NeteaseCloudAdTime {
     }
     if (foreground === APP && phase === 'startup' && entries.length === 0) return { state: 'loading' };
     const effectivePhase = phase === 'startup' ? 'entry' : phase;
-    let state = classifyAdScreen(entries, foreground, effectivePhase);
-    const incomplete = (value) => value.state === 'unknown' || (['installer', 'exit-prompt', 'browse-prompt', 'ad-complete', 'navigation', 'mine', 'refresh-welfare', 'refresh-mine'].includes(value.state) && !value.target) || (value.state === 'reward' && !value.target) || (['mine', 'refreshed'].includes(value.state) && value.balance === null);
+    const classify = (items, size) => {
+      if (foreground === APP && items.some((item) => matchesAny(item.text, this.session.runningGamePatterns))) {
+        return { state: 'game-running' };
+      }
+      return classifyAdScreen(items, foreground, effectivePhase, this.controls, size);
+    };
+    let state = classify(entries);
+    const incomplete = (value) => value.state === 'unknown' || (['result-overlay', 'installer', 'exit-prompt', 'browse-prompt', 'ad-complete', 'navigation', 'mine', 'refresh-welfare', 'refresh-mine'].includes(value.state) && !value.target) || (value.state === 'reward' && !value.target) || (['mine', 'refreshed'].includes(value.state) && value.balance === null);
     if (incomplete(state)) {
       const image = await this.adb.screenshot();
-      const visual = await recognizeRegions(image, this.ocr, effectivePhase, (items) => !incomplete(classifyAdScreen([...entries, ...items], foreground, effectivePhase)));
+      const size = { width: image.readUInt32BE(16), height: image.readUInt32BE(20) };
+      const visual = await recognizeRegions(image, this.ocr, effectivePhase, (items) => !incomplete(classify([...entries, ...items], size)));
       const combined = [...entries, ...visual];
-      state = classifyAdScreen(combined, foreground, effectivePhase);
+      state = classify(combined, size);
     }
     return state;
   }
 
+
   async run() {
-    const result = { status: 'stopped', reason: null, rewards: [], startBalanceMinutes: null, endBalanceMinutes: null, events: [] };
-    const start = this.now(); let phase = 'entry'; let previous = ''; let stateRepeats = 0; let freshAd = false; let awaitingAd = false; let watchedCountdown = false; let startupRetries = 0; let closeRetries = 0; let stopReason = null;
-    const record = (state) => { result.events.push({ state: state.state, at: this.now() }); };
-    const tap = async (target) => { if (!target) return false; const point = center(target); if (!this.dryRun) await this.adb.tap(point.x, point.y); return true; };
+    return withInputMode(this.dryRun, () => this.runSession());
+  }
+
+  /** 用阶段处理表限制每一类动作。返回停止原因即退出，其他情况必须重新观察。 */
+  actions(ctx) {
+    const { result } = ctx;
+    const tap = async (target, waitMs) => {
+      if (!target) return 'target-not-found';
+      const point = center(target);
+      await this.adb.tap(point.x, point.y);
+      await this.sleep(waitMs);
+    };
+    const retryClose = async (state) => {
+      if (!state.target) {
+        if (++ctx.closeRetries > 3) return 'ad-complete-target-not-found';
+        await this.sleep(5000);
+        return;
+      }
+      // 只有同一阶段再次看见有效按钮才点。左右跳过可能随倒计时移动，以新帧为准。
+      const confirmed = await this.observe(ctx.observedPhase);
+      ctx.record(confirmed);
+      if (confirmed.state !== state.state || !confirmed.target) {
+        await this.sleep(2000);
+        return;
+      }
+      ctx.closeRetries = 0;
+      if (state.state === 'ad-close') ctx.watchedCountdown = false;
+      return tap(confirmed.target, 3000);
+    };
+    const recordAward = async (state) => {
+      if (ctx.awaitingAd && state.state === 'reward') {
+        await this.sleep(3000);
+        return;
+      }
+      if (result.startBalanceMinutes === null) return 'existing-result-unconfirmed';
+      if (state.reward != null && ctx.freshAd) {
+        result.reportedRewards.push(state.reward);
+        ctx.freshAd = false;
+      }
+      if (state.state === 'exhausted' || result.reportedRewards.length >= this.maxRewards) {
+        ctx.stopReason = state.state === 'exhausted' ? 'daily-limit' : 'reward-limit';
+        await this.adb.back();
+        ctx.phase = 'refresh-welfare';
+        await this.sleep(3000);
+        return;
+      }
+      if (!result.reportedRewards.length) return 'existing-result-unconfirmed';
+      if (!state.target) return 'continue-target-not-found';
+      ctx.continueCount = 0;
+      ctx.overlayCount = 0;
+      ctx.awaitingAd = true;
+      ctx.watchedCountdown = false;
+      return tap(state.target, 5000);
+    };
+    return new Map([
+      ['failed', () => 'ad-incomplete'],
+      ['result-overlay', async (state) => {
+        if (!state.target || ++ctx.overlayCount > 2) return 'result-overlay-unverified';
+        const confirmed = await this.observe(ctx.observedPhase);
+        ctx.record(confirmed);
+        if (confirmed.state !== state.state || !confirmed.target) return 'result-overlay-changed';
+        return tap(confirmed.target, 1600);
+      }],
+      ['installer', (state) => state.target ? tap(state.target, 1000) : 'installer-cancel-not-found'],
+      ['store', async () => {
+        await this.sleep(17000);
+        if (!STORES.has(await this.adb.foregroundPackage())) return 'store-foreground-changed';
+        await this.adb.back();
+        await this.sleep(2000);
+      }],
+      ['countdown', async () => { await this.sleep(6000); }],
+      ['ad-close', retryClose],
+      ['ad-complete', retryClose],
+      ['exit-prompt', (state) => {
+        if (++ctx.continueCount > (this.controls.maxContinue ?? 1)) return 'continue-limit';
+        return state.target ? tap(state.target, 3000) : 'exit-prompt-target-not-found';
+      }],
+      ['browse-prompt', (state) => state.target ? tap(state.target, 3000) : 'browse-prompt-target-not-found'],
+      ['navigation', (state) => tap(state.target, 3000)],
+      ['refresh-welfare', (state) => { ctx.phase = 'refresh-mine'; return tap(state.target, 3000); }],
+      ['refresh-mine', (state) => tap(state.target, 3000)],
+      ['refreshed', async (state) => {
+        result.endBalanceMinutes = state.balance;
+        const delta = state.balance - result.startBalanceMinutes;
+        const earned = result.reportedRewards.reduce((sum, seconds) => sum + seconds, 0) / 60;
+        if (earned > 0 && delta === 0 && ctx.balanceReads++ < 2) {
+          await this.sleep(2500);
+          return;
+        }
+        if (!Number.isFinite(state.balance) || result.startBalanceMinutes === null || delta < 0
+          || (earned === 0 ? delta !== 0 : delta <= 0 || Math.abs(delta - earned) >= 1)) return 'balance-unconfirmed';
+        result.rewards = [...result.reportedRewards];
+        result.status = 'completed';
+        return ctx.stopReason;
+      }],
+      ['mine', (state) => {
+        if (!Number.isFinite(state.balance)) return 'starting-balance-unavailable';
+        result.startBalanceMinutes = state.balance;
+        ctx.phase = 'ad';
+        return tap(state.target, 5000);
+      }],
+      ['reward', recordAward],
+      ['exhausted', recordAward],
+    ]);
+  }
+
+  async runSession() {
+    const result = { status: 'stopped', reason: null, rewards: [], reportedRewards: [],
+      startBalanceMinutes: null, endBalanceMinutes: null, events: [] };
+    const start = this.now();
+    const ctx = {
+      result, phase: 'entry', closeRetries: 0, continueCount: 0, overlayCount: 0, balanceReads: 0,
+      record: (state) => result.events.push({ state: state.state, at: this.now() }),
+    };
+    const handlers = this.actions(ctx);
+    const activeAd = new Set(['countdown', 'browse-prompt', 'ad-complete', 'store', 'installer', 'exit-prompt']);
+    let previous;
+    let repeats = 0;
+    let loading = 0;
     try {
       await this.adb.assertConnected();
       if ((await this.adb.foregroundPackage()) !== APP) {
-        if (this.dryRun) return { ...result, reason: 'app-not-foreground' };
-        await this.adb.launch(APP); phase = 'startup'; await this.sleep(5000);
+        if (isReadOnly()) return { ...result, reason: 'app-not-foreground' };
+        await this.adb.launch(APP);
+        ctx.phase = 'startup';
+        await this.sleep(5000);
       }
       while (this.now() - start < this.timeoutMs) {
-        const observedPhase = phase === 'ad' && watchedCountdown ? 'ad-watching' : phase;
-        const state = await this.observe(observedPhase); record(state);
-        if (phase === 'startup' && ['loading', 'unknown'].includes(state.state) && startupRetries < 3) { startupRetries += 1; await this.sleep(5000); continue; }
-        if (phase === 'startup') phase = 'entry';
-        if (state.state === 'countdown' && phase === 'ad') watchedCountdown = true;
-        if (awaitingAd && ['countdown', 'browse-prompt', 'ad-complete', 'store', 'installer', 'exit-prompt'].includes(state.state)) { awaitingAd = false; freshAd = true; }
-        stateRepeats = state.state === previous ? stateRepeats + 1 : 0; previous = state.state;
-        if (stateRepeats > 10) { result.reason = 'state-not-progressing'; break; }
-        if (this.dryRun) return { ...result, status: 'dry-run', reason: state.state, observation: state };
-        if (state.state === 'unknown-package' || state.state === 'unknown') { result.reason = state.state; break; }
-        if (state.state === 'game-running') { result.reason = 'game-running'; break; }
-        if (state.state === 'failed') { result.reason = 'ad-incomplete'; break; }
-        if (state.state === 'installer') {
-          if (!await tap(state.target)) { result.reason = 'installer-cancel-not-found'; break; }
-          await this.sleep(1000); continue;
+        ctx.observedPhase = ctx.phase === 'ad' && ctx.watchedCountdown ? 'ad-watching' : ctx.phase;
+        const state = await this.observe(ctx.observedPhase);
+        ctx.record(state);
+        if (isReadOnly()) return { ...result, status: 'dry-run', reason: state.state, observation: state };
+        if (ctx.phase === 'startup' && ['loading', 'unknown'].includes(state.state) && loading++ < 3) {
+          await this.sleep(5000);
+          continue;
         }
-        if (state.state === 'store') { await this.sleep(17000); await this.adb.back(); await this.sleep(2000); continue; }
-        if (state.state === 'countdown') {
-          if (state.target) { await tap(state.target); await this.sleep(2000); continue; }
-          await this.sleep(6000); continue;
+        if (ctx.phase === 'startup') ctx.phase = 'entry';
+        if (ctx.phase === 'ad' && activeAd.has(state.state)) {
+          ctx.awaitingAd = false;
+          ctx.freshAd = true;
+          if (state.state === 'countdown') ctx.watchedCountdown = true;
         }
-        if (state.state === 'ad-close') {
-          // 仅在本轮看到倒计时后识别底部关闭文字，并重新采集确认位置，防止操作过期画面。
-          const confirmed = await this.observe('ad-watching'); record(confirmed);
-          if (confirmed.state !== 'ad-close' || !confirmed.target) { await this.sleep(2000); continue; }
-          await tap(confirmed.target); watchedCountdown = false; await this.sleep(3000); continue;
-        }
-        if (state.state === 'ad-complete') {
-          if (!state.target) {
-            if (++closeRetries > 3) { result.reason = 'ad-complete-target-not-found'; break; }
-            await this.sleep(5000); continue;
-          }
-          const confirmed = await this.observe(observedPhase); record(confirmed);
-          if (confirmed.state !== 'ad-complete' || !confirmed.target) { await this.sleep(2000); continue; }
-          closeRetries = 0; await tap(confirmed.target); await this.sleep(3000); continue;
-        }
-        if (state.state === 'browse-prompt' || state.state === 'exit-prompt') {
-          if (!await tap(state.target)) { result.reason = `${state.state}-target-not-found`; break; }
-          await this.sleep(3000); continue;
-        }
-        if (state.state === 'navigation') { await tap(state.target); await this.sleep(3000); continue; }
-        if (state.state === 'refresh-welfare') { await tap(state.target); phase = 'refresh-mine'; await this.sleep(3000); continue; }
-        if (state.state === 'refresh-mine') { await tap(state.target); await this.sleep(3000); continue; }
-        if (state.state === 'refreshed') {
-          result.endBalanceMinutes = state.balance;
-          const delta = state.balance - result.startBalanceMinutes;
-          const earned = result.rewards.reduce((sum, value) => sum + value, 0) / 60;
-          const verified = state.balance !== null && result.startBalanceMinutes !== null && Math.abs(delta - earned) <= 1;
-          result.status = verified ? 'completed' : 'stopped';
-          result.reason = verified ? stopReason : 'balance-unconfirmed'; break;
-        }
-        if (state.state === 'mine') {
-          if (state.balance === null) { result.reason = 'starting-balance-unavailable'; break; }
-          result.startBalanceMinutes = state.balance; await tap(state.target); phase = 'ad'; freshAd = true; await this.sleep(5000); continue;
-        }
-        if (state.state === 'reward' || state.state === 'exhausted') {
-          if (awaitingAd && state.state === 'reward') { await this.sleep(3000); continue; }
-          if (state.reward !== null && freshAd) { result.rewards.push(state.reward); freshAd = false; }
-          if (state.state === 'exhausted' || result.rewards.length >= this.maxRewards) {
-            stopReason = state.state === 'exhausted' ? 'daily-limit' : 'reward-limit';
-            if (result.startBalanceMinutes === null) { result.status = 'completed'; result.reason = stopReason; break; }
-            await this.adb.back(); phase = 'refresh-welfare'; await this.sleep(3000); continue;
-          }
-          if (!freshAd && result.rewards.length === 0) { result.reason = 'existing-result-unconfirmed'; break; }
-          if (!await tap(state.target)) { result.reason = 'continue-target-not-found'; break; }
-          awaitingAd = true; watchedCountdown = false; await this.sleep(5000); continue;
-        }
+        const signature = [state.state, state.seconds].join('/');
+        repeats = signature === previous ? repeats + 1 : 0;
+        previous = signature;
+        if (repeats >= (this.controls.maxUnchanged ?? 10)) { result.reason = 'state-not-progressing'; break; }
+        const handler = handlers.get(state.state);
+        const stop = handler ? await handler(state) : state.state;
+        if (stop) { result.reason = stop; break; }
       }
       result.reason ??= 'timeout';
       return result;
-    } catch (error) { result.reason = 'error'; result.error = error.message; return result; }
+    } catch (error) {
+      result.reason = 'error';
+      result.error = error.message;
+      return result;
+    }
   }
 }

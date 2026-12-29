@@ -7,8 +7,11 @@
   "scripts": {
     "build": "node --check src/index.js",
     "test": "vitest run",
+    "test:daily": "vitest run test/runtime test/execution test/recognition/daily-calibration.test.js test/recognition/screenshot-export.test.js test/recognition/vision-pipeline.test.js test/cli/cli.test.js",
     "test:watch": "vitest",
     "start": "node src/index.js",
+    "daily-check": "node src/cli.js daily-check",
+    "daily-replay": "node src/cli.js daily-replay",
     "nav-check": "node src/cli.js nav-check",
     "nav-observe": "node scripts/nav-observe.js",
     "nav-chain": "node src/cli.js nav-chain",

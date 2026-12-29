@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "netease-cloud-ad-time",
+  "gameId": "netease-cloud-ad",
+  "platform": "android-adb",
+  "packageName": "com.netease.android.cloudgame",
+  "launchActivity": "com.netease.android.cloudgame/.activity.SplashActivity",
+  "description": "网易云游戏每日福利签到与广告前置会话守护配置（与已有 NeteaseCloudAdTime 状态循环互补，检测到已有云游戏运行时立即停止，结束后保留客户端）",
+  "session": {
+    "maxChecks": 6,
+    "loadingPollMs": 3000,
+    "wakeSettleMs": 1200,
+    "scanRoi": [0.0, 0.0, 1.0, 1.0],
+    "runningGamePatterns": ["继续玩", "运行\\s*\\d{1,2}:\\d{2}"],
+    "knownPopups": [
+      {
+        "id": "welfare-result-close",
+        "patterns": ["恭喜获得", "签到成功"],
+        "dismissPoint": {"x": 0.5, "y": 0.78, "normalized": true}
+      }
+    ],
+    "requireExplicitReady": true,
+    "readyPatterns": ["手游免费时长|每日福利"]
+  },
+  "shutdown": {"mode": "keep-client"},
+  "rewardModules": {
+    "daily_welfare_signin": {
+      "claimAreaRoi": [0.05, 0.12, 0.95, 0.88],
+      "summaryRoi": [0.05, 0.12, 0.95, 0.88],
+      "claimPatterns": ["^签到$", "^立即签到$", "^领取$", "^可领取$"],
+      "forbiddenPatterns": ["开通会员", "购买时长", "充值", "安装"],
+      "maxRounds": 4,
+      "settleMs": 600,
+      "anchors": [{"point": {"x": 0.5, "y": 0.43, "normalized": true}, "roi": [0.41, 0.375, 0.59, 0.485]}],
+      "pagePatterns": ["每日福利|每日签到"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [{"normalized": true, "x": 0.0, "y": 0.0, "width": 0.65, "height": 0.12}]
+      }
+    ],
+    "strict": true,
+    "sceneRegions": {
+      "cloud-home": [{"normalized": true, "x": 0, "y": 0, "width": 1, "height": 0.38}],
+      "cloud-sidebar": [
+        {"normalized": true, "x": 0, "y": 0, "width": 0.55, "height": 1},
+        {"normalized": true, "x": 0.55, "y": 0, "width": 0.45, "height": 0.38}
+      ]
+    }
+  },
+  "adControls": {
+    "resultCloseRoi": [0.825, 0.21, 0.955, 0.33],
+    "rewardSkipRois": [[0, 0, 0.4, 0.23], [0.6, 0, 1, 0.23]],
+    "maxUnchanged": 4,
+    "maxContinue": 1,
+    "failedPatterns": ["未完成", "无奖励", "未获得奖励"]
+  },
+  "utcOffsetMinutes": 480,
+  "navigationPackage": "netease-cloud-ad-time",
+  "calibrationPending": ["result-overlay", "countdown-variants"]
+}

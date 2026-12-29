@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "id": "cloud-infinity-nikki-daily",
+  "gameId": "infinity-nikki",
+  "platform": "android-adb",
+  "packageName": "com.netease.android.cloudgame",
+  "launchActivity": "com.netease.android.cloudgame/.activity.SplashActivity",
+  "description": "网易云《无限暖暖》每日中层适配配置（朝夕心愿/星海拾光/活动签到/邮件、幻象魔气怪群快捷挑战4次与美鸭梨20h委托闸门、退出强停）",
+  "session": {
+    "maxChecks": 12,
+    "queuePollMs": 25000,
+    "loadingPollMs": 4000,
+    "wakeSettleMs": 1200,
+    "scanRoi": [0.05, 0.05, 0.95, 0.95],
+    "knownPopups": [
+      {
+        "id": "cloud-exit-activity-prompt",
+        "patterns": ["版本签到", "免费抽奖"],
+        "dismissPoint": {"x": 0.9, "y": 0.12, "normalized": true},
+        "confirmPatterns": ["^[X×✕]$", "^关闭$"]
+      }
+    ],
+    "requireExplicitReady": true,
+    "readyPatterns": ["奇想日历|朝夕心愿|美鸭梨|星海拾光"]
+  },
+  "shutdown": {
+    "mode": "cloud-exit",
+    "userId": 0,
+    "retries": 2,
+    "delayMs": 3000,
+    "afterExit": "adb-force-stop",
+    "steps": [{"patterns": ["^退出游戏$|^退出$"]}, {"patterns": ["^直接退出$|^仍要退出$"]}],
+    "verifyRoi": [0, 0, 1, 1],
+    "verifyPatterns": ["开始游戏|立即游戏|马上游玩|游玩历史"],
+    "balancePattern": "手游免费时长",
+    "stableReads": 2,
+    "maxBalanceChecks": 6,
+    "settleMs": 1500
+  },
+  "increments": {
+    "quick_challenge": {
+      "valueMode": "count",
+      "plusPoint": {"x": 0.575, "y": 0.49, "normalized": true},
+      "confirmPoint": {"x": 0.6, "y": 0.7, "normalized": true},
+      "previewValueRoi": [0.4625, 0.455, 0.5375, 0.525],
+      "costRoi": [0.3, 0.52, 0.72, 0.7],
+      "resultVerifyRoi": [0.22, 0.16, 0.78, 0.45],
+      "successPattern": "挑战完成|挑战成功|兑换成功",
+      "maxAdjustClicks": 3,
+      "settleMs": 600,
+      "stepSettleMs": 280,
+      "resultSettleMs": 1000,
+      "forbiddenPatterns": ["钻石补充", "购买能量", "充值"],
+      "exactDelta": 4,
+      "cost": {"materialPattern": "能量|体力", "required": 160},
+      "panelPatterns": ["爆裂"],
+      "confirmPatterns": ["^(?:注入)$"]
+    },
+    "dig_commission": {
+      "valueMode": "hours",
+      "confirmPoint": {"x": 0.59, "y": 0.81, "normalized": true},
+      "previewValueRoi": [0.36, 0.43, 0.9, 0.82],
+      "costRoi": [0.58, 0.62, 0.9, 0.74],
+      "resultVerifyRoi": [0.08, 0.1, 0.95, 0.88],
+      "successPattern": "19:5\\d:\\d\\d|20:00:00",
+      "maxAdjustClicks": 4,
+      "settleMs": 600,
+      "resultSettleMs": 900,
+      "forbiddenPatterns": ["加速消耗钻石", "充值"],
+      "exactDelta": 20,
+      "cost": {"materialPattern": "噗灵"},
+      "panelPatterns": ["挖掘"],
+      "optionPattern": "^20\\s*(?:小时|h)$",
+      "confirmPatterns": ["^(?:再次挖掘|开始挖掘)$"]
+    }
+  },
+  "rewardModules": {
+    "daily_wishes": {
+      "claimAreaRoi": [0.08, 0.1, 0.985, 0.94],
+      "summaryRoi": [0.08, 0.1, 0.94, 0.28],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$"],
+      "maxRounds": 8,
+      "settleMs": 600,
+      "giftColumnRoi": [0.916, 0.12, 0.98, 0.94],
+      "pagePatterns": ["朝夕心愿|每日灵感"]
+    },
+    "star_sea_daily": {
+      "claimAreaRoi": [0.08, 0.1, 0.985, 0.94],
+      "summaryRoi": [0.08, 0.1, 0.94, 0.28],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$"],
+      "maxRounds": 6,
+      "settleMs": 600,
+      "giftColumnRoi": [0.916, 0.12, 0.98, 0.94],
+      "pagePatterns": ["星海拾光"]
+    },
+    "event_signin": {
+      "claimAreaRoi": [0.1, 0.14, 0.92, 0.92],
+      "summaryRoi": [0.1, 0.14, 0.92, 0.92],
+      "claimPatterns": ["^领取$", "^可领取$", "^签到$"],
+      "forbiddenPatterns": ["购买", "充值", "会员"],
+      "maxRounds": 6,
+      "settleMs": 600,
+      "pagePatterns": ["签到|登录礼遇"]
+    },
+    "mail": {
+      "claimAreaRoi": [0.06, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.06, 0.12, 0.94, 0.92],
+      "claimPatterns": ["^一键领取$", "^全部领取$", "^领取全部$"],
+      "forbiddenPatterns": ["删除"],
+      "maxRounds": 4,
+      "settleMs": 600,
+      "pagePatterns": ["邮件|信箱|附件"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0.0, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.82, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.68, "y": 0.03, "width": 0.32, "height": 0.26}
+        ]
+      }
+    ],
+    "strict": true,
+    "sceneRegions": {
+      "cloud-home": [{"normalized": true, "x": 0, "y": 0, "width": 1, "height": 0.38}],
+      "cloud-sidebar": [
+        {"normalized": true, "x": 0, "y": 0, "width": 0.55, "height": 1},
+        {"normalized": true, "x": 0.55, "y": 0, "width": 0.45, "height": 0.38}
+      ]
+    }
+  },
+  "calibrationPending": ["mine", "calendar", "commission-selection", "gift-icons"],
+  "utcOffsetMinutes": 480,
+  "navigationPackage": "netease-cloud-infinity-nikki-ui"
+}

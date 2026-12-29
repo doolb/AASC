@@ -2,7 +2,6 @@ import { createRequire } from 'node:module';
 
 let runtimePromise;
 const require = createRequire(import.meta.url);
-const cvModule = require('@techstark/opencv-js');
 
 const isPromiseLike = (value) => (
   value !== null && typeof value === 'object'
@@ -10,6 +9,8 @@ const isPromiseLike = (value) => (
 );
 
 const initializeOpenCv = async () => {
+  // 配置检查和纯色探针无需加载整个 WASM。首次模板识别才初始化，后续复用下方共享任务。
+  const cvModule = require('@techstark/opencv-js');
   if (isPromiseLike(cvModule)) return await cvModule;
   if (typeof cvModule.Mat === 'function') return cvModule;
   return await new Promise((resolve, reject) => {

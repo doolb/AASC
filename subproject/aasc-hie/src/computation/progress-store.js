@@ -40,6 +40,8 @@ export class ProgressStore {
   constructor(options = {}) {
     this.storage = options.storage ?? (options.filePath ? createFileProgressStorage(options.filePath) : undefined);
     this.now = options.now ?? (() => Date.now());
+    this.utcOffsetMinutes = Number(options.utcOffsetMinutes ?? 0);
+    this.resetHour = Number(options.resetHour ?? 0);
     this.state = clone(options.state ?? defaultState());
     this.loaded = false;
   }
@@ -58,7 +60,11 @@ export class ProgressStore {
 
   periodKey(goal = {}, at = this.now()) {
     const period = normalizePeriod(goal);
-    const date = asDate(at);
+    // 支持按游戏服务器时区与每日重置时刻（如 UTC+8 04:00/05:00）切分自然日/周；默认 0 保持 UTC 兼容。
+    const offsetMinutes = Number(goal.utcOffsetMinutes ?? this.utcOffsetMinutes);
+    const resetHour = Number(goal.resetHour ?? this.resetHour);
+    const shiftedMs = asDate(at).getTime() + offsetMinutes * 60_000 - resetHour * 3_600_000;
+    const date = new Date(shiftedMs);
     if (period === 'daily' || period === 'day') return dateKey(date);
     if (period === 'weekly' || period === 'week') return isoWeekKey(date);
     if (period === 'version' || period === 'release') return String(goal.version ?? goal.versionKey ?? 'current');

@@ -1,5 +1,51 @@
 # 自测记录
 
+## 游戏日常配置与 P0、P1、P2（2026-12-29）
+
+Node v26.8.1，全部使用本地文件、模拟设备、离线帧和现有测试的本地服务。未连接手机或远端游戏，未登录、看广告或消费。复测方法见[使用说明](usage/daily-automation.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run build` 与逐文件 `node --check` | 通过，待提交版本共 55 个 JavaScript 文件 |
+| `npm run daily-check` 与逐包 `npm run nav-check -- --file <导航包>` | 8 份配置通过，6 个导航包均返回空诊断 |
+| 从 Git 候选内容导出到临时目录的 `npm run test:daily` | 26 个文件、164/164 项通过。相邻依赖使用 Git 已跟踪的 aasc-agent 源码和 aasc-game 脚本 |
+| 候选版本单测 `project-shell`、`image-decoder`、`image-matcher`、`progress-store`、`combat-engine` | 5 个文件、23/23 项通过 |
+| 执行 `node --test test/computation/spatial-3d-localization.test.js test/recognition/vision-api-yolo.test.js` | 5/5 项通过。这两份文件由 Node 原生测试器收集 |
+
+专项覆盖同一账号跨端防重、重启和中途换号、上限与材料不足、三类蓝色星原对象、数量和队列验证、广告秒数与余额、领取弹窗和未达档位、浏览器保留与原生客户端复停。验证无坐标文字、歧义控件及未标定滚动时不下发输入。
+
+本地合成异环城市标记正反例经 `nav-observe` 和 `daily-replay` 检查，已识别页面在遮罩后仍可重识别，未知页面仅保留诊断。模板偏移 0.06 会生成待复核候选，未命中、相同参考帧和不可信文件不能产生修订。复测过命令冷启动，按需加载后普通导航与配置校验的独立进程内均无 OpenCV 模块。实际匹配继续使用 OpenCV。
+
+
+全量 `npm test` 改动前为 61/65 个文件、281/283 项通过。最终为 64/68 个文件、335/337 项通过，新增 54 项均通过。命令最终仍以非零状态退出。与基线一致的四份文件如下。
+
+- `test/package/honor-of-kings-package.test.js` 缺少 `data/datasets/honor-of-kings/manifest.jsonl`。
+- `test/package/navigation-package-assets.test.js` 读取王者荣耀导航包的素材数为 0。
+- `test/computation/spatial-3d-localization.test.js` 和 `test/recognition/vision-api-yolo.test.js` 使用 Node 原生测试器，Vitest 提示未找到测试套件，单独执行通过。
+
+## 游戏自动化中层 Phase 2（领奖器、会话守护与多游戏配置，2026-12-28，`arch0` 192.168.1.39，Node v26.8.1）
+
+- Phase 0 + MVP-1A + MVP-1B + Phase 2 专项测试：`npx vitest run test/recognition/vision-pipeline.test.js test/recognition/image-decoder.test.js test/recognition/image-matcher.test.js test/recognition/screenshot-export.test.js test/execution/remote-gamepad-client.test.js test/execution/adb-client.test.js test/computation/world-state.test.js test/computation/progress-store.test.js test/computation/combat-engine.test.js test/runtime/combat-runtime.test.js test/runtime/daily-middle-layer.test.js test/runtime/reward-claim-executor.test.js test/runtime/session-guard.test.js` **13/13 文件、57/57 用例全部通过**，`npm run build` 通过。
+- 新增 Phase 2 场景覆盖：
+  - `RewardClaimExecutor`：邮件一键领取→记录并关闭“获得物品”弹窗→严防“删除/购买礼包”危险按钮→落盘 UID 纯黑脱敏回放目录（通过 `loadReplayTrace` 复读）；探索指南粉色高亮礼物色带判定与默认 `dryRun=true` 零点击；环期赠礼/集市分福多标签切换与黑底红点异常帧熔断；
+  - `SessionGuard` + `GoalOrchestrator`：息屏 `KEYCODE_WAKEUP` 唤醒→云排队 25s 保活轮询不重启→关闭无害“登录赠”弹窗→就绪态；认证/付费提示 `handoff-human`、网易云广告遇运行中云游停手、黑底红点 `abort-handoff`；`adb-force-stop` 二次复停、`browser-cloud-exit` 三星浏览器退回启动页、`keep-client` 保留客户端三种退出策略与 `ensureSession + claim_rewards` 串联；
+  - 跨端多游戏战斗与配置校验：蓝色星原与异环通过 `android-adb` 触控映射运行 `priority-switch` 切人+终结技闭环、二重螺旋 PC 通过 `windows-vd` 运行 `periodic-skill` 定时放技能挂机与尾部 `ReleaseAll`，以及全部 7 份日常配置 + 4 份战斗配置 JSON Schema 与 UID 脱敏字段校验。
+- `aasc-hie` 全量回归：`npm test` **61/65 文件、281/283 用例通过**，0 新增回归（4 项失败均为既有基线无关项）；`aasc-agent` 全量 `npm test` **59/59 全部通过**。
+- 实机边界说明：全程基于离线合成帧与 Mock ADB/WS，未启动真实游戏或消耗资源；真机 ROI 与模板微调列于 `todo.md`。
+
+## 游戏自动化中层增强与纯原生战斗引擎（2026-12-28，`arch0` 192.168.1.39，Node v26.8.1）
+
+- Phase 0 + MVP-1A + MVP-1B 专项测试：`npx vitest run test/recognition/vision-pipeline.test.js test/recognition/image-decoder.test.js test/recognition/image-matcher.test.js test/recognition/screenshot-export.test.js test/execution/remote-gamepad-client.test.js test/execution/adb-client.test.js test/computation/world-state.test.js test/computation/progress-store.test.js test/computation/combat-engine.test.js test/runtime/combat-runtime.test.js test/runtime/daily-middle-layer.test.js` **11/11 文件、49/49 用例全部通过**，`npm run build` 通过。
+- 关键场景覆盖：
+  - `RemoteGamepadClient` Mock WS 协议 v2 全套键鼠（`MouseMove`/`MouseDown`/`MouseUp`/中键锁敌/`MouseRelative`/`Scroll`/`ReleaseAll`）与延迟松键保护；
+  - `AdbClient` 息屏检测、`KEYCODE_WAKEUP` 唤醒与首次强停进程重现后的二次 `force-stop --user 0` 复查闭环；
+  - `VisionPipeline` 黑底红点异常帧拦截、过期帧拒收、RGBA/PNG 双契约、HSV/RGB 色带与敌方血条检测、ROI OCR dHash 缓存命中及多目标 NMS 模板匹配；
+  - 纯原生战斗核心：`FreezeAwareClock` 冻结扣除、`ElementCombatModel` 四元素反应与连击池、`CombatStateTracker` 两帧入战/宽限脱战/印记消抖、`RotationDslEngine` 终末地排轴跳过阵亡槽位、`PrioritySwitchPlanner` 定位/低血切人、`CombatRuntime` 经 Mock `VirtualDesktop` WS 完成“入战→连携→大招→战技→结算”且尾部强制 `ReleaseAll`；
+  - 日常中层原语：`ScrollListTraverser` 判底与去重、终末地干员“别礼”查找→详情核验→`42→43` 精确升 1 级并落盘 UID 纯黑脱敏回放目录（通过 `loadReplayTrace` 复读）、终末地祀装备武器 `60/60` 满级拦截不突破、禁止词拦截、结果未明返回 `uncertain` 绝不重试、蓝色星原“兰香子→所装备灵子来者何人”联动 dryRun 验证。
+- `aasc-hie` 全量回归：`npm test` **59/63 文件、273/275 用例通过**，0 新增回归（4 个失败均为既有基线无关项：`spatial-3d-localization.test.js` 与 `vision-api-yolo.test.js` 使用 `node:test`，以及 `honor-of-kings-package.test.js`、`navigation-package-assets.test.js` 的王者包基线缺口；既有 `image-decoder.test.js` 已修复）。
+- `aasc-agent`：`npm test` **59/59 全部通过**；5 款云游戏日常导航包 `nav-check` 均返回 `[]`。
+- 实机边界说明：本轮测试全部基于合成帧、Mock WS/ADB 与 `dryRun`，未启动真实游戏或消耗游戏资源；本机 Windows 终末地的实机 ROI 微调与干跑验证列于 `todo.md` 后续推进。
+
 ## 小地图长距离实测（2026-12-07）
 
 - 正式训练入口完成 5 次校准移动，进入未测格后的回撤因 `movement-still-changing` 停止。未写入该格。

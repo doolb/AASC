@@ -1,0 +1,280 @@
+import { NeteaseCloudAdTime } from './netease-cloud-ad-time.js';
+import { NavigationGapQueue } from './navigation-gap-queue.js';
+import { safeCode } from '../recognition/daily-evidence.js';
+import { isReadOnly, withInputMode } from '../execution/input-guard.js';
+import { checkDailyContext } from './daily-journal.js';
+import { matchesEntityName } from './entity-locator.js';
+import { locateButton, tapAndRead } from './daily-vision.js';
+import { ProfileRegistry } from './profile-registry.js';
+
+const handoff = (reason) => ({ status: 'handoff-ai', reason });
+const blocked = (reason) => ({ status: 'blocked', reason });
+const batchContext = Symbol('verified-batch-context');
+const operationKinds = new Map([
+  ['craft_exact_count', 'craft'], ['proxy_battle', 'proxy_battle'], ['mia_kitchen', 'mia_kitchen'],
+  ['quick_challenge', 'quick_challenge'], ['dig_commission', 'dig_commission'], ['restock', 'restock'],
+]);
+const safeToContinue = new Set(['ready', 'already-claimed', 'already-completed', 'completed', 'skipped',
+  'nothing-to-claim', 'not-reached', 'dry-run']);
+
+/** 沿用高层目标入口，按目标类型分派。真实输入必须由当次上下文显式授权。 */
+export class GoalOrchestrator {
+  constructor(options = {}) {
+    this.platform = options.platform;
+    this.adb = options.adb;
+    this.adOptions = { adb: options.adb, ocr: options.ocrClient ?? options.ocr, sleep: options.sleep, now: options.now };
+    this.locator = options.locator;
+    this.incrementExecutor = options.incrementExecutor;
+    this.rewardClaimer = options.rewardClaimer;
+    this.sessionGuard = options.sessionGuard;
+    this.combatRuntime = options.combatRuntime;
+    this.traceRecorder = options.traceRecorder;
+    this.gapQueue = options.gapQueue ?? new NavigationGapQueue({ now: options.now });
+    this.contextProvider = options.contextProvider;
+    this.registry = options.registry;
+    this.now = options.now ?? Date.now;
+    this.profiles = new Map(Object.entries(options.profiles ?? {}));
+    this.handlers = new Map();
+    this.registerDefaultHandlers();
+  }
+
+  registerProfile(gameId, profile) {
+    this.profiles.set(gameId, profile);
+    return this;
+  }
+
+  registerHandler(kind, handler) {
+    if (typeof kind !== 'string' || !kind.trim()) throw new Error('goal handler kind is required');
+    if (typeof handler !== 'function') throw new Error('goal handler must be a function');
+    this.handlers.set(kind.trim(), handler);
+    return this;
+  }
+
+  async resolveProfile(goal) {
+    if (this.platform && goal.platform && goal.platform !== this.platform) throw new Error('platform-mismatch');
+    goal = { ...goal, platform: this.platform ?? goal.platform };
+    const injected = goal.profile ?? this.profiles.get(goal.profileId ?? goal.gameId);
+    if (!injected) {
+      this.registry ??= ProfileRegistry.load();
+      return (await this.registry).resolve(goal);
+    }
+    // 老调用可用 ad 等宿主注册别名。内置游戏名属于明确的身份条件，不允许被别名覆盖。
+    const different = goal.gameId && injected.gameId && goal.gameId !== injected.gameId;
+    let alias = false;
+    if (different && !goal.profile && !goal.profileId) {
+      this.registry ??= ProfileRegistry.load();
+      alias = !(await this.registry).list().some((entry) => entry.gameId === goal.gameId);
+    }
+    const conflict = (goal.profileId && goal.profileId !== injected.id)
+      || (goal.platform && goal.platform !== injected.platform)
+      || (goal.packageName && goal.packageName !== injected.packageName)
+      || (goal.navigationPackage && goal.navigationPackage !== injected.navigationPackage)
+      || (different && !alias);
+    if (conflict) throw new Error('profile-selector-conflict');
+    return injected;
+  }
+
+  registerDefaultHandlers() {
+    for (const kind of ['locate_entity', 'upgrade_entity_once', 'upgrade_equipped_once']) {
+      this.registerHandler(kind, (goal, profile, trace) => this.entity(goal, profile, trace));
+    }
+    for (const [kind, operation] of operationKinds) {
+      this.registerHandler(kind, async (goal, profile, trace) => {
+        if (!this.incrementExecutor) return handoff('increment-executor-not-configured');
+        return this.incrementExecutor.execute(profile, goal.beforeSnapshot, {
+          operation, exactDelta: goal.constraints?.exactCount ?? goal.constraints?.hours,
+          context: goal.context, dryRun: isReadOnly(), revalidate: this.revalidate(goal, profile),
+        }, trace);
+      });
+    }
+    this.registerHandler('watch_ads', async (goal, profile, trace) => {
+      if (!profile.adControls || !this.adOptions.adb || !this.adOptions.ocr) return handoff('ad-controller-not-configured');
+      const controller = new NeteaseCloudAdTime({ ...this.adOptions, profile, dryRun: isReadOnly(),
+        maxRewards: goal.constraints?.maxRewards });
+      const result = await controller.run();
+      for (const event of result.events) trace?.recordEvent?.('session-ad', { state: event.state });
+      return result;
+    });
+    const combat = async (goal, profile, trace) => {
+      if (profile.cloudUrl || (profile.rewardModules && !profile.combat)) return blocked('combat-profile-required');
+      if (!this.combatRuntime) return handoff('combat-runtime-not-configured');
+      const result = await this.combatRuntime.runBattle(profile.combat ?? profile, {
+        ...goal.constraints, dryRun: isReadOnly(), signal: goal.signal,
+      });
+      trace?.recordEvent?.('combat-finished', { status: result.status, reason: result.reason, steps: result.steps });
+      return result;
+    };
+    this.registerHandler('run_combat', combat);
+    this.registerHandler('run_dungeon_combat', combat);
+
+    this.registerHandler('claim_rewards', async (goal, profile, trace) => {
+      if (!this.rewardClaimer) return handoff('reward-claimer-not-configured');
+      const options = { dryRun: isReadOnly(), maxRounds: goal.constraints?.maxRounds };
+      if (goal.moduleId) return this.rewardClaimer.claimModule(profile, goal.moduleId, options, trace);
+      return this.rewardClaimer.claimAllModules(profile, goal.moduleIds, options, trace);
+    });
+    this.registerHandler('ensure_session', async (goal, profile, trace) => {
+      if (!this.sessionGuard) return handoff('session-guard-not-configured');
+      return this.sessionGuard.ensureReady(profile, { ...goal.constraints, dryRun: isReadOnly() }, trace);
+    });
+    this.registerHandler('shutdown_session', async (goal, profile, trace) => {
+      if (!this.sessionGuard) return handoff('session-guard-not-configured');
+      return this.sessionGuard.shutdown(profile, {
+        dryRun: isReadOnly(), initialMinutes: goal.context?.remainingMinutes,
+      }, trace);
+    });
+  }
+
+  revalidate(goal, profile) {
+    return async () => {
+      if (profile.packageName && this.adb?.foregroundPackage && await this.adb.foregroundPackage() !== profile.packageName) {
+        throw new Error('foreground-package-mismatch');
+      }
+      return this.contextProvider ? this.contextProvider(profile, goal) : goal.context;
+    };
+  }
+
+  async entity(goal, profile, trace) {
+    if (!this.locator) return handoff('entity-locator-not-configured');
+    const equipped = goal.kind === 'upgrade_equipped_once';
+    const locating = goal.kind === 'locate_entity';
+    const target = equipped ? goal.ownerTarget : goal.target;
+    const exactDelta = goal.constraints?.exactLevelDelta ?? 1;
+    if (!locating && (exactDelta !== 1 || !this.incrementExecutor)) return blocked('single-level-executor-required');
+    if (!locating && profile.dailyTargets) {
+      const configured = equipped && goal.equippedType === 'weapon' ? profile.dailyTargets.weaponOwner
+        : profile.dailyTargets[target?.entityType];
+      if (!configured || configured !== target?.name || (equipped && profile.dailyTargets[goal.equippedType]
+        && profile.dailyTargets[goal.equippedType] !== goal.itemTarget?.name)) return blocked('unexpected-daily-target');
+    }
+    const dryRun = isReadOnly();
+    const located = await this.locator.locateAndVerify(profile, target, trace, { dryRun });
+    if (located.planned) return { status: 'dry-run', reason: 'would-select-entity', candidate: located.candidate };
+    if (!located.verified) return handoff(located.reason ?? 'entity-not-verified');
+    if (locating) return { status: 'completed', reason: 'entity-verified', detail: located.detail };
+    let { detail, detailPacket } = located;
+    let operation = profile.details?.[target.entityType]?.incrementOperation ?? 'level_up';
+    if (equipped) {
+      const link = profile.equippedTransitions?.[goal.equippedType];
+      const spec = profile.details?.[goal.equippedType];
+      if (!link || !spec || !goal.itemTarget?.name) return handoff('missing-equipped-transition');
+      const field = detail.extra?.[link.ownerField];
+      const ownerLink = matchesEntityName(field?.text, goal.itemTarget.name, goal.itemTarget.aliases);
+      if (!ownerLink) return handoff('equipped-owner-unverified');
+      const itemPattern = '^' + goal.itemTarget.name.replace(/[.*+?^${()}|[\]\\]/g, '\\$&') + '$';
+      const point = link.entryPoint ?? locateButton(detailPacket, field, { patterns: [itemPattern] });
+      if (!point) return handoff('equipment-entry-unverified');
+      if (dryRun) return { status: 'dry-run', reason: 'would-inspect-equipment' };
+      detailPacket = await tapAndRead(this.locator, detailPacket, point, spec.settleMs);
+      detail = await this.locator.verifyDetailPage(detailPacket, spec, {
+        ...goal.itemTarget, entityType: goal.equippedType, expectedOwner: located.detail.name, verifiedOwnerLink: ownerLink,
+      });
+      await trace?.recordFrame?.('verify-equipped', detailPacket, { scene: detail.matched ? 'game' : 'unknown', verified: detail.matched });
+      if (!detail.matched) return handoff('equipped-item-mismatch');
+      operation = link.incrementOperation ?? 'level_up';
+    }
+    const result = await this.incrementExecutor.execute(profile, detail, {
+      operation, exactDelta, dryRun, context: goal.context, detailPacket, revalidate: this.revalidate(goal, profile),
+    }, trace);
+    return equipped ? { ...result, owner: located.detail, item: detail } : { ...result, target: detail };
+  }
+
+  /** 执行一次调用方提供的当天计划。未确认项不重试，不跨账号恢复，不隐式运行战斗。 */
+  async executeDaily(plan) {
+    return withInputMode(plan?.constraints?.dryRun, () => this.runSteps(plan ?? {}));
+  }
+
+  async runSteps({ steps, shutdown = true, ...base }) {
+    if (!Array.isArray(steps) || !steps.length) return blocked('empty-daily-plan');
+    const dryRun = isReadOnly() || base.constraints?.dryRun !== false;
+    let profile;
+    try { profile = await this.resolveProfile(base); }
+    catch { return blocked('invalid-daily-profile'); }
+    const selectors = { profileId: profile.id, gameId: profile.gameId, platform: profile.platform,
+      packageName: profile.packageName, navigationPackage: profile.navigationPackage };
+    if (steps.some((step) => !step?.kind)) return blocked('invalid-daily-step');
+    if (steps.some((step) => (step.profile && step.profile !== profile) || Object.entries(selectors)
+      .some(([key, value]) => step[key] !== undefined && step[key] !== value))) return blocked('mixed-daily-profiles');
+    const results = [];
+    const startedAt = this.now();
+    let first;
+    const run = async (step) => {
+      const goal = { ...step, profileId: profile.id, gameId: profile.gameId, profile,
+        constraints: { ...base.constraints, ...step.constraints, dryRun: dryRun || step.constraints?.dryRun === true } };
+      let context;
+      try { context = this.contextProvider ? await this.contextProvider(profile, goal) : base.context; }
+      catch { return blocked('daily-context-unavailable'); }
+      if (!dryRun) {
+        const problem = checkDailyContext(profile, context, this.now());
+        if (problem) return blocked(problem);
+        if (first && (context.account !== first.account || context.date !== first.date)) return blocked('session-identity-changed');
+        first ??= { ...context };
+      }
+      return this.executeGoal({ ...goal, context }, batchContext);
+    };
+    for (const step of steps) {
+      const result = await run(step);
+      results.push({ kind: step.kind, ...result });
+      if (!safeToContinue.has(result.status) || result.status === 'dry-run' || step.kind === 'shutdown_session') break;
+    }
+    const last = results.at(-1);
+    const needsExit = shutdown && last.status !== 'dry-run' && last.kind !== 'shutdown_session' && !['blocked', 'handoff-human'].includes(last.status);
+    const exit = needsExit ? await run({ kind: 'shutdown_session' }) : undefined;
+    const status = !safeToContinue.has(last.status) ? last.status : exit && !safeToContinue.has(exit.status) ? exit.status
+      : dryRun || last.status === 'dry-run' ? 'dry-run' : results.some((r) => r.status === 'skipped') ? 'partial' : 'completed';
+    // 摘要供宿主写当周执行记录，原始 OCR、账号和设备标识不进入摘要。
+    const summary = {
+      profileId: profile.id, date: first?.date, dryRun, status, durationMs: this.now() - startedAt,
+      startingMinutes: first?.remainingMinutes, remainingMinutes: (exit ?? last).remainingMinutes ?? last.endBalanceMinutes,
+      steps: results.map((row) => ({ kind: safeCode(row.kind), status: safeCode(row.status), reason: safeCode(row.reason),
+        confirmedRewards: row.claimedCount, actualValue: row.after?.value })),
+      pending: steps.slice(results.length).map((s) => safeCode(s?.kind)),
+      exitStatus: exit?.status ?? (last.kind === 'shutdown_session' ? last.status : undefined),
+    };
+    return { status, results, exit, summary };
+  }
+
+  async executeGoal(goal, source) {
+    if (!goal?.kind || !this.handlers.has(goal.kind)) return handoff('unsupported-goal-kind');
+    return withInputMode(goal.constraints?.dryRun, async () => {
+      let trace;
+      let outcome;
+      try {
+        const profile = await this.resolveProfile(goal);
+        trace = await this.traceRecorder?.beginSession({ ...goal, gameId: profile.gameId, profileId: profile.id,
+          dryRun: isReadOnly() }, { redactionPolicy: profile.screenshotExport });
+        outcome = await this.dispatch(goal, profile, trace, source);
+      } catch (error) {
+        trace?.recordEvent?.('goal-error', { reason: error.message });
+        outcome = handoff(error.message);
+      }
+      if (!safeToContinue.has(outcome.status)) {
+        const stage = trace?.records?.findLast((r) => r.screenshot)?.label ?? 'goal-start';
+        const gap = this.gapQueue.report({
+          goalId: [safeCode(goal.profileId ?? goal.gameId), safeCode(goal.kind), safeCode(goal.moduleId)].filter(Boolean).join('/'),
+          stateId: stage, reason: safeCode(outcome.reason) ?? 'unverified-outcome', sourceLayer: 'daily',
+        });
+        trace?.recordEvent?.('goal-handoff', { reason: gap.reason, stateId: stage });
+      }
+      await trace?.finalize?.({ status: outcome.status, reason: outcome.reason });
+      return { ...outcome, ...(trace?.dir ? { traceDir: trace.dir } : {}) };
+    });
+  }
+
+  async dispatch(goal, profile, trace, source) {
+    if (profile.gameId === 'blue-star' && profile.packageName !== 'com.manjuu.promilia.cloud') return blocked('unofficial-blue-star-client');
+    const context = this.contextProvider && source !== batchContext ? await this.contextProvider(profile, goal) : goal.context;
+    if (!isReadOnly() && this.adb?.foregroundPackage && profile.packageName && goal.kind !== 'watch_ads'
+      && await this.adb.foregroundPackage() !== profile.packageName) return blocked('foreground-package-mismatch');
+    if (!isReadOnly() && profile.screenshotExport?.strict && !['shutdown_session', 'ensure_session'].includes(goal.kind)) {
+      const problem = checkDailyContext(profile, context, this.now());
+      if (problem) return blocked(problem);
+    }
+    if (goal.ensureSession) {
+      if (!this.sessionGuard) return handoff('session-guard-not-configured');
+      const ready = await this.sessionGuard.ensureReady(profile, { ...goal.sessionOptions, dryRun: isReadOnly() }, trace);
+      if (ready.status !== 'ready') return { status: ready.status, reason: ready.reason, guard: ready };
+    }
+    return await this.handlers.get(goal.kind)({ ...goal, context }, profile, trace);
+  }
+}

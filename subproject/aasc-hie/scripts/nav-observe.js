@@ -1,3 +1,5 @@
+import { ProfileRegistry } from '../src/runtime/profile-registry.js';
+import { navigationScene } from '../src/recognition/daily-evidence.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { NavigationPackageRepository } from '../src/package/package-repository.js';
@@ -32,8 +34,20 @@ try {
     confidence: marker.confidence,
     label: marker.stateId,
   })) : undefined;
+  let policy = navigationPackage.screenshotExport;
+  let scene;
+  if (evidenceDir && navigationPackage.dailyProfileId) {
+    const registry = await ProfileRegistry.load();
+    const profile = registry.resolve({
+      profileId: navigationPackage.dailyProfileId, navigationPackage: navigationPackage.metadata.id,
+    });
+    // 采集模板来自 PC，手机日常模板按自己平台脱敏。未识别时仅输出诊断。
+    const pc = profile.gameId === 'endfield' && observation.topmost?.startsWith('pickup-');
+    policy = pc ? registry.resolve({ profileId: 'endfield-pc-daily' }).screenshotExport : profile.screenshotExport;
+    scene = navigationScene(profile, observation);
+  }
   const evidence = evidenceDir ? await writeReplayEvidence(evidenceDir, {
-    screenshot: prepareScreenshot(buffer, navigationPackage.screenshotExport),
+    screenshot: prepareScreenshot(buffer, policy, scene),
     sourceSha256: createHash('sha256').update(buffer).digest('hex'),
     navigationPackage,
     observation,

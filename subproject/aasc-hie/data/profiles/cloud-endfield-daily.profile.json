@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "id": "cloud-endfield-daily",
+  "gameId": "endfield",
+  "platform": "android-adb",
+  "packageName": "com.netease.android.cloudgame",
+  "launchActivity": "com.netease.android.cloudgame/.activity.SplashActivity",
+  "description": "网易云游戏终末地官服。核对当前装备，满级跳过，不自动更换对象。",
+  "lists": {
+    "operator": {"mode": "grid", "viewportRoi": [0.01, 0.1, 0.74, 0.92], "maxSteps": 0, "scrollCalibrated": false}
+  },
+  "details": {
+    "operator": {
+      "nameRoi": [0.65, 0.08, 0.98, 0.22],
+      "levelRoi": [0.7, 0.16, 0.94, 0.26],
+      "extraFields": [{"id": "equippedWeapon", "roi": [0.68, 0.23, 0.99, 0.48]}],
+      "incrementOperation": "level_up",
+      "splitView": true
+    },
+    "weapon": {
+      "nameRoi": [0.63, 0.05, 0.98, 0.18],
+      "levelRoi": [0.71, 0.13, 0.91, 0.23],
+      "incrementOperation": "weapon_level_up"
+    }
+  },
+  "equippedTransitions": {"weapon": {"ownerField": "equippedWeapon", "incrementOperation": "weapon_level_up"}},
+  "increments": {
+    "level_up": {
+      "valueMode": "level",
+      "exactDelta": 1,
+      "previewValueRoi": [0.665, 0.1475, 0.955, 0.2725],
+      "resultVerifyRoi": [0.665, 0.1475, 0.955, 0.2725],
+      "costRoi": [0.48, 0.32, 0.995, 0.88],
+      "cost": {"materialPattern": "(?<!武器)(?:干员)?经验材料", "currencyPattern": "折金票"},
+      "panelPatterns": ["等级提升|升级"],
+      "confirmPatterns": ["^(?:升级)$"],
+      "forbiddenPatterns": ["突破", "进阶", "一键填充", "消耗其他", "购买", "潜能果", "源脉"],
+      "maxAdjustClicks": 12,
+      "entryPoint": {"x": 0.95, "y": 0.2, "normalized": true},
+      "adjustPatterns": ["^\\+$"],
+      "locateConfirm": true,
+      "confirmRoi": [0.5, 0.71, 0.995, 0.99]
+    },
+    "weapon_level_up": {
+      "valueMode": "level",
+      "exactDelta": 1,
+      "previewValueRoi": [0.665, 0.1475, 0.955, 0.2725],
+      "resultVerifyRoi": [0.665, 0.1475, 0.955, 0.2725],
+      "costRoi": [0.48, 0.32, 0.995, 0.88],
+      "cost": {"materialPattern": "武器经验材料", "currencyPattern": "折金票"},
+      "panelPatterns": ["等级提升|升级"],
+      "confirmPatterns": ["^(?:升级)$"],
+      "forbiddenPatterns": ["突破", "进阶", "一键填充", "消耗其他", "购买", "潜能果", "源脉"],
+      "maxAdjustClicks": 12,
+      "entryPoint": {"x": 0.92, "y": 0.18, "normalized": true},
+      "adjustPatterns": ["^\\+$"],
+      "locateConfirm": true,
+      "confirmRoi": [0.5, 0.71, 0.995, 0.99]
+    },
+    "craft": {
+      "valueMode": "count",
+      "exactDelta": 1,
+      "product": "芽针粉末",
+      "yieldPerUnit": 2,
+      "cost": {"materialPattern": "芽针", "required": 1},
+      "panelPatterns": ["芽针粉末"],
+      "previewValueRoi": [0.81, 0.76, 0.89, 0.84],
+      "confirmPatterns": ["^制作$"],
+      "locateConfirm": true,
+      "costRoi": [0.56, 0.29, 0.985, 0.76],
+      "resultVerifyRoi": [0.18, 0.18, 0.82, 0.84],
+      "confirmRoi": [0.5, 0.71, 0.995, 0.99]
+    }
+  },
+  "session": {
+    "maxChecks": 12,
+    "queuePollMs": 25000,
+    "loadingPollMs": 4000,
+    "scanRoi": [0, 0, 1, 1],
+    "requireExplicitReady": true,
+    "readyPatterns": ["干员|协议通行证|日常活跃|简易制作"]
+  },
+  "shutdown": {
+    "mode": "cloud-exit",
+    "userId": 0,
+    "retries": 2,
+    "delayMs": 3000,
+    "afterExit": "adb-force-stop",
+    "steps": [{"patterns": ["^退出游戏$|^退出$"]}, {"patterns": ["^直接退出$|^仍要退出$"]}],
+    "verifyRoi": [0, 0, 1, 1],
+    "verifyPatterns": ["开始游戏|立即游戏|马上游玩|游玩历史"],
+    "balancePattern": "手游免费时长",
+    "stableReads": 2,
+    "maxBalanceChecks": 6,
+    "settleMs": 1500
+  },
+  "rewardModules": {
+    "daily_activity": {
+      "claimAreaRoi": [0.08, 0.14, 0.94, 0.9],
+      "summaryRoi": [0.08, 0.1, 0.94, 0.28],
+      "claimPatterns": ["^一键领取$", "^领取$", "^可领取$"],
+      "maxRounds": 6,
+      "settleMs": 500,
+      "pagePatterns": ["日常|活跃"]
+    },
+    "pass_free": {
+      "claimAreaRoi": [0.1, 0.16, 0.94, 0.9],
+      "summaryRoi": [0.1, 0.16, 0.94, 0.9],
+      "claimPatterns": ["^一键领取$", "^领取$"],
+      "forbiddenPatterns": ["解锁高级", "购买等级"],
+      "maxRounds": 4,
+      "settleMs": 500,
+      "pagePatterns": ["通行证|免费档|基础档"],
+      "freeOnly": true
+    },
+    "mail": {
+      "claimAreaRoi": [0.06, 0.12, 0.94, 0.92],
+      "summaryRoi": [0.06, 0.12, 0.94, 0.92],
+      "claimPatterns": ["^一键领取$", "^全部领取$"],
+      "forbiddenPatterns": ["删除"],
+      "maxRounds": 4,
+      "settleMs": 500,
+      "pagePatterns": ["邮件|信箱|附件"]
+    }
+  },
+  "screenshotExport": {
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {"normalized": true, "x": 0.0, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.82, "y": 0.955, "width": 0.18, "height": 0.045},
+          {"normalized": true, "x": 0.145, "y": 0.865, "width": 0.235, "height": 0.09}
+        ]
+      }
+    ],
+    "strict": true,
+    "sceneRegions": {
+      "cloud-home": [{"normalized": true, "x": 0, "y": 0, "width": 1, "height": 0.38}],
+      "cloud-sidebar": [
+        {"normalized": true, "x": 0, "y": 0, "width": 0.55, "height": 1},
+        {"normalized": true, "x": 0.55, "y": 0, "width": 0.45, "height": 0.38}
+      ]
+    }
+  },
+  "dailyTargets": {"operator": "别礼", "weaponOwner": "祀"},
+  "calibrationPending": [
+    "loading",
+    "operator-name",
+    "weapon-name",
+    "equipment",
+    "material-controls",
+    "craft-confirm",
+    "combat-hsv"
+  ],
+  "utcOffsetMinutes": 480,
+  "navigationPackage": "cloud-endfield-daily-ui"
+}

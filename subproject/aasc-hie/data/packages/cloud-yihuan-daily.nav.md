@@ -14,10 +14,16 @@
 
 ```navigation-json
 {
+  "dailyProfileId": "cloud-yihuan-daily",
   "operationalKnowledge": {
-    "updatedAt": "2026-12-11",
+    "updatedAt": "2026-12-29",
     "source": "goal、实机记录与用户补货要求；历史结果不代表今日完成",
     "items": [
+      {
+        "id": "manual-restock-and-gifts",
+        "evidence": "实测",
+        "description": "核对手动 24 小时与普通方斯。分别确认送货和营收，结算金额与预览相同。探索指南按活跃数、独立蓝白格和粉色勾判定，80 与 100 档目前只观察。"
+      },
       {
         "id": "daily-cafe",
         "evidence": "实测流程及用户要求",

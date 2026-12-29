@@ -118,7 +118,10 @@ describe('导航回放截图导出', () => {
     expect(safe.source_sha256).toBe(createHash('sha256').update(original).digest('hex'));
     const screenshot = PNG.sync.read(Buffer.from(safe.screenshotBase64, 'base64'));
     expect(pixel(screenshot, 62, 775)).toEqual([0, 0, 0, 255]);
-    expect(pixel(screenshot, 62, 774)).toEqual(originalPixel);
+    expect(pixel(screenshot, 0, 768)).toEqual([0, 0, 0, 255]);
+    expect(pixel(screenshot, 220, 799)).toEqual([0, 0, 0, 255]);
+    expect(pixel(screenshot, 62, 767)).toEqual(originalPixel);
+    expect(pixel(screenshot, 1150, 780)).toEqual([0, 0, 0, 255]);
 
     current = outOfProfile;
     const withheld = await agent.tool.execute({ action: 'run' });

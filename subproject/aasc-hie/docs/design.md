@@ -1,5 +1,8 @@
 # 设计文档索引
 
+- [游戏日常安全执行与离线标定](design/daily-automation.md)
+- [游戏自动化中层与原生战斗引擎](design/game-automation-middle-layer-and-ok-script-bridge.md)
+
 - [AASC 导航调试、回放与截图脱敏](design/navigation-debug-and-replay.md)
 
 - [终末地应龙关南侧采集路线](design/endfield-yinglongguan-south-mineral.md)

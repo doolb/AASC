@@ -15,10 +15,16 @@
 
 ```navigation-json
 {
+  "dailyProfileId": "netease-cloud-ad-time",
   "operationalKnowledge": {
-    "updatedAt": "2026-12-11",
+    "updatedAt": "2026-12-29",
     "source": "goal与本会话实机记录；历史结果不代表今日完成",
     "items": [
+      {
+        "id": "verified-ad-controls",
+        "evidence": "实测",
+        "description": "仅处理结果层上方的关闭按钮，排除素材内关闭按钮。奖励完成后重新确认左上或右上跳过。以网易结果秒数和刷新后的手游余额确认到账。"
+      },
       {
         "id": "entry",
         "evidence": "实测",
