@@ -8,5 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/VirtualDesktop.Protocol.Core/VirtualDesktop.Protocol.Core.csproj" />
     <ProjectReference Include="../UnifiedHost.Platform/UnifiedHost.Platform.csproj" />
+    <ProjectReference Include="../../../virtual-desktop-streamer/src/Plugin.Host/Plugin.Host.csproj" />
+    <InternalsVisibleTo Include="UnifiedHostTests" />
   </ItemGroup>
 </Project>

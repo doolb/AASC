@@ -17,6 +17,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="HostTests" />
     <InternalsVisibleTo Include="WindowFusionSmoke" />
+    <InternalsVisibleTo Include="LinuxUnifiedHost" />
+    <InternalsVisibleTo Include="UnifiedHostTests" />
     <InternalsVisibleTo Include="OriginalPluginInterop" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net471'">

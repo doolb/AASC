@@ -20,11 +20,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 
         private readonly bool extended;
 
-        internal OfficeStream(Guid id, OfficeProfile profile, bool extended = false)
+        private readonly Func<IOfficeCapture> openCapture;
+
+        internal OfficeStream(Guid id, OfficeProfile profile, bool extended, Func<IOfficeCapture> openCapture)
         {
             this.id = id;
             this.profile = profile;
             this.extended = extended;
+            this.openCapture = openCapture;
         }
 
         internal void Receive(RemoteRequest request)
@@ -46,8 +49,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             {
                 acquired = MediaLease.Gate.Wait(0);
                 if (!acquired) { code = "media_pending"; throw new InvalidOperationException(); }
-                using var capture = new DirectScreenCapture();
-                var encoder = new OfficeEncoder(profile, extended: extended);
+                using IOfficeCapture capture = openCapture();
+                OfficeEncoder encoder = new OfficeEncoder(profile, capture.Preview, extended);
                 var pacing = new OfficePacing(profile);
                 var time = Stopwatch.StartNew();
                 bool ready = false;
@@ -80,7 +83,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     foreach (byte[] packet in OfficeWire.Pack(id, next, frame.Width, frame.Height, reset, encoder.Encode(frame, start, stop, pacing.Pressure)))
                     {
                         stop.ThrowIfCancellationRequested();
-                        DirectScreenCapture.RequireOfficeDesktop();
+                        capture.RequireDesktop();
                         if (!authorised()) throw new UnauthorizedAccessException();
                         if (waiter == null)
                         {

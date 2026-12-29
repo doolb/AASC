@@ -8,8 +8,22 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 {
     internal sealed class OfficeDisplayChangedException : IOException { }
 
-    internal sealed partial class DirectScreenCapture
+    // 每个办公流拥有一个采集器。编码、补清、拥塞控制和授权在两端完全共用，
+    // 平台只负责可交互桌面的检查、原始 BGRA 和可选的区域 JPEG。
+    internal interface IOfficeCapture : IDisposable
     {
+        void RequireDesktop();
+        DesktopPixels ReadOffice(out bool reset);
+        byte[] Preview(DesktopPixels frame, OfficeWire.Area area, int quality);
+    }
+
+    internal sealed partial class DirectScreenCapture : IOfficeCapture
+    {
+        void IOfficeCapture.RequireDesktop() => RequireOfficeDesktop();
+        DesktopPixels IOfficeCapture.ReadOffice(out bool reset) => ReadOffice(out reset);
+        byte[] IOfficeCapture.Preview(DesktopPixels frame, OfficeWire.Area area, int quality) =>
+            EncodeArea(frame, area.X, area.Y, area.Width, area.Height, quality).Data;
+
         [StructLayout(LayoutKind.Sequential)]
         private struct OfficeBitmapInfo
         {

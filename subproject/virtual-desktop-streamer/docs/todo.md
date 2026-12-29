@@ -1,6 +1,6 @@
 # 待处理
 
-- 待用 Windows 交互测试机在 net471 和 net10.0 宿主核对应用图标、实际前台、锁屏及会话授权，配合 WPF 复核录屏连续性。[验证步骤](self-test.md#window-fusion)
+- 在可中断的 Windows 测试桌面补测锁屏与解锁期间的窗口权限变化，配合 WPF 复核录屏连续性。[验证步骤](self-test.md#window-fusion)
 
 - 待实机验证跨公网经在线宿主唤醒同网段休眠电脑，核对网卡与电源设置。
 

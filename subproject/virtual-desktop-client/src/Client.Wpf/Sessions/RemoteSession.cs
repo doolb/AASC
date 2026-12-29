@@ -84,7 +84,7 @@ internal sealed class PluginRemoteSession : RemoteSession
         if (type is not ("office.ready" or "office.failed" or "operation.error")) return false;
         string? reason = message.TryGetProperty("error", out var code) ? code.GetString() : null;
         var error = new InvalidOperationException(reason switch {
-            "office_desktop" => "办公模式需要解锁的普通 Windows 桌面",
+            "office_desktop" => "办公模式需要已解锁的普通桌面",
             "office_timeout" => "办公画面确认超时，请检查网络后重新开始",
             "office_size" => "当前桌面超过办公画面尺寸上限，请降低分辨率",
             "media_pending" => "宿主正在使用其他媒体会话，请停止后重试",
@@ -97,7 +97,7 @@ internal sealed class PluginRemoteSession : RemoteSession
     private async Task StartOfficeAsync(bool audio, CancellationToken cancellation)
     {
         var request = office ?? throw new InvalidOperationException("未配置办公播放档位");
-        if (!ClientUi.Capability(Capabilities,"office")) throw new NotSupportedException("请先更新 Windows 宿主插件");
+        if (!ClientUi.Capability(Capabilities,"office")) throw new NotSupportedException("请检查宿主插件版本和办公权限");
         try
         {
             // 独立声音可能在开始播放前已启动。宿主按消息顺序释放后再重开，避免第二次占用。

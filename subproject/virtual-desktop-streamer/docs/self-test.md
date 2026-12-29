@@ -1,5 +1,23 @@
 # 自测
 
+<a id="office-x11-fusion"></a>
+## 2026-12-29 · Windows 及 Linux X11 办公融合
+
+[插件接口](design/window-fusion.md) · [伪代码](spec/window-fusion.md) · [WPF 现场检查](../../virtual-desktop-client/docs/self-test.md#office-x11-fusion)
+
+- arch0 配置原版输入与构建资源，执行 `npm test -- "<原版 EXE 路径>"`，1005 项通过，含重复补丁、元数据、会话权限、窗口生命周期和超时后图标补齐。执行 `npm run test:office` 和 `npm run test:browser-media`，Go 传输和 48 项媒体检查通过。分别用旧 SDK 构建两个兼容插件，并交叉构建统一宿主的 .NET 10 插件。
+- `npm run test:installer` 的核心 40 项及 Node 4 项通过，缺少 PowerShell 的 1 项在 61 用真实 Windows PowerShell 跑 4 类流程，111 项通过。测试使用临时安装树和替代的系统边界。执行 `npm run package:installer`，安装器校验 61 项、637 个文件和协议依赖测试通过。没有在生产电脑执行一体安装包。
+- 独立 Windows 预检实例验证三插件和网关。WPF 局域网办公通过 40 项，临时设备授权的公网入口使用同机 IPv6 QUIC，通过 44 项。两条连接均检查三档真实移动、点击、滚轮、阻塞确认、整图刷新和激活测试窗口后的实际像素。表中静置为 1.4 秒内新增的画面字节，不包含协议心跳或声音。
+
+| 同机 QUIC 档位 | 首屏 ms | 静置 B | 表格滚动 B | 停止后补清 B | 解码音频 B |
+|---|---:|---:|---:|---:|---:|
+| 均衡办公 | 568 | 0 | 330677 | 6293 | 1497600 |
+| 极致省流 | 185 | 0 | 239533 | 35525 | 1470720 |
+| 无损高清 | 154 | 0 | 335856 | 0 | 1463040 |
+
+- 61 的生产 net471 宿主在空闲时备份插件与配置，再经本机管理接口停用、上传和启用。进程 6792 保持不变，三插件运行，核对配置、EXE、SDK、BrowserMedia 和 OfficeTransport 摘要。两代正式 WPF 包均能以三个档位接收画面。额外在均衡办公流里只激活新建的最小化测试窗口，50 ms 收到切换回执，Win32 回读前台和最大化均成功，随后收到第二帧和 `window.released`。未在 61 切换安全桌面或强制锁屏。
+- Linux X11 授权拒绝、屏保、切换与公网跨网打洞见 [统一宿主记录](../../virtual-desktop-streamer-rebuild/docs/self-test.md#fusion-20261229)。公网身份和设备权限保持不变。
+
 <a id="office-compression"></a>
 ## 2026-12-29 · Windows 宿主减流量与手机接入
 
@@ -117,7 +135,7 @@ npm run test:unified
 - HostTests 整合工作区 922 项通过。通过 CustomAfterMicrosoftCommonTargets 及独立 ArtifactsPath 使用索引中的 NativeEncoderBridge、NativeEncoderConfiguration、NativeMediaBackend 和 EncoderConfigurationChecks，排除未跟踪的 VendorMetadataResolver。该组合双框架 Plugin.Host 编译 0 警告、0 错误，HostTests 916 项通过。逐项比对，多出的为 5 项既有桥接测试和一次随调度变化的 assist.poll。两轮均验证真实 EXE 输入哈希不变。
 - WindowCatalogChecks 使用可控窗口后端，验证权限交集、限速、身份复核、过期、改名、撤销授权、清单数量及图标增量。MediaChecks 通过真实插件 WebSocket 握手，核对旧协议不宣告能力、无输入能力时不能读取清单、同一会话可激活、跨会话拒绝、切换后仍能 ping。
 - [双桌面检查](../../virtual-desktop-client/docs/self-test.md#window-fusion)使用真实 Win32 窗口和应用目录，限定在测试子进程。打包后复测客户端 59 项、窗口测试端 9 项通过。窗口探针的回环通道仅用于测试，鉴权用例在 HostTests 独立覆盖。net10.0 插件与 WindowsUnifiedHost 和窗口探针输出中的 DLL 逐字节一致。
-- 尚需在真实 Windows 交互桌面验证 Explorer 分组、跨进程图标及配套 WPF 连接两种框架的音画和切换。按[安装指引](usage.md#window-fusion)使用独立测试实例，验证只读会话和锁屏时无法获取清单，旧客户端正常连接。
+- 12 月 29 日已补测 Explorer 分组、跨进程图标、两种框架的办公画面和切换，见上方回归记录。按[安装指引](usage.md#window-fusion)使用独立测试实例，验证只读会话和锁屏时无法获取清单，旧客户端正常连接。
 
 <a id="net10-20261228"></a>
 ## 2026-12-28 · .NET 10 插件与统一宿主

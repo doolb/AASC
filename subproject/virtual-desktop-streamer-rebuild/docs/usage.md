@@ -16,6 +16,8 @@ npm run test:unified
 
 ## Linux X11
 
+使用办公连接或 WPF 任务栏入口时，请先看 [Linux X11 办公和融合](usage/linux-fusion.md)。`npm run package:linux` 生成 Linux x64 压缩包。解压后先核验 SHA256SUMS.txt，插件需要在启动参数中指定 `--plugin-address`。下方未指定该参数的命令只启动原协议。
+
 在目标桌面所属用户的终端操作，保留该登录会话提供的 `DISPLAY` 和 `XAUTHORITY`。桌面需要 X11、RandR、XTEST 和 FFmpeg，游戏手柄需要可写的 uinput，剪贴板需要 xclip。音频通过 pactl、parec 选择默认播放端点的 monitor。设备缺失时按时钟发静音并重试，绝不选麦克风。
 
 ```bash

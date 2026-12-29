@@ -90,7 +90,7 @@ public partial class NativeVideoWindow
         void Guide()
         {
             ReleaseInput();
-            var result=MessageBox.Show(this,SessionTools.Guide+"\n\n确定后打开控制中心，取消可跳过引导。","操作引导",MessageBoxButton.OKCancel,MessageBoxImage.Information);
+            MessageBoxResult result=MessageBox.Show(this,SessionTools.Guide+"\n\n在控制中心勾选「融合模式 · 本机任务栏」，可在本机切换远程应用。视频和办公画面均可用。\n\n确定后打开控制中心，取消可跳过引导。","操作引导",MessageBoxButton.OKCancel,MessageBoxImage.Information);
             Save(settings with {GuideDone=true});
             if(result==MessageBoxResult.OK)SetDrawer(true);
         }

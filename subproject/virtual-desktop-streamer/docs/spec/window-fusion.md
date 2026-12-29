@@ -4,7 +4,7 @@
 
 ```text
 RemoteGamepadPlugin.HandleAsync 完成认证及协助授权
-  在协议 2 的 Windows 交互会话内，确认本次宿主输入能力可用，为具备权限的连接分别建立 WindowCatalog
+  在协议 2 会话中确认平台、桌面与宿主输入能力，按每条连接的授权建立独立 WindowCatalog
   只有音频而没有输入能力的宿主不通告该能力，且拒绝窗口查询，不读取任何标题
   将 windowSwitch 能力随 session.ready 返回
   收到 window.list、window.activate 或 window.release 时
@@ -13,7 +13,7 @@ RemoteGamepadPlugin.HandleAsync 完成认证及协助授权
     只向发起的 WebSocket 回传带 id 的 RemoteReply，失败返回 operation.error
 
 WindowCatalog 列表请求
-  用 WindowsAppWindows 从当前桌面枚举最多 64 个普通顶层窗口
+  通过 WindowsAppWindows 或宿主提供的 X11 后端列出当前桌面的普通顶层窗口，清单最多 64 项
   按窗口句柄、线程、进程和类核对前一次记录
   对新身份生成随机标识，移除已消失或已变更的身份
   标题做长度与控制字符限制，图标有大小上限，获取失败使用客户端默认图标
@@ -41,4 +41,41 @@ WindowFusionSmoke 仅在隔离测试中调用内部窗口后端
   双桌面方式把测试应用和播放器分到两个隔离桌面，用仅回环的临时测试连接传递消息
   不向测试请求方输出 HWND、进程标识或其他应用信息，只回传被测应用的前台、大小和可见性
   在验证结束后退出测试子进程，不遍历或操纵生产应用的控制接口
+```
+
+## 插件融合覆盖 X11 和办公会话
+
+```text
+on authenticated(protocol, access):
+  office = protocol 为 2 且有 media 且当前路径及平台支持办公
+  windows = 协议为 2 且具备输入能力及 media + input + apps 且窗口后端可用
+  只给本次会话发送实际能力
+on office.start:
+  租用同一媒体资源，按平台选择采集器
+  每轮检查授权和桌面，复用 OfficeEncoder、OfficeWire、确认和节流
+on window.request:
+  复核权限和会话，复用 WindowCatalog 和独立的请求标识
+  只向发起者发送清单或结果，过期或断开后作废
+on public.office:
+  保留设备凭证、短期授权及现有加密传输，限制允许的控制消息
+```
+
+```text
+on window.current:
+  将 256 KiB 公网控制帧的空间优先留给窗口标识和标题
+  按 Base64 实际斜杠转义成本计入图标，超预算时用本机默认图标
+  保留所有符合条件的窗口和未变更时的短回执
+```
+
+```text
+on session.ready:
+  仅授权连接询问可选平台探针，探针失败不影响办公画面和输入
+  Windows 继续沿用无参构造的交互桌面判断
+```
+
+```text
+on window.list:
+  用同一单调时钟统计每轮 90 毫秒预算
+  若某个窗口因时间不足尚未尝试提取图标，先返回有效标题和标识，下次同步再提取
+  补到图标后递增清单版本，只附带新图标，不更换标识，不重试实际缺失的图标
 ```

@@ -36,12 +36,33 @@ internal partial class PluginSessionClient : IAsyncDisposable
     public JsonElement Capabilities { get; private set; }
     public string StunServer { get; private set; }="";
 
+    // 明确输入的局域网地址和本机隧道端口必须连到同一宿主。Windows 系统代理可能没有
+    // 配置内网例外，不能把明文插件凭据交给代理。公网办公的 mTLS / QUIC 另有独立连接。
+    internal static bool LocalPluginTarget(string address)
+    {
+        if (!System.Net.IPAddress.TryParse(address, out System.Net.IPAddress? ip)) return false;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal) return true;
+        return ip.GetAddressBytes() switch
+        {
+            [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _] or [169, 254, _, _] => true,
+            _ => false
+        };
+    }
+
+    private Task ConnectSocketAsync(string address, int port, CancellationToken token)
+    {
+        ClientWebSocket client = (ClientWebSocket)socket;
+        if (OperatingSystem.IsWindows() && LocalPluginTarget(address)) client.Options.Proxy = null;
+        return client.ConnectAsync(new UriBuilder("ws", address, port, "session").Uri, token);
+    }
+
     public async Task ConnectAsync(string address,int port,string token,bool startVideo=true)
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         Status?.Invoke("正在建立插件连接…");
-        try{await ((ClientWebSocket)socket).ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
+        try{await ConnectSocketAsync(address, port, timeout.Token);}
         catch(OperationCanceledException)when(!stop.IsCancellationRequested){throw new TimeoutException("连接插件端口超时");}
         Status?.Invoke("已连接插件端口，正在等待认证…");
         pump=ReceiveAsync();
@@ -74,7 +95,7 @@ internal partial class PluginSessionClient : IAsyncDisposable
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         Status?.Invoke("正在建立插件连接并申请挑战…");
-        try{await ((ClientWebSocket)socket).ConnectAsync(new UriBuilder("ws",address,port,"session").Uri,timeout.Token);}
+        try{await ConnectSocketAsync(address, port, timeout.Token);}
         catch(OperationCanceledException)when(!stop.IsCancellationRequested){throw new TimeoutException("连接插件端口超时");}
         pump=ReceiveAsync();
         await SendAsync(new{type="session.challenge",protocol=2});

@@ -11,6 +11,9 @@ namespace Aasc.VirtualDesktop.Host;
 public sealed record PlatformOptions(string Ffmpeg = "", string Encoder = "auto", int Width = 1920,
     int Height = 1080, int Fps = 60, int Kbps = 20000, int Monitor = 0, bool Clipboard = false, bool Measure = false)
 {
+    // 仅通知同进程的可选窗口适配器。原协议切屏和办公使用同一组显示器坐标。
+    internal Action<DisplayDescriptor>? SelectedDisplay { get; init; }
+
     public void Validate()
     {
         if (Width is < 320 or > 7680 || Height is < 180 or > 4320 || Monitor is < 0 or > 63 ||

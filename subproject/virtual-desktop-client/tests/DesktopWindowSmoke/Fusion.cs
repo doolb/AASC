@@ -49,13 +49,13 @@ internal static partial class WindowSmoke
                 {
                     Invoke(window, "OnMessage", JsonSerializer.SerializeToElement(new { type = "session.ready", input = true, video = true }));
                     Ready(true, true);
-                    Check(!Offered(), "辅助插件未确认就绪前不出示入口");
+                    Check(Offered() && !toggle.IsEnabled && notice.Text.Contains("辅助插件"), "辅助插件未确认就绪前提示原因");
                     Field(window, "auxPluginReady").SetValue(window, true);
                 }
                 Ready(false, true);
-                Check(!Offered(), "拒绝只有画面没有输入的插件");
+                Check(Offered() && !toggle.IsEnabled && notice.Text.Contains("输入权限"), "只有画面时解释输入权限不足");
                 Ready(true, false);
-                Check(!Offered(), "不展示未授权应用权限的融合入口");
+                Check(Offered() && !toggle.IsEnabled && notice.Text.Contains("apps") && sink.WindowEvents.Count == 0, "融合明确提示缺少应用权限且不访问窗口");
                 Ready(true, true);
                 Check(Offered() && !toggle.IsEnabled && toggle.IsChecked == false, "首帧前不允许开启融合");
                 Invoke(window, "SetDrawer", true);
@@ -64,8 +64,15 @@ internal static partial class WindowSmoke
                     "控制中心可见的融合开关");
                 Field(window, "sessionReady").SetValue(window, true);
                 object playback = RuntimeHelpers.GetUninitializedObject(Field(window, "playback").FieldType);
-                Field(playback, "Frames").SetValue(playback, 1L);
                 Field(window, "playback").SetValue(window, playback);
+                if (!direct)
+                {
+                    System.Reflection.FieldInfo canvas = Field(playback, "canvas");
+                    canvas.SetValue(playback, RuntimeHelpers.GetUninitializedObject(canvas.FieldType));
+                    Invoke(window, "TickFusion");
+                    Check(!toggle.IsEnabled && notice.Text.Contains("办公画面"), "办公模式等待第一幅完整画面");
+                }
+                Field(playback, "Frames").SetValue(playback, 1L);
                 Invoke(window, "TickFusion");
                 Check(toggle.IsEnabled && sink.WindowEvents.Count == 0, "未主动开启时不读取远程应用");
                 toggle.IsChecked = true;
@@ -131,7 +138,7 @@ internal static partial class WindowSmoke
                     Action<Exception> failed = (Action<Exception>)transport.GetType().GetProperty("Failed", Access)!.GetValue(transport)!;
                     failed(new IOException());
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                    Check(!Offered() && Entries().Length == 0, "辅助插件失效回收入口");
+                    Check(Offered() && !toggle.IsEnabled && notice.Text.Contains("辅助插件") && Entries().Length == 0, "辅助插件失效回收入口并保留原因");
                 }
                 else
                 {

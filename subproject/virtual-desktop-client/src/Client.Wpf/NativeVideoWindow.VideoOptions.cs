@@ -60,6 +60,10 @@ public partial class NativeVideoWindow
     private bool syncingTransport;
     private bool PublicOfficeActive => session is Sessions.PluginRemoteSession { IsPublicOffice:true };
 
+    private bool AutoOfficeOnly => requestedTransport == "auto" && session is Sessions.PluginRemoteSession plugin &&
+        plugin.Capabilities is { ValueKind: JsonValueKind.Object } caps && ClientUi.Capability(caps, "office") &&
+        !ClientUi.Capability(caps, "webrtc") && !ClientUi.Capability(caps, "video");
+
     private void RenderTransportSelection()
     {
         if(TransportChoice?.ItemsSource==null)return;
@@ -68,7 +72,7 @@ public partial class NativeVideoWindow
         try
         {
             TransportChoice.IsEnabled=!PublicOfficeActive;
-            TransportChoice.SelectedIndex=PublicOfficeActive?3:requestedTransport switch{"webrtc"=>1,"fmp4"=>2,"office"=>3,_=>0};
+            TransportChoice.SelectedIndex=PublicOfficeActive||AutoOfficeOnly?3:requestedTransport switch{"webrtc"=>1,"fmp4"=>2,"office"=>3,_=>0};
             bool office=TransportChoice.SelectedIndex==3;
             OfficeSettings.Visibility=office?Visibility.Visible:Visibility.Collapsed;
             HostVideoSettings.Visibility=EncodingStats.Visibility=office?Visibility.Collapsed:Visibility.Visible;
@@ -110,10 +114,10 @@ public partial class NativeVideoWindow
     }
     private void UpdateOfficeHint()
     {
-        if(!PublicOfficeActive&&requestedTransport!="office")return;
+        if(!PublicOfficeActive&&!AutoOfficeOnly&&requestedTransport!="office")return;
         bool missing=session is Sessions.PluginRemoteSession current && current.Capabilities.ValueKind==JsonValueKind.Object &&
             !ClientUi.Capability(current.Capabilities,"office");
-        OfficeHint.Text=missing ? "当前连接不支持办公模式。请先更新 Windows 宿主插件并检查权限。" :
+        OfficeHint.Text=missing ? "当前连接不支持办公模式。请更新宿主插件，并检查桌面会话和权限。" :
             requestedOfficeTier switch {
                 "economy"=>"优先节省流量。滚动时降低刷新率和图片质量，停下后补清。",
                 "lossless"=>"只传无损变化块，适合审图和小字。滚动或播放视频时流量较高。",

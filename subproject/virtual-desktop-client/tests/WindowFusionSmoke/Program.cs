@@ -50,9 +50,16 @@ internal static partial class FusionSmoke
             try
             {
                 Check(WindowsAppWindows.Supported, "Windows 交互桌面");
-                if (args is ["--public-office-ui", string uiDirectory])
+                if (args is ["--x11" or "--x11-direct" or "--x11-restricted", string x11Directory])
                 {
-                    await TestPublicCardAsync(uiDirectory);
+                    await TestX11Async(x11Directory, args[0]);
+                    Console.WriteLine($"WPF X11 融合检查通过 {count}");
+                    app.Shutdown(0);
+                    return;
+                }
+                if (args is ["--public-office-ui" or "--public-office-fusion", string uiDirectory])
+                {
+                    await TestPublicCardAsync(uiDirectory, args[0] == "--public-office-fusion");
                     Console.WriteLine($"Windows 公网办公入口检查通过 {count}");
                     app.Shutdown(0);
                     return;

@@ -1,5 +1,12 @@
 # 变更记录
 
+### WPF 办公和 Linux X11 任务栏融合
+
+- ✅ [2026-12-29] `NativeVideoWindow` 的控制中心显示「融合模式 · 本机任务栏」及禁用原因。支持 Windows、Linux X11、原协议辅助连接、局域网办公和公网办公三档。等待真实首帧，权限不足、失去输入、停播和断开时回收入口。关闭入口只隐藏本机映射。
+  - `TaskbarFusion`、`RemoteSession`、`VideoTransport` 与 `PluginSessionClient` 复用当前会话，区分窗口回执和办公画面确认，回环及私网 IP 的插件连接避开系统代理。授权范围不变。
+  - arch0 交叉构建、UI、授权、原生播放和更新检查通过。61 原生 Explorer 检查 12 项，跨机 X11 原协议 21 项、办公 59 项、实际点击 59 项、界面记录 62 项、公网入口 60 项、缺少应用授权 6 项通过。见[自测记录](self-test.md#office-x11-fusion)。
+  - 发布 WPF `e19020be2552`，ZIP 92,053,369 B，SHA-256 `6082a1515ae76f61aace497bb3f7477912c2c003eec6522d0438327362b4f12a`。旧版 `671741c330e1` 通过「检查并下载更新」下载并重启，校验 602 个文件，复查显示已是最新版本。
+
 ### Android 公网办公和 WPF 滚动省流
 
 - ✅ [2026-12-29] Android 0.8（v8）在就绪电脑卡片加入「办公连接」。UnifiedActivity.Office、OfficePlayback、OfficePeer 接入 UDP 优先的 QUIC、三档画质、声音、输入和重连，默认均衡办公。OfficeCanvas、OfficeWire 与 RemoteSession 共用扩展画布和原有授权。

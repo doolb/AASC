@@ -1,5 +1,46 @@
 # 自测
 
+<a id="office-x11-fusion"></a>
+## 2026-12-29 · 在 Windows 任务栏切换办公画面和 X11 应用
+
+[设计](design/window-fusion.md) · [伪代码](spec/window-fusion.md) · [使用方法](usage.md#window-fusion)
+
+### 可重复检查
+
+1. 配置既有的 .NET 10、原协议和 LSFG 构建资源，依次执行 `DOTNET_ROLL_FORWARD=Major npm test`、`npm run test:ui`、`npm run test:unified-entry`、`npm run test:security`、`npm run test:native`、`npm run test:update`、`npm run package:native`、`npm run publish:test:window-fusion` 和 `npm run publish:test:desktop-window`。使用隔离目录，不把凭据或厂商库放入源码。
+2. 准备 [Linux 私有 X11 桌面](../../virtual-desktop-streamer-rebuild/docs/self-test.md#fusion-20261229)。设置音频监听和可最大化的两个纯色测试窗口。准备仅测试用户可读的目录，文件 `address`、`account`、`fusion`、`office` 分别提供地址、一次性测试账号、具备窗口权限的令牌和缺少应用权限的令牌。在独立 Windows 交互桌面将 `VD_ISOLATED_FUSION_TEST`、`VD_ISOLATED_DESKTOP_TEST` 设为 1。运行下列程序，目录名按本地位置替换。
+3. 公网用单独绑定的临时身份和信任链，需允许媒体、键鼠、应用切换。不要记录其他应用标题或桌面。当 `VD_ISOLATED_FUSION_EVIDENCE=1` 时只记录隔离控制中心的可见区域。已有文件不会覆盖。可将 `VD_FUSION_TASKBAR_TEST` 设为 1 进行人工检查，按提示在 20 秒内点击 Explorer 任务栏的 `[远程] VD-Green`。这一次不会自动还原代理窗口。
+4. Windows 宿主预检在 [办公连接检查](#window-fusion) 基础上额外设置 `VD_ISOLATED_WINDOWS_FUSION_TEST=1`。用当前连接请求并激活测试刚创建的随机标题窗口，检查真实前台、最大化状态和同一画布的新像素。仅在测试桌面启用实际指针测试。
+
+```powershell
+.\WindowFusionSmoke.exe --shell-check
+.\WindowFusionSmoke.exe --x11-direct .\fixture
+.\WindowFusionSmoke.exe --x11 .\fixture
+.\WindowFusionSmoke.exe --x11-restricted .\fixture
+.\WindowFusionSmoke.exe --public-office-fusion .\keys
+```
+
+### 实测范围
+
+- 交叉构建 WPF、两种窗口探针和更新包均成功。arch0 只有 .NET 10，旧的 net6.0 测试需要设置上述运行时兼容选项。输入桥、统一会话、UI、授权、290 个入口文件检查、106 项原生视频和更新测试通过。隔离 Wine 运行 DesktopWindowSmoke 通过 102 项。61 原生 Windows 11 Explorer 通过 12 项，覆盖分组、图标和禁止固定临时入口。
+- 61 的测试进程加载版本 `e19020be2552` 发行包内的 Client.Wpf.dll。对 arch0 的 X11 原协议加辅助插件检查通过 21 项，TCP 38810、38820、38830、38840 和 38960 同时建立。局域网办公三档检查通过 59 项，等统计刷新并记录界面的重复轮次通过 62 项。公网办公卡片通过 60 项。缺少 `apps` 时仍可办公，开关禁用并说明原因，通过 6 项。
+- 三档办公实际点击补测通过 59 项。按代理 HWND 读取临时 AppUserModelID，找到同一 Explorer 任务栏中唯一匹配按钮，验证指针未移动、按钮命中后点击。均衡办公 1280×800 的绿色目标回复最大化，原播放器和屏幕采样均更新。三档都完成隐藏、恢复和回收。此次首屏分别为 1022、142、178 ms，后两档沿用同一连接。其他还原消息到目标实际呈现为 177–361 ms。真实点击轮次的时间包含寻找与确认按钮，不作为纯网络延迟。
+- 分机复核使用 61 真实窗口端 `--serve` 和 arch0 隔离 Wine 客户端 `--loopback`，两端分别通过 9 和 60 项且退出码为 0。覆盖改名、最小化、固定大小、弹窗、回执路由和失效标识。同一台机器的两个窗口争用前台时不能代表分机焦点，真实 Shell 结果单列。未在两台原生 Windows 之间人工操作 Alt+Tab。
+- 同机 Windows 预检宿主的局域网、公网入口分别通过 40 和 44 项。旧版 `671741c330e1` 与本版各用 `--native-test` 在 61 生产插件上确认三个办公档位的真实首帧，1280×800、Office+BGR32、退出码 0。首帧检查不作为音频验收。音频来自三档 QUIC 及 X11 持续播放测试。
+
+### 旧版按钮升级
+
+- 将两版发行包分别解压到 61 测试目录。使用内置公钥验签，核对产品、递增序号、版本和逐文件摘要。启动旧版 `671741c330e1`，在「公网」页先确认已是最新版本。保留这个进程，切换更新清单后用 UI Automation 点击「检查并下载更新」。
+- 旧版从点击到显示「新版已就绪」约 14.5 秒，缓存中有 6 个新增内容对象。确认安装后进程从 14428 切换为 5824，带 `--updated` 完成握手。复查全部 602 个文件的相对路径、大小、摘要及新版本 `e19020be2552`，第二次点击显示已是最新版本。增量方式会重写本地清单的 JSON 排版，核验以版本、序号及逐项数据为准。
+- 用这个实际升级的副本连接 61 生产插件，三档均成功呈现 1280×800 办公首屏并正常退出。测试结束移除这份副本、测试缓存与临时身份，不影响用户已有的客户端。
+
+### 发布回读
+
+- 局域网与公网都使用既有渠道和签名。局域网备份在 `AASC/Tools/StreamerBackups/fusion-x11-20261229-e19020be2552`，WPF 更新清单位于同级工具目录下的 `NativeWpf/updates/windows-update.json`。公网提供 [WPF 完整包](https://c.aasc.us/mnt/virtual-desktop/virtual-desktop-client-wpf-win-x64.zip) 和 [签名清单](https://c.aasc.us/mnt/virtual-desktop/windows-update.json)。
+- 局域网 10 项 HTTP 完整回读通过。公网 HTTP 与 HTTPS 各核验 21 个地址，较大文件检查首尾各 2048 字节及总长度。通过源站本机的 HTTPS 虚拟主机完整读取这 21 项内容，共 526,834,945 B，逐份比对本地 SHA-256。Android 更新清单未改动。
+- 从 arch0 回读三个入口的 `windows-update.json`，与发布文件逐字节相同，内置公钥验签通过。按签名清单中每个文件的摘要和长度去重，602 个文件对应 601 个对象，共 222,632,754 B。分别完整下载局域网 HTTP 和公网 HTTPS 对象，逐个核对大小和 SHA-256，一致。
+- arch0 另从公网 HTTPS 下载 WPF 完整包（92,053,369 B）。整包摘要和 ZIP 完整性通过。解包核对 `native-manifest.json`，版本 `e19020be2552`、序号 `1798539167190` 和 602 个文件与签名清单一致，每个文件都通过大小和摘要检查。
+
 <a id="mobile-office"></a>
 ## 2026-12-29 · Android 公网办公、WPF 画布与双端发布
 
@@ -190,7 +231,7 @@ $env:VD_ISOLATED_FUSION_TEST='1'; .\WindowFusionSmoke.exe --shell-check
 
 确认输出“Windows Shell 专项检查通过”和退出码 0。去掉 `--shell-check` 运行完整的本机窗口测试。需要人工点击时设置 `VD_FUSION_TASKBAR_TEST=1`，出现提示后 12 秒内点击带 [远程] 前缀的 Editor。不要在真实 Windows 上设置兼容层开关。
 
-再按[使用说明](usage.md)连接另一台 Windows 测试宿主，分别走插件和原协议辅助插件。检查 Explorer 分组、图标与 Alt+Tab，核对已打开的远程应用切换后在同一视频中最大化，固定窗口及确认框可操作，鼠标键盘作用于正确的窗口，音画持续，断开后入口消失，重连后默认关闭。旧宿主、只读会话和缺少辅助插件时应隐藏开关。宿主端测试详见[插件验证](../../virtual-desktop-streamer/docs/self-test.md#window-fusion)。
+再按[使用说明](usage.md)连接另一台 Windows 测试宿主，分别走插件和原协议辅助插件。检查 Explorer 分组、图标与 Alt+Tab，核对已打开的远程应用切换后在同一视频中最大化，固定窗口及确认框可操作，鼠标键盘作用于正确的窗口，音画持续，断开后入口消失，重连后默认关闭。本版在旧宿主、只读会话和缺少辅助插件时应显示禁用开关及原因。宿主端测试详见[插件验证](../../virtual-desktop-streamer/docs/self-test.md#window-fusion)。
 
 <a id="wpf-join-20261228"></a>
 ## 2026-12-28 · WPF 公网扫码握手中断

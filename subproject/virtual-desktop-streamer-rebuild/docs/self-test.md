@@ -1,5 +1,27 @@
 # 自测与分阶段验证记录
 
+<a id="fusion-20261229"></a>
+## 2026-12-29 · Linux X11 统一宿主、办公与 WPF 融合
+
+[使用说明](usage/linux-fusion.md) · [WPF 验证](../../virtual-desktop-client/docs/self-test.md#office-x11-fusion) · [插件验证](../../virtual-desktop-streamer/docs/self-test.md#office-x11-fusion)
+
+在 arch0 已抽取核心、准备依赖的工作区执行。隔离检查需要 Xvnc、Openbox、X11 工具、Python 及脚本列出的模块。只使用临时桌面和测试用户的身份。
+
+```sh
+npm run test:core
+npm run test:unified
+npm run test:unified:isolated
+npm run test:linux:fusion
+npm run build:windows
+npm run package:linux
+```
+
+- 协议核心 6/6、通用会话 37/37、隔离集成 60/60。一次构建后，启动脚本的 `--fusion` 检查连续五轮各 20 项通过。没有窗口管理器时仍可办公，管理器就绪并重连后才启用窗口能力。覆盖匿名和缺少应用权限的拒绝、屏保期间拒绝清单、插件输入和办公画面、屏保退出后恢复、真实图标、最小化还原、窗口销毁及释放后旧标识失效。
+- Windows 交叉编译 0 错误。Linux x64 发布核验 45 项。解出发行包，在私有 Xvnc 1280×800、Openbox、PipeWire 独立监听源下复核 SHA256SUMS 和 `--list`。按[使用说明](usage/linux-fusion.md)显式启用插件，设置 libx264、25 fps、5000 kbps。两个真实 X11 测试窗口分别命名 VD-Green、VD-Blue，绿色、蓝色背景用于验证客户端呈现。没有占用用户当前桌面。
+- 61 上的 WPF 连接 arch0，原协议四路与插件 38960 各得到 14 次同时建立的 TCP 样本，累计 129 帧、609 个非静音 PCM 块。客户端首屏 7116 ms，宿主前 5.08 秒实际 18.9 fps。该轮在并发编译和软件编码下运行，不代表硬件编码性能。局域网和公网办公入口均完成三个档位的清单、窗口切换、画面、声音、停用和断开检查。随后由 Explorer 实际任务栏点击切换并核对画面。
+- 另由公网机器运行 WPF 共用的 .NET 10 连接和画布组件，借助临时 mTLS 测试信令、真实 STUN 和 UDP，确认 IPv4 QUIC 两端均为 srflx。只有测试信令通过回环转发，办公数据走打洞直连，未用 TURN。连接 5948 ms，首屏 511 ms，两个窗口呈现分别 1024、520 ms，收到 552960 B 音频、138 个非静音块。临时身份仅用于本轮，结束后清理。此项未启动公网机器的 WPF 图形界面。
+- 从 arch0 通过公网 HTTPS 回读 Linux x64 发布包，核对 12,765,803 B 和整包摘要。归档的 45 个条目全部为相对路径下的普通文件，逐个匹配其中的 `SHA256SUMS.txt`，并复核 LinuxUnifiedHost、BrowserMedia、OfficeTransport 的可执行权限。备份目录的六份发布包均通过 `sha256sum -c SHA256SUMS.txt`。
+
 ## 阶段 A：编译与兼容性自测（✅ 已全部通过）
 
 - **收敛轨迹（17 轮可复现迭代）**：

@@ -13,7 +13,7 @@ internal static partial class FusionSmoke
 {
     // 用独立目录做真实的目录查询和按钮点击。仅通过反射替换本地存储位置、读取结果，
     // 不绕过目标、权限或握手校验，不连接用户账号，不同步当前桌面的剪贴板。
-    private static async Task TestPublicCardAsync(string directory)
+    private static async Task TestPublicCardAsync(string directory, bool fusion)
     {
         using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "office-client.json")));
         string Value(string key) => doc.RootElement.GetProperty(key).GetString()!;
@@ -69,6 +69,21 @@ internal static partial class FusionSmoke
                 && Read<long>("audioBytes") > 0, "默认均衡办公自动收到画面和声音", 12000);
             NativePlayback playback = Read<NativePlayback>("playback");
             Console.WriteLine($"QUIC WPF {playback.Width}x{playback.Height} frames={playback.Frames} audio={Read<long>("audioBytes")}");
+            if (fusion)
+            {
+                await ExerciseFusionAsync(window, playback, true);
+                foreach (string tier in new[] { "economy", "lossless" })
+                {
+                    Click(Read<Button>("VideoStopButton"));
+                    await Until(() => Read<NativePlayback?>("playback") == null && Read<Button>("VideoStartButton").IsEnabled,
+                        "只停止办公画面，授权连接保持");
+                    Read<ComboBox>("OfficeChoice").SelectedIndex = VideoTransport.TierIndex(tier);
+                    Click(Read<Button>("VideoStartButton"));
+                    await Until(() => Read<NativePlayback?>("playback") is { Frames: > 0 } p && p.OfficeTier == tier,
+                        "同一公网连接收到新档位画面 " + tier, 12000);
+                    await ExerciseFusionAsync(window, Read<NativePlayback>("playback"), true);
+                }
+            }
             ComboBox transport = Read<ComboBox>("TransportChoice");
             Check(!transport.IsEnabled && transport.SelectedIndex == 3, "会话期间锁定办公传输");
             Read<ComboBox>("OfficeChoice").SelectedIndex = 0;

@@ -6,6 +6,12 @@ using System.Collections.Concurrent;
 using VirtualDesktopClient.Shared;
 using VirtualDesktopClient.Media;
 
+// 连接私网插件时不能让系统代理转发账号。显式公网地址与目录的代理设置不能受影响。
+foreach (string address in new[] { "127.0.0.1", "::1", "10.1.1.4", "192.168.1.1", "172.16.0.2", "172.31.8.1", "fd00::1", "::ffff:192.168.2.5" })
+    if (!PluginSessionClient.LocalPluginTarget(address)) throw new Exception("不应代理插件私网地址");
+foreach (string address in new[] { "192.0.2.1", "172.15.0.1", "172.32.0.1", "2001:db8::1", "host.invalid" })
+    if (PluginSessionClient.LocalPluginTarget(address)) throw new Exception("意外改变了非局域网的代理选项");
+
 // 浮动和固定入口必须互斥，映射隐藏和小窗分别验证。
 var floating = new SessionTools();
 if (!floating.Show(false,false) || SessionTools.ShowFixed(true,false,false,true) ||

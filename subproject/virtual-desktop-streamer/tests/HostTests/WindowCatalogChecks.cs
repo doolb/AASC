@@ -11,7 +11,9 @@ internal static class WindowCatalogChecks
         internal int Listed, Activated, Icons;
         internal bool Blocked;
         public IReadOnlyList<DesktopWindow> List() { Listed++;return Values; }
-        public string? Icon(DesktopWindow window) { Icons++;return null; }
+        internal string? TestIcon;
+        internal Action? OnIcon;
+        public string? Icon(DesktopWindow window) { Icons++;OnIcon?.Invoke();return TestIcon; }
         public Task<bool> ActivateAsync(DesktopWindow window,Func<bool> current,CancellationToken token)
         {
             if (!current()) throw new WindowFailure("access_denied");
@@ -40,6 +42,33 @@ internal static class WindowCatalogChecks
             check(!RemoteGamepadPlugin.IsControlChannelAllowed(request,RemoteAccess.Administrator),
                 "窗口操作只经插件会话 "+type);
         }
+        Platform dense = new()
+        {
+            Values = Enumerable.Range(1,64).Select(i => Item(i, new string('窗',160))).ToArray(),
+            TestIcon = Convert.ToBase64String(Enumerable.Repeat((byte)255,24*24*4).ToArray())
+        };
+        WindowCatalog large = new(dense, () => true);
+        RemoteReply reply = await large.ExecuteAsync(new() { Id=Id(), Type="window.list" }, default);
+        using (MemoryStream body = new MemoryStream())
+        {
+            new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(RemoteReply)).WriteObject(body, reply);
+            check(reply.Windows is { Length:64 } && reply.Windows.Any(w => w.Icon == null) &&
+                body.Length < 256 * 1024, "64 个窗口的白色图标不撑破公网办公控制帧");
+        }
+        long tick=0;
+        Platform slow = new()
+        {
+            Values=[Item(1,"One"),Item(2,"Two")],TestIcon=dense.TestIcon,
+            OnIcon=()=>tick+=100
+        };
+        WindowCatalog deferred=new(slow,()=>true,()=>tick);
+        RemoteReply before=await deferred.ExecuteAsync(new(){Id=Id(),Type="window.list"},default);
+        tick+=500;
+        RemoteReply after=await deferred.ExecuteAsync(new(){Id=Id(),Type="window.list",Revision=before.WindowRevision},default);
+        check(before.Windows![0].Icon!=null && before.Windows[1].Icon==null &&
+            after.WindowRevision!=before.WindowRevision && after.Windows![1].Id==before.Windows[1].Id &&
+            after.Windows[0].Icon==null && after.Windows[1].Icon==dense.TestIcon && slow.Icons==2,
+            "超时未读取的图标在下一轮补齐，标识与已发送图标保持不变");
         Platform platform=new();
         long time=0;
         bool current=true;

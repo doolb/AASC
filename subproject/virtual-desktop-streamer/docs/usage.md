@@ -35,9 +35,9 @@ Android 0.8 和 WPF 671741c330e1 已支持滚动复用。宿主使用 59c41d3313
 Linux X11 与 Windows 可运行 [统一原协议宿主](../../virtual-desktop-streamer-rebuild/docs/usage.md)。WPF 和 Android 均使用原协议直连，插件凭据与原协议账号分开管理。旧版 vd-server 画面协议只适用于匹配的历史客户端。
 
 <a id="window-fusion"></a>
-## Windows 任务栏融合模式
+## WPF 任务栏融合模式
 
-用于可交互的普通 Windows 桌面。WPF 通过现有插件连接请求窗口列表与激活，不需要配置新的监听端口。原协议直连同时需要可达的辅助插件，默认 TCP 38960。插件协议 2 的 `session.ready` 返回 `windowSwitch: true` 后才显示[客户端入口](../../virtual-desktop-client/docs/usage.md)。旧客户端不会主动读取应用。
+支持交互 Windows 桌面与显式启用插件的 [Linux X11 统一宿主](../../virtual-desktop-streamer-rebuild/docs/usage/linux-fusion.md)。原协议直连还需要能访问同一宿主的辅助插件，默认 TCP 38960。局域网办公、公网办公的三个档位都复用原来的会话。插件协议 2 的 `session.ready` 应返回 `windowSwitch: true`。连接后到[控制中心](../../virtual-desktop-client/docs/usage.md#window-fusion)手动勾选「融合模式 · 本机任务栏」。新版 WPF 在暂不可用时会说明原因。
 
 | 宿主 | 选择的插件 |
 |---|---|
@@ -48,7 +48,7 @@ Linux X11 与 Windows 可运行 [统一原协议宿主](../../virtual-desktop-st
 
 .NET 10 宿主只在插件尚未安装时载入程序目录的内置副本，已安装版本以该实例的插件数据目录为准。仅更新 WPF 无法为旧宿主增加能力。
 
-委派会话须同时获得 `media`、`input`、`apps`。仅观看、没有应用权限的中继授权、非交互服务和非 Windows 平台不提供切换。不要为展示入口而扩大已有授权。宿主锁定或切入安全桌面时需回到普通桌面再开启。前台被系统阻止时手动在画面中选取窗口。窗口不会被移动到其他显示器。
+委派会话须同时获得 `media`、`input` 和 `apps`。仅观看、未授予应用权限、无交互桌面或缺少窗口管理能力时拒绝切换。更新不会扩大已有授权。Windows 的安全桌面以及 X11 检出的锁屏或屏保都需要先恢复桌面。系统拒绝前台切换时可在画面中手动选择。窗口不会被移动到其他显示器。
 
 ## Windows 一体安装
 

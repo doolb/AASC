@@ -20,7 +20,22 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     {
         private readonly IAppWindows? appWindows;
         public RemoteGamepadPlugin() : this(WindowsAppWindows.Supported ? new WindowsAppWindows() : null) { }
-        internal RemoteGamepadPlugin(IAppWindows? windows) { appWindows=windows; }
+        private readonly Func<IOfficeCapture>? openOffice;
+        private readonly bool requireCredentials;
+        private readonly Func<bool>? canSwitch;
+
+        // 不改变已经发布的插件 SDK。Linux 内嵌宿主显式注入 X11 实现，
+        // Windows 的无参入口继续使用当前用户的默认交互桌面。
+        internal RemoteGamepadPlugin(IAppWindows? windows, Func<IOfficeCapture>? office = null,
+            bool requireCredentials = false, Func<bool>? canSwitch = null)
+        {
+            appWindows = windows;
+            this.canSwitch = canSwitch;
+            openOffice = office;
+            this.requireCredentials = requireCredentials;
+            if (openOffice == null && DirectScreenCapture.IsSupported && Environment.UserInteractive)
+                openOffice = () => new DirectScreenCapture();
+        }
 
         private readonly object gate = new object();
         private readonly object fileClipboardGate = new object();
@@ -214,7 +229,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         }
                     }
                     bool bearerAuthenticated=!tunnelOnly&&relayChallenge==null&&first.Kind!="relay.grant"&&first.Type=="session.authenticate"&&first.Token!=null&&host!.Authenticate("Bearer "+first.Token);
-                    bool localAllowed=!tunnelOnly&&LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort);
+                    bool localAllowed=!tunnelOnly&&(!requireCredentials||bearerAuthenticated)&&LoopbackAccessPolicy.IsAllowed(context.Request, host!.GetCapabilities().ManagementPort);
                     RemoteAccess? access=RemoteAccessPolicy.Authenticate(dataDirectory!,first,localAllowed,bearerAuthenticated,
                         token=>!tunnelOnly&&(host as IHostAccountAuthentication)?.AuthenticateAccount(token)==true,relayChallenge,requireRelayGrant:tunnelOnly);
                     first.Token=null;
@@ -246,8 +261,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     power!.Connect(); counted=true;
                     HostMediaCapabilities capabilities = host.GetCapabilities();
                     // 目录随已认证的插件连接创建。获知能力不会触发枚举，旧客户端没有运行期开销。
-                    bool canOffice = protocol == 2 && canMedia && !tunnelOnly && DirectScreenCapture.IsSupported && Environment.UserInteractive;
+                    bool canOffice = protocol == 2 && canMedia && !tunnelOnly && openOffice != null;
                     WindowCatalog? windows = protocol == 2 && capabilities.Input && access.HasWindowSwitch && appWindows != null
+                        && (canSwitch?.Invoke() ?? true)
                         ? new WindowCatalog(appWindows, () => !participant.Closing &&
                             (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!))
                         : null;
@@ -369,7 +385,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 }
                                 // 扩展只改变画面的表示，不授予新的输入、文件或剪贴板权限。
                                 bool extended = request.Data == OfficeWire.Extensions;
-                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended);
+                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended, openOffice!);
                                 office = currentOffice;
                                 mediaCancel?.Dispose();
                                 mediaCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);

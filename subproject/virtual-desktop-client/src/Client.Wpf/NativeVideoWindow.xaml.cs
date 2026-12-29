@@ -190,7 +190,7 @@ public partial class NativeVideoWindow : Window
     }
     private async Task FinishDisconnectAsync(string finalStatus)
     {
-        BindFusion(false);
+        BindFusion();
         cancelConnect.Visibility=Visibility.Collapsed;
         deviceList?.Disconnect();renderDevices?.Invoke();
         bool failed=finalStatus.StartsWith("播放失败",StringComparison.Ordinal)||finalStatus.StartsWith("连接失败",StringComparison.Ordinal);

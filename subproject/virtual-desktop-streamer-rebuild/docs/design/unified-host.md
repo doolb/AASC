@@ -64,3 +64,13 @@ Windows 测试机显示器省电时，BitBlt 单次采集稳定耗时约 250ms�
 - LinuxUnifiedHost 与 WindowsUnifiedHost 共用 UnifiedDesktopService、OriginalControlSessionHandler、OriginalWire 以及核心库的发现与四通道。账号从本次会话输入或本机单独配置，发现凭据在重新监听前轮换。
 - Linux 已用未修改的 Android 和修复加密对象寿命的 WPF 完成真实直连。Windows 已在交互桌面验证标准端口和三插件，保留 net471 恢复路径。详细范围和数据见[实机验收](../self-test.md)。
 - [客户端统一入口](../../../virtual-desktop-client/docs/design/unified-protocol.md) 已移除旧桌面通道。平台复用保留 vd-server 的服务端实现和独立回归测试。
+
+## Linux X11 统一宿主接入融合和办公
+
+WPF 能从自己的任务栏选择 Linux X11 上已经打开的窗口。原协议沿用原来的整屏视频，插件办公沿用桌面差分，支持三种画质。用户选择监听地址后才开启插件，未开启时保持原来的原协议监听。绑定当前 DISPLAY，排除 Wayland 原生窗口、面板、桌面、其他工作区和不在当前采集范围的窗口。X11 窗口管理器需支持 EWMH。窗口不可最大化时如实报告前台结果。
+
+XCB 监听窗口销毁事件并在激活前重核身份，失效 XID 和过期标识不可重用。X11 办公采集与插件输入检查当前显示、关联的登录会话和屏保状态。无法确认桌面可用时拒绝新操作，并释放旧输入。显示范围变化时重建办公差分基线。详见[私有桌面实测](../self-test.md#fusion-20261229)与[启动说明](../usage/linux-fusion.md)。
+
+[实现伪代码](../spec/unified-host.md) · [执行任务](../task/20261229_1650_办公与X11窗口融合.md)
+
+Linux x64 发布包独立于原版 Windows 安装和 WPF 更新。包内提供基于 .NET 10 运行时的 LinuxUnifiedHost、配套 BrowserMedia 和 OfficeTransport，使用单独的私有插件目录。首次启动不会配置公网身份或主动开放插件。由使用者选择回环或受信的本机局域网地址。

@@ -56,6 +56,70 @@ internal static partial class FusionSmoke
         return new PublicOfficeOptions(new Uri("wss://gateway.invalid:39962/original"),Field("gatewayPin"),cert,
             new Uri(Field("relay")),Field("pin"),Field("host"),Field("stun"),false,"isolated");
     }
+    // 只适用于同机 Windows 的隔离验收。清单中可能包含当前用户的应用，只匹配本次
+    // 新建窗口的随机标题，不输出其他标题，不激活其他程序，不把窗口句柄发给宿主。
+    private static async Task CheckWindowsOfficeAsync(PluginRemoteSession session, Window page, NativePlayback player)
+    {
+        Check(ClientUi.Capability(session.Capabilities, "windowSwitch"), "办公会话允许窗口切换");
+        string title = "VD-QA-" + Guid.NewGuid().ToString("N");
+        Window target = new()
+        {
+            Title = title, WindowState = WindowState.Minimized, ShowActivated = false,
+            Width = 400, Height = 300, Background = new SolidColorBrush(Color.FromRgb(18, 164, 68))
+        };
+        async Task<JsonElement> Request(string type, string? selected = null)
+        {
+            string id = "wf-" + Guid.NewGuid().ToString("N");
+            TaskCompletionSource<JsonElement> response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Observe(JsonElement reply)
+            {
+                if (reply.TryGetProperty("id",out JsonElement value) && value.GetString() == id)
+                    response.TrySetResult(reply.Clone());
+            }
+            session.Message += Observe;
+            try
+            {
+                await session.SendAsync(new { type, id, target = selected });
+                JsonElement result = await response.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                if (result.GetProperty("type").GetString() == "operation.error")
+                    throw new InvalidOperationException("窗口操作失败 " + result.GetProperty("error").GetString());
+                return result;
+            }
+            finally { session.Message -= Observe; }
+        }
+        try
+        {
+            target.Show();
+            await Task.Delay(550);
+            JsonElement list = await Request("window.list");
+            string selection = list.GetProperty("windows").EnumerateArray()
+                .Single(item => item.GetProperty("title").GetString() == title).GetProperty("id").GetString()!;
+            Check(IsIconic(Handle(target)), "宿主列出真实最小化目标");
+            page.Topmost = false;
+            long before = player.DecodedCount;
+            JsonElement reply = await Request("window.activate", selection);
+            Check(reply.GetProperty("maximized").GetBoolean() && GetForegroundWindow() == Handle(target)
+                && target.WindowState == WindowState.Maximized, "Windows 办公连接还原并最大化目标");
+            OfficeCanvas canvas = ReadField<OfficeCanvas>(player, "canvas");
+            bool Updated()
+            {
+                int pos = (canvas.Width / 3 + canvas.Width * (canvas.Height / 3)) * 4;
+                byte[] data = canvas.Pixels;
+                return player.DecodedCount > before && pos + 3 < data.Length &&
+                    data[pos+1] > data[pos]+50 && data[pos+1] > data[pos+2]+80;
+            }
+            await Until(Updated, "同一办公画布呈现 Windows 目标窗口颜色", 8500);
+            Check((await Request("window.release")).GetProperty("type").GetString() == "window.released",
+                "当前办公会话释放清单");
+        }
+        finally
+        {
+            target.Close();
+            page.Topmost = true;
+            await NativeVideoWindow.BringFusionPlayerForwardAsync(page);
+        }
+    }
+
     private static async Task TestOfficeAsync(string credentialPath,PublicOfficeOptions? options=null)
     {
         // 只连统一宿主预检端口或本轮独立目录。不得使用用户的账号、插件令牌和公网身份。
@@ -191,6 +255,8 @@ internal static partial class FusionSmoke
                     if(options!=null)Check(pcm>=3840,"真实客户端收到了 Opus 解码后的声音 "+tier);
                     Console.WriteLine(JsonSerializer.Serialize(new {tier,first,idle,scrolling,repair,moves,clicks,wheels,pcm,frames=player.Frames,
                         width=player.Width,height=player.Height,report=player.OfficeReport}));
+                    if (Environment.GetEnvironmentVariable("VD_ISOLATED_WINDOWS_FUSION_TEST") == "1")
+                        await CheckWindowsOfficeAsync(current, page, player);
                 }
                 finally
                 {

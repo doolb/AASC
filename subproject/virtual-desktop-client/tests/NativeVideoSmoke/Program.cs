@@ -140,6 +140,7 @@ using(var byteLimited=new VideoSampleQueue()) {
 }
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("office",true,true,true)=="office","办公模式显式优先于其他可用传输");
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",true,true,true)=="webrtc","办公模式不改变自动选路");
+Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",false,false,true)=="office","仅有办公能力时自动使用增量画面");
 Check(VirtualDesktopClient.Shared.VideoTransport.Normalize("office")=="office","记住办公传输偏好");
 Check(VirtualDesktopClient.Shared.VideoTransport.NormalizeTier(null)=="balanced" &&
     VirtualDesktopClient.Shared.VideoTransport.NormalizeTier("other")=="balanced","旧设备和无效档位均使用均衡办公");

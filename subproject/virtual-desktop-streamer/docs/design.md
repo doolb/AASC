@@ -6,7 +6,7 @@
 
 - [Windows 插件办公传输](design/office.md)
 
-- [Windows 任务栏融合模式](design/window-fusion.md)
+- [WPF 任务栏融合模式与 Windows、Linux X11 办公](design/window-fusion.md)
 
 - [.NET 10 统一宿主插件运行时](design/net10-plugin-host.md)
 

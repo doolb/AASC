@@ -204,7 +204,7 @@ internal sealed class TaskbarFusion
             "window_gone" => "远程窗口已关闭或已更换",
             "window_desktop" => "请先解锁宿主并回到普通桌面",
             "window_blocked" => "请先处理远程应用的对话框",
-            "window_focus" => "Windows 未将该窗口切到前台，请在远程画面中选择",
+            "window_focus" => "宿主未将该窗口切到前台，请在远程画面中选择",
             "window_busy" => "切换过快，请稍后再试",
             "access_denied" => "当前会话没有应用控制权限",
             _ => "宿主暂时无法切换窗口"

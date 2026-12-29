@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 与 X11 共享办公和窗口切换协议
+
+- ✅ [2026-12-29] `RemoteGamepadPlugin`、`OfficeCapture` 与 `OfficeStream` 接收宿主提供的窗口和办公采集后端。Windows 保留 Win32 路径。两端复用窗口授权、帧确认和办公协议，不自动增加设备权限。
+  - `WindowCatalog` 在本轮 90 ms 图标预算不足时先返回标题与标识，下轮补齐图标。按公网控制消息大小限制图标，不改变窗口顺序和身份。HostTests 1005 项、媒体检查 48 项、Go 传输及安装器验证通过。
+  - 61 上的 .NET 10 隔离 WPF 联测通过局域网 40 项和公网入口 44 项。生产 net471 插件通过管理接口备份和热换，SHA-256 `4bd76ef00a6139fc51327a121ac707c3c007a0cb44282d689b814c67f36aa79c`。原程序 PID 6792、EXE、SDK 和配置不变。旧新客户端三档均通过，生产插件实测窗口恢复、最大化、前台、办公画面继续和释放。见[实测数据](self-test.md#office-x11-fusion)。
+  - 更新备份和公网的单插件、办公组件、完整宿主和一体安装包。完整宿主 SHA-256 `db73a1cd9217fcd69b0327614a8b3239d40c4c3e79f9acaafea326185b9db31c`，一体安装包 SHA-256 `44c39985f4d842f42caf6d056b5397e2eca3e47fb25cba3c1c41de4d680990d7`。保留旧 SDK 兼容目录和现有网关。
+
 ### Windows 办公滚动复用与带宽调度
 
 - ✅ [2026-12-29] OfficeEncoder、OfficeCompression、OfficeScroll 和 OfficePacing 增加滚动复制、调色板、可逆行滤波、临时预览和分批补清。OfficeStream 按本次声明的能力发送，保留旧版客户端。OfficeTransport 支持 Android arm64 和两端时钟偏差。

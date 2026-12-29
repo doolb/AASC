@@ -1,6 +1,6 @@
 # 待处理
 
-- 待在真实 Windows 资源管理器核对融合入口的独立分组、跨进程图标和 Alt+Tab，连接另一台 Windows 宿主复测原协议与插件会话的音画、键鼠和重连。[现场复核](self-test.md#window-fusion)
+- 可选分机复核。用两台原生 Windows 通过 Alt+Tab 连续切换远程应用，检查原协议和插件的音画、键鼠与重连。[现场步骤](self-test.md#window-fusion)
 
 - 待在 Windows 实机会话和 Android 公网隧道切换原协议码率与帧率，核对无需重连、低速统计和三种线路重连回填。
 

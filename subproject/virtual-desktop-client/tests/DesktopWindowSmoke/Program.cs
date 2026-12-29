@@ -116,7 +116,7 @@ internal static partial class WindowSmoke
                 JsonElement caps = JsonSerializer.SerializeToElement(new
                 {
                     type = "session.ready", protocol = 2, input, textInput = input, video = true,
-                    webrtc = true, audio = true, access = input ? new[] { "media", "input" } : new[] { "media" }
+                    webrtc = true, audio = true, access = input ? new[] { "media", "input", "apps" } : new[] { "media" }
                 });
                 client.GetType().GetProperty("Capabilities", Access)!.SetValue(client, caps);
                 Invoke(window, "OnMessage", caps);
@@ -126,7 +126,7 @@ internal static partial class WindowSmoke
             Check(!Control("InputToggle").IsEnabled && !Control("GamepadTools").IsEnabled, "只读禁止输入");
             Check(Control("AudioEnabled").IsEnabled && Control("VideoStartButton").IsEnabled, "只读可用音视频");
             Notify(true);
-            Check(!Visible("FusionPanel"), "旧插件未声明融合能力时隐藏入口");
+            Check(Visible("FusionPanel") && !Control("FusionToggle").IsEnabled && Widget<TextBlock>("FusionNotice").Text.Contains("宿主未提供"), "旧插件保持入口可见并解释缺少窗口能力");
             Check(Control("InputToggle").IsEnabled && Control("GamepadTools").IsEnabled, "插件获授权后允许输入");
             Check(Visible("EncodingSource") && Visible("NativeEncoderFields") && Widget<ComboBox>("TransportChoice").Items.Count == 4,
                 "可用的插件编码与传输选择");

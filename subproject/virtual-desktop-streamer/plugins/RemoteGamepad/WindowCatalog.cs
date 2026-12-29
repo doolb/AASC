@@ -64,9 +64,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             internal readonly DesktopWindow Window;
             internal readonly string Id, Title;
             internal readonly string? Icon;
-            internal Entry(DesktopWindow window, string id, string title, string? icon)
+            internal readonly bool PendingIcon;
+            internal Entry(DesktopWindow window, string id, string title, string? icon, bool pendingIcon)
             {
-                Window=window; Id=id; Title=title; Icon=icon;
+                Window=window; Id=id; Title=title; Icon=icon; PendingIcon=pendingIcon;
             }
         }
 
@@ -155,7 +156,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             Dictionary<IntPtr,Entry> next = new Dictionary<IntPtr,Entry>();
             bool changed=revision==null;
-            Stopwatch budget=Stopwatch.StartNew();
+            long started=now();
             foreach (DesktopWindow item in platform.List())
             {
                 token.ThrowIfCancellationRequested();
@@ -163,16 +164,18 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 if (item.Handle==IntPtr.Zero || next.ContainsKey(item.Handle)) continue;
                 string title=Clean(item.Title);
                 if (title.Length==0) continue;
-                if (known.TryGetValue(item.Handle,out Entry? prior) && prior.Window.SameWindow(item))
+                if (known.TryGetValue(item.Handle,out Entry? prior) && !prior.Window.SameWindow(item)) prior=null;
+                // 每个窗口最多提取一次图标。预算耗尽时先发送标题，只在下次正常同步中
+                // 补齐尚未尝试的窗口。已读过但没有图标的应用不会反复拖慢控制会话。
+                bool pending=prior?.PendingIcon ?? true;
+                string? icon=prior?.Icon;
+                if (pending && now()-started<90)
                 {
-                    changed|=prior.Title!=title;
-                    next.Add(item.Handle,new Entry(item,prior.Id,title,prior.Icon));
-                    continue;
+                    icon=platform.Icon(item);
+                    pending=false;
                 }
-                // 每轮仅首次看到某个窗口时提取一次。避免少数无响应的应用拖慢输入。
-                string? icon=budget.ElapsedMilliseconds<90 ? platform.Icon(item) : null;
-                next.Add(item.Handle,new Entry(item,Guid.NewGuid().ToString("N"),title,icon));
-                changed=true;
+                changed|=prior==null || prior.Title!=title || prior.Icon!=icon;
+                next.Add(item.Handle,new Entry(item,prior?.Id ?? Guid.NewGuid().ToString("N"),title,icon,pending));
             }
             if (!authorized()) throw new WindowFailure("access_denied");
             bool full=previous==null || previous!=revision;
@@ -181,9 +184,21 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             result.WindowRevision=revision;
             if (full || previous!=revision)
             {
+                // 公网办公控制记录上限 256 KiB。为 64 个标题、短标识及 JSON 保留空间。
+                // DataContractJsonSerializer 会转义 Base64 中的斜杠，纯白图标可能接近两倍。
+                int iconBudget = 160 * 1024;
+                string? Icon(Entry item)
+                {
+                    if (item.Icon == null || (!full && known.TryGetValue(item.Window.Handle,out Entry? old) && old.Id == item.Id && old.Icon == item.Icon))
+                        return null;
+                    int bytes = item.Icon.Length + item.Icon.Count(ch => ch == '/');
+                    if (bytes > iconBudget) return null;
+                    iconBudget -= bytes;
+                    return item.Icon;
+                }
                 result.Windows=next.Values.Select(entry=>new RemoteWindowItem {
                     Id=entry.Id, Title=entry.Title,
-                    Icon=full || !known.TryGetValue(entry.Window.Handle,out Entry? old) || old.Id!=entry.Id ? entry.Icon : null
+                    Icon=Icon(entry)
                 }).ToArray();
             }
             known=next;

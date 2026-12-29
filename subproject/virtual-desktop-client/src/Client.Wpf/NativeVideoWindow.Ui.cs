@@ -40,7 +40,7 @@ public partial class NativeVideoWindow
         PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=activeDirect?Visibility.Collapsed:Visibility.Visible;
         if(fileExpander!=null)fileExpander.Visibility=(fileClient?.Enabled==true||!activeDirect)?Visibility.Visible:Visibility.Collapsed;
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
-        ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"本机回环连接免令牌；令牌仅用于当前会话。";
+        ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"使用宿主插件凭据。Linux 统一宿主也可填写直连账号，凭据仅用于当前会话。";
     }
     private int tunnelRoleVersion;
     private string? verifiedTunnelCertificate;
@@ -131,13 +131,14 @@ public partial class NativeVideoWindow
                     inputEnabled=hostInputAllowed&&InputToggle.IsChecked==true;
                     InputToggle.Content=hostInputAllowed?"允许键鼠和手柄（关闭仅观看）":"当前授权不含输入";
                     GamepadTools.IsEnabled=hostInputAllowed;
-                    UpdateOfficeHint();
+                    RenderTransportSelection();
                     videoSupported=ClientUi.Capability(message,"video")||ClientUi.Capability(message,"webrtc")||ClientUi.Capability(message,"office");VideoStartButton.IsEnabled=videoSupported;
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
-                    if(session?.Direct!=true){
-                        BindFusion(OffersFusion(message));
+                    if(session?.Direct==true) BindFusion(auxPluginReady?auxPlugin?.Capabilities:null);
+                    else {
+                        BindFusion(message);
                         textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");clipboardImageSupported=ClientUi.Capability(message,"clipboardImage");SetClipboardFileCapabilities(message);
                         UpdateTextClipboardControls();
                         if(clipboardSupported&&syncClipboard)Send(new{type="clipboard.subscribe",enabled=true});

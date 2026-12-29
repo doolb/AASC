@@ -33,6 +33,13 @@ for i in $(seq 1 400); do
     sleep 0.05
 done
 [ -S "$root/rfb" ] && xdpyinfo >/dev/null || { cat "$root/x.log" >&2;exit 1; }
+if [ "${1:-}" = "--fusion" ]; then
+    for tool in openbox xprop xset python3; do
+        command -v "$tool" > /dev/null || { echo "缺少 $tool" >&2; exit 1; }
+    done
+    python3 scripts/test-linux-fusion.py
+    exit 0
+fi
 xrandr --setmonitor vdLeft 400/80x600/120+0+0 VNC-0
 xrandr --setmonitor vdRight 400/80x600/120+400+0 none
 xrandr --listactivemonitors

@@ -136,8 +136,11 @@ public class PlatformInputInjectionBackend : IOriginalInputBackend
     private bool closed, gamepadBlocked;
     private int keyEvents, pointerEvents, padEvents;
 
+    private readonly Action<DisplayDescriptor>? selectedDisplay;
+
     public PlatformInputInjectionBackend(PlatformOptions options, Action<string> report)
     {
+        selectedDisplay = options.SelectedDisplay;
         this.report = report;
         DesktopScreen[] screens = DesktopScreen.List();
         if ((uint)options.Monitor >= screens.Length) throw new IOException("no_desktop");
@@ -158,6 +161,7 @@ public class PlatformInputInjectionBackend : IOriginalInputBackend
         lock (sync)
         {
             DesktopScreen next = new(display.Left, display.Top, display.Width, display.Height, display.IsPrimary);
+            selectedDisplay?.Invoke(display);
             if (screen == next) return;
             ReleaseAll();
             device.SelectScreen(screen = next);

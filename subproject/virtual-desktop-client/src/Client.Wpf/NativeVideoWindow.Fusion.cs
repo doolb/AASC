@@ -19,22 +19,47 @@ public partial class NativeVideoWindow
     [DllImport("user32.dll", EntryPoint = "ShowWindow")]
     private static extern bool RestoreFusionPlayer(nint window, int command);
 
-    // 权限由承载此功能的插件声明。原协议的画面连接不能单独开启窗口枚举。
-    private static bool OffersFusion(JsonElement ready) =>
-        ClientUi.Capability(ready, "windowSwitch") && ClientUi.CanInput(ready) &&
-        ClientUi.Permitted(ready, "media") && ClientUi.Permitted(ready, "apps");
+    // 原协议的画面和辅助插件分别认证。办公则由播放画面的插件承载窗口消息。
+    // 保留不可用的原因，用户可以区分授权、宿主能力和本机的只读开关。
+    private string fusionUnavailable = "";
+    private string fusionRenderedReason = "";
 
-    private bool FusionReady => fusionAvailable && !closing && !disconnecting && sessionReady &&
-        session != null && (!session.Direct || (auxPlugin != null && auxPluginReady)) &&
-        hostInputAllowed && inputEnabled && StillPanel.Visibility != Visibility.Visible &&
-        playback != null && Interlocked.Read(ref playback.Frames) > 0;
-
-    private void BindFusion(bool offered)
+    private string CheckFusionHost(JsonElement? ready)
     {
-        fusionAvailable = offered && hostInputAllowed && !closing && !disconnecting;
+        if (session?.Direct == true && (!auxPluginReady || auxPlugin == null))
+            return "原协议还需连接同一宿主的辅助插件。请检查插件和端口。";
+        if (ready is not { ValueKind: JsonValueKind.Object } caps) return "等待宿主确认窗口切换能力";
+        if (!ClientUi.Permitted(caps, "media")) return "当前授权缺少画面权限（media）";
+        if (!ClientUi.CanInput(caps) || !hostInputAllowed) return "当前连接没有键鼠输入权限";
+        if (!ClientUi.Permitted(caps, "apps")) return "请让宿主管理员授予应用权限（apps），再重新连接";
+        if (!ClientUi.Capability(caps, "windowSwitch")) return "宿主未提供窗口切换。请检查插件版本和桌面会话。";
+        return "";
+    }
+
+    private string FusionReason()
+    {
+        if (!fusionAvailable) return fusionUnavailable;
+        if (closing || disconnecting || !sessionReady || session == null) return "等待连接就绪";
+        if (session.Direct && (auxPlugin == null || !auxPluginReady)) return "等待辅助插件连接";
+        if (!hostInputAllowed || !inputEnabled) return "请在「键盘 / 鼠标」开启键鼠控制";
+        if (StillPanel.Visibility == Visibility.Visible) return "请先关闭截图并返回实时画面";
+        if (playback == null) return "请先开始视频或办公画面";
+        // 办公画面可以长时间没有脏块。只检查本轮已呈现的首帧，不根据瞬时刷新率判断。
+        if (Interlocked.Read(ref playback.Frames) == 0)
+            return playback.IsOffice ? "等待第一幅完整办公画面" : "等待第一帧视频";
+        return "";
+    }
+
+    private bool FusionReady => fusionAvailable && FusionReason().Length == 0;
+
+    private void BindFusion(JsonElement? ready = null)
+    {
+        bool visible = !closing && !disconnecting;
+        fusionUnavailable = visible ? CheckFusionHost(ready) : "等待连接";
+        fusionAvailable = visible && fusionUnavailable.Length == 0;
+        FusionPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!fusionAvailable) StopFusion(false);
-        FusionPanel.Visibility = fusionAvailable ? Visibility.Visible : Visibility.Collapsed;
-        RenderFusion("");
+        else RenderFusion("");
     }
 
     private void StopFusion(bool release = true)
@@ -63,7 +88,7 @@ public partial class NativeVideoWindow
         if (!fusionAvailable) return;
         bool ready = FusionReady;
         if (!ready && fusion?.Running == true) StopFusion();
-        if (FusionToggle.IsEnabled != ready) RenderFusion("");
+        if (FusionToggle.IsEnabled != ready || fusionRenderedReason != FusionReason()) RenderFusion("");
         if (fusionPopup?.IsOpen == true && (!VideoWindowActive || !WorkspacePanel.IsVisible || drawerOpen))
             fusionPopup.IsOpen = false;
         if (fusionNoticeUntil != 0 && Environment.TickCount64 >= fusionNoticeUntil)
@@ -75,7 +100,8 @@ public partial class NativeVideoWindow
     {
         bool running = fusion?.Running == true;
         int hidden = fusion?.Hidden ?? 0;
-        FusionToggle.IsEnabled = FusionReady;
+        fusionRenderedReason = FusionReason();
+        FusionToggle.IsEnabled = fusionAvailable && fusionRenderedReason.Length == 0;
         FusionToggle.IsChecked = running;
         FusionRestore.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
         // 读取中的文案与清单状态共用同一处，返回清单后立即替换，不占用切换结果提示。
@@ -84,7 +110,8 @@ public partial class NativeVideoWindow
             { Running: true, HasList: false } => "正在读取已打开的应用…",
             { Running: true, Count: 0, Hidden: 0 } => "宿主当前没有可切换的应用",
             { Running: true } => $"当前显示 {fusion.Count} 个，已隐藏 {hidden} 个。关闭入口不会关闭远程应用。",
-            _ => FusionReady ? "开启后可用 Alt+Tab 切换已打开的应用" : "需要先播放视频并允许键鼠控制"
+            _ when !FusionReady => fusionRenderedReason,
+            _ => playback?.IsOffice == true ? "办公画面已就绪，可用任务栏或 Alt+Tab 切换应用" : "开启后可用 Alt+Tab 切换已打开的应用"
         };
         if (running && fusion?.HasList == false) ClearFusionFeedback();
         if (notice.Length == 0) return;

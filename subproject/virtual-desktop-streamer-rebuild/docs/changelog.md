@@ -1,5 +1,11 @@
 # 变更记录
 
+### Linux X11 原协议统一宿主支持办公和任务栏融合
+
+- ✅ [2026-12-29] `LinuxUnifiedHost` 通过 `--plugin-address` 显式启用同进程插件。`X11Desktop`、`X11AppWindows`、`X11Properties` 与 `X11OfficeCapture` 对接同一显示器、窗口管理器、输入和差分画面。无管理器时保留办公。检测到屏保时拒绝清单、插件输入和办公画面。
+  - `npm run test:linux:fusion` 和配套脚本连续 5 轮各 20 项通过。核心 6/6、通用 37/37、隔离 60/60，Windows 交叉编译 0 错误，Linux 发布核对 45 项。61 的 WPF 通过真实点击 Explorer 任务栏切换应用，公网主机以 UDP 打洞直连。见[自测记录](self-test.md#fusion-20261229)。
+  - `npm run package:linux` 产出 `virtual-desktop-linux-x64.tar.gz`，12,765,803 B，SHA-256 `6b8b112b2df2ff0cb33abe440265e3d8ade1adb6da460b0ba37e5a6f3e774162`。已同步至备份和公网，见[启动与连接](usage/linux-fusion.md)。
+
 ### Windows 61 双宿主隔离部署
 
 - ✅ [2026-12-28] 在 192.168.1.61 的 `D:\AASC\Tools` 分别部署 `VirtualDesktop.Net10\20261228-0abbde2e` 和 `VirtualDesktop.Patch\20261228-0abbde2e`。两份 `README-61.txt` 记录版本、文件摘要、独立插件路径和验证边界。原安装目录保持不变。
