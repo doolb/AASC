@@ -1,5 +1,7 @@
 # AASC 游戏自动化中层增强与原生战斗引擎实现伪代码
 
+2026-12-29 补充[可选 ok-script 战斗桥接伪代码](ok-script-combat.md)。下文原生战斗路径保持默认。
+
 2026-12-29 起日常路径以 [安全执行与标定伪代码](daily-automation.md) 为准。下文保留早期接口与战斗算法。
 
 状态：Phase 0 / MVP-1A / MVP-1B / Phase 2 伪代码已与目标源码同步（2026-12-28），与 [`docs/design/game-automation-middle-layer-and-ok-script-bridge.md`](../design/game-automation-middle-layer-and-ok-script-bridge.md) 保持一致。

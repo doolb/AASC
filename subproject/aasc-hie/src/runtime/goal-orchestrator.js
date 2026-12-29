@@ -2,6 +2,7 @@ import { NeteaseCloudAdTime } from './netease-cloud-ad-time.js';
 import { NavigationGapQueue } from './navigation-gap-queue.js';
 import { safeCode } from '../recognition/daily-evidence.js';
 import { isReadOnly, withInputMode } from '../execution/input-guard.js';
+import { supportsOkScript } from '../execution/ok-script-mcp-bridge.js';
 import { checkDailyContext } from './daily-journal.js';
 import { matchesEntityName } from './entity-locator.js';
 import { locateButton, tapAndRead } from './daily-vision.js';
@@ -10,6 +11,7 @@ import { ProfileRegistry } from './profile-registry.js';
 const handoff = (reason) => ({ status: 'handoff-ai', reason });
 const blocked = (reason) => ({ status: 'blocked', reason });
 const batchContext = Symbol('verified-batch-context');
+const combatKinds = new Set(['run_combat', 'run_dungeon_combat']);
 const operationKinds = new Map([
   ['craft_exact_count', 'craft'], ['proxy_battle', 'proxy_battle'], ['mia_kitchen', 'mia_kitchen'],
   ['quick_challenge', 'quick_challenge'], ['dig_commission', 'dig_commission'], ['restock', 'restock'],
@@ -28,6 +30,8 @@ export class GoalOrchestrator {
     this.rewardClaimer = options.rewardClaimer;
     this.sessionGuard = options.sessionGuard;
     this.combatRuntime = options.combatRuntime;
+    this.okScriptBridge = options.okScriptBridge;
+    this.vision = options.vision;
     this.traceRecorder = options.traceRecorder;
     this.gapQueue = options.gapQueue ?? new NavigationGapQueue({ now: options.now });
     this.contextProvider = options.contextProvider;
@@ -95,17 +99,29 @@ export class GoalOrchestrator {
       for (const event of result.events) trace?.recordEvent?.('session-ad', { state: event.state });
       return result;
     });
-    const combat = async (goal, profile, trace) => {
+    const nativeCombat = async (goal, profile) => {
       if (profile.cloudUrl || (profile.rewardModules && !profile.combat)) return blocked('combat-profile-required');
       if (!this.combatRuntime) return handoff('combat-runtime-not-configured');
-      const result = await this.combatRuntime.runBattle(profile.combat ?? profile, {
+      return this.combatRuntime.runBattle(profile.combat ?? profile, {
         ...goal.constraints, dryRun: isReadOnly(), signal: goal.signal,
       });
+    };
+    // 仅宿主可注入桥接器和视觉源。高层只传任务别名，不透传文件路径、认证或调用方自定义工具。
+    const externalCombat = async (goal, profile, trace) => {
+      return this.okScriptBridge.runBattle(profile, {
+        taskKey: goal.taskKey, requestId: goal.requestId, context: goal.context,
+        dryRun: isReadOnly(), timeoutMs: goal.constraints?.timeoutMs, signal: goal.signal,
+        revalidate: this.revalidate(goal, profile), vision: this.vision,
+      }, trace);
+    };
+    this.combatBackends = new Map([['native', nativeCombat], ['ok-script', externalCombat]]);
+    const combat = async (goal, profile, trace) => {
+      const selected = this.combatBackends.get(goal.combatBackend ?? 'native');
+      const result = await selected(goal, profile, trace);
       trace?.recordEvent?.('combat-finished', { status: result.status, reason: result.reason, steps: result.steps });
       return result;
     };
-    this.registerHandler('run_combat', combat);
-    this.registerHandler('run_dungeon_combat', combat);
+    for (const kind of combatKinds) this.registerHandler(kind, combat);
 
     this.registerHandler('claim_rewards', async (goal, profile, trace) => {
       if (!this.rewardClaimer) return handoff('reward-claimer-not-configured');
@@ -263,6 +279,14 @@ export class GoalOrchestrator {
 
   async dispatch(goal, profile, trace, source) {
     if (profile.gameId === 'blue-star' && profile.packageName !== 'com.manjuu.promilia.cloud') return blocked('unofficial-blue-star-client');
+    // 在会话恢复、弹窗关闭等可能产生输入的操作之前拒绝不兼容的战斗通道。
+    if (combatKinds.has(goal.kind)) {
+      const backend = goal.combatBackend ?? 'native';
+      if (!this.combatBackends.has(backend)) return blocked('unknown-combat-backend');
+      if (backend === 'ok-script' && (!supportsOkScript(profile) || this.adb)) return blocked('ok-script-endfield-pc-only');
+      if (backend === 'ok-script' && !this.okScriptBridge) return handoff('ok-script-not-configured');
+      if (backend === 'native' && goal.taskKey != null) return blocked('ok-script-backend-required');
+    }
     const context = this.contextProvider && source !== batchContext ? await this.contextProvider(profile, goal) : goal.context;
     if (!isReadOnly() && this.adb?.foregroundPackage && profile.packageName && goal.kind !== 'watch_ads'
       && await this.adb.foregroundPackage() !== profile.packageName) return blocked('foreground-package-mismatch');

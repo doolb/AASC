@@ -1,5 +1,7 @@
 # 实现文档索引
 
+- [ok-script 战斗桥接伪代码](spec/ok-script-combat.md)
+
 - [游戏日常安全执行与离线标定伪代码](spec/daily-automation.md)
 - [游戏自动化中层与原生战斗引擎伪代码](spec/game-automation-middle-layer-and-ok-script-bridge.md)
 

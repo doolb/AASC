@@ -1,5 +1,12 @@
 # 变更日志
 
+### 可选战斗桥接
+
+- ✅ [2026-12-29] 完成 Windows 终末地 ok-script 可选桥接的代码编写，保留原生默认通道。
+  - `src/execution/ok-script-mcp-client.js` 和 `ok-script-mcp-bridge.js` 提供本机实例发现、允许的任务文件、协议会话、单次提交、查询、合作取消和独立结算判断。
+  - `src/runtime/goal-orchestrator.js`、`src/execution/index.js`、`src/index.js` 接入显式战斗通道。新增 `test/execution/ok-script-mcp-bridge.test.js`、`test/runtime/ok-script-combat.test.js` 和[使用说明](usage/ok-script-combat.md)，同步设计、伪代码和任务文档。
+  - 按要求未构建、未运行测试、未做实机验证。没有启动外部脚本或消耗游戏资源。
+
 ### 游戏日常自动化中层
 
 - ✅ [2026-12-29] 将新版中层调用方法、每日核验步骤、退出策略和各自的待标定项写入[七份手机 goal](usage/daily-automation.md#当天计划)。

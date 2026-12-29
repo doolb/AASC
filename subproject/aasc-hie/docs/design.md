@@ -1,5 +1,7 @@
 # 设计文档索引
 
+- [Windows 终末地可选 ok-script 战斗桥接](design/ok-script-combat.md)
+
 - [游戏日常安全执行与离线标定](design/daily-automation.md)
 - [游戏自动化中层与原生战斗引擎](design/game-automation-middle-layer-and-ok-script-bridge.md)
 

@@ -1,5 +1,7 @@
 # Usage
 
+Windows 终末地可选用 [ok-script 战斗桥接](usage/ok-script-combat.md)。默认原生通道不变。首版代码未验证。
+
 AASC-HIE can be tested without ADB, OCR services, model files, or a connected
 device. Device and browser adapters are injected by the host application.
 
