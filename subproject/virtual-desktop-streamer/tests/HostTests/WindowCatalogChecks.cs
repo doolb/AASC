@@ -10,6 +10,7 @@ internal static class WindowCatalogChecks
         internal IReadOnlyList<DesktopWindow> Values = [Item(1,"窗口 A")];
         internal int Listed, Activated, Icons;
         internal bool Blocked;
+        internal string? Reason;
         public IReadOnlyList<DesktopWindow> List() { Listed++;return Values; }
         internal string? TestIcon;
         internal Action? OnIcon;
@@ -18,7 +19,7 @@ internal static class WindowCatalogChecks
         {
             if (!current()) throw new WindowFailure("access_denied");
             if (!Values.Any(window.SameWindow)) throw new WindowFailure("window_gone");
-            if (Blocked) throw new WindowFailure("window_focus");
+            if (Blocked) throw new WindowFailure("window_focus",Reason);
             Activated++;
             return Task.FromResult(true);
         }
@@ -41,6 +42,15 @@ internal static class WindowCatalogChecks
             Step(2,false,false,3)==WindowsAppWindows.FocusStep.Request,"被禁用的根窗口不能替代前台弹窗");
         check(Step(4,false)==WindowsAppWindows.FocusStep.Interrupted &&
             Step(4,true)==WindowsAppWindows.FocusStep.Interrupted,"还原时前台已变为其他应用则停止请求");
+        bool CanRestore(bool? accepted=false,int ms=75,int active=1,int target=2,bool ready=true,
+            uint? initial=5,uint? latest=5) => WindowsAppWindows.CanRestoreAfterDenial(
+                accepted,ms,(IntPtr)1,(IntPtr)active,(IntPtr)2,(IntPtr)target,ready,initial,latest);
+        check(CanRestore() && !CanRestore(ms:74) && !CanRestore(null) && !CanRestore(true),
+            "只在前台请求已拒绝且已给异步显示留出时间后允许补救");
+        check(!CanRestore(active:0) && !CanRestore(active:2) && !CanRestore(active:3) &&
+            !CanRestore(target:4) && !CanRestore(ready:false),"不对空前台、已切换、弹窗或未准备好的窗口补救");
+        check(!CanRestore(initial:null,latest:null) && !CanRestore(latest:null) &&
+            !CanRestore(latest:6) && !CanRestore(initial:uint.MaxValue,latest:0),"输入状态未知、更新或计时回绕均停止补救");
         RemoteAccess Grant(params string[] scopes) => new(new RemoteAccessProfile {
             Allow=scopes,ExpiresAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+1000
         });
@@ -110,7 +120,17 @@ internal static class WindowCatalogChecks
         check((await Activate(id)).Maximized==true&&platform.Activated==1,"仅激活已发布且有效的窗口");
         check((await one.ExecuteAsync(invoke,default)).Error=="window_busy","快速切换限速");
         platform.Blocked=true;
-        check((await Activate(id)).Error=="window_focus","前台阻止不误报成功");
+        check(await Activate(id) is {Error:"window_focus",Data:null},"旧平台前台阻止不误报成功");
+        foreach (string reason in new[]{"interrupted","restore_timeout","rejected","unconfirmed"})
+        {
+            platform.Reason=reason;
+            RemoteReply failed=await Activate(id);
+            check(failed.Type=="operation.error" && failed.Error=="window_focus" && failed.Data==reason &&
+                failed.Maximized==null,"保留前台错误码及固定原因 "+reason);
+        }
+        platform.Reason="unexpected-private-text";
+        check((await Activate(id)).Data==null && new WindowFailure("access_denied","interrupted").FocusReason==null,
+            "未约定的原因和其他错误不额外返回内容");
         platform.Blocked=false;
         platform.Values=[Item(1,"新标题\n\u202e"),Item(1,"重复"),Item(2,new string('字',159)+"😀")];
         time+=500;

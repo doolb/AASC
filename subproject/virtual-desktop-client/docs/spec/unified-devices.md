@@ -76,3 +76,36 @@ after testPublicOfficeDisconnected if VD_TEST_EXPECT_LAN_HINT present:
 ```
 
 [设计](../design/unified-devices.md) · [实机验收](../self-test.md#devices-yuv)
+
+## WPF 状态去重
+
+```text
+ConnectPublicAsync 连接当前目录账号的一台电脑
+    若辅助行仍为这个账号上次刷新成功的文字，清除该提示
+    将首条公网办公或原协议进度交给 ConnectAsync
+    Status 承接本地和公网会话的进度、完成、失败和带设备名的断开原因
+    不把 Status 复制到 PublicRelayStatus，保留独立的扫码、认证和转发消息
+
+切页或状态文字变化时
+    Status 只在设备页显示
+    DeviceNoticeVisibility 读取 Status.Visibility、Status.Text 和 PublicRelayStatus.Text
+    主行隐藏、辅助为空白、两行去掉首尾空白后按序相同，任一成立就折叠辅助行
+    其他情况显示辅助行，保留独立的错误内容
+```
+
+```text
+窗口布局回归
+    依次写入空白、相同提示、不同错误，往返设备页和转发页
+    每次更新布局后检查折叠行的实际高度为零，独立错误可见且有高度
+    断开并重新发起连接，第二行不得重新出现上一次断开的副本
+    先监听 Closed 再请求关闭，等待异步清理结束，超时或进程非零退出视为失败
+
+隔离设备卡片实测
+    选择可用的公网办公卡片，收到默认画面和声音
+    在同一连接中改选均衡和无损，核对实际采样
+    断开后等到原设备页可见
+    断言主行可见且文字等于断开原因拼接一次所选设备名
+    断言辅助行隐藏且没有上一次目录刷新文字，传输偏好已恢复
+```
+
+[设计](../design/unified-devices.md) · [实机验收](../self-test.md#focus-and-notices)

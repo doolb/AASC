@@ -104,7 +104,8 @@ public partial class NativeVideoWindow : Window
     }
 
     private async void ConnectClick(object sender,RoutedEventArgs e)=>await ConnectAsync();
-    private async Task ConnectAsync(TunnelReconnect? handoff=null,DeviceRow? card=null,bool localOffice=false)
+    private async Task ConnectAsync(TunnelReconnect? handoff=null,DeviceRow? card=null,bool localOffice=false,
+        string? publicProgress=null)
     {
         if(connecting||disconnecting||session!=null||closing||checkingLocal)return;
         // 发起连接前快照模式、地址、端口和凭据并立即锁定表单，防止握手期间切换模式把账号发往错误宿主。
@@ -158,13 +159,14 @@ public partial class NativeVideoWindow : Window
             current.Status=text=>Dispatcher.BeginInvoke(()=>{
                 if(!ReferenceEquals(session,current))return;
                 Status.Text=activePublicHost.Length==0?text:$"{activePublicHost} · {text}";
-                if(connecting&&activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
             });
             current.Feedback=(a,b)=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current)&&AllowInput&&padConnected&&enableRumble&&padRouter?.Desktop==false){GamepadInput.Vibrate(a,b);rumbleUntil=Environment.TickCount64+150;}});
             current.Message=message=>Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
             current.Snapshot=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))ShowSnapshot(copy);});};
             current.ClipboardImage=bytes=>{var copy=bytes.ToArray();Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(session,current))HandleRemoteClipboardImage(copy);});};
-            current.Failed=error=>Fail(error,attempt);Status.Text=officeMode?"正在验证公网办公权限…":directMode?"正在连接原协议…":"正在认证插件…";
+            // 合并后的设备页只有一个会话状态源。公网辅助提示保留给扫码、更新和转发等独立操作。
+            current.Failed=error=>Fail(error,attempt);
+            Status.Text=publicProgress ?? (directMode?"正在连接原协议…":"正在认证插件…");
             string connectHost=reverseRelayMode?address.ToString():addressText;
             await current.ConnectAsync(connectHost,port,connectCredential,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(session,current))return;
@@ -185,7 +187,6 @@ public partial class NativeVideoWindow : Window
             ShowPublicTarget(activePublicHost,connected);DisconnectButton.IsEnabled=true;SetDeviceConnected(true);
             if(pages.EnterWorkspace(startedAt))RenderPage();
             SetStatus(officeMode||localOffice?connected:connected+" · 可以打开控制中心");
-            if(activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
             if((officeMode||localOffice||automatic||current.Direct||card!=null&&videoSupported)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
         }catch(LocalDiscoveryUnavailableException) when(card?.PublicReady==true && !sessionReady && attempt==generation){
@@ -253,15 +254,12 @@ public partial class NativeVideoWindow : Window
         AudioButton.IsEnabled=AudioEnabled.IsEnabled=DisconnectButton.IsEnabled=VideoStartButton.IsEnabled=VideoStopButton.IsEnabled=SnapshotButton.IsEnabled=TelemetryButton.IsEnabled=AutoSleep.IsEnabled=SleepButton.IsEnabled=false;
         UpdateConnectionMode();
         // 失败路径清理资源后仍保留具体原因；仅手动断开使用默认文字。
-        bool fromPublic=activePublicHost.Length>0;
-        if(fromPublic)finalStatus+=$" · {activePublicHost}";
+        if(activePublicHost.Length>0)finalStatus+=$" · {activePublicHost}";
         ShowPublicTarget("","未连接");SetStatus(finalStatus);
         Metrics.Text="已断开";
         VideoPlaceholder.Text=failed?finalStatus:"已断开连接，请返回设备重新连接";
         if(saved!=null && failed)
             Metrics.Text=await saved?"诊断日志："+VideoDiagnosticLog.FilePath:"诊断日志写入失败，请保留上方错误提示";
-        if(fromPublic&&!closing)
-            PublicRelayStatus.Text=finalStatus;
     }
     private async void Send(object value)
     {

@@ -1,5 +1,67 @@
 # 自测
 
+<a id="focus-and-notices"></a>
+## 2026-12-30 · WPF 普通窗口切换和状态去重
+
+### 构建与窗口回归
+
+在 arch0 的本子工程设置 `EnableWindowsTargeting=true`，用 .NET 10 构建。旧目标的测试设置 `DOTNET_ROLL_FORWARD=Major`。测试目录、证书、账号与生产环境隔离。
+
+```sh
+npm run build
+npm test
+npm run test:unified-entry
+npm run test:ui
+npm run test:native
+npm run test:public-join
+npm run test:security
+npm run test:update
+npm run test:native-runtime
+npm run test:input
+npm run test:video-options
+npm run test:protocol -- artifacts/direct-protocol
+npm run test:discovery:local
+npm run publish:test:desktop-window
+npm run publish:test:window-fusion
+```
+
+- WPF 构建 0 错误。统一入口检查 299 个文件，设备关联与回退 31 项，原生视频 106 项，扫码 54 项，另有 4 个网页视口、权限、输入释放、签名、跨源续传与回滚检查通过。
+- 追加运行时 7 项、输入坐标 49 项、画质选项 252 项、原协议程序集和发现回环检查。明文与加密音频的 11,520 字节 PCM 均逐包一致。
+- 用隔离的 Wine 用户和仅开放回环的 Xvnc 运行 `npm run test:public-join -- --window`，启用 `VD_ISOLATED_DESKTOP_TEST=1`、`VD_ISOLATED_POINTER_TEST=1` 和中文测试字体。前四次直接运行 Wine 时虽然打印全部断言，外层进程却被终止，未计为通过。最终经 Wine 的 `cmd.exe` 启动同一测试程序并传回实际退出码，窗口和扫码通过，窗口断言 133 项，程序和命令行均退出 0。用该轮输入和布局记录运行 `npm run test:input:messages -- <input.json> <layout.json>` 通过。
+- 设备页先写入空白、首尾带空格的相同状态、独立扫码错误，再切换到转发页并返回。验证重复行没有布局高度，其他错误仍显示。断开时主行显示一次「已断开连接 · SteamDeck」，再次连接不重现旧提示。收到未知前台原因时只显示通用提示。
+
+### 61 实机与发布版本
+
+仅在空闲交互桌面，使用独立宿主预检配置和专用测试目录。设置 `VD_ISOLATED_FUSION_TEST=1`、`VD_ISOLATED_WINDOWS_FUSION_TEST=1`、`VD_ISOLATED_POINTER_TEST=1` 和 `VD_TEST_EXPECT_YUV=1`，专用测试配置不使用生产令牌。将签名清单中的客户端组件放入单独的 WindowFusionSmoke 目录复跑。
+
+```powershell
+.\WindowFusionSmoke.exe --focus-interruption
+.\WindowFusionSmoke.exe --burst-check
+.\WindowFusionSmoke.exe --shell-check
+.\WindowFusionSmoke.exe --office <临时预检令牌文件>
+.\WindowFusionSmoke.exe --public-office <测试身份目录>
+.\WindowFusionSmoke.exe --public-office-ui <测试身份目录>
+```
+
+- 中断 9 项、连点 34 项、Shell 12 项。覆盖迟到回执、已有对话框、权限变化、主动切走、慢窗口恢复、同一消息循环的多次选择与任务栏图标分组。
+- 每档交替选择两个独立进程的普通窗口四次，核对实际前台、最大化和解码后的红蓝画面。时间从发请求开始计算，取本轮观测范围，不作为延迟上限。
+
+| 同机测试路径 | 断言 | 对应窗口命中 | 确认耗时 | 画布呈现耗时 |
+|---|---:|---:|---:|---:|
+| 本地办公插件 | 82 | 12/12 | 30–43 ms | 79–593 ms |
+| 公网办公入口，IPv6 QUIC 直达 | 86 | 12/12 | 17–49 ms | 89–403 ms |
+
+- 公网卡片 21 项，收到 1280×800 画面和声音，依次确认 4:2:0、4:2:2、4:4:4。断开后只有一行带设备名的状态，恢复本地传输偏好。两种传输均验证了实际移动、点击和滚轮。公网办公使用独立目录，客户端与宿主同在 61，本轮没有跨运营商 NAT。
+- 升级后的 WPF 连接 61 的生产宿主。三次 `--native-test` 分别记录 15 秒，极致省流 21 帧、均衡办公 17 帧、无损高清 31 帧，均有 PCM、1280×800 画面，客户端报告丢帧 0。办公传输按变化更新，这些帧数不作视频帧率。arch0 的 `npm run test:discovery -- artifacts/direct-protocol 192.168.1.61 --stdin` 通过。61 的 `--direct-test` 在 14 秒探针中收到 370 帧、2,587,392 字节音频，Media Foundation 与 D3D11 呈现，丢帧 0。客户端和宿主进程两次同时观测到四路 TCP 已建立。
+
+### 双源升级与核验
+
+- 执行 `npm run package:native` 和 `npm run package:update -- windows <构建目录> <更新目录>`，使用客户端内置公钥独立校验新旧清单签名。发布版本 `a1a0be02e51f`，序列号 `1798612261243`，ZIP 92,073,111 字节，SHA-256 为 `2f53357f279af1267ee78d60b418ce03e9277f7ff54b3bbf5462eeb9ba233eb3`。
+- 61 旧版 `3ef645253844` 在切换前显示已是最新。仅更新公网清单后，在原进程点击「检查并下载更新」，进度显示公网，用时 91.806 秒到就绪。切换局域网后隔离本次下载缓存，再启动另一份旧版，自动检查只观察到局域网进度，首次状态采样到就绪约 22.7 秒。
+- 两次均增量下载 6 个文件共 14,417,164 字节，确认安装后以 `--updated` 重启到新版。逐项核对 602 个文件，复查均提示已是最新。两份原有设置摘要与测试前一致，已清理本轮临时目录和缓存。
+- 备份目录为 `withplugin/AASC/Tools/StreamerBackups/focus-20261230-a1a0be02e51f`，7 个文件通过 `SHA256SUMS.txt`。局域网 HTTP 完整检查 33 项，公网域名和 IP 的清单、完整小文件与大文件首尾分段检查合计 50 项。公网源站按域名及 IP 两种入口分别核验 23 个完整响应的大小和摘要。Android 0.9 与 Linux 包均沿用原文件。[宿主与回滚记录](../../virtual-desktop-streamer/docs/self-test.md#foreground-restore)
+- 在 arch0 从公网域名通过 HTTPS 完整读回10 个大文件 11 次，共 525,169,714 字节。包括固定名称和按内容摘要命名的 WPF ZIP、Windows 宿主组件包、安装器、办公包和增量对象，均逐字节计数并核对 SHA-256。最后从三个入口重新取回更新清单，核对原始内容和客户端公钥签名。两份 WPF 目录各 603 个文件与构建一致，其中含本地清单。602 个组件对应 601 个不同的内容摘要。
+
 <a id="devices-yuv"></a>
 ## 2026-12-30 · 统一设备页与三档办公画质
 

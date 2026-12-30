@@ -57,6 +57,20 @@ internal static partial class FusionSmoke
 
     private static async Task TestBurstAsync()
     {
+        foreach ((object? reason,string expected) in new (object?,string)[] {
+            ("interrupted","其他操作"), ("restore_timeout","尚未还原"), ("rejected","Windows 未允许"),
+            ("unconfirmed","未能确认"), (null,"宿主未将"), ("unknown-private-text","宿主未将"), (12,"宿主未将")
+        })
+        {
+            using BurstScene scene = new();
+            scene.Select(0);
+            scene.Receive(new { type="operation.error",id=scene.LastId,error="window_focus",data=reason });
+            scene.Clock += 500;
+            scene.Fusion.Tick();
+            Check(!scene.Fusion.Switching && scene.Focus==0 && scene.Activations==1 &&
+                scene.Notices.Last().Contains(expected) && !scene.Notices.Last().Contains("private"),
+                "前台失败仅显示本地提示，不自动重试 " + expected);
+        }
         using (BurstScene scene = new())
         {
             TaskCompletionSource<bool> first = new(TaskCreationOptions.RunContinuationsAsynchronously);

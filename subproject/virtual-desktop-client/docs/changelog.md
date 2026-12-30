@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 前台切换与设备状态
+
+- ✅ [2026-12-30] 修复断开公网设备后同一条状态显示两行的问题。独立的扫码、账号和更新提示继续显示。
+  - `NativeVideoWindow.xaml`、`NativeVideoWindow.xaml.cs`、`NativeVideoWindow.Navigation.cs` 和 `NativeVideoWindow.PublicRelay.cs` 统一会话进度并折叠重复行。DesktopWindowSmoke 验证真实布局，WindowFusionSmoke 验证公网卡片断开。
+- ✅ [2026-12-30] `Fusion/TaskbarFusion.cs` 识别后台宿主被拒、中断、还原超时及未确认前台四种情况，兼容无详情的旧回执。局域网和同机 QUIC 办公共 24 次跨进程前台与画面核对通过。
+  - WPF `a1a0be02e51f` 已发布到备份目录、局域网和公网。旧版 `3ef645253844` 的公网手动和局域网自动升级均实测成功，重启后各验证 602 个文件。[自测与升级记录](self-test.md#focus-and-notices)
+
 ### 统一设备页与三档办公画质
 
 - ✅ [2026-12-30] WPF、Android 共用「设备」页，按已确认的私网地址优先使用原协议或插件直连。公网办公、仅转发和账号更新保留，拒绝和取消后不自动换身份重试。

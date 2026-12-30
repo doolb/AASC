@@ -1,8 +1,23 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
+
+// 设备页复用两套原有的状态控件。账号、转发、扫码和更新可能在切页后异步结束，
+// 由实际显示的两段文字和当前页共同决定是否需要第二行，避免覆盖独立错误或留空行。
+public sealed class DeviceNoticeVisibility : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
+        values is [Visibility.Visible, string status, string notice] && !string.IsNullOrWhiteSpace(notice) &&
+            !string.Equals(status.Trim(), notice.Trim(), StringComparison.Ordinal)
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
 
 public partial class NativeVideoWindow
 {
@@ -116,7 +131,6 @@ public partial class NativeVideoWindow
         NavigationColumn.Width = new GridLength(workspace ? 0 : 164);
         LayoutWorkspace();
         Status.Visibility = page == ClientPage.Devices ? Visibility.Visible : Visibility.Collapsed;
-        PublicRelayStatus.Visibility = page == ClientPage.Devices ? Visibility.Visible : Visibility.Collapsed;
         ForwardHelp.Visibility = page == ClientPage.Forward ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = workspace && activePublicHost.Length > 0 ? Title : ClientNavigation.Title(page);
         BackToList.Content = "返回" + ClientNavigation.Title(pages.SessionOrigin);

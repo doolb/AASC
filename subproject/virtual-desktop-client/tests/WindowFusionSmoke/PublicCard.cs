@@ -104,6 +104,11 @@ internal static partial class FusionSmoke
             Click(Read<Button>("DisconnectButton"));
             await Until(() => !Read<bool>("disconnecting") && Read<ClientNavigation>("pages").Current == ClientPage.Devices,
                 "断开回到统一设备页", 12000);
+            window.UpdateLayout();
+            TextBlock mainStatus = Read<TextBlock>("Status"), notice = Read<TextBlock>("PublicRelayStatus");
+            Check(mainStatus.IsVisible && mainStatus.Text=="已断开连接 · "+((RelayDevice)target.Tag).Name &&
+                !notice.IsVisible && notice.Visibility==Visibility.Collapsed && notice.Text.Length==0,
+                "真实公网办公断开只显示一行带设备名的状态，旧目录进度已清除");
             Check(transport.IsEnabled && transport.SelectedIndex == 0, "断开后恢复本地传输偏好");
             // 只在显式指定插件地址的隔离主机上检查。重新从磁盘读回，避免仅验证界面的临时提示。
             if (Environment.GetEnvironmentVariable("VD_TEST_EXPECT_LAN_HINT") is { Length: > 0 } expected)

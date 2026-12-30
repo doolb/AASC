@@ -258,14 +258,22 @@ internal sealed class TaskbarFusion
         Reconcile();
     }
 
-    private void Failed(string? error, bool list)
+    private void Failed(string? error, bool list, string? reason = null)
     {
         string notice = error switch
         {
             "window_gone" => "远程窗口已关闭或已更换",
             "window_desktop" => "请先解锁宿主并回到普通桌面",
             "window_blocked" => "请先处理远程应用的对话框",
-            "window_focus" => "宿主未将该窗口切到前台，请在远程画面中选择",
+            // 只使用约定的短码。旧宿主没有 data，其他版本也不能把自由文本显示到任务栏反馈中。
+            "window_focus" => reason switch
+            {
+                "interrupted" => "宿主上有其他操作，已停止切换，请重新选择窗口",
+                "restore_timeout" => "远程窗口尚未还原，请等待应用响应后重试",
+                "rejected" => "Windows 未允许切到前台，请在远程画面中点击该窗口",
+                "unconfirmed" => "宿主未能确认前台窗口，请检查远程画面",
+                _ => "宿主未将该窗口切到前台，请在远程画面中选择"
+            },
             "window_busy" => "切换过快，请稍后再试",
             "access_denied" => "当前会话没有应用控制权限",
             _ => "宿主暂时无法切换窗口"
@@ -311,7 +319,7 @@ internal sealed class TaskbarFusion
         desired = null;
         if (type == "operation.error")
         {
-            Failed(error, false);
+            Failed(error, false, Text(message, "data"));
             return;
         }
         if (type != "window.activated") throw new InvalidDataException();

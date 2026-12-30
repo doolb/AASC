@@ -370,6 +370,8 @@ public partial class NativeVideoWindow
         if(RenderPublicRelayView()!=null)await RefreshPublicHostsAsync();
     }
 
+    private static string DirectoryUpdated(string account) => "已更新 · " + account;
+
     private async Task RefreshPublicHostsAsync()
     {
         var profile = GetPublicRelayStore().LoadProfile();
@@ -402,7 +404,7 @@ public partial class NativeVideoWindow
             SetPublicTurnRole(admin, current.AllowTurnFallback);
             publicHosts = PublicHostList.Hosts(devices);
             RenderPublicHosts();
-            PublicRelayStatus.Text = "已更新 · " + profile.Account;
+            PublicRelayStatus.Text = DirectoryUpdated(profile.Account);
         }
         catch (Exception ex)
         {
@@ -446,6 +448,9 @@ public partial class NativeVideoWindow
             GetPublicRelayStore().AcceptGatewayPin(host.Id, host.Gateway.Fingerprint);
         }
 
+        // 当前账号的刷新结果已经体现在卡片中。进入会话时仅撤下这条成功提示，
+        // 不能把同时到达的扫码、端口转发等独立操作的错误一起清空。
+        if (PublicRelayStatus.Text == DirectoryUpdated(profile.Account)) PublicRelayStatus.Text = "";
         SetPublicRelayBusy(true);
         try
         {
@@ -460,8 +465,7 @@ public partial class NativeVideoWindow
             {
                 pendingPublicOffice = new PublicOfficeOptions(settings.Gateway, settings.GatewayPin, cert,
                     settings.Directory!, settings.DirectoryPin, settings.HostId, settings.Stun, allowTurn, host.Name);
-                PublicRelayStatus.Text = $"正在连接「{host.Name}」的办公桌面 · 优先 UDP 直连…";
-                await ConnectAsync();
+                await ConnectAsync(publicProgress: $"正在验证「{host.Name}」的公网办公权限 · 优先 UDP 直连…");
                 return;
             }
             pendingPublicTunnel = new OriginalTunnelOptions(settings.Gateway, settings.GatewayPin, cert,
@@ -471,10 +475,9 @@ public partial class NativeVideoWindow
             VideoDiagnosticLog.Note(pending);
             RelayDirectoryClient.Diagnostic(pending);
 
-            PublicRelayStatus.Text = allowTurn
+            await ConnectAsync(publicProgress: allowTurn
                 ? $"正在通过公网 Relay 连接「{host.Name}」（允许回退中转）…"
-                : $"正在通过公网 Relay 直达连接「{host.Name}」（未开启中转回退）…";
-            await ConnectAsync();
+                : $"正在通过公网 Relay 直达连接「{host.Name}」（未开启中转回退）…");
         }
         catch (Exception ex)
         {

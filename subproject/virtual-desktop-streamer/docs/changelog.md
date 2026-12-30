@@ -1,5 +1,11 @@
 # 变更记录
 
+### Windows 后台宿主切换普通窗口
+
+- ✅ [2026-12-30] 修复 Windows 宿主把普通应用最大化后仍停留在后台的问题。`WindowsAppWindows.cs` 在工作线程限时探测窗口响应，系统拒绝且前台与输入未变时允许一次受控恢复。应用忙、撤权或用户另有操作时不追加切换。
+  - `WindowCatalog.cs` 保留 `window_focus`，仅返回四种约定原因。`WindowCatalogChecks.cs` 覆盖中断、未知输入和旧版回执等边界。HostTests 1,089 项通过。
+  - 61 空闲时只热更新插件，生产端 22/22 次实际前台核对成功，原安装目录保持不变。已更新 Windows 安装器、宿主与插件 ZIP、备份目录、局域网及公网清单。[实机与回滚记录](self-test.md#foreground-restore)
+
 ### Windows 宿主的本地地址提示与办公画质
 
 - ✅ [2026-12-30] `LanDeviceHint.cs`、`RemoteGamepadPlugin.cs` 和 `RemoteMessages.cs` 在已通过目录媒体授权的 v2 会话返回可选的本地插件地址，供用户核对和关联。普通本地连接保持原认证方式。

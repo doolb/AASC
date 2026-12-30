@@ -45,11 +45,30 @@ internal static partial class FusionSmoke
             app.Startup += (_, _) => CreateFixture(app, stamp);
             return app.Run();
         }
+        if (args is ["--red-window" or "--blue-window", string name] && Guid.TryParseExact(name, "N", out _))
+        {
+            // 每个进程只建立一个普通窗口，没有所有者、置顶标志或模拟前台的操作。
+            app.ShutdownMode = ShutdownMode.OnLastWindowClose;
+            app.Startup += (_, _) => new Window
+            {
+                Title = name, Width = 420, Height = 270, ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Background = args[0]=="--red-window" ? Brushes.Firebrick : Brushes.RoyalBlue
+            }.Show();
+            return app.Run();
+        }
         app.Startup += async (_, _) =>
         {
             try
             {
                 Check(WindowsAppWindows.Supported, "Windows 交互桌面");
+                if (args is ["--focus-interruption"])
+                {
+                    await TestInterruptedFocusAsync();
+                    Console.WriteLine($"Windows 还原中断检查通过 {count}");
+                    app.Shutdown(0);
+                    return;
+                }
                 if (args is ["--x11" or "--x11-direct" or "--x11-restricted", string x11Directory])
                 {
                     await TestX11Async(x11Directory, args[0]);

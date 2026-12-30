@@ -122,12 +122,13 @@ internal static partial class WindowSmoke
                     Check(!CanControl(), "切换确认期间暂缓输入");
                     Invoke(window, receive, JsonSerializer.SerializeToElement(new
                     {
-                        type = "operation.error", id = activate.GetProperty("id").GetString(), error = "window_focus"
+                        type = "operation.error", id = activate.GetProperty("id").GetString(), error = "window_focus",
+                        data = direct ? "rejected" : null
                     }));
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     Popup hint = (Popup)Get(window, "fusionPopup");
                     Check(hint.IsOpen && !hint.IsHitTestVisible && !hint.Focusable && CanControl() &&
-                        (hint.Child as Border)?.Child is TextBlock text && text.Text.Contains("前台"),
+                        (hint.Child as Border)?.Child is TextBlock text && text.Text.Contains(direct ? "Windows 未允许" : "宿主未将"),
                         "控制中心收起时前台失败有提示且不拦截输入");
                     Field(window, "fusionNoticeUntil").SetValue(window, Environment.TickCount64 - 1);
                     Invoke(window, "TickFusion");

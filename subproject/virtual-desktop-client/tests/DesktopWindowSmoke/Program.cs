@@ -59,7 +59,12 @@ internal static partial class WindowSmoke
                 await CheckJoinWindowAsync(window);
                 await TestAsync(window);
                 await CheckFusionUiAsync(window);
+                // 主窗口首次 Closing 会取消本次关闭，先异步释放连接再从调度器重新关闭。
+                // 等真实 Closed 后才结束应用，避免跳过最后一次清理或在关闭期间提前打印通过。
+                TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                window.Closed += (_, _) => closed.TrySetResult();
                 window.Close();
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(12));
                 Console.WriteLine($"WPF 统一入口与插件窗口检查通过 {checks}");
                 app.Shutdown(0);
             }
@@ -101,6 +106,33 @@ internal static partial class WindowSmoke
         hosts.SetValue(window, JsonSerializer.Deserialize(fixture, hosts.FieldType));
         Select("Devices");
         Check(!Enum.GetNames(page).Contains("Public") && Visible("HomePanel"), "设备入口已合并");
+        // 通过实际 XAML 检查两条消息，不只比较字符串。绑定变化不能依赖重新进入页面。
+        TextBlock mainStatus = Widget<TextBlock>("Status");
+        TextBlock publicNotice = Widget<TextBlock>("PublicRelayStatus");
+        void CheckNotices(bool secondary, string label)
+        {
+            window.UpdateLayout();
+            Check(Visible("Status") && Visible("PublicRelayStatus")==secondary &&
+                (!window.IsVisible || (mainStatus.IsVisible && publicNotice.IsVisible==secondary &&
+                    (secondary ? publicNotice.ActualHeight>0 : publicNotice.RenderSize.Height==0))),label);
+        }
+        publicNotice.Text = "  ";
+        CheckNotices(false,"空白公网提示不占设备页高度");
+        mainStatus.Text = "SteamDeck · 正在连接";
+        publicNotice.Text = " SteamDeck · 正在连接 ";
+        CheckNotices(false,"连接进度相同只保留一行");
+        publicNotice.Text = "扫码加入失败，请重试";
+        CheckNotices(true,"独立扫码错误保留在第二行");
+        mainStatus.Text = publicNotice.Text;
+        CheckNotices(false,"通用状态变化时立即折叠重复错误");
+        mainStatus.Text = "连接失败 · SteamDeck";
+        CheckNotices(true,"独立错误仍然可见");
+        Select("Forward");
+        window.UpdateLayout();
+        Check(!Visible("Status") && !Visible("PublicRelayStatus"),"离开设备页隐藏两行");
+        Select("Devices");
+        CheckNotices(true,"返回设备页重新判断独立错误");
+        publicNotice.Text = "";
         Invoke(window, "RenderPublicHosts");
         ListBox list = Widget<ListBox>("PublicHostsList");
         Check(list.Items.Count == 1, "公网设备卡片");
@@ -165,9 +197,20 @@ internal static partial class WindowSmoke
                 await CheckPointerAsync(window, client);
             Notify(false);
             Check(!Control("InputToggle").IsEnabled && !(bool)Get(window, "inputEnabled"), "撤权即时停止输入");
+            if (origin=="Devices") Invoke(window,"ShowPublicTarget","SteamDeck","公网已连接");
             await (Task)Invoke(window, "DisconnectAsync", "已断开连接", false)!;
             Check(Visible(origin == "Devices" ? "HomePanel" : "ForwardPanel") && !Visible("WorkspacePanel"), "断开返回 " + origin);
             Check(!Control("VideoStartButton").IsEnabled && !Control("AudioEnabled").IsEnabled, "断开后禁用媒体操作");
+            if (origin=="Devices")
+            {
+                Check(mainStatus.Text=="已断开连接 · SteamDeck" && publicNotice.Text.Length==0,
+                    "公网断开只更新通用状态，设备名称保留一次");
+                CheckNotices(false,"断开 SteamDeck 只显示一行");
+                mainStatus.Text = "正在连接原协议…";
+                CheckNotices(false,"再次连接不显示上次断开副本");
+                publicNotice.Text = "正在检查更新…";
+                CheckNotices(true,"更新进度和连接状态可以并存");
+            }
         }
     }
 }

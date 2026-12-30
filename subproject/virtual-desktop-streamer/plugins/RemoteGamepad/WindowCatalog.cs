@@ -40,7 +40,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 
     internal sealed class WindowFailure : Exception
     {
-        internal WindowFailure(string code) : base(code) { }
+        // 旧客户端只认识 window_focus。新客户端可按固定原因给出操作建议，
+        // 未知内容、异常消息和其他错误一律不借用 data 返回给远端。
+        internal string? FocusReason { get; }
+        internal WindowFailure(string code, string? reason=null) : base(code)
+        {
+            if (code=="window_focus" && reason is "interrupted" or "restore_timeout" or "rejected" or "unconfirmed")
+                FocusReason=reason;
+        }
     }
 
     /// <summary>
@@ -146,9 +153,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             catch (Exception error)
             {
                 // 平台异常可能含路径或窗口标题，线上错误只允许模块内的固定错误码。
-                string code=error is WindowFailure ? error.Message : "window_unavailable";
+                WindowFailure? failure=error as WindowFailure;
+                string code=failure?.Message ?? "window_unavailable";
                 if (code is "access_denied" or "window_unavailable" or "window_desktop") Reset();
-                return new RemoteReply { Type="operation.error", Id=request.Id?.Length<=80?request.Id:null, Error=code };
+                return new RemoteReply { Type="operation.error", Id=request.Id?.Length<=80?request.Id:null,
+                    Error=code, Data=failure?.FocusReason };
             }
         }
 

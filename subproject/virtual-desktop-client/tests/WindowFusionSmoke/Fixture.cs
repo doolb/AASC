@@ -80,12 +80,14 @@ internal static partial class FusionSmoke
         expiry.Start();
     }
 
-    private static Process Launch(string stamp)
+    private static Process Launch(string stamp,string mode="--fixture",bool allowSlow=false)
     {
-        ProcessStartInfo child = new(Environment.ProcessPath!) { UseShellExecute = false };
+        // 子进程无须控制台，额外的 conhost 窗口会抢走本测试正在核对的真实桌面前台。
+        ProcessStartInfo child = new(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+        if (allowSlow) child.Environment["VD_FUSION_SLOW_RESTORE"]="1";
         if (System.IO.Path.GetFileNameWithoutExtension(child.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             child.ArgumentList.Add(typeof(FusionSmoke).Assembly.Location);
-        child.ArgumentList.Add("--fixture");
+        child.ArgumentList.Add(mode);
         child.ArgumentList.Add(stamp);
         return Process.Start(child) ?? throw new InvalidOperationException("无法启动测试窗口");
     }

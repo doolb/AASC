@@ -109,6 +109,7 @@ internal static partial class FusionSmoke
                     data[pos+1] > data[pos]+50 && data[pos+1] > data[pos+2]+80;
             }
             await Until(Updated, "同一办公画布呈现 Windows 目标窗口颜色", 8500);
+            await CheckVisibleWindowsAsync(Request, player, canvas, Handle(target));
             Check((await Request("window.release")).GetProperty("type").GetString() == "window.released",
                 "当前办公会话释放清单");
         }
