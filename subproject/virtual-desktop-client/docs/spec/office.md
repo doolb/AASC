@@ -1,8 +1,20 @@
 # WPF 办公传输伪代码
 
+画面格式按流协商。新格式见[办公色度伪代码](office-yuv.md)。
+
+```text
+on office.start:
+    if negotiated(YuvExtensions):
+        process in selected sampling mode
+    else:
+        run compatible VDF1 path below
+```
+
+## 兼容路径
+
 ```text
 加载本机连接偏好
-  未指定档位或非法值统一为均衡办公，默认选路仍为自动
+  未指定档位或非法值统一为极致省流，默认选路仍为自动
   插件会话选择办公并声明能力时允许播放，否则说明缺失能力
   创建新流标识，启动专用像素呈现分支，需要音频时复用 audio.start
 收到插件 v2 画面消息

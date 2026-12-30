@@ -58,7 +58,7 @@ public partial class NativeVideoWindow
     }
     private void RefreshNativeEncoderClick(object sender,RoutedEventArgs e)=>Send(new{type="native.encoder.status"});
     private bool syncingTransport;
-    private bool PublicOfficeActive => session is Sessions.PluginRemoteSession { IsPublicOffice:true };
+    private bool OfficeConnectionActive => localOfficeActive || session is Sessions.PluginRemoteSession { IsPublicOffice:true };
 
     private bool AutoOfficeOnly => requestedTransport == "auto" && session is Sessions.PluginRemoteSession plugin &&
         plugin.Capabilities is { ValueKind: JsonValueKind.Object } caps && ClientUi.Capability(caps, "office") &&
@@ -67,12 +67,12 @@ public partial class NativeVideoWindow
     private void RenderTransportSelection()
     {
         if(TransportChoice?.ItemsSource==null)return;
-        // 公网办公锁定本次连接的方式，断开后还原局域网偏好，不改设备表单。
+        // 办公按钮锁定本次连接的方式，断开后还原局域网偏好，不改设备表单。
         syncingTransport=true;
         try
         {
-            TransportChoice.IsEnabled=!PublicOfficeActive;
-            TransportChoice.SelectedIndex=PublicOfficeActive||AutoOfficeOnly?3:requestedTransport switch{"webrtc"=>1,"fmp4"=>2,"office"=>3,_=>0};
+            TransportChoice.IsEnabled=!OfficeConnectionActive;
+            TransportChoice.SelectedIndex=OfficeConnectionActive||AutoOfficeOnly?3:requestedTransport switch{"webrtc"=>1,"fmp4"=>2,"office"=>3,_=>0};
             bool office=TransportChoice.SelectedIndex==3;
             OfficeSettings.Visibility=office?Visibility.Visible:Visibility.Collapsed;
             HostVideoSettings.Visibility=EncodingStats.Visibility=office?Visibility.Collapsed:Visibility.Visible;
@@ -82,7 +82,7 @@ public partial class NativeVideoWindow
     }
     private void TransportChanged(object sender,SelectionChangedEventArgs e)
     {
-        if(syncingTransport||PublicOfficeActive||TransportChoice.SelectedIndex<0)return;
+        if(syncingTransport||OfficeConnectionActive||TransportChoice.SelectedIndex<0)return;
         requestedTransport=TransportChoice.SelectedIndex switch{1=>"webrtc",2=>"fmp4",3=>"office",_=>"auto"};
         RenderTransportSelection();
         if(IsLoaded&&SaveDevice())EncodingNotice.Text="连接方式已保存，下次开始视频生效";
@@ -94,7 +94,7 @@ public partial class NativeVideoWindow
         requestedOfficeTier=VideoTransport.Tier(OfficeChoice.SelectedIndex);
         UpdateOfficeHint();
         if(!IsLoaded)return;
-        if(PublicOfficeActive)
+        if(OfficeConnectionActive)
         {
             // 保留上次已保存的设备地址和局域网传输方式，只更新这一个本机画质选项。
             try
@@ -114,15 +114,18 @@ public partial class NativeVideoWindow
     }
     private void UpdateOfficeHint()
     {
-        if(!PublicOfficeActive&&!AutoOfficeOnly&&requestedTransport!="office")return;
+        if(!OfficeConnectionActive&&!AutoOfficeOnly&&requestedTransport!="office")return;
         bool missing=session is Sessions.PluginRemoteSession current && current.Capabilities.ValueKind==JsonValueKind.Object &&
             !ClientUi.Capability(current.Capabilities,"office");
-        OfficeHint.Text=missing ? "当前连接不支持办公模式。请更新宿主插件，并检查桌面会话和权限。" :
-            requestedOfficeTier switch {
-                "economy"=>"优先节省流量。滚动时降低刷新率和图片质量，停下后补清。",
-                "lossless"=>"只传无损变化块，适合审图和小字。滚动或播放视频时流量较高。",
-                _=>"默认档。文字和小范围修改无损传输，复杂画面先压缩，静止后补清。"
-            };
+        bool legacy = session is Sessions.PluginRemoteSession { Capabilities.ValueKind:JsonValueKind.Object } connected &&
+            !connected.SupportsOfficeYuv;
+        string format = legacy ? "兼容格式" : OfficeYuv.Sampling(OfficeYuv.ForTier(requestedOfficeTier));
+        OfficeHint.Text = missing ? "当前连接不支持办公模式。请更新宿主插件，并检查桌面会话和权限。" :
+            format + " · " + (requestedOfficeTier switch {
+                "balanced" => "适合文档和表格，保留每行的色彩细节，滚动停止后补清。",
+                "lossless" => "适合审图和彩色小字。逐像素无损，画面大幅变化时流量较高。",
+                _ => "默认档。优先节省流量，滚动停止后补清。"
+            });
     }
     private void EncodingResolutionChanged(object sender,SelectionChangedEventArgs e)
     {if(EncodingCustom!=null)EncodingCustom.Visibility=EncodingResolution.SelectedItem as string=="custom"?Visibility.Visible:Visibility.Collapsed;}

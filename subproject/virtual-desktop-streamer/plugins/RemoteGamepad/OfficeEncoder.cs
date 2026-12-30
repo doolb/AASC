@@ -30,7 +30,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             Math.Max(Name == "economy" ? 27 : 47, Quality - Math.Max(0, pressure) * 6);
 
         internal static OfficeProfile? Find(string? value) =>
-            All.TryGetValue(value ?? "balanced", out OfficeProfile? profile) ? profile : null;
+            All.TryGetValue(value ?? "economy", out OfficeProfile? profile) ? profile : null;
     }
 
     /// <summary>
@@ -46,10 +46,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly byte[] scratch = new byte[OfficeWire.Region * OfficeWire.Region * 4];
 
         private readonly bool extended;
-        internal OfficeEncoder(OfficeProfile profile, Func<DesktopPixels, OfficeWire.Area, int, byte[]>? encode = null, bool extended = false)
+        internal OfficeEncoder(OfficeProfile profile, Func<DesktopPixels, OfficeWire.Area, int, byte[]>? encode = null, bool extended = false, bool yuv = false)
         {
             this.profile = profile;
-            this.extended = extended;
+            this.extended = extended || yuv;
+            if (yuv) planes = new YuvEncoder(OfficeYuv.ForTier(profile.Name));
             jpeg = encode ?? ((f, a, q) => DirectScreenCapture.EncodeArea(f, a.X, a.Y, a.Width, a.Height, q).Data);
         }
 
@@ -82,7 +83,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 int size = area.Bytes(mask);
                 area.CopyTiles(mask, frame.Pixels, stride, scratch, false);
                 // 办公软件常有大块空白和相同底色。选中像素完全一致时直接传一个像素。
-                if (Solid(scratch, size))
+                if (planes == null && Solid(scratch, size))
                 {
                     if (mask == area.Mask) repair[index] = 0;
                     yield return new OfficeWire.Block(index, mask, OfficeWire.Codec.Solid,
@@ -93,6 +94,18 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 {
                     repair[index] = 0;
                     yield return copy;
+                    continue;
+                }
+                if (planes != null)
+                {
+                    bool active = !fixing && profile.Quality > 0 &&
+                        size * 100 >= area.Width * area.Height * 4 * profile.ChangedPercent;
+                    OfficeWire.Block result = planes.Encode(area, mask, scratch, size,
+                        active ? profile.MinBytes : int.MaxValue, reset || scrolling ? 0 : pressure, out bool previewing);
+                    if (fixing) remaining -= result.Data.Length;
+                    if (previewing) repair[index] = now + profile.Settle;
+                    else if (mask == area.Mask) repair[index] = 0;
+                    yield return result;
                     continue;
                 }
                 byte[] exact = Lossless(area, mask, size, out OfficeWire.Codec codec);

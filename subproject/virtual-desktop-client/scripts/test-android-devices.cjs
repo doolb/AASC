@@ -111,7 +111,7 @@ async function devices(host){
     assert.equal(await fs.stat(host.actions).then(s=>s.size,e=>{if(e.code==='ENOENT')return 0;throw e;}),0);
     assert.equal(await local('test ! -e files/vd-card-test.json && echo clean'),'clean');
     assert.equal(await state(),before);
-    console.log('三页签、转发表单保留、横竖屏布局、断开返回、重复刷新、筛选和旧插件通过');
+    console.log('设备和转发两个页签、同端点保留账号、切换地址清空凭据、转发表单保留、横竖屏布局、断开返回、重复刷新、筛选和旧插件通过');
     console.log('真实插件快捷搜索、重排、移除、取消和放弃、重连、占用通过，无启动或唤醒，耗时 ms',Math.round(performance.now()-start));
   }finally{
     try{

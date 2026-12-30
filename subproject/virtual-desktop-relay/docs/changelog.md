@@ -1,5 +1,10 @@
 # 变更记录
 
+### 设备目录与权限
+
+- ✅ [2026-12-30] 同账号新配对默认开放 17 项插件业务权限，保留跨账号隔离、管理员中转限制和已撤销或收窄的授权。
+  - 更新 `src/directory.cjs`、`scripts/migrate-enroll-scopes.cjs`、`package.json`、`tests/auth-accounts.test.cjs` 和 `tests/enroll-scopes.test.cjs`。本地 37 项通过。公网已先备份再切换，仅迁移指定账号的 4 条旧默认授权，复核 17 项和幂等预检通过。
+
 ### 远程唤醒
 
 - ✅ [2026-12-28] 在 directory.cjs、wake.cjs、reverse-rendezvous.cjs 和 server.cjs 增加网卡登记、代发选择、双端授权、限流和回执。网卡资料不经列表返回。

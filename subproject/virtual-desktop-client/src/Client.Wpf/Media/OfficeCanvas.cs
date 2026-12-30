@@ -13,13 +13,16 @@ internal enum OfficeResult { Ignore, Pending, Sync, Present }
 /// 只有收到连续的最后一个分片才允许显示。部分画布不重绘，丢片后等宿主按下一序号完整覆盖。
 /// 一个播放线程独占像素和解压缓冲，重新连接后不能沿用之前的基线。
 /// </summary>
-internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Area,byte[],byte[]> decodeJpeg)
+internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Area,byte[],byte[]> decodeJpeg, string? yuvTier = null)
 {
     private readonly byte[] scratch = new byte[OfficeWire.Region * OfficeWire.Region * 4];
     // 只有完整增量到达后才修改画布。含复制时只做一次快照，向上、向下或多块交错都读取上一帧。
     private readonly System.Collections.Generic.List<OfficeWire.Block> pending = new();
     private byte[] sourcePixels = [];
-    private readonly byte[] packed = new byte[OfficeWire.Region * OfficeWire.Region * 4];
+    private readonly byte[] packed = new byte[OfficeYuv.Capacity];
+    private readonly OfficeWire.Codec? negotiated = yuvTier == null ? null : OfficeYuv.ForTier(yuvTier);
+    internal long YuvBlocks, YuvPreviews;
+    internal string? Sampling { get; private set; }
     private int expected = 1, number, last = -1;
     private bool reset, gap, needReset = true;
     internal int Width { get; private set; }
@@ -100,8 +103,17 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
 
     private void Render(OfficeWire.Area area, OfficeWire.Block block)
     {
+        // 每条流只允许协商的采样方式和合规的 Copy，禁止用预览或旧格式绕过无损档约束。
+        if (block.Format != OfficeWire.Codec.Copy &&
+            (negotiated.HasValue ? block.Format != negotiated.Value : block.Format >= OfficeWire.Codec.Yuv420))
+            throw new InvalidDataException("办公画面与协商的色度档位不一致");
         switch (block.Format)
         {
+            case OfficeWire.Codec.Yuv420:
+            case OfficeWire.Codec.Yuv422:
+            case OfficeWire.Codec.Yuv444:
+                RenderYuv(area, block);
+                break;
             case OfficeWire.Codec.Jpeg:
                 Preview(area, block.Data);
                 break;
@@ -114,7 +126,8 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
             case OfficeWire.Codec.Copy:
                 int x = BinaryPrimitives.ReadUInt16LittleEndian(block.Data);
                 int y = BinaryPrimitives.ReadUInt16LittleEndian(block.Data.AsSpan(2));
-                if (x > Width - area.Width || y > Height - area.Height)
+                if (x > Width - area.Width || y > Height - area.Height ||
+                    (negotiated.HasValue && !OfficeYuv.CanCopy(negotiated.Value, area, x, y, Width, Height)))
                     throw new InvalidDataException("办公复制来源超出上一帧画布");
                 for (int row = 0; row < area.Height; row++)
                     Buffer.BlockCopy(sourcePixels, ((y + row) * Width + x) * 4,
@@ -126,6 +139,49 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
                 Exact(area, block);
                 break;
         }
+    }
+
+    private void RenderYuv(OfficeWire.Area area, OfficeWire.Block block)
+    {
+        byte[] data = block.Data;
+        var layout = new OfficeYuv.Layout(block.Format, data[0]);
+        int count = layout.Bytes(area, block.Mask);
+        bool full = block.Format == OfficeWire.Codec.Yuv444;
+        if (data.Length <= layout.Offset || count > packed.Length || full != lossless)
+            throw new InvalidDataException("办公色度块与播放档位不符");
+        if (layout.Mode is OfficeYuv.Raw or OfficeYuv.Solid)
+        {
+            if (data.Length != count + layout.Offset) throw new InvalidDataException("办公色度平面长度错误");
+            Buffer.BlockCopy(data, layout.Offset, packed, 0, count);
+        }
+        else Inflate(data, layout.Offset, packed, count);
+        if (layout.Mode == OfficeYuv.Sub || layout.Preview != 0)
+            OfficeYuv.VisitPlanes(layout, area, block.Mask, packed, true);
+        if (layout.Mode == OfficeYuv.Solid)
+        {
+            if (full) OfficeYuv.Restore444(packed, 0, 1, false, data[1], scratch, 0);
+            else OfficeYuv.RestoreSubsampled(packed, 0, 1, 1, true, scratch, 0);
+            MemoryMarshal.Cast<byte,int>(scratch.AsSpan(0, area.Bytes(block.Mask))).Fill(BitConverter.ToInt32(scratch, 0));
+        }
+        else
+        {
+            int src = 0, dest = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                if ((block.Mask & (1 << i)) == 0) continue;
+                var tile = new OfficeYuv.Tile(area, i, layout);
+                if (full) OfficeYuv.Restore444(packed, src, tile.Pixels, layout.ExtraX, data[1], scratch, dest);
+                else OfficeYuv.RestoreSubsampled(packed, src, tile.Width, tile.Height,
+                    block.Format == OfficeWire.Codec.Yuv420, scratch, dest);
+                src += tile.Length;
+                dest += tile.Pixels * 4;
+            }
+        }
+        area.CopyTiles(block.Mask, Pixels, Width * 4, scratch, true);
+        Sampling ??= OfficeYuv.Sampling(block.Format);
+        YuvBlocks++;
+        if (layout.Preview != 0) YuvPreviews++;
+        else if (full) ExactBlocks++;
     }
 
     private static void Inflate(byte[] data, int offset, byte[] target, int count)

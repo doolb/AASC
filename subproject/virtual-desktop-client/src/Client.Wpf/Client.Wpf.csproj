@@ -48,9 +48,11 @@
     <Compile Include="../Shared/PublicOfficeConnection.cs" Link="PublicOfficeConnection.cs" />
     <Compile Include="../Shared/OfficeClientSocket.cs" Link="OfficeClientSocket.cs" />
     <Compile Include="../Shared/OfficeWire.cs" Link="OfficeWire.cs" />
+    <Compile Include="../Shared/OfficeYuv.cs" Link="OfficeYuv.cs" />
     <Compile Include="../Shared/VideoTransport.cs" Link="VideoTransport.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />
+    <Compile Include="../Shared/UnifiedDevices.cs" Link="UnifiedDevices.cs" />
     <Compile Include="../Shared/DeviceLibrary.cs" Link="DeviceLibrary.cs" />
     <Compile Include="../Shared/PeripheralInput.cs" Link="PeripheralInput.cs" />
     <Compile Include="../Shared/PointerMotion.cs" Link="PointerMotion.cs" />

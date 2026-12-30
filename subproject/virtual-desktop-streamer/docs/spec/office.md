@@ -1,5 +1,17 @@
 # 办公传输伪代码
 
+画面格式按流协商。新格式见[办公色度伪代码](office-yuv.md)。
+
+```text
+on office.start:
+    if negotiated(YuvExtensions):
+        process in selected sampling mode
+    else:
+        run compatible VDF1 path below
+```
+
+## 兼容路径
+
 ```text
 插件完成认证
   仅对协议 2 且有 media 权限、Windows 支持普通桌面采集的连接声明 office 能力
@@ -23,7 +35,7 @@
 
 ```text
 用 office.start 的 id 和 kind 查找档位
-  空缺默认为 balanced，显式未知值、无效流标识或媒体占用则拒绝
+  空缺默认为 economy，显式未知值、无效流标识或媒体占用则拒绝
   成功采到首屏再回 office.ready，通告本次标识和档位
 逐轮执行
   不支持的输入桌面或授权失效立即停止，逐片发送前再次核对

@@ -1,5 +1,54 @@
 # 自测
 
+<a id="devices-yuv"></a>
+## 2026-12-30 · 统一设备页与三档办公画质
+
+### 构建和回归
+
+在本子工程运行下列命令。arch0 使用 .NET 10，设置 `EnableWindowsTargeting=true` 交叉构建 WPF，对旧版测试使用 `DOTNET_ROLL_FORWARD=Major`。测试前准备原版协议依赖、插件测试端和独立临时用户，发布基线排除工作区已有的编码器实验。
+
+```sh
+npm run build
+npm test
+npm run test:unified-entry
+npm run test:native
+npm run test:native-runtime
+npm run test:video-options
+npm run test:input
+npm run test:protocol
+npm run test:discovery:local
+npm run test:public-join
+npm run test:update
+npm run test:ui
+npm run test:security
+npm run test:android:devices -- 192.168.1.6:5555
+npm run test:android:office -- 192.168.1.6:5555
+npm run publish:test:desktop-window
+```
+
+- 构建 0 错误。统一入口检查 298 个文件，设备关联与回退 31 项，原生视频 106 项，公网扫码 54 项，画质设置 252 项，输入几何 49 项，运行时 7 项和网页 4 个视口均通过。原协议依赖校验、发现取消 64 次、明文和加密音频各 11,520 字节回环逐包通过。重连安全测试等待本轮释放后的新会话快照，确认协助审批、撤权、锁屏和临时静音恢复。更新测试包含验签、增量、跨源续传、整包兜底和回滚。
+- 空白 Wine 用户在私有 Xvnc 中只开放回环。设置 `VD_ISOLATED_DESKTOP_TEST=1`、`VD_ISOLATED_POINTER_TEST=1`、`VD_WINDOWS_TEST_FONT="WenQuanYi Micro Hei"` 后执行 `npm run test:public-join -- --window`。扫码、控件、三档偏好、跨入口重连、指针与融合检查 122 项通过。用 `npm run test:input:messages -- <本轮 input.json> <本轮 layout.json>` 核对 81 条输入记录，包含双击、侧键、双向滚轮、组合键、拖出和释放。首次测试曾错误地把手动选档后的重连按初始档判断，随后分别检查首次默认值和持久化值。修正隔离环境的字体后，曾有一次 Wine 在完成检查后返回非零状态。诊断复跑和原命令复跑均退出 0。 该测试验证界面、输入与控制消息，独立实机结果见下文。
+- SM_N9500 通过两个页签、旧插件、凭据清理、列表刷新与过滤、横竖屏、取消、重连和端口占用回归。原生办公库循环 3 次通过，含 1 次取消。
+
+### 联机验收
+
+1. 在 61 的隔离交互桌面运行 WindowFusionSmoke。局域网办公 `--office` 43 项，公网办公 `--public-office` 47 项，已签名客户端的 `--public-office-ui` 34 项、`--public-office-fusion` 65 项通过。经本地关联验证原协议四通道和插件办公画面，随后使测试端口不可达，验证回退到获准的公网办公。取消关联后两端记录保留。
+2. 61 的 WPF 经临时目录证书授权，通过真实 UDP 和 QUIC 连接 arch0 的隔离 X11 桌面，联合检查 83 项通过。核对三档、PCM、前台连续切换、未确认的地址提示、退出后重读关联和本地重连。两机在同一局域网。跨 NAT 见[宿主网络实验与滚动流量](../../virtual-desktop-streamer/docs/self-test.md#devices-yuv)。
+3. 手机使用独立验证包和测试证书从公网办公入口连接 61，核对输入回显、音频和各档实际采样。4:2:0 采到 232 帧，4:2:2 为 133 帧，4:4:4 为 458 帧。观察时长各不相同，不据此比较码率。61 插件更新后，公网设备离线时同一卡片本地办公三档分别收到 42、44、49 帧。验证包已卸载。
+4. 手机原协议 H.264 为 1280×800，采样约 34.7 帧/秒，RTT 4 毫秒。Android 9 的系统截图未包含该硬件层，改用验证包内一次性 PixelCopy 核对测试窗口，64,000 个不透明采样中蓝色 13,717 个、绿色 3,434 个。正式包无此探针入口。办公画面另用 ADB 截屏核对。
+5. 正式签名 v9 经 `adb -s 192.168.1.6:5555 install -r` 从 v8 覆盖安装，校验设备中 base.apk 的 SHA-256、原设备列表和已保存的均衡档。用已保存的地址直连 arch0 独立 X11 测试会话的 38960，截屏比对实时走动的双窗口时钟，切换无损和省流，断开后重连实收 4:2:0。测试使用带播放的 48 kHz 双声道音频源，未测扬声器声压。测试宿主已退出。
+
+### 发布复核
+
+用 `npm run package:native`、`npm run build:android:gradle:release` 和 `npm run package:update` 对应平台生成发布物。校验签名和版本文件后切换公网，再切局域网。旧 WPF `d6967f9bf37c` 在 61 的隔离目录先显示最新，保持该进程，公网切换后从旧「公网」页点「检查并下载更新」。6 个增量对象共 14,416,140 字节，约 57.8 秒就绪。点「更新并重启」后确认新进程带 `--updated`，602 个文件与清单一致。WPF 和 Android 在「设备 → 公网账号与更新」复查均显示最新。
+
+| 产物 | 大小（字节） | SHA-256 |
+|---|---:|---|
+| WPF 3ef645253844 | 92,072,334 | `020f5a163514b9f09d337eabe491cc5399eb5166d2f9318b6f47ec2b60f8bf2a` |
+| Android 0.9 arm64 | 33,955,255 | `6e80e951697b793322311461b65af6dcad333e5ec6ca74f07e43eedf4c88e587` |
+
+局域网备份位于 `withplugin/AASC/Tools/StreamerBackups/devices-20261230-3ef645253844`。局域网 8 个版本对象和 16 个固定路径、两个公网入口各 11 个预检路径均通过。公网切换后 HTTPS 完整下载和校验 17 项，IPv4 入口核验 17 项。IPv4 的大包检查长度、首尾分段和 206 响应，HTTPS 大包另校验全文件 SHA-256。
+
 <a id="fusion-focus"></a>
 ## 2026-12-30 · 办公融合连续点击
 

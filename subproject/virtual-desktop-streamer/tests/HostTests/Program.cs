@@ -63,8 +63,10 @@ try
     RelayGrantAndControlChecks.Run(root, Check);
     OriginalGatewayChecks.Run(root,Check);
     await OriginalProtocolBridgeChecks.Run(Check);
+    LanDeviceHintChecks.Run(Check);
     OfficeChecks.Run(Check);
     OfficeCompressionChecks.Run(Check);
+    OfficeYuvChecks.Run(Check);
     await OfficeSendChecks.RunAsync(Check);
     await DirectVideoChecks.Run(Check,Path.Combine(root,"direct-video"));
     // 仅根目录与祖先联接被规范化；根目录内上传文件的链接仍由原检查拒绝。

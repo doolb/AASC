@@ -46,7 +46,14 @@ internal static partial class WindowSmoke
             try
             {
                 NativeVideoWindow window = new("127.0.0.1", 38960, "fixture") { Width = 1160, Height = 740 };
-                if (!string.IsNullOrEmpty(fixtureFont)) window.FontFamily = new FontFamily(fixtureFont);
+                if (!string.IsNullOrEmpty(fixtureFont))
+                {
+                    // 确认码和转发指纹框在 XAML 中单独指定 Windows 字体，不能继承窗口字体。
+                    // 隔离 Wine 可能缺少 Consolas，在首次测量前为这两个控件也使用指定的测试字体。
+                    window.FontFamily = new FontFamily(fixtureFont);
+                    ((TextBlock)Get(window, "PublicJoinCodeText")).FontFamily = window.FontFamily;
+                    ((TextBox)Get(window, "LanControllerPin")).FontFamily = window.FontFamily;
+                }
                 if (Environment.GetEnvironmentVariable("VD_SKIP_WINDOW_SHOW") != "1") window.Show();
                 Console.WriteLine(window.IsVisible ? "WPF window visible" : "WPF controls only");
                 await CheckJoinWindowAsync(window);
@@ -92,19 +99,23 @@ internal static partial class WindowSmoke
             ReverseOnline = true, Gateway = new { Name = "gateway.local", Port = 38961, Fingerprint = pin } } });
         FieldInfo hosts = Field(window, "publicHosts");
         hosts.SetValue(window, JsonSerializer.Deserialize(fixture, hosts.FieldType));
-        Select("Public");
+        Select("Devices");
+        Check(!Enum.GetNames(page).Contains("Public") && Visible("HomePanel"), "设备入口已合并");
         Invoke(window, "RenderPublicHosts");
         ListBox list = Widget<ListBox>("PublicHostsList");
         Check(list.Items.Count == 1, "公网设备卡片");
         string[] actions = Buttons((DependencyObject)list.Items[0]).Select(AutomationProperties.GetAutomationId).ToArray();
         Check(actions.Where(id => !string.IsNullOrEmpty(id)).Order()
-            .SequenceEqual(new[] { "publicConnectHost", "publicOfficeHost", "publicForwardOnly", "publicRemoveHost" }.Order()), "公网设备操作清单");
+            .SequenceEqual(new[] { "publicConnectHost", "publicOfficeHost", "publicForwardOnly", "publicRemoveHost", "confirmLocal" }.Order()), "公网设备操作清单");
         var office = Buttons((DependencyObject)list.Items[0]).Single(b => AutomationProperties.GetAutomationId(b) == "publicOfficeHost");
         Check(office.IsEnabled && office.Content as string == "办公连接", "公网就绪电脑可一键办公");
         Check(Widget<TextBox>("PublicStreamerAccountBox").Text.Length==0, "办公按钮不要求原厂账号");
 
         // 以真实插件会话接收权限变化，避免把界面是否可用硬编码到来源页。
-        foreach (string origin in new[] { "Public", "Forward" })
+        // 两轮共用同一个隔离用户。首轮最后一次明确选了均衡，重连后必须保留这一选择。
+        foreach ((string origin, string expectedTier, string expectedLabel) in new[] {
+            ("Devices", "economy", "极致省流"), ("Forward", "balanced", "均衡办公")
+        })
         {
             Select(origin);
             Select("Workspace");
@@ -135,22 +146,27 @@ internal static partial class WindowSmoke
             int before = transport.SelectedIndex;
             transport.SelectedIndex = 3;
             window.UpdateLayout();
-            Check(Visible("OfficeSettings") && !Visible("HostVideoSettings") && tier.Items.Count == 3 &&
-                tier.SelectedItem as string == "均衡办公", "办公默认档与编码面板互斥");
+            Check(Visible("OfficeSettings") && !Visible("HostVideoSettings") && tier.Items.Count == 3,
+                "三档办公画质与编码面板互斥");
+            Check(tier.SelectedItem as string == expectedLabel && (string)Get(window,"requestedOfficeTier") == expectedTier,
+                origin + " 进入办公应选中" + expectedLabel);
             Check(Widget<TextBlock>("OfficeHint").Text.Contains("更新"), "不支持办公的旧插件显示更新提示");
             foreach (int index in new[]{0,2,1}) {
                 tier.SelectedIndex = index;
-                Check((string)Get(window,"requestedOfficeTier")==new[]{"economy","balanced","lossless"}[index], "办公画质切换 "+index);
+                string chosen = new[] { "economy", "balanced", "lossless" }[index];
+                Check((string)Get(window,"requestedOfficeTier") == chosen, "办公画质切换 " + chosen);
+                using JsonDocument saved = JsonDocument.Parse(File.ReadAllBytes((string)Get(window, "preferences")));
+                Check(saved.RootElement.GetProperty("OfficeTier").GetString() == chosen, "保存办公画质 " + chosen);
             }
             transport.SelectedIndex = before;
             window.UpdateLayout();
             Check(!Visible("OfficeSettings") && Visible("HostVideoSettings") && Visible("EncodingSource"), "切回传统视频可恢复原编码面板");
-            if (origin == "Public" && Environment.GetEnvironmentVariable("VD_ISOLATED_POINTER_TEST") == "1")
+            if (origin == "Devices" && Environment.GetEnvironmentVariable("VD_ISOLATED_POINTER_TEST") == "1")
                 await CheckPointerAsync(window, client);
             Notify(false);
             Check(!Control("InputToggle").IsEnabled && !(bool)Get(window, "inputEnabled"), "撤权即时停止输入");
             await (Task)Invoke(window, "DisconnectAsync", "已断开连接", false)!;
-            Check(Visible(origin == "Public" ? "PublicRelayPanel" : "ForwardPanel") && !Visible("WorkspacePanel"), "断开返回 " + origin);
+            Check(Visible(origin == "Devices" ? "HomePanel" : "ForwardPanel") && !Visible("WorkspacePanel"), "断开返回 " + origin);
             Check(!Control("VideoStartButton").IsEnabled && !Control("AudioEnabled").IsEnabled, "断开后禁用媒体操作");
         }
     }

@@ -54,7 +54,7 @@ public partial class NativeVideoWindow
     private void ApplyZoom()
     {
         // 三个列表页与工具使用同一缩放，视频仍按物理像素呈现和映射。
-        foreach(FrameworkElement panel in new FrameworkElement[]{HomePanel,PublicRelayPanel,ForwardPanel,Drawer})
+        foreach(FrameworkElement panel in new FrameworkElement[]{HomePanel,ForwardPanel,Drawer})
             panel.LayoutTransform=new ScaleTransform(uiZoom,uiZoom);
         LayoutWorkspace();
         ZoomLabel.Content=$"{uiZoom:P0}";
@@ -126,7 +126,7 @@ public partial class NativeVideoWindow
         {
             await aux.ConnectWithRelayGrantAsync("127.0.0.1",pluginPort,directTunnel.RequestPluginGrantAsync,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(auxPlugin,aux)){await aux.DisposeAsync();return;}
-            auxPluginReady=true;OnAuxiliaryMessage(aux.Capabilities);
+            auxPluginReady=true;RememberPublicHint(aux.Capabilities);OnAuxiliaryMessage(aux.Capabilities);
         }
         catch(Exception)
         {

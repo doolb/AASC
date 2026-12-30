@@ -21,6 +21,9 @@ public sealed partial class UnifiedActivity
     {
         pluginHeading=ui.Text("插件视频 · H.264",17);parent.AddView(pluginHeading);
         FrameLayout area=pluginVideoArea=pluginPane.Picture;area.SetBackgroundColor(Color.Black);pluginSurface=new AspectSurfaceView(this);
+        // Android 9 部分机型的 SurfaceView 默认分配 RGB_565。办公走 Canvas 绘制，需要明确请求
+        // 与不透明 ARGB 位图匹配的 32 位表面，保留文字色阶。原协议解码窗口独立。
+        pluginSurface.Holder!.SetFormat(Format.Rgba8888);
         area.AddView(pluginSurface,new FrameLayout.LayoutParams(-1,-1,GravityFlags.Center));
         surfaceLifetime=new SurfaceLifetime(()=>_ = StopPluginVideoAsync(),()=>officePlayback?.Repaint());pluginSurface.Holder!.AddCallback(surfaceLifetime);
         pluginVideoStatus=ui.Text("连接插件后开始视频，无需原厂账号",12,"#52637C");parent.AddView(pluginVideoStatus);
@@ -39,7 +42,7 @@ public sealed partial class UnifiedActivity
         if(pluginSurface.Holder?.Surface is not {IsValid:true} target)throw new InvalidOperationException("视频画面尚未准备好，请稍后重试");
         pluginVideoBusy=true;pluginStart.Enabled=false;
         try{
-            if(publicOffice){await StartOfficeAsync(current,target);return;}
+            if(officeActive){await StartOfficeAsync(current,target);return;}
             PluginVideoPlayback? player=null;
             player=new PluginVideoPlayback(target,(w,h)=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginSurface.SetVideoSize(w,h);}),text=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginVideoStatus.Text=text;}),error=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))_=ReportVideoFailureAsync(current,player!,error);}));
 #if VD_TEST_PROFILE
@@ -68,7 +71,7 @@ public sealed partial class UnifiedActivity
         annotations?.SetDrawing(false,true);Release();ResetTablet(true);videoPointer?.Reset(true);pluginSurface.ScaleX=pluginSurface.ScaleY=1;pluginSurface.TranslationX=pluginSurface.TranslationY=0;
         IAsyncDisposable? player=(IAsyncDisposable?)pluginPlayback??officePlayback;
         pluginPlayback=null;officePlayback=null;handle?.SetActive(false);pluginVideoId=null;pluginStop.Enabled=false;
-        if(publicOffice&&!IsDestroyed){pluginStart.Visibility=ViewStates.Visible;pluginStop.Visibility=ViewStates.Gone;}
+        if(officeActive&&!IsDestroyed){pluginStart.Visibility=ViewStates.Visible;pluginStop.Visibility=ViewStates.Gone;}
         try{if(player!=null&&notify&&session!=null){
             var connection=session;await connection.StopMediaAsync();
             if(ReferenceEquals(connection,session)){pluginVideoStatus.Text="视频已停止";status.Text="已连接，可重新开始视频";if(audio.Checked)Send(new{type="audio.start"});}

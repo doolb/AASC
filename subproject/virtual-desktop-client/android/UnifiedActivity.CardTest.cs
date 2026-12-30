@@ -49,9 +49,11 @@ public sealed partial class UnifiedActivity
         idleTest=waitingFocus=true;
         await WaitForTest(()=>foreground&&HasWindowFocus&&home.IsShown);
         waitingFocus=false;
-        RequireTest(navigation.ChildCount==3&&pageButtons[ClientPage.Devices].Selected&&!resumeSession.IsShown);
-        SelectPage(ClientPage.Public);
-        RequireTest(publicRelayPage.IsShown&&pageButtons[ClientPage.Public].Selected);
+        RequireTest(navigation.ChildCount==2&&pageButtons[ClientPage.Devices].Selected&&!resumeSession.IsShown);
+        CardPress(home,"公网账号与更新");
+        RequireTest(publicRelayPage.IsShown&&home.IsShown&&pageButtons[ClientPage.Devices].Selected);
+        CardPress(home,"收起账号");
+        RequireTest(!publicRelayPage.IsShown&&home.IsShown);
         // 验证实际内容，避免只验证外层页签而漏掉空白页。切走再返回时保留未提交的端口。
         CardPress(navigation,"转发");
         RequireTest(forwardPage.View.IsShown&&pageButtons[ClientPage.Forward].Selected&&!publicRelayPage.IsShown);
@@ -87,7 +89,7 @@ public sealed partial class UnifiedActivity
             RequireTest(CardCount()==2);
         }
         async Task Refresh(int number,DeviceState expected){
-            CardPress(Row(number),"刷新");
+            CardPress(Row(number),"更多");CardPress(Row(number),"检查插件");
             await WaitForTest(()=>deviceStatus.Text?.EndsWith(DeviceList.Labels[(int)expected],StringComparison.Ordinal)==true);
             RequireTest(list.State(list.Book.Items.Single(x=>x.Port==number))==expected);
         }
@@ -98,12 +100,12 @@ public sealed partial class UnifiedActivity
         }
         await Refresh(second,DeviceState.Reachable);
         Groups(DeviceState.Reachable);
-        var search=CardViews<EditText>(home).Single(v=>v.Hint=="按名称或地址查找");
+        var search=CardViews<EditText>(home).Single(v=>v.Hint=="按名称、地址、设备 ID 或网关查找");
         search.Text="旧版";RequireTest(CardCount()==1);
         CardPress(Row(second),"更多");CardPress(Row(second),"收藏");search.Text="";
         var favorites=CardViews<CheckBox>(home).Single(v=>v.Text=="仅看收藏");
         favorites.Checked=true;RequireTest(CardCount()==1);
-        CardPress(Row(second),"选择");
+        CardPress(Row(second),"更多");CardPress(Row(second),"编辑本地");
         RequireTest(port.Text==second.ToString()&&savedName.Text=="旧版测试");
         favorites.Checked=false;
         Record("cards groups");
@@ -113,15 +115,16 @@ public sealed partial class UnifiedActivity
         }
         async Task OpenTarget(int number){
             token.Text="temporary";account.Text="temporary";
-            CardPress(Row(number),"选择");
+            CardPress(Row(number),"更多");CardPress(Row(number),"编辑本地");
             RequireTest(port.Text==number.ToString()&&address.Text=="127.0.0.1"&&token.Text==""&&account.Text=="");
-            token.Text=parts[3];CardPress(home,"连接音频与控制");
+            // 通过设备卡连接同一地址，确认表单不会因刷新端点误清空原协议账号。
+            account.Text="card-account";token.Text=parts[3];CardPress(Row(number),"连接");
             await WaitForTest(()=>!connecting&&disconnect.Enabled&&workspace.IsShown,14000);
-            RequireTest(list.Active==list.Book.Items.Single(x=>x.Port==number).Id&&token.Text=="");
+            RequireTest(list.Active==list.Book.Items.Single(x=>x.Port==number).Id&&token.Text==""&&account.Text=="card-account");
             RequireTest(!clipboardSupported&&!hostInput);
             BackHome();Groups(DeviceState.Connected,DeviceState.Reachable);
             RequireTest(fileHome.Visibility==ViewStates.Gone&&!uploadFiles.Enabled&&!refreshFiles.Enabled);
-            CardPress(Row(number==first?second:first),"选择");
+            CardPress(Row(number==first?second:first),"更多");CardPress(Row(number==first?second:first),"编辑本地");
             RequireTest(deviceStatus.Text=="请先断开当前连接"&&port.Text==number.ToString());
             CardPress(Row(number),"进入工作台");RequireTest(workspace.IsShown);
             BackHome();

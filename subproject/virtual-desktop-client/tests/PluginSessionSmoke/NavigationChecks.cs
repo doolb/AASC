@@ -11,7 +11,7 @@ internal static class NavigationChecks
     {
         ClientNavigation pages = new();
         Require(pages.Current == ClientPage.Devices, "初始页应为设备");
-        foreach (ClientPage source in new[] { ClientPage.Devices, ClientPage.Public, ClientPage.Forward })
+        foreach (ClientPage source in new[] { ClientPage.Devices, ClientPage.Forward })
         {
             pages.Select(source);
             int attempt = pages.BeginSession();
@@ -21,14 +21,14 @@ internal static class NavigationChecks
             pages.EndSession();
             Require(pages.Current == source, "断开未回到来源页");
         }
-        pages.Select(ClientPage.Public);
+        pages.Select(ClientPage.Forward);
         int pending = pages.BeginSession();
         pages.Select(ClientPage.Devices);
         Require(!pages.EnterWorkspace(pending), "握手结束抢走了焦点");
         pages.EndSession();
         Require(pages.Current == ClientPage.Devices, "取消后改动了用户选择");
 
-        pages.Select(ClientPage.Public);
+        pages.Select(ClientPage.Devices);
         pages.EnterWorkspace(pages.BeginSession());
         pages.Select(ClientPage.Forward);
         pages.EndSession();
@@ -37,13 +37,13 @@ internal static class NavigationChecks
         pages.EndSession();
         Require(pages.Current == ClientPage.Forward, "从列表重新进入后没有回到该列表");
 
-        pages.Select(ClientPage.Public);
+        pages.Select(ClientPage.Devices);
         pages.OpenPublicForward();
         Require(pages.Current == ClientPage.Forward, "公网仅转发未打开转发页");
         pages.EndSession();
         Require(pages.Current == ClientPage.Forward, "远控断开干扰了转发");
         pages.EndForward();
-        Require(pages.Current == ClientPage.Public, "停止公网转发未返回公网");
+        Require(pages.Current == ClientPage.Devices, "停止公网转发未返回设备");
         pages.OpenPublicForward();
         pages.Select(ClientPage.Devices);
         pages.Select(ClientPage.Forward);
@@ -63,6 +63,6 @@ internal static class NavigationChecks
         Require(PublicHostList.Filter(hosts, null, true).Single() == ready, "缺网关的电脑被视为可连接");
         Require(PublicHostList.Filter(hosts, "不存在", false).Length == 0, "没有匹配时应为空");
         Require(PublicHostList.Filter([], null, false).Length == 0, "空目录行为异常");
-        Console.WriteLine("设备、公网、转发导航与目录筛选通过");
+        Console.WriteLine("统一设备、转发导航与目录筛选通过");
     }
 }

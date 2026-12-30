@@ -11,7 +11,7 @@ using VirtualDesktopClient.Shared;
 
 internal static partial class FusionSmoke
 {
-    // 用独立目录做真实的目录查询和按钮点击。仅通过反射替换本地存储位置、读取结果，
+    // 用独立目录做真实的目录查询和按钮点击。反射仅读取状态和关闭测试时的剪贴板同步，
     // 不绕过目标、权限或握手校验，不连接用户账号，不同步当前桌面的剪贴板。
     private static async Task TestPublicCardAsync(string directory, bool fusion)
     {
@@ -46,14 +46,11 @@ internal static partial class FusionSmoke
                     new Dictionary<string, string> { [Value("host")] = Value("gatewayPin") });
                 File.WriteAllBytes(Local("profile.json"), JsonSerializer.SerializeToUtf8Bytes(profile));
             }
-            window = new NativeVideoWindow("127.0.0.1", 38960, "fixture") { Width = 980, Height = 655 };
-            Field("publicRelayStore").SetValue(window, store);
-            Field("preferences").SetValue(window, Local("device.json"));
-            Field("windowsPreferences").SetValue(window, Local("windows.json"));
-            Field("updateCache").SetValue(window, Local("updates"));
+            window = new NativeVideoWindow("127.0.0.1", 38960, "fixture", false, null, null, root)
+                { Width = 980, Height = 655 };
             Field("syncClipboard").SetValue(window, false);
             window.Show();
-            Click(Read<Button>("PublicTab"));
+            Check(Read<ScrollViewer>("HomePanel").IsVisible,"统一设备页首屏可见");
             var list = Read<ListBox>("PublicHostsList");
             await Until(() => !Read<bool>("publicRelayBusy"), "公网目录查询完成", 17000);
             var target = list.Items.OfType<ListBoxItem>().Single(item => item.Tag is RelayDevice device &&
@@ -65,14 +62,25 @@ internal static partial class FusionSmoke
             Check(Read<PluginRemoteSession?>("session") is { IsPublicOffice:true, ControlPath:"QUIC" } current &&
                 !current.ActiveRoute.Contains("TURN") && Read<ClientNavigation>("pages").Current == ClientPage.Workspace,
                 "点击后进入直连工作台");
-            await Until(() => Read<NativePlayback?>("playback") is { IsOffice:true, Frames: > 0, OfficeTier:"balanced" }
-                && Read<long>("audioBytes") > 0, "默认均衡办公自动收到画面和声音", 12000);
+            await Until(() => Read<NativePlayback?>("playback") is { IsOffice:true, Frames: > 0, OfficeTier:"economy" }
+                && Read<long>("audioBytes") > 0, "默认极致省流自动收到画面和声音", 12000);
             NativePlayback playback = Read<NativePlayback>("playback");
             Console.WriteLine($"QUIC WPF {playback.Width}x{playback.Height} frames={playback.Frames} audio={Read<long>("audioBytes")}");
-            if (fusion)
+            bool verifyLinks = Environment.GetEnvironmentVariable("VD_TEST_UNIFIED_ADDRESS") != null;
+            if (fusion || verifyLinks)
             {
-                await ExerciseFusionAsync(window, playback, true);
-                foreach (string tier in new[] { "economy", "lossless" })
+                JsonElement ready = Read<PluginRemoteSession>("session").Capabilities;
+                Check(ClientUi.Permitted(ready, "apps") && ClientUi.Capability(ready, "windowSwitch") &&
+                    Read<bool>("fusionAvailable"), "授权包含 apps，实际会话可切换应用");
+            }
+            bool yuv = Read<PluginRemoteSession>("session").SupportsOfficeYuv;
+            Check(playback.OfficeSampling == (yuv ? "4:2:0" : null), "首屏实收格式 " + (playback.OfficeSampling ?? "兼容格式"));
+            if (Environment.GetEnvironmentVariable("VD_TEST_EXPECT_YUV") == "1")
+                Check(yuv, "测试宿主已声明办公色度能力");
+            if (fusion || yuv)
+            {
+                if (fusion) await ExerciseFusionAsync(window, playback, true);
+                foreach (string tier in new[] { "balanced", "lossless" })
                 {
                     Click(Read<Button>("VideoStopButton"));
                     await Until(() => Read<NativePlayback?>("playback") == null && Read<Button>("VideoStartButton").IsEnabled,
@@ -81,25 +89,39 @@ internal static partial class FusionSmoke
                     Click(Read<Button>("VideoStartButton"));
                     await Until(() => Read<NativePlayback?>("playback") is { Frames: > 0 } p && p.OfficeTier == tier,
                         "同一公网连接收到新档位画面 " + tier, 12000);
-                    await ExerciseFusionAsync(window, Read<NativePlayback>("playback"), true);
+                    NativePlayback active = Read<NativePlayback>("playback");
+                    string? sampling = yuv ? (tier == "balanced" ? "4:2:2" : "4:4:4") : null;
+                    Check(active.OfficeSampling == sampling, "重选实收格式 " + (sampling ?? "兼容格式"));
+                    if (fusion) await ExerciseFusionAsync(window, active, true);
                 }
             }
             ComboBox transport = Read<ComboBox>("TransportChoice");
             Check(!transport.IsEnabled && transport.SelectedIndex == 3, "会话期间锁定办公传输");
-            Read<ComboBox>("OfficeChoice").SelectedIndex = 0;
+            Read<ComboBox>("OfficeChoice").SelectedIndex = 1;
             using var saved = JsonDocument.Parse(File.ReadAllBytes(Local("device.json")));
             Check(saved.RootElement.GetProperty("Address").GetString() == "" &&
-                saved.RootElement.GetProperty("OfficeTier").GetString() == "economy", "首次使用只保存办公画质");
+                saved.RootElement.GetProperty("OfficeTier").GetString() == "balanced", "首次使用只保存办公画质");
             Click(Read<Button>("DisconnectButton"));
-            await Until(() => !Read<bool>("disconnecting") && Read<ClientNavigation>("pages").Current == ClientPage.Public,
-                "断开回到公网设备页", 12000);
+            await Until(() => !Read<bool>("disconnecting") && Read<ClientNavigation>("pages").Current == ClientPage.Devices,
+                "断开回到统一设备页", 12000);
             Check(transport.IsEnabled && transport.SelectedIndex == 0, "断开后恢复本地传输偏好");
+            // 只在显式指定插件地址的隔离主机上检查。重新从磁盘读回，避免仅验证界面的临时提示。
+            if (Environment.GetEnvironmentVariable("VD_TEST_EXPECT_LAN_HINT") is { Length: > 0 } expected)
+            {
+                var links = new DeviceLinks(Local("device-links.json"));
+                links.Load();
+                DeviceLink? suggestion = links.Find(DeviceLinks.Scope(store.LoadProfile()!), Value("host"));
+                Check(suggestion is { Confirmed: false } && suggestion.Endpoint.Display == expected,
+                    "公网协商的本地地址已按身份保存，等待用户确认");
+            }
+            if (verifyLinks) await TestLocalLinkAsync(window, list, Value("host"), root);
         }
         finally
         {
             window?.Close();
             if (window != null) await Until(() => !window.IsVisible, "办公窗口正常关闭", 12000);
-            foreach (string name in new[] { "device.pfx", "device.pwd", "device.json", "windows.json", "profile.json" })
+            foreach (string name in new[] { "device.pfx", "device.pwd", "device.json", "windows.json", "profile.json",
+                "devices.json", "device-links.json", "port-forwards.json", "enhancement.json", "inwindow-enhancement.json" })
                 File.Delete(Local(name));
             if (!Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
         }

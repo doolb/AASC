@@ -371,7 +371,7 @@ public partial class NativeVideoWindow
         if (previous != pages.Current || pages.Current == ClientPage.Forward) RenderPage();
         if (string.IsNullOrEmpty(reason)) return;
         SetPortForwardNotice(reason);
-        if (pages.Current == ClientPage.Public) PublicRelayStatus.Text = reason;
+        if (pages.Current == ClientPage.Devices) PublicRelayStatus.Text = reason;
     }
 
     private void TickPortForwardMetrics()

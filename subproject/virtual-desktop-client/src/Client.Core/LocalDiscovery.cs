@@ -5,10 +5,30 @@ using System.Runtime.Serialization;
 using System.Security.Cryptography;
 using System.Xml;
 
+// 只表示在正式握手前收不到目标发现响应。不包装后续认证、解密、四通道错误和用户取消。
+internal sealed class LocalDiscoveryUnavailableException : IOException
+{
+    internal LocalDiscoveryUnavailableException() : base("局域网原协议发现无响应") { }
+}
+
 // 同机宿主已经占用 38850；保留原发现消息与加密，只使用临时本地源端口接收响应。
 internal static class LocalDiscovery
 {
-    public static async Task<object?> FindAsync(Assembly net,IPAddress address,object token,int destinationPort=38850,CancellationToken cancel=default)
+    internal static async Task<object> FindPreferredAsync(Assembly net, IPAddress address, object token, CancellationToken cancel)
+    {
+        try
+        {
+            return await FindAsync(net,address,token,cancel:cancel,quick:true) ?? throw new LocalDiscoveryUnavailableException();
+        }
+        catch (SocketException ex) when (!cancel.IsCancellationRequested && ex.SocketErrorCode is
+            SocketError.NetworkUnreachable or SocketError.HostUnreachable or SocketError.NetworkDown or
+            SocketError.ConnectionReset or SocketError.ConnectionRefused or SocketError.TimedOut)
+        {
+            throw new LocalDiscoveryUnavailableException();
+        }
+    }
+
+    public static async Task<object?> FindAsync(Assembly net,IPAddress address,object token,int destinationPort=38850,CancellationToken cancel=default,bool quick=false)
     {
         LocalPeer.Validate(net);
         var type=net.GetType("VirtualDesktop.Net.ComputerDiscoveryClient")!;
@@ -26,7 +46,7 @@ internal static class LocalDiscovery
         // 显式绑定临时源端口（目标为回环时绑定 127.0.0.1:0），避免手机外网/多网卡路由异常以及 ReceiveAsync 早于首次发送时未绑定报错。
         using var socket=new UdpClient(new IPEndPoint(IPAddress.IsLoopback(address)?IPAddress.Loopback:IPAddress.Any,0));
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(8000);
+        timeout.CancelAfter(quick ? 1350 : 8000);
         using var stopSending=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         var destination=new IPEndPoint(address,destinationPort);
         await socket.SendAsync(request,destination,stopSending.Token);
@@ -34,7 +54,7 @@ internal static class LocalDiscovery
         Task sender=Task.Run(async()=>{
             try {
                 for(int attempt=1;attempt<3&&!stopSending.IsCancellationRequested;attempt++) {
-                    await Task.Delay(1500,stopSending.Token);
+                    await Task.Delay(quick ? 450 : 1500,stopSending.Token);
                     await socket.SendAsync(request,destination,stopSending.Token);
                 }
             } catch(OperationCanceledException) { }

@@ -49,14 +49,6 @@
             <TextBlock Text="设备" VerticalAlignment="Center" Margin="14,0,0,0"/>
           </StackPanel>
         </Button>
-        <Button x:Name="PublicTab" Style="{StaticResource TabButton}" Click="PublicRelayClick"
-                AutomationProperties.AutomationId="navPublicRelay" AutomationProperties.Name="公网">
-          <StackPanel Orientation="Horizontal" Width="94">
-            <Path Width="20" Height="20" VerticalAlignment="Center" Data="M10,1 A9,9 0 1 1 9.99,1 M1,10 H19 M10,1 C4,4 4,16 10,19 M10,1 C16,4 16,16 10,19"
-                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
-            <TextBlock Text="公网" VerticalAlignment="Center" Margin="14,0,0,0"/>
-          </StackPanel>
-        </Button>
         <Button x:Name="ForwardTab" Style="{StaticResource TabButton}" Click="LanForwardClick"
                 AutomationProperties.AutomationId="navLanForward" AutomationProperties.Name="转发">
           <StackPanel Orientation="Horizontal" Width="94">
@@ -80,8 +72,8 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Margin="0,0,14,0">
           <TextBlock x:Name="PageTitle" Text="设备" FontSize="25" FontWeight="SemiBold"/>
-          <TextBlock x:Name="Status" Text="选择已保存的电脑，或填写地址连接新设备" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" AutomationProperties.AutomationId="status"/>
-          <TextBlock x:Name="PublicRelayStatus" TextWrapping="Wrap" Text="打开本页自动检查本机公网绑定状态" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
+          <TextBlock x:Name="Status" Text="连接时优先使用已确认的本地地址" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" AutomationProperties.AutomationId="status"/>
+          <TextBlock x:Name="PublicRelayStatus" TextWrapping="Wrap" Text="" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
           <TextBlock x:Name="ForwardHelp" Text="连接局域网或公网电脑，使用 TCP 和 UDP 转发" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,0" Visibility="Collapsed"/>
         </StackPanel>
         <Border Grid.Column="1" MaxWidth="220" Background="{DynamicResource ColorE8F2FF}" CornerRadius="18" Padding="14,8" VerticalAlignment="Top">
@@ -95,23 +87,137 @@
           <StackPanel>
             <Border Style="{StaticResource PageCard}">
               <StackPanel>
-                <DockPanel>
-                  <Button DockPanel.Dock="Right" Content="手动连接" Click="ManualConnectClick" Padding="12,6" MinHeight="34"/>
+
+                <DockPanel LastChildFill="True">
+                  <Button x:Name="PublicRefreshButton" DockPanel.Dock="Right" Content="刷新" Click="PublicRefreshClick" Padding="12,6" MinHeight="34" ToolTip="刷新公网目录，局域网只检查指定设备"/>
                   <TextBlock x:Name="DeviceCount" Text="我的设备" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </DockPanel>
-                <TextBlock Text="按名称或地址查找" Foreground="{DynamicResource Color66758C}" Margin="0,10,0,0"/>
-                <DockPanel>
-                  <CheckBox x:Name="FavoritesOnly" DockPanel.Dock="Right" VerticalAlignment="Center" Content="仅看收藏" Margin="14,0,0,0"/>
-                  <TextBox x:Name="DeviceSearch" MaxLength="64" Margin="0,6" AutomationProperties.Name="按名称或地址查找"/>
-                </DockPanel>
-                <TextBlock x:Name="DeviceListStatus" Text="只检查手动刷新的设备，不扫描局域网。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,4,0,0"/>
+                <TextBlock Text="按名称、地址、设备 ID 或网关查找" Foreground="{DynamicResource Color66758C}" Margin="0,10,0,0"/>
+                <TextBox x:Name="DeviceSearch" MaxLength="128" Margin="0,6" AutomationProperties.Name="查找设备"/>
+                <WrapPanel VerticalAlignment="Center" Margin="-4,0,0,0">
+                  <Button Content="手动连接" Click="ManualConnectClick" Padding="10,6" MinHeight="34"/>
+                  <Button x:Name="PublicAccountButton" Content="公网账号与更新" Click="OpenAccountClick" Padding="10,6" MinHeight="34"/>
+                  <CheckBox x:Name="FavoritesOnly" VerticalAlignment="Center" Content="仅收藏" Margin="10,0,0,0"/>
+                  <CheckBox x:Name="PublicReadyOnly" VerticalAlignment="Center" Content="仅就绪" Margin="10,0,0,0"/>
+                </WrapPanel>
+                <TextBlock x:Name="DeviceListStatus" Text="在电脑的「更多」中关联本地地址。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,6,0,0"/>
+                <TextBlock x:Name="PublicSelectedTarget" Visibility="Collapsed"/>
+                <WrapPanel>
+                  <Button x:Name="PublicCancel" Visibility="Collapsed" Content="取消公网连接" Click="DisconnectClick"/>
+                  <Button x:Name="CancelWake" Visibility="Collapsed" Content="取消等待" Click="CancelWakeClick"/>
+                  <Button x:Name="CancelLocalCheck" Visibility="Collapsed" Content="取消本地检查" Click="CancelLocalClick"/>
+                </WrapPanel>
               </StackPanel>
             </Border>
-            <StackPanel x:Name="DeviceCards"/>
-          </StackPanel>
-          <Border Grid.Row="1" Style="{StaticResource PageCard}">
+              <TextBlock x:Name="PublicEmpty" Visibility="Collapsed" Foreground="{DynamicResource Color66758C}" Margin="8,4,8,20"/>
+              <ListBox x:Name="PublicHostsList" SelectionChanged="PublicSelectionChanged"
+                       Background="Transparent" BorderThickness="0" Padding="0"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <Border x:Name="Outline" CornerRadius="16" BorderThickness="1.5" BorderBrush="Transparent" Margin="0,0,0,12">
+                            <ContentPresenter/>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#3A7BFC"/></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+              </ListBox>
+            </StackPanel>
+
+          <StackPanel Grid.Row="1">
+            <Border Style="{StaticResource PageCard}">
+              <StackPanel>
+          <WrapPanel>
+            <Button x:Name="PublicUpdate" Content="检查并下载更新" Click="PublicUpdateClick"/>
+            <Button x:Name="InstallUpdate" Visibility="Collapsed" Content="更新并重启" Click="InstallUpdateClick" Style="{StaticResource Primary}"/>
+            <TextBlock x:Name="UpdateState" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0"/>
+          </WrapPanel>
+          <Expander Header="更新设置" Margin="0,6,0,12">
             <StackPanel>
-              <TextBlock Text="连接设备" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,20"/>
+              <CheckBox x:Name="AutoUpdate" Content="自动下载更新"/>
+              <TextBlock Text="局域网更新目录"/>
+              <TextBox x:Name="UpdateLan"/>
+              <Button Content="保存设置" Click="SaveUpdatesClick" HorizontalAlignment="Left"/>
+            </StackPanel>
+          </Expander>
+
+                <Expander x:Name="AccountPanel" Header="公网账号与绑定" Expanded="AccountExpanded" Collapsed="AccountCollapsed">
+                  <StackPanel Margin="0,12,0,0">
+          <Border x:Name="PublicRelayUnboundCard" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,0,0,16">
+            <StackPanel>
+              <TextBlock Text="手机扫码快速加入（推荐）" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+              <TextBlock Text="先在手机 App 完成绑定后，本机可生成一次性审批二维码，由已绑定手机扫码核对 4 位确认码后自动加入；也可在浏览器打开服务器 /join 页面申请。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,12"/>
+              <TextBlock Text="本机名称"/>
+              <TextBox x:Name="PublicDeviceNameBox"/>
+              <WrapPanel Margin="0,0,0,12">
+                <Button x:Name="PublicJoinQrButton" Content="生成扫码加入二维码" Style="{StaticResource Primary}" Click="PublicJoinQrClick" AutomationProperties.AutomationId="publicJoinQr"/>
+                <Button x:Name="PublicJoinCancelButton" Content="取消等待" Visibility="Collapsed" Click="PublicJoinCancelClick"/>
+              </WrapPanel>
+              <Border x:Name="PublicJoinQrPanel" Visibility="Collapsed" Background="{DynamicResource ColorE8F2FF}" BorderBrush="{DynamicResource ColorDCE3EC}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,16">
+                <StackPanel HorizontalAlignment="Center">
+                  <Border Background="White" CornerRadius="10" Padding="10" HorizontalAlignment="Center">
+                    <Image x:Name="PublicJoinQrImage" Width="220" Height="220" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                  </Border>
+                  <TextBlock x:Name="PublicJoinCodeText" FontSize="26" FontWeight="Bold" FontFamily="Consolas, Segoe UI" Foreground="#3A7BFC" HorizontalAlignment="Center" Margin="0,12,0,4"/>
+                  <TextBlock x:Name="PublicJoinHintText" FontSize="12" Foreground="{DynamicResource Color66758C}" HorizontalAlignment="Center" TextAlignment="Center"/>
+                </StackPanel>
+              </Border>
+              <Separator Margin="0,4,0,14"/>
+              <TextBlock Text="或粘贴一次性绑定码（aasc-bind://v1?...）" FontWeight="SemiBold" Margin="0,0,0,6"/>
+              <TextBlock Text="来自服务器 account:bind-qr 或浏览器 /join 页审批通过后生成的一次性绑定码。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,8"/>
+              <TextBox x:Name="PublicBindUriBox"/>
+              <Button x:Name="PublicBindUriButton" Content="使用绑定码绑定本机" Click="PublicBindUriClick"/>
+              <Expander Header="高级：Relay 地址 / 证书校验与 2FA 手动绑定" Margin="0,16,0,0">
+                <StackPanel Margin="0,10,0,0">
+                  <TextBlock Text="Relay 目录地址"/>
+                  <TextBox x:Name="PublicRelayUrlBox" Text="wss://c.aasc.us/vd-relay/devices"/>
+                  <TextBlock Text="证书校验（公网域名填 ca 或 64 位指纹）"/>
+                  <TextBox x:Name="PublicRelayPinBox" Text="ca"/>
+                  <TextBlock Text="STUN 地址"/>
+                  <TextBox x:Name="PublicStunBox" Text="stun:c.aasc.us:443"/>
+                  <TextBlock Text="Relay 账号"/>
+                  <TextBox x:Name="PublicAccountBox"/>
+                  <TextBlock Text="账号口令（不保存）"/>
+                  <PasswordBox x:Name="PublicPasswordBox"/>
+                  <TextBlock Text="6 位 2FA 验证码或恢复码（不保存）"/>
+                  <TextBox x:Name="PublicTotpBox"/>
+                  <Button x:Name="PublicBind2FaButton" Content="2FA 绑定本机" Style="{StaticResource Primary}" Click="PublicBind2FaClick"/>
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+          </Border>
+
+                    <StackPanel x:Name="PublicRelayBoundCard" Visibility="Collapsed">
+                <TextBlock Text="连接设置" FontSize="19" FontWeight="SemiBold"/>
+                <TextBlock x:Name="PublicBoundSummary" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,14"/>
+                <TextBlock Text="公网办公优先尝试 UDP 直连，沿用设备授权。局域网直连使用本地账号或插件令牌。" TextWrapping="Wrap" Foreground="{DynamicResource Color66758C}" Margin="0,0,0,10"/>
+                <TextBlock Text="原厂 Streamer 账号（可选）"/>
+                <TextBox x:Name="PublicStreamerAccountBox" ToolTip="留空由宿主自动下发"/>
+                <CheckBox x:Name="PublicAllowTurnCheck" Visibility="Collapsed" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn">
+                  <TextBlock Text="允许回退 Relay 中转"/>
+                </CheckBox>
+                <TextBlock Visibility="{Binding Visibility, ElementName=PublicAllowTurnCheck}" Text="关闭后仅尝试 UDP 直达。" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
+                <Expander Header="账号管理" Margin="0,16,0,0">
+                  <Button x:Name="PublicUnbindButton" Content="解绑本机" Click="PublicUnbindClick" Margin="0,12,0,0"/>
+                </Expander>
+
+                    </StackPanel>
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+            </Border>
+          <Border Style="{StaticResource PageCard}">
+            <StackPanel>
+              <TextBlock Text="手动连接" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,20"/>
               <TextBlock Text="连接方式"/>
               <ComboBox x:Name="ConnectionMode" SelectedIndex="0" SelectionChanged="ConnectionModeChanged" AutomationProperties.AutomationId="connectionMode" Margin="0,8,0,16">
                 <ComboBoxItem Content="插件连接"/>
@@ -123,7 +229,7 @@
               <StackPanel x:Name="PluginFields">
                 <TextBlock Text="插件端口"/>
                 <TextBox x:Name="Port" Text="38960" AutomationProperties.AutomationId="port"/>
-                <TextBlock Text="连接令牌"/>
+                <TextBlock Text="插件令牌或宿主允许的账号"/>
                 <PasswordBox x:Name="Token" AutomationProperties.AutomationId="token"/>
                 <Expander Header="内网 STUN（可选）" Margin="0,6,0,8">
                   <StackPanel x:Name="StunSettings" IsEnabled="False">
@@ -186,6 +292,7 @@
               </StackPanel>
               <TextBlock x:Name="ConnectionHint" Text="本机回环连接免令牌；令牌仅用于当前会话。" Foreground="{DynamicResource Color66758C}" FontSize="12"/>
               <Button x:Name="ConnectButton" Content="连接音频与控制" Style="{StaticResource Primary}" Click="ConnectClick" Margin="0,18,0,0" AutomationProperties.AutomationId="connect"/>
+              <Button x:Name="LocalOfficeButton" Content="本地办公连接" Click="LocalOfficeClick" ToolTip="使用当前宿主的插件端口，连接增量桌面"/>
               <Expander Header="局域网唤醒" Margin="0,20,0,0">
                 <StackPanel Margin="0,12,0,0">
                   <TextBlock Text="网卡 MAC"/>
@@ -198,127 +305,8 @@
               </Expander>
             </StackPanel>
           </Border>
+          </StackPanel>
         </Grid>
-      </ScrollViewer>
-      <ScrollViewer x:Name="PublicRelayPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel>
-          <WrapPanel>
-            <Button x:Name="PublicUpdate" Content="检查并下载更新" Click="PublicUpdateClick"/>
-            <Button x:Name="InstallUpdate" Visibility="Collapsed" Content="更新并重启" Click="InstallUpdateClick" Style="{StaticResource Primary}"/>
-            <TextBlock x:Name="UpdateState" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0"/>
-          </WrapPanel>
-          <Expander Header="更新设置" Margin="0,6,0,12">
-            <StackPanel>
-              <CheckBox x:Name="AutoUpdate" Content="自动下载更新"/>
-              <TextBlock Text="局域网更新目录"/>
-              <TextBox x:Name="UpdateLan"/>
-              <Button Content="保存设置" Click="SaveUpdatesClick" HorizontalAlignment="Left"/>
-            </StackPanel>
-          </Expander>
-          <Border x:Name="PublicRelayUnboundCard" Background="{DynamicResource ColorWhite}" CornerRadius="16" Padding="24" Margin="0,0,0,16">
-            <StackPanel>
-              <TextBlock Text="手机扫码快速加入（推荐）" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-              <TextBlock Text="先在手机 App 完成绑定后，本机可生成一次性审批二维码，由已绑定手机扫码核对 4 位确认码后自动加入；也可在浏览器打开服务器 /join 页面申请。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,12"/>
-              <TextBlock Text="本机名称"/>
-              <TextBox x:Name="PublicDeviceNameBox"/>
-              <WrapPanel Margin="0,0,0,12">
-                <Button x:Name="PublicJoinQrButton" Content="重新生成二维码" Style="{StaticResource Primary}" Click="PublicJoinQrClick" AutomationProperties.AutomationId="publicJoinQr"/>
-                <Button x:Name="PublicJoinCancelButton" Content="取消等待" Visibility="Collapsed" Click="PublicJoinCancelClick"/>
-              </WrapPanel>
-              <Border x:Name="PublicJoinQrPanel" Visibility="Collapsed" Background="{DynamicResource ColorE8F2FF}" BorderBrush="{DynamicResource ColorDCE3EC}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,16">
-                <StackPanel HorizontalAlignment="Center">
-                  <Border Background="White" CornerRadius="10" Padding="10" HorizontalAlignment="Center">
-                    <Image x:Name="PublicJoinQrImage" Width="220" Height="220" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                  </Border>
-                  <TextBlock x:Name="PublicJoinCodeText" FontSize="26" FontWeight="Bold" FontFamily="Consolas, Segoe UI" Foreground="#3A7BFC" HorizontalAlignment="Center" Margin="0,12,0,4"/>
-                  <TextBlock x:Name="PublicJoinHintText" FontSize="12" Foreground="{DynamicResource Color66758C}" HorizontalAlignment="Center" TextAlignment="Center"/>
-                </StackPanel>
-              </Border>
-              <Separator Margin="0,4,0,14"/>
-              <TextBlock Text="或粘贴一次性绑定码（aasc-bind://v1?...）" FontWeight="SemiBold" Margin="0,0,0,6"/>
-              <TextBlock Text="来自服务器 account:bind-qr 或浏览器 /join 页审批通过后生成的一次性绑定码。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,8"/>
-              <TextBox x:Name="PublicBindUriBox"/>
-              <Button x:Name="PublicBindUriButton" Content="使用绑定码绑定本机" Click="PublicBindUriClick"/>
-              <Expander Header="高级：Relay 地址 / 证书校验与 2FA 手动绑定" Margin="0,16,0,0">
-                <StackPanel Margin="0,10,0,0">
-                  <TextBlock Text="Relay 目录地址"/>
-                  <TextBox x:Name="PublicRelayUrlBox" Text="wss://c.aasc.us/vd-relay/devices"/>
-                  <TextBlock Text="证书校验（公网域名填 ca 或 64 位指纹）"/>
-                  <TextBox x:Name="PublicRelayPinBox" Text="ca"/>
-                  <TextBlock Text="STUN 地址"/>
-                  <TextBox x:Name="PublicStunBox" Text="stun:c.aasc.us:443"/>
-                  <TextBlock Text="Relay 账号"/>
-                  <TextBox x:Name="PublicAccountBox"/>
-                  <TextBlock Text="账号口令（不保存）"/>
-                  <PasswordBox x:Name="PublicPasswordBox"/>
-                  <TextBlock Text="6 位 2FA 验证码或恢复码（不保存）"/>
-                  <TextBox x:Name="PublicTotpBox"/>
-                  <Button x:Name="PublicBind2FaButton" Content="2FA 绑定本机" Style="{StaticResource Primary}" Click="PublicBind2FaClick"/>
-                </StackPanel>
-              </Expander>
-            </StackPanel>
-          </Border>
-          <Grid x:Name="PublicRelayBoundCard" Visibility="Collapsed" SizeChanged="LayoutPageColumns">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <StackPanel>
-              <Border Style="{StaticResource PageCard}">
-                <StackPanel>
-                  <DockPanel>
-                    <Button x:Name="CancelWake" DockPanel.Dock="Right" Content="取消等待" Visibility="Collapsed" Click="CancelWakeClick"/>
-                    <Button x:Name="PublicRefreshButton" DockPanel.Dock="Right" Content="刷新" Click="PublicRefreshClick" Padding="12,6" MinHeight="34"/>
-                    <TextBlock x:Name="PublicHostCount" Text="公网设备" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  </DockPanel>
-                  <TextBlock Text="按名称、设备 ID 或网关查找" Foreground="{DynamicResource Color66758C}" Margin="0,10,0,0"/>
-                  <DockPanel>
-                    <CheckBox x:Name="PublicReadyOnly" DockPanel.Dock="Right" VerticalAlignment="Center" Content="仅看就绪" Margin="14,0,0,0" Click="PublicFilterChanged"/>
-                    <TextBox x:Name="PublicSearch" MaxLength="128" Margin="0,6" AutomationProperties.Name="按名称、设备 ID 或网关查找" TextChanged="PublicFilterChanged"/>
-                  </DockPanel>
-                  <TextBlock x:Name="PublicSelectedTarget" Text="未选择电脑" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,4,0,0"/>
-                  <Button x:Name="PublicCancel" Visibility="Collapsed" Content="取消公网连接" Click="DisconnectClick"/>
-                </StackPanel>
-              </Border>
-              <TextBlock x:Name="PublicEmpty" Visibility="Collapsed" Foreground="{DynamicResource Color66758C}" Margin="8,4,8,20"/>
-              <ListBox x:Name="PublicHostsList" SelectionChanged="PublicSelectionChanged"
-                       Background="Transparent" BorderThickness="0" Padding="0"
-                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                <ListBox.ItemContainerStyle>
-                  <Style TargetType="ListBoxItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                    <Setter Property="Template">
-                      <Setter.Value>
-                        <ControlTemplate TargetType="ListBoxItem">
-                          <Border x:Name="Outline" CornerRadius="16" BorderThickness="1.5" BorderBrush="Transparent" Margin="0,0,0,12">
-                            <ContentPresenter/>
-                          </Border>
-                          <ControlTemplate.Triggers>
-                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#3A7BFC"/></Trigger>
-                          </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                      </Setter.Value>
-                    </Setter>
-                  </Style>
-                </ListBox.ItemContainerStyle>
-              </ListBox>
-            </StackPanel>
-            <Border Grid.Row="1" Style="{StaticResource PageCard}">
-              <StackPanel>
-                <TextBlock Text="连接设置" FontSize="19" FontWeight="SemiBold"/>
-                <TextBlock x:Name="PublicBoundSummary" Foreground="{DynamicResource Color66758C}" Margin="0,8,0,14"/>
-                <TextBlock Text="办公连接优先尝试 UDP 直连。已绑定的电脑无需另填账号或令牌。" TextWrapping="Wrap" Foreground="{DynamicResource Color66758C}" Margin="0,0,0,10"/>
-                <TextBlock Text="原厂 Streamer 账号（可选）"/>
-                <TextBox x:Name="PublicStreamerAccountBox" ToolTip="留空由宿主自动下发"/>
-                <CheckBox x:Name="PublicAllowTurnCheck" Visibility="Collapsed" IsChecked="False" Click="PublicAllowTurnClick" AutomationProperties.AutomationId="publicAllowTurn">
-                  <TextBlock Text="允许回退 Relay 中转"/>
-                </CheckBox>
-                <TextBlock Visibility="{Binding Visibility, ElementName=PublicAllowTurnCheck}" Text="关闭后仅尝试 UDP 直达。" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
-                <Expander Header="账号管理" Margin="0,16,0,0">
-                  <Button x:Name="PublicUnbindButton" Content="解绑本机" Click="PublicUnbindClick" Margin="0,12,0,0"/>
-                </Expander>
-              </StackPanel>
-            </Border>
-          </Grid>
-        </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="ForwardPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <Grid SizeChanged="LayoutPageColumns">

@@ -94,6 +94,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             int x = area.X + dx, y = area.Y + dy;
             if (x < 0 || y < 0 || x + area.Width > frame.Width || y + area.Height > frame.Height) return false;
+            // 少一个相邻像素也会改变边缘的平均色差。只有采样网格和最后一格宽高一致才能复制。
+            if (planes != null && !OfficeYuv.CanCopy(planes.Codec, area, x, y, frame.Width, frame.Height)) return false;
             int cols = OfficeWire.Columns(frame.Width);
             int lastCol = (x + area.Width - 1) / OfficeWire.Region;
             int lastRow = (y + area.Height - 1) / OfficeWire.Region;

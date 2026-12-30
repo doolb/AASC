@@ -30,6 +30,9 @@ public sealed partial class MainActivity : Activity
     private VirtualPadView virtualPad = null!;
     private SessionPane pane = null!;
     private bool fromUnified;
+    private bool discoveryUnavailable;
+    private string? connectedLocal, hintHost;
+    private LocalEndpoint? lanHint;
     private ImeEditText ime = null!;
     private VideoPointerController? videoPointer;
     private DirectSession? session;
@@ -74,7 +77,7 @@ public sealed partial class MainActivity : Activity
         tunnelMode=Intent?.GetBooleanExtra("tunnel",false)==true;
         ActionBar?.Hide();var ui=new NativeUi(this);
         fromUnified=Intent?.GetBooleanExtra("fromUnified",false)==true&&CallingActivity?.PackageName==PackageName;
-        string returnLabel=fromUnified&&Intent?.GetBooleanExtra("fromPublic",false)==true?"返回公网":"返回设备";
+        const string returnLabel="返回设备";
         pane=new SessionPane(this,ui);
         LinearLayout root=pane.Root;
         menu=pane.Toggle;
@@ -290,6 +293,7 @@ public sealed partial class MainActivity : Activity
                 }
             }
             inputError = null;
+            discoveryUnavailable=false;connectedLocal=hintHost=null;lanHint=null;
             DirectSession? current = null;
             var codecName = "--";
             PerformanceMonitor? monitor = null;
@@ -298,11 +302,16 @@ public sealed partial class MainActivity : Activity
                 (codec, width, height) => RunOnUiThread(() =>
                 {
                     if (!ReferenceEquals(session, current)) return;
+                    if(!tunnelMode)connectedLocal=ip+"|"+(Intent?.GetIntExtra("port",38960)??38960);
                     codecName = codec; surface.SetVideoSize(width, height); SetConnected(true);
+#if VD_TEST_PROFILE
+                    if(current!=null)SampleDirectSurface(current);
+#endif
                 }),
                 decodeUs => monitor?.FramePresented(decodeUs),
                 bytes => monitor?.AddPayload(bytes),tunnelOptions)
             {
+                PreferLocal=fromUnified && !tunnelMode && initial && Intent?.GetBooleanExtra("preferLocal",false)==true,
                 QualityFolder=FilesDir!.AbsolutePath
             };
             current.Feedback = (left, right) => RunOnUiThread(() => { if(ReferenceEquals(session,current))ApplyVibration(left,right); });
@@ -339,7 +348,9 @@ public sealed partial class MainActivity : Activity
             allowAux = lanTest == null && Intent?.GetBooleanExtra("mediaOnly", false) != true;
 #endif
             if (allowAux && !tunnelMode)
-                _ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
+                current.LocalReady=()=>RunOnUiThread(()=>{
+                    if(ReferenceEquals(session,current))_ = ConnectAuxiliaryPluginAsync(ip.ToString(), pluginPort is >= 1024 and <= 65535 ? pluginPort : 38960, username);
+                });
             else if (allowAux && tunnelMode)
                 current.TunnelReady = () => RunOnUiThread(() =>
                 {
@@ -355,6 +366,11 @@ public sealed partial class MainActivity : Activity
                 });
             string ended="远控会话已结束";
             try { await Task.Run(async () => { VendorLoader.Initialize(Assets!, CacheDir!.AbsolutePath, FilesDir!.AbsolutePath); await current.RunAsync(ip, username); }); }
+            catch (LocalDiscoveryUnavailableException) when(current.PreferLocal && ReferenceEquals(session,current))
+            {
+                discoveryUnavailable=true;
+                ended="本地原协议无响应";
+            }
             catch (System.OperationCanceledException) when(!ReferenceEquals(session,current)) { }
             catch (Exception ex) {
 #if VD_TEST_PROFILE
@@ -428,6 +444,18 @@ public sealed partial class MainActivity : Activity
         {
             Intent result=new();
             result.PutExtra("videoNotice",reason);
+            // 活动仍兼容原有外部直连入口，局域网提示只回传给本应用的设备页。
+            if(CallingActivity?.PackageName==PackageName)
+            {
+                result.PutExtra("discoveryUnavailable",discoveryUnavailable);
+                if(connectedLocal!=null)result.PutExtra("localConnected",connectedLocal);
+                if(lanHint!=null && hintHost!=null)
+                {
+                    result.PutExtra("hintHost",hintHost);
+                    result.PutExtra("lanAddress",lanHint.Address);
+                    result.PutExtra("lanPort",lanHint.Port);
+                }
+            }
             SetResult(Result.Ok,result);
         }
         if(fromUnified||forceClose)Finish();
@@ -604,7 +632,12 @@ public sealed partial class MainActivity : Activity
             await aux.ConnectWithRelayGrantAsync("127.0.0.1", pluginPort, current.RequestPluginGrantAsync, startVideo: false);
             if (!ReferenceEquals(auxPlugin, aux) || !ReferenceEquals(session, current)) { await aux.DisposeAsync(); return; }
             auxPluginReady = true;
-            RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(aux.Capabilities); });
+            RunOnUiThread(() => {
+                if (!ReferenceEquals(auxPlugin,aux)||!ReferenceEquals(session,current))return;
+                hintHost=current.PublicHostId;
+                lanHint=LocalEndpoint.Hint(aux.Capabilities);
+                OnAuxMessage(aux.Capabilities);
+            });
         }
         catch (Exception ex)
         {

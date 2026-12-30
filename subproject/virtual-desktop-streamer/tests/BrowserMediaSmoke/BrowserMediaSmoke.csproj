@@ -9,5 +9,6 @@
   <Compile Include="../../../virtual-desktop-client/src/Shared/ClientUi.cs" Link="ClientUi.cs" />
   <Compile Include="../../../virtual-desktop-client/src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
   <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeWire.cs" Link="OfficeWire.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeYuv.cs" Link="OfficeYuv.cs" />
  </ItemGroup>
 </Project>

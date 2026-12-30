@@ -1,5 +1,8 @@
 # 设计索引
 
+- [办公色度与兼容协商](design/office-yuv.md)
+- [已授权会话的本地地址提示](design/lan-device-hint.md)
+
 - [Windows 办公滚动复用与流量控制](design/office-compression.md)
 
 - [Windows 公网办公接入](design/public-office.md)

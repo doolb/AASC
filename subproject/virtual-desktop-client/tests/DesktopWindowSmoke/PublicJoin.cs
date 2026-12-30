@@ -21,10 +21,6 @@ internal static partial class WindowSmoke
         TextBlock status = Widget<TextBlock>("PublicRelayStatus");
         TextBlock hint = Widget<TextBlock>("PublicJoinHintText");
         TextBlock code = Widget<TextBlock>("PublicJoinCodeText");
-        // 确认码在 XAML 中单独指定了 Windows 字体，不继承测试窗口的字体。
-        // Wine 没有这些字体时，与其余中文控件共用调用者指定的替代字体。
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VD_WINDOWS_TEST_FONT")))
-            code.FontFamily = window.FontFamily;
         Image qr = Widget<Image>("PublicJoinQrImage");
         Button create = Widget<Button>("PublicJoinQrButton");
         Button cancel = Widget<Button>("PublicJoinCancelButton");
@@ -38,7 +34,7 @@ internal static partial class WindowSmoke
 
         Widget<TextBox>("PublicRelayUrlBox").Text = target;
         fingerprint.Text = pin;
-        Click("PublicTab");
+        Click("PublicAccountButton");
         await WaitForAsync(() => qr.Source != null, "公网页未自动显示二维码");
         Check(qr.Source is BitmapSource bitmap && bitmap.PixelWidth == bitmap.PixelHeight &&
             bitmap.PixelWidth > 128 && code.Text.Count(char.IsAsciiDigit) == 4, "二维码或确认码未渲染");
@@ -54,15 +50,15 @@ internal static partial class WindowSmoke
         await WaitForAsync(() => qr.Source != null, "立即重试失败");
         await Task.Delay(2400);
         Check(qr.Source != null && hint.Text.Contains("剩余") && !status.Text.Contains("失败"), "旧任务改写新申请");
-        Click("DevicesTab");
+        Widget<Expander>("AccountPanel").IsExpanded=false;
         Check(qr.Source == null && code.Text.Length == 0 && hint.Text.Length == 0 &&
-            Field(window, "publicJoinPollCts").GetValue(window) == null, "切页必须释放申请和确认码");
+            Field(window, "publicJoinPollCts").GetValue(window) == null, "收起账号必须释放申请和确认码");
 
         fingerprint.Text = new string('0', 64);
-        Click("PublicTab");
+        Click("PublicAccountButton");
         await WaitForAsync(() => status.Text.Contains("失败"), "错误指纹未被拒绝");
         Check(create.IsEnabled && qr.Source == null && status.Text.Contains("证书"), "证书失败应允许用户修正后重试");
-        Click("DevicesTab");
+        Widget<Expander>("AccountPanel").IsExpanded=false;
         Console.WriteLine("WPF 扫码窗口自动生成、渲染、倒计时、立即取消重试、离页和错误指纹通过");
     }
 }

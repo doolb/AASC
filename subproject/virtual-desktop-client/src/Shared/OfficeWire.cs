@@ -13,6 +13,8 @@ namespace VirtualDesktopClient.Shared
         internal const byte Kind = 5;
         // 只在本流的 office.start 主动声明解码能力。旧宿主忽略 data 字段，旧客户端不会收到新格式。
         internal const string Extensions = "vdf1.copy-palette-filter.2";
+        // 双方按流选择色度扩展。拒绝将客户端的一次协商沿用到下次连接或重选的档位。
+        internal const string YuvExtensions = "vdf1.copy-yuv.3";
         internal const int Tile = 32, Region = Tile * 4;
         internal const int MaxPixels = 16 * 1024 * 1024;
         internal const int MaxPacket = 96 * 1024;
@@ -76,7 +78,10 @@ namespace VirtualDesktopClient.Shared
         }
 
         // VDF1 旧编号不可排序或复用。Copy 引用上一个已确认的完整画布，不依赖本帧块的发送顺序。
-        internal enum Codec : byte { Deflate, Jpeg, Solid, Copy, Palette, Sub, Up, PalettePreview }
+        internal enum Codec : byte { Deflate, Jpeg, Solid, Copy, Palette, Sub, Up, PalettePreview, Yuv420, Yuv422, Yuv444 }
+
+        // 可逆 4:4:4 每像素最多需要 8+9+9+8 位。只放宽对应块，旧格式和整包限额不变。
+        private static int Limit(Codec codec) => codec == Codec.Yuv444 ? Region * Region * 17 / 4 + 1 : MaxBlock;
 
         internal static int IndexBits(int colors)
         {
@@ -147,7 +152,7 @@ namespace VirtualDesktopClient.Shared
                 while (more)
                 {
                     Block b = it.Current;
-                    if (b.Data.Length < 1 || b.Data.Length > MaxBlock || b.Index <= previous || b.Index >= count)
+                    if (b.Data.Length < 1 || b.Data.Length > Limit(b.Format) || b.Index <= previous || b.Index >= count)
                         throw new InvalidDataException($"无效办公区域 {b.Index}/{count}，前序 {previous}，长度 {b.Data.Length}");
                     if (bytes.Position + Prefix + b.Data.Length > MaxPacket) break;
                     writer.Write((ushort)b.Index);
@@ -195,12 +200,12 @@ namespace VirtualDesktopClient.Shared
                 var area = new Area(reader.ReadUInt16(), part.Width, part.Height);
                 int mask = reader.ReadUInt16(), codec = reader.ReadByte(), length = reader.ReadInt32();
                 area.Bytes(mask);
-                if (codec > (int)Codec.PalettePreview || (codec == (int)Codec.Solid && length != 4) ||
+                if (codec > (int)Codec.Yuv444 || (codec >= (int)Codec.Yuv420 && length < 2) || (codec == (int)Codec.Solid && length != 4) ||
                     (codec == (int)Codec.Copy && (reset != 0 || mask != area.Mask || length != 4)) ||
                     (codec == (int)Codec.Palette && length < 10) ||
                     (codec == (int)Codec.PalettePreview && (length < 10 || reset != 0)) ||
                     (codec == (int)Codec.Jpeg && mask != area.Mask) || length < 1 ||
-                    length > MaxBlock || length > stream.Length - stream.Position)
+                    length > Limit((Codec)codec) || length > stream.Length - stream.Position)
                     throw new InvalidDataException("办公画面块格式错误");
                 part.Blocks.Add(new Block(area.Index, mask, (Codec)codec, reader.ReadBytes(length)));
             }

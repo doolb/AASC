@@ -97,7 +97,7 @@ public partial class NativeVideoWindow
     {
         ClientPage page = pages.Current;
         bool workspace = page == ClientPage.Workspace;
-        if (page != ClientPage.Public) { CancelPublicJoinPolling(); wakeWait?.Cancel(); }
+        if (page != ClientPage.Devices) { StopLocalCheck(); CancelPublicJoinPolling(); wakeWait?.Cancel(); }
         if (!workspace && WorkspacePanel.Visibility == Visibility.Visible)
         {
             if (SmallWindow) RestoreWindow();
@@ -110,19 +110,17 @@ public partial class NativeVideoWindow
             SetDrawer(false);
         }
         HomePanel.Visibility = page == ClientPage.Devices ? Visibility.Visible : Visibility.Collapsed;
-        PublicRelayPanel.Visibility = page == ClientPage.Public ? Visibility.Visible : Visibility.Collapsed;
         ForwardPanel.Visibility = page == ClientPage.Forward ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePanel.Visibility = workspace ? Visibility.Visible : Visibility.Collapsed;
         Navigation.Visibility = PageHeader.Visibility = workspace ? Visibility.Collapsed : Visibility.Visible;
         NavigationColumn.Width = new GridLength(workspace ? 0 : 164);
         LayoutWorkspace();
         Status.Visibility = page == ClientPage.Devices ? Visibility.Visible : Visibility.Collapsed;
-        PublicRelayStatus.Visibility = page == ClientPage.Public ? Visibility.Visible : Visibility.Collapsed;
+        PublicRelayStatus.Visibility = page == ClientPage.Devices ? Visibility.Visible : Visibility.Collapsed;
         ForwardHelp.Visibility = page == ClientPage.Forward ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = workspace && activePublicHost.Length > 0 ? Title : ClientNavigation.Title(page);
         BackToList.Content = "返回" + ClientNavigation.Title(pages.SessionOrigin);
         DevicesTab.Tag = page == ClientPage.Devices ? "current" : null;
-        PublicTab.Tag = page == ClientPage.Public ? "current" : null;
         ForwardTab.Tag = page == ClientPage.Forward ? "current" : null;
         if (page == ClientPage.Forward && forwardAttempt == null && boundSessionPortForward == null)
             EnsureLanIdentity();

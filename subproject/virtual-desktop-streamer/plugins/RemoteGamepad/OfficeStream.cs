@@ -18,15 +18,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int sequence;
         private TaskCompletionSource<bool>? pending;
 
-        private readonly bool extended;
+        private readonly bool extended, yuv;
 
         private readonly Func<IOfficeCapture> openCapture;
 
-        internal OfficeStream(Guid id, OfficeProfile profile, bool extended, Func<IOfficeCapture> openCapture)
+        internal OfficeStream(Guid id, OfficeProfile profile, bool extended, Func<IOfficeCapture> openCapture, bool yuv = false)
         {
             this.id = id;
             this.profile = profile;
             this.extended = extended;
+            this.yuv = yuv;
             this.openCapture = openCapture;
         }
 
@@ -50,7 +51,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 acquired = MediaLease.Gate.Wait(0);
                 if (!acquired) { code = "media_pending"; throw new InvalidOperationException(); }
                 using IOfficeCapture capture = openCapture();
-                OfficeEncoder encoder = new OfficeEncoder(profile, capture.Preview, extended);
+                OfficeEncoder encoder = new OfficeEncoder(profile, capture.Preview, extended, yuv);
                 var pacing = new OfficePacing(profile);
                 var time = Stopwatch.StartNew();
                 bool ready = false;

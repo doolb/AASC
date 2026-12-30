@@ -15,8 +15,8 @@ public sealed partial class UnifiedActivity
     private const int RequestQrScan = 47210;
     private const int RequestCameraPermission = 47211;
 
-    private LinearLayout publicRelayPage = null!, relayFilters = null!;
-    private LinearLayout relayUnboundBox = null!, relayBoundBox = null!, relayHostsBox = null!, relayManualBox = null!;
+    private LinearLayout publicRelayPage = null!;
+    private LinearLayout relayUnboundBox = null!, relayBoundBox = null!, relayManualBox = null!;
     private TextView relayStatusView = null!, relayBoundSummary = null!;
     private EditText relayBindUriInput = null!, relayDeviceNameInput = null!, relayPublicAccountInput = null!;
     private EditText relayManualUrl = null!, relayManualPin = null!, relayManualStun = null!, relayManualAccount = null!, relayManualPassword = null!, relayManualTotp = null!;
@@ -27,7 +27,7 @@ public sealed partial class UnifiedActivity
     private (string Device, string Relay, string Account)? relayHostIdentity;
     private EditText relaySearch = null!;
     private CheckBox relayReadyOnly = null!;
-    private TextView relayCount = null!;
+    private string? linkScope;
     private bool relayBusy;
     private bool relaySyncingSwitch;
     private string pendingQrScanMode = QrScanActivity.ScanModeBind;
@@ -40,13 +40,12 @@ public sealed partial class UnifiedActivity
         publicRelayPage = ui.Column();
 
         var headerCard = ui.Card(publicRelayPage);
-        headerCard.AddView(ui.Text("公网设备", 19));
+        headerCard.AddView(ui.Text("公网账号与更新", 19));
         BuildUpdateControls(headerCard);
-        relayStatusView = ui.Text("打开本页自动检查本机公网绑定状态", 13, "#66758C");
-        headerCard.AddView(relayStatusView);
+        relayStatusView = ui.Text("", 12, "#66758C");
         cancelOffice = ui.Button("取消办公连接", () => _ = DisconnectAsync("已取消办公连接"));
         cancelOffice.Visibility = ViewStates.Gone;
-        headerCard.AddView(cancelOffice);
+        publicRelayPage.Visibility=ViewStates.Gone;
 
         // 未绑定视图：扫码自动绑定（主入口）+ 粘贴绑定码 + 折叠的手动 2FA 表单
         relayUnboundBox = ui.Column();
@@ -93,30 +92,12 @@ public sealed partial class UnifiedActivity
         relayBoundBox = ui.Column();
         relayBoundBox.Visibility = ViewStates.Gone;
         publicRelayPage.AddView(relayBoundBox);
-        LinearLayout filters = relayFilters = ui.Column();
-        relayFilters.Visibility = ViewStates.Gone;
-        headerCard.AddView(filters);
-        relaySearch = ui.Search(filters, "按名称、设备 ID 或网关查找");
-        LinearLayout filterRow = ui.Row();
-        filterRow.SetGravity(GravityFlags.CenterVertical);
-        relayReadyOnly = new CheckBox(this) { Text = "仅看就绪" };
-        relayReadyOnly.SetTextColor(Color.ParseColor(ClientUi.Ink));
-        filterRow.AddView(relayReadyOnly, new LinearLayout.LayoutParams(0, -2, 1));
-        relayRefreshBtn = ui.Button("刷新", () => _ = RefreshPublicHostsAsync());
-        filterRow.AddView(relayRefreshBtn, new LinearLayout.LayoutParams(-2, -2));
-        filters.AddView(filterRow);
-        relayCount = ui.Text("", 12, "#66758C");
-        filters.AddView(relayCount);
-        relayHostsBox = ui.Column();
-        relayBoundBox.AddView(relayHostsBox);
-        relaySearch.TextChanged += (_, _) => RenderPublicHosts();
-        relayReadyOnly.CheckedChange += (_, _) => RenderPublicHosts();
         LinearLayout settings = ui.Card(relayBoundBox);
         LinearLayout accountCard = ui.Section(settings, "连接设置与账号");
         relayBoundSummary = ui.Text("", 13, "#66758C");
         accountCard.AddView(relayBoundSummary);
         var prefs = GetSharedPreferences("devices", FileCreationMode.Private)!;
-        relayPublicAccountInput = ui.Field(accountCard, "原厂 Streamer 账号（可选，留空由宿主自动下发）", prefs.GetString("publicAccount", prefs.GetString("account", "")) ?? "");
+        relayPublicAccountInput = ui.Field(accountCard, "原厂 Streamer 账号（可选，留空由宿主自动下发）", prefs.GetString("publicAccount", "") ?? "");
         relayAllowTurnSwitch = new Switch(this) { Text = "允许回退 Relay 中转（关闭则仅尝试 UDP 直达）", Checked = false };
         relayAllowTurnSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
         relayAllowTurnSwitch.CheckedChange += (_, e) =>
@@ -138,9 +119,11 @@ public sealed partial class UnifiedActivity
 
     private void ShowPublicRelay()
     {
-        SelectPage(ClientPage.Public);
+        SelectPage(ClientPage.Devices);
+        pageViews[ClientPage.Devices].ScrollTo(0,0);
         var profile = RenderPublicRelayState();
         if (profile != null && !relayBusy) _ = RefreshPublicHostsAsync();
+        if (profile == null) SetAccountPanel(true);
     }
 
     private RelayAccountProfile? RenderPublicRelayState()
@@ -148,9 +131,10 @@ public sealed partial class UnifiedActivity
         var profile = GetRelayStore().LoadProfile();
         bool bound = profile != null;
         relayUnboundBox.Visibility = bound ? ViewStates.Gone : ViewStates.Visible;
-        relayBoundBox.Visibility = relayFilters.Visibility = bound ? ViewStates.Visible : ViewStates.Gone;
-        if (relayHostIdentity != null && (profile == null || relayHostIdentity != (profile.DeviceId, profile.RelayUrl, profile.Account)))
+        relayBoundBox.Visibility = bound ? ViewStates.Visible : ViewStates.Gone;
+        if (relayHostIdentity != null && (profile == null || DeviceLinks.Scope(profile) != linkScope))
         {
+            linkScope=null;
             relayHostIdentity = null;
             relayHosts = [];
             RenderPublicHosts();
@@ -162,13 +146,13 @@ public sealed partial class UnifiedActivity
             relaySyncingSwitch = true;
             try { relayAllowTurnSwitch.Checked = profile.AllowTurnFallback; }
             finally { relaySyncingSwitch = false; }
-            RefreshLocalTotpUi(profile);
+            if(publicRelayPage.Visibility==ViewStates.Visible)RefreshLocalTotpUi(profile);
         }
         else
         {
             StopLocalTotpTimer();
             HideRelayAdminPanel();
-            relayStatusView.Text = "本机尚未绑定公网 Relay，请扫描管理员注册邀请码或绑定码";
+            relayStatusView.Text = "可在「公网账号」中扫码绑定，局域网无需绑定";
         }
         return profile;
     }
@@ -434,6 +418,7 @@ public sealed partial class UnifiedActivity
             }
             if (IsFinishing || IsDestroyed || !MatchesCurrentProfile(profile)) return;
             ApplyRelayAccountProfile(profile, accountProfile);
+            linkScope=DeviceLinks.Scope(profile);
             relayHostIdentity = (profile.DeviceId, profile.RelayUrl, profile.Account);
             relayHosts = PublicHostList.Hosts(devices);
             RenderPublicHosts();
@@ -451,61 +436,28 @@ public sealed partial class UnifiedActivity
 
     private bool MatchesCurrentProfile(RelayAccountProfile profile) =>
         GetRelayStore().LoadProfile() is { } current && current.DeviceId == profile.DeviceId &&
-        current.RelayUrl == profile.RelayUrl && current.Account == profile.Account;
+        current.RelayUrl == profile.RelayUrl && current.Account == profile.Account && current.RelayPin == profile.RelayPin;
 
-    private void RenderPublicHosts()
+    private void RenderPublicHosts() => renderDevices?.Invoke();
+
+    private void SetAccountPanel(bool open)
     {
-        relayHostsBox.RemoveAllViews();
-        if (relayHostIdentity == null) { relayCount.Text = ""; return; }
-        RelayDevice[] visible = PublicHostList.Filter(relayHosts, relaySearch.Text, relayReadyOnly.Checked);
-        relayCount.Text = PublicHostList.Count(relayHosts, visible.Length);
-        if (visible.Length == 0)
-            relayHostsBox.AddView(ui.Text(relayHosts.Length == 0
-                ? "当前账号还没有电脑。请在宿主端绑定同一账号。"
-                : "没有匹配项，请调整关键词或就绪筛选。", 13, "#52637C"));
-        foreach (RelayDevice host in visible)
+        publicRelayPage.Visibility=open ? ViewStates.Visible : ViewStates.Gone;
+        if(!open){StopLocalTotpTimer();return;}
+        RenderPublicRelayState();
+    }
+
+    // 每个动作捕获实际的目录记录。等待检查、确认、切换账号或目录重排后不能挪用其他电脑的权限。
+    private void PublicAction(RelayDevice host,Action<RelayAccountProfile,RelayDevice> action)
+    {
+        if (relayBusy || checkingLocal || IsFinishing || IsDestroyed) return;
+        var profile = GetRelayStore().LoadProfile();
+        if (profile == null || DeviceLinks.Scope(profile)!=linkScope || !relayHosts.Any(item => ReferenceEquals(item,host)))
         {
-            // 操作捕获对应设备，避免重排或同名电脑导致误连、误删。
-            void Act(Action<RelayAccountProfile, RelayDevice> action)
-            {
-                if (relayBusy) return;
-                RelayAccountProfile? profile = GetRelayStore().LoadProfile();
-                if (profile == null || relayHostIdentity != (profile.DeviceId, profile.RelayUrl, profile.Account) ||
-                    !relayHosts.Any(item => ReferenceEquals(item, host)))
-                {
-                    relayStatusView.Text = "目录已变化，请刷新后重试";
-                    return;
-                }
-                action(profile, host);
-            }
-            bool ready = PublicHostList.Ready(host);
-            LinearLayout item = ui.DeviceCard(relayHostsBox, host.Name, PublicHostList.Summary(host), PublicHostList.State(host), ready);
-            LinearLayout more = ui.Column();
-            Button connectHost = ui.Button(ready ? "连接" : "打开配置", () => Act(ConnectPublicHost), ready);
-            Button details = ui.Button("更多", () => more.Visibility = more.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible);
-            if (ready)
-            {
-                // 目录可能有很多台电脑。发起连接的原按钮允许取消，无需滚动回页顶。
-                Button office = null!;
-                office = ui.Button("办公连接", () =>
-                {
-                    if (pendingOfficeButton == office && publicOffice && connecting)
-                    {
-                        _ = DisconnectAsync("已取消办公连接");
-                        return;
-                    }
-                    Act((profile, device) => ConnectPublicOffice(profile, device, office));
-                }, true);
-                ui.Actions(item, connectHost, office);
-                ui.Actions(item, ui.Button("仅转发", () => Act(LaunchPublicPortForward)), details);
-            }
-            else ui.Actions(item, connectHost, details);
-            more.Visibility = ViewStates.Gone;
-            more.AddView(ui.Text(host.Display, 12, "#66758C"));
-            more.AddView(ui.Text("设备 ID · " + host.Id, 12, "#66758C"));
-            more.AddView(ui.Button("删除公网电脑", () => Act(ConfirmRemovePublicHost)));
-            item.AddView(more);
+            relayStatusView.Text="目录已变化，请刷新后重试";
+            return;
         }
+        action(profile,host);
     }
 
     private void ConnectPublicHost(RelayAccountProfile profile, RelayDevice host)
@@ -567,7 +519,7 @@ public sealed partial class UnifiedActivity
             intent.PutExtra("gatewayFingerprint", gateway.Fingerprint);
             intent.PutExtra("autoConnectRelay", autoConnect);
         }
-        OpenPlayer(intent);
+        OpenPlayer(intent,publicHost:host);
     }
 
     private void LaunchPublicPortForward(RelayAccountProfile profile, RelayDevice host)
@@ -634,6 +586,7 @@ public sealed partial class UnifiedActivity
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                 await Task.Run(() => RelayDirectoryClient.RemoveDeviceAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, host.Id, cancel.Token));
             }
+            ForgetPublicLink(host.Id);
             relayHosts = relayHosts.Where(h => h.Id != host.Id).ToArray();
             RenderPublicHosts();
             relayStatusView.Text = $"已删除公网电脑「{host.Name}」，正在刷新列表…";
@@ -658,11 +611,13 @@ public sealed partial class UnifiedActivity
         {
             if (relayBusy) return;
             GetRelayStore().Unbind();
+            ForgetPublicLink(null);
             relayHosts = [];
+            linkScope=null;
             relayHostIdentity = null;
             relaySearch.Text = "";
             relayReadyOnly.Checked = false;
-            relayHostsBox.RemoveAllViews();
+            RenderPublicHosts();
             HideRelayAdminPanel();
             StopLocalTotpTimer();
             RenderPublicRelayState();

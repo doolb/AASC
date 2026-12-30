@@ -18,8 +18,8 @@ internal static class VideoTransport
     };
     public static string Label(string value)=>value switch{"office"=>"办公模式","webrtc"=>"WebRTC","fmp4"=>"WebSocket＋fMP4","direct"=>"原协议",_=>"尚未开始"};
     public static readonly string[] Tiers=["极致省流","均衡办公","无损高清"];
-    public static string Tier(int index)=>index switch{0=>"economy",2=>"lossless",_=>"balanced"};
-    public static int TierIndex(string? value)=>value switch{"economy"=>0,"lossless"=>2,_=>1};
+    public static string Tier(int index)=>index switch{1=>"balanced",2=>"lossless",_=>"economy"};
+    public static int TierIndex(string? value)=>value switch{"balanced"=>1,"lossless"=>2,_=>0};
     public static string NormalizeTier(string? value)=>Tier(TierIndex(value));
     public static string TierLabel(string? value)=>Tiers[TierIndex(value)];
 }

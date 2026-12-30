@@ -52,7 +52,24 @@ public partial class NativeVideoWindow : Window
     private uint lastWrittenLocalClipboardSeq;
 
     public NativeVideoWindow(string address="192.168.1.101",int port=38960,string token="",bool automatic=false,string? probeReport=null,string? directAccount=null)
+        : this(address,port,token,automatic,probeReport,directAccount,null) { }
+
+    // 窗口初始化阶段会立即读取本地书签和转发规则。实机自测在创建任何控件前指定独立目录，
+    // 避免构造完成后才切换存储，导致把临时目录的账号与当前用户的设备记录混在一起。
+    internal NativeVideoWindow(string address,int port,string token,bool automatic,string? probeReport,
+        string? directAccount,string? isolatedDirectory)
     {
+        if(isolatedDirectory!=null)
+        {
+            string Local(string name)=>Path.Combine(isolatedDirectory,name);
+            preferences=Local("device.json");
+            windowsPreferences=Local("windows.json");
+            enhancementPreferences=Local("enhancement.json");
+            inWindowPreferences=Local("inwindow-enhancement.json");
+            updateCache=Local("updates");
+            publicRelayStore=new RelayAccountStore(isolatedDirectory);
+            portForwardStore=new PortForwardStore(Local("port-forwards.json"));
+        }
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
         VideoContainer.Child=video;video.InputMessage=HandleInput;video.TextInput=text=>SendTextInput(text);
@@ -74,10 +91,10 @@ public partial class NativeVideoWindow : Window
         PreviewTextInput+=WindowPreviewTextInput;
         TextCompositionManager.AddPreviewTextInputStartHandler(TextInputBox,(_,__)=>textBoxComposing=true);
         TextCompositionManager.AddPreviewTextInputHandler(TextInputBox,(_,__)=>textBoxComposing=false);
-        Loaded+=(_,_)=>InitializeUpdates();
+        Loaded+=(_,_)=>{InitializeUpdates();InitializeDirectory();};
         Loaded+=async(_,_)=>{poll.Tick+=Poll;poll.Start();if(automatic)await ConnectAsync();};
         Closing+=async(_,e)=>{
-            if(closed)return;e.Cancel=true;if(closing)return;closing=true;updateCancel?.Cancel();poll.Stop();CancelPublicJoinPolling();wakeWait?.Cancel();
+            if(closed)return;e.Cancel=true;if(closing)return;closing=true;StopLocalCheck();updateCancel?.Cancel();poll.Stop();CancelPublicJoinPolling();wakeWait?.Cancel();
             if(clipboardListenerAdded&&windowSource!=null){clipboardListenerAdded=false;RemoveClipboardFormatListener(windowSource.Handle);windowSource.RemoveHook(WindowClipboardHook);}
             try { await StopForwardOnlyTunnelAsync(); await DisconnectAsync(); }
             catch(Exception error) { WriteProbe(false,error.ToString()); }
@@ -87,9 +104,9 @@ public partial class NativeVideoWindow : Window
     }
 
     private async void ConnectClick(object sender,RoutedEventArgs e)=>await ConnectAsync();
-    private async Task ConnectAsync(TunnelReconnect? handoff=null)
+    private async Task ConnectAsync(TunnelReconnect? handoff=null,DeviceRow? card=null,bool localOffice=false)
     {
-        if(connecting||disconnecting||session!=null||closing)return;
+        if(connecting||disconnecting||session!=null||closing||checkingLocal)return;
         // 发起连接前快照模式、地址、端口和凭据并立即锁定表单，防止握手期间切换模式把账号发往错误宿主。
         // 公网卡片和路径切换已经有独立的目标快照。不能读取或覆盖设备页尚未提交的表单。
         bool officeMode=pendingPublicOffice!=null;
@@ -105,13 +122,15 @@ public partial class NativeVideoWindow : Window
         credential=connectCredential;
         if(directMode&&!tunnelMode&&address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork){Status.Text="原协议直连需要 IPv4 地址";return;}
         if(((directMode&&!reverseRelayMode)||!IPAddress.IsLoopback(address))&&connectCredential.Length==0){Status.Text=directMode?"请填写 Streamer 账户":"请填写你在宿主设置的 Token";return;}
+        bool retryPublic=false;
+        localOfficeActive=localOffice;
         int startedAt=pages.BeginSession();
-        connecting=true;ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=TunnelFields.IsEnabled=false;SetDeviceConnected(false);
+        connecting=true;LocalOfficeButton.IsEnabled=ConnectButton.IsEnabled=Address.IsEnabled=Port.IsEnabled=ConnectionMode.IsEnabled=Account.IsEnabled=TunnelFields.IsEnabled=false;SetDeviceConnected(false);
         deviceList?.StopCheck();cancelConnect.Visibility=Visibility.Visible;cancelConnect.IsEnabled=true;
         Token.IsEnabled=false;Token.Clear();Mac.IsEnabled=savedName.IsEnabled=partner.IsEnabled=false;
         int attempt=++generation;Interlocked.Exchange(ref audioBytes,0);
         try {
-            session=handoff==null?CreateRemoteSession(address):new DirectRemoteSession(handoff.Take());
+            session=handoff==null?CreateRemoteSession(address,card?.PublicReady==true):new DirectRemoteSession(handoff.Take());
             var current=session;
             string targetName=(current as PluginRemoteSession)?.PublicHost??(current as DirectRemoteSession)?.PublicHost??"";
             if(targetName.Length>0)
@@ -149,6 +168,7 @@ public partial class NativeVideoWindow : Window
             string connectHost=reverseRelayMode?address.ToString():addressText;
             await current.ConnectAsync(connectHost,port,connectCredential,startVideo:false);
             if(attempt!=generation||!ReferenceEquals(session,current))return;
+            if(officeMode)RememberPublicHint(current.Capabilities);
             sessionReady=true;BindFiles((current as PluginRemoteSession)?.Files);syncSessionHandle?.Invoke();OnMessage(current.Capabilities);Token.Clear();credential="";
             // 反向隧道的回环地址只是本地代理，不能写入局域网设备历史。
             if(activePublicHost.Length==0){SaveDevice();RememberTarget(connectHost,port);}
@@ -159,15 +179,22 @@ public partial class NativeVideoWindow : Window
                 if(directTunnel.PortForwardAvailable)BindSessionPortForward(directTunnel.PortForward);
             }
             BindDirectQuality((current as DirectRemoteSession)?.Quality);
-            string connected=officeMode&&current is PluginRemoteSession remote?"办公 · "+remote.ActiveRoute:"已连接";
+            string connected=activePublicHost.Length>0
+                ? officeMode&&current is PluginRemoteSession remote?"公网办公 · "+remote.ActiveRoute:"公网已连接"
+                : localOffice?"本地办公":tunnelMode?"聚合已连接":directMode?"本地原协议":"本地插件";
             ShowPublicTarget(activePublicHost,connected);DisconnectButton.IsEnabled=true;SetDeviceConnected(true);
             if(pages.EnterWorkspace(startedAt))RenderPage();
-            SetStatus(officeMode?connected:"已连接，可以开始视频或打开控制中心");
+            SetStatus(officeMode||localOffice?connected:connected+" · 可以打开控制中心");
             if(activePublicHost.Length>0)PublicRelayStatus.Text=Status.Text;
             if(TelemetryButton.IsEnabled)Send(new{type="telemetry.start"});
-            if((officeMode||automatic||current.Direct)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
+            if((officeMode||localOffice||automatic||current.Direct||card!=null&&videoSupported)&&pages.Current==ClientPage.Workspace)await StartVideoAsync();
+        }catch(LocalDiscoveryUnavailableException) when(card?.PublicReady==true && !sessionReady && attempt==generation){
+            // 发现未得到响应时先关闭本地会话，再以最初点击的公网电脑重试。认证拒绝和用户取消不会到达这里。
+            await DisconnectAsync("本地原协议无响应，正在尝试公网");
+            retryPublic=true;
         }catch(Exception ex){if(attempt!=generation)return;WriteProbe(false,ex.ToString());await DisconnectAsync("连接失败："+ex.GetBaseException().Message);if(probeReport!=null)Close();}
-        finally{PublicCancel.Visibility=Visibility.Collapsed;connecting=false;ConnectButton.IsEnabled=session==null&&!disconnecting;}
+        finally{PublicCancel.Visibility=Visibility.Collapsed;connecting=false;LocalOfficeButton.IsEnabled=ConnectButton.IsEnabled=session==null&&!disconnecting;}
+        if(retryPublic&&!closing&&pages.Current==ClientPage.Devices)await ConnectPublicAsync(false,card!.Host);
     }
 
     private void Fail(Exception error,int expected=-1)=>Dispatcher.BeginInvoke(async()=>{
@@ -185,13 +212,14 @@ public partial class NativeVideoWindow : Window
         finally{
             if(!switchingRoute&&!closed&&!closing)ReturnFromSession();
             disconnecting=false;disconnectDone.TrySetResult();disconnectDone=null;
-            ConnectButton.IsEnabled=!connecting&&session==null;
+            LocalOfficeButton.IsEnabled=ConnectButton.IsEnabled=!connecting&&session==null;
         }
     }
     private async Task FinishDisconnectAsync(string finalStatus)
     {
         BindFusion();
         cancelConnect.Visibility=Visibility.Collapsed;
+        localOfficeActive=false;sessionPublicTarget=null;
         deviceList?.Disconnect();renderDevices?.Invoke();
         bool failed=finalStatus.StartsWith("播放失败",StringComparison.Ordinal)||finalStatus.StartsWith("连接失败",StringComparison.Ordinal);
         if(session is DirectRemoteSession ending)ending.TraceStage($"WPF 断开 · {(failed?"失败":"正常")}");
@@ -232,7 +260,7 @@ public partial class NativeVideoWindow : Window
         VideoPlaceholder.Text=failed?finalStatus:"已断开连接，请返回设备重新连接";
         if(saved!=null && failed)
             Metrics.Text=await saved?"诊断日志："+VideoDiagnosticLog.FilePath:"诊断日志写入失败，请保留上方错误提示";
-        if((fromPublic||pages.SessionOrigin==ClientPage.Public)&&!closing)
+        if(fromPublic&&!closing)
             PublicRelayStatus.Text=finalStatus;
     }
     private async void Send(object value)
@@ -301,7 +329,7 @@ public partial class NativeVideoWindow : Window
                 : $"{(bytes-previousBytes)*8/seconds/1e6:F1} Mbps";
             long generated=Interlocked.Read(ref playback.GeneratedFrames);
             Metrics.Text=playback.IsOffice
-                ? $"{VideoTransport.TierLabel(playback.OfficeTier)} · {playback.Width}×{playback.Height} · {(frames-previousFrames)/seconds:F1} 次更新/秒 · 画面 {(bytes-previousBytes)*8/seconds/1000:F1} kbps · 上次接收至呈现 {playback.FrameLatency.LastMilliseconds:F1} ms"
+                ? $"{VideoTransport.TierLabel(playback.OfficeTier)}{(playback.OfficeSampling is string sampling ? " " + sampling : "")} · {playback.Width}×{playback.Height} · {(frames-previousFrames)/seconds:F1} 次更新/秒 · 画面 {(bytes-previousBytes)*8/seconds/1000:F1} kbps · 上次接收至呈现 {playback.FrameLatency.LastMilliseconds:F1} ms"
                 : $"{VideoTransport.Label(session.ActualTransport)} · H.264 {playback.Width}×{playback.Height} · 源呈现 {(frames-previousFrames)/seconds:F1} / 生成提交 {(generated-previousGeneratedFrames)/seconds:F1} FPS · 帧延迟 {playback.FrameLatency.LastMilliseconds:F1} ms（解码 {playback.DecodeTime.LastMilliseconds:F1} / 间隔 {playback.Presented.LastMilliseconds:F1} ms）{rttSuffix} · 替换 {playback.ReplacedDecodedFrames} / 过期插值 {Interlocked.Read(ref playback.SkippedInterpolations)} · {rate} · {(playback.DxgiOutput?"DXGI 纹理输出":"系统原生解码")} · 队列 {playback.Queued}";previousFrames=frames;previousGeneratedFrames=generated;previousBytes=bytes;metricsTime=now;
             if(session is DirectRemoteSession original){
                 var snapshot=ReadVideo(original,playback);

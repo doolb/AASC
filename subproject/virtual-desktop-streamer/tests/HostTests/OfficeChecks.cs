@@ -34,10 +34,10 @@ internal static class OfficeChecks
         check(!readOnly.Allows(new RemoteRequest{Type="input.send"}) &&
             FileTransferSession.Conflicts(new RemoteRequest{Type="office.start"}),
             "只读画面不附加输入权限，文件传输不能同时启动办公");
-        var balanced = OfficeProfile.Find(null);
+        var balanced = OfficeProfile.Find("balanced");
         var economy = OfficeProfile.Find("economy");
         var lossless = OfficeProfile.Find("lossless");
-        check(balanced.Name=="balanced" && OfficeProfile.Find("other")==null, "办公协议缺省均衡并拒绝未定义档位");
+        check(OfficeProfile.Find(null)==economy && OfficeProfile.Find("other")==null, "办公协议缺省省流并拒绝未定义档位");
         check(economy.Quality < balanced.Quality && economy.Interval > balanced.Interval &&
             economy.Settle > balanced.Settle && lossless.Quality==0, "三档压缩质量、刷新与静止修复策略");
         var encoder = new OfficeEncoder(lossless,(_,_,_)=>throw new Exception("无损模式意外启用 JPEG"));

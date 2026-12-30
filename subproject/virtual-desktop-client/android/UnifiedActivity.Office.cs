@@ -13,8 +13,9 @@ public sealed partial class UnifiedActivity
     private Button? pendingOfficeButton;
     private LinearLayout officeChoices = null!, videoSettings = null!;
     private Button[] officeButtons = [];
-    private string officeTier = "balanced";
-    private bool publicOffice, changingTier;
+    private string officeTier = "economy";
+    private bool officeActive, localOfficeActive, changingTier;
+    private (string Scope,string Id)? publicOfficeTarget;
     private OfficePlayback? officePlayback;
     private bool HasPlayback => pluginPlayback != null || officePlayback != null;
     private bool PictureReady => (pluginPlayback?.Submitted ?? officePlayback?.Submitted ?? 0) > 0;
@@ -40,10 +41,11 @@ public sealed partial class UnifiedActivity
         }
     }
 
-    private void SetOfficeUi(bool active)
+    private void SetOfficeUi(bool active,bool local=false)
     {
-        publicOffice = active;
-        pluginHeading.Text = active ? "公网办公" : "插件视频 · H.264";
+        officeActive = active;
+        localOfficeActive = active && local;
+        pluginHeading.Text = localOfficeActive ? "本地办公" : active ? "公网办公" : "插件视频 · H.264";
         pluginStart.Text = active ? "开始办公画面" : "开始插件视频";
         pluginStop.Text = active ? "停止办公画面" : "停止插件视频";
         disconnect.Text = active ? "断开办公连接" : "断开插件连接";
@@ -56,7 +58,7 @@ public sealed partial class UnifiedActivity
 
     private async Task ChangeOfficeTierAsync(string tier)
     {
-        if (!publicOffice || changingTier || pluginVideoBusy || tier == officeTier || session == null) return;
+        if (!officeActive || changingTier || pluginVideoBusy || tier == officeTier || session == null) return;
         PluginSessionClient current = session;
         changingTier = true;
         try
@@ -71,7 +73,7 @@ public sealed partial class UnifiedActivity
             {
                 if (current != session || officePlayback == null) return;
                 await StopPluginVideoCoreAsync();
-                if (current == session && publicOffice && pages.Current == ClientPage.Workspace)
+                if (current == session && officeActive && pages.Current == ClientPage.Workspace)
                     await StartPluginVideoCoreAsync();
             }
             finally { pluginMediaGate.Release(); }
@@ -102,7 +104,9 @@ public sealed partial class UnifiedActivity
             return;
         }
         SetRelayBusy(true);
+        publicOfficeTarget=(DeviceLinks.Scope(profile),host.Id);
         pendingOfficeButton = button;
+        string originalLabel=button.Text??"办公连接";
         button.Text = "取消连接";
         cancelOffice.Visibility = ViewStates.Visible;
         relayStatusView.Text = "正在连接「" + host.Name + "」的办公桌面，优先 UDP 直连…";
@@ -126,10 +130,11 @@ public sealed partial class UnifiedActivity
         }
         finally
         {
+            publicOfficeTarget=null;
             pendingOfficeButton = null;
             if (!IsDestroyed)
             {
-                button.Text = "办公连接";
+                button.Text = originalLabel;
                 cancelOffice.Visibility = ViewStates.Gone;
                 SetRelayBusy(false);
             }
@@ -146,9 +151,11 @@ public sealed partial class UnifiedActivity
     };
 
     // 协商过程中允许用户切换页面。只有仍然停留在本次工作台时才开始播放，避免后台采集或抢焦点。
-    private async Task StartVisibleOfficeAsync(PluginSessionClient current)
+    private async Task StartVisibleMediaAsync(PluginSessionClient current)
     {
-        status.Text = current.OfficeRoute?.Label + " · " + VideoTransport.TierLabel(officeTier);
+        if(officeActive && !ClientUi.Capability(current.Capabilities,"office"))
+            throw new NotSupportedException("该插件未授权办公或版本过旧，请核实宿主与权限");
+        status.Text = officeActive ? (current.OfficeRoute?.Label ?? "本地办公") + " · " + VideoTransport.TierLabel(officeTier) : "本地插件已连接";
         for (int retry = 0; retry < 80; retry++)
         {
             if (current != session || pages.Current != ClientPage.Workspace || IsDestroyed) return;
@@ -181,7 +188,7 @@ public sealed partial class UnifiedActivity
         officePlayback = player;
         handle?.SetActive(true);
         await current.SendAsync(new { type = "office.start", id = pluginVideoId,
-            kind = player.Tier, data = OfficeWire.Extensions });
+            kind = player.Tier, data = player.UsesYuv ? OfficeWire.YuvExtensions : OfficeWire.Extensions });
         if (session != current || officePlayback != player || IsDestroyed) return;
         pluginStop.Enabled = true;
         pluginStart.Visibility = ViewStates.Gone;
@@ -195,7 +202,7 @@ public sealed partial class UnifiedActivity
     private async Task WatchOfficeAsync(PluginSessionClient current, OfficePlayback player)
     {
         string tier = VideoTransport.TierLabel(player.Tier);
-        string route = current.OfficeRoute?.Label ?? "公网办公";
+        string route = current.OfficeRoute?.Label ?? "本地办公";
         status.Text = tier + " · " + route;
         pluginVideoStatus.Text = "正在等待" + tier + "首帧";
         long start = Environment.TickCount64, last = start, bytes = 0, updates = 0;
@@ -210,9 +217,9 @@ public sealed partial class UnifiedActivity
                 return;
             }
             double seconds = Math.Max(0.001, (now - last) / 1000.0);
-            pluginVideoStatus.Text = $"{player.Dimensions} · {(frames-updates)/seconds:F1} 次更新/秒 · 画面 {(total-bytes)*0.008/seconds:F1} kbps";
+            pluginVideoStatus.Text = $"{player.Dimensions}{(player.Sampling is string sampling ? " · " + sampling : "")} · {(frames-updates)/seconds:F1} 次更新/秒 · 画面 {(total-bytes)*0.008/seconds:F1} kbps";
 #if VD_TEST_PROFILE
-            global::Android.Util.Log.Info("VDValidation", $"office tier={player.Tier} route={route} ms={now-start} size={player.Dimensions} frames={frames} bytes={total} copies={player.Copies} palettes={player.Palettes} filters={player.Filters} previews={player.Previews}");
+            global::Android.Util.Log.Info("VDValidation", $"office tier={player.Tier} route={route} ms={now-start} size={player.Dimensions} frames={frames} bytes={total} copies={player.Copies} palettes={player.Palettes} filters={player.Filters} previews={player.Previews} sampling={player.Sampling ?? "legacy"} yuv={player.YuvBlocks}");
 #endif
             (last, bytes, updates) = (now, total, frames);
         }

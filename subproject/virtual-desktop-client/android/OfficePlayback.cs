@@ -27,6 +27,8 @@ internal sealed class OfficePlayback : IAsyncDisposable
     private Bitmap? bitmap;
     private long submitted, received;
     internal string Tier { get; }
+    internal bool UsesYuv { get; }
+    internal string? Sampling => canvas.Sampling;
     internal string Dimensions => Submitted == 0 ? "等待首帧" : $"{canvas.Width}×{canvas.Height}";
     internal long Submitted => Interlocked.Read(ref submitted);
     internal long Bytes => Interlocked.Read(ref received);
@@ -34,7 +36,8 @@ internal sealed class OfficePlayback : IAsyncDisposable
     internal long Copies => Interlocked.Read(ref canvas.Copies);
     internal long Palettes => Interlocked.Read(ref canvas.Palettes);
     internal long Filters => Interlocked.Read(ref canvas.Filters);
-    internal long Previews => Interlocked.Read(ref canvas.PalettePreviews);
+    internal long Previews => Interlocked.Read(ref canvas.PalettePreviews) + Interlocked.Read(ref canvas.YuvPreviews);
+    internal long YuvBlocks => Interlocked.Read(ref canvas.YuvBlocks);
 #endif
 
     internal OfficePlayback(Surface target, Guid id, string tier, PluginSessionClient current,
@@ -46,7 +49,8 @@ internal sealed class OfficePlayback : IAsyncDisposable
         client = current;
         resized = resize;
         failed = onError;
-        canvas = new OfficeCanvas(id,tier == "lossless",DecodePreview);
+        UsesYuv = ClientUi.Capability(current.Capabilities, "officeYuv");
+        canvas = new OfficeCanvas(id,tier == "lossless",DecodePreview,UsesYuv ? tier : null);
         worker = Task.Run(ConsumeAsync);
     }
 

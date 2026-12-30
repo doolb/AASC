@@ -3,7 +3,9 @@
 <a id="public-office"></a>
 ## Windows 公网办公部署
 
-Android 0.8 和 WPF 671741c330e1 已支持滚动复用。宿主使用 59c41d33132c 版配套组件和本次发布的 RemoteGamepad 插件。保留原有账号、网关证书、授权范围和中转选项。默认均衡办公。无损高清不降低颜色精度。旧版 WPF 会自动使用原来的块格式。参见[手机与电脑操作步骤](../../virtual-desktop-client/docs/usage.md#public-office)和[带宽实测](self-test.md#office-compression)。
+Android 0.9 与 WPF 3ef645253844 支持三档色度。Windows 宿主沿用 59c41d33132c 版配套组件，更新 RemoteGamepad 插件即可。保留原有账号、证书和监听配置。新版默认极致省流 4:2:0，均衡办公 4:2:2，无损高清采用逐像素可逆的 4:4:4。旧客户端继续使用兼容画面。参见[手机与电脑操作步骤](../../virtual-desktop-client/docs/usage.md#public-office)。
+
+已授权的公网桌面连接可以向用户提示同一宿主的普通插件地址。仅在监听地址对应唯一可用的私网 IPv4 时提供。无提示时可在「设备 → 更多」手动填写。只有用户确认关联后才优先在本地连接。原协议使用已有 Streamer 账号，插件使用宿主接受的账号或令牌，均不需要公网网关认证。仅在受信局域网使用普通插件 WebSocket。不要为此将公网网关从回环改为对外监听。
 
 首次安装可使用下文完整安装包。已有媒体补丁和 Plugin.Host 的 Windows 机器可下载 [公网办公组件包](https://c.aasc.us/mnt/virtual-desktop/virtual-desktop-office-windows.zip)。包内包含三种 SDK 对应的插件、成对的 BrowserMedia 和 BrowserCore、`OfficeTransport.exe`、授权文件和部署脚本。单独升级插件只具备本地办公能力。更新公网办公时须同时升级网关。
 

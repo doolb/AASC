@@ -1,5 +1,7 @@
 # 设计文档
 
+- [同账号设备配对权限及旧默认授权迁移](design/enroll-scopes.md)
+
 - [受控 IPv6 网段和多网卡选择](design/dual-stack-media.md)
 - [Relay 签发与运行边界](design/relay-key-rotation.md)
 

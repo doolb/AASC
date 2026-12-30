@@ -31,6 +31,7 @@ if (!turnAdmin.CanUseTurn || (turnAdmin with { IsAdmin=false, Role="user" }).Can
 
 if(args.Length==0 || args.SequenceEqual(new[]{"--navigation"})){
     NavigationChecks.Run();
+    await UnifiedDevicesChecks.RunAsync();
     SmallWindowChecks.Run();
     if(args.Length!=0)return;
 }

@@ -267,8 +267,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         ? new WindowCatalog(appWindows, () => !participant.Closing &&
                             (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!))
                         : null;
+                    // 专用隧道也只能提示普通插件端口。受限回环监听不对外声明局域网地址。
+                    string? lan = LanDeviceHint.Resolve(protocol, access, capabilities.ListenAddress, config.Port);
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
-                        Office=canOffice, WindowSwitch=windows!=null,
+                        LanAddress=lan, LanPort=lan == null ? 0 : config.Port,
+                        Office=canOffice, OfficeYuv=canOffice, WindowSwitch=windows!=null,
                         WorkstationLock=security?.MayLock==true,EndpointMute=security?.MayMute==true,
                         SessionDisplay=display!=null,Annotations=annotator!=null,MediaTurn=turnLease!=null,MediaTurnTcp=turnLease?.Tcp==true,
                         Shortcuts=access.HasShortcuts,AssistanceHost=participant.Host,Assisted=participant.Assisted,ControllerCount=protocol==2?assistance.Count:null,
@@ -384,8 +387,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     break;
                                 }
                                 // 扩展只改变画面的表示，不授予新的输入、文件或剪贴板权限。
-                                bool extended = request.Data == OfficeWire.Extensions;
-                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended, openOffice!);
+                                bool yuv = request.Data == OfficeWire.YuvExtensions;
+                                bool extended = yuv || request.Data == OfficeWire.Extensions;
+                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended, openOffice!, yuv);
                                 office = currentOffice;
                                 mediaCancel?.Dispose();
                                 mediaCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);

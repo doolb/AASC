@@ -42,6 +42,8 @@ internal sealed partial class DirectSession : IDisposable
     public Action<double>? EncodeTimeReported { get; set; }
     /// <summary>原协议聚合隧道建立完成后回调，供界面检测并按需连接受控 Plugin DataChannel。</summary>
     public Action? TunnelReady { get; set; }
+    public Action? LocalReady { get; set; }
+    internal string? PublicHostId=>tunnelOptions?.ReverseRelay==true ? tunnelOptions.HostId : null;
     internal bool TunnelPluginAvailable => tunnel?.PluginChannelSupported == true && tunnelOptions?.Relay != null && !disposed;
     internal int TunnelPluginPort => tunnel?.PluginPort ?? 0;
     internal bool PortForwardAvailable => tunnel?.PortForwardSupported == true && tunnel?.PortForward != null && !disposed;
@@ -118,6 +120,9 @@ internal sealed partial class DirectSession : IDisposable
         finally { runEnded.TrySetResult(); }
     }
 
+    // 只在设备卡片存在可用公网备选时缩短首次发现，独立手动连接和隧道保留原超时。
+    internal bool PreferLocal { get; init; }
+
     private async Task RunCoreAsync(IPAddress address, string account)
     {
         var intf = Assembly.Load("VirtualDesktop.Interfaces");
@@ -161,7 +166,8 @@ internal sealed partial class DirectSession : IDisposable
         {
             // 直连与公网聚合均统一走 LocalDiscovery.FindAsync（回环临时源端口 + 有限重发），
             // 避免原厂 ComputerDiscoveryClient 在手机外网 4G/5G 下强绑 38850 或多播异常静默返回空列表。
-            computer=await LocalDiscovery.FindAsync(net,address,token,tunnel?.DiscoveryPort??38850,stop.Token);
+            computer=PreferLocal && tunnel == null ? await LocalDiscovery.FindPreferredAsync(net,address,token,stop.Token)
+                : await LocalDiscovery.FindAsync(net,address,token,tunnel?.DiscoveryPort??38850,stop.Token);
         }
         finally { discoveryGate.Release(); }
         if (computer == null) throw new IOException(tunnel == null ? "未找到 Streamer" : "聚合隧道已通但未找到 Streamer");
@@ -169,6 +175,8 @@ internal sealed partial class DirectSession : IDisposable
         LanPhase="四路";
 #endif
         object Get(string name) => computer.GetType().GetProperty(name)!.GetValue(computer)!;
+        // 未发现该宿主时不能向旧 IP 上的插件发送本地账号。
+        if (tunnel==null && !stop.IsCancellationRequested) LocalReady?.Invoke();
         var endpoint = (IPEndPoint)Get("UdpEndPoint");
         using var aes = Aes.Create(); aes.IV = (byte[])Get("IV"); aes.Key = (byte[])Get("Key"); aes.Padding = PaddingMode.None;
         using var udp = IPAddress.IsLoopback(endpoint.Address)

@@ -32,7 +32,6 @@ public sealed partial class UnifiedActivity
     private void BuildNavigation()
     {
         pageButtons[ClientPage.Devices] = ui.Button("设备", () => SelectPage(ClientPage.Devices));
-        pageButtons[ClientPage.Public] = ui.Button("公网", ShowPublicRelay);
         pageButtons[ClientPage.Forward] = ui.Button("转发", () => SelectPage(ClientPage.Forward));
         navigation = ui.Actions(shell, pageButtons.Values.ToArray());
         RenderPage();
@@ -63,7 +62,7 @@ public sealed partial class UnifiedActivity
             field.ClearFocus();
         }
         renderedPage = page;
-        if (page != ClientPage.Public) StopLocalTotpTimer();
+        if (page != ClientPage.Devices) { StopLocalTotpTimer(); StopLocalCheck(); }
         foreach ((ClientPage key, ScrollView scroll) in pageViews)
         {
             scroll.Visibility = page == key ? ViewStates.Visible : ViewStates.Gone;
@@ -118,15 +117,19 @@ public sealed partial class UnifiedActivity
             status.Text = reason;
             RenderPage();
             // 仅转发和公网共用同一 Activity，自动返回时不会触发 OnResume。只恢复本机倒计时。
-            if (foreground && pages.Current == ClientPage.Public) RefreshLocalTotpUi(GetRelayStore().LoadProfile());
+            if (foreground && pages.Current == ClientPage.Devices && publicRelayPage.IsShown) RefreshLocalTotpUi(GetRelayStore().LoadProfile());
         }
     }
 
-    private void OpenPlayer(Intent intent)
+    private void OpenPlayer(Intent intent,DeviceRow? local=null,RelayDevice? publicHost=null)
     {
         intent.PutExtra("fromUnified", true);
         intent.PutExtra("dedicatedForward", forwardPage.Active);
-        intent.PutExtra("fromPublic", pages.Current == ClientPage.Public);
+        // 回传只带连接结果和可选的局域网提示。回退和学习地址使用本 Activity 保存的不可变目标。
+        pendingVideo=local;
+        pendingPublicVideo=publicHost;
+        pendingVideoScope=linkScope;
+        intent.PutExtra("preferLocal",local?.PublicReady==true);
         StartActivityForResult(intent, VideoRequest);
     }
 }

@@ -142,8 +142,8 @@ Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("office",true,true,true
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",true,true,true)=="webrtc","办公模式不改变自动选路");
 Check(VirtualDesktopClient.Shared.VideoTransport.Resolve("auto",false,false,true)=="office","仅有办公能力时自动使用增量画面");
 Check(VirtualDesktopClient.Shared.VideoTransport.Normalize("office")=="office","记住办公传输偏好");
-Check(VirtualDesktopClient.Shared.VideoTransport.NormalizeTier(null)=="balanced" &&
-    VirtualDesktopClient.Shared.VideoTransport.NormalizeTier("other")=="balanced","旧设备和无效档位均使用均衡办公");
+Check(VirtualDesktopClient.Shared.VideoTransport.NormalizeTier(null)=="economy" &&
+    VirtualDesktopClient.Shared.VideoTransport.NormalizeTier("other")=="economy","旧设备缺省和无效档位均使用极致省流");
 Check(new[]{"economy","balanced","lossless"}.Select(VirtualDesktopClient.Shared.VideoTransport.TierLabel)
     .SequenceEqual(new[]{"极致省流","均衡办公","无损高清"}),"三档办公画质名称与配置顺序");
 bool oldOffice=false;

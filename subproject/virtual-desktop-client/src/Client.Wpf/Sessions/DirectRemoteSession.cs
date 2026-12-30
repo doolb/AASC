@@ -124,6 +124,9 @@ internal sealed class DirectRemoteSession : RemoteSession
 
     public override Task ConnectAsync(string address,int port,string credential,bool startVideo=false) => connection=ConnectCoreAsync(address,credential);
 
+    // 只在设备卡片存在可用公网备选时缩短首次发现，独立手动连接和隧道保留原超时。
+    internal bool PreferLocal { get; init; }
+
     private async Task ConnectCoreAsync(string address,string credential)
     {
         net=LoadProtocol();LocalPeer.Validate(net);
@@ -148,7 +151,8 @@ internal sealed class DirectRemoteSession : RemoteSession
         Status?.Invoke("正在通过原协议查找 Streamer…");
         // 原厂发现工具使用静态 RSA/token 字段，进程内串行创建发现请求。
         await discoveryGate.WaitAsync(stop.Token);
-        try{computer=await LocalDiscovery.FindAsync(net,ip,token,tunnel?.DiscoveryPort??38850,stop.Token);}
+        try{computer=PreferLocal && tunnel == null ? await LocalDiscovery.FindPreferredAsync(net,ip,token,stop.Token)
+                : await LocalDiscovery.FindAsync(net,ip,token,tunnel?.DiscoveryPort??38850,stop.Token);}
         catch(SocketException e){throw new IOException(tunnel==null?"原协议发现被目标拒绝，请确认 Streamer 已启动且允许 UDP 38850":"UDP 聚合中的原协议发现失败，请检查网关及宿主发现服务",e);}
         finally{discoveryGate.Release();}
         if(computer==null)throw new IOException(tunnel==null?"未发现 Streamer，请检查 IP、账户及 UDP 38850":"UDP 聚合已连接但未发现 Streamer，请检查宿主原协议服务及账户");

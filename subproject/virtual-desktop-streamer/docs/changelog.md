@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 宿主的本地地址提示与办公画质
+
+- ✅ [2026-12-30] `LanDeviceHint.cs`、`RemoteGamepadPlugin.cs` 和 `RemoteMessages.cs` 在已通过目录媒体授权的 v2 会话返回可选的本地插件地址，供用户核对和关联。普通本地连接保持原认证方式。
+- ✅ [2026-12-30] `OfficeStream.cs`、`OfficeEncoder.cs`、`OfficeYuvEncoder.cs` 与 `OfficeScroll.cs` 按流协商 4:2:0、4:2:2、可逆 4:4:4，默认 4:2:0。兼容旧客户端，滚动只复用已补清且采样对齐的区域。
+  - HostTests 发布基线 1,082 项、工作区 1,087 项通过。隔离检查覆盖直达、禁止回退和两种获准的 TURN 中转。61 实机表格滚动及停止后实收 QUIC 画面量分别为 332,450、529,738、862,650 字节，详见[验收记录](self-test.md#devices-yuv)。
+  - 61 已备份并热更新 net471 插件，旧版和升级后的 WPF、Android 真机均有画面。Windows 插件、安装器及办公套件已同步至备份目录和公网，原生产安装目录保持不变。
+
 ### Windows 办公融合前台确认
 
 - ✅ [2026-12-30] `WindowsAppWindows.cs` 在慢应用恢复后核实真实前台和交互弹窗。用户切走或授权失效时中止，固定尺寸窗口保留原大小。

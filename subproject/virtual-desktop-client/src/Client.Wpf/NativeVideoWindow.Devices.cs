@@ -1,4 +1,6 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using VirtualDesktopClient.Shared;
 
@@ -11,12 +13,14 @@ public partial class NativeVideoWindow
     private readonly TextBox savedName=new(){MaxLength=64};
     private readonly CheckBox partner=new(){Content="标为伙伴（仅本机备注）"};
     private readonly Button cancelConnect=new(){Content="取消连接",Visibility=Visibility.Collapsed};
+    private DeviceLinks? deviceLinks;
+    private string? linkScope;
     private Action? renderDevices;
     private bool disconnecting;
 
     // 两种目录共用标题、状态、地址及操作行。按钮直接绑定当前记录，不依赖行号。
     private Border DirectoryCard(string name,string endpoint,string state,bool ready,string details,
-        Button primary,Button? secondary,Button remove,Button? favorite=null,Button? office=null)
+        Button primary,Button? secondary,Button? office,StackPanel extra)
     {
         StackPanel body=new();
         Border card=new(){Style=(Style)FindResource("PageCard"),Child=body};
@@ -27,9 +31,9 @@ public partial class NativeVideoWindow
         tag.SetResourceReference(Border.BackgroundProperty,ready?"ColorE8F2FF":"ColorF0F4F7");
         DockPanel.SetDock(tag,Dock.Right);
         heading.Children.Add(tag);
-        heading.Children.Add(new TextBlock{Text=name,FontSize=18,FontWeight=FontWeights.SemiBold});
+        heading.Children.Add(new TextBlock{Text=name,TextWrapping=TextWrapping.Wrap,FontSize=18,FontWeight=FontWeights.SemiBold});
         body.Children.Add(heading);
-        TextBlock summary=new(){Text=endpoint,Margin=new Thickness(0,6,0,8)};
+        TextBlock summary=new(){Text=endpoint,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)};
         summary.SetResourceReference(TextBlock.ForegroundProperty,"Color66758C");
         body.Children.Add(summary);
         WrapPanel actions=new(){Margin=new Thickness(-4,0,0,0)};
@@ -46,11 +50,8 @@ public partial class NativeVideoWindow
         };
         actions.Children.Add(toggle);
         body.Children.Add(actions);
-        more.Children.Add(new TextBlock{Text=details,FontSize=13,Margin=new Thickness(0,0,0,6)});
-        WrapPanel secondaryActions=new(){Margin=new Thickness(-4,0,0,0)};
-        if(favorite!=null)secondaryActions.Children.Add(favorite);
-        secondaryActions.Children.Add(remove);
-        more.Children.Add(secondaryActions);
+        more.Children.Add(new TextBlock{Text=details,TextWrapping=TextWrapping.Wrap,FontSize=13,Margin=new Thickness(0,0,0,6)});
+        more.Children.Add(extra);
         body.Children.Add(more);
         return card;
     }
@@ -60,6 +61,8 @@ public partial class NativeVideoWindow
         if(probeReport!=null)return;
         var list=deviceList=new DeviceList(Path.Combine(Path.GetDirectoryName(preferences)!,"devices.json"));
         try{list.Load();}catch(Exception){libraryStatus.Text="本机设备库读取失败，原文件已保留，仍可手工连接。";}
+        var links=deviceLinks=new DeviceLinks(Path.Combine(Path.GetDirectoryName(preferences)!,"device-links.json"));
+        try{links.Load();}catch(Exception){libraryStatus.Text="地址关联读取失败，已保护原文件，手动连接仍可用。";}
         StackPanel form=(StackPanel)ConnectButton.Parent;
         StackPanel body=new();
         Expander section=new(){Header="保存为设备或伙伴",Content=body,Margin=new Thickness(0,16,0,0)};
@@ -79,45 +82,131 @@ public partial class NativeVideoWindow
         }
         void Busy()
         {
-            if(connecting||session!=null||disconnecting)throw new InvalidOperationException("请先断开当前连接");
+            if(connecting||session!=null||disconnecting||checkingLocal)throw new InvalidOperationException("请先结束当前连接或检查");
         }
-        Button ActionButton(string label,Action action)
-        {
-            Button button=new(){Content=label};
-            button.Click+=(_,_)=>Guard(action);
-            return button;
-        }
+
         void Render()
         {
-            DeviceCards.Children.Clear();
-            SavedDevice[] visible=list.List(DeviceSearch.Text,FavoritesOnly.IsChecked==true).ToArray();
-            DeviceCount.Text=$"我的设备 · {visible.Length}";
-            foreach(SavedDevice device in visible)
+            string? previous=selectedPublicId;
+            DeviceRow[] rows=DeviceRow.Join(list,links,linkScope,publicHosts);
+            DeviceRow[] visible=DeviceRow.Filter(rows,DeviceSearch.Text,FavoritesOnly.IsChecked==true,PublicReadyOnly.IsChecked==true);
+            DeviceCount.Text=DeviceRow.Count(rows,visible.Length);
+            PublicEmpty.Visibility=visible.Length==0?Visibility.Visible:Visibility.Collapsed;
+            PublicEmpty.Text=rows.Length==0?"还没有设备。可手动连接或绑定公网账号。":"没有匹配项，请调整关键词或筛选条件。";
+            PublicHostsList.Items.Clear();
+            foreach(DeviceRow row in visible)
             {
-                DeviceState state=list.State(device);
-                Button select=ActionButton(state==DeviceState.Connected?"进入工作台":"选择",()=>{
-                    if(list.Active==device.Id){ShowWorkspace();return;}
-                    Busy();ClearTarget();Address.Text=device.Address;Port.Text=device.Port.ToString();Mac.Text=device.Mac;
-                    savedName.Text=device.Name;partner.IsChecked=device.Partner;ConnectionMode.SelectedIndex=0;
-                    libraryStatus.Text="已选择 "+device.Endpoint+"，请核实目标并输入凭证";
-                    Token.Focus();Token.BringIntoView();
-                });
-                Button favorite=ActionButton(device.Favorite?"取消收藏":"收藏",()=>{list.Commit(list.Book.ToggleFavorite(device.Id));Render();});
-                Button refresh=ActionButton("刷新",()=>_=Refresh(device));
-                Button remove=ActionButton("移除",()=>{
-                    if(connecting||disconnecting||list.Active==device.Id)throw new InvalidOperationException("请先断开当前设备");
-                    if(MessageBox.Show(this,"移除本机记录「"+device.Name+" · "+device.Endpoint+"」？宿主授权保持不变。","确认移除",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-                    list.Commit(list.Book.Delete(device.Id));
-                    if(Address.Text.Trim()==device.Address&&Port.Text==device.Port.ToString()){ClearTarget();Mac.Clear();}
-                    Render();libraryStatus.Text="本机记录已移除";
-                });
-                DeviceCards.Children.Add(DirectoryCard((device.Favorite?"★ ":"")+device.Name,device.Endpoint+(device.Partner?" · 伙伴":""),
-                    DeviceList.Labels[(int)state],state is DeviceState.Connected or DeviceState.Reachable,
-                    device.Details[device.Description.Length..].Trim(),select,refresh,remove,favorite));
+                RelayDevice? host=row.Host;
+                SavedDevice? local=row.Local;
+                ListBoxItem item=new(){Tag=(object?)host??local};
+                bool Current()=>!closed&&!closing&&PublicHostsList.Items.Contains(item);
+
+                Button ActionButton(string label,string id,Action<Button> action,bool requirePublic=false)
+                {
+                    Button button=new(){Content=label};
+                    if(id.Length!=0)AutomationProperties.SetAutomationId(button,id);
+                    button.Click+=(_,_)=>Guard(()=>{
+                        if(!Current())return;
+                        if(requirePublic && !PublicActionAllowed(host))return;
+                        PublicHostsList.SelectedItem=item;
+                        action(button);
+                    });
+                    return button;
+                }
+                Button LocalAction(string label,Action action)=>ActionButton(label,"",_=>action());
+                Button Connect(bool office)
+                {
+                    bool active=row.State==DeviceState.Connected;
+                    string id=(host==null,office) switch
+                    {
+                        (true,true)=>"localOfficeHost",
+                        (true,false)=>"localConnectHost",
+                        (false,true)=>"publicOfficeHost",
+                        _=>"publicConnectHost"
+                    };
+                    Button button=ActionButton(active?"进入工作台":office?"办公连接":"连接",id,source=>{
+                        if(active){ShowWorkspace();return;}
+                        Busy();
+                        _ = StartDeviceAsync(row,office);
+                    },local==null);
+                    button.IsEnabled=local!=null || row.PublicReady;
+                    return button;
+                }
+                Button primary=Connect(false);
+                Button? office=(local!=null||row.PublicReady)&&row.State!=DeviceState.Connected?Connect(true):null;
+                Button? forward=row.PublicReady?ActionButton("仅转发","publicForwardOnly",button=>PublicForwardOnlyClick(button,new RoutedEventArgs()),true):null;
+                StackPanel extra=new();
+                WrapPanel actions=new(){Margin=new Thickness(-4,0,0,0)};
+                extra.Children.Add(actions);
+                List<string> details=[];
+                if(local!=null)
+                {
+                    details.Add(local.Details);
+                    details.Add(DeviceList.Labels[(int)row.State]);
+                    actions.Children.Add(LocalAction("编辑本地",()=>{Busy();FillLocalTarget(local,row.Direct);ManualConnectClick(this,new RoutedEventArgs());}));
+                    actions.Children.Add(LocalAction("检查插件",()=>{Busy();_=Refresh(local);}));
+                    actions.Children.Add(LocalAction(local.Favorite?"取消收藏":"收藏",()=>{list.Commit(list.Book.ToggleFavorite(local.Id));Render();}));
+                    if(host==null)
+                        actions.Children.Add(LocalAction(row.Direct?"改用插件":"改用原协议",()=>{
+                            Busy();links.Remember(list.Book,local,!row.Direct);Render();
+                        }));
+                    actions.Children.Add(LocalAction("移除本地",()=>{
+                        Busy();
+                        if(MessageBox.Show(this,"移除本机记录「"+local.Name+" · "+local.Endpoint+"」及关联？公网设备保持不变。","移除本地记录",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+                        links.ForgetLocal(local.Id);
+                        list.Commit(list.Book.Delete(local.Id));
+                        if(SameTarget(local)){ClearTarget();Mac.Clear();}
+                        Render();libraryStatus.Text="本地记录已移除";
+                    }));
+                }
+                if(host!=null)
+                {
+                    details.Add(host.Display+"\n设备 ID · "+host.Id);
+                    if(row.PublicReady&&local!=null)
+                    {
+                        actions.Children.Add(ActionButton("仅本次公网","forcePublic",button=>PublicConnectHostClick(button,new RoutedEventArgs()),true));
+                        actions.Children.Add(ActionButton("公网办公","forcePublicOffice",button=>PublicOfficeHostClick(button,new RoutedEventArgs()),true));
+                    }
+                    if(PublicHostList.CanWake(host))
+                    {
+                        Button wake=ActionButton("远程唤醒","publicWakeHost",button=>ShowWakeHelpers(button,host),true);
+                        if(local==null)primary=wake;else actions.Children.Add(wake);
+                    }
+                    TextBox ip=new(){Text=local?.Address??row.Hint?.Address??"",MinWidth=152,MaxLength=15,ToolTip="本地 IPv4 地址"};
+                    TextBox port=new(){Text=(local?.Port??row.Hint?.Port??38960).ToString(),Width=82,MaxLength=5,ToolTip="插件端口"};
+                    AutomationProperties.SetAutomationId(ip,"linkAddress");
+                    AutomationProperties.SetAutomationId(port,"linkPort");
+                    ComboBox method=new(){ItemsSource=new[]{"原协议","插件"},SelectedIndex=local==null||row.Direct?0:1,MinWidth=104};
+                    AutomationProperties.SetAutomationId(method,"linkMethod");
+                    extra.Children.Add(new TextBlock{Text="本地地址、插件端口与普通连接方式",Margin=new Thickness(0,12,0,6)});
+                    WrapPanel editor=new();
+                    foreach(Control field in new Control[]{ip,port,method}){field.Margin=new Thickness(0,0,8,6);editor.Children.Add(field);}
+                    extra.Children.Add(editor);
+                    extra.Children.Add(new TextBlock{Text="请核对电脑地址。办公使用插件，连接失败时可回退公网。",FontSize=12,TextWrapping=TextWrapping.Wrap});
+                    WrapPanel association=new(){Margin=new Thickness(-4,4,0,0)};
+                    association.Children.Add(ActionButton(local==null?"关联本地":"保存关联","confirmLocal",button=>{
+                        Busy();
+                        if(!int.TryParse(port.Text,out int number))throw new ArgumentException("请填写插件端口");
+                        var endpoint=LocalEndpoint.Parse(ip.Text,number);
+                        links.Confirm(linkScope!,host,endpoint,method.SelectedIndex==0,list);
+                        Render();libraryStatus.Text="已关联 "+endpoint.Display+"，优先本地直连";
+                    },true));
+                    if(local!=null||row.Hint!=null)
+                        association.Children.Add(ActionButton(local==null?"忽略地址":"取消关联","unlinkLocal",button=>{
+                            Busy();links.Unlink(linkScope!,host.Id);Render();libraryStatus.Text="已取消关联，保留独立的本地记录";
+                        },true));
+                    extra.Children.Add(association);
+                    extra.Children.Add(ActionButton("删除公网电脑","publicRemoveHost",button=>PublicRemoveHostClick(button,new RoutedEventArgs()),true));
+                }
+                Border card=DirectoryCard(row.Title,row.Summary,row.Badge,row.Ready,string.Join("\n",details),primary,forward,office,extra);
+                card.Margin=new Thickness(0);
+                item.Content=card;
+                AutomationProperties.SetName(item,row.Title);
+                PublicHostsList.Items.Add(item);
             }
-            if(visible.Length==0)DeviceCards.Children.Add(new TextBlock{
-                Text=list.Book.Items.Length==0?"还没有设备，可手动连接或保存地址。":"没有匹配项，请调整关键词或收藏筛选。",
-                Margin=new Thickness(8,4,8,20)});
+            var choices=PublicHostsList.Items.Cast<ListBoxItem>().ToArray();
+            PublicHostsList.SelectedItem=choices.FirstOrDefault(x=>x.Tag is RelayDevice h && h.Id==previous)??choices.FirstOrDefault();
+            if(previous!=null&&publicHosts.Any(h=>h.Id==previous))selectedPublicId=previous;
         }
         async Task Refresh(SavedDevice device)
         {
@@ -130,9 +219,9 @@ public partial class NativeVideoWindow
         save.Click+=(_,_)=>Guard(()=>{
             if(!int.TryParse(Port.Text,out int port))throw new ArgumentException("请填写插件端口");
             var current=new SavedDevice(Address.Text,port,savedName.Text,Mac.Text,partner.IsChecked==true);
-            list.Commit(list.Book.Store(current));Render();libraryStatus.Text="已保存，不含账号和令牌";
+            Busy();list.Commit(list.Book.Store(current));links.Remember(list.Book,current.Validated(),IsDirectMode);Render();libraryStatus.Text="已保存，不含账号和令牌";
         });
-        renderDevices=Render;DeviceSearch.TextChanged+=(_,_)=>Render();FavoritesOnly.Click+=(_,_)=>Render();Render();
+        renderDevices=Render;DeviceSearch.TextChanged+=(_,_)=>Render();FavoritesOnly.Click+=(_,_)=>Render();PublicReadyOnly.Click+=(_,_)=>Render();Render();
         // 编辑地址后不能沿用前一台设备的令牌和唤醒地址。
         void Changed(){if(!connecting&&session==null){ClearTarget();Mac.Clear();}}
         Address.TextChanged+=(_,_)=>Changed();Port.TextChanged+=(_,_)=>Changed();
@@ -145,7 +234,13 @@ public partial class NativeVideoWindow
     private void RememberTarget(string host,int port)
     {
         if(deviceList==null||automatic||IsReverseRelayMode)return;
-        try{deviceList.Connected(new SavedDevice(host,port,savedName.Text,Mac.Text,partner.IsChecked==true));renderDevices?.Invoke();}
+        try{
+            var record=new SavedDevice(host,port,savedName.Text,Mac.Text,partner.IsChecked==true).Validated();
+            deviceList.Connected(record);
+            // 办公始终使用插件，但不覆盖用户为普通连接指定的协议。
+            if(!localOfficeActive)deviceLinks?.Remember(deviceList.Book,record,IsDirectMode);
+            renderDevices?.Invoke();
+        }
         catch(Exception){libraryStatus.Text="已连接，本机设备记录未能保存";}
     }
 }

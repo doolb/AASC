@@ -22,8 +22,8 @@ public partial class NativeVideoWindow
     private int virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy;
     private Point? padPosition;
     private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
-    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin",string Transport="auto",string OfficeTier="balanced");
-    private string requestedTransport="auto",requestedOfficeTier="balanced";
+    private sealed record WpfDevice(string Address,int Port,string Mac,string Account="",string Mode="plugin",string Transport="auto",string OfficeTier="economy");
+    private string requestedTransport="auto",requestedOfficeTier="economy";
     private bool IsDirectMode=>ConnectionMode.SelectedIndex is 1 or 2;
     private bool IsTunnelMode=>ConnectionMode.SelectedIndex==2;
     private bool IsReverseRelayMode=>IsTunnelMode&&TunnelReverseRelay.IsChecked==true;
@@ -40,6 +40,7 @@ public partial class NativeVideoWindow
         PluginDeviceTools.Visibility=SnapshotButton.Visibility=SnapshotImage.Visibility=activeDirect?Visibility.Collapsed:Visibility.Visible;
         if(fileExpander!=null)fileExpander.Visibility=(fileClient?.Enabled==true||!activeDirect)?Visibility.Visible:Visibility.Collapsed;
         ConnectButton.Content=direct?"连接原协议画面与控制":"连接音频与控制";
+        LocalOfficeButton.Visibility=IsTunnelMode?Visibility.Collapsed:Visibility.Visible;
         ConnectionHint.Text=IsTunnelMode?"使用已授权设备证书连接 UDP 聚合网关；证书密码仅用于当前会话。":direct?"直接连接 Streamer；原协议 Compute 开关在插件连接的宿主编码设置中保存，重连生效。":"使用宿主插件凭据。Linux 统一宿主也可填写直连账号，凭据仅用于当前会话。";
     }
     private int tunnelRoleVersion;
@@ -77,7 +78,7 @@ public partial class NativeVideoWindow
         finally { VerifyTunnelRole.GetBindingExpression(IsEnabledProperty)?.UpdateTarget(); }
     }
 
-    private RemoteSession CreateRemoteSession(IPAddress address)
+    private RemoteSession CreateRemoteSession(IPAddress address,bool preferLocal=false)
     {
         if(pendingPublicOffice!=null){
             var ready=pendingPublicOffice;pendingPublicOffice=null;
@@ -88,7 +89,7 @@ public partial class NativeVideoWindow
             return new DirectRemoteSession(ready);
         }
         if(!IsDirectMode)return new PluginRemoteSession();
-        if(!IsTunnelMode)return new DirectRemoteSession();
+        if(!IsTunnelMode)return new DirectRemoteSession{PreferLocal=preferLocal};
         X509Certificate2? certificate=null;
         try {
             var target=TunnelSettings.Parse(address,IsReverseRelayMode,TunnelGatewayName.Text,TunnelPort.Text,TunnelFingerprint.Text,
@@ -242,7 +243,7 @@ public partial class NativeVideoWindow
     {
         if(session==null||playback!=null||mediaPending||!videoSupported)return;
         if(!await PauseTransfersForVideoAsync()||session==null||playback!=null||mediaPending)return;
-        string selected=session is PluginRemoteSession { IsPublicOffice:true }?"office":probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
+        string selected=OfficeConnectionActive?"office":probeReport!=null?VideoTransport.Normalize(Environment.GetEnvironmentVariable("VD_PROBE_TRANSPORT")??"fmp4"):requestedTransport;
         string transport;
         try {
             transport=session.Direct?"direct":VideoTransport.Resolve(selected,ClientUi.Capability(session.Capabilities,"webrtc"),
@@ -263,7 +264,7 @@ public partial class NativeVideoWindow
             Guid id=Guid.NewGuid();
             string tier=probeReport!=null?VideoTransport.NormalizeTier(Environment.GetEnvironmentVariable("VD_PROBE_OFFICE")):requestedOfficeTier;
             office.SelectOffice(id,tier);
-            playback=new NativePlayback(video.VideoHandle,id,tier,office.SendAsync);
+            playback=new NativePlayback(video.VideoHandle,id,tier,office.SendAsync,office.SupportsOfficeYuv);
             video.Repaint=playback.RequestRepaint;
         }
         else playback=new NativePlayback(video.VideoHandle);

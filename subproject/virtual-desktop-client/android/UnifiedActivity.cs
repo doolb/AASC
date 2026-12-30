@@ -71,7 +71,6 @@ public sealed partial class UnifiedActivity : Activity
         #if !VD_TEST_PROFILE
         _ = CheckAndroidUpdateAsync(false);
         #endif
-        AddPage(ClientPage.Public,publicRelayPage);
         forwardPage=new PortForwardPage(this,ui,ShowPublicRelay,ForwardEnded,UpdatePageHint);
         AddPage(ClientPage.Forward,forwardPage.View);
 
@@ -79,13 +78,14 @@ public sealed partial class UnifiedActivity : Activity
         LinearLayout devices=ui.Column();
         home.AddView(devices);
         LinearLayout form=ui.Card(home);
-        form.AddView(ui.Text("连接设备",19));
+        form.AddView(ui.Text("手动连接",19));
         address=ui.Field(form,"宿主地址",preferences.GetString("address","192.168.1.101")!);
         port=ui.Field(form,"插件端口",preferences.GetString("port","38960")!);
         port.InputType=global::Android.Text.InputTypes.ClassNumber;
         token=ui.Field(form,"连接令牌（不保存）",secret:true);
         connect=ui.Button("连接音频与控制",()=>_ = ConnectAsync(),true);
         form.AddView(connect);
+        form.AddView(ui.Button("本地办公连接",StartManualOffice));
         InitializeDevices(form,devices);
         LinearLayout advanced=ui.Card(home);
         advanced.AddView(ui.Text("原生视频",18));
@@ -136,6 +136,10 @@ public sealed partial class UnifiedActivity : Activity
         SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);SetCapabilities(default);
 #if VD_TEST_PROFILE
         if(!OpenOfficeProbe()&&!OpenShareProbe())BeginIdleTest();
+#else
+        // 先显示本地设备，目录证书或网络异常不能阻止用户连接本地。
+        root.Post(()=>{try{if(!IsDestroyed&&!IsFinishing&&RenderPublicRelayState()!=null)_=RefreshPublicHostsAsync();}
+            catch(Exception){relayStatusView.Text="公网身份暂不可用，仍可连接本地设备";}});
 #endif
     }
     private SessionHandle? handle;
@@ -227,31 +231,31 @@ public sealed partial class UnifiedActivity : Activity
     private void SaveDevice()=>GetSharedPreferences("devices",FileCreationMode.Private)!.Edit()!.PutString("address",address.Text!.Trim())!.PutString("port",port.Text)!.PutString("account",account.Text!.Trim())!.PutString("mac",mac.Text!.Trim())!.Apply();
     private async Task ConnectAsync()
     {
-        if(connecting||disconnecting||session!=null)return;
+        if(connecting||disconnecting||session!=null||checkingLocal)return;
         if(!IPAddress.TryParse(address.Text,out IPAddress? ip)||!int.TryParse(port.Text,out int number)||number<1||number>65535||(!IPAddress.IsLoopback(ip)&&string.IsNullOrEmpty(token.Text))){status.Text="请填写有效地址、端口和令牌";return;}
         await ConnectSessionAsync(ip.ToString(),number,token.Text??"",null);
     }
 
     // 目录办公与插件直连共用一次会话的输入、音频和断开流程，只有直连才能写入本地设备历史。
-    private async Task ConnectSessionAsync(string target,int number,string credential,PublicOfficeOptions? office)
+    private async Task ConnectSessionAsync(string target,int number,string credential,PublicOfficeOptions? office,bool localOffice=false,bool fromCard=false)
     {
         int startedAt=pages.BeginSession();
         if(office==null)token.Text="";
-        SetOfficeUi(office!=null);
+        SetOfficeUi(office!=null||localOffice,localOffice);
         connecting=true;var current=new PluginSessionClient();session=current;
         deviceList?.StopCheck();LockConnection(true);
         current.Message=message=>RunOnUiThread(()=>{if(ReferenceEquals(session,current))OnMessage(message);});
         current.Status=text=>RunOnUiThread(()=>{
             if(!ReferenceEquals(session,current))return;
             status.Text=text;
-            if(publicOffice)relayStatusView.Text=text;
+            if(office!=null)relayStatusView.Text=text;
         });
-        if(office!=null)current.ExtraBinary=(kind,payload)=>
+        if(officeActive)current.ExtraBinary=(kind,payload)=>
             kind==OfficeWire.Kind&&ReferenceEquals(session,current)&&officePlayback is {} player
                 ?player.FeedAsync(payload):Task.CompletedTask;
         current.Failed=error=>RunOnUiThread(()=>{
             if(ReferenceEquals(session,current))
-                _=DisconnectAsync(publicOffice?OfficeDisconnectReason(error):"连接结束："+error.Message);
+                _=DisconnectAsync(office!=null?OfficeDisconnectReason(error):"连接结束："+error.Message);
         });
         current.Snapshot=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(!ReferenceEquals(session,current))return;var image=BitmapFactory.DecodeByteArray(copy,0,copy.Length);if(image==null)return;snapshotImage.SetImageBitmap(image);bitmap?.Dispose();bitmap=image;});};
         current.ClipboardImage=data=>{var copy=data.ToArray();RunOnUiThread(()=>{if(ReferenceEquals(session,current))HandleRemoteClipboardImage(copy);});};
@@ -278,6 +282,11 @@ public sealed partial class UnifiedActivity : Activity
 #endif
                 {SaveDevice();RememberTarget(target,number);}
             }
+            if(office!=null && publicOfficeTarget is {} targetHost)
+            {
+                returnOfficeCard=targetHost;
+                RememberPublicHint(targetHost.Scope,targetHost.Id,LocalEndpoint.Hint(current.Capabilities));
+            }
             SetCapabilities(current.Capabilities);
             disconnect.Enabled=true;
             ShowPluginTools(true);
@@ -286,7 +295,8 @@ public sealed partial class UnifiedActivity : Activity
                 resumeSession.Visibility=ViewStates.Visible;
                 UpdatePageHint();
             }
-            if(office!=null)await StartVisibleOfficeAsync(current);
+            if(officeActive || fromCard && pluginStart.Enabled)await StartVisibleMediaAsync(current);
+            else if(fromCard)status.Text="本地插件已连接，可打开控制中心";
             else status.Text=hostInput?"已连接，可使用控制中心或原生视频":"已连接，当前授权不含输入";
         }catch(Exception error){
             if(ReferenceEquals(session,current))await DisconnectAsync("连接失败："+error.Message);
@@ -308,7 +318,7 @@ public sealed partial class UnifiedActivity : Activity
         if(!hostInput)viewOnly.Checked=message.ValueKind==JsonValueKind.Object;
         viewOnly.Text=!hostInput&&session!=null?"当前授权不含输入":"仅观看（停用键鼠、文字和手柄）";
         updating=false;
-        pluginStart.Enabled=Flag(publicOffice?"office":"video")&&!HasPlayback;
+        pluginStart.Enabled=Flag(officeActive?"office":"video")&&!HasPlayback;
         snapshot.Enabled=Flag("video");telemetry.Enabled=Flag("telemetry");sleep.Enabled=autoSleep.Enabled=Flag("power");audio.Enabled=Flag("audio");
         bool hadClipboard=clipboardSupported;
         textInputSupported=Flag("textInput");clipboardSupported=Flag("clipboard");clipboardImageSupported=Flag("clipboardImage");
@@ -328,7 +338,7 @@ public sealed partial class UnifiedActivity : Activity
                 if(pluginPlayback!=null&&message.TryGetProperty("id",out var startId)&&startId.ValueKind==JsonValueKind.String&&startId.GetString()==pluginVideoId)BindTablet(message);
                 break;
             case "office.failed":
-                if(publicOffice&&message.TryGetProperty("id",out var officeId)&&officeId.GetString()==pluginVideoId)
+                if(officeActive&&message.TryGetProperty("id",out var officeId)&&officeId.GetString()==pluginVideoId)
                     _=DisconnectAsync("办公桌面启动失败，请检查宿主桌面、插件版本和权限");
                 break;
             case "operation.error":
@@ -396,7 +406,7 @@ public sealed partial class UnifiedActivity : Activity
     {
         base.OnActivityResult(requestCode,resultCode,data);
         if(requestCode==VideoRequest){
-            if(resultCode==Result.Ok)status.Text=data?.GetStringExtra("videoNotice")??"视频已断开";
+            HandleVideoResult(resultCode,data);
             return;
         }
         if(HandleRelayActivityResult(requestCode,resultCode,data))return;
@@ -491,7 +501,7 @@ public sealed partial class UnifiedActivity : Activity
             updating=true;audio.Checked=false;updating=false;
             if(current!=null)await current.DisposeAsync();
             if(IsDestroyed||session!=null)return;
-            if(publicOffice){SetOfficeUi(false);relayStatusView.Text=reason;}
+            if(officeActive){if(!localOfficeActive)relayStatusView.Text=reason;SetOfficeUi(false);}
             badge.Text="未连接";status.Text=reason;pluginVideoStatus.Text="连接插件后开始视频";disconnect.Enabled=false;SetCapabilities(default);
             ReturnFromPluginWorkspace();
         }finally{
@@ -503,7 +513,13 @@ public sealed partial class UnifiedActivity : Activity
     {
         bool inWorkspace=pages.Current==ClientPage.Workspace;
         pages.EndSession();
-        if(inWorkspace)RenderPage();
+        var restore=returnOfficeCard;
+        returnOfficeCard=null;
+        if(inWorkspace)
+        {
+            RenderPage();
+            if(restore is {} card && card.Scope==linkScope)showDeviceCard?.Invoke(card.Id);
+        }
         else resumeSession.Visibility=ViewStates.Gone;
         UpdatePageHint();
     }
@@ -522,9 +538,9 @@ public sealed partial class UnifiedActivity : Activity
         }
     }
     private void StopAudio(){var current=output;output=null;try{current?.Stop();current?.Release();current?.Dispose();}catch(Exception){}}
-    private async Task OpenVideoAsync(bool tunnel=false)
+    private async Task OpenVideoAsync(bool tunnel=false,DeviceRow? selected=null)
     {
-        if(openingVideo||disconnecting)return;
+        if(openingVideo||disconnecting||checkingLocal)return;
         if(connecting){status.Text="请等待插件认证完成";return;}
         bool validAddress=TunnelSettings.TryAddress(address.Text,false,out _,tunnel);
         if((!tunnel&&!validAddress)||string.IsNullOrWhiteSpace(account.Text)){status.Text=tunnel?"请先填写原厂账号":"请在设备页填写 IPv4 地址与原厂账号";SelectPage(ClientPage.Devices);account.RequestFocus();return;}
@@ -535,7 +551,14 @@ public sealed partial class UnifiedActivity : Activity
             if(session!=null)await session.StopMediaAsync();
             await DisconnectAsync();
             if(IsFinishing||IsDestroyed)return;
-            var intent=new Intent(this,typeof(MainActivity));intent.PutExtra("address",address.Text!.Trim());intent.PutExtra("port",int.TryParse(port.Text,out int pluginPort)&&pluginPort is >=1024 and <=65535?pluginPort:38960);intent.PutExtra("account",account.Text!.Trim());intent.PutExtra("tunnel",tunnel);intent.PutExtra("automatic",!tunnel);OpenPlayer(intent);
+            var intent=new Intent(this,typeof(MainActivity));intent.PutExtra("address",address.Text!.Trim());intent.PutExtra("port",int.TryParse(port.Text,out int pluginPort)&&pluginPort is >=1024 and <=65535?pluginPort:38960);intent.PutExtra("account",account.Text!.Trim());intent.PutExtra("tunnel",tunnel);intent.PutExtra("automatic",!tunnel);
+            DeviceRow? row=selected;
+            if(!tunnel && row==null && int.TryParse(port.Text,out int number))
+            {
+                var local=new SavedDevice(address.Text!.Trim(),number,savedName.Text??"",mac.Text??"",partner.Checked).Validated();
+                row=new(null,local,null,true,DeviceState.Unknown);
+            }
+            OpenPlayer(intent,row);
         }catch(Exception error){status.Text="切换失败："+error.Message;}
         finally{openingVideo=false;}
     }
@@ -599,7 +622,7 @@ public sealed partial class UnifiedActivity : Activity
     }
     protected override void OnResume(){base.OnResume();if(!IsInPictureInPictureMode)smallWindow?.Exit();networkNotice?.Start();foreground=true;keyMapping?.Reload();handle?.Reload();handle?.SetActive(HasPlayback);if(publicRelayPage?.IsShown==true)RefreshLocalTotpUi(GetRelayStore().LoadProfile());}
     protected override void OnPause(){
-        StopLocalTotpTimer();networkNotice?.Stop();foreground=false;token.Text="";annotations?.Leave();handle?.SetActive(false);
+        StopLocalCheck();StopLocalTotpTimer();networkNotice?.Stop();foreground=false;token.Text="";annotations?.Leave();handle?.SetActive(false);
         // 显式画中画和系统文档选择器仅释放输入。其余后台切换保留原来的断开策略。
         if(smallWindow?.Active==true||picker!=null)Release();else _=DisconnectAsync();
         base.OnPause();

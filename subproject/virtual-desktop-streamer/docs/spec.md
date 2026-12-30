@@ -1,5 +1,8 @@
 # 实现索引
 
+- [办公色度与兼容协商](spec/office-yuv.md)
+- [已授权会话的本地地址提示](spec/lan-device-hint.md)
+
 - [Windows 办公滚动复用与流量控制](spec/office-compression.md)
 
 - [Windows 公网办公接入](spec/public-office.md)

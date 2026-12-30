@@ -1,5 +1,13 @@
 # 变更记录
 
+### 统一设备页与三档办公画质
+
+- ✅ [2026-12-30] WPF、Android 共用「设备」页，按已确认的私网地址优先使用原协议或插件直连。公网办公、仅转发和账号更新保留，拒绝和取消后不自动换身份重试。
+  - `UnifiedDevices.cs`、`DeviceLibrary.cs`、`NativeVideoWindow.DeviceConnections.cs`、`UnifiedActivity.DeviceConnections.cs` 及两端导航和设备卡支持跨账号隔离、待确认地址、显式关联和断开返回。
+- ✅ [2026-12-30] 办公默认极致省流 4:2:0，另有均衡办公 4:2:2、无损高清可逆 4:4:4。升级保留明确保存的档位，旧宿主继续使用兼容传输。
+  - `OfficeWire.cs`、`OfficeYuv.cs`、`OfficeCanvas.cs` 和双端 `OfficePlayback.cs` 统一解码与实收格式显示。窗口、扫码、输入、原生视频、升级及真机检查见[验收记录](self-test.md#devices-yuv)。
+  - WPF `3ef645253844` 与 Android `0.9` 已同步至备份目录、局域网和公网。61 上旧 WPF 实际增量更新、重启后核对 602 个文件。手机从 v8 覆盖安装 v9 并验证重连。新版本均显示已是最新。
+
 ### WPF 办公融合连续切换
 
 - ✅ [2026-12-30] 修复连续点任务栏入口时最后一个选择被上一条请求或迟到的激活消息覆盖的问题。

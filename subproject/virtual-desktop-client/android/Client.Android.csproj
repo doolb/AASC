@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>8</ApplicationVersion>
-    <ApplicationDisplayVersion>0.8</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
+    <ApplicationDisplayVersion>0.9</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <!-- AndroidLinkMode=None 与 .NET 10 Release 默认开启的 MarshalMethods 组合会移除 JCW 的 Runtime.register 导致启动 UnsatisfiedLinkError，必须显式关闭。 -->
@@ -26,7 +26,7 @@
     <DefineConstants>$(DefineConstants);VD_TEST_PROFILE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Shared/OfficePeer.cs;../src/Shared/OfficeClientSocket.cs;../src/Shared/PublicOfficeConnection.cs;../src/Shared/OfficeWire.cs;../src/Shared/VideoTransport.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../src/Shared/OfficePeer.cs;../src/Shared/OfficeClientSocket.cs;../src/Shared/PublicOfficeConnection.cs;../src/Shared/OfficeWire.cs;../src/Shared/OfficeYuv.cs;../src/Shared/VideoTransport.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../src/Client.Wpf/Media/OfficeCanvas.cs" Link="OfficeCanvas.cs" />
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../src/Shared/UpdateKey.cs" Link="UpdateKey.cs" />
@@ -70,6 +70,7 @@
     <Compile Include="../src/Client.Wpf/Media/FragmentedMp4Reader.cs" Link="FragmentedMp4Reader.cs" />
     <Compile Include="../src/Client.Wpf/Media/VideoSampleQueue.cs" Link="VideoSampleQueue.cs" />
     <Compile Include="../src/Shared/ClientUi.cs" Link="ClientUi.cs" />
+    <Compile Include="../src/Shared/UnifiedDevices.cs" Link="UnifiedDevices.cs" />
     <Compile Include="../src/Shared/DeviceLibrary.cs" Link="DeviceLibrary.cs" />
     <Compile Include="../src/Shared/PerformanceMonitor.cs" Link="PerformanceMonitor.cs" />
     <Compile Include="../src/Shared/MonotonicVideoTimestamp.cs" Link="MonotonicVideoTimestamp.cs" />

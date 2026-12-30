@@ -33,6 +33,7 @@ internal sealed class PluginRemoteSession : RemoteSession
 {
     private readonly PluginSessionClient client=new();
     private readonly PublicOfficeOptions? publicOffice;
+    internal bool SupportsOfficeYuv => ClientUi.Capability(Capabilities, "officeYuv");
     internal bool IsPublicOffice => publicOffice != null;
     internal string PublicHost => publicOffice?.HostName ?? "";
     internal FileTransferClient? Files=>client.Files;
@@ -102,7 +103,7 @@ internal sealed class PluginRemoteSession : RemoteSession
         {
             // 独立声音可能在开始播放前已启动。宿主按消息顺序释放后再重开，避免第二次占用。
             if (audio) await client.SendAsync(new { type = "audio.stop" });
-            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier, data = OfficeWire.Extensions });
+            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier, data = SupportsOfficeYuv ? OfficeWire.YuvExtensions : OfficeWire.Extensions });
             await request.Ready.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellation);
             cancellation.ThrowIfCancellationRequested();
             ActualTransport = "office";

@@ -1,6 +1,6 @@
 namespace VirtualDesktopClient.Shared;
 
-internal enum ClientPage { Devices, Public, Forward, Workspace }
+internal enum ClientPage { Devices, Forward, Workspace }
 
 /// <summary>每个窗口独立使用。只记录导航意图，凭据、连接和滚动位置由各自的宿主保管。</summary>
 internal sealed class ClientNavigation
@@ -12,7 +12,6 @@ internal sealed class ClientNavigation
 
     internal static string Title(ClientPage page) => page switch
     {
-        ClientPage.Public => "公网",
         ClientPage.Forward => "转发",
         ClientPage.Workspace => "远控工作台",
         _ => "设备"
@@ -49,7 +48,7 @@ internal sealed class ClientNavigation
     internal void OpenPublicForward()
     {
         Select(ClientPage.Forward);
-        forwardOrigin = ClientPage.Public;
+        forwardOrigin = ClientPage.Devices;
     }
 
     internal void EndForward()

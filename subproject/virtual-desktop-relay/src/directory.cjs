@@ -37,13 +37,14 @@ function validDeadline(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 253402300799;
 }
 
-// 业务操作细粒度范围白名单，与宿主 RemoteAccessPolicy.Scopes 保持一致。
-const PLUGIN_SCOPES = new Set([
+// 本次确认的同账号入网默认值。以后若只扩展宿主可授予范围，追加到 PLUGIN_SCOPES，
+// 不自动向新控制端授予新增权限。每条授权继续持有独立副本。
+const DEFAULT_ENROLL_SCOPES = Object.freeze([
   'media', 'input', 'input.touch', 'clipboard', 'telemetry', 'display',
   'settings', 'power', 'files.read', 'files.write', 'port.forward', 'apps', 'wake',
   'media.turn', 'annotate', 'workstation.lock', 'audio.mute'
 ]);
-const DEFAULT_ENROLL_SCOPES = ['media', 'input', 'clipboard', 'telemetry', 'files.read', 'files.write', 'port.forward'];
+const PLUGIN_SCOPES = new Set(DEFAULT_ENROLL_SCOPES);
 
 function normalizeScopes(value, errorCode = 'invalid_permission') {
   if (!Array.isArray(value) || value.length === 0 || value.length > 32) throw new Error(errorCode);
@@ -199,17 +200,16 @@ class Directory {
         ...(normalizedOwner === undefined ? {} : { owner: normalizedOwner })
       };
       devices.set(id, device);
-      // 决策 1B：同账号新入网设备自动与本账号已有对端建立默认授权，绝不跨账号且不覆写已有显式授权。
-      if (autoGrantSameOwner && normalizedOwner !== undefined) {
+      // 只有首次身份登记才产生新的配对。重复绑定时授权不存在也可能是管理员已经撤销，
+      // 不能重新创建。仅由服务端在核验绑定后传入 autoGrantSameOwner，不信任请求自报范围。
+      if (!previous && autoGrantSameOwner && normalizedOwner !== undefined) {
         for (const peer of devices.values()) {
-          if (peer.id === id || peer.owner !== normalizedOwner) continue;
-          if (device.role === 'controller' && peer.role === 'host') {
-            const key = `${id}:${peer.id}`;
-            if (!grants.has(key)) grants.set(key, { controller: id, host: peer.id, access: 'original.control', scopes: [...DEFAULT_ENROLL_SCOPES] });
-          } else if (device.role === 'host' && peer.role === 'controller') {
-            const key = `${peer.id}:${id}`;
-            if (!grants.has(key)) grants.set(key, { controller: peer.id, host: id, access: 'original.control', scopes: [...DEFAULT_ENROLL_SCOPES] });
-          }
+          if (peer.role === device.role || peer.owner !== normalizedOwner) continue;
+          const [controller, host] = device.role === 'controller' ? [id, peer.id] : [peer.id, id];
+          const key = `${controller}:${host}`;
+          if (!grants.has(key)) grants.set(key, {
+            controller, host, access: 'original.control', scopes: [...DEFAULT_ENROLL_SCOPES]
+          });
         }
       }
       return device;

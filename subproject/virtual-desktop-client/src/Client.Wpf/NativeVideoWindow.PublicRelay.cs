@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Security.Cryptography.X509Certificates;
@@ -9,7 +8,7 @@ using VirtualDesktopClient.Media;
 
 namespace VirtualDesktopClient;
 
-/// <summary>WPF 独立「连接公网」页签：切入时自动加载本机绑定状态与公网电脑列表，支持手机扫码审批加入、一次性绑定码、2FA 绑定与一键反向连接。</summary>
+/// <summary>设备页异步加载绑定状态与公网电脑列表，支持手机扫码审批加入、一次性绑定码、2FA 绑定与一键反向连接。</summary>
 public partial class NativeVideoWindow
 {
     private RelayAccountStore? publicRelayStore;
@@ -39,60 +38,19 @@ public partial class NativeVideoWindow
             ? $"已选电脑 · {selected.Name}" : "未选择电脑";
     }
 
-    private void PublicFilterChanged(object sender, RoutedEventArgs e)
-    {
-        if (PublicHostsList != null) RenderPublicHosts();
-    }
+    private void RenderPublicHosts() => renderDevices?.Invoke();
 
-    private void RenderPublicHosts()
+    // 任何公网动作均要重新确认目录身份和目标。不能使用刷新前的旧行号或同名主机。
+    private bool PublicActionAllowed(RelayDevice? host)
     {
-        RelayDevice[] visible = PublicHostList.Filter(publicHosts, PublicSearch.Text, PublicReadyOnly.IsChecked == true);
-        PublicHostCount.Text = PublicHostList.Count(publicHosts, visible.Length);
-        PublicEmpty.Visibility = visible.Length == 0 && publicHostIdentity != null ? Visibility.Visible : Visibility.Collapsed;
-        PublicEmpty.Text = publicHosts.Length == 0 ? "当前账号还没有电脑。请在宿主端绑定同一账号。" : "没有匹配项，请调整关键词或就绪筛选。";
-        PublicHostsList.Items.Clear();
-        foreach (RelayDevice host in visible)
+        if (publicRelayBusy || checkingLocal) { PublicRelayStatus.Text="正在处理连接，请稍后再试"; return false; }
+        if (host == null || !publicHosts.Any(h=>ReferenceEquals(h,host)) ||
+            GetPublicRelayStore().LoadProfile() is not { } current || DeviceLinks.Scope(current)!=linkScope)
         {
-            ListBoxItem item = new() { Tag = host };
-            Button ActionButton(string title, string id, RoutedEventHandler action)
-            {
-                Button button = new() { Content = title };
-                AutomationProperties.SetAutomationId(button, id);
-                button.Click += (sender, e) =>
-                {
-                    if (publicRelayBusy || !PublicHostsList.Items.Contains(item)) return;
-                    RelayAccountProfile? profile = GetPublicRelayStore().LoadProfile();
-                    if (profile == null || publicHostIdentity != (profile.DeviceId, profile.RelayUrl, profile.Account))
-                    {
-                        PublicRelayStatus.Text = "目录已变化，请刷新后重试";
-                        return;
-                    }
-                    PublicHostsList.SelectedItem = item;
-                    action(sender, e);
-                };
-                return button;
-            }
-            bool ready = PublicHostList.Ready(host);
-            Button connect = ActionButton("连接", "publicConnectHost", PublicConnectHostClick);
-            connect.IsEnabled = ready;
-            if (PublicHostList.CanWake(host))
-                connect = ActionButton("远程唤醒", "publicWakeHost", (sender, _) => ShowWakeHelpers((Button)sender, host));
-            Button? office = ready ? ActionButton("办公连接", "publicOfficeHost", PublicOfficeHostClick) : null;
-            if (office != null) office.ToolTip = "直接连接 Windows 增量桌面。优先 UDP 打洞，无需填写 Streamer 账号。";
-            Button? forward = ready ? ActionButton("仅转发", "publicForwardOnly", PublicForwardOnlyClick) : null;
-            if (forward != null) forward.ToolTip = "仅端口转发，不启动音视频";
-            Button remove = ActionButton("删除公网电脑", "publicRemoveHost", PublicRemoveHostClick);
-            Border card = DirectoryCard(host.Name, PublicHostList.Summary(host), PublicHostList.State(host), ready,
-                host.Display + "\n设备 ID · " + host.Id, connect, forward, remove, office: office);
-            card.Margin = new Thickness(0);
-            item.Content = card;
-            AutomationProperties.SetName(item, host.Name);
-            PublicHostsList.Items.Add(item);
+            PublicRelayStatus.Text="公网目录已变化，请刷新后重试";
+            return false;
         }
-        // 筛选暂时隐藏所选项时，不把第一条匹配结果记作用户新选择。
-        string? previous = selectedPublicId;
-        PublicHostsList.SelectedIndex = RelayDevice.SelectionIndex(visible, previous);
-        if (previous != null && publicHosts.Any(host => host.Id == previous)) selectedPublicId = previous;
+        return true;
     }
 
     private void ShowPublicTarget(string name,string state)
@@ -112,20 +70,50 @@ public partial class NativeVideoWindow
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AASC", "VDClient", "relay-identity"));
 
+    private void InitializeDirectory()
+    {
+        if(automatic||probeReport!=null)return;
+        try
+        {
+            if(string.IsNullOrWhiteSpace(PublicDeviceNameBox.Text))PublicDeviceNameBox.Text=Environment.MachineName;
+            if(RenderPublicRelayView()!=null && !publicRelayBusy)_=RefreshPublicHostsAsync();
+        }
+        catch(Exception) { PublicRelayStatus.Text="公网身份暂时不可用，仍可连接本地设备"; }
+    }
+
     private void PublicRelayClick(object sender, RoutedEventArgs e)
     {
-        SelectPage(ClientPage.Public);
-        if (string.IsNullOrWhiteSpace(PublicDeviceNameBox.Text)) PublicDeviceNameBox.Text = Environment.MachineName;
-        if (string.IsNullOrWhiteSpace(PublicStreamerAccountBox.Text)) PublicStreamerAccountBox.Text = Account.Text.Trim();
-        var profile = RenderPublicRelayView();
-        if (profile != null && !publicRelayBusy) _ = RefreshPublicHostsAsync();
-        else if (profile == null && !publicRelayBusy && publicJoinPollCts == null) _ = StartPublicJoinQrAsync();
+        SelectPage(ClientPage.Devices);
+        HomePanel.ScrollToHome();
+        if(GetPublicRelayStore().LoadProfile()==null)OpenAccountClick(sender,e);
+        else if(!publicRelayBusy)_=RefreshPublicHostsAsync();
+    }
+
+    private void OpenAccountClick(object sender,RoutedEventArgs e)
+    {
+        AccountPanel.IsExpanded=true;
+        PublicUpdate.BringIntoView();
+    }
+
+    private void AccountExpanded(object sender,RoutedEventArgs e)
+    {
+        if(e.OriginalSource!=AccountPanel||!IsLoaded)return;
+        if(GetPublicRelayStore().LoadProfile()==null && !publicRelayBusy && publicJoinPollCts==null)_=StartPublicJoinQrAsync();
+    }
+    private void AccountCollapsed(object sender,RoutedEventArgs e)
+    {
+        if(e.OriginalSource==AccountPanel)CancelPublicJoinPolling();
     }
 
     private RelayAccountProfile? RenderPublicRelayView()
     {
         var profile = GetPublicRelayStore().LoadProfile();
-        SetPublicTurnRole(false);
+        if(profile==null || DeviceLinks.Scope(profile)!=linkScope)
+        {
+            publicHosts=[];publicHostIdentity=null;linkScope=null;selectedPublicId=null;
+            SetPublicTurnRole(false);
+            RenderPublicHosts();
+        }
         bool bound = profile != null;
         PublicRelayUnboundCard.Visibility = bound ? Visibility.Collapsed : Visibility.Visible;
         PublicRelayBoundCard.Visibility = bound ? Visibility.Visible : Visibility.Collapsed;
@@ -137,7 +125,7 @@ public partial class NativeVideoWindow
         }
         else
         {
-            PublicRelayStatus.Text = "本机尚未绑定公网 Relay，请生成二维码由已绑定手机扫码加入，或粘贴一次性绑定码";
+            PublicRelayStatus.Text = "如需公网访问，请打开「公网账号与更新」绑定本机";
         }
         return profile;
     }
@@ -145,7 +133,7 @@ public partial class NativeVideoWindow
     private void SetPublicRelayBusy(bool busy)
     {
         publicRelayBusy = busy;
-        PublicHostsList.IsEnabled = !busy;
+        // 正在刷新目录或等待审批时，本地设备仍可直连。每个公网按钮单独检查当前身份。
         PublicStreamerAccountBox.IsEnabled = PublicAllowTurnCheck.IsEnabled = !busy;
         PublicJoinQrButton.IsEnabled = PublicBindUriButton.IsEnabled = PublicBind2FaButton.IsEnabled = PublicRefreshButton.IsEnabled = PublicUnbindButton.IsEnabled = !busy;
     }
@@ -204,7 +192,7 @@ public partial class NativeVideoWindow
             RelayJoinCreated created = join.Request;
             PublicJoinQrImage.Source = RenderQrBitmap(created.ApproveQrGrid);
             PublicJoinCodeText.Text = $"确认码：{created.Code}";
-            PublicJoinHintText.Text = $"剩余约 {created.TtlSeconds} 秒 · 请用已绑定手机打开「连接公网 -> 扫码批准新设备加入」扫描后输入确认码 {created.Code}";
+            PublicJoinHintText.Text = $"剩余约 {created.TtlSeconds} 秒 · 请用已绑定手机打开「设备 → 公网账号 → 扫码批准新设备加入」扫描后输入确认码 {created.Code}";
             PublicJoinQrPanel.Visibility = Visibility.Visible;
             PublicJoinQrButton.IsEnabled = true;
             PublicRelayStatus.Text = join.UsedFallback
@@ -376,7 +364,11 @@ public partial class NativeVideoWindow
         }
     }
 
-    private async void PublicRefreshClick(object sender, RoutedEventArgs e) => await RefreshPublicHostsAsync();
+    private async void PublicRefreshClick(object sender, RoutedEventArgs e)
+    {
+        RenderPublicHosts();
+        if(RenderPublicRelayView()!=null)await RefreshPublicHostsAsync();
+    }
 
     private async Task RefreshPublicHostsAsync()
     {
@@ -404,7 +396,8 @@ public partial class NativeVideoWindow
                 catch (Exception) { admin = false; }
             }
             if (closing || closed || GetPublicRelayStore().LoadProfile() is not { } current ||
-                current.DeviceId != profile.DeviceId || current.RelayUrl != profile.RelayUrl || current.Account != profile.Account) return;
+                current.DeviceId != profile.DeviceId || current.RelayUrl != profile.RelayUrl || current.Account != profile.Account || current.RelayPin != profile.RelayPin) return;
+            linkScope=DeviceLinks.Scope(profile);
             publicHostIdentity = (profile.DeviceId, profile.RelayUrl, profile.Account);
             SetPublicTurnRole(admin, current.AllowTurnFallback);
             publicHosts = PublicHostList.Hosts(devices);
@@ -430,13 +423,13 @@ public partial class NativeVideoWindow
     private async void PublicOfficeHostClick(object sender, RoutedEventArgs e) => await ConnectPublicAsync(true);
 
     // 两种连接共用当前选中项、网关首次信任和设备绑定。办公模式不读取原协议账号或局域网令牌。
-    private async Task ConnectPublicAsync(bool office)
+    private async Task ConnectPublicAsync(bool office,RelayDevice? expected=null)
     {
         if (publicRelayBusy) return;
         if (session != null || connecting || disconnecting) { PublicRelayStatus.Text = "请先断开当前连接"; return; }
         var profile = GetPublicRelayStore().LoadProfile();
         if (profile == null) { RenderPublicRelayView(); return; }
-        if (SelectedPublicHost is not RelayDevice host) { PublicRelayStatus.Text = "请先在列表中选择一台公网电脑"; return; }
+        if ((expected??SelectedPublicHost) is not RelayDevice host || !PublicActionAllowed(host)) return;
         if (host.Gateway == null) { PublicRelayStatus.Text = "该电脑尚未上报网关元数据，请先在宿主运行 BrowserMedia --setup-relay 并确认已连接 Relay"; return; }
 
         var tofu = GetPublicRelayStore().CheckGatewayTofu(host.Id, host.Gateway.Fingerprint);
@@ -461,6 +454,7 @@ public partial class NativeVideoWindow
                 host.Gateway.Name, host.Gateway.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 host.Gateway.Fingerprint, profile.RelayUrl, profile.RelayPin, host.Id, profile.StunUrl);
             var (cert, _) = GetPublicRelayStore().EnsureCertificate(profile.DeviceName);
+            sessionPublicTarget=(DeviceLinks.Scope(profile),host.Id);
             pendingPublicTunnel?.Certificate.Dispose();
             if (office)
             {
@@ -493,6 +487,7 @@ public partial class NativeVideoWindow
             pendingPublicTunnel = null;
             pendingPublicOffice?.Certificate.Dispose();
             pendingPublicOffice = null;
+            if(session==null)sessionPublicTarget=null;
             SetPublicRelayBusy(false);
         }
     }
@@ -518,6 +513,7 @@ public partial class NativeVideoWindow
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                 await RelayDirectoryClient.RemoveDeviceAsync(new Uri(profile.RelayUrl), profile.RelayPin, cert, host.Id, cancel.Token);
             }
+            ForgetPublicLink(host.Id);
             publicHosts = publicHosts.Where(item => item.Id != host.Id).ToArray();
             RenderPublicHosts();
             PublicRelayStatus.Text = $"已删除公网电脑「{host.Name}」，正在刷新列表…";
@@ -536,10 +532,11 @@ public partial class NativeVideoWindow
         if (MessageBox.Show("将删除本机自动生成的公网设备证书与绑定记录，确认解绑？", "解绑公网身份",
             MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         GetPublicRelayStore().Unbind();
+        ForgetPublicLink(null);linkScope=null;
         publicHosts = [];
         publicHostIdentity = null;
         selectedPublicId = null;
-        PublicSearch.Clear();
+        DeviceSearch.Clear();
         PublicReadyOnly.IsChecked = false;
         RenderPublicHosts();
         RenderPublicRelayView();

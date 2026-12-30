@@ -28,10 +28,18 @@ async function main() {
       count++;
     }
   }
+  const navigation = await fs.readFile(path.join(root, 'src/Shared/ClientNavigation.cs'), 'utf8');
+  assert.match(navigation, /enum ClientPage\s*\{\s*Devices,\s*Forward,\s*Workspace\s*\}/);
   const required = new Map([
     ['src/Shared/OriginalTunnelClient.cs', ['Messaging', 'Input', 'Video', 'Audio', 'Discovery', 'Plugin', 'ForwardTcp', 'ForwardUdp', 'rtc.original.offer']],
     ['src/Client.Wpf/NativeVideoWindow.xaml', ['原协议直连', '原协议 UDP 聚合', '插件连接', 'LanForwardConnect']],
-    ['src/Client.Wpf/NativeVideoWindow.PublicRelay.cs', ['publicConnectHost', 'publicOfficeHost', 'publicForwardOnly']],
+    // 本地与公网按钮共享一份设备卡模板。分别核对入口标识、分流和转发，不依赖旧页签。
+    ['src/Client.Wpf/NativeVideoWindow.Devices.cs', ['publicConnectHost', 'publicOfficeHost', 'publicForwardOnly',
+      'localConnectHost', 'localOfficeHost', 'confirmLocal', 'DeviceRow.Join']],
+    ['src/Client.Wpf/NativeVideoWindow.PublicRelay.cs', ['PublicActionAllowed', 'ConnectPublicAsync']],
+    ['src/Client.Wpf/NativeVideoWindow.DeviceConnections.cs', ['RouteAsync', 'ConnectPublicAsync', 'DeviceRoute.Original']],
+    ['android/UnifiedActivity.Devices.cs', ['DeviceRow.Join', 'StartDeviceAsync', 'LaunchPublicPortForward']],
+    ['android/UnifiedActivity.DeviceConnections.cs', ['RouteAsync', 'StartPublicDevice', 'DeviceRoute.Original']],
     ['android/UnifiedActivity.cs', ['开始原生视频', 'UDP 聚合视频', 'PluginSessionClient', 'typeof(MainActivity)']],
     ['android/UnifiedActivity.Relay.cs', ['typeof(MainActivity)', 'Relay']],
     ['android/UnifiedActivity.Navigation.cs', ['ClientPage.Forward', 'PortForwardPage']]

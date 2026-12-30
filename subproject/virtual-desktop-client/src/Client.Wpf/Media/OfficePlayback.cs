@@ -16,18 +16,19 @@ internal sealed partial class NativePlayback
     private int repaint;
     private long packets, officeBytes;
     internal string? OfficeTier { get; }
+    internal string? OfficeSampling => canvas?.Sampling;
     internal bool IsOffice => canvas != null;
     internal long OfficeBytes => Interlocked.Read(ref officeBytes);
     internal object? OfficeReport => canvas == null ? null : new {
-        tier = OfficeTier, packets, bytes = OfficeBytes, canvas.Resets, canvas.Syncs,
+        tier = OfficeTier, canvas.Sampling, canvas.YuvBlocks, canvas.YuvPreviews, packets, bytes = OfficeBytes, canvas.Resets, canvas.Syncs,
         canvas.JpegBlocks, canvas.ExactBlocks, canvas.Copies, canvas.Palettes, canvas.Filters, canvas.PalettePreviews
     };
 
-    internal NativePlayback(nint window, Guid id, string tier, Func<object,Task> send)
+    internal NativePlayback(nint window, Guid id, string tier, Func<object,Task> send, bool yuv = false)
     {
         this.window = window;
         OfficeTier = tier;
-        canvas = new OfficeCanvas(id, tier == "lossless", DecodePreview);
+        canvas = new OfficeCanvas(id, tier == "lossless", DecodePreview, yuv ? tier : null);
         // 增量之间存在依赖，绝不能按视频帧队列策略淘汰旧分片。队列满时暂停读取。
         parts = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8) {
             SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait

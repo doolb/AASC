@@ -6,6 +6,7 @@
   "engines": { "node": ">=18.20.0" },
   "scripts": {
     "start": "node src/server.cjs",
+    "permissions:migrate": "node scripts/migrate-enroll-scopes.cjs",
     "account:init": "node src/auth-accounts.cjs init",
     "account:bind-qr": "node src/auth-accounts.cjs bind-qr",
     "account:show-2fa": "node src/auth-accounts.cjs show-2fa",

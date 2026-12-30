@@ -120,12 +120,12 @@ internal sealed class DeviceList(string path):IDisposable
         return Book.Items.Where(d=>(!favorites||d.Favorite)&&d.Description.Contains(query,StringComparison.OrdinalIgnoreCase))
             .OrderBy(State).ThenByDescending(d=>d.Favorite).ThenByDescending(d=>d.LastConnected).ThenBy(d=>d.Name).ToArray();
     }
-    internal async Task<bool> CheckAsync(SavedDevice target)
+    internal async Task<bool> CheckAsync(SavedDevice target, bool quick=false)
     {
         if(!Book.Items.Contains(target))throw new InvalidOperationException("请先保存当前设备");
         StopCheck();
         if(target.Id==Active)return true;
-        using var timeout=check=new CancellationTokenSource(3000);
+        using var timeout=check=new CancellationTokenSource(quick ? 1100 : 3000);
         using var socket=new ClientWebSocket();
         socket.Options.Proxy=null;
         bool ok=false;

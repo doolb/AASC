@@ -66,8 +66,10 @@ internal static partial class FusionSmoke
             if (player.IsOffice)
             {
                 string tier = VirtualDesktopClient.Shared.VideoTransport.TierLabel(player.OfficeTier);
-                await Until(() => Get<TextBlock>("Metrics").Text.StartsWith($"{tier} · {player.Width}×{player.Height} · ",
-                    StringComparison.Ordinal), "控制中心显示当前办公档位与实际分辨率", 6500);
+                // 只有解码器实际收到扩展画面，控制中心才会在档位后显示色度。兼容连接仍使用原有格式。
+                string sampling = player.OfficeSampling is string value ? " " + value : "";
+                await Until(() => Get<TextBlock>("Metrics").Text.StartsWith($"{tier}{sampling} · {player.Width}×{player.Height} · ",
+                    StringComparison.Ordinal), "控制中心显示当前办公档位、实收采样与实际分辨率", 6500);
             }
             RecordDrawer(Get<Border>("Drawer"));
         }

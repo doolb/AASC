@@ -14,7 +14,7 @@ public partial class NativeVideoWindow
     private bool CurrentWakeTarget(RelayAccountProfile profile, RelayDevice host)
     {
         var current = GetPublicRelayStore().LoadProfile();
-        return !closing && !closed && pages.Current == ClientPage.Public &&
+        return !closing && !closed && pages.Current == ClientPage.Devices &&
             current?.DeviceId == profile.DeviceId && current.RelayUrl == profile.RelayUrl &&
             current.Account == profile.Account && current.RelayPin == profile.RelayPin &&
             publicHosts.Any(device => device.Id == host.Id && PublicHostList.CanWake(device));
