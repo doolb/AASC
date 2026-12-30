@@ -9,7 +9,7 @@ using System.Windows.Threading;
 internal static partial class FusionSmoke
 {
     private const int FixtureMessage = 0x8000 + 421;
-    private enum Step { Rename = 1, OpenModal, CloseModal, CloseEditor, Exit }
+    private enum Step { Rename = 1, OpenModal, CloseModal, CloseEditor, Exit, SlowRestore }
 
     // 在子进程创建真实窗口。只响应这组固定测试动作，无任意程序启动或输入注入接口。
     private static void CreateFixture(Application app, string stamp)
@@ -50,6 +50,14 @@ internal static partial class FusionSmoke
             handled = true;
             switch ((Step)(int)wParam)
             {
+                case Step.SlowRestore when Environment.GetEnvironmentVariable("VD_FUSION_SLOW_RESTORE") == "1":
+                    // 仅暂停独立测试应用的 UI 线程，模拟应用短时繁忙。测试宿主和客户端继续收发。
+                    using (EventWaitHandle signal = EventWaitHandle.OpenExisting("Local\\VD.Restore." + stamp))
+                    {
+                        signal.Set();
+                        Thread.Sleep(540);
+                    }
+                    break;
                 case Step.Rename: editor.Title = stamp + "Saved"; break;
                 case Step.OpenModal:
                     modal = Make("Modal");

@@ -150,7 +150,10 @@ public partial class NativeVideoWindow
         if (fusion?.Running == true) return;
         // 捕获这一轮已认证连接的方法。异步操作完成时即使主窗口已重连，也不能发往新宿主。
         Func<object, Task> send = session.Direct ? auxPlugin!.SendAsync : session.SendAsync;
-        fusion = new TaskbarFusion(send, PrepareFusionPlayer, FocusFusionPlayer, RenderFusion);
+        fusion = new TaskbarFusion(send, PrepareFusionPlayer, FocusFusionPlayer, RenderFusion)
+        {
+            PlayerInFront = FusionPlayerInFront
+        };
         fusion.Start();
     }
 
@@ -171,6 +174,18 @@ public partial class NativeVideoWindow
             annotations?.Drawing != true && !movingSmallWindow && mappingPanel?.IsEditing != true;
     }
 
+    // 切换期间 AllowInput 本身被临时关闭，复核时只检查授权、可见性和真实的 Win32 前台。
+    // 不能把另一个应用、同进程的弹窗或仅有 WPF 激活标记的窗口当作播放器。
+    private bool FusionPlayerInFront()
+    {
+        Window player = enhancementView ?? this;
+        if (!FusionReady || !WorkspacePanel.IsVisible || annotations?.Drawing == true || movingSmallWindow ||
+            mappingPanel?.IsEditing == true || !player.IsVisible || !player.IsEnabled || !player.IsActive ||
+            player.WindowState == WindowState.Minimized) return false;
+        nint handle = new WindowInteropHelper(player).Handle;
+        return handle != 0 && GetForegroundWindow() == handle;
+    }
+
     internal static async Task<bool> BringFusionPlayerForwardAsync(Window player)
     {
         if (!player.IsEnabled || !player.IsVisible) return false;
@@ -182,7 +197,7 @@ public partial class NativeVideoWindow
         if (!player.IsActive || GetForegroundWindow() != handle) player.Activate();
         // Activate 的返回值并不代表前台切换已经完成。让还原消息退栈再核对，
         // 只请求一次激活，不能在等待过程中反复把用户拉回视频窗口。
-        long deadline = Environment.TickCount64 + 250;
+        long deadline = Environment.TickCount64 + 450;
         do
         {
             await Task.Delay(20);

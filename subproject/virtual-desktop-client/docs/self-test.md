@@ -1,5 +1,37 @@
 # 自测
 
+<a id="fusion-focus"></a>
+## 2026-12-30 · 办公融合连续点击
+
+[设计](design/window-fusion.md) · [伪代码](spec/window-fusion.md) · [任务](task/20261229_2026_办公融合连续切换.md) · [Windows 宿主结果](../../virtual-desktop-streamer/docs/self-test.md#fusion-focus)
+
+### 复测步骤
+
+1. 在客户端目录运行 `DOTNET_ROLL_FORWARD=Major npm test`、`npm run test:ui`、`npm run test:unified-entry`、`npm run test:security`、`npm run test:native` 和 `npm run test:update`。本轮均通过，含原生视频 106 项和下载、签名、回滚检查。使用 `npm run publish:test:window-fusion` 和 `npm run publish:test:desktop-window` 生成隔离测试程序。
+2. 在空闲 Windows 交互桌面设置 `VD_ISOLATED_FUSION_TEST=1`，执行 `WindowFusionSmoke.exe --burst-check` 和 `--shell-check`。分机复现时，独立 Windows 窗口端设置 `VD_FUSION_SLOW_RESTORE=1`，运行 `--serve`。另一隔离桌面设置 `VD_FUSION_BURST_TEST=1`，通过专用回环连接执行 `--loopback <端口>`。只延迟夹具窗口和首次回执，不延迟生产应用。
+3. 按[办公与 X11 检查](#office-x11-fusion)准备两个最大化后分别显示绿、蓝的测试窗口。启用 `VD_FUSION_BURST_TEST=1`，用 `--x11`、`--public-office-fusion` 验证三个办公档位，用 `--x11-direct` 验证原协议。再设置 `VD_FUSION_TASKBAR_TEST=1`，均衡档出现提示后在 Explorer 任务栏连续点蓝、绿、蓝、绿或绿、蓝、绿。仅点击当前测试进程的入口。核对最后一次回执、实际前台、解码像素、屏幕像素和原播放器实例。
+
+### 连点结果
+
+- 旧版在第一个回执返回前点第二个入口，只发出一次激活，宿主停在 Editor。修复后即使测试应用忙 540 毫秒且首个回执再等 120 毫秒，两次请求后仍停在 Fixed，仅交还一次焦点，合计 971 毫秒。窗口端在 61 通过 10 项，另一端在 arch0 的隔离 Wine 通过 91 项。
+- 首次候选版还可复现先还原 A 和 B、再只激活 A 时停在 B。最终包在 Windows 11 通过 27 项连续选择及 12 项 Shell 专项。61 的原生 WPF 连接 arch0 的隔离 X11，局域网办公每轮 59 项，公网入口每轮 60 项，原协议 21 项。公网入口使用测试设备授权与 QUIC 直连，未走 TURN，两机位于同一局域网。
+- 用实际 Explorer 按钮执行四连点 6 轮，首末点击相隔 129–189 毫秒。升级后再用相同程序集执行三连点 2 轮，分别相隔 99 和 116 毫秒。8 轮最后均呈现绿色。另统计这 8 轮中自动发送成对还原命令的 40 次切换，从发起到回执和显示像素均满足条件的中位数 313 毫秒，P95 为 610 毫秒，范围 149–984 毫秒。未把等待任务栏操作的时间算入。
+- 另一次隔夜补测中，首次公网协商后未进入工作台，重试已进入工作台且 X11 前台已变更，客户端未在 5 秒内确认。随后同包重新连接通过三档和原协议，并在升级后再次通过真实任务栏操作。这两次失败未计入成功轮次。未验证跨运营商 NAT。
+
+### 发布和升级
+
+`npm run package:native` 和 `npm run package:update -- windows <原生包目录> <更新输出目录>` 生成 WPF `d6967f9bf37c`，序号 `1798550987400`。局域网、公网 HTTPS 和公网 HTTP 返回同一份已验签的清单。客户端 602 个文件对应 601 个不同的数据文件，两端全部下载并核对 SHA-256。公网 ZIP 为 92,055,653 字节，SHA-256 为 `3107282b5aadbd5d98e816de9bab022a990f822af2ee9cb1a91a3952909f52b1`。源站通过 HTTPS 逐项核对 21 个文件。局域网备份见 `AASC/Tools/StreamerBackups/fusion-focus-20261229-d6967f9bf37c/`，保留 Android 清单和现有 Linux 宿主。
+
+在 61 隔离目录启动旧版 `e19020be2552`，发布前确认“已是最新版本”。发布后从「公网」点击「检查并下载更新」，37.944 秒后就绪。校验更新器及暂存程序集，点击确认安装，验证新进程带 `--updated` 启动、再次显示最新并逐一校验全部 602 个文件。用升级后的程序连接 61 生产宿主，每档观察 15 秒。已清理测试目录和本轮创建的更新缓存。
+
+| 办公档位 | 实际尺寸 | 更新帧数 | PCM 字节 | 报告丢帧 |
+|---|---|---:|---:|---:|
+| 均衡办公 | 1280×800 | 22 | 2,307,840 | 0 |
+| 极致省流 | 1280×800 | 20 | 1,543,680 | 0 |
+| 无损高清 | 1280×800 | 27 | 2,624,640 | 0 |
+
+办公按变化更新，表中帧数为观察期内的总数。先前的 5 秒短测曾在首帧前结束，延长观察后发布前和升级后分别完成三档验证。
+
 <a id="office-x11-fusion"></a>
 ## 2026-12-29 · 在 Windows 任务栏切换办公画面和 X11 应用
 

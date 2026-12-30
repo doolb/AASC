@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -106,6 +107,20 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             throw new WindowFailure("window_blocked");
         }
 
+        internal enum FocusStep { Wait, Request, Confirm, Interrupted }
+
+        // ShowWindowAsync 成功仅代表已提交操作。恢复未完成时请求前台容易丢失，
+        // 其他应用在等待期间被用户激活时也不能继续尝试把它盖住。
+        internal static FocusStep NextFocusStep(IntPtr previous, IntPtr active, IntPtr root, IntPtr target,
+            bool minimized, bool requested)
+        {
+            if (active!=IntPtr.Zero && active!=previous && active!=root && active!=target)
+                return FocusStep.Interrupted;
+            if (minimized) return FocusStep.Wait;
+            if (active==target) return FocusStep.Confirm;
+            return requested ? FocusStep.Wait : FocusStep.Request;
+        }
+
         public async Task<bool> ActivateAsync(DesktopWindow window, Func<bool> authorized, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -114,6 +129,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             IntPtr root=window.Handle;
             bool maximize=(GetWindowLongW(root,Style)&MaximizeBox)!=0;
             IntPtr target=InteractiveTarget(root);
+            IntPtr previous=GetForegroundWindow();
+            Stopwatch elapsed=Stopwatch.StartNew();
             // 不向其他应用发送同步窗口消息。固定大小的工具、模态对话框只恢复，保留其布局。
             if (target!=root && IsIconic(root)) ShowWindowAsync(root,Restore);
             // 可见窗口再次执行 SW_SHOW 时可能不改变前后顺序。后台原尺寸窗口用 HWND_TOP
@@ -127,20 +144,41 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         SetWindowPos(target,IntPtr.Zero,0,0,0,0,NoSize|NoMove|AsyncPosition);
                     break;
             }
-            if (GetForegroundWindow()!=target) SetForegroundWindow(target);
-            // 前台请求可能被系统拒绝。仅当实际前台是本次目标或其活动对话框时才确认成功，
-            // 既不伪造用户按键抢焦点，也不在用户切换到别的程序后持续争抢。
-            for (int i=0; i<12; i++)
+            // 最小化的慢应用单独等待恢复。普通可见窗口仍然只等待短确认期，
+            // 不对同一请求重复调用 SetForegroundWindow，不在窗口等待期间占用 UI 线程。
+            bool requested=false;
+            long visibleSince=-1;
+            while (elapsed.ElapsedMilliseconds < 1250)
             {
-                await Task.Delay(30,token).ConfigureAwait(false);
-                CheckTarget(window);
-                IntPtr active=GetForegroundWindow();
-                IntPtr current=InteractiveTarget(root);
-                if (active!=current || IsIconic(root) || IsIconic(current)) continue;
-                bool zoomed=IsZoomed(root);
-                if (current==root && maximize && !zoomed && i<11) continue;
+                token.ThrowIfCancellationRequested();
                 if (!authorized()) throw new WindowFailure("access_denied");
-                return current==root && zoomed;
+                CheckTarget(window);
+                IntPtr current=InteractiveTarget(root);
+                bool minimized=IsIconic(root) || IsIconic(current);
+                IntPtr active=GetForegroundWindow();
+                long time=elapsed.ElapsedMilliseconds;
+                if (!minimized && visibleSince<0) visibleSince=time;
+                switch (NextFocusStep(previous,active,root,current,minimized,requested))
+                {
+                    case FocusStep.Interrupted:
+                        throw new WindowFailure("window_focus");
+                    case FocusStep.Request:
+                        requested=true;
+                        SetForegroundWindow(current);
+                        break;
+                    case FocusStep.Confirm:
+                        // 最大化消息仍在排队时允许短暂等待。应用拒绝调整尺寸时只报告实际状态。
+                        bool zoomed=IsZoomed(root);
+                        if (current!=root || !maximize || zoomed || time-visibleSince>=360)
+                        {
+                            if (!authorized()) throw new WindowFailure("access_denied");
+                            return current==root && zoomed;
+                        }
+                        requested=true;
+                        break;
+                }
+                if (visibleSince>=0 && time-visibleSince>=400) break;
+                await Task.Delay(25,token).ConfigureAwait(false);
             }
             throw new WindowFailure("window_focus");
         }

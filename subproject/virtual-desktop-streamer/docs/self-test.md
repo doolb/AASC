@@ -1,5 +1,29 @@
 # 自测
 
+<a id="fusion-focus"></a>
+## 2026-12-30 · Windows 办公窗口连续切换
+
+[设计](design/window-fusion.md) · [伪代码](spec/window-fusion.md) · [任务](task/20261229_2026_办公融合连续切换.md) · [WPF 任务栏及升级验证](../../virtual-desktop-client/docs/self-test.md#fusion-focus)
+
+### 可重复检查
+
+1. 在宿主子工程执行 `npm test -- "$ORIGINAL_STREAMER_EXE"`，用已审计的原版 EXE 在独立副本上做完整检查。按发布基线排除工作区中已有的编码器桥接改动后通过 1,010 项，保留全部工作区代码复跑通过 1,014 项。新增的五项不依赖 Win32 调用，分别验证最小化期间等待、恢复后请求、在途确认、弹窗和用户切离。
+2. `npm run test:office` 通过 4 项，`npm run test:browser-media` 通过 48 项。`npm run test:installer` 通过 .NET 40 项、Node 4 项。arch0 没有 pwsh，跳过的部署流程已在 61 通过 Windows PowerShell 运行，临时安装树验证 111 项。在统一宿主子工程用 `EnableWindowsTargeting=true npm run build:windows` 交叉编译，0 个错误。打包插件和 Windows 安装器，未将测试凭据和二进制写入版本库。
+3. 用两个隔离的交互桌面，按链接中的步骤给窗口端设置 `VD_FUSION_SLOW_RESTORE=1`，客户端设置 `VD_FUSION_BURST_TEST=1`。旧版遇到繁忙 540 毫秒的最小化窗口，582 毫秒后返回 `window_focus`。新版确认实际还原后继续处理最后一次点击。原生 Windows 窗口端通过 10 项，隔离 Wine 客户端通过 91 项。验证过期标识、弹窗、固定尺寸窗口和授权拒绝。
+4. 61 隔离预检的局域网办公 40 项、QUIC 办公 44 项均通过。对生产宿主只操作本次创建的临时窗口，检查同一办公会话中的 Win32 前台、最大化和下一帧。
+
+| 生产宿主操作 | Win32 前台 | 最大化 | 确认耗时 | 下一帧编号 |
+|---|---|---|---:|---:|
+| 从最小化恢复编辑窗口 | 符合 | 是 | 73 毫秒 | 3 |
+| 切换到固定尺寸窗口 | 符合 | 否 | 50 毫秒 | 4 |
+| 切回编辑窗口 | 符合 | 是 | 34 毫秒 | 6 |
+
+### 热更新和备份
+
+61 空闲时在 `D:\AASC\Tools\StreamerBackups\fusion-focus-20261229-2031` 保存原插件、配置和安装记录。通过已有管理接口热替换 `D:\AASC\VirtualDesktopStreamer\plugins\remote-gamepad.dll`，SHA-256 为 `cdff17c935eca36e31f8e47fa388da402e0cb23e2bbc9ede1d4246b90c84122b`。原进程 6792 保持运行。复核 EXE、SDK、网关程序和配置摘要，三插件运行正常，38890、38960 和 38961 监听正常。连接验证返回办公、窗口、音频、输入、网关和中继全部可用。
+
+公布 Windows 插件、办公包、宿主包和安装器，核对局域网备份的六份产物及 SHA256SUMS.txt。升级前后的 WPF 均能使用三个办公档位。正式更新后的三档播放数据、任务栏点击和冷启动观察见客户端记录。测试结束已清理临时桌面、设备证书、测试客户端和隔离账号，保留生产回滚备份。
+
 <a id="office-x11-fusion"></a>
 ## 2026-12-29 · Windows 及 Linux X11 办公融合
 

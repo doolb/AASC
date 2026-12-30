@@ -78,6 +78,13 @@ internal static partial class FusionSmoke
                     app.Shutdown(0);
                     return;
                 }
+                if (args is ["--burst-check"])
+                {
+                    await TestBurstAsync();
+                    Console.WriteLine($"WPF 连续点击检查通过 {count}");
+                    app.Shutdown(0);
+                    return;
+                }
                 if (args is ["--shell-check"])
                 {
                     // 单机可独立验证 Explorer 分组和跨进程图标，不依赖远程机器或前台交接权限。
@@ -99,6 +106,7 @@ internal static partial class FusionSmoke
                     && port is >= 1024 and <= 65535)) throw new ArgumentException("不支持的参数");
                 await TestDesktop(port);
                 await TestBoundary();
+                await TestBurstAsync();
                 Console.WriteLine($"Windows 任务栏融合检查通过 {count}");
                 app.Shutdown(0);
             }
@@ -150,6 +158,8 @@ internal static partial class FusionSmoke
             string? lastError = null;
             RemoteReply? last = null;
             byte[]? priorActivation = null;
+            TaskCompletionSource<bool>? holdReply = null;
+            bool holding = false;
             async Task Send(object request)
             {
                 byte[] raw = JsonSerializer.SerializeToUtf8Bytes(request);
@@ -166,6 +176,14 @@ internal static partial class FusionSmoke
                     lists++;
                     lastBytes = output.Length;
                     if (firstBytes == 0) firstBytes = lastBytes;
+                }
+                // 让真实窗口的首份回执停在路由之前，确定第二次点击发生时请求尚未完成。
+                // 目录和两次激活仍走双桌面连接，不构造激活成功消息。
+                if (wire.Type == "window.activate" && holdReply is { } hold)
+                {
+                    holdReply = null;
+                    holding = true;
+                    await hold.Task.WaitAsync(TimeSpan.FromSeconds(4));
                 }
                 last = reply;
                 lastError = reply.Error;
@@ -245,6 +263,29 @@ internal static partial class FusionSmoke
                 if (!external) Console.WriteLine($"本地窗口动作耗时 {latency.ElapsedMilliseconds} ms");
                 await Task.Delay(100);
                 Check(activations == before + 1 && IsIconic(Handle(button)), "重复窗口消息合并为一次操作");
+            }
+            if (port != 0 && Environment.GetEnvironmentVariable("VD_FUSION_BURST_TEST") == "1")
+            {
+                TaskCompletionSource<bool> hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                holdReply = hold;
+                Stopwatch timer = Stopwatch.StartNew();
+                SystemCommands.RestoreWindow(entry);
+                try
+                {
+                    await Until(() => holding && client.Switching, "第一份真实窗口回执在途");
+                    FixtureState prior = await peer.State();
+                    Check(prior.Foreground == "Editor" && prior.IsMaximized, "第一目标已在真实桌面还原");
+                    SystemCommands.RestoreWindow(fixedEntry);
+                    await Task.Delay(120);
+                    Check(activations == 1 && completed == 0 && client.Switching, "等待时保持单条激活和输入门禁");
+                }
+                finally { hold.TrySetResult(true); }
+                await Until(() => !client.Switching, "连续操作结束");
+                FixtureState final = await peer.State();
+                Console.WriteLine($"BURST requests={activations} focus={completed} foreground={final.Foreground} elapsedMs={timer.ElapsedMilliseconds}");
+                Check(activations == 2 && completed == 1 && final.Foreground == "Fixed" &&
+                    final.ForegroundVisible && !final.IsMaximized && player.IsActive,
+                    "末次任务栏点击成为宿主实际前台，只交回一次播放器焦点");
             }
             await Switch(entry, "Editor", true);
             await Switch(fixedEntry, "Fixed", false, true);

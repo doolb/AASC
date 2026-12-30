@@ -18,7 +18,8 @@ internal sealed class TaskbarEntry : Window
     private readonly string id;
     private readonly Action<string> selected;
     private readonly Action<string> hidden;
-    private bool listening, queued;
+    private bool listening;
+    private DispatcherOperation? queued;
     private HwndSource? source;
 
     internal TaskbarEntry(string id, Action<string> selected, Action<string> hidden)
@@ -85,13 +86,13 @@ internal sealed class TaskbarEntry : Window
 
     private nint WindowMessage(nint handle, int message, nint wParam, nint lParam, ref bool handled)
     {
-        // 客户端已在前台时直接转交，避免一个空窗口闪过。在后台则保留系统还原流程，
-        // 使入口获得正常的用户激活。Alt+Tab 和辅助工具也可能只发激活或状态变化。
+        // 资源管理器有时先激活仍处于最小化状态的入口，再发送还原命令。这时已取得前台资格，
+        // 不需要先显示空窗口。若本进程还在后台，继续让系统执行正常还原以完成用户激活。
         const int SystemCommand = 0x0112, Restore = 0xf120, Maximize = 0xf030;
         if (listening && message == SystemCommand && ((int)wParam & 0xfff0) is Restore or Maximize)
         {
-            handled = Application.Current?.Windows.OfType<Window>().Any(w => w != this && w.IsActive) == true;
-            QueueSelection();
+            handled = Application.Current?.Windows.OfType<Window>().Any(w => w.IsActive) == true;
+            QueueSelection(updateOrder: true);
         }
         return 0;
     }
@@ -99,7 +100,8 @@ internal sealed class TaskbarEntry : Window
     protected override void OnActivated(EventArgs e)
     {
         base.OnActivated(e);
-        QueueSelection();
+        // 连点 A、B、A 时，最后的 A 可能只收到 Activated。它必须排在 B 之后。
+        QueueSelection(updateOrder: true);
     }
 
     protected override void OnStateChanged(EventArgs e)
@@ -108,11 +110,16 @@ internal sealed class TaskbarEntry : Window
         if (WindowState != WindowState.Minimized) QueueSelection();
     }
 
-    private void QueueSelection()
+    private void QueueSelection(bool updateOrder = false)
     {
-        if (!listening || queued) return;
-        queued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        if (!listening) return;
+        if (queued != null)
+        {
+            // 还原和激活都代表选择，只保留该入口最后一次待派发的操作。StateChanged 可能来自
+            // 更早的还原，不能让它重新排序。交还焦点时正在执行的回调也不能重入。
+            if (!updateOrder || queued.Status != DispatcherOperationStatus.Pending || !queued.Abort()) return;
+        }
+        queued = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             try
             {
@@ -121,7 +128,7 @@ internal sealed class TaskbarEntry : Window
                 // 先把前台交给播放器。提前最小化会使系统把激活资格交回上一个本机程序。
                 if (listening && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
             }
-            finally { queued = false; }
+            finally { queued = null; }
         }));
     }
 
@@ -129,6 +136,8 @@ internal sealed class TaskbarEntry : Window
     {
         base.OnClosing(e);
         if (e.Cancel || source == null) return;
+        queued?.Abort();
+        queued = null;
         source.RemoveHook(WindowMessage);
         // Shell 要求在销毁 HWND 之前将该窗口设置过的属性置空。
         TaskbarIdentity.Apply(source.Handle, null);

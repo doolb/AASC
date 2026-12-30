@@ -20,12 +20,24 @@ internal sealed class TaskbarFusion
     private readonly HashSet<string> hidden = new();
     private Dictionary<string, Item> items = new();
     private sealed record Item(string Title, ImageSource? Icon);
-    private string? revision, listing, preparing, switching;
-    private long nextList, listDeadline, switchDeadline;
+    // 在途请求无法撤回。保存一份最新选择即可，避免旧目标在网络延迟后依次跳到前台。
+    private sealed class Selection(string target)
+    {
+        internal string Target { get; } = target;
+        internal bool Prepared, Waiting, Retried;
+    }
+
+    private const int SwitchSpacing = 120;
+    private Selection? desired, sent;
+    private string? revision, listing, switching;
+    private long nextList, listDeadline, switchDeadline, sendAfter;
+
+    // 前台判断由拥有播放器的窗口提供。等待间隔和异步回执中不主动去激活本地窗口。
+    internal Func<bool> PlayerInFront { private get; init; } = () => true;
 
     internal bool Running { get; private set; }
     internal bool HasList => revision != null;
-    internal bool Switching => preparing != null || switching != null;
+    internal bool Switching => desired != null || sent != null;
     internal int Count => entries.Count;
     internal int Hidden => hidden.Count;
 
@@ -55,7 +67,8 @@ internal sealed class TaskbarFusion
     {
         if (!Running) return;
         Running = false;
-        revision = listing = preparing = switching = null;
+        desired = sent = null;
+        revision = listing = switching = null;
         items.Clear();
         hidden.Clear();
         foreach (TaskbarEntry entry in entries.Values) entry.Retire();
@@ -91,32 +104,79 @@ internal sealed class TaskbarFusion
         }
     }
 
-    private void Select(string target) => _ = SelectAsync(target);
-
-    private async Task SelectAsync(string target)
+    private void Select(string target)
     {
-        if (!Running || Switching || !entries.ContainsKey(target)) return;
-        string id = RequestId();
-        preparing = id;
+        if (!Running || !entries.ContainsKey(target) || desired?.Target == target) return;
+        // 不能等前一条回执再处理本机激活。入口马上会被最小化，此时才能把焦点交给播放器。
+        // 选择对象代表一次用户意图，故意不按窗口 ID 判断准备结果，避免 A → B → A 时复用过期结果。
+        Selection next = new(target);
+        desired = next;
+        _ = PrepareAsync(next);
+    }
+
+    private async Task PrepareAsync(Selection next)
+    {
         bool ready;
         try { ready = await prepare(); }
         catch (Exception) { ready = false; }
-        if (!Running || preparing != id) return;
-        preparing = null;
-        if (!ready || !entries.ContainsKey(target))
+        if (!Running || desired != next) return;
+        if (!ready || !entries.ContainsKey(next.Target))
         {
-            render("请先回到可控制的远程画面");
+            desired = null;
+            render("本机播放器未获得前台，请先回到可控制的远程画面");
             return;
         }
-        switching = id;
-        switchDeadline = now() + 4000;
+        // A 已发出，B 在等待，此时又点回 A。继续等正在处理的 A，取消中间选择。
+        if (sent?.Target == next.Target)
+        {
+            desired = sent;
+            return;
+        }
+        next.Prepared = true;
+        DispatchLatest();
+    }
+
+    private void DispatchLatest()
+    {
+        if (!Running || sent != null || desired is not { Prepared: true, Waiting: false } next) return;
+        next.Waiting = true;
+        _ = DispatchAsync(next);
+    }
+
+    private async Task DispatchAsync(Selection next)
+    {
+        // 宿主间隔为 100 毫秒。首条立即发送，后续只等剩余间隔，不依赖 1.5 秒一次的窗口列表。
+        long remaining = sendAfter - now();
+        if (remaining > 0) await Task.Delay((int)Math.Min(remaining, SwitchSpacing));
+        if (!Running || desired != next || sent != null) return;
+        next.Waiting = false;
+        // 等待期间用户可能切到本地程序。这里只检查前台，绝不再次激活播放器。
+        if (!entries.ContainsKey(next.Target) || !PlayerInFront())
+        {
+            desired = null;
+            render("本机已切离播放器，已取消待切换的窗口");
+            return;
+        }
+        sent = next;
+        string id = switching = RequestId();
+        long time = now();
+        sendAfter = time + SwitchSpacing;
+        switchDeadline = time + 4000;
         render("正在切换远程窗口…");
-        await SendAsync(id, new { type = "window.activate", id, target });
+        await SendAsync(id, new { type = "window.activate", id, target = next.Target });
+    }
+
+    private void Forget(string target)
+    {
+        if (desired?.Target != target) return;
+        desired = null;
+        render("远程入口已关闭或已移除，已取消切换");
     }
 
     private void Hide(string target)
     {
         if (!Running || !entries.Remove(target)) return;
+        Forget(target);
         hidden.Add(target);
         render("");
     }
@@ -135,6 +195,7 @@ internal sealed class TaskbarFusion
         hidden.RemoveWhere(id => !items.ContainsKey(id));
         foreach (string key in entries.Keys.Where(key => !items.ContainsKey(key)).ToArray())
         {
+            Forget(key);
             entries[key].Retire();
             entries.Remove(key);
         }
@@ -222,6 +283,44 @@ internal sealed class TaskbarFusion
         render(notice);
     }
 
+    private void CompleteSwitch(JsonElement message, string? type)
+    {
+        Selection? completed = sent;
+        sent = null;
+        switching = null;
+        string? error = type == "operation.error" ? Text(message, "error") : null;
+        // 失去交互桌面或授权时，后续意图也不能执行。其余过时的成功和错误都不再影响用户。
+        if (error is "access_denied" or "window_desktop" or "window_unavailable")
+        {
+            Failed(error, false);
+            return;
+        }
+        if (completed != desired || completed == null)
+        {
+            DispatchLatest();
+            return;
+        }
+        if (error == "window_busy" && !completed.Retried)
+        {
+            // 网络抖动可能使两个请求挤在一起。只有明确被限频的最新选择允许补发一次。
+            completed.Retried = true;
+            sendAfter = now() + SwitchSpacing;
+            DispatchLatest();
+            return;
+        }
+        desired = null;
+        if (type == "operation.error")
+        {
+            Failed(error, false);
+            return;
+        }
+        if (type != "window.activated") throw new InvalidDataException();
+        bool maximized = message.GetProperty("maximized").GetBoolean();
+        if (!PlayerInFront()) return;
+        render(maximized ? "已切换并最大化远程窗口" : "已切换，当前窗口保持原大小");
+        activated();
+    }
+
     // 所有 wf- 错误都在这里消费，防止被通用错误分支当作视频或剪贴板失败。
     internal static bool Route(TaskbarFusion? fusion, JsonElement message)
     {
@@ -231,22 +330,21 @@ internal sealed class TaskbarFusion
         if (id == null || !id.StartsWith("wf-", StringComparison.Ordinal)) return false;
         if (fusion?.Running != true || (id != fusion.listing && id != fusion.switching)) return true;
         bool list = id == fusion.listing;
-        if (list) fusion.listing = null;
-        else fusion.switching = null;
         try
         {
+            if (!list)
+            {
+                fusion.CompleteSwitch(message, type);
+                return true;
+            }
+            fusion.listing = null;
             switch (type)
             {
-                case "window.current" when list:
+                case "window.current":
                     fusion.ApplyList(message);
                     break;
-                case "window.activated" when !list:
-                    bool maximized = message.GetProperty("maximized").GetBoolean();
-                    fusion.render(maximized ? "已切换并最大化远程窗口" : "已切换，当前窗口保持原大小");
-                    fusion.activated();
-                    break;
                 case "operation.error":
-                    fusion.Failed(Text(message, "error"), list);
+                    fusion.Failed(Text(message, "error"), true);
                     break;
                 default:
                     throw new InvalidDataException();

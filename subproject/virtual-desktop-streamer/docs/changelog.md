@@ -1,5 +1,11 @@
 # 变更记录
 
+### Windows 办公融合前台确认
+
+- ✅ [2026-12-30] `WindowsAppWindows.cs` 在慢应用恢复后核实真实前台和交互弹窗。用户切走或授权失效时中止，固定尺寸窗口保留原大小。
+  - `WindowCatalogChecks.cs` 新增 5 项。HostTests 发布基线 1,010 项、含现有工作区改动 1,014 项通过。61 生产办公会话中三次窗口确认耗时 73、50、34 毫秒。
+  - 已备份并热替换 61 的 `remote-gamepad.dll`，保留原 EXE、配置和进程，复核三个插件与网关。Windows 插件、办公包、宿主包和安装器已同步备份和公网。[自测记录](self-test.md#fusion-focus)
+
 ### Windows 与 X11 共享办公和窗口切换协议
 
 - ✅ [2026-12-29] `RemoteGamepadPlugin`、`OfficeCapture` 与 `OfficeStream` 接收宿主提供的窗口和办公采集后端。Windows 保留 Win32 路径。两端复用窗口授权、帧确认和办公协议，不自动增加设备权限。

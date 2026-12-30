@@ -25,7 +25,7 @@ internal static partial class FusionSmoke
         private Scoped? platform;
         private WindowCatalog? catalog;
         private nint editor, fixedHandle;
-        private bool icon, finished;
+        private bool icon, finished, delayed;
         private TcpClient? link;
         private WebSocket? socket;
 
@@ -117,7 +117,7 @@ internal static partial class FusionSmoke
                 Step action = (Step)json.RootElement.GetProperty("action").GetInt32();
                 if (action != 0)
                 {
-                    if (!Enum.IsDefined(action)) throw new InvalidDataException("测试动作无效");
+                    if (!Enum.IsDefined(action) || action == Step.SlowRestore) throw new InvalidDataException("测试动作无效");
                     if (action == Step.Exit) finished = true;
                     else SendStep(fixedHandle, fixture!, action);
                 }
@@ -157,7 +157,19 @@ internal static partial class FusionSmoke
             // 生产端无法识别 probe 消息，测试连接也无法指定任意窗口句柄。
             using MemoryStream input = new(request);
             RemoteRequest wire = (RemoteRequest)new DataContractJsonSerializer(typeof(RemoteRequest)).ReadObject(input)!;
+            // 第一次还原前让本轮创建的独立测试应用短时停在消息循环中，不操作任何真实业务窗口。
+            if (!delayed && wire.Type == "window.activate" &&
+                Environment.GetEnvironmentVariable("VD_FUSION_SLOW_RESTORE") == "1")
+            {
+                delayed = true;
+                using EventWaitHandle signal = new(false, EventResetMode.AutoReset, "Local\\VD.Restore." + stamp);
+                SendStep(fixedHandle, fixture!, Step.SlowRestore);
+                Check(await Task.Run(() => signal.WaitOne(2500)), "隔离应用进入 540 毫秒的缓慢还原");
+            }
+            long before = Environment.TickCount64;
             RemoteReply reply = await Task.Run(() => catalog!.ExecuteAsync(wire, lifetime.Token));
+            if (wire.Type == "window.activate")
+                Console.WriteLine($"ACTIVATE ms={Environment.TickCount64-before} result={reply.Error ?? reply.Type}");
             using MemoryStream output = new();
             new DataContractJsonSerializer(typeof(RemoteReply)).WriteObject(output, reply);
             return output.ToArray();

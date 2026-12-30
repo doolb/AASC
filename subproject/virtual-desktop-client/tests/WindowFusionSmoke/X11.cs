@@ -104,7 +104,18 @@ internal static partial class FusionSmoke
                 bool external = green && player.IsOffice && player.OfficeTier == "balanced" &&
                     Environment.GetEnvironmentVariable("VD_FUSION_TASKBAR_TEST") == "1";
                 if (external) Console.WriteLine("等待点击任务栏 [远程] VD-Green");
-                else SystemCommands.RestoreWindow(item);
+                else
+                {
+                    if (Environment.GetEnvironmentVariable("VD_FUSION_BURST_TEST") == "1")
+                    {
+                        // 同一轮先还原另一个任务栏入口。下一次明确选择必须获胜，按真实画布和呈现颜色验收。
+                        TaskbarEntry previous = Proxies().Single(e => e != item);
+                        SendMessageW(Handle(previous), 0x0112, 0xf120, 0);
+                        SendMessageW(Handle(item), 0x0112, 0xf120, 0);
+                        Console.WriteLine("TASKBAR_BURST final=" + title);
+                    }
+                    else SystemCommands.RestoreWindow(item);
+                }
                 await Until(() => acknowledged && !Get<TaskbarFusion>("fusion").Switching &&
                     item.WindowState == WindowState.Minimized && window.IsActive, "本次任务栏操作收到新的最大化回执",
                     external ? 20000 : 5000);

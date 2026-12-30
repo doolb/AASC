@@ -28,6 +28,19 @@ internal static class WindowCatalogChecks
     internal static string Id() => "wf-"+Guid.NewGuid().ToString("N");
     internal static async Task RunAsync(Action<bool,string> check)
     {
+        // 平台状态判定不调用 user32，可在交叉编译机核对恢复时序。实机另查窗口句柄和画面。
+        WindowsAppWindows.FocusStep Step(int active, bool iconic, bool asked=false, int target=2) =>
+            WindowsAppWindows.NextFocusStep((IntPtr)1,(IntPtr)active,(IntPtr)2,(IntPtr)target,iconic,asked);
+        check(Step(1,true)==WindowsAppWindows.FocusStep.Wait && Step(2,true)==WindowsAppWindows.FocusStep.Wait,
+            "最小化恢复期间不提前请求前台或确认成功");
+        check(Step(1,false)==WindowsAppWindows.FocusStep.Request && Step(0,false)==WindowsAppWindows.FocusStep.Request,
+            "恢复可见后允许一次前台请求");
+        check(Step(1,false,true)==WindowsAppWindows.FocusStep.Wait &&
+            Step(2,false,true)==WindowsAppWindows.FocusStep.Confirm,"请求在途只等待实际前台");
+        check(Step(3,false,false,3)==WindowsAppWindows.FocusStep.Confirm &&
+            Step(2,false,false,3)==WindowsAppWindows.FocusStep.Request,"被禁用的根窗口不能替代前台弹窗");
+        check(Step(4,false)==WindowsAppWindows.FocusStep.Interrupted &&
+            Step(4,true)==WindowsAppWindows.FocusStep.Interrupted,"还原时前台已变为其他应用则停止请求");
         RemoteAccess Grant(params string[] scopes) => new(new RemoteAccessProfile {
             Allow=scopes,ExpiresAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+1000
         });
