@@ -122,6 +122,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
 #if !VD_SERVER
         // 仅切换已打开的应用。委派用户必须同时获得画面、输入及应用权限，避免只读会话枚举窗口标题。
         internal bool HasWindowSwitch=>Has("media")&&Has("input")&&Has("apps");
+        // 自动隐藏属于当前 Windows 用户的外壳设置，只有窗口授权不足以改变它。
+        internal bool HasTaskbarAutoHide=>HasWindowSwitch&&Has("settings");
 #endif
         internal bool Assisted=>Profile?.RequireConsent==true;
         internal bool Expired=>Profile!=null&&Profile.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds();

@@ -62,6 +62,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly IAppWindows platform;
         private readonly Func<bool> authorized;
         private readonly Func<long> now;
+        private readonly TaskbarAutoHide.Lease? taskbar;
+        internal bool CanHideTaskbar => taskbar != null;
         private Dictionary<IntPtr, Entry> known = new Dictionary<IntPtr, Entry>();
         private string? revision;
         private long lastList = -1000, lastSwitch = -1000;
@@ -78,9 +80,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
 
-        internal WindowCatalog(IAppWindows platform, Func<bool> authorized, Func<long>? clock = null)
+        internal WindowCatalog(IAppWindows platform, Func<bool> authorized, Func<long>? clock = null,
+            TaskbarAutoHide? autoHide = null)
         {
             this.platform=platform; this.authorized=authorized;
+            taskbar=autoHide?.Open();
             now=clock ?? (() => Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000));
         }
 
@@ -103,8 +107,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             return result.ToString().Trim();
         }
 
-        private void Reset()
+        internal void Reset()
         {
+            taskbar?.Release();
             known.Clear();
             revision=null;
         }
@@ -134,6 +139,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         if (time-lastList<400) throw new WindowFailure("window_busy");
                         lastList=time;
                         Refresh(result,request.Revision,token);
+                        // 清单可能只返回版本。即使没有新图标也要传递手动修改、失效或恢复的状态。
+                        // 不支持该能力的连接根本不持有任务栏对象，手写请求同样无法更改桌面。
+                        token.ThrowIfCancellationRequested();
+                        result.TaskbarStatus=taskbar?.Update(request.TaskbarAutoHide);
                         break;
                     case "window.activate":
                         if (!ValidId(request.Target)) throw new WindowFailure("window_invalid");

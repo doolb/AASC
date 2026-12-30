@@ -28,6 +28,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="ink",EmitDefaultValue=false)] public int[]? Ink {get;set;}
         [DataMember(Name="turnTicket",EmitDefaultValue=false)] public string? TurnTicket {get;set;}
         [DataMember(Name="revision",EmitDefaultValue=false)] public string? Revision {get;set;}
+#if !VD_SERVER
+        // 仅 window.list 使用。省略表示一次普通轮询，明确的 false 才表示本连接主动撤销。
+        [DataMember(Name="taskbarAutoHide",EmitDefaultValue=false)] public bool? TaskbarAutoHide {get;set;}
+#endif
         [DataMember(Name="fileName")] public string? FileName {get;set;}
         [DataMember(Name="fileSize")] public long? FileSize {get;set;}
         [DataMember(Name="fileOffset")] public long? FileOffset {get;set;}
@@ -98,6 +102,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="officeYuv",EmitDefaultValue=false)] public bool OfficeYuv {get;set;}
         [DataMember(Name="office",EmitDefaultValue=false)] public bool Office {get;set;}
         [DataMember(Name="windowSwitch",EmitDefaultValue=false)] public bool WindowSwitch {get;set;}
+        [DataMember(Name="taskbarAutoHide",EmitDefaultValue=false)] public bool TaskbarAutoHide {get;set;}
+        [DataMember(Name="taskbarStatus",EmitDefaultValue=false)] public string? TaskbarStatus {get;set;}
         [DataMember(Name="windowRevision",EmitDefaultValue=false)] public string? WindowRevision {get;set;}
         [DataMember(Name="windows",EmitDefaultValue=false)] public RemoteWindowItem[]? Windows {get;set;}
         [DataMember(Name="maximized",EmitDefaultValue=false)] public bool? Maximized {get;set;}

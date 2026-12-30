@@ -65,6 +65,8 @@ internal static partial class FusionSmoke
             await Until(() => Read<NativePlayback?>("playback") is { IsOffice:true, Frames: > 0, OfficeTier:"economy" }
                 && Read<long>("audioBytes") > 0, "默认极致省流自动收到画面和声音", 12000);
             NativePlayback playback = Read<NativePlayback>("playback");
+            if (Environment.GetEnvironmentVariable("VD_ISOLATED_TASKBAR_TEST") is "1" or "denied")
+                await ExerciseWindowsTaskbarAsync(window);
             Console.WriteLine($"QUIC WPF {playback.Width}x{playback.Height} frames={playback.Frames} audio={Read<long>("audioBytes")}");
             bool verifyLinks = Environment.GetEnvironmentVariable("VD_TEST_UNIFIED_ADDRESS") != null;
             if (fusion || verifyLinks)

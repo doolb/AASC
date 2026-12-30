@@ -29,6 +29,7 @@ internal static class WindowCatalogChecks
     internal static string Id() => "wf-"+Guid.NewGuid().ToString("N");
     internal static async Task RunAsync(Action<bool,string> check)
     {
+        await TaskbarChecks.RunAsync(check);
         // 平台状态判定不调用 user32，可在交叉编译机核对恢复时序。实机另查窗口句柄和画面。
         WindowsAppWindows.FocusStep Step(int active, bool iconic, bool asked=false, int target=2) =>
             WindowsAppWindows.NextFocusStep((IntPtr)1,(IntPtr)active,(IntPtr)2,(IntPtr)target,iconic,asked);
@@ -55,6 +56,10 @@ internal static class WindowCatalogChecks
             Allow=scopes,ExpiresAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+1000
         });
         RemoteRequest request=new(){Type="window.list",Id=Id()};
+        check(!Grant("media","input","apps").HasTaskbarAutoHide &&
+            !Grant("media","input","settings").HasTaskbarAutoHide &&
+            Grant("media","input","apps","settings").HasTaskbarAutoHide && RemoteAccess.Account.HasTaskbarAutoHide,
+            "任务栏需要完整窗口授权和设置权限，保留原有账号能力");
         foreach(string type in new[]{"window.list","window.activate","window.release"})
         {
             request.Type=type;

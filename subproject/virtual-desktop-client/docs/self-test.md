@@ -1,5 +1,34 @@
 # 自测
 
+<a id="remote-taskbar"></a>
+## 2026-12-30 · 融合时自动隐藏远程 Windows 任务栏
+
+[设计](design/window-fusion.md) · [协议与伪代码](spec/window-fusion.md) · [使用方法](usage.md#window-fusion) · [任务](task/20261230_1803_融合模式远程任务栏.md)
+
+### 复测步骤
+
+1. 在 arch0 设置 `EnableWindowsTargeting=true`。在客户端目录执行 `npm run build`、`npm test`、`npm run test:unified-entry`、`npm run test:security`、`npm run test:native`、`npm run test:input`、`npm run test:update`、`npm run test:public-join`、`npm run test:native-runtime` 和 `npm run test:ui`。通过 `npm run publish:test:desktop-window` 和 `npm run publish:test:window-fusion` 发布测试程序。
+2. 在可操作的空闲 Windows 桌面启动独立测试宿主。记录自动隐藏原值和工作区。运行 WindowFusionSmoke 的 `--burst-check`、`--shell-check`、`--focus-interruption`，留意旧回执、快速切换、窗口关闭和系统拒绝操作。旧宿主无新增能力时不应显示开关。
+3. 使用隔离目录和授权证书运行 `--public-office-ui`。同机验证需设置 `VD_ISOLATED_DESKTOP_TEST=1` 和 `VD_ISOLATED_TASKBAR_TEST=1`，等待融合的真实窗口列表后勾选开关。检查 Windows 工作区与系统标志、取消、再次开启、退出融合及复位。可用 `VD_ISOLATED_FUSION_EVIDENCE=1` 对比提示和主任务栏位置，只保存融合面板。测试结束必须复核原状态。
+4. 去掉测试设备的设置权限，使用 `VD_ISOLATED_TASKBAR_TEST=denied` 再测。窗口仍可切换，应看不到自动隐藏开关。对同一签名客户端执行 `--office` 和 `--public-office`，在三个档位下实际点击、滚动和切换应用。
+
+### 实机记录
+
+- 签名包 `a55a6275e7a2`，从上一版及增量还原后在 61 校验全部 602 个文件。正式程序集通过本地办公 82 项、公网办公 86 项、完整授权界面 31 项、受限界面 25 项、连点 49 项、Shell 12 项和还原中断 9 项。测试客户端和隔离宿主均在 61，目录位于 arch0，办公媒体走 IPv6 同机 QUIC。本轮没有跨运营商 NAT 样本。
+- 全权限连接工作区从 1280×752 扩至 1280×800，界面与系统确认耗时 1001 ms。取消后 724 ms、退出融合后 462 ms 恢复。实收 11 帧时累计音频 1,082,880 字节。此处记录开关生效时间和播放计数，不能据此计算输入延迟或稳定帧率。
+- arch0 原生视频 106 项、输入 49 项、公网扫码 54 项、运行时 7 项、网页 4 种视口均通过。统一入口检查覆盖 302 个文件。另在 Wine 隔离桌面完成 140 项窗口检查和 81 条原生输入消息的检查。协助测试早期因首次编译超过 30 秒超时，预构建测试项目后用原命令 `npm run test:security` 复测通过，未更改等待时限。
+
+- 在 61 生产插件上使用实测的 WPF 程序集与单独的配置目录，调用 `ExerciseWindowsTaskbarAsync`。WebSocket 视频（fMP4）和本地办公各通过 12 项。前者启用、取消和退出融合分别耗时 1207、1087、828 ms，后者分别为 1020、959、497 ms。两条路径切换前后各自沿用同一播放器，均收到音频，最终工作区均恢复原尺寸。
+
+### 从旧版升级
+
+1. 用 `npm run package:native` 和 `npm run package:update -- windows <客户端目录> <输出目录>` 生成发行包与签名清单。使用旧客户端内置公钥复核新旧签名、平台、递增序号、每个文件和压缩包。先上传按内容寻址的依赖，保留上一版，最后切换签名清单。
+2. 在 61 的独立目录打开上一版 `a1a0be02e51f`，确认显示已是最新版本。只切公网清单，点击「检查并下载更新」。记录界面标明的来源，确认安装提示，核验以 `--updated` 重启，复查 602 个文件和再次检查更新的结果。
+3. 切换局域网清单，单独解压另一份旧版，保证没有可复用的升级缓存。自动检查后选择安装并重启，复核同样的结果。
+4. 实测版本 `a55a6275e7a2`，序号 `1798627753703`，完整包 92,074,394 字节。两次只下载 6 个变化文件，合计 14,422,796 字节。公网手动检查 62.76 秒就绪，局域网自动检查 27.40 秒就绪。两次安装和重启后的核验均通过。
+
+两次升级均在独立目录运行，完成后比对 61 上现有客户端的设置，确认原值未变，临时升级缓存已清理。由 arch0 回读局域网 33 项，并从公网 HTTPS 域名和备用 HTTP 地址按大小核对完整文件或首尾字节范围，共 50 项通过。三处 `windows-update.json` 均返回 HTTP 200，内容与签名清单逐字节一致。
+
 <a id="focus-and-notices"></a>
 ## 2026-12-30 · WPF 普通窗口切换和状态去重
 

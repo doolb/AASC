@@ -23,7 +23,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             "Windows.UI.Core.CoreWindow","XamlExplorerHostIslandWindow","ApplicationManager_DesktopShellWindow"
         };
 
-        private static void RequireDesktop()
+        internal static void RequireDesktop()
         {
             try
             {

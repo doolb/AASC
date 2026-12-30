@@ -16,6 +16,8 @@ internal static partial class WindowSmoke
     {
         ((DispatcherTimer)Get(window, "poll")).Stop();
         CheckBox toggle = (CheckBox)Get(window, "FusionToggle");
+        FrameworkElement taskbarPanel = (FrameworkElement)Get(window, "RemoteTaskbarPanel");
+        CheckBox autoHide = (CheckBox)Get(window, "RemoteTaskbarToggle");
         Button restore = (Button)Get(window, "FusionRestore");
         TextBlock notice = (TextBlock)Get(window, "FusionNotice");
         TextBlock feedback = (TextBlock)Get(window, "FusionFeedback");
@@ -33,12 +35,14 @@ internal static partial class WindowSmoke
             InputRecorder sink = new();
             Field(transport, "socket").SetValue(transport, sink);
             string receive = direct ? "OnAuxiliaryMessage" : "OnMessage";
-            void Ready(bool input, bool apps)
+            void Ready(bool input, bool apps, bool taskbar = false, bool settings = false)
             {
                 JsonElement capabilities = JsonSerializer.SerializeToElement(new
                 {
                     type = "session.ready", protocol = 2, windowSwitch = true, input, video = true,
-                    access = apps ? new[] { "media", "input", "apps" } : new[] { "media", "input" }
+                    taskbarAutoHide = taskbar,
+                    access = settings ? new[] { "media", "input", "apps", "settings" } :
+                        apps ? new[] { "media", "input", "apps" } : new[] { "media", "input" }
                 });
                 Invoke(window, receive, capabilities);
             }
@@ -56,8 +60,9 @@ internal static partial class WindowSmoke
                 Check(Offered() && !toggle.IsEnabled && notice.Text.Contains("输入权限"), "只有画面时解释输入权限不足");
                 Ready(true, false);
                 Check(Offered() && !toggle.IsEnabled && notice.Text.Contains("apps") && sink.WindowEvents.Count == 0, "融合明确提示缺少应用权限且不访问窗口");
-                Ready(true, true);
+                Ready(true, true, taskbar: direct, settings: direct);
                 Check(Offered() && !toggle.IsEnabled && toggle.IsChecked == false, "首帧前不允许开启融合");
+                Check(taskbarPanel.Visibility == Visibility.Collapsed, "未开启融合时不显示自动隐藏");
                 Invoke(window, "SetDrawer", true);
                 window.UpdateLayout();
                 if (window.IsVisible) Check(toggle.IsVisible && toggle.ActualWidth > 120 && toggle.ActualHeight > 0,
@@ -80,6 +85,8 @@ internal static partial class WindowSmoke
                 Check(notice.Text.Contains("正在读取") && feedback.Visibility == Visibility.Collapsed,
                     "首次读取与切换提示分开");
                 JsonElement request = sink.WindowEvents.Single();
+                Check((taskbarPanel.Visibility == Visibility.Visible) == direct && autoHide.IsChecked == false &&
+                    !request.TryGetProperty("taskbarAutoHide",out _), "按辅助插件能力显示，默认关闭且不发送设置，旧宿主不显示");
                 Check(request.GetProperty("type").GetString() == "window.list", direct ? "原协议走辅助插件" : "插件会话走现有连接");
                 string id = request.GetProperty("id").GetString()!;
                 JsonElement reply = JsonSerializer.SerializeToElement(new
@@ -136,6 +143,10 @@ internal static partial class WindowSmoke
                 }
                 if (direct)
                 {
+                    autoHide.IsChecked = true;
+                    autoHide.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(autoHide.IsChecked == true && ((TextBlock)Get(window,"RemoteTaskbarNotice")).Text.Contains("请求"),
+                        "自动隐藏单独显示确认进度");
                     Action<Exception> failed = (Action<Exception>)transport.GetType().GetProperty("Failed", Access)!.GetValue(transport)!;
                     failed(new IOException());
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -150,6 +161,8 @@ internal static partial class WindowSmoke
                 }
                 Invoke(window, receive, reply);
                 Check(Entries().Length == 0, "停用后迟到的回复不重建入口");
+                Check(autoHide.IsChecked == false && taskbarPanel.Visibility == Visibility.Collapsed,
+                    "切离或辅助插件断开时清空自动隐藏选项");
             }
             finally
             {

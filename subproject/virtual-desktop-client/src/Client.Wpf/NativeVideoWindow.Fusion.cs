@@ -13,6 +13,7 @@ public partial class NativeVideoWindow
 {
     private TaskbarFusion? fusion;
     private bool fusionAvailable;
+    private bool remoteTaskbarAvailable;
     private long fusionNoticeUntil;
     private Popup? fusionPopup;
 
@@ -57,8 +58,12 @@ public partial class NativeVideoWindow
         bool visible = !closing && !disconnecting;
         fusionUnavailable = visible ? CheckFusionHost(ready) : "等待连接";
         fusionAvailable = visible && fusionUnavailable.Length == 0;
+        // 只认本轮已授权窗口连接的能力。原协议使用辅助插件，不能借用其他连接的设置权限。
+        remoteTaskbarAvailable = fusionAvailable && ready is { ValueKind: JsonValueKind.Object } caps &&
+            ClientUi.Capability(caps, "taskbarAutoHide") && ClientUi.Permitted(caps, "settings");
         FusionPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!fusionAvailable) StopFusion(false);
+        else if (fusion?.Running == true && fusion.CanAutoHide != remoteTaskbarAvailable) StopFusion();
         else RenderFusion("");
     }
 
@@ -103,6 +108,9 @@ public partial class NativeVideoWindow
         fusionRenderedReason = FusionReason();
         FusionToggle.IsEnabled = fusionAvailable && fusionRenderedReason.Length == 0;
         FusionToggle.IsChecked = running;
+        RemoteTaskbarPanel.Visibility = running && remoteTaskbarAvailable ? Visibility.Visible : Visibility.Collapsed;
+        RemoteTaskbarToggle.IsChecked = running && fusion?.AutoHide == true;
+        RemoteTaskbarNotice.Text = running ? fusion!.TaskbarNotice : "";
         FusionRestore.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
         // 读取中的文案与清单状态共用同一处，返回清单后立即替换，不占用切换结果提示。
         FusionNotice.Text = fusion switch
@@ -152,9 +160,20 @@ public partial class NativeVideoWindow
         Func<object, Task> send = session.Direct ? auxPlugin!.SendAsync : session.SendAsync;
         fusion = new TaskbarFusion(send, PrepareFusionPlayer, FocusFusionPlayer, RenderFusion)
         {
-            PlayerInFront = FusionPlayerInFront
+            PlayerInFront = FusionPlayerInFront,
+            CanAutoHide = remoteTaskbarAvailable
         };
         fusion.Start();
+    }
+
+    private void RemoteTaskbarClick(object sender, RoutedEventArgs e)
+    {
+        if (!FusionReady || !remoteTaskbarAvailable || fusion?.Running != true)
+        {
+            RenderFusion("");
+            return;
+        }
+        fusion.SetAutoHide(RemoteTaskbarToggle.IsChecked == true);
     }
 
     private void FusionRestoreClick(object sender, RoutedEventArgs e)

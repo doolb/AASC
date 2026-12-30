@@ -19,6 +19,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     public sealed partial class RemoteGamepadPlugin : IStreamerPlugin, IPluginWebProvider
     {
         private readonly IAppWindows? appWindows;
+        private TaskbarAutoHide? taskbar;
         public RemoteGamepadPlugin() : this(WindowsAppWindows.Supported ? new WindowsAppWindows() : null) { }
         private readonly Func<IOfficeCapture>? openOffice;
         private readonly bool requireCredentials;
@@ -124,6 +125,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 monitors = new VirtualMonitorControl(host as IHostVirtualMonitorServices,
                     () => options!.Read().VirtualMonitor ?? new VirtualMonitorOptions(),
                     state => BroadcastAsync(new RemoteReply { Type="monitor.current", Data=Json(state), Error=state.Error }, stop.Token));
+                // 同一插件的本地、辅助和办公连接看到的是同一个 Windows 任务栏。
+                // 未启用时不会查询系统外壳，也不创建定时器。X11 保持原来的窗口能力。
+                if (appWindows is WindowsAppWindows) taskbar = new TaskbarAutoHide(new WindowsTaskbar());
                 monitors.Start(); accept = Task.Run(AcceptAsync);
                 StartTunnelPluginListener();
                 originalGatewayError=null;
@@ -134,7 +138,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 catch(Exception){originalRelayError="reverse_start_failed";}
                 StartRelayTray();
             }
-            catch { StopRelayTray(); StopTunnelPluginListener(); monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+            catch { taskbar?.Dispose(); taskbar=null; StopRelayTray(); StopTunnelPluginListener(); monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
         }
 
         private async Task HandleAsync(HttpListenerContext context, bool tunnelOnly = false)
@@ -155,6 +159,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             bool counted = false;
             int protocol = 1;
             OfficeStream? office = null;
+            WindowCatalog? windows = null;
             IMediaSource? video = null;
             string? tabletStream = null;
             WebRtcBridge? rtc = null;
@@ -262,16 +267,18 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     HostMediaCapabilities capabilities = host.GetCapabilities();
                     // 目录随已认证的插件连接创建。获知能力不会触发枚举，旧客户端没有运行期开销。
                     bool canOffice = protocol == 2 && canMedia && !tunnelOnly && openOffice != null;
-                    WindowCatalog? windows = protocol == 2 && capabilities.Input && access.HasWindowSwitch && appWindows != null
+                    windows = protocol == 2 && capabilities.Input && access.HasWindowSwitch && appWindows != null
                         && (canSwitch?.Invoke() ?? true)
                         ? new WindowCatalog(appWindows, () => !participant.Closing &&
-                            (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!))
+                            (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!),
+                            autoHide: access.HasTaskbarAutoHide ? taskbar : null)
                         : null;
                     // 专用隧道也只能提示普通插件端口。受限回环监听不对外声明局域网地址。
                     string? lan = LanDeviceHint.Resolve(protocol, access, capabilities.ListenAddress, config.Port);
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
                         LanAddress=lan, LanPort=lan == null ? 0 : config.Port,
                         Office=canOffice, OfficeYuv=canOffice, WindowSwitch=windows!=null,
+                        TaskbarAutoHide=windows?.CanHideTaskbar==true,
                         WorkstationLock=security?.MayLock==true,EndpointMute=security?.MayMute==true,
                         SessionDisplay=display!=null,Annotations=annotator!=null,MediaTurn=turnLease!=null,MediaTurnTcp=turnLease?.Tcp==true,
                         Shortcuts=access.HasShortcuts,AssistanceHost=participant.Host,Assisted=participant.Assisted,ControllerCount=protocol==2?assistance.Count:null,
@@ -936,6 +943,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 }
                 finally
                 {
+                    // 先撤销本连接的系统设置，再等待可能较慢的媒体和输入清理。
+                    windows?.Reset();
                     cancel.Cancel();
                     annotations.Leave(annotator);
                     LeaveMobile(socket);
@@ -989,6 +998,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             StopRelayTray();
             power?.Dispose();
             stop!.Cancel();
+            taskbar?.Dispose();
+            taskbar=null;
             lock (relayServiceGate)
             {
                 originalRelay?.Dispose();originalRelay=null;originalRelayError=null;

@@ -57,6 +57,7 @@ internal static partial class FusionSmoke
 
     private static async Task TestBurstAsync()
     {
+        CheckTaskbarReplies();
         foreach ((object? reason,string expected) in new (object?,string)[] {
             ("interrupted","其他操作"), ("restore_timeout","尚未还原"), ("rejected","Windows 未允许"),
             ("unconfirmed","未能确认"), (null,"宿主未将"), ("unknown-private-text","宿主未将"), (12,"宿主未将")

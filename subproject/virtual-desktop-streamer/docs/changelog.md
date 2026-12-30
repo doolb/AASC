@@ -1,5 +1,12 @@
 # 变更记录
 
+### Windows 插件的任务栏自动隐藏与恢复
+
+- ✅ [2026-12-30] 在融合模式下按连接申请 Windows 自动隐藏。复用协议 2 窗口权限并要求设置授权，最后一个使用者退出后按原值恢复，检测到手动更改后不重复写入。
+  - 新增 `WindowsTaskbar.cs`、`TaskbarAutoHide.cs` 和 `TaskbarChecks.cs`。更新 `RemoteGamepadPlugin.cs`、`RemoteAccessPolicy.cs`、`RemoteMessages.cs`、`WindowCatalog.cs`、`WindowsAppWindows.cs` 与 `WindowCatalogChecks.cs`。
+  - HostTests 1,116 项通过。61 的隔离宿主与生产宿主均验证了任务栏可见性、双连接、意外断开、恢复与超时。生产插件热更新后保留原进程，三插件运行，音视频、输入、网关和中继通过复核。[自测记录](self-test.md#remote-taskbar)
+  - 发布 `remote-gamepad.dll`、插件包、办公包、Windows 宿主包与 `VirtualDesktop.Streamer.AASC.Setup.exe`。安装器版本 `f5f23400700f`，SHA-256 为 `80b29671183a75c952340425a02612269dc277a82d2ab5452c38b5f77a843b0e`。备份目录 `AASC/Tools/StreamerBackups/taskbar-20261230-a55a6275e7a2` 的 7 个文件校验通过。
+
 ### Windows 后台宿主切换普通窗口
 
 - ✅ [2026-12-30] 修复 Windows 宿主把普通应用最大化后仍停留在后台的问题。`WindowsAppWindows.cs` 在工作线程限时探测窗口响应，系统拒绝且前台与输入未变时允许一次受控恢复。应用忙、撤权或用户另有操作时不追加切换。

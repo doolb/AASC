@@ -39,6 +39,12 @@ Linux X11 与 Windows 可运行 [统一原协议宿主](../../virtual-desktop-st
 <a id="window-fusion"></a>
 ## WPF 任务栏融合模式
 
+**自动隐藏远程任务栏**需要 WPF 及 Windows 宿主插件都已支持，授权包含 `media`、`input`、`apps` 和 `settings`。打开融合后再[单独勾选](../../virtual-desktop-client/docs/usage.md#window-fusion)。只影响当前远端交互桌面，无需配置管理端口、网关或常驻服务。指针移到屏幕边缘可呼出。应用提醒可能让任务栏保持展开。
+
+最后一位使用者退出时恢复，失联的窗口清单约 10 秒后过期，已检测到的手动更改优先。外壳或宿主进程被强制结束、系统故障等情况下，若未自动恢复，请在远端打开「设置 → 个性化 → 任务栏 → 任务栏行为」核对「自动隐藏任务栏」。
+
+可以用鼠标验证是否已收起。先将指针移到远程画面中央，确认最大化窗口能用到原任务栏区域，再移到屏幕边缘呼出任务栏。如果 Windows 因应用提醒而让任务栏保持展开，可手动打开并收起远程开始菜单。插件不会模拟按键或关闭通知。
+
 支持交互 Windows 桌面与显式启用插件的 [Linux X11 统一宿主](../../virtual-desktop-streamer-rebuild/docs/usage/linux-fusion.md)。原协议直连还需要能访问同一宿主的辅助插件，默认 TCP 38960。局域网办公、公网办公的三个档位都复用原来的会话。插件协议 2 的 `session.ready` 应返回 `windowSwitch: true`。连接后到[控制中心](../../virtual-desktop-client/docs/usage.md#window-fusion)手动勾选「融合模式 · 本机任务栏」。新版 WPF 在暂不可用时会说明原因。
 
 | 宿主 | 选择的插件 |

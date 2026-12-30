@@ -422,6 +422,14 @@
                   <CheckBox x:Name="FusionToggle" Content="融合模式 · 本机任务栏" IsEnabled="False" Click="FusionClick" AutomationProperties.AutomationId="windowFusion" AutomationProperties.HelpText="{Binding Text, ElementName=FusionNotice}" ToolTip="{Binding Text, ElementName=FusionNotice}" ToolTipService.ShowOnDisabled="True"/>
                   <TextBlock Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="4,0" Text="点击任务栏的 [远程] 应用即可切换并尽量最大化。视频和办公模式都显示整个桌面，包括通知。"/>
                   <TextBlock x:Name="FusionNotice" TextWrapping="Wrap" AutomationProperties.AutomationId="windowFusionHint" Margin="4,6,4,0" FontSize="12" Foreground="{DynamicResource Color18243B}"/>
+                  <StackPanel x:Name="RemoteTaskbarPanel" Visibility="Collapsed" Margin="12,4,0,0">
+                    <CheckBox x:Name="RemoteTaskbarToggle" Content="自动隐藏远程任务栏" Click="RemoteTaskbarClick"
+                              AutomationProperties.AutomationId="remoteTaskbarAutoHide"
+                              AutomationProperties.HelpText="{Binding Text, ElementName=RemoteTaskbarNotice}"/>
+                    <TextBlock x:Name="RemoteTaskbarNotice" TextWrapping="Wrap" Margin="4,0" FontSize="12"
+                               Foreground="{DynamicResource Color18243B}" AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.AutomationId="remoteTaskbarHint"/>
+                  </StackPanel>
                   <TextBlock x:Name="FusionFeedback" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{DynamicResource Color18243B}" Margin="4,6,4,0" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
                   <Button x:Name="FusionRestore" Content="重新显示隐藏的入口" Visibility="Collapsed" Click="FusionRestoreClick" Padding="8,5" Margin="4,8,4,0" AutomationProperties.AutomationId="windowFusionRestore"/>
                 </StackPanel>

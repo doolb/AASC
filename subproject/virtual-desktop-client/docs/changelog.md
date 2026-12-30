@@ -1,5 +1,12 @@
 # 变更记录
 
+### WPF 融合模式的远程任务栏
+
+- ✅ [2026-12-30] 在「控制中心 → 融合模式 · 本机任务栏」下新增「自动隐藏远程任务栏」。每次默认关闭。仅有权限的 Windows 连接显示，远程桌面上的应用提醒仍可能让任务栏保持可见。
+  - 更新 `NativeVideoWindow.xaml`、`NativeVideoWindow.Fusion.cs`、`Fusion/TaskbarFusion.cs`，在窗口清单中合并开关请求和状态回执。更新 `DesktopWindowSmoke/Fusion.cs` 与 `WindowFusionSmoke` 的 `Taskbar.cs`、`PublicCard.cs`、`Burst.cs`。
+  - arch0 交叉编译 0 错误。61 生产插件的视频与办公面板各通过 12 项。完整授权及缺少设置权限的公网办公界面分别通过 31、25 项。两次从旧版 `a1a0be02e51f` 升级至 `a55a6275e7a2`，公网手动、局域网自动下载及重启后 602 个文件校验通过。[自测记录](self-test.md#remote-taskbar)
+  - 发布签名更新清单及 `virtual-desktop-client-wpf-win-x64.zip`，SHA-256 为 `7fbd3735575942102757c6ac87ffdc7e33c213ec0dc73d365eb62a3704cfd726`。备份文件 `VDClient-WPF-win-x64-20261230-Taskbar-a55a6275e7a2.zip`。
+
 ### Windows 前台切换与设备状态
 
 - ✅ [2026-12-30] 修复断开公网设备后同一条状态显示两行的问题。独立的扫码、账号和更新提示继续显示。

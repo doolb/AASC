@@ -31,6 +31,12 @@ internal sealed class TaskbarFusion
     private Selection? desired, sent;
     private string? revision, listing, switching;
     private long nextList, listDeadline, switchDeadline, sendAfter;
+    private long earliestList;
+    private bool? queuedTaskbar, sentTaskbar;
+    private const string TaskbarHint = "仅本次融合，影响远程桌面的所有人。移到屏幕边缘可呼出任务栏。";
+    internal bool CanAutoHide { get; init; }
+    internal bool AutoHide { get; private set; }
+    internal string TaskbarNotice { get; private set; } = TaskbarHint;
 
     // 前台判断由拥有播放器的窗口提供。等待间隔和异步回执中不主动去激活本地窗口。
     internal Func<bool> PlayerInFront { private get; init; } = () => true;
@@ -69,6 +75,9 @@ internal sealed class TaskbarFusion
         Running = false;
         desired = sent = null;
         revision = listing = switching = null;
+        queuedTaskbar = sentTaskbar = null;
+        AutoHide = false;
+        TaskbarNotice = TaskbarHint;
         items.Clear();
         hidden.Clear();
         foreach (TaskbarEntry entry in entries.Values) entry.Retire();
@@ -90,8 +99,64 @@ internal sealed class TaskbarFusion
         if (listing != null || time < nextList) return;
         listing = RequestId();
         nextList = time + ListInterval;
+        earliestList = time + 500;
         listDeadline = time + 6000;
-        _ = SendAsync(listing, new { type = "window.list", id = listing, revision });
+        // 普通轮询使用原来的消息，不能用重复的 true 覆盖宿主用户刚刚改过的设置。
+        sentTaskbar = queuedTaskbar;
+        queuedTaskbar = null;
+        object request = sentTaskbar is bool requested
+            ? new { type = "window.list", id = listing, revision, taskbarAutoHide = requested }
+            : new { type = "window.list", id = listing, revision };
+        _ = SendAsync(listing, request);
+    }
+
+    internal void SetAutoHide(bool enabled)
+    {
+        if (!Running || !CanAutoHide) return;
+        AutoHide = enabled;
+        TaskbarNotice = enabled ? "正在请求自动隐藏远程任务栏…" : "正在取消本次自动隐藏…";
+        queuedTaskbar = enabled;
+        // 仍只允许一条清单请求在途。给宿主的 400 毫秒限速留出余量，连点只保留最后一次选择。
+        nextList = earliestList;
+        render("");
+        Tick();
+    }
+
+    private void ApplyTaskbar(JsonElement message)
+    {
+        bool? request = sentTaskbar;
+        sentTaskbar = null;
+        if (!CanAutoHide || queuedTaskbar != null || (!AutoHide && request == null)) return;
+        string? status = Text(message, "taskbarStatus");
+        bool active = status is "enabled" or "visible" or "existing";
+        if ((active && request == false) || status is not ("enabled" or "visible" or "existing" or "kept" or "shared" or
+            "released" or "changed" or "expired" or "restoreFailed" or "unavailable"))
+        {
+            // 能力与回执不一致时，最多补发一次撤销。不能让一个未知响应导致反复设置或误报成功。
+            if (request != false)
+            {
+                queuedTaskbar = false;
+                nextList = earliestList;
+            }
+            status = null;
+            active = false;
+        }
+        AutoHide = active;
+        TaskbarNotice = status switch
+        {
+            "enabled" => "自动隐藏已开启。将指针移到屏幕边缘可呼出远程任务栏。",
+            "visible" => "自动隐藏已开启。任务栏仍可见时，请移开指针、查看闪烁的应用，或打开再收起远程开始菜单。",
+            "existing" => "远程电脑原已开启自动隐藏，退出融合后仍会保留。",
+            "kept" => "已取消本次请求。远程电脑原已开启自动隐藏。",
+            "shared" => "已取消本次请求。其他连接仍在使用自动隐藏。",
+            "released" => "已取消自动隐藏。" + TaskbarHint,
+            "changed" => "远程任务栏设置已变化，已停止控制。可重新勾选。",
+            "expired" => "自动隐藏已超时，可重新勾选。",
+            "unavailable" => "暂时无法设置远程任务栏，仍可切换应用。",
+            "restoreFailed" => "未确认恢复，请检查远程 Windows 的任务栏设置。",
+            _ => "未收到有效确认，请检查远程任务栏设置。"
+        };
+        render("");
     }
 
     private async Task SendAsync(string? id, object request)
@@ -280,6 +345,9 @@ internal sealed class TaskbarFusion
         };
         if (error == "window_busy" && list)
         {
+            // 被限速的清单未执行。若期间有新选择，以新选择为准。
+            queuedTaskbar ??= sentTaskbar;
+            sentTaskbar = null;
             nextList = now() + ListInterval;
             return;
         }
@@ -349,6 +417,7 @@ internal sealed class TaskbarFusion
             switch (type)
             {
                 case "window.current":
+                    fusion.ApplyTaskbar(message);
                     fusion.ApplyList(message);
                     break;
                 case "operation.error":
