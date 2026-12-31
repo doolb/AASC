@@ -68,3 +68,7 @@ Git 忽略规则覆盖 APK profile 的 Gradle 缓存、运行时暂存、服务�
 - `build:apk`、`build:apk:offline` 默认走 release 输入；新增 `build:apk:noserver` 使用 `noserver` profile。
 - `upload:apk` 使用 `release/apkbuild/withserver/output/aasc-display.apk`，不再依赖旧的 `app/build/outputs/apk` 路径。
 - Gradle/AAR 原生依赖暂不按 feature 删除；feature 负责运行包、任务和模型资源选择，避免缺少 native 库导致 APK 启动失败。
+
+## 2026-12-31 构建和测试临时文件
+
+每次 APK 构建独占临时目录，成功或异常退出时只回收本次文件。保留旧版可用包、正式输出和共享缓存。模型和媒体测试负责回收夹具，媒体任务停止后再删除工作目录。AI 调试统一使用 tmp/ai 下的独立目录。保持现有 npm 入口。

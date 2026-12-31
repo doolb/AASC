@@ -6,7 +6,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const {
-    createApkBuildPlan
+    buildApk, copyApkAtomically, createApkBuildPlan
 } = require('../scripts/ops/build-apk');
 const { prepareAndroidServerPackage } = require('../scripts/ops/prepare-android-server-package');
 
@@ -64,6 +64,40 @@ test('自动生成服务器运行包时排除 Android 源码并校验 express �
     });
 
     assert.equal(prepared, outputDir);
+    // 第二次安装失败时，第一次生成的运行包应完整保留。
+    await assert.rejects(prepareAndroidServerPackage({
+        projectRoot: fixtureRoot,
+        outputDir,
+        commandRunner: async () => { throw new Error('模拟安装失败'); }
+    }), /模拟安装失败/u);
+    assert.deepEqual(await fs.promises.readdir(path.dirname(outputDir)), ['package']);
     assert.equal(fs.existsSync(path.join(outputDir, 'src/apps/server/boot/server-launcher.js')), true);
     assert.equal(fs.existsSync(path.join(outputDir, 'src/apps/android-display')), false);
+});
+
+test('准备失败回收本次构建目录，保留其他构建和旧包', async t => {
+    const root = await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(), 'aasc-build-test-'));
+    t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
+    const plan = createApkBuildPlan({ projectRoot: root, profileName: 'noserver' });
+    const sibling = path.join(plan.buildRoot, 'tmp-other');
+    await fs.promises.mkdir(sibling, { recursive: true });
+    await fs.promises.copyFile(path.join(projectRoot, 'release/apkbuild/noserver/app.json'), path.join(plan.buildRoot, 'app.json'));
+    let temporary;
+    await assert.rejects(buildApk({
+        projectRoot: root, profileName: 'noserver',
+        commandRunner: async (_file, _args, options) => {
+            temporary = options.env.TMPDIR;
+            await fs.promises.writeFile(path.join(temporary, 'partial'), 'test');
+            throw new Error('模拟准备失败');
+        }
+    }), /模拟准备失败/u);
+    assert.equal(path.dirname(temporary), plan.buildRoot);
+    assert.equal(fs.existsSync(temporary), false);
+    assert.equal(fs.existsSync(sibling), true);
+
+    // 使用同名目录阻止重命名，验证复制完成后也能清理残留文件。
+    const target = path.join(plan.outputDir, 'aasc-display-noserver.apk');
+    await fs.promises.mkdir(target, { recursive: true });
+    await assert.rejects(copyApkAtomically(path.join(plan.buildRoot, 'app.json'), plan.outputDir, 'noserver'));
+    assert.deepEqual(await fs.promises.readdir(plan.outputDir), [path.basename(target)]);
 });

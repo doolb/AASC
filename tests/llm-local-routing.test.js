@@ -18,8 +18,9 @@ const {
 } = require('../src/apps/server/modules/llm/llm-gateway-service');
 const config = require('../src/apps/server/modules/config/config-app-service');
 
-function createTempManifest() {
+function createTempManifest(t) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aasc-llm-'));
+    t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
     const modelDir = path.join(root, 'qwen-test');
     const modelFile = path.join(modelDir, 'weights.mnn');
     const content = Buffer.from('test-mnn-model');
@@ -42,8 +43,8 @@ function createTempManifest() {
     return root;
 }
 
-test('LLM 模型清单只暴露完整且 hash 正确的文件', () => {
-    const modelRoot = createTempManifest();
+test('LLM 模型清单只暴露完整且 hash 正确的文件', t => {
+    const modelRoot = createTempManifest(t);
     const service = new LlmModelManifestService({ modelRoot, clock: () => 123 });
     const manifest = service.createManifest();
     assert.equal(manifest.models.length, 1);
@@ -60,9 +61,10 @@ test('LLM 模型清单只暴露完整且 hash 正确的文件', () => {
     );
 });
 
-test('ModelScope 远端清单提供固定仓库和逐文件校验信息', () => {
+test('ModelScope 远端清单提供固定仓库和逐文件校验信息', t => {
     // 使用只含清单的临时目录，避免本地已下载模型缓存改变 ready 断言。
     const modelRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aasc-llm-remote-'));
+    t.after(() => fs.promises.rm(modelRoot, { recursive: true, force: true }));
     fs.copyFileSync(
         path.resolve(__dirname, '..', 'res/models/llm/manifest.json'),
         path.join(modelRoot, 'manifest.json')
@@ -506,8 +508,9 @@ test('LLM 默认模型映射限制条目数量和名称长度', () => {
     assert.match(tooLong.message, /不能超过 256/u);
 });
 
-test('LLM 模型别名冲突时拒绝清单', () => {
+test('LLM 模型别名冲突时拒绝清单', t => {
     const modelRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aasc-llm-alias-conflict-'));
+    t.after(() => fs.promises.rm(modelRoot, { recursive: true, force: true }));
     fs.writeFileSync(path.join(modelRoot, 'manifest.json'), JSON.stringify({
         models: [
             { modelId: 'model-a', aliases: ['shared'], files: [{ name: 'a.mnn', size: 1, sha256: 'a'.repeat(64) }] },

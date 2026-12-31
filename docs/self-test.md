@@ -2117,3 +2117,7 @@ WASM请求审计 → 仅本机GET、实际加载原图与ONNX
 ## 独立 ASR Android 界面同步（2026-11-16）
 
 `npm run build:apk -- --offline --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process` 和 `npm run test:android -- --offline --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process` 成功；VAD 2 项测试覆盖 RMS、倒计时、短语音和最长时长；debug APK v2 签名通过，内置 SenseVoice 模型与词表大小正确。ADB 无连接设备，未验证真实界面、麦克风与模型重试。
+
+## 构建与测试临时目录（2026-12-31）
+
+apk-build-orchestrator、apk-build-profile、offline-apk-build-profile、display-local-media、llm-local-routing 首轮 47 项通过。增加准备失败、复制失败及旧包保留断言后，前三组 19 项通过。检查临时根目录和 tmp/aasc-display-library-* 均无本轮夹具。使用模拟构建，不生成真实 APK。

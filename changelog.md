@@ -1,3 +1,8 @@
+### 构建与测试临时文件
+
+- ✅ [2026-12-31] 清理 82 个旧打包和测试文件或目录，清理前占用约 1.8 GiB。更新 AGENTS.md、CLAUDE.md 和 .gitignore，约束 AI 临时输出。
+  - build-apk.js 和 prepare-android-server-package.js 隔离临时目录并处理失败清理。display-local-media.test.js 和 llm-local-routing.test.js 回收测试数据。首轮 47 项通过，补充失败用例后构建组 19 项通过。未新增命令或改变发布产物内容。
+
 ### 设备资源同步
 
 - ✅ [2026-12-23] 在 ADB 设备 `192.168.1.6:5555` 安装官方《云·二重螺旋》安卓客户端。

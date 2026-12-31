@@ -121,7 +121,19 @@ test('真实目录与服务任务通过显示端接口浏览，停止任务返�
     const TaskManager = require('../src/apps/server/modules/task-engine/task-manager');
     await fs.mkdir(path.join(process.cwd(), 'tmp'), { recursive: true });
     const root = await fs.mkdtemp(path.join(process.cwd(), 'tmp', 'aasc-display-library-'));
-    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    // 按创建顺序的逆序释放资源，防止停止任务时重新写出已删除的日志和索引。
+    const cleanup = [() => fs.rm(root, { recursive: true, force: true, maxRetries: 3 })];
+    t.after(async () => {
+        const errors = [];
+        for (const release of cleanup.reverse()) {
+            try {
+                await release();
+            } catch (error) {
+                errors.push(error);
+            }
+        }
+        if (errors.length) throw new AggregateError(errors, '媒体测试资源清理失败');
+    });
     const local = path.join(root, 'media');
     await fs.mkdir(path.join(local, '电影'), { recursive: true });
     await fs.writeFile(path.join(local, '电影', '测试.mp4'), 'video');
@@ -149,12 +161,12 @@ test('真实目录与服务任务通过显示端接口浏览，停止任务返�
     });
     app.use('/api/display-local', createDisplayLocalRouter({ mediaLibraryManager: manager, isHttps: () => true }));
     const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
-    t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+    cleanup.push(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
     const base = `http://127.0.0.1:${server.address().port}`;
     const https = require('node:https');
     const tlsServer = https.createServer({ key: await fs.readFile('res/certs/key.pem'), cert: await fs.readFile('res/certs/cert.pem') }, app);
     await new Promise(resolve => tlsServer.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise(resolve => { tlsServer.closeAllConnections(); tlsServer.close(resolve); }));
+    cleanup.push(() => new Promise(resolve => { tlsServer.closeAllConnections(); tlsServer.close(resolve); }));
     const tlsBase = `https://127.0.0.1:${tlsServer.address().port}`;
     const read = (url, headers = {}) => new Promise((resolve, reject) => {
         const request = https.get(`${tlsBase}${url}`, { rejectUnauthorized: false, headers }, response => {
@@ -169,7 +181,7 @@ test('真实目录与服务任务通过显示端接口浏览，停止任务返�
         return { status: response.status, body: JSON.parse(response.text) };
     };
     await manager.addLibraryFromConfig({ id: 'http', name: 'HTTP', type: 'http', url: `${base}/http` });
-    t.after(() => manager.getLibrary('http').provider.disconnect());
+    cleanup.push(() => manager.getLibrary('http').provider.disconnect());
     const httpListing = await get('list?libraryId=http');
     assert.equal(httpListing.status, 200);
     assert.match((await manager.list('http', '/'))[0].url, /^https:\/\/192\.168\.1\.10:/);
@@ -194,7 +206,8 @@ test('真实目录与服务任务通过显示端接口浏览，停止任务返�
     tasks.on('log', (id, stage, level, message) => { if (level === 'error') taskErrors.push(message); });
     await tasks.init();
     const submitted = await tasks.submit({ taskName: 'local-only.web-manifest', taskType: 'user', target: 'server', mode: 'service', entryFile: 'task.js', files: [] });
-    t.after(() => tasks.stopInstance(submitted.taskName, submitted.instanceId));
+    let stopped = false;
+    cleanup.push(() => !stopped && tasks.stopInstance(submitted.taskName, submitted.instanceId));
     await tasks.runInstance(submitted.taskName, submitted.instanceId);
     for (let i = 0; i < 100 && !manager.taskMediaProviders.get('web-manifest'); i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(manager.taskMediaProviders.get('web-manifest'), taskErrors.join('; '));
@@ -214,7 +227,9 @@ test('真实目录与服务任务通过显示端接口浏览，停止任务返�
     assert.equal(ranged.status, 206);
     assert.equal(ranged.text, 'bcd');
     assert.equal(ranged.headers['content-range'], 'bytes 1-3/5');
-    await tasks.stopInstance(submitted.taskName, submitted.instanceId);
+    const result = await tasks.stopInstance(submitted.taskName, submitted.instanceId);
+    stopped = result.success;
+    assert.ok(stopped);
     assert.deepEqual((await get('libraries')).body.libraries.map(item => item.id), ['local', 'http']);
     for (const id of ['saved-task', 'task-auto:web-manifest']) {
         const stopped = await get(`list?libraryId=${encodeURIComponent(id)}`);

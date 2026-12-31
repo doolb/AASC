@@ -113,3 +113,12 @@ src/native/gpu-inference/runtime/
 build/gpu-inference-host-results.json
 build/gpu-inference-device-results.json
 build/gpu-inference-service-results.json
+
+# APK 构建独占的中间目录和未完成的复制文件
+/release/apkbuild/*/tmp/
+/release/apkbuild/*/tmp-*/
+/release/apkbuild/*/package.tmp-*/
+/release/apkbuild/*/runtime.tmp-*/
+/obj/Release/
+/bin/Release/
+/cache/onnxruntime/

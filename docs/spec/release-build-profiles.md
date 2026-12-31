@@ -236,3 +236,21 @@ release 输入缺失、app.json 无效、模型不存在、results/index.json �
 | release task 含 stopped/completed 实例 | 保留 results，但首次启动不运行 |
 | release task 含 running service 实例 | 首次启动恢复该实例 |
 | 不同 profile 连续构建 | 中间文件和输出互不覆盖 |
+
+## 2026-12-31 临时资源生命周期
+
+```text
+buildApk(profile):
+    work = mkdtemp(profile.buildRoot / "tmp-")
+    try: 使用 work 运行准备步骤与 Gradle，复制 APK 并写清单
+    finally: 删除 work
+copyApkAtomically(source, output):
+    try: 复制到同目录临时文件，重命名替换 output
+    finally: 移除未完成的临时文件
+prepareAndroidServerPackage(output):
+    stage = mkdtemp(output + ".tmp-")
+    复制、安装并校验后沿用旧包备份和失败恢复逻辑
+    finally: 回收 stage
+模型测试(t): 创建目录后立即登记 t.after 删除
+媒体测试(t): 按逆序释放任务、提供者、服务器和目录，已停止任务免重复停止
+```

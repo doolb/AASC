@@ -88,10 +88,14 @@ async function copyApkAtomically(sourcePath, outputDir, profileName) {
         : profileName === 'allserver-min' ? 'aasc-display-offline-min.apk'
         : profileName === 'noserver' ? 'aasc-display-noserver.apk' : 'aasc-display.apk';
     const outputPath = path.join(outputDir, apkName);
-    const temporaryPath = `${outputPath}.tmp-${process.pid}-${Date.now()}`;
+    const temporaryPath = `${outputPath}.tmp-${crypto.randomUUID()}`;
     await fs.promises.mkdir(outputDir, { recursive: true });
-    await fs.promises.copyFile(sourcePath, temporaryPath);
-    await fs.promises.rename(temporaryPath, outputPath);
+    try {
+        await fs.promises.copyFile(sourcePath, temporaryPath);
+        await fs.promises.rename(temporaryPath, outputPath);
+    } finally {
+        await fs.promises.rm(temporaryPath, { force: true });
+    }
     return outputPath;
 }
 
@@ -172,8 +176,22 @@ async function buildApk(options = {}) {
     if (profile.embeddedNode && !profile.updateOnly) validateReleaseRuntimeContext(runtimeContext);
 
     await fs.promises.mkdir(plan.buildRoot, { recursive: true });
-    const buildTemporary = path.join(plan.buildRoot, "tmp");
-    await fs.promises.mkdir(buildTemporary, { recursive: true });
+    // 每次构建只回收自己的临时目录，避免清空同一 profile 的其他构建文件。
+    const buildTemporary = await fs.promises.mkdtemp(path.join(plan.buildRoot, 'tmp-'));
+    try {
+        return await assembleApk({
+            projectRoot, profileName, profile, plan, source, commandRunner,
+            offlineUpdateKeyPair, runtimeContext, buildTemporary
+        });
+    } finally {
+        await fs.promises.rm(buildTemporary, { recursive: true, force: true, maxRetries: 3 });
+    }
+}
+
+async function assembleApk({
+    projectRoot, profileName, profile, plan, source, commandRunner,
+    offlineUpdateKeyPair, runtimeContext, buildTemporary
+}) {
     const androidHome = process.env.ANDROID_HOME || '/opt/android-sdk';
     const commandEnvironment = {
         ...process.env,

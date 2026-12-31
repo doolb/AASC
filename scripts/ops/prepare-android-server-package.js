@@ -60,20 +60,17 @@ async function prepareAndroidServerPackage(options = {}) {
     const commandRunner = options.commandRunner || (async (file, args, commandOptions) => {
         await execFileAsync(file, args, commandOptions);
     });
-    const temporaryDir = `${outputDir}.tmp-${process.pid}-${Date.now()}`;
-    const backupDir = `${outputDir}.backup-${process.pid}-${Date.now()}`;
-    await fs.promises.rm(temporaryDir, { recursive: true, force: true });
     await fs.promises.mkdir(path.dirname(outputDir), { recursive: true });
-
+    // 临时包与备份使用相同的唯一后缀，不预删其他构建的工作目录。
+    const temporaryDir = await fs.promises.mkdtemp(outputDir + '.tmp-');
+    const backupDir = outputDir + '.backup-' + path.basename(temporaryDir).slice(-6);
     try {
-        await fs.promises.mkdir(temporaryDir, { recursive: true });
         await copyServerSources(projectRoot, temporaryDir);
         await runNpmCi(temporaryDir, commandRunner);
         validatePreparedServerPackage(temporaryDir);
 
         let oldPackageMoved = false;
         if (fs.existsSync(outputDir)) {
-            await fs.promises.rm(backupDir, { recursive: true, force: true });
             await fs.promises.rename(outputDir, backupDir);
             oldPackageMoved = true;
         }
@@ -88,8 +85,9 @@ async function prepareAndroidServerPackage(options = {}) {
         if (oldPackageMoved) await fs.promises.rm(backupDir, { recursive: true, force: true });
         return outputDir;
     } catch (error) {
-        await fs.promises.rm(temporaryDir, { recursive: true, force: true });
         throw new Error(`准备 Android 服务器运行包失败: ${error.message}`);
+    } finally {
+        await fs.promises.rm(temporaryDir, { recursive: true, force: true, maxRetries: 3 });
     }
 }
 
