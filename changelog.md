@@ -2,7 +2,9 @@
 
 - ✅ [2027-01-01] 接入 Windows x64 Vulkan 图文执行器，文本和视觉优先使用 NVIDIA。控制端展示实际设备、本地内存、后端与加载错误。
   - server-app.js、server-llm-config.js、server-llm-settings.js、runtime-manifest.js、prepare-gpu-inference.js、windows-llm.cmake、vision-windows.cpp 和 Qwen 共用加载器已更新。win32-x64 运行目录包含 manifest.json 和 bin/aasc-llm-worker.exe。
-  - 两组自动化测试 38/38，Windows EXE 在 Wine + Intel HD 610 完成中文问答和图片识别。旧版已有的算术错误仍可复现，Windows NVIDIA 实机待验收。服务代码包待出包。
+  - 两组自动化测试 38/38，Windows EXE 在 Wine + Intel HD 610 完成中文问答和图片识别。旧版已有的算术错误仍可复现，Windows NVIDIA 实机待验收。服务代码包已发布。
+- ✅ [2027-01-01] 发布签名服务代码包 code/code-v209.zip 到 LAN 和 WAN，包含 Windows x64 LLM 执行器、运行清单与网页开关。复用已提交的锁文件及线上依赖 v16，任务、APK 和启动器版本不变。
+  - 两端 manifest.json 签名、代码包 11,945,053 字节及 SHA-256 `9b8bf232f61ef5b5eb05eb6d80a7f836a7b41ae1252e2909d90cd9d0bd42aa32` 回读一致，清理 code-v208.zip 完成。release/offline-release-status.json 的 servicePackage 已复位。
 
 ### 构建与测试临时文件
 
