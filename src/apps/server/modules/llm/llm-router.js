@@ -56,6 +56,7 @@ function normalizeStatus(displayId, status = {}) {
             ? status.queueDepth
             : 0,
         error: typeof status.error === 'string' ? status.error : null,
+        ...(Number.isSafeInteger(status.localMemoryMiB) && status.localMemoryMiB > 0 ? { localMemoryMiB: status.localMemoryMiB } : {}),
         ...Object.fromEntries(['engine', 'backend', 'device'].filter(key => typeof status[key] === 'string').map(key => [key, status[key]]))
     };
 }

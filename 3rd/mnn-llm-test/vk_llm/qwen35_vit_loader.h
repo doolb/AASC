@@ -56,7 +56,6 @@ struct Qwen35VitModel {
     // mmap 后的 visual.mnn.weight 原始缓冲
     const uint8_t* weight_base = nullptr;
     size_t weight_size = 0;
-    int weight_fd = -1;
 
     ~Qwen35VitModel();
     bool load(const std::string& model_dir);

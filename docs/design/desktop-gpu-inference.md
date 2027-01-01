@@ -130,3 +130,7 @@ Offline servicePackage、minApk、dependenciesPackage待出包标记为true，ta
 主要限制为固定模型与Linux桌面目标、旧Adreno驱动兼容性及设备内存。硬件/模型不可用不启动CPU兜底，不影响媒体等无关能力。验收结果和APK摘要在对应task记录。
 
 需求分析曾按analyze-requirement-level的enterprise模式记录为L6模块契约、L7集成联动；现已按上述数据流拆解并获得用户确认，不再保留已被图像要求替代的仅文本建议。
+
+## Windows x64 本地 LLM（2027-01-01）
+
+控制端沿用服务器本地 LLM 开关。Linux 和 Windows x64 可用，Android 内嵌服务保持原策略。Windows 只构建 Qwen 图文执行器，静态编入固定版本 MNN 的分词器，使用系统 WIC 解码图片、从模型读取旋转位置参数。Vulkan 文本和视觉路径优先选择支持计算的 NVIDIA，再选择其他独显、核显；不使用软件设备。显示实际设备、设备本地堆容量和后端，分开报告平台、运行资源及加载错误。保留网关按需加载和关闭释放机制。

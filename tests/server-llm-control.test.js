@@ -18,7 +18,7 @@ test('旧执行器晚到ready在关闭和重新启用后均不能覆盖新代次
     const start = source.indexOf('function startDesktopLlmExecutor()');
     const end = source.indexOf("const { createServerLlmConfig }", start);
     const emitters = [], received = []; let enabled = true;
-    const context = { ANDROID_NODE_POLICY: { enabled: false }, config: { get: () => enabled },
+    const context = { desktopLlmSupported: true, serverLlmConfig: { snapshot: () => ({}) }, config: { get: () => enabled },
         llmModelManifestService: { getModelDirectory: () => '/model' }, DESKTOP_GPU_MODEL_ID: 'm', LOCAL_GPU_ID: 'server-gpu',
         DesktopLlmExecutor: class { constructor(value) { emitters.push(value.emit); } start() { return Promise.resolve(); } },
         llmGatewayService: { handleDisplayMessage: (_, value) => received.push(value) },
@@ -87,4 +87,34 @@ test('控制页权威配置、错误回退与断线禁用，不把离线点击�
     ui.apply({ supported: true, enabled: false, error: '保存失败' }); assert.equal(input.checked, false); assert.equal(input.disabled, false);
     context.window.WebSocketManager.ws.readyState = 3; input.checked = true; input.onchange();
     assert.equal(input.checked, false); assert.equal(input.disabled, true); assert.equal(sent.length, 1);
+});
+
+test('桌面 LLM 只允许 Linux/Windows x64，移动内嵌及旧配置不绕过限制', () => {
+    const { supportsDesktopLlm } = require('../src/apps/server/modules/config/server-llm-config');
+    for (const platform of ['win32', 'linux']) {
+        assert.equal(supportsDesktopLlm({ platform, arch: 'x64' }, false), true);
+        assert.equal(supportsDesktopLlm({ platform, arch: 'arm64' }, false), false);
+        assert.equal(supportsDesktopLlm({ platform, arch: 'x64' }, true), false);
+    }
+    assert.equal(supportsDesktopLlm({ platform: 'darwin', arch: 'x64' }, false), false);
+    assert.equal(createServerLlmConfig({ supported: false, config: { get: () => true } }).snapshot().enabled, false);
+});
+
+test('本机 LLM 重连显示型号、内存、后端或加载错误，关闭后清空', () => {
+    const router = new LlmRouter();
+    let enabled = true;
+    const service = createServerLlmConfig({ config: { get: () => enabled }, getStatus: () => router.getDisplayStatus('server-gpu') });
+    const context = { window: {} };
+    vm.runInNewContext(fs.readFileSync('src/apps/web-mediacenter/ui/public/js/server-llm-settings.js', 'utf8'), context);
+    const describe = () => context.window.ServerLlmSettings.describe(service.snapshot());
+    router.updateDisplayStatus('server-gpu', { supported: true, ready: true, device: 'NVIDIA RTX', localMemoryMiB: 8192, backend: 'vulkan' });
+    assert.match(describe(), /NVIDIA RTX.*8192 MiB.*vulkan/);
+    router.updateDisplayStatus('server-gpu', { supported: true, ready: false, error: '驱动不可用' });
+    assert.match(describe(), /驱动不可用/);
+    router.unregisterDisplay('server-gpu');
+    assert.match(describe(), /按需加载/);
+    assert.equal(service.snapshot().device, undefined);
+    enabled = false;
+    assert.equal(service.snapshot().device, undefined);
+    assert.match(describe(), /已关闭/);
 });

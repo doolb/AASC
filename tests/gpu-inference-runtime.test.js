@@ -213,3 +213,29 @@ test('桌面 GPU 执行器输出 token 预算对齐 Android 端（默认 4096，
         executor.destroy();
     }
 });
+
+test('Windows x64 只加载经过清单校验的 LLM exe，不需要 Linux 共享库', t => {
+    const root = path.resolve('tmp/ai');
+    fs.mkdirSync(root, { recursive: true });
+    const directory = fs.mkdtempSync(path.join(root, 'win-llm-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const platform = 'win32-x64';
+    const verify = () => verifyRuntime(directory, 'llm', platform);
+    assert.throws(verify, /缺少 Windows/);
+    const name = 'bin/aasc-llm-worker.exe';
+    const exe = path.join(directory, name);
+    fs.mkdirSync(path.dirname(exe));
+    fs.writeFileSync(exe, 'MZ');
+    const files = [{ name, size: 2, sha256: crypto.createHash('sha256').update('MZ').digest('hex') }];
+    const save = () => fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({ schemaVersion: 1, platform, files }));
+    save();
+    assert.equal(verify(), exe);
+    assert.throws(() => verifyRuntime(directory, 'asr', platform), /仅支持/);
+    files.push({ name: '../outside' });
+    save();
+    assert.throws(verify, /路径无效/);
+    files.pop();
+    save();
+    fs.writeFileSync(exe, 'XX');
+    assert.throws(verify, /校验失败/);
+});

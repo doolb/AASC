@@ -1,3 +1,4 @@
+#include "qwen-device.h"
 #include "qwen35_vit_vk.h"
 #include "qwen35_loader.h"
 #include "vit_shaders_spv.h"
@@ -199,21 +200,10 @@ bool Qwen35VitVkRuntime::init(const Qwen35VitModel& model, int max_patches, int 
     if (dev_count == 0) return false;
     std::vector<VkPhysicalDevice> devs(dev_count);
     vkEnumeratePhysicalDevices(inst_, &dev_count, devs.data());
-    // 跳过软件 Vulkan（llvmpipe/lavapipe），优先硬件集成/独立 GPU
-    phys_ = VK_NULL_HANDLE;
+    phys_ = qwen_device::select(devs);
+    if (!phys_) return false;
     VkPhysicalDeviceProperties props{};
-    for (auto candidate : devs) {
-        VkPhysicalDeviceProperties p{};
-        vkGetPhysicalDeviceProperties(candidate, &p);
-        if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
-        phys_ = candidate;
-        props = p;
-        if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-            p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
-            break;
-        }
-    }
-    if (phys_ == VK_NULL_HANDLE) return false;
+    vkGetPhysicalDeviceProperties(phys_, &props);
     device_name_ = props.deviceName;
 
     uint32_t qcount = 0;

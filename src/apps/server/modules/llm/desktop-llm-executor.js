@@ -33,7 +33,7 @@ class DesktopLlmExecutor {
             supported: true, ready: status.ready, selectedModelId: MODEL_ID, loadedModelId: status.ready ? MODEL_ID : null,
             connected: !this.client.destroyed,
             state: status.ready ? 'ready' : 'not_ready', error: status.error, engine: 'qwen-vulkan+vision-vulkan',
-            backend: status.backend, device: status.device,
+            backend: status.backend, device: status.device, localMemoryMiB: status.localMemoryMiB,
             activeRequests: status.activeRequests, queueDepth: status.queueDepth
             } });
         });
@@ -74,7 +74,8 @@ class DesktopLlmExecutor {
                     if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('图片大小无效');
                     const file = path.join(directory, `${imageCount}.${match[1].split('/')[1]}`);
                     await fs.promises.writeFile(file, bytes);
-                    parts.push(`<img>${file}</img>`);
+                    // Windows 路径在模板展开后仍需保持完整，统一使用正斜杠。
+                    parts.push(`<img>${file.split(path.sep).join('/')}</img>`);
                 }
                 return parts.join('\n');
             };

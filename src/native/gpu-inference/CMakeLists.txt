@@ -4,6 +4,10 @@ set(CMAKE_CXX_STANDARD 17)
 get_filename_component(AASC_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 set(VOICE_SOURCE "${AASC_ROOT}/3rd/tts-server/android-asr/vk_onnx")
 set(GPU_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated" CACHE PATH "Validated embedded shaders")
+if(WIN32)
+    include(windows-llm.cmake)
+    return()
+endif()
 set(VOICE_SOURCES
     "${VOICE_SOURCE}/onnx_loader.cpp" "${VOICE_SOURCE}/fbank.cpp"
     "${VOICE_SOURCE}/vk_runtime.cpp" "${VOICE_SOURCE}/vk_gfx_runtime.cpp" "${VOICE_SOURCE}/gles_runtime.cpp"

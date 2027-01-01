@@ -21,6 +21,7 @@ public:
     int forward(const std::vector<int>& token_ids, int start_pos, std::vector<float>* out_logits = nullptr,
                 const float* embeddings = nullptr, const float* angles = nullptr, const float* deepstack = nullptr);
 
+    VkDeviceSize local_bytes() const { return local_bytes_; }
     const char* device_name() const { return device_name_; }
     const char* kernel_name() const { return kernel_name_; }
     // 直接只读访问最近一次 forward 产出的 248320 维 logits（host-visible 零拷贝）
@@ -85,6 +86,7 @@ private:
     VkCommandBuffer cmd_buf_ = VK_NULL_HANDLE;
     VkFence fence_ = VK_NULL_HANDLE;
     VkDescriptorPool desc_pool_ = VK_NULL_HANDLE;
+    VkDeviceSize local_bytes_ = 0;
     char device_name_[256] = {};
     char kernel_name_[64] = "v3-uvec4";
 

@@ -39,3 +39,7 @@
   - 精度验证（vs CPU FP32）：骁龙 835 Vulkan Compute `logit cos = 0.999990 ~ 0.999998`（6/6 精确匹配）、OpenGL MRT4-FP16 `logit cos = 0.999861 ~ 0.999967`（6/6 精确匹配）；Intel HD 610 双后端均 6/6 精确匹配。
   - 64 Prefill + 32 Decode 实测：骁龙 835 上 Vulkan Compute (`uvec4`) 达 Prefill `8.55 tok/s` / Decode `6.61 tok/s`（`151.2 ms/tok`，VmHWM `1016.9 MB`），OpenGL MRT4-FP16（Split-K=8 + `mediump`）达 Prefill `13.53 tok/s` / Decode `4.08~4.15 tok/s`（`241.2 ms/tok`，VmHWM `1123.5 MB`）；本机 Linux Intel HD 610 上 Vulkan Compute 最高达 Prefill `22.88 tok/s` / Decode `15.11 tok/s`（较 Celeron 3865U CPU 提速 13.7×）。
   - 同步补测 835 MNN CPU 核数扩展：`big1`（1 大核 `14.78 / 4.62 tok/s`）-> `big2`（2 大核 `29.68~30.19 / 10.02~11.10 tok/s`，Prefill 2.01× / Decode 2.17×）-> `big4`（4 大核 `48.81 / 10.88 tok/s`，Prefill +64.5% 但 Decode 因 403 MB/token 权重带宽墙仅 +8.6%），确认 `2 大核` 为 835 甜点档，且自研 Vulkan Compute Decode（`6.61 tok/s`）快于单大核 +43%。
+
+### Qwen Vulkan
+
+- ✅ [2027-01-01] qwen-device.h、qwen-weights.h 统一图文选卡及跨平台只读映射。Windows x64 交叉构建、Linux 原生构建及模拟多卡排序通过，未重打测试 APK。

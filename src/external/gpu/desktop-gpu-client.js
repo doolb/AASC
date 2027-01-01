@@ -13,9 +13,9 @@ class DesktopGpuClient extends EventEmitter {
         this.kind = kind;
         this.init = init;
         const root = process.env.AASC_CODE_ROOT || path.resolve(__dirname, '../../..');
-        const packaged = path.join(root, 'src/native/gpu-inference/runtime', `${process.platform}-${process.arch}`, 'bin', `aasc-${kind}-worker`);
-        this.executable = executable || packaged;
-        this.runtimeDirectory = executable ? null : path.dirname(path.dirname(packaged));
+        // 平台可执行文件名以运行清单校验结果为准，显式路径仅用于测试或开发构建。
+        this.executable = executable;
+        this.runtimeDirectory = executable ? null : path.join(root, 'src/native/gpu-inference/runtime', `${process.platform}-${process.arch}`);
         this.maxQueueLength = maxQueueLength;
         this.timeoutMs = timeoutMs;
         this.spawnProcess = spawnProcess;
@@ -37,13 +37,14 @@ class DesktopGpuClient extends EventEmitter {
         if (this.isReady()) return this.status;
         if (this.starting) return this.starting;
         if (this.runtimeDirectory) {
-            try { verifyRuntime(this.runtimeDirectory, this.kind); }
+            try { this.executable = verifyRuntime(this.runtimeDirectory, this.kind); }
             catch (error) { this.setStatus({ ready: false, error: error.message }); throw error; }
         }
         const starting = new Promise((resolve, reject) => {
             let ready = false;
             let stderr = '';
             const child = this.spawnProcess(this.executable, [], {
+                windowsHide: true,
                 stdio: ['pipe', 'pipe', 'pipe'],
                 env: { ...process.env, EGL_PLATFORM: process.env.EGL_PLATFORM || 'surfaceless' }
             });
@@ -62,7 +63,12 @@ class DesktopGpuClient extends EventEmitter {
             const abortStart = error => fail(error);
             this.abortStart = abortStart;
             child.on('error', error => fail(new Error(`GPU 程序启动失败: ${error.message}`)));
-            child.on('exit', (code, signal) => fail(new Error(`GPU 程序退出(${signal || code}): ${stderr.slice(-1500)}`)));
+            child.on('exit', (code, signal) => {
+                // STATUS_DLL_NOT_FOUND 可由驱动缺少 Vulkan 加载器引起，进程进入 main 前没有 stderr。
+                if (process.platform === 'win32' && (code >>> 0) === 0xc0000135)
+                    return fail(new Error('GPU 程序缺少 DLL，请检查显卡驱动与 vulkan-1.dll'));
+                fail(new Error(`GPU 程序退出(${signal || code}): ${stderr.slice(-1500)}`));
+            });
             child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-8192); });
             child.stdin.on('error', error => fail(error));
             const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -79,7 +85,8 @@ class DesktopGpuClient extends EventEmitter {
                         ready = true;
                         if (this.abortStart === abortStart) this.abortStart = null;
                         clearTimeout(timer);
-                        this.setStatus({ ready: true, error: null, backend: event.backend, device: event.device });
+                        this.setStatus({ ready: true, error: null, backend: event.backend, device: event.device,
+                            localMemoryMiB: event.localMemoryMiB });
                         resolve(this.status);
                         this.drain();
                         return;

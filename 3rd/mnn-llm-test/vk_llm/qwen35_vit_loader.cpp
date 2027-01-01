@@ -4,11 +4,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
+#include "qwen-weights.h"
 #include <fstream>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
+
 
 namespace {
 
@@ -81,15 +79,9 @@ Qwen35VitModel::~Qwen35VitModel() {
 }
 
 void Qwen35VitModel::unload() {
-    if (weight_base && weight_base != MAP_FAILED) {
-        munmap(const_cast<uint8_t*>(weight_base), weight_size);
-    }
+    qwen_weights::release(weight_base, weight_size);
     weight_base = nullptr;
     weight_size = 0;
-    if (weight_fd >= 0) {
-        close(weight_fd);
-        weight_fd = -1;
-    }
 }
 
 bool Qwen35VitModel::load(const std::string& model_dir) {
@@ -109,23 +101,8 @@ bool Qwen35VitModel::load(const std::string& model_dir) {
         return false;
     }
 
-    weight_fd = open(w_path.c_str(), O_RDONLY);
-    if (weight_fd < 0) {
-        fprintf(stderr, "[vit_loader] cannot open %s\n", w_path.c_str());
-        return false;
-    }
-    struct stat st{};
-    if (fstat(weight_fd, &st) != 0 || st.st_size <= 0) {
-        unload();
-        return false;
-    }
-    weight_size = static_cast<size_t>(st.st_size);
-    void* mapped = mmap(nullptr, weight_size, PROT_READ, MAP_PRIVATE, weight_fd, 0);
-    if (mapped == MAP_FAILED) {
-        unload();
-        return false;
-    }
-    weight_base = static_cast<const uint8_t*>(mapped);
+    weight_base = qwen_weights::map(w_path, weight_size);
+    if (!weight_base) { fprintf(stderr, "Cannot map %s\n", w_path.c_str()); return false; }
 
     std::vector<const MNN::Op*> convs;
     std::vector<const MNN::Op*> lns;

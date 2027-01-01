@@ -132,7 +132,6 @@ public:
     float rope_inv_freq[FA_ROPE_DIM / 2];
 
 private:
-    int fd_ = -1;
     uint8_t* mapped_ = nullptr;
     size_t mapped_size_ = 0;
     // MNN 3.6.1 拆分 q_proj/q_gate_proj 交错合并后的本地只读权重存储

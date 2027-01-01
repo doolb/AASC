@@ -12,7 +12,7 @@ test('原图网格保持方向并受预算约束，多模态位置按最长边�
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aasc-vision-layout-'));
     try {
         const source = path.join(directory, 'layout.cpp');
-        const binary = path.join(directory, 'layout');
+        const binary = path.join(directory, process.platform === 'win32' ? 'layout.exe' : 'layout');
         fs.writeFileSync(source, `#include "vision-layout.h"
 #include <cassert>
 int main() {

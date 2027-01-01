@@ -1,10 +1,22 @@
 # 正式GPU推理
 
-桌面当前支持Linux x64硬件GPU：ASR/声纹默认Vulkan Compute，Qwen3.5支持GPU文本和图片，沿用原Chat/Responses接口及llm-server任务。无有效GPU、运行库或模型时报告该能力不可用，不回退CPU。显式选择Android目标仍经原路由。
+Linux x64 支持硬件 GPU，ASR/声纹默认Vulkan Compute，Qwen3.5支持GPU文本和图片，沿用原Chat/Responses接口及llm-server任务。无有效GPU、运行库或模型时报告该能力不可用，不回退CPU。显式选择Android目标仍经原路由。
 
-桌面 LLM 原图支持 PNG、JPEG 和 WebP 的 Base64 data URL，每次最多4张、每张最多6 MiB。WebP 依赖系统 `libwebp.so.7`，缺少时返回明确错误；图像会按比例缩放并限制视觉 token 数。Page Assist 使用 OpenAI 兼容接口并关闭“从图片中提取文字（OCR）”时，图片本身进入模型；实际识别质量取决于模型。图像推理可能需要数十秒。
+桌面 LLM 原图支持 PNG、JPEG 和 WebP 的 Base64 data URL，每次最多4张、每张最多6 MiB。Linux WebP 依赖系统 `libwebp.so.7`，缺少时返回明确错误；图像会按比例缩放并限制视觉 token 数。Page Assist 使用 OpenAI 兼容接口并关闭“从图片中提取文字（OCR）”时，图片本身进入模型；实际识别质量取决于模型。图像推理可能需要数十秒。
 
 控制端设备列表中打开具体Android设备的能力设置，可单独启停“本机语音GPU”，并为ASR和声纹分别选择OpenGL MRT4-FP16（默认）或Vulkan MRT4-FP16、防卡顿默认关闭。配置按设备稳定ID经AASC持久化、广播控制端并只下发目标设备，重连补发独立快照；状态显示实际后端和错误。旧APK须更新至支持protocolVersion=2的版本。移动LLM继续CPU图文推理，原核数和亲和性设置保留。
+
+## Windows x64 服务器本地 LLM
+
+使用 x64 Node、支持 Vulkan 1.1 计算的显卡与驱动。无需 CUDA。该入口只提供 Qwen3.5 文本和图像推理。Windows 通过 WIC 解码图片，WebP 需要系统提供对应解码器。
+
+1. 部署与服务代码配套的 `src/native/gpu-inference/runtime/win32-x64/`，保留 `manifest.json` 和 `bin/aasc-llm-worker.exe` 的相对路径。源码检出不含编译产物。
+2. 如需从源码构建，安装 Git、CMake 3.22+、Ninja、MinGW-w64 x64 g++ 及 Vulkan SDK，确保 `glslangValidator` 和 `spirv-val` 在 PATH。Windows 运行 `npm run prepare:gpu-inference`。Linux 出包机具备 Vulkan 开发头文件、着色器工具、x86_64-w64-mingw32-g++ 和 dlltool 时可运行 `npm run prepare:gpu-inference -- --windows` 交叉构建。首次构建需要获取固定版本 MNN 源码。
+3. 确认模型目录 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn` 已备齐文本、图像、分词器和配置文件，包含 `llm.mnn.json`。有对应模型清单时可执行 `npm run download:llm-model -- --id qwen3.5-0.8b-claude-opus-distilled-mnn`。
+4. 启动更新后的服务端并刷新控制页，在“设置 → 服务端”启用服务器本地 LLM，启动 llm-server 网关任务。就绪后查看显卡、设备本地内存和推理后端。内存值是 Vulkan 设备本地堆总容量，核显可能共享系统内存。
+5. NVIDIA 验收可在停止其他本机推理任务后运行 `npm run test:gpu-inference:host -- --llm-only --expect-nvidia`，检查 `build/gpu-inference-host-results.json`。其他显卡去掉 `--expect-nvidia`。
+
+优先选择有计算队列的 NVIDIA，再选其他独显、核显。同类设备优先本地内存较大的设备。已选设备初始化失败时报告错误，不自动切换到另一张卡。Windows 暂不包含 Linux 音频和独立视觉执行器。
 
 ## APK、网页与模型存放位置
 

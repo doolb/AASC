@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## Windows x64 本地 LLM（2027-01-01）
+
+`npm run test:server-llm-control` 8/8、`npm run test:gpu-inference` 30/30。Linux 上交叉编译的 EXE 在 Wine 下通过 Intel HD 610 完成中文问答、中文文件名 PNG 识别。真实 Windows NVIDIA 需按 [GPU 使用说明](usage/gpu-inference.md) 验收。温度 0 时新旧版均有算术回答错误，见 [任务记录](task/2027-01-01_Windows服务端本地LLM.md)。
+
 ## Android 动画 WebP VP8 硬解（2026-12-11）
 
 `TMPDIR=/dev/shm node --test tests/display-playlist-image-preload.test.js tests/display-webp-vp8.test.js tests/playlist-app-service.test.js` 22 项通过；覆盖 VP8 帧无重编码、局部帧和无损拒绝、浏览器能力判定、解码出错回退及切换垫帧。SM-N9500 的 WebView 实际播放中日志确认 `OMX.qcom.video.decoder.vp8`，5 秒窗口 `totalVideoFrames` 增加 303、`droppedVideoFrames` 增加 64；该样本约 61 fps，仍有丢帧。色度逐帧比对、其他机型和功耗未验证。源文件未转换，服务包待更新。

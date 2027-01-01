@@ -54,3 +54,7 @@ HTTP库添加/编辑表单增加可选rootPath，仅对应媒体库所属目标�
 验收：开关专项6/6、搜索/浏览器/路由/实际私有updatedb专项12/12、兼容回归85/85、真实LLM服务5/5通过。当前本机开关已通过权威消息保存false，mnt库通过原配置CRUD保存rootPath=/srv/http，完整独立索引建成；重启仍可查询，WAV代理Range206及RIFF头正确。同一关键词三次完整HTTP查询约109/21/20ms，属于单样本观测，不代表所有查询的性能。
 
 Apache和系统索引配置保持原样，用户媒体与模型未修改。Offline servicePackage/minApk/dependenciesPackage保持既有待出包true，其他状态保持false；未生成新的APK或签名发布包。
+
+## Windows 桌面服务（2027-01-01）
+
+本机开关支持非 Android 的 Windows x64 与 Linux x64。开关只决定是否允许网关加载。控制端从同一个 serverLlmConfig 快照展示本机实际设备、Vulkan 本地堆容量、后端、加载错误与释放后的待命状态。选卡和部署见 desktop-gpu-inference。

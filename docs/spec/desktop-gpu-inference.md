@@ -524,3 +524,20 @@ JVM并发用例 → 持有两个引擎监视器时仍能及时读取状态，不
 旧CPU状态协议查询ASR metadata → policy/preferBig也通过volatile发布
 currentPolicy/runtimeSnapshot → 不等待GPU推理锁；旧协议不能让GPU模式下的页面状态查询阻塞
 ```
+
+## Windows x64 Qwen 图文推理
+
+```text
+prepare(win32-x64):
+  校验固定 MNN revision，生成并验证 LLM/ViT 着色器
+  编译分词器、权重映射、WIC、Vulkan 为 aasc-llm-worker.exe
+  写入 runtime/win32-x64/bin 和包含尺寸、SHA256 的平台清单
+start:
+  校验本平台精确文件名和摘要，Windows 启动 exe，Linux 保留原 so
+  映射两份权重，读取 llm.mnn 中旋转频率与 Gather 索引
+  对文本与视觉分别调用同一选卡函数
+    忽略无计算队列、版本不足、非独显/核显的设备
+    按 NVIDIA、独显、本地堆容量降序，平分时保留首个
+  Windows 图片由 WIC 解码为 RGBA，执行 ViT 与文本 Vulkan
+  ready 返回设备、设备本地堆容量、backend；失败沿用状态通道
+```

@@ -8,7 +8,9 @@ const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../..');
 const voiceSource = path.join(root, '3rd/tts-server/android-asr/vk_onnx');
-const output = path.join(root, 'build/desktop-gpu');
+const windows = process.platform === 'win32' || process.argv.includes('--windows');
+const platform = windows ? 'win32-x64' : `${process.platform}-${process.arch}`;
+const output = path.join(root, windows ? 'build/desktop-gpu-win32' : 'build/desktop-gpu');
 const mnnRevision = 'd407447ed56c4121a11ccbd266dc184ca1ead0c2';
 
 async function writeChanged(file, content) {
@@ -26,18 +28,18 @@ async function atomicCopy(source, destination, executable = false) {
     } finally { await fs.promises.rm(temporary, { force: true }); }
 }
 
-function run(file, args) {
+function run(file, args, temp) {
     return new Promise((resolve, reject) => {
-        const temporary = path.join(root, 'tmp/gpu-build');
+        const temporary = temp || path.join(root, 'tmp/gpu-build');
         fs.mkdirSync(temporary, { recursive: true });
-        const child = spawn(file, args, { cwd: root, stdio: 'inherit', env: { ...process.env, TMPDIR: temporary } });
+        const child = spawn(file, args, { cwd: root, stdio: 'inherit', env: { ...process.env, TMPDIR: temporary, ...(temp ? { TMP: temp, TEMP: temp } : {}) } });
         child.once('error', reject);
         child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${file} 失败(${code})`)));
     });
 }
 
 // 所有着色器由受版本控制源码重新编译，正式APK和Linux构建共用生成目录。
-async function generateShaders(target) {
+async function generateShaders(target, llmOnly = false) {
     await fs.promises.mkdir(target, { recursive: true });
     const groups = {
         shaders_spv: ['embed_pe', 'layernorm', 'quantize_row', 'qlinear', 'qlinear_fp16', 'qlinear_int8',
@@ -53,6 +55,7 @@ async function generateShaders(target) {
             'onnx_conv_transpose_nc4hw4_f16', 'onnx_elem_pool_resize_nc4hw4_f16']
     };
     for (const [header, names] of Object.entries(groups)) {
+        if (llmOnly && !/^(llm|vit)_/.test(header)) continue;
         let content = '#pragma once\n#include <cstdint>\n';
         for (const name of names) {
             const file = name === 'gfx_fullscreen_vert' ? 'gfx_fullscreen.vert' : `${name}.${name.startsWith('gfx_') ? 'frag' : 'comp'}`;
@@ -66,6 +69,7 @@ async function generateShaders(target) {
         }
         await writeChanged(path.join(target, `${header}.h`), content);
     }
+    if (llmOnly) return;
     const source = await fs.promises.readFile(path.join(voiceSource, 'vp_gles_shaders.h'), 'utf8');
     let header = '#pragma once\n#include <cstdint>\n';
     for (const [name, original] of [['linear', 'VP_CONV1X1_MRT4_FP16_FS'], ['conv', 'VP_CONV3X3_MRT4_FP16_FS'], ['pool', 'VP_STATS_POOL_FS']]) {
@@ -92,9 +96,45 @@ async function generateShaders(target) {
     await writeChanged(path.join(target, 'vp_mrt_spv.h'), header);
 }
 
+async function prepareWindows(generated) {
+    const tempRoot = path.join(root, 'tmp/ai');
+    await fs.promises.mkdir(tempRoot, { recursive: true });
+    const temp = await fs.promises.mkdtemp(path.join(tempRoot, 'windows-llm-'));
+    try {
+        return await buildWindows(generated, temp);
+    } finally {
+        await fs.promises.rm(temp, { recursive: true, force: true });
+    }
+}
+
+async function buildWindows(generated, temp) {
+    const args = ['-S', path.join(root, 'src/native/gpu-inference'), '-B', output, '-G', 'Ninja',
+        '-DCMAKE_BUILD_TYPE=Release', `-DGPU_GENERATED=${generated}`, `-DMNN_REVISION=${mnnRevision}`];
+    if (process.platform === 'win32') {
+        if (process.arch !== 'x64') throw new Error('Windows 本机 LLM 要求 x64');
+        args.push('-DCMAKE_CXX_COMPILER=g++');
+    } else {
+        args.push('-DCMAKE_SYSTEM_NAME=Windows', '-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++',
+            '-DCMAKE_DLLTOOL=x86_64-w64-mingw32-dlltool');
+    }
+    await run('cmake', args, temp);
+    await run('cmake', ['--build', output, '--parallel', '2'], temp);
+    const runtime = path.join(root, 'src/native/gpu-inference/runtime', platform);
+    const name = 'bin/aasc-llm-worker.exe';
+    await fs.promises.mkdir(path.join(runtime, 'bin'), { recursive: true });
+    await atomicCopy(path.join(output, name), path.join(runtime, name), true);
+    const content = await fs.promises.readFile(path.join(runtime, name));
+    const files = [{ name, size: content.length, sha256: crypto.createHash('sha256').update(content).digest('hex') }];
+    const manifest = path.join(output, 'manifest.json');
+    await fs.promises.writeFile(manifest, JSON.stringify({ schemaVersion: 1, platform, mnnRevision, files }, null, 2));
+    await atomicCopy(manifest, path.join(runtime, 'manifest.json'));
+    return output;
+}
+
 async function prepare({ shadersOnly = false, audioOnly = false } = {}) {
     const generated = path.join(output, 'generated');
-    await generateShaders(generated);
+    if (windows && audioOnly) throw new Error('Windows 仅支持构建 LLM');
+    await generateShaders(generated, windows && !shadersOnly);
     if (shadersOnly) return generated;
     let mnnLibrary = '';
     if (!audioOnly) {
@@ -106,6 +146,7 @@ async function prepare({ shadersOnly = false, audioOnly = false } = {}) {
         }
         if (execFileSync('git', ['-C', mnnSource, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== mnnRevision)
             throw new Error('MNN源码revision与正式GPU固定版本不符');
+        if (windows) return prepareWindows(generated);
         const build = path.join(root, 'build/mnn-desktop-gpu-gcc14');
         mnnLibrary = path.join(build, 'libMNN.so');
         const args = ['-S', mnnSource, '-B', build, '-DMNN_BUILD_LLM=ON', '-DMNN_BUILD_LLM_OMNI=ON',

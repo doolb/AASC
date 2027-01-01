@@ -1,9 +1,21 @@
 'use strict';
 
+function supportsDesktopLlm({ platform, arch }, android) {
+    return !android && arch === 'x64' && ['linux', 'win32'].includes(platform);
+}
+
 // 对应docs/spec/server-llm-media-search.md：保存成功后发布权威值。
 function createServerLlmConfig({ config, isControl, broadcast, changed, getStatus, supported = true }) {
-    const snapshot = (extra = {}) => ({ type: 'serverLlmConfig', enabled: config.get('llm.desktopGpuEnabled', false) === true,
-        supported, state: config.get('llm.desktopGpuEnabled', false) === true ? getStatus?.()?.state || 'not_ready' : 'disabled', ...extra });
+    const snapshot = (extra = {}) => {
+        const enabled = supported && config.get('llm.desktopGpuEnabled', false) === true;
+        // 网关释放时路由器保留最后一次设备信息，断开后不再显示为就绪。
+        const current = enabled ? getStatus?.() : null;
+        const status = current?.connected === false ? null : current;
+        return { type: 'serverLlmConfig', supported, enabled,
+            state: enabled ? status?.state || 'not_ready' : 'disabled',
+            device: status?.device, backend: status?.backend, localMemoryMiB: status?.localMemoryMiB,
+            loadError: status?.error || undefined, ...extra };
+    };
     return {
         snapshot,
         async handle(data, ws) {
@@ -21,4 +33,4 @@ function createServerLlmConfig({ config, isControl, broadcast, changed, getStatu
         }
     };
 }
-module.exports = { createServerLlmConfig };
+module.exports = { createServerLlmConfig, supportsDesktopLlm };

@@ -5,12 +5,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
+#include "qwen-weights.h"
 #include <fstream>
 #include <memory>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
+
 
 namespace {
 
@@ -243,15 +241,9 @@ Qwen35Model::~Qwen35Model() { close(); }
 void Qwen35Model::close() {
     fused_qg_storage_.clear();
     fused_qg_storage_.shrink_to_fit();
-    if (mapped_ && mapped_ != MAP_FAILED) {
-        munmap(mapped_, mapped_size_);
-    }
+    qwen_weights::release(mapped_, mapped_size_);
     mapped_ = nullptr;
     mapped_size_ = 0;
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
-    }
 }
 
 bool Qwen35Model::load(const std::string& model_dir) {
@@ -259,13 +251,8 @@ bool Qwen35Model::load(const std::string& model_dir) {
     std::string weight_path = model_dir + "/llm.mnn.weight";
     std::string json_path = model_dir + "/llm.mnn.json";
 
-    fd_ = ::open(weight_path.c_str(), O_RDONLY);
-    if (fd_ < 0) { fprintf(stderr, "Cannot open %s\n", weight_path.c_str()); return false; }
-    struct stat st{};
-    if (fstat(fd_, &st) != 0) { close(); return false; }
-    mapped_size_ = static_cast<size_t>(st.st_size);
-    mapped_ = static_cast<uint8_t*>(mmap(nullptr, mapped_size_, PROT_READ, MAP_PRIVATE, fd_, 0));
-    if (mapped_ == MAP_FAILED) { mapped_ = nullptr; close(); return false; }
+    mapped_ = qwen_weights::map(weight_path, mapped_size_);
+    if (!mapped_) { fprintf(stderr, "Cannot map %s\n", weight_path.c_str()); return false; }
 
     // Read llm.mnn.json
     std::ifstream jf(json_path, std::ios::binary);

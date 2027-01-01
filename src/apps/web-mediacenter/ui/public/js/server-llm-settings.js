@@ -16,8 +16,16 @@ window.ServerLlmSettings = {
             catch { this.disconnect(); }
         };
         const status = document.getElementById('serverLlmConfigStatus');
-        if (status) status.textContent = value.error || (value.supported ? (value.enabled ? '已启用，随LLM网关按需加载' : '已关闭本机LLM') : '此服务端不支持本机GPU LLM');
+        if (status) status.textContent = value.error || this.describe(value);
         if (value.error) window.showToast?.(value.error, 'error');
+    },
+    describe(value) {
+        if (!value.supported) return '本机 GPU LLM 需要 Windows x64 或 Linux x64 桌面服务端';
+        if (!value.enabled) return '已关闭本机LLM';
+        if (value.loadError) return `加载失败 · ${value.loadError}`;
+        if (value.state !== 'ready') return '已启用，随LLM网关按需加载';
+        const memory = value.localMemoryMiB ? `设备本地内存 ${value.localMemoryMiB} MiB` : '';
+        return ['已就绪', value.device, memory, value.backend].filter(Boolean).join(' · ');
     },
     disconnect() {
         const input = document.getElementById('serverLlmEnabledCheck');

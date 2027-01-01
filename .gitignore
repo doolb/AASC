@@ -107,6 +107,7 @@ doubao-signatures.json.*.tmp
 # 正式GPU构建输出与平台运行资源（源码和模型输入继续跟踪）
 /build/*.log
 build/desktop-gpu/
+build/desktop-gpu-win32/
 build/mnn-desktop-gpu/
 build/mnn-desktop-gpu-gcc14/
 src/native/gpu-inference/runtime/

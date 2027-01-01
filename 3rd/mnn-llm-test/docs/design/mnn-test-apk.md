@@ -53,3 +53,7 @@ Gradle以明确白名单复用主工程MnnLlmEngine.kt、CpuCluster.kt、CpuAffi
 ## 正式GPU图文集成的共享边界（2026-12-03）
 
 主工程复用vk_llm语言内核，forward可选接收外部embedding与模型位置角度；位置数据附加到既有norm缓冲，保持旧Adreno的SSBO数量限制。当前固定Qwen3.5无deepstack，可选注入能力默认关闭；原CLI调用不传扩展参数，文本基准保持。独立APK设置AASC_BUILD_GPU_AUDIO=OFF，不引入正式语音着色器依赖；共享JNI显式固定语言和视觉CPU并新增实际配置只读查询。正式GPU视觉模块及网关属于主工程，独立测试APK仍使用原CPU图文路径。
+
+## Qwen 桌面复用（2027-01-01）
+
+文本和 ViT 共享只读权重映射及硬件选卡规则，兼容 Windows x64、Linux 及原有 POSIX 路径。优先 NVIDIA，单核显设备仍可使用其 Vulkan 计算队列。Windows 部署由主工程负责。

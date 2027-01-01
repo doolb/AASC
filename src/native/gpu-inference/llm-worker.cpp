@@ -4,7 +4,13 @@
 #include "qwen35_vk.h"
 #include "tokenizer/tokenizer.hpp"
 #include <nlohmann/json.hpp>
+#ifdef _WIN32
+#include <filesystem>
+#include <io.h>
+#include <fcntl.h>
+#else
 #include <unistd.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -108,7 +114,7 @@ static std::string resolveTokenizerPath(const std::string& directory, const std:
     candidates.push_back(directory + "/tokenizer.txt");
     candidates.push_back(directory + "/tokenizer.mtok");
     for (const auto& candidate : candidates) {
-        if (access(candidate.c_str(), R_OK) == 0) return candidate;
+        if (std::ifstream(candidate).good()) return candidate;
     }
     return directory + "/tokenizer.txt";
 }
@@ -238,12 +244,26 @@ static bool detectRepetitionLoop(const std::vector<int>& history) {
 }
 
 int main() {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    protocol = _fdopen(_dup(_fileno(stdout)), "wb");
+    _dup2(_fileno(stderr), _fileno(stdout));
+#else
     protocol = fdopen(dup(STDOUT_FILENO), "w"); dup2(STDERR_FILENO, STDOUT_FILENO);
+#endif
+    if (!protocol) return 1;
     std::string line;
     try {
         if (!std::getline(std::cin, line)) return 1;
         const auto init = json::parse(line);
+#ifdef _WIN32
+        // 工作目录仅在独立 worker 中修改，避免窄字符分词器打开中文绝对路径。
+        const auto path = std::filesystem::u8path(init.at("configPath").get<std::string>());
+        std::filesystem::current_path(path.parent_path());
+        const std::string configPath = "./config.json";
+#else
         const std::string configPath = init.at("configPath");
+#endif
         const std::string directory = configPath.substr(0, configPath.find_last_of('/'));
         Qwen35Model model;
         if (!model.load(directory)) throw std::runtime_error("Qwen GPU模型解析失败");
@@ -257,7 +277,7 @@ int main() {
         aasc_gpu::VisionEncoder vision; vision.load(directory);
         const SamplerConfig baseSampler = loadSamplerConfig(configPath);
         std::mt19937 rng(std::random_device{}());
-        send({{"type", "ready"}, {"device", gpu.device_name()}, {"backend", "qwen-vulkan+vision-vulkan"}, {"kernel", gpu.kernel_name()}});
+        send({{"type", "ready"}, {"device", gpu.device_name()}, {"localMemoryMiB", gpu.local_bytes() >> 20}, {"backend", "qwen-vulkan+vision-vulkan"}, {"kernel", gpu.kernel_name()}});
         while (std::getline(std::cin, line)) {
             json request;
             try {

@@ -1,3 +1,4 @@
+#include "qwen-device.h"
 #include "qwen35_vk.h"
 #include "llm_shaders_spv.h"
 
@@ -170,7 +171,8 @@ bool Qwen35VkRuntime::init(const Qwen35Model& model, int max_seq, int max_prefil
     if (dc == 0) return false;
     std::vector<VkPhysicalDevice> devs(dc);
     vkEnumeratePhysicalDevices(instance_, &dc, devs.data());
-    phys_dev_ = devs[0];
+    phys_dev_ = qwen_device::select(devs, &local_bytes_);
+    if (!phys_dev_) return false;
 
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(phys_dev_, &props);

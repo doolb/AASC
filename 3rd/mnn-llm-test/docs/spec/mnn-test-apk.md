@@ -126,3 +126,12 @@ Token测速本轮结束:
 固定模型无deepstack → 不执行该可选GPU加法
 共享JNI load → 显式设置backend=cpu、visualBackend=cpu → runtimeInfo读取实际dump_config
 ```
+
+## 桌面与测试工程共享 Qwen 加载器（2027-01-01）
+
+```text
+打开权重文件 → 获取有效大小 → Windows 创建只读映射 / POSIX 私有只读 mmap
+关闭原文件句柄 → 模型持有视图 → 卸载时解除映射
+文本和 ViT 初始化 → 筛选 Vulkan 1.1 独显或核显且具有计算队列
+排序键 = (NVIDIA, 独显, 设备本地堆字节数)，选最大项，平分保留枚举顺序
+```

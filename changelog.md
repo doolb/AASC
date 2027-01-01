@@ -1,3 +1,9 @@
+### Windows 服务端本地 LLM
+
+- ✅ [2027-01-01] 接入 Windows x64 Vulkan 图文执行器，文本和视觉优先使用 NVIDIA。控制端展示实际设备、本地内存、后端与加载错误。
+  - server-app.js、server-llm-config.js、server-llm-settings.js、runtime-manifest.js、prepare-gpu-inference.js、windows-llm.cmake、vision-windows.cpp 和 Qwen 共用加载器已更新。win32-x64 运行目录包含 manifest.json 和 bin/aasc-llm-worker.exe。
+  - 两组自动化测试 38/38，Windows EXE 在 Wine + Intel HD 610 完成中文问答和图片识别。旧版已有的算术错误仍可复现，Windows NVIDIA 实机待验收。服务代码包待出包。
+
 ### 构建与测试临时文件
 
 - ✅ [2026-12-31] 清理 82 个旧打包和测试文件或目录，清理前占用约 1.8 GiB。更新 AGENTS.md、CLAUDE.md 和 .gitignore，约束 AI 临时输出。

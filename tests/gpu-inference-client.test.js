@@ -70,7 +70,7 @@ test('正式资源缺失时拒绝启动，不回到本机构建目录', async ()
     let spawned = false;
     try {
         process.env.AASC_CODE_ROOT = root;
-        const client = new DesktopGpuClient({ kind: 'asr', init: {}, spawnProcess: () => { spawned = true; } });
+        const client = new DesktopGpuClient({ kind: process.platform === 'win32' ? 'llm' : 'asr', init: {}, spawnProcess: () => { spawned = true; } });
         await assert.rejects(client.start(), /manifest.json/);
         assert.equal(spawned, false); assert.equal(client.isReady(), false);
     } finally {
