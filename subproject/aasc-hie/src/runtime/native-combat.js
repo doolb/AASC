@@ -1,3 +1,4 @@
+import { WuwaSensor } from '../recognition/wuwa-sensor.js';
 import { readFile } from 'node:fs/promises';
 import { InputActionMapper } from '../execution/input-action-mapper.js';
 import { CombatExecutor } from '../execution/combat-executor.js';
@@ -6,6 +7,9 @@ import { CombatRuntime } from './combat-runtime.js';
 
 // 使用稳定标识到内置资源的映射。上层目标不得以路径替换战斗策略、输入映射或识别区域。
 const profiles = new Map([
+  ['wuwa-pc-combat', {
+    gameId: 'wuwa', platform: 'windows-vd', file: 'wuwa/pc.profile.json', dailyId: 'wuwa-pc-daily',
+  }],
   ['endfield-pc-combat', {
     gameId: 'endfield', platform: 'windows-vd', file: 'endfield/pc.profile.json', dailyId: 'endfield-pc-daily',
   }],
@@ -21,8 +25,9 @@ const profiles = new Map([
 ]);
 const dailyBindings = new Map(Array.from(profiles, ([id, source]) => [source.dailyId, id]).filter(([id]) => id));
 
-// 没有脚本时，日常宿主沿用原先唯一自动绑定的 PC 配置。
+// 只有已适配默认策略的 PC 游戏可以在未指定脚本时自动绑定。
 export const pcCombatId = 'endfield-pc-combat';
+export const defaultPcCombat = id => id === pcCombatId || id === 'wuwa-pc-combat';
 
 export async function loadNativeCombatProfile(id) {
   const source = profiles.get(id);
@@ -40,10 +45,10 @@ export async function loadNativeCombatProfile(id) {
 /** 手机战斗沿用当天日常的身份、入口与脱敏要求。二重螺旋 PC 不能映射到三星浏览器。 */
 export async function resolveCombatHostProfile(registry, goal) {
   const source = profiles.get(goal.profileId);
-  if (!source || (goal.profileId !== pcCombatId && goal.combatScript === undefined)) return registry.resolve(goal);
+  if (!source || (!defaultPcCombat(goal.profileId) && goal.combatScript === undefined)) return registry.resolve(goal);
   if (source.dailyId) {
     const daily = registry.resolve({ ...goal, profileId: source.dailyId });
-    if (goal.profileId === pcCombatId && daily.combatProfileId !== pcCombatId) throw new Error('combat-profile-required');
+    if (defaultPcCombat(goal.profileId) && daily.combatProfileId !== goal.profileId) throw new Error('combat-profile-required');
     return daily;
   }
   if ((goal.gameId !== undefined && goal.gameId !== source.gameId)
@@ -64,8 +69,9 @@ export async function resolveNativeCombatProfile(profile, scripted = false) {
     return loadNativeCombatProfile(id);
   }
   if (profile.combatProfileId !== undefined) {
-    if (profile.id !== 'endfield-pc-daily' || profile.combatProfileId !== pcCombatId
-      || profile.gameId !== 'endfield' || profile.platform !== 'windows-vd' || profile.packageName) return null;
+    const source = profiles.get(profile.combatProfileId);
+    if (!defaultPcCombat(profile.combatProfileId) || profile.id !== source.dailyId
+      || profile.gameId !== source.gameId || profile.platform !== 'windows-vd' || profile.packageName) return null;
     return loadNativeCombatProfile(profile.combatProfileId);
   }
   const combat = profile.combat ?? (profile.rewardModules ? null : profile);
@@ -88,7 +94,7 @@ export function createNativeCombatRuntime(profile, options = {}) {
   }
   const dryRun = isReadOnly() || options.dryRun !== false;
   // 真实脚本依赖结算文字区分成功与失败。没有识别能力时，只允许观察和规划。
-  if (!dryRun && (profile.id === pcCombatId || options.scripted) && !sensor
+  if (!dryRun && (defaultPcCombat(profile.id) || options.scripted) && !sensor
     && (!vision?.ocrClient || typeof vision.readRoiOcr !== 'function')) {
     throw new Error('combat-settlement-ocr-required');
   }
@@ -100,7 +106,7 @@ export function createNativeCombatRuntime(profile, options = {}) {
     retargetSettleMs: profile.retargetSettleMs, minActionIntervalMs: profile.minActionIntervalMs,
   });
   return new CombatRuntime({
-    vision, executor, sensor, now, sleep, traceRecorder, registry: options.combatRegistry,
+    vision, executor, sensor: sensor ?? (profile.gameId === 'wuwa' ? new WuwaSensor(vision) : undefined), now, sleep, traceRecorder, registry: options.combatRegistry,
     boundProfile: profile, foregroundPackage: adb?.foregroundPackage ? () => adb.foregroundPackage() : undefined,
   });
 }

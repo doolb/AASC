@@ -8,7 +8,7 @@ import { RewardClaimExecutor } from './reward-claim-executor.js';
 import { SessionGuard } from './session-guard.js';
 import { GoalOrchestrator } from './goal-orchestrator.js';
 import { ProfileRegistry } from './profile-registry.js';
-import { createNativeCombatRuntime, pcCombatId } from './native-combat.js';
+import { createNativeCombatRuntime, defaultPcCombat } from './native-combat.js';
 
 function pixels(point, packet) {
   const { x, y } = point;
@@ -49,7 +49,7 @@ export async function createDailyRuntime(options = {}) {
   const traceRecorder = options.traceRecorder ?? (options.outputRoot ? new ExecutionTraceRecorder(options) : undefined);
   // 只在单场战斗目标中创建执行器。手机和二重螺旋 PC 还需要该目标显式提供战斗脚本。
   const combatRuntimeFactory = (profile, execution) => {
-    if (!execution.scripted && (profile.id !== pcCombatId || profile.gameId !== 'endfield'
+    if (!execution.scripted && (!defaultPcCombat(profile.id)
       || profile.platform !== 'windows-vd')) return null;
     if (Boolean(options.remote) === Boolean(options.adb)) return null;
     return createNativeCombatRuntime(profile, {

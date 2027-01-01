@@ -1,5 +1,12 @@
 # 变更日志
 
+### 鸣潮 Windows 原生自动化
+
+- ✅ [2027-01-01] 接入[鸣潮 PC 任务](usage/wuwa.md)，支持三槽战斗、活跃度领奖、定额副本和可见首领声骸循环。
+  - 新增 wuwa 配置、wuwa-sensor.js、wuwa-strategy.js、wuwa-task.js 和 wuwa.test.js，更新策略注册、运行时绑定、配置校验、测试与文档。独立 HIE 子工程无新依赖，不涉及 Offline 产物。
+  - build、daily-check 九份配置、test:daily 232 项通过，含鸣潮 11 项。未操作游戏，实机识别和路线待标定。
+  - 全量 Vitest 403 项通过。王者荣耀清单缺失、导航包 assets 为空导致两项失败，另两个 node:test 文件未被 Vitest 识别，独立 node --test 五项通过。
+
 ### 游戏日常自动化中层
 
 - ✅ [2027-01-01] 按已确认方案修正异环实际启动入口与游戏手机面板／赏令页就绪文字。

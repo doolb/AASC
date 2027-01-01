@@ -1,3 +1,4 @@
+import { WuwaTask, wuwaKinds } from '../execution/wuwa-task.js';
 import { NeteaseCloudAdTime } from './netease-cloud-ad-time.js';
 import { NavigationGapQueue } from './navigation-gap-queue.js';
 import { safeCode } from '../recognition/daily-evidence.js';
@@ -6,7 +7,7 @@ import { checkDailyContext } from './daily-journal.js';
 import { matchesEntityName } from './entity-locator.js';
 import { locateButton, tapAndRead } from './daily-vision.js';
 import { ProfileRegistry } from './profile-registry.js';
-import { pcCombatId, resolveCombatHostProfile, resolveNativeCombatProfile } from './native-combat.js';
+import { defaultPcCombat, resolveCombatHostProfile, resolveNativeCombatProfile } from './native-combat.js';
 import { CombatScriptError, compileCombatScript } from '../computation/combat/script-compiler.js';
 
 const handoff = (reason) => ({ status: 'handoff-ai', reason });
@@ -33,6 +34,8 @@ export class GoalOrchestrator {
     this.combatRuntime = options.combatRuntime;
     this.combatRuntimeFactory = options.combatRuntimeFactory;
     this.combatActive = false;
+    this.wuwaOptions = { vision: options.vision, remote: options.remote, driver: options.driver,
+      sleep: options.sleep, now: options.now, journal: options.journal, journalDir: options.journalDir };
     this.traceRecorder = options.traceRecorder;
     this.gapQueue = options.gapQueue ?? new NavigationGapQueue({ now: options.now });
     this.contextProvider = options.contextProvider;
@@ -118,6 +121,14 @@ export class GoalOrchestrator {
       return result;
     };
     for (const kind of combatKinds) this.registerHandler(kind, combat);
+
+    // 整轮任务共用战斗互斥，内部调用单场处理器，避免嵌套抢锁。
+    for (const kind of wuwaKinds) {
+      this.registerHandler(kind, async (goal, profile, trace, binding) => {
+        const task = new WuwaTask(this.wuwaOptions, goal, profile, this.revalidate(goal, profile));
+        return task.run(() => combat({ kind: 'run_combat', signal: goal.signal }, profile, trace, binding));
+      });
+    }
 
     this.registerHandler('claim_rewards', async (goal, profile, trace) => {
       if (!this.rewardClaimer) return handoff('reward-claimer-not-configured');
@@ -217,7 +228,7 @@ export class GoalOrchestrator {
     const run = async (step) => {
       const goal = { ...step, profileId: profile.id, gameId: profile.gameId, profile,
         constraints: { ...base.constraints, ...step.constraints, dryRun: dryRun || step.constraints?.dryRun === true } };
-      if (combatKinds.has(step.kind)) {
+      if (combatKinds.has(step.kind) || wuwaKinds.has(step.kind)) {
         if (base.taskKey != null || (base.combatBackend != null && base.combatBackend !== 'native')) {
           return blocked('native-combat-only');
         }
@@ -288,7 +299,9 @@ export class GoalOrchestrator {
   }
 
   async dispatch(goal, profile, trace, source) {
-    if (!combatKinds.has(goal.kind)) return this.dispatchReady(goal, profile, trace, source);
+    if (wuwaKinds.has(goal.kind) && (profile.id !== 'wuwa-pc-daily' || profile.gameId !== 'wuwa'
+      || profile.combatProfileId !== 'wuwa-pc-combat')) return blocked('wuwa-profile-required');
+    if (!combatKinds.has(goal.kind) && !wuwaKinds.has(goal.kind)) return this.dispatchReady(goal, profile, trace, source);
     if (goal.signal?.aborted) return { status: 'cancelled', reason: 'aborted-by-signal' };
     // 已废弃的脚本请求不能静默变成本机键鼠操作。拒绝应先于会话恢复及其它输入。
     const selectors = [goal, goal.constraints ?? {}];
@@ -326,7 +339,7 @@ export class GoalOrchestrator {
     }
     if (!isReadOnly() && this.adb?.foregroundPackage && profile.packageName && goal.kind !== 'watch_ads'
       && await this.adb.foregroundPackage() !== profile.packageName) return blocked('foreground-package-mismatch');
-    if (!isReadOnly() && (profile.screenshotExport?.strict || combat?.id === pcCombatId || scripted)
+    if (!isReadOnly() && (profile.screenshotExport?.strict || defaultPcCombat(combat?.id) || scripted)
       && !['shutdown_session', 'ensure_session'].includes(goal.kind)) {
       const problem = checkDailyContext(profile, context, this.now());
       if (problem) return blocked(problem);

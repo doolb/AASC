@@ -160,7 +160,7 @@ describe('脱敏与独立离线校准', () => {
     expect(report.suggestions[0]).toMatchObject({ dx: .06, requiresReview: true, proposed: { x: .76, y: .8 } });
     expect(JSON.stringify(profile)).toBe(original);
     expect(await runCli(['daily-replay', '--file', root])).toEqual(report);
-    expect(await runCli(['daily-check'])).toMatchObject({ count: 8 });
+    expect(await runCli(['daily-check'])).toMatchObject({ count: 9 });
     await expect(runCli(['daily-replay', '--file', root, '--enable-execution'])).rejects.toThrow('daily-offline-only');
     await expect(runCli(['daily-check', '--serial', 'invalid'])).rejects.toThrow('daily-offline-only');
   });

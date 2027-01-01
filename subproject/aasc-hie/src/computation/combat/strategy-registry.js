@@ -1,3 +1,4 @@
+import { createWuwaStrategy } from './wuwa-strategy.js';
 import { RotationDslEngine } from './rotation-dsl.js';
 import { PrioritySwitchPlanner } from './switch-planner.js';
 import { CombatScriptStrategy } from './script-strategy.js';
@@ -37,6 +38,7 @@ export class CombatStrategyRegistry {
   }
 
   registerDefaults() {
+    this.register('wuwa', createWuwaStrategy);
     // 1. 声明式条件排轴策略（终末地默认）
     this.register('rotation-dsl', (config = {}) => {
       const engine = new RotationDslEngine({

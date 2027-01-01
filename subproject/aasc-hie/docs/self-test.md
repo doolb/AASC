@@ -149,3 +149,7 @@ Node v26.8.1，全部使用本地文件、模拟设备、离线帧和现有测�
 2026-12-11 无限暖暖导航知识同步：`npm run nav-check -- --file data/packages/netease-cloud-infinity-nikki.nav.md` 无诊断，`npm run build` 通过；导航识别测试通过。资源与识别两组共 7 通过、1 失败，失败为现有王者导航包内嵌资源数为 0，而测试要求大于 0；暖暖包实际加载 18 个资源、8 条知识。未实机验证自动识别或执行。
 
 - 2026-12-11：五个云游戏和广告导航包分别执行 `npm run nav-check -- --file ...` 均无诊断。`navigation-data-service.test.js` 通过；`navigation-package-assets.test.js` 的既有王者荣耀包素材数量断言失败：该包当前解析素材为 0，暖暖为 18、旧幻塔 weekly 为 9；与本次五包无关。本次未做设备端中层自动闭环验证。
+
+## 鸣潮 PC
+
+运行 `npm run test -- test/runtime/wuwa.test.js`。模拟时钟、OCR、颜色、日志和 VD 设备，核对三人切换、技能优先级、按键释放、只读、活跃度、首领接敌与两轮吸收、定额领取、扣费不符、重复占位、异常帧、超时、切号和取消。无需连接游戏，不能据此判断 HUD 区域准确率。运行 `npm run daily-check` 核对内置配置。

@@ -1,5 +1,6 @@
 # 实现文档索引
 
+- [鸣潮 PC 任务与安全核验](spec/wuwa.md)
 - [纯 JS 原生战斗入口、脚本解析与调度伪代码](spec/native-combat.md)
 
 - [游戏日常安全执行与离线标定伪代码](spec/daily-automation.md)

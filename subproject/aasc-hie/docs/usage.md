@@ -1,5 +1,7 @@
 # Usage
 
+[鸣潮 Windows 原生任务](usage/wuwa.md)包含单场战斗、活跃度领奖、定额副本与指定首领声骸循环。
+
 [纯 JS 原生战斗](usage/native-combat.md) 说明单场入口、只读预览、取消和结算结果。[四款战斗脚本示例](usage/combat-scripts.md)列出终末地、二重螺旋、异环和蓝色星原支持的输入。按需显式调用，普通日常不会自动执行战斗。
 
 AASC-HIE can be tested without ADB, OCR services, model files, or a connected

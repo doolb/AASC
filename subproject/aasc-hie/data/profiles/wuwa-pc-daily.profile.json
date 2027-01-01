@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "gameId": "wuwa",
+  "platform": "windows-vd",
+  "screenshotExport": {
+    "strict": true,
+    "profiles": [
+      {
+        "resolutionAgnostic": true,
+        "regions": [
+          {
+            "normalized": true,
+            "x": 0,
+            "y": 0.92,
+            "width": 1,
+            "height": 0.08
+          },
+          {
+            "normalized": true,
+            "x": 0,
+            "y": 0,
+            "width": 0.27,
+            "height": 0.16
+          }
+        ]
+      }
+    ]
+  },
+  "id": "wuwa-pc-daily",
+  "combatProfileId": "wuwa-pc-combat",
+  "utcOffsetMinutes": 480,
+  "resetHour": 4,
+  "session": {
+    "requireExplicitReady": true,
+    "readyPatterns": [
+      "索拉指南|活跃度|共鸣者"
+    ]
+  },
+  "shutdown": {
+    "mode": "none"
+  },
+  "calibrationPending": ["team-keys", "combat-hud", "activity", "guide-travel", "waveplate-balance", "echo-absorb"],
+  "rewardModules": {}
+}

@@ -1,5 +1,6 @@
 # 设计文档索引
 
+- [鸣潮 PC 原生日常与战斗](design/wuwa.md)
 - [纯 JS 原生战斗入口与四款游戏脚本](design/native-combat.md)
 
 - [游戏日常安全执行与离线标定](design/daily-automation.md)

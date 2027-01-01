@@ -22,7 +22,7 @@ describe('游戏日常配置与只读隔离', () => {
     policy.sceneRegions['cloud-home'][0].width = 2;
     expect(() => validateDailyProfile({ ...blue, screenshotExport: policy })).toThrow('invalid-mask');
     expect(() => validateDailyProfile({ ...blue, shutdown: pc.shutdown })).toThrow('unsafe-cloud-exit');
-    expect(registry.list()).toHaveLength(8);
+    expect(registry.list()).toHaveLength(9);
     expect(() => registry.resolve({ gameId: 'endfield' })).toThrow(/ambiguous/);
     expect(() => registry.resolve({ packageName: cloud.packageName })).toThrow(/ambiguous/);
     expect(() => registry.resolve({ gameId: 'blue-star', packageName: cloud.packageName })).toThrow(/not-found/);
