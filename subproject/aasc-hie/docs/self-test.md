@@ -155,3 +155,7 @@ Node v26.8.1，全部使用本地文件、模拟设备、离线帧和现有测�
 运行 `npm run test -- test/runtime/wuwa.test.js`。模拟时钟、OCR、颜色、日志和 VD 设备，核对三人切换、技能优先级、按键释放、只读、活跃度、首领接敌与两轮吸收、定额领取、扣费不符、重复占位、异常帧、超时、切号和取消。无需连接游戏，不能据此判断 HUD 区域准确率。运行 `npm run daily-check` 核对内置配置。
 
 鸣潮的队伍识别回归通过实际 OcrClient 校验短边参数，仅模拟 HTTP 响应。实机回放若停留在公告或资源下载页，应判为未就绪并保持零输入。
+
+## 指定子显示端 OCR
+
+运行 `npm run test -- test/recognition/ocr-client.test.js test/runtime/wuwa.test.js`，确认旧请求不新增字段，指定目标的 read 和 recognize 均发送 displayId，空值、错误或缺失回执、离线请求均停止。联调使用合成数字图和脱敏回放，分别记录响应设备、请求耗时和文字正确性。收到 HTTP 200 不能单独证明识别准确。

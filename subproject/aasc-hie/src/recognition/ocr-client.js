@@ -78,6 +78,13 @@ const parseSize = (value) => (Number.isInteger(value) && value > 0 ? value : und
 export class OcrClient {
   constructor(options = {}) {
     this.url = baseUrl(options.baseUrl);
+    // 目标属于当前客户端。空字符串会触发服务端默认调度，因此显式传入空值时直接拒绝。
+    if (options.displayId !== undefined) {
+      if (typeof options.displayId !== 'string' || !options.displayId.trim()) {
+        throw new Error('OCR displayId must be a non-empty string');
+      }
+      this.displayId = options.displayId.trim();
+    }
     this.shortSide = shortSide(options.shortSide);
     this.timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : positiveInteger(options.timeoutMs, 'OCR timeout');
     this.rejectUnauthorized = options.rejectUnauthorized ?? process.env.AASC_INSECURE === '0';
@@ -90,6 +97,8 @@ export class OcrClient {
     }
     const configuredShortSide = options.shortSide === undefined ? this.shortSide : shortSide(options.shortSide);
     const requestBody = { imageBase64: Buffer.from(imageBuffer).toString('base64') };
+    const displayId = this.displayId;
+    if (displayId !== undefined) requestBody.displayId = displayId;
     if (configuredShortSide !== undefined) requestBody.shortSide = configuredShortSide;
     let response;
     try {
@@ -110,6 +119,10 @@ export class OcrClient {
       throw new Error(message);
     }
     if (!isObject(payload)) throw new Error('OCR API response must be a JSON object');
+    // 只接受指定执行端的结果，防止误用其它设备或本机推理的文字框发起操作。
+    if (displayId !== undefined && payload.displayId !== displayId) {
+      throw new Error('OCR displayId mismatch');
+    }
     return {
       boxes: Array.isArray(payload.boxes) ? payload.boxes.map(parseBox).filter(Boolean) : [],
       imageWidth: parseSize(payload.imageWidth),

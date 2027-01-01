@@ -63,3 +63,44 @@ describe('OcrClient', () => {
     await expect(client.read(Buffer.from('screen'))).rejects.toThrow('no OCR display');
   });
 });
+
+describe('指定 OCR 执行端', () => {
+  it('目标仅作用于当前实例，调用时调整短边不丢失目标', async () => {
+    const bodies = [];
+    const request = async (_url, body) => {
+      const input = JSON.parse(body);
+      bodies.push(input);
+      return { statusCode: 200, body: JSON.stringify({ displayId: input.displayId ?? 'server-gpu', boxes: [] }) };
+    };
+    const selected = new OcrClient({ displayId: ' display-test ', shortSide: 512, request });
+    const other = new OcrClient({ request });
+    const frame = Buffer.from('test');
+    await selected.read(frame, { shortSide: 256 });
+    await other.read(frame);
+    await selected.recognize(frame);
+    expect(bodies[0]).toMatchObject({ displayId: 'display-test', shortSide: 256 });
+    expect(bodies[1]).not.toHaveProperty('displayId');
+    expect(bodies[2]).toMatchObject({ displayId: 'display-test', shortSide: 512 });
+  });
+
+  it.each(['', '  ', null, 12])('拒绝可能误触默认路由的目标 %j', displayId => {
+    expect(() => new OcrClient({ displayId })).toThrow('OCR displayId');
+  });
+
+  it.each([undefined, 'server-gpu', 'display-other'])('拒绝无法匹配的回执 %j', async displayId => {
+    const client = new OcrClient({ displayId: 'display-test', request: async () => ({
+      statusCode: 200, body: JSON.stringify({ status: 'success', displayId, boxes: [{ text: '领取' }] }),
+    }) });
+    await expect(client.read(Buffer.from('test'))).rejects.toThrow('OCR displayId mismatch');
+  });
+
+  it('指定设备离线只请求一次，不回退到服务器', async () => {
+    const targets = [];
+    const client = new OcrClient({ displayId: 'display-test', request: async (_url, body) => {
+      targets.push(JSON.parse(body).displayId);
+      return { statusCode: 503, body: JSON.stringify({ status: 'error', message: '目标显示端不在线' }) };
+    } });
+    await expect(client.read(Buffer.from('test'))).rejects.toThrow('目标显示端不在线');
+    expect(targets).toEqual(['display-test']);
+  });
+});

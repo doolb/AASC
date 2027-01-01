@@ -5,7 +5,11 @@
 ```js
 import { createDailyRuntime } from './src/runtime/index.js';
 
-// 设备、识别器、持久化目录与现场账号核验由宿主提供。
+import { OcrClient } from './src/recognition/ocr-client.js';
+
+// 本次指定的子显示端。设备变更后按 /api/vision/status 返回的在线 OCR 设备更新。
+const ocrClient = new OcrClient({ displayId: 'display-umwo5k6l' });
+// 设备、持久化目录与现场账号核验由宿主提供。
 const runtime = await createDailyRuntime({ remote, ocrClient, journalDir, contextProvider });
 const preview = (kind, constraints = {}) => runtime.executeGoal({
   kind, profileId: 'wuwa-pc-daily', constraints: { ...constraints, dryRun: true },
@@ -15,6 +19,8 @@ await preview('wuwa_daily');
 await preview('wuwa_stamina', { category: '模拟领域', target: '共鸣强化', rounds: 1, cost: 40, budget: 40 });
 await preview('wuwa_echo', { category: '强敌讨伐', target: '无冠者', rounds: 2 });
 ```
+
+以上示例由 Linux 宿主连接本地 AASC 服务。其他主机需传入 baseUrl。指定 displayId 后，图像经 AASC 转发到该设备，离线或响应设备不符时停止，不会改发 server-gpu。省略 displayId 保留默认路由。若宿主自行构造 VisionPipeline，需将此 ocrClient 传给该管线。设备选择按实例生效，无全局切换。
 
 示例名称与价格只用于说明参数，需要与画面完全一致。预览只输出当前可确认的下一步。真实执行必须明确传入 `constraints.dryRun = false`，并由宿主持续提供设备日期、账号、accountVerified、gameId 为 wuwa 和 stateVerified。每个目标开始前应处于对应游戏窗口。未实现自动登录或切换客户端。
 
