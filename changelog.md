@@ -1,5 +1,8 @@
 ### Windows 服务端本地 LLM
 
+- ✅ [2027-01-01] 已发布桌面聊天协议修复 code/code-v210.zip，Windows Node min 沿用自动更新流程。与 v209 逐文件对比仅 llm-service.js 和 llm-service-responses.test.js 变化，启动器、生产依赖及 APK 版本保持不变。
+  - npm run test:chat-streaming 通过 69 项。LAN 和 WAN 签名清单、11,946,302 字节及 SHA-256 `4e9a1233d58f49ed804f5b75a2a5e347b0952ecde78aff044b0f01d41ffaa9ad` 校验通过，旧版 v209 清理完成，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-01] 修复 Node min 无证书时旧 HTTPS 聊天配置触发 EPROTO 的问题。llm-service.js 根据本机同端口网关的实际协议发送请求，保留外部地址及其他端口的配置。
   - llm-service-responses.test.js 与 llm-local-routing.test.js 共 27 项通过。修复前复现 wrong version number，修复后 HTTP、HTTPS 均完成单次流式请求。
 
