@@ -1,5 +1,13 @@
 # 变更日志
 
+### 游戏日常自动化中层
+
+- ✅ [2027-01-01] 按已确认方案修正异环实际启动入口与游戏手机面板／赏令页就绪文字。
+  - `data/profiles/cloud-yihuan-daily.profile.json` 使用 `client_core.LaunchActivity`，保留原标记并增加都市大亨、环期赏令、环期任务、常规猎人补给。沿用认证／付费优先交接，未知和云首页仍不放行，无消费或导航扩权。
+  - `test/runtime/session-guard.test.js` 增加8条合成OCR分类回归；`npm run daily-check` 八份配置通过，`npm run test:daily` 28文件221项全部通过。
+  - 同步 `design/daily-automation.md`、`spec/daily-automation.md` 伪代码、`usage/daily-automation.md`、任务、自测和待办；使用说明终末地对象更新为佩丽卡。七项日常实际结果另记对应goal，仅保留本周执行记录。
+  - 默认OCR现场7.721秒成功，5秒超时不代表服务不可用；无新增脱敏回放样本，不宣称实机视觉标定通过。未改变80/100只观察、升级次数及战斗阈值；本次只改独立中层配置与测试文档，不影响Offline产物，发布状态保持原值。
+
 ### 纯 JS 原生战斗
 
 - ✅ [2026-12-29] 写入[四款游戏的单场脚本支持](usage/combat-scripts.md)，保留无脚本日常流程。终末地支持固定排轴，二重螺旋支持定时技能，异环支持文字出招表子集，蓝色星原独立实现三槽队伍优先级。

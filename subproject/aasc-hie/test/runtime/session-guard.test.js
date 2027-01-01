@@ -232,3 +232,22 @@ describe('SessionGuard 表驱动会话守护与 GoalOrchestrator 串联', () => 
     expect(keepAd.preserved).toBe(true);
   });
 });
+
+// 本轮真实页面文字只用于就绪分类；认证与付费提示仍优先交接，测试不连接设备。
+describe('异环 2027-01-01 已核验页面标记', () => {
+  it.each([
+    ['琳娜 鉴别等级6 都市大亨 环期赏令', 'ready'],
+    ['环期任务 每日任务 每日登录1次', 'ready'],
+    ['历练奖赏 常规猎人补给', 'ready'],
+    ['都市大亨 请输入验证码', 'auth-required'],
+    ['环期赏令 用户协议', 'auth-required'],
+    ['常规猎人补给 免费时长不足 立即充值', 'paid-prompt'],
+    ['云异环 开始游戏 免费时长', 'unknown'],
+    ['未知画面', 'unknown'],
+  ])('页面 %s 判为 %s', async (text, expected) => {
+    const profile = await loadProfile('cloud-yihuan-daily');
+    const guard = new SessionGuard({ vision: { readRoiOcr: async () => ({ text, boxes: [] }) } });
+    const result = await guard.classifyFrame({ width: 2220, height: 1080 }, profile.session);
+    expect(result.state).toBe(expected);
+  });
+});

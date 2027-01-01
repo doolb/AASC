@@ -4,7 +4,7 @@
   "gameId": "yihuan",
   "platform": "android-adb",
   "packageName": "com.pwrd.cloud.yh.laohu",
-  "launchActivity": "com.pwrd.cloudgame.client_core.ui.HomeActivity",
+  "launchActivity": "com.pwrd.cloudgame.client_core.LaunchActivity",
   "description": "云异环每日主流程中层适配配置（一咖舍关闭自动补货+手动24h补货普通方斯闸门、探索指南每日卡片与礼物、邮件不删、活动环期赠礼/集市分福及二次强停）",
   "session": {
     "maxChecks": 12,
@@ -21,7 +21,7 @@
       }
     ],
     "requireExplicitReady": true,
-    "readyPatterns": ["一咖舍|探索指南|环期赠礼"]
+    "readyPatterns": ["一咖舍|探索指南|环期赠礼", "都市大亨|环期赏令|环期任务|常规猎人补给"]
   },
   "shutdown": {
     "mode": "cloud-exit",
