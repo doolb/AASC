@@ -1,4 +1,7 @@
 import { expect, it, vi } from 'vitest';
+import { OcrClient } from '../../src/recognition/ocr-client.js';
+import { VisionPipeline } from '../../src/recognition/vision-pipeline.js';
+import { WuwaSensor } from '../../src/recognition/wuwa-sensor.js';
 import { createDailyRuntime } from '../../src/runtime/daily-runtime.js';
 import { createWuwaStrategy } from '../../src/computation/combat/wuwa-strategy.js';
 import { loadNativeCombatProfile } from '../../src/runtime/native-combat.js';
@@ -135,4 +138,26 @@ it('切号和识别中取消都在输入前中止', async () => {
   current.vision.readRoiOcr = async () => { abort.abort(); return { text: '特征码' }; };
   expect(await current.run('wuwa_daily', {}, { signal: abort.signal })).toMatchObject({ status: 'cancelled' });
   expect(current.remote.tap).not.toHaveBeenCalled();
+});
+
+it('队伍裁剪通过真实 OCR 参数校验，后台 1 和 3 对应第二位主控', async () => {
+  const profile = await loadNativeCombatProfile('wuwa-pc-combat');
+  // 只替换网络传输，避免模拟识别结果跳过 OcrClient 的尺寸校验。
+  const requested = [];
+  const ocrClient = new OcrClient({
+    request: async (_url, body) => {
+      requested.push(JSON.parse(body).shortSide);
+      const boxes = requested.length === 1 ? [] : ['1', '3'].map(text => ({ text, score: .98 }));
+      return { statusCode: 200, body: JSON.stringify({ boxes }) };
+    },
+  });
+  const vision = new VisionPipeline({ ocrClient });
+  const image = { width: 640, height: 360, data: Buffer.alloc(640 * 360 * 4, 255) };
+  // 构造符合检测规则的红色血条，确保测试走到队伍数字读取分支。
+  for (let y = 54; y < 58; y++) {
+    for (let x = 280; x < 360; x++) image.data.writeUInt32BE(0xff0000ff, (y * image.width + x) * 4);
+  }
+  const obs = await new WuwaSensor(vision).observe(vision.normalizeFrame({ image }), profile);
+  expect(requested).toEqual([320, 256]);
+  expect(obs).toMatchObject({ enemyPresent: true, currentSlot: 1 });
 });
