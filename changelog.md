@@ -1,5 +1,8 @@
 ### Windows 服务端本地 LLM
 
+- ✅ [2027-01-01] 已发布桌面 LLM 模型自动下载修复 code/code-v211.zip。与 v210 逐文件比对仅 7 个预期服务端与控制页文件变化。Windows Node min 沿用自动更新，启动器、生产依赖和 APK 版本不变。
+  - LAN 和 WAN 签名清单、11,950,848 字节及 SHA-256 `6d51bd3bafc7920899edbe078603112528730e839a7e086d1c6fd2155bdc248c` 校验通过，旧版 v210 清理完成，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-01] 修复 Node min 首装缺少模型定义和缓存时 qwen3.5-0.8b 被误报未知的问题。启用本机 LLM 或保留开关更新启动时通过 HTTPS 下载缺失文件，逐项验证 SHA-256，失败重试，关闭取消。
   - desktop-model-preparation.js、llm-model-manifest-service.js、llm-model-download-service.js、server-app.js、llm-gateway-service.js、server-llm-config.js、server-llm-settings.js 分别接入下载、网关错误和控制页进度。外网 aimodel/llm 已按模型 ID 和版本提供 10 个文件，合计 551,174,271 字节。源站空缓存安装和复用验证通过，自动测试通过 136 项。
 
