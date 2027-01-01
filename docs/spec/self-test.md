@@ -3915,3 +3915,12 @@ host(win32 或 --llm-only) → 跳过音频 → 启动原生 LLM
 若 --expect-nvidia → 断言实际设备名称含 NVIDIA
 执行文字、横竖图、WebP、多图和错误恢复用例 → 输出真实执行结果
 ```
+
+## 本机聊天协议
+
+```text
+分别以 HTTP 和 HTTPS 在回环随机端口启动 SSE 服务
+配置相反协议的同端口 /v1/chat/completions → 规范化 → 发送 Responses 流式请求
+断言 /v1/responses 仅收到一次、完成事件成功；核对 Chat Completions 目标
+外部域名、不同端口、自定义路径 → 保留原目标和默认校验
+```

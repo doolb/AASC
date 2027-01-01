@@ -1,5 +1,8 @@
 ### Windows 服务端本地 LLM
 
+- ✅ [2027-01-01] 修复 Node min 无证书时旧 HTTPS 聊天配置触发 EPROTO 的问题。llm-service.js 根据本机同端口网关的实际协议发送请求，保留外部地址及其他端口的配置。
+  - llm-service-responses.test.js 与 llm-local-routing.test.js 共 27 项通过。修复前复现 wrong version number，修复后 HTTP、HTTPS 均完成单次流式请求。
+
 - ✅ [2027-01-01] 接入 Windows x64 Vulkan 图文执行器，文本和视觉优先使用 NVIDIA。控制端展示实际设备、本地内存、后端与加载错误。
   - server-app.js、server-llm-config.js、server-llm-settings.js、runtime-manifest.js、prepare-gpu-inference.js、windows-llm.cmake、vision-windows.cpp 和 Qwen 共用加载器已更新。win32-x64 运行目录包含 manifest.json 和 bin/aasc-llm-worker.exe。
   - 两组自动化测试 38/38，Windows EXE 在 Wine + Intel HD 610 完成中文问答和图片识别。旧版已有的算术错误仍可复现，Windows NVIDIA 实机待验收。服务代码包已发布。

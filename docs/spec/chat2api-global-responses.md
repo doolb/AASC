@@ -48,12 +48,17 @@ chat.llmProfiles[]:
 ```
 
 ```text
-normalizeChatTransport(profile):
-    如果 profile.protocol == "openai-responses":
-        baseUrl = 去掉 profile.apiUrl 的 "/chat/completions" 后缀
-        返回 Responses transport 和 baseUrl
-    否则:
-        返回 Chat Completions transport 和 profile.apiUrl
+normalizeChatTransport(profile, runtime):
+    protocol = 保留 Responses 或 Chat Completions
+    configured = 去掉尾斜杠和 /chat/completions
+    读取服务端按实际监听协议和端口生成的 localLlmBaseUrl
+    如果服务地址是回环 HTTP(S) 且配置为回环或本机 IP 且有效端口相同:
+        当 Offline 原有规则命中，或桌面配置匹配本机网关路径且无凭据、查询和片段:
+            baseUrl = localLlmBaseUrl
+            requestUrl = baseUrl + /chat/completions
+            仅本机 HTTPS 回环沿用自签证书选项
+            返回本机 transport，Responses 客户端追加 /responses
+    其余情况保留配置的 transport，不因 TLS 错误重试 HTTP，不改写持久化配置
 ```
 
 ## 统一 Responses 客户端伪代码

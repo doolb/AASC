@@ -172,3 +172,7 @@ Pi 自定义 Provider 改为 `openai-responses`。Pi 的只读工具白名单保
 - 控制端 WebSocket 带已连接显示端 ID 时，收到流式 `chatChunk` 和成功的 `chatResponse`。
 - 同一控制端聊天 session 连续发送两轮，第二轮正确返回首轮记住的 `PI-CONT-20260831`，确认 Pi Agent 续接上下文有效。
 - 控制端消息不带 `displayId` 时，当前回退处理会因缺少显示端上下文提前返回，未启动 Pi；该场景登记到 `docs/todo.md`，不影响当前带显示端 ID 的控制端流程。
+
+## 桌面本机 LLM 的监听协议（2027-01-01）
+
+Windows Node min 等桌面服务在缺少证书时监听 HTTP，旧配置可能写着 HTTPS。直接聊天的 Responses 与 Chat Completions 根据服务启动时确定的本机网关地址匹配协议，兼容证书增删和已有配置。仅处理同端口的本机标准网关，外部地址、其他端口及自定义路径保持原设置。禁止通过请求失败后改协议重发来探测服务。

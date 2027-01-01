@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 桌面本机 LLM 协议（2027-01-01）
+
+`node --test src/external/llm/llm-service-responses.test.js tests/llm-local-routing.test.js` 通过 27 项。使用真实 HTTP 与 HTTPS 回环端口验证旧配置，每次仅收到一条 POST /v1/responses。检查 Chat Completions、IPv6 回环、本机 IP、异端口、自定义路径和外部地址。
+
 ## Windows x64 本地 LLM（2027-01-01）
 
 `npm run test:server-llm-control` 8/8、`npm run test:gpu-inference` 30/30。Linux 上交叉编译的 EXE 在 Wine 下通过 Intel HD 610 完成中文问答、中文文件名 PNG 识别。真实 Windows NVIDIA 需按 [GPU 使用说明](usage/gpu-inference.md) 验收。温度 0 时新旧版均有算术回答错误，见 [任务记录](task/2027-01-01_Windows服务端本地LLM.md)。

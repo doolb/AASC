@@ -88,7 +88,7 @@ let localLlmTransportOptions = {
     localLlmHostnames: []
 };
 
-const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1']);
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 let chatHistories = {};
 const MAX_HISTORY_PER_SESSION = 100;
@@ -416,17 +416,26 @@ function normalizeLocalLlmTransportOptions(options = {}) {
     };
 }
 
-function isEmbeddedLocalLlmUrl(configuredBaseUrl, runtimeOptions) {
-    if (!runtimeOptions.offlineNodeMode || !runtimeOptions.localLlmBaseUrl) return false;
+function isLocalLlmGatewayUrl(configuredBaseUrl, runtimeOptions) {
+    if (!runtimeOptions.localLlmBaseUrl) return false;
     try {
         const configuredUrl = new URL(configuredBaseUrl);
         const localUrl = new URL(runtimeOptions.localLlmBaseUrl);
+        // 桌面 Node min 没有 Offline 标记。以启动时确定的回环监听地址为准，
+        // 只匹配同端口的本机标准接口，避免把自定义代理路径或外部请求转到本机。
+        if (!LOOPBACK_HOSTNAMES.has(localUrl.hostname) ||
+            !['http:', 'https:'].includes(localUrl.protocol) ||
+            !['http:', 'https:'].includes(configuredUrl.protocol)) return false;
+        if (!runtimeOptions.offlineNodeMode) {
+            if (configuredUrl.username || configuredUrl.password || configuredUrl.search || configuredUrl.hash) return false;
+            if (configuredUrl.pathname !== localUrl.pathname && configuredUrl.pathname !== `${localUrl.pathname}/responses`) return false;
+        }
         const configuredPort = configuredUrl.port || (configuredUrl.protocol === 'https:' ? '443' : '80');
         const localPort = localUrl.port || (localUrl.protocol === 'https:' ? '443' : '80');
         if (configuredPort !== localPort) return false;
         const hostname = configuredUrl.hostname.toLowerCase();
         return LOOPBACK_HOSTNAMES.has(hostname)
-            || runtimeOptions.localLlmHostnames.includes(hostname);
+            || runtimeOptions.localLlmHostnames?.includes(hostname) === true;
     } catch (error) {
         return false;
     }
@@ -435,7 +444,7 @@ function isEmbeddedLocalLlmUrl(configuredBaseUrl, runtimeOptions) {
 function normalizeChatTransport(profile = {}, runtimeOptions = localLlmTransportOptions) {
     const protocol = normalizeProfileProtocol(profile.protocol);
     const configuredBaseUrl = normalizeOpenAiBaseUrl(profile.apiUrl || '');
-    if (!isEmbeddedLocalLlmUrl(configuredBaseUrl, runtimeOptions)) {
+    if (!isLocalLlmGatewayUrl(configuredBaseUrl, runtimeOptions)) {
         return {
             protocol,
             baseUrl: configuredBaseUrl
