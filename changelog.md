@@ -1,5 +1,8 @@
 ### Windows 服务端本地 LLM
 
+- ✅ [2027-01-01] 修复 Node min 首装缺少模型定义和缓存时 qwen3.5-0.8b 被误报未知的问题。启用本机 LLM 或保留开关更新启动时通过 HTTPS 下载缺失文件，逐项验证 SHA-256，失败重试，关闭取消。
+  - desktop-model-preparation.js、llm-model-manifest-service.js、llm-model-download-service.js、server-app.js、llm-gateway-service.js、server-llm-config.js、server-llm-settings.js 分别接入下载、网关错误和控制页进度。外网 aimodel/llm 已按模型 ID 和版本提供 10 个文件，合计 551,174,271 字节。源站空缓存安装和复用验证通过，自动测试通过 136 项。
+
 - ✅ [2027-01-01] 已发布桌面聊天协议修复 code/code-v210.zip，Windows Node min 沿用自动更新流程。与 v209 逐文件对比仅 llm-service.js 和 llm-service-responses.test.js 变化，启动器、生产依赖及 APK 版本保持不变。
   - npm run test:chat-streaming 通过 69 项。LAN 和 WAN 签名清单、11,946,302 字节及 SHA-256 `4e9a1233d58f49ed804f5b75a2a5e347b0952ecde78aff044b0f01d41ffaa9ad` 校验通过，旧版 v209 清理完成，release/offline-release-status.json 的 servicePackage 已复位。
 

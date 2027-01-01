@@ -18,9 +18,18 @@ test('llm-server 通过任务路由注册 OpenAI 兼容接口', () => {
 
 test('AASC 8081 先处理任务路由，未启动 llm-server 时返回固定 503 兜底', () => {
     const source = readSource('src/apps/server/boot/server-app.js');
-    const jsonIndex = source.indexOf("app.use(express.json({ limit: '50mb' }));");
+    const jsonIndex = source.indexOf('app.use(express.json(');
     const routeMiddlewareIndex = source.indexOf('taskManager.handleHttpRoute(req, res)');
     const fixedLlmIndex = source.indexOf("app.get('/v1/models'");
+    // 模拟 Express 传参，确保兜底真正写入响应，避免固定绑定到无关的请求体大小上限。
+    const handlers = source.slice(source.indexOf('function sendLlmHttpError('), source.indexOf('async function handleLlmHttpRequest('));
+    const context = { createGatewayError: (message, code, statusCode) => ({ message, code, statusCode }),
+        createOpenAiErrorBody: error => ({ error }) };
+    require('node:vm').runInNewContext(handlers, context);
+    const response = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; } };
+    context.sendLlmGatewayUnavailable({}, response);
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.body.error.code, 'LLM_SERVER_NOT_RUNNING');
     assert.ok(jsonIndex >= 0);
     assert.ok(routeMiddlewareIndex > jsonIndex);
     assert.ok(fixedLlmIndex > routeMiddlewareIndex);

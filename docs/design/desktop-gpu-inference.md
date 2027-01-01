@@ -134,3 +134,7 @@ Offline servicePackage、minApk、dependenciesPackage待出包标记为true，ta
 ## Windows x64 本地 LLM（2027-01-01）
 
 控制端沿用服务器本地 LLM 开关。Linux 和 Windows x64 可用，Android 内嵌服务保持原策略。Windows 只构建 Qwen 图文执行器，静态编入固定版本 MNN 的分词器，使用系统 WIC 解码图片、从模型读取旋转位置参数。Vulkan 文本和视觉路径优先选择支持计算的 NVIDIA，再选择其他独显、核显；不使用软件设备。显示实际设备、设备本地堆容量和后端，分开报告平台、运行资源及加载错误。保留网关按需加载和关闭释放机制。
+
+## 桌面模型自动准备（2027-01-01）
+
+Windows 和 Linux x64 通过本机 LLM 开关决定是否准备模型。开关开启或带着开启配置重启时，后台检查固定 Qwen 图文模型。Node min 没有本地 manifest.json 时复用代码包里的模型定义，通过 HTTPS 从 aimodel/llm 下的模型 ID 和版本目录获取项目实际导出的文件。摘要以签名代码包内定义为准。每个文件独立校验和复用，失败可重试，关闭取消传输。仅网关有使用者时加载 GPU，设备路由和原有远端开关保持不变。

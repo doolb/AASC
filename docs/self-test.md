@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 桌面模型自动准备（2027-01-01）
+
+`npm run test:server-llm-control` 11 项、`npm run test:gpu-inference` 30 项、`npm run test:chat-streaming` 69 项、`node --test tests/llm-model-download.test.js tests/llm-local-routing.test.js tests/task-route-llm-contract.test.js` 26 项均通过。覆盖模拟 Windows 启动、默认映射、损坏重试、取消、状态重连、路由及未启动网关。外网源站 HTTPS 实测空缓存安装与无网络复用。实际显卡验收见 [GPU 使用说明](usage/gpu-inference.md)。
+
 ## 桌面本机 LLM 协议（2027-01-01）
 
 `node --test src/external/llm/llm-service-responses.test.js tests/llm-local-routing.test.js` 通过 27 项。使用真实 HTTP 与 HTTPS 回环端口验证旧配置，每次仅收到一条 POST /v1/responses。检查 Chat Completions、IPv6 回环、本机 IP、异端口、自定义路径和外部地址。

@@ -28,15 +28,15 @@ function buildModelScopeUrl(source, filename) {
     ].join('/');
 }
 
-async function hashFile(filePath) {
+async function hashFile(filePath, signal) {
     const hash = crypto.createHash('sha256');
-    for await (const chunk of fs.createReadStream(filePath)) {
+    for await (const chunk of fs.createReadStream(filePath, { signal })) {
         hash.update(chunk);
     }
     return hash.digest('hex');
 }
 
-function downloadRemoteFile(url, destination, { expectedSize, redirectCount = 0 } = {}) {
+function downloadRemoteFile(url, destination, { expectedSize, signal, onBytes, redirectCount = 0 } = {}) {
     if (redirectCount > 3) {
         return Promise.reject(createDownloadError('远端模型重定向次数过多', 'MODEL_REDIRECT_LIMIT'));
     }
@@ -52,6 +52,7 @@ function downloadRemoteFile(url, destination, { expectedSize, redirectCount = 0 
     const transport = https;
     return new Promise((resolve, reject) => {
         const request = transport.get(parsedUrl, {
+            signal,
             headers: {
                 'User-Agent': 'AASC-Model-Downloader/1.0',
                 Accept: '*/*'
@@ -61,10 +62,12 @@ function downloadRemoteFile(url, destination, { expectedSize, redirectCount = 0 
             const location = response.headers.location;
             if (statusCode >= 300 && statusCode < 400 && location) {
                 response.resume();
-                downloadRemoteFile(new URL(location, parsedUrl).toString(), destination, {
-                    expectedSize,
-                    redirectCount: redirectCount + 1
-                }).then(resolve, reject);
+                try {
+                    const target = new URL(location, parsedUrl).toString();
+                    downloadRemoteFile(target, destination, {
+                        expectedSize, signal, onBytes, redirectCount: redirectCount + 1
+                    }).then(resolve, reject);
+                } catch (error) { reject(error); }
                 return;
             }
             if (statusCode !== 200) {
@@ -82,7 +85,17 @@ function downloadRemoteFile(url, destination, { expectedSize, redirectCount = 0 
                 return;
             }
             const output = fs.createWriteStream(destination, { flags: 'wx' });
-            pipeline(response, output).then(resolve, reject);
+            // 即使服务器使用分块传输也限制实际写入量，避免坏响应耗尽磁盘。
+            async function* checkedChunks(source) {
+                let bytes = 0;
+                for await (const chunk of source) {
+                    bytes += chunk.length;
+                    if (bytes > expectedSize) throw createDownloadError('模型文件超出预期大小', 'MODEL_SIZE_MISMATCH', 502);
+                    onBytes?.(bytes);
+                    yield chunk;
+                }
+            }
+            pipeline(response, checkedChunks, output, { signal }).then(resolve, reject);
         });
         request.setTimeout(60000, () => {
             request.destroy(createDownloadError('远端模型下载超时', 'MODEL_DOWNLOAD_TIMEOUT', 504));

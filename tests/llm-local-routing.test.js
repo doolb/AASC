@@ -111,7 +111,7 @@ test('ModelScope 远端清单提供固定仓库和逐文件校验信息', t => {
         'visual.mnn.weight'
     ]);
     const visionSource = service.resolveRemoteDownload(visionModel.modelId, 'visual.mnn');
-    assert.match(visionSource.url, /MNN\/Qwen3\.5-0\.8B-Claude-4\.6-Opus-Reasoning-Distilled-MNN\/resolve\/c1bc31b15286afa708f37f690099d10f21d1cc74\/visual\.mnn$/u);
+    assert.equal(visionSource.url, `https://c.aasc.us/mnt/aimodel/llm/${visionModel.modelId}/heretic-20261205-fp32-mnn361/visual.mnn`);
 });
 
 test('LLM 路由按 activeRequests + queueDepth 选择最短队列', () => {

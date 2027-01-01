@@ -12,8 +12,8 @@ Linux x64 支持硬件 GPU，ASR/声纹默认Vulkan Compute，Qwen3.5支持GPU�
 
 1. 部署与服务代码配套的 `src/native/gpu-inference/runtime/win32-x64/`，保留 `manifest.json` 和 `bin/aasc-llm-worker.exe` 的相对路径。源码检出不含编译产物。
 2. 如需从源码构建，安装 Git、CMake 3.22+、Ninja、MinGW-w64 x64 g++ 及 Vulkan SDK，确保 `glslangValidator` 和 `spirv-val` 在 PATH。Windows 运行 `npm run prepare:gpu-inference`。Linux 出包机具备 Vulkan 开发头文件、着色器工具、x86_64-w64-mingw32-g++ 和 dlltool 时可运行 `npm run prepare:gpu-inference -- --windows` 交叉构建。首次构建需要获取固定版本 MNN 源码。
-3. 确认模型目录 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn` 已备齐文本、图像、分词器和配置文件，包含 `llm.mnn.json`。有对应模型清单时可执行 `npm run download:llm-model -- --id qwen3.5-0.8b-claude-opus-distilled-mnn`。
-4. 启动更新后的服务端并刷新控制页，在“设置 → 服务端”启用服务器本地 LLM，启动 llm-server 网关任务。就绪后查看显卡、设备本地内存和推理后端。内存值是 Vulkan 设备本地堆总容量，核显可能共享系统内存。
+3. 在“设置 → 服务端”启用服务器本地 LLM。更新前已开启的服务重启后自动检查。首次通过 HTTPS 下载约 551 MB 到 `res/models/llm/qwen3.5-0.8b-claude-opus-distilled-mnn`，可在控制页查看文件和百分比。每个文件最多尝试三次，失败后关闭再开启可重试。已通过 SHA-256 校验的文件可复用，修改过的 JSON 会先备份。
+4. 启动 llm-server 网关任务。就绪后查看显卡、设备本地内存和推理后端。内存值是 Vulkan 设备本地堆总容量，核显可能共享系统内存。
 5. NVIDIA 验收可在停止其他本机推理任务后运行 `npm run test:gpu-inference:host -- --llm-only --expect-nvidia`，检查 `build/gpu-inference-host-results.json`。其他显卡去掉 `--expect-nvidia`。
 
 优先选择有计算队列的 NVIDIA，再选其他独显、核显。同类设备优先本地内存较大的设备。已选设备初始化失败时报告错误，不自动切换到另一张卡。Windows 暂不包含 Linux 音频和独立视觉执行器。

@@ -123,9 +123,14 @@ class LlmModelManifestService {
     constructor({
         modelRoot,
         manifestPath = path.join(modelRoot, 'manifest.json'),
+        desktopModelId = null,
         offlineModelMetadataPath = null,
         clock = () => Date.now()
     }) {
+        // 只有桌面服务显式指定固定模型。Node min 首装不含 res/models/llm 清单。
+        this.desktopDefinition = desktopModelId ? normalizeDefinition(
+            require('../model-distribution/llm-model-definitions.json').models.find(item => item.modelId === desktopModelId)
+        ) : null;
         this.modelRoot = path.resolve(modelRoot);
         this.realModelRoot = resolveExistingPath(this.modelRoot);
         this.manifestPath = path.resolve(manifestPath);
@@ -145,6 +150,7 @@ class LlmModelManifestService {
             stat = fs.statSync(this.manifestPath);
         } catch (error) {
             // Offline 无权重安装仍可枚举小型模型定义；显式测试/在线目录保持空目录语义。
+            if (error.code === 'ENOENT' && this.desktopDefinition) return [this.desktopDefinition];
             if (process.env.AASC_OFFLINE_MODE !== '1') return [];
             this.manifestPath = path.join(__dirname, '../model-distribution/llm-model-definitions.json');
             stat = fs.statSync(this.manifestPath);
@@ -161,6 +167,10 @@ class LlmModelManifestService {
             const definitions = validateDefinitionNames((Array.isArray(document) ? document : document.models)
                 .map(normalizeDefinition)
                 .filter(Boolean));
+            if (this.desktopDefinition && !definitions.some(item => item.modelId === this.desktopDefinition.modelId)) {
+                definitions.push(this.desktopDefinition);
+                validateDefinitionNames(definitions);
+            }
             this.manifestCache = { mtimeMs: stat.mtimeMs, size: stat.size, definitions };
             return definitions;
         } catch (error) {
@@ -382,6 +392,12 @@ class LlmModelManifestService {
         const manifestFile = this.createFileManifest(definition, file);
         if (!manifestFile || definition.source?.provider !== 'modelscope') {
             throw createModelError('模型没有可用的固定远端下载源', 'MODEL_NOT_FOUND', 404);
+        }
+        // 项目重导出的版本与原 ModelScope 仓库不同，按实际发布版本下载。
+        if (definition.modelId === 'qwen3.5-0.8b-claude-opus-distilled-mnn' &&
+            definition.revision === 'heretic-20261205-fp32-mnn361') {
+            return { type: 'remote', size: manifestFile.size, sha256: manifestFile.sha256,
+                url: `https://c.aasc.us/mnt/aimodel/llm/${definition.modelId}/${definition.revision}/${encodeURIComponent(filename)}` };
         }
         const [owner, repository] = definition.source.repository.split('/');
         const url = [

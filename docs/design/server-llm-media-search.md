@@ -57,4 +57,9 @@ Apache和系统索引配置保持原样，用户媒体与模型未修改。Offli
 
 ## Windows 桌面服务（2027-01-01）
 
-本机开关支持非 Android 的 Windows x64 与 Linux x64。开关只决定是否允许网关加载。控制端从同一个 serverLlmConfig 快照展示本机实际设备、Vulkan 本地堆容量、后端、加载错误与释放后的待命状态。选卡和部署见 desktop-gpu-inference。
+本机开关支持非 Android 的 Windows x64 与 Linux x64。开关控制模型文件准备和网关按需加载。控制端从同一个 serverLlmConfig 快照展示本机实际设备、Vulkan 本地堆容量、后端、加载错误与释放后的待命状态。选卡和部署见 desktop-gpu-inference。
+
+## 本机 LLM 下载反馈（2027-01-01）
+
+控制端复用 serverLlmConfig 推送与初始化快照，区分检查、下载、重试、下载失败、等待网关、模型加载和显卡就绪。模型名称合法但缓存未就绪时给出可操作的提示，真实未知模型仍返回 400。已就绪的其他设备保持原路由优先级。
+网关任务未运行时，兼容接口应返回 503 并提示启动 llm-server。

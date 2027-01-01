@@ -506,7 +506,12 @@ const displayVoiceListeningConfig = createDisplayVoiceListeningConfig({
     displays: displayClients, isControl: (ws) => controlClients.has(ws),
     persist: persistDisplayState, sendToDisplay, broadcast: broadcastToControls
 });
+const { supportsDesktopLlm } = require('../modules/config/server-llm-config');
+const desktopLlmSupported = supportsDesktopLlm(process, ANDROID_NODE_POLICY.enabled);
+const { DesktopLlmExecutor, LOCAL_GPU_ID, MODEL_ID: DESKTOP_GPU_MODEL_ID } = require('../modules/llm/desktop-llm-executor');
+const { DesktopModelPreparation } = require('../modules/llm/desktop-model-preparation');
 const llmModelManifestService = new LlmModelManifestService({
+    desktopModelId: desktopLlmSupported ? DESKTOP_GPU_MODEL_ID : null,
     modelRoot: path.join(RES_DIR, 'models', 'llm'),
     offlineModelMetadataPath: OFFLINE_NODE_MODE
         ? path.join(PROJECT_ROOT, 'offline-model-manifest.json')
@@ -543,7 +548,6 @@ const llmRouter = new LlmRouter({
     maxQueueLength: config.get('llm.maxQueueLength', 16),
     logger: (event, data) => log('LLM', `${event}: ${JSON.stringify(data)}`)
 });
-const { DesktopLlmExecutor, LOCAL_GPU_ID, MODEL_ID: DESKTOP_GPU_MODEL_ID } = require('../modules/llm/desktop-llm-executor');
 const { DesktopVisionExecutor } = require('../modules/vision/desktop-vision-executor');
 let desktopLlmExecutor = null;
 let desktopVisionExecutor = null;
@@ -560,9 +564,26 @@ function getDesktopVisionExecutor() {
     }
     return desktopVisionExecutor;
 }
-const { supportsDesktopLlm } = require('../modules/config/server-llm-config');
-const desktopLlmSupported = supportsDesktopLlm(process, ANDROID_NODE_POLICY.enabled);
 let desktopLlmGeneration = 0;
+let desktopLlmStartError = null;
+const desktopModel = new DesktopModelPreparation({
+    manifest: llmModelManifestService,
+    modelId: DESKTOP_GPU_MODEL_ID,
+    changed: status => {
+        if (status.state === 'download_failed') logError('LLM GPU', status.error);
+        if (status.state === 'prepared' && llmGatewayService.localExecutorUsers > 0) startDesktopLlmExecutor();
+        broadcastToControls(serverLlmConfig.snapshot());
+    }
+});
+
+function desktopModelStatus() {
+    if (desktopModel.status?.state !== 'prepared') return desktopModel.status;
+    if (desktopLlmStartError) return { state: 'not_ready', error: desktopLlmStartError };
+    if (!desktopLlmExecutor) return desktopModel.status;
+    const current = llmRouter.getDisplayStatus(LOCAL_GPU_ID);
+    return current?.connected ? current : { state: 'loading' };
+}
+
 const llmGatewayService = new LlmGatewayService({
     modelManifestService: llmModelManifestService,
     router: llmRouter,
@@ -572,9 +593,11 @@ const llmGatewayService = new LlmGatewayService({
     requestTimeoutMs: config.get('llm.requestTimeoutMs', 120000),
     getDefaultModelMappings: getLlmDefaultModelMappings,
     localExecutorEnabled: desktopLlmSupported && config.get('llm.desktopGpuEnabled', false) === true,
+    getLocalModelStatus: modelId => modelId === DESKTOP_GPU_MODEL_ID ? desktopModelStatus() : null,
     startLocalExecutor: startDesktopLlmExecutor,
     stopLocalExecutor: () => {
         desktopLlmGeneration++;
+        desktopLlmStartError = null;
         llmGatewayService.handleDisplayDisconnect(LOCAL_GPU_ID);
         desktopLlmExecutor?.destroy();
         desktopLlmExecutor = null;
@@ -583,10 +606,17 @@ const llmGatewayService = new LlmGatewayService({
 });
 function startDesktopLlmExecutor() {
     if (desktopLlmExecutor || !desktopLlmSupported || config.get('llm.desktopGpuEnabled', false) !== true) return;
+    if (desktopModel.status?.state !== 'prepared') return;
     const generation = ++desktopLlmGeneration;
+    desktopLlmStartError = null;
+    const failed = error => {
+        if (generation !== desktopLlmGeneration) return;
+        desktopLlmStartError = error.message;
+        logError('LLM GPU', `本机模型不可用: ${error.message}`);
+        broadcastToControls(serverLlmConfig.snapshot());
+    };
     try {
-    const modelDirectory = llmModelManifestService.getModelDirectory(DESKTOP_GPU_MODEL_ID);
-    if (modelDirectory) {
+        const modelDirectory = llmModelManifestService.getModelDirectory(DESKTOP_GPU_MODEL_ID);
         desktopLlmExecutor = new DesktopLlmExecutor({ modelDirectory,
             timeoutMs: config.get('llm.requestTimeoutMs', 120000),
             maxQueueLength: config.get('llm.maxQueueLength', 16),
@@ -595,20 +625,26 @@ function startDesktopLlmExecutor() {
                 if (generation !== desktopLlmGeneration || config.get('llm.desktopGpuEnabled', false) !== true) return;
                 llmGatewayService.handleDisplayMessage(LOCAL_GPU_ID, message);
                 if (message.type === 'llm.status') {
+                    desktopLlmStartError = null;
                     broadcastToControls({ type: 'llm.status', ...llmRouter.getDisplayStatus(LOCAL_GPU_ID) });
                     broadcastToControls(serverLlmConfig.snapshot());
                 }
             } });
-        desktopLlmExecutor.start().catch(error => logError('LLM GPU', error.message));
-    }
-    } catch (error) { logError('LLM GPU', `本机模型不可用: ${error.message}`); }
+        desktopLlmExecutor.start().catch(failed);
+        broadcastToControls(serverLlmConfig.snapshot());
+    } catch (error) { failed(error); }
 }
 const { createServerLlmConfig } = require('../modules/config/server-llm-config');
 const serverLlmConfig = createServerLlmConfig({ config,
     isControl: ws => controlClients.has(ws), broadcast: value => broadcastToControls(value),
-    changed: enabled => llmGatewayService.setLocalExecutorEnabled(enabled),
+    changed: enabled => {
+        desktopModel.setEnabled(enabled && desktopLlmSupported);
+        llmGatewayService.setLocalExecutorEnabled(enabled);
+    },
     supported: desktopLlmSupported,
-    getStatus: () => llmRouter.getDisplayStatus(LOCAL_GPU_ID) });
+    getStatus: desktopModelStatus });
+// 热更新保留已开启配置。等服务同步初始化结束后再广播，下载不阻塞启动和健康检查。
+setImmediate(() => desktopModel.setEnabled(desktopLlmSupported && config.get('llm.desktopGpuEnabled', false) === true));
 const PLAYBACK_PROGRESS_PERSIST_INTERVAL_MS = 1000;
 const displayProgressPersistAt = new Map();
 const displayConversationTimers = new Map();
@@ -4029,7 +4065,7 @@ function sendLlmHttpError(res, error, requestId = null) {
     return res.status(statusCode).json(createOpenAiErrorBody(error, requestId));
 }
 
-function sendLlmGatewayUnavailable(res) {
+function sendLlmGatewayUnavailable(req, res) {
     return sendLlmHttpError(
         res,
         createGatewayError('本地 LLM 网关服务未启动，请先启动 llm-server 任务', 'LLM_SERVER_NOT_RUNNING', 503)

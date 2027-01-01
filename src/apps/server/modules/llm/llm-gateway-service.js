@@ -218,6 +218,7 @@ class LlmGatewayService {
         logger = () => {},
         requestTimeoutMs = 300000,
         getDefaultModelMappings = () => [],
+        getLocalModelStatus = () => null,
         startLocalExecutor = () => {},
         stopLocalExecutor = () => {},
         localExecutorEnabled = false
@@ -231,6 +232,7 @@ class LlmGatewayService {
         this.pending = new Map();
         this.sequence = 0;
         this.localExecutorUsers = 0;
+        this.getLocalModelStatus = getLocalModelStatus;
         this.startLocalExecutor = startLocalExecutor;
         this.stopLocalExecutor = stopLocalExecutor;
         this.localExecutorEnabled = localExecutorEnabled === true;
@@ -310,11 +312,27 @@ class LlmGatewayService {
         return manifest.models.some((model) => model.modelId === resolvedModelId && model.ready === true);
     }
 
+    // 路由无可用执行器时再解释本机状态，不阻断已就绪的显示端。
+    localModelError(modelId, displayId) {
+        if (displayId && displayId !== 'server-gpu') return null;
+        const status = this.getLocalModelStatus(modelId);
+        if (!status) return null;
+        if (status.state === 'download_failed')
+            return createGatewayError(`本机模型下载失败：${status.error}`, 'LLM_MODEL_DOWNLOAD_FAILED', 503);
+        if (['checking', 'downloading', 'retrying'].includes(status.state)) {
+            const percent = status.totalBytes ? Math.floor(100 * status.completedBytes / status.totalBytes) : 0;
+            return createGatewayError(`本机模型正在下载或校验（${percent}%），请稍后重试`, 'LLM_MODEL_DOWNLOADING', 503);
+        }
+        if (status.error) return createGatewayError(`本机模型加载失败：${status.error}`, 'LLM_MODEL_LOAD_FAILED', 503);
+        if (status.state === 'loading') return createGatewayError('本机模型正在加载，请稍后重试', 'LLM_MODEL_LOADING', 503);
+        return null;
+    }
+
     validateRequest(protocol, body, headers = {}) {
         const normalized = normalizePayload(protocol, body);
         const parsedTarget = parseModelTarget(normalized.modelId);
         const modelId = this.resolveRequestedModelId(parsedTarget.modelName);
-        if (!modelId || !this.hasModel(modelId)) {
+        if (!modelId) {
             throw createGatewayError(
                 `未知 LLM 模型: ${normalized.modelId}`,
                 'LLM_MODEL_UNKNOWN',
@@ -322,6 +340,11 @@ class LlmGatewayService {
             );
         }
         const headerDisplayId = normalizeModelId(getHeader(headers, 'X-AASC-Display-Id'));
+        const displayId = parsedTarget.displayId || headerDisplayId;
+        if (!this.hasModel(modelId) && !this.router.getCandidates?.(modelId).some(item => !displayId || item.displayId === displayId)) {
+            throw this.localModelError(modelId, displayId) ||
+                createGatewayError(`LLM 模型尚未下载或缓存不完整：${normalized.modelId}`, 'LLM_MODEL_NOT_READY', 503);
+        }
         return {
             requestId: this.generateRequestId(),
             protocol,
@@ -329,15 +352,21 @@ class LlmGatewayService {
             modelId,
             stream: normalized.stream,
             payload: { ...normalized.payload, model: modelId },
-            displayId: parsedTarget.displayId || headerDisplayId
+            displayId
         };
     }
 
     startRequest(request, onChunk = () => {}) {
-        const route = this.router.acquire(request.requestId, {
-            modelId: request.modelId,
-            displayId: request.displayId
-        });
+        let route;
+        try {
+            route = this.router.acquire(request.requestId, {
+                modelId: request.modelId,
+                displayId: request.displayId
+            });
+        } catch (error) {
+            if (error.code === 'LLM_TARGET_UNAVAILABLE') throw this.localModelError(request.modelId, request.displayId) || error;
+            throw error;
+        }
         let settled = false;
         const pending = {
             ...request,

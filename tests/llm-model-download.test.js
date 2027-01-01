@@ -143,3 +143,40 @@ test('offline 内置模型可报告 ready 但下载接口仍要求服务器实�
         fs.rmSync(root, { recursive: true, force: true });
     }
 });
+
+test('桌面模型按文件校验、重试、复用并修复同大小损坏，失败撤销旧标记', async t => {
+    const { prepareDesktopModel } = require('../src/apps/server/modules/llm/desktop-model-preparation');
+    const { root, files } = createRemoteFixture();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const modelId = 'download-test';
+    const manifest = new LlmModelManifestService({ modelRoot: root });
+    manifest.desktopDefinition = manifest.findDefinition(modelId);
+    const dir = manifest.getModelDirectory(modelId);
+    const states = [], calls = [];
+    let corrupt = 1;
+    const prepare = () => prepareDesktopModel({ manifest, modelId, signal: new AbortController().signal,
+        retryMs: 1, notify: value => states.push(value.state),
+        download: async (url, destination) => {
+            const name = path.basename(destination);
+            calls.push(name);
+            fs.writeFileSync(destination, corrupt-- > 0 ? Buffer.alloc(files[name].length) : files[name]);
+        } });
+    await prepare();
+    assert.deepEqual(calls, ['config.json', 'config.json', 'weights.mnn']);
+    assert.ok(states.includes('retrying'));
+    await prepare();
+    assert.equal(calls.length, 3);
+    const weights = path.join(dir, 'weights.mnn');
+    fs.writeFileSync(weights, Buffer.alloc(files['weights.mnn'].length));
+    fs.writeFileSync(path.join(dir, 'user.txt'), 'keep');
+    corrupt = 3;
+    await assert.rejects(prepare, /SHA-256/);
+    assert.equal(manifest.createManifest().models[0].ready, false);
+    assert.equal(calls.length, 6);
+    await prepare();
+    assert.deepEqual(calls.slice(3), Array(4).fill('weights.mnn'));
+    assert.deepEqual(fs.readFileSync(weights), files['weights.mnn']);
+    assert.equal(manifest.createManifest().models[0].ready, true);
+    assert.equal(fs.readFileSync(path.join(dir, 'user.txt'), 'utf8'), 'keep');
+    assert.ok(!fs.readdirSync(dir).some(name => name.startsWith('.prepare-')));
+});
