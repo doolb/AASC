@@ -34,6 +34,7 @@ class DesktopLlmExecutor {
             connected: !this.client.destroyed,
             state: status.ready ? 'ready' : 'not_ready', error: status.error, engine: 'qwen-vulkan+vision-vulkan',
             backend: status.backend, device: status.device, localMemoryMiB: status.localMemoryMiB,
+            kernel: status.ready ? status.kernel : undefined,
             activeRequests: status.activeRequests, queueDepth: status.queueDepth
             } });
         });

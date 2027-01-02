@@ -30,7 +30,12 @@ class DesktopGpuClient extends EventEmitter {
 
     isReady() { return this.status.ready === true; }
     snapshot() { return { ...this.status, queueDepth: this.queue.length, activeRequests: this.active ? 1 : 0 }; }
-    setStatus(next) { this.status = { ...this.status, ...next }; this.emit('status', this.snapshot()); }
+    setStatus(next) {
+        this.status = { ...this.status, ...next };
+        // 进程退出后不再沿用上一次成功加载的内核。
+        if (!this.status.ready) delete this.status.kernel;
+        this.emit('status', this.snapshot());
+    }
 
     async start() {
         if (this.destroyed) throw new Error('GPU 执行器已释放');
@@ -86,6 +91,8 @@ class DesktopGpuClient extends EventEmitter {
                         if (this.abortStart === abortStart) this.abortStart = null;
                         clearTimeout(timer);
                         this.setStatus({ ready: true, error: null, backend: event.backend, device: event.device,
+                            // 以管线创建成功之后的实际结果为准，不能用启动参数推断。
+                            kernel: typeof event.kernel === 'string' ? event.kernel.trim() : undefined,
                             localMemoryMiB: event.localMemoryMiB });
                         resolve(this.status);
                         this.drain();

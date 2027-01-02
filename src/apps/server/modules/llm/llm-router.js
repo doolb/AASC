@@ -33,6 +33,7 @@ function normalizeStatus(displayId, status = {}) {
     const selectedRevision = normalizeDisplayId(status.selectedRevision);
     const loadedRevision = normalizeDisplayId(status.loadedRevision) || selectedRevision;
     const modelReady = loadedModelId === selectedModelId;
+    const ready = supported && status.ready === true && modelReady;
     const state = typeof status.state === 'string' && status.state.trim()
         ? status.state.trim()
         : (status.ready === true ? 'ready' : 'not_ready');
@@ -42,7 +43,7 @@ function normalizeStatus(displayId, status = {}) {
         connected: status.connected !== false,
         enabled,
         supported,
-        ready: supported && status.ready === true && modelReady,
+        ready,
         selectedModelId,
         selectedRevision,
         loadedModelId,
@@ -57,6 +58,10 @@ function normalizeStatus(displayId, status = {}) {
             : 0,
         error: typeof status.error === 'string' ? status.error : null,
         ...(Number.isSafeInteger(status.localMemoryMiB) && status.localMemoryMiB > 0 ? { localMemoryMiB: status.localMemoryMiB } : {}),
+        // 仅保留就绪设备的短标识，释放、掉线和切换模型时去掉旧值。
+        ...(state === 'ready' && status.connected !== false && ready
+            && typeof status.kernel === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(status.kernel)
+            ? { kernel: status.kernel } : {}),
         ...Object.fromEntries(['engine', 'backend', 'device'].filter(key => typeof status[key] === 'string').map(key => [key, status[key]]))
     };
 }

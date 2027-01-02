@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { DesktopGpuClient } = require('../src/external/gpu/desktop-gpu-client');
 
-function fakeClient({ device = 'Test hardware GPU', delay = 10, timeoutMs = 15000, maxQueueLength = 8 } = {}) {
+function fakeClient({ device = 'Test hardware GPU', kernel, delay = 10, timeoutMs = 15000, maxQueueLength = 8 } = {}) {
     const code = `const readline=require('node:readline');readline.createInterface({input:process.stdin}).on('line',line=>{
-        const data=JSON.parse(line);if(data.type==='init'){setTimeout(()=>process.stdout.write(JSON.stringify({type:'ready',device:${JSON.stringify(device)},backend:'test-gpu'})+'\\n'),30);return;}
+        const data=JSON.parse(line);if(data.type==='init'){setTimeout(()=>process.stdout.write(JSON.stringify({type:'ready',device:${JSON.stringify(device)},kernel:${JSON.stringify(kernel)},backend:'test-gpu'})+'\\n'),30);return;}
         if(data.crash)process.exit(7);else setTimeout(()=>process.stdout.write(JSON.stringify({type:'result',id:data.id,text:data.text})+'\\n'),data.delay??${delay});});`;
     return new DesktopGpuClient({ kind: 'test', init: {}, executable: process.execPath, timeoutMs, maxQueueLength,
         spawnProcess: () => spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'pipe'] }) });
@@ -77,4 +77,13 @@ test('正式资源缺失时拒绝启动，不回到本机构建目录', async ()
         if (previous === undefined) delete process.env.AASC_CODE_ROOT; else process.env.AASC_CODE_ROOT = previous;
         fs.rmSync(root, { recursive: true, force: true });
     }
+});
+
+test('GPU 客户端接收原生内核名，进程停止后立即清空', async t => {
+    const client = fakeClient({ device: 'NVIDIA P106-100', kernel: 'v3-uvec4' });
+    t.after(() => client.destroy());
+    await client.start();
+    assert.equal(client.snapshot().kernel, 'v3-uvec4');
+    client.stop();
+    assert.equal(client.snapshot().kernel, undefined);
 });

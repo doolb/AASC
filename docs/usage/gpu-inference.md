@@ -57,3 +57,7 @@ service测试默认现有https://127.0.0.1:8081，临时改变GPU配置后恢复
 device-speech:service使用同一HTTPS接口分别验证手机与桌面GPU执行、远端Vulkan/防卡顿切换、双控制端及重连、DeX关闭后重启和缓存复用；finally恢复选中设备GPU配置及服务端ASR开关/优先位置，不修改声纹库。报告为build/device-speech-service-results.json。普通APK已通过真机11项及正式服务6项验收，最终包摘要和发布校验以对应task为准。
 
 Offline服务包、依赖包与min APK仍需出包机签名生成；待发布状态以release/offline-release-status.json为准。
+
+### 查看当前内核
+
+在「设置 → 服务端 → 启用服务器本地 LLM」下方查看就绪状态。内核 v2-intel-subgroup 表示实际使用 v2，名称中的 intel 是实现名称，显卡以同一行的设备型号为准。内核 v3-uvec4 表示实际使用 v3，包括指定 v2 后回退的情况。旧版程序没有提供这个字段时显示“内核未上报”。这里显示的是服务器已加载的模型，网关路由到其他设备的请求以目标设备为准。

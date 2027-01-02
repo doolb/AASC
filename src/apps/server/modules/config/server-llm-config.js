@@ -14,6 +14,7 @@ function createServerLlmConfig({ config, isControl, broadcast, changed, getStatu
         return { type: 'serverLlmConfig', supported, enabled,
             state: enabled ? status?.state || 'not_ready' : 'disabled',
             device: status?.device, backend: status?.backend, localMemoryMiB: status?.localMemoryMiB,
+            kernel: status?.state === 'ready' ? status.kernel : undefined,
             filename: status?.filename, attempt: status?.attempt,
             completedBytes: status?.completedBytes, totalBytes: status?.totalBytes,
             loadError: status?.error || undefined, ...extra };

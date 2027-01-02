@@ -119,3 +119,14 @@ serverLlmConfig.snapshot → 开启时合并当前准备状态或本机执行器
 已知但缺缓存 → 返回模型未下载、正在下载或下载失败
 无可用路由且目标允许本机 → 返回当前准备或加载错误
 ```
+
+## 本机推理内核回显（2027-01-02）
+
+```text
+DesktopGpuClient 收到 ready -> 读取 event.kernel，缺失则清空
+DesktopLlmExecutor -> llm.status 包含 kernel，未就绪时清空
+LlmRouter -> 仅保留就绪、已连接设备上报的有效字符串
+serverLlmConfig.snapshot -> 仅就绪时携带 kernel，通过现有初始化、广播和重连下发
+ServerLlmSettings.describe -> 已就绪时追加“内核 + 实际名称”或“内核未上报”
+关闭或断线 -> 清空旧内核显示；不写配置，不修改自动选核及回退逻辑
+```

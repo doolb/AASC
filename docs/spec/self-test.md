@@ -3991,3 +3991,9 @@ Chromium -> 发送 chatChunk、chatResponse 并重绘历史，比较双端性能
 npm run test:chat-streaming -> 断言跨片闭合只补发一次、两端窄屏尾部可见、展开状态在持续更新时保留、结束自动关闭、正文与历史可读
 隔离 HOME 后 node --test tests/chat-think-ui.test.js tests/chat-think-filter.test.js -> 断言回放只读正文、标签解析和关闭事件正确
 ```
+
+### 本机内核回显
+```text
+test:gpu-inference -> 模拟原生 ready 及停止，断言 kernel 来自原生进程且停止时失效
+test:server-llm-control -> 对比 v2、v3、未上报、关闭、断线、重连的服务端快照和页面文字
+```

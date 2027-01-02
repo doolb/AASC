@@ -34,10 +34,13 @@ window.ServerLlmSettings = {
         if (value.loadError) return `加载失败 · ${value.loadError}`;
         if (value.state !== 'ready') return '已启用，随LLM网关按需加载';
         const memory = value.localMemoryMiB ? `设备本地内存 ${value.localMemoryMiB} MiB` : '';
-        return ['已就绪', value.device, memory, value.backend].filter(Boolean).join(' · ');
+        const kernel = value.kernel ? '内核 ' + value.kernel : '内核未上报';
+        return ['已就绪', value.device, memory, value.backend, kernel].filter(Boolean).join(' · ');
     },
     disconnect() {
         const input = document.getElementById('serverLlmEnabledCheck');
         if (input) { input.checked = this.config?.enabled === true; input.disabled = true; }
+        const status = document.getElementById('serverLlmConfigStatus');
+        if (status) status.textContent = '连接已断开，等待服务器配置';
     }
 };

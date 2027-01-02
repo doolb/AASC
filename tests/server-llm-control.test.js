@@ -236,3 +236,38 @@ test('Windows 更新启动保留开关，空目录准备完成后为已运行网
     assert.equal(stops, 1);
     assert.equal(broadcasts.at(-1).state, 'prepared');
 });
+
+test('服务端设置随实际内核切换、断线和重连更新，旧执行器不残留上次结果', async t => {
+    const { DesktopLlmExecutor, LOCAL_GPU_ID } = require('../src/apps/server/modules/llm/desktop-llm-executor');
+    const router = new LlmRouter();
+    const gateway = new LlmGatewayService({ router });
+    const executor = new DesktopLlmExecutor({ modelDirectory: '/model',
+        emit: message => gateway.handleDisplayMessage(LOCAL_GPU_ID, message) });
+    t.after(() => executor.destroy());
+    const service = createServerLlmConfig({ config: { get: () => true }, isControl: () => true,
+        getStatus: () => router.getDisplayStatus(LOCAL_GPU_ID) });
+    const input = {}, status = {};
+    const context = { window: {}, document: { getElementById: id => id === 'serverLlmEnabledCheck' ? input : status } };
+    vm.runInNewContext(fs.readFileSync('src/apps/web-mediacenter/ui/public/js/server-llm-settings.js', 'utf8'), context);
+    const ui = context.window.ServerLlmSettings;
+    const ws = { send: value => ui.apply(JSON.parse(value)) };
+    const refresh = () => service.handle({ type: 'getServerLlmConfig' }, ws);
+    const ready = { ready: true, device: 'NVIDIA P106-100', backend: 'qwen-vulkan+vision-vulkan', localMemoryMiB: 6266 };
+    for (const kernel of ['v2-intel-subgroup', 'v3-uvec4']) {
+        executor.client.emit('status', { ...ready, kernel });
+        await refresh();
+        assert.equal(status.textContent, '已就绪 · NVIDIA P106-100 · 设备本地内存 6266 MiB · qwen-vulkan+vision-vulkan · 内核 ' + kernel);
+        ui.disconnect();
+        assert.doesNotMatch(status.textContent, /内核/);
+        await refresh();
+        assert.ok(status.textContent.endsWith(kernel));
+    }
+    executor.client.emit('status', ready);
+    await refresh();
+    assert.match(status.textContent, /内核未上报$/);
+    executor.client.emit('status', { ...ready, kernel: 'v3-uvec4' });
+    executor.client.emit('status', { ready: false });
+    await refresh();
+    assert.doesNotMatch(status.textContent, /内核/);
+    assert.equal(service.snapshot().kernel, undefined);
+});
