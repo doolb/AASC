@@ -32,8 +32,13 @@ class DesktopGpuClient extends EventEmitter {
     snapshot() { return { ...this.status, queueDepth: this.queue.length, activeRequests: this.active ? 1 : 0 }; }
     setStatus(next) {
         this.status = { ...this.status, ...next };
-        // 进程退出后不再沿用上一次成功加载的内核。
-        if (!this.status.ready) delete this.status.kernel;
+        // 进程退出后不再沿用上一次成功加载的内核与硬件运行指标。
+        if (!this.status.ready) {
+            for (const key of ['kernel', 'requestedKernel', 'fallbackReason', 'driverVersion', 'vulkanVersion',
+                'subgroupSize', 'memorySummary', 'allocatedDeviceMiB', 'modelLoadMs', 'timestampSupported', 'profileEnabled']) {
+                delete this.status[key];
+            }
+        }
         this.emit('status', this.snapshot());
     }
 
@@ -92,7 +97,17 @@ class DesktopGpuClient extends EventEmitter {
                         clearTimeout(timer);
                         this.setStatus({ ready: true, error: null, backend: event.backend, device: event.device,
                             // 以管线创建成功之后的实际结果为准，不能用启动参数推断。
-                            kernel: typeof event.kernel === 'string' ? event.kernel.trim() : undefined,
+                            kernel: typeof event.kernel === 'string' && event.kernel.trim() ? event.kernel.trim() : undefined,
+                            requestedKernel: typeof event.requestedKernel === 'string' && event.requestedKernel.trim() ? event.requestedKernel.trim() : undefined,
+                            fallbackReason: typeof event.fallbackReason === 'string' && event.fallbackReason.trim() ? event.fallbackReason.trim() : undefined,
+                            driverVersion: typeof event.driverVersion === 'string' && event.driverVersion.trim() ? event.driverVersion.trim() : undefined,
+                            vulkanVersion: typeof event.vulkanVersion === 'string' && event.vulkanVersion.trim() ? event.vulkanVersion.trim() : undefined,
+                            subgroupSize: Number.isSafeInteger(event.subgroupSize) && event.subgroupSize > 0 ? event.subgroupSize : undefined,
+                            memorySummary: typeof event.memorySummary === 'string' && event.memorySummary.trim() ? event.memorySummary.trim() : undefined,
+                            allocatedDeviceMiB: Number.isFinite(event.allocatedDeviceMiB) && event.allocatedDeviceMiB >= 0 ? event.allocatedDeviceMiB : undefined,
+                            modelLoadMs: Number.isFinite(event.modelLoadMs) && event.modelLoadMs >= 0 ? event.modelLoadMs : undefined,
+                            timestampSupported: typeof event.timestampSupported === 'boolean' ? event.timestampSupported : undefined,
+                            profileEnabled: typeof event.profileEnabled === 'boolean' ? event.profileEnabled : undefined,
                             localMemoryMiB: event.localMemoryMiB });
                         resolve(this.status);
                         this.drain();

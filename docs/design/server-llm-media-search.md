@@ -64,6 +64,17 @@ Apache和系统索引配置保持原样，用户媒体与模型未修改。Offli
 控制端复用 serverLlmConfig 推送与初始化快照，区分检查、下载、重试、下载失败、等待网关、模型加载和显卡就绪。模型名称合法但缓存未就绪时给出可操作的提示，真实未知模型仍返回 400。已就绪的其他设备保持原路由优先级。
 网关任务未运行时，兼容接口应返回 503 并提示启动 llm-server。
 
+## 2027-01-02 服务器本地 LLM 内核选择、详细性能分析与一键性能测试
+
+- **远端配置扩展（沿用 AASC WebSocket，不新增 HTTP 配置接口）**：
+  - `config.set` 持久化新增 `llm.desktopGpuKernel`（`auto | v2 | v3`，默认 `auto`）与 `llm.desktopGpuProfileEnabled`（`boolean`，默认 `false`），与既有 `llm.desktopGpuEnabled` 共用 `getServerLlmConfig` / `setServerLlmConfig` / `serverLlmConfig` 协议。
+  - 服务端严格校验 `kernel` 与 `profileEnabled`，持久化成功后向全部控制端广播权威快照（含 GPU 型号、显存容量、Vulkan 后端、用户选择内核、实际加载内核、自动回退原因、驱动/Vulkan 版本、Subgroup 大小与性能分析开关状态），重连自动补发。
+  - 切换内核或性能分析开关时，若本机执行器已启动，服务端按代次撤销旧执行器、妥善取消在途请求并销毁旧进程释放显存，随后以新配置重建唯一执行器；加载失败时保留清晰错误，避免多实例泄漏。
+- **一键性能测试与可复制纯文本报告**：
+  - 控制端「设置 → 服务端 → 启用服务器本地LLM」区域新增：内核下拉框（自动 / `v2 Intel / 兼容内核` / `v3 NVIDIA 专用内核`）、详细性能分析开关、完整运行状态显示、“一键性能测试 / 中止测试”按钮、“复制测试报告”按钮及结果区。
+  - 测试由服务端 `ServerLlmBenchmark` 串行管理（WebSocket 消息：`startServerLlmBenchmark` / `cancelServerLlmBenchmark` / `serverLlmBenchmarkStatus`），独立于聊天系统：**不写聊天历史、不触发 TTS、不注入 SubAI**。
+  - 测试使用固定模型、固定 Prompt、固定随机种子与固定采样参数，先预热再分别测试 64 与 128 输出 Token；支持对比 `v2` 与 `v3`（不具备某内核支持时如实记录错误并继续其余项）；每种配置多轮运行并输出平均值与中位数，分离模型加载、Prefill、Decode、TTFT 与真实 Token 数速度，校验不同内核/轮次的输出一致性与正确性；支持随时中止，结束/中止/失败后强制恢复用户原有内核与配置，输出易于复制的纯文本报告。
+
 ## 2027-01-02 服务器本地 LLM 实际内核
 
 「设置 → 服务端」在模型就绪后显示推理程序选中的内核原名，和显卡、设备本地内存、后端并列。Windows 与 Linux 共用只读状态。指定 v2 后仍可能回退 v3，不能从显卡或环境变量推断。内核名称来自本机执行器，不能据此判断其他设备处理的请求。

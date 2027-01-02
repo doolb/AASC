@@ -184,8 +184,13 @@ test('PC GPU Qwen3.5 加载器兼容 MNN 3.6.1 新图(FusedRoPE/q_gate_proj)、F
     assert.match(workerCpp, /tokenizer\.mtok/);
     assert.match(workerCpp, /tokenizer\.txt/);
     assert.match(vkCpp, /ensure_kv_capacity/);
+    assert.match(vkCpp, /v3-nvidia-warp/);
+    assert.match(vkCpp, /v2-intel-subgroup/);
+    assert.doesNotMatch(vkCpp, /v3-uvec4/);
+    assert.match(vkCpp, /spv_llm_topk/);
+    assert.match(vkCpp, /spv_llm_logit_penalty/);
     assert.match(workerCpp, /131072/);
-    assert.match(workerCpp, /sampleNextToken/);
+    assert.match(workerCpp, /sampleFromTopK/);
     assert.match(workerCpp, /loadSamplerConfig/);
 });
 

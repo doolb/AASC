@@ -120,6 +120,59 @@ serverLlmConfig.snapshot → 开启时合并当前准备状态或本机执行器
 无可用路由且目标允许本机 → 返回当前准备或加载错误
 ```
 
+## 本机推理内核选择、详细性能分析与一键性能测试（2027-01-02）
+
+```text
+持久化配置默认值（config-app-service）
+  → llm.desktopGpuEnabled = false
+  → llm.desktopGpuKernel = "auto"            // 允许 "auto" | "v2" | "v3"
+  → llm.desktopGpuProfileEnabled = false     // 详细性能分析开关
+
+createServerLlmConfig（server-llm-config.js）
+  → snapshot(extra):
+      → 输出 { type: "serverLlmConfig", supported, enabled, kernelPreference, profileEnabled,
+               state, device, backend, localMemoryMiB, requestedKernel, kernel, fallbackReason,
+               driverVersion, vulkanVersion, subgroupSize, memorySummary, modelLoadMs, allocatedDeviceMiB,
+               filename, attempt, completedBytes, totalBytes, loadError, benchmark }
+  → handle(data, ws):
+      → getServerLlmConfig → 单发 snapshot()
+      → setServerLlmConfig → 校验控制权限，校验 enabled(可选布尔)、kernelPreference/kernel(可选 auto|v2|v3)、profileEnabled(可选布尔)
+          → 写入 config.set → 调用 changed({ enabled, kernelPreference, profileEnabled, reloadNeeded })
+          → 全控制端广播权威 snapshot({ requestId })；失败单发当前权威值与 error
+      → startServerLlmBenchmark / cancelServerLlmBenchmark → 委托 benchmarkController 处理，结果与进度通过 serverLlmBenchmarkStatus / snapshot 广播全控制端
+
+server-app.js 内核/开关变更重载
+  → changed({ enabled, kernelPreference, profileEnabled, reloadNeeded }):
+      → desktopModel.setEnabled(enabled && desktopLlmSupported)
+      → llmGatewayService.setLocalExecutorEnabled(enabled)
+      → 若 enabled && reloadNeeded && desktopLlmExecutor 存在：
+          → 调用 stopLocalExecutor()（递增 desktopLlmGeneration，断开并终止旧进程释放显存）
+          → 若 llmGatewayService.localExecutorUsers > 0 && desktopModel 已准备：立即调用 startDesktopLlmExecutor() 单次重建
+
+ServerLlmBenchmark（src/apps/server/modules/llm/server-llm-benchmark.js）
+  → 状态机：idle | running | cancelling | completed | cancelled | failed（全局仅允许 1 个活跃测试）
+  → 固定参数：固定中文 Prompt、固定 seed=20270102、固定采样参数（temperature=0.6, topK=20, topP=0.95, penalty=1.1, presence=1.0, frequency=0.15）、thinking=false、预热 16 tok、正式轮次 rounds=3、目标输出 [64, 128]
+  → 执行流程：
+      → 记录用户原有状态与执行器占用；暂停本机执行器避免双份显存冲突（测试独占单 worker 进程，测试期间不污染聊天历史/TTS/SubAI）
+      → 逐个测试目标内核（compare 模式：['v2', 'v3']；单核模式：[kernel]）：
+          → 启动独立 DesktopGpuClient(init: { configPath, kernel, profileEnabled: true })，记录模型加载耗时与设备/内核/回退信息
+          → 预热 1 轮（不计入统计）
+          → 分别对 targetTokens ∈ [64, 128] 执行 rounds 轮：
+              → 检查 cancelled → 立即终止子进程并退出
+              → 统计真实 promptTokens / completionTokens、prefillMs / prefillTps、decodeMs / decodeTps、ttftMs、avgTokenMs、gpuComputeMs、queueSubmitMs、fenceWaitMs、readbackMs、cpuSampleMs 及分模块耗时
+          → 计算每项指标的均值与中位数，并保存输出文本哈希/前缀
+      → 跨内核一致性校验：对比同轮次同 seed 下的输出前缀/字符重合度与核心内容正确性
+      → 生成易复制纯文本报告（含硬件、驱动、Vulkan、显存、加载耗时、v2/v3 64 & 128 tok 均值/中位数、细分耗时、一致性结论）
+      → finally：销毁测试 worker，恢复用户原有配置与本机执行器状态（若原先运行则按原配置重建）
+
+ServerLlmSettings（server-llm-settings.js & upload.html）
+  → 下拉框 serverLlmKernelSelect: auto / v2 / v3，变更即发送 setServerLlmConfig
+  → 复选框 serverLlmProfileCheck: 详细性能分析开关，变更即发送 setServerLlmConfig
+  → 运行状态区展示：GPU 型号、显存、Vulkan 后端、选择内核、实际加载内核、自动回退原因、Subgroup 与驱动版本
+  → 按钮 serverLlmBenchRunBtn / serverLlmBenchCancelBtn / serverLlmBenchCopyBtn + 报告文本区 serverLlmBenchReport
+  → 断线禁用输入并保留提示；重连由服务端快照自动恢复权威值与最近测试状态
+```
+
 ## 本机推理内核回显（2027-01-02）
 
 ```text

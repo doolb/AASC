@@ -1,5 +1,25 @@
 # 正式服务端 GPU 推理接入（桌面与移动）
 
+## NVIDIA 专用 v3-nvidia-warp 内核、显存分层、GPU 采样与详细性能分析（2027-01-02）
+
+- **内核体系重构（不改动 Android）**：
+  - 保留 `v2-intel-subgroup`（`llm_q4_gemv_v2.comp`、`llm_q4_gemm_v2.comp`），Intel GPU 默认启用并作为其他支持 Subgroup 能力的桌面 GPU 兼容内核，不改变既有精度与性能。
+  - 删除针对骁龙 835 Adreno 540 设计的旧版 `v3-uvec4`（`llm_q4_gemv.comp`、`llm_q4_gemm.comp` 及对应构建/选核/测试引用；历史性能记录保留在 `3rd/mnn-llm-test/vk_llm/BENCHMARK.md` 并标注旧版）。
+  - 新增 NVIDIA 专用 `v3-nvidia-warp`（版本号直接复用 `v3`，不新增 v4），针对 Pascal（P106-100）等 32 线程 Warp NVIDIA GPU 专项优化，不假设 Tensor Core 或 FP16 快于 FP32，纯 Vulkan Compute 实现，同时支持 Windows x64 与 Linux x64。
+- **选核与回退策略**：
+  - 支持 `AASC_LLM_KERNEL=auto|v2|v3` 与服务端远端配置项 `llm.desktopGpuKernel`（初始化参数优先于环境变量，默认 `auto`）。
+  - `auto`：NVIDIA（`0x10de`）且支持 Compute `subgroupSize == 32` 与 `BASIC | ARITHMETIC` 时启用 `v3-nvidia-warp`；若能力不足或管线创建失败则回退 `v2-intel-subgroup` 并记录 `fallbackReason`。Intel 与其他支持 Subgroup 的桌面 GPU 默认启用 `v2-intel-subgroup`。
+  - 显式选择 `v3` 或 `v2` 但硬件/驱动不支持时明确报错并说明原因；`v2` 也不支持时直接报错，不再回退旧 `v3-uvec4`，绝不静默回退 CPU。
+- **显存分层与 GPU Penalty + Top-K 采样**：
+  - 消除独显 PCIe BAR1 未缓存回读瓶颈：`buf_logits_` 改为纯 `DEVICE_LOCAL` 显存；Host→GPU 上传缓冲使用 `HOST_VISIBLE | HOST_COHERENT`，GPU→Host 回读缓冲优先使用 `HOST_VISIBLE | HOST_COHERENT | HOST_CACHED`。
+  - 新增 `llm_logit_penalty.comp` 与两阶段 `llm_topk.comp`：将最近窗口（≤256 token）的 `repetition_penalty / presence_penalty / frequency_penalty` 直接在 GPU 显存施加到 `buf_logits_`，再在 GPU 并行规约选出 Top-K（`K ≤ 128`）候选 `(token_id, score)`，每 token 仅回读约 `1 KiB` 到 `HOST_CACHED` 内存；CPU 端保留完整 `Temperature + Top-P + RNG`（支持固定 `seed`）采样语义。仅 `--verify` 数值校验时通过 `vkCmdCopyBuffer` DMA 完整回读 248,320 logits。
+- **`v3-nvidia-warp` 着色器与同步优化**：
+  - `llm_q4_gemv_v3_nv.comp`：4 Warps/WG（128 线程，打满 Pascal SM Occupancy），Shared Memory 缓存输入向量 `X` 消除多行重复访存，每 Group-64 仅读 1 次 `Wzs` 与 1 次 `scale/zero` 乘加，合并访存 + Warp `subgroupAdd` 归约。
+  - `llm_q4_gemm_v3_nv.comp`：4 Warps/WG + Shared Memory 输入分块复用 + `subgroupAdd`，桌面端取消 Prefill 每 4 层强制 `flush_cmd()`。
+  - `v3` 专属辅助算子（`llm_deltanet_recur_v3_nv.comp` 合并状态写回砍半写流量 + Warp 归约、`llm_gqa_attn_v3_nv.comp` 32 线程单 Warp 内循环零屏障、`llm_rmsnorm_v3_nv.comp` 与 `llm_qk_rope_v3_nv.comp` Warp 归约），不影响 `v2` 路径。
+- **可选详细性能分析（默认关闭）**：
+  - 原生执行器内置 Vulkan Timestamp Query（`VkQueryPool`）与 CPU 侧分阶段计时，默认关闭零开销；开启后统计设备型号、驱动版本、Vulkan 版本、实际/请求内核、回退原因、Subgroup 大小、显存堆与占用、模型加载耗时、输入/输出 Token 数、Prefill/Decode 耗时与速度、首 Token 延迟（TTFT）、每 Token 平均耗时、GPU 实际计算耗时（按模块细分）、Queue Submit 耗时、Fence 等待耗时、GPU 回读耗时与 CPU 采样耗时，严格区分等待、计算与传输耗时。
+
 ## Android 模型按文件 SHA-256 增量复用（2026-12-06）
 
 - `src/apps/android-display/app/src/main/java/com/aasc/display/RemoteModelManager.kt` 在 `ensureModel` 准备 `staging` 目录时新增 `tryReuseExistingFile`：对 `directory`（如 `active/`）中已存在且大小与 SHA-256 与远端清单完全一致的文件，跳过网络下载，优先使用 `Files.createLink` 创建同文件系统硬链接（零额外存储占用、毫秒级完成、不破坏旧目录 inode 以确保 `replaceDirectory`/`rollbackInstall`/`finalizeInstall` 原子回滚安全），底层文件系统不支持硬链接时自动降级为 `copyTo`。

@@ -932,7 +932,24 @@
                 <div class="control-item">
                     <label><input type="checkbox" id="serverLlmEnabledCheck" disabled> 启用服务器本地LLM</label>
                     <div id="serverLlmConfigStatus" role="status">默认关闭，等待服务器配置</div>
-                    <div class="routing-hint">关闭会释放本机模型；LLM网关仍可使用其他已启用设备。</div>
+                    <div id="serverLlmRuntimeDetail" class="routing-hint" style="margin-top: 4px;"></div>
+                    <div class="control-buttons" style="align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
+                        <label for="serverLlmKernelSelect" style="margin: 0;">推理内核</label>
+                        <select id="serverLlmKernelSelect" disabled style="padding: 6px 8px;">
+                            <option value="auto">自动（默认）</option>
+                            <option value="v2">v2 Intel / 兼容内核</option>
+                            <option value="v3">v3 NVIDIA 专用内核</option>
+                        </select>
+                        <label style="margin: 0 0 0 8px;"><input type="checkbox" id="serverLlmProfileCheck" disabled> 详细性能分析</label>
+                    </div>
+                    <div class="control-buttons" style="align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
+                        <button class="control-btn" type="button" id="serverLlmBenchRunBtn" disabled>一键性能测试</button>
+                        <button class="control-btn" type="button" id="serverLlmBenchCancelBtn" style="display: none;">中止测试</button>
+                        <button class="control-btn" type="button" id="serverLlmBenchCopyBtn" disabled>复制测试报告</button>
+                    </div>
+                    <div id="serverLlmBenchProgress" class="routing-hint" style="margin-top: 6px;"></div>
+                    <textarea id="serverLlmBenchReport" readonly rows="8" style="display: none; width: 100%; margin-top: 6px; font-family: monospace; font-size: 12px; box-sizing: border-box;"></textarea>
+                    <div class="routing-hint">关闭会释放本机模型；切换内核将自动重新加载模型；LLM网关仍可使用其他已启用设备。</div>
                 </div>
                 <div class="control-item" style="margin-top: 12px;">
                     <label for="serverPortInput">服务器端口</label>

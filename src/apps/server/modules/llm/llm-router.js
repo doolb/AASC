@@ -58,10 +58,20 @@ function normalizeStatus(displayId, status = {}) {
             : 0,
         error: typeof status.error === 'string' ? status.error : null,
         ...(Number.isSafeInteger(status.localMemoryMiB) && status.localMemoryMiB > 0 ? { localMemoryMiB: status.localMemoryMiB } : {}),
-        // 仅保留就绪设备的短标识，释放、掉线和切换模型时去掉旧值。
-        ...(state === 'ready' && status.connected !== false && ready
-            && typeof status.kernel === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(status.kernel)
-            ? { kernel: status.kernel } : {}),
+        // 仅保留就绪设备的短标识与运行诊断字段，释放、掉线和切换模型时去掉旧值。
+        ...(state === 'ready' && status.connected !== false && ready ? {
+            ...(typeof status.kernel === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(status.kernel) ? { kernel: status.kernel } : {}),
+            ...(typeof status.requestedKernel === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(status.requestedKernel) ? { requestedKernel: status.requestedKernel } : {}),
+            ...(typeof status.fallbackReason === 'string' && status.fallbackReason.trim() ? { fallbackReason: status.fallbackReason.trim().slice(0, 256) } : {}),
+            ...(typeof status.driverVersion === 'string' && status.driverVersion.trim() ? { driverVersion: status.driverVersion.trim().slice(0, 64) } : {}),
+            ...(typeof status.vulkanVersion === 'string' && status.vulkanVersion.trim() ? { vulkanVersion: status.vulkanVersion.trim().slice(0, 32) } : {}),
+            ...(Number.isSafeInteger(status.subgroupSize) && status.subgroupSize > 0 ? { subgroupSize: status.subgroupSize } : {}),
+            ...(typeof status.memorySummary === 'string' && status.memorySummary.trim() ? { memorySummary: status.memorySummary.trim().slice(0, 256) } : {}),
+            ...(Number.isFinite(status.allocatedDeviceMiB) && status.allocatedDeviceMiB >= 0 ? { allocatedDeviceMiB: status.allocatedDeviceMiB } : {}),
+            ...(Number.isFinite(status.modelLoadMs) && status.modelLoadMs >= 0 ? { modelLoadMs: status.modelLoadMs } : {}),
+            ...(typeof status.timestampSupported === 'boolean' ? { timestampSupported: status.timestampSupported } : {}),
+            ...(typeof status.profileEnabled === 'boolean' ? { profileEnabled: status.profileEnabled } : {})
+        } : {}),
         ...Object.fromEntries(['engine', 'backend', 'device'].filter(key => typeof status[key] === 'string').map(key => [key, status[key]]))
     };
 }

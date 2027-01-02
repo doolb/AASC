@@ -3,12 +3,14 @@
 #include "qwen35_vk.h"
 #include "qwen35_gles.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 static double cosine_sim(const std::vector<float>& a, const std::vector<float>& b) {
@@ -49,6 +51,35 @@ static int run_verify(const char* label, Qwen35Model& model, const Qwen35Tokeniz
     printf("Prefill (%zu tok): CPU=%d (%s) | GPU=%d (%s) | logit cos=%.7f\n",
            prompt_ids.size(), c0, tok.decode_token(c0).c_str(), g0, tok.decode_token(g0).c_str(),
            cosine_sim(cpu_logits, gpu_logits));
+
+    // 同时验证 GPU Penalty + Top-20 与 CPU 参考完全一致
+    if constexpr (std::is_same_v<GpuRt, Qwen35VkRuntime>) {
+        std::vector<Qwen35PenaltyEntry> pens = {{g0, 2}, {prompt_ids[0], 1}};
+        std::vector<Qwen35TopKCandidate> gpu_top;
+        std::vector<float> raw_logits;
+        gpu.reset_state();
+        if (gpu.forward_sample(prompt_ids, 0, 20, &pens, 1.1f, 1.0f, 0.15f, gpu_top, &raw_logits)) {
+            std::vector<std::pair<float, int>> cpu_top;
+            cpu_top.reserve(raw_logits.size());
+            for (int i = 0; i < int(raw_logits.size()); ++i) {
+                float s = raw_logits[i];
+                for (const auto& pe : pens) {
+                    if (pe.token_id == i) {
+                        s = (s > 0.0f) ? (s / 1.1f) : (s * 1.1f);
+                        s -= 1.0f + 0.15f * float(pe.count);
+                    }
+                }
+                cpu_top.push_back({s, i});
+            }
+            std::partial_sort(cpu_top.begin(), cpu_top.begin() + 20, cpu_top.end(),
+                              [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+            int top_match = 0;
+            for (int i = 0; i < 20; ++i) {
+                if (gpu_top[i].id == cpu_top[i].second && std::fabs(gpu_top[i].score - cpu_top[i].first) < 1e-4f) top_match++;
+            }
+            printf("GPU Penalty+Top20 exact match vs CPU: %d / 20\n", top_match);
+        }
+    }
 
     int pos = static_cast<int>(prompt_ids.size());
     int matches = (c0 == g0) ? 1 : 0;

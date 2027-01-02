@@ -79,11 +79,11 @@ test('正式资源缺失时拒绝启动，不回到本机构建目录', async ()
     }
 });
 
-test('GPU 客户端接收原生内核名，进程停止后立即清空', async t => {
-    const client = fakeClient({ device: 'NVIDIA P106-100', kernel: 'v3-uvec4' });
+test('GPU 客户端接收原生内核名与扩展诊断字段，进程停止后立即清空', async t => {
+    const client = fakeClient({ device: 'NVIDIA P106-100', kernel: 'v3-nvidia-warp' });
     t.after(() => client.destroy());
     await client.start();
-    assert.equal(client.snapshot().kernel, 'v3-uvec4');
+    assert.equal(client.snapshot().kernel, 'v3-nvidia-warp');
     client.stop();
     assert.equal(client.snapshot().kernel, undefined);
 });

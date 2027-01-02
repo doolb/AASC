@@ -1,0 +1,94 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// NVIDIA Pascal/Desktop 32-lane Warp Qwen3.5 INT4 Group-64 GEMV (v3-nvidia-warp R5, L = 1 decode):
+//  - local_size = (32, 2, 1): 2 Warps/WG (64 threads) -> 64 warps/SM (100% Pascal SM occupancy)
+//  - Compact register footprint (<=32 regs/thread): single base (r0, z0) + stride (K8, G), zero spills
+//  - 4 output rows per Warp (8 rows/WG) sharing X4 loads & sx sum in registers (4x X reuse)
+//  - 100% contiguous 128B uint32 weight burst across 32 lanes, direct BFE+I2F unpack, pure subgroupAdd
+
+layout(local_size_x = 32, local_size_y = 2, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer XBuf  { vec4  X4[];  };
+layout(set = 0, binding = 1) buffer          YBuf  { float Y[];   };
+layout(set = 0, binding = 2) readonly buffer WBuf  { uint  Wq4[]; };
+layout(set = 0, binding = 3) readonly buffer ZSBuf { uint  Wzs[]; };
+
+layout(push_constant) uniform PC {
+    int M;
+    int K;          // multiple of 64
+    int w_u32_off;  // offset into Wq4 in uint units
+    int zs_off;     // offset into Wzs in uint units
+    int add_res;
+    int x_off;      // offset into X4 in vec4 units
+    int y_off;      // offset into Y in float units
+} pc;
+
+void dot8(uint u, vec4 a, vec4 b, float sx, vec2 zs, inout float acc) {
+    vec4 q0 = vec4(
+        float((u >>  4u) & 15u), float((u >>  0u) & 15u),
+        float((u >> 12u) & 15u), float((u >>  8u) & 15u)
+    );
+    vec4 q1 = vec4(
+        float((u >> 20u) & 15u), float((u >> 16u) & 15u),
+        float((u >> 28u) & 15u), float((u >> 24u) & 15u)
+    );
+    acc += (dot(q0, a) + dot(q1, b)) * zs.y + sx * zs.x;
+}
+
+void main() {
+    int lane = int(gl_LocalInvocationID.x);
+    int wy   = int(gl_LocalInvocationID.y);
+    int m0   = (int(gl_WorkGroupID.x) * 2 + wy) * 4;
+    if (m0 >= pc.M) return;
+
+    int K8 = pc.K >> 3;
+    int G  = pc.K >> 6;
+    int r0 = pc.w_u32_off + m0 * K8;
+    int z0 = pc.zs_off + m0 * G;
+
+    vec4 acc = vec4(0.0);
+    if (m0 + 3 < pc.M) {
+        int K8_2 = K8 << 1;
+        int K8_3 = K8_2 + K8;
+        int G_2  = G << 1;
+        int G_3  = G_2 + G;
+        for (int j = lane; j < K8; j += 32) {
+            int xb = pc.x_off + (j << 1);
+            vec4 a = X4[xb + 0];
+            vec4 b = X4[xb + 1];
+            float sx = ((a.x + a.y) + (a.z + a.w)) + ((b.x + b.y) + (b.z + b.w));
+            int rj = r0 + j;
+            int zg = z0 + (j >> 3);
+
+            dot8(Wq4[rj],        a, b, sx, unpackHalf2x16(Wzs[zg]),       acc.x);
+            dot8(Wq4[rj + K8],   a, b, sx, unpackHalf2x16(Wzs[zg + G]),   acc.y);
+            dot8(Wq4[rj + K8_2], a, b, sx, unpackHalf2x16(Wzs[zg + G_2]), acc.z);
+            dot8(Wq4[rj + K8_3], a, b, sx, unpackHalf2x16(Wzs[zg + G_3]), acc.w);
+        }
+    } else {
+        int d1 = (m0 + 1 < pc.M) ? 1 : 0;
+        int d2 = (m0 + 2 < pc.M) ? 2 : d1;
+        for (int j = lane; j < K8; j += 32) {
+            int xb = pc.x_off + (j << 1);
+            vec4 a = X4[xb + 0];
+            vec4 b = X4[xb + 1];
+            float sx = ((a.x + a.y) + (a.z + a.w)) + ((b.x + b.y) + (b.z + b.w));
+            int rj = r0 + j;
+            int zg = z0 + (j >> 3);
+
+            dot8(Wq4[rj],           a, b, sx, unpackHalf2x16(Wzs[zg]),          acc.x);
+            dot8(Wq4[rj + d1 * K8], a, b, sx, unpackHalf2x16(Wzs[zg + d1 * G]), acc.y);
+            dot8(Wq4[rj + d2 * K8], a, b, sx, unpackHalf2x16(Wzs[zg + d2 * G]), acc.z);
+        }
+    }
+
+    acc = subgroupAdd(acc);
+
+    if (lane == 0) {
+        int i0 = pc.y_off + m0;
+        Y[i0] = (pc.add_res != 0) ? (Y[i0] + acc.x) : acc.x;
+        if (m0 + 1 < pc.M) { int i = i0 + 1; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.y) : acc.y; }
+        if (m0 + 2 < pc.M) { int i = i0 + 2; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.z) : acc.z; }
+        if (m0 + 3 < pc.M) { int i = i0 + 3; Y[i] = (pc.add_res != 0) ? (Y[i] + acc.w) : acc.w; }
+    }
+}

@@ -1,3 +1,10 @@
+### NVIDIA 桌面 LLM 推理优化与性能测试
+
+- ✅ [2027-01-02] 优化 AASC Windows/Linux 桌面服务端本地 Qwen3.5 Vulkan Compute 推理性能：保留 `v2-intel-subgroup`（Intel 默认及桌面兼容内核），移除旧版 Adreno 540 `v3-uvec4`，新增 NVIDIA 专用 `v3-nvidia-warp` 内核，落地 `DEVICE_LOCAL` logits + GPU Penalty/Top-K（`HOST_CACHED` 回读 ≤1 KiB）、Vulkan Timestamp Query 详细性能分析、控制端内核选择/性能分析开关与一键对比性能测试。未修改 Android，未重打 APK。
+  - 改动 `3rd/mnn-llm-test/vk_llm/{qwen35_vk.h,qwen35_vk.cpp,vk_llm_main.cpp,build_linux.sh,BENCHMARK.md}`、删除 `llm_q4_gemv.comp`/`llm_q4_gemm.comp`、新增 `llm_q4_gemv_v3_nv.comp`/`llm_q4_gemm_v3_nv.comp`/`llm_deltanet_recur_v3_nv.comp`/`llm_gqa_attn_v3_nv.comp`/`llm_rmsnorm_v3_nv.comp`/`llm_qk_rope_v3_nv.comp`/`llm_logit_penalty.comp`/`llm_topk.comp`、`src/native/gpu-inference/llm-worker.cpp`、`scripts/ops/prepare-gpu-inference.js`、`src/external/gpu/desktop-gpu-client.js`、`src/apps/server/modules/llm/{desktop-llm-executor.js,llm-router.js,server-llm-benchmark.js}`、`src/apps/server/modules/config/{config-app-service.js,server-llm-config.js}`、`src/apps/server/boot/server-app.js`、`src/apps/web-mediacenter/ui/public/{upload.html,js/server-llm-settings.js,js/websocket.js}` 及对应 design/spec/usage/task/自测。
+  - Windows NVIDIA P106-100（PCIe Gen1.1 x16）实测：`v3-nvidia-warp` Prefill 达 `652~687 tok/s`（较 v2 提速 1.74×）、Decode 64 tok 达 `230.1~231.7 tok/s`、128 tok 达 `221.1~221.9 tok/s`（`4.44 ms/tok`，较 v222 基线 `4.87 tok/s` 提速 ~46×，较 v2 提速 21%~24%，与 v2 输出 100% SHA-256 字节一致）；每 Token 回读耗时降至 `0.000 ms`，CPU 采样降至 `0.002 ms`。
+  - Linux Intel HD 610 回归：`v2-intel-subgroup` vs CPU FP32 `logit cos = 0.9999999~1.0000000`（6/6 匹配，GPU Penalty+Top-20 `20/20` 精确一致），64 Prefill `22.78 tok/s`、Decode `14.51~14.75 tok/s`；强选 `v3` 明确提示仅支持 NVIDIA GPU。`test:gpu-inference`（31/31）、`test:server-llm-control`（13/13）、`server-llm-benchmark.test.js`（2/2）与 `test:chat-streaming`（75/75）全通过。
+
 ### 服务端推理内核显示
 
 - ✅ [2027-01-02] 发布 服务端推理内核显示更新 code/code-v222.zip。对比 v221 仅本机 GPU 状态传递及控制端设置共 5 个源码文件变化，保留启动器、APK、生产依赖和任务代码包。

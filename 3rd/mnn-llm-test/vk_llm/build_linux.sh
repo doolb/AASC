@@ -9,29 +9,32 @@ SPIRV_VAL="$NDK/shader-tools/linux-x86_64/spirv-val"
 mkdir -p "$DIR/build"
 
 SHADERS=(
-    llm_q4_gemv
-    llm_q4_gemm
     llm_q4_gemv_v2
     llm_q4_gemm_v2
+    llm_q4_gemv_v3_nv
+    llm_q4_gemm_v3_nv
     llm_rmsnorm
+    llm_rmsnorm_v3_nv
     llm_deltanet_conv
     llm_deltanet_recur
+    llm_deltanet_recur_v3_nv
     llm_qk_rope
+    llm_qk_rope_v3_nv
     llm_gqa_attn
+    llm_gqa_attn_v3_nv
     llm_swiglu
     llm_argmax
+    llm_logit_penalty
+    llm_topk
     llm_deepstack
 )
 
+SHADERS_VAL="$(command -v spirv-val || echo "$SPIRV_VAL")"
 for s in "${SHADERS[@]}"; do
-    # v2 subgroup 着色器需 Vulkan 1.1 (SPIR-V 1.3)；其余通用着色器维持 Vulkan 1.0 兼容旧驱动
-    if [[ "$s" == *_v2 ]]; then
-        TARGET_ENV="vulkan1.1"
-    else
-        TARGET_ENV="vulkan1.0"
-    fi
+    # 桌面端全部采用 Vulkan 1.1 (SPIR-V 1.3)，支持 Subgroup 与 32-lane Warp 算子
+    TARGET_ENV="vulkan1.1"
     glslangValidator -V --target-env "$TARGET_ENV" "$DIR/shaders/${s}.comp" -o "$DIR/build/${s}.spv" >/dev/null
-    "$SPIRV_VAL" --target-env "$TARGET_ENV" "$DIR/build/${s}.spv"
+    "$SHADERS_VAL" --target-env "$TARGET_ENV" "$DIR/build/${s}.spv"
 done
 
 python3 - "$DIR/build" "${SHADERS[@]}" << 'PYEOF'

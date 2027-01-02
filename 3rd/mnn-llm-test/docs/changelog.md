@@ -1,5 +1,9 @@
 ### 正式GPU集成共享内核
 
+- ✅ [2027-01-02] 移除旧版 Adreno 540 `v3-uvec4` 着色器（`llm_q4_gemv.comp` / `llm_q4_gemm.comp`），保留 `v2-intel-subgroup`，新增 NVIDIA 专用 `v3-nvidia-warp`（Pascal 32-lane Warp 紧凑寄存器 GEMV、32×16×32 Shared Memory 2D 分块 Q4 GEMM、单次写回 DeltaNet Recurrence、2-Warp GQA、向量化 Warp RMSNorm/QK-RoPE），并实现 `DEVICE_LOCAL` logits + GPU Penalty + 三阶段 GPU Top-K（`HOST_CACHED` 回读 ≤1 KiB）与 Vulkan Timestamp Query 详细性能分析。
+  - Intel HD 610 回归：`v2-intel-subgroup` vs CPU FP32 `logit cos = 0.9999999~1.0000000`，6/6 token 匹配，GPU Penalty+Top-20 与 CPU `20/20` 精确一致；64 Prefill `22.78 tok/s`、Decode `14.51~14.75 tok/s`。
+  - Windows NVIDIA P106-100（PCIe Gen1.1 x16）实机：`v3-nvidia-warp` Prefill `652~687 tok/s`（1.74× vs v2）、Decode `230.1~231.7 tok/s`（64 tok）/ `221.1~221.9 tok/s`（128 tok，较 v222 `4.87 tok/s` 提速 ~46×，较 v2 +21%~24%），输出与 v2 100% SHA-256 字节一致。
+
 - ✅ [2026-12-05] `Qwen35VkRuntime`（`qwen35_vk.h/.cpp`）新增动态按需 KV Cache 扩容（`ensure_kv_capacity`，按 2 倍增长至理论上限 262,144，Decode 跨边界时 6 层 GPU `vkCmdCopyBuffer` 无损迁移并更新描述符集）与 `reset_state()` 自动回缩至基础容量，零 shader 改动；Intel HD 610 实测 4223-token 长上下文动态扩容正常通过。
 
 - ✅ [2026-12-05] 扩展 `vk_llm`（`qwen35_loader.h/.cpp`、`qwen35_vk.cpp`、`qwen35_cpu.cpp`、`qwen35_gles.cpp`）兼容 MNN 3.6.1 新图结构（`FusedRoPE` 内联 `q_norm`/`k_norm` 与拆分 `q_proj`+`q_gate_proj` 交错合并）及 FP16/FP32 scale 读取，零 shader 改动。

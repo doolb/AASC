@@ -1,0 +1,126 @@
+#version 450
+// Exact three-stage GPU Top-K over 248,320 DEVICE_LOCAL logits (K in 1..128):
+//  - stage = 0: 970 WGs x 256 threads, each WG bitonic-sorts 256 logits and writes its Top-K to OutVal/OutIdx
+//  - stage = 1: 32 WGs x 256 threads, each WG merges its partition of stage-0 outputs via 256-bitonic merge
+//  - stage = 2: 1 WG x 256 threads, merges 32*K outputs into final exact descending Top-K (<= 1 KiB readback!)
+// Tie-breaking: larger score wins; equal score -> smaller token index wins (deterministic, matches CPU).
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer InValBuf  { float in_val[];  };
+layout(set = 0, binding = 1) readonly  buffer InIdxBuf  { int   in_idx[];  };
+layout(set = 0, binding = 2) writeonly buffer OutValBuf { float out_val[]; };
+layout(set = 0, binding = 3) writeonly buffer OutIdxBuf { int   out_idx[]; };
+
+layout(push_constant) uniform PC {
+    int N;      // total input elements
+    int K;      // 1..128
+    int stage;  // 0 = raw logits (in_idx ignored), 1 = partition merge, 2 = final merge
+    int stride; // elements per WG for stage 1
+} pc;
+
+shared float sv[256];
+shared int   si[256];
+shared uint  s_any_gt;
+
+bool better(float va, int ia, float vb, int ib) {
+    if (va != vb) return va > vb;
+    return ia < ib;
+}
+
+void bitonic_sort_256_desc(int tid) {
+    for (int k = 2; k <= 256; k <<= 1) {
+        for (int j = k >> 1; j > 0; j >>= 1) {
+            int ixj = tid ^ j;
+            if (ixj > tid) {
+                bool desc = ((tid & k) == 0);
+                float va = sv[tid], vb = sv[ixj];
+                int   ia = si[tid], ib = si[ixj];
+                bool swap_needed = desc ? better(vb, ib, va, ia) : better(va, ia, vb, ib);
+                if (swap_needed) {
+                    sv[tid] = vb; si[tid] = ib;
+                    sv[ixj] = va; si[ixj] = ia;
+                }
+            }
+            barrier();
+        }
+    }
+}
+
+void main() {
+    int tid = int(gl_LocalInvocationID.x);
+    int wg  = int(gl_WorkGroupID.x);
+    int K   = clamp(pc.K, 1, 128);
+
+    if (pc.stage == 0) {
+        int gid = wg * 256 + tid;
+        if (gid < pc.N) {
+            sv[tid] = in_val[gid];
+            si[tid] = gid;
+        } else {
+            sv[tid] = -3.4e38;
+            si[tid] = 2147483647;
+        }
+        barrier();
+        bitonic_sort_256_desc(tid);
+        if (tid < K) {
+            int out_pos = wg * K + tid;
+            out_val[out_pos] = sv[tid];
+            out_idx[out_pos] = si[tid];
+        }
+        return;
+    }
+
+    int start = (pc.stage == 1) ? (wg * pc.stride) : 0;
+    int end   = (pc.stage == 1) ? min(start + pc.stride, pc.N) : pc.N;
+
+    // Maintain current best Top-K in sv[0..127] (sorted descending), stream chunks of 128 into sv[128..255]
+    if (tid < 128) {
+        int p = start + tid;
+        if (p < end) {
+            sv[tid] = in_val[p];
+            si[tid] = in_idx[p];
+        } else {
+            sv[tid] = -3.4e38;
+            si[tid] = 2147483647;
+        }
+    } else {
+        int p = start + tid;
+        if (p < end) {
+            sv[tid] = in_val[p];
+            si[tid] = in_idx[p];
+        } else {
+            sv[tid] = -3.4e38;
+            si[tid] = 2147483647;
+        }
+    }
+    barrier();
+    bitonic_sort_256_desc(tid);
+
+    for (int base = start + 256; base < end; base += 128) {
+        if (tid == 0) s_any_gt = 0u;
+        barrier();
+        if (tid >= 128) {
+            int p = base + (tid - 128);
+            float v = (p < end) ? in_val[p] : -3.4e38;
+            int   id = (p < end) ? in_idx[p] : 2147483647;
+            sv[tid] = v;
+            si[tid] = id;
+            float thresh_v = sv[K - 1];
+            int   thresh_i = si[K - 1];
+            if (p < end && better(v, id, thresh_v, thresh_i)) {
+                atomicOr(s_any_gt, 1u);
+            }
+        }
+        barrier();
+        if (s_any_gt != 0u) {
+            bitonic_sort_256_desc(tid);
+        }
+    }
+
+    if (tid < K) {
+        int out_pos = (pc.stage == 1) ? (wg * K + tid) : tid;
+        out_val[out_pos] = sv[tid];
+        out_idx[out_pos] = si[tid];
+    }
+}

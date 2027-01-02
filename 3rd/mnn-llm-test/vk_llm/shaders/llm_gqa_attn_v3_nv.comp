@@ -1,0 +1,57 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// NVIDIA 32-lane Warp Full GQA Attention (v3-nvidia-warp R2):
+//  - 64 threads = 2 Warps/WG (each thread owns 1 vec4 of 256-dim head) for SM latency hiding
+//  - Replaces 6-barrier shared reduction with 2-Warp subgroupAdd + single 2-float shared combine
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer QBuf    { vec4 q4[];      }; // [L, 8, 64] vec4
+layout(set = 0, binding = 1) readonly buffer GateBuf { vec4 g4[];      }; // [L, 8, 64] vec4
+layout(set = 0, binding = 2) readonly buffer KCache  { vec4 k_cache[]; }; // [6, max_seq, 2, 64] vec4
+layout(set = 0, binding = 3) readonly buffer VCache  { vec4 v_cache[]; }; // [6, max_seq, 2, 64] vec4
+layout(set = 0, binding = 4) writeonly buffer OutBuf { vec4 out4[];    }; // [L, 8, 64] vec4
+
+layout(push_constant) uniform PC {
+    int L;
+    int start_pos;
+    int fa_idx;
+    int max_seq;
+} pc;
+
+shared float s_warp[2];
+
+void main() {
+    int t = int(gl_WorkGroupID.x);
+    int h = int(gl_WorkGroupID.y); // 0..7
+    int tid = int(gl_LocalInvocationID.x); // 0..63
+    if (t >= pc.L) return;
+
+    int kvh = h >> 2;
+    int total_k = pc.start_pos + t + 1;
+    int qidx = (t * 8 + h) * 64 + tid;
+    vec4 qv = q4[qidx];
+
+    float m_max = -1e30;
+    float l_sum = 0.0;
+    vec4 acc = vec4(0.0);
+
+    int kv_layer_base = pc.fa_idx * pc.max_seq * 2 * 64;
+    for (int s = 0; s < total_k; s++) {
+        int kv_idx = kv_layer_base + (s * 2 + kvh) * 64 + tid;
+        float wsum = subgroupAdd(dot(qv, k_cache[kv_idx]));
+        if (subgroupElect()) s_warp[gl_SubgroupID] = wsum;
+        barrier();
+        float score = (s_warp[0] + s_warp[1]) * 0.0625;
+        float m_new = max(m_max, score);
+        float alpha = exp(m_max - m_new);
+        float p = exp(score - m_new);
+        l_sum = l_sum * alpha + p;
+        acc = acc * alpha + p * v_cache[kv_idx];
+        m_max = m_new;
+        barrier();
+    }
+
+    vec4 gv = g4[qidx];
+    out4[qidx] = (acc / l_sum) / (vec4(1.0) + exp(-gv));
+}

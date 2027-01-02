@@ -1,0 +1,30 @@
+#version 450
+// Apply repetition, presence, and frequency penalties directly in DEVICE_LOCAL logits buffer.
+// Eliminates 248,320 CPU unordered_map lookups and 970 KiB uncached BAR1 readbacks per token.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) buffer          LogitsBuf  { float logits[]; };
+layout(set = 0, binding = 1) readonly buffer PenaltyBuf { ivec2 entries[]; }; // (token_id, count)
+
+layout(push_constant) uniform PC {
+    int count_entries;
+    int vocab_size;
+    float rep_penalty;
+    float pres_penalty;
+    float freq_penalty;
+} pc;
+
+void main() {
+    int idx = int(gl_GlobalInvocationID.x);
+    if (idx >= pc.count_entries) return;
+    ivec2 e = entries[idx];
+    int tok = e.x;
+    int cnt = e.y;
+    if (tok < 0 || tok >= pc.vocab_size || cnt <= 0) return;
+    float s = logits[tok];
+    if (pc.rep_penalty > 1.0) {
+        s = (s > 0.0) ? (s / pc.rep_penalty) : (s * pc.rep_penalty);
+    }
+    s -= pc.pres_penalty + pc.freq_penalty * float(cnt);
+    logits[tok] = s;
+}

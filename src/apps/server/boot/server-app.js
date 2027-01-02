@@ -618,7 +618,10 @@ function startDesktopLlmExecutor() {
     };
     try {
         const modelDirectory = llmModelManifestService.getModelDirectory(DESKTOP_GPU_MODEL_ID);
-        desktopLlmExecutor = new DesktopLlmExecutor({ modelDirectory,
+        const rawKernel = config.get('llm.desktopGpuKernel', 'auto');
+        const kernel = ['auto', 'v2', 'v3'].includes(rawKernel) ? rawKernel : 'auto';
+        const profileEnabled = config.get('llm.desktopGpuProfileEnabled', false) === true;
+        desktopLlmExecutor = new DesktopLlmExecutor({ modelDirectory, kernel, profileEnabled,
             timeoutMs: config.get('llm.requestTimeoutMs', 120000),
             maxQueueLength: config.get('llm.maxQueueLength', 16),
             emit: message => {
@@ -636,11 +639,59 @@ function startDesktopLlmExecutor() {
     } catch (error) { failed(error); }
 }
 const { createServerLlmConfig } = require('../modules/config/server-llm-config');
+const { ServerLlmBenchmark } = require('../modules/llm/server-llm-benchmark');
+let desktopLlmBenchSuspended = false;
+const serverLlmBenchmark = new ServerLlmBenchmark({
+    getModelDirectory: () => llmModelManifestService.getModelDirectory(DESKTOP_GPU_MODEL_ID),
+    isSupported: () => desktopLlmSupported,
+    isModelReady: () => desktopModel.status?.state === 'prepared',
+    getCurrentKernel: () => {
+        const raw = config.get('llm.desktopGpuKernel', 'auto');
+        return ['auto', 'v2', 'v3'].includes(raw) ? raw : 'auto';
+    },
+    suspendExecutor: async () => {
+        desktopLlmBenchSuspended = Boolean(desktopLlmExecutor);
+        if (desktopLlmExecutor) {
+            desktopLlmGeneration++;
+            desktopLlmStartError = null;
+            llmGatewayService.handleDisplayDisconnect(LOCAL_GPU_ID);
+            desktopLlmExecutor.destroy();
+            desktopLlmExecutor = null;
+            broadcastToControls(serverLlmConfig.snapshot());
+        }
+    },
+    restoreExecutor: async () => {
+        const shouldRestore = desktopLlmBenchSuspended || (llmGatewayService.localExecutorUsers > 0);
+        desktopLlmBenchSuspended = false;
+        if (shouldRestore && desktopLlmSupported && config.get('llm.desktopGpuEnabled', false) === true && desktopModel.status?.state === 'prepared') {
+            startDesktopLlmExecutor();
+        }
+        broadcastToControls(serverLlmConfig.snapshot());
+    },
+    onStateChange: state => {
+        broadcastToControls({ type: 'serverLlmBenchmarkStatus', benchmark: state });
+        broadcastToControls(serverLlmConfig.snapshot());
+    }
+});
 const serverLlmConfig = createServerLlmConfig({ config,
     isControl: ws => controlClients.has(ws), broadcast: value => broadcastToControls(value),
-    changed: enabled => {
+    benchmark: serverLlmBenchmark,
+    changed: (enabled, meta) => {
         desktopModel.setEnabled(enabled && desktopLlmSupported);
         llmGatewayService.setLocalExecutorEnabled(enabled);
+        // 切换内核或性能分析开关后，安全销毁旧执行器释放显存并按新配置单次重载
+        if (meta?.reloadNeeded && desktopLlmExecutor) {
+            desktopLlmGeneration++;
+            desktopLlmStartError = null;
+            llmGatewayService.handleDisplayDisconnect(LOCAL_GPU_ID);
+            desktopLlmExecutor.destroy();
+            desktopLlmExecutor = null;
+            if (llmGatewayService.localExecutorUsers > 0 && desktopModel.status?.state === 'prepared') {
+                startDesktopLlmExecutor();
+            } else {
+                broadcastToControls(serverLlmConfig.snapshot());
+            }
+        }
     },
     supported: desktopLlmSupported,
     getStatus: desktopModelStatus });

@@ -2,6 +2,7 @@
 const WEBSOCKET_RENDER_REFRESH_DIAGNOSTICS_ENABLED = false;
 const CONTROL_REMOTE_CONFIG_HANDLERS = Object.freeze({
     serverLlmConfig: data => window.ServerLlmSettings?.apply(data),
+    serverLlmBenchmarkStatus: data => window.ServerLlmSettings?.applyBenchmark(data.benchmark || data),
     gpuInferenceConfig: data => window.GpuInferenceSettings?.apply(data),
     gpuInferenceConfigs: data => window.GpuInferenceSettings?.applyAll(data),
     gpuInferenceStatus: data => window.GpuInferenceSettings?.applyStatus(data),

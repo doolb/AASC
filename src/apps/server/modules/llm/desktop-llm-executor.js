@@ -8,7 +8,7 @@ const MODEL_ID = 'qwen3.5-0.8b-claude-opus-distilled-mnn';
 
 // 复用网关已有llm.request/chunk/completed协议，原生执行器不另开HTTP端口。
 class DesktopLlmExecutor {
-    constructor({ modelDirectory, emit, timeoutMs = 120000, maxQueueLength = 16, executable }) {
+    constructor({ modelDirectory, emit, timeoutMs = 120000, maxQueueLength = 16, executable, kernel = 'auto', profileEnabled = false }) {
         this.emit = emit;
         // 热更新代码目录可只读；默认临时文件属于稳定数据根，避免依赖系统/tmp配额。
         const dataRoot = process.env.AASC_PROJECT_ROOT || path.resolve(__dirname, "../../../../..");
@@ -18,8 +18,10 @@ class DesktopLlmExecutor {
         this.started = false;
         this.recoveryAttempts = 0;
         this.recoveryTimer = null;
+        this.kernel = kernel;
+        this.profileEnabled = profileEnabled === true;
         this.client = new DesktopGpuClient({ kind: 'llm', executable, timeoutMs, maxQueueLength,
-            init: { configPath: path.join(modelDirectory, 'config.json') } });
+            init: { configPath: path.join(modelDirectory, 'config.json'), kernel: this.kernel, profileEnabled: this.profileEnabled } });
         this.client.on('status', status => {
             if (status.ready) { this.recoveryAttempts = 0; clearTimeout(this.recoveryTimer); this.recoveryTimer = null; }
             if (!status.ready && status.error && this.started && !this.client.destroyed && !this.recoveryTimer && this.recoveryAttempts < 2) {
@@ -35,6 +37,16 @@ class DesktopLlmExecutor {
             state: status.ready ? 'ready' : 'not_ready', error: status.error, engine: 'qwen-vulkan+vision-vulkan',
             backend: status.backend, device: status.device, localMemoryMiB: status.localMemoryMiB,
             kernel: status.ready ? status.kernel : undefined,
+            requestedKernel: status.ready ? status.requestedKernel : undefined,
+            fallbackReason: status.ready ? status.fallbackReason : undefined,
+            driverVersion: status.ready ? status.driverVersion : undefined,
+            vulkanVersion: status.ready ? status.vulkanVersion : undefined,
+            subgroupSize: status.ready ? status.subgroupSize : undefined,
+            memorySummary: status.ready ? status.memorySummary : undefined,
+            allocatedDeviceMiB: status.ready ? status.allocatedDeviceMiB : undefined,
+            modelLoadMs: status.ready ? status.modelLoadMs : undefined,
+            timestampSupported: status.ready ? status.timestampSupported : undefined,
+            profileEnabled: status.ready ? status.profileEnabled : undefined,
             activeRequests: status.activeRequests, queueDepth: status.queueDepth
             } });
         });
@@ -104,6 +116,15 @@ class DesktopLlmExecutor {
             }
             if (typeof payload.top_p === 'number' && Number.isFinite(payload.top_p) && payload.top_p > 0 && payload.top_p <= 1) {
                 requestBody.topP = payload.top_p;
+            }
+            if (Number.isInteger(payload.top_k) && payload.top_k >= 1 && payload.top_k <= 128) {
+                requestBody.topK = payload.top_k;
+            }
+            if (Number.isSafeInteger(payload.seed)) {
+                requestBody.seed = payload.seed;
+            }
+            if (typeof payload.profile === 'boolean') {
+                requestBody.profile = payload.profile;
             }
             const result = await this.client.request(requestBody, {
                 id: message.requestId,

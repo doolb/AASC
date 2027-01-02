@@ -31,8 +31,21 @@
 | 后端方案 | Logit 余弦相似度 (vs CPU FP32) | 精确 Token 匹配 | Prefill 64 tok | Decode 32 tok | 单 Token 延迟 | 峰值内存 (VmHWM / RSS) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **自研 Vulkan Compute (v2 4-row `uint32` + subgroup，自动选核)** | **0.999991 ~ 0.999998** | **6 / 6** | **22.83 ~ 22.88 tok/s** | **15.11 ~ 15.25 tok/s** | **65.6 ~ 66.2 ms/tok** | 911.3 MB |
-| **正式 `aasc-llm-worker` (v2 自动选核，纯文本 / 多模态)** | 一致 (vs v3 64/64) | — | 18.00 ~ 22.38 tok/s | **14.33 ~ 15.50 tok/s** | **64.5 ~ 69.8 ms/tok** | — |
-| **自研 Vulkan Compute (v3 `uvec4` 16×4，回退档)** | **0.999991 ~ 0.999998** | **6 / 6** | 17.94 ~ 17.98 tok/s | 5.89 ~ 6.01 tok/s | 166.4 ~ 169.9 ms/tok | 911.2 MB |
+| **正式 `aasc-llm-worker` (v2 自动选核 + GPU Top-K，2027-01-02 回归)** | **0.9999999 ~ 1.0000000** | **6 / 6 (Top-20 20/20)** | **22.78 tok/s** | **14.51 ~ 14.75 tok/s** | **67.8 ~ 68.9 ms/tok** | 926.3 MB |
+| *自研 Vulkan Compute (旧版 `v3-uvec4` 16×4，已于 2027-01-02 移除)* | *0.999991 ~ 0.999998* | *6 / 6* | *17.94 ~ 17.98 tok/s* | *5.89 ~ 6.01 tok/s* | *166.4 ~ 169.9 ms/tok* | *911.2 MB* |
+
+---
+
+## 2.2 Windows 桌面独显：NVIDIA P106-100（Pascal GP106, 6144 MiB GDDR5, PCIe Gen1.1 x16, Driver 536.67, 2027-01-02）
+
+- **测试条件**：相同 `Qwen3.5-0.8B` 蒸馏模型、固定中文长问答 Prompt（42 / 75 tok）、固定 `seed=20270102`、`temperature=0.6, topK=20, topP=0.95, penalty=1.1, presence=1.0, frequency=0.15, thinking=false`、预热 1 轮后多轮实测。
+
+| 后端 / 内核版本 | Prefill (42 / 75 tok) | Decode 64 tok (原始/分析) | Decode 128 tok (原始/分析) | 单 Token GPU 耗时拆分 (128 tok) | 输出 SHA-256 一致性 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| *优化前 v222 · 旧版 `v3-uvec4`（已移除）* | *205.4 ~ 236.2 tok/s* | *4.87 tok/s (205.2 ms/tok)* | *4.93 tok/s (202.9 ms/tok)* | *PCIe Gen1.1 BAR1 未缓存回读 970 KiB/tok 卡顿* | — |
+| *优化前 v222 · `v2-intel-subgroup`* | *328.4 tok/s* | *3.71 tok/s (269.4 ms/tok)* | *5.04 tok/s (198.2 ms/tok)* | *同上（BAR1 未缓存回读占 ~190 ms/tok）* | — |
+| **优化后 · `v2-intel-subgroup` + GPU Top-K** | **375.9 / 401.2 tok/s** | **185.7 ~ 188.9 tok/s** | **182.4 ~ 183.6 tok/s** (`5.45 ms/tok`) | `gpu=5.19ms` (`gemv 2.16 / lmHead 0.84 / recur 1.03 / gqa 0.43 / rms 0.38 / sample 0.18`) | `4c5573461cbf` / `9394839c5a9a` |
+| **优化后 · `v3-nvidia-warp`（NVIDIA 默认）** | **652.2 / 686.9 tok/s** (**1.74× vs v2**) | **230.1 ~ 231.7 tok/s** (**47× vs v222**) | **221.1 ~ 221.9 tok/s** (`4.44 ms/tok`, **+21% vs v2**) | `gpu=4.22ms` (`gemv 2.21 / lmHead 0.85 / recur 0.37 / gqa 0.28 / rms 0.16 / sample 0.18`, `readback=0.000ms`, `cpuSample=0.002ms`) | **与 v2 100% 字节一致** (`4c5573461cbf` / `9394839c5a9a`) |
 | **自研 OpenGL MRT4-FP16 (Split-K=8)** | **0.999941 ~ 0.999982** | **6 / 6** | 11.79 tok/s (27tok: **23.09 tok/s**) | 1.66 ~ 1.95 tok/s | 511.9 ~ 602.9 ms/tok | 545.8 ~ 662.9 MB |
 | **自研 CPU FP32 (2 线程)** | 1.000000 | 基线 | 1.57 tok/s | 1.10 tok/s | 909.1 ms/tok | — |
 

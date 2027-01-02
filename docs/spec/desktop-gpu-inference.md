@@ -1,5 +1,71 @@
 # 正式服务端 GPU 推理接入伪代码（桌面与移动）
 
+## NVIDIA v3-nvidia-warp 内核、显存分层、GPU Top-K 与性能分析（2027-01-02）
+
+```text
+移除旧版 v3-uvec4
+  → 删除 3rd/mnn-llm-test/vk_llm/shaders/llm_q4_gemv.comp、llm_q4_gemm.comp
+  → 从 prepare-gpu-inference.js、build_linux.sh、qwen35_vk.cpp 移除 spv_llm_q4_gemv / spv_llm_q4_gemm 与 "v3-uvec4"
+  → 保留 llm_q4_gemv_v2.comp / llm_q4_gemm_v2.comp（v2-intel-subgroup）
+
+新增着色器（glslangValidator --target-env vulkan1.1 + spirv-val）
+  → llm_q4_gemv_v3_nv.comp       (128 线程 = 4 Warps/WG，Shared Memory 缓存 X，每 Group-64 单次 Wzs 解包，subgroupAdd)
+  → llm_q4_gemm_v3_nv.comp       (4 Warps/WG，Shared Memory 分块复用 X，subgroupAdd)
+  → llm_deltanet_recur_v3_nv.comp(Pass1 只读 S 不写回，Pass2 融合 decay 单次写回 S，4-Warp subgroupAdd)
+  → llm_gqa_attn_v3_nv.comp      (32 线程单 Warp，每线程 2×vec4，内循环 0 barrier 纯 subgroupAdd)
+  → llm_rmsnorm_v3_nv.comp       (Warp subgroupAdd 归约)
+  → llm_qk_rope_v3_nv.comp       (Warp subgroupAdd 归约)
+  → llm_logit_penalty.comp       (1 WG 原地对最多 256 个历史 token 施加 repetition/presence/frequency penalty)
+  → llm_topk.comp                (两阶段并行 Top-K，K<=128，每 token 仅回读 <=1 KiB)
+
+Qwen35VkRuntime::init(model, max_seq, max_prefill, force_kernel, enable_profile)
+  → 读取设备 VkPhysicalDeviceProperties2 + VkPhysicalDeviceSubgroupProperties + VkPhysicalDeviceMemoryProperties
+  → 记录 device_name, driver_version, vulkan_version, subgroup_size, memory_heaps, timestamp_period, supports_timestamp
+  → 确定 requested_kernel = force_kernel 或 AASC_LLM_KERNEL 或 "auto"（规范化为 auto|v2|v3，非法值明确报错）
+  → 能力检测：
+      has_subgroup_v2 = (Compute BASIC|ARITHMETIC) && subgroupSize >= 8
+      has_warp_v3     = (Compute BASIC|ARITHMETIC) && subgroupSize == 32
+  → 选核策略：
+      requested == "v3":
+        → 若 !has_warp_v3 → 写入 last_error 并返回 false（不静默回退）
+        → 尝试创建 v3-nvidia-warp 管线；失败则写入 last_error 并返回 false
+      requested == "v2":
+        → 若 !has_subgroup_v2 → 写入 last_error 并返回 false
+        → 创建 v2-intel-subgroup 管线；失败返回 false
+      requested == "auto":
+        → 若 vendorID == 0x10de (NVIDIA) 且 has_warp_v3：
+            尝试创建 v3-nvidia-warp；成功 → kernel="v3-nvidia-warp"
+            失败 → 记录 fallback_reason 并尝试 v2-intel-subgroup
+        → 否则（Intel 或其他 GPU / NVIDIA 不满足 v3）：
+            若 vendorID == 0x10de 记录 fallback_reason；尝试 v2-intel-subgroup
+        → 若 v2 也不支持或失败 → 写入 last_error 返回 false（不回退旧 v3-uvec4，不回退 CPU）
+
+显存分层与采样数据流
+  → buf_logits_ = DEVICE_LOCAL（严禁 HOST_VISIBLE / BAR1）
+  → 上传缓冲 buf_x_host_ / buf_angles_ / buf_deepstack_ / buf_penalty_in_ = HOST_VISIBLE | HOST_COHERENT
+  → 回读缓冲 buf_topk_out_ / buf_pidx_ / buf_pval_ = HOST_VISIBLE | HOST_COHERENT（优先 HOST_CACHED）
+  → forward_sample(token_ids, start_pos, penalty_entries, penalty_cfg, top_k, out_candidates, out_logits):
+      → 若 L > 1 且非移动旧驱动：单次 CommandBuffer 执行完整 24 层 Prefill（移除每 4 层强制 flush）
+      → lm_head GEMV → buf_logits_ (DEVICE_LOCAL)
+      → 若 penalty_entries 非空：dispatch llm_logit_penalty 原地调整 buf_logits_[id]
+      → 两阶段 dispatch llm_topk(N=248320, K=clamp(top_k,1,128)) → buf_topk_out_ (<=1 KiB)
+      → 若 out_logits 非空（验证模式）：vkCmdCopyBuffer(buf_logits_ → HOST_CACHED staging)
+      → 提交并等待 fence，回读 Top-K 候选到 CPU 执行 Temperature + Top-P + RNG(seed)
+
+性能分析（enable_profile=true 时生效，默认 false 零开销）
+  → 创建 VkQueryPool(VK_QUERY_TYPE_TIMESTAMP)，在每个阶段起止写 vkCmdWriteTimestamp
+  → 单次 forward 结束后通过 vkGetQueryPoolResults 读取时间戳并按 timestampPeriod(ns) 换算 ms
+  → 汇总输出：
+      deviceInfo { device, driverVersion, vulkanVersion, requestedKernel, kernel, fallbackReason, subgroupSize, localMemoryMiB, memoryTypesSummary, allocatedDeviceBytes }
+      stepProfile { queueSubmitMs, fenceWaitMs, gpuComputeMs, readbackMs, cpuSampleMs, modules: { rmsnormMs, gemvMs, gemmMs, convMs, recurMs, qkRopeMs, gqaMs, swigluMs, lmHeadMs, sampleGpuMs } }
+
+llm-worker.cpp 协议扩展
+  → init 消息支持可选字段：kernel("auto"|"v2"|"v3")、profileEnabled(bool)
+  → ready 事件透出：device, localMemoryMiB, backend, kernel, requestedKernel, fallbackReason, driverVersion, vulkanVersion, subgroupSize, memorySummary, modelLoadMs, allocatedDeviceMiB, profileEnabled
+  → 单次推理请求支持可选字段：seed(uint32)、topK(int)、profile(bool)、disableLoopBreak(bool)
+  → result.metrics 透出：kernel, requestedKernel, fallbackReason, ttftMs, prefillMs, decodeMs, avgTokenMs, profile(开启时返回完整细项)
+```
+
 ## Android 模型增量复用（按文件 SHA-256 硬链接复用未变更权重，2026-12-06）
 
 ```text

@@ -1,0 +1,98 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// NVIDIA 32-lane Warp Gated DeltaNet Recurrence (v3-nvidia-warp):
+//  - Fuses decay into Pass 2 so S[128,128] is written ONCE instead of TWICE per token (halves state write traffic!)
+//  - Uses 4-Warp subgroupAdd reduction (1 barrier instead of 7 per reduction)
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ConvBuf  { float cout[];   }; // [L, 6144]
+layout(set = 0, binding = 1) readonly buffer ABuf     { float inA[];    }; // [L, 16]
+layout(set = 0, binding = 2) readonly buffer BBuf     { float inB[];    }; // [L, 16]
+layout(set = 0, binding = 3) readonly buffer ZBuf     { float inZ[];    }; // [L, 2048]
+layout(set = 0, binding = 4) buffer          SBuf     { float S[];      }; // [18, 16, 128, 128]
+layout(set = 0, binding = 5) writeonly buffer OutBuf  { float outB[];   }; // [L, 2048]
+layout(set = 0, binding = 6) readonly buffer ParamBuf { float params[]; }; // neg_A[18*16], dt_bias[18*16], la_norm[18*128]
+
+layout(push_constant) uniform PC {
+    int L;
+    int la_idx;
+    int negA_off;
+    int bias_off;
+    int norm_off;
+} pc;
+
+shared float sq[128];
+shared float sk[128];
+shared vec2  s_warp_qk[4];
+shared float s_warp_o[4];
+shared float s_decay;
+shared float s_beta;
+
+void main() {
+    int h = int(gl_WorkGroupID.x);
+    int dv = int(gl_LocalInvocationID.x); // 0..127
+    int s_base = (pc.la_idx * 16 + h) * (128 * 128);
+    float nw = params[pc.norm_off + dv];
+
+    for (int t = 0; t < pc.L; t++) {
+        int cb = t * 6144;
+        float qv = cout[cb + h * 128 + dv];
+        float kv = cout[cb + 2048 + h * 128 + dv];
+        float vv = cout[cb + 4096 + h * 128 + dv];
+
+        vec2 sqk = subgroupAdd(vec2(qv * qv, kv * kv));
+        if (subgroupElect()) s_warp_qk[gl_SubgroupID] = sqk;
+        if (dv == 0) {
+            float av = inA[t * 16 + h] + params[pc.bias_off + h];
+            float sp = (av > 20.0) ? av : log(1.0 + exp(av));
+            s_decay = exp(params[pc.negA_off + h] * sp);
+            s_beta  = 1.0 / (1.0 + exp(-inB[t * 16 + h]));
+        }
+        barrier();
+
+        vec2 total_qk = s_warp_qk[0] + s_warp_qk[1] + s_warp_qk[2] + s_warp_qk[3];
+        sq[dv] = qv * (0.08838834764831845 * inversesqrt(total_qk.x + 1e-6));
+        sk[dv] = kv * inversesqrt(total_qk.y + 1e-6);
+        float decay = s_decay;
+        float beta = s_beta;
+        barrier();
+
+        // Pass 1: read-only S[:, dv] dot k (4x unrolled for memory latency hiding, no writeback!)
+        float v_raw = 0.0;
+        for (int dk = 0; dk < 128; dk += 4) {
+            int i0 = s_base + (dk + 0) * 128 + dv;
+            int i1 = s_base + (dk + 1) * 128 + dv;
+            int i2 = s_base + (dk + 2) * 128 + dv;
+            int i3 = s_base + (dk + 3) * 128 + dv;
+            v_raw += S[i0] * sk[dk + 0] + S[i1] * sk[dk + 1] + S[i2] * sk[dk + 2] + S[i3] * sk[dk + 3];
+        }
+        float delta = beta * (vv - v_raw * decay);
+
+        // Pass 2: fused decay + rank-1 update (single write to S, 4x unrolled) + output projection
+        float o_raw = 0.0;
+        for (int dk = 0; dk < 128; dk += 4) {
+            int i0 = s_base + (dk + 0) * 128 + dv;
+            int i1 = s_base + (dk + 1) * 128 + dv;
+            int i2 = s_base + (dk + 2) * 128 + dv;
+            int i3 = s_base + (dk + 3) * 128 + dv;
+            float sv0 = S[i0] * decay + sk[dk + 0] * delta;
+            float sv1 = S[i1] * decay + sk[dk + 1] * delta;
+            float sv2 = S[i2] * decay + sk[dk + 2] * delta;
+            float sv3 = S[i3] * decay + sk[dk + 3] * delta;
+            S[i0] = sv0; S[i1] = sv1; S[i2] = sv2; S[i3] = sv3;
+            o_raw += sv0 * sq[dk + 0] + sv1 * sq[dk + 1] + sv2 * sq[dk + 2] + sv3 * sq[dk + 3];
+        }
+
+        float ow = subgroupAdd(o_raw * o_raw);
+        if (subgroupElect()) s_warp_o[gl_SubgroupID] = ow;
+        barrier();
+        float total_o = s_warp_o[0] + s_warp_o[1] + s_warp_o[2] + s_warp_o[3];
+        float inv_rms = inversesqrt(total_o * (1.0 / 128.0) + 1e-6);
+        int zb = (t * 16 + h) * 128 + dv;
+        float zv = inZ[zb];
+        float z_act = zv / (1.0 + exp(-zv));
+        outB[zb] = (o_raw * inv_rms * nw) * z_act;
+        if (t + 1 < pc.L) barrier();
+    }
+}

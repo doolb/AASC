@@ -58,6 +58,15 @@ device-speech:service使用同一HTTPS接口分别验证手机与桌面GPU执行
 
 Offline服务包、依赖包与min APK仍需出包机签名生成；待发布状态以release/offline-release-status.json为准。
 
-### 查看当前内核
+### 推理内核选择、详细性能分析与一键性能测试
 
-在「设置 → 服务端 → 启用服务器本地 LLM」下方查看就绪状态。内核 v2-intel-subgroup 表示实际使用 v2，名称中的 intel 是实现名称，显卡以同一行的设备型号为准。内核 v3-uvec4 表示实际使用 v3，包括指定 v2 后回退的情况。旧版程序没有提供这个字段时显示“内核未上报”。这里显示的是服务器已加载的模型，网关路由到其他设备的请求以目标设备为准。
+在「设置 → 服务端 → 启用服务器本地 LLM」区域可以配置与查看本机推理内核及性能：
+
+1. **推理内核选择**（通过现有 AASC WebSocket 远端配置持久保存并同步至全部控制端，支持 `AASC_LLM_KERNEL=auto|v2|v3`）：
+   - `自动（默认）`：NVIDIA GPU 优先加载 `v3-nvidia-warp`，初始化或 Subgroup 能力不满足时自动回退至 `v2-intel-subgroup` 并展示回退原因；Intel 及其他支持 Subgroup 的桌面 GPU 默认加载 `v2-intel-subgroup`。若 `v2` 也不支持则明确报错，不再回退旧版 `v3-uvec4`，且不静默回退 CPU。
+   - `v2 Intel / 兼容内核`：强制使用 `v2-intel-subgroup`。
+   - `v3 NVIDIA 专用内核`：强制使用 `v3-nvidia-warp`（要求 Vulkan Compute Subgroup Basic+Arithmetic 且 `subgroupSize=32`，不支持时明确提示原因）。
+   - 切换内核或开关后，服务端自动取消/隔离在途请求、释放旧执行器显存并按新配置重新加载模型。
+2. **实际运行信息**：就绪后展示 GPU 型号、显存容量、Vulkan 后端、用户选择内核、实际加载内核、Subgroup 大小、驱动/Vulkan 版本及自动回退原因；旧版程序未上报内核字段时显示“内核未上报”。
+3. **详细性能分析开关**（默认关闭，开启零影响关闭态推理速度）：开启后利用 Vulkan Timestamp Query 采集 GPU 实际计算耗时、分模块耗时、Queue Submit、Fence 等待、数据回读与 CPU 采样耗时。
+4. **一键性能测试与复制测试报告**：使用固定模型、固定输入与固定随机种子，先预热再分别测试 64 与 128 输出 Token（多轮运行并输出均值与中位数），支持自动对比 `v2` 与 `v3` 并核验输出一致性。测试不写入聊天历史、不触发 TTS 与 SubAI，支持随时中止，结束后自动恢复原有配置与常驻执行器；点击“复制测试报告”可复制纯文本报告用于跨设备对比与调优。

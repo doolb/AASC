@@ -253,7 +253,7 @@ test('服务端设置随实际内核切换、断线和重连更新，旧执行�
     const ws = { send: value => ui.apply(JSON.parse(value)) };
     const refresh = () => service.handle({ type: 'getServerLlmConfig' }, ws);
     const ready = { ready: true, device: 'NVIDIA P106-100', backend: 'qwen-vulkan+vision-vulkan', localMemoryMiB: 6266 };
-    for (const kernel of ['v2-intel-subgroup', 'v3-uvec4']) {
+    for (const kernel of ['v2-intel-subgroup', 'v3-nvidia-warp']) {
         executor.client.emit('status', { ...ready, kernel });
         await refresh();
         assert.equal(status.textContent, '已就绪 · NVIDIA P106-100 · 设备本地内存 6266 MiB · qwen-vulkan+vision-vulkan · 内核 ' + kernel);
@@ -265,9 +265,64 @@ test('服务端设置随实际内核切换、断线和重连更新，旧执行�
     executor.client.emit('status', ready);
     await refresh();
     assert.match(status.textContent, /内核未上报$/);
-    executor.client.emit('status', { ...ready, kernel: 'v3-uvec4' });
+    executor.client.emit('status', { ...ready, kernel: 'v3-nvidia-warp' });
     executor.client.emit('status', { ready: false });
     await refresh();
     assert.doesNotMatch(status.textContent, /内核/);
     assert.equal(service.snapshot().kernel, undefined);
+});
+
+test('内核选择与详细性能分析开关校验、持久化、重载通知及回退原因显示', async () => {
+    const store = { 'llm.desktopGpuEnabled': true, 'llm.desktopGpuKernel': 'auto', 'llm.desktopGpuProfileEnabled': false };
+    const calls = [];
+    const broadcasts = [];
+    const sent = [];
+    const ws = { send: raw => sent.push(JSON.parse(raw)) };
+    const router = new LlmRouter();
+    router.updateDisplayStatus('server-gpu', {
+        supported: true, ready: true, device: 'NVIDIA P106-100', backend: 'qwen-vulkan+vision-vulkan',
+        localMemoryMiB: 6266, kernel: 'v2-intel-subgroup', requestedKernel: 'auto',
+        fallbackReason: 'v3 管线失败已回退 v2', subgroupSize: 32, driverVersion: '536.67.0.0', vulkanVersion: '1.3.242'
+    });
+    const service = createServerLlmConfig({
+        config: { get: (k, fb) => (k in store ? store[k] : fb), set: (k, v) => { store[k] = v; return true; } },
+        isControl: client => client === ws,
+        broadcast: value => broadcasts.push(value),
+        changed: (enabled, meta) => calls.push({ enabled, meta }),
+        getStatus: () => router.getDisplayStatus('server-gpu')
+    });
+
+    await service.handle({ type: 'setServerLlmConfig', kernelPreference: 'v4' }, ws);
+    assert.match(sent.at(-1).error, /auto.*v2.*v3/);
+    assert.equal(store['llm.desktopGpuKernel'], 'auto');
+
+    await service.handle({ type: 'setServerLlmConfig', kernelPreference: 'v3', profileEnabled: true }, ws);
+    assert.equal(store['llm.desktopGpuKernel'], 'v3');
+    assert.equal(store['llm.desktopGpuProfileEnabled'], true);
+    assert.equal(calls.at(-1).meta.reloadNeeded, true);
+    assert.equal(broadcasts.at(-1).kernelPreference, 'v3');
+    assert.equal(broadcasts.at(-1).profileEnabled, true);
+    assert.equal(broadcasts.at(-1).fallbackReason, 'v3 管线失败已回退 v2');
+
+    const detail = {};
+    const status = {};
+    const input = {};
+    const select = {};
+    const profileCheck = {};
+    const elements = {
+        serverLlmEnabledCheck: input,
+        serverLlmKernelSelect: select,
+        serverLlmProfileCheck: profileCheck,
+        serverLlmConfigStatus: status,
+        serverLlmRuntimeDetail: detail
+    };
+    const context = { window: { WebSocketManager: { ws: { readyState: 1 }, send() {} } },
+        document: { getElementById: id => elements[id] || null } };
+    vm.runInNewContext(fs.readFileSync('src/apps/web-mediacenter/ui/public/js/server-llm-settings.js', 'utf8'), context);
+    context.window.ServerLlmSettings.apply(service.snapshot());
+    assert.equal(select.value, 'v3');
+    assert.equal(profileCheck.checked, true);
+    assert.match(detail.textContent, /用户选择：v3 NVIDIA专用/);
+    assert.match(detail.textContent, /实际加载：v2-intel-subgroup/);
+    assert.match(detail.textContent, /回退原因：v3 管线失败已回退 v2/);
 });

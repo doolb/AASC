@@ -151,51 +151,23 @@ static SamplerConfig loadSamplerConfig(const std::string& configPath) {
     return cfg;
 }
 
-// 轻量 CPU 采样器：对最近已生成窗口施加 repetition + presence + frequency 惩罚，再做 Top-K + Temperature + Top-P 采样
-static int sampleNextToken(const float* logits, int vocabSize, const std::vector<int>& history,
-                           const SamplerConfig& cfg, std::mt19937& rng) {
-    if (!logits || vocabSize <= 0) return -1;
+static void buildPenaltyEntries(const std::vector<int>& history, const SamplerConfig& cfg,
+                                std::vector<Qwen35PenaltyEntry>& out) {
+    out.clear();
+    const bool usePenalty = (cfg.penalty > 1.0f || cfg.presencePenalty != 0.0f || cfg.frequencyPenalty != 0.0f);
+    if (!usePenalty || history.empty()) return;
+    const size_t start = history.size() > static_cast<size_t>(cfg.penaltyWindow)
+        ? (history.size() - static_cast<size_t>(cfg.penaltyWindow)) : 0;
     std::unordered_map<int, int> counts;
-    const bool usePenalty = (cfg.penalty > 1.0f || cfg.presencePenalty > 0.0f || cfg.frequencyPenalty > 0.0f);
-    if (usePenalty && !history.empty()) {
-        const size_t start = history.size() > static_cast<size_t>(cfg.penaltyWindow)
-            ? (history.size() - static_cast<size_t>(cfg.penaltyWindow)) : 0;
-        counts.reserve(history.size() - start + 8);
-        for (size_t i = start; i < history.size(); ++i) ++counts[history[i]];
-    }
+    counts.reserve(history.size() - start + 8);
+    for (size_t i = start; i < history.size(); ++i) ++counts[history[i]];
+    out.reserve(counts.size());
+    for (const auto& kv : counts) out.push_back({kv.first, kv.second});
+}
 
-    const int k = std::max(1, std::min(cfg.topK > 0 ? cfg.topK : 1, 128));
-    struct Cand { int id; float score; };
-    std::vector<Cand> top;
-    top.reserve(k);
-    float minTop = -1e30f;
-    size_t minIdx = 0;
-
-    for (int i = 0; i < vocabSize; ++i) {
-        float s = logits[i];
-        if (!counts.empty()) {
-            const auto it = counts.find(i);
-            if (it != counts.end()) {
-                if (cfg.penalty > 1.0f) s = (s > 0.0f) ? (s / cfg.penalty) : (s * cfg.penalty);
-                s -= cfg.presencePenalty + cfg.frequencyPenalty * static_cast<float>(it->second);
-            }
-        }
-        if (static_cast<int>(top.size()) < k) {
-            top.push_back({i, s});
-            if (static_cast<int>(top.size()) == k) {
-                minIdx = 0;
-                for (size_t j = 1; j < top.size(); ++j) if (top[j].score < top[minIdx].score) minIdx = j;
-                minTop = top[minIdx].score;
-            }
-        } else if (s > minTop) {
-            top[minIdx] = {i, s};
-            minIdx = 0;
-            for (size_t j = 1; j < top.size(); ++j) if (top[j].score < top[minIdx].score) minIdx = j;
-            minTop = top[minIdx].score;
-        }
-    }
+// 仅在 GPU Top-K 回读的小候选集（<=128项）上执行 Temperature + Top-P 采样，完整保留原采样语义
+static int sampleFromTopK(const std::vector<Qwen35TopKCandidate>& top, const SamplerConfig& cfg, std::mt19937& rng) {
     if (top.empty()) return 0;
-    std::sort(top.begin(), top.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
     if (cfg.temperature <= 1e-5f || top.size() == 1) return top[0].id;
 
     const float maxScore = top[0].score;
@@ -208,7 +180,6 @@ static int sampleNextToken(const float* logits, int vocabSize, const std::vector
     }
     if (sumP <= 0.0f || !std::isfinite(sumP)) return top[0].id;
 
-    // Top-P 核采样截断（至少保留概率最高的 1 个候选）
     const float pLimit = (cfg.topP > 0.0f && cfg.topP < 1.0f) ? cfg.topP : 1.0f;
     float cum = 0.0f;
     size_t keep = top.size();
@@ -228,6 +199,31 @@ static int sampleNextToken(const float* logits, int vocabSize, const std::vector
     }
     return top[keep - 1].id;
 }
+
+static json profileToJson(const Qwen35ForwardProfile& p, double cpuSampleMs) {
+    return {
+        {"hasGpuTimestamps", p.has_gpu_timestamps},
+        {"gpuComputeMs", p.has_gpu_timestamps ? p.gpu_compute_ms : -1.0},
+        {"queueSubmitMs", p.queue_submit_ms},
+        {"fenceWaitMs", p.fence_wait_ms},
+        {"readbackMs", p.readback_ms},
+        {"cpuSampleMs", cpuSampleMs},
+        {"modules", {
+            {"transferMs", p.transfer_gpu_ms},
+            {"rmsnormMs", p.rmsnorm_ms},
+            {"gemvMs", p.gemv_ms},
+            {"gemmMs", p.gemm_ms},
+            {"deltanetConvMs", p.deltanet_conv_ms},
+            {"deltanetRecurMs", p.deltanet_recur_ms},
+            {"qkRopeMs", p.qk_rope_ms},
+            {"gqaAttnMs", p.gqa_attn_ms},
+            {"swigluMs", p.swiglu_ms},
+            {"lmHeadMs", p.lm_head_ms},
+            {"sampleGpuMs", p.sample_gpu_ms}
+        }}
+    };
+}
+
 // 检测最近 160 个已生成 token 中是否出现高频 4-gram 模板复读（容忍中间夹杂递增数字等差异）
 static bool detectRepetitionLoop(const std::vector<int>& history) {
     const size_t n = history.size();
@@ -256,6 +252,7 @@ int main() {
     try {
         if (!std::getline(std::cin, line)) return 1;
         const auto init = json::parse(line);
+        const auto loadT0 = std::chrono::steady_clock::now();
 #ifdef _WIN32
         // 工作目录仅在独立 worker 中修改，避免窄字符分词器打开中文绝对路径。
         const auto path = std::filesystem::u8path(init.at("configPath").get<std::string>());
@@ -265,10 +262,16 @@ int main() {
         const std::string configPath = init.at("configPath");
 #endif
         const std::string directory = configPath.substr(0, configPath.find_last_of('/'));
+        const std::string reqKernel = init.contains("kernel") && init["kernel"].is_string()
+            ? init["kernel"].get<std::string>() : std::string();
+        const bool defaultProfile = init.value("profileEnabled", false);
+
         Qwen35Model model;
         if (!model.load(directory)) throw std::runtime_error("Qwen GPU模型解析失败");
         Qwen35VkRuntime gpu;
-        if (!gpu.init(model, 4096, 128)) throw std::runtime_error("Qwen Vulkan初始化失败");
+        if (!gpu.init(model, 4096, 128, reqKernel.empty() ? nullptr : reqKernel.c_str(), defaultProfile)) {
+            throw std::runtime_error(gpu.last_error().empty() ? "Qwen Vulkan初始化失败" : gpu.last_error());
+        }
         const std::string tokenizerPath = resolveTokenizerPath(directory, configPath);
         std::unique_ptr<MNN::Transformer::Tokenizer> tokenizer(MNN::Transformer::Tokenizer::createTokenizer(tokenizerPath));
         if (!tokenizer) throw std::runtime_error("分词器加载失败");
@@ -277,13 +280,35 @@ int main() {
         aasc_gpu::VisionEncoder vision; vision.load(directory);
         const SamplerConfig baseSampler = loadSamplerConfig(configPath);
         std::mt19937 rng(std::random_device{}());
-        send({{"type", "ready"}, {"device", gpu.device_name()}, {"localMemoryMiB", gpu.local_bytes() >> 20}, {"backend", "qwen-vulkan+vision-vulkan"}, {"kernel", gpu.kernel_name()}});
+        const double totalLoadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - loadT0).count();
+        const auto& devInfo = gpu.device_info();
+        send({
+            {"type", "ready"},
+            {"device", gpu.device_name()},
+            {"localMemoryMiB", gpu.local_bytes() >> 20},
+            {"allocatedDeviceMiB", gpu.allocated_device_bytes() >> 20},
+            {"backend", "qwen-vulkan+vision-vulkan"},
+            {"kernel", gpu.kernel_name()},
+            {"requestedKernel", devInfo.requested_kernel},
+            {"fallbackReason", devInfo.fallback_reason},
+            {"driverVersion", devInfo.driver_version},
+            {"vulkanVersion", devInfo.vulkan_version},
+            {"subgroupSize", devInfo.subgroup_size},
+            {"memorySummary", devInfo.memory_summary},
+            {"timestampSupported", devInfo.timestamp_supported},
+            {"profileEnabled", defaultProfile},
+            {"modelLoadMs", totalLoadMs}
+        });
         while (std::getline(std::cin, line)) {
             json request;
             try {
                 request = json::parse(line);
                 const int maximum = request.value("maxTokens", 4096);
                 if (maximum < 1 || maximum > 131072) throw std::runtime_error("输出token预算必须为1到131072");
+                const bool reqProfile = request.contains("profile") && request["profile"].is_boolean()
+                    ? request["profile"].get<bool>() : defaultProfile;
+                gpu.set_profiling(reqProfile);
+
                 MNN::Transformer::ChatMessages messages;
                 for (const auto& message : request.at("messages")) messages.emplace_back(message.at("role"), message.at("content"));
                 const bool thinking = request.value("thinking", true);
@@ -294,15 +319,40 @@ int main() {
                 auto prompt = preparePrompt(text, model, *tokenizer, vision);
                 if (prompt.ids.empty() || prompt.ids.size() > 262144) throw std::runtime_error("输入超过262144 token上下文");
                 const double visionMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+
+                SamplerConfig reqSampler = baseSampler;
+                if (!thinking && reqSampler.temperature > 0.3f) reqSampler.temperature = 0.3f;
+                if (request.contains("temperature") && request["temperature"].is_number()) reqSampler.temperature = request["temperature"].get<float>();
+                if (request.contains("topP") && request["topP"].is_number()) reqSampler.topP = request["topP"].get<float>();
+                if (request.contains("topK") && request["topK"].is_number_integer()) reqSampler.topK = request["topK"].get<int>();
+                if (request.contains("penalty") && request["penalty"].is_number()) reqSampler.penalty = request["penalty"].get<float>();
+                if (request.contains("presencePenalty") && request["presencePenalty"].is_number()) reqSampler.presencePenalty = request["presencePenalty"].get<float>();
+                if (request.contains("frequencyPenalty") && request["frequencyPenalty"].is_number()) reqSampler.frequencyPenalty = request["frequencyPenalty"].get<float>();
+
+                const int effectiveTopK = (reqSampler.temperature <= 1e-5f) ? 1 : std::max(1, std::min(reqSampler.topK > 0 ? reqSampler.topK : 1, 128));
+                std::mt19937 seededRng;
+                std::mt19937* activeRng = &rng;
+                if (request.contains("seed") && request["seed"].is_number_integer()) {
+                    seededRng.seed(static_cast<uint32_t>(request["seed"].get<int64_t>()));
+                    activeRng = &seededRng;
+                }
+
                 gpu.reset_state();
                 if (!gpu.ensure_kv_capacity(static_cast<int>(prompt.ids.size()) + 1, 0)) {
                     throw std::runtime_error("GPU KV缓存扩容失败，显存或驱动缓冲区不足");
                 }
-                int next = -1;
-                const int count = prompt.ids.size();
-                start = std::chrono::steady_clock::now();
+
+                std::vector<Qwen35TopKCandidate> topCandidates;
+                std::vector<Qwen35PenaltyEntry> penaltyEntries;
+                Qwen35ForwardProfile prefillProf, decodeProf;
+                double prefillCpuSampleMs = 0.0, decodeCpuSampleMs = 0.0;
+
+                const int count = static_cast<int>(prompt.ids.size());
+                const auto reqT0 = std::chrono::steady_clock::now();
+                start = reqT0;
                 for (int offset = 0; offset < count; offset += 128) {
                     const int length = std::min(128, count - offset);
+                    const bool isLastChunk = (offset + length >= count);
                     std::vector<int> positions(3 * length);
                     for (int axis = 0; axis < 3; ++axis) for (int i = 0; i < length; ++i) positions[axis * length + i] = prompt.position[offset + i][axis];
                     const auto angles = vision.angles(positions, length);
@@ -310,19 +360,26 @@ int main() {
                     if (prompt.hasDeepstack) for (int layer = 0; layer < 3; ++layer)
                         deepstack.insert(deepstack.end(), prompt.deepstack[layer].begin() + offset * 1024,
                             prompt.deepstack[layer].begin() + (offset + length) * 1024);
-                    next = gpu.forward(std::vector<int>(prompt.ids.begin() + offset, prompt.ids.begin() + offset + length), offset, nullptr,
+                    const bool ok = gpu.forward_sample(
+                        std::vector<int>(prompt.ids.begin() + offset, prompt.ids.begin() + offset + length),
+                        offset, isLastChunk ? effectiveTopK : 1,
+                        nullptr, 1.0f, 0.0f, 0.0f, topCandidates, nullptr,
                         prompt.embedding.data() + offset * 1024, angles.data(), deepstack.empty() ? nullptr : deepstack.data());
-                    if (next < 0) throw std::runtime_error("Qwen GPU prefill失败");
+                    if (!ok) throw std::runtime_error("Qwen GPU prefill失败");
+                    if (reqProfile) prefillProf.add(gpu.last_profile());
                     send({{"type", "chunk"}, {"id", request.at("id")}, {"text", ""}});
                 }
                 const double prefillMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-                SamplerConfig reqSampler = baseSampler;
-                if (!thinking && reqSampler.temperature > 0.3f) reqSampler.temperature = 0.3f;
-                if (request.contains("temperature") && request["temperature"].is_number()) reqSampler.temperature = request["temperature"].get<float>();
-                if (request.contains("topP") && request["topP"].is_number()) reqSampler.topP = request["topP"].get<float>();
+
+                auto ts0 = reqProfile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                int next = sampleFromTopK(topCandidates, reqSampler, *activeRng);
+                if (reqProfile) {
+                    prefillCpuSampleMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts0).count();
+                }
+                const double ttftMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - reqT0).count();
+
                 std::vector<int> generatedIds;
                 generatedIds.reserve(std::min(maximum, 4096));
-                next = sampleNextToken(gpu.logits_ptr(), Qwen35Model::VOCAB, generatedIds, reqSampler, rng);
                 Chunks chunks; chunks.id = request.at("id");
                 if (thinking) chunks.sputn("<think>\n", 8);
                 start = std::chrono::steady_clock::now();
@@ -339,10 +396,19 @@ int main() {
                     if (decodePos + 1 > gpu.max_seq() && !gpu.ensure_kv_capacity(decodePos + 1, decodePos)) {
                         throw std::runtime_error("GPU KV缓存扩容失败，显存或驱动缓冲区不足");
                     }
-                    const int rawNext = gpu.forward({tok}, decodePos, nullptr, nullptr,
-                        decodeAngles.empty() ? nullptr : decodeAngles.data());
-                    if (rawNext < 0) throw std::runtime_error("Qwen GPU decode失败");
-                    return sampleNextToken(gpu.logits_ptr(), Qwen35Model::VOCAB, generatedIds, reqSampler, rng);
+                    buildPenaltyEntries(generatedIds, reqSampler, penaltyEntries);
+                    const bool ok = gpu.forward_sample(
+                        {tok}, decodePos, effectiveTopK,
+                        &penaltyEntries, reqSampler.penalty, reqSampler.presencePenalty, reqSampler.frequencyPenalty,
+                        topCandidates, nullptr, nullptr, decodeAngles.empty() ? nullptr : decodeAngles.data());
+                    if (!ok) throw std::runtime_error("Qwen GPU decode失败");
+                    if (reqProfile) decodeProf.add(gpu.last_profile());
+                    auto ds0 = reqProfile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                    const int sampled = sampleFromTopK(topCandidates, reqSampler, *activeRng);
+                    if (reqProfile) {
+                        decodeCpuSampleMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ds0).count();
+                    }
+                    return sampled;
                 };
                 while (generated < maximum && !tokenizer->is_stop(next)) {
                     generatedIds.push_back(next);
@@ -371,9 +437,39 @@ int main() {
                 }
                 chunks.flushComplete();
                 const double decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                const int decodeSteps = std::max(generated - 1, 0);
+                json metrics = {
+                    {"kernel", gpu.kernel_name()},
+                    {"requestedKernel", devInfo.requested_kernel},
+                    {"fallbackReason", devInfo.fallback_reason},
+                    {"visionMs", prompt.images ? visionMs : 0},
+                    {"prefillMs", prefillMs},
+                    {"decodeMs", decodeMs},
+                    {"ttftMs", ttftMs},
+                    {"avgTokenMs", generated > 0 ? (decodeMs / generated) : 0.0},
+                    {"decodeSteps", decodeSteps},
+                    {"allocatedDeviceMiB", gpu.allocated_device_bytes() >> 20},
+                    {"images", prompt.images},
+                    {"imageGrids", prompt.imageGrids},
+                    {"nextPosition", prompt.nextPosition}
+                };
+                if (reqProfile) {
+                    metrics["profile"] = {
+                        {"device", gpu.device_name()},
+                        {"driverVersion", devInfo.driver_version},
+                        {"vulkanVersion", devInfo.vulkan_version},
+                        {"subgroupSize", devInfo.subgroup_size},
+                        {"localMemoryMiB", gpu.local_bytes() >> 20},
+                        {"allocatedDeviceMiB", gpu.allocated_device_bytes() >> 20},
+                        {"memorySummary", devInfo.memory_summary},
+                        {"modelLoadMs", totalLoadMs},
+                        {"prefill", profileToJson(prefillProf, prefillCpuSampleMs)},
+                        {"decode", profileToJson(decodeProf, decodeCpuSampleMs)}
+                    };
+                }
                 send({{"type", "result"}, {"id", request.at("id")}, {"text", chunks.text},
                     {"usage", {{"prompt_tokens", count}, {"completion_tokens", generated}, {"total_tokens", count + generated}}},
-                    {"metrics", {{"kernel", gpu.kernel_name()}, {"visionMs", prompt.images ? visionMs : 0}, {"prefillMs", prefillMs}, {"decodeMs", decodeMs}, {"images", prompt.images}, {"imageGrids", prompt.imageGrids}, {"nextPosition", prompt.nextPosition}}}});
+                    {"metrics", metrics}});
             } catch (const std::exception& failure) { send({{"type", "error"}, {"id", request.value("id", "")}, {"error", failure.what()}}); }
         }
     } catch (const std::exception& failure) { send({{"type", "fatal"}, {"error", failure.what()}}); return 1; }
