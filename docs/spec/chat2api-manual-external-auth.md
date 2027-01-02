@@ -104,3 +104,10 @@ POST /api/chat2api/accounts/manual
 - Android WebView 继续调用 OAuth start/complete，不改用手动接口。
 - 普通网页手动接口不创建 OAuth state，不打开外部页面。
 - 响应中只返回脱敏账号和错误摘要，不返回完整凭据。
+
+## 2027-01-02 网页模型与外部认证更新
+
+```text
+新增认证选项 ← providers 过滤掉 id 属于 {deepseek, kimi} 的项
+账号和映射选项 ← 完整 providers
+```

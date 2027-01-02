@@ -29,9 +29,9 @@ test('空映射使用含三档专用别名的内置规则，未知模型保持�
     assert.equal(resolved.preferredProviderId, rule.providerId);
   }
   assert.equal((await mapper.resolveModel('custom-unknown')).actualModel, 'custom-unknown');
-  assert.equal((await mapper.resolveModel('aasc-qwen-mini')).actualModel, 'Qwen3.6-Flash');
+  assert.equal((await mapper.resolveModel('aasc-qwen-mini')).actualModel, 'Qwen');
   assert.equal((await mapper.resolveModel('Qwen3.6-Flash')).actualModel, 'Qwen3.6-Flash');
-  assert.equal((await mapper.resolveModel('aasc-qwen-flash')).actualModel, 'Qwen3.7');
+  assert.equal((await mapper.resolveModel('aasc-qwen-flash')).actualModel, 'tongyi-qwen38-flash-model');
   assert.equal((await mapper.resolveModel('doubao-think')).actualModel, 'doubao');
   assert.equal((await mapper.resolveModel('aasc-glm-mini')).actualModel, 'glm-5.3-flash');
   assert.equal((await mapper.resolveModel('aasc-glm-pro')).actualModel, 'glm-5.3');
@@ -79,7 +79,7 @@ test('有效默认列表只读，保存覆盖大小写去重，删除后恢复�
   assert.equal((await store.listModelMappings()).length, 1);
   assert.equal((await store.listModelMappings())[0].builtinDefault, undefined);
   await store.deleteModelMapping('AASC-QWEN-MINI');
-  assert.equal((await store.listEffectiveModelMappings()).find(row => row.model === 'aasc-qwen-mini').actualModel, 'Qwen3.6-Flash');
+  assert.equal((await store.listEffectiveModelMappings()).find(row => row.model === 'aasc-qwen-mini').actualModel, 'Qwen');
   assert.equal((await store.listEffectiveModelMappings()).some(row => row.model === 'Qwen3.6-Flash'), false);
 });
 
@@ -110,7 +110,7 @@ test('虚构旧账号无需映射和账号指定即可完成真实调度，无�
   let calls = 0;
   const core = createChat2ApiCoreAdapter({ dataStore: store, providerRegistry, modelMapper, loadBalancer,
     providerAdapters: { qwen: async ({ actualModel, account }) => {
-      calls += 1; assert.equal(actualModel, 'Qwen3.7'); assert.equal(account.accountId, 'legacy-qwen');
+      calls += 1; assert.equal(actualModel, 'tongyi-qwen38-flash-model'); assert.equal(account.accountId, 'legacy-qwen');
       return { body: { choices: [{ message: { role: 'assistant', content: 'OK' } }] } };
     } } });
   assert.ok((await core.listModels()).data.some(row => row.id === 'aasc-qwen-flash'));
@@ -118,4 +118,19 @@ test('虚构旧账号无需映射和账号指定即可完成真实调度，无�
   assert.equal(result.body.choices[0].message.content, 'OK'); assert.equal(calls, 1);
   await store.deleteAccount('legacy-qwen');
   await assert.rejects(core.forwardChatCompletion({ model: 'aasc-qwen-flash', messages: [{ role: 'user', content: '虚构测试' }] }), /请先.*登录/);
+});
+
+test('网页模型按站点映射，已保存提供商仍可使用新入口和自定义覆盖', async () => {
+  const stored = [{ id: 'qwen', supportedModels: ['legacy'], modelMappings: { 'Qwen-快速': 'mine' } }];
+  const registry = createChat2ApiProviderRegistry({ dataStore: { readCollection: async () => stored, writeCollection: async () => {} } });
+  const mapper = createChat2ApiModelMapper({ dataStore: { readCollection: async () => [] } });
+  const cn = await registry.getProvider('qwen');
+  const intl = await registry.getProvider('qwen-ai');
+  assert.ok(cn.supportedModels.includes('legacy'));
+  for (const [provider, name, code] of [[cn, 'Qwen-快速', 'mine'], [cn, 'Qwen3.8-Flash', 'tongyi-qwen38-flash-model'],
+    [intl, 'Qwen3.7-Plus', 'qwen3.7-plus'], [intl, 'Qwen3.8-Max', 'qwen3.8-max']]) {
+    assert.ok(provider.supportedModels.includes(name));
+    assert.equal((await mapper.resolveModel(name, provider)).actualModel, code);
+  }
+  assert.equal((await mapper.resolveModel('aasc-qwen-pro')).actualModel, 'tongyi-qwen38-flash-model');
 });

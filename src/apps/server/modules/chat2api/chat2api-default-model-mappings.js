@@ -30,9 +30,9 @@ const DEFAULT_MODEL_MAPPINGS = Object.freeze([
     model: `deepseek-v4-${mode}-${feature}`, actualModel: `deepseek-v4-${mode}`, providerId: 'deepseek'
   }))),
   // Chat2API 独立决定请求别名的目标。
-  Object.freeze({ model: tierRequestModel('qwen', 'mini'), actualModel: 'Qwen3.6-Flash', providerId: 'qwen' }),
-  Object.freeze({ model: tierRequestModel('qwen', 'flash'), actualModel: 'Qwen3.7', providerId: 'qwen' }),
-  Object.freeze({ model: tierRequestModel('qwen', 'pro'), actualModel: 'Qwen3.7-Max', providerId: 'qwen' }),
+  Object.freeze({ model: tierRequestModel('qwen', 'mini'), actualModel: 'Qwen', providerId: 'qwen' }),
+  Object.freeze({ model: tierRequestModel('qwen', 'flash'), actualModel: 'tongyi-qwen38-flash-model', providerId: 'qwen' }),
+  Object.freeze({ model: tierRequestModel('qwen', 'pro'), actualModel: 'tongyi-qwen38-flash-model', providerId: 'qwen' }),
   Object.freeze({ model: tierRequestModel('doubaochat', 'mini'), actualModel: 'doubao', providerId: 'doubaochat' }),
   Object.freeze({ model: tierRequestModel('doubaochat', 'flash'), actualModel: 'doubao', providerId: 'doubaochat' }),
   Object.freeze({ model: tierRequestModel('doubaochat', 'pro'), actualModel: 'doubao-expert', providerId: 'doubaochat' })

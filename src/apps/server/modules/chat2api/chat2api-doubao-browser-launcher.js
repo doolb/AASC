@@ -46,7 +46,33 @@ const browserProfile = async browser => {
     return path.dirname(path.resolve(actual));
   } finally { await page.close(); }
 };
-const verifyProfile = async (browser, directory) => path.resolve(await browserProfile(browser)) === path.resolve(directory);
+const verifyProfile = async (browser, directory) => {
+  const actual = await browserProfile(browser);
+  return Boolean(actual) && path.relative(directory, actual) === '';
+};
+
+// Windows 服务不依赖交互式桌面或当前用户的 PATH。绝对路径失效时明确报错，避免静默切换浏览器。
+const windowsExecutable = async (configured, env, isFile) => {
+  if (path.win32.isAbsolute(configured)) {
+    if (!/^[a-z]:[\\/].+\.exe$/iu.test(configured) || !await isFile(configured)) throw new Error('doubao_browser_path_invalid');
+    return configured;
+  }
+  const applications = {
+    msedge: 'Microsoft/Edge/Application/msedge.exe',
+    chrome: 'Google/Chrome/Application/chrome.exe',
+    vivaldi: 'Vivaldi/Application/vivaldi.exe',
+  };
+  const roots = new Set([env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramW6432, env.LOCALAPPDATA]);
+  const order = /chrome|chromium/i.test(configured) ? ['chrome', 'msedge', 'vivaldi'] : Object.keys(applications);
+  for (const name of order) {
+    for (const root of roots) {
+      if (!root || !path.win32.isAbsolute(root)) continue;
+      const candidate = path.win32.join(root, applications[name]);
+      if (await isFile(candidate)) return candidate;
+    }
+  }
+  throw new Error('doubao_browser_not_found');
+};
 const configureRunningPreferences = async browser => {
   for (const target of browser.targets()) {
     if (!target.url().startsWith('chrome-extension://mpognobbkildjkofajifpdfhcoklimli/')) continue;
@@ -64,7 +90,14 @@ const configureRunningPreferences = async browser => {
 
 /** 专用进程、专用目录、本机调试端口；端口已有监听者时拒绝接管未知浏览器。 */
 const createDoubaoBrowserLauncher = ({ rootDir, spawnBrowser = spawn, connect,
-  probe = globalThis.fetch } = {}) => {
+  probe = globalThis.fetch, platform = process.platform, env = process.env,
+  isFile = file => fs.stat(file).then(stat => stat.isFile(), () => false) } = {}) => {
+  const windows = platform === 'win32';
+  const connectBrowser = connect || (options => require('puppeteer-core').connect(options));
+  const connectExisting = async endpoint => {
+    try { return await connectBrowser({ browserURL: endpoint, defaultViewport: null }); }
+    catch { throw new Error('doubao_browser_port_busy'); }
+  };
   let browser = null;
   let child = null;
   let activeKey = '';
@@ -79,8 +112,8 @@ const createDoubaoBrowserLauncher = ({ rootDir, spawnBrowser = spawn, connect,
   const managedDirectory = directory => {
     if (typeof directory !== 'string' || !directory) return false;
     const absolute = path.resolve(directory);
-    return absolute === path.resolve(profilePath(rootDir))
-      || (path.dirname(absolute) === path.resolve(rootDir, 'browser-profiles', 'doubao')
+    return path.relative(profilePath(rootDir), absolute) === ''
+      || (path.relative(path.resolve(rootDir, 'browser-profiles', 'doubao'), path.dirname(absolute)) === ''
         && /^[a-f0-9]{24}$/.test(path.basename(absolute)));
   };
   const resolveDirectory = async config => {
@@ -95,7 +128,7 @@ const createDoubaoBrowserLauncher = ({ rootDir, spawnBrowser = spawn, connect,
     const endpoint = `http://127.0.0.1:${config.debugPort}`;
     const occupied = await probe(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false);
     if (occupied) {
-      const connection = await (connect || (options => require('puppeteer-core').connect(options)))({ browserURL: endpoint, defaultViewport: null });
+      const connection = await connectExisting(endpoint);
       try {
         directory = await browserProfile(connection);
         if (!managedDirectory(directory)) throw new Error('doubao_browser_port_busy');
@@ -115,7 +148,7 @@ const createDoubaoBrowserLauncher = ({ rootDir, spawnBrowser = spawn, connect,
   const close = async () => {
     try { if (browser?.connected) await browser.close(); } catch { /* 进程可能已经随最后页签退出。 */ }
     browser = null;
-    if (child && child.exitCode === null) {
+    if (child && child.exitCode === null && child.pid !== undefined) {
       const exiting = child;
       await new Promise(resolve => {
         const done = () => { clearTimeout(timer); exiting.off('exit', done); resolve(); };
@@ -141,9 +174,8 @@ const createDoubaoBrowserLauncher = ({ rootDir, spawnBrowser = spawn, connect,
     const endpoint = `http://127.0.0.1:${config.debugPort}`;
     const occupied = await probe(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) })
       .then(() => true, () => false);
-    const connectBrowser = connect || (options => require('puppeteer-core').connect(options));
     if (occupied) {
-      const existing = await connectBrowser({ browserURL: endpoint, defaultViewport: null });
+      const existing = await connectExisting(endpoint);
       try {
         if (!await verifyProfile(existing, directory)) throw new Error('doubao_browser_port_busy');
         await configureRunningPreferences(existing);
@@ -152,24 +184,34 @@ const createDoubaoBrowserLauncher = ({ rootDir, spawnBrowser = spawn, connect,
         return browser;
       } catch (error) { existing.disconnect(); throw error; }
     }
+    const executable = windows ? await windowsExecutable(config.browserExecutable, env, isFile) : config.browserExecutable;
     await configurePreferences(directory);
-    child = spawnBrowser(config.browserExecutable, [
+    const args = [
       `--user-data-dir=${directory}`, `--remote-debugging-port=${config.debugPort}`,
-      '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-startup-window',
-    ], { shell: false, stdio: 'ignore', env: {
-      ...process.env,
-      ...(process.platform === 'linux' && !process.env.DISPLAY ? { DISPLAY: ':1' } : {}),
-    } });
-    child.on('error', () => {});
+      '--remote-debugging-address=127.0.0.1', '--no-first-run',
+      ...(windows ? ['--headless=new', '--enable-automation', '--no-default-browser-check', 'about:blank'] : ['--no-startup-window']),
+    ];
+    let startFailed = false;
+    try {
+      child = spawnBrowser(executable, args, { shell: false, stdio: 'ignore', windowsHide: windows,
+        env: { ...env, ...(platform === 'linux' && !env.DISPLAY ? { DISPLAY: ':1' } : {}) } });
+      child.on('error', () => { startFailed = true; });
+    } catch { throw new Error('doubao_browser_start_failed'); }
     try {
       for (let attempt = 0; attempt < 40; attempt += 1) {
-        if (child.exitCode !== null) throw new Error('doubao_browser_start_failed');
-        try {
-          browser = await connectBrowser({ browserURL: endpoint, defaultViewport: null });
-          activeKey = key;
-          await remember(config, accountId);
-          return browser;
-        } catch { await new Promise(resolve => setTimeout(resolve, 250)); }
+        if (startFailed || child.exitCode !== null) throw new Error('doubao_browser_start_failed');
+        let candidate;
+        try { candidate = await connectBrowser({ browserURL: endpoint, defaultViewport: null }); }
+        catch { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
+        // 启动期间也可能有其他进程抢占端口，确认受管目录后才允许控制或关闭浏览器。
+        if (windows && !await verifyProfile(candidate, directory).catch(() => false)) {
+          candidate.disconnect();
+          throw new Error('doubao_browser_port_busy');
+        }
+        browser = candidate;
+        activeKey = key;
+        await remember(config, accountId);
+        return browser;
       }
       throw new Error('doubao_browser_start_timeout');
     } catch (error) { await close(); throw error; }

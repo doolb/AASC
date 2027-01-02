@@ -184,3 +184,7 @@ Provider adapter
 新增内部speechService和POST /v1/audio/speech业务入口，国内千问语音与聊天复用账号存储、Provider注册表和既有调度策略；接口复用Bearer鉴权，不增加配置接口。TTS qwen-chat仅转交合成参数。默认适配器使用纯Node校时、qwen_web关联语音令牌注册/刷新及HMAC签名，直接收集WebSocket完整音频，无Chrome依赖。
 
 支持qwen-chat/QUARK_VOICE/MINI_MAX、文本/音色、速度倍率及音量，返回完整audio/wav。时限60秒、音频16MiB，固定鉴权阶段错误，不切换TTS Provider。鉴权会话仅内存、上限16/闲置30分钟，同账号串行令牌分配。真实账号连续生成及不足令牌刷新后生成已通过；其他音色及设备声音待验收。具体TTS边界见[统一语音设计](tts-providers.md)。
+
+## 2027-01-02 网页模型与外部认证更新
+
+国内千问按公开网页模型代码调用，两档共用 Flash，国际站独立选择 Plus 和 Max。保留旧档位识别名、旧直连和用户自定义规则。

@@ -3,6 +3,21 @@ const {QWEN_AUDIO_31_MODEL}=require('./chat2api-qwen-tts-models');
 const { DEFAULT_MODEL_MAPPINGS } = require('./chat2api-default-model-mappings');
 const DOUBAO_MODEL_MAPPINGS = Object.freeze(Object.fromEntries(DEFAULT_MODEL_MAPPINGS
   .filter(rule => rule.providerId === 'doubaochat').map(rule => [rule.model, rule.actualModel])));
+// 旧站点配置可能已持久化模型列表，只补充当前网页入口，保留用户覆盖。
+const webModels = {
+  qwen: { 'Qwen-快速': 'Qwen', 'Qwen3.8-Flash': 'tongyi-qwen38-flash-model' },
+  'qwen-ai': { 'Qwen3.7-Plus': 'qwen3.7-plus', 'Qwen3.8-Max': 'qwen3.8-max' },
+};
+const mergeWebModels = (builtin, stored) => {
+  const additions = webModels[builtin.id];
+  if (!additions || !stored) return {};
+  const models = Array.isArray(stored?.supportedModels) ? stored.supportedModels : builtin.supportedModels;
+  return {
+    supportedModels: [...new Set([...Object.keys(additions), ...models])],
+    modelMappings: { ...builtin.modelMappings, ...stored.modelMappings },
+  };
+};
+
 const BUILTIN_PROVIDERS = Object.freeze([
   {
     id:'qwen-api',publicId:'qwen-api',name:'Qwen API',authType:'apiKey',apiEndpoint:'https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer',
@@ -39,13 +54,13 @@ const BUILTIN_PROVIDERS = Object.freeze([
   },
   {
     id: 'qwen', name: 'Qwen', authType: 'tongyi_sso_ticket', apiEndpoint: 'https://chat2.qianwen.com', loginUrl: 'https://www.qianwen.com', historyApiEndpoint: 'https://chat2-api.qianwen.com', chatPath: '/api/v2/chat',
-    supportedModels: ['Qwen3.6', 'Qwen3.7-Max', 'Qwen3.5-Flash', 'Qwen3-Max', 'Qwen3-Max-Thinking-Preview', 'Qwen3-Coder'],
-    modelMappings: { 'Qwen3.6': 'Qwen', 'Qwen3.7-Max': 'Qwen3.7-Max', 'Qwen3.5-Flash': 'Qwen3.5-Flash', 'Qwen3-Max': 'Qwen3-Max', 'Qwen3-Max-Thinking-Preview': 'Qwen3-Max-Thinking-Preview', 'Qwen3-Coder': 'Qwen3-Coder' }, credentialFields: [{ name: 'ticket', label: 'SSO Ticket', type: 'password', required: true }], authMethods: ['manual', 'cookie'], manualCookieFields: [{ name: 'tongyi_sso_ticket', label: 'tongyi_sso_ticket' }],
+    supportedModels: [...Object.keys(webModels.qwen), 'Qwen3.6', 'Qwen3.7-Max', 'Qwen3.5-Flash', 'Qwen3-Max', 'Qwen3-Max-Thinking-Preview', 'Qwen3-Coder'],
+    modelMappings: { ...webModels.qwen, 'Qwen3.6': 'Qwen', 'Qwen3.7-Max': 'Qwen3.7-Max', 'Qwen3.5-Flash': 'Qwen3.5-Flash', 'Qwen3-Max': 'Qwen3-Max', 'Qwen3-Max-Thinking-Preview': 'Qwen3-Max-Thinking-Preview', 'Qwen3-Coder': 'Qwen3-Coder' }, credentialFields: [{ name: 'ticket', label: 'SSO Ticket', type: 'password', required: true }], authMethods: ['manual', 'cookie'], manualCookieFields: [{ name: 'tongyi_sso_ticket', label: 'tongyi_sso_ticket' }],
   },
   {
     id: 'qwen-ai', name: 'Qwen AI (International)', authType: 'jwt', apiEndpoint: 'https://chat.qwen.ai', loginUrl: 'https://chat.qwen.ai', chatPath: '/api/v2/chat/completions',
-    supportedModels: ['Qwen3.7-Max', 'Qwen3.6-Plus', 'Qwen3.6-35B-A3B', 'Qwen3.6-27B', 'Qwen3-Coder'],
-    modelMappings: { 'Qwen3.7-Max': 'qwen3.7-max', 'Qwen3.6-Plus': 'qwen3.6-plus', 'Qwen3.6-35B-A3B': 'qwen3.6-35b-a3b', 'Qwen3.6-27B': 'qwen3.6-27b', 'Qwen3-Coder': 'qwen3-coder-plus' }, credentialFields: [{ name: 'token', label: 'Auth Token', type: 'password', required: true }, { name: 'cookies', label: 'Cookies', type: 'textarea', required: false }], authMethods: ['manual'],
+    supportedModels: [...Object.keys(webModels['qwen-ai']), 'Qwen3.7-Max', 'Qwen3.6-Plus', 'Qwen3.6-35B-A3B', 'Qwen3.6-27B', 'Qwen3-Coder'],
+    modelMappings: { ...webModels['qwen-ai'], 'Qwen3.7-Max': 'qwen3.7-max', 'Qwen3.6-Plus': 'qwen3.6-plus', 'Qwen3.6-35B-A3B': 'qwen3.6-35b-a3b', 'Qwen3.6-27B': 'qwen3.6-27b', 'Qwen3-Coder': 'qwen3-coder-plus' }, credentialFields: [{ name: 'token', label: 'Auth Token', type: 'password', required: true }, { name: 'cookies', label: 'Cookies', type: 'textarea', required: false }], authMethods: ['manual'],
   },
   {
     id: 'zai', name: 'Z.ai', authType: 'jwt', apiEndpoint: 'https://chat.z.ai/api', loginUrl: 'https://chat.z.ai', chatPath: '/v2/chat/completions',
@@ -97,6 +112,7 @@ const createChat2ApiProviderRegistry = ({ dataStore } = {}) => {
       enabled: true,
       headers: {},
       ...storedById.get(builtin.id),
+      ...mergeWebModels(builtin, storedById.get(builtin.id)),
       id: builtin.id,
       providerId: builtin.id,
       ...(builtin.id === 'qwen-api' ? { supportedModels: clone(builtin.supportedModels) } : {}),

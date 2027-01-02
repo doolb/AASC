@@ -1,3 +1,9 @@
+### Chat2API 网页认证与模型
+
+- ✅ [2027-01-02] chat2api-provider-registry.js、chat2api-default-model-mappings.js、chat2api-provider-adapters.js 更新国内千问快速、3.8 Flash 和国际站 3.7 Plus、3.8 Max，保留既有覆盖。
+- ✅ [2027-01-02] chat2api.js 隐藏新增认证中的 DeepSeek 和 Kimi。chat2api-doubao-browser-launcher.js 和 chat2api-remote-browser-session.js 支持 Windows 无桌面登录及路径、端口诊断。
+  - Chat2API 423 项、远程登录 18 项、账号和档位 19 项通过。Linux Chromium 截图及受管实例重连通过，Windows 环境用模拟测试覆盖。
+
 ### 聊天 Think 弹窗
 
 - ✅ [2027-01-02] 发布 Think 历史弹窗修复 code/code-v213.zip。对比 v212 仅控制端 chat.js 变化，保留启动器、APK、生产依赖和任务代码包。

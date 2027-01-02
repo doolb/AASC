@@ -184,3 +184,16 @@ test('模型映射编辑保存往返合成默认值，旧文字映射不新增�
   await control.saveModelMapping();
   assert.deepEqual(writes[1].options, { model: 'qwen3.6flash', actualModel: 'Qwen3.6', preferredProviderId: 'qwen' });
 });
+
+test('新增认证隐藏 DeepSeek 与 Kimi，映射编辑器和已有账号仍可用', () => {
+  const content = { querySelectorAll: () => [] };
+  const context = { window: {}, document: { getElementById: id => id === 'chat2apiContent' ? content : null } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'chat2api.js'), 'utf8'), context);
+  const providers = ['qwen', 'deepseek', 'kimi'].map(id => ({ id, name: id }));
+  context.window.Chat2APIControl.render({ providers, accounts: [{ accountId: 'prior', providerId: 'kimi' }] });
+  const options = content.innerHTML.match(/id="chat2apiProvider"[^>]*>(.*?)<\/select>/)[1];
+  assert.match(options, /qwen/);
+  assert.doesNotMatch(options, /deepseek|kimi/);
+  assert.match(content.innerHTML, /id="chat2apiMappingProvider"[^>]*>.*deepseek.*kimi/);
+  assert.match(content.innerHTML, /data-chat2api-account-web="prior"/);
+});

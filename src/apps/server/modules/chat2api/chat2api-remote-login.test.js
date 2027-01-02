@@ -6,7 +6,7 @@ const path = require('node:path');
 const { createRemoteBrowserSessions, validateInput } = require('./chat2api-remote-browser-session');
 const { createChat2ApiDataStore, accountLoginVersion } = require('./chat2api-data-store');
 
-function fixture(t) {
+function fixture(t, openError) {
   let clock = 1000;
   const browsers = [];
   const saved = [];
@@ -14,7 +14,7 @@ function fixture(t) {
     oauth: { startLogin: async () => ({ state: 'state', expiresAt: 5000 }), cancelLogin: async () => {},
       completeLogin: async value => { saved.push(value); return { account: { accountId: 'saved', secret: 'private' } }; } } };
   const manager = createRemoteBrowserSessions({ getRuntime: async () => runtime, now: () => clock,
-    openBrowser: async () => { const browser = { closed: false, inputs: [], frames: 0,
+    openBrowser: async () => { if (openError) throw openError; const browser = { closed: false, inputs: [], frames: 0,
       close: async () => { browser.closed = true; }, frame: async () => ({ image: String(++browser.frames) }),
       input: async value => browser.inputs.push(value), capture: async () => ({ token: 'private' }) };
     browsers.push(browser); return browser; } });
@@ -95,4 +95,11 @@ test('关闭连接时仍在启动的浏览器会在启动返回后释放', async
   const opening = manager.handle(owner, { action: 'open', requestId: 'x', providerId: 'deepseek' });
   await started; owner.readyState = 3; manager.disconnect(owner); release(); await opening; await manager.stop();
   assert.equal(closed, true);
+});
+
+test('远程登录只显示已知错误的操作提示', async t => {
+  const missing = fixture(t, new Error('doubao_browser_not_found'));
+  assert.match((await missing.send(missing.a, 'open')).message, /Edge/);
+  const unknown = fixture(t, new Error('private path'));
+  assert.doesNotMatch((await unknown.send(unknown.a, 'open')).message, /private/);
 });

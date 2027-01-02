@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## Chat2API 网页登录与模型（2027-01-02）
+
+运行 npm run check:chat2api、npm run test:chat2api-remote-login 和手工账号、聊天档位、浏览器档位测试。核对新增认证选项与存量账号、两站模型代码和自定义覆盖、Windows 安装目录及端口冲突。Linux Chromium 按 Windows 无头启动参数实测截图和重连，Windows 服务及真实账号仍需实机验收。
+
 ## 聊天 Think 历史弹窗（2027-01-02）
 
 Chromium 复现英文双引号截断并验证修复。覆盖换行、长文本、特殊字符、会话过滤、重绘和多按钮对应关系。`npm run test:chat-streaming` 70 项与 `node --test tests/chat-think-ui.test.js` 2 项通过。

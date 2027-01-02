@@ -1,4 +1,4 @@
-- 待实机验收 [2027-01-01] Windows x64 本机 TTS 首次下载与聊天播放、NVIDIA 本地 LLM 首次自动下载、图文、双显卡选择、启停释放、性能及 Node min 无证书环境自动更新后的旧配置聊天及 Think 弹窗长文本，见 docs/task/2027-01-01_Windows服务端本地LLM.md。
+- 待实机验收 [2027-01-01] Windows x64 本机 TTS 首次下载与聊天播放、NVIDIA 本地 LLM 首次自动下载、图文、双显卡选择、启停释放、性能及 Node min 无证书环境自动更新后的旧配置聊天、Think 弹窗长文本、Chat2API 无桌面登录及千问两站登录态对话，见 docs/task/2027-01-01_Windows服务端本地LLM.md。
 - 待排查 [2027-01-01] 固定 Qwen3.5 蒸馏模型关闭思考、温度 0 时算术题 1+1 返回 1，Linux 新旧版和 Wine 均能复现，见 docs/task/2027-01-01_Windows服务端本地LLM.md。
 - 可选优化 [2026-12-06] Android 显示端（Adreno 540）Vulkan RapidOCR 在部分短按钮（如“秒玩”）上受 `ocr_det` 边缘框微差与 `ocr_rec` 卷积主干 FP16 舍入影响，置信度在 `0.88~0.999` 间波动（文本识别正确、PC 端稳定 `0.999+`）；若后续需要强制拉齐至 `0.999+`，可为 `ocr_rec` 提供单独的 NCHW-FP32 开关（约增 2 秒/页）。见 `docs/design/desktop-vision-inference.md`。
 - 待客户端验收 [2026-12-04] 在用户实际 Page Assist 1.5.94 中验证上传原图及截图；桌面 GPU、网关图文链路已自测，见 docs/task/2026-12-04_Qwen原图多模态处理.md。

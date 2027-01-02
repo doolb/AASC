@@ -142,5 +142,9 @@ test('普通网页 Chat2API 控制端提供统一外部认证入口', () => {
   assert.doesNotMatch(source, /chat2apiAuthMethod/);
   assert.doesNotMatch(source, /renderAuthMethodOptions/);
   assert.doesNotMatch(source, /authMethod/);
-  assert.match(source, /不打开登录页/);
+  // 手工添加只提交凭据，独立的外部登录按钮才允许打开远程浏览器。
+  const manual = source.slice(source.indexOf('async addManualAccount()'), source.indexOf('async startLogin('));
+  assert.match(manual, /accounts\/manual/);
+  assert.doesNotMatch(manual, /startLogin\(|window\.open\(|Chat2APIRemoteLogin\.open/);
+  assert.match(source, /Chat2APIRemoteLogin\.open/);
 });

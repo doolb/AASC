@@ -259,7 +259,7 @@ const createPerplexityRequest = (request, actualModel, provider, headers, accoun
 const createQwenAiRequest = (request, actualModel, provider, headers, account, chatId, responseSession) => {
   const nativeState = getNativeState(responseSession);
   const credentials = getCredentials(account);
-  const model = String(actualModel || 'qwen3.7-max').toLowerCase() === 'qwen' ? 'qwen3.7-max' : actualModel;
+  const model = !actualModel || String(actualModel).toLowerCase() === 'qwen' ? 'qwen3.7-plus' : actualModel;
   const userContent = getMessagesText(request.messages).replace(/^User:\s*/, '');
   const fid = createRequestId();
   const childId = createRequestId();

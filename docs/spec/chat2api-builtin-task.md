@@ -624,3 +624,12 @@ POST /v1/audio/speech:
 内部TTS调用 -> 相同speech实现 -> 不要求代理HTTP任务运行 -> 原音频缓存及播放
 自测 -> npm run check:chat2api，账号更新/停用/限额/鉴权/完整WAV/超时与原聊天回归
 ```
+
+## 2027-01-02 网页模型与外部认证更新
+
+```text
+国内 mini → Qwen；flash、pro → tongyi-qwen38-flash-model
+国内 Qwen-快速、Qwen3.8-Flash → 对应上述代码
+国际 Qwen 或空 → qwen3.7-plus；Qwen3.7-Plus、Qwen3.8-Max → 小写 ID
+合并网页新增模型和已存列表；同名映射优先使用已存值
+```

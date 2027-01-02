@@ -5,6 +5,15 @@ const crypto = require('node:crypto');
 const { getAndroidLoginProfile } = require('./chat2api-login-profiles');
 const { accountLoginVersion } = require('./chat2api-data-store');
 const { openLoginBrowser, createLoginBrowserHost } = require('./chat2api-login-browser');
+// 只透传预定义诊断，避免向远端暴露进程命令行、凭证和文件路径。
+const launchMessages = new Map([
+  ['doubao_browser_not_found', 'Windows 服务端未找到浏览器，请安装 Edge、Chrome 或 Vivaldi，或指定浏览器完整路径'],
+  ['doubao_browser_path_invalid', 'Windows 服务端浏览器路径无效，请检查 exe 文件和服务账号权限'],
+  ['doubao_browser_port_busy', '浏览器调试端口已被其他程序占用，请更换端口后重试'],
+  ['doubao_browser_profile_invalid', '登录浏览器配置目录无效，请检查服务端受管目录'],
+  ['doubao_browser_start_failed', '登录浏览器启动失败，请检查浏览器路径和服务账号执行权限'],
+  ['doubao_browser_start_timeout', '登录浏览器启动超时，请检查浏览器进程和本机调试端口'],
+]);
 const fail = message => Object.assign(new Error(message), { publicMessage: message });
 
 /** 固定视口与有界输入；不得把控制端任意CDP命令直接交给浏览器。 */
@@ -126,7 +135,7 @@ function createRemoteBrowserSessions({ getRuntime, getBrowserConfig = () => unde
     const run = tail.catch(() => {}).then(async () => {
       if (owner.readyState !== 1) return;
       try { respond(owner, data, { success: true, ...await operations[data.action](owner, data) }); }
-      catch (error) { respond(owner, data, { success: false, message: error.publicMessage
+      catch (error) { respond(owner, data, { success: false, message: error.publicMessage || launchMessages.get(error.message)
         || (data.action === 'complete' ? '登录资料未就绪、账号已变化或校验失败，请完成官网登录后重试' : '服务器登录浏览器不可用，请检查浏览器路径、显示环境和页面状态') }); }
     }).finally(() => { queued--; });
     tail = run;
