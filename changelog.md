@@ -1,5 +1,8 @@
 ### 千问浏览器会话复用
 
+- ✅ [2027-01-02] 发布 千问浏览器会话更新 code/code-v218.zip。对比 v217 仅服务端、控制端千问登录和聊天流程及对应测试变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,975,403 字节及 SHA-256 `b0cbb8820a10f40e6ed6b24de548a4f72f14a3f313569e6c615c5bb4759a580e` 校验通过，清理旧版 v217，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] chat2api-qwen-browser.js、登录浏览器和代理适配器复用受管浏览器千问会话，保存前要求手动实聊。chat-model-tier-service.js、server-app.js、chat.js 与 chat2api-remote-login.js 在验证时恢复对应账号登录，保留原消息由用户决定是否重发。
   - Chat2API 433 项、远程登录 24 项、流式聊天 70 项及档位等专项 31 项通过，部分用例重复覆盖。真实 Chromium 使用模拟千问站点，Windows 真实账号待验收。
 
