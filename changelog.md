@@ -1,5 +1,8 @@
 ### Windows 服务端 TTS
 
+- ✅ [2027-01-02] 发布 Windows 服务端语音自动下载更新 code/code-v212.zip。对比 v211 仅预期 8 个服务端和控制端文件变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,956,670 字节及 SHA-256 `711e205fe5bb2bc73b00d57ac45919319847b6a866b5ca273c8bbb888b8b3b6f` 校验通过，清理旧版 v211，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] Node min 启用服务器语音生成后自动下载晓晓程序、词典和模型。关闭回收服务，开关与旧任务共用本机管理器，保存的自定义服务地址保持不变。
   - server-app.js、windows-tts.js、windows-tts-files.json、tts-service.js、task-manager.js、tts-server.js、upload.html 和 voiceprint-panel.js 接入进度、错误提示、回环服务与任务端口。prepare-windows-tts.js 生成 20270102-1 资源及摘要。13 个文件共 79,885,667 字节，源站 HTTPS 空缓存安装与复用、Wine 中文合成及 97 项自动测试通过。
 
