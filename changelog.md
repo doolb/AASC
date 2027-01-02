@@ -1,5 +1,8 @@
 ### 千问网页聊天空回复
 
+- ✅ [2027-01-02] 发布 千问网页聊天修复 code/code-v217.zip。对比 v216 仅服务端、千问适配器、聊天流及对应测试变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,966,825 字节及 SHA-256 `d8cdf3801353f4a75e6d96cbde4364230995b9a0a4e2dfea73d93c5e4ba602d3` 校验通过，清理旧版 v216，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] chat2api-provider-adapters.js 统一处理千问普通 JSON、SSE、分块中文、登录失效与验证提示。llm-service.js 补齐终帧正文并拦截无内容的成功回执，server-app.js 输出内置提供商和模型别名。
   - chat2api-provider-adapters.test.js、llm-service-responses-transport-recovery.test.js 等专项 36 项、Chat2API 427 项、聊天流式 70 项通过。模拟群聊验证失败不保存空回复，正常正文仅保存一次。
 
