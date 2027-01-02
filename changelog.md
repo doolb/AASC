@@ -1,5 +1,8 @@
 ### SubAI 提示词开关
 
+- ✅ [2027-01-02] 发布 SubAI 提示词开关更新 code/code-v219.zip。对比 v218 仅服务端、双端模型面板和提示词注入及对应测试变化，保留启动器、APK、生产依赖和任务代码包。
+  - 追加浏览器面板和动作回归 20 项通过。LAN 和 WAN 签名清单、11,976,379 字节及 SHA-256 `18782ab9d134d64a2de267edcb461421d5bc1a10a3d24a88c9ba900cb329c79e` 校验通过，清理旧版 v218，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] chat-model-tier-picker.js 和样式表新增两端共享开关。chat-model-tier-service.js 按 Provider 保存偏好，server-app.js 和 sub-ai-chat-bridge.js 控制提示注入。本地默认关闭，网页默认开启。
   - chat-model-tier-service.test.js、chat-model-tier-browser.test.js、sub-ai-images.test.js 覆盖默认值、恢复、同步和原始请求。图片、视频、流式、游戏四组共 228 项通过。
 
