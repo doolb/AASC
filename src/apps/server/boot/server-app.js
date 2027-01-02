@@ -12309,7 +12309,9 @@ async function handleChatMessage(options) {
     const pendingTtsDeliveryPromises = [];
     const sendChatResponse = (payload) => {
         const responseLength = typeof payload.message === 'string' ? payload.message.length : 0;
-        log('WS', `>> chatResponse requestId=${effectiveRequestId} success=${payload.success} messageLength=${responseLength}`, {
+        // 只记录内置档位和模型别名，不记录账号、密钥、上游响应或用户配置地址。
+        const route = tierOverride ? ` provider=${tierOverride.providerId} model=${tierOverride.model}` : '';
+        log('WS', `>> chatResponse requestId=${effectiveRequestId} success=${payload.success} messageLength=${responseLength}${route}`, {
             source: 'server',
             scope: 'single',
             targetId: displayId || voiceOriginDisplayId || null,

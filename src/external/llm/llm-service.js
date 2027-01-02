@@ -554,7 +554,7 @@ function buildResponsesPayload({ messages, userMessage, state, fingerprint, mode
 }
 
 function extractResponsesText(response) {
-    if (typeof response?.output_text === 'string') return response.output_text;
+    if (typeof response?.output_text === 'string' && response.output_text.trim()) return response.output_text;
     if (!Array.isArray(response?.output)) return '';
     return response.output.flatMap((item) => Array.isArray(item?.content) ? item.content : [])
         .filter((item) => item?.type === 'output_text' && typeof item.text === 'string')
@@ -1932,6 +1932,9 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
             const requestContext = await prepareChatRequest(userMessage, options, profile);
             const messages = requestContext.messages;
             const { responseSessionKey, fingerprint } = requestContext;
+            let streamedText = '';
+            let completedResponse;
+            const doneParts = new Map();
             await streamResponsesWithRecovery({
                 ...requestContext,
                 messages,
@@ -1959,14 +1962,26 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
                     output.pushReasoning(event.delta);
                 }
                 if (event?.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+                    streamedText += event.delta;
                     output.push(event.delta);
                 }
-                if (event?.type === 'response.completed') {
-                    saveResponseReference(responseSessionKey, event.response, fingerprint, requestContext.media.sentImageIds);
+                if (event?.type === 'response.output_text.done' && typeof event.text === 'string') {
+                    doneParts.set(`${event.output_index ?? 0}:${event.content_index ?? 0}`, event.text);
                 }
+                if (event?.type === 'response.completed') completedResponse = event.response;
             });
+            // 终帧可能补齐最后几字或包含唯一的正文。仅追加确认未输出的后缀，不重复显示或朗读。
+            const finalText = extractResponsesText(completedResponse) || [...doneParts.values()].join('');
+            if (finalText.length > streamedText.length && finalText.startsWith(streamedText)) {
+                output.push(finalText.slice(streamedText.length));
+            }
             output.finish();
             const fullMessage = output.getMessage();
+            if (!fullMessage.trim() && !outputImages.getImages().length && !outputVideos.getVideos().length
+                && !outputVideos.getGeneration().status) {
+                throw new Error(tierOverride?.providerId === 'qwen' ? 'Qwen 网页未返回正文，请检查外部登录状态或切换模型' : '模型未返回有效正文或媒体');
+            }
+            if (completedResponse) saveResponseReference(responseSessionKey, completedResponse, fingerprint, requestContext.media.sentImageIds);
             const fullReasoning = output.getReasoning();
             const fullSpeech = output.getSpeech();
             for (const pending of output.getPendingSpeechSegments()) {

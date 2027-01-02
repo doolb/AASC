@@ -380,3 +380,46 @@ test('GLM增量短块与末尾全量帧保留完整SubAI标签且不重复', asy
   let output='';for await(const chunk of result.stream)output+=chunk.choices[0].delta.content||'';
   assert.equal(output,text);
 });
+
+async function readQwenWebReply(data, headers = {}) {
+  const { qwen } = createChat2ApiProviderAdapters({ httpClient: {
+    request: async () => ({ status: 200, data, headers }),
+  } });
+  const result = await qwen({
+    request: { model: 'aasc-qwen-flash', messages: [{ role: 'user', content: '你好' }], stream: true },
+    account: { credentials: { ticket: 'synthetic' } },
+    provider: { id: 'qwen', apiEndpoint: 'https://example.test' },
+    actualModel: 'tongyi-qwen38-flash-model',
+  });
+  let text = '';
+  for await (const chunk of result.stream) text += chunk.choices[0].delta.content || '';
+  return text;
+}
+
+test('千问网页流式兼容普通 JSON、错误标头和跨块中文，不重复累计正文', async () => {
+  const answer = { code: 200, data: { messages: [{ mime_type: 'text/markdown', content: '你好！' }] } };
+  const bytes = Buffer.from(JSON.stringify(answer));
+  const index = bytes.indexOf('好') + 1;
+  assert.equal(await readQwenWebReply(Readable.from([bytes.subarray(0, index), bytes.subarray(index)]),
+    { 'content-type': 'application/json' }), '你好！');
+  assert.equal(await readQwenWebReply(answer), '你好！');
+  assert.equal(await readQwenWebReply(Readable.from(['data: ', bytes.subarray(0, index), bytes.subarray(index),
+    '\n\ndata: ', bytes, '\n\n']), { 'content-type': 'application/json' }), '你好！');
+});
+
+test('千问 HTTP 200 的验证、失效票据、无效响应和空流均失败且不回显敏感信息', async () => {
+  for (const [raw, code] of [
+    ['{"ret":["FAIL_SYS_USER_VALIDATE","private-url"]}', 'qwen_risk_control'],
+    ['data: {"errorCode":"SESSION_EXPIRED","message":"private-url"}\n\n', 'qwen_login_required'],
+    ['{"success":false,"message":"private-url"}', 'qwen_upstream_error'],
+    ['{"data":', 'qwen_invalid_json'],
+    ['data: [DONE]\n\n', 'qwen_empty_response'],
+    ['<html>private-url</html>', 'qwen_empty_response'],
+  ]) {
+    await assert.rejects(() => readQwenWebReply(Readable.from([raw])), error => {
+      assert.equal(error.code, code);
+      assert.doesNotMatch(error.message, /private-url|synthetic/);
+      return true;
+    });
+  }
+});

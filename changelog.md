@@ -1,3 +1,8 @@
+### 千问网页聊天空回复
+
+- ✅ [2027-01-02] chat2api-provider-adapters.js 统一处理千问普通 JSON、SSE、分块中文、登录失效与验证提示。llm-service.js 补齐终帧正文并拦截无内容的成功回执，server-app.js 输出内置提供商和模型别名。
+  - chat2api-provider-adapters.test.js、llm-service-responses-transport-recovery.test.js 等专项 36 项、Chat2API 427 项、聊天流式 70 项通过。模拟群聊验证失败不保存空回复，正常正文仅保存一次。
+
 ### 聊天模型快选与外部登录
 
 - ✅ [2027-01-02] 发布 聊天快选服务更新 code/code-v216.zip。对比 v215 仅服务端、双端快选、登录及对应测试变化，保留启动器、APK、生产依赖和任务代码包。

@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aasc-responses-transport-'));
+test.after(() => fs.rmSync(configDir, { recursive: true, force: true }));
 const pathsModule = require.resolve('../../apps/server/modules/config/user-config-paths');
 require.cache[pathsModule] = { id: pathsModule, filename: pathsModule, loaded: true, exports: { USER_CONFIG_DIR: configDir } };
 const chat = require('./llm-service');
@@ -69,6 +70,28 @@ test('临时会话建连中断时用完整历史重试一次；部分正文中�
     } finally {
         await new Promise(resolve => server.close(resolve));
         chat.shutdown();
-        fs.rmSync(configDir, { recursive: true, force: true });
+    }
+});
+
+test('千问终帧补齐缺失正文且只朗读一次，空结果只通知失败', async t => {
+    t.after(() => chat.shutdown());
+    chat.init({ activeProfile: 'web', llmProfiles: [{ name: 'web', mode: 'llm', model: 'aasc-qwen-flash',
+        apiUrl: 'http://127.0.0.1:8080/v1', protocol: 'openai-responses' }] });
+    const done = { type: 'response.output_text.done', text: '你好。' };
+    const complete = { type: 'response.completed', response: { output_text: '',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: '你好。' }] }] } };
+    for (const events of [[complete], [done], [{ type: 'response.output_text.delta', delta: '你' }, done, complete],
+        [{ type: 'response.output_text.delta', delta: '你好。' }, done, complete], [{ type: 'response.completed', response: {} }]]) {
+        const sentences = [], messages = [], errors = [];
+        const tierOverride = { providerId: 'qwen', model: 'aasc-qwen-flash',
+            client: { stream: async (_request, emit) => events.forEach(emit) } };
+        const result = await chat.chatStream('你好', { tierOverride, mode: 'group' }, {
+            onSentence: text => sentences.push(text), onComplete: text => messages.push(text), onError: error => errors.push(error)
+        });
+        const empty = events.length === 1 && events[0] !== complete && events[0] !== done;
+        assert.equal(result.success, !empty);
+        assert.deepEqual(messages, empty ? [] : ['你好。']);
+        assert.deepEqual(sentences, messages);
+        if (empty) assert.match(errors[0], /未返回正文/);
     }
 });

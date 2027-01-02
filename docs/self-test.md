@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 千问网页回复（2027-01-02）
+
+运行 npm run check:chat2api、npm run test:chat-streaming 以及 llm-service-responses-transport-recovery.test.js 等专项测试。用模拟网页 HTTP 响应串联国内千问适配、Responses、档位客户端和群聊，检查验证、空流无成功会话写入，正常正文只写一次。
+
 ## 聊天快选与外部登录（2027-01-02）
 
 用 chat-model-tier-service、chat-model-tier-browser、pi-optional-dependencies、chat-config-transport、chat2api 控制端测试检查网关就绪、监听地址、密钥隔离、实例变更与双端同步。运行 npm run test:chat2api-remote-login 和 npm run test:server-llm-control 验证登录回执、输入与本地服务。

@@ -405,9 +405,12 @@ const getQwenMessages = (data) => {
 
 const extractQwenContent = (data) => {
   const messages = getQwenMessages(data);
-  if (!messages) return null;
+  if (!messages) {
+    const choice = data?.choices?.[0];
+    return typeof choice?.message?.content === 'string' ? choice.message.content : null;
+  }
   return messages
-    .filter((message) => message && ['multi_load/iframe', 'text/plain'].includes(message.mime_type))
+    .filter((message) => message && ['multi_load/iframe', 'text/plain', 'text/markdown'].includes(message.mime_type))
     .map((message) => typeof message.content === 'string' ? stripQwenMarkers(message.content) : '')
     .reduce((longest, content) => content.length > longest.length ? content : longest, '');
 };
@@ -416,15 +419,21 @@ const extractQwenResponseId = (data) => data && data.communication && (
   data.communication.reqid || data.communication.sessionid
 );
 
-const createQwenUpstreamError = (data) => {
-  const ret = Array.isArray(data && data.ret) ? data.ret : [];
-  const code = ret[0] || data && (data.errorCode || data.code);
-  const message = ret[1] || data && (data.errorMsg || data.message || data.msg);
-  if (!code && !message) return null;
-  const error = new Error(`Qwen 上游请求失败: ${message || code}`);
-  error.code = String(code || 'qwen_upstream_error');
-  error.statusCode = 403;
-  return error;
+// 验证页和失效票据也可能返回 HTTP 200。仅用响应内容分类，禁止把原始响应或验证链接发给控制端。
+const qwenError = (code, message, statusCode = 502) => Object.assign(new Error(message), { code, statusCode });
+const checkQwenEvent = data => {
+  const ret = Array.isArray(data.ret) ? data.ret : [];
+  const code = String(ret[0] ?? data.errorCode ?? data.error_code ?? data.error?.code ?? data.code ?? '');
+  const detail = [code, ret[1], data.errorMsg, data.error?.message, data.message, data.msg].join(' ');
+  if (/FAIL_SYS_USER_VALIDATE|CAPTCHA|验证码|安全验证/i.test(detail)) {
+    throw qwenError('qwen_risk_control', 'Qwen 需要完成验证码或安全验证，请通过外部登录完成验证后重试', 403);
+  }
+  if (/SESSION_EXPIRED|NOT_LOGIN|LOGIN_REQUIRED|未登录|登录失效|重新登录|^401\b/i.test(detail)) {
+    throw qwenError('qwen_login_required', 'Qwen 网页登录已失效，请重新外部登录并保存', 401);
+  }
+  if (data.success === false || data.error || (code && !/^(?:0|200|OK|SUCCESS)(?:::.*)?$/i.test(code))) {
+    throw qwenError('qwen_upstream_error', 'Qwen 网页请求失败，请检查登录状态和所选模型');
+  }
 };
 
 const parseSseEvent = (eventBlock) => {
@@ -440,16 +449,33 @@ const parseSseEvent = (eventBlock) => {
   }
 };
 
-const parseSseEvents = async function* (source) {
+const parseSseEvents = async function* (source, allowJson = false) {
   let buffer = '';
+  const decoder = new TextDecoder();
+  // 千问的流式请求可能直接返回普通 JSON，按首个有效字符判断，不依赖站点的 Content-Type。
+  let detect = allowJson;
+  let json = false;
   for await (const chunk of source) {
-    buffer += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+    if (detect && buffer.trimStart()) {
+      detect = false;
+      json = buffer.trimStart().startsWith('{');
+    }
+    if (json) continue;
     const blocks = buffer.split(/\r?\n\r?\n/);
     buffer = blocks.pop() || '';
     for (const block of blocks) {
       const parsed = parseSseEvent(block);
       if (parsed) yield parsed;
     }
+  }
+  buffer += decoder.decode();
+  if (json) {
+    let body;
+    try { body = JSON.parse(buffer); }
+    catch { throw qwenError('qwen_invalid_json', 'Qwen 网页返回的 JSON 不完整，请重试'); }
+    yield body;
+    return;
   }
   const parsed = parseSseEvent(buffer);
   if (parsed) yield parsed;
@@ -490,9 +516,10 @@ const parseSseStream = async function* (source, model, providerId, headers, resp
   let imageFinished = false;
   let lastImageEvent;
   const nativeVideos=createNativeVideoStream(providerId,imageOptions);
-  const events = providerId === 'kimi' ? parseGrpcEvents(source, headers) : parseSseEvents(decompressStream(source, headers));
+  const events = providerId === 'kimi' ? parseGrpcEvents(source, headers) : parseSseEvents(decompressStream(source, headers), providerId === 'qwen');
   for await (const data of events) {
     imageOptions.signal?.throwIfAborted();
+    if (providerId === 'qwen') checkQwenEvent(data);
     updateNativeState(data, providerId, responseSession);
     const videoDelta=nativeVideos.push(data);
     if(videoDelta)yield {model,choices:[{index:0,delta:videoDelta,finish_reason:null}]};
@@ -550,6 +577,9 @@ const parseSseStream = async function* (source, model, providerId, headers, resp
   }
   const videoResult=await nativeVideos.finish();
   if(videoResult)yield {model,choices:[{index:0,delta:videoResult,finish_reason:null}]};
+  if (providerId === 'qwen' && !qwenContent.trim() && !imageStarted && !videoResult) {
+    throw qwenError('qwen_empty_response', 'Qwen 网页未返回有效正文，请检查外部登录状态或切换模型后重试');
+  }
   if (!imageStarted) return;
   if (providerId === 'qwen' && !imageFinished) {
     const complete = await completeQwenImages([lastImageEvent], imageOptions);
@@ -649,39 +679,6 @@ const createQwenBody = (content, model, id, images = []) => ({
 
 /** 流式与非流式共用原生图片消费，避免非流式再走一套会丢图片的文本聚合。 */
 const collectNativeImageBody = (...args) => collectNativeMediaBody(parseSseStream,createQwenBody,...args);
-
-const normalizeQwenBody = async (data, model, headers = {}, responseSession, imageOptions) => {
-  if (!data || typeof data[Symbol.asyncIterator] !== 'function') {
-    const upstreamError = createQwenUpstreamError(data);
-    if (upstreamError) throw upstreamError;
-    updateNativeState(data, 'qwen', responseSession);
-    return collectNativeImageBody(Readable.from([`data: ${JSON.stringify(data)}\n\n`]),model,'qwen',{},responseSession,imageOptions);
-  }
-  const contentType = String(headers['content-type'] || headers['Content-Type'] || '').toLowerCase();
-  if (contentType.includes('application/json')) {
-    let raw = '';
-    for await (const chunk of decompressStream(data, headers)) raw += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-    let parsed = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      // 非 JSON 的异常响应交给后续 SSE 解析路径保持兼容。
-    }
-    const upstreamError = createQwenUpstreamError(parsed);
-    if (upstreamError) throw upstreamError;
-    updateNativeState(parsed, 'qwen', responseSession);
-    return collectNativeImageBody(Readable.from([`data: ${JSON.stringify(parsed||{})}\n\n`]),model,'qwen',{},responseSession,imageOptions);
-  }
-  let content = '';
-  let id;
-  for await (const event of parseSseEvents(decompressStream(data, headers))) {
-    updateNativeState(event, 'qwen', responseSession);
-    id = extractQwenResponseId(event) || id;
-    const currentContent = extractQwenContent(event);
-    if (currentContent !== null && currentContent.length > content.length) content = currentContent;
-  }
-  return createQwenBody(content.trim(), model, id);
-};
 
 const normalizeNativeBody = async (data, model, providerId, headers, responseSession, imageOptions) => {
   if (!data || typeof data[Symbol.asyncIterator] !== 'function') {
@@ -969,15 +966,18 @@ const createProviderAdapter = ({ httpClient, providerId, rawTrafficLogger, getCo
     }
   }
   const imageOptions = { http: tracedHttpClient, prepared: qwenRequest, headers: qwenRequest?.headers, signal: context.signal, adoptVideoTask, account, providerId };
-  if (request.stream === true) {
-    const source = response.data && typeof response.data[Symbol.asyncIterator] === 'function' ? response.data : Readable.from([JSON.stringify(response.data)]);
-    return { stream: parseSseStream(source, request.model, providerId, response.headers, responseSession, imageOptions), nativeState: responseSession?.nativeState || {} };
+  if (isQwen || request.stream === true) {
+    const streaming = typeof response.data?.[Symbol.asyncIterator] === 'function';
+    const source = streaming ? response.data : Readable.from([typeof response.data === 'string' || Buffer.isBuffer(response.data)
+      ? response.data : JSON.stringify(response.data ?? {})]);
+    const args = [source, request.model, providerId, streaming ? response.headers : {}, responseSession, imageOptions];
+    const result = request.stream === true ? { stream: parseSseStream(...args) } : { body: await collectNativeImageBody(...args) };
+    return { ...result, nativeState: responseSession?.nativeState || {} };
   }
-  if (['qwen', 'glm'].includes(providerId) && response.data?.[Symbol.asyncIterator]
+  if (providerId === 'glm' && response.data?.[Symbol.asyncIterator]
       && !String(response.headers?.['content-type'] || '').includes('application/json')) {
     return { body: await collectNativeImageBody(response.data, request.model, providerId, response.headers, responseSession, imageOptions), nativeState: responseSession?.nativeState || {} };
   }
-  if (isQwen) return { body: await normalizeQwenBody(response.data, request.model, response.headers, responseSession, imageOptions), nativeState: responseSession?.nativeState || {} };
   if (nativeRequest) return { body: await normalizeNativeBody(response.data, request.model, providerId, response.headers, responseSession, imageOptions), nativeState: responseSession?.nativeState || {} };
   return { body: normalizeBody(response.data, request.model), nativeState: responseSession?.nativeState || {} };
 };
