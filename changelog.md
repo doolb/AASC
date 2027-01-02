@@ -1,5 +1,8 @@
 ### 单行思考预览
 
+- ✅ [2027-01-02] 发布 单行思考预览更新 code/code-v221.zip。对比 v220 仅服务端、双端聊天和流式解析相关文件变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,982,838 字节及 SHA-256 `75f344e22fbeb984d9a41f761e36adaa4b9e2965910a1ff2105a513f50c99406` 校验通过，清理旧版 v220，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] 两端 chat-reasoning-preview.js 和样式表实现单行尾部更新、点击展开、结束收起。chat.js、display-chat.js、upload.html、display.html 保留历史查看，server-app.js、llm-service.js 与 think-output-filter.js 同步思考结束时间，普通聊天仅播报正文。未修改模型思考设置。
   - 流式回归 75 项、思考过滤和回放 12 项通过。display-chat-mmd.test.js 的 6 项 AR、补光、阴影和模型入口断言在 v220 基线及本次均失败，其余 47 项通过。
 
