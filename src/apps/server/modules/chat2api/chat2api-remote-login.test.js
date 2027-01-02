@@ -116,3 +116,12 @@ test('旧客户端连续滚动达到上限仍可松开、输入和保存，无�
   assert.deepEqual(f.browsers[0].inputs.slice(-2).map(row => row.kind), ['up', 'text']);
   assert.equal(f.saved.length, 1);
 });
+
+test('千问浏览器登录实聊成功后保存验证时间，回执不含票据', async t => {
+  const f = fixture(t);
+  const opened = await f.send(f.a, 'open', { providerId: 'qwen' });
+  const result = await f.send(f.a, 'complete', { sessionId: opened.sessionId, providerId: 'qwen' });
+  assert.equal(result.success, true);
+  assert.equal(f.saved[0].accountInfo.browserChatVerifiedAt, new Date(1000).toISOString());
+  assert.doesNotMatch(JSON.stringify(result), /private|ticket/);
+});

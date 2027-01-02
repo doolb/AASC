@@ -1981,6 +1981,10 @@ const Chat = {
             }
         } else if (!data.success) {
             window.showToast('聊天失败: ' + data.error, 'error');
+            // 只响应当前请求的服务端验证指令，不解析外部地址，不自动重发原消息。
+            if (data.loginRecovery?.providerId === 'qwen' && window.Chat2APIRemoteLogin?.recover) {
+                void window.Chat2APIRemoteLogin.recover(data.loginRecovery);
+            }
         }
 
         if (data.success) {

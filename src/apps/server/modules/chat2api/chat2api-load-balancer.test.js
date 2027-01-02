@@ -73,3 +73,14 @@ test('requiredAccountId不可用时不回退其它账号', async () => {
   assert.equal(await balancer.selectAccount('demo','round-robin','demo','missing',{requiredAccountId:'missing'}),null);
   assert.equal((await balancer.selectAccount('demo','round-robin','demo','missing')).account.accountId,'other');
 });
+
+test('千问网页优先最近实聊验证的可用账号，保留显式账号选择', async () => {
+  const rows = ['old', 'new', 'disabled'].map((accountId, i) => ({
+    providerId: 'qwen', accountId, enabled: i !== 2, accountInfo: { browserChatVerifiedAt: new Date(1000 + i).toISOString() }
+  }));
+  const balancer = createChat2ApiLoadBalancer({ providerRegistry: { ...createRegistry(), listProviders: async () => [{ id: 'qwen' }] },
+    dataStore: { listAccounts: async () => rows } });
+  assert.equal((await balancer.selectAccount('aasc-qwen-flash', 'round-robin', 'qwen')).account.accountId, 'new');
+  assert.equal((await balancer.selectAccount('aasc-qwen-flash', 'round-robin', 'qwen', 'old')).account.accountId, 'old');
+  assert.equal(await balancer.selectAccount('aasc-qwen-flash', 'round-robin', 'qwen', 'disabled'), null);
+});

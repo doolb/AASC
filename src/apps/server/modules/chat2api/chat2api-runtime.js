@@ -43,6 +43,8 @@ const createChat2ApiRuntime = (options = {}) => {
     ...(options.qwenSpeechAdapter ? { qwenAdapter: options.qwenSpeechAdapter } : {}) });
   const browserPort = !options.coreAdapter && !options.providerAdapters && !options.doubaoBrowserBridge
     ? acquireDoubaoBrowserPort({ rootDir: dataStore.rootDir }) : null;
+  const qwenBrowser = options.qwenBrowser || (browserPort && process.env.AASC_ANDROID_NODE !== '1'
+    ? require('./chat2api-qwen-browser').createQwenBrowserTransport({ port: browserPort, rootDir: dataStore.rootDir }) : null);
   const browserBridge = options.doubaoBrowserBridge || {
     request: args => doubaoWebTaskBridge.request(args),
     prepare: args => browserPort.prepare(args),
@@ -56,7 +58,7 @@ const createChat2ApiRuntime = (options = {}) => {
     modelMapper,
     loadBalancer,
     providerAdapters: options.providerAdapters || createChat2ApiProviderAdapters({ httpClient: options.httpClient, rawTrafficLogger, getConfig,
-      doubaoBrowserBridge: browserBridge,
+      doubaoBrowserBridge: browserBridge, qwenBrowser,
       adoptVideoTask: videoService.adopt,
       readVideoFile: inputFiles.read,
       uploadDoubaoImages: async (images,{account,signal}) => {
@@ -124,6 +126,7 @@ const createChat2ApiRuntime = (options = {}) => {
     return proxy.start();
   };
   const stop = async () => {
+    qwenBrowser?.stop?.();
     await oauth.stop();
     accountWebSession.clear();
     try { await proxy.stop(); }

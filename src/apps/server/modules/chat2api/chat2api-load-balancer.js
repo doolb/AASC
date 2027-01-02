@@ -96,10 +96,16 @@ const createChat2ApiLoadBalancer = ({ providerRegistry, dataStore, modelMapper, 
     if (candidates.length === 0) {
       return null;
     }
-    const preferred = preferredAccountId && candidates.find((candidate) => candidate.account.accountId === preferredAccountId && !isFailed(candidate.account.accountId));
-    if (preferred) {
-      return preferred;
+    // 只有国内千问聊天优先使用最近实聊验证的浏览器账号。强制绑定和语音等专用调度不变。
+    if (preferredProviderId === 'qwen' && !preferredAccountId && !requireSecret && strategy === 'round-robin') {
+      const verified = candidates.filter(item => item.account.accountInfo?.browserChatVerifiedAt && !isFailed(item.account.accountId));
+      if (verified.length) return verified.sort((a, b) =>
+        Date.parse(b.account.accountInfo.browserChatVerifiedAt) - Date.parse(a.account.accountInfo.browserChatVerifiedAt))[0];
     }
+    const preferred = preferredAccountId && candidates.find((candidate) => candidate.account.accountId === preferredAccountId && !isFailed(candidate.account.accountId));
+    if (preferred) return preferred;
+    // 已绑定账号的千问网页会话不能把原会话消息发送给另一个账号。
+    if (preferredAccountId && preferredProviderId === 'qwen') return null;
     if (strategy === 'fill-first') {
       return candidates.reduce((best, candidate) => {
         const bestUsed = best.account.todayUsed || 0;

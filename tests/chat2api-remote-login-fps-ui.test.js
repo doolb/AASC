@@ -128,3 +128,17 @@ test('快选登录仅在保存成功后回调，失败仍可重试', async () =>
     assert.equal(count, Number(success));
   }
 });
+
+test('千问验证恢复只打开指定实例账号且不打断已有登录', async () => {
+  const { ui, sent, respond, fields } = await loginFixture();
+  const target = { providerId: 'qwen', instanceId: 'proxy', accountId: 'active' };
+  const before = sent.length;
+  await ui.recover(target);
+  assert.equal(sent.length, before);
+  const closing = ui.close(); respond(sent.at(-1)); await closing;
+  const opening = ui.recover(target);
+  const request = sent.at(-1);
+  assert.deepEqual([request.action, request.providerId, request.instanceId, request.accountId], ['open', 'qwen', 'proxy', 'active']);
+  respond(request); await opening;
+  assert.match(fields['.chat2api-remote-notice'].textContent, /手动发送/);
+});

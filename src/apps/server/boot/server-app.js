@@ -12575,6 +12575,7 @@ async function handleChatMessage(options) {
         onError: (error) => {
             nativeImages.fail(error);
             sendChatResponse({
+                ...(tierOverride?.loginRecovery ? { loginRecovery: tierOverride.loginRecovery } : {}),
                 type: 'chatResponse',
                 requestId: effectiveRequestId,
                 success: false,

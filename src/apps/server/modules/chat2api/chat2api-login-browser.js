@@ -3,6 +3,7 @@
 const { registerLoginPage, restoreLoginPage } = require('./chat2api-login-page-role');
 const { captureDoubao, captureQwen, readCookies, observeDoubaoCompletion } = require('./chat2api-browser-capture');
 const { acquireDoubaoBrowserPort } = require('./chat2api-doubao-browser-port');
+const { observeQwenCompletion } = require('./chat2api-qwen-browser');
 const { DEFAULT_ROOT_DIR } = require('./chat2api-data-store');
 const publicError = message => Object.assign(new Error(message), { publicMessage: message });
 
@@ -91,7 +92,8 @@ async function openLoginBrowser({ profile, providerId, restore, host, browserOpt
       } catch { void request.abort().catch(() => {}); }
     });
     cdp = await page.createCDPSession();
-    if (restore) {
+    // 千问已有完整的浏览器登录环境，不能用旧票据覆盖各域 Cookie。
+    if (restore && providerId !== 'qwen') {
       const cookies = (restore.cookieMappings || []).filter(item => profile.allowedOrigins.includes(item.origin))
         .map(item => ({ name: item.name, value: item.value, url: item.origin + '/' }));
       if (cookies.length) await cdp.send('Network.setCookies', { cookies });
@@ -103,6 +105,7 @@ async function openLoginBrowser({ profile, providerId, restore, host, browserOpt
         sessionStorage.setItem('__aasc_login_restored', '1');
       }, mappings);
     }
+    if (providerId === 'qwen') observer = observeQwenCompletion(page);
     if (providerId === 'doubaochat') observer = await observeDoubaoCompletion(page);
     await page.goto(profile.loginUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     return {
@@ -132,7 +135,11 @@ async function openLoginBrowser({ profile, providerId, restore, host, browserOpt
           if (!sample) throw publicError('请在豆包页面手动发送一条消息，等待完整回复后再完成登录');
           return (await captureDoubao(page, sample)).credentials;
         }
-        if (providerId === 'qwen') return (await captureQwen(page)).credentials;
+        if (providerId === 'qwen') {
+          const { credentials } = await captureQwen(page);
+          await observer.verify(credentials.ticket);
+          return credentials;
+        }
         const cookies = await readCookies(page, profile.allowedOrigins);
         const credentials = { ...captured };
         for (const mapping of profile.cookies || []) {

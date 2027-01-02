@@ -230,7 +230,21 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
         const tier = current.tiersByProvider[current.providerId];
         const model = tierRequestModel(current.providerId, tier);
         if (!model) throw new Error('当前 Provider 没有此档位映射');
+        // 仅本次聊天可携带恢复入口。按实际调度账号回到同一实例，不传递任何上游错误体。
+        let loginRecovery;
+        const observeStream = async function* (stream) {
+            try { yield* stream; }
+            catch (error) {
+                if (current.providerId === 'qwen' && error.qwenAccountId && getRuntime() === runtime
+                    && ['qwen_login_required', 'qwen_risk_control'].includes(error.code)) {
+                    const instanceId = getLoginInstance(runtime.getStatus().address?.port);
+                    if (instanceId) loginRecovery = { providerId: 'qwen', instanceId, accountId: error.qwenAccountId };
+                }
+                throw error;
+            }
+        };
         return {
+            get loginRecovery() { return loginRecovery; },
             providerId: current.providerId, tier, model,
             client: {
                 async uploadFile(file, options = {}) {
@@ -245,7 +259,7 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
                     const result = await runtime.responsesService.createResponse({ ...payload, model, stream: true }, {
                         signal: options.signal, onStatus: status => onEvent({ type: 'response.progress', ...status }) });
                     let completed = false;
-                    for await (const event of result.stream) {
+                    for await (const event of observeStream(result.stream)) {
                         onEvent(event);
                         if (event.type === 'response.failed') {
                             const error = new Error(event.error?.message || 'Chat2API 回复失败');

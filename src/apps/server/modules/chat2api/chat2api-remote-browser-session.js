@@ -7,6 +7,7 @@ const { accountLoginVersion } = require('./chat2api-data-store');
 const { openLoginBrowser, createLoginBrowserHost } = require('./chat2api-login-browser');
 // 只透传预定义诊断，避免向远端暴露进程命令行、凭证和文件路径。
 const launchMessages = new Map([
+  ['千问浏览器正在使用', '千问浏览器正在聊天，请等回复结束后再登录'],
   ['doubao_browser_not_found', 'Windows 服务端未找到浏览器，请安装 Edge、Chrome 或 Vivaldi，或指定浏览器完整路径'],
   ['doubao_browser_path_invalid', 'Windows 服务端浏览器路径无效，请检查 exe 文件和服务账号权限'],
   ['doubao_browser_port_busy', '浏览器调试端口已被其他程序占用，请更换端口后重试'],
@@ -78,7 +79,7 @@ function createRemoteBrowserSessions({ getRuntime, getBrowserConfig = () => unde
         const oauthExpiry = Number(session.login.expiresAt);
         if (Number.isFinite(oauthExpiry)) session.expiresAt = Math.min(session.expiresAt, oauthExpiry);
         let restore;
-        if (account) {
+        if (account && data.providerId !== 'qwen') {
           const token = await runtime.accountWebSession.createSession(account.accountId);
           restore = await runtime.accountWebSession.consumeSession(token.sessionId);
         }
@@ -113,6 +114,7 @@ function createRemoteBrowserSessions({ getRuntime, getBrowserConfig = () => unde
       if (!live(session)) throw fail('登录会话已结束');
       const result = await session.runtime.oauth.completeLogin({ state: session.login.state,
         providerId: session.providerId, credentials, accountId: session.accountId || undefined,
+        ...(session.providerId === 'qwen' ? { accountInfo: { browserChatVerifiedAt: new Date(now()).toISOString() } } : {}),
         label: session.account?.label, expectedCredentialVersion: session.version });
       await dispose(session);
       // 即使注入的OAuth实现返回私有字段，也不把账号原始结构回送控制端。

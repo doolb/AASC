@@ -39,6 +39,7 @@ const createDoubaoBrowserBridge = ({ getConfig = () => ({}), rootDir,
   let ownerAccount = '';
   let loginPins = 0;
   let loginOpening = 0;
+  let qwenPinned = false;
   let loginMutatesDoubao = 0;
   const runtimePage = (browser, candidate) => !isLoginPage(candidate) && (!candidate.browserContext
     || candidate.browserContext() === browser.defaultBrowserContext());
@@ -185,6 +186,9 @@ const createDoubaoBrowserBridge = ({ getConfig = () => ({}), rootDir,
   // 登录固定宿主；豆包登录期间共享认证可能变化，因此暂停新运行请求。
   const openLogin = async ({ accountId = '', accountIds = [], providerId } = {}) => {
     if (providerId === 'doubaochat' && busy.size) throw browserError('busy');
+    // 千问登录页与聊天请求共享 Cookie，切换账号时禁止并发发送。
+    if (providerId === 'qwen' && qwenPinned) throw Object.assign(new Error('千问浏览器正在使用'), { code: 'qwen_browser_busy' });
+    if (providerId === 'qwen') qwenPinned = true;
     loginOpening++;
     const next = opening.catch(() => {}).then(async () => {
       if (stopped) throw browserError('disabled');
@@ -197,10 +201,18 @@ const createDoubaoBrowserBridge = ({ getConfig = () => ({}), rootDir,
       loginPins++;
       if (providerId === 'doubaochat') loginMutatesDoubao++;
       let released = false;
-      return { browser, release: async () => { if (!released) { released = true; loginPins--; if (providerId === 'doubaochat') loginMutatesDoubao--; } } };
+      return { browser, release: async () => {
+        if (released) return;
+        released = true;
+        loginPins--;
+        if (providerId === 'doubaochat') loginMutatesDoubao--;
+        if (providerId === 'qwen') qwenPinned = false;
+      } };
     });
     opening = next;
-    try { return await next; } finally { loginOpening--; }
+    try { return await next; }
+    catch (error) { if (providerId === 'qwen') qwenPinned = false; throw error; }
+    finally { loginOpening--; }
   };
   return { openLogin, request, prepare: options => request({ ...options, prepareOnly: true }), stop,
     isBusy: () => busy.size > 0 || loginPins > 0 || loginOpening > 0,

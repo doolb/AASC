@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 千问网页浏览器会话（2027-01-02）
+
+运行 npm run check:chat2api、npm run test:chat2api-remote-login、npm run test:chat-streaming 和 chat-model-tier-service.test.js。Chromium 用拦截请求模拟官网实聊，关闭登录页后验证共享 Cookie、流式和非流式、票据不匹配拒绝发送。检查旧账号选择、验证弹窗、模型错误、取消释放和不重复发送。
+
 ## 千问网页回复（2027-01-02）
 
 运行 npm run check:chat2api、npm run test:chat-streaming 以及 llm-service-responses-transport-recovery.test.js 等专项测试。用模拟网页 HTTP 响应串联国内千问适配、Responses、档位客户端和群聊，检查验证、空流无成功会话写入，正常正文只写一次。

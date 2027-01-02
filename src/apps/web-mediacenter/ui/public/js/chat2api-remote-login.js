@@ -243,10 +243,19 @@
       if (version !== generation) { await request('close', { sessionId: opened.sessionId }); return; }
       session = { ...opened, onSaved, queue: [], sequence: session?.sessionId === opened.sessionId ? session.sequence : 0 };
       pollingEnabled = true;
-      notice.textContent = providerId === 'doubaochat' ? '请完成登录，并手动发送一条消息，等待完整回复后点“完成登录并保存”。' : '请在官网完成登录；需要时操作一次官网功能以取得凭据，再点“完成登录并保存”。';
+      notice.textContent = ['doubaochat', 'qwen'].includes(providerId) ? '请完成登录，并手动发送一条消息，等待完整回复后点“完成登录并保存”。' : '请在官网完成登录；需要时操作一次官网功能以取得凭据，再点“完成登录并保存”。';
       void poll(version);
     } catch (error) { if (version === generation) notice.textContent = error.message; }
     finally { opening = false; }
   }
-  window.Chat2APIRemoteLogin = { open, close, handleConfig };
+  async function recover({ providerId, instanceId, accountId }) {
+    if (providerId !== 'qwen' || !instanceId || !accountId || opening || session) return;
+    try {
+      await open({ providerId, instanceId, accountId, onSaved: () => {
+        window.WebSocketManager?.send?.({ type: 'getChatModelTierConfig' });
+        window.showToast?.('千问登录已验证，请重新发送原消息', 'success');
+      } });
+    } catch (error) { window.showToast?.(error.message, 'error'); }
+  }
+  window.Chat2APIRemoteLogin = { open, close, handleConfig, recover };
 })();

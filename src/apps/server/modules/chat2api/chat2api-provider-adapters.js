@@ -431,6 +431,9 @@ const checkQwenEvent = data => {
   if (/SESSION_EXPIRED|NOT_LOGIN|LOGIN_REQUIRED|未登录|登录失效|重新登录|^401\b/i.test(detail)) {
     throw qwenError('qwen_login_required', 'Qwen 网页登录已失效，请重新外部登录并保存', 401);
   }
+  if (/MODEL_(?:NOT_FOUND|NOT_SUPPORT|UNAVAILABLE|INVALID)|模型(?:不可用|不存在|已下线)/i.test(detail)) {
+    throw qwenError('qwen_model_unavailable', '千问当前模型不可用，请切换聊天档位', 400);
+  }
   if (data.success === false || data.error || (code && !/^(?:0|200|OK|SUCCESS)(?:::.*)?$/i.test(code))) {
     throw qwenError('qwen_upstream_error', 'Qwen 网页请求失败，请检查登录状态和所选模型');
   }
@@ -480,6 +483,24 @@ const parseSseEvents = async function* (source, allowJson = false) {
   const parsed = parseSseEvent(buffer);
   if (parsed) yield parsed;
 };
+
+// 登录验证复用官网正文解析规则，不保存消息或触发任何额外请求。
+async function verifyQwenChatBody(source) {
+  let answered = false;
+  for await (const event of parseSseEvents(source, true)) {
+    checkQwenEvent(event);
+    if (extractQwenContent(event)?.trim()) answered = true;
+  }
+  return answered;
+}
+
+async function* qwenChatChunks(args, account) {
+  try { yield* parseSseStream(...args); }
+  catch (error) {
+    if (['qwen_login_required', 'qwen_risk_control'].includes(error.code)) error.qwenAccountId = account.accountId;
+    throw error;
+  }
+}
 
 const parseGrpcEvents = async function* (source, headers) {
   let buffer = Buffer.alloc(0);
@@ -908,7 +929,7 @@ const prepareNativeRequest = async ({ httpClient, providerId, provider, account,
   return NATIVE_REQUEST_BUILDERS[providerId](request, actualModel, provider, headers, preparedAccount, responseSession);
 };
 
-const createProviderAdapter = ({ httpClient, providerId, rawTrafficLogger, getConfig, qwenUpload, adoptVideoTask, readVideoFile }) => async ({ request, account, provider, actualModel, context = {}, responseSession }) => {
+const createProviderAdapter = ({ httpClient, providerId, rawTrafficLogger, getConfig, qwenBrowser, qwenUpload, adoptVideoTask, readVideoFile }) => async ({ request, account, provider, actualModel, context = {}, responseSession }) => {
   let currentConfig = {};
   if (rawTrafficLogger && typeof getConfig === 'function') {
     try {
@@ -939,7 +960,11 @@ const createProviderAdapter = ({ httpClient, providerId, rawTrafficLogger, getCo
   const nativeRequest = !isQwen && NATIVE_REQUEST_BUILDERS[providerId]
     ? await prepareNativeRequest({ httpClient: tracedHttpClient, providerId, provider, account, request, actualModel, headers, responseSession, readVideoFile })
     : null;
-  const response = await tracedHttpClient.request({
+  // 浏览器已持有站点上下文，仅交付目标和消息体。流式、非流式共用原解析链，失败禁止降级重发。
+  const useBrowser = isQwen && qwenBrowser && await qwenBrowser.available(account);
+  const response = useBrowser ? { status: 200, headers: {}, data: qwenBrowser.stream({
+    account, prepared: { url: qwenRequest.url, data: qwenRequest.data }, signal: context.signal,
+  }) } : await tracedHttpClient.request({
     method: 'POST',
     url: qwenRequest ? qwenRequest.url : nativeRequest ? nativeRequest.url : `${String(provider.apiEndpoint).replace(/\/$/, '')}${provider.chatPath || '/v1/chat/completions'}`,
     data: qwenRequest ? qwenRequest.data : nativeRequest ? nativeRequest.data : buildRequestBody(request, actualModel),
@@ -971,7 +996,9 @@ const createProviderAdapter = ({ httpClient, providerId, rawTrafficLogger, getCo
     const source = streaming ? response.data : Readable.from([typeof response.data === 'string' || Buffer.isBuffer(response.data)
       ? response.data : JSON.stringify(response.data ?? {})]);
     const args = [source, request.model, providerId, streaming ? response.headers : {}, responseSession, imageOptions];
-    const result = request.stream === true ? { stream: parseSseStream(...args) } : { body: await collectNativeImageBody(...args) };
+    const result = request.stream === true
+      ? { stream: isQwen ? qwenChatChunks(args, account) : parseSseStream(...args) }
+      : { body: await collectNativeImageBody(...args) };
     return { ...result, nativeState: responseSession?.nativeState || {} };
   }
   if (providerId === 'glm' && response.data?.[Symbol.asyncIterator]
@@ -983,10 +1010,10 @@ const createProviderAdapter = ({ httpClient, providerId, rawTrafficLogger, getCo
 };
 
 const createChat2ApiProviderAdapters = ({ httpClient = axios, rawTrafficLogger, getConfig, onDoubaoChatVerified,
-  onDoubaoBrowserChatVerified, doubaoBrowserBridge, getDoubaoTransport, getDoubaoWebViewSettings, doubaoSignatureStore, uploadDoubaoImages, adoptVideoTask, readVideoFile, qwenUpload = createQwenChatUpload({http:httpClient}) } = {}) => Object.fromEntries(PROVIDER_IDS.map((providerId) => [providerId,
+  onDoubaoBrowserChatVerified, qwenBrowser, doubaoBrowserBridge, getDoubaoTransport, getDoubaoWebViewSettings, doubaoSignatureStore, uploadDoubaoImages, adoptVideoTask, readVideoFile, qwenUpload = createQwenChatUpload({http:httpClient}) } = {}) => Object.fromEntries(PROVIDER_IDS.map((providerId) => [providerId,
   providerId === 'doubaochat' ? createDoubaoChatAdapter({ httpClient, browserBridge: doubaoBrowserBridge,
     getTransport: getDoubaoTransport, getDoubaoWebViewSettings, signatureStore: doubaoSignatureStore, uploadChatImages:uploadDoubaoImages, adoptVideoTask, onChatVerified: onDoubaoChatVerified,
-    onBrowserChatVerified: onDoubaoBrowserChatVerified }) : createProviderAdapter({ httpClient, providerId, rawTrafficLogger, getConfig, qwenUpload, adoptVideoTask, readVideoFile }),
+    onBrowserChatVerified: onDoubaoBrowserChatVerified }) : createProviderAdapter({ httpClient, providerId, rawTrafficLogger, getConfig, qwenBrowser, qwenUpload, adoptVideoTask, readVideoFile }),
 ]));
 
-module.exports = { PROVIDER_IDS, createChat2ApiProviderAdapters, buildProviderHeaders, buildRequestBody, createQwenRequest, parseSseStream };
+module.exports = { verifyQwenChatBody, PROVIDER_IDS, createChat2ApiProviderAdapters, buildProviderHeaders, buildRequestBody, createQwenRequest, parseSseStream };

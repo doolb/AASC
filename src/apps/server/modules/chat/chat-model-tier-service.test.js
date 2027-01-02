@@ -251,3 +251,22 @@ test('读取账号期间代理停止，保留原有连接配置', async () => {
     await assert.rejects(service.update({ providerId: 'qwen' }), /代理已变化/);
     assert.equal(saves.length, 0);
 });
+
+test('仅千问验证错误向当前聊天提供正确的实例和账号，不暴露凭据或重复请求', async () => {
+    let calls = 0;
+    const runtime = setup().runtime;
+    runtime.getStatus = () => ({ running: true, address: { port: 8080 } });
+    const service = createChatModelTierService({ config: { get: () => null }, getRuntime: () => runtime,
+        getActiveProfile: () => ({ model: 'aasc-qwen-flash' }), getLoginInstance: port => port === 8080 ? 'proxy' : null });
+    for (const code of ['qwen_login_required', 'qwen_risk_control', 'qwen_model_unavailable']) {
+        runtime.responsesService.createResponse = async () => ({ stream: (async function* () {
+            calls++;
+            throw Object.assign(new Error('test'), { code, qwenAccountId: 'selected', secret: 'unused' });
+        })() });
+        const route = await service.resolveForChat();
+        await assert.rejects(route.client.stream({}, () => {}), /test/);
+        assert.deepEqual(route.loginRecovery, code === 'qwen_model_unavailable' ? undefined
+            : { providerId: 'qwen', instanceId: 'proxy', accountId: 'selected' });
+    }
+    assert.equal(calls, 3);
+});
