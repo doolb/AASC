@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
-test('实际UI帧率权威更新、解码背压、耗时补偿与关闭停止', async () => {
+async function loginFixture() {
   const sent = [], timers = new Map(), handlers = new Map();
   let timerId = 0, now = 0, decode;
   const element = () => ({ value: '', addEventListener() {}, setAttribute() {}, removeAttribute() {}, focus() {} });
@@ -24,22 +24,28 @@ test('实际UI帧率权威更新、解码背压、耗时补偿与关闭停止', 
   const request = sent.find(value => value.action === 'frame'); assert.ok(request);
   const point = (x, y) => ({ clientX: x, clientY: y, button: 0, pointerId: 1, preventDefault() {} });
   const inputCount = () => sent.filter(value => value.action === 'input').length;
+  return { ui, sent, pointers, point, inputCount, respond, flush, fields, handlers, timers, img, request,
+    advance: value => { now = value; }, decoded: () => decode() };
+}
+
+test('实际UI帧率权威更新、解码背压、耗时补偿与关闭停止', async () => {
+  const { ui, sent, pointers, point, inputCount, respond, flush, fields, handlers, timers, img, request, advance, decoded } = await loginFixture();
   pointers.get('pointerdown')(point(256, 10)); assert.equal(inputCount(), 0); // 适应上方留白。
   pointers.get('pointerdown')(point(256, 360));
-  assert.deepEqual(sent.at(-1).payload, { kind: 'down', x: 512, y: 360 }); respond(sent.at(-1));
+  assert.deepEqual(sent.at(-1).payload, { kind: 'down', x: 512, y: 360 }); respond(sent.at(-1)); await flush();
   pointers.get('pointerup')(point(900, 900));
-  assert.deepEqual(sent.at(-1).payload, { kind: 'up', x: 1023, y: 719 }); respond(sent.at(-1));
+  assert.deepEqual(sent.at(-1).payload, { kind: 'up', x: 1023, y: 719 }); respond(sent.at(-1)); await flush();
   fields['[data-view-mode]'].value = 'cover'; fields['[data-view-mode]'].onchange();
   assert.equal(img.style.objectFit, 'cover');
   pointers.get('pointerdown')(point(0, 360));
-  assert.deepEqual(sent.at(-1).payload, { kind: 'down', x: 256, y: 360 }); respond(sent.at(-1));
-  pointers.get('pointerup')(point(512, 360)); respond(sent.at(-1));
+  assert.deepEqual(sent.at(-1).payload, { kind: 'down', x: 256, y: 360 }); respond(sent.at(-1)); await flush();
+  pointers.get('pointerup')(point(512, 360)); respond(sent.at(-1)); await flush();
 
   ui.handleConfig({ fps: 30 }); assert.equal(fields['[data-fps]'].value, 30);
   assert.equal(sent.filter(value => value.action === 'frame').length, 1);
   respond(request, { image: 'jpeg' }); await flush();
   assert.equal([...timers.values()].filter(value => value.delay < 60000).length, 0);
-  now = 120; decode(); await flush();
+  advance(120); decoded(); await flush();
   assert.equal([...timers.values()][0].delay, 0);
   ui.handleConfig({ fps: 2 }); assert.equal([...timers.values()][0].delay, 380);
   fields['[data-fps]'].value = '20'; fields['[data-fps]'].onchange();
@@ -52,7 +58,7 @@ test('实际UI帧率权威更新、解码背压、耗时补偿与关闭停止', 
   ui.handleConfig({ requestId: saveId, fps: 2, success: false, message: '保存失败' });
   assert.equal(fields['[data-fps]'].value, 2);
   assert.equal(fields['[data-fps]'].disabled, false); assert.equal(fields['.chat2api-remote-notice'].textContent, '保存失败');
-  const closing = ui.close(); respond(sent.at(-1)); await closing;
+  const closing = ui.close(); respond(sent.at(-1)); await flush(); await closing;
   assert.equal(timers.size, 0);
   handlers.get('close')(); assert.equal(fields['[data-fps]'].value, 10);
 });
@@ -66,4 +72,45 @@ test('帧率消息同时注册AASC handler、初始化快照及控制端回执�
   assert.match(server, /remoteLoginSettings\.handle\(ws, data\)/);
   assert.match(server, /JSON\.stringify\(remoteLoginSettings\.snapshot\(\)\)/);
   assert.match(fs.readFileSync('src/apps/web-mediacenter/ui/public/js/websocket.js', 'utf8'), /chat2apiRemoteLoginConfig: data => window\.Chat2APIRemoteLogin\?\.handleConfig\(data\)/);
+});
+
+test('慢回执下合并连续滚动、拖动，按顺序松开并等到文字输入成功再保存', async () => {
+  const { sent, pointers, point, inputCount, respond, flush, fields, advance } = await loginFixture();
+  for (let i = 0; i < 80; i++) pointers.get('wheel')({ preventDefault() {}, deltaX: 1, deltaY: 2 });
+  pointers.get('pointerdown')(point(256, 360));
+  for (let i = 1; i <= 80; i++) { advance(i * 40); pointers.get('pointermove')(point(256 + i, 360)); }
+  pointers.get('pointerup')(point(336, 360));
+  fields['input[type=password]'].value = '测试文字';
+  fields['[data-action="text"]'].onclick();
+  const button = fields['[data-action="complete"]'];
+  const saving = button.onclick({ currentTarget: button });
+  assert.equal(inputCount(), 1);
+  const expected = ['wheel', 'wheel', 'down', 'move', 'up', 'text'];
+  for (const [i, kind] of expected.entries()) {
+    const item = sent.at(-1);
+    assert.equal(item.payload.kind, kind);
+    assert.equal(item.sequence, i + 1);
+    if (i === 1) assert.deepEqual(item.payload, { kind, deltaX: 79, deltaY: 158 });
+    if (kind === 'move') assert.equal(item.payload.x, 672);
+    assert.ok(!sent.some(row => row.action === 'complete'));
+    respond(item); await flush();
+  }
+  assert.equal(sent.at(-1).action, 'complete');
+  respond(sent.at(-1)); await saving;
+});
+
+test('输入失败时不自动保存，关闭后不发送积压输入', async () => {
+  const { ui, sent, pointers, respond, flush, fields, inputCount } = await loginFixture();
+  const key = () => pointers.get('keydown')({ key: 'a', preventDefault() {} });
+  key();
+  const button = fields['[data-action="complete"]'];
+  const saving = button.onclick({ currentTarget: button });
+  respond(sent.at(-1), { success: false }); await saving;
+  assert.ok(!sent.some(row => row.action === 'complete'));
+  key(); key();
+  const pending = sent.at(-1);
+  const closing = ui.close();
+  respond(pending); await flush();
+  assert.equal(inputCount(), 2);
+  respond(sent.at(-1)); await closing;
 });

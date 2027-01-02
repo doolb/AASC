@@ -3,7 +3,6 @@
   let session = null;
   let opening = false;
   let socket = null;
-  let sequence = 0;
   let generation = 0;
   let pollTimer;
   let fps = 10;
@@ -33,7 +32,7 @@
   }
   function disconnected() {
     pollingEnabled = false;
-    generation++; clearTimeout(pollTimer); session = null; dragging = false;
+    generation++; clearTimeout(pollTimer); clearInputs(); session = null;
     clearTimeout(fpsSaveTimer); fpsSaveId = null;
     handleConfig({ fps: 10 });
     for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error('控制端已断线，请重新打开登录')); }
@@ -49,18 +48,57 @@
     socket.send(JSON.stringify({ type: 'getChat2ApiRemoteLoginConfig' }));
   }
   function request(action, payload = {}) {
-    connect();
     const requestId = 'remote-login-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     return new Promise((resolve, reject) => {
+      // 将断线时的同步异常也交给等待回执的流程处理。
+      connect();
       const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('登录操作等待超时')); }, 60000);
       pending.set(requestId, { resolve, reject, timer });
       try { socket.send(JSON.stringify({ type: 'chat2apiRemoteLogin', requestId, action, sessionId: session?.sessionId, ...payload })); }
       catch (error) { clearTimeout(timer); pending.delete(requestId); reject(error); }
     });
   }
+  // 每个会话仅等待一个输入回执。已发送的事件不再修改，避免网络慢时堆满服务端队列。
+  async function drainInputs(current) {
+    try {
+      while (session === current && current.queue.length) {
+        const payload = current.queue.shift();
+        await request('input', { sequence: ++current.sequence, payload });
+      }
+    } catch (error) {
+      if (session === current) {
+        current.failed = true;
+        current.queue.length = 0;
+        notice.textContent = error.message;
+      }
+    } finally { current.sending = null; }
+  }
   function input(payload) {
-    if (!session) return;
-    void request('input', { sequence: ++sequence, payload }).catch(error => { notice.textContent = error.message; });
+    if (!session || opening || session.saving || !pollingEnabled) return false;
+    const queue = session.queue;
+    const last = queue[queue.length - 1];
+    // 仅合并相邻事件，不能跨过按下、松开或键盘输入。
+    if (last?.kind === 'move' && payload.kind === 'move') {
+      queue[queue.length - 1] = payload;
+      return true;
+    }
+    if (last?.kind === 'wheel' && payload.kind === 'wheel') {
+      for (const axis of ['deltaX', 'deltaY']) last[axis] = Math.max(-720, Math.min(720, last[axis] + payload[axis]));
+      return true;
+    }
+    if (queue.length >= (payload.kind === 'up' ? 128 : 127)) {
+      session.failed = true;
+      notice.textContent = '登录页面响应较慢，请稍后重试本次输入';
+      return false;
+    }
+    queue.push(payload);
+    if (!session.sending) session.sending = drainInputs(session);
+    return true;
+  }
+  function clearInputs() {
+    if (session) session.queue.length = 0;
+    dragging = false;
+    text.value = '';
   }
   function position(event, clamp = true) {
     const box = image.getBoundingClientRect();
@@ -101,28 +139,38 @@
       } catch (error) { clearTimeout(fpsSaveTimer); fpsSaveId = null; fpsInput.disabled = false; fpsInput.value = fps; notice.textContent = error.message; }
     };
     dialog.querySelector('[data-action="close"]').onclick = () => { void close(); };
-    const sendText = () => { if (text.value) { input({ kind: 'text', text: text.value }); text.value = ''; } };
+    const sendText = () => { if (text.value && input({ kind: 'text', text: text.value })) text.value = ''; };
     text.maxLength = 4096;
     dialog.querySelector('[data-action="text"]').onclick = sendText;
     text.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); sendText(); } });
     dialog.querySelectorAll('[data-key]').forEach(button => { button.onclick = () => input({ kind: 'key', key: button.dataset.key }); });
     dialog.querySelector('[data-action="complete"]').onclick = async event => {
-      if (!session || event.currentTarget.disabled) return;
+      if (!session || opening || !pollingEnabled || dragging || event.currentTarget.disabled) return;
+      const current = session;
+      current.saving = true;
       const button = event.currentTarget; button.disabled = true;
       try {
-        const result = await request('complete');
+        await current.sending;
+        if (session !== current || !pollingEnabled) return;
+        if (current.failed) {
+          current.failed = false;
+          throw new Error('有登录操作未成功，请检查网页内容后再保存');
+        }
+        await request('complete');
+        if (session !== current) return;
+        clearInputs();
         session = null; generation++; clearTimeout(pollTimer); dialog.hidden = true; image.removeAttribute('src');
         await window.Chat2APIControl?.refresh();
         window.Chat2APIControl?.message('账号已保存。');
       } catch (error) { notice.textContent = error.message; }
-      finally { button.disabled = false; }
+      finally { current.saving = false; button.disabled = false; }
     };
     image.addEventListener('pointerdown', event => {
-      if (!session || event.button !== 0) return;
+      if (!session || session.saving || opening || !pollingEnabled || event.button !== 0) return;
       const point = position(event, false);
       if (!point) return;
-      event.preventDefault(); dragging = true; image.focus(); image.setPointerCapture(event.pointerId);
-      input({ kind: 'down', ...point });
+      event.preventDefault(); image.focus(); image.setPointerCapture(event.pointerId);
+      dragging = input({ kind: 'down', ...point });
     });
     image.addEventListener('pointermove', event => {
       if (!dragging || performance.now() - moveAt < 35) return;
@@ -177,22 +225,23 @@
   }
   async function close() {
     pollingEnabled = false;
-    generation++; clearTimeout(pollTimer); dragging = false;
+    generation++; clearTimeout(pollTimer); clearInputs();
     if (session) { try { await request('close'); } catch { /* 断线由服务端释放会话。 */ } }
     session = null;
     if (dialog) { dialog.hidden = true; image.removeAttribute('src'); text.value = ''; }
   }
   async function open({ providerId, accountId, instanceId }) {
-    if (opening) return;
+    if (opening || session?.saving) return;
     ensureDialog(); connect();
     if (session && !window.confirm('切换将关闭当前登录页面，尚未保存的登录不会保存，是否继续？')) return;
     opening = true; pollingEnabled = false;
-    const version = ++generation; clearTimeout(pollTimer); sequence = 0;
+    const version = ++generation; clearTimeout(pollTimer); clearInputs();
     dialog.hidden = false; image.removeAttribute('src'); notice.textContent = '正在打开服务器登录页面…';
     try {
       const opened = await request('open', { providerId, accountId, instanceId, replace: Boolean(session) });
       if (version !== generation) { await request('close', { sessionId: opened.sessionId }); return; }
-      session = opened; pollingEnabled = true;
+      session = { ...opened, queue: [], sequence: session?.sessionId === opened.sessionId ? session.sequence : 0 };
+      pollingEnabled = true;
       notice.textContent = providerId === 'doubaochat' ? '请完成登录，并手动发送一条消息，等待完整回复后点“完成登录并保存”。' : '请在官网完成登录；需要时操作一次官网功能以取得凭据，再点“完成登录并保存”。';
       void poll(version);
     } catch (error) { if (version === generation) notice.textContent = error.message; }

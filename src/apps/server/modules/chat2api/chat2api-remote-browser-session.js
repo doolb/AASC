@@ -128,8 +128,16 @@ function createRemoteBrowserSessions({ getRuntime, getBrowserConfig = () => unde
   };
   const handle = (owner, data) => {
     if (typeof data.requestId !== 'string' || data.requestId.length > 100) return Promise.resolve();
-    if (!Object.hasOwn(operations, data.action) || queued >= 64) {
-      respond(owner, data, { success: false, message: '登录操作无效或请求过多' }); return Promise.resolve();
+    if (typeof data.action !== 'string' || !Object.hasOwn(operations, data.action)) {
+      respond(owner, data, { success: false, message: '登录操作无效，请刷新控制端页面' });
+      return Promise.resolve();
+    }
+    // 旧客户端可能连续发来大量滚轮事件。保留八个位置给按键、松开、完成和关闭等操作。
+    const frequent = data.action === 'frame'
+      || (data.action === 'input' && ['move', 'wheel'].includes(data.payload?.kind));
+    if (queued >= (frequent ? 56 : 64)) {
+      respond(owner, data, { success: false, message: '登录操作排队中，请稍后重试' });
+      return Promise.resolve();
     }
     queued++;
     const run = tail.catch(() => {}).then(async () => {

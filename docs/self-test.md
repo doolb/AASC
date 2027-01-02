@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## Chat2API 登录输入队列（2027-01-02）
+
+npm run test:chat2api-remote-login 覆盖连续 80 次滚动和 80 次移动、松开、键入后立即保存、失败取消、关闭清队及旧版客户端突发请求。
+
 ## Chat2API 网页登录与模型（2027-01-02）
 
 运行 npm run check:chat2api、npm run test:chat2api-remote-login 和手工账号、聊天档位、浏览器档位测试。核对新增认证选项与存量账号、两站模型代码和自定义覆盖、Windows 安装目录及端口冲突。Linux Chromium 按 Windows 无头启动参数实测截图和重连，Windows 服务及真实账号仍需实机验收。

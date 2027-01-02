@@ -1,3 +1,8 @@
+### Chat2API 登录输入队列
+
+- ✅ [2027-01-02] 修复慢回执时高频输入挤满队列的问题。chat2api-remote-login.js 合并连续滚动和移动，保存等待输入完成。chat2api-remote-browser-session.js 预留关键操作容量并区分无效操作和繁忙提示。
+  - chat2api-remote-login-fps-ui.test.js、chat2api-remote-login.test.js 等远程登录 21 项、Chat2API 424 项通过。
+
 ### Chat2API 网页认证与模型
 
 - ✅ [2027-01-02] 发布 Chat2API 服务更新 code/code-v214.zip。对比 v213 仅 Chat2API 模块、控制端及对应测试变化，保留启动器、APK、生产依赖和任务代码包。

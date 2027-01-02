@@ -103,3 +103,16 @@ test('远程登录只显示已知错误的操作提示', async t => {
   const unknown = fixture(t, new Error('private path'));
   assert.doesNotMatch((await unknown.send(unknown.a, 'open')).message, /private/);
 });
+
+test('旧客户端连续滚动达到上限仍可松开、输入和保存，无效操作单独提示', async t => {
+  const f = fixture(t);
+  const { sessionId } = await f.send(f.a, 'open');
+  const send = (action, sequence, payload) => f.manager.handle(f.a, { action, sessionId, sequence, payload, requestId: String(sequence) });
+  const batch = Array.from({ length: 80 }, (_, i) => send('input', i + 1, { kind: 'wheel', deltaX: 0, deltaY: 1 }));
+  await Promise.all([...batch, send('unknown', 81), send('input', 82, { kind: 'up', x: 0, y: 0 }),
+    send('input', 83, { kind: 'text', text: '测试' }), send('complete', 84)]);
+  assert.equal(f.a.messages.filter(row => row.message?.includes('排队')).length, 24);
+  assert.match(f.a.messages.find(row => row.requestId === '81').message, /无效/);
+  assert.deepEqual(f.browsers[0].inputs.slice(-2).map(row => row.kind), ['up', 'text']);
+  assert.equal(f.saved.length, 1);
+});
