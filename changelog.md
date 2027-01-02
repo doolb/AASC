@@ -1,5 +1,8 @@
 ### 服务端推理内核显示
 
+- ✅ [2027-01-02] 发布 服务端推理内核显示更新 code/code-v222.zip。对比 v221 仅本机 GPU 状态传递及控制端设置共 5 个源码文件变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,983,274 字节及 SHA-256 `e0bcda2630b1890f005486e755581abb089d996433a573ac0af63981444beee6` 校验通过，清理旧版 v221，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] desktop-gpu-client.js、desktop-llm-executor.js、llm-router.js、server-llm-config.js 和 server-llm-settings.js 将本机推理程序实际加载的内核显示在服务端设置，兼容旧版未上报状态，关闭和断线清除旧值。
   - server-llm-control.test.js 与 GPU 回归共 43 项通过。Linux Intel HD 610 真机分别运行 v2 和 v3，设置显示名称均与实际生成的 metrics.kernel 一致，Windows P106-100 使用模拟状态验证。
 
