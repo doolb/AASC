@@ -17,6 +17,7 @@ const {
     buildChatSessionKey,
     normalizeOpenAiBaseUrl
 } = require('../../apps/server/modules/chat/pi-runtime-policy');
+const { createInferenceMeter } = require('./llm-inference-metrics');
 const { createResponsesClient } = require('./llm-responses-client');
 const { createChatHistoryStore } = require('./chat-history-store');
 const {
@@ -1298,6 +1299,7 @@ function addMessage(message) {
         content: content,
         ...(reasoning ? { reasoning } : {}),
         ...(speech ? { speech } : {}),
+        ...(message.inferenceMetrics?.final ? { inferenceMetrics: message.inferenceMetrics } : {}),
         ...(gameTrace.length ? { gameTrace } : {}),
         ...(Array.isArray(message.images) ? { images: message.images.map(image => ({ ...image })) } : {}),
         ...(Array.isArray(message.attachments) ? { attachments: message.attachments.map(item => ({ ...item })) } : {}),
@@ -1347,6 +1349,7 @@ function updateMessage(id, patch) {
     for (const key of ['reasoning', 'speech']) {
         if (typeof patch[key] === 'string') message[key] = patch[key].substring(0, MAX_MESSAGE_LENGTH);
     }
+    if (patch.inferenceMetrics?.final) message.inferenceMetrics = patch.inferenceMetrics;
     if (Array.isArray(patch.gameTrace)) message.gameTrace = patch.gameTrace.slice(0, 128);
     saveHistory([historyStore.getHistoryFileName(message)]);
     flushHistorySave();
@@ -1934,6 +1937,7 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
             const { responseSessionKey, fingerprint } = requestContext;
             let streamedText = '';
             let completedResponse;
+            const meter = options.onInferenceMetrics ? createInferenceMeter() : null;
             const doneParts = new Map();
             await streamResponsesWithRecovery({
                 ...requestContext,
@@ -1962,6 +1966,8 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
                     output.pushReasoning(event.delta);
                 }
                 if (event?.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+                    const sample = meter?.push(event.delta);
+                    if (sample) options.onInferenceMetrics(sample);
                     streamedText += event.delta;
                     output.push(event.delta);
                 }
@@ -1981,6 +1987,7 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
                 && !outputVideos.getGeneration().status) {
                 throw new Error(tierOverride?.providerId === 'qwen' ? 'Qwen 网页未返回正文，请检查外部登录状态或切换模型' : '模型未返回有效正文或媒体');
             }
+            if (meter) options.onInferenceMetrics(meter.finish(completedResponse));
             if (completedResponse) saveResponseReference(responseSessionKey, completedResponse, fingerprint, requestContext.media.sentImageIds);
             const fullReasoning = output.getReasoning();
             const fullSpeech = output.getSpeech();

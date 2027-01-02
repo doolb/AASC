@@ -1307,6 +1307,12 @@ const Chat = {
             `;
         }).join('');
         
+        // 与历史行按顺序对应，一次遍历即可恢复性能行。
+        indexedHistory.forEach(({ item }, row) => {
+            if (item.role !== 'assistant' || !item.inferenceMetrics) return;
+            const body = messagesContainer.children[row]?.querySelector('.chat-message-content');
+            window.ChatInferenceMetrics?.render(body, item.inferenceMetrics);
+        });
         // 用过滤后的行号关联历史消息，避免思考原文中的双引号截断 HTML 属性。
         // 在恢复流式节点前绑定，保留流式按钮已有的独立内容。
         for (const button of messagesContainer.querySelectorAll('button.chat-think-btn[data-think-row]')) {
@@ -1928,6 +1934,7 @@ const Chat = {
         if (streamingContent) {
             streamingContent.innerHTML = this.renderGameTrace(this.currentGameTrace)
                 + ChatMarkdown.render(data.message) + '<span class="chat-cursor">|</span>';
+            window.ChatInferenceMetrics?.render(streamingContent, data.inferenceMetrics);
             
             const messagesContainer = document.getElementById('chatMessages');
             if (messagesContainer) {
@@ -2007,6 +2014,7 @@ const Chat = {
         if (streamingContent) {
             streamingContent.innerHTML = this.renderGameTrace(this.currentGameTrace)
                 + ChatMarkdown.render(data.message || '');
+            window.ChatInferenceMetrics?.render(streamingContent, data.success && data.inferenceMetrics);
             streamingContent.removeAttribute('id');
         }
         

@@ -176,7 +176,7 @@ test('本地选模型，未登录网页先认证再提交，显示端不接触�
         window.sent = [];
         window.Chat2APIRemoteLogin = { open: options => { window.loginOptions = options; } };
         window.localPickers = [];
-        const snapshot = window.localSnapshot = { type: 'chatModelTierConfig', subAiPromptEnabled: false, selection: { providerId: 'local', modelName: 'a', tiersByProvider: { qwen: 'flash' } },
+        const snapshot = window.localSnapshot = { type: 'chatModelTierConfig', localPerformanceEnabled: true, subAiPromptEnabled: false, selection: { providerId: 'local', modelName: 'a', tiersByProvider: { qwen: 'flash' } },
             local: { running: true, models: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] },
             providers: [], loginInstanceId: 'instance', loginProviders: [{ id: 'qwen', name: 'Qwen' }] };
         for (const prefix of ['control', 'display']) {
@@ -191,6 +191,14 @@ test('本地选模型，未登录网页先认证再提交，显示端不接触�
     assert.equal(await page.$eval(prefix + '[data-login]', el => el.hidden), true);
     assert.equal(await page.$eval(prefix + '.chat-model-tier-levels', el => getComputedStyle(el).display), 'none');
     assert.equal(await page.$('#displayChatModelTierPanel [data-provider] option[value="qwen"]'), null);
+    const performanceToggle = prefix + '[data-performance]';
+    assert.equal(await page.$eval(performanceToggle, node => node.checked), true);
+    await page.click(performanceToggle);
+    assert.deepEqual(await page.evaluate(() => sent.at(-1)), {
+        type: 'setChatModelTierSelection', purpose: 'localPerformance', providerId: 'local', enabled: false
+    });
+    await page.evaluate(() => localPickers.forEach(picker => picker.handleMessage({ ...localSnapshot, localPerformanceEnabled: false })));
+    assert.equal(await page.$$eval('[data-performance]:checked', nodes => nodes.length), 0);
     const toggle = prefix + '[data-sub-ai-prompt]';
     assert.equal(await page.$eval(toggle, node => node.checked), false);
     await page.click(toggle);

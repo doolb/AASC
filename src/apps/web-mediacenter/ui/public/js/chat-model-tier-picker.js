@@ -24,6 +24,7 @@
             <p class="chat-model-tier-scope">两端共享；只影响后续普通 LLM 聊天。</p>
             <label>当前 Provider<select data-provider disabled></select></label>
             <label data-local hidden>本地模型<select data-local-model></select></label>
+            <label class="chat-sub-ai-toggle" data-performance-row hidden><input type="checkbox" data-performance disabled> 显示推理性能</label>
             <label class="chat-sub-ai-toggle"><input type="checkbox" data-sub-ai-prompt disabled> 启用 SubAI 提示词注入</label>
             <p class="chat-model-tier-scope">添加生图、生视频和动作指令。本地默认关闭。</p>
             <p class="chat-model-tier-current" data-current-model></p>
@@ -47,6 +48,8 @@
         const videoModel=panel.querySelector('[data-video-model]');
         const motionProvider = panel.querySelector('[data-motion-provider]');
         const motionModel = panel.querySelector('[data-motion-model]');
+        const performanceRow = panel.querySelector('[data-performance-row]');
+        const performanceToggle = panel.querySelector('[data-performance]');
         const promptEnabled = panel.querySelector('[data-sub-ai-prompt]');
         const motionEnabled = panel.querySelector('[data-motion-enabled]');
         const levels = panel.querySelector('.chat-model-tier-levels');
@@ -125,6 +128,10 @@
             promptEnabled.disabled = !connected || isAgent || !providerId || Boolean(preview)
                 || typeof snapshot?.subAiPromptEnabled !== 'boolean';
             promptEnabled.checked = !preview && Boolean(providerId) && snapshot?.subAiPromptEnabled === true;
+            performanceRow.hidden = !local || isAgent;
+            performanceToggle.disabled = !connected || performanceRow.hidden || Boolean(preview)
+                || typeof snapshot?.localPerformanceEnabled !== 'boolean';
+            performanceToggle.checked = local && snapshot?.localPerformanceEnabled === true;
             localRow.hidden = !local;
             levels.hidden = local;
             login.hidden = isDisplay || local || isAgent;
@@ -193,6 +200,10 @@
             }
         });
         panel.querySelector('[data-close]').addEventListener('click', close);
+        performanceToggle.addEventListener('change', () => {
+            if (performanceToggle.disabled) return;
+            choose('local', null, { purpose: 'localPerformance', enabled: performanceToggle.checked });
+        });
         promptEnabled.addEventListener('change', () => {
             if (promptEnabled.disabled) return;
             choose(snapshot.selection.providerId, null, { purpose: 'subAiPrompt', enabled: promptEnabled.checked });

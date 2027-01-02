@@ -532,6 +532,7 @@
             body.appendChild(cancel);
         }
         item.appendChild(body);
+        window.ChatInferenceMetrics?.render(body, options.inferenceMetrics);
         if (role === 'assistant' && options.playback) addPlaybackButton(item, options.playback);
         state.refs.messages.appendChild(item);
         state.refs.messages.scrollTop = state.refs.messages.scrollHeight;
@@ -555,6 +556,7 @@
         if (!item) return appendMessage('assistant', content, options);
         const body = item.querySelector('.display-chat-message-body');
         if (body) body.innerHTML = renderThinkAndAnswer(content, options.reasoning);
+        window.ChatInferenceMetrics?.render(body, options.inferenceMetrics);
         state.refs.messages.scrollTop = state.refs.messages.scrollHeight;
         return item;
     }
@@ -582,7 +584,7 @@
                 appendMessage('user', item.content || item.text || '', { images: item.images, videos: item.videos, attachments: item.attachments });
             } else if (item.role === 'assistant') {
                 appendMessage('assistant', item.content || item.text || '', { reasoning: item.reasoning,
-                    gameTrace: item.gameTrace, images: item.images, videos:item.videos, videoGeneration:item.videoGeneration, imageGeneration: mediaGeneration(item), id: item.id,
+                    inferenceMetrics: item.inferenceMetrics, gameTrace: item.gameTrace, images: item.images, videos:item.videos, videoGeneration:item.videoGeneration, imageGeneration: mediaGeneration(item), id: item.id,
                     playback: { ...item, content: item.content || item.text, chatReplyContext: getReplyPlaybackContext(item, history, index) } });
             }
         }
@@ -1040,6 +1042,7 @@
             if (previous) previous.dataset.content = content;
             replaceStreamingMessage(requestId, content, {
                 author: state.session.roleTarget || state.session.privateTarget || state.assistantName,
+                inferenceMetrics: message.inferenceMetrics,
                 reasoning: message.reasoning || message.message?.reasoning || ''
             });
             return true;
@@ -1069,6 +1072,7 @@
                 : (responseMessage.content || responseMessage.assistant || message.content || '');
             const finished = replaceStreamingMessage(requestId, content, {
                 author: state.session.roleTarget || state.session.privateTarget || state.assistantName,
+                inferenceMetrics: message.inferenceMetrics,
                 reasoning: responseMessage.reasoning || message.reasoning || ''
             });
             addPlaybackButton(finished, { ...(typeof responseMessage === 'object' ? responseMessage : {}),

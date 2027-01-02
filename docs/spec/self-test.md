@@ -3978,3 +3978,10 @@ npm run test:chat-images
     断言 非法值和过期写入失败，双端收到同一快照
     断言 关闭时请求选项不变，开启时注入指令与参考图 ID
 ```
+
+### 本地 LLM 推理性能
+```text
+test:chat-images -> 验证开关默认值、持久化、切换和双端同步
+test:chat-streaming -> 固定时钟验证估速和终值，模拟本地 HTTP Responses 流验证 usage、解码用时、语音文本与历史
+Chromium -> 发送 chatChunk、chatResponse 并重绘历史，比较双端性能行，断言正文无统计
+```

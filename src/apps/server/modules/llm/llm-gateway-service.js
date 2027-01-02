@@ -610,6 +610,9 @@ class LlmGatewayService {
                 content: [{ type: 'output_text', text: result.text || '', annotations: [] }]
             }]
         };
+        // 仅透传解码用时，避免将机器路径或执行器内部信息写入响应。
+        const decodeMs = result?.metrics?.decodeMs;
+        if (Number.isFinite(decodeMs) && decodeMs > 0) body.aasc_decode_ms = decodeMs;
         if (usage) {
             body.usage = {
                 input_tokens: usage.prompt_tokens,

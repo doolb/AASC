@@ -2483,6 +2483,7 @@ function appendTemporaryConversationMessage(message, conversationId) {
         ...(message.imageGeneration ? { imageGeneration: message.imageGeneration } : {}),
         ...(message.reasoning ? { reasoning: message.reasoning } : {}),
         ...(message.speech ? { speech: message.speech } : {}),
+        ...(message.inferenceMetrics?.final ? { inferenceMetrics: message.inferenceMetrics } : {}),
         // 临时会话完成后会用本快照重绘控制端聊天，须保留已由 GM 校验的协议提示。
         ...(Array.isArray(message.gameTrace) && message.gameTrace.length
             ? { gameTrace: message.gameTrace.slice(0, 128).map(entry => ({ ...entry })) } : {}),
@@ -12365,6 +12366,18 @@ async function handleChatMessage(options) {
     });
     // 同一请求的游戏续轮共用开关，关闭时无需扫描历史图片或拼装动作库。
     const injectPrompt = chatModelTierService.subAiPromptEnabled();
+    // 仅本地快选接收性能数据；请求期间切换设置不影响已开始的推理。
+    let inferenceMetrics;
+    const performanceModel = !tierOverride && chatModelTierService.localPerformanceEnabled()
+        ? chatModelTierService.selection().modelName : null;
+    const onInferenceMetrics = performanceModel ? metrics => {
+        inferenceMetrics = metrics;
+        if (!metrics.final) return;
+        const speed = metrics.tokensPerSecond === null ? '-' : (metrics.estimated ? '约' : '') + metrics.tokensPerSecond;
+        log('LLM', '本地推理 model=' + performanceModel + ' requestId=' + effectiveRequestId + ' 速度 ' + speed + ' tok/s 输入 ' +
+            (metrics.inputTokens ?? '-') + ' 输出 ' + (metrics.outputTokens ?? '-') + ' tokens 首字 ' +
+            (metrics.ttftMs ?? '-') + 'ms 总耗时 ' + metrics.totalMs + 'ms');
+    } : undefined;
     const referenceImages = !injectPrompt ? [] : chat.getHistory().filter(item => item.mode === messageMode
         && (item.templateId || 'default') === (effectiveTemplateTarget || 'default')
         && (item.target || null) === (messageTarget || null)
@@ -12382,6 +12395,7 @@ async function handleChatMessage(options) {
         internalSignal: internalGameUpdate,
         options: {
         tierOverride,
+        onInferenceMetrics,
         signal: nativeImages.signal,
         onContextUsage: usage => {
             const payload = { type: 'chatContextUsage', requestId: effectiveRequestId, live: true,
@@ -12426,7 +12440,8 @@ async function handleChatMessage(options) {
         },
         onChunk: (chunk, fullMessage, reasoning) => {
             if (isTemporaryConversation && effectiveTemporaryConversationId !== temporaryConversation.id) return;
-            sendToControl({ type: 'chatChunk', requestId: effectiveRequestId, chunk, message: fullMessage, reasoning });
+            sendToControl({ type: 'chatChunk', requestId: effectiveRequestId, chunk, message: fullMessage, reasoning,
+                ...(inferenceMetrics ? { inferenceMetrics } : {}) });
         },
         onSentence: (sentence, _fullMessage, _fullReasoning, _fullSpeech, speechPhase = 'answer', subtitle = null) => {
             if (isTemporaryConversation && effectiveTemporaryConversationId !== temporaryConversation.id) return;
@@ -12537,6 +12552,7 @@ async function handleChatMessage(options) {
                     reasoning,
                     speech,
                     gameTrace,
+                    ...(inferenceMetrics?.final ? { inferenceMetrics } : {}),
                     mode: messageMode,
                     // 将本轮输入绑定到回复，历史回放不会借用另一轮或另一会话的最新输入。
                     replyToMessageId: userMessageRecord?.id || null,
@@ -12558,6 +12574,7 @@ async function handleChatMessage(options) {
                 message: fullMessage,
                 reasoning,
                 speech,
+                ...(inferenceMetrics?.final ? { inferenceMetrics } : {}),
                 history: isTemporaryConversation ? [] : chat.getHistory(),
                 temporaryConversation: isTemporaryConversation,
                 temporaryConversationId: isTemporaryConversation ? effectiveTemporaryConversationId : null,

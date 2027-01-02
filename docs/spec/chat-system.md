@@ -2210,3 +2210,16 @@ Responses 增量 → 按原路径输出并记录已发文本
 无文字且无媒体或任务 → 报错；否则保存成功的会话引用
 WS 结果日志 → 关联请求号、内置提供商、模型和文字长度
 ```
+
+## 本地 LLM 推理性能（2027-01-02）
+```text
+chatModelTierConfig -> localPerformanceEnabled := chat.localPerformanceEnabled != false
+setChatModelTierSelection(purpose=localPerformance) -> 校验当前及请求 Provider 为 local、enabled 为布尔，config.set，广播快照
+handleChatMessage -> 本地且开启才传 onInferenceMetrics
+每轮 Responses 请求创建独立计时器
+    非空 delta -> 首次记录首字，按分片间隔估速，随 chatChunk 更新
+    网关完成 -> 只附带有效 decodeMs，沿用 usage
+    成功完成 -> 输入输出数、首字、总耗时，速度 := 输出数 * 1000 / decodeMs
+    无解码计时 -> 用输出数减一除以首字后时长估算，缺数据省略
+    记录日志，将最终指标附在 chatResponse 和 assistant 历史，双端在正文外展示
+```

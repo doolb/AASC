@@ -81,3 +81,38 @@ test('历史 Think 保留英文双引号后的思考、换行和长文本，过�
     await page.$$eval('.chat-think-btn', buttons => buttons[1].click());
     assert.equal(await page.$eval('#chatThinkModalBody', node => node.textContent.trim()), second);
 });
+
+test('控制端与显示端在正文外显示本地估速，终帧和控制端历史使用实测速率', async t => {
+    const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setContent('<div id="chatMessages"></div><div id="display"></div>');
+    for (const file of ['chat-inference-metrics.js', 'chat-markdown.js', 'chat.js', 'display-chat.js', 'websocket.js']) {
+        await page.addScriptTag({ path: path.join(root, 'js', file) });
+    }
+    await page.evaluate(() => {
+        Chat.requestContextUsage = () => {};
+        Chat.session.mode = 'group';
+        Chat.isLoading = true;
+        Chat.activeRequestId = 'perf';
+        Chat.showStreamingMessage('早');
+        DisplayChat.init({ root: document.getElementById('display'), send: () => true });
+        DisplayChat.handleServerMessage({ type: 'chatInput', requestId: 'perf', mode: 'group', content: '早' });
+        const chunk = { type: 'chatChunk', requestId: 'perf', chunk: '早上好。', message: '早上好。',
+            inferenceMetrics: { estimated: true, tokensPerSecond: 24, ttftMs: 250 } };
+        WebSocketManager.handleMessage(chunk);
+        DisplayChat.handleServerMessage(chunk);
+    });
+    const lines = () => page.$$eval('.chat-inference-metrics', nodes => nodes.map(n => n.textContent));
+    assert.equal(await page.$eval('#streamingContent', node => node.textContent.includes('tok/s')), false);
+    assert.deepEqual(await lines(), Array(2).fill('约 24 tok/s · 首字 250 ms'));
+    await page.evaluate(() => {
+        const inferenceMetrics = { final: true, tokensPerSecond: 32, inputTokens: 50, outputTokens: 16, ttftMs: 250, totalMs: 750 };
+        const final = { type: 'chatResponse', requestId: 'perf', success: true, message: '早上好。', inferenceMetrics,
+            history: [{ role: 'assistant', content: '早上好。', inferenceMetrics }] };
+        WebSocketManager.handleMessage(final);
+        DisplayChat.handleServerMessage(final);
+        Chat.renderHistory();
+    });
+    assert.deepEqual(await lines(), Array(2).fill('32 tok/s · 首字 250 ms · 输入 50 · 输出 16 tokens · 总耗时 0.75 s'));
+});

@@ -53,3 +53,72 @@ test('实际LLM经游戏和SubAI双桥即时传状态，状态不进正文/TTS/�
     `;
     await promisify(execFile)(process.execPath, ['-e', source, directory], { cwd: path.resolve(__dirname, '..'), timeout: 15000 });
 });
+
+test('本地推理分片估速、原生精确解码速度、首字、空输出与无计时兼容', () => {
+    const { createInferenceMeter } = require('../src/external/llm/llm-inference-metrics');
+    const { LlmGatewayService } = require('../src/apps/server/modules/llm/llm-gateway-service');
+    let time = 100;
+    const meter = createInferenceMeter(() => time);
+    assert.equal(meter.push(''), null);
+    assert.equal(meter.push('<think>\n'), null);
+    time += 250;
+    assert.equal(meter.push('你好').ttftMs, 250);
+    time += 50;
+    assert.equal(meter.push('啊').tokensPerSecond, 20);
+    time += 450;
+    const response = LlmGatewayService.prototype.createResponsesResponse({}, {
+        metrics: { decodeMs: 500, private: 'secret' }, usage: { prompt_tokens: 50, completion_tokens: 16 }
+    });
+    assert.doesNotMatch(JSON.stringify(response), /secret/);
+    assert.deepEqual(meter.finish(response), { estimated: false, final: true, tokensPerSecond: 32,
+        ttftMs: 250, totalMs: 750, inputTokens: 50, outputTokens: 16 });
+    delete response.aasc_decode_ms;
+    assert.equal(meter.finish(response).tokensPerSecond, 30);
+    assert.equal(meter.finish(response).estimated, true);
+    const empty = createInferenceMeter(() => time).finish();
+    assert.equal(empty.ttftMs, null);
+    assert.equal(empty.tokensPerSecond, null);
+    assert.equal(empty.outputTokens, null);
+});
+
+test('本地 Responses 经真实 HTTP 流与 SubAI 桥传递性能，朗读和正文不含统计', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aasc-chat-perf-'));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const source = `
+        const assert = require('node:assert/strict');
+        const paths = require.resolve('./src/apps/server/modules/config/user-config-paths');
+        require.cache[paths] = { id: paths, filename: paths, loaded: true, exports: { USER_CONFIG_DIR: process.argv[1] } };
+        const chat = require('./src/external/llm/llm-service');
+        const { createSubAiChatBridge } = require('./src/apps/server/modules/sub-ai/sub-ai-chat-bridge');
+        const { LlmGatewayService } = require('./src/apps/server/modules/llm/llm-gateway-service');
+        const server = require('node:http').createServer((req, res) => {
+            req.resume();
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            const emit = event => res.write('data: ' + JSON.stringify(event) + '\\n\\n');
+            for (const delta of ['早', '上好。']) emit({ type: 'response.output_text.delta', delta });
+            const response = LlmGatewayService.prototype.createResponsesResponse({ requestId: 'r', modelId: 'mock' },
+                { text: '早上好。', metrics: { decodeMs: 100 }, usage: { prompt_tokens: 50, completion_tokens: 4 } });
+            emit({ type: 'response.completed', response });
+            res.end();
+        });
+        server.listen(0, '127.0.0.1', async () => {
+            try {
+                const apiUrl = 'http://127.0.0.1:' + server.address().port + '/v1';
+                chat.init({ llmProfiles: [{ name: 'default', mode: 'llm', protocol: 'openai-responses', apiUrl, model: 'mock' }] });
+                const samples = [], speech = [];
+                const bridge = createSubAiChatBridge(chat, { injectPrompt: false });
+                const result = await bridge.chatStream('早', { onInferenceMetrics: m => samples.push(m) },
+                    { onSentence: text => speech.push(text) });
+                assert.equal(result.message, '早上好。', result.error);
+                assert.equal(speech.join(''), '早上好。');
+                assert.equal(samples.length, 3);
+                assert.equal(samples.at(-1).tokensPerSecond, 40);
+                assert.equal(samples.at(-1).estimated, false);
+                const record = chat.addMessage({ role: 'assistant', content: result.message, inferenceMetrics: samples.at(-1) });
+                assert.equal(record.inferenceMetrics.inputTokens, 50);
+            } catch (error) { console.error(error); process.exitCode = 1; }
+            finally { server.close(); chat.shutdown(); }
+        });
+    `;
+    await promisify(execFile)(process.execPath, ['-e', source, directory], { cwd: path.resolve(__dirname, '..'), timeout: 15000 });
+});

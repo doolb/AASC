@@ -294,3 +294,26 @@ test('SubAI 开关按 Provider 持久化，拒绝过期选择和非布尔输入'
     assert.equal(create().subAiPromptEnabled(), true);
     assert.equal(broadcasts.length, 2);
 });
+
+test('本地性能显示默认开，切换网页隐藏，重建和切回保留设置', async () => {
+    const values = new Map([['chat.modelTierSelection', { providerId: 'local', localModel: 'a', localUrl: 'gateway' }]]);
+    const profile = { model: 'a', apiUrl: 'gateway' };
+    const broadcasts = [];
+    const create = () => createChatModelTierService({
+        config: { get: key => values.get(key), set: (key, value) => values.set(key, value) },
+        getActiveProfile: () => profile, getRuntime: () => null, broadcast: msg => broadcasts.push(msg)
+    });
+    const service = create();
+    const change = enabled => service.update({ purpose: 'localPerformance', providerId: 'local', enabled });
+    assert.equal((await service.snapshot()).localPerformanceEnabled, true);
+    await assert.rejects(change('false'), /本地 LLM/);
+    await change(false);
+    assert.equal(broadcasts[0].localPerformanceEnabled, false);
+    assert.equal(create().localPerformanceEnabled(), false);
+    await change(true);
+    profile.model = 'aasc-qwen-flash';
+    assert.equal(service.localPerformanceEnabled(), false);
+    await assert.rejects(change(false), /本地 LLM/);
+    profile.model = 'a';
+    assert.equal(create().localPerformanceEnabled(), true);
+});

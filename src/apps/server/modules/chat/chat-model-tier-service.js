@@ -63,6 +63,8 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
             profileName: active.name || '', profileMode: active.mode || 'llm' };
     };
     // 独立于档位保存，避免切换本地模型或网页档位时覆盖其他 Provider 的偏好。
+    const performanceKey = 'chat.localPerformanceEnabled';
+    const localPerformanceEnabled = () => selection().providerId === 'local' && config.get(performanceKey) !== false;
     const promptKey = 'chat.subAiPromptByProvider';
     function promptPreferences() {
         const stored = config.get(promptKey);
@@ -130,6 +132,7 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
         const current = selection();
         const connectionUrl = current.providerId === 'local' ? local?.apiUrl : proxyBaseUrl(status?.address);
         return { type: 'chatModelTierConfig', selection: current, providers: await availableProviders(),
+            localPerformanceEnabled: localPerformanceEnabled(),
             subAiPromptEnabled: subAiPromptEnabled(current.providerId),
             local, loginProviders, loginInstanceId: instanceId || null,
             connectionUrl: current.providerId ? connectionUrl : null,
@@ -156,6 +159,15 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
 
     async function update(data) {
         const task = async () => {
+            if (data?.purpose === 'localPerformance') {
+                if (data.providerId !== 'local' || selection().providerId !== 'local' || typeof data.enabled !== 'boolean') {
+                    throw new Error('请在当前本地 LLM 下设置推理性能显示');
+                }
+                if (await config.set(performanceKey, data.enabled) === false) throw new Error('推理性能设置保存失败');
+                const message = await snapshot({ success: true, requestId: data.requestId });
+                broadcast(message);
+                return message;
+            }
             if (data?.purpose === 'subAiPrompt') {
                 const { providerId, enabled } = data;
                 if (!providerId || providerId !== selection().providerId || typeof enabled !== 'boolean') {
@@ -303,7 +315,7 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
         };
     }
 
-    return { motion, subAiPromptEnabled, snapshot, sendSnapshot, update, resolveForChat, selection, availableProviders, imageSelection, generateImage, videoSelection, createVideo, waitVideo };
+    return { motion, localPerformanceEnabled, subAiPromptEnabled, snapshot, sendSnapshot, update, resolveForChat, selection, availableProviders, imageSelection, generateImage, videoSelection, createVideo, waitVideo };
 }
 
 module.exports = { PROVIDER_TIERS, TIERS, identifyModel, normalizeSelection, createChatModelTierService };
