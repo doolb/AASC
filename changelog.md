@@ -1,5 +1,8 @@
 ### 本地 LLM 推理性能
 
+- ✅ [2027-01-02] 发布 本地 LLM 推理性能更新 code/code-v220.zip。对比 v219 仅服务端、双端聊天与对应测试变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,979,550 字节及 SHA-256 `81ccc7f20c4fe951c42cdf80a2bd816f5ce03ba3ddea80247bd37d62956a3b7c` 校验通过，清理旧版 v219，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] chat-model-tier-service.js 和 chat-model-tier-picker.js 新增默认开启的本地性能开关。llm-gateway-service.js、llm-inference-metrics.js、llm-service.js、server-app.js 传递解码用时，记录流式估速、终值、首字、输入输出和总耗时。
   - upload.html、display.html、chat-inference-metrics.js、chat.js 和 display-chat.js 在正文外展示性能。模型与图片测试 42 项、流式回归 71 项、含模拟 HTTP 和 Chromium 的专项测试 26 项通过，部分用例重叠。
 
