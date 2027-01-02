@@ -1,5 +1,8 @@
 ### 聊天 Think 弹窗
 
+- ✅ [2027-01-02] 发布 Think 历史弹窗修复 code/code-v213.zip。对比 v212 仅控制端 chat.js 变化，保留启动器、APK、生产依赖和任务代码包。
+  - LAN 和 WAN 签名清单、11,956,751 字节及 SHA-256 `9cd57753c51281bfef346e1f3aa0fd14ae784c3d983d05218f44727a277f1229` 校验通过，清理旧版 v212，release/offline-release-status.json 的 servicePackage 已复位。
+
 - ✅ [2027-01-02] 修复历史思考在英文双引号处截断。chat.js 在 DOM 生成后按当前会话行号绑定完整内容，保留原推理参数和朗读逻辑。chat-progress-browser.test.js、chat-think-ui.test.js 等 72 项测试通过。
 
 ### Windows 服务端 TTS
