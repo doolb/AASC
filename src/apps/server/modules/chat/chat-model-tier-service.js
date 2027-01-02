@@ -62,6 +62,17 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
             requestModelName: identified ? tierRequestModel(identified.providerId, identified.tier) : null,
             profileName: active.name || '', profileMode: active.mode || 'llm' };
     };
+    // 独立于档位保存，避免切换本地模型或网页档位时覆盖其他 Provider 的偏好。
+    const promptKey = 'chat.subAiPromptByProvider';
+    function promptPreferences() {
+        const stored = config.get(promptKey);
+        return Object.fromEntries(['local', ...Object.keys(PROVIDER_TIERS)]
+            .filter(id => typeof stored?.[id] === 'boolean').map(id => [id, stored[id]]));
+    }
+    function subAiPromptEnabled(providerId = selection().providerId) {
+        if (!providerId) return true;
+        return promptPreferences()[providerId] ?? (providerId !== 'local');
+    }
     let updating = Promise.resolve();
 
     async function availableProviders() {
@@ -119,6 +130,7 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
         const current = selection();
         const connectionUrl = current.providerId === 'local' ? local?.apiUrl : proxyBaseUrl(status?.address);
         return { type: 'chatModelTierConfig', selection: current, providers: await availableProviders(),
+            subAiPromptEnabled: subAiPromptEnabled(current.providerId),
             local, loginProviders, loginInstanceId: instanceId || null,
             connectionUrl: current.providerId ? connectionUrl : null,
             uploadCapabilities: { images: getActiveProfile()?.supportsImageUpload !== false, videos: getActiveProfile()?.supportsVideoUpload === true,
@@ -144,6 +156,18 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
 
     async function update(data) {
         const task = async () => {
+            if (data?.purpose === 'subAiPrompt') {
+                const { providerId, enabled } = data;
+                if (!providerId || providerId !== selection().providerId || typeof enabled !== 'boolean') {
+                    throw new Error('当前 Provider 已变化或 SubAI 开关无效，请重新选择');
+                }
+                if (await config.set(promptKey, { ...promptPreferences(), [providerId]: enabled }) === false) {
+                    throw new Error('SubAI 提示词设置保存失败');
+                }
+                const message = await snapshot({ success: true, requestId: data.requestId });
+                broadcast(message);
+                return message;
+            }
             if (data?.purpose === 'motion') {
                 await motion.update(data);
                 const message = await snapshot({ success: true, requestId: data.requestId });
@@ -279,7 +303,7 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
         };
     }
 
-    return { motion, snapshot, sendSnapshot, update, resolveForChat, selection, availableProviders, imageSelection, generateImage, videoSelection, createVideo, waitVideo };
+    return { motion, subAiPromptEnabled, snapshot, sendSnapshot, update, resolveForChat, selection, availableProviders, imageSelection, generateImage, videoSelection, createVideo, waitVideo };
 }
 
 module.exports = { PROVIDER_TIERS, TIERS, identifyModel, normalizeSelection, createChatModelTierService };

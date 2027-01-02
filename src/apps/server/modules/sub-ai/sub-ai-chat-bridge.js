@@ -15,7 +15,7 @@ function buildSubAiSystemPrompt(originalPrompt, references, motionPrompt = '') {
 }
 
 /** 包装单次模型请求，游戏续轮仍沿用原桥；注册任务只处理本次真实模型响应。 */
-function createSubAiChatBridge(chat, { dispatch, references = [], signal, motionPrompt = '' }) {
+function createSubAiChatBridge(chat, { dispatch, injectPrompt = true, references = [], signal, motionPrompt = '' }) {
     const executed = new Set();
     return {
         ...chat,
@@ -32,7 +32,7 @@ function createSubAiChatBridge(chat, { dispatch, references = [], signal, motion
             const speak = segments => {
                 for (const segment of segments) callbacks.onSentence?.(segment.text, published, '', published, 'answer', segment.subtitle);
             };
-            const response = await chat.chatStream(content, { ...options,
+            const response = await chat.chatStream(content, !injectPrompt ? options : { ...options,
                 systemPrompt: buildSubAiSystemPrompt(options.systemPrompt, references, motionPrompt),
                 systemPromptIdentity: buildSubAiSystemPrompt(options.systemPromptIdentity || options.systemPrompt, [], motionPrompt),
                 turnContext: [options.turnContext, references.length ? `可用参考图ID：${references.map(image => image.id).join(',')}` : '']

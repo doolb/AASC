@@ -90,3 +90,19 @@ npm run test:sub-ai-motion := 16通过，含14定向与2浏览器
 范围 := 生成动作direct；原已知动作随TTS保持；生成随语音锚点、同时在途去重、多设备/手机实屏仍列后续项
 发布 := servicePackage保持true，其他状态保留；无APK/服务包构建或发布
 ```
+
+## 2027-01-02 聊天提示词开关
+
+```text
+subAiPromptEnabled(providerId = selection().providerId):
+    未识别或 Agent -> 沿用开启
+    已知 Provider -> 读取 chat.subAiPromptByProvider 中的布尔值，否则返回 providerId != local
+setChatModelTierSelection(purpose=subAiPrompt) 串行执行:
+    校验 providerId 是当前已知 Provider 且 enabled 为布尔值
+    config.set 保存各 Provider 偏好，失败返回权威快照，成功广播 chatModelTierConfig
+两端 render: 当前选择从快照读取开关，预览或断开时禁止提交
+每次普通聊天创建 SubAI 桥:
+    关闭 -> 跳过参考图历史扫描和动作提示生成，原样传递 options
+    开启 -> 构建 systemPrompt、systemPromptIdentity、turnContext
+    两种情况共用原有流式解析和游戏续轮
+```

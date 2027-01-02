@@ -175,13 +175,15 @@ test('本地选模型，未登录网页先认证再提交，显示端不接触�
     await page.evaluate(() => {
         window.sent = [];
         window.Chat2APIRemoteLogin = { open: options => { window.loginOptions = options; } };
-        const snapshot = { type: 'chatModelTierConfig', selection: { providerId: 'local', modelName: 'a', tiersByProvider: { qwen: 'flash' } },
+        window.localPickers = [];
+        const snapshot = window.localSnapshot = { type: 'chatModelTierConfig', subAiPromptEnabled: false, selection: { providerId: 'local', modelName: 'a', tiersByProvider: { qwen: 'flash' } },
             local: { running: true, models: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] },
             providers: [], loginInstanceId: 'instance', loginProviders: [{ id: 'qwen', name: 'Qwen' }] };
         for (const prefix of ['control', 'display']) {
             const picker = ChatModelTierPicker.create({ host: document.getElementById(prefix), prefix, send: m => { sent.push(m); return true; } });
             picker.setConnected(true);
             picker.handleMessage(snapshot);
+            window.localPickers.push(picker);
         }
     });
     await page.click('#controlChatModelTierToggle');
@@ -189,6 +191,14 @@ test('本地选模型，未登录网页先认证再提交，显示端不接触�
     assert.equal(await page.$eval(prefix + '[data-login]', el => el.hidden), true);
     assert.equal(await page.$eval(prefix + '.chat-model-tier-levels', el => getComputedStyle(el).display), 'none');
     assert.equal(await page.$('#displayChatModelTierPanel [data-provider] option[value="qwen"]'), null);
+    const toggle = prefix + '[data-sub-ai-prompt]';
+    assert.equal(await page.$eval(toggle, node => node.checked), false);
+    await page.click(toggle);
+    assert.deepEqual(await page.evaluate(() => sent.at(-1)), {
+        type: 'setChatModelTierSelection', purpose: 'subAiPrompt', providerId: 'local', enabled: true
+    });
+    await page.evaluate(() => localPickers.forEach(picker => picker.handleMessage({ ...localSnapshot, subAiPromptEnabled: true })));
+    assert.equal(await page.$$eval('[data-sub-ai-prompt]:checked', nodes => nodes.length), 2);
     await page.select(prefix + '[data-local-model]', 'b');
     assert.deepEqual(await page.evaluate(() => sent.at(-1)), { type: 'setChatModelTierSelection', providerId: 'local', model: 'b' });
     await page.select(prefix + '[data-provider]', 'qwen');

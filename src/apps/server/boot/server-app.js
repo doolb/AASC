@@ -12363,15 +12363,17 @@ async function handleChatMessage(options) {
         createVideo:(input,options)=>chatModelTierService.createVideo(input,options),waitVideo:(id,options)=>chatModelTierService.waitVideo(id,options), scope: imageScope, controllers: chatImageControllers,
         generate: (input, options) => chatModelTierService.generateImage(input, options), publish: publishChatImage
     });
-    const referenceImages = chat.getHistory().filter(item => item.mode === messageMode
+    // 同一请求的游戏续轮共用开关，关闭时无需扫描历史图片或拼装动作库。
+    const injectPrompt = chatModelTierService.subAiPromptEnabled();
+    const referenceImages = !injectPrompt ? [] : chat.getHistory().filter(item => item.mode === messageMode
         && (item.templateId || 'default') === (effectiveTemplateTarget || 'default')
         && (item.target || null) === (messageTarget || null)
         && (item.sessionId || 'default') === (effectiveSessionId || 'default'))
         .flatMap(item => (item.images || []).map(image => ({ ...image,
             origin: item.imageGeneration?.source === 'main' ? 'main' : item.imageGeneration ? 'subai' : 'user',
             originProfile: item.profileName }))).filter(image => image.id).slice(-32);
-    const subAiChat = createSubAiChatBridge(chat, { references: referenceImages,
-        motionPrompt: motionTargets.map(id => motionCoordinator.prompt(id)).filter(Boolean).join("\n"),
+    const subAiChat = createSubAiChatBridge(chat, { injectPrompt, references: referenceImages,
+        motionPrompt: !injectPrompt ? '' : motionTargets.map(id => motionCoordinator.prompt(id)).filter(Boolean).join("\n"),
         dispatch: (call, context) => imageTasks.dispatch(call, context) });
     const streamReply = () => runGameAwareChat({ chat: subAiChat, gameService: gomokuGame,
         getAvailableGames: id => getDisplayCapabilities(id)?.games || [],

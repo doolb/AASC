@@ -1,3 +1,8 @@
+### SubAI 提示词开关
+
+- ✅ [2027-01-02] chat-model-tier-picker.js 和样式表新增两端共享开关。chat-model-tier-service.js 按 Provider 保存偏好，server-app.js 和 sub-ai-chat-bridge.js 控制提示注入。本地默认关闭，网页默认开启。
+  - chat-model-tier-service.test.js、chat-model-tier-browser.test.js、sub-ai-images.test.js 覆盖默认值、恢复、同步和原始请求。图片、视频、流式、游戏四组共 228 项通过。
+
 ### 千问浏览器会话复用
 
 - ✅ [2027-01-02] 发布 千问浏览器会话更新 code/code-v218.zip。对比 v217 仅服务端、控制端千问登录和聊天流程及对应测试变化，保留启动器、APK、生产依赖和任务代码包。

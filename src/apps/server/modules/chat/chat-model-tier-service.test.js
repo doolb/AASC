@@ -270,3 +270,27 @@ test('仅千问验证错误向当前聊天提供正确的实例和账号，不�
     }
     assert.equal(calls, 3);
 });
+
+test('SubAI 开关按 Provider 持久化，拒绝过期选择和非布尔输入', async () => {
+    const values = new Map([['chat.modelTierSelection', { providerId: 'local', localModel: 'a', localUrl: 'gateway' }]]);
+    const profile = { model: 'a', apiUrl: 'gateway' };
+    const broadcasts = [];
+    const create = () => createChatModelTierService({
+        config: { get: key => values.get(key), set: (key, value) => values.set(key, value) },
+        getActiveProfile: () => profile, getRuntime: () => null, broadcast: msg => broadcasts.push(msg)
+    });
+    const service = create();
+    const change = (providerId, enabled) => service.update({ purpose: 'subAiPrompt', providerId, enabled });
+    assert.equal((await service.snapshot()).subAiPromptEnabled, false);
+    await change('local', true);
+    assert.equal(broadcasts[0].subAiPromptEnabled, true);
+    profile.model = 'aasc-qwen-flash';
+    assert.equal(service.subAiPromptEnabled(), true);
+    await assert.rejects(change('local', false), /已变化/);
+    await assert.rejects(change('qwen', 'false'), /无效/);
+    await change('qwen', false);
+    assert.equal(create().subAiPromptEnabled(), false);
+    profile.model = 'a';
+    assert.equal(create().subAiPromptEnabled(), true);
+    assert.equal(broadcasts.length, 2);
+});

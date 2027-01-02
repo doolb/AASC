@@ -175,3 +175,20 @@ test('实际模型请求按游戏、SubAI、权威状态、角色顺序注入用
     assert.equal(calls[0].prompt, '一只猫');
     assert.equal(result.message, '我来画一只猫。');
 });
+
+test('关闭注入时保留角色、游戏和单轮上下文，开启后才加入 SubAI 和参考图', async () => {
+    const options = { systemPrompt: '本地游戏调用行：角色\n\nNowGame:棋局', systemPromptIdentity: '角色', turnContext: '当前回合' };
+    const calls = [];
+    const chat = { async chatStream(_, input) {
+        calls.push({ ...input });
+        return { success: true, message: '你好' };
+    } };
+    for (const injectPrompt of [false, true]) {
+        const bridge = createSubAiChatBridge(chat, { injectPrompt, references: [{ id: 'img1' }], motionPrompt: '动作测试' });
+        await bridge.chatStream('你好', options);
+    }
+    assert.deepEqual(calls[0], options);
+    assert.match(calls[1].systemPrompt, /SubAI[^]*动作测试[^]*img1[^]*NowGame:棋局/);
+    assert.match(calls[1].systemPromptIdentity, /SubAI[^]*动作测试/);
+    assert.match(calls[1].turnContext, /当前回合\n可用参考图ID：img1/);
+});

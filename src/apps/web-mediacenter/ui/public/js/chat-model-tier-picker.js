@@ -24,6 +24,8 @@
             <p class="chat-model-tier-scope">两端共享；只影响后续普通 LLM 聊天。</p>
             <label>当前 Provider<select data-provider disabled></select></label>
             <label data-local hidden>本地模型<select data-local-model></select></label>
+            <label class="chat-sub-ai-toggle"><input type="checkbox" data-sub-ai-prompt disabled> 启用 SubAI 提示词注入</label>
+            <p class="chat-model-tier-scope">添加生图、生视频和动作指令。本地默认关闭。</p>
             <p class="chat-model-tier-current" data-current-model></p>
             <div class="chat-model-tier-levels" role="group" aria-label="模型档位"></div>
             <button type="button" class="chat-model-tier-login" data-login disabled>外部登录</button>
@@ -45,6 +47,7 @@
         const videoModel=panel.querySelector('[data-video-model]');
         const motionProvider = panel.querySelector('[data-motion-provider]');
         const motionModel = panel.querySelector('[data-motion-model]');
+        const promptEnabled = panel.querySelector('[data-sub-ai-prompt]');
         const motionEnabled = panel.querySelector('[data-motion-enabled]');
         const levels = panel.querySelector('.chat-model-tier-levels');
         const currentModel = panel.querySelector('[data-current-model]');
@@ -118,6 +121,10 @@
             }
             providerSelect.value = providerId;
             providerSelect.disabled = !connected || !snapshot || isAgent;
+            // 未登录预览不是当前模型，不允许向旧 Provider 写入偏好。
+            promptEnabled.disabled = !connected || isAgent || !providerId || Boolean(preview)
+                || typeof snapshot?.subAiPromptEnabled !== 'boolean';
+            promptEnabled.checked = !preview && Boolean(providerId) && snapshot?.subAiPromptEnabled === true;
             localRow.hidden = !local;
             levels.hidden = local;
             login.hidden = isDisplay || local || isAgent;
@@ -186,6 +193,10 @@
             }
         });
         panel.querySelector('[data-close]').addEventListener('click', close);
+        promptEnabled.addEventListener('change', () => {
+            if (promptEnabled.disabled) return;
+            choose(snapshot.selection.providerId, null, { purpose: 'subAiPrompt', enabled: promptEnabled.checked });
+        });
         providerSelect.addEventListener('change', () => {
             const id = providerSelect.value;
             preview = '';
